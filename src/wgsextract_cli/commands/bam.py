@@ -53,6 +53,10 @@ from wgsextract_cli.core.resource_estimates import (
     estimate_resources,
     preflight_resources,
 )
+from wgsextract_cli.core.resource_policy import (
+    configured_compression_threads,
+    split_pipeline_threads,
+)
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.temp_directory import (
     configured_temp_directory,
@@ -338,12 +342,13 @@ def run_index(params: ReadsIndexParams) -> None:
     print_warning("GenBAMIndex")
 
     logging.info(LOG_MESSAGES["indexing_file"].format(path=input_path))
+    threads = configured_compression_threads()
     try:
         with staged_alignment_index(input_path) as (staged, index):
             if index.suffix == ".crai":
-                run_command(["samtools", "index", input_path, staged])
+                run_command(["samtools", "index", "-@", threads, input_path, staged])
             else:
-                run_sam_index(input_path, index=staged)
+                run_sam_index(input_path, threads=threads, index=staged)
     except (OSError, subprocess.SubprocessError) as e:
         raise WGSExtractError(f"Indexing failed: {e}") from e
     current_result().add_output(index, "alignment_index")
@@ -419,7 +424,17 @@ def run_unsort(params: ReadsUnsortParams) -> None:
     logging.info(
         LOG_MESSAGES["converting_file"].format(input=input_path, output=out_file)
     )
-    view_cmd = ["samtools", "view", "-uh", "--no-PG", *cram_opt, input_path]
+    view_t, sort_t = split_pipeline_threads(threads, (1, 3), caps=(4, None))
+    view_cmd = [
+        "samtools",
+        "view",
+        "-uh",
+        "--no-PG",
+        "-@",
+        str(view_t),
+        *cram_opt,
+        input_path,
+    ]
     with (
         staged_alignment_output(out_file, indexed=False) as staged,
         tempfile.TemporaryDirectory(
@@ -428,7 +443,7 @@ def run_unsort(params: ReadsUnsortParams) -> None:
     ):
         # contract: -N is Picard/GATK queryname order (strcmp), the order of
         # uBAMs (bam to-ubam) and what GATK's tools check for.
-        sort_cmd = ["samtools", "sort", "-N", "-@", threads, "-m", memory]
+        sort_cmd = ["samtools", "sort", "-N", "-@", str(sort_t), "-m", memory]
         sort_cmd += ["-T", str(Path(tempdir, "sort")), "-O", fmt]
         if fmt == "CRAM" and resolved_ref:
             sort_cmd += ["--reference", resolved_ref]

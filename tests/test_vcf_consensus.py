@@ -602,3 +602,40 @@ def test_1895_consensus_distinguishes_one_base_and_open_end(tmp_path, region, ex
 def test_iupac_keeps_reference_at_heterozygous_deletion(tmp_path):
     seqs = _to_fasta(tmp_path, _rec(12, "TA", "T", "0/1"))
     assert seqs == {"chr1": REF}
+
+
+def test_2642_match_ambiguous_uses_fai_and_preserves_colocated_records(
+    tmp_path, monkeypatch
+):
+    seq = "ACGT" * 20
+    seq = seq[:13] + "Y" + seq[14:]  # 1-based pos 14 is Y (matches C)
+    ref = tmp_path / "ref.fa"
+    ref.write_text(f">chr1\n{seq}\n", encoding="utf-8")
+    run_command(["samtools", "faidx", str(ref)])
+    body = (
+        _rec(13, "AC", "A", "1/1")
+        + _rec(13, "A", "G", "0/1")  # co-located non-indel at same POS
+        + _rec(21, "AC", "A", "1/1")
+    )
+    vcf = _vcf(tmp_path / "colocated.vcf.gz", body, length=len(seq))
+    work = tmp_path / "work"
+    work.mkdir()
+    faidx_calls: list[list[str]] = []
+    real_run = consensus.run_command
+
+    def spy_run(cmd, *args, **kwargs):
+        if cmd and str(cmd[0]) == "samtools" and len(cmd) > 1 and cmd[1] == "faidx":
+            faidx_calls.append([str(c) for c in cmd])
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(consensus, "run_command", spy_run)
+    prepared = consensus._match_ambiguous_ref_bases(vcf, str(ref), "4", str(work))
+    result = run_command(
+        ["bcftools", "view", "-H", prepared], capture_output=True
+    ).stdout
+    assert faidx_calls == []
+    assert result == (
+        _rec(13, "AY", "A", "1/1")
+        + _rec(13, "A", "G", "0/1")
+        + _rec(21, "AC", "A", "1/1")
+    )

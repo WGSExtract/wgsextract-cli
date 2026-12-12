@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from typing import Literal
 
@@ -57,6 +57,100 @@ def get_resource_threads(
     plan = stage_thread_plan(threads_arg, thread_profile_factory=thread_profile_factory)
     plan.record()
     return str(getattr(plan, stage))
+
+
+def configured_compression_threads(threads: int | str | None = None) -> str:
+    """Resolve the compression thread budget from an override, active context,
+    or ``settings['cpu_threads']`` without bypassing ``stage_thread_plan``."""
+    if threads is None:
+        from wgsextract_cli.core.execution_context import current
+
+        threads = current().compression_threads
+    if threads is None:
+        from wgsextract_cli.core.config import settings
+
+        try:
+            threads = parse_thread_count(settings.get("cpu_threads"))
+        except ValueError:
+            pass  # An invalid config default falls back to auto, as in the CLI.
+    return get_resource_threads(threads, stage="compression")
+
+
+def bcftools_thread_args(threads: int | str) -> list[str]:
+    """``--threads N`` for htslib-backed bcftools commands when ``N > 1``."""
+    count = max(1, int(threads))
+    return ["--threads", str(count)] if count > 1 else []
+
+
+def split_pipeline_threads(
+    total: int | str,
+    weights: Sequence[int],
+    *,
+    caps: Sequence[int | None] | None = None,
+) -> tuple[int, ...]:
+    """Split a CPU thread budget across concurrent pipeline stages.
+
+    Every stage gets at least 1 thread and at most its optional cap. When
+    ``total >= len(weights)``, the returned counts sum to at most ``total``
+    (exactly ``total`` unless every stage hits its cap), allocated
+    proportionally to ``weights`` via largest remainders.
+    """
+    n = len(weights)
+    if n == 0:
+        return ()
+    if any(w <= 0 for w in weights):
+        raise ValueError("Stage thread weights must be positive.")
+    if caps is not None and len(caps) != n:
+        raise ValueError("Stage thread caps must match weights length.")
+    stage_caps: list[int | None] = (
+        [None] * n
+        if caps is None
+        else [None if c is None else max(1, int(c)) for c in caps]
+    )
+    budget = max(1, int(total))
+    if budget <= n:
+        return (1,) * n
+
+    alloc = [1] * n
+    remaining = budget - n
+    active = [i for i, cap in enumerate(stage_caps) if cap is None or alloc[i] < cap]
+    while remaining > 0 and active:
+        pool = sum(alloc[i] for i in active) + remaining
+        weight_sum = sum(weights[i] for i in active)
+        capped_any = False
+        targets: dict[int, float] = {}
+        for i in active:
+            ideal = pool * weights[i] / weight_sum
+            cap = stage_caps[i]
+            if cap is not None and ideal >= cap:
+                remaining -= cap - alloc[i]
+                alloc[i] = cap
+                capped_any = True
+            elif ideal <= alloc[i]:
+                capped_any = True
+            else:
+                targets[i] = ideal
+        if capped_any:
+            active = [
+                i
+                for i in active
+                if i in targets and ((cap := stage_caps[i]) is None or alloc[i] < cap)
+            ]
+            continue
+        floors = {i: max(alloc[i], int(targets[i])) for i in active}
+        used = sum(floors[i] - alloc[i] for i in active)
+        left = remaining - used
+        order = sorted(
+            active,
+            key=lambda i: (targets[i] - floors[i], weights[i], -i),
+            reverse=True,
+        )
+        for i in order[:left]:
+            floors[i] += 1
+        for i in active:
+            alloc[i] = floors[i]
+        remaining = 0
+    return tuple(alloc)
 
 
 def get_resource_defaults(

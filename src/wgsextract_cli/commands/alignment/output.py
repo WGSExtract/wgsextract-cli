@@ -30,6 +30,7 @@ from wgsextract_cli.core.alignment.samtools_commands import (
 )
 from wgsextract_cli.core.atomic_output import atomic_output, atomic_outputs_enabled
 from wgsextract_cli.core.output_checks import record_alignment_output
+from wgsextract_cli.core.resource_policy import split_pipeline_threads
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.temp_directory import configured_temp_directory
 from wgsextract_cli.core.utils import (
@@ -68,13 +69,16 @@ def _sort_and_mark_stages(
     out_fmt = ["-O", "CRAM", "--reference", ref] if fmt == "CRAM" else ["-O", "BAM"]
     if fmt == "CRAM":
         out_fmt += output_profile_options(output_profile)
+    fixmate_t, raw_sort_t, markdup_t = split_pipeline_threads(
+        threads, (1, 2, 3), caps=(2, None, None)
+    )
     sort_threads, sort_mem = samtools_sort_resources(
-        threads, memory, input_bytes=input_bytes
+        str(raw_sort_t), memory, input_bytes=input_bytes
     )
     return [
-        ["samtools", "fixmate", "-m", "-u", "-", "-"],
+        ["samtools", "fixmate", "-@", str(fixmate_t), "-m", "-u", "-", "-"],
         ["samtools", "sort", "-@", sort_threads, "-m", sort_mem, "-u", "-T", tmp, "-"],
-        ["samtools", "markdup", "-@", threads, "-T", tmp, *out_fmt, "--write-index",
+        ["samtools", "markdup", "-@", str(markdup_t), "-T", tmp, *out_fmt, "--write-index",
          "-", indexed_output(out_path)],
     ]  # fmt: skip
 

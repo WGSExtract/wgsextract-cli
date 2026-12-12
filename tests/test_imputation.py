@@ -676,3 +676,61 @@ def test_1118_glimpse_version_mismatch_explains_offline_rebuild(
     result = api.call.impute(params)
     assert any(o.role == "imputed_variants" for o in result.outputs)
     assert len(panel_downloads) == fetched
+
+
+@needs_htslib
+def test_2642_imputation_threads_and_streaming_summary(tmp_path, monkeypatch):
+    from wgsextract_cli.commands.call import imputation as imp
+
+    plain = tmp_path / "imp.vcf"
+    plain.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr20,length=1000>\n"
+        '##FILTER=<ID=ImpLowConf,Description="low">\n'
+        '##INFO=<ID=IMP,Number=0,Type=Flag,Description="imp">\n'
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="gt">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        "chr20\t10\t.\tA\tG\t.\tPASS\tIMP\tGT\t0/1\n"
+        "chr20\t20\t.\tC\tT\t.\tImpLowConf\tIMP\tGT\t1/1\n"
+        "chr20\t30\t.\tG\tA\t.\tPASS\t.\tGT\t0/1\n",
+        encoding="utf-8",
+    )
+    vcf = bgzip_index(plain, tmp_path / "imp.vcf.gz")
+
+    before_entries = set(tmp_path.iterdir())
+    assert imp._summary(vcf) == {
+        "imputed_sites": 2,
+        "low_confidence_sites": 1,
+        "confident_nonref_genotypes": 1,
+    }
+    assert set(tmp_path.iterdir()) == before_entries
+
+    recorded_cmds: list[list[str]] = []
+    recorded_pipes: list[list[list[str]]] = []
+    monkeypatch.setattr(
+        imp,
+        "run_command",
+        lambda cmd, **kw: recorded_cmds.append([str(c) for c in cmd]),
+    )
+    monkeypatch.setattr(
+        imp,
+        "run_pipeline",
+        lambda stages, **kw: recorded_pipes.append(
+            [[str(c) for c in s] for s in stages]
+        ),
+    )
+    imp._label(
+        [tmp_path / "chr20.bcf"],
+        "GLIMPSE2",
+        "2.0.1",
+        api.CallImputeParams(input=tmp_path / "r.bam"),
+        tmp_path,
+        str(tmp_path / "out.vcf.gz"),
+        threads="8",
+    )
+    bgzip_cmd = next(cmd for cmd in recorded_cmds if cmd[0] == "bgzip")
+    assert bgzip_cmd[bgzip_cmd.index("-@") + 1] == "8"
+    concat_cmd, _ann_cmd, filter_cmd = recorded_pipes[-1]
+    c_threads = int(concat_cmd[concat_cmd.index("--threads") + 1])
+    f_threads = int(filter_cmd[filter_cmd.index("--threads") + 1])
+    assert (c_threads, f_threads) == (2, 6)

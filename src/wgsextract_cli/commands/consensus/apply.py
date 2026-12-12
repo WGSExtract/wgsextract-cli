@@ -4,12 +4,15 @@ import subprocess
 import tempfile
 from itertools import islice
 from pathlib import Path
+from typing import BinaryIO
 
 from wgsextract_cli.api._runtime import checkpoint
 from wgsextract_cli.api.vcf_specs.files import ConsensusApplyParams
 from wgsextract_cli.commands.vcf.basic import require_vcf_input, vcf_input_handler
 from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.artifact_facts import index_paths
 from wgsextract_cli.core.atomic_output import publish_output_set
+from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.chromosomes import match_chromosome_name
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
@@ -17,10 +20,15 @@ from wgsextract_cli.core.dependency_checks import (
 )
 from wgsextract_cli.core.messages import LOG_MESSAGES
 from wgsextract_cli.core.paths import absolute_path
+from wgsextract_cli.core.raw.reader import FaiEntry, parse_fai
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.ref_library.resolver import (
     ReferenceLibrary,
     header_contig_lengths,
+)
+from wgsextract_cli.core.resource_policy import (
+    bcftools_thread_args,
+    split_pipeline_threads,
 )
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.temp_directory import scratch_parent
@@ -134,7 +142,7 @@ def _prepare_vcf(
                 )
             sources[target] = chrom
 
-    view = ["bcftools", "view", "--threads", threads]
+    view = ["bcftools", "view"]
     if region:
         from wgsextract_cli.core.region_selection import (
             format_region,
@@ -175,15 +183,36 @@ def _prepare_vcf(
     if gvcf:
         view.append("--trim-alt-alleles")
     prepared = str(Path(workdir, "prepared.bcf"))
-    output = ["--threads", threads, "-Ob", "-o", prepared, "--write-index"]
     if mapping:
+        view_t, rename_t = split_pipeline_threads(threads, (1, 3))
         map_file = str(Path(workdir, "contigs.txt"))
         with open(map_file, "w", encoding="utf-8", newline="\n") as f:
             f.write("".join(f"{src} {dst}\n" for src, dst in mapping))
-        rename = ["bcftools", "annotate", "--rename-chrs", map_file, *output, "-"]
-        stages = [view + ["-Ou", vcf], rename]
+        rename = [
+            "bcftools",
+            "annotate",
+            "--rename-chrs",
+            map_file,
+            *bcftools_thread_args(rename_t),
+            "-Ob",
+            "-o",
+            prepared,
+            "--write-index",
+            "-",
+        ]
+        stages = [view + [*bcftools_thread_args(view_t), "-Ou", vcf], rename]
     else:
-        stages = [view + [*output, vcf]]
+        stages = [
+            view
+            + [
+                *bcftools_thread_args(threads),
+                "-Ob",
+                "-o",
+                prepared,
+                "--write-index",
+                vcf,
+            ]
+        ]
     logging.info("Preparing VCF records for consensus...")
     run_pipeline(stages, description="VCF preparation")
     return prepared
@@ -209,57 +238,140 @@ def _fixed_ref_record(line: str, fasta_ref: str) -> str | None:
     return "\t".join(fields) + "\n"
 
 
+_FAIDX_BATCH_SIZE = 65_536
+
+
+def _fai_read_slice(fh: BinaryIO, entry: FaiEntry, start1: int, length: int) -> str:
+    start0 = start1 - 1
+    end0 = min(entry.length, start0 + length)
+    if start0 < 0 or end0 <= start0:
+        return ""
+    b0 = entry.byte_offset(start0)
+    b1 = entry.byte_offset(end0 - 1) + 1
+    fh.seek(b0)
+    return fh.read(b1 - b0).replace(b"\r", b"").replace(b"\n", b"").decode("ascii")
+
+
 def _match_ambiguous_ref_bases(vcf: str, ref: str, threads: str, workdir: str) -> str:
     """Temporarily match compatible REF ambiguities without changing called ALTs.
 
     Callers write ``N`` where the reference has an ambiguity code (e.g. ``R``
     at hs38 chr7:154575459), but ``bcftools consensus`` requires an exact REF
     match. Normalized indels can instead contain a compatible concrete base
-    (R -> A), so also check indels. Batch reference lookups to keep whole-
-    genome calls bounded in RAM and below Windows' command-line length limit.
+    (R -> A), so also check indels. Reads plain FASTA directly through its
+    ``.fai`` index (or large ``samtools faidx -r`` batches for BGZF) and only
+    rewrites the specific positions that need an ambiguity fix.
     """
     candidates = '(REF~"[^ACGTacgt]" || TYPE="indel") && ALT!="."'
-    records_file = str(Path(workdir, "candidate_records.vcf"))
-    run_command(
-        ["bcftools", "view", "-H", "--include", candidates, "-o", records_file, vcf],
-        capture_output=True,
+    fai_path = Path(ref + ".fai")
+    fai: dict[str, FaiEntry] | None = (
+        parse_fai(fai_path) if fai_path.is_file() and not is_bgzf(ref) else None
     )
-    if not Path(records_file).stat().st_size:
-        return vcf
-    header = run_command(["bcftools", "view", "-h", vcf], capture_output=True).stdout
-    fixed_vcf = str(Path(workdir, "ambiguous.vcf"))
+    fixed_by_pos: dict[tuple[str, int], dict[str, str]] = {}
     regions_file = Path(workdir, "candidate_regions.txt")
-    fixed_count = 0
-    with (
-        open(records_file, encoding="utf-8") as records,
-        open(fixed_vcf, "w", encoding="utf-8", newline="\n") as dest,
-    ):
-        dest.write(header)
-        while batch := list(islice(records, 2048)):
-            regions = []
-            for line in batch:
-                chrom, pos, _, ref_allele = line.split("\t", 4)[:4]
-                regions.append(f"{{{chrom}}}:{pos}-{int(pos) + len(ref_allele) - 1}\n")
-            regions_file.write_text("".join(regions), encoding="utf-8", newline="\n")
-            fasta = run_command(
-                ["samtools", "faidx", "-r", str(regions_file), ref],
-                capture_output=True,
+    cmd = [
+        "bcftools",
+        "view",
+        *bcftools_thread_args(threads),
+        "-H",
+        "--include",
+        candidates,
+        vcf,
+    ]
+    with tempfile.TemporaryFile() as err:
+        proc = popen(cmd, stdout=subprocess.PIPE, stderr=err, text=True)
+        assert proc.stdout is not None
+        try:
+            if fai is not None:
+                with open(ref, "rb") as ref_fh:
+                    for line in proc.stdout:
+                        chrom, pos_s, _, ref_allele = line.split("\t", 4)[:4]
+                        entry = fai.get(chrom)
+                        if entry is None:
+                            continue
+                        pos = int(pos_s)
+                        seq = _fai_read_slice(ref_fh, entry, pos, len(ref_allele))
+                        fix = _fixed_ref_record(line, seq)
+                        if fix is not None:
+                            fixed_by_pos.setdefault((chrom, pos), {})[line] = fix
+            else:
+                while batch := list(islice(proc.stdout, _FAIDX_BATCH_SIZE)):
+                    regions = []
+                    for line in batch:
+                        chrom, pos_s, _, ref_allele = line.split("\t", 4)[:4]
+                        regions.append(
+                            f"{{{chrom}}}:{pos_s}-{int(pos_s) + len(ref_allele) - 1}\n"
+                        )
+                    regions_file.write_text(
+                        "".join(regions), encoding="utf-8", newline="\n"
+                    )
+                    fasta = run_command(
+                        ["samtools", "faidx", "-r", str(regions_file), ref],
+                        capture_output=True,
+                    )
+                    bases = [
+                        "".join(s.splitlines()[1:]) for s in fasta.stdout.split(">")[1:]
+                    ]
+                    for line, seq in zip(batch, bases, strict=True):
+                        fix = _fixed_ref_record(line, seq)
+                        if fix is not None:
+                            chrom, pos_s = line.split("\t", 2)[:2]
+                            fixed_by_pos.setdefault((chrom, int(pos_s)), {})[line] = fix
+        except BaseException:
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
+            raise
+        if proc.wait() != 0:
+            err.seek(0)
+            detail = err.read().decode(errors="replace").strip()[-2000:]
+            raise WGSExtractError(
+                f"Scanning ambiguous reference sites failed: {detail}"
             )
-            bases = ["".join(s.splitlines()[1:]) for s in fasta.stdout.split(">")[1:]]
-            for line, seq in zip(batch, bases, strict=True):
-                fix = _fixed_ref_record(line, seq)
-                fixed_count += fix is not None
-                dest.write(fix or line)
-    if not fixed_count:
+    if not fixed_by_pos:
         return vcf
+    fixed_count = sum(len(entries) for entries in fixed_by_pos.values())
     logging.info("Matching FASTA ambiguity codes at %d site(s).", fixed_count)
+    fixed_regions = Path(workdir, "fixed_regions.tsv")
+    fixed_regions.write_text(
+        "".join(f"{chrom}\t{pos}\t{pos}\n" for chrom, pos in fixed_by_pos),
+        encoding="utf-8",
+        newline="\n",
+    )
+    header = run_command(["bcftools", "view", "-h", vcf], capture_output=True).stdout
+    select_fixed = (
+        ["-R", str(fixed_regions), "-T", str(fixed_regions), "--targets-overlap", "0"]
+        if index_paths(vcf, "vcf")
+        else ["-T", str(fixed_regions), "--targets-overlap", "0"]
+    )
+    at_fixed = run_command(
+        ["bcftools", "view", "-H", *select_fixed, vcf],
+        capture_output=True,
+    ).stdout
+    fixed_vcf = str(Path(workdir, "ambiguous.vcf"))
+    with open(fixed_vcf, "w", encoding="utf-8", newline="\n") as dest:
+        dest.write(header)
+        for line in at_fixed.splitlines(keepends=True):
+            chrom, pos_s = line.split("\t", 2)[:2]
+            replacements = fixed_by_pos.get((chrom, int(pos_s)))
+            dest.write(replacements.get(line, line) if replacements else line)
     fixed_bcf = str(Path(workdir, "ambiguous.bcf"))
     rest = str(Path(workdir, "unambiguous.bcf"))
     out = str(Path(workdir, "prepared_fixed.bcf"))
-    write = ["--threads", threads, "-Ob", "--write-index", "-o"]
+    write = [*bcftools_thread_args(threads), "-Ob", "--write-index", "-o"]
     for cmd in (
         ["bcftools", "view", *write, fixed_bcf, fixed_vcf],
-        ["bcftools", "view", "--exclude", candidates, *write, rest, vcf],
+        [
+            "bcftools",
+            "view",
+            "-T",
+            f"^{fixed_regions}",
+            "--targets-overlap",
+            "0",
+            *write,
+            rest,
+            vcf,
+        ],
         ["bcftools", "concat", "--allow-overlaps", *write, out, rest, fixed_bcf],
     ):
         run_command(cmd, capture_output=True)

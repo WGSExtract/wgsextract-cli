@@ -456,7 +456,16 @@ def run_bam_subset(params: ReadsSubsetParams) -> None:
     try:
         with staged_alignment_output(out_file, indexed=False) as staged:
             run_command(
-                ["samtools", "view", "-bh", "-s", str(params.fraction), *base.cram_opt]
+                [
+                    "samtools",
+                    "view",
+                    "-bh",
+                    "-s",
+                    str(params.fraction),
+                    *base.cram_opt,
+                    "-@",
+                    base.threads,
+                ]
                 + (
                     ["-M", "-L", region]
                     if bed and region

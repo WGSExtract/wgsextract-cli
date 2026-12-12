@@ -11,11 +11,13 @@ from bisect import bisect_left, bisect_right
 from concurrent.futures import Future
 from functools import partial
 from pathlib import Path
+from threading import Event
 from typing import TYPE_CHECKING, Any, TextIO
 
 from wgsextract_cli.core import ultima
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
+from wgsextract_cli.core.bgzf import bgzip_command
 from wgsextract_cli.core.download_progress import CancelEvent
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.imputed_vcf import (
@@ -25,10 +27,16 @@ from wgsextract_cli.core.imputed_vcf import (
 )
 from wgsextract_cli.core.microarray.quality import quality_policy
 from wgsextract_cli.core.progress import ContigProgress
+from wgsextract_cli.core.resource_policy import (
+    bcftools_thread_args,
+    split_pipeline_threads,
+)
 from wgsextract_cli.core.results import warn
+from wgsextract_cli.core.stop import completed
 from wgsextract_cli.core.temp_directory import move_file, scratch_parent
 from wgsextract_cli.core.utils import (
     WGSExtractError,
+    popen,
     run_command,
     run_pipeline,
 )
@@ -226,7 +234,7 @@ def _prepare_vcf_target_tab_for_input(
             destination.write("\t".join(parts) + "\n")
 
     normalized_tab_gz = normalized_tab + ".gz"
-    run_command(["bgzip", "-f", normalized_tab])
+    run_command(bgzip_command("-f", normalized_tab))
     run_command(["tabix", "-f", "-s", "1", "-b", "2", "-e", "2", normalized_tab_gz])
     logging.info(
         "Normalized microarray target chromosome names to match input "
@@ -246,12 +254,12 @@ def process_chrom(
     mpileup_args: list[str],
     call_format_args: list[str] | None = None,
     cancel_event: CancelEvent | None = None,
-) -> tuple[str, int]:
-    """Call one chromosome; returns its annotated VCF and last deep site."""
+) -> tuple[str, tuple[int, ...]]:
+    """Call one chromosome; returns its annotated VCF and deep site positions."""
     logging.debug(f"Processing chromosome {chrom}...")
     annotated = str(Path(chrom_tmp_dir, f"{chrom}_ann.vcf.gz"))
     _call_annotated(
-        chrom,
+        ["-r", chrom],
         snp_file,
         annotated,
         f"Variant calling and annotation for {chrom}",
@@ -263,11 +271,11 @@ def process_chrom(
         call_format_args=call_format_args or [],
         cancel_event=cancel_event,
     )
-    return annotated, _last_deep_position(annotated)
+    return annotated, _deep_positions(annotated)
 
 
 def _call_annotated(
-    regions: str,
+    region_args: list[str],
     targets_file: str,
     output: str,
     description: str,
@@ -278,6 +286,7 @@ def _call_annotated(
     input_path: str,
     mpileup_args: list[str],
     call_format_args: list[str],
+    annotate_threads: int | str = 1,
     cancel_event: CancelEvent | None = None,
 ) -> None:
     # Keep both VCF text round-trips so QUAL rounding matches serial.
@@ -286,14 +295,25 @@ def _call_annotated(
             *targeted_genotype_pipeline(
                 input_path,
                 ref_fasta,
-                ["-r", regions],
+                region_args,
                 mpileup_args,
                 ploidy_args,
                 [*call_format_args, "-Ov"],
                 targets_file=targets_file,
             ),
-            ["bcftools", "annotate", "-a", ref_vcf_tab, "-c", "CHROM,POS,ID"]
-            + ["-Oz", "-o", output, "-"],
+            [
+                "bcftools",
+                "annotate",
+                *bcftools_thread_args(annotate_threads),
+                "-a",
+                ref_vcf_tab,
+                "-c",
+                "CHROM,POS,ID",
+                "-Oz",
+                "-o",
+                output,
+                "-",
+            ],
         ],
         stdout=subprocess.DEVNULL,
         description=description,
@@ -308,52 +328,219 @@ def _call_annotated(
 # Its INFO/DP counts every read before the base-quality filter, so it is never
 # below the number of bases sampled from.
 SUBSAMPLED_DEPTH = 255
+# Lead-in bases before each deep target site so mpileup's pileup depth cap
+# reproduces the exact reads kept by a full-chromosome serial scan.
+_DEEP_LEAD_IN = 10_000
 
 
-def _last_deep_position(vcf: str) -> int:
-    """The last site whose likelihoods depend on the random stream, or 0."""
+def _deep_positions(vcf: str) -> tuple[int, ...]:
+    """Sorted positions whose likelihoods depend on the random stream."""
     result = run_command(
         ["bcftools", "query", "-i", f"INFO/DP>{SUBSAMPLED_DEPTH}", "-f", "%POS\\n"]
         + [vcf],
         capture_output=True,
     )
-    return max(map(int, (result.stdout or "").split()), default=0)
+    return tuple(sorted({int(pos) for pos in (result.stdout or "").split()}))
 
 
-def _vcf_lines(vcf: str) -> tuple[list[str], list[str]]:
+def _deep_windows(
+    deep: dict[str, tuple[int, ...]], *, lead_in: int = _DEEP_LEAD_IN
+) -> dict[str, list[tuple[int, int]]]:
+    """Disjoint, merged 1-based lead-in windows covering every deep site."""
+    windows: dict[str, list[tuple[int, int]]] = {}
+    for chrom, positions in deep.items():
+        merged: list[tuple[int, int]] = []
+        for pos in positions:
+            start = max(1, pos - lead_in)
+            if merged and start <= merged[-1][1] + 1:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], pos))
+            else:
+                merged.append((start, pos))
+        windows[chrom] = merged
+    return windows
+
+
+def _record_info_dp(line: str) -> str | None:
+    fields = line.split("\t", 8)
+    if len(fields) < 8:
+        return None
+    for item in fields[7].split(";"):
+        if item.startswith("DP="):
+            return item[3:]
+    return None
+
+
+def _partition_vcf_records(
+    vcf: str, contigs: dict[str, list[tuple[int, int]]]
+) -> dict[str, list[str]]:
+    by_chrom: dict[str, list[str]] = {chrom: [] for chrom in contigs}
     with gzip.open(vcf, "rt", encoding="utf-8", newline="\n") as source:
-        lines = source.readlines()
-    split = next((i for i, line in enumerate(lines) if line[0] != "#"), len(lines))
-    return lines[:split], lines[split:]
+        for line in source:
+            if line.startswith("#"):
+                continue
+            chrom = line.split("\t", 1)[0]
+            if chrom in by_chrom:
+                by_chrom[chrom].append(line)
+    return by_chrom
 
 
-def _recall_deep_contigs(
-    deep: dict[str, int],
+def _verify_first_contig_windows(
+    chunk_path: str,
+    windows: list[tuple[int, int]],
+    replayed: list[str],
+    *,
+    verify_content: bool,
+) -> bool:
+    """Confirm the first deep contig's replay matches its worker (no rewrite)."""
+    w_idx = 0
+    r_idx = 0
+    with gzip.open(chunk_path, "rt", encoding="utf-8", newline="\n") as source:
+        for line in source:
+            if line.startswith("#"):
+                continue
+            pos = int(line.split("\t", 2)[1])
+            while w_idx < len(windows) and pos > windows[w_idx][1]:
+                w_idx += 1
+            if w_idx >= len(windows):
+                break
+            if pos < windows[w_idx][0]:
+                continue
+            if r_idx >= len(replayed):
+                return False
+            rep = replayed[r_idx]
+            r_idx += 1
+            if verify_content:
+                if rep != line:
+                    return False
+            elif int(rep.split("\t", 2)[1]) != pos:
+                return False
+    return r_idx == len(replayed)
+
+
+def _splice_contig_windows(
+    chrom: str,
+    chunk_path: str,
+    windows: list[tuple[int, int]],
+    replayed: list[str],
+    deep_set: frozenset[int],
+    work_dir: str,
+    *,
+    verify: bool,
+    bgzip_threads: int,
+    cancel_event: CancelEvent | None = None,
+    abort_event: Event | None = None,
+) -> tuple[bool, Path | None]:
+    """Stream-splice ``replayed`` records inside ``windows`` into a new BGZF."""
+    staged = Path(work_dir, f"{chrom}_deep.vcf.gz")
+    w_idx = 0
+    r_idx = 0
+    ok = True
+    with (
+        gzip.open(chunk_path, "rt", encoding="utf-8", newline="\n") as source,
+        staged.open("wb") as out_fh,
+        tempfile.TemporaryFile() as err_fh,
+    ):
+        proc = popen(
+            bgzip_command("-c", threads=bgzip_threads),
+            stdin=subprocess.PIPE,
+            stdout=out_fh,
+            stderr=err_fh,
+        )
+        assert proc.stdin is not None
+        try:
+            for line in source:
+                if (cancel_event is not None and cancel_event.is_set()) or (
+                    abort_event is not None and abort_event.is_set()
+                ):
+                    ok = False
+                    break
+                if line.startswith("#"):
+                    proc.stdin.write(line.encode("utf-8"))
+                    continue
+                pos = int(line.split("\t", 2)[1])
+                while w_idx < len(windows) and pos > windows[w_idx][1]:
+                    w_idx += 1
+                if (
+                    w_idx < len(windows)
+                    and windows[w_idx][0] <= pos <= windows[w_idx][1]
+                ):
+                    if r_idx >= len(replayed):
+                        ok = False
+                        break
+                    rep = replayed[r_idx]
+                    r_idx += 1
+                    if int(rep.split("\t", 2)[1]) != pos:
+                        ok = False
+                        break
+                    if verify:
+                        if pos in deep_set:
+                            if _record_info_dp(rep) != _record_info_dp(line):
+                                ok = False
+                                break
+                        elif rep != line:
+                            ok = False
+                            break
+                    proc.stdin.write(rep.encode("utf-8"))
+                else:
+                    proc.stdin.write(line.encode("utf-8"))
+            if ok and r_idx != len(replayed):
+                ok = False
+        except BaseException:
+            ok = False
+            raise
+        finally:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+            if not ok and proc.poll() is None:
+                proc.kill()
+            code = proc.wait()
+        if ok and code != 0:
+            err_fh.seek(0)
+            detail = err_fh.read().decode(errors="replace").strip()[-2000:]
+            staged.unlink(missing_ok=True)
+            raise WGSExtractError(
+                f"Compressing recalled deep sites on {chrom} failed (exit {code}): {detail}"
+            )
+    if not ok:
+        staged.unlink(missing_ok=True)
+        return False, None
+    return True, staged
+
+
+def _replay_deep_windows(
+    deep: dict[str, tuple[int, ...]],
+    windows: dict[str, list[tuple[int, int]]],
     chunks: dict[str, str],
     work_dir: str,
     *,
+    tag: str,
+    verify: bool,
+    workers: int,
+    threads: str,
     ref_fasta: str,
     ref_vcf_tab: str,
     ploidy_args: list[str],
     input_path: str,
     mpileup_args: list[str],
     call_format_args: list[str],
-) -> None:
-    """Make per-contig calls identical to one stream.
-
-    A contig worker restarts bcftools' subsampling stream, so its deep sites
-    differ from a serial run once an earlier contig has drawn from that stream.
-    Only deep sites draw from it, so one process over every contig with a deep
-    site, in alignment order and each up to its last deep site, consumes the
-    stream exactly as the serial run does. Every other site is already exact.
-    """
-    logging.info(
-        f"Recalling deep sites on {len(deep)} contigs to match serial calling."
+    cancel_event: CancelEvent | None = None,
+) -> tuple[bool, str | None]:
+    """Replay ``windows`` in one stream and parallel-splice into ``chunks``."""
+    regions_file = Path(work_dir, f"deep_{tag}_regions.tsv")
+    regions_file.write_text(
+        "".join(
+            f"{chrom}\t{start}\t{end}\n"
+            for chrom, spans in windows.items()
+            for start, end in spans
+        ),
+        encoding="utf-8",
+        newline="\n",
     )
-    regions = ",".join(f"{chrom}:1-{last}" for chrom, last in deep.items())
-    annotated = str(Path(work_dir, "deep_ann.vcf.gz"))
+    annotated = str(Path(work_dir, f"deep_{tag}_ann.vcf.gz"))
     _call_annotated(
-        regions,
+        ["-R", str(regions_file)],
         ref_vcf_tab,
         annotated,
         "Variant calling and annotation for deep sites",
@@ -363,27 +550,159 @@ def _recall_deep_contigs(
         input_path=input_path,
         mpileup_args=mpileup_args,
         call_format_args=call_format_args,
+        annotate_threads=threads,
+        cancel_event=cancel_event,
     )
-    by_chrom: dict[str, list[str]] = {chrom: [] for chrom in deep}
-    for line in _vcf_lines(annotated)[1]:
-        by_chrom[line.split("\t", 1)[0]].append(line)
+    by_chrom = _partition_vcf_records(annotated, windows)
+    chroms = list(deep)
+    first_chrom = chroms[0]
+    to_splice = chroms[1:]
+    splice_workers = max(1, min(workers, len(chroms)))
+    per_worker_bgzip = max(1, int(threads) // max(1, min(workers, len(to_splice))))
+    staged_paths: dict[str, Path] = {}
+    failed_chrom: str | None = None
+    abort = Event()
 
-    for chrom, last in deep.items():
-        header, records = _vcf_lines(chunks[chrom])
-        tail = next(
-            (i for i, line in enumerate(records) if int(line.split("\t", 2)[1]) > last),
-            len(records),
-        )
-        positions = [line.split("\t", 2)[1] for line in records[:tail]]
-        if positions != [line.split("\t", 2)[1] for line in by_chrom[chrom]]:
-            raise WGSExtractError(
-                f"Recalling deep sites on {chrom} produced different sites."
+    with ContextThreadPoolExecutor(max_workers=splice_workers) as executor:
+        futures: dict[Future[tuple[bool, Path | None]], str] = {}
+        futures[
+            executor.submit(
+                lambda: (
+                    _verify_first_contig_windows(
+                        chunks[first_chrom],
+                        windows[first_chrom],
+                        by_chrom[first_chrom],
+                        verify_content=verify,
+                    ),
+                    None,
+                )
             )
-        merged = str(Path(work_dir, f"{chrom}_deep.vcf"))
-        with open(merged, "w", encoding="utf-8", newline="\n") as destination:
-            destination.writelines([*header, *by_chrom[chrom], *records[tail:]])
-        run_command(["bgzip", "-f", merged])
-        move_file(merged + ".gz", chunks[chrom])
+        ] = first_chrom
+        for chrom in to_splice:
+            futures[
+                executor.submit(
+                    _splice_contig_windows,
+                    chrom,
+                    chunks[chrom],
+                    windows[chrom],
+                    by_chrom[chrom],
+                    frozenset(deep[chrom]),
+                    work_dir,
+                    verify=verify,
+                    bgzip_threads=per_worker_bgzip,
+                    cancel_event=cancel_event,
+                    abort_event=abort,
+                )
+            ] = chrom
+        try:
+            for future in completed(futures):
+                chrom = futures[future]
+                ok, staged = future.result()
+                if not ok:
+                    failed_chrom = failed_chrom or chrom
+                    abort.set()
+                elif staged is not None:
+                    staged_paths[chrom] = staged
+        except BaseException:
+            abort.set()
+            for future in futures:
+                future.cancel()
+            for staged in staged_paths.values():
+                staged.unlink(missing_ok=True)
+            raise
+
+    if failed_chrom is not None:
+        for staged in staged_paths.values():
+            staged.unlink(missing_ok=True)
+        return False, failed_chrom
+
+    # Commit in deterministic alignment order.
+    for chrom in to_splice:
+        move_file(str(staged_paths[chrom]), chunks[chrom])
+    return True, None
+
+
+def _recall_deep_contigs(
+    deep: dict[str, tuple[int, ...]],
+    chunks: dict[str, str],
+    work_dir: str,
+    *,
+    ref_fasta: str,
+    ref_vcf_tab: str,
+    ploidy_args: list[str],
+    input_path: str,
+    mpileup_args: list[str],
+    call_format_args: list[str],
+    workers: int = 1,
+    threads: str = "1",
+    cancel_event: CancelEvent | None = None,
+) -> None:
+    """Make per-contig calls identical to one stream.
+
+    A contig worker restarts bcftools' subsampling stream, so its deep sites
+    differ from a serial run once an earlier contig has drawn from that stream.
+    Only deep sites draw from it, so one process replays merged lead-in windows
+    around the deep target sites in alignment order, verifies parity with the
+    per-contig workers, and splices the updated records in parallel. If any
+    window disagrees with the workers, falls back to replaying each deep contig
+    from base 1 through its last deep site.
+    """
+    windows = _deep_windows(deep)
+    window_count = sum(len(spans) for spans in windows.values())
+    window_bases = sum(
+        end - start + 1 for spans in windows.values() for start, end in spans
+    )
+    logging.info(
+        f"Recalling {window_count} deep-site window(s) ({window_bases:,} bp) "
+        f"across {len(deep)} contigs to match serial calling."
+    )
+    ok, _ = _replay_deep_windows(
+        deep,
+        windows,
+        chunks,
+        work_dir,
+        tag="windows",
+        verify=True,
+        workers=workers,
+        threads=threads,
+        ref_fasta=ref_fasta,
+        ref_vcf_tab=ref_vcf_tab,
+        ploidy_args=ploidy_args,
+        input_path=input_path,
+        mpileup_args=mpileup_args,
+        call_format_args=call_format_args,
+        cancel_event=cancel_event,
+    )
+    if ok:
+        return
+    if cancel_event is not None and cancel_event.is_set():
+        return
+    logging.warning(
+        "Deep-site replay windows disagreed with per-contig calls; "
+        f"replaying {len(deep)} deep contigs up to their last deep site."
+    )
+    full_windows = {chrom: [(1, positions[-1])] for chrom, positions in deep.items()}
+    ok, failed_chrom = _replay_deep_windows(
+        deep,
+        full_windows,
+        chunks,
+        work_dir,
+        tag="full",
+        verify=False,
+        workers=workers,
+        threads=threads,
+        ref_fasta=ref_fasta,
+        ref_vcf_tab=ref_vcf_tab,
+        ploidy_args=ploidy_args,
+        input_path=input_path,
+        mpileup_args=mpileup_args,
+        call_format_args=call_format_args,
+        cancel_event=cancel_event,
+    )
+    if not ok:
+        raise WGSExtractError(
+            f"Recalling deep sites on {failed_chrom} produced different sites."
+        )
 
 
 # Reference-block ALTs: GATK, DeepVariant/bcftools, DRAGEN.
@@ -450,6 +769,7 @@ def _expand_gvcf_targets(
     ref_fasta: str,
     selection: list[str],
     outdir: str,
+    threads: str = "1",
     trim_alt_alleles: bool = True,
     sample: str | None = None,
     original_ref_vcf_tab: str | None = None,
@@ -573,10 +893,25 @@ def _expand_gvcf_targets(
                     fields[3], fields[7] = next(bases), "."
                     line = "\t".join(fields)
                 out.write(line)
+        sort_t, view_t = split_pipeline_threads(threads, (1, 3))
         run_pipeline(
             [
-                ["bcftools", "sort", "-T", work, "-Ou", str(filled)],
-                ["bcftools", "view", "--targets-file", ref_vcf_tab]
+                [
+                    "bcftools",
+                    "sort",
+                    *bcftools_thread_args(sort_t),
+                    "-T",
+                    work,
+                    "-Ou",
+                    str(filled),
+                ],
+                [
+                    "bcftools",
+                    "view",
+                    *bcftools_thread_args(view_t),
+                    "--targets-file",
+                    ref_vcf_tab,
+                ]
                 + ["--targets-overlap", "1", "-Oz", "-o", out_vcf, "-"],
             ],
             description="gVCF target expansion",
@@ -584,7 +919,9 @@ def _expand_gvcf_targets(
     return ref_vcf_tab
 
 
-def _no_call_low_confidence_imputed(vcf: str, outdir: str, base_name: str) -> str:
+def _no_call_low_confidence_imputed(
+    vcf: str, outdir: str, base_name: str, *, threads: str = "1"
+) -> str:
     """For a `call impute` VCF, its low-confidence genotypes as no-calls: left
     out, the kit would fill them in as homozygous reference."""
     header = run_command(["bcftools", "view", "-h", vcf], capture_output=True)
@@ -601,7 +938,7 @@ def _no_call_low_confidence_imputed(vcf: str, outdir: str, base_name: str) -> st
     )
     out = str(Path(outdir, f"{base_name}_imputed_hits.vcf.gz"))
     run_command(
-        ["bcftools", "filter", "--set-GTs", ".", "-e",
+        ["bcftools", "filter", *bcftools_thread_args(threads), "--set-GTs", ".", "-e",
          f'FILTER~"{LOW_CONFIDENCE_FILTER}"', "-Oz", "-o", out, vcf]
     )  # fmt: skip
     ensure_vcf_indexed(out)
@@ -677,6 +1014,7 @@ def _prepare_microarray_vcf(
                     ref_fasta=ref_fasta,
                     selection=region_args,
                     outdir=outdir,
+                    threads=threads,
                     trim_alt_alleles=False,
                     sample=sample,
                     original_ref_vcf_tab=original_ref_vcf_tab,
@@ -695,7 +1033,9 @@ def _prepare_microarray_vcf(
                 ensure_sample_vcf_indexed(Path(hit_vcf))
             else:
                 ensure_vcf_indexed(hit_vcf)
-            hit_vcf = _no_call_low_confidence_imputed(hit_vcf, outdir, base_name)
+            hit_vcf = _no_call_low_confidence_imputed(
+                hit_vcf, outdir, base_name, threads=threads
+            )
 
             # Step 2: Since we need a complete file for the templates, we'll
             # handle the "Reference Filling" during the extraction to CombinedKit.txt
@@ -708,8 +1048,19 @@ def _prepare_microarray_vcf(
             # to ensure RSIDs match our master tab file
             annotated_vcf = str(Path(outdir, f"{base_name}_annotated.vcf.gz"))
             run_command(
-                ["bcftools", "annotate", "-a", ref_vcf_tab, "-c", "CHROM,POS,ID"]
-                + ["-Oz", "-o", annotated_vcf, out_vcf]
+                [
+                    "bcftools",
+                    "annotate",
+                    *bcftools_thread_args(threads),
+                    "-a",
+                    ref_vcf_tab,
+                    "-c",
+                    "CHROM,POS,ID",
+                    "-Oz",
+                    "-o",
+                    annotated_vcf,
+                    out_vcf,
+                ]
             )
             out_vcf = annotated_vcf
             ensure_vcf_indexed(out_vcf)
@@ -718,8 +1069,6 @@ def _prepare_microarray_vcf(
             raise WGSExtractError(f"Microarray VCF extraction failed: {e}") from e
 
     elif contigs := _parallel_contigs(params, threads, ref_vcf_tab, input_chroms):
-        from threading import Event
-
         workers = min(int(threads), len(contigs))
         logging.info(
             f"Calling {len(contigs)} chromosomes in parallel with {workers} workers..."
@@ -762,7 +1111,7 @@ def _prepare_microarray_vcf(
                         future.cancel()
                     raise
             vcf_chunks = {chrom: path for chrom, (path, _) in results.items()}
-            deep = {chrom: last for chrom, (_, last) in results.items() if last}
+            deep = {chrom: pos for chrom, (_, pos) in results.items() if pos}
             # The first contig with a deep site starts the stream as serial does.
             if len(deep) > 1:
                 _recall_deep_contigs(
@@ -775,6 +1124,9 @@ def _prepare_microarray_vcf(
                     input_path=str(params.input),
                     mpileup_args=mpileup_args,
                     call_format_args=call_format_args,
+                    workers=workers,
+                    threads=threads,
+                    cancel_event=stop,
                 )
 
             logging.info(f"Merging {len(vcf_chunks)} chromosome VCFs...")
@@ -783,6 +1135,7 @@ def _prepare_microarray_vcf(
                 [
                     "bcftools",
                     "concat",
+                    *bcftools_thread_args(threads),
                     "--verbosity",
                     "0",
                     "-Oz",
@@ -819,8 +1172,19 @@ def _prepare_microarray_vcf(
             logging.info(f"Annotating VCF with RSIDs from {ref_vcf_tab}...")
             start_ann = time.time()
             run_command(
-                ["bcftools", "annotate", "-a", ref_vcf_tab, "-c", "CHROM,POS,ID"]
-                + ["-Oz", "-o", annotated_vcf, out_vcf]
+                [
+                    "bcftools",
+                    "annotate",
+                    *bcftools_thread_args(threads),
+                    "-a",
+                    ref_vcf_tab,
+                    "-c",
+                    "CHROM,POS,ID",
+                    "-Oz",
+                    "-o",
+                    annotated_vcf,
+                    out_vcf,
+                ]
             )
             out_vcf = annotated_vcf
             ensure_vcf_indexed(out_vcf)

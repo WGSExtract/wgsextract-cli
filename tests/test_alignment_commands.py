@@ -1075,3 +1075,48 @@ def test_pair_stem_drops_only_the_mate_marker(stem, expected):
     from wgsextract_cli.core.genome_library import pair_stem
 
     assert pair_stem(stem) == expected
+
+
+def test_2642_piped_samtools_stages_split_thread_budget(tmp_path):
+    from wgsextract_cli.commands._extract_helpers import _fastq_stages
+    from wgsextract_cli.commands.alignment.output import _sort_and_mark_stages
+
+    bam = tmp_path / "in.bam"
+    bam.write_bytes(b"")
+    file_stages = _fastq_stages(
+        bam,
+        tmp_path / "r1.fastq.gz",
+        tmp_path / "r2.fastq.gz",
+        threads="16",
+        memory="1G",
+        temporary=str(tmp_path),
+        singletons=tmp_path / "single.fq",
+    )
+    file_threads = [int(stage[stage.index("-@") + 1]) for stage in file_stages]
+    assert sum(file_threads) == 16
+    assert file_threads[1] <= 2
+
+    stream_stages = _fastq_stages(
+        bam,
+        "-",
+        "-",
+        threads="4",
+        memory="1G",
+        temporary=str(tmp_path),
+        singletons=tmp_path / "single.fq",
+    )
+    stream_threads = [int(stage[stage.index("-@") + 1]) for stage in stream_stages]
+    assert stream_threads == [2, 1, 1]
+
+    markdup_stages = _sort_and_mark_stages(
+        str(tmp_path / "out.bam"),
+        threads="12",
+        memory="512M",
+        fmt="BAM",
+        ref=str(tmp_path / "ref.fa"),
+        input_bytes=1024,
+    )
+    markdup_threads = [int(stage[stage.index("-@") + 1]) for stage in markdup_stages]
+    assert "fixmate" in markdup_stages[0]
+    assert markdup_threads[0] <= 2
+    assert sum(markdup_threads) == 12

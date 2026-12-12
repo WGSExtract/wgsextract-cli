@@ -14,11 +14,9 @@ from typing import IO, TYPE_CHECKING
 if TYPE_CHECKING:
     from _typeshed import WriteableBuffer
 
-from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.download_progress import CancelEvent
-from wgsextract_cli.core.execution_context import context_thread, current
-from wgsextract_cli.core.resource_policy import get_resource_threads
-from wgsextract_cli.core.thread_count import parse_thread_count
+from wgsextract_cli.core.execution_context import context_thread
+from wgsextract_cli.core.resource_policy import configured_compression_threads
 from wgsextract_cli.core.utils import WGSExtractError, popen, wait_with_cancel
 
 _GZIP_MAGIC = b"\x1f\x8b"
@@ -26,14 +24,7 @@ _GZIP_MAGIC = b"\x1f\x8b"
 
 def bgzip_command(*args: str, threads: int | str | None = None) -> list[str]:
     """Build a compression command for a writer not already sharded."""
-    if threads is None:
-        threads = current().compression_threads
-    if threads is None:
-        try:
-            threads = parse_thread_count(settings.get("cpu_threads"))
-        except ValueError:
-            pass  # An invalid config default falls back to auto, as in the CLI.
-    count = get_resource_threads(threads, stage="compression")
+    count = configured_compression_threads(threads)
     return ["bgzip", *(["-@", count] if int(count) > 1 else []), *args]
 
 

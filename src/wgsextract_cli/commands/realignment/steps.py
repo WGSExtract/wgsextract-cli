@@ -610,9 +610,14 @@ def _run_steps(
         align_decision = journal.decide(align_step)
         mapper = align_cmd.align_minimap2 if minimap2 else align_cmd.align_bwa
         try:
+            # Cap upstream decode/collate/fastq threads so the concurrent
+            # aligner and downstream sorter keep the CPU budget.
+            stream_threads = str(
+                max(1, min(4, stage_thread_plan(job.threads).compression // 2))
+            )
             with paired_fastq_stream(
                 job.input,
-                threads=str(stage_thread_plan(job.threads).compression),
+                threads=stream_threads,
                 memory=memory,
                 memory_threads=threads,
                 temp_parent=outdir,

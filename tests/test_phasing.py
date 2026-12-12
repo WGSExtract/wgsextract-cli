@@ -532,3 +532,51 @@ def test_several_regions_are_tagged_and_nothing_else(aligned, tmp_path, phaser):
     assert {n.split("\t")[0] for n in names} == {
         line.split("\t")[0] for line in overlapping.splitlines()
     }
+
+
+def test_2642_phasing_threads_and_piped_whatshap_sort(tmp_path, monkeypatch):
+    from wgsextract_cli.commands.call import phasing
+
+    pipes: list[list[list[str]]] = []
+    cmds: list[list[str]] = []
+
+    def fake_pipeline(stages, **_kw):
+        pipes.append([[str(c) for c in s] for s in stages])
+
+    def fake_command(cmd, **_kw):
+        cmds.append([str(c) for c in cmd])
+        return subprocess.CompletedProcess(cmd, 0, stdout="1\n", stderr="")
+
+    monkeypatch.setattr(phasing, "run_pipeline", fake_pipeline)
+    monkeypatch.setattr(phasing, "run_command", fake_command)
+    monkeypatch.setattr(phasing, "ensure_vcf_indexed", lambda _p: None)
+
+    phasing.prepare_vcf(
+        str(tmp_path / "in.vcf.gz"),
+        "HG002",
+        None,
+        str(tmp_path / "prepared.vcf.gz"),
+        threads=8,
+    )
+    view_cmd, ann_cmd = pipes[-1]
+    assert int(view_cmd[view_cmd.index("--threads") + 1]) == 2
+    assert int(ann_cmd[ann_cmd.index("--threads") + 1]) == 6
+
+    pipes.clear()
+    monkeypatch.setattr(phasing, "contig_batches", lambda _v, _t: [["chr1"], ["chr2"]])
+    phasing.run_whatshap(
+        str(tmp_path / "prepared.vcf.gz"),
+        str(tmp_path / "reads.bam"),
+        str(tmp_path / "ref.fa"),
+        "HG002",
+        8,
+        str(tmp_path),
+        str(tmp_path / "phased.vcf.gz"),
+    )
+    merge_stages = pipes[-1]
+    assert "concat" in merge_stages[0] and "-Ou" in merge_stages[0]
+    assert "sort" in merge_stages[1] and merge_stages[1][-1] == "-"
+    c_t = int(merge_stages[0][merge_stages[0].index("--threads") + 1])
+    s_t = int(merge_stages[1][merge_stages[1].index("--threads") + 1])
+    assert (c_t, s_t) == (2, 6)
+    assert not (tmp_path / "concat.bcf").exists()
