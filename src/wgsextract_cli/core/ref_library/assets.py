@@ -601,13 +601,15 @@ def find_fasta_by_signature(
     expected_chry_m5: str | None = None
     chm13_sig = "ed9f80c8e04c461cba35dd1b85a2e2e8"
     chm13_variants = frozenset({"chm13v2.0_maskedY.fa.gz", "chm13v2.0.fa.gz"})
+    from wgsextract_cli.core.ref_library.models import (
+        CHM13_CHRY_MASKED_MD5,
+        CHM13_CHRY_UNMASKED_MD5,
+        _chm13_v2_variant_for_name,
+        identify_reference,
+    )
+
     if header:
         from wgsextract_cli.core.ref_library.mitochondrial import header_md5
-        from wgsextract_cli.core.ref_library.models import (
-            CHM13_CHRY_MASKED_MD5,
-            CHM13_CHRY_UNMASKED_MD5,
-            identify_reference,
-        )
 
         identified = identify_reference(header, signature)
         if identified and identified.fasta:
@@ -624,13 +626,15 @@ def find_fasta_by_signature(
             if fasta_signature(candidate, probe=probe) != signature:
                 continue
             cand_name = Path(candidate).name
+            cand_variant = _chm13_v2_variant_for_name(cand_name)
+            cand_canonical = cand_variant[1] if cand_variant else cand_name
             if ambiguous_chm13:
-                ambiguous_matches.setdefault(cand_name, candidate)
+                ambiguous_matches.setdefault(cand_canonical, candidate)
                 continue
-            if not preferred or cand_name == preferred:
+            if not preferred or cand_name == preferred or cand_canonical == preferred:
                 return candidate
             if strict_chm13:
-                if cand_name in chm13_variants:
+                if cand_canonical in chm13_variants:
                     continue  # Never return the opposite masked/unmasked CHM13 variant.
                 if expected_chry_m5 and _candidate_confirms_chry_m5(
                     candidate, expected_chry_m5, probe

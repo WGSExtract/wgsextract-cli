@@ -59,10 +59,16 @@ def resolve_reference(
     ref_path: PathInput | None,
     md5_sig: str | None,
     input_path: PathInput | None = None,
+    *,
+    header: str | None = None,
 ) -> str | None:
     """Find specific .fa.gz from directory or direct path."""
     lib = ReferenceLibrary(
-        ref_path, md5_sig, skip_full_search=True, input_path=input_path
+        ref_path,
+        md5_sig,
+        skip_full_search=True,
+        input_path=input_path,
+        header=header,
     )
     return lib.fasta or (fspath(ref_path) if ref_path is not None else None)
 

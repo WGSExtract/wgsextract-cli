@@ -113,6 +113,25 @@ def _header_reference_names(header: str) -> set[str]:
     return names
 
 
+def _chm13_v2_variant_for_name(filename: str) -> tuple[str, str] | None:
+    """Map a CHM13 v2.0 FASTA filename (compressed or uncompressed) to its
+    catalog (code, final) pair, or None if it does not name one."""
+    stem = Path(filename).name.lower()
+    for suffix in (".gz", ".bgz"):
+        if stem.endswith(suffix):
+            stem = stem[: -len(suffix)]
+            break
+    for suffix in (".fa", ".fna", ".fasta"):
+        if stem.endswith(suffix):
+            stem = stem[: -len(suffix)]
+            break
+    if stem == "chm13v2.0_maskedy":
+        return "T2Tv20", "chm13v2.0_maskedY.fa.gz"
+    if stem == "chm13v2.0":
+        return "T2Tv20u", "chm13v2.0.fa.gz"
+    return None
+
+
 def _disambiguate_chm13_v2(header: str, reference_fasta: str | None) -> tuple[str, str]:
     """Distinguish masked (T2Tv20) from unmasked (T2Tv20u) CHM13 v2.0 when
     chrY sequence MD5 or an explicit FASTA name identifies one; otherwise
@@ -123,18 +142,16 @@ def _disambiguate_chm13_v2(header: str, reference_fasta: str | None) -> tuple[st
     if chry_md5 == CHM13_CHRY_UNMASKED_MD5:
         return "T2Tv20u", "chm13v2.0.fa.gz"
     if reference_fasta:
-        ref_name = Path(reference_fasta).name
-        if ref_name == "chm13v2.0_maskedY.fa.gz":
-            return "T2Tv20", "chm13v2.0_maskedY.fa.gz"
-        if ref_name == "chm13v2.0.fa.gz":
-            return "T2Tv20u", "chm13v2.0.fa.gz"
-    header_names = _header_reference_names(header)
-    has_masked = "chm13v2.0_maskedY.fa.gz" in header_names
-    has_unmasked = "chm13v2.0.fa.gz" in header_names
-    if has_masked and not has_unmasked:
-        return "T2Tv20", "chm13v2.0_maskedY.fa.gz"
-    if has_unmasked and not has_masked:
-        return "T2Tv20u", "chm13v2.0.fa.gz"
+        variant = _chm13_v2_variant_for_name(reference_fasta)
+        if variant is not None:
+            return variant
+    header_variants = {
+        variant
+        for name in _header_reference_names(header)
+        if (variant := _chm13_v2_variant_for_name(name)) is not None
+    }
+    if len(header_variants) == 1:
+        return next(iter(header_variants))
     return "T2T CHM13", ""
 
 

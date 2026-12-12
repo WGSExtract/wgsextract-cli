@@ -452,7 +452,9 @@ class ReferenceLibrary:
             and self._probe is None
             and self.md5 == "ed9f80c8e04c461cba35dd1b85a2e2e8"
             and self.input_path
-            and self.input_path.lower().endswith((".bam", ".cram"))
+            and self.input_path.lower().endswith(
+                (".bam", ".cram", ".vcf", ".vcf.gz", ".bcf")
+            )
             and Path(self.input_path).is_file()
         ):
             from wgsextract_cli.core.alignment.metadata import get_bam_header

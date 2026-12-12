@@ -374,6 +374,16 @@ def test_2626_chm13_v2_disambiguates_unmasked_cram_and_preserves_ambiguity():
     from_ur = catalog_genome_for(ur_unmasked_header, sig)
     assert from_ur is not None and from_ur["code"] == "T2Tv20u"
 
+    # Uncompressed .fa stems preserve masked/unmasked CHM13 v2.0 identity.
+    uncompressed_unmasked = identify_reference(
+        "@SQ\tSN:chr1\tLN:248387328\tUR:file:///refs/chm13v2.0.fa\n", sig
+    )
+    assert uncompressed_unmasked is not None and uncompressed_unmasked.name == "T2Tv20u"
+    uncompressed_masked = identify_reference(
+        "", sig, reference_fasta="/refs/chm13v2.0_maskedY.fa"
+    )
+    assert uncompressed_masked is not None and uncompressed_masked.name == "T2Tv20"
+
     assert catalog_genome_for(ambiguous_header, sig) is None
     ambiguous_model = identify_reference(ambiguous_header, sig)
     assert ambiguous_model is not None
@@ -483,6 +493,20 @@ def test_2626_both_chm13_variants_installed_selects_matching_chrY_m5(
         str(tmp_path), sig, skip_full_search=True, input_path=str(cram)
     )
     assert lib.fasta == str(masked)
+
+    # VCF/BCF inputs also read disambiguating headers outside probe mode.
+    vcf = tmp_path / "sample.vcf.gz"
+    vcf.write_bytes(b"VCF")
+    vcf_lib = ReferenceLibrary(
+        str(tmp_path), sig, skip_full_search=True, input_path=str(vcf)
+    )
+    assert vcf_lib.fasta == str(masked)
+
+    # resolve_reference forwards header without requiring input_path.
+    from wgsextract_cli.core.variant_files import resolve_reference
+
+    assert resolve_reference(tmp_path, sig, header=masked_hdr) == str(masked)
+    assert resolve_reference(tmp_path, sig, header=unmasked_hdr) == str(unmasked)
 
     # Probe mode uses the supplied header without launching samtools, even without input_path.
     def _no_samtools(_path):
