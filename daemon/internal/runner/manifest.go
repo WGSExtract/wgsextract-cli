@@ -1,0 +1,436 @@
+package runner
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// BundleManifest represents a Classic bundle manifest.json (with resolved pages/*.json).
+type BundleManifest struct {
+	ID                      string              `json:"id"`
+	Version                 string              `json:"version,omitempty"`
+	DefaultUsersWorkspace   string              `json:"defaultUsersWorkspace,omitempty"`
+	DisplayName             string              `json:"displayName,omitempty"`
+	Summary                 string              `json:"summary,omitempty"`
+	DefaultLocalizationCode string              `json:"defaultLocalizationCode,omitempty"`
+	HideBundleLoader        bool                `json:"hideBundleLoader,omitempty"`
+	Setup                   *SetupSection       `json:"setup,omitempty"`
+	Uninstall               *UninstallSection   `json:"uninstall,omitempty"`
+	ResultDocument          *ResultDocumentSpec `json:"resultDocument,omitempty"`
+	JobServer               *JobServerSpec      `json:"jobServer,omitempty"`
+	Pages                   []BundlePage        `json:"pages,omitempty"`
+	PageFiles               []string            `json:"pageFiles,omitempty"`
+	Raw                     map[string]any      `json:"-"`
+}
+
+// SetupSection describes manifest.setup.
+type SetupSection struct {
+	InitialInstallSizeGB float64            `json:"initialInstallSizeGB,omitempty"`
+	ProblemReport        *ProblemReportSpec `json:"problemReport,omitempty"`
+	Steps                []SetupStep        `json:"steps,omitempty"`
+}
+
+// ProblemReportSpec describes manifest.setup.problemReport.
+type ProblemReportSpec struct {
+	URL   string `json:"url"`
+	Field string `json:"field,omitempty"`
+}
+
+// UninstallSection describes manifest.uninstall.
+type UninstallSection struct {
+	Steps []SetupStep `json:"steps,omitempty"`
+}
+
+// JobServerSpec describes manifest.jobServer.
+type JobServerSpec struct {
+	Command               CommandSpec `json:"command"`
+	StartupTimeoutSeconds float64     `json:"startupTimeoutSeconds,omitempty"`
+}
+
+// BundlePage represents a Classic manifest page.
+type BundlePage struct {
+	ID       string        `json:"id"`
+	Title    string        `json:"title,omitempty"`
+	Summary  string        `json:"summary,omitempty"`
+	Sections []PageSection `json:"sections,omitempty"`
+}
+
+// PageSection represents a section within a BundlePage.
+type PageSection struct {
+	ID         string          `json:"id"`
+	Title      string          `json:"title,omitempty"`
+	DataSource *DataSourceSpec `json:"dataSource,omitempty"`
+	Controls   []ControlSpec   `json:"controls,omitempty"`
+	Actions    []ActionSpec    `json:"actions,omitempty"`
+}
+
+// ControlSpec represents a UI control in a PageSection.
+type ControlSpec struct {
+	ID         string          `json:"id"`
+	Kind       string          `json:"kind,omitempty"`
+	Label      string          `json:"label,omitempty"`
+	Multiple   bool            `json:"multiple,omitempty"`
+	ConfigFile *ConfigFileSpec `json:"configFile,omitempty"`
+	Settings   []ConfigSetting `json:"settings,omitempty"`
+	DataSource *DataSourceSpec `json:"dataSource,omitempty"`
+	RowActions []ActionSpec    `json:"rowActions,omitempty"`
+}
+
+// ConfigFileSpec describes control.configFile.
+type ConfigFileSpec struct {
+	Path string `json:"path"`
+}
+
+// ConfigSetting represents a setting within a configEditor control.
+type ConfigSetting struct {
+	ID         string          `json:"id"`
+	Key        string          `json:"key,omitempty"`
+	Kind       string          `json:"kind,omitempty"`
+	Label      string          `json:"label,omitempty"`
+	Value      any             `json:"value,omitempty"`
+	DataSource *DataSourceSpec `json:"dataSource,omitempty"`
+}
+
+// ManifestLocation addresses a section, control, or config setting in a manifest.
+type ManifestLocation struct {
+	PageID    string `json:"pageID"`
+	SectionID string `json:"sectionID"`
+	ControlID string `json:"controlID,omitempty"`
+	SettingID string `json:"settingID,omitempty"`
+}
+
+// ActionReference identifies a section action or control row action in a manifest.
+type ActionReference struct {
+	PageID    string `json:"pageID"`
+	SectionID string `json:"sectionID"`
+	ControlID string `json:"controlID,omitempty"`
+	ActionID  string `json:"actionID"`
+}
+
+// LocationKey produces a canonical map key for a ManifestLocation, matching manifest-lookup.ts.
+func LocationKey(loc ManifestLocation) string {
+	var ctrl, setting any
+	if loc.ControlID != "" {
+		ctrl = loc.ControlID
+	}
+	if loc.SettingID != "" {
+		setting = loc.SettingID
+	}
+	b, _ := json.Marshal([]any{loc.PageID, loc.SectionID, ctrl, setting})
+	return string(b)
+}
+
+// IsSafePageFileName validates a manifest page filename (no path traversal or slashes, .json suffix).
+func IsSafePageFileName(name string) bool {
+	if name == "" || !strings.HasSuffix(name, ".json") {
+		return false
+	}
+	if strings.ContainsAny(name, `/\`) || name == ".." || strings.Contains(name, "..") {
+		return false
+	}
+	return true
+}
+
+// StripJSONComments removes // line comments and /* */ block comments outside JSON string literals
+// so JSONC bundle manifests (such as gui/examples/WGSExtract/manifest.json) parse cleanly.
+func StripJSONComments(input []byte) []byte {
+	var out bytes.Buffer
+	out.Grow(len(input))
+	inString := false
+	escaped := false
+	for i := 0; i < len(input); i++ {
+		c := input[i]
+		if inString {
+			out.WriteByte(c)
+			if escaped {
+				escaped = false
+			} else if c == '\\' {
+				escaped = true
+			} else if c == '"' {
+				inString = false
+			}
+			continue
+		}
+		if c == '"' {
+			inString = true
+			out.WriteByte(c)
+			continue
+		}
+		if c == '/' && i+1 < len(input) {
+			next := input[i+1]
+			if next == '/' {
+				i += 2
+				for i < len(input) && input[i] != '\n' {
+					i++
+				}
+				if i < len(input) && input[i] == '\n' {
+					out.WriteByte('\n')
+				}
+				continue
+			}
+			if next == '*' {
+				i += 2
+				for i+1 < len(input) && !(input[i] == '*' && input[i+1] == '/') {
+					if input[i] == '\n' {
+						out.WriteByte('\n')
+					}
+					i++
+				}
+				if i+1 < len(input) {
+					i++ // skip '/'
+				}
+				continue
+			}
+		}
+		out.WriteByte(c)
+	}
+	return out.Bytes()
+}
+
+// LoadManifestFromRoot loads and parses manifest.json (including JSONC comments and external pages/*.json)
+// from bundleRoot.
+func LoadManifestFromRoot(bundleRoot string) (*BundleManifest, error) {
+	if bundleRoot == "" {
+		return nil, errors.New("bundle root is empty")
+	}
+	manifestPath := filepath.Join(bundleRoot, "manifest.json")
+	rawBytes, err := os.ReadFile(manifestPath)
+	if err != nil {
+		return nil, fmt.Errorf("read manifest.json: %w", err)
+	}
+	cleaned := StripJSONComments(rawBytes)
+
+	var rawDoc map[string]any
+	if err := json.Unmarshal(cleaned, &rawDoc); err != nil {
+		return nil, fmt.Errorf("parse manifest.json: %w", err)
+	}
+
+	// If pages is an array of strings ("info-bam.json", ...), load each page file from pages/.
+	var pageFiles []string
+	var loadedPages []any
+	if rawPages, ok := rawDoc["pages"].([]any); ok && len(rawPages) > 0 {
+		allStrings := true
+		for _, item := range rawPages {
+			s, ok := item.(string)
+			if !ok {
+				allStrings = false
+				break
+			}
+			pageFiles = append(pageFiles, s)
+		}
+		if allStrings {
+			loadedPages = make([]any, 0, len(pageFiles))
+			for _, pf := range pageFiles {
+				if !IsSafePageFileName(pf) {
+					return nil, fmt.Errorf("invalid page file name: %s", pf)
+				}
+				pagePath := filepath.Join(bundleRoot, "pages", pf)
+				pb, perr := os.ReadFile(pagePath)
+				if perr != nil {
+					return nil, fmt.Errorf("read page %s: %w", pf, perr)
+				}
+				var pageObj map[string]any
+				if perr := json.Unmarshal(StripJSONComments(pb), &pageObj); perr != nil {
+					return nil, fmt.Errorf("parse page %s: %w", pf, perr)
+				}
+				loadedPages = append(loadedPages, pageObj)
+			}
+			rawDoc["pageFiles"] = pageFiles
+			rawDoc["pages"] = loadedPages
+		}
+	}
+
+	if rawDoc["defaultLocalizationCode"] == nil || rawDoc["defaultLocalizationCode"] == "" {
+		rawDoc["defaultLocalizationCode"] = "en"
+	}
+
+	normalizedBytes, err := json.Marshal(rawDoc)
+	if err != nil {
+		return nil, err
+	}
+	var manifest BundleManifest
+	if err := json.Unmarshal(normalizedBytes, &manifest); err != nil {
+		return nil, fmt.Errorf("decode manifest structure: %w", err)
+	}
+	manifest.Raw = rawDoc
+	if manifest.Setup == nil {
+		manifest.Setup = &SetupSection{}
+	}
+	if manifest.Uninstall == nil {
+		manifest.Uninstall = &UninstallSection{}
+	}
+	if manifest.DefaultLocalizationCode == "" {
+		manifest.DefaultLocalizationCode = "en"
+	}
+	return &manifest, nil
+}
+
+// MultiPathControlsFromManifest returns all control IDs with kind=="path" and multiple==true.
+func MultiPathControlsFromManifest(manifest *BundleManifest) []string {
+	if manifest == nil {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	var out []string
+	for _, page := range manifest.Pages {
+		for _, section := range page.Sections {
+			for _, ctrl := range section.Controls {
+				if ctrl.Kind == "path" && ctrl.Multiple {
+					if _, dup := seen[ctrl.ID]; !dup {
+						seen[ctrl.ID] = struct{}{}
+						out = append(out, ctrl.ID)
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+// ResultDocumentSpecFor returns manifest.ResultDocument when it covers action.Command.Executable.
+func ResultDocumentSpecFor(manifest *BundleManifest, action ActionSpec) *ResultDocumentSpec {
+	if manifest == nil || manifest.ResultDocument == nil || action.Command == nil {
+		return nil
+	}
+	for _, exe := range manifest.ResultDocument.Executables {
+		if exe == action.Command.Executable {
+			return manifest.ResultDocument
+		}
+	}
+	return nil
+}
+
+// ErrActionNotFound indicates the referenced action does not exist in the manifest.
+var ErrActionNotFound = errors.New("action not found")
+
+// ErrActionAmbiguous indicates multiple matching actions exist for a reference.
+var ErrActionAmbiguous = errors.New("ambiguous action")
+
+// ErrDataSourceNotFound indicates no dataSource exists at the requested manifest location.
+var ErrDataSourceNotFound = errors.New("data source not found")
+
+// ResolveActionReference resolves an ActionReference against manifest and optional dynamic rowActions.
+func ResolveActionReference(manifest *BundleManifest, ref ActionReference, dynamicActions map[string][]ActionSpec) (ActionSpec, error) {
+	if manifest == nil {
+		return ActionSpec{}, fmt.Errorf("%w: %s", ErrActionNotFound, ref.ActionID)
+	}
+	var matches []ActionSpec
+	for _, page := range manifest.Pages {
+		if page.ID != ref.PageID {
+			continue
+		}
+		for _, section := range page.Sections {
+			if section.ID != ref.SectionID {
+				continue
+			}
+			if ref.ControlID == "" {
+				for _, act := range section.Actions {
+					if act.ID == ref.ActionID {
+						matches = append(matches, act)
+					}
+				}
+			} else {
+				for _, ctrl := range section.Controls {
+					if ctrl.ID != ref.ControlID {
+						continue
+					}
+					loc := ManifestLocation{PageID: page.ID, SectionID: section.ID, ControlID: ctrl.ID}
+					rowActions := ctrl.RowActions
+					if dynamicActions != nil {
+						if dyn, ok := dynamicActions[LocationKey(loc)]; ok {
+							rowActions = dyn
+						}
+					}
+					for _, act := range rowActions {
+						if act.ID == ref.ActionID {
+							matches = append(matches, act)
+						}
+					}
+				}
+			}
+		}
+	}
+	if len(matches) == 0 {
+		return ActionSpec{}, fmt.Errorf("%w: Unknown action %s in %s/%s", ErrActionNotFound, ref.ActionID, ref.PageID, ref.SectionID)
+	}
+	if len(matches) > 1 {
+		return ActionSpec{}, fmt.Errorf("%w: Ambiguous action %s in %s/%s", ErrActionAmbiguous, ref.ActionID, ref.PageID, ref.SectionID)
+	}
+	return matches[0], nil
+}
+
+// ResolveDataSource resolves the DataSourceSpec declared at a manifest section, control, or config setting.
+func ResolveDataSource(manifest *BundleManifest, loc ManifestLocation) (*DataSourceSpec, error) {
+	if manifest == nil {
+		return nil, fmt.Errorf("%w: manifest not loaded", ErrDataSourceNotFound)
+	}
+	var section *PageSection
+	for i := range manifest.Pages {
+		if manifest.Pages[i].ID != loc.PageID {
+			continue
+		}
+		for j := range manifest.Pages[i].Sections {
+			if manifest.Pages[i].Sections[j].ID == loc.SectionID {
+				section = &manifest.Pages[i].Sections[j]
+				break
+			}
+		}
+	}
+	if section == nil {
+		return nil, fmt.Errorf("%w: Unknown section: %s/%s", ErrDataSourceNotFound, loc.PageID, loc.SectionID)
+	}
+	if loc.ControlID == "" {
+		if section.DataSource == nil {
+			return nil, fmt.Errorf("%w: No data source at %s/%s", ErrDataSourceNotFound, loc.PageID, loc.SectionID)
+		}
+		return section.DataSource, nil
+	}
+	var ctrl *ControlSpec
+	for i := range section.Controls {
+		if section.Controls[i].ID == loc.ControlID {
+			ctrl = &section.Controls[i]
+			break
+		}
+	}
+	if ctrl == nil {
+		return nil, fmt.Errorf("%w: Unknown control: %s", ErrDataSourceNotFound, loc.ControlID)
+	}
+	if loc.SettingID == "" {
+		if ctrl.DataSource == nil {
+			return nil, fmt.Errorf("%w: No data source at %s/%s/%s", ErrDataSourceNotFound, loc.PageID, loc.SectionID, loc.ControlID)
+		}
+		return ctrl.DataSource, nil
+	}
+	for i := range ctrl.Settings {
+		if ctrl.Settings[i].ID == loc.SettingID {
+			if ctrl.Settings[i].DataSource == nil {
+				return nil, fmt.Errorf("%w: No data source at %s.%s", ErrDataSourceNotFound, ctrl.ID, loc.SettingID)
+			}
+			return ctrl.Settings[i].DataSource, nil
+		}
+	}
+	return nil, fmt.Errorf("%w: Unknown setting: %s.%s", ErrDataSourceNotFound, ctrl.ID, loc.SettingID)
+}
+
+// FindConfigEditorControl finds a control with kind=="configEditor" and id==controlID.
+func FindConfigEditorControl(manifest *BundleManifest, controlID string) (*ControlSpec, error) {
+	if manifest == nil {
+		return nil, fmt.Errorf("Unknown settings editor: %s", controlID)
+	}
+	for i := range manifest.Pages {
+		for j := range manifest.Pages[i].Sections {
+			for k := range manifest.Pages[i].Sections[j].Controls {
+				ctrl := &manifest.Pages[i].Sections[j].Controls[k]
+				if ctrl.ID == controlID && ctrl.Kind == "configEditor" {
+					return ctrl, nil
+				}
+			}
+		}
+	}
+	return nil, fmt.Errorf("Unknown settings editor: %s", controlID)
+}

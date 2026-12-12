@@ -16,7 +16,9 @@ import (
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobserver"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/opener"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
 
 const (
@@ -104,8 +106,42 @@ type Config struct {
 	// JobServerLifecycle optionally controls restarting the running local job server when
 	// Settings adds/removes allowed folders or applies pending restarts.
 	JobServerLifecycle *JobServerLifecycle
+	// JobServerManager optionally supplies a managed Python job server supervised by the daemon.
+	// When set and JobServerLifecycle is nil, it is wired automatically into JobServerLifecycle.
+	JobServerManager *jobserver.Manager
+	// ProcessManager optionally supplies the tracked child-process manager for Classic actions/setup.
+	ProcessManager *runner.ProcessManager
+	// RepoResourcesDir optionally points to the directory containing BuiltinStrings/strings.<code>.toml.
+	RepoResourcesDir string
+	// DefaultLocale optionally sets the default locale code for /api/manifest.
+	DefaultLocale string
+	// WorkspaceMoveFunc optionally performs workspace relocation for POST /api/workspace-location/move.
+	WorkspaceMoveFunc func(ctx context.Context, target WorkspaceMoveTarget, emit func(map[string]any)) (string, error)
+	// BundleLoaderFunc optionally overrides loading a bundle path for POST /api/bundle/load.
+	BundleLoaderFunc func(ctx context.Context, bundlePath string) (string, *runner.BundleManifest, error)
 	// IsOnlineOnlyPath optionally overrides platform cloud-offline metadata inspection (useful in tests).
 	IsOnlineOnlyPath func(ctx context.Context, filePath string) (bool, error)
+}
+
+// NewJobServerLifecycle adapts a managed jobserver.Manager directly into Slice 2's
+// JobServerLifecycle restart contract (used by applyAllowedRoots).
+func NewJobServerLifecycle(mgr *jobserver.Manager) *JobServerLifecycle {
+	if mgr == nil {
+		return nil
+	}
+	lc := &JobServerLifecycle{
+		Stop: func(ctx context.Context) error {
+			return mgr.Stop(ctx, nil)
+		},
+		Start: func(ctx context.Context) (*url.URL, string, bool, error) {
+			return mgr.StartForServer(ctx)
+		},
+	}
+	if addr := mgr.ActiveAddress(); addr != nil {
+		v := addr.DestructiveAllowed
+		lc.ActiveDestructiveAllowed = &v
+	}
+	return lc
 }
 
 // JobServerLifecycle controls stopping and restarting the local upstream job server
@@ -207,6 +243,27 @@ type Server struct {
 	rerunApprovals    *rerunApprovalStore
 	pinnedViewerRoots []pinnedRoot
 
+	pm          *runner.ProcessManager
+	jobMgr      *jobserver.Manager
+	setupLocker *runner.SetupLocker
+
+	bundleMu              sync.RWMutex
+	bundleRoot            string
+	manifest              *runner.BundleManifest
+	bundleGeneration      int64
+	setupRevision         int64
+	setupContextChanging  bool
+	workspaceMoveRevision string
+	dynamicActions        map[string][]runner.ActionSpec
+
+	pickedBundlesMu sync.Mutex
+	pickedBundles   map[string]struct{}
+	pickedOrder     []string
+
+	activeRunsMu    sync.Mutex
+	activeRuns      map[string]*activeActionRun
+	workspaceMoveMu sync.Mutex
+
 	jobRestartMu             sync.Mutex
 	restartStateMu           sync.RWMutex
 	rootsRestartRequired     bool
@@ -247,6 +304,21 @@ func New(cfg Config) (*Server, error) {
 			return nil, errors.New("upstream bearer token is required when upstream URL is configured")
 		}
 		validatedUpstream = u
+	} else if cfg.JobServerManager != nil {
+		if addr := cfg.JobServerManager.ActiveAddress(); addr != nil && addr.BaseURL != nil && addr.Token != "" {
+			u, err := ValidateLocalJobServerURL(addr.BaseURL)
+			if err == nil {
+				validatedUpstream = u
+				upstreamToken = addr.Token
+			}
+		}
+	}
+	if cfg.JobServerLifecycle == nil && cfg.JobServerManager != nil {
+		cfg.JobServerLifecycle = NewJobServerLifecycle(cfg.JobServerManager)
+	}
+	pm := cfg.ProcessManager
+	if pm == nil {
+		pm = runner.NewProcessManager(runner.ProcessManagerOptions{})
 	}
 
 	var nextRoot, classicWebRoot, classicDist *confined.Reader
@@ -347,6 +419,13 @@ func New(cfg Config) (*Server, error) {
 		resultPaths:         opener.NewResultPaths(),
 		rerunApprovals:      newRerunApprovalStore(nil),
 		pinnedViewerRoots:   pinAllowedRoots(cfg.ViewerAllowedRoots),
+		pm:                  pm,
+		jobMgr:              cfg.JobServerManager,
+		setupLocker:         runner.NewSetupLocker(),
+		bundleRoot:          cfg.BundleRoot,
+		dynamicActions:      make(map[string][]runner.ActionSpec),
+		pickedBundles:       make(map[string]struct{}),
+		activeRuns:          make(map[string]*activeActionRun),
 		resultReaders:       make(map[uint64]int),
 		workspace: workspaceSnapshot{
 			upstream:      validatedUpstream,
@@ -372,7 +451,8 @@ func New(cfg Config) (*Server, error) {
 	return s, nil
 }
 
-// Close releases the remote listener, active streams, confined file handles, all workspace
+// Close releases the remote listener, active streams, managed job server, tracked child processes
+// (strictly leaving detached opener launches alone), confined file handles, all workspace
 // contexts (including retained streams across workspace switches), and idle connections.
 func (s *Server) Close() error {
 	if s.remoteListener != nil {
@@ -380,6 +460,16 @@ func (s *Server) Close() error {
 	}
 	s.sessions.DestroyActiveStreams()
 	s.serverCancel()
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if s.jobMgr != nil {
+		_ = s.jobMgr.Close(shutdownCtx)
+	}
+	if s.pm != nil {
+		_ = s.pm.TerminateAll(shutdownCtx)
+	}
+
 	s.transport.CloseIdleConnections()
 	if tr, ok := s.pickerClient.Transport.(*http.Transport); ok {
 		tr.CloseIdleConnections()
@@ -671,6 +761,12 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case method == http.MethodGet && pathname == "/api/remote-access/status":
 		s.handleRemoteStatus(w, req, authInfo)
+	case method == http.MethodGet && pathname == "/api/locales":
+		s.handleLocales(w, req, authInfo)
+	case method == http.MethodGet && pathname == "/api/manifest":
+		s.handleManifest(w, req, authInfo)
+	case method == http.MethodGet && pathname == "/api/network-settings":
+		s.handleNetworkSettingsGet(w, req, authInfo)
 	case method == http.MethodPost && pathname == "/api/remote-access/login":
 		s.handleRemoteLogin(w, req, authInfo)
 	case method == http.MethodPost && pathname == "/api/remote-access/logout":
@@ -685,8 +781,48 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		s.handleShutdown(w, req, authInfo)
 	case method == http.MethodPost && pathname == "/api/result/open":
 		s.handleResultOpen(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/result/card":
+		s.handleResultCard(w, req, authInfo)
 	case method == http.MethodPost && pathname == "/api/open-bundle-workspace":
 		s.handleOpenBundleWorkspace(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/workspace-location/move":
+		s.handleWorkspaceMove(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/datasource":
+		s.handleDataSource(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/existing-output":
+		s.handleExistingOutput(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/run/stream":
+		s.handleRunStream(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/run/stop":
+		s.handleRunStop(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/run/detach":
+		s.handleRunDetach(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/precheck":
+		s.handlePrecheck(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/file-state":
+		s.handleFileState(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/bundle/load":
+		s.handleBundleLoad(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/network-settings":
+		s.handleNetworkSettingsSave(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/state/save":
+		s.handleStateSave(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/config/load":
+		s.handleConfigLoad(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/config/save":
+		s.handleConfigSave(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/setup/stream":
+		s.handleSetupStream(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/uninstall/stream":
+		s.handleUninstallStream(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/setup/report-problem":
+		s.handleSetupReportProblem(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/next/setup":
+		s.handleNextSetup(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/next/setup/tool/stream":
+		s.handleNextSetupToolStream(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/next/setup/job-server":
+		s.handleNextSetupJobServer(w, req, authInfo)
 	case method == http.MethodPost && pathname == "/api/next/settings":
 		s.handleNextSettings(w, req, authInfo)
 	case method == http.MethodPost && pathname == "/api/next/settings/save":
@@ -736,7 +872,27 @@ func isKnownPostRoute(pathname string) bool {
 		"/api/path/pick",
 		"/api/shutdown",
 		"/api/result/open",
+		"/api/result/card",
 		"/api/open-bundle-workspace",
+		"/api/workspace-location/move",
+		"/api/datasource",
+		"/api/existing-output",
+		"/api/run/stream",
+		"/api/run/stop",
+		"/api/run/detach",
+		"/api/precheck",
+		"/api/file-state",
+		"/api/bundle/load",
+		"/api/network-settings",
+		"/api/state/save",
+		"/api/config/load",
+		"/api/config/save",
+		"/api/setup/stream",
+		"/api/uninstall/stream",
+		"/api/setup/report-problem",
+		"/api/next/setup",
+		"/api/next/setup/tool/stream",
+		"/api/next/setup/job-server",
 		"/api/next/settings",
 		"/api/next/settings/save",
 		"/api/next/settings/allowed-roots",

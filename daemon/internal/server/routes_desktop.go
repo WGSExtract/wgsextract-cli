@@ -88,8 +88,8 @@ func (s *Server) openerOptions() opener.Options {
 	opts := opener.Options{
 		Launcher: s.cfg.OpenerLauncher,
 	}
-	if s.cfg.BundleRoot != "" {
-		opts.Dir = s.cfg.BundleRoot
+	if root := s.activeBundleRoot(); root != "" {
+		opts.Dir = root
 	}
 	return opts
 }
@@ -136,7 +136,7 @@ func (s *Server) rememberJobSnapshotPaths(job *jobSnapshot) {
 	if job == nil || job.Result == nil {
 		return
 	}
-	baseDir := s.cfg.BundleRoot
+	baseDir := s.activeBundleRoot()
 	if baseDir == "" {
 		baseDir = s.activeWorkspaceDir()
 	}
@@ -178,7 +178,7 @@ func (s *Server) rememberTrustedJobResultJSON(raw []byte) {
 // refreshLastResultDocuments reads trusted saved result documents from BundleRoot/.last-results/
 // via a confined os.Root handle (never accepting client-supplied document paths).
 func (s *Server) refreshLastResultDocuments() {
-	bundleRoot := s.cfg.BundleRoot
+	bundleRoot := s.activeBundleRoot()
 	if bundleRoot == "" {
 		return
 	}
@@ -235,7 +235,7 @@ func (s *Server) handleResultOpen(w http.ResponseWriter, r *http.Request, info r
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Expected a non-empty path.", Code: "usage"}, false)
 		return
 	}
-	baseDir := s.cfg.BundleRoot
+	baseDir := s.activeBundleRoot()
 	if baseDir == "" {
 		baseDir = s.activeWorkspaceDir()
 	}
@@ -267,7 +267,7 @@ func (s *Server) handleOpenBundleWorkspace(w http.ResponseWriter, r *http.Reques
 		writeHTTPError(w, herr, false)
 		return
 	}
-	target := s.cfg.BundleRoot
+	target := s.activeBundleRoot()
 	if target == "" {
 		target = s.activeWorkspaceDir()
 	}

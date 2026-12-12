@@ -730,6 +730,17 @@ func (s *Server) handlePathPick(w http.ResponseWriter, r *http.Request, info req
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadGateway, Message: "Failed to read picker response."}, false)
 		return
 	}
+	if resp.StatusCode == http.StatusOK && (kind == "directory" || kind == "folder" || kind == "bundle") {
+		var picked struct {
+			Cancelled bool   `json:"cancelled"`
+			Path      string `json:"path"`
+		}
+		if json.Unmarshal(body, &picked) == nil && !picked.Cancelled && picked.Path != "" {
+			if kind == "directory" || kind == "folder" || isBundleFileOrDir(picked.Path) {
+				s.RememberPickedBundle(picked.Path)
+			}
+		}
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store, max-age=0")
 	w.WriteHeader(resp.StatusCode)

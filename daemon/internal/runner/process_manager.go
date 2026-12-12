@@ -1,0 +1,746 @@
+package runner
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"os/exec"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unicode/utf8"
+)
+
+const (
+	defaultMaxOutputBytes   = 1 << 20 // 1 MiB
+	defaultMaxErrorBytes    = 1 << 20 // 1 MiB
+	defaultTerminationGrace = 3 * time.Second
+	defaultExitDrain        = 200 * time.Millisecond
+	defaultTreeExitPoll     = 50 * time.Millisecond
+	terminationExitBudget   = 1 * time.Second
+)
+
+var (
+	// ErrProcessCancelled indicates a managed child process was cancelled via context or Terminate.
+	ErrProcessCancelled = errors.New("Process cancelled.")
+	// ErrProcessTimedOut indicates a managed child process exceeded its configured timeout.
+	ErrProcessTimedOut = errors.New("Process timed out.")
+)
+
+// ProcessManagerOptions configures a tracked ProcessManager.
+type ProcessManagerOptions struct {
+	MaxOutputBytes   int
+	MaxErrorBytes    int
+	TerminationGrace time.Duration
+	ExitDrain        time.Duration
+	TreeExitPoll     time.Duration
+	// TerminateTree overrides OS process-tree termination (intended for unit tests).
+	TerminateTree func(ctx context.Context, pid int, grace time.Duration) error
+	// IsTreeAlive overrides OS process-group liveness probing (intended for unit tests).
+	IsTreeAlive func(pid int) bool
+}
+
+// RunOptions configures a single managed child process execution.
+type RunOptions struct {
+	Cwd            string
+	Env            []string
+	Timeout        time.Duration
+	MaxOutputBytes int
+	MaxErrorBytes  int
+	ShowWindow     bool
+	// Stdin optionally delivers bytes to the child's stdin pipe (then closes stdin),
+	// useful for secret/bearer-token handoff without exposing tokens on argv/env.
+	Stdin        []byte
+	OnStdout     func(text string)
+	OnStderr     func(text string)
+	OnTerminated func()
+}
+
+// ProcessResult holds the bounded exit/output summary of a completed child process.
+type ProcessResult struct {
+	ExitCode        *int   `json:"exitCode"`
+	Signal          string `json:"signal"`
+	Stdout          string `json:"stdout"`
+	Stderr          string `json:"stderr"`
+	StdoutTruncated bool   `json:"stdoutTruncated"`
+	StderrTruncated bool   `json:"stderrTruncated"`
+}
+
+// ProcessHandle represents a running managed child process.
+type ProcessHandle struct {
+	waitFn      func() (ProcessResult, error)
+	exitedCh    <-chan struct{}
+	terminateFn func(ctx context.Context) error
+	pid         int
+}
+
+// PID returns the OS process ID of the spawned direct child (0 if spawn failed).
+func (h *ProcessHandle) PID() int {
+	if h == nil {
+		return 0
+	}
+	return h.pid
+}
+
+// Wait blocks until the managed process settles and returns its bounded result or error.
+func (h *ProcessHandle) Wait() (ProcessResult, error) {
+	if h == nil || h.waitFn == nil {
+		return ProcessResult{}, errors.New("invalid process handle")
+	}
+	return h.waitFn()
+}
+
+// Exited returns a channel that closes only once the child process (and its terminated
+// process tree, when stopped) is confirmed gone.
+func (h *ProcessHandle) Exited() <-chan struct{} {
+	if h == nil || h.exitedCh == nil {
+		ch := make(chan struct{})
+		close(ch)
+		return ch
+	}
+	return h.exitedCh
+}
+
+// Terminate requests process-tree termination and waits for it (retryable after failure).
+func (h *ProcessHandle) Terminate(ctx context.Context) error {
+	if h == nil || h.terminateFn == nil {
+		return nil
+	}
+	return h.terminateFn(ctx)
+}
+
+// ProcessManager tracks managed child processes so cancel/shutdown terminates their entire
+// process trees cleanly. Detached external launches (daemon/internal/opener) NEVER use
+// ProcessManager and therefore stay strictly outside its kill list.
+type ProcessManager struct {
+	opts                 ProcessManagerOptions
+	canConfirmTreeByLive bool
+	mu                   sync.Mutex
+	nextID               uint64
+	active               map[uint64]func(context.Context) error
+	closed               atomic.Bool
+}
+
+// NewProcessManager creates a ProcessManager with safe defaults.
+func NewProcessManager(opts ProcessManagerOptions) *ProcessManager {
+	if opts.MaxOutputBytes <= 0 {
+		opts.MaxOutputBytes = defaultMaxOutputBytes
+	}
+	if opts.MaxErrorBytes <= 0 {
+		opts.MaxErrorBytes = defaultMaxErrorBytes
+	}
+	if opts.TerminationGrace <= 0 {
+		opts.TerminationGrace = defaultTerminationGrace
+	}
+	if opts.ExitDrain <= 0 {
+		opts.ExitDrain = defaultExitDrain
+	}
+	if opts.TreeExitPoll <= 0 {
+		opts.TreeExitPoll = defaultTreeExitPoll
+	}
+	canConfirm := opts.IsTreeAlive != nil || canConfirmTreeByLivenessPlatform
+	if opts.TerminateTree == nil {
+		opts.TerminateTree = TerminateProcessTree
+	}
+	if opts.IsTreeAlive == nil {
+		opts.IsTreeAlive = IsProcessGroupAlive
+	}
+	return &ProcessManager{
+		opts:                 opts,
+		canConfirmTreeByLive: canConfirm,
+		active:               make(map[uint64]func(context.Context) error),
+	}
+}
+
+// ActiveCount returns the number of currently tracked child processes.
+func (pm *ProcessManager) ActiveCount() int {
+	pm.mu.Lock()
+	defer pm.mu.Unlock()
+	return len(pm.active)
+}
+
+// Run spawns a tracked child process and waits for completion, timeout, or cancellation.
+func (pm *ProcessManager) Run(ctx context.Context, executable string, args []string, opts RunOptions) (ProcessResult, error) {
+	handle, err := pm.Start(ctx, executable, args, opts)
+	if err != nil {
+		return ProcessResult{}, err
+	}
+	return handle.Wait()
+}
+
+// Start spawns a tracked child process in its own process group and returns a ProcessHandle.
+func (pm *ProcessManager) Start(ctx context.Context, executable string, args []string, opts RunOptions) (*ProcessHandle, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, ErrProcessCancelled
+	}
+
+	resolved, err := PlatformCommand(executable, args)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, ErrProcessCancelled
+	}
+
+	// Deliberately use exec.Command (not exec.CommandContext) so we terminate the entire
+	// process group cleanly with SIGTERM -> grace -> SIGKILL rather than SIGKILL on PID alone.
+	cmd := exec.Command(resolved.Executable, resolved.Args...)
+	if opts.Cwd != "" {
+		cmd.Dir = opts.Cwd
+	}
+	if opts.Env != nil {
+		cmd.Env = opts.Env
+	}
+	configureProcessGroup(cmd, opts.ShowWindow)
+
+	var stdinPipe io.WriteCloser
+	if len(opts.Stdin) > 0 {
+		stdinPipe, err = cmd.StdinPipe()
+		if err != nil {
+			return nil, fmt.Errorf("create stdin pipe: %w", err)
+		}
+	} else {
+		cmd.Stdin = nil
+	}
+
+	stdoutPipe, err := cmd.StdoutPipe()
+	if err != nil {
+		if stdinPipe != nil {
+			_ = stdinPipe.Close()
+		}
+		return nil, fmt.Errorf("create stdout pipe: %w", err)
+	}
+	stderrPipe, err := cmd.StderrPipe()
+	if err != nil {
+		if stdinPipe != nil {
+			_ = stdinPipe.Close()
+		}
+		_ = stdoutPipe.Close()
+		return nil, fmt.Errorf("create stderr pipe: %w", err)
+	}
+
+	if err := cmd.Start(); err != nil {
+		if stdinPipe != nil {
+			_ = stdinPipe.Close()
+		}
+		return nil, err
+	}
+
+	pid := 0
+	if cmd.Process != nil {
+		pid = cmd.Process.Pid
+	}
+
+	if stdinPipe != nil {
+		stdinBytes := append([]byte(nil), opts.Stdin...)
+		go func() {
+			_, _ = io.Copy(stdinPipe, bytes.NewReader(stdinBytes))
+			_ = stdinPipe.Close()
+		}()
+	}
+
+	maxOut := opts.MaxOutputBytes
+	if maxOut <= 0 {
+		maxOut = pm.opts.MaxOutputBytes
+	}
+	maxErr := opts.MaxErrorBytes
+	if maxErr <= 0 {
+		maxErr = pm.opts.MaxErrorBytes
+	}
+
+	stdoutStream := newCapturedStream(maxOut, opts.OnStdout)
+	stderrStream := newCapturedStream(maxErr, opts.OnStderr)
+
+	exitedCh := make(chan struct{})
+	var confirmExitedOnce sync.Once
+	confirmExited := func() {
+		confirmExitedOnce.Do(func() {
+			close(exitedCh)
+		})
+	}
+
+	childExitedCh := make(chan struct{})
+	pipesClosedCh := make(chan struct{})
+	doneCh := make(chan struct{})
+
+	var (
+		stateMu          sync.Mutex
+		terminationState string // "", "pending", "confirmed", "failed"
+		terminationDone  chan struct{}
+		terminationErr   error
+		stopReason       string // "", "cancelled", "timeout"
+		waitErr          error
+		exited           bool
+		pipesClosed      bool
+		finalResult      ProcessResult
+		finalErr         error
+		finished         bool
+	)
+
+	var trackID uint64
+	removeActive := func() {
+		if trackID == 0 {
+			return
+		}
+		pm.mu.Lock()
+		delete(pm.active, trackID)
+		pm.mu.Unlock()
+	}
+
+	var terminateFn func(context.Context) error
+	watchFailedTreeExit := func() {
+		stateMu.Lock()
+		shouldWatch := terminationState == "failed" && exited && pipesClosed && pid > 0
+		stateMu.Unlock()
+		if !shouldWatch {
+			return
+		}
+		if !pm.opts.IsTreeAlive(pid) {
+			if pm.canConfirmTreeByLive {
+				removeActive()
+			}
+			confirmExited()
+			return
+		}
+		go func() {
+			ticker := time.NewTicker(pm.opts.TreeExitPoll)
+			defer ticker.Stop()
+			for range ticker.C {
+				stateMu.Lock()
+				stillFailed := terminationState == "failed"
+				stateMu.Unlock()
+				if !stillFailed {
+					return
+				}
+				if !pm.opts.IsTreeAlive(pid) {
+					if pm.canConfirmTreeByLive {
+						removeActive()
+					}
+					confirmExited()
+					return
+				}
+			}
+		}()
+	}
+
+	terminateFn = func(callCtx context.Context) error {
+		if pid <= 0 {
+			confirmExited()
+			return nil
+		}
+		stateMu.Lock()
+		canStart := terminationDone == nil ||
+			(terminationState == "failed" && (!exited || (pm.canConfirmTreeByLive && pm.opts.IsTreeAlive(pid))))
+		if !canStart {
+			ch := terminationDone
+			stateMu.Unlock()
+			select {
+			case <-ch:
+				stateMu.Lock()
+				err := terminationErr
+				stateMu.Unlock()
+				return err
+			case <-callCtx.Done():
+				return callCtx.Err()
+			}
+		}
+		terminationState = "pending"
+		ch := make(chan struct{})
+		terminationDone = ch
+		terminationErr = nil
+		stateMu.Unlock()
+
+		go func() {
+			budget := pm.opts.TerminationGrace + terminationExitBudget
+			if defaultTerminationGrace+terminationExitBudget > budget {
+				budget = defaultTerminationGrace + terminationExitBudget
+			}
+			termCtx, termCancel := context.WithTimeout(context.Background(), budget)
+			defer termCancel()
+
+			treeErrCh := make(chan error, 1)
+			go func() {
+				treeErrCh <- pm.opts.TerminateTree(termCtx, pid, pm.opts.TerminationGrace)
+			}()
+
+			var err error
+			select {
+			case err = <-treeErrCh:
+				if err == nil {
+					select {
+					case <-childExitedCh:
+					case <-termCtx.Done():
+						err = fmt.Errorf("Timed out waiting for process %d to terminate.", pid)
+					}
+				}
+			case <-termCtx.Done():
+				err = fmt.Errorf("Timed out waiting for process %d to terminate.", pid)
+			}
+
+			stateMu.Lock()
+			if err == nil {
+				terminationState = "confirmed"
+				terminationErr = nil
+				pc := pipesClosed
+				stateMu.Unlock()
+				if opts.OnTerminated != nil {
+					opts.OnTerminated()
+				}
+				confirmExited()
+				if pc {
+					removeActive()
+				}
+			} else {
+				terminationState = "failed"
+				terminationErr = err
+				stateMu.Unlock()
+				watchFailedTreeExit()
+			}
+			close(ch)
+		}()
+
+		select {
+		case <-ch:
+			stateMu.Lock()
+			err := terminationErr
+			stateMu.Unlock()
+			return err
+		case <-callCtx.Done():
+			return callCtx.Err()
+		}
+	}
+
+	if pid > 0 {
+		pm.mu.Lock()
+		pm.nextID++
+		trackID = pm.nextID
+		pm.active[trackID] = terminateFn
+		pm.mu.Unlock()
+	}
+
+	var (
+		closeStopMonitorOnce sync.Once
+		stopMonitorCh        = make(chan struct{})
+	)
+	closeStopMonitor := func() {
+		closeStopMonitorOnce.Do(func() {
+			close(stopMonitorCh)
+		})
+	}
+
+	// Stream stdout and stderr concurrently until EOF (or closed).
+	var pipesWG sync.WaitGroup
+	pipesWG.Add(2)
+	go func() {
+		defer pipesWG.Done()
+		defer stdoutPipe.Close()
+		drainPipe(stdoutPipe, stdoutStream)
+	}()
+	go func() {
+		defer pipesWG.Done()
+		defer stderrPipe.Close()
+		drainPipe(stderrPipe, stderrStream)
+	}()
+	go func() {
+		pipesWG.Wait()
+		stateMu.Lock()
+		pipesClosed = true
+		ts := terminationState
+		sr := stopReason
+		stateMu.Unlock()
+		if ts == "" || ts == "confirmed" {
+			removeActive()
+		}
+		if (ts == "" && sr == "") || ts == "confirmed" {
+			confirmExited()
+		} else if ts == "failed" {
+			watchFailedTreeExit()
+		}
+		close(pipesClosedCh)
+	}()
+
+	finish := func() {
+		stateMu.Lock()
+		if finished {
+			stateMu.Unlock()
+			return
+		}
+		finished = true
+		sr := stopReason
+		we := waitErr
+		stateMu.Unlock()
+
+		stdoutStream.End()
+		stderrStream.End()
+		closeStopMonitor()
+
+		if sr == "cancelled" {
+			finalErr = ErrProcessCancelled
+		} else if sr == "timeout" {
+			secs := int(math.Max(1, math.Ceil(opts.Timeout.Seconds())))
+			finalErr = fmt.Errorf("%w (after %d seconds)", ErrProcessTimedOut, secs)
+		} else {
+			res := ProcessResult{
+				Stdout:          stdoutStream.Text(),
+				Stderr:          stderrStream.Text(),
+				StdoutTruncated: stdoutStream.Truncated(),
+				StderrTruncated: stderrStream.Truncated(),
+			}
+			if we == nil {
+				zero := 0
+				res.ExitCode = &zero
+			} else {
+				var exitErr *exec.ExitError
+				if errors.As(we, &exitErr) {
+					sig := exitSignalName(exitErr)
+					if sig != "" {
+						res.Signal = sig
+					} else {
+						code := exitErr.ExitCode()
+						res.ExitCode = &code
+					}
+				} else {
+					finalErr = we
+				}
+			}
+			finalResult = res
+		}
+		close(doneCh)
+	}
+
+	stopProcess := func(reason string) {
+		stateMu.Lock()
+		if stopReason == "" {
+			stopReason = reason
+		}
+		stateMu.Unlock()
+		_ = terminateFn(context.Background())
+		_ = stdoutPipe.Close()
+		_ = stderrPipe.Close()
+		finish()
+	}
+
+	var timeoutTimer *time.Timer
+	if opts.Timeout > 0 {
+		timeoutTimer = time.AfterFunc(opts.Timeout, func() {
+			stopProcess("timeout")
+		})
+	}
+
+	// Watch caller context cancellation.
+	go func() {
+		select {
+		case <-ctx.Done():
+			stopProcess("cancelled")
+		case <-stopMonitorCh:
+		}
+	}()
+
+	// Wait for direct child process exit (without holding pipes open indefinitely if descendants inherit them).
+	go func() {
+		// Wait on OS process directly so a descendant holding stdout/stderr open cannot block Process.Wait!
+		ps, err := cmd.Process.Wait()
+		var wErr error
+		if err != nil {
+			wErr = err
+		} else if ps != nil && !ps.Success() {
+			wErr = &exec.ExitError{ProcessState: ps}
+		}
+
+		stateMu.Lock()
+		waitErr = wErr
+		exited = true
+		ts := terminationState
+		sr := stopReason
+		stateMu.Unlock()
+		close(childExitedCh)
+
+		if ts == "" && sr == "" {
+			confirmExited()
+		} else if ts == "failed" {
+			watchFailedTreeExit()
+		}
+
+		if sr != "" {
+			return
+		}
+
+		// Wait briefly for stdout/stderr pipes to drain; if a detached descendant keeps pipes open,
+		// finish after ExitDrain so callers do not hang forever (matching process-runner.ts).
+		drainTimer := time.NewTimer(pm.opts.ExitDrain)
+		select {
+		case <-pipesClosedCh:
+			drainTimer.Stop()
+		case <-drainTimer.C:
+			_ = stdoutPipe.Close()
+			_ = stderrPipe.Close()
+		}
+		if timeoutTimer != nil {
+			timeoutTimer.Stop()
+		}
+		closeStopMonitor()
+		finish()
+	}()
+
+	return &ProcessHandle{
+		pid:      pid,
+		exitedCh: exitedCh,
+		waitFn: func() (ProcessResult, error) {
+			<-doneCh
+			return finalResult, finalErr
+		},
+		terminateFn: terminateFn,
+	}, nil
+}
+
+// TerminateAll stops all currently tracked child processes concurrently and waits for them.
+func (pm *ProcessManager) TerminateAll(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	pm.mu.Lock()
+	fns := make([]func(context.Context) error, 0, len(pm.active))
+	for _, fn := range pm.active {
+		fns = append(fns, fn)
+	}
+	pm.mu.Unlock()
+
+	if len(fns) == 0 {
+		return nil
+	}
+	var (
+		wg       sync.WaitGroup
+		errMu    sync.Mutex
+		firstErr error
+	)
+	for _, fn := range fns {
+		wg.Add(1)
+		go func(terminate func(context.Context) error) {
+			defer wg.Done()
+			if err := terminate(ctx); err != nil {
+				errMu.Lock()
+				if firstErr == nil {
+					firstErr = err
+				}
+				errMu.Unlock()
+			}
+		}(fn)
+	}
+	wg.Wait()
+	return firstErr
+}
+
+func drainPipe(r io.Reader, dst *capturedStream) {
+	buf := make([]byte, 16*1024)
+	for {
+		n, err := r.Read(buf)
+		if n > 0 {
+			dst.Write(buf[:n])
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+type capturedStream struct {
+	mu      sync.Mutex
+	buf     *TailBuffer
+	pending []byte
+	onText  func(string)
+	closed  bool
+}
+
+func newCapturedStream(limit int, onText func(string)) *capturedStream {
+	return &capturedStream{
+		buf:    NewTailBuffer(limit),
+		onText: onText,
+	}
+}
+
+func (s *capturedStream) Write(chunk []byte) {
+	s.mu.Lock()
+	if s.closed || len(chunk) == 0 {
+		s.mu.Unlock()
+		return
+	}
+	_, _ = s.buf.Write(chunk)
+	var emit string
+	if s.onText != nil {
+		combined := append(s.pending, chunk...)
+		validEnd := completeUTF8Prefix(combined)
+		if validEnd > 0 {
+			emit = string(combined[:validEnd])
+		}
+		if validEnd < len(combined) {
+			s.pending = append(s.pending[:0], combined[validEnd:]...)
+		} else {
+			s.pending = s.pending[:0]
+		}
+	}
+	cb := s.onText
+	s.mu.Unlock()
+	if emit != "" && cb != nil {
+		cb(emit)
+	}
+}
+
+func (s *capturedStream) End() {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.closed = true
+	var emit string
+	if s.onText != nil && len(s.pending) > 0 {
+		emit = string(s.pending)
+		s.pending = nil
+	}
+	cb := s.onText
+	s.mu.Unlock()
+	if emit != "" && cb != nil {
+		cb(emit)
+	}
+}
+
+func (s *capturedStream) Text() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.buf.Text()
+}
+
+func (s *capturedStream) Truncated() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.buf.Truncated()
+}
+
+// completeUTF8Prefix returns the byte index ending the last complete UTF-8 rune,
+// preserving up to 3 trailing incomplete UTF-8 lead/continuation bytes for the next chunk.
+func completeUTF8Prefix(b []byte) int {
+	n := len(b)
+	if n == 0 {
+		return 0
+	}
+	// Walk back at most 3 bytes to check if the tail is an incomplete UTF-8 sequence.
+	checkStart := n - 3
+	if checkStart < 0 {
+		checkStart = 0
+	}
+	for i := n - 1; i >= checkStart; i-- {
+		if utf8.RuneStart(b[i]) {
+			if utf8.FullRune(b[i:]) {
+				return n
+			}
+			return i
+		}
+	}
+	return n
+}

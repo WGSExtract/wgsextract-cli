@@ -1,0 +1,571 @@
+package runner
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/hts"
+)
+
+const (
+	maxVariantTextBytes       = 1 << 20 // 1 MiB
+	maxVariantCompressedBytes = 4 << 20 // 4 MiB
+	maxGzipPrefixBytes        = 256 << 10
+	gvcfSampleRecords         = 1000
+	maxSAMHeaderBytes         = 256 << 10
+)
+
+var (
+	endInfoPattern = regexp.MustCompile(`(^|;)END=\d`)
+	symbolicRefAlt = map[string]struct{}{
+		"<*>":       {},
+		"<NON_REF>": {},
+		"<X>":       {},
+	}
+)
+
+// OnlineOnlyCheckFunc inspects platform metadata without opening or hydrating file content.
+type OnlineOnlyCheckFunc func(ctx context.Context, filePath string) (bool, error)
+
+// ContextWithFileState returns a shallow copy of cmdCtx populated with FileStateValues.
+func ContextWithFileState(ctx context.Context, cmdCtx CommandContext, bundleRoot string, isOnlineOnly OnlineOnlyCheckFunc) (CommandContext, error) {
+	vals, err := FileStateValues(ctx, cmdCtx, bundleRoot, isOnlineOnly)
+	if err != nil {
+		return cmdCtx, err
+	}
+	cp := cmdCtx
+	cp.FileStateValues = vals
+	return cp, nil
+}
+
+// FileStateValues computes per-path metadata flags (pathExtension, exists, fileSize, fileSizeGB,
+// parentDir, isIndexed, isSorted, isUnaligned, isGvcf, isBgzf, isOnlineOnly) matching action-runner.ts.
+// It ALWAYS checks online-only cloud placeholder status BEFORE opening any file so inspecting
+// iCloud / OneDrive placeholders can never trigger unintended file downloads.
+func FileStateValues(ctx context.Context, cmdCtx CommandContext, bundleRoot string, isOnlineOnly OnlineOnlyCheckFunc) (map[string]string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if isOnlineOnly == nil {
+		isOnlineOnly = dataless.IsOnlineOnlyPath
+	}
+	merged := make(map[string]any, len(cmdCtx.FieldValues)+len(cmdCtx.ConfigValues)+len(cmdCtx.RowValues))
+	for k, v := range cmdCtx.FieldValues {
+		merged[k] = v
+	}
+	for k, v := range cmdCtx.ConfigValues {
+		merged[k] = v
+	}
+	for k, v := range cmdCtx.RowValues {
+		merged[k] = v
+	}
+
+	out := make(map[string]string, len(merged)*11)
+	for id, rawPath := range merged {
+		vals, err := fileStateForPath(ctx, id, rawPath, bundleRoot, isOnlineOnly)
+		if err != nil {
+			return nil, err
+		}
+		for k, v := range vals {
+			out[k] = v
+		}
+	}
+	return out, nil
+}
+
+func fileStateForPath(ctx context.Context, id string, rawPath any, bundleRoot string, isOnlineOnly OnlineOnlyCheckFunc) (map[string]string, error) {
+	vals := map[string]string{
+		id + ".pathExtension": "",
+		id + ".isIndexed":     "false",
+		id + ".isSorted":      "false",
+		id + ".isUnaligned":   "false",
+		id + ".isGvcf":        "false",
+		id + ".isBgzf":        "false",
+		id + ".isOnlineOnly":  "false",
+		id + ".exists":        "false",
+		id + ".fileSize":      "",
+		id + ".fileSizeGB":    "",
+		id + ".parentDir":     "",
+	}
+	pathText := FirstPathValue(rawPath)
+	if pathText == "" {
+		return vals, nil
+	}
+	resolved := ResolveUserPath(pathText, bundleRoot)
+	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(resolved), "."))
+	vals[id+".pathExtension"] = ext
+	vals[id+".parentDir"] = filepath.Dir(resolved)
+
+	info, err := os.Stat(resolved)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) || isNotDirError(err) {
+			return vals, nil
+		}
+		return vals, nil
+	}
+	vals[id+".exists"] = "true"
+	if info.IsDir() {
+		return vals, nil
+	}
+
+	vals[id+".fileSize"] = strconv.FormatInt(info.Size(), 10)
+	vals[id+".fileSizeGB"] = fmt.Sprintf("%.2f", float64(info.Size())/1_073_741_824.0)
+
+	// Index existence checks only stat sibling files (.bai/.crai/.tbi/.csi), never opening data.
+	vKind := variantFileKind(resolved)
+	if vKind != "" {
+		vals[id+".isIndexed"] = strconv.FormatBool(isIndexedVariantFile(resolved, vKind))
+	} else {
+		vals[id+".isIndexed"] = strconv.FormatBool(isIndexedAlignment(resolved))
+	}
+
+	// Online-only check BEFORE opening file content to avoid cloud placeholder hydration.
+	onlineOnly, oerr := isOnlineOnly(ctx, resolved)
+	if oerr != nil || onlineOnly {
+		vals[id+".isOnlineOnly"] = "true"
+		return vals, nil
+	}
+
+	if vKind != "" {
+		vals[id+".isBgzf"] = strconv.FormatBool(isBgzfVariantFile(resolved))
+		vals[id+".isGvcf"] = strconv.FormatBool(isGvcfFile(resolved, vKind))
+	}
+	sorted, unaligned := alignmentHeaderState(resolved)
+	vals[id+".isSorted"] = strconv.FormatBool(sorted)
+	vals[id+".isUnaligned"] = strconv.FormatBool(unaligned)
+	return vals, nil
+}
+
+func isRegularFile(p string) bool {
+	info, err := os.Stat(p)
+	return err == nil && info.Mode().IsRegular()
+}
+
+func isIndexedAlignment(resolved string) bool {
+	ext := strings.ToLower(filepath.Ext(resolved))
+	var suffixes []string
+	switch ext {
+	case ".bam":
+		suffixes = []string{".bai", ".csi"}
+	case ".cram":
+		suffixes = []string{".crai", ".csi"}
+	default:
+		return false
+	}
+	withoutExt := strings.TrimSuffix(resolved, filepath.Ext(resolved))
+	for _, suf := range suffixes {
+		if isRegularFile(resolved+suf) || isRegularFile(withoutExt+suf) {
+			return true
+		}
+	}
+	return false
+}
+
+func alignmentHeaderState(resolved string) (sorted, unaligned bool) {
+	ext := strings.ToLower(filepath.Ext(resolved))
+	if ext != ".bam" && ext != ".cram" && ext != ".sam" {
+		return false, false
+	}
+	if ext == ".sam" {
+		text, complete := readSAMHeader(resolved)
+		return isCoordinateSortedHeader(text), complete && isUnalignedHeader(text)
+	}
+	info, err := hts.SniffFile(resolved)
+	if err != nil || info == nil {
+		return false, false
+	}
+	if info.Format != hts.FormatBAM && info.Format != hts.FormatCRAM {
+		return false, false
+	}
+	return isCoordinateSortedHeader(info.HeaderText), isUnalignedHeader(info.HeaderText)
+}
+
+func readSAMHeader(filePath string) (string, bool) {
+	var (
+		text     string
+		complete bool
+	)
+	_ = dataless.WithoutMaterialization(func() error {
+		f, err := os.Open(filePath)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		st, err := f.Stat()
+		if err != nil || !st.Mode().IsRegular() || st.Size() < 4 {
+			return nil
+		}
+		limit := st.Size()
+		if limit > maxSAMHeaderBytes {
+			limit = maxSAMHeaderBytes
+		}
+		buf := make([]byte, limit)
+		n, _ := io.ReadFull(f, buf)
+		buf = buf[:n]
+		if len(buf) == 0 || buf[0] != '@' {
+			return nil
+		}
+		text = string(buf)
+		complete = int64(n) == st.Size() || hasNonHeaderLine(text)
+		return nil
+	})
+	return text, complete
+}
+
+func hasNonHeaderLine(text string) bool {
+	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		if line != "" && !strings.HasPrefix(line, "@") {
+			return true
+		}
+	}
+	return false
+}
+
+// IsCoordinateSortedHeader reports whether a SAM header contains @HD with SO:coordinate.
+func IsCoordinateSortedHeader(headerText string) bool {
+	return isCoordinateSortedHeader(headerText)
+}
+
+func isCoordinateSortedHeader(headerText string) bool {
+	if headerText == "" {
+		return false
+	}
+	for _, line := range strings.Split(strings.ReplaceAll(headerText, "\r\n", "\n"), "\n") {
+		if !strings.HasPrefix(line, "@HD\t") {
+			continue
+		}
+		for _, f := range strings.Split(line, "\t")[1:] {
+			if f == "SO:coordinate" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// IsUnalignedHeader reports whether a SAM header has header lines but no @SQ reference lines.
+func IsUnalignedHeader(headerText string) bool {
+	return isUnalignedHeader(headerText)
+}
+
+func isUnalignedHeader(headerText string) bool {
+	if headerText == "" {
+		return false
+	}
+	hasHeader := false
+	for _, line := range strings.Split(strings.ReplaceAll(headerText, "\r\n", "\n"), "\n") {
+		if strings.HasPrefix(line, "@SQ\t") {
+			return false
+		}
+		if strings.HasPrefix(line, "@") {
+			hasHeader = true
+		}
+	}
+	return hasHeader
+}
+
+func variantFileKind(resolved string) string {
+	lower := strings.ToLower(resolved)
+	switch {
+	case strings.HasSuffix(lower, ".vcf"), strings.HasSuffix(lower, ".gvcf"):
+		return "vcf"
+	case strings.HasSuffix(lower, ".vcf.gz"), strings.HasSuffix(lower, ".vcf.bgz"), strings.HasSuffix(lower, ".gvcf.gz"):
+		return "bgzf"
+	case strings.HasSuffix(lower, ".bcf"):
+		return "bcf"
+	default:
+		return ""
+	}
+}
+
+func isIndexedVariantFile(resolved, kind string) bool {
+	if kind != "bgzf" && kind != "bcf" {
+		return false
+	}
+	lastDot := strings.LastIndex(resolved, ".")
+	withoutLast := resolved
+	if lastDot > 0 {
+		withoutLast = resolved[:lastDot]
+	}
+	for _, suf := range []string{".tbi", ".csi"} {
+		if isRegularFile(resolved+suf) || isRegularFile(withoutLast+suf) {
+			return true
+		}
+	}
+	return false
+}
+
+func isBgzfVariantFile(resolved string) bool {
+	var ok bool
+	_ = dataless.WithoutMaterialization(func() error {
+		f, err := os.Open(resolved)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		var hdr [12]byte
+		if _, err := io.ReadFull(f, hdr[:]); err != nil {
+			return nil
+		}
+		if hdr[0] != 0x1f || hdr[1] != 0x8b || (hdr[3]&4) == 0 {
+			return nil
+		}
+		xlen := int(binary.LittleEndian.Uint16(hdr[10:12]))
+		if xlen <= 0 || xlen > 65535 {
+			return nil
+		}
+		extra := make([]byte, xlen)
+		if _, err := io.ReadFull(f, extra); err != nil {
+			return nil
+		}
+		ok = bgzfBlockSize(extra) > 0
+		return nil
+	})
+	return ok
+}
+
+func bgzfBlockSize(extra []byte) int {
+	for off := 0; off+4 <= len(extra); {
+		subLen := int(binary.LittleEndian.Uint16(extra[off+2 : off+4]))
+		if off+4+subLen > len(extra) {
+			return 0
+		}
+		if extra[off] == 'B' && extra[off+1] == 'C' && subLen == 2 {
+			return int(binary.LittleEndian.Uint16(extra[off+4:off+6])) + 1
+		}
+		off += 4 + subLen
+	}
+	return 0
+}
+
+func isGvcfFile(resolved, kind string) bool {
+	var result bool
+	_ = dataless.WithoutMaterialization(func() error {
+		data, err := readVariantPrefix(resolved, kind)
+		if err != nil || len(data) == 0 {
+			return nil
+		}
+		if kind == "bcf" {
+			result = isGvcfText(bcfHeaderText(data), false) || bcfHasReferenceBlock(data)
+			return nil
+		}
+		result = isGvcfText(string(data), true)
+		return nil
+	})
+	return result
+}
+
+func readVariantPrefix(filePath, kind string) ([]byte, error) {
+	f, err := os.Open(filePath)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if kind == "vcf" {
+		return io.ReadAll(io.LimitReader(f, maxVariantTextBytes))
+	}
+	// Try gzip/BGZF decompression bounded to maxVariantTextBytes.
+	gz, err := gzip.NewReader(io.LimitReader(f, maxVariantCompressedBytes))
+	if err != nil {
+		return nil, err
+	}
+	defer gz.Close()
+	data, err := io.ReadAll(io.LimitReader(gz, maxVariantTextBytes))
+	if len(data) > 0 {
+		return data, nil
+	}
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return nil, err
+	}
+	return data, nil
+}
+
+func isGvcfText(text string, withRecords bool) bool {
+	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	hasEnd := false
+	declaresSymbolic := false
+	for _, line := range lines {
+		if !strings.HasPrefix(line, "##") {
+			continue
+		}
+		if strings.HasPrefix(line, "##wgseReferenceEvidence=") || strings.HasPrefix(line, "##GVCFBlock") {
+			return true
+		}
+		if strings.HasPrefix(line, "##INFO=<ID=END,") {
+			hasEnd = true
+		}
+		for alt := range symbolicRefAlt {
+			inner := alt[1 : len(alt)-1]
+			if strings.HasPrefix(line, "##ALT=<ID="+inner+",") {
+				declaresSymbolic = true
+			}
+		}
+	}
+	if !withRecords {
+		return false
+	}
+	if !declaresSymbolic {
+		for alt := range symbolicRefAlt {
+			if strings.Contains(text, alt) {
+				declaresSymbolic = true
+				break
+			}
+		}
+	}
+	if !hasEnd && !declaresSymbolic {
+		return false
+	}
+	seen := 0
+	for _, line := range lines {
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		seen++
+		if seen > gvcfSampleRecords {
+			break
+		}
+		fields := strings.Split(line, "\t")
+		if len(fields) < 8 {
+			continue
+		}
+		for _, alt := range strings.Split(fields[4], ",") {
+			if _, ok := symbolicRefAlt[alt]; ok {
+				return true
+			}
+		}
+		if fields[4] == "." && endInfoPattern.MatchString(fields[7]) {
+			return true
+		}
+	}
+	return false
+}
+
+func bcfHeaderText(data []byte) string {
+	if len(data) < 9 || !bytes.Equal(data[:3], []byte("BCF")) {
+		return ""
+	}
+	hdrLen := int(binary.LittleEndian.Uint32(data[5:9]))
+	end := 9 + hdrLen
+	if end > len(data) {
+		end = len(data)
+	}
+	return string(data[9:end])
+}
+
+func bcfTypedSpan(data []byte, offset int) (start, end int, ok bool) {
+	if offset >= len(data) {
+		return 0, 0, false
+	}
+	desc := data[offset]
+	typ := desc & 0x0f
+	count := int(desc >> 4)
+	start = offset + 1
+	if count == 15 {
+		if start >= len(data) {
+			return 0, 0, false
+		}
+		lenType := data[start] & 0x0f
+		start++
+		switch lenType {
+		case 1:
+			if start+1 > len(data) {
+				return 0, 0, false
+			}
+			count = int(int8(data[start]))
+			start++
+		case 2:
+			if start+2 > len(data) {
+				return 0, 0, false
+			}
+			count = int(int16(binary.LittleEndian.Uint16(data[start : start+2])))
+			start += 2
+		default:
+			if start+4 > len(data) {
+				return 0, 0, false
+			}
+			count = int(int32(binary.LittleEndian.Uint32(data[start : start+4])))
+			start += 4
+		}
+	}
+	if count < 0 {
+		return 0, 0, false
+	}
+	elemSize := 4
+	if typ == 1 || typ == 7 {
+		elemSize = 1
+	} else if typ == 2 {
+		elemSize = 2
+	}
+	end = start + count*elemSize
+	if end > len(data) {
+		return 0, 0, false
+	}
+	return start, end, true
+}
+
+func bcfHasReferenceBlock(data []byte) bool {
+	if len(data) < 9 || !bytes.Equal(data[:3], []byte("BCF")) {
+		return false
+	}
+	offset := 9 + int(binary.LittleEndian.Uint32(data[5:9]))
+	for rec := 0; rec < gvcfSampleRecords && offset+8 <= len(data); rec++ {
+		sharedLen := int(binary.LittleEndian.Uint32(data[offset : offset+4]))
+		indivLen := int(binary.LittleEndian.Uint32(data[offset+4 : offset+8]))
+		shared := offset + 8
+		if sharedLen < 24 || shared+sharedLen > len(data) {
+			break
+		}
+		span := int32(binary.LittleEndian.Uint32(data[shared+8 : shared+12]))
+		alleleCount := int(binary.LittleEndian.Uint32(data[shared+16:shared+20]) >> 16)
+		_, cursor, ok := bcfTypedSpan(data, shared+24)
+		if !ok {
+			break
+		}
+		var alts []string
+		for i := 0; i < alleleCount; i++ {
+			st, en, ok := bcfTypedSpan(data, cursor)
+			if !ok {
+				break
+			}
+			if i > 0 {
+				alts = append(alts, string(data[st:en]))
+			}
+			cursor = en
+		}
+		if len(alts) > 0 {
+			allSym := true
+			for _, a := range alts {
+				if _, ok := symbolicRefAlt[a]; !ok {
+					allSym = false
+					break
+				}
+			}
+			if allSym {
+				return true
+			}
+		} else if span > 1 {
+			return true
+		}
+		offset = shared + sharedLen + indivLen
+	}
+	return false
+}
+
+func isNotDirError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "not a directory")
+}

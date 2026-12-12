@@ -20,6 +20,8 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/hts"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobserver"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/server"
 )
 
@@ -114,6 +116,7 @@ func runServe(args []string) error {
 	appSupportDir := fs.String("app-support-dir", "", "application support directory for storage summaries")
 	appSettingsFile := fs.String("app-settings-file", "", "JSON file storing UI preference and network settings")
 	viewerFiles := fs.Bool("viewer-files", false, "enable confined /v1/viewer-file byte-range serving")
+	manageJobServer := fs.Bool("manage-job-server", false, "spawn and manage the bundle manifest's Python job server lifecycle")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -163,6 +166,44 @@ func runServe(args []string) error {
 		}
 	}
 
+	pm := runner.NewProcessManager(runner.ProcessManagerOptions{})
+	var jobMgr *jobserver.Manager
+	if *manageJobServer && upstreamURL == nil && *bundleRoot != "" {
+		manifest, merr := runner.LoadManifestFromRoot(*bundleRoot)
+		if merr != nil {
+			return fmt.Errorf("load bundle manifest for managed job server: %w", merr)
+		}
+		if manifest.JobServer != nil && manifest.JobServer.Command.Executable != "" {
+			cfgPath := *configFile
+			if cfgPath == "" && *workspaceDir != "" {
+				cfgPath = filepath.Join(*workspaceDir, "config.toml")
+			}
+			startupTimeout := time.Duration(manifest.JobServer.StartupTimeoutSeconds * float64(time.Second))
+			jobMgr = jobserver.NewManager(jobserver.Options{
+				Spec: jobserver.Spec{
+					Command:        manifest.JobServer.Command,
+					StartupTimeout: startupTimeout,
+				},
+				BundleRoot:     *bundleRoot,
+				UsersWorkspace: *workspaceDir,
+				AppDataDir:     *appSupportDir,
+				ProcessManager: pm,
+				ReadAllowRemovals: func(_ context.Context) (bool, error) {
+					return jobserver.ReadAllowRemovalsFromConfig(cfgPath)
+				},
+			})
+			startCtx, startCancel := context.WithTimeout(context.Background(), 60*time.Second)
+			addr, serr := jobMgr.EnsureStarted(startCtx)
+			startCancel()
+			if serr != nil {
+				_ = jobMgr.Close(context.Background())
+				return fmt.Errorf("start managed job server: %w", serr)
+			}
+			upstreamURL = addr.BaseURL
+			upstreamToken = addr.Token
+		}
+	}
+
 	srv, err := server.New(server.Config{
 		APIToken:                   apiToken,
 		APITokenInjectedByLauncher: injectedByLauncher,
@@ -183,6 +224,8 @@ func runServe(args []string) error {
 		BundleRoot:                 *bundleRoot,
 		AppSupportDir:              *appSupportDir,
 		AppSettingsFilePath:        *appSettingsFile,
+		ProcessManager:             pm,
+		JobServerManager:           jobMgr,
 	})
 	if err != nil {
 		return err
