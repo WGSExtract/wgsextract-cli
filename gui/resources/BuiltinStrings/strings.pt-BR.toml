@@ -1571,7 +1571,7 @@
 "next.data.recipe.choose-files-or-folders-files-inside" = "Escolha arquivos ou pastas. Os arquivos dentro das pastas escolhidas estão incluídos."  # i18n-source-hash:10073b88
 "next.data.recipe.choose-how-to-handle-markers-with" = "Escolha como lidar com marcadores com chamadas conflitantes."  # i18n-source-hash:5fe5ad5c
 "next.data.recipe.choose-how-to-read-a-bed" = "Escolha como ler um catálogo de repetição BED cujo formato é ambíguo."  # i18n-source-hash:8cc584f2
-"next.data.recipe.choose-how-to-show-missing-calls" = "Escolha como mostrar chamadas em falta. Grava automaticamente N para entrada gVCF e a base de referência para entrada VCF apenas para variantes."  # i18n-source-hash:d9411254
+"next.data.recipe.choose-how-to-show-missing-calls" = "Escolha como mostrar chamadas em falta. Grava automaticamente N para entrada gVCF e a base de referência para entrada VCF apenas para variantes."  # i18n-source-hash:31073b90
 "next.data.recipe.choose-one-fastq-matching-files-are" = "Escolha um FASTQ. Arquivos correspondentes são encontrados ao lado dele pelo nome do arquivo."  # i18n-source-hash:b1d95900
 "next.data.recipe.choose-one-or-more-types-of" = "Escolha um ou mais tipos de alterações para procurar."  # i18n-source-hash:aaa48352
 "next.data.recipe.choose-the-build-to-write-the" = "Escolha a compilação a escrever. A cadeia liftOver correspondente deve ser instalada."  # i18n-source-hash:2c3cc615
@@ -6481,6 +6481,8 @@
 "viewer.rsidNotFound" = "rsID não encontrado no índice de rsIDs comuns do dbSNP instalado para esta referência. Verifique o rsID ou navegue por símbolo de gene ou coordenadas."  # i18n-source-hash:575dbe4e
 "viewer.rsidSearchUnavailable" = "A busca por rsID requer o banco de dados de rsIDs comuns do dbSNP para esta montagem de referência. Abra a página Dados de Referência para baixar rsIDs Comuns do dbSNP e reabra este arquivo."  # i18n-source-hash:f1da0a0b
 "viewer.showInViewer" = "Mostrar no visualizador"  # i18n-source-hash:155bc8f9
+"viewer.snapshot" = "Captura"  # i18n-source-hash:b08ae37e
+"viewer.snapshotTooltip" = "Salvar uma imagem PNG de todo o painel do visualizador de genoma."  # i18n-source-hash:d081bd2e
 "viewer.title" = "Visualizador de genoma"  # i18n-source-hash:ea19d818
 "viewer.trackCompression" = "Compressão não suportada para %{file}. Use BED/bedGraph sem compressão, ou bgzip como .bed.gz/.bedgraph.gz e crie um índice tabix adjacente com a predefinição BED. bigWig não deve ser comprimido com gzip."  # i18n-source-hash:06dd70b7
 "viewer.trackContigs" = "Os nomes ou comprimentos dos cromossomos em %{file} não correspondem à referência. Use trilhas da mesma montagem com nomes idênticos (por exemplo chr1 ou 1); corrija os nomes e recrie o índice se necessário."  # i18n-source-hash:c2936859

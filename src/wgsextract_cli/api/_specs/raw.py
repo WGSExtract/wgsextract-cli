@@ -73,8 +73,9 @@ class ConsensusDfastaParams(Params):
     keeps exact 1:1 coordinate concordance. Alphabetic case changes only when
     an insertion occurs immediately after the base.
 
-    From a BAM/CRAM it first calls the sample's gVCF into the output folder
-    (``bcftools.g.vcf.gz``, as ``call all --reference-evidence gvcf`` writes
+    From a BAM/CRAM it first reuses or creates the sample's SNP, InDel and CNV
+    gVCF in the output folder (``<stem>_snp.indel.cnv.g.vcf.gz``, as
+    ``call all --types snp,indel,cnv --reference-evidence gvcf --merge`` writes
     it), then converts that.
     """
 
@@ -111,11 +112,12 @@ class ConsensusDfastaParams(Params):
         flags=("-r", "--region"),
     )
     uncalled: str = param(
-        "auto",
-        help="What to write where the input has no passing call: n ('N'), "
-        "ref (reference base), or auto (default: n for a gVCF, ref for a "
-        "variant-only VCF).",
-        choices=("auto", "n", "ref"),
+        "n",
+        help="What to write where the input has no passing call: n ('N', "
+        "default — unread or undetermined sites are never assumed to match the "
+        "reference), ref (fill uncalled sites with the reference base), or "
+        "auto (n for a gVCF, ref for a variant-only VCF).",
+        choices=("n", "ref", "auto"),
     )
     min_dp: int = param(
         0,

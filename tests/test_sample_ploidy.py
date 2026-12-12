@@ -101,7 +101,7 @@ def _snp(ref: str, bam: str, out: Path, *options: str) -> list[tuple[str, ...]]:
     run_wgsextract("vcf", "snp", "--input", bam, "--ref", ref,
                    "--outdir", str(out), "--threads", "1", *options)  # fmt: skip
     assert not list(out.glob("*.samples.txt"))
-    return vcf_calls(out / "snps.vcf.gz")
+    return vcf_calls(out / f"{Path(bam).stem}_snp.vcf.gz")
 
 
 @pytest.mark.parametrize(("sex", "calls"), [(None, 1), ("Female", 0)])

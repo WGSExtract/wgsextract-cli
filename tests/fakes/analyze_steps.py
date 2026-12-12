@@ -104,9 +104,10 @@ while argv[0].startswith("--"):
 name = " ".join(argv[:2]) if argv[0] in ("annotate", "lineage", "vcf") else argv[0]
 opt = dict(zip(argv, argv[1:]))
 outdir = Path(opt["--outdir"])
+stem = Path(opt["--input"]).stem if "--input" in opt else ""
 output = {{
-    "vcf snp": outdir / "snps.vcf.gz",
-    "vcf indel": outdir / "indels.vcf.gz",
+    "vcf snp": outdir / f"{{stem}}_snp.vcf.gz",
+    "vcf indel": outdir / f"{{stem}}_indel.vcf.gz",
     "annotate chain": outdir / "chain_annotated.vcf.gz",
 }}.get(name)
 document = {{"command": name}}
@@ -133,7 +134,7 @@ elif output and not (name in state["skip_existing"] and output.exists()):
         shutil.copy(source, output)
         shutil.copy(source + ".tbi", str(output) + ".tbi")
 if name == "vcf snp" and opt.get("--reference-evidence") == "gvcf":
-    gvcf = outdir / "bcftools.g.vcf.gz"
+    gvcf = outdir / f"{{stem}}_snp.indel.g.vcf.gz"
     shutil.copy(state["outputs"][name], gvcf)
     shutil.copy(state["outputs"][name] + ".tbi", str(gvcf) + ".tbi")
 if name == "vcf snp" and state["reference"]:
@@ -270,9 +271,10 @@ class FakeSteps:
         with open(self.home / "calls.jsonl", "a", encoding="utf-8") as log:
             log.write(json.dumps(argv) + "\n")
         outdir = Path(opt["--outdir"])
+        stem = Path(opt["--input"]).stem if "--input" in opt else ""
         output = {
-            "vcf snp": outdir / "snps.vcf.gz",
-            "vcf indel": outdir / "indels.vcf.gz",
+            "vcf snp": outdir / f"{stem}_snp.vcf.gz",
+            "vcf indel": outdir / f"{stem}_indel.vcf.gz",
             "annotate chain": outdir / "chain_annotated.vcf.gz",
         }.get(name)
         document: dict[str, Any] = {"command": name}
@@ -289,7 +291,7 @@ class FakeSteps:
                 shutil.copy(source, output)
                 shutil.copy(source + ".tbi", str(output) + ".tbi")
         if name == "vcf snp" and opt.get("--reference-evidence") == "gvcf":
-            gvcf = outdir / "bcftools.g.vcf.gz"
+            gvcf = outdir / f"{stem}_snp.indel.g.vcf.gz"
             shutil.copy(self.outputs[name], gvcf)
             shutil.copy(self.outputs[name] + ".tbi", str(gvcf) + ".tbi")
         if name == "vcf snp" and self.reference:

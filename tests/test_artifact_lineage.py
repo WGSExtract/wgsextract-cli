@@ -87,7 +87,7 @@ def test_1182_bam_to_vcf_to_analyze_links_runs_sources_and_indexes(
     code, stderr = _call_snps(sample, calls)
     assert code == 0, stderr
 
-    producer = _manifest(calls / "manifests" / "snps.vcf.manifest.json")
+    producer = _manifest(calls / "manifests" / "s_snp.vcf.manifest.json")
     run = producer["run"]
     assert run["root"] == run["id"] and run["parent"] is None
     bam = producer["inputs"][0]
@@ -97,7 +97,7 @@ def test_1182_bam_to_vcf_to_analyze_links_runs_sources_and_indexes(
     snps = _output(producer, "snps")["artifact"]
     assert snps["origin"] == "this_run" and snps["lifecycle"] == "final"
     assert snps["samples"] == ["S"]
-    assert snps["index"] == {"path": f"{calls / 'snps.vcf.gz'}.tbi", "state": "ready"}
+    assert snps["index"] == {"path": f"{calls / 's_snp.vcf.gz'}.tbi", "state": "ready"}
     assert snps["producer"]["run"] == run["id"]
     assert snps["reference"] == producer["provenance"]["reference"]["fingerprint"]
     assert [(s["path"], s["fingerprint"]) for s in snps["sources"]] == [
@@ -106,7 +106,7 @@ def test_1182_bam_to_vcf_to_analyze_links_runs_sources_and_indexes(
 
     config = _clinvar_config(tmp_path, sample)
     analysis = tmp_path / "out" / "analysis"
-    argv = _analyze(config, calls / "snps.vcf.gz", analysis)
+    argv = _analyze(config, calls / "s_snp.vcf.gz", analysis)
     code, _, stderr = run_cli_in_process(argv)
     assert code == 0, stderr
     parent = _manifest(analysis / "manifests" / "analyze.manifest.json")
@@ -163,7 +163,7 @@ def test_1182_resuming_a_journal_without_lineage_never_credits_the_resuming_run(
     sample, calls = prepared_called_snps(tmp_path)
     config = _clinvar_config(tmp_path, sample)
     analysis = tmp_path / "analysis"
-    argv = _analyze(config, calls / "snps.vcf.gz", analysis)
+    argv = _analyze(config, calls / "s_snp.vcf.gz", analysis)
     code, _, stderr = run_cli_in_process(argv)
     assert code == 0, stderr
     earlier = _manifest(analysis / "manifests" / "analyze.manifest.json")["run"]
@@ -197,7 +197,7 @@ def test_1182_failed_child_run_is_attributed_in_both_manifests(
     clinvar = tmp_path / "clinvar.vcf.gz"
     clinvar.write_bytes(gzip.compress(b"not a vcf\n"))  # the annotation fails
     analysis = tmp_path / "analysis"
-    code, _, _ = run_cli_in_process(_analyze(config, calls / "snps.vcf.gz", analysis))
+    code, _, _ = run_cli_in_process(_analyze(config, calls / "s_snp.vcf.gz", analysis))
     assert code == 1
     parent = _manifest(analysis / "manifests" / "analyze.manifest.json")
     failed = [c for c in parent["run"]["children"] if c["status"] == "failed"]
@@ -222,15 +222,15 @@ def test_1182_merge_keeps_discarded_parts_as_temp_sources_not_outputs(
         "--ref", sample.ref, "--outdir", str(out), "--ploidy", "2", "--threads", "1",
     ])  # fmt: skip
     assert code == 0, stderr
-    document = _manifest(out / "manifests" / "variants.vcf.manifest.json")
-    assert not (out / "snps.vcf.gz").exists()
+    document = _manifest(out / "manifests" / "s_snp.indel.vcf.manifest.json")
+    assert not (out / "s_snp.vcf.gz").exists()
     assert {r["role"] for r in document["outputs"] if r.get("artifact")} == {
         "merged_variants"
     }
     merged = _output(document, "merged_variants")["artifact"]
     assert merged["lifecycle"] == "final"
     sources = {Path(s["path"]).name: s for s in merged["sources"]}
-    assert set(sources) == {"snps.vcf.gz", "indels.vcf.gz", "s.bam"}
+    assert set(sources) == {"s_snp.vcf.gz", "s_indel.vcf.gz", "s.bam"}
     parts = {name: s for name, s in sources.items() if name.endswith(".vcf.gz")}
     assert all(
         s["lifecycle"] == "temp" and not s["retained"] and s["fingerprint"]
@@ -269,7 +269,7 @@ def test_1182_caller_refuses_another_assembly_or_reference_before_calling(
     ])  # fmt: skip
     assert exit_code == 1
     assert _error_code(stdout) == code
-    assert not list((tmp_path / "out").glob("snps.vcf.gz*"))
+    assert not list((tmp_path / "out").glob("s_snp.vcf.gz*"))
 
 
 @needs_htslib
@@ -304,7 +304,7 @@ def test_1182_caller_refuses_an_unusable_bam_index_before_calling(
     error = json.loads(stdout)["error"]
     assert error["code"] == expected.get(problem, "index_missing")
     assert error["doc_url"].endswith(f"/error-codes.html#{error['code']}")
-    assert not (tmp_path / "out" / "snps.vcf.gz").exists()
+    assert not (tmp_path / "out" / "s_snp.vcf.gz").exists()
 
 
 @needs_htslib
@@ -318,7 +318,7 @@ def test_1182_an_index_older_than_its_downloaded_bam_is_still_used(
     os.utime(sample.bam, (index.stat().st_mtime + 10,) * 2)
     code, stderr = _call_snps(sample, tmp_path / "out", "--region", "chr1:500-2500")
     assert code == 0, stderr
-    document = _manifest(tmp_path / "out" / "manifests" / "snps.vcf.manifest.json")
+    document = _manifest(tmp_path / "out" / "manifests" / "s_snp.vcf.manifest.json")
     assert document["inputs"][0]["artifact"]["index"]["state"] == "ready"
 
 
@@ -328,7 +328,7 @@ def test_1182_unindexed_bam_still_calls_the_whole_file(tmp_path: Path) -> None:
     Path(f"{sample.bam}.bai").unlink()
     code, stderr = _call_snps(sample, tmp_path / "out")
     assert code == 0, stderr
-    document = _manifest(tmp_path / "out" / "manifests" / "snps.vcf.manifest.json")
+    document = _manifest(tmp_path / "out" / "manifests" / "s_snp.vcf.manifest.json")
     assert document["inputs"][0]["artifact"]["index"] == {
         "path": None,
         "state": "missing",
@@ -344,7 +344,7 @@ def test_1182_analyze_refuses_another_persons_calls_before_any_step(
     analysis = tmp_path / "analysis"
     code, stdout, _ = run_cli_in_process([
         "--json", "analyze", "comprehensive", "--input", other,
-        "--vcf-inputs", str(calls / "snps.vcf.gz"), "--outdir", str(analysis),
+        "--vcf-inputs", str(calls / "s_snp.vcf.gz"), "--outdir", str(analysis),
     ])  # fmt: skip
     assert code == 1
     assert _error_code(stdout) == "sample_mismatch"
@@ -361,10 +361,10 @@ def test_1182_analyze_refuses_a_vcf_index_of_another_file(tmp_path: Path) -> Non
         encoding="utf-8",
     )
     other = bgzip_index(plain)
-    shutil.copyfile(f"{other}.tbi", calls / "snps.vcf.gz.tbi")
+    shutil.copyfile(f"{other}.tbi", calls / "s_snp.vcf.gz.tbi")
     code, stdout, _ = run_cli_in_process([
         "--json", "analyze", "comprehensive",
-        "--vcf-inputs", str(calls / "snps.vcf.gz"), "--outdir", str(tmp_path / "a"),
+        "--vcf-inputs", str(calls / "s_snp.vcf.gz"), "--outdir", str(tmp_path / "a"),
     ])  # fmt: skip
     assert code == 1
     assert _error_code(stdout) == "index_mismatch"
@@ -391,7 +391,7 @@ def test_1182_api_result_carries_the_run_and_artifacts_of_its_manifest(
     assert snps["producer"]["run"] == result.run.id == result.run.root
     assert snps["index"]["state"] == "ready"
     assert (
-        _manifest(out / "manifests" / "snps.vcf.manifest.json")["run"]
+        _manifest(out / "manifests" / "s_snp.vcf.manifest.json")["run"]
         == document["run"]
     )
 
@@ -450,13 +450,13 @@ def test_1182_vcf_contigs_declared_without_length_keep_their_index(
 @needs_htslib
 def test_1182_a_damaged_index_is_refused_not_a_crash(tmp_path: Path) -> None:
     _sample, calls = prepared_called_snps(tmp_path)
-    index = calls / "snps.vcf.gz.tbi"
+    index = calls / "s_snp.vcf.gz.tbi"
     data = bytearray(index.read_bytes())
     data[20:40] = b"\xff" * 20  # a partial download's garbage
     index.write_bytes(bytes(data))
     code, stdout, _ = run_cli_in_process([
         "--json", "analyze", "comprehensive",
-        "--vcf-inputs", str(calls / "snps.vcf.gz"), "--outdir", str(tmp_path / "a"),
+        "--vcf-inputs", str(calls / "s_snp.vcf.gz"), "--outdir", str(tmp_path / "a"),
     ])  # fmt: skip
     assert code == 1
     assert _error_code(stdout) == "index_mismatch"
@@ -500,7 +500,7 @@ def test_1182_every_index_a_reader_may_pick_is_checked(
     tmp_path: Path, bad: str
 ) -> None:
     _sample, calls = prepared_called_snps(tmp_path)
-    vcf = calls / "snps.vcf.gz"
+    vcf = calls / "s_snp.vcf.gz"
     if bad == "csi":
         # Review of #1372: htslib picks a CSI before the valid TBI beside it.
         shutil.copyfile(f"{_other_vcf(tmp_path)}.csi", f"{vcf}.csi")
@@ -533,11 +533,11 @@ def test_1182_vcf_call_outputs_share_one_manifest_but_keep_their_producer(
         "--threads", "1",
     ])  # fmt: skip
     assert code == 0, stderr
-    assert not (calls / "manifests" / "indels.vcf.manifest.json").exists()
+    assert not (calls / "manifests" / "s_indel.vcf.manifest.json").exists()
     other = _bam(tmp_path / "other.bam", 3000, sample="NA12878")
     code, stdout, _ = run_cli_in_process([
         "--json", "analyze", "comprehensive", "--input", other,
-        "--vcf-inputs", str(calls / "indels.vcf.gz"),
+        "--vcf-inputs", str(calls / "s_indel.vcf.gz"),
         "--outdir", str(tmp_path / "a"),
     ])  # fmt: skip
     assert code == 1
@@ -607,18 +607,18 @@ def _calls_with_manifest_outside(
         calls = tmp_path / "calls"
         assert _call_snps(sample, calls)[0] == 0
     allowed.mkdir(exist_ok=True)
-    vcf = allowed / "snps.vcf.gz"
-    shutil.copyfile(calls / "snps.vcf.gz", vcf)
-    shutil.copyfile(calls / "snps.vcf.gz.tbi", f"{vcf}.tbi")
+    vcf = allowed / "s_snp.vcf.gz"
+    shutil.copyfile(calls / "s_snp.vcf.gz", vcf)
+    shutil.copyfile(calls / "s_snp.vcf.gz.tbi", f"{vcf}.tbi")
     manifest = json.loads(
-        (calls / "manifests" / "snps.vcf.manifest.json").read_text(encoding="utf-8")
+        (calls / "manifests" / "s_snp.vcf.manifest.json").read_text(encoding="utf-8")
     )
     for record in manifest["outputs"]:
         record["path"] = record["path"].replace(str(calls), str(allowed))
     outside = tmp_path / "outside.manifest.json"
     outside.write_text(json.dumps(manifest), encoding="utf-8")
     (allowed / "manifests").mkdir(exist_ok=True)
-    (allowed / "manifests" / "snps.vcf.manifest.json").symlink_to(outside)
+    (allowed / "manifests" / "s_snp.vcf.manifest.json").symlink_to(outside)
     return vcf
 
 
@@ -660,7 +660,7 @@ def test_1182_merged_calls_of_another_person_are_refused(tmp_path: Path) -> None
     other = _bam(tmp_path / "other.bam", 3000, sample="NA12878")
     code, stdout, _ = run_cli_in_process([
         "--json", "analyze", "comprehensive", "--input", other,
-        "--vcf-inputs", str(out / "variants.vcf.gz"), "--outdir", str(tmp_path / "a"),
+        "--vcf-inputs", str(out / "s_snp.indel.vcf.gz"), "--outdir", str(tmp_path / "a"),
     ])  # fmt: skip
     assert code == 1
     assert _error_code(stdout) == "sample_mismatch"

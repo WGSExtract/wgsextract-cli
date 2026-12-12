@@ -78,9 +78,9 @@ def test_gvcf_tells_confident_reference_from_bases_without_reads_863(
         dv = request.getfixturevalue("linux_native")
     outputs = call_with_evidence(dv)
 
-    assert vcf_calls(dv.out / "deepvariant.vcf.gz") == dv.sample.calls
+    assert vcf_calls(dv.out / "s_snp.indel.deepvariant.vcf.gz") == dv.sample.calls
     gvcf = outputs[ROLE]
-    assert Path(gvcf.path).name == "deepvariant.g.vcf.gz"
+    assert Path(gvcf.path).name == "s_snp.indel.deepvariant.g.vcf.gz"
     assert outputs[INDEX_ROLE].path == gvcf.path + ".tbi"
     assert gvcf.metrics["engine"] == "deepvariant"
     assert gvcf.metrics["quality_model"] == "gq"
@@ -113,7 +113,7 @@ def test_a_missing_gvcf_is_written_again_by_a_rerun_863(dv):
     assert visible(dv.out) == []
     rerun(dv, "--reference-evidence", "gvcf")
     assert dv.deepvariant.stages() == ["postprocess_variants"]
-    gvcf = dv.out / "deepvariant.g.vcf.gz"
+    gvcf = dv.out / "s_snp.indel.deepvariant.g.vcf.gz"
     assert evidence_state(gvcf, "chr1", 1500) is State.CALLABLE_REFERENCE
 
     gvcf.unlink()
@@ -191,9 +191,9 @@ def test_1103_bounded_native_call_publishes_full_par_and_ploidy_policy(
     (bed,) = (dv.out / ".deepvariant.policy").glob("par-*.bed")
     # contract: PAR membership tests the full simplified deletion, beyond selection.
     assert bed.read_text(encoding="utf-8") == f"chrX\t{boundary}\t{boundary + 2000}\n"
-    names = ["deepvariant.vcf.gz"]
+    names = ["sample_snp.indel.deepvariant.vcf.gz"]
     if with_gvcf:
-        names.append("deepvariant.g.vcf.gz")
+        names.append("sample_snp.indel.deepvariant.g.vcf.gz")
     for name in names:
         header = run_command(
             ["bcftools", "view", "-h", str(dv.out / name)], capture_output=True

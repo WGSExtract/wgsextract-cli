@@ -16,6 +16,7 @@ interface IgvChromAlias {
 
 interface IgvBrowser {
     genome: { cytobandSource?: ReturnType<typeof viewerCytobandSource>; chromAlias?: IgvChromAlias };
+    trackViews?: { track?: IgvLocalTrack; setTrackHeight?(height: number): void }[];
     loadTrack(track: ViewerTrackConfig<File | string>
         | { name: string; type: "annotation"; features: ViewerGene[]; searchable: false }
         | { name: string; type: "annotation"; format: "bed"; url: string; indexURL: string; indexed: true; headers?: Record<string, string>; displayMode: "EXPANDED"; searchable: false }): Promise<IgvLocalTrack | undefined>;
@@ -23,6 +24,7 @@ interface IgvBrowser {
     on(event: "locuschange", handler: (frames: { getLocusString(): string }[]) => void): void;
     removeTrack(track: IgvLocalTrack): void;
     search(locus: string): Promise<boolean>;
+    toSVG?(): string;
     zoomIn(): void;
     zoomOut(): void;
 }
@@ -40,6 +42,7 @@ declare global {
 
 let browser: IgvBrowser | undefined;
 let releaseScopedControls: (() => void) | undefined;
+let releaseHeightResize: (() => void) | undefined;
 let remoteActive = false;
 let activeSessionID: string | undefined;
 let rsidSearchAvailable = false;
@@ -82,13 +85,15 @@ try {
     document.documentElement.toggleAttribute("data-viewer-direct", embedded && Boolean(labels.inputPath));
     document.title = `${text("title")} · WGS Extract`;
     const annotationNotices = `
-      <p data-gene-status role="status" aria-live="polite" hidden></p>
-      <p data-rsid-status role="status" aria-live="polite" hidden></p>
-      <p data-cytoband-status role="status" aria-live="polite" hidden></p>`;
+      <div class="viewer-notices-row">
+        <p data-gene-status class="viewer-notice-compact" role="status" aria-live="polite" hidden></p>
+        <p data-rsid-status class="viewer-notice-compact" role="status" aria-live="polite" hidden></p>
+        <p data-cytoband-status class="viewer-notice-compact" role="status" aria-live="polite" hidden></p>
+      </div>`;
     root.innerHTML = `
       ${scoped ? "" : `<header class="page-header">
         <a class="genome-viewer-back" href="${fromNext ? "/next/viewer" : "/"}">${escapeHTML(text("back"))}</a>
-        <h1>${escapeHTML(text("title"))}</h1>
+        <h1 class="viewer-title-tip" title="${escapeAttribute(text("limits"))}">${escapeHTML(text("title"))}</h1>
         <p class="viewer-privacy">${escapeHTML(text("privacy"))}</p>
         ${fromNext ? '<p data-viewer-update-error class="inline-error" role="alert" hidden></p>' : ""}
       </header>`}
@@ -100,6 +105,7 @@ try {
         <div class="viewer-zoom">
           <button type="button" data-zoom="in" aria-label="${escapeAttribute(text("zoomIn"))}">+</button>
           <button type="button" data-zoom="out" aria-label="${escapeAttribute(text("zoomOut"))}">−</button>
+          <button type="button" data-snapshot title="${escapeAttribute(text("snapshotTooltip"))}">${escapeHTML(text("snapshot"))}</button>
         </div>
         <p id="gene-help" class="viewer-navigation-help">${escapeHTML(text("geneHelp"))}</p>
       </form>
@@ -132,7 +138,7 @@ try {
         <div><button type="submit" class="action-button primary">${escapeHTML(text("open"))}</button></div>
       </form>
       ${remoteViewerForm(text)}`}
-      <footer>${scoped ? "" : `<p>${escapeHTML(text("limits"))}</p>`}<p><a href="/vendor/igv/LICENSE">igv.js 3.8.10 · MIT</a></p></footer>`;
+      <footer><p><a href="/vendor/igv/LICENSE">igv.js 3.8.10 · MIT</a></p></footer>`;
     const navigation = required<HTMLFormElement>("[data-locus]");
     const host = required<HTMLElement>("[data-igv]");
     if (fromNext) bindNextUpdateMenu(required<HTMLElement>("[data-viewer-update-error]"));
@@ -153,6 +159,9 @@ try {
     });
     navigation.querySelectorAll<HTMLButtonElement>("[data-zoom]").forEach((button) => {
         button.addEventListener("click", () => button.dataset.zoom === "in" ? browser?.zoomIn() : browser?.zoomOut());
+    });
+    navigation.querySelector<HTMLButtonElement>("[data-snapshot]")?.addEventListener("click", () => {
+        void captureViewerSnapshot(navigation.querySelector<HTMLInputElement>('[name="locus"]')?.value ?? "");
     });
     window.addEventListener("pagehide", dispose);
     if (scoped) {
@@ -308,18 +317,41 @@ async function openTracks(files: LocalViewerFiles<File | string>, locus: string,
             }
             navInput.placeholder = navCopy.placeholder;
         }
+        const setCompactNotice = (el: HTMLElement, messages: string[]) => {
+            const cleaned = messages.map((m) => m.trim()).filter(Boolean);
+            if (!cleaned.length) {
+                el.textContent = "";
+                el.removeAttribute("title");
+                el.hidden = true;
+                return;
+            }
+            const summaries: string[] = [];
+            const details: string[] = [];
+            for (const msg of cleaned) {
+                const match = /^(.+?\.)\s+(.+)$/s.exec(msg);
+                const first = match?.[1];
+                const rest = match?.[2];
+                if (first && rest) {
+                    summaries.push(first);
+                    details.push(rest);
+                } else {
+                    summaries.push(msg);
+                }
+            }
+            el.textContent = summaries.join(" ");
+            if (details.length) el.title = details.join(" ");
+            else el.removeAttribute("title");
+            el.hidden = false;
+        };
         const geneStatus = required<HTMLElement>("[data-gene-status]");
-        geneStatus.textContent = [...(files.genes?.notices ?? []).map((notice) => ({ ...notice, command: "" })), ...files.transcripts?.notices ?? []]
-            .map((notice) => text(notice.code).replace("%{file}", notice.fileName).replace("%{command}", notice.command)).join(" ");
-        geneStatus.hidden = !geneStatus.textContent;
+        setCompactNotice(geneStatus, [...(files.genes?.notices ?? []).map((notice) => ({ ...notice, command: "" })), ...files.transcripts?.notices ?? []]
+            .map((notice) => text(notice.code).replace("%{file}", notice.fileName).replace("%{command}", notice.command)));
         const rsidStatus = required<HTMLElement>("[data-rsid-status]");
-        rsidStatus.textContent = (files.rsids?.notices ?? []).map((notice) => text(notice.code)
-            .replaceAll("%{file}", notice.fileName).replaceAll("%{build}", notice.build)).join(" ");
-        rsidStatus.hidden = !rsidStatus.textContent;
+        setCompactNotice(rsidStatus, (files.rsids?.notices ?? []).map((notice) => text(notice.code)
+            .replaceAll("%{file}", notice.fileName).replaceAll("%{build}", notice.build)));
         const cytobandStatus = required<HTMLElement>("[data-cytoband-status]");
-        cytobandStatus.textContent = (files.cytobands?.notices ?? []).map((notice) => text(notice.code)
-            .replace("%{file}", notice.fileName).replace("%{command}", notice.command)).join(" ");
-        cytobandStatus.hidden = !cytobandStatus.textContent;
+        setCompactNotice(cytobandStatus, (files.cytobands?.notices ?? []).map((notice) => text(notice.code)
+            .replace("%{file}", notice.fileName).replace("%{command}", notice.command)));
         const notices = root?.querySelector<HTMLElement>("[data-viewer-notices]");
         if (notices) notices.hidden = geneStatus.hidden && rsidStatus.hidden && cytobandStatus.hidden;
         const cytobands = files.cytobands?.features ?? [];
@@ -349,7 +381,8 @@ async function openTracks(files: LocalViewerFiles<File | string>, locus: string,
                 trackProblem = error;
                 status(error.code, true, error.fileName);
             });
-            const loaded = await browser?.loadTrack({ ...config, ...(fixed ? { removable: false } : {}) });
+            const variantColor = config.type === "variant" || config.format === "vcf" ? { color: variantNucleotideColor } : {};
+            const loaded = await browser?.loadTrack({ ...config, ...variantColor, ...(fixed ? { removable: false } : {}) });
             if (!loaded) {
                 throw new Error("Track could not be loaded.");
             }
@@ -387,11 +420,16 @@ async function openTracks(files: LocalViewerFiles<File | string>, locus: string,
                 const loaded = await loadPrimary();
                 if (loaded) readyStatus();
                 return loaded;
-            }, () => status("loadFailed", true));
-        } else if (typeof files.reference.fastaURL === "string") {
-            const info = document.createElement("span");
-            info.textContent = ` ${text(remoteActive ? "remoteReferenceSelected" : "automaticReference").replace("%{file}", files.reference.name)}`;
-            required<HTMLElement>("[data-viewer-status]").append(info);
+            }, () => status("loadFailed", true), () => {
+                void captureViewerSnapshot(required<HTMLInputElement>('[data-locus] [name="locus"]').value || locus);
+            });
+        } else {
+            if (typeof files.reference.fastaURL === "string") {
+                const info = document.createElement("span");
+                info.textContent = ` ${text(remoteActive ? "remoteReferenceSelected" : "automaticReference").replace("%{file}", files.reference.name)}`;
+                required<HTMLElement>("[data-viewer-status]").append(info);
+            }
+            releaseHeightResize = bindViewerHeightResize(host, browser, primary);
         }
     } catch (error) {
         status(error instanceof ViewerFileError ? error.code : "loadFailed", true, error instanceof ViewerFileError ? error.fileName : "");
@@ -432,6 +470,51 @@ async function goToLocus(value: string) {
     }
 }
 
+const NUCLEOTIDE_COLORS: Record<string, string> = {
+    A: "rgb(0, 200, 0)",
+    C: "rgb(0, 0, 200)",
+    T: "rgb(255, 0, 0)",
+    G: "rgb(209, 113, 5)",
+    N: "rgb(80, 80, 80)",
+};
+
+function variantNucleotideColor(variant: {
+    type?: string;
+    referenceBases?: string;
+    alternateBases?: string | string[];
+    calls?: Record<string, { genotype?: (number | string)[] }>;
+}): string {
+    if (variant.type === "NONVARIANT") return "rgb(200, 200, 215)";
+    const ref = (variant.referenceBases ?? "").trim();
+    const rawAlts = typeof variant.alternateBases === "string"
+        ? variant.alternateBases.split(",")
+        : Array.isArray(variant.alternateBases)
+            ? variant.alternateBases
+            : [];
+    const alts = rawAlts.map((a) => a.trim()).filter((a) => a && a !== "." && a !== "<NON_REF>" && a !== "*");
+    if (!alts.length) return "rgb(200, 200, 215)";
+    let chosenAlt = alts[0] ?? "";
+    if (variant.calls && alts.length > 1) {
+        for (const call of Object.values(variant.calls)) {
+            const idx = call?.genotype?.find((g): g is number => typeof g === "number" && g > 0);
+            const raw = idx !== undefined ? rawAlts[idx - 1] : undefined;
+            if (raw) {
+                const candidate = raw.trim();
+                if (candidate && candidate !== "." && candidate !== "<NON_REF>" && candidate !== "*") {
+                    chosenAlt = candidate;
+                    break;
+                }
+            }
+        }
+    }
+    if (ref.length === 1 && chosenAlt.length === 1) {
+        return NUCLEOTIDE_COLORS[chosenAlt.toUpperCase()] ?? "rgb(0, 0, 150)";
+    }
+    if (chosenAlt.length > ref.length && !chosenAlt.startsWith("<")) return "rgb(148, 0, 211)";
+    if (chosenAlt.length < ref.length || chosenAlt === "<DEL>") return "rgb(80, 80, 80)";
+    return "rgb(0, 0, 150)";
+}
+
 function registerSexChromosomeAliases(chromAlias: IgvChromAlias | undefined) {
     const cache = chromAlias?.aliasRecordCache;
     if (!cache) return;
@@ -447,9 +530,85 @@ function registerSexChromosomeAliases(chromAlias: IgvChromAlias | undefined) {
     }
 }
 
+function bindViewerHeightResize(host: HTMLElement, activeBrowser: IgvBrowser, primary: IgvLocalTrack | undefined): () => void {
+    let raf = 0;
+    const apply = () => {
+        raf = 0;
+        const footer = root?.querySelector("footer");
+        const footerHeight = footer ? footer.getBoundingClientRect().height + 16 : 36;
+        const available = Math.floor(window.innerHeight - host.getBoundingClientRect().top - footerHeight);
+        if (available < 240) return;
+        const views = activeBrowser.trackViews ?? [];
+        const primaryView = primary ? views.find((view) => view.track === primary) : views[views.length - 1];
+        if (!primaryView?.setTrackHeight) return;
+        const otherChrome = Math.max(140, host.getBoundingClientRect().height - (host.querySelector<HTMLElement>(".igv-track-div")?.getBoundingClientRect().height ?? 300));
+        const target = Math.max(240, available - otherChrome);
+        primaryView.setTrackHeight(target);
+    };
+    const schedule = () => {
+        if (!raf) raf = requestAnimationFrame(apply);
+    };
+    schedule();
+    window.addEventListener("resize", schedule);
+    return () => {
+        if (raf) cancelAnimationFrame(raf);
+        window.removeEventListener("resize", schedule);
+    };
+}
+
+async function captureViewerSnapshot(locus: string): Promise<void> {
+    if (!browser || typeof browser.toSVG !== "function") return;
+    const svgText = browser.toSVG();
+    if (!svgText) return;
+    const safeLocus = (locus || "view").replace(/[^a-zA-Z0-9._-]+/g, "_");
+    const svgBlob = new Blob([svgText], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(svgBlob);
+    const triggerDownload = (blob: Blob, ext: string) => {
+        const href = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = href;
+        link.download = `wgsextract-viewer-${safeLocus}.${ext}`;
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(href), 1000);
+    };
+    try {
+        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+            const image = new Image();
+            image.onload = () => resolve(image);
+            image.onerror = reject;
+            image.src = url;
+        });
+        const width = img.naturalWidth || img.width || 1200;
+        const height = img.naturalHeight || img.height || 600;
+        const scale = Math.min(2, window.devicePixelRatio || 1);
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.round(width * scale);
+        canvas.height = Math.round(height * scale);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+            triggerDownload(svgBlob, "svg");
+            return;
+        }
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.scale(scale, scale);
+        ctx.drawImage(img, 0, 0, width, height);
+        const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+        triggerDownload(png ?? svgBlob, png ? "png" : "svg");
+    } catch {
+        triggerDownload(svgBlob, "svg");
+    } finally {
+        URL.revokeObjectURL(url);
+    }
+}
+
 function dispose() {
     releaseScopedControls?.();
     releaseScopedControls = undefined;
+    releaseHeightResize?.();
+    releaseHeightResize = undefined;
     remoteActive = false;
     activeSessionID = undefined;
     rsidSearchAvailable = false;

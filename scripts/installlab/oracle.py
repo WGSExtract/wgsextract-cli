@@ -331,7 +331,7 @@ class Oracle:
             tmp = Path(d)
             truth = self._truth_snps(dataset, "20", tmp)
             missed, _extra, shared = self._intersect(
-                truth, self.output("snp", "snps.vcf.gz"), tmp
+                truth, self.output("snp", "HG00096.hg19-mini_snp.vcf.gz"), tmp
             )
         recall = shared / max(shared + missed, 1)
         self.record(
@@ -345,7 +345,9 @@ class Oracle:
             tmp = Path(d)
             truth = self._truth_snps(dataset, "20:1-200000", tmp)
             _missed, extra, shared = self._intersect(
-                truth, self.output("gatk", "gatk.vcf.gz"), tmp
+                truth,
+                self.output("gatk", "HG00096.hg19-mini_snp.indel.gatk.vcf.gz"),
+                tmp,
             )
         precision = shared / max(shared + extra, 1)
         self.record(

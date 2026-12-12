@@ -338,9 +338,14 @@ def _deepvariant_parabricks(
     _require_ont_x86(model_type)
     if model_type == "ONT_R104":
         _warn_ont_chemistry(str(params.input), setup.ref)
+    from ._naming import vcf_output_name
+
     logging.info(
         LOG_MESSAGES["vcf_calling_deepvariant"].format(
-            output=Path(setup.outdir, "deepvariant.vcf.gz")
+            output=Path(
+                setup.outdir,
+                vcf_output_name(params.input, ("snp", "indel"), caller="deepvariant"),
+            )
         )
     )
     call_partitioned(
@@ -370,7 +375,14 @@ def _pbrun_deepvariant(
 
     assert setup is not None
     ref, region = setup.ref, params.region
-    out_vcf = str(Path(setup.outdir, "deepvariant.vcf.gz"))
+    from ._naming import vcf_output_name
+
+    out_vcf = str(
+        Path(
+            setup.outdir,
+            vcf_output_name(params.input, ("snp", "indel"), caller="deepvariant"),
+        )
+    )
     options = [
         *mode,
         *plan_gpu_memory(
@@ -588,8 +600,25 @@ def run_deepvariant(params: VcfDeepvariantParams) -> None:
             lambda: _supports_num_partitions(image, local_dv, setup),
         )
     )  # fmt: skip
-    out_vcf = str(Path(outdir, "deepvariant.vcf.gz"))
-    out_gvcf = str(Path(outdir, GVCF_NAME)) if gvcf else None
+    from ._naming import vcf_output_name
+
+    out_vcf = str(
+        Path(
+            outdir, vcf_output_name(input_file, ("snp", "indel"), caller="deepvariant")
+        )
+    )
+    out_gvcf = (
+        str(
+            Path(
+                outdir,
+                vcf_output_name(
+                    input_file, ("snp", "indel"), caller="deepvariant", gvcf=True
+                ),
+            )
+        )
+        if gvcf
+        else None
+    )
     # Absolute, like the journal's paths, so stage files match their records.
     work = absolute_path(Path(outdir, WORK_DIRECTORY))
     from .caller_ploidy import calling_ploidy, haploid_contig_policy, write_intervals
@@ -661,8 +690,10 @@ def run_deepvariant(params: VcfDeepvariantParams) -> None:
         **(native.weight_files() if native else {}),
     }
 
+    # Share one StepJournal lock per output folder because all runs in outdir
+    # share WORK_DIRECTORY (.deepvariant.work).
     with StepJournal.for_output(
-        out_vcf, "deepvariant", resume_policy(params)
+        str(Path(outdir, "deepvariant.vcf.gz")), "deepvariant", resume_policy(params)
     ) as journal:
         shards = _shard_count(journal, int(threads))
         if native:
