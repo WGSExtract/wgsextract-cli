@@ -13,7 +13,7 @@ for (const [r1, r2, label] of [
   ["sample.1.fq.gz", "sample.2.fq.gz", "sample.1/2.fq.gz"],
   ["sample_L001_R1_001.fastq.gz", "sample_L001_R2_001.fastq.gz", "sample_L001_R1/R2_001.fastq.gz"],
   ["sample.R1", "sample.R2", "sample.R1/R2"],
-]) {
+] as const) {
   test(`FASTQ mates with matching stems group in R1/R2 order: ${label}`, () => {
     const files = [entry(r2), entry(r1)];
     assert.deepEqual(group(files), [{ name: label, files: [files[1], files[0]] }]);
@@ -73,6 +73,7 @@ test("#2253: onlineOnlyReason names only the online-only members of a paired FAS
   const localR1 = makeFastq("sample_R1.fq.gz", "ready");
   const cloudR2 = makeFastq("sample_R2.fq.gz", "online_only");
   const [group] = genomeGroups([localR1, cloudR2]);
+  assert.ok(group);
   assert.equal(group.name, "sample_R1/R2.fq.gz");
   assert.equal(onlineOnlyReason(group.files), "Make sample_R2.fq.gz available on this device first.");
 

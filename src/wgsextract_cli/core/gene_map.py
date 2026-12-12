@@ -73,7 +73,7 @@ class GeneMap:
         self.reflib_dir = reflib_dir
         self.maps: dict[str, dict[str, str]] = {}
 
-    def load(self, build: str = "hg38", *, guard_reads: bool = False) -> bool:
+    def load(self, build: str = "hg38", *, guard_reads: bool = True) -> bool:
         build_key = gene_map_build(build)
         if build_key in self.maps:
             return True

@@ -146,6 +146,8 @@ def _prepare_alignment(
         threads, memory = get_resource_defaults(job.threads, job.memory)
     else:
         threads, memory = get_resource_threads(job.threads), None
+    if job.sort_threads is not None:
+        threads = str(job.sort_threads)
 
     if not job.r1:
         raise UsageError("--r1 is required unless --genome resolves read inputs.")
@@ -213,7 +215,7 @@ def _prepare_alignment(
         resolved_ref,
         stem,
         job.r1,
-        str(stage_thread_plan(job.threads).alignment),
+        str(job.alignment_threads or stage_thread_plan(job.threads).alignment),
         str(stage_thread_plan(job.threads).compression),
     )
     return _validated_read_setup(job, setup) if validate_reads else setup
@@ -287,7 +289,12 @@ def _bwa_setup(
         setup = setup._replace(memory=memory)
     plan = stage_thread_plan(job.threads, metal=aligner.gpu)
     plan.record()
-    setup = setup._replace(alignment_threads=str(plan.alignment))
+    mapper_threads = (
+        min(plan.alignment, job.alignment_threads)
+        if job.alignment_threads is not None
+        else plan.alignment
+    )
+    setup = setup._replace(alignment_threads=str(mapper_threads))
     # The memory model of the aligner that runs (bwa-mem3 in another's place,
     # or wgse-bwa-mem2 without the .0123 file).
     engine = aligner.engine

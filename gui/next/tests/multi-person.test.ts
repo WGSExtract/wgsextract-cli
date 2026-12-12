@@ -77,20 +77,25 @@ test("#2301: multiPersonActions returns fitting shared task links for 2+ selecte
     trioActions.map(({ key }) => key),
     ["relatives", "trio"]
   );
-  const relateUrl = new URL(trioActions[0].href, "http://127.0.0.1");
+  const [relateAction, trioAction] = trioActions;
+  const [gordonCram, gordonVcf] = gordon.files;
+  const [helenVcf] = helen.files;
+  const [alexVcf] = alex.files;
+  assert.ok(relateAction && trioAction && gordonCram && gordonVcf && helenVcf && alexVcf);
+  const relateUrl = new URL(relateAction.href, "http://127.0.0.1");
   assert.equal(relateUrl.pathname, "/next/task/relatives");
   assert.deepEqual(relateUrl.searchParams.getAll("source"), [
-    fileLinkSlug(gordon.files[0]),
-    fileLinkSlug(helen.files[0]),
-    fileLinkSlug(alex.files[0]),
+    fileLinkSlug(gordonCram),
+    fileLinkSlug(helenVcf),
+    fileLinkSlug(alexVcf),
   ]);
 
-  const trioUrl = new URL(trioActions[1].href, "http://127.0.0.1");
+  const trioUrl = new URL(trioAction.href, "http://127.0.0.1");
   assert.equal(trioUrl.pathname, "/next/task/trio");
   assert.deepEqual(trioUrl.searchParams.getAll("source"), [
-    fileLinkSlug(gordon.files[1]),
-    fileLinkSlug(helen.files[0]),
-    fileLinkSlug(alex.files[0]),
+    fileLinkSlug(gordonVcf),
+    fileLinkSlug(helenVcf),
+    fileLinkSlug(alexVcf),
   ]);
 
   // 4 people offers relatives (all 4) and omits 2–3 person tasks.
@@ -99,7 +104,9 @@ test("#2301: multiPersonActions returns fitting shared task links for 2+ selecte
     fourActions.map(({ key }) => key),
     ["relatives"]
   );
-  assert.equal(new URL(fourActions[0].href, "http://127.0.0.1").searchParams.getAll("source").length, 4);
+  const [fourAction] = fourActions;
+  assert.ok(fourAction);
+  assert.equal(new URL(fourAction.href, "http://127.0.0.1").searchParams.getAll("source").length, 4);
 
   // Unindexed BAM is skipped for relatives (needs indexed reads) but still allowed for trio.
   const withUnindexed = multiPersonActions([gordon, unindexed]);
@@ -133,16 +140,20 @@ test("#2301: multiPersonActions returns fitting shared task links for 2+ selecte
 
   // Privacy mode strips names from ?source= links automatically.
   setUseNamesInLinks(false);
-  const opaqueHref = taskHref("relatives", { sources: [gordon.files[0], helen.files[0]] });
+  const opaqueHref = taskHref("relatives", { sources: [gordonCram, helenVcf] });
   assert.doesNotMatch(opaqueHref, /gordon|helen|cram|vcf/i);
 });
 
 test("#2301: multiPersonActions offers dFASTA compare, dFASTA phase and microarray compare when files match", (t) => {
   t.after(() => syncRouteEntities([], []));
-  const a = makePerson("p-a", "Ada", [makeFile({ id: "f-a-dfna", tag: "DFASTA" })]);
-  const b = makePerson("p-b", "Ben", [makeFile({ id: "f-b-dfna", tag: "DFASTA" })]);
-  const c = makePerson("p-c", "Cam", [makeFile({ id: "f-c-raw", tag: "RAW" })]);
-  const d = makePerson("p-d", "Dee", [makeFile({ id: "f-d-raw", tag: "RAW" })]);
+  const aFile = makeFile({ id: "f-a-dfna", tag: "DFASTA" });
+  const bFile = makeFile({ id: "f-b-dfna", tag: "DFASTA" });
+  const cFile = makeFile({ id: "f-c-raw", tag: "RAW" });
+  const dFile = makeFile({ id: "f-d-raw", tag: "RAW" });
+  const a = makePerson("p-a", "Ada", [aFile]);
+  const b = makePerson("p-b", "Ben", [bFile]);
+  const c = makePerson("p-c", "Cam", [cFile]);
+  const d = makePerson("p-d", "Dee", [dFile]);
   const empty = makePerson("p-empty", "Empty", []);
   syncRouteEntities([a, b, c, d, empty], []);
 
@@ -151,10 +162,12 @@ test("#2301: multiPersonActions offers dFASTA compare, dFASTA phase and microarr
     dfastaPair.map(({ key }) => key),
     ["relatives", "dfasta-compare", "dfasta-phase"]
   );
-  const compareUrl = new URL(dfastaPair[1].href, "http://127.0.0.1");
+  const dfastaCompare = dfastaPair[1];
+  assert.ok(dfastaCompare);
+  const compareUrl = new URL(dfastaCompare.href, "http://127.0.0.1");
   assert.equal(compareUrl.pathname, "/next/task/dfasta");
   assert.equal(compareUrl.searchParams.get("tool"), "dfasta-compare");
-  assert.deepEqual(compareUrl.searchParams.getAll("source"), [fileLinkSlug(a.files[0]), fileLinkSlug(b.files[0])]);
+  assert.deepEqual(compareUrl.searchParams.getAll("source"), [fileLinkSlug(aFile), fileLinkSlug(bFile)]);
 
   // 2 dFASTA people + 1 empty person must NOT silently offer relatedness or phasing with only 2 sources.
   assert.deepEqual(multiPersonActions([a, b, empty]), []);
@@ -165,8 +178,10 @@ test("#2301: multiPersonActions offers dFASTA compare, dFASTA phase and microarr
     mixedPair.map(({ key }) => key),
     ["dfasta-compare"]
   );
-  const mixedUrl = new URL(mixedPair[0].href, "http://127.0.0.1");
-  assert.deepEqual(mixedUrl.searchParams.getAll("source"), [fileLinkSlug(a.files[0]), fileLinkSlug(c.files[0])]);
+  const [mixedAction] = mixedPair;
+  assert.ok(mixedAction);
+  const mixedUrl = new URL(mixedAction.href, "http://127.0.0.1");
+  assert.deepEqual(mixedUrl.searchParams.getAll("source"), [fileLinkSlug(aFile), fileLinkSlug(cFile)]);
 
   // RAW + RAW offers Compare microarray files only.
   const rawPair = multiPersonActions([c, d]);
@@ -174,7 +189,9 @@ test("#2301: multiPersonActions offers dFASTA compare, dFASTA phase and microarr
     rawPair.map(({ key }) => key),
     ["compare-raw"]
   );
-  const rawUrl = new URL(rawPair[0].href, "http://127.0.0.1");
+  const [rawAction] = rawPair;
+  assert.ok(rawAction);
+  const rawUrl = new URL(rawAction.href, "http://127.0.0.1");
   assert.equal(rawUrl.pathname, "/next/task/raw-data");
   assert.equal(rawUrl.searchParams.get("tool"), "compare-raw");
 });

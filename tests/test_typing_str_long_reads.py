@@ -319,6 +319,25 @@ def test_longtr_one_read_alleles_are_low_support(tmp_path):
     assert (row[8], row[10]) == ("normal", "27/1 (low support)")
 
 
+def test_2639_parse_longtr_handles_missing_dot_dp(tmp_path):
+    """#2639: FORMAT/DP='.' in a LongTR record must not crash float()."""
+    vcf = tmp_path / "missing_dp.vcf.gz"
+    with gzip.open(vcf, "wt", encoding="utf-8") as f:
+        f.write("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n")
+        f.write(
+            "chr4\t3074877\tHTT\t"
+            + "CAG" * 19
+            + "\t"
+            + "CAG" * 21
+            + "\t.\t.\tSTART=3074877;END=3074933;MOTIF=CAG;PERIOD=3"
+            + "\tGT:GB:DP\t0|1:0|6:.\n"
+        )
+    [call] = long_read_repeats.parse_longtr(str(vcf))
+    assert call.variant_id == "HTT"
+    assert call.alleles == (19, 21)
+    assert call.coverage == 0.0
+
+
 @needs_longtr
 def test_hard_and_soft_clips_together_count_as_one_clip(tmp_path, ref, catalog):
     """Copilot on #643: 10H100S reads were never counted as clipped."""

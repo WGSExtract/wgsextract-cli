@@ -57,9 +57,9 @@ class FactSpec:
 FACTS: dict[str, FactSpec] = {
     spec.name: spec
     for spec in (
-        # Quick inspection adds evidence sources without changing the existing
-        # alignment calls; keep the version-7 measurements and info caches.
-        FactSpec("sex", "Declared sex or observed sex-chromosome evidence.", SEXES, 7),
+        # 7: quick inspection adds evidence sources without changing alignment calls.
+        # 8: reference-filled dFASTA ([uncalled=ref]) is not used to infer sex (#2633).
+        FactSpec("sex", "Declared sex or observed sex-chromosome evidence.", SEXES, 8),
         FactSpec(
             "platform",
             "Sequencing platform, from read groups, read names or a bounded FASTQ sample.",

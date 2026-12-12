@@ -23,7 +23,7 @@ export function idleText(template: string, hours: number) {
 }
 
 export function copyUsageText(labels: Record<string, string>, usage: WorkingCopyUsage | undefined) {
-  if (!usage) return;
+  if (!usage || !labels.jobUsage) return;
   return idleText(labels.jobUsage, usage.idle_hours).replace("%{size}", bytes(usage.bytes));
 }
 import { formatNumber } from "./locale.ts";

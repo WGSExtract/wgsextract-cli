@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from wgsextract_cli.core.bgzf import bgzip_command
+from wgsextract_cli.core.online_only import reference_read, reference_reads
 from wgsextract_cli.core.ref_library.layout import download_dirs
 from wgsextract_cli.core.utils import WGSExtractError, popen, run_command
 
@@ -167,7 +168,7 @@ def delete_transcripts(reflib: str, build: str) -> list[Path]:
 
 def source_note(path: Path) -> str:
     """The provenance line ``ref gene-map`` wrote at the top of the models."""
-    with gzip.open(path, "rt", encoding="utf-8") as f:
+    with reference_read(path), gzip.open(path, "rt", encoding="utf-8") as f:
         for line in f:
             if not line.startswith("#"):
                 break
@@ -182,13 +183,18 @@ def read_transcripts(
     """``symbol``'s transcripts overlapping chrom:start-end (0-based,
     half-open), read through the tabix index."""
     from wgsextract_cli.core.ref_library.download_manifest import (
+        indexed_download_files,
         verify_indexed_download,
     )
 
-    verify_indexed_download(path)
-    result = run_command(
-        ["tabix", str(path), f"{chrom}:{start + 1}-{end}"], capture_output=True
+    guarded = tuple(
+        dict.fromkeys((path, Path(f"{path}.tbi"), *indexed_download_files(path)))
     )
+    with reference_reads(*guarded):
+        verify_indexed_download(path)
+        result = run_command(
+            ["tabix", str(path), f"{chrom}:{start + 1}-{end}"], capture_output=True
+        )
     found = []
     for line in result.stdout.splitlines():
         if line and not line.startswith("#"):

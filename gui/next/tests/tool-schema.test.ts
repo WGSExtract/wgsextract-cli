@@ -69,6 +69,7 @@ test("#1993: relatedness prefers an indexed alignment, skips unindexed reads and
     unlisted: [],
   };
   const [first, second, third] = peopleFor(relate, trio);
+  assert.ok(first && second && third);
   assert.deepEqual(
     first.files.map(({ name }) => name),
     ["reads.cram", "calls.vcf.gz"]
@@ -119,12 +120,12 @@ for (const [operation, extension, tag, properties] of [
 
 test("#2009: FASTQ recipes need a chosen operation and liftover needs a target", () => {
   const schema = { properties: {} };
-  assert.match(recipeErrors("fastq/merge", "merge-fastq", schema, {}).merge_lanes, /choose at least one/i);
+  assert.match(recipeErrors("fastq/merge", "merge-fastq", schema, {}).merge_lanes ?? "", /choose at least one/i);
   assert.deepEqual(recipeErrors("fastq/merge", "merge-fastq", schema, { interleave: true }), {});
-  assert.match(recipeErrors("reads/split", "split-fastq", schema, {}).split_pairs, /choose at least one/i);
+  assert.match(recipeErrors("reads/split", "split-fastq", schema, {}).split_pairs ?? "", /choose at least one/i);
   assert.deepEqual(recipeErrors("reads/split", "split-fastq", schema, { split_runs: true }), {});
   const input = "/allowed/kit.txt";
-  assert.match(recipeErrors("microarray/liftover", "liftover-raw", schema, { input }).target, /target build/i);
+  assert.match(recipeErrors("microarray/liftover", "liftover-raw", schema, { input }).target ?? "", /target build/i);
   assert.deepEqual(recipeErrors("microarray/liftover", "liftover-raw", schema, { input, target: "38" }), {});
 });
 
@@ -149,13 +150,13 @@ test("#1993: expected family uses only selected, unambiguous parents and actual 
   );
   const bareMother = { ...mother, relationship: "mother" };
   assert.equal(
-    libraryPedigree([child, father, bareMother], [pick(child), pick(father), pick(bareMother)])[0].record,
+    libraryPedigree([child, father, bareMother], [pick(child), pick(father), pick(bareMother)])[0]?.record,
     "1,0,0,0"
   );
   const self = { ...child, relationship: "self" };
-  assert.equal(libraryPedigree([self, father, mother], [pick(self), ...selected.slice(1)])[0].record, "1,3,4,0");
+  assert.equal(libraryPedigree([self, father, mother], [pick(self), ...selected.slice(1)])[0]?.record, "1,3,4,0");
   assert.equal(
-    libraryPedigree([self, father, otherDad, mother], [pick(self), ...selected.slice(1)])[0].record,
+    libraryPedigree([self, father, otherDad, mother], [pick(self), ...selected.slice(1)])[0]?.record,
     "1,0,4,0"
   );
 });
@@ -186,7 +187,7 @@ test("#2006: unknown groups keep required fields reachable and advanced is optio
       ["Options", ["lanes"]],
     ]
   );
-  assert.equal(sections[1].fields[1].advanced, true);
+  assert.equal(sections[1]?.fields[1]?.advanced, true);
 });
 
 test("#2006: defaults stay omitted while explicit false and arrays retain their types", () => {

@@ -183,6 +183,48 @@ def _local_reference_reads(
 
 
 @contextmanager
+def reference_reads(*paths: PathInput) -> Iterator[None]:
+    """Guard multiple reference files an external reader may open together."""
+    if not paths:
+        yield
+        return
+    planning = _LOCAL_READS_ONLY.get()
+    context = execution_context.current()
+    if not planning and not (context.cli_run or context.server_job):
+        yield
+        return
+    normalized = tuple(
+        Path(path).absolute() if context.cli_run else Path(path) for path in paths
+    )
+    approved: list[Path] = []
+    unapproved: list[Path] = []
+    for path in normalized:
+        if planning or not execution_context.has_online_only_approval(path):
+            unapproved.append(path)
+        else:
+            approved.append(path)
+    if not unapproved:
+        with with_dataless_materialization():
+            yield
+        return
+    cli_run = context.cli_run
+    flag = ONLINE_ONLY_APPROVAL_FLAG if cli_run and not planning else None
+    is_online_only = cli_reference_is_online_only if cli_run else is_cloud_offline_path
+    with without_dataless_materialization():
+        for path in unapproved:
+            if is_online_only(path):
+                raise OnlineOnlyError(path, approval_flag=flag)
+    for path in approved:
+        if is_cloud_offline_path(path):
+            # The macOS policy is thread-wide. Materialize each approved file
+            # on its own before disabling materialization for the combined read.
+            with reference_read(path), path.open("rb") as source:
+                source.read(1)
+    with _local_reference_reads(unapproved, fallback=unapproved[0]):
+        yield
+
+
+@contextmanager
 def indexed_fasta_read(path: PathInput) -> Iterator[None]:
     """Guard the FASTA and the indexes an external reader may open."""
     planning = _LOCAL_READS_ONLY.get()

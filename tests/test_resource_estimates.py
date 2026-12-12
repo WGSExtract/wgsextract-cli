@@ -726,7 +726,7 @@ def test_729_batched_headers_cover_real_deep_replay_without_overcharging_indels(
     )
     assert Path(output).is_file()
     assert disk.components["temporary"] >= observed["bytes"]
-    assert observed["raw_parts"] == (operation == "snp")
+    assert not observed["raw_parts"]
     if operation == "indel":
         monkeypatch.setattr(
             shutil, "disk_usage", lambda _: SimpleNamespace(free=8 * 1024**2)

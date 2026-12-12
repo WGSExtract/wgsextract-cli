@@ -1,0 +1,829 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/opener"
+)
+
+const (
+	defaultMaxJSONBodyBytes              = 1 << 20 // 1 MiB
+	defaultLoginBodyReadTimeout          = 5 * time.Second
+	defaultUpstreamResponseHeaderTimeout = 15 * time.Second
+)
+
+// Config configures the Phase 1 wgsextractd HTTP bridge server.
+type Config struct {
+	// APIToken is the per-launch loopback token shared with Tauri (GFC_API_TOKEN).
+	APIToken string
+	// APITokenInjectedByLauncher omits the token meta value from served HTML when Tauri injects it directly.
+	APITokenInjectedByLauncher bool
+	// NextDistDir is the directory containing the built /next/ SPA assets (served via os.OpenRoot).
+	NextDistDir string
+	// ClassicWebDir is the directory containing Classic UI index.html and styles.css (served via os.OpenRoot).
+	ClassicWebDir string
+	// ClassicDistDir is the directory containing Classic UI built client assets such as web/src/client/app.js.
+	ClassicDistDir string
+	// UIOverride selects "next" or "classic" for "/" when both UIs are configured.
+	UIOverride string
+	// UpstreamURL is the optional numeric-loopback Python job-server base URL for /v1/* and /api/next/* proxying.
+	UpstreamURL *url.URL
+	// UpstreamToken is the daemon-held bearer token authenticating requests to UpstreamURL.
+	// Required whenever UpstreamURL is non-nil.
+	UpstreamToken string
+	// NativePickerPort is Tauri's loopback native file dialog HTTP port (GFC_NATIVE_PICKER_PORT).
+	NativePickerPort int
+	// ConfigFilePath is the optional path to config.toml storing [remote_access] and [server] settings.
+	ConfigFilePath string
+	// SessionsFilePath is the optional path to remote-sessions.json for persistent sessions.
+	SessionsFilePath string
+	// RemotePasswordHash is an optional in-memory scrypt hash used in tests when ConfigFilePath is empty.
+	RemotePasswordHash string
+	// RemotePort is an optional in-memory configured remote port when ConfigFilePath is empty.
+	RemotePort int
+	// ListenPort is the desktop loopback listener port (updated via SetListenPort when binding :0).
+	ListenPort int
+	// ExtraHostnames adds explicitly allowed Host headers to the server.
+	ExtraHostnames []string
+	// WildcardHost is true when the primary desktop server was explicitly bound to a wildcard address.
+	WildcardHost bool
+	// RemoteBindHosts overrides bind addresses for the optional remote listener (defaults to ["::", "0.0.0.0"]).
+	RemoteBindHosts []string
+	// DiscoverAddresses overrides machine remote address discovery (useful in tests).
+	DiscoverAddresses func(extraAllowedHosts []string) (DiscoveredRemoteAddresses, error)
+	// PasswordCrypto overrides scrypt hashing/verification (inject fast crypto in non-crypto tests under -race).
+	PasswordCrypto *auth.PasswordCrypto
+	// SessionStoreOptions optionally customizes session store clock, lifetime, and rate-limit settings.
+	SessionStoreOptions *auth.SessionStoreOptions
+	// MaxBodyBytes bounds JSON API request bodies (defaults to 1 MiB).
+	MaxBodyBytes int64
+	// LoginBodyReadTimeout bounds reading the POST /api/remote-access/login body so incomplete
+	// requests cannot hold login rate-limiter reservations indefinitely (defaults to 5s).
+	LoginBodyReadTimeout time.Duration
+	// UpstreamResponseHeaderTimeout bounds waiting for upstream HTTP response headers without
+	// limiting SSE body streaming after headers arrive (defaults to 15s).
+	UpstreamResponseHeaderTimeout time.Duration
+	// OnShutdown is invoked asynchronously when POST /api/shutdown is authorized.
+	OnShutdown func()
+	// ViewerFilesEnabled enables GET/HEAD /v1/viewer-file confined byte-range serving.
+	ViewerFilesEnabled bool
+	// ViewerAllowedRoots pins the allowed root directories for /v1/viewer-file (falls back to upstream /v1 allowed_paths when empty).
+	ViewerAllowedRoots []string
+	// WorkspaceDir is the user's WGS Extract workspace directory (containing config.toml).
+	WorkspaceDir string
+	// BundleRoot is the active bundle directory for /api/open-bundle-workspace and relative result paths.
+	BundleRoot string
+	// AppSupportDir is the app support directory included in /api/storage/summary.
+	AppSupportDir string
+	// AppSettingsFilePath is the optional JSON file storing UI preference and network settings.
+	AppSettingsFilePath string
+	// AppVersion and CLIVersion are optional version strings reported by /api/next/settings.
+	AppVersion string
+	CLIVersion string
+	// OpenerLauncher overrides OS process launching for detached open/reveal routes (useful in tests).
+	OpenerLauncher opener.LaunchFunc
+	// EffectiveNetworkMode optionally overrides the effective network mode ("off", "low", "full") for guarded reruns.
+	EffectiveNetworkMode func() string
+	// ToolsInventoryProvider optionally supplies tool inventory data for POST /api/next/tools.
+	ToolsInventoryProvider func(ctx context.Context, diagnostics bool) (map[string]any, error)
+	// StorageClassifier optionally classifies storage paths ("", "cloud", "network") for POST /api/next/settings/storage.
+	StorageClassifier func(ctx context.Context, paths []string) ([]string, error)
+	// JobServerLifecycle optionally controls restarting the running local job server when
+	// Settings adds/removes allowed folders or applies pending restarts.
+	JobServerLifecycle *JobServerLifecycle
+	// IsOnlineOnlyPath optionally overrides platform cloud-offline metadata inspection (useful in tests).
+	IsOnlineOnlyPath func(ctx context.Context, filePath string) (bool, error)
+}
+
+// JobServerLifecycle controls stopping and restarting the local upstream job server
+// when Settings changes allowed folders or destructive-removal permissions.
+type JobServerLifecycle struct {
+	// Stop stops the active job server instance.
+	Stop func(ctx context.Context) error
+	// Start launches a replacement job server using the updated config.toml and returns
+	// its loopback URL, bearer token, and whether destructive removals are active.
+	Start func(ctx context.Context) (upstream *url.URL, token string, destructiveAllowed bool, err error)
+	// ActiveDestructiveAllowed optionally reports whether the initial job server allows removals.
+	ActiveDestructiveAllowed *bool
+}
+
+type workspaceSnapshot struct {
+	upstream      *url.URL
+	upstreamToken string
+	generation    uint64
+	ctx           context.Context
+	cancel        context.CancelFunc
+	admissionGate chan struct{}
+}
+
+type requestAuthInfo struct {
+	desktopAuthenticated bool
+	remoteSession        *auth.SessionSummary
+	config               auth.RemoteAccessConfig
+	listenPort           int
+	isRemoteListener     bool
+}
+
+// ValidateLocalJobServerURL verifies that u targets a numeric loopback job server
+// (127.0.0.0/8 or ::1, http or https, no credentials, query, fragment, or extra path),
+// matching gui/app/web/src/server/local-job-server-url.ts.
+func ValidateLocalJobServerURL(u *url.URL) (*url.URL, error) {
+	if u == nil {
+		return nil, errors.New("upstream URL is nil")
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return nil, fmt.Errorf("upstream URL scheme %q must be http or https", u.Scheme)
+	}
+	if u.User != nil {
+		return nil, errors.New("upstream URL must not contain userinfo")
+	}
+	if u.RawQuery != "" || u.ForceQuery {
+		return nil, errors.New("upstream URL must not contain a query string")
+	}
+	if u.Fragment != "" {
+		return nil, errors.New("upstream URL must not contain a fragment")
+	}
+	host := u.Hostname()
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return nil, fmt.Errorf("upstream URL host %q must be a numeric loopback IP", host)
+	}
+	isIPv4Loopback := addr.Is4() && addr.As4()[0] == 127
+	isIPv6Loopback := addr.Is6() && !addr.Is4In6() && addr.IsLoopback()
+	if !isIPv4Loopback && !isIPv6Loopback {
+		return nil, fmt.Errorf("upstream URL host %q must be numeric loopback (127.0.0.0/8 or ::1)", host)
+	}
+	trimmedPath := strings.TrimRight(u.Path, "/")
+	if trimmedPath != "" {
+		return nil, fmt.Errorf("upstream URL must not include path %q", u.Path)
+	}
+	cp := *u
+	cp.Scheme = scheme
+	cp.Path = ""
+	cp.RawPath = ""
+	return &cp, nil
+}
+
+// Server implements the Phase 1 Go HTTP bridge, dual-listener remote access,
+// confined static asset serving, and upstream reverse-proxy forwarding.
+type Server struct {
+	cfg            Config
+	nextRoot       *confined.Reader
+	classicWebRoot *confined.Reader
+	classicDist    *confined.Reader
+	sessions       *auth.SessionStore
+	crypto         auth.PasswordCrypto
+	transport      *http.Transport
+	upstreamClient *http.Client
+	pickerClient   *http.Client
+	remoteListener *RemoteListener
+
+	serverCtx    context.Context
+	serverCancel context.CancelFunc
+
+	listenPort atomic.Int64
+
+	remoteTransitionMu  sync.Mutex
+	inMemoryRemoteMu    sync.RWMutex
+	inMemoryRemote      auth.RemoteAccessConfig
+	appSettingsMu       sync.RWMutex
+	inMemoryAppSettings map[string]any
+
+	resultPaths       *opener.ResultPaths
+	rerunApprovals    *rerunApprovalStore
+	pinnedViewerRoots []pinnedRoot
+
+	jobRestartMu             sync.Mutex
+	restartStateMu           sync.RWMutex
+	rootsRestartRequired     bool
+	rootsRestartFailed       bool
+	removalsRestartRequired  bool
+	activeDestructiveAllowed *bool
+
+	resultReadersMu   sync.Mutex
+	resultReadersCond *sync.Cond
+	resultReaders     map[uint64]int
+
+	workspaceMu sync.RWMutex
+	workspace   workspaceSnapshot
+}
+
+// New constructs a Server, validates upstream configuration, opens confined os.Root handles
+// for configured UI directories, initializes the persistent session store, and prepares the
+// optional remote listener.
+func New(cfg Config) (*Server, error) {
+	if cfg.MaxBodyBytes <= 0 {
+		cfg.MaxBodyBytes = defaultMaxJSONBodyBytes
+	}
+	if cfg.LoginBodyReadTimeout <= 0 {
+		cfg.LoginBodyReadTimeout = defaultLoginBodyReadTimeout
+	}
+	if cfg.UpstreamResponseHeaderTimeout <= 0 {
+		cfg.UpstreamResponseHeaderTimeout = defaultUpstreamResponseHeaderTimeout
+	}
+
+	var validatedUpstream *url.URL
+	upstreamToken := strings.TrimSpace(cfg.UpstreamToken)
+	if cfg.UpstreamURL != nil {
+		u, err := ValidateLocalJobServerURL(cfg.UpstreamURL)
+		if err != nil {
+			return nil, fmt.Errorf("invalid upstream URL: %w", err)
+		}
+		if upstreamToken == "" {
+			return nil, errors.New("upstream bearer token is required when upstream URL is configured")
+		}
+		validatedUpstream = u
+	}
+
+	var nextRoot, classicWebRoot, classicDist *confined.Reader
+	cleanupRoots := func() {
+		_ = nextRoot.Close()
+		_ = classicWebRoot.Close()
+		_ = classicDist.Close()
+	}
+
+	if cfg.NextDistDir != "" {
+		r, err := confined.OpenRoot(cfg.NextDistDir)
+		if err != nil {
+			cleanupRoots()
+			return nil, fmt.Errorf("open next dist root: %w", err)
+		}
+		nextRoot = r
+	}
+	if cfg.ClassicWebDir != "" {
+		r, err := confined.OpenRoot(cfg.ClassicWebDir)
+		if err != nil {
+			cleanupRoots()
+			return nil, fmt.Errorf("open classic web root: %w", err)
+		}
+		classicWebRoot = r
+	}
+	if cfg.ClassicDistDir != "" {
+		r, err := confined.OpenRoot(cfg.ClassicDistDir)
+		if err != nil {
+			cleanupRoots()
+			return nil, fmt.Errorf("open classic dist root: %w", err)
+		}
+		classicDist = r
+	}
+
+	storeOpts := auth.SessionStoreOptions{}
+	if cfg.SessionStoreOptions != nil {
+		storeOpts = *cfg.SessionStoreOptions
+	}
+	if storeOpts.StorePath == nil && cfg.SessionsFilePath != "" {
+		pathCopy := cfg.SessionsFilePath
+		storeOpts.StorePath = func() string { return pathCopy }
+	}
+	sessions := auth.NewSessionStore(storeOpts)
+
+	crypto := auth.DefaultPasswordCrypto()
+	if cfg.PasswordCrypto != nil {
+		crypto = *cfg.PasswordCrypto
+	}
+
+	transport := &http.Transport{
+		Proxy: nil, // loopback/local daemon traffic must never inherit HTTP_PROXY
+		DialContext: (&net.Dialer{
+			Timeout:   5 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		ForceAttemptHTTP2:     false,
+		MaxIdleConns:          64,
+		MaxIdleConnsPerHost:   16,
+		IdleConnTimeout:       90 * time.Second,
+		ResponseHeaderTimeout: cfg.UpstreamResponseHeaderTimeout, // bounds headers only; SSE bodies stream indefinitely
+	}
+
+	// Separate transport for native picker because the OS file dialog blocks until the user responds.
+	pickerTransport := transport.Clone()
+	pickerTransport.ResponseHeaderTimeout = 5 * time.Minute
+
+	serverCtx, serverCancel := context.WithCancel(context.Background())
+	wsCtx, wsCancel := context.WithCancel(serverCtx)
+	s := &Server{
+		cfg:            cfg,
+		nextRoot:       nextRoot,
+		classicWebRoot: classicWebRoot,
+		classicDist:    classicDist,
+		sessions:       sessions,
+		crypto:         crypto,
+		transport:      transport,
+		upstreamClient: &http.Client{
+			Transport: transport,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
+		pickerClient: &http.Client{
+			Transport: pickerTransport,
+			Timeout:   5 * time.Minute,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
+		serverCtx:    serverCtx,
+		serverCancel: serverCancel,
+		inMemoryRemote: auth.RemoteAccessConfig{
+			Enabled:      cfg.RemotePasswordHash != "",
+			PasswordHash: cfg.RemotePasswordHash,
+			RemotePort:   cfg.RemotePort,
+		},
+		inMemoryAppSettings: make(map[string]any),
+		resultPaths:         opener.NewResultPaths(),
+		rerunApprovals:      newRerunApprovalStore(nil),
+		pinnedViewerRoots:   pinAllowedRoots(cfg.ViewerAllowedRoots),
+		resultReaders:       make(map[uint64]int),
+		workspace: workspaceSnapshot{
+			upstream:      validatedUpstream,
+			upstreamToken: upstreamToken,
+			generation:    1,
+			ctx:           wsCtx,
+			cancel:        wsCancel,
+			admissionGate: make(chan struct{}, 1),
+		},
+	}
+	s.resultReadersCond = sync.NewCond(&s.resultReadersMu)
+	if cfg.JobServerLifecycle != nil && cfg.JobServerLifecycle.ActiveDestructiveAllowed != nil {
+		v := *cfg.JobServerLifecycle.ActiveDestructiveAllowed
+		s.activeDestructiveAllowed = &v
+	}
+	s.listenPort.Store(int64(cfg.ListenPort))
+	s.remoteListener = NewRemoteListener(RemoteListenerOptions{
+		GetDesktopPort:    s.ListenPort,
+		Handler:           s.Handler(),
+		BindHosts:         cfg.RemoteBindHosts,
+		DiscoverAddresses: cfg.DiscoverAddresses,
+	})
+	return s, nil
+}
+
+// Close releases the remote listener, active streams, confined file handles, all workspace
+// contexts (including retained streams across workspace switches), and idle connections.
+func (s *Server) Close() error {
+	if s.remoteListener != nil {
+		s.remoteListener.Stop()
+	}
+	s.sessions.DestroyActiveStreams()
+	s.serverCancel()
+	s.transport.CloseIdleConnections()
+	if tr, ok := s.pickerClient.Transport.(*http.Transport); ok {
+		tr.CloseIdleConnections()
+	}
+
+	var firstErr error
+	for _, r := range []*confined.Reader{s.nextRoot, s.classicWebRoot, s.classicDist} {
+		if err := r.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+// SetListenPort updates the desktop loopback listener port once an OS-assigned (:0) listener binds.
+func (s *Server) SetListenPort(port int) {
+	s.listenPort.Store(int64(port))
+}
+
+// ListenPort returns the configured or bound desktop loopback listener port.
+func (s *Server) ListenPort() int {
+	return int(s.listenPort.Load())
+}
+
+// UpdateWorkspace atomically validates and swaps the active upstream target and backend bearer token,
+// bumping the workspace generation. Because /v1/* SSE streams NEVER hold workspaceMu across their
+// lifetime (fixing #2648), this write lock is always uncontended and completes immediately.
+// All workspace contexts derive from s.serverCtx so Server.Close cancels even retained streams.
+func (s *Server) UpdateWorkspace(newUpstream *url.URL, newUpstreamToken string, cancelExistingStreams bool) (uint64, error) {
+	var validated *url.URL
+	token := strings.TrimSpace(newUpstreamToken)
+	if newUpstream != nil {
+		u, err := ValidateLocalJobServerURL(newUpstream)
+		if err != nil {
+			return 0, fmt.Errorf("invalid upstream URL: %w", err)
+		}
+		if token == "" {
+			return 0, errors.New("upstream bearer token is required when upstream URL is configured")
+		}
+		validated = u
+	}
+
+	s.workspaceMu.Lock()
+	prevCancel := s.workspace.cancel
+	wsCtx, wsCancel := context.WithCancel(s.serverCtx)
+	s.workspace = workspaceSnapshot{
+		upstream:      validated,
+		upstreamToken: token,
+		generation:    s.workspace.generation + 1,
+		ctx:           wsCtx,
+		cancel:        wsCancel,
+		admissionGate: make(chan struct{}, 1),
+	}
+	gen := s.workspace.generation
+	s.workspaceMu.Unlock()
+
+	if cancelExistingStreams && prevCancel != nil {
+		prevCancel()
+	}
+	return gen, nil
+}
+
+func (s *Server) snapshotWorkspace() workspaceSnapshot {
+	s.workspaceMu.RLock()
+	snap := s.workspace
+	snap.upstream = cloneURL(snap.upstream)
+	s.workspaceMu.RUnlock()
+	return snap
+}
+
+func (s *Server) currentWorkspaceGen() uint64 {
+	s.workspaceMu.RLock()
+	gen := s.workspace.generation
+	s.workspaceMu.RUnlock()
+	return gen
+}
+
+func (s *Server) isCurrentWorkspace(gen uint64) bool {
+	return s.currentWorkspaceGen() == gen
+}
+
+func (s *Server) swapWorkspaceIfGeneration(expectedGen uint64, newUpstream *url.URL, newUpstreamToken string, cancelExistingStreams bool) (uint64, bool, error) {
+	var validated *url.URL
+	token := strings.TrimSpace(newUpstreamToken)
+	if newUpstream != nil {
+		u, err := ValidateLocalJobServerURL(newUpstream)
+		if err != nil {
+			return 0, false, fmt.Errorf("invalid upstream URL: %w", err)
+		}
+		if token == "" {
+			return 0, false, errors.New("upstream bearer token is required when upstream URL is configured")
+		}
+		validated = u
+	}
+
+	s.workspaceMu.Lock()
+	if s.workspace.generation != expectedGen {
+		s.workspaceMu.Unlock()
+		return 0, false, nil
+	}
+	prevCancel := s.workspace.cancel
+	wsCtx, wsCancel := context.WithCancel(s.serverCtx)
+	s.workspace = workspaceSnapshot{
+		upstream:      validated,
+		upstreamToken: token,
+		generation:    s.workspace.generation + 1,
+		ctx:           wsCtx,
+		cancel:        wsCancel,
+		admissionGate: make(chan struct{}, 1),
+	}
+	gen := s.workspace.generation
+	s.workspaceMu.Unlock()
+
+	if cancelExistingStreams && prevCancel != nil {
+		prevCancel()
+	}
+	return gen, true, nil
+}
+
+func (s *Server) acquireResultReader(gen uint64) func() {
+	s.resultReadersMu.Lock()
+	s.resultReaders[gen]++
+	s.resultReadersMu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			s.resultReadersMu.Lock()
+			if s.resultReaders[gen] <= 1 {
+				delete(s.resultReaders, gen)
+			} else {
+				s.resultReaders[gen]--
+			}
+			s.resultReadersCond.Broadcast()
+			s.resultReadersMu.Unlock()
+		})
+	}
+}
+
+func (s *Server) waitForResultReaders(ctx context.Context, gen uint64, timeout time.Duration) bool {
+	if timeout <= 0 {
+		timeout = 2 * time.Second
+	}
+	deadline := time.Now().Add(timeout)
+	done := make(chan struct{})
+	go func() {
+		timer := time.NewTimer(timeout)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+		case <-done:
+			return
+		}
+		s.resultReadersMu.Lock()
+		s.resultReadersCond.Broadcast()
+		s.resultReadersMu.Unlock()
+	}()
+	defer close(done)
+
+	s.resultReadersMu.Lock()
+	defer s.resultReadersMu.Unlock()
+	for s.resultReaders[gen] > 0 {
+		if ctx.Err() != nil || !time.Now().Before(deadline) {
+			return false
+		}
+		s.resultReadersCond.Wait()
+	}
+	return true
+}
+
+// Handler returns the root http.Handler used by both the desktop and optional remote listeners.
+func (s *Server) Handler() http.Handler {
+	return http.HandlerFunc(s.serveHTTP)
+}
+
+func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
+	auth.ApplySecurityHeaders(w)
+
+	pathname := r.URL.Path
+	method := r.Method
+	listenPort := auth.LocalPortFromRequest(r, s.ListenPort())
+	remoteListenerReq := auth.IsRemoteListenerRequest(r)
+	jobServerReq := auth.IsJobServerBridgePath(pathname)
+
+	// Health endpoint requires valid Host header (preventing DNS rebinding) but no API token.
+	if pathname == "/healthz" {
+		if !s.hostAllowed(r, listenPort, remoteListenerReq, false) {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: "Request host is not allowed.", Code: "bad_host"}, false)
+			return
+		}
+		if method != http.MethodGet && method != http.MethodHead {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "Method not allowed."})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
+
+	localDesktop := auth.IsLocalDesktopRequest(r, listenPort)
+	suppliedToken := r.Header.Get(auth.APITokenHeader)
+	desktopAuthenticated := localDesktop &&
+		suppliedToken != "" && auth.ValidAPIToken(suppliedToken, s.cfg.APIToken)
+
+	trustedDesktop := auth.IsTrustedDesktopRequest(r, listenPort)
+	needsRemoteConfig := !trustedDesktop || strings.HasPrefix(pathname, "/api/remote-access/")
+	var remoteConfig auth.RemoteAccessConfig
+	if needsRemoteConfig {
+		var err error
+		remoteConfig, err = s.loadRemoteAccessState()
+		if err != nil {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not read remote access settings.", Code: "config_read_failed"}, jobServerReq)
+			return
+		}
+	}
+
+	suppressedBeforeAuth := s.isRemoteAccessSuppressed()
+	if needsRemoteConfig && (!remoteConfig.Enabled || remoteConfig.PasswordHash == "" || suppressedBeforeAuth) {
+		s.sessions.DestroyActiveStreams()
+	}
+
+	// Exact #2647 boundary: ONLY authenticate wgse_session on non-desktop traffic
+	// (remote listener, forwarded headers, or non-loopback). Direct loopback desktop
+	// requests never use a port-shared wgse_session cookie for authorization except in /logout.
+	var remoteSession *auth.SessionSummary
+	if !desktopAuthenticated && !suppressedBeforeAuth && remoteConfig.Enabled && remoteConfig.PasswordHash != "" && auth.HasRemoteSessionCookie(r, listenPort) {
+		if sess, ok := s.sessions.AuthenticateCookieHeader(auth.CookieHeaderValue(r), auth.PasswordFingerprint(remoteConfig.PasswordHash)); ok {
+			remoteSession = &sess
+		}
+	}
+
+	suppressed := s.isRemoteAccessSuppressed()
+	if needsRemoteConfig && suppressed {
+		s.sessions.DestroyActiveStreams()
+		remoteSession = nil
+	}
+
+	authInfo := requestAuthInfo{
+		desktopAuthenticated: desktopAuthenticated,
+		remoteSession:        remoteSession,
+		config:               remoteConfig,
+		listenPort:           listenPort,
+		isRemoteListener:     remoteListenerReq,
+	}
+
+	allowPublicAuth := (method == http.MethodGet && pathname == "/api/remote-access/status") ||
+		(method == http.MethodPost && (pathname == "/api/remote-access/login" || pathname == "/api/remote-access/logout"))
+
+	hostnames := s.scopedHostnames(r, listenPort, remoteListenerReq, remoteConfig.Enabled)
+	if guardErr := auth.GuardRequest(r, pathname, auth.GuardOptions{
+		APIToken:               s.cfg.APIToken,
+		ListenPort:             listenPort,
+		Hostnames:              hostnames,
+		AllowNavigation:        func() bool { return localDesktop && s.hasFileNavigationGrant(r, pathname, "") },
+		AllowPublicAuth:        allowPublicAuth,
+		RemoteSession:          remoteSession,
+		RemoteAccessSuppressed: suppressed,
+	}); guardErr != nil {
+		writeHTTPError(w, guardErr, jobServerReq)
+		return
+	}
+
+	// Track open remote-session responses (including SSE streams) atomically against
+	// suppression and session expiry so revocation, logout, disable, rollback suppression,
+	// or expiry closes them immediately.
+	req := r
+	if remoteSession != nil && pathname != "/api/remote-access/logout" {
+		streamCtx, streamCancel := context.WithCancel(r.Context())
+		expectedFP := ""
+		if remoteConfig.PasswordHash != "" {
+			expectedFP = auth.PasswordFingerprint(remoteConfig.PasswordHash)
+		}
+		rel, wasSuppressed, ok := s.sessions.TrackStream(remoteSession.ID, expectedFP, streamCancel)
+		if !ok {
+			streamCancel()
+			if wasSuppressed {
+				writeHTTPError(w, auth.RemoteAccessSuppressedError(), jobServerReq)
+			} else {
+				writeHTTPError(w, &auth.HTTPError{Status: http.StatusUnauthorized, Message: "Missing or invalid API token.", Code: "unauthorized"}, jobServerReq)
+			}
+			return
+		}
+		defer func() {
+			rel()
+			streamCancel()
+		}()
+		req = r.WithContext(streamCtx)
+	}
+
+	switch {
+	case method == http.MethodGet && pathname == "/api/remote-access/status":
+		s.handleRemoteStatus(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/remote-access/login":
+		s.handleRemoteLogin(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/remote-access/logout":
+		s.handleRemoteLogout(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/remote-access/config":
+		s.handleRemoteConfig(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/remote-access/sessions/revoke":
+		s.handleRemoteRevoke(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/path/pick":
+		s.handlePathPick(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/shutdown":
+		s.handleShutdown(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/result/open":
+		s.handleResultOpen(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/open-bundle-workspace":
+		s.handleOpenBundleWorkspace(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/next/settings":
+		s.handleNextSettings(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/next/settings/save":
+		s.handleNextSettingsSave(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/next/settings/allowed-roots":
+		s.handleNextAllowedRoots(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/next/tools":
+		s.handleNextTools(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/ui-preference":
+		s.handleUIPreference(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/storage/summary":
+		s.handleStorageSummary(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/next/settings/storage":
+		s.handleNextStorage(w, req, authInfo)
+	case isNextFilesRoute(pathname):
+		s.handleNextFiles(w, req, authInfo)
+	case isNextJobRoute(pathname):
+		s.handleNextJobs(w, req, authInfo)
+	case jobServerReq:
+		s.handleV1Proxy(w, req, authInfo)
+	case isNextProxyPath(pathname):
+		s.handleNextProxy(w, req, authInfo)
+	case method == http.MethodGet || method == http.MethodHead:
+		if s.handleAssets(w, req, authInfo, method == http.MethodHead) {
+			return
+		}
+		if strings.HasPrefix(pathname, "/api/") {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "Not found.", Code: "not_found"}, false)
+			return
+		}
+		writeNotFound(w)
+	default:
+		if isKnownPostRoute(pathname) {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusMethodNotAllowed, Message: "Method not allowed.", Code: "method_not_allowed"}, false)
+			return
+		}
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "Not found.", Code: "not_found"}, false)
+	}
+}
+
+func isKnownPostRoute(pathname string) bool {
+	switch pathname {
+	case "/api/remote-access/login",
+		"/api/remote-access/logout",
+		"/api/remote-access/config",
+		"/api/remote-access/sessions/revoke",
+		"/api/path/pick",
+		"/api/shutdown",
+		"/api/result/open",
+		"/api/open-bundle-workspace",
+		"/api/next/settings",
+		"/api/next/settings/save",
+		"/api/next/settings/allowed-roots",
+		"/api/next/tools",
+		"/api/ui-preference",
+		"/api/storage/summary",
+		"/api/next/settings/storage":
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Server) scopedHostnames(r *http.Request, listenPort int, remoteListenerReq, remoteEnabled bool) []string {
+	if remoteListenerReq {
+		return concatHostnames(s.remoteListener.AllowedHostnames(), s.cfg.ExtraHostnames)
+	}
+	if s.cfg.WildcardHost && remoteEnabled && !auth.IsLocalDesktopRequest(r, listenPort) {
+		return concatHostnames(s.cfg.ExtraHostnames, s.remoteListener.AllowedHostnames())
+	}
+	return s.cfg.ExtraHostnames
+}
+
+func (s *Server) hostAllowed(r *http.Request, listenPort int, remoteListenerReq, remoteEnabled bool) bool {
+	hostnames := s.scopedHostnames(r, listenPort, remoteListenerReq, remoteEnabled)
+	allowed := auth.AllowedHosts(r, listenPort, hostnames)
+	_, ok := allowed[strings.ToLower(r.Host)]
+	return ok
+}
+
+func concatHostnames(a, b []string) []string {
+	out := make([]string, 0, len(a)+len(b))
+	out = append(out, a...)
+	out = append(out, b...)
+	return out
+}
+
+func cloneURL(u *url.URL) *url.URL {
+	if u == nil {
+		return nil
+	}
+	cp := *u
+	return &cp
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store, max-age=0")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func writeNotFound(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNotFound)
+	_, _ = w.Write([]byte("Not found"))
+}
+
+func writeHTTPError(w http.ResponseWriter, err error, jobServerReq bool) {
+	var httpErr *auth.HTTPError
+	status := http.StatusInternalServerError
+	code := ""
+	msg := "Internal server error."
+	if errors.As(err, &httpErr) && httpErr != nil {
+		status = httpErr.Status
+		code = httpErr.Code
+		msg = httpErr.Message
+	} else if err != nil {
+		msg = err.Error()
+	}
+
+	if jobServerReq {
+		if code == "" {
+			code = "bridge_request_failed"
+		}
+		writeJSON(w, status, map[string]any{
+			"error": map[string]any{
+				"code":    code,
+				"message": msg,
+			},
+		})
+		return
+	}
+	payload := map[string]any{"error": msg}
+	if code != "" {
+		payload["code"] = code
+	}
+	writeJSON(w, status, payload)
+}

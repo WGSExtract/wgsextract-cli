@@ -676,3 +676,196 @@ def test_1118_glimpse_version_mismatch_explains_offline_rebuild(
     result = api.call.impute(params)
     assert any(o.role == "imputed_variants" for o in result.outputs)
     assert len(panel_downloads) == fetched
+
+
+@needs_htslib
+def test_2642_imputation_threads_and_streaming_summary(tmp_path, monkeypatch):
+    from wgsextract_cli.commands.call import imputation as imp
+
+    def effective_bcftools_threads(cmd: list[str]) -> int:
+        return 1 + int(cmd[cmd.index("--threads") + 1]) if "--threads" in cmd else 1
+
+    plain = tmp_path / "imp.vcf"
+    plain.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr20,length=1000>\n"
+        '##FILTER=<ID=ImpLowConf,Description="low">\n'
+        '##INFO=<ID=IMP,Number=0,Type=Flag,Description="imp">\n'
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="gt">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        "chr20\t10\t.\tA\tG\t.\tPASS\tIMP\tGT\t0/1\n"
+        "chr20\t20\t.\tC\tT\t.\tImpLowConf\tIMP\tGT\t1/1\n"
+        "chr20\t30\t.\tG\tA\t.\tPASS\t.\tGT\t0/1\n",
+        encoding="utf-8",
+    )
+    vcf = bgzip_index(plain, tmp_path / "imp.vcf.gz")
+
+    before_entries = set(tmp_path.iterdir())
+    assert imp._summary(vcf) == {
+        "imputed_sites": 2,
+        "low_confidence_sites": 1,
+        "confident_nonref_genotypes": 1,
+    }
+    assert set(tmp_path.iterdir()) == before_entries
+
+    recorded_cmds: list[list[str]] = []
+    recorded_pipes: list[list[list[str]]] = []
+    monkeypatch.setattr(
+        imp,
+        "run_command",
+        lambda cmd, **kw: recorded_cmds.append([str(c) for c in cmd]),
+    )
+    monkeypatch.setattr(
+        imp,
+        "run_pipeline",
+        lambda stages, **kw: recorded_pipes.append(
+            [[str(c) for c in s] for s in stages]
+        ),
+    )
+    imp._label(
+        [tmp_path / "chr20.bcf"],
+        "GLIMPSE2",
+        "2.0.1",
+        api.CallImputeParams(input=tmp_path / "r.bam"),
+        tmp_path,
+        str(tmp_path / "out.vcf.gz"),
+        threads="8",
+    )
+    bgzip_cmd = next(cmd for cmd in recorded_cmds if cmd[0] == "bgzip")
+    assert bgzip_cmd[bgzip_cmd.index("-@") + 1] == "8"
+    concat_cmd, ann_cmd, filter_cmd = recorded_pipes[-1]
+    assert effective_bcftools_threads(concat_cmd) == 2
+    assert effective_bcftools_threads(ann_cmd) == 1
+    assert effective_bcftools_threads(filter_cmd) == 5
+    assert sum(effective_bcftools_threads(s) for s in recorded_pipes[-1]) == 8
+
+    # Low budgets (e.g. 2 across 3 stages) emit no extra worker threads.
+    imp._label(
+        [tmp_path / "chr20.bcf"],
+        "Beagle",
+        "5.5",
+        api.CallImputeParams(vcf_input=tmp_path / "in.vcf.gz"),
+        tmp_path,
+        str(tmp_path / "out2.vcf.gz"),
+        threads="2",
+    )
+    assert all("--threads" not in stage for stage in recorded_pipes[-1])
+
+
+@needs_htslib
+def test_2642_beagle_index_validation_and_pipeline_thread_budget(tmp_path, monkeypatch):
+    import os
+    import shutil
+
+    from wgsextract_cli.commands.call import imputation as imp
+    from wgsextract_cli.core.imputation_panel import ChromosomePanel
+    from wgsextract_cli.core.utils import run_command
+
+    def effective_bcftools_threads(cmd: list[str]) -> int:
+        return 1 + int(cmd[cmd.index("--threads") + 1]) if "--threads" in cmd else 1
+
+    header = (
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr20,length=64444167>\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="gt">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+    )
+    rec1 = "chr20\t100\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\n"
+    rec2 = "chr20\t200\t.\tC\tT\t.\tPASS\t.\tGT\t1/1\n"
+
+    # 1. Freshly bgzipped and indexed VCF -> usable (-r).
+    plain1 = tmp_path / "fresh.vcf"
+    plain1.write_text(header + rec1, encoding="utf-8")
+    fresh_gz = bgzip_index(plain1, tmp_path / "fresh.vcf.gz")
+    assert imp._has_usable_vcf_index(fresh_gz, header) is True
+
+    # 2. Plain VCF with a leftover .tbi sidecar -> NOT usable (must stream -t).
+    plain_with_tbi = tmp_path / "plain.vcf"
+    plain_with_tbi.write_text(header + rec1 + rec2, encoding="utf-8")
+    shutil.copyfile(f"{fresh_gz}.tbi", f"{plain_with_tbi}.tbi")
+    assert imp._has_usable_vcf_index(str(plain_with_tbi), header) is False
+
+    # 3. Compressed VCF modified after indexing -> NOT usable (must stream -t).
+    updated_plain = tmp_path / "updated_src.vcf"
+    updated_plain.write_text(header + rec1 + rec2, encoding="utf-8")
+    updated_gz = tmp_path / "updated.vcf.gz"
+    with updated_gz.open("wb") as fh:
+        run_command(["bgzip", "-c", str(updated_plain)], stdout=fh)
+    stale_tbi = Path(f"{updated_gz}.tbi")
+    shutil.copyfile(f"{fresh_gz}.tbi", stale_tbi)
+    older = updated_gz.stat().st_mtime - 60
+    os.utime(stale_tbi, (older, older))
+    assert imp._has_usable_vcf_index(str(updated_gz), header) is False
+
+    # Exercise _beagle's prep pipeline on all 3 inputs and check flags & thread budget.
+    # Create a tiny real panel BCF so _panel_length reads its header directly.
+    panel_vcf = tmp_path / "panel.vcf"
+    panel_vcf.write_text(header + rec1, encoding="utf-8")
+    panel_bcf = tmp_path / "panel.bcf"
+    run_command(["bcftools", "view", "-Ob", "-o", str(panel_bcf), str(panel_vcf)])
+    panel = ChromosomePanel(
+        chrom="chr20",
+        panel=panel_bcf,
+        gmap=tmp_path / "gmap.txt",
+        plink_map=tmp_path / "map.txt",
+        chunks=(),
+    )
+    monkeypatch.setattr(imp, "pixi_env_prefix", lambda _env: tmp_path)
+    monkeypatch.setattr(imp, "beagle_command", lambda _prefix: ["fake-java", "beagle"])
+    real_run_pipeline = imp.run_pipeline
+    real_run_command = imp.run_command
+
+    captured_pipes: list[list[list[str]]] = []
+    gt_records: list[str] = []
+
+    def spy_pipeline(stages, **kw):
+        captured_pipes.append([[str(c) for c in s] for s in stages])
+        return real_run_pipeline(stages, **kw)
+
+    def fake_beagle_run(cmd, **kw):
+        if cmd and str(cmd[0]) == "fake-java":
+            gt_arg = next(str(c) for c in cmd if str(c).startswith("gt="))
+            gt_path = gt_arg.removeprefix("gt=")
+            out_arg = next(str(c) for c in cmd if str(c).startswith("out="))
+            out_prefix = out_arg.removeprefix("out=")
+            rows = real_run_command(
+                ["bcftools", "view", "-H", gt_path], capture_output=True
+            ).stdout.splitlines()
+            gt_records.extend(rows)
+            shutil.copyfile(gt_path, f"{out_prefix}.vcf.gz")
+            return None
+        if (
+            cmd
+            and len(cmd) >= 2
+            and str(cmd[0]) == "bcftools"
+            and str(cmd[1]) == "annotate"
+        ):
+            out_path = str(cmd[cmd.index("-o") + 1])
+            shutil.copyfile(str(cmd[-1]), out_path)
+            return None
+        return real_run_command(cmd, **kw)
+
+    monkeypatch.setattr(imp, "run_pipeline", spy_pipeline)
+    monkeypatch.setattr(imp, "run_command", fake_beagle_run)
+    for label, vcf_path, expected_flag, expected_sites in (
+        ("fresh", fresh_gz, "-r", 1),
+        ("plain_sidecar", str(plain_with_tbi), "-t", 2),
+        ("modified_after_index", str(updated_gz), "-t", 2),
+    ):
+        work = tmp_path / f"work_{label}"
+        work.mkdir()
+        captured_pipes.clear()
+        gt_records.clear()
+        imp._beagle(
+            api.CallImputeParams(vcf_input=Path(vcf_path)),
+            "S",
+            [panel],
+            "8",
+            "1G",
+            work,
+        )
+        prep_stages = captured_pipes[-1]
+        assert expected_flag in prep_stages[0]
+        assert len(gt_records) == expected_sites
+        # All 4 concurrent stages (view, norm, view, annotate) fit within budget 8.
+        assert sum(effective_bcftools_threads(s) for s in prep_stages) <= 8

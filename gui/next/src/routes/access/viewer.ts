@@ -37,7 +37,7 @@ export type ViewerLabels = {
 export function viewerFormat(name: string) {
   // Match the host's supported formats without widening the preview's filesystem scope.
   return (
-    /\.(bam|cram)$/i.exec(name)?.[1].toUpperCase() ?? (/\.(?:g\.?)?vcf\.(?:gz|bgz)$/i.test(name) ? "VCF" : undefined)
+    /\.(bam|cram)$/i.exec(name)?.[1]?.toUpperCase() ?? (/\.(?:g\.?)?vcf\.(?:gz|bgz)$/i.test(name) ? "VCF" : undefined)
   );
 }
 

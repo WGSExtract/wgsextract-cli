@@ -38,7 +38,7 @@ import tempfile
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import partial
-from itertools import groupby
+from itertools import chain, groupby
 from pathlib import Path
 from threading import Event
 from typing import IO
@@ -604,25 +604,50 @@ class _ContigCaller:
 def _split_batches(
     batches: list[dict[str, int]], parts: list[str], work: Path
 ) -> list[str]:
-    """One part per contig, so deep-site calls can be spliced contig by contig."""
+    """Stream one compressed part per contig, so deep-site calls can be spliced
+    contig by contig without loading a whole batch into memory."""
     work.mkdir()
     split: list[str] = []
     for batch, part in zip(batches, parts, strict=True):
         if len(batch) == 1:
             split.append(part)
             continue
+        paths = {
+            name: work / f"{len(split) + offset:06d}.vcf.gz"
+            for offset, name in enumerate(batch)
+        }
+        written: set[str] = set()
         header: list[bytes] = []
-        records: dict[str, list[bytes]] = {name: [] for name in batch}
         with gzip.open(part, "rb") as source:
+            first_record: bytes | None = None
             for line in source:
                 if line.startswith(b"#"):
                     header.append(line)
                 else:
-                    records[line.split(b"\t", 1)[0].decode()].append(line)
+                    first_record = line
+                    break
+            header_bytes = b"".join(header)
+            if first_record is not None:
+                records = chain((first_record,), source)
+                for chrom_bytes, lines in groupby(
+                    records, lambda line: line.split(b"\t", 1)[0]
+                ):
+                    contig = chrom_bytes.decode()
+                    target = paths[contig]
+                    if contig not in written:
+                        with gzip.open(target, "wb", compresslevel=1) as out:
+                            out.write(header_bytes)
+                            out.writelines(lines)
+                        written.add(contig)
+                    else:
+                        with gzip.open(target, "ab", compresslevel=1) as out:
+                            out.writelines(lines)
         for name in batch:
-            path = work / f"{len(split):06d}.vcf"
-            path.write_bytes(b"".join(header + records[name]))
-            split.append(str(path))
+            target = paths[name]
+            if name not in written:
+                with gzip.open(target, "wb", compresslevel=1) as out:
+                    out.write(header_bytes)
+            split.append(str(target))
     return split
 
 

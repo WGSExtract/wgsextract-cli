@@ -48,7 +48,11 @@
 
   function move(index: number, offset: number) {
     const next = [...selected];
-    [next[index], next[index + offset]] = [next[index + offset], next[index]];
+    const current = next[index];
+    const swapped = next[index + offset];
+    if (current === undefined || swapped === undefined) return;
+    next[index] = swapped;
+    next[index + offset] = current;
     update(next);
   }
 

@@ -731,3 +731,167 @@ def test_trio_normalizes_parent_contigs_without_proband_records(
         header = "".join(line for line in stream if line.startswith("#"))
     assert f"##contig=<ID=chr{contig}," in header
     assert f"##contig=<ID={contig}," not in header
+
+
+def _multi_contig_vcf(
+    path: Path,
+    contigs: list[tuple[str, int]],
+    rows: list[str],
+    sample: str = "S",
+) -> str:
+    """Multi-contig bgzipped/indexed single-sample VCF; rows are
+    'CHROM POS ID REF ALT GT:GQ'."""
+    contig_lines = "".join(
+        f"##contig=<ID={name},length={length}>\n" for name, length in contigs
+    )
+    body = []
+    for row in rows:
+        chrom, pos, vid, ref, alt, fmt = row.split()
+        body.append(f"{chrom}\t{pos}\t{vid}\t{ref}\t{alt}\t50\tPASS\t.\tGT:GQ\t{fmt}")
+    text = (
+        "##fileformat=VCFv4.2\n"
+        + contig_lines
+        + '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        + '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Genotype quality">\n'
+        + f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{sample}\n"
+        + "".join(line + "\n" for line in body)
+    )
+    return fast_bgzip_index_text(path, text)
+
+
+def test_2639_trio_vcf_keeps_hemizygous_x_linked_calls(tmp_path: Path) -> None:
+    """#2639: VCF trio keeps non-PAR X hemizygous calls (including maternal
+    X-linked recessive in a son regardless of father's genotype) and rejects
+    haploid calls on PAR X, autosomes, and chrM."""
+    contigs = [("chr1", 248_956_422), ("chrX", 156_040_895), ("chrM", 16_569)]
+
+    son_dir = tmp_path / "son"
+    son_dir.mkdir()
+    son_files = (
+        _multi_contig_vcf(
+            son_dir / "child.vcf.gz",
+            contigs,
+            [
+                # PAR1 negative controls (inside GRCh38 PAR1 <= 2,781,479).
+                "chrX 100000 par1_hemi_dn A G 1:99",
+                "chrX 100100 par1_hemi_dn_weak A G 1:99",
+                # Non-PAR X positive controls.
+                "chrX 5000100 hemi_dn A G 1:99",
+                "chrX 5000200 hemi_dn_weak A G 1:99",
+                "chrX 5000300 xlinked_rec_ref_father A G 1:99",
+                "chrX 5000400 xlinked_rec_alt_father A G 1:99",
+                # PAR2 negative control (inside GRCh38 PAR2 >= 155,701,383).
+                "chrX 155800000 par2_xlinked_rec A G 1:99",
+                # Mitochondrial haploid negative controls.
+                "chrM 100 chrm_hemi_dn A G 1:99",
+                "chrM 200 chrm_hemi_dn_weak A G 1:99",
+                "chrM 300 chrm_hemi_rec A G 1:99",
+            ],
+        ),
+        _multi_contig_vcf(
+            son_dir / "mother.vcf.gz",
+            contigs,
+            [
+                "chrX 100000 . A . 0/0:99",
+                "chrX 100100 . A . 0/0:5",
+                "chrX 5000100 . A . 0/0:99",
+                "chrX 5000200 . A . 0/0:5",
+                "chrX 5000300 . A G 0/1:99",
+                "chrX 5000400 . A G 0/1:99",
+                "chrX 155800000 . A G 0/1:99",
+                "chrM 100 . A . 0/0:99",
+                "chrM 200 . A . 0/0:5",
+                "chrM 300 . A G 0/1:99",
+            ],
+        ),
+        _multi_contig_vcf(
+            son_dir / "father.vcf.gz",
+            contigs,
+            [
+                "chrX 100000 . A . 0:99",
+                "chrX 100100 . A . 0:99",
+                "chrX 5000100 . A . 0:99",
+                "chrX 5000200 . A . 0:99",
+                "chrX 5000300 . A . 0:99",
+                "chrX 5000400 . A G 1:99",
+                "chrX 155800000 . A . 0:99",
+                "chrM 100 . A . 0/0:99",
+                "chrM 200 . A . 0/0:99",
+                "chrM 300 . A . 0/0:99",
+            ],
+        ),
+    )
+    son_out = son_dir / "out"
+    _run_trio(son_files, son_out, "--mode", "all")
+    assert _ids(son_out / "trio_denovo.vcf.gz") == ["hemi_dn"]
+    assert _ids(son_out / "trio_denovo_inconclusive.vcf.gz") == ["hemi_dn_weak"]
+    assert _ids(son_out / "trio_recessive.vcf.gz") == [
+        "xlinked_rec_ref_father",
+        "xlinked_rec_alt_father",
+    ]
+
+    daughter_dir = tmp_path / "daughter"
+    daughter_dir.mkdir()
+    daughter_files = (
+        _multi_contig_vcf(
+            daughter_dir / "child.vcf.gz",
+            contigs,
+            [
+                # Autosomal haploid-father negative controls.
+                "chr1 100 chr1_haploid_father_rec A G 1/1:99",
+                "chr1 200 chr1_haploid_father_comphet A G 0/1:99",
+                "chr1 300 chr1_haploid_father_uncertain A G 0/1:99",
+                # PAR1 haploid-father negative controls.
+                "chrX 100000 par1_haploid_father_rec A G 1/1:99",
+                "chrX 100100 par1_haploid_father_comphet A G 0/1:99",
+                "chrX 100200 par1_haploid_father_uncertain A G 0/1:99",
+                # Non-PAR X positive controls and diploid hom-alt father negatives.
+                "chrX 5000100 daughter_rec A G 1/1:99",
+                "chrX 5000200 daughter_comphet_pat A G 0/1:99",
+                "chrX 5000300 daughter_comphet_uncertain A G 0/1:99",
+                "chrX 5000400 auto_hom_father_rec A G 1/1:99",
+                "chrX 5000500 auto_hom_father_het A G 0/1:99",
+            ],
+        ),
+        _multi_contig_vcf(
+            daughter_dir / "mother.vcf.gz",
+            contigs,
+            [
+                "chr1 100 . A G 0/1:99",
+                "chr1 200 . A . 0/0:99",
+                "chr1 300 . A G ./.:.",
+                "chrX 100000 . A G 0/1:99",
+                "chrX 100100 . A . 0/0:99",
+                "chrX 100200 . A G ./.:.",
+                "chrX 5000100 . A G 0/1:99",
+                "chrX 5000200 . A . 0/0:99",
+                "chrX 5000300 . A G ./.:.",
+                "chrX 5000400 . A G 0/1:99",
+                "chrX 5000500 . A . 0/0:99",
+            ],
+        ),
+        _multi_contig_vcf(
+            daughter_dir / "father.vcf.gz",
+            contigs,
+            [
+                "chr1 100 . A G 1:99",
+                "chr1 200 . A G 1:99",
+                "chr1 300 . A G 1:99",
+                "chrX 100000 . A G 1:99",
+                "chrX 100100 . A G 1:99",
+                "chrX 100200 . A G 1:99",
+                "chrX 5000100 . A G 1:99",
+                "chrX 5000200 . A G 1:99",
+                "chrX 5000300 . A G 1:99",
+                "chrX 5000400 . A G 1/1:99",
+                "chrX 5000500 . A G 1/1:99",
+            ],
+        ),
+    )
+    daughter_out = daughter_dir / "out"
+    _run_trio(daughter_files, daughter_out, "--mode", "all")
+    assert _ids(daughter_out / "trio_recessive.vcf.gz") == ["daughter_rec"]
+    assert _ids(daughter_out / "trio_comphet.vcf.gz") == ["daughter_comphet_pat"]
+    assert _ids(daughter_out / "trio_comphet_inconclusive.vcf.gz") == [
+        "daughter_comphet_uncertain"
+    ]

@@ -22,9 +22,11 @@ from pathlib import Path
 from wgsextract_cli.core.chromosomes import strip_chr_prefix
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.paths import append_suffix
+from wgsextract_cli.core.sex_inference import nonpar_bounds
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
 from wgsextract_cli.core.variant_files import ensure_vcf_indexed
+from wgsextract_cli.core.vcf_headers import AssemblyEvidence
 from wgsextract_cli.core.vcf_output import uppercase_vcf
 
 ALIGNMENT_SUFFIXES = (".bam", ".cram")
@@ -43,36 +45,101 @@ _MPILEUP_ARGS = ["-a", "AD,DP", "-q", "20", "-Q", "20"]
 
 # Indices 0, 1, 2 are the proband, mother and father in the joint VCF, whose
 # multiallelic records are split first so GT and AD[:1] name the same allele.
-# Genotypes may be haploid: a male's chrX outside the PARs.
+# Haploid GT="A" X-linked branches are gated to recognized X contigs outside
+# the assembly's PAR intervals.
 _DEPTH = "FMT/DP[0]>={d} && FMT/DP[1]>={d} && FMT/DP[2]>={d}"
-JOINT_TRIO_FILTERS = {
-    # Child het (or hemizygous alt) with real support; both parents ref with no
-    # alt read at all.
-    "denovo": (
-        '(GT[0]="het" || GT[0]="A") && FMT/AD[0:1]>={a} && '
-        'FMT/AD[0:1]>={f}*FMT/DP[0] && GT[1]="ref" && GT[2]="ref" && '
-        "FMT/AD[1:1]=0 && FMT/AD[2:1]=0 && " + _DEPTH
-    ),
-    # Autosomal recessive, or X-linked in a son (from a carrier mother).
-    "recessive": (
-        '((GT[0]="AA" && GT[1]="het" && GT[2]="het") || '
-        '(GT[0]="A" && GT[1]="het" && GT[2]="ref")) && ' + _DEPTH
-    ),
-    "comphet": (
-        'GT[0]="het" && ((GT[1]="het" && GT[2]="ref") || (GT[1]="ref" && '
-        'GT[2]="het")) && ' + _DEPTH
-    ),
+_X_LENGTH_FOR_BUILD = {
+    "hg19": 155_270_560,
+    "hg38": 156_040_895,
+    "t2t": 154_259_566,
 }
+_X_ACCESSION_BUILDS = {
+    "NC_000023.10": "hg19",
+    "CM000685.1": "hg19",
+    "NC_000023.11": "hg38",
+    "CM000685.2": "hg38",
+    "CP068255.2": "t2t",
+}
+
+
+def _is_x_contig(name: str) -> bool:
+    return (
+        strip_chr_prefix(name, ignore_case=True).upper() == "X"
+        or name.upper() in _X_ACCESSION_BUILDS
+    )
+
+
+def nonpar_x_expression(header: str) -> str | None:
+    """bcftools predicate matching recognized X contigs outside the assembly's
+    PAR intervals, or None when no X contig has known PAR bounds."""
+    evidence = AssemblyEvidence.from_vcf(header, "trio VCF")
+    clauses: list[str] = []
+    for contig in evidence.contigs:
+        if not _is_x_contig(contig.name):
+            continue
+        if contig.length is not None:
+            bounds = nonpar_bounds("X", contig.length)
+        else:
+            build = evidence.build or _X_ACCESSION_BUILDS.get(contig.name.upper())
+            x_length = _X_LENGTH_FOR_BUILD.get(build) if build else None
+            bounds = nonpar_bounds("X", x_length) if x_length else None
+        if bounds is None:
+            continue
+        start0, end1 = bounds
+        clause = f'(CHROM="{contig.name}" && POS>={start0 + 1} && POS<={end1})'
+        if clause not in clauses:
+            clauses.append(clause)
+    if not clauses:
+        return None
+    return clauses[0] if len(clauses) == 1 else "(" + " || ".join(clauses) + ")"
 
 
 def is_alignment(path: str) -> bool:
     return path.lower().endswith(ALIGNMENT_SUFFIXES)
 
 
-def joint_filter(mode: str, min_depth: int) -> str:
-    return JOINT_TRIO_FILTERS[mode].format(
-        d=min_depth, a=MIN_ALT_READS, f=MIN_ALT_FRACTION
-    )
+def joint_filter(
+    mode: str,
+    min_depth: int,
+    *,
+    vcf: str | None = None,
+    nonpar_x: str | None = None,
+) -> str:
+    if nonpar_x is None and vcf is not None:
+        header = run_command(
+            ["bcftools", "view", "-h", vcf], capture_output=True
+        ).stdout
+        nonpar_x = nonpar_x_expression(header)
+    depth = _DEPTH.format(d=min_depth)
+    if mode == "denovo":
+        child = (
+            f'(GT[0]="het" || ({nonpar_x} && GT[0]="A"))' if nonpar_x else 'GT[0]="het"'
+        )
+        return (
+            f"{child} && FMT/AD[0:1]>={MIN_ALT_READS} && "
+            f"FMT/AD[0:1]>={MIN_ALT_FRACTION}*FMT/DP[0] && "
+            'GT[1]="ref" && GT[2]="ref" && FMT/AD[1:1]=0 && FMT/AD[2:1]=0 && ' + depth
+        )
+    if mode == "recessive":
+        # Autosomal recessive, X-linked recessive in a son (carrier mother on
+        # non-PAR X, regardless of father's genotype), or X-linked recessive in
+        # a daughter (carrier mother and hemizygous alt father on non-PAR X).
+        if nonpar_x:
+            return (
+                '((GT[0]="AA" && GT[1]="het" && '
+                f'(GT[2]="het" || ({nonpar_x} && GT[2]="A"))) || '
+                f'({nonpar_x} && GT[0]="A" && GT[1]="het")) && ' + depth
+            )
+        return 'GT[0]="AA" && GT[1]="het" && GT[2]="het" && ' + depth
+    if mode == "comphet":
+        father_carrier = (
+            f'(GT[2]="het" || ({nonpar_x} && GT[2]="A"))' if nonpar_x else 'GT[2]="het"'
+        )
+        return (
+            'GT[0]="het" && ((GT[1]="het" && GT[2]="ref") || '
+            f'(GT[1]="ref" && {father_carrier})) && ' + depth
+        )
+    raise KeyError(mode)
 
 
 def trio_contig_lengths(alignment: str, region: str | None = None) -> dict[str, int]:

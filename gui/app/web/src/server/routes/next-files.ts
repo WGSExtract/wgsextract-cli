@@ -317,7 +317,7 @@ export async function serveNextFiles(
                 if (action === "open" && !systemOpenable(file.path)) {
                     throw new HttpError(415, "This file has no supported system file action.");
                 }
-                await launchCheckedResultPath(checked.resolved, action === "reveal", context.runProcess, context.bundleRoot);
+                await launchCheckedResultPath(checked.resolved, action === "reveal", context.bundleRoot, context.launchExternalProcess);
                 json(response, { ok: true });
                 return;
             }

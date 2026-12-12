@@ -98,10 +98,11 @@
       <summary>{t.setupSteps}</summary>
       <ul>
         {#each setup.steps as item (item.id)}
+          {@const stepStatus = steps[item.id]}
           <li>
             {item.label || t.setupStepFallback}
             {#if step === item.id}<strong> · {t.installRunning}</strong>
-            {:else if steps[item.id]}<span> · {t.setupStepStatus(steps[item.id])}</span>{/if}
+            {:else if stepStatus}<span> · {t.setupStepStatus(stepStatus)}</span>{/if}
           </li>
         {/each}
       </ul>

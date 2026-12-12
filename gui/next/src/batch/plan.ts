@@ -47,15 +47,15 @@ export const eligibleItems = (plan: BatchPlan) =>
   plan.items.filter(({ eligibility }) => eligibility.kind === "eligible");
 
 export function groupItems(items: BatchItem[], ungroupedLabel = "Not assigned") {
-  const groups = new Map<string, { name: string; items: BatchItem[] }>();
+  const groups = new Map<string, { name: string; items: [BatchItem, ...BatchItem[]] }>();
   for (const item of items) {
     const key = item.person?.id ?? "";
-    let group = groups.get(key);
+    const group = groups.get(key);
     if (!group) {
-      group = { name: item.person?.name ?? ungroupedLabel, items: [] };
-      groups.set(key, group);
+      groups.set(key, { name: item.person?.name ?? ungroupedLabel, items: [item] });
+    } else {
+      group.items.push(item);
     }
-    group.items.push(item);
   }
   return [...groups.values()];
 }
