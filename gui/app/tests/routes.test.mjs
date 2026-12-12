@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter, once } from "node:events";
 import { chmod, cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, truncate, unlink, utimes, writeFile } from "node:fs/promises";
-import { createServer, request as httpRequest } from "node:http";
+import { createServer, globalAgent, request as httpRequest } from "node:http";
 import { connect } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { parse as parseToml } from "smol-toml";
 import { exploreSchedules } from "./support/schedule.mjs";
 import { dataEnvironment } from "./workspace-fixture.mjs";
@@ -36,6 +36,7 @@ async function listenTestServer(t, listener) {
   t.after(() => new Promise((resolve) => {
     server.close(resolve);
     server.closeAllConnections();
+    server.unref();
   }));
   await once(server.listen(0, "127.0.0.1"), "listening");
   return server;
@@ -90,7 +91,6 @@ function testManifest() {
 async function withTestServer(t, overrides = {}, { fresh = false, onRequestSettled, onRequestClosed, detectedCost = "unconstrained" } = {}) {
   t.mock.method(systemNetworkCost, "detect", async () => detectedCost);
   const client = new AbortController();
-  t.after(() => client.abort());
   const tempRoot = await mkdtemp(path.join(tmpdir(), "wgsextract-gui-routes-"));
   for (const [key, value] of Object.entries(dataEnvironment(tempRoot))) {
       const original = process.env[key];
@@ -101,7 +101,7 @@ async function withTestServer(t, overrides = {}, { fresh = false, onRequestSettl
       });
   }
   t.after(async () => {
-    await rm(tempRoot, { force: true, recursive: true });
+    await rm(tempRoot, { force: true, recursive: true, maxRetries: 5, retryDelay: 50 });
   });
   await writeFile(path.join(tempRoot, "index.html"), '<!doctype html><head><meta name="gfc-api-token" content=""></head>\n');
   if (!fresh) {
@@ -120,6 +120,7 @@ async function withTestServer(t, overrides = {}, { fresh = false, onRequestSettl
     distRoot: tempRoot,
     dynamicActions: new Map(),
     enableDevReload: false,
+    isOnlineOnlyPath: async () => false,
     async launchExternalProcess(executable, args, options = {}) {
       calls.launchExternalProcess.push({ executable, args, options });
     },
@@ -161,7 +162,11 @@ async function withTestServer(t, overrides = {}, { fresh = false, onRequestSettl
   const { port } = server.address();
   const baseURL = `http://127.0.0.1:${port}`;
   apiClientSignals.set(baseURL, client.signal);
-  t.after(() => apiClientSignals.delete(baseURL));
+  // Register after listenTestServer so LIFO teardown aborts client fetches before closing the server and deleting tempRoot.
+  t.after(() => {
+    apiClientSignals.delete(baseURL);
+    client.abort();
+  });
   return { baseURL, server, port, calls, context, tempRoot };
 }
 
@@ -518,6 +523,7 @@ test("#2009: browser file actions only serve current opaque receipts, with range
   const remoteHeaders = { host: `review.test:${new URL(baseURL).port}` };
   const rawRequest = (target, options = {}) => new Promise((resolve, reject) => {
     const req = httpRequest(baseURL, {
+      agent: false,
       path: target, method: options.method, headers: { "x-gfc-token": apiToken, ...options.headers },
     }, async (response) => {
       try {
@@ -1312,20 +1318,65 @@ test("#2218: person photo bridge enforces 20 MiB size limits and forwards thumbn
 
   // Helper for raw HTTP requests with explicit Content-Length or chunked streaming.
   const sendUpload = (headers, writeBody) => new Promise((resolve, reject) => {
+    let settled = false;
+    const settle = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      fn(value);
+    };
+    let responseStatus;
+    const chunks = [];
+    const finishResponse = () => {
+      req.destroy();
+      const raw = Buffer.concat(chunks).toString("utf8");
+      let parsed = null;
+      if (raw) {
+        try {
+          parsed = JSON.parse(raw);
+        } catch (error) {
+          settle(reject, error);
+          return;
+        }
+      }
+      settle(resolve, { status: responseStatus, json: parsed });
+    };
     const req = httpRequest(`${baseURL}${photoRoute}`, {
+      agent: false,
       method: "POST",
       headers: { "x-gfc-token": apiToken, "content-type": "image/png", ...headers },
     }, (res) => {
-      const chunks = [];
+      responseStatus = res.statusCode;
       res.on("data", (c) => chunks.push(c));
-      res.on("end", () => {
-        const raw = Buffer.concat(chunks).toString("utf8");
-        resolve({ status: res.statusCode, json: raw ? JSON.parse(raw) : null });
+      res.on("end", finishResponse);
+      res.on("close", () => {
+        if (!settled) {
+          if (responseStatus !== undefined && chunks.length > 0) finishResponse();
+          else settle(reject, new Error(`Upload response closed before completing (status ${responseStatus ?? "none"})`));
+        }
+      });
+      res.on("error", (err) => {
+        if (responseStatus !== undefined && chunks.length > 0 && (err.code === "ECONNRESET" || err.code === "EPIPE")) {
+          finishResponse();
+        } else {
+          settle(reject, err);
+        }
       });
     });
+    t.after(() => req.destroy());
     req.on("error", (err) => {
-      // Server closing early after sending 413 may raise ECONNRESET/EPIPE on the writer.
-      if (err.code !== "ECONNRESET" && err.code !== "EPIPE") reject(err);
+      // Server closing early after sending 413 may raise ECONNRESET/EPIPE on the writer;
+      // resolve if the response already arrived, otherwise settle on close so Windows TCP RST cannot hang.
+      if (err.code === "ECONNRESET" || err.code === "EPIPE") {
+        if (responseStatus !== undefined && chunks.length > 0) {
+          finishResponse();
+          return;
+        }
+        req.once("close", () => {
+          if (!settled) settle(reject, err);
+        });
+        return;
+      }
+      settle(reject, err);
     });
     writeBody(req);
   });
@@ -1343,7 +1394,7 @@ test("#2218: person photo bridge enforces 20 MiB size limits and forwards thumbn
   const overChunked = await sendUpload({ "transfer-encoding": "chunked" }, (req) => {
     let sent = 0;
     const pump = () => {
-      while (!req.destroyed && sent <= maxBytes) {
+      while (!req.destroyed && !req.res && sent <= maxBytes) {
         const chunk = sent === 0 ? pngHeader : oneMiB;
         sent += chunk.length;
         if (!req.write(chunk)) {
@@ -1351,7 +1402,7 @@ test("#2218: person photo bridge enforces 20 MiB size limits and forwards thumbn
           return;
         }
       }
-      if (!req.destroyed) req.end();
+      if (!req.destroyed && !req.res) req.end();
     };
     pump();
   });
@@ -2042,6 +2093,7 @@ test("#2197: remote/non-loopback requests cannot change allowed roots or invoke 
   const remotePost = (pathname, payload) => new Promise((resolve, reject) => {
     const body = JSON.stringify(payload);
     const req = httpRequest(baseURL, {
+      agent: false,
       path: pathname,
       method: "POST",
       headers: {
@@ -2849,7 +2901,7 @@ test("#1090: opening viewer files uses API authentication and rejects traversal 
 /** fetch() cannot spoof Host, so attacks that rely on it go through http.request. */
 function rawRequest(port, route, { method = "POST", headers = {}, body = "" } = {}) {
   return new Promise((resolve, reject) => {
-    const request = httpRequest({ host: "127.0.0.1", port, path: route, method, headers }, (response) => {
+    const request = httpRequest({ agent: false, host: "127.0.0.1", port, path: route, method, headers }, (response) => {
       let text = "";
       response.setEncoding("utf8");
       response.on("data", (chunk) => {
@@ -3867,6 +3919,7 @@ async function startPartialStateSave(t, server, payload) {
   server.on("request", observe);
   const body = JSON.stringify(payload);
   const request = httpRequest({
+    agent: false,
     hostname: "127.0.0.1",
     port: server.address().port,
     path: "/api/state/save",
@@ -4229,6 +4282,7 @@ test("#2187: server rejects bundle-bound requests carrying a stale x-wgse-bundle
   let finishDelayedBody;
   const delayedResponse = new Promise((resolve, reject) => {
     const req = httpRequest({
+      agent: false,
       hostname: "127.0.0.1",
       port,
       path: "/api/config/save",
@@ -4416,7 +4470,7 @@ test("#2190: Next UI serves index.html for any /next/* deep path while keeping /
   // Phone / remote-host deep link is refused while remote access is off, then serves index.html without desktop token once enabled.
   const fetchRemoteDeepLink = () => new Promise((resolve, reject) => {
     const req = httpRequest(
-      { host: "127.0.0.1", port, path: "/next/people/minoo-bassari-8dsaf2", headers: { host: `phone.local:${port}` } },
+      { agent: false, host: "127.0.0.1", port, path: "/next/people/minoo-bassari-8dsaf2", headers: { host: `phone.local:${port}` } },
       (res) => {
         const chunks = [];
         res.on("data", (chunk) => chunks.push(chunk));
@@ -4721,6 +4775,7 @@ test("#2647: open-bundle-workspace and result/open launch detached without proce
     body: JSON.stringify({}),
   });
   assert.equal(workspaceOpen.status, 200);
+  await workspaceOpen.text();
   const resultOpen = await fetch(`${baseURL}/api/result/open`, {
     method: "POST",
     signal: AbortSignal.timeout(3000),
@@ -4728,6 +4783,7 @@ test("#2647: open-bundle-workspace and result/open launch detached without proce
     body: JSON.stringify({ path: report, reveal: false }),
   });
   assert.equal(resultOpen.status, 200);
+  await resultOpen.text();
   assert.equal(runProcessCalls, 0, "open/reveal must not route through processManager.runProcess");
   assert.equal(openerCalls.length, 2);
   for (const call of openerCalls) {
@@ -4739,4 +4795,20 @@ test("#2647: open-bundle-workspace and result/open launch detached without proce
   for (const child of spawned) {
     assert.ok(child.pid != null && isAlive(child.pid), "terminateAllProcesses must not kill externally opened apps");
   }
+});
+
+after(() => {
+  assert.deepEqual(
+    Object.keys(globalAgent.sockets),
+    [],
+    "routes.test.mjs must not leave active sockets in http.globalAgent",
+  );
+  const leaked = process
+    .getActiveResourcesInfo()
+    .filter((kind) => kind === "TCPServerWrap" || kind === "ChildProcess");
+  assert.deepEqual(
+    leaked,
+    [],
+    `routes.test.mjs left active server/process handles behind: ${leaked.join(", ")}`,
+  );
 });
