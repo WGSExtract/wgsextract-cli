@@ -29,7 +29,7 @@
 "app.dataSource.details.title" = "Detalhes"  # i18n-source-hash:dc3decbb
 "app.dataSource.error.title" = "Erro da fonte de dados"  # i18n-source-hash:63c8fdc7
 "app.dataSource.loadFailed.title" = "Não foi possível carregar estes dados."  # i18n-source-hash:a8c1acd4
-"app.dataSource.runtimeMissing.title" = "O ambiente de execução do WGS Extract não está instalado."  # i18n-source-hash:c0f71c48
+"app.dataSource.runtimeMissing.title" = "As ferramentas do WGS Extract ainda não estão instaladas."  # i18n-source-hash:5e6ce411
 "app.dataSource.setupRequired.title" = "Conclua a configuração do WGS Extract para usar esta página"  # i18n-source-hash:946fa8a5
 "app.dataSource.statusColumn.title" = "Estado"  # i18n-source-hash:bae7d5be
 "app.dataSource.tagsColumn.title" = "Etiquetas"  # i18n-source-hash:848eed0f
@@ -121,7 +121,7 @@
 "app.iconSet.emoji" = "Emojis"  # i18n-source-hash:5090a9e7
 "app.iconSet.label" = "Ícones"  # i18n-source-hash:edb8f6c1
 "app.iconSet.sfSymbols" = "Símbolos SF"  # i18n-source-hash:38617e24
-"app.jobHistory.help" = "Trabalhos recentes e protegidos podem ocupar mais espaço. As alterações passam a valer quando o servidor de trabalhos for reiniciado."  # i18n-source-hash:4f523d4e
+"app.jobHistory.help" = "Trabalhos recentes e protegidos podem ocupar mais espaço. As alterações passam a valer após reiniciar o WGS Extract."  # i18n-source-hash:740ed9f3
 "app.jobHistory.loading" = "Verificando o espaço utilizado…"  # i18n-source-hash:bb57850d
 "app.jobHistory.maximum" = "Usar até (MiB)"  # i18n-source-hash:7e7ddd07
 "app.jobHistory.minimum" = "Manter pelo menos (tarefas)"  # i18n-source-hash:c695d10d
@@ -382,7 +382,7 @@
 "app.storage.calculating" = "Calculando..."  # i18n-source-hash:f7a16dc7
 "app.storage.cloudOutputAdvice" = "Esta pasta parece ser sincronizada com a nuvem. Grave em uma pasta não sincronizada e, se necessário, copie os arquivos concluídos para cá."  # i18n-source-hash:34cd4e41
 "app.storage.cloudWorkloadAdvice" = "Esta pasta parece ser sincronizada com a nuvem. Escolha uma pasta não sincronizada em um SSD local com bastante espaço livre."  # i18n-source-hash:43543310
-"app.storage.runtime" = "Pixi & CLI"  # i18n-ignore
+"app.storage.runtime" = "Ferramentas instaladas"  # i18n-source-hash:da85a83f
 "app.storage.title" = "Armazenamento usado"  # i18n-source-hash:7a86d312
 "app.storage.total" = "Total"  # i18n-ignore
 "app.storage.workspace" = "Área de trabalho do usuário"  # i18n-source-hash:41ba409c
@@ -2892,7 +2892,7 @@
 "next.learn.glossary.cram.alias1" = "CRAMs"  # i18n-ignore
 "next.learn.glossary.cram.alias2" = "Arquivo CRAM"  # i18n-source-hash:8cee6765
 "next.learn.glossary.cram.full" = "Mapa de Alinhamento de Referência Compactado"  # i18n-source-hash:c2594a13
-"next.learn.glossary.cram.more" = "Um genoma humano de 30× se encaixa em aproximadamente 15-35 GB como um CRAM. Mantenha seu índice.crai ao lado dele, e observe a referência exata FASTA pacote necessário para lê-lo de volta."  # i18n-source-hash:9e56a1c9
+"next.learn.glossary.cram.more" = "Um genoma humano de 30× ocupa cerca de 15–35 GB em CRAM. Mantenha o índice .crai ao lado e anote o arquivo FASTA de referência exato necessário para lê-lo."  # i18n-source-hash:4c3570a1
 "next.learn.glossary.cram.short" = "Arquivo de alinhamento compacto que armazena diferenças de leitura contra um genoma de referência específico em vez de repetir bases correspondentes."  # i18n-source-hash:5c585199
 "next.learn.glossary.cram.term" = "CRAM"  # i18n-ignore
 "next.learn.glossary.cuda.full" = "Calcular a Arquitetura Unificada de Dispositivos"  # i18n-source-hash:f9c895f2
@@ -2992,7 +2992,7 @@
 "next.learn.glossary.gatk.alias1" = "GATK HaplotypeCaller"  # i18n-ignore
 "next.learn.glossary.gatk.alias2" = "HaplotypeCaller"  # i18n-ignore
 "next.learn.glossary.gatk.full" = "Kit de Ferramentas de Análise de Genomas"  # i18n-source-hash:1b7dac77
-"next.learn.glossary.gatk.more" = "Famílias frequentemente usam GATK para ligar em conjunto individual gVCFs em conjunto, desde que cada arquivo use um pacote de referência correspondente."  # i18n-source-hash:e6b322c6
+"next.learn.glossary.gatk.more" = "Famílias frequentemente usam o GATK para chamar variantes em conjunto a partir de gVCFs individuais, desde que todos os arquivos usem o mesmo genoma de referência."  # i18n-source-hash:6f1fbe1f
 "next.learn.glossary.gatk.short" = "Suíte de análise do Instituto Broad cuja HaplotypeCaller remonta leituras locais para chamar SNPs, indels e gVCFs."  # i18n-source-hash:12fa2810
 "next.learn.glossary.gatk.term" = "GATK"  # i18n-ignore
 "next.learn.glossary.gedmatch.more" = "A polícia o usou para identificar suspeitos através de parentes, então pergunta a cada usuário se deve optar pela correspondência da lei. A Verogen a comprou em 2019 e a Qiagen em 2022."  # i18n-source-hash:fb314959
@@ -3054,7 +3054,7 @@
 "next.learn.glossary.grch38.alias1" = "hg38"  # i18n-ignore
 "next.learn.glossary.grch38.alias2" = "construir 38"  # i18n-source-hash:c8e2cd1b
 "next.learn.glossary.grch38.full" = "Genoma Reference Consortium human build 38"  # i18n-source-hash:96cdc055
-"next.learn.glossary.grch38.more" = "Fechado centenas de GRCh37 lacunas e padronizado o anel mitocondrial; verifique nomes de pacotes exatos (hs38, hs38d1, hs38DH) porque isca contíguos variam."  # i18n-source-hash:c785344a
+"next.learn.glossary.grch38.more" = "Fechou centenas de lacunas do GRCh37 e padronizou a sequência mitocondrial; verifique o nome exato do modelo de referência (hs38, hs38d1, hs38DH), pois os contigs decoy variam."  # i18n-source-hash:1aeb7974
 "next.learn.glossary.grch38.short" = "Conjunto de referência humana 2013 esperado pelas atuais bases de dados clínicas, chamadas e pipelines de anotação."  # i18n-source-hash:c465c194
 "next.learn.glossary.grch38.term" = "GRCh38"  # i18n-ignore
 "next.learn.glossary.gvcf.alias1" = "gVCFs"  # i18n-ignore
@@ -3090,9 +3090,9 @@
 "next.learn.glossary.hs37d5.term" = "hs37d5"  # i18n-ignore
 "next.learn.glossary.hs38.alias1" = "hs38d1"  # i18n-ignore
 "next.learn.glossary.hs38.alias2" = "hs38DH"  # i18n-ignore
-"next.learn.glossary.hs38.full" = "Sequência humana, construir 38 pacotes de referência"  # i18n-source-hash:01fc42c2
-"next.learn.glossary.hs38.more" = "Os cromossomos primários 1–22 compartilham coordenadas entre os feixes, mas os checksums CRAM verificam cada contíguo no cabeçalho antes da leitura da decodificação."  # i18n-source-hash:a5e5b8be
-"next.learn.glossary.hs38.short" = "Família de pacotes FASTA de referência GRCh38 onde sufixos como d1 e DH marca adicionaram decoy ou sequências HLA."  # i18n-source-hash:495787c3
+"next.learn.glossary.hs38.full" = "Sequência humana, modelo de referência build 38"  # i18n-source-hash:0a0c3700
+"next.learn.glossary.hs38.more" = "Os cromossomos principais 1–22 compartilham coordenadas entre os modelos, mas os checksums do CRAM verificam cada contig no cabeçalho antes de decodificar as leituras."  # i18n-source-hash:e0e3d913
+"next.learn.glossary.hs38.short" = "Família de modelos FASTA de referência GRCh38 em que sufixos como d1 e DH indicam sequências decoy ou HLA adicionadas."  # i18n-source-hash:9501046a
 "next.learn.glossary.hs38.term" = "hs38"  # i18n-ignore
 "next.learn.glossary.htslib.full" = "Biblioteca de sequenciamento de alto rendimento"  # i18n-source-hash:0a4ea941
 "next.learn.glossary.htslib.more" = "Ele lida com a leitura e compressão de arquivos reais dentro de samtools, bcftools e muitas ferramentas genômicas Python ou Rust."  # i18n-source-hash:1ca42804
@@ -3895,7 +3895,7 @@
 "next.references.buildLabel.hg19" = "GRCh37"  # i18n-ignore
 "next.references.buildLabel.hg38" = "GRCh38"  # i18n-ignore
 "next.references.buildLabel.t2t" = "T2T"  # i18n-ignore
-"next.references.builds" = "Diferentes posições de números de construção diferentemente: GRCh37 (2009), GRCh38 (2013) e T2T-CHM13. Pacotes dentro da mesma compilação podem incluir diferentes chamarizes e sequências alternativas. Um pacote diferente da mesma construção não funcionará para um CRAM."  # i18n-source-hash:e0888500
+"next.references.builds" = "Builds diferentes numeram posições de forma diferente: GRCh37 (2009), GRCh38 (2013) e T2T-CHM13. Modelos de referência do mesmo build podem incluir diferentes sequências decoy e alternativas. Um modelo diferente do mesmo build não funcionará para um CRAM."  # i18n-source-hash:40c13d65
 "next.references.bulk" = "Revisar %{label}…"  # i18n-source-hash:4b814176
 "next.references.bulkNote" = "Esta seleção pode incluir arquivos de genomas completos. Revise os arquivos e o tamanho conhecido antes de começar."  # i18n-source-hash:7f503c55
 "next.references.cachedAmount" = "%{size} (estimativa cacheada para uma tentativa; as tentativas podem usar mais)"  # i18n-source-hash:f7c1fec2
@@ -5513,7 +5513,7 @@
 "next.ui.routes.files.dna-test-file" = "Arquivo de microarray"  # i18n-source-hash:33b73866
 "next.ui.routes.files.exact-reference" = "referência exata"  # i18n-source-hash:ce858114
 "next.ui.routes.files.exporting-consumer-dna-test-files" = "Exportar arquivos de microarray de consumo"  # i18n-source-hash:bed29c7f
-"next.ui.routes.files.fast-all-bundle-name-and-checksum" = "(FAST-All) nome do pacote e checksum (~3 GB sem compressão) necessário para decodificar qualquer CRAM."  # i18n-source-hash:fe7ddee4
+"next.ui.routes.files.fast-all-bundle-name-and-checksum" = "(FAST-All) nome do modelo e checksum (~3 GB sem compressão) necessários para decodificar qualquer CRAM."  # i18n-source-hash:c9bb430d
 "next.ui.routes.files.fasta" = "FASTA"  # i18n-ignore
 "next.ui.routes.files.fasta-with-quality-scores-holds-raw" = "(FASTA com escores de qualidade) detém DNA bruto (ácido desoxirribonucleico) lê antes de posições cromossômicas são atribuídas, armazenando o nome de cada leitura, bases e string de qualidade por base. Correntes emparelhadas chegam como arquivos R1 e R2 comprimido (~30-100 GB total em 30×; um conjunto fictício pode conter dois arquivos GB 38,5)."  # i18n-source-hash:aef8f759
 "next.ui.routes.files.fastq" = "FASTQ"  # i18n-ignore
@@ -5842,7 +5842,7 @@
 "next.ui.routes.reference.chain-file-2" = "Arquivo de cadeia"  # i18n-source-hash:ba214296
 "next.ui.routes.reference.choose-the-assembly-that-matches-the" = "Escolha o conjunto que corresponde às chamadas e bases de dados que pretende usar. Renomear o cromossomo"  # i18n-source-hash:ddbfdc68
 "next.ui.routes.reference.closing-gaps-between-grch37-and-grch38" = "As lacunas de fechamento entre GRCh37 e GRCh38 deslocaram milhões de coordenadas a jusante, comparando assim o arquivo GRCh37 de Gordon diretamente com o arquivo GRCh38 de Reginald pelo número de posição pousa em DNA diferentes."  # i18n-source-hash:da611b22
-"next.ui.routes.reference.contigs-to-catch-stray-reads-record" = "contíguos para capturar leituras perdidas. Grave o nome exato do pacote ou checksum com qualquer CRAM, e verifique o cabeçalho do arquivo quando um nome de arquivo for vago."  # i18n-source-hash:c6c3902d
+"next.ui.routes.reference.contigs-to-catch-stray-reads-record" = "contigs para capturar leituras perdidas. Registre o nome exato do modelo ou o checksum com qualquer CRAM e verifique o cabeçalho do arquivo quando o nome for vago."  # i18n-source-hash:4e9224db
 "next.ui.routes.reference.coordinate-liftover-versus-realigning-the-reads" = "Liftover de coordenadas versus realinhamento das leituras"  # i18n-source-hash:43123c22
 "next.ui.routes.reference.coordinate-shifts-and-based-vs-based" = "Mudanças de coordenadas e arquivos baseados em 0 vs. 1"  # i18n-source-hash:3c68df97
 "next.ui.routes.reference.cram" = "CRAM"  # i18n-ignore
@@ -5856,7 +5856,7 @@
 "next.ui.routes.reference.gene" = "Gene"  # i18n-ignore
 "next.ui.routes.reference.genome-build" = "Compilação do genoma"  # i18n-source-hash:fa5a9f32
 "next.ui.routes.reference.genome-reference-consortium-human-build-is" = "(Genome Reference Consortium human build 37, 2009) é usado por microarrays de consumo como o arquivo 23andMe de Alex e alinhamentos mais antigos como o BAM (Binary Alignment Map) de Gordon. A University of California, Santa Cruz (UCSC)"  # i18n-source-hash:57fe4122
-"next.ui.routes.reference.gordon-s-bam-each-bundle-adds" = "(BAM de Gordon). Cada pacote adiciona o seu próprio"  # i18n-source-hash:f43f70e9
+"next.ui.routes.reference.gordon-s-bam-each-bundle-adds" = "(BAM de Gordon). Cada modelo adiciona seus próprios"  # i18n-source-hash:7ad6a959
 "next.ui.routes.reference.grch37" = "GRCh37"  # i18n-ignore
 "next.ui.routes.reference.grch38" = "GRCh38"  # i18n-ignore
 "next.ui.routes.reference.hs37d5" = "hs37d5"  # i18n-ignore
@@ -5885,14 +5885,14 @@
 "next.ui.routes.reference.reference-data" = "Dados de referência"  # i18n-source-hash:1891b677
 "next.ui.routes.reference.reference-genome" = "genoma de referência"  # i18n-source-hash:f6f0302f
 "next.ui.routes.reference.same-gene-different-map-address" = "Mesmo gene, endereço de mapa diferente"  # i18n-source-hash:0819df8e
-"next.ui.routes.reference.several-distinct-bundles-share-the-grch38" = "Vários pacotes distintos compartilham o nome “GRCh38”, incluindo"  # i18n-source-hash:28930702
+"next.ui.routes.reference.several-distinct-bundles-share-the-grch38" = "Vários modelos distintos compartilham o nome “GRCh38”, incluindo"  # i18n-source-hash:d5431694
 "next.ui.routes.reference.starts-at-and-stops-before-the" = ") começa em 0 e pára antes do número final (BED"  # i18n-source-hash:0c654b4f
 "next.ui.routes.reference.stores-standard-chromosome-sequences-in-a" = "armazena sequências cromossômicas padrão em um arquivo FASTA (FAST-All) para que laboratórios e bancos de dados compartilhem uma grade de coordenadas DNA (ácido desoxirribonucleico). Como ele é costurado junto de um pequeno grupo de doadores voluntários, leituras de inserções pessoais ou regiões imunes hipervariáveis podem não ter nenhum lugar limpo para mapear."  # i18n-source-hash:e6065ba8
 "next.ui.routes.reference.t2t" = "T2T"  # i18n-ignore
 "next.ui.routes.reference.t2t-chm13" = "T2T CHM13"  # i18n-source-hash:c194bab1
 "next.ui.routes.reference.t2t-fills-a-gap" = "T2T preenche uma lacuna"  # i18n-source-hash:56325deb
 "next.ui.routes.reference.t2t-resolves-previously-missing-dna" = "O T2T resolve o DNA anteriormente em falta"  # i18n-source-hash:53a1f3b0
-"next.ui.routes.reference.telomere-to-telomere-chm13-finished-centromeres" = "(Telomere-to-Telomere CHM13, 2022) centrosmeres acabados e repetições longas terminam ao fim; porque CHM13 carregava dois cromossomos X, os feixes completos adicionam o cromossomo Y doador HG002."  # i18n-source-hash:49935547
+"next.ui.routes.reference.telomere-to-telomere-chm13-finished-centromeres" = "(Telomere-to-Telomere CHM13, 2022) completou centrômeros e longas repetições de ponta a ponta; como o CHM13 continha dois cromossomos X, os modelos completos adicionam o cromossomo Y do doador HG002."  # i18n-source-hash:09ab73a7
 "next.ui.routes.reference.the-h600-wiki-s" = "A wiki do H600"  # i18n-source-hash:dbb0d4b8
 "next.ui.routes.reference.the-same-sequence-can-have-a" = "A mesma sequência pode ter um novo endereço"  # i18n-source-hash:5ce69ac5
 "next.ui.routes.reference.to" = "para"  # i18n-source-hash:4374aaee
@@ -5903,7 +5903,7 @@
 "next.ui.routes.reference.try-it-2" = "Experimenta."  # i18n-source-hash:7ddd66b6
 "next.ui.routes.reference.two-reference-tracks-show-the-same" = "Duas faixas de referência mostram o mesmo gene de exemplo na posição 1000 em GRCh37 e 1200 em GRCh38; as posições de mudança de sequência adicionadas ou corrigidas, e estes números são exemplos inventados, não um deslocamento fixo. Abaixo, um segundo par de faixas mostra uma lacuna em um conjunto mais antigo que T2T-CHM13 preenche com sequência resolvida. Chamadas variantes e arquivos de anotação devem usar a mesma compilação de referência, e CHM13 em si não carrega nenhum cromossomo Y."  # i18n-source-hash:a7730e48
 "next.ui.routes.reference.v2-adds-a-y-from-another" = "v2.0 adiciona um Y de outro doador."  # i18n-source-hash:fd8b2c7a
-"next.ui.routes.reference.why-cram-needs-the-exact-reference" = "Por que CRAM precisa do pacote de referência exato"  # i18n-source-hash:423e13cb
+"next.ui.routes.reference.why-cram-needs-the-exact-reference" = "Por que o CRAM precisa do modelo de referência exato"  # i18n-source-hash:8f32e729
 "next.ui.routes.sectionHeading.jump-to-title" = "Ir para %{title}"  # i18n-source-hash:2af29d32
 "next.ui.routes.sequencing.a" = "A"  # i18n-ignore
 "next.ui.routes.sequencing.a-small-window-into-aligned-reads" = "Uma pequena janela para leituras alinhadas"  # i18n-source-hash:d0a7c9b5
@@ -6403,7 +6403,7 @@
 "viewer.geneSearchUnavailable" = "A busca por genes não está disponível para esta referência. Use coordenadas ou abra um arquivo da biblioteca GRCh37/GRCh38 correspondente após baixar o Mapa de Genes na página Dados de Referência."  # i18n-source-hash:42ecd686
 "viewer.geneTrack" = "Intervalos de genes RefSeq"  # i18n-source-hash:d2c94706
 "viewer.go" = "Ir"  # i18n-source-hash:2e0b45f2
-"viewer.headerToolMissing" = "A leitura deste cabeçalho exige o ambiente CLI instalado e samtools (BAM/CRAM) ou bcftools (VCF). Conclua a configuração, verifique essas ferramentas e tente novamente. Nada é instalado automaticamente."  # i18n-source-hash:80d34d07
+"viewer.headerToolMissing" = "A leitura deste cabeçalho exige samtools (BAM/CRAM) ou bcftools (VCF) da configuração do WGS Extract. Conclua a configuração, verifique essas ferramentas e tente novamente. Nada é instalado automaticamente."  # i18n-source-hash:23d6688f
 "viewer.indexMissing" = "Índice ausente para %{file}. Selecione também seu BAI/CSI, CRAI ou TBI/CSI correspondente. Crie um índice primeiro se necessário."  # i18n-source-hash:f6375924
 "viewer.invalidLocus" = "Digite cromossomo:início-fim, com coordenadas de base 1 inclusivas (por exemplo chr1:1000-2000). A busca por gene e rsID não está disponível."  # i18n-source-hash:391ccefc
 "viewer.libraryHelp" = "Digite o caminho completo de um BAM, CRAM ou VCF/gVCF bgzip indexado neste computador. A referência instalada é escolhida pelo cabeçalho. Deixe a posição vazia para ampliar uma região mapeada de 100 pb no primeiro cromossomo."  # i18n-source-hash:fc72741c

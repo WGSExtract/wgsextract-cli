@@ -83,7 +83,7 @@ Results already in the library are proposed as additions to their entry
 - set `"include": false` on a proposal or on one of its files to leave it
   out;
 - set `existing` (or `merge_into`) to an entry ID to add the files to that
-  entry, e.g. to merge two kits of one person.
+  entry, e.g. to merge two tests of one person.
 
 ## Listing
 

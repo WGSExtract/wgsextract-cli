@@ -129,8 +129,8 @@ wgsextract vcf indel --input sample.cram --outdir new_outputs
 
 ## Changed defaults
 
-- **`--formats all` is the CombinedKit only**, not every vendor kit and not
-  v4's Recommended set. Name the kits you want; the CombinedKit is always
+- **`--formats all` is the CombinedKit only**, not every vendor format and not
+  v4's Recommended set. Name the formats you want; the CombinedKit is always
   written alongside them.
 - **Quality gates.** Microarray calls ignore reads below MAPQ 10 and no-call
   sites below depth 10 or GQ 20 (configurable; see [Microarray](microarray.md)

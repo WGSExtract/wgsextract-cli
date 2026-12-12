@@ -1,6 +1,6 @@
 "language.aiTranslated" = "true"  # i18n-source-hash:7cb6efb9
 "bundle.displayName" = "WGS Extract"  # i18n-ignore i18n-source-hash:15294d8a
-"bundle.summary" = "Pacote GUI para fluxos de trabalho do wgsextract-cli: inspeção de BAM/CRAM, extração, geração de microarray, ancestralidade, análise de VCF, QC de FASTQ, FASTQ de pets e gerenciamento dos dados de referência."  # i18n-source-hash:c16c66de
+"bundle.summary" = "Interface desktop para fluxos de trabalho do WGS Extract: inspeção de BAM/CRAM, extração, geração de microarray, ancestralidade, análise de VCF, QC de FASTQ, FASTQ de pets e gerenciamento dos dados de referência."  # i18n-source-hash:e1a66429
 "sidebar.groups.fastq" = "FASTQ"  # i18n-ignore
 "sidebar.groups.bam" = "BAM / CRAM"  # i18n-ignore
 "sidebar.groups.vcf" = "VCF / gVCF"  # i18n-ignore
@@ -15,7 +15,7 @@
 "pages.workflow.title" = "Fluxo de trabalho"  # i18n-source-hash:d7a48414
 "pages.workflow.summary" = "Visualize o fluxo de trabalho de bioinformática desde os dados brutos de sequenciamento até os resultados finais da análise. Passe o mouse sobre cada marco para ver a orientação original do WGS Extract."  # i18n-source-hash:ece4ae57
 "sections.workflow.workflow-overview.title" = "Visão geral do fluxo de trabalho"  # i18n-source-hash:ff8133e6
-"sections.workflow.workflow-overview.subtitle" = "A GUI web original usa isto como um diagrama clicável. Neste pacote nativo, ele é representado como marcos do fluxo de trabalho."  # i18n-source-hash:b29f5b98
+"sections.workflow.workflow-overview.subtitle" = "A GUI web original usa isto como um diagrama clicável. Neste aplicativo desktop, ele é representado como marcos do fluxo de trabalho."  # i18n-source-hash:81f9ae83
 "controls.workflow.workflow-overview.workflow-steps.label" = "Pipeline"  # i18n-ignore i18n-source-hash:32b1d5a7
 "options.workflow.workflow-overview.workflow-steps.raw.title" = "Leituras brutas FASTQ -> alinhamento"  # i18n-source-hash:2d97387b
 "options.workflow.workflow-overview.workflow-steps.bam.title" = "Inspeção, ordenação, indexação e conversão de BAM/CRAM"  # i18n-source-hash:65cf3696
@@ -148,7 +148,7 @@
 "controls.ancestry.ancestry-inputs.bam_path.label" = "BAM/CRAM"  # i18n-ignore i18n-source-hash:9516dd2d
 "controls.ancestry.ancestry-inputs.bam_path.tooltip" = "Arquivo BAM ou CRAM de entrada."  # i18n-source-hash:1165be08
 "controls.ancestry.ancestry-inputs.yleaf_tree.label" = "Árvore Y"  # i18n-source-hash:224cb3f4
-"controls.ancestry.ancestry-inputs.yleaf_tree.tooltip" = "Árvore de haplogrupos para executar o Yleaf. Padrão deixa a escolha para a CLI, que usa YFull, a menos que o config.toml defina outra árvore."  # i18n-source-hash:9cb0a5da
+"controls.ancestry.ancestry-inputs.yleaf_tree.tooltip" = "Árvore de haplogrupos para executar o Yleaf. Padrão usa YFull, a menos que o config.toml defina outra árvore."  # i18n-source-hash:f44b85d2
 "options.ancestry.ancestry-inputs.yleaf_tree.default.title" = "Padrão (YFull)"  # i18n-source-hash:d27acaef
 "options.ancestry.ancestry-inputs.yleaf_tree.yfull.title" = "YFull (versão fixada)"  # i18n-source-hash:a738865d
 "options.ancestry.ancestry-inputs.yleaf_tree.yfull_v10.title" = "YFull 10.01"  # i18n-ignore i18n-source-hash:30c10e93
@@ -580,7 +580,7 @@
 "controls.settings.settings-paths.ref_path.label" = "Biblioteca de dados de referência"  # i18n-source-hash:34bb590d
 "controls.settings.settings-paths.ref_path.tooltip" = "Diretório padrão de dados de referência compartilhado pelos fluxos de trabalho do WGS Extract."  # i18n-source-hash:d31d61b7
 "actions.settings.settings-paths.open-bundle-workspace.title" = "Abrir pasta de dados do aplicativo"  # i18n-source-hash:1666d82e
-"actions.settings.settings-paths.open-bundle-workspace.tooltip" = "Abre a pasta interna do aplicativo com arquivos de execução, scripts, estado salvo e logs."  # i18n-source-hash:ae8bc55a
+"actions.settings.settings-paths.open-bundle-workspace.tooltip" = "Abre a pasta interna do aplicativo com arquivos instalados, scripts, estado salvo e logs."  # i18n-source-hash:f19cdd6b
 "actions.settings.settings-paths.save-settings.title" = "Salvar configurações"  # i18n-source-hash:0022a3e1
 "actions.settings.settings-paths.save-settings.tooltip" = "Salve os caminhos atuais padrão de saída, referência, Yleaf e Haplogrep."  # i18n-source-hash:f361f257
 "controls.library.genome-management.reference_genomes.label" = "Genomas de referência"  # i18n-source-hash:90c45943
@@ -600,7 +600,7 @@
 "rows.library.genome-management.reference_genomes.T2T-CHM13.title" = "T2T CHM13"  # i18n-ignore i18n-source-hash:c194bab1
 "rows.library.genome-management.reference_genomes.T2T-CHM13.status" = "Experimental"  # i18n-ignore i18n-source-hash:b718f8c3
 "controls.settings.settings-paths.wgs_settings.label" = "Arquivo de configurações do WGS Extract"  # i18n-source-hash:cb8fbba4
-"controls.settings.settings-paths.wgs_settings.tooltip" = "O arquivo de configurações no seu espaço de trabalho do usuário, que a CLI do WGS Extract também lê. Alterar uma das pastas abaixo pode mover o conteúdo dela para a nova pasta."  # i18n-source-hash:3e210b75
+"controls.settings.settings-paths.wgs_settings.tooltip" = "O arquivo de configurações compartilhado no seu espaço de trabalho do usuário (também usado na linha de comando). Alterar uma das pastas abaixo pode mover o conteúdo dela para a nova pasta."  # i18n-source-hash:12ca7f8c
 "rows.library.genome-management.reference_genomes.hs38DH.build" = "GRCh38 + sequências isca"  # i18n-source-hash:0b997d76
 "rows.library.genome-management.reference_genomes.hs38DH.source" = "GATK"  # i18n-ignore i18n-source-hash:a074603e
 "rows.library.genome-management.reference_genomes.GRCh38.build" = "GRCh38"  # i18n-ignore i18n-source-hash:a38f4f7f
@@ -633,19 +633,19 @@
 
 # TODO: translate the CLI features added after v0.6.3.
 "controls.microarray.post-v063.min-gq.label" = "Minimum genotype quality (GQ)"  # i18n-ignore; TODO: translate
-"controls.microarray.post-v063.min-gq.tooltip" = "Optional non-negative integer; blank preserves CLI/config defaults (0 disables filtering). Missing GQ becomes a no-call when filtering is enabled."  # i18n-ignore; TODO: translate
+"controls.microarray.post-v063.min-gq.tooltip" = "Optional non-negative integer; blank uses your saved or built-in default (0 disables filtering). Missing GQ becomes a no-call when filtering is enabled."  # i18n-ignore; TODO: translate
 "controls.microarray.post-v063.min-dp.label" = "Minimum sample depth (DP)"  # i18n-ignore; TODO: translate
-"controls.microarray.post-v063.min-dp.tooltip" = "Optional non-negative integer; blank preserves CLI/config defaults (0 disables filtering). Missing DP becomes a no-call when filtering is enabled."  # i18n-ignore; TODO: translate
+"controls.microarray.post-v063.min-dp.tooltip" = "Optional non-negative integer; blank uses your saved or built-in default (0 disables filtering). Missing DP becomes a no-call when filtering is enabled."  # i18n-ignore; TODO: translate
 "controls.microarray.post-v063.strand.label" = "No-call strand-ambiguous SNPs"  # i18n-ignore; TODO: translate
-"controls.microarray.post-v063.strand.tooltip" = "Opt in to no-calls for known biallelic A/T and C/G input SNPs. Unknown probe alleles are not inferred; unchecked preserves CLI/config defaults."  # i18n-ignore; TODO: translate
+"controls.microarray.post-v063.strand.tooltip" = "Opt in to no-calls for known biallelic A/T and C/G input SNPs. Unknown probe alleles are not inferred; unchecked uses your saved or built-in default."  # i18n-ignore; TODO: translate
 "controls.microarray.post-v063.rsids.label" = "Resolve historical rsIDs"  # i18n-ignore; TODO: translate
-"controls.microarray.post-v063.rsids.tooltip" = "Opt in to packaged dbSNP alias resolution; retired or ambiguous marker IDs become no-calls. Unchecked preserves CLI/config defaults."  # i18n-ignore; TODO: translate
+"controls.microarray.post-v063.rsids.tooltip" = "Opt in to packaged dbSNP alias resolution; retired or ambiguous marker IDs become no-calls. Unchecked uses your saved or built-in default."  # i18n-ignore; TODO: translate
 "controls.microarray.post-v063.absent.label" = "No-call absent VCF markers"  # i18n-ignore; TODO: translate
-"controls.microarray.post-v063.absent.tooltip" = "Opt out of assuming homozygous reference for absent VCF markers on represented contigs. Unchecked preserves CLI/config defaults (assume reference)."  # i18n-ignore; TODO: translate
+"controls.microarray.post-v063.absent.tooltip" = "Opt out of assuming homozygous reference for absent VCF markers on represented contigs. Unchecked uses your saved or built-in default (assume reference)."  # i18n-ignore; TODO: translate
 "controls.microarray.post-v063.filtered.label" = "No-call filtered VCF records"  # i18n-ignore; TODO: translate
-"controls.microarray.post-v063.filtered.tooltip" = "Opt in to no-calls for VCF FILTER values other than PASS or dot. Unchecked preserves CLI/config defaults."  # i18n-ignore; TODO: translate
+"controls.microarray.post-v063.filtered.tooltip" = "Opt in to no-calls for VCF FILTER values other than PASS or dot. Unchecked uses your saved or built-in default."  # i18n-ignore; TODO: translate
 "controls.microarray.post-v063.reasons.label" = "Write call/no-call reasons"  # i18n-ignore; TODO: translate
-"controls.microarray.post-v063.reasons.tooltip" = "Opt in to a companion CombinedKit_reasons.tsv report. Unchecked preserves CLI/config defaults."  # i18n-ignore; TODO: translate
+"controls.microarray.post-v063.reasons.tooltip" = "Opt in to a companion CombinedKit_reasons.tsv report. Unchecked uses your saved or built-in default."  # i18n-ignore; TODO: translate
 "controls.microarray.post-v063.aadr-sample.label" = "AADR sample label"  # i18n-ignore; TODO: translate
 "controls.microarray.post-v063.aadr-sample.tooltip" = "Only for AADR exports. Use a non-identifying label: 1-39 ASCII letters, digits, dots, underscores or hyphens, starting with a letter or digit. Blank uses sample."  # i18n-ignore; TODO: translate
 "controls.microarray.post-v063.aadr-sex.label" = "AADR metadata sex (U, M or F)"  # i18n-ignore; TODO: translate
@@ -655,7 +655,7 @@
 "controls.extract.post-v063.ybrowse.label" = "Annotate VCF with yBrowse SNP names"  # i18n-ignore; TODO: translate
 "controls.extract.post-v063.ybrowse.tooltip" = "Y VCF only: opt in to allele-annotated yBrowse targets with an indexed matching GRCh38 reference. Install the yBrowse reference resource first; this action never downloads it."  # i18n-ignore; TODO: translate
 "sections.fastq.post-v063.multiqc.title" = "Aggregate FastQC reports"  # i18n-ignore; TODO: translate
-"controls.fastq.post-v063.multiqc-input.tooltip" = "Select an existing FastQC report or directory of reports, not raw FASTQs. MultiQC must already be available in the CLI runtime."  # i18n-ignore; TODO: translate
+"controls.fastq.post-v063.multiqc-input.tooltip" = "Select an existing FastQC report or directory of reports, not raw FASTQs. MultiQC must already be installed in your WGS Extract environment."  # i18n-ignore; TODO: translate
 "controls.fastq.post-v063.multiqc-force.label" = "Replace existing MultiQC report"  # i18n-ignore; TODO: translate
 "controls.fastq.post-v063.multiqc-force.tooltip" = "Opt in to replacing multiqc_report.html. Otherwise choose a new output directory; existing reports are protected."  # i18n-ignore; TODO: translate
 "actions.fastq.post-v063.multiqc.title" = "Create offline MultiQC report"  # i18n-ignore; TODO: translate
@@ -665,16 +665,16 @@
 "controls.ancestry.post-v063.tree-links.label" = "Print lineage tree links"  # i18n-ignore; TODO: translate
 "controls.ancestry.post-v063.tree-links.tooltip" = "Opt in to YFull/FTDNA Y-tree links or a YFull mtDNA tree link in command output. Links are printed, not opened automatically."  # i18n-ignore; TODO: translate
 "controls.settings.post-v063.temp.label" = "Temporary workload directory"  # i18n-ignore; TODO: translate
-"controls.settings.post-v063.temp.tooltip" = "Optional existing writable directory for sort spills, GATK and realignment staging. CLI-owned run directories are cleaned up; recoverable failed realign FASTQs may be retained. Blank keeps CLI defaults."  # i18n-ignore; TODO: translate
+"controls.settings.post-v063.temp.tooltip" = "Optional existing writable directory for sort spills, GATK and realignment staging. Run directories created by WGS Extract are cleaned up; recoverable failed realign FASTQs may be retained. Blank uses the default directory."  # i18n-ignore; TODO: translate
 "controls.settings.post-v063.logs.label" = "Persistent run log directory"  # i18n-ignore; TODO: translate
 "controls.settings.post-v063.logs.tooltip" = "Directory for unique DEBUG logs and companion provenance JSON, one pair per run; the newest 100 runs are kept. Blank disables persistent logs; logs may contain local file paths."  # i18n-ignore; TODO: translate
 "controls.settings.post-v063.atomic.label" = "Publish main outputs atomically"  # i18n-ignore; TODO: translate
-"controls.settings.post-v063.atomic.tooltip" = "Opt in to publishing completed main outputs by rename. Staged tool provenance paths may differ. Default is off; CLI still protects existing outputs and cleans failed work."  # i18n-ignore; TODO: translate
+"controls.settings.post-v063.atomic.tooltip" = "Opt in to publishing completed main outputs by rename. Staged tool provenance paths may differ. Default is off; WGS Extract still protects existing outputs and cleans failed work."  # i18n-ignore; TODO: translate
 "controls.settings.post-v063.awake.label" = "Keep awake during commands"  # i18n-ignore; TODO: translate
-"controls.settings.post-v063.awake.tooltip" = "Best-effort sleep inhibition while CLI commands run. Opt in; default is off. Availability depends on the operating system."  # i18n-ignore; TODO: translate
+"controls.settings.post-v063.awake.tooltip" = "Best-effort sleep inhibition while jobs run. Opt in; default is off. Availability depends on the operating system."  # i18n-ignore; TODO: translate
 "controls.settings.privacy.downloads.label" = "Permitir o download de dados públicos ausentes"  # i18n-source-hash:ae79b947
 "controls.settings.privacy.downloads.tooltip" = "Desativado por padrão. Envia identificadores de arquivos/modelos e metadados de química Dorado ao GitHub/CDN, Amazon S3, UCSC, Zenodo, IPD-IMGT/HLA, PGS Catalog/EBI, Oxford Nanopore ou servidores de árvores configurados. Nenhuma leitura, genótipo ou posição da amostra. Consulte docs/privacy.md."  # i18n-source-hash:d3618c71
-"sections.microarray.post-v063.builds.subtitle" = "AADR exports require GRCh37 or GRCh38. For native CHM13 calling, select the CLI-supported pinned CHM13 reference; no generic liftover or extra mode flag is used. Consumer layouts are marker-only unless a matching sequence-defined indel manifest is supplied through the advanced CLI."  # i18n-ignore; TODO: translate
+"sections.microarray.post-v063.builds.subtitle" = "AADR exports require GRCh37 or GRCh38. For native CHM13 calling, select the supported pinned CHM13 reference; no generic liftover or extra mode flag is used. Consumer layouts are marker-only unless you supply a matching sequence-defined indel manifest on the command line."  # i18n-ignore; TODO: translate
 
 # TODO: translate the CLI features added after v0.6.3.
 "actions.library.post-v063.aadr-2m.title" = "Instalar o painel de SNPs AADR 2M"  # i18n-source-hash:0b64da16
@@ -694,11 +694,11 @@
 "actions.library.post-v063.ybrowse-delete.confirm.confirmButtonTitle" = "Excluir"  # i18n-source-hash:f6fdbe48
 "actions.library.post-v063.ybrowse-delete.confirm.cancelButtonTitle" = "Cancelar"  # i18n-source-hash:77dfd213
 "controls.microarray.post-v063.indel-format.label" = "I/D manifest output format ID"  # i18n-ignore; TODO: translate
-"controls.microarray.post-v063.indel-format.tooltip" = "Optional selected consumer format ID, for example myheritage_v3. Provide its matching manifest below; this opts in to sequence-defined I/D calls. Multiple manifest bindings remain an advanced CLI option."  # i18n-ignore; TODO: translate
+"controls.microarray.post-v063.indel-format.tooltip" = "Optional selected consumer format ID, for example myheritage_v3. Provide its matching manifest below; this opts in to sequence-defined I/D calls. Multiple manifest bindings are available only on the command line."  # i18n-ignore; TODO: translate
 "controls.microarray.post-v063.indel-manifest.label" = "Matching GRCh37 Illumina I/D manifest"  # i18n-ignore; TODO: translate
 "controls.microarray.post-v063.indel-manifest.tooltip" = "Optional matching sequence-defined Illumina CSV, gzip or ZIP. Both format ID and file are required to opt in. Do not substitute a marker-only layout; unsupported or ambiguous probes remain no-calls."  # i18n-ignore; TODO: translate
 "controls.info-bam.post-v063.keep-fastq.label" = "Keep FASTQs extracted by realignment"  # i18n-ignore; TODO: translate
-"controls.info-bam.post-v063.keep-fastq.tooltip" = "Apenas realinhamento: mantém os FASTQ extraídos na pasta de saída após o sucesso. Desmarcado remove os FASTQ temporários da CLI após o sucesso; um alinhamento com falha pode mantê-los para recuperação. Recusado para leituras Nanopore, que perderiam suas tags de metilação MM/ML."  # i18n-source-hash:26b88d97
+"controls.info-bam.post-v063.keep-fastq.tooltip" = "Apenas realinhamento: mantém os FASTQ extraídos na pasta de saída após o sucesso. Desmarcado remove os FASTQ temporários após uma execução bem-sucedida; um alinhamento com falha pode mantê-los para recuperação. Recusado para leituras Nanopore, que perderiam suas tags de metilação MM/ML."  # i18n-source-hash:fd1f9ff6
 
 "controls.fastq.post-v063.multiqc-file.label" = "Existing FastQC report file"  # i18n-ignore; TODO: translate
 "controls.fastq.post-v063.multiqc-directory.label" = "Existing FastQC report directory"  # i18n-ignore; TODO: translate
@@ -707,7 +707,7 @@
 "options.vcf.v066.auto.title" = "Automático (detectar pelas leituras)"  # i18n-source-hash:00db55a1
 "options.vcf.v066.config-default.title" = "Usar o padrão da configuração"  # i18n-source-hash:53ab9256
 "controls.vcf.v066.deepvariant-model.label" = "DeepVariant: modelo"  # i18n-source-hash:0bf25351
-"controls.vcf.v066.deepvariant-model.tooltip" = "Automático escolhe ONT_R104 para leituras Nanopore detectadas, ULTIMA para leituras Ultima com tags de fluxo e, caso contrário, WGS. ONT_R104 equivale a --ont da CLI: apenas química R10.4.1 e apenas x86-64 (recusado em Apple Silicon e ARM64). R9.4.1 não é suportado, e a ausência de aviso não comprova suporte. O DeepVariant não funciona no Windows nativo."  # i18n-source-hash:0df52671
+"controls.vcf.v066.deepvariant-model.tooltip" = "Automático escolhe ONT_R104 para leituras Nanopore detectadas, ULTIMA para leituras Ultima com tags de fluxo e, caso contrário, WGS. ONT_R104 corresponde à opção de linha de comando --ont: apenas química R10.4.1 e apenas x86-64 (recusado em Apple Silicon e ARM64). R9.4.1 não é suportado, e a ausência de aviso não comprova suporte. O DeepVariant não funciona no Windows nativo."  # i18n-source-hash:6d342bf8
 "options.vcf.v066.deepvariant-model.ont.title" = "Oxford Nanopore R10.4.1 (ONT_R104, apenas x86-64)"  # i18n-source-hash:f5943a8b
 "options.vcf.v066.deepvariant-model.wgs.title" = "WGS"  # i18n-ignore
 "options.vcf.v066.deepvariant-model.wes.title" = "WES"  # i18n-ignore
@@ -717,14 +717,14 @@
 "controls.vcf.v066.sv-tandem-repeats.label" = "BED de repetições em tandem (opcional)"  # i18n-source-hash:c23b21dd
 "controls.vcf.v066.sv-tandem-repeats.tooltip" = "BED opcional para chamadores de SV de leituras longas, que melhora as chamadas em repetições. Em branco não envia nada."  # i18n-source-hash:adff7504
 "sections.vcf.v066.clair3.title" = "Pequenas variantes com Clair3 (opcional)"  # i18n-source-hash:94e06e63
-"sections.vcf.v066.clair3.subtitle" = "Chamador opcional para Nanopore: Clair3 2.0.6 no Linux (x86-64, ARM64) e em Macs com Apple Silicon; não no Windows nem em Macs Intel. A instalação não o inclui: execute pixi install -e clair3 no ambiente do WGS Extract. O DeepVariant continua sendo o chamador padrão para Nanopore."  # i18n-source-hash:fa1cdde4
+"sections.vcf.v066.clair3.subtitle" = "Chamador opcional para Nanopore: Clair3 2.0.6 no Linux (x86-64, ARM64) e em Macs com Apple Silicon; não no Windows nem em Macs Intel. A instalação não o inclui: execute pixi install -e clair3 no seu ambiente do WGS Extract. O DeepVariant continua sendo o chamador padrão para Nanopore."  # i18n-source-hash:28c4fc1d
 "controls.vcf.v066.clair3-model.label" = "Clair3: modelo (opcional)"  # i18n-source-hash:13494b1d
 "controls.vcf.v066.clair3-model.placeholder" = "r1041_e82_400bps_sup_v500"  # i18n-ignore
 "controls.vcf.v066.clair3-model.tooltip" = "Nome ou diretório do modelo correspondente ao basecaller das leituras. Em branco usa clair3_model de config.toml e depois o basecaller indicado no cabeçalho BAM/CRAM; se nenhum indicar, a execução para e pede um modelo. Modelos HiFi, Illumina e *_with_mv são recusados."  # i18n-source-hash:5c437be9
 "actions.vcf.v066.clair3.title" = "Clair3"  # i18n-ignore
 "actions.vcf.v066.clair3.tooltip" = "Chamar SNPs e InDels em leituras longas (Nanopore) com Clair3. Somente para leituras longas; roda no Linux e em Macs com Apple Silicon."  # i18n-source-hash:a204d591
 "sections.vcf.v066.methylation.title" = "Pileup de metilação"  # i18n-source-hash:026853e5
-"sections.vcf.v066.methylation.subtitle" = "Requer tags MM/ML de um modelo de basecalling de bases modificadas; leituras curtas são recusadas. A instalação não inclui o modkit: execute pixi install -e modkit no ambiente do WGS Extract. Grava <input>.<context>.bedmethyl.gz com seu índice e um resumo em <input>.<context>.methylation.tsv."  # i18n-source-hash:aa720868
+"sections.vcf.v066.methylation.subtitle" = "Requer tags MM/ML de um modelo de basecalling de bases modificadas; leituras curtas são recusadas. A instalação não inclui o modkit: execute pixi install -e modkit no seu ambiente do WGS Extract. Grava <input>.<context>.bedmethyl.gz com seu índice e um resumo em <input>.<context>.methylation.tsv."  # i18n-source-hash:0eebbb65
 "controls.vcf.v066.methylation-context.label" = "Contexto de metilação"  # i18n-source-hash:b3725fcc
 "controls.vcf.v066.methylation-context.tooltip" = "O padrão da configuração é methylation_context em config.toml; caso contrário, CpG. Todas as citosinas não pode ser combinado com a soma das fitas."  # i18n-source-hash:2a3a020e
 "options.vcf.v066.methylation-context.cpg.title" = "Apenas sítios CpG"  # i18n-source-hash:f0b8a7d8
@@ -740,7 +740,7 @@
 "actions.vcf.v066.methylation.title" = "Pileup de metilação"  # i18n-source-hash:026853e5
 "actions.vcf.v066.methylation.tooltip" = "Cria uma tabela bedMethyl e um resumo com o modkit, usando BAM/CRAM, referência, pasta de saída e região das seções acima."  # i18n-source-hash:c2724726
 "controls.ancestry.v066.y-str-panel.label" = "Painel Y-STR"  # i18n-source-hash:fc2568d3
-"controls.ancestry.v066.y-str-panel.tooltip" = "Painel de marcadores para contagens de repetições Y-STR. Padrão deixa a escolha para a CLI, que usa Y-111."  # i18n-source-hash:e7b5204d
+"controls.ancestry.v066.y-str-panel.tooltip" = "Painel de marcadores para contagens de repetições Y-STR. Padrão usa Y-111."  # i18n-source-hash:ddfb7ac4
 "options.ancestry.v066.y-str-panel.default.title" = "Padrão (Y-111)"  # i18n-source-hash:ad087570
 "options.ancestry.v066.y-str-panel.y12.title" = "FamilyTreeDNA Y-12"  # i18n-ignore
 "options.ancestry.v066.y-str-panel.y25.title" = "FamilyTreeDNA Y-25"  # i18n-ignore
@@ -1340,7 +1340,7 @@
 "controls.cli.haplogrep_contamination.label" = "Verificar contaminação do mtDNA"  # i18n-source-hash:fac1b75d
 "controls.cli.haplogrep_contamination.tooltip" = "Verificar também a contaminação com o haplocheck."  # i18n-source-hash:1ac0ba2e
 "controls.cli.haplocheck_path.label" = "Executável do haplocheck"  # i18n-source-hash:0cda9c68
-"controls.cli.haplocheck_path.tooltip" = "Caminho do haplocheck (opcional: é instalado com a CLI)."  # i18n-source-hash:c18b0c93
+"controls.cli.haplocheck_path.tooltip" = "Caminho do haplocheck (opcional: instalado com o WGS Extract)."  # i18n-source-hash:743eaa20
 "controls.cli.yleaf_base_majority.label" = "Maioria de base do Yleaf (%)"  # i18n-source-hash:64ba0e1d
 "controls.cli.yleaf_base_majority.tooltip" = "Em branco: 90."  # i18n-source-hash:29429848
 "controls.cli.yleaf_base_quality.label" = "Qualidade de base do Yleaf"  # i18n-source-hash:fd94bef4
@@ -1441,7 +1441,7 @@
 "prerequisites.kinds.genome" = "genoma de referência %{name}"  # i18n-source-hash:1e7c594d
 "prerequisites.kinds.annotation" = "dados de anotação %{name}"  # i18n-source-hash:91bbec91
 "pages.tools.title" = "Ferramentas"  # i18n-source-hash:4fa8cc86
-"pages.tools.summary" = "As ferramentas usadas pelo WGS Extract GUI. As obrigatórias e pré-instaladas são atualizadas na área Configurações: Configuração. As opcionais podem ser instaladas ou removidas aqui. Algumas ferramentas podem ainda não estar disponíveis na plataforma WGS Extract CLI. Algumas podem exigir instalação manual, provavelmente por motivos de licença."  # i18n-source-hash:0f347d9b
+"pages.tools.summary" = "As ferramentas usadas pelo WGS Extract. As ferramentas obrigatórias e pré-instaladas são atualizadas em Configurações: Configuração. As opcionais podem ser instaladas ou removidas aqui. Algumas ferramentas podem ainda não estar disponíveis na sua plataforma, e algumas exigem instalação manual por motivos de licença."  # i18n-source-hash:0eb707bf
 "sections.tools.tool-management.title" = "Ferramentas obrigatórias e opcionais"  # i18n-source-hash:38f8f5ba
 "sections.tools.tool-management.summary" = "Preenchido pela verificação de dependências (wgsextract deps list). As ferramentas opcionais vêm em ambientes Pixi próprios: Instalar baixa um, Desinstalar o remove."  # i18n-source-hash:82cf38ae
 "controls.tools.tool-management.tools.hideRows.label" = "Ocultar obrigatórias e pré-instaladas"  # i18n-source-hash:66398577
@@ -1467,7 +1467,7 @@
 "actions.tools.tool-management.tool-unavailable.title" = "Não disponível"  # i18n-source-hash:d1a17af1
 "actions.tools.tool-management.tool-unavailable.tooltip" = "Esta ferramenta não está disponível neste computador."  # i18n-source-hash:611cdb46
 "prerequisites.kinds.tool" = "%{name} (ferramenta opcional)"  # i18n-source-hash:c1846e26
-"actions.settings.report-issue.setup-required" = "Este relatório precisa da CLI do WGS Extract, que a configuração instala. Até a configuração terminar, use \"Relatar um problema\" na seção Configuração."  # i18n-source-hash:c2c8baf9
+"actions.settings.report-issue.setup-required" = "Este relatório precisa das ferramentas do WGS Extract, que a configuração instala. Até a configuração terminar, use \"Relatar um problema\" na seção Configuração."  # i18n-source-hash:00c8d9df
 "pages.fastq.header" = "FASTQ: Analisar & relatar"  # i18n-source-hash:68e08863
 "sections.info-bam.coverage.title" = "Amplitude da cobertura"  # i18n-source-hash:7f4fadbb
 "pages.info-bam.header" = "BAM / CRAM: Analisar & relatar"  # i18n-source-hash:545b3484

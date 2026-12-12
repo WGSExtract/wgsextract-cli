@@ -8,7 +8,7 @@ Oxford Nanopore. This page covers three things:
 
 - handing our BAM/CRAM files to those pipelines (or to GATK directly);
 - bringing their VCFs back for the consumer-facing features, such as
-  microarray kits, haplogroups and reports;
+  microarray files, haplogroups and reports;
 - putting our metrics into the same MultiQC report as everything else.
 
 ## Our files
@@ -112,7 +112,7 @@ that GATK's Best Practices preprocessing starts from.
 - **Multi-sample VCFs**, such as a joint-called cohort or a trio:
   - `microarray` refuses them unless you choose a sample with `--sample`. The
     error lists the samples.
-  - The kit and its manifest are named `<vcf>_<sample>_...`, and the manifest
+  - The microarray file and its manifest are named `<vcf>_<sample>_...`, and the manifest
     records the sample. `consensus apply` takes `--sample` the same way.
 - **gVCF input.**
   - `microarray` recognises gVCFs by their reference blocks (`<NON_REF>`,
@@ -131,10 +131,10 @@ that GATK's Best Practices preprocessing starts from.
     (or matching `microarray_*` settings in `config.toml`). This does not
     establish that a site was assessed, in either a VCF or a gVCF.
 - **Builds.**
-  - Microarray kits need the VCF's build in your reference library; pass it
+  - Microarray exports need the VCF's build in your reference library; pass it
     with `--ref`. Reference-block bases come from that FASTA, whose `chr1`
     or `1` naming needn't match the VCF's.
-  - GRCh38 VCFs are lifted to the kits' hg19 coordinates exactly as our own
+  - GRCh38 VCFs are lifted to the microarray files' hg19 coordinates exactly as our own
     calls are.
 
 ## MultiQC
@@ -159,7 +159,7 @@ under `--input`. `info` writes no manifest, so save its `--json`. It writes:
 | :--- | :--- |
 | `wgsextract_alignment_mqc.json` | `info`: sex, depth, reads mapped, read length, insert size, duplicates, build/model, sequencer |
 | `wgsextract_lineage_mqc.json` | `lineage`: mtDNA and Y haplogroups (with quality), Y-STR panel coverage |
-| `wgsextract_microarray_mqc.json` | `microarray`: autosomal calls, homozygosity, kits, worst no-call rate |
+| `wgsextract_microarray_mqc.json` | `microarray`: autosomal calls, homozygosity, exported vendor files, worst no-call rate |
 | `wgsextract_variants_mqc.json` | Record counts of the VCFs our callers and extractors wrote |
 | `wgsextract_warnings_mqc.json` | Count and codes of the structured warnings each sample raised |
 | `wgsextract_general_stats_mqc.json` | Sex, depth, % mapped, duplicates, haplogroups and warnings in MultiQC's General Statistics table |

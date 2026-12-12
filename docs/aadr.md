@@ -169,5 +169,5 @@ on the same public chromosome input.
 MTHFR Genetics, Genera and meuDNA need a verifiable real export or public
 complete marker list, schema, build, strand and reuse terms. No such input was
 verified in the available local inventory. GEDmatch already accepts the
-combined 23andMe-style kit; no new fixed GEDmatch panel was verified.
+combined 23andMe-style microarray file; no new fixed GEDmatch panel was verified.
 These are not aliases to unrelated vendors and are not invented templates.

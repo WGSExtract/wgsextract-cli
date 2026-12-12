@@ -181,7 +181,7 @@ test("#1138: CLI bug reports are disabled until setup succeeds, pointing to Setu
         if (status === "ok" || status === "warning") {
           assert.equal(reason, undefined);
         } else {
-          assert.match(reason, /needs the WGS Extract CLI, which setup installs/);
+          assert.match(reason, /needs WGS Extract tools, which setup installs/);
           assert.match(reason, /use Report a Problem in the Setup section/);
         }
       }
