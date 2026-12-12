@@ -26,8 +26,12 @@ type RerunAttempt =
   | { state: "accepted"; childId: string }
   | ({ known: ReadonlySet<string> } & ({ state: "sending" } | { state: "uncertain"; after: number }));
 
+const POLL_INTERVAL_MS = 5_000;
+const FOCUS_DEBOUNCE_MS = 100;
+
 export function createJobsStore(api: JobsApi) {
   const jobs = new SvelteMap<string, Job>();
+  const serialized = new SvelteMap<string, string>();
   const updates = new SvelteMap<string, ProgressUpdate>();
   const streams = new SvelteMap<string, AbortController>();
   const last = new SvelteMap<string, number>();
@@ -42,10 +46,50 @@ export function createJobsStore(api: JobsApi) {
   let updated = $state<number>();
   let snapshotRevision = $state(0);
   let pending: Promise<void> | undefined;
-  let timer: ReturnType<typeof setInterval> | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let focusTimer: ReturnType<typeof setTimeout> | undefined;
+  let started = false;
   let tracking = false;
   let revision = 0;
   let bundleGeneration: number | undefined;
+
+  function isHidden() {
+    return typeof document !== "undefined" && document.hidden;
+  }
+
+  function needsPolling() {
+    if (!started || scope.signal.aborted || isHidden()) return false;
+    if (disconnected) return true;
+    const activeJobs = [...jobs.values()].filter(active);
+    if (activeJobs.length === 0) return false;
+    return !activeJobs.every((job) => streams.has(job.id));
+  }
+
+  function schedulePoll() {
+    clearTimeout(timer);
+    timer = undefined;
+    if (!needsPolling()) return;
+    timer = setTimeout(() => {
+      timer = undefined;
+      if (needsPolling()) void refresh();
+    }, POLL_INTERVAL_MS);
+  }
+
+  function onFocusOrVisible() {
+    if (!started || scope.signal.aborted) return;
+    if (isHidden()) {
+      clearTimeout(timer);
+      timer = undefined;
+      clearTimeout(focusTimer);
+      focusTimer = undefined;
+      return;
+    }
+    clearTimeout(focusTimer);
+    focusTimer = setTimeout(() => {
+      focusTimer = undefined;
+      if (!scope.signal.aborted && !isHidden()) void refresh();
+    }, FOCUS_DEBOUNCE_MS);
+  }
 
   function recordStep(id: string, progress: ProgressUpdate | undefined, observedAt: number) {
     const history = steps.get(id) ?? [];
@@ -73,7 +117,9 @@ export function createJobsStore(api: JobsApi) {
           } else if (event.status !== "running" && event.status !== "queued") {
             const job = jobs.get(id);
             if (job && active(job) && event.status !== "cancelling") {
-              jobs.set(id, { ...job, status: event.status });
+              const nextJob = { ...job, status: event.status };
+              jobs.set(id, nextJob);
+              serialized.set(id, JSON.stringify(nextJob));
               stream.abort();
             }
             void reconcile(false);
@@ -91,6 +137,11 @@ export function createJobsStore(api: JobsApi) {
         if (streams.get(id) === stream) {
           streams.delete(id);
           updates.delete(id);
+          if (!stream.signal.aborted && !scope.signal.aborted) {
+            void reconcile(false);
+          } else {
+            schedulePoll();
+          }
         }
       });
   }
@@ -124,15 +175,23 @@ export function createJobsStore(api: JobsApi) {
       try {
         const listed = await api.list(scope.signal, connect);
         if (scope.signal.aborted) return;
+        let changed = updated === undefined || disconnected;
         const current = new SvelteSet(listed.map((job) => job.id));
         for (const id of jobs.keys()) {
           if (!current.has(id)) {
             jobs.delete(id);
+            serialized.delete(id);
             steps.delete(id);
+            changed = true;
           }
         }
         for (const job of listed) {
-          jobs.set(job.id, job);
+          const encoded = JSON.stringify(job);
+          if (serialized.get(job.id) !== encoded) {
+            serialized.set(job.id, encoded);
+            jobs.set(job.id, job);
+            changed = true;
+          }
           recordStep(job.id, job.progress, observedAt);
           if (!job.rerun_of) continue;
           const attempt = reruns.get(job.rerun_of);
@@ -142,17 +201,21 @@ export function createJobsStore(api: JobsApi) {
           )
             reruns.delete(job.rerun_of);
         }
-        snapshot = listed;
+        if (changed) {
+          snapshot = listed;
+          updated = Date.now();
+        }
         snapshotRevision = observedAt;
         for (const id of updates.keys()) if (jobs.get(id)?.status !== "running") updates.delete(id);
         for (const id of last.keys()) if (jobs.get(id)?.status !== "running") last.delete(id);
         disconnected = false;
-        updated = Date.now();
         syncStreams();
+        schedulePoll();
       } catch {
         if (!scope.signal.aborted) {
           disconnected = true;
           syncStreams();
+          schedulePoll();
         }
       } finally {
         loading = false;
@@ -235,6 +298,7 @@ export function createJobsStore(api: JobsApi) {
       const entering = value && !tracking;
       tracking = value;
       syncStreams();
+      schedulePoll();
       if (entering) void reconcile(true);
     },
     get loading() {
@@ -255,12 +319,29 @@ export function createJobsStore(api: JobsApi) {
     refresh: () => reconcile(false),
     connect: () => reconcile(true),
     start() {
+      if (started) return;
+      started = true;
+      if (typeof document !== "undefined") {
+        document.addEventListener("visibilitychange", onFocusOrVisible);
+      }
+      if (typeof window !== "undefined") {
+        window.addEventListener("focus", onFocusOrVisible);
+      }
       void refresh();
-      timer = setInterval(() => void refresh(), 5000);
     },
     dispose() {
+      started = false;
       scope.abort();
-      clearInterval(timer);
+      clearTimeout(timer);
+      timer = undefined;
+      clearTimeout(focusTimer);
+      focusTimer = undefined;
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onFocusOrVisible);
+      }
+      if (typeof window !== "undefined") {
+        window.removeEventListener("focus", onFocusOrVisible);
+      }
       for (const stream of streams.values()) stream.abort();
     },
   };

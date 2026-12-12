@@ -1197,3 +1197,132 @@ def test_2603_browse_all_files_is_metadata_only_and_explicitly_scoped(
         assert http.request("GET", f"/browse?root={outside_id}&files=all")[0] == 403
         assert http.request("GET", f"{url}&path=..&files=all")[0] == 403
         assert http.request("GET", f"{url}&files=all&files=all")[0] == 400
+
+
+def test_2644_library_snapshot_cache_invalidation_and_fingerprint_reuse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+
+    from wgsextract_cli.server import library_registry as library_registry_mod
+    from wgsextract_cli.server.library import _id as path_id
+    from wgsextract_cli.server.library import scan_library as real_scan
+    from wgsextract_cli.server.library_browse import (
+        clear_selection_cache,
+        genome_selection,
+    )
+    from wgsextract_cli.server.library_registry import LibraryRegistry
+    from wgsextract_cli.server.operations import PathGuard
+
+    root_a = tmp_path / "root-a"
+    root_b = tmp_path / "root-b"
+    alice_dir = root_a / "Alice"
+    alice_dir.mkdir(parents=True)
+    root_b.mkdir()
+    mg_root = tmp_path / "mygenomes"
+    mg_root.mkdir()
+    (tmp_path / "state").mkdir()
+    bam = alice_dir / "alice.bam"
+    bam.write_bytes(b"A" * 20_000)
+
+    old_ns = time.time_ns() - 5_000_000_000
+    for item in (bam, alice_dir, root_a, root_b, mg_root):
+        os.utime(item, ns=(old_ns, old_ns))
+
+    scan_calls = 0
+
+    def counting_scan(scope: PathGuard) -> Any:
+        nonlocal scan_calls
+        scan_calls += 1
+        return real_scan(scope)
+
+    open_calls = 0
+    real_fdopen = os.fdopen
+
+    def counting_fdopen(fd: int, *args: Any, **kwargs: Any) -> Any:
+        nonlocal open_calls
+        open_calls += 1
+        return real_fdopen(fd, *args, **kwargs)
+
+    clear_selection_cache()
+    monkeypatch.setattr(library_registry_mod, "scan_library", counting_scan)
+    if os.name != "nt":
+        monkeypatch.setattr(os, "fdopen", counting_fdopen)
+
+    guard_a = PathGuard([root_a])
+    reg = LibraryRegistry(tmp_path / "state" / "library.json", mygenomes_root=mg_root)
+    try:
+        snap1 = reg.snapshot(
+            guard_a, guard_a, include_unlisted=True, results=lambda _: ()
+        )
+        assert scan_calls == 1
+        if os.name != "nt":
+            assert open_calls == 1
+
+        # Second identical snapshot hits both snapshot cache and fingerprint cache.
+        snap2 = reg.snapshot(
+            guard_a, guard_a, include_unlisted=True, results=lambda _: ()
+        )
+        assert scan_calls == 1
+        if os.name != "nt":
+            assert open_calls == 1
+        assert snap2["version"] == snap1["version"]
+
+        # Mutating the returned dict must not leak into subsequent cached responses.
+        snap2["people"][0]["name"] = "Corrupted"
+        snap3 = reg.snapshot(
+            guard_a, guard_a, include_unlisted=True, results=lambda _: ()
+        )
+        assert snap3["people"][0]["name"] == "Alice"
+        assert scan_calls == 1
+
+        # Adding a file invalidates via directory mtime; existing file keeps cached fingerprint.
+        extra = alice_dir / "alice_extra.vcf.gz"
+        extra.write_bytes(b"B" * 20_000)
+        os.utime(extra, ns=(old_ns + 1_000_000_000, old_ns + 1_000_000_000))
+        os.utime(alice_dir, ns=(old_ns + 1_000_000_000, old_ns + 1_000_000_000))
+        snap4 = reg.snapshot(
+            guard_a, guard_a, include_unlisted=True, results=lambda _: ()
+        )
+        assert scan_calls == 2
+        if os.name != "nt":
+            assert open_calls == 2
+        assert len(snap4["people"][0]["files"]) == 2
+
+        # Allowed-roots change invalidates immediately.
+        guard_ab = PathGuard([root_a, root_b])
+        reg.snapshot(guard_ab, guard_ab, include_unlisted=True, results=lambda _: ())
+        assert scan_calls == 3
+
+        # create_person reuses the warm scan and does not run 2x-3x full walks.
+        snap_before_mut = reg.snapshot(
+            guard_a, guard_a, include_unlisted=True, results=lambda _: ()
+        )
+        scans_before_mut = scan_calls
+        created = reg.create_person(
+            snap_before_mut["version"], {"name": "Bob"}, guard_a, guard_a
+        )
+        assert scan_calls == scans_before_mut
+        # Cache is invalidated after mutation so the next snapshot sees Bob.
+        snap_after_mut = reg.snapshot(
+            guard_a, guard_a, include_unlisted=True, results=lambda _: ()
+        )
+        assert scan_calls == scans_before_mut + 1
+        assert snap_after_mut["version"] == created["version"]
+        assert {person["name"] for person in snap_after_mut["people"]} == {
+            "Alice",
+            "Bob",
+        }
+
+        # use_cache=True reuses cached fingerprint; default use_cache=False re-reads bytes.
+        root_id = path_id(root_a.resolve())
+        before_sel = open_calls
+        cached_sel = genome_selection(
+            guard_a, root_id, "Alice/alice.bam", use_cache=True
+        )
+        fresh_sel = genome_selection(guard_a, root_id, "Alice/alice.bam")
+        assert cached_sel.file_version == fresh_sel.file_version
+        if os.name != "nt":
+            assert open_calls == before_sel + 1
+    finally:
+        reg.close()

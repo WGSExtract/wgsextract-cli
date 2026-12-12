@@ -944,8 +944,9 @@ def test_get_library_keeps_a_vcf_evicted_during_sex_header_check(
         before = {file["name"]: file for file in person["files"]}
         assert before[sample.name]["sex_evidence"]["declared"]
         assert "selection" in before[sample.name]
-        attempts = _refuse_open_after_stat(monkeypatch, sample, mac_thread_io_policy)
+    attempts = _refuse_open_after_stat(monkeypatch, sample, mac_thread_io_policy)
 
+    with _serve(tmp_path, [root], browse_roots=[root]) as client:
         [person] = _inventory(client, including_unlisted=True)["people"]
         after = {file["name"]: file for file in person["files"]}
         assert after[sample.name]["status"] == "online_only"

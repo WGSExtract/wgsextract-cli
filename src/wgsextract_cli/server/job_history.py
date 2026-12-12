@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -65,12 +66,63 @@ def merge_listings(
 
 
 _PRUNE_BATCH = 64
+_SCHEMA_VERSION = 2
 _NEWEST = "finished DESC, record_mtime DESC, id DESC"
 _OLDEST = "finished, record_mtime, id"
 _JOB_ID = re.compile(r"[A-Za-z0-9-]+")
 MAX_JOB_ID_LENGTH = 128
 MAX_HISTORY_REMOVE_IDS = 10_000
 REMOVE_BUSY_TIMEOUT_SECONDS = 10.0
+
+
+def _allowed_fingerprint(raw: Iterable[str] | None) -> str:
+    if raw is None:
+        encoded = b"null"
+    else:
+        normalized = [os.path.normcase(os.path.abspath(item)) for item in raw]
+        encoded = json.dumps(normalized, separators=(",", ":")).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _scan_job_files(
+    directory: Path,
+) -> tuple[dict[str, tuple[int, int]], dict[str, int], dict[str, int]]:
+    """Collect regular ``.json``, ``.rerun`` and ``.log`` stats in one scandir pass."""
+    records: dict[str, tuple[int, int]] = {}
+    reruns: dict[str, int] = {}
+    logs: dict[str, int] = {}
+    try:
+        with os.scandir(directory) as listing:
+            for entry in listing:
+                name = entry.name
+                if name.endswith(".json"):
+                    job_id = name[:-5]
+                    target = "json"
+                elif name.endswith(".rerun"):
+                    job_id = name[:-6]
+                    target = "rerun"
+                elif name.endswith(".log"):
+                    job_id = name[:-4]
+                    target = "log"
+                else:
+                    continue
+                if not _JOB_ID.fullmatch(job_id):
+                    continue
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                if not stat.S_ISREG(info.st_mode):
+                    continue
+                if target == "json":
+                    records[job_id] = (info.st_mtime_ns, info.st_size)
+                elif target == "rerun":
+                    reruns[job_id] = info.st_size
+                else:
+                    logs[job_id] = info.st_size
+    except FileNotFoundError:
+        pass
+    return records, reruns, logs
 
 
 def validate_job_id(job_id: object) -> str:
@@ -156,8 +208,14 @@ class JobHistory:
                 return cached[1](value, root)
 
             self._resolve: Callable[[str, str | None], str | None] = resolve
+            initial_allowed = allowed()
+            allowed_fp = _allowed_fingerprint(
+                None if initial_allowed is None else tuple(initial_allowed)
+            )
         else:
-            self._resolve = lineage_path_resolver(allowed)
+            allowed_tuple = tuple(allowed)
+            self._resolve = lineage_path_resolver(allowed_tuple)
+            allowed_fp = _allowed_fingerprint(allowed_tuple)
         self._alignment_verification = AlignmentVerificationCache()
         self._rerun_lock = threading.Lock()
         self._rerun_origins: set[str] = set()
@@ -167,91 +225,209 @@ class JobHistory:
             job_id = path.name.removesuffix(".json.retired")
             if _JOB_ID.fullmatch(job_id):
                 self._cleanup_retired_job(job_id)
+        disk_json, disk_rerun, disk_log = _scan_job_files(directory)
+        if not self._try_reconcile(allowed_fp, disk_json, disk_rerun, disk_log):
+            self._rerun_origins.clear()
+            self._rebuild(allowed_fp, disk_json)
+
+    def _recover_and_index(self, db: sqlite3.Connection, job_id: str) -> None:
+        path = self.directory / f"{job_id}.json"
+        job = read_record(path)
+        if job is None or job.id != job_id:
+            self._delete_index_rows(db, job_id)
+            return
+        if job.rerun_of is not None:
+            self._rerun_origins.add(job.rerun_of)
+        if not job.done:
+            job.status = "interrupted"
+            job.finished = job.finished or job_timestamp()
+            job.error = {
+                "kind": "cancelled",
+                "message": (
+                    "Source removal was interrupted. Check the original path and the recovery folder before trying again."
+                    if job.op == REMOVE
+                    else "The server stopped before the job finished; "
+                    "rerun it to resume from its completed steps."
+                ),
+            }
+            append_completion_notes(self.directory / f"{job.id}.log", job)
+            save_record(self.directory, job.record())
+        job.prepare_reference_identity(self._resolve)
+        self._index(db, job, library_results(job, self._resolve))
+
+    def _try_reconcile(
+        self,
+        allowed_fp: str,
+        disk_json: dict[str, tuple[int, int]],
+        disk_rerun: dict[str, int],
+        disk_log: dict[str, int],
+    ) -> bool:
+        try:
+            info = self.path.lstat()
+        except OSError:
+            return False
+        if not stat.S_ISREG(info.st_mode):
+            return False
+        try:
+            with closing(sqlite3.connect(self.path)) as db:
+                version_row = db.execute("PRAGMA user_version").fetchone()
+                if version_row is None or int(version_row[0]) != _SCHEMA_VERSION:
+                    return False
+                check_row = db.execute("PRAGMA quick_check(1)").fetchone()
+                if check_row != ("ok",):
+                    return False
+                meta_row = db.execute(
+                    "SELECT value FROM meta WHERE key = 'allowed_roots'"
+                ).fetchone()
+                if meta_row != (allowed_fp,):
+                    return False
+                usage_row = db.execute("SELECT jobs FROM usage").fetchone()
+                count_row = db.execute("SELECT COUNT(*) FROM jobs").fetchone()
+                if (
+                    usage_row is None
+                    or count_row is None
+                    or int(usage_row[0]) != int(count_row[0])
+                ):
+                    return False
+                rows = db.execute(
+                    "SELECT id, status, record_mtime, record_bytes, log_bytes, "
+                    "rerun_of, keep_record FROM jobs"
+                ).fetchall()
+                existing: dict[str, tuple[str, int, int, int, str | None, int]] = {
+                    row[0]: (row[1], row[2], row[3], row[4], row[5], row[6])
+                    for row in rows
+                }
+                removed_ids = [jid for jid in existing if jid not in disk_json]
+                changed_ids: list[str] = []
+                changed_set: set[str] = set()
+                for jid, (mtime_ns, json_size) in disk_json.items():
+                    expected_record_bytes = json_size + disk_rerun.get(jid, 0)
+                    expected_log_bytes = disk_log.get(jid, 0)
+                    row = existing.get(jid)
+                    if (
+                        row is None
+                        or row[0] not in FINISHED
+                        or row[1] != mtime_ns
+                        or row[2] != expected_record_bytes
+                        or row[3] != expected_log_bytes
+                    ):
+                        changed_ids.append(jid)
+                        changed_set.add(jid)
+                # If a removed rerun child used to pin its origin, re-evaluate the origin's keep_record.
+                for jid in removed_ids:
+                    origin = existing[jid][4]
+                    if (
+                        origin is not None
+                        and origin in disk_json
+                        and origin not in changed_set
+                    ):
+                        changed_ids.append(origin)
+                        changed_set.add(origin)
+                for jid, row in existing.items():
+                    if jid in disk_json and jid not in changed_set:
+                        if row[4] is not None:
+                            self._rerun_origins.add(row[4])
+                if not removed_ids and not changed_ids:
+                    missing_pin = [
+                        jid
+                        for jid in self._rerun_origins
+                        if (saved := existing.get(jid)) is not None and not saved[5]
+                    ]
+                    if missing_pin:
+                        with db:
+                            db.executemany(
+                                "UPDATE jobs SET keep_record = 1 WHERE id = ?",
+                                ((jid,) for jid in missing_pin),
+                            )
+                    return True
+                with db:
+                    if removed_ids:
+                        self._delete_index_rows_batch(db, removed_ids)
+                    for jid in changed_ids:
+                        if jid in existing:
+                            self._delete_secondary_rows(db, jid)
+                        self._recover_and_index(db, jid)
+                    if self._rerun_origins:
+                        db.executemany(
+                            "UPDATE jobs SET keep_record = 1 WHERE id = ?",
+                            ((job_id,) for job_id in self._rerun_origins),
+                        )
+                return True
+        except (OSError, sqlite3.Error):
+            return False
+
+    def _rebuild(self, allowed_fp: str, disk_json: dict[str, tuple[int, int]]) -> None:
         self.path.unlink(missing_ok=True)
-        self.path.with_suffix(".sqlite-journal").unlink(missing_ok=True)
-        with closing(sqlite3.connect(self.path)) as db, db:
+        for suffix in (".sqlite-journal", ".sqlite-wal", ".sqlite-shm"):
+            self.path.with_suffix(suffix).unlink(missing_ok=True)
+        with closing(sqlite3.connect(self.path)) as db:
             db.execute("PRAGMA auto_vacuum = FULL")
-            db.execute(
-                "CREATE TABLE jobs (id TEXT PRIMARY KEY, status TEXT, summary TEXT, "
-                "detail TEXT, finished TEXT, record_mtime INTEGER, record_bytes INTEGER, "
-                "log_bytes INTEGER, keep_record INTEGER)"
-            )
-            db.execute("CREATE INDEX jobs_status ON jobs (status)")
-            db.execute(
-                "CREATE INDEX jobs_finished ON jobs (finished, record_mtime, id)"
-            )
-            db.execute(
-                f"CREATE INDEX jobs_prunable ON jobs ({_OLDEST}) WHERE "
-                "status != 'interrupted' AND (NOT keep_record OR log_bytes > 0)"
-            )
-            db.execute("CREATE TABLE usage (jobs INTEGER, bytes INTEGER)")
-            db.execute("INSERT INTO usage VALUES (0, 0)")
-            db.executescript(
-                """
-                CREATE TRIGGER job_insert AFTER INSERT ON jobs BEGIN
-                    UPDATE usage SET jobs = jobs + 1,
-                      bytes = bytes + new.record_bytes + new.log_bytes;
-                END;
-                CREATE TRIGGER job_update AFTER UPDATE ON jobs BEGIN
-                    UPDATE usage SET bytes = bytes + new.record_bytes + new.log_bytes
-                      - old.record_bytes - old.log_bytes;
-                END;
-                CREATE TRIGGER job_delete AFTER DELETE ON jobs BEGIN
-                    UPDATE usage SET jobs = jobs - 1,
-                      bytes = bytes - old.record_bytes - old.log_bytes;
-                END;
-                """
-            )
-            db.execute(
-                "CREATE TABLE library_outputs (path BLOB, size INTEGER, mtime TEXT, "
-                "finished TEXT, job_id TEXT, sources TEXT, complete_sources INTEGER, "
-                "person_safe INTEGER, alignments TEXT, exact_copy INTEGER, "
-                "PRIMARY KEY (path, size, mtime, finished, job_id))"
-            )
-            db.execute(
-                "CREATE INDEX library_outputs_job_id ON library_outputs (job_id)"
-            )
-            db.execute(
-                "CREATE TABLE guided_sources (path BLOB, finished TEXT, job_id TEXT, "
-                "PRIMARY KEY (path, finished, job_id))"
-            )
-            db.execute("CREATE INDEX guided_sources_job_id ON guided_sources (job_id)")
-            db.execute(
-                "CREATE TABLE coverage_sources (path BLOB, size INTEGER, mtime TEXT, "
-                "digest TEXT, finished TEXT, record_mtime INTEGER, job_id TEXT, "
-                "coverage TEXT, PRIMARY KEY (path, size, mtime, digest, job_id))"
-            )
-            db.execute(
-                "CREATE INDEX coverage_sources_job_id ON coverage_sources (job_id)"
-            )
-            for path in directory.glob("*.json"):
-                if not _JOB_ID.fullmatch(path.stem) or _file_stat(path) is None:
-                    continue
-                job = read_record(path)
-                if job is None or job.id != path.stem:
-                    continue
-                if job.rerun_of is not None:
-                    self._rerun_origins.add(job.rerun_of)
-                if not job.done:
-                    job.status = "interrupted"
-                    job.finished = job.finished or job_timestamp()
-                    job.error = {
-                        "kind": "cancelled",
-                        "message": (
-                            "Source removal was interrupted. Check the original path and the recovery folder before trying again."
-                            if job.op == REMOVE
-                            else "The server stopped before the job finished; "
-                            "rerun it to resume from its completed steps."
-                        ),
-                    }
-                    append_completion_notes(directory / f"{job.id}.log", job)
-                    save_record(directory, job.record())
-                job.prepare_reference_identity(self._resolve)
-                self._index(db, job, library_results(job, self._resolve))
-            db.executemany(
-                "UPDATE jobs SET keep_record = 1 WHERE id = ?",
-                ((job_id,) for job_id in self._rerun_origins),
-            )
+            with db:
+                db.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+                db.execute(
+                    "INSERT INTO meta VALUES ('allowed_roots', ?)", (allowed_fp,)
+                )
+                db.execute(
+                    "CREATE TABLE jobs (id TEXT PRIMARY KEY, status TEXT, summary TEXT, "
+                    "detail TEXT, finished TEXT, record_mtime INTEGER, record_bytes INTEGER, "
+                    "log_bytes INTEGER, keep_record INTEGER, rerun_of TEXT)"
+                )
+                db.execute("CREATE INDEX jobs_status ON jobs (status)")
+                db.execute(
+                    "CREATE INDEX jobs_finished ON jobs (finished, record_mtime, id)"
+                )
+                db.execute(
+                    f"CREATE INDEX jobs_prunable ON jobs ({_OLDEST}) WHERE "
+                    "status != 'interrupted' AND (NOT keep_record OR log_bytes > 0)"
+                )
+                db.execute("CREATE TABLE usage (jobs INTEGER, bytes INTEGER)")
+                db.execute("INSERT INTO usage VALUES (0, 0)")
+                db.execute(
+                    "CREATE TRIGGER job_insert AFTER INSERT ON jobs BEGIN "
+                    "UPDATE usage SET jobs = jobs + 1, "
+                    "bytes = bytes + new.record_bytes + new.log_bytes; END"
+                )
+                db.execute(
+                    "CREATE TRIGGER job_update AFTER UPDATE ON jobs BEGIN "
+                    "UPDATE usage SET bytes = bytes + new.record_bytes + new.log_bytes "
+                    "- old.record_bytes - old.log_bytes; END"
+                )
+                db.execute(
+                    "CREATE TRIGGER job_delete AFTER DELETE ON jobs BEGIN "
+                    "UPDATE usage SET jobs = jobs - 1, "
+                    "bytes = bytes - old.record_bytes - old.log_bytes; END"
+                )
+                db.execute(
+                    "CREATE TABLE library_outputs (path BLOB, size INTEGER, mtime TEXT, "
+                    "finished TEXT, job_id TEXT, sources TEXT, complete_sources INTEGER, "
+                    "person_safe INTEGER, alignments TEXT, exact_copy INTEGER, "
+                    "PRIMARY KEY (path, size, mtime, finished, job_id))"
+                )
+                db.execute(
+                    "CREATE INDEX library_outputs_job_id ON library_outputs (job_id)"
+                )
+                db.execute(
+                    "CREATE TABLE guided_sources (path BLOB, finished TEXT, job_id TEXT, "
+                    "PRIMARY KEY (path, finished, job_id))"
+                )
+                db.execute(
+                    "CREATE INDEX guided_sources_job_id ON guided_sources (job_id)"
+                )
+                db.execute(
+                    "CREATE TABLE coverage_sources (path BLOB, size INTEGER, mtime TEXT, "
+                    "digest TEXT, finished TEXT, record_mtime INTEGER, job_id TEXT, "
+                    "coverage TEXT, PRIMARY KEY (path, size, mtime, digest, job_id))"
+                )
+                db.execute(
+                    "CREATE INDEX coverage_sources_job_id ON coverage_sources (job_id)"
+                )
+                for job_id in disk_json:
+                    self._recover_and_index(db, job_id)
+                db.executemany(
+                    "UPDATE jobs SET keep_record = 1 WHERE id = ?",
+                    ((job_id,) for job_id in self._rerun_origins),
+                )
+                db.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
 
     def save_admitted(self, job: Job) -> None:
         """Prepare display metadata and persist a new job before publishing it."""
@@ -292,11 +468,12 @@ class JobHistory:
             or coverage is not None
         )
         db.execute(
-            "INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT(id) DO UPDATE SET status = excluded.status, "
             "summary = excluded.summary, detail = excluded.detail, finished = excluded.finished, "
             "record_mtime = excluded.record_mtime, record_bytes = excluded.record_bytes, "
-            "log_bytes = excluded.log_bytes, keep_record = excluded.keep_record",
+            "log_bytes = excluded.log_bytes, keep_record = excluded.keep_record, "
+            "rerun_of = excluded.rerun_of",
             (
                 job.id,
                 job.status,
@@ -307,6 +484,7 @@ class JobHistory:
                 record.st_size + (rerun.st_size if rerun is not None else 0),
                 log.st_size if log is not None else 0,
                 keep,
+                job.rerun_of,
             ),
         )
         db.executemany(
@@ -684,11 +862,15 @@ class JobHistory:
         self._cleanup_retired_job(job_id)
 
     @staticmethod
-    def _delete_index_rows(db: sqlite3.Connection, job_id: str) -> None:
-        db.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+    def _delete_secondary_rows(db: sqlite3.Connection, job_id: str) -> None:
         db.execute("DELETE FROM library_outputs WHERE job_id = ?", (job_id,))
         db.execute("DELETE FROM guided_sources WHERE job_id = ?", (job_id,))
         db.execute("DELETE FROM coverage_sources WHERE job_id = ?", (job_id,))
+
+    @staticmethod
+    def _delete_index_rows(db: sqlite3.Connection, job_id: str) -> None:
+        db.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+        JobHistory._delete_secondary_rows(db, job_id)
 
     @staticmethod
     def _delete_index_rows_batch(

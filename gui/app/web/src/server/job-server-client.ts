@@ -72,8 +72,20 @@ const submissionTimeoutMs = 15_000;
 const jobPollIntervalMs = 500;
 const transientConnectionCodes = new Set(["ECONNREFUSED", "ECONNRESET", "EPIPE", "UND_ERR_SOCKET"]);
 const terminalJobStatuses = new Set(["succeeded", "failed", "cancelled", "interrupted"]);
-// Explicit agent: do not inherit an environment proxy, or hold idle CLI connection slots.
-const bridgeAgent = new Agent({ keepAlive: false });
+// Explicit bounded keep-alive agent: do not inherit an environment proxy, stay well below
+// the CLI's max_connections (32), and close idle sockets before its 10 s header timeout.
+const bridgeAgent = new Agent({
+    keepAlive: true,
+    keepAliveMsecs: 1_000,
+    maxSockets: 16,
+    maxFreeSockets: 2,
+    timeout: 4_000,
+});
+
+/** Close all pooled bridge sockets on shutdown or job-server stop. */
+export function destroyBridgeAgent(): void {
+    bridgeAgent.destroy();
+}
 
 /** Starts a job once. A lost reply can be recovered by reading the original ID, not by submitting again. */
 export async function startJob(address: JobServerAddress, id: string | null, operation: string, parameters: LooseRecord, card = false): Promise<StartJobResult> {

@@ -2,8 +2,10 @@
 
 import hashlib
 import json
+import os
 import re
 import threading
+import time
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -12,14 +14,27 @@ from uuid import uuid4
 
 from wgsextract_cli.core.atomic_output import atomic_write
 from wgsextract_cli.core.mygenomes.files import Origin
+from wgsextract_cli.core.mygenomes.not_genomes import reference_roots
+from wgsextract_cli.core.paths import is_cloud_offline
+from wgsextract_cli.core.ref_library.assets import reference_genomes_dir
+from wgsextract_cli.core.ref_library.resolver import library_roots
 from wgsextract_cli.core.utils import WGSExtractError
 
-from .library import LibraryScan, _id, file_stamp, scan_library
+from .library import (
+    _RACY_MTIME_NS,
+    LibraryScan,
+    _id,
+    dir_cache_stamp,
+    file_cache_stamp,
+    file_stamp,
+    scan_library,
+)
 from .library_active import SourceStamp
 from .library_browse import canonical_library_scope, genome_selection
 from .library_folder_index import PersonFolderIndex
 from .library_lineage import LibraryIdentity, LibraryResult
 from .library_metadata import (
+    MyGenomesOverlay,
     RemovedCatalogRecord,
     RemovedPrimaryRecord,
     apply_job_origins,
@@ -52,9 +67,10 @@ from .library_snapshot import (
     ResolvedScan as ResolvedScan,
 )
 from .library_snapshot import (
+    apply_job_enrichment,
     combine_library,
     encoded_json,
-    enrich_snapshot,
+    enrich_static_snapshot,
     resolve_scan,
     selection_file,
 )
@@ -64,6 +80,7 @@ from .transport import (
     LIBRARY_VERSION_PATTERN,
     CoverageSummary,
     Library,
+    LibraryFile,
     LibraryPerson,
     LibraryPersonCreated,
     LibraryPersonRemoved,
@@ -74,6 +91,289 @@ from .transport import (
 
 MAX_RECORDS = 2_000
 _PREVIEW_REGISTRY_LIMIT = 4 << 20
+
+
+@dataclass(frozen=True)
+class _ScanCacheEntry:
+    roots: tuple[Path, ...]
+    references: tuple[Path, ...]
+    scan: LibraryScan
+    watched_dirs: dict[Path, tuple[int, ...] | None]
+    watched_files: dict[Path, tuple[int, ...]]
+    racy_dir_names: dict[Path, frozenset[str]]
+    racy_content_files: frozenset[Path]
+
+
+def _clone_file(file: LibraryFile) -> LibraryFile:
+    cloned = cast("LibraryFile", dict(file))
+    if "sex_evidence" in file:
+        cloned["sex_evidence"] = cast("dict[str, object]", dict(file["sex_evidence"]))  # type: ignore[typeddict-item]
+    if "observed_sex" in file:
+        cloned["observed_sex"] = cast("dict[str, object]", dict(file["observed_sex"]))  # type: ignore[typeddict-item]
+    return cloned
+
+
+def _clone_scan(scanned: LibraryScan) -> LibraryScan:
+    people: list[LibraryPerson] = []
+    for person in scanned.people:
+        cloned_person = cast("LibraryPerson", dict(person))
+        cloned_person["files"] = [_clone_file(file) for file in person["files"]]
+        people.append(cloned_person)
+    return LibraryScan(
+        people=people,
+        unassigned=[_clone_file(file) for file in scanned.unassigned],
+        stamps=scanned.stamps.copy(),
+        locations=scanned.locations.copy(),
+        truncated=scanned.truncated,
+        person_folders=scanned.person_folders.copy(),
+        workspaces=scanned.workspaces.copy(),
+    )
+
+
+def _clone_json(value: object) -> object:
+    if isinstance(value, dict):
+        return {k: _clone_json(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_clone_json(item) for item in value]
+    return value
+
+
+def _lstat_dir_optional(path: Path) -> tuple[int, ...] | None:
+    try:
+        return dir_cache_stamp(path.lstat())
+    except OSError:
+        return None
+
+
+def _lstat_file_optional(path: Path) -> tuple[int, ...] | None:
+    try:
+        return file_cache_stamp(path.lstat())
+    except OSError:
+        return None
+
+
+def _guard_cache_key(
+    guard: PathGuard,
+) -> tuple[tuple[Path, ...], bool, bool, Path | None]:
+    return (
+        guard.roots,
+        guard.allow_destructive,
+        guard.allow_reference_removal,
+        guard.catalog_root,
+    )
+
+
+@dataclass(frozen=True)
+class _SnapshotCacheEntry:
+    guard_key: tuple[tuple[Path, ...], bool, bool, Path | None]
+    browse_key: tuple[tuple[Path, ...], bool, bool, Path | None]
+    include_unlisted: bool
+    ref_roots: tuple[str | None, str | None]
+    sex_revision: int
+    scan_entry: _ScanCacheEntry
+    extra_dirs: dict[Path, tuple[int, ...] | None]
+    extra_racy_dir_names: dict[Path, frozenset[str]]
+    extra_files: dict[Path, tuple[int, ...] | None]
+    library: Library
+    identity_ids: dict[LibraryIdentity, str]
+    locations: dict[str, Path]
+    stamps: dict[str, tuple[int, ...]]
+    registry_origins: dict[str, Origin]
+    all_overlays: tuple[MyGenomesOverlay, ...]
+
+
+def _watch_extra_dir(
+    path: Path,
+    now_ns: int,
+    watched_dirs: Mapping[Path, tuple[int, ...] | None],
+    extra_dirs: dict[Path, tuple[int, ...] | None],
+    extra_racy_dir_names: dict[Path, frozenset[str]],
+) -> None:
+    if path in watched_dirs or path in extra_dirs:
+        return
+    try:
+        info = path.lstat()
+    except OSError:
+        extra_dirs[path] = None
+        return
+    extra_dirs[path] = dir_cache_stamp(info)
+    if now_ns - info.st_mtime_ns < _RACY_MTIME_NS:
+        try:
+            with os.scandir(path) as listing:
+                extra_racy_dir_names[path] = frozenset(item.name for item in listing)
+        except OSError:
+            pass
+
+
+def _collect_snapshot_watches(
+    registry_path: Path,
+    verdicts_path: Path,
+    mygenomes_root: Path | None,
+    ref_roots: tuple[str | None, str | None],
+    scan_entry: _ScanCacheEntry,
+    resolved: ResolvedScan,
+) -> tuple[
+    dict[Path, tuple[int, ...] | None],
+    dict[Path, frozenset[str]],
+    dict[Path, tuple[int, ...] | None],
+]:
+    now_ns = time.time_ns()
+    extra_dirs: dict[Path, tuple[int, ...] | None] = {}
+    extra_racy_dir_names: dict[Path, frozenset[str]] = {}
+    extra_files: dict[Path, tuple[int, ...] | None] = {
+        registry_path: _lstat_file_optional(registry_path),
+        verdicts_path: _lstat_file_optional(verdicts_path),
+    }
+    for ref_dir in ref_roots:
+        if ref_dir:
+            _watch_extra_dir(
+                Path(ref_dir),
+                now_ns,
+                scan_entry.watched_dirs,
+                extra_dirs,
+                extra_racy_dir_names,
+            )
+    if mygenomes_root is not None:
+        _watch_extra_dir(
+            mygenomes_root,
+            now_ns,
+            scan_entry.watched_dirs,
+            extra_dirs,
+            extra_racy_dir_names,
+        )
+        try:
+            with os.scandir(mygenomes_root) as listing:
+                for item in listing:
+                    if item.is_dir(follow_symlinks=False):
+                        sub = Path(item.path)
+                        _watch_extra_dir(
+                            sub,
+                            now_ns,
+                            scan_entry.watched_dirs,
+                            extra_dirs,
+                            extra_racy_dir_names,
+                        )
+                        cfg = sub / "genome-config.toml"
+                        if cfg not in scan_entry.watched_files:
+                            extra_files[cfg] = _lstat_file_optional(cfg)
+        except OSError:
+            pass
+    for folder in resolved.person_folders.values():
+        cfg = folder / "genome-config.toml"
+        if cfg not in scan_entry.watched_files:
+            extra_files[cfg] = _lstat_file_optional(cfg)
+    for overlay in resolved.all_overlays():
+        cfg = overlay.folder / "genome-config.toml"
+        if cfg not in scan_entry.watched_files:
+            extra_files[cfg] = _lstat_file_optional(cfg)
+    for path in resolved.locations.values():
+        if path not in scan_entry.watched_files:
+            extra_files[path] = _lstat_file_optional(path)
+        _watch_extra_dir(
+            path.parent,
+            now_ns,
+            scan_entry.watched_dirs,
+            extra_dirs,
+            extra_racy_dir_names,
+        )
+        for suffix in (".bai", ".crai", ".tbi", ".csi", ".fai", ".gzi"):
+            sidecar = Path(f"{path}{suffix}")
+            if (stamp := _lstat_file_optional(sidecar)) is not None:
+                extra_files[sidecar] = stamp
+    return extra_dirs, extra_racy_dir_names, extra_files
+
+
+def _has_dynamic_online_only(library: Library, locations: Mapping[str, Path]) -> bool:
+    """Return True if any file was marked online_only without a cloud-offline stat flag."""
+    for file in (
+        *library["unlisted"],
+        *library["unassigned"],
+        *(item for person in library["people"] for item in person["files"]),
+    ):
+        if file.get("status") != "online_only":
+            continue
+        path = locations.get(file["id"])
+        if path is None:
+            return True
+        try:
+            if not is_cloud_offline(path.lstat()):
+                return True
+        except OSError:
+            return True
+    return False
+
+
+def _current_ref_roots() -> tuple[str | None, str | None]:
+    root = library_roots(None).root
+    return (root, reference_genomes_dir(root)) if root else (None, None)
+
+
+def _snapshot_cache_valid(
+    entry: _SnapshotCacheEntry,
+    guard: PathGuard,
+    browse_guard: PathGuard,
+    *,
+    include_unlisted: bool,
+    sex_state: tuple[int, bool, bool],
+) -> bool:
+    sex_rev, sex_has_done, sex_has_expired = sex_state
+    if (
+        sex_has_done
+        or sex_has_expired
+        or entry.sex_revision != sex_rev
+        or entry.include_unlisted != include_unlisted
+        or entry.guard_key != _guard_cache_key(guard)
+        or entry.browse_key != _guard_cache_key(browse_guard)
+        or entry.ref_roots != _current_ref_roots()
+    ):
+        return False
+    if not _scan_cache_valid(entry.scan_entry, guard):
+        return False
+    for folder, expected in entry.extra_dirs.items():
+        if _lstat_dir_optional(folder) != expected:
+            return False
+        if (expected_names := entry.extra_racy_dir_names.get(folder)) is not None:
+            try:
+                with os.scandir(folder) as listing:
+                    actual_names = frozenset(item.name for item in listing)
+            except OSError:
+                return False
+            if actual_names != expected_names:
+                return False
+    for file_path, expected_file in entry.extra_files.items():
+        if _lstat_file_optional(file_path) != expected_file:
+            return False
+    return True
+
+
+def _scan_cache_valid(entry: _ScanCacheEntry, guard: PathGuard) -> bool:
+    if entry.roots != guard.roots or entry.references != tuple(reference_roots()):
+        return False
+    if entry.racy_content_files:
+        return False
+    for folder, expected in entry.watched_dirs.items():
+        try:
+            actual: tuple[int, ...] | None = dir_cache_stamp(folder.lstat())
+        except OSError:
+            actual = None
+        if actual != expected:
+            return False
+        if (expected_names := entry.racy_dir_names.get(folder)) is not None:
+            try:
+                with os.scandir(folder) as listing:
+                    actual_names = frozenset(item.name for item in listing)
+            except OSError:
+                return False
+            if actual_names != expected_names:
+                return False
+    for file_path, expected_file in entry.watched_files.items():
+        try:
+            actual_file = file_cache_stamp(file_path.lstat())
+        except OSError:
+            return False
+        if actual_file != expected_file:
+            return False
+    return True
 
 
 class AssignmentRequired(TypedDict):
@@ -168,11 +468,47 @@ class LibraryRegistry:
         self.path = path
         self.mygenomes_root = mygenomes_root
         self.lock = threading.Lock()
+        self._scan_cache_lock = threading.Lock()
+        self._scan_cache: _ScanCacheEntry | None = None
+        self._snapshot_cache: dict[bool, _SnapshotCacheEntry] = {}
         self._folder_index = PersonFolderIndex()
         self.variant_verdicts = VariantVerdicts(
             path.with_name("library-variant-facts.json")
         )
         self._sex = LibrarySexScreen(path.parent / "library-sex-facts")
+
+    def invalidate_cache(self) -> None:
+        """Drop any cached directory scan and snapshot so the next read re-walks disk."""
+        with self._scan_cache_lock:
+            self._scan_cache = None
+            self._snapshot_cache.clear()
+
+    def _scan_entry(
+        self, guard: PathGuard
+    ) -> tuple[LibraryScan, _ScanCacheEntry | None]:
+        with self._scan_cache_lock:
+            entry = self._scan_cache
+        if entry is not None and _scan_cache_valid(entry, guard):
+            return _clone_scan(entry.scan), entry
+        scanned = scan_library(guard)
+        cached: _ScanCacheEntry | None = None
+        if scanned.cacheable:
+            cached = _ScanCacheEntry(
+                roots=guard.roots,
+                references=scanned.reference_roots_used,
+                scan=_clone_scan(scanned),
+                watched_dirs=scanned.watched_dirs,
+                watched_files=scanned.watched_files,
+                racy_dir_names=scanned.racy_dir_names,
+                racy_content_files=scanned.racy_content_files,
+            )
+            with self._scan_cache_lock:
+                self._scan_cache = cached
+        return scanned, cached
+
+    def _scan(self, guard: PathGuard) -> LibraryScan:
+        scanned, _ = self._scan_entry(guard)
+        return scanned
 
     def migrate_mygenomes(self) -> None:
         """One-time startup migration of legacy ``library.json`` entries into ``mygenomes_root``."""
@@ -183,6 +519,7 @@ class LibraryRegistry:
                 registry = self._read()
                 if migrate_registry_to_mygenomes(self.mygenomes_root, registry):
                     self._write(registry, registration=registry.registration)
+                    self.invalidate_cache()
             except (OSError, ValueError, RequestError, WGSExtractError):
                 pass
 
@@ -314,22 +651,87 @@ class LibraryRegistry:
         active_sources: Mapping[SourceStamp, str] | None = None,
     ) -> Library:
         guard = canonical_library_scope(guard)
-        scanned = scan_library(guard)
+        with self._scan_cache_lock:
+            cached_snapshot = self._snapshot_cache.get(include_unlisted)
+        if cached_snapshot is not None and _snapshot_cache_valid(
+            cached_snapshot,
+            guard,
+            browse_guard,
+            include_unlisted=include_unlisted,
+            sex_state=self._sex.state_token(),
+        ):
+            cloned = cast("Library", _clone_json(cached_snapshot.library))
+            return apply_job_enrichment(
+                cloned,
+                cached_snapshot.identity_ids,
+                cached_snapshot.locations,
+                cached_snapshot.stamps,
+                cached_snapshot.registry_origins,
+                cached_snapshot.all_overlays,
+                include_unlisted=include_unlisted,
+                results=results,
+                coverage=coverage,
+                active_sources=active_sources,
+            )
+        scanned, scan_entry = self._scan_entry(guard)
         with self.lock:
             registry = self._read()
         resolved = self._resolve(scanned, registry, guard, browse_guard)
         self._folder_index.record(guard, scanned)
         library = self._combine(resolved, registry)
-        return enrich_snapshot(
+        static_library, identity_ids = enrich_static_snapshot(
             library,
             scanned,
             resolved,
-            registry,
             guard,
             browse_guard,
             include_unlisted=include_unlisted,
             variant_verdicts=self.variant_verdicts,
             sex=self._sex,
+        )
+        all_overlays = resolved.all_overlays()
+        if (
+            scan_entry is not None
+            and not resolved.provenance_incomplete
+            and not _has_dynamic_online_only(static_library, resolved.locations)
+        ):
+            ref_roots_pair = _current_ref_roots()
+            sex_rev, _, _ = self._sex.state_token()
+            extra_dirs, extra_racy_dir_names, extra_files = _collect_snapshot_watches(
+                self.path,
+                self.variant_verdicts.path,
+                self.mygenomes_root,
+                ref_roots_pair,
+                scan_entry,
+                resolved,
+            )
+            snapshot_entry = _SnapshotCacheEntry(
+                guard_key=_guard_cache_key(guard),
+                browse_key=_guard_cache_key(browse_guard),
+                include_unlisted=include_unlisted,
+                ref_roots=ref_roots_pair,
+                sex_revision=sex_rev,
+                scan_entry=scan_entry,
+                extra_dirs=extra_dirs,
+                extra_racy_dir_names=extra_racy_dir_names,
+                extra_files=extra_files,
+                library=cast("Library", _clone_json(static_library)),
+                identity_ids=identity_ids,
+                locations=resolved.locations.copy(),
+                stamps=resolved.stamps.copy(),
+                registry_origins=registry.origins.copy(),
+                all_overlays=all_overlays,
+            )
+            with self._scan_cache_lock:
+                self._snapshot_cache[include_unlisted] = snapshot_entry
+        return apply_job_enrichment(
+            static_library,
+            identity_ids,
+            resolved.locations,
+            resolved.stamps,
+            registry.origins,
+            all_overlays,
+            include_unlisted=include_unlisted,
             results=results,
             coverage=coverage,
             active_sources=active_sources,
@@ -351,13 +753,19 @@ class LibraryRegistry:
             mygenomes_root=self.mygenomes_root,
         )
 
+    def _inventory_with_scan(
+        self, registry: Registry, guard: PathGuard, browse_guard: PathGuard
+    ) -> tuple[LibraryScan, ResolvedScan]:
+        guard = canonical_library_scope(guard)
+        scanned = self._scan(guard)
+        resolved = self._resolve(scanned, registry, guard, browse_guard)
+        self._folder_index.record(guard, scanned)
+        return scanned, resolved
+
     def _inventory(
         self, registry: Registry, guard: PathGuard, browse_guard: PathGuard
     ) -> ResolvedScan:
-        guard = canonical_library_scope(guard)
-        scanned = scan_library(guard)
-        resolved = self._resolve(scanned, registry, guard, browse_guard)
-        self._folder_index.record(guard, scanned)
+        _, resolved = self._inventory_with_scan(registry, guard, browse_guard)
         return resolved
 
     def _combine(self, scanned: ResolvedScan, registry: Registry) -> Library:
@@ -369,15 +777,21 @@ class LibraryRegistry:
         registry: Registry,
         guard: PathGuard,
         browse_guard: PathGuard,
+        *,
+        raw_scan: LibraryScan | None = None,
     ) -> str:
         """The library version after an edit, matching the next inventory.
 
         With shared My Genomes catalogs an edit rewrites catalogs whose main
         files, folder labels and people the checked scan only partly reflects,
-        so the version comes from reading the library again under the lock.
+        so the version comes from re-resolving the library under the lock.
         """
         if self.mygenomes_root is None:
             return self._combine(scanned, registry)["version"]
+        if raw_scan is not None:
+            guard = canonical_library_scope(guard)
+            fresh = self._resolve(_clone_scan(raw_scan), registry, guard, browse_guard)
+            return self._combine(fresh, registry)["version"]
         fresh = self._inventory(registry, guard, browse_guard)
         return self._combine(fresh, registry)["version"]
 
@@ -416,7 +830,7 @@ class LibraryRegistry:
     ) -> LibraryPersonCreated:
         with self.lock:
             registry = self._read()
-            scanned = self._inventory(registry, guard, browse_guard)
+            raw, scanned = self._inventory_with_scan(registry, guard, browse_guard)
             self._checked(version, scanned, registry)
             if self.mygenomes_root is not None:
                 try:
@@ -424,10 +838,13 @@ class LibraryRegistry:
                 except WGSExtractError as error:
                     raise catalog_error(error) from error
                 self._write(registry)
-                scanned = self._inventory(registry, guard, browse_guard)
+                new_version = self._revision(
+                    scanned, registry, guard, browse_guard, raw_scan=raw
+                )
+                self.invalidate_cache()
                 return LibraryPersonCreated(
                     person_id=person_id,
-                    version=self._revision(scanned, registry, guard, browse_guard),
+                    version=new_version,
                 )
             if len(registry.people) >= MAX_RECORDS:
                 raise _limit()
@@ -439,9 +856,12 @@ class LibraryRegistry:
                 entry["relationship"] = relationship
             registry.people[person_id] = entry
             self._write(registry)
+            self.invalidate_cache()
             return LibraryPersonCreated(
                 person_id=person_id,
-                version=self._revision(scanned, registry, guard, browse_guard),
+                version=self._revision(
+                    scanned, registry, guard, browse_guard, raw_scan=raw
+                ),
             )
 
     def edit_person(
@@ -454,16 +874,18 @@ class LibraryRegistry:
     ) -> LibraryRevision:
         with self.lock:
             registry = self._read()
-            scanned = self._inventory(registry, guard, browse_guard)
+            raw, scanned = self._inventory_with_scan(registry, guard, browse_guard)
             library = self._checked(version, scanned, registry)
             if not any(person["id"] == person_id for person in library["people"]):
                 raise _not_found("person")
             if self._catalog_edit(person_id, changes, registry, scanned, guard):
                 self._write(registry)
                 refresh_mygenomes_overlays(scanned, [person_id], guard)
-                return {
-                    "version": self._revision(scanned, registry, guard, browse_guard)
-                }
+                new_version = self._revision(
+                    scanned, registry, guard, browse_guard, raw_scan=raw
+                )
+                self.invalidate_cache()
+                return {"version": new_version}
             if person_id not in registry.people and len(registry.people) >= MAX_RECORDS:
                 raise _limit()
             registry.people.setdefault(person_id, {}).update(changes)
@@ -477,7 +899,11 @@ class LibraryRegistry:
             )
             if changes.get("removed"):
                 self._folder_index.evict(person_id)
-            return {"version": self._revision(scanned, registry, guard, browse_guard)}
+            new_version = self._revision(
+                scanned, registry, guard, browse_guard, raw_scan=raw
+            )
+            self.invalidate_cache()
+            return {"version": new_version}
 
     def _catalog_edit(
         self,
@@ -554,7 +980,7 @@ class LibraryRegistry:
             )
         with self.lock:
             registry = self._read()
-            scanned = self._inventory(registry, guard, browse_guard)
+            raw, scanned = self._inventory_with_scan(registry, guard, browse_guard)
             if delete_outputs:
                 if blocker := self._destructive_blocker(scanned):
                     raise blocker
@@ -613,9 +1039,17 @@ class LibraryRegistry:
                 registry.people.setdefault(person_id, {})["removed"] = True
             self._write(registry)
             self._folder_index.evict(person_id)
-            receipt: LibraryPersonRemoved = {
-                "version": self._revision(scanned, registry, guard, browse_guard)
-            }
+            if delete_outputs:
+                self.invalidate_cache()
+                new_version = self._revision(
+                    scanned, registry, guard, browse_guard, raw_scan=None
+                )
+            else:
+                new_version = self._revision(
+                    scanned, registry, guard, browse_guard, raw_scan=raw
+                )
+                self.invalidate_cache()
+            receipt: LibraryPersonRemoved = {"version": new_version}
             if delete_outputs:
                 receipt["deleted"] = deleted
             return receipt
@@ -632,7 +1066,7 @@ class LibraryRegistry:
     ) -> LibraryRevision:
         with self.lock:
             registry = self._read()
-            scanned = self._inventory(registry, guard, browse_guard)
+            raw, scanned = self._inventory_with_scan(registry, guard, browse_guard)
             library = self._checked(version, scanned, registry)
             update = mutate_primary(
                 person_id,
@@ -651,7 +1085,11 @@ class LibraryRegistry:
                 guard,
                 lambda: self._write(registry),
             )
-            return {"version": self._revision(scanned, registry, guard, browse_guard)}
+            new_version = self._revision(
+                scanned, registry, guard, browse_guard, raw_scan=raw
+            )
+            self.invalidate_cache()
+            return {"version": new_version}
 
     def set_file_origins(
         self,
@@ -663,7 +1101,7 @@ class LibraryRegistry:
     ) -> LibraryRevision:
         with self.lock:
             registry = self._read()
-            scanned = self._inventory(registry, guard, browse_guard)
+            raw, scanned = self._inventory_with_scan(registry, guard, browse_guard)
             library = self._checked(version, scanned, registry)
             apply_origin_batch(
                 file_ids,
@@ -675,7 +1113,11 @@ class LibraryRegistry:
                 guard,
                 lambda: self._write(registry),
             )
-            return {"version": self._revision(scanned, registry, guard, browse_guard)}
+            new_version = self._revision(
+                scanned, registry, guard, browse_guard, raw_scan=raw
+            )
+            self.invalidate_cache()
+            return {"version": new_version}
 
     def set_visibility(
         self,
@@ -699,7 +1141,7 @@ class LibraryRegistry:
     ) -> LibraryRevision:
         with self.lock:
             registry = self._read()
-            scanned = self._inventory(registry, guard, browse_guard)
+            raw, scanned = self._inventory_with_scan(registry, guard, browse_guard)
             library = self._checked(version, scanned, registry)
             apply_visibility_batch(
                 file_ids,
@@ -713,7 +1155,11 @@ class LibraryRegistry:
                 registry_checkpoint=lambda: self._checkpoint(registry),
                 mygenomes_root=self.mygenomes_root,
             )
-            return {"version": self._revision(scanned, registry, guard, browse_guard)}
+            new_version = self._revision(
+                scanned, registry, guard, browse_guard, raw_scan=raw
+            )
+            self.invalidate_cache()
+            return {"version": new_version}
 
     def register(
         self, parameters: object, guard: PathGuard, browse_guard: PathGuard
@@ -748,7 +1194,7 @@ class LibraryRegistry:
                 if "version" in saved:
                     replay["version"] = saved["version"]
                 return replay
-            scanned = self._inventory(registry, guard, browse_guard)
+            raw, scanned = self._inventory_with_scan(registry, guard, browse_guard)
             library = self._checked(data["version"], scanned, registry)
             if registry.is_hidden(file_id) or (
                 scanned.catalog is not None and file_id in scanned.catalog.hidden
@@ -838,13 +1284,16 @@ class LibraryRegistry:
             receipt = LibraryRegistration(
                 person_id=person_id,
                 file_id=file_id,
-                version=self._revision(scanned, registry, guard, browse_guard),
+                version=self._revision(
+                    scanned, registry, guard, browse_guard, raw_scan=raw
+                ),
             )
             self._write(
                 registry,
                 registration={**receipt, "request": request_id},
                 revision=revision,
             )
+            self.invalidate_cache()
         return receipt
 
     @staticmethod

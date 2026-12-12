@@ -24,7 +24,7 @@ const { createJobServer } =
   await import("../dist/web/src/server/job-server.js");
 const { runActionPreferringServer } =
   await import("../dist/web/src/server/job-server-action.js");
-const { startJob } =
+const { destroyBridgeAgent, openJobServerResponse, startJob } =
   await import("../dist/web/src/server/job-server-client.js");
 const { reviewReferenceDownload } =
   await import("../dist/web/src/server/routes/reference-download.js");
@@ -1569,3 +1569,33 @@ test(
     await server.stop(replacement);
   },
 );
+
+test("#2644: bridge keep-alive reuses loopback sockets and destroyBridgeAgent closes them cleanly", async (t) => {
+  let connections = 0;
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end('{"ok":true}');
+  });
+  server.on("connection", () => {
+    connections += 1;
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(async () => {
+    destroyBridgeAgent();
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  const address = {
+    url: `http://127.0.0.1:${server.address().port}/v1`,
+    token: "keepalive-test",
+  };
+  for (let i = 0; i < 3; i += 1) {
+    const response = await openJobServerResponse(address, "GET", "/v1/health", {}, undefined);
+    for await (const _chunk of response) {
+      // Drain body so the socket returns to the keep-alive pool.
+    }
+    await nextTurn();
+  }
+  assert.equal(connections, 1, "sequential bridge requests should reuse one loopback TCP socket");
+});

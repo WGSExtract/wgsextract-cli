@@ -80,8 +80,21 @@ class LibrarySexScreen:
         self._lock = Lock()
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="library-sex")
         self._closed = False
+        self._revision = 0
         self._pending: dict[_Key, Future[SexEvidence]] = {}
         self._cache: OrderedDict[_Key, tuple[float, SexEvidence]] = OrderedDict()
+
+    def state_token(self) -> tuple[int, bool, bool]:
+        now = monotonic()
+        with self._lock:
+            return (
+                self._revision,
+                any(f.done() for f in self._pending.values()),
+                any(
+                    not evidence.supported and now - recorded >= _RECHECK_AFTER
+                    for recorded, evidence in self._cache.values()
+                ),
+            )
 
     def close(self) -> None:
         with self._lock:
@@ -285,6 +298,7 @@ class LibrarySexScreen:
                 )
             self._cache[key] = (monotonic(), evidence)
             self._cache.move_to_end(key)
+            self._revision += 1
         while len(self._cache) > _CACHE_LIMIT:
             self._cache.popitem(last=False)
 

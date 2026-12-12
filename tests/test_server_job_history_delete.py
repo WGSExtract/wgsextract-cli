@@ -364,3 +364,94 @@ def test_2203_log_reader_requests_windows_delete_sharing(
     assert len(seen) == 1
     assert seen[0]["share_write"] is True
     assert seen[0]["share_delete"] is True
+
+
+def test_2644_job_history_incremental_sync_and_rebuild_guards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sqlite3
+
+    from wgsextract_cli.server import job_history as job_history_mod
+    from wgsextract_cli.server.job_history import JobHistory
+
+    jobs_dir = tmp_path / "jobs"
+    jobs_dir.mkdir()
+    allowed = [str(tmp_path)]
+    policy = JobHistoryPolicy(min_jobs=10, max_bytes=10**8)
+
+    def write_job(
+        job_id: str,
+        *,
+        finished: str = "2026-01-01T00:00:01Z",
+        rerun_of: str | None = None,
+    ) -> None:
+        record: dict[str, Any] = {
+            "id": job_id,
+            "op": "bam/info",
+            "kind": "job",
+            "status": "succeeded",
+            "params": {},
+            "created": "2026-01-01T00:00:00Z",
+            "started": "2026-01-01T00:00:00Z",
+            "finished": finished,
+            "exit_code": 0,
+            "result": {},
+        }
+        if rerun_of is not None:
+            record["rerun_of"] = rerun_of
+        job_history_mod.save_record(jobs_dir, record)
+
+    write_job("job-a")
+    write_job("job-b", rerun_of="job-a")
+    write_job("job-c")
+
+    reads: list[str] = []
+    real_read = job_history_mod.read_record
+
+    def counting_read(path: Path) -> Any:
+        reads.append(path.stem)
+        return real_read(path)
+
+    monkeypatch.setattr(job_history_mod, "read_record", counting_read)
+
+    # Initial cold build reads all 3 job records.
+    first = JobHistory(jobs_dir, allowed, policy)
+    assert set(reads) == {"job-a", "job-b", "job-c"}
+    assert "job-a" in first._rerun_origins
+    reads.clear()
+
+    # Warm restart with unchanged files reads 0 records and preserves rerun_of pinning.
+    warm = JobHistory(jobs_dir, allowed, policy)
+    assert reads == []
+    assert "job-a" in warm._rerun_origins
+    assert {job["id"] for job in warm.summaries(None)} == {"job-a", "job-b", "job-c"}
+
+    # Incremental diff: modify job-c, add job-d, remove job-b (which also re-checks job-a).
+    write_job("job-c", finished="2026-01-02T00:00:05Z")
+    write_job("job-d")
+    (jobs_dir / "job-b.json").unlink()
+    delta = JobHistory(jobs_dir, allowed, policy)
+    assert set(reads) == {"job-a", "job-c", "job-d"}
+    assert {job["id"] for job in delta.summaries(None)} == {"job-a", "job-c", "job-d"}
+    assert delta._rerun_origins == set()
+    reads.clear()
+
+    # Schema version mismatch triggers automatic full rebuild.
+    with sqlite3.connect(jobs_dir / "summaries.sqlite") as db:
+        db.execute("PRAGMA user_version = 1")
+    JobHistory(jobs_dir, allowed, policy)
+    assert set(reads) == {"job-a", "job-c", "job-d"}
+    reads.clear()
+
+    # Corrupt SQLite file triggers automatic full rebuild.
+    (jobs_dir / "summaries.sqlite").write_bytes(b"not a valid sqlite database")
+    rebuilt = JobHistory(jobs_dir, allowed, policy)
+    assert set(reads) == {"job-a", "job-c", "job-d"}
+    assert {job["id"] for job in rebuilt.summaries(None)} == {"job-a", "job-c", "job-d"}
+    reads.clear()
+
+    # Changed allowed roots trigger automatic full rebuild.
+    other = tmp_path / "other"
+    other.mkdir()
+    JobHistory(jobs_dir, [str(other)], policy)
+    assert set(reads) == {"job-a", "job-c", "job-d"}
