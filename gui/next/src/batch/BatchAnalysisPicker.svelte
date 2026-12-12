@@ -17,14 +17,12 @@
     busy,
     reserved,
     confirm,
-    outputRoot,
   }: {
     people: Person[];
     jobs: ReadonlyMap<string, Job>;
     busy: boolean;
     reserved: (id: string) => boolean;
     confirm: (plan: BatchPlan, opener: HTMLElement) => void;
-    outputRoot?: string;
   } = $props();
   let open = $state(false);
   let op = $state("");
@@ -80,8 +78,7 @@
         picked,
         [...jobs.values()],
         rerun,
-        AbortSignal.any([attempt.signal, AbortSignal.timeout(90_000)]),
-        outputRoot
+        AbortSignal.any([attempt.signal, AbortSignal.timeout(90_000)])
       );
       if (!attempt.signal.aborted) confirm(plan, button);
     } catch (reason) {

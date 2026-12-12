@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
-  import { resolveWorkspaceDisplayPath } from "../../app/shared/workspace-paths.ts";
   import BatchSheet from "./batch/BatchSheet.svelte";
   import { analyses, currentAnalysisSource } from "./batch/analyses.ts";
   import { eligibleItems } from "./batch/plan.ts";
@@ -859,11 +858,6 @@
               {batch}
               openViewer={installed && !remote ? openViewer : undefined}
               confirmAnalysis={installed && canEdit ? batchReview.open : undefined}
-              outputRoot={desktopSettings &&
-                resolveWorkspaceDisplayPath(desktopSettings.values?.output_directory || "", {
-                  users: desktopSettings.workspace,
-                  bundle: desktopSettings.bundleWorkspace,
-                })}
               unlist={canEdit ? unlist : undefined}
               restore={canEdit ? (file: GenomeFile) => openEditor({ kind: "file", file, listed: true }) : undefined}
               createPerson={canEdit ? () => openEditor({ kind: "new_person" }) : undefined}

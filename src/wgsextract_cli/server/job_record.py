@@ -111,6 +111,7 @@ class Job:
     batch_member: bool = False
     invocation: JobInvocation | None = field(default=None, repr=False)
     origin: JobOrigin | None = None
+    pinned_outputs: tuple[tuple[str, str], ...] = field(default=(), repr=False)
     _reference_identity: ReferenceDownload | None = field(
         default=None, init=False, repr=False
     )
@@ -160,6 +161,7 @@ class Job:
             "working_copy_overrides": working_copy_overrides,
             "debug": debug,
             "allowed": allowed,
+            "pinned_outputs": self.pinned_outputs,
             "log_invocation": self.origin is not None,
             # A read-only MCP server writes no card, whatever the job asks.
             "card": False
@@ -177,6 +179,7 @@ class Job:
             if k
             not in {
                 "events",
+                "pinned_outputs",
                 "conversion_evidence",
                 "approved_download_plan",
                 "approved_online_only",

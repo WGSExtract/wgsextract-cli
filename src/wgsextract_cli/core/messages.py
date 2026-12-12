@@ -9,7 +9,7 @@ CLI_HELP = {
     "arg_full_help": "Print help info for all subcommands.",
     "arg_vcf_input": "Input VCF file path.",
     "arg_input": "Path to the input BAM/CRAM, FASTQ, or VCF file. Optional when --genome is used.",
-    "arg_outdir": "Destination directory for outputs. Defaults to the selected --genome folder when set.",
+    "arg_outdir": "Destination directory for outputs. Uses Settings or WGSEv6 beside the input if omitted.",
     "arg_ref": "Path to the reference genome FASTA.",
     "arg_threads": "CPU threads to use: a positive integer, or 'auto' (default).",
     "arg_memory": "Memory per thread, e.g. '2G' (sorts: at most half the RAM in all).",

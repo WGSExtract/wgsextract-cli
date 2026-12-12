@@ -89,8 +89,13 @@ you start yourself:
   hide paths inside other text, such as `indel_manifest`, can't be set by a
   request. They come from config.toml as usual.
 - Supplied paths are checked before output inference can inspect an input
-  archive. The effective output folder is then checked too, including its
-  real path. Other host-only config defaults stay trusted execution settings;
+  archive. The server checks the effective output path at admission and
+  again when the job starts. If no folder is chosen and `WGSEv6/` beside the
+  lab originals is not writable or is outside the allowed folders, estimates
+  report a blocking diagnostic (`path_not_allowed` or `output_not_writable`)
+  and job submission refuses the request with HTTP 403 rather than diverting
+  outputs elsewhere. See the [output location rules](standards/output-locations.md).
+  Other host-only config defaults stay trusted execution settings;
   they do not become client-supplied paths.
 - `ref download`, which fetches any URL, and `ref bootstrap`, which saves
   config.toml, aren't offered.

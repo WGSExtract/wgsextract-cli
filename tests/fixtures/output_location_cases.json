@@ -1,0 +1,37 @@
+[
+  {
+    "name": "lab input",
+    "input": "lab/sample.bam",
+    "settings": null,
+    "per_run": null,
+    "expected": "lab/WGSEv6"
+  },
+  {
+    "name": "current output folder",
+    "input": "lab/WGSEv6/sample.bam",
+    "settings": null,
+    "per_run": null,
+    "expected": "lab/WGSEv6"
+  },
+  {
+    "name": "legacy output folder",
+    "input": "lab/wgse/sample.bam",
+    "settings": null,
+    "per_run": null,
+    "expected": "lab/wgse"
+  },
+  {
+    "name": "Settings overrides lab default",
+    "input": "lab/sample.bam",
+    "settings": "chosen-in-settings",
+    "per_run": null,
+    "expected": "chosen-in-settings"
+  },
+  {
+    "name": "per-run folder overrides Settings",
+    "input": "lab/sample.bam",
+    "settings": "chosen-in-settings",
+    "per_run": "chosen-for-this-run",
+    "expected": "chosen-for-this-run"
+  }
+]

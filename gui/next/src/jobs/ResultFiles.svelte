@@ -26,8 +26,9 @@
     openViewer?: OpenViewer;
     source?: SavedSource;
   } = $props();
-  const recorded = $derived((job.result?.outputs ?? []).map(listedFile));
   const { remote } = desktopLocation();
+  const outputs = $derived(job.result?.outputs ?? []);
+  const recorded = $derived(outputs.map(listedFile));
   let checked = $state<SavedOutput[]>();
   let folderReceipt = $state<string>();
   const files = $derived(checked ?? recorded);
@@ -106,16 +107,20 @@
         onclick={() => reveal(folderReceipt)}
       >
         <FolderOpen size={16} aria-hidden="true" />
-        {message("next.ui.jobs.resultFiles.show-in-folder")}
+        {message("next.jobs.openOutputFolder")}
       </button>
     {/if}
   </div>
   {#if files.length}
     <ul class="sheet sheet-rows job-list">
-      {#each files as file (file)}
+      {#each files as file, index (file)}
         {@const guide = job.op === "microarray" && exportDestination(file)}
+        {@const path = !remote() ? outputs[file.outputIndex ?? index]?.path : undefined}
         <li class="sheet-row result-file">
-          <samp class="sheet-row-main">{file.name}</samp>
+          <div class="sheet-row-main">
+            <samp>{file.name}</samp>
+            {#if path}<samp class="job-muted output-path">{path}</samp>{/if}
+          </div>
           <span class="job-muted">
             {#if guide || file.label || file.kind}<strong>
                 {guide ? guide.format : (file.label ?? file.kind)}
@@ -253,6 +258,10 @@
   .result-file samp,
   .guides samp {
     font-size: 0.92em;
+  }
+  .output-path {
+    display: block;
+    overflow-wrap: anywhere;
   }
   .result-file strong {
     color: var(--c-text);

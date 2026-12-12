@@ -21,7 +21,7 @@ test(
   "European ancestry keeps its swatch when another person's largest region differs",
   { timeout: 45_000 },
   async (t) => {
-    const url = await startPreview(t);
+    const url = await startPreview(t, ["--mock-speed", "10", "--warm-app"]);
     const browser = await launchBrowser(t);
     const page = await browser.newPage({ viewport: { width: 1440, height: 1160 }, colorScheme: "light" });
     page.setDefaultTimeout(10_000);
@@ -92,8 +92,11 @@ test(
         pseudo
       );
     const european = [];
+    // The rendered results, not the page-wide load event, tell us when to check the colours.
     for (const { person, file } of profiles) {
-      await page.goto(`${url}/next/task/haplogroups/${slugFor(person.id)}/${slugFor(file.id)}`);
+      await page.goto(`${url}/next/task/haplogroups/${slugFor(person.id)}/${slugFor(file.id)}`, {
+        waitUntil: "commit",
+      });
       await page.getByRole("heading", { name: `Ancestry and lineage for ${person.name}` }).waitFor();
       await page.getByText("Continental", { exact: true }).click();
       const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: "european", exact: true }) }); // locator-guard: dynamic — fixture result value
@@ -115,7 +118,7 @@ test(
       await page.emulateMedia({ colorScheme: "light" });
       await page.waitForFunction(() => document.documentElement.dataset.theme === "light");
 
-      await page.goto(`${url}/next/people/${slugFor(person.id)}`);
+      await page.goto(`${url}/next/people/${slugFor(person.id)}`, { waitUntil: "commit" });
       const summary = page.getByRole("region", { name: "Ancestry and lineage results" });
       const legend = summary.getByRole("list", { name: "Largest reported components" });
       const librarySegments = summary.locator(".ancestry-chart > span");
@@ -137,6 +140,9 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
   const url = await startPreview(t, ["--mock-speed", "3600", "--mock-guided"]);
   const browser = await launchBrowser(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
+  await page.route("**/api/next/settings", (route) =>
+    route.fulfill({ json: { remote: false, values: { output_directory: "/results" } } })
+  );
   const outbound = [];
   page.on("request", (request) => {
     if (!request.url().startsWith(`${url}/`)) outbound.push(request.url());
@@ -161,7 +167,11 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
   ]);
   assert.equal(submitted.ok(), true, await submitted.text());
   assert.equal(submitted.request().postDataJSON().download, false);
-  assert.match(submitted.request().postDataJSON().outdir, /^\/data\/WGSEv6\/ancestry-[a-f0-9-]+$/);
+  assert.equal(
+    submitted.request().postDataJSON().outdir,
+    undefined,
+    "blank output folder must defer to the configured output directory"
+  );
   await page.getByRole("link", { name: "View job" }).waitFor();
   await page.getByRole("cell", { name: "70%–90%" }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
   await page.getByRole("cell", { name: "Not reported" }).first().waitFor();
@@ -222,11 +232,22 @@ test("#2301: guided Y-STR preflight and submission accept only schema fields", {
 
   await page.getByText("All options", { exact: true }).click();
   // The preview validates estimate and submission payloads against the generated CLI catalog.
-  const [estimate] = await Promise.all([
+  const [defaultEstimate] = await Promise.all([
     page.waitForResponse(
       (response) => response.url() === `${url}/v1/estimate` && response.request().postDataJSON()?.op === "lineage/y-str"
     ),
     page.getByLabel("Choose what to do").selectOption("lineage/y-str"),
+  ]);
+  assert.equal(defaultEstimate.ok(), true, await defaultEstimate.text());
+  assert.equal(defaultEstimate.request().postDataJSON().params.outdir, undefined);
+  assert.match(defaultEstimate.request().headers()["x-wgse-job-id"], /^[a-f0-9-]{36}$/);
+  const [estimate] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.url() === `${url}/v1/estimate` &&
+        response.request().postDataJSON()?.params.outdir?.startsWith("/chosen/ancestry-")
+    ),
+    page.getByRole("textbox", { name: "Output folder", exact: true }).fill("/chosen"),
   ]);
   assert.equal(estimate.ok(), true, await estimate.text());
   const [submitted] = await Promise.all([
@@ -240,6 +261,7 @@ test("#2301: guided Y-STR preflight and submission accept only schema fields", {
   assert.deepEqual(params, estimate.request().postDataJSON().params);
   assert.equal(params.input, "/data/fixture.bam");
   assert.equal(params.network, "off");
+  assert.equal(params.outdir, `/chosen/ancestry-${submitted.request().headers()["x-wgse-job-id"]}`);
 });
 
 test(

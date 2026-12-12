@@ -74,7 +74,7 @@ def test_first_use_writes_the_config_with_placeholders(library):
     args = _select("ken", command="microarray")
 
     assert args.input == str(genome / "crams" / "ken.cram")
-    assert args.outdir == str(genome)
+    assert args.outdir is None
     assert args.genome_dir == str(genome)
     lines = (genome / GENOME_CONFIG_NAME).read_text(encoding="utf-8").splitlines()
     assert lines[4:] == [
@@ -403,7 +403,54 @@ def test_the_parsed_command_line_resolves_genome_inputs(library):
     )
     apply_genome_selection(args, explicit)
 
-    assert (args.input, args.outdir) == (str(genome / "ken.cram"), str(genome))
+    assert (args.input, args.outdir) == (str(genome / "ken.cram"), None)
+
+
+@needs_htslib
+def test_comprehensive_with_genome_resolves_output_beside_catalogued_lab_input(
+    library, tmp_path
+):
+    from wgsextract_cli.core.mygenomes.catalog import CatalogFile, Entry
+
+    lab = tmp_path / "lab"
+    lab.mkdir()
+    bam = Path(
+        sam_to_bam(
+            [
+                "@HD\tVN:1.6\tSO:coordinate",
+                "@SQ\tSN:chr1\tLN:248956422",
+                "read\t0\tchr1\t1\t60\t4M\t*\t0\t0\tACGT\tIIII",
+            ],
+            lab / "sample.bam",
+        )
+    )
+    entry = library / "sample"
+    entry.mkdir()
+    Entry(
+        "sample", entry, "Sample", files=[CatalogFile(bam, "alignment", "lab")]
+    ).save()
+    (entry / GENOME_CONFIG_NAME).write_text(
+        f'alignment = "{bam.as_posix()}"\n', encoding="utf-8"
+    )
+    config = tmp_path / "config.toml"
+    config.write_text(f'mygenomes_library = "{library.as_posix()}"\n', encoding="utf-8")
+    receipt = tmp_path / "result.json"
+    main(
+        [
+            "--config",
+            str(config),
+            "--result-file",
+            str(receipt),
+            "--genome",
+            "sample",
+            "analyze",
+            "comprehensive",
+            "--dry-run",
+            "--skip-calling",
+        ]
+    )
+    params = json.loads(receipt.read_text(encoding="utf-8"))["provenance"]["params"]
+    assert (params["input"], params["outdir"]) == (str(bam), str(lab / "WGSEv6"))
 
 
 @pytest.mark.skipif(not hasattr(os, "symlink"), reason="needs symlinks")
@@ -428,7 +475,7 @@ def test_a_nested_genome_id_resolves_to_its_own_folder(library):
 
     assert (args.input, args.outdir, args.genome_dir) == (
         str(genome / "na12878.bam"),
-        str(genome),
+        None,
         str(genome),
     )
     assert (genome / GENOME_CONFIG_NAME).is_file()
@@ -552,7 +599,7 @@ def test_health_vcf_commands_keep_explicit_vcf_override(library, argv, genome_fi
 
     assert args.vcf_input == "sample.vcf"
     assert args.input is None
-    assert args.outdir == str(genome)
+    assert args.outdir is None
     assert args.genome_dir == str(genome)
 
 
@@ -584,7 +631,7 @@ def test_health_vcf_commands_keep_explicit_input_override_on_vcf_only_genome(
 
     assert args.input == "sample.vcf"
     assert args.vcf_input is None
-    assert args.outdir == str(genome)
+    assert args.outdir is None
     assert args.genome_dir == str(genome)
 
 
@@ -619,7 +666,7 @@ def test_multi_input_commands_skip_genome_alignment_resolution(
 
     assert args.inputs == expected_inputs
     assert args.input is None
-    assert args.outdir == str(genome)
+    assert args.outdir is None
     assert args.genome_dir == str(genome)
 
 

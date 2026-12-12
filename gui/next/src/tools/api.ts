@@ -109,10 +109,11 @@ const opPath = (op: string) => `ops/${op.split("/").map(encodeURIComponent).join
 export const readOperations = (signal: AbortSignal) => request<{ ops: Operation[] }>("ops", signal);
 export const describe = (op: string, signal: AbortSignal) => request<Description>(opPath(op), signal);
 export const system = (signal: AbortSignal) => request<Capabilities>("system", signal);
-export const estimate = (op: string, params: Params, signal: AbortSignal) =>
-  request<Estimate>("estimate", signal, { op, params });
-export const estimateCaller = (op: string, params: Params, signal: AbortSignal) =>
-  request<Estimate>("estimate?caller_checks=1", signal, { op, params });
+type PlannedRun = { id: string; origin: SubmissionOrigin };
+export const estimate = (op: string, params: Params, signal: AbortSignal, run?: PlannedRun) =>
+  request<Estimate>("estimate", signal, { op, params }, run?.id, run?.origin);
+export const estimateCaller = (op: string, params: Params, signal: AbortSignal, run: PlannedRun) =>
+  request<Estimate>("estimate?caller_checks=1", signal, { op, params }, run.id, run.origin);
 export const start = (
   op: string,
   params: Params,

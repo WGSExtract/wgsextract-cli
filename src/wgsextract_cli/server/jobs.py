@@ -72,6 +72,7 @@ from .job_waits import job_events, wait_for_job
 from .library_active import SourceStamp, preferred_active_sources, realign_source
 from .online_only_approval import approval_path_key
 from .operations import REFERENCE_REMOVAL, Operation, PathGuard, RequestError, find
+from .preflight_callers import CALLER_OPERATIONS
 from .shutdown import ServerShutdown, WorkspaceCleanup
 from .transport import (
     JobDetail,
@@ -95,6 +96,11 @@ from .worker_process import (
 SERVER_STOPPED = (
     "Stopped because WGS Extract shut down or restarted before the job finished. "
     "Run it again."
+)
+
+# Other Library batch analyses run singly through the ordinary job endpoint.
+_SINGLE_BATCH_ANALYSES = frozenset(
+    {"ancestry/admixture", "info/coverage-sample", "info"}
 )
 
 MAX_FINISHED_JOBS = 128
@@ -328,6 +334,8 @@ class JobManager:
             guard,
             rerun=rerun_of is not None,
             allow_online_only=allow_online_only,
+            job_id=job_id,
+            origin=origin,
         )
         return self.submit_prepared(
             op,
@@ -377,6 +385,7 @@ class JobManager:
                 batch=batch,
                 origin=origin,
                 approved_online_only=submission.online_only,
+                pinned_outputs=submission.pinned_outputs,
                 reserved=reserved,
             )
 
@@ -396,6 +405,9 @@ class JobManager:
         *,
         rerun: bool = False,
         allow_online_only: bool = False,
+        job_id: str | None = None,
+        origin: JobOrigin | None = None,
+        batch_job_id: str | None = None,
     ) -> job_paths.Submission:
         return job_paths.prepare_submission(
             op,
@@ -407,6 +419,19 @@ class JobManager:
             rerun=rerun,
             default_outdir=self.default_outdir,
             allow_online_only=allow_online_only,
+            guided_job_id=job_id if origin and origin["surface"] == "guided" else None,
+            batch_job_id=batch_job_id
+            or (
+                job_id
+                if origin
+                and origin["surface"] == "batch"
+                and (
+                    op.name in _SINGLE_BATCH_ANALYSES
+                    or op.name in job_paths.DURABLE_BATCH_ANALYSES
+                    or op.name in CALLER_OPERATIONS
+                )
+                else None
+            ),
         )
 
     def _submit(
@@ -422,6 +447,7 @@ class JobManager:
         batch: AnalysisBatch | None,
         origin: JobOrigin | None,
         approved_online_only: tuple[Path, ...] = (),
+        pinned_outputs: tuple[tuple[str, str], ...] = (),
         reserved: bool = False,
     ) -> JobSnapshot:
         if job_id is not None and not reserved:
@@ -440,6 +466,7 @@ class JobManager:
             batch=batch,
             batch_member=batch is not None,
             origin=origin,
+            pinned_outputs=pinned_outputs,
         )
         folders = job_paths.write_folders(op, job.params, self.default_outdir)
         with self._lock:

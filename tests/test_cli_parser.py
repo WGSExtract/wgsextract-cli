@@ -322,9 +322,12 @@ def _dispatched(argv: list[str]) -> Namespace:
     return seen[0]
 
 
-def test_genome_fills_input_and_outdir_but_explicit_ones_win(genome, tmp_path):
+def test_genome_uses_normal_output_location_unless_a_folder_is_chosen(genome, tmp_path):
     args = _dispatched(["--genome", "ken", "info"])
-    assert (args.input, args.outdir) == (str(genome / "ken.bam"), str(genome))
+    assert (args.input, args.outdir) == (
+        str(genome / "ken.bam"),
+        str(genome / "WGSEv6"),
+    )
 
     out = tmp_path / "mine"
     args = _dispatched(

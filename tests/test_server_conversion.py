@@ -32,6 +32,7 @@ from tests.test_server_library_visibility import _library_files
 from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli.api import CancelToken
 from wgsextract_cli.api._server_bam import RemoveSourceParams, remove_source
+from wgsextract_cli.core import users_workspace
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
 from wgsextract_cli.core.artifacts import edge, input_artifact
 from wgsextract_cli.core.config import scoped_config
@@ -273,6 +274,94 @@ def _alignment(root, *, known_reference=True):
         root / "input.bam",
     )
     return Path(bam), ref
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Windows chmod does not revoke directory writes"
+)
+@pytest.mark.parametrize("choice", ["default", "settings", "per-run", "read-only"])
+def test_guided_fastq_export_isolates_outputs_inside_the_selected_location(
+    choice,
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    bam, _ = _alignment(source)
+    workspace = tmp_path / "workspace"
+    monkeypatch.setattr(users_workspace, "users_workspace", lambda: workspace)
+    configured, requested = tmp_path / "configured", tmp_path / "chosen"
+    output = {
+        "default": source / "WGSEv6",
+        "settings": configured,
+        "per-run": requested,
+        "read-only": source / "WGSEv6",
+    }[choice]
+    config = tmp_path / "config.toml"
+    config.write_text(
+        f"output_directory = {json.dumps(str(configured))}\n"
+        if choice in {"settings", "per-run"}
+        else "",
+        encoding="utf-8",
+    )
+    mode = source.stat().st_mode
+    if choice == "read-only":
+        source.chmod(0o555)
+    try:
+        job_id = str(uuid4())
+        run = output / f"convert-{job_id}"
+        explicit = {"outdir": str(run)} if choice == "per-run" else {}
+        params = {
+            "input": str(bam),
+            "se": "unpaired.fastq.gz",
+            "network": "off",
+            "threads": 1,
+            **explicit,
+        }
+        headers = {"X-WGSE-Origin": '{"surface":"guided"}', "X-WGSE-Job-ID": job_id}
+        with (
+            scoped_config(config),
+            _serve(tmp_path, [source, configured, requested]) as client,
+        ):
+            estimate_status, estimate = client.request(
+                "POST",
+                "/estimate",
+                {"op": "bam/unalign", "params": params},
+                headers=headers,
+            )
+            status, job = client.request(
+                "POST",
+                "/ops/bam/unalign?wait=30&full=1",
+                params,
+                headers=headers,
+            )
+        if choice == "read-only":
+            assert estimate_status == 200 and not estimate["ready"], estimate
+            assert any(
+                issue["code"] == "output_not_writable"
+                and issue["field"] == "outdir"
+                and issue.get("path") == str(source)
+                for issue in estimate["diagnostics"]
+            ), estimate
+            assert status == 403 and job["error"]["code"] == "output_not_writable", job
+            assert not (source / "WGSEv6").exists()
+            assert not (workspace / "output").exists()
+            return
+        assert (
+            estimate_status == 200
+            and estimate["params"]["outdir"] == job["params"]["outdir"]
+        ), estimate
+        assert status == 200 and job["status"] == "succeeded", job
+        files = {item["role"]: Path(item["path"]) for item in job["result"]["outputs"]}
+        assert {file.parent for file in files.values()} == {run}
+        assert files["fastq_single"] == run / "unpaired.fastq.gz"
+        assert (
+            b"@read1"
+            in gzip.decompress(files["fastq_single"].read_bytes()).splitlines()
+        )
+        assert (source / "WGSEv6").exists() == (choice == "default")
+    finally:
+        source.chmod(mode)
 
 
 def _job(client, op, **params):

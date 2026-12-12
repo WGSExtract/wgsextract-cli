@@ -840,7 +840,7 @@
 "next.context.ancestryNotLoaded" = "Für diese Quelle wurde kein Abstammungsergebnis geladen."  # i18n-source-hash:af1414e8
 "next.context.checkLocalInputs" = "Prüfen Sie vor dem Start die lokalen Eingaben."  # i18n-source-hash:74b8243f
 "next.context.checkResults" = "Prüfergebnisse"  # i18n-source-hash:af9b297f
-"next.context.conversionDefault" = "Neuer Ergebnisordner neben der Quelldatei."  # i18n-source-hash:f01a8f61
+"next.context.conversionDefault" = "Neuer Ergebnisordner am Standard-Ausgabeort des Servers."  # i18n-source-hash:d88f8a77
 "next.context.conversionDestination" = "Neuer Ordner unter %{folder}."  # i18n-source-hash:bd86a0a7
 "next.context.conversionFormat" = "%{format} · Original bleibt erhalten"  # i18n-source-hash:88ae602b
 "next.context.cramReference" = "Diese CRAM-Datei benötigt die passende Referenz"  # i18n-source-hash:e9a59dac
@@ -2396,6 +2396,7 @@
 "next.jobs.activeCount.other" = "%{count}-Jobs laufen oder stehen an"  # i18n-source-hash:9099f933
 "next.jobs.allowAnalysisDownload" = "Download erlauben und erneut starten"  # i18n-source-hash:9d2b5b95
 "next.jobs.allowDownload" = "Erlauben und Wiederaufnahme"  # i18n-source-hash:5fab0716
+"next.jobs.allowLabFolder" = "Diesen Ordner erlauben"  # i18n-source-hash:9b80e0cf
 "next.jobs.allowRerun" = "Kein neuer Job erschien - Wiederholen erlauben"  # i18n-source-hash:b0849011
 "next.jobs.allowRerunHelp" = "Dadurch werden nur die Steuerelemente entsperrt. Eine verzögerte Anforderung könnte in Jobs immer noch erscheinen."  # i18n-source-hash:3b40fccc
 "next.jobs.alternate" = "Wählen Sie einen anderen Ausgabeordner"  # i18n-source-hash:f9a0e81d
@@ -2436,9 +2437,11 @@
 "next.jobs.emptyHelp" = "Aufträge erscheinen hier, sobald auf diesem Computer ein Vorgang startet."  # i18n-source-hash:d97053fa
 "next.jobs.estimate.with" = "Über %{time} links"  # i18n-source-hash:71013c30
 "next.jobs.estimate.without" = "Über %{time} links in diesem Schritt"  # i18n-source-hash:96be3992
+"next.jobs.failure.allowOrChooseOutputFolder" = "Erlauben Sie diesen Ordner oder wählen Sie einen Ausgabeordner in den Einstellungen oder für diesen Durchlauf."  # i18n-source-hash:c12ecbff
 "next.jobs.failure.allowedFolders" = "Erlaubte Ordner prüfen"  # i18n-source-hash:172ab990
 "next.jobs.failure.analysisTools" = "Installierte Programme öffnen"  # i18n-source-hash:c3d96a26
 "next.jobs.failure.assemblyMismatch" = "Die ausgewählten Eingaben verwenden unterschiedliche Assemblierungen"  # i18n-source-hash:b6d8f496
+"next.jobs.failure.chooseOutputFolder" = "Wählen Sie einen Ausgabeordner in den Einstellungen oder für diesen Durchlauf."  # i18n-source-hash:de27813c
 "next.jobs.failure.compress" = "Diese VCF-Datei muss vor der Indexierung mit BGZF komprimiert werden"  # i18n-source-hash:544982ae
 "next.jobs.failure.compressRepair" = "Komprimierung prüfen"  # i18n-source-hash:38225c9d
 "next.jobs.failure.destination" = "Dieser Speicherort steht für den Vorgang nicht zur Verfügung"  # i18n-source-hash:e61bc2a3
@@ -2462,6 +2465,7 @@
 "next.jobs.failure.offlineHelp" = "Prüfe den benötigten Download und stimme ihm zu, bevor du den Auftrag erneut startest."  # i18n-source-hash:da829376
 "next.jobs.failure.openLibrary" = "Bibliothek öffnen"  # i18n-source-hash:bcb71c2d
 "next.jobs.failure.outputExists" = "Die Ausgabedatei existiert bereits. Wählen Sie einen anderen Namen oder Ordner."  # i18n-source-hash:68901566
+"next.jobs.failure.outputNotWritable" = "Dieser Ausgabeordner ist nicht beschreibbar."  # i18n-source-hash:c92cf301
 "next.jobs.failure.publicData" = "Benötigte öffentliche Daten fehlen"  # i18n-source-hash:cf84e94b
 "next.jobs.failure.publicDataHelp" = "Prüfe vor dem erneuten Start, welche Daten heruntergeladen werden müssen."  # i18n-source-hash:c372042f
 "next.jobs.failure.referenceDownload" = "Referenz-Download prüfen"  # i18n-source-hash:807b9dc2
@@ -2505,6 +2509,8 @@
 "next.jobs.jobs" = "Aufträge"  # i18n-source-hash:437736fd
 "next.jobs.keepHistory" = "Verlauf behalten"  # i18n-source-hash:7623d7cb
 "next.jobs.keepRunning" = "Weiterbeschäftigung"  # i18n-source-hash:ca1e7be4
+"next.jobs.labFolderNotAllowed" = "Der Laborordner %{folder} ist nicht in Ihren erlaubten Ordnern enthalten."  # i18n-source-hash:811b3d5d
+"next.jobs.labFolderNotWritable" = "Der Laborordner %{folder} ist nicht beschreibbar."  # i18n-source-hash:f39ab13b
 "next.jobs.loadLog" = "Ladeprotokoll..."  # i18n-source-hash:97fe521d
 "next.jobs.loading" = "Verladejobs..."  # i18n-source-hash:efda338a
 "next.jobs.log" = "Logbuch"  # i18n-source-hash:8bf95ea3
@@ -2522,6 +2528,7 @@
 "next.jobs.nothingRunning" = "Keine laufenden Aufträge."  # i18n-source-hash:5712f6ba
 "next.jobs.nothingStopped" = "Nichts braucht deine Aufmerksamkeit."  # i18n-source-hash:b533ce82
 "next.jobs.oldServer" = "Aktualisieren Sie WGS Extract für detaillierten Fortschritt und erneute Durchläufe. Sie können Aufträge weiterhin stoppen."  # i18n-source-hash:33ff63b5
+"next.jobs.openOutputFolder" = "Ausgabeordner öffnen"  # i18n-source-hash:3d88b06c
 "next.jobs.openSettings" = "Offene Einstellungen"  # i18n-source-hash:134635e9
 "next.jobs.origin.api" = "Außerhalb der App gestartet"  # i18n-source-hash:e693af47
 "next.jobs.origin.automatic" = "Automatisch gestartet"  # i18n-source-hash:26a2b8ef
@@ -5101,7 +5108,7 @@
 "next.ui.guided.convert.cram-stores-aligned-reads-more-compactly" = "CRAM speichert ausgerichtete Lesevorgänge kompakter und erfordert den genauen Bezug zu öffnen. FASTQ behält Sequenz und Qualität, nicht Kartenpositionen oder Lesegruppen. Es schreibt Matched Mates und eine separate Datei für ungepaarte Lesevorgänge; Lesevorgänge, die als gepaart markiert sind, deren Partner fehlt, werden ausgelassen."  # i18n-source-hash:926dcf2e
 "next.ui.guided.convert.cram-version" = "CRAM Version"  # i18n-source-hash:0663bb0c
 "next.ui.guided.convert.default" = "Standard"  # i18n-source-hash:808d7dca
-"next.ui.guided.convert.each-run-gets-its-own-folder" = "Jeder Durchlauf erhält einen eigenen Ordner unter diesem Pfad. Leer lassen für einen Ergebnisordner neben der Quelldatei."  # i18n-source-hash:4e8e20f7
+"next.ui.guided.convert.each-run-gets-its-own-folder" = "Jeder Durchlauf erhält einen eigenen Ordner. Leer lassen, um den Standard-Ausgabeort des Servers zu verwenden."  # i18n-source-hash:9a066797
 "next.ui.guided.convert.enter-to-the-number-of-reads" = "Geben Sie 0,01 bis 99,99 ein."  # i18n-source-hash:116002f2
 "next.ui.guided.convert.from" = "von"  # i18n-source-hash:3f66052a
 "next.ui.guided.convert.instead" = "Stattdessen."  # i18n-source-hash:6568964b

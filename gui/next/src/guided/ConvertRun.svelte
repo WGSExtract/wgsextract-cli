@@ -53,7 +53,8 @@
     () =>
       canRetry && submission?.state === "uncertain" && available === "ready"
         ? conversionJobParams(op, submission.params, submission.id)
-        : undefined
+        : undefined,
+    () => (submission?.state === "uncertain" ? submission.id : undefined)
   );
   const activePreflight = $derived(canRetry ? retryPreflight : preflight);
   const jobId = $derived(submission?.state === "submitted" ? submission.id : undefined);

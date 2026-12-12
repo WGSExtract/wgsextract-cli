@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import job_api, online_only_approval, preflight
 from .http_request import read_json_body
+from .job_paths import DURABLE_BATCH_ANALYSES as OPERATIONS
 from .job_queue import AnalysisBatch
 from .operations import Operation, RequestError, find
 from .preflight_callers import CALLER_OPERATIONS
@@ -16,7 +17,6 @@ if TYPE_CHECKING:
     from .job_paths import Submission
 
 PATH = "/v1/jobs/analysis-batch"
-OPERATIONS = ("lineage/mt", "lineage/y", "microarray")
 MAX_JOBS = 128
 
 
@@ -68,7 +68,11 @@ def submit(handler: Handler, match: re.Match[str], query: dict[str, list[str]]) 
         offline = op.without_retired({**params, "network": "off", "download": False})
         try:
             submission = manager.prepare_submission(
-                op, offline, server.guard, allow_online_only=allow_online_only
+                op,
+                offline,
+                server.guard,
+                allow_online_only=allow_online_only,
+                batch_job_id=job_id,
             )
             submission.require_valid()
             if mixed and name in CALLER_OPERATIONS:

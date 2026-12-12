@@ -23,7 +23,11 @@ type Check =
   | { key: string; state: "rejected"; error: ApiError }
   | { key: string; state: "checked"; estimate: GuidedEstimate };
 
-export function usePreflight(getOp: () => string, getParams: () => Parameters | undefined) {
+export function usePreflight(
+  getOp: () => string,
+  getParams: () => Parameters | undefined,
+  getJobId?: () => string | undefined
+) {
   let result = $state.raw<Check>();
   let revision = $state(0);
   let downloadInteractions = 0;
@@ -51,19 +55,21 @@ export function usePreflight(getOp: () => string, getParams: () => Parameters | 
       window.removeEventListener("focus", onFocus);
     };
   });
-  const key = $derived(JSON.stringify([getOp(), getParams(), revision]));
+  const key = $derived(JSON.stringify([getOp(), getParams(), getJobId?.(), revision]));
 
   async function runEstimate(
     currentKey: string,
     op: string,
     params: Parameters,
+    id: string | undefined,
     signal: AbortSignal
   ): Promise<AttemptOutcome> {
     try {
       const response = await estimate(
         op,
         { ...params, network: "off" },
-        AbortSignal.any([signal, AbortSignal.timeout(15_000)])
+        AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+        id ? { id, origin: { surface: "guided" } } : undefined
       );
       if (typeof response?.ready !== "boolean" || !Array.isArray(response.diagnostics)) {
         throw new Error("Missing preflight");
@@ -86,7 +92,7 @@ export function usePreflight(getOp: () => string, getParams: () => Parameters | 
 
   $effect(() => {
     const currentKey = key;
-    const [op, params] = untrack(() => [getOp(), getParams()] as const);
+    const [op, params, id] = untrack(() => [getOp(), getParams(), getJobId?.()] as const);
     activeRun?.cancel();
     activeRun = undefined;
     if (!params) {
@@ -96,7 +102,7 @@ export function usePreflight(getOp: () => string, getParams: () => Parameters | 
     result = { key: currentKey, state: "checking" };
     const handle = (activeRun = startPreflightRetry({
       initialDelayMs: 250,
-      attempt: (signal) => runEstimate(currentKey, op, params, signal),
+      attempt: (signal) => runEstimate(currentKey, op, params, id, signal),
     }));
     return () => {
       handle.cancel();
@@ -125,6 +131,7 @@ export function usePreflight(getOp: () => string, getParams: () => Parameters | 
       const currentKey = key;
       const op = getOp();
       const params = getParams();
+      const id = getJobId?.();
       activeRun?.cancel();
       activeRun = undefined;
       if (!params) {
@@ -133,7 +140,7 @@ export function usePreflight(getOp: () => string, getParams: () => Parameters | 
       }
       result = { key: currentKey, state: "checking" };
       const handle = (activeRun = startPreflightRetry({
-        attempt: (signal) => runEstimate(currentKey, op, params, signal),
+        attempt: (signal) => runEstimate(currentKey, op, params, id, signal),
       }));
       const outcome = await handle.first;
       const current = currentResult();

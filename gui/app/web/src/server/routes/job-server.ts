@@ -294,10 +294,10 @@ async function forward(
             : "application/octet-stream";
     }
     const id = request.headers["x-wgse-job-id"];
-    if (method === "POST" && (operation.test(url.pathname) || alternateOutput.test(url.pathname)) &&
+    if (method === "POST" && (operation.test(url.pathname) || alternateOutput.test(url.pathname) || url.pathname === "/v1/estimate") &&
         typeof id === "string") headers["x-wgse-job-id"] = id;
     const origin = request.headers["x-wgse-origin"];
-    if (method === "POST" && operation.test(url.pathname) && typeof origin === "string") {
+    if (method === "POST" && (operation.test(url.pathname) || url.pathname === "/v1/estimate") && typeof origin === "string") {
         headers["x-wgse-origin"] = origin;
     }
     const lastEventID = request.headers["last-event-id"];

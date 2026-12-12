@@ -193,15 +193,7 @@
     </details>
   {/if}
 
-  <GuidedRun
-    {op}
-    {params}
-    {runs}
-    {output}
-    folderPrefix={kind}
-    useServerOutputDefault
-    label={yfull ? message("next.yfull.action") : title}
-  />
+  <GuidedRun {op} {params} {runs} {output} folderPrefix={kind} label={yfull ? message("next.yfull.action") : title} />
 </article>
 
 <style>
