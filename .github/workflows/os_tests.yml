@@ -253,7 +253,7 @@ jobs:
             args+=(--cov=wgsextract_cli --cov-report=xml:out/coverage.xml)
           fi
           if [ "$TRUSTED_FULL_MAIN" = true ]; then
-            args+=(--cov-context=test --cov-config=.github/coverage-impact.ini)
+            args+=(--cov-context=test --cov-config=.github/coverage-impact.ini -p scripts.ci_impact_observations)
           fi
           # A module earns the same hash whichever duration bin it lands in.
           cache=(--cache-job "os=$OS tier=all shard=all")
@@ -266,7 +266,7 @@ jobs:
           if [ "$EVENT" = pull_request ]; then
             cache+=("${main_cache[@]}")
             cache+=(--cache-read pr=out/test-cache/pr/passed.json)
-            cache+=(--cache-record out/test-cache/pr/passed.json --summary "$GITHUB_STEP_SUMMARY")
+            cache+=(--cache-record out/test-cache/pr/passed.json --cache-junit out/pytest.xml --summary "$GITHUB_STEP_SUMMARY")
           elif [ "$EVENT" = merge_group ]; then
             cache+=("${main_cache[@]}" --summary "$GITHUB_STEP_SUMMARY")
             if [ "$QUEUE_DEDUPE" = true ]; then
@@ -274,8 +274,8 @@ jobs:
             fi
           elif [ "$REF" = refs/heads/main ]; then
             case "$SHARD_LABEL" in
-              shard-*) cache+=(--cache-record "out/test-cache/main-$SHARD_LABEL/passed.json");;
-              *) cache+=(--cache-record out/test-cache/main/passed.json);;
+              shard-*) cache+=(--cache-record "out/test-cache/main-$SHARD_LABEL/passed.json" --cache-junit out/pytest.xml);;
+              *) cache+=(--cache-record out/test-cache/main/passed.json --cache-junit out/pytest.xml);;
             esac
             # Never main's own manifest: only what the queue ran at this SHA.
             if [ "$EVENT" = push ] && [ -n "$MERGE_GROUP_RUN" ]; then

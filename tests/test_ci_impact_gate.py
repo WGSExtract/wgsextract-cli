@@ -4,7 +4,9 @@ import gzip
 import hashlib
 import io
 import json
+import os
 import platform
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -12,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+import coverage
 import pytest
 
 from scripts.ci_github import GitHub
@@ -27,7 +30,7 @@ from scripts.ci_impact_backstop import (
     write_line_recall,
 )
 from scripts.ci_impact_gate import plan
-from scripts.ci_impact_observations import SCHEMA
+from scripts.ci_impact_observations import SCHEMA, read_observations
 from scripts.ci_impact_shadow import GateDecision
 
 CI_POLICY = True
@@ -773,3 +776,205 @@ def test_1452_backstop_preserves_confirmed_witness_when_attribution_times_out(
             witnesses=witness,
         )
     assert json.loads(witness.read_text(encoding="utf-8")) == [head, test]
+
+
+def test_2649_subprocess_and_zygote_coverage_reach_symbol_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+
+    def git(*args: str) -> str:
+        return subprocess.check_output(
+            ["git", "-c", "core.hooksPath=/dev/null", *args],
+            cwd=tmp_path,
+            text=True,
+            encoding="utf-8",
+        ).strip()
+
+    git("init", "-qb", "main")
+    git("config", "user.email", "test@example.test")
+    git("config", "user.name", "Test")
+    git("config", "commit.gpgsign", "false")
+
+    (tmp_path / ".github").mkdir()
+    shutil.copy2(
+        repo_root / ".github" / "coverage-impact.ini",
+        tmp_path / ".github" / "coverage-impact.ini",
+    )
+    (tmp_path / "pixi.lock").write_bytes(b"lock")
+    target = tmp_path / "src" / "wgsextract_cli" / "sample_target.py"
+    target.parent.mkdir(parents=True)
+    target.write_text("def compute():\n    return 'before'\n", encoding="utf-8")
+
+    tests_dir = tmp_path / "tests"
+    tests_dir.mkdir()
+    (tests_dir / "test_inproc.py").write_text(
+        "from sample_target import compute\n\n"
+        "def test_direct():\n"
+        "    assert compute() == 'before'\n",
+        encoding="utf-8",
+    )
+    (tests_dir / "test_subprocess_cli.py").write_text(
+        "import subprocess, sys\n\n"
+        "def test_cli_child(tmp_path):\n"
+        "    result = subprocess.run(\n"
+        "        [sys.executable, '-c',\n"
+        "         \"from sample_target import compute; assert compute() == 'before'\"],\n"
+        "        cwd=tmp_path,\n"
+        "        capture_output=True,\n"
+        "        text=True,\n"
+        "        encoding='utf-8',\n"
+        "        check=False,\n"
+        "    )\n"
+        "    assert result.returncode == 0, result.stderr\n",
+        encoding="utf-8",
+    )
+    (tests_dir / "test_legacy.py").write_text(
+        "def test_unrelated():\n    assert True\n", encoding="utf-8"
+    )
+    selected_tests = ["tests/test_inproc.py", "tests/test_subprocess_cli.py"]
+    if sys.platform != "win32":
+        (tests_dir / "test_zygote_child.py").write_text(
+            "import os\n"
+            "import sample_target as preloaded\n"
+            "from tests.server_fast_runtime import _start_child_coverage\n\n"
+            "def test_forked_worker(tmp_path):\n"
+            "    pid = os.fork()\n"
+            "    if pid == 0:\n"
+            "        os.chdir(tmp_path)\n"
+            "        cov = _start_child_coverage()\n"
+            "        try:\n"
+            "            assert preloaded.compute() == 'before'\n"
+            "        finally:\n"
+            "            if cov is not None:\n"
+            "                cov.stop()\n"
+            "                cov.save()\n"
+            "        os._exit(0)\n"
+            "    _, status = os.waitpid(pid, 0)\n"
+            "    assert os.waitstatus_to_exitcode(status) == 0\n",
+            encoding="utf-8",
+        )
+        selected_tests.append("tests/test_zygote_child.py")
+
+    git("add", ".")
+    git("commit", "-qm", "Base")
+    base = git("rev-parse", "HEAD")
+
+    (tmp_path / "out").mkdir()
+    clean_env = {
+        key: value
+        for key, value in os.environ.items()
+        if key
+        not in {
+            "COVERAGE_PROCESS_START",
+            "COVERAGE_PROCESS_CONFIG",
+            "COVERAGE_FILE",
+            "PYTEST_CURRENT_TEST",
+        }
+    }
+    clean_env["PYTHONPATH"] = os.pathsep.join(
+        [str(tmp_path / "src" / "wgsextract_cli"), str(repo_root)]
+    )
+    # The lean ci-policy env installs coverage without pytest-cov, so drive
+    # coverage contexts in-process while loading scripts.ci_impact_observations.
+    runner = """
+import sys
+import pytest
+from coverage import Coverage
+
+cov = Coverage(config_file=".github/coverage-impact.ini", data_suffix=True)
+
+class Contexts:
+    def pytest_addoption(self, parser):
+        parser.addoption("--cov-context", default="")
+        parser.addoption("--cov-config", default="")
+
+    @pytest.hookimpl(hookwrapper=True)
+    def pytest_runtest_call(self, item):
+        cov.switch_context(item.nodeid + "|run")
+        try:
+            yield
+        finally:
+            cov.switch_context("")
+
+with cov.collect():
+    status = pytest.main(sys.argv[1:], plugins=[Contexts()])
+cov.save()
+combined = Coverage(config_file=".github/coverage-impact.ini")
+combined.combine()
+combined.save()
+sys.exit(status)
+"""
+    run = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            runner,
+            "-q",
+            "-p",
+            "no:pytest_cov",
+            "-o",
+            "addopts=",
+            f"--rootdir={tmp_path}",
+            "--cov-context=test",
+            "--cov-config=.github/coverage-impact.ini",
+            "-p",
+            "scripts.ci_impact_observations",
+            f"--basetemp={tmp_path / 'out' / 'pytest'}",
+            *selected_tests,
+        ],
+        cwd=tmp_path,
+        env=clean_env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+
+    tracked = set(git("ls-files").splitlines())
+    cov_data = coverage.CoverageData(basename=str(tmp_path / "out" / ".coverage"))
+    cov_data.read()
+    observed = read_observations(cov_data, tmp_path, tracked)
+
+    source_rel = "src/wgsextract_cli/sample_target.py"
+    callers = set(observed["functions"].get(source_rel, {}).get("compute", ()))
+    assert set(selected_tests) <= callers
+
+    map_path = tmp_path / "out" / "map.json.gz"
+    with gzip.open(map_path, "wt", encoding="utf-8") as stream:
+        json.dump(
+            {
+                "manifest": {
+                    "source_sha": base,
+                    "schema": SCHEMA,
+                    "platform": "Linux",
+                    "machine": "x86_64",
+                    "python": platform.python_version(),
+                    "profile": "ubuntu-x64/all/skip-independent=false",
+                    "run_id": 1,
+                    "attempt": 1,
+                    "lock_sha256": hashlib.sha256(b"lock").hexdigest(),
+                    "recorded_at": datetime.now(timezone.utc).isoformat(),
+                },
+                **observed,
+                "seconds": {},
+            },
+            stream,
+        )
+
+    target.write_text("def compute():\n    return 'after'\n", encoding="utf-8")
+    git("commit", "-qam", "Change compute body")
+
+    monkeypatch.chdir(tmp_path)
+    decision = plan(
+        tmp_path,
+        event="pull_request",
+        base=base,
+        observations=map_path,
+        legacy='["tests/test_legacy.py"]',
+        disabled=False,
+    )
+    assert decision["mode"] == "symbol"
+    assert set(selected_tests) <= set(decision["selection"])
+    assert "tests/test_legacy.py" not in decision["selection"]
