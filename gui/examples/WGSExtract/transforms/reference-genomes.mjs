@@ -225,6 +225,9 @@ export async function items(document) {
         } else if (genome.y_par_masked === false) {
             tags.push({ id: "y-par-unmasked", title: "Y PAR unmasked", style: "warning" });
         }
+        if (typeof genome.source === "string" && genome.source.endsWith("-Alt")) {
+            tags.push({ id: "alt-site", title: "Alt site", style: "secondary" });
+        }
         const row = {
             id: `${genome.code}-${genome.source}-${genome.file}`,
             title: name,

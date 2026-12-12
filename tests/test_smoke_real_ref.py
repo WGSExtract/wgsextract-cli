@@ -4,11 +4,10 @@ import shutil
 
 import pytest
 
-from tests.fakes.in_process_cli import install_spawn_hooks
+from tests.fakes.in_process_cli import install_spawn_hooks, run_cli_in_process
 from tests.http_server import serving
 from tests.smoke_utils import check_tool, ensure_fake_data
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vcf_pipeline_helpers import run_cli_in_process
 from wgsextract_cli.core import gene_map as gm
 
 pytestmark = [

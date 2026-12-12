@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import io
 import json
 import os
 import shutil
 import subprocess
 from collections.abc import Callable
-from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any
 
@@ -19,27 +17,15 @@ from scripts import output_contract_baselines as baselines
 from scripts import output_contract_surface as surface
 from scripts import output_contracts as contracts
 from scripts.output_contract_surface import Finding
+from tests.fakes.in_process_cli import run_cli_in_process
 from tests.htslib_helpers import needs_htslib, sam_to_bam
 from tests.test_trio_vcfs import _trio
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
-from wgsextract_cli.main import main as wgse_main
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMAS = "src/wgsextract_cli/assets/schemas"
 RESULT = f"{SCHEMAS}/wgsextract.result.1.schema.json"
-
-
-def _run_cli_in_process(argv: list[str]) -> tuple[int, str, str]:
-    out = io.StringIO()
-    err = io.StringIO()
-    rc = 0
-    with redirect_stdout(out), redirect_stderr(err):
-        try:
-            wgse_main(argv)
-        except SystemExit as exc:
-            rc = exc.code if isinstance(exc.code, int) else 1
-    return rc, out.getvalue(), err.getvalue()
 
 
 @pytest.fixture(scope="module")
@@ -668,7 +654,7 @@ def test_1180_real_outputs_of_every_stable_role_producer_meet_the_baseline(
             region="mt", input=bam, outdir=tmp_path / "api", threads=1
         )
     ).to_dict()
-    rc, stdout, stderr = _run_cli_in_process(
+    rc, stdout, stderr = run_cli_in_process(
         [
             "reads",
             "extract",
@@ -698,7 +684,7 @@ def test_1180_real_outputs_of_every_stable_role_producer_meet_the_baseline(
             outdir=tmp_path / "trio",
         )
     ).to_dict()
-    rc, stdout, stderr = _run_cli_in_process(
+    rc, stdout, stderr = run_cli_in_process(
         ["vcf", "filter", "--vcf-input", child, "--expr", "QUAL>30"]
         + ["--outdir", str(tmp_path / "filter"), "--json"]
     )

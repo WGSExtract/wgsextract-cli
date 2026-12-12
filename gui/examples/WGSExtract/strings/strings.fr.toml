@@ -586,6 +586,8 @@
 "actions.settings.settings-paths.save-settings.tooltip" = "Enregistrer les chemins de sortie, référence, Yleaf et Haplogrep par défaut actuels."  # i18n-source-hash:f361f257
 "controls.library.genome-management.reference_genomes.label" = "Génomes de référence"  # i18n-source-hash:90c45943
 "controls.library.genome-management.reference_genomes.tooltip" = "Gérer chaque génome de référence comme une ligne : télécharger, indexer, vérifier, compter les Ns, supprimer ou reprendre le travail pour la ligne sélectionnée."  # i18n-source-hash:11ebacfb
+"controls.library.genome-management.reference_genomes.hideRows.label" = "Masquer les sources alternatives"  # i18n-source-hash:cf7e90c6
+"controls.library.genome-management.reference_genomes.hideRows.tooltip" = "Les versions -Alt sont les originaux que nous avons dupliqués sur GitHub pour en faciliter l’accès"  # i18n-source-hash:d961986f
 "controls.microarray.microarray-formats.microarray_formats.tooltip" = "Sélectionnez un ou plusieurs formats cibles microarray grand public à générer à partir des données WGS."  # i18n-source-hash:6b504c59
 "columns.library.genome-management.reference_genomes.name.title" = "Nom"  # i18n-source-hash:709a2322
 "columns.library.genome-management.reference_genomes.tag.title" = "Étiquette"  # i18n-source-hash:982963c1

@@ -563,6 +563,58 @@ test("a library list hides rows only Advanced uses in Basic, and tagged rows whi
   assert.deepEqual(hiddenRowTags(control, undefined), ["mandatory"]);
   assert.deepEqual(hiddenRowTags(control, false), []);
   assert.deepEqual(hiddenRowTags({ ...control, hideRows: { ...control.hideRows, checked: false } }, undefined), []);
+
+  const { createInitialState, state } = await import("../dist/web/src/client/state.js");
+  const { renderLibraryList } = await import("../dist/web/src/client/view/library-list.js");
+  const { localizeManifest } = await import("../dist/shared/localization.js");
+  const localized = localizeManifest(
+    {
+      pages: [
+        {
+          id: "refs",
+          sections: [
+            {
+              id: "s",
+              controls: [
+                {
+                  id: "genomes",
+                  label: "Genomes",
+                  kind: "libraryList",
+                  columns: [{ id: "name", title: "Name" }],
+                  hideRows: {
+                    label: "hide.label",
+                    tooltip: "hide.tooltip",
+                    tags: ["alt-site"],
+                    checked: true,
+                    advancedOnly: true,
+                  },
+                  rows: [
+                    { id: "primary", title: "Primary", values: { name: "Primary" } },
+                    { id: "alt", title: "Alt", values: { name: "Alt" }, tags: [{ id: "alt-site", title: "Alt site" }] },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+    { "hide.label": "Hide alt-site versions", "hide.tooltip": "Original mirror explanation" }
+  );
+  const localizedControl = localized.pages[0].sections[0].controls[0];
+  assert.equal(localizedControl.hideRows.label, "Hide alt-site versions");
+  assert.equal(localizedControl.hideRows.tooltip, "Original mirror explanation");
+
+  Object.assign(state, createInitialState(), { uiMode: "basic" });
+  const basicHtml = renderLibraryList(localizedControl, {}, { pageID: "refs", sectionID: "s" });
+  assert.doesNotMatch(basicHtml, /data-library-hide-rows/);
+  assert.match(basicHtml, /Alt/);
+
+  Object.assign(state, createInitialState(), { uiMode: "advanced" });
+  const advancedHtml = renderLibraryList(localizedControl, {}, { pageID: "refs", sectionID: "s" });
+  assert.match(advancedHtml, /data-library-hide-rows/);
+  assert.match(advancedHtml, /Original mirror explanation/);
+  assert.doesNotMatch(advancedHtml, />Alt</);
 });
 
 test("an action keeps other pages' library lists cached unless it is in their command family", async () => {

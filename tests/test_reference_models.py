@@ -292,12 +292,18 @@ def test_t2tv20_masked_y_is_first_recommended_and_unmasked_is_advanced():
     assert first["y_par_masked"] is True
 
     last_basic = next(i for i, g in enumerate(genomes) if g["code"] == "THGySeqp")
-    unmasked_indices = [i for i, g in enumerate(genomes) if g["code"] == "T2Tv20u"]
-    assert unmasked_indices and all(i > last_basic for i in unmasked_indices)
-    for i in unmasked_indices:
-        assert genomes[i]["final"] == "chm13v2.0.fa.gz"
-        assert "(Rec)" not in genomes[i]["label"]
-        assert genomes[i]["y_par_masked"] is False
+    pr1_idx = next(i for i, g in enumerate(genomes) if g["code"] == "THG1243v3")
+    unmasked_github_idx = next(
+        i
+        for i, g in enumerate(genomes)
+        if g["code"] == "T2Tv20u" and g["source"] == "GitHub"
+    )
+    assert unmasked_github_idx == pr1_idx - 1
+    assert unmasked_github_idx < last_basic
+    for g in (x for x in genomes if x["code"] == "T2Tv20u"):
+        assert g["final"] == "chm13v2.0.fa.gz"
+        assert "(Rec)" not in g["label"]
+        assert g["y_par_masked"] is False
 
     assert is_y_par_masked("T2Tv20") is True
     assert is_y_par_masked("chm13v2.0_maskedY.fa.gz") is True
@@ -309,6 +315,47 @@ def test_t2tv20_masked_y_is_first_recommended_and_unmasked_is_advanced():
     assert is_y_par_masked("hg19") is False
     assert is_y_par_masked("T2Tv11") is None
     assert is_y_par_masked("Dog_UU_GSD") is None
+
+
+def test_alt_site_ordering_places_nih_above_ebi_and_t2tv20_aws_above_unmasked():
+    """BASIC mode has no -Alt rows (single entry per genome); in ADVANCED mode,
+    T2Tv20 AWS-Alt sits directly above T2Tv20u, and paired NIH-Alt rows sit
+    directly above their matching EBI-Alt rows (GitHub -> NIH-Alt -> EBI-Alt)."""
+    from wgsextract_cli.core.ref_library.catalog import get_available_genomes
+
+    genomes = get_available_genomes()
+    last_basic = next(i for i, g in enumerate(genomes) if g["code"] == "THGySeqp")
+    basic = genomes[: last_basic + 1]
+    assert not any(g["source"].endswith("-Alt") for g in basic)
+    assert len({g["code"] for g in basic}) == len(basic)
+
+    t2t_aws_idx = next(
+        i
+        for i, g in enumerate(genomes)
+        if g["code"] == "T2Tv20" and g["source"] == "AWS-Alt"
+    )
+    t2tu_aws_idx = next(
+        i
+        for i, g in enumerate(genomes)
+        if g["code"] == "T2Tv20u" and g["source"] == "AWS-Alt"
+    )
+    assert t2t_aws_idx == t2tu_aws_idx - 1
+    assert t2t_aws_idx > last_basic
+
+    for code in ("hs37d5", "hs37-"):
+        nih_idx = next(
+            i
+            for i, g in enumerate(genomes)
+            if g["code"] == code and g["source"] == "NIH-Alt"
+        )
+        ebi_idx = next(
+            i
+            for i, g in enumerate(genomes)
+            if g["code"] == code and g["source"] == "EBI-Alt"
+        )
+        assert nih_idx == ebi_idx - 1, (
+            f"{code} NIH-Alt should be directly above EBI-Alt"
+        )
 
 
 def test_catalog_y_par_masked_matches_reference_ncounts():
