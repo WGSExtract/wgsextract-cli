@@ -4777,15 +4777,6 @@ test("#2647: open-bundle-workspace and result/open launch detached without proce
   t.after(() => {
     mockSpawn.mock.restore();
     syncBuiltinESMExports();
-    for (const child of spawned) {
-      if (child.pid != null && isAlive(child.pid)) {
-        try {
-          process.kill(child.pid, process.platform === "win32" ? undefined : "SIGKILL");
-        } catch {
-          // Already exited.
-        }
-      }
-    }
   });
 
   const manager = createProcessManager({ maxOutputBytes: 1_048_576, maxErrorBytes: 65_536 });
@@ -4796,6 +4787,24 @@ test("#2647: open-bundle-workspace and result/open launch detached without proce
       runProcessCalls += 1;
       return manager.runProcess(executable, args, options);
     },
+  });
+  // Register after withTestServer so LIFO teardown terminates detached children before rm(tempRoot).
+  t.after(async () => {
+    for (const child of spawned) {
+      if (child.pid != null && isAlive(child.pid)) {
+        try {
+          process.kill(child.pid, process.platform === "win32" ? undefined : "SIGKILL");
+        } catch {
+          // Already exited.
+        }
+      }
+      if (child.exitCode === null && child.signalCode === null) {
+        await Promise.race([
+          once(child, "exit"),
+          new Promise((resolve) => setTimeout(resolve, 2_000).unref()),
+        ]).catch(() => {});
+      }
+    }
   });
   context.manifest.resultDocument = { format: "wgsextract.result/1", executables: ["tool"], arguments: ["--json"] };
   const report = path.join(tempRoot, "report.html");

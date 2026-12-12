@@ -269,23 +269,26 @@ def _json_value(value: Any) -> Any:
     return str(value)
 
 
-def _refuse_live_wal(guard: PathGuard, canonical: Path, pinned: os.stat_result) -> None:
+def _refuse_live_wal(
+    guard: PathGuard, canonical: Path, pinned: os.stat_result | None
+) -> None:
     """Refuse a SQLite database that has a non-empty regular -wal sidecar."""
     wal_name = f"{canonical.name}-wal"
     with open_viewer_directory(str(canonical.parent), guard, pin=False) as directory:
         if isinstance(directory, int):
-            try:
-                current = os.stat(
-                    canonical.name, dir_fd=directory, follow_symlinks=False
-                )
-            except OSError:
-                raise RequestError(
-                    409, "file_changed", f"{canonical} changed while opening."
-                ) from None
-            if is_reparse_link(current) or not os.path.samestat(pinned, current):
-                raise RequestError(
-                    409, "file_changed", f"{canonical} changed while opening."
-                )
+            if pinned is not None:
+                try:
+                    current = os.stat(
+                        canonical.name, dir_fd=directory, follow_symlinks=False
+                    )
+                except OSError:
+                    raise RequestError(
+                        409, "file_changed", f"{canonical} changed while opening."
+                    ) from None
+                if is_reparse_link(current) or not os.path.samestat(pinned, current):
+                    raise RequestError(
+                        409, "file_changed", f"{canonical} changed while opening."
+                    )
             try:
                 wal_info = os.stat(wal_name, dir_fd=directory, follow_symlinks=False)
             except FileNotFoundError:
@@ -322,7 +325,27 @@ def _refuse_live_wal(guard: PathGuard, canonical: Path, pinned: os.stat_result) 
 
 def _sqlite_snapshot(guard: PathGuard, path: Path) -> bytes:
     """Read a bounded snapshot directly from the pinned SQLite file descriptor."""
-    with open_viewer_file(str(path), guard, permission_error=(400, "usage")) as raw:
+    with ExitStack() as stack:
+        try:
+            raw = stack.enter_context(
+                open_viewer_file(str(path), guard, permission_error=(400, "usage"))
+            )
+        except RequestError as exc:
+            if exc.code == "file_changed":
+                # On Windows, a live SQLite WAL writer holds write access so
+                # open_viewer_file (share_write=False) hits ERROR_SHARING_VIOLATION
+                # before the post-open WAL check runs. Report sqlite_wal_active
+                # when a non-empty -wal sidecar is present, otherwise keep 409 busy.
+                try:
+                    canonical = path.resolve(strict=True)
+                except OSError:
+                    raise exc from None
+                try:
+                    _refuse_live_wal(guard, canonical, pinned=None)
+                except RequestError as wal_exc:
+                    if wal_exc.code == "sqlite_wal_active":
+                        raise wal_exc from None
+            raise
         pinned = os.fstat(raw.fileno())
         if pinned.st_size > MAX_SQLITE_BYTES:
             limit_mib = MAX_SQLITE_BYTES // (1024 * 1024)

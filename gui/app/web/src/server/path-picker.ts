@@ -186,7 +186,15 @@ function requestTauriNativePicker(
             reject(signal.reason instanceof Error ? signal.reason : new Error("Native picker request aborted."));
             return;
         }
+        let settled = false;
+        const finish = (error?: unknown, result?: { status: number; body: string }) => {
+            if (settled) return;
+            settled = true;
+            if (error !== undefined) reject(error);
+            else if (result) resolve(result);
+        };
         const request = httpRequest({
+            agent: false,
             hostname: "127.0.0.1",
             port: endpoint.port,
             path: `/pick?${params}`,
@@ -196,19 +204,28 @@ function requestTauriNativePicker(
             ...(signal ? { signal } : {}),
         }, (response) => {
             const chunks: Buffer[] = [];
+            let ended = false;
             response.on("data", (chunk: Buffer | string) => {
                 chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
             });
             response.once("end", () => {
-                resolve({
+                ended = true;
+                finish(undefined, {
                     status: response.statusCode ?? 500,
                     body: Buffer.concat(chunks).toString("utf8"),
                 });
             });
-            response.once("error", reject);
+            response.once("close", () => {
+                if (!ended) {
+                    finish(signal?.aborted
+                        ? (signal.reason instanceof Error ? signal.reason : new Error("Native picker request aborted."))
+                        : new Error("Native picker connection closed before completing."));
+                }
+            });
+            response.once("error", (error) => finish(error));
         });
         request.setTimeout(0);
-        request.once("error", reject);
+        request.once("error", (error) => finish(error));
         request.end();
     });
 }

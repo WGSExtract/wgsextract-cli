@@ -824,7 +824,13 @@ def test_2645_sqlite_queries_pinned_descriptor_and_enforces_size_limit(
             yield directory
         if not swapped and Path(value).resolve() == db_path.parent.resolve():
             swapped = True
-            os.replace(replacement, db_path)
+            if sys.platform == "win32":
+                # Native Windows viewer opens exclude delete/write sharing, so
+                # replacing the open file fails while the handle is pinned.
+                with pytest.raises(PermissionError):
+                    os.replace(replacement, db_path)
+            else:
+                os.replace(replacement, db_path)
 
     monkeypatch.setattr(sqlite3, "connect", spy_connect)
     monkeypatch.setattr(queries, "open_viewer_directory", swap_after_dir_check)
@@ -849,6 +855,7 @@ def test_2645_sqlite_refuses_uncheckpointed_live_wal(
     tmp_path: Path,
     work: Path,
     variant_tables: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     db_path = work / "live_wal_variants.sqlite"
     shutil.copy(variant_tables["sqlite"], db_path)
@@ -872,10 +879,39 @@ def test_2645_sqlite_refuses_uncheckpointed_live_wal(
                 "sqlite_wal_active",
             ), body
 
+        # Simulate Windows ERROR_SHARING_VIOLATION (409 file_changed) on open:
+        # a live -wal still reports sqlite_wal_active, while a busy DB without a
+        # non-empty -wal preserves file_changed.
+        @contextlib.contextmanager
+        def busy_open(*_args: Any, **_kwargs: Any) -> Any:
+            raise queries.RequestError(
+                409,
+                "file_changed",
+                "Viewer file is busy; close writers and retry.",
+            )
+            yield  # pragma: no cover
+
+        with monkeypatch.context() as patched:
+            patched.setattr(queries, "open_viewer_file", busy_open)
+            with _serve(tmp_path, [work]) as http:
+                query = urllib.parse.urlencode({"path": str(db_path)})
+                status, body = http.request("GET", f"/variants?{query}")
+                assert (status, body["error"]["code"]) == (
+                    409,
+                    "sqlite_wal_active",
+                ), body
+
         # Once checkpointed and truncated, the query succeeds and sees the new row.
         writer.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     finally:
         writer.close()
+
+    with monkeypatch.context() as patched:
+        patched.setattr(queries, "open_viewer_file", busy_open)
+        with _serve(tmp_path, [work]) as http:
+            query = urllib.parse.urlencode({"path": str(db_path)})
+            status, body = http.request("GET", f"/variants?{query}")
+            assert (status, body["error"]["code"]) == (409, "file_changed"), body
 
     with _serve(tmp_path, [work]) as http:
         query = urllib.parse.urlencode({"path": str(db_path), "rsid": "rs999"})

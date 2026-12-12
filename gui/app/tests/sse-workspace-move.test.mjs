@@ -96,6 +96,7 @@ function openSse(port, pathname, onChunk) {
   return new Promise((resolve, reject) => {
     const req = httpRequest(
       {
+        agent: false,
         hostname: "127.0.0.1",
         port,
         path: pathname,
@@ -249,17 +250,28 @@ test("#2648: cross-process workspace move closes an active SSE stream gracefully
       await new Promise((resolve) => process.stdin.once("end", resolve));
     });
   `;
+  const patchKeys = new Set(Object.keys(envPatch).map((key) => key.toLowerCase()));
+  const childEnv = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !patchKeys.has(key.toLowerCase()))
+  );
   const child = spawn(process.execPath, ["--input-type=module", "-e", childScript], {
-    env: { ...process.env, ...envPatch },
+    env: { ...childEnv, ...envPatch },
     stdio: ["pipe", "pipe", "pipe"],
+    windowsHide: true,
   });
   let stderr = "";
   child.stderr.setEncoding("utf8");
   child.stderr.on("data", (chunk) => {
     stderr += chunk;
   });
-  t.after(() => {
-    if (child.exitCode === null) child.kill();
+  t.after(async () => {
+    child.stdin.destroy();
+    child.stdout.destroy();
+    child.stderr.destroy();
+    if (child.exitCode === null) {
+      child.kill();
+      await waitWithTimeout(once(child, "exit"), 2_000, "cross-process mover teardown").catch(() => {});
+    }
   });
 
   const childLocked = new Promise((resolve, reject) => {

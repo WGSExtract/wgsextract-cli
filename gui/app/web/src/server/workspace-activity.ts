@@ -40,6 +40,9 @@ function notifyMoveListeners(listeners: Iterable<() => void>) {
 }
 
 function attachMoveWatcher(directory: string) {
+    // On Windows, fs.watch opens a ReadDirectoryChangesW directory handle that can
+    // hold the activity folder open during teardown; rely on the 100ms poll timer instead.
+    if (process.platform === "win32") return;
     if (moveWatcher && moveWatcherDirectory === directory) return;
     moveWatcher?.close();
     moveWatcher = undefined;
