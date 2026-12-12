@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -15,6 +16,8 @@ import (
 	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/mcp"
 )
 
 func TestRunServePortFileHandshakeAndShutdown(t *testing.T) {
@@ -415,4 +418,166 @@ func TestRunServeProductionToolsAndStorageWithoutInjectedProviders(t *testing.T)
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for runServe exit")
 	}
+}
+
+func TestRunServeNativeJobsAndMCPEndToEndSmoke(t *testing.T) {
+	// 1. --native-jobs without --jobs-dir/--workspace-dir/--app-support-dir must fail cleanly.
+	if err := runServe([]string{"--host", "127.0.0.1", "--port", "0", "--native-jobs"}); err == nil {
+		t.Fatal("expected error when --native-jobs has no jobs directory")
+	}
+
+	// 2. Full end-to-end smoke test for --native-jobs --jobs-dir --mcp --allow.
+	tmp := t.TempDir()
+	jobsDir := filepath.Join(tmp, "jobs")
+	allowedDir := filepath.Join(tmp, "allowed")
+	if err := os.MkdirAll(allowedDir, 0o755); err != nil {
+		t.Fatalf("mkdir allowed: %v", err)
+	}
+	portFile := filepath.Join(tmp, "native.port")
+	token := strings.Repeat("N", 36)
+	t.Setenv("GFC_PORT_FILE", portFile)
+	t.Setenv("GFC_API_TOKEN", token)
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- runServe([]string{
+			"--host", "127.0.0.1",
+			"--port", "0",
+			"--native-jobs",
+			"--jobs-dir", jobsDir,
+			"--mcp",
+			"--allow", allowedDir,
+		})
+	}()
+
+	var port int
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if raw, err := os.ReadFile(portFile); err == nil {
+			if p, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil && p > 0 {
+				port = p
+				break
+			}
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if port == 0 {
+		t.Fatal("timed out waiting for native.port")
+	}
+
+	// GFC_API_TOKEN must remain scrubbed from process environment.
+	if got := os.Getenv("GFC_API_TOKEN"); got != "" {
+		t.Fatalf("expected GFC_API_TOKEN scrubbed, got %q", got)
+	}
+
+	baseURL := fmt.Sprintf("http://127.0.0.1:%d", port)
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+
+	// Native GET /v1/jobs returns 200 with empty list.
+	jobsReq, _ := http.NewRequest(http.MethodGet, baseURL+"/v1/jobs", nil)
+	jobsReq.Header.Set(auth.APITokenHeader, token)
+	jobsResp, err := client.Do(jobsReq)
+	if err != nil {
+		t.Fatalf("GET /v1/jobs: %v", err)
+	}
+	jobsBody, _ := io.ReadAll(jobsResp.Body)
+	jobsResp.Body.Close()
+	if jobsResp.StatusCode != http.StatusOK || !strings.Contains(string(jobsBody), `"jobs":[]`) {
+		t.Fatalf("GET /v1/jobs = %d: %s", jobsResp.StatusCode, jobsBody)
+	}
+
+	// /mcp rejects unauthenticated and cross-origin requests.
+	unauthReq, _ := http.NewRequest(http.MethodPost, baseURL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize"}`))
+	unauthReq.Header.Set("Content-Type", "application/json")
+	unauthResp, err := client.Do(unauthReq)
+	if err != nil {
+		t.Fatalf("unauth /mcp: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, unauthResp.Body)
+	unauthResp.Body.Close()
+	if unauthResp.StatusCode != http.StatusUnauthorized || unauthResp.Header.Get("WWW-Authenticate") != "Bearer" {
+		t.Fatalf("expected 401 + WWW-Authenticate on /mcp, got %d (%q)", unauthResp.StatusCode, unauthResp.Header.Get("WWW-Authenticate"))
+	}
+
+	badOriginReq, _ := http.NewRequest(http.MethodPost, baseURL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize"}`))
+	badOriginReq.Header.Set("Content-Type", "application/json")
+	badOriginReq.Header.Set("Authorization", "Bearer "+token)
+	badOriginReq.Header.Set("Origin", "https://attacker.invalid")
+	badOriginResp, _ := client.Do(badOriginReq)
+	_, _ = io.Copy(io.Discard, badOriginResp.Body)
+	badOriginResp.Body.Close()
+	if badOriginResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-origin /mcp, got %d", badOriginResp.StatusCode)
+	}
+
+	// Authorized MCP flow: initialize -> notifications/initialized -> ping -> tools/call(list_jobs).
+	doMCP := func(sid, payload string) (*http.Response, string) {
+		req, _ := http.NewRequest(http.MethodPost, baseURL+"/mcp", strings.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		if sid != "" {
+			req.Header.Set(mcp.HeaderSessionID, sid)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("POST /mcp: %v", err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		return resp, string(b)
+	}
+
+	initResp, initBody := doMCP("", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}`)
+	if initResp.StatusCode != http.StatusOK || !strings.Contains(initBody, `"protocolVersion":"2025-11-25"`) {
+		t.Fatalf("MCP initialize failed: %d %s", initResp.StatusCode, initBody)
+	}
+	sid := initResp.Header.Get(mcp.HeaderSessionID)
+	if sid == "" {
+		t.Fatal("missing Mcp-Session-Id from /mcp initialize")
+	}
+
+	nResp, _ := doMCP(sid, `{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	if nResp.StatusCode != http.StatusAccepted {
+		t.Fatalf("notifications/initialized status = %d", nResp.StatusCode)
+	}
+
+	pingResp, pingBody := doMCP(sid, `{"jsonrpc":"2.0","id":2,"method":"ping"}`)
+	if pingResp.StatusCode != http.StatusOK || !strings.Contains(pingBody, `"result":{}`) {
+		t.Fatalf("MCP ping failed: %d %s", pingResp.StatusCode, pingBody)
+	}
+
+	listJobsResp, listJobsBody := doMCP(sid, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_jobs","arguments":{}}}`)
+	if listJobsResp.StatusCode != http.StatusOK || !strings.Contains(listJobsBody, `"isError":false`) || !strings.Contains(listJobsBody, `"jobs":[]`) {
+		t.Fatalf("MCP list_jobs failed: %d %s", listJobsResp.StatusCode, listJobsBody)
+	}
+
+	// Clean shutdown releases owner.guard on jobsDir.
+	shutReq, _ := http.NewRequest(http.MethodPost, baseURL+"/api/shutdown", strings.NewReader(`{}`))
+	shutReq.Header.Set(auth.APITokenHeader, token)
+	shutReq.Header.Set("Content-Type", "application/json")
+	shutResp, err := client.Do(shutReq)
+	if err != nil {
+		t.Fatalf("POST /api/shutdown: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, shutResp.Body)
+	shutResp.Body.Close()
+	if shutResp.StatusCode != http.StatusOK {
+		t.Fatalf("shutdown status = %d", shutResp.StatusCode)
+	}
+
+	select {
+	case err := <-errCh:
+		if err != nil {
+			t.Fatalf("runServe error: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for native runServe exit")
+	}
+
+	// Verify owner.guard was released cleanly by opening a fresh Manager on jobsDir.
+	reopen, err := jobs.NewManager(jobs.ManagerOptions{JobsDir: jobsDir, Allowed: []string{allowedDir}})
+	if err != nil {
+		t.Fatalf("expected owner.guard released after shutdown, got: %v", err)
+	}
+	_ = reopen.Close(context.Background())
 }

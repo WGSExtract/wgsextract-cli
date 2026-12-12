@@ -254,6 +254,37 @@ func (m *Manager) RecoveredIDs() []string { return m.history.RecoveredIDs() }
 // HistoryUsage reports saved history count, byte footprint, and retention policy.
 func (m *Manager) HistoryUsage() JobHistoryUsage { return m.history.Usage() }
 
+// Allowed returns a defensive copy of the configured allowed roots, preserving nil (unrestricted)
+// vs non-nil empty []string{} (deny all).
+func (m *Manager) Allowed() []string {
+	if m.opts.Allowed == nil {
+		return nil
+	}
+	cp := make([]string, len(m.opts.Allowed))
+	copy(cp, m.opts.Allowed)
+	return cp
+}
+
+// ConfigPath returns the configured config.toml path forwarded to workers and preflight.
+func (m *Manager) ConfigPath() string { return m.opts.ConfigPath }
+
+// DefaultOutdir returns the configured default output directory.
+func (m *Manager) DefaultOutdir() string { return m.opts.DefaultOutdir }
+
+// PreflightContext constructs a PreflightContext reflecting this manager's settings,
+// preserving nil vs non-nil empty Allowed semantics.
+func (m *Manager) PreflightContext(allowDestructive, allowRefRemoval bool) PreflightContext {
+	return PreflightContext{
+		Allowed:               m.Allowed(),
+		AllowDestructive:      allowDestructive,
+		AllowReferenceRemoval: allowRefRemoval,
+		ConfigPath:            m.opts.ConfigPath,
+		DefaultOutdir:         m.opts.DefaultOutdir,
+		JobsDir:               m.jobsDir,
+		WorkingCopyOverrides:  cloneMap(m.opts.WorkingCopyOverrides),
+	}
+}
+
 // Submit validates, persists, queues (or immediately starts for queries), and returns the job snapshot.
 func (m *Manager) Submit(req SubmitRequest) (*JobSnapshot, error) {
 	if strings.TrimSpace(req.Op) == "" {

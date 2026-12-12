@@ -18,6 +18,7 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobserver"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/mcp"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/opener"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
@@ -132,6 +133,20 @@ type Config struct {
 	// NativeJobManager optionally supplies the Phase 2 native Go job manager + SSE EventHub.
 	// When non-nil, job listing/detail/cancel/log/history/SSE routes are served natively in Go.
 	NativeJobManager *jobs.Manager
+	// PreflightEvaluator optionally supplies Phase 2 operation catalog, estimation, and preflight delegation.
+	// When set alongside NativeJobManager, /v1/ops, /v1/operations, /v1/ops/{op}, and /v1/estimate are served natively.
+	PreflightEvaluator jobs.PreflightEvaluator
+	// PreflightAllowed optionally overrides allowed roots passed to PreflightEvaluator and Go admission checks.
+	// Preserves nil (inherit from NativeJobManager) vs non-nil empty []string{} (deny all).
+	PreflightAllowed []string
+	// AllowDestructive permits destructive operations in native ops and MCP modes.
+	AllowDestructive bool
+	// MCPEnabled enables the native Go Streamable HTTP JSON-RPC 2.0 endpoint at /mcp.
+	MCPEnabled bool
+	// MCPAllowJobs enables mutating job tools and cancel_job on /mcp (read-only queries only when false).
+	MCPAllowJobs bool
+	// MCPToken optionally sets the bearer token for /mcp (defaults to APIToken when empty).
+	MCPToken string
 	// SSEKeepalive optionally overrides the SSE heartbeat keepalive interval (defaults to 15s).
 	SSEKeepalive time.Duration
 	// SSEWriteTimeout optionally overrides individual SSE frame write deadlines (defaults to 5s).
@@ -305,6 +320,10 @@ type Server struct {
 	resultReadersMu   sync.Mutex
 	resultReadersCond *sync.Cond
 	resultReaders     map[uint64]int
+
+	preflight  jobs.PreflightEvaluator
+	mcpHandler *mcp.Handler
+	mcpToken   string
 
 	workspaceMu sync.RWMutex
 	workspace   workspaceSnapshot
@@ -511,6 +530,29 @@ func New(cfg Config) (*Server, error) {
 		s.activeDestructiveAllowed = &v
 	}
 	s.listenPort.Store(int64(cfg.ListenPort))
+	s.preflight = cfg.PreflightEvaluator
+	if cfg.MCPEnabled {
+		mcpToken := strings.TrimSpace(cfg.MCPToken)
+		if mcpToken == "" {
+			mcpToken = cfg.APIToken
+		}
+		s.mcpToken = mcpToken
+		s.mcpHandler = mcp.NewHandler(mcp.Config{
+			Manager: cfg.NativeJobManager,
+			ManagerProvider: func() *jobs.Manager {
+				return s.snapshotWorkspace().nativeJobs
+			},
+			Preflight: cfg.PreflightEvaluator,
+			ContextProvider: func() jobs.PreflightContext {
+				ws := s.snapshotWorkspace()
+				return s.buildPreflightContext(ws.nativeJobs, true)
+			},
+			AllowJobs:        cfg.MCPAllowJobs,
+			AllowDestructive: cfg.AllowDestructive,
+			Version:          cfg.CLIVersion,
+			MaxBodyBytes:     cfg.MaxBodyBytes,
+		})
+	}
 	s.remoteListener = NewRemoteListener(RemoteListenerOptions{
 		GetDesktopPort:    s.ListenPort,
 		Handler:           s.Handler(),
@@ -526,6 +568,9 @@ func New(cfg Config) (*Server, error) {
 func (s *Server) Close() error {
 	if s.remoteListener != nil {
 		s.remoteListener.Stop()
+	}
+	if s.mcpHandler != nil {
+		s.mcpHandler.Close()
 	}
 	s.sessions.DestroyActiveStreams()
 	s.serverCancel()
@@ -870,6 +915,12 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
+
+	// Native MCP Streamable HTTP JSON-RPC endpoint (strictly loopback-only, Bearer token auth).
+	if pathname == "/mcp" {
+		s.handleMCP(w, r, listenPort, remoteListenerReq)
 		return
 	}
 

@@ -76,11 +76,35 @@ func (s Status) IsFinished() bool {
 	}
 }
 
+// OnlineOnlyDisclosure matches OnlineOnlyDisclosure in src/wgsextract_cli/server/transport.py.
+type OnlineOnlyDisclosure struct {
+	Files      []string `json:"files"`
+	References []string `json:"references"`
+	Digest     string   `json:"digest"`
+}
+
+// Clone returns a deep copy of d with non-nil Files and References slices.
+func (d *OnlineOnlyDisclosure) Clone() *OnlineOnlyDisclosure {
+	if d == nil {
+		return nil
+	}
+	files := make([]string, len(d.Files))
+	copy(files, d.Files)
+	refs := make([]string, len(d.References))
+	copy(refs, d.References)
+	return &OnlineOnlyDisclosure{
+		Files:      files,
+		References: refs,
+		Digest:     d.Digest,
+	}
+}
+
 // RequestError represents a structured HTTP-mappable error returned by job operations.
 type RequestError struct {
-	Status  int
-	Code    string
-	Message string
+	Status     int
+	Code       string
+	Message    string
+	OnlineOnly *OnlineOnlyDisclosure
 }
 
 func (e *RequestError) Error() string {
@@ -88,6 +112,32 @@ func (e *RequestError) Error() string {
 		return ""
 	}
 	return e.Message
+}
+
+// ToPayload returns the wire JSON map matching RequestError.to_dict() / OnlineOnlyRefused.to_dict().
+func (e *RequestError) ToPayload() map[string]any {
+	if e == nil {
+		return map[string]any{
+			"error": map[string]any{
+				"code":    "internal",
+				"message": "Internal server error.",
+			},
+		}
+	}
+	code := e.Code
+	if code == "" {
+		code = "internal"
+	}
+	payload := map[string]any{
+		"error": map[string]any{
+			"code":    code,
+			"message": e.Message,
+		},
+	}
+	if e.OnlineOnly != nil {
+		payload["online_only"] = e.OnlineOnly.Clone()
+	}
+	return payload
 }
 
 // WorkingCopyUsage reports temporary working-copy disk usage metrics from worker progress.

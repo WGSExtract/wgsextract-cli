@@ -254,8 +254,11 @@ func (s *Server) handleV1Proxy(w http.ResponseWriter, r *http.Request, info requ
 		}
 	}
 
-	// Phase 2 native Go job manager & SSE hub routes (when configured).
+	// Phase 2 native Go job manager, SSE hub, and operations/preflight routes (when configured).
 	if s.handleNativeV1Jobs(w, r, info) {
+		return
+	}
+	if s.handleNativeV1Ops(w, r, info) {
 		return
 	}
 

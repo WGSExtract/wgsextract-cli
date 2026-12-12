@@ -1,0 +1,350 @@
+package jobs
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestComputeOnlineOnlyDigestMatchesPythonGoldenVectors(t *testing.T) {
+	// Golden digests generated directly by src/wgsextract_cli/server/online_only_approval.py:
+	//   online_only_digest(files, unconfirmed_references)
+	cases := []struct {
+		name string
+		keys []string
+		want string
+	}{
+		{
+			name: "single",
+			keys: []string{"/data/sample.bam"},
+			want: "ace565d8aa6ee5911617a76c94a8ace929a324ad9c6123190e0ea3a98d7a36db",
+		},
+		{
+			name: "multi_sorted_dedup_with_unconfirmed_ref",
+			keys: []string{
+				"/data/b.bam",
+				"/data/a.bam",
+				"/data/a.bam",
+				UnconfirmedReferencePrefix + "/refs/lib",
+			},
+			want: "e1b8137d485edb2806ab33b7e99ca2c7ce4af6b3ee35c09d5721dc3e535d30b9",
+		},
+		{
+			name: "unicode_bmp_and_surrogate_pair",
+			keys: []string{"/data/caf\u00e9_\U0001f9ec.bam"},
+			want: "583eeb25546fd34020a5cfca1479e907f0035b12a0bd6f4281fe6f8b8e25276e",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ComputeOnlineOnlyDigest(tc.keys)
+			if got != tc.want {
+				t.Fatalf("ComputeOnlineOnlyDigest(%q) = %s, want %s", tc.keys, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPreflightContextAllowedJSONPreservation(t *testing.T) {
+	cases := []struct {
+		name     string
+		allowed  []string
+		wantFrag string
+	}{
+		{name: "nil_unrestricted", allowed: nil, wantFrag: `"allowed":null`},
+		{name: "empty_deny_all", allowed: []string{}, wantFrag: `"allowed":[]`},
+		{name: "populated", allowed: []string{"/safe/dir"}, wantFrag: `"allowed":["/safe/dir"]`},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pctx := PreflightContext{Allowed: tc.allowed}
+			cloned := pctx.Clone()
+			raw, err := json.Marshal(cloned)
+			if err != nil {
+				t.Fatalf("marshal PreflightContext: %v", err)
+			}
+			if !strings.Contains(string(raw), tc.wantFrag) {
+				t.Fatalf("JSON %s missing %s", raw, tc.wantFrag)
+			}
+		})
+	}
+}
+
+func TestValidateSubmissionAdmissionOptionBPathAndWritability(t *testing.T) {
+	base := t.TempDir()
+	allowedDir := filepath.Join(base, "allowed")
+	outsideDir := filepath.Join(base, "outside")
+	if err := os.MkdirAll(allowedDir, 0o755); err != nil {
+		t.Fatalf("mkdir allowed: %v", err)
+	}
+	if err := os.MkdirAll(outsideDir, 0o755); err != nil {
+		t.Fatalf("mkdir outside: %v", err)
+	}
+	inFile := filepath.Join(allowedDir, "sample.bam")
+	if err := os.WriteFile(inFile, []byte("bam"), 0o600); err != nil {
+		t.Fatalf("write input: %v", err)
+	}
+
+	// 1. Non-nil empty Allowed: []string{} MUST fail closed with 403 path_not_allowed.
+	_, err := ValidateSubmissionAdmission(&PreparedSubmission{
+		Op:           "info/coverage-sample",
+		Kind:         KindJob,
+		Params:       map[string]any{"input": inFile, "outdir": allowedDir},
+		Outdir:       allowedDir,
+		WriteFolders: []string{allowedDir},
+	}, PreflightContext{Allowed: []string{}}, false, "")
+	assertRequestError(t, err, http.StatusForbidden, "path_not_allowed")
+
+	// 2. Input or output outside Allowed -> 403 path_not_allowed.
+	_, err = ValidateSubmissionAdmission(&PreparedSubmission{
+		Op:           "info/coverage-sample",
+		Kind:         KindJob,
+		Params:       map[string]any{"input": filepath.Join(outsideDir, "other.bam"), "outdir": allowedDir},
+		Outdir:       allowedDir,
+		WriteFolders: []string{allowedDir},
+	}, PreflightContext{Allowed: []string{allowedDir}}, false, "")
+	assertRequestError(t, err, http.StatusForbidden, "path_not_allowed")
+
+	_, err = ValidateSubmissionAdmission(&PreparedSubmission{
+		Op:           "info/coverage-sample",
+		Kind:         KindJob,
+		Params:       map[string]any{"input": inFile, "outdir": outsideDir},
+		Outdir:       outsideDir,
+		WriteFolders: []string{outsideDir},
+	}, PreflightContext{Allowed: []string{allowedDir}}, false, "")
+	assertRequestError(t, err, http.StatusForbidden, "path_not_allowed")
+
+	// 3. Relative path or parent traversal -> 400 usage.
+	_, err = ValidateSubmissionAdmission(&PreparedSubmission{
+		Op:     "info/coverage-sample",
+		Kind:   KindQuery,
+		Params: map[string]any{"input": "relative.bam"},
+	}, PreflightContext{Allowed: []string{allowedDir}}, false, "")
+	assertRequestError(t, err, http.StatusBadRequest, "usage")
+
+	_, err = ValidateSubmissionAdmission(&PreparedSubmission{
+		Op:     "info/coverage-sample",
+		Kind:   KindQuery,
+		Params: map[string]any{"input": allowedDir + string(os.PathSeparator) + ".." + string(os.PathSeparator) + "outside" + string(os.PathSeparator) + "x.bam"},
+	}, PreflightContext{Allowed: []string{allowedDir}}, false, "")
+	assertRequestError(t, err, http.StatusBadRequest, "usage")
+
+	// 4. Option B (#2616): output path pointing to a regular file inside Allowed -> 403 output_not_writable.
+	notADir := filepath.Join(allowedDir, "regular-file")
+	if err := os.WriteFile(notADir, []byte("x"), 0o600); err != nil {
+		t.Fatalf("write regular-file: %v", err)
+	}
+	_, err = ValidateSubmissionAdmission(&PreparedSubmission{
+		Op:           "call/small",
+		Kind:         KindJob,
+		Params:       map[string]any{"input": inFile, "outdir": notADir},
+		Outdir:       notADir,
+		WriteFolders: []string{notADir},
+	}, PreflightContext{Allowed: []string{allowedDir}}, false, "")
+	assertRequestError(t, err, http.StatusForbidden, "output_not_writable")
+
+	// 5. Option B (#2616): read-only output directory inside Allowed -> 403 output_not_writable (Unix).
+	if runtime.GOOS != "windows" {
+		roDir := filepath.Join(allowedDir, "readonly")
+		if err := os.MkdirAll(roDir, 0o755); err != nil {
+			t.Fatalf("mkdir roDir: %v", err)
+		}
+		if err := os.Chmod(roDir, 0o500); err != nil {
+			t.Fatalf("chmod roDir: %v", err)
+		}
+		defer os.Chmod(roDir, 0o700)
+
+		_, err = ValidateSubmissionAdmission(&PreparedSubmission{
+			Op:           "call/small",
+			Kind:         KindJob,
+			Params:       map[string]any{"input": inFile, "outdir": roDir},
+			Outdir:       roDir,
+			WriteFolders: []string{roDir},
+		}, PreflightContext{Allowed: []string{allowedDir}}, false, "")
+		assertRequestError(t, err, http.StatusForbidden, "output_not_writable")
+
+		// Symlink inside Allowed escaping to outsideDir -> 403 path_not_allowed.
+		escLink := filepath.Join(allowedDir, "escape")
+		if err := os.Symlink(outsideDir, escLink); err == nil {
+			_, err = ValidateSubmissionAdmission(&PreparedSubmission{
+				Op:           "call/small",
+				Kind:         KindJob,
+				Params:       map[string]any{"input": inFile, "outdir": escLink},
+				Outdir:       escLink,
+				WriteFolders: []string{escLink},
+			}, PreflightContext{Allowed: []string{allowedDir}}, false, "")
+			assertRequestError(t, err, http.StatusForbidden, "path_not_allowed")
+		}
+	}
+
+	// 6. Valid writable output directory inside Allowed succeeds.
+	validOut := filepath.Join(allowedDir, "out", "sub")
+	approved, err := ValidateSubmissionAdmission(&PreparedSubmission{
+		Op:           "call/small",
+		Kind:         KindJob,
+		Params:       map[string]any{"input": inFile, "outdir": validOut},
+		Outdir:       validOut,
+		WriteFolders: []string{validOut},
+	}, PreflightContext{Allowed: []string{allowedDir}}, false, "")
+	if err != nil {
+		t.Fatalf("expected valid submission to pass, got: %v", err)
+	}
+	if len(approved) != 0 {
+		t.Fatalf("expected no approved online-only keys, got %v", approved)
+	}
+}
+
+func TestValidateSubmissionAdmissionOnlineOnly409DisclosureAndDigest(t *testing.T) {
+	allowedDir := t.TempDir()
+	inFile := filepath.Join(allowedDir, "cloud.bam")
+	outDir := filepath.Join(allowedDir, "out")
+
+	sub := &PreparedSubmission{
+		Op:              "info/coverage-sample",
+		Kind:            KindJob,
+		Params:          map[string]any{"input": inFile, "outdir": outDir},
+		Outdir:          outDir,
+		WriteFolders:    []string{outDir},
+		OnlineOnlyFiles: []string{"cloud.bam"},
+		OnlineOnlyKeys:  []string{inFile},
+	}
+	pctx := PreflightContext{Allowed: []string{allowedDir}}
+	wantDigest := ComputeOnlineOnlyDigest([]string{inFile})
+
+	// 1. Without approval -> 409 file_online_only with disclosure and digest.
+	_, err := ValidateSubmissionAdmission(sub, pctx, false, "")
+	var reqErr *RequestError
+	if !errors.As(err, &reqErr) || reqErr.Status != http.StatusConflict || reqErr.Code != "file_online_only" {
+		t.Fatalf("expected 409 file_online_only, got %#v", err)
+	}
+	if reqErr.OnlineOnly == nil || reqErr.OnlineOnly.Digest != wantDigest {
+		t.Fatalf("unexpected online_only disclosure: %+v, want digest %s", reqErr.OnlineOnly, wantDigest)
+	}
+	if len(reqErr.OnlineOnly.Files) != 1 || reqErr.OnlineOnly.Files[0] != "cloud.bam" {
+		t.Fatalf("unexpected online_only files: %+v", reqErr.OnlineOnly.Files)
+	}
+	if reqErr.OnlineOnly.References == nil || len(reqErr.OnlineOnly.References) != 0 {
+		t.Fatalf("expected non-nil empty references slice, got %#v", reqErr.OnlineOnly.References)
+	}
+
+	// 2. With allow_online_only=true but mismatched digest -> 409 with "changed" wording.
+	_, err = ValidateSubmissionAdmission(sub, pctx, true, strings.Repeat("0", 64))
+	if !errors.As(err, &reqErr) || reqErr.Status != http.StatusConflict || reqErr.Code != "file_online_only" {
+		t.Fatalf("expected 409 on mismatched digest, got %#v", err)
+	}
+	if !strings.Contains(reqErr.Message, "changed since they were approved") {
+		t.Fatalf("expected changed message, got %q", reqErr.Message)
+	}
+
+	// 3. With allow_online_only=true and exact digest -> approved keys returned!
+	approved, err := ValidateSubmissionAdmission(sub, pctx, true, wantDigest)
+	if err != nil {
+		t.Fatalf("expected valid digest to succeed, got: %v", err)
+	}
+	if len(approved) != 1 || approved[0] != inFile {
+		t.Fatalf("expected approved key [%s], got %v", inFile, approved)
+	}
+
+	// 4. Unconfirmed reference only -> 409 reference_unconfirmed.
+	refSub := &PreparedSubmission{
+		Op:                       "call/small",
+		Kind:                     KindJob,
+		Params:                   map[string]any{"outdir": outDir},
+		Outdir:                   outDir,
+		WriteFolders:             []string{outDir},
+		UnconfirmedReferences:    []string{"genomes"},
+		UnconfirmedReferenceKeys: []string{filepath.Join(allowedDir, "genomes")},
+	}
+	_, err = ValidateSubmissionAdmission(refSub, pctx, false, "")
+	if !errors.As(err, &reqErr) || reqErr.Status != http.StatusConflict || reqErr.Code != "reference_unconfirmed" {
+		t.Fatalf("expected 409 reference_unconfirmed, got %#v", err)
+	}
+	if reqErr.OnlineOnly == nil || reqErr.OnlineOnly.Files == nil || len(reqErr.OnlineOnly.Files) != 0 {
+		t.Fatalf("expected non-nil empty files slice, got %+v", reqErr.OnlineOnly)
+	}
+	if len(reqErr.OnlineOnly.References) != 1 || reqErr.OnlineOnly.References[0] != "genomes" {
+		t.Fatalf("unexpected references: %+v", reqErr.OnlineOnly.References)
+	}
+}
+
+func TestPythonPreflightEvaluatorSubprocessProtocolAndEnvScrubbing(t *testing.T) {
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 not found on PATH")
+	}
+
+	// Inline mock bridge script verifies stdin JSON ("allowed":[]), secret env scrubbing, and structured responses.
+	mockScript := `import json, os, sys
+req = json.loads(sys.stdin.read())
+assert "GFC_API_TOKEN" not in os.environ, "GFC_API_TOKEN leaked"
+assert "GFC_UPSTREAM_TOKEN" not in os.environ, "GFC_UPSTREAM_TOKEN leaked"
+action = req["action"]
+if action == "list_ops":
+    allowed = req["context"]["allowed"]
+    assert allowed == [] and isinstance(allowed, list), f"expected empty list, got {allowed!r}"
+    print(json.dumps({"ok": True, "data": [{"op": "info/bam", "tool_name": "info_bam", "command": "info bam", "kind": "query", "summary": "Inspect BAM", "certification": "tested"}]}))
+elif action == "prepare" and req["op"] == "bad/path":
+    print(json.dumps({"ok": False, "error": {"status": 403, "code": "path_not_allowed", "message": "outside allowed"}}))
+elif action == "estimate":
+    print(json.dumps({"ok": True, "data": {"ready": True, "params": req["params"], "diagnostics": []}}))
+else:
+    print(json.dumps({"ok": False, "error": {"status": 404, "code": "unknown_op", "message": "not found"}}))
+`
+
+	t.Setenv("GFC_API_TOKEN", "secret-api-token-must-be-scrubbed")
+	t.Setenv("GFC_UPSTREAM_TOKEN", "secret-upstream-token-must-be-scrubbed")
+
+	eval := &PythonPreflightEvaluator{
+		Executable: py,
+		Args:       []string{"-c", mockScript},
+		Timeout:    5 * time.Second,
+	}
+
+	ops, err := eval.ListOperations(context.Background(), PreflightContext{Allowed: []string{}})
+	if err != nil {
+		t.Fatalf("ListOperations: %v", err)
+	}
+	if len(ops) != 1 || ops[0].Op != "info/bam" {
+		t.Fatalf("unexpected ops: %+v", ops)
+	}
+
+	_, err = eval.PrepareSubmission(context.Background(), PrepareRequest{
+		Op:      "bad/path",
+		Params:  map[string]any{},
+		Context: PreflightContext{Allowed: []string{}},
+	})
+	assertRequestError(t, err, http.StatusForbidden, "path_not_allowed")
+
+	est, err := eval.Estimate(context.Background(), EstimateRequest{
+		Op:      "info/bam",
+		Params:  map[string]any{"network": "off"},
+		Context: PreflightContext{Allowed: []string{}},
+	})
+	if err != nil {
+		t.Fatalf("Estimate: %v", err)
+	}
+	if ready, _ := est["ready"].(bool); !ready {
+		t.Fatalf("expected ready=true, got %+v", est)
+	}
+}
+
+func assertRequestError(t *testing.T, err error, wantStatus int, wantCode string) {
+	t.Helper()
+	var reqErr *RequestError
+	if !errors.As(err, &reqErr) {
+		t.Fatalf("expected *RequestError(%d, %s), got %T (%v)", wantStatus, wantCode, err, err)
+	}
+	if reqErr.Status != wantStatus || reqErr.Code != wantCode {
+		t.Fatalf("got RequestError(%d, %q, %q), want (%d, %q)", reqErr.Status, reqErr.Code, reqErr.Message, wantStatus, wantCode)
+	}
+}

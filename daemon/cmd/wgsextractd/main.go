@@ -18,13 +18,66 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/pelletier/go-toml/v2"
+
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/hts"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobserver"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/server"
 )
+
+type multiStringFlag []string
+
+func (m *multiStringFlag) String() string {
+	return strings.Join(*m, ",")
+}
+
+func (m *multiStringFlag) Set(value string) error {
+	if trimmed := strings.TrimSpace(value); trimmed != "" {
+		*m = append(*m, trimmed)
+	}
+	return nil
+}
+
+func readAllowedPathsFromConfig(configPath string) []string {
+	if configPath == "" {
+		return []string{}
+	}
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		return []string{}
+	}
+	var doc map[string]any
+	if err := toml.Unmarshal(raw, &doc); err != nil || doc == nil {
+		return []string{}
+	}
+	val, ok := doc["server_allowed_paths"]
+	if !ok || val == nil {
+		return []string{}
+	}
+	switch typed := val.(type) {
+	case string:
+		if trimmed := strings.TrimSpace(typed); trimmed != "" {
+			return []string{trimmed}
+		}
+		return []string{}
+	case []any:
+		out := make([]string, 0, len(typed))
+		for _, item := range typed {
+			if s, ok := item.(string); ok {
+				if trimmed := strings.TrimSpace(s); trimmed != "" {
+					out = append(out, trimmed)
+				}
+			}
+		}
+		return out
+	default:
+		return []string{}
+	}
+}
 
 func main() {
 	if len(os.Args) > 1 {
@@ -119,6 +172,14 @@ func runServe(args []string) error {
 	viewerFiles := fs.Bool("viewer-files", false, "enable confined /v1/viewer-file byte-range serving")
 	manageJobServer := fs.Bool("manage-job-server", false, "spawn and manage the bundle manifest's Python job server lifecycle")
 	resourcesDir := fs.String("resources-dir", "", "optional directory containing BuiltinStrings/ and BuiltinIconMap/")
+	nativeJobs := fs.Bool("native-jobs", false, "enable Phase 2 native Go job manager, SSE hub, and operation preflight routes")
+	jobsDirFlag := fs.String("jobs-dir", "", "directory storing persistent wgsextract.job/1 records and logs for --native-jobs")
+	mcpEnabled := fs.Bool("mcp", false, "enable native Go MCP Streamable HTTP JSON-RPC endpoint at /mcp")
+	mcpAllowJobs := fs.Bool("mcp-allow-jobs", false, "allow mutating job tools and cancel_job over /mcp")
+	allowDestructive := fs.Bool("allow-destructive", false, "allow destructive operations in native ops and MCP modes")
+	pythonBin := fs.String("python", "", "Python executable path for worker.py and preflight delegation (defaults to python3)")
+	var allowedFlags multiStringFlag
+	fs.Var(&allowedFlags, "allow", "allowed path root for native jobs, preflight, and MCP (repeatable)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -224,6 +285,68 @@ func runServe(args []string) error {
 		}
 	}
 
+	var (
+		nativeJobMgr       *jobs.Manager
+		preflightEvaluator jobs.PreflightEvaluator
+		nativeAllowed      []string
+	)
+	resolvedJobsDir := strings.TrimSpace(*jobsDirFlag)
+	if resolvedJobsDir == "" {
+		if *workspaceDir != "" {
+			resolvedJobsDir = filepath.Join(*workspaceDir, "server", "jobs")
+		} else if *appSupportDir != "" {
+			resolvedJobsDir = filepath.Join(*appSupportDir, "server", "jobs")
+		}
+	}
+
+	effectiveCfgPath := *configFile
+	if effectiveCfgPath == "" && *workspaceDir != "" {
+		effectiveCfgPath = filepath.Join(*workspaceDir, "config.toml")
+	}
+
+	wantNativeJobs := *nativeJobs || (*mcpEnabled && resolvedJobsDir != "")
+	if *nativeJobs && resolvedJobsDir == "" {
+		return errors.New("--native-jobs requires --jobs-dir, --workspace-dir, or --app-support-dir")
+	}
+
+	if wantNativeJobs || *mcpEnabled {
+		if len(allowedFlags) > 0 {
+			nativeAllowed = append([]string{}, allowedFlags...)
+		} else {
+			// Fail closed with non-nil empty []string{} when no allowed paths are configured.
+			nativeAllowed = readAllowedPathsFromConfig(effectiveCfgPath)
+		}
+
+		pyExec := strings.TrimSpace(*pythonBin)
+		preflightEvaluator = &jobs.PythonPreflightEvaluator{
+			Executable: pyExec,
+		}
+		if wantNativeJobs {
+			var spawner jobs.WorkerSpawner
+			if pyExec != "" {
+				spawner = &jobs.ExecWorkerSpawner{
+					Executable: pyExec,
+					Args:       []string{"-m", "wgsextract_cli.server.worker"},
+				}
+			}
+			mgr, merr := jobs.NewManager(jobs.ManagerOptions{
+				JobsDir:    resolvedJobsDir,
+				ConfigPath: effectiveCfgPath,
+				Allowed:    nativeAllowed,
+				Spawner:    spawner,
+			})
+			if merr != nil {
+				return fmt.Errorf("init native job manager: %w", merr)
+			}
+			nativeJobMgr = mgr
+			defer func() {
+				closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
+				_ = nativeJobMgr.Close(closeCtx)
+				closeCancel()
+			}()
+		}
+	}
+
 	srv, err := server.New(server.Config{
 		APIToken:                   apiToken,
 		APITokenInjectedByLauncher: injectedByLauncher,
@@ -248,6 +371,12 @@ func runServe(args []string) error {
 		ProcessManager:             pm,
 		JobServerManager:           jobMgr,
 		ManageJobServer:            *manageJobServer,
+		NativeJobManager:           nativeJobMgr,
+		PreflightEvaluator:         preflightEvaluator,
+		PreflightAllowed:           nativeAllowed,
+		AllowDestructive:           *allowDestructive,
+		MCPEnabled:                 *mcpEnabled,
+		MCPAllowJobs:               *mcpAllowJobs,
 	})
 	if err != nil {
 		return err

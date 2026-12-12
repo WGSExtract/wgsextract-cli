@@ -62,6 +62,10 @@ func (s *Server) sseContext(r *http.Request, ws workspaceSnapshot) (context.Cont
 func writeJobsError(w http.ResponseWriter, err error, jobServerReq bool) {
 	var reqErr *jobs.RequestError
 	if errors.As(err, &reqErr) && reqErr != nil {
+		if reqErr.OnlineOnly != nil {
+			writeJSON(w, reqErr.Status, reqErr.ToPayload())
+			return
+		}
 		writeHTTPError(w, &auth.HTTPError{
 			Status:  reqErr.Status,
 			Code:    reqErr.Code,
