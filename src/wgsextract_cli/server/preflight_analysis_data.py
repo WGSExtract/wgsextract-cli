@@ -21,15 +21,8 @@ from wgsextract_cli.core import haplogrep_trees, online_only, read_scope
 from wgsextract_cli.core.builds import build_from_path, canonical_build
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
-from wgsextract_cli.core.microarray.targets import (
-    HG19_TO_HG38_CHAIN,
-    HG38_TO_HG19_CHAIN,
-    ChainSource,
-    missing_target_chains,
-)
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.ref_library.annotation_resolver import (
-    find_liftover_chain,
     resolve_annotation_track,
 )
 from wgsextract_cli.core.ref_library.assets import (
@@ -250,6 +243,8 @@ def _pgs_missing(params: HealthPgsParams) -> list[Asset]:
 
 
 def _liftover_missing(params: MicroarrayLiftoverParams) -> list[Asset]:
+    """Chains a RAW liftover needs but the library lacks. They ship with
+    reference bootstrap v1, so this blocks and points there (#2609)."""
     params = with_config_defaults(params)
     if params.targets or not params.input or not params.target:
         return []
@@ -277,21 +272,51 @@ def _liftover_missing(params: MicroarrayLiftoverParams) -> list[Asset]:
             source, _, _ = resolve_source_build(params, input_path)
     except WGSExtractError:
         return []
-    reflib, directories = liftover_library(params)
+    _reflib, directories = liftover_library(params)
     status = raw_liftover_chains.target_status(source, target, directories)
-    if status.state != "download":
+    if status.state != "missing":
         return []
-    return [
-        Asset(
-            chain.name,
-            tuple(chain.urls),
-            reflib,
-            "analysis",
-            "microarray/liftover",
-            "LiftOver chains",
-        )
-        for chain in status.missing
-    ]
+    return [Asset(raw_liftover_chains.missing_chains_message(status, source))]
+
+
+def _microarray_bootstrap_missing(
+    params: MicroarrayParams, root: str, resource_roots: list[str], build: str | None
+) -> list[Asset]:
+    """A vendor-kit run needs reference bootstrap v1's templates, targets and
+    chains, and an hg38 AADR run its GRCh37->GRCh38 chain. Nothing is
+    downloaded for them: the run is blocked until ``ref bootstrap`` (#2609)."""
+    from wgsextract_cli.core.liftover_chains import MISSING_CHAIN_HINT
+    from wgsextract_cli.core.microarray.aadr import (
+        aadr_panel,
+        find_installed_aadr_chain,
+    )
+    from wgsextract_cli.core.ref_library.processing import require_bootstrap_major
+
+    keys = [key.strip() for key in params.formats.split(",") if key.strip()]
+    if not params.ref_vcf_tab and any(aadr_panel(key) is None for key in keys):
+        try:
+            require_bootstrap_major(root, "Microarray generation")
+        except UsageError as error:
+            return [_bootstrap_asset(str(error))]
+    resolved = canonical_build(build) if build else None
+    if (
+        resolved == "hg38"
+        and any(aadr_panel(key) for key in keys)
+        and find_installed_aadr_chain(resolved, resource_roots, exists=_present) is None
+    ):
+        return [
+            _bootstrap_asset(
+                "AADR exports on GRCh38 need the reference bootstrap's "
+                f"GRCh37->GRCh38 liftOver chain. {MISSING_CHAIN_HINT}",
+            )
+        ]
+    return []
+
+
+def _bootstrap_asset(label: str) -> Asset:
+    """Missing bootstrap data: the label says to run `ref bootstrap`; a
+    microarray run never downloads it (#2609)."""
+    return Asset(label.rstrip("."))
 
 
 # track -> (display label, supported builds, whether ref installer takes --build)
@@ -552,7 +577,6 @@ def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
         from wgsextract_cli.core.microarray.aadr import (
             aadr_panel,
             find_installed_aadr_2m,
-            find_installed_aadr_chain,
         )
 
         filled_micro = with_config_defaults(params)
@@ -560,58 +584,13 @@ def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
         roots = library_roots(filled_micro.ref)
         root = str(resolve_reference_library(roots.root))
         resource_roots = list(dict.fromkeys(d for d in (roots.beside_fasta, root) if d))
-        resolved_build = canonical_build(build) if build else None
+        # LiftOver chains and all-sites targets ship with reference bootstrap
+        # v1 (#2609): they block without a download; AADR 2M downloads.
+        missing.extend(
+            _microarray_bootstrap_missing(filled_micro, root, resource_roots, build)
+        )
         keys = [key.strip() for key in filled_micro.formats.split(",") if key.strip()]
         aadr_panels = [panel for key in keys if (panel := aadr_panel(key))]
-        legacy_keys = [key for key in keys if aadr_panel(key) is None]
-        legacy_requested = bool(legacy_keys)
-        if legacy_requested:
-            legacy_chains: list[ChainSource] = []
-            if (
-                resolved_build == "hg38"
-                and find_liftover_chain(resource_roots, resolved_build, exists=_present)
-                is None
-            ):
-                legacy_chains.append(HG38_TO_HG19_CHAIN)
-            if not filled_micro.ref_vcf_tab and resolved_build in ("hg19", "hg38"):
-                from wgsextract_cli.commands._microarray.outputs import (
-                    target_root as microarray_target_root,
-                )
-                from wgsextract_cli.commands._microarray.outputs import (
-                    template_search_roots,
-                )
-
-                scoped_roots = [
-                    str(d) for d in resource_roots if read_scope.may_follow(Path(d))
-                ]
-                template_roots = template_search_roots(roots.fasta, root, scoped=True)
-                target_root = str(
-                    resolve_reference_library(microarray_target_root(roots))
-                )
-                try:
-                    target_chains = missing_target_chains(
-                        target_root,
-                        resolved_build,
-                        legacy_keys,
-                        template_roots,
-                        scoped_roots,
-                    )
-                except UsageError:
-                    target_chains = []
-                for chain in target_chains:
-                    if chain not in legacy_chains:
-                        legacy_chains.append(chain)
-            for resource in legacy_chains:
-                missing.append(
-                    Asset(
-                        resource.name,
-                        tuple(resource.urls),
-                        root,
-                        "analysis",
-                        "microarray",
-                        "Microarray liftOver chains",
-                    )
-                )
         if aadr_panels:
             aadr_options = _resource_options(root)
             if "2m" in aadr_panels and (
@@ -628,44 +607,6 @@ def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
                         aadr_options,
                     )
                 )
-            if resolved_build == "hg38":
-                allow_analysis_chain = "2m" not in aadr_panels
-                outdir = (
-                    Path(filled_micro.outdir or filled_micro.input.parent)
-                    if filled_micro.input is not None
-                    else None
-                )
-                chain_installed = find_installed_aadr_chain(
-                    resolved_build,
-                    resource_roots,
-                    outdir=outdir if outdir and read_scope.may_follow(outdir) else None,
-                    allow_outdir=allow_analysis_chain,
-                    exists=_present,
-                )
-                if chain_installed is None:
-                    if allow_analysis_chain:
-                        missing.append(
-                            Asset(
-                                HG19_TO_HG38_CHAIN.name,
-                                tuple(HG19_TO_HG38_CHAIN.urls),
-                                outdir or root,
-                                "analysis",
-                                "microarray",
-                                "Microarray liftOver chain",
-                            )
-                        )
-                    else:
-                        missing.append(
-                            Asset(
-                                HG19_TO_HG38_CHAIN.name,
-                                tuple(HG19_TO_HG38_CHAIN.urls),
-                                root,
-                                "resource",
-                                "aadr",
-                                "AADR 2M SNP metadata",
-                                aadr_options,
-                            )
-                        )
         return missing
     else:
         return _annotation_missing(params, build)
@@ -724,6 +665,11 @@ def analysis_data_diagnostics(
                 severity = "warning" if (optional_track or skip_missing) else "error"
             else:
                 severity = "error"
+        elif name == "microarray":
+            # Only reference bootstrap data is missing; its label names the
+            # fix and nothing is downloaded (#2609).
+            hint = ""
+            severity = "error"
         else:
             if values.get("download") and not can_download:
                 hint = "The effective network policy blocks bulk downloads."
@@ -737,7 +683,7 @@ def analysis_data_diagnostics(
             "code": "analysis_data_missing",
             "field": field,
             "severity": severity,
-            "message": f"Missing local analysis data: {names}. {hint}",
+            "message": f"Missing local analysis data: {names}. {hint}".rstrip(),
         }
         if target is not None:
             row["download"] = target

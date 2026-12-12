@@ -83,7 +83,6 @@ def test_2110_preflight_identifies_missing_batch_assets_without_installing_them(
         for op, name in (
             ("lineage/mt", "Haplogrep tree"),
             ("lineage/y", "Yleaf"),
-            ("microarray", "hg38ToHg19.over.chain.gz"),
         ):
             status, body = client.request(
                 "POST",
@@ -360,17 +359,12 @@ def test_2202_preflight_and_review_cover_lineage_microarray_and_annotations(
     save_record(jobs_dir, failed_y.record())
 
     with _serve(tmp_path, [tmp_path], network="off") as client:
-        # Lineage, ancestry (including RAW kit), microarray, and liftover report analysis download targets.
+        # Lineage and ancestry (including RAW kit) report analysis download
+        # targets; microarray chains ship with the reference bootstrap (#2609).
         for op, req_params, expected_id in (
             ("lineage/mt", {"input": str(calls)}, "lineage/mt"),
             ("lineage/y", {"input": str(calls)}, "lineage/y"),
-            ("microarray", {"input": str(calls)}, "microarray"),
             ("ancestry/admixture", {"input": str(kit)}, "ancestry/admixture"),
-            (
-                "microarray/liftover",
-                {"input": str(kit), "source_build": "37", "target": "38"},
-                "microarray/liftover",
-            ),
         ):
             status, body = client.request(
                 "POST", "/estimate", {"op": op, "params": req_params}

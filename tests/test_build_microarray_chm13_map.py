@@ -317,13 +317,13 @@ def test_grch38_crosscheck_never_overrides_direct_mapping(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     lifters = {
-        "hg19ToHg38.over.chain.gz": _Lifter(
+        "GRCh37_to_GRCh38.chain.gz": _Lifter(
             {
                 ("chr1", 0): [("chr1", 10, "+", 1)],
                 ("chr1", 1): [("chr1", 11, "+", 1)],
             }
         ),
-        "hg38ToHg19.over.chain.gz": _Lifter(
+        "GRCh38_to_GRCh37.chain.gz": _Lifter(
             {
                 ("chr1", 10): [("chr1", 0, "+", 1)],
                 ("chr1", 11): [("chr1", 1, "+", 1)],

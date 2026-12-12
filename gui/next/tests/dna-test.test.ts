@@ -101,7 +101,6 @@ test("DNA-test export uses canonical format order and never opts into downloads"
   assert.deepEqual(dnaRequest(options), {
     input: "/samples/input.vcf.gz",
     formats: "all,myheritage_v3",
-    download: false,
     call_reasons: false,
     sample: "S2",
   });
@@ -110,7 +109,6 @@ test("DNA-test export uses canonical format order and never opts into downloads"
     {
       input: "C:\\genomes\\input.cram",
       formats: "all,myheritage_v3",
-      download: false,
       call_reasons: true,
       min_gq: 0,
     }
@@ -118,7 +116,6 @@ test("DNA-test export uses canonical format order and never opts into downloads"
   assert.deepEqual(dnaRequest({ input: "/samples/default.bam", ...defaultDnaOptions }), {
     input: "/samples/default.bam",
     formats: "all,23andme_v5,23andme_v35",
-    download: false,
     call_reasons: false,
   });
   for (const path of ["/samples/sample.dfna", "/samples/sample.dfna.gz", "/samples/sample.dfna.bgz"]) {
@@ -129,7 +126,6 @@ test("DNA-test export uses canonical format order and never opts into downloads"
       {
         input: path,
         formats: "all,myheritage_v3",
-        download: false,
         call_reasons: false,
       },
       path
@@ -149,7 +145,6 @@ test("#2201: AADR opt-in emits bundled panels offline, gates AADR 2M, and includ
     {
       input: "/samples/input.vcf.gz",
       formats: "aadr_ho,aadr_1240k",
-      download: false,
       call_reasons: false,
       sample: "S2",
       aadr_sample_id: "sample_01",
@@ -160,7 +155,6 @@ test("#2201: AADR opt-in emits bundled panels offline, gates AADR 2M, and includ
   assert.deepEqual(dnaRequest({ ...options, selected: ["aadr_2m"], aadr2mInstalled: true }), {
     input: "/samples/input.vcf.gz",
     formats: "aadr_2m",
-    download: false,
     call_reasons: false,
     sample: "S2",
   });
@@ -192,7 +186,6 @@ test("#2201: AADR sample label validation matches CLI rule and blocks invalid la
   assert.deepEqual(dnaRequest({ ...options, selected: ["aadr_1240k"], aadrSampleId: "  research_01  " }), {
     input: "/samples/input.vcf.gz",
     formats: "aadr_1240k",
-    download: false,
     call_reasons: false,
     sample: "S2",
     aadr_sample_id: "research_01",
@@ -202,7 +195,6 @@ test("#2201: AADR sample label validation matches CLI rule and blocks invalid la
   assert.deepEqual(dnaRequest({ ...options, selected: ["23andme_v5"], aadrSampleId: "research 01" }), {
     input: "/samples/input.vcf.gz",
     formats: "23andme_v5",
-    download: false,
     call_reasons: false,
     sample: "S2",
   });
@@ -315,7 +307,6 @@ test("#2201: batch microarray analysis uses the shared Classic recommended prese
   assert.deepEqual(microarray.params("/samples/person.bam"), {
     input: "/samples/person.bam",
     formats: "all,23andme_v5,23andme_v35",
-    download: false,
     call_reasons: false,
   });
 });

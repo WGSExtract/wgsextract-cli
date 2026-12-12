@@ -2,7 +2,8 @@
 
 YBrowse's own ``snps_hg19.vcf.gz`` (2017) is not used: its positions are the
 GRCh38 ones under a GRCh37 header (#1186). Instead each GRCh38 allele is placed
-with Ensembl's GRCh38->GRCh37 chain (or a chain the user supplies) and checked
+with Ensembl's GRCh38->GRCh37 chain as reference bootstrap v1 ships it (or a
+chain the user supplies) and checked
 against a GRCh37 FASTA. A site is kept only when the chain places it once, on
 Y, no other GRCh38 site lands on the same position, and the GRCh37 base is its
 REF (or its ALT: the alleles are swapped, AA kept). Every other site is
@@ -19,7 +20,10 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import TextIO
 
-from wgsextract_cli.core.network_policy import DownloadRequired
+from wgsextract_cli.core.liftover_chains import (
+    GRCH38_TO_GRCH37_CHAIN,
+    MISSING_CHAIN_HINT,
+)
 from wgsextract_cli.core.paths import append_suffix
 from wgsextract_cli.core.ref_library.assets import (
     read_fai_lengths,
@@ -49,8 +53,11 @@ from wgsextract_cli.core.ybrowse import Y_LENGTH as GRCH38_Y_LENGTH
 
 Y_LENGTH = 59_373_566
 CHR1_LENGTH = 249_250_621
-CHAIN_NAME = "GRCh38_to_GRCh37.chain.gz"
-CHAIN_STAGE = f".{CHAIN_NAME}.download"  # its download's staging file
+CHAIN_NAME = GRCH38_TO_GRCH37_CHAIN.name
+# Before bootstrap v1 this command downloaded Ensembl's file into ybrowse/;
+# only removal still names that copy and its staging file.
+LEGACY_CHAIN_STAGE = f".{CHAIN_NAME}.download"
+# Ensembl's upstream file, which the bootstrap's copy renames to chrN contigs.
 CHAIN_URL = "https://ftp.ensembl.org/pub/assembly_mapping/homo_sapiens/GRCh38_to_GRCh37.chain.gz"
 CHAIN_SHA256 = "6bee5bfdd6defc0fb2bd388ef51819c32bbfae1d3e7a3345aa5ebbdc3dd492b1"
 CHAIN_TERMS = (
@@ -82,24 +89,35 @@ _PINNED: dict[str, object] = {
     "url": CHAIN_URL,
     "terms": CHAIN_TERMS,
 }
+_BOOTSTRAP: dict[str, object] = {
+    "name": CHAIN_NAME,
+    "sha256": GRCH38_TO_GRCH37_CHAIN.sha256,
+    "kind": "reference-bootstrap",
+    "upstream_url": CHAIN_URL,
+    "upstream_sha256": CHAIN_SHA256,
+    "terms": CHAIN_TERMS,
+}
 
 
 def library_chain(library: Path) -> Path:
-    return library / "ybrowse" / CHAIN_NAME
+    """The bootstrap's GRCh38->GRCh37 chain in the library."""
+    return library / CHAIN_NAME
 
 
-def chain_staging_paths(library: Path) -> Iterator[Path]:
-    stage = library_chain(library).with_name(CHAIN_STAGE)
+def legacy_chain_paths(library: Path) -> Iterator[Path]:
+    """The chain copy and staging files this command downloaded before
+    bootstrap v1, which removal still clears."""
+    legacy = library / "ybrowse" / CHAIN_NAME
+    yield legacy
+    stage = legacy.with_name(LEGACY_CHAIN_STAGE)
     yield stage
     for suffix in (".partial", ".partial.source", ".partial.segments"):
         yield append_suffix(stage, suffix)
 
 
-def lift_chain(
-    library: Path, chain: Path | None, download: bool
-) -> tuple[Path, dict[str, object]]:
+def lift_chain(library: Path, chain: Path | None) -> tuple[Path, dict[str, object]]:
     """The chain to lift with and its provenance: ``chain`` when given, else
-    Ensembl's pinned chain in the library, fetched only when ``download``."""
+    the reference bootstrap's copy of Ensembl's chain."""
     if chain is not None:
         require_allowed_paths((chain,))
         if not chain.is_file():
@@ -107,35 +125,18 @@ def lift_chain(
         sha = file_sha256(chain)
         if sha == CHAIN_SHA256:
             return chain, {**_PINNED, "name": chain.name}
+        if sha == GRCH38_TO_GRCH37_CHAIN.sha256:
+            return chain, {**_BOOTSTRAP, "name": chain.name}
         return chain, {"name": chain.name, "sha256": sha, "kind": "user-supplied"}
     path = library_chain(library)
     require_allowed_paths((path,))
-    if not path.is_file():
-        if not download:
-            raise DownloadRequired(
-                f"Missing public reference data: Ensembl's GRCh38->GRCh37 chain "
-                f"({CHAIN_NAME}, 730 KB from ftp.ensembl.org). Rerun 'wgsextract "
-                "ref ybrowse --install --grch37 --download' to confirm the "
-                "download (only the public file is requested, never sample data), "
-                "or give a chain with --chain PATH."
-            )
-        from wgsextract_cli.core.ref_library.downloads import download_file
-
-        require_allowed_paths(chain_staging_paths(library))
-        path.parent.mkdir(parents=True, exist_ok=True)
-        staged = path.with_name(CHAIN_STAGE)
-        if not download_file(CHAIN_URL, str(staged), expected_sha256=CHAIN_SHA256):
-            raise WGSExtractError(
-                f"Could not download {CHAIN_NAME} from {CHAIN_URL} with its "
-                f"pinned SHA-256 {CHAIN_SHA256}."
-            )
-        staged.replace(path)
-    elif file_sha256(path) != CHAIN_SHA256:
+    if not path.is_file() or file_sha256(path) != GRCH38_TO_GRCH37_CHAIN.sha256:
         raise WGSExtractError(
-            f"{path} is not Ensembl's pinned {CHAIN_NAME} (SHA-256 {CHAIN_SHA256}). "
-            "Remove it and rerun with --download, or give a chain with --chain PATH."
+            f"The reference library has no pinned {CHAIN_NAME} (Ensembl's "
+            f"GRCh38->GRCh37 chain). {MISSING_CHAIN_HINT} Or give a chain with "
+            "--chain PATH."
         )
-    return path, dict(_PINNED)
+    return path, dict(_BOOTSTRAP)
 
 
 def _y_contig(fasta: Path) -> str | None:
@@ -462,9 +463,8 @@ def installed_grch37(
     """The derived GRCh37 resource, verified and still matching the installed
     GRCh38 snapshot it was lifted from."""
     install = (
-        "Derive it with wgsextract ref ybrowse --install --grch37 --download "
-        f"(fetches Ensembl's pinned GRCh38->GRCh37 chain, {CHAIN_NAME}), or give "
-        "a chain with --chain PATH."
+        "Derive it with wgsextract ref ybrowse --install --grch37 (lifts with "
+        f"the reference bootstrap's {CHAIN_NAME}), or give a chain with --chain PATH."
     )
     version = current_version(library / "ybrowse" / "hg19", guard_reads=guard_reads)
     if version is None:

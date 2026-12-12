@@ -11,7 +11,6 @@ import tempfile
 import time
 from collections import Counter
 from collections.abc import Iterator
-from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -20,14 +19,15 @@ from wgsextract_cli.core.chromosomes import aadr_chrom, chromosome_name
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.genotype_qc import warn_about_genotypes
 from wgsextract_cli.core.library_cache import microarray_cache_root
-from wgsextract_cli.core.microarray import chm13_cache as microarray_chm13_cache
 from wgsextract_cli.core.microarray.aadr import (
     aadr_markers,
     aadr_panel,
     write_aadr_outputs,
 )
+from wgsextract_cli.core.microarray.all_sites import all_sites_target
 from wgsextract_cli.core.microarray.chm13 import (
     CHM13Catalogue,
+    CHM13Names,
     load_chm13_catalogue,
     validate_chm13_alignment_header,
     validate_chm13_reference,
@@ -50,18 +50,13 @@ from wgsextract_cli.core.microarray.identity import identity_policy
 from wgsextract_cli.core.microarray.quality import quality_policy
 from wgsextract_cli.core.microarray.quirks import quirks_mode
 from wgsextract_cli.core.microarray.site_map import SiteProjection
-from wgsextract_cli.core.microarray.targets import (
-    _CHAINS_TO_GRCH37,
-    CHM13_V2_FORMATS,
-    chain_to_grch37,
-    collect_template_markers,
-    lifted_chain,
-)
+from wgsextract_cli.core.microarray.targets import lifted_chain
 from wgsextract_cli.core.microarray.templates import (
     GenotypeTally,
     convert_to_vendor_format,
     get_template_format,
 )
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.ref_library.assets import input_stem, resolve_reference_library
 from wgsextract_cli.core.reference_resolver import ReferenceLibrary
 from wgsextract_cli.core.results import current_result
@@ -127,44 +122,37 @@ def _selected(site: SiteProjection, regions: list[tuple[str, int, int]]) -> bool
 
 
 def _marker_ids(
-    catalogue: CHM13Catalogue, roots: list[str]
+    catalogue: CHM13Catalogue, lib: ReferenceLibrary
 ) -> dict[tuple[str, int], str]:
-    chains = microarray_chm13_cache.installed_chains(roots)
-    if missing := sorted(set(_CHAINS_TO_GRCH37) - set(chains)):
-        raise WGSExtractError(
-            "CHM13 microarray needs the installed "
-            + " and ".join(_CHAINS_TO_GRCH37[build].name for build in missing)
-            + " and the complete template set used by its pinned site map. "
-            "Install the missing chain(s) or rerun 'wgsextract microarray' "
-            "with --download."
+    """Marker IDs for the site map's GRCh37 source sites, from the reference
+    bootstrap's GRCh37 all-sites target and the AADR 1240K panel (#2609).
+    A map site neither names is left out of the run."""
+    import gzip
+
+    all_sites = all_sites_target(lib.root, "GRCh37", None)
+    markers: dict[tuple[str, int], str] = {}
+    with (
+        reference_read(all_sites),
+        gzip.open(all_sites, "rt", encoding="utf-8") as source,
+    ):
+        for line in source:
+            if line.startswith("#"):
+                continue
+            chrom, pos, rsid = line.rstrip("\n").split("\t", 2)
+            markers[(canonical_chromosome(chrom), int(pos))] = rsid
+    for aadr_marker in aadr_markers("1240k"):
+        markers.setdefault(
+            (canonical_chromosome(aadr_chrom(aadr_marker.chrom)), aadr_marker.position),
+            aadr_marker.snp_id,
         )
-    markers = {
-        (chrom, pos): marker
-        for (chrom, pos), marker in collect_template_markers(
-            roots,
-            {build: str(chain) for build, chain in chains.items()},
-            CHM13_V2_FORMATS,
-        ).items()
-        if chrom in catalogue.source_lengths and pos <= catalogue.source_lengths[chrom]
+    sites = {
+        (site.source_chrom, site.source_pos)
+        for site in catalogue.mapping.source_sites()
     }
-    for marker in aadr_markers("1240k"):
-        chrom = canonical_chromosome(aadr_chrom(marker.chrom))
-        if chrom in catalogue.source_lengths and (
-            1 <= marker.position <= catalogue.source_lengths[chrom]
-        ):
-            markers.setdefault((chrom, marker.position), marker.snp_id)
-    count = 0
-    for site in catalogue.mapping.source_sites():
-        count += 1
-        if (site.source_chrom, site.source_pos) not in markers:
-            raise WGSExtractError(
-                "Installed templates do not cover the pinned CHM13 map."
-            )
-    if len(markers) != count:
-        raise WGSExtractError(
-            "Installed templates differ from the pinned CHM13 map union."
-        )
-    return markers
+    kept = {key: marker for key, marker in markers.items() if key in sites}
+    if unnamed := len(sites) - len(kept):
+        logging.debug(f"CHM13 site map: {unnamed} site(s) without a marker ID skipped")
+    return kept
 
 
 def _target(
@@ -182,7 +170,9 @@ def _target(
             if not _selected(site, regions):
                 continue
             assert site.target_chrom is not None
-            marker = marker_ids[(site.source_chrom, site.source_pos)]
+            marker = marker_ids.get((site.source_chrom, site.source_pos))
+            if marker is None:
+                continue
             destination.write(
                 f"{names[site.target_chrom]}\t{site.target_pos}\t{marker}\n"
             )
@@ -219,11 +209,15 @@ def _extract_vcf(
         seen.add(chrom)
         length = re.search(r"[,<]length=([0-9]+)", line)
         md5 = re.search(r"[,<](?:md5|MD5)=([0-9a-fA-F]+)", line)
+        expected = catalogue.contigs[chrom].md5
+        if chrom == "chrY":
+            # The chrY the FASTA has, masked or unmasked PARs (#2609).
+            expected = getattr(names, "chrY_md5", "") or expected
         if (
             length
             and int(length[1]) != catalogue.contigs[chrom].length
             or md5
-            and md5[1].lower() != catalogue.contigs[chrom].md5
+            and md5[1].lower() != expected
         ):
             raise WGSExtractError(f"Native VCF reference signature mismatch: {actual}")
     if not seen:
@@ -259,6 +253,28 @@ def _extract_vcf(
         stdout=subprocess.DEVNULL,
         description="Native CHM13 VCF extraction",
     )
+
+
+def _unmasked_chrx_par_sites(
+    catalogue: CHM13Catalogue, names: CHM13Names | dict[str, str]
+) -> list[tuple[str, int]]:
+    """Map sites in chrX's PARs, when chrY is the official release's (#2609).
+
+    Its chrY PARs are HG002's own Y sequence, not a copy of chrX's, so each
+    PAR read aligns to whichever copy its haplotype matches. In a male the two
+    alleles of a heterozygous PAR site split between chrX and chrY, and chrX
+    alone calls it homozygous, so these sites are no-calls. chrY PAR sites are
+    never called (ploidy 0)."""
+    if catalogue.chrY_masking(getattr(names, "chrY_md5", "")) != "unmasked":
+        return []
+    return [
+        (site.source_chrom, site.source_pos)
+        for interval in catalogue.par
+        if interval.chrom == "chrX"
+        for site in catalogue.mapping.native_range(
+            "chrX", interval.start0 + 1, interval.end0
+        )
+    ]
 
 
 def run_chm13(
@@ -298,22 +314,14 @@ def run_chm13(
             get_bam_header(str(params.input), ref_fasta), catalogue, names
         )
     roots = _template_search_roots(ref_fasta, lib)
-    allow_downloads = params.download is True or (
-        params.download is None and bool(settings.get("allow_reference_downloads"))
-    )
-    if lib.root and allow_downloads:
-        installed = microarray_chm13_cache.installed_chains(roots)
-        for chain_build in sorted(set(_CHAINS_TO_GRCH37) - set(installed)):
-            chain_to_grch37(lib.root, chain_build, roots)
-    cache = microarray_chm13_cache.cache_directory(cache_root, catalogue, roots)
-    markers = microarray_chm13_cache.marker_ids(
-        cache, lambda: _marker_ids(catalogue, roots)
-    )
+    markers = _marker_ids(catalogue, lib)
     manifest_ids, marker_rejections = manifest_exclusions(indel_bindings or {})
     rejected_ids = manifest_ids | set(catalogue.non_snv_ids)
     marker_rejections.update(
         (site, "unsupported_source_alleles") for site in catalogue.non_snv_sites
     )
+    for key in _unmasked_chrx_par_sites(catalogue, names):
+        marker_rejections.setdefault(key, "unmasked_chrY_PAR")
     if rejected_ids:
         for key, marker in markers.items():
             if marker in rejected_ids:
@@ -340,13 +348,7 @@ def run_chm13(
     quality, identity = quality_policy(params), identity_policy(params)
     Path(outdir).mkdir(parents=True, exist_ok=True)
     directory = Path(tempfile.mkdtemp(prefix="CHM13_", dir=outdir))
-    target = microarray_chm13_cache.target(
-        cache,
-        names,
-        regions,
-        partial(_target, catalogue, markers, names, regions),
-        directory,
-    )
+    target = _target(catalogue, markers, names, regions, directory)
     base = base_name or input_stem(str(params.input))
     out_vcf = str(directory / f"{base}_native.vcf.gz")
     indel_calls = {}
@@ -536,7 +538,7 @@ def run_chm13(
                 convert_to_combined_v3,
             )
 
-            hg18_path = microarray_chm13_cache.installed_chains(roots).get("NCBI36")
+            hg18_path = lifted_chain(lib.root, "NCBI36", roots)
             tallies[real_format] = convert_to_combined_v3(
                 str(combined),
                 kit,
@@ -568,7 +570,13 @@ def run_chm13(
     report.write_text(
         json.dumps(
             {
-                "source_build": "CHM13v2.0-originalMT-maskedY",
+                "source_build": "CHM13v2.0-originalMT-"
+                + (
+                    "unmaskedY"
+                    if catalogue.chrY_masking(getattr(names, "chrY_md5", ""))
+                    == "unmasked"
+                    else "maskedY"
+                ),
                 "output_coordinates": "GRCh37-rCRS",
                 "call_reasons": dict(counts),
                 "reference_diagnostics": dict(ref_counts),

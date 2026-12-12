@@ -355,8 +355,8 @@ read from GRCh37 at those wrong positions. Instead, `--grch37` lifts the
 installed GRCh38 snapshot to GRCh37 on your computer:
 
 ```bash
-# Ensembl's pinned GRCh38->GRCh37 chain is fetched only with --download.
-wgsextract ref ybrowse --install --grch37 --download --ref /path/to/reference-library
+# Lifts with the reference bootstrap's copy of Ensembl's GRCh38->GRCh37 chain.
+wgsextract ref ybrowse --install --grch37 --ref /path/to/reference-library
 # Or lift with a chain you already have.
 wgsextract ref ybrowse --install --grch37 --chain /path/to/GRCh38_to_GRCh37.chain.gz --ref /path/to/reference-library
 wgsextract call y --ybrowse --input sample.b37.bam --ref /path/to/hs37d5.fa.gz --outdir results
@@ -364,13 +364,11 @@ wgsextract call y --ybrowse --input sample.b37.bam --ref /path/to/hs37d5.fa.gz -
 
 - **Chain.** Ensembl's
   [`GRCh38_to_GRCh37.chain.gz`](https://ftp.ensembl.org/pub/assembly_mapping/homo_sapiens/GRCh38_to_GRCh37.chain.gz)
-  (730 KB, SHA-256 `6bee5bfd…92b1`), saved in the library's `ybrowse/` folder.
-  Ensembl
+  (SHA-256 `6bee5bfd…92b1`), which reference bootstrap v1 ships (contigs
+  renamed to `chrN`). Ensembl
   [places no restrictions](https://www.ensembl.org/info/about/legal/disclaimer.html)
-  on its data. Without `--download` or `--chain`, a missing chain stops the
-  command and names it; nothing is fetched. UCSC's `hg38ToHg19` chain is not
-  used by default because its terms are non-commercial only; you can still give
-  it with `--chain`.
+  on its data. Without the bootstrap copy or `--chain`, the command stops and
+  names it; nothing is fetched. `--chain` also takes another chain you have.
 - **Reference check.** Each placed allele is checked against an indexed GRCh37
   FASTA: the one `--ref` names, else the one in the library's genomes folder
   (chrY/Y length 59,373,566). Both `Y` and `chrY` naming work, and so do
@@ -403,7 +401,7 @@ and fetched into the library when explicitly requested/authorized, not bundled.
 | `yfull-ybrowse-positions` | Same, unless `--pos-file` is given; `lineage y-private` | CC-BY-SA (version unspecified), Thomas Krahn YSEQ (2022) |
 | Yleaf data `v4.1.6` | Y-haplogroup QC tables and other trees | GPL-3.0-or-later, Yleaf |
 | YBrowse SNP VCF | `ref ybrowse --install`, `call y --ybrowse`, `lineage y-private` on GRCh38 | CC-BY-SA, Thomas Krahn YSEQ; downloaded on request, not redistributed or in bootstrap since v0.2.0 |
-| Ensembl GRCh38->GRCh37 chain | `ref ybrowse --install --grch37 --download` | Ensembl data, no restrictions on access or use; downloaded on request, not redistributed |
+| Ensembl GRCh38->GRCh37 chain | `ref ybrowse --install --grch37` | Ensembl data, no restrictions on access or use; ships in reference bootstrap v1 (contigs renamed chrN) |
 
 YFull modules print a licence notice on first download; see
 [tree data](../src/wgsextract_cli/ydna/yleaf_native/README.md#trees).

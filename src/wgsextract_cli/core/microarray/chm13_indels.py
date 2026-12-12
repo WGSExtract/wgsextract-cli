@@ -478,6 +478,24 @@ def call_chm13_indels(
             for chrom, start, end in regions
         )
     }
+    if catalogue.chrY_masking(getattr(names, "chrY_md5", "")) == "unmasked":
+        # As for SNPs: the unmasked chrY's PARs take part of each PAR read,
+        # so chrX alone miscalls hets; these probes stay no-calls (#2609).
+        par = [
+            (interval.start0, interval.end0)
+            for interval in catalogue.par
+            if interval.chrom == "chrX"
+        ]
+        kept = {
+            key: site
+            for key, site in sites.items()
+            if not (
+                canonical_chromosome(site.chrom) == "chrX"
+                and any(start < site.position <= end for start, end in par)
+            )
+        }
+        counts["unmasked_chrY_PAR_probes"] = len(sites) - len(kept)
+        sites = kept
     flanked = flanked_sites(sites, fasta, directory)
     sex = "M" if sex_args else "F"
     ploidies = {

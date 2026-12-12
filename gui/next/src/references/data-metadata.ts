@@ -56,7 +56,7 @@ const CATALOG: Record<string, StaticMeta> = {
   "microarray-targets": {
     purposeKey: "next.references.meta.microarray.purpose",
     licenseKey: "next.references.meta.microarray.license",
-    source: "WGS Extract · UCSC liftOver",
+    source: "WGS Extract reference bootstrap",
     version: "Chip targets",
     estimatedSize: "~25 MB",
     estimatedBytes: 25_000_000,

@@ -1515,8 +1515,7 @@
 "options.cli.raw_liftover_target.GRCh37.title" = "Build 37 (GRCh37)"  # i18n-ignore
 "options.cli.raw_liftover_target.GRCh38.title" = "Build 38 (GRCh38)"  # i18n-ignore
 "options.cli.raw_liftover_target.CHM13v2.title" = "T2T CHM13 v2.0"  # i18n-ignore
-"options.cli.raw_liftover_target.disabled.tooltip" = "Für diese Datei nicht verfügbar: Sie liegt schon auf diesem Build, oder die nötige liftOver-Chain fehlt in der Referenzbibliothek. Aktivieren Sie den Download, um eine fehlende Chain zu laden."  # i18n-source-hash:28a259e9
-"controls.cli.raw_liftover_download.tooltip" = "Erlaubt der Umwandlung, eine fehlende öffentliche liftOver-Chain (UCSC oder T2T-Konsortium) herunterzuladen. Geladen wird nur die Chain-Datei; Ihre Genotypen verlassen diesen Computer nie."  # i18n-source-hash:ec10624d
+"options.cli.raw_liftover_target.disabled.tooltip" = "Für diese Datei nicht verfügbar: Sie liegt schon auf diesem Build, oder die nötige liftOver-Chain fehlt in der Referenzbibliothek. Führen Sie auf der Seite Referenz das Referenz-Bootstrap aus, um die Chains zu installieren oder zu aktualisieren."  # i18n-source-hash:bb3678af
 "actions.cli.microarray-liftover.title" = "RAW-Datei umwandeln"  # i18n-source-hash:072d60b8
 "actions.cli.microarray-liftover.tooltip" = "Schreibt die RAW-Datei im gewählten Build neben die Eingabe, im Format des Anbieters, und zeigt, wie viele Marker übernommen, in invertierten Regionen komplementiert oder ausgelassen wurden."  # i18n-source-hash:785c7d1e
 "actions.cli.microarray-liftover.disabledTooltip" = "Wählen Sie eine RAW-Datei und einen Ziel-Build, den diese Bibliothek erreicht."  # i18n-source-hash:f4410fd7

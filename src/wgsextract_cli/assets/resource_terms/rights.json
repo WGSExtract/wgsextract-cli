@@ -204,30 +204,12 @@
     },
     {
       "catalog": "release",
-      "entries": ["hg18ToHg19.over.chain.gz"],
-      "source_url": "https://hgdownload.soe.ucsc.edu/goldenPath/hg18/liftOver/hg18ToHg19.over.chain.gz",
-      "license": "UCSC Chain Files EULA (no version stated in README)",
-      "license_url": "https://hgdownload.soe.ucsc.edu/goldenPath/hg18/liftOver/README.txt",
-      "attribution": "The Regents of the University of California, UCSC Genome Browser. Retain the hg18 liftOver README.",
-      "restrictions": "Free for noncommercial independent researchers and nonprofits only; other use requires a commercial licence. Redistribution must include the hg18 README in the same archive or directory."
-    },
-    {
-      "catalog": "release",
-      "entries": ["hg19ToHg38.over.chain.gz"],
-      "source_url": "https://hgdownload.soe.ucsc.edu/goldenPath/hg19/liftOver/hg19ToHg38.over.chain.gz",
-      "license": "UCSC Chain Files EULA (no version stated in README)",
-      "license_url": "https://hgdownload.soe.ucsc.edu/goldenPath/hg19/liftOver/README.txt",
-      "attribution": "The Regents of the University of California, UCSC Genome Browser. Retain the hg19 liftOver README.",
-      "restrictions": "Free for noncommercial independent researchers and nonprofits only; other use requires a commercial licence. Redistribution must include the hg19 README in the same archive or directory."
-    },
-    {
-      "catalog": "runtime",
-      "entries": ["hg19ToHg18.over.chain.gz"],
-      "source_url": "https://hgdownload.soe.ucsc.edu/goldenPath/hg19/liftOver/hg19ToHg18.over.chain.gz",
-      "license": "UCSC Chain Files EULA (no version stated in README)",
-      "license_url": "https://hgdownload.soe.ucsc.edu/goldenPath/hg19/liftOver/README.txt",
-      "attribution": "The Regents of the University of California, UCSC Genome Browser. Retain the hg19 liftOver README.",
-      "restrictions": "Free for noncommercial independent researchers and nonprofits only; other use requires a commercial licence. Redistribution must include the hg19 README in the same archive or directory."
+      "entries": ["Ensembl-assembly-mapping-chains"],
+      "source_url": "https://ftp.ensembl.org/pub/assembly_mapping/homo_sapiens/",
+      "license": "Ensembl project data terms (unversioned)",
+      "license_url": "https://www.ensembl.org/info/about/legal/disclaimer.html",
+      "attribution": "Ensembl assembly-mapping chains between NCBI36, GRCh37 and GRCh38, shipped in reference bootstrap v1 with contigs renamed chr1..chrM.",
+      "restrictions": "No access/use restrictions on Ensembl-produced data."
     },
     {
       "catalog": "release",
@@ -477,7 +459,7 @@
       "license": "CC0-1.0",
       "license_url": "https://github.com/marbl/CHM13#data-reuse-and-license",
       "attribution": "Telomere-to-Telomere Consortium, CHM13 v2.0 project chain files.",
-      "restrictions": "This waiver applies to project-produced files, not UCSC Chain Files."
+      "restrictions": "No use restriction under the CC0 waiver."
     },
     {
       "catalog": "release",

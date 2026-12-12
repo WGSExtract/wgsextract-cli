@@ -69,7 +69,6 @@ from wgsextract_cli.core.gene_map import (
 
 # Module level so the per-command dependency scan sees the chain download
 # that `ref bootstrap` and `ref aadr` make.
-from wgsextract_cli.core.microarray.targets import hg19_to_hg38_chain
 from wgsextract_cli.core.ref_library import removal as library_removal
 from wgsextract_cli.core.ref_library.assets import (
     reference_genomes_dir,
@@ -129,11 +128,10 @@ def run_aadr(params: RefAadrParams) -> None:
             [Path(reflib, "aadr")],
         )
         return
-    # The panel, and the hg19ToHg38 chain that places it on GRCh38.
+    # The GRCh37_to_GRCh38 chain that places it on GRCh38 ships with the bootstrap.
     installed = install_aadr_2m(reflib)
     current_result().add_output(installed, "reference_resource")
     logging.info("Installed CC0 AADR v66.p1 2M SNP metadata: %s", installed)
-    hg19_to_hg38_chain(reflib)
 
 
 def run_somalier(params: RefSomalierParams) -> None:
@@ -274,8 +272,8 @@ def run_ybrowse(params: RefYbrowseParams) -> None:
             [library / "ybrowse"],
         )
         return
-    if (params.chain or params.download) and not params.grch37:
-        raise UsageError("--chain and --download apply only with --grch37.")
+    if params.chain and not params.grch37:
+        raise UsageError("--chain applies only with --grch37.")
     if not params.grch37:
         verify_dependencies(["bgzip", "tabix"])
         installed = install_snapshot(library, params.snapshot)
@@ -285,9 +283,7 @@ def run_ybrowse(params: RefYbrowseParams) -> None:
     from wgsextract_cli.core import ybrowse_grch37
 
     verify_dependencies(["bgzip", "tabix", "bcftools", "samtools"])
-    chain, provenance = ybrowse_grch37.lift_chain(
-        library, params.chain, params.download
-    )
+    chain, provenance = ybrowse_grch37.lift_chain(library, params.chain)
     ref = params.ref if params.ref and params.ref.is_file() else None
     fasta = ybrowse_grch37.grch37_fasta(library, ref)
     if params.snapshot:
@@ -295,8 +291,6 @@ def run_ybrowse(params: RefYbrowseParams) -> None:
         _record_ybrowse_snapshot(installed)
     derived = ybrowse_grch37.derive(library, fasta, chain, provenance)
     _record_ybrowse_snapshot(derived)
-    if chain == ybrowse_grch37.library_chain(library):
-        current_result().add_output(chain, "reference_resource")
     logging.info(
         "Installed sites-only GRCh37 yBrowse resource, lifted with %s and checked "
         "against %s: %s",
@@ -720,10 +714,8 @@ def run_bootstrap(params: RefBootstrapParams) -> None:
     before = file_snapshot(reflib)
     if not download_bootstrap(reflib, cancel_event=cancel_event()):
         raise WGSExtractError("Reference library bootstrap failed.")
-    # GRCh38 microarray targets and AADR exports lift with this chain. The
-    # AADR 2M panel itself is not part of the bootstrap: its server is slow,
-    # so it is an explicit 'ref aadr --install'.
-    hg19_to_hg38_chain(reflib)
+    # The bootstrap carries every liftOver chain. The AADR 2M panel is not part
+    # of it: its server is slow, so it is an explicit 'ref aadr --install'.
     record_changed_files(reflib, before, "reference_resource")
     current_result().set_manifest_stem(Path(reflib, "bootstrap"))
     if should_save_reflib:
@@ -735,19 +727,18 @@ def run_bootstrap(params: RefBootstrapParams) -> None:
 
 
 def run_microarray_targets(params: RefMicroarrayTargetsParams) -> None:
-    from wgsextract_cli.commands.microarray import PACKAGED_ASSETS
-    from wgsextract_cli.core.microarray.targets import build_genome_wide_target
+    from wgsextract_cli.core.microarray.all_sites import all_sites_target
 
     reflib = _library(params.ref)
     if params.delete:
+        # Bootstrap v1 ships the targets; only ones older releases built go.
         _delete("microarray targets", library_removal.microarray_target_paths(reflib))
         return
-    for build in ("hg19", "hg38"):
-        target = build_genome_wide_target(
-            reflib, build, [reflib, str(PACKAGED_ASSETS)], [reflib]
-        )
-        current_result().add_output(target, "reference_resource")
-        current_result().add_output(target + ".tbi", "reference_resource")
+    for build in ("GRCh37", "GRCh38", "CHM13v2"):
+        for prefixed in (True, False):
+            target = all_sites_target(reflib, build, None, prefixed=prefixed)
+            current_result().add_output(target, "reference_resource")
+            current_result().add_output(target + ".tbi", "reference_resource")
 
 
 cmd_aadr = cli_handler(RefAadrParams, run_aadr)

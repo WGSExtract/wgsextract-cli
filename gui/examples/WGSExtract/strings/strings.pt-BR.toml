@@ -1515,8 +1515,7 @@
 "options.cli.raw_liftover_target.GRCh37.title" = "Build 37 (GRCh37)"  # i18n-ignore
 "options.cli.raw_liftover_target.GRCh38.title" = "Build 38 (GRCh38)"  # i18n-ignore
 "options.cli.raw_liftover_target.CHM13v2.title" = "T2T CHM13 v2.0"  # i18n-ignore
-"options.cli.raw_liftover_target.disabled.tooltip" = "Indisponível para este arquivo: ele já está neste build, ou a cadeia liftOver necessária não está na biblioteca de referência. Marque o download para obter uma cadeia ausente."  # i18n-source-hash:28a259e9
-"controls.cli.raw_liftover_download.tooltip" = "Permite que a conversão baixe uma cadeia liftOver pública ausente (UCSC ou consórcio T2T). Só o arquivo da cadeia é baixado; seus genótipos nunca saem deste computador."  # i18n-source-hash:ec10624d
+"options.cli.raw_liftover_target.disabled.tooltip" = "Indisponível para este arquivo: ele já está neste build, ou a cadeia liftOver necessária não está na biblioteca de referência. Execute o bootstrap de referência na página Referência para instalar ou atualizar as cadeias."  # i18n-source-hash:bb3678af
 "actions.cli.microarray-liftover.title" = "Converter arquivo RAW"  # i18n-source-hash:072d60b8
 "actions.cli.microarray-liftover.tooltip" = "Grava o arquivo RAW no build escolhido ao lado da entrada, no layout do fornecedor, e mostra quantos marcadores foram mantidos, complementados em regiões invertidas ou omitidos."  # i18n-source-hash:785c7d1e
 "actions.cli.microarray-liftover.disabledTooltip" = "Escolha um arquivo RAW e um build de destino que esta biblioteca alcance."  # i18n-source-hash:f4410fd7

@@ -101,6 +101,15 @@ class Operation:
         doc = inspect.getdoc(self.params) or ""
         return " ".join(doc.split("\n\n")[0].split()).replace("``", "`")
 
+    def without_retired(self, values: dict[str, Any]) -> dict[str, Any]:
+        """``values`` without a ``download`` flag this operation no longer
+        takes: jobs saved before #2609 recorded one for microarray."""
+        if "download" in values and not any(
+            f.name == "download" for f in param_fields(self.params)
+        ):
+            return {k: v for k, v in values.items() if k != "download"}
+        return values
+
     def fields(self, *, read_only: bool = False) -> tuple[ParamField, ...]:
         """The fields a request may set; ``read_only`` leaves out those that
         make the operation save files."""

@@ -13,7 +13,6 @@
       "haplogrep_path": "haplogrep3"
     },
     "checkedOptions": {
-      "microarray_download": ["--download"],
       "microarray_formats": [
         "23andme_v5"
       ]

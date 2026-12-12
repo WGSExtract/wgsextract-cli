@@ -335,19 +335,12 @@ class RefBootstrapParams(_InLibrary, Params):
 
 @dataclass(frozen=True, kw_only=True)
 class RefMicroarrayTargetsParams(_InLibrary, Params):
-    """Build the genome-wide hg19 and hg38 microarray targets
-    (``microarray/All_SNPs_<build>_ref.tab.gz``) from the bootstrap's chip
-    templates, or delete them. Missing liftOver chains require ``download``.
-    ``microarray`` builds a missing target itself."""
+    """Check the genome-wide microarray targets reference bootstrap v1 ships
+    (``microarray/all_sites/All_SNPs_<build>_<chr|num>.tab.gz``), or delete
+    the targets older releases built in the library. Nothing is built or
+    downloaded: run ``ref bootstrap`` to install or update the targets."""
 
     COMMAND = "ref microarray-targets"
 
-    download: bool = param(
-        False,
-        help="Fetch missing public liftOver chains from UCSC or its mirror; "
-        "no sample data is sent.",
-        action="store_true",
-        writes=True,
-    )
     delete: bool = _delete_param("microarray targets")
     ref: Path | None = ref_param()

@@ -514,7 +514,6 @@ def _bootstrap_verification_paths(root: Path) -> Iterator[Path]:
         bootstrap_manifest_records,
         bootstrap_raw_verification_chains,
     )
-    from wgsextract_cli.core.microarray import targets
     from wgsextract_cli.core.ref_library.bootstrap_scope import (
         LEGACY_BOOTSTRAP_SENTINELS,
         PLOIDY_FILENAMES,
@@ -531,11 +530,6 @@ def _bootstrap_verification_paths(root: Path) -> Iterator[Path]:
         if _candidate(path):
             yield path
             yield manifest_path(path)
-    # The worker hashes candidate forward chains until it finds the pinned copy.
-    for path in targets.installed_chain_candidates(targets.HG19_TO_HG38_CHAIN, [root]):
-        yield path
-        yield manifest_path(path)
-
     try:
         manifest = bootstrap_manifest_path(root)
         if manifest is None:
