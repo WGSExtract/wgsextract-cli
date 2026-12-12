@@ -218,7 +218,7 @@ func TestRemoteSessionRevocationAbortsActiveDownloadAfterChunk1(t *testing.T) {
 		case "/v1/jobs/job-dl":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id":     "job-dl",
-				"op":     "bam/index",
+				"op":     "reads/index",
 				"status": "succeeded",
 				"result": map[string]any{
 					"outputs": []map[string]any{{
