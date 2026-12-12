@@ -358,10 +358,14 @@ class ReferenceLibrary:
 
         explicit_fasta = bool(self.fasta)
         signature_match = False
+        unresolved_chm13 = False
         if not self.fasta:
             self.fasta = self._fasta_matching_signature(header)
             signature_match = bool(self.fasta)
-        if not self.fasta:
+            unresolved_chm13 = (
+                not self.fasta and self.md5 == "ed9f80c8e04c461cba35dd1b85a2e2e8"
+            )
+        if not self.fasta and not unresolved_chm13:
             self.fasta = self._default_fasta(root_path)
 
         header_target = input_path or (
@@ -371,7 +375,7 @@ class ReferenceLibrary:
             # ``header`` is the input's; a probe never runs samtools.
             header = None if probe is None else ""
         self.build = self._detect_build(header_target, root_path, header)
-        if not signature_match:
+        if not signature_match and not unresolved_chm13:
             if (
                 self.build_needs_records
                 and self.fasta

@@ -116,13 +116,17 @@ def match_catalog(signature: str, header: str) -> CatalogMatch | None:
     checksums = _checksum_digest(rows)
     if len(models) == 1:
         return CatalogMatch(models, models[0], checksums)
-    named = _from_uri({uri for row in rows if (uri := row.get("UR"))}, models)
-    if named is None and signature == "ed9f80c8e04c461cba35dd1b85a2e2e8":
+    if signature == "ed9f80c8e04c461cba35dd1b85a2e2e8":
         from wgsextract_cli.core.ref_library.models import identify_reference
 
         identified = identify_reference(header, signature)
-        if identified and identified.fasta:
-            named = next((m for m in models if m.final == identified.fasta), None)
+        named = (
+            next((m for m in models if m.final == identified.fasta), None)
+            if identified and identified.fasta
+            else None
+        )
+    else:
+        named = _from_uri({uri for row in rows if (uri := row.get("UR"))}, models)
     return CatalogMatch(models, named, checksums)
 
 

@@ -496,10 +496,26 @@ def test_2626_both_chm13_variants_installed_selects_matching_chrY_m5(
     probed = resolve_metadata_reference(tmp_path, md5_sig=sig, header=masked_hdr)
     assert probed.fasta == masked
 
-    # When only the opposite CHM13 variant is installed, do not return the conflicting FASTA.
+    # Ambiguous CHM13 header with both variants installed stays unresolved rather than guessing.
+    ambiguous_hdr = "@SQ\tSN:chr1\tLN:248387328\n@SQ\tSN:chrY\tLN:62460029\n"
+    assert find_fasta_by_signature([genomes], sig, header=ambiguous_hdr) is None
+    assert (
+        ReferenceLibrary(
+            str(tmp_path), sig, skip_full_search=True, header=ambiguous_hdr
+        ).fasta
+        is None
+    )
+
+    # When only the opposite CHM13 variant is installed, do not return or fall back to it.
     masked.unlink()
     Path(f"{masked}.fai").unlink()
     assert find_fasta_by_signature([genomes], sig, header=masked_hdr) is None
+    assert (
+        ReferenceLibrary(
+            str(tmp_path), sig, skip_full_search=True, header=masked_hdr
+        ).fasta
+        is None
+    )
     assert find_fasta_by_signature([genomes], sig, header=unmasked_hdr) == str(unmasked)
 
 
@@ -534,3 +550,12 @@ def test_2626_server_match_catalog_disambiguates_chm13_by_chry_m5_without_ur(tmp
 
     ambiguous_match = match_catalog(sig, ambiguous_hdr)
     assert ambiguous_match is not None and ambiguous_match.named is None
+
+    # chrY M5 takes precedence over a conflicting UR filename.
+    conflicting_ur_hdr = (
+        "@SQ\tSN:chr1\tLN:248387328\tUR:file:///refs/chm13v2.0.fa.gz\n"
+        f"@SQ\tSN:chrY\tLN:62460029\tM5:{CHM13_CHRY_MASKED_MD5}\tUR:file:///refs/chm13v2.0.fa.gz\n"
+    )
+    m5_wins = match_catalog(sig, conflicting_ur_hdr)
+    assert m5_wins is not None and m5_wins.named is not None
+    assert m5_wins.named.code == "T2Tv20"

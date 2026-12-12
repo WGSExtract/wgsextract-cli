@@ -570,7 +570,12 @@ def _candidate_confirms_chry_m5(
     from wgsextract_cli.core.ref_library.mitochondrial import header_md5
 
     dict_path = Path(reference_dict_path(candidate))
-    if not read_scope.may_follow(dict_path) or not dict_path.is_file():
+    if (
+        not read_scope.may_follow(dict_path)
+        or not online_only.may_read(dict_path)
+        or execution_context.is_unapproved_online_only(dict_path)
+        or not dict_path.is_file()
+    ):
         return False
     try:
         with _open_reference_metadata(dict_path, probe) as handle:
@@ -590,9 +595,11 @@ def find_fasta_by_signature(
     """Find an indexed FASTA whose sequence dictionary matches a BAM/CRAM
     signature. When ``header`` disambiguates a shared CHM13 v2.0 signature
     (masked vs unmasked via chrY M5 or explicit filename), prefer the matching
-    filename and reject the conflicting variant."""
+    filename and reject the conflicting variant. When CHM13 v2.0 is ambiguous
+    and multiple variants are installed, return ``None`` rather than guessing."""
     preferred = ""
     expected_chry_m5: str | None = None
+    chm13_sig = "ed9f80c8e04c461cba35dd1b85a2e2e8"
     chm13_variants = frozenset({"chm13v2.0_maskedY.fa.gz", "chm13v2.0.fa.gz"})
     if header:
         from wgsextract_cli.core.ref_library.mitochondrial import header_md5
@@ -609,12 +616,17 @@ def find_fasta_by_signature(
         if chry_m5 in {CHM13_CHRY_MASKED_MD5, CHM13_CHRY_UNMASKED_MD5}:
             expected_chry_m5 = chry_m5
     strict_chm13 = preferred in chm13_variants
+    ambiguous_chm13 = signature == chm13_sig and not strict_chm13
     first_match: str | None = None
+    ambiguous_matches: dict[str, str] = {}
     for directory in directories:
         for candidate in reference_fasta_candidates(directory, probe=probe):
             if fasta_signature(candidate, probe=probe) != signature:
                 continue
             cand_name = Path(candidate).name
+            if ambiguous_chm13:
+                ambiguous_matches.setdefault(cand_name, candidate)
+                continue
             if not preferred or cand_name == preferred:
                 return candidate
             if strict_chm13:
@@ -627,6 +639,10 @@ def find_fasta_by_signature(
                 continue
             if first_match is None:
                 first_match = candidate
+    if ambiguous_chm13:
+        if len(ambiguous_matches) == 1:
+            return next(iter(ambiguous_matches.values()))
+        return None
     return first_match
 
 
