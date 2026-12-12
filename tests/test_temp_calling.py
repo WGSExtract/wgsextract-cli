@@ -82,7 +82,7 @@ def test_1093_gatk_evidence_work_and_published_gvcf_use_their_actual_volumes(
         )
     )  # fmt: skip
     assert result.status == "ok"
-    assert (output / "gatk.g.vcf.gz").is_file()
+    assert (output / "s_snp.indel.gatk.g.vcf.gz").is_file()
     reports = [
         record.message
         for record in caplog.records
@@ -179,10 +179,10 @@ def test_1093_clair3_checks_tensors_and_staged_cram_on_the_tmp_volume(
     if short_scratch:
         with pytest.raises(api.CommandFailed, match=str(scratch)):
             api.vcf.clair3(params)
-        assert not (output / "clair3.vcf.gz").exists()
+        assert not (output / "sample_snp.indel.clair3.vcf.gz").exists()
     else:
         api.vcf.clair3(params)
-        assert vcf_calls(output / "clair3.vcf.gz") == sample.calls
+        assert vcf_calls(output / "sample_snp.indel.clair3.vcf.gz") == sample.calls
     assert list(scratch.iterdir()) == []
 
 
@@ -213,6 +213,6 @@ def test_1093_diploid_parabricks_gvcf_publishes_across_volumes(
     )  # fmt: skip
     files = {o.role: o.path for o in result.outputs}
     assert [(c[0], c[1]) for c in vcf_calls(files["variants"])] == [("chr1", "1000")]
-    assert (output / "deepvariant.g.vcf.gz").is_file()
-    assert (output / "deepvariant.g.vcf.gz.tbi").is_file()
+    assert (output / "s_snp.indel.deepvariant.g.vcf.gz").is_file()
+    assert (output / "s_snp.indel.deepvariant.g.vcf.gz.tbi").is_file()
     assert list(scratch.iterdir()) == []

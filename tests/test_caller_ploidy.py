@@ -145,7 +145,8 @@ def test_1346_clair3_uses_the_validated_build_of_unindexed_gzip(
     )
 
     assert [
-        (row[1], row[-1].replace("|", "/")) for row in vcf_calls(out / "clair3.vcf.gz")
+        (row[1], row[-1].replace("|", "/"))
+        for row in vcf_calls(out / "subset_snp.indel.clair3.vcf.gz")
     ] == [
         (str(sex_par.boundary), "1"),
         (str(sex_par.boundary + 1), "0/1"),
@@ -190,7 +191,7 @@ def test_sex_par_850_caller_genotypes_preserve_par_and_autosomes(
     assert result.status == "ok", result.error
     observed = [
         (c[0], c[1], c[-1].replace("|", "/"))
-        for c in vcf_calls(sex_par.root / "calls" / f"{caller}.vcf.gz")
+        for c in vcf_calls(sex_par.root / "calls" / f"sample_snp.indel.{caller}.vcf.gz")
     ]
     assert observed == [
         ("chr20", "1000", "0/1"),
@@ -228,7 +229,7 @@ def test_sex_par_850_gpu_gatk_refuses_unsupported_haploid_policy(
     assert result.status == "failed"
     expected = "Linux ARM64" if architecture == "aarch64" else "sex/PAR ploidy"
     assert expected in str(result.error)
-    assert not (sex_par.root / "refused" / "gatk.vcf.gz").exists()
+    assert not (sex_par.root / "refused" / "sample_snp.indel.gatk.vcf.gz").exists()
 
 
 @pytest.mark.parametrize("version", ["0.1.1", "0.3.1"])
@@ -254,7 +255,9 @@ def test_1136_native_deepvariant_refusal_explains_upgrade(sex_par, request, vers
     assert "pixi install -e deepvariant" in str(result.error)
     assert "updated WGS Extract checkout" in str(result.error)
     assert "PATH" in str(result.error)
-    assert not (sex_par.root / "refused" / "deepvariant.vcf.gz").exists()
+    assert not (
+        sex_par.root / "refused" / "sample_snp.indel.deepvariant.vcf.gz"
+    ).exists()
 
 
 def test_1103_native_policy_reaches_reference_and_calling_stages(sex_par, request):
@@ -281,7 +284,7 @@ def test_1103_native_policy_reaches_reference_and_calling_stages(sex_par, reques
         assert Path(opts["par_regions_bed"]).read_text(
             encoding="utf-8"
         ).splitlines() == [f"chrX\t{sex_par.boundary}\t{sex_par.boundary + 2000}"]
-    assert (sex_par.root / "calls" / "deepvariant.vcf.gz").is_file()
+    assert (sex_par.root / "calls" / "sample_snp.indel.deepvariant.vcf.gz").is_file()
 
 
 @pytest.mark.parametrize(
@@ -326,7 +329,7 @@ def test_sex_par_850_single_sex_custom_table_is_not_silently_diploid(
     assert result.status == "failed"
     expected = "Linux ARM64" if architecture == "aarch64" else "single-sex"
     assert expected in str(result.error)
-    assert not (sex_par.root / "refused" / f"{caller}.vcf.gz").exists()
+    assert not (sex_par.root / "refused" / f"sample_snp.indel.{caller}.vcf.gz").exists()
 
 
 def test_sex_par_850_dry_run_cannot_rewrite_an_interrupted_runs_policy(
@@ -397,4 +400,4 @@ def test_1334_t2t_chrx_is_refused_rather_than_given_grch38_pars(
     assert result.status == "failed"
     assert "reference build: t2t" in str(result.error)
     assert "ploidy_t2t.txt" in str(result.error)
-    assert not (tmp_path / "out" / f"{caller}.vcf.gz").exists()
+    assert not (tmp_path / "out" / f"sample_snp.indel.{caller}.vcf.gz").exists()

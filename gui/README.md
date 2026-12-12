@@ -39,7 +39,7 @@ the desktop backend; it retains the server token and proxies selected file range
 ## Requirements
 
 - Node.js 22 or newer.
-- Python 3.11 or newer for repository tooling ([uv](https://docs.astral.sh/uv/) recommended).
+- Python 3.13 or newer for repository tooling ([uv](https://docs.astral.sh/uv/) recommended).
 - Rust/Cargo and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS to build the desktop app.
 
 `make setup` (Windows: `powershell -ExecutionPolicy Bypass -File .\make.ps1 setup`)

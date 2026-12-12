@@ -167,14 +167,381 @@ def _resolve_raw_region(region: str, lengths: dict[str, int]) -> str:
     return matched
 
 
-def _call_gvcf(params: ConsensusDfastaParams, ref: str, outdir: str) -> str:
-    """The BAM/CRAM's gVCF, written into ``outdir`` as ``call all --types
-    snp,indel --reference-evidence gvcf`` writes it (bcftools.g.vcf.gz, kept
-    as an output), for ``consensus dfasta`` to convert."""
-    from wgsextract_cli.api._params import with_config_defaults
-    from wgsextract_cli.api.vcf_specs.calling import VcfSnpParams
-    from wgsextract_cli.commands.vcf.basic import run_small_variants
+def _file_record_matches(entry: object, target: Path, expected: Any) -> bool:
+    """True when manifest file record ``entry`` matches ``target``'s current
+    resolved path, size, mtime, and fingerprint (rejecting missing fields)."""
+    if not isinstance(entry, dict):
+        return False
+    raw_path = entry.get("path")
+    if not isinstance(raw_path, str):
+        return False
+    try:
+        if str(Path(raw_path).resolve()) != str(target.resolve()):
+            return False
+    except OSError:
+        return False
+    size = entry.get("size_bytes")
+    mtime = entry.get("mtime")
+    fp = entry.get("fingerprint")
+    if not isinstance(size, int) or not isinstance(mtime, str) or fp is None:
+        return False
+    return bool(
+        size == expected.size_bytes
+        and mtime == expected.mtime
+        and fp == expected.fingerprint
+    )
 
+
+def _reference_record_matches(entry: object, target: Path, expected_fp: str) -> bool:
+    """True when manifest ``provenance.reference`` matches ``target``'s
+    resolved path and fingerprint."""
+    if not isinstance(entry, dict):
+        return False
+    raw_path = entry.get("path")
+    fp = entry.get("fingerprint")
+    if not isinstance(raw_path, str) or not isinstance(fp, str):
+        return False
+    try:
+        if str(Path(raw_path).resolve()) != str(target.resolve()):
+            return False
+    except OSError:
+        return False
+    return fp == expected_fp
+
+
+def _manifest_lists_artifact(outputs: list[object], target_resolved: str) -> bool:
+    """True when any output entry in ``outputs`` points to ``target_resolved``."""
+    for entry in outputs:
+        if not isinstance(entry, dict):
+            continue
+        raw_path = entry.get("path")
+        if not isinstance(raw_path, str):
+            continue
+        try:
+            if str(Path(raw_path).resolve()) == target_resolved:
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _manifest_status_for_source(
+    artifact: Path,
+    source: Path,
+    *,
+    ref: Path | None = None,
+    require_whole_genome_uncalled_n: bool = False,
+) -> str:
+    """Return ``"match"``, ``"mismatch"``, or ``"untracked"`` for ``artifact``.
+
+    - ``"match"``: a successful manifest in ``manifests/`` records ``artifact``
+      (matching path, size, mtime, fingerprint), ``source``, and (when given)
+      ``provenance.reference`` for ``ref``.
+    - ``"untracked"``: paths are within ``read_scope`` and no manifest in
+      ``manifests/`` records ``artifact`` as an output.
+    - ``"mismatch"``: paths fall outside ``read_scope``, cannot be fingerprinted,
+      or at least one manifest records ``artifact`` without matching ``source``/``ref``.
+    """
+    import json
+
+    from wgsextract_cli.core import read_scope
+    from wgsextract_cli.core.result_files import FileRecord
+    from wgsextract_cli.core.results import MANIFEST_SUFFIX, MANIFESTS_DIR
+
+    if not read_scope.may_follow(artifact) or not read_scope.may_follow(source):
+        return "mismatch"
+    if ref is not None and not read_scope.may_follow(ref):
+        return "mismatch"
+    manifests_dir = artifact.parent / MANIFESTS_DIR
+    if not read_scope.may_follow(manifests_dir):
+        return "mismatch"
+    if not manifests_dir.is_dir():
+        return "untracked"
+    try:
+        target_resolved = str(artifact.resolve())
+        art_desc = FileRecord.describe(artifact, role="output")
+        src_desc = FileRecord.describe(source, role="input")
+        ref_desc = FileRecord.describe(ref, role="reference") if ref else None
+    except OSError:
+        return "mismatch"
+    if (
+        not art_desc.exists
+        or art_desc.fingerprint is None
+        or not src_desc.exists
+        or src_desc.fingerprint is None
+        or (
+            ref_desc is not None
+            and (not ref_desc.exists or ref_desc.fingerprint is None)
+        )
+    ):
+        return "mismatch"
+    candidates: list[tuple[float, Path]] = []
+    for manifest in manifests_dir.glob(f"*{MANIFEST_SUFFIX}"):
+        if not read_scope.may_follow(manifest):
+            continue
+        try:
+            mtime = manifest.stat().st_mtime
+        except OSError:
+            continue
+        candidates.append((mtime, manifest))
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    tracked = False
+    for _, manifest in candidates:
+        try:
+            doc = json.loads(manifest.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError):
+            continue
+        if not isinstance(doc, dict):
+            continue
+        outputs = doc.get("outputs")
+        if isinstance(outputs, list) and _manifest_lists_artifact(
+            outputs, target_resolved
+        ):
+            tracked = True
+        if doc.get("status") != "ok":
+            continue
+        inputs = doc.get("inputs")
+        if not isinstance(outputs, list) or not isinstance(inputs, list):
+            continue
+        if not any(_file_record_matches(o, artifact, art_desc) for o in outputs):
+            continue
+        if not any(_file_record_matches(i, source, src_desc) for i in inputs):
+            continue
+        if (
+            ref is not None
+            and ref_desc is not None
+            and ref_desc.fingerprint is not None
+        ):
+            provenance = doc.get("provenance")
+            ref_entry = (
+                provenance.get("reference") if isinstance(provenance, dict) else None
+            )
+            if not _reference_record_matches(ref_entry, ref, ref_desc.fingerprint):
+                continue
+        if require_whole_genome_uncalled_n:
+            provenance = doc.get("provenance")
+            params_doc = (
+                provenance.get("params") if isinstance(provenance, dict) else None
+            )
+            if isinstance(params_doc, dict):
+                if params_doc.get("region"):
+                    continue
+                if params_doc.get("uncalled") not in (None, "n"):
+                    continue
+        return "match"
+    return "mismatch" if tracked else "untracked"
+
+
+def _manifest_matches_source(
+    artifact: Path, source: Path, *, ref: Path | None = None
+) -> bool:
+    """True when ``artifact`` has a successful result manifest in its
+    ``manifests/`` folder whose recorded output matches ``artifact``, whose
+    recorded inputs match ``source``, and (when ``ref`` is given) whose
+    ``provenance.reference`` matches ``ref``'s path and fingerprint."""
+    return _manifest_status_for_source(artifact, source, ref=ref) == "match"
+
+
+_MIN_DELLY_CNV_SPAN_BP = 50_000
+
+
+def _region_supports_delly_cnv(ref: str, region: str | None) -> bool:
+    """True when the reference (or requested region) spans enough bases for
+    Delly's 10 kb CNV windowing (rejecting tiny synthetic/regional slices)."""
+    lengths = _reference_lengths(ref)
+    req = (region or "").strip()
+    if not req:
+        return sum(lengths.values()) >= _MIN_DELLY_CNV_SPAN_BP
+    total = 0
+    for item in (part.strip() for part in req.split(",") if part.strip()):
+        try:
+            raw_chrom, start1, end1 = parse_region_spec(
+                item, known_contigs=set(lengths)
+            )
+        except WGSExtractError:
+            return True
+        matched = match_chromosome_name(raw_chrom, list(lengths))
+        if not matched:
+            return True
+        contig_len = lengths[matched]
+        span_end = min(end1, contig_len) if end1 is not None else contig_len
+        if span_end >= start1:
+            total += span_end - start1 + 1
+    return total >= _MIN_DELLY_CNV_SPAN_BP
+
+
+def _cached_gvcf_valid(
+    candidate: Path,
+    params: ConsensusDfastaParams,
+    ref: str,
+    outdir: str | None = None,
+) -> bool:
+    """True only when ``candidate`` is a valid, up-to-date gVCF with a matching
+    manifest for ``params.input`` and ``ref`` whose provenance covers
+    ``params.region`` (whole-genome or normalized exact match) and matches the
+    current effective sex/ploidy policy."""
+    from wgsextract_cli.core import read_scope
+    from wgsextract_cli.core.reference_evidence import parse_provenance
+
+    if not read_scope.may_follow(candidate):
+        return False
+    if not candidate.is_file() or candidate.stat().st_size <= 0:
+        return False
+    source = Path(params.input)
+    if source.is_file() and int(candidate.stat().st_mtime) < int(
+        source.stat().st_mtime
+    ):
+        return False
+    if not _manifest_matches_source(candidate, source, ref=Path(ref)):
+        return False
+    try:
+        header = run_command(
+            ["bcftools", "view", "-h", str(candidate)], capture_output=True
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    provenance = next(
+        (p for line in header.splitlines() if (p := parse_provenance(line))),
+        None,
+    )
+    if provenance is None:
+        return False
+    lengths = _reference_lengths(ref)
+    try:
+        check_vcf_build(str(candidate), lengths, "--ref")
+    except WGSExtractError:
+        return False
+    from wgsextract_cli.core.sample_ploidy import (
+        ploidy_args as resolve_ploidy_args,
+    )
+    from wgsextract_cli.core.sample_ploidy import (
+        sex_dependent_ploidy,
+    )
+
+    try:
+        ref_lib = ReferenceLibrary(
+            ref, None, skip_full_search=True, input_path=str(source)
+        )
+        p_args = resolve_ploidy_args(None, None, ref_lib)
+    except (OSError, subprocess.SubprocessError, WGSExtractError):
+        return False
+    expected_ploidy = " ".join(p_args[1:2]) if p_args else ""
+    if "--ploidy-file" in p_args:
+        ploidy_path = Path(expected_ploidy)
+        try:
+            if int(candidate.stat().st_mtime) < int(ploidy_path.stat().st_mtime):
+                return False
+        except OSError:
+            return False
+        expected_ploidy = ploidy_path.name
+    if provenance.ploidy != expected_ploidy:
+        return False
+    sex_dependent = sex_dependent_ploidy(
+        list(p_args), params.region, contigs=set(lengths)
+    )
+    expected_sex = ""
+    if sex_dependent or provenance.sex:
+        from wgsextract_cli.core.alignment.metrics import sample_sex_evidence
+
+        try:
+            effective_sex, _, _ = sample_sex_evidence(
+                str(source), outdir or str(candidate.parent), reference=ref
+            )
+        except (OSError, subprocess.SubprocessError, WGSExtractError):
+            return False
+        expected_sex = {"Male": "M", "Female": "F"}.get(effective_sex, "")
+        if expected_sex != provenance.sex:
+            return False
+    if "--ploidy-file" in p_args:
+        from wgsextract_cli.core.reference_evidence import (
+            ploidy_definitions,
+            ploidy_zero,
+        )
+
+        expected_zero = ploidy_zero(ploidy_definitions(p_args), expected_sex, lengths)
+        if not provenance.region and provenance.ploidy_zero != expected_zero:
+            return False
+    cached_region = (provenance.region or "").strip()
+    requested_region = (params.region or "").strip()
+    # A whole-genome gVCF (cached_region == "") covers any requested region;
+    # a partial-region gVCF may only be reused for the same normalized region.
+    if cached_region:
+        if not requested_region:
+            return False
+        try:
+            norm_cached = _resolve_raw_region(cached_region, lengths)
+            norm_req = _resolve_raw_region(requested_region, lengths)
+        except WGSExtractError:
+            return False
+        if norm_cached != norm_req:
+            return False
+    return True
+
+
+def _call_gvcf(params: ConsensusDfastaParams, ref: str, outdir: str) -> str:
+    """The BAM/CRAM's SNP+InDel+CNV gVCF, reused if a validated one is already
+    present in ``outdir`` or beside ``params.input``, else created with
+    ``call all --types snp,indel,cnv --reference-evidence gvcf --merge``
+    (falling back to SNP+InDel gVCF only when ``delly`` is unavailable or the
+    target span is too small for Delly's CNV windowing)."""
+    from wgsextract_cli.api._params import with_config_defaults
+    from wgsextract_cli.api.vcf_specs.calling import CallAllParams, VcfSnpParams
+    from wgsextract_cli.commands.call.all import run_call
+    from wgsextract_cli.commands.vcf._naming import vcf_output_name
+    from wgsextract_cli.commands.vcf.basic import run_small_variants
+    from wgsextract_cli.core.dependencies import get_tool_path
+
+    expected_name = vcf_output_name(params.input, ("snp", "indel", "cnv"), gvcf=True)
+    for folder in dict.fromkeys((Path(outdir), Path(params.input).parent)):
+        candidate = folder / expected_name
+        if _cached_gvcf_valid(candidate, params, ref, outdir):
+            logging.info(
+                f"Reusing existing SNP/InDel/CNV gVCF {candidate.name} for dFASTA."
+            )
+            current_result().add_input(candidate, "reference_evidence")
+            return str(candidate)
+
+    logging.info(RAW_LOG["raw_to_fasta_calling_gvcf"].format(input=params.input))
+    if not get_tool_path("delly"):
+        logging.warning(
+            "delly is not available on this computer; calling a SNP+InDel gVCF "
+            "without CNVs for dFASTA."
+        )
+    elif not _region_supports_delly_cnv(ref, params.region):
+        logging.warning(
+            "Target span is too small for delly CNV calling; calling a "
+            "SNP+InDel gVCF without CNVs for dFASTA."
+        )
+    else:
+        with tempfile.TemporaryDirectory(
+            dir=outdir, prefix=".wgse_dfasta_gvcf_", ignore_cleanup_errors=True
+        ) as call_staging:
+            given_call: dict[str, Any] = {
+                "input": params.input,
+                "ref": Path(ref),
+                "outdir": Path(call_staging),
+                "threads": params.threads,
+                "region": params.region,
+                "types": "snp,indel,cnv",
+                "reference_evidence": "gvcf",
+                "merge": True,
+            }
+            res = current_result()
+            prior_outputs = len(res.outputs)
+            run_call(with_config_defaults(CallAllParams(**given_call), keep=given_call))
+            staged_gvcf: Path | None = None
+            for record in reversed(res.outputs[prior_outputs:]):
+                if record.role in ("merged_variants", "reference_evidence"):
+                    staged_gvcf = Path(record.path)
+                    break
+            if staged_gvcf is None or not staged_gvcf.is_file():
+                raise WGSExtractError("Calling the SNP/InDel/CNV gVCF wrote no file.")
+            dest_gvcf = Path(outdir) / staged_gvcf.name
+            outputs, obsolete = indexed_vcf_publication(staged_gvcf, dest_gvcf)
+            publish_output_set(outputs, retire=obsolete, checkpoint=checkpoint)
+            del res.outputs[prior_outputs:]
+            res.add_output(dest_gvcf, "merged_variants", kind="vcf")
+            return str(dest_gvcf)
     given: dict[str, Any] = {
         "input": params.input,
         "ref": Path(ref),
@@ -183,7 +550,6 @@ def _call_gvcf(params: ConsensusDfastaParams, ref: str, outdir: str) -> str:
         "region": params.region,
         "reference_evidence": "gvcf",
     }
-    logging.info(RAW_LOG["raw_to_fasta_calling_gvcf"].format(input=params.input))
     run_small_variants(
         with_config_defaults(VcfSnpParams(**given), keep=given), variants=False
     )

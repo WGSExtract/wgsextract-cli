@@ -7,9 +7,42 @@ body {
 }
 
 .genome-viewer {
-  max-width: 1800px;
+  width: 100%;
+  max-width: none;
   margin: 0 auto;
-  padding: var(--space-5);
+  padding: var(--space-3) var(--space-4);
+}
+
+:root:not([data-viewer-scoped]) .genome-viewer:has([data-igv]:not([hidden])) {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.viewer-title-tip {
+  display: inline-block;
+  cursor: help;
+  text-decoration: underline dotted var(--muted);
+  text-underline-offset: 0.2em;
+}
+
+.viewer-notice-compact[title] {
+  cursor: help;
+  text-decoration: underline dotted var(--muted);
+  text-underline-offset: 0.2em;
+}
+
+.viewer-notices-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+}
+
+.viewer-notices-row p {
+  margin-block: 2px;
+  font-size: 0.85rem;
+  color: var(--muted);
+  max-width: none;
 }
 
 :root[data-viewer-embedded] .genome-viewer {
@@ -106,8 +139,8 @@ body {
 }
 
 .genome-viewer h1 {
-  font-size: 1.6rem;
-  margin-block: var(--space-5) var(--space-2);
+  font-size: 1.45rem;
+  margin-block: var(--space-2) var(--space-1);
 }
 
 .viewer-files,
@@ -200,15 +233,21 @@ body {
   color-scheme: light;
   color: #222;
   background: #fff;
-  min-height: 120px;
+  flex: 1 1 auto;
+  min-height: 280px;
+  width: 100%;
   overflow-x: auto;
   overflow-y: visible;
-  margin-block-end: var(--space-5);
+  margin-block-end: var(--space-2);
 }
 
 .genome-viewer footer {
-  margin-block-start: var(--space-5);
-  font-size: 0.875rem;
+  margin-block-start: var(--space-2);
+  font-size: 0.85rem;
+}
+
+.genome-viewer footer p {
+  margin: 0;
 }
 
 @media (max-width: 640px) {

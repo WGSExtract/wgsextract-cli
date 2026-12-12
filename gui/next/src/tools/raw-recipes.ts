@@ -9,7 +9,6 @@ export const rawRecipes = {
     "output",
     region,
     "sample",
-    "uncalled",
     "compress"
   ),
   "consensus/to-gvcf": recipe(

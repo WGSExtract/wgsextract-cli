@@ -448,7 +448,8 @@ def test_issue_856_unknown_sex_ploidy_refuses_until_explicit_override(
             "--threads",
             "1",
         )
-    assert not (out / "snps.vcf.gz").exists()
+    snp_name = f"{Path(bam).stem}_snp.vcf.gz"
+    assert not (out / snp_name).exists()
     observed = SampleWorkspace(tmp_path / "sample").detected("sex", bam)
     assert observed is not None
     assert observed.value == "Unknown" and observed.confidence == "low"
@@ -473,7 +474,7 @@ def test_issue_856_unknown_sex_ploidy_refuses_until_explicit_override(
         "--threads",
         "1",
     )
-    assert all(row[-1] == "1/1" for row in vcf_calls(numeric_out / "snps.vcf.gz"))
+    assert all(row[-1] == "1/1" for row in vcf_calls(numeric_out / snp_name))
     ploidy_file = tmp_path / "diploid.ploidy"
     ploidy_file.write_text("* * * M 2\n* * * F 2\n", encoding="utf-8")
     custom_out = tmp_path / "custom"
@@ -491,7 +492,7 @@ def test_issue_856_unknown_sex_ploidy_refuses_until_explicit_override(
         "--threads",
         "1",
     )
-    assert all(row[-1] == "1/1" for row in vcf_calls(custom_out / "snps.vcf.gz"))
+    assert all(row[-1] == "1/1" for row in vcf_calls(custom_out / snp_name))
     run_wgsextract("sample", "set", "--input", bam, "--sex", "Male")
     result = CommandResult(command="vcf snp")
     with collecting(result):
@@ -512,7 +513,7 @@ def test_issue_856_unknown_sex_ploidy_refuses_until_explicit_override(
     assert result.metrics["observed_sex"] == "Unknown"
     assert result.metrics["sex_confidence"] == "low"
     assert result.metrics["declared_sex"] == result.metrics["effective_sex"] == "Male"
-    calls = vcf_calls(out / "snps.vcf.gz")
+    calls = vcf_calls(out / snp_name)
     assert next(row for row in calls if row[0] == "chrY")[-1] == "1"
     observed = SampleWorkspace(tmp_path / "sample").detected("sex", bam)
     assert observed is not None and observed.value == "Unknown"

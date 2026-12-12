@@ -73,9 +73,13 @@ os.execve({str(LAUNCHER)!r}, [{str(LAUNCHER)!r}, *sys.argv[1:]],
         if sex == "Male"
         else {"chr20": "1/1", "chrX": "1/1"}
     )
-    assert {row[0]: row[-1] for row in vcf_calls(output / "clair3.vcf.gz")} == expected
+    assert {
+        row[0]: row[-1] for row in vcf_calls(output / "reads_snp.indel.clair3.vcf.gz")
+    } == expected
     if evidence == "gvcf":
-        with gzip.open(output / "clair3.g.vcf.gz", "rt", encoding="utf-8") as source:
+        with gzip.open(
+            output / "reads_snp.indel.clair3.g.vcf.gz", "rt", encoding="utf-8"
+        ) as source:
             records = [line.split("\t") for line in source if not line.startswith("#")]
         assert {row[0] for row in records} == set(expected)
         assert any(row[4] == "<NON_REF>" for row in records)

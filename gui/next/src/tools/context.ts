@@ -126,7 +126,8 @@ export function sourceFormats(op: string, field: string): readonly string[] {
   if (op === "lineage/mt") return [...alignment, "VCF", "GVCF", ...dfasta];
   if (op === "lineage/y" || op === "lineage/y-private" || op === "ancestry/relate" || op === "report")
     return [...alignmentOrVariants, ...dfasta];
-  if (["consensus/mt", "call/mt", "extract/region"].includes(op)) return [...alignment, ...dfasta];
+  if (["consensus/mt", "call/mt", "extract/region", "extract/y-mt-extract"].includes(op))
+    return [...alignment, ...dfasta];
   if (["ancestry/roh", "health/callability", "health/pgs", "health/pgx", "lookup"].includes(op))
     return [...variants, ...dfasta];
   if (op === "microarray") return [...alignmentOrVariants, ...dfasta];

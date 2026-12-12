@@ -52,6 +52,7 @@ NEEDS = {
         "bgzip",
         "samtools",
         "tabix",
+        optional="delly",
         scale=" from a gVCF (hours from a BAM/CRAM)",
     ),
     "consensus mt": _n(MINUTES, *_CALL, optional="sambamba"),

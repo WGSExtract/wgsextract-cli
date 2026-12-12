@@ -24,6 +24,7 @@ from wgsextract_cli.commands.call.structural import (
     run_sv,
     validate_pbsv_region,
 )
+from wgsextract_cli.commands.vcf._naming import vcf_output_name
 from wgsextract_cli.commands.vcf.basic import record_variants, run_small_variants
 from wgsextract_cli.commands.vcf.merge import merge_vcfs
 from wgsextract_cli.core.dependency_checks import verify_dependencies
@@ -114,13 +115,20 @@ def _preflight(params: CallAllParams, types: list[str]) -> list[str]:
     return list(dict.fromkeys(tools))
 
 
-def _merged_name(small: bool, gvcf: bool, callers: list[str]) -> str:
-    """(AI): The merged file's name. A run without SNPs or indels is named for
-    its SV/CNV caller (``variants_delly.vcf.gz``), so running each caller on
-    its own into one folder doesn't replace another caller's merge."""
-    if small:
-        return MERGED_GVCF_NAME if gvcf else MERGED_NAME
-    return f"variants_{'_'.join(callers)}.vcf.gz" if callers else MERGED_NAME
+def _merged_name(
+    input_path: str | Path,
+    types: list[str],
+    gvcf: bool,
+    callers: list[str],
+) -> str:
+    """The merged file's name: ``<base>_<types>[.<caller>][.g].vcf.gz``."""
+    non_default = [c for c in callers if c != "delly"]
+    caller = (
+        ".".join(non_default)
+        if non_default and not any(t in ("snp", "indel") for t in types)
+        else None
+    )
+    return vcf_output_name(input_path, types, gvcf=gvcf, caller=caller)
 
 
 def _output_for(role: str) -> str:
@@ -175,11 +183,18 @@ def run_call(params: CallAllParams) -> None:
     current_result().add_metrics(types=",".join(types), variants=total)
     if params.merge and parts:
         outdir = params.outdir or Path(params.input).absolute().parent
-        name = _merged_name(bool(small), gvcf, callers)
+        name = _merged_name(params.input, types, gvcf, callers)
         out_vcf = str(Path(outdir, name))
-        logging.info(f"call all: merging {len(parts)} VCFs into {out_vcf}")
-        merge_vcfs(parts, out_vcf)
-        _remove_parts(parts)
+        resolved_out = Path(out_vcf).resolve()
+        if len(parts) == 1 and Path(parts[0]).resolve() == resolved_out:
+            logging.info(f"call all: {out_vcf} already holds all requested variants")
+            result = current_result()
+            for p in (parts[0], parts[0] + ".tbi", parts[0] + ".csi"):
+                result.discard_output(p)
+        else:
+            logging.info(f"call all: merging {len(parts)} VCFs into {out_vcf}")
+            merge_vcfs(parts, out_vcf)
+            _remove_parts([p for p in parts if Path(p).resolve() != resolved_out])
         record_variants(out_vcf, "merged_variants", None if small and gvcf else total)
         # The merge is made from the parts (which the manifest keeps as
         # discarded temporary files rather than deliverables), called from
