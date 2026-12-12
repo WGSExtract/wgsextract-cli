@@ -1108,8 +1108,56 @@ test(
         },
       ],
     };
+    const dadOfAlex = {
+      id: "person-dad-alex",
+      name: "Evan",
+      relationship: "father of Alex",
+      files: [
+        {
+          id: "file-evan-vcf",
+          name: "evan.vcf.gz",
+          location: "/fixture/evan.vcf.gz",
+          kind: "VCF",
+          build: "GRCh38",
+          size_bytes: 200_000_000,
+          status: "ready",
+        },
+      ],
+    };
+    const sam = {
+      id: "person-sam",
+      name: "Sam",
+      files: [
+        {
+          id: "file-sam-vcf",
+          name: "sam.vcf.gz",
+          location: "/fixture/sam.vcf.gz",
+          kind: "VCF",
+          build: "GRCh38",
+          size_bytes: 200_000_000,
+          status: "ready",
+        },
+      ],
+    };
+    const mayaSelf = {
+      id: "person-maya-self",
+      name: "Maya",
+      relationship: "self",
+      files: [
+        {
+          id: "file-maya-dfna",
+          name: "maya.dfna.gz",
+          location: "/fixture/maya.dfna.gz",
+          kind: "DFASTA",
+          build: "GRCh38",
+          size_bytes: 150_000_000,
+          status: "ready",
+        },
+      ],
+    };
 
-    let currentPeople = [ada, ben, cam, zoeBam, emptyPerson, alex, momOfAlex, dadOfBen];
+    const allPeople = [ada, ben, cam, zoeBam, emptyPerson, alex, momOfAlex, dadOfBen, dadOfAlex, sam, mayaSelf];
+    let currentPeople = [...allPeople];
     const page = await openDesktop(browser, { people: () => currentPeople });
     let createdCount = 0;
     await page.route("**/v1/library/people", (route) => {
@@ -1121,7 +1169,7 @@ test(
     const selectPerson = (name) => main.getByRole("checkbox", { name: `Select ${name}`, exact: true }); // locator-guard: dynamic — person name interpolation
     const bar = main.getByRole("region", { name: "Selected people", exact: true });
 
-    // 1. Stale child link on raw/phase and vcf/trio leaves Child empty (no mother->child promotion) and shows review notice.
+    // 1. Stale child link on raw/phase and vcf/trio leaves all unlabeled roles blank (no mother->child promotion) and shows notice.
     const benDfnaSlug = `ben-dfna-gz-${slugFor("file-ben-dfna")}`;
     const camDfnaSlug = `cam-dfna-gz-${slugFor("file-cam-dfna")}`;
     await page.goto(
@@ -1129,8 +1177,8 @@ test(
     );
     await main.getByRole("combobox", { name: "Child", exact: true }).waitFor();
     assert.equal(await main.getByRole("combobox", { name: "Child", exact: true }).inputValue(), "");
-    assert.equal(await main.getByRole("combobox", { name: "Mother", exact: true }).inputValue(), "file-ben-dfna");
-    assert.equal(await main.getByRole("combobox", { name: "Father", exact: true }).inputValue(), "file-cam-dfna");
+    assert.equal(await main.getByRole("combobox", { name: "Mother", exact: true }).inputValue(), "");
+    assert.equal(await main.getByRole("combobox", { name: "Father", exact: true }).inputValue(), "");
     await main
       .getByText("A linked file is not available for this operation. Review the selection.", { exact: true })
       .waitFor();
@@ -1140,13 +1188,39 @@ test(
     await page.goto(`${url}/next/task/trio?source=missing-child-000001&source=${benVcfSlug}&source=${camVcfSlug}`);
     await main.getByRole("combobox", { name: "Child", exact: true }).waitFor();
     assert.equal(await main.getByRole("combobox", { name: "Child", exact: true }).inputValue(), "");
-    assert.equal(await main.getByRole("combobox", { name: "Mother", exact: true }).inputValue(), "file-ben-vcf");
-    assert.equal(await main.getByRole("combobox", { name: "Father", exact: true }).inputValue(), "file-cam-vcf");
+    assert.equal(await main.getByRole("combobox", { name: "Mother", exact: true }).inputValue(), "");
+    assert.equal(await main.getByRole("combobox", { name: "Father", exact: true }).inputValue(), "");
     await main
       .getByText("A linked file is not available for this operation. Review the selection.", { exact: true })
       .waitFor();
 
-    // 2. Conflicting explicit relationships: Alex + "mother of Alex" + "father of Ben" leaves Father empty and shows notice.
+    // Opening the exact same link (unlabeled mother, self child, unlabeled father) before and after removing the child:
+    // before: self resolves Maya -> Child, Ada -> Mother, Cam -> Father; after: removing Maya leaves all roles blank.
+    await page.goto(`${url}/next/`);
+    await selectPerson("Ada").check();
+    await selectPerson("Maya").check();
+    await selectPerson("Cam").check();
+    await bar.getByRole("link", { name: "Trio-phase dFASTA (.hfna)", exact: true }).click();
+    await page.waitForURL((next) => next.pathname === "/next/task/dfasta");
+    const samePhaseUrl = page.url();
+    await main.getByRole("combobox", { name: "Child", exact: true }).waitFor();
+    assert.equal(await main.getByRole("combobox", { name: "Child", exact: true }).inputValue(), "file-maya-dfna");
+    assert.equal(await main.getByRole("combobox", { name: "Mother", exact: true }).inputValue(), "file-ada-dfna");
+    assert.equal(await main.getByRole("combobox", { name: "Father", exact: true }).inputValue(), "file-cam-dfna");
+
+    currentPeople = allPeople.filter((person) => person.id !== mayaSelf.id);
+    await page.goto(samePhaseUrl);
+    await main.getByRole("combobox", { name: "Child", exact: true }).waitFor();
+    assert.equal(await main.getByRole("combobox", { name: "Child", exact: true }).inputValue(), "");
+    assert.equal(await main.getByRole("combobox", { name: "Mother", exact: true }).inputValue(), "");
+    assert.equal(await main.getByRole("combobox", { name: "Father", exact: true }).inputValue(), "");
+    await main
+      .getByText("A linked file is not available for this operation. Review the selection.", { exact: true })
+      .waitFor();
+    currentPeople = [...allPeople];
+
+    // 2. Conflicting explicit relationships:
+    // 2a. Different targets: Alex + "mother of Alex" + "father of Ben" leaves Father empty and shows notice.
     await page.goto(`${url}/next/`);
     await selectPerson("Alex").check();
     await selectPerson("Clara").check();
@@ -1156,6 +1230,21 @@ test(
     await main.getByRole("combobox", { name: "Child", exact: true }).waitFor();
     assert.equal(await main.getByRole("combobox", { name: "Child", exact: true }).inputValue(), "file-alex-c-vcf");
     assert.equal(await main.getByRole("combobox", { name: "Mother", exact: true }).inputValue(), "file-clara-vcf");
+    assert.equal(await main.getByRole("combobox", { name: "Father", exact: true }).inputValue(), "");
+    await main
+      .getByText("Some linked family roles could not be matched automatically. Review the selection.", { exact: true })
+      .waitFor();
+
+    // 2b. Same target with non-matching child candidate: Sam + "mother of Alex" + "father of Alex" leaves all roles empty.
+    await page.goto(`${url}/next/`);
+    await selectPerson("Sam").check();
+    await selectPerson("Clara").check();
+    await selectPerson("Evan").check();
+    await bar.getByRole("link", { name: "Family trio", exact: true }).click();
+    await page.waitForURL((next) => next.pathname === "/next/task/trio");
+    await main.getByRole("combobox", { name: "Child", exact: true }).waitFor();
+    assert.equal(await main.getByRole("combobox", { name: "Child", exact: true }).inputValue(), "");
+    assert.equal(await main.getByRole("combobox", { name: "Mother", exact: true }).inputValue(), "");
     assert.equal(await main.getByRole("combobox", { name: "Father", exact: true }).inputValue(), "");
     await main
       .getByText("Some linked family roles could not be matched automatically. Review the selection.", { exact: true })

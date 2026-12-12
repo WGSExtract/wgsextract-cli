@@ -246,14 +246,15 @@ function assignTrioFields(
     return true;
   };
 
-  // Without relationship labels, keep each link in its positional role so a stale slot never shifts later roles.
+  // Without relationship labels, only use positional click order when every linked source is intact.
   if (!annotated.some((item) => item.role.kind !== "none")) {
+    if (hasMissing) return { drafts: {}, needsReview: true, reviewReason: "unavailable" };
     for (const [index, field] of roleFields.entries()) {
       const entry = slots[index];
       if (!entry) continue;
-      if (!claim(field, entry)) hasMissing = true;
+      if (!claim(field, entry)) return { drafts: {}, needsReview: true, reviewReason: "unavailable" };
     }
-    return { drafts, needsReview: hasMissing, reviewReason: hasMissing ? "unavailable" : undefined };
+    return { drafts, needsReview: false, reviewReason: undefined };
   }
 
   let hasConflict = false;
@@ -318,10 +319,13 @@ function assignTrioFields(
       hasConflict = true;
     } else if (explicitTargets.size === 1) {
       hasConflict = true;
-      // Only assign parents when their shared target does not contradict an explicit child-role entry.
-      if (explicitChildren.length === 0) {
+      // Only assign targeted parents when no selected child candidate exists to contradict the named target.
+      if (nonParents.length === 0) {
         if (soleMother && !motherTargetAmbiguous) claim("mother", soleMother.entry);
         if (soleFather && !fatherTargetAmbiguous) claim("father", soleFather.entry);
+      } else {
+        if (soleMother && !motherTarget) claim("mother", soleMother.entry);
+        if (soleFather && !fatherTarget) claim("father", soleFather.entry);
       }
     } else {
       if (soleMother) claim("mother", soleMother.entry);

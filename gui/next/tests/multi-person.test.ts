@@ -287,44 +287,71 @@ test("#2301: stale or incompatible links never promote mother to child or father
     makeFile({ id: "f-3-dfna", tag: "DFASTA" }),
   ]);
   const kit = makePerson("p-kit", "Kit", [makeFile({ id: "f-kit", tag: "RAW" })]);
+  const selfChild = makePerson(
+    "p-self",
+    "Maya",
+    [makeFile({ id: "f-self-vcf", tag: "VCF" }), makeFile({ id: "f-self-dfna", tag: "DFASTA" })],
+    "self"
+  );
   const momOfGordon = makePerson("p-mom", "Helen", [makeFile({ id: "f-mom-dfna", tag: "DFASTA" })], "mother of Gordon");
   const dadOfGordon = makePerson("p-dad", "Alex", [makeFile({ id: "f-dad-dfna", tag: "DFASTA" })], "father of Gordon");
   const library: Library = { people: [ada, ben, cam, kit, momOfGordon, dadOfGordon], unassigned: [], unlisted: [] };
+  const libraryWithSelf: Library = { ...library, people: [...library.people, selfChild] };
 
-  // Unlabeled raw/phase with deleted child keeps mother & father in their roles and leaves child blank.
+  // Unlabeled raw/phase and vcf/trio with a missing source leave all unlabeled roles blank (no positional fallback).
   assert.deepEqual(linkedFieldDrafts("raw/phase", library, ["f-deleted", "f-2-dfna", "f-3-dfna"]), {
-    drafts: {
-      mother: "/fixture/f-2-dfna.dfna.gz",
-      father: "/fixture/f-3-dfna.dfna.gz",
-    },
+    drafts: {},
     needsReview: true,
     reviewReason: "unavailable",
   });
-
-  // Unlabeled vcf/trio with deleted child leaves proband blank.
   assert.deepEqual(linkedFieldDrafts("vcf/trio", library, ["f-deleted", "f-2-vcf", "f-3-vcf"]), {
-    drafts: {
-      mother: "/fixture/f-2-vcf.vcf.gz",
-      father: "/fixture/f-3-vcf.vcf.gz",
-    },
+    drafts: {},
     needsReview: true,
     reviewReason: "unavailable",
   });
 
-  // Incompatible file in child slot (VCF for raw/phase, RAW for vcf/trio) leaves child blank.
+  // Incompatible file in any slot (VCF for raw/phase, RAW for vcf/trio) leaves unlabeled roles blank.
   assert.deepEqual(linkedFieldDrafts("raw/phase", library, ["f-1-vcf", "f-2-dfna", "f-3-dfna"]), {
-    drafts: {
-      mother: "/fixture/f-2-dfna.dfna.gz",
-      father: "/fixture/f-3-dfna.dfna.gz",
-    },
+    drafts: {},
     needsReview: true,
     reviewReason: "unavailable",
   });
   assert.deepEqual(linkedFieldDrafts("vcf/trio", library, ["f-kit", "f-2-vcf", "f-3-vcf"]), {
+    drafts: {},
+    needsReview: true,
+    reviewReason: "unavailable",
+  });
+
+  // Opening the same link (unlabeled mother, labeled self child, unlabeled father) before and after removing the child:
+  // with all three present, self resolves roles cleanly; once the child disappears, unlabeled mother is NOT promoted to child.
+  const samePhaseLink = ["f-1-dfna", "f-self-dfna", "f-3-dfna"];
+  assert.deepEqual(linkedFieldDrafts("raw/phase", libraryWithSelf, samePhaseLink), {
     drafts: {
-      mother: "/fixture/f-2-vcf.vcf.gz",
+      input: "/fixture/f-self-dfna.dfna.gz",
+      mother: "/fixture/f-1-dfna.dfna.gz",
+      father: "/fixture/f-3-dfna.dfna.gz",
+    },
+    needsReview: false,
+    reviewReason: undefined,
+  });
+  assert.deepEqual(linkedFieldDrafts("raw/phase", library, samePhaseLink), {
+    drafts: {},
+    needsReview: true,
+    reviewReason: "unavailable",
+  });
+
+  const sameTrioLink = ["f-1-vcf", "f-self-vcf", "f-3-vcf"];
+  assert.deepEqual(linkedFieldDrafts("vcf/trio", libraryWithSelf, sameTrioLink), {
+    drafts: {
+      proband: "/fixture/f-self-vcf.vcf.gz",
+      mother: "/fixture/f-1-vcf.vcf.gz",
       father: "/fixture/f-3-vcf.vcf.gz",
     },
+    needsReview: false,
+    reviewReason: undefined,
+  });
+  assert.deepEqual(linkedFieldDrafts("vcf/trio", library, sameTrioLink), {
+    drafts: {},
     needsReview: true,
     reviewReason: "unavailable",
   });
@@ -359,12 +386,21 @@ test("#2301: conflicting or ambiguous explicit parent relationships leave confli
   ]);
   const alexSelf = makePerson("p-alex-self", "Alex", [makeFile({ id: "f-alex-self-vcf", tag: "VCF" })], "self");
   const ben = makePerson("p-ben", "Ben", [makeFile({ id: "f-ben-vcf", tag: "VCF" })]);
-  const sam = makePerson("p-sam", "Sam", [makeFile({ id: "f-sam-vcf", tag: "VCF" })]);
+  const sam = makePerson("p-sam", "Sam", [
+    makeFile({ id: "f-sam-vcf", tag: "VCF" }),
+    makeFile({ id: "f-sam-dfna", tag: "DFASTA" }),
+  ]);
   const momOfAlex = makePerson(
     "p-mom-alex",
     "Helen",
     [makeFile({ id: "f-mom-alex-vcf", tag: "VCF" }), makeFile({ id: "f-mom-alex-dfna", tag: "DFASTA" })],
     "mother of Alex"
+  );
+  const dadOfAlex = makePerson(
+    "p-dad-alex",
+    "Evan",
+    [makeFile({ id: "f-dad-alex-vcf", tag: "VCF" }), makeFile({ id: "f-dad-alex-dfna", tag: "DFASTA" })],
+    "father of Alex"
   );
   const dadOfBen = makePerson(
     "p-dad-ben",
@@ -374,7 +410,7 @@ test("#2301: conflicting or ambiguous explicit parent relationships leave confli
   );
   const alexTwin = makePerson("p-alex-2", "Alex", [makeFile({ id: "f-alex2-vcf", tag: "VCF" })]);
   const library: Library = {
-    people: [alex, alexSelf, ben, sam, momOfAlex, dadOfBen, alexTwin],
+    people: [alex, alexSelf, ben, sam, momOfAlex, dadOfAlex, dadOfBen, alexTwin],
     unassigned: [],
     unlisted: [],
   };
@@ -399,6 +435,24 @@ test("#2301: conflicting or ambiguous explicit parent relationships leave confli
 
   // Conflicting parent targets when neither target child is present leaves all roles blank.
   assert.deepEqual(linkedFieldDrafts("vcf/trio", library, ["f-sam-vcf", "f-mom-alex-vcf", "f-dad-ben-vcf"]), {
+    drafts: {},
+    needsReview: true,
+    reviewReason: "roles",
+  });
+
+  // Same-target explicit parents ("mother of Alex" + "father of Alex") with non-matching child candidate (Sam)
+  // leave conflicting parent fields blank and flag review.
+  assert.deepEqual(linkedFieldDrafts("vcf/trio", library, ["f-sam-vcf", "f-mom-alex-vcf", "f-dad-alex-vcf"]), {
+    drafts: {},
+    needsReview: true,
+    reviewReason: "roles",
+  });
+  assert.deepEqual(linkedFieldDrafts("raw/phase", library, ["f-sam-dfna", "f-mom-alex-dfna", "f-dad-alex-dfna"]), {
+    drafts: {},
+    needsReview: true,
+    reviewReason: "roles",
+  });
+  assert.deepEqual(linkedFieldDrafts("vcf/trio", library, ["f-sam-vcf", "f-mom-alex-vcf"]), {
     drafts: {},
     needsReview: true,
     reviewReason: "roles",
