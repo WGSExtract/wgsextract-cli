@@ -205,8 +205,11 @@ func (s *Server) handleV1BrowsePicker(w http.ResponseWriter, r *http.Request, in
 				Kind: e.Kind,
 			}
 		}
-		for _, raw := range ws.nativeLibrary.AllowedRoots() {
-			if abs, err := filepath.Abs(strings.TrimSpace(raw)); err == nil && isLocalAbsolutePath(abs) {
+		for _, raw := range ws.nativeLibrary.BrowseRoots() {
+			if raw == "" {
+				continue
+			}
+			if abs, err := filepath.Abs(raw); err == nil && isLocalAbsolutePath(abs) {
 				allowedRoots = append(allowedRoots, filepath.Clean(abs))
 			}
 		}

@@ -9,12 +9,11 @@ import json
 import logging
 import os
 import secrets
-import shutil
 import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -44,13 +43,16 @@ _OWNER_LOCK_RETRY_SECONDS = 2.0
 _GO_STARTUP_TIMEOUT_SECONDS = 15.0
 
 
-def find_wgsextractd(python_executable: str | Path | None = None) -> Path | None:
-    """Locate the ``wgsextractd`` binary on PATH or beside the active Python env."""
-    found = shutil.which("wgsextractd")
-    if found:
-        return Path(found)
+def _is_usable_daemon_binary(candidate: Path, *, is_windows: bool) -> bool:
+    if not candidate.is_file():
+        return False
+    return True if is_windows else os.access(candidate, os.X_OK)
 
-    binary_name = "wgsextractd.exe" if sys.platform == "win32" else "wgsextractd"
+
+def find_wgsextractd(python_executable: str | Path | None = None) -> Path | None:
+    """Locate ``wgsextractd`` in the active Python environment, then explicit PATH dirs."""
+    is_windows = sys.platform == "win32"
+    binary_name = "wgsextractd.exe" if is_windows else "wgsextractd"
     exe = Path(python_executable or sys.executable)
     base_dirs: list[Path] = [exe.parent]
     with contextlib.suppress(OSError, RuntimeError):
@@ -62,19 +64,32 @@ def find_wgsextractd(python_executable: str | Path | None = None) -> Path | None
     for base in base_dirs:
         for directory in (
             base,
-            base / "bin",
             base / "Scripts",
             base / "scripts",
-            base.parent / "bin",
+            base / "bin",
             base.parent / "Scripts",
             base.parent / "scripts",
+            base.parent / "bin",
         ):
             if directory not in candidate_dirs:
                 candidate_dirs.append(directory)
 
     for directory in candidate_dirs:
         candidate = directory / binary_name
-        if candidate.is_file() and os.access(candidate, os.X_OK):
+        if _is_usable_daemon_binary(candidate, is_windows=is_windows):
+            return candidate
+
+    # Search explicit absolute PATH directories for the exact executable name,
+    # avoiding shutil.which's implicit CWD lookup and PATHEXT script matching on Windows.
+    for raw_dir in os.get_exec_path():
+        entry = raw_dir.strip('"') if is_windows else raw_dir
+        if not entry or entry == ".":
+            continue
+        directory = Path(entry)
+        if not directory.is_absolute():
+            continue
+        candidate = directory / binary_name
+        if _is_usable_daemon_binary(candidate, is_windows=is_windows):
             return candidate
     return None
 
@@ -84,13 +99,18 @@ def build_go_daemon_command(
     *,
     host: str,
     port: int,
-    jobs_dir: Path,
-    library_registry: Path,
+    jobs_dir: Path | None,
+    library_registry: Path | None,
     config_path: Path,
     allowed_roots: Sequence[Path],
     python_executable: str,
+    browse_roots: Sequence[Path] = (),
     mygenomes_root: Path | None = None,
     workspace_dir: Path | None = None,
+    max_jobs: int | None = None,
+    max_downloads: int | None = None,
+    history_min_jobs: int | None = None,
+    history_max_bytes: int | None = None,
     allow_destructive: bool = False,
     viewer_files: bool = False,
     mcp: bool = False,
@@ -100,16 +120,12 @@ def build_go_daemon_command(
     """Construct the ``wgsextractd`` argv for ``wgsextract serve --engine go``."""
     cmd = [
         str(binary),
+        "--cli-only",
+        "--watch-parent-stdin",
         "--host",
         host,
         "--port",
         str(port),
-        "--native-jobs",
-        "--jobs-dir",
-        str(jobs_dir),
-        "--native-library",
-        "--library-registry",
-        str(library_registry),
         "--python",
         python_executable,
         "--config-file",
@@ -117,8 +133,10 @@ def build_go_daemon_command(
     ]
     if workspace_dir is not None:
         cmd.extend(["--workspace-dir", str(workspace_dir)])
-    if mygenomes_root is not None:
-        cmd.extend(["--mygenomes-dir", str(mygenomes_root)])
+    if max_jobs is not None:
+        cmd.extend(["--max-jobs", str(max_jobs)])
+    if max_downloads is not None:
+        cmd.extend(["--max-downloads", str(max_downloads)])
     seen_roots: set[str] = set()
     for root in allowed_roots:
         root_str = str(root)
@@ -127,14 +145,40 @@ def build_go_daemon_command(
             cmd.extend(["--allow", root_str])
     if allow_destructive:
         cmd.append("--allow-destructive")
-    if viewer_files:
-        cmd.append("--viewer-files")
     if mcp:
         cmd.append("--mcp")
         if mcp_allow_jobs:
             cmd.append("--mcp-allow-jobs")
         if mcp_discovery_file is not None:
             cmd.extend(["--mcp-discovery-file", str(mcp_discovery_file)])
+        return cmd
+
+    if jobs_dir is None or library_registry is None:
+        raise ValueError("HTTP mode requires jobs_dir and library_registry.")
+    cmd.extend(
+        [
+            "--native-jobs",
+            "--jobs-dir",
+            str(jobs_dir),
+            "--native-library",
+            "--library-registry",
+            str(library_registry),
+        ]
+    )
+    if history_min_jobs is not None:
+        cmd.extend(["--job-history-min-jobs", str(history_min_jobs)])
+    if history_max_bytes is not None:
+        cmd.extend(["--job-history-max-bytes", str(history_max_bytes)])
+    if mygenomes_root is not None:
+        cmd.extend(["--mygenomes-dir", str(mygenomes_root)])
+    seen_browse: set[str] = set()
+    for root in browse_roots:
+        root_str = str(root)
+        if root_str not in seen_browse:
+            seen_browse.add(root_str)
+            cmd.extend(["--browse-allow", root_str])
+    if viewer_files:
+        cmd.append("--viewer-files")
     return cmd
 
 
@@ -349,7 +393,6 @@ def _run(args: argparse.Namespace) -> None:
         if transport == "http":
             host = "127.0.0.1"
             listen_port = port
-            loopback = True
         else:
             from wgsextract_cli.server.listener import Listener, parse_listener
 
@@ -360,19 +403,42 @@ def _run(args: argparse.Namespace) -> None:
                 raise UsageError(str(e)) from None
             if args.port is not None:
                 listener = Listener(listener.address, port)
+            ignore_saved_public_url = (
+                args.listen is not None and args.public_url is None
+            )
+            public_url = (
+                args.public_url
+                if args.public_url is not None
+                else configured.server.public_url
+            )
+            if listener.loopback and ignore_saved_public_url:
+                public_url = None
+            if not listener.loopback:
+                raise UsageError(
+                    "--engine go currently supports loopback listeners only "
+                    "(127.0.0.1 or ::1). Use --engine python for non-loopback binds."
+                )
+            if public_url:
+                raise UsageError(
+                    "--public-url / server.public_url is not supported on a loopback "
+                    "listener or with --engine go. Omit it or use --engine python."
+                )
             host = listener.address
             listen_port = listener.port
-            loopback = listener.loopback
         _serve_go(
             binary,
             host=host,
             port=listen_port,
-            loopback=loopback,
             state=_made(state),
             discovery=discovery,
             guard=guard,
             roots=roots,
+            browse_roots=explicit_roots,
             mygenomes_root=mygenomes_root,
+            max_jobs=max_jobs,
+            max_downloads=max_downloads,
+            history_min_jobs=history_policy.min_jobs,
+            history_max_bytes=history_policy.max_bytes,
             transport=transport,
             allow_jobs=args.allow_jobs,
             allow_destructive=args.allow_destructive,
@@ -603,6 +669,9 @@ def _serve_http(
             ready_json=ready_json,
             bind_url=server.bind_url if not server.loopback else None,
             client_job_ids=True,
+            offline_job_rerun=True,
+            guarded_job_rerun=True,
+            guarded_public_download=True,
             reference_removal=guard.allow_destructive or guard.allow_reference_removal,
             destructive_allowed=guard.allow_destructive,
             concurrent_job_events=options.max_connections > 1,
@@ -625,6 +694,9 @@ def _announce(
     ready_json: bool,
     bind_url: str | None = None,
     client_job_ids: bool = False,
+    offline_job_rerun: bool = False,
+    guarded_job_rerun: bool = False,
+    guarded_public_download: bool = False,
     reference_removal: bool = False,
     destructive_allowed: bool = False,
     concurrent_job_events: bool = False,
@@ -641,10 +713,13 @@ def _announce(
     }
     if client_job_ids:
         address["client_job_ids"] = True
-        address["offline_job_rerun"] = True
-        address["guarded_job_rerun"] = True
-        address["guarded_public_download"] = True
         address["concurrent_job_events"] = concurrent_job_events
+    if offline_job_rerun:
+        address["offline_job_rerun"] = True
+    if guarded_job_rerun:
+        address["guarded_job_rerun"] = True
+    if guarded_public_download:
+        address["guarded_public_download"] = True
     if reference_removal:
         address["reference_removal"] = True
     if destructive_allowed:
@@ -678,7 +753,84 @@ def _remove_discovery(discovery: Path, *, expected_pid: int | None = None) -> No
         pass
 
 
+def _attach_windows_kill_on_close_job(
+    proc: subprocess.Popen[bytes],
+) -> Callable[[], None]:
+    """Attach ``proc`` to a Windows KILL_ON_JOB_CLOSE Job Object so forced parent death
+    terminates the daemon and any descendants immediately."""
+    if sys.platform != "win32":
+        return lambda: None
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    class _IO_COUNTERS(ctypes.Structure):
+        _fields_ = [
+            (name, ctypes.c_uint64) for name in ("r", "w", "o", "rt", "wt", "ot")
+        ]
+
+    class _BASIC_LIMIT(ctypes.Structure):
+        _fields_ = [
+            ("PerProcessUserTimeLimit", ctypes.c_int64),
+            ("PerJobUserTimeLimit", ctypes.c_int64),
+            ("LimitFlags", wintypes.DWORD),
+            ("MinimumWorkingSetSize", ctypes.c_size_t),
+            ("MaximumWorkingSetSize", ctypes.c_size_t),
+            ("ActiveProcessLimit", wintypes.DWORD),
+            ("Affinity", ctypes.c_size_t),
+            ("PriorityClass", wintypes.DWORD),
+            ("SchedulingClass", wintypes.DWORD),
+        ]
+
+    class _EXTENDED_LIMIT(ctypes.Structure):
+        _fields_ = [
+            ("BasicLimitInformation", _BASIC_LIMIT),
+            ("IoInfo", _IO_COUNTERS),
+            ("ProcessMemoryLimit", ctypes.c_size_t),
+            ("JobMemoryLimit", ctypes.c_size_t),
+            ("PeakProcessMemoryUsed", ctypes.c_size_t),
+            ("PeakJobMemoryUsed", ctypes.c_size_t),
+        ]
+
+    job_handle = kernel32.CreateJobObjectW(None, None)
+    if not job_handle:
+        return lambda: None
+    info = _EXTENDED_LIMIT()
+    # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE (0x2000), JobObjectExtendedLimitInformation (9)
+    info.BasicLimitInformation.LimitFlags = 0x2000
+    ok = kernel32.SetInformationJobObject(
+        wintypes.HANDLE(job_handle),
+        9,
+        ctypes.byref(info),
+        ctypes.sizeof(info),
+    )
+    proc_handle = getattr(proc, "_handle", None)
+    if (
+        not ok
+        or proc_handle is None
+        or not kernel32.AssignProcessToJobObject(
+            wintypes.HANDLE(job_handle), wintypes.HANDLE(int(proc_handle))
+        )
+    ):
+        kernel32.CloseHandle(wintypes.HANDLE(job_handle))
+        return lambda: None
+
+    closed = False
+
+    def close() -> None:
+        nonlocal closed
+        if not closed:
+            closed = True
+            kernel32.CloseHandle(wintypes.HANDLE(job_handle))
+
+    return close
+
+
 def _terminate_process(proc: subprocess.Popen[bytes]) -> None:
+    if proc.stdin is not None:
+        with contextlib.suppress(OSError):
+            proc.stdin.close()
     if proc.poll() is not None:
         return
     proc.terminate()
@@ -712,17 +864,44 @@ def _wait_for_port_file(
     raise UsageError("Timed out waiting for wgsextractd to report its listen port.")
 
 
+def _read_validated_mcp_discovery(
+    private_discovery: Path, *, expected_pid: int, expected_port: int
+) -> tuple[str, str]:
+    try:
+        raw = json.loads(private_discovery.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise UsageError(
+            f"wgsextractd did not write MCP discovery file {private_discovery}: {exc}"
+        ) from None
+    expected_url = f"http://127.0.0.1:{expected_port}/mcp"
+    if (
+        not isinstance(raw, dict)
+        or raw.get("pid") != expected_pid
+        or raw.get("url") != expected_url
+        or not isinstance(raw.get("token"), str)
+        or len(raw["token"]) < 32
+    ):
+        raise UsageError(
+            "wgsextractd wrote an invalid or mismatched MCP discovery record."
+        )
+    return expected_url, raw["token"]
+
+
 def _serve_go(
     binary: Path,
     *,
     host: str,
     port: int,
-    loopback: bool,
     state: Path,
     discovery: Path,
     guard: PathGuard,
     roots: list[Path],
+    browse_roots: list[Path],
     mygenomes_root: Path | None,
+    max_jobs: int,
+    max_downloads: int,
+    history_min_jobs: int,
+    history_max_bytes: int,
     transport: str | None,
     allow_jobs: bool,
     allow_destructive: bool,
@@ -730,32 +909,39 @@ def _serve_go(
     ready_json: bool,
 ) -> None:
     from wgsextract_cli.core import stop
+    from wgsextract_cli.server.jobs import write_private_json
 
     token = secrets.token_urlsafe(32)
-    jobs_dir = state / "jobs"
-    library_registry = state / "library.json"
-    cmd = build_go_daemon_command(
-        binary,
-        host=host,
-        port=port,
-        jobs_dir=jobs_dir,
-        library_registry=library_registry,
-        config_path=get_config_path(),
-        allowed_roots=roots,
-        python_executable=sys.executable,
-        mygenomes_root=mygenomes_root,
-        workspace_dir=users_workspace(),
-        allow_destructive=allow_destructive,
-        viewer_files=viewer_files,
-        mcp=transport == "http",
-        mcp_allow_jobs=allow_jobs,
-        mcp_discovery_file=discovery if transport == "http" else None,
-    )
+    is_mcp = transport == "http"
     with tempfile.TemporaryDirectory(prefix="wgsextractd-port-", dir=state) as tmpdir:
         port_file = Path(tmpdir) / "backend.port"
+        private_mcp_discovery = Path(tmpdir) / "mcp.json" if is_mcp else None
+        cmd = build_go_daemon_command(
+            binary,
+            host=host,
+            port=port,
+            jobs_dir=None if is_mcp else state / "jobs",
+            library_registry=None if is_mcp else state / "library.json",
+            config_path=get_config_path(),
+            allowed_roots=roots,
+            browse_roots=browse_roots,
+            python_executable=sys.executable,
+            mygenomes_root=None if is_mcp else mygenomes_root,
+            workspace_dir=users_workspace(),
+            max_jobs=max_jobs,
+            max_downloads=max_downloads,
+            history_min_jobs=None if is_mcp else history_min_jobs,
+            history_max_bytes=None if is_mcp else history_max_bytes,
+            allow_destructive=allow_destructive,
+            viewer_files=False if is_mcp else viewer_files,
+            mcp=is_mcp,
+            mcp_allow_jobs=allow_jobs,
+            mcp_discovery_file=private_mcp_discovery,
+        )
         try:
             proc = subprocess.Popen(
                 cmd,
+                stdin=subprocess.PIPE,
                 stdout=subprocess.DEVNULL if ready_json else None,
                 env={
                     **os.environ,
@@ -766,18 +952,24 @@ def _serve_go(
         except OSError as exc:
             raise UsageError(f"Could not start {binary}: {exc}") from None
 
-        announced_http = False
+        close_job_object = _attach_windows_kill_on_close_job(proc)
+        owns_discovery = False
         try:
             bound_port = _wait_for_port_file(port_file, proc)
-            if transport == "http":
-                try:
-                    info = json.loads(discovery.read_text(encoding="utf-8"))
-                except (OSError, ValueError) as exc:
-                    raise UsageError(
-                        f"wgsextractd did not write MCP discovery file {discovery}: {exc}"
-                    ) from None
-                mcp_url = str(info["url"])
-                mcp_token = str(info["token"])
+            if is_mcp:
+                assert private_mcp_discovery is not None
+                mcp_url, mcp_token = _read_validated_mcp_discovery(
+                    private_mcp_discovery,
+                    expected_pid=proc.pid,
+                    expected_port=bound_port,
+                )
+                published: dict[str, str | int] = {
+                    "url": mcp_url,
+                    "token": mcp_token,
+                    "pid": os.getpid(),
+                }
+                owns_discovery = True
+                write_private_json(discovery, published)
                 mode = " (jobs allowed)" if allow_jobs else " (read-only queries)"
                 print(
                     f"WGS Extract MCP server (streamable HTTP, Go engine) on {mcp_url}{mode}\n"
@@ -790,26 +982,27 @@ def _serve_go(
                     flush=True,
                 )
                 if ready_json:
-                    print(json.dumps(info), flush=True)
+                    print(json.dumps(published), flush=True)
             else:
                 host_url = f"[{host}]" if ":" in host else host
                 url = f"http://{host_url}:{bound_port}/v1"
-                bind_url = None if loopback else f"http://{host_url}:{bound_port}"
+                owns_discovery = True
                 _announce(
                     f"WGS Extract server (Go engine) on {url}",
                     url,
                     token,
                     discovery,
                     guard,
-                    f"Try: curl -H 'X-GFC-Token: {token}' {url}/ops",
+                    f"Try: curl -H 'Authorization: Bearer {token}' {url}/ops",
                     ready_json=ready_json,
-                    bind_url=bind_url,
                     client_job_ids=True,
-                    reference_removal=allow_destructive,
+                    offline_job_rerun=False,
+                    guarded_job_rerun=False,
+                    guarded_public_download=False,
+                    reference_removal=False,
                     destructive_allowed=allow_destructive,
                     concurrent_job_events=True,
                 )
-                announced_http = True
 
             while True:
                 try:
@@ -819,18 +1012,15 @@ def _serve_go(
                     stop.checkpoint()
         except (KeyboardInterrupt, SystemExit):
             logging.info(
-                "Stopping the MCP server."
-                if transport == "http"
-                else "Stopping the server."
+                "Stopping the MCP server." if is_mcp else "Stopping the server."
             )
             _terminate_process(proc)
             return
         finally:
             _terminate_process(proc)
-            if announced_http:
+            close_job_object()
+            if owns_discovery:
                 _remove_discovery(discovery)
-            elif transport == "http":
-                _remove_discovery(discovery, expected_pid=proc.pid)
 
         if rc != 0:
             raise SystemExit(rc)

@@ -33,8 +33,13 @@ const (
 
 // Config configures the Phase 1 wgsextractd HTTP bridge server.
 type Config struct {
-	// APIToken is the per-launch loopback token shared with Tauri (GFC_API_TOKEN).
+	// APIToken is the per-launch loopback token shared with Tauri (GFC_API_TOKEN), or the
+	// CLI Bearer token when CLIOnly is true.
 	APIToken string
+	// CLIOnly restricts the listener to the selected CLI protocol (/v1 and/or /mcp),
+	// authenticates /v1 with Authorization: Bearer, refuses all desktop /api/* and UI
+	// routes with 404, and disables desktop remote-listener synchronization.
+	CLIOnly bool
 	// APITokenInjectedByLauncher omits the token meta value from served HTML when Tauri injects it directly.
 	APITokenInjectedByLauncher bool
 	// NextDistDir is the directory containing the built /next/ SPA assets (served via os.OpenRoot).
@@ -297,6 +302,7 @@ type Server struct {
 	resultPaths       *opener.ResultPaths
 	rerunApprovals    *rerunApprovalStore
 	pinnedViewerRoots []pinnedRoot
+	viewerRootsPinned bool
 
 	pm          *runner.ProcessManager
 	jobMgrMu    sync.RWMutex
@@ -500,6 +506,7 @@ func New(cfg Config) (*Server, error) {
 		resultPaths:         opener.NewResultPaths(),
 		rerunApprovals:      newRerunApprovalStore(nil),
 		pinnedViewerRoots:   pinAllowedRoots(cfg.ViewerAllowedRoots),
+		viewerRootsPinned:   cfg.ViewerAllowedRoots != nil || cfg.CLIOnly,
 		pm:                  pm,
 		jobMgr:              cfg.JobServerManager,
 		setupLocker:         runner.NewSetupLocker(),
@@ -635,12 +642,14 @@ func New(cfg Config) (*Server, error) {
 			InputTimeout:     cfg.MCPInputTimeout,
 		})
 	}
-	s.remoteListener = NewRemoteListener(RemoteListenerOptions{
-		GetDesktopPort:    s.ListenPort,
-		Handler:           s.Handler(),
-		BindHosts:         cfg.RemoteBindHosts,
-		DiscoverAddresses: cfg.DiscoverAddresses,
-	})
+	if !cfg.CLIOnly {
+		s.remoteListener = NewRemoteListener(RemoteListenerOptions{
+			GetDesktopPort:    s.ListenPort,
+			Handler:           s.Handler(),
+			BindHosts:         cfg.RemoteBindHosts,
+			DiscoverAddresses: cfg.DiscoverAddresses,
+		})
+	}
 	return s, nil
 }
 
@@ -780,6 +789,17 @@ func (s *Server) newManagedJobServerForBundle(bundleRoot string, manifest *runne
 		OnExit: s.onManagedJobServerExit,
 	})
 	return mgr
+}
+
+// ServerContext returns the server's lifecycle context, canceled on Close().
+func (s *Server) ServerContext() context.Context {
+	return s.serverCtx
+}
+
+// EnsureManagedJobServer ensures the initial bundle's managed job server is started
+// and publishes its loopback address into the active workspace snapshot.
+func (s *Server) EnsureManagedJobServer(ctx context.Context) (*jobserver.Address, error) {
+	return s.ensureManagedJobServerForGen(ctx, 0)
 }
 
 // ensureManagedJobServerForGen ensures the active bundle's managed job server is started
@@ -1078,6 +1098,10 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	method := r.Method
 	listenPort := auth.LocalPortFromRequest(r, s.ListenPort())
 	remoteListenerReq := auth.IsRemoteListenerRequest(r)
+	if s.cfg.CLIOnly {
+		s.serveCLIOnlyHTTP(w, r, listenPort, remoteListenerReq)
+		return
+	}
 	jobServerReq := auth.IsJobServerBridgePath(pathname)
 
 	// Health endpoint requires valid Host header (preventing DNS rebinding) but no API token.
@@ -1341,7 +1365,132 @@ func isKnownPostRoute(pathname string) bool {
 	}
 }
 
+func (s *Server) serveCLIOnlyHTTP(w http.ResponseWriter, r *http.Request, listenPort int, remoteListenerReq bool) {
+	pathname := r.URL.Path
+	method := r.Method
+	jobServerReq := auth.IsJobServerBridgePath(pathname)
+
+	// CLI-only mode is strictly loopback-only: refuse remote-listener, proxy-forwarded,
+	// and non-loopback peer traffic before evaluating any route or token.
+	if remoteListenerReq || auth.HasForwardedHeaders(r) || !auth.IsLoopbackRemoteAddr(r.RemoteAddr) {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: "Request host is not allowed.", Code: "bad_host"}, jobServerReq)
+		return
+	}
+
+	if pathname == "/mcp" {
+		s.handleMCP(w, r, listenPort, remoteListenerReq)
+		return
+	}
+
+	for _, hdr := range []string{"Host", "Origin", "Authorization", "Content-Type", "Expect"} {
+		if len(r.Header.Values(hdr)) > 1 {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Duplicate request headers are refused.", Code: "bad_headers"}, jobServerReq)
+			return
+		}
+	}
+
+	allowedHosts := auth.AllowedHosts(r, listenPort, nil)
+	hostLower := strings.ToLower(r.Host)
+	if _, ok := allowedHosts[hostLower]; !ok || !auth.IsLocalDesktopRequest(r, listenPort) {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: "Request host is not allowed.", Code: "bad_host"}, jobServerReq)
+		return
+	}
+
+	if origin := r.Header.Get("Origin"); origin != "" {
+		originLower := strings.ToLower(origin)
+		if _, ok := allowedHosts[strings.TrimPrefix(originLower, "http://")]; !strings.HasPrefix(originLower, "http://") || !ok {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: "Cross-origin requests are not allowed.", Code: "bad_origin"}, jobServerReq)
+			return
+		}
+	}
+
+	if pathname == "/healthz" {
+		if method != http.MethodGet && method != http.MethodHead {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "Method not allowed."})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
+
+	v1Enabled := s.cfg.NativeJobManager != nil || s.cfg.NativeLibrary != nil
+	if !v1Enabled || !jobServerReq {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "Not found.", Code: "not_found"}, jobServerReq)
+		return
+	}
+
+	if pathname == "/v1/health" {
+		if method != http.MethodGet && method != http.MethodHead {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusMethodNotAllowed, Message: "Method not allowed.", Code: "method_not_allowed"}, true)
+			return
+		}
+		if hasRequestBody(r) {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "This route does not accept a request body.", Code: "bad_length"}, true)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "version": s.cfg.CLIVersion})
+		return
+	}
+
+	// Authenticate /v1 strictly with Authorization: Bearer <token> (never X-GFC-Token or cookies).
+	if !validMCPBearerToken(r.Header.Get("Authorization"), s.cfg.APIToken) {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusUnauthorized, Message: "Send 'Authorization: Bearer <token>'.", Code: "unauthorized"}, true)
+		return
+	}
+
+	if method == http.MethodPost {
+		mt := normalizeMediaType(r.Header.Get("Content-Type"))
+		if v1LibraryPersonPhotoRe.MatchString(pathname) {
+			if _, ok := allowedProxyPhotoTypes[mt]; mt == "" || (mt != "application/octet-stream" && !ok) {
+				writeHTTPError(w, &auth.HTTPError{
+					Status:  http.StatusUnsupportedMediaType,
+					Message: "Photo uploads must use a supported image Content-Type.",
+					Code:    "unsupported_media_type",
+				}, true)
+				return
+			}
+		} else if mt != "application/json" {
+			writeHTTPError(w, &auth.HTTPError{
+				Status:  http.StatusUnsupportedMediaType,
+				Message: "API requests must use Content-Type: application/json.",
+				Code:    "unsupported_media_type",
+			}, true)
+			return
+		}
+	}
+
+	if pathname == "/v1" {
+		if method != http.MethodGet {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusMethodNotAllowed, Message: "Method not allowed.", Code: "method_not_allowed"}, true)
+			return
+		}
+		if hasRequestBody(r) {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "This route does not accept a request body.", Code: "bad_length"}, true)
+			return
+		}
+		allowedPaths := make([]string, 0, len(s.cfg.PreflightAllowed))
+		allowedPaths = append(allowedPaths, s.cfg.PreflightAllowed...)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"name":          "wgsextract",
+			"version":       s.cfg.CLIVersion,
+			"ops":           "/v1/ops",
+			"jobs":          "/v1/jobs",
+			"allowed_paths": allowedPaths,
+		})
+		return
+	}
+
+	s.handleV1Proxy(w, r, requestAuthInfo{
+		desktopAuthenticated: true,
+		listenPort:           listenPort,
+	})
+}
+
 func (s *Server) scopedHostnames(r *http.Request, listenPort int, remoteListenerReq, remoteEnabled bool) []string {
+	if s.remoteListener == nil {
+		return s.cfg.ExtraHostnames
+	}
 	if remoteListenerReq {
 		return concatHostnames(s.remoteListener.AllowedHostnames(), s.cfg.ExtraHostnames)
 	}

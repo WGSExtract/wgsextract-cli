@@ -239,7 +239,7 @@ func (s *Server) handleV1Proxy(w http.ResponseWriter, r *http.Request, info requ
 		s.handleV1JobRerun(w, r, info)
 		return
 	}
-	if method == http.MethodGet && pathname == "/v1/browse" && r.URL.Query().Has("picker") {
+	if !s.cfg.CLIOnly && method == http.MethodGet && pathname == "/v1/browse" && r.URL.Query().Has("picker") {
 		s.handleV1BrowsePicker(w, r, info)
 		return
 	}

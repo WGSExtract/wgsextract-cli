@@ -6,8 +6,10 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/signal"
@@ -37,9 +39,10 @@ func (m *multiStringFlag) String() string {
 }
 
 func (m *multiStringFlag) Set(value string) error {
-	if trimmed := strings.TrimSpace(value); trimmed != "" {
-		*m = append(*m, trimmed)
+	if value == "" {
+		return errors.New("path flag value must not be empty")
 	}
+	*m = append(*m, value)
 	return nil
 }
 
@@ -61,17 +64,15 @@ func readAllowedPathsFromConfig(configPath string) []string {
 	}
 	switch typed := val.(type) {
 	case string:
-		if trimmed := strings.TrimSpace(typed); trimmed != "" {
-			return []string{trimmed}
+		if typed != "" {
+			return []string{typed}
 		}
 		return []string{}
 	case []any:
 		out := make([]string, 0, len(typed))
 		for _, item := range typed {
-			if s, ok := item.(string); ok {
-				if trimmed := strings.TrimSpace(s); trimmed != "" {
-					out = append(out, trimmed)
-				}
+			if s, ok := item.(string); ok && s != "" {
+				out = append(out, s)
 			}
 		}
 		return out
@@ -183,10 +184,40 @@ func runServe(args []string) error {
 	mcpDiscoveryFile := fs.String("mcp-discovery-file", "", "optional path to write per-launch MCP URL and bearer token JSON (mode 0600)")
 	allowDestructive := fs.Bool("allow-destructive", false, "allow destructive operations in native ops and MCP modes")
 	pythonBin := fs.String("python", "", "Python executable path for worker.py and preflight delegation (defaults to python3)")
+	cliOnly := fs.Bool("cli-only", false, "restrict listener to CLI /v1 and/or /mcp protocol with Bearer auth, disabling desktop /api/* and remote listener")
+	watchParentStdin := fs.Bool("watch-parent-stdin", false, "shut down cleanly when stdin reaches EOF (parent launcher exit)")
+	maxJobsFlag := fs.Int("max-jobs", 0, "maximum concurrent analysis jobs for native job manager (0 for default)")
+	maxDownloadsFlag := fs.Int("max-downloads", 0, "maximum concurrent download jobs for native job manager (0 for default)")
+	historyMinJobsFlag := fs.Int("job-history-min-jobs", -1, "minimum finished jobs protected from startup/runtime history pruning (-1 for default)")
+	historyMaxBytesFlag := fs.Int64("job-history-max-bytes", -1, "maximum total bytes for persistent job history (-1 for default)")
 	var allowedFlags multiStringFlag
 	fs.Var(&allowedFlags, "allow", "allowed path root for native jobs, preflight, and MCP (repeatable)")
+	var browseAllowedFlags multiStringFlag
+	fs.Var(&browseAllowedFlags, "browse-allow", "allowed path root for /v1/browse and genome selection (repeatable)")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+
+	if *maxJobsFlag < 0 {
+		return fmt.Errorf("--max-jobs must be >= 0, got %d", *maxJobsFlag)
+	}
+	if *maxDownloadsFlag < 0 {
+		return fmt.Errorf("--max-downloads must be >= 0, got %d", *maxDownloadsFlag)
+	}
+	if *historyMinJobsFlag < -1 {
+		return fmt.Errorf("--job-history-min-jobs must be >= 0, got %d", *historyMinJobsFlag)
+	}
+	if *historyMaxBytesFlag < -1 {
+		return fmt.Errorf("--job-history-max-bytes must be >= 0, got %d", *historyMaxBytesFlag)
+	}
+	if *cliOnly {
+		if *manageJobServer {
+			return errors.New("--cli-only cannot be combined with --manage-job-server")
+		}
+		addr, perr := netip.ParseAddr(*host)
+		if perr != nil || !addr.IsLoopback() || addr.Is4In6() {
+			return fmt.Errorf("--cli-only requires a numeric loopback --host (127.0.0.0/8 or ::1), got %q", *host)
+		}
 	}
 
 	apiToken, injectedByLauncher, err := takeAPITokenFromEnv()
@@ -246,7 +277,7 @@ func runServe(args []string) error {
 		}
 	}()
 
-	if *manageJobServer && upstreamURL == nil && *bundleRoot != "" {
+	if *manageJobServer && !*cliOnly && upstreamURL == nil && *bundleRoot != "" {
 		manifest, merr := runner.LoadManifestFromRoot(*bundleRoot)
 		if merr != nil {
 			return fmt.Errorf("load bundle manifest for managed job server: %w", merr)
@@ -276,17 +307,6 @@ func runServe(args []string) error {
 					return jobserver.ReadAllowRemovalsFromConfig(cfgPath)
 				},
 			})
-			startCtx, startCancel := context.WithTimeout(context.Background(), 60*time.Second)
-			addr, serr := jobMgr.EnsureStarted(startCtx)
-			startCancel()
-			if serr != nil {
-				// Keep the desktop and setup routes available on a fresh install so Setup
-				// can install the runtime and start/retry the managed job server afterward.
-				fmt.Fprintf(os.Stderr, "wgsextractd: managed job server not yet ready (setup may be required): %v\n", serr)
-			} else if addr != nil {
-				upstreamURL = addr.BaseURL
-				upstreamToken = addr.Token
-			}
 		}
 	}
 
@@ -297,8 +317,25 @@ func runServe(args []string) error {
 		mcpToken           string
 		preflightEvaluator jobs.PreflightEvaluator
 		nativeAllowed      []string
+		browseAllowed      []string
+		viewerAllowedRoots []string
+		historyPolicy      jobs.HistoryPolicy
 	)
-	resolvedJobsDir := strings.TrimSpace(*jobsDirFlag)
+	if *historyMinJobsFlag >= 0 || *historyMaxBytesFlag >= 0 {
+		historyPolicy = jobs.HistoryPolicy{
+			MinJobs:  jobs.DefaultHistoryMinJobs,
+			MaxBytes: jobs.DefaultHistoryMaxBytes,
+			Explicit: true,
+		}
+		if *historyMinJobsFlag >= 0 {
+			historyPolicy.MinJobs = *historyMinJobsFlag
+		}
+		if *historyMaxBytesFlag >= 0 {
+			historyPolicy.MaxBytes = *historyMaxBytesFlag
+		}
+	}
+
+	resolvedJobsDir := *jobsDirFlag
 	if resolvedJobsDir == "" {
 		if *workspaceDir != "" {
 			resolvedJobsDir = filepath.Join(*workspaceDir, "server", "jobs")
@@ -316,24 +353,50 @@ func runServe(args []string) error {
 		return errors.New("--native-jobs requires --jobs-dir, --workspace-dir, or --app-support-dir")
 	}
 
-	if *nativeJobs || *mcpEnabled || *nativeLibraryFlag {
+	if *nativeJobs || *mcpEnabled || *nativeLibraryFlag || *cliOnly {
 		cfgAllowed := readAllowedPathsFromConfig(effectiveCfgPath)
 		if err := jobs.ValidateAllowedRoots(allowedFlags); err != nil {
 			return fmt.Errorf("invalid --allow root: %w", err)
+		}
+		if err := jobs.ValidateAllowedRoots(browseAllowedFlags); err != nil {
+			return fmt.Errorf("invalid --browse-allow root: %w", err)
 		}
 		if err := jobs.ValidateAllowedRoots(cfgAllowed); err != nil {
 			return fmt.Errorf("invalid server_allowed_paths in config: %w", err)
 		}
 		if len(allowedFlags) > 0 {
 			nativeAllowed = append([]string{}, allowedFlags...)
+		} else if *cliOnly {
+			// In --cli-only mode the CLI wrapper supplies all validated roots explicitly.
+			nativeAllowed = []string{}
 		} else {
 			// Fail closed with non-nil empty []string{} when no allowed paths are configured.
 			nativeAllowed = cfgAllowed
 		}
+		if *cliOnly {
+			browseAllowed = make([]string, len(browseAllowedFlags))
+			copy(browseAllowed, browseAllowedFlags)
+		} else if len(browseAllowedFlags) > 0 {
+			browseAllowed = append([]string{}, browseAllowedFlags...)
+		}
+	}
+
+	if *viewerFiles && (*cliOnly || *nativeJobs || *nativeLibraryFlag) {
+		viewerAllowedRoots = make([]string, 0, len(nativeAllowed))
+		for _, raw := range nativeAllowed {
+			if raw == "" {
+				continue
+			}
+			abs, aerr := filepath.Abs(raw)
+			if aerr != nil {
+				return fmt.Errorf("resolve viewer allowed root %q: %w", raw, aerr)
+			}
+			viewerAllowedRoots = append(viewerAllowedRoots, filepath.Clean(abs))
+		}
 	}
 
 	if *nativeLibraryFlag {
-		regPath := strings.TrimSpace(*libraryRegistryFlag)
+		regPath := *libraryRegistryFlag
 		if regPath == "" {
 			if *workspaceDir != "" {
 				regPath = filepath.Join(*workspaceDir, "server", "library.json")
@@ -344,7 +407,7 @@ func runServe(args []string) error {
 		if regPath == "" {
 			return errors.New("--native-library requires --library-registry, --workspace-dir, or --app-support-dir")
 		}
-		mgDir := strings.TrimSpace(*myGenomesDirFlag)
+		mgDir := *myGenomesDirFlag
 		if mgDir == "" {
 			mgDir = readStringFromConfig(effectiveCfgPath, "mygenomes_library")
 		}
@@ -355,6 +418,7 @@ func runServe(args []string) error {
 		}
 		nativeLibrarySvc = library.NewService(library.Options{
 			AllowedRoots:     nativeAllowed,
+			BrowseRoots:      browseAllowed,
 			MyGenomesRoot:    mgDir,
 			RegistryPath:     regPath,
 			AllowDestructive: *allowDestructive,
@@ -362,7 +426,7 @@ func runServe(args []string) error {
 	}
 
 	if *nativeJobs || *mcpEnabled {
-		pyExec := strings.TrimSpace(*pythonBin)
+		pyExec := *pythonBin
 		preflightEvaluator = &jobs.PythonPreflightEvaluator{
 			Executable: pyExec,
 		}
@@ -376,10 +440,13 @@ func runServe(args []string) error {
 
 		if *nativeJobs {
 			mgr, merr := jobs.NewManager(jobs.ManagerOptions{
-				JobsDir:    resolvedJobsDir,
-				ConfigPath: effectiveCfgPath,
-				Allowed:    nativeAllowed,
-				Spawner:    spawner,
+				JobsDir:       resolvedJobsDir,
+				ConfigPath:    effectiveCfgPath,
+				Allowed:       nativeAllowed,
+				MaxJobs:       *maxJobsFlag,
+				MaxDownloads:  *maxDownloadsFlag,
+				HistoryPolicy: historyPolicy,
+				Spawner:       spawner,
 			})
 			if merr != nil {
 				return fmt.Errorf("init native job manager: %w", merr)
@@ -409,11 +476,13 @@ func runServe(args []string) error {
 				mcpCard = &f
 			}
 			mgr, merr := jobs.NewManager(jobs.ManagerOptions{
-				JobsDir:    mcpTempDir,
-				ConfigPath: effectiveCfgPath,
-				Allowed:    nativeAllowed,
-				Card:       mcpCard,
-				Spawner:    spawner,
+				JobsDir:      mcpTempDir,
+				ConfigPath:   effectiveCfgPath,
+				Allowed:      nativeAllowed,
+				MaxJobs:      *maxJobsFlag,
+				MaxDownloads: *maxDownloadsFlag,
+				Card:         mcpCard,
+				Spawner:      spawner,
 			})
 			if merr != nil {
 				_ = os.RemoveAll(mcpTempDir)
@@ -429,30 +498,18 @@ func runServe(args []string) error {
 		}
 	}
 
-	srv, err := server.New(server.Config{
+	serverCfg := server.Config{
 		APIToken:                   apiToken,
+		CLIOnly:                    *cliOnly,
 		APITokenInjectedByLauncher: injectedByLauncher,
-		NextDistDir:                *nextDir,
-		ClassicWebDir:              *classicWebDir,
-		ClassicDistDir:             *classicDistDir,
-		UIOverride:                 *uiOverride,
 		UpstreamURL:                upstreamURL,
 		UpstreamToken:              upstreamToken,
-		NativePickerPort:           pickerPort,
 		ConfigFilePath:             *configFile,
-		SessionsFilePath:           *sessionsFile,
-		WildcardHost:               *host == "0.0.0.0" || *host == "::",
-		RemoteBindHosts:            remoteBindHosts,
 		OnShutdown:                 triggerShutdown,
 		ViewerFilesEnabled:         *viewerFiles,
+		ViewerAllowedRoots:         viewerAllowedRoots,
 		WorkspaceDir:               *workspaceDir,
-		BundleRoot:                 *bundleRoot,
-		AppSupportDir:              *appSupportDir,
-		AppSettingsFilePath:        *appSettingsFile,
-		RepoResourcesDir:           *resourcesDir,
 		ProcessManager:             pm,
-		JobServerManager:           jobMgr,
-		ManageJobServer:            *manageJobServer,
 		NativeJobManager:           nativeJobMgr,
 		NativeLibrary:              nativeLibrarySvc,
 		MCPJobManager:              mcpJobMgr,
@@ -462,7 +519,25 @@ func runServe(args []string) error {
 		MCPEnabled:                 *mcpEnabled,
 		MCPAllowJobs:               *mcpAllowJobs,
 		MCPToken:                   mcpToken,
-	})
+	}
+	if !*cliOnly {
+		serverCfg.NextDistDir = *nextDir
+		serverCfg.ClassicWebDir = *classicWebDir
+		serverCfg.ClassicDistDir = *classicDistDir
+		serverCfg.UIOverride = *uiOverride
+		serverCfg.NativePickerPort = pickerPort
+		serverCfg.SessionsFilePath = *sessionsFile
+		serverCfg.WildcardHost = *host == "0.0.0.0" || *host == "::"
+		serverCfg.RemoteBindHosts = remoteBindHosts
+		serverCfg.BundleRoot = *bundleRoot
+		serverCfg.AppSupportDir = *appSupportDir
+		serverCfg.AppSettingsFilePath = *appSettingsFile
+		serverCfg.RepoResourcesDir = *resourcesDir
+		serverCfg.JobServerManager = jobMgr
+		serverCfg.ManageJobServer = *manageJobServer
+	}
+
+	srv, err := server.New(serverCfg)
 	if err != nil {
 		return err
 	}
@@ -480,24 +555,18 @@ func runServe(args []string) error {
 	boundPort := ln.Addr().(*net.TCPAddr).Port
 	srv.SetListenPort(boundPort)
 
-	if *configFile != "" {
+	if !*cliOnly && effectiveCfgPath != "" {
 		if _, err := srv.SyncRemoteListenerFromConfig(); err != nil {
 			fmt.Fprintf(os.Stderr, "wgsextractd: remote listener sync warning: %v\n", err)
 		}
 	}
 
-	if *mcpEnabled && strings.TrimSpace(*mcpDiscoveryFile) != "" {
-		discPath := strings.TrimSpace(*mcpDiscoveryFile)
+	if *mcpEnabled && *mcpDiscoveryFile != "" {
+		discPath := *mcpDiscoveryFile
 		if err := writeMCPDiscoveryAtomic(discPath, fmt.Sprintf("http://127.0.0.1:%d/mcp", boundPort), srv.MCPToken()); err != nil {
 			return fmt.Errorf("write --mcp-discovery-file: %w", err)
 		}
 		defer func() { _ = os.Remove(discPath) }()
-	}
-
-	if portFile := os.Getenv("GFC_PORT_FILE"); portFile != "" {
-		if err := writePortFileAtomic(portFile, boundPort); err != nil {
-			return fmt.Errorf("write GFC_PORT_FILE: %w", err)
-		}
 	}
 
 	httpSrv := &http.Server{
@@ -512,6 +581,34 @@ func runServe(args []string) error {
 		}
 		close(errCh)
 	}()
+
+	// Publish desktop/CLI readiness once the HTTP listener is accepting connections,
+	// before starting any slow managed Python job server in the background.
+	if portFile := os.Getenv("GFC_PORT_FILE"); portFile != "" {
+		if err := writePortFileAtomic(portFile, boundPort); err != nil {
+			_ = httpSrv.Close()
+			return fmt.Errorf("write GFC_PORT_FILE: %w", err)
+		}
+	}
+
+	if jobMgr != nil && !*cliOnly {
+		go func() {
+			startCtx, startCancel := context.WithTimeout(srv.ServerContext(), 60*time.Second)
+			defer startCancel()
+			if _, serr := srv.EnsureManagedJobServer(startCtx); serr != nil && !errors.Is(serr, context.Canceled) {
+				// Keep desktop and setup routes available on a fresh install so Setup
+				// can install the runtime and start/retry the managed job server afterward.
+				fmt.Fprintf(os.Stderr, "wgsextractd: managed job server not yet ready (setup may be required): %v\n", serr)
+			}
+		}()
+	}
+
+	if *watchParentStdin {
+		go func() {
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			triggerShutdown()
+		}()
+	}
 
 	sigCh := make(chan os.Signal, 2)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
@@ -542,7 +639,7 @@ func readStringFromConfig(configPath, key string) string {
 		return ""
 	}
 	if v, ok := doc[key].(string); ok {
-		return strings.TrimSpace(v)
+		return v
 	}
 	return ""
 }

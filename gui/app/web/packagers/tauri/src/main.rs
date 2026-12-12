@@ -20,7 +20,10 @@ use app_update::{
     gfc_update_install, AUTO_ACCEPT_UPDATE_ENV, AUTO_UPDATE_ACTION_DELAY_SECONDS_ENV,
     AUTO_UPDATE_DELAY_SECONDS_ENV, AUTO_UPDATE_ENV, E2E_STEP_DELAY_SECONDS_ENV,
 };
-use backend::{resolve_bundled_daemon_path, BackendLaunch, BackendProcess};
+use backend::{
+    resolve_bundled_daemon_path, resolve_explicit_daemon_path, resolve_users_workspace_dir,
+    BackendLaunch, BackendProcess,
+};
 use tauri::{ipc::CapabilityBuilder, Manager, WebviewUrl, WebviewWindowBuilder};
 
 #[cfg(any(target_os = "macos", all(test, unix)))]
@@ -175,10 +178,17 @@ fn main() {
         .setup(move |app| {
             print_metric(started_at, "appSetupStarted");
             let paths = AppPaths::resolve(app, daemon_selection.as_ref())?;
-            app.manage(app_update::UpdateNetworkSettingsFile::resolve(
-                app.handle(),
-                &paths,
-            )?);
+            let settings_file =
+                app_update::UpdateNetworkSettingsFile::resolve(app.handle(), &paths)?;
+            let home_dir = app.path().home_dir().ok();
+            let workspace_dir = resolve_users_workspace_dir(
+                &paths.bundle_root,
+                &settings_file.0,
+                &paths.app_data_name,
+                home_dir.as_deref(),
+            );
+            let app_settings_path = settings_file.0.clone();
+            app.manage(settings_file);
             app.manage(paths.clone());
             let application_name = app_name(app);
             let application_version = app_version(app);
@@ -194,6 +204,8 @@ fn main() {
                 api_token: &api_token,
                 ui_override,
                 daemon_path: paths.daemon_path.as_deref(),
+                app_settings_file: Some(&app_settings_path),
+                workspace_dir: Some(&workspace_dir),
             })?;
             println!("node_pid={node_pid}");
             print_metric(started_at, "nodeProcessStarted");
@@ -423,10 +435,8 @@ impl AppPaths {
                 )
             }
             Some(DaemonSelection::Explicit(path)) => {
-                if !path.is_file() {
-                    return Err(format!("Daemon binary not found: {}", path.display()).into());
-                }
-                Some(path.clone())
+                let launch_cwd = env::current_dir()?;
+                Some(resolve_explicit_daemon_path(path, &launch_cwd)?)
             }
         };
         let node_path = if daemon_path.is_some() {

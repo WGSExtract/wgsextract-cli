@@ -124,7 +124,13 @@ func (s *Server) handleViewerFile(w http.ResponseWriter, r *http.Request, info r
 
 	var allowedRoots []string
 	var pinned []pinnedRoot
-	if len(s.pinnedViewerRoots) > 0 {
+	if s.viewerRootsPinned {
+		if len(s.pinnedViewerRoots) == 0 {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: "Viewer path is outside allowed roots.", Code: "path_not_allowed"}, true)
+			return
+		}
+		pinned = s.pinnedViewerRoots
+	} else if len(s.pinnedViewerRoots) > 0 {
 		pinned = s.pinnedViewerRoots
 	} else {
 		roots, err := s.fetchUpstreamAllowedPaths(r.Context())

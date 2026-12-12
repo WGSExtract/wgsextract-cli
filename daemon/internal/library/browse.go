@@ -135,16 +135,17 @@ func (s *Service) Browse(ctx context.Context, rootID, relative string, allFiles 
 		isOnlineOnly = dataless.IsOnlineOnlyPath
 	}
 	customOnlineHook := opts.IsOnlineOnlyPath != nil
-	normRoots := normalizeConfiguredRoots(opts.AllowedRoots)
+	browseRoots := effectiveBrowseRoots(opts)
+	normRoots := normalizeConfiguredRoots(browseRoots)
 
 	if rootID == "" {
 		if relative != "" {
 			return nil, errPathNotAllowed("This location is not available.")
 		}
 		// Preserve configured root order (deduped, non-network) for root listing.
-		seen := make(map[string]struct{}, len(opts.AllowedRoots))
-		entries := make([]BrowseEntry, 0, len(opts.AllowedRoots))
-		for _, raw := range opts.AllowedRoots {
+		seen := make(map[string]struct{}, len(browseRoots))
+		entries := make([]BrowseEntry, 0, len(browseRoots))
+		for _, raw := range browseRoots {
 			r := normalizeConfiguredPath(raw)
 			if r == "" || IsNetworkPath(r) {
 				continue
@@ -355,7 +356,7 @@ func (s *Service) ResolveGenomeSelection(ctx context.Context, rootID, relative s
 	if isOnlineOnly == nil {
 		isOnlineOnly = dataless.IsOnlineOnlyPath
 	}
-	normRoots := normalizeConfiguredRoots(opts.AllowedRoots)
+	normRoots := normalizeConfiguredRoots(effectiveBrowseRoots(opts))
 	return s.resolveGenomeSelectionWith(ctx, normRoots, rootID, relative, opts.IsOnlineOnlyPath != nil, isOnlineOnly)
 }
 

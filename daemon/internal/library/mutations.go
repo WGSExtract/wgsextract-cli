@@ -1790,7 +1790,7 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*LibraryRe
 	if isOnlineOnly == nil {
 		isOnlineOnly = dataless.IsOnlineOnlyPath
 	}
-	normRoots := normalizeConfiguredRoots(opts.AllowedRoots)
+	normRoots := normalizeConfiguredRoots(effectiveBrowseRoots(opts))
 
 	selection, err := s.resolveGenomeSelectionWith(ctx, normRoots, req.Root, req.Path, opts.IsOnlineOnlyPath != nil, isOnlineOnly)
 	if err != nil {

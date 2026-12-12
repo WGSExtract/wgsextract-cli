@@ -32,6 +32,9 @@ const (
 type Options struct {
 	// AllowedRoots specifies the host root directories allowed to be scanned.
 	AllowedRoots []string
+	// BrowseRoots optionally restricts /v1/browse and genome selection independently of AllowedRoots.
+	// When nil, Browse falls back to AllowedRoots; a non-nil empty slice denies all browse roots.
+	BrowseRoots []string
 	// MyGenomesRoot optionally specifies the My Genomes root directory.
 	MyGenomesRoot string
 	// RegistryPath optionally points to library.json for read-only overlay of edits/visibility/origins.
@@ -98,6 +101,11 @@ func NewService(opts Options) *Service {
 		opts.Workers = w
 	}
 	opts.AllowedRoots = append([]string(nil), opts.AllowedRoots...)
+	if opts.BrowseRoots != nil {
+		cp := make([]string, len(opts.BrowseRoots))
+		copy(cp, opts.BrowseRoots)
+		opts.BrowseRoots = cp
+	}
 	opts.ReferenceRoots = append([]string(nil), opts.ReferenceRoots...)
 	return &Service{
 		opts:  opts,
@@ -348,14 +356,33 @@ func projectSnapshot(full *Library, opts SnapshotOptions) *Library {
 	return full.Clone()
 }
 
-// normalizeConfiguredPath cleans an approved path WITHOUT calling EvalSymlinks so that
-// replacing a configured root or ancestor with a symlink is always refused by OpenDirNoFollow.
+// BrowseRoots returns the configured browse roots (falling back to AllowedRoots when nil).
+func (s *Service) BrowseRoots() []string {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	if s.opts.BrowseRoots != nil {
+		out := make([]string, len(s.opts.BrowseRoots))
+		copy(out, s.opts.BrowseRoots)
+		return out
+	}
+	return append([]string(nil), s.opts.AllowedRoots...)
+}
+
+func effectiveBrowseRoots(opts Options) []string {
+	if opts.BrowseRoots != nil {
+		return opts.BrowseRoots
+	}
+	return opts.AllowedRoots
+}
+
+// normalizeConfiguredPath cleans an approved path WITHOUT calling EvalSymlinks or
+// trimming whitespace so that exact POSIX spellings (e.g. "data " vs "data") are
+// preserved and replacing a configured root or ancestor with a symlink is refused.
 func normalizeConfiguredPath(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || IsNetworkPath(trimmed) || strings.ContainsRune(trimmed, 0) {
+	if raw == "" || IsNetworkPath(raw) || strings.ContainsRune(raw, 0) {
 		return ""
 	}
-	abs, err := filepath.Abs(trimmed)
+	abs, err := filepath.Abs(raw)
 	if err != nil {
 		return ""
 	}

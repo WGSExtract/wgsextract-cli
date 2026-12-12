@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -221,7 +220,7 @@ sleep 30
 		t.Fatal(err)
 	}
 
-	// Pass a nonexistent --next-dir so server.New fails AFTER the managed job server starts.
+	// Pass a nonexistent --next-dir so server.New fails before any managed job server is spawned.
 	err := runServe([]string{
 		"--host", "127.0.0.1",
 		"--port", "0",
@@ -233,22 +232,8 @@ sleep 30
 		t.Fatal("expected runServe to fail on nonexistent --next-dir")
 	}
 
-	// Verify the spawned managed job server child process was cleaned up and is NOT leaked!
-	rawPID, perr := os.ReadFile(pidFile)
-	if perr != nil {
-		t.Fatalf("expected child script to have started and written pidFile: %v", perr)
+	// Verify the managed job server was never leaked (not even spawned before server.New succeeded).
+	if _, statErr := os.Stat(pidFile); !os.IsNotExist(statErr) {
+		t.Fatalf("expected managed job server not to be spawned when server.New fails (pidFile stat err=%v)", statErr)
 	}
-	pid, perr := strconv.Atoi(strings.TrimSpace(string(rawPID)))
-	if perr != nil || pid <= 0 {
-		t.Fatalf("invalid child pid %q", rawPID)
-	}
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if err := syscall.Kill(pid, 0); err != nil {
-			return // process is dead -> cleaned up!
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	_ = syscall.Kill(pid, syscall.SIGKILL)
-	t.Fatalf("managed job server child PID %d leaked after server.New failed!", pid)
 }

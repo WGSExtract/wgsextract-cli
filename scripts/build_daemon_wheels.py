@@ -34,7 +34,31 @@ DIST_NAME = "wgsextract-daemon"
 DIST_PREFIX = "wgsextract_daemon"
 BINARY_BASENAME = "wgsextractd"
 ZIP_FIXED_TIMESTAMP = (2025, 1, 1, 0, 0, 0)
-_VERSION_RE = re.compile(r"^[0-9A-Za-z._!+-]+$")
+_PEP440_RE = re.compile(
+    r"^\s*v?"
+    r"(?:(?P<epoch>[0-9]+)!)?"
+    r"(?P<release>[0-9]+(?:\.[0-9]+)*)"
+    r"(?:[-_.]?(?P<pre_l>alpha|a|beta|b|preview|pre|c|rc)[-_.]?(?P<pre_n>[0-9]+)?)?"
+    r"(?:(?:-(?P<post_n1>[0-9]+))|(?:[-_.]?(?P<post_l>post|rev|r)[-_.]?(?P<post_n2>[0-9]+)?))?"
+    r"(?:[-_.]?(?P<dev_l>dev)[-_.]?(?P<dev_n>[0-9]+)?)?"
+    r"(?:\+(?P<local>[a-z0-9]+(?:[-_.][a-z0-9]+)*))?"
+    r"\s*$",
+    re.IGNORECASE,
+)
+_PRE_CANONICAL = {
+    "a": "a",
+    "alpha": "a",
+    "b": "b",
+    "beta": "b",
+    "c": "rc",
+    "pre": "rc",
+    "preview": "rc",
+    "rc": "rc",
+}
+_MACOS_TAG_RE = re.compile(r"^macosx_(\d+)_(\d+)_")
+_LC_VERSION_MIN_MACOSX = 0x24
+_LC_BUILD_VERSION = 0x32
+_MACHO_PLATFORM_MACOS = 1
 
 
 @dataclass(frozen=True)
@@ -73,12 +97,12 @@ TARGETS: tuple[WheelTarget, ...] = (
     WheelTarget(
         goos="darwin",
         goarch="amd64",
-        platform_tag="macosx_11_0_x86_64",
+        platform_tag="macosx_13_0_x86_64",
     ),
     WheelTarget(
         goos="darwin",
         goarch="arm64",
-        platform_tag="macosx_11_0_arm64",
+        platform_tag="macosx_13_0_arm64",
     ),
     WheelTarget(
         goos="windows",
@@ -137,18 +161,45 @@ def read_project_version(pyproject_path: Path | None = None) -> str:
 
 
 def normalize_wheel_version(version: str) -> str:
-    """Validate and normalize a PEP 427 wheel version component."""
-    cleaned = version.strip()
-    if (
-        not cleaned
-        or "-" in cleaned
-        or "/" in cleaned
-        or "\\" in cleaned
-        or ".." in cleaned
-        or not _VERSION_RE.fullmatch(cleaned)
-    ):
-        raise ValueError(f"Invalid wheel version {version!r}.")
-    return re.sub(r"[^A-Za-z0-9.]+", "_", cleaned)
+    """Validate and canonicalize a PEP 440 version for both wheel filename and METADATA."""
+    match = _PEP440_RE.fullmatch(version)
+    if match is None:
+        raise ValueError(f"Invalid PEP 440 wheel version {version!r}.")
+
+    parts: list[str] = []
+    epoch_raw = match.group("epoch")
+    if epoch_raw is not None:
+        epoch = int(epoch_raw)
+        if epoch != 0:
+            parts.append(f"{epoch}!")
+
+    release = ".".join(str(int(seg)) for seg in match.group("release").split("."))
+    parts.append(release)
+
+    pre_l = match.group("pre_l")
+    if pre_l is not None:
+        pre_n = int(match.group("pre_n") or 0)
+        parts.append(f"{_PRE_CANONICAL[pre_l.lower()]}{pre_n}")
+
+    post_n1 = match.group("post_n1")
+    post_l = match.group("post_l")
+    if post_n1 is not None:
+        parts.append(f".post{int(post_n1)}")
+    elif post_l is not None:
+        parts.append(f".post{int(match.group('post_n2') or 0)}")
+
+    if match.group("dev_l") is not None:
+        parts.append(f".dev{int(match.group('dev_n') or 0)}")
+
+    local_raw = match.group("local")
+    if local_raw is not None:
+        local_segs = [
+            str(int(seg)) if seg.isdigit() else seg.lower()
+            for seg in re.split(r"[-_.]", local_raw)
+        ]
+        parts.append("+" + ".".join(local_segs))
+
+    return "".join(parts)
 
 
 def parse_targets(raw_targets: Sequence[str] | None) -> tuple[WheelTarget, ...]:
@@ -275,7 +326,7 @@ def package_wheel(
 
     files_with_modes: list[tuple[str, bytes, int]] = [
         (script_arcname, binary_data, 0o755),
-        (metadata_arcname, build_metadata(version), 0o644),
+        (metadata_arcname, build_metadata(wheel_version), 0o644),
         (wheel_arcname, build_wheel_file(target), 0o644),
     ]
     for license_name in ("LICENSE", "NOTICE"):
@@ -310,8 +361,41 @@ def package_wheel(
     return wheel_path
 
 
+def extract_macho_min_macos(binary_data: bytes) -> tuple[int, int, int]:
+    """Return ``(major, minor, patch)`` macOS deployment target from a 64-bit Mach-O binary."""
+    if len(binary_data) < 32 or binary_data[:4] != b"\xcf\xfa\xed\xfe":
+        raise ValueError("expected 64-bit little-endian Mach-O header")
+    ncmds, sizeofcmds = struct.unpack_from("<II", binary_data, 16)
+    end_cmds = 32 + sizeofcmds
+    if end_cmds > len(binary_data):
+        raise ValueError("Mach-O load commands extend past end of binary")
+    offset = 32
+    for _ in range(ncmds):
+        if offset + 8 > end_cmds:
+            raise ValueError("truncated Mach-O load command header")
+        cmd, cmdsize = struct.unpack_from("<II", binary_data, offset)
+        if cmdsize < 8 or offset + cmdsize > end_cmds:
+            raise ValueError(f"invalid Mach-O load command size {cmdsize}")
+        if cmd == _LC_BUILD_VERSION and cmdsize >= 24:
+            platform, minos, _sdk, _ntools = struct.unpack_from(
+                "<IIII", binary_data, offset + 8
+            )
+            if platform != _MACHO_PLATFORM_MACOS:
+                raise ValueError(
+                    f"Mach-O LC_BUILD_VERSION platform {platform} != macOS ({_MACHO_PLATFORM_MACOS})"
+                )
+            return ((minos >> 16) & 0xFFFF, (minos >> 8) & 0xFF, minos & 0xFF)
+        if cmd == _LC_VERSION_MIN_MACOSX and cmdsize >= 16:
+            ver, _sdk = struct.unpack_from("<II", binary_data, offset + 8)
+            return ((ver >> 16) & 0xFFFF, (ver >> 8) & 0xFF, ver & 0xFF)
+        offset += cmdsize
+    raise ValueError(
+        "Mach-O binary is missing LC_BUILD_VERSION / LC_VERSION_MIN_MACOSX"
+    )
+
+
 def verify_binary_header(target: WheelTarget, binary_data: bytes) -> None:
-    """Verify the executable header matches the target OS and CPU architecture."""
+    """Verify the executable header matches the target OS, CPU arch, and deployment floor."""
     if target.goos == "linux":
         if len(binary_data) < 20 or binary_data[:4] != b"\x7fELF":
             raise ValueError(f"{target.key}: expected ELF binary header")
@@ -326,13 +410,26 @@ def verify_binary_header(target: WheelTarget, binary_data: bytes) -> None:
         return
 
     if target.goos == "darwin":
-        if len(binary_data) < 8 or binary_data[:4] != b"\xcf\xfa\xed\xfe":
+        if len(binary_data) < 32 or binary_data[:4] != b"\xcf\xfa\xed\xfe":
             raise ValueError(f"{target.key}: expected 64-bit Mach-O binary header")
         (cputype,) = struct.unpack_from("<I", binary_data, 4)
         expected_macho = {"amd64": 0x01000007, "arm64": 0x0100000C}[target.goarch]
         if cputype != expected_macho:
             raise ValueError(
                 f"{target.key}: Mach-O cputype 0x{cputype:x} != 0x{expected_macho:x}"
+            )
+        tag_match = _MACOS_TAG_RE.match(target.platform_tag)
+        if tag_match is None:
+            raise ValueError(
+                f"{target.key}: unexpected macOS platform tag {target.platform_tag!r}"
+            )
+        tag_floor = (int(tag_match.group(1)), int(tag_match.group(2)))
+        bin_major, bin_minor, bin_patch = extract_macho_min_macos(binary_data)
+        if (bin_major, bin_minor) > tag_floor:
+            raise ValueError(
+                f"{target.key}: Mach-O minimum macOS {bin_major}.{bin_minor}.{bin_patch} "
+                f"exceeds wheel tag floor {tag_floor[0]}.{tag_floor[1]} "
+                f"({target.platform_tag})"
             )
         return
 
@@ -356,6 +453,32 @@ def verify_binary_header(target: WheelTarget, binary_data: bytes) -> None:
     raise ValueError(f"Unsupported target OS {target.goos!r}")
 
 
+def _verify_wheel_filename_independent(
+    wheel_name: str, expected_version: str, target: WheelTarget
+) -> None:
+    """Verify wheel filename with ``packaging.utils.parse_wheel_filename`` when installed."""
+    try:
+        from packaging.utils import parse_wheel_filename
+    except ImportError:
+        return
+    parsed_name, parsed_version, _build, parsed_tags = parse_wheel_filename(wheel_name)
+    if parsed_name != DIST_NAME:
+        raise ValueError(
+            f"{wheel_name}: parsed distribution {parsed_name!r} != {DIST_NAME!r}"
+        )
+    if str(parsed_version) != expected_version:
+        raise ValueError(
+            f"{wheel_name}: parsed PEP 440 version {str(parsed_version)!r} "
+            f"!= {expected_version!r}"
+        )
+    got_tags = {str(tag) for tag in parsed_tags}
+    want_tags = {f"py3-none-{tag}" for tag in target.expanded_platform_tags}
+    if got_tags != want_tags:
+        raise ValueError(
+            f"{wheel_name}: parsed tags {sorted(got_tags)!r} != {sorted(want_tags)!r}"
+        )
+
+
 def verify_wheel(wheel_path: Path, target: WheelTarget, version: str) -> None:
     """Verify PEP 427 wheel layout, metadata, tags, POSIX mode, RECORD, and binary."""
     wheel_version = normalize_wheel_version(version)
@@ -364,6 +487,7 @@ def verify_wheel(wheel_path: Path, target: WheelTarget, version: str) -> None:
         raise ValueError(
             f"Wheel filename {wheel_path.name!r} != expected {expected_name!r}"
         )
+    _verify_wheel_filename_independent(wheel_path.name, wheel_version, target)
 
     data_dir = f"{DIST_PREFIX}-{wheel_version}.data"
     dist_info = f"{DIST_PREFIX}-{wheel_version}.dist-info"
@@ -419,8 +543,10 @@ def verify_wheel(wheel_path: Path, target: WheelTarget, version: str) -> None:
         metadata_text = zf.read(metadata_arcname).decode("utf-8")
         if f"Name: {DIST_NAME}\n" not in metadata_text:
             raise ValueError(f"{wheel_path.name}: METADATA missing Name: {DIST_NAME}")
-        if f"Version: {version}\n" not in metadata_text:
-            raise ValueError(f"{wheel_path.name}: METADATA missing Version: {version}")
+        if f"Version: {wheel_version}\n" not in metadata_text:
+            raise ValueError(
+                f"{wheel_path.name}: METADATA missing Version: {wheel_version}"
+            )
 
         wheel_text = zf.read(wheel_arcname).decode("utf-8")
         wheel_lines = wheel_text.splitlines()
