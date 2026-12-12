@@ -9,7 +9,15 @@ import { searchEntries } from "../src/search.ts";
 import { activeLocale, setLocale } from "../src/locale.ts";
 import { inactiveFields, readinessConfig, recipeDefaults } from "../src/tools/recipe-modes.ts";
 import { recipeFor } from "../src/tools/recipes.ts";
-import { YFULL_UPLOAD_URL, yfullOutputPreview, yfullOutputSuffix } from "../src/tools/yfull-recipe.ts";
+import {
+  YFULL_UPLOAD_URL,
+  yfullInputStem,
+  yfullOutputFilename,
+  yfullOutputPreview,
+  yfullOutputSuffix,
+  yfullSummary,
+  yfullT2tHelp,
+} from "../src/tools/yfull-recipe.ts";
 
 const classicStringsPath = fileURLToPath(new URL("../../examples/WGSExtract/strings/strings.en.toml", import.meta.url));
 
@@ -173,4 +181,52 @@ test("#2188: YFull output preview follows CLI t2t and y_scope suffix rules", (t)
     yfullOutputPreview({ t2t: false, y_scope: "associated" }),
     "Y- und mtDNA-BAM (<Name>_Y_MT_associated.bam)"
   );
+});
+
+test("#2301: YFull resolves <name> placeholder to the chosen source stem across preview, summary and T2T help", (t) => {
+  assert.equal(yfullInputStem("/fixture/gordon_hg38.cram"), "gordon_hg38");
+  assert.equal(yfullInputStem("C:\\genomes\\sample.hg38.final.bam"), "sample.hg38.final");
+  assert.equal(yfullInputStem(""), undefined);
+  assert.equal(yfullInputStem("   "), undefined);
+  assert.equal(yfullInputStem(".bam"), undefined);
+  assert.equal(yfullInputStem("/fixture/"), undefined);
+
+  assert.equal(yfullOutputFilename({ t2t: true }, "/fixture/gordon_hg38.cram"), "gordon_hg38_Y_MT_T2T.bam");
+  assert.equal(yfullOutputFilename({ t2t: false }, "/fixture/gordon_hg38.cram"), "gordon_hg38_Y_MT.bam");
+  assert.equal(
+    yfullOutputFilename({ t2t: false, y_scope: "associated" }, "/fixture/gordon_hg38.cram"),
+    "gordon_hg38_Y_MT_associated.bam"
+  );
+  assert.equal(yfullOutputFilename({ t2t: true, input: "/fixture/ada.bam" }), "ada_Y_MT_T2T.bam");
+  assert.equal(yfullOutputFilename({ t2t: true }), undefined);
+
+  const previous = activeLocale();
+  t.after(() => setLocale(previous));
+  setLocale("en");
+  assert.equal(
+    yfullOutputPreview({ t2t: true }, "/fixture/gordon_hg38.cram"),
+    "YFull upload BAM (gordon_hg38_Y_MT_T2T.bam)"
+  );
+  assert.equal(
+    yfullOutputPreview({ t2t: false }, "/fixture/gordon_hg38.cram"),
+    "Y and mtDNA BAM (gordon_hg38_Y_MT.bam)"
+  );
+  assert.equal(
+    yfullOutputPreview({ t2t: false, y_scope: "associated" }, "/fixture/gordon_hg38.cram"),
+    "Y and mtDNA BAM (gordon_hg38_Y_MT_associated.bam)"
+  );
+  assert.match(yfullSummary(""), /<name>_Y_MT_T2T\.bam/);
+  assert.match(yfullSummary("/fixture/gordon_hg38.cram"), /gordon_hg38_Y_MT_T2T\.bam/);
+  assert.doesNotMatch(yfullSummary("/fixture/gordon_hg38.cram"), /<name>/);
+  assert.match(yfullT2tHelp(""), /<name>_Y_MT_T2T\.bam/);
+  assert.match(yfullT2tHelp("/fixture/gordon_hg38.cram"), /gordon_hg38_Y_MT_T2T\.bam/);
+  assert.doesNotMatch(yfullT2tHelp("/fixture/gordon_hg38.cram"), /<name>/);
+
+  setLocale("de");
+  assert.equal(
+    yfullOutputPreview({ t2t: true }, "/fixture/gordon_hg38.cram"),
+    "YFull-Upload-BAM (gordon_hg38_Y_MT_T2T.bam)"
+  );
+  assert.match(yfullSummary("/fixture/gordon_hg38.cram"), /gordon_hg38_Y_MT_T2T\.bam/);
+  assert.doesNotMatch(yfullSummary("/fixture/gordon_hg38.cram"), /<Name>/);
 });

@@ -52,6 +52,32 @@ const ops = [
     params: { required: ["inputs"], properties: { inputs: { type: "array", items: path } } },
   },
   job("vcf/merge", { vcf_input: path }),
+  {
+    op: "ancestry/relate",
+    kind: "job",
+    params: {
+      required: ["inputs"],
+      properties: { inputs: { type: "array", items: path }, require_pair: { type: "boolean" } },
+    },
+  },
+  {
+    op: "vcf/trio",
+    kind: "job",
+    params: {
+      required: ["proband", "mother", "father"],
+      properties: { proband: path, mother: path, father: path },
+    },
+  },
+  {
+    op: "raw/compare",
+    kind: "job",
+    params: { required: ["input", "input2"], properties: { input: path, input2: path } },
+  },
+  {
+    op: "raw/phase",
+    kind: "job",
+    params: { required: ["input"], properties: { input: path, mother: path, father: path } },
+  },
 ];
 
 const gordon = {
@@ -762,5 +788,153 @@ test(
       .getByRole("region", { name: "Health and medicines (research use)" })
       .getByRole("link", { name: /^Personal report/ })
       .waitFor();
+  }
+);
+
+test(
+  "#2301: Library multi-selection opens shared multi-person task pages prefilled at desktop and phone widths",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const family = [
+      {
+        ...gordon,
+        relationship: "self",
+        files: [
+          ...gordon.files,
+          {
+            id: "file-gordon-vcf",
+            name: "gordon.vcf.gz",
+            location: "/fixture/gordon.vcf.gz",
+            kind: "VCF",
+            build: "GRCh38",
+            size_bytes: 350_000_000,
+            status: "ready",
+          },
+          {
+            id: "file-gordon-dfna",
+            name: "gordon.dfna.gz",
+            location: "/fixture/gordon.dfna.gz",
+            kind: "DFASTA",
+            build: "GRCh38",
+            size_bytes: 200_000_000,
+            status: "ready",
+          },
+        ],
+      },
+      {
+        ...helen,
+        relationship: "mother of Gordon McDonald",
+        files: [
+          ...helen.files,
+          {
+            id: "file-helen-dfna",
+            name: "helen.dfna.gz",
+            location: "/fixture/helen.dfna.gz",
+            kind: "DFASTA",
+            build: "GRCh38",
+            size_bytes: 200_000_000,
+            status: "ready",
+          },
+        ],
+      },
+      {
+        id: "person-alex",
+        name: "Alex McDonald",
+        relationship: "father of Gordon McDonald",
+        files: [
+          {
+            id: "file-alex-vcf",
+            name: "alex.vcf.gz",
+            location: "/fixture/alex.vcf.gz",
+            kind: "VCF",
+            build: "GRCh38",
+            size_bytes: 380_000_000,
+            status: "ready",
+          },
+          {
+            id: "file-alex-dfna",
+            name: "alex.dfna.gz",
+            location: "/fixture/alex.dfna.gz",
+            kind: "DFASTA",
+            build: "GRCh38",
+            size_bytes: 200_000_000,
+            status: "ready",
+          },
+        ],
+      },
+    ];
+    const page = await openDesktop(browser, { people: family });
+    const main = page.getByRole("main");
+
+    // 1. Selecting 1 person hints to pick another; selecting 2 people opens the multi-person task bar.
+    await page.goto(`${url}/next/`);
+    const selectPerson = (name) => main.getByRole("checkbox", { name: `Select ${name}`, exact: true }); // locator-guard: dynamic — person name interpolation
+    await selectPerson("Gordon McDonald").check();
+    const bar = main.getByRole("region", { name: "Selected people", exact: true });
+    await bar.getByText("1 person selected", { exact: true }).waitFor(); // locator-guard: dynamic — interpolated selection count
+    await bar.getByText("Select at least one more person to compare or run a family task.", { exact: true }).waitFor();
+
+    await selectPerson("Helen McDonald").check();
+    await bar.getByText("2 people selected", { exact: true }).waitFor(); // locator-guard: dynamic — interpolated selection count
+    await assertMainFits(page);
+
+    // 2. Compare with a relative navigates to the shared /next/task/relatives page with both people pre-checked.
+    await bar.getByRole("link", { name: "Compare with a relative", exact: true }).click();
+    await page.waitForURL(/\/next\/task\/relatives\?source=/);
+    await main.getByRole("heading", { level: 1, name: "Compare with a relative", exact: true }).waitFor();
+    await main.getByText("2 files selected", { exact: true }).waitFor(); // locator-guard: dynamic — interpolated selected count
+    assert.equal(await main.getByRole("checkbox", { name: "Gordon McDonald", exact: true }).isChecked(), true); // locator-guard: dynamic — fixture person name
+    assert.equal(await main.getByRole("checkbox", { name: "Helen McDonald", exact: true }).isChecked(), true); // locator-guard: dynamic — fixture person name
+
+    // 3. Selecting 3 family members and choosing Family trio prefills Child, Mother and Father by relationship.
+    await page.goto(`${url}/next/`);
+    await selectPerson("Helen McDonald").check();
+    await selectPerson("Alex McDonald").check();
+    await selectPerson("Gordon McDonald").check();
+    await bar.getByText("3 people selected", { exact: true }).waitFor(); // locator-guard: dynamic — interpolated selection count
+    await bar.getByRole("link", { name: "Family trio", exact: true }).click();
+    await page.waitForURL(/\/next\/task\/trio\?source=/);
+    await main.getByRole("heading", { level: 1, name: "Family trio", exact: true }).waitFor();
+    await main.getByRole("combobox", { name: "Child", exact: true }).waitFor();
+    assert.equal(await main.getByRole("combobox", { name: "Child", exact: true }).inputValue(), "file-gordon-vcf");
+    assert.equal(await main.getByRole("combobox", { name: "Mother", exact: true }).inputValue(), "file-vcf");
+    assert.equal(await main.getByRole("combobox", { name: "Father", exact: true }).inputValue(), "file-alex-vcf");
+
+    // 4. Selecting 2 people with dFASTA files and choosing Compare dFASTA files prefills both files on the shared task page.
+    await page.goto(`${url}/next/`);
+    await selectPerson("Gordon McDonald").check();
+    await selectPerson("Helen McDonald").check();
+    await bar.getByRole("link", { name: "Compare dFASTA files", exact: true }).click();
+    await page.waitForURL(/\/next\/task\/dfasta\?tool=dfasta-compare&source=/);
+    await main.getByRole("textbox", { name: "Second dFASTA or microarray file", exact: true }).waitFor();
+    assert.equal(
+      await main.getByRole("textbox", { name: "Second dFASTA or microarray file", exact: true }).inputValue(),
+      "/fixture/helen.dfna.gz"
+    );
+
+    // 5. Selecting 3 people with dFASTA files and choosing Trio-phase dFASTA prefills Child, Mother and Father dropdowns.
+    await page.goto(`${url}/next/`);
+    await selectPerson("Alex McDonald").check();
+    await selectPerson("Helen McDonald").check();
+    await selectPerson("Gordon McDonald").check();
+    await bar.getByRole("link", { name: "Trio-phase dFASTA (.hfna)", exact: true }).click();
+    await page.waitForURL(/\/next\/task\/dfasta\?tool=dfasta-phase&source=/);
+    await main.getByRole("combobox", { name: "Child", exact: true }).waitFor();
+    assert.equal(await main.getByRole("combobox", { name: "Child", exact: true }).inputValue(), "file-gordon-dfna");
+    assert.equal(await main.getByRole("combobox", { name: "Mother", exact: true }).inputValue(), "file-helen-dfna");
+    assert.equal(await main.getByRole("combobox", { name: "Father", exact: true }).inputValue(), "file-alex-dfna");
+
+    // 6. Phone viewport (390 px): Library multi-selection fits without horizontal overflow and clears cleanly.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${url}/next/`);
+    await selectPerson("Gordon McDonald").check();
+    await selectPerson("Helen McDonald").check();
+    await bar.getByText("2 people selected", { exact: true }).waitFor(); // locator-guard: dynamic — interpolated selection count
+    await settledBoundingBoxes(page, [main]);
+    await assertMainFits(page);
+    await bar.getByRole("button", { name: "Clear selection", exact: true }).click();
+    assert.equal(await bar.count(), 0);
   }
 );

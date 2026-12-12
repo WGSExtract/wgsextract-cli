@@ -10,7 +10,7 @@
   import { sourcePath } from "../tools/context.ts";
   import ReferenceReadiness from "../tools/ReferenceReadiness.svelte";
   import type { Draft } from "../tools/schema.ts";
-  import { YFULL_UPLOAD_URL, yfullOutputPreview } from "../tools/yfull-recipe.ts";
+  import { YFULL_UPLOAD_URL, yfullOutputPreview, yfullSummary, yfullT2tHelp } from "../tools/yfull-recipe.ts";
   import type { AncestryRun } from "./ancestry-jobs.ts";
   import AllOptions from "./AllOptions.svelte";
   import { acceptsAlignment } from "./convert.ts";
@@ -97,7 +97,7 @@
   });
   const params = $derived(options.extend(path ? { input: path, ...(yfull ? { t2t } : {}) } : undefined));
   const output = $derived(
-    yfull ? yfullOutputPreview({ ...drafts, t2t }) : message("next.data.run.raw-to-fasta.output")
+    yfull ? yfullOutputPreview({ ...drafts, t2t }, path) : message("next.data.run.raw-to-fasta.output")
   );
   const history = useSavedResults(
     () => (path ? [path] : []),
@@ -109,7 +109,7 @@
 </script>
 
 <article class="guided guided-task genome-export">
-  {@render header(title, yfull ? message("next.yfull.summary") : message("next.data.run.raw-to-fasta.lesson"))}
+  {@render header(title, yfull ? yfullSummary(path) : message("next.data.run.raw-to-fasta.lesson"))}
 
   <SourceField
     regionLabel={sourceLabel}
@@ -137,7 +137,7 @@
           <input type="checkbox" bind:checked={t2t} aria-labelledby={`${id}-t2t`} aria-describedby={`${id}-t2t-help`} />
           <span>
             <strong id={`${id}-t2t`}>{message("next.yfull.t2tLabel")}</strong>
-            <small id={`${id}-t2t-help`}>{message("next.yfull.t2tHelp")}</small>
+            <small id={`${id}-t2t-help`}>{yfullT2tHelp(path)}</small>
           </span>
         </label>
       </div>

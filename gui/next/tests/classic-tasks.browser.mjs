@@ -400,9 +400,15 @@ test(
     await searchBox.fill("yFull");
     await searchDialog.getByRole("link", { name: /Upload to YFull/ }).click();
     await page.waitForURL(/\/next\/task\/yfull$/);
+    // Before a source is chosen, YFull keeps the generic <name>_Y_MT_T2T.bam placeholder.
+    await main
+      .getByText(/<name>_Y_MT_T2T\.bam/)
+      .first()
+      .waitFor();
 
     // 3. YFull preset when T2T is NOT installed:
     //    - t2t toggle is ON, y_scope hidden
+    //    - Once a source is chosen, <name>_Y_MT_T2T.bam resolves to gordon_hg38_Y_MT_T2T.bam
     //    - ReferenceReadiness says T2T is not installed and links /next/references/genomes?genome=T2Tv20
     //    - Preflight sends t2t: true + network: "off" and blocks Start with T2Tv20 download repair
     //    - External link makes zero network calls until clicked, then calls /api/docs/open with yfull.com/faq/
@@ -415,9 +421,14 @@ test(
     assert.equal(await t2tSwitch.isChecked(), true);
     assert.equal(await main.getByText("Also associated contigs").count(), 0);
     await main
-      .getByText(/<name>_Y_MT_T2T\.bam/)
+      .getByRole("region", { name: "Generate YFull BAM" })
+      .getByText("YFull upload BAM (gordon_hg38_Y_MT_T2T.bam)", { exact: true }) // locator-guard: dynamic — resolved fixture output filename
+      .waitFor();
+    await main
+      .getByText(/gordon_hg38_Y_MT_T2T\.bam/)
       .first()
       .waitFor();
+    assert.equal(await main.getByText(/<name>_Y_MT_T2T\.bam/).count(), 0);
 
     const readiness = main.getByRole("region", { name: "Local reference data" });
     await readiness.getByText(/Not installed.*T2T CHM13 v2\.0/).waitFor();
@@ -456,9 +467,13 @@ test(
     await allOptions.click();
     await t2tSwitch.waitFor();
 
-    // Toggling off T2T exposes y_scope and stops sending t2t: true.
+    // Toggling off T2T exposes y_scope, resolves the non-T2T filename, and stops sending t2t: true.
     await t2tSwitch.uncheck();
     await main.getByText("Also associated contigs", { exact: true }).waitFor();
+    await main
+      .getByRole("region", { name: "Generate YFull BAM" })
+      .getByText("Y and mtDNA BAM (gordon_hg38_Y_MT.bam)", { exact: true }) // locator-guard: dynamic — resolved fixture output filename
+      .waitFor();
     assert.equal(await main.getByRole("region", { name: "Local reference data" }).count(), 0);
     await t2tSwitch.check();
     await allOptions.click();

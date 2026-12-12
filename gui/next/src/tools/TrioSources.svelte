@@ -7,6 +7,7 @@
   import type { Library } from "../library.ts";
 
   let {
+    op = "vcf/trio",
     library,
     fields,
     roles,
@@ -15,6 +16,7 @@
     disabled,
     update,
   }: {
+    op?: string;
     library?: Library;
     fields: PresentedField[];
     drafts: Record<string, Draft>;
@@ -24,8 +26,11 @@
     update: (name: string, value: Draft) => void;
   } = $props();
   const people = $derived(libraryChoices(library, null));
+  const vcfTrio = $derived(op === "vcf/trio");
   const childVcf = $derived(
-    typeof drafts.proband === "string" && /\.(?:bcf|vcf(?:\.(?:gz|bgz))?)$/i.test(drafts.proband) ? drafts.proband : ""
+    vcfTrio && typeof drafts.proband === "string" && /\.(?:bcf|vcf(?:\.(?:gz|bgz))?)$/i.test(drafts.proband)
+      ? drafts.proband
+      : ""
   );
   const sameVcf = $derived(Boolean(childVcf && drafts.mother === childVcf && drafts.father === childVcf));
 </script>
@@ -35,7 +40,7 @@
   {#each Object.entries(roles).map(([name, label]) => ({ name, label })) as role (role.name)}
     {@const field = fields.find(({ name }) => name === role.name)}
     {#if field}
-      {@const files = people.filter(({ file }) => compatibleFile(file, "vcf/trio", role.name))}
+      {@const files = people.filter(({ file }) => compatibleFile(file, op, role.name))}
       {@const selected = files.find(({ file }) => sourcePath(file) === drafts[role.name])}
       <div class="role">
         <label for={`trio-${role.name}`}>{role.label}</label>
@@ -66,7 +71,7 @@
         <summary>{message("next.ui.tools.trioSources.use-an-allowed-file-for")} {role.label.toLowerCase()}</summary>
         <FieldControl
           field={{ ...field, label: `${role.label}’s file path` }}
-          op="vcf/trio"
+          {op}
           value={drafts[role.name]}
           error={errors[role.name]}
           {disabled}
@@ -91,9 +96,11 @@
       {message("next.ui.tools.trioSources.use-child-s-vcf-for-all")}
     </button>
   {/if}
-  <p>
-    {message("next.ui.tools.trioSources.use-three-variant-files-or-three")}
-  </p>
+  {#if vcfTrio}
+    <p>
+      {message("next.ui.tools.trioSources.use-three-variant-files-or-three")}
+    </p>
+  {/if}
 </section>
 
 <style>

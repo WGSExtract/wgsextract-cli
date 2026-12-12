@@ -12,7 +12,7 @@
   import { active, fraction, type Job, type Progress } from "./jobs/api.ts";
   import { activeInputPaths } from "./jobs/rail.ts";
   import type { GenomeFile, JobUpdate, Person } from "./library.ts";
-  import { activeLocale, message } from "./locale.ts";
+  import { activeLocale, message, plural } from "./locale.ts";
   import type { OpenViewer } from "./routes/access/viewer.ts";
   import FileRow from "./routes/library/FileRow.svelte";
   import JobProgress from "./routes/library/JobProgress.svelte";
@@ -33,6 +33,7 @@
   } from "./routes/library/person-summary.ts";
   import type { QuickFix } from "./routes/library/repair-plan.ts";
   import { text } from "./strings.ts";
+  import { multiPersonActions } from "./tasks/multi-person.ts";
   import type { LineageSummary } from "./y-result.ts";
 
   let {
@@ -72,6 +73,11 @@
   let query = $state("");
   let view = $state<LibraryView>("people");
   let sort = $state<TableSort<PersonSortColumn> | null>(null);
+  const selectedIds = new SvelteSet<string>();
+
+  const multiSelectable = $derived(people.length >= 2);
+  const selectedPeople = $derived(multiSelectable ? people.filter((person) => selectedIds.has(person.id)) : []);
+  const multiActions = $derived(multiPersonActions(selectedPeople));
 
   const hasPersonFiles = $derived(people.some((person) => person.files.length > 0));
   const activeView = $derived<LibraryView>(hasPersonFiles ? view : "people");
@@ -205,6 +211,15 @@
   function setSort(next: TableSort<PersonSortColumn> | null) {
     sort = next;
   }
+
+  function togglePerson(id: string) {
+    if (selectedIds.has(id)) selectedIds.delete(id);
+    else selectedIds.add(id);
+  }
+
+  function clearSelection() {
+    selectedIds.clear();
+  }
 </script>
 
 {#snippet lineageBadges(person: Person)}
@@ -294,6 +309,37 @@
   </TableControls>
 {/if}
 
+{#if selectedPeople.length > 0}
+  <section class="sheet library-selection-bar" aria-label={message("next.library.multiSelect.barLabel")}>
+    <div class="library-selection-summary">
+      <strong role="status">
+        {plural(
+          {
+            one: "next.library.multiSelect.selectedCount.one",
+            other: "next.library.multiSelect.selectedCount.other",
+          },
+          selectedPeople.length
+        )}
+      </strong>
+      {#if selectedPeople.length === 1}
+        <span class="library-selection-hint">{message("next.library.multiSelect.selectOneMore")}</span>
+      {:else if !multiActions.length}
+        <span class="library-selection-hint">{message("next.library.multiSelect.noTasksFit")}</span>
+      {/if}
+    </div>
+    <div class="library-selection-actions">
+      {#each multiActions as action, index (action.key)}
+        <a class="ui-button" data-size="small" data-kind={index === 0 ? "primary" : undefined} href={action.href}>
+          {action.label}
+        </a>
+      {/each}
+      <button type="button" class="ui-button" data-kind="quiet" data-size="small" onclick={clearSelection}>
+        {message("next.library.multiSelect.clear")}
+      </button>
+    </div>
+  </section>
+{/if}
+
 {#if hasVisibleResults || !filtering}
   {#if activeView === "people" && sortedPeople.length}
     <div class="sheet genome-sheet library-people-sheet">
@@ -316,9 +362,23 @@
         <tbody>
           {#each sortedPeople as row (row.person.id)}
             {@const person = row.person}
-            <tr class="person-summary-row" onclick={(event) => openPersonRow(event, person.id)}>
+            <tr
+              class="person-summary-row"
+              data-selected={selectedIds.has(person.id) || undefined}
+              onclick={(event) => openPersonRow(event, person.id)}
+            >
               <th scope="row" class="person-cell">
                 <div class="person-identity">
+                  {#if multiSelectable}
+                    <label class="person-select">
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.has(person.id)}
+                        aria-label={message("next.library.multiSelect.selectPerson", { name: person.name })}
+                        onchange={() => togglePerson(person.id)}
+                      />
+                    </label>
+                  {/if}
                   <Avatar {person} />
                   <div class="person-meta">
                     <div class="person-title">
@@ -407,6 +467,16 @@
             <tr class="person-row">
               <th scope="rowgroup">
                 <div class="person">
+                  {#if multiSelectable}
+                    <label class="person-select">
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.has(person.id)}
+                        aria-label={message("next.library.multiSelect.selectPerson", { name: person.name })}
+                        onchange={() => togglePerson(person.id)}
+                      />
+                    </label>
+                  {/if}
                   <Avatar {person} />
                   <a href={personHref(person)}>{person.name}</a>
                   {#if person.relationship}<small>{person.relationship}</small>{/if}

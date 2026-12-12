@@ -3622,6 +3622,13 @@
 "next.learn.searchExample" = "Tente BAM, Mapa de Alinhamento Binário, ou cobertura"  # i18n-source-hash:4ea417a6
 "next.learn.title" = "Aprender"  # i18n-source-hash:b048378e
 "next.learn.unknownTerm" = "Não foi encontrada a entrada do Glossário."  # i18n-source-hash:a8a8aefe
+"next.library.multiSelect.barLabel" = "Pessoas selecionadas"  # i18n-source-hash:49a953a1
+"next.library.multiSelect.clear" = "Limpar seleção"  # i18n-source-hash:247fd631
+"next.library.multiSelect.noTasksFit" = "Nenhuma tarefa com várias pessoas se aplica a estes arquivos."  # i18n-source-hash:54b46e01
+"next.library.multiSelect.selectOneMore" = "Selecione pelo menos mais uma pessoa para comparar ou executar uma tarefa familiar."  # i18n-source-hash:8b79cc9e
+"next.library.multiSelect.selectPerson" = "Selecionar %{name}"  # i18n-source-hash:c1ef2a32
+"next.library.multiSelect.selectedCount.one" = "%{count} pessoa selecionada"  # i18n-source-hash:37975f3d
+"next.library.multiSelect.selectedCount.other" = "%{count} pessoas selecionadas"  # i18n-source-hash:cd119946
 "next.library.personCreate.action" = "Nova pessoa"  # i18n-source-hash:f2c5fd8c
 "next.library.personCreate.createdNamed" = "%{name} adicionada à biblioteca."  # i18n-source-hash:32179e44
 "next.library.personCreate.failed" = "Não foi possível criar esta pessoa."  # i18n-source-hash:fb02df29
@@ -6374,8 +6381,12 @@
 "next.yfull.lesson" = "O YFull analisa juntas as leituras do cromossomo Y e do DNA mitocondrial. Realinhá-las para o T2T CHM13 v2.0 permite que o YFull leia o cromossomo Y completo independentemente do build original do genoma. Para envios somente de mtDNA feminino, use DNA mitocondrial para exportar um FASTA."  # i18n-source-hash:a653d3d6
 "next.yfull.output" = "BAM de envio para YFull (<nome>_Y_MT_T2T.bam)"  # i18n-source-hash:e63c3370
 "next.yfull.outputCurrent" = "BAM de Y e mtDNA (<nome>%{suffix})"  # i18n-source-hash:aa336905
+"next.yfull.outputCurrentNamed" = "BAM de Y e mtDNA (%{file})"  # i18n-source-hash:dabb7245
+"next.yfull.outputNamed" = "BAM de envio para YFull (%{file})"  # i18n-source-hash:fb2fefee
 "next.yfull.summary" = "Cria um BAM de Y e mtDNA pronto para envio, alinhado ao T2T CHM13 v2.0 (<nome>_Y_MT_T2T.bam), a partir de qualquer BAM ou CRAM. Entradas em outro build têm suas leituras de Y e mtDNA realinhadas para T2T primeiro."  # i18n-source-hash:b1e686d4
+"next.yfull.summaryNamed" = "Cria um BAM de Y e mtDNA pronto para envio, alinhado ao T2T CHM13 v2.0 (%{file}), a partir de qualquer BAM ou CRAM. Entradas em outro build têm suas leituras de Y e mtDNA realinhadas para T2T primeiro."  # i18n-source-hash:9db7b767
 "next.yfull.t2tHelp" = "Grava <nome>_Y_MT_T2T.bam e seu índice para envio ao YFull. Requer o T2T CHM13 v2.0 instalado em Dados de referência quando a entrada usa outro build."  # i18n-source-hash:30509f47
+"next.yfull.t2tHelpNamed" = "Grava %{file} e seu índice para envio ao YFull. Requer o T2T CHM13 v2.0 instalado em Dados de referência quando a entrada usa outro build."  # i18n-source-hash:7404ab64
 "next.yfull.t2tLabel" = "Alinhar ao T2T CHM13 v2.0 (predefinição YFull)"  # i18n-source-hash:4c449b18
 "next.yfull.uploadHint" = "Envie o BAM gerado ao YFull:"  # i18n-source-hash:6db682ef
 "next.yfull.uploadInstructions" = "Instruções de envio do YFull"  # i18n-source-hash:07c97f63
