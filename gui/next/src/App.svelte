@@ -51,6 +51,7 @@
   import { localPath } from "./guided/operations.ts";
   import LibraryDialog from "./LibraryDialog.svelte";
   import { changeVisibility, LibraryError, type LibraryAction } from "./library-edit.ts";
+  import { createBeingMadeWatchers } from "./being-made-watchers.ts";
   import {
     orderPeople,
     readDisks,
@@ -134,7 +135,17 @@
   let viewerScroll = 0;
   let viewerBack = $state<HTMLButtonElement>();
   let parentLink = $state<HTMLAnchorElement>();
-  const watchers = new SvelteMap<string, () => void>();
+  const beingMadeWatchers = createBeingMadeWatchers({
+    onProgress: (id, update) => {
+      progress[id] = update;
+    },
+    onClearProgress: (id) => {
+      delete progress[id];
+    },
+    onRefresh: () => {
+      void load(false);
+    },
+  });
   const libraryJobWatchers = new SvelteMap<string, () => void>();
   const guided = createGuidedState();
   const { dnaSubmissions, dnaSources, conversions } = guided;
@@ -452,47 +463,7 @@
       libraryReadStartedAt = startedAt;
       disksStale = false;
       loadState = "ready";
-      const jobs = new Set(
-        library.people
-          .flatMap((person) => person.files)
-          .concat(library.unassigned)
-          .flatMap((file) => (file.status === "being_made" && file.job ? [file.job] : []))
-      );
-      for (const [id, stop] of watchers) {
-        if (!jobs.has(id)) {
-          stop();
-          watchers.delete(id);
-          delete progress[id];
-        }
-      }
-      for (const id of remote ? [] : jobs) {
-        if (!watchers.has(id)) {
-          let stopped = false;
-          let handle: (() => void) | undefined;
-          const remove = () => {
-            stopped = true;
-            if (watchers.get(id) === handle) {
-              watchers.delete(id);
-              delete progress[id];
-            }
-          };
-          handle = watchJob(
-            id,
-            (update) => {
-              progress[id] = update;
-            },
-            () => {
-              remove();
-              void load(false);
-            },
-            () => {
-              remove();
-              void load(false);
-            }
-          );
-          if (!stopped) watchers.set(id, handle);
-        }
-      }
+      beingMadeWatchers.sync(library, { remote, retryStopped: showLoading });
       return library;
     } catch (reason) {
       if (remoteSession && isAuthStatusError(reason)) remoteSignOut?.signOut(true);
@@ -591,7 +562,7 @@
       scope.abort();
       jobs.dispose();
       updates.dispose();
-      for (const stop of watchers.values()) stop();
+      beingMadeWatchers.dispose();
       for (const stop of libraryJobWatchers.values()) stop();
       for (const stop of conversionWatchers.values()) stop();
       systemTheme.removeEventListener("change", changeTheme);

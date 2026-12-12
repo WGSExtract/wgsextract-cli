@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { watchJob } from "../src/library.ts";
+import { watchJob, type JobUpdate, type Library } from "../src/library.ts";
 import { watchServerEvents } from "../src/server-events.ts";
 import * as formValidation from "../src/tools/form-validation.ts";
 
@@ -203,6 +203,260 @@ test("#2648: watchJob reconciles terminal status on 4xx/EOF and cleans up missin
   assert.equal(timers.delays.length, 0);
 });
 
+function sseStreamThenError(payload: string): Response {
+  const bytes = new TextEncoder().encode(payload);
+  let sent = false;
+  return new Response(
+    new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (!sent) {
+          sent = true;
+          controller.enqueue(bytes);
+          return;
+        }
+        controller.error(new TypeError("socket reset"));
+      },
+    }),
+    { status: 200, headers: { "content-type": "text/event-stream" } }
+  );
+}
+
+test("#2648: watchServerEvents resets retry budget and backoff across >8 healthy event and keepalive connections ending in read errors", async (t) => {
+  let attempt = 0;
+  installMockEnvironment(t, () => {
+    attempt += 1;
+    if (attempt <= 5) {
+      return sseStreamThenError(`id: ${attempt}\nevent: progress\ndata: {"stage":"step-${attempt}"}\n\n`);
+    }
+    if (attempt <= 10) {
+      return sseStreamThenError(": keepalive\n\n");
+    }
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('id: 11\nevent: status\ndata: {"status":"succeeded"}\n\n'));
+          controller.close();
+        },
+      }),
+      { status: 200, headers: { "content-type": "text/event-stream" } }
+    );
+  });
+  const timers = captureTimers(t, 20);
+  const events: string[] = [];
+  let stopReason: string | undefined;
+  let stop = () => {};
+
+  stop = watchServerEvents(
+    "/v1/jobs/j-long/events",
+    (event, data) => {
+      events.push(`${event}:${data}`);
+      if (event === "status") stop();
+    },
+    () => {},
+    {
+      onStop: (reason) => {
+        stopReason = reason;
+      },
+    }
+  );
+  await timers.flush();
+  stop();
+
+  assert.equal(timers.wasOverflowed(), false);
+  assert.equal(stopReason, undefined, "healthy long-running stream must not exhaust its retry budget");
+  assert.equal(attempt, 11);
+  assert.equal(events.length, 6);
+  assert.equal(events.at(-1), 'status:{"status":"succeeded"}');
+  assert.deepEqual(
+    timers.delays,
+    Array.from({ length: 10 }, () => 1_000),
+    "each healthy event or keepalive must reset backoff to baseDelayMs"
+  );
+});
+
+test("#2648: watchJob falls back to cancellable status polling after 503 SSE exhaustion when job is running until succeeded", async (t) => {
+  let eventRequests = 0;
+  let statusRequests = 0;
+  installMockEnvironment(t, (url) => {
+    if (url === "/v1/jobs/j-sat/events") {
+      eventRequests += 1;
+      return new Response("wait slots full", { status: 503 });
+    }
+    if (url === "/v1/jobs/j-sat") {
+      statusRequests += 1;
+      // Stay running through all SSE disconnects plus one fallback poll, then succeed.
+      if (statusRequests <= 10) {
+        return new Response(
+          JSON.stringify({
+            id: "j-sat",
+            status: statusRequests === 1 ? "queued" : "running",
+            progress: { stage: "align", fraction: 0.5 },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+      return new Response(JSON.stringify({ id: "j-sat", status: "succeeded" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response("not found", { status: 404 });
+  });
+  const timers = captureTimers(t, 25);
+  const updates: JobUpdate[] = [];
+  let terminal: string | undefined;
+  let stopped = 0;
+
+  const stop = watchJob(
+    "j-sat",
+    (progress) => {
+      updates.push(progress);
+    },
+    (status) => {
+      terminal = status;
+    },
+    {
+      pollIntervalMs: 5_000,
+      onStopped: () => {
+        stopped += 1;
+      },
+    }
+  );
+  await timers.flush();
+  stop();
+
+  assert.equal(timers.wasOverflowed(), false);
+  assert.equal(eventRequests, 9, "SSE retries remain bounded at 1 initial + 8 retries");
+  assert.equal(terminal, "succeeded");
+  assert.equal(stopped, 0, "active job must not be abandoned via onStopped");
+  assert.ok(updates.some((entry) => entry.stage === "align" && entry.fraction === 0.5));
+  assert.ok(timers.delays.includes(5_000), "fallback status polling schedules low-frequency polls");
+});
+
+test("#2648: watchJob fallback status polling stops cleanly when cancelled", async (t) => {
+  let statusRequests = 0;
+  let stopWatcher = () => {};
+  installMockEnvironment(t, (url) => {
+    if (url === "/v1/jobs/j-cancel/events") {
+      return new Response("wait slots full", { status: 503 });
+    }
+    if (url === "/v1/jobs/j-cancel") {
+      statusRequests += 1;
+      if (statusRequests === 10) {
+        queueMicrotask(() => stopWatcher());
+      }
+      return new Response(JSON.stringify({ id: "j-cancel", status: "running" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response("not found", { status: 404 });
+  });
+  const timers = captureTimers(t, 25);
+  let terminal: string | undefined;
+  let stopped = 0;
+
+  stopWatcher = watchJob(
+    "j-cancel",
+    () => {},
+    (status) => {
+      terminal = status;
+    },
+    {
+      pollIntervalMs: 5_000,
+      onStopped: () => {
+        stopped += 1;
+      },
+    }
+  );
+  await timers.flush();
+
+  assert.equal(terminal, undefined);
+  assert.equal(stopped, 0);
+  assert.equal(statusRequests, 10, "cancelling teardown halts subsequent status polls");
+});
+
+test("#2648: being-made watcher manager cools down persistent stale 404 rows instead of looping", async (t) => {
+  const { createBeingMadeWatchers } = await import("../src/being-made-watchers.ts");
+  installMockEnvironment(t, () => new Response("not found", { status: 404 }));
+  const timers = captureTimers(t, 12);
+  let now = 10_000;
+  let watchCalls = 0;
+  let libraryLoads = 0;
+  let libraryVersion = "v1";
+
+  const makeLibrary = (): Pick<Library, "people" | "unassigned" | "version"> => ({
+    version: libraryVersion,
+    people: [
+      {
+        id: "p1",
+        name: "Pat",
+        files: [
+          {
+            id: "f1",
+            name: "sample.bam",
+            tag: "BAM",
+            size_gb: 1,
+            status: "being_made",
+            job: "j-stale-404",
+          },
+        ],
+      },
+    ],
+    unassigned: [],
+  });
+
+  const manager = createBeingMadeWatchers({
+    onProgress: () => {},
+    onClearProgress: () => {},
+    onRefresh: () => {
+      libraryLoads += 1;
+      manager.sync(makeLibrary(), { remote: false, retryStopped: false });
+    },
+    watch: (id, update, finished, onStoppedOrOptions) => {
+      watchCalls += 1;
+      return watchJob(id, update, finished, onStoppedOrOptions);
+    },
+    now: () => now,
+    cooldownMs: 60_000,
+  });
+  t.after(() => manager.dispose());
+
+  // Initial load arms the watcher once; 404 triggers onStopped -> one reconcile load -> no rearm!
+  libraryLoads += 1;
+  manager.sync(makeLibrary(), { remote: false, retryStopped: true });
+  await timers.flush();
+  assert.equal(watchCalls, 1);
+  assert.equal(libraryLoads, 2);
+  assert.equal(manager.activeCount(), 0);
+
+  // Repeated background refreshes during cooldown do not rearm the unchanged stale row.
+  libraryLoads += 1;
+  manager.sync(makeLibrary(), { remote: false, retryStopped: false });
+  await timers.flush();
+  assert.equal(watchCalls, 1);
+
+  // After cooldown elapses, a subsequent refresh retries once and cools down again.
+  now += 60_000;
+  libraryLoads += 1;
+  manager.sync(makeLibrary(), { remote: false, retryStopped: false });
+  await timers.flush();
+  assert.equal(watchCalls, 2);
+  assert.equal(manager.activeCount(), 0);
+
+  // A library version change or explicit user refresh retries once cleanly.
+  libraryVersion = "v2";
+  libraryLoads += 1;
+  manager.sync(makeLibrary(), { remote: false, retryStopped: false });
+  await timers.flush();
+  assert.equal(watchCalls, 3);
+
+  libraryLoads += 1;
+  manager.sync(makeLibrary(), { remote: false, retryStopped: true });
+  await timers.flush();
+  assert.equal(watchCalls, 4);
+});
+
 test("#2648: toolCheckKey keeps identical params/problems stable across fresh validation object references", () => {
   assert.equal(typeof formValidation.toolCheckKey, "function");
   const first = {
@@ -286,4 +540,107 @@ test("#2648: readSavedResults tolerates pruned or failing individual jobs via Pr
   });
 
   await assert.rejects(() => readSavedResults("/data/sample.bam", controller.signal, ops, 5_000));
+});
+
+test("#2648: readSavedResults preserves body-read timeout errors while tolerating individual 404 pruned records", async (t) => {
+  const { readSavedResults } = await import("../src/guided/saved-results-fetch.ts");
+  const ops = new Set(["lineage/y", "lineage/mt"]);
+
+  const stalledJsonResponse = (signal?: AbortSignal | null) =>
+    new Response(
+      new ReadableStream<Uint8Array>({
+        start(streamController) {
+          const onAbort = () => {
+            streamController.error(signal?.reason ?? new DOMException("Timed out", "TimeoutError"));
+          };
+          if (signal?.aborted) onAbort();
+          else signal?.addEventListener("abort", onAbort, { once: true });
+        },
+      }),
+      { status: 200, headers: { "content-type": "application/json" } }
+    );
+
+  // Case 1: Every detail response returns 200 headers then stalls on body read -> must reject (unavailable + Retry).
+  installMockEnvironment(t, (url, init) => {
+    if (url.startsWith("/v1/jobs?source=")) {
+      return new Response(
+        JSON.stringify({
+          jobs: [
+            { id: "job-stall-1", op: "lineage/y", status: "succeeded" },
+            { id: "job-stall-2", op: "lineage/mt", status: "succeeded" },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    return stalledJsonResponse(init?.signal);
+  });
+
+  const controller = new AbortController();
+  await assert.rejects(() => readSavedResults("/data/sample.bam", controller.signal, ops, 30));
+
+  // Case 2: One pruned 404 record + one stalled body timeout -> must reject instead of claiming ready: [].
+  installMockEnvironment(t, (url, init) => {
+    if (url.startsWith("/v1/jobs?source=")) {
+      return new Response(
+        JSON.stringify({
+          jobs: [
+            { id: "job-pruned-404", op: "lineage/y", status: "succeeded" },
+            { id: "job-stall", op: "lineage/mt", status: "succeeded" },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    if (url === "/v1/jobs/job-pruned-404") return new Response("not found", { status: 404 });
+    return stalledJsonResponse(init?.signal);
+  });
+
+  await assert.rejects(() => readSavedResults("/data/sample.bam", controller.signal, ops, 30));
+
+  // Case 3: Individual 404 pruned records still resolve cleanly when no transport/body error occurred.
+  installMockEnvironment(t, (url) => {
+    if (url.startsWith("/v1/jobs?source=")) {
+      return new Response(
+        JSON.stringify({
+          jobs: [
+            { id: "job-pruned-404", op: "lineage/y", status: "succeeded" },
+            { id: "job-valid", op: "lineage/mt", status: "succeeded" },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    if (url === "/v1/jobs/job-pruned-404") return new Response("not found", { status: 404 });
+    return new Response(
+      JSON.stringify({
+        id: "job-valid",
+        op: "lineage/mt",
+        status: "succeeded",
+        result: { metrics: { haplogroup: "H1" } },
+      }),
+      { status: 200, headers: { "content-type": "application/json" } }
+    );
+  });
+
+  const recovered = await readSavedResults("/data/sample.bam", controller.signal, ops, 5_000);
+  assert.deepEqual(
+    recovered.map((entry) => entry.id),
+    ["job-valid"]
+  );
+
+  // Case 4: All candidates genuinely pruned (404) -> resolves to empty array [].
+  installMockEnvironment(t, (url) => {
+    if (url.startsWith("/v1/jobs?source=")) {
+      return new Response(
+        JSON.stringify({
+          jobs: [{ id: "job-pruned-404", op: "lineage/y", status: "succeeded" }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    return new Response("not found", { status: 404 });
+  });
+
+  assert.deepEqual(await readSavedResults("/data/sample.bam", controller.signal, ops, 5_000), []);
 });

@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { dataEnvironment } from "./workspace-fixture.mjs";
 
 const { createRequestHandler } = await import("../dist/web/src/server/routes.js");
@@ -12,13 +14,29 @@ const { appSettingsPath } = await import("../dist/web/src/server/workspace-locat
 const { withWorkspaceMove } = await import("../dist/web/src/server/workspace-activity.js");
 const { systemNetworkCost } = await import("../dist/web/src/server/network-cost/detector.js");
 
+const testsDir = path.dirname(fileURLToPath(import.meta.url));
+const workspaceActivityModuleUrl = pathToFileURL(
+  path.resolve(testsDir, "../dist/web/src/server/workspace-activity.js")
+).href;
+
 const apiToken = "sse-workspace-move-test-token-0123456789abc";
 const cliToken = "cli-sse-workspace-move-token";
 
-test("#2648: open /v1/jobs/:id/events SSE stream does not block withWorkspaceMove and closes cleanly on workspace move", async (t) => {
+function waitWithTimeout(promise, ms, label) {
+  let timer;
+  return Promise.race([
+    promise.finally(() => clearTimeout(timer)),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`Timed out after ${ms}ms waiting for ${label}`)), ms);
+    }),
+  ]);
+}
+
+async function setupFixture(t, cliHandler) {
   t.mock.method(systemNetworkCost, "detect", async () => "unconstrained");
   const root = await mkdtemp(path.join(tmpdir(), "wgse-sse-move-"));
-  for (const [key, value] of Object.entries(dataEnvironment(root))) {
+  const envPatch = dataEnvironment(root);
+  for (const [key, value] of Object.entries(envPatch)) {
     const previous = process.env[key];
     process.env[key] = value;
     t.after(() => {
@@ -30,23 +48,12 @@ test("#2648: open /v1/jobs/:id/events SSE stream does not block withWorkspaceMov
   await mkdir(path.dirname(appSettingsPath()), { recursive: true });
   await writeFile(appSettingsPath(), JSON.stringify({ networkConsent: "deferred" }));
 
-  let upstreamClosed = false;
-  let upstreamResponse;
   const cli = createServer((req, res) => {
     if (req.headers.authorization !== `Bearer ${cliToken}`) {
       res.writeHead(401).end();
       return;
     }
-    if (req.url === "/v1/jobs/job-live/events") {
-      upstreamResponse = res;
-      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
-      res.write("event: progress\ndata: {\"stage\":\"running\"}\n\n");
-      res.on("close", () => {
-        upstreamClosed = true;
-      });
-      return;
-    }
-    res.writeHead(404, { "content-type": "application/json" }).end("{}");
+    cliHandler(req, res);
   }).listen(0, "127.0.0.1");
   await once(cli, "listening");
   t.after(() => {
@@ -82,48 +89,202 @@ test("#2648: open /v1/jobs/:id/events SSE stream does not block withWorkspaceMov
     return new Promise((resolve) => bridge.close(resolve));
   });
 
-  const bridgePort = bridge.address().port;
-  const sseEnd = new Promise((resolve, reject) => {
-    const req = httpRequest({
-      hostname: "127.0.0.1",
-      port: bridgePort,
-      path: "/v1/jobs/job-live/events",
-      method: "GET",
-      headers: { "x-gfc-token": apiToken },
-    }, (res) => {
-      assert.equal(res.statusCode, 200);
-      let buffer = "";
-      res.setEncoding("utf8");
-      res.on("data", (chunk) => {
-        buffer += chunk;
-        if (buffer.includes("event: progress")) {
-          onFirstEvent();
-        }
-      });
-      res.on("end", () => resolve(buffer));
-      res.on("close", () => resolve(buffer));
-    });
+  return { bridgePort: bridge.address().port, envPatch };
+}
+
+function openSse(port, pathname, onChunk) {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest(
+      {
+        hostname: "127.0.0.1",
+        port,
+        path: pathname,
+        method: "GET",
+        headers: { "x-gfc-token": apiToken },
+      },
+      (res) => {
+        assert.equal(res.statusCode, 200);
+        let buffer = "";
+        let ended = false;
+        res.setEncoding("utf8");
+        res.on("data", (chunk) => {
+          buffer += chunk;
+          onChunk?.(buffer);
+        });
+        res.on("end", () => {
+          ended = true;
+          resolve({ buffer, complete: res.complete, ended });
+        });
+        res.on("close", () => {
+          if (!ended) {
+            reject(new Error(`SSE response closed prematurely without graceful end (complete=${String(res.complete)})`));
+          }
+        });
+        res.on("error", reject);
+      }
+    );
     req.on("error", reject);
     req.end();
+  });
+}
+
+test("#2648: open /v1/jobs/:id/events SSE stream ends gracefully on workspace move and closes upstream cleanly", async (t) => {
+  let markUpstreamClosed;
+  const upstreamClosed = new Promise((resolve) => {
+    markUpstreamClosed = resolve;
+  });
+  const { bridgePort } = await setupFixture(t, (req, res) => {
+    if (req.url === "/v1/jobs/job-live/events") {
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
+      res.write("event: progress\ndata: {\"stage\":\"running\"}\n\n");
+      res.on("close", () => markUpstreamClosed());
+      return;
+    }
+    res.writeHead(404, { "content-type": "application/json" }).end("{}");
   });
 
   let onFirstEvent;
   const receivedFirstEvent = new Promise((resolve) => {
     onFirstEvent = resolve;
   });
-  await receivedFirstEvent;
+  const sseDone = openSse(bridgePort, "/v1/jobs/job-live/events", (buffer) => {
+    if (buffer.includes("event: progress")) onFirstEvent();
+  });
 
-  // An active SSE stream must NOT hold withWorkspaceUse, so withWorkspaceMove succeeds
-  // instead of rejecting with 409 workspaceMoveBusy.
+  await waitWithTimeout(receivedFirstEvent, 5_000, "first SSE event");
+
   let moveRan = false;
   await withWorkspaceMove(async () => {
     moveRan = true;
   });
   assert.equal(moveRan, true);
 
-  // Starting the workspace move must also close the active SSE stream cleanly.
-  const payload = await sseEnd;
-  assert.match(payload, /event: progress/);
-  await new Promise((resolve) => setTimeout(resolve, 25));
-  assert.equal(upstreamClosed || upstreamResponse?.destroyed, true);
+  const result = await waitWithTimeout(sseDone, 5_000, "graceful SSE EOF");
+  assert.equal(result.ended, true);
+  assert.equal(result.complete, true);
+  assert.match(result.buffer, /event: progress/);
+  await waitWithTimeout(upstreamClosed, 5_000, "upstream SSE closure");
+});
+
+test("#2648: workspace move racing the lease-release handoff before any SSE event still closes the stream gracefully", async (t) => {
+  let markUpstreamOpened;
+  const upstreamOpened = new Promise((resolve) => {
+    markUpstreamOpened = resolve;
+  });
+  let markUpstreamClosed;
+  const upstreamClosed = new Promise((resolve) => {
+    markUpstreamClosed = resolve;
+  });
+
+  const { bridgePort } = await setupFixture(t, (req, res) => {
+    if (req.url === "/v1/jobs/job-handoff/events") {
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
+      res.flushHeaders();
+      res.on("close", () => markUpstreamClosed());
+      markUpstreamOpened();
+      return;
+    }
+    res.writeHead(404, { "content-type": "application/json" }).end("{}");
+  });
+
+  const sseDone = openSse(bridgePort, "/v1/jobs/job-handoff/events");
+  await waitWithTimeout(upstreamOpened, 5_000, "upstream SSE open");
+
+  // Retry immediately on 409 workspaceMoveBusy so the move acquires the lock
+  // at the earliest instant withCurrentWorkspace releases its use marker,
+  // before any SSE body event is ever delivered.
+  let moveRan = false;
+  let attempts = 0;
+  while (!moveRan) {
+    attempts += 1;
+    assert.ok(attempts <= 200, "workspace move must acquire lock once SSE lease releases");
+    try {
+      await withWorkspaceMove(async () => {
+        moveRan = true;
+      });
+    } catch (error) {
+      if (error?.status === 409 && error?.message === "workspaceMoveBusy") {
+        await new Promise((resolve) => setImmediate(resolve));
+        continue;
+      }
+      throw error;
+    }
+  }
+
+  const result = await waitWithTimeout(sseDone, 5_000, "graceful SSE EOF during handoff");
+  assert.equal(result.ended, true);
+  assert.equal(result.complete, true);
+  await waitWithTimeout(upstreamClosed, 5_000, "upstream SSE closure during handoff");
+});
+
+test("#2648: cross-process workspace move closes an active SSE stream gracefully", async (t) => {
+  let markUpstreamClosed;
+  const upstreamClosed = new Promise((resolve) => {
+    markUpstreamClosed = resolve;
+  });
+  const { bridgePort, envPatch } = await setupFixture(t, (req, res) => {
+    if (req.url === "/v1/jobs/job-xproc/events") {
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
+      res.write("event: progress\ndata: {\"stage\":\"running\"}\n\n");
+      res.on("close", () => markUpstreamClosed());
+      return;
+    }
+    res.writeHead(404, { "content-type": "application/json" }).end("{}");
+  });
+
+  let onFirstEvent;
+  const receivedFirstEvent = new Promise((resolve) => {
+    onFirstEvent = resolve;
+  });
+  const sseDone = openSse(bridgePort, "/v1/jobs/job-xproc/events", (buffer) => {
+    if (buffer.includes("event: progress")) onFirstEvent();
+  });
+  await waitWithTimeout(receivedFirstEvent, 5_000, "first SSE event before cross-process move");
+
+  const childScript = `
+    import { withWorkspaceMove } from ${JSON.stringify(workspaceActivityModuleUrl)};
+    await withWorkspaceMove(async () => {
+      process.stdin.resume();
+      process.stdout.write("LOCKED\\n");
+      await new Promise((resolve) => process.stdin.once("end", resolve));
+    });
+  `;
+  const child = spawn(process.execPath, ["--input-type=module", "-e", childScript], {
+    env: { ...process.env, ...envPatch },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  let stderr = "";
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk) => {
+    stderr += chunk;
+  });
+  t.after(() => {
+    if (child.exitCode === null) child.kill();
+  });
+
+  const childLocked = new Promise((resolve, reject) => {
+    let stdout = "";
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk;
+      if (stdout.includes("LOCKED")) resolve();
+    });
+    child.once("exit", (code) => {
+      if (!stdout.includes("LOCKED")) {
+        reject(new Error(`Cross-process mover exited (${code}) before acquiring lock: ${stderr}`));
+      }
+    });
+  });
+
+  await waitWithTimeout(childLocked, 5_000, "cross-process move lock acquisition");
+
+  const result = await waitWithTimeout(sseDone, 5_000, "graceful SSE EOF from cross-process move");
+  assert.equal(result.ended, true);
+  assert.equal(result.complete, true);
+  assert.match(result.buffer, /event: progress/);
+  await waitWithTimeout(upstreamClosed, 5_000, "upstream SSE closure from cross-process move");
+
+  child.stdin.end();
+  const [exitCode] = await waitWithTimeout(once(child, "exit"), 5_000, "cross-process mover exit");
+  assert.equal(exitCode, 0, stderr);
 });

@@ -1,4 +1,4 @@
-import { request } from "./operations.ts";
+import { requestJson, RequestError } from "./operations.ts";
 import type { YResultJob } from "../sample-sex.ts";
 
 export type SavedResultSummary = { id: string; op: string; status: string };
@@ -22,7 +22,7 @@ export async function readSavedResults(
   timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS
 ): Promise<SavedResult[]> {
   const listSignal = AbortSignal.any([parentSignal, AbortSignal.timeout(timeoutMs)]);
-  const listing = (await request(`/v1/jobs?${new URLSearchParams({ source })}`, { signal: listSignal })) as
+  const listing = (await requestJson(`/v1/jobs?${new URLSearchParams({ source })}`, { signal: listSignal })) as
     { jobs?: SavedResultSummary[] } | undefined;
   if (!Array.isArray(listing?.jobs)) throw new Error("Missing saved results");
   const candidates = listing.jobs.filter(({ op, status }) => operations.has(op) && status === "succeeded");
@@ -30,8 +30,14 @@ export async function readSavedResults(
   const settled = await Promise.allSettled(
     candidates.map(async ({ id, op }) => {
       const jobSignal = AbortSignal.any([parentSignal, AbortSignal.timeout(timeoutMs)]);
-      const saved = (await request(`/v1/jobs/${encodeURIComponent(id)}`, { signal: jobSignal })) as
-        SavedResult | undefined;
+      let saved: SavedResult | undefined;
+      try {
+        saved = (await requestJson(`/v1/jobs/${encodeURIComponent(id)}`, { signal: jobSignal })) as
+          SavedResult | undefined;
+      } catch (error) {
+        if (error instanceof RequestError && error.status === 404) return undefined;
+        throw error;
+      }
       if (saved?.id !== id || saved.op !== op || saved.status !== "succeeded" || !saved.result) {
         return undefined;
       }
@@ -49,7 +55,7 @@ export async function readSavedResults(
       rejectedCount += 1;
     }
   }
-  if (rejectedCount === candidates.length) {
+  if (results.length === 0 && rejectedCount > 0) {
     throw firstRejection instanceof Error ? firstRejection : new Error("Missing saved results");
   }
   return results;

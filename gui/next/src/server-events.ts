@@ -33,7 +33,6 @@ export function watchServerEvents(
 
   async function connect() {
     try {
-      const openedAt = Date.now();
       const response = await desktopFetch(path, {
         signal,
         headers: { accept: "text/event-stream", ...(cursor ? { "last-event-id": cursor } : {}) },
@@ -52,12 +51,17 @@ export function watchServerEvents(
           return;
         }
       } else {
-        const receivedEvent = await readEvents(response.body, signal, onEvent, (id) => {
-          cursor = id;
-        });
-        if (receivedEvent && Date.now() - openedAt >= baseDelayMs) {
-          failures = 0;
-        }
+        await readEvents(
+          response.body,
+          signal,
+          onEvent,
+          (id) => {
+            cursor = id;
+          },
+          () => {
+            failures = 0;
+          }
+        );
       }
     } catch {
       /* Reconcile after disconnect; abort just stops the stream. */
@@ -87,19 +91,19 @@ async function readEvents(
   body: ReadableStream<Uint8Array>,
   signal: AbortSignal,
   onEvent: EventHandler,
-  onID: (id: string) => void
-): Promise<boolean> {
+  onID: (id: string) => void,
+  onHealthy: () => void
+): Promise<void> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let pending = "";
   let event = "";
   let id: string | undefined;
   let data: string[] = [];
-  let receivedEvent = false;
   try {
     while (!signal.aborted) {
       const chunk = await reader.read();
-      if (chunk.done) return receivedEvent;
+      if (chunk.done) return;
       pending += decoder.decode(chunk.value, { stream: true });
       let end: RegExpExecArray | null;
       // A CR at the end of a chunk may be the first half of a CRLF.
@@ -109,11 +113,15 @@ async function readEvents(
         if (!line) {
           if (id !== undefined) onID(id);
           if (data.length) {
-            receivedEvent = true;
+            onHealthy();
             onEvent(event || "message", data.join("\n"));
           }
           event = "";
           data = [];
+        } else if (line.startsWith(":")) {
+          if (line.slice(1).trim() === "keepalive") {
+            onHealthy();
+          }
         } else {
           const colon = line.indexOf(":");
           const field = colon < 0 ? line : line.slice(0, colon);
@@ -124,7 +132,6 @@ async function readEvents(
         }
       }
     }
-    return receivedEvent;
   } finally {
     await reader.cancel().catch(() => undefined);
     reader.releaseLock();
