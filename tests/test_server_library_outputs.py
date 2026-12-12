@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import json
 import logging
 import os
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -15,9 +17,11 @@ import pytest
 from tests.server_helpers import _serve
 from tests.test_server_library import _inventory
 from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.file_lock import try_local_lock
 from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
 from wgsextract_cli.core.mygenomes.catalog import create_entry, load_entry
 from wgsextract_cli.core.mygenomes.plan import add_files, catalog_file
+from wgsextract_cli.server import library_outputs
 from wgsextract_cli.server.library import _id, file_stamp
 from wgsextract_cli.server.library_outputs import (
     delete_verified_outputs,
@@ -980,6 +984,7 @@ def test_2654_legacy_quarantine_recovery_never_overwrites_existing_file(
     newer = _make_file(folder / "lab_original.bam", b"newer-bytes")
     quarantine = folder / ".wgse-delete-quarantine"
     stranded = _make_file(quarantine / "slot-legacy-2" / "lab_original.bam", b"old")
+    lock_file = _make_file(quarantine / "slot-legacy-2.lock", b"")
 
     guard = PathGuard([root], allow_destructive=True)
     verified = verify_regular_file_in_root(output, guard)
@@ -990,7 +995,166 @@ def test_2654_legacy_quarantine_recovery_never_overwrites_existing_file(
     assert not output.exists()
     assert newer.read_bytes() == b"newer-bytes"
     assert stranded.read_bytes() == b"old"
+    assert lock_file.exists()
     assert any(
         "Could not restore legacy quarantined file" in record.getMessage()
         for record in caplog.records
     )
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Hard-link fallback refusal applies to POSIX os.link restoration",
+)
+def test_2654_legacy_quarantine_recovery_leaves_file_when_hard_link_unsupported(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    root = tmp_path / "genomes"
+    folder = root / "Ann" / "wgse"
+    output = _make_file(folder / "calls.vcf.gz", b"generated")
+    quarantine = folder / ".wgse-delete-quarantine"
+    stranded = _make_file(
+        quarantine / "slot-legacy-exfat" / "lab_original.bam", b"stranded-bytes"
+    )
+    lock_file = _make_file(quarantine / "slot-legacy-exfat.lock", b"")
+
+    def _refuse_hard_link(*args: Any, **kwargs: Any) -> None:
+        raise OSError(errno.EPERM, "Operation not permitted")
+
+    monkeypatch.setattr(os, "link", _refuse_hard_link)
+
+    guard = PathGuard([root], allow_destructive=True)
+    verified = verify_regular_file_in_root(output, guard)
+
+    with caplog.at_level(logging.WARNING):
+        unlink_verified_file(verified, guard, expected_stamp=file_stamp(verified.info))
+
+    assert not output.exists()
+    assert not (folder / "lab_original.bam").exists()
+    assert stranded.read_bytes() == b"stranded-bytes"
+    assert lock_file.exists()
+    assert any(
+        "Could not restore legacy quarantined file" in record.getMessage()
+        for record in caplog.records
+    )
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="POSIX symlink creation does not require elevation"
+)
+def test_2654_legacy_quarantine_recovery_never_follows_symlinked_slot(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    root = tmp_path / "genomes"
+    folder = root / "Ann" / "wgse"
+    outside = tmp_path / "outside"
+    secret = _make_file(outside / "secret.bam", b"outside-secret")
+    output = _make_file(folder / "calls.vcf.gz", b"generated")
+    quarantine = folder / ".wgse-delete-quarantine"
+    quarantine.mkdir(parents=True)
+
+    # 1. Static symlinked slot pointing outside the allowed root.
+    static_slot = quarantine / "slot-static-link"
+    os.symlink(outside, static_slot)
+    static_lock = _make_file(quarantine / "slot-static-link.lock", b"")
+
+    # 2. Real slot swapped to a symlink after its lock is acquired (TOCTOU).
+    swap_slot = quarantine / "slot-swap-link"
+    swap_slot.mkdir()
+    swap_lock = _make_file(quarantine / "slot-swap-link.lock", b"")
+    real_try_lock = try_local_lock
+
+    @contextlib.contextmanager
+    def _swap_after_lock(
+        path: str | Path, *, dir_fd: int | None = None
+    ) -> Iterator[bool]:
+        with real_try_lock(path, dir_fd=dir_fd) as held:
+            if (
+                held
+                and str(path).endswith("slot-swap-link.lock")
+                and swap_slot.is_dir()
+            ):
+                swap_slot.rmdir()
+                os.symlink(outside, swap_slot)
+            yield held
+
+    monkeypatch.setattr(library_outputs, "try_local_lock", _swap_after_lock)
+
+    guard = PathGuard([root], allow_destructive=True)
+    verified = verify_regular_file_in_root(output, guard)
+
+    with caplog.at_level(logging.WARNING):
+        unlink_verified_file(verified, guard, expected_stamp=file_stamp(verified.info))
+
+    assert not output.exists()
+    assert secret.read_bytes() == b"outside-secret"
+    assert not (folder / "secret.bam").exists()
+    assert static_slot.is_symlink() and static_lock.exists()
+    assert swap_slot.is_symlink() and swap_lock.exists()
+    assert any(
+        "Skipping legacy quarantine slot" in record.getMessage()
+        for record in caplog.records
+    )
+
+
+def test_2654_legacy_quarantine_recovery_skips_busy_and_unverifiable_slots(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    root = tmp_path / "genomes"
+    folder = root / "Ann" / "wgse"
+    output1 = _make_file(folder / "calls1.vcf.gz", b"generated-1")
+    output2 = _make_file(folder / "calls2.vcf.gz", b"generated-2")
+    quarantine = folder / ".wgse-delete-quarantine"
+
+    busy_file = _make_file(quarantine / "slot-busy" / "in_flight.bam", b"busy-bytes")
+    busy_lock = _make_file(quarantine / "slot-busy.lock", b"")
+    nolock_file = _make_file(
+        quarantine / "slot-no-lock" / "unverifiable.bam", b"unverifiable-bytes"
+    )
+    free_file = _make_file(quarantine / "slot-free" / "recovered.bam", b"free-bytes")
+    free_lock = _make_file(quarantine / "slot-free.lock", b"")
+
+    guard = PathGuard([root], allow_destructive=True)
+    verified1 = verify_regular_file_in_root(output1, guard)
+
+    with caplog.at_level(logging.WARNING), try_local_lock(busy_lock) as held:
+        assert held
+        unlink_verified_file(
+            verified1, guard, expected_stamp=file_stamp(verified1.info)
+        )
+
+    assert not output1.exists()
+    # Unlocked legacy slot was restored and cleaned up.
+    assert (folder / "recovered.bam").read_bytes() == b"free-bytes"
+    assert not free_file.exists()
+    assert not (quarantine / "slot-free").exists()
+    assert not free_lock.exists()
+    # Busy and lockless slots were skipped untouched.
+    assert busy_file.read_bytes() == b"busy-bytes"
+    assert busy_lock.exists()
+    assert not (folder / "in_flight.bam").exists()
+    assert nolock_file.read_bytes() == b"unverifiable-bytes"
+    assert not (folder / "unverifiable.bam").exists()
+    assert any(
+        "Skipping busy legacy quarantine slot" in record.getMessage()
+        for record in caplog.records
+    )
+    assert any(
+        "lock slot-no-lock.lock is missing" in record.getMessage()
+        for record in caplog.records
+    )
+
+    # Once the busy lock is released, a later deletion recovers that slot cleanly.
+    verified2 = verify_regular_file_in_root(output2, guard)
+    unlink_verified_file(verified2, guard, expected_stamp=file_stamp(verified2.info))
+    assert not output2.exists()
+    assert (folder / "in_flight.bam").read_bytes() == b"busy-bytes"
+    assert not busy_file.exists()
+    assert not (quarantine / "slot-busy").exists()
+    assert not busy_lock.exists()
+    # Lockless slot still remains untouched.
+    assert nolock_file.read_bytes() == b"unverifiable-bytes"
