@@ -16,7 +16,6 @@ import re
 import subprocess
 import sys
 import tempfile
-import time
 import tokenize
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -59,6 +58,8 @@ from scripts.maintainer_git import git_bytes, git_text  # noqa: E402
 MAX_TARGETS = 50
 MAX_HELPER_MODULES = 5
 DEFAULT_TIMEOUT_SECONDS = 120.0
+BROWSER_TIMEOUT_PER_FILE_SECONDS = 90.0
+MAX_BROWSER_TIMEOUT_SECONDS = 420.0
 # Assertion reds in other modules must still run when one module fails to import.
 PARENT_PYTEST_ARGS = ("--continue-on-collection-errors",)
 OID_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -557,6 +558,31 @@ def verify_red_green(
             )
 
 
+def _head_run_failed(run: ReplayRunResult) -> bool:
+    return bool(
+        run.timed_out
+        or run.collection_errors
+        or run.failed
+        or run.exit_code not in (0, 5)
+    )
+
+
+def gui_timeout_seconds(timeout: float, gui_targets: Sequence[str]) -> float:
+    """Return the per-side timeout budget for GUI test targets."""
+    if timeout < DEFAULT_TIMEOUT_SECONDS:
+        return timeout
+    browser_count = sum(1 for path in gui_targets if path.endswith(".browser.mjs"))
+    if browser_count <= 0:
+        return timeout
+    return max(
+        timeout,
+        min(
+            MAX_BROWSER_TIMEOUT_SECONDS,
+            BROWSER_TIMEOUT_PER_FILE_SECONDS * browser_count,
+        ),
+    )
+
+
 def _run_verification_with_head(
     *,
     repo: Path,
@@ -575,66 +601,119 @@ def _run_verification_with_head(
         return failure
     python_targets = [path for path in targets if path.startswith("tests/")]
     gui_targets = [path for path in targets if path.startswith(f"{GUI_TEST_ROOT}/")]
-    gui_cases = {}
-    if gui_targets:
-        prepare_gui(head_tree, gui_targets)
-        gui_cases = changed_gui_cases(
-            head_tree, _gui_test_diffs(repo, parent_sha, head_sha, entries, gui_targets)
+
+    python_head: ReplayRunResult | None = None
+    python_parent: ReplayRunResult | None = None
+    if python_targets:
+        python_head = run_pytest(
+            head_tree,
+            python_targets,
+            junit_path=tmp / "head.xml",
+            basetemp=tmp / "head-tmp",
+            python_executable=python_executable,
+            timeout=timeout,
         )
-
-    def run(tree: Path, side: str) -> ReplayRunResult:
-        deadline = time.monotonic() + timeout
-        runs: list[ReplayRunResult] = []
-        if python_targets:
-            runs.append(
-                run_pytest(
-                    tree,
+        if _head_run_failed(python_head):
+            return evaluate_red_green(
+                python_head,
+                None,
+                targets=python_targets,
+                parent_sha=parent_sha,
+                bug_issues=bug_issues,
+            )
+        if python_head.passed_cleanly:
+            with detached_worktree(
+                repo, parent_sha, tmp / "parent-python"
+            ) as parent_tree:
+                overlay_test_changes(
+                    repo,
+                    parent_tree,
+                    head_sha,
+                    [
+                        (status, path)
+                        for status, path in entries
+                        if _is_test_entry(path)
+                    ],
+                )
+                python_parent = run_pytest(
+                    parent_tree,
                     python_targets,
-                    junit_path=tmp / f"{side}.xml",
-                    basetemp=tmp / f"{side}-tmp",
+                    junit_path=tmp / "parent.xml",
+                    basetemp=tmp / "parent-tmp",
                     python_executable=python_executable,
-                    timeout=max(0.0, deadline - time.monotonic()),
-                    extra_args=PARENT_PYTEST_ARGS if side == "parent" else (),
+                    timeout=timeout,
+                    extra_args=PARENT_PYTEST_ARGS,
                 )
+            python_verdict = evaluate_red_green(
+                python_head,
+                python_parent,
+                targets=python_targets,
+                parent_sha=parent_sha,
+                bug_issues=bug_issues,
             )
-        if gui_targets:
-            runs.extend(
-                run_gui_tests(
-                    tree,
-                    side,
-                    gui_cases,
-                    timeout,
-                    deadline=deadline,
-                )
+            if python_verdict.passed or not gui_targets:
+                return python_verdict
+        elif not gui_targets:
+            return evaluate_red_green(
+                python_head,
+                None,
+                targets=python_targets,
+                parent_sha=parent_sha,
+                bug_issues=bug_issues,
             )
-        return combine_test_runs(runs)
 
-    head_run = run(head_tree, "head")
-    if not head_run.passed_cleanly:
+    prepare_gui(head_tree, gui_targets)
+    gui_cases = changed_gui_cases(
+        head_tree, _gui_test_diffs(repo, parent_sha, head_sha, entries, gui_targets)
+    )
+    active_gui_targets = [path for path, cases in gui_cases.items() if cases]
+    gui_timeout = gui_timeout_seconds(timeout, active_gui_targets)
+    gui_head = combine_test_runs(
+        run_gui_tests(head_tree, "head", gui_cases, gui_timeout)
+    )
+    combined_head = combine_test_runs(
+        [run for run in (python_head, gui_head) if run is not None]
+    )
+    if _head_run_failed(gui_head):
         return evaluate_red_green(
-            head_run,
+            combined_head,
             None,
             targets=targets,
             parent_sha=parent_sha,
             bug_issues=bug_issues,
         )
-    with detached_worktree(repo, parent_sha, tmp / "parent") as parent_tree:
+    if not gui_head.passed_cleanly:
+        if not combined_head.passed_cleanly:
+            return evaluate_red_green(
+                combined_head,
+                None,
+                targets=targets,
+                parent_sha=parent_sha,
+                bug_issues=bug_issues,
+            )
+        return evaluate_red_green(
+            combined_head,
+            python_parent,
+            targets=targets,
+            parent_sha=parent_sha,
+            bug_issues=bug_issues,
+        )
+    with detached_worktree(repo, parent_sha, tmp / "parent-gui") as parent_tree:
         overlay_test_changes(
             repo,
             parent_tree,
             head_sha,
-            [
-                (status, path)
-                for status, path in entries
-                if path.startswith("tests/") or gui_targets
-            ],
+            [(status, path) for status, path in entries if _is_test_entry(path)],
         )
-        if gui_targets:
-            prepare_gui(parent_tree, gui_targets)
-        parent_run = run(parent_tree, "parent")
+        prepare_gui(parent_tree, gui_targets)
+        gui_parent = combine_test_runs(
+            run_gui_tests(parent_tree, "parent", gui_cases, gui_timeout)
+        )
     return evaluate_red_green(
-        head_run,
-        parent_run,
+        combined_head,
+        combine_test_runs(
+            [run for run in (python_parent, gui_parent) if run is not None]
+        ),
         targets=targets,
         parent_sha=parent_sha,
         bug_issues=bug_issues,
