@@ -352,7 +352,7 @@ def _mirror_id_to_register_id(mirror_id: str) -> str | None:
     if mirror_id.startswith("benchmark-real-30x-"):
         return "benchmark-real-30x"
     if mirror_id == "ensembl-grch38-to-grch37-chain":
-        return "chain:ensembl-grch38-to-grch37"
+        return "chain:ensembl-assembly-mapping"
     return None
 
 
@@ -424,15 +424,17 @@ def test_2615_reference_genomes_and_chains_completely_covered() -> None:
     )
 
     chain_to_id = {
-        "hg18ToHg19.over.chain.gz": "chain:ucsc-liftover",
-        "hg19ToHg18.over.chain.gz": "chain:ucsc-liftover",
-        "hg19ToHg38.over.chain.gz": "chain:ucsc-liftover",
-        "hg38ToHg19.over.chain.gz": "chain:ucsc-liftover",
+        "NCBI36_to_GRCh37.chain.gz": "chain:ensembl-assembly-mapping",
+        "GRCh37_to_NCBI36.chain.gz": "chain:ensembl-assembly-mapping",
+        "GRCh37_to_GRCh38.chain.gz": "chain:ensembl-assembly-mapping",
+        "GRCh38_to_GRCh37.chain.gz": "chain:ensembl-assembly-mapping",
+        "NCBI36_to_GRCh38.chain.gz": "chain:ensembl-assembly-mapping",
+        "GRCh38_to_NCBI36.chain.gz": "chain:ensembl-assembly-mapping",
         "hg19-chm13v2.chain": "chain:t2t-chm13",
         "chm13v2-hg19.chain": "chain:t2t-chm13",
         "grch38-chm13v2.chain": "chain:t2t-chm13",
         "chm13v2-grch38.chain": "chain:t2t-chm13",
-        ybrowse_grch37.CHAIN_NAME: "chain:ensembl-grch38-to-grch37",
+        ybrowse_grch37.CHAIN_NAME: "chain:ensembl-assembly-mapping",
     }
     registered_chains = {
         chain.name for chain in raw_liftover_chains.CHAINS.values()
@@ -604,7 +606,7 @@ def test_2615_known_use_type_restrictions_and_rights_json_alignment() -> None:
         "ref-genome:igsr-ncbi",
         "ref-genome:ensembl",
         "chain:t2t-chm13",
-        "chain:ensembl-grch38-to-grch37",
+        "chain:ensembl-assembly-mapping",
         "aadr-2m",
         "imputation-1kgp-panel",
         "somalier-sketches",

@@ -603,6 +603,7 @@ class NpmCiRetryTests(unittest.TestCase):
             with (
                 self.subTest(flags=flags),
                 patch.object(sys, "argv", ["dev_setup.py", "--skip-smoke", *flags]),
+                patch.object(setup.os, "chdir"),
                 patch.object(setup, "desktop_prerequisites", return_value=[]),
                 patch.object(setup, "run"),
                 patch.object(setup, "run_npm_ci") as mock_npm_ci,
