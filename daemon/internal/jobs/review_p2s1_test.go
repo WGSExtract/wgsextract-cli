@@ -740,7 +740,7 @@ func TestSchedulerCanonicalWriteFoldersOverlap(t *testing.T) {
 	}
 	defer mgr.Close(context.Background())
 
-	j1, err := mgr.Submit(SubmitRequest{Op: "bam/index", Kind: KindJob, Params: map[string]any{"input": filepath.Join(realDir, "a.bam")}})
+	j1, err := mgr.Submit(SubmitRequest{Op: "reads/index", Kind: KindJob, Params: map[string]any{"input": filepath.Join(realDir, "a.bam")}})
 	if err != nil {
 		t.Fatal(err)
 	}
