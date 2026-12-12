@@ -1114,11 +1114,16 @@ with `{"conversion_job_id":"<id>"}` after a supported conversion job
 succeeds. The server uses its own job records, not paths or a manifest
 supplied by the client. A conversion and its verification must run in the
 same server session. CLI conversions and jobs from a prior server session
-have no usable receipt. The conversion records each source's identity before
-running and each output's afterward: absolute path, byte size, nanosecond
-mtime, filesystem identity and whole-file SHA-256. Files must be regular files
-at direct paths in allowed folders, not symlinks. Verification reads the files
-back and refuses any change.
+have no usable receipt. For eligible whole-file conversions, the conversion
+receipt records each source's identity before running and each output and index
+identity afterward: absolute path, byte size, nanosecond mtime, filesystem
+identity (including the Windows file change time when available) and a sampled
+`wgse-fp1` content fingerprint (at most 3 MiB read per file, avoiding redundant
+full-file hashing during conversion). Ineligible conversions record stat
+metadata only. Files must be regular files at direct paths in allowed folders,
+not symlinks. Verification reads the source and replacement back once, refuses
+any change, and computes and records whole-file `sha256` digests for the
+verified source, replacement and index in `result.details.verification`.
 
 The verification job reports `result.details.verification`:
 

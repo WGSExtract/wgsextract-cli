@@ -248,6 +248,23 @@ if sys.platform == "win32":
         anchor = _drive_anchor(path)
         return anchor is not None and _drive_type(anchor) in _LOCAL_DRIVE_TYPES
 
+    def windows_change_time_fd(fd: int) -> int | None:
+        """Return the opened descriptor's Windows change time, or None if unavailable."""
+        info = _FileBasicInfo()
+        try:
+            handle = msvcrt.get_osfhandle(fd)
+        except OSError:
+            return None
+        if not _file_information(
+            handle,
+            _FILE_BASIC_INFO,
+            ctypes.byref(info),
+            ctypes.sizeof(info),
+        ):
+            return None
+        changed = int(info.changed)
+        return changed if changed > 0 else None
+
     def close_handles(handles: list[int]) -> None:
         while handles:
             _close_handle(handles.pop())
