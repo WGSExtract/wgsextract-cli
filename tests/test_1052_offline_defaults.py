@@ -330,8 +330,8 @@ def test_1052_1060_gui_default_vcf_call_uses_real_tools_offline(
         run_wgsextract(*arguments)
     from wgsextract_cli.core.utils import run_command
 
-    snps = out / "snps.vcf.gz"
-    assert (out / "indels.vcf.gz").is_file()
+    snps = out / "fake_snp.vcf.gz"
+    assert (out / "fake_indel.vcf.gz").is_file()
     observed = run_command(
         ["bcftools", "query", "-f", "%CHROM\\t%POS\\t%ALT\\n", str(snps)],
         capture_output=True,

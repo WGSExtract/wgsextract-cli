@@ -431,7 +431,7 @@ def test_from_fasta_rejects_md5_mismatch_length_mismatch_and_microarray_codes(
 
 
 def test_variant_only_vcf_and_contig_renaming(tmp_path: Path) -> None:
-    """Variant-only VCF defaults to --uncalled ref and maps 1/MT to chr1/chrM."""
+    """Variant-only VCF defaults to --uncalled n; --uncalled ref fills uncalled sites and maps 1/MT to chr1/chrM."""
     ref = _write_ref(
         tmp_path / "ref.fa",
         {"chr1": "ACGTACGTAC", "chrM": "TTAACCGGTT"},
@@ -451,7 +451,14 @@ def test_variant_only_vcf_and_contig_renaming(tmp_path: Path) -> None:
     outdir = tmp_path / "out"
 
     api.consensus.dfasta(api.ConsensusDfastaParams(input=vcf, ref=ref, outdir=outdir))
-    _, seqs = _read_dfna(outdir / "vars.dfna.gz")
+    _, seqs_default = _read_dfna(outdir / "vars.dfna.gz")
+    assert seqs_default == {"chr1": "NNRNNNNNNN", "chrM": "NNNNTNNNNN"}
+
+    outdir_ref = tmp_path / "out_ref"
+    api.consensus.dfasta(
+        api.ConsensusDfastaParams(input=vcf, ref=ref, outdir=outdir_ref, uncalled="ref")
+    )
+    _, seqs = _read_dfna(outdir_ref / "vars.dfna.gz")
     assert seqs == {"chr1": "ACRTACGTAC", "chrM": "TTAATCGGTT"}
 
 
@@ -554,7 +561,7 @@ def test_1850_variant_only_rejected_calls_become_unread_and_ref_mismatch_checked
         encoding="ascii",
     )
     vcf = Path(bgzip_index(plain, tmp_path / "vars.vcf.gz"))
-    _to(vcf, ref, tmp_path / "o1", min_dp=10, min_gq=20)
+    _to(vcf, ref, tmp_path / "o1", min_dp=10, min_gq=20, uncalled="ref")
     # Pos 1,6,8,9 absent -> ref; pos 2,3,4,5 rejected -> 'N'; pos 7 -> 'S'.
     assert _read_dfna(tmp_path / "o1" / "vars.dfna.gz")[1] == {"chr1": "ANNNNASGT"}
 
@@ -800,3 +807,190 @@ def test_1850_ref_block_mismatch_undetermined_ins_haploid_het_and_csi_retire(
     }
     assert {Path(f"{ref}.fai"), Path(f"{ref}.gzi")} <= implied_to
     assert {ref, Path(f"{ref}.fai"), Path(f"{ref}.gzi")} <= implied_from
+
+
+def test_2618_overlapping_del_and_snv_marks_conflict_unread(tmp_path: Path) -> None:
+    """PR #2618: a later SNV inside a spanning <DEL> marks the site unread ('N')."""
+    ref = _write_ref(tmp_path / "ref.fa", {"chr1": "ACGTACGT"})
+    body = _rec(2, "C", "<DEL>", "1/1", info="SVTYPE=DEL;END=6") + _rec(
+        4, "T", "A", "1/1"
+    )
+    gvcf = _write_gvcf(tmp_path / "del_snv.g.vcf.gz", body, {"chr1": 8})
+    _to(gvcf, ref, tmp_path / "out")
+    _, seqs = _read_dfna(tmp_path / "out" / "del_snv.dfna.gz")
+    # Pos 2 is the anchor ('C'); pos 3,5,6 are hom-del ('-'); pos 4 conflicts -> 'N'.
+    assert seqs == {"chr1": "NC-N--NN"}
+
+
+def test_2618_manifest_cache_provenance_malformed_and_read_scope(
+    tmp_path: Path,
+) -> None:
+    """PR #2618: cache manifest check validates provenance.reference, skips malformed
+    sidecars, and obeys read_scope."""
+    import json
+
+    from wgsextract_cli.commands.consensus.dfasta import _manifest_matches_source
+    from wgsextract_cli.core import read_scope
+    from wgsextract_cli.core.result_files import FileRecord
+    from wgsextract_cli.core.results import MANIFEST_SUFFIX, MANIFESTS_DIR
+
+    allowed = tmp_path / "allowed"
+    outside = tmp_path / "outside"
+    allowed.mkdir()
+    outside.mkdir()
+
+    src = allowed / "sample.bam"
+    src.write_bytes(b"bam-data")
+    art = allowed / "sample_snp.indel.cnv.g.vcf.gz"
+    art.write_bytes(b"gvcf-data")
+    ref = allowed / "ref.fa"
+    ref.write_text(">chr1\nACGT\n", encoding="ascii")
+    other_ref = allowed / "other.fa"
+    other_ref.write_text(">chr1\nTTTT\n", encoding="ascii")
+
+    manifests = allowed / MANIFESTS_DIR
+    manifests.mkdir()
+    # Malformed neighboring manifests must be skipped, not raise.
+    (manifests / f"list{MANIFEST_SUFFIX}").write_text("[]", encoding="utf-8")
+    (manifests / f"bad_outputs{MANIFEST_SUFFIX}").write_text(
+        json.dumps({"status": "ok", "outputs": 1, "inputs": []}), encoding="utf-8"
+    )
+    (manifests / f"bad_bytes{MANIFEST_SUFFIX}").write_bytes(b"\xff\xfe")
+
+    art_desc = FileRecord.describe(art, role="output")
+    src_desc = FileRecord.describe(src, role="input")
+    ref_desc = FileRecord.describe(ref, role="reference")
+    valid_doc = {
+        "status": "ok",
+        "outputs": [
+            {
+                "path": str(art),
+                "size_bytes": art_desc.size_bytes,
+                "mtime": art_desc.mtime,
+                "fingerprint": art_desc.fingerprint,
+            }
+        ],
+        "inputs": [
+            {
+                "path": str(src),
+                "size_bytes": src_desc.size_bytes,
+                "mtime": src_desc.mtime,
+                "fingerprint": src_desc.fingerprint,
+            }
+        ],
+        "provenance": {
+            "reference": {
+                "path": str(ref),
+                "fingerprint": ref_desc.fingerprint,
+            }
+        },
+    }
+    valid_manifest = manifests / f"call{MANIFEST_SUFFIX}"
+    valid_manifest.write_text(json.dumps(valid_doc), encoding="utf-8")
+
+    # Matches provenance.reference even though ref is not in inputs; rejects wrong ref.
+    assert _manifest_matches_source(art, src, ref=ref) is True
+    assert _manifest_matches_source(art, src, ref=other_ref) is False
+
+    # Symlinked manifest pointing outside read_scope is ignored.
+    outside_manifest = outside / f"ext{MANIFEST_SUFFIX}"
+    outside_manifest.write_text(json.dumps(valid_doc), encoding="utf-8")
+    valid_manifest.unlink()
+    (manifests / f"ext{MANIFEST_SUFFIX}").symlink_to(outside_manifest)
+    with read_scope.limited_to_folders([allowed]):
+        assert _manifest_matches_source(art, src, ref=ref) is False
+
+
+def test_2618_cached_gvcf_checks_sex_and_delly_runtime_errors_propagate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #2618: cached gVCF rejects mismatched effective sex, and Delly runtime
+    failures propagate instead of silently falling back."""
+    from types import SimpleNamespace
+
+    from wgsextract_cli.commands.consensus import dfasta as dfasta_cmd
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    ref = _write_ref(tmp_path / "ref.fa", {"chr1": "A" * 60_000})
+    assert dfasta_cmd._region_supports_delly_cnv(str(ref), None) is True
+    assert dfasta_cmd._region_supports_delly_cnv(str(ref), "chr1:1-20000") is False
+
+    # Delly runtime failure (e.g. OOM exit 137) must propagate.
+    bam = tmp_path / "sample.bam"
+    bam.write_bytes(b"bam")
+    monkeypatch.setattr(
+        "wgsextract_cli.core.dependencies.get_tool_path",
+        lambda name: "/usr/bin/delly" if name == "delly" else None,
+    )
+
+    def _boom(_params: object) -> None:
+        raise WGSExtractError("CNV calling failed with exit code 137")
+
+    monkeypatch.setattr("wgsextract_cli.commands.call.all.run_call", _boom)
+    params = api.ConsensusDfastaParams(input=bam, ref=ref, outdir=tmp_path)
+    with pytest.raises(WGSExtractError, match="exit code 137"):
+        dfasta_cmd._call_gvcf(params, str(ref), str(tmp_path))
+
+    # Cached gVCF with sex=F is rejected when current effective sex is Male.
+    import json
+
+    from wgsextract_cli.core.result_files import FileRecord
+    from wgsextract_cli.core.results import MANIFEST_SUFFIX, MANIFESTS_DIR
+
+    gvcf = _write_gvcf(
+        tmp_path / "sample_snp.indel.cnv.g.vcf.gz",
+        _blk(1, "A", 10),
+        {"chr1": 60_000},
+    )
+    manifests = tmp_path / MANIFESTS_DIR
+    manifests.mkdir(exist_ok=True)
+    gvcf_desc = FileRecord.describe(gvcf, role="output")
+    bam_desc = FileRecord.describe(bam, role="input")
+    ref_desc = FileRecord.describe(ref, role="reference")
+    (manifests / f"call{MANIFEST_SUFFIX}").write_text(
+        json.dumps(
+            {
+                "status": "ok",
+                "outputs": [
+                    {
+                        "path": str(gvcf),
+                        "size_bytes": gvcf_desc.size_bytes,
+                        "mtime": gvcf_desc.mtime,
+                        "fingerprint": gvcf_desc.fingerprint,
+                    }
+                ],
+                "inputs": [
+                    {
+                        "path": str(bam),
+                        "size_bytes": bam_desc.size_bytes,
+                        "mtime": bam_desc.mtime,
+                        "fingerprint": bam_desc.fingerprint,
+                    }
+                ],
+                "provenance": {
+                    "reference": {
+                        "path": str(ref),
+                        "fingerprint": ref_desc.fingerprint,
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.reference_evidence.parse_provenance",
+        lambda line: (
+            SimpleNamespace(sex="F", ploidy="GRCh38", region=None)
+            if line.startswith("##fileformat")
+            else None
+        ),
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.sample_ploidy.ploidy_args",
+        lambda *a, **kw: ["--ploidy", "GRCh38"],
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.alignment.metrics.sample_sex_evidence",
+        lambda *a, **kw: ("Male", None, "Male"),
+    )
+    assert dfasta_cmd._cached_gvcf_valid(gvcf, params, str(ref), str(tmp_path)) is False

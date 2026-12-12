@@ -9,10 +9,13 @@ export function bindTooltipEvents() {
         target.addEventListener("mouseleave", hideFloatingTooltip);
         target.addEventListener("focus", () => showFloatingTooltip(target));
         target.addEventListener("blur", hideFloatingTooltip);
-        // A tooltip inside a checkbox's label must not tick the checkbox when clicked.
-        if (!(target instanceof HTMLAnchorElement)) {
+        // A tooltip icon inside a checkbox's label must not tick the checkbox when clicked,
+        // while a label that itself carries a tooltip must still toggle its own control.
+        if (!(target instanceof HTMLAnchorElement) && !(target instanceof HTMLLabelElement)) {
             target.addEventListener("click", (event) => {
-                if (!(event.target instanceof Element && event.target.closest("a[href]"))) event.preventDefault();
+                if (!(event.target instanceof Element && event.target.closest("a[href], input, button, select, textarea"))) {
+                    event.preventDefault();
+                }
             });
         }
         target.addEventListener("keydown", (event) => {

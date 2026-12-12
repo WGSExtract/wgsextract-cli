@@ -228,19 +228,23 @@ def test_prepared_called_snps_produces_independent_rebased_copies(
     two_sample, two_calls = prepared_called_snps(tmp_path / "two")
 
     one_manifest = json.loads(
-        (one_calls / "manifests" / "snps.vcf.manifest.json").read_text(encoding="utf-8")
+        (one_calls / "manifests" / "s_snp.vcf.manifest.json").read_text(
+            encoding="utf-8"
+        )
     )
     two_manifest = json.loads(
-        (two_calls / "manifests" / "snps.vcf.manifest.json").read_text(encoding="utf-8")
+        (two_calls / "manifests" / "s_snp.vcf.manifest.json").read_text(
+            encoding="utf-8"
+        )
     )
     assert one_manifest["inputs"][0]["path"] == one_sample.bam
     assert two_manifest["inputs"][0]["path"] == two_sample.bam
-    assert one_manifest["outputs"][0]["path"] == str(one_calls / "snps.vcf.gz")
-    assert two_manifest["outputs"][0]["path"] == str(two_calls / "snps.vcf.gz")
+    assert one_manifest["outputs"][0]["path"] == str(one_calls / "s_snp.vcf.gz")
+    assert two_manifest["outputs"][0]["path"] == str(two_calls / "s_snp.vcf.gz")
 
     # Mutating one copy does not affect the other.
-    (one_calls / "snps.vcf.gz.tbi").unlink()
-    assert (two_calls / "snps.vcf.gz.tbi").is_file()
+    (one_calls / "s_snp.vcf.gz.tbi").unlink()
+    assert (two_calls / "s_snp.vcf.gz.tbi").is_file()
 
 
 @needs_htslib

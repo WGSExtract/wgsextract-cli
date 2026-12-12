@@ -14,11 +14,47 @@
       "textIcon": "📥",
       "controls": [
         {
+          "id": "yfull_input_source",
+          "label": "controls.dfasta.source.label",
+          "kind": "dropdown",
+          "value": "bam_path",
+          "options": [
+            {
+              "id": "bam_path",
+              "title": "sidebar.groups.bam"
+            },
+            {
+              "id": "dfasta_path",
+              "title": "options.admixture.source.dfasta.title"
+            }
+          ]
+        },
+        {
           "id": "bam_path",
           "label": "controls.info-bam.inputs.bam_path.label",
           "kind": "path",
           "defaultDirectory": "{{mygenomes_library}}",
-          "tooltip": "controls.info-bam.inputs.bam_path.tooltip"
+          "tooltip": "controls.info-bam.inputs.bam_path.tooltip",
+          "visibleWhen": [
+            {
+              "placeholder": "yfull_input_source",
+              "equals": "bam_path"
+            }
+          ]
+        },
+        {
+          "id": "dfasta_path",
+          "label": "controls.cli.dfna_fasta_input.label",
+          "kind": "path",
+          "pathType": "file",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.yfull.dfasta_path.tooltip",
+          "visibleWhen": [
+            {
+              "placeholder": "yfull_input_source",
+              "equals": "dfasta_path"
+            }
+          ]
         },
         {
           "id": "out_dir",
@@ -49,7 +85,7 @@
               "extract",
               "y-mt-extract",
               "--input",
-              "{{bam_path}}",
+              "{{selectedPath.yfull_input_source}}",
               "--t2t"
             ],
             "optionalArguments": [
@@ -62,7 +98,8 @@
                 "{{out_dir}}"
               ]
             ]
-          }
+          },
+          "primaryInput": "selectedPath.yfull_input_source"
         }
       ]
     }
