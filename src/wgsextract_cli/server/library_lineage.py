@@ -27,7 +27,10 @@ from .operations import PathGuard, get_operation
 from .transport import LibraryFile
 
 if sys.platform == "win32":
-    from ._viewer_windows import open_windows_viewer, windows_change_time
+    from wgsextract_cli.core.windows_no_reparse import (
+        open_windows_viewer,
+        windows_change_time,
+    )
 
 PathResolver = Callable[[str, str | None], str | None]
 

@@ -2,6 +2,7 @@
 
 import logging
 import os
+import re
 import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -15,12 +16,47 @@ from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.process_registry import is_sigpipe, uses_windows_processes
 from wgsextract_cli.core.windows_app_control import blocked_child
 
+_ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
 _UNKNOWN_STDIN = "Failed to read from standard input: unknown file type"
 _PIPE_WRITES = (
     "[E::bgzf_close] File write failed",
     "Error: failed to write the record to standard output",
     "[mpileup] Error: close failed .. (null)",
 )
+_BWA_ALIGNERS = frozenset(
+    {"bwa", "bwa-mem2", "bwa-mem3", "wgse-bwa", "wgse-bwa-mem2", "wgse-bwa-mem3"}
+)
+_BWA_FATAL_STDERR = (
+    b"the 1st file has fewer sequences",
+    b"the 2nd file has fewer sequences",
+)
+_MINIMAP2_ALIGNERS = frozenset({"minimap2", "wgse-minimap2"})
+_MINIMAP2_FATAL_STDERR = (b"query files have different number of records",)
+_CMD_PREFIXES = (b"[main] CMD:", b"[M::main] CMD:")
+
+
+def _fatal_stderr_patterns(args: Sequence[str]) -> tuple[bytes, ...]:
+    if not args:
+        return ()
+    tool = Path(args[0]).stem.casefold()
+    if tool in _BWA_ALIGNERS:
+        return _BWA_FATAL_STDERR
+    if tool in _MINIMAP2_ALIGNERS:
+        return _MINIMAP2_FATAL_STDERR
+    return ()
+
+
+def _find_fatal_stderr(stream: IO[bytes], patterns: Sequence[bytes]) -> str | None:
+    if not patterns:
+        return None
+    stream.seek(0)
+    for raw_line in stream:
+        if raw_line.startswith(_CMD_PREFIXES):
+            continue
+        if any(pattern in raw_line for pattern in patterns):
+            text = raw_line.decode(errors="replace").strip()
+            return _ANSI_ESCAPE.sub("", text)
+    return None
 
 
 def _stderr_tail(stream: IO[bytes]) -> str:
@@ -175,23 +211,32 @@ def check_pipeline(
             continue  # still running; the caller will reap it
         name = " ".join([Path(args[0]).name, *args[1:2]]) if args else "?"
         later = codes[index + 1 :]
-        if (
-            code == 0
-            or (
-                is_sigpipe(code)
-                and later
-                and (
-                    all(other == 0 for other in later)
-                    or any(
-                        other not in (0, None) and not is_sigpipe(other)
-                        for other in later
+        if code == 0:
+            if diagnostic := _find_fatal_stderr(
+                streams[index], _fatal_stderr_patterns(args)
+            ):
+                failures.append(
+                    _StageFailure(
+                        False,
+                        name,
+                        code,
+                        f"{name} (exit {code}):\n{diagnostic}",
                     )
                 )
+            elif tail:
+                logging.debug("%s stderr:\n%s", name, tail)
+            continue
+        if (
+            is_sigpipe(code)
+            and later
+            and (
+                all(other == 0 for other in later)
+                or any(
+                    other not in (0, None) and not is_sigpipe(other) for other in later
+                )
             )
-            or (
-                stdin_errors[index]
-                and any(not failure.secondary for failure in failures)
-            )
+        ) or (
+            stdin_errors[index] and any(not failure.secondary for failure in failures)
         ):
             if tail:
                 logging.debug("%s stderr:\n%s", name, tail)

@@ -256,3 +256,98 @@ def test_open_staged_refuses_an_unverifiable_final_path_without_truncating(
     with pytest.raises(OSError) as closed:
         os.fstat(fd)
     assert closed.value.errno == errno.EBADF
+
+
+@pytest.mark.parametrize("pin", [False, True], ids=["unpinned", "pinned"])
+def test_2654_windows_directory_walks_without_reparse_and_closes_handles(windows, pin):
+    opens = _native_creates(windows, [10, 20, 30])
+
+    with windows.native.windows_directory(
+        PureWindowsPath(r"C:\Root"), ("sub",), pin=pin
+    ) as handle:
+        assert handle == 30
+
+    assert [(name, parent) for name, parent, _, _ in opens] == [
+        ("\\??\\C:\\", None),
+        ("Root", 10),
+        ("sub", 20),
+    ]
+    assert all(attrs & _OBJ_DONT_REPARSE for _, _, attrs, _ in opens)
+    expected_share = 0x01 if pin else 0x03
+    assert [call.args[6] for call in windows.ntdll.NtCreateFile.call_args_list] == [
+        expected_share,
+        expected_share,
+        expected_share,
+    ]
+    assert [c.args[0] for c in windows.kernel.CloseHandle.call_args_list] == [
+        30,
+        20,
+        10,
+    ]
+
+
+def test_2654_windows_directory_refuses_reparse_without_retry(windows):
+    opens = _native_creates(windows, [10, _REPARSE_ENCOUNTERED])
+
+    with pytest.raises(OSError) as refused:
+        with windows.native.windows_directory(PureWindowsPath(r"C:\link"), ()):
+            pass
+
+    assert refused.value.errno == errno.ELOOP
+    assert len(opens) == 2
+    assert [c.args[0] for c in windows.kernel.CloseHandle.call_args_list] == [10]
+
+
+def test_2654_open_windows_viewer_opens_readonly_and_rejects_bad_parts(
+    windows, tmp_path
+):
+    sample = tmp_path / "sample.bam"
+    sample.write_bytes(b"BAM-header")
+    _native_creates(windows, [10, 20, 30])
+
+    with sample.open("rb") as backing:
+        windows.msvcrt.open_osfhandle.side_effect = lambda handle, flags: os.dup(
+            backing.fileno()
+        )
+        with windows.native.open_windows_viewer(
+            PureWindowsPath(r"C:\Genomes"),
+            ("sample.bam",),
+            share_write=True,
+            share_delete=False,
+        ) as stream:
+            assert stream.read() == b"BAM-header"
+
+    file_call = windows.ntdll.NtCreateFile.call_args_list[-1]
+    assert file_call.args[6] == 0x03  # FILE_SHARE_READ | FILE_SHARE_WRITE
+    for bad_parts in ((), ("..",), ("a:stream",), (".",)):
+        with pytest.raises(ValueError):
+            with windows.native.open_windows_viewer(
+                PureWindowsPath(r"C:\Genomes"), bad_parts
+            ):
+                pass
+
+
+def test_2654_windows_change_time_reads_file_basic_info(windows, tmp_path):
+    sample = tmp_path / "sample.bam"
+    sample.write_bytes(b"x")
+
+    def query(handle, info_class, result, size):
+        assert info_class == 0  # FileBasicInfo
+        result._obj.changed = 133500000000000000
+        return True
+
+    windows.kernel.GetFileInformationByHandleEx.side_effect = query
+    with sample.open("rb") as stream:
+        assert windows.native.windows_change_time(stream) == 133500000000000000
+
+
+@pytest.mark.parametrize("bad_name", ["", ".", "..", "a/b", r"a\b", "a:ads"])
+def test_2654_open_file_and_folders_reject_invalid_components(windows, bad_name):
+    with pytest.raises(OSError) as file_err:
+        windows.native.open_file(10, bad_name, os.O_RDONLY)
+    assert file_err.value.errno == errno.EINVAL
+
+    if bad_name in ("..", "a:ads"):
+        with pytest.raises(OSError) as folder_err:
+            windows.native.open_folders(PureWindowsPath("C:\\") / bad_name)
+        assert folder_err.value.errno == errno.EINVAL

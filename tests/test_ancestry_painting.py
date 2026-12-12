@@ -10,6 +10,7 @@ import subprocess
 from contextvars import Context
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 import pytest
@@ -21,7 +22,9 @@ from tests.ancestry_helpers import (
     reads_bam,
     regions_file,
 )
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib
+from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli import api
 from wgsextract_cli.commands.ancestry import _dfasta, _painting, admixture
 from wgsextract_cli.core import ancestry, ancestry_reference, painting
@@ -29,6 +32,12 @@ from wgsextract_cli.core.raw.diploid_codes import encode_diploid_pair
 from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 from wgsextract_cli.core.result_card import render_card
 from wgsextract_cli.core.utils import UsageError
+
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
 
 TRUTH = [0.5, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0]
 
@@ -201,6 +210,8 @@ def groups(sample, _prebuilt_groups, monkeypatch):
     groups of a 10-region view (``CODES``), kept outside the library, which
     painting doesn't read. A 12-region v2 view over half the sites sits beside
     it for the report."""
+    install_tool_version_cache(monkeypatch)
+    install_fast_htslib_queries(monkeypatch)
     monkeypatch.setattr(ancestry_reference, "SHA256", sample["sha256"])
     folder = sample["reflib"] / "ancestry"
     dest = folder / ancestry_reference.PAINTING_NAME
@@ -223,6 +234,37 @@ def person_dfasta(sample) -> Path:
     return dfasta(sample, sample["reflib"].parent / "person.dfna.gz")
 
 
+@pytest.fixture(scope="module")
+def deep_bam(sample) -> Path:
+    return reads_bam(sample, sample["reflib"].parent / "person-60x.bam", depth=60)
+
+
+@pytest.fixture(scope="module")
+def shallow_bam(sample) -> Path:
+    return reads_bam(sample, sample["reflib"].parent / "shallow-2x.bam", depth=2)
+
+
+@pytest.fixture(scope="module")
+def raw_kit(sample) -> Path:
+    return raw_23andme(sample, sample["reflib"].parent / "kit-template.txt")
+
+
+def _copy_bam(source: Path, dest: Path) -> Path:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, dest)
+    shutil.copyfile(Path(f"{source}.bai"), Path(f"{dest}.bai"))
+    return dest
+
+
+def _copy_dfasta(source: Path, dest: Path) -> Path:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    for suffix in ("", ".fai", ".gzi"):
+        src = Path(f"{source}{suffix}")
+        if src.is_file():
+            shutil.copyfile(src, Path(f"{dest}{suffix}"))
+    return dest
+
+
 def dfasta(
     sample: dict,
     path: Path,
@@ -233,19 +275,31 @@ def dfasta(
     """A bgzipped, indexed .dfna of the person: the reference sequence with
     each site's genotype as its diploid code, ``N`` at site indexes ``unread``
     and the given ``codes`` at others."""
-    seqs = {c: list(s) for c, s in sample["seqs"].items()}
+    seqs = {c: bytearray(s.encode("ascii")) for c, s in sample["seqs"].items()}
+    contigs = sample["contigs"]
     for i, ((c, pos, ref, alt), g) in enumerate(
         zip(sample["sites"], sample["genotypes"], strict=True)
     ):
         alleles = (ref + ref, ref + alt, alt + alt)[g]
         code = "N" if i in unread else encode_diploid_pair(alleles[0], alleles[1])
-        seqs[sample["contigs"][c - 1]][pos - 1] = (codes or {}).get(i, code)
+        seqs[contigs[c - 1]][pos - 1] = ord((codes or {}).get(i, code))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if _pysam is not None:
+        with _pysam.BGZFile(str(path), "wb1") as f:
+            for contig, seq in seqs.items():
+                f.write(f">{contig}\n".encode("ascii"))
+                raw = bytes(seq)
+                f.write(
+                    b"\n".join(raw[i : i + 80] for i in range(0, len(raw), 80)) + b"\n"
+                )
+        _pysam.faidx(str(path))
+        return path
     plain = path.with_suffix("")
-    with plain.open("w", encoding="utf-8", newline="\n") as f:
+    with plain.open("wb") as f:
         for contig, seq in seqs.items():
-            f.write(f">{contig}\n")
-            text = "".join(seq)
-            f.writelines(text[i : i + 80] + "\n" for i in range(0, len(text), 80))
+            f.write(f">{contig}\n".encode("ascii"))
+            raw = bytes(seq)
+            f.write(b"\n".join(raw[i : i + 80] for i in range(0, len(raw), 80)) + b"\n")
     subprocess.run(["bgzip", "-f", str(plain)], check=True)
     subprocess.run(["samtools", "faidx", str(path)], check=True)
     return path
@@ -369,17 +423,17 @@ def test_regions_are_not_a_painting_choice():
 
 
 @needs_htslib
-def test_microarray_kit_is_painted(tmp_path, sample, run_admixture):
-    raw = raw_23andme(sample, tmp_path / "kit.txt")
+def test_microarray_kit_is_painted(tmp_path, sample, raw_kit, run_admixture):
+    raw = Path(shutil.copyfile(raw_kit, tmp_path / "kit.txt"))
     result = run_admixture(sample, raw, tmp_path / "out", paint="continental")
     assert result.exit_code == 0, result.error
     assert (tmp_path / "out" / "kit.ancestry.painting.tsv").is_file()
 
 
 @needs_htslib
-def test_painting_needs_its_file(tmp_path, sample, groups, run_admixture):
+def test_painting_needs_its_file(tmp_path, sample, groups, raw_kit, run_admixture):
     groups["file"].unlink()
-    raw = raw_23andme(sample, tmp_path / "kit.txt")
+    raw = Path(shutil.copyfile(raw_kit, tmp_path / "kit.txt"))
     result = run_admixture(sample, raw, tmp_path / "out", paint="continental")
     assert result.exit_code != 0
     assert "chromosome painting reference" in str(result.error)
@@ -388,7 +442,7 @@ def test_painting_needs_its_file(tmp_path, sample, groups, run_admixture):
 
 @needs_htslib
 def test_bam_is_painted_through_a_dfasta_made_once_and_reused(
-    tmp_path, sample, run_admixture
+    tmp_path, sample, deep_bam, run_admixture
 ):
     # The gVCF call needs the reference's build confirmed to choose ploidy.
     fasta = sample["fasta"]
@@ -406,7 +460,7 @@ def test_bam_is_painted_through_a_dfasta_made_once_and_reused(
     )
     # Reads sit only around the sites: 60 at each is over 15x genome-wide, the
     # depth below which painting reads the alignment directly.
-    bam = reads_bam(sample, tmp_path / "person.bam", depth=60)
+    bam = _copy_bam(deep_bam, tmp_path / "person.bam")
     out = tmp_path / "out"
     first = run_admixture(sample, bam, out, paint="continental")
     assert first.exit_code == 0, first.error
@@ -428,9 +482,9 @@ def test_bam_is_painted_through_a_dfasta_made_once_and_reused(
 
 @needs_htslib
 def test_2257_shallow_bam_is_painted_from_its_reads_not_diploid_calls(
-    tmp_path, sample, run_admixture
+    tmp_path, sample, shallow_bam, run_admixture
 ):
-    bam = reads_bam(sample, tmp_path / "shallow.bam", depth=2)
+    bam = _copy_bam(shallow_bam, tmp_path / "shallow.bam")
     plain = run_admixture(sample, bam, tmp_path / "plain")
     painted = run_admixture(sample, bam, tmp_path / "painted", paint="continental")
     assert plain.exit_code == painted.exit_code == 0, painted.error
@@ -442,10 +496,10 @@ def test_2257_shallow_bam_is_painted_from_its_reads_not_diploid_calls(
 
 @needs_htslib
 def test_2257_very_shallow_bam_is_painted_at_the_chip_sites(
-    tmp_path, sample, monkeypatch, run_admixture
+    tmp_path, sample, shallow_bam, monkeypatch, run_admixture
 ):
     monkeypatch.setattr(_painting, "CHIP_DENSITY", 1.1)
-    bam = reads_bam(sample, tmp_path / "shallow.bam", depth=2)
+    bam = _copy_bam(shallow_bam, tmp_path / "shallow.bam")
     result = run_admixture(sample, bam, tmp_path / "out", paint="continental")
     assert result.exit_code == 0, result.error
     assert result.metrics["ancestry_painting_reference"] == "chip"
@@ -455,11 +509,11 @@ def test_2257_very_shallow_bam_is_painted_at_the_chip_sites(
 @needs_htslib
 @pytest.mark.parametrize("folder", [False, True])
 def test_2257_depth_is_read_with_the_resolved_fasta(
-    tmp_path, sample, monkeypatch, folder
+    tmp_path, sample, shallow_bam, monkeypatch, folder
 ):
     """Counting a long-read CRAM's depth decodes it, which needs the FASTA even
     when --ref is omitted or a library folder."""
-    bam = reads_bam(sample, tmp_path / "shallow.bam", depth=2)
+    bam = _copy_bam(shallow_bam, tmp_path / "shallow.bam")
     fasta = str(sample["fasta"])
     monkeypatch.setattr(
         admixture, "ReferenceLibrary", lambda *_, **__: SimpleNamespace(fasta=fasta)
@@ -478,12 +532,12 @@ def test_2257_depth_is_read_with_the_resolved_fasta(
 
 @needs_htslib
 def test_2257_reused_dfasta_does_not_need_a_verified_fasta(
-    tmp_path, sample, run_admixture
+    tmp_path, sample, deep_bam, person_dfasta, run_admixture
 ):
-    bam = reads_bam(sample, tmp_path / "person.bam", depth=60)
+    bam = _copy_bam(deep_bam, tmp_path / "person.bam")
     out = tmp_path / "out"
     out.mkdir()
-    dfasta(sample, out / "person.dfna.gz")
+    _copy_dfasta(person_dfasta, out / "person.dfna.gz")
     receipt = manifest_path(sample["fasta"])
     receipt.write_text("not a receipt", encoding="utf-8")
     try:
@@ -503,19 +557,15 @@ def test_without_paint_a_bam_is_read_directly(tmp_path, sample, run_admixture):
     assert "ancestry_painting_sites" not in result.metrics
 
 
-def _chip_kit(sample: dict, path: Path) -> Path:
-    """The person's kit: its strand-checkable sites are about 73% of the
-    reference's, chip density once the threshold is raised to 90% (the
-    fixture has too few sites for a real chip's 12-20% to pass the minimum)."""
-    return raw_23andme(sample, path)
-
-
 @needs_htslib
 def test_chip_kit_is_painted_at_the_chip_sites(
-    tmp_path, sample, monkeypatch, run_admixture
+    tmp_path, sample, raw_kit, monkeypatch, run_admixture
 ):
+    # The kit's strand-checkable sites are about 73% of the reference's, chip
+    # density once the threshold is raised to 90% (the fixture has too few sites
+    # for a real chip's 12-20% to pass the minimum).
     monkeypatch.setattr(_painting, "CHIP_DENSITY", 0.9)
-    raw = _chip_kit(sample, tmp_path / "kit.txt")
+    raw = Path(shutil.copyfile(raw_kit, tmp_path / "kit.txt"))
     result = run_admixture(sample, raw, tmp_path / "out", paint="continental")
     assert result.exit_code == 0, result.error
     assert result.metrics["ancestry_painting_reference"] == "chip"
@@ -536,7 +586,7 @@ def test_whole_genome_density_paints_the_base_sites(
 
 @needs_htslib
 def test_painting_file_for_another_base_is_not_used(
-    tmp_path, sample, groups, run_admixture
+    tmp_path, sample, groups, raw_kit, run_admixture
 ):
     base = groups["file"].parent / ancestry_reference.NAME
     other = tmp_path / "other-base.npz"
@@ -545,7 +595,7 @@ def test_painting_file_for_another_base_is_not_used(
     sha = painting_file(groups["regions"], dest, other)
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(ancestry_reference, "PAINTING_SHA256", sha)
-        raw = raw_23andme(sample, tmp_path / "kit.txt")
+        raw = Path(shutil.copyfile(raw_kit, tmp_path / "kit.txt"))
         result = run_admixture(sample, raw, tmp_path / "out", paint="continental")
     assert result.exit_code != 0
     assert "chromosome painting reference" in str(result.error)

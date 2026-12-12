@@ -227,3 +227,29 @@ def test_1464_miss_publisher_only_considers_failed_main_backstops(
     assert 'git rev-list --first-parent HEAD | grep -Fx "$RUN_SHA"' in verify
     assert "continue-on-error" not in verify
     assert "run-id: ${{ github.event.workflow_run.id }}" in download
+
+
+def test_2649_os_tests_wires_subprocess_coverage_and_cache_junit() -> None:
+    step = suite_step("Run Tests")
+    assert (
+        "--cov-context=test --cov-config=.github/coverage-impact.ini "
+        "-p scripts.ci_impact_observations" in step
+    )
+    pr_block = step.split('if [ "$EVENT" = pull_request ]; then', 1)[1].split(
+        'elif [ "$EVENT" = merge_group ]; then', 1
+    )[0]
+    assert (
+        "--cache-record out/test-cache/pr/passed.json --cache-junit out/pytest.xml"
+        in pr_block
+    )
+    main_block = step.split('elif [ "$REF" = refs/heads/main ]; then', 1)[1].split(
+        "\n          else", 1
+    )[0]
+    assert (
+        '--cache-record "out/test-cache/main-$SHARD_LABEL/passed.json" --cache-junit out/pytest.xml'
+        in main_block
+    )
+    assert (
+        "--cache-record out/test-cache/main/passed.json --cache-junit out/pytest.xml"
+        in main_block
+    )
