@@ -1,8 +1,16 @@
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import { resultDocumentPaths, type ResultDocument } from "../../../shared/result-document.js";
-import type { RunProcess } from "../../../shared/types.js";
-import { errnoCode, HttpError } from "./errors.js";
+import { errnoCode, errorMessage, HttpError } from "./errors.js";
+import { launchExternalProcess, systemOpener, type LaunchExternalProcess } from "./system-browser.js";
+
+export { systemOpener };
+
+export interface OpenerCommand {
+    opener: string;
+    args: string[];
+    windowsVerbatimArguments?: boolean;
+}
 
 const maxRememberedPaths = 1000;
 
@@ -31,7 +39,13 @@ export class ResultPaths {
 }
 
 /** Opens a path with the system's default app or, with `reveal`, shows it in the file manager. */
-export async function openResultPath(filePath: string, reveal: boolean, paths: ResultPaths, runProcess: RunProcess, cwd: string) {
+export async function openResultPath(
+    filePath: string,
+    reveal: boolean,
+    paths: ResultPaths,
+    cwd: string,
+    launchExternal: LaunchExternalProcess = launchExternalProcess,
+) {
     // A relative path is relative to the action's working directory.
     const absolutePath = path.resolve(cwd, filePath);
     if (!paths.has(absolutePath)) {
@@ -46,37 +60,65 @@ export async function openResultPath(filePath: string, reveal: boolean, paths: R
         }
         throw error;
     }
-    await launchCheckedResultPath(absolutePath, reveal, runProcess, cwd);
+    await launchCheckedResultPath(absolutePath, reveal, cwd, launchExternal);
 }
 
 /** Callers must authorize and check the file before invoking the platform file manager. */
-export function revealResultPath(filePath: string, runProcess: RunProcess, cwd: string) {
-    return launchCheckedResultPath(filePath, true, runProcess, cwd);
+export function revealResultPath(
+    filePath: string,
+    cwd: string,
+    launchExternal: LaunchExternalProcess = launchExternalProcess,
+) {
+    return launchCheckedResultPath(filePath, true, cwd, launchExternal);
 }
 
-export function launchCheckedResultPath(filePath: string, reveal: boolean, runProcess: RunProcess, cwd: string) {
-    return launchResultPath(reveal ? revealCommand(filePath) : [systemOpener(), [filePath]], runProcess, cwd, filePath);
+export function launchCheckedResultPath(
+    filePath: string,
+    reveal: boolean,
+    cwd: string,
+    launchExternal: LaunchExternalProcess = launchExternalProcess,
+) {
+    const command: OpenerCommand = reveal ? revealCommand(filePath) : { opener: systemOpener(), args: [filePath] };
+    return launchResultPath(command, cwd, filePath, launchExternal);
 }
 
-async function launchResultPath([opener, args]: [string, string[]], runProcess: RunProcess, cwd: string, filePath: string) {
-    const result = await runProcess(opener, args, { cwd, env: process.env, showWindow: true });
-    // Explorer exits 1 even when it opened the file, so only other platforms' failures are reported.
-    if (result.exitCode !== 0 && process.platform !== "win32") {
-        throw new HttpError(500, result.stderr.trim() || `${opener} could not open ${filePath} (exit ${result.exitCode}).`);
+async function launchResultPath(
+    command: OpenerCommand,
+    cwd: string,
+    filePath: string,
+    launchExternal: LaunchExternalProcess,
+) {
+    try {
+        await launchExternal(command.opener, command.args, {
+            cwd,
+            env: process.env,
+            explorer: process.platform === "win32",
+            showWindow: true,
+            ...(command.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+            failureMessage: (code) => `${command.opener} could not open ${filePath} (exit ${code ?? "unknown"}).`,
+        });
+    }
+    catch (error) {
+        if (error instanceof HttpError) throw error;
+        throw new HttpError(500, errorMessage(error) || `${command.opener} could not open ${filePath}.`);
     }
 }
 
-export function systemOpener() {
-    return process.platform === "win32" ? "explorer.exe" : process.platform === "darwin" ? "/usr/bin/open" : "xdg-open";
-}
-
-function revealCommand(filePath: string): [string, string[]] {
-    if (process.platform === "darwin") {
-        return ["/usr/bin/open", ["-R", filePath]];
+export function revealCommand(filePath: string, platform: NodeJS.Platform = process.platform): OpenerCommand {
+    if (platform === "darwin") {
+        return { opener: "/usr/bin/open", args: ["-R", filePath] };
     }
-    if (process.platform === "win32") {
-        return ["explorer.exe", [`/select,${filePath}`]];
+    if (platform === "win32") {
+        // Explorer expects /select,"C:\path with spaces" verbatim rather than quoting the whole argument.
+        if (/["\0-\x1f]/.test(filePath)) {
+            throw new HttpError(400, "Path cannot be revealed in Explorer.");
+        }
+        return {
+            opener: "explorer.exe",
+            args: [`/select,"${filePath}"`],
+            windowsVerbatimArguments: true,
+        };
     }
     // Linux file managers have no common "select this file" request; open its folder.
-    return ["xdg-open", [path.dirname(filePath)]];
+    return { opener: "xdg-open", args: [path.dirname(filePath)] };
 }

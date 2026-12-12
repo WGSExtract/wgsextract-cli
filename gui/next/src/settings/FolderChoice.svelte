@@ -128,11 +128,8 @@
       }
     } catch (cause) {
       const message = cause instanceof DesktopResponseError ? cause.message : "";
-      error = Object.hasOwn(t.moveErrors, message)
-        ? t.moveErrors[message]
-        : move && message
-          ? message
-          : labels.folderSaveError;
+      const moveError = Object.hasOwn(t.moveErrors, message) ? t.moveErrors[message] : undefined;
+      error = moveError ?? (move && message ? message : labels.folderSaveError);
       working = undefined;
     }
   }

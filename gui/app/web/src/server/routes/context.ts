@@ -7,6 +7,7 @@ import type { EmitEvent } from "../ndjson.js";
 import type { NativePickerEndpoint } from "../path-picker.js";
 import type { RemoteAccessStore } from "../remote-access.js";
 import type { RemoteListener } from "../remote-listener.js";
+import type { LaunchExternalProcess } from "../system-browser.js";
 import type { WorkspaceMoveTarget } from "../workspace-move.js";
 import type { AppUI } from "../ui-preference.js";
 
@@ -20,6 +21,7 @@ export interface RequestHandlerContext {
     uiOverride?: AppUI;
     addDevReloadClient: (response: ServerResponse) => void;
     openBrowser?: (url: URL) => Promise<void>;
+    launchExternalProcess?: LaunchExternalProcess;
     apiToken: string;
     /** True when a launcher (Tauri/Electron) injects the token into its own webview instead of index.html. */
     apiTokenInjectedByLauncher?: boolean;

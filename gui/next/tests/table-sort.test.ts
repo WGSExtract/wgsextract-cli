@@ -222,9 +222,10 @@ test("#2200: Reference genomes and data rows sort by numeric byte size, text col
   const sortedByName = sortDataRows(dataRows, { column: "name", direction: "ascending" }, "en");
   assert.ok(sortedByName.length >= 4);
   for (let i = 1; i < sortedByName.length; i += 1) {
-    assert.ok(
-      sortedByName[i - 1].name.localeCompare(sortedByName[i].name, "en", { numeric: true, sensitivity: "base" }) <= 0
-    );
+    const prev = sortedByName[i - 1];
+    const curr = sortedByName[i];
+    assert.ok(prev && curr);
+    assert.ok(prev.name.localeCompare(curr.name, "en", { numeric: true, sensitivity: "base" }) <= 0);
   }
   assert.deepEqual(
     filterDataRows(dataRows, "all", "dbsnp grch38").map((r) => r.id),
@@ -300,6 +301,7 @@ test("#2200: sortedToolInstall preserves the requested tool install target in sh
     canInstall: true,
   };
   const [group] = inventoryGroups([samtools, pbsv, sniffles]);
+  assert.ok(group);
   assert.equal(group.install, pbsv);
 
   assert.equal(sortedToolInstall(sniffles, group, "sniffles"), sniffles);
@@ -309,6 +311,7 @@ test("#2200: sortedToolInstall preserves the requested tool install target in sh
 
   const installedSniffles: Tool = { ...sniffles, status: "installed", canInstall: false };
   const [mixedGroup] = inventoryGroups([pbsv, installedSniffles]);
+  assert.ok(mixedGroup);
   assert.equal(mixedGroup.install, pbsv);
   assert.equal(sortedToolInstall(installedSniffles, mixedGroup, "sniffles"), undefined);
   assert.equal(sortedToolInstall(pbsv, mixedGroup, "sniffles"), pbsv);

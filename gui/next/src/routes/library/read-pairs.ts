@@ -1,5 +1,5 @@
 type Entry = { name: string };
-export type ReadGroup<T> = { name: string; files: T[] };
+export type ReadGroup<T> = { name: string; files: [T] | [T, T] };
 
 function readName(name: string) {
   // Match the CLI's whole mate tokens; keep all other sample, run and lane text exact.
@@ -40,12 +40,14 @@ export function readGroups<T extends Entry>(files: T[], folder: (file: T) => str
     mates.set(key, list);
   }
   const used = new Set<T>();
-  return files.flatMap((file) => {
+  return files.flatMap<ReadGroup<T>>((file) => {
     if (used.has(file)) return [];
     const pair = mates.get(keys.get(file) ?? "");
-    if (pair?.length === 2 && pair[0].read.side !== pair[1].read.side) {
-      const [first, second] = pair[0].read.side === "1" ? pair : [pair[1], pair[0]];
-      pair.forEach(({ file }) => used.add(file));
+    const [a, b] = pair ?? [];
+    if (pair?.length === 2 && a && b && a.read.side !== b.read.side) {
+      const [first, second] = a.read.side === "1" ? [a, b] : [b, a];
+      used.add(a.file);
+      used.add(b.file);
       return [{ name: first.read.label, files: [first.file, second.file] }];
     }
     return [{ name: file.name, files: [file] }];

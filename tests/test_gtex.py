@@ -21,10 +21,20 @@ from tests.http_server import RangeServer, serving
 from tests.server_helpers import _serve
 from tests.test_vcf_annotations import REVEL_HEADER, _query, _tsv
 from wgsextract_cli import api
+from wgsextract_cli.commands.annotate.gtex import grch38_reference
 from wgsextract_cli.commands.ref.needs import check_command
-from wgsextract_cli.core import gtex_data, gtex_matches, read_scope, resource_releases
+from wgsextract_cli.core import (
+    execution_context,
+    gtex_data,
+    gtex_matches,
+    read_scope,
+    resource_releases,
+)
 from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
+from wgsextract_cli.core.ref_library.assets import reference_dict_path
 from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE
+from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.utils import popen, run_command
 
 
@@ -212,8 +222,11 @@ def test_1669_pairs_are_exact_alt_and_use_the_egene_threshold(
         ("10", "C", "3", "ENSG2.1", "0.001", "0.25", "0.125", "0.0004", "0"),
     ]
     if not chain:
-        expected.append(
-            ("20", "AT", "1", "ENSG1.2", "5e-05", "1.5", "0.25", "0.002", "1")
+        expected.extend(
+            [
+                ("19", "CAT", "1", "ENSG1.2", "5e-05", "1.5", "0.25", "0.002", "1"),
+                ("20", "AT", "1", "ENSG1.2", "5e-05", "1.5", "0.25", "0.002", "1"),
+            ]
         )
     assert [
         (
@@ -393,18 +406,31 @@ def test_1662_exact_alt_retains_tissue_gene_set_and_effect(
         ),
     ]  # fmt: skip
     if mode != "scoped-screen-chain":
-        expected.append(
-            (
-                "20",
-                "A",
-                "AT",
-                "1",
-                "Whole_Blood",
-                "ENSG00000000001.2",
-                "1",
-                "1.0",
-                "0.75",
-            )
+        expected.extend(
+            [
+                (
+                    "19",
+                    "CA",
+                    "CAT",
+                    "1",
+                    "Whole_Blood",
+                    "ENSG00000000001.2",
+                    "1",
+                    "1.0",
+                    "0.75",
+                ),
+                (
+                    "20",
+                    "A",
+                    "AT",
+                    "1",
+                    "Whole_Blood",
+                    "ENSG00000000001.2",
+                    "1",
+                    "1.0",
+                    "0.75",
+                ),
+            ]
         )
     assert hits == expected
     assert result.metrics["gtex_associations"] == len(expected)
@@ -690,7 +716,7 @@ def test_1662_ref_gtex_rejects_and_repairs_corruption(
     assert not (tmp_path / "gtex_eqtl.tsv").exists()
     api.ref.gtex(install)
     result = api.annotate.gtex(annotate)
-    assert result.metrics["gtex_associations"] == 5
+    assert result.metrics["gtex_associations"] == 6
     with (tmp_path / "gtex_eqtl.tsv").open(encoding="utf-8", newline="") as stream:
         (repaired,) = (
             row for row in csv.DictReader(stream, delimiter="\t") if row["pos"] == "20"
@@ -750,3 +776,500 @@ def test_1662_ref_status_refuses_a_non_file_receipt(tmp_path, gtex_bundle):
     )
     assert rc == 0, err
     assert not json.loads(stdout)["details"]["gtex"]["installed"]
+
+
+def test_2639_gtex_normalizes_multiallelic_and_unnormalized_indels(
+    tmp_path: Path,
+) -> None:
+    """#2639: GTEx matching trims multiallelic-padded SNPs/indels to their
+    parsimonious minimal representation and left-aligns repeat indels against
+    an indexed GRCh38 FASTA when available."""
+    db_path = tmp_path / "gtex.sqlite"
+    with closing(sqlite3.connect(db_path)) as db:
+        db.executescript(
+            """
+            CREATE TABLE association (
+                chrom TEXT, pos INTEGER, ref TEXT, alt TEXT, ordinal INTEGER,
+                tissue TEXT, gene TEXT, gene_name TEXT, cs INTEGER, pip REAL, afc REAL,
+                PRIMARY KEY (chrom, pos, ref, alt, ordinal)
+            ) WITHOUT ROWID;
+            """
+        )
+        db.executemany(
+            "INSERT INTO association VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            [
+                ("chr1", 10, "C", "T", 1, "Whole_Blood", "ENSG1", "G1", 1, 0.8, 0.4),
+                ("chr1", 20, "AT", "A", 2, "Whole_Blood", "ENSG2", "G2", 1, 0.7, -0.3),
+                ("chr1", 30, "A", "AT", 3, "Whole_Blood", "ENSG3", "G3", 1, 0.9, 0.5),
+                ("chr1", 40, "C", "CA", 4, "Whole_Blood", "ENSG4", "G4", 1, 0.6, 0.2),
+            ],
+        )
+        db.commit()
+
+        vcf = tmp_path / "unnormalized.vcf"
+        vcf.write_text(
+            "##fileformat=VCFv4.2\n"
+            "##contig=<ID=1,length=248956422>\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            # Multiallelic padded SNP: CA>TA normalizes to 10 C>T (alt_index=2).
+            "1\t10\t.\tCA\tC,TA\t.\tPASS\t.\n"
+            # Multiallelic padded deletion: ATG>AG normalizes to 20 AT>A (alt_index=1).
+            "1\t20\t.\tATG\tAG,A\t.\tPASS\t.\n"
+            # Prefix-padded insertion: 29 CA>CAT normalizes to 30 A>AT.
+            "1\t29\t.\tCA\tCAT\t.\tPASS\t.\n"
+            # Right-aligned homopolymer insertion: needs FASTA to shift 43 A>AA -> 40 C>CA.
+            "1\t43\t.\tA\tAA\t.\tPASS\t.\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        # Without FASTA: parsimonious trimming matches the first three records.
+        no_ref_out = tmp_path / "no_ref.tsv"
+        metrics = gtex_matches.write_matches(str(vcf), no_ref_out, no_ref_out, db)
+        assert metrics["gtex_associations"] == 3
+        with no_ref_out.open(encoding="utf-8", newline="") as stream:
+            rows = list(csv.DictReader(stream, delimiter="\t"))
+        assert [
+            (r["pos"], r["ref"], r["alt"], r["alt_index"], r["gene_id"]) for r in rows
+        ] == [
+            ("10", "CA", "TA", "2", "ENSG1"),
+            ("20", "ATG", "AG", "1", "ENSG2"),
+            ("29", "CA", "CAT", "1", "ENSG3"),
+        ]
+
+        # With an indexed FASTA (chr1:40-44 = CAAAA): also left-aligns 43 A>AA -> 40 C>CA.
+        fasta = tmp_path / "grch38.fa"
+        seq = "N" * 39 + "CAAAAG" + "N" * 55
+        fasta.write_text(f">chr1\n{seq}\n", encoding="utf-8", newline="\n")
+        run_command(["samtools", "faidx", str(fasta)])
+        with_ref_out = tmp_path / "with_ref.tsv"
+        metrics = gtex_matches.write_matches(
+            str(vcf), with_ref_out, with_ref_out, db, reference=fasta
+        )
+        assert metrics["gtex_associations"] == 4
+        with with_ref_out.open(encoding="utf-8", newline="") as stream:
+            rows = list(csv.DictReader(stream, delimiter="\t"))
+        assert (
+            rows[-1]["pos"],
+            rows[-1]["ref"],
+            rows[-1]["alt"],
+            rows[-1]["alt_index"],
+            rows[-1]["gene_id"],
+        ) == ("43", "A", "AA", "1", "ENSG4")
+
+
+def _write_gtex_db(db_path: Path, rows: list[tuple[object, ...]]) -> None:
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(db_path)) as db:
+        db.executescript(
+            """
+            CREATE TABLE association (
+                chrom TEXT, pos INTEGER, ref TEXT, alt TEXT, ordinal INTEGER,
+                tissue TEXT, gene TEXT, gene_name TEXT, cs INTEGER, pip REAL, afc REAL,
+                PRIMARY KEY (chrom, pos, ref, alt, ordinal)
+            ) WITHOUT ROWID;
+            PRAGMA user_version=1;
+            """
+        )
+        db.executemany("INSERT INTO association VALUES (?,?,?,?,?,?,?,?,?,?,?)", rows)
+        db.commit()
+    digest = hashlib.sha256(db_path.read_bytes()).hexdigest()
+    gtex_data.receipt_path(db_path).write_text(
+        json.dumps({**gtex_data._source(None), "database_sha256": digest}),
+        encoding="utf-8",
+        newline="\n",
+    )
+
+
+def _write_fasta_dict(fasta: Path, chrom: str, length: int, assembly: str) -> Path:
+    dict_path = Path(reference_dict_path(fasta))
+    dict_path.write_text(
+        f"@HD\tVN:1.6\n@SQ\tSN:{chrom}\tLN:{length}\tAS:{assembly}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    return dict_path
+
+
+def test_2639_gtex_preserves_exact_nonminimal_track_keys_without_duplicates(
+    tmp_path: Path,
+) -> None:
+    """#2639: normalization keeps exact-key GTEx matches for nonminimal track
+    entries (e.g. chr1_19_CA_CAT_b38) without duplicating shared associations."""
+    db_path = tmp_path / "gtex.sqlite"
+    _write_gtex_db(
+        db_path,
+        [
+            # Nonminimal track key only: input 19 CA>CAT must still match.
+            (
+                "chr1",
+                19,
+                "CA",
+                "CAT",
+                1,
+                "Whole_Blood",
+                "ENSG_EXACT",
+                "GE",
+                1,
+                0.9,
+                0.5,
+            ),
+            # Same association stored under both nonminimal and minimal keys.
+            ("chr1", 29, "CA", "CAT", 2, "Whole_Blood", "ENSG_DUP", "GD", 1, 0.8, 0.3),
+            ("chr1", 30, "A", "AT", 3, "Whole_Blood", "ENSG_DUP", "GD", 1, 0.8, 0.3),
+        ],
+    )
+    vcf = tmp_path / "sample.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=1,length=248956422>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "1\t19\t.\tCA\tCAT\t.\tPASS\t.\n"
+        "1\t29\t.\tCA\tCAT\t.\tPASS\t.\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    out = tmp_path / "out.tsv"
+    with closing(sqlite3.connect(db_path)) as db:
+        metrics = gtex_matches.write_matches(str(vcf), out, out, db)
+    with out.open(encoding="utf-8", newline="") as stream:
+        rows = list(csv.DictReader(stream, delimiter="\t"))
+    assert metrics["gtex_associations"] == 2
+    assert [(r["pos"], r["ref"], r["alt"], r["gene_id"]) for r in rows] == [
+        ("19", "CA", "CAT", "ENSG_EXACT"),
+        ("29", "CA", "CAT", "ENSG_DUP"),
+    ]
+
+
+def test_2639_grch38_reference_rejects_hg19_fasta_for_hg38_vcf(
+    tmp_path: Path,
+) -> None:
+    """#2639: grch38_reference verifies the FASTA's own build via its index,
+    falling back to trimming-only when an explicit hg19 FASTA is supplied for
+    an hg38 VCF."""
+    lib_dir = tmp_path / "library"
+    lib_dir.mkdir()
+    _write_gtex_db(
+        gtex_data.path(str(lib_dir)),
+        [
+            ("chr1", 10, "C", "T", 1, "Whole_Blood", "ENSG1", "G1", 1, 0.8, 0.4),
+            ("chr1", 40, "C", "CA", 2, "Whole_Blood", "ENSG4", "G4", 1, 0.6, 0.2),
+        ],
+    )
+    vcf = tmp_path / "hg38.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr1,length=248956422>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr1\t10\t.\tCA\tC,TA\t.\tPASS\t.\n"
+        "chr1\t43\t.\tA\tAA\t.\tPASS\t.\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    seq = "N" * 39 + "CAAAAG" + "N" * 55
+    hg19_fa = lib_dir / "hg19.fa"
+    hg19_fa.write_text(f">chr1\n{seq}\n", encoding="utf-8", newline="\n")
+    run_command(["samtools", "faidx", str(hg19_fa)])
+    _write_fasta_dict(hg19_fa, "chr1", len(seq), "GRCh37")
+
+    lib_hg19 = ReferenceLibrary(str(hg19_fa), None, input_path=str(vcf))
+    assert lib_hg19.fasta == str(hg19_fa)
+    assert lib_hg19.build == "hg38"
+    assert grch38_reference(lib_hg19) is None
+
+    out_hg19 = tmp_path / "out_hg19"
+    api.annotate.gtex(api.AnnotateGtexParams(input=vcf, ref=hg19_fa, outdir=out_hg19))
+    with (out_hg19 / "gtex_eqtl.tsv").open(encoding="utf-8", newline="") as stream:
+        hg19_genes = [r["gene_id"] for r in csv.DictReader(stream, delimiter="\t")]
+    assert hg19_genes == ["ENSG1"]
+
+    hg38_fa = lib_dir / "grch38.fa"
+    hg38_fa.write_text(f">chr1\n{seq}\n", encoding="utf-8", newline="\n")
+    run_command(["samtools", "faidx", str(hg38_fa)])
+    _write_fasta_dict(hg38_fa, "chr1", len(seq), "GRCh38")
+
+    lib_hg38 = ReferenceLibrary(str(hg38_fa), None, input_path=str(vcf))
+    assert grch38_reference(lib_hg38) == str(hg38_fa)
+
+    out_hg38 = tmp_path / "out_hg38"
+    api.annotate.gtex(api.AnnotateGtexParams(input=vcf, ref=hg38_fa, outdir=out_hg38))
+    with (out_hg38 / "gtex_eqtl.tsv").open(encoding="utf-8", newline="") as stream:
+        hg38_genes = [r["gene_id"] for r in csv.DictReader(stream, delimiter="\t")]
+    assert hg38_genes == ["ENSG1", "ENSG4"]
+
+
+def test_2639_gtex_chain_recomputes_without_force_step_on_version_or_index_change(
+    tmp_path: Path,
+) -> None:
+    """#2639: ordinary chain reruns without --force-step recompute stale v1
+    sidecars and also recompute when a .gzi index is added to a BGZF FASTA."""
+    from wgsextract_cli.core.step_identity import file_identity
+
+    lib_dir = tmp_path / "library"
+    lib_dir.mkdir()
+    _write_gtex_db(
+        gtex_data.path(str(lib_dir)),
+        [
+            ("chr1", 10, "C", "T", 1, "Whole_Blood", "ENSG1", "G1", 1, 0.8, 0.4),
+            ("chr1", 40, "C", "CA", 2, "Whole_Blood", "ENSG4", "G4", 1, 0.6, 0.2),
+        ],
+    )
+    vcf = tmp_path / "sample.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr1,length=248956422>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr1\t10\t.\tCA\tC,TA\t.\tPASS\t.\n"
+        "chr1\t43\t.\tA\tAA\t.\tPASS\t.\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    # Part A: stale v1 sidecar without FASTA is recomputed without --force-step.
+    out_v1 = tmp_path / "out_v1"
+    api.annotate.chain(
+        api.AnnotateChainParams(
+            input=vcf, ref=lib_dir, outdir=out_v1, annotations="gtex"
+        )
+    )
+    sidecar_v1 = out_v1 / "chain_gtex_eqtl.tsv"
+    journal_v1 = out_v1 / "chain_annotate.steps.json"
+    header_line = sidecar_v1.read_text(encoding="utf-8").splitlines()[0] + "\n"
+    sidecar_v1.write_text(header_line, encoding="utf-8", newline="\n")
+    doc = json.loads(journal_v1.read_text(encoding="utf-8"))
+    doc["steps"]["gtex"]["key"] = "legacy-v1-step-key"
+    for item in doc["steps"]["gtex"]["outputs"]:
+        if Path(item["path"]).name == sidecar_v1.name:
+            item.update(file_identity(sidecar_v1))
+    journal_v1.write_text(json.dumps(doc), encoding="utf-8", newline="\n")
+
+    api.annotate.chain(
+        api.AnnotateChainParams(
+            input=vcf, ref=lib_dir, outdir=out_v1, annotations="gtex"
+        )
+    )
+    with sidecar_v1.open(encoding="utf-8", newline="") as stream:
+        assert [r["gene_id"] for r in csv.DictReader(stream, delimiter="\t")] == [
+            "ENSG1"
+        ]
+
+    # Part B: BGZF GRCh38 FASTA initially has .dict + .fai only (no .gzi);
+    # adding .gzi later invalidates reuse on an ordinary rerun without --force-step.
+    plain_fa = lib_dir / "grch38.fa"
+    seq = "N" * 39 + "CAAAAG" + "N" * 55
+    plain_fa.write_text(f">chr1\n{seq}\n", encoding="utf-8", newline="\n")
+    run_command(["bgzip", str(plain_fa)])
+    bgzf_fa = lib_dir / "grch38.fa.gz"
+    run_command(["samtools", "faidx", str(bgzf_fa)])
+    _write_fasta_dict(bgzf_fa, "chr1", len(seq), "GRCh38")
+    gzi = Path(f"{bgzf_fa}.gzi")
+    gzi_bytes = gzi.read_bytes()
+    gzi.unlink()
+
+    out_gzi = tmp_path / "out_gzi"
+    api.annotate.chain(
+        api.AnnotateChainParams(
+            input=vcf, ref=bgzf_fa, outdir=out_gzi, annotations="gtex"
+        )
+    )
+    sidecar_gzi = out_gzi / "chain_gtex_eqtl.tsv"
+    with sidecar_gzi.open(encoding="utf-8", newline="") as stream:
+        assert [r["gene_id"] for r in csv.DictReader(stream, delimiter="\t")] == [
+            "ENSG1"
+        ]
+
+    # Restore .gzi without modifying the FASTA body or .fai, then rerun normally.
+    gzi.write_bytes(gzi_bytes)
+    api.annotate.chain(
+        api.AnnotateChainParams(
+            input=vcf, ref=bgzf_fa, outdir=out_gzi, annotations="gtex"
+        )
+    )
+    with sidecar_gzi.open(encoding="utf-8", newline="") as stream:
+        assert [r["gene_id"] for r in csv.DictReader(stream, delimiter="\t")] == [
+            "ENSG1",
+            "ENSG4",
+        ]
+
+    # Part C: plain GRCh38 FASTA initially has .dict only (no .fai); adding .fai
+    # later invalidates reuse on an ordinary rerun without --force-step.
+    unindexed_fa = lib_dir / "grch38_plain.fa"
+    unindexed_fa.write_text(f">chr1\n{seq}\n", encoding="utf-8", newline="\n")
+    _write_fasta_dict(unindexed_fa, "chr1", len(seq), "GRCh38")
+    out_fai = tmp_path / "out_fai"
+    api.annotate.chain(
+        api.AnnotateChainParams(
+            input=vcf, ref=unindexed_fa, outdir=out_fai, annotations="gtex"
+        )
+    )
+    sidecar_fai = out_fai / "chain_gtex_eqtl.tsv"
+    with sidecar_fai.open(encoding="utf-8", newline="") as stream:
+        assert [r["gene_id"] for r in csv.DictReader(stream, delimiter="\t")] == [
+            "ENSG1"
+        ]
+    run_command(["samtools", "faidx", str(unindexed_fa)])
+    api.annotate.chain(
+        api.AnnotateChainParams(
+            input=vcf, ref=unindexed_fa, outdir=out_fai, annotations="gtex"
+        )
+    )
+    with sidecar_fai.open(encoding="utf-8", newline="") as stream:
+        assert [r["gene_id"] for r in csv.DictReader(stream, delimiter="\t")] == [
+            "ENSG1",
+            "ENSG4",
+        ]
+
+
+def test_2639_gtex_fasta_reader_respects_online_only_and_read_scope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2639: GTEx reference left-alignment refuses unapproved online-only
+    FASTA/index files and never follows an out-of-scope .gzi symlink."""
+    db_path = tmp_path / "gtex.sqlite"
+    _write_gtex_db(
+        db_path,
+        [
+            ("chr1", 10, "C", "T", 1, "Whole_Blood", "ENSG1", "G1", 1, 0.8, 0.4),
+            ("chr1", 40, "C", "CA", 2, "Whole_Blood", "ENSG4", "G4", 1, 0.6, 0.2),
+        ],
+    )
+    vcf = tmp_path / "sample.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr1,length=248956422>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr1\t10\t.\tCA\tC,TA\t.\tPASS\t.\n"
+        "chr1\t43\t.\tA\tAA\t.\tPASS\t.\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    allowed = tmp_path / "allowed"
+    outside = tmp_path / "outside"
+    allowed.mkdir()
+    outside.mkdir()
+    plain_fa = allowed / "ref.fa"
+    seq = "N" * 39 + "CAAAAG" + "N" * 55
+    plain_fa.write_text(f">chr1\n{seq}\n", encoding="utf-8", newline="\n")
+    run_command(["bgzip", str(plain_fa)])
+    bgzf_fa = allowed / "ref.fa.gz"
+    run_command(["samtools", "faidx", str(bgzf_fa)])
+    gzi = Path(f"{bgzf_fa}.gzi")
+
+    # Online-only refusal for FASTA, .fai, and .gzi in server jobs.
+    faidx_calls = 0
+    real_run_command = gtex_matches.run_command
+
+    def count_faidx(cmd: list[str], *args: object, **kwargs: object) -> object:
+        nonlocal faidx_calls
+        if len(cmd) > 1 and cmd[1] == "faidx":
+            faidx_calls += 1
+        return real_run_command(cmd, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(gtex_matches, "run_command", count_faidx)
+    from wgsextract_cli.core import online_only
+
+    for target in (bgzf_fa, Path(f"{bgzf_fa}.fai"), gzi):
+        resolved_target = target.resolve()
+        monkeypatch.setattr(
+            online_only,
+            "is_cloud_offline_path",
+            lambda p, expected=resolved_target: Path(p).resolve() == expected,
+        )
+        out_cloud = tmp_path / f"cloud_{target.name}.tsv"
+        with (
+            closing(sqlite3.connect(db_path)) as db,
+            execution_context.bound(server_job=True),
+            pytest.raises(OnlineOnlyError),
+        ):
+            gtex_matches.write_matches(
+                str(vcf), out_cloud, out_cloud, db, reference=bgzf_fa
+            )
+    assert faidx_calls == 0
+
+    # Out-of-scope .gzi symlink must never be followed or passed to samtools faidx.
+    monkeypatch.setattr(online_only, "is_cloud_offline_path", lambda _p: False)
+    outside_gzi = outside / "secret.gzi"
+    gzi.replace(outside_gzi)
+    try:
+        gzi.symlink_to(outside_gzi)
+    except OSError as error:
+        pytest.skip(f"Symlinks are unavailable: {error}")
+
+    out_scope = tmp_path / "scoped.tsv"
+    with (
+        closing(sqlite3.connect(db_path)) as db,
+        read_scope.limited_to_folders([allowed]),
+    ):
+        metrics = gtex_matches.write_matches(
+            str(vcf), out_scope, out_scope, db, reference=bgzf_fa
+        )
+    assert faidx_calls == 0
+    assert metrics["gtex_associations"] == 1
+    with out_scope.open(encoding="utf-8", newline="") as stream:
+        assert [r["gene_id"] for r in csv.DictReader(stream, delimiter="\t")] == [
+            "ENSG1"
+        ]
+
+
+def test_2639_gtex_compressed_cache_shares_forward_window(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2639: sorted indels beyond 65,536 bp share the compressed FASTA
+    forward-lookahead cache window instead of spawning faidx per site."""
+    bases = ["G"] * 75_000
+    sites = [66_010, 66_110, 66_510, 68_010]
+    for pos in sites:
+        # 1-based pos..pos+4 = CAAAA so right-aligned (pos+3) A>AA shifts to pos C>CA.
+        bases[pos - 1 : pos + 4] = list("CAAAA")
+    plain_fa = tmp_path / "long.fa"
+    seq = "".join(bases)
+    lines = [">chr1\n", *(seq[i : i + 80] + "\n" for i in range(0, len(seq), 80))]
+    plain_fa.write_text("".join(lines), encoding="utf-8", newline="\n")
+    run_command(["bgzip", str(plain_fa)])
+    bgzf_fa = tmp_path / "long.fa.gz"
+    run_command(["samtools", "faidx", str(bgzf_fa)])
+
+    db_path = tmp_path / "gtex.sqlite"
+    _write_gtex_db(
+        db_path,
+        [
+            (
+                "chr1",
+                pos,
+                "C",
+                "CA",
+                idx,
+                "Whole_Blood",
+                f"ENSG{idx}",
+                f"G{idx}",
+                1,
+                0.8,
+                0.2,
+            )
+            for idx, pos in enumerate(sites, start=1)
+        ],
+    )
+    vcf = tmp_path / "sorted_indels.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr1,length=248956422>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        + "".join(f"chr1\t{pos + 3}\t.\tA\tAA\t.\tPASS\t.\n" for pos in sites),
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    faidx_calls = 0
+    real_run_command = gtex_matches.run_command
+
+    def count_faidx(cmd: list[str], *args: object, **kwargs: object) -> object:
+        nonlocal faidx_calls
+        if len(cmd) > 1 and cmd[1] == "faidx":
+            faidx_calls += 1
+        return real_run_command(cmd, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(gtex_matches, "run_command", count_faidx)
+    out = tmp_path / "out.tsv"
+    with closing(sqlite3.connect(db_path)) as db:
+        metrics = gtex_matches.write_matches(str(vcf), out, out, db, reference=bgzf_fa)
+    assert metrics["gtex_associations"] == len(sites)
+    assert faidx_calls == 1

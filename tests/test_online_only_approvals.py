@@ -19,7 +19,7 @@ import pytest
 from tests.consent_disclosure import record_consent_access
 from tests.consent_worker import read_worker_access, recorded_worker
 from tests.fake_tool_launchers import python_tool
-from tests.htslib_helpers import needs_tools, write_fasta
+from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from tests.server_helpers import _serve
 from tests.test_online_only_files import (
     _CLOUD_REPARSE_TAG,
@@ -34,6 +34,8 @@ from wgsextract_cli.api import QcVcfParams
 from wgsextract_cli.core import (
     ancestry_reference,
     execution_context,
+    gene_map,
+    gene_models,
     haplogrep_trees,
     online_only,
     pgs_reference,
@@ -1174,3 +1176,337 @@ def test_reference_library_verify_fasta_refuses_unapproved_cli_manifest(
         cli_library = ReferenceLibrary(tmp_path / "reflib", None)
         assert cli_library.fasta == str(fasta)
     assert hashed == [fasta]
+
+
+def _gene_test_bam(path: Path) -> Path:
+    sam = [
+        "@HD\tVN:1.6\tSO:coordinate",
+        f"@SQ\tSN:chr1\tLN:{_HG38_CHR1}",
+        "@SQ\tSN:chr17\tLN:83257441",
+        f"r1\t0\tchr17\t43045000\t60\t50M\t*\t0\t0\t{'A' * 50}\t{'I' * 50}",
+    ]
+    return Path(sam_to_bam(sam, path))
+
+
+def _write_gene_map_tsv(reflib: Path, build: str = "hg38") -> Path:
+    downloads = reflib / "downloads"
+    downloads.mkdir(parents=True, exist_ok=True)
+    tsv = downloads / f"genes_{build}.tsv"
+    tsv.write_text(
+        "symbol\tchrom\tstart\tend\nBRCA1\tchr17\t43044295\t43125483\n",
+        encoding="utf-8",
+    )
+    return tsv
+
+
+def _write_brca1_transcripts(reflib: Path, build: str = "hg38") -> tuple[Path, Path]:
+    downloads = reflib / "downloads"
+    downloads.mkdir(parents=True, exist_ok=True)
+    bed = downloads / f"transcripts_{build}.bed.gz"
+    transcript = gene_models.Transcript(
+        symbol="BRCA1",
+        accession="NM_007294",
+        chrom="chr17",
+        strand="-",
+        start=43044294,
+        end=43125483,
+        cds=(43045677, 43124115),
+        exons=((43044294, 43045802), (43124016, 43125483)),
+    )
+    gene_models.write_transcripts(
+        [transcript],
+        bed,
+        [f"Transcripts of UCSC refGene ({build}), test fixture."],
+    )
+    return bed, Path(f"{bed}.tbi")
+
+
+@needs_tools("samtools")
+def test_2629_gene_operations_disclose_and_guard_online_only_gene_map(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2629 Class A: every --gene operation discloses online-only genes_<build>.tsv
+    at /v1/estimate and /v1/ops/..., refuses in the worker without approval, and
+    succeeds cleanly once approved."""
+    reflib = tmp_path / "reflib"
+    genes_tsv = _write_gene_map_tsv(reflib, "hg38")
+    bam = _gene_test_bam(tmp_path / "sample.bam")
+    _use_library(tmp_path, monkeypatch, reflib)
+    _offline(monkeypatch, genes_tsv)
+
+    outdir = tmp_path / "out"
+    cases: tuple[tuple[str, dict[str, Any]], ...] = (
+        ("reads/subset", {"input": str(bam), "outdir": str(outdir), "fraction": 1.0, "gene": "BRCA1"}),
+        ("reads/extract", {"input": str(bam), "outdir": str(outdir), "gene": "BRCA1"}),
+        ("bam/to-cram", {"input": str(bam), "outdir": str(outdir), "gene": "BRCA1"}),
+        ("bam/to-bam", {"input": str(bam), "outdir": str(outdir), "gene": "BRCA1"}),
+        ("bam/unalign", {"input": str(bam), "outdir": str(outdir), "gene": "BRCA1"}),
+        ("reads/sort", {"input": str(bam), "outdir": str(outdir), "gene": "BRCA1"}),
+    )  # fmt: skip
+
+    # Worker refuses unapproved reads of genes_hg38.tsv with zero file opens.
+    with monkeypatch.context() as patch, execution_context.bound(server_job=True):
+        attempts = _forbid_reads(patch, {genes_tsv})
+        with pytest.raises(OnlineOnlyError, match="genes_hg38.tsv"):
+            gene_map.gene_coords(str(reflib), "BRCA1", "hg38")
+        assert attempts == []
+
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, online_only=[genes_tsv])
+    with (
+        scoped_config(tmp_path / "config.toml"),
+        _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
+    ):
+        digests: dict[str, str] = {}
+        for op_name, params in cases:
+            with record_consent_access() as admission_access:
+                est_status, est = client.request(
+                    "POST", "/estimate", {"op": op_name, "params": params}
+                )
+                op_status, refusal = client.request("POST", f"/ops/{op_name}", params)
+            admission_access.assert_disclosed(
+                urls=[client.url + "/estimate", client.url + f"/ops/{op_name}"]
+            )
+            assert est_status == 200, (op_name, est)
+            online_paths = [
+                item["path"]
+                for item in est["diagnostics"]
+                if item["code"] == "input_online_only"
+            ]
+            assert str(genes_tsv) in online_paths, (op_name, est["diagnostics"])
+            assert est.get("online_only_digest"), (op_name, est)
+
+            assert op_status == 409, (op_name, refusal)
+            assert refusal["error"]["code"] == "file_online_only"
+            assert refusal["online_only"]["files"] == ["genes_hg38.tsv"]
+            assert refusal["online_only"]["digest"] == est["online_only_digest"]
+            digests[op_name] = refusal["online_only"]["digest"]
+
+        # When --region overrides --gene, genes_hg38.tsv is not read or disclosed.
+        reg_status, reg_est = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "reads/subset",
+                "params": {
+                    "input": str(bam),
+                    "outdir": str(outdir),
+                    "fraction": 1.0,
+                    "region": "chr17:43044295-43125483",
+                    "gene": "BRCA1",
+                },
+            },
+        )
+        assert reg_status == 200
+        assert not any(
+            item["code"] == "input_online_only" for item in reg_est["diagnostics"]
+        )
+
+        # Approved execution succeeds end-to-end and reads only the disclosed file.
+        approved_path = (
+            f"/ops/reads/subset?wait=30&allow_online_only=1"
+            f"&online_only_digest={digests['reads/subset']}"
+        )
+        ok_status, job = client.request("POST", approved_path, cases[0][1])
+
+    read_worker_access(trace).assert_disclosed(paths=[genes_tsv])
+    assert ok_status == 200 and job["status"] == "succeeded", job
+    assert (outdir / "sample_subset.bam").is_file()
+
+
+@needs_tools("samtools")
+def test_2629_gene_operation_discloses_gene_maps_when_input_is_online_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2629 Class A: when the BAM input is also online-only, admission does not
+    read the BAM header and discloses candidate build gene maps without opens."""
+    reflib = tmp_path / "reflib"
+    genes_hg38 = _write_gene_map_tsv(reflib, "hg38")
+    genes_hg19 = _write_gene_map_tsv(reflib, "hg19")
+    bam = _gene_test_bam(tmp_path / "sample.bam")
+    _use_library(tmp_path, monkeypatch, reflib)
+    _offline(monkeypatch, bam, genes_hg38, genes_hg19)
+
+    with (
+        scoped_config(tmp_path / "config.toml"),
+        _serve(tmp_path, [tmp_path], network="off") as client,
+        record_consent_access() as admission_access,
+    ):
+        status, refusal = client.request(
+            "POST",
+            "/ops/reads/extract",
+            {"input": str(bam), "outdir": str(tmp_path / "out"), "gene": "BRCA1"},
+        )
+    admission_access.assert_disclosed(urls=[client.url + "/ops/reads/extract"])
+    assert status == 409 and refusal["error"]["code"] == "file_online_only"
+    assert set(refusal["online_only"]["files"]) >= {
+        "sample.bam",
+        "genes_hg38.tsv",
+        "genes_hg19.tsv",
+    }
+
+
+@needs_tools("bgzip", "tabix")
+def test_2629_info_gene_discloses_and_guards_online_only_transcripts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2629 Class B: info/gene discloses online-only transcripts_<build>.bed.gz
+    and .tbi at /v1/estimate and /v1/ops/info/gene, refuses in the worker without
+    approval (including before invoking tabix), and succeeds once approved."""
+    reflib = tmp_path / "reflib"
+    bed, tbi = _write_brca1_transcripts(reflib, "hg38")
+    _use_library(tmp_path, monkeypatch, reflib)
+    _offline(monkeypatch, bed, tbi)
+
+    # Worker guards refuse both read_transcripts (before tabix) and source_note.
+    with monkeypatch.context() as patch, execution_context.bound(server_job=True):
+        attempts = _forbid_reads(patch, {bed, tbi})
+        tabix_called = False
+
+        def fail_if_tabix(*_args: Any, **_kwargs: Any) -> Any:
+            nonlocal tabix_called
+            tabix_called = True
+            raise AssertionError(
+                "tabix must not be invoked for online-only transcripts"
+            )
+
+        patch.setattr(gene_models, "run_command", fail_if_tabix)
+        with pytest.raises(OnlineOnlyError, match="transcripts_hg38.bed.gz"):
+            gene_models.read_transcripts(bed, "chr17", 43044294, 43125483, "BRCA1")
+        with (
+            execution_context.bound(
+                approved_online_only=frozenset({execution_context.online_only_key(bed)})
+            ),
+            pytest.raises(OnlineOnlyError, match=r"transcripts_hg38\.bed\.gz\.tbi"),
+        ):
+            gene_models.read_transcripts(bed, "chr17", 43044294, 43125483, "BRCA1")
+        with pytest.raises(OnlineOnlyError, match="transcripts_hg38.bed.gz"):
+            gene_models.source_note(bed)
+        assert not tabix_called
+        assert attempts == []
+
+    params = {"gene": "BRCA1", "outdir": str(tmp_path / "out")}
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, online_only=[bed, tbi])
+    with (
+        scoped_config(tmp_path / "config.toml"),
+        _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
+    ):
+        with record_consent_access() as admission_access:
+            est_status, est = client.request(
+                "POST", "/estimate", {"op": "info/gene", "params": params}
+            )
+            op_status, refusal = client.request("POST", "/ops/info/gene", params)
+        admission_access.assert_disclosed(
+            urls=[client.url + "/estimate", client.url + "/ops/info/gene"]
+        )
+        assert est_status == 200, est
+        online_paths = {
+            item["path"]
+            for item in est["diagnostics"]
+            if item["code"] == "input_online_only"
+        }
+        assert {str(bed), str(tbi)} <= online_paths
+        assert op_status == 409 and refusal["error"]["code"] == "file_online_only"
+        assert set(refusal["online_only"]["files"]) == {
+            "transcripts_hg38.bed.gz",
+            "transcripts_hg38.bed.gz.tbi",
+        }
+        digest = refusal["online_only"]["digest"]
+        assert digest == est["online_only_digest"]
+
+        ok_status, job = client.request(
+            "POST",
+            f"/ops/info/gene?wait=30&full=1&allow_online_only=1&online_only_digest={digest}",
+            params,
+        )
+
+    read_worker_access(trace).assert_disclosed(paths=[bed, tbi])
+    assert ok_status == 200 and job["status"] == "succeeded", job
+    transcripts = job["result"]["details"]["transcripts"]
+    assert [item["accession"] for item in transcripts["items"]] == ["NM_007294"]
+    assert "refGene" in transcripts["source"]
+
+
+@needs_tools("bgzip", "tabix")
+def test_2629_info_gene_discloses_and_guards_online_only_transcript_tbi_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2629 Class B: when only transcripts_<build>.bed.gz.tbi is online-only,
+    admission discloses the .tbi, read_transcripts refuses before calling tabix,
+    and approving the .tbi lets info/gene succeed."""
+    reflib = tmp_path / "reflib"
+    bed, tbi = _write_brca1_transcripts(reflib, "hg38")
+    _use_library(tmp_path, monkeypatch, reflib)
+    _offline(monkeypatch, tbi)
+
+    with monkeypatch.context() as patch, execution_context.bound(server_job=True):
+        tabix_called = False
+
+        def fail_if_tabix(*_args: Any, **_kwargs: Any) -> Any:
+            nonlocal tabix_called
+            tabix_called = True
+            raise AssertionError("tabix must not be invoked for online-only .tbi")
+
+        patch.setattr(gene_models, "run_command", fail_if_tabix)
+        with pytest.raises(OnlineOnlyError, match=r"transcripts_hg38\.bed\.gz\.tbi"):
+            gene_models.read_transcripts(bed, "chr17", 43044294, 43125483, "BRCA1")
+        assert not tabix_called
+
+    params = {"gene": "BRCA1", "outdir": str(tmp_path / "out")}
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, online_only=[tbi])
+    with (
+        scoped_config(tmp_path / "config.toml"),
+        _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
+    ):
+        op_status, refusal = client.request("POST", "/ops/info/gene", params)
+        assert op_status == 409 and refusal["error"]["code"] == "file_online_only"
+        assert refusal["online_only"]["files"] == ["transcripts_hg38.bed.gz.tbi"]
+        digest = refusal["online_only"]["digest"]
+
+        ok_status, job = client.request(
+            "POST",
+            f"/ops/info/gene?wait=30&full=1&allow_online_only=1&online_only_digest={digest}",
+            params,
+        )
+
+    read_worker_access(trace).assert_disclosed(paths=[tbi])
+    assert ok_status == 200 and job["status"] == "succeeded", job
+    assert [
+        item["accession"] for item in job["result"]["details"]["transcripts"]["items"]
+    ] == ["NM_007294"]
+
+
+@needs_tools("samtools", "bgzip", "tabix")
+def test_2629_info_gene_discloses_transcripts_when_input_is_online_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2629 Class B: when info/gene's BAM input is online-only, admission does
+    not open the BAM header and discloses candidate build transcripts."""
+    reflib = tmp_path / "reflib"
+    bed38, tbi38 = _write_brca1_transcripts(reflib, "hg38")
+    bed19, tbi19 = _write_brca1_transcripts(reflib, "hg19")
+    bam = _gene_test_bam(tmp_path / "sample.bam")
+    _use_library(tmp_path, monkeypatch, reflib)
+    _offline(monkeypatch, bam, bed38, tbi38, bed19, tbi19)
+
+    with (
+        scoped_config(tmp_path / "config.toml"),
+        _serve(tmp_path, [tmp_path], network="off") as client,
+        record_consent_access() as admission_access,
+    ):
+        status, refusal = client.request(
+            "POST",
+            "/ops/info/gene",
+            {"gene": "BRCA1", "input": str(bam), "outdir": str(tmp_path / "out")},
+        )
+    admission_access.assert_disclosed(urls=[client.url + "/ops/info/gene"])
+    assert status == 409 and refusal["error"]["code"] == "file_online_only"
+    assert set(refusal["online_only"]["files"]) >= {
+        "sample.bam",
+        "transcripts_hg38.bed.gz",
+        "transcripts_hg38.bed.gz.tbi",
+        "transcripts_hg19.bed.gz",
+        "transcripts_hg19.bed.gz.tbi",
+    }

@@ -122,7 +122,7 @@ export function actionRoutes(context: RequestHandlerContext, resultPaths: Result
             return { ok: true };
         }),
         "/api/result/open": jsonRoute(context, async (body) => {
-            await openResultPath(requiredString(body, "path"), body.reveal === true, resultPaths, context.runProcess, context.bundleRoot);
+            await openResultPath(requiredString(body, "path"), body.reveal === true, resultPaths, context.bundleRoot, context.launchExternalProcess);
             return { ok: true };
         }),
         "/api/result/card": jsonRoute(context, async (body) => readResultCard(requiredString(body, "path"), resultPaths, context.bundleRoot)),

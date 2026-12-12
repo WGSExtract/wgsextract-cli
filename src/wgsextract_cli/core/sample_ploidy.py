@@ -5,6 +5,7 @@ assignment, so a man's chrY would get ploidy 0 (no calls at all).
 """
 
 import contextlib
+import re
 import subprocess
 import tempfile
 from collections.abc import Iterator
@@ -280,3 +281,117 @@ def sex_samples_args(
         yield [option, f.name]
     finally:
         Path(f.name).unlink(missing_ok=True)
+
+
+_SEX_LABELS = {
+    "male": "Male",
+    "m": "Male",
+    "xy": "Male",
+    "female": "Female",
+    "f": "Female",
+    "xx": "Female",
+}
+
+# Explicit 1-based inclusive chrX PAR1 and PAR2 intervals, keyed by exact primary X length.
+_CHRX_PAR_INTERVALS: dict[int, tuple[tuple[int, int], tuple[int, int]]] = {
+    155_270_560: ((60_001, 2_699_520), (154_931_044, 155_260_560)),  # GRCh37
+    156_040_895: ((10_001, 2_781_479), (155_701_383, 156_030_895)),  # GRCh38
+    154_259_566: ((1, 2_394_410), (153_925_835, 154_259_566)),  # T2T-CHM13v2.0
+}
+_X_ACCESSION_RE = re.compile(r"(?:NC_000023|CM000685|NC_060947|CP086568)\.\d+$")
+_Y_ACCESSION_RE = re.compile(r"(?:NC_000024|CM000686|NC_060948|CP086569)\.\d+$")
+_MT_ACCESSION_RE = re.compile(r"NC_012920\.\d+$")
+
+
+def ploidy_contig_kind(chrom: str) -> str:
+    """Normalize primary sex/mitochondrial contig names including RefSeq/GenBank accessions."""
+    key = strip_chr_prefix(chrom, ignore_case=True).upper()
+    if key in {"M", "MT"} or _MT_ACCESSION_RE.fullmatch(key):
+        return "M"
+    if key == "X" or _X_ACCESSION_RE.fullmatch(key):
+        return "X"
+    if key == "Y" or _Y_ACCESSION_RE.fullmatch(key):
+        return "Y"
+    return key
+
+
+def normalize_sex_label(value: str | None) -> str | None:
+    """Normalize a sex declaration to ``'Male'``, ``'Female'``, or ``None``."""
+    if value is None:
+        return None
+    return _SEX_LABELS.get(value.strip().lower())
+
+
+def expected_chrx_ploidy(
+    chrom: str,
+    pos: int,
+    x_length: int | None,
+    sex: str | None,
+) -> int | None:
+    """Expected ploidy at 1-based ``(chrom, pos)`` with explicit PAR1/PAR2 chrX handling.
+
+    Returns ``2`` for autosomes, female chrX, and loci inside explicit GRCh37/GRCh38/T2T
+    PAR1/PAR2 intervals; ``1`` for male non-PAR chrX (including coordinates outside PAR1/PAR2
+    outer boundaries) and mitochondrial contigs; ``0`` for female chrY; and ``None`` whenever
+    sex or PAR boundaries are unknown on a sex-dependent locus (never silently assuming
+    diploid on non-PAR chrX).
+    """
+    key = ploidy_contig_kind(chrom)
+    norm_sex = normalize_sex_label(sex)
+    if key == "M":
+        return 1
+    if key == "Y":
+        if norm_sex == "Male":
+            return 1
+        if norm_sex == "Female":
+            return 0
+        return None
+    if key != "X":
+        return 2
+    if norm_sex == "Female":
+        return 2
+    pars = _CHRX_PAR_INTERVALS.get(x_length) if x_length is not None else None
+    if pars is None:
+        return None
+    if any(lo <= pos <= hi for lo, hi in pars):
+        return 2
+    return 1 if norm_sex == "Male" else None
+
+
+def split_chrx_interval_by_par(
+    chrom: str,
+    start1: int,
+    end1: int,
+    x_length: int | None,
+) -> list[tuple[int, int, bool | None]]:
+    """Split a 1-based inclusive interval into explicit PAR1/PAR2 vs non-PAR segments.
+
+    Each item is ``(seg_start1, seg_end1, is_nonpar)`` where ``is_nonpar`` is:
+    - ``False`` for autosomes or loci inside explicit chrX PAR1/PAR2 intervals,
+    - ``True`` for chrX intervals outside both PAR1 and PAR2 (including pre-PAR1 and post-PAR2),
+    - ``None`` for chrX when ``x_length`` has no known PAR boundaries.
+    """
+    if ploidy_contig_kind(chrom) != "X":
+        return [(start1, end1, False)]
+    pars = _CHRX_PAR_INTERVALS.get(x_length) if x_length is not None else None
+    if pars is None:
+        return [(start1, end1, None)]
+    segments: list[tuple[int, int, bool | None]] = []
+    cursor = start1
+    for par_lo, par_hi in pars:
+        if cursor > end1:
+            break
+        if par_hi < cursor:
+            continue
+        if par_lo > end1:
+            break
+        if cursor < par_lo:
+            segments.append((cursor, min(end1, par_lo - 1), True))
+            cursor = par_lo
+        par_seg_hi = min(end1, par_hi)
+        if cursor <= par_seg_hi:
+            segments.append((cursor, par_seg_hi, False))
+            cursor = par_seg_hi + 1
+    if cursor <= end1:
+        segments.append((cursor, end1, True))
+    return segments

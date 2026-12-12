@@ -60,12 +60,14 @@ export function ancestryRows(metrics: Record<string, unknown>, view: AncestryVie
         return [];
       const lower = metrics[`${key}_lower`],
         upper = metrics[`${key}_upper`];
+      const interval: readonly [] | readonly [number, number] =
+        proportion(lower) && proportion(upper) && lower <= upper ? [lower, upper] : [];
       return [
         {
           key,
           label: key.slice(prefix.length).replaceAll("_", " "),
           share: value,
-          interval: proportion(lower) && proportion(upper) && lower <= upper ? [lower, upper] : [],
+          interval,
         },
       ];
     })

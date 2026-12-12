@@ -17,6 +17,7 @@ from wgsextract_cli.core.genome_library import (
     GENOME_CONFIG_NAME,
     apply_genome_selection,
     pair_stem,
+    read_genome_config,
 )
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.main import main
@@ -113,6 +114,23 @@ def test_a_broken_config_is_reported_with_its_path(library):
     (genome / GENOME_CONFIG_NAME).write_text("alignment = \n", encoding="utf-8")
 
     with pytest.raises(WGSExtractError, match="Failed to read .*genome-config.toml"):
+        _select("ken", command="info")
+
+
+def test_an_invalid_utf8_config_is_reported_with_its_path(library):
+    genome = _genome(library, "ken", "ken.bam")
+    config = genome / GENOME_CONFIG_NAME
+    config.write_bytes(b'alignment = "\xff"\n')
+
+    with pytest.raises(
+        WGSExtractError,
+        match=r"Failed to read .*genome-config\.toml: invalid UTF-8 at byte 14",
+    ):
+        read_genome_config(config)
+    with pytest.raises(
+        WGSExtractError,
+        match=r"Failed to read .*genome-config\.toml: invalid UTF-8 at byte 14",
+    ):
         _select("ken", command="info")
 
 

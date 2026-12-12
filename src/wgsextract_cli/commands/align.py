@@ -438,6 +438,7 @@ def align_bwa(
             index_suffixes=bwa_index_suffixes(aligner.memory_model)
             if aligner.staged
             else (),
+            sort_total_threads=job.sort_threads is not None,
         )
     except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
         raise WGSExtractError(f"{aligner.binary} alignment failed: {e}") from e

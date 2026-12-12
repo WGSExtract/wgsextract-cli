@@ -37,7 +37,7 @@ export function inputNames(paths: string[]) {
     });
     for (const names of suffixes) for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
     group.forEach((path, i) => {
-      const distinct = suffixes[i].find((name) => counts.get(name) === 1);
+      const distinct = suffixes[i]?.find((name) => counts.get(name) === 1);
       labels.set(path, distinct ?? path);
     });
   }

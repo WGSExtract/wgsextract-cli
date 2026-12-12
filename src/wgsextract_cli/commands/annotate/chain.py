@@ -35,6 +35,7 @@ from wgsextract_cli.commands.annotate.deleteriousness import (
 from wgsextract_cli.commands.annotate.gtex import (
     GTEX_PAIRS_TSV,
     GTEX_TSV,
+    grch38_reference,
     protect_output,
 )
 from wgsextract_cli.commands.annotate.population import (
@@ -738,9 +739,17 @@ def run_chain_annotate(
             if gtex_table is not None:
                 try:
                     publish_gtex(
-                        journal, source, input_file, final_out, gtex_table, sidecar,
-                        protect_sidecar, params.pairs, recoverable=params.continue_on_error,
-                    )  # fmt: skip
+                        journal,
+                        source,
+                        input_file,
+                        final_out,
+                        gtex_table,
+                        sidecar,
+                        protect_sidecar,
+                        params.pairs,
+                        recoverable=params.continue_on_error,
+                        reference=grch38_reference(lib),
+                    )
                 except GtexAnnotationError as error:
                     if not progress.recover("gtex", "gtex", error):
                         raise

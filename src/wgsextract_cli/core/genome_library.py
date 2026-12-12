@@ -196,6 +196,10 @@ def read_genome_config(config_path: Path) -> dict[str, Any]:
         return {}
     try:
         return read_toml(config_path)
+    except UnicodeDecodeError as e:
+        raise WGSExtractError(
+            f"Failed to read {config_path}: invalid UTF-8 at byte {e.start + 1}"
+        ) from e
     except (OSError, tomllib.TOMLDecodeError) as e:
         raise WGSExtractError(f"Failed to read {config_path}: {e}") from e
 

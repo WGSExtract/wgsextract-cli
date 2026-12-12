@@ -62,7 +62,7 @@
 <section class="guided-section" aria-labelledby="guided-proportions">
   <div class="guided-flex ancestry-heading">
     <h2 id="guided-proportions">{message("next.ui.guided.ancestryProportions.ancestry-proportions")}</h2>
-    {#if views.length > 1}
+    {#if views.length > 1 && views[0]}
       <Segmented
         label={message("next.ui.guided.ancestryProportions.level-of-detail")}
         options={views.map(([value, label]) => ({ value, label }))}

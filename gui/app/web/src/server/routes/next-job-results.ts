@@ -187,7 +187,7 @@ export async function serveNextJobResult(
         if (state !== "available") throw new HttpError(403, "This file is not available in the allowed folders.");
         signal.throwIfAborted();
         if (action === "source") return json(response, { path: checked.resolved });
-        await revealResultPath(checked.resolved, context.runProcess, context.bundleRoot);
+        await revealResultPath(checked.resolved, context.bundleRoot, context.launchExternalProcess);
         return json(response, { ok: true });
     }
     const files = [];

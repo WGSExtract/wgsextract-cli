@@ -137,7 +137,7 @@ test("#2289: New UI enforces fixed icon metaphors and two icon sizes (16 and 18)
     const source = readFileSync(file, "utf8");
     const lucideLocals = new Set<string>();
     for (const match of source.matchAll(/import\s*\{([^}]+)\}\s*from\s*["']@lucide\/svelte["']/gs)) {
-      const specs = match[1]
+      const specs = (match[1] ?? "")
         .split(",")
         .map((part) => part.trim())
         .filter(Boolean);
@@ -158,11 +158,12 @@ test("#2289: New UI enforces fixed icon metaphors and two icon sizes (16 and 18)
     }
     for (const match of source.matchAll(/<([A-Za-z][A-Za-z0-9_.]*)[^>]*\bsize=\{(\d+)\}/g)) {
       const [, tag, size] = match;
+      if (!tag || !size) continue;
       const isIcon = lucideLocals.has(tag) || tag === "WgseIcon" || /icon$/i.test(tag);
       if (isIcon && !allowedSizes.has(size)) badSizes.push(`${rel}: <${tag} size={${size}}>`);
     }
     for (const match of source.matchAll(/catalogIcon\([^)]*,\s*(\d+)\)/g)) {
-      if (!allowedSizes.has(match[1])) badSizes.push(`${rel}: catalogIcon size ${match[1]}`);
+      if (match[1] && !allowedSizes.has(match[1])) badSizes.push(`${rel}: catalogIcon size ${match[1]}`);
     }
   }
 

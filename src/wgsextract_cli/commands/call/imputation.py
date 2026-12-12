@@ -24,6 +24,7 @@ import itertools
 import logging
 import os
 import re
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -37,8 +38,9 @@ from wgsextract_cli.core.alignment.samtools_commands import (
     alignment_index,
     parse_memory,
 )
-from wgsextract_cli.core.artifact_facts import index_paths
+from wgsextract_cli.core.artifact_facts import index_paths, index_state
 from wgsextract_cli.core.atomic_output import safe_output
+from wgsextract_cli.core.bgzf import bgzip_command, is_bgzf
 from wgsextract_cli.core.chromosomes import has_chr_prefix, strip_chr_prefix
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
@@ -60,6 +62,10 @@ from wgsextract_cli.core.resource_estimates import (
     estimate_imputation,
     preflight_resources,
 )
+from wgsextract_cli.core.resource_policy import (
+    bcftools_thread_args,
+    split_pipeline_threads,
+)
 from wgsextract_cli.core.results import Scalar, current_result, warn
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import (
@@ -68,6 +74,7 @@ from wgsextract_cli.core.utils import (
     WGSExtractError,
     get_resource_defaults,
     get_resource_threads,
+    popen,
     run_command,
     run_pipeline,
 )
@@ -324,6 +331,22 @@ def beagle_command(prefix: Path) -> list[str]:
     return [str(java), "-jar", str(jars[-1])]
 
 
+def _has_usable_vcf_index(vcf: str, header: str) -> bool:
+    """Whether ``vcf`` is BGZF-compressed (VCF.GZ/BGZ or BCF) with a validated,
+    fresh sidecar index suitable for ``bcftools view -r``."""
+    path = Path(vcf)
+    kind = "bcf" if path.suffix.lower() == ".bcf" else "vcf"
+    try:
+        if not is_bgzf(vcf):
+            return False
+        state = index_state(vcf, kind, header)
+        if state is None or state.state != "ready" or state.path is None:
+            return False
+        return Path(state.path).stat().st_mtime_ns >= path.stat().st_mtime_ns
+    except (OSError, WGSExtractError):
+        return False
+
+
 def _beagle(
     params: CallImputeParams,
     sample: str,
@@ -371,6 +394,15 @@ def _beagle(
         raise UsageError(f"--memory: {e}") from e
     # Beagle's heap: the per-thread memory times the threads, in megabytes.
     heap = int(amount * (1024 if unit == "G" else 1) * int(threads))
+    select_flag = "-r" if _has_usable_vcf_index(vcf, header) else "-t"
+    if rename:
+        prep_read_t, _, _, _, prep_write_t = split_pipeline_threads(
+            threads, (1, 1, 1, 1, 3), caps=(None, 1, 1, 1, None)
+        )
+    else:
+        prep_read_t, _, _, prep_write_t = split_pipeline_threads(
+            threads, (1, 1, 1, 3), caps=(None, 1, 1, None)
+        )
     parts = []
     for panel in panels:
         bare = strip_chr_prefix(panel.chrom) if rename else panel.chrom
@@ -381,7 +413,16 @@ def _beagle(
         # Beagle wants one sample's biallelic genotypes and nothing else.
         run_pipeline(
             [
-                ["bcftools", "view", "-t", bare, *sample_args, "-Ou", vcf],
+                [
+                    "bcftools",
+                    "view",
+                    *bcftools_thread_args(prep_read_t),
+                    select_flag,
+                    bare,
+                    *sample_args,
+                    "-Ou",
+                    vcf,
+                ],
                 *([["bcftools", "annotate", "--rename-chrs", str(rename), "-Ou"]]
                   if rename else []),
                 ["bcftools", "norm", "-m", "-any", "-Ou"],
@@ -389,8 +430,16 @@ def _beagle(
                 # their replacement genotypes IMP rather than as chip calls.
                 ["bcftools", "view", "-m2", "-M2", "-v", "snps",
                  "-e", observed, "-Ou"],
-                ["bcftools", "annotate", "-x", "ID,INFO,^FORMAT/GT", "-Oz",
-                 "-o", str(gt)],
+                [
+                    "bcftools",
+                    "annotate",
+                    *bcftools_thread_args(prep_write_t),
+                    "-x",
+                    "ID,INFO,^FORMAT/GT",
+                    "-Oz",
+                    "-o",
+                    str(gt),
+                ],
             ],
             description=f"Preparing {panel.chrom} genotypes for Beagle",
         )  # fmt: skip
@@ -414,7 +463,7 @@ def _beagle(
         gt.unlink()
         part = work / f"{panel.chrom}.vcf.gz"
         run_command(
-            ["bcftools", "annotate", "-h", contig,
+            ["bcftools", "annotate", *bcftools_thread_args(threads), "-h", contig,
              "-a", panel.panel,
              "-c", "INFO/WGSE_PANEL_AC:=INFO/AC,INFO/WGSE_PANEL_AN:=INFO/AN",
              "-Oz", "-o", part,
@@ -445,6 +494,8 @@ def _label(
     params: CallImputeParams,
     work: Path,
     out: str,
+    *,
+    threads: str = "1",
 ) -> None:
     """Concatenate the chromosomes, mark imputed records INFO/IMP, and FILTER
     the low-confidence ones."""
@@ -452,7 +503,16 @@ def _label(
     header.write_text(
         _header_lines(tool, version, params), encoding="utf-8", newline="\n"
     )
-    concat = ["bcftools", "concat", "-Ou", *map(str, parts)]
+    concat_t, _, filter_t = split_pipeline_threads(
+        threads, (1, 1, 3), caps=(None, 1, None)
+    )
+    concat = [
+        "bcftools",
+        "concat",
+        *bcftools_thread_args(concat_t),
+        "-Ou",
+        *map(str, parts),
+    ]
     if tool == "GLIMPSE2":
         # Every GLIMPSE2 genotype is imputed: mark each chromosome's records.
         ranges = work / "imp.tsv"
@@ -461,7 +521,7 @@ def _label(
             encoding="utf-8",
             newline="\n",
         )
-        run_command(["bgzip", "-f", ranges])
+        run_command(bgzip_command("-f", str(ranges), threads=threads))
         run_command(["tabix", "-f", "-s1", "-b2", "-e3", f"{ranges}.gz"])
         annotate = ["bcftools", "annotate", "-h", str(header), "-a",
                     f"{ranges}.gz", "-c", "CHROM,FROM,TO,INFO/IMP", "-Ou"]  # fmt: skip
@@ -480,30 +540,48 @@ def _label(
         [
             concat,
             annotate,
-            ["bcftools", "filter", "-m", "+", "-s", LOW_CONFIDENCE, "-e", low,
-             "-Oz", "-o", out],
+            [
+                "bcftools",
+                "filter",
+                *bcftools_thread_args(filter_t),
+                "-m",
+                "+",
+                "-s",
+                LOW_CONFIDENCE,
+                "-e",
+                low,
+                "-Oz",
+                "-o",
+                out,
+            ],
         ],
         description="Labelling the imputed genotypes",
-    )  # fmt: skip
+    )
 
 
 def _summary(vcf: str) -> dict[str, Scalar]:
     imputed = low = nonref = 0
-    with tempfile.TemporaryFile(
-        encoding="utf-8", mode="w+t", dir=Path(vcf).parent
-    ) as rows:
-        run_command(
-            ["bcftools", "query", "-i", "INFO/IMP=1", "-f", "%FILTER\t[%GT]\n", vcf],
-            stdout=rows,
-        )
-        rows.seek(0)
-        for line in rows:
-            filt, gt = line.rstrip("\n").split("\t")
-            imputed += 1
-            if LOW_CONFIDENCE in filt.split(";"):
-                low += 1
-            elif "1" in gt:
-                nonref += 1
+    cmd = ["bcftools", "query", "-i", "INFO/IMP=1", "-f", "%FILTER\t[%GT]\n", vcf]
+    with tempfile.TemporaryFile() as err:
+        proc = popen(cmd, stdout=subprocess.PIPE, stderr=err, text=True)
+        assert proc.stdout is not None
+        try:
+            for line in proc.stdout:
+                filt, gt = line.rstrip("\n").split("\t")
+                imputed += 1
+                if LOW_CONFIDENCE in filt.split(";"):
+                    low += 1
+                elif "1" in gt:
+                    nonref += 1
+        except BaseException:
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
+            raise
+        if proc.wait() != 0:
+            err.seek(0)
+            detail = err.read().decode(errors="replace").strip()[-2000:]
+            raise WGSExtractError(f"Summarizing imputed variants failed: {detail}")
     return {
         "imputed_sites": imputed,
         "low_confidence_sites": low,
@@ -580,7 +658,7 @@ def run_impute(params: CallImputeParams) -> None:
             assert memory is not None and sample is not None
             parts, metrics = _beagle(params, sample, panels, threads, memory, work)
         with safe_output(out_vcf) as staged:
-            _label(parts, tool, version, params, work, staged)
+            _label(parts, tool, version, params, work, staged, threads=threads)
     ensure_vcf_indexed(out_vcf)
     metrics.update(
         tool=tool,

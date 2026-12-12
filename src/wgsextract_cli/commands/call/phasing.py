@@ -39,6 +39,10 @@ from wgsextract_cli.core.dependency_checks import (
     verify_dependencies,
 )
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
+from wgsextract_cli.core.resource_policy import (
+    bcftools_thread_args,
+    split_pipeline_threads,
+)
 from wgsextract_cli.core.results import Scalar, current_result, warn
 from wgsextract_cli.core.space_free_paths import (
     READS_INDEXES,
@@ -131,7 +135,9 @@ def _has_index(vcf: str) -> bool:
     return any(Path(vcf + ext).is_file() for ext in (".tbi", ".csi"))
 
 
-def prepare_vcf(vcf: str, sample: str, region: str | None, out: str) -> None:
+def prepare_vcf(
+    vcf: str, sample: str, region: str | None, out: str, *, threads: int = 1
+) -> None:
     """The sample's records (in ``region``), without any previous phasing,
     bgzipped and indexed."""
     from wgsextract_cli.core.vcf_samples import sample_file_args
@@ -143,6 +149,7 @@ def prepare_vcf(vcf: str, sample: str, region: str | None, out: str) -> None:
         select = bcftools_region_args(
             region, vcf=vcf, option="-r" if _has_index(vcf) else "-t"
         )
+    view_t, annotate_t = split_pipeline_threads(threads, (1, 3))
     # Old phase sets go: WhatsHap refuses GIAB's string PS, and either tool
     # would leave stale ones on the variants it doesn't phase.
     run_pipeline(
@@ -150,12 +157,22 @@ def prepare_vcf(vcf: str, sample: str, region: str | None, out: str) -> None:
             [
                 "bcftools",
                 "view",
+                *bcftools_thread_args(view_t),
                 *sample_file_args(Path(out).parent, sample),
                 *select,
                 "-Ou",
                 vcf,
             ],
-            ["bcftools", "annotate", "-x", "FORMAT/PS", "-Oz", "-o", out],
+            [
+                "bcftools",
+                "annotate",
+                *bcftools_thread_args(annotate_t),
+                "-x",
+                "FORMAT/PS",
+                "-Oz",
+                "-o",
+                out,
+            ],
         ],
         description="Preparing the VCF to phase",
     )
@@ -200,29 +217,51 @@ def run_whatshap(
 ) -> None:
     batches = contig_batches(vcf, threads)
     if not batches:
-        run_command(["bcftools", "view", "-Oz", "-o", out, vcf])
+        run_command(
+            ["bcftools", "view", *bcftools_thread_args(threads), "-Oz", "-o", out, vcf]
+        )
         return
     logging.info(
         f"Phasing {sum(map(len, batches))} contigs with WhatsHap in "
         f"{len(batches)} parallel batch(es)."
     )
-    parts = []
+    specs = []
     for i, contigs in enumerate(batches):
         part = str(Path(work, f"batch{i}.vcf.gz"))
         # A regions file, as `-r` can't parse contig names with ':' (HLA-*).
         regions = str(Path(work, f"batch{i}.regions.txt"))
         with open(regions, "w", encoding="utf-8", newline="\n") as f:
             f.writelines(f"{contig}\t1\t2147483647\n" for contig in contigs)
-        run_command(["bcftools", "view", "-R", regions, "-Oz", "-o", part, vcf])
-        parts.append((part, str(Path(work, f"batch{i}.phased.vcf.gz"))))
+        specs.append((regions, part, str(Path(work, f"batch{i}.phased.vcf.gz"))))
     env = _tool_env()
     cancelled = Event()
+    extract_t = max(1, threads // len(specs))
 
-    def phase(part: tuple[str, str]) -> None:
+    def phase(spec: tuple[str, str, str]) -> None:
+        regions, part, phased = spec
         if cancelled.is_set():
             return
         run_pipeline(
-            [whatshap_phase_command(part[0], reads, ref, sample, part[1])],
+            [
+                [
+                    "bcftools",
+                    "view",
+                    *bcftools_thread_args(extract_t),
+                    "-R",
+                    regions,
+                    "-Oz",
+                    "-o",
+                    part,
+                    vcf,
+                ]
+            ],
+            description="Splitting VCF batch for WhatsHap",
+            cancel_event=cancelled,
+        )
+        if cancelled.is_set():
+            return
+        run_pipeline(
+            [whatshap_phase_command(part, reads, ref, sample, phased)],
             stdin=subprocess.DEVNULL,
             env=env,
             description="WhatsHap phase",
@@ -230,8 +269,8 @@ def run_whatshap(
         )
 
     # A failed or interrupted batch stops the others rather than waiting on them.
-    with ContextThreadPoolExecutor(max_workers=len(parts)) as pool:
-        futures = [pool.submit(phase, part) for part in parts]
+    with ContextThreadPoolExecutor(max_workers=len(specs)) as pool:
+        futures = [pool.submit(phase, spec) for spec in specs]
         try:
             for future in completed(futures):
                 future.result()
@@ -240,9 +279,30 @@ def run_whatshap(
             for future in futures:
                 future.cancel()
             raise
-    concat = str(Path(work, "concat.bcf"))
-    run_command(["bcftools", "concat", "-Ob", "-o", concat, *(p for _in, p in parts)])
-    run_command(["bcftools", "sort", "-T", work, "-Oz", "-o", out, concat])
+    concat_t, sort_t = split_pipeline_threads(threads, (1, 3))
+    run_pipeline(
+        [
+            [
+                "bcftools",
+                "concat",
+                *bcftools_thread_args(concat_t),
+                "-Ou",
+                *(phased for _r, _p, phased in specs),
+            ],
+            [
+                "bcftools",
+                "sort",
+                *bcftools_thread_args(sort_t),
+                "-T",
+                work,
+                "-Oz",
+                "-o",
+                out,
+                "-",
+            ],
+        ],
+        description="Merging and sorting phased variants",
+    )
 
 
 def longphase_phase_command(
@@ -311,7 +371,9 @@ def run_longphase(
         raise WGSExtractError("LongPhase failed to produce a phased VCF.")
     # Its ##commandline names the links; record the real paths (#632).
     produced = restore_vcf_paths(produced, real_paths(links, paths), work)
-    run_command(["bcftools", "view", "-Oz", "-o", out, produced])
+    run_command(
+        ["bcftools", "view", *bcftools_thread_args(threads), "-Oz", "-o", out, produced]
+    )
 
 
 @dataclass(frozen=True)
@@ -448,7 +510,7 @@ def run_phase(params: CallPhaseParams) -> None:
         dir=scratch_parent(outdir), prefix=".wgse_phase_"
     ) as work:
         prepared = str(Path(work, "input.vcf.gz"))
-        prepare_vcf(vcf, sample, region, prepared)
+        prepare_vcf(vcf, sample, region, prepared, threads=threads)
         with safe_output(out_vcf) as staged:
             if phaser == "whatshap":
                 run_whatshap(prepared, reads, ref, sample, threads, work, staged)
@@ -542,9 +604,20 @@ def haplotag(
             )
         slim = str(Path(work, "phased.vcf.gz"))
         run_command(
-            ["bcftools", "annotate", "-x", "INFO,^FORMAT/GT,FORMAT/PS",
-             "-h", contigs, "-Oz", "-o", slim, vcf]
-        )  # fmt: skip
+            [
+                "bcftools",
+                "annotate",
+                *bcftools_thread_args(threads),
+                "-x",
+                "INFO,^FORMAT/GT,FORMAT/PS",
+                "-h",
+                contigs,
+                "-Oz",
+                "-o",
+                slim,
+                vcf,
+            ]
+        )
         ensure_vcf_indexed(slim)
         if len(regions) > 1:
             # LongPhase takes one region, and WhatsHap writes a read once per
@@ -554,7 +627,7 @@ def haplotag(
                 ["samtools", "view", "-M", "-b", "--reference", ref,
                  "-@", str(threads), "-o", subset, "--", reads, *regions]
             )  # fmt: skip
-            run_command(["samtools", "index", subset])
+            run_command(["samtools", "index", "-@", str(threads), subset])
             reads, regions = subset, []
         staged = str(Path(work, f"haplotagged{suffix}"))
         paths = (slim, reads, ref, work)
@@ -586,7 +659,7 @@ def haplotag(
             restore_cram_paths(staged, real_paths(links, paths), work)
         with staged_alignment_output(output) as candidate:
             move_file(staged, candidate)
-            run_command(["samtools", "index", candidate])
+            run_command(["samtools", "index", "-@", str(threads), candidate])
     current_result().add_output(output, "haplotagged_alignments")
 
 

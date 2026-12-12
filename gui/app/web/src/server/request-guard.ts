@@ -123,7 +123,7 @@ export function guardRequest(request: IncomingMessage, pathname: string, options
         }
     } else if (options.allowPublicAuth) {
         // Public remote-access auth endpoints still require Host, Origin, and JSON Content-Type checks.
-    } else if (options.remoteAccessSuppressed && hasSessionCookie(request)) {
+    } else if (options.remoteAccessSuppressed && hasRemoteSessionCookie(request)) {
         throw remoteAccessSuppressedError();
     } else if (options.remoteSession) {
         if (!isRemoteSessionAllowedRoute(request.method ?? "GET", pathname)) {
@@ -175,17 +175,24 @@ export function isLocalDesktopRequest(request: IncomingMessage) {
     if (isRemoteListenerRequest(request) || hasForwardedHeaders(request)) {
         return false;
     }
-    if (hasSessionCookie(request) && request.headers?.[apiTokenHeader] === undefined) {
-        return false;
-    }
     return hasLoopbackRequestHost(request) &&
         isNumericLoopback(request.socket.remoteAddress?.replace(/^::ffff:/i, "") ?? "") &&
         isNumericLoopback(request.socket.localAddress?.replace(/^::ffff:/i, "") ?? "");
 }
 
-/** True only for trusted loopback desktop requests without forwarded headers or a remote session cookie. */
+/**
+ * True when a request carries a `wgse_session` cookie on non-desktop traffic
+ * (remote listener, forwarded proxy traffic, or non-loopback host/socket).
+ * Browser cookies are port-agnostic across 127.0.0.1/localhost (RFC 6265 §8.5),
+ * so a cookie from another port must not classify loopback desktop traffic as remote.
+ */
+export function hasRemoteSessionCookie(request: IncomingMessage): boolean {
+    return !isLocalDesktopRequest(request) && hasSessionCookie(request);
+}
+
+/** True only for trusted loopback desktop requests (never remote-listener, forwarded, or non-loopback traffic). */
 export function isTrustedDesktopRequest(request: IncomingMessage) {
-    return !isRemoteListenerRequest(request) && !hasForwardedHeaders(request) && !hasSessionCookie(request) && isLocalDesktopRequest(request);
+    return !isRemoteListenerRequest(request) && !hasForwardedHeaders(request) && isLocalDesktopRequest(request);
 }
 
 export function requireLocalDesktopRequest(request: IncomingMessage) {

@@ -126,6 +126,7 @@
     async function next() {
       while (!active.signal.aborted && cursor < candidates.length) {
         const candidate = candidates[cursor++];
+        if (!candidate) continue;
         try {
           const signal = AbortSignal.any([active.signal, AbortSignal.timeout(30_000)]);
           const { ready, diagnostics } = await estimateCaller(candidate.cell.op, candidate.params, signal, {
@@ -253,7 +254,7 @@
             {@const offeredCells = caller.cells.filter(({ op }) => available.has(op))}
             {@const rows = offeredCells.flatMap(({ id }) => checks.get(id) ?? [])}
             {@const accelerated = caller.gpu && offeredCells[0]}
-            {@const callerLabel = `matrix-${caller.cells[0].id}`}
+            {@const callerLabel = `matrix-${caller.cells[0]?.id ?? caller.name}`}
             <tr>
               <th id={callerLabel} scope="row">{caller.name}</th>
               {#each columns as column (column)}

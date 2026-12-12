@@ -532,3 +532,65 @@ def test_several_regions_are_tagged_and_nothing_else(aligned, tmp_path, phaser):
     assert {n.split("\t")[0] for n in names} == {
         line.split("\t")[0] for line in overlapping.splitlines()
     }
+
+
+def test_2642_phasing_threads_and_piped_whatshap_sort(tmp_path, monkeypatch):
+    from wgsextract_cli.commands.call import phasing
+
+    def effective_bcftools_threads(cmd: list[str]) -> int:
+        return 1 + int(cmd[cmd.index("--threads") + 1]) if "--threads" in cmd else 1
+
+    pipes: list[list[list[str]]] = []
+    cmds: list[list[str]] = []
+
+    def fake_pipeline(stages, **_kw):
+        pipes.append([[str(c) for c in s] for s in stages])
+
+    def fake_command(cmd, **_kw):
+        cmds.append([str(c) for c in cmd])
+        return subprocess.CompletedProcess(cmd, 0, stdout="1\n", stderr="")
+
+    monkeypatch.setattr(phasing, "run_pipeline", fake_pipeline)
+    monkeypatch.setattr(phasing, "run_command", fake_command)
+    monkeypatch.setattr(phasing, "ensure_vcf_indexed", lambda _p: None)
+
+    phasing.prepare_vcf(
+        str(tmp_path / "in.vcf.gz"),
+        "HG002",
+        None,
+        str(tmp_path / "prepared.vcf.gz"),
+        threads=8,
+    )
+    view_cmd, ann_cmd = pipes[-1]
+    assert effective_bcftools_threads(view_cmd) == 2
+    assert effective_bcftools_threads(ann_cmd) == 6
+    assert sum(effective_bcftools_threads(s) for s in pipes[-1]) == 8
+
+    # Low budgets (1 or 2 across 2 stages) emit no extra worker threads.
+    phasing.prepare_vcf(
+        str(tmp_path / "in.vcf.gz"),
+        "HG002",
+        None,
+        str(tmp_path / "prepared2.vcf.gz"),
+        threads=2,
+    )
+    assert all("--threads" not in stage for stage in pipes[-1])
+
+    pipes.clear()
+    monkeypatch.setattr(phasing, "contig_batches", lambda _v, _t: [["chr1"], ["chr2"]])
+    phasing.run_whatshap(
+        str(tmp_path / "prepared.vcf.gz"),
+        str(tmp_path / "reads.bam"),
+        str(tmp_path / "ref.fa"),
+        "HG002",
+        8,
+        str(tmp_path),
+        str(tmp_path / "phased.vcf.gz"),
+    )
+    merge_stages = pipes[-1]
+    assert "concat" in merge_stages[0] and "-Ou" in merge_stages[0]
+    assert "sort" in merge_stages[1] and merge_stages[1][-1] == "-"
+    assert effective_bcftools_threads(merge_stages[0]) == 2
+    assert effective_bcftools_threads(merge_stages[1]) == 6
+    assert sum(effective_bcftools_threads(s) for s in merge_stages) == 8
+    assert not (tmp_path / "concat.bcf").exists()

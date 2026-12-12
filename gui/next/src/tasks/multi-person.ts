@@ -408,7 +408,7 @@ export function linkedFieldDrafts(op: string, library: Library, linkedFiles: rea
     for (const [index, id] of linkedFiles.slice(0, 2).entries()) {
       const entry = byId.get(id);
       const field = fields[index];
-      if (!entry || seen.has(id) || !compatibleFile(entry.file, op, field)) {
+      if (!field || !entry || seen.has(id) || !compatibleFile(entry.file, op, field)) {
         hasMissing = true;
         continue;
       }

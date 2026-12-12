@@ -799,3 +799,59 @@ def test_an_all_sites_vcf_keeps_its_calls_without_a_warning(family, tmp_path):
     assert rows["dad"]["called_sites_only"] == "false"
     assert _pairs(result)[frozenset(("dad", "kid"))]["relationship"] == "parent-child"
     assert _pairs(result)[frozenset(("dad", "stranger"))]["relationship"] == "unrelated"
+
+
+def test_2639_relate_vcf_preserves_dp1_heterozygous_call(tmp_path: Path) -> None:
+    """#2639: DP=1 (or single-read AD) 0/1 genotypes must stay 0/1 with non-zero
+    allele counts rather than rounding down to 0/0:0,0."""
+    from wgsextract_cli.commands.ancestry import _relate_vcf
+
+    sites_vcf = tmp_path / "sites.vcf"
+    sites_vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        '##INFO=<ID=AF,Number=A,Type=Float,Description="AF">\n'
+        "##contig=<ID=chr1,length=10000>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr1\t100\t.\tA\tG\t.\tPASS\tAF=0.5\n"
+        "chr1\t200\t.\tC\tT\t.\tPASS\tAF=0.5\n"
+        "chr1\t300\t.\tG\tA\t.\tPASS\tAF=0.5\n"
+        "chr1\t400\t.\tT\tC\t.\tPASS\tAF=0.5\n",
+        encoding="utf-8",
+    )
+    sites_gz = bgzip_index(sites_vcf)
+
+    sample_vcf = tmp_path / "sample.vcf"
+    sample_vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr1,length=10000>\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="GT">\n'
+        '##FORMAT=<ID=AD,Number=R,Type=Integer,Description="AD">\n'
+        '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="DP">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n"
+        "chr1\t100\t.\tA\tG\t30\tPASS\t.\tGT:AD:DP\t0/1:.:1\n"
+        "chr1\t200\t.\tC\tT\t30\tPASS\t.\tGT:AD:DP\t0/1:1,0:1\n"
+        "chr1\t300\t.\tG\tA\t30\tPASS\t.\tGT:AD:DP\t0/0:1,0:1\n"
+        "chr1\t400\t.\tT\tC\t30\tPASS\t.\tGT:AD:DP\t1/1:0,1:1\n",
+        encoding="utf-8",
+    )
+    sample_gz = bgzip_index(sample_vcf)
+    header = run_command(
+        [get_tool_path("bcftools"), "view", "-h", sample_gz], capture_output=True
+    ).stdout
+
+    out_gz, coverage = _relate_vcf.prepare(
+        sample_gz, header, sites_gz, tmp_path, ["S1"]
+    )
+    with gzip.open(out_gz, "rt", encoding="utf-8") as stream:
+        rows = [
+            line.rstrip("\n").split("\t") for line in stream if not line.startswith("#")
+        ]
+    by_pos = {row[1]: row[9] for row in rows}
+    assert by_pos == {
+        "100": "0/1:1,1",
+        "200": "0/1:1,1",
+        "300": "0/0:1,0",
+        "400": "1/1:0,1",
+    }
+    # Both DP=1 hets plus the 1/1 hom-alt count as non-reference sites (3 / 3.0 expected = 1.0).
+    assert coverage[0].ratio == pytest.approx(1.0)

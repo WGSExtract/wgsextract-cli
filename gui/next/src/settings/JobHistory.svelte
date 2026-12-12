@@ -50,7 +50,7 @@
 
   const usageText = $derived(
     usage
-      ? (new Intl.PluralRules(activeLocale()).select(usage.jobs) === "one" ? labels.usageOne : labels.usageMany)
+      ? ((new Intl.PluralRules(activeLocale()).select(usage.jobs) === "one" ? labels.usageOne : labels.usageMany) ?? "")
           .replace("%{count}", formatNumber(usage.jobs))
           .replace("%{size}", formatNumber(usage.bytes / bytesPerMiB, { maximumFractionDigits: 2 }))
       : checking
