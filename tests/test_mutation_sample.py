@@ -19,6 +19,12 @@ from scripts import mutation_sample
 from scripts.mutation_sample import ModuleScore, Mutant, compare
 
 
+@pytest.fixture(autouse=True)
+def _fast_child_pytest(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Child pytest runs execute tiny synthetic modules that only need built-in plugins.
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+
+
 def _process_is_alive(pid: int) -> bool:
     # A dead descendant can retain its PID until its new parent reaps it.
     try:

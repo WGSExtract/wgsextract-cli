@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from scripts.ci_changes import documentation_targets, queue_test_targets, routes
+from scripts.ci_dependency_fanout import report
 from scripts.ci_optional_tools import routed_suites
 from scripts.ci_select_replay import failed_test_files
 from scripts.ci_select_tests import (
@@ -31,6 +32,24 @@ from scripts.ci_test_tiers import shared_fake_data
 from tests.ci_routing_helpers import run_router
 
 CI_POLICY = True
+
+
+def test_dependency_fanout_reports_per_module_selection(tmp_path: Path) -> None:
+    files = {
+        "src/wgsextract_cli/__init__.py": "",
+        "src/wgsextract_cli/used.py": "",
+        "src/wgsextract_cli/unused.py": "",
+        "tests/test_client.py": "import wgsextract_cli.used",
+        "tests/test_independent.py": "",
+    }
+    for name, text in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    output = report(tmp_path, top=5)
+    assert "Test fan-out: median 1; p90 1" in output
+    assert "wgsextract_cli.used\t1\t2" in output
+    assert "wgsextract_cli.unused\t0\t2" in output
 
 
 @pytest.mark.parametrize(
@@ -409,6 +428,69 @@ def test_914_finite_startup_registry_reaches_lazy_command(tmp_path: Path) -> Non
     assert select_tests(
         ["src/wgsextract_cli/commands/extract.py"], repository=root
     ) == ["tests/test_main.py"]
+
+
+def test_2606_api_facade_selects_consumers_of_eager_star_imports(
+    tmp_path: Path,
+) -> None:
+    app = "src/wgsextract_cli/api"
+    root = repository(
+        tmp_path,
+        {
+            f"{app}/__init__.py": (
+                "from typing import TYPE_CHECKING\nfrom importlib import import_module\n"
+                "if TYPE_CHECKING:\n    from ._public import *\n"
+                'def __getattr__(name):\n    return getattr(import_module("._public", __package__), name)\n'
+            ),
+            f"{app}/_public.py": "from ._exports.red import *\nfrom ._exports.blue import *",
+            f"{app}/_exports/red.py": "from ..red import Red as Red",
+            f"{app}/_exports/blue.py": "from ..blue import Blue as Blue",
+            f"{app}/red.py": "class Red: pass",
+            f"{app}/blue.py": "raise ImportError('broken eager re-export')",
+            "tests/test_red.py": "from wgsextract_cli.api import Red",
+            "tests/test_other.py": "import json",
+        },
+    )
+    assert select_tests([f"{app}/blue.py"], repository=root) == ["tests/test_red.py"]
+
+
+def test_2606_selector_keeps_subprocess_dependencies_for_mutated_argv(
+    tmp_path: Path,
+) -> None:
+    app = "src/wgsextract_cli"
+    root = repository(
+        tmp_path,
+        {
+            f"{app}/main.py": "from .cli.parser import build_parser",
+            f"{app}/cli/parser.py": "from ..commands.registry import COMMAND_MODULES",
+            f"{app}/commands/registry.py": (
+                "from importlib import import_module\n"
+                "class CommandRegistration:\n"
+                " def register(self):\n"
+                '  import_module(f"wgsextract_cli.cli.registration.{self.module}")\n'
+                'COMMAND_MODULES = tuple(CommandRegistration(name) for name in ("red", "blue"))'
+            ),
+            **{
+                f"{app}/cli/registration/{group}.py": (
+                    "from wgsextract_cli.cli._lazy import command_handler\n"
+                    f'cmd = command_handler("wgsextract_cli.commands.{group}", "run")'
+                )
+                for group in ("red", "blue")
+            },
+            f"{app}/commands/red.py": "",
+            f"{app}/commands/blue.py": "",
+            "tests/test_cli.py": (
+                "import subprocess, sys\n"
+                'args = [sys.executable, "-m", "wgsextract_cli", "red"]\n'
+                'args[-1] = "blue"\n'
+                "subprocess.run(args, check=True)\n"
+            ),
+            "tests/test_other.py": "import json",
+        },
+    )
+    assert select_tests([f"{app}/commands/blue.py"], repository=root) == [
+        "tests/test_cli.py"
+    ]
 
 
 def test_914_dynamic_relative_import_uses_explicit_package(tmp_path: Path) -> None:

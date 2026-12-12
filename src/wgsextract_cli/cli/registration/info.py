@@ -45,7 +45,7 @@ CERTIFICATION = {
     "info chip": tested(
         _REVIEWED,
         "test_microarray_revisions.py",
-        "Chip revision identification and listing checked on fixture kits.",
+        "Chip revision identification and listing checked on fixture microarray files.",
     ),
 }
 

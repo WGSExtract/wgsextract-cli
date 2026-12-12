@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO
 
+from wgsextract_cli.core.online_only import indexed_fasta_read, reference_read
 from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_confidence import SYMBOLIC_REFERENCE_ALTS
@@ -645,12 +646,14 @@ def gvcf_to_diploid_fasta(
         if not fai_path.is_file():
             from wgsextract_cli.core.fasta_index import build_fasta_indexes
 
-            build_fasta_indexes(ref_path)
-        ref_contigs = [
-            line.split("\t", 1)[0]
-            for line in fai_path.read_text(encoding="utf-8").splitlines()
-            if line.strip()
-        ]
+            with indexed_fasta_read(ref_path):
+                build_fasta_indexes(ref_path)
+        with reference_read(fai_path):
+            ref_contigs = [
+                line.split("\t", 1)[0]
+                for line in fai_path.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
         ref_to_vcf: dict[str, str] = {}
         skipped_vcf: list[str] = []
         for vc in vcf_contigs:

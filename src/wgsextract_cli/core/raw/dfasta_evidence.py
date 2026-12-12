@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 from wgsextract_cli.core.atomic_output import safe_output
 from wgsextract_cli.core.chromosomes import match_chromosome_name, strip_chr_prefix
 from wgsextract_cli.core.fasta_index import build_fasta_indexes
+from wgsextract_cli.core.online_only import indexed_fasta_read
 from wgsextract_cli.core.operation_signals import checkpoint
 from wgsextract_cli.core.pgs_inputs import check_build
 from wgsextract_cli.core.reference_evidence import Interval, Provenance, Span, State
@@ -299,7 +300,8 @@ def extract_dfasta_region_vcf(
         ref_p.name.lower().endswith((".gz", ".bgz"))
         and not Path(f"{ref_p}.gzi").is_file()
     ):
-        build_fasta_indexes(ref_p)
+        with indexed_fasta_read(ref_p):
+            build_fasta_indexes(ref_p)
 
     out_path = Path(out_vcf_gz)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -337,19 +339,20 @@ def extract_dfasta_region_vcf(
                         cols[9] = "1"
                     dst.write("\t".join(cols) + "\n")
             part_gz = work / f"part_{idx}.vcf.gz"
-            run_command(
-                [
-                    "bcftools",
-                    "norm",
-                    "-f",
-                    str(ref_p),
-                    "-Oz",
-                    "-o",
-                    str(part_gz),
-                    str(var_vcf),
-                ],
-                capture_output=True,
-            )
+            with indexed_fasta_read(ref_p):
+                run_command(
+                    [
+                        "bcftools",
+                        "norm",
+                        "-f",
+                        str(ref_p),
+                        "-Oz",
+                        "-o",
+                        str(part_gz),
+                        str(var_vcf),
+                    ],
+                    capture_output=True,
+                )
             ensure_vcf_indexed(str(part_gz))
             part_vcfs.append(part_gz)
 
@@ -385,7 +388,8 @@ def extract_dfasta_pgx_gvcf(
         ref_p.name.lower().endswith((".gz", ".bgz"))
         and not Path(f"{ref_p}.gzi").is_file()
     ):
-        build_fasta_indexes(ref_p)
+        with indexed_fasta_read(ref_p):
+            build_fasta_indexes(ref_p)
 
     regions: list[str] = []
     with open(regions_bed, encoding="utf-8") as fh:

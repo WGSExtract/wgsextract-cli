@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import io
 import json
+import os
 import shutil
 import subprocess
 from collections.abc import Callable
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any
 
@@ -17,13 +20,26 @@ from scripts import output_contract_surface as surface
 from scripts import output_contracts as contracts
 from scripts.output_contract_surface import Finding
 from tests.htslib_helpers import needs_htslib, sam_to_bam
-from tests.smoke_utils import run_cli
 from tests.test_trio_vcfs import _trio
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
+from wgsextract_cli.main import main as wgse_main
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMAS = "src/wgsextract_cli/assets/schemas"
 RESULT = f"{SCHEMAS}/wgsextract.result.1.schema.json"
+
+
+def _run_cli_in_process(argv: list[str]) -> tuple[int, str, str]:
+    out = io.StringIO()
+    err = io.StringIO()
+    rc = 0
+    with redirect_stdout(out), redirect_stderr(err):
+        try:
+            wgse_main(argv)
+        except SystemExit as exc:
+            rc = exc.code if isinstance(exc.code, int) else 1
+    return rc, out.getvalue(), err.getvalue()
 
 
 @pytest.fixture(scope="module")
@@ -53,7 +69,18 @@ def template(tmp_path_factory: pytest.TempPathFactory) -> Path:
 @pytest.fixture
 def repo(template: Path, tmp_path: Path) -> Path:
     root = tmp_path / "repo"
-    shutil.copytree(template, root)
+    shutil.copytree(template / "contracts", root / "contracts")
+    shutil.copytree(template / "docs", root / "docs")
+    src_dst = root / "src/wgsextract_cli"
+    if os.name == "nt":
+        shutil.copytree(template / "src/wgsextract_cli", src_dst)
+        return root
+    src_dst.mkdir(parents=True)
+    for child in (template / "src/wgsextract_cli").iterdir():
+        if child.name == "assets":
+            shutil.copytree(child, src_dst / "assets")
+        else:
+            (src_dst / child.name).symlink_to(child, target_is_directory=child.is_dir())
     return root
 
 
@@ -624,6 +651,7 @@ def test_1180_a_later_release_cannot_bootstrap_its_own_tiers(repo: Path) -> None
 
 
 @needs_htslib
+@pytest.mark.usefixtures("reuse_tool_versions")
 def test_1180_real_outputs_of_every_stable_role_producer_meet_the_baseline(
     tmp_path: Path,
 ) -> None:
@@ -640,7 +668,7 @@ def test_1180_real_outputs_of_every_stable_role_producer_meet_the_baseline(
             region="mt", input=bam, outdir=tmp_path / "api", threads=1
         )
     ).to_dict()
-    rc, stdout, stderr = run_cli(
+    rc, stdout, stderr = _run_cli_in_process(
         [
             "reads",
             "extract",
@@ -670,7 +698,7 @@ def test_1180_real_outputs_of_every_stable_role_producer_meet_the_baseline(
             outdir=tmp_path / "trio",
         )
     ).to_dict()
-    rc, stdout, stderr = run_cli(
+    rc, stdout, stderr = _run_cli_in_process(
         ["vcf", "filter", "--vcf-input", child, "--expr", "QUAL>30"]
         + ["--outdir", str(tmp_path / "filter"), "--json"]
     )

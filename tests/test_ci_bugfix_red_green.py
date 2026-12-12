@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import atexit
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -119,27 +122,44 @@ def test_2290_run_pytest_keeps_junit_ids_under_symlinked_root(tmp_path: Path) ->
     assert result.passed == {("tests.test_sample", "test_sample")}
 
 
+_FIXTURE_REPO_TEMPLATE: tuple[Path, str] | None = None
+
+
+@pytest.fixture(autouse=True)
+def _fast_child_pytest(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Child pytest runs execute tiny synthetic demo repos that only need built-in plugins.
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+
+
 def _make_fixture_repo(tmp_path: Path) -> tuple[Path, str]:
+    global _FIXTURE_REPO_TEMPLATE
+    if _FIXTURE_REPO_TEMPLATE is None or not _FIXTURE_REPO_TEMPLATE[0].is_dir():
+        template_root = Path(tempfile.mkdtemp(prefix="bugfix-fixture-template-"))
+        atexit.register(shutil.rmtree, template_root, ignore_errors=True)
+        template = template_root / "fixture-repo"
+        template.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q"], cwd=template, check=True)
+        _write_files(
+            template,
+            {
+                "src/demo/__init__.py": "",
+                "src/demo/calc.py": (
+                    "def add(a: int, b: int) -> int:\n"
+                    "    return a - b  # intentional bug on merge-base\n"
+                ),
+                "tests/test_calc.py": (
+                    "from demo.calc import add\n"
+                    "\n"
+                    "def test_zero_identity():\n"
+                    "    assert add(5, 0) == 5\n"
+                ),
+            },
+        )
+        base_sha = _commit(template, "base with bug")
+        _FIXTURE_REPO_TEMPLATE = (template, base_sha)
+    template, base = _FIXTURE_REPO_TEMPLATE
     repo = tmp_path / "fixture-repo"
-    repo.mkdir(parents=True)
-    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
-    _write_files(
-        repo,
-        {
-            "src/demo/__init__.py": "",
-            "src/demo/calc.py": (
-                "def add(a: int, b: int) -> int:\n"
-                "    return a - b  # intentional bug on merge-base\n"
-            ),
-            "tests/test_calc.py": (
-                "from demo.calc import add\n"
-                "\n"
-                "def test_zero_identity():\n"
-                "    assert add(5, 0) == 5\n"
-            ),
-        },
-    )
-    base = _commit(repo, "base with bug")
+    shutil.copytree(template, repo)
     return repo, base
 
 

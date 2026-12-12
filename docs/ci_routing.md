@@ -565,11 +565,14 @@ st_ctime_ns]` for its verified inputs and hs38 FASTA indexes in
 
 Keep owner PRs in draft while reviewing. Run the scoped local preflight, batch
 fixes, and finish the review of the current pushed SHA before requesting
-certification. Review is settled when the current-head review is complete, no
-newer review is pending, all actionable threads are handled, and no required
-approval is outstanding. The review-start-timeout exception requires a clean
-independent review and a readiness note. Do not certify each round. Attempt each
-eligible layer once on that head, reuse only valid evidence for that SHA, and
+certification. Use the single automatic Copilot round or record a local review
+of that head. Read the diff and map every finding to a fix or a recorded decline.
+If no substantive review completed on an earlier head, including when Copilot
+never finished, the local review must be substantive. Fix verification covers
+only already-reviewed scope; review new scope substantively and keep independent
+review for risky content. Handle all actionable threads and obtain any required
+approvals. Do not certify each round. Attempt each eligible layer once on that
+head, reuse only valid evidence for that SHA, and
 cancel stale work. Do not refresh a mergeable PR merely because main advanced.
 If a necessary fix or refresh changes the SHA, return to draft and settle review
 again before certification or a new ready matrix.

@@ -10,14 +10,16 @@ import os
 import random
 import shutil
 import sys
+from functools import cache
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
+from tests.fakes.in_process_callers import install_in_process_caller_fakes
 from tests.fakes.parabricks import FakeParabricks
 from tests.htslib_helpers import (
     needs_tools,
-    run_wgsextract,
     snp_sample,
     soft_mask_reference,
     vcf_body,
@@ -25,7 +27,9 @@ from tests.htslib_helpers import (
     write_fasta,
     write_read_pairs,
 )
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
+from wgsextract_cli.cli.parser import build_parser, parse_args
 from wgsextract_cli.commands.vcf import deepvariant
 from wgsextract_cli.commands.vcf.deepvariant_pipeline import models
 from wgsextract_cli.core import native_support, parabricks
@@ -36,6 +40,24 @@ from wgsextract_cli.core.utils import (
     WGSExtractError,
     run_command,
 )
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@pytest.fixture(autouse=True)
+def _fast_caller_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_in_process_caller_fakes(monkeypatch)
+
+
+@cache
+def _cli_parser() -> tuple[Any, Any]:
+    return build_parser(lazy=True)
+
+
+def run_wgsextract(*argv: str) -> None:
+    args, _ = parse_args(*_cli_parser(), list(argv))
+    args.func(args)
+
 
 posix_only = pytest.mark.skipif(
     sys.platform == "win32", reason="Parabricks runs on Linux; fakes run by shebang"

@@ -37,7 +37,7 @@ def generate(
     cancel: CancelToken | None = None,
     check: bool = True,
 ) -> CommandResult:
-    """Generate the kits; each output carries its marker tallies in ``metrics``."""
+    """Generate the microarray files; each output carries its marker tallies in ``metrics``."""
     from wgsextract_cli.commands.microarray import run_microarray
 
     return execute(

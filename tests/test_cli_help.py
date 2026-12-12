@@ -210,6 +210,7 @@ def test_help_all_json_is_a_versioned_command_index(capsys, entries):
         ["--help"],
         ["--version"],
         ["help", "--all", "--json"],
+        ["help", "--all", "--json", "--full"],
         ["info", "--help"],
         ["serve", "--help"],
         ["help", "serve"],
@@ -232,6 +233,7 @@ import runpy
 import sys
 
 preloaded = set(sys.modules)
+import wgsextract_cli.main
 argv = {argv!r}
 with contextlib.redirect_stdout(io.StringIO()):
     if argv is None:
@@ -244,13 +246,14 @@ with contextlib.redirect_stdout(io.StringIO()):
         except SystemExit as error:
             assert error.code == 0, error.code
 heavy = {{"numpy", "pandas", "polars", "scipy", "jsonschema", "pyarrow", "psutil"}}
+command_metadata = {{
+    "_advanced_options", "_certification", "_command_needs", "_help_catalog",
+    "_help_topics", "_messages", "registry",
+}}
 implementations = {{
-    "wgsextract_cli.commands.ancestry.admixture",
     "wgsextract_cli.core.ancestry",
     "wgsextract_cli.core.ancestry_reference",
-    "wgsextract_cli.commands.health.pgs",
     "wgsextract_cli.core.pgs",
-    "wgsextract_cli.commands.call.imputation",
     "wgsextract_cli.server",
 }}
 if argv in (
@@ -281,9 +284,13 @@ if argv in (["--help"], ["--version"]):
     }})
 if argv == ["info", "--help"]:
     implementations.update({{"wgsextract_cli.api.vcf", "wgsextract_cli.api._public"}})
+if argv == ["help", "--all", "--json", "--full"]:
+    implementations.add("wgsextract_cli.api._public")
 print(json.dumps(sorted(
     name for name in sys.modules.keys() - preloaded
     if name.split(".")[0] in heavy or name in implementations
+    or (name.startswith("wgsextract_cli.commands.")
+        and name.split(".")[2] not in command_metadata)
 )))
 """
     if argv == ["help", "--all", "--json"]:

@@ -266,6 +266,7 @@ class Params:
 
     COMMAND: ClassVar[str] = ""
     CLI_COMMAND: ClassVar[str] = ""
+    CLI_INPUT_SCHEMA: ClassVar[bool] = True
     # Field name -> (group ID, fallback label, order in group, advanced).
     UI_FIELDS: ClassVar[Mapping[str, tuple[str, str, int, bool]]] = {}
     UI_INPUT_ALTERNATIVES: ClassVar[tuple[tuple[str, ...], ...]] = ()

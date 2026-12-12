@@ -7,6 +7,7 @@ from pathlib import Path
 
 from wgsextract_cli.core.chromosomes import match_chromosome_name
 from wgsextract_cli.core.command_messages.lineage import SYSTEM_MESSAGES
+from wgsextract_cli.core.online_only import indexed_fasta_read
 from wgsextract_cli.core.raw._io import InsertionContig, write_wrapped_sequence
 from wgsextract_cli.core.raw.diploid_codes import (
     DIPLOID_FASTA_FORMAT_VERSION,
@@ -73,7 +74,8 @@ def dfasta_mt_vcf(
     origin = {CHM13_CHRM_MD5: CHM13_CHRM, RCRS_MD5: "rCRS"}.get(mt_md5 or "")
     ref_mt: str | None = None
     if ref_arg is not None and ref_arg.is_file():
-        ref_mt = fasta_mito(str(ref_arg), chr_m)
+        with indexed_fasta_read(ref_arg):
+            ref_mt = fasta_mito(str(ref_arg), chr_m)
         called_on = mito_origin(ref_mt) if ref_mt else None
         if origin and origin != called_on and (called_on or origin == CHM13_CHRM):
             actual = f"is {called_on}" if called_on else "isn't"

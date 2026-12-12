@@ -193,8 +193,8 @@ SVD_PANEL_SUFFIXES = (".UD", ".mu", ".bed", ".V")
 @dataclass(frozen=True, kw_only=True)
 class QcContaminationParams(Params):
     """Estimate how much of a BAM/CRAM's DNA comes from another person
-    (FREEMIX) with VerifyBamID2 at 1000 Genomes sites (GRCh37/hg19 or
-    GRCh38). Writes ``<stem>.contamination.selfSM`` and ``.Ancestry``.
+    (FREEMIX) with VerifyBamID2 at 1000 Genomes sites (build 37 or
+    build 38). Writes ``<stem>.contamination.selfSM`` and ``.Ancestry``.
     Metrics: ``freemix``, ``freemix_sites``, ``freemix_depth`` and the
     ancestry PCs; recorded as the sample's ``contamination`` fact. Optional
     (``pixi install -e verifybamid2``); not on Windows."""
@@ -202,7 +202,7 @@ class QcContaminationParams(Params):
     COMMAND = "qc contamination"
 
     input: Path = input_param(
-        "Indexed BAM or CRAM aligned to GRCh37/hg19 or GRCh38.",
+        "Indexed BAM or CRAM aligned to build 37 or build 38.",
         "--input (a BAM or CRAM file) is required.",
     )
     ref: Path | None = ref_param()

@@ -1201,7 +1201,7 @@
 "next.data.field.exclude-filtered" = "Excluir chamadas filtradas"  # i18n-source-hash:33350998
 "next.data.field.expected" = "Token de confirmação de remoção"  # i18n-source-hash:16ea5588
 "next.data.field.export-formats" = "Formatos de exportação"  # i18n-source-hash:e7ad804f
-"next.data.field.export-formats-help" = "Exportar, se quiser, estilos de fornecedor ou modelos de chip específicos do kit mesclado."  # i18n-source-hash:be3c11c3
+"next.data.field.export-formats-help" = "Exportar, se quiser, estilos de fornecedor ou modelos de chip específicos do arquivo de microarray mesclado."  # i18n-source-hash:c422a2b2
 "next.data.field.extracted-read-1-help" = "Um FASTQ da leitura 1 já extraído da entrada, alinhado em vez de extraí-lo novamente."  # i18n-source-hash:e79fc63c
 "next.data.field.fake-data-types" = "Tipos de arquivo a gerar"  # i18n-source-hash:9cbd47c3
 "next.data.field.file" = "Arquivos a remover"  # i18n-source-hash:0b87e7f1
@@ -1215,7 +1215,7 @@
 "next.data.field.full-size" = "Comprimentos completos dos cromossomos"  # i18n-source-hash:eb3bb49a
 "next.data.field.gene-annotation-build" = "Build da anotação de genes"  # i18n-source-hash:19fb3a23
 "next.data.field.gene-annotation-build-help" = "Usado quando nenhuma entrada indica seu build. Deixe em branco para GRCh38."  # i18n-source-hash:5ba03694
-"next.data.field.gene-map-help" = "Digite um símbolo de gene, como BRCA1. O mapa de genes cobre apenas GRCh37 (hg19) e GRCh38, e a região tem prioridade quando ambos são definidos."  # i18n-source-hash:3198529e
+"next.data.field.gene-map-help" = "Digite um símbolo de gene, como BRCA1. O mapa de genes cobre apenas build 37 e build 38, e a região tem prioridade quando ambos são definidos."  # i18n-source-hash:e98e6923
 "next.data.field.gene-vcf-help" = "O VCF da amostra cujas variantes neste gene são listadas. VCFs anotados acrescentam mais colunas."  # i18n-source-hash:6198fdc0
 "next.data.field.generated" = "Marcar como arquivos gerados"  # i18n-source-hash:0a3c6e12
 "next.data.field.genome" = "Genoma de referência"  # i18n-source-hash:cb257f73
@@ -1267,7 +1267,7 @@
 "next.data.field.memory" = "Memória por thread"  # i18n-source-hash:ece90dc3
 "next.data.field.method" = "Método de transferência"  # i18n-source-hash:a7c355a9
 "next.data.field.methylation-build-help" = "O build da entrada e do FASTA de referência."  # i18n-source-hash:b0a5f0c8
-"next.data.field.microarray-formats-help" = "Escolha os formatos de kit de microarray a gerar."  # i18n-source-hash:3a15532b
+"next.data.field.microarray-formats-help" = "Escolha os formatos de microarray a gerar."  # i18n-source-hash:7c34b226
 "next.data.field.microarray-min-gq-help" = "Deixar em branco genótipos de baixa confiança. Um marcador sem qualidade de genótipo também fica em branco; 0 desativa isso."  # i18n-source-hash:54d52cd8
 "next.data.field.microarray-ploidy-file-help" = "Usado ao chamar a partir de um BAM ou CRAM. Builds diferentes de GRCh37 e GRCh38 precisam de um, exceto o CHM13, que usa o próprio e não aceita outro."  # i18n-source-hash:91b229d1
 "next.data.field.mimalloc" = "Alocador CRAM do Windows"  # i18n-source-hash:c27ee926
@@ -2365,7 +2365,7 @@
 "next.guided.hirisplex.predictions" = "Os resultados da calculadora são previsões, não diagnósticos. O WGS Extract não faz previsões."  # i18n-source-hash:dde9052e
 "next.guided.hirisplex.saved" = "Exportação HIrisPlex-S salva"  # i18n-source-hash:a0e035bd
 "next.guided.hirisplex.selectedSampleHistory" = "Se você informar uma amostra do VCF, encontre a exportação em Trabalhos."  # i18n-source-hash:51c3335a
-"next.guided.hirisplex.sourceHint" = "Caminho completo para um arquivo BAM, CRAM, VCF, BCF, dFASTA ou de teste de DNA"  # i18n-source-hash:1b20e6bb
+"next.guided.hirisplex.sourceHint" = "Caminho completo para um arquivo BAM, CRAM, VCF, BCF, dFASTA ou de microarray"  # i18n-source-hash:3e46c3a2
 "next.guided.hirisplex.vcfLimit" = "A profundidade só é verificada quando está no arquivo. Para um bloco de referência gVCF, a exportação precisa da profundidade mínima do bloco (MIN_DP), não da profundidade de um único ponto."  # i18n-source-hash:d0a1971a
 "next.intake.addItems.one" = "Adicionar %{count} item"  # i18n-source-hash:0b7e47f1
 "next.intake.addItems.other" = "Adicionar %{count} itens"  # i18n-source-hash:a8c5a832
@@ -2894,7 +2894,7 @@
 "next.learn.glossary.cyp2d6.term" = "CYP2D6"  # i18n-ignore
 "next.learn.glossary.dante.alias1" = "Dante"  # i18n-ignore
 "next.learn.glossary.dante.alias2" = "Dante Genomics"  # i18n-ignore
-"next.learn.glossary.dante.more" = "Seus arquivos iniciais (2018 e 2019) vieram de um laboratório em Hong Kong, com leituras de 100 bases alinhadas com a construção mais antiga do GRCh37 (hg19), assim WGS Extract muitas vezes realinha-los. A partir do final de 2019 ele sequenciado na Itália. Em outubro de 2024, demitiu funcionários e seus links de dados pararam de funcionar; agora negocia como Dante Omics."  # i18n-source-hash:0ec7938e
+"next.learn.glossary.dante.more" = "Seus arquivos iniciais (2018 e 2019) vieram de um laboratório em Hong Kong, com leituras de 100 bases alinhadas ao build 37 mais antigo, então o WGS Extract muitas vezes os realinha. A partir do final de 2019 passou a sequenciar na Itália. Em outubro de 2024, demitiu funcionários e seus links de dados pararam de funcionar; agora opera como Dante Omics."  # i18n-source-hash:d5a7e23a
 "next.learn.glossary.dante.short" = "Empresa italiana cuja 30 × todo-genome vendas de 2018, alguns menos de US $ 200, tornou o sequenciamento pessoal acessível."  # i18n-source-hash:4bf5263f
 "next.learn.glossary.dante.term" = "Dante Labs"  # i18n-ignore
 "next.learn.glossary.decodeme.more" = "Encerrou após a Amgen comprar a deCODE no fim de 2012. Seus dados brutos estão em um formato de chip mais antigo com muito menos posições do que os microarrays atuais."  # i18n-source-hash:9c04d0fd
@@ -3177,8 +3177,8 @@
 "next.learn.glossary.mapq.term" = "MAPQ"  # i18n-ignore
 "next.learn.glossary.marker.alias1" = "marcador"  # i18n-source-hash:af764f98
 "next.learn.glossary.marker.alias2" = "marcadores"  # i18n-source-hash:d3684850
-"next.learn.glossary.marker.more" = "Diferentes versões de chip de consumo testam apenas listas de marcadores parcialmente sobrepostas, o que limita quantas posições dois kits exportados podem comparar."  # i18n-source-hash:9cedb8ea
-"next.learn.glossary.marker.short" = "Local de DNA catalogado ou motivo de repetição comparado entre as amostras em painéis de ancestralidade, kits ou árvores de linhagem."  # i18n-source-hash:dca0a35d
+"next.learn.glossary.marker.more" = "Diferentes versões de chip de consumo testam apenas listas de marcadores parcialmente sobrepostas, o que limita quantas posições dois arquivos de microarray exportados podem comparar."  # i18n-source-hash:130c0a89
+"next.learn.glossary.marker.short" = "Local de DNA catalogado ou motivo de repetição comparado entre amostras em painéis de ancestralidade, arquivos de microarray ou árvores de linhagem."  # i18n-source-hash:ca285496
 "next.learn.glossary.marker.term" = "Marcador"  # i18n-source-hash:4290a803
 "next.learn.glossary.metal.more" = "Apenas ferramentas compiladas com suporte metálico podem usar o Mac GPU, como Dorado basecalling no silício Apple."  # i18n-source-hash:f289e6bd
 "next.learn.glossary.metal.short" = "A estrutura gráfica e de computação GPU da Apple em Macs de silício Apple."  # i18n-source-hash:4eb6676a
@@ -3400,7 +3400,7 @@
 "next.learn.glossary.smn.term" = "SMN1 / SMN2"  # i18n-ignore
 "next.learn.glossary.snp.alias1" = "SNPs"  # i18n-ignore
 "next.learn.glossary.snp.full" = "Dimorfismo de nucleotídeo único"  # i18n-source-hash:8998a606
-"next.learn.glossary.snp.more" = "Os kits de microarray de consumo testaram SNPs selecionados, enquanto o sequenciamento do genoma inteiro lê tanto SNPs comuns quanto variantes privadas de base única."  # i18n-source-hash:19fda070
+"next.learn.glossary.snp.more" = "Testes de microarray de consumo verificam SNPs selecionados, enquanto o sequenciamento do genoma inteiro lê tanto SNPs comuns quanto variantes privadas de base única."  # i18n-source-hash:95e68024
 "next.learn.glossary.snp.short" = "Posição de base única que varia comumente entre as populações humanas, sendo responsável por milhões de locais por pessoa."  # i18n-source-hash:5c193dbd
 "next.learn.glossary.snp.term" = "SNP"  # i18n-ignore
 "next.learn.glossary.snv.alias1" = "NVS"  # i18n-source-hash:a3c6b338
@@ -3479,7 +3479,7 @@
 "next.learn.glossary.transcript.term" = "Transcrito"  # i18n-source-hash:5bcd6022
 "next.learn.glossary.tsv.full" = "Valores separados por tabulações"  # i18n-source-hash:50e89122
 "next.learn.glossary.tsv.more" = "Mantenha uma cópia não editada antes de abrir as exportações do TSV em aplicativos de planilha, que famosamente auto-convertem símbolos de genes como MARCH1 ou SEPT2 em datas de calendário."  # i18n-source-hash:c14e370b
-"next.learn.glossary.tsv.short" = "Tabela de texto simples separando colunas com caracteres de tabulação, usado para kits de marcadores e resumos de variante exportados."  # i18n-source-hash:cb34d325
+"next.learn.glossary.tsv.short" = "Tabela de texto simples separando colunas com caracteres de tabulação, usada para arquivos de microarray e resumos de variantes exportados."  # i18n-source-hash:65307ecc
 "next.learn.glossary.tsv.term" = "TSV"  # i18n-ignore
 "next.learn.glossary.ttandme.more" = "Seu download de dados brutos é um arquivo de texto de cerca de 600.000-700.000 posições; a versão chip (v3, v4, v5) decide qual. A empresa entrou em falência em março de 2025 e foi comprado pelo Instituto de Pesquisa TTAM sem fins lucrativos mais tarde naquele ano."  # i18n-source-hash:e269f3ef
 "next.learn.glossary.ttandme.short" = "US consumidor teste DNA vendido desde 2007: um kit de saliva ler em um chip de genotipagem, não um genoma inteiro."  # i18n-source-hash:adfc4731
@@ -3729,7 +3729,7 @@
 "next.personPhoto.unsupportedFormat" = "Formato de imagem não suportado. Escolha uma imagem JPEG, PNG, WebP, GIF, AVIF ou HEIC (SVG não é suportado)."  # i18n-source-hash:57f9c2b5
 "next.personPhoto.uploading" = "Salvando foto…"  # i18n-source-hash:48870194
 "next.personTasks.dfastaCompare" = "Comparar dFASTA"  # i18n-source-hash:9821e6b6
-"next.personTasks.dfastaCompareNote" = "Comparar com outro dFASTA ou kit de microarranjo"  # i18n-source-hash:2c8163de
+"next.personTasks.dfastaCompareNote" = "Comparar com outro dFASTA ou arquivo de microarray"  # i18n-source-hash:bddd402f
 "next.personTasks.dfastaInfo" = "Inspecionar dFASTA"  # i18n-source-hash:6746f00f
 "next.personTasks.dfastaInfoNote" = "Origem, chamabilidade, indels e sexo"  # i18n-source-hash:0d4b7d26
 "next.personTasks.dfastaPgs" = "Escores poligênicos"  # i18n-source-hash:96d0e767

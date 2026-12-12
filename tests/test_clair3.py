@@ -7,8 +7,10 @@ import re
 import shutil
 import sys
 import tempfile
+from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -17,16 +19,17 @@ from tests.fake_tool_launchers import expose_tool_fakes, require_bare_name_fakes
 from tests.fakes.clair3 import FakeClair3
 from tests.fakes.docker import FakeDocker
 from tests.fakes.gpu import fake_image_torch, fake_nvidia_smi, set_gpus
-from tests.fakes.pixi import fake_pixi as fake_pixi
+from tests.fakes.in_process_callers import install_in_process_caller_fakes
+from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
 from tests.htslib_helpers import (
     caller_output_names,
     needs_tools,
     require_runnable,
-    run_wgsextract,
     snp_sample,
     vcf_calls,
 )
-from wgsextract_cli.cli.parser import build_parser
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from wgsextract_cli.cli.parser import build_parser, parse_args
 from wgsextract_cli.cli.platform_support import verify_platform_support
 from wgsextract_cli.commands.vcf import clair3, clair3_models
 from wgsextract_cli.core.dependencies import clear_tool_caches
@@ -36,6 +39,24 @@ from wgsextract_cli.core.utils import (
     WGSExtractError,
     run_command,
 )
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@pytest.fixture(autouse=True)
+def _fast_caller_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_in_process_caller_fakes(monkeypatch)
+
+
+@cache
+def _cli_parser() -> tuple[Any, Any]:
+    return build_parser(lazy=True)
+
+
+def run_wgsextract(*argv: str) -> None:
+    args, _ = parse_args(*_cli_parser(), list(argv))
+    args.func(args)
+
 
 # Found before fake_pixi replaces PATH.
 CORE_TOOLS = {

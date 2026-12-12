@@ -77,3 +77,103 @@ the tool detected.
   the ban list) in the same PR that applies it. Rules here are short
   instructions; add a sentence on how to think about it only when it's
   subtle.
+
+## Automated check and periodic re-audit
+
+`scripts/check_terminology.py` enforces the mechanically checkable rules from
+this file and [AI-isms ban list](ai-isms.md) across GUI locale tables
+(English by default), CLI help and API descriptions, user docs and website
+sources.
+
+```sh
+python scripts/check_terminology.py                 # ratchet check (used by lint and pre-commit)
+python scripts/check_terminology.py --report        # counts by rule and top offending files
+python scripts/check_terminology.py --report --all-locales  # include de, fr and pt-BR locales
+```
+
+- Reviewed exceptions live in `scripts/check_terminology_allowlist.json`,
+  each with a `reason`. Add an entry only when a match is legitimate, such
+  as a physical cheek-swab kit, a lab kit ID, or a technical glossary entry.
+- The ratchet baseline lives in `scripts/check_terminology_baseline.json`.
+  CI fails on any new violation above the baseline and on any stale allowance
+  whose count has dropped, so the baseline only shrinks. After cleaning up
+  existing text, run `python scripts/check_terminology.py --update-baseline`
+  and commit the smaller baseline.
+
+### Periodic re-audit
+
+Regex rules only catch known terms. Monthly or before each release:
+
+1. Run `python scripts/check_terminology.py --report --all-locales` to review
+   remaining baseline counts and check translations.
+2. Sample recent user-facing additions (new GUI pages, CLI help, release
+   guides and website pages) against Principles 1 to 6 above and the
+   judgment-only patterns in [AI-isms ban list](ai-isms.md) (hints that repeat
+   their button, decorative status badges, placeholder telemetry and eyebrow
+   labels).
+3. Fix what you find, lower `scripts/check_terminology_baseline.json`, and add
+   any newly spotted banned phrase to the table and rule block in the same PR.
+
+<details>
+<summary>Machine-readable lint rules</summary>
+
+```json terminology-rules
+[
+  {
+    "id": "ancestry-proportion",
+    "pattern": "\\bproportions?\\b",
+    "ignore_case": true,
+    "scopes": ["gui-strings", "cli-help", "docs", "site"],
+    "context_pattern": "(?:ancestr|admix|k=\\d+|roots|heritage|ethnic|herkunft|ascendance|ancestralidade)",
+    "replacement": "Ancestral Roots (Admixture); use 'mixture' for the result",
+    "note": "Only flagged in ancestry/admixture context; scientific uses elsewhere are allowed."
+  },
+  {
+    "id": "ancestral-divisions",
+    "pattern": "\\bancestral\\s+divisions?\\b",
+    "ignore_case": true,
+    "english_only": true,
+    "scopes": ["gui-strings", "cli-help", "docs", "site"],
+    "replacement": "Ancestral Roots (Admixture)"
+  },
+  {
+    "id": "generic-kit",
+    "pattern": "(?<![-\\w])\\bkits?\\b(?![-\\w])",
+    "ignore_case": true,
+    "scopes": ["gui-strings", "cli-help", "docs", "site"],
+    "exclude_patterns": [
+      "--kits?\\b",
+      "\\bDNA\\s+Kit\\s+Studio\\b",
+      "\\bY-STR\\s+Kit\\b",
+      "\\bkit\\s+de\\s+ferramentas\\b"
+    ],
+    "replacement": "microarray test or microarray file",
+    "note": "Keep vendor product names, format names such as CombinedKit, and literal inputs such as --kit."
+  },
+  {
+    "id": "autosomal-test",
+    "pattern": "\\bautosomal(?:\\s+DNA)?\\s+tests?\\b",
+    "ignore_case": true,
+    "english_only": true,
+    "scopes": ["gui-strings", "cli-help", "docs", "site"],
+    "replacement": "microarray test"
+  },
+  {
+    "id": "dna-test-files",
+    "pattern": "\\bDNA[- ]test\\s+files?\\b",
+    "ignore_case": true,
+    "english_only": true,
+    "scopes": ["gui-strings", "cli-help", "docs", "site"],
+    "replacement": "microarray files"
+  },
+  {
+    "id": "reference-build-conflation",
+    "pattern": "\\b(?:GRCh37\\s*(?:\\(\\s*hg19\\s*\\)|/\\s*hg19\\b)|hg19\\s*(?:\\(\\s*GRCh37\\s*\\)|/\\s*GRCh37\\b)|GRCh38\\s*(?:\\(\\s*hg38\\s*\\)|/\\s*hg38\\b)|hg38\\s*(?:\\(\\s*GRCh38\\s*\\)|/\\s*GRCh38\\b))",
+    "ignore_case": true,
+    "scopes": ["gui-strings", "cli-help", "docs", "site"],
+    "replacement": "the exact reference model, or the major build (e.g. build 37 or GRCh37)"
+  }
+]
+```
+
+</details>

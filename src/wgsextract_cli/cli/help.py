@@ -35,7 +35,7 @@ from wgsextract_cli.commands.registry import (
 )
 from wgsextract_cli.core.messages import CLI_HELP
 
-from .input_schemas import input_schemas
+from .input_schemas import input_schema
 from .stdio import enable_windows_vt as _enable_windows_vt
 
 if typing.TYPE_CHECKING:
@@ -462,7 +462,6 @@ def index_json(
         or download, for a 30x genome unless "runtime_text" says otherwise."""
     from wgsextract_cli.commands._certification import command_certification
 
-    schemas = {} if compact else input_schemas(include_network=global_options is None)
     commands = []
     for entry in entries:
         certification = command_certification(entry.path)
@@ -496,8 +495,10 @@ def index_json(
                 command["optional_tools"] = list(needs.optional)
                 command["runtime"] = needs.runtime
                 command["runtime_text"] = needs.runtime_text
-        if entry.path in schemas:
-            command["input_schema"] = schemas[entry.path]
+        if not compact and (
+            schema := input_schema(entry.path, include_network=global_options is None)
+        ):
+            command["input_schema"] = schema
         if entry.deprecation is not None:
             command["deprecated"] = _deprecation_json(entry.deprecation)
         commands.append(command)

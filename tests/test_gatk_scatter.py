@@ -9,7 +9,9 @@ import random
 import shutil
 import time
 from argparse import Namespace
+from functools import cache
 from pathlib import Path
+from typing import Any
 
 import psutil
 import pytest
@@ -17,20 +19,39 @@ import pytest
 from tests.disk_volumes import GIB, Volumes
 from tests.fake_tool_launchers import require_bare_name_fakes
 from tests.fakes.gatk import FakeGatk
+from tests.fakes.in_process_callers import install_in_process_caller_fakes
 from tests.htslib_helpers import (
     caller_output_names,
     needs_tools,
     require_runnable,
-    run_wgsextract,
     sam_to_bam,
     vcf_calls,
     write_fasta,
 )
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from wgsextract_cli.cli.parser import build_parser, parse_args
 from wgsextract_cli.commands.vcf import callers, gatk_scatter
 from wgsextract_cli.core import paths, resource_estimates
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 from wgsextract_cli.main import main
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@pytest.fixture(autouse=True)
+def _fast_caller_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_in_process_caller_fakes(monkeypatch)
+
+
+@cache
+def _cli_parser() -> tuple[Any, Any]:
+    return build_parser(lazy=True)
+
+
+def run_wgsextract(*argv: str) -> None:
+    args, _ = parse_args(*_cli_parser(), list(argv))
+    args.func(args)
 
 
 def _reference(tmp_path):
