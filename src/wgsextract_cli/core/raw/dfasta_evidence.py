@@ -237,12 +237,11 @@ def _apply_consensus_insertions(
             if ins is not None:
                 if ins.alleles is not None:
                     s1, s2 = ins.alleles
-                    ins_seq = s1 if s1 else s2
                 else:
                     s1, s2 = decode_insertion_seq(ins.seq)
-                    ins_seq = s1 if s1 else s2
-                if ins_seq:
-                    out.append(ins_seq.upper())
+                ins_seq = s1.upper()
+                if ins_seq and ins_seq == s2.upper():
+                    out.append(ins_seq)
     return "".join(out)
 
 
