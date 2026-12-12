@@ -32,14 +32,18 @@ function rawChoices(schema: InputSchema, field: string) {
     : [];
 }
 
-function humanisedChoices(values: readonly string[]) {
-  return [...new Set(values.map((value) => choiceLabel(value)))];
+function humanisedChoices(values: readonly string[], field?: string, op?: string) {
+  return [...new Set(values.map((value) => choiceLabel(value, { op, field })))];
 }
 
-function platformChoices(schema: InputSchema) {
+function platformChoices(schema: InputSchema, op: string) {
   const raw = rawChoices(schema, "platform");
   const hasPacbioVariant = raw.includes("hifi") || raw.includes("clr");
-  return humanisedChoices(hasPacbioVariant ? raw.filter((value) => value.toLowerCase() !== "pacbio") : raw);
+  return humanisedChoices(
+    hasPacbioVariant ? raw.filter((value) => value.toLowerCase() !== "pacbio") : raw,
+    "platform",
+    op
+  );
 }
 
 const compactGroups = new Set(["Quality", "Files", "Extract", "Lineage"]);
@@ -55,9 +59,10 @@ export function recipeCompatibility(op: string, schema: InputSchema, roles: read
   ];
   const multi = sourceRule(op, schema);
   const formats = multi ? (multi.anyFile ? [] : multi.formats) : fields.flatMap((name) => sourceFormats(op, name));
+  const buildField = schema.properties.vep_assembly ? "vep_assembly" : "build";
   return {
     formats: [...new Set(formats)],
-    builds: humanisedChoices(rawChoices(schema, schema.properties.vep_assembly ? "vep_assembly" : "build")),
-    platforms: platformChoices(schema),
+    builds: humanisedChoices(rawChoices(schema, buildField), buildField, op),
+    platforms: platformChoices(schema, op),
   };
 }

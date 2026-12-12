@@ -11,7 +11,7 @@ import { recipeCompatibility } from "../src/tools/compatibility.ts";
 import { buildDestructivePlan } from "../src/tools/destructive-confirm.ts";
 import { extraFieldLabels } from "../src/tools/field-labels.ts";
 import { fieldLabel, hasFieldLabel } from "../src/tools/recipe-copy.ts";
-import { recipeFor, scoresOp } from "../src/tools/recipes.ts";
+import { offeredChoices, recipeFor, resolveRows, scoresOp } from "../src/tools/recipes.ts";
 import { groupedFields, type FieldSchema, type InputSchema } from "../src/tools/schema.ts";
 
 interface MockField {
@@ -183,8 +183,8 @@ test("#2282: every API enum value, recipe choice and compatibility value has a h
           (value): value is string => typeof value === "string"
         );
         for (const value of values) {
-          assert.ok(hasChoiceLabel(value), `Missing enum label for ${op}.${name}=${value}`);
-          const label = choiceLabel(value);
+          assert.ok(hasChoiceLabel(value, { op, field: name }), `Missing enum label for ${op}.${name}=${value}`);
+          const label = choiceLabel(value, { op, field: name });
           assertHumanisedLabel(label, `enum ${op}.${name}=${value} [${locale}]`);
           assert.notEqual(label, unknown, `enum ${op}.${name}=${value} [${locale}] fell back to generic label`);
         }
@@ -293,5 +293,46 @@ test("#2282: unknown ops, schema fields and enum values fail closed to generic l
       { unknown_flag: true }
     );
     assert.deepEqual(plan.items, [unknownField]);
+  }
+});
+
+test("#2632: bcftools uses a caller-neutral label for call/small and BCFtools Stats for qc/vcf engine", (t) => {
+  const previous = activeLocale();
+  t.after(() => setLocale(previous));
+  const spec = loadApiSpec();
+  const callSmall = spec.ops["call/small"];
+  const qcVcf = spec.ops["qc/vcf"];
+  assert.ok(callSmall, "api-schema.js must define call/small");
+  assert.ok(qcVcf, "api-schema.js must define qc/vcf");
+
+  for (const locale of LOCALES) {
+    setLocale(locale);
+    assert.equal(choiceLabel("bcftools"), "BCFtools");
+    assert.equal(choiceLabel("bcftools", { op: "call/small", field: "caller" }), "BCFtools");
+    assert.equal(choiceLabel("bcftools", { op: "qc/vcf", field: "engine" }), "BCFtools Stats");
+
+    const callerField = resolveRows(
+      toInputSchema(callSmall),
+      recipeFor("call/small", "call-variants"),
+      "call/small"
+    ).find((field) => field.name === "caller");
+    assert.ok(callerField, "call/small must expose caller field");
+    const callerChoices = offeredChoices(callerField, callerField.presentation, "call/small");
+    assert.equal(
+      callerChoices.find((choice) => choice.value === "bcftools")?.label,
+      "BCFtools",
+      `call/small caller dropdown must label bcftools as BCFtools [${locale}]`
+    );
+
+    const engineField = resolveRows(toInputSchema(qcVcf), recipeFor("qc/vcf", "vcf-quality"), "qc/vcf").find(
+      (field) => field.name === "engine"
+    );
+    assert.ok(engineField, "qc/vcf must expose engine field");
+    const engineChoices = offeredChoices(engineField, engineField.presentation, "qc/vcf");
+    assert.equal(
+      engineChoices.find((choice) => choice.value === "bcftools")?.label,
+      "BCFtools Stats",
+      `qc/vcf engine selector must keep BCFtools Stats [${locale}]`
+    );
   }
 });

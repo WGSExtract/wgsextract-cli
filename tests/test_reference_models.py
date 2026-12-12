@@ -266,9 +266,7 @@ def test_issue_701_genomes_install_from_a_pinned_github_copy_first():
     for genome in get_available_genomes():
         first.setdefault(genome["final"], genome)
     from_host = sorted(f for f, g in first.items() if g["source"] != "GitHub")
-    # chm13v2.0_maskedY.fa.gz is pending GitHub mirror via mirror_reference_genomes.yml.
     assert from_host == [
-        "chm13v2.0_maskedY.fa.gz",
         "hg01243_v3.fna.gz",
         "hg19_yseq.fa.gz",
         "hg38_CP086569.fasta.gz",

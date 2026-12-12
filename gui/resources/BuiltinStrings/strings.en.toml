@@ -991,6 +991,7 @@
 "next.data.choice.archive" = "Archive"
 "next.data.choice.aspera" = "Aspera"
 "next.data.choice.autoimmune" = "Autoimmune"
+"next.data.choice.bcftools" = "BCFtools"
 "next.data.choice.bcftools-stats" = "BCFtools Stats"
 "next.data.choice.bonefish" = "Bonefish"
 "next.data.choice.bwa" = "BWA-MEM"

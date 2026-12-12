@@ -11,6 +11,7 @@
 
   let {
     field,
+    op,
     presentation,
     value,
     retainsCombinedKit,
@@ -21,6 +22,7 @@
     id,
   }: {
     field: Field;
+    op?: string;
     presentation: RecipeField;
     value?: Draft;
     retainsCombinedKit?: boolean;
@@ -30,7 +32,7 @@
     invalid: boolean;
     id: string;
   } = $props();
-  const choices = $derived(offeredChoices(field, presentation));
+  const choices = $derived(offeredChoices(field, presentation, op));
   const defaultValue = $derived(typeof field.schema.default === "string" ? field.schema.default : "");
   const selected = $derived(typeof value === "string" ? value || defaultValue : defaultValue);
   const segments = $derived(
@@ -172,7 +174,8 @@
   {#if presentation.reorder}
     <OrderValues
       values={list.values}
-      label={(value: string) => choices.find((choice) => choice.value === value)?.label ?? choiceLabel(value)}
+      label={(value: string) =>
+        choices.find((choice) => choice.value === value)?.label ?? choiceLabel(value, { op, field: field.name })}
       {disabled}
       change={setList}
     />
@@ -182,7 +185,7 @@
     <ol>
       {#each steps as step, index (step)}
         {@const display = choices.find(({ value }) => value === step)}
-        {@const stepLabel = display?.label ?? choiceLabel(step)}
+        {@const stepLabel = display?.label ?? choiceLabel(step, { op, field: field.name })}
         <li>
           <div class="step">
             <div class="step-copy">
