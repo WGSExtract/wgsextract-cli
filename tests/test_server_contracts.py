@@ -42,6 +42,7 @@ from tests.server_helpers import Client, _serve
 from tests.tool_version_cache import install_tool_version_cache
 from tests.yleaf_helpers import make_data
 from wgsextract_cli.core.config import get_config_path, reload_settings
+from wgsextract_cli.core.constants import BOOTSTRAP_VERSION
 from wgsextract_cli.core.output_schema import Constraints
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.server.http_api import openapi_document
@@ -903,6 +904,11 @@ def test_1998_estimate_and_job_admission_use_the_same_params(
             encoding="utf-8",
         )
         params["input"] = str(vcf)
+    if op == "microarray":
+        # Vendor kits need the installed reference bootstrap (#2609).
+        (allowed / f".bootstrap-{BOOTSTRAP_VERSION}").write_text(
+            "ok\n", encoding="utf-8"
+        )
     if op == "example-genome/download":
         params = {"example_ids": ["phase3-chrmt-vcf"], "network": "full"}
         destination_field, destination = "target_root", collection
@@ -976,6 +982,8 @@ def test_1998_tool_estimates_cover_modeled_resources_without_jobs(
     tmp_path: Path,
 ) -> None:
     ref = write_fasta(tmp_path / "reference.fa", {"chr1": "A" * 1000})
+    # Microarray needs the installed reference bootstrap (#2609).
+    (tmp_path / f".bootstrap-{BOOTSTRAP_VERSION}").write_text("ok\n", encoding="utf-8")
     bam = tmp_path / "coordinate.bam"
     sam_to_bam(
         [

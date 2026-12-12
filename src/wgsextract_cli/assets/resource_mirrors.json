@@ -3531,7 +3531,7 @@
     },
     {
       "id": "bootstrap-current",
-      "upstream_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-bootstrap-v1.0.1/wgsextract-reference-bootstrap-1.0.1.tar.gz",
+      "upstream_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-bootstrap-v1.0.2/wgsextract-reference-bootstrap-1.0.2.tar.gz",
       "version": "existing reference-bootstrap release",
       "redistributable": false,
       "licence": "mixed source rights; existing release only",
@@ -3542,7 +3542,7 @@
       "size": null,
       "sha256": null,
       "parts": [],
-      "upstream_size_at_audit": 315769926
+      "upstream_size_at_audit": 315769943
     },
     {
       "id": "benchmark-mini",

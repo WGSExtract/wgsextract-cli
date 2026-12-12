@@ -280,7 +280,7 @@ def _microarray_bootstrap_missing(
         try:
             require_bootstrap_major(root, "Microarray generation")
         except UsageError as error:
-            return [Asset(str(error))]
+            return [_bootstrap_asset(str(error))]
     resolved = canonical_build(build) if build else None
     if (
         resolved == "hg38"
@@ -288,12 +288,18 @@ def _microarray_bootstrap_missing(
         and find_installed_aadr_chain(resolved, resource_roots, exists=_present) is None
     ):
         return [
-            Asset(
+            _bootstrap_asset(
                 "AADR exports on GRCh38 need the reference bootstrap's "
-                f"GRCh37->GRCh38 liftOver chain. {MISSING_CHAIN_HINT}"
+                f"GRCh37->GRCh38 liftOver chain. {MISSING_CHAIN_HINT}",
             )
         ]
     return []
+
+
+def _bootstrap_asset(label: str) -> Asset:
+    """Missing bootstrap data: the label says to run `ref bootstrap`; a
+    microarray run never downloads it (#2609)."""
+    return Asset(label.rstrip("."))
 
 
 # track -> (display label, supported builds, whether ref installer takes --build)
@@ -638,6 +644,11 @@ def analysis_data_diagnostics(
                 severity = "warning" if (optional_track or skip_missing) else "error"
             else:
                 severity = "error"
+        elif name == "microarray":
+            # Only reference bootstrap data is missing; its label names the
+            # fix and nothing is downloaded (#2609).
+            hint = ""
+            severity = "error"
         else:
             if values.get("download") and not can_download:
                 hint = "The effective network policy blocks bulk downloads."
@@ -651,7 +662,7 @@ def analysis_data_diagnostics(
             "code": "analysis_data_missing",
             "field": field,
             "severity": severity,
-            "message": f"Missing local analysis data: {names}. {hint}",
+            "message": f"Missing local analysis data: {names}. {hint}".rstrip(),
         }
         if target is not None:
             row["download"] = target

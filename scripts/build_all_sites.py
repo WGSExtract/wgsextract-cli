@@ -47,6 +47,8 @@ from wgsextract_cli.core.microarray.templates import (  # noqa: E402
 
 BUILDS = ("GRCh37", "GRCh38", "CHM13v2")
 _RCRS_LENGTH = 16_569
+# rCRS bases either side of a chrM indel left out of the CHM13 targets.
+_MT_INDEL_MARGIN = 10
 _ORDER = [*(f"chr{n}" for n in range(1, 23)), "chrX", "chrY", "chrM"]
 _PRIMARY = set(_ORDER)
 # The shipped chain files (by name) that take a build onto another, in order.
@@ -127,10 +129,12 @@ def all_sites(
     templates: Iterator[tuple[str, str, Iterator[tuple[str, Site]]]],
     build: str,
     lifts: Mapping[str, Lift],
+    mito: Callable[[int], int | None] | None = None,
 ) -> tuple[dict[Site, str], Counter[str]]:
     """``{(chrN, pos): ID}`` on ``build``; the first ID named at a site wins
     (tellmeGen's ``.`` gives way to any other). Counts per template of markers
-    lost to lifting."""
+    lost to lifting. Templates carry rCRS chrM positions; ``mito`` maps them
+    onto a build whose chrM differs (CHM13's has another origin, #2609)."""
     markers: dict[Site, str] = {}
     lost: Counter[str] = Counter()
     for name, source, rows in templates:
@@ -139,7 +143,8 @@ def all_sites(
             if chrom == "chrM":
                 if pos > _RCRS_LENGTH:
                     continue
-                site: Site | None = (chrom, pos)
+                native = pos if mito is None else mito(pos)
+                site: Site | None = None if native is None else (chrom, native)
             elif lift is None:
                 site = (chrom, pos)
             else:
@@ -187,6 +192,53 @@ def write_tab(text: str, out: Path) -> None:
         plain.unlink(missing_ok=True)
 
 
+def chm13_mito() -> Callable[[int], int | None]:
+    """rCRS -> CHM13 chrM, as CHM13 microarray runs place them (#2609).
+
+    A site in the packaged CHM13 site map takes the map's verdict. Any other
+    takes the map's pinned rCRS/CHM13 alignment, except near an indel, where
+    another equally good alignment may pair the bases differently."""
+    import gzip
+    import json
+
+    from wgsextract_cli.core.microarray import chm13
+
+    manifest = (
+        Path(chm13.__file__).resolve().parents[2]
+        / "assets/microarray/chm13/v2/manifest.json"
+    )
+    mapping = chm13.load_chm13_catalogue(manifest).mapping
+    bridge = json.loads(manifest.read_text(encoding="utf-8"))["provenance"][
+        "mitochondria"
+    ]
+    rows = gzip.decompress(
+        (manifest.parent / bridge["alignment_file"]).read_bytes()
+    ).decode("ascii")
+    source, target = rows.split("\n")[1], rows.split("\n")[3]
+    rotation, length = bridge["target_rotation_offset0"], bridge["CHM13_length"]
+    walk: dict[int, int] = {}
+    indels: list[int] = []
+    i = j = 0
+    for a, b in zip(source, target, strict=True):
+        i += a != "-"
+        j += b != "-"
+        if a == "-" or b == "-":
+            indels.append(i)
+        else:
+            walk[i] = (j - 1 + rotation) % length + 1
+    for column in indels:
+        for pos in range(column - _MT_INDEL_MARGIN, column + _MT_INDEL_MARGIN + 2):
+            walk.pop(pos, None)
+
+    def lift(pos: int) -> int | None:
+        site = mapping.source_lookup("chrM", pos)
+        if site is not None:
+            return site.target_pos if site.status == "mapped" else None
+        return walk.get(pos)
+
+    return lift
+
+
 def build(roots: Sequence[Path], chains: Path, output: Path) -> list[Path]:
     output.mkdir(parents=True, exist_ok=True)
     written = []
@@ -196,7 +248,8 @@ def build(roots: Sequence[Path], chains: Path, output: Path) -> list[Path]:
             for (source, dest), names in ROUTES.items()
             if dest == target
         }
-        markers, lost = all_sites(template_markers(roots), target, lifts)
+        mito = chm13_mito() if target == "CHM13v2" else None
+        markers, lost = all_sites(template_markers(roots), target, lifts, mito)
         print(f"{target}: {len(markers)} sites; lost to lifting: {dict(lost)}")
         for prefixed in (True, False):
             out = output / file_name(target, prefixed)

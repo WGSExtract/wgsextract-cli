@@ -419,3 +419,28 @@ def test_2609_bootstrap_repair_refuses_an_online_only_manifest(
     ):
         processing.missing_shipped_resources(str(library))
     assert attempts == []
+
+
+def test_2609_chm13_all_sites_place_chrM_on_chm13s_own_chrM() -> None:
+    """Review: the CHM13 targets kept rCRS chrM positions, though CHM13's chrM
+    has another origin; they take the CHM13 site map's bridge instead."""
+    # 3 and 26 are site-map sites; 5000 isn't, so it takes the pinned
+    # alignment; 3100 is beside rCRS's 3107 placeholder indel, so it's left out.
+    rcrs = [
+        ("rsM3", ("chrM", 3)),
+        ("rsM26", ("chrM", 26)),
+        ("rsM5000", ("chrM", 5000)),
+        ("rsM3100", ("chrM", 3100)),
+    ]
+    markers, lost = build_all_sites.all_sites(
+        iter([("t", "GRCh37", iter(rcrs))]),
+        "CHM13v2",
+        {"GRCh37": lambda _chrom, _pos: None},
+        build_all_sites.chm13_mito(),
+    )
+    assert markers == {
+        ("chrM", 15995): "rsM3",
+        ("chrM", 16018): "rsM26",
+        ("chrM", 4423): "rsM5000",
+    }
+    assert lost == Counter({"t": 1})

@@ -323,9 +323,10 @@ REF_GENOME_FILENAMES = {
 # Build 36) and prebuilt all-sites VCFs drive microarray calling. A new major
 # version marks an incompatible change; BOOTSTRAP_MAJOR is what commands require.
 # v1.0.1 reads Ancestry's chromosome 25 and FTDNA's XY as X, adding 218 sites.
-BOOTSTRAP_VERSION = "1.0.1"
+# v1.0.2 places the CHM13 targets' chrM sites on CHM13's own chrM, not rCRS.
+BOOTSTRAP_VERSION = "1.0.2"
 BOOTSTRAP_URL = f"https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-bootstrap-v{BOOTSTRAP_VERSION}/wgsextract-reference-bootstrap-{BOOTSTRAP_VERSION}.tar.gz"
-BOOTSTRAP_SHA256 = "e68d922649c46b784e4a63590f6779780b7f888415b89dcdfa478215c8c1a430"
+BOOTSTRAP_SHA256 = "586d4a2fe8e8943eeaaf76c821463419b7595bce4938ef2199f09d00bd52a958"
 BOOTSTRAP_MAJOR = int(BOOTSTRAP_VERSION.split(".", 1)[0])
 BOOTSTRAP_FILENAME = "wgsextract-reference-bootstrap.tar.gz"
 

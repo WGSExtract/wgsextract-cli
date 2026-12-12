@@ -164,7 +164,7 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
     (item) => item.url().endsWith("/v1/estimate") && item.postDataJSON()?.params?.formats === "ancestry_v2cd,aadr_1240k"
   );
   await page.locator("#tool-field-input").fill("/allowed/sample.bam");
-  assert.equal((await microEstimate).postDataJSON().params.download, false);
+  assert.equal("download" in (await microEstimate).postDataJSON().params, false); // #2609
 
   // Invalid AADR sample label blocks estimates and submission with the shared inline rule, and valid labels are trimmed.
   const invalidSampleEstimates = [];
