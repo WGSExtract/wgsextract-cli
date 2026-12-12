@@ -5,7 +5,7 @@ import shutil
 
 import pytest
 
-from tests.fakes.in_process_cli import install_spawn_hooks
+from tests.fakes.in_process_cli import install_spawn_hooks, run_cli_in_process
 from tests.server_fast_runtime import run_cli_process
 from tests.smoke_utils import (
     assert_file_contains,
@@ -18,7 +18,6 @@ from tests.smoke_utils import (
     yleaf_tables_cached,
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vcf_pipeline_helpers import run_cli_in_process
 
 pytestmark = [
     pytest.mark.shared_fake_data,
