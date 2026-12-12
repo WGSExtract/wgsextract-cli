@@ -261,6 +261,10 @@ func (s *Server) handleV1Proxy(w http.ResponseWriter, r *http.Request, info requ
 	if s.handleNativeV1Ops(w, r, info) {
 		return
 	}
+	// Phase 3 native Go library scanner route (when configured).
+	if s.handleNativeV1Library(w, r, info) {
+		return
+	}
 
 	if !isAllowedV1Route(method, pathname) {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "No matching desktop job route.", Code: "not_found"}, true)
@@ -422,6 +426,11 @@ func (s *Server) handleNextProxy(w http.ResponseWriter, r *http.Request, info re
 	}
 	if hasRequestBody(r) {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "This route does not accept a request body.", Code: "bad_length"}, false)
+		return
+	}
+
+	// Phase 3 native Go library route with desktop + redacted remote views (when configured).
+	if s.handleNativeNextLibrary(w, r, info) {
 		return
 	}
 

@@ -784,6 +784,11 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 		if needsRestart {
 			outcome = s.applyAllowedRoots(r.Context(), capturedGen, expectedTarget)
 		}
+		if outcome == "applied" {
+			if lib := s.snapshotWorkspace().nativeLibrary; lib != nil {
+				lib.SetAllowedRoots(roots)
+			}
+		}
 		writeJSON(w, http.StatusOK, s.folderPermissionsPayload(roots, allowRemovals, outcome == "failed"))
 		return
 	}
@@ -871,6 +876,11 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 	outcome := "applied"
 	if changed || alreadyPending {
 		outcome = s.applyAllowedRoots(r.Context(), capturedGen, expectedTarget)
+	}
+	if changed && outcome == "applied" {
+		if lib := s.snapshotWorkspace().nativeLibrary; lib != nil {
+			lib.SetAllowedRoots(updatedRoots)
+		}
 	}
 	writeJSON(w, http.StatusOK, s.folderPermissionsPayload(updatedRoots, allowRemovals, outcome == "failed"))
 }

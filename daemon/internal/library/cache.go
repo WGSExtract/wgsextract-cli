@@ -1,0 +1,155 @@
+package library
+
+import (
+	"sync"
+)
+
+const (
+	maxHeaderCacheEntries = 8192
+	maxFPCacheEntries     = 2048
+)
+
+type headerCacheKey struct {
+	Path  string
+	Stamp FileStamp
+}
+
+// CacheStats exposes scanner cache telemetry for diagnostics and tests.
+type CacheStats struct {
+	SnapshotHits      int64
+	SnapshotMisses    int64
+	DirCacheHits      int64
+	DirCacheMisses    int64
+	HeaderCacheHits   int64
+	HeaderCacheMisses int64
+}
+
+type cachedFileEntry struct {
+	Name        string
+	Path        string
+	Stamp       FileStamp
+	OnlineOnly  bool
+	Inspected   inspectedFile
+	Fingerprint string
+}
+
+type cachedDirEntry struct {
+	Path           string
+	Root           string
+	Stamp          FileStamp
+	Subdirs        []string
+	Files          []cachedFileEntry
+	IndexFiles     map[string]FileStamp
+	HasWorkspace   bool
+	WorkspaceStamp FileStamp
+	Workspace      *SampleWorkspace
+	HasCatalog     bool
+	CatalogStamp   FileStamp
+	Catalog        CatalogReadResult
+	EntryCount     int
+	HitEntryLimit  bool
+	IsRefFolder    bool
+}
+
+type scanCache struct {
+	mu                sync.Mutex
+	dirs              map[string]*cachedDirEntry
+	headers           map[headerCacheKey]inspectedFile
+	fingerprints      map[headerCacheKey]string
+	lastSnapshot      *Library
+	lastRoots         []string
+	lastMyGenomesRoot string
+	lastRegistryPath  string
+	lastRegistryStamp *FileStamp
+	lastJobEpoch      uint64
+	invalidationGen   uint64
+	lastBuiltGen      uint64
+	stats             CacheStats
+}
+
+func newScanCache() *scanCache {
+	return &scanCache{
+		dirs:         make(map[string]*cachedDirEntry),
+		headers:      make(map[headerCacheKey]inspectedFile),
+		fingerprints: make(map[headerCacheKey]string),
+	}
+}
+
+func (c *scanCache) invalidate() uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.invalidationGen++
+	c.lastSnapshot = nil
+	// Drop directory listings so the next scan re-lists directories, while retaining
+	// per-(path, FileStamp) header inspection cache so unchanged files never re-read headers.
+	clear(c.dirs)
+	return c.invalidationGen
+}
+
+func (c *scanCache) getHeader(path string, stamp FileStamp) (inspectedFile, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	v, ok := c.headers[headerCacheKey{Path: path, Stamp: stamp}]
+	if ok {
+		c.stats.HeaderCacheHits++
+	}
+	return v, ok
+}
+
+func (c *scanCache) putHeader(path string, stamp FileStamp, info inspectedFile) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.stats.HeaderCacheMisses++
+	if len(c.headers) >= maxHeaderCacheEntries {
+		clear(c.headers)
+	}
+	c.headers[headerCacheKey{Path: path, Stamp: stamp}] = info
+}
+
+func (c *scanCache) getFingerprint(path string, stamp FileStamp) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	v, ok := c.fingerprints[headerCacheKey{Path: path, Stamp: stamp}]
+	return v, ok
+}
+
+func (c *scanCache) putFingerprint(path string, stamp FileStamp, fp string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.fingerprints) >= maxFPCacheEntries {
+		clear(c.fingerprints)
+	}
+	c.fingerprints[headerCacheKey{Path: path, Stamp: stamp}] = fp
+}
+
+func (c *scanCache) snapshotStats() CacheStats {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.stats
+}
+
+func sameStringSlice(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func sameOptionalStamp(a, b *FileStamp) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return *a == *b
+}
+
+func sameDirStamp(a, b FileStamp) bool {
+	return a.Dev == b.Dev && a.Ino == b.Ino && a.MtimeNs == b.MtimeNs && a.CtimeNs == b.CtimeNs
+}

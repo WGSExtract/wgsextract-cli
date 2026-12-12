@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -172,8 +173,9 @@ type Manager struct {
 	unsaved    map[string]*JobRecord
 	finished   []string
 
-	wg        sync.WaitGroup
-	closeOnce sync.Once
+	wg          sync.WaitGroup
+	closeOnce   sync.Once
+	finishedGen atomic.Uint64
 }
 
 // NewManager creates a JobManager, claims exclusive kernel ownership of <stateDir>/jobs/
@@ -275,6 +277,10 @@ func (m *Manager) RecoveredIDs() []string { return m.history.RecoveredIDs() }
 
 // HistoryUsage reports saved history count, byte footprint, and retention policy.
 func (m *Manager) HistoryUsage() JobHistoryUsage { return m.history.Usage() }
+
+// FinishedGeneration returns a monotonically increasing counter bumped whenever
+// any job transitions to a terminal status (used for immediate library cache invalidation).
+func (m *Manager) FinishedGeneration() uint64 { return m.finishedGen.Load() }
 
 // Allowed returns a defensive copy of the configured allowed roots, preserving nil (unrestricted)
 // vs non-nil empty []string{} (deny all).
@@ -1822,6 +1828,7 @@ func (m *Manager) finishLocked(mj *managedJob, status Status, jobErr *JobError) 
 		Time:   ts,
 		Status: status,
 	}, mj.rec.Error)
+	m.finishedGen.Add(1)
 	mj.markDone()
 	m.cond.Broadcast()
 }

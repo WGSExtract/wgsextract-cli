@@ -19,6 +19,7 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobserver"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/mcp"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/opener"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
@@ -134,6 +135,10 @@ type Config struct {
 	// NativeJobManager optionally supplies the Phase 2 native Go job manager + SSE EventHub.
 	// When non-nil, job listing/detail/cancel/log/history/SSE routes are served natively in Go.
 	NativeJobManager *jobs.Manager
+	// NativeLibrary optionally supplies the Phase 3 native Go library scanner + My Genomes registry.
+	// When non-nil, GET /v1/library and GET /api/next/library are served natively in Go
+	// (leaving Phase 1 upstream proxy mode intact when nil).
+	NativeLibrary *library.Service
 	// MCPJobManager optionally supplies an isolated ephemeral JobManager dedicated to /mcp.
 	// When nil and MCPEnabled is true, Server provisions and cleans up its own ephemeral temp-dir manager
 	// so MCP never exposes or mutates persistent desktop job history.
@@ -202,6 +207,7 @@ type workspaceSnapshot struct {
 	upstreamToken string
 	managed       bool
 	nativeJobs    *jobs.Manager
+	nativeLibrary *library.Service
 	generation    uint64
 	ctx           context.Context
 	cancel        context.CancelFunc
@@ -511,6 +517,7 @@ func New(cfg Config) (*Server, error) {
 			upstreamToken: upstreamToken,
 			managed:       upstreamManaged,
 			nativeJobs:    cfg.NativeJobManager,
+			nativeLibrary: cfg.NativeLibrary,
 			generation:    1,
 			ctx:           wsCtx,
 			cancel:        wsCancel,
@@ -733,6 +740,7 @@ func (s *Server) onManagedJobServerExit(exitedAddr *jobserver.Address) {
 			upstreamToken: "",
 			managed:       false,
 			nativeJobs:    s.workspace.nativeJobs,
+			nativeLibrary: s.workspace.nativeLibrary,
 			generation:    s.workspace.generation + 1,
 			ctx:           wsCtx,
 			cancel:        wsCancel,
@@ -821,6 +829,7 @@ func (s *Server) updateWorkspaceManaged(newUpstream *url.URL, newUpstreamToken s
 		upstreamToken: token,
 		managed:       managed && validated != nil,
 		nativeJobs:    s.workspace.nativeJobs,
+		nativeLibrary: s.workspace.nativeLibrary,
 		generation:    s.workspace.generation + 1,
 		ctx:           wsCtx,
 		cancel:        wsCancel,
@@ -845,11 +854,13 @@ func (s *Server) UpdateNativeJobManager(newManager *jobs.Manager, cancelExisting
 	s.workspaceMu.Lock()
 	prevCancel := s.workspace.cancel
 	wsCtx, wsCancel := context.WithCancel(s.serverCtx)
+	lib := s.workspace.nativeLibrary
 	s.workspace = workspaceSnapshot{
 		upstream:      s.workspace.upstream,
 		upstreamToken: s.workspace.upstreamToken,
 		managed:       s.workspace.managed,
 		nativeJobs:    newManager,
+		nativeLibrary: lib,
 		generation:    s.workspace.generation + 1,
 		ctx:           wsCtx,
 		cancel:        wsCancel,
@@ -858,8 +869,25 @@ func (s *Server) UpdateNativeJobManager(newManager *jobs.Manager, cancelExisting
 	gen := s.workspace.generation
 	s.workspaceMu.Unlock()
 
+	if lib != nil {
+		lib.Invalidate()
+	}
 	if cancelExistingStreams && prevCancel != nil {
 		prevCancel()
+	}
+	return gen
+}
+
+// UpdateNativeLibrary atomically updates the workspace's native Go library.Service and
+// invalidates its cache immediately.
+func (s *Server) UpdateNativeLibrary(newLib *library.Service) uint64 {
+	s.workspaceMu.Lock()
+	s.workspace.nativeLibrary = newLib
+	s.workspace.generation++
+	gen := s.workspace.generation
+	s.workspaceMu.Unlock()
+	if newLib != nil {
+		newLib.Invalidate()
 	}
 	return gen
 }
@@ -909,6 +937,7 @@ func (s *Server) swapWorkspaceIfGeneration(expectedGen uint64, newUpstream *url.
 		upstreamToken: token,
 		managed:       s.currentJobManager() != nil && validated != nil,
 		nativeJobs:    s.workspace.nativeJobs,
+		nativeLibrary: s.workspace.nativeLibrary,
 		generation:    s.workspace.generation + 1,
 		ctx:           wsCtx,
 		cancel:        wsCancel,
