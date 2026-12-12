@@ -776,6 +776,18 @@ def yleaf_need(command: str, args: argparse.Namespace) -> list[MissingReference]
                 build = canonical_build(build_from_chr1_length(lengths))
             if build not in trees.BUILDS and is_vcf_path(input_path):
                 build = canonical_build(get_vcf_build(input_path))
+            if build not in trees.BUILDS:
+                from wgsextract_cli.core.dfasta import (
+                    DiploidFastaReader,
+                    is_dfasta_path,
+                )
+
+                if is_dfasta_path(input_path):
+                    try:
+                        with DiploidFastaReader(input_path) as reader:
+                            build = canonical_build(reader.build)
+                    except OSError:
+                        pass
     if build not in trees.BUILDS and ref and is_fasta_path(ref):
         ref_path = Path(ref)
         if ref_path.is_file():

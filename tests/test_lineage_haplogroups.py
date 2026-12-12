@@ -1342,3 +1342,108 @@ def test_contamination_check_refuses_a_third_allele_mixture_at_10208_832(
     with pytest.raises(CommandFailed, match=r"mixture of C and A.*rCRS has T"):
         _classify(bam, tmp_path / "o", ref=ref, contamination=True)
     assert not (tmp_path / "o" / "haplocheck_contamination.raw.txt").exists()
+
+
+def test_lineage_mt_multi_tree_reuses_vcf_and_fails_on_secondary_error(
+    tmp_path, monkeypatch
+):
+    """Multi-tree ``lineage mt`` prepares one input VCF, classifies every
+    selected tree, and fails if a secondary tree classification fails."""
+    from wgsextract_cli.api._specs.lineage import LineageMtParams
+    from wgsextract_cli.commands import lineage as lineage_cmd
+    from wgsextract_cli.core import execution_context, haplogrep_trees
+    from wgsextract_cli.core.errors import WGSExtractError
+    from wgsextract_cli.core.results import CommandResult
+
+    vcf = tmp_path / "mt.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        "##contig=<ID=chrM,length=16569>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n"
+        "chrM\t263\t.\tA\tG\t99\tPASS\t.\tGT\t1\n",
+        encoding="utf-8",
+    )
+    tree_files: dict[str, haplogrep_trees.HaplogrepTree] = {}
+    for tid, ver, name in (
+        ("phylotree-fu-rcrs", "1.2", "PhyloTree 17 FU"),
+        ("mitotree-rcrs", "1.0.0", "FamilyTreeDNA Mitotree"),
+    ):
+        tpath = tmp_path / "trees" / tid / "tree.yaml"
+        tpath.parent.mkdir(parents=True, exist_ok=True)
+        tpath.write_text("id: test\n", encoding="utf-8")
+        tree_files[tid] = haplogrep_trees.HaplogrepTree(tid, ver, name, tpath)
+
+    monkeypatch.setattr(
+        haplogrep_trees,
+        "ensure_tree",
+        lambda tid, library=None: tree_files[tid],
+    )
+    monkeypatch.setattr(lineage_cmd, "verify_dependencies", lambda tools: None)
+    monkeypatch.setattr(lineage_cmd, "log_dependency_info", lambda tools: None)
+    monkeypatch.setattr(
+        lineage_cmd, "resolve_lineage_tool", lambda path, tool, flag: "haplogrep3"
+    )
+    monkeypatch.setattr(lineage_cmd, "_jar_command", lambda path, jar: ["haplogrep3"])
+    monkeypatch.setattr(
+        lineage_cmd, "_banner_version", lambda cmd, banner, cwd: "3.2.1"
+    )
+
+    classify_inputs: list[str] = []
+    classify_trees: list[str] = []
+    fail_second = False
+    real_run_command = lineage_cmd.run_command
+
+    def fake_run_tool(cmd, *args, **kwargs):
+        if cmd and cmd[0] == "haplogrep3" and "classify" in cmd:
+            inp = cmd[cmd.index("--in") + 1]
+            out = Path(cmd[cmd.index("--out") + 1])
+            tree_arg = cmd[cmd.index("--tree") + 1]
+            classify_inputs.append(inp)
+            classify_trees.append(tree_arg)
+            if fail_second and len(classify_trees) > 1:
+                raise WGSExtractError("secondary haplogrep failed")
+            hg = "H1a" if tree_arg.startswith("phylotree-fu-rcrs") else "H1a1"
+            out.write_text(
+                '"SampleID"\t"Haplogroup"\t"Rank"\t"Quality"\t"Range"\n'
+                f'"S1"\t"{hg}"\t1\t0.9800\t"1-16569"\n',
+                encoding="utf-8",
+            )
+            return None
+        return real_run_command(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(lineage_cmd, "run_command", fake_run_tool)
+
+    result = CommandResult(command="lineage mt")
+    with execution_context.bound(result=result, json_mode=True):
+        lineage_cmd.run_mt_haplogroup(
+            LineageMtParams(
+                input=vcf,
+                outdir=tmp_path / "out_ok",
+                tree="phylotree-fu-rcrs,mitotree-rcrs",
+            )
+        )
+    assert len(classify_inputs) == 2
+    assert classify_inputs[0] == classify_inputs[1]
+    assert [c["id"] for c in result.details["tree_calls"]] == [
+        "phylotree-fu-rcrs",
+        "mitotree-rcrs",
+    ]
+    assert [c["haplogroup"] for c in result.details["tree_calls"]] == ["H1a", "H1a1"]
+
+    # Secondary failure must fail the run rather than report success.
+    classify_inputs.clear()
+    classify_trees.clear()
+    fail_second = True
+    result_fail = CommandResult(command="lineage mt")
+    with (
+        execution_context.bound(result=result_fail, json_mode=True),
+        pytest.raises(WGSExtractError, match="secondary haplogrep failed"),
+    ):
+        lineage_cmd.run_mt_haplogroup(
+            LineageMtParams(
+                input=vcf,
+                outdir=tmp_path / "out_fail",
+                tree="phylotree-fu-rcrs,mitotree-rcrs",
+            )
+        )

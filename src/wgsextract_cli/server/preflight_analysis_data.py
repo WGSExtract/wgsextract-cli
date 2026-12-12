@@ -523,20 +523,23 @@ def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
             dict.fromkeys(part.strip() for part in raw_trees.split(",") if part.strip())
         ) or [haplogrep_trees.DEFAULT_TREE]
         missing_mt: list[Asset] = []
-        for tid in tree_ids:
-            tree = haplogrep_trees.tree_location(tid, library)
-            meta = haplogrep_trees.MANIFEST["trees"][tree.id]
-            if not _cached(tree.path.parent, meta["files"]):
-                missing_mt.append(
-                    Asset(
-                        f"Haplogrep tree {tree.spec}",
-                        (meta["url"],),
-                        library,
-                        "analysis",
-                        "lineage/mt",
-                        f"Haplogrep tree {tree.spec}",
+        try:
+            for tid in tree_ids:
+                tree = haplogrep_trees.tree_location(tid, library)
+                meta = haplogrep_trees.MANIFEST["trees"][tree.id]
+                if not _cached(tree.path.parent, meta["files"]):
+                    missing_mt.append(
+                        Asset(
+                            f"Haplogrep tree {tree.spec}",
+                            (meta["url"],),
+                            library,
+                            "analysis",
+                            "lineage/mt",
+                            f"Haplogrep tree {tree.spec}",
+                        )
                     )
-                )
+        except WGSExtractError as error:
+            return [Asset(str(error))]
         return missing_mt
     elif isinstance(params, LineageYParams):
         try:
