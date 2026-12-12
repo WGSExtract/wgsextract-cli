@@ -164,7 +164,8 @@ finally:
         timeout=90,
     )
     assert run.returncode == 0, run.stdout[-3000:] + run.stderr
-    assert "hg18ToHg19.over.chain.gz" in run.stderr and "--download" in run.stderr
+    # #2609: the targets ship with the bootstrap; nothing offers a download.
+    assert "ref bootstrap" in run.stderr and "--download" not in run.stderr
     output = tmp_path / "WGSEv6"
     assert (output / "fake_mtDNA.bam").is_file()
     assert "rsFake\t1\t20\tAG" in (output / "fake_CombinedKit.txt").read_text(
@@ -329,8 +330,8 @@ def test_1052_1060_gui_default_vcf_call_uses_real_tools_offline(
         run_wgsextract(*arguments)
     from wgsextract_cli.core.utils import run_command
 
-    snps = out / "snps.vcf.gz"
-    assert (out / "indels.vcf.gz").is_file()
+    snps = out / "fake_snp.vcf.gz"
+    assert (out / "fake_indel.vcf.gz").is_file()
     observed = run_command(
         ["bcftools", "query", "-f", "%CHROM\\t%POS\\t%ALT\\n", str(snps)],
         capture_output=True,

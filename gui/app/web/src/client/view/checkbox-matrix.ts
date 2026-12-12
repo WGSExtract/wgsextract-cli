@@ -67,7 +67,7 @@ export function renderCheckboxMatrix(
         // The row's button names the tool and runs it; a row without one shows its name.
         const action = actions.get(String(row.action ?? ""));
         const name = action
-            ? renderActions([action], context, location, true, invocations, unavailable)
+            ? renderActions([action], context, location, true, invocations, unavailable, false, true)
             : `${escapeHTML(String(row.label ?? row.id))}${renderTooltip(row.tooltip)}`;
         return `
         <tr${unavailable ? ` class="disabled"` : ""}>

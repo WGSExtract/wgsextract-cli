@@ -506,9 +506,9 @@ class TestMicroarraySmoke:
                 subprocess.run(["samtools", "faidx", self.fake_hg38_fa + ".gz"])
 
         for chain in (
-            "hg38ToHg19.over.chain.gz",
-            "hg19ToHg38.over.chain.gz",
-            "hg18ToHg19.over.chain.gz",
+            "GRCh38_to_GRCh37.chain.gz",
+            "GRCh37_to_GRCh38.chain.gz",
+            "NCBI36_to_GRCh37.chain.gz",
         ):
             with gzip.open(
                 os.path.join(self.ref_dir, chain), "wt", encoding="utf-8"
@@ -573,10 +573,10 @@ class TestMicroarraySmoke:
             os.path.join(self.outdir, "input_23andMe_V2.txt"), encoding="utf-8"
         ) as f:
             lines = f.read().splitlines()
-        assert any("build 37" in line for line in lines[:20])
+        assert any("build 36" in line for line in lines[:20])
         body = [line for line in lines if not line.startswith("#")]
-        assert len(body) == 574518
-        assert body[0] == "rs3094315\t1\t752566\t--"
+        assert len(body) == 579070
+        assert body[0] == "rs3094315\t1\t742429\t--"
 
 
 class TestRefBasicsSmoke:

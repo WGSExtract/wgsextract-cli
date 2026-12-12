@@ -512,7 +512,14 @@ def public_run(cache: Path, outdir: Path) -> int:
         "--outdir", work / "indel", "--threads", "1", "--region", region,
         "--ploidy-file", inputs["ploidy"],
     )  # fmt: skip
-    records = output([tool("bcftools"), "view", "-H", work / "indel" / "indels.vcf.gz"])
+    records = output(
+        [
+            tool("bcftools"),
+            "view",
+            "-H",
+            work / "indel" / "HG00096.chr20-header_indel.vcf.gz",
+        ]
+    )
     check(
         "indels",
         {"current_records": len(records.splitlines())},

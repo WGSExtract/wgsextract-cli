@@ -120,7 +120,7 @@ test(
     ]);
     assert.equal(response.ok(), true, await response.text());
     assert.equal(response.request().postDataJSON().formats, "23andme_v5");
-    assert.equal(response.request().postDataJSON().download, false);
+    assert.equal("download" in response.request().postDataJSON(), false); // #2609: no microarray download
     const job = await response.json();
     const jobLink = page.getByRole("link", { name: /View (job|result)/ });
     assert.equal(await jobLink.getAttribute("href"), `/next/jobs/${job.id}`);
@@ -296,7 +296,7 @@ test(
       submitted.formats,
       "combined_v3,ancestry_v2cd,ftdna_v1_affy,ftdna_v4y,myheritage_v3,nucleus,aadr_1240k"
     );
-    assert.equal(submitted.download, false);
+    assert.equal("download" in submitted, false); // #2609: no microarray download
     assert.equal(submitted.aadr_sample_id, "research_01");
     assert.equal(submitted.aadr_sex, "F");
 
@@ -423,7 +423,7 @@ test(
     assert.equal(await aadr2m.isChecked(), true);
     assert.equal(submittedBodies.length, 1);
     assert.equal(submittedBodies[0].formats, "aadr_2m");
-    assert.equal(submittedBodies[0].download, false);
+    assert.equal("download" in submittedBodies[0], false); // #2609: no microarray download
   }
 );
 

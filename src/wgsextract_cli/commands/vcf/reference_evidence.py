@@ -134,11 +134,19 @@ def write_gvcf(
     environment: Mapping[str, str] | None = None,
     original_paths: Mapping[str, str] | None = None,
     tool_ref: str | None = None,
+    source_path: str | Path | None = None,
 ) -> str:
-    """Write and publish ``bcftools.g.vcf.gz`` (+ .tbi) in ``outdir``, both as
-    result outputs with the provenance as the gVCF's metrics.
+    """Write and publish ``<base>_snp.indel.g.vcf.gz`` (+ .tbi) in ``outdir``,
+    both as result outputs with the provenance as the gVCF's metrics.
     Compute intervals and provenance from ``ref``, not the tool's working copy."""
-    output = str(Path(outdir, GVCF_NAME))
+    from ._naming import vcf_output_name
+
+    output = str(
+        Path(
+            outdir,
+            vcf_output_name(source_path or alignment, ("snp", "indel"), gvcf=True),
+        )
+    )
     provenance = _provenance(ref, region, ploidy_args, sex_args)
     call_args = [*ploidy_args, *sex_args, *prior_args]
     env = {**os.environ, **environment} if environment else None

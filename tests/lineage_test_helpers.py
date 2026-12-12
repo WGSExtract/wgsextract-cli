@@ -31,9 +31,9 @@ _CALLED_SNP_FILES = (
     "in/ref.fa.fai",
     "in/s.bam",
     "in/s.bam.bai",
-    "calls/snps.vcf.gz",
-    "calls/snps.vcf.gz.tbi",
-    "calls/manifests/snps.vcf.manifest.json",
+    "calls/s_snp.vcf.gz",
+    "calls/s_snp.vcf.gz.tbi",
+    "calls/manifests/s_snp.vcf.manifest.json",
 )
 
 _WORKER_CALLED_SNPS: tuple[Path, str, list[tuple[str, ...]]] | None = None
@@ -277,7 +277,7 @@ def prepared_called_snps(work: Path) -> tuple[Namespace, Path]:
     work_resolved = work.resolve()
     for rel in _CALLED_SNP_FILES:
         copy_prepared(root / rel, work_resolved / rel)
-    manifest_path = work_resolved / "calls" / "manifests" / "snps.vcf.manifest.json"
+    manifest_path = work_resolved / "calls" / "manifests" / "s_snp.vcf.manifest.json"
     document = json.loads(manifest_path.read_text(encoding="utf-8"))
     rebased = _rebase_strings(document, old_root, str(work_resolved))
     manifest_path.write_text(json.dumps(rebased), encoding="utf-8")

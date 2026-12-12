@@ -135,21 +135,34 @@ def routed_dfasta(params: AncestryAdmixtureParams, path: str, outdir: Path) -> s
     from wgsextract_cli.api._params import with_config_defaults
     from wgsextract_cli.api._specs.raw import ConsensusDfastaParams
     from wgsextract_cli.commands.consensus.dfasta import (
+        _manifest_status_for_source,
         _strip_raw_suffixes,
         run_to_fasta,
     )
+    from wgsextract_cli.core import read_scope
 
     stem = _strip_raw_suffixes(path)
-    for folder in dict.fromkeys((outdir, Path(path).parent)):
+    source = Path(path)
+    for folder in dict.fromkeys((outdir, source.parent)):
         found = folder / f"{stem}.dfna.gz"
-        if found.is_file() and read_fai_lengths(found):
-            logging.info(f"Painting from the existing diploid FASTA {found.name}.")
+        if not (
+            read_scope.may_follow(found) and found.is_file() and read_fai_lengths(found)
+        ):
+            continue
+        status = _manifest_status_for_source(
+            found, source, require_whole_genome_uncalled_n=True
+        )
+        if status == "match" or (
+            status == "untracked"
+            and int(found.stat().st_mtime) >= int(source.stat().st_mtime)
+        ):
+            logging.info(f"Reading from the existing diploid FASTA {found.name}.")
             current_result().add_input(found, ROLE)
             return str(found)
     logging.info(
-        f"Painting reads the sample's diploid FASTA; making {stem}.dfna.gz from "
-        f"{Path(path).name} first (BAM/CRAM -> gVCF -> dFASTA). This is kept "
-        "and reused by later runs."
+        f"Ancestral Roots reads the sample's diploid FASTA; making {stem}.dfna.gz "
+        f"from {Path(path).name} first (BAM/CRAM -> snp.indel.cnv.g.vcf -> dFASTA). "
+        "This is kept and reused by later runs."
     )
     given: dict[str, Any] = {
         "input": Path(path),
@@ -157,6 +170,7 @@ def routed_dfasta(params: AncestryAdmixtureParams, path: str, outdir: Path) -> s
         "outdir": outdir,
         "threads": params.threads,
         "sample": params.sample,
+        "uncalled": "n",
     }
     # The nested run records into this command's result, which keeps the
     # dFASTA and gVCF it writes as outputs with their lineage; its metrics

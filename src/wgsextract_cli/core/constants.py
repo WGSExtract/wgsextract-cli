@@ -318,9 +318,16 @@ REF_GENOME_FILENAMES = {
 # Since v0.3.0 it expands CombinedKit v3 with the CombinedKit v5 microarray templates (#1107).
 # v0.4.0 updates 23andMe v4 (v4a-c) and FTDNA v2 (v2a-d), drops minor date/size variants,
 # and keeps CombinedKit v3 frozen via 23andMe_V4_v3 / FTDNA_V2_v3 deltas.
-BOOTSTRAP_VERSION = "0.4.0"
+# v1.0.0 (#2609) is a major, incompatible release: Ensembl and T2T liftOver
+# chains replace UCSC's, every template is on its native build (23andMe v2 on
+# Build 36) and prebuilt all-sites VCFs drive microarray calling. A new major
+# version marks an incompatible change; BOOTSTRAP_MAJOR is what commands require.
+# v1.0.1 reads Ancestry's chromosome 25 and FTDNA's XY as X, adding 218 sites.
+# v1.0.2 places the CHM13 targets' chrM sites on CHM13's own chrM, not rCRS.
+BOOTSTRAP_VERSION = "1.0.2"
 BOOTSTRAP_URL = f"https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-bootstrap-v{BOOTSTRAP_VERSION}/wgsextract-reference-bootstrap-{BOOTSTRAP_VERSION}.tar.gz"
-BOOTSTRAP_SHA256 = "32d7fc08ec4b727a27d2f4bf5f2129451873afeae44c116535c696639018130c"
+BOOTSTRAP_SHA256 = "586d4a2fe8e8943eeaaf76c821463419b7595bce4938ef2199f09d00bd52a958"
+BOOTSTRAP_MAJOR = int(BOOTSTRAP_VERSION.split(".", 1)[0])
 BOOTSTRAP_FILENAME = "wgsextract-reference-bootstrap.tar.gz"
 
 # Delly mappability map files `ref status` reports (Delly 2 no longer needs them).

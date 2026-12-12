@@ -82,7 +82,7 @@ def fake_data_dir(tmp_path_factory):
     with (
         open(ref_path + ".fai", encoding="utf-8") as fai,
         gzip.open(
-            os.path.join(outdir, "hg38ToHg19.over.chain.gz"), "wt", encoding="utf-8"
+            os.path.join(outdir, "GRCh38_to_GRCh37.chain.gz"), "wt", encoding="utf-8"
         ) as chain,
     ):
         for index, line in enumerate(fai, start=1):
@@ -224,7 +224,7 @@ def test_vcf_snp_indel(fake_data_dir):
         ]
     )
     assert rc == 0, f"VCF SNP failed. STDOUT: {stdout}\nSTDERR: {stderr}"
-    assert os.path.exists(os.path.join(fake_data_dir, "snps.vcf.gz"))
+    assert os.path.exists(os.path.join(fake_data_dir, "fake_snp.vcf.gz"))
 
     # Run VCF Indel
     rc, stdout, stderr = run_cli_in_process(
@@ -248,7 +248,7 @@ def test_vcf_snp_indel(fake_data_dir):
         ]
     )
     assert rc == 0, f"VCF Indel failed. STDOUT: {stdout}\nSTDERR: {stderr}"
-    assert os.path.exists(os.path.join(fake_data_dir, "indels.vcf.gz"))
+    assert os.path.exists(os.path.join(fake_data_dir, "fake_indel.vcf.gz"))
 
 
 def test_microarray_generation(fake_data_dir):
@@ -320,7 +320,6 @@ def test_1992_guided_dna_export_receives_a_real_job_and_kit(
             {
                 "input": str(input_path),
                 "formats": formats,
-                "download": False,
                 "ref": str(source / "systematic_fake_ref.fa"),
                 "ref_vcf_tab": str(source / "dummy_snps.tab.gz"),
                 "outdir": str(tmp_path),

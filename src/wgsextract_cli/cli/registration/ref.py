@@ -603,6 +603,6 @@ def register(
         "microarray-targets",
         RefMicroarrayTargetsParams,
         cmd_microarray_targets,
-        "Build hg19 and hg38 microarray targets from the chip templates; "
-        "fetch missing liftOver chains only with --download, or delete the targets.",
+        "Check the microarray targets reference bootstrap v1 ships, or delete "
+        "the targets older releases built in the library.",
     )

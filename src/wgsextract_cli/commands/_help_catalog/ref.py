@@ -71,8 +71,9 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract ref count-ns --ref hs38.fa",
     ),
     "ref microarray-targets": _h(
-        f"{_LIBRARY}: microarray/All_SNPs_hg19_ref.tab.gz and "
-        "All_SNPs_hg38_ref.tab.gz (+ .tbi); --delete removes them.",
+        f"{_LIBRARY}: microarray/all_sites/All_SNPs_<build>_<chr|num>.tab.gz "
+        "(+ .tbi), shipped by ref bootstrap; --delete removes targets older "
+        "releases built (microarray/All_SNPs_<build>_ref.tab.gz).",
         "wgsextract ref microarray-targets",
         "wgsextract ref microarray-targets --delete",
     ),

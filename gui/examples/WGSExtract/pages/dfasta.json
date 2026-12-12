@@ -92,6 +92,19 @@
           "kind": "text",
           "tooltip": "controls.cli.dfna_min_gq.tooltip",
           "advancedOnly": true
+        },
+        {
+          "id": "dfna_uncalled_ref",
+          "label": "controls.cli.dfna_uncalled_ref.label",
+          "kind": "checkboxGroup",
+          "tooltip": "controls.cli.dfna_uncalled_ref.tooltip",
+          "advancedOnly": true,
+          "options": [
+            {
+              "id": "ref",
+              "title": "options.cli.dfna_uncalled_ref.title"
+            }
+          ]
         }
       ],
       "actions": [
@@ -137,6 +150,10 @@
               [
                 "--min-gq",
                 "{{dfna_min_gq}}"
+              ],
+              [
+                "--uncalled",
+                "{{dfna_uncalled_ref}}"
               ],
               [
                 "--outdir",

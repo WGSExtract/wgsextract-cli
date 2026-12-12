@@ -259,8 +259,10 @@ def _run_comprehensive(
         # or its index is gone), the indel step doesn't repeat it.
         gvcf = typed_settings().reference_evidence == "gvcf"
         baq = typed_settings().baq
-        for name, file in (("snp", "snps.vcf.gz"), ("indel", "indels.vcf.gz")):
-            vcf = str(Path(outdir, file))
+        from wgsextract_cli.commands.vcf._naming import vcf_output_name
+
+        for name in ("snp", "indel"):
+            vcf = str(Path(outdir, vcf_output_name(input_file, name)))
             command = [
                 "call",
                 "small",
@@ -279,9 +281,11 @@ def _run_comprehensive(
             if gvcf:
                 command += ["--reference-evidence", "gvcf" if name == "snp" else "none"]
             if gvcf and name == "snp":
-                from wgsextract_cli.commands.vcf.reference_evidence import GVCF_NAME
-
-                evidence = str(Path(outdir, GVCF_NAME))
+                evidence = str(
+                    Path(
+                        outdir, vcf_output_name(input_file, ("snp", "indel"), gvcf=True)
+                    )
+                )
                 outputs += [evidence, evidence + ".tbi"]
             decision, _ = run_step(
                 journal,

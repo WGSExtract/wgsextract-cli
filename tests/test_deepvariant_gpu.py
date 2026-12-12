@@ -85,7 +85,7 @@ def test_ultima_reads_call_on_the_gpu_in_googles_ultima_gpu_image(
 ):
     gpu_call(ultima_gpu, *selection, "-r", "chr1:1-1500,chr1:1501-3000")
 
-    calls = vcf_calls(ultima_gpu.out / "deepvariant.vcf.gz")
+    calls = vcf_calls(ultima_gpu.out / "s_snp.indel.deepvariant.vcf.gz")
     assert calls == ultima_gpu.ultima.calls
     # contract: Parabricks has no ULTIMA model, so DeepVariant's own ULTIMA
     # model runs, in Google's GPU image, with call_variants on the GPU.
@@ -118,7 +118,10 @@ def test_v085_journal_with_doubled_image_digest_resumes_without_rerun_597(
 
     assert ultima_gpu.deepvariant.stages() == []
     assert stage_runs(ultima_gpu) == []
-    assert vcf_calls(ultima_gpu.out / "deepvariant.vcf.gz") == ultima_gpu.ultima.calls
+    assert (
+        vcf_calls(ultima_gpu.out / "s_snp.indel.deepvariant.vcf.gz")
+        == ultima_gpu.ultima.calls
+    )
 
 
 def test_forced_rerun_of_v085_journal_records_the_valid_image_597(ultima_gpu):
@@ -144,7 +147,10 @@ def test_v085_interrupted_make_examples_keeps_its_shards_597(ultima_gpu):
 
     (examples,) = ultima_gpu.deepvariant.runs("parallel")
     assert examples["tasks"][0] == "2"  # shards 0 and 1 are kept
-    assert vcf_calls(ultima_gpu.out / "deepvariant.vcf.gz") == ultima_gpu.ultima.calls
+    assert (
+        vcf_calls(ultima_gpu.out / "s_snp.indel.deepvariant.vcf.gz")
+        == ultima_gpu.ultima.calls
+    )
 
 
 def test_v085_journal_of_another_pinned_image_reruns_597(ultima_gpu, monkeypatch):
@@ -217,7 +223,7 @@ def test_pre601_interrupted_make_examples_keeps_its_shards_601(dv, old_id, resum
     # Only a run of the same build may keep the finished shards.
     (examples,) = dv.deepvariant.runs("parallel")
     assert examples["tasks"] == (resumed or ["0", "1", "2", "3"])
-    assert vcf_calls(dv.out / "deepvariant.vcf.gz") == dv.sample.calls
+    assert vcf_calls(dv.out / "s_snp.indel.deepvariant.vcf.gz") == dv.sample.calls
 
 
 def test_pre601_journal_of_a_replaced_tag_reruns_601(dv):
@@ -362,7 +368,7 @@ def test_no_gpu_memory_check_runs_on_a_busy_gpu_with_a_warning(ultima_gpu):
         )
     )  # fmt: skip
     assert "deepvariant_gpu_memory" in [w.code for w in result.warnings]
-    assert (ultima_gpu.out / "deepvariant.vcf.gz").is_file()
+    assert (ultima_gpu.out / "s_snp.indel.deepvariant.vcf.gz").is_file()
 
 
 @pytest.mark.parametrize(("batch_size", "warned"), [(2048, True), (1024, False)])

@@ -106,9 +106,8 @@ def parse_native_calls(
             key = (site.source_chrom, site.source_pos)
             snp_id = marker_ids.get(key)
             if snp_id is None:
-                raise WGSExtractError(
-                    "CHM13 map and installed template markers disagree."
-                )
+                # A map site no bootstrap target names is left out (#2609).
+                continue
             rejection = identity.rejection(snp_id, ref, alt)
             current = NativeCall("--", rejection) if rejection else call
             previous = calls.get(key)
@@ -142,7 +141,7 @@ def project_native_calls(
         key = (site.source_chrom, site.source_pos)
         snp_id = marker_ids.get(key)
         if snp_id is None:
-            raise WGSExtractError("CHM13 map and installed template markers disagree.")
+            continue
         rejection = marker_rejections.get(key)
         if rejection or rejected_ids and snp_id in rejected_ids:
             yield ProjectedCall(

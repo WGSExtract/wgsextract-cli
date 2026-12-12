@@ -299,10 +299,16 @@ def test_1654_clair3_keeps_soft_masked_reference_blocks(tmp_path, clair3_gpu):
     masked = clair3_gpu.out = tmp_path / "masked"
     gpu_call(clair3_gpu, model, "--reference-evidence", "gvcf")
 
-    for name in ("clair3.vcf.gz", "clair3.g.vcf.gz"):
+    for name in ("s_snp.indel.clair3.vcf.gz", "s_snp.indel.clair3.g.vcf.gz"):
         assert vcf_body(masked / name) == vcf_body(plain / name)
-    assert vcf_calls(masked / "clair3.vcf.gz", "chr1:900-1100") == reads.calls[:1]
-    assert state(masked / "clair3.g.vcf.gz", "chr1", 950) is State.CALLABLE_REFERENCE
+    assert (
+        vcf_calls(masked / "s_snp.indel.clair3.vcf.gz", "chr1:900-1100")
+        == reads.calls[:1]
+    )
+    assert (
+        state(masked / "s_snp.indel.clair3.g.vcf.gz", "chr1", 950)
+        is State.CALLABLE_REFERENCE
+    )
 
 
 @pytest.mark.parametrize("bounded", [False, True])
@@ -325,7 +331,7 @@ def test_partitioned_gvcf_is_cut_at_the_par_edge_and_records_excluded_bases_863(
     assert result.status == "ok", result.error
     outputs = {output.role: output for output in result.outputs}
     gvcf = outputs[ROLE]
-    assert Path(gvcf.path).name == f"{caller}.g.vcf.gz"
+    assert Path(gvcf.path).name == f"sample_snp.indel.{caller}.g.vcf.gz"
     assert outputs[INDEX_ROLE].path == gvcf.path + ".tbi"
     assert all(".ploidy_" not in str(output.path) for output in result.outputs)
     blocks: Counter[tuple[str, int]] = Counter()
@@ -361,7 +367,7 @@ def test_partitioned_gvcf_is_cut_at_the_par_edge_and_records_excluded_bases_863(
         assert state(gvcf.path, "chrM", 100) is expected
     calls = [
         (c[0], c[1], c[-1].replace("|", "/"))
-        for c in vcf_calls(sample.root / "calls" / f"{caller}.vcf.gz")
+        for c in vcf_calls(sample.root / "calls" / f"sample_snp.indel.{caller}.vcf.gz")
     ]
     assert calls == [
         ("chr20", "1000", "0/1"),
@@ -393,9 +399,9 @@ def test_1125_failed_partition_pipeline_preserves_previous_indexed_calls(
         region="chr20:500-1500,chrX:9000-11000",
         reference_evidence="gvcf" if evidence else "none",
     )  # fmt: skip
-    names = ["gatk.vcf.gz"]
+    names = ["sample_snp.indel.gatk.vcf.gz"]
     if evidence:
-        names.append("gatk.g.vcf.gz")
+        names.append("sample_snp.indel.gatk.g.vcf.gz")
     cached_dir = _initial_1125_cache[evidence]
     if all(
         (cached_dir / (name + suffix)).is_file()
@@ -494,7 +500,7 @@ def test_gatk_gvcf_refuses_gpu_and_scatter_before_calling_863(
     assert result.status == "failed"
     assert "--reference-evidence" in str(result.error)
     assert gatk.runs() == []
-    assert not (sample.root / "calls" / "gatk.vcf.gz").exists()
+    assert not (sample.root / "calls" / "sample_snp.indel.gatk.vcf.gz").exists()
 
 
 def test_a_clair3_partition_without_reads_reads_uncovered_863(sample, request):
@@ -707,7 +713,7 @@ def test_parabricks_deepvariant_calls_sex_chromosomes_in_ploidy_partitions_1058(
     assert [a[a.index("--haploid-contigs") + 1] for a in haploid_args] == (
         [",".join(contigs)] if contigs else []
     )
-    calls = [(c[0], int(c[1])) for c in vcf_calls(sample.root / "calls" / "deepvariant.vcf.gz")]  # fmt: skip
+    calls = [(c[0], int(c[1])) for c in vcf_calls(sample.root / "calls" / "sample_snp.indel.deepvariant.vcf.gz")]  # fmt: skip
     assert calls == sorted(
         {(c, s + 1) for c, s, _ in diploid + haploid},
         key=lambda call: (list(sample.sequences).index(call[0]), call[1]),
@@ -718,7 +724,7 @@ def test_parabricks_deepvariant_calls_sex_chromosomes_in_ploidy_partitions_1058(
         assert ROLE not in outputs
         return
     gvcf = outputs[ROLE]
-    assert Path(gvcf.path).name == "deepvariant.g.vcf.gz"
+    assert Path(gvcf.path).name == "sample_snp.indel.deepvariant.g.vcf.gz"
     assert gvcf.metrics["engine"] == "parabricks-deepvariant"
     covered: Counter[tuple[str, int]] = Counter()
     for fields in records(gvcf.path):

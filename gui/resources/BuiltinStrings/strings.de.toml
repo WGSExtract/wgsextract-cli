@@ -1569,7 +1569,7 @@
 "next.data.recipe.choose-files-or-folders-files-inside" = "Dateien oder Ordner auswählen. Dateien in ausgewählten Ordnern sind enthalten."  # i18n-source-hash:10073b88
 "next.data.recipe.choose-how-to-handle-markers-with" = "Wählen Sie, wie Sie Marker mit widersprüchlichen Anrufen behandeln."  # i18n-source-hash:5fe5ad5c
 "next.data.recipe.choose-how-to-read-a-bed" = "Wählen Sie aus, wie Sie einen BED-Wiederholkatalog lesen möchten, dessen Format mehrdeutig ist."  # i18n-source-hash:8cc584f2
-"next.data.recipe.choose-how-to-show-missing-calls" = "Automatisch schreibt N für gVCF-Eingabe und die Referenzbasis für variantenbehaftete VCF-Eingaben."  # i18n-source-hash:d9411254
+"next.data.recipe.choose-how-to-show-missing-calls" = "Automatisch schreibt N für gVCF-Eingabe und die Referenzbasis für variantenbehaftete VCF-Eingaben."  # i18n-source-hash:31073b90
 "next.data.recipe.choose-one-fastq-matching-files-are" = "Wählen Sie eine FASTQ. Passende Dateien werden daneben durch den Dateinamen gefunden."  # i18n-source-hash:b1d95900
 "next.data.recipe.choose-one-or-more-types-of" = "Wählen Sie eine oder mehrere Arten von Änderungen aus, nach denen Sie suchen möchten."  # i18n-source-hash:aaa48352
 "next.data.recipe.choose-the-build-to-write-the" = "Wählen Sie den Build zum Schreiben. Die passende liftOver-Kette muss installiert werden."  # i18n-source-hash:2c3cc615
@@ -4003,8 +4003,8 @@
 "next.references.meta.gerp.purpose" = "GERP++-RS-Werte für evolutionäre Konservierung (bigWig) für Annotation und Genom-Viewer-Spuren."  # i18n-source-hash:c94fcf78
 "next.references.meta.gnomad.license" = "CC0 (primäre Allelfrequenzdaten); gnomAD nennen und keine Re-Identifizierung versuchen."  # i18n-source-hash:4d48962b
 "next.references.meta.gnomad.purpose" = "Populations-Allelfrequenzen (v2.1.1 / v4.1) für Filterung seltener Varianten, Genseite und Genom-Viewer."  # i18n-source-hash:e6ac7c83
-"next.references.meta.microarray.license" = "Lokal aus Basis-Referenz-Chipvorlagen erstellt; unterliegt den jeweiligen Vorlagenbedingungen."  # i18n-source-hash:15dc7f5b
-"next.references.meta.microarray.purpose" = "Genomweite GRCh37- und GRCh38-SNP-Zieldateien, lokal aus Basis-Referenz-Chipvorlagen erstellt."  # i18n-source-hash:065cec14
+"next.references.meta.microarray.license" = "Vor der Veröffentlichung aus den Chipvorlagen erstellt und mit dem Referenz-Bootstrap ausgeliefert; unterliegt den jeweiligen Vorlagenbedingungen."  # i18n-source-hash:19cb9dc3
+"next.references.meta.microarray.purpose" = "Genomweite GRCh37-, GRCh38- und CHM13-v2.0-SNP-Zieldateien, vorab aus den Chipvorlagen erstellt und mit dem Referenz-Bootstrap ausgeliefert."  # i18n-source-hash:bf28b973
 "next.references.meta.pharmgkb.license" = "CC BY-SA 4.0 mit Forschungs-/Nichtverkaufsbeschränkungen; Quellenangabe erforderlich."  # i18n-source-hash:24b7e1a7
 "next.references.meta.pharmgkb.purpose" = "Klinische pharmakogenomische Variant-Arzneimittel-Annotationen von ClinPGx / PharmGKB (GRCh38)."  # i18n-source-hash:478a1575
 "next.references.meta.phylop.license" = "Frei für öffentliche Nutzung gemäß UCSC-Download-Bedingungen; UCSC, Pollard und Siepel angeben."  # i18n-source-hash:e4de5f77
@@ -6464,6 +6464,8 @@
 "viewer.rsidNotFound" = "rsID wurde im installierten dbSNP-Häufige-rsID-Index dieser Referenz nicht gefunden. rsID prüfen oder nach Gensymbol oder Koordinaten navigieren."  # i18n-source-hash:575dbe4e
 "viewer.rsidSearchUnavailable" = "Die rsID-Suche benötigt die dbSNP-Häufige-rsIDs-Datenbank für diesen Referenzbuild. Öffnen Sie die Seite Referenzdaten, um dbSNP-Häufige-rsIDs herunterzuladen, und öffnen Sie diese Datei erneut."  # i18n-source-hash:f1da0a0b
 "viewer.showInViewer" = "Im Genombetrachter anzeigen"  # i18n-source-hash:155bc8f9
+"viewer.snapshot" = "Schnappschuss"  # i18n-source-hash:b08ae37e
+"viewer.snapshotTooltip" = "Ein PNG-Bild der gesamten Genombetrachter-Ansicht speichern."  # i18n-source-hash:d081bd2e
 "viewer.title" = "Genom-Betrachter"  # i18n-source-hash:ea19d818
 "viewer.trackCompression" = "Nicht unterstützte Komprimierung für %{file}. Unkomprimiertes BED/bedGraph verwenden oder mit bgzip als .bed.gz/.bedgraph.gz komprimieren und einen Tabix-Index mit BED-Voreinstellung daneben erstellen. bigWig darf nicht gzip-komprimiert sein."  # i18n-source-hash:06dd70b7
 "viewer.trackContigs" = "Chromosomennamen oder -längen in %{file} passen nicht zur geladenen Referenz. Spuren derselben Genomversion mit identischen Namen verwenden (z. B. chr1 statt 1); Namen korrigieren und bei Bedarf den Index neu erstellen."  # i18n-source-hash:c2936859

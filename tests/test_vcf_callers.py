@@ -51,7 +51,7 @@ def _call(caller: str, genome: Namespace, input_path: str, outdir: Path, *extra:
     require_runnable(caller, "samtools", "tabix")
     run_wgsextract("call", "small", "--caller", caller, "--input", input_path, "--ref", genome.ref,
                    "--outdir", str(outdir), *extra)  # fmt: skip
-    vcf = outdir / f"{caller}.vcf.gz"
+    vcf = outdir / f"{Path(input_path).stem}_snp.indel.{caller}.vcf.gz"
     assert Path(f"{vcf}.tbi").is_file()
     return [call[:5] for call in vcf_calls(vcf)]
 
@@ -82,7 +82,7 @@ def test_freebayes_decompresses_a_gzipped_reference_and_removes_it(genome, tmp_p
     outdir = tmp_path / "out"
     run_wgsextract("call", "small", "--caller", "freebayes", "--input", genome.bam, "--ref", str(gz),
                    "--outdir", str(outdir))  # fmt: skip
-    assert vcf_calls(outdir / "freebayes.vcf.gz") == genome.calls
+    assert vcf_calls(outdir / "s_snp.indel.freebayes.vcf.gz") == genome.calls
     assert not list(outdir.glob(".wgse_ref_*"))
     assert not (gz.parent / "ref.fa").exists()
 
@@ -158,7 +158,7 @@ def test_1654_native_callers_preserve_records_on_soft_masked_reference(
             "call", "small", "--caller", caller, "--input", genome.bam, "--ref", ref,
             "--outdir", str(out), "--threads", "1", "-r", "chr1:900-1100",
         )  # fmt: skip
-        vcf = out / f"{caller}.vcf.gz"
+        vcf = out / f"s_snp.indel.{caller}.vcf.gz"
         assert vcf_calls(vcf, "chr1:900-1100") == [genome.call]
         bodies.append(vcf_body(vcf))
     assert bodies[0] == bodies[1]
@@ -181,11 +181,13 @@ def test_gatk_calls_the_snp_from_a_regional_cram(genome, tmp_path):
         "-r", "chr1:900-1100",
     )  # fmt: skip
 
-    assert [c[:5] for c in vcf_calls(outdir / "gatk.vcf.gz")] == [genome.call]
+    assert [c[:5] for c in vcf_calls(outdir / "s_snp.indel.gatk.vcf.gz")] == [
+        genome.call
+    ]
     assert (ref_dir / "ref.dict").read_text(encoding="utf-8").startswith("@HD")
     assert caller_output_names(outdir) == [
-        "gatk.vcf.gz",
-        "gatk.vcf.gz.tbi",
+        "s_snp.indel.gatk.vcf.gz",
+        "s_snp.indel.gatk.vcf.gz.tbi",
     ]
 
 
@@ -221,13 +223,18 @@ def test_1125_gatk_whole_contig_cram_matches_staged_bam(genome, tmp_path, caplog
                 *(["--reference-evidence", "gvcf"] if gvcf else []),
             )  # fmt: skip
     assert "Reading indexed CRAM directly" in caplog.text
-    for filename in ["gatk.vcf.gz", "gatk.g.vcf.gz"] if gvcf else ["gatk.vcf.gz"]:
+    suffixes = (
+        ["snp.indel.gatk.vcf.gz", "snp.indel.gatk.g.vcf.gz"]
+        if gvcf
+        else ["snp.indel.gatk.vcf.gz"]
+    )
+    for suffix in suffixes:
         bodies = [
             run_command(
-                ["bcftools", "view", "-H", tmp_path / mode / filename],
+                ["bcftools", "view", "-H", tmp_path / mode / f"{base}_{suffix}"],
                 capture_output=True,
             ).stdout
-            for mode in ("staged", "direct")
+            for mode, base in (("staged", "regional"), ("direct", "calling"))
         ]
         assert bodies[0] and bodies[0] == bodies[1]
 
@@ -316,7 +323,8 @@ def test_1034_gatk_reads_a_cram_whose_crai_htsjdk_rejects(
         *(["--region", "chr1"] if regional else []),
     )  # fmt: skip
 
-    assert [c[:5] for c in vcf_calls(outdir / "gatk.vcf.gz")] == genome.calls
+    expected_vcf = f"{'link' if linked else 's'}_snp.indel.gatk.vcf.gz"
+    assert [c[:5] for c in vcf_calls(outdir / expected_vcf)] == genome.calls
     if regional:
         assert "Preparing regional BAM" in caplog.text
     else:
@@ -406,14 +414,14 @@ def test_1895_gatk_keeps_grouped_coordinates_during_cram_staging(
                    "-r", f"chr1:{SNP2 - 50:,}-{SNP2 + 50:,}, chr1:{SNP - 100:,}-{SNP + 100:,}")  # fmt: skip
 
     assert result["status"] == "ok", result["error"]
-    assert vcf_calls(outdir / "gatk.vcf.gz") == genome.calls
+    assert vcf_calls(outdir / "s_snp.indel.gatk.vcf.gz") == genome.calls
     assert (tmp_path / "ref" / "ref.dict").read_text(encoding="utf-8").startswith("@HD")
     assert caller_output_names(outdir) == [
-        "gatk.vcf.gz",
-        "gatk.vcf.gz.tbi",
         "manifests",
+        "s_snp.indel.gatk.vcf.gz",
+        "s_snp.indel.gatk.vcf.gz.tbi",
     ]
-    assert (outdir / "manifests" / "gatk.vcf.manifest.json").is_file()
+    assert (outdir / "manifests" / "s_snp.indel.gatk.vcf.manifest.json").is_file()
     assert list((tmp_path / "systemp").iterdir()) == []
 
 
@@ -424,7 +432,7 @@ def test_gatk_reads_a_whole_cram_without_converting_it(genome, gatk, tmp_path, c
     result, _ = _gatk(capsys, genome, genome.cram, ref, outdir, tmp_path / "scratch")
 
     assert result["status"] == "ok", result["error"]
-    assert vcf_calls(outdir / "gatk.vcf.gz") == genome.calls
+    assert vcf_calls(outdir / "s_snp.indel.gatk.vcf.gz") == genome.calls
     # contract: the whole CRAM is read in place, not copied to a BAM first.
     assert [run[run.index("-I") + 1] for run in gatk.runs()] == [genome.cram]
 
@@ -445,7 +453,7 @@ def test_691_gatk_refuses_whole_archive_cram_with_a_compatible_output_hint(
     assert "--output-profile calling" in result["error"]["message"]
     assert "GATK 4.7" in result["error"]["message"]
     assert not (tmp_path / "ref" / "ref.dict").exists()
-    assert not (tmp_path / "out" / "gatk.vcf.gz").exists()
+    assert not (tmp_path / "out" / "archive_snp.indel.gatk.vcf.gz").exists()
     assert list((tmp_path / "scratch").iterdir()) == []
 
 
@@ -474,7 +482,7 @@ def test_gatk_intervals_dont_follow_a_link_in_the_outdir(
     result, _ = _gatk(capsys, genome, genome.bam, ref, outdir, tmp_path / "scratch",
                       "-r", f"chr1:{SNP - 100}-{SNP + 100}")  # fmt: skip
     assert result["status"] == "ok", result["error"]
-    assert vcf_calls(outdir / "gatk.vcf.gz") == [genome.call]
+    assert vcf_calls(outdir / "s_snp.indel.gatk.vcf.gz") == [genome.call]
     assert target.read_text(encoding="utf-8") == "keep"
 
 
@@ -579,7 +587,7 @@ def test_gatk_on_windows_gets_native_paths_and_a_numeric_warning(
                    "-r", f"chr1:{SNP - 100}-{SNP + 100}")  # fmt: skip
 
     assert result["status"] == "ok", result["error"]
-    assert vcf_calls(outdir / "gatk.vcf.gz") == [genome.call]
+    assert vcf_calls(outdir / "s_snp.indel.gatk.vcf.gz") == [genome.call]
     assert ("compression remains Java-based" in log) == (platform == "win32")
     assert "temp directory has a space" not in log
     assert list(scratch.iterdir()) == []

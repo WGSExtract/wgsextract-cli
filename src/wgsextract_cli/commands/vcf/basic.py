@@ -411,7 +411,11 @@ def run_small_variants(
         threads=str(workers) if workers > 1 else None,
     )
 
-    out_vcf = str(Path(outdir, "indels.vcf.gz" if indels else "snps.vcf.gz"))
+    from ._naming import vcf_output_name
+
+    out_vcf = str(
+        Path(outdir, vcf_output_name(input_file, "indel" if indels else "snp"))
+    )
     profile, prior = ultima.bcftools_options(input_file)
     # A flat prior beat bcftools' 1.1e-3 for indels on GIAB HG002 and matches it
     # for SNPs after QUAL>30 (#860, docs/variant-confidence.md).
@@ -547,6 +551,7 @@ def run_small_variants(
                 original_paths=originals,
                 contigs=gvcf_contigs,
                 tool_ref=tool_ref,
+                source_path=input_file,
             )
 
 

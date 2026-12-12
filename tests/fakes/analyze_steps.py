@@ -106,9 +106,10 @@ opt = dict(zip(argv, argv[1:]))
 if name == "call small" and opt.get("--variants") == "indel":
     name += " --variants indel"
 outdir = Path(opt["--outdir"])
+stem = Path(opt["--input"]).stem if "--input" in opt else ""
 output = {{
-    "call small": outdir / "snps.vcf.gz",
-    "call small --variants indel": outdir / "indels.vcf.gz",
+    "call small": outdir / f"{{stem}}_snp.vcf.gz",
+    "call small --variants indel": outdir / f"{{stem}}_indel.vcf.gz",
     "annotate chain": outdir / "chain_annotated.vcf.gz",
 }}.get(name)
 document = {{"command": name}}
@@ -135,7 +136,7 @@ elif output and not (name in state["skip_existing"] and output.exists()):
         shutil.copy(source, output)
         shutil.copy(source + ".tbi", str(output) + ".tbi")
 if name == "call small" and opt.get("--reference-evidence") == "gvcf":
-    gvcf = outdir / "bcftools.g.vcf.gz"
+    gvcf = outdir / f"{{stem}}_snp.indel.g.vcf.gz"
     shutil.copy(state["outputs"][name], gvcf)
     shutil.copy(state["outputs"][name] + ".tbi", str(gvcf) + ".tbi")
 if name == "call small" and state["reference"]:
@@ -277,9 +278,10 @@ class FakeSteps:
         with open(self.home / "calls.jsonl", "a", encoding="utf-8") as log:
             log.write(json.dumps(argv) + "\n")
         outdir = Path(opt["--outdir"])
+        stem = Path(opt["--input"]).stem if "--input" in opt else ""
         output = {
-            "call small": outdir / "snps.vcf.gz",
-            "call small --variants indel": outdir / "indels.vcf.gz",
+            "call small": outdir / f"{stem}_snp.vcf.gz",
+            "call small --variants indel": outdir / f"{stem}_indel.vcf.gz",
             "annotate chain": outdir / "chain_annotated.vcf.gz",
         }.get(name)
         document: dict[str, Any] = {"command": name}
@@ -296,7 +298,7 @@ class FakeSteps:
                 shutil.copy(source, output)
                 shutil.copy(source + ".tbi", str(output) + ".tbi")
         if name == "call small" and opt.get("--reference-evidence") == "gvcf":
-            gvcf = outdir / "bcftools.g.vcf.gz"
+            gvcf = outdir / f"{stem}_snp.indel.g.vcf.gz"
             shutil.copy(self.outputs[name], gvcf)
             shutil.copy(self.outputs[name] + ".tbi", str(gvcf) + ".tbi")
         if name == "call small" and self.reference:

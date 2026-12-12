@@ -9,7 +9,7 @@ import subprocess
 import zlib
 from collections.abc import Mapping
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 
@@ -37,6 +37,13 @@ class PARInterval:
     end0: int
 
 
+class CHM13Names(dict[str, str]):
+    """Each primary chromosome's name in the reference, plus the MD5 of its
+    chrY: masked or unmasked PARs, which the alignment must match."""
+
+    chrY_md5: str = ""
+
+
 @dataclass(frozen=True)
 class CHM13Catalogue:
     mapping: SiteMap
@@ -49,6 +56,17 @@ class CHM13Catalogue:
     non_snv_sites: frozenset[tuple[str, int]] = frozenset()
     non_snv_ids: frozenset[str] = frozenset()
     cache_key: str = ""
+    # chrY MD5 -> "masked" or "unmasked": the analysis set's chrY and the
+    # official release's, identical outside the PARs (#2609).
+    chrY_variants: Mapping[str, str] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
+
+    def chrY_masking(self, md5: str) -> str | None:
+        if not self.chrY_variants:
+            chrY = self.contigs.get("chrY")
+            return "masked" if chrY is not None and md5 == chrY.md5 else None
+        return self.chrY_variants.get(md5)
 
 
 def _digest(value: object, size: int) -> str:
@@ -131,6 +149,17 @@ def load_chm13_catalogue(
             raise ValueError("CHM13 reference profile needs all 25 primary chromosomes")
         if contigs["chrM"].md5 != CHM13_CHRM_MD5:
             raise ValueError("Unsupported CHM13 mitochondrial sequence")
+        chrY_variants: dict[str, str] = {}
+        for row in profile.get("chrY_variants", []):
+            masking = row["masking"]
+            if (
+                masking not in {"masked", "unmasked"}
+                or masking in chrY_variants.values()
+            ):
+                raise ValueError("Invalid CHM13 chrY variant")
+            chrY_variants[_digest(row["md5"], 32)] = masking
+        if chrY_variants and chrY_variants.get(contigs["chrY"].md5) != "masked":
+            raise ValueError("The CHM13 profile's chrY must be its masked variant")
         par = tuple(
             PARInterval(
                 row["chrom"], _coordinate(row["start0"]), _coordinate(row["end0"])
@@ -199,6 +228,7 @@ def load_chm13_catalogue(
             non_snv_sites,
             non_snv_ids,
             expected,
+            MappingProxyType(chrY_variants),
         )
     except (OSError, ValueError, TypeError, KeyError, zlib.error) as error:
         raise WGSExtractError(f"Invalid CHM13 reference profile: {error}") from error
@@ -212,11 +242,12 @@ def _file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def validate_chm13_reference(fasta: Path, catalogue: CHM13Catalogue) -> dict[str, str]:
-    """Verify actual indexed sequences, using exact-file hashes as a fast path."""
+def validate_chm13_reference(fasta: Path, catalogue: CHM13Catalogue) -> CHM13Names:
+    """Verify actual indexed sequences, using exact-file hashes as a fast path.
+    chrY may be the masked analysis set's or the official release's."""
     fai = Path(str(fasta) + ".fai")
     try:
-        names: dict[str, str] = {}
+        names = CHM13Names()
         with reference_read(fai):
             lines = fai.read_text(encoding="utf-8").splitlines()
         for line in lines:
@@ -237,6 +268,7 @@ def validate_chm13_reference(fasta: Path, catalogue: CHM13Catalogue) -> dict[str
             and gzi.is_file()
             and _file_sha256(gzi) == catalogue.gzi_sha256
         ):
+            names.chrY_md5 = catalogue.contigs["chrY"].md5
             return names
         for chrom in _CHROMS:
             command = ["samtools", "faidx", str(fasta), names[chrom]]
@@ -256,14 +288,21 @@ def validate_chm13_reference(fasta: Path, catalogue: CHM13Catalogue) -> dict[str
                 returncode = process.wait()
                 if returncode:
                     raise subprocess.CalledProcessError(returncode, command)
+            md5 = digest.hexdigest()
             if header != f">{names[chrom]}".encode() or (
                 length != catalogue.contigs[chrom].length
-                or digest.hexdigest() != catalogue.contigs[chrom].md5
+                or (
+                    catalogue.chrY_masking(md5) is None
+                    if chrom == "chrY"
+                    else md5 != catalogue.contigs[chrom].md5
+                )
             ):
                 raise ValueError(
-                    f"CHM13 sequence mismatch: {names[chrom]} "
-                    "(including chrY PAR masking / original chrM)"
+                    f"CHM13 sequence mismatch: {names[chrom]} (CHM13 v2.0 with "
+                    "the original chrM is required, chrY PARs masked or not)"
                 )
+            if chrom == "chrY":
+                names.chrY_md5 = md5
         return names
     except (OSError, ValueError, IndexError, subprocess.SubprocessError) as error:
         raise WGSExtractError(f"CHM13 reference validation failed: {error}") from error
@@ -320,11 +359,14 @@ def validate_chm13_alignment_header(
             if chrom not in catalogue.contigs:
                 continue
             expected = catalogue.contigs[chrom]
+            md5 = expected.md5
+            if chrom == "chrY":
+                md5 = getattr(names, "chrY_md5", "") or md5
             if (
                 chrom in seen
                 or actual != names[chrom]
                 or int(fields["LN"]) != expected.length
-                or fields.get("M5", "").lower() != expected.md5
+                or fields.get("M5", "").lower() != md5
             ):
                 raise ValueError(f"SQ length/name/M5 mismatch: {actual}")
             seen.add(chrom)
@@ -334,7 +376,7 @@ def validate_chm13_alignment_header(
     except (ValueError, KeyError) as error:
         raise WGSExtractError(
             "Cannot establish the CHM13 alignment reference variant: "
-            f"{error}. Matching primary SQ M5 signatures are required, "
-            "including original chrM and masked chrY PARs."
+            f"{error}. Its primary SQ M5 signatures must match the reference, "
+            "including the original chrM and the same chrY (PARs masked or not)."
         ) from error
     return actual_names

@@ -19,12 +19,12 @@ import pytest
 
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_htslib, write_fasta
+from tests.microarray_helpers import install_all_sites
 from tests.test_microarray_library import MARKERS, _library, _sample_bam
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.api.microarray import MicroarrayParams
 from wgsextract_cli.commands._microarray import reuse
 from wgsextract_cli.core.config import get_config_path, reload_settings, set_config_path
-from wgsextract_cli.core.microarray.targets import build_genome_wide_target
 from wgsextract_cli.core.results import CommandResult, collecting
 from wgsextract_cli.main import main
 
@@ -98,7 +98,7 @@ def _base_reuse_workspace(tmp_path_factory: pytest.TempPathFactory) -> tuple[Pat
     # Left to the first run, it took the CLI's packaged chip templates too: 1.6M
     # markers, then a copy for the 5 kb genome's contigs, ~15 MB through bgzip
     # per run; on CI macOS one of those writes failed.
-    target = build_genome_wide_target(str(library), "hg19", [str(library)])
+    target = install_all_sites(str(library), "hg19", [str(library)])
     bam = _sample_bam(base, seq)
     config = base / "config.toml"
     config.write_text(
@@ -140,7 +140,7 @@ def run(
     library = tmp_path / "reference"
     shutil.copytree(base / "reference", library)
     fasta = library / "genomes" / "hg19.fa"
-    target = str(library / "microarray" / "All_SNPs_hg19_ref.tab.gz")
+    target = str(library / "microarray" / "all_sites" / "All_SNPs_GRCh37_chr.tab.gz")
     bam_path = tmp_path / "sample.bam"
     shutil.copy2(base / "sample.bam", bam_path)
     shutil.copy2(base / "sample.bam.bai", tmp_path / "sample.bam.bai")
@@ -356,7 +356,7 @@ def test_issue_1043_ncbi36_chain_edit_regenerates_explicit_target_vendor(
     (templates / "body" / "FTDNA_V1_Affy.csv").write_text(
         "rsNCBI,1,1000\n", encoding="utf-8"
     )
-    chain = run.library / "hg18ToHg19.over.chain.gz"
+    chain = run.library / "NCBI36_to_GRCh37.chain.gz"
     chain.write_bytes(
         gzip.compress(b"chain 1 chr1 5000 + 0 4000 chr1 5000 + 0 4000 1\n4000\n\n")
     )
@@ -453,9 +453,11 @@ def test_issue_853_reused_hg38_outputs_keep_the_liftover_counts(
     library = tmp_path / "reference"
     shutil.copytree(base / "reference", library)
     identity = "chain 1 chr1 5000 + 0 5000 chr1 5000 + 0 5000 1\n5000\n\n"
-    (library / "hg19ToHg38.over.chain.gz").write_bytes(gzip.compress(identity.encode()))
+    (library / "GRCh37_to_GRCh38.chain.gz").write_bytes(
+        gzip.compress(identity.encode())
+    )
     # rs103 (chr1:3000) gets a second hg19 placement.
-    (library / "microarray" / "hg38ToHg19.over.chain.gz").write_bytes(
+    (library / "microarray" / "GRCh38_to_GRCh37.chain.gz").write_bytes(
         gzip.compress(
             (
                 identity
@@ -466,7 +468,9 @@ def test_issue_853_reused_hg38_outputs_keep_the_liftover_counts(
     fasta = write_fasta(
         library / "genomes" / "hs38.fa", {"chr1": seq}, assembly="GRCh38"
     )
-    target = build_genome_wide_target(str(library), "hg38", [str(library)])
+    target = install_all_sites(
+        library, "hg38", lift_to_hg38=str(library / "GRCh37_to_GRCh38.chain.gz")
+    )
     bam_path = tmp_path / "sample.bam"
     shutil.copy2(base / "sample.bam", bam_path)
     shutil.copy2(base / "sample.bam.bai", tmp_path / "sample.bam.bai")

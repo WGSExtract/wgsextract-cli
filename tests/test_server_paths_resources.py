@@ -284,8 +284,6 @@ def test_1429_audit_guards_implicit_gnomad_counts_with_custom_exons(
     "relative_path",
     [
         "ybrowse/hg19",
-        "ybrowse/GRCh38_to_GRCh37.chain.gz",
-        "ybrowse/.GRCh38_to_GRCh37.chain.gz.download.partial",
         "genomes/b37.fa.fai",
     ],
 )
@@ -306,7 +304,7 @@ def test_1186_server_refuses_unauthorized_grch37_ybrowse_paths(tmp_path, relativ
         link.symlink_to(outside, target_is_directory=is_directory)
     except OSError:
         pytest.skip("symlinks are unavailable")
-    request = {"ref": str(library), "grch37": True, "download": True}
+    request = {"ref": str(library), "grch37": True}
     with _serve(tmp_path, [library]) as client:
         status, body = client.request("POST", "/ops/ref/ybrowse", request)
     assert (status, body["error"]["code"]) == (403, "path_not_allowed"), body

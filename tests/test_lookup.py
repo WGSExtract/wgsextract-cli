@@ -203,14 +203,14 @@ def library(tmp_path_factory: pytest.TempPathFactory) -> Path:
     merged rs5328 into) at 1000, rs9618 at both 1300 and 1310, and rs7412
     at 1900, the last base the gVCF assessed."""
     root = tmp_path_factory.mktemp("lookup-library")
-    table = root / "library" / "microarray" / "All_SNPs_hg38_ref.tab.gz"
+    table = root / "library" / "microarray" / "all_sites" / "All_SNPs_GRCh38_chr.tab.gz"
     table.parent.mkdir(parents=True)
     rows = (
         "chr1\t1000\trs5327\nchr1\t1300\trs9618\nchr1\t1310\trs9618\n"
         "chr1\t1900\trs7412\n"
     )
     table.write_bytes(gzip.compress(f"#CHROM\tPOS\tID\n{rows}".encode()))
-    return table.parents[1]
+    return table.parents[2]
 
 
 def test_1178_merged_rsid_resolves_to_its_current_placement(
@@ -255,7 +255,7 @@ def test_1178_missing_rsid_placements_is_an_actionable_offline_error(
         "--ref", str(tmp_path), "--json",
     )  # fmt: skip
     assert code == 1
-    with pytest.raises(api.CommandFailed, match="ref microarray-targets"):
+    with pytest.raises(api.CommandFailed, match="ref bootstrap"):
         _lookup(input=sample["vcf"], rsid="rs429358", ref=tmp_path)
 
 

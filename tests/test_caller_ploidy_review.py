@@ -96,7 +96,8 @@ def test_sex_par_alias_y_exclusion_and_mitochondrial_calls(
         )
     assert result.status == "ok", result.error
     calls = {
-        row[0]: row[-1].replace("|", "/") for row in vcf_calls(out / f"{caller}.vcf.gz")
+        row[0]: row[-1].replace("|", "/")
+        for row in vcf_calls(out / f"s_snp.indel.{caller}.vcf.gz")
     }
     haploid = "1/1" if caller == "deepvariant" else "1"
     assert calls["chr20"] == "1/1" and calls[mt] == haploid
@@ -122,7 +123,7 @@ def test_custom_open_bound_is_split_at_its_finite_end(sex_par, request):
             caller="gatk", input=sex_par.bam, ref=sex_par.ref, outdir=out, threads=1
         )
     )
-    calls = {row[1]: row[-1] for row in vcf_calls(out / "gatk.vcf.gz")}
+    calls = {row[1]: row[-1] for row in vcf_calls(out / "sample_snp.indel.gatk.vcf.gz")}
     assert calls[str(sex_par.boundary)] == "1"
     assert calls[str(sex_par.boundary + 1)] == "0/1"
 
@@ -144,7 +145,7 @@ def test_installed_neutral_autosomal_table_does_not_infer_sex(sex_par, request):
             threads=1,
         )
     )
-    assert vcf_calls(out / "gatk.vcf.gz")[0][-1] == "0/1"
+    assert vcf_calls(out / "sample_snp.indel.gatk.vcf.gz")[0][-1] == "0/1"
     assert not any(w.code == "caller_sex_unknown" for w in result.warnings)
     assert SampleWorkspace(sex_par.root).detected("sex", str(sex_par.bam)) is None
 
@@ -228,7 +229,9 @@ def test_whole_reference_clair3_ploidy_does_not_add_alt_or_decoy_calls(
             caller="clair3", input=bam, ref=ref, outdir=out, model=str(model), threads=1
         )
     )
-    assert {row[0] for row in vcf_calls(out / "clair3.vcf.gz")} == {"chr20", "chrX"}
+    assert {
+        row[0] for row in vcf_calls(out / "with-decoys_snp.indel.clair3.vcf.gz")
+    } == {"chr20", "chrX"}
 
 
 def test_whole_genome_cram30_ploidy_preserves_direct_gatk_input(sex_par, request):
@@ -258,6 +261,8 @@ def test_whole_genome_cram30_ploidy_preserves_direct_gatk_input(sex_par, request
         )
     )
     assert result.status == "ok"
-    calls = {row[1]: row[-1] for row in vcf_calls(out / "gatk.vcf.gz")}
+    calls = {
+        row[1]: row[-1] for row in vcf_calls(out / "compatible_snp.indel.gatk.vcf.gz")
+    }
     assert calls[str(sex_par.boundary)] == "1"
     assert calls[str(sex_par.boundary + 1)] == "0/1"

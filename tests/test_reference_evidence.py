@@ -169,17 +169,17 @@ def test_reference_evidence_gap_keeps_callable_uncovered_and_failed_distinct(
     and never claim the bases of an indel as reference."""
     result = _snp(woman, tmp_path / "gvcf", "gvcf")
     roles = {Path(o.path).name: o.role for o in result.outputs}
-    assert roles["bcftools.g.vcf.gz"] == ROLE
-    assert roles["bcftools.g.vcf.gz.tbi"] == INDEX_ROLE
+    assert roles["woman_snp.indel.g.vcf.gz"] == ROLE
+    assert roles["woman_snp.indel.g.vcf.gz.tbi"] == INDEX_ROLE
     plain = _snp(woman, tmp_path / "plain", "none")
     assert all(o.role not in (ROLE, INDEX_ROLE) for o in plain.outputs)
     # The variant VCF is the same with or without the gVCF.
-    assert _records(tmp_path / "gvcf" / "snps.vcf.gz") == _records(
-        tmp_path / "plain" / "snps.vcf.gz"
+    assert _records(tmp_path / "gvcf" / "woman_snp.vcf.gz") == _records(
+        tmp_path / "plain" / "woman_snp.vcf.gz"
     )
 
     spans = list(
-        ReferenceEvidence(str(tmp_path / "gvcf" / "bcftools.g.vcf.gz")).spans(
+        ReferenceEvidence(str(tmp_path / "gvcf" / "woman_snp.indel.g.vcf.gz")).spans(
             THRESHOLDS
         )
     )
@@ -528,7 +528,7 @@ def test_863_pgs_counts_callable_reference_but_never_uncovered_sites(
     def score() -> api.Result:
         return api.health.pgs(
             api.HealthPgsParams(
-                input=tmp_path / "snps.vcf.gz", build="GRCh38", scoring_file=scoring,
+                input=tmp_path / "woman_snp.vcf.gz", build="GRCh38", scoring_file=scoring,
                 ref=Path(ref), outdir=tmp_path / "pgs",
             )
         )  # fmt: skip
@@ -554,7 +554,7 @@ def test_863_pgs_counts_callable_reference_but_never_uncovered_sites(
     assert score().details["reference_evidence"] is None
 
     # Without the gVCF the same VCF scores as before: absent sites are missing.
-    for name in ("bcftools.g.vcf.gz", "bcftools.g.vcf.gz.tbi"):
+    for name in ("woman_snp.indel.g.vcf.gz", "woman_snp.indel.g.vcf.gz.tbi"):
         (tmp_path / name).unlink()
     without = score()
     assert without.details["match_counts"] == {"missing": 3}
@@ -595,7 +595,7 @@ def test_863_pharmcat_fills_absent_sites_only_where_the_gvcf_read_reference(
     def run() -> tuple[dict[int, str], dict[str, str]]:
         result = api.health.pgx(
             api.HealthPgxParams(
-                vcf_input=tmp_path / "snps.vcf.gz", pharmcat_dir=release,
+                vcf_input=tmp_path / "woman_snp.vcf.gz", pharmcat_dir=release,
                 outdir=tmp_path / "pgx", absent_to_ref=True,
             )
         )  # fmt: skip
@@ -622,7 +622,7 @@ def test_863_pharmcat_fills_absent_sites_only_where_the_gvcf_read_reference(
     )  # fmt: skip
 
     # Without the gVCF, as before: the sites are absent, left to PharmCAT.
-    for name in ("bcftools.g.vcf.gz", "bcftools.g.vcf.gz.tbi"):
+    for name in ("woman_snp.indel.g.vcf.gz", "woman_snp.indel.g.vcf.gz.tbi"):
         (tmp_path / name).unlink()
     seen, _ = run()
     assert seen == {}
@@ -689,7 +689,7 @@ def test_863_clinvar_reports_the_gvcf_state_of_pathogenic_sites_not_carried(
     def run() -> api.Result:
         return api.annotate.clinvar(
             api.AnnotateClinvarParams(
-                vcf_input=tmp_path / "snps.vcf.gz", clinvar_file=clinvar,
+                vcf_input=tmp_path / "woman_snp.vcf.gz", clinvar_file=clinvar,
                 ref=Path(ref), outdir=tmp_path / "clinvar", threads=1,
             )
         )  # fmt: skip
@@ -705,7 +705,7 @@ def test_863_clinvar_reports_the_gvcf_state_of_pathogenic_sites_not_carried(
     assert (warning.details["count"], warning.details["total"]) == (2, 5)
     assert any(i.role == ROLE for i in result.inputs)
 
-    for name in ("bcftools.g.vcf.gz", "bcftools.g.vcf.gz.tbi"):
+    for name in ("woman_snp.indel.g.vcf.gz", "woman_snp.indel.g.vcf.gz.tbi"):
         (tmp_path / name).unlink()
     without = run()
     assert _evidence_of(without, "clinvar_pathogenic") is None
@@ -731,7 +731,7 @@ def test_863_gnomad_rare_calls_report_their_gvcf_state(
     )
     result = api.annotate.gnomad(
         api.AnnotateGnomadParams(
-            vcf_input=tmp_path / "snps.vcf.gz", gnomad_file=gnomad, max_af=0.01,
+            vcf_input=tmp_path / "woman_snp.vcf.gz", gnomad_file=gnomad, max_af=0.01,
             ref=Path(ref), outdir=tmp_path / "gnomad", threads=1,
         )
     )  # fmt: skip
@@ -758,7 +758,7 @@ def test_863_analyze_reports_the_gvcf_state_of_clinvar_pathogenic_sites(
     out = tmp_path / "out"
     args = [
         "--config", str(config), "analyze", "comprehensive", "--vcf-inputs",
-        str(tmp_path / "snps.vcf.gz"), "--ref", ref, "--outdir", str(out),
+        str(tmp_path / "woman_snp.vcf.gz"), "--ref", ref, "--outdir", str(out),
         "--threads", "1",
     ]  # fmt: skip
 
@@ -792,7 +792,7 @@ def test_863_analyze_reports_the_gvcf_state_of_clinvar_pathogenic_sites(
     assert any(i["role"] == ROLE for i in cached["inputs"])
 
     # Removing the companion must invalidate the cached evidence report.
-    (tmp_path / "bcftools.g.vcf.gz.tbi").unlink()
+    (tmp_path / "woman_snp.indel.g.vcf.gz.tbi").unlink()
     without = run()
     assert all("reference_evidence" not in c for c in without["details"]["confidence"])
     assert "reference_evidence_unassessed_sites" not in {

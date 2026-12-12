@@ -106,7 +106,7 @@ def test_in_process_dv_matches_subprocess_fakes(
         assert result.manifest is not None
         manifest = json.loads(Path(result.manifest).read_text(encoding="utf-8"))
         return {
-            "calls": vcf_calls(out / "deepvariant.vcf.gz"),
+            "calls": vcf_calls(out / "s_snp.indel.deepvariant.vcf.gz"),
             "provenance_tools": sorted(manifest["provenance"]["tools"]),
             "docker_hook_subcmds": [
                 (Path(c[0]).name, c[1])
@@ -202,9 +202,9 @@ def test_in_process_wgse_dv_and_nvidia_smi_match_subprocess_fakes(
         assert result.manifest is not None
         manifest = json.loads(Path(result.manifest).read_text(encoding="utf-8"))
         return {
-            "calls": vcf_calls(out / "deepvariant.vcf.gz"),
-            "gvcf_exists": (out / "deepvariant.g.vcf.gz").is_file(),
-            "gvcf_tbi_exists": (out / "deepvariant.g.vcf.gz.tbi").is_file(),
+            "calls": vcf_calls(out / "s_snp.indel.deepvariant.vcf.gz"),
+            "gvcf_exists": (out / "s_snp.indel.deepvariant.g.vcf.gz").is_file(),
+            "gvcf_tbi_exists": (out / "s_snp.indel.deepvariant.g.vcf.gz.tbi").is_file(),
             "provenance_tools": sorted(manifest["provenance"]["tools"]),
             "dv_tools": [r["tool"] for r in linux_native.deepvariant.runs(None)],
             "gpus": [(g.index, g.total_bytes, g.free_bytes) for g in gpus],

@@ -62,8 +62,8 @@ def bam(tmp_path: Path) -> str:
 
 _ALL_STEPS = [
     "info", "mt-haplogroup", "y-haplogroup", "snp", "indel",
-    "annotate:snp-indel_snps", "discovery:snp-indel_snps",
-    "annotate:snp-indel_indels", "discovery:snp-indel_indels",
+    "annotate:snp-indel_sample_snp", "discovery:snp-indel_sample_snp",
+    "annotate:snp-indel_sample_indel", "discovery:snp-indel_sample_indel",
 ]  # fmt: skip
 
 
@@ -80,15 +80,15 @@ def test_bam_only_runs_metrics_lineage_calling_then_annotates_both_call_sets(
     assert run.code == 0
     assert run.ran == _ALL_STEPS
     assert [c[c.index("--input") + 1] for c in fake.calls[:5]] == [bam] * 5
-    assert list(fake.annotated()) == [str(out / "snps.vcf.gz"),
-                                      str(out / "indels.vcf.gz")]  # fmt: skip
-    for base in ("snps", "indels"):
+    assert list(fake.annotated()) == [str(out / "sample_snp.vcf.gz"),
+                                      str(out / "sample_indel.vcf.gz")]  # fmt: skip
+    for base in ("sample_snp", "sample_indel"):
         sig = out / f"significant_snp-indel_{base}.vcf.gz"
         assert ids(sig) == ["rare", "patho"]
         assert (out / f"work_snp-indel_{base}" / "chain_annotated.vcf.gz").exists()
     report = capsys.readouterr().out
     assert "TOTAL SIGNIFICANT VARIANTS FOUND: 4" in report
-    assert "[SNP-INDEL] snps.vcf.gz" in report
+    assert "[SNP-INDEL] sample_snp.vcf.gz" in report
 
 
 def test_female_genome_skips_y_lineage(
@@ -321,7 +321,12 @@ def test_chm13_chrm_runs_the_mt_haplogroup_on_its_reference_832(
     run = fake.run("--input", bam, "--outdir", str(tmp_path / "o"), "--ref", str(fasta))
     assert run.code == 0
     skipped = reference == "rCRS"
-    assert run.ran == [s for s in _ALL_STEPS if not (skipped and s == "mt-haplogroup")]
+    expected = [
+        s.replace("sample_", "chm13_")
+        for s in _ALL_STEPS
+        if not (skipped and s == "mt-haplogroup")
+    ]
+    assert run.ran == expected
     codes = [w["code"] for w in run.document.get("warnings") or []]
     assert ("mt_haplogroup_skipped" in codes) is skipped
 
@@ -371,7 +376,7 @@ def test_a_rerun_waits_for_a_killed_runs_tools_and_never_keeps_their_output(
     clean = tmp_path / "clean"
     fake.run("--input", bam, "--outdir", str(clean))
     out = tmp_path / "out"
-    indels = out / "indels.vcf.gz"
+    indels = out / "sample_indel.vcf.gz"
     fake.die, fake.writer = "call small --variants indel", True
     fake.skip_existing = {"call small --variants indel"}
     writer = None
@@ -392,7 +397,7 @@ def test_a_rerun_waits_for_a_killed_runs_tools_and_never_keeps_their_output(
     if run.code:
         run = fake.run("--input", bam, "--outdir", str(out))
     assert run.ran == _ALL_STEPS[4:]
-    assert ids(indels) == ids(clean / "indels.vcf.gz")
+    assert ids(indels) == ids(clean / "sample_indel.vcf.gz")
     assert _significant(out) == _significant(clean)
     assert not list(out.glob(".wgse-step-*"))
 
@@ -405,16 +410,23 @@ def test_changed_inputs_settings_or_outputs_redo_only_the_steps_they_affect(
     fake.run("--input", bam, "--outdir", str(out))
 
     # A truncated call set is redone, with what was made from it.
-    snps = out / "snps.vcf.gz"
+    snps = out / "sample_snp.vcf.gz"
     snps.write_bytes(snps.read_bytes()[:20])
     run = fake.run("--input", bam, "--outdir", str(out))
-    assert run.ran == ["snp", "annotate:snp-indel_snps", "discovery:snp-indel_snps"]
+    assert run.ran == [
+        "snp",
+        "annotate:snp-indel_sample_snp",
+        "discovery:snp-indel_sample_snp",
+    ]
     assert list(fake.annotated()) == [str(snps)]
 
     # New thresholds only refilter.
     run = fake.run("--input", bam, "--outdir", str(out),
                    "--confidence-depth", "5", "10")  # fmt: skip
-    assert run.ran == ["discovery:snp-indel_snps", "discovery:snp-indel_indels"]
+    assert run.ran == [
+        "discovery:snp-indel_sample_snp",
+        "discovery:snp-indel_sample_indel",
+    ]
     assert fake.calls == []
 
     _bam(Path(bam), sample="another sample")
@@ -436,10 +448,10 @@ def test_863_missing_reference_evidence_reruns_the_snp_step(
                 if c[:2] == ["call", "small"]}  # fmt: skip
     assert evidence == {"snp": "gvcf", "indel": "none"}
 
-    Path(out, "bcftools.g.vcf.gz.tbi").unlink()
+    Path(out, "sample_snp.indel.g.vcf.gz.tbi").unlink()
     run = fake.run("--input", bam, "--outdir", str(out))
     assert run.ran[0] == "snp" and "indel" not in run.ran
-    assert Path(out, "bcftools.g.vcf.gz.tbi").is_file()
+    assert Path(out, "sample_snp.indel.g.vcf.gz.tbi").is_file()
 
 
 @needs_bcftools
@@ -499,13 +511,13 @@ def test_updated_reference_or_annotation_data_redo_the_steps_that_read_them(
     Path(str(fake.settings["clinvar_vcf_path"])).write_text("clinvar release 2", encoding="utf-8")  # fmt: skip
     run = fake.run("--input", bam, "--outdir", str(out))
     assert [s for s in run.ran if not s.startswith("discovery")] == [
-        "annotate:snp-indel_snps", "annotate:snp-indel_indels"
+        "annotate:snp-indel_sample_snp", "annotate:snp-indel_sample_indel"
     ]  # fmt: skip
 
     fasta.write_text(">chr1\nACGA\n", encoding="utf-8")
     run = fake.run("--input", bam, "--outdir", str(out))
     assert [s for s in run.ran if not s.startswith("discovery")] == [
-        "snp", "annotate:snp-indel_snps"
+        "snp", "annotate:snp-indel_sample_snp"
     ]  # fmt: skip
 
 
@@ -528,7 +540,7 @@ def test_858_edited_file_in_vep_cache_reruns_annotation(
     run = fake.run("--input", bam, "--outdir", str(out))
     assert run.ran == _ALL_STEPS[5:]
     assert list(fake.annotated()) == [
-        str(out / "snps.vcf.gz"), str(out / "indels.vcf.gz")
+        str(out / "sample_snp.vcf.gz"), str(out / "sample_indel.vcf.gz")
     ]  # fmt: skip
 
 
@@ -540,7 +552,7 @@ def test_dry_run_plans_and_forced_steps_rerun_with_what_uses_them(
     fake.run("--input", bam, "--outdir", str(out), "--dry-run")
     assert fake.calls == [] and not (out / wf.JOURNAL).exists()
     plan = capsys.readouterr().out
-    assert "info" in plan and "annotate:snp-indel_snps" in plan
+    assert "info" in plan and "annotate:snp-indel_sample_snp" in plan
     assert "not run before" in plan
 
     fake.run("--input", bam, "--outdir", str(out))
@@ -550,9 +562,9 @@ def test_dry_run_plans_and_forced_steps_rerun_with_what_uses_them(
     plan = capsys.readouterr().out
     assert fake.calls == []
     assert re.search(
-        r"discovery:snp-indel_snps +run +step annotate:snp-indel_snps", plan
+        r"discovery:snp-indel_sample_snp +run +step annotate:snp-indel_sample_snp", plan
     )
-    assert re.search(r"discovery:snp-indel_indels +skip +complete", plan)
+    assert re.search(r"discovery:snp-indel_sample_indel +skip +complete", plan)
 
     run = fake.run("--input", bam, "--outdir", str(out), "--force-step", "annotate")
     assert run.ran == _ALL_STEPS[5:]

@@ -33,10 +33,13 @@ def test_windows_gatk_loads_native_utils_omp_pairhmm_and_smithwaterman(
     assert "Ignoring request for" not in log
     assert "Falling back to the MUCH slower LOGLESS_CACHING" not in log
     assert "Intel GKL Utils not loaded" not in log
-    assert [call[:5] for call in vcf_calls(output / "gatk.vcf.gz")] == [genome.call]
-    assert Path(str(output / "gatk.vcf.gz") + ".tbi").is_file()
+    assert [call[:5] for call in vcf_calls(output / "s_snp.indel.gatk.vcf.gz")] == [
+        genome.call
+    ]
+    assert Path(str(output / "s_snp.indel.gatk.vcf.gz") + ".tbi").is_file()
     body = run_command(
-        ["bcftools", "view", "-H", str(output / "gatk.vcf.gz")], capture_output=True
+        ["bcftools", "view", "-H", str(output / "s_snp.indel.gatk.vcf.gz")],
+        capture_output=True,
     ).stdout
     (tmp_path / "decoded-body.vcf").write_bytes(body.encode("utf-8"))
     golden = Path(__file__).parent / "fixtures/gatk-linux-avx2/body.tsv"

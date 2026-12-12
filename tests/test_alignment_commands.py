@@ -225,7 +225,7 @@ def test_691_lossless_profiles_are_readable_by_calling_extract_and_info(
                 ploidy="2",
             )
         )
-        calls.append(vcf_calls(out / "calls" / "snps.vcf.gz"))
+        calls.append(vcf_calls(out / "calls" / f"{output.stem}_snp.vcf.gz"))
         api.reads.extract(
             api.ReadsExtractParams(
                 input=output,

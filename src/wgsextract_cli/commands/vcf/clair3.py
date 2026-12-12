@@ -579,7 +579,11 @@ def _run_clair3(
     sample = sample_name(header, input_file)
     model = select_model(params.model, header, mps.launcher if mps else None)
 
-    out_vcf = str(Path(outdir, "clair3.vcf.gz"))
+    from ._naming import vcf_output_name
+
+    out_vcf = str(
+        Path(outdir, vcf_output_name(input_file, ("snp", "indel"), caller="clair3"))
+    )
     logging.info(LOG_MESSAGES["vcf_calling_clair3"].format(output=out_vcf))
     with (
         plain_reference(ref, outdir, reuse_sibling=False) as use_ref,

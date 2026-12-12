@@ -96,7 +96,7 @@ def test_sv_on_ont_runs_sniffles_and_finds_the_truth_deletion(aligned, tmp_path)
     (truth,) = _truth("truth_sv.vcf")
     pos, length = int(truth[1]), len(truth[3]) - len(truth[4])
     calls = _query(
-        out / "sniffles.vcf.gz",
+        out / f"{bam.stem}_sv.sniffles.vcf.gz",
         "%POS\t%INFO/SVTYPE\t%INFO/SVLEN\t[%GT]\n",
         "-i",
         'FILTER="PASS"',
@@ -110,7 +110,9 @@ def test_sv_on_ont_runs_sniffles_and_finds_the_truth_deletion(aligned, tmp_path)
         and c[3] == "1/1"
     ], calls
     # #299: Sniffles named the sample "SAMPLE" instead of the reads' SM.
-    assert {c[0] for c in _query(out / "sniffles.vcf.gz", "[%SAMPLE]\n")} == {"HG002"}
+    assert {
+        c[0] for c in _query(out / f"{bam.stem}_sv.sniffles.vcf.gz", "[%SAMPLE]\n")
+    } == {"HG002"}
 
 
 @pytest.fixture
@@ -169,7 +171,10 @@ def test_clair3_calls_exactly_the_truth_small_variants(aligned, tmp_path):
         "--threads", "2",
     )  # fmt: skip
     calls = _query(
-        out / "clair3.vcf.gz", "%POS\t%REF\t%ALT\t[%GT]\n", "-i", 'FILTER="PASS"'
+        out / f"{bam.stem}_snp.indel.clair3.vcf.gz",
+        "%POS\t%REF\t%ALT\t[%GT]\n",
+        "-i",
+        'FILTER="PASS"',
     )
     truth = [
         [t[1], t[3], t[4], t[9].replace("|", "/")] for t in _truth("truth_small.vcf")

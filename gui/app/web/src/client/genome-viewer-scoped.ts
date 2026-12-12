@@ -1,6 +1,7 @@
 import type { IgvLocalTrack } from "./genome-viewer-privacy.js";
 
 interface ScopedBrowser {
+    trackViews?: { track?: IgvLocalTrack; setTrackHeight?(height: number): void }[];
     on(event: "locuschange", handler: (frames: { getLocusString(): string }[]) => void): void;
     removeTrack(track: IgvLocalTrack): void;
     zoomIn(): void;
@@ -10,6 +11,7 @@ interface ScopedBrowser {
 export function bindScopedViewerControls(
     browser: ScopedBrowser, primary: IgvLocalTrack | undefined, controls: { locus: string; label: string; placeholder: string },
     search: (value: string) => Promise<void>, loadPrimary: () => Promise<IgvLocalTrack | undefined>, trackFailed: () => void,
+    onSnapshot?: () => void,
 ): () => void {
     let active = true;
     let toggling = false;
@@ -20,13 +22,20 @@ export function bindScopedViewerControls(
     const abort = new AbortController();
     window.addEventListener("message", async (event) => {
         if (event.origin !== location.origin || event.source !== window.parent) return;
-        const { type, locus, direction, visible } = event.data ?? {};
+        const { type, locus, direction, visible, height } = event.data ?? {};
         if (type === "genomeViewerSearch" && typeof locus === "string" && locus.length <= 128) {
             await search(locus);
         } else if (type === "genomeViewerZoom" && direction === "in") {
             browser.zoomIn();
         } else if (type === "genomeViewerZoom" && direction === "out") {
             browser.zoomOut();
+        } else if (type === "genomeViewerSnapshot") {
+            onSnapshot?.();
+        } else if (type === "genomeViewerViewportHeight" && typeof height === "number" && Number.isFinite(height)) {
+            const views = browser.trackViews ?? [];
+            const primaryView = primary ? views.find((view) => view.track === primary) : views[views.length - 1];
+            const target = Math.max(240, Math.floor(height - 160));
+            primaryView?.setTrackHeight?.(target);
         } else if (type === "genomeViewerTrack" && typeof visible === "boolean" && !toggling) {
             toggling = true;
             try {

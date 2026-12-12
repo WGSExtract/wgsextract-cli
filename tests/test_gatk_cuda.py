@@ -173,4 +173,4 @@ def test_1131_flow_aware_ultima_rejects_cuda_without_running_caller(
     captured = capsys.readouterr()
     assert "flow likelihood model" in captured.err
     assert not started.exists()
-    assert not (out / "gatk.vcf.gz").exists()
+    assert not (out / "ultima_snp.indel.gatk.vcf.gz").exists()

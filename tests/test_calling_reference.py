@@ -101,7 +101,7 @@ def test_ploidy_825_comes_from_a_standalone_fasta_dictionary(tmp_path):
     api.call.small(
         api.CallSmallParams(input=Path(sample.bam), ref=fasta, outdir=output, threads=1)
     )
-    vcf = output / "snps.vcf.gz"
+    vcf = output / f"{Path(sample.bam).stem}_snp.vcf.gz"
     assert vcf_calls(vcf) == sample.calls
     header_lines = run_command(
         ["bcftools", "view", "-h", str(vcf)], capture_output=True
@@ -132,14 +132,14 @@ def test_1346_snp_does_not_use_a_ploidy_table_from_the_reference_folder_name(tmp
     assert "not confirmed" in str(result.error)
     assert "reference build: unknown" in str(result.error)
     assert "--ploidy-file" in str(result.error)
-    assert not (output / "snps.vcf.gz").exists()
+    assert not (output / f"{Path(sample.bam).stem}_snp.vcf.gz").exists()
 
     api.call.small(
         api.CallSmallParams(
             input=Path(sample.bam), ref=fasta, outdir=output, ploidy="2"
         )
     )
-    assert vcf_calls(output / "snps.vcf.gz") == sample.calls
+    assert vcf_calls(output / f"{Path(sample.bam).stem}_snp.vcf.gz") == sample.calls
 
 
 def test_ploidy_825_still_required_when_a_fasta_names_no_build(tmp_path):

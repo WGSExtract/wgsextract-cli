@@ -345,6 +345,8 @@ def _run_heavy_vcf_analysis_and_repair_steps(
             "--outdir",
             str(freebayes_dir),
         ]
+        from wgsextract_cli.commands.vcf._naming import vcf_output_name
+
         if command_region:
             freebayes_cmd += ["--region", command_region]
         record(
@@ -356,8 +358,12 @@ def _run_heavy_vcf_analysis_and_repair_steps(
                 output_dir=freebayes_dir,
                 logs_dir=logs_dir,
                 expected_outputs=[
-                    freebayes_dir / "freebayes.vcf.gz",
-                    freebayes_dir / "freebayes.vcf.gz.tbi",
+                    freebayes_dir
+                    / vcf_output_name(
+                        analysis_bam, ("snp", "indel"), caller="freebayes"
+                    ),
+                    freebayes_dir
+                    / f"{vcf_output_name(analysis_bam, ('snp', 'indel'), caller='freebayes')}.tbi",
                 ],
             )
         )

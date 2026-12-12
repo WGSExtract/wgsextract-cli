@@ -194,7 +194,11 @@ def run_freebayes(params: VcfFreebayesParams) -> None:
     if ultima.alignment_is_ultima(input_file):
         ultima.warn_no_flow_model("FreeBayes")
 
-    out_vcf = str(Path(outdir, "freebayes.vcf.gz"))
+    from ._naming import vcf_output_name
+
+    out_vcf = str(
+        Path(outdir, vcf_output_name(input_file, ("snp", "indel"), caller="freebayes"))
+    )
     logging.info(LOG_MESSAGES["vcf_calling_freebayes"].format(output=out_vcf))
 
     # FreeBayes needs an uncompressed reference.
@@ -247,7 +251,11 @@ def _gatk_gpu(params: VcfGatkParams, setup: CallerSetup | None = None) -> None:
     input_file, region = str(params.input), params.region
     if ultima.alignment_is_ultima(input_file):
         ultima.warn_no_flow_model("Parabricks HaplotypeCaller (--gpu)")
-    out_vcf = str(Path(outdir, "gatk.vcf.gz"))
+    from ._naming import vcf_output_name
+
+    out_vcf = str(
+        Path(outdir, vcf_output_name(input_file, ("snp", "indel"), caller="gatk"))
+    )
     logging.info(LOG_MESSAGES["vcf_calling_gatk"].format(output=out_vcf))
     with called_vcf_output(out_vcf) as staged:
         call_variants("haplotypecaller", input_file, ref, staged, region, fit)
@@ -441,7 +449,11 @@ def _run_gatk(
             reference_evidence=gvcf is not None,
         )
     )
-    out_vcf = str(Path(outdir, "gatk.vcf.gz"))
+    from ._naming import vcf_output_name
+
+    out_vcf = str(
+        Path(outdir, vcf_output_name(input_file, ("snp", "indel"), caller="gatk"))
+    )
     # Ultima's own pipeline calls with the flow-based likelihood model.
     flow_args = []
     if ultima.alignment_flow_data(input_file, ref).flow_aware:

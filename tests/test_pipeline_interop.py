@@ -11,9 +11,8 @@ import pytest
 
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import bgzip_index, needs_htslib
-from tests.microarray_helpers import microarray_params
+from tests.microarray_helpers import install_all_sites, microarray_params
 from tests.test_microarray_library import _library
-from wgsextract_cli.core.microarray.targets import build_genome_wide_target
 
 pytestmark = needs_htslib
 
@@ -102,7 +101,7 @@ def library(tmp_path: Path, marker_target: str) -> tuple[Path, Path, str, str]:
 def marker_target(tmp_path_factory: pytest.TempPathFactory) -> str:
     root = tmp_path_factory.mktemp("interop-target")
     _library(root)
-    return build_genome_wide_target(str(root), "hg19", [str(root)])
+    return install_all_sites(str(root), "hg19", [str(root)])
 
 
 def test_joint_vcf_needs_a_sample_and_exports_only_that_sample(tmp_path, library):

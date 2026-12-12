@@ -12,7 +12,6 @@ from wgsextract_cli.core.command_messages.microarray import CLI_HELP
 from wgsextract_cli.core.microarray.quirks import MODES
 from wgsextract_cli.core.utils import UsageError
 
-from .._network import DownloadParams
 from .._params import Params, param
 from .._shared import (
     depth_param,
@@ -47,13 +46,13 @@ def _formats_type(text: str) -> str:
 
 
 @dataclass(frozen=True, kw_only=True)
-class MicroarrayParams(DownloadParams):
+class MicroarrayParams(Params):
     """Generate a CombinedKit file and the selected vendor or AADR
     formats from a BAM, CRAM, VCF/gVCF, or diploid consensus FASTA (.dfna).
 
     Fields left at ``None`` fall back to config.toml (``microarray_*``
-    settings) and then to the documented default. Missing public liftOver
-    chains require ``download``; lifting sample coordinates stays local.
+    settings) and then to the documented default. liftOver chains come from
+    the reference bootstrap; nothing is downloaded.
     """
 
     COMMAND = "microarray"
@@ -343,14 +342,14 @@ def _build_type(flag: str) -> Callable[[str], str]:
 
 
 @dataclass(frozen=True, kw_only=True)
-class MicroarrayLiftoverParams(DownloadParams):
+class MicroarrayLiftoverParams(Params):
     """Lift one consumer microarray RAW file (23andMe, AncestryDNA, FTDNA,
     MyHeritage, ...) to another reference build, keeping the vendor's layout.
 
     Markers the liftOver chains don't place exactly once on the same
     chromosome are dropped and counted; calls in regions inverted between the
-    builds are complemented. Missing public liftOver chains require
-    ``download``; the genotypes never leave this computer.
+    builds are complemented. The liftOver chains ship with the reference
+    bootstrap; the genotypes never leave this computer.
     """
 
     COMMAND = "microarray liftover"
