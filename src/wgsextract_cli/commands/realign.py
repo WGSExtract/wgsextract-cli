@@ -349,7 +349,11 @@ def _prepare_alignment_target(
     ):
         signature = calculate_bam_md5(job.input, None)
     target = (
-        resolve_reference(job.ref, signature, job.input)
+        resolve_reference(
+            job.ref,
+            signature,
+            job.input if signature and not is_url(job.input) else None,
+        )
         if job.ref or signature
         else None
     )
