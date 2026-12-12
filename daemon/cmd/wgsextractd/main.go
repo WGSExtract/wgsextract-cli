@@ -176,6 +176,7 @@ func runServe(args []string) error {
 	jobsDirFlag := fs.String("jobs-dir", "", "directory storing persistent wgsextract.job/1 records and logs for --native-jobs")
 	mcpEnabled := fs.Bool("mcp", false, "enable native Go MCP Streamable HTTP JSON-RPC endpoint at /mcp")
 	mcpAllowJobs := fs.Bool("mcp-allow-jobs", false, "allow mutating job tools and cancel_job over /mcp")
+	mcpDiscoveryFile := fs.String("mcp-discovery-file", "", "optional path to write per-launch MCP URL and bearer token JSON (mode 0600)")
 	allowDestructive := fs.Bool("allow-destructive", false, "allow destructive operations in native ops and MCP modes")
 	pythonBin := fs.String("python", "", "Python executable path for worker.py and preflight delegation (defaults to python3)")
 	var allowedFlags multiStringFlag
@@ -287,6 +288,8 @@ func runServe(args []string) error {
 
 	var (
 		nativeJobMgr       *jobs.Manager
+		mcpJobMgr          *jobs.Manager
+		mcpToken           string
 		preflightEvaluator jobs.PreflightEvaluator
 		nativeAllowed      []string
 	)
@@ -304,31 +307,38 @@ func runServe(args []string) error {
 		effectiveCfgPath = filepath.Join(*workspaceDir, "config.toml")
 	}
 
-	wantNativeJobs := *nativeJobs || (*mcpEnabled && resolvedJobsDir != "")
 	if *nativeJobs && resolvedJobsDir == "" {
 		return errors.New("--native-jobs requires --jobs-dir, --workspace-dir, or --app-support-dir")
 	}
 
-	if wantNativeJobs || *mcpEnabled {
+	if *nativeJobs || *mcpEnabled {
+		cfgAllowed := readAllowedPathsFromConfig(effectiveCfgPath)
+		if err := jobs.ValidateAllowedRoots(allowedFlags); err != nil {
+			return fmt.Errorf("invalid --allow root: %w", err)
+		}
+		if err := jobs.ValidateAllowedRoots(cfgAllowed); err != nil {
+			return fmt.Errorf("invalid server_allowed_paths in config: %w", err)
+		}
 		if len(allowedFlags) > 0 {
 			nativeAllowed = append([]string{}, allowedFlags...)
 		} else {
 			// Fail closed with non-nil empty []string{} when no allowed paths are configured.
-			nativeAllowed = readAllowedPathsFromConfig(effectiveCfgPath)
+			nativeAllowed = cfgAllowed
 		}
 
 		pyExec := strings.TrimSpace(*pythonBin)
 		preflightEvaluator = &jobs.PythonPreflightEvaluator{
 			Executable: pyExec,
 		}
-		if wantNativeJobs {
-			var spawner jobs.WorkerSpawner
-			if pyExec != "" {
-				spawner = &jobs.ExecWorkerSpawner{
-					Executable: pyExec,
-					Args:       []string{"-m", "wgsextract_cli.server.worker"},
-				}
+		var spawner jobs.WorkerSpawner
+		if pyExec != "" {
+			spawner = &jobs.ExecWorkerSpawner{
+				Executable: pyExec,
+				Args:       []string{"-m", "wgsextract_cli.server.worker"},
 			}
+		}
+
+		if *nativeJobs {
 			mgr, merr := jobs.NewManager(jobs.ManagerOptions{
 				JobsDir:    resolvedJobsDir,
 				ConfigPath: effectiveCfgPath,
@@ -343,6 +353,42 @@ func runServe(args []string) error {
 				closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
 				_ = nativeJobMgr.Close(closeCtx)
 				closeCancel()
+			}()
+		}
+
+		if *mcpEnabled {
+			var tokErr error
+			mcpToken, tokErr = auth.GenerateAPIToken()
+			if tokErr != nil {
+				return fmt.Errorf("generate MCP token: %w", tokErr)
+			}
+			mcpTempDir, derr := os.MkdirTemp("", "wgsextract-mcp-*")
+			if derr != nil {
+				return fmt.Errorf("create ephemeral MCP jobs dir: %w", derr)
+			}
+			_ = os.Chmod(mcpTempDir, 0o700)
+			var mcpCard *bool
+			if !*mcpAllowJobs {
+				f := false
+				mcpCard = &f
+			}
+			mgr, merr := jobs.NewManager(jobs.ManagerOptions{
+				JobsDir:    mcpTempDir,
+				ConfigPath: effectiveCfgPath,
+				Allowed:    nativeAllowed,
+				Card:       mcpCard,
+				Spawner:    spawner,
+			})
+			if merr != nil {
+				_ = os.RemoveAll(mcpTempDir)
+				return fmt.Errorf("init ephemeral MCP job manager: %w", merr)
+			}
+			mcpJobMgr = mgr
+			defer func() {
+				closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
+				_ = mcpJobMgr.Close(closeCtx)
+				closeCancel()
+				_ = os.RemoveAll(mcpTempDir)
 			}()
 		}
 	}
@@ -372,11 +418,13 @@ func runServe(args []string) error {
 		JobServerManager:           jobMgr,
 		ManageJobServer:            *manageJobServer,
 		NativeJobManager:           nativeJobMgr,
+		MCPJobManager:              mcpJobMgr,
 		PreflightEvaluator:         preflightEvaluator,
 		PreflightAllowed:           nativeAllowed,
 		AllowDestructive:           *allowDestructive,
 		MCPEnabled:                 *mcpEnabled,
 		MCPAllowJobs:               *mcpAllowJobs,
+		MCPToken:                   mcpToken,
 	})
 	if err != nil {
 		return err
@@ -399,6 +447,14 @@ func runServe(args []string) error {
 		if _, err := srv.SyncRemoteListenerFromConfig(); err != nil {
 			fmt.Fprintf(os.Stderr, "wgsextractd: remote listener sync warning: %v\n", err)
 		}
+	}
+
+	if *mcpEnabled && strings.TrimSpace(*mcpDiscoveryFile) != "" {
+		discPath := strings.TrimSpace(*mcpDiscoveryFile)
+		if err := writeMCPDiscoveryAtomic(discPath, fmt.Sprintf("http://127.0.0.1:%d/mcp", boundPort), srv.MCPToken()); err != nil {
+			return fmt.Errorf("write --mcp-discovery-file: %w", err)
+		}
+		defer func() { _ = os.Remove(discPath) }()
 	}
 
 	if portFile := os.Getenv("GFC_PORT_FILE"); portFile != "" {
@@ -444,6 +500,38 @@ func writePortFileAtomic(dest string, port int) error {
 	}
 	tmpName := tmp.Name()
 	if _, err := fmt.Fprintf(tmp, "%d\n", port); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return os.Rename(tmpName, dest)
+}
+
+func writeMCPDiscoveryAtomic(dest, mcpURL, token string) error {
+	dir := filepath.Dir(dest)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	payload, err := json.Marshal(map[string]any{
+		"url":   mcpURL,
+		"token": token,
+		"pid":   os.Getpid(),
+	})
+	if err != nil {
+		return err
+	}
+	payload = append(payload, '\n')
+	tmp, err := os.CreateTemp(dir, ".wgsextractd-mcp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	_ = tmp.Chmod(0o600)
+	if _, err := tmp.Write(payload); err != nil {
 		_ = tmp.Close()
 		_ = os.Remove(tmpName)
 		return err

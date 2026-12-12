@@ -10,12 +10,17 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 )
 
@@ -23,6 +28,7 @@ const (
 	defaultSessionTTL   = 24 * time.Hour
 	defaultServerVer    = "0.0.0-dev"
 	internalErrorString = "Internal server error."
+	reportFileSuffix    = "_personal_report.json"
 )
 
 // Config configures the native Go MCP Streamable HTTP JSON-RPC 2.0 handler.
@@ -31,6 +37,7 @@ type Config struct {
 	ManagerProvider    func() *jobs.Manager
 	Preflight          jobs.PreflightEvaluator
 	ContextProvider    func() jobs.PreflightContext
+	OnlineOnlyCheck    func(ctx context.Context, path string) (bool, error)
 	AllowJobs          bool
 	AllowDestructive   bool
 	Version            string
@@ -38,6 +45,7 @@ type Config struct {
 	MaxSessions        int
 	SessionTTL         time.Duration
 	MaxBodyBytes       int64
+	InputTimeout       time.Duration
 	Now                func() time.Time
 }
 
@@ -105,6 +113,12 @@ func NewHandler(cfg Config) *Handler {
 	}
 	if cfg.MaxBodyBytes <= 0 {
 		cfg.MaxBodyBytes = DefaultMaxBodyBytes
+	}
+	if cfg.InputTimeout <= 0 {
+		cfg.InputTimeout = DefaultInputTimeout
+	}
+	if cfg.OnlineOnlyCheck == nil {
+		cfg.OnlineOnlyCheck = dataless.IsOnlineOnlyPath
 	}
 	if strings.TrimSpace(cfg.Version) == "" {
 		cfg.Version = defaultServerVer
@@ -237,8 +251,26 @@ func (h *Handler) handlePost(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	rc := http.NewResponseController(w)
+	if h.cfg.InputTimeout > 0 {
+		_ = rc.SetReadDeadline(time.Now().Add(h.cfg.InputTimeout))
+	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, h.cfg.MaxBodyBytes+1))
+	if h.cfg.InputTimeout > 0 {
+		_ = rc.SetReadDeadline(time.Time{})
+	}
 	if err != nil {
+		var netErr net.Error
+		if errors.As(err, &netErr) && netErr.Timeout() {
+			w.Header().Set("Connection", "close")
+			writeHTTPJSON(w, http.StatusRequestTimeout, map[string]any{
+				"error": map[string]any{
+					"code":    "timeout",
+					"message": "Request body read timed out.",
+				},
+			})
+			return
+		}
 		writeRPCError(w, http.StatusBadRequest, nil, CodeParseError, "Could not read request body.")
 		return
 	}
@@ -336,6 +368,11 @@ func (h *Handler) handlePost(w http.ResponseWriter, r *http.Request) {
 	case "tools/list":
 		tools, err := h.listTools(r.Context())
 		if err != nil {
+			var reqErr *jobs.RequestError
+			if errors.As(err, &reqErr) && reqErr != nil && (reqErr.Status == http.StatusTooManyRequests || reqErr.Code == "busy") {
+				writeRPCError(w, http.StatusOK, msg.idRaw, CodeServerBusy, reqErr.Message)
+				return
+			}
 			writeRPCError(w, http.StatusOK, msg.idRaw, CodeInternalError, internalErrorString)
 			return
 		}
@@ -575,6 +612,9 @@ func (h *Handler) preflightContext() jobs.PreflightContext {
 }
 
 func (h *Handler) isOpOffered(op jobs.OperationSpec) bool {
+	if jobs.IsGuardedRemovalOrReceiptOp(op.Op) {
+		return false
+	}
 	if op.Deletes && !h.cfg.AllowDestructive {
 		return false
 	}
@@ -624,7 +664,12 @@ func (h *Handler) listTools(ctx context.Context) ([]Tool, error) {
 
 		if lookupEval, ok := h.cfg.Preflight.(jobs.LookupEvaluator); ok {
 			lookups, lerr := lookupEval.ListLookups(ctx, pctx)
-			if lerr == nil {
+			if lerr != nil {
+				var reqErr *jobs.RequestError
+				if errors.As(lerr, &reqErr) && reqErr != nil && (reqErr.Status == http.StatusTooManyRequests || reqErr.Code == "busy") {
+					return nil, reqErr
+				}
+			} else {
 				for _, q := range lookups {
 					schema := q.InputSchema
 					if schema == nil {
@@ -770,13 +815,98 @@ func (h *Handler) handleToolsCall(w http.ResponseWriter, r *http.Request, sessio
 		h.mu.Unlock()
 	}()
 
+	var (
+		progressToken any
+		sseStarted    bool
+		sseMu         sync.Mutex
+	)
+	if meta, ok := msg.params["_meta"].(map[string]any); ok && meta != nil {
+		if tok, ok := parseProgressToken(meta["progressToken"]); ok {
+			progressToken = tok
+		}
+	}
+	var onProgress func(seq int64, message string)
+	if progressToken != nil && acceptsEventStream(r.Header.Get("Accept")) {
+		flusher, _ := w.(http.Flusher)
+		onProgress = func(seq int64, message string) {
+			sseMu.Lock()
+			defer sseMu.Unlock()
+			if !sseStarted {
+				sseStarted = true
+				w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+				w.Header().Set("Cache-Control", "no-store")
+				w.Header().Set("X-Accel-Buffering", "no")
+				w.WriteHeader(http.StatusOK)
+			}
+			frame, merr := json.Marshal(RPCNotification{
+				JSONRPC: "2.0",
+				Method:  "notifications/progress",
+				Params: map[string]any{
+					"progressToken": progressToken,
+					"progress":      seq,
+					"message":       message,
+				},
+			})
+			if merr == nil {
+				_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n", frame)
+				if flusher != nil {
+					flusher.Flush()
+				}
+			}
+		}
+	}
+
 	res, err := h.dispatchTool(callCtx, name, args, func(jobID string) {
 		call.setJobID(jobID, h.currentManager())
-	})
+	}, onProgress)
+
+	sseMu.Lock()
+	streaming := sseStarted
+	sseMu.Unlock()
+	if streaming {
+		var env RPCResponse
+		if err != nil {
+			code := CodeInternalError
+			message := internalErrorString
+			var ipErr *invalidParamsErr
+			var busyErr *serverBusyErr
+			if errors.As(err, &ipErr) {
+				code = CodeInvalidParams
+				message = ipErr.message
+			} else if errors.As(err, &busyErr) {
+				code = CodeServerBusy
+				message = busyErr.message
+			}
+			env = RPCResponse{
+				JSONRPC: "2.0",
+				ID:      msg.idRaw,
+				Error:   &RPCError{Code: code, Message: message},
+			}
+		} else {
+			env = RPCResponse{
+				JSONRPC: "2.0",
+				ID:      msg.idRaw,
+				Result:  res,
+			}
+		}
+		if frame, merr := json.Marshal(env); merr == nil {
+			_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n", frame)
+			if flusher, ok := w.(http.Flusher); ok {
+				flusher.Flush()
+			}
+		}
+		return
+	}
+
 	if err != nil {
 		var ipErr *invalidParamsErr
 		if errors.As(err, &ipErr) {
 			writeRPCError(w, http.StatusOK, msg.idRaw, CodeInvalidParams, ipErr.message)
+			return
+		}
+		var busyErr *serverBusyErr
+		if errors.As(err, &busyErr) {
+			writeRPCError(w, http.StatusOK, msg.idRaw, CodeServerBusy, busyErr.message)
 			return
 		}
 		writeRPCError(w, http.StatusOK, msg.idRaw, CodeInternalError, internalErrorString)
@@ -785,13 +915,55 @@ func (h *Handler) handleToolsCall(w http.ResponseWriter, r *http.Request, sessio
 	writeRPCResult(w, msg.idRaw, res)
 }
 
+type serverBusyErr struct {
+	message string
+}
+
+func (e *serverBusyErr) Error() string { return e.message }
+
+func parseProgressToken(raw any) (any, bool) {
+	switch v := raw.(type) {
+	case string:
+		if v == "" {
+			return nil, false
+		}
+		return v, true
+	case json.Number:
+		if n, err := v.Int64(); err == nil {
+			return n, true
+		}
+		return nil, false
+	case float64:
+		if v == math.Trunc(v) && !math.IsNaN(v) && !math.IsInf(v, 0) {
+			return int64(v), true
+		}
+		return nil, false
+	case int:
+		return int64(v), true
+	case int64:
+		return v, true
+	default:
+		return nil, false
+	}
+}
+
+func acceptsEventStream(accept string) bool {
+	trimmed := strings.TrimSpace(accept)
+	if trimmed == "" {
+		return true
+	}
+	lower := strings.ToLower(trimmed)
+	return strings.Contains(lower, "text/event-stream") || strings.Contains(lower, "*/*")
+}
+
 func (h *Handler) dispatchTool(
 	ctx context.Context,
 	name string,
 	args map[string]any,
 	onStarted func(jobID string),
+	onProgress func(seq int64, message string),
 ) (*CallToolResult, error) {
-	payload, failed, err := h.runTool(ctx, name, args, onStarted)
+	payload, failed, err := h.runTool(ctx, name, args, onStarted, onProgress)
 	if err != nil {
 		var ipErr *invalidParamsErr
 		if errors.As(err, &ipErr) {
@@ -799,6 +971,9 @@ func (h *Handler) dispatchTool(
 		}
 		var reqErr *jobs.RequestError
 		if errors.As(err, &reqErr) && reqErr != nil {
+			if reqErr.Status == http.StatusTooManyRequests || reqErr.Code == "busy" {
+				return nil, &serverBusyErr{message: reqErr.Message}
+			}
 			payload = reqErr.ToPayload()
 			failed = true
 		} else {
@@ -834,6 +1009,7 @@ func (h *Handler) runTool(
 	name string,
 	args map[string]any,
 	onStarted func(jobID string),
+	onProgress func(seq int64, message string),
 ) (any, bool, error) {
 	mgr := h.currentManager()
 	switch name {
@@ -914,9 +1090,18 @@ func (h *Handler) runTool(
 
 	// Check registered read-only lookups first (read_manifest, query_variants, report_section).
 	if lookupEval, ok := h.cfg.Preflight.(jobs.LookupEvaluator); ok {
-		if lookups, err := lookupEval.ListLookups(ctx, pctx); err == nil {
+		lookups, lerr := lookupEval.ListLookups(ctx, pctx)
+		if lerr != nil {
+			var reqErr *jobs.RequestError
+			if errors.As(lerr, &reqErr) && reqErr != nil && (reqErr.Status == http.StatusTooManyRequests || reqErr.Code == "busy") {
+				return nil, true, reqErr
+			}
+		} else {
 			for _, q := range lookups {
 				if q.Name == name {
+					if err := h.checkLookupOnlineOnly(ctx, name, args, pctx); err != nil {
+						return nil, true, err
+					}
 					res, rerr := lookupEval.RunLookup(ctx, name, args, pctx)
 					if rerr != nil {
 						return nil, true, rerr
@@ -948,6 +1133,17 @@ func (h *Handler) runTool(
 			if mgr == nil {
 				return nil, true, &jobs.RequestError{Status: http.StatusServiceUnavailable, Code: "unavailable", Message: "Job manager is unavailable."}
 			}
+			wsLease, leaseErr := mgr.HoldWorkspace()
+			if leaseErr != nil {
+				return nil, true, leaseErr
+			}
+			leaseTransferred := false
+			defer func() {
+				if !leaseTransferred && wsLease != nil {
+					wsLease.Release()
+				}
+			}()
+
 			sub, err := h.cfg.Preflight.PrepareSubmission(ctx, jobs.PrepareRequest{
 				Op:       matched.Op,
 				Params:   args,
@@ -967,15 +1163,23 @@ func (h *Handler) runTool(
 			if err != nil {
 				return nil, true, err
 			}
+			var card *bool
+			if !h.cfg.AllowJobs {
+				f := false
+				card = &f
+			}
+			leaseTransferred = true
 			snap, err := mgr.Submit(jobs.SubmitRequest{
 				Op:                   sub.Op,
 				Kind:                 sub.Kind,
 				Params:               sub.Params,
 				WriteFolders:         sub.WriteFolders,
+				Card:                 card,
 				ApprovedDownloadPlan: sub.ApprovedDownloadPlan,
 				ApprovedOnlineOnly:   approvedKeys,
 				ConversionEvidence:   sub.ConversionEvidence,
 				Origin:               &jobs.JobOrigin{Surface: "api"},
+				HeldWorkspaceLease:   wsLease,
 			})
 			if err != nil {
 				return nil, true, err
@@ -986,7 +1190,7 @@ func (h *Handler) runTool(
 			if onStarted != nil {
 				onStarted(snap.ID())
 			}
-			finalSnap, werr := waitForJobCompletion(ctx, mgr, snap)
+			finalSnap, werr := waitForJobCompletion(ctx, mgr, snap, onProgress)
 			if werr != nil {
 				return nil, true, werr
 			}
@@ -997,23 +1201,152 @@ func (h *Handler) runTool(
 	return nil, true, &invalidParamsErr{message: fmt.Sprintf("Unknown tool %q.", name)}
 }
 
-func waitForJobCompletion(ctx context.Context, mgr *jobs.Manager, initial *jobs.JobSnapshot) (*jobs.JobSnapshot, error) {
-	if initial.Done() {
-		return initial, nil
+func expandLeadingTilde(raw string) string {
+	if raw == "~" || strings.HasPrefix(raw, "~/") || strings.HasPrefix(raw, `~\`) {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			return home + raw[1:]
+		}
 	}
+	return raw
+}
+
+func selectReportFileInDir(dir string) (string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", nil
+	}
+	type candidate struct {
+		path  string
+		mtime int64
+	}
+	var found []candidate
+	for _, entry := range entries {
+		if !strings.HasSuffix(entry.Name(), reportFileSuffix) {
+			continue
+		}
+		p := filepath.Join(dir, entry.Name())
+		st, serr := os.Stat(p)
+		if serr != nil {
+			continue
+		}
+		found = append(found, candidate{path: p, mtime: st.ModTime().UnixNano()})
+	}
+	if len(found) == 0 {
+		return "", nil
+	}
+	sort.Slice(found, func(i, j int) bool {
+		if found[i].mtime != found[j].mtime {
+			return found[i].mtime < found[j].mtime
+		}
+		return found[i].path < found[j].path
+	})
+	return found[len(found)-1].path, nil
+}
+
+// checkLookupOnlineOnly inspects the actual target file selected by a read-only MCP lookup
+// (including a report chosen from a directory) before opening or reading it, returning a
+// 409 file_online_only refusal without hydrating cloud placeholders.
+func (h *Handler) checkLookupOnlineOnly(ctx context.Context, name string, args map[string]any, pctx jobs.PreflightContext) error {
+	rawPath, ok := args["path"].(string)
+	if !ok || strings.TrimSpace(rawPath) == "" {
+		return nil
+	}
+	expanded := expandLeadingTilde(rawPath)
+	if err := jobs.ValidateLookupPath("path", expanded, pctx.Allowed); err != nil {
+		return err
+	}
+
+	target := expanded
+	if name == "report_section" {
+		var selected string
+		_ = dataless.WithoutMaterialization(func() error {
+			info, err := os.Stat(expanded)
+			if err != nil || !info.IsDir() {
+				return nil
+			}
+			sel, _ := selectReportFileInDir(expanded)
+			selected = sel
+			return nil
+		})
+		if selected != "" {
+			if err := jobs.ValidateLookupPath("path", selected, pctx.Allowed); err != nil {
+				return err
+			}
+			target = selected
+		}
+	}
+
+	online, err := h.cfg.OnlineOnlyCheck(ctx, target)
+	if err != nil || online {
+		base := filepath.Base(target)
+		return &jobs.RequestError{
+			Status:  http.StatusConflict,
+			Code:    "file_online_only",
+			Message: fmt.Sprintf("Make %s available on this device first.", base),
+			OnlineOnly: &jobs.OnlineOnlyDisclosure{
+				Files:  []string{base},
+				Digest: jobs.ComputeOnlineOnlyDigest([]string{target}),
+			},
+		}
+	}
+	return nil
+}
+
+func formatProgressMessage(ev jobs.JobEvent) string {
+	stage := "status"
+	if ev.Stage != "" {
+		stage = ev.Stage
+	}
+	text := ev.Message
+	if text == "" {
+		text = string(ev.Status)
+	}
+	return stage + ": " + text
+}
+
+func waitForJobCompletion(
+	ctx context.Context,
+	mgr *jobs.Manager,
+	initial *jobs.JobSnapshot,
+	onProgress func(seq int64, message string),
+) (*jobs.JobSnapshot, error) {
 	sub, err := mgr.SubscribeJob(initial.ID(), 0)
 	if err != nil {
+		if initial.Done() {
+			return initial, nil
+		}
 		return initial, err
 	}
 	defer sub.Unsubscribe()
 
+	var lastSeq int64
+	emit := func(ev jobs.JobEvent) {
+		if onProgress == nil {
+			return
+		}
+		if ev.Seq > 0 {
+			if ev.Seq <= lastSeq {
+				return
+			}
+			lastSeq = ev.Seq
+		} else {
+			lastSeq++
+		}
+		onProgress(lastSeq, formatProgressMessage(ev))
+	}
+
 	for _, ev := range sub.Replay() {
+		emit(ev)
 		if ev.Type == "status" && ev.Status.IsFinished() {
 			if snap, gerr := mgr.Get(initial.ID()); gerr == nil {
 				return snap, nil
 			}
 			return initial, nil
 		}
+	}
+
+	if initial.Done() {
+		return initial, nil
 	}
 
 	for {
@@ -1031,6 +1364,7 @@ func waitForJobCompletion(ctx context.Context, mgr *jobs.Manager, initial *jobs.
 				}
 				return initial, nil
 			}
+			emit(ev)
 			if ev.Type == "status" && ev.Status.IsFinished() {
 				if snap, gerr := mgr.Get(initial.ID()); gerr == nil {
 					return snap, nil

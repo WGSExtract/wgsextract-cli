@@ -3,6 +3,7 @@ package mcp
 import (
 	"encoding/json"
 	"slices"
+	"time"
 )
 
 const (
@@ -25,6 +26,8 @@ const (
 	DefaultMaxSessions = 128
 	// DefaultMaxBodyBytes matches MAX_BODY_BYTES (1 MiB) in http_request.py.
 	DefaultMaxBodyBytes int64 = 1 << 20
+	// DefaultInputTimeout matches INPUT_TIMEOUT_SECONDS (10s) in mcp_http.py.
+	DefaultInputTimeout = 10 * time.Second
 	// MaxWaitSeconds matches MAX_WAIT_SECONDS in job_api.py / mcp_server.py.
 	MaxWaitSeconds = 600.0
 )
@@ -70,6 +73,13 @@ type RPCResponse struct {
 	ID      json.RawMessage `json:"id"`
 	Result  any             `json:"result,omitempty"`
 	Error   *RPCError       `json:"error,omitempty"`
+}
+
+// RPCNotification is a JSON-RPC 2.0 server-to-client notification envelope (e.g. notifications/progress).
+type RPCNotification struct {
+	JSONRPC string `json:"jsonrpc"`
+	Method  string `json:"method"`
+	Params  any    `json:"params,omitempty"`
 }
 
 // ToolAnnotations matches MCP ToolAnnotations emitted by mcp_server.py.

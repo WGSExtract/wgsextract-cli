@@ -46,7 +46,13 @@ func (s *Server) buildPreflightContext(mgr *jobs.Manager, local bool) jobs.Prefl
 	}
 	pctx.Local = local
 	if s.cfg.EffectiveNetworkMode != nil {
-		pctx.Network = s.cfg.EffectiveNetworkMode()
+		mode := strings.ToLower(strings.TrimSpace(s.cfg.EffectiveNetworkMode()))
+		if mode == "off" || mode == "low" || mode == "full" {
+			pctx.Network = mode
+		}
+	}
+	if pctx.Network == "" {
+		pctx.Network = s.effectiveNetworkMode()
 	}
 	return pctx
 }
@@ -271,6 +277,18 @@ func (s *Server) handleNativeV1RunOp(
 		return
 	}
 
+	wsLease, leaseErr := mgr.HoldWorkspace()
+	if leaseErr != nil {
+		writeJobsError(w, leaseErr, true)
+		return
+	}
+	leaseTransferred := false
+	defer func() {
+		if !leaseTransferred && wsLease != nil {
+			wsLease.Release()
+		}
+	}()
+
 	pctx := s.buildPreflightContext(mgr, true)
 	sub, err := preflight.PrepareSubmission(r.Context(), jobs.PrepareRequest{
 		Op:               opName,
@@ -296,6 +314,7 @@ func (s *Server) handleNativeV1RunOp(
 		return
 	}
 
+	leaseTransferred = true
 	snap, err := mgr.Submit(jobs.SubmitRequest{
 		ID:                   jobID,
 		Op:                   sub.Op,
@@ -307,6 +326,7 @@ func (s *Server) handleNativeV1RunOp(
 		ApprovedOnlineOnly:   approvedOnlineOnly,
 		ConversionEvidence:   sub.ConversionEvidence,
 		Origin:               origin,
+		HeldWorkspaceLease:   wsLease,
 	})
 	if err != nil {
 		writeJobsError(w, err, true)

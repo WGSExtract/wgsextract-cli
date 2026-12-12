@@ -596,6 +596,14 @@ func (s *Server) handleWorkspaceMove(w http.ResponseWriter, r *http.Request, inf
 		writeHTTPError(w, herr, false)
 		return
 	}
+	if s.snapshotWorkspace().nativeJobs != nil || s.mcpHandler != nil {
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusConflict,
+			Code:    "workspace_move_unsupported",
+			Message: "Workspace moves are not available while native job-manager or MCP mode is active.",
+		}, false)
+		return
+	}
 
 	var snap bundleSnapshot
 	if s.cfg.WorkspaceMoveFunc == nil {

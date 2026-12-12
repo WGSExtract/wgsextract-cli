@@ -33,6 +33,8 @@ const (
 	// DefaultHistoryMaxBytes matches DEFAULT_JOB_HISTORY_MAX_BYTES in settings_schema.py.
 	DefaultHistoryMaxBytes int64 = 64 << 20 // 64 MiB
 
+	// VerifyConversionOp matches VERIFY in src/wgsextract_cli/api/_specs/_server_bam.py.
+	VerifyConversionOp = "bam/verify-conversion"
 	// RemoveSourceOp matches REMOVE in src/wgsextract_cli/api/_specs/_server_bam.py.
 	RemoveSourceOp = "bam/remove-source"
 	// ReferenceRemovalOp matches REFERENCE_REMOVAL in src/wgsextract_cli/server/operations.py.
@@ -44,6 +46,17 @@ const (
 	privateDirMode  os.FileMode = 0o700
 	timestampLayout             = "2006-01-02T15:04:05+00:00"
 )
+
+// IsGuardedRemovalOrReceiptOp reports whether op requires exclusive removal reservation
+// or server-signed conversion-receipt validation not yet implemented in native mode.
+func IsGuardedRemovalOrReceiptOp(op string) bool {
+	switch op {
+	case VerifyConversionOp, RemoveSourceOp, ReferenceRemovalOp:
+		return true
+	default:
+		return false
+	}
+}
 
 // Kind identifies whether an operation is an immediate query or a queued job.
 type Kind string

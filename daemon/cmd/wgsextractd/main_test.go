@@ -434,6 +434,7 @@ func TestRunServeNativeJobsAndMCPEndToEndSmoke(t *testing.T) {
 		t.Fatalf("mkdir allowed: %v", err)
 	}
 	portFile := filepath.Join(tmp, "native.port")
+	mcpDiscFile := filepath.Join(tmp, "mcp.json")
 	token := strings.Repeat("N", 36)
 	t.Setenv("GFC_PORT_FILE", portFile)
 	t.Setenv("GFC_API_TOKEN", token)
@@ -446,6 +447,7 @@ func TestRunServeNativeJobsAndMCPEndToEndSmoke(t *testing.T) {
 			"--native-jobs",
 			"--jobs-dir", jobsDir,
 			"--mcp",
+			"--mcp-discovery-file", mcpDiscFile,
 			"--allow", allowedDir,
 		})
 	}()
@@ -465,6 +467,23 @@ func TestRunServeNativeJobsAndMCPEndToEndSmoke(t *testing.T) {
 		t.Fatal("timed out waiting for native.port")
 	}
 
+	// Read dedicated per-launch MCP credential from discovery file and verify isolation from desktop token.
+	discRaw, err := os.ReadFile(mcpDiscFile)
+	if err != nil {
+		t.Fatalf("read mcp discovery file: %v", err)
+	}
+	var discDoc struct {
+		URL   string `json:"url"`
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(discRaw, &discDoc); err != nil {
+		t.Fatalf("unmarshal mcp discovery file: %v", err)
+	}
+	mcpToken := discDoc.Token
+	if mcpToken == "" || mcpToken == token {
+		t.Fatalf("expected dedicated per-launch MCP token distinct from desktop token, got %q", mcpToken)
+	}
+
 	// GFC_API_TOKEN must remain scrubbed from process environment.
 	if got := os.Getenv("GFC_API_TOKEN"); got != "" {
 		t.Fatalf("expected GFC_API_TOKEN scrubbed, got %q", got)
@@ -473,7 +492,7 @@ func TestRunServeNativeJobsAndMCPEndToEndSmoke(t *testing.T) {
 	baseURL := fmt.Sprintf("http://127.0.0.1:%d", port)
 	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
 
-	// Native GET /v1/jobs returns 200 with empty list.
+	// Native GET /v1/jobs returns 200 with desktop token, and rejects MCP token with 401!
 	jobsReq, _ := http.NewRequest(http.MethodGet, baseURL+"/v1/jobs", nil)
 	jobsReq.Header.Set(auth.APITokenHeader, token)
 	jobsResp, err := client.Do(jobsReq)
@@ -486,7 +505,20 @@ func TestRunServeNativeJobsAndMCPEndToEndSmoke(t *testing.T) {
 		t.Fatalf("GET /v1/jobs = %d: %s", jobsResp.StatusCode, jobsBody)
 	}
 
-	// /mcp rejects unauthenticated and cross-origin requests.
+	mcpOnDesktopReq, _ := http.NewRequest(http.MethodPost, baseURL+"/api/shutdown", strings.NewReader(`{}`))
+	mcpOnDesktopReq.Header.Set(auth.APITokenHeader, mcpToken)
+	mcpOnDesktopReq.Header.Set("Content-Type", "application/json")
+	mcpOnDesktopResp, err := client.Do(mcpOnDesktopReq)
+	if err != nil {
+		t.Fatalf("POST /api/shutdown with MCP token: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, mcpOnDesktopResp.Body)
+	mcpOnDesktopResp.Body.Close()
+	if mcpOnDesktopResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("SECURITY REGRESSION: MCP token must be rejected by /api/shutdown, got %d", mcpOnDesktopResp.StatusCode)
+	}
+
+	// /mcp rejects unauthenticated, desktop-token, and cross-origin requests.
 	unauthReq, _ := http.NewRequest(http.MethodPost, baseURL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize"}`))
 	unauthReq.Header.Set("Content-Type", "application/json")
 	unauthResp, err := client.Do(unauthReq)
@@ -499,9 +531,22 @@ func TestRunServeNativeJobsAndMCPEndToEndSmoke(t *testing.T) {
 		t.Fatalf("expected 401 + WWW-Authenticate on /mcp, got %d (%q)", unauthResp.StatusCode, unauthResp.Header.Get("WWW-Authenticate"))
 	}
 
+	desktopOnMCPReq, _ := http.NewRequest(http.MethodPost, baseURL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize"}`))
+	desktopOnMCPReq.Header.Set("Content-Type", "application/json")
+	desktopOnMCPReq.Header.Set("Authorization", "Bearer "+token)
+	desktopOnMCPResp, err := client.Do(desktopOnMCPReq)
+	if err != nil {
+		t.Fatalf("desktop token on /mcp: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, desktopOnMCPResp.Body)
+	desktopOnMCPResp.Body.Close()
+	if desktopOnMCPResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("SECURITY REGRESSION: desktop token must be rejected on /mcp, got %d", desktopOnMCPResp.StatusCode)
+	}
+
 	badOriginReq, _ := http.NewRequest(http.MethodPost, baseURL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize"}`))
 	badOriginReq.Header.Set("Content-Type", "application/json")
-	badOriginReq.Header.Set("Authorization", "Bearer "+token)
+	badOriginReq.Header.Set("Authorization", "Bearer "+mcpToken)
 	badOriginReq.Header.Set("Origin", "https://attacker.invalid")
 	badOriginResp, _ := client.Do(badOriginReq)
 	_, _ = io.Copy(io.Discard, badOriginResp.Body)
@@ -514,7 +559,7 @@ func TestRunServeNativeJobsAndMCPEndToEndSmoke(t *testing.T) {
 	doMCP := func(sid, payload string) (*http.Response, string) {
 		req, _ := http.NewRequest(http.MethodPost, baseURL+"/mcp", strings.NewReader(payload))
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Authorization", "Bearer "+mcpToken)
 		if sid != "" {
 			req.Header.Set(mcp.HeaderSessionID, sid)
 		}

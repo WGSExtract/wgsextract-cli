@@ -66,6 +66,10 @@ type ManagerOptions struct {
 	WorkingCopyOverrides map[string]any
 	// Spawner launches worker processes; defaults to ExecWorkerSpawner.
 	Spawner WorkerSpawner
+	// DesktopDataDir optionally overrides StandardDesktopDataDir() for workspace-activity leases (mainly for tests).
+	DesktopDataDir string
+	// ServerActivityDir optionally overrides DefaultServerActivityDir() for cross-server job admission leases (mainly for tests).
+	ServerActivityDir string
 	// Now injects the clock for deterministic tests.
 	Now func() time.Time
 }
@@ -84,6 +88,7 @@ type SubmitRequest struct {
 	ConversionEvidence   map[string]any
 	Origin               *JobOrigin
 	WorkspaceLease       string
+	HeldWorkspaceLease   *WorkspaceLease
 }
 
 type managedJob struct {
@@ -93,8 +98,22 @@ type managedJob struct {
 	approvedOnlineOnly   []string
 	conversionEvidence   map[string]any
 	workspaceLease       string
+	heldWorkspace        *WorkspaceLease
+	heldAdmission        *AdmissionLease
 	doneCh               chan struct{}
 	doneOnce             sync.Once
+}
+
+func (mj *managedJob) releaseLeases() {
+	if mj == nil {
+		return
+	}
+	if mj.heldAdmission != nil {
+		mj.heldAdmission.Release()
+	}
+	if mj.heldWorkspace != nil {
+		mj.heldWorkspace.Release()
+	}
 }
 
 func (mj *managedJob) markDone() {
@@ -195,6 +214,9 @@ func NewManager(opts ManagerOptions) (*Manager, error) {
 		opts.Spawner = &ExecWorkerSpawner{}
 	}
 	if opts.Allowed != nil {
+		if err := ValidateAllowedRoots(opts.Allowed); err != nil {
+			return nil, err
+		}
 		cp := make([]string, len(opts.Allowed))
 		copy(cp, opts.Allowed)
 		opts.Allowed = cp
@@ -271,6 +293,40 @@ func (m *Manager) ConfigPath() string { return m.opts.ConfigPath }
 // DefaultOutdir returns the configured default output directory.
 func (m *Manager) DefaultOutdir() string { return m.opts.DefaultOutdir }
 
+// HoldWorkspace acquires a workspace-activity lease in this manager's configured desktop data directory.
+func (m *Manager) HoldWorkspace() (*WorkspaceLease, error) {
+	if m != nil && m.opts.DesktopDataDir != "" {
+		return HoldWorkspaceInDir(m.opts.DesktopDataDir)
+	}
+	return HoldWorkspace()
+}
+
+func (m *Manager) acquireJobAdmission(exclusive bool) (*AdmissionLease, error) {
+	if m != nil && m.opts.ServerActivityDir != "" {
+		return AcquireJobAdmissionInDir(m.opts.ServerActivityDir, exclusive)
+	}
+	return AcquireJobAdmission(exclusive)
+}
+
+// CloneEphemeralOptions builds ManagerOptions for an isolated ephemeral Manager
+// (such as an MCP session manager) that inherits spawner, path scope, config, and lease
+// directories from m while using a separate temporary JobsDir and optional Card override.
+func (m *Manager) CloneEphemeralOptions(tempJobsDir string, cardOverride *bool) ManagerOptions {
+	opts := m.opts
+	opts.StateDir = ""
+	opts.JobsDir = tempJobsDir
+	if m.opts.Allowed != nil {
+		opts.Allowed = append([]string(nil), m.opts.Allowed...)
+	}
+	opts.WorkingCopyOverrides = cloneMap(m.opts.WorkingCopyOverrides)
+	if cardOverride != nil {
+		opts.Card = cloneBoolPtr(cardOverride)
+	} else {
+		opts.Card = cloneBoolPtr(m.opts.Card)
+	}
+	return opts
+}
+
 // PreflightContext constructs a PreflightContext reflecting this manager's settings,
 // preserving nil vs non-nil empty Allowed semantics.
 func (m *Manager) PreflightContext(allowDestructive, allowRefRemoval bool) PreflightContext {
@@ -287,8 +343,29 @@ func (m *Manager) PreflightContext(allowDestructive, allowRefRemoval bool) Prefl
 
 // Submit validates, persists, queues (or immediately starts for queries), and returns the job snapshot.
 func (m *Manager) Submit(req SubmitRequest) (*JobSnapshot, error) {
+	wsLease := req.HeldWorkspaceLease
+	var admLease *AdmissionLease
+	admitted := false
+	defer func() {
+		if !admitted {
+			if admLease != nil {
+				admLease.Release()
+			}
+			if wsLease != nil {
+				wsLease.Release()
+			}
+		}
+	}()
+
 	if strings.TrimSpace(req.Op) == "" {
 		return nil, &RequestError{Status: http.StatusBadRequest, Code: "usage", Message: "Operation name is required."}
+	}
+	if IsGuardedRemovalOrReceiptOp(req.Op) {
+		return nil, &RequestError{
+			Status:  http.StatusNotImplemented,
+			Code:    "not_supported",
+			Message: fmt.Sprintf("Guarded operation %q is not yet available in native job-manager mode.", req.Op),
+		}
 	}
 	kind := req.Kind
 	if kind == "" {
@@ -306,6 +383,14 @@ func (m *Manager) Submit(req SubmitRequest) (*JobSnapshot, error) {
 	} else {
 		var err error
 		jobID, err = m.generateJobID()
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	if wsLease == nil && req.WorkspaceLease == "" {
+		var err error
+		wsLease, err = m.HoldWorkspace()
 		if err != nil {
 			return nil, err
 		}
@@ -340,6 +425,12 @@ func (m *Manager) Submit(req SubmitRequest) (*JobSnapshot, error) {
 		m.wg.Done()
 	}()
 
+	var admErr error
+	admLease, admErr = m.acquireJobAdmission(false)
+	if admErr != nil {
+		return nil, admErr
+	}
+
 	if err := m.history.CheckSavedID(jobID); err != nil {
 		return nil, err
 	}
@@ -371,13 +462,19 @@ func (m *Manager) Submit(req SubmitRequest) (*JobSnapshot, error) {
 		return nil, err
 	}
 
+	leaseName := req.WorkspaceLease
+	if wsLease != nil && wsLease.Name() != "" {
+		leaseName = wsLease.Name()
+	}
 	mj := &managedJob{
 		rec:                  rec,
 		writeFolders:         normalizeWriteFolders(kind, req.WriteFolders, params, m.opts.DefaultOutdir),
 		approvedDownloadPlan: cloneStringPtr(req.ApprovedDownloadPlan),
 		approvedOnlineOnly:   append([]string(nil), req.ApprovedOnlineOnly...),
 		conversionEvidence:   cloneMap(req.ConversionEvidence),
-		workspaceLease:       req.WorkspaceLease,
+		workspaceLease:       leaseName,
+		heldWorkspace:        wsLease,
+		heldAdmission:        admLease,
 		doneCh:               make(chan struct{}),
 	}
 
@@ -387,6 +484,7 @@ func (m *Manager) Submit(req SubmitRequest) (*JobSnapshot, error) {
 		m.history.RemoveUnadmittedRecord(jobID)
 		return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "stopping", Message: "The server is stopping."}
 	}
+	admitted = true
 	m.jobs[jobID] = mj
 	m.publishLocked(mj.rec, JobEvent{
 		Type:   "status",
@@ -671,6 +769,7 @@ func (m *Manager) Cancel(jobID string, strict bool) (*JobSnapshot, error) {
 
 		defer m.wg.Done()
 		m.persistFinished(persistRec)
+		mj.releaseLeases()
 		return snap, nil
 	}
 
@@ -976,6 +1075,7 @@ func (m *Manager) Close(ctx context.Context) error {
 	m.closeOnce.Do(func() {
 		var (
 			queuedPersist []*JobRecord
+			queuedJobs    []*managedJob
 			activeStops   []struct {
 				id string
 				aw *activeWorker
@@ -995,6 +1095,7 @@ func (m *Manager) Close(ctx context.Context) error {
 					Message: ServerStoppedMessage,
 				})
 				queuedPersist = append(queuedPersist, mj.rec.Clone())
+				queuedJobs = append(queuedJobs, mj)
 			}
 		}
 		m.queue = nil
@@ -1023,8 +1124,9 @@ func (m *Manager) Close(ctx context.Context) error {
 		}
 		m.mu.Unlock()
 
-		for _, rec := range queuedPersist {
+		for i, rec := range queuedPersist {
 			m.persistFinished(rec)
+			queuedJobs[i].releaseLeases()
 		}
 
 		grace := m.opts.CancelGrace
@@ -1072,6 +1174,12 @@ func (m *Manager) Close(ctx context.Context) error {
 			killCancel()
 			<-waitDone
 		}
+
+		m.mu.Lock()
+		for _, mj := range m.jobs {
+			mj.releaseLeases()
+		}
+		m.mu.Unlock()
 
 		m.hub.Close()
 		_ = m.history.Close()
@@ -1286,9 +1394,15 @@ func (m *Manager) buildWorkerRequest(mj *managedJob) WorkerRequest {
 	approvedOnline := make([]string, len(mj.approvedOnlineOnly))
 	copy(approvedOnline, mj.approvedOnlineOnly)
 
+	var wsLeasePtr *string
+	if mj.workspaceLease != "" {
+		s := mj.workspaceLease
+		wsLeasePtr = &s
+	}
+
 	return WorkerRequest{
 		Op:                   mj.rec.Op,
-		WorkspaceLease:       mj.workspaceLease,
+		WorkspaceLease:       wsLeasePtr,
 		Params:               cloneMap(mj.rec.Params),
 		ConversionEvidence:   cloneMap(mj.conversionEvidence),
 		ApprovedDownloadPlan: cloneStringPtr(mj.approvedDownloadPlan),
@@ -1686,6 +1800,7 @@ func (m *Manager) completeWorker(
 	m.mu.Unlock()
 
 	m.persistFinished(persistRec)
+	mj.releaseLeases()
 }
 
 func (m *Manager) finishLocked(mj *managedJob, status Status, jobErr *JobError) {

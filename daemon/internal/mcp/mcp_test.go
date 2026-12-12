@@ -327,8 +327,9 @@ func TestMCPLifecycleInitializeToolsListAndToolsCall(t *testing.T) {
 		t.Fatalf("unexpected query tool result: %s", qCall.Body.String())
 	}
 
-	// Calling lookup tool works.
-	lkCall := postMCP(t, roHandler, sid, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"read_manifest","arguments":{"path":"/x.result.json"}}}`)
+	// Calling lookup tool works for an allowed path.
+	manifestPath := filepath.Join(allowedDir, "x.manifest.json")
+	lkCall := postMCP(t, roHandler, sid, fmt.Sprintf(`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"read_manifest","arguments":{"path":%q}}}`, manifestPath))
 	if !strings.Contains(lkCall.Body.String(), `"lookup":"read_manifest"`) {
 		t.Fatalf("unexpected lookup result: %s", lkCall.Body.String())
 	}

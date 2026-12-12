@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -133,9 +134,16 @@ type Config struct {
 	// NativeJobManager optionally supplies the Phase 2 native Go job manager + SSE EventHub.
 	// When non-nil, job listing/detail/cancel/log/history/SSE routes are served natively in Go.
 	NativeJobManager *jobs.Manager
+	// MCPJobManager optionally supplies an isolated ephemeral JobManager dedicated to /mcp.
+	// When nil and MCPEnabled is true, Server provisions and cleans up its own ephemeral temp-dir manager
+	// so MCP never exposes or mutates persistent desktop job history.
+	MCPJobManager *jobs.Manager
 	// PreflightEvaluator optionally supplies Phase 2 operation catalog, estimation, and preflight delegation.
 	// When set alongside NativeJobManager, /v1/ops, /v1/operations, /v1/ops/{op}, and /v1/estimate are served natively.
 	PreflightEvaluator jobs.PreflightEvaluator
+	// MaxConcurrentPreflight optionally bounds simultaneous preflight/catalog/estimate/lookup calls
+	// shared across native HTTP and MCP (defaults to jobs.DefaultMaxConcurrentPreflight).
+	MaxConcurrentPreflight int
 	// PreflightAllowed optionally overrides allowed roots passed to PreflightEvaluator and Go admission checks.
 	// Preserves nil (inherit from NativeJobManager) vs non-nil empty []string{} (deny all).
 	PreflightAllowed []string
@@ -145,8 +153,11 @@ type Config struct {
 	MCPEnabled bool
 	// MCPAllowJobs enables mutating job tools and cancel_job on /mcp (read-only queries only when false).
 	MCPAllowJobs bool
-	// MCPToken optionally sets the bearer token for /mcp (defaults to APIToken when empty).
+	// MCPToken optionally sets the dedicated bearer token for /mcp. Must be distinct from APIToken;
+	// when empty and MCPEnabled is true, a fresh per-launch credential is generated automatically.
 	MCPToken string
+	// MCPInputTimeout optionally bounds MCP POST request body reads (defaults to mcp.DefaultInputTimeout).
+	MCPInputTimeout time.Duration
 	// SSEKeepalive optionally overrides the SSE heartbeat keepalive interval (defaults to 15s).
 	SSEKeepalive time.Duration
 	// SSEWriteTimeout optionally overrides individual SSE frame write deadlines (defaults to 5s).
@@ -321,9 +332,12 @@ type Server struct {
 	resultReadersCond *sync.Cond
 	resultReaders     map[uint64]int
 
-	preflight  jobs.PreflightEvaluator
-	mcpHandler *mcp.Handler
-	mcpToken   string
+	preflight       jobs.PreflightEvaluator
+	mcpHandler      *mcp.Handler
+	mcpToken        string
+	mcpManager      *jobs.Manager
+	mcpOwnedManager *jobs.Manager
+	mcpTempDir      string
 
 	workspaceMu sync.RWMutex
 	workspace   workspaceSnapshot
@@ -341,6 +355,12 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.UpstreamResponseHeaderTimeout <= 0 {
 		cfg.UpstreamResponseHeaderTimeout = defaultUpstreamResponseHeaderTimeout
+	}
+
+	if cfg.PreflightAllowed != nil {
+		if err := jobs.ValidateAllowedRoots(cfg.PreflightAllowed); err != nil {
+			return nil, fmt.Errorf("invalid PreflightAllowed: %w", err)
+		}
 	}
 
 	var validatedUpstream *url.URL
@@ -530,27 +550,75 @@ func New(cfg Config) (*Server, error) {
 		s.activeDestructiveAllowed = &v
 	}
 	s.listenPort.Store(int64(cfg.ListenPort))
-	s.preflight = cfg.PreflightEvaluator
+	if cfg.PreflightEvaluator != nil {
+		s.preflight = jobs.LimitPreflightEvaluator(cfg.PreflightEvaluator, cfg.MaxConcurrentPreflight)
+	}
 	if cfg.MCPEnabled {
 		mcpToken := strings.TrimSpace(cfg.MCPToken)
 		if mcpToken == "" {
-			mcpToken = cfg.APIToken
+			var genErr error
+			mcpToken, genErr = auth.GenerateAPIToken()
+			if genErr != nil {
+				_ = s.Close()
+				return nil, fmt.Errorf("generate MCP token: %w", genErr)
+			}
+		} else if auth.ValidAPIToken(mcpToken, cfg.APIToken) {
+			_ = s.Close()
+			return nil, errors.New("MCP token must be distinct from the desktop API token")
 		}
 		s.mcpToken = mcpToken
+
+		mcpMgr := cfg.MCPJobManager
+		if mcpMgr == nil {
+			tmpDir, derr := os.MkdirTemp("", "wgsextract-mcp-*")
+			if derr != nil {
+				_ = s.Close()
+				return nil, fmt.Errorf("create ephemeral MCP jobs dir: %w", derr)
+			}
+			_ = os.Chmod(tmpDir, 0o700)
+			var cardOverride *bool
+			if !cfg.MCPAllowJobs {
+				f := false
+				cardOverride = &f
+			}
+			var mcpOpts jobs.ManagerOptions
+			if cfg.NativeJobManager != nil {
+				mcpOpts = cfg.NativeJobManager.CloneEphemeralOptions(tmpDir, cardOverride)
+			} else {
+				allowed := []string{}
+				if cfg.PreflightAllowed != nil {
+					allowed = append([]string(nil), cfg.PreflightAllowed...)
+				}
+				mcpOpts = jobs.ManagerOptions{
+					JobsDir:    tmpDir,
+					ConfigPath: cfg.ConfigFilePath,
+					Allowed:    allowed,
+					Card:       cardOverride,
+				}
+			}
+			var merr error
+			mcpMgr, merr = jobs.NewManager(mcpOpts)
+			if merr != nil {
+				_ = os.RemoveAll(tmpDir)
+				_ = s.Close()
+				return nil, fmt.Errorf("init ephemeral MCP job manager: %w", merr)
+			}
+			s.mcpOwnedManager = mcpMgr
+			s.mcpTempDir = tmpDir
+		}
+		s.mcpManager = mcpMgr
 		s.mcpHandler = mcp.NewHandler(mcp.Config{
-			Manager: cfg.NativeJobManager,
-			ManagerProvider: func() *jobs.Manager {
-				return s.snapshotWorkspace().nativeJobs
-			},
-			Preflight: cfg.PreflightEvaluator,
+			Manager:         mcpMgr,
+			Preflight:       s.preflight,
+			OnlineOnlyCheck: cfg.IsOnlineOnlyPath,
 			ContextProvider: func() jobs.PreflightContext {
-				ws := s.snapshotWorkspace()
-				return s.buildPreflightContext(ws.nativeJobs, true)
+				return s.buildPreflightContext(mcpMgr, true)
 			},
 			AllowJobs:        cfg.MCPAllowJobs,
 			AllowDestructive: cfg.AllowDestructive,
 			Version:          cfg.CLIVersion,
 			MaxBodyBytes:     cfg.MaxBodyBytes,
+			InputTimeout:     cfg.MCPInputTimeout,
 		})
 	}
 	s.remoteListener = NewRemoteListener(RemoteListenerOptions{
@@ -577,6 +645,12 @@ func (s *Server) Close() error {
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	if s.mcpOwnedManager != nil {
+		_ = s.mcpOwnedManager.Close(shutdownCtx)
+	}
+	if s.mcpTempDir != "" {
+		_ = os.RemoveAll(s.mcpTempDir)
+	}
 	if jm := s.currentJobManager(); jm != nil {
 		_ = jm.Close(shutdownCtx)
 	}
@@ -606,6 +680,16 @@ func (s *Server) SetListenPort(port int) {
 // ListenPort returns the configured or bound desktop loopback listener port.
 func (s *Server) ListenPort() int {
 	return int(s.listenPort.Load())
+}
+
+// MCPToken returns the dedicated per-launch bearer token for /mcp (empty when MCP is disabled).
+func (s *Server) MCPToken() string {
+	return s.mcpToken
+}
+
+// MCPJobManager returns the isolated ephemeral JobManager backing /mcp (nil when MCP is disabled).
+func (s *Server) MCPJobManager() *jobs.Manager {
+	return s.mcpManager
 }
 
 // UpdateWorkspace atomically validates and swaps the active upstream target and backend bearer token,

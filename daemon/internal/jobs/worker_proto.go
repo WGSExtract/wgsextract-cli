@@ -26,7 +26,7 @@ const (
 // matching Job.worker_request() in src/wgsextract_cli/server/job_record.py.
 type WorkerRequest struct {
 	Op                   string         `json:"op"`
-	WorkspaceLease       string         `json:"workspace_lease"`
+	WorkspaceLease       *string        `json:"workspace_lease"`
 	Params               map[string]any `json:"params"`
 	ConversionEvidence   map[string]any `json:"conversion_evidence"`
 	ApprovedDownloadPlan *string        `json:"approved_download_plan"`
@@ -40,8 +40,12 @@ type WorkerRequest struct {
 }
 
 // MarshalLine encodes req as a single compact JSON line terminated with '\n',
-// ensuring non-nil maps/slices match Python's worker.py expectations.
+// ensuring non-nil maps/slices match Python's worker.py expectations and empty
+// WorkspaceLease strings are normalized to JSON null.
 func (req WorkerRequest) MarshalLine() ([]byte, error) {
+	if req.WorkspaceLease != nil && *req.WorkspaceLease == "" {
+		req.WorkspaceLease = nil
+	}
 	if req.Params == nil {
 		req.Params = map[string]any{}
 	}
@@ -270,9 +274,11 @@ func (s *ExecWorkerSpawner) Spawn(ctx context.Context, spec WorkerLaunchSpec) (W
 		cmd.Dir = s.Cwd
 	}
 	if spec.Env != nil {
-		cmd.Env = spec.Env
+		cmd.Env = scrubBridgeEnv(spec.Env)
 	} else if s.Env != nil {
-		cmd.Env = s.Env
+		cmd.Env = scrubBridgeEnv(s.Env)
+	} else {
+		cmd.Env = scrubBridgeEnv(nil)
 	}
 	runner.ConfigureProcessGroup(cmd, false)
 

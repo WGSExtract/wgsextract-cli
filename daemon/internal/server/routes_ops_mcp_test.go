@@ -586,8 +586,12 @@ func TestNativeOpsAndMCPHTTPAuthOriginRemoteGatingAndJSONRPC(t *testing.T) {
 	srv.SetListenPort(port)
 
 	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+	mcpToken := srv.MCPToken()
+	if mcpToken == "" || mcpToken == testDesktopToken {
+		t.Fatalf("expected dedicated MCP token distinct from desktop APIToken, got %q", mcpToken)
+	}
 
-	// 1. Missing/wrong Bearer token on /mcp -> 401 with WWW-Authenticate: Bearer.
+	// 1. Missing/wrong/desktop Bearer token on /mcp -> 401 with WWW-Authenticate: Bearer.
 	unauthReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize"}`))
 	unauthReq.Header.Set("Content-Type", "application/json")
 	unauthResp, err := client.Do(unauthReq)
@@ -600,10 +604,36 @@ func TestNativeOpsAndMCPHTTPAuthOriginRemoteGatingAndJSONRPC(t *testing.T) {
 		t.Fatalf("expected 401 + WWW-Authenticate: Bearer, got %d (%q)", unauthResp.StatusCode, unauthResp.Header.Get("WWW-Authenticate"))
 	}
 
+	desktopOnMCPReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize"}`))
+	desktopOnMCPReq.Header.Set("Content-Type", "application/json")
+	desktopOnMCPReq.Header.Set("Authorization", "Bearer "+testDesktopToken)
+	desktopOnMCPResp, err := client.Do(desktopOnMCPReq)
+	if err != nil {
+		t.Fatalf("desktop token on /mcp: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, desktopOnMCPResp.Body)
+	desktopOnMCPResp.Body.Close()
+	if desktopOnMCPResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("SECURITY REGRESSION: desktop APIToken must be rejected on /mcp, got %d", desktopOnMCPResp.StatusCode)
+	}
+
+	// MCP token MUST be rejected by desktop API routes!
+	mcpOnDesktopReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/v1/jobs", nil)
+	mcpOnDesktopReq.Header.Set(auth.APITokenHeader, mcpToken)
+	mcpOnDesktopResp, err := client.Do(mcpOnDesktopReq)
+	if err != nil {
+		t.Fatalf("mcp token on desktop route: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, mcpOnDesktopResp.Body)
+	mcpOnDesktopResp.Body.Close()
+	if mcpOnDesktopResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("SECURITY REGRESSION: MCP token must be rejected on desktop /v1/jobs, got %d", mcpOnDesktopResp.StatusCode)
+	}
+
 	// 2. Cross-origin Origin rejected with 403 bad_origin.
 	badOriginReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize"}`))
 	badOriginReq.Header.Set("Content-Type", "application/json")
-	badOriginReq.Header.Set("Authorization", "Bearer "+testDesktopToken)
+	badOriginReq.Header.Set("Authorization", "Bearer "+mcpToken)
 	badOriginReq.Header.Set("Origin", "https://evil.example")
 	badOriginResp, _ := client.Do(badOriginReq)
 	badOriginBody, _ := io.ReadAll(badOriginResp.Body)
@@ -616,7 +646,7 @@ func TestNativeOpsAndMCPHTTPAuthOriginRemoteGatingAndJSONRPC(t *testing.T) {
 	badHostReq := httptest.NewRequest(http.MethodPost, fmt.Sprintf("http://evil.example:%d/mcp", port), strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize"}`))
 	badHostReq.RemoteAddr = "127.0.0.1:54321"
 	badHostReq.Header.Set("Content-Type", "application/json")
-	badHostReq.Header.Set("Authorization", "Bearer "+testDesktopToken)
+	badHostReq.Header.Set("Authorization", "Bearer "+mcpToken)
 	badHostRec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(badHostRec, auth.WithLocalPort(badHostReq, port))
 	if badHostRec.Code != http.StatusForbidden || !strings.Contains(badHostRec.Body.String(), `"bad_host"`) {
@@ -626,7 +656,7 @@ func TestNativeOpsAndMCPHTTPAuthOriginRemoteGatingAndJSONRPC(t *testing.T) {
 	fwdReq := httptest.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/mcp", port), strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize"}`))
 	fwdReq.RemoteAddr = "127.0.0.1:54321"
 	fwdReq.Header.Set("Content-Type", "application/json")
-	fwdReq.Header.Set("Authorization", "Bearer "+testDesktopToken)
+	fwdReq.Header.Set("Authorization", "Bearer "+mcpToken)
 	fwdReq.Header.Set("X-Forwarded-For", "203.0.113.5")
 	fwdRec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(fwdRec, auth.WithLocalPort(fwdReq, port))
@@ -637,8 +667,8 @@ func TestNativeOpsAndMCPHTTPAuthOriginRemoteGatingAndJSONRPC(t *testing.T) {
 	// Duplicate Authorization header -> 400 bad_headers.
 	dupHdrReq := httptest.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/mcp", port), strings.NewReader(`{}`))
 	dupHdrReq.RemoteAddr = "127.0.0.1:54321"
-	dupHdrReq.Header.Add("Authorization", "Bearer "+testDesktopToken)
-	dupHdrReq.Header.Add("Authorization", "Bearer "+testDesktopToken)
+	dupHdrReq.Header.Add("Authorization", "Bearer "+mcpToken)
+	dupHdrReq.Header.Add("Authorization", "Bearer "+mcpToken)
 	dupHdrRec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(dupHdrRec, auth.WithLocalPort(dupHdrReq, port))
 	if dupHdrRec.Code != http.StatusBadRequest || !strings.Contains(dupHdrRec.Body.String(), `"bad_headers"`) {
@@ -661,7 +691,7 @@ func TestNativeOpsAndMCPHTTPAuthOriginRemoteGatingAndJSONRPC(t *testing.T) {
 		if tc.method == http.MethodPost {
 			req.Header.Set("Content-Type", "application/json")
 		}
-		req.Header.Set("Authorization", "Bearer "+testDesktopToken)
+		req.Header.Set("Authorization", "Bearer "+mcpToken)
 		req.Header.Set(auth.APITokenHeader, testDesktopToken)
 		rec := httptest.NewRecorder()
 		srv.Handler().ServeHTTP(rec, auth.WithLocalPort(req, port))
@@ -674,7 +704,7 @@ func TestNativeOpsAndMCPHTTPAuthOriginRemoteGatingAndJSONRPC(t *testing.T) {
 	doMCP := func(sessionID, payload string) (*http.Response, string) {
 		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/mcp", strings.NewReader(payload))
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "Bearer "+testDesktopToken)
+		req.Header.Set("Authorization", "Bearer "+mcpToken)
 		req.Header.Set("Origin", fmt.Sprintf("http://127.0.0.1:%d", port))
 		if sessionID != "" {
 			req.Header.Set(mcp.HeaderSessionID, sessionID)

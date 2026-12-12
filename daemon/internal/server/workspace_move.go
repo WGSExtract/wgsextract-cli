@@ -264,6 +264,13 @@ func (s *Server) defaultMoveWorkspace(
 	if !empty {
 		return "", "", &auth.HTTPError{Status: http.StatusConflict, Message: "Target folder must be empty.", Code: "target_not_empty"}
 	}
+	if s.snapshotWorkspace().nativeJobs != nil || s.mcpHandler != nil {
+		return "", "", &auth.HTTPError{
+			Status:  http.StatusConflict,
+			Code:    "workspace_move_unsupported",
+			Message: "Workspace moves are not available while native job-manager or MCP mode is active.",
+		}
+	}
 
 	// Stop active tracked commands and managed job server before moving files.
 	stopCtx, cancel := context.WithTimeout(ctx, 5*time.Second)

@@ -548,9 +548,10 @@ func TestBoundedLogWriterAndTailReader(t *testing.T) {
 }
 
 func TestWorkerProtocolParserHandlesMalformedAndOversizedLines(t *testing.T) {
+	leaseStr := "lease-1"
 	req := WorkerRequest{
 		Op:             "info/coverage-sample",
-		WorkspaceLease: "lease-1",
+		WorkspaceLease: &leaseStr,
 		Params:         map[string]any{"input": "/data/a.bam"},
 		Debug:          true,
 		Allowed:        []string{"/data"},

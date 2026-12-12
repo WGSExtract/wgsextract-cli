@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf16"
 
@@ -29,8 +30,10 @@ const (
 	UnconfirmedReferencePrefix = "reference-unconfirmed:"
 	// DefaultPreflightTimeout bounds a single Python preflight delegation call.
 	DefaultPreflightTimeout = 30 * time.Second
-	maxPreflightStdoutBytes = 16 << 20 // 16 MiB
-	maxPreflightStderrBytes = 64 << 10 // 64 KiB
+	// DefaultMaxConcurrentPreflight bounds simultaneous preflight/catalog/estimate/lookup evaluations.
+	DefaultMaxConcurrentPreflight = 8
+	maxPreflightStdoutBytes       = 16 << 20 // 16 MiB
+	maxPreflightStderrBytes       = 64 << 10 // 64 KiB
 )
 
 // PreflightContext carries authorization and path-scope settings for preflight and catalog queries.
@@ -149,6 +152,7 @@ type PreparedSubmission struct {
 	OnlineOnlyDigest         string               `json:"online_only_digest,omitempty"`
 	ApprovedDownloadPlan     *string              `json:"approved_download_plan,omitempty"`
 	ConversionEvidence       map[string]any       `json:"conversion_evidence,omitempty"`
+	Deletes                  bool                 `json:"deletes,omitempty"`
 }
 
 // PreflightEvaluator delegates operation cataloging, resource estimation, and domain
@@ -264,10 +268,12 @@ var refLikeParamFields = map[string]struct{}{
 }
 
 // ValidateSubmissionAdmission enforces Go-side admission invariants before NativeJobManager.Submit:
-//  1. Blocking preflight diagnostics (400).
-//  2. Option B (#2616) path confinement (403 path_not_allowed, including fail-closed non-nil empty Allowed: []string{}).
-//  3. Option B (#2616) output directory writability (403 output_not_writable).
-//  4. Online-only & unconfirmed-reference disclosure + constant-time digest verification (409 file_online_only / reference_unconfirmed).
+//  1. Guarded removal / conversion-receipt availability check (501 not_supported).
+//  2. Destructive-operation authorization independent of path scope (403 destructive).
+//  3. Blocking preflight diagnostics (400).
+//  4. Option B (#2616) path confinement (403 path_not_allowed, including fail-closed non-nil empty Allowed: []string{}).
+//  5. Option B (#2616) output directory writability (403 output_not_writable).
+//  6. Online-only & unconfirmed-reference disclosure + constant-time digest verification (409 file_online_only / reference_unconfirmed).
 //
 // Returns the approved online-only path keys to forward to worker.py.
 func ValidateSubmissionAdmission(
@@ -281,6 +287,24 @@ func ValidateSubmissionAdmission(
 			Status:  http.StatusInternalServerError,
 			Code:    "internal",
 			Message: "Preflight returned an empty submission.",
+		}
+	}
+	if IsGuardedRemovalOrReceiptOp(sub.Op) {
+		return nil, &RequestError{
+			Status:  http.StatusNotImplemented,
+			Code:    "not_supported",
+			Message: fmt.Sprintf("Guarded operation %q is not yet available in native job-manager mode.", sub.Op),
+		}
+	}
+	// Keep destructive authorization completely independent of path scope (pctx.Allowed == nil
+	// must NEVER bypass AllowDestructive).
+	if sub.Deletes && !pctx.AllowDestructive {
+		if !(sub.Op == ReferenceRemovalOp && pctx.AllowReferenceRemoval) {
+			return nil, &RequestError{
+				Status:  http.StatusForbidden,
+				Code:    "destructive",
+				Message: fmt.Sprintf("%s would delete data; the server does that only when started with --allow-destructive.", sub.Op),
+			}
 		}
 	}
 	if sub.Diagnostic != nil && strings.EqualFold(sub.Diagnostic.Severity, "error") {
@@ -298,6 +322,9 @@ func ValidateSubmissionAdmission(
 	// Enforce path confinement on all explicit path parameters and write targets whenever
 	// pctx.Allowed is non-nil (non-nil empty []string{} denies all paths!).
 	if pctx.Allowed != nil {
+		if err := ValidateAllowedRoots(pctx.Allowed); err != nil {
+			return nil, err
+		}
 		if err := validateSubmissionPathsAllowed(sub, pctx.Allowed); err != nil {
 			return nil, err
 		}
@@ -396,8 +423,69 @@ func ValidateSubmissionAdmission(
 	}
 }
 
+// IsNetworkOrDevicePath reports whether raw would reach the network or a device path
+// on Windows: UNC (\\host\share, //host/share), extended/device paths (\\?\, \\.\, \??\),
+// with either slash direction. Refused lexically on every OS before touching the filesystem,
+// matching is_network_path() in src/wgsextract_cli/core/folder_scope.py.
+func IsNetworkOrDevicePath(raw string) bool {
+	if raw == "" {
+		return false
+	}
+	headLen := len(raw)
+	if headLen > 4 {
+		headLen = 4
+	}
+	head := strings.ReplaceAll(raw[:headLen], "/", `\`)
+	return strings.HasPrefix(head, `\\`) || head == `\??\`
+}
+
+// ValidateAllowedRoots lexically rejects NUL bytes and network/device paths in configured
+// allowed roots before anything touches the filesystem or initializes PathGuard.
+func ValidateAllowedRoots(roots []string) error {
+	for _, root := range roots {
+		if strings.ContainsRune(root, '\x00') {
+			return &RequestError{
+				Status:  http.StatusBadRequest,
+				Code:    "usage",
+				Message: "Allowed folders must not contain NUL characters.",
+			}
+		}
+		if IsNetworkOrDevicePath(root) {
+			return &RequestError{
+				Status:  http.StatusBadRequest,
+				Code:    "usage",
+				Message: "Allowed folders must be local paths, not network or device paths.",
+			}
+		}
+		if root == "~" || strings.HasPrefix(root, "~/") || strings.HasPrefix(root, `~\`) {
+			if home, err := os.UserHomeDir(); err == nil && home != "" {
+				expanded := home + root[1:]
+				if IsNetworkOrDevicePath(expanded) {
+					return &RequestError{
+						Status:  http.StatusBadRequest,
+						Code:    "usage",
+						Message: "Allowed folders must be local paths, not network or device paths.",
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// ValidateLookupPath validates a read-only lookup path against lexical safety and allowed roots
+// before the server inspects or opens the file.
+func ValidateLookupPath(field, raw string, allowed []string) error {
+	if allowed != nil {
+		if err := ValidateAllowedRoots(allowed); err != nil {
+			return err
+		}
+	}
+	return checkPathAllowed(field, raw, allowed)
+}
+
 func isNetworkOrUNCPath(raw string) bool {
-	return strings.HasPrefix(raw, `\\`) || strings.HasPrefix(raw, "//")
+	return IsNetworkOrDevicePath(raw)
 }
 
 func hasParentSegment(raw string) bool {
@@ -653,23 +741,148 @@ func findExistingOutputDirectory(cleaned string) (string, error) {
 	}
 }
 
+// PreflightBusyError is returned when the shared preflight concurrency semaphore is saturated.
+func PreflightBusyError() *RequestError {
+	return &RequestError{
+		Status:  http.StatusTooManyRequests,
+		Code:    "busy",
+		Message: "Too many concurrent preflight requests; try again shortly.",
+	}
+}
+
+type limitedPreflightEvaluator struct {
+	inner PreflightEvaluator
+	sem   chan struct{}
+}
+
+type limitedPreflightLookupEvaluator struct {
+	*limitedPreflightEvaluator
+	lookups LookupEvaluator
+}
+
+// LimitPreflightEvaluator wraps inner with a shared non-blocking concurrency semaphore
+// bounding catalog, estimate, prepare, and lookup calls across HTTP and MCP.
+// Preserves LookupEvaluator if inner implements it.
+func LimitPreflightEvaluator(inner PreflightEvaluator, maxConcurrent int) PreflightEvaluator {
+	if inner == nil {
+		return nil
+	}
+	if maxConcurrent <= 0 {
+		maxConcurrent = DefaultMaxConcurrentPreflight
+	}
+	base := &limitedPreflightEvaluator{
+		inner: inner,
+		sem:   make(chan struct{}, maxConcurrent),
+	}
+	if le, ok := inner.(LookupEvaluator); ok {
+		return &limitedPreflightLookupEvaluator{
+			limitedPreflightEvaluator: base,
+			lookups:                   le,
+		}
+	}
+	return base
+}
+
+func (l *limitedPreflightEvaluator) acquire() (func(), error) {
+	select {
+	case l.sem <- struct{}{}:
+		return func() { <-l.sem }, nil
+	default:
+		return nil, PreflightBusyError()
+	}
+}
+
+func (l *limitedPreflightEvaluator) ListOperations(ctx context.Context, pctx PreflightContext) ([]OperationSpec, error) {
+	release, err := l.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return l.inner.ListOperations(ctx, pctx)
+}
+
+func (l *limitedPreflightEvaluator) DescribeOperation(ctx context.Context, opName string, pctx PreflightContext) (map[string]any, error) {
+	release, err := l.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return l.inner.DescribeOperation(ctx, opName, pctx)
+}
+
+func (l *limitedPreflightEvaluator) Estimate(ctx context.Context, req EstimateRequest) (map[string]any, error) {
+	release, err := l.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return l.inner.Estimate(ctx, req)
+}
+
+func (l *limitedPreflightEvaluator) PrepareSubmission(ctx context.Context, req PrepareRequest) (*PreparedSubmission, error) {
+	release, err := l.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return l.inner.PrepareSubmission(ctx, req)
+}
+
+func (l *limitedPreflightLookupEvaluator) ListLookups(ctx context.Context, pctx PreflightContext) ([]LookupSpec, error) {
+	release, err := l.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return l.lookups.ListLookups(ctx, pctx)
+}
+
+func (l *limitedPreflightLookupEvaluator) RunLookup(ctx context.Context, name string, args map[string]any, pctx PreflightContext) (map[string]any, error) {
+	release, err := l.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return l.lookups.RunLookup(ctx, name, args, pctx)
+}
+
 // PythonPreflightEvaluator delegates operation cataloging, resource estimation, domain
 // bioinformatics preflight, and read-only lookups to the shipped Python wgsextract_cli.server
 // modules over bounded stdin/stdout JSON without touching the jobs owner.guard lock.
 type PythonPreflightEvaluator struct {
-	Executable string
-	Args       []string
-	Cwd        string
-	Env        []string
-	Timeout    time.Duration
+	Executable    string
+	Args          []string
+	Cwd           string
+	Env           []string
+	Timeout       time.Duration
+	MaxConcurrent int
+
+	semOnce sync.Once
+	sem     chan struct{}
+}
+
+func (e *PythonPreflightEvaluator) acquireSlot() (func(), error) {
+	e.semOnce.Do(func() {
+		limit := e.MaxConcurrent
+		if limit <= 0 {
+			limit = DefaultMaxConcurrentPreflight
+		}
+		e.sem = make(chan struct{}, limit)
+	})
+	select {
+	case e.sem <- struct{}{}:
+		return func() { <-e.sem }, nil
+	default:
+		return nil, PreflightBusyError()
+	}
 }
 
 type preflightBridgeRequest struct {
 	Action            string           `json:"action"`
 	Op                string           `json:"op,omitempty"`
 	Name              string           `json:"name,omitempty"`
-	Params            map[string]any   `json:"params,omitempty"`
-	Args              map[string]any   `json:"args,omitempty"`
+	Params            map[string]any   `json:"params"`
+	Args              map[string]any   `json:"args"`
 	ReadOnly          bool             `json:"read_only,omitempty"`
 	Rerun             bool             `json:"rerun,omitempty"`
 	CheckDependencies bool             `json:"check_dependencies,omitempty"`
@@ -826,6 +1039,17 @@ func (e *PythonPreflightEvaluator) invoke(ctx context.Context, req preflightBrid
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if req.Context.Allowed != nil {
+		if err := ValidateAllowedRoots(req.Context.Allowed); err != nil {
+			return nil, err
+		}
+	}
+	release, err := e.acquireSlot()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
 	timeout := e.Timeout
 	if timeout <= 0 {
 		timeout = DefaultPreflightTimeout
@@ -995,10 +1219,15 @@ def _respond(payload):
     sys.stdout.flush()
 
 def _make_guard(ctx):
-    from wgsextract_cli.server.operations import PathGuard
+    from wgsextract_cli.core.folder_scope import is_network_path
+    from wgsextract_cli.server.operations import PathGuard, RequestError
     allowed = ctx.get("allowed")
     if allowed is None:
         return None
+    for root in allowed:
+        text = str(root)
+        if "\0" in text or is_network_path(text):
+            raise RequestError(400, "usage", "Allowed folders must be local paths, not network or device paths.")
     catalog_root = Path(ctx["catalog_root"]) if ctx.get("catalog_root") else None
     return PathGuard(
         allowed,
@@ -1007,9 +1236,30 @@ def _make_guard(ctx):
         catalog_root=catalog_root,
     )
 
+def _check_destructive_independent(params, ctx):
+    from wgsextract_cli.server.operations import REFERENCE_REMOVAL, RequestError
+    allow_destructive = bool(ctx.get("allow_destructive"))
+    allow_ref_removal = bool(ctx.get("allow_reference_removal"))
+    if params.deletes_data() and not (
+        allow_destructive
+        or (allow_ref_removal and params.COMMAND.replace(" ", "/") == REFERENCE_REMOVAL)
+    ):
+        raise RequestError(
+            403,
+            "destructive",
+            f"{params.COMMAND} would delete data; the server does that only when started with serve --allow-destructive.",
+        )
+    if (
+        params.COMMAND.replace(" ", "/") == REFERENCE_REMOVAL
+        and not allow_destructive
+        and not getattr(params, "expected", None)
+    ):
+        raise RequestError(400, "usage", "Confirm the current catalog entry with its removal token.")
+
 def main():
     from wgsextract_cli.api._runtime import use_config
-    from wgsextract_cli.server import job_paths, online_only_approval, preflight
+    from wgsextract_cli.core.paths import is_cloud_offline_path
+    from wgsextract_cli.server import job_paths, online_only_approval, preflight, queries
     from wgsextract_cli.server.operations import RequestError, find, operations, params_from_json
     from wgsextract_cli.server.queries import QUERIES
 
@@ -1018,10 +1268,10 @@ def main():
     ctx = req.get("context") or {}
     if ctx.get("config_path"):
         use_config(ctx["config_path"])
-    guard = _make_guard(ctx)
     allowed = ctx.get("allowed")
 
     try:
+        guard = _make_guard(ctx)
         if action == "list_ops":
             items = []
             for op in operations().values():
@@ -1083,10 +1333,15 @@ def main():
         if action == "prepare":
             op = find(str(req.get("op") or ""))
             raw_params = req.get("params")
+            if raw_params is None:
+                raw_params = {}
             if req.get("read_only"):
                 typed = params_from_json(op, raw_params, read_only=True)
                 typed = replace(typed, **op.read_only_values())
                 raw_params = op.request_values(typed)
+            original = params_from_json(op, raw_params)
+            if guard is None:
+                _check_destructive_independent(original, ctx)
             sub = job_paths.prepare_submission(
                 op,
                 raw_params,
@@ -1098,6 +1353,8 @@ def main():
                 default_outdir=ctx.get("default_outdir"),
                 allow_online_only=bool(req.get("allow_online_only")),
             )
+            if guard is None:
+                _check_destructive_independent(sub.params, ctx)
             write_folders = sorted(job_paths.write_folders(op, sub.values, ctx.get("default_outdir")))
             out = {
                 "op": op.name,
@@ -1112,6 +1369,7 @@ def main():
                 "unconfirmed_reference_keys": [online_only_approval.approval_path_key(p) for p in sub.unconfirmed_references],
                 "unconfirmed_annotations": [p.name for p in sub.unconfirmed_annotations],
                 "online_only_digest": sub.online_only_digest or "",
+                "deletes": bool(original.deletes_data() or sub.params.deletes_data()),
             }
             _respond({"ok": True, "data": out})
             return
@@ -1130,11 +1388,21 @@ def main():
             return
 
         if action == "run_lookup":
+            from wgsextract_cli.core.dataless_io import without_dataless_materialization
             name = str(req.get("name") or "")
             if name not in QUERIES:
                 raise RequestError(404, "unknown_op", f"Unknown lookup {name!r}.")
             lookup_guard = guard if guard is not None else _make_guard({"allowed": []})
-            data = QUERIES[name].run(lookup_guard, req.get("args") or {})
+            q = QUERIES[name]
+            args = req.get("args") or {}
+            parsed = q.inputs.parse(args)
+            target = queries._path(lookup_guard, parsed)
+            if name == "report_section":
+                target = queries._report_file(lookup_guard, target)
+            if is_cloud_offline_path(target):
+                raise online_only_approval.OnlineOnlyRefused([target], changed=False)
+            with without_dataless_materialization():
+                data = q.run(lookup_guard, args)
             _respond({"ok": True, "data": data})
             return
 

@@ -144,7 +144,7 @@ func TestRemoteNextJobsRESTAndSSEZeroPathLeaks(t *testing.T) {
 
 	// Start a live running job for SSE replay + live frame payload inspection.
 	liveSnap, err := mgr.Submit(jobs.SubmitRequest{
-		Op:     "bam/verify-conversion",
+		Op:     "bam/to-cram",
 		Kind:   jobs.KindJob,
 		Params: map[string]any{"input": secrets[0]},
 		Origin: &jobs.JobOrigin{Surface: "person", People: []string{secrets[7]}},
