@@ -8,10 +8,12 @@ import hashlib
 import importlib.metadata
 import json
 import re
+import struct
 import subprocess
 import sys
 import tarfile
 import zipfile
+import zlib
 from collections.abc import Callable
 from pathlib import Path
 from typing import IO, Any
@@ -227,6 +229,195 @@ def validate_bootstrap(
         raise ValueError("Reference bootstrap contains no files")
 
 
+_FASTA_SEQ_BYTES = bytes(range(0x21, 0x7F))
+_FASTA_FAST_LF_BYTES = bytes(b for b in range(0x21, 0x7F) if b != ord(">")) + b"\n"
+_FASTA_FAST_CRLF_BYTES = _FASTA_FAST_LF_BYTES + b"\r"
+
+
+def expected_bgzf_fasta_indexes(fasta: Path) -> tuple[bytes, bytes]:
+    """Compute the exact ``.fai`` and ``.gzi`` bytes for a BGZF-compressed FASTA."""
+    gzi_entries: list[tuple[int, int]] = []
+    fai_records: list[bytes] = []
+    comp_off = 0
+    uncomp_off = 0
+    name: bytes | None = None
+    seq_len = 0
+    seq_offset = 0
+    line_blen = 0
+    line_len = 0
+    line_eol = b""
+    file_eol = b""
+    saw_short = False
+    offset = 0
+    carry = b""
+
+    def flush_record() -> None:
+        if name is not None:
+            if seq_len == 0:
+                raise ValueError(
+                    f"Empty FASTA sequence record {name.decode('ascii')} in {fasta}"
+                )
+            fai_records.append(
+                f"{name.decode('ascii')}\t{seq_len}\t{seq_offset}\t"
+                f"{line_blen}\t{line_len}\n".encode("ascii")
+            )
+
+    def feed_line(line: bytes) -> None:
+        nonlocal name, seq_len, seq_offset, line_blen, line_len
+        nonlocal line_eol, file_eol, saw_short, offset
+        llen = len(line)
+        if line.endswith(b"\r\n"):
+            eol = b"\r\n"
+            body = line[:-2]
+        elif line.endswith(b"\n"):
+            eol = b"\n"
+            body = line[:-1]
+        else:
+            eol = b""
+            body = line
+        if eol:
+            if not file_eol:
+                file_eol = eol
+            elif eol != file_eol:
+                raise ValueError(f"Inconsistent FASTA line endings in {fasta}")
+        if body.startswith(b">"):
+            if b"\r" in body:
+                raise ValueError(f"Invalid carriage return in FASTA header: {fasta}")
+            flush_record()
+            tokens = body[1:].split(None, 1)
+            if not tokens:
+                raise ValueError(f"Empty FASTA sequence name in {fasta}")
+            try:
+                tokens[0].decode("ascii")
+            except UnicodeDecodeError as error:
+                raise ValueError(f"Non-ASCII FASTA sequence name in {fasta}") from error
+            name = tokens[0]
+            seq_len = 0
+            seq_offset = offset + llen
+            line_blen = 0
+            line_len = 0
+            line_eol = b""
+            saw_short = False
+        else:
+            if name is None:
+                raise ValueError(f"FASTA sequence data before header in {fasta}")
+            blen = len(body)
+            if blen == 0 or body.translate(None, _FASTA_SEQ_BYTES):
+                raise ValueError(
+                    f"Invalid FASTA sequence line in {name.decode('ascii')}: {fasta}"
+                )
+            if saw_short:
+                raise ValueError(
+                    f"Short FASTA sequence line before end of record "
+                    f"{name.decode('ascii')}: {fasta}"
+                )
+            if line_len == 0:
+                line_blen = blen
+                line_eol = eol
+                if eol:
+                    line_len = llen
+                else:
+                    line_len = blen + 1
+                    saw_short = True
+            else:
+                if blen > line_blen:
+                    raise ValueError(
+                        f"Inconsistent FASTA line width in "
+                        f"{name.decode('ascii')}: {fasta}"
+                    )
+                if blen < line_blen or not eol:
+                    saw_short = True
+            seq_len += blen
+        offset += llen
+
+    with fasta.open("rb") as stream:
+        while True:
+            header = stream.read(12)
+            if not header:
+                break
+            if len(header) < 12 or header[:4] != b"\x1f\x8b\x08\x04":
+                raise ValueError(f"Not a BGZF FASTA: {fasta}")
+            xlen = struct.unpack("<H", header[10:12])[0]
+            extra = stream.read(xlen)
+            if len(extra) != xlen:
+                raise ValueError(f"Truncated BGZF extra header: {fasta}")
+            bsize: int | None = None
+            pos = 0
+            while pos + 4 <= xlen:
+                si1 = extra[pos]
+                si2 = extra[pos + 1]
+                slen = struct.unpack("<H", extra[pos + 2 : pos + 4])[0]
+                if si1 == 66 and si2 == 67 and slen == 2 and pos + 6 <= xlen:
+                    bsize = struct.unpack("<H", extra[pos + 4 : pos + 6])[0]
+                    break
+                pos += 4 + slen
+            if bsize is None:
+                raise ValueError(f"Missing BGZF BC subfield: {fasta}")
+            block_size = bsize + 1
+            body_len = block_size - 12 - xlen
+            if body_len < 8:
+                raise ValueError(f"Invalid BGZF block size: {fasta}")
+            body = stream.read(body_len)
+            if len(body) != body_len:
+                raise ValueError(f"Truncated BGZF block: {fasta}")
+            crc_expected, isize = struct.unpack("<II", body[-8:])
+            try:
+                chunk = zlib.decompress(body[:-8], -zlib.MAX_WBITS)
+            except zlib.error as error:
+                raise ValueError(f"Corrupt BGZF deflate stream: {fasta}") from error
+            if len(chunk) != isize or (zlib.crc32(chunk) & 0xFFFFFFFF) != crc_expected:
+                raise ValueError(f"Corrupt BGZF block checksum or size: {fasta}")
+            if isize > 0 and comp_off > 0:
+                gzi_entries.append((comp_off, uncomp_off))
+            comp_off += block_size
+            uncomp_off += isize
+            if not chunk:
+                continue
+            data = carry + chunk
+            last_nl = data.rfind(b"\n")
+            if last_nl == -1:
+                carry = data
+                continue
+            complete = data[: last_nl + 1]
+            carry = data[last_nl + 1 :]
+            if (
+                name is not None
+                and line_len > 0
+                and not saw_short
+                and len(complete) % line_len == 0
+            ):
+                n_lines = len(complete) // line_len
+                if (
+                    line_eol == b"\n"
+                    and complete.count(b"\n") == n_lines
+                    and complete[line_blen::line_len] == b"\n" * n_lines
+                    and not complete.translate(None, _FASTA_FAST_LF_BYTES)
+                ) or (
+                    line_eol == b"\r\n"
+                    and complete.count(b"\n") == n_lines
+                    and complete.count(b"\r") == n_lines
+                    and complete[line_blen::line_len] == b"\r" * n_lines
+                    and complete[line_blen + 1 :: line_len] == b"\n" * n_lines
+                    and not complete.translate(None, _FASTA_FAST_CRLF_BYTES)
+                ):
+                    seq_len += n_lines * line_blen
+                    offset += len(complete)
+                    continue
+            for raw_line in complete.split(b"\n")[:-1]:
+                feed_line(raw_line + b"\n")
+
+    if carry:
+        feed_line(carry)
+    flush_record()
+    if not fai_records:
+        raise ValueError(f"No FASTA sequences found in {fasta}")
+    fai = b"".join(fai_records)
+    gzi = struct.pack("<Q", len(gzi_entries)) + b"".join(
+        struct.pack("<QQ", comp, uncomp) for comp, uncomp in gzi_entries
+    )
+    return fai, gzi
+
+
 def check_reference_bytes(
     root: Path, retained: Path, *, shared: bool = False
 ) -> dict[Path, list[int]]:
@@ -250,14 +441,6 @@ def check_reference_bytes(
 
     name, expected = hs38_pin()
     genomes = root / "genomes"
-    if shared:
-        for suffix in ("fai", "gzi"):
-            index = genomes / f"{name}.{suffix}"
-            if not index.is_file() or not index.stat().st_size:
-                raise ValueError(
-                    f"Shared pinned hs38 FASTA index is missing or empty: {index}"
-                )
-            capture(index)
     validate_bootstrap(
         root,
         str(retained / BOOTSTRAP_FILENAME),
@@ -285,16 +468,36 @@ def check_reference_bytes(
             f"move any existing {name} FASTA and its indexes aside, "
             "then run just certify-setup --reference to obtain the pinned copy"
         )
+    if shared:
+        expected_fai, expected_gzi = expected_bgzf_fasta_indexes(fasta)
+        capture(fasta)
+        for suffix, expected_index in (("fai", expected_fai), ("gzi", expected_gzi)):
+            index = genomes / f"{name}.{suffix}"
+            if not index.is_file():
+                raise ValueError(
+                    f"Shared pinned hs38 FASTA index is missing or empty: {index}"
+                )
+            capture(index)
+            with index.open("rb") as stream:
+                actual = stream.read(len(expected_index) + 1)
+            capture(index)
+            if not actual or actual != expected_index:
+                raise ValueError(
+                    "Shared pinned hs38 FASTA index is corrupt or does not match "
+                    f"verified FASTA: {index}"
+                )
     return files
 
 
-def validate_reference() -> None:
+def validate_reference(*, lock_timeout: float = 120) -> None:
     checkout = Path.cwd()
     store = ReferenceStore.for_checkout(checkout)
     root = checkout / "reference"
     resolved = root.resolve()
     if is_store_library(resolved, store.store):
-        if resolved != store.library or not store.verified():
+        if resolved != store.library or not store.ensure_verified(
+            lock_timeout=lock_timeout
+        ):
             raise ValueError(
                 f"Shared certification reference is unverified or out of date: {root}; "
                 "see the shared reference recovery steps in docs/ci_routing.md"

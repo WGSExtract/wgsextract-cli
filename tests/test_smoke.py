@@ -36,13 +36,22 @@ COMMANDS: list[tuple[str, list[str]]] = [
         ["consensus", "mt", "--input", "{bam}", "--ref", "{ref}"],
     ),
     (
-        "extract ydna-bam",
-        ["extract", "ydna-bam", "--input", "{bam}", "--ref", "{ref}"],
+        "reads extract --region y",
+        ["reads", "extract", "--region", "y", "--input", "{bam}", "--ref", "{ref}"],
     ),
-    ("extract unmapped", ["extract", "unmapped", "--input", "{bam}"]),
-    ("extract mt-bam", ["extract", "mt-bam", "--input", "{bam}", "--ref", "{ref}"]),
-    ("vcf snp", ["vcf", "snp", "--input", "{bam}", "--ref", "{ref}"]),
-    ("vcf indel", ["vcf", "indel", "--input", "{bam}", "--ref", "{ref}"]),
+    (
+        "reads extract --region unmapped",
+        ["reads", "extract", "--region", "unmapped", "--input", "{bam}"],
+    ),
+    (
+        "reads extract --region mt",
+        ["reads", "extract", "--region", "mt", "--input", "{bam}", "--ref", "{ref}"],
+    ),
+    ("call small", ["call", "small", "--input", "{bam}", "--ref", "{ref}"]),
+    (
+        "call small --variants indel",
+        ["call", "small", "--variants", "indel", "--input", "{bam}", "--ref", "{ref}"],
+    ),
     (
         "annotate custom",
         [
@@ -63,7 +72,19 @@ COMMANDS: list[tuple[str, list[str]]] = [
     ),
     ("call cnv", ["call", "cnv", "--input", "{bam}", "--ref", "{ref}"]),
     ("call sv", ["call", "sv", "--input", "{bam}", "--ref", "{ref}"]),
-    ("vcf freebayes", ["vcf", "freebayes", "--input", "{bam}", "--ref", "{ref}"]),
+    (
+        "call small --caller freebayes",
+        [
+            "call",
+            "small",
+            "--caller",
+            "freebayes",
+            "--input",
+            "{bam}",
+            "--ref",
+            "{ref}",
+        ],
+    ),
     (
         "vcf trio",
         [
@@ -97,7 +118,7 @@ COMMANDS: list[tuple[str, list[str]]] = [
     ),
     ("lineage y-str", ["lineage", "y-str", "--input", "{bam}"]),
     ("reads repair", ["reads", "repair", "--input", "{bam}"]),
-    ("repair ftdna-vcf", ["repair", "ftdna-vcf", "--input", "{vcf}"]),
+    ("vcf repair", ["vcf", "repair", "--source", "ftdna", "--input", "{vcf}"]),
     ("qc fastp", ["qc", "fastp", "--r1", "{fastq}", "--r2", "{fastq}"]),
     ("qc fastqc", ["qc", "fastqc", "--input", "{bam}"]),
     ("qc vcf", ["qc", "vcf", "--input", "{vcf}"]),

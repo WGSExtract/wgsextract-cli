@@ -1,6 +1,6 @@
 """Exome (WES) regions from the reference library: subsetting, per-target
 coverage and telling an exome from low-coverage WGS; and the T2T Y+MT BAM
-yFull asks for (``extract y-mt-extract --t2t``)."""
+yFull asks for (``reads extract --region ymt --t2t``)."""
 
 import builtins
 import csv
@@ -224,8 +224,10 @@ def test_t2t_reference_is_the_librarys_chm13(tmp_path, monkeypatch):
 
 
 def test_t2t_takes_no_y_scope(tmp_path):
-    with pytest.raises(UsageError, match="takes no --y-scope"):
-        api.extract.YMtExtractParams(input=tmp_path, t2t=True, y_scope="associated")
+    with pytest.raises(UsageError, match="--y-scope associated requires"):
+        api.ReadsExtractParams(
+            region="ymt", input=tmp_path, t2t=True, y_scope="associated"
+        )
 
 
 @needs_tools("samtools")
@@ -239,7 +241,15 @@ def test_t2t_input_has_its_y_and_mt_extracted_without_realigning(tmp_path):
     sample = sam_to_bam(header + reads, tmp_path / "t2t.bam")
     run_wgsextract("sample", "set", "--input", sample, "--sex", "Male")
     run_wgsextract(
-        "extract", "y-mt-extract", "--input", sample, "--outdir", str(tmp_path), "--t2t"
+        "reads",
+        "extract",
+        "--region",
+        "ymt",
+        "--input",
+        sample,
+        "--outdir",
+        str(tmp_path),
+        "--t2t",
     )
     assert _names(tmp_path / "t2t_Y_MT_T2T.bam") == {"chrY_r", "chrM_r"}
 
@@ -270,8 +280,10 @@ def test_other_builds_y_and_mt_reads_are_realigned_to_t2t(tmp_path, monkeypatch)
     run_wgsextract("sample", "set", "--input", sample, "--sex", "Male")
     out = tmp_path / "out"
     run_wgsextract(
+        "reads",
         "extract",
-        "y-mt-extract",
+        "--region",
+        "ymt",
         "--input",
         sample,
         "--outdir",
@@ -397,7 +409,9 @@ def test_2228_yfull_deps_ready_never_opens_oversized_candidate_fai(
         # so the PacBio CRAM is not decoded (remains minimap2).
         assert yfull_realign.yfull_realign_mappers(cram, ref=lib) == ("minimap2",)
         tools = command_tools(
-            Namespace(_command="extract y-mt-extract", input=cram, ref=lib, t2t=True)
+            Namespace(
+                _command="reads extract", region="ymt", input=cram, ref=lib, t2t=True
+            )
         )
         assert "minimap2" in tools and "bwa" not in tools
 

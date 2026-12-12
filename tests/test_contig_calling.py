@@ -106,7 +106,7 @@ def _call(
 ) -> str:
     bam, ref = sample
     run_wgsextract(
-        "vcf", kind, "--input", bam, "--ref", ref, "--ploidy", "GRCh38",
+        "call", "small", "--variants", kind, "--input", bam, "--ref", ref, "--ploidy", "GRCh38",
         "--threads", str(threads), "--outdir", str(output), *extra,
     )  # fmt: skip
     return str(output / f"{Path(bam).stem}_{kind}.vcf.gz")
@@ -139,9 +139,9 @@ def test_968_auto_calling_budget_keeps_calls_identical_to_explicit_override(
             "ploidy": "GRCh38",
         }
         if kind == "snp":
-            result = api.vcf.snp(api.VcfSnpParams(**params))
+            result = api.call.small(api.CallSmallParams(**params))
         else:
-            result = api.vcf.indel(api.VcfIndelParams(**params))
+            result = api.call.small(api.CallSmallParams(variants="indel", **params))
         assert result.provenance.params["thread_plan"]["calling"] == expected
         output = tmp_path / str(threads) / f"{Path(bam).stem}_{kind}.vcf.gz"
         calls.append(
@@ -156,11 +156,11 @@ def test_parallel_calling_reports_each_finished_contig(
 ) -> None:
     bam, ref = multicontig_sample
     events: list[api.ProgressEvent] = []
-    params = api.VcfSnpParams(
+    params = api.CallSmallParams(
         input=Path(bam), ref=Path(ref), outdir=tmp_path, threads=3,
         parallel=True, ploidy="GRCh38",
     )  # fmt: skip
-    api.vcf.snp(params, progress=events.append)
+    api.call.small(params, progress=events.append)
     reported = _contig_events(events)
     # The contig without reads is not called.
     names = {"chr20", "chr21", "chrX", "chrY", "chrM", "HLA-A*01:01:01:01"}
@@ -199,11 +199,11 @@ def test_more_than_one_thread_calls_contigs_in_parallel_unless_turned_off(
     M1's other cores sat idle; --no-parallel still calls it in one."""
     bam, ref = multicontig_sample
     events: list[api.ProgressEvent] = []
-    params = api.VcfSnpParams(
+    params = api.CallSmallParams(
         input=Path(bam), ref=Path(ref), outdir=tmp_path, threads=3,
         parallel=parallel, ploidy="GRCh38",
     )  # fmt: skip
-    api.vcf.snp(params, progress=events.append)
+    api.call.small(params, progress=events.append)
     assert bool([event for event in events if event.stage == "contig"]) == (
         parallel is None
     )
@@ -226,7 +226,7 @@ def test_expected_wait_counts_threads_only_for_parallel_calling(
     samples: int,
     wait: str,
 ) -> None:
-    """Issue #583: a 16-vCPU VM warned of a 21-minute wait for `vcf snp`, then
+    """Issue #583: a 16-vCPU VM warned of a 21-minute wait for `call small`, then
     called in one bcftools stream for 2.8 hours. --no-parallel and several
     samples call in one stream, which more threads don't speed up."""
     bam, ref = multicontig_sample
@@ -236,11 +236,11 @@ def test_expected_wait_counts_threads_only_for_parallel_calling(
         lines.insert(lines.index("@RG\tID:reads\tSM:sample"), "@RG\tID:b\tSM:b")
         bam = str(sam_to_bam(lines, tmp_path / "two samples.bam"))
         run_wgsextract("sample", "set", "--input", bam, "--sex", "Male")
-    params = api.VcfSnpParams(
+    params = api.CallSmallParams(
         input=Path(bam), ref=Path(ref), outdir=tmp_path, threads=3,
         parallel=parallel, ploidy="GRCh38",
     )  # fmt: skip
-    api.vcf.snp(params)
+    api.call.small(params)
     assert f"Expected Wait is {wait} !!!" in caplog.text
 
 
@@ -267,10 +267,10 @@ def test_expected_wait_counts_workers_after_small_contigs_are_batched(
         ]
     bam = sam_to_bam(lines, tmp_path / "batched.bam")
     run_wgsextract("sample", "set", "--input", bam, "--sex", "Male")
-    params = api.VcfSnpParams(
+    params = api.CallSmallParams(
         input=Path(bam), ref=ref, outdir=tmp_path, threads=4, ploidy="GRCh38"
     )
-    api.vcf.snp(params)
+    api.call.small(params)
     assert "Calling 4 contigs in 2 jobs with 2 workers." in caplog.text
     # 150 minutes / 2 ** 0.7; four workers would give 56 minutes.
     assert "Expected Wait is 1.5 hours !!!" in caplog.text

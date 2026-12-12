@@ -102,7 +102,9 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
+              "qc",
               "vcf",
+              "--engine",
               "variantqc",
               "--vcf-input",
               "{{vcf_path}}"
@@ -132,8 +134,10 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
+              "qc",
               "vcf",
-              "granite-qc",
+              "--engine",
+              "granite",
               "--vcf-input",
               "{{vcf_path}}"
             ],

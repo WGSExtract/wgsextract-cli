@@ -1,14 +1,23 @@
 """Server scheduling for the offline FASTQ archive commands."""
 
+from collections.abc import Iterator
+
 import pytest
 
 from tests.server_data import fake_data as fake_data
 from tests.server_data import slow_coverage as slow_coverage
+from tests.server_fast_runtime import install_fast_server_workers
 from tests.server_helpers import FAKE_DIR, _serve
 from tests.server_helpers import work as work
 from wgsextract_cli.api.reads import ReadsArchiveParams, archive
 
 pytestmark = pytest.mark.shared_fake_data
+
+
+@pytest.fixture(autouse=True)
+def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    install_fast_server_workers(monkeypatch)
+    yield
 
 
 @pytest.mark.parametrize("destination", ["archive", "restore-r1", "restore-r2"])

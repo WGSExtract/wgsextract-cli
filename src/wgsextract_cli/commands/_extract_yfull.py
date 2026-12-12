@@ -32,7 +32,8 @@ from ._extract_helpers import BaseArgs, derive_output_path
 
 # The catalog's T2T CHM13 v2.0 (install code T2Tv20), the build yFull reads.
 T2T_CODE = "T2Tv20"
-T2T_FASTA = "chm13v2.0.fa.gz"
+T2T_FASTA = "chm13v2.0_maskedY.fa.gz"
+T2T_FALLBACK_FASTAS = ("chm13v2.0.fa.gz",)
 SUFFIX = "_Y_MT_T2T.bam"
 
 
@@ -58,9 +59,10 @@ def find_t2t_reference(
     if ref_dir is not None:
         folders.insert(0, ref_dir)
     for folder in dict.fromkeys(folders):
-        candidate = folder / T2T_FASTA
-        if may_read(candidate) and candidate.is_file():
-            return candidate
+        for name in (T2T_FASTA, *T2T_FALLBACK_FASTAS):
+            candidate = folder / name
+            if may_read(candidate) and candidate.is_file():
+                return candidate
     return None
 
 

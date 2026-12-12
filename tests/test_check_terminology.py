@@ -128,7 +128,7 @@ def test_scoped_exceptions_are_respected(tmp_path: Path) -> None:
     )
     # Raw lowercase enum values, op names, plumbing terms and emoji are flagged in GUI strings.
     gui_bad = scan_text(
-        "Run vcf/snp on illumina or ont via the job server 🚀",
+        "Run call/small on illumina or ont via the job server 🚀",
         path="gui/resources/BuiltinStrings/strings.en.toml",
         scope="gui-strings",
         line=1,

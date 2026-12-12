@@ -42,13 +42,13 @@ step bootstrap   "$WGSE" ref bootstrap --ref "$OUT/reference"
 step sample_sex  "$WGSE" sample set --input "$BAM" --sex Male
 step info        "$WGSE" info --input "$BAM" --ref "$REF" --outdir "$OUT/info" --detailed
 step info_cram   "$WGSE" info --input "$CRAM" --ref "$REF" --outdir "$OUT/info_cram"
-step mt_bam      "$WGSE" extract mt-bam --input "$BAM" --ref "$REF" --outdir "$OUT/mt_bam"
+step mt_bam      "$WGSE" reads extract --region mt --input "$BAM" --ref "$REF" --outdir "$OUT/mt_bam"
 step mito_vcf    "$WGSE" call mt --input "$BAM" --ref "$REF" --outdir "$OUT/mito_vcf"
 step mt_haplo    "$WGSE" lineage mt --download --input "$BAM" --ref "$REF" --outdir "$OUT/mt_haplo"
 step y_haplo     "$WGSE" lineage y --download --input "$BAM" --ref "$REF" --outdir "$OUT/y_haplo"
 # Keep predictions/evidence, not downloaded tables or the fresh user's private lock.
 rm -rf "$OUT/reference/yleaf" "$OUT/reference/haplogrep3"
-step snp         "$WGSE" vcf snp --input "$BAM" --ref "$REF" --region 20 --ploidy 2 --outdir "$OUT/snp"
+step snp         "$WGSE" call small --input "$BAM" --ref "$REF" --region 20 --ploidy 2 --outdir "$OUT/snp"
 # HG00096 is a male 1000 Genomes sample, but the mini genome has no chrX reads, so
 # its sex is Unknown and microarray refuses sex-dependent ploidy (#975). Declare
 # it as the refusal tells a user to.
@@ -58,7 +58,7 @@ step sample_sex  "$WGSE" sample set --input "$BAM" --sex Male
 step microarray  "$WGSE" microarray --input "$BAM" --ref "$REF" --ref-vcf-tab "$TARGETS" --ploidy-file "$(dirname "$0")/hg19-mini.ploidy.txt" --formats 23andme_v5 --call-reasons --outdir "$OUT/microarray"
 step align       "$WGSE" reads align --r1 "$R1" --r2 "$R2" --ref "$REF" --outdir "$OUT/align"
 # The scenario explicitly installed this optional environment before the workload.
-step gatk        "$WGSE" vcf gatk --input "$BAM" --ref "$REF" --region 20:1-200000 --outdir "$OUT/gatk"
+step gatk        "$WGSE" call small --caller gatk --input "$BAM" --ref "$REF" --region 20:1-200000 --outdir "$OUT/gatk"
 # A bad input must fail loudly, not "succeed" with no output.
 step must_fail   "$WGSE" info --input "$DATA/does-not-exist.bam" --outdir "$OUT/must_fail"
 echo "workload finished"

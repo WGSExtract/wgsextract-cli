@@ -169,8 +169,8 @@ def _bcftools_snp_vcf(tmp_path_factory: pytest.TempPathFactory) -> Path:
     reads = snp_sample(root, snps=(1550,))
     with pytest.MonkeyPatch.context() as mp:
         mp.setitem(settings, "reference_library", str(lib))
-        run = api.vcf.snp(
-            api.VcfSnpParams(
+        run = api.call.small(
+            api.CallSmallParams(
                 input=Path(reads.bam), ref=Path(reads.ref), outdir=root / "out",
                 ploidy="GRCh38", reference_evidence="gvcf",
             )

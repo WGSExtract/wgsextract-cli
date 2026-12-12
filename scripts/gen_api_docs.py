@@ -40,7 +40,6 @@ GROUPS = (
     api.methylation,
     api.microarray,
     api.ref,
-    api.repair,
     api.sign,
     api.report,
     api.lookup,

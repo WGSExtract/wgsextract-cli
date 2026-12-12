@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api.vcf_specs.calling import (
+    CallSmallParams,
     CallSvParams,
     VcfClair3Params,
     VcfDeepvariantParams,
@@ -34,12 +35,7 @@ if TYPE_CHECKING:
 
 CALLER_OPERATIONS = frozenset(
     {
-        "vcf/snp",
-        "vcf/indel",
-        "vcf/deepvariant",
-        "vcf/gatk",
-        "vcf/clair3",
-        "vcf/freebayes",
+        "call/small",
         "call/sv",
         "call/cnv",
     }
@@ -119,6 +115,8 @@ def caller_diagnostics(
     """Use the CLI's caller/backend probes without launching a variant call."""
     options = Namespace(**params.to_dict(), _command=params.COMMAND)
     tools = command_tools(options)
+    if isinstance(params, CallSmallParams):
+        params = params.backend_params()
     reads = next(iter(checked.get("input", ())), None)
     issues = []
     with read_scope.limited_to(guard.allows):
@@ -159,7 +157,7 @@ def caller_diagnostics(
                     reads,
                     _alignment_header(reads),
                     guard,
-                    operation="vcf/deepvariant",
+                    operation="call/small",
                 ).fasta
                 if reads
                 else None

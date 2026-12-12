@@ -122,8 +122,10 @@ class TestExtractBasicsSmoke:
     def test_extract_mt_bam(self):
         """1. Extract Mitochondrial BAM"""
         args = [
+            "reads",
             "extract",
-            "mt-bam",
+            "--region",
+            "mt",
             "--input",
             self.fake_bam,
             "--outdir",
@@ -141,8 +143,10 @@ class TestExtractBasicsSmoke:
     def test_extract_ydna_bam(self):
         """2. Extract Y-DNA BAM"""
         args = [
+            "reads",
             "extract",
-            "ydna-bam",
+            "--region",
+            "y",
             "--input",
             self.fake_bam,
             "--outdir",
@@ -163,7 +167,9 @@ class TestExtractBasicsSmoke:
     def test_extract_unmapped(self):
         """3. Extract Unmapped Reads"""
         args = [
+            "reads",
             "extract",
+            "--region",
             "unmapped",
             "--input",
             self.fake_bam,
@@ -679,7 +685,9 @@ class TestRepairBasicsSmoke:
             "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample\n"
             "chr1\t100\t.\tA\tG\t100\tDP=1\t.\tGT\t0/1\n"
         )
-        rc, stdout, stderr = run_cli(["repair", "ftdna-vcf"], stdin_str=vcf_content)
+        rc, stdout, stderr = run_cli(
+            ["vcf", "repair", "--source", "ftdna"], stdin_str=vcf_content
+        )
         assert rc == 0
         assert "DP1" in stdout
 

@@ -51,8 +51,7 @@ def optional_input_param(doc: str) -> Any:
 def ref_param(*, local_only: bool = False) -> Any:
     return param(
         None,
-        doc="Reference FASTA or reference library folder; resolved from the "
-        "input's header when omitted (default: config reference_fasta).",
+        doc="Reference FASTA or library. Default: reference_fasta, else infer from the input header.",
         flags=("--ref",),
         path="file_or_directory",
         shared=True,
@@ -87,8 +86,7 @@ def gtex_pairs_param() -> Any:
 def threads_param() -> Any:
     return param(
         None,
-        doc="CPU threads; None picks a count for this machine "
-        "(default: config cpu_threads, else auto).",
+        doc="CPU threads. Default: cpu_threads, else auto.",
         flags=("--threads", "-t"),
         shared=True,
         cli_type=parse_thread_count,

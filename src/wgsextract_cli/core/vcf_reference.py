@@ -102,7 +102,11 @@ class VcfReferenceDetection:
 
     def describe(self) -> str:
         if self.model is not None:
-            tag = f" [{self.model.tag}]" if self.model.tag else ""
+            tag = (
+                f" [{self.model.tag}]"
+                if self.model.tag and self.model.tag != self.model.name
+                else ""
+            )
             naming = f" ({self.model.naming})" if self.model.naming else ""
             parts = [f"{self.model.name}{tag}{naming}"]
             if self.model.mito:

@@ -14,11 +14,9 @@ from typing import IO, TextIO
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._runtime import checkpoint
 from wgsextract_cli.api._specs.reads import ReadsRepairParams
-from wgsextract_cli.api._specs.repair import (
-    RepairFtdnaVcfParams,
-)
-from wgsextract_cli.cli.registration.repair import register as register
+from wgsextract_cli.api.vcf_specs.files import VcfRepairParams
 from wgsextract_cli.commands._messages.repair import LOG_MESSAGES
+from wgsextract_cli.commands.vcf.basic import require_vcf_input
 from wgsextract_cli.core.alignment.publication import (
     guard_alignment_output,
     publish_alignment,
@@ -55,11 +53,8 @@ def repair_bam(args: argparse.Namespace) -> None:
     repair_bam_stream(sys.stdin, sys.stdout)
 
 
-def repair_vcf(args: argparse.Namespace) -> None:
-    if _input_was_explicit(args) and args.input:
-        _cli_repair_vcf(args)
-        return
-    # Pipe mode: bcftools view in.vcf | wgsextract repair ftdna-vcf > out.vcf
+def repair_ftdna_vcf_pipe() -> None:
+    # Pipe mode: bcftools view in.vcf | wgsextract vcf repair --source ftdna > out.vcf
     _refuse_json_in_pipe_mode()
     logging.info(LOG_MESSAGES["repair_vcf"])
     repair_vcf_stream(sys.stdin, sys.stdout)
@@ -71,7 +66,8 @@ def repair_bam_file(params: ReadsRepairParams) -> None:
     if not Path(input_path).is_file():
         raise WGSExtractError(f"Input BAM/CRAM does not exist: {input_path}")
     verify_dependencies(["samtools"])
-    output_path = _repair_output_path(params, ".bam")
+    name = f"{input_stem(input_path)}_repaired.bam"
+    output_path = single_output_path(input_path, params.output, params.outdir, name)
     guard_alignment_output(output_path, input_path, fmt="bam")
 
     cram_opt: list[str] = []
@@ -138,11 +134,12 @@ def repair_bam_file(params: ReadsRepairParams) -> None:
     logging.info("Repaired FTDNA BAM written to %s", output_path)
 
 
-def repair_vcf_file(params: RepairFtdnaVcfParams) -> None:
-    input_path = expand_path(params.input)
+def repair_ftdna_vcf_file(params: VcfRepairParams) -> None:
+    input_path = expand_path(require_vcf_input(params))
     if not Path(input_path).is_file():
         raise WGSExtractError(f"Input VCF/BCF does not exist: {input_path}")
-    output_path = _repair_output_path(params, ".vcf")
+    name = f"{input_stem(input_path)}_repaired.vcf"
+    output_path = single_output_path(input_path, params.output, params.outdir, name)
     output_dir = Path(output_path).parent
     with _stage_repair(output_path, ".vcf") as staged:
         with io.TextIOWrapper(
@@ -214,14 +211,6 @@ def repair_bam_stream(input_stream: TextIO, output_stream: TextIO) -> tuple[int,
     return records, repaired
 
 
-def _repair_output_path(
-    params: ReadsRepairParams | RepairFtdnaVcfParams, extension: str
-) -> str:
-    input_path = expand_path(params.input)
-    name = f"{input_stem(input_path)}_repaired{extension}"
-    return single_output_path(input_path, params.output, params.outdir, name)
-
-
 @contextmanager
 def _stage_repair(output: str, extension: str) -> Iterator[IO[bytes]]:
     parent = Path(output).parent
@@ -280,4 +269,3 @@ def _open_text_variant_input(path: str) -> TextIO:
 
 
 _cli_repair_bam = cli_handler(ReadsRepairParams, repair_bam_file)
-_cli_repair_vcf = cli_handler(RepairFtdnaVcfParams, repair_vcf_file)

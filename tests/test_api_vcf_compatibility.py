@@ -1,6 +1,6 @@
 """Compatibility of parameter objects created before the VCF API split.
 
-The SNP command is unchanged by the CLI reorganisation. The protocol-0
+The legacy Params type remains readable after moving calling to `api.call`. The protocol-0
 fixture was captured at a61d3e9a with portable Path reductions.
 """
 

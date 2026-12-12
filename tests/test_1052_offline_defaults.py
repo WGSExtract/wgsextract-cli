@@ -95,7 +95,7 @@ def test_1591_default_cli_commands_never_attempt_network(tmp_path: Path) -> None
         (["--version"], 0),
         (["help", "--all", "--json"], 0),
         (["info", "--input", bam], 0),
-        (["extract", "mt-bam", "--input", bam], 0),
+        (["reads", "extract", "--region", "mt", "--input", bam], 0),
         (["vcf", "repair", "--vcf-input", str(vcf), "--output", str(prepared)], 0),
         (["vcf", "info", "--vcf-input", str(prepared)], 0),
         (["ref", "status", "--ref", str(library)], 0),
@@ -191,8 +191,8 @@ def test_1052_default_inspection_and_extraction_use_real_tools_offline(
     )
     info = api.info.info(api.InfoParams(input=Path(bam), outdir=tmp_path))
     assert info.exit_code == 0
-    extracted = api.extract.mt_bam(
-        api.MtBamParams(input=Path(bam), outdir=tmp_path, threads=1)
+    extracted = api.reads.extract(
+        api.ReadsExtractParams(region="mt", input=Path(bam), outdir=tmp_path, threads=1)
     )
     assert extracted.exit_code == 0
     from wgsextract_cli.core.utils import run_command
@@ -434,8 +434,10 @@ def test_1052_subprocess_extraction_works_in_a_network_namespace(
             sys.executable,
             "-m",
             "wgsextract_cli.main",
+            "reads",
             "extract",
-            "mt-bam",
+            "--region",
+            "mt",
             "--input",
             bam,
             "--outdir",

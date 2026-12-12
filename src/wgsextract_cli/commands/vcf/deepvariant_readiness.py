@@ -1,4 +1,4 @@
-"""``deps ready -- vcf deepvariant ...``: the backend a run would call with
+"""``deps ready -- call small --caller deepvariant ...``: the backend a run would call with
 (wgse-deepvariant, Google's run_deepvariant or image, the native ARM64
 image, Parabricks or Google's GPU image) and what it needs, checked with the
 validators the run uses, in the order ``run_deepvariant`` chooses: the

@@ -59,8 +59,8 @@ def test_info_on_one_platform_is_unchanged(reads, tmp_path):
 
 
 def test_bcftools_calling_warns_and_still_calls(reads, tmp_path):
-    result = api.vcf.snp(
-        api.VcfSnpParams(
+    result = api.call.small(
+        api.CallSmallParams(
             input=Path(reads.mixed), ref=Path(reads.ref), outdir=tmp_path, ploidy="2"
         )
     )
@@ -70,8 +70,8 @@ def test_bcftools_calling_warns_and_still_calls(reads, tmp_path):
 
 
 def test_bcftools_calling_on_one_platform_does_not_warn(reads, tmp_path):
-    result = api.vcf.snp(
-        api.VcfSnpParams(
+    result = api.call.small(
+        api.CallSmallParams(
             input=Path(reads.bam), ref=Path(reads.ref), outdir=tmp_path, ploidy="2"
         )
     )

@@ -146,7 +146,7 @@ def test_deepvariant_plans_the_ont_model_for_the_aligned_reads(
 ):
     bam, ref = aligned
     run_wgsextract(
-        "vcf", "deepvariant", "--input", str(bam), "--ref", str(ref),
+        "call", "small", "--caller", "deepvariant", "--input", str(bam), "--ref", str(ref),
         "--outdir", str(tmp_path / "dv"), "--threads", "2", "--dry-run",
     )  # fmt: skip
     plans = [
@@ -166,7 +166,7 @@ def test_clair3_calls_exactly_the_truth_small_variants(aligned, tmp_path):
     out = tmp_path / "clair3"
     # The reads carry no basecaller metadata; v410 is the bundled R10.4.1 model.
     run_wgsextract(
-        "vcf", "clair3", "--input", str(bam), "--ref", str(ref),
+        "call", "small", "--caller", "clair3", "--input", str(bam), "--ref", str(ref),
         "--outdir", str(out), "--model", "r1041_e82_400bps_sup_v410",
         "--threads", "2",
     )  # fmt: skip

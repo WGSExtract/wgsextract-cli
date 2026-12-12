@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from tests.htslib_helpers import needs_tools, sam_to_bam
-from wgsextract_cli.api import VcfDeepvariantParams
+from wgsextract_cli.api.vcf_specs.calling import VcfDeepvariantParams
 from wgsextract_cli.commands import align
 from wgsextract_cli.commands._bam_ubam import read_group_from_name
 from wgsextract_cli.commands.align import AlignJob

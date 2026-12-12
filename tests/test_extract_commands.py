@@ -2,6 +2,7 @@
 haploid chrM/chrY calls and consensus made from a planted SNP."""
 
 import gzip
+import json
 import logging
 import random
 from pathlib import Path
@@ -17,6 +18,7 @@ from tests.htslib_helpers import (
 )
 from wgsextract_cli import api
 from wgsextract_cli.core import dependency_checks
+from wgsextract_cli.core.command_migration import LEGACY_CUSTOM_EXTRACT, migrate_paths
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
 pytestmark = needs_htslib
@@ -84,9 +86,9 @@ def _extract(cmd: str, bam: str, outdir: Path, *extra: str) -> None:
 @pytest.mark.parametrize(
     ("cmd", "suffix", "contigs"),
     [
-        ("extract mt-bam", "_mtDNA.bam", ["chrM"]),
-        ("extract ydna-bam", "_Y.bam", ["chrY"]),
-        ("extract y-mt-extract", "_Y_MT.bam", ["chrY", "chrM"]),
+        ("reads extract --region mt", "_mtDNA.bam", ["chrM"]),
+        ("reads extract --region y", "_Y.bam", ["chrY"]),
+        ("reads extract --region ymt", "_Y_MT.bam", ["chrY", "chrM"]),
     ],
 )
 def test_contig_extraction_keeps_only_that_contigs_reads(
@@ -102,14 +104,14 @@ def test_contig_extraction_keeps_only_that_contigs_reads(
 
 def test_ydna_bam_of_a_female_sample_warns_it_holds_no_y_dna(genome, tmp_path, caplog):
     with caplog.at_level(logging.WARNING):
-        _extract("extract ydna-bam", genome["female"], tmp_path)
+        _extract("reads extract --region y", genome["female"], tmp_path)
     assert _names(tmp_path / "female_Y.bam") == set()
     assert "appears female" in caplog.text
     assert "has no reads" in caplog.text and "a female sample has none" in caplog.text
 
 
 def test_unmapped_keeps_only_unmapped_reads(genome, tmp_path):
-    _extract("extract unmapped", genome["male"], tmp_path)
+    _extract("reads extract --region unmapped", genome["male"], tmp_path)
     assert _names(tmp_path / "male_unmapped.bam") == {"unmapped_1", "unmapped_2"}
     assert not list(tmp_path.glob("*.fastq.gz"))
 
@@ -129,7 +131,14 @@ def test_unmapped_fastq_preserves_pairs_single_end_and_singletons(tmp_path):
     )
     out = tmp_path / "o"
     _extract(
-        "extract unmapped", bam, out, "--fastq", "--threads", "2", "--memory", "256M"
+        "reads extract --region unmapped",
+        bam,
+        out,
+        "--fastq",
+        "--threads",
+        "2",
+        "--memory",
+        "256M",
     )
     for suffix, names in [
         ("R1", {"pair"}),
@@ -170,14 +179,56 @@ def test_missing_reference_names_the_exact_catalog_install(tmp_path, code, signa
 
 def test_unmapped_says_when_there_are_none(genome, tmp_path, caplog):
     with caplog.at_level(logging.INFO):
-        _extract("extract unmapped", genome["female"], tmp_path)
+        _extract("reads extract --region unmapped", genome["female"], tmp_path)
     assert _names(tmp_path / "female_unmapped.bam") == set()
     assert "has no unmapped reads" in caplog.text
 
 
+@pytest.mark.parametrize("bed", [False, True], ids=["contig", "bed"])
+def test_migrated_custom_extract_keeps_reads_from_a_literal_preset_name(
+    tmp_path, monkeypatch, bed
+):
+    monkeypatch.chdir(tmp_path)
+    bam = sam_to_bam(
+        [
+            "@SQ\tSN:unmapped\tLN:1000",
+            "mapped\t0\tunmapped\t101\t60\t8M\t*\t0\t0\tACGTACGT\tIIIIIIII",
+            "other\t0\tunmapped\t201\t60\t8M\t*\t0\t0\tACGTACGT\tIIIIIIII",
+            "no_alignment\t4\t*\t0\t0\t*\t*\t0\t0\tACGTACGT\tIIIIIIII",
+        ],
+        tmp_path / "source.bam",
+    )
+    if bed:
+        Path("unmapped").write_text("unmapped\t100\t108\n", encoding="utf-8")
+    job = tmp_path / "job.json"
+    job.write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.job/1",
+                "op": LEGACY_CUSTOM_EXTRACT.replace(" ", "/"),
+                "params": {
+                    "input": bam,
+                    "region": "unmapped",
+                    "outdir": str(tmp_path / "output"),
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert migrate_paths([job]).rewritten == 1
+    saved = json.loads(job.read_text(encoding="utf-8"))
+    result = api.reads.extract(api.ReadsExtractParams(**saved["params"]))
+
+    output = next(out for out in result.outputs if out.role == "region_bam")
+    assert Path(output.path).name == "source_unmapped.bam"
+    assert _names(output.path) == ({"mapped"} if bed else {"mapped", "other"})
+    assert migrate_paths([job]).rewritten == 0
+
+
 def test_custom_extracts_comma_separated_regions(genome, tmp_path):
     _extract(
-        "extract custom", genome["male"], tmp_path, "-r", "chr1:201-210,chrM:380-388"
+        "reads extract", genome["male"], tmp_path, "-r", "chr1:201-210,chrM:380-388"
     )
     out = tmp_path / "male_chr1_201-210_chrM_380-388.bam"
     # Reads overlapping each region: the first two on chr1, the last two on chrM.
@@ -188,7 +239,7 @@ def test_custom_regions_out_of_order_or_overlapping_give_a_sorted_bam(genome, tm
     # Issue #434: chrM before chr1 wrote an unsorted BAM that failed to index,
     # and overlapping regions repeated the reads they share.
     _extract(
-        "extract custom",
+        "reads extract",
         genome["male"],
         tmp_path,
         "-r",
@@ -212,7 +263,7 @@ def test_y_mt_extract_with_chrm_before_chry_gives_a_sorted_bam(tmp_path):
     ]
     bam = sam_to_bam(header + reads, tmp_path / "hg19.bam")
     out = tmp_path / "out"
-    _extract("extract y-mt-extract", bam, out)
+    _extract("reads extract --region ymt", bam, out)
     assert (out / "hg19_Y_MT.bam.bai").is_file()
     reads_out = run_command(
         ["samtools", "view", str(out / "hg19_Y_MT.bam")], capture_output=True
@@ -230,7 +281,7 @@ def test_custom_long_region_list_is_not_file_name_too_long_977(genome, tmp_path)
     # with "[Errno 36] File name too long" when checked for being a BED file.
     region = ",".join(f"chr1:{s}-{s}" for s in range(1, 501))
     assert len(region) > 4096
-    _extract("extract custom", genome["male"], tmp_path, "-r", region)
+    _extract("reads extract", genome["male"], tmp_path, "-r", region)
     (out,) = tmp_path.glob("*.bam")
     assert len(out.name) < 255
     assert _names(out) == _on("chr1")
@@ -244,14 +295,14 @@ def test_custom_distinct_long_region_lists_keep_distinct_bams_977(tmp_path):
     )
     head = ",".join(f"chr1:{s}-{s}" for s in range(1, 13))
     for last in ("chr1:25281-25281", "chr1:77215-77215"):
-        _extract("extract custom", bam, tmp_path, "-r", f"{head},{last}")
+        _extract("reads extract", bam, tmp_path, "-r", f"{head},{last}")
     assert len(list(tmp_path.glob("source_*regions-*.bam"))) == 2
 
 
 def test_custom_extracts_bed_regions(genome, tmp_path):
     bed = tmp_path / "targets.bed"
     bed.write_text("chrX\t200\t260\n", encoding="utf-8")
-    _extract("extract custom", genome["male"], tmp_path, "-r", str(bed))
+    _extract("reads extract", genome["male"], tmp_path, "-r", str(bed))
     assert _names(tmp_path / "male_targets.bed.bam") == {
         f"chrX_{s}" for s in READ_STARTS if s <= 260
     }
@@ -259,7 +310,7 @@ def test_custom_extracts_bed_regions(genome, tmp_path):
 
 def test_custom_warns_when_the_region_has_no_reads(genome, tmp_path, caplog):
     with caplog.at_level(logging.WARNING):
-        _extract("extract custom", genome["male"], tmp_path, "-r", "chr1:900-950")
+        _extract("reads extract", genome["male"], tmp_path, "-r", "chr1:900-950")
     assert _names(tmp_path / "male_chr1_900-950.bam") == set()
     assert "has no reads: the input has no reads in chr1:900-950" in caplog.text
 
@@ -312,10 +363,10 @@ def test_calling_requires_a_reference(genome, tmp_path, cmd):
 @pytest.mark.parametrize(
     ("cmd", "extra", "error"),
     [
-        ("extract mt-bam", [], "mtDNA extraction failed"),
-        ("extract ydna-bam", [], "Y BAM extraction failed"),
-        ("extract y-mt-extract", [], "Y\\+MT extraction failed"),
-        ("extract custom", ["-r", "chr1:1-100"], "Custom extraction failed"),
+        ("reads extract --region mt", [], "mtDNA extraction failed"),
+        ("reads extract --region y", [], "Y BAM extraction failed"),
+        ("reads extract --region ymt", [], "Y\\+MT extraction failed"),
+        ("reads extract", ["-r", "chr1:1-100"], "Custom extraction failed"),
         ("reads subset", ["-f", "0.5", "-r", "chr1"], "BAM subsetting failed"),
         ("call mt", ["--ref", None], "Mito VCF extraction failed"),
         ("consensus mt", ["--ref", None], "Mito FASTA extraction failed"),
@@ -337,7 +388,8 @@ def test_failed_extraction_leaves_no_partial_output(
 
 
 @pytest.mark.parametrize(
-    ("cmd", "tool"), [("extract mt-bam", "samtools"), ("call mt", "bcftools")]
+    ("cmd", "tool"),
+    [("reads extract --region mt", "samtools"), ("call mt", "bcftools")],
 )
 def test_extraction_checks_its_tools_before_starting(
     genome, tmp_path, monkeypatch, cmd, tool
@@ -354,8 +406,8 @@ def test_extraction_checks_its_tools_before_starting(
 
 def test_api_extracts_without_the_cli_and_reports_its_outputs(genome, tmp_path):
     events: list[api.ProgressEvent] = []
-    result = api.extract.y_mt_extract(
-        api.YMtExtractParams(input=genome["male"], outdir=tmp_path),
+    result = api.reads.extract(
+        api.ReadsExtractParams(region="ymt", input=genome["male"], outdir=tmp_path),
         progress=events.append,
     )
     assert (result.status, result.exit_code) == ("ok", 0)
@@ -366,8 +418,10 @@ def test_api_extracts_without_the_cli_and_reports_its_outputs(genome, tmp_path):
 
 
 def test_api_unmapped_fastq_reports_each_fastq_role(genome, tmp_path):
-    result = api.extract.unmapped(
-        api.UnmappedParams(input=genome["male"], outdir=tmp_path, fastq=True)
+    result = api.reads.extract(
+        api.ReadsExtractParams(
+            region="unmapped", input=genome["male"], outdir=tmp_path, fastq=True
+        )
     )
     roles = {o.role: Path(o.path).name for o in result.outputs}
     assert roles["unmapped_bam"] == "male_unmapped.bam"
@@ -375,9 +429,9 @@ def test_api_unmapped_fastq_reports_each_fastq_role(genome, tmp_path):
     assert all((tmp_path / name).is_file() for name in roles.values())
 
 
-def test_api_custom_without_a_region_is_a_usage_error(genome, tmp_path):
-    with pytest.raises(api.UsageError, match="--region or --gene"):
-        api.CustomParams(input=genome["male"], outdir=tmp_path)
+def test_api_reads_extract_requires_a_region_or_gene(genome, tmp_path):
+    with pytest.raises(api.UsageError, match="--region, --literal-region or --gene"):
+        api.ReadsExtractParams(input=genome["male"], outdir=tmp_path)
     assert list(tmp_path.iterdir()) == []
 
 
@@ -402,8 +456,8 @@ def test_custom_result_preserves_single_locus_for_viewer_1149(
         bed = tmp_path / "regions.bed"
         bed.write_text("chr1\t200\t210\n", encoding="utf-8")
         region = str(bed)
-    result = api.extract.custom(
-        api.CustomParams(input=genome["male"], outdir=tmp_path, region=region)
+    result = api.reads.extract(
+        api.ReadsExtractParams(input=genome["male"], outdir=tmp_path, region=region)
     )
     output = next(o for o in result.outputs if o.role == "region_bam")
     if locus is None:
@@ -431,8 +485,8 @@ def test_viewer_locus_matches_samtools_open_ended_region_1149(
         ],
         tmp_path / "source.bam",
     )
-    result = api.extract.custom(
-        api.CustomParams(input=bam, outdir=tmp_path, region=region)
+    result = api.reads.extract(
+        api.ReadsExtractParams(input=bam, outdir=tmp_path, region=region)
     )
     output = next(o for o in result.outputs if o.role == "region_bam")
     assert output.metrics["locus"] == locus

@@ -347,7 +347,7 @@ def test_1325_clinvar_companion_reports_stale_resource_rows_once_per_run(
     )  # fmt: skip
     sample = _sample(tmp_path, SAMPLE_ROWS)
     gvcf = _vcf(Path(sample).with_name("sample.g.vcf.gz"), SAMPLE_ROWS)
-    caller_result = CommandResult(command="vcf snp")
+    caller_result = CommandResult(command="call small")
     caller_result.add_output(sample, "variants")
     caller_result.add_output(gvcf, "reference_evidence")
     caller_result.finalize(probe_tools=False)
@@ -381,7 +381,7 @@ def test_1325_analyze_reports_the_clinvar_ref_warning_once(tmp_path):
     sample = _sample(tmp_path, rows, length=1000)
     ref = reference_for_vcf(tmp_path / "ref" / "ref.fa.gz", sample)
     gvcf = _vcf(Path(sample).with_name("sample.g.vcf.gz"), rows, length=1000)
-    caller_result = CommandResult(command="vcf snp")
+    caller_result = CommandResult(command="call small")
     caller_result.add_output(sample, "variants")
     caller_result.add_output(gvcf, "reference_evidence")
     caller_result.finalize(probe_tools=False)

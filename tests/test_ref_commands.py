@@ -405,6 +405,7 @@ def test_issue_947_api_library_list_gives_the_listing_as_details_and_text(
         "size": "2.0 MiB",
         "remote_bytes": None,
         "n_counts": True,
+        "y_par_masked": None,
         "vep_cache": True,
     }
     # #825: a partial download's bytes count, so the GUI can show progress.

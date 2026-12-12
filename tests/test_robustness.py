@@ -34,9 +34,9 @@ BARE_COMMANDS = [
     ["reads", "subset"],
     ["extract", "mito"],
     ["extract", "ydna"],
-    ["extract", "unmapped"],
-    ["vcf", "snp"],
-    ["vcf", "indel"],
+    ["reads", "extract", "--region", "unmapped"],
+    ["call", "small"],
+    ["call", "small", "--variants", "indel"],
     ["annotate", "custom"],
     ["vcf", "filter"],
     ["qc", "vcf"],
@@ -72,9 +72,20 @@ DIRECTORY_INPUTS = [
     ["--input", "{dir}", "reads", "subset", "-f", "0.1"],
     ["--input", "{dir}", "extract", "mito"],
     ["--input", "{dir}", "extract", "ydna"],
-    ["--input", "{dir}", "extract", "unmapped", "--r1", "u1", "--r2", "u2"],
-    ["--input", "{dir}", "vcf", "snp"],
-    ["--input", "{dir}", "vcf", "indel"],
+    [
+        "--input",
+        "{dir}",
+        "reads",
+        "extract",
+        "--region",
+        "unmapped",
+        "--r1",
+        "u1",
+        "--r2",
+        "u2",
+    ],
+    ["--input", "{dir}", "call", "small"],
+    ["--input", "{dir}", "call", "small", "--variants", "indel"],
     ["--input", "{dir}", "annotate", "custom", "--ann-vcf", "{dir}", "--cols", "ID"],
     ["--input", "{dir}", "vcf", "filter", "--expr", "QUAL>30"],
     ["--input", "{dir}", "qc", "vcf"],
@@ -85,7 +96,7 @@ DIRECTORY_INPUTS = [
     ["--input", "{dir}", "lineage", "y"],
     ["--input", "{dir}", "lineage", "y-str"],
     ["--input", "{dir}", "reads", "repair"],
-    ["--input", "{dir}", "repair", "ftdna-vcf"],
+    ["--input", "{dir}", "vcf", "repair", "--source", "ftdna"],
     ["qc", "fastp", "--r1", "{dir}"],
     ["qc", "fastqc", "--fastq", "{dir}"],
     ["pet-align", "--r1", "{dir}", "--species", "dog", "--ref", "{dir}"],
@@ -112,7 +123,7 @@ def test_help_exits_zero() -> None:
 
 
 @pytest.mark.parametrize(
-    "argv", [["reads", "repair"], ["repair", "ftdna-vcf"]], ids=" ".join
+    "argv", [["reads", "repair"], ["vcf", "repair", "--source", "ftdna"]], ids=" ".join
 )
 def test_repair_accepts_empty_stdin(argv: list[str]) -> None:
     rc, stdout, stderr = run_cli(argv, stdin_str="", timeout=TIMEOUT)

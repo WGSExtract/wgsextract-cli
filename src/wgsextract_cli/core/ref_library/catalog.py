@@ -44,6 +44,15 @@ def _int_or_none(text: str | None) -> int | None:
     return int(text) if text and text.isdigit() else None
 
 
+def _bool_or_none(text: str | None) -> bool | None:
+    val = (text or "").strip().lower()
+    if val in {"yes", "true", "1"}:
+        return True
+    if val in {"no", "false", "0"}:
+        return False
+    return None
+
+
 def load_genomes_from_csv(csv_path: str) -> list[dict[str, Any]]:
     if not Path(csv_path).exists():
         return []
@@ -68,6 +77,8 @@ def load_genomes_from_csv(csv_path: str) -> list[dict[str, Any]]:
                         "md5": row.get("Signature") or "",
                         # SHA-256 of the file at url, when pinned (our mirrors).
                         "sha256": row.get("SHA256", "").lower(),
+                        # True = Y PARs hard-masked with N; False = Y present & unmasked; None = no Y.
+                        "y_par_masked": _bool_or_none(row.get("Y PAR Masked")),
                     }
                 )
     except (OSError, csv.Error) as e:
@@ -90,6 +101,7 @@ FALLBACK_GENOMES: list[dict[str, Any]] = [
         "description": "hg38 (@UCSC; used by YSEQ)",
         "md5": "bd894134bddba260df88a90123a2ee9c",
         "sha256": "362592f9bfeda5e761db0ccf6d8fca9988e2a6a4e22071985e4c86e1a53f7b75",
+        "y_par_masked": False,
     },
     {
         "code": "hg19",
@@ -101,17 +113,19 @@ FALLBACK_GENOMES: list[dict[str, Any]] = [
         "description": "hg19 Yoruba (@UCSC; used by Dante in 2018)",
         "md5": "ee4efe40ebd6f9468dab89963dcc5b65",
         "sha256": "88c00cae833c581536889748a9eb66f20a3ca6fac0323aec68304a6b3a13adff",
+        "y_par_masked": False,
     },
     {
         "code": "T2Tv20",
         "tag": "T2T CHM13",
-        "source": "GitHub",
-        "final": "chm13v2.0.fa.gz",
-        "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-genomes-1/chm13v2.0.fa.gz",
-        "label": "T2T CHM13 v2.0 (PGP/HPP chrN) (Rec)",
-        "description": "T2T CHM13 v2.0 (chm13 v1.1; HG002 Y v2.7; UCSC SN; @AWS)",
+        "source": "AWS",
+        "final": "chm13v2.0_maskedY.fa.gz",
+        "url": "https://s3-us-west-2.amazonaws.com/human-pangenomics/T2T/CHM13/assemblies/analysis_set/chm13v2.0_maskedY.fa.gz",
+        "label": "T2T CHM13 v2.0 (masked Y PAR) (Rec)",
+        "description": "T2T CHM13 v2.0 (chm13 v1.1; HG002 Y v2.7 with masked PAR; UCSC SN; @AWS)",
         "md5": "ed9f80c8e04c461cba35dd1b85a2e2e8",
-        "sha256": "f274b0ee8bc1bca18d231d0eb80d764650d7f02d1fe07c43819e21168224304d",
+        "sha256": "",
+        "y_par_masked": True,
     },
     {
         "code": "hs37d5",
@@ -123,6 +137,7 @@ FALLBACK_GENOMES: list[dict[str, Any]] = [
         "description": "hs37d5 (1K Genome; @US NIH)",
         "md5": "92c90b84dac3d9d8402bf2f2dbe95961",
         "sha256": "97aaa5476c28aec58c4f0e1f561a76cb47fb2157c4e9d5848cdc9700e08f8159",
+        "y_par_masked": True,
     },
 ]
 
@@ -139,6 +154,7 @@ PET_GENOMES: list[dict[str, Any]] = [
         "description": "Dog reference genome (Canis lupus familiaris; @NCBI UU_Cfam_GSD_1.0)",
         "md5": "567b0b7efc021c69f64fe63d85dbc797",
         "sha256": "a0155bdf0166d4ef89d1f013ed300e79d4e2b26db5c9eee942a14b72e408b98a",
+        "y_par_masked": None,
     },
     {
         "code": "Fca126_mat1.0",
@@ -150,6 +166,7 @@ PET_GENOMES: list[dict[str, Any]] = [
         "description": "Cat reference genome (Felis catus; @NCBI Fca126_mat1.0)",
         "md5": "492b4726909f048464fdd00232f63f47",
         "sha256": "757c1dacf231e7cf0b4b11ef48988fcab1c25e68352a3c5f36a1d4424c23ab98",
+        "y_par_masked": None,
     },
 ]
 
@@ -213,9 +230,9 @@ def catalog_genome_for(header: str, signature: str) -> dict[str, Any] | None:
     from wgsextract_cli.core.ref_library.models import identify_reference
 
     genomes = get_available_genomes()
-    genome = next((g for g in genomes if g["md5"] == signature), None)
-    if genome:
-        return genome
+    matches = [g for g in genomes if g["md5"] == signature]
+    if matches and len({g["final"] for g in matches}) == 1:
+        return matches[0]
     model = identify_reference(header, signature)
     if not model or not model.fasta:
         return None
@@ -227,3 +244,17 @@ def catalog_genome_for(header: str, signature: str) -> dict[str, Any] | None:
         ),
         None,
     )
+
+
+def is_y_par_masked(code_or_file: str) -> bool | None:
+    """Whether a catalog genome has its Y PAR regions hard-masked with N.
+
+    Returns ``True`` when masked, ``False`` when a Y chromosome is present and
+    unmasked, or ``None`` when the assembly has no Y chromosome or isn't in the
+    catalog.
+    """
+    key = Path(code_or_file).name
+    for genome in get_available_genomes():
+        if genome["final"] == key or genome["code"] == code_or_file:
+            return genome.get("y_par_masked")
+    return None

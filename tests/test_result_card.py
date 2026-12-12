@@ -5,20 +5,36 @@ import json
 import re
 import shutil
 import threading
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 from jsonschema import Draft202012Validator
 
 from tests.home_isolation import state_directory_setting
+from tests.server_fast_runtime import install_fast_server_workers, run_cli_process
 from tests.server_helpers import Mcp, _serve
-from tests.smoke_utils import ensure_fake_data, run_cli
+from tests.smoke_utils import ensure_fake_data
+from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli import __version__
 from wgsextract_cli.cli.dispatch import dispatch_command
 from wgsextract_cli.core import read_scope, result_card, results
 from wgsextract_cli.core.utils import WGSExtractError
 
 pytestmark = pytest.mark.shared_fake_data
+
+
+@pytest.fixture(autouse=True)
+def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    install_fast_server_workers(monkeypatch)
+    install_tool_version_cache(monkeypatch)
+    yield
+
+
+def run_cli(args: list[str]) -> tuple[int, str, str]:
+    result = run_cli_process(args, timeout=120)
+    return result.returncode, result.stdout, result.stderr
+
 
 CLI_ROOT = Path(__file__).resolve().parents[1]
 FAKE_DIR = CLI_ROOT / "out" / "fake_30x"
@@ -264,7 +280,7 @@ def test_cli_result_card_setting_and_no_card_override(tmp_path):
         state_directory_setting(tmp_path) + "result_card = true\n",
         encoding="utf-8",
     )
-    base = ["--config", str(config), "extract", "mt-bam", "--input"]
+    base = ["--config", str(config), "reads", "extract", "--region", "mt", "--input"]
     base += [str(FAKE_DIR / "fake.bam"), "--ref", str(FAKE_DIR / "fake_ref.fa")]
 
     rc, _, stderr = run_cli([*base, "--outdir", str(tmp_path / "on")])
@@ -348,7 +364,7 @@ def test_analyze_does_not_take_its_steps_cards(tmp_path):
     step.write_text(
         json.dumps(
             {
-                "command": "extract mt-bam",
+                "command": "reads extract",
                 "outputs": [
                     {"path": str(tmp_path / "s_mtDNA.bam"), "role": "mt_bam"},
                     {
@@ -618,7 +634,8 @@ def test_internal_steps_write_no_cards_when_config_asks_for_them(tmp_path):
     ("fasta_name", "build", "expected_badge"),
     [
         ("hs37d5.fa.gz", "hg19", "hs37d5 [1K37g]"),
-        ("chm13v2.0.fa.gz", "t2t", "T2Tv20 [T2T CHM13]"),
+        ("chm13v2.0_maskedY.fa.gz", "t2t", "T2Tv20 [T2T CHM13]"),
+        ("chm13v2.0.fa.gz", "t2t", "T2Tv20u [T2T CHM13]"),
         ("hg01243_v3.fna.gz", None, "THG1243v3 [T2T PR1]"),
         ("hg002xy_v2.7.fasta.gz", None, "THGv27 [T2T HG002]"),
         ("custom.fa", "hg19", "GRCh37"),

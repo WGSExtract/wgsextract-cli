@@ -344,7 +344,7 @@ filters are all identical to Google's, as is a synthetic genome's VCF
 
 From a checkout of this repository, `pixi install -e deepvariant` installs the
 CUDA build from `linux-deepvariant-4` (0.4.0, build 2), pinned by its checksum (about
-3.9 GB; needs an NVIDIA driver for CUDA 12), and `vcf deepvariant` finds it
+3.9 GB; needs an NVIDIA driver for CUDA 12), and `call small --caller deepvariant` finds it
 there without `PATH`. Updating WGS Extract preserves an existing optional
 `deepvariant` environment. To upgrade from 0.3.1 or another older version,
 rerun `pixi install -e deepvariant` from the updated checkout before calling
@@ -400,8 +400,8 @@ echo "export PATH=\"$PWD/.pixi/envs/default/bin:\$PATH\"" >> ~/.bashrc   # or ~/
 ```
 
 Then set `deepvariant_weights` in `config.toml` to the weights folder, as on a
-Mac; `vcf deepvariant` runs WGS and ONT (ONT_R104) calls with it on the CPU,
-and `vcf deepvariant --gpu` on the GPU instead of Parabricks (WES and PacBio
+Mac; `call small --caller deepvariant` runs WGS and ONT (ONT_R104) calls with it on the CPU,
+and `call small --caller deepvariant --gpu` on the GPU instead of Parabricks (WES and PacBio
 still use Parabricks; see [docs/hardware.md](../../docs/hardware.md)). With
 0.2.0 (`linux-deepvariant-1`) ONT reads keep Google's image and Parabricks,
 and with its WGS-only weights (`wgse-deepvariant-weights-1.10.0-wgs`) an ONT
@@ -453,7 +453,7 @@ wgse-deepvariant run --model_type=WGS --ref=ref.fa --reads=sample.bam \
 
 ## CRAM input through the CLI
 
-`wgsextract vcf deepvariant --input sample.cram --ref reference.fa` supplies
+`wgsextract call small --caller deepvariant --input sample.cram --ref reference.fa` supplies
 the native reader with a temporary, local MD5 cache of the supplied FASTA.
 This avoids relying on the CRAM header's `UR` (which may name a missing file
 on the machine that made it): native 0.4.0 does not use `--ref` for CRAM

@@ -827,18 +827,22 @@ def _review_case(
             f"{'a' * 64}  {cloud.name}\n", encoding="utf-8"
         )
         params = request.to_dict()
-    elif op == "vcf/clair3":
+    elif op == "clair3":
         for name in clair3_models.MODEL_FILES:
             (tmp_path / name).write_bytes(b"weight")
         cloud = tmp_path / clair3_models.MODEL_FILES[0]
-        params.update(input=str(tmp_path / "sample.bam"), model=str(tmp_path))
-    elif op == "vcf/deepvariant":
+        params.update(
+            caller="clair3", input=str(tmp_path / "sample.bam"), model=str(tmp_path)
+        )
+    elif op == "deepvariant":
         weights = tmp_path / "weights"
         monkeypatch.setitem(settings, native_deepvariant.WEIGHTS_SETTING, str(weights))
         monkeypatch.setattr(native_deepvariant, "installed", lambda: "wgse-deepvariant")
         cloud = weights / next(iter(native_deepvariant.WEIGHTS_SHA256["WGS"]))
         cloud.parent.mkdir(parents=True)
-        params.update(input=str(tmp_path / "sample.bam"), model_type="WGS")
+        params.update(
+            caller="deepvariant", input=str(tmp_path / "sample.bam"), model_type="WGS"
+        )
     elif op.startswith("ref/"):
         params = {"ref": str(tmp_path)}
         folder = tmp_path / "downloads"
@@ -980,13 +984,13 @@ def _assert_estimate_approval(
     [
         "annotate/phylop",
         "annotate/gnomad-sv",
-        "vcf/deepvariant",
+        "deepvariant",
         "annotate/gtex",
         "annotate/regulatory",
         "health/target-cnv",
         "health/pgx",
         "methylation/regions",
-        "vcf/clair3",
+        "clair3",
         "vep/download",
         "vep/verify",
         "ref/bootstrap",
@@ -1011,7 +1015,13 @@ def test_checksum_estimate_discloses_but_never_opens_online_only_asset(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, op: str
 ) -> None:
     params, cloud = _review_case(tmp_path, monkeypatch, op)
-    _assert_estimate_approval(tmp_path, monkeypatch, op, params, {cloud})
+    _assert_estimate_approval(
+        tmp_path,
+        monkeypatch,
+        "call/small" if "caller" in params else op,
+        params,
+        {cloud},
+    )
 
 
 @pytest.mark.parametrize("op", ["ref/library", "ref/gene-map", "ref/status"])
@@ -1079,7 +1089,7 @@ def _assert_reference_operation_approval(
     guard = PathGuard([tmp_path])
     job = Job(
         id="interrupted-reference",
-        op=op,
+        op="call/small" if "caller" in params else op,
         kind="job",
         status="interrupted",
         started=job_timestamp(),
@@ -1750,8 +1760,8 @@ def test_clair3_review_discloses_weights_when_bam_header_is_online_only(
     _assert_estimate_approval(
         tmp_path,
         monkeypatch,
-        "vcf/clair3",
-        {"input": str(sample), "outdir": str(tmp_path)},
+        "call/small",
+        {"caller": "clair3", "input": str(sample), "outdir": str(tmp_path)},
         {sample, model / clair3_models.MODEL_FILES[0]},
     )
 
@@ -1762,7 +1772,7 @@ def test_clair3_review_discloses_weights_when_bam_header_is_online_only(
         "annotate/phylop",
         "health/pgx",
         "methylation/regions",
-        "vcf/clair3",
+        "clair3",
         "vep/verify",
     ],
 )
@@ -1774,7 +1784,7 @@ def test_offline_rerun_review_discloses_checksum_read(
     attempts = _forbid_reads(monkeypatch, {cloud})
     job = Job(
         id="interrupted-checksum",
-        op=op,
+        op="call/small" if "caller" in params else op,
         kind="job",
         status="interrupted",
         params=params,
@@ -2042,11 +2052,16 @@ def test_deepvariant_review_uses_explicit_model_type_before_wes_flag(
         monkeypatch.setitem(digests, name, hashlib.sha256(data).hexdigest())
     monkeypatch.setitem(settings, native_deepvariant.WEIGHTS_SETTING, str(weights))
     monkeypatch.setattr(native_deepvariant, "installed", lambda: "wgse-deepvariant")
-    params = {"input": str(tmp_path / "sample.bam"), "model_type": "WGS", "wes": True}
+    params = {
+        "caller": "deepvariant",
+        "input": str(tmp_path / "sample.bam"),
+        "model_type": "WGS",
+        "wes": True,
+    }
     approved, _ = _assert_estimate_approval(
         tmp_path,
         monkeypatch,
-        "vcf/deepvariant",
+        "call/small",
         params,
         {weights / name for name in digests},
     )

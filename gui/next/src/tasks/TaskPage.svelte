@@ -58,11 +58,13 @@
       ? parts.find(({ tool }) => tool.slug === requested)
       : parts.find(({ ops }) => requestedOp && ops.includes(requestedOp))
   );
+  const requestedSelector = $derived(query.get("selector"));
   const guidedKind = $derived(task && task.page !== "tools" ? task.page : undefined);
   const guidedExportLink = $derived(
     (guidedKind === "yfull" &&
       (!requested || requested === "yfull") &&
-      (!requestedOp || requestedOp === "extract/y-mt-extract")) ||
+      (!requestedOp || requestedOp === "reads/extract") &&
+      (!requestedSelector || requestedSelector === "ymt")) ||
       (guidedKind === "dfasta" &&
         (!requested || requested === "diploid-consensus") &&
         (!requestedOp || requestedOp === "consensus/dfasta"))
@@ -108,10 +110,12 @@
     const segments = { personSegment: personSlug, fileSegment: fileSlug };
     if (slug === "gene" && !op && !matrix) return geneHref(segments);
     if (!task) return tasksHref();
+    const keepSelector = slug === active?.tool.slug && (op === requestedOp || (!requestedOp && op === active?.ops[0]));
     return taskHref(task.id, {
       ...segments,
       tool: slug === defaultTool(task, segments) ? undefined : slug,
       op,
+      selector: keepSelector ? query.get("selector") : undefined,
       callers: matrix ? "several" : undefined,
     });
   }

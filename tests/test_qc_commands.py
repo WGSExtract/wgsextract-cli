@@ -490,3 +490,11 @@ def test_fastqc_warns_when_the_input_has_no_reads(tmp_path, capsys):
     result = json.loads(capsys.readouterr().out)
     assert result["status"] == "ok"
     assert [w["code"] for w in result["warnings"]] == ["no_reads"]
+
+
+def test_vcf_qc_rejects_an_option_for_a_different_engine(tmp_path):
+    from wgsextract_cli.api import QcVcfParams
+    from wgsextract_cli.core.utils import UsageError
+
+    with pytest.raises(UsageError, match="--extra-vcf requires --engine variantqc"):
+        QcVcfParams(input=tmp_path / "sample.vcf", extra_vcf=(tmp_path / "other.vcf",))

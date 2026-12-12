@@ -305,8 +305,8 @@ def test_repair_paths_cover_every_file():
     assert {(op, item.name) for op, item in _REPAIR_PATHS} == {
         ("reads/repair", "input"), ("reads/repair", "output"),
         ("reads/repair", "ref"), ("reads/repair", "outdir"),
-        ("repair/ftdna-vcf", "input"), ("repair/ftdna-vcf", "output"),
-        ("repair/ftdna-vcf", "outdir"),
+        ("vcf/repair", "input"), ("vcf/repair", "output"),
+        ("vcf/repair", "outdir"), ("vcf/repair", "vcf_input"), ("vcf/repair", "ref"),
     }  # fmt: skip
 
 
@@ -465,19 +465,19 @@ def test_vep_paths_cover_every_file():
 
 def test_caller_paths_cover_every_file():
     guarded = {(op, item.name) for op, item in _CALLER_PATHS}
-    assert {("vcf/deepvariant", "checkpoint"), ("vcf/deepvariant", "region"),
-            ("vcf/clair3", "model"), ("call/sv", "tandem_repeats"),
+    assert {("call/small", "checkpoint"), ("call/small", "region"),
+            ("call/small", "model"), ("call/sv", "tandem_repeats"),
             *((op, f) for op in _CALLER_OPS
               for f in ("input", "ref", "outdir"))} <= guarded  # fmt: skip
     # Region text and a bundled model's name aren't files, so they pass.
     guard = PathGuard([r"C:\data"], pathmod=_RecordingFlavour())
     allowed = {"input": r"C:\data\a.bam", "outdir": r"C:\data"}
     guard.check(
-        params_from_json(find("vcf/deepvariant"), {**allowed, "region": "chr20:1-9"})
+        params_from_json(find("call/small"), {**allowed, "region": "chr20:1-9"})
     )
     guard.check(
         params_from_json(
-            find("vcf/clair3"), {**allowed, "model": "r1041_e82_400bps_sup_v500"}
+            find("call/small"), {**allowed, "model": "r1041_e82_400bps_sup_v500"}
         )
     )
 
@@ -604,6 +604,13 @@ def test_every_path_of_every_operation_must_be_inside_an_allowed_folder(
     else:
         guard = _WINDOWS_DESTRUCTIVE_GUARD
         body = {**_base_request(op), **_COMPANIONS.get((op, field), {})}
+        if op == "qc/vcf" and field in {
+            "extra_vcf",
+            "pedigree",
+            "discvrseq_jar",
+            "granite_path",
+        }:
+            body["engine"] = "granite" if field == "granite_path" else "variantqc"
         if (op, field) == ("health/pgx", "alignment_reference"):
             body["alignment"] = _DATA + r"\sample.bam"
         outside_path = (

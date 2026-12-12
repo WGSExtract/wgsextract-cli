@@ -14,7 +14,7 @@
 
 ## New
 
-- `extract y-mt-extract` now accepts diploid FASTA (`.dfna.gz`) inputs in
+- `reads extract --region ymt` now accepts diploid FASTA (`.dfna.gz`) inputs in
   addition to BAM/CRAM, writing Y+MT VCF and mtDNA FASTA outputs for yFull
   ([#2618](https://github.com/WGSExtract/wgsextract-cli/pull/2618)).
 

@@ -555,7 +555,7 @@ def test_mcp_http_runs_tool_calls(work, fake_data):
         async with _session(served) as session:
             tools = {t.name: t for t in (await session.list_tools()).tools}
             assert {"info", "read_manifest", "job_status"} <= set(tools)
-            assert "vcf_snp" not in tools
+            assert "call_small" not in tools
             assert tools["info"].annotations.read_only_hint is True
 
             messages: list[str] = []

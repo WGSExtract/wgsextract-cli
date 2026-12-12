@@ -98,7 +98,7 @@ def _scanned_sex(bam: str) -> str | None:
 
 
 def _snp(ref: str, bam: str, out: Path, *options: str) -> list[tuple[str, ...]]:
-    run_wgsextract("vcf", "snp", "--input", bam, "--ref", ref,
+    run_wgsextract("call", "small", "--input", bam, "--ref", ref,
                    "--outdir", str(out), "--threads", "1", *options)  # fmt: skip
     assert not list(out.glob("*.samples.txt"))
     return vcf_calls(out / f"{Path(bam).stem}_snp.vcf.gz")

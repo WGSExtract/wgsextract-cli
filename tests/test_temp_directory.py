@@ -530,7 +530,7 @@ def test_1727_gatk_warns_on_a_synced_system_temp_directory(tmp_path, monkeypatch
     system_temp = tmp_path / "Dropbox"
     system_temp.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(system_temp))
-    result = CommandResult(command="vcf gatk")
+    result = CommandResult(command="call small")
     with collecting(result):
         created = Path(_gatk_tmp_dir())
     assert created.parent == system_temp

@@ -16,6 +16,7 @@ from wgsextract_cli.api._specs.qc import (
     QcVcfParams,
 )
 from wgsextract_cli.commands._messages.qc import LOG_MESSAGES
+from wgsextract_cli.commands.vcf.qc_tools import run_granite_qc, run_variantqc
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
@@ -432,6 +433,14 @@ def _multiqc_report(params: MultiqcParams) -> int:
 
 
 def run_vcf_qc(params: QcVcfParams) -> None:
+    if params.engine == "variantqc":
+        return run_variantqc(params)
+    if params.engine == "granite":
+        return run_granite_qc(params)
+    return _run_bcftools_stats(params)
+
+
+def _run_bcftools_stats(params: QcVcfParams) -> None:
     selected = params.vcf_input or params.input
     assert selected  # QcVcfParams requires one
     input_file = fspath(selected)

@@ -10,7 +10,7 @@
     },
     "command": {
       "type": "string",
-      "description": "The subcommand path, e.g. \"vcf snp\".",
+      "description": "The subcommand path, e.g. \"call small\".",
       "minLength": 1
     },
     "status": {

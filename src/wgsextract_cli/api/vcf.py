@@ -43,48 +43,15 @@ from ._shared import outdir_param as outdir_param
 from ._shared import ref_param as ref_param
 from ._shared import restart_param as restart_param
 from ._shared import threads_param as threads_param
-from .vcf_specs.calling import VcfIndelParams as VcfIndelParams
+
+# Older releases pickle this class by its original module name.
 from .vcf_specs.calling import VcfSnpParams as VcfSnpParams
 from .vcf_specs.calling import _SmallVariantParams as _SmallVariantParams
-from .vcf_specs.shared import reference_evidence_param as reference_evidence_param
-
-
-def snp(
-    params: VcfSnpParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Call SNPs; the ``snps`` output carries the record count in its metrics."""
-    from wgsextract_cli.commands.vcf.basic import run_small_variants
-
-    return execute(
-        params, run_small_variants, progress=progress, cancel=cancel, check=check
-    )
-
-
-def indel(
-    params: VcfIndelParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Call indels; the ``indels`` output carries the record count in its metrics."""
-    from wgsextract_cli.commands.vcf.basic import run_small_variants
-
-    return execute(
-        params, run_small_variants, progress=progress, cancel=cancel, check=check
-    )
-
-
 from .vcf_specs.compare import VcfCompareParams as VcfCompareParams
 from .vcf_specs.files import HAPLOTYPES as HAPLOTYPES
 from .vcf_specs.files import VcfCompressParams as VcfCompressParams
 from .vcf_specs.files import VcfExportParams as VcfExportParams
 from .vcf_specs.files import VcfFilterParams as VcfFilterParams
-from .vcf_specs.files import VcfGraniteQcParams as VcfGraniteQcParams
 from .vcf_specs.files import VcfGvcfToVcfParams as VcfGvcfToVcfParams
 from .vcf_specs.files import VcfIndexParams as VcfIndexParams
 from .vcf_specs.files import VcfInfoParams as VcfInfoParams
@@ -93,7 +60,6 @@ from .vcf_specs.files import VcfRepairParams as VcfRepairParams
 from .vcf_specs.files import VcfSortParams as VcfSortParams
 from .vcf_specs.files import VcfTrioParams as VcfTrioParams
 from .vcf_specs.files import VcfUnindexParams as VcfUnindexParams
-from .vcf_specs.files import VcfVariantQcParams as VcfVariantQcParams
 from .vcf_specs.shared import _OVERRIDE_HELP as _OVERRIDE_HELP
 from .vcf_specs.shared import _AnnotatorParams as _AnnotatorParams
 from .vcf_specs.shared import _comma_items as _comma_items
@@ -103,6 +69,7 @@ from .vcf_specs.shared import _region_param as _region_param
 from .vcf_specs.shared import _resource_param as _resource_param
 from .vcf_specs.shared import _vcf_input_param as _vcf_input_param
 from .vcf_specs.shared import _VcfFileParams as _VcfFileParams
+from .vcf_specs.shared import reference_evidence_param as reference_evidence_param
 
 
 def filter(
@@ -154,10 +121,11 @@ def repair(
 ) -> CommandResult:
     """Write the prepared VCF (role ``prepared_vcf``, with its ``records``) and
     its index (``prepared_vcf_index``); every repair is a ``vcf_prepare_*``
-    warning."""
-    from wgsextract_cli.commands.vcf.repair import run_prepare
+    warning. With ``source="ftdna"``, write a plain VCF (role ``repaired_vcf``)
+    instead, fixing legacy FILTER values."""
+    from wgsextract_cli.commands.vcf.repair import run_repair
 
-    return execute(params, run_prepare, progress=progress, cancel=cancel, check=check)
+    return execute(params, run_repair, progress=progress, cancel=cancel, check=check)
 
 
 def trio(
@@ -178,10 +146,7 @@ def trio(
 __all__ = [
     "HAPLOTYPES",
     "VcfFilterParams",
-    "VcfIndelParams",
     "VcfRepairParams",
-    "VcfSnpParams",
-    "VcfGraniteQcParams",
     "VcfInfoParams",
     "VcfIndexParams",
     "VcfUnindexParams",
@@ -191,11 +156,8 @@ __all__ = [
     "VcfMergeParams",
     "VcfExportParams",
     "VcfCompareParams",
-    "VcfVariantQcParams",
     "VcfTrioParams",
     "filter",
-    "granite_qc",
-    "indel",
     "info",
     "index",
     "unindex",
@@ -204,11 +166,9 @@ __all__ = [
     "gvcf_to_vcf",
     "merge",
     "repair",
-    "snp",
     "export",
     "compare",
     "trio",
-    "variantqc",
 ]
 
 
@@ -218,67 +178,9 @@ from .vcf_specs.calling import DEEPVARIANT_MODELS as DEEPVARIANT_MODELS
 from .vcf_specs.calling import DEEPVARIANT_STEPS as DEEPVARIANT_STEPS
 from .vcf_specs.calling import PHASERS as PHASERS
 from .vcf_specs.calling import SV_CALLERS as SV_CALLERS
-from .vcf_specs.calling import VcfClair3Params as VcfClair3Params
-from .vcf_specs.calling import VcfDeepvariantParams as VcfDeepvariantParams
-from .vcf_specs.calling import VcfFreebayesParams as VcfFreebayesParams
-from .vcf_specs.calling import VcfGatkParams as VcfGatkParams
 from .vcf_specs.calling import _call_types_arg as _call_types_arg
 from .vcf_specs.calling import _CallerParams as _CallerParams
 from .vcf_specs.calling import call_types as call_types
-
-
-def freebayes(
-    params: VcfFreebayesParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Call with FreeBayes; output role ``variants``."""
-    from wgsextract_cli.commands.vcf.callers import run_freebayes
-
-    return execute(params, run_freebayes, progress=progress, cancel=cancel, check=check)
-
-
-def gatk(
-    params: VcfGatkParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Call with GATK; output role ``variants``."""
-    from wgsextract_cli.commands.vcf.callers import run_gatk
-
-    return execute(params, run_gatk, progress=progress, cancel=cancel, check=check)
-
-
-def deepvariant(
-    params: VcfDeepvariantParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Call with DeepVariant; output role ``variants``."""
-    from wgsextract_cli.commands.vcf.deepvariant import run_deepvariant
-
-    return execute(
-        params, run_deepvariant, progress=progress, cancel=cancel, check=check
-    )
-
-
-def clair3(
-    params: VcfClair3Params,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Call with Clair3; output role ``variants``."""
-    from wgsextract_cli.commands.vcf.clair3 import run_clair3
-
-    return execute(params, run_clair3, progress=progress, cancel=cancel, check=check)
 
 
 def clair3_onnx(
@@ -393,31 +295,3 @@ def merge(
     from wgsextract_cli.commands.vcf.merge import run_vcf_merge
 
     return execute(params, run_vcf_merge, progress=progress, cancel=cancel, check=check)
-
-
-def variantqc(
-    params: VcfVariantQcParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Run DISCVRSeq VariantQC; output role ``variantqc_report``."""
-    from wgsextract_cli.commands.vcf.qc_tools import run_variantqc
-
-    return execute(params, run_variantqc, progress=progress, cancel=cancel, check=check)
-
-
-def granite_qc(
-    params: VcfGraniteQcParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Run granite qcVCF; output role ``granite_qc_json``."""
-    from wgsextract_cli.commands.vcf.qc_tools import run_granite_qc
-
-    return execute(
-        params, run_granite_qc, progress=progress, cancel=cancel, check=check
-    )

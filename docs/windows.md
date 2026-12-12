@@ -347,7 +347,7 @@ calling; the CLI checks presence and does not install it for you:
 
 ```bat
 pixi install --locked -e gatk
-pixi run wgsextract vcf gatk --input "C:\genomes\sample.bam" --ref "C:\refs\reference.fa" --region chr20 --threads 4 --memory 512M --outdir "C:\results\gatk"
+pixi run wgsextract call small --caller gatk --input "C:\genomes\sample.bam" --ref "C:\refs\reference.fa" --region chr20 --threads 4 --memory 512M --outdir "C:\results\gatk"
 ```
 
 The log should include:
@@ -531,7 +531,7 @@ user with no tools preinstalled.
   and exited 0.
 - **CLI smoke test.** 49 steps covering every command family on the small
   `hg19-mini` HG00096 data: `info`, `extract`, `microarray`, `lineage`, `bam`,
-  `qc`, `reads align`, `reads realign`, `vcf snp`/`indel`/`gatk`/`annotate`/`filter`/`table`,
+  `qc`, `reads align`, `reads realign`, `call small`/`indel`/`gatk`/`annotate`/`filter`/`table`,
   `report` and `report-issue`. All behaved as expected, including the documented
   refusals of DeepVariant, FreeBayes and VEP on native Windows. Only
   `lineage y` and `lineage y-str` failed, as they do on Linux: the
@@ -565,8 +565,8 @@ user with no tools preinstalled.
   | `ref library --install hs38` | 44 s |
   | `reads realign` (builds the BWA index first: none ships for hs38) | 8 h 31 min |
   | `info` on the realigned BAM | 2 s |
-  | `vcf snp` | 2 h 48 min |
-  | `vcf indel` | 3 h 3 min |
+  | `call small` | 2 h 48 min |
+  | `call small --variants indel` | 3 h 3 min |
 
   `reads realign` used `bwa`, because there is no bwa-mem2 index for hs38. Unpacking
   the reads took 23 min and building the BWA index 58 min; aligning and sorting
@@ -579,11 +579,11 @@ user with no tools preinstalled.
   existing inputs, had estimated 210 GiB. The realigned BAM is 37.2 GiB.
   The calling steps used under 6 GiB of memory.
 
-  `vcf snp` called 4.41 million SNPs (3.91 million with QUAL ≥ 30 and depth ≥ 10,
-  Ti/Tv 1.99) and `vcf indel` 0.92 million indels (0.84 million with
+  `call small` called 4.41 million SNPs (3.91 million with QUAL ≥ 30 and depth ≥ 10,
+  Ti/Tv 1.99) and `call small --variants indel` 0.92 million indels (0.84 million with
   QUAL ≥ 30 and depth ≥ 10).
 
-  v0.8.5 called `vcf snp` and `vcf indel` in a single bcftools stream on one
+  v0.8.5 called `call small` and `call small --variants indel` in a single bcftools stream on one
   core. After v0.8.5,
   [#560](https://github.com/WGSExtract/wgsextract-cli/pull/560) made them call
   contigs in parallel by default when `--threads` is above 1. The "Expected
@@ -605,8 +605,8 @@ Bugs found, fixed on `main` after v0.8.5:
 - [#572](https://github.com/WGSExtract/wgsextract-cli/pull/572): the Install Lab
   did not find the uninstaller's workspace question on Windows 11 25H2, which
   shows it as a child window of the wizard.
-- [#586](https://github.com/WGSExtract/wgsextract-cli/pull/586): the `vcf snp`
-  and `vcf indel` "Expected Wait" was divided by the thread count even when
+- [#586](https://github.com/WGSExtract/wgsextract-cli/pull/586): the `call small`
+  and `call small --variants indel` "Expected Wait" was divided by the thread count even when
   calling ran in one stream.
 
 ## 30x genome with windows-tools-9 (v0.8.8)
@@ -624,8 +624,8 @@ was a Windows 11 Pro desktop (Intel Core i9-9900, 8 cores / 16 threads,
 | `reads realign`: unpack the reads | 22 min | 23 min |
 | `reads realign`: align, mark duplicates and sort | 7 h 13 min | 7 h 10 min |
 | `info` on the realigned BAM | 2 s | 2 s |
-| `vcf snp` | 25 min | 2 h 48 min |
-| `vcf indel` | 26 min | 3 h 3 min |
+| `call small` | 25 min | 2 h 48 min |
+| `call small --variants indel` | 26 min | 3 h 3 min |
 
 The index was built by a chr22 sizing run just before, so the full `reads realign`
 took 7 h 36 min without it. Alignment took about as long as v0.8.5 did on

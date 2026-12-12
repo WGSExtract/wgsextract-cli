@@ -107,6 +107,7 @@ export interface Job {
   supports_step_resume?: boolean;
   warning_count?: number;
   output_count?: number;
+  recipe_selector?: string;
   rerun_of?: string;
   review_download?: boolean;
   analysis_key?: string;

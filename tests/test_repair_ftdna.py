@@ -1,4 +1,4 @@
-"""reads repair / ftdna-vcf on tiny files read back with samtools/bcftools."""
+"""BAM and VCF repair on tiny files read back with samtools/bcftools."""
 
 import io
 import json
@@ -201,7 +201,7 @@ def test_1087_repair_cli_streams_stdin_to_stdout_without_input(monkeypatch, tmp_
     vcf = "##x=a b\n#CHROM\tPOS\nchr1\t5\t.\tA\tG\t9\tDP=1\t.\n"
     monkeypatch.setattr(sys, "stdin", io.StringIO(vcf))
     monkeypatch.setattr(sys, "stdout", out := io.StringIO())
-    main(["--config", str(config), "repair", "ftdna-vcf"])
+    main(["--config", str(config), "vcf", "repair", "--source", "ftdna"])
     lines = out.getvalue().splitlines()
     assert lines[0] == "##x=a b" and lines[-1].split("\t")[6:8] == [
         "DP1",
@@ -239,7 +239,7 @@ def test_1185_uninterpretable_filter_is_not_guessed_into_a_declared_id(
     src.write_text(_VCF, encoding="utf-8")
     if suffix == ".vcf.gz":
         src = Path(bgzip_index(src))
-    run_wgsextract("repair", "ftdna-vcf", "--input", str(src))
+    run_wgsextract("vcf", "repair", "--source", "ftdna", "--input", str(src))
     out = tmp_path / "WGSEv6" / "kit_repaired.vcf"
     assert _filters(out) == ["101 PASS 7 1", "105 FTDNA_UNKNOWN 2 1"]
     assert out.read_text(encoding="utf-8").splitlines()[:7] == _VCF.splitlines()[:7]
@@ -273,8 +273,10 @@ def test_1093_repair_vcf_keeps_its_bcf_working_copy_off_system_temp(
     with _python_writes(monkeypatch) as written:
         result = _wgsextract(
             capsys,
+            "vcf",
             "repair",
-            "ftdna-vcf",
+            "--source",
+            "ftdna",
             "--input",
             str(bcf),
             "--output",
@@ -297,14 +299,25 @@ def test_1093_repair_vcf_keeps_its_bcf_working_copy_off_system_temp(
 
 def test_repair_vcf_requires_existing_input(tmp_path):
     with pytest.raises(WGSExtractError, match="does not exist"):
-        run_wgsextract("repair", "ftdna-vcf", "--input", str(tmp_path / "x.vcf"))
+        run_wgsextract(
+            "vcf", "repair", "--source", "ftdna", "--input", str(tmp_path / "x.vcf")
+        )
 
 
 def test_repair_vcf_in_place_keeps_the_records(tmp_path):
     vcf = tmp_path / "kit.vcf"
     vcf.write_text(_VCF, encoding="utf-8")
     try:
-        run_wgsextract("repair", "ftdna-vcf", "--input", str(vcf), "--output", str(vcf))
+        run_wgsextract(
+            "vcf",
+            "repair",
+            "--source",
+            "ftdna",
+            "--input",
+            str(vcf),
+            "--output",
+            str(vcf),
+        )
     except WGSExtractError:
         pass  # refusing is fine; destroying the input is not
     assert vcf.read_text(encoding="utf-8").count("chrY\t") == 2
@@ -325,7 +338,18 @@ def test_1224_repair_vcf_refuses_output_linked_to_input(tmp_path, capsys, link_k
             pytest.skip(f"Symlinks unavailable: {error}")
 
     with pytest.raises(SystemExit) as exit_info:
-        main(["repair", "ftdna-vcf", "--input", str(source), "--output", str(output)])
+        main(
+            [
+                "vcf",
+                "repair",
+                "--source",
+                "ftdna",
+                "--input",
+                str(source),
+                "--output",
+                str(output),
+            ]
+        )
 
     assert exit_info.value.code == 1
     assert "overwrite the input" in capsys.readouterr().err
@@ -343,7 +367,18 @@ def test_1224_failed_vcf_repair_preserves_previous_output(tmp_path, capsys):
     output.write_bytes(original)
 
     with pytest.raises(SystemExit) as exit_info:
-        main(["repair", "ftdna-vcf", "--input", str(source), "--output", str(output)])
+        main(
+            [
+                "vcf",
+                "repair",
+                "--source",
+                "ftdna",
+                "--input",
+                str(source),
+                "--output",
+                str(output),
+            ]
+        )
 
     assert exit_info.value.code == 1
     assert "columns" in capsys.readouterr().err
@@ -363,7 +398,18 @@ def test_1224_repair_vcf_refuses_to_replace_output_symlink(tmp_path, capsys):
         pytest.skip(f"Symlinks unavailable: {error}")
 
     with pytest.raises(SystemExit) as exit_info:
-        main(["repair", "ftdna-vcf", "--input", str(source), "--output", str(output)])
+        main(
+            [
+                "vcf",
+                "repair",
+                "--source",
+                "ftdna",
+                "--input",
+                str(source),
+                "--output",
+                str(output),
+            ]
+        )
 
     assert exit_info.value.code == 1
     assert "regular file" in capsys.readouterr().err
@@ -409,7 +455,18 @@ def test_1224_vcf_repair_leaves_index_like_neighbors_alone(tmp_path):
     other = tmp_path / "fixed.vcf.tbi"
     other.mkdir()
 
-    main(["repair", "ftdna-vcf", "--input", str(source), "--output", str(output)])
+    main(
+        [
+            "vcf",
+            "repair",
+            "--source",
+            "ftdna",
+            "--input",
+            str(source),
+            "--output",
+            str(output),
+        ]
+    )
 
     assert source.read_bytes() == original
     assert other.is_dir()
@@ -424,7 +481,18 @@ def test_1224_vcf_replacement_preserves_private_mode_and_accepts_long_names(tmp_
     output.write_bytes(b"previous output")
     output.chmod(0o600)
 
-    main(["repair", "ftdna-vcf", "--input", str(source), "--output", str(output)])
+    main(
+        [
+            "vcf",
+            "repair",
+            "--source",
+            "ftdna",
+            "--input",
+            str(source),
+            "--output",
+            str(output),
+        ]
+    )
 
     assert _filters(output) == ["101 PASS 7 1", "105 FTDNA_UNKNOWN 2 1"]
     assert output.stat().st_mode & 0o777 == 0o600
@@ -455,7 +523,17 @@ _CORPUS = Path(__file__).parent / "fixtures" / "ftdna_vcf" / "legacy_filters.vcf
 def _repair_json(capsys, src: Path, out: Path) -> dict:
     try:
         main(
-            ["repair", "ftdna-vcf", "--input", str(src), "--output", str(out), "--json"]
+            [
+                "vcf",
+                "repair",
+                "--source",
+                "ftdna",
+                "--input",
+                str(src),
+                "--output",
+                str(out),
+                "--json",
+            ]
         )
     except SystemExit:
         pass
@@ -581,7 +659,7 @@ def test_1185_malformed_record_fails_without_partial_output(
     monkeypatch.setattr(sys, "stdin", io.StringIO(bad.read_text(encoding="utf-8")))
     monkeypatch.setattr(sys, "stdout", stream := io.StringIO())
     with pytest.raises(SystemExit) as exit_info:
-        main(["--config", str(config), "repair", "ftdna-vcf"])
+        main(["--config", str(config), "vcf", "repair", "--source", "ftdna"])
     assert exit_info.value.code != 0 and stream.getvalue() == ""
 
 
@@ -595,6 +673,6 @@ def test_1185_bare_carriage_return_in_a_streamed_record_is_not_split(
     vcf = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchrY\t5\t.\tA\tG\t9\tDP=1\tX=a\rb\n"
     monkeypatch.setattr(sys, "stdin", io.StringIO(vcf))
     monkeypatch.setattr(sys, "stdout", stream := io.StringIO())
-    main(["--config", str(config), "repair", "ftdna-vcf"])
+    main(["--config", str(config), "vcf", "repair", "--source", "ftdna"])
     record = stream.getvalue().split("\n")[-2].split("\t")
     assert record[6:8] == ["DP1", "X=a\rb;FTDNA_FILTER=DP%3D1"]

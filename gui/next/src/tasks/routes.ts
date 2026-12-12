@@ -13,6 +13,7 @@ export interface TaskLinkOptions {
   fileSegment?: string | null;
   tool?: string | null;
   op?: string | null;
+  selector?: string | null;
   callers?: string | null;
   receipt?: string | null;
   repair?: string | null;
@@ -39,6 +40,7 @@ export function taskHref(id: string, options?: TaskLinkOptions) {
   const query = new URLSearchParams();
   if (options?.tool) query.set("tool", options.tool);
   if (options?.op) query.set("op", options.op);
+  if (options?.selector) query.set("selector", options.selector);
   if (options?.receipt) query.set("receipt", jobLinkSlug(options.receipt));
   if (options?.callers) query.set("callers", options.callers);
   if (options?.repair) query.set("repair", options.repair);

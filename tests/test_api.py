@@ -63,7 +63,7 @@ def test_params_coerce_paths_and_validate():
     with pytest.raises(api.UsageError, match="panel"):
         api.YStrParams(input=Path("a.bam"), panel="nope")
     with pytest.raises(api.UsageError):
-        api.VcfSnpParams(input=Path("a.bam"), ploidy="1", ploidy_file=Path("p.txt"))
+        api.CallSmallParams(input=Path("a.bam"), ploidy="1", ploidy_file=Path("p.txt"))
     with pytest.raises(api.UsageError, match="microarray raw-data file"):
         api.ChipParams()
     assert api.ChipParams(list_revisions=True).input is None
@@ -416,8 +416,8 @@ def test_explicit_auto_threads_beat_config(monkeypatch):
     from wgsextract_cli.api._cli import cli_handler
 
     monkeypatch.setitem(settings, "cpu_threads", 4)
-    seen: list[api.VcfSnpParams] = []
-    handler = cli_handler(api.VcfSnpParams, seen.append)
+    seen: list[api.CallSmallParams] = []
+    handler = cli_handler(api.CallSmallParams, seen.append)
     for typed, expected in (({"threads"}, None), (set(), 4)):
         args = argparse.Namespace(input="x.bam", threads=None, _explicit_dests=typed)
         handler(args)
@@ -821,8 +821,10 @@ def test_vcf_snp_on_chrm(fake_data, tmp_path):
     if not shutil.which("bcftools"):
         pytest.skip("bcftools not found in PATH")
     bam, ref = fake_data
-    result = api.vcf.snp(
-        api.VcfSnpParams(input=bam, ref=ref, outdir=tmp_path, region="chrM", ploidy="1")
+    result = api.call.small(
+        api.CallSmallParams(
+            input=bam, ref=ref, outdir=tmp_path, region="chrM", ploidy="1"
+        )
     )
     assert_valid(result)
     vcfs = [o for o in result.outputs if o.path.endswith(".vcf.gz")]

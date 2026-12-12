@@ -14,11 +14,12 @@ from wgsextract_cli.core.utils import UsageError
 from .._params import Params, param
 from .._shared import (
     input_param,
-    optional_input_param,
+    memory_param,
     outdir_param,
     ref_param,
     threads_param,
 )
+from ..vcf_specs.shared import _vcf_input_param, _VcfFileParams
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -120,24 +121,69 @@ class MultiqcMetricsParams(Params):
 
 
 @dataclass(frozen=True, kw_only=True)
-class QcVcfParams(Params):
-    """``bcftools stats`` on a VCF as ``<vcf>.vcfstats.txt``; record, SNP and
-    indel counts and Ts/Tv are metrics. Set ``input`` or ``vcf_input``; the
-    latter wins."""
+class QcVcfParams(_VcfFileParams):
+    """Report VCF quality with bcftools, DISCVRSeq VariantQC or granite."""
 
     COMMAND = "qc vcf"
-    VCF_INPUT_OVERRIDES_INPUT = True
 
-    input: Path | None = optional_input_param("VCF file.")
-    vcf_input: Path | None = param(
-        None, help=CLI_HELP["arg_vcf_input"], path="file", doc="VCF file."
+    vcf_input: Path | None = _vcf_input_param(CLI_HELP["arg_vcf_input"])
+    engine: str = param(
+        "bcftools",
+        help="Report format: bcftools text, VariantQC HTML or granite JSON.",
+        choices=("bcftools", "variantqc", "granite"),
     )
-    outdir: Path | None = outdir_param()
+    extra_vcf: tuple[Path, ...] | None = param(
+        None,
+        help="Extra VCF for VariantQC (repeatable).",
+        metavar="FILE",
+        action="append",
+        path="file",
+    )
+    ref: Path | None = ref_param()
+    memory: str | None = memory_param()
+    pedigree: Path | None = param(
+        None,
+        help="Pedigree: VariantQC takes .ped; granite takes JSON.",
+        metavar="FILE",
+        path="file",
+    )
+    discvrseq_jar: Path | None = param(
+        None,
+        help="VariantQC JAR (default: discvrseq_jar or jar_directory).",
+        metavar="FILE",
+        path="file",
+    )
+    samples: str | None = param(
+        None,
+        help="Granite sample IDs (comma-separated; default: all).",
+    )
+    trio_errors: bool = param(
+        False,
+        help="Count Mendelian errors; needs a pedigree with parents.",
+        action="store_true",
+    )
+    granite_path: Path | None = param(
+        None,
+        help="Granite executable (default: granite_executable or PATH).",
+        metavar="FILE",
+        path="file",
+    )
 
     def __post_init__(self) -> None:
         super().__post_init__()
         if self.input is None and self.vcf_input is None:
             raise UsageError("--input is required.")
+        for name, engines in (
+            ("extra_vcf", ("variantqc",)),
+            ("discvrseq_jar", ("variantqc",)),
+            ("pedigree", ("variantqc", "granite")),
+            ("samples", ("granite",)),
+            ("trio_errors", ("granite",)),
+            ("granite_path", ("granite",)),
+        ):
+            if self.engine not in engines and getattr(self, name):
+                flag = name.replace("_", "-")
+                raise UsageError(f"--{flag} requires --engine {' or '.join(engines)}.")
 
 
 # The files of a VerifyBamID2 panel (``--svd-prefix``); .V is optional.

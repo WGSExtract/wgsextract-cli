@@ -20,7 +20,6 @@ from tests.test_clair3 import clair3_gpu as clair3_gpu
 from tests.test_clair3 import fake_clair3 as fake_clair3
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
-from wgsextract_cli.api.vcf import VcfClair3Params
 from wgsextract_cli.cli.parser import build_parser, parse_args
 from wgsextract_cli.commands.vcf import clair3
 from wgsextract_cli.core.dependencies import clear_tool_caches
@@ -58,7 +57,9 @@ def test_gpu_is_refused_where_clair3_has_no_gpu_build(
     monkeypatch.setattr(sys, "platform", host)
     monkeypatch.setattr(platform, "machine", lambda: machine)
     with pytest.raises(error, match=message):
-        run_wgsextract("vcf", "clair3", "--input", "reads.bam", "--gpu")
+        run_wgsextract(
+            "call", "small", "--caller", "clair3", "--input", "reads.bam", "--gpu"
+        )
 
 
 @pytest.fixture
@@ -140,9 +141,14 @@ def test_1101_mps_refuses_before_work_when_device_or_patch_missing(
             state if isinstance(state, str) else json.dumps(state), encoding="utf-8"
         )
     out = tmp_path / "not-created"
-    result = api.vcf.clair3(
-        VcfClair3Params(
-            input=reads.bam, ref=reads.ref, gpu=True, outdir=out, no_preflight=True
+    result = api.call.small(
+        api.CallSmallParams(
+            caller="clair3",
+            input=reads.bam,
+            ref=reads.ref,
+            gpu=True,
+            outdir=out,
+            no_preflight=True,
         ),
         check=False,
     )
@@ -171,9 +177,14 @@ def test_1877_mps_uses_bundled_model_from_its_own_environment(
     clear_tool_caches()
     reads = snp_sample(tmp_path, DORADO_RG)
     out = tmp_path / "mps-calls"
-    result = api.vcf.clair3(
-        VcfClair3Params(
-            input=reads.bam, ref=reads.ref, model=model.name, gpu=True, outdir=out
+    result = api.call.small(
+        api.CallSmallParams(
+            caller="clair3",
+            input=reads.bam,
+            ref=reads.ref,
+            model=model.name,
+            gpu=True,
+            outdir=out,
         ),
         check=False,
     )
@@ -188,7 +199,9 @@ def test_1101_mps_calls_use_streaming_not_cuda_tensors(tmp_path, mps_clair3, evi
     model = make_model(tmp_path, "my_r1041_model")
     out = tmp_path / "mps calls"
     run_wgsextract(
-        "vcf",
+        "call",
+        "small",
+        "--caller",
         "clair3",
         "--input",
         reads.bam,
@@ -228,8 +241,9 @@ def test_1106_mps_sex_partitions_handle_haploid_and_excluded_intervals(
     run_wgsextract("sample", "set", "--input", str(sample.bam), "--sex", sex)
     model = make_model(sex_par.root, "custom")
     out = sex_par.root / "mps-sex-calls"
-    result = api.vcf.clair3(
-        VcfClair3Params(
+    result = api.call.small(
+        api.CallSmallParams(
+            caller="clair3",
             input=sample.bam,
             ref=sample.ref,
             outdir=out,
@@ -261,8 +275,9 @@ def test_1106_mps_sex_partitions_handle_haploid_and_excluded_intervals(
 @needs_tools("samtools", "bcftools", "tabix")
 def test_1106_cuda_still_rejects_haploid_sex_partitions(sex_par, clair3_gpu):
     run_wgsextract("sample", "set", "--input", str(sex_par.bam), "--sex", "Male")
-    result = api.vcf.clair3(
-        VcfClair3Params(
+    result = api.call.small(
+        api.CallSmallParams(
+            caller="clair3",
             input=sex_par.bam,
             ref=sex_par.ref,
             outdir=sex_par.root / "cuda-calls",
@@ -305,8 +320,9 @@ else:
     # A foreign CPU launcher is deliberately old. It must not force CRAM staging.
     python_tool(mps_clair3.tool.parent, "run_clair3.sh", 'print("Clair3 v2.0.4")')
     clear_tool_caches()
-    result = api.vcf.clair3(
-        VcfClair3Params(
+    result = api.call.small(
+        api.CallSmallParams(
+            caller="clair3",
             input=reads.cram,
             ref=reads.ref,
             model=choice,

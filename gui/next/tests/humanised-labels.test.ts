@@ -137,8 +137,7 @@ test("#2282: every API op, catalog op and opLabels entry has a humanised label i
   }
 
   setLocale("en");
-  assert.equal(jobTitle({ op: "vcf/snp" }), "Call SNPs");
-  assert.equal(operationLabel("vcf/indel"), "Call indels");
+  assert.equal(jobTitle({ op: "call/small" }), "Variant calling");
 });
 
 test("#2282: every API schema field has a humanised label in all locales", (t) => {

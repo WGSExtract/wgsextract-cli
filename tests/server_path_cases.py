@@ -26,7 +26,7 @@ _BASE_REQUESTS: dict[str, dict[str, Any]] = {
     # Each needs one thing to do.
     "fastq/merge": {"input": _FILE, "merge_lanes": True},
     "reads/split": {"input": _FILE, "split_pairs": True},
-    "extract/custom": {"region": "chrM"},
+    "reads/extract": {"region": "chrM"},
     "reads/subset": {"fraction": 0.5},
     "extract/region": {"formats": "bam"},
     "info/chip": {"input": _FILE},
@@ -181,10 +181,7 @@ _PET_ANALYZE_PATHS = [
 ]
 
 
-_CALLER_OPS = (
-    "call/cnv", "call/sv", "vcf/freebayes", "vcf/gatk",
-    "vcf/deepvariant", "vcf/clair3", "call/phase",
-)  # fmt: skip
+_CALLER_OPS = ("call/cnv", "call/sv", "call/small", "call/phase")
 _CALLER_PATHS = [
     (op, item)
     for op in _CALLER_OPS
@@ -195,7 +192,7 @@ _CALLER_PATHS = [
 
 _REPAIR_PATHS = [
     (op, item)
-    for op in ("reads/repair", "repair/ftdna-vcf")
+    for op in ("reads/repair", "vcf/repair")
     for item in find(op).fields()
     if item.spec.path or item.spec.may_name_file
 ]
@@ -252,7 +249,19 @@ _METHYLATION_PATHS = [
 # Each backend's region list: DeepVariant splits on whitespace, Parabricks
 # (deepvariant/gatk --gpu) and GATK on commas.
 _REGION_LISTS = [
-    ("vcf/deepvariant", {}, " "),
-    ("vcf/deepvariant", {"gpu": True}, ","),
-    ("vcf/gatk", {}, ","),
+    (
+        "call/small",
+        {
+            "caller": "deepvariant",
+        },
+        " ",
+    ),
+    ("call/small", {"caller": "deepvariant", "gpu": True}, ","),
+    (
+        "call/small",
+        {
+            "caller": "gatk",
+        },
+        ",",
+    ),
 ]

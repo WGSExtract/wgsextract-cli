@@ -81,11 +81,15 @@ def test_config_and_run_specific_disable_override(monkeypatch):
     from wgsextract_cli.core.config import settings
 
     monkeypatch.setitem(settings, "keep_awake", True)
-    args, _ = parse_args(*build_parser(), ["extract", "ydna-bam"])
+    args, _ = parse_args(*build_parser(), ["reads", "extract", "--region", "y"])
     assert args.keep_awake is True
-    args, _ = parse_args(*build_parser(), ["--no-keep-awake", "extract", "ydna-bam"])
+    args, _ = parse_args(
+        *build_parser(), ["--no-keep-awake", "reads", "extract", "--region", "y"]
+    )
     assert args.keep_awake is False
-    args, _ = parse_args(*build_parser(), ["extract", "ydna-bam", "--no-keep-awake"])
+    args, _ = parse_args(
+        *build_parser(), ["reads", "extract", "--region", "y", "--no-keep-awake"]
+    )
     assert args.keep_awake is False
 
 
@@ -108,8 +112,10 @@ def test_tiny_extract_succeeds_with_unavailable_inhibitor(tmp_path, monkeypatch)
     # Only the inhibitor launch is unavailable; actual samtools still executes.
     main(
         [
+            "reads",
             "extract",
-            "ydna-bam",
+            "--region",
+            "y",
             "--input",
             bam,
             "--outdir",

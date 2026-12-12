@@ -17,7 +17,7 @@ const variantJob = (op, properties = {}) => ({
 const ops = [
   job("info"),
   job("reads/repair"),
-  job("repair/ftdna-vcf"),
+  job("vcf/repair"),
   job("reads/unsort"),
   job("reads/unindex"),
   variantJob("vcf/compress", { output: path }),
@@ -620,7 +620,7 @@ test("#2301: task operations default to the linked file's primary input", { time
   await source.getByText(vcf.name, { exact: true }).waitFor();
 
   await page.goto(`${url}/next/task/ftdna-repair/${linkedVcf}`);
-  await selected("repair/ftdna-vcf").waitFor();
+  await selected("vcf/repair").waitFor();
   await source.getByText(vcf.name, { exact: true }).waitFor();
 
   await page.goto(`${url}/next/task/check/${linkedVcf}?tool=sort-index`);

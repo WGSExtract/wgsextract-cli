@@ -36,7 +36,7 @@ deepvariant_image = "my-local-native-image@sha256:..."
 Calling uses the normal command and flags, for example:
 
 ```bash
-wgsextract vcf deepvariant -i sample.bam --ref reference.fna -r chr20 -t 16 -o results
+wgsextract call small --caller deepvariant -i sample.bam --ref reference.fna -r chr20 -t 16 -o results
 ```
 
 Both Docker's engine architecture and the image's `linux/arm64` metadata are
@@ -77,7 +77,7 @@ put it on `PATH`, and name the weights folder in
 deepvariant_weights = "/path/to/wgse-deepvariant-weights-1.10.0-wgs"
 ```
 
-`vcf deepvariant` then runs it instead of Docker, through the same resumable
+`call small --caller deepvariant` then runs it instead of Docker, through the same resumable
 stages (an interrupted make_examples reruns in full). Before each run it checks
 the build's version and every weight file against its published SHA-256, and
 stops with the setup steps if either is wrong. Only the WGS model is
@@ -88,7 +88,7 @@ x86 image's rANS bug). call_variants' GPU batch follows the Mac's memory, so
 16 GB Macs fit. To use the Docker image below even with `wgse-deepvariant`
 installed, set `deepvariant_native = "off"`.
 
-Without it, Docker Desktop on Apple Silicon runs a Linux aarch64 VM, so `vcf deepvariant`
+Without it, Docker Desktop on Apple Silicon runs a Linux aarch64 VM, so `call small --caller deepvariant`
 takes the same native path there: the default image is the one above, and the
 engine and image architectures are checked the same way. Google's
 `google/deepvariant` image is linux/amd64 only; under Docker Desktop's x86-64
@@ -97,7 +97,7 @@ the first stage, so an amd64 image is refused before any input is prepared.
 This holds under Rosetta too: Apple Silicon is detected from the Mac
 (`sysctl hw.optional.arm64`), and on every path the image's architecture is
 checked against the Docker engine's.
-Without `wgse-deepvariant` or a native image, use `vcf clair3` for ONT reads, `vcf snp`/`vcf indel`
+Without `wgse-deepvariant` or a native image, use `call small --caller clair3` for ONT reads, `call small`/`call small --variants indel`
 for short reads, or an x86-64 host.
 
 `build.sh` runs only on Linux aarch64: build there and move the image with
@@ -246,7 +246,7 @@ single diagnostic runs, not new full-genome or repeat-median speed claims.
 Use the CPU-only, opt-in forwarding option:
 
 ```bash
-wgsextract vcf deepvariant -i sample.bam --ref reference.fna \
+wgsextract call small --caller deepvariant -i sample.bam --ref reference.fna \
     --batch-size 256 -t 8 -o results
 ```
 

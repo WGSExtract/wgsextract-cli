@@ -57,6 +57,12 @@ ENTRIES: dict[str, CommandHelp] = {
         "<input stem>_subset.bam (+ .bai).",
         "wgsextract reads subset --input sample.cram --fraction 0.1",
     ),
+    "reads extract": _h(
+        "A BAM for the selected reads; --region unmapped --fastq also writes FASTQs.",
+        "wgsextract reads extract --input sample.cram --region ymt",
+        "wgsextract reads extract --input sample.cram --region chr17:43044295-43125483",
+        "wgsextract reads extract --input sample.cram --gene BRCA1",
+    ),
     "reads repair": _h(
         "<input stem>_repaired.bam (+ .bai), or the --output path.",
         "wgsextract reads repair --input ftdna.bam",

@@ -49,7 +49,7 @@ def test_1244_bam_of_a_build_without_a_ploidy_preset_is_refused(
 ):
     """#1244: a BAM of an unrecognised build was called with GRCh37's ploidy,
     and a T2T one with GRCh38's, whose PAR coordinates aren't CHM13's. Like
-    `vcf snp`, `annotate vep` refuses both and names the fix; a ploidy file runs."""
+    `call small`, `annotate vep` refuses both and names the fix; a ploidy file runs."""
     fake_vep.install(tool="vep-rs")
     _vep_rs_caches(tmp_path, "T2T-CHM13v2.0" if build == "t2t" else "GRCh38")
     fasta, bam = (

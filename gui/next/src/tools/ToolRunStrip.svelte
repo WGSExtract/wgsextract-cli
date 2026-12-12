@@ -4,6 +4,7 @@
   import { fraction, type Job, type JobsApi } from "../jobs/api.ts";
   import { getProgressClaims } from "../jobs/progress-claims.svelte.ts";
   import { duration, elapsed, jobHref, percent } from "../jobs/format.ts";
+  import { savedRecipeSelector, savedRecipeSlug } from "../jobs/details.ts";
   import { resultHeadline } from "../jobs/result-headline.ts";
   import JobLog from "../jobs/JobLog.svelte";
   import JobCommand from "../jobs/JobCommand.svelte";
@@ -56,6 +57,8 @@
   const forceNote = $derived(yResultForceNote(current));
   const stopped = $derived(current?.status === "cancelled");
   const interrupted = $derived(current?.status === "interrupted");
+  const receiptSlug = $derived((current && savedRecipeSlug(current)) ?? slug);
+  const receiptSelector = $derived(current && savedRecipeSelector(current));
   const savedSeconds = $derived(current?.result?.provenance?.elapsed_s);
   const finishedTime = $derived(
     current?.finished && timeRunning
@@ -188,7 +191,7 @@
   {:else if current.status === "succeeded"}
     <button class="ui-button" type="button" onclick={edit}>{message("next.ui.tools.toolRunStrip.edit-inputs")}</button>
     <button class="ui-button" type="button" onclick={again}>{message("next.ui.tools.toolRunStrip.run-again")}</button>
-    <a class="ui-button" data-kind="primary" href={readerHref(op, id, slug) ?? jobHref(id)}>
+    <a class="ui-button" data-kind="primary" href={readerHref(op, id, receiptSlug, receiptSelector) ?? jobHref(id)}>
       {historic ? message("next.ui.tools.toolRunStrip.view-anyway") : message("next.ui.tools.toolRunStrip.view-result")}
     </a>
   {:else}

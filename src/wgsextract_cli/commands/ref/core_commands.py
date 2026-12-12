@@ -418,6 +418,7 @@ def run_library_list(params: RefLibraryListParams) -> None:
                 "n_counts": bool(reflib_dir)
                 and status != "missing"
                 and has_ref_ns(g["final"], reflib_dir),
+                "y_par_masked": g.get("y_par_masked"),
                 "vep_cache": vep_labels[-1] is not None,
             }
         )
@@ -443,6 +444,10 @@ def run_library_list(params: RefLibraryListParams) -> None:
     human_output(rule)
     for row, vep in zip(genomes, vep_labels, strict=True):
         details = ["N-counts"] if row["n_counts"] else []
+        if row["y_par_masked"] is True:
+            details.append("Y-PAR masked")
+        elif row["y_par_masked"] is False:
+            details.append("Y-PAR unmasked")
         if vep:
             details.append(vep)
         human_output(

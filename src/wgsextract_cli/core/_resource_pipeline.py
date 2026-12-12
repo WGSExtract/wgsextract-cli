@@ -70,7 +70,7 @@ def estimate_resources(
     serial fallback); None conservatively infers it from the reference index.
     ``alignment_header`` helps budget full headers without launching metadata
     tools in this read-only API. ``reference_evidence`` adds the disk of
-    ``vcf snp``/``vcf indel``'s gVCF and its per-contig parts, GATK's gVCF
+    ``call small``/``call small --variants indel``'s gVCF and its per-contig parts, GATK's gVCF
     and its partition copies, or DeepVariant's gVCF and the memory and work
     it takes.
 

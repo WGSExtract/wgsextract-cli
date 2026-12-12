@@ -14,7 +14,7 @@ const excludedFlags = new Set(["--list", "--list-presets", "--status", "--dry-ru
 export const forceFlags = new Set(["--force", "--no-resume", "--restart", "--force-extract", "--force-step", "--force-steps"]);
 const commandsSupportingForce = new Set(["qc multiqc", "annotate vep"]);
 const commandsSupportingRestart = new Set([
-    "reads realign", "analyze comprehensive", "annotate chain", "vcf deepvariant",
+    "reads realign", "analyze comprehensive", "annotate chain",
 ]);
 
 /** Flags that do not change which logical analysis result a command produces. */
@@ -48,7 +48,7 @@ const primaryKindSuffixes: readonly (readonly string[])[] = [
 ];
 const differentiatingServerParams = new Set([
     "detailed", "input2", "conflict", "output", "with_bins", "bins", "by", "region", "gene", "genes", "preset", "formats",
-    "poz", "ybrowse", "export", "filter", "expr", "sample", "build", "table_format", "fraction", "mode", "caller", "model", "panel",
+    "poz", "ybrowse", "export", "filter", "expr", "sample", "build", "table_format", "fraction", "mode", "caller", "variants", "engine", "model", "panel",
 ]);
 
 export interface ParsedInvocation {
@@ -88,7 +88,7 @@ export async function actionWithForce(action: ActionSpec, context: CommandContex
 function forceModeForArgs(args: string[]): "force" | "restart" | undefined {
     const two = args.slice(0, 2).join(" ");
     const one = args[0] ?? "";
-    if (commandsSupportingRestart.has(two) || commandsSupportingRestart.has(one)) return "restart";
+    if ((two === "call small" && args[args.indexOf("--caller") + 1] === "deepvariant") || commandsSupportingRestart.has(two) || commandsSupportingRestart.has(one)) return "restart";
     if (commandsSupportingForce.has(two) || commandsSupportingForce.has(one)) return "force";
     return undefined;
 }

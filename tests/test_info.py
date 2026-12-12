@@ -67,7 +67,8 @@ def info_env(tmp_path, monkeypatch):
         "wgsextract_cli.core.variant_files.get_file_version", lambda _p: "BAM"
     )
     monkeypatch.setattr(
-        "wgsextract_cli.core.variant_files.resolve_reference", lambda ref, _md5: ref
+        "wgsextract_cli.core.variant_files.resolve_reference",
+        lambda ref, _md5, **_k: ref,
     )
     return sample, calls
 
@@ -226,7 +227,7 @@ def test_reference_name_counts_only_for_a_fasta_the_user_named(info_env, monkeyp
     # The library search picked an hg19 FASTA; that says nothing about the input.
     monkeypatch.setattr(
         "wgsextract_cli.core.variant_files.resolve_reference",
-        lambda _ref, _md5: "/library/genomes/hg19.fa.gz",
+        lambda _ref, _md5, **_k: "/library/genomes/hg19.fa.gz",
     )
     assert "Unknown, 1 SNs" in _run_info(sample, "info")
 
@@ -243,7 +244,7 @@ def test_json_reports_the_library_resolved_reference(info_env, monkeypatch, caps
     fasta.write_bytes(b"")
     monkeypatch.setattr(
         "wgsextract_cli.core.variant_files.resolve_reference",
-        lambda _ref, _md5: str(fasta),
+        lambda _ref, _md5, **_k: str(fasta),
     )
     argv = ["wgsextract-cli", "info", "--json", "--input", str(sample)]
     with patch.object(sys, "argv", argv):

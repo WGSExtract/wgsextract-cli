@@ -3,19 +3,21 @@ import test from "node:test";
 import { collectParams, groupedFields, type InputSchema } from "../src/tools/schema.ts";
 import { compatibleFile, fileInferenceKey, primaryInputs, repairDraft, repairTarget } from "../src/tools/context.ts";
 import type { GenomeFile, Person } from "../src/library.ts";
-import { catalog } from "../src/tools/catalog.ts";
+import { catalog, recipeReceiptHref } from "../src/tools/catalog.ts";
+import { toolTaskHref } from "../src/tasks/routes.ts";
 import {
   initialRecipeDrafts,
   normalizeRecipeParams,
   recipeErrors,
   recipeFor,
+  regionErrors,
   resolveRows,
   scoresOp,
 } from "../src/tools/recipes.ts";
 import { acceptsPath, addSources, linkedSources, peopleFor, sourceRule } from "../src/tools/multi-sources.ts";
 import { libraryPedigree } from "../src/tools/pedigree.ts";
 import { chromosomeRows, ystrRows } from "../src/tools/compact-results.ts";
-import { savedToolProblems } from "../src/tools/form-validation.ts";
+import { prepareToolCheck, savedToolProblems } from "../src/tools/form-validation.ts";
 
 const paths = { type: "array", items: { type: "string", format: "path" } };
 const relate = sourceRule("ancestry/relate", { properties: { inputs: paths } });
@@ -274,7 +276,7 @@ test("#2062: prefill distinguishes source alignments, calls and optional FASTQ o
   assert.equal(compatibleFile(file("CRAM"), "reads/align", "r2"), false);
   assert.equal(field("reads/realign", "BAM", alignment), "input");
   assert.equal(field("reads/realign", "FASTQ", alignment), undefined);
-  assert.equal(field("vcf/deepvariant", "CRAM"), "input");
+  assert.equal(field("call/small", "CRAM"), "input");
   assert.equal(field("call/phase", "VCF", imputation), undefined);
   assert.equal(field("call/mt", "BAM"), "input");
   assert.equal(field("call/y", "VCF"), undefined);
@@ -307,7 +309,7 @@ test("#1992: catalog operations keep required inputs accessible even when a serv
       allow_large_download: { type: "boolean" },
     },
   };
-  const [future] = resolveRows(description, recipeFor("vcf/deepvariant", "deepvariant"));
+  const [future] = resolveRows(description, recipeFor("call/small", "deepvariant"));
   assert.equal(future?.name, "future_input");
   assert.equal(future?.advanced, false);
   assert.ok(!resolveRows(description).some(({ name }) => name === "network" || name === "allow_large_download"));
@@ -515,4 +517,97 @@ test("#2176: unsorted VCF repair plans queue vcf/sort with new_copy and route pr
     })?.title,
     "This VCF needs to be sorted before it can be indexed"
   );
+});
+
+test("VCF quality forms omit options that belong to a different engine", () => {
+  assert.ok(inactiveFields("qc/vcf", {}).includes("pedigree"));
+  assert.deepEqual(inactiveFields("qc/vcf", { engine: "variantqc" }), ["samples", "trio_errors"]);
+  assert.deepEqual(inactiveFields("qc/vcf", { engine: "granite" }), ["extra_vcf", "ref", "memory"]);
+});
+
+test("small-caller forms leave out options for the other callers", () => {
+  const deepvariant = inactiveFields("call/small", { caller: "deepvariant" });
+  assert.ok(deepvariant.includes("scatter") && deepvariant.includes("variants"));
+  assert.ok(!deepvariant.includes("checkpoint") && !deepvariant.includes("gpu"));
+  const freebayes = inactiveFields("call/small", { caller: "freebayes" });
+  assert.ok(freebayes.includes("gpu") && freebayes.includes("reference_evidence"));
+});
+
+test("live receipt links honor supported tool slugs", () => {
+  assert.equal(
+    recipeReceiptHref("reads/extract", "job", "yfull"),
+    toolTaskHref("yfull", { op: "reads/extract", receipt: "job" })
+  );
+  assert.equal(
+    recipeReceiptHref("call/small", "job", "deepvariant"),
+    toolTaskHref("deepvariant", { op: "call/small", receipt: "job" })
+  );
+  assert.equal(
+    recipeReceiptHref("call/small", "job", "yfull"),
+    toolTaskHref("call-variants", { op: "call/small", receipt: "job" })
+  );
+});
+
+test("saved selectors seed modes without their own tool slug", () => {
+  assert.deepEqual(initialRecipeDrafts("call/small", "call-variants", "indel"), { variants: "indel" });
+  assert.deepEqual(initialRecipeDrafts("qc/vcf", "vcf-quality", "granite"), { engine: "granite" });
+  assert.deepEqual(initialRecipeDrafts("qc/vcf", "vcf-quality", "variantqc"), { engine: "variantqc" });
+  assert.deepEqual(initialRecipeDrafts("qc/vcf", "vcf-quality", "indel"), {});
+});
+
+test("#2181: literal_region satisfies custom extraction without sending both region fields", () => {
+  const details = {
+    op: "reads/extract",
+    kind: "job" as const,
+    summary: "Extract reads",
+    params: {
+      properties: {
+        input: { type: "string", format: "path" },
+        region: { type: "string" },
+        literal_region: { type: "string" },
+        gene: { type: "string" },
+      },
+      required: ["input"],
+    },
+  };
+  const base = {
+    op: "reads/extract",
+    slug: "region",
+    details,
+    inactive: [],
+    hasMate: false,
+    paired: false,
+    multiSelected: [],
+    familyOption: false,
+    useLibraryPed: false,
+    familyRecords: [],
+    regionChooser: true,
+    regionGene: true,
+    hasPanelScope: false,
+    regionMode: "coordinates" as const,
+    requirePair: false,
+    aadr2mInstalled: true,
+    trioCount: 0,
+    repair: null,
+  };
+
+  const literalOnly = prepareToolCheck({
+    ...base,
+    drafts: { input: "/allowed/sample.bam", region: "", literal_region: "unmapped" },
+    regionValue: "",
+  });
+  assert.deepEqual(literalOnly.problems, {});
+  assert.equal(literalOnly.params.literal_region, "unmapped");
+  assert.equal(literalOnly.params.region, undefined);
+
+  const bothFilled = prepareToolCheck({
+    ...base,
+    drafts: { input: "/allowed/sample.bam", region: "chr1:1-100", literal_region: "unmapped" },
+    regionValue: "chr1:1-100",
+  });
+  assert.ok(bothFilled.problems.literal_region);
+
+  assert.ok(regionErrors("coordinates", { region: "", literal_region: "" }).region);
+  assert.deepEqual(regionErrors("coordinates", { region: "", literal_region: "unmapped" }), {});
+  assert.ok(regionErrors("coordinates", { region: "chr1:1-100", literal_region: "unmapped" }).literal_region);
 });

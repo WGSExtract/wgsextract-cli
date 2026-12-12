@@ -3,12 +3,12 @@
 Older FamilyTreeDNA (FTDNA) Big Y `variants.vcf` files write expressions such
 as `DP=1` or `QUAL=12.5` in the FILTER column. VCF allows only IDs there, each
 declared by a `##FILTER` header line, so bcftools, VEP and other tools reject or
-misread those records. `wgsextract repair ftdna-vcf` rewrites the column into
+misread those records. `wgsextract vcf repair --source ftdna` rewrites the column into
 declared IDs that keep the failure's meaning:
 
 ```sh
-wgsextract repair ftdna-vcf --input variants.vcf        # writes WGSEv6/variants_repaired.vcf
-bcftools view variants.vcf | wgsextract repair ftdna-vcf > fixed.vcf
+wgsextract vcf repair --source ftdna --input variants.vcf        # writes WGSEv6/variants_repaired.vcf
+bcftools view variants.vcf | wgsextract vcf repair --source ftdna > fixed.vcf
 ```
 
 The repair runs offline and needs no reference data. It reads plain, gzipped or
