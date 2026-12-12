@@ -231,7 +231,6 @@ _OPERATION_GROUPS: dict[str, Callable[[], ModuleType]] = {
     "raw": lambda: import_module("wgsextract_cli.api.raw"),
     "reads": lambda: import_module("wgsextract_cli.api.reads"),
     "ref": lambda: import_module("wgsextract_cli.api.ref"),
-    "repair": lambda: import_module("wgsextract_cli.api.repair"),
     "report": lambda: import_module("wgsextract_cli.api.report"),
     "sample": lambda: import_module("wgsextract_cli.api.sample"),
     "sign": lambda: import_module("wgsextract_cli.api.sign"),
