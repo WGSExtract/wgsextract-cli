@@ -549,6 +549,65 @@ def test_cli_missing_input_still_gets_a_failed_card(tmp_path):
     assert "Failed" in html and str(tmp_path) not in html
 
 
+def test_lineage_cards_include_public_tree_links():
+    y_result = results.CommandResult(command="lineage y", status="ok")
+    y_result.add_metrics(haplogroup="R-M269", haplogroup_marker="M269")
+    y_html = result_card.render_card(y_result)
+    assert 'data-lineage-link href="https://www.yfull.com/tree/M269/"' in y_html
+    assert (
+        'data-lineage-link href="https://hras.yseq.net/?dna_type=y&amp;hg=M269"'
+        in y_html
+    )
+    assert (
+        'data-lineage-link href="https://discover.familytreedna.com/y-dna/M269/tree"'
+        in y_html
+    )
+
+    mt_result = results.CommandResult(command="lineage mt", status="ok")
+    mt_result.add_metrics(haplogroup="H1a+152")
+    mt_html = result_card.render_card(mt_result)
+    assert 'data-lineage-link href="https://www.yfull.com/mtree/H1a%2B152/"' in mt_html
+    assert (
+        'data-lineage-link href="https://hras.yseq.net/?dna_type=mt&amp;hg=H1a%2B152"'
+        in mt_html
+    )
+    assert (
+        'data-lineage-link href="https://discover.familytreedna.com/mtdna/H1a%2B152/tree"'
+        in mt_html
+    )
+
+    multi_y = results.CommandResult(command="lineage y", status="ok")
+    multi_y.set_details(
+        {
+            "tree_calls": [
+                {
+                    "id": "yfull",
+                    "name": "YFull YTree",
+                    "version": "14.06.0",
+                    "haplogroup": "R-M269",
+                    "haplogroup_marker": "M269;PF6517;etc.",
+                    "qc_score": "0.99",
+                },
+                {
+                    "id": "ftdna",
+                    "name": "FamilyTreeDNA Y-DNA Haplotree",
+                    "version": "2026-03-26",
+                    "haplogroup": "R-U106",
+                    "haplogroup_marker": "U106",
+                    "qc_score": "0.98",
+                },
+            ]
+        }
+    )
+    multi_y_html = result_card.render_card(multi_y)
+    assert "Haplogroups by tree" in multi_y_html
+    assert 'data-lineage-link href="https://www.yfull.com/tree/M269/"' in multi_y_html
+    assert (
+        'data-lineage-link href="https://discover.familytreedna.com/y-dna/U106/tree"'
+        in multi_y_html
+    )
+
+
 def test_a_successful_retry_retires_the_failed_card(tmp_path):
     """PR #1143 review: after a failed attempt, the successful retry removed
     the failed manifest but left its "Failed" card."""

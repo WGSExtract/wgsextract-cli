@@ -343,6 +343,10 @@ export function localizationLabels(table: StringMap = {}) {
         resultUsageTitle: table["app.result.usage.title"] ?? "Check the selected options",
         resultTroubleshootingTitle: table["app.result.troubleshooting.title"] ?? "Troubleshooting guide",
         resultTroubleshootingOpenError: table["app.result.troubleshooting.openError"] ?? "Could not open the troubleshooting guide",
+        resultLineageLinkConfirmTitle: table["app.result.lineageLink.confirmTitle"] ?? "Open external public tree?",
+        resultLineageLinkConfirmMessage: table["app.result.lineageLink.confirmMessage"] ?? "This opens %{host} in your browser and sends the predicted haplogroup or marker %{value} in the URL (%{url}). No other sample data is sent.",
+        resultLineageLinkConfirmCancel: table["app.result.lineageLink.confirmCancel"] ?? "Cancel",
+        resultLineageLinkConfirmOpen: table["app.result.lineageLink.confirmOpen"] ?? "Open link",
         resultMissingDependencyTitle: table["app.result.missingDependency.title"] ?? "A required tool is not installed",
         resultOpenSetupTitle: table["app.result.openSetup.title"] ?? "Open Setup",
         resultCardTitle: table["app.result.card.title"] ?? "Result card",
@@ -458,7 +462,7 @@ function localizeSetting(setting: ConfigSetting, table: StringMap): ConfigSettin
     };
 }
 function localizeOption(option: ControlOption, table: StringMap): ControlOption {
-    return localizeFields(option, table, ["title", "group", "category", "groupTooltip", "categoryTooltip", "disabledTooltip"]);
+    return localizeFields(option, table, ["title", "tooltip", "group", "category", "groupTooltip", "categoryTooltip", "disabledTooltip"]);
 }
 /** Replaces each string field that names a string-table key with its translation. */
 function localizeFields<Record extends object>(record: Record, table: StringMap, fields: readonly string[]): Record {

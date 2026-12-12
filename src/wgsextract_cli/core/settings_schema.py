@@ -425,7 +425,7 @@ class Settings:
     y_tree: str | None = setting(
         None,
         "Y haplogroup tree for `lineage y`: yfull (default), "
-        "yfull_v10, ftdna, isogg or a [y_trees] id",
+        "ftdna, isogg or a [y_trees] id",
     )
     # Each tree's own fields are checked when the tree is used.
     y_trees: Mapping[str, Mapping[str, Any]] | None = setting(

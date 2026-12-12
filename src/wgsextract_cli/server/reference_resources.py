@@ -2,6 +2,7 @@
 
 import re
 from pathlib import Path
+from typing import Any
 
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api._ref_genomes import RefTestGenomeParams, mygenomes_library_for
@@ -27,8 +28,10 @@ from wgsextract_cli.api._specs.ref import (
     RefBootstrapParams,
     RefCytobandsParams,
     RefGeneMapParams,
+    RefHaplogrepParams,
     RefMicroarrayTargetsParams,
     RefRegulatoryParams,
+    RefYleafParams,
 )
 from wgsextract_cli.api._specs.vep import VepDownloadParams
 from wgsextract_cli.core.ref_library.layout import download_path, downloads_dir
@@ -131,6 +134,21 @@ def resource_download_files(params: Params) -> list[tuple[str, Path]]:
 
         return [
             (SOURCE_URL, params.library() / "ybrowse" / "hg38" / Path(SOURCE_URL).name)
+        ]
+    if isinstance(params, RefYleafParams) and not params.delete:
+        return [(asset.url, asset.archive) for asset in _ref_yleaf_assets(params)]
+    if isinstance(params, RefHaplogrepParams) and not params.delete:
+        from wgsextract_cli.core import haplogrep_trees
+
+        mt_library = params.library()
+        return [
+            (
+                haplogrep_trees.MANIFEST["trees"][tree_id]["url"],
+                haplogrep_trees.tree_archive_path(
+                    haplogrep_trees.tree_location(tree_id, mt_library)
+                ),
+            )
+            for tree_id in haplogrep_trees.TREE_IDS
         ]
     if isinstance(params, VepDownloadParams):
         return _vep_files(params)
@@ -277,7 +295,32 @@ def resource_licences(params: Params, files: list[tuple[str, Path]]) -> list[str
             "UCSC Chain Files: free for non-commercial use by independent researchers "
             "and nonprofit organizations; any other use needs a commercial licence from UCSC"
         )
+    elif isinstance(params, RefYleafParams):
+        found.extend(
+            licence for asset in _ref_yleaf_assets(params) for licence in asset.licenses
+        )
+    elif isinstance(params, RefHaplogrepParams):
+        from wgsextract_cli.core import haplogrep_trees
+
+        for tree_id in haplogrep_trees.TREE_IDS:
+            licence = haplogrep_trees.MANIFEST["trees"].get(tree_id, {}).get("license")
+            found.append(str(licence) if licence else "licence: see source")
     return list(dict.fromkeys(found))
+
+
+def _ref_yleaf_assets(params: RefYleafParams) -> list[Any]:
+    from wgsextract_cli.ydna.yleaf_native import trees
+
+    library = params.library()
+    builds = (params.build,) if params.build else trees.BUILDS
+    seen: dict[str, trees.TreeDownloadAsset] = {}
+    for tree_id in trees.TREE_IDS:
+        for build in builds:
+            for asset in trees.tree_download_assets(
+                tree_id, build, library, use_panel=True
+            ):
+                seen.setdefault(asset.url, asset)
+    return list(seen.values())
 
 
 def _vep_files(params: VepDownloadParams) -> list[tuple[str, Path]]:
@@ -336,6 +379,23 @@ def resource_transfer_size(params: Params, files: list[tuple[str, Path]]) -> int
         from wgsextract_cli.core import regulatory_data
 
         return regulatory_data.SIZE
+    if isinstance(params, RefYleafParams):
+        assets = _ref_yleaf_assets(params)
+        if not assets or any(
+            type(asset.size) is not int or asset.size <= 0 for asset in assets
+        ):
+            return None
+        return sum(asset.size for asset in assets if asset.size is not None) or None
+    if isinstance(params, RefHaplogrepParams):
+        from wgsextract_cli.core import haplogrep_trees
+
+        total_mt = 0
+        for tree_id in haplogrep_trees.TREE_IDS:
+            size = haplogrep_trees.MANIFEST["trees"].get(tree_id, {}).get("size")
+            if type(size) is not int or size <= 0:
+                return None
+            total_mt += size
+        return total_mt or None
     if isinstance(params, ExampleGenomeDownloadParams):
         sizes = []
         for example in _select_examples(params.example_ids, params.all, params.tag):

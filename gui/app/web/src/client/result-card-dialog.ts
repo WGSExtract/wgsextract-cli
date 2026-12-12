@@ -112,6 +112,7 @@ function showCard(card: ResultCard, labels: Labels, onRerun?: () => void) {
     // Focus moves between header buttons and the card's own controls (its Metrics summary), and wraps at
     // either end; with the card focused, the arrow keys scroll it. Escape closes from both.
     const onKey = (event: KeyboardEvent) => {
+        if (document.querySelector("dialog[data-lineage-link-confirmation][open]")) return;
         if (event.key === "Escape") {
             event.preventDefault();
             finish();
@@ -142,6 +143,7 @@ function showCard(card: ResultCard, labels: Labels, onRerun?: () => void) {
     const cardStops = () => [...(frameDocument()?.querySelectorAll<HTMLElement>("summary, a[href], button, [tabindex]:not([tabindex='-1'])") ?? [])];
     const lastCardStop = () => cardStops().at(-1);
     const onCardKey = (event: KeyboardEvent) => {
+        if (document.querySelector("dialog[data-lineage-link-confirmation][open]")) return;
         if (event.key === "Escape") {
             event.preventDefault();
             finish();

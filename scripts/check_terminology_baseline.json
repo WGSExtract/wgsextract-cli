@@ -8,5 +8,8 @@
   },
   "docs/microarray.md": {
     "generic-kit": 5
+  },
+  "gui/examples/WGSExtract/strings/strings.en.toml": {
+    "app-plumbing-terms": 28
   }
 }
