@@ -1,4 +1,5 @@
 import contextlib
+import gzip
 import logging
 import subprocess
 import tempfile
@@ -23,6 +24,7 @@ from wgsextract_cli.core.alignment.publication import (
     staged_alignment_output,
 )
 from wgsextract_cli.core.alignment.sambamba import run_sam_index
+from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.atomic_output import atomic_outputs_enabled
 from wgsextract_cli.core.command_messages.extract import LOG_MESSAGES
 from wgsextract_cli.core.dependency_checks import (
@@ -173,6 +175,31 @@ def require_reference(
     return resolved_ref
 
 
+def _bed_has_intervals(path: str) -> bool:
+    """Whether ``path`` contains at least one BED interval line.
+
+    ``samtools view -M -L`` aborts on an empty region list, whereas linear
+    ``-L`` writes an empty BAM.
+    """
+    opener = gzip.open if path.lower().endswith(".gz") else open
+    try:
+        with opener(path, "rt", encoding="utf-8", errors="replace") as lines:
+            for line in lines:
+                stripped = line.strip()
+                if stripped and not stripped.startswith(("#", "track", "browser")):
+                    return True
+    except OSError:
+        return False
+    return False
+
+
+def _bed_multi_args(input_path: str, bed: str | None) -> list[str]:
+    """``["-M"]`` when a BED-only ``samtools view -L`` can seek via the index."""
+    if bed and alignment_index(input_path) is not None and _bed_has_intervals(bed):
+        return ["-M"]
+    return []
+
+
 def _extract_regions(
     base: BaseArgs,
     input_path: str,
@@ -196,9 +223,16 @@ def _extract_regions(
         # Several regions are read one after another in the order given, so
         # out-of-order ones write an unsorted BAM and overlapping ones repeat
         # reads (#434). The multi-region iterator (-M) sorts and merges them.
-        # Not with -L: -M would take the union of the BED and the regions
-        # instead of the BED's reads within them.
-        multi = ["-M"] if len(regions) > 1 and not bed else []
+        # Not with both -L and positional regions: -M would take the union of
+        # the BED and the regions instead of the BED's reads within them. With
+        # -L alone on an indexed input, -M seeks through the index instead of
+        # linear-scanning the whole alignment (#2653).
+        if bed and not regions:
+            multi = _bed_multi_args(input_path, bed)
+        elif len(regions) > 1 and not bed:
+            multi = ["-M"]
+        else:
+            multi = []
         run_command(
             ["samtools", "view", "-bh", *multi, *base.cram_opt, "-@", base.threads]
             + (["-L", bed] if bed else [])
@@ -467,7 +501,7 @@ def run_bam_subset(params: ReadsSubsetParams) -> None:
                     *samtools_thread_args(base.threads),
                 ]
                 + (
-                    ["-M", "-L", region]
+                    [*_bed_multi_args(input_path, region), "-L", region]
                     if bed and region
                     else ["-M"]
                     if len(regions) > 1
@@ -494,9 +528,10 @@ def _wes_subset(params: ReadsSubsetParams, base: BaseArgs, input_path: str) -> N
         with wes_bed(contigs, base.outdir, base.ref) as bed:
             if sampled:
                 guard_alignment_output(out_file, *(p for p in (base.ref, bed) if p))
+                multi = _bed_multi_args(input_path, bed)
                 with staged_alignment_output(out_file) as staged:
                     run_command(
-                        ["samtools", "view", "-bh", "-s", str(fraction)]
+                        ["samtools", "view", "-bh", *multi, "-s", str(fraction)]
                         + [*base.cram_opt, "-@", base.threads, "-L", bed]
                         + ["-o", staged, "--", input_path]
                     )
