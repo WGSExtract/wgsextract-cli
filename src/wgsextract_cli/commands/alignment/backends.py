@@ -288,7 +288,9 @@ def _sort_and_mark_ultima(
                     + ["-o", staged, marked]
                 )
             if exact_reads is not None:
-                check_primary_reads(staged, exact_reads, setup.ref)
+                check_primary_reads(
+                    staged, exact_reads, setup.ref, threads=setup.threads
+                )
             logging.info(LOG_MESSAGES["indexing_output"])
             _index_output(staged, threads=setup.threads)
 
@@ -591,9 +593,9 @@ def align_pbmm2(job: AlignJob) -> None:
         "-j",
         setup.alignment_threads or setup.threads,
     ]
-    if preset == "SUBREAD" and job.exact_reads is None:
+    if preset == "SUBREAD" and not job.is_fastq_input:
         cmd.append("--median-filter")
-    if job.exact_reads is not None:
+    if job.is_fastq_input:
         cmd.append("--unmapped")
     if setup.r1.lower().endswith((".fastq", ".fastq.gz", ".fq", ".fq.gz")):
         cmd.extend(["--rg", f"@RG\\tID:{setup.stem}\\tSM:{sample}"])
@@ -605,7 +607,9 @@ def align_pbmm2(job: AlignJob) -> None:
             cmd[4] = staged
             run_command(cmd)
             if job.exact_reads is not None:
-                check_primary_reads(staged, job.exact_reads, setup.ref)
+                check_primary_reads(
+                    staged, job.exact_reads, setup.ref, threads=setup.threads
+                )
             logging.info(LOG_MESSAGES["indexing_output"])
             _index_output(staged, threads=setup.threads)
     except (OSError, subprocess.SubprocessError) as e:

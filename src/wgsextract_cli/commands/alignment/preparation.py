@@ -230,10 +230,11 @@ def _validated_read_setup(job: AlignJob, setup: _AlignSetup) -> _AlignSetup:
             )
             setattr(job, field, staged)
     if job.r1 and fastq_input(job.r1):
-        logging.info("Validating complete FASTQ input and exact paired read counts...")
+        logging.info("Validating FASTQ input...")
         statistics = validate_fastq(job.r1, job.r2)
         job.input_reads = InputReads(statistics.reads, statistics.read_length)
-        job.exact_reads = statistics.reads
+        job.exact_reads = statistics.reads if statistics.exact else None
+        job.is_fastq_input = True
     return setup._replace(r1=job.r1 or setup.r1)
 
 

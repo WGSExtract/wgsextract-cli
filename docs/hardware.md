@@ -38,12 +38,17 @@ For installation, thread sizing and chr20 results, see
 
 FASTQ alignment requires an explicit `--ref FASTA` when the library holds
 several genomes: reads cannot identify the intended reference.
-`reads align` validates every FASTQ record before mapping. Paired files need equal
-counts and ordered matching names (`/1`/`/2` accepted); truncated FASTQ or
-gzip fails. Setup/platform checks run first. Completed alignment must contain
-exactly one primary record per FASTQ read, not counting secondary/supplementary
-records. Only validated files replace earlier alignments, atomically, even
-with `--no-atomic-output`. API cancellation interrupts validation cooperatively.
+Before mapping, `reads align` validates a bounded FASTQ prefix (up to 4,096
+records or 8 MiB decoded per file) for structure, compression integrity, and
+ordered matching pair names (`/1`/`/2` accepted); setup and platform checks run
+first. Inputs that reach EOF within the prefix are checked end to end: paired
+files must have equal counts and the completed alignment must contain exactly
+one primary record per FASTQ read, not counting secondary/supplementary records.
+Larger inputs extrapolate read counts for resource sizing and rely on the native
+aligner to validate the remainder of the stream, with unequal-mate truncation
+diagnostics from BWA or minimap2 treated as failures before publication. Only
+validated files replace earlier alignments, atomically, even with
+`--no-atomic-output`. API cancellation interrupts validation cooperatively.
 
 Pipes/stdin spool under `--tmp-dir` (else `--outdir`) before validation;
 budget disk for the entire stream. Read names/output filenames retain the

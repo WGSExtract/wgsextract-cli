@@ -155,7 +155,7 @@ def run_streamed_alignment(
                         before_write=before_write,
                     )
                     if exact_reads is not None:
-                        check_primary_reads(staged, exact_reads, ref)
+                        check_primary_reads(staged, exact_reads, ref, threads=threads)
                 try:
                     shutil.rmtree(workspace)
                 except OSError as error:
@@ -219,7 +219,7 @@ def run_streamed_alignment(
             )
             warn_discarded_reads(discarded_read_count(discarded_fastq))
             if exact_reads is not None:
-                check_primary_reads(staged, exact_reads, ref)
+                check_primary_reads(staged, exact_reads, ref, threads=threads)
 
 
 def _ensure_read_group_sample(path: str, sample: str, ref: str) -> None:
