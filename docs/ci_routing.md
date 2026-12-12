@@ -207,7 +207,7 @@ individual PR's overrun.
 | Site Markdown only | Site-source validation, plus command freshness for generated CLI cards | <1–3 |
 | Site code/assets or `gui/mockups/` | Pages checks plus pytest for referenced inputs | Usually 1–3; non-light test inputs select the matrix |
 | App source | Applicable GUI CI and GUI developer setup, plus repository guards in the docs lane; installer/distribution checks are release-only | Depends on the app area |
-| Ready PR closing a `bug`-labelled issue | `bugfix-red-green` on `ubuntu-latest`, gated by `required`; the changed pytest targets must pass on head and at least one must fail on the parent | ~1 warm for replay; no replay on drafts, exemptions or groups |
+| Ready PR closing a `bug`-labelled issue | `bugfix-red-green` on `ubuntu-latest`, gated by `required`; changed Python or New UI test targets must pass on head and at least one must fail on the parent | ~1 warm for Python replay; longer when New UI install/Chromium runs; no replay on drafts, exemptions or groups |
 
 `package-smoke` runs in the locked `dev` Pixi environment because `dev` is the
 only locked environment that provides `uv`. On hosted `ubuntu-latest` (warm
@@ -275,12 +275,14 @@ preserving human co-authors. Review the rewritten messages and obtain
 owner approval before a lease-protected push. Never rewrite another
 contributor's branch.
 
-### Bugfix red→green check (#2290)
+### Bugfix red→green check (#2290, #2607)
 
 Ready PRs closing a `bug`-labelled issue in this repository must add or change a
-pytest test that **fails** on the parent and **passes** on the PR head, or have
-an owner-approved exemption. This hosted check contributes to both `ready-gate`
-and `required`. A head-only writer certificate cannot substitute for it.
+supported test (pytest under `tests/`, or a New UI unit/browser test directly
+under `gui/next/tests/`) that **fails** on the parent and **passes** on the PR
+head, or have an owner-approved exemption. This hosted check contributes to both
+`ready-gate` and `required`. A head-only writer certificate cannot substitute for
+it.
 
 - **Detection:** `changes` reads the current PR body and manually linked
   closing issues from the read-only GitHub API, not the event snapshot. It
@@ -296,24 +298,65 @@ and `required`. A head-only writer certificate cannot substitute for it.
 - **Replay:** in CI the parent is the merge commit's first parent (the base
   tip used to build the PR merge tree), not the tip of a queued stack.
   Locally, `verify --base origin/main` uses the merge-base of `--base` and
-  `--head`. The job maps changes to pytest targets under `tests/` with AST
-  diff hunks (up to 50 targets). Executable module-level changes can select
-  a whole module; imports, comments and docstrings alone don't. A changed
-  helper under `tests/` can select its test consumers (up to five modules).
+  `--head`. Preflight selects changed Python targets under `tests/` and changed
+  New UI targets (`*.test.*` and `*.browser.mjs`) directly under
+  `gui/next/tests/` (up to 50 targets per suite), so CI skips Pixi setup for
+  New UI-only fixes, skips Node/GUI setup for Python-only fixes, and restores
+  the Chromium cache only when a `.browser.mjs` file changes.
+  - **Python (`tests/`):** AST diff hunks map changes to pytest targets.
+    Executable module-level changes can select a whole module; imports,
+    comments and docstrings alone don't. A changed helper under `tests/` can
+    select its test consumers (up to five modules).
+  - **New UI (`gui/next/tests/`):** the runner resolves static top-level
+    `node:test` declarations (`test`, `test.skip`, `test.todo`, `test.only`)
+    whose title is a string literal or no-substitution template literal. Case
+    matching pairs retained cases in their original file first, then matches
+    unmatched additions one-to-one against unmatched removals across all
+    affected New UI test files (including deleted and renamed files) using
+    type-erased, AST-normalized executable bodies and options, so file renames,
+    cross-file case moves, outer or literal nested `t.test(...)` title-only
+    edits, TypeScript type-only edits, quote-style changes, comments and
+    formatting trivia do not qualify an unchanged case. When an executable edit
+    qualifies, runtime matching uses the head title and call site, and
+    `.browser.mjs` suites filter to those changed top-level titles with
+    `--test-name-pattern`. A real test-code assertion failure inside a nested
+    `t.test(...)` subtest preserves structured ancestry (each enclosing title
+    and declaration `line:column`), failing closed on ambiguous duplicate
+    invocations, so that exact failing descendant must pass on head. Descendant
+    results under any skipped or `todo` ancestor are invalidated on that side;
+    hook, setup, preview and import errors as well as Node or Playwright
+    timeouts (including errors wrapped in a `cause` chain) do not count, while
+    typed `ERR_ASSERTION` failures remain assertion failures even if their diff
+    text mentions a timeout. Like the Python gate, New UI replay assumes a
+    non-adversarial threat model: it guards against accidental non-reproducing
+    tests and leaves adversarial code to review, without JavaScript alias or
+    reassignment dataflow analysis. Each replay tree installs its own locked
+    `gui/next` dependencies (plus locked `gui/app` dependencies when
+    `web-path-picker.browser.mjs` changes).
   After running the selected tests on head, the job overlays head's `tests/`
-  changes on a detached parent worktree and reruns the same targets, with a
-  120 s budget per side and a 15-minute job timeout. Policy code comes from
-  the merge commit's base when it supports the required interface. The PR
-  copy only bootstraps the rollout from the advisory base.
+  and `gui/next/tests/` changes on a detached parent worktree and reruns the
+  same targets, with a shared 120 s test budget per side (across Python, New UI
+  unit and New UI browser invocations; dependency setup has a separate 180 s
+  timeout per command) and a 15-minute job timeout.
+  Policy code comes from the merge commit's base when it supports the required
+  interface. The PR copy only bootstraps the rollout from the advisory base.
 - **Verdict:** `red-green` requires a passing head run and a matching test
-  case that failed or errored on the parent. A collection/import error alone
-  does not count, even if it occurs in the matching module. No selected tests,
-  all available tests passing on both sides, skipped tests without a matching
-  red, and test-only, docs-only, GUI-only or native fixes with no qualifying
-  pytest case are not automatic passes. Timeouts and infrastructure errors
-  without qualifying evidence also block readiness.
-- **Exemption:** for a GUI-only, unsupported-runner or otherwise untestable
-  fix, put `No-regression-test: <reason>` in the PR body and have the
+  case that failed on the parent. A collection, import, hook, launch or preview
+  error alone does not count, even in the matching module or file. No selected
+  tests, all eligible tests passing on both sides, skipped tests without a
+  matching red, moved or cosmetically edited New UI cases, and unresolved New
+  UI declarations (such as dynamically named top-level tests, `describe`/`it`
+  wrappers, or edits outside static top-level `test(...)` calls) do not pass.
+  When a New UI fix only edits an unresolved test shape or an unsupported test
+  suite (for example `gui/app` tests outside `gui/next/tests/`), add a
+  qualifying Python or static top-level New UI regression test or request an
+  exemption. Test-only, docs-only and native-only fixes with no qualifying
+  regression test, as well as timeouts and infrastructure errors without
+  qualifying evidence, also block readiness.
+- **Exemption:** for an unsupported test harness (such as non-New-UI desktop
+  or native-only fixes), unresolved dynamic tests that cannot be written as a
+  supported regression case, unsupported-runner or otherwise untestable fixes,
+  put `No-regression-test: <reason>` in the PR body and have the
   repository owner (`theontho`) review the rationale and apply the
   `no-regression-test` PR label. The check verifies the most recent application
   of that label in the PR's issue event history. A reason alone does not

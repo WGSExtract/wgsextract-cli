@@ -143,6 +143,13 @@ ISOLATED_PYTHON_ENV_VARS = (
     "VIRTUAL_ENV",
 )
 
+NO_SKIPS_SUITES = (
+    "tests/test_ci_bugfix_red_green.py",
+    "tests/test_imputation.py",
+    "tests/test_ont_hg002.py",
+    "tests/test_vep_rs.py",
+)
+
 
 def layer_command_env(
     name: str,
@@ -239,6 +246,9 @@ def run_layer_result(
                     "scripts/ci_run_tests.py",
                 ]
             )
+            no_skips = pytest_command and any(
+                suite in command for suite in NO_SKIPS_SUITES
+            )
             if pytest_command:
                 xml.unlink(missing_ok=True)
                 command = [
@@ -264,7 +274,9 @@ def run_layer_result(
             stream.write(f"\n$ {json.dumps(command)} (cwd={cwd or '.'})\n")
             stream.flush()
             print(f"{name}: {' '.join(command[:7])}", flush=True)
-            env = layer_command_env(name, command, clean_pytest_env=clean_pytest_env)
+            env = layer_command_env(
+                name, command, clean_pytest_env=clean_pytest_env or no_skips
+            )
             try:
                 if stream_output:
                     with subprocess.Popen(
@@ -308,23 +320,25 @@ def run_layer_result(
                 raise
             for report in optional_reports:
                 count += sum(1 for _ in ET.parse(report).iter("testcase"))
-            if xml.exists():
-                cases = list(ET.parse(xml).iter("testcase"))
-                count += sum(case.find("skipped") is None for case in cases)
-                no_skips = "pytest" in command and any(
-                    name in command
-                    for name in (
-                        "tests/test_imputation.py",
-                        "tests/test_ont_hg002.py",
-                        "tests/test_vep_rs.py",
+            if no_skips:
+                if not xml.is_file() or xml.stat().st_size == 0:
+                    raise ValueError(
+                        f"CI's no-skips suite produced no JUnit report: {xml}"
                     )
-                )
-                if no_skips and (
-                    not cases or any(case.find("skipped") is not None for case in cases)
-                ):
+                try:
+                    cases = list(ET.parse(xml).iter("testcase"))
+                except ET.ParseError as error:
+                    raise ValueError(
+                        f"CI's no-skips suite produced invalid JUnit report: {xml}"
+                    ) from error
+                if not cases or any(case.find("skipped") is not None for case in cases):
                     raise ValueError(
                         f"CI's no-skips suite needs installed tools: {xml}"
                     )
+                count += len(cases)
+            elif xml.exists():
+                cases = list(ET.parse(xml).iter("testcase"))
+                count += sum(case.find("skipped") is None for case in cases)
         duration = max(0, round(time.monotonic() - started))
         stream.write(f"\nExecuted {count} pytest tests in {duration}s\n")
     digest = hashlib.sha256(log.read_bytes()).hexdigest()
@@ -525,7 +539,43 @@ def generic_commands(head: HeadSelection) -> list[list[str]]:
         paths, repository=repository, removed_ci_tests=head.removed_ci_tests
     )
     if policy:
-        commands.append([*pixi, "pytest", *policy])
+        node_policy = [
+            target for target in policy if target == "tests/test_ci_bugfix_red_green.py"
+        ]
+        other_policy = [
+            target for target in policy if target != "tests/test_ci_bugfix_red_green.py"
+        ]
+        if other_policy:
+            commands.append([*pixi, "pytest", *other_policy])
+        if node_policy:
+            commands.append(
+                [
+                    *pixi,
+                    "python",
+                    "-c",
+                    "import json, shutil, subprocess; "
+                    "from pathlib import Path; "
+                    "node = shutil.which('node'); "
+                    "assert node and int(subprocess.check_output([node, '--version'], text=True).split('.')[0][1:]) >= 22, "
+                    "'Node 22+ is required to certify tests/test_ci_bugfix_red_green.py'; "
+                    "assert shutil.which('npm'), 'npm is required to certify tests/test_ci_bugfix_red_green.py'; "
+                    "entry = Path('gui/next/node_modules/typescript/lib/typescript.js'); "
+                    "assert entry.is_file(), "
+                    "'Missing gui/next/node_modules/typescript; run npm ci --ignore-scripts in gui/next or let hosted CI cover this SHA'; "
+                    "lock_path = Path('gui/next/package-lock.json'); "
+                    "lock = json.loads(lock_path.read_text(encoding='utf-8')).get('packages', {}).get('node_modules/typescript', {}) "
+                    "if lock_path.is_file() else {}; "
+                    "installed_path = Path('gui/next/node_modules/.package-lock.json'); "
+                    "installed = json.loads(installed_path.read_text(encoding='utf-8')).get('packages', {}).get('node_modules/typescript', {}) "
+                    "if installed_path.is_file() else {}; "
+                    "assert not lock or ("
+                    "installed.get('version') == lock.get('version') "
+                    "and installed.get('integrity') == lock.get('integrity')"
+                    "), "
+                    "'Stale gui/next/node_modules/typescript; run npm ci --ignore-scripts in gui/next or let hosted CI cover this SHA'",
+                ]
+            )
+            commands.append([*pixi, "pytest", *node_policy])
     python_files = [
         path for path in paths if path.endswith(".py") and (repository / path).is_file()
     ]
