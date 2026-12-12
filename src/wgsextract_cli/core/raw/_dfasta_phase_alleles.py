@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import tempfile
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import IO, Any
+
+import numpy as np
 
 from wgsextract_cli.core.fasta_index import build_fasta_indexes
 from wgsextract_cli.core.raw._io import InsertionContig, write_wrapped_sequence
@@ -151,8 +154,7 @@ class HaploidFastaWriter:
         self._handle.write(text)
         self._col = 0
 
-    def write_sequence_chunk(self, seq: bytes | bytearray | str) -> None:
-        text = seq.decode("ascii") if isinstance(seq, (bytes, bytearray)) else seq
+    def _write_text_chunk(self, text: str) -> None:
         idx = 0
         n = len(text)
         while idx < n:
@@ -163,6 +165,50 @@ class HaploidFastaWriter:
             if self._col >= 80:
                 self._handle.write("\n")
                 self._col = 0
+
+    def write_sequence_chunk(self, seq: bytes | bytearray | memoryview | str) -> None:
+        n = len(seq)
+        if n == 0:
+            return
+        if isinstance(seq, str):
+            try:
+                data: bytes | bytearray | memoryview = seq.encode("ascii")
+            except UnicodeEncodeError:
+                self._write_text_chunk(seq)
+                return
+        elif isinstance(seq, memoryview):
+            data = seq if seq.c_contiguous else seq.tobytes()
+            if int(np.frombuffer(data, dtype=np.uint8).max()) > 127:
+                bytes(data).decode("ascii")
+        else:
+            if not seq.isascii():
+                seq.decode("ascii")
+            data = seq
+        mv = memoryview(data)
+        offset = 0
+        if self._col > 0:
+            take = min(80 - self._col, n)
+            self._handle.write(bytes(mv[:take]).decode("ascii"))
+            offset = take
+            self._col += take
+            if self._col >= 80:
+                self._handle.write("\n")
+                self._col = 0
+        rem = n - offset
+        n_lines = rem // 80
+        if n_lines > 0:
+            body_end = offset + n_lines * 80
+            arr = np.frombuffer(mv[offset:body_end], dtype=np.uint8).reshape(
+                n_lines, 80
+            )
+            wrapped = np.empty((n_lines, 81), dtype=np.uint8)
+            wrapped[:, :80] = arr
+            wrapped[:, 80] = 10  # '\n'
+            self._handle.write(wrapped.tobytes().decode("ascii"))
+            offset = body_end
+        if offset < n:
+            self._handle.write(bytes(mv[offset:]).decode("ascii"))
+            self._col = n - offset
 
     def finish_contig(self) -> None:
         if self._col > 0:
@@ -274,6 +320,129 @@ def phase_single_base_ord(
 
     _SINGLE_BASE_CACHE[key] = res
     return res
+
+
+# Compact 4-bit class encoding for all 16 distinct diploid/IUPAC base states.
+# Every ASCII byte 0..255 maps to 0..15 so trio lookups fit in a 4096-entry
+# L1-resident LUT and uniparental lookups fit in a 256-entry LUT.
+_CLASS_REPRESENTATIVES: tuple[int, ...] = (
+    ord("N"),  # 0: unread / missing / unknown
+    ord("A"),  # 1
+    ord("C"),  # 2
+    ord("G"),  # 3
+    ord("T"),  # 4 (also U/u)
+    ord("R"),  # 5
+    ord("Y"),  # 6
+    ord("S"),  # 7
+    ord("W"),  # 8
+    ord("K"),  # 9
+    ord("M"),  # 10
+    ord("B"),  # 11
+    ord("D"),  # 12
+    ord("H"),  # 13
+    ord("V"),  # 14
+    ord("-"),  # 15
+)
+
+
+def _build_base_class_lut() -> np.ndarray:
+    lut = np.zeros(256, dtype=np.uint8)
+    for cls_idx, rep in enumerate(_CLASS_REPRESENTATIVES):
+        if cls_idx == 0:
+            continue
+        ch = chr(rep)
+        lut[ord(ch)] = cls_idx
+        lut[ord(ch.lower())] = cls_idx
+    lut[ord("U")] = 4
+    lut[ord("u")] = 4
+    return lut
+
+
+BASE_CLASS_LUT: np.ndarray = _build_base_class_lut()
+
+
+@lru_cache(maxsize=2)
+def diploid_phase_tables(
+    iupac_unphased: bool,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Build ``(mat_lut, pat_lut, cat_lut)`` indexed by ``(k_cls << 8) | (m_cls << 4) | f_cls``.
+
+    Categories in ``cat_lut``:
+      0 = unread
+      1 = homozygous, consistent
+      2 = homozygous, Mendelian violation
+      3 = heterozygous, phased
+      4 = heterozygous, unphased (ambiguous)
+      5 = heterozygous, unphased (Mendelian violation)
+    """
+    mat_lut = np.empty(4096, dtype=np.uint8)
+    pat_lut = np.empty(4096, dtype=np.uint8)
+    cat_lut = np.empty(4096, dtype=np.uint8)
+    for k_cls, k_ord in enumerate(_CLASS_REPRESENTATIVES):
+        for m_cls, m_ord in enumerate(_CLASS_REPRESENTATIVES):
+            m_arg = 0 if m_cls == 0 else m_ord
+            for f_cls, f_ord in enumerate(_CLASS_REPRESENTATIVES):
+                f_arg = 0 if f_cls == 0 else f_ord
+                (
+                    mat_o,
+                    pat_o,
+                    _called,
+                    unread,
+                    hom,
+                    _het,
+                    ph,
+                    _unph,
+                    viol,
+                ) = phase_single_base_ord(
+                    k_ord, m_arg, f_arg, iupac_unphased=iupac_unphased
+                )
+                idx = (k_cls << 8) | (m_cls << 4) | f_cls
+                mat_lut[idx] = mat_o
+                pat_lut[idx] = pat_o
+                if unread:
+                    cat = 0
+                elif hom:
+                    cat = 2 if viol else 1
+                elif ph:
+                    cat = 3
+                else:
+                    cat = 5 if viol else 4
+                cat_lut[idx] = cat
+    return mat_lut, pat_lut, cat_lut
+
+
+@lru_cache(maxsize=2)
+def uniparental_phase_tables(
+    unphased_mode: str,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Build ``(active_lut, cat_lut)`` indexed by ``(k_cls << 4) | p_cls``.
+
+    Categories in ``cat_lut``:
+      0 = unread
+      1 = homozygous, consistent
+      2 = homozygous, Mendelian violation
+      3 = heterozygous, unphased (consistent)
+      4 = heterozygous, unphased (Mendelian violation)
+    """
+    active_lut = np.empty(256, dtype=np.uint8)
+    cat_lut = np.empty(256, dtype=np.uint8)
+    for k_cls, k_ord in enumerate(_CLASS_REPRESENTATIVES):
+        k_ch = chr(k_ord)
+        for p_cls, p_ord in enumerate(_CLASS_REPRESENTATIVES):
+            p_ch = None if p_cls == 0 else chr(p_ord)
+            uni = phase_uniparental_site(
+                k_ch, None, p_ch, None, unphased_mode=unphased_mode
+            )
+            idx = (k_cls << 4) | p_cls
+            active_lut[idx] = ord(uni.active_base)
+            if uni.unread:
+                cat = 0
+            elif uni.homozygous:
+                cat = 2 if uni.violations else 1
+            else:
+                cat = 4 if uni.violations else 3
+            cat_lut[idx] = cat
+    return active_lut, cat_lut
 
 
 def decode_parent_insertions(
