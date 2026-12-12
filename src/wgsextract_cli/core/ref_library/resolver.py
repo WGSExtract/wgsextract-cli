@@ -442,8 +442,20 @@ class ReferenceLibrary:
         if not self.md5 or self.md5 == _UNKNOWN_SIGNATURE:
             return None
         assert self.root is not None
+        header = ""
+        if (
+            self.md5 == "ed9f80c8e04c461cba35dd1b85a2e2e8"
+            and self.input_path
+            and self.input_path.lower().endswith((".bam", ".cram"))
+            and Path(self.input_path).is_file()
+        ):
+            from wgsextract_cli.core.alignment.metadata import get_bam_header
+
+            header = get_bam_header(self.input_path) or ""
         search_dirs = reference_search_dirs(self.root, self.input_path)
-        fasta = find_fasta_by_signature(search_dirs, self.md5, probe=self._probe)
+        fasta = find_fasta_by_signature(
+            search_dirs, self.md5, header=header, probe=self._probe
+        )
         if fasta:
             logging.debug(f"ReferenceLibrary: {fasta} matches signature {self.md5}")
         return fasta

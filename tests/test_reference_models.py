@@ -400,3 +400,119 @@ def test_2626_yfull_t2t_reference_matches_masked_install_and_legacy_fallback(tmp
     masked = genomes / "chm13v2.0_maskedY.fa.gz"
     masked.write_bytes(b"masked")
     assert _extract_yfull.find_t2t_reference(tmp_path) == masked
+
+
+def test_2626_both_chm13_variants_installed_selects_matching_chrY_m5(
+    tmp_path, monkeypatch
+):
+    """When both chm13v2.0.fa.gz and chm13v2.0_maskedY.fa.gz are installed,
+    find_fasta_by_signature, library_fasta_by_signature, and ReferenceLibrary
+    pick the FASTA matching chrY M5 instead of alphabetical order."""
+    from pathlib import Path
+
+    from wgsextract_cli.core.ref_library.assets import (
+        find_fasta_by_signature,
+        library_fasta_by_signature,
+        sequence_signature,
+    )
+    from wgsextract_cli.core.ref_library.models import (
+        CHM13_CHRY_MASKED_MD5,
+        CHM13_CHRY_UNMASKED_MD5,
+    )
+    from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
+
+    genomes = tmp_path / "genomes"
+    genomes.mkdir()
+    fai_lines = [
+        ("chr1", 248387328),
+        ("chr2", 242696752),
+        ("chr3", 201105948),
+        ("chr4", 193574945),
+        ("chr5", 182045439),
+        ("chr6", 172126628),
+        ("chr7", 160567428),
+        ("chr8", 146259331),
+        ("chr9", 150617247),
+        ("chr10", 134758134),
+        ("chr11", 135127769),
+        ("chr12", 133324548),
+        ("chr13", 113566686),
+        ("chr14", 101161492),
+        ("chr15", 99753195),
+        ("chr16", 96330374),
+        ("chr17", 84276897),
+        ("chr18", 80542538),
+        ("chr19", 61707364),
+        ("chr20", 66210255),
+        ("chr21", 45090682),
+        ("chr22", 51324926),
+        ("chrX", 154259566),
+        ("chrY", 62460029),
+        ("chrM", 16569),
+    ]
+    sig = sequence_signature(dict(fai_lines))
+    assert sig == "ed9f80c8e04c461cba35dd1b85a2e2e8"
+    fai_text = "".join(f"{name}\t{ln}\t0\t60\t61\n" for name, ln in fai_lines)
+
+    unmasked = genomes / "chm13v2.0.fa.gz"
+    masked = genomes / "chm13v2.0_maskedY.fa.gz"
+    for fa in (unmasked, masked):
+        fa.write_bytes(b"bgzf")
+        Path(f"{fa}.fai").write_text(fai_text, encoding="utf-8")
+
+    masked_hdr = f"@SQ\tSN:chr1\tLN:248387328\n@SQ\tSN:chrY\tLN:62460029\tM5:{CHM13_CHRY_MASKED_MD5}\n"
+    unmasked_hdr = f"@SQ\tSN:chr1\tLN:248387328\n@SQ\tSN:chrY\tLN:62460029\tM5:{CHM13_CHRY_UNMASKED_MD5}\n"
+
+    assert find_fasta_by_signature([genomes], sig, header=masked_hdr) == str(masked)
+    assert find_fasta_by_signature([genomes], sig, header=unmasked_hdr) == str(unmasked)
+
+    monkeypatch.setattr(
+        "wgsextract_cli.core.ref_library.assets.resolve_reference_library",
+        lambda: str(tmp_path),
+    )
+    assert library_fasta_by_signature(sig, header=masked_hdr) == str(masked)
+    assert library_fasta_by_signature(sig, header=unmasked_hdr) == str(unmasked)
+
+    cram = tmp_path / "sample.cram"
+    cram.write_bytes(b"CRAM")
+    monkeypatch.setattr(
+        "wgsextract_cli.core.alignment.metadata.get_bam_header",
+        lambda _path: masked_hdr,
+    )
+    lib = ReferenceLibrary(
+        str(tmp_path), sig, skip_full_search=True, input_path=str(cram)
+    )
+    assert lib.fasta == str(masked)
+
+
+def test_2626_server_match_catalog_disambiguates_chm13_by_chry_m5_without_ur(tmp_path):
+    """Desktop inventory match_catalog() resolves masked/unmasked CHM13 v2.0
+    from chrY M5 even without UR tags or installed local dictionaries."""
+    from wgsextract_cli.core.ref_library.models import (
+        CHM13_CHRY_MASKED_MD5,
+        CHM13_CHRY_UNMASKED_MD5,
+    )
+    from wgsextract_cli.server.library_catalog import catalog_readiness, match_catalog
+
+    sig = "ed9f80c8e04c461cba35dd1b85a2e2e8"
+    (tmp_path / "genomes").mkdir()
+    masked_hdr = f"@SQ\tSN:chr1\tLN:248387328\n@SQ\tSN:chrY\tLN:62460029\tM5:{CHM13_CHRY_MASKED_MD5}\n"
+    unmasked_hdr = f"@SQ\tSN:chr1\tLN:248387328\n@SQ\tSN:chrY\tLN:62460029\tM5:{CHM13_CHRY_UNMASKED_MD5}\n"
+    ambiguous_hdr = "@SQ\tSN:chr1\tLN:248387328\n@SQ\tSN:chrY\tLN:62460029\n"
+
+    masked_match = match_catalog(sig, masked_hdr)
+    assert masked_match is not None and masked_match.named is not None
+    assert masked_match.named.code == "T2Tv20"
+    code, readiness = catalog_readiness(masked_match, str(tmp_path), {})
+    assert code == "T2Tv20"
+    assert readiness.get("catalog_reference") == "missing"
+
+    unmasked_match = match_catalog(sig, unmasked_hdr)
+    assert unmasked_match is not None and unmasked_match.named is not None
+    assert unmasked_match.named.code == "T2Tv20u"
+    u_code, u_readiness = catalog_readiness(unmasked_match, str(tmp_path), {})
+    assert u_code == "T2Tv20u"
+    assert u_readiness.get("catalog_reference") == "missing"
+
+    ambiguous_match = match_catalog(sig, ambiguous_hdr)
+    assert ambiguous_match is not None and ambiguous_match.named is None

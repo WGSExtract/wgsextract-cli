@@ -567,25 +567,39 @@ def find_fasta_by_signature(
     directories: Iterable[PathInput],
     signature: str,
     *,
+    header: str = "",
     probe: ReferenceProbe | None = None,
 ) -> str | None:
     """Find an indexed FASTA whose sequence dictionary matches a BAM/CRAM
-    signature."""
+    signature. When ``header`` disambiguates a shared signature (e.g. masked vs
+    unmasked CHM13 v2.0 via chrY M5), prefer the matching filename."""
+    preferred = ""
+    if header:
+        from wgsextract_cli.core.ref_library.models import identify_reference
+
+        identified = identify_reference(header, signature)
+        if identified and identified.fasta:
+            preferred = identified.fasta
+    first_match: str | None = None
     for directory in directories:
         for candidate in reference_fasta_candidates(directory, probe=probe):
-            if fasta_signature(candidate, probe=probe) == signature:
+            if fasta_signature(candidate, probe=probe) != signature:
+                continue
+            if not preferred or Path(candidate).name == preferred:
                 return candidate
-    return None
+            if first_match is None:
+                first_match = candidate
+    return first_match
 
 
 def library_fasta_by_signature(
-    signature: str, *, probe: ReferenceProbe | None = None
+    signature: str, *, header: str = "", probe: ReferenceProbe | None = None
 ) -> str | None:
     """The FASTA ``find_fasta_by_signature`` finds in the configured reference
     library, else the built-in default one (``resolve_reference_library``)."""
     reflib = resolve_reference_library()
     return find_fasta_by_signature(
-        [reflib, reference_genomes_dir(reflib)], signature, probe=probe
+        [reflib, reference_genomes_dir(reflib)], signature, header=header, probe=probe
     )
 
 
