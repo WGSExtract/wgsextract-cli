@@ -425,3 +425,115 @@ def test_haploid_indels_follow_each_verified_vendor_ploidy_style(
         "Ancestry_V2cd": {("rsProbe", ancestry_chrom, "700"): code * 2},
         "MyHeritage_V3": {("rsProbe", chrom, "700"): code * 2},
     }
+
+
+@needs_tools("bcftools", "samtools", "bgzip", "tabix")
+@pytest.mark.parametrize(
+    ("record_specs", "policy", "expected"),
+    [
+        ([(700, "CGT", ".", ".", "0/0:30:60")], {}, "II"),
+        ([(700, "CGT", "<NON_REF>", ".", "0/0:30:60")], {}, "II"),
+        ([(700, "CGT", "<*>", ".", "0/0:30:60")], {}, "II"),
+        ([(690, "{b690}", "<NON_REF>", "END=750", "0/0:30:60")], {}, "II"),
+        ([(700, "C", "<NON_REF>", "END=701", "0/0:30:60")], {}, "--"),
+        ([(700, "CGT", "<NON_REF>", ".", "0/1:30:60")], {}, "--"),
+        ([(700, "CGT", "<NON_REF>", ".", "0/0:5:60")], {"min_dp": 20}, "--"),
+        (
+            [
+                (700, "C", ".", ".", "0/0:30:60"),
+                (701, "G", "T", ".", "0/1:30:60"),
+            ],
+            {},
+            "--",
+        ),
+    ],
+    ids=[
+        "dot-alt-homref",
+        "nonref-alt-homref",
+        "star-alt-homref",
+        "gvcf-block-covering-indel",
+        "gvcf-block-truncated-inside-del",
+        "carried-nonref-rejected",
+        "low-dp-homref-rejected",
+        "overlapping-snp-rejects-homref",
+    ],
+)
+def test_2638_vcf_hom_ref_records_and_gvcf_blocks_emit_reference_indel_call(
+    tmp_path, probe_inputs, record_specs, policy, expected
+):
+    manifest, lib = probe_inputs
+    sequence = "".join(Path(lib.fasta).read_text(encoding="utf-8").splitlines()[1:])
+    rows = [
+        f"1\t{pos}\t.\t{ref.format(b690=sequence[689])}\t{alt}\t.\tPASS\t{info}\tGT:DP:GQ\t{call}\n"
+        for pos, ref, alt, info, call in record_specs
+    ]
+    source = tmp_path / "homref.vcf"
+    source.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=1,length=1000>\n"
+        '##ALT=<ID=NON_REF,Description="Any other allele">\n'
+        '##INFO=<ID=END,Number=1,Type=Integer,Description="Block end">\n'
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
+        '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Quality">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample\n"
+        + "".join(rows),
+        encoding="utf-8",
+    )
+    calls = call_manifest_indels(
+        {"23andMe_V4": manifest},
+        [str(tmp_path)],
+        params=microarray_params(
+            input=bgzip_index(source), region="chr1:650-780", **policy
+        ),
+        lib=lib,
+        outdir=str(tmp_path),
+        ploidy_args=["--ploidy", "2"],
+        threads="1",
+    )
+    assert calls == {"23andMe_V4": {("rsProbe", "1", "700"): expected}}
+
+
+@needs_tools("bcftools", "samtools", "bgzip", "tabix")
+@pytest.mark.parametrize(
+    ("extra_alt", "gt", "expected"),
+    [
+        ("", "0/0", "II"),
+        ("", "0/1", "DI"),
+        ("", "1/1", "DD"),
+        ("", "0/2", "--"),
+        ("", "1/2", "--"),
+        ("", "2/2", "--"),
+        (",<NON_REF>", "0/1", "DI"),
+        (",<NON_REF>", "0/0", "II"),
+    ],
+)
+def test_2638_padded_multiallelic_indels_normalize_and_reject_other_alts(
+    tmp_path, probe_inputs, extra_alt, gt, expected
+):
+    manifest, lib = probe_inputs
+    sequence = "".join(Path(lib.fasta).read_text(encoding="utf-8").splitlines()[1:])
+    pad = sequence[702]
+    # Padded multiallelic: REF=CGT+pad, ALT1=C+pad (manifest CGT->C), ALT2=C.
+    source = tmp_path / "multiallelic.vcf"
+    source.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=1,length=1000>\n"
+        '##ALT=<ID=NON_REF,Description="Any other allele">\n'
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
+        '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Quality">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample\n"
+        f"1\t700\t.\tCGT{pad}\tC{pad},C{extra_alt}\t.\tPASS\t.\tGT:DP:GQ\t{gt}:30:60\n",
+        encoding="utf-8",
+    )
+    calls = call_manifest_indels(
+        {"23andMe_V4": manifest},
+        [str(tmp_path)],
+        params=microarray_params(input=bgzip_index(source), region="chr1:650-780"),
+        lib=lib,
+        outdir=str(tmp_path),
+        ploidy_args=["--ploidy", "2"],
+        threads="1",
+    )
+    assert calls == {"23andMe_V4": {("rsProbe", "1", "700"): expected}}

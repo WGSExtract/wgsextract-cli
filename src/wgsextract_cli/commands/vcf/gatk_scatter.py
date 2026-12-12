@@ -18,7 +18,7 @@ from wgsextract_cli.core.region_selection import selected_intervals
 from wgsextract_cli.core.resource_estimates import GATK_WORKER_BYTES
 from wgsextract_cli.core.run_log import active_run_log
 from wgsextract_cli.core.stop import completed
-from wgsextract_cli.core.utils import WGSExtractError, popen
+from wgsextract_cli.core.utils import WGSExtractError, popen, run_command
 from wgsextract_cli.core.vcf_output import publish_called_vcf
 
 Interval = tuple[str, int, int]
@@ -198,9 +198,43 @@ def call_scattered(
             for future in futures:
                 future.cancel()
             raise
+    bounded_parts: list[Path] = []
+    for index, (part, intervals) in enumerate(zip(parts, shards, strict=True)):
+        prefix = f"{index:06d}"
+        bed = work / f"{prefix}.bed"
+        bed.write_text(
+            "".join(
+                f"{contig}\t{start - 1}\t{end}\n" for contig, start, end in intervals
+            ),
+            encoding="utf-8",
+            newline="\n",
+        )
+        bounded = work / f"{prefix}.bounded.vcf.gz"
+        # GATK emits any variant overlapping -L; keep only records whose POS
+        # belongs to this shard so mid-contig boundary indels are not duplicated
+        # or emitted out of order during gather.
+        run_command(
+            [
+                "bcftools",
+                "view",
+                "-T",
+                str(bed),
+                "--targets-overlap",
+                "0",
+                "-Oz",
+                "-o",
+                str(bounded),
+                str(part),
+            ]
+        )
+        part.unlink(missing_ok=True)
+        Path(f"{part}.tbi").unlink(missing_ok=True)
+        bounded_parts.append(bounded)
     file_list = work / "parts.txt"
     file_list.write_text(
-        "".join(f"{part}\n" for part in parts), encoding="utf-8", newline="\n"
+        "".join(f"{part}\n" for part in bounded_parts),
+        encoding="utf-8",
+        newline="\n",
     )
     publish_called_vcf(
         output, stages=(["bcftools", "concat", "-f", str(file_list), "-Ov"],)

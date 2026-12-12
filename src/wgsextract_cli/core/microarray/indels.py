@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import bisect
 import hashlib
 import json
 import tempfile
@@ -48,6 +49,7 @@ if TYPE_CHECKING:
 
 
 IndelCalls = dict[str, dict[tuple[str, str, str], str]]
+_HOM_REF_ALTS = frozenset({".", "<NON_REF>", "<*>"})
 
 
 def prepare_indel_vcf(source: str, outdir: str) -> str:
@@ -225,6 +227,23 @@ def _normalize_sites(
     }
 
 
+def _hom_ref_covers_site(
+    site: IndelSite, pos: int, end: int, has_info_end: bool, ref_upper: str
+) -> bool:
+    site_end = site.position + len(site.ref) - 1
+    if pos < site.position:
+        return has_info_end and end >= site_end
+    if pos != site.position:
+        return False
+    if ref_upper == site.ref or ref_upper.startswith(site.ref):
+        return True
+    return (
+        len(ref_upper) == 1
+        and site.ref.startswith(ref_upper)
+        and (not has_info_end or end >= site_end)
+    )
+
+
 def _calls_from_vcf(
     vcf: str,
     sites: dict[str, IndelSite],
@@ -241,51 +260,127 @@ def _calls_from_vcf(
     policy = quality if quality is not None else quality_policy(params)
     identity = identity_policy(params)
     by_position: dict[tuple[str, int], list[str]] = defaultdict(list)
+    by_chrom: dict[str, list[tuple[int, str]]] = defaultdict(list)
+    max_ref_len: dict[str, int] = defaultdict(int)
     for key, site in sites.items():
         by_position[site.chrom, site.position].append(key)
-    calls: dict[str, str] = {}
+        by_chrom[site.chrom].append((site.position, key))
+        max_ref_len[site.chrom] = max(max_ref_len[site.chrom], len(site.ref))
+    chrom_positions: dict[str, list[int]] = {}
+    chrom_keys: dict[str, list[str]] = {}
+    for chrom, entries in by_chrom.items():
+        entries.sort(key=lambda item: item[0])
+        chrom_positions[chrom] = [item[0] for item in entries]
+        chrom_keys[chrom] = [item[1] for item in entries]
+    seen: set[str] = set()
+    exact_calls: dict[str, str] = {}
+    hom_ref_calls: dict[str, str] = {}
+    hom_ref_rejected: set[str] = set()
     rejected: set[str] = set()
-    query = "%CHROM\t%POS\t%ID\t%REF\t%ALT\t%FILTER[\t%GT\t%DP\t%GQ]"
+    query = "%CHROM\t%POS\t%INFO/END\t%ID\t%REF\t%ALT\t%FILTER[\t%GT\t%DP\t%GQ]"
     query += "\t%QUAL\n" if reference_qual else "\n"
     for line in _query_lines(["bcftools", "query", "-u", "-f", query, vcf], workdir):
         fields = line.split("\t")
         qual = fields.pop() if reference_qual else "."
-        chrom, pos, source_id, ref, alt, filtered, gt, dp, gq = fields
+        chrom, pos, info_end, source_id, ref, alt, filtered, gt, dp, gq = fields
         # bcftools omits GQ at confident hom-ref calls, even with forced
         # alleles. Only its internally generated single-sample QUAL is used.
         if reference_qual and gq == "." and gt in {"0", "0/0", "0|0"}:
             gq = qual
-        keys = by_position.get((chrom, int(pos)), [])
-        for key in keys:
+        pos_i = int(pos)
+        ref_u = ref.upper()
+        alt_list = [a.upper() for a in alt.split(",")]
+        alt_set = set(alt_list)
+        has_info_end = info_end.isdigit()
+        end_i = int(info_end) if has_info_end else pos_i + len(ref_u) - 1
+        tokens = gt.replace("|", "/").split("/")
+        carries_alt = any(t.isdigit() and int(t) > 0 for t in tokens)
+        is_hom_ref_alt = alt_set <= _HOM_REF_ALTS
+        is_hom_ref_gt = 1 <= len(tokens) <= 2 and all(t == "0" for t in tokens)
+
+        if (is_hom_ref_alt and has_info_end) or carries_alt:
+            positions = chrom_positions.get(chrom)
+            if not positions:
+                continue
+            left = bisect.bisect_left(positions, pos_i - max_ref_len[chrom] + 1)
+            right = bisect.bisect_right(positions, end_i)
+            candidate_keys = chrom_keys[chrom][left:right]
+        else:
+            candidate_keys = by_position.get((chrom, pos_i), [])
+
+        alleles = [ref_u, *alt_list]
+        for key in candidate_keys:
             site = sites[key]
-            alleles = [ref, *alt.split(",")]
-            tokens = gt.replace("|", "/").split("/")
-            codes = {site.ref: site.ref_code, site.alt: site.alt_code}
-            result = "--"
+            site_end = site.position + len(site.ref) - 1
+            if pos_i > site_end or end_i < site.position:
+                continue
             identity_rejected = identity.rejection(
                 (marker_ids or {}).get(key, "."), site.ref, site.alt
-            ) or any(
-                identity.rejection(rsid, ref, alt) for rsid in source_id.split(";")
+            ) or (
+                pos_i == site.position
+                and any(
+                    identity.rejection(rsid, ref, alt) for rsid in source_id.split(";")
+                )
             )
-            if (
-                ref.upper() == site.ref
-                and site.alt in {a.upper() for a in alt.split(",")}
-                and dp != "0"
-                and not policy.rejection(dp, gq, filtered)
-                and not identity_rejected
-                and 1 <= len(tokens) <= 2
-            ):
-                if all(t.isdigit() and int(t) < len(alleles) for t in tokens):
-                    genotype = [alleles[int(t)].upper() for t in tokens]
+            if pos_i == site.position and ref_u == site.ref and site.alt in alt_set:
+                seen.add(key)
+                codes = {site.ref: site.ref_code, site.alt: site.alt_code}
+                result = "--"
+                if (
+                    dp != "0"
+                    and not policy.rejection(dp, gq, filtered)
+                    and not identity_rejected
+                    and 1 <= len(tokens) <= 2
+                    and all(t.isdigit() and int(t) < len(alleles) for t in tokens)
+                ):
+                    genotype = [alleles[int(t)] for t in tokens]
                     if all(a in codes for a in genotype):
                         result = "".join(sorted(codes[a] for a in genotype))
-            if key in rejected:
-                continue
-            if result == "--" or (key in calls and calls[key] != result):
-                rejected.add(key)
+                if result == "--" or (
+                    key in exact_calls and exact_calls[key] != result
+                ):
+                    rejected.add(key)
+                else:
+                    exact_calls[key] = result
+            elif is_hom_ref_alt and _hom_ref_covers_site(
+                site, pos_i, end_i, has_info_end, ref_u
+            ):
+                seen.add(key)
+                if carries_alt:
+                    rejected.add(key)
+                elif (
+                    is_hom_ref_gt
+                    and dp != "0"
+                    and not policy.rejection(dp, gq, filtered)
+                    and not identity_rejected
+                ):
+                    hom_ref_result = site.ref_code * len(tokens)
+                    if key in hom_ref_calls and hom_ref_calls[key] != hom_ref_result:
+                        hom_ref_rejected.add(key)
+                    else:
+                        hom_ref_calls[key] = hom_ref_result
+                else:
+                    hom_ref_rejected.add(key)
+            else:
+                if pos_i == site.position:
+                    seen.add(key)
+                if carries_alt:
+                    seen.add(key)
+                    rejected.add(key)
+
+    calls: dict[str, str] = {}
+    for key in seen:
+        if key in rejected:
+            calls[key] = "--"
+        elif key in exact_calls:
+            if key in hom_ref_calls and hom_ref_calls[key] != exact_calls[key]:
                 calls[key] = "--"
             else:
-                calls[key] = result
+                calls[key] = exact_calls[key]
+        elif key in hom_ref_calls and key not in hom_ref_rejected:
+            calls[key] = hom_ref_calls[key]
+        else:
+            calls[key] = "--"
     return calls
 
 
@@ -446,7 +541,19 @@ def call_manifest_indels(
             [
                 ["bcftools", "view", "-R", str(regions), "-Ou", source],
                 ["bcftools", "annotate", "--rename-chrs", str(rename), "-Ou"],
-                ["bcftools", "norm", "-f", lib.fasta, "-Oz", "-o", vcf],
+                [
+                    "bcftools",
+                    "norm",
+                    "-m",
+                    "-any",
+                    "--multi-overlaps",
+                    ".",
+                    "-f",
+                    lib.fasta,
+                    "-Oz",
+                    "-o",
+                    vcf,
+                ],
             ],
             stdout=None,
             description="Normalize manifest-defined input indels",

@@ -17,7 +17,7 @@ import psutil
 import pytest
 
 from tests.disk_volumes import GIB, Volumes
-from tests.fake_tool_launchers import require_bare_name_fakes
+from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
 from tests.fakes.gatk import FakeGatk
 from tests.fakes.in_process_callers import install_in_process_caller_fakes
 from tests.htslib_helpers import (
@@ -384,3 +384,105 @@ def test_scatter_preflight_charges_staging_to_output_not_java_volume(
     assert output_disk.paths == (str(results),)
     assert java_disk.components == {"temporary": 20 * mib}
     assert java_disk.status == "OK"
+
+
+@needs_tools("bcftools", "tabix")
+@pytest.mark.parametrize(
+    ("shards", "shard_rows", "expected"),
+    [
+        (
+            [[("chr1", 1, 1000)], [("chr1", 1001, 2000)]],
+            {
+                "000000": [
+                    "chr1\t999\t.\tACGT\tA\t50\tPASS\t.\tGT\t0/1",
+                    "chr1\t1000\t.\tC\tT\t50\tPASS\t.\tGT\t0/1",
+                ],
+                "000001": [
+                    "chr1\t999\t.\tACGT\tA\t50\tPASS\t.\tGT\t0/1",
+                    "chr1\t1005\t.\tG\tA\t50\tPASS\t.\tGT\t0/1",
+                ],
+            },
+            [
+                ("chr1", "999", "ACGT", "A", "0/1"),
+                ("chr1", "1000", "C", "T", "0/1"),
+                ("chr1", "1005", "G", "A", "0/1"),
+            ],
+        ),
+        (
+            [[("chr1", 1, 1000)], [("chr1", 1001, 2000)]],
+            {
+                "000000": ["chr1\t999\t.\tACGT\tA\t50\tPASS\t.\tGT\t0/1"],
+                "000001": [
+                    "chr1\t999\t.\tACGT\tA\t50\tPASS\t.\tGT\t0/1",
+                    "chr1\t1005\t.\tG\tA\t50\tPASS\t.\tGT\t0/1",
+                ],
+            },
+            [
+                ("chr1", "999", "ACGT", "A", "0/1"),
+                ("chr1", "1005", "G", "A", "0/1"),
+            ],
+        ),
+        (
+            [[("chr1", 1, 1000)], [("chr1", 1001, 2000)], [("chr1", 2001, 3000)]],
+            {
+                "000000": ["chr1\t999\t.\tACGT\tA\t50\tPASS\t.\tGT\t0/1"],
+                "000001": ["chr1\t999\t.\tACGT\tA\t50\tPASS\t.\tGT\t0/1"],
+                "000002": ["chr1\t2005\t.\tG\tA\t50\tPASS\t.\tGT\t0/1"],
+            },
+            [
+                ("chr1", "999", "ACGT", "A", "0/1"),
+                ("chr1", "2005", "G", "A", "0/1"),
+            ],
+        ),
+    ],
+    ids=[
+        "boundary-indel-with-trailing-snp",
+        "boundary-indel-deduplicated",
+        "empty-shard-after-boundary-clip",
+    ],
+)
+def test_2638_scatter_clips_boundary_spanning_indels_without_duplicates_or_sort_crash(
+    tmp_path, shards, shard_rows, expected
+):
+    """Mid-contig scatter shards overlap on boundary-spanning deletions; each
+    shard must keep only POS values it owns before `bcftools concat`."""
+    bcftools = shutil.which("bcftools") or pytest.skip("bcftools is not on PATH")
+    payload = tmp_path / "payload.json"
+    payload.write_text(json.dumps(shard_rows), encoding="utf-8")
+    launcher = python_tool(
+        tmp_path / "bin",
+        "fake-gatk-boundary",
+        f"""\
+import json, pathlib, subprocess, sys
+args = sys.argv[1:]
+out = args[args.index("-O") + 1]
+prefix = pathlib.Path(out).name.split(".", 1)[0]
+rows = json.loads(pathlib.Path({str(payload)!r}).read_text(encoding="utf-8"))[prefix]
+header = (
+    "##fileformat=VCFv4.2\\n"
+    "##contig=<ID=chr1,length=3000>\\n"
+    '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\\n'
+    "#CHROM\\tPOS\\tID\\tREF\\tALT\\tQUAL\\tFILTER\\tINFO\\tFORMAT\\tS\\n"
+)
+vcf = header + "".join(r + "\\n" for r in rows)
+subprocess.run([{bcftools!r}, "view", "-Oz", "-o", out], input=vcf, text=True, check=True)
+""",
+    )
+    work = tmp_path / "work"
+    gatk_tmp = tmp_path / "gatk-tmp"
+    out_dir = tmp_path / "out"
+    work.mkdir()
+    gatk_tmp.mkdir()
+    out_dir.mkdir()
+    output = out_dir / "sample_snp.indel.gatk.vcf.gz"
+
+    gatk_scatter.call_scattered(
+        [str(launcher), "HaplotypeCaller"],
+        shards,
+        str(output),
+        work,
+        str(gatk_tmp),
+    )
+
+    assert vcf_calls(output) == expected
+    assert vcf_calls(output, "chr1:999-2010") == expected
