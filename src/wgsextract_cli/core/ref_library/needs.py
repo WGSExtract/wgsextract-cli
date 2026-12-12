@@ -701,11 +701,14 @@ def ancestry_reference_need(
 
 
 def _files_cached(root: Path, files: dict[str, Any]) -> bool:
+    from wgsextract_cli.core import read_scope
+
     for name, meta in files.items():
         path = root / name
         try:
             if (
-                not path.is_file()
+                not read_scope.may_follow(path)
+                or not path.is_file()
                 or path.is_symlink()
                 or path.stat().st_size != meta["size"]
             ):
