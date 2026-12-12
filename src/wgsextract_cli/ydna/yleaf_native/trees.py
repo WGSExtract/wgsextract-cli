@@ -3,7 +3,7 @@
 and QC rules.
 
 ``trees.json`` lists the built-in trees. Yleaf v4.1.6's data archives carry the
-yfull_v10, ftdna and isogg trees and their marker tables. The yfull tree comes
+ftdna and isogg trees and their marker tables. The yfull tree comes
 as two separately licensed data modules built by ``scripts/build_yfull_tree.py``:
 the YFull YTree (CC-BY-4.0) and its YBrowse-derived marker tables (CC-BY-SA).
 Each is pinned by SHA-256 and verified into its own reference-library folder
@@ -161,13 +161,22 @@ class TreeDownloadAsset:
     licenses: tuple[str, ...] = ()
 
 
+_LEGACY_ARCHIVE_NOTICES: tuple[tuple[str, str, str], ...] = (
+    (
+        "hg_prediction_tables/yfull_v10_tree.json",
+        "{build}/yfull_v10_positions_{build}.txt",
+        "YFull YTree 10.01.0: unspecified for the exact legacy snapshot",
+    ),
+)
+
+
 def _archive_licenses(
     files: dict[str, Any],
     third_party: dict[str, Any],
     *,
     build: str | None = None,
 ) -> tuple[str, ...]:
-    """Notices for registered datasets present in this shared Yleaf archive."""
+    """Notices for registered and legacy datasets present in this shared Yleaf archive."""
     terms: list[str] = []
     for meta in MANIFEST["trees"].values():
         if meta["data"] != "yleaf" or not meta.get("license"):
@@ -180,6 +189,11 @@ def _archive_licenses(
             )
         ):
             terms.append(f"{meta['name']} {meta['version']}: {meta['license']}")
+    for tree_path, pos_template, notice in _LEGACY_ARCHIVE_NOTICES:
+        if tree_path in files or (
+            build is not None and pos_template.format(build=build) in files
+        ):
+            terms.append(notice)
     for name in files:
         entry = third_party.get(name)
         licence = entry.get("license") if isinstance(entry, dict) else None

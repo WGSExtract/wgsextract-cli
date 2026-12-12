@@ -204,6 +204,8 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
             "file": str(somalier_resources.folder(reflib)),
         },
         "ancestry": _ancestry_status(reflib),
+        "yleaf": _yleaf_status(reflib),
+        "haplogrep": _haplogrep_status(reflib),
         "gnomadSv": {
             f"{source}_{build}": gnomad_sv.installed(reflib, source, build)
             for source, build in gnomad_sv.CATALOGUES
@@ -271,6 +273,71 @@ def _ancestry_status(reflib: str) -> dict[str, Any]:
     }
 
 
+def _cached_files(root: Path, files: dict[str, Any]) -> bool:
+    for name, meta in files.items():
+        path = root / name
+        try:
+            if (
+                not read_scope.may_follow(path)
+                or not path.is_file()
+                or path.is_symlink()
+                or path.stat().st_size != meta["size"]
+            ):
+                return False
+        except OSError:
+            return False
+    return True
+
+
+def _yleaf_status(reflib: str) -> dict[str, Any]:
+    """``installed`` once every built-in tree is ready for every build, as
+    ``ref yleaf --install`` leaves it; ``installedTrees`` lists the trees
+    ready for at least one build."""
+    from wgsextract_cli.ydna.yleaf_native import trees
+
+    base = Path(reflib)
+    installed_trees: list[str] = []
+    complete = True
+    for tree_id in trees.TREE_IDS:
+        ready = [
+            build
+            for build in trees.BUILDS
+            if all(
+                _cached_files(asset.extract_root, asset.files)
+                for asset in trees.tree_download_assets(tree_id, build, base)
+            )
+        ]
+        if ready:
+            installed_trees.append(tree_id)
+        complete = complete and len(ready) == len(trees.BUILDS)
+    return {
+        "installed": complete,
+        "installedTrees": installed_trees,
+        "file": str(base / "yleaf"),
+    }
+
+
+def _haplogrep_status(reflib: str) -> dict[str, Any]:
+    """``installed`` once every pinned tree is, as ``ref haplogrep --install``
+    leaves it; ``installedTrees`` lists those present."""
+    from wgsextract_cli.core import haplogrep_trees
+
+    base = Path(reflib)
+    installed_trees = [
+        tree_id
+        for tree_id in haplogrep_trees.TREE_IDS
+        if _cached_files(
+            haplogrep_trees.tree_location(tree_id, base).path.parent,
+            haplogrep_trees.MANIFEST["trees"][tree_id]["files"],
+        )
+    ]
+    return {
+        "installed": len(installed_trees) == len(haplogrep_trees.TREE_IDS),
+        "installedTrees": installed_trees,
+        "file": str(base / "haplogrep3"),
+    }
+
+
 def _bootstrap_status(reflib: str) -> dict[str, Any]:
     installed = bootstrap_has_support_assets(reflib)
     version = bootstrap_installed_version(reflib) if installed else None
@@ -315,6 +382,8 @@ def ref_status_values(status: dict[str, Any]) -> dict[str, str]:
         "library.ancestryRegionsInstalled": _json_bool(
             status["ancestry"]["regions"]["installed"]
         ),
+        "library.yleafInstalled": _json_bool(status["yleaf"]["installed"]),
+        "library.haplogrepInstalled": _json_bool(status["haplogrep"]["installed"]),
         "library.regulatoryInstalled": _json_bool(status["regulatory"]["installed"]),
         "library.gtexInstalled": _json_bool(status["gtex"]["installed"]),
         **{
@@ -360,6 +429,12 @@ def print_ref_status(status: dict[str, Any]) -> None:
     human_output(f"somalier sites/1KG: {_path_status(status['somalier'])}")
     human_output(f"Ancestry reference: {_path_status(status['ancestry'])}")
     human_output(f"Ancestry regions: {_path_status(status['ancestry']['regions'])}")
+    human_output(
+        f"Yleaf Y-DNA tables: {', '.join(status['yleaf']['installedTrees']) or 'not installed'}"
+    )
+    human_output(
+        f"Haplogrep mito trees: {', '.join(status['haplogrep']['installedTrees']) or 'not installed'}"
+    )
     sv_tables = [
         f"{k.rsplit('_', 1)[0]} ({display_build(k.rsplit('_', 1)[1]) or k.rsplit('_', 1)[1]})"
         if "_" in k

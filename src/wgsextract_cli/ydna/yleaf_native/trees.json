@@ -8,12 +8,6 @@
       "major_tree_list": true,
       "ftdna_rules": false
     },
-    "yfull_v10": {
-      "backbone": "yfull_v10_major_tables",
-      "tables": "major_tables",
-      "major_tree_list": true,
-      "ftdna_rules": false
-    },
     "ftdna": {
       "backbone": "ftdna_major_tables",
       "tables": "ftdna_major_tables",
@@ -113,24 +107,6 @@
           }
         }
       }
-    },
-    "yfull_v10": {
-      "name": "YFull YTree",
-      "version": "10.01.0",
-      "date": "2022-02-25",
-      "license": "unspecified for the exact legacy snapshot",
-      "source": "Yleaf v4.1.6 data (yfull_v10_tree.json, yfull_v10_positions_<build>.txt)",
-      "terms": "No grant for this exact legacy snapshot and positions was established from https://github.com/YFullTeam/YTree or the Yleaf v4.1.6 release. The grant for the newer YFull YTree does not establish terms for these files.",
-      "builds": [
-        "hg19",
-        "hg38",
-        "t2t"
-      ],
-      "data": "yleaf",
-      "tree": "hg_prediction_tables/yfull_v10_tree.json",
-      "positions": "{build}/yfull_v10_positions_{build}.txt",
-      "positions_ancient": "{build}/yfull_v10_positions_{build}.txt",
-      "qc": "yfull_v10"
     },
     "ftdna": {
       "name": "FamilyTreeDNA Y-DNA Haplotree",

@@ -24,7 +24,7 @@ export function renderCheckboxGroup(control: ControlSpec, context: CommandContex
         return `
               <label${disabled ? ` class="disabled" data-tooltip="${escapeAttribute(disabled)}" tabindex="0"` : ""}>
                 <input type="checkbox" data-check-group="${escapeAttribute(control.id)}" value="${escapeAttribute(option.id)}"${label}${description} ${selected.has(option.id) && !disabled ? "checked" : ""}${disabled ? " disabled" : ""}>
-                <span>${option.iconName || option.textIcon ? renderIconTitle(title, option.iconName, option.textIcon) : escapeHTML(title)}${footnoteMark(note)}${optionSuffix}</span>
+                <span>${option.iconName || option.textIcon ? renderIconTitle(title, option.iconName, option.textIcon) : escapeHTML(title)}${footnoteMark(note)}${renderTooltip(option.tooltip)}${optionSuffix}</span>
               </label>`;
     };
     const body = control.layout === "rows"

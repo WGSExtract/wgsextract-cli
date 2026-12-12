@@ -317,6 +317,10 @@
 "app.result.card.title" = "Ergebniskarte"  # i18n-source-hash:d8b66952
 "app.result.card.view.title" = "Karte anzeigen"  # i18n-source-hash:73cd1bf6
 "app.result.document.title" = "Vollständiges Ergebnis (JSON)"  # i18n-source-hash:7abf5047
+"app.result.lineageLink.confirmCancel" = "Abbrechen"  # i18n-source-hash:77dfd213
+"app.result.lineageLink.confirmMessage" = "Dadurch wird %{host} in Ihrem Browser geöffnet und die vorhergesagte Haplogruppe bzw. der Marker %{value} in der URL (%{url}) übermittelt. Es werden keine weiteren Probendaten gesendet."  # i18n-source-hash:342ae1d1
+"app.result.lineageLink.confirmOpen" = "Link öffnen"  # i18n-source-hash:d2de1a28
+"app.result.lineageLink.confirmTitle" = "Externen öffentlichen Baum öffnen?"  # i18n-source-hash:a6189d99
 "app.result.manifest.label" = "Ergebnismanifest"  # i18n-source-hash:fa3da440
 "app.result.metrics.title" = "Wichtige Kennzahlen"  # i18n-source-hash:f775321b
 "app.result.missingDependency.title" = "Ein benötigtes Werkzeug ist nicht installiert"  # i18n-source-hash:1f5dd223
@@ -2641,6 +2645,7 @@
 "next.jobs.task.refGnomad" = "gnomAD-Referenzdaten"  # i18n-source-hash:20562d74
 "next.jobs.task.refGnomadSv" = "gnomAD-Strukturvarianten-Daten"  # i18n-source-hash:cbc45743
 "next.jobs.task.refGtex" = "GTEx-Expressionsspuren"  # i18n-source-hash:9e48273e
+"next.jobs.task.refHaplogrep" = "Haplogrep-Mitochondrienbäume"  # i18n-source-hash:9a9b2266
 "next.jobs.task.refImputation" = "Imputations-Referenzpanel"  # i18n-source-hash:06ca4dfc
 "next.jobs.task.refLibraryDelete" = "Referenzgenom entfernen"  # i18n-source-hash:03242fed
 "next.jobs.task.refLibraryList" = "Referenzbibliothek auflisten"  # i18n-source-hash:43d902a0
@@ -2656,6 +2661,7 @@
 "next.jobs.task.refTestGenome" = "Download des Testgenoms"  # i18n-source-hash:64c620be
 "next.jobs.task.refVerify" = "Referenzgenom prüfen"  # i18n-source-hash:74962eaa
 "next.jobs.task.refYbrowse" = "YBrowse-Y-SNP-Referenz"  # i18n-source-hash:8ddda3e3
+"next.jobs.task.refYleaf" = "Yleaf-Y-DNA-Bäume"  # i18n-source-hash:ea684cb8
 "next.jobs.task.reportDelta" = "Persönliche Berichte vergleichen"  # i18n-source-hash:c860b563
 "next.jobs.task.sort" = "Sortierausrichtung"  # i18n-source-hash:c4789e12
 "next.jobs.task.unknown" = "Analyse"  # i18n-source-hash:62c7fcf4

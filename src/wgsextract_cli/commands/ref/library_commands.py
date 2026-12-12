@@ -29,9 +29,11 @@ from wgsextract_cli.api._specs.ref import (
     RefBootstrapParams,
     RefGeneMapParams,
     RefGnomadSvParams,
+    RefHaplogrepParams,
     RefImputationParams,
     RefMicroarrayTargetsParams,
     RefSomalierParams,
+    RefYleafParams,
 )
 from wgsextract_cli.commands._messages.ref import LOG_MESSAGES
 from wgsextract_cli.core import (
@@ -158,6 +160,38 @@ def run_ancestry_reference(params: RefAncestryParams) -> None:
     # Development builds' painting files; painting now has a file of its own.
     library_removal.remove(ancestry_reference.obsolete_paths(reflib))
     logging.info(f"Installed the {name}: {path}, {regions.name}, {painting.name}")
+
+
+def run_yleaf_reference(params: RefYleafParams) -> None:
+    from wgsextract_cli.core.ref_library.resolver import library_roots
+    from wgsextract_cli.ydna.yleaf_native import trees
+
+    reflib = Path(resolve_reference_library(library_roots(params.ref).root))
+    name = "Yleaf Y-DNA trees and tables"
+    if params.delete:
+        _delete(name, [reflib / "yleaf"])
+        return
+    builds = (params.build,) if params.build else trees.BUILDS
+    for tree_id in trees.TREE_IDS:
+        # Each build archive carries its regular and ancient marker panels.
+        for build in builds:
+            resolved = trees.ensure_tree(tree_id, build, reflib)
+        current_result().add_output(resolved.tree_file, "reference_resource")
+    logging.info(f"Installed {name}: {', '.join(trees.TREE_IDS)}")
+
+
+def run_haplogrep_reference(params: RefHaplogrepParams) -> None:
+    from wgsextract_cli.core import haplogrep_trees
+
+    reflib = Path(haplogrep_trees.reference_library_for(params.ref))
+    name = "Haplogrep mtDNA trees"
+    if params.delete:
+        _delete(name, [reflib / "haplogrep3"])
+        return
+    for tree_id in haplogrep_trees.TREE_IDS:
+        installed = haplogrep_trees.ensure_tree(tree_id, reflib)
+        current_result().add_output(installed.path, "reference_resource")
+    logging.info(f"Installed {name}: {', '.join(haplogrep_trees.TREE_IDS)}")
 
 
 def run_gnomad_sv(params: RefGnomadSvParams) -> None:
@@ -711,6 +745,8 @@ cmd_aadr = cli_handler(RefAadrParams, run_aadr)
 cmd_ybrowse = cli_handler(RefYbrowseParams, run_ybrowse)
 cmd_somalier = cli_handler(RefSomalierParams, run_somalier)
 cmd_ancestry_reference = cli_handler(RefAncestryParams, run_ancestry_reference)
+cmd_yleaf_reference = cli_handler(RefYleafParams, run_yleaf_reference)
+cmd_haplogrep_reference = cli_handler(RefHaplogrepParams, run_haplogrep_reference)
 cmd_gnomad_sv = cli_handler(RefGnomadSvParams, run_gnomad_sv)
 cmd_imputation = cli_handler(RefImputationParams, run_imputation)
 _cli_library = cli_handler(RefLibraryParams, run_library)
