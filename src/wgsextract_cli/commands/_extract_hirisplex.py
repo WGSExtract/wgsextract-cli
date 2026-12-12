@@ -32,6 +32,7 @@ from wgsextract_cli.core.hirisplex_panel import PANEL, Marker
 from wgsextract_cli.core.microarray.chm13_indels import likelihood_gq
 from wgsextract_cli.core.microarray.quality import MicroarrayQuality
 from wgsextract_cli.core.microarray.raw_parse import (
+    is_forward_strand_raw,
     normalize_genotype,
     normalize_strand_for_ref,
     parse_raw_file,
@@ -129,13 +130,7 @@ def _microarray_calls(
         )
     by_id = {marker.rsid: marker for marker in PANEL if not marker.is_insertion}
     calls: dict[str, list[Call]] = {}
-    # Vendor defaults and the absence of a strand quirk do not resolve a
-    # palindromic probe. Only an explicit assertion about this file does.
-    strand = {
-        line.lower().partition(":")[2].strip()
-        for line in parsed.header
-        if line.lower().startswith("# strand:")
-    }
+    forward_strand = is_forward_strand_raw(parsed)
     unknown_strand: set[str] = set()
     for rsid, _, chrom, pos, genotype in parsed.rows:
         marker = by_id.get(rsid)
@@ -149,7 +144,7 @@ def _microarray_calls(
             )
             call = _dosage(marker, tuple(forward))
             if (
-                strand != {"forward"}
+                not forward_strand
                 and {marker.counted, marker.other} in ({"A", "T"}, {"C", "G"})
                 and call.dosage is not None
             ):
