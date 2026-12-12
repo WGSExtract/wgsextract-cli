@@ -21,7 +21,6 @@ import pytest
 from tests.server_helpers import TOKEN, Client, _serve
 from tests.server_helpers import work as work
 from wgsextract_cli.core import _person_photo_windows as win_photo
-from wgsextract_cli.core._person_photo_common import sniff_open_fd
 from wgsextract_cli.core.person_photo import (
     _detect_person_photo_windows,
     _write_person_photo_windows,
@@ -534,15 +533,19 @@ def test_2654_windows_photo_unpinned_upload_refuses_swap_before_writing_bytes(
             win_photo.windows_no_reparse, "on_local_drive", lambda _path: False
         )
     real_open = os.open
+    swapped = False
 
     def swap_on_temp_open(
         path: object, flags: int, mode: int = 0o777, **kwargs: object
     ) -> int:
-        fd = real_open(path, flags, mode, **kwargs)  # type: ignore[arg-type]
-        if ".tmp" in str(path):
+        nonlocal swapped
+        # Swap before opening the temp file because Windows refuses to rename
+        # a directory once a handle inside it is open (WinError 5).
+        if not swapped and ".tmp" in str(path):
+            swapped = True
             person_dir.rename(moved_dir)
             person_dir.mkdir()
-        return fd
+        return real_open(path, flags, mode, **kwargs)  # type: ignore[arg-type]
 
     with (
         patch.object(os, "open", swap_on_temp_open),
@@ -552,9 +555,11 @@ def test_2654_windows_photo_unpinned_upload_refuses_swap_before_writing_bytes(
             person_dir, PNG_BYTES, "image/png", "person_photo.png", None
         )
 
-    assert list(person_dir.iterdir()) == []
-    # Temp file created before swap stayed empty because write was aborted.
-    temp_files = list(moved_dir.glob(".person_photo.*.tmp"))
+    assert swapped
+    assert list(moved_dir.iterdir()) == []
+    assert not (person_dir / "person_photo.png").exists()
+    # Temp file opened after the swap stayed empty because write was aborted.
+    temp_files = list(person_dir.glob(".person_photo.*.tmp"))
     assert len(temp_files) == 1
     assert temp_files[0].read_bytes() == b""
 
@@ -570,14 +575,20 @@ def test_2654_windows_photo_unpinned_detect_refuses_folder_swap_during_sniff(
         monkeypatch.setattr(
             win_photo.windows_no_reparse, "on_local_drive", lambda _path: False
         )
+    real_open = os.open
+    swapped = False
 
-    def swap_during_sniff(fd: int) -> object:
-        result = sniff_open_fd(fd)
-        person_dir.rename(moved_dir)
-        person_dir.mkdir()
-        (person_dir / "person_photo.png").write_bytes(PNG_BYTES)
-        return result
+    def swap_on_candidate_open(
+        path: object, flags: int, mode: int = 0o777, **kwargs: object
+    ) -> int:
+        nonlocal swapped
+        if not swapped and Path(str(path)) == person_dir / "person_photo.png":
+            swapped = True
+            person_dir.rename(moved_dir)
+            person_dir.mkdir()
+            (person_dir / "person_photo.png").write_bytes(PNG_BYTES)
+        return real_open(path, flags, mode, **kwargs)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(win_photo, "sniff_open_fd", swap_during_sniff)
-
-    assert _detect_person_photo_windows(person_dir, ("ada",), None) is None
+    with patch.object(os, "open", swap_on_candidate_open):
+        assert _detect_person_photo_windows(person_dir, ("ada",), None) is None
+    assert swapped

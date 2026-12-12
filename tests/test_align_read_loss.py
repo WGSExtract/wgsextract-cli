@@ -16,8 +16,6 @@ from tests.htslib_helpers import needs_tools, write_fasta, write_read_pairs
 from wgsextract_cli import api
 from wgsextract_cli.commands.align import run_streamed_alignment
 from wgsextract_cli.core.alignment.fastq import (
-    DEFAULT_VALIDATION_RECORDS,
-    _FastqReader,
     check_primary_reads,
     validate_fastq,
 )
@@ -69,6 +67,8 @@ def test_unequal_mates_and_truncated_reads_preserve_previous_alignment(
     index = bam.with_suffix(".bam.bai")
     original_index = index.read_bytes()
     if damage in {"short_r1_past_prefix", "short_r2_past_prefix"}:
+        from wgsextract_cli.core.alignment.fastq import DEFAULT_VALIDATION_RECORDS
+
         # Both mates exceed the 4,096-record prefix so validation samples;
         # BWA's unequal-mate diagnostic must still fail before publication.
         count = DEFAULT_VALIDATION_RECORDS + 2
@@ -473,6 +473,8 @@ def test_fastq_reader_has_more_data_and_exact_byte_boundary(tmp_path, compressed
         if compressed
         else (first_chunk + huge_next)
     )
+    from wgsextract_cli.core.alignment.fastq import _FastqReader
+
     with _FastqReader(str(probe_path)) as reader:
         for _ in range(4096):
             assert reader.next_record() is not None

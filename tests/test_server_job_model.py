@@ -25,6 +25,7 @@ Crash cuts cover terminal record replacement and the single-record retirement
 rename; this is not a proof of multi-file or power-loss atomicity.
 """
 
+import gzip
 import json
 import multiprocessing
 import os
@@ -872,12 +873,9 @@ def test_2649_forkserver_child_coverage_reaches_impact_observations(
     tmp_path: Path,
 ) -> None:
     """Real forkserver model children flush and attribute coverage to this test file."""
-    import coverage
-
-    from scripts.ci_impact_observations import read_observations
-
     repo_root = Path(__file__).resolve().parents[1]
     cov_file = tmp_path / ".coverage"
+    observations_file = tmp_path / "observations.json.gz"
     clean_env = {
         key: value
         for key, value in os.environ.items()
@@ -916,13 +914,33 @@ def test_2649_forkserver_child_coverage_reaches_impact_observations(
     )
     assert result.returncode == 0, result.stdout + result.stderr
 
-    tracked = {
-        "src/wgsextract_cli/server/jobs.py",
-        "tests/test_server_job_model.py",
-    }
-    cov_data = coverage.CoverageData(basename=str(cov_file))
-    cov_data.read()
-    observed = read_observations(cov_data, repo_root, tracked)
+    # Invoke the observations exporter as a subprocess so this dev-only
+    # Hypothesis test file stays out of the minimal ci-policy selector.
+    exported = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "scripts.ci_impact_observations",
+            "--coverage-file",
+            str(cov_file),
+            "--output",
+            str(observations_file),
+            "--run-id",
+            "1",
+            "--attempt",
+            "1",
+        ],
+        cwd=repo_root,
+        env=clean_env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert exported.returncode == 0, exported.stdout + exported.stderr
+
+    with gzip.open(observations_file, "rt", encoding="utf-8") as stream:
+        observed = json.load(stream)
     assert "tests/test_server_job_model.py" in observed["functions"].get(
         "src/wgsextract_cli/server/jobs.py", {}
     ).get("JobManager.submit", ())
