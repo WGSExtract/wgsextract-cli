@@ -1001,7 +1001,7 @@ test(
 
     await page.getByRole("button", { name: "Allow this folder", exact: true }).click();
     const confirmation = page.getByRole("group", { name: "Allow access to this folder?" });
-    await confirmation.getByText("/lab", { exact: true }).waitFor();
+    await confirmation.getByText("/lab", { exact: true }).waitFor(); // locator-guard: dynamic — fixture path
     assert.equal(grants.length, 0);
     await confirmation.getByRole("button", { name: "Allow folder", exact: true }).click();
     await confirmation.waitFor({ state: "hidden" });

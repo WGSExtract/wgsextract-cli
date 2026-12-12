@@ -62,16 +62,30 @@ def _is_bare_output_name(text: str, pathmod: Any = os.path) -> bool:
 
 
 def resolved_fastq_outputs(
-    params: Params, *, pathmod: Any = os.path
+    params: Params | Mapping[str, Any],
+    *,
+    command: str | None = None,
+    pathmod: Any = os.path,
 ) -> tuple[tuple[str, str], ...]:
     """Return ``(field, resolved_path)`` pairs for ``bam unalign`` FASTQ outputs.
 
     Bare file names (and omitted ``r1``/``r2`` defaults) resolve inside ``outdir``.
     """
-    if params.COMMAND != "bam unalign":
+    resolved_command = (
+        command if command is not None else getattr(params, "COMMAND", None)
+    )
+    if resolved_command != "bam unalign":
         return ()
-    outdir = getattr(params, "outdir", None)
-    input_path = getattr(params, "input", None)
+
+    def _get(name: str) -> Any:
+        return (
+            params.get(name)
+            if isinstance(params, Mapping)
+            else getattr(params, name, None)
+        )
+
+    outdir = _get("outdir")
+    input_path = _get("input")
     stem = (
         input_stem(pathmod.basename(os.fspath(input_path)))
         if input_path is not None
@@ -84,7 +98,7 @@ def resolved_fastq_outputs(
     )
     resolved: list[tuple[str, str]] = []
     for field in _BAM_UNALIGN_OUTPUT_FIELDS:
-        raw = getattr(params, field, None)
+        raw = _get(field)
         value = raw if isinstance(raw, str) and raw else defaults.get(field)
         if not value:
             continue

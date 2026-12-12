@@ -151,7 +151,7 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
                     f"Output destination changed before the job started: {path}.",
                 )
         if guard is not None:
-            for field, path in resolved_fastq_outputs(params):
+            for field, path in resolved_fastq_outputs(params, command=op.command):
                 guard.check_output_path(field, path)
 
     def refuse_destination(error: Exception) -> int:

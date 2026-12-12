@@ -110,7 +110,7 @@ test(
     await page.goto(`${url}/next/jobs/saved-qc`);
     await page.reload();
     await nativeFolder.waitFor();
-    await region.getByText("/allowed/qc-report.html", { exact: true }).waitFor();
+    await region.getByText("/allowed/qc-report.html", { exact: true }).waitFor(); // locator-guard: dynamic — fixture path
     assert.equal(await page.getByRole("banner").locator(".computer-status:not(.visually-hidden)").count(), 0);
     assert.equal(await page.getByRole("banner").getByText("Connected to the app", { exact: true }).count(), 0);
     assert.equal(await page.getByRole("banner").getByText("This computer", { exact: true }).count(), 0);
