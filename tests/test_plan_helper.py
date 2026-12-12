@@ -8,11 +8,13 @@ import os
 import sqlite3
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 
 from wgsextract_cli.core import personal_report
+from wgsextract_cli.core.result_files import fingerprint as wgse_fingerprint
 from wgsextract_cli.core.results import SCHEMA_ID as RESULT_SCHEMA
 from wgsextract_cli.server import online_only_approval, plan_helper, queries
 
@@ -602,3 +604,262 @@ def test_pinned_lookup_verifies_identity_and_refuses_symlinks(
         assert parent_resp["ok"] is False
         assert parent_resp["error"]["status"] == 403
         assert parent_resp["error"]["code"] == "path_not_allowed"
+
+
+def test_job_coverage_pinned_identity_and_bands(tmp_path: Path) -> None:
+    root = tmp_path.resolve()
+    bam = root / "sample.bam"
+    bam.write_bytes(b"BAM-COVERAGE-BYTES")
+    bam_stat = bam.stat()
+    bam_fp = wgse_fingerprint(bam)
+    assert bam_fp is not None
+
+    bins = root / "sample_bins.tsv"
+    bins.write_text(
+        "Seq Name\tModel Len\tModel N Len\tDepth 0 fraction\tDepth 1-3 fraction\tDepth 4-7 fraction\tDepth 8+ fraction\n"
+        "chr1\t1000\t100\t0.1\t0.2\t0.3\t0.4\n",
+        encoding="utf-8",
+    )
+    bins_stat = bins.stat()
+    bins_fp = wgse_fingerprint(bins)
+    assert bins_fp is not None
+
+    bam_mtime = datetime.fromtimestamp(bam_stat.st_mtime, timezone.utc).isoformat()
+    bins_mtime = datetime.fromtimestamp(bins_stat.st_mtime, timezone.utc).isoformat()
+    job_doc = {
+        "id": "cov-job-1",
+        "op": "info/calculate-coverage",
+        "status": "succeeded",
+        "params": {"input": str(bam), "bins": True},
+        "result": {
+            "status": "ok",
+            "inputs": [
+                {
+                    "role": "input",
+                    "kind": "bam",
+                    "path": str(bam),
+                    "exists": True,
+                    "size_bytes": bam_stat.st_size,
+                    "mtime": bam_mtime,
+                    "fingerprint": bam_fp,
+                }
+            ],
+            "outputs": [
+                {
+                    "role": "coverage_bins",
+                    "kind": "tsv",
+                    "path": str(bins),
+                    "exists": True,
+                    "size_bytes": bins_stat.st_size,
+                    "mtime": bins_mtime,
+                    "fingerprint": bins_fp,
+                }
+            ],
+            "metrics": {"ard_mapped": 28.5, "reads_mapped_pct": 99.2},
+            "details": {
+                "chromosomes": [
+                    {
+                        "Seq Name": "chr1",
+                        "Map ARD": 28.5,
+                        "Breadth Coverage": "98.5%",
+                    }
+                ]
+            },
+        },
+    }
+    bam_id = {
+        "dev": bam_stat.st_dev,
+        "ino": bam_stat.st_ino,
+        "size": bam_stat.st_size,
+        "mtime_ns": bam_stat.st_mtime_ns,
+    }
+    bins_id = {
+        "dev": bins_stat.st_dev,
+        "ino": bins_stat.st_ino,
+        "size": bins_stat.st_size,
+        "mtime_ns": bins_stat.st_mtime_ns,
+    }
+
+    ok = plan_helper.handle_request(
+        {
+            "action": "job_coverage",
+            "job": job_doc,
+            "bins_identity": bins_id,
+            "context": {"allowed": [str(root)], "expected_identity": bam_id},
+        }
+    )
+    assert ok["ok"] is True
+    assert ok["data"]["summary"]["job_id"] == "cov-job-1"
+    assert ok["data"]["summary"]["mean_depth"] == 28.5
+    assert ok["data"]["bands"]["n_gaps_excluded"] is True
+    assert ok["data"]["bands"]["rows"] == [
+        {"name": "chr1", "fractions": [0.1, 0.2, 0.3, 0.4]}
+    ]
+
+    # Omitting bins_identity reports bands_unavailable without opening the TSV.
+    no_bins = plan_helper.handle_request(
+        {
+            "action": "job_coverage",
+            "job": job_doc,
+            "context": {"allowed": [str(root)], "expected_identity": bam_id},
+        }
+    )
+    assert no_bins["ok"] is True
+    assert no_bins["data"]["bands_unavailable"] is True
+
+    # Stale expected_identity fails closed with 409 coverage_source_unverified.
+    stale = plan_helper.handle_request(
+        {
+            "action": "job_coverage",
+            "job": job_doc,
+            "context": {
+                "allowed": [str(root)],
+                "expected_identity": {**bam_id, "size": bam_stat.st_size + 5},
+            },
+        }
+    )
+    assert stale["ok"] is False
+    assert stale["error"]["status"] == 409
+    assert stale["error"]["code"] == "coverage_source_unverified"
+
+
+def test_prepare_analysis_batch_rerun_and_alternate_output(tmp_path: Path) -> None:
+    root = tmp_path.resolve()
+    orig_out = root / "orig_out"
+    alt_out = root / "alt_out"
+    nonempty_out = root / "nonempty_out"
+    for d in (orig_out, alt_out, nonempty_out):
+        d.mkdir()
+    (nonempty_out / "existing.txt").write_text("busy", encoding="utf-8")
+    bam = root / "sample.bam"
+    bam.write_bytes(b"BAM")
+
+    # 1. prepare_analysis_batch forces offline network="off" and rejects bad ops.
+    id1 = "11111111-1111-4111-8111-111111111111"
+    batch_ok = plan_helper.handle_request(
+        {
+            "action": "prepare_analysis_batch",
+            "body": {
+                "op": "lineage/mt",
+                "jobs": [
+                    {
+                        "id": id1,
+                        "params": {
+                            "input": str(bam),
+                            "outdir": str(orig_out),
+                            "network": "full",
+                            "download": True,
+                        },
+                    }
+                ],
+            },
+            "context": {"allowed": [str(root)], "network": "full"},
+        }
+    )
+    assert batch_ok["ok"] is True
+    assert len(batch_ok["data"]["members"]) == 1
+    member = batch_ok["data"]["members"][0]
+    assert member["id"] == id1
+    assert member["params"]["network"] == "off"
+
+    bad_batch = plan_helper.handle_request(
+        {
+            "action": "prepare_analysis_batch",
+            "body": {"op": "deps/list", "jobs": [{"id": id1, "params": {}}]},
+            "context": {"allowed": [str(root)]},
+        }
+    )
+    assert bad_batch["ok"] is False
+    assert bad_batch["error"]["status"] == 400
+    assert bad_batch["error"]["code"] == "usage"
+
+    # 2. describe_rerun + prepare_rerun enforce offline default and strip old network consent.
+    failed_job = {
+        "id": "orig-sort-1",
+        "op": "reads/sort",
+        "kind": "job",
+        "status": "failed",
+        "created": "2026-01-01T00:00:00+00:00",
+        "started": "2026-01-01T00:00:01+00:00",
+        "params": {
+            "input": str(bam),
+            "outdir": str(orig_out),
+            "network": "full",
+            "allow_large_download": True,
+        },
+    }
+    plan = plan_helper.handle_request(
+        {
+            "action": "describe_rerun",
+            "job": failed_job,
+            "context": {"allowed": [str(root)]},
+        }
+    )
+    assert plan["ok"] is True
+    assert plan["data"]["kind"] == "offline"
+
+    prep_rerun = plan_helper.handle_request(
+        {
+            "action": "prepare_rerun",
+            "job": failed_job,
+            "offline": True,
+            "context": {"allowed": [str(root)], "network": "full"},
+        }
+    )
+    assert prep_rerun["ok"] is True
+    assert prep_rerun["data"]["params"]["network"] == "off"
+    assert prep_rerun["data"]["params"].get("allow_large_download") is False
+
+    # 3. prepare_alternate_output rejects same/non-empty folder and prepares offline submission.
+    same_err = plan_helper.handle_request(
+        {
+            "action": "prepare_alternate_output",
+            "job": failed_job,
+            "outdir": str(orig_out),
+            "check": True,
+            "context": {"allowed": [str(root)]},
+        }
+    )
+    assert same_err["ok"] is False
+    assert same_err["error"]["status"] == 409
+    assert same_err["error"]["code"] == "same_output_folder"
+
+    nonempty_err = plan_helper.handle_request(
+        {
+            "action": "prepare_alternate_output",
+            "job": failed_job,
+            "outdir": str(nonempty_out),
+            "check": True,
+            "context": {"allowed": [str(root)]},
+        }
+    )
+    assert nonempty_err["ok"] is False
+    assert nonempty_err["error"]["status"] == 409
+    assert nonempty_err["error"]["code"] == "output_folder_not_empty"
+
+    alt_check = plan_helper.handle_request(
+        {
+            "action": "prepare_alternate_output",
+            "job": failed_job,
+            "outdir": str(alt_out),
+            "check": True,
+            "context": {"allowed": [str(root)]},
+        }
+    )
+    assert alt_check["ok"] is True
+    assert alt_check["data"]["check"] is True
+    assert isinstance(alt_check["data"]["estimate"], dict)
+
+    alt_sub = plan_helper.handle_request(
+        {
+            "action": "prepare_alternate_output",
+            "job": failed_job,
+            "outdir": str(alt_out),
+            "check": False,
+            "context": {"allowed": [str(root)]},
+        }
+    )
+    assert alt_sub["ok"] is True
+    assert alt_sub["data"]["check"] is False
+    assert alt_sub["data"]["submission"]["outdir"] == str(alt_out)
+    assert alt_sub["data"]["submission"]["params"]["network"] == "off"

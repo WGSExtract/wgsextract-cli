@@ -256,6 +256,20 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "Not found.", Code: "not_found"}, false)
 			return
 		}
+		ws := s.snapshotWorkspace()
+		if ws.upstream == nil && ws.nativeLibrary != nil {
+			switch method {
+			case http.MethodGet, http.MethodHead:
+				s.handleNativePersonPhotoRead(w, r, ws, ws.nativeLibrary, pm[1], local, false)
+			case http.MethodPost, http.MethodPut:
+				s.handleNativePersonPhotoUpload(w, r, ws, ws.nativeLibrary, pm[1], local, false)
+			case http.MethodDelete:
+				s.handleNativePersonPhotoDelete(w, r, ws, ws.nativeLibrary, pm[1], local, false)
+			default:
+				writeHTTPError(w, &auth.HTTPError{Status: http.StatusMethodNotAllowed, Message: "Method not allowed.", Code: "method_not_allowed"}, false)
+			}
+			return
+		}
 		if method != http.MethodGet && method != http.MethodHead {
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusMethodNotAllowed, Message: "Method not allowed.", Code: "method_not_allowed"}, false)
 			return
@@ -290,6 +304,7 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 			headers:             headers,
 			jobServerErrorShape: false,
 			photoRead:           true,
+			workspace:           &ws,
 		})
 		return
 	}

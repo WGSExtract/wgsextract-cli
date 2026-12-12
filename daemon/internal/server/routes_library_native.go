@@ -9,9 +9,12 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
 )
 
@@ -20,6 +23,7 @@ var (
 	nativePersonRemovePathRe    = regexp.MustCompile(`^/v1/library/people/([a-f0-9]{32}|[a-f0-9]{64})/remove$`)
 	nativePersonRemovablePathRe = regexp.MustCompile(`^/v1/library/people/([a-f0-9]{32}|[a-f0-9]{64})/removable-outputs$`)
 	nativePersonPrimaryPathRe   = regexp.MustCompile(`^/v1/library/people/([a-f0-9]{32}|[a-f0-9]{64})/primary$`)
+	nativePersonPhotoPathRe     = regexp.MustCompile(`^/v1/library/people/([a-f0-9]{32}|[a-f0-9]{64})/photo$`)
 	nativeFileVisibilityPathRe  = regexp.MustCompile(`^/v1/library/files/([a-f0-9]{64})/visibility$`)
 	nativeFileOriginPathRe      = regexp.MustCompile(`^/v1/library/files/([a-f0-9]{64})/origin$`)
 	nativeFilePersonPathRe      = regexp.MustCompile(`^/v1/library/files/([a-f0-9]{64})/person$`)
@@ -82,6 +86,19 @@ func (s *Server) handleNativeV1Library(w http.ResponseWriter, r *http.Request, i
 			return true
 		case http.MethodDelete:
 			s.handleNativeLibraryRemovePerson(w, r, lib, m[1])
+			return true
+		}
+	}
+	if m := nativePersonPhotoPathRe.FindStringSubmatch(pathname); m != nil && ws.upstream == nil {
+		switch method {
+		case http.MethodGet, http.MethodHead:
+			s.handleNativePersonPhotoRead(w, r, ws, lib, m[1], true, true)
+			return true
+		case http.MethodPost, http.MethodPut:
+			s.handleNativePersonPhotoUpload(w, r, ws, lib, m[1], true, true)
+			return true
+		case http.MethodDelete:
+			s.handleNativePersonPhotoDelete(w, r, ws, lib, m[1], true, true)
 			return true
 		}
 	}
@@ -999,4 +1016,222 @@ func writeLibraryResponse(w http.ResponseWriter, r *http.Request, snap *library.
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
+}
+
+const nativePhotoChunkBytes = 64 << 10 // 64 KiB
+
+func parseNativePhotoReadQuery(r *http.Request, strict bool) *auth.HTTPError {
+	if !strict || r.URL.RawQuery == "" {
+		return nil
+	}
+	q := r.URL.Query()
+	for k, vals := range q {
+		switch k {
+		case "v":
+			if len(vals) != 1 {
+				return &auth.HTTPError{Status: http.StatusBadRequest, Code: "usage", Message: "Expected at most one cache-buster parameter."}
+			}
+		case "size":
+			if len(vals) != 1 {
+				return &auth.HTTPError{Status: http.StatusBadRequest, Code: "usage", Message: "Expected at most one thumbnail size."}
+			}
+			if vals[0] != "64" && vals[0] != "256" {
+				return &auth.HTTPError{Status: http.StatusBadRequest, Code: "usage", Message: "Thumbnail size must be 64 or 256."}
+			}
+		default:
+			return &auth.HTTPError{Status: http.StatusBadRequest, Code: "usage", Message: "Expected only optional cache-buster (v) and size parameters."}
+		}
+	}
+	return nil
+}
+
+func isNotModifiedPhoto(r *http.Request, etag string, mtime time.Time) bool {
+	if inm := r.Header.Get("If-None-Match"); inm != "" {
+		return ifNoneMatchMatches(inm, etag)
+	}
+	if ims := strings.TrimSpace(r.Header.Get("If-Modified-Since")); ims != "" {
+		if since, err := http.ParseTime(ims); err == nil {
+			return mtime.Unix() <= since.Unix()
+		}
+	}
+	return false
+}
+
+func (s *Server) handleNativePersonPhotoRead(
+	w http.ResponseWriter,
+	r *http.Request,
+	ws workspaceSnapshot,
+	lib *library.Service,
+	personID string,
+	local bool,
+	jobServerErrorShape bool,
+) {
+	if hasRequestBody(r) {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "File requests do not accept a body.", Code: "bad_length"}, jobServerErrorShape)
+		return
+	}
+	if herr := parseNativePhotoReadQuery(r, jobServerErrorShape); herr != nil {
+		writeHTTPError(w, herr, jobServerErrorShape)
+		return
+	}
+	if !local && s.isRemoteAccessSuppressed() {
+		writeHTTPError(w, auth.RemoteAccessSuppressedError(), jobServerErrorShape)
+		return
+	}
+	releaseReader := s.acquireResultReader(ws.generation)
+	defer releaseReader()
+
+	var jobEpoch uint64
+	if ws.nativeJobs != nil {
+		jobEpoch = ws.nativeJobs.FinishedGeneration()
+	}
+	opened, err := lib.OpenPersonPhoto(r.Context(), personID, library.SnapshotOptions{
+		RedactRemote: !local,
+		JobEpoch:     jobEpoch,
+	})
+	if err != nil {
+		s.writeNativeLibraryError(w, r, err, jobServerErrorShape)
+		return
+	}
+	defer opened.Close()
+
+	if !library.IsAllowedPhotoMediaType(opened.Detected.MediaType) {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusUnsupportedMediaType, Code: "unsupported_media_type", Message: "Unsupported photo media type."}, jobServerErrorShape)
+		return
+	}
+	if !local && s.isRemoteAccessSuppressed() {
+		writeHTTPError(w, auth.RemoteAccessSuppressedError(), jobServerErrorShape)
+		return
+	}
+
+	etag := `"` + opened.Detected.ETag + `"`
+	mtime := time.Unix(0, opened.Detected.MtimeNs).UTC()
+	lastModified := mtime.Format(http.TimeFormat)
+
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, no-cache")
+	w.Header().Set("ETag", etag)
+	w.Header().Set("Last-Modified", lastModified)
+
+	if isNotModifiedPhoto(r, etag, mtime) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+
+	w.Header().Set("Content-Type", opened.Detected.MediaType)
+	w.Header().Set("Content-Length", strconv.FormatInt(opened.Detected.SizeBytes, 10))
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodHead {
+		return
+	}
+
+	buf := make([]byte, nativePhotoChunkBytes)
+	remaining := opened.Detected.SizeBytes
+	expected := opened.Meta
+	for remaining > 0 {
+		if r.Context().Err() != nil || (!local && s.isRemoteAccessSuppressed()) {
+			panic(http.ErrAbortHandler)
+		}
+		toRead := int64(len(buf))
+		if remaining < toRead {
+			toRead = remaining
+		}
+		n, rerr := opened.File.Read(buf[:toRead])
+		if n > 0 {
+			curMeta, merr := confined.FileHandleMeta(opened.File)
+			if merr != nil || curMeta.Dev != expected.Dev || curMeta.Ino != expected.Ino ||
+				curMeta.Size != expected.Size || curMeta.MtimeNs != expected.MtimeNs || curMeta.CtimeNs != expected.CtimeNs {
+				panic(http.ErrAbortHandler)
+			}
+			if _, werr := w.Write(buf[:n]); werr != nil {
+				panic(http.ErrAbortHandler)
+			}
+			remaining -= int64(n)
+		}
+		if rerr != nil {
+			if errors.Is(rerr, io.EOF) && remaining == 0 {
+				break
+			}
+			panic(http.ErrAbortHandler)
+		}
+	}
+}
+
+func (s *Server) handleNativePersonPhotoUpload(
+	w http.ResponseWriter,
+	r *http.Request,
+	ws workspaceSnapshot,
+	lib *library.Service,
+	personID string,
+	local bool,
+	jobServerErrorShape bool,
+) {
+	if !local {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: "Photo edits are only available on this computer.", Code: "desktop_only"}, jobServerErrorShape)
+		return
+	}
+	if r.URL.RawQuery != "" {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "This photo route does not accept query parameters.", Code: "usage"}, jobServerErrorShape)
+		return
+	}
+	mt := normalizeMediaType(r.Header.Get("Content-Type"))
+	if mt != "application/octet-stream" && !library.IsAllowedPhotoMediaType(mt) {
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusUnsupportedMediaType,
+			Code:    "unsupported_media_type",
+			Message: "Upload a JPEG, PNG, WebP, GIF, AVIF, or HEIC image.",
+		}, jobServerErrorShape)
+		return
+	}
+	data, herr := readPhotoUploadBody(r)
+	if herr != nil {
+		writeHTTPError(w, herr, jobServerErrorShape)
+		return
+	}
+	releaseReader := s.acquireResultReader(ws.generation)
+	defer releaseReader()
+
+	avatar, err := lib.UploadPersonPhoto(r.Context(), personID, data)
+	if err != nil {
+		s.writeNativeLibraryError(w, r, err, jobServerErrorShape)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{"avatar": avatar})
+}
+
+func (s *Server) handleNativePersonPhotoDelete(
+	w http.ResponseWriter,
+	r *http.Request,
+	ws workspaceSnapshot,
+	lib *library.Service,
+	personID string,
+	local bool,
+	jobServerErrorShape bool,
+) {
+	if !local {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: "Photo edits are only available on this computer.", Code: "desktop_only"}, jobServerErrorShape)
+		return
+	}
+	if r.URL.RawQuery != "" {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "This photo route does not accept query parameters.", Code: "usage"}, jobServerErrorShape)
+		return
+	}
+	if hasRequestBody(r) {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "This route does not accept a request body.", Code: "bad_length"}, jobServerErrorShape)
+		return
+	}
+	releaseReader := s.acquireResultReader(ws.generation)
+	defer releaseReader()
+
+	removed, nextAvatar, err := lib.DeletePersonPhoto(r.Context(), personID)
+	if err != nil {
+		s.writeNativeLibraryError(w, r, err, jobServerErrorShape)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"removed": removed,
+		"avatar":  nextAvatar,
+	})
 }

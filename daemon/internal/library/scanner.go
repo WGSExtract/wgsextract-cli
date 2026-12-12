@@ -2460,6 +2460,10 @@ func (s *Service) assembleLibrary(
 				p.Folder = filepath.Base(rootPath)
 			}
 			p.Location = ownerPath
+			if detected := DetectPersonPhoto(ctx, ownerPath, p.Name, isOnlineOnly); detected != nil {
+				av := detected.ToWire()
+				p.Avatar = &av
+			}
 		}
 		for j := range p.Files {
 			enrichFile(&p.Files[j])

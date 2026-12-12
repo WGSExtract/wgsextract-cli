@@ -1447,7 +1447,7 @@ func (s *Server) serveCLIOnlyHTTP(w http.ResponseWriter, r *http.Request, listen
 		return
 	}
 
-	if method == http.MethodPost {
+	if method == http.MethodPost || (method == http.MethodPut && v1LibraryPersonPhotoRe.MatchString(pathname)) {
 		mt := normalizeMediaType(r.Header.Get("Content-Type"))
 		if v1LibraryPersonPhotoRe.MatchString(pathname) {
 			if _, ok := allowedProxyPhotoTypes[mt]; mt == "" || (mt != "application/octet-stream" && !ok) {

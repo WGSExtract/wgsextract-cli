@@ -198,16 +198,17 @@ func (f LibraryFile) Clone() LibraryFile {
 
 // LibraryPerson matches LibraryPerson in src/wgsextract_cli/server/transport.py.
 type LibraryPerson struct {
-	ID                string        `json:"id"`
-	Name              string        `json:"name"`
-	Files             []LibraryFile `json:"files"`
-	Note              string        `json:"note,omitempty"`
-	Relationship      string        `json:"relationship,omitempty"`
-	FirstTested       string        `json:"first_tested,omitempty"`
-	Folder            string        `json:"folder,omitempty"`
-	Location          string        `json:"location,omitempty"`
-	SexEvidence       *LibrarySex   `json:"sex_evidence,omitempty"`
-	CatalogUnreadable bool          `json:"catalog_unreadable,omitempty"`
+	ID                string         `json:"id"`
+	Name              string         `json:"name"`
+	Files             []LibraryFile  `json:"files"`
+	Note              string         `json:"note,omitempty"`
+	Relationship      string         `json:"relationship,omitempty"`
+	FirstTested       string         `json:"first_tested,omitempty"`
+	Folder            string         `json:"folder,omitempty"`
+	Location          string         `json:"location,omitempty"`
+	Avatar            *LibraryAvatar `json:"avatar,omitempty"`
+	SexEvidence       *LibrarySex    `json:"sex_evidence,omitempty"`
+	CatalogUnreadable bool           `json:"catalog_unreadable,omitempty"`
 }
 
 // Clone returns a deep copy of LibraryPerson.
@@ -217,6 +218,7 @@ func (p LibraryPerson) Clone() LibraryPerson {
 	for i, f := range p.Files {
 		cp.Files[i] = f.Clone()
 	}
+	cp.Avatar = p.Avatar.Clone()
 	cp.SexEvidence = p.SexEvidence.Clone()
 	return cp
 }
@@ -398,6 +400,11 @@ func (l *Library) RedactForRemote() *Library {
 		p.Relationship = sanitizeRemoteLabel(p.Relationship)
 		p.FirstTested = sanitizeRemoteLabel(p.FirstTested)
 		p.SexEvidence = sanitizeRemoteSex(p.SexEvidence)
+		if p.Avatar != nil {
+			if strings.ContainsAny(p.Avatar.Path, `/\:~`) || containsPathLikeText(p.Avatar.Path) || !IsAllowedPhotoMediaType(p.Avatar.MediaType) {
+				p.Avatar = nil
+			}
+		}
 
 		keptFiles := make([]LibraryFile, 0, len(p.Files))
 		for _, f := range p.Files {

@@ -211,6 +211,21 @@ func (s *Server) handleNativeV1Ops(w http.ResponseWriter, r *http.Request, info 
 		writeJSON(w, http.StatusOK, res)
 		return true
 
+	case pathname == "/v1/jobs/analysis-batch" && method == http.MethodPost:
+		if ws.upstream != nil {
+			return false
+		}
+		s.handleNativeAnalysisBatch(w, r, ws, mgr, preflight, true)
+		return true
+
+	case v1AlternateOutputRe.MatchString(pathname) && method == http.MethodPost:
+		if ws.upstream != nil {
+			return false
+		}
+		m := v1AlternateOutputRe.FindStringSubmatch(pathname)
+		s.handleNativeAlternateOutput(w, r, ws, mgr, preflight, m[1], true)
+		return true
+
 	case pathname == "/v1/estimate" && method == http.MethodPost:
 		s.handleNativeV1Estimate(w, r, ws, preflight)
 		return true
@@ -463,6 +478,474 @@ func (s *Server) handleNativeV1RunOp(
 	writeJSON(w, status, snap.View(jobs.ViewOptions{
 		Full: queryFlag(r, "full"),
 	}))
+}
+
+func (s *Server) handleAnalysisBatchRoute(w http.ResponseWriter, r *http.Request, info requestAuthInfo, jobServerErrorShape bool) {
+	local := auth.IsLocalDesktopRequest(r, info.listenPort) && info.desktopAuthenticated
+	if !local {
+		code := "desktop_only"
+		msg := "Analysis batches are only available on this computer."
+		if jobServerErrorShape {
+			code = "bad_host"
+			msg = "The desktop job bridge is only available on loopback."
+		}
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Code: code, Message: msg}, jobServerErrorShape)
+		return
+	}
+
+	ws := s.snapshotWorkspace()
+	if ws.upstream != nil && ws.upstreamToken != "" {
+		raw, herr := s.readBoundedJSONBody(r)
+		if herr != nil {
+			writeHTTPError(w, herr, jobServerErrorShape)
+			return
+		}
+		bodyObj, herr := parseJSONObjectPreserveNumbers(raw)
+		if herr != nil {
+			writeHTTPError(w, herr, jobServerErrorShape)
+			return
+		}
+		encoded, err := json.Marshal(bodyObj)
+		if err != nil {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not encode request body."}, jobServerErrorShape)
+			return
+		}
+		headers := make(http.Header)
+		headers.Set("Content-Type", "application/json")
+		s.forwardToUpstream(w, r, upstreamForwardSpec{
+			method:              http.MethodPost,
+			upstreamPath:        "/v1/jobs/analysis-batch",
+			upstreamQuery:       r.URL.RawQuery,
+			headers:             headers,
+			body:                encoded,
+			jobServerErrorShape: jobServerErrorShape,
+			useAdmissionGate:    true,
+			workspace:           &ws,
+		})
+		return
+	}
+	if ws.nativeJobs == nil || s.preflight == nil {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Code: "upstream_unavailable", Message: "Job server unavailable."}, jobServerErrorShape)
+		return
+	}
+	s.handleNativeAnalysisBatch(w, r, ws, ws.nativeJobs, s.preflight, jobServerErrorShape)
+}
+
+func (s *Server) handleNativeAnalysisBatch(
+	w http.ResponseWriter,
+	r *http.Request,
+	ws workspaceSnapshot,
+	mgr *jobs.Manager,
+	preflight jobs.PreflightEvaluator,
+	jobServerErrorShape bool,
+) {
+	q := r.URL.Query()
+	for k := range q {
+		if k != "allow_online_only" && k != "online_only_digest" {
+			writeHTTPError(w, &auth.HTTPError{
+				Status:  http.StatusBadRequest,
+				Code:    "usage",
+				Message: "Choose an analysis and 1–128 distinct jobs.",
+			}, jobServerErrorShape)
+			return
+		}
+	}
+	allowOnlineOnly := queryFlag(r, "allow_online_only")
+	onlineOnlyDigest := q.Get("online_only_digest")
+	if q.Has("online_only_digest") && (!allowOnlineOnly || !sha256LowerHexRe.MatchString(onlineOnlyDigest)) {
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusBadRequest,
+			Code:    "usage",
+			Message: "Choose an analysis and 1–128 distinct jobs.",
+		}, jobServerErrorShape)
+		return
+	}
+
+	raw, herr := s.readBoundedJSONBody(r)
+	if herr != nil {
+		writeHTTPError(w, herr, jobServerErrorShape)
+		return
+	}
+	body, herr := parseJSONObjectPreserveNumbers(raw)
+	if herr != nil {
+		writeHTTPError(w, herr, jobServerErrorShape)
+		return
+	}
+	// Strictly allow ONLY {"op", "jobs"} or {"jobs"} — never accept allow_network or arbitrary flags.
+	validKeys := false
+	if _, hasJobs := body["jobs"]; hasJobs {
+		if len(body) == 1 {
+			validKeys = true
+		} else if len(body) == 2 {
+			_, hasOp := body["op"]
+			validKeys = hasOp
+		}
+	}
+	if !validKeys {
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusBadRequest,
+			Code:    "usage",
+			Message: "Choose an analysis and 1–128 distinct jobs.",
+		}, jobServerErrorShape)
+		return
+	}
+
+	wf, ok := preflight.(jobs.JobWorkflowEvaluator)
+	if !ok || wf == nil {
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusServiceUnavailable,
+			Code:    "upstream_unavailable",
+			Message: "Analysis batch preflight is unavailable.",
+		}, jobServerErrorShape)
+		return
+	}
+
+	// Serialize admission per workspace generation, matching single-job submission.
+	select {
+	case ws.admissionGate <- struct{}{}:
+	case <-r.Context().Done():
+		return
+	}
+	defer func() { <-ws.admissionGate }()
+
+	if !s.isCurrentWorkspace(ws.generation) {
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusConflict,
+			Code:    "workspace_changed",
+			Message: "The job server changed. Refresh and try again.",
+		}, jobServerErrorShape)
+		return
+	}
+
+	callCtx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	stopWatch := context.AfterFunc(ws.ctx, cancel)
+	defer stopWatch()
+
+	// Analysis batches are strictly offline; never inherit or forward network permissions.
+	pctx := s.buildPreflightContextForWorkspace(ws, true)
+	pctx.Network = "off"
+	pctx.AllowLargeDownload = false
+
+	batch, err := wf.PrepareAnalysisBatch(callCtx, body, allowOnlineOnly, onlineOnlyDigest, pctx)
+	if !s.isCurrentWorkspace(ws.generation) {
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusConflict,
+			Code:    "workspace_changed",
+			Message: "The job server changed. Refresh and try again.",
+		}, jobServerErrorShape)
+		return
+	}
+	if err != nil {
+		if r.Context().Err() != nil {
+			return
+		}
+		writeJobsError(w, err, jobServerErrorShape)
+		return
+	}
+
+	approvedOnlineOnly, err := jobs.ValidateBatchAdmission(batch, pctx, allowOnlineOnly, onlineOnlyDigest)
+	if err != nil {
+		writeJobsError(w, err, jobServerErrorShape)
+		return
+	}
+
+	total := len(batch.Members)
+	submitReqs := make([]jobs.SubmitRequest, total)
+	for i, member := range batch.Members {
+		pos := i + 1
+		tot := total
+		kind := member.Kind
+		if kind == "" {
+			kind = jobs.KindJob
+		}
+		submitReqs[i] = jobs.SubmitRequest{
+			ID:                 member.ID,
+			Op:                 member.Op,
+			Kind:               kind,
+			Params:             member.Params,
+			WriteFolders:       member.WriteFolders,
+			BatchMember:        true,
+			ApprovedOnlineOnly: approvedOnlineOnly,
+			Origin: &jobs.JobOrigin{
+				Surface:  "batch",
+				Position: &pos,
+				Total:    &tot,
+			},
+		}
+	}
+
+	ids, err := mgr.SubmitBatch(submitReqs)
+	if err != nil {
+		writeJobsError(w, err, jobServerErrorShape)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"ids": ids})
+}
+
+func (s *Server) handleAlternateOutputRoute(w http.ResponseWriter, r *http.Request, info requestAuthInfo, origJobID string, jobServerErrorShape bool) {
+	local := auth.IsLocalDesktopRequest(r, info.listenPort) && info.desktopAuthenticated
+	if !local {
+		code := "desktop_only"
+		msg := "Job output actions are only available on this computer."
+		if jobServerErrorShape {
+			code = "bad_host"
+			msg = "The desktop job bridge is only available on loopback."
+		}
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Code: code, Message: msg}, jobServerErrorShape)
+		return
+	}
+	ws := s.snapshotWorkspace()
+	if ws.upstream != nil && ws.upstreamToken != "" {
+		raw, herr := s.readBoundedJSONBody(r)
+		if herr != nil {
+			writeHTTPError(w, herr, jobServerErrorShape)
+			return
+		}
+		bodyObj, herr := parseJSONObjectPreserveNumbers(raw)
+		if herr != nil {
+			writeHTTPError(w, herr, jobServerErrorShape)
+			return
+		}
+		encoded, err := json.Marshal(bodyObj)
+		if err != nil {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not encode request body."}, jobServerErrorShape)
+			return
+		}
+		headers := make(http.Header)
+		headers.Set("Content-Type", "application/json")
+		if jobID := r.Header.Get("X-WGSE-Job-ID"); jobID != "" {
+			headers.Set("X-WGSE-Job-ID", jobID)
+		}
+		s.forwardToUpstream(w, r, upstreamForwardSpec{
+			method:              http.MethodPost,
+			upstreamPath:        "/v1/jobs/" + origJobID + "/alternate-output",
+			upstreamQuery:       r.URL.RawQuery,
+			headers:             headers,
+			body:                encoded,
+			jobServerErrorShape: jobServerErrorShape,
+			useAdmissionGate:    true,
+			workspace:           &ws,
+		})
+		return
+	}
+	if ws.nativeJobs == nil || s.preflight == nil {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Code: "upstream_unavailable", Message: "Job server unavailable."}, jobServerErrorShape)
+		return
+	}
+	s.handleNativeAlternateOutput(w, r, ws, ws.nativeJobs, s.preflight, origJobID, jobServerErrorShape)
+}
+
+func (s *Server) handleNativeAlternateOutput(
+	w http.ResponseWriter,
+	r *http.Request,
+	ws workspaceSnapshot,
+	mgr *jobs.Manager,
+	preflight jobs.PreflightEvaluator,
+	origJobID string,
+	jobServerErrorShape bool,
+) {
+	if len(r.Header.Values("X-WGSE-Job-ID")) > 1 {
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusBadRequest,
+			Code:    "bad_headers",
+			Message: "Duplicate request headers are refused.",
+		}, jobServerErrorShape)
+		return
+	}
+	rawQuery := r.URL.RawQuery
+	if rawQuery != "" && rawQuery != "check=1" && !altOutputQueryRe.MatchString(rawQuery) {
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusBadRequest,
+			Code:    "usage",
+			Message: "Alternate output only accepts the preflight or online-only approval.",
+		}, jobServerErrorShape)
+		return
+	}
+	check := rawQuery == "check=1"
+	allowOnlineOnly := queryFlag(r, "allow_online_only")
+	onlineOnlyDigest := r.URL.Query().Get("online_only_digest")
+
+	raw, herr := s.readBoundedJSONBody(r)
+	if herr != nil {
+		writeHTTPError(w, herr, jobServerErrorShape)
+		return
+	}
+	body, herr := parseJSONObjectPreserveNumbers(raw)
+	if herr != nil {
+		writeHTTPError(w, herr, jobServerErrorShape)
+		return
+	}
+	outdir, okOut := body["outdir"].(string)
+	if len(body) != 1 || !okOut || outdir == "" {
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusBadRequest,
+			Code:    "usage",
+			Message: "Expected an object with an output folder.",
+		}, jobServerErrorShape)
+		return
+	}
+
+	var newJobID string
+	if !check {
+		vals := r.Header.Values("X-WGSE-Job-ID")
+		if len(vals) != 1 || vals[0] == "" {
+			writeHTTPError(w, &auth.HTTPError{
+				Status:  http.StatusBadRequest,
+				Code:    "invalid_job_id",
+				Message: "Supply X-WGSE-Job-ID for the new attempt.",
+			}, jobServerErrorShape)
+			return
+		}
+		if err := jobs.RequireUUIDv4(vals[0]); err != nil {
+			writeJobsError(w, err, jobServerErrorShape)
+			return
+		}
+		newJobID = vals[0]
+	}
+
+	wf, ok := preflight.(jobs.JobWorkflowEvaluator)
+	if !ok || wf == nil {
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusServiceUnavailable,
+			Code:    "upstream_unavailable",
+			Message: "Alternate output preflight is unavailable.",
+		}, jobServerErrorShape)
+		return
+	}
+
+	select {
+	case ws.admissionGate <- struct{}{}:
+	case <-r.Context().Done():
+		return
+	}
+	defer func() { <-ws.admissionGate }()
+
+	if !s.isCurrentWorkspace(ws.generation) {
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusConflict,
+			Code:    "workspace_changed",
+			Message: "The job server changed. Refresh and try again.",
+		}, jobServerErrorShape)
+		return
+	}
+
+	origSnap, err := mgr.Get(origJobID)
+	if err != nil {
+		writeJobsError(w, err, jobServerErrorShape)
+		return
+	}
+
+	callCtx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	stopWatch := context.AfterFunc(ws.ctx, cancel)
+	defer stopWatch()
+
+	// Alternate output attempts are strictly offline; never carry forward old network consent.
+	pctx := s.buildPreflightContextForWorkspace(ws, true)
+	pctx.Network = "off"
+	pctx.AllowLargeDownload = false
+
+	var wsLease *jobs.WorkspaceLease
+	leaseTransferred := false
+	if !check {
+		var lerr error
+		wsLease, lerr = mgr.HoldWorkspace()
+		if lerr != nil {
+			writeJobsError(w, lerr, jobServerErrorShape)
+			return
+		}
+		defer func() {
+			if !leaseTransferred && wsLease != nil {
+				wsLease.Release()
+			}
+		}()
+	}
+
+	res, err := wf.PrepareAlternateOutput(callCtx, jobs.AlternateOutputRequest{
+		Job:              snapshotToPreflightJobMap(origSnap),
+		Outdir:           outdir,
+		Check:            check,
+		AllowOnlineOnly:  allowOnlineOnly,
+		OnlineOnlyDigest: onlineOnlyDigest,
+		Context:          pctx,
+	})
+	if !s.isCurrentWorkspace(ws.generation) {
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusConflict,
+			Code:    "workspace_changed",
+			Message: "The job server changed. Refresh and try again.",
+		}, jobServerErrorShape)
+		return
+	}
+	if err != nil {
+		if r.Context().Err() != nil {
+			return
+		}
+		writeJobsError(w, err, jobServerErrorShape)
+		return
+	}
+
+	if check {
+		writeJSON(w, http.StatusOK, res.Estimate)
+		return
+	}
+	if res.Submission == nil {
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusInternalServerError,
+			Code:    "internal",
+			Message: "Preflight returned an empty submission.",
+		}, jobServerErrorShape)
+		return
+	}
+
+	approvedOnlineOnly, err := jobs.ValidateSubmissionAdmission(res.Submission, pctx, allowOnlineOnly, onlineOnlyDigest)
+	if err != nil {
+		writeJobsError(w, err, jobServerErrorShape)
+		return
+	}
+
+	kind := res.Submission.Kind
+	if kind == "" {
+		kind = jobs.KindJob
+	}
+	leaseTransferred = true
+	snap, err := mgr.Submit(jobs.SubmitRequest{
+		ID:                 newJobID,
+		Op:                 res.Submission.Op,
+		Kind:               kind,
+		Params:             res.Submission.Params,
+		WriteFolders:       res.Submission.WriteFolders,
+		Card:               origSnap.Card(),
+		RerunOf:            origSnap.ID(),
+		ApprovedOnlineOnly: approvedOnlineOnly,
+		Origin:             origSnap.Origin(),
+		HeldWorkspaceLease: wsLease,
+	})
+	if err != nil {
+		writeJobsError(w, err, jobServerErrorShape)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, snap.View(jobs.ViewOptions{}))
+}
+
+func snapshotToPreflightJobMap(snap *jobs.JobSnapshot) map[string]any {
+	view := snap.View(jobs.ViewOptions{Full: true})
+	m := map[string]any{
+		"id":      view.ID,
+		"op":      view.Op,
+		"kind":    string(view.Kind),
+		"status":  string(view.Status),
+		"created": view.Created,
+		"params":  view.Params,
+	}
+	if view.Started != "" {
+		m["started"] = view.Started
+	}
+	if view.Lane != "" {
+		m["lane"] = view.Lane
+	}
+	return m
 }
 
 func (s *Server) readBoundedJSONBody(r *http.Request) ([]byte, *auth.HTTPError) {

@@ -31,7 +31,8 @@ var (
 	v1JobRe                     = regexp.MustCompile(`^/v1/jobs/[A-Za-z0-9-]+$`)
 	v1JobEventsRe               = regexp.MustCompile(`^/v1/jobs/[A-Za-z0-9-]+/events$`)
 	v1JobLogRe                  = regexp.MustCompile(`^/v1/jobs/[A-Za-z0-9-]+/log$`)
-	v1AlternateOutputRe         = regexp.MustCompile(`^/v1/jobs/[A-Za-z0-9-]+/alternate-output$`)
+	v1JobCoverageRe             = regexp.MustCompile(`^/v1/jobs/([A-Za-z0-9-]+)/coverage$`)
+	v1AlternateOutputRe         = regexp.MustCompile(`^/v1/jobs/([A-Za-z0-9-]+)/alternate-output$`)
 	v1WorkingCopyRe             = regexp.MustCompile(`^/v1/working-copies/[a-f0-9]{64}$`)
 	v1JobHistoryEntryRe         = regexp.MustCompile(`^/v1/job-history/[A-Za-z0-9-]+$`)
 	v1LibraryPersonEditRe       = regexp.MustCompile(`^/v1/library/people/(?:[a-f0-9]{32}|[a-f0-9]{64})(?:/(?:remove|primary))?$`)
@@ -108,7 +109,7 @@ func isAllowedV1Route(method, pathname string) bool {
 		return method == http.MethodGet || method == http.MethodPost
 	}
 	if v1LibraryPersonPhotoRe.MatchString(pathname) {
-		return method == http.MethodGet || method == http.MethodHead || method == http.MethodPost || method == http.MethodDelete
+		return method == http.MethodGet || method == http.MethodHead || method == http.MethodPost || method == http.MethodPut || method == http.MethodDelete
 	}
 	switch method {
 	case http.MethodGet:
@@ -119,6 +120,7 @@ func isAllowedV1Route(method, pathname string) bool {
 			v1JobRe.MatchString(pathname) ||
 			v1JobEventsRe.MatchString(pathname) ||
 			v1JobLogRe.MatchString(pathname) ||
+			v1JobCoverageRe.MatchString(pathname) ||
 			v1LibraryRemovableOutputsRe.MatchString(pathname) ||
 			v1LibraryDeepScanRe.MatchString(pathname)
 	case http.MethodPost:
@@ -252,6 +254,14 @@ func (s *Server) handleV1Proxy(w http.ResponseWriter, r *http.Request, info requ
 			s.handleSavedArtifactRoute(w, r, m[1], m[2], true, true)
 			return
 		}
+		if m := v1JobCoverageRe.FindStringSubmatch(pathname); m != nil {
+			if hasRequestBody(r) {
+				writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "This route does not accept a request body.", Code: "bad_length"}, true)
+				return
+			}
+			s.handleJobCoverage(w, r, m[1], true, true)
+			return
+		}
 	}
 
 	// Phase 2 native Go job manager, SSE hub, and operations/preflight routes (when configured).
@@ -270,14 +280,14 @@ func (s *Server) handleV1Proxy(w http.ResponseWriter, r *http.Request, info requ
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "No matching desktop job route.", Code: "not_found"}, true)
 		return
 	}
-	if method != http.MethodPost && hasRequestBody(r) {
+	if method != http.MethodPost && method != http.MethodPut && hasRequestBody(r) {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "This route does not accept a request body.", Code: "bad_length"}, true)
 		return
 	}
 
 	rawQuery := r.URL.RawQuery
 	photoRoute := v1LibraryPersonPhotoRe.MatchString(pathname)
-	photoUpload := method == http.MethodPost && photoRoute
+	photoUpload := (method == http.MethodPost || method == http.MethodPut) && photoRoute
 	photoRead := (method == http.MethodGet || method == http.MethodHead) && photoRoute
 
 	// Enforce per-route query restrictions matching job-server.ts.

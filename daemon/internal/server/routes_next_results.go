@@ -32,6 +32,8 @@ const (
 var (
 	nextJobActionRe  = regexp.MustCompile(`^/api/next/jobs/([A-Za-z0-9-]+)(?:/(events|log|coverage|report|variants))?$`)
 	nextJobResultRe  = regexp.MustCompile(`^/api/next/jobs/([A-Za-z0-9-]+)/(outputs|provenance|source|current|relatedness)(?:/([A-Za-z0-9_-]{43})/(reveal|reuse))?$`)
+	nextJobRerunRe   = regexp.MustCompile(`^/api/next/jobs/([A-Za-z0-9-]+)/rerun$`)
+	nextJobAltOutRe  = regexp.MustCompile(`^/api/next/jobs/([A-Za-z0-9-]+)/alternate-output$`)
 	nextFullLogRe    = regexp.MustCompile(`^/next-job-log/([A-Za-z0-9-]+)/([A-Za-z0-9_-]{43})$`)
 	v1JobArtifactRe  = regexp.MustCompile(`^/v1/jobs/([A-Za-z0-9-]+)/(variants|report)$`)
 	wgseFP1Re        = regexp.MustCompile(`^wgse-fp1:[a-f0-9]{64}$`)
@@ -305,6 +307,33 @@ func (s *Server) handleNextJobs(w http.ResponseWriter, r *http.Request, info req
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "Not found.", Code: "not_found"}, false)
 		return
 	}
+
+	// Body-bearing desktop-only job submission routes under /api/next/jobs/*:
+	if pathname == "/api/next/jobs/analysis-batch" {
+		if method != http.MethodPost {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusMethodNotAllowed, Message: "Method not allowed.", Code: "method_not_allowed"}, false)
+			return
+		}
+		s.handleAnalysisBatchRoute(w, r, info, false)
+		return
+	}
+	if rm := nextJobRerunRe.FindStringSubmatch(pathname); rm != nil {
+		if method != http.MethodPost {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusMethodNotAllowed, Message: "Method not allowed.", Code: "method_not_allowed"}, false)
+			return
+		}
+		s.handleJobRerun(w, r, info, rm[1], false)
+		return
+	}
+	if am := nextJobAltOutRe.FindStringSubmatch(pathname); am != nil {
+		if method != http.MethodPost {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusMethodNotAllowed, Message: "Method not allowed.", Code: "method_not_allowed"}, false)
+			return
+		}
+		s.handleAlternateOutputRoute(w, r, info, am[1], false)
+		return
+	}
+
 	if hasRequestBody(r) {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Job requests do not accept a body.", Code: "bad_length"}, false)
 		return
@@ -439,15 +468,225 @@ func (s *Server) handleNextJobs(w http.ResponseWriter, r *http.Request, info req
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Job result routes do not accept query parameters.", Code: "usage"}, false)
 			return
 		}
+		s.handleJobCoverage(w, r, jobID, local, false)
+	case "report", "variants":
+		s.handleSavedArtifactRoute(w, r, jobID, action, local, false)
+	}
+}
+
+func (s *Server) handleJobCoverage(w http.ResponseWriter, r *http.Request, jobID string, local, jobServerErrorShape bool) {
+	if !local {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: "Job output actions are only available on this computer.", Code: "desktop_only"}, jobServerErrorShape)
+		return
+	}
+	if r.URL.RawQuery != "" {
+		msg := "Job result routes do not accept query parameters."
+		if jobServerErrorShape {
+			msg = "Coverage results do not accept parameters."
+		}
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: msg, Code: "usage"}, jobServerErrorShape)
+		return
+	}
+	if hasRequestBody(r) {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Job requests do not accept a body.", Code: "bad_length"}, jobServerErrorShape)
+		return
+	}
+
+	ws := s.snapshotWorkspace()
+	// Preserve hybrid-mode upstream proxy fallback whenever an upstream server is attached.
+	if ws.upstream != nil && ws.upstreamToken != "" {
 		s.forwardToUpstream(w, r, upstreamForwardSpec{
 			method:              http.MethodGet,
 			upstreamPath:        "/v1/jobs/" + jobID + "/coverage",
 			headers:             make(http.Header),
-			jobServerErrorShape: false,
+			jobServerErrorShape: jobServerErrorShape,
+			workspace:           &ws,
 		})
-	case "report", "variants":
-		s.handleSavedArtifactRoute(w, r, jobID, action, local, false)
+		return
 	}
+	if ws.nativeJobs == nil {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Job server unavailable.", Code: "upstream_unavailable"}, jobServerErrorShape)
+		return
+	}
+
+	releaseReader := s.acquireResultReader(ws.generation)
+	defer releaseReader()
+
+	snap, err := ws.nativeJobs.Get(jobID)
+	if err != nil {
+		writeJobsError(w, err, jobServerErrorShape)
+		return
+	}
+	op := snap.Op()
+	if op != "info/calculate-coverage" && op != "info/coverage-sample" {
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusNotFound,
+			Code:    "no_coverage_result",
+			Message: "This job did not calculate coverage.",
+		}, jobServerErrorShape)
+		return
+	}
+
+	fullView := snap.View(jobs.ViewOptions{
+		Full:          true,
+		IncludeInputs: true,
+	})
+	rawView, merr := json.Marshal(fullView)
+	if merr != nil {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusInternalServerError, Code: "internal", Message: "Could not encode job snapshot."}, jobServerErrorShape)
+		return
+	}
+	var (
+		jobMap  map[string]any
+		jobSnap jobSnapshot
+	)
+	if uerr := json.Unmarshal(rawView, &jobMap); uerr != nil || jobMap == nil {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusInternalServerError, Code: "internal", Message: "Could not decode job snapshot."}, jobServerErrorShape)
+		return
+	}
+	if uerr := json.Unmarshal(rawView, &jobSnap); uerr != nil {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusInternalServerError, Code: "internal", Message: "Could not decode job snapshot."}, jobServerErrorShape)
+		return
+	}
+	if jobSnap.Status != "succeeded" || jobSnap.Result == nil {
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusConflict,
+			Code:    "coverage_source_unverified",
+			Message: "The alignment for this result could not be verified.",
+		}, jobServerErrorShape)
+		return
+	}
+
+	roots, herr := s.allowedPathsWithSnapshot(r.Context(), ws)
+	if herr != nil {
+		writeHTTPError(w, herr, jobServerErrorShape)
+		return
+	}
+
+	// Verify the single alignment input receipt before delegating fingerprint verification to Python.
+	var inputRec *jobFileRecord
+	inputCount := 0
+	for i := range jobSnap.Result.Inputs {
+		if jobSnap.Result.Inputs[i].Role == "input" {
+			inputCount++
+			inputRec = &jobSnap.Result.Inputs[i]
+		}
+	}
+	if inputCount != 1 || inputRec == nil || (inputRec.Kind != "bam" && inputRec.Kind != "cram") {
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusConflict,
+			Code:    "coverage_source_unverified",
+			Message: "The alignment for this result could not be verified.",
+		}, jobServerErrorShape)
+		return
+	}
+
+	checked := checkJobFileRecord(*inputRec, roots, true)
+	if checked.state != "available" {
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusConflict,
+			Code:    "coverage_source_unverified",
+			Message: "The alignment for this result could not be verified.",
+		}, jobServerErrorShape)
+		return
+	}
+	if checked.onlineOnly || s.isOnlineOnlyArtifact(r.Context(), ws, checked.resolved, true) {
+		msg := fmt.Sprintf("Make %s available on this device first.", baseFileName(checked.resolved))
+		if !local {
+			msg = "Make this file available on the host device first."
+		}
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusConflict,
+			Code:    "file_online_only",
+			Message: msg,
+		}, jobServerErrorShape)
+		return
+	}
+
+	// Optionally pin the coverage_bins TSV output when requested & retained & local.
+	var binsIdentity *jobs.ArtifactIdentity
+	if op == "info/calculate-coverage" && !isTruthyParam(jobSnap.Params["by"]) &&
+		(jobSnap.Params["bins"] == true || jobSnap.Params["with_bins"] == true) {
+		var binsRec *jobFileRecord
+		binsCount := 0
+		for i := range jobSnap.Result.Outputs {
+			if jobSnap.Result.Outputs[i].Role == "coverage_bins" {
+				binsCount++
+				binsRec = &jobSnap.Result.Outputs[i]
+			}
+		}
+		if binsCount == 1 && binsRec != nil && binsRec.Kind == "tsv" &&
+			(binsRec.Artifact == nil || binsRec.Artifact.Retained == nil || *binsRec.Artifact.Retained) {
+			binsChecked := checkJobFileRecord(*binsRec, roots, true)
+			if binsChecked.state == "available" && !binsChecked.onlineOnly &&
+				!s.isOnlineOnlyArtifact(r.Context(), ws, binsChecked.resolved, true) {
+				binsIdentity = &jobs.ArtifactIdentity{
+					Dev:     binsChecked.identity.Dev,
+					Ino:     binsChecked.identity.Ino,
+					Size:    binsChecked.identity.Size,
+					MtimeNs: binsChecked.identity.MtimeNs,
+				}
+			}
+		}
+	}
+
+	wf, ok := s.preflight.(jobs.JobWorkflowEvaluator)
+	if !ok || wf == nil {
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusServiceUnavailable,
+			Code:    "upstream_unavailable",
+			Message: "Coverage lookup is unavailable.",
+		}, jobServerErrorShape)
+		return
+	}
+	if !s.isCurrentWorkspace(ws.generation) {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "The job server changed. Refresh and try again.", Code: "workspace_changed"}, jobServerErrorShape)
+		return
+	}
+
+	pctx := s.buildPreflightContextForWorkspace(ws, local)
+	pctx.Allowed = roots
+	pctx.ExpectedIdentity = &jobs.ArtifactIdentity{
+		Dev:     checked.identity.Dev,
+		Ino:     checked.identity.Ino,
+		Size:    checked.identity.Size,
+		MtimeNs: checked.identity.MtimeNs,
+	}
+
+	callCtx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	stopWatch := context.AfterFunc(ws.ctx, cancel)
+	defer stopWatch()
+
+	outcome, err := wf.JobCoverage(callCtx, jobs.JobCoverageRequest{
+		Job:          jobMap,
+		BinsIdentity: binsIdentity,
+		Context:      pctx,
+	})
+	if !s.isCurrentWorkspace(ws.generation) {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "The job server changed. Refresh and try again.", Code: "workspace_changed"}, jobServerErrorShape)
+		return
+	}
+	if err != nil {
+		if r.Context().Err() != nil {
+			return
+		}
+		if ws.ctx.Err() != nil {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "The job server changed. Refresh and try again.", Code: "workspace_changed"}, jobServerErrorShape)
+			return
+		}
+		if !local {
+			writeRemoteSavedArtifactError(w, err, jobServerErrorShape)
+			return
+		}
+		writeJobsError(w, err, jobServerErrorShape)
+		return
+	}
+	if !local {
+		outcome = projectSavedArtifactForRemote("coverage", outcome)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, outcome)
 }
 
 func (s *Server) handleSavedArtifactRoute(w http.ResponseWriter, r *http.Request, jobID, kind string, local, jobServerErrorShape bool) {

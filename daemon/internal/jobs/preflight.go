@@ -195,6 +195,80 @@ type ServerQueryEvaluator interface {
 	RemoveWorkingCopy(ctx context.Context, id string, pctx PreflightContext) (map[string]any, error)
 }
 
+// PreparedBatchMember is one validated job inside a PreparedAnalysisBatch.
+type PreparedBatchMember struct {
+	ID string `json:"id"`
+	PreparedSubmission
+}
+
+// PreparedAnalysisBatch is the validated output of prepare_analysis_batch.
+type PreparedAnalysisBatch struct {
+	Members                  []PreparedBatchMember `json:"members"`
+	OnlineOnlyFiles          []string              `json:"online_only_files,omitempty"`
+	OnlineOnlyKeys           []string              `json:"online_only_keys,omitempty"`
+	UnconfirmedReferences    []string              `json:"unconfirmed_references,omitempty"`
+	UnconfirmedReferenceKeys []string              `json:"unconfirmed_reference_keys,omitempty"`
+	UnconfirmedAnnotations   []string              `json:"unconfirmed_annotations,omitempty"`
+	OnlineOnlyDigest         string                `json:"online_only_digest,omitempty"`
+}
+
+// JobCoverageRequest carries inputs for job_coverage.
+type JobCoverageRequest struct {
+	Job          map[string]any    `json:"job"`
+	BinsIdentity *ArtifactIdentity `json:"bins_identity,omitempty"`
+	Context      PreflightContext  `json:"context"`
+}
+
+// RerunPlanRequest carries inputs for describe_rerun.
+type RerunPlanRequest struct {
+	Job              map[string]any   `json:"job"`
+	Review           bool             `json:"review,omitempty"`
+	AllowOnlineOnly  bool             `json:"allow_online_only,omitempty"`
+	OnlineOnlyDigest string           `json:"online_only_digest,omitempty"`
+	Context          PreflightContext `json:"context"`
+}
+
+// PrepareRerunRequest carries inputs for prepare_rerun.
+type PrepareRerunRequest struct {
+	Job                map[string]any   `json:"job"`
+	Resume             bool             `json:"resume,omitempty"`
+	Offline            bool             `json:"offline,omitempty"`
+	Download           bool             `json:"download,omitempty"`
+	Network            string           `json:"network,omitempty"`
+	Plan               string           `json:"plan,omitempty"`
+	AllowLargeDownload bool             `json:"allow_large_download,omitempty"`
+	AllowOnlineOnly    bool             `json:"allow_online_only,omitempty"`
+	OnlineOnlyDigest   string           `json:"online_only_digest,omitempty"`
+	Context            PreflightContext `json:"context"`
+}
+
+// AlternateOutputRequest carries inputs for prepare_alternate_output.
+type AlternateOutputRequest struct {
+	Job              map[string]any   `json:"job"`
+	Outdir           string           `json:"outdir"`
+	Check            bool             `json:"check,omitempty"`
+	AllowOnlineOnly  bool             `json:"allow_online_only,omitempty"`
+	OnlineOnlyDigest string           `json:"online_only_digest,omitempty"`
+	Context          PreflightContext `json:"context"`
+}
+
+// AlternateOutputResult is the typed response from prepare_alternate_output.
+type AlternateOutputResult struct {
+	Check      bool                `json:"check"`
+	Estimate   map[string]any      `json:"estimate,omitempty"`
+	Submission *PreparedSubmission `json:"submission,omitempty"`
+}
+
+// JobWorkflowEvaluator is an optional interface implemented alongside PreflightEvaluator
+// for native job coverage, analysis-batch preflight, guarded rerun, and alternate-output routes.
+type JobWorkflowEvaluator interface {
+	JobCoverage(ctx context.Context, req JobCoverageRequest) (map[string]any, error)
+	PrepareAnalysisBatch(ctx context.Context, body map[string]any, allowOnlineOnly bool, onlineOnlyDigest string, pctx PreflightContext) (*PreparedAnalysisBatch, error)
+	DescribeRerun(ctx context.Context, req RerunPlanRequest) (map[string]any, error)
+	PrepareRerun(ctx context.Context, req PrepareRerunRequest) (*PreparedSubmission, error)
+	PrepareAlternateOutput(ctx context.Context, req AlternateOutputRequest) (*AlternateOutputResult, error)
+}
+
 // ComputeOnlineOnlyDigest computes the exact SHA-256 digest matching
 // online_only_approval.online_only_digest() in Python:
 // sha256(json.dumps(sorted(set(approval_keys))).encode("ascii")).hexdigest().
@@ -445,6 +519,97 @@ func ValidateSubmissionAdmission(
 			Digest:     expectedDigest,
 		},
 	}
+}
+
+// ValidateBatchAdmission enforces Go-side admission invariants for every member of an
+// analysis batch plus the batch-wide union online-only/unconfirmed-reference digest check.
+func ValidateBatchAdmission(
+	batch *PreparedAnalysisBatch,
+	pctx PreflightContext,
+	allowOnlineOnly bool,
+	providedDigest string,
+) ([]string, error) {
+	if batch == nil || len(batch.Members) == 0 {
+		return nil, &RequestError{
+			Status:  http.StatusBadRequest,
+			Code:    "usage",
+			Message: "Choose an analysis and 1–128 distinct jobs.",
+		}
+	}
+	if pctx.Allowed != nil {
+		if err := ValidateAllowedRoots(pctx.Allowed); err != nil {
+			return nil, err
+		}
+	}
+	seenIDs := make(map[string]struct{}, len(batch.Members))
+	for i := range batch.Members {
+		member := &batch.Members[i]
+		if err := RequireUUIDv4(member.ID); err != nil {
+			return nil, err
+		}
+		if _, dup := seenIDs[member.ID]; dup {
+			return nil, &RequestError{
+				Status:  http.StatusBadRequest,
+				Code:    "usage",
+				Message: "Choose an analysis and 1–128 distinct jobs.",
+			}
+		}
+		seenIDs[member.ID] = struct{}{}
+
+		sub := &member.PreparedSubmission
+		if IsGuardedRemovalOrReceiptOp(sub.Op) {
+			return nil, &RequestError{
+				Status:  http.StatusNotImplemented,
+				Code:    "not_supported",
+				Message: fmt.Sprintf("Guarded operation %q is not yet available in native job-manager mode.", sub.Op),
+			}
+		}
+		if sub.Deletes && !pctx.AllowDestructive {
+			return nil, &RequestError{
+				Status:  http.StatusForbidden,
+				Code:    "destructive",
+				Message: fmt.Sprintf("%s would delete data; the server does that only when started with --allow-destructive.", sub.Op),
+			}
+		}
+		if sub.Diagnostic != nil && strings.EqualFold(sub.Diagnostic.Severity, "error") {
+			code := sub.Diagnostic.Code
+			if code == "" {
+				code = "usage"
+			}
+			return nil, &RequestError{
+				Status:  http.StatusBadRequest,
+				Code:    code,
+				Message: sub.Diagnostic.Message,
+			}
+		}
+		if pctx.Allowed != nil {
+			if err := validateSubmissionPathsAllowed(sub, pctx.Allowed); err != nil {
+				return nil, err
+			}
+		}
+		kind := sub.Kind
+		if kind == "" {
+			kind = KindJob
+		}
+		if kind == KindJob {
+			if err := validateOutputFoldersWritable(sub, pctx.Allowed); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	// Enforce the batch-wide union online-only / unconfirmed-reference approval.
+	unionSub := &PreparedSubmission{
+		Op:                       "batch",
+		Kind:                     KindQuery,
+		OnlineOnlyFiles:          batch.OnlineOnlyFiles,
+		OnlineOnlyKeys:           batch.OnlineOnlyKeys,
+		UnconfirmedReferences:    batch.UnconfirmedReferences,
+		UnconfirmedReferenceKeys: batch.UnconfirmedReferenceKeys,
+		UnconfirmedAnnotations:   batch.UnconfirmedAnnotations,
+		OnlineOnlyDigest:         batch.OnlineOnlyDigest,
+	}
+	return ValidateSubmissionAdmission(unionSub, PreflightContext{}, allowOnlineOnly, providedDigest)
 }
 
 // IsNetworkOrDevicePath reports whether raw would reach the network or a device path
@@ -779,24 +944,114 @@ type limitedPreflightEvaluator struct {
 	sem   chan struct{}
 }
 
-type limitedPreflightLookupEvaluator struct {
-	*limitedPreflightEvaluator
+type limitedLookupMixin struct {
+	base    *limitedPreflightEvaluator
 	lookups LookupEvaluator
 }
 
-type limitedPreflightQueryEvaluator struct {
-	*limitedPreflightEvaluator
+type limitedQueryMixin struct {
+	base    *limitedPreflightEvaluator
 	queries ServerQueryEvaluator
 }
 
-type limitedPreflightFullEvaluator struct {
-	*limitedPreflightLookupEvaluator
-	queries ServerQueryEvaluator
+type limitedWorkflowMixin struct {
+	base     *limitedPreflightEvaluator
+	workflow JobWorkflowEvaluator
+}
+
+func (m *limitedLookupMixin) ListLookups(ctx context.Context, pctx PreflightContext) ([]LookupSpec, error) {
+	release, err := m.base.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return m.lookups.ListLookups(ctx, pctx)
+}
+
+func (m *limitedLookupMixin) RunLookup(ctx context.Context, name string, args map[string]any, pctx PreflightContext) (map[string]any, error) {
+	release, err := m.base.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return m.lookups.RunLookup(ctx, name, args, pctx)
+}
+
+func (m *limitedQueryMixin) Capabilities(ctx context.Context, pctx PreflightContext) (map[string]any, error) {
+	release, err := m.base.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return m.queries.Capabilities(ctx, pctx)
+}
+
+func (m *limitedQueryMixin) ListWorkingCopies(ctx context.Context, pctx PreflightContext) (map[string]any, error) {
+	release, err := m.base.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return m.queries.ListWorkingCopies(ctx, pctx)
+}
+
+func (m *limitedQueryMixin) RemoveWorkingCopy(ctx context.Context, id string, pctx PreflightContext) (map[string]any, error) {
+	release, err := m.base.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return m.queries.RemoveWorkingCopy(ctx, id, pctx)
+}
+
+func (m *limitedWorkflowMixin) JobCoverage(ctx context.Context, req JobCoverageRequest) (map[string]any, error) {
+	release, err := m.base.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return m.workflow.JobCoverage(ctx, req)
+}
+
+func (m *limitedWorkflowMixin) PrepareAnalysisBatch(ctx context.Context, body map[string]any, allowOnlineOnly bool, onlineOnlyDigest string, pctx PreflightContext) (*PreparedAnalysisBatch, error) {
+	release, err := m.base.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return m.workflow.PrepareAnalysisBatch(ctx, body, allowOnlineOnly, onlineOnlyDigest, pctx)
+}
+
+func (m *limitedWorkflowMixin) DescribeRerun(ctx context.Context, req RerunPlanRequest) (map[string]any, error) {
+	release, err := m.base.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return m.workflow.DescribeRerun(ctx, req)
+}
+
+func (m *limitedWorkflowMixin) PrepareRerun(ctx context.Context, req PrepareRerunRequest) (*PreparedSubmission, error) {
+	release, err := m.base.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return m.workflow.PrepareRerun(ctx, req)
+}
+
+func (m *limitedWorkflowMixin) PrepareAlternateOutput(ctx context.Context, req AlternateOutputRequest) (*AlternateOutputResult, error) {
+	release, err := m.base.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return m.workflow.PrepareAlternateOutput(ctx, req)
 }
 
 // LimitPreflightEvaluator wraps inner with a shared non-blocking concurrency semaphore
-// bounding catalog, estimate, prepare, lookup, and server-query calls across HTTP and MCP.
-// Preserves LookupEvaluator and ServerQueryEvaluator when inner implements them.
+// bounding catalog, estimate, prepare, lookup, server-query, and job-workflow calls across HTTP and MCP.
+// Preserves LookupEvaluator, ServerQueryEvaluator, and JobWorkflowEvaluator when inner implements them.
 func LimitPreflightEvaluator(inner PreflightEvaluator, maxConcurrent int) PreflightEvaluator {
 	if inner == nil {
 		return nil
@@ -808,27 +1063,54 @@ func LimitPreflightEvaluator(inner PreflightEvaluator, maxConcurrent int) Prefli
 		inner: inner,
 		sem:   make(chan struct{}, maxConcurrent),
 	}
-	le, hasLookup := inner.(LookupEvaluator)
-	qe, hasQuery := inner.(ServerQueryEvaluator)
+	le, hasL := inner.(LookupEvaluator)
+	qe, hasQ := inner.(ServerQueryEvaluator)
+	we, hasW := inner.(JobWorkflowEvaluator)
+	lm := &limitedLookupMixin{base: base, lookups: le}
+	qm := &limitedQueryMixin{base: base, queries: qe}
+	wm := &limitedWorkflowMixin{base: base, workflow: we}
+
 	switch {
-	case hasLookup && hasQuery:
-		return &limitedPreflightFullEvaluator{
-			limitedPreflightLookupEvaluator: &limitedPreflightLookupEvaluator{
-				limitedPreflightEvaluator: base,
-				lookups:                   le,
-			},
-			queries: qe,
-		}
-	case hasLookup:
-		return &limitedPreflightLookupEvaluator{
-			limitedPreflightEvaluator: base,
-			lookups:                   le,
-		}
-	case hasQuery:
-		return &limitedPreflightQueryEvaluator{
-			limitedPreflightEvaluator: base,
-			queries:                   qe,
-		}
+	case hasL && hasQ && hasW:
+		return struct {
+			*limitedPreflightEvaluator
+			*limitedLookupMixin
+			*limitedQueryMixin
+			*limitedWorkflowMixin
+		}{base, lm, qm, wm}
+	case hasL && hasQ:
+		return struct {
+			*limitedPreflightEvaluator
+			*limitedLookupMixin
+			*limitedQueryMixin
+		}{base, lm, qm}
+	case hasL && hasW:
+		return struct {
+			*limitedPreflightEvaluator
+			*limitedLookupMixin
+			*limitedWorkflowMixin
+		}{base, lm, wm}
+	case hasQ && hasW:
+		return struct {
+			*limitedPreflightEvaluator
+			*limitedQueryMixin
+			*limitedWorkflowMixin
+		}{base, qm, wm}
+	case hasL:
+		return struct {
+			*limitedPreflightEvaluator
+			*limitedLookupMixin
+		}{base, lm}
+	case hasQ:
+		return struct {
+			*limitedPreflightEvaluator
+			*limitedQueryMixin
+		}{base, qm}
+	case hasW:
+		return struct {
+			*limitedPreflightEvaluator
+			*limitedWorkflowMixin
+		}{base, wm}
 	default:
 		return base
 	}
@@ -879,78 +1161,6 @@ func (l *limitedPreflightEvaluator) PrepareSubmission(ctx context.Context, req P
 	return l.inner.PrepareSubmission(ctx, req)
 }
 
-func (l *limitedPreflightLookupEvaluator) ListLookups(ctx context.Context, pctx PreflightContext) ([]LookupSpec, error) {
-	release, err := l.acquire()
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	return l.lookups.ListLookups(ctx, pctx)
-}
-
-func (l *limitedPreflightLookupEvaluator) RunLookup(ctx context.Context, name string, args map[string]any, pctx PreflightContext) (map[string]any, error) {
-	release, err := l.acquire()
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	return l.lookups.RunLookup(ctx, name, args, pctx)
-}
-
-func (l *limitedPreflightQueryEvaluator) Capabilities(ctx context.Context, pctx PreflightContext) (map[string]any, error) {
-	release, err := l.acquire()
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	return l.queries.Capabilities(ctx, pctx)
-}
-
-func (l *limitedPreflightQueryEvaluator) ListWorkingCopies(ctx context.Context, pctx PreflightContext) (map[string]any, error) {
-	release, err := l.acquire()
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	return l.queries.ListWorkingCopies(ctx, pctx)
-}
-
-func (l *limitedPreflightQueryEvaluator) RemoveWorkingCopy(ctx context.Context, id string, pctx PreflightContext) (map[string]any, error) {
-	release, err := l.acquire()
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	return l.queries.RemoveWorkingCopy(ctx, id, pctx)
-}
-
-func (l *limitedPreflightFullEvaluator) Capabilities(ctx context.Context, pctx PreflightContext) (map[string]any, error) {
-	release, err := l.acquire()
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	return l.queries.Capabilities(ctx, pctx)
-}
-
-func (l *limitedPreflightFullEvaluator) ListWorkingCopies(ctx context.Context, pctx PreflightContext) (map[string]any, error) {
-	release, err := l.acquire()
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	return l.queries.ListWorkingCopies(ctx, pctx)
-}
-
-func (l *limitedPreflightFullEvaluator) RemoveWorkingCopy(ctx context.Context, id string, pctx PreflightContext) (map[string]any, error) {
-	release, err := l.acquire()
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	return l.queries.RemoveWorkingCopy(ctx, id, pctx)
-}
-
 // PythonPreflightEvaluator delegates operation cataloging, resource estimation, domain
 // bioinformatics preflight, and read-only lookups to the shipped Python wgsextract_cli.server
 // modules over bounded stdin/stdout JSON without touching the jobs owner.guard lock.
@@ -983,19 +1193,31 @@ func (e *PythonPreflightEvaluator) acquireSlot() (func(), error) {
 }
 
 type preflightBridgeRequest struct {
-	Action            string           `json:"action"`
-	ID                string           `json:"id,omitempty"`
-	Op                string           `json:"op,omitempty"`
-	Name              string           `json:"name,omitempty"`
-	Params            map[string]any   `json:"params"`
-	Args              map[string]any   `json:"args"`
-	ReadOnly          bool             `json:"read_only,omitempty"`
-	Rerun             bool             `json:"rerun,omitempty"`
-	CheckDependencies bool             `json:"check_dependencies,omitempty"`
-	CallerChecks      bool             `json:"caller_checks,omitempty"`
-	AllowOnlineOnly   bool             `json:"allow_online_only,omitempty"`
-	OnlineOnlyDigest  string           `json:"online_only_digest,omitempty"`
-	Context           PreflightContext `json:"context"`
+	Action             string            `json:"action"`
+	ID                 string            `json:"id,omitempty"`
+	Op                 string            `json:"op,omitempty"`
+	Name               string            `json:"name,omitempty"`
+	Params             map[string]any    `json:"params,omitempty"`
+	Args               map[string]any    `json:"args,omitempty"`
+	Body               map[string]any    `json:"body,omitempty"`
+	Job                map[string]any    `json:"job,omitempty"`
+	BinsIdentity       *ArtifactIdentity `json:"bins_identity,omitempty"`
+	Outdir             string            `json:"outdir,omitempty"`
+	Check              bool              `json:"check,omitempty"`
+	Review             bool              `json:"review,omitempty"`
+	Resume             bool              `json:"resume,omitempty"`
+	Offline            bool              `json:"offline,omitempty"`
+	Download           bool              `json:"download,omitempty"`
+	Network            string            `json:"network,omitempty"`
+	Plan               string            `json:"plan,omitempty"`
+	AllowLargeDownload bool              `json:"allow_large_download,omitempty"`
+	ReadOnly           bool              `json:"read_only,omitempty"`
+	Rerun              bool              `json:"rerun,omitempty"`
+	CheckDependencies  bool              `json:"check_dependencies,omitempty"`
+	CallerChecks       bool              `json:"caller_checks,omitempty"`
+	AllowOnlineOnly    bool              `json:"allow_online_only,omitempty"`
+	OnlineOnlyDigest   string            `json:"online_only_digest,omitempty"`
+	Context            PreflightContext  `json:"context"`
 }
 
 type preflightBridgeError struct {
@@ -1188,6 +1410,126 @@ func (e *PythonPreflightEvaluator) RemoveWorkingCopy(ctx context.Context, id str
 		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid working-copy removal response from preflight."}
 	}
 	return out, nil
+}
+
+// JobCoverage delegates GET /v1/jobs/{id}/coverage verification and band parsing to Python.
+func (e *PythonPreflightEvaluator) JobCoverage(ctx context.Context, req JobCoverageRequest) (map[string]any, error) {
+	raw, err := e.invoke(ctx, preflightBridgeRequest{
+		Action:       "job_coverage",
+		Job:          req.Job,
+		BinsIdentity: req.BinsIdentity,
+		Context:      req.Context,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil || out == nil {
+		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid coverage response from preflight."}
+	}
+	return out, nil
+}
+
+// PrepareAnalysisBatch delegates POST /v1/jobs/analysis-batch validation and union approval computation to Python.
+func (e *PythonPreflightEvaluator) PrepareAnalysisBatch(
+	ctx context.Context,
+	body map[string]any,
+	allowOnlineOnly bool,
+	onlineOnlyDigest string,
+	pctx PreflightContext,
+) (*PreparedAnalysisBatch, error) {
+	raw, err := e.invoke(ctx, preflightBridgeRequest{
+		Action:           "prepare_analysis_batch",
+		Body:             body,
+		AllowOnlineOnly:  allowOnlineOnly,
+		OnlineOnlyDigest: onlineOnlyDigest,
+		Context:          pctx,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out PreparedAnalysisBatch
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid analysis-batch response from preflight."}
+	}
+	for i := range out.Members {
+		if out.Members[i].Params == nil {
+			out.Members[i].Params = map[string]any{}
+		}
+	}
+	return &out, nil
+}
+
+// DescribeRerun delegates GET /v1/jobs/{id}/rerun plan computation to Python job_rerun_plan.describe_rerun().
+func (e *PythonPreflightEvaluator) DescribeRerun(ctx context.Context, req RerunPlanRequest) (map[string]any, error) {
+	raw, err := e.invoke(ctx, preflightBridgeRequest{
+		Action:           "describe_rerun",
+		Job:              req.Job,
+		Review:           req.Review,
+		AllowOnlineOnly:  req.AllowOnlineOnly,
+		OnlineOnlyDigest: req.OnlineOnlyDigest,
+		Context:          req.Context,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil || out == nil {
+		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid rerun plan response from preflight."}
+	}
+	return out, nil
+}
+
+// PrepareRerun delegates guarded rerun parameter preparation to Python without calling JobManager.
+func (e *PythonPreflightEvaluator) PrepareRerun(ctx context.Context, req PrepareRerunRequest) (*PreparedSubmission, error) {
+	raw, err := e.invoke(ctx, preflightBridgeRequest{
+		Action:             "prepare_rerun",
+		Job:                req.Job,
+		Resume:             req.Resume,
+		Offline:            req.Offline,
+		Download:           req.Download,
+		Network:            req.Network,
+		Plan:               req.Plan,
+		AllowLargeDownload: req.AllowLargeDownload,
+		AllowOnlineOnly:    req.AllowOnlineOnly,
+		OnlineOnlyDigest:   req.OnlineOnlyDigest,
+		Context:            req.Context,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out PreparedSubmission
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid prepared rerun response from preflight."}
+	}
+	if out.Params == nil {
+		out.Params = map[string]any{}
+	}
+	return &out, nil
+}
+
+// PrepareAlternateOutput delegates POST /v1/jobs/{id}/alternate-output checks and offline submission prep to Python.
+func (e *PythonPreflightEvaluator) PrepareAlternateOutput(ctx context.Context, req AlternateOutputRequest) (*AlternateOutputResult, error) {
+	raw, err := e.invoke(ctx, preflightBridgeRequest{
+		Action:           "prepare_alternate_output",
+		Job:              req.Job,
+		Outdir:           req.Outdir,
+		Check:            req.Check,
+		AllowOnlineOnly:  req.AllowOnlineOnly,
+		OnlineOnlyDigest: req.OnlineOnlyDigest,
+		Context:          req.Context,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out AlternateOutputResult
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid alternate-output response from preflight."}
+	}
+	if out.Submission != nil && out.Submission.Params == nil {
+		out.Submission.Params = map[string]any{}
+	}
+	return &out, nil
 }
 
 func (e *PythonPreflightEvaluator) invoke(ctx context.Context, req preflightBridgeRequest) (json.RawMessage, error) {

@@ -8,23 +8,38 @@ instantiating ``JobManager`` or touching ``owner.guard``.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TextIO, TypedDict, cast
+from typing import TYPE_CHECKING, Any, BinaryIO, TextIO, TypedDict, cast
 
+from wgsextract_cli.api._network import DownloadParams
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api._runtime import use_config
 from wgsextract_cli.core.dataless_io import without_dataless_materialization
 from wgsextract_cli.core.folder_scope import is_network_path
+from wgsextract_cli.core.online_only import local_reads_only
 from wgsextract_cli.core.paths import is_cloud_offline_path
+from wgsextract_cli.core.result_files import (
+    _FINGERPRINT_BLOCK,
+    FINGERPRINT_PREFIX,
+    FULL_FINGERPRINT_LIMIT,
+)
 from wgsextract_cli.core.working_copies import WorkingCopyOverrides
 
 from . import (
+    coverage_results,
+    download_jobs,
+    job_batch,
     job_paths,
+    job_record,
+    job_recovery,
+    job_rerun_plan,
+    library_lineage,
     online_only_approval,
     preflight,
     queries,
@@ -40,7 +55,10 @@ from .operations import (
     operations,
     params_from_json,
 )
+from .preflight_callers import CALLER_OPERATIONS
 from .queries import QUERIES
+from .transport import CoverageOutcome, Status
+from .transport import Job as JobView
 
 if TYPE_CHECKING:
     from .jobs import JobManager
@@ -344,6 +362,42 @@ def _handle_estimate(
     return dict(result)
 
 
+def _serialize_submission(
+    op: Operation,
+    original: Params,
+    sub: job_paths.Submission,
+    ctx: PreflightContext,
+    *,
+    approved_download_plan: str | None = None,
+) -> dict[str, Any]:
+    write_folders = sorted(job_paths.write_folders(op, sub.values, ctx.default_outdir))
+    payload: dict[str, Any] = {
+        "op": op.name,
+        "kind": op.kind,
+        "params": sub.values,
+        "outdir": sub.outdir,
+        "write_folders": write_folders,
+        "diagnostic": sub.diagnostic,
+        "online_only_files": [p.name for p in sub.online_only],
+        "online_only_keys": [
+            online_only_approval.approval_path_key(p) for p in sub.online_only
+        ],
+        "unconfirmed_references": online_only_approval.reference_names(
+            sub.unconfirmed_references
+        ),
+        "unconfirmed_reference_keys": [
+            online_only_approval.approval_path_key(p)
+            for p in sub.unconfirmed_references
+        ],
+        "unconfirmed_annotations": [p.name for p in sub.unconfirmed_annotations],
+        "online_only_digest": sub.online_only_digest or "",
+        "deletes": bool(original.deletes_data() or sub.params.deletes_data()),
+    }
+    if approved_download_plan is not None:
+        payload["approved_download_plan"] = approved_download_plan
+    return payload
+
+
 def _handle_prepare(
     req: Mapping[str, Any], ctx: PreflightContext, guard: PathGuard | None
 ) -> dict[str, Any]:
@@ -369,28 +423,524 @@ def _handle_prepare(
     )
     if guard is None:
         _check_destructive_independent(sub.params, ctx)
-    write_folders = sorted(job_paths.write_folders(op, sub.values, ctx.default_outdir))
+    return _serialize_submission(op, original, sub, ctx)
+
+
+def _stream_fingerprint(
+    stream: BinaryIO, path: Path, expected: queries.ArtifactIdentity
+) -> str:
+    size = expected.size
+    digest = hashlib.sha256(b"wgse-fp1\0" + str(size).encode() + b"\0")
+    if size <= FULL_FINGERPRINT_LIMIT:
+        stream.seek(0)
+        data = stream.read(size + 1)
+        if len(data) != size:
+            raise RequestError(
+                409, "file_changed", "The saved file changed after this job finished."
+            )
+        digest.update(data)
+    else:
+        for offset in (
+            0,
+            (size - _FINGERPRINT_BLOCK) // 2,
+            size - _FINGERPRINT_BLOCK,
+        ):
+            stream.seek(offset)
+            block = stream.read(_FINGERPRINT_BLOCK)
+            if len(block) != _FINGERPRINT_BLOCK:
+                raise RequestError(
+                    409,
+                    "file_changed",
+                    "The saved file changed after this job finished.",
+                )
+            digest.update(block)
+    queries._verify_opened_identity(stream, path, expected)
+    return FINGERPRINT_PREFIX + digest.hexdigest()
+
+
+def _pinned_bands(
+    candidate: Mapping[str, object],
+    allowed: list[str],
+    bins_identity: queries.ArtifactIdentity,
+    region: str | None,
+) -> dict[str, Any] | None:
+    raw_path = candidate.get("canonical_path") or candidate.get("path")
+    digest = candidate.get("fingerprint")
+    if (
+        not isinstance(raw_path, str)
+        or not isinstance(digest, str)
+        or not 0 < bins_identity.size <= coverage_results._MAX_BANDS_BYTES
+    ):
+        return None
+    target_path = Path(os.path.normpath(os.path.expanduser(raw_path)))
+    try:
+        with queries.open_pinned_artifact(raw_path, allowed, bins_identity) as stream:
+            content = stream.read(coverage_results._MAX_BANDS_BYTES + 1)
+            if len(content) != bins_identity.size:
+                return None
+            queries._verify_opened_identity(stream, target_path, bins_identity)
+    except RequestError:
+        return None
+    computed = hashlib.sha256(
+        f"wgse-fp1\0{bins_identity.size}\0".encode() + content
+    ).hexdigest()
+    if digest != f"wgse-fp1:{computed}":
+        return None
+    parsed = coverage_results.parse_bands_bytes(content, region)
+    return dict(parsed) if parsed is not None else None
+
+
+def _handle_job_coverage(
+    req: Mapping[str, Any], ctx: PreflightContext
+) -> dict[str, Any]:
+    raw_job = _object_field(req, "job")
+    if not raw_job:
+        raise RequestError(400, "usage", "'job' must be a JSON object.")
+    op_name = raw_job.get("op")
+    if op_name not in coverage_results.OPERATIONS:
+        raise RequestError(
+            404, "no_coverage_result", "This job did not calculate coverage."
+        )
+    if ctx.allowed is None:
+        raise RequestError(
+            403, "path_not_allowed", "The saved file is no longer accessible."
+        )
+    resolve = library_lineage.lineage_path_resolver(ctx.allowed)
+    job = cast(JobView, raw_job)
+    receipt = coverage_results.coverage_receipt(job, resolve)
+    if receipt is None:
+        raise RequestError(
+            409,
+            "coverage_source_unverified",
+            "The alignment for this result could not be verified.",
+        )
+    source, summary = receipt
+    expected = ctx.expected_identity
+    if expected is None and req.get("expected_identity") is not None:
+        expected = _parse_expected_identity(req.get("expected_identity"))
+    bins_identity = _parse_expected_identity(req.get("bins_identity"))
+
+    with without_dataless_materialization():
+        if expected is not None:
+            source_path = Path(source.identity.path)
+            try:
+                with queries.open_pinned_artifact(
+                    source.identity.path, ctx.allowed, expected
+                ) as stream:
+                    computed = _stream_fingerprint(stream, source_path, expected)
+            except online_only_approval.OnlineOnlyRefused:
+                raise
+            except RequestError:
+                raise RequestError(
+                    409,
+                    "coverage_source_unverified",
+                    "The alignment for this result could not be verified.",
+                ) from None
+            if computed != source.digest:
+                raise RequestError(
+                    409,
+                    "coverage_source_unverified",
+                    "The alignment for this result could not be verified.",
+                )
+        elif coverage_results.current_digest(source.identity, resolve) != source.digest:
+            raise RequestError(
+                409,
+                "coverage_source_unverified",
+                "The alignment for this result could not be verified.",
+            )
+
+        outcome: CoverageOutcome = {"summary": summary}
+        params = raw_job.get("params")
+        params_map = params if isinstance(params, Mapping) else {}
+        if (
+            op_name == coverage_results.EXACT
+            and (params_map.get("bins") is True or params_map.get("with_bins") is True)
+            and not params_map.get("by")
+        ):
+            result_obj = raw_job.get("result")
+            outputs = (
+                result_obj.get("outputs") if isinstance(result_obj, Mapping) else None
+            )
+            candidates = (
+                [
+                    row
+                    for row in outputs
+                    if isinstance(row, Mapping) and row.get("role") == "coverage_bins"
+                ]
+                if isinstance(outputs, list)
+                else []
+            )
+            bands: dict[str, Any] | None = None
+            if (
+                len(candidates) == 1
+                and candidates[0].get("kind") == "tsv"
+                and (
+                    not isinstance(candidates[0].get("artifact"), Mapping)
+                    or cast(Mapping[str, Any], candidates[0]["artifact"]).get(
+                        "retained"
+                    )
+                    is not False
+                )
+            ):
+                if bins_identity is not None:
+                    bands = _pinned_bands(
+                        candidates[0], ctx.allowed, bins_identity, summary.get("region")
+                    )
+                elif expected is None:
+                    raw_bands = coverage_results._read_bands(
+                        candidates[0], resolve, summary.get("region")
+                    )
+                    bands = dict(raw_bands) if raw_bands is not None else None
+            if bands is not None:
+                outcome["bands"] = cast(Any, bands)
+            else:
+                outcome["bands_unavailable"] = True
+    return dict(outcome)
+
+
+def _snapshot_from_request(req: Mapping[str, Any]) -> job_record.JobSnapshot:
+    raw_job = _object_field(req, "job")
+    job_id = raw_job.get("id")
+    op_name = raw_job.get("op")
+    status = raw_job.get("status")
+    params = raw_job.get("params")
+    if (
+        not isinstance(job_id, str)
+        or not job_id
+        or not isinstance(op_name, str)
+        or not op_name
+        or not isinstance(status, str)
+        or not isinstance(params, Mapping)
+    ):
+        raise RequestError(400, "usage", "'job' must contain id, op, status, params.")
+    params_dict = dict(params)
+    view_dict: dict[str, Any] = {
+        "id": job_id,
+        "op": op_name,
+        "kind": raw_job.get("kind") or "job",
+        "status": cast(Status, status),
+        "created": str(raw_job.get("created") or ""),
+        "params": params_dict,
+    }
+    if isinstance(raw_job.get("started"), str) and raw_job["started"]:
+        view_dict["started"] = raw_job["started"]
+    if raw_job.get("lane") == "download" or download_jobs.is_download(
+        op_name, params_dict
+    ):
+        view_dict["lane"] = "download"
+    return job_record.JobSnapshot(_data=cast(JobView, view_dict), card=None)
+
+
+def _handle_prepare_analysis_batch(
+    req: Mapping[str, Any], ctx: PreflightContext, guard: PathGuard | None
+) -> dict[str, Any]:
+    body = req.get("body")
+    if not isinstance(body, Mapping) or set(body) not in ({"op", "jobs"}, {"jobs"}):
+        raise job_batch._usage()
+    allow_online_only = bool(req.get("allow_online_only"))
+    mixed = "op" not in body
+    shared = body.get("op")
+    requested = body["jobs"]
+    if (
+        (not mixed and shared not in job_batch.OPERATIONS)
+        or not isinstance(requested, list)
+        or not 1 <= len(requested) <= job_batch.MAX_JOBS
+    ):
+        raise job_batch._usage()
+
+    batch_guard = guard if guard is not None else _fail_closed_guard(ctx)
+    fields = {"id", "op", "params"} if mixed else {"id", "params"}
+    submissions: dict[str, tuple[Operation, Params, job_paths.Submission]] = {}
+
+    for entry in requested:
+        if not isinstance(entry, Mapping) or set(entry) != fields:
+            raise job_batch._usage()
+        job_id = entry["id"]
+        params = entry["params"]
+        name = entry["op"] if mixed else shared
+        if (
+            not isinstance(job_id, str)
+            or job_id in submissions
+            or not isinstance(params, Mapping)
+            or not isinstance(name, str)
+            or (
+                mixed
+                and name not in CALLER_OPERATIONS
+                and name not in job_batch.OPERATIONS
+            )
+        ):
+            raise job_batch._usage()
+        op = find(name)
+        job_paths.require_uuid4(job_id)
+        offline_in: dict[str, Any] = {
+            **dict(params),
+            "network": "off",
+            "download": False,
+        }
+        if "allow_large_download" in offline_in:
+            offline_in["allow_large_download"] = False
+        offline = op.without_retired(offline_in)
+        try:
+            original = params_from_json(op, offline)
+            if guard is None:
+                _check_destructive_independent(original, ctx)
+            sub = job_paths.prepare_submission(
+                op,
+                offline,
+                batch_guard,
+                allowed=ctx.allowed,
+                network="off",
+                allow_large_download=False,
+                rerun=False,
+                default_outdir=ctx.default_outdir,
+                allow_online_only=allow_online_only,
+            )
+            if guard is None:
+                _check_destructive_independent(sub.params, ctx)
+            sub.require_valid()
+            if mixed and name in CALLER_OPERATIONS:
+                diagnostics = preflight.inspect_submission(
+                    name, sub, batch_guard, caller_checks=True
+                ).diagnostics
+                if issue := next(
+                    (row for row in diagnostics if row["severity"] == "error"), None
+                ):
+                    raise RequestError(400, issue["code"], issue["message"])
+        except RequestError as error:
+            if not mixed:
+                raise
+            raise RequestError(error.status, error.code, f"{name}: {error}") from error
+        submissions[job_id] = (op, original, sub)
+
+    members = [sub for _, _, sub in submissions.values()]
+    union_online = tuple(
+        dict.fromkeys(p for member in members for p in member.online_only)
+    )
+    union_refs = tuple(
+        dict.fromkeys(p for member in members for p in member.unconfirmed_references)
+    )
+    union_anns = tuple(
+        dict.fromkeys(p for member in members for p in member.unconfirmed_annotations)
+    )
+    union_digest = (
+        online_only_approval.online_only_digest(union_online, union_refs)
+        if union_online or union_refs
+        else ""
+    )
+
+    out_members: list[dict[str, Any]] = []
+    for job_id, (op, original, sub) in submissions.items():
+        item = _serialize_submission(op, original, sub, ctx)
+        item["id"] = job_id
+        out_members.append(item)
+
     return {
-        "op": op.name,
-        "kind": op.kind,
-        "params": sub.values,
-        "outdir": sub.outdir,
-        "write_folders": write_folders,
-        "diagnostic": sub.diagnostic,
-        "online_only_files": [p.name for p in sub.online_only],
+        "members": out_members,
+        "online_only_files": [p.name for p in union_online],
         "online_only_keys": [
-            online_only_approval.approval_path_key(p) for p in sub.online_only
+            online_only_approval.approval_path_key(p) for p in union_online
         ],
-        "unconfirmed_references": online_only_approval.reference_names(
-            sub.unconfirmed_references
-        ),
+        "unconfirmed_references": online_only_approval.reference_names(union_refs),
         "unconfirmed_reference_keys": [
-            online_only_approval.approval_path_key(p)
-            for p in sub.unconfirmed_references
+            online_only_approval.approval_path_key(p) for p in union_refs
         ],
-        "unconfirmed_annotations": [p.name for p in sub.unconfirmed_annotations],
-        "online_only_digest": sub.online_only_digest or "",
-        "deletes": bool(original.deletes_data() or sub.params.deletes_data()),
+        "unconfirmed_annotations": [p.name for p in union_anns],
+        "online_only_digest": union_digest,
+    }
+
+
+def _handle_describe_rerun(
+    req: Mapping[str, Any], ctx: PreflightContext, guard: PathGuard | None
+) -> dict[str, Any]:
+    snap = _snapshot_from_request(req)
+    rerun_guard = guard if guard is not None else _fail_closed_guard(ctx)
+    digest = _optional_str(req, "online_only_digest")
+    plan = job_rerun_plan.describe_rerun(
+        snap,
+        rerun_guard,
+        review=bool(req.get("review")),
+        allow_online_only=bool(req.get("allow_online_only")),
+        online_only_digest=digest,
+    )
+    return dict(plan)
+
+
+def _handle_prepare_rerun(
+    req: Mapping[str, Any], ctx: PreflightContext, guard: PathGuard | None
+) -> dict[str, Any]:
+    snap = _snapshot_from_request(req)
+    rerun_guard = guard if guard is not None else _fail_closed_guard(ctx)
+    job_rerun_plan.check_finished(snap)
+    op = find(snap.op)
+    values = op.without_retired(snap.params)
+
+    resume = bool(req.get("resume"))
+    offline = bool(req.get("offline"))
+    download = bool(req.get("download"))
+    plan = _optional_str(req, "plan")
+    mode = _optional_str(req, "network")
+    allow_large = bool(req.get("allow_large_download"))
+    allow_online_only = bool(req.get("allow_online_only"))
+    digest = _optional_str(req, "online_only_digest")
+
+    if plan is not None or mode is not None:
+        if not (resume == snap.is_download and download and not offline and plan) or (
+            mode not in {"low", "full"}
+        ):
+            raise RequestError(
+                400, "usage", "Expected an approved public download plan."
+            )
+        if not snap.is_download:
+            with local_reads_only():
+                job_paths.prepare_submission(
+                    op,
+                    {**values, "network": mode, "download": True},
+                    rerun_guard,
+                    allowed=ctx.allowed,
+                    network=mode,
+                    allow_large_download=allow_large,
+                    rerun=True,
+                    default_outdir=ctx.default_outdir,
+                    allow_online_only=allow_online_only,
+                ).require_admissible(
+                    allow_online_only=allow_online_only,
+                    online_only_digest=digest,
+                )
+        current = job_rerun_plan.describe_rerun(
+            snap,
+            rerun_guard,
+            review=not snap.is_download,
+            allow_online_only=allow_online_only,
+            online_only_digest=digest,
+        )
+        if current["kind"] != "public-download" or current["plan"] != plan:
+            raise RequestError(
+                409, "download_plan_changed", "Review the download again."
+            )
+        values["network"] = mode
+
+    if snap.is_download:
+        if not (resume and download) or offline:
+            raise RequestError(
+                403,
+                "download_confirmation_required",
+                "Resume this transfer with resume=1&download=1, without offline=1.",
+            )
+        if snap.status not in {"cancelled", "interrupted", "failed"}:
+            raise RequestError(409, "resume_unavailable", "This download finished.")
+        if values.get("force"):
+            raise RequestError(
+                409,
+                "resume_unavailable",
+                "A forced download may not have replaced every selected file; "
+                "start a new forced download to replace them all.",
+            )
+        values["allow_large_download"] = allow_large
+    else:
+        if (download or allow_large) and not plan:
+            raise RequestError(
+                400, "usage", "Expected an approved public download plan."
+            )
+        values["network"] = mode if plan else "off"
+        values["allow_large_download"] = bool(plan and allow_large)
+        if "download" in values or plan:
+            values["download"] = bool(plan)
+        if resume:
+            if snap.status != "interrupted" or not job_record.supports_step_resume(
+                values
+            ):
+                raise RequestError(
+                    409,
+                    "resume_unavailable",
+                    "This job does not support step resume.",
+                )
+            values.update(restart=False, force_steps=[])
+    if offline:
+        values["network"] = "off"
+
+    original = params_from_json(op, values)
+    if guard is None:
+        _check_destructive_independent(original, ctx)
+    eff_net = values.get("network")
+    sub = job_paths.prepare_submission(
+        op,
+        values,
+        rerun_guard,
+        allowed=ctx.allowed,
+        network=eff_net if isinstance(eff_net, str) else "off",
+        allow_large_download=bool(values.get("allow_large_download")),
+        rerun=True,
+        default_outdir=ctx.default_outdir,
+        allow_online_only=allow_online_only,
+    )
+    if guard is None:
+        _check_destructive_independent(sub.params, ctx)
+    return _serialize_submission(op, original, sub, ctx, approved_download_plan=plan)
+
+
+def _handle_prepare_alternate_output(
+    req: Mapping[str, Any], ctx: PreflightContext, guard: PathGuard | None
+) -> dict[str, Any]:
+    snap = _snapshot_from_request(req)
+    alt_guard = guard if guard is not None else _fail_closed_guard(ctx)
+    if (
+        snap.status not in {"failed", "interrupted"}
+        or snap.is_download
+        or snap.op not in job_recovery._REDIRECTABLE
+    ):
+        raise RequestError(
+            409,
+            "alternate_output_unavailable",
+            "This job cannot change its output folder.",
+        )
+    outdir = req.get("outdir")
+    if not isinstance(outdir, str) or not outdir:
+        raise RequestError(400, "usage", "Expected an object with an output folder.")
+    op = find(snap.op)
+    saved = snap.params
+    original_dir = saved.get("outdir")
+    if not isinstance(original_dir, str) or not original_dir:
+        raise RequestError(
+            409, "original_output_unknown", "The original output folder is unknown."
+        )
+    destination = job_recovery._check_destination(alt_guard, original_dir, outdir)
+    values = op.without_retired(
+        {key: value for key, value in saved.items() if key not in job_recovery._RESET}
+    )
+    values.update(outdir=destination, network="off", allow_large_download=False)
+    if issubclass(op.params, DownloadParams):
+        values["download"] = False
+
+    if bool(req.get("check")):
+        offline_ctx = replace(ctx, network="off", allow_large_download=False)
+        adapter = _EstimateAdapter(offline_ctx)
+        est = preflight.estimate(
+            {"op": snap.op, "params": values},
+            alt_guard,
+            cast("JobManager", adapter),
+            rerun=True,
+        )
+        return {"check": True, "estimate": dict(est)}
+
+    original = params_from_json(op, values)
+    if guard is None:
+        _check_destructive_independent(original, ctx)
+    sub = job_paths.prepare_submission(
+        op,
+        values,
+        alt_guard,
+        allowed=ctx.allowed,
+        network="off",
+        allow_large_download=False,
+        rerun=True,
+        default_outdir=ctx.default_outdir,
+        allow_online_only=bool(req.get("allow_online_only")),
+    )
+    if guard is None:
+        _check_destructive_independent(sub.params, ctx)
+    return {
+        "check": False,
+        "submission": _serialize_submission(op, original, sub, ctx),
     }
 
 
@@ -528,6 +1078,19 @@ def handle_request(req: Mapping[str, Any]) -> HelperResponse:
             return {"ok": True, "data": _handle_list_working_copies(ctx)}
         if action == "remove_working_copy":
             return {"ok": True, "data": _handle_remove_working_copy(req, ctx)}
+        if action == "job_coverage":
+            return {"ok": True, "data": _handle_job_coverage(req, ctx)}
+        if action == "prepare_analysis_batch":
+            return {"ok": True, "data": _handle_prepare_analysis_batch(req, ctx, guard)}
+        if action == "describe_rerun":
+            return {"ok": True, "data": _handle_describe_rerun(req, ctx, guard)}
+        if action == "prepare_rerun":
+            return {"ok": True, "data": _handle_prepare_rerun(req, ctx, guard)}
+        if action == "prepare_alternate_output":
+            return {
+                "ok": True,
+                "data": _handle_prepare_alternate_output(req, ctx, guard),
+            }
         raise RequestError(400, "usage", f"Unknown preflight action {action!r}.")
     except RequestError as err:
         online_only: OnlineOnlyErrorPayload | None = None

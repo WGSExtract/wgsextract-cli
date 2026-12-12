@@ -84,6 +84,7 @@ type SubmitRequest struct {
 	WriteFolders         []string
 	Card                 *bool
 	RerunOf              string
+	BatchMember          bool
 	ApprovedDownloadPlan *string
 	ApprovedOnlineOnly   []string
 	ConversionEvidence   map[string]any
@@ -476,17 +477,18 @@ func (m *Manager) Submit(req SubmitRequest) (*JobSnapshot, error) {
 		rerunOf = &r
 	}
 	rec := &JobRecord{
-		Schema:    RecordSchema,
-		ID:        jobID,
-		Op:        req.Op,
-		Kind:      kind,
-		Params:    params,
-		Status:    StatusQueued,
-		Created:   JobTimestamp(m.now()),
-		Card:      cloneBoolPtr(req.Card),
-		ServerPID: os.Getpid(),
-		Origin:    req.Origin.Clone(),
-		RerunOf:   rerunOf,
+		Schema:      RecordSchema,
+		ID:          jobID,
+		Op:          req.Op,
+		Kind:        kind,
+		Params:      params,
+		Status:      StatusQueued,
+		Created:     JobTimestamp(m.now()),
+		Card:        cloneBoolPtr(req.Card),
+		ServerPID:   os.Getpid(),
+		BatchMember: req.BatchMember,
+		Origin:      req.Origin.Clone(),
+		RerunOf:     rerunOf,
 	}
 
 	if err := m.history.SaveAdmitted(rec); err != nil {
@@ -533,6 +535,199 @@ func (m *Manager) Submit(req SubmitRequest) (*JobSnapshot, error) {
 	m.mu.Unlock()
 
 	return snap, nil
+}
+
+// SubmitBatch atomically validates, reserves, persists, and queues a group of offline
+// batch member jobs so no member starts until all members are admitted and any failure
+// leaves zero partially admitted jobs behind.
+func (m *Manager) SubmitBatch(reqs []SubmitRequest) ([]string, error) {
+	if len(reqs) == 0 {
+		return nil, &RequestError{Status: http.StatusBadRequest, Code: "usage", Message: "Choose an analysis and 1–128 distinct jobs."}
+	}
+
+	ids := make([]string, len(reqs))
+	seen := make(map[string]struct{}, len(reqs))
+	for i, req := range reqs {
+		if strings.TrimSpace(req.Op) == "" {
+			return nil, &RequestError{Status: http.StatusBadRequest, Code: "usage", Message: "Operation name is required."}
+		}
+		if IsGuardedRemovalOrReceiptOp(req.Op) {
+			return nil, &RequestError{
+				Status:  http.StatusNotImplemented,
+				Code:    "not_supported",
+				Message: fmt.Sprintf("Guarded operation %q is not yet available in native job-manager mode.", req.Op),
+			}
+		}
+		kind := req.Kind
+		if kind == "" {
+			kind = KindJob
+		}
+		if kind != KindJob && kind != KindQuery {
+			return nil, &RequestError{Status: http.StatusBadRequest, Code: "usage", Message: "Invalid job kind."}
+		}
+		if err := RequireUUIDv4(req.ID); err != nil {
+			return nil, err
+		}
+		if _, dup := seen[req.ID]; dup {
+			return nil, &RequestError{Status: http.StatusBadRequest, Code: "usage", Message: "Choose an analysis and 1–128 distinct jobs."}
+		}
+		seen[req.ID] = struct{}{}
+		ids[i] = req.ID
+	}
+
+	wsLeases := make([]*WorkspaceLease, len(reqs))
+	admLeases := make([]*AdmissionLease, len(reqs))
+	var savedIDs []string
+	admitted := false
+	defer func() {
+		if !admitted {
+			for _, id := range savedIDs {
+				m.history.RemoveUnadmittedRecord(id)
+			}
+			for _, al := range admLeases {
+				if al != nil {
+					al.Release()
+				}
+			}
+			for _, wl := range wsLeases {
+				if wl != nil {
+					wl.Release()
+				}
+			}
+		}
+	}()
+
+	// Acquire workspace leases for all members up front (transferring any caller-held lease).
+	for i, req := range reqs {
+		if req.HeldWorkspaceLease != nil {
+			wsLeases[i] = req.HeldWorkspaceLease
+		} else if req.WorkspaceLease == "" {
+			wl, err := m.HoldWorkspace()
+			if err != nil {
+				return nil, err
+			}
+			wsLeases[i] = wl
+		}
+	}
+
+	// Atomically reserve all job IDs in memory before touching disk history.
+	m.mu.Lock()
+	if m.closing {
+		m.mu.Unlock()
+		return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "stopping", Message: "The server is stopping."}
+	}
+	for _, id := range ids {
+		if _, exists := m.jobs[id]; exists {
+			m.mu.Unlock()
+			return nil, &RequestError{Status: http.StatusConflict, Code: "job_id_in_use", Message: "Job ID is already in use."}
+		}
+		if _, sub := m.submitting[id]; sub {
+			m.mu.Unlock()
+			return nil, &RequestError{Status: http.StatusConflict, Code: "job_id_in_use", Message: "Job ID is already in use."}
+		}
+		if _, rem := m.removing[id]; rem {
+			m.mu.Unlock()
+			return nil, &RequestError{Status: http.StatusConflict, Code: "job_id_in_use", Message: "Job ID is already in use."}
+		}
+	}
+	for _, id := range ids {
+		m.submitting[id] = struct{}{}
+	}
+	m.wg.Add(1)
+	m.mu.Unlock()
+
+	defer func() {
+		m.mu.Lock()
+		for _, id := range ids {
+			delete(m.submitting, id)
+		}
+		m.cond.Broadcast()
+		m.mu.Unlock()
+		m.wg.Done()
+	}()
+
+	// Acquire admission leases and verify no ID collides with saved history on disk.
+	for i, id := range ids {
+		al, err := m.acquireJobAdmission(false)
+		if err != nil {
+			return nil, err
+		}
+		admLeases[i] = al
+		if err := m.history.CheckSavedID(id); err != nil {
+			return nil, err
+		}
+	}
+
+	// Persist all records before publishing any of them to the live queue.
+	managed := make([]*managedJob, len(reqs))
+	createdAt := JobTimestamp(m.now())
+	for i, req := range reqs {
+		kind := req.Kind
+		if kind == "" {
+			kind = KindJob
+		}
+		params := cloneMap(req.Params)
+		if params == nil {
+			params = map[string]any{}
+		}
+		rec := &JobRecord{
+			Schema:      RecordSchema,
+			ID:          ids[i],
+			Op:          req.Op,
+			Kind:        kind,
+			Params:      params,
+			Status:      StatusQueued,
+			Created:     createdAt,
+			Card:        cloneBoolPtr(req.Card),
+			ServerPID:   os.Getpid(),
+			BatchMember: true,
+			Origin:      req.Origin.Clone(),
+		}
+		if err := m.history.SaveAdmitted(rec); err != nil {
+			return nil, err
+		}
+		savedIDs = append(savedIDs, ids[i])
+
+		leaseName := req.WorkspaceLease
+		if wsLeases[i] != nil && wsLeases[i].Name() != "" {
+			leaseName = wsLeases[i].Name()
+		}
+		managed[i] = &managedJob{
+			rec:                  rec,
+			writeFolders:         normalizeWriteFolders(kind, req.WriteFolders, params, m.opts.DefaultOutdir),
+			approvedDownloadPlan: cloneStringPtr(req.ApprovedDownloadPlan),
+			approvedOnlineOnly:   append([]string(nil), req.ApprovedOnlineOnly...),
+			conversionEvidence:   cloneMap(req.ConversionEvidence),
+			workspaceLease:       leaseName,
+			heldWorkspace:        wsLeases[i],
+			heldAdmission:        admLeases[i],
+			doneCh:               make(chan struct{}),
+		}
+	}
+
+	m.mu.Lock()
+	if m.closing {
+		m.mu.Unlock()
+		return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "stopping", Message: "The server is stopping."}
+	}
+	admitted = true
+	for _, mj := range managed {
+		m.jobs[mj.rec.ID] = mj
+		m.publishLocked(mj.rec, JobEvent{
+			Type:   "status",
+			Time:   mj.rec.Created,
+			Status: StatusQueued,
+		}, nil)
+		if mj.rec.Kind == KindQuery {
+			m.startLocked(mj)
+		} else {
+			m.queue = append(m.queue, mj.rec.ID)
+		}
+	}
+	m.pumpLocked()
+	m.mu.Unlock()
+
+	return ids, nil
 }
 
 // Get returns a point-in-time snapshot of jobID from memory or persisted disk history.
