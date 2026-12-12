@@ -26,6 +26,7 @@ from wgsextract_cli.core.variant_index_paths import variant_index_candidates
 from wgsextract_cli.core.working_copies import working_copy_options, working_copy_policy
 
 from .download_jobs import is_download
+from .job_origin import ORIGIN_HEADER
 from .job_paths import Submission, skips_reference_input
 from .jobs import JobManager
 from .library_variant_facts import VariantVerdicts
@@ -37,7 +38,7 @@ from .preflight_downloads import estimate_downloads
 from .preflight_readiness import check_inputs, diagnostic, has_relatedness_pair
 from .preflight_resources import plan_resources
 from .repair_hints import repair_hint
-from .transport import Capabilities, Diagnostic, Estimate
+from .transport import Capabilities, Diagnostic, Estimate, JobOrigin
 
 # These are inputs in the named operations, not outputs or installation targets.
 _INPUTS = frozenset(
@@ -66,6 +67,13 @@ def openapi_path(success: dict[str, Any], errors: dict[str, Any]) -> dict[str, A
             "operationId": "estimate_operation",
             "summary": "Check operation inputs and estimate resources without starting a job",
             "parameters": [
+                {
+                    "name": "X-WGSE-Job-ID",
+                    "in": "header",
+                    "description": "The planned job's lowercase UUIDv4; with a local guided or batch origin, estimates the same isolated output directory as launch.",
+                    "schema": {"type": "string", "format": "uuid"},
+                },
+                ORIGIN_HEADER,
                 {
                     "name": "check_dependencies",
                     "in": "query",
@@ -156,7 +164,11 @@ def inspect_submission(
     diagnostics = [submission.diagnostic] if submission.diagnostic else []
     checked: dict[str, list[Path]] = {}
     skipped: set[str] = set()
-    if submission.diagnostic and submission.diagnostic["severity"] == "error":
+    if (
+        submission.diagnostic
+        and submission.diagnostic["severity"] == "error"
+        and submission.diagnostic["field"] == "input"
+    ):
         skipped.add("input")
     if skips_reference_input(name, params, values):
         skipped.add("ref")
@@ -341,6 +353,8 @@ def estimate(
     variant_verdicts: VariantVerdicts | None = None,
     check_dependencies: bool = False,
     caller_checks: bool = False,
+    job_id: str | None = None,
+    origin: JobOrigin | None = None,
 ) -> Estimate:
     if not isinstance(payload, dict) or set(payload) != {"op", "params"}:
         raise RequestError(400, "usage", "Expected an object with 'op' and 'params'.")
@@ -348,7 +362,12 @@ def estimate(
     if not isinstance(name, str) or name != name.strip("/"):
         raise RequestError(400, "usage", "'op' must be an operation ID.")
     submission = manager.prepare_submission(
-        find(name), payload["params"], guard, rerun=rerun
+        find(name),
+        payload["params"],
+        guard,
+        rerun=rerun,
+        job_id=job_id,
+        origin=origin,
     )
     inspection = inspect_submission(
         name,

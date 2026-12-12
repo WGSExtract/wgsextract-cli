@@ -7,7 +7,6 @@ import {
   ancestrySource,
   reportedPopulations,
   reportedYMarkerCount,
-  runFolder,
   supportsLineage,
 } from "../src/guided/ancestry.ts";
 import { ancestryColour } from "../src/guided/ancestry-colours.ts";
@@ -204,12 +203,6 @@ test("#2355: the regional palette covers the reference panel's own table of regi
       ) === "var(--v2-ancestry-unknown)"
   );
   assert.deepEqual(missing, [], `regions with no colour: ${missing.join(", ")}`);
-});
-
-test("guided results use distinct output directories even beside the same source", () => {
-  assert.equal(runFolder("/data/WGSEv6/reads.bam", "first"), "/data/WGSEv6/ancestry-first");
-  assert.equal(runFolder("/data/WGSEv6/reads.bam", "second"), "/data/WGSEv6/ancestry-second");
-  assert.equal(runFolder("C:\\genomes\\reads.bam", "first"), "C:\\genomes\\WGSEv6\\ancestry-first");
 });
 
 test("#1992: lineage only shows a valid marker count recorded for the displayed prediction", () => {

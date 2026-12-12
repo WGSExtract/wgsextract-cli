@@ -172,6 +172,22 @@ def test_2110_analysis_batch_waits_in_server_queue_and_cancels_only_its_pending_
             }
             for name in ("first", "second", "third")
         ]
+        planned = members[1]
+        del planned["params"]["outdir"]
+        estimate_status, estimate = client.request(
+            "POST",
+            "/estimate",
+            {"op": "microarray", "params": planned["params"]},
+            headers={
+                "X-WGSE-Job-ID": planned["id"],
+                "X-WGSE-Origin": '{"surface":"batch"}',
+            },
+        )
+        assert estimate_status == 200
+        assert (
+            Path(estimate["params"]["outdir"])
+            == tmp_path / "WGSEv6" / f"batch-{planned['id']}"
+        )
         status, response = client.request(
             "POST", "/jobs/analysis-batch", {"op": "microarray", "jobs": members}
         )
@@ -189,6 +205,8 @@ def test_2110_analysis_batch_waits_in_server_queue_and_cancels_only_its_pending_
             assert queued["params"]["network"] == "off" and not queued["params"].get(
                 "download"
             )
+            if job_id == planned["id"]:
+                assert queued["params"]["outdir"] == estimate["params"]["outdir"]
             assert (tmp_path / "state" / "jobs" / f"{job_id}.json").exists()
 
         assert reloaded.request("DELETE", f"/jobs/{blocker['id']}")[0] == 202

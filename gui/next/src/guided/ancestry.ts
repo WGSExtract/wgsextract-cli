@@ -48,19 +48,6 @@ export function reportedYMarkerCount(details: Record<string, unknown> | undefine
   }
 }
 
-export function runFolder(input: string, id: string, prefix = "ancestry") {
-  const windows = /^[a-z]:/i.test(input);
-  const split = windows ? Math.max(input.lastIndexOf("/"), input.lastIndexOf("\\")) : input.lastIndexOf("/");
-  const separator = input[split];
-  const parent = input.slice(0, split);
-  const folder = parent
-    .split(windows ? /[/\\]/ : "/")
-    .at(-1)
-    ?.toLowerCase();
-  const workspace = folder === "wgsev6" ? parent : `${parent}${separator}WGSEv6`;
-  return `${workspace}${separator}${prefix}-${id}`;
-}
-
 /** K=7, K=12, or the optional regional view of named regions. */
 export type AncestryView = 7 | 12 | "regions";
 

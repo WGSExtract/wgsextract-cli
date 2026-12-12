@@ -340,13 +340,15 @@ def entry_with_lab_bam(tmp_path, library, monkeypatch):
     return bam, library / made["id"]
 
 
-def test_outputs_of_an_entry_file_go_to_the_entry_folder(tmp_path, entry_with_lab_bam):
+def test_outputs_of_an_entry_file_keep_wgse_beside_that_file(
+    tmp_path, entry_with_lab_bam
+):
     from wgsextract_cli.core.config import output_directory
 
     bam, folder = entry_with_lab_bam
-    assert Path(output_directory([bam])) == folder
+    assert Path(output_directory([bam])) == bam.parent / "WGSEv6"
     made_here = _data(folder / "PQ24680_chrY.bam")
-    assert Path(output_directory([made_here])) == folder
+    assert Path(output_directory([made_here])) == folder / "WGSEv6"
     other = _data(tmp_path / "elsewhere" / "XY99999.bam")
     assert Path(output_directory([other])) == other.parent / "WGSEv6"
 

@@ -41,8 +41,6 @@ class AnalyzeComprehensiveParams(Params):
     or ``vcf_input_paths`` supply them."""
 
     COMMAND = "analyze comprehensive"
-    # With no outdir it saves in the working folder, not beside its input.
-    SAVES_IN_WORKING_FOLDER = True
 
     vcf_inputs: tuple[Path, ...] | None = param(
         None,
@@ -76,7 +74,7 @@ class AnalyzeComprehensiveParams(Params):
     dry_run: bool = dry_run_param()
     input: Path | None = optional_input_param("The sample's BAM or CRAM.")
     ref: Path | None = ref_param()
-    outdir: Path | None = outdir_param("the current folder")
+    outdir: Path | None = outdir_param("the working folder for a batch")
     threads: int | None = threads_param()
 
     def write_folders(self) -> Iterator[Path]:

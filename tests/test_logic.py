@@ -497,7 +497,7 @@ class TestCLILogic(unittest.TestCase):
         self.assertIn('GT[0]="hom"', recessive)
         self.assertIn('GT[1]="het"', recessive)
 
-    def test_genome_library_resolves_alignment_input_and_outdir(self):
+    def test_genome_library_resolves_alignment_input_without_outdir(self):
         genome_root = os.path.join(self.test_dir, "genomes")
         genome_dir = os.path.join(genome_root, "ken mcdonald")
         os.makedirs(genome_dir)
@@ -526,7 +526,7 @@ class TestCLILogic(unittest.TestCase):
                 settings["genome_library"] = old_value
 
         self.assertEqual(args.input, cram_path)
-        self.assertEqual(args.outdir, genome_dir)
+        self.assertEqual(args.outdir, "/tmp/shared-output")
         config_path = os.path.join(genome_dir, GENOME_CONFIG_NAME)
         self.assertTrue(os.path.exists(config_path))
         with open(config_path, encoding="utf-8") as f:
@@ -592,7 +592,7 @@ class TestCLILogic(unittest.TestCase):
 
         self.assertEqual(args.r1, r1_path)
         self.assertEqual(args.r2, r2_path)
-        self.assertEqual(args.outdir, genome_dir)
+        self.assertIsNone(args.outdir)
 
     def test_genome_library_resolves_pacbio_read_bam_for_align(self):
         genome_root = os.path.join(self.test_dir, "genomes")
@@ -716,7 +716,7 @@ class TestCLILogic(unittest.TestCase):
                 settings["genome_library"] = old_value
 
         self.assertEqual(args.vcf_input, vcf_path)
-        self.assertEqual(args.outdir, genome_dir)
+        self.assertIsNone(args.outdir)
 
     def test_genome_library_resolves_vcf_input_for_qc_vcf(self):
         genome_root = os.path.join(self.test_dir, "genomes")

@@ -127,14 +127,6 @@ export function convertRequest(options: {
   return params;
 }
 
-export function outputParent(input: string) {
-  const windows = /^[a-z]:/i.test(input);
-  const slash = Math.max(input.lastIndexOf("/"), windows ? input.lastIndexOf("\\") : -1);
-  const parent = input.slice(0, slash + 1);
-  const alreadyInOutput = windows ? /[\\/]WGSEv6[\\/]$/i : /\/WGSEv6\/$/;
-  return alreadyInOutput.test(parent) ? parent : `${parent}WGSEv6`;
-}
-
 export function runFolder(parent: string, nonce: string) {
   return childPath(parent, `convert-${nonce}`);
 }

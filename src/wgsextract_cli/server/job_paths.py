@@ -10,7 +10,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from wgsextract_cli.api._params import Params, param_fields, with_config_defaults
+from wgsextract_cli.api._params import (
+    Params,
+    output_directory_inputs,
+    param_fields,
+    with_config_defaults,
+)
 from wgsextract_cli.api._ref_genomes import (
     RefDenseSaParams,
     RefIndexParams,
@@ -24,9 +29,15 @@ from wgsextract_cli.core.artifact_facts import (
     read_header,
 )
 from wgsextract_cli.core.builds import build_from_chr1_length
+from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.network_options import NETWORK_MODES
 from wgsextract_cli.core.network_policy import network_mode
+from wgsextract_cli.core.output_location import (
+    OUTPUT_FOLDER,
+    primary_input,
+    writable_directory,
+)
 from wgsextract_cli.core.paths import expand_path, is_cloud_offline_path
 from wgsextract_cli.core.raw._io import resolve_ref_for_dfna
 from wgsextract_cli.core.raw.reader import is_dfasta_file, is_dfasta_path
@@ -69,9 +80,28 @@ from .operations import (
     get_operation,
     is_network_path,
     params_from_json,
+    resolved_fastq_outputs,
 )
 from .preflight_sex import sex_diagnostic
 from .transport import Diagnostic, JobInputs
+
+DURABLE_BATCH_ANALYSES = ("lineage/mt", "lineage/y", "microarray")
+
+# Guided jobs use private run directories even when Settings chooses the root.
+_GUIDED_RUN_PREFIXES = {
+    "bam/to-cram": "convert",
+    "bam/to-bam": "convert",
+    "reads/sort": "convert",
+    "bam/unalign": "convert",
+    "bam/to-ubam": "convert",
+    "reads/subset": "convert",
+    "ancestry/admixture": "ancestry",
+    "lineage/y": "ancestry",
+    "lineage/mt": "ancestry",
+    "lineage/y-str": "ancestry",
+    "reads/extract": "yfull",
+    "consensus/dfasta": "dfasta",
+}
 
 # In precedence order: a trio's proband overrides its other inputs.
 INPUT_NAMES = ("proband", "vcf_input", "input", "inputs", "r1")
@@ -750,6 +780,7 @@ class Submission:
     params: Params
     outdir: str
     diagnostic: Diagnostic | None
+    pinned_outputs: tuple[tuple[str, str], ...] = ()
     online_only: tuple[Path, ...] = ()
     online_only_fields: tuple[tuple[str, Path], ...] = ()
     # Where a worker's FASTA is unknown, so its online-only files can't be
@@ -801,7 +832,23 @@ class Submission:
 
     def require_valid(self) -> None:
         if (issue := self.diagnostic) and issue["severity"] == "error":
-            raise RequestError(400, issue["code"], issue["message"])
+            status = (
+                403
+                if issue["code"] in {"path_not_allowed", "output_not_writable"}
+                else 400
+            )
+            raise RequestError(status, issue["code"], issue["message"])
+
+
+def _lab_folder_for(
+    op: Operation, values: Mapping[str, Any], resolved_root: Path
+) -> Path:
+    source = primary_input(output_directory_inputs(op.params, values))
+    if source is not None:
+        return source.parent
+    if resolved_root.name == OUTPUT_FOLDER and resolved_root != resolved_root.parent:
+        return resolved_root.parent
+    return resolved_root
 
 
 def prepare_submission(
@@ -815,6 +862,8 @@ def prepare_submission(
     rerun: bool,
     default_outdir: str | None,
     allow_online_only: bool = False,
+    guided_job_id: str | None = None,
+    batch_job_id: str | None = None,
 ) -> Submission:
     """Resolve and check the same request for a job or an offline estimate."""
     from .repair_hints import safe_ref_index_destination
@@ -825,11 +874,79 @@ def prepare_submission(
     values = op.request_values(original)
     if default_outdir and "outdir" in values and not values["outdir"]:
         values["outdir"] = default_outdir
+    inferred_lab_default = (
+        "outdir" in values
+        and not values["outdir"]
+        and not settings.get("output_directory")
+    )
     filled = with_config_defaults(params_from_json(op, values))
-    # Keep host defaults for execution without turning them into requested paths.
     values = op.request_values(filled)
+    resolved_root = Path(values["outdir"]) if values.get("outdir") else None
+    job_id = batch_job_id or guided_job_id
+    prefix = "batch" if batch_job_id else _GUIDED_RUN_PREFIXES.get(op.name)
+    if (
+        job_id
+        and prefix
+        and not getattr(original, "outdir", None)
+        and (root := values.get("outdir"))
+    ):
+        require_uuid4(job_id)
+        values["outdir"] = str(Path(root) / f"{prefix}-{job_id}")
+    output_issue: Diagnostic | None = None
+    if (
+        inferred_lab_default
+        and resolved_root is not None
+        and guard is not None
+        and not guard.allows_in_roots(resolved_root)
+    ):
+        lab_folder = _lab_folder_for(op, values, resolved_root)
+        output_issue = {
+            "code": "path_not_allowed",
+            "field": "outdir",
+            "severity": "error",
+            "path": str(lab_folder),
+            "message": (
+                f"The lab folder {lab_folder} isn't in your allowed folders. "
+                "Allow this folder or choose an output folder in Settings or for this run."
+            ),
+        }
+    request_params = params_from_json(op, values)
     if guard is not None:
-        guard.check_request(params_from_json(op, values))
+        if output_issue is not None:
+            guard.check_explicit_locations(
+                params_from_json(op, {**values, "outdir": None})
+            )
+        else:
+            guard.check_explicit_locations(request_params)
+    if output_issue is None and resolved_root is not None and guard is not None:
+        if inferred_lab_default:
+            lab_folder = _lab_folder_for(op, values, resolved_root)
+            if (
+                resolved_root != lab_folder and resolved_root.is_symlink()
+            ) or not writable_directory(resolved_root):
+                output_issue = {
+                    "code": "output_not_writable",
+                    "field": "outdir",
+                    "severity": "error",
+                    "path": str(lab_folder),
+                    "message": (
+                        f"The lab folder {lab_folder} isn't writable. "
+                        "Choose an output folder in Settings or for this run."
+                    ),
+                }
+        elif not writable_directory(resolved_root):
+            output_issue = {
+                "code": "output_not_writable",
+                "field": "outdir",
+                "severity": "error",
+                "message": (
+                    f"The output folder {resolved_root} isn't writable. "
+                    "Choose a writable output folder in Settings or for this run."
+                ),
+            }
+    # Binding installers needs host defaults that request_values intentionally
+    # left out of the transport, such as a configured FASTA's library.
+    filled = with_config_defaults(request_params)
     bound = bind_destination(filled) if op.kind != "query" else {}
     values.update(bound)
     ceiling = network or network_mode()
@@ -847,17 +964,58 @@ def prepare_submission(
         if bound and allowed is not None
         else None
     )
+    unallowed_outdir = (
+        output_issue is not None and output_issue["code"] == "path_not_allowed"
+    )
+    checked_for_guard = (
+        params_from_json(op, {**values, "outdir": None})
+        if unallowed_outdir
+        else checked
+    )
     if location_guard is not None:
-        location_guard.check_explicit_locations(checked)
+        location_guard.check_explicit_locations(checked_for_guard)
     effective = with_config_defaults(checked)
+    pinned_outputs = []
+    if location_guard is not None and not unallowed_outdir:
+        output_targets: list[tuple[Path, bool]] = [
+            (path, False)
+            for item in op.fields()
+            if item.spec.writes or item.name == "output"
+            if isinstance(path := getattr(checked, item.name), Path)
+        ]
+        output_targets.extend(
+            (Path(path), True) for _, path in resolved_fastq_outputs(checked)
+        )
+        for path, refuse_symlink in output_targets:
+            if refuse_symlink and path.is_symlink():
+                raise RequestError(
+                    403,
+                    "path_not_allowed",
+                    f"Output destination is a symbolic link: {path}.",
+                )
+            try:
+                canonical = path.resolve()
+            except (OSError, RuntimeError):
+                raise RequestError(
+                    403,
+                    "path_not_allowed",
+                    f"Cannot resolve output destination: {path}.",
+                ) from None
+            if not location_guard.allows_in_roots(canonical):
+                raise RequestError(
+                    403,
+                    "path_not_allowed",
+                    f"Output destination is outside the allowed folders: {path}.",
+                )
+            pinned_outputs.append((str(path), str(canonical)))
     inputs = online_only_input_entries(op.name, effective, values, guard)
     online_only_entries = inputs.entries
     if location_guard is not None and (allow_online_only or not online_only_entries):
         if op.name in {"raw/info", "consensus/to-gvcf"}:
             with read_scope.limited_to(location_guard.allows):
-                location_guard.check_implied_locations(checked)
+                location_guard.check_implied_locations(checked_for_guard)
         else:
-            location_guard.check_implied_locations(checked)
+            location_guard.check_implied_locations(checked_for_guard)
     require_output_folder(op, values, default_outdir)
     try:
         if guard is None:
@@ -867,9 +1025,12 @@ def prepare_submission(
                 effective.preflight()
     except UsageError as error:
         raise RequestError(400, "usage", str(error)) from None
-    issue = sex_diagnostic(effective, guard) if guard is not None else None
+    issue = output_issue or (
+        sex_diagnostic(effective, guard) if guard is not None else None
+    )
     if (
-        guard is not None
+        issue is None
+        and guard is not None
         and isinstance(effective, RefIndexParams)
         and effective.ref is not None
         and effective.ref.is_file()
@@ -888,11 +1049,19 @@ def prepare_submission(
         effective,
         output_folder(op, values, default_outdir),
         issue,
+        pinned_outputs=tuple(pinned_outputs),
         online_only=tuple(path for _, path in online_only_entries),
         online_only_fields=online_only_entries,
         unconfirmed_references=inputs.unconfirmed_references,
         unconfirmed_annotations=inputs.unconfirmed_annotations,
     )
+
+
+def unchanged_destination(path: Path, expected: Path) -> bool:
+    try:
+        return not is_network_path(str(path)) and path.resolve() == expected
+    except (OSError, RuntimeError):
+        return False
 
 
 def require_uuid4(job_id: str) -> None:
@@ -990,7 +1159,7 @@ def require_output_folder(
 ) -> None:
     names = {f.name for f in op.fields()}
     # With no input to save beside, outputs would go to the working folder.
-    if op.params.SAVES_IN_WORKING_FOLDER:
+    if op.params.SAVES_IN_WORKING_FOLDER or op.name == "analyze/comprehensive":
         in_working_folder = not (params.get("outdir") or default_outdir)
     else:
         in_working_folder = (

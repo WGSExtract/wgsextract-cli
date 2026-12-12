@@ -260,11 +260,23 @@ test(
       jobs.push({ id, op, created: "2026-01-01", params: route.request().postDataJSON() });
       return route.fulfill({ status: 202, json: { id } });
     });
-    await page.route(`${url}/v1/estimate`, (route) =>
-      route.fulfill({
-        json: { ready: true, diagnostics: [], output_bytes: 10, temp_bytes: null, wall_time_class: "under_hour" },
-      })
-    );
+    const reviewIds = new Map();
+    await page.route(`${url}/v1/estimate`, (route) => {
+      const request = route.request();
+      const { input, outdir } = request.postDataJSON().params;
+      assert.equal(outdir, undefined);
+      assert.equal(JSON.parse(decodeURIComponent(request.headers()["x-wgse-origin"])).surface, "batch");
+      reviewIds.set(input, request.headers()["x-wgse-job-id"]);
+      return route.fulfill({
+        json: {
+          ready: true,
+          diagnostics: [],
+          output_bytes: 10,
+          temp_bytes: null,
+          wall_time_class: "under_hour",
+        },
+      });
+    });
     await page.route(new RegExp(`${url}/v1/jobs/[^/?]+$`), (route) => {
       const job = jobs.find(({ id }) => route.request().url().endsWith(`/${id}`));
       return route.fulfill({ json: { ...job, status: "succeeded", result: { metrics: { ard_mapped: 27.1 } } } });
@@ -336,7 +348,8 @@ test(
     );
     assert.equal(jobs.length, 3);
     // contract: operations with fixed filenames must never overwrite another person's batch output.
-    assert.equal(new Set(jobs.map(({ params }) => params.outdir)).size, 3);
+    assert.ok(jobs.every(({ id, params }) => reviewIds.get(params.input) === id));
+    assert.ok(jobs.every(({ params }) => !Object.hasOwn(params, "outdir")));
     await page.getByRole("button", { name: "Review batch" }).click();
     await confirm.getByText("Skipped · 3 with current results").waitFor();
     assert.equal(await confirm.getByRole("button", { name: "Start 0 jobs" }).isDisabled(), true); // locator-guard: dynamic — fixture batch count

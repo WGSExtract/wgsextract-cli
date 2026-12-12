@@ -180,6 +180,17 @@ test("WGSExtract opt-in policies render flags and preserve manifest paths with s
   assert.ok(!wgsCommand("dna-test-files", "microarray-generate", { indel_manifest: "chip.csv" }).includes("--indel-manifest"));
 });
 
+test("Classic submits blank Settings and output choosers without an outdir", async () => {
+  const { renderedParameters } = await import("../dist/web/src/server/job-server-action.js");
+  const context = { ...wgsContext({ out_dir: "" }), configValues: { output_directory: "" } };
+  const action = wgsPages.find(({ id }) => id === "info-bam").sections
+    .flatMap(({ actions }) => actions ?? []).find(({ serverOperation }) => serverOperation?.operation === "info/calculate-coverage");
+  const request = renderedParameters(action.serverOperation, context);
+  assert.equal(request.input, "sample.bam");
+  assert.equal(Object.hasOwn(request, "outdir"), false);
+  assert.equal(renderedCommand(action.command, context).arguments.includes("--outdir"), false);
+});
+
 test("WGSExtract region buttons write each checked format for their region", () => {
   assert.deepEqual(wgsCommand("extract", "region-ymt"), [
     "extract", "region", "--input", "sample.bam", "--target", "ymt", "--formats", "bam",

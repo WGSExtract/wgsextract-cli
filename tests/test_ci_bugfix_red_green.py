@@ -19,14 +19,16 @@ import yaml
 
 from scripts import ci_bugfix_gui
 from scripts.ci_bugfix_red_green import (
-    main as bugfix_main,
-)
-from scripts.ci_bugfix_red_green import (
+    DEFAULT_TIMEOUT_SECONDS,
     plan_changed_tests,
     run_pytest,
     touched_nodes_in_module,
     verify_red_green,
 )
+from scripts.ci_bugfix_red_green import (
+    main as bugfix_main,
+)
+from scripts.ci_bugfix_verdict import ReplayRunResult
 from scripts.ci_test_dependencies import ROOT
 from tests.test_ci_required import LINUX_BASH, workflow_shell
 
@@ -2148,3 +2150,343 @@ def test_2290_pr_ci_requires_bugfix_red_green_read_only() -> None:
     recheck = jobs["required"]["steps"][-1]
     assert recheck["if"] == "github.event_name == 'pull_request'"
     assert '--expect-policy "$INITIAL_POLICY"' in recheck["run"]
+
+
+def test_2666_mixed_pr_short_circuits_gui_after_python_proves_red_green(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo, base = _make_fixture_repo(tmp_path)
+    gui = "/".join(("gui", "next"))
+    browser_test = f"{gui}/tests/feature.browser.mjs"
+    _write_files(
+        repo,
+        {
+            "src/demo/calc.py": "def add(a: int, b: int) -> int:\n    return a + b\n",
+            "tests/test_calc.py": (
+                "from demo.calc import add\n"
+                "\n"
+                "def test_zero_identity():\n"
+                "    assert add(5, 0) == 5\n"
+                "\n"
+                "def test_positive_sum():\n"
+                "    assert add(2, 3) == 5\n"
+            ),
+            browser_test: 'import { test } from "node:test";\ntest("smoke", () => {});\n',
+        },
+    )
+    head = _commit(repo, "fix add with python regression and browser test")
+
+    gui_calls: list[str] = []
+
+    def record_prepare(_tree: Path, _targets: list[str]) -> None:
+        gui_calls.append("prepare_gui")
+
+    def record_cases(
+        _tree: Path, _changes: list[ci_bugfix_gui.GuiTestDiff]
+    ) -> dict[str, list[ci_bugfix_gui.GuiTestCase]]:
+        gui_calls.append("changed_gui_cases")
+        return {browser_test: [{"name": "smoke", "line": 2, "column": 1}]}
+
+    def record_run(
+        _tree: Path,
+        side: str,
+        _cases: dict[str, list[ci_bugfix_gui.GuiTestCase]],
+        _timeout: float,
+        *,
+        deadline: float | None = None,
+    ) -> list[ReplayRunResult]:
+        gui_calls.append(f"run_gui_tests:{side}")
+        return [
+            ReplayRunResult(
+                passed=frozenset({("tests/feature.browser.mjs.2:1", "smoke")}),
+                failed=frozenset(),
+                skipped=frozenset(),
+                collection_errors=(),
+                exit_code=0,
+                timed_out=False,
+            )
+        ]
+
+    monkeypatch.setattr("scripts.ci_bugfix_red_green.prepare_gui", record_prepare)
+    monkeypatch.setattr("scripts.ci_bugfix_red_green.changed_gui_cases", record_cases)
+    monkeypatch.setattr("scripts.ci_bugfix_red_green.run_gui_tests", record_run)
+
+    verdict = verify_red_green(
+        repo=repo,
+        base=base,
+        head=head,
+        python_executable=sys.executable,
+        bug_issues=[2666],
+    )
+    assert verdict.passed is True
+    assert verdict.classification == "red-green"
+    assert any("test_positive_sum" in item for item in verdict.red_tests)
+    assert gui_calls == []
+    assert _worktree_count(repo) == 1
+
+
+def test_2666_mixed_pr_falls_through_to_gui_when_python_has_no_red(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo, base = _make_fixture_repo(tmp_path)
+    gui = "/".join(("gui", "next"))
+    browser_test = f"{gui}/tests/feature.browser.mjs"
+    _write_files(
+        repo,
+        {
+            "tests/test_calc.py": (
+                "from demo.calc import add\n"
+                "\n"
+                "def test_zero_identity():\n"
+                "    assert add(5, 0) == 5\n"
+                "\n"
+                "def test_weak_zero():\n"
+                "    assert add(7, 0) == 7\n"
+            ),
+            browser_test: 'import { test } from "node:test";\ntest("regression", () => {});\n',
+        },
+    )
+    head = _commit(repo, "touch python test without red and add gui regression")
+
+    gui_sides: list[str] = []
+
+    def fake_prepare(_tree: Path, _targets: list[str]) -> None:
+        return None
+
+    def fake_cases(
+        _tree: Path, _changes: list[ci_bugfix_gui.GuiTestDiff]
+    ) -> dict[str, list[ci_bugfix_gui.GuiTestCase]]:
+        return {browser_test: [{"name": "regression", "line": 2, "column": 1}]}
+
+    def fake_run(
+        tree: Path,
+        side: str,
+        _cases: dict[str, list[ci_bugfix_gui.GuiTestCase]],
+        _timeout: float,
+        *,
+        deadline: float | None = None,
+    ) -> list[ReplayRunResult]:
+        gui_sides.append(side)
+        assert (tree / browser_test).is_file()
+        key = ("tests/feature.browser.mjs.2:1", "regression")
+        if side == "head":
+            return [
+                ReplayRunResult(
+                    passed=frozenset({key}),
+                    failed=frozenset(),
+                    skipped=frozenset(),
+                    collection_errors=(),
+                    exit_code=0,
+                    timed_out=False,
+                )
+            ]
+        return [
+            ReplayRunResult(
+                passed=frozenset(),
+                failed=frozenset({key}),
+                skipped=frozenset(),
+                collection_errors=(),
+                exit_code=1,
+                timed_out=False,
+            )
+        ]
+
+    monkeypatch.setattr("scripts.ci_bugfix_red_green.prepare_gui", fake_prepare)
+    monkeypatch.setattr("scripts.ci_bugfix_red_green.changed_gui_cases", fake_cases)
+    monkeypatch.setattr("scripts.ci_bugfix_red_green.run_gui_tests", fake_run)
+
+    verdict = verify_red_green(
+        repo=repo,
+        base=base,
+        head=head,
+        python_executable=sys.executable,
+        bug_issues=[2666],
+    )
+    assert verdict.passed is True
+    assert verdict.classification == "red-green"
+    assert verdict.red_tests == ("tests/feature.browser.mjs.2:1::regression",)
+    assert gui_sides == ["head", "parent"]
+    assert _worktree_count(repo) == 1
+
+
+def test_2666_mixed_pr_fails_closed_when_python_head_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo, base = _make_fixture_repo(tmp_path)
+    gui = "/".join(("gui", "next"))
+    browser_test = f"{gui}/tests/feature.browser.mjs"
+    _write_files(
+        repo,
+        {
+            "tests/test_broken.py": "def test_always_fails():\n    assert False\n",
+            browser_test: 'import { test } from "node:test";\ntest("regression", () => {});\n',
+        },
+    )
+    head = _commit(repo, "broken python test alongside browser test")
+
+    gui_calls: list[str] = []
+
+    def record_prepare(_tree: Path, _targets: list[str]) -> None:
+        gui_calls.append("prepare_gui")
+
+    def record_cases(
+        _tree: Path, _changes: list[ci_bugfix_gui.GuiTestDiff]
+    ) -> dict[str, list[ci_bugfix_gui.GuiTestCase]]:
+        gui_calls.append("changed_gui_cases")
+        return {browser_test: [{"name": "regression", "line": 2, "column": 1}]}
+
+    def record_run(
+        _tree: Path,
+        side: str,
+        _cases: dict[str, list[ci_bugfix_gui.GuiTestCase]],
+        _timeout: float,
+        *,
+        deadline: float | None = None,
+    ) -> list[ReplayRunResult]:
+        gui_calls.append(f"run_gui_tests:{side}")
+        key = ("tests/feature.browser.mjs.2:1", "regression")
+        return [
+            ReplayRunResult(
+                passed=frozenset({key}) if side == "head" else frozenset(),
+                failed=frozenset() if side == "head" else frozenset({key}),
+                skipped=frozenset(),
+                collection_errors=(),
+                exit_code=0 if side == "head" else 1,
+                timed_out=False,
+            )
+        ]
+
+    monkeypatch.setattr("scripts.ci_bugfix_red_green.prepare_gui", record_prepare)
+    monkeypatch.setattr("scripts.ci_bugfix_red_green.changed_gui_cases", record_cases)
+    monkeypatch.setattr("scripts.ci_bugfix_red_green.run_gui_tests", record_run)
+
+    verdict = verify_red_green(
+        repo=repo,
+        base=base,
+        head=head,
+        python_executable=sys.executable,
+        bug_issues=[2666],
+    )
+    assert verdict.passed is False
+    assert verdict.classification == "head-failed"
+    assert gui_calls == []
+    assert _worktree_count(repo) == 1
+
+
+def test_2666_gui_browser_timeout_scales_independently_and_honors_small_override(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo, base = _make_fixture_repo(tmp_path)
+    gui = "/".join(("gui", "next"))
+    browser_files = [f"{gui}/tests/suite_{index}.browser.mjs" for index in range(6)]
+    _write_files(
+        repo,
+        {
+            "tests/test_calc.py": (
+                "from demo.calc import add\n"
+                "\n"
+                "def test_zero_identity():\n"
+                "    assert add(5, 0) == 5\n"
+                "\n"
+                "def test_weak_zero():\n"
+                "    assert add(7, 0) == 7\n"
+            ),
+            **dict.fromkeys(
+                browser_files,
+                'import { test } from "node:test";\ntest("regression", () => {});\n',
+            ),
+        },
+    )
+    head = _commit(repo, "mixed PR with green python test and six browser suites")
+
+    active_count = [3]
+    recorded_python: list[float] = []
+    recorded_gui: list[tuple[str, float, float | None]] = []
+
+    def fake_run_pytest(
+        _tree: Path,
+        _targets: list[str],
+        *,
+        junit_path: Path,
+        basetemp: Path,
+        python_executable: str = sys.executable,
+        timeout: float = DEFAULT_TIMEOUT_SECONDS,
+        extra_args: tuple[str, ...] = (),
+    ) -> ReplayRunResult:
+        del junit_path, basetemp, python_executable, extra_args
+        recorded_python.append(timeout)
+        return ReplayRunResult(
+            passed=frozenset({("tests.test_calc", "test_weak_zero")}),
+            failed=frozenset(),
+            skipped=frozenset(),
+            collection_errors=(),
+            exit_code=0,
+            timed_out=False,
+        )
+
+    def fake_prepare(_tree: Path, _targets: list[str]) -> None:
+        return None
+
+    def fake_cases(
+        _tree: Path, _changes: list[ci_bugfix_gui.GuiTestDiff]
+    ) -> dict[str, list[ci_bugfix_gui.GuiTestCase]]:
+        return {
+            path: [{"name": "regression", "line": 2, "column": 1}]
+            for path in browser_files[: active_count[0]]
+        }
+
+    def fake_run_gui(
+        _tree: Path,
+        side: str,
+        _cases: dict[str, list[ci_bugfix_gui.GuiTestCase]],
+        timeout: float,
+        *,
+        deadline: float | None = None,
+    ) -> list[ReplayRunResult]:
+        recorded_gui.append((side, timeout, deadline))
+        key = ("tests/suite_0.browser.mjs.2:1", "regression")
+        return [
+            ReplayRunResult(
+                passed=frozenset({key}) if side == "head" else frozenset(),
+                failed=frozenset() if side == "head" else frozenset({key}),
+                skipped=frozenset(),
+                collection_errors=(),
+                exit_code=0 if side == "head" else 1,
+                timed_out=False,
+            )
+        ]
+
+    monkeypatch.setattr("scripts.ci_bugfix_red_green.run_pytest", fake_run_pytest)
+    monkeypatch.setattr("scripts.ci_bugfix_red_green.prepare_gui", fake_prepare)
+    monkeypatch.setattr("scripts.ci_bugfix_red_green.changed_gui_cases", fake_cases)
+    monkeypatch.setattr("scripts.ci_bugfix_red_green.run_gui_tests", fake_run_gui)
+
+    for count, requested_timeout, expected_timeout in (
+        (1, DEFAULT_TIMEOUT_SECONDS, DEFAULT_TIMEOUT_SECONDS),
+        (3, DEFAULT_TIMEOUT_SECONDS, 270.0),
+        (6, DEFAULT_TIMEOUT_SECONDS, 420.0),
+        (6, 2.0, 2.0),
+        (6, 0.5, 0.5),
+    ):
+        active_count[0] = count
+        recorded_python.clear()
+        recorded_gui.clear()
+        verdict = verify_red_green(
+            repo=repo,
+            base=base,
+            head=head,
+            python_executable=sys.executable,
+            timeout=requested_timeout,
+            bug_issues=[2666],
+        )
+        assert verdict.passed is True
+        assert recorded_python == [requested_timeout, requested_timeout]
+        assert recorded_gui == [
+            ("head", expected_timeout, None),
+            ("parent", expected_timeout, None),
+        ]
+    assert _worktree_count(repo) == 1

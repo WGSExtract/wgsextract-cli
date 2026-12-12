@@ -14,7 +14,6 @@
   import PublicDataPrompt from "../tools/PublicDataPrompt.svelte";
   import { selectionFor, selectionKey, unresolvedDownload } from "../tools/public-data.ts";
   import { childPath } from "./convert.ts";
-  import { runFolder } from "./ancestry.ts";
   import { isTerminal, readJob, runKey, type AncestryRun } from "./ancestry-jobs.ts";
   import { makeJobId } from "./convert-jobs.ts";
   import { jobLink, operationSchema, RequestError, startOperation, type Parameters } from "./operations.ts";
@@ -28,7 +27,6 @@
     runs,
     output,
     folderPrefix = "ancestry",
-    useServerOutputDefault = false,
   }: {
     op: string;
     params?: Parameters;
@@ -36,7 +34,6 @@
     runs: Map<string, AncestryRun>;
     output?: string;
     folderPrefix?: string;
-    useServerOutputDefault?: boolean;
   } = $props();
   let operation = $state<"checking" | "ready" | "missing" | "error">("checking");
   let schema = $state.raw<InputSchema>();
@@ -58,11 +55,7 @@
     if (!properties || typeof params?.input !== "string") return;
     const { outdir, ...options } = params;
     const folder =
-      typeof outdir === "string" && outdir.trim()
-        ? childPath(outdir, `${folderPrefix}-${nextId}`)
-        : useServerOutputDefault
-          ? undefined
-          : runFolder(params.input, nextId, folderPrefix);
+      typeof outdir === "string" && outdir.trim() ? childPath(outdir, `${folderPrefix}-${nextId}`) : undefined;
     const values = { ...options, ...(folder ? { outdir: folder } : {}), network: "off" };
     return Object.fromEntries(Object.entries(values).filter(([name]) => Object.hasOwn(properties, name)));
   });
@@ -73,7 +66,8 @@
   );
   const preflight = usePreflight(
     () => op,
-    () => (operation === "ready" && !locked && !recovering ? planned : undefined)
+    () => (operation === "ready" && !locked && !recovering ? planned : undefined),
+    () => nextId
   );
 
   $effect(() => {

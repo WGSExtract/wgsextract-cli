@@ -1,4 +1,4 @@
-import { acceptsFastq, childPath, outputParent, runFolder, type ConversionParameters } from "./convert.ts";
+import { acceptsFastq, runFolder, type ConversionParameters } from "./convert.ts";
 import { request, RequestError, startOperation, type Parameters } from "./operations.ts";
 
 export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "interrupted";
@@ -37,13 +37,12 @@ export function submitConversion(op: string, params: ConversionParameters, id: s
 }
 
 export function conversionJobParams(op: string, params: ConversionParameters, id: string): Parameters {
-  const { input, ...options } = params;
-  const outdir = runFolder(params.outdir ?? outputParent(input), id);
+  const { input, outdir, ...options } = params;
   return {
     ...(op === "bam/to-ubam" && acceptsFastq(input) ? { r1: input } : { input }),
-    ...(op === "bam/unalign" ? { se: childPath(outdir, "unpaired.fastq.gz") } : {}),
+    ...(op === "bam/unalign" ? { se: "unpaired.fastq.gz" } : {}),
     ...options,
-    outdir,
+    ...(outdir ? { outdir: runFolder(outdir, id) } : {}),
   };
 }
 

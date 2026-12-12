@@ -10,6 +10,7 @@ globalThis.window ??= { innerHeight: 900 };
 globalThis.document ??= { querySelector: () => null };
 
 const { actionWithForce, findExistingOutput } = await import("../dist/web/src/server/existing-output.js");
+const { resolveOutputDirectory } = await import("../dist/web/src/server/existing-output-args.js");
 const { ResultPaths } = await import("../dist/web/src/server/result-paths.js");
 const { createInitialState, state } = await import("../dist/web/src/client/state.js");
 const { runAction } = await import("../dist/web/src/client/operations-actions.js");
@@ -117,6 +118,20 @@ test("fresh result-card and HTML-report outputs return kind=display and distingu
   // A newer analysis manifest invalidates the summary report.
   await writeManifest(manifestsDir, "other.manifest.json", { schema: "wgsextract.result/1", command: "info", status: "ok", exit_code: 0, outputs: [] }, new Date("2026-01-03T00:00:00Z"));
   assert.equal((await findExistingOutput(baseManifest, reportAction, ctx, root, new ResultPaths())).kind, "none");
+});
+
+test("Classic output prediction matches the shared resolver contract", async (t) => {
+  const { root } = await makeWorkspace(t);
+  const fixture = new URL("../../../tests/fixtures/output_location_cases.json", import.meta.url);
+  const cases = JSON.parse(await readFile(fixture, "utf8"));
+  const fromRoot = (folder) => folder ? path.join(root, folder) : undefined;
+  for (const { name, input, settings, per_run, expected } of cases) {
+    assert.equal(
+      resolveOutputDirectory(["extract", "region"], fromRoot(per_run), fromRoot(settings), [fromRoot(input)], root),
+      fromRoot(expected),
+      name,
+    );
+  }
 });
 
 test("#1721: primary and associated extractions do not reuse each other's BAMs", async (t) => {

@@ -131,6 +131,8 @@ def review_or_launch(
                     op,
                     {**selection, **extra},
                     guard,
+                    job_id=job_id,
+                    origin=origin,
                 )
                 # Consent for public downloads never approves online-only inputs.
                 submission.require_approved(frozenset())

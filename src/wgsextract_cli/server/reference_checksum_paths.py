@@ -23,8 +23,16 @@ from wgsextract_cli.api._ref_resources import (
     RefSpliceaiParams,
 )
 from wgsextract_cli.api._specs.analyze import AnalyzeComprehensiveParams
+from wgsextract_cli.api._specs.bam import (
+    BamToBamParams,
+    BamToCramParams,
+    BamUnalignParams,
+)
+from wgsextract_cli.api._specs.extract import ReadsExtractParams
 from wgsextract_cli.api._specs.health import HealthPgxParams, HealthTargetCnvParams
+from wgsextract_cli.api._specs.info import InfoGeneParams
 from wgsextract_cli.api._specs.methylation import MethylationRegionsParams
+from wgsextract_cli.api._specs.reads.files import ReadsSortParams, ReadsSubsetParams
 from wgsextract_cli.api._specs.ref import (
     RefBootstrapParams,
     RefGeneMapParams,
@@ -124,16 +132,26 @@ INDEXED_ANNOTATIONS: tuple[tuple[type[Params], str, str], ...] = (
 
 _INDEXED_ANNOTATION_TYPES = tuple(cls for cls, _, _ in INDEXED_ANNOTATIONS)
 
+_GENE_LOOKUP_PARAMS = (
+    BamToBamParams,
+    BamToCramParams,
+    BamUnalignParams,
+    ReadsExtractParams,
+    ReadsSortParams,
+    ReadsSubsetParams,
+)
+
 _ANNOTATION_PROBE = ReferenceProbe()
 
 CHECKSUM_OPERATIONS = frozenset(
     cls.COMMAND.replace(" ", "/")
     for cls in (
-        *_MANAGED_TRACKS, *_CATALOG_INSTALLERS, RefAcmgDataParams, RefGnomadParams,
+        *_MANAGED_TRACKS, *_CATALOG_INSTALLERS, *_GENE_LOOKUP_PARAMS,
+        RefAcmgDataParams, RefGnomadParams,
         RefGeneMapParams, RefGnomadSvParams, RefLibraryParams, RefStatusParams,
         AnalyzeComprehensiveParams, HealthPgxParams, HealthTargetCnvParams,
-        MethylationRegionsParams, AnnotateChainParams, AnnotateCustomParams,
-        AnnotateGnomadSvParams, CallSmallParams,
+        InfoGeneParams, MethylationRegionsParams, AnnotateChainParams,
+        AnnotateCustomParams, AnnotateGnomadSvParams, CallSmallParams,
         VepDownloadParams, VepVerifyParams,
     )
 ) | frozenset(cls.COMMAND.replace(" ", "/") for cls in _INDEXED_ANNOTATION_TYPES)  # fmt: skip
@@ -453,6 +471,117 @@ def _gene_map_checksum_paths(params: RefGeneMapParams) -> Iterator[Path]:
         source = gene_map_source(folder, build)
         yield manifest_path(source)
         yield from _download_staging_paths(source, url)
+
+
+def _gene_lookup_paths(params: Params) -> Iterator[tuple[str, Path]]:
+    from wgsextract_cli.core.gene_map import GENE_MAP_URLS, gene_map_path
+    from wgsextract_cli.core.paths import expand_path
+    from wgsextract_cli.core.ref_library.assets import (
+        library_of_genomes_dir,
+        resolve_reference_library,
+    )
+
+    gene = getattr(params, "gene", None)
+    region = getattr(params, "literal_region", None) or getattr(params, "region", None)
+    if not gene or region:
+        return
+    sample = getattr(params, "input", None)
+    detected = (
+        canonical_build(input_header_build(sample))
+        if isinstance(sample, Path)
+        else None
+    )
+    if detected is not None and detected not in GENE_MAP_URLS:
+        return
+    builds = (detected,) if detected in GENE_MAP_URLS else tuple(GENE_MAP_URLS)
+
+    configured = settings.get("reference_library")
+    configured_root = (
+        expand_path(configured) if isinstance(configured, str) and configured else None
+    )
+    ref = getattr(params, "ref", None)
+    ref_is_file = isinstance(ref, Path) and _candidate(ref)
+    roots: list[str] = []
+    if (
+        isinstance(ref, Path)
+        and not is_network_path(str(ref))
+        and read_scope.may_follow(ref)
+    ):
+        if ref_is_file:
+            for folder in (ref.parent, ref.parent.parent):
+                if not is_network_path(str(folder)) and read_scope.may_follow(folder):
+                    roots.append(str(folder))
+        else:
+            roots.append(str(ref))
+            if owner := library_of_genomes_dir(ref):
+                if not is_network_path(owner) and read_scope.may_follow(Path(owner)):
+                    roots.append(owner)
+            elif not is_network_path(str(ref.parent)) and read_scope.may_follow(
+                ref.parent
+            ):
+                roots.append(str(ref.parent))
+    if configured_root:
+        if not is_network_path(configured_root) and read_scope.may_follow(
+            Path(configured_root)
+        ):
+            roots.append(configured_root)
+    else:
+        default_root = resolve_reference_library()
+        if (
+            default_root
+            and not is_network_path(default_root)
+            and read_scope.may_follow(Path(default_root))
+        ):
+            roots.append(default_root)
+
+    for build in builds:
+        for root in dict.fromkeys(roots):
+            path = gene_map_path(root, build)
+            if path is not None and _candidate(path):
+                yield "ref", path
+                yield "ref", manifest_path(path)
+                if ref_is_file:
+                    break
+
+
+def _info_gene_transcript_paths(
+    params: InfoGeneParams,
+) -> Iterator[tuple[str, Path]]:
+    from wgsextract_cli.core.gene_models import transcripts_path
+    from wgsextract_cli.core.gene_summary import TRANSCRIPT_BUILDS
+    from wgsextract_cli.core.ref_library.assets import is_fasta_path
+
+    ref_arg = str(params.ref) if params.ref else None
+    reflib = library_roots(
+        ref_arg if ref_arg and not is_fasta_path(ref_arg) else None
+    ).root
+    if not reflib:
+        return
+    inputs = tuple(
+        path for path in (params.input, params.vcf_input) if path is not None
+    )
+    if params.build:
+        builds: tuple[str, ...] = (
+            (params.build,) if params.build in TRANSCRIPT_BUILDS else ()
+        )
+    else:
+        detected = {
+            build
+            for path in inputs
+            if (build := canonical_build(input_header_build(path))) is not None
+        }
+        if len(detected) == 1:
+            build = next(iter(detected))
+            builds = (build,) if build in TRANSCRIPT_BUILDS else ()
+        elif len(detected) > 1:
+            builds = ()
+        elif inputs:
+            builds = TRANSCRIPT_BUILDS
+        else:
+            builds = ("hg38",)
+    for build in builds:
+        if path := transcripts_path(reflib, build):
+            yield from _indexed_verification_paths("ref", path)
 
 
 def _recorded_verification_paths(path: Path) -> Iterator[Path]:
@@ -898,3 +1027,7 @@ def reference_checksum_paths(
         yield from (
             ("vep_cache", path) for path in _vep_checksum_paths(params.version_dir())
         )
+    elif isinstance(params, _GENE_LOOKUP_PARAMS):
+        yield from _gene_lookup_paths(params)
+    elif isinstance(params, InfoGeneParams):
+        yield from _info_gene_transcript_paths(params)
