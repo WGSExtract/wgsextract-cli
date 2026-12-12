@@ -669,3 +669,31 @@ def test_minimap2_needs_at_least_its_measured_hs38_index_build():
         None, "minimap2", preset="map-ont", input_bytes=100 * 10**9
     )
     assert least >= 11.17 * GIB
+
+
+def test_2656_windows_memory_status_struct_layout_and_binding(monkeypatch):
+    import ctypes
+    import sys
+    from ctypes import wintypes
+
+    status_type = alignment_memory._WindowsMemoryStatus
+    assert ctypes.sizeof(status_type) == 64
+    assert status_type.total_physical.offset == 8
+    assert status_type.available_commit.offset == 32
+
+    def fake_global_memory_status_ex(status_ptr):
+        assert status_ptr._obj.length == 64
+        status_ptr._obj.available_commit = 12 * GIB
+        return 1
+
+    kernel32 = SimpleNamespace(GlobalMemoryStatusEx=fake_global_memory_status_ex)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(
+        ctypes,
+        "WinDLL",
+        lambda name, *, use_last_error=False: kernel32,
+        raising=False,
+    )
+    assert alignment_memory.windows_available_commit() == 12 * GIB
+    assert fake_global_memory_status_ex.argtypes == (ctypes.POINTER(status_type),)
+    assert fake_global_memory_status_ex.restype is wintypes.BOOL

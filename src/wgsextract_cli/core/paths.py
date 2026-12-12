@@ -88,7 +88,7 @@ def same_stat_file(first: os.stat_result, second: os.stat_result) -> bool:
 
 ONLINE_ONLY_APPROVAL_FLAG = "--allow-online-only"
 
-FILE_ATTRIBUTE_OFFLINE: int = 0x1000
+FILE_ATTRIBUTE_OFFLINE: int = stat.FILE_ATTRIBUTE_OFFLINE
 FILE_ATTRIBUTE_RECALL_ON_OPEN: int = 0x40000
 FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: int = 0x400000
 _CLOUD_OFFLINE_ATTRIBUTES: int = (
@@ -97,8 +97,7 @@ _CLOUD_OFFLINE_ATTRIBUTES: int = (
     | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
 )
 _REPARSE_TAG_NAME_SURROGATE_BIT: int = 0x20000000
-# Darwin's read-only dataless flag; not exported by every Python version.
-_SF_DATALESS: int = 0x40000000
+_SF_DATALESS: int = stat.SF_DATALESS
 
 
 def is_cloud_offline(info: os.stat_result) -> bool:

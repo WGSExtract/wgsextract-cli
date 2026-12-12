@@ -323,10 +323,14 @@ class StepJournal:
                 os.environ[RUN_TAG] = self._previous_tag
                 if sys.platform == "win32" and self._previous_tag == "":
                     import ctypes
+                    from ctypes import wintypes
 
                     # The Windows CRT deletes variables set to an empty value.
                     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-                    if not kernel32.SetEnvironmentVariableW(RUN_TAG, ""):
+                    set_env = kernel32.SetEnvironmentVariableW
+                    set_env.argtypes = (wintypes.LPCWSTR, wintypes.LPCWSTR)
+                    set_env.restype = wintypes.BOOL
+                    if not set_env(RUN_TAG, ""):
                         raise ctypes.WinError(ctypes.get_last_error())
             self._tag_active = False
 

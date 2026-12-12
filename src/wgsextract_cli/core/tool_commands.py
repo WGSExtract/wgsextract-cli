@@ -58,18 +58,24 @@ def _split_windows_argv(command_line: str) -> list[str]:
 
 
 def _windows_command_line_split(command_line: str) -> list[str]:
-    windll = getattr(ctypes, "windll", None)
-    if windll is None:
+    loader = getattr(ctypes, "WinDLL", None)
+    if loader is None:
         return _split_windows_argv(command_line)
 
-    argc = ctypes.c_int()
-    command_line_to_argv = windll.shell32.CommandLineToArgvW
-    command_line_to_argv.argtypes = [ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_int)]
+    shell32 = loader("shell32", use_last_error=True)
+    kernel32 = loader("kernel32", use_last_error=True)
+    command_line_to_argv = shell32.CommandLineToArgvW
+    command_line_to_argv.argtypes = (ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_int))
     command_line_to_argv.restype = ctypes.POINTER(ctypes.c_wchar_p)
+    local_free = kernel32.LocalFree
+    local_free.argtypes = (ctypes.c_void_p,)
+    local_free.restype = ctypes.c_void_p
+
+    argc = ctypes.c_int()
     argv = command_line_to_argv(command_line, ctypes.byref(argc))
     if not argv:
         raise ValueError(f"Could not parse Windows command line: {command_line}")
     try:
         return [argv[index] for index in range(argc.value)]
     finally:
-        windll.kernel32.LocalFree(argv)
+        local_free(argv)
