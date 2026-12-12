@@ -23,11 +23,194 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 LOOPBACK_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+# Windows NTSTATUS STATUS_STACK_BUFFER_OVERRUN (0xC0000409), surfaced as
+# unsigned 3221226505 or signed -1073740791 by Windows/Python.
+WINDOWS_STACK_BUFFER_OVERRUN_CODES = frozenset({3221226505, -1073740791})
+NPM_DEBUG_LOG_TAIL_LINES = 80
 
 
 def run(*args: str) -> None:
     print("+", " ".join(args), flush=True)
     subprocess.run([shutil.which(args[0]) or args[0], *args[1:]], check=True)
+
+
+def is_windows_stack_buffer_overrun(returncode: int) -> bool:
+    return sys.platform == "win32" and returncode in WINDOWS_STACK_BUFFER_OVERRUN_CODES
+
+
+def capture_command_output(*args: str) -> str:
+    executable = shutil.which(args[0]) or args[0]
+    try:
+        result = subprocess.run(
+            [executable, *args[1:]],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        return f"unavailable ({error})"
+    output = result.stdout.strip()
+    if result.returncode == 0 and output:
+        return output
+    detail = result.stderr.strip() or output or f"exit {result.returncode}"
+    return f"unavailable ({detail})"
+
+
+def npm_log_directories() -> list[Path]:
+    candidates: list[Path] = []
+    cache = capture_command_output("npm", "config", "get", "cache")
+    if not cache.startswith("unavailable (") and cache.lower() != "undefined":
+        candidates.append(Path(cache).expanduser() / "_logs")
+    if sys.platform == "win32":
+        local_appdata = os.environ.get(
+            "LOCALAPPDATA", str(Path.home() / "AppData/Local")
+        )
+        candidates.append(Path(local_appdata) / "npm-cache" / "_logs")
+    else:
+        candidates.append(Path.home() / ".npm" / "_logs")
+    unique: list[Path] = []
+    seen: set[Path] = set()
+    for directory in candidates:
+        key = Path(os.path.normcase(directory))
+        if key not in seen:
+            seen.add(key)
+            unique.append(directory)
+    return unique
+
+
+def recent_npm_debug_log(log_dirs: list[Path], since: float) -> Path | None:
+    newest: tuple[float, str, Path] | None = None
+    cutoff = since - 2.0
+    for directory in log_dirs:
+        if not directory.is_dir():
+            continue
+        for candidate in directory.glob("*-debug-*.log"):
+            try:
+                mtime = candidate.stat().st_mtime
+            except OSError:
+                continue
+            if mtime < cutoff:
+                continue
+            key = (mtime, candidate.name, candidate)
+            if newest is None or key[:2] > newest[:2]:
+                newest = key
+    return newest[2] if newest is not None else None
+
+
+def log_npm_ci_diagnostics(
+    command: tuple[str, ...],
+    returncode: int,
+    *,
+    attempt: int,
+    since: float,
+    retrying: bool,
+    log_dirs: list[Path] | None = None,
+    archive_dir: Path | None = None,
+) -> None:
+    # Pre-retry output goes to stdout so Windows PowerShell 5.1 with
+    # $ErrorActionPreference = "Stop" never aborts a retrying setup on stderr.
+    stream = sys.stdout if retrying else sys.stderr
+    hex_code = f"0x{returncode & 0xFFFFFFFF:08X}"
+    node_version = capture_command_output("node", "--version")
+    npm_version = capture_command_output("npm", "--version")
+    action = (
+        "retrying once (CI Windows 0xC0000409 mitigation)"
+        if retrying
+        else "failing setup"
+    )
+    print(
+        f"npm ci failed on attempt {attempt} ({' '.join(command)}): "
+        f"exit {returncode} ({hex_code}); {action}.",
+        file=stream,
+        flush=True,
+    )
+    print(
+        f"Diagnostics: node {node_version}, npm {npm_version}",
+        file=stream,
+        flush=True,
+    )
+    directories = npm_log_directories() if log_dirs is None else log_dirs
+    debug_log = recent_npm_debug_log(directories, since)
+    if debug_log is None:
+        searched = ", ".join(str(directory) for directory in directories) or "(none)"
+        print(
+            f"Diagnostics: no recent npm debug log found in {searched}",
+            file=stream,
+            flush=True,
+        )
+        return
+    if archive_dir is not None:
+        try:
+            archive_dir.mkdir(parents=True, exist_ok=True)
+            archived = archive_dir / f"npm-ci-attempt{attempt}-{debug_log.name}"
+            shutil.copy2(debug_log, archived)
+            print(
+                f"Diagnostics: archived npm debug log to {archived}",
+                file=stream,
+                flush=True,
+            )
+        except OSError as error:
+            print(
+                f"Diagnostics: could not archive npm debug log {debug_log}: {error}",
+                file=stream,
+                flush=True,
+            )
+    try:
+        lines = debug_log.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError as error:
+        print(
+            f"Diagnostics: could not read npm debug log {debug_log}: {error}",
+            file=stream,
+            flush=True,
+        )
+        return
+    print(f"Diagnostics: npm debug log {debug_log}", file=stream, flush=True)
+    if len(lines) > NPM_DEBUG_LOG_TAIL_LINES:
+        omitted = len(lines) - NPM_DEBUG_LOG_TAIL_LINES
+        print(
+            f"... ({omitted} earlier lines omitted) ...",
+            file=stream,
+            flush=True,
+        )
+        lines = lines[-NPM_DEBUG_LOG_TAIL_LINES:]
+    for line in lines:
+        print(f"  {line}", file=stream, flush=True)
+
+
+def run_npm_ci(
+    prefix: str,
+    *extra_args: str,
+    retry_on_windows_crash: bool = False,
+    log_dirs: list[Path] | None = None,
+    archive_dir: Path | None = None,
+) -> None:
+    command = ("npm", "--prefix", prefix, "ci", *extra_args)
+    max_attempts = 2 if retry_on_windows_crash else 1
+    for attempt in range(1, max_attempts + 1):
+        started_at = time.time()
+        try:
+            run(*command)
+            return
+        except subprocess.CalledProcessError as error:
+            will_retry = attempt < max_attempts and is_windows_stack_buffer_overrun(
+                error.returncode
+            )
+            log_npm_ci_diagnostics(
+                command,
+                error.returncode,
+                attempt=attempt,
+                since=started_at,
+                retrying=will_retry,
+                log_dirs=log_dirs,
+                archive_dir=(
+                    ROOT / "tmp/dev-setup" if archive_dir is None else archive_dir
+                ),
+            )
+            if not will_retry:
+                raise
 
 
 def succeeds(*args: str) -> bool:
@@ -368,6 +551,14 @@ def main() -> int:
         action="store_true",
         help="Do not require desktop system prerequisites.",
     )
+    parser.add_argument(
+        "--retry-npm-crash",
+        action="store_true",
+        help=(
+            "CI-only: retry npm ci once on Windows STATUS_STACK_BUFFER_OVERRUN "
+            "(0xC0000409)."
+        ),
+    )
     args = parser.parse_args()
     os.chdir(ROOT)
     for tool in ("uv", "node", "npm", "cargo", "rustc"):
@@ -376,8 +567,8 @@ def main() -> int:
     missing = desktop_prerequisites()
     for instruction in missing:
         print(f"Manual prerequisite (setup never elevates): {instruction}", flush=True)
-    run("npm", "--prefix", "app", "ci")
-    run("npm", "--prefix", "next", "ci", "--ignore-scripts")
+    run_npm_ci("app", retry_on_windows_crash=args.retry_npm_crash)
+    run_npm_ci("next", "--ignore-scripts", retry_on_windows_crash=args.retry_npm_crash)
     run(
         "cargo",
         "metadata",

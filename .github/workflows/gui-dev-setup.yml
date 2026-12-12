@@ -98,15 +98,17 @@ jobs:
             }
           }
           $env:Path = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0;C:\Program Files\Git\cmd"
-          powershell -NoProfile -ExecutionPolicy Bypass -File .\make.ps1 setup > tmp\dev-setup\first.log
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\make.ps1 setup -RetryNpmCrash > tmp\dev-setup\first.log
+          $status = $LASTEXITCODE
           Get-Content tmp\dev-setup\first.log
+          if ($status -ne 0) { exit $status }
           if (-not (Select-String -Quiet "Open a new terminal" tmp\dev-setup\first.log)) { throw "First setup omitted new-terminal notice." }
-          powershell -NoProfile -ExecutionPolicy Bypass -File .\make.ps1 setup -SkipSmoke > tmp\dev-setup\rerun.log
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\make.ps1 setup -SkipSmoke -RetryNpmCrash > tmp\dev-setup\rerun.log
+          $status = $LASTEXITCODE
           Get-Content tmp\dev-setup\rerun.log
+          if ($status -ne 0) { exit $status }
           if (-not (Select-String -Quiet "Open a new terminal" tmp\dev-setup\rerun.log)) { throw "Tool-free rerun omitted new-terminal notice." }
-          exit $LASTEXITCODE
+          exit 0
       - name: Notice survives a Windows project-setup failure
         if: runner.os == 'Windows'
         shell: powershell
@@ -138,8 +140,12 @@ jobs:
           $nodeRoot = Join-Path ([Environment]::GetFolderPath("UserProfile")) ".local\share\wgsextract-gui-dev\node"
           $winner = Get-Command node.exe
           $needsWarning = ([version]((& $winner.Source --version).TrimStart("v"))) -lt ([version]((& "$nodeRoot\node.exe" --version).TrimStart("v")))
-          powershell -NoProfile -ExecutionPolicy Bypass -File .\make.ps1 setup -SkipSmoke > tmp\dev-setup\new-shell-rerun.log
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\make.ps1 setup -SkipSmoke -RetryNpmCrash > tmp\dev-setup\new-shell-rerun.log
+          $status = $LASTEXITCODE
+          if ($status -ne 0) {
+            Get-Content tmp\dev-setup\new-shell-rerun.log
+            exit $status
+          }
           if (Select-String -Quiet "Open a new terminal" tmp\dev-setup\new-shell-rerun.log) { throw "Tool-ready rerun printed new-terminal notice." }
           if ($needsWarning -and -not (Select-String -Quiet "New-terminal PATH conflict" tmp\dev-setup\new-shell-rerun.log)) { throw "Older machine Node was silently preferred." }
           # Full machine PATH above is only the conflict probe, not bootstrap validation.
