@@ -11,6 +11,7 @@ from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
 from wgsextract_cli.core.artifact_facts import (
     assembly_of,
+    candidate_index_paths,
     header_lengths,
     index_paths,
     read_header,
@@ -221,7 +222,10 @@ def _header_facts(path: Path, kind: str, _stamp: tuple[int, ...]) -> HeaderFacts
 
 
 def _apply_vcf_sort_readiness(
-    readiness: LibraryReadiness, path: Path, guard: PathGuard
+    readiness: LibraryReadiness,
+    path: Path,
+    guard: PathGuard,
+    watched_files: set[Path] | None = None,
 ) -> bool:
     """Record unsorted VCF readiness; return True when only manual sort applies."""
     readiness["coordinate_sorted"] = False
@@ -236,13 +240,16 @@ def _apply_vcf_sort_readiness(
             readiness["index_blocker"] = (
                 "The sorted copy's location isn't allowed for writes by this app."
             )
-        elif conflict := sort_conflict(destination):
-            readiness["index_blocker"] = conflict
-        elif not os.access(destination.parent, os.W_OK):
-            readiness["index_blocker"] = "The file's folder isn't writable."
         else:
-            readiness.pop("index_blocker", None)
-            readiness["quick_sort"] = True
+            if watched_files is not None:
+                watched_files.update((destination, *copy_companions(destination)))
+            if conflict := sort_conflict(destination):
+                readiness["index_blocker"] = conflict
+            elif not os.access(destination.parent, os.W_OK):
+                readiness["index_blocker"] = "The file's folder isn't writable."
+            else:
+                readiness.pop("index_blocker", None)
+                readiness["quick_sort"] = True
         return False
     readiness["index_blocker"] = UNSORTED_VCF
     return True
@@ -258,6 +265,7 @@ def add_readiness(
     variant_verdicts: VariantVerdicts,
     ref_root: str | None = None,
     sizes: Mapping[str, int] | None = None,
+    watched_files: set[Path] | None = None,
 ) -> VariantHeader | None:
     if file.get("status") == "online_only":
         return None
@@ -298,6 +306,10 @@ def add_readiness(
         vcf_sort_copy = False
         gzip_problem = None
         if facts.indexable and not is_unaligned:
+            if watched_files is not None:
+                for candidate in candidate_index_paths(path, kind):
+                    if any(scope.allows(candidate) for scope in allowed):
+                        watched_files.add(candidate)
             with read_scope.limited_to(
                 lambda p: any(scope.allows(p) for scope in allowed)
             ):
@@ -358,7 +370,9 @@ def add_readiness(
         ):
             order_problem = vcf_order_problem(path, stamp, compressed=True)
             if order_problem == UNSORTED_VCF:
-                vcf_sort_copy = _apply_vcf_sort_readiness(readiness, path, guard)
+                vcf_sort_copy = _apply_vcf_sort_readiness(
+                    readiness, path, guard, watched_files
+                )
             elif order_problem:
                 readiness["index_blocker"] = order_problem
         elif kind == "vcf" and not facts.indexable:
@@ -372,7 +386,9 @@ def add_readiness(
                 else None
             )
             if order_problem == UNSORTED_VCF:
-                vcf_sort_copy = _apply_vcf_sort_readiness(readiness, path, guard)
+                vcf_sort_copy = _apply_vcf_sort_readiness(
+                    readiness, path, guard, watched_files
+                )
             elif order_problem:
                 readiness["index_blocker"] = order_problem
             elif named_copy and (
@@ -391,12 +407,17 @@ def add_readiness(
                     readiness["index_blocker"] = (
                         "The compressed copy's location isn't allowed for writes by this app."
                     )
-                elif problem := copy_conflict(destination):
-                    readiness["index_blocker"] = problem
-                elif not os.access(destination.parent, os.W_OK):
-                    readiness["index_blocker"] = "The file's folder isn't writable."
                 else:
-                    readiness["quick_compress"] = True
+                    if watched_files is not None:
+                        watched_files.update(
+                            (destination, *copy_companions(destination))
+                        )
+                    if problem := copy_conflict(destination):
+                        readiness["index_blocker"] = problem
+                    elif not os.access(destination.parent, os.W_OK):
+                        readiness["index_blocker"] = "The file's folder isn't writable."
+                    else:
+                        readiness["quick_compress"] = True
             elif gzip_problem is None:
                 bgzf_copy = True
                 readiness["index_blocker"] = (
@@ -412,7 +433,7 @@ def add_readiness(
                 lambda p: any(scope.allows(p) for scope in scopes)
             ):
                 reference, catalog_facts = catalog_readiness(
-                    facts.catalog, ref_root, sizes
+                    facts.catalog, ref_root, sizes, watched_files=watched_files
                 )
             readiness.update(catalog_facts)
         if reference is not None:

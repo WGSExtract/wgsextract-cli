@@ -24,7 +24,7 @@ const { createJobServer } =
   await import("../dist/web/src/server/job-server.js");
 const { runActionPreferringServer } =
   await import("../dist/web/src/server/job-server-action.js");
-const { startJob } =
+const { destroyBridgeAgent, openJobServerResponse, startJob } =
   await import("../dist/web/src/server/job-server-client.js");
 const { reviewReferenceDownload } =
   await import("../dist/web/src/server/routes/reference-download.js");
@@ -1569,3 +1569,102 @@ test(
     await server.stop(replacement);
   },
 );
+
+test("#2644: bridge keep-alive reuses loopback sockets and destroyBridgeAgent closes them cleanly", async (t) => {
+  let connections = 0;
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end('{"ok":true}');
+  });
+  server.on("connection", () => {
+    connections += 1;
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(async () => {
+    destroyBridgeAgent();
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  const address = {
+    url: `http://127.0.0.1:${server.address().port}/v1`,
+    token: "keepalive-test",
+  };
+  for (let i = 0; i < 3; i += 1) {
+    const response = await openJobServerResponse(address, "GET", "/v1/health", {}, undefined);
+    for await (const _chunk of response) {
+      // Drain body so the socket returns to the keep-alive pool.
+    }
+    await nextTurn();
+  }
+  assert.equal(connections, 1, "sequential bridge requests should reuse one loopback TCP socket");
+});
+
+test("#2644: 16 concurrent SSE bridge streams never starve ordinary cancellation or status requests", async (t) => {
+  const openStreams = [];
+  const server = createServer((request, response) => {
+    if (request.url?.endsWith("/events")) {
+      response.writeHead(200, {
+        "content-type": "text/event-stream",
+        connection: "close",
+      });
+      response.write(": keepalive\n\n");
+      openStreams.push(response);
+      return;
+    }
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify({ method: request.method, url: request.url }));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const controllers = [];
+  t.after(async () => {
+    for (const controller of controllers) controller.abort();
+    for (const stream of openStreams) stream.end();
+    destroyBridgeAgent();
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  const address = {
+    url: `http://127.0.0.1:${server.address().port}/v1`,
+    token: "stream-pool-test",
+  };
+
+  // Occupy all 16 SSE stream slots.
+  const streamResponses = await Promise.all(
+    Array.from({ length: 16 }, (_, index) => {
+      const controller = new AbortController();
+      controllers.push(controller);
+      return openJobServerResponse(
+        address,
+        "GET",
+        `/v1/jobs/job-${index}/events`,
+        {},
+        undefined,
+        controller.signal,
+        AbortSignal.timeout(2_000),
+      );
+    }),
+  );
+  assert.equal(streamResponses.length, 16);
+
+  // Ordinary cancellation and status requests must complete immediately without queuing behind SSE.
+  for (const [method, target] of [
+    ["DELETE", "/v1/jobs/job-0"],
+    ["GET", "/v1/jobs"],
+  ]) {
+    const response = await openJobServerResponse(
+      address,
+      method,
+      target,
+      {},
+      undefined,
+      AbortSignal.timeout(2_000),
+    );
+    const chunks = [];
+    for await (const chunk of response) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    assert.deepEqual(body, { method, url: target });
+  }
+  for (const response of streamResponses) response.destroy();
+});

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  createJobsApi,
   decodeEvent,
   fraction,
   groupJobs,
@@ -10,6 +11,16 @@ import {
   readOnlineOnlyDisclosure,
   type Job,
 } from "../src/jobs/api.ts";
+import {
+  ACTIVE_POLL_INTERVAL_MS,
+  IDLE_POLL_INTERVAL_MS,
+  STREAM_RETRY_BASE_MS,
+  STREAM_RETRY_MAX_MS,
+  canOpenStream,
+  nextPollDelayMs,
+  recordStreamFailure,
+  type StreamBackoffEntry,
+} from "../src/jobs/polling.ts";
 import { diagnosticAdvice } from "../src/jobs/failure-advice.ts";
 import { readLogSnapshot } from "../src/jobs/log.ts";
 import { needsPublicData, publicDataHref } from "../src/jobs/recovery.ts";
@@ -293,4 +304,171 @@ test("#2375: a changed online-only list names its files and only a well-formed d
   ]) {
     assert.equal(readOnlineOnlyDisclosure(invalid), undefined);
   }
+});
+
+test("#2644: polling keeps low-frequency discovery when idle and fast polling until streams are healthy", () => {
+  // Focused idle window with no jobs still reconciles at low frequency for cross-client discovery.
+  assert.equal(
+    nextPollDelayMs({
+      started: true,
+      aborted: false,
+      hidden: false,
+      disconnected: false,
+      activeJobIds: [],
+      healthyStreamIds: new Set(),
+    }),
+    IDLE_POLL_INTERVAL_MS
+  );
+  // An allocated but not-yet-healthy stream does not suppress 5 s active polling.
+  assert.equal(
+    nextPollDelayMs({
+      started: true,
+      aborted: false,
+      hidden: false,
+      disconnected: false,
+      activeJobIds: ["job-1"],
+      healthyStreamIds: new Set(),
+    }),
+    ACTIVE_POLL_INTERVAL_MS
+  );
+  // Once all active jobs have healthy streams, polling relaxes to low-frequency discovery.
+  assert.equal(
+    nextPollDelayMs({
+      started: true,
+      aborted: false,
+      hidden: false,
+      disconnected: false,
+      activeJobIds: ["job-1"],
+      healthyStreamIds: new Set(["job-1"]),
+    }),
+    IDLE_POLL_INTERVAL_MS
+  );
+  // Disconnected uses active polling; hidden pauses polling.
+  assert.equal(
+    nextPollDelayMs({
+      started: true,
+      aborted: false,
+      hidden: false,
+      disconnected: true,
+      activeJobIds: [],
+      healthyStreamIds: new Set(),
+    }),
+    ACTIVE_POLL_INTERVAL_MS
+  );
+  assert.equal(
+    nextPollDelayMs({
+      started: true,
+      aborted: false,
+      hidden: true,
+      disconnected: false,
+      activeJobIds: ["job-1"],
+      healthyStreamIds: new Set(),
+    }),
+    undefined
+  );
+});
+
+test("#2644: stream failures back off exponentially instead of looping immediately on 503 busy", () => {
+  const backoff = new Map<string, StreamBackoffEntry>();
+  const start = 10_000;
+  assert.equal(canOpenStream(backoff, "job-1", start), true);
+
+  const first = recordStreamFailure(backoff, "job-1", start);
+  assert.equal(first.failures, 1);
+  assert.equal(first.retryAt, start + STREAM_RETRY_BASE_MS);
+  assert.equal(canOpenStream(backoff, "job-1", start + STREAM_RETRY_BASE_MS - 1), false);
+  assert.equal(canOpenStream(backoff, "job-1", start + STREAM_RETRY_BASE_MS), true);
+
+  const second = recordStreamFailure(backoff, "job-1", start + STREAM_RETRY_BASE_MS);
+  assert.equal(second.failures, 2);
+  assert.equal(second.retryAt, start + STREAM_RETRY_BASE_MS + STREAM_RETRY_BASE_MS * 2);
+
+  // Repeated failures cap at STREAM_RETRY_MAX_MS.
+  let latest = second;
+  for (let i = 0; i < 6; i += 1) {
+    latest = recordStreamFailure(backoff, "job-1", latest.retryAt);
+  }
+  const beforeCap = latest.retryAt;
+  const capped = recordStreamFailure(backoff, "job-1", beforeCap);
+  assert.equal(capped.retryAt - beforeCap, STREAM_RETRY_MAX_MS);
+});
+
+test("#2644: event stream enforces header timeout, heartbeat stall deadline, and keepalive resets", async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  // 1) Hung fetch before response headers times out.
+  globalThis.fetch = (_url, init) =>
+    new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => {
+        const reason: unknown = init.signal?.reason;
+        reject(reason instanceof Error ? reason : new Error("aborted"));
+      });
+    });
+  const headerApi = createJobsApi(true, () => "", undefined, { headerMs: 40, heartbeatMs: 200 });
+  await assert.rejects(
+    () => headerApi.follow("job-hang", new AbortController().signal, () => undefined),
+    /timed out waiting for headers/
+  );
+
+  // 2) Stalled body after headers rejects when no events or keepalives arrive.
+  globalThis.fetch = () =>
+    Promise.resolve(
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start() {
+            // Intentionally never enqueue any bytes.
+          },
+        }),
+        { status: 200, headers: { "content-type": "text/event-stream" } }
+      )
+    );
+  let opened = 0;
+  const stallApi = createJobsApi(true, () => "", undefined, { headerMs: 200, heartbeatMs: 40 });
+  await assert.rejects(
+    () =>
+      stallApi.follow(
+        "job-stall",
+        new AbortController().signal,
+        () => undefined,
+        undefined,
+        () => {
+          opened += 1;
+        }
+      ),
+    /stalled/
+  );
+  assert.equal(opened, 1);
+
+  // 3) Keepalive comments reset the heartbeat deadline so a healthy quiet stream stays open.
+  const encoder = new TextEncoder();
+  globalThis.fetch = () =>
+    Promise.resolve(
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            let count = 0;
+            const interval = setInterval(() => {
+              count += 1;
+              if (count <= 3) {
+                controller.enqueue(encoder.encode(": keepalive\n\n"));
+              } else {
+                clearInterval(interval);
+                controller.enqueue(encoder.encode('id: 1\nevent: status\ndata: {"status":"succeeded"}\n\n'));
+                controller.close();
+              }
+            }, 25);
+          },
+        }),
+        { status: 200, headers: { "content-type": "text/event-stream" } }
+      )
+    );
+  const statuses: string[] = [];
+  const keepaliveApi = createJobsApi(true, () => "", undefined, { headerMs: 200, heartbeatMs: 70 });
+  await keepaliveApi.follow("job-alive", new AbortController().signal, (event) => {
+    if (event.type === "status") statuses.push(event.status);
+  });
+  assert.deepEqual(statuses, ["succeeded"]);
 });

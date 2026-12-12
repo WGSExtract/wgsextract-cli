@@ -12,12 +12,18 @@ from typing import TYPE_CHECKING, TypedDict
 from wgsextract_cli.core.dataless_io import without_dataless_materialization
 from wgsextract_cli.core.paths import dataless_read_refused
 from wgsextract_cli.core.person_photo import detect_person_photo
+from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE as REF_SIZES_FILE
 from wgsextract_cli.core.ref_library.resolver import library_roots
 
 from .catalog_sizes import catalog_sizes
 from .library import LibraryScan, _id, file_order, file_stamp
 from .library_active import SourceStamp
-from .library_browse import GenomeSelection, canonical_library_scope, genome_selection
+from .library_browse import (
+    GenomeSelection,
+    canonical_library_scope,
+    directory_genome_selections,
+    genome_selection,
+)
 from .library_lineage import LibraryIdentity, LibraryResult, relate_library
 from .library_metadata import (
     MyGenomesOverlay,
@@ -66,6 +72,10 @@ class ResolvedScan:
     provenance_incomplete: bool = False
     provenance_online_only: bool = False
     catalog: CatalogSnapshot | None = None
+    has_browse_only_external: bool = False
+    dynamic_online_only: bool = False
+    watched_files: set[Path] = field(default_factory=set)
+    watched_dirs: set[Path] = field(default_factory=set)
 
     def all_overlays(self) -> tuple[MyGenomesOverlay, ...]:
         return (*self.overlays.values(), *self.source_overlays.values())
@@ -112,33 +122,54 @@ def _resolve_path(
         location["path"],
         durable=True,
         allow_online_only=allow_online_only,
+        use_cache=True,
     )
 
 
-def _attach_assignment_selection(
-    file: LibraryFile,
-    path: Path,
-    stamp: tuple[int, ...],
+def _attach_assignment_selections(
+    entries: Iterable[tuple[LibraryFile, Path, tuple[int, ...]]],
     scope: PathGuard,
     roots: list[tuple[Path, Path]],
 ) -> None:
+    pending = list(entries)
     for root, actual in roots:
-        if not path.is_relative_to(actual):
-            continue
-        root_id = _id(root)
-        relative = path.relative_to(actual).as_posix()
-        try:
-            chosen = genome_selection(scope, root_id, relative)
-        except RequestError as error:
-            if error.code == "file_online_only":
-                file["status"] = "online_only"
-                return
-            continue
-        if chosen.path == path and file_stamp(chosen.info) == stamp:
-            file["selection"] = LibrarySelection(
-                root=root_id, path=relative, file_version=chosen.file_version
-            )
+        if not pending:
             return
+        root_id = _id(root)
+        by_parent: dict[
+            str, list[tuple[LibraryFile, Path, tuple[int, ...], str, str]]
+        ] = {}
+        remaining: list[tuple[LibraryFile, Path, tuple[int, ...]]] = []
+        for entry in pending:
+            file, path, stamp = entry
+            if not path.is_relative_to(actual):
+                remaining.append(entry)
+                continue
+            relative = path.relative_to(actual).as_posix()
+            parent_rel, _, name = relative.rpartition("/")
+            by_parent.setdefault(parent_rel, []).append(
+                (file, path, stamp, relative, name)
+            )
+        for parent_rel, group in by_parent.items():
+            selections = directory_genome_selections(
+                scope, root_id, parent_rel, (item[4] for item in group)
+            )
+            for file, path, stamp, relative, name in group:
+                chosen = selections.get(name)
+                if chosen == "online_only":
+                    file["status"] = "online_only"
+                    continue
+                if (
+                    isinstance(chosen, GenomeSelection)
+                    and chosen.path == path
+                    and file_stamp(chosen.info) == stamp
+                ):
+                    file["selection"] = LibrarySelection(
+                        root=root_id, path=relative, file_version=chosen.file_version
+                    )
+                else:
+                    remaining.append((file, path, stamp))
+        pending = remaining
 
 
 def _attach_person_folders(
@@ -147,6 +178,7 @@ def _attach_person_folders(
     guard: PathGuard,
     *,
     include_unlisted: bool,
+    watched_files: set[Path] | None = None,
 ) -> None:
     for person in people:
         if found := scanned.person_folders.get(person["id"]):
@@ -158,6 +190,8 @@ def _attach_person_folders(
                 owner, person_name=person["name"], allowed=guard.allows
             ):
                 person["avatar"] = photo.to_wire()
+                if watched_files is not None:
+                    watched_files.add(photo.path)
 
 
 @without_dataless_materialization()
@@ -196,6 +230,7 @@ def resolve_scan(
     aliases: dict[str, set[str]] = {}
     assigned: set[str] = set()
     migrated: dict[str, Assignment] = {}
+    has_browse_only_external = False
     durable_browse = canonical_library_scope(browse_guard)
     for stored_id, assignment in registry.assignments.items():
         try:
@@ -207,6 +242,7 @@ def resolve_scan(
                     assignment["root"],
                     assignment["path"],
                     allow_online_only=True,
+                    use_cache=True,
                 )
             )
             file_id = _id(chosen.path)
@@ -221,6 +257,8 @@ def resolve_scan(
                 and chosen.fingerprint != assignment.get("fingerprint")
             ) or (file_id != stored_id and file_id in assigned):
                 continue
+            if not guard.allows_in_roots(chosen.path):
+                has_browse_only_external = True
             stamp = file_stamp(chosen.info)
             previous = files.get(file_id)
             file = (
@@ -246,6 +284,11 @@ def resolve_scan(
             else:
                 migrated.pop(file_id, None)
         except (OSError, RequestError):
+            # A missing/unresolvable browse-only assignment could reappear on disk;
+            # skip snapshot caching if an assignment sits outside scan roots.
+            raw_location = assignment.get("location")
+            if raw_location is None or not guard.allows_in_roots(raw_location):
+                has_browse_only_external = True
             continue
 
     visibility_only: set[str] = set()
@@ -261,11 +304,15 @@ def resolve_scan(
             )
             if _id(chosen.path) != file_id:
                 continue
+            if not guard.allows_in_roots(chosen.path):
+                has_browse_only_external = True
             files[file_id] = (selection_file(file_id, chosen), None)
             stamps[file_id] = file_stamp(chosen.info)
             locations[file_id] = chosen.path
             visibility_only.add(file_id)
         except (OSError, RequestError):
+            if not guard.allows_in_roots(entry["location"]):
+                has_browse_only_external = True
             continue
     person_folders = {
         pid: folder for pid, (folder, _root) in scanned.person_folders.items()
@@ -284,6 +331,9 @@ def resolve_scan(
     source_discovery = discover_source_overlays(
         locations.values(), person_folders.values(), guard, browse_guard
     )
+    watched_files: set[Path] = set(source_discovery.watched_files)
+    if catalog is not None:
+        watched_files.update(catalog.checked_files)
     resolved = ResolvedScan(
         names,
         files,
@@ -304,6 +354,10 @@ def resolve_scan(
             person_catalog_online_only or source_discovery.online_only
         ),
         catalog=catalog,
+        has_browse_only_external=has_browse_only_external,
+        dynamic_online_only=bool(catalog and catalog.dynamic_online_only),
+        watched_files=watched_files,
+        watched_dirs=set(source_discovery.watched_dirs),
     )
     for file_id, assignment in migrated.items():
         set_assignment(registry, resolved, file_id, assignment)
@@ -411,35 +465,40 @@ def combine_library(
 
 
 @without_dataless_materialization()
-def enrich_snapshot(
+def enrich_static_snapshot(
     library: Library,
     scanned: LibraryScan,
     resolved: ResolvedScan,
-    registry: Registry,
     guard: PathGuard,
     browse_guard: PathGuard,
     *,
     include_unlisted: bool,
     variant_verdicts: VariantVerdicts,
     sex: LibrarySexScreen,
-    results: Callable[[Collection[LibraryIdentity]], Iterable[LibraryResult]],
-    coverage: Callable[
-        [Collection[LibraryIdentity]], Mapping[LibraryIdentity, CoverageSummary]
-    ]
-    | None = None,
-    active_sources: Mapping[SourceStamp, str] | None = None,
-) -> Library:
+    watched_files: set[Path] | None = None,
+    evicted_ids: Collection[str] = (),
+) -> tuple[Library, dict[LibraryIdentity, str]]:
+    """Run filesystem/readiness/sex/selection enrichment independent of live jobs."""
     if not include_unlisted:
         library["unlisted"] = []
     _attach_person_folders(
-        library["people"], scanned, guard, include_unlisted=include_unlisted
+        library["people"],
+        scanned,
+        guard,
+        include_unlisted=include_unlisted,
+        watched_files=watched_files,
     )
-    identities: dict[LibraryIdentity, LibraryFile] = {}
+    identity_ids: dict[LibraryIdentity, str] = {}
     variant_headers: dict[str, VariantHeader] = {}
     browse_scope = canonical_library_scope(browse_guard)
     ref_root = library_roots(None).root
+    if watched_files is not None and ref_root:
+        sizes_cache = Path(ref_root) / REF_SIZES_FILE
+        if guard.allows(sizes_cache):
+            watched_files.add(sizes_cache)
     sizes = catalog_sizes(ref_root, guard)
     hidden = {file["id"] for file in library["unlisted"]}
+    evicted_set = frozenset(evicted_ids)
     sex_snapshot = LibrarySexSnapshot()
     for file in (
         *library["unlisted"],
@@ -449,7 +508,7 @@ def enrich_snapshot(
         path = resolved.locations[file["id"]]
         stamp = resolved.stamps[file["id"]]
         if identity := LibraryIdentity.from_stamp(path, stamp):
-            identities[identity] = file
+            identity_ids[identity] = file["id"]
         if include_unlisted:
             file["location"] = str(path)
         listed = file["id"] not in hidden
@@ -457,6 +516,8 @@ def enrich_snapshot(
             file["generation"] = hashlib.sha256(
                 encoded_json([file["id"], stamp])
             ).hexdigest()
+        if file["id"] in evicted_set:
+            file["status"] = "online_only"
         if file["status"] == "online_only":
             continue
         if not listed and file["kind"] in {"VCF", "gVCF"}:
@@ -470,6 +531,7 @@ def enrich_snapshot(
             variant_verdicts=variant_verdicts,
             ref_root=ref_root,
             sizes=sizes,
+            watched_files=watched_files,
         )
         if listed:
             try:
@@ -490,13 +552,73 @@ def enrich_snapshot(
             continue
         if variant and include_unlisted:
             variant_headers[file["id"]] = variant
+    sex.finish(sex_snapshot)
+    if watched_files is not None:
+        watched_files.update(sex_snapshot.watched_files)
+    if include_unlisted:
+        relate_variant_sources(library["people"], variant_headers)
+        roots = sorted(
+            (
+                (root, canonical_library_scope(PathGuard([root])).roots[0])
+                for root in browse_guard.roots
+            ),
+            key=lambda pair: -len(pair[1].parts),
+        )
+        _attach_assignment_selections(
+            (
+                (file, resolved.locations[file["id"]], resolved.stamps[file["id"]])
+                for file in (
+                    *library["unassigned"],
+                    *(file for person in library["people"] for file in person["files"]),
+                )
+                if file["status"] != "online_only"
+            ),
+            browse_guard,
+            roots,
+        )
+    for person in library["people"]:
+        summarize_person_sex(person)
+    return library, identity_ids
+
+
+@without_dataless_materialization()
+def apply_job_enrichment(
+    library: Library,
+    identity_ids: Mapping[LibraryIdentity, str],
+    locations: dict[str, Path],
+    stamps: dict[str, tuple[int, ...]],
+    registry_origins: Mapping[str, str],
+    all_overlays: tuple[MyGenomesOverlay, ...],
+    *,
+    include_unlisted: bool,
+    results: Callable[[Collection[LibraryIdentity]], Iterable[LibraryResult]],
+    coverage: Callable[
+        [Collection[LibraryIdentity]], Mapping[LibraryIdentity, CoverageSummary]
+    ]
+    | None = None,
+    active_sources: Mapping[SourceStamp, str] | None = None,
+) -> Library:
+    """Apply live job relations, coverage receipts, and active job markers."""
+    hidden = {file["id"] for file in library["unlisted"]}
+    files_by_id: dict[str, LibraryFile] = {}
+    for file in (
+        *library["unlisted"],
+        *library["unassigned"],
+        *(file for person in library["people"] for file in person["files"]),
+    ):
+        files_by_id[file["id"]] = file
         if (
             include_unlisted
             and active_sources
-            and (job := active_sources.get((path, stamp)))
+            and file.get("status") != "online_only"
+            and (job := active_sources.get((locations[file["id"]], stamps[file["id"]])))
         ):
             file["active_job"] = job
-    sex.finish(sex_snapshot)
+    identities: dict[LibraryIdentity, LibraryFile] = {
+        identity: files_by_id[file_id]
+        for identity, file_id in identity_ids.items()
+        if file_id in files_by_id
+    }
     if coverage is not None:
         alignments = {
             identity: file
@@ -513,42 +635,61 @@ def enrich_snapshot(
                 file["depth_estimated"] = True
             else:
                 file.pop("depth_estimated", None)
-    if include_unlisted:
-        relate_variant_sources(library["people"], variant_headers)
-        roots = sorted(
-            (
-                (root, canonical_library_scope(PathGuard([root])).roots[0])
-                for root in browse_guard.roots
-            ),
-            key=lambda pair: -len(pair[1].parts),
-        )
-        for file in (
-            *library["unassigned"],
-            *(file for person in library["people"] for file in person["files"]),
-        ):
-            if file["status"] == "online_only":
-                continue
-            path = resolved.locations[file["id"]]
-            _attach_assignment_selection(
-                file, path, resolved.stamps[file["id"]], browse_guard, roots
-            )
-    for person in library["people"]:
-        summarize_person_sex(person)
     exact_copies = relate_library(identities, results(identities.keys()))
-    all_overlays = resolved.all_overlays()
     for person in library["people"]:
         for file in person["files"]:
             if (
                 file.get("job")
-                and file["id"] not in registry.origins
-                and not is_protected_catalog_file(
-                    resolved.locations[file["id"]], all_overlays
-                )
+                and file["id"] not in registry_origins
+                and not is_protected_catalog_file(locations[file["id"]], all_overlays)
             ):
                 file["origin"] = "generated"
     for group in (
         library["unassigned"],
         *(person["files"] for person in library["people"]),
     ):
-        relate_vcf_copies(group, resolved.locations, resolved.stamps, exact_copies)
+        relate_vcf_copies(group, locations, stamps, exact_copies)
     return library
+
+
+@without_dataless_materialization()
+def enrich_snapshot(
+    library: Library,
+    scanned: LibraryScan,
+    resolved: ResolvedScan,
+    registry: Registry,
+    guard: PathGuard,
+    browse_guard: PathGuard,
+    *,
+    include_unlisted: bool,
+    variant_verdicts: VariantVerdicts,
+    sex: LibrarySexScreen,
+    results: Callable[[Collection[LibraryIdentity]], Iterable[LibraryResult]],
+    coverage: Callable[
+        [Collection[LibraryIdentity]], Mapping[LibraryIdentity, CoverageSummary]
+    ]
+    | None = None,
+    active_sources: Mapping[SourceStamp, str] | None = None,
+) -> Library:
+    library, identity_ids = enrich_static_snapshot(
+        library,
+        scanned,
+        resolved,
+        guard,
+        browse_guard,
+        include_unlisted=include_unlisted,
+        variant_verdicts=variant_verdicts,
+        sex=sex,
+    )
+    return apply_job_enrichment(
+        library,
+        identity_ids,
+        resolved.locations,
+        resolved.stamps,
+        registry.origins,
+        resolved.all_overlays(),
+        include_unlisted=include_unlisted,
+        results=results,
+        coverage=coverage,
+        active_sources=active_sources,
+    )

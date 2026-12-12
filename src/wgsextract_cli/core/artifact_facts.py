@@ -319,6 +319,26 @@ def assembly_of(lengths: Mapping[str, int]) -> str | None:
     return build_from_chr1_length(dict(lengths))
 
 
+def candidate_index_paths(path: str | os.PathLike[str], kind: str) -> tuple[Path, ...]:
+    """Candidate index paths a reader may probe, in htslib's order."""
+    file = Path(path)
+    if kind == "dfasta":
+        candidates = [Path(f"{file}.fai")]
+        if file.name.lower().endswith((".gz", ".bgz")):
+            candidates.append(Path(f"{file}.gzi"))
+        return tuple(candidates)
+    own = {"bam": ".bai", "cram": ".crai", "vcf": ".tbi"}.get(kind)
+    found: list[Path] = []
+    seen: set[str] = set()
+    for suffix in (".csi", *([own] if own else [])):
+        for candidate in (Path(f"{file}{suffix}"), file.with_suffix(suffix)):
+            key = str(candidate)
+            if candidate != file and key not in seen:
+                seen.add(key)
+                found.append(candidate)
+    return tuple(found)
+
+
 def index_paths(path: str | os.PathLike[str], kind: str) -> list[str]:
     """Every index a reader may use, in htslib's order: a CSI before the
     format's own (.bai, .crai or .tbi), each as ``<file><ext>`` or with the
@@ -333,17 +353,10 @@ def index_paths(path: str | os.PathLike[str], kind: str) -> list[str]:
         if read_scope.may_follow(candidate) and candidate.is_file():
             return [str(candidate)]
         return []
-    own = {"bam": ".bai", "cram": ".crai", "vcf": ".tbi"}.get(kind)
     found: list[str] = []
-    for suffix in (".csi", *([own] if own else [])):
-        for candidate in (Path(f"{file}{suffix}"), file.with_suffix(suffix)):
-            if (
-                candidate != file
-                and str(candidate) not in found
-                and read_scope.may_follow(candidate)
-                and candidate.is_file()
-            ):
-                found.append(str(candidate))
+    for candidate in candidate_index_paths(file, kind):
+        if read_scope.may_follow(candidate) and candidate.is_file():
+            found.append(str(candidate))
     return found
 
 

@@ -10,7 +10,7 @@ from threading import Lock
 from time import monotonic
 
 from wgsextract_cli.core import read_scope
-from wgsextract_cli.core.artifact_facts import index_paths
+from wgsextract_cli.core.artifact_facts import candidate_index_paths, index_paths
 from wgsextract_cli.core.dataless_io import without_dataless_materialization
 from wgsextract_cli.core.paths import is_cloud_offline, is_cloud_offline_path
 from wgsextract_cli.core.quick_sex import (
@@ -23,6 +23,7 @@ from wgsextract_cli.core.quick_sex import (
 from wgsextract_cli.core.sample_state import WorkspaceState
 from wgsextract_cli.core.sample_types import is_observed_sex
 from wgsextract_cli.core.sample_workspace import SampleWorkspace, workspace_for
+from wgsextract_cli.core.sample_workspace_format import WORKSPACE_FILE
 from wgsextract_cli.core.y_lineage_gate import (
     inherited_lineage_workspace,
     recorded_y_evidence,
@@ -47,6 +48,7 @@ class LibrarySexSnapshot:
     workspaces: dict[Path, _Workspace | None] = field(default_factory=dict)
     peers: dict[Path, dict[str, SexEvidence]] = field(default_factory=dict)
     refreshes: list[_Task] = field(default_factory=list)
+    watched_files: set[Path] = field(default_factory=set)
 
 
 def _wire(evidence: SexEvidence) -> LibrarySex:
@@ -80,8 +82,21 @@ class LibrarySexScreen:
         self._lock = Lock()
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="library-sex")
         self._closed = False
+        self._revision = 0
         self._pending: dict[_Key, Future[SexEvidence]] = {}
         self._cache: OrderedDict[_Key, tuple[float, SexEvidence]] = OrderedDict()
+
+    def state_token(self) -> tuple[int, bool, bool]:
+        now = monotonic()
+        with self._lock:
+            return (
+                self._revision,
+                any(f.done() for f in self._pending.values()),
+                any(
+                    not evidence.supported and now - recorded >= _RECHECK_AFTER
+                    for recorded, evidence in self._cache.values()
+                ),
+            )
 
     def close(self) -> None:
         with self._lock:
@@ -122,6 +137,9 @@ class LibrarySexScreen:
         # bounded workspace read, and pass that document to every fact lookup.
         bounded: _Workspace | None
         if path.parent not in snapshot.workspaces:
+            local_ws_path = path.parent / WORKSPACE_FILE
+            if any(scope.allows(local_ws_path) for scope in scopes):
+                snapshot.watched_files.add(local_ws_path)
             with read_scope.limited_to(allowed):
                 if scanned_workspace and scanned_workspace[0].folder == path.parent:
                     bounded = scanned_workspace
@@ -139,6 +157,8 @@ class LibrarySexScreen:
                     if not bounded and not workspace_for(path):
                         bounded = scanned_workspace or inherited_lineage_workspace(path)
                 snapshot.workspaces[path.parent] = bounded
+            if bounded is not None and in_scope(str(bounded[0].path)):
+                snapshot.watched_files.add(bounded[0].path)
         bounded = snapshot.workspaces[path.parent]
         workspace, doc = bounded if bounded else (None, None)
         with read_scope.limited_to(allowed):
@@ -200,6 +220,10 @@ class LibrarySexScreen:
             publish(observed)
             return
         try:
+            if kind != "raw":
+                for candidate in candidate_index_paths(path, kind):
+                    if in_scope(str(candidate)):
+                        snapshot.watched_files.add(candidate)
             with read_scope.limited_to(in_scope):
                 indexes = index_paths(path, kind) if kind != "raw" else []
             if kind != "raw" and not indexes:
@@ -285,6 +309,7 @@ class LibrarySexScreen:
                 )
             self._cache[key] = (monotonic(), evidence)
             self._cache.move_to_end(key)
+            self._revision += 1
         while len(self._cache) > _CACHE_LIMIT:
             self._cache.popitem(last=False)
 
