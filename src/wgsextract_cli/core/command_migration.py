@@ -43,6 +43,7 @@ MIGRATION_VERSION = 9
 MARKER_SCHEMA = "wgsextract.command-migration/1"
 MARKER_FILENAME = "command-migration.json"
 DIGEST_JOURNAL_FILENAME = "command-migration.digests.jsonl"
+IN_PROGRESS_FILENAME = "command-migration.in-progress.json"
 _AUTO_LOCK_TIMEOUT = 10.0
 _EXPLICIT_LOCK_TIMEOUT = 120.0
 
@@ -331,6 +332,144 @@ def _marker_strings(marker: Mapping[str, Any] | None, key: str) -> set[str]:
     )
 
 
+def _marker_root_targets(marker: Mapping[str, Any] | None) -> dict[str, str]:
+    raw = marker.get("checked_root_targets") if marker else None
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        k: v
+        for k, v in raw.items()
+        if isinstance(k, str) and k and isinstance(v, str) and v
+    }
+
+
+def _anchor_root(raw: str | os.PathLike[str]) -> str:
+    """Normalize a local root spelling anchored to cwd without resolving symlinks."""
+    return os.path.normpath(os.path.abspath(os.path.expanduser(os.fspath(raw))))
+
+
+def _is_root_recorded(
+    raw: str | os.PathLike[str],
+    migrated_roots: set[str],
+    checked_root_targets: Mapping[str, str],
+) -> bool:
+    """Whether ``raw`` resolves to an already-migrated root.
+
+    Link-dependent roots are revalidated against their recorded real destination
+    so retargeting a symlink invalidates the lock-free fast path. Relative roots
+    are anchored to the current working directory.
+    """
+    anchored = _anchor_root(raw)
+    recorded_target = checked_root_targets.get(anchored)
+    if recorded_target is not None:
+        if recorded_target not in migrated_roots:
+            return False
+        try:
+            actual = os.path.realpath(anchored, strict=True)
+        except OSError:
+            return False
+        return actual == recorded_target
+    return anchored in migrated_roots
+
+
+def _updated_checked_root_targets(
+    prior: Mapping[str, str],
+    *,
+    migrated_roots: set[str],
+    roots: Sequence[Path],
+    excludes: frozenset[Path],
+    jobs_dir: Path,
+    jobs_resolved: Path | None,
+) -> dict[str, str]:
+    updated = {k: v for k, v in prior.items() if v in migrated_roots}
+    for root in roots:
+        if _is_network_root(root):
+            continue
+        resolved = _resolve_root(root, excludes)
+        if resolved is None or str(resolved) not in migrated_roots:
+            continue
+        anchored = _anchor_root(root)
+        if anchored != str(resolved):
+            updated[anchored] = str(resolved)
+        else:
+            updated.pop(anchored, None)
+    if jobs_resolved is not None and str(jobs_resolved) in migrated_roots:
+        anchored_jobs = _anchor_root(jobs_dir)
+        if anchored_jobs != str(jobs_resolved):
+            updated[anchored_jobs] = str(jobs_resolved)
+        else:
+            updated.pop(anchored_jobs, None)
+    return updated
+
+
+def _in_progress_path(marker: Path) -> Path:
+    return marker.with_name(IN_PROGRESS_FILENAME)
+
+
+def _read_in_progress_roots(path: Path) -> set[str] | None:
+    """Read roots from an interrupted rewrite marker, or None if unreadable."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if (
+        isinstance(data, dict)
+        and data.get("schema") == MARKER_SCHEMA
+        and isinstance(data.get("roots"), list)
+        and all(isinstance(item, str) and item for item in data["roots"])
+    ):
+        return set(data["roots"])
+    return None
+
+
+def _write_in_progress(
+    path: Path,
+    *,
+    roots: Sequence[str],
+    incremental: bool,
+) -> bool:
+    payload: dict[str, Any] = {
+        "schema": MARKER_SCHEMA,
+        "version": MIGRATION_VERSION,
+        "pid": os.getpid(),
+        "started": datetime.now(timezone.utc).isoformat(),
+        "incremental": incremental,
+        "roots": sorted(set(roots)),
+    }
+    encoded = (json.dumps(payload, indent=2) + "\n").encode("utf-8")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        from wgsextract_cli.core.atomic_output import atomic_write
+
+        atomic_write(path, encoded)
+        return True
+    except OSError as exc:
+        logging.warning(
+            "Could not write command migration in-progress marker %s: %s", path, exc
+        )
+        return False
+
+
+def _update_marker_checked_targets(
+    path: Path,
+    existing: Mapping[str, Any],
+    checked_root_targets: Mapping[str, str],
+) -> None:
+    payload = dict(existing)
+    if checked_root_targets:
+        payload["checked_root_targets"] = dict(sorted(checked_root_targets.items()))
+    else:
+        payload.pop("checked_root_targets", None)
+    encoded = (json.dumps(payload, indent=2) + "\n").encode("utf-8")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        from wgsextract_cli.core.atomic_output import atomic_write
+
+        atomic_write(path, encoded)
+    except OSError as exc:
+        logging.warning("Could not update command migration marker %s: %s", path, exc)
+
+
 def _marker_digests(marker: Mapping[str, Any] | None) -> dict[str, str]:
     raw = marker.get("migrated_digests") if marker else None
     if not isinstance(raw, dict):
@@ -397,6 +536,7 @@ def _write_marker(
     summary: MigrationSummary,
     *,
     migrated_roots: Sequence[str],
+    checked_root_targets: Mapping[str, str] = MappingProxyType({}),
     skipped_files: Sequence[str],
     missing_roots: Sequence[str],
     migrated_digests: Mapping[str, str],
@@ -413,6 +553,8 @@ def _write_marker(
         "unchanged": summary.unchanged,
         "skipped": summary.skipped,
     }
+    if checked_root_targets:
+        payload["checked_root_targets"] = dict(sorted(checked_root_targets.items()))
     if migrated_digests:
         payload["migrated_digests"] = dict(sorted(migrated_digests.items()))
     encoded = (json.dumps(payload, indent=2) + "\n").encode("utf-8")
@@ -572,6 +714,105 @@ def _migrate_jobs_pass(
     return None, {}, str(jobs_resolved)
 
 
+def _is_migration_current_lock_free(
+    marker: Path,
+    *,
+    extra_roots: Sequence[Path],
+    state_dir: Path | None,
+) -> bool:
+    """Lock-free startup check: True when the marker is already at
+    ``MIGRATION_VERSION``, no active rewrite pass, journal or previously
+    missing roots remain, and every configured root is already recorded without
+    statting/scanning non-link roots."""
+    existing = _read_marker(marker)
+    if existing is None:
+        return False
+    if _in_progress_path(marker).exists():
+        return False
+    if _digest_journal_path(marker).exists():
+        return False
+    if _marker_strings(existing, "missing_roots"):
+        return False
+
+    migrated_roots = _marker_strings(existing, "migrated_roots")
+    checked_root_targets = _marker_root_targets(existing)
+
+    from wgsextract_cli.core.config import (
+        configured_mygenomes_library,
+        ensure_settings_loaded,
+        mygenomes_library,
+        settings,
+    )
+    from wgsextract_cli.core.last_run import state_directory
+    from wgsextract_cli.core.users_workspace import users_workspace
+
+    ensure_settings_loaded()
+
+    configured_raw: list[str | os.PathLike[str]] = []
+    explicit_lib = configured_mygenomes_library()
+    if explicit_lib:
+        configured_raw.append(explicit_lib)
+    if outdir := settings.get("output_directory"):
+        configured_raw.append(str(outdir))
+    allowed = settings.get("server_allowed_paths") or []
+    if isinstance(allowed, str):
+        allowed = [allowed]
+    for raw_allowed in allowed:
+        if isinstance(raw_allowed, str) and raw_allowed.strip():
+            configured_raw.append(raw_allowed)
+    configured_raw.extend(extra_roots)
+
+    for raw in configured_raw:
+        if _is_network_root(raw):
+            continue
+        if not _is_root_recorded(raw, migrated_roots, checked_root_targets):
+            return False
+
+    # Optional state/workspace roots: skip stat when already recorded; if not
+    # recorded yet, only trigger locked migration when they now exist on disk.
+    resolved_state = state_dir or state_directory()
+    for candidate in (
+        resolved_state / "server" / "jobs",
+        resolved_state / "last-run.json",
+        resolved_state / "last-failed-run.json",
+    ):
+        if _is_network_root(candidate):
+            continue
+        if _is_root_recorded(candidate, migrated_roots, checked_root_targets):
+            continue
+        expanded_path = Path(os.path.expanduser(os.fspath(candidate)))
+        try:
+            if expanded_path.exists():
+                return False
+        except OSError:
+            continue
+
+    try:
+        workspace = users_workspace()
+        if not _is_network_root(workspace) and not _is_root_recorded(
+            workspace, migrated_roots, checked_root_targets
+        ):
+            if workspace.is_dir():
+                return False
+    except OSError:
+        pass
+
+    if not explicit_lib:
+        fallback_lib = mygenomes_library()
+        if fallback_lib and not _is_network_root(fallback_lib):
+            if not _is_root_recorded(
+                fallback_lib, migrated_roots, checked_root_targets
+            ):
+                fallback_path = Path(os.path.expanduser(fallback_lib))
+                try:
+                    if fallback_path.exists():
+                        return False
+                except OSError:
+                    pass
+
+    return True
+
+
 def _run_migration_locked(
     *,
     marker: Path,
@@ -581,9 +822,18 @@ def _run_migration_locked(
     incremental: bool,
 ) -> MigrationSummary | None:
     existing = _read_marker(marker)
+    in_progress = _in_progress_path(marker)
+    had_in_progress = in_progress.exists()
+    interrupted_roots = (
+        _read_in_progress_roots(in_progress) if had_in_progress else set()
+    )
     journal = _digest_journal_path(marker)
     journal_digests = _read_digest_journal(journal)
     already_migrated = _marker_strings(existing, "migrated_roots")
+    effective_already_migrated = (
+        set() if interrupted_roots is None else already_migrated - interrupted_roots
+    )
+    prior_checked_targets = _marker_root_targets(existing) if incremental else {}
     prior_skipped = _marker_strings(existing, "skipped_files") if incremental else set()
     prior_digests = {**_marker_digests(existing), **journal_digests}
 
@@ -595,7 +845,55 @@ def _run_migration_locked(
     )
     jobs_resolved = _resolve_root(jobs_dir, _resolved_excludes(excludes))
     needs_jobs = jobs_resolved is not None and not (
-        incremental and existing is not None and str(jobs_resolved) in already_migrated
+        incremental
+        and existing is not None
+        and str(jobs_resolved) in effective_already_migrated
+    )
+
+    other_excludes = [*excludes, jobs_dir]
+    targets, missing_roots = _partition_targets(
+        configured_roots,
+        optional_roots,
+        other_excludes,
+        already_migrated=effective_already_migrated
+        if (incremental and existing is not None)
+        else None,
+    )
+    resolved_other_excludes = _resolved_excludes(other_excludes)
+
+    if (
+        incremental
+        and existing is not None
+        and not needs_jobs
+        and not targets
+        and not journal_digests
+        and not had_in_progress
+    ):
+        refreshed_targets = _updated_checked_root_targets(
+            prior_checked_targets,
+            migrated_roots=already_migrated,
+            roots=(*configured_roots, *optional_roots),
+            excludes=resolved_other_excludes,
+            jobs_dir=jobs_dir,
+            jobs_resolved=jobs_resolved,
+        )
+        if refreshed_targets != prior_checked_targets:
+            _update_marker_checked_targets(marker, existing, refreshed_targets)
+        return None
+
+    planned_roots: list[str] = []
+    if needs_jobs and jobs_resolved is not None:
+        planned_roots.append(str(jobs_resolved))
+    for target in targets:
+        resolved_target = _resolve_root(target, resolved_other_excludes)
+        if resolved_target is not None:
+            planned_roots.append(str(resolved_target))
+    if interrupted_roots:
+        planned_roots.extend(sorted(interrupted_roots))
+    _write_in_progress(
+        in_progress,
+        roots=planned_roots,
+        incremental=incremental,
     )
 
     # Pass 1: migrate state/server/jobs in its own short pass holding owner.guard
@@ -617,25 +915,6 @@ def _run_migration_locked(
             skipped_roots.append(skipped_root)
 
     # Pass 2: migrate all non-jobs roots with jobs_dir excluded (owner.guard released).
-    other_excludes = [*excludes, jobs_dir]
-    targets, missing_roots = _partition_targets(
-        configured_roots,
-        optional_roots,
-        other_excludes,
-        already_migrated=already_migrated
-        if (incremental and existing is not None)
-        else None,
-    )
-
-    if (
-        incremental
-        and existing is not None
-        and not targets
-        and not passes
-        and not journal_digests
-    ):
-        return None
-
     def _record_journal(old_sha: str, new_sha: str) -> None:
         _append_digest_journal(journal, old_sha, new_sha)
 
@@ -683,16 +962,28 @@ def _run_migration_locked(
         skipped_roots=tuple(skipped_roots),
     )
     _log_summary(summary)
+    all_migrated = effective_already_migrated | set(summary.roots)
+    checked_root_targets = _updated_checked_root_targets(
+        prior_checked_targets,
+        migrated_roots=all_migrated,
+        roots=(*configured_roots, *optional_roots),
+        excludes=resolved_other_excludes,
+        jobs_dir=jobs_dir,
+        jobs_resolved=jobs_resolved,
+    )
     if _write_marker(
         marker,
         summary,
-        migrated_roots=sorted(already_migrated | set(summary.roots)),
+        migrated_roots=sorted(all_migrated),
+        checked_root_targets=checked_root_targets,
         skipped_files=sorted(prior_skipped | set(summary.skipped_files)),
         missing_roots=sorted(set(summary.missing_roots)),
         migrated_digests=all_digests,
     ):
         with contextlib.suppress(OSError):
             journal.unlink()
+        with contextlib.suppress(OSError):
+            in_progress.unlink()
     return summary
 
 
@@ -707,6 +998,14 @@ def _run_migration(
     from wgsextract_cli.core.utils import WGSExtractError
 
     marker = marker_path(state_dir)
+    if (
+        incremental
+        and library is None
+        and _is_migration_current_lock_free(
+            marker, extra_roots=extra_roots, state_dir=state_dir
+        )
+    ):
+        return None
     timeout = (
         lock_timeout
         if lock_timeout is not None

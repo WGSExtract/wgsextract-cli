@@ -359,6 +359,14 @@ class SampleWorkspace:
 
         if not strict and self.folder in _unwritable:
             return False
+        if not read_scope.may_follow(self.folder) or not read_scope.may_follow(
+            self.path
+        ):
+            if strict:
+                raise WGSExtractError(
+                    f"Not changing {self.path}: outside allowed folders."
+                )
+            return False
         try:
             with exclusive_lock(self.folder / f".{WORKSPACE_FILE}", _LOCK_TIMEOUT):
                 doc = self._load()

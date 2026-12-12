@@ -12,7 +12,6 @@ from types import SimpleNamespace
 import pytest
 
 from wgsextract_cli.api import methylation
-from wgsextract_cli.cli import platform_support
 from wgsextract_cli.core.config import save_config
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.methylation_annotations import island_regions, promoter_regions
@@ -428,7 +427,9 @@ def test_1293_windows_precomputed_regions_report_coverage_and_nulls(
     monkeypatch,
 ):
     # Only the CLI's early platform check is simulated, not subprocess/Path behavior.
-    monkeypatch.setattr(platform_support, "sys", SimpleNamespace(platform="win32"))
+    from wgsextract_cli.api import _platform_support
+
+    monkeypatch.setattr(_platform_support, "sys", SimpleNamespace(platform="win32"))
     bed = island_params.outdir.parent / "sample.bam.bedmethyl"
     shutil.copyfile(island_params.input, bed)
     params = replace(island_params, input=bed)

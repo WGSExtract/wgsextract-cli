@@ -263,6 +263,7 @@ def _run(args: argparse.Namespace) -> None:
         network=network_mode(),
         allow_large_download=current().allow_large_download,
         ephemeral=bool(transport),
+        read_only=bool(transport and not args.allow_jobs),
         remove_discovery=partial(_remove_discovery, discovery)
         if transport != "stdio"
         else None,
