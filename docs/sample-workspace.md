@@ -207,11 +207,12 @@ are restored; other cached metrics are retained while an index is still missing.
 Detection reads alignment headers for both BAM and CRAM, so an unindexed BAM
 does not undergo a whole-file `idxstats` scan just to discover it cannot be sampled.
 
-An `Unknown` call **refuses sex-dependent bcftools ploidy**, rather than assuming
-female X/Y ploidy. Declare sex with `wgsextract sample set --input FILE --sex
-Male` (or `Female`), or explicitly choose numeric `--ploidy` or a
-sex-independent custom ploidy file. Autosomal-only regions and sex-independent
-ploidy need no sex scan.
+An `Unknown` call **refuses sex-dependent variant-caller ploidy** (bcftools,
+DeepVariant, Clair3 and GATK), rather than assuming female X/Y ploidy. Declare
+sex with `wgsextract sample set --input FILE --sex Male` (or `Female`), limit
+`--region` to sex-independent regions, or explicitly choose numeric `--ploidy`
+or a sex-independent custom ploidy file. Autosomal-only regions, PAR-only
+regions, and sex-independent ploidy need no sex scan.
 For whole-file calls, the alignment's header supplies the called contigs.
 Autosomal-only trio calls likewise do not require a proband sex.
 `health repeats` likewise refuses Unknown sex-dependent repeat ploidy; its

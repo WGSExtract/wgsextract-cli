@@ -208,7 +208,9 @@ def _gpu_align(
                     + ["-o", staged, pb_out]
                 )
             if job.exact_reads is not None:
-                check_primary_reads(staged, job.exact_reads, setup.ref)
+                check_primary_reads(
+                    staged, job.exact_reads, setup.ref, threads=setup.threads
+                )
             Path(pb_out.rsplit(".", 1)[0] + "_chrs.txt").unlink(missing_ok=True)
             if convert or atomic_outputs_enabled():
                 _index_output(staged, threads=setup.threads)

@@ -143,6 +143,23 @@ def _reset_child_state() -> None:
         clear_tool_caches()
 
 
+def _start_child_coverage() -> Any:
+    """Start per-test coverage in a forked zygote child when requested by env."""
+    config_file = os.environ.get("COVERAGE_PROCESS_START")
+    if not config_file:
+        return None
+    try:
+        import coverage
+    except ImportError:
+        return None
+    cov = coverage.Coverage(config_file=config_file)
+    cov._warn_no_data = False
+    cov._warn_unimported_source = False
+    cov._warn_preimported_source = False
+    cov.start()
+    return cov
+
+
 def _run_zygote_child(payload: dict[str, Any]) -> int:
     parent_pid = payload.get("parent_pid")
     if isinstance(parent_pid, int):
@@ -152,54 +169,61 @@ def _run_zygote_child(payload: dict[str, Any]) -> int:
     os.environ.update(payload["env"])
     _reset_child_state()
 
-    mode = payload["mode"]
-    if mode == "hold_worker":
-        sys.stdin.readline()
-        sys.stdin.readline()
-        return 0
-    if mode == "worker":
-        from wgsextract_cli.server.worker import main
+    cov = _start_child_coverage()
+    try:
+        mode = payload["mode"]
+        if mode == "hold_worker":
+            sys.stdin.readline()
+            sys.stdin.readline()
+            return 0
+        if mode == "worker":
+            from wgsextract_cli.server.worker import main
 
-        return int(main())
-    if mode == "catalog_worker":
-        from wgsextract_cli.commands.ref import library_commands
-        from wgsextract_cli.server.worker import main
+            return int(main())
+        if mode == "catalog_worker":
+            from wgsextract_cli.commands.ref import library_commands
+            from wgsextract_cli.server.worker import main
 
-        catalog = payload["catalog"]
-        library_mod: Any = library_commands
-        library_mod.get_available_genomes = lambda: catalog
-        return int(main())
-    if mode == "recorded_worker":
-        from tests.consent_worker import _run_recorded_worker
-        from wgsextract_cli.commands.ref import library_commands
-
-        setup = payload.get("setup") or ""
-        if setup:
-            exec(compile(setup, "<recorded-worker-setup>", "exec"), {})
-        catalog = payload.get("catalog")
-        if catalog is not None:
-            library_mod = library_commands
+            catalog = payload["catalog"]
+            library_mod: Any = library_commands
             library_mod.get_available_genomes = lambda: catalog
-        return int(
-            _run_recorded_worker(
-                payload["trace"],
-                payload["online_only"],
-                payload.get("deletion_roots", []),
-            )
-        )
-    if mode == "cli":
-        from wgsextract_cli.main import main as cli_main
+            return int(main())
+        if mode == "recorded_worker":
+            from tests.consent_worker import _run_recorded_worker
+            from wgsextract_cli.commands.ref import library_commands
 
-        sys.argv = ["wgsextract", *payload["argv"]]
-        try:
-            cli_main()
-        except SystemExit as exc:
-            code = exc.code
-            if code is None:
-                return 0
-            return int(code) if isinstance(code, int) else 1
-        return 0
-    raise ValueError(f"Unknown zygote mode: {mode!r}")
+            setup = payload.get("setup") or ""
+            if setup:
+                exec(compile(setup, "<recorded-worker-setup>", "exec"), {})
+            catalog = payload.get("catalog")
+            if catalog is not None:
+                library_mod = library_commands
+                library_mod.get_available_genomes = lambda: catalog
+            return int(
+                _run_recorded_worker(
+                    payload["trace"],
+                    payload["online_only"],
+                    payload.get("deletion_roots", []),
+                )
+            )
+        if mode == "cli":
+            from wgsextract_cli.main import main as cli_main
+
+            sys.argv = ["wgsextract", *payload["argv"]]
+            try:
+                cli_main()
+            except SystemExit as exc:
+                code = exc.code
+                if code is None:
+                    return 0
+                return int(code) if isinstance(code, int) else 1
+            return 0
+        raise ValueError(f"Unknown zygote mode: {mode!r}")
+    finally:
+        if cov is not None:
+            with contextlib.suppress(Exception):
+                cov.stop()
+                cov.save()
 
 
 if sys.platform != "win32":
@@ -518,6 +542,13 @@ class _ZygoteClient:
             tmpdir = tempfile.mkdtemp(prefix="wgse-zyg-")
             os.chmod(tmpdir, 0o700)
             sock_path = os.path.join(tmpdir, "z.sock")
+            # Keep the long-lived zygote server untraced; each forked child
+            # starts per-test coverage from payload["env"] instead.
+            zygote_env = {
+                key: value
+                for key, value in os.environ.items()
+                if key not in {"COVERAGE_PROCESS_START", "COVERAGE_PROCESS_CONFIG"}
+            }
             proc = subprocess.Popen(
                 [
                     sys.executable,
@@ -532,6 +563,7 @@ class _ZygoteClient:
                 stderr=None,
                 text=True,
                 encoding="utf-8",
+                env=zygote_env,
             )
             assert proc.stdout is not None
             ready = proc.stdout.readline().strip()

@@ -376,3 +376,50 @@ def test_verify_paths_exist_raises_with_every_problem(tmp_path):
     assert "missing.bam" in message
     assert "directory" in message
     assert "--r1" in message
+
+
+@pytest.mark.parametrize(
+    ("tool", "stderr_line", "expected"),
+    [
+        (
+            "bwa-mem2",
+            "[W::bseq_read_orig] the 2nd file has fewer sequences.",
+            "the 2nd file has fewer sequences",
+        ),
+        (
+            "bwa-mem3",
+            "[W::bseq_read] the 1st file has fewer sequences.",
+            "the 1st file has fewer sequences",
+        ),
+        (
+            "minimap2",
+            "[W::mm_bseq_read_frag2]\x1b[1;31m query files have different number of records; extra records skipped.\x1b[0m",
+            "query files have different number of records",
+        ),
+    ],
+)
+def test_aligner_unequal_mate_warning_fails_even_with_exit_zero_and_long_stderr(
+    tmp_path, tool, stderr_line, expected
+):
+    from tests.fake_tool_launchers import python_tool
+
+    # Emit 60 lines of trailing stats after the warning (like bwa-mem2's runtime
+    # profile) so detection must scan beyond the last 20 lines.
+    fake = python_tool(
+        tmp_path / "bin",
+        tool,
+        f"import sys\n"
+        f"sys.stderr.write({stderr_line!r} + '\\n')\n"
+        f"for i in range(60):\n"
+        f"    sys.stderr.write(f'profile line {{i}}\\n')\n",
+    )
+    with open(os.devnull, "wb") as devnull:
+        with pytest.raises(WGSExtractError) as excinfo:
+            run_pipeline(
+                [[str(fake), "mem"], [PY, "-c", "import sys; sys.stdin.read()"]],
+                stdout=devnull,
+                description="Alignment",
+            )
+    message = str(excinfo.value)
+    assert expected in message
+    assert "\x1b[" not in message

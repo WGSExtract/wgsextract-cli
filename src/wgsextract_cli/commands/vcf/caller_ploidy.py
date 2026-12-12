@@ -21,10 +21,15 @@ from wgsextract_cli.core.chromosomes import chromosome_name
 from wgsextract_cli.core.ref_library.assets import read_fai_lengths, sequence_dictionary
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.region_selection import Intervals, selected_intervals
-from wgsextract_cli.core.results import current_result, warn
+from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.sample_ploidy import ploidy_args
 from wgsextract_cli.core.temp_directory import link_new_file, scratch_parent
-from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
+from wgsextract_cli.core.utils import (
+    UsageError,
+    WGSExtractError,
+    run_command,
+    run_pipeline,
+)
 
 
 @dataclass(frozen=True)
@@ -122,8 +127,9 @@ def calling_ploidy(
 ) -> list[PloidyInterval]:
     """Zero-based half-open intervals, including ploidy-zero exclusions.
 
-    Sex resolution uses the same workspace override/inference as bcftools.
-    No scan is needed for an autosome-only request.
+    Sex resolution uses the same workspace override/inference as bcftools,
+    refusing Unknown sex when the selected regions have sex-dependent ploidy.
+    No scan is needed for an autosome-only or sex-independent request.
     """
     lengths = read_fai_lengths(reference)
     if not lengths:
@@ -192,14 +198,16 @@ def calling_ploidy(
     if male == female:
         return female
     sex = sample_sex(alignment, directory, reference=reference)
-    if sex is not None and sex not in {"Male", "Female"}:
-        warn(
-            "caller_sex_unknown",
-            "Sample sex is unknown; applying the female ploidy policy, as bcftools "
-            "does. Set the sample workspace sex to override.",
-        )
     if sex is not None:
         current_result().add_metrics(calling_sex=sex)
+    if sex not in {"Male", "Female"}:
+        raise UsageError(
+            f"Unknown sex for {alignment}: refusing sex-dependent ploidy. "
+            "Declare sex with `sample set --input FILE --sex Male|Female`, "
+            "limit --region to sex-independent contigs, or use a sex-independent "
+            "ploidy policy (for example, a sex-independent reference ploidy file "
+            "or `call small --caller bcftools --ploidy 2`)."
+        )
     return male if sex == "Male" else female
 
 
