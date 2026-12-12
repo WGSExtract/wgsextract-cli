@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import hashlib
 import json
+import logging
 import os
 import stat
 import sys
@@ -33,6 +36,8 @@ SidecarStamp = tuple[str, tuple[int, ...]]
 _DirOwnerKey = tuple[Path, tuple[str, ...]]
 _DirOwnerCache = dict[_DirOwnerKey, dict[str, set[str]] | None]
 _UNREADABLE_OWNER = ""
+_LEGACY_QUARANTINE_DIR = ".wgse-delete-quarantine"
+_LOGGER = logging.getLogger(__name__)
 
 
 def destructive_removal_blocker(
@@ -179,6 +184,86 @@ def _deletion_error(error: OSError, name: str) -> RequestError:
     return RequestError(500, "delete_failed", f"Could not delete {name}: {error}")
 
 
+def _restore_legacy_file(src: Path, dst: Path) -> None:
+    """Move a stranded legacy quarantine file back to ``dst`` without overwriting."""
+    if sys.platform == "win32":
+        retry_windows_file_in_use(lambda: os.rename(src, dst))
+        return
+    try:
+        os.link(src, dst, follow_symlinks=False)
+    except FileExistsError:
+        if not os.path.samestat(src.lstat(), dst.lstat()):
+            raise
+    except (OSError, NotImplementedError):
+        if dst.exists() or dst.is_symlink():
+            raise FileExistsError(
+                errno.EEXIST, "Target already exists", str(dst)
+            ) from None
+        src.replace(dst)
+        return
+    src.unlink()
+
+
+def _recover_legacy_quarantine(root: Path, folder: tuple[str, ...]) -> None:
+    """Restore files stranded in a legacy v0.15.0 ``.wgse-delete-quarantine`` slot."""
+    folder_path = root.joinpath(*folder)
+    quarantine = folder_path / _LEGACY_QUARANTINE_DIR
+    try:
+        q_info = quarantine.lstat()
+    except OSError:
+        return
+    if _linked(q_info) or not stat.S_ISDIR(q_info.st_mode):
+        return
+    euid: int | None
+    if sys.platform != "win32":
+        euid = os.geteuid()
+    else:
+        euid = None
+    if euid is not None and q_info.st_uid != euid:
+        return
+    try:
+        # Unpinned: Windows refuses renames into a folder held without write sharing.
+        with _directory(root, (*folder, _LEGACY_QUARANTINE_DIR), pin=False):
+            with os.scandir(quarantine) as slots:
+                entries = list(slots)
+            for slot in entries:
+                try:
+                    slot_info = slot.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                if _linked(slot_info) or not stat.S_ISDIR(slot_info.st_mode):
+                    continue
+                if euid is not None and slot_info.st_uid != euid:
+                    continue
+                slot_path = Path(slot.path)
+                with os.scandir(slot_path) as files:
+                    for item in files:
+                        try:
+                            info = item.stat(follow_symlinks=False)
+                            if _linked(info) or not stat.S_ISREG(info.st_mode):
+                                continue
+                            _restore_legacy_file(
+                                Path(item.path), folder_path / item.name
+                            )
+                            _LOGGER.warning(
+                                "Restored %s from legacy quarantine.",
+                                folder_path / item.name,
+                            )
+                        except OSError as error:
+                            _LOGGER.warning(
+                                "Could not restore legacy quarantined file %s: %s",
+                                item.path,
+                                error,
+                            )
+                with contextlib.suppress(OSError):
+                    slot_path.rmdir()
+                    (quarantine / f"{slot.name}.lock").unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            quarantine.rmdir()
+    except (OSError, RequestError) as error:
+        _LOGGER.warning("Could not recover legacy quarantine %s: %s", quarantine, error)
+
+
 def unlink_verified_file(
     target: VerifiedFile,
     guard: PathGuard,
@@ -194,9 +279,10 @@ def unlink_verified_file(
             "Refusing to delete a file outside allowed folders.",
         )
     folder, name = target.parts[:-1], target.parts[-1]
+    _recover_legacy_quarantine(target.root, folder)
     with _directory(target.root, folder, pin=True) as parent:
         # Mapped here: _directory reports any OSError left to it as a denial.
-        try:
+        def _check_and_unlink() -> None:
             info = _entry_info(parent, name)
             if _linked(info) or not stat.S_ISREG(info.st_mode):
                 raise RequestError(
@@ -215,7 +301,13 @@ def unlink_verified_file(
                 os.unlink(name, dir_fd=parent)
             else:
                 assert isinstance(parent, Path)
-                retry_windows_file_in_use((parent / name).unlink)
+                (parent / name).unlink()
+
+        try:
+            if sys.platform != "win32":
+                _check_and_unlink()
+            else:
+                retry_windows_file_in_use(_check_and_unlink)
         except OSError as error:
             raise _deletion_error(error, name) from None
 

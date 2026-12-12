@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import logging
 import os
 import secrets
@@ -93,21 +94,59 @@ def _pinned_windows_dir(
     real_folder, expected_stat = _validate_windows_dir(folder, allowed)
     if (
         sys.platform == "win32"
-        and os.name == "nt"
+        and "windows_no_reparse" in globals()
         and windows_no_reparse.on_local_drive(real_folder)
     ):
         try:
             handles = windows_no_reparse.open_folders(real_folder)
-        except OSError:
-            raise PermissionError(
-                "Person folder is not accessible or not allowed."
-            ) from None
-        try:
-            yield real_folder, expected_stat, handles[-1]
-        finally:
-            windows_no_reparse.close_handles(handles)
-        return
+        except OSError as exc:
+            if exc.errno == errno.EINVAL and sys.getwindowsversion().build < 16299:
+                _LOGGER.warning(
+                    "Person photo folder pinning requires Windows 10 version 1709 "
+                    "or later; checking person photo paths by name instead."
+                )
+                handles = None
+            else:
+                raise PermissionError(
+                    "Person folder is not accessible or not allowed."
+                ) from None
+        if handles is not None:
+            try:
+                _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
+                yield real_folder, expected_stat, handles[-1]
+            finally:
+                windows_no_reparse.close_handles(handles)
+            return
     yield real_folder, expected_stat, None
+
+
+def _open_windows_temp_fd(
+    folder: Path,
+    real_folder: Path,
+    expected_stat: os.stat_result,
+    folder_handle: int | None,
+    tmp: Path,
+    create_mode: int,
+    allowed: Callable[[Path], bool] | None,
+) -> int:
+    if (
+        sys.platform == "win32"
+        and "windows_no_reparse" in globals()
+        and folder_handle is not None
+    ):
+        return windows_no_reparse.open_file(
+            folder_handle, tmp.name, _WRITE_FLAGS, create_mode
+        )
+    _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
+    fd = os.open(tmp, _WRITE_FLAGS, create_mode)
+    try:
+        _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
+        if not os.path.samestat(os.fstat(fd), tmp.lstat()):
+            raise PermissionError("Person folder changed during photo operation.")
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
 
 
 def _open_windows_candidate_fd(folder_handle: int | None, candidate: Path) -> int:
@@ -115,7 +154,11 @@ def _open_windows_candidate_fd(folder_handle: int | None, candidate: Path) -> in
     if not is_openable_photo_stat(linfo):
         raise PhotoChangedError("Person photo changed while opening.")
     try:
-        if sys.platform == "win32" and os.name == "nt" and folder_handle is not None:
+        if (
+            sys.platform == "win32"
+            and "windows_no_reparse" in globals()
+            and folder_handle is not None
+        ):
             return windows_no_reparse.open_file(
                 folder_handle, candidate.name, _READ_FLAGS
             )
@@ -175,6 +218,14 @@ def _cleanup_uploads_windows(
             )
             if cleanup_error is None:
                 cleanup_error = exc
+        try:
+            _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
+        except (OSError, PermissionError) as exc:
+            _LOGGER.warning(
+                "Stopped person photo cleanup because folder changed: %s",
+                exc.strerror or exc,
+            )
+            return cleanup_error or exc
     return cleanup_error
 
 
@@ -214,13 +265,17 @@ def write_person_photo_windows(
         tmp = real_folder / f".{UPLOAD_STEM}.{secrets.token_hex(8)}.tmp"
         if allowed is not None and not allowed(tmp):
             raise PermissionError("Temporary photo path is outside allowed folders.")
-        fd = os.open(tmp, _WRITE_FLAGS, create_mode)
+        fd = _open_windows_temp_fd(
+            folder, real_folder, expected_stat, folder_handle, tmp, create_mode, allowed
+        )
         try:
             write_fd_all(fd, data, mode=existing_mode)
             if existing_mode is not None and not hasattr(os, "fchmod"):
+                _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
                 os.chmod(tmp, existing_mode)
             _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
             os.replace(tmp, target)
+            _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
         except BaseException:
             try:
                 _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
@@ -280,6 +335,7 @@ def remove_person_photo_windows(
                 candidate.unlink()
             except FileNotFoundError:
                 continue
+            _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
             removed = True
         return removed
 
@@ -320,6 +376,7 @@ def _detect_in_pinned_dir_windows(
     for rank, _, _, name in candidates:
         candidate = real_folder / name
         try:
+            _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
             fd = _open_windows_candidate_fd(folder_handle, candidate)
         except (OSError, PermissionError):
             continue
@@ -328,6 +385,7 @@ def _detect_in_pinned_dir_windows(
             if sniffed is None:
                 continue
             media_type, info = sniffed
+            _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
             post_linfo = candidate.lstat()
             if is_openable_photo_stat(post_linfo) and os.path.samestat(
                 info, post_linfo
@@ -378,6 +436,7 @@ def open_person_photo_windows(
             and (not allowed(folder / name) or not allowed(candidate))
         ):
             raise PermissionError("Person photo is outside allowed folders.")
+        _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
         fd = _open_windows_candidate_fd(folder_handle, candidate)
         file: BinaryIO | None = None
         try:

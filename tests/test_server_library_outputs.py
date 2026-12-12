@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import json
+import logging
 import os
 import sys
 from pathlib import Path
@@ -944,3 +945,52 @@ def test_2654_swapped_output_keeps_both_output_and_sidecar(tmp_path: Path) -> No
     assert (err.value.status, err.value.code) == (409, "library_changed")
     assert output.read_bytes() == b"replacement-output"
     assert index.read_bytes() == b"index"
+
+
+def test_2654_unlink_verified_file_recovers_legacy_quarantine_slot(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    root = tmp_path / "genomes"
+    folder = root / "Ann" / "wgse"
+    output = _make_file(folder / "calls.vcf.gz", b"generated")
+    quarantine = folder / ".wgse-delete-quarantine"
+    stranded_slot = quarantine / "slot-legacy-1"
+    stranded = _make_file(stranded_slot / "lab_original.bam", b"lab-bytes")
+    _make_file(quarantine / "slot-legacy-1.lock", b"")
+
+    guard = PathGuard([root], allow_destructive=True)
+    verified = verify_regular_file_in_root(output, guard)
+
+    with caplog.at_level(logging.WARNING):
+        unlink_verified_file(verified, guard, expected_stamp=file_stamp(verified.info))
+
+    assert not output.exists()
+    assert not stranded.exists()
+    assert not quarantine.exists()
+    assert (folder / "lab_original.bam").read_bytes() == b"lab-bytes"
+    assert any("Restored" in record.getMessage() for record in caplog.records)
+
+
+def test_2654_legacy_quarantine_recovery_never_overwrites_existing_file(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    root = tmp_path / "genomes"
+    folder = root / "Ann" / "wgse"
+    output = _make_file(folder / "calls.vcf.gz", b"generated")
+    newer = _make_file(folder / "lab_original.bam", b"newer-bytes")
+    quarantine = folder / ".wgse-delete-quarantine"
+    stranded = _make_file(quarantine / "slot-legacy-2" / "lab_original.bam", b"old")
+
+    guard = PathGuard([root], allow_destructive=True)
+    verified = verify_regular_file_in_root(output, guard)
+
+    with caplog.at_level(logging.WARNING):
+        unlink_verified_file(verified, guard, expected_stamp=file_stamp(verified.info))
+
+    assert not output.exists()
+    assert newer.read_bytes() == b"newer-bytes"
+    assert stranded.read_bytes() == b"old"
+    assert any(
+        "Could not restore legacy quarantined file" in record.getMessage()
+        for record in caplog.records
+    )
