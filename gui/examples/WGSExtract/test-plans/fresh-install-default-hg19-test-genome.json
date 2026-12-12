@@ -486,6 +486,20 @@
       "timeoutSeconds": 600
     },
     {
+      "id": "install-haplogrep-trees",
+      "kind": "action",
+      "pageID": "library",
+      "sectionID": "databases-tools",
+      "controlID": "reference_data",
+      "actionID": "haplogrep-trees-install",
+      "rowID": "haplogrep-trees",
+      "rowValues": {
+        "id": "haplogrep-trees",
+        "status": "missing"
+      },
+      "timeoutSeconds": 600
+    },
+    {
       "id": "haplogrep-from-vcf",
       "kind": "action",
       "pageID": "info-bam",

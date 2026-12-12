@@ -164,6 +164,20 @@
       }
     },
     {
+      "id": "install_haplogrep_trees",
+      "kind": "action",
+      "pageID": "library",
+      "sectionID": "databases-tools",
+      "controlID": "reference_data",
+      "actionID": "haplogrep-trees-install",
+      "rowID": "haplogrep-trees",
+      "rowValues": {
+        "id": "haplogrep-trees",
+        "status": "missing"
+      },
+      "timeoutSeconds": 600
+    },
+    {
       "id": "mt_haplo",
       "kind": "action",
       "pageID": "info-bam",
