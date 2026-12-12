@@ -1,7 +1,7 @@
-import { open, stat, type FileHandle } from "node:fs/promises";
+import { stat, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
-import { isOnlineOnlyPath, type CloudOfflineChecker } from "./cloud-offline.js";
+import { isDatalessReadRefused, openNoRecallRead, OnlineOnlyFileError, type CloudOfflineChecker } from "./cloud-offline.js";
 import { errnoCode } from "./errors.js";
 
 const maxReadBytes = 4 * 1024 * 1024;
@@ -36,6 +36,22 @@ export async function isSortedAlignment(resolvedPath: string, checkOnlineOnly?: 
     return (await alignmentHeaderState(resolvedPath, checkOnlineOnly)).sorted;
 }
 
+/** Inspect an alignment header from an already-opened guarded handle. */
+export async function alignmentHeaderFromHandle(
+    handle: FileHandle,
+): Promise<{ sorted: boolean; unaligned: boolean }> {
+    try {
+        const header = await readAlignmentHeaderFromHandle(handle);
+        // Only a header read to its end shows that no @SQ line follows.
+        return { sorted: isCoordinateSortedHeader(header.text), unaligned: header.complete && isUnalignedHeader(header.text) };
+    } catch (error) {
+        if (error instanceof OnlineOnlyFileError || isDatalessReadRefused(error)) {
+            throw error;
+        }
+        return { sorted: false, unaligned: false };
+    }
+}
+
 /**
  * What one read of a BAM, CRAM, or SAM header tells: coordinate-sorted, and
  * unaligned (a uBAM, see isUnalignedHeader). An unreadable or online-only header is neither.
@@ -47,15 +63,14 @@ export async function alignmentHeaderState(
     if (!isAlignmentHeaderFile(resolvedPath)) {
         return { sorted: false, unaligned: false };
     }
+    let handle: FileHandle | undefined;
     try {
-        if (await isOnlineOnlyPath(resolvedPath, { checkOnlineOnly })) {
-            return { sorted: false, unaligned: false };
-        }
-        const header = await readAlignmentHeader(resolvedPath);
-        // Only a header read to its end shows that no @SQ line follows.
-        return { sorted: isCoordinateSortedHeader(header.text), unaligned: header.complete && isUnalignedHeader(header.text) };
+        ({ handle } = await openNoRecallRead(resolvedPath, { checkOnlineOnly }));
+        return await alignmentHeaderFromHandle(handle);
     } catch {
         return { sorted: false, unaligned: false };
+    } finally {
+        await handle?.close();
     }
 }
 
@@ -94,36 +109,31 @@ interface HeaderRead {
 
 const unread: HeaderRead = { text: "", complete: false };
 
-async function readAlignmentHeader(filePath: string): Promise<HeaderRead> {
-    const handle = await open(filePath, "r");
-    try {
-        const info = await handle.stat();
-        if (!info.isFile() || info.size < 4) {
-            return unread;
-        }
-        const prefix = Buffer.alloc(Math.min(4, info.size));
-        const { bytesRead } = await handle.read(prefix, 0, prefix.length, 0);
-        if (bytesRead < 4) {
-            return unread;
-        }
-        if (prefix[0] === 0x1f && prefix[1] === 0x8b) {
-            return await readBamHeader(handle, info.size);
-        }
-        if (prefix.toString("ascii", 0, 4) === cramMagic) {
-            return await readCramHeader(handle, info.size);
-        }
-        if (prefix[0] === 0x40) {
-            const length = Math.min(info.size, maxHeaderBytes);
-            const buffer = Buffer.alloc(length);
-            const read = await handle.read(buffer, 0, length, 0);
-            const text = buffer.toString("utf8", 0, read.bytesRead);
-            // All of it: the whole file, or the records after it began.
-            return { text, complete: read.bytesRead === info.size || /\n[^@\r\n]/.test(text) };
-        }
+async function readAlignmentHeaderFromHandle(handle: FileHandle): Promise<HeaderRead> {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size < 4) {
         return unread;
-    } finally {
-        await handle.close();
     }
+    const prefix = Buffer.alloc(Math.min(4, info.size));
+    const { bytesRead } = await handle.read(prefix, 0, prefix.length, 0);
+    if (bytesRead < 4) {
+        return unread;
+    }
+    if (prefix[0] === 0x1f && prefix[1] === 0x8b) {
+        return await readBamHeader(handle, info.size);
+    }
+    if (prefix.toString("ascii", 0, 4) === cramMagic) {
+        return await readCramHeader(handle, info.size);
+    }
+    if (prefix[0] === 0x40) {
+        const length = Math.min(info.size, maxHeaderBytes);
+        const buffer = Buffer.alloc(length);
+        const read = await handle.read(buffer, 0, length, 0);
+        const text = buffer.toString("utf8", 0, read.bytesRead);
+        // All of it: the whole file, or the records after it began.
+        return { text, complete: read.bytesRead === info.size || /\n[^@\r\n]/.test(text) };
+    }
+    return unread;
 }
 
 async function readBamHeader(handle: FileHandle, fileSize: number): Promise<HeaderRead> {

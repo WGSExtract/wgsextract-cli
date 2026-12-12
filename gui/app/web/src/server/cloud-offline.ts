@@ -1,6 +1,9 @@
 import { execFile } from "node:child_process";
+import { constants } from "node:fs";
+import { open, realpath, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
+import { errnoCode } from "./errors.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -32,15 +35,37 @@ export const WINDOWS_CLOUD_OFFLINE_MASK =
     WINDOWS_FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
 
 export type CloudOfflineChecker = (filePath: string, signal?: AbortSignal) => Promise<boolean>;
+export type FileOpener = (filePath: string, flags: number) => Promise<FileHandle>;
 
 export interface OnlineOnlyCheckOptions {
     signal?: AbortSignal | undefined;
     checkOnlineOnly?: CloudOfflineChecker | undefined;
 }
 
+export interface NoRecallOpenOptions extends OnlineOnlyCheckOptions {
+    openFile?: FileOpener | undefined;
+}
+
 export interface ViewerOnlineOnlyOptions {
     allowOnlineOnly?: boolean | undefined;
     checkOnlineOnly?: CloudOfflineChecker | undefined;
+}
+
+export class OnlineOnlyFileError extends Error {
+    readonly filePath: string;
+
+    constructor(filePath: string, cause?: unknown) {
+        super(
+            `Make ${path.basename(filePath)} available on this device first.`,
+            cause === undefined ? undefined : { cause },
+        );
+        this.name = "OnlineOnlyFileError";
+        this.filePath = filePath;
+    }
+}
+
+export function isDatalessReadRefused(error: unknown): boolean {
+    return errnoCode(error) === "EDEADLK";
 }
 
 export function isCloudOfflineAttributes(attributes: number): boolean {
@@ -53,9 +78,14 @@ export function isCloudOfflineAttributes(attributes: number): boolean {
 }
 
 let testChecker: CloudOfflineChecker | undefined;
+let testOpener: FileOpener | undefined;
 
 export function setCloudOfflineCheckerForTest(checker: CloudOfflineChecker | undefined): void {
     testChecker = checker;
+}
+
+export function setNoRecallOpenerForTest(opener: FileOpener | undefined): void {
+    testOpener = opener;
 }
 
 // Darwin's SF_DATALESS flag (sys/stat.h); compression alone is not dataless.
@@ -105,6 +135,8 @@ export async function isOnlineOnlyPath(
     if (process.platform === "darwin") return isMacOnlineOnlyPath(filePath, options?.signal);
     if (process.platform !== "win32") return false;
     // Win32 GetFileAttributesExW reads only directory metadata, without OneDrive recall.
+    // Resolve symlinks first so we inspect the target's attributes, not the link's.
+    const targetPath = await realpath(filePath).catch(() => filePath);
     const script = [
         "$ErrorActionPreference = 'Stop'",
         "try {",
@@ -118,7 +150,7 @@ export async function isOnlineOnlyPath(
             windowsPowerShellPath(),
             ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
             {
-                env: windowsPowerShellEnv(filePath),
+                env: windowsPowerShellEnv(targetPath),
                 timeout: 10_000,
                 signal: options?.signal,
                 windowsHide: true,
@@ -133,5 +165,32 @@ export async function isOnlineOnlyPath(
         if (options?.signal?.aborted) throw error;
         // Fail closed on Windows so an unreadable attribute probe never triggers a silent download.
         return true;
+    }
+}
+
+/**
+ * Resolve symlink targets, refuse online-only files, and open the target once
+ * without following a swapped symlink or blocking on a FIFO.
+ */
+export async function openNoRecallRead(
+    filePath: string,
+    options?: NoRecallOpenOptions,
+): Promise<{ handle: FileHandle; targetPath: string }> {
+    const targetPath = await realpath(filePath);
+    options?.signal?.throwIfAborted();
+    if (await isOnlineOnlyPath(targetPath, options)) {
+        throw new OnlineOnlyFileError(targetPath);
+    }
+    options?.signal?.throwIfAborted();
+    const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+    const opener = options?.openFile ?? testOpener ?? open;
+    try {
+        const handle = await opener(targetPath, flags);
+        return { handle, targetPath };
+    } catch (error) {
+        if (isDatalessReadRefused(error)) {
+            throw new OnlineOnlyFileError(targetPath, error);
+        }
+        throw error;
     }
 }

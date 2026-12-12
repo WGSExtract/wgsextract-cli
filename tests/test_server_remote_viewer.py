@@ -619,3 +619,18 @@ def test_2645_viewer_file_refuses_online_only_before_opening(
                 409,
                 "file_online_only",
             )
+
+
+def test_2645_windows_sharing_violation_maps_to_409_before_permission_error() -> None:
+    from wgsextract_cli.server.viewer_files import _windows_open_error
+
+    # Windows maps ERROR_SHARING_VIOLATION (winerror=32) to PermissionError.
+    sharing = PermissionError("sharing violation")
+    sharing.winerror = 32  # type: ignore[attr-defined]
+    busy = _windows_open_error(sharing, (400, "usage"))
+    assert (busy.status, busy.code) == (409, "file_changed")
+
+    denied = PermissionError("access denied")
+    denied.winerror = 5  # type: ignore[attr-defined]
+    unreadable = _windows_open_error(denied, (404, "unreadable"))
+    assert (unreadable.status, unreadable.code) == (404, "unreadable")

@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, open, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { fileStateValues } from "../dist/web/src/server/action-runner.js";
+import { setNoRecallOpenerForTest } from "../dist/web/src/server/cloud-offline.js";
 import { isBgzfVariantFile, isGvcfFile, isGvcfText } from "../dist/web/src/server/variant-state.js";
 import { localizeManifest, parseTomlStrings } from "../dist/shared/localization.js";
 import { commandContextFromState, disabledReason, isActionVisible } from "../dist/shared/rendering.js";
@@ -200,7 +201,7 @@ test("a BCF gVCF is told by its records, not only its header (PR #1740 review)",
 });
 
 test("#2645: fileStateValues and variant helpers skip reading online-only VCF files", async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), "vcf-online-only-"));
+  const dir = await realpath(await mkdtemp(path.join(tmpdir(), "vcf-online-only-")));
   try {
     const gvcf = path.join(dir, "cloud.g.vcf.gz");
     await writeFile(gvcf, bgzf(gatkGvcf));
@@ -216,7 +217,45 @@ test("#2645: fileStateValues and variant helpers skip reading online-only VCF fi
     assert.equal(await isGvcfFile(gvcf, checker), false);
     assert.equal(await isBgzfVariantFile(gvcf, checker), false);
     assert.ok(checked.includes(gvcf));
+
+    // A symlink probes the actual resolved target and never opens it when online-only.
+    if (process.platform !== "win32") {
+      const link = path.join(dir, "link.g.vcf.gz");
+      await symlink(gvcf, link);
+      checked.length = 0;
+      const linkState = await fileStateValues({ fieldValues: { vcf_path: link } }, dir, checker);
+      assert.equal(linkState["vcf_path.isGvcf"], "false");
+      assert.equal(linkState["vcf_path.isBgzf"], "false");
+      assert.deepEqual(checked, [gvcf]);
+    }
+
+    // Local inspection performs one guarded open for both isGvcf and isBgzf (no second open).
+    let openCount = 0;
+    setNoRecallOpenerForTest(async (filePath, flags) => {
+      openCount += 1;
+      return open(filePath, flags);
+    });
+    const localState = await fileStateValues({ fieldValues: { vcf_path: gvcf } }, dir, async () => false);
+    assert.equal(localState["vcf_path.isGvcf"], "true");
+    assert.equal(localState["vcf_path.isBgzf"], "true");
+    assert.equal(openCount, 1);
+
+    // Mid-read EDEADLK degrades cleanly without throwing.
+    setNoRecallOpenerForTest(async (filePath, flags) => {
+      const realHandle = await open(filePath, flags);
+      return {
+        stat: (opts) => realHandle.stat(opts),
+        read: async () => {
+          throw Object.assign(new Error("dataless read refused"), { code: "EDEADLK" });
+        },
+        close: () => realHandle.close(),
+      };
+    });
+    const deadlkState = await fileStateValues({ fieldValues: { vcf_path: gvcf } }, dir, async () => false);
+    assert.equal(deadlkState["vcf_path.isGvcf"], "false");
+    assert.equal(deadlkState["vcf_path.isBgzf"], "false");
   } finally {
+    setNoRecallOpenerForTest(undefined);
     await rm(dir, { recursive: true, force: true });
   }
 });

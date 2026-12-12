@@ -14,8 +14,10 @@ import os
 import re
 import sqlite3
 import stat
+import tempfile
 import zlib
 from collections.abc import Callable, Iterator, Mapping
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from time import monotonic
@@ -24,8 +26,6 @@ from typing import Any, Generic, TypeGuard, TypeVar
 from wgsextract_cli.core import acmg, personal_report
 from wgsextract_cli.core.paths import (
     dataless_read_refused,
-    is_cloud_offline,
-    is_cloud_offline_path,
     is_reparse_link,
     online_only_message,
     sqlite_readonly_uri,
@@ -45,7 +45,7 @@ from .lookup_inputs import (
 )
 from .operations import PathGuard, RequestError
 from .transport import VariantPage
-from .viewer_files import open_viewer_file
+from .viewer_files import open_viewer_directory, open_viewer_file
 
 _FAR = 2**62
 _TYPES = {c.name: c.type for c in COLUMNS}
@@ -55,6 +55,9 @@ _FALSE = ("0", "false", "no")
 _SIGNIFICANCE_SPLIT = re.compile(r"[/|,]")
 _ACMG_COLUMNS = tuple(name for name in COLUMN_NAMES if name.startswith("acmg_"))
 MAX_JSON_BYTES = 16 * 1024 * 1024
+MAX_SQLITE_BYTES = 256 * 1024 * 1024
+_SQLITE_MAGIC = b"SQLite format 3\x00"
+_SQLITE_HEADER_BYTES = 100
 MAX_SCAN_ROWS = 1_000_000
 MAX_SCAN_SECONDS = 10.0
 MAX_SQL_STEPS = 20_000_000
@@ -266,6 +269,100 @@ def _json_value(value: Any) -> Any:
     return str(value)
 
 
+def _refuse_live_wal(guard: PathGuard, canonical: Path, pinned: os.stat_result) -> None:
+    """Refuse a SQLite database that has a non-empty regular -wal sidecar."""
+    wal_name = f"{canonical.name}-wal"
+    with open_viewer_directory(str(canonical.parent), guard, pin=False) as directory:
+        if isinstance(directory, int):
+            try:
+                current = os.stat(
+                    canonical.name, dir_fd=directory, follow_symlinks=False
+                )
+            except OSError:
+                raise RequestError(
+                    409, "file_changed", f"{canonical} changed while opening."
+                ) from None
+            if is_reparse_link(current) or not os.path.samestat(pinned, current):
+                raise RequestError(
+                    409, "file_changed", f"{canonical} changed while opening."
+                )
+            try:
+                wal_info = os.stat(wal_name, dir_fd=directory, follow_symlinks=False)
+            except FileNotFoundError:
+                return
+            except OSError:
+                raise RequestError(
+                    409,
+                    "sqlite_wal_active",
+                    f"{canonical} has an unreadable WAL sidecar ({wal_name}); "
+                    "checkpoint or export it before querying.",
+                ) from None
+        else:
+            try:
+                wal_info = (directory / wal_name).lstat()
+            except FileNotFoundError:
+                return
+            except OSError:
+                raise RequestError(
+                    409,
+                    "sqlite_wal_active",
+                    f"{canonical} has an unreadable WAL sidecar ({wal_name}); "
+                    "checkpoint or export it before querying.",
+                ) from None
+    if is_reparse_link(wal_info):
+        return
+    if stat.S_ISREG(wal_info.st_mode) and wal_info.st_size > 0:
+        raise RequestError(
+            409,
+            "sqlite_wal_active",
+            f"{canonical} has an uncheckpointed WAL file ({wal_name}); "
+            "checkpoint or export it before querying.",
+        )
+
+
+def _sqlite_snapshot(guard: PathGuard, path: Path) -> bytes:
+    """Read a bounded snapshot directly from the pinned SQLite file descriptor."""
+    with open_viewer_file(str(path), guard, permission_error=(400, "usage")) as raw:
+        pinned = os.fstat(raw.fileno())
+        if pinned.st_size > MAX_SQLITE_BYTES:
+            limit_mib = MAX_SQLITE_BYTES // (1024 * 1024)
+            raise RequestError(
+                413,
+                "too_large",
+                f"SQLite variant tables are limited to {limit_mib} MiB.",
+            )
+        try:
+            canonical = path.resolve(strict=True)
+        except OSError:
+            raise RequestError(404, "not_found", f"No variant table {path}.") from None
+        _refuse_live_wal(guard, canonical, pinned)
+        data = bytearray(raw.read(MAX_SQLITE_BYTES + 1))
+        if len(data) > MAX_SQLITE_BYTES:
+            limit_mib = MAX_SQLITE_BYTES // (1024 * 1024)
+            raise RequestError(
+                413,
+                "too_large",
+                f"SQLite variant tables are limited to {limit_mib} MiB.",
+            )
+        after = os.fstat(raw.fileno())
+        if (
+            after.st_size != len(data)
+            or after.st_size != pinned.st_size
+            or after.st_mtime_ns != pinned.st_mtime_ns
+        ):
+            raise RequestError(409, "file_changed", f"{path} changed while reading.")
+        if len(data) < _SQLITE_HEADER_BYTES or data[:16] != _SQLITE_MAGIC:
+            raise RequestError(400, "usage", f"{path} isn't a variant database.")
+        if data[18] == 2 or data[19] == 2:
+            # Re-verify no WAL appeared while reading; then normalize the
+            # in-memory snapshot header from WAL (2,2) to legacy (1,1) so
+            # SQLite's memvfs can query the checkpointed pages read-only.
+            _refuse_live_wal(guard, canonical, pinned)
+            data[18] = 1
+            data[19] = 1
+        return bytes(data)
+
+
 def _sqlite_rows(
     guard: PathGuard,
     path: Path,
@@ -274,44 +371,34 @@ def _sqlite_rows(
     values: list[Any],
     deadline: float,
 ) -> Iterator[tuple[int, dict[str, Any]]]:
-    with open_viewer_file(str(path), guard, permission_error=(400, "usage")) as raw:
-        pinned = os.fstat(raw.fileno())
-        try:
-            canonical = path.resolve(strict=True)
-        except OSError:
-            raise RequestError(404, "not_found", f"No variant table {path}.") from None
-        try:
-            # immutable=1 avoids opening unchecked -wal/-shm sidecars and prevents
-            # SQLite from creating -shm files during read-only lookups.
-            db = sqlite3.connect(
-                sqlite_readonly_uri(canonical, immutable=True), uri=True, timeout=1
-            )
-        except sqlite3.Error as e:
-            if is_cloud_offline_path(canonical, follow_symlinks=False):
-                raise RequestError(
-                    409, "file_online_only", online_only_message(path)
-                ) from None
-            raise RequestError(400, "usage", f"Can't open {path}: {e}") from None
-        steps = 0
-        stopped = False
+    snapshot = _sqlite_snapshot(guard, path)
+    steps = 0
+    stopped = False
 
-        def interrupt() -> int:
-            nonlocal steps, stopped
-            steps += _SQL_PROGRESS_INTERVAL
-            stopped = steps >= MAX_SQL_STEPS or monotonic() >= deadline
-            return int(stopped)
+    def interrupt() -> int:
+        nonlocal steps, stopped
+        steps += _SQL_PROGRESS_INTERVAL
+        stopped = steps >= MAX_SQL_STEPS or monotonic() >= deadline
+        return int(stopped)
 
+    with ExitStack() as stack:
+        db = sqlite3.connect(":memory:")
+        deserialize = getattr(db, "deserialize", None)
         try:
-            try:
-                check = canonical.lstat()
-            except OSError:
-                raise RequestError(
-                    403, "path_not_allowed", f"{path} cannot be opened safely."
-                ) from None
-            if is_reparse_link(check) or not os.path.samestat(pinned, check):
-                raise RequestError(
-                    409, "file_changed", f"{path} changed while opening."
+            if callable(deserialize):
+                deserialize(snapshot)
+            else:
+                db.close()
+                temp_dir = stack.enter_context(
+                    tempfile.TemporaryDirectory(prefix="wgse-sqlite-")
                 )
+                temp_db = Path(temp_dir) / "snapshot.sqlite"
+                temp_db.write_bytes(snapshot)
+                db = sqlite3.connect(
+                    sqlite_readonly_uri(temp_db, immutable=True), uri=True, timeout=1
+                )
+            del snapshot
+            db.execute("PRAGMA query_only = ON")
             db.set_progress_handler(interrupt, _SQL_PROGRESS_INTERVAL)
             db.row_factory = sqlite3.Row
             sql = " AND ".join(["rowid > ?", *where])
@@ -322,12 +409,6 @@ def _sqlite_rows(
                 values_ = {k: _json_value(v) for k, v in dict(row).items()}
                 yield values_.pop("rowid"), values_
         except sqlite3.Error as e:
-            if is_cloud_offline_path(
-                canonical, follow_symlinks=False
-            ) or is_cloud_offline(os.fstat(raw.fileno())):
-                raise RequestError(
-                    409, "file_online_only", online_only_message(path)
-                ) from None
             if stopped:
                 raise _query_limit() from None
             raise RequestError(
@@ -457,39 +538,50 @@ _REPORT_SUFFIX = "_personal_report.json"
 
 
 def _report_file(guard: PathGuard, path: Path) -> Path:
-    if path.is_dir():
-        dated: list[tuple[float, Path]] = []
+    try:
+        is_dir = stat.S_ISDIR(os.stat(path).st_mode)
+    except OSError:
+        is_dir = False
+    if not is_dir:
+        return path
+    newest: tuple[tuple[float, str], Path] | None = None
+    with open_viewer_directory(str(path), guard, pin=True) as directory:
         try:
-            with os.scandir(path) as listing:
-                entries = list(listing)
+            with os.scandir(directory) as listing:
+                for entry in listing:
+                    if not entry.name.endswith(_REPORT_SUFFIX):
+                        continue
+                    candidate = path / entry.name
+                    try:
+                        if isinstance(directory, int):
+                            info = os.stat(
+                                entry.name, dir_fd=directory, follow_symlinks=False
+                            )
+                        else:
+                            info = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if is_reparse_link(info):
+                        # Refuse out-of-scope symlinks without calling stat() on their target;
+                        # skip in-scope or dangling symlinks rather than following them.
+                        guard.check_path("path", candidate)
+                        continue
+                    if not stat.S_ISREG(info.st_mode):
+                        continue
+                    key = (info.st_mtime, str(candidate))
+                    if newest is None or key > newest[0]:
+                        newest = (key, candidate)
         except OSError:
-            entries = []
-        for entry in entries:
-            if not entry.name.endswith(_REPORT_SUFFIX):
-                continue
-            candidate = path / entry.name
-            try:
-                info = entry.stat(follow_symlinks=False)
-            except OSError:
-                continue
-            if is_reparse_link(info):
-                # Refuse out-of-scope symlinks without calling stat() on their target;
-                # skip in-scope or dangling symlinks rather than following them.
-                guard.check_path("path", candidate)
-                continue
-            if not stat.S_ISREG(info.st_mode):
-                continue
-            dated.append((info.st_mtime, candidate))
-        found = [p for _, p in sorted(dated)]
-        if not found:
-            raise RequestError(
-                404,
-                "no_report",
-                f"{path} has no report; run the report operation on it first.",
-            )
-        path = found[-1]
-        guard.check_path("path", path)
-    return path
+            newest = None
+    if newest is None:
+        raise RequestError(
+            404,
+            "no_report",
+            f"{path} has no report; run the report operation on it first.",
+        )
+    chosen = newest[1]
+    guard.check_path("path", chosen)
+    return chosen
 
 
 def report_section(guard: PathGuard, arguments: ReportInputs) -> dict[str, object]:

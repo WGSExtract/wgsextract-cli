@@ -22,6 +22,7 @@ const { appSettingsPath } = await import("../dist/web/src/server/workspace-locat
 const { systemNetworkCost } = await import("../dist/web/src/server/network-cost/detector.js");
 const {
   isCloudOfflineAttributes,
+  setNoRecallOpenerForTest,
   WINDOWS_FILE_ATTRIBUTE_DIRECTORY,
   WINDOWS_FILE_ATTRIBUTE_OFFLINE,
   WINDOWS_FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
@@ -4690,4 +4691,50 @@ test("#2645: relatedness and /api/file-state refuse or skip reading online-only 
   assert.equal(values["vcf_input.isGvcf"], "false");
   assert.equal(values["vcf_input.isBgzf"], "false");
   assert.ok(checkedPaths.includes(vcf));
+
+  // Symlinked path probes the actual target's online-only state instead of the link.
+  if (process.platform !== "win32") {
+    const linkVcf = path.join(root, "link.g.vcf");
+    await symlink(vcf, linkVcf);
+    checkedPaths.length = 0;
+    const linkRes = await apiFetch(baseURL, "/api/file-state", {
+      body: { context: { fieldValues: { vcf_input: linkVcf } } },
+    });
+    assert.equal(linkRes.status, 200);
+    const linkValues = (await linkRes.json()).values;
+    assert.equal(linkValues["vcf_input.exists"], "true");
+    assert.equal(linkValues["vcf_input.isGvcf"], "false");
+    assert.equal(linkValues["vcf_input.isBgzf"], "false");
+    assert.ok(checkedPaths.includes(vcf));
+  }
+
+  // Relatedness maps open-time and read-time EDEADLK to HTTP 409 when eviction races the probe.
+  onlineOnlyFiles.delete(pairsFile);
+  if (process.platform !== "win32") {
+    await chmod(pairsFile, 0o644);
+  }
+  const { open: fsOpen } = await import("node:fs/promises");
+  t.after(() => setNoRecallOpenerForTest(undefined));
+
+  setNoRecallOpenerForTest(async () => {
+    throw Object.assign(new Error("dataless open refused"), { code: "EDEADLK" });
+  });
+  const openDeadlk = await apiFetch(baseURL, "/api/next/jobs/compare/relatedness");
+  assert.equal(openDeadlk.status, 409);
+  assert.match(await openDeadlk.text(), /Make relate\.pairs\.tsv available on this device first\./);
+
+  setNoRecallOpenerForTest(async (filePath, flags) => {
+    const realHandle = await fsOpen(filePath, flags);
+    return {
+      stat: (opts) => realHandle.stat(opts),
+      read: async () => {
+        throw Object.assign(new Error("dataless read refused"), { code: "EDEADLK" });
+      },
+      close: () => realHandle.close(),
+    };
+  });
+  const readDeadlk = await apiFetch(baseURL, "/api/next/jobs/compare/relatedness");
+  assert.equal(readDeadlk.status, 409);
+  assert.match(await readDeadlk.text(), /Make relate\.pairs\.tsv available on this device first\./);
+  setNoRecallOpenerForTest(undefined);
 });

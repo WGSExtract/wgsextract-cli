@@ -8,9 +8,9 @@ import { decodeXML, environmentKey, formatGB, resolveBundlePath, resolveUserPath
 import { platformCommand } from "./platform-command.js";
 import { isPlatformScriptReference, resolvePlatformScriptPath } from "./platform-scripts.js";
 import { errnoCode, errorMessage } from "./errors.js";
-import { alignmentHeaderState, isAlignmentHeaderFile, isIndexedAlignment } from "./alignment-state.js";
-import { isOnlineOnlyPath, type CloudOfflineChecker } from "./cloud-offline.js";
-import { isBgzfVariantFile, isGvcfFile, isIndexedVariantFile, variantFileKind } from "./variant-state.js";
+import { alignmentHeaderFromHandle, isAlignmentHeaderFile, isIndexedAlignment } from "./alignment-state.js";
+import { isDatalessReadRefused, openNoRecallRead, OnlineOnlyFileError, type CloudOfflineChecker } from "./cloud-offline.js";
+import { isIndexedVariantFile, variantFileKind, variantStateFromHandle } from "./variant-state.js";
 import { dataSourceTransform, transformedPayload, type DataSourceTransform } from "./data-source-transform.js";
 
 const dataSourceTimeoutMs = 15_000;
@@ -283,18 +283,43 @@ async function fileStateForPath(
         if (info.isFile()) {
             values[`${id}.fileSize`] = String(info.size);
             values[`${id}.fileSizeGB`] = (Number(info.size) / 1_073_741_824).toFixed(2);
-            const variantFile = variantFileKind(resolvedPath) !== null;
+            const variantKind = variantFileKind(resolvedPath);
+            const variantFile = variantKind !== null;
             values[`${id}.isIndexed`] = String(
                 variantFile ? await isIndexedVariantFile(resolvedPath) : await isIndexedAlignment(resolvedPath),
             );
-            const readsContent = variantFile || isAlignmentHeaderFile(resolvedPath);
-            if (readsContent && !(await isOnlineOnlyPath(resolvedPath, { checkOnlineOnly }))) {
-                const localOnly: CloudOfflineChecker = async () => false;
-                values[`${id}.isGvcf`] = String(variantFile && (await isGvcfFile(resolvedPath, localOnly)));
-                values[`${id}.isBgzf`] = String(variantFile && (await isBgzfVariantFile(resolvedPath, localOnly)));
-                const header = await alignmentHeaderState(resolvedPath, localOnly);
-                values[`${id}.isSorted`] = String(header.sorted);
-                values[`${id}.isUnaligned`] = String(header.unaligned);
+            const readsAlignment = isAlignmentHeaderFile(resolvedPath);
+            if (variantKind !== null || readsAlignment) {
+                try {
+                    const { handle } = await openNoRecallRead(resolvedPath, { checkOnlineOnly });
+                    try {
+                        if (variantKind !== null) {
+                            const state = await variantStateFromHandle(handle, variantKind);
+                            values[`${id}.isGvcf`] = String(state.isGvcf);
+                            values[`${id}.isBgzf`] = String(state.isBgzf);
+                        }
+                        if (readsAlignment) {
+                            const header = await alignmentHeaderFromHandle(handle);
+                            values[`${id}.isSorted`] = String(header.sorted);
+                            values[`${id}.isUnaligned`] = String(header.unaligned);
+                        }
+                    } finally {
+                        await handle.close();
+                    }
+                } catch (error) {
+                    const code = errnoCode(error);
+                    if (
+                        !(error instanceof OnlineOnlyFileError) &&
+                        !isDatalessReadRefused(error) &&
+                        code !== "ENOENT" &&
+                        code !== "ENOTDIR" &&
+                        code !== "EACCES" &&
+                        code !== "EPERM" &&
+                        code !== "ELOOP"
+                    ) {
+                        throw error;
+                    }
+                }
             }
         }
     }

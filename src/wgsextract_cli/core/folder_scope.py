@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ntpath
 import os
+import re
 import stat
 from collections.abc import Iterable
 from pathlib import Path
@@ -54,14 +55,28 @@ class FolderScope:
         exact: dict[str, None] = {}
         for item in files:
             text = pathmod.expanduser(os.fspath(item))
-            if "\0" in text or is_network_path(text) or not pathmod.isabs(text):
+            if (
+                "\0" in text
+                or is_network_path(text)
+                or not pathmod.isabs(text)
+                or self._has_parent_component(text)
+                or self._has_trailing_sep(text)
+            ):
                 continue
             exact[self._lexical(text)] = None
         self.files = tuple(exact)
-        self._exact_files = frozenset(pathmod.normcase(item) for item in exact)
+        self._exact_files = frozenset(exact)
 
     def _lexical(self, text: str) -> str:
         return str(self.pathmod.normpath(self.pathmod.abspath(text)))
+
+    def _has_parent_component(self, text: str) -> bool:
+        seps = self.pathmod.sep + (self.pathmod.altsep or "")
+        return any(part == ".." for part in re.split(f"[{re.escape(seps)}]", text))
+
+    def _has_trailing_sep(self, text: str) -> bool:
+        seps = self.pathmod.sep + (self.pathmod.altsep or "")
+        return bool(text) and text[-1] in seps
 
     def _inside(self, path: str, roots: tuple[str, ...]) -> bool:
         case, sep = self.pathmod.normcase, self.pathmod.sep
@@ -93,13 +108,17 @@ class FolderScope:
     def _allows_exact_file(self, text: str, exact_files: frozenset[str]) -> bool:
         """Verify ``text`` is an exact allowed canonical regular file (or an
         absent sidecar in a real canonical parent), never a symlink, reparse
-        point, directory, or path beneath an allowed file."""
+        point, directory, parent traversal, or case-variant sibling."""
         if not exact_files or self.pathmod is not os.path:
+            return False
+        if self._has_parent_component(text) or self._has_trailing_sep(text):
+            return False
+        normalized = self._lexical(text)
+        # Require exact lexical membership before touching the filesystem.
+        if normalized not in exact_files:
             return False
         from wgsextract_cli.core.paths import is_reparse_link
 
-        case = self.pathmod.normcase
-        normalized = self._lexical(text)
         try:
             info = os.lstat(normalized)
         except FileNotFoundError:
@@ -108,18 +127,20 @@ class FolderScope:
             if not name or name in (".", ".."):
                 return False
             try:
-                parent_info = os.stat(parent)
+                parent_info = os.lstat(parent)
             except OSError:
                 return False
-            if not stat.S_ISDIR(parent_info.st_mode):
+            if is_reparse_link(parent_info) or not stat.S_ISDIR(parent_info.st_mode):
                 return False
-            candidate = case(os.path.join(os.path.realpath(parent), name))
-            return candidate in exact_files
+            real_parent = os.path.realpath(parent)
+            if real_parent != parent:
+                return False
+            return os.path.join(real_parent, name) in exact_files
         except OSError:
             return False
         if is_reparse_link(info) or not stat.S_ISREG(info.st_mode):
             return False
-        return case(os.path.realpath(normalized)) in exact_files
+        return os.path.realpath(normalized) == normalized
 
     def refusal(self, path: str | os.PathLike[str]) -> PathRefusal | None:
         """Check lexical containment before resolving or touching the path."""

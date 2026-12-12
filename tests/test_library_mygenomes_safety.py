@@ -742,3 +742,188 @@ def test_2645_catalogued_symlink_escape_and_file_as_root_escalation_refused(
             {"op": "info", "params": {"input": str(bam), "outdir": str(mygenomes)}},
         )
         assert (status, body["error"]["code"]) == (403, "path_not_allowed"), body
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX symlinks")
+def test_2645_exact_file_scope_rejects_parent_traversal_and_unlisted_probes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.core.folder_scope import FolderScope
+
+    mygenomes = tmp_path / "mygenomes"
+    mygenomes.mkdir()
+    external = (tmp_path / "external").resolve()
+    external.mkdir()
+    bam = external / "sample.bam"
+    bam.write_bytes(b"bam-data")
+    secret_dir = (tmp_path / "secret").resolve()
+    secret_dir.mkdir()
+    secret_bam = secret_dir / "sample.bam"
+    secret_bam.write_bytes(b"secret-bam")
+    nested = secret_dir / "sub"
+    nested.mkdir()
+    sublink = external / "sublink"
+    sublink.symlink_to(nested, target_is_directory=True)
+
+    scope = FolderScope([mygenomes], files=[str(bam)])
+    assert scope.allows(bam)
+
+    traversal = f"{external}/sublink/../sample.bam"
+    assert Path(traversal).resolve() == secret_bam
+
+    # POSIX symlink + '..' changes meaning if normpath runs before checking disk;
+    # exact-file authorization must reject '..' and unlisted paths before any stat.
+    probed: list[str] = []
+    real_lstat = os.lstat
+    real_realpath = os.path.realpath
+
+    def spy_lstat(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        probed.append(f"lstat:{os.fspath(path)}")
+        return real_lstat(path, *args, **kwargs)
+
+    def spy_realpath(path: Any, *args: Any, **kwargs: Any) -> Any:
+        probed.append(f"realpath:{os.fspath(path)}")
+        return real_realpath(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", spy_lstat)
+    monkeypatch.setattr(os.path, "realpath", spy_realpath)
+
+    assert not scope.allows(traversal)
+    assert not scope.allows(f"{bam}/")
+    assert not scope.allows(str(secret_bam))
+    assert probed == []
+
+
+def test_2645_exact_file_scope_distinguishes_case_variants_without_normcase(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.core.folder_scope import FolderScope
+    from wgsextract_cli.core.mygenomes.catalog import CatalogFile
+
+    mygenomes = tmp_path / "mygenomes"
+    mygenomes.mkdir()
+    external = (tmp_path / "external").resolve()
+    external.mkdir()
+    upper = external / "Sample.bam"
+    upper.write_bytes(b"catalogued-upper")
+    lower = external / "sample.bam"
+    if lower.exists() and os.path.samefile(upper, lower):
+        pytest.skip("case-insensitive filesystem cannot hold distinct case siblings")
+    lower.write_bytes(b"unlisted-lower")
+
+    entry_folder = mygenomes / "Alice"
+    entry_folder.mkdir()
+    Entry(
+        "Alice",
+        entry_folder,
+        "Alice",
+        files=[CatalogFile(upper, "alignment", "lab")],
+    ).save()
+
+    # Simulate Windows os.path.normcase folding case on a case-sensitive NTFS folder.
+    monkeypatch.setattr(os.path, "normcase", str.lower)
+    scope = FolderScope([mygenomes], files=[str(upper), f"{upper}.bai"])
+    assert scope.allows(str(upper))
+    assert not scope.allows(str(lower))
+    assert scope.allows(f"{upper}.bai")
+    assert not scope.allows(f"{lower}.bai")
+
+    guard = PathGuard([mygenomes], catalog_root=mygenomes)
+    assert guard.allows(str(upper))
+    assert not guard.allows(str(lower))
+    assert guard.allows(f"{upper}.bai")
+    assert not guard.allows(f"{lower}.bai")
+
+
+def test_2645_derived_writes_require_root_or_explicit_index_repair_permission(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli.api.reads import ReadsIndexParams, ReadsUnindexParams
+    from wgsextract_cli.api.vcf import (
+        VcfCompressParams,
+        VcfIndexParams,
+        VcfUnindexParams,
+    )
+    from wgsextract_cli.core.mygenomes.catalog import CatalogFile
+    from wgsextract_cli.server.index_access import index_access_problem
+
+    mygenomes = tmp_path / "mygenomes"
+    mygenomes.mkdir()
+    external = (tmp_path / "external").resolve()
+    external.mkdir()
+    vcf = external / "sample.vcf.gz"
+    vcf.write_bytes(b"fake-bgzf-vcf")
+    plain_vcf = external / "plain.vcf"
+    plain_vcf.write_text("##fileformat=VCFv4.2\n", encoding="utf-8")
+    bam = external / "sample.bam"
+    bam.write_bytes(b"fake-bam")
+    uncatalogued = external / "other.vcf.gz"
+    uncatalogued.write_bytes(b"other-vcf")
+
+    entry_folder = mygenomes / "Alice"
+    entry_folder.mkdir()
+    Entry(
+        "Alice",
+        entry_folder,
+        "Alice",
+        files=[
+            CatalogFile(vcf, "vcf", "lab"),
+            CatalogFile(plain_vcf, "vcf", "lab"),
+            CatalogFile(bam, "alignment", "lab"),
+        ],
+    ).save()
+
+    # 1. Read-only exact-file grant never authorizes derived writes beside the input.
+    read_only = PathGuard(
+        [mygenomes],
+        files=[str(vcf), f"{vcf}.tbi", f"{vcf}.csi", str(bam), f"{bam}.bai"],
+    )
+    assert read_only.allows(vcf)
+    assert index_access_problem(vcf, "vcf", read_only) is not None
+    assert index_access_problem(bam, "bam", read_only) is not None
+    for params in (
+        VcfIndexParams(vcf_input=vcf),
+        ReadsIndexParams(input=bam),
+    ):
+        with pytest.raises(RequestError) as refused:
+            read_only.check_request(params)
+        assert (refused.value.status, refused.value.code) == (403, "path_not_allowed")
+
+    # 2. Catalog-backed guard without explicit adjacent index repair also refuses writes.
+    catalog_ro = PathGuard([mygenomes], catalog_root=mygenomes)
+    assert catalog_ro.allows(vcf)
+    assert index_access_problem(vcf, "vcf", catalog_ro) is not None
+    with pytest.raises(RequestError) as refused:
+        catalog_ro.check_request(VcfIndexParams(vcf_input=vcf))
+    assert (refused.value.status, refused.value.code) == (403, "path_not_allowed")
+
+    # 3. Explicit narrow adjacent index repair allows only catalogued index writes,
+    #    never unindex deletes, new-copy writes, or uncatalogued siblings.
+    repair = PathGuard(
+        [mygenomes],
+        catalog_root=mygenomes,
+        allow_destructive=True,
+        allow_adjacent_index_repair=True,
+    )
+    assert index_access_problem(vcf, "vcf", repair) is None
+    assert index_access_problem(bam, "bam", repair) is None
+    repair.check_request(VcfIndexParams(vcf_input=vcf))
+    repair.check_request(ReadsIndexParams(input=bam))
+
+    for forbidden in (
+        VcfUnindexParams(vcf_input=vcf),
+        ReadsUnindexParams(input=bam),
+        VcfIndexParams(vcf_input=uncatalogued),
+    ):
+        with pytest.raises(RequestError) as refused:
+            repair.check_request(forbidden)
+        assert (refused.value.status, refused.value.code) == (403, "path_not_allowed")
+
+    with pytest.raises(RequestError) as copy_refused:
+        repair.check_implied_locations(
+            VcfCompressParams(vcf_input=plain_vcf, new_copy=True)
+        )
+    assert (copy_refused.value.status, copy_refused.value.code) == (
+        403,
+        "path_not_allowed",
+    )

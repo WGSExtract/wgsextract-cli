@@ -1,9 +1,9 @@
 import { createHash, createHmac } from "node:crypto";
-import { constants, type BigIntStats } from "node:fs";
-import { lstat, open, realpath } from "node:fs/promises";
+import { type BigIntStats } from "node:fs";
+import { lstat, realpath, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { isOnlineOnlyPath, type CloudOfflineChecker } from "../cloud-offline.js";
+import { isDatalessReadRefused, openNoRecallRead, OnlineOnlyFileError, type CloudOfflineChecker } from "../cloud-offline.js";
 import { errnoCode, HttpError } from "../errors.js";
 import { json } from "../http.js";
 import { isLocalDesktopRequest, remoteAccessSuppressedError } from "../request-guard.js";
@@ -106,13 +106,18 @@ async function relatednessTable(
     const file = await checkFile(record, roots, true);
     if (file.state !== "available") return;
     signal.throwIfAborted();
-    if (await isOnlineOnlyPath(file.resolved, { signal, checkOnlineOnly })) {
-        throw new HttpError(409, `Make ${path.basename(file.resolved)} available on this device first.`);
+    const onlineOnlyError = () =>
+        new HttpError(409, `Make ${path.basename(file.resolved)} available on this device first.`);
+    let handle: FileHandle;
+    try {
+        ({ handle } = await openNoRecallRead(file.resolved, { signal, checkOnlineOnly }));
+    } catch (error) {
+        if (error instanceof OnlineOnlyFileError || isDatalessReadRefused(error)) {
+            throw onlineOnlyError();
+        }
+        if (signal.aborted) throw error;
+        return;
     }
-    signal.throwIfAborted();
-    const handle = await open(file.resolved, constants.O_RDONLY | constants.O_NONBLOCK | (constants.O_NOFOLLOW ?? 0))
-        .catch(() => undefined);
-    if (!handle) return;
     try {
         const before = await handle.stat({ bigint: true });
         if (!before.isFile() || before.dev !== file.identity.dev || before.ino !== file.identity.ino ||
@@ -127,6 +132,11 @@ async function relatednessTable(
         }
         const after = await handle.stat({ bigint: true });
         if (before.ctimeNs === after.ctimeNs && before.size === after.size) return bytes.toString("utf8");
+    } catch (error) {
+        if (error instanceof OnlineOnlyFileError || isDatalessReadRefused(error)) {
+            throw onlineOnlyError();
+        }
+        throw error;
     } finally {
         await handle.close();
     }

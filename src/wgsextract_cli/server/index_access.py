@@ -21,12 +21,11 @@ def index_access_problem(path: Path, kind: str, guard: PathGuard) -> str | None:
         if path.name.lower().endswith((".gz", ".bgz"))
         else (".fai",),
     }
-    if not guard.allows(path.parent) and not all(
-        guard.allows(Path(f"{path}{suffix}")) for suffix in suffixes[kind]
-    ):
+    if not guard.allows_adjacent_index_write(path):
         return "The file's folder isn't allowed for writes by this app."
     if not os.access(path.parent, os.W_OK):
         return "The file's folder isn't writable. Use a copy in a writable folder to make an index."
+    in_roots = guard.allows_in_roots(path.parent)
     for suffix in suffixes[kind]:
         sidecars = (
             (Path(f"{path}{suffix}"),)
@@ -40,8 +39,11 @@ def index_access_problem(path: Path, kind: str, guard: PathGuard) -> str | None:
                 continue
             except OSError:
                 return "The existing index couldn't be inspected."
+            sidecar_allowed = (
+                guard.allows_in_roots(sidecar) if in_roots else guard.allows(sidecar)
+            )
             if (
-                not guard.allows(sidecar)
+                not sidecar_allowed
                 or not stat.S_ISREG(info.st_mode)
                 or info.st_nlink != 1
             ):
