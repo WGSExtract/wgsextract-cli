@@ -22,7 +22,12 @@ async function setup(t, schemas) {
   const descriptions = Object.fromEntries(
     Object.entries(schemas).map(([op, properties]) => [
       op,
-      { op, kind: "job", params: { properties: { ...properties, network: text, download: toggle } } },
+      {
+        op,
+        kind: "job",
+        // microarray has no download option since #2609.
+        params: { properties: { ...properties, network: text, ...(op === "microarray" ? {} : { download: toggle }) } },
+      },
     ])
   );
   await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: Object.values(descriptions) } }));
@@ -164,7 +169,7 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
     (item) => item.url().endsWith("/v1/estimate") && item.postDataJSON()?.params?.formats === "ancestry_v2cd,aadr_1240k"
   );
   await page.locator("#tool-field-input").fill("/allowed/sample.bam");
-  assert.equal((await microEstimate).postDataJSON().params.download, false);
+  assert.equal("download" in (await microEstimate).postDataJSON().params, false); // #2609
 
   // Invalid AADR sample label blocks estimates and submission with the shared inline rule, and valid labels are trimmed.
   const invalidSampleEstimates = [];

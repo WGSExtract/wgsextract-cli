@@ -12,6 +12,7 @@ from pyliftover import LiftOver
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.microarray import MicroarrayParams
 from wgsextract_cli.cli.registration.microarray import register as register
+from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.aadr_resources import AADR_2M_FILENAME, require_aadr_2m
 from wgsextract_cli.core.alignment.health import warn_about_alignment
 from wgsextract_cli.core.builds import (
@@ -29,6 +30,7 @@ from wgsextract_cli.core.genotype_qc import (
     warn_about_genotypes,
     warn_low_depth,
 )
+from wgsextract_cli.core.liftover_chains import GRCH37_TO_GRCH38_CHAIN
 from wgsextract_cli.core.messages import LOG_MESSAGES as SHARED_LOG_MESSAGES
 from wgsextract_cli.core.microarray.aadr import (
     aadr_chain,
@@ -36,6 +38,7 @@ from wgsextract_cli.core.microarray.aadr import (
     build_aadr_target,
     validate_aadr_sample_id,
 )
+from wgsextract_cli.core.microarray.all_sites import all_sites_target
 from wgsextract_cli.core.microarray.formats import (
     COMBINED_V3_FORMAT,
     resolve_format_key,
@@ -51,10 +54,6 @@ from wgsextract_cli.core.microarray.quirks import (
     quirks_mode,
 )
 from wgsextract_cli.core.microarray.targets import (
-    build_genome_wide_target,
-    fetch_requested_chains,
-    installed_lifted_chain,
-    is_genome_wide_target,
     lifted_chain,
     output_chain_key,
 )
@@ -72,6 +71,7 @@ from wgsextract_cli.core.raw.dfasta_targets import (
 )
 from wgsextract_cli.core.raw.reader import is_dfasta_file
 from wgsextract_cli.core.ref_library.assets import input_stem
+from wgsextract_cli.core.ref_library.processing import require_bootstrap_major
 from wgsextract_cli.core.ref_library.resolver import LibraryRoots
 from wgsextract_cli.core.reference_resolver import ReferenceLibrary
 from wgsextract_cli.core.region_selection import bcftools_region_args
@@ -112,7 +112,7 @@ from ._microarray.vcf import (
     _prepare_vcf_target_tab_for_input,
 )
 
-_HG19_TO_HG38 = "hg19ToHg38.over.chain.gz"
+_HG19_TO_HG38 = GRCH37_TO_GRCH38_CHAIN.name
 
 
 def _target_root(lib: ReferenceLibrary) -> str | None:
@@ -120,6 +120,17 @@ def _target_root(lib: ReferenceLibrary) -> str | None:
     library when chip templates are found from there (the target is built from
     those), else in the library."""
     return _microarray_target_root(LibraryRoots(lib.root, lib.fasta, lib.beside_fasta))
+
+
+def _input_target(input_path: str) -> str | None:
+    """``<input>.targets.tab.gz`` (or ``.target``/``.snps``) beside the input."""
+    directory = Path(input_path).parent
+    stem = input_stem(input_path)
+    for suffix in (".targets.tab.gz", ".target.tab.gz", ".snps.tab.gz"):
+        path = directory / f"{stem}{suffix}"
+        if read_scope.may_follow(path) and path.is_file():
+            return str(path)
+    return None
 
 
 def _aadr_panels(formats: str) -> list[str]:
@@ -228,10 +239,7 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
             require_aadr_2m(lib.resource_root("aadr/" + AADR_2M_FILENAME))
         # AADR targets, reuse inputs, exports and manifest probes share this chain.
         aadr_chain_file = aadr_chain(
-            lib.build,
-            outdir,
-            lib.resource_root(_HG19_TO_HG38),
-            allow_download="2m" not in aadr_panels,
+            lib.build, outdir, lib.resource_root(_HG19_TO_HG38)
         )
         lifter = LiftOver(aadr_chain_file) if aadr_chain_file else None
 
@@ -274,6 +282,10 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
                 min_depth=params.qc_min_depth,
                 region=params.region,
             )
+
+    if legacy_requested and not params.ref_vcf_tab:
+        # Templates, chains and all-sites targets all come from bootstrap v1.
+        require_bootstrap_major(lib.root, "Microarray generation")
 
     if lib.build and is_t2t_build(lib.build):
         from ._microarray.chm13 import run_chm13
@@ -333,33 +345,14 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
         else ploidy_args(None, ploidy_file, lib, options="--ploidy-file")
     )
     if legacy_requested:
-        lib.liftover_chain = _liftover_chain_for(lib, download=params.download is True)
-
-    if (
-        not params.ref_vcf_tab
-        and (not aadr_panels or legacy_requested)
-        and lib.root
-        and lib.build
-        and (
-            not ref_vcf_tab
-            or any(
-                is_genome_wide_target(ref_vcf_tab, root, lib.build)
-                for root in lib.resource_roots
-            )
-        )
-        and (target_root := _target_root(lib))
-    ):
-        # A library set up with `ref bootstrap` has the chip templates but no
-        # genome-wide target: build it from them, and rebuild one an older
-        # version of the CLI built. A requested GRCh38 template (FTDNA's Y
-        # files) needs its chain installed first for its markers to join it.
-        keys = [k for k in params.formats.split(",") if aadr_panel(k) is None]
-        fetch_requested_chains(lib.root, keys, lib.resource_roots)
-        ref_vcf_tab = build_genome_wide_target(
-            target_root,
-            lib.build,
-            _template_search_roots(ref_fasta, lib),
-            lib.resource_roots,
+        lib.liftover_chain = _liftover_chain_for(lib)
+    if not params.ref_vcf_tab and (not aadr_panels or legacy_requested):
+        # A target named for this input beside it is the user's own; otherwise
+        # reference bootstrap v1's all-sites target for the input's build,
+        # built before release from the chip templates on their native builds.
+        # Nothing is built here, and older library targets are not read (#2609).
+        ref_vcf_tab = _input_target(input_path) or all_sites_target(
+            lib.root, lib.build, ref_fasta
         )
 
     # Reuse what an earlier run made from these same inputs (see
@@ -429,11 +422,7 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
                 )
             ]
             if key == COMBINED_V3_FORMAT:
-                chain = (
-                    lifted_chain(lib.root, "NCBI36", lib.resource_roots)
-                    if params.download is True and lib.root
-                    else installed_lifted_chain(lib.root, "NCBI36", lib.resource_roots)
-                )
+                chain = lifted_chain(lib.root, "NCBI36", lib.resource_roots)
                 units[key].extra[output_chain_key("NCBI36")] = resource_identity(chain)
             elif (fmt := get_template_format(key)) and (lifted := fmt.get("build")):
                 chain = lifted_chain(lib.root, lifted, lib.resource_roots)

@@ -54,7 +54,7 @@ def describe_rerun(
     online_only_digest: str | None = None,
 ) -> DownloadRerun | OfflineRerun:
     check_finished(job)
-    values = job.params
+    values = find(job.op).without_retired(job.params)
     if not job.is_download:
         if review:
             if job.status not in {"failed", "interrupted"} or not can_review(

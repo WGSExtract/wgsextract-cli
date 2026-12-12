@@ -113,7 +113,7 @@ def test_1061_native_cram_missing_ur_keeps_the_planted_variants(
         "WGS",
         *(["--region", region] if region else []),
     )
-    assert vcf_calls(out / "deepvariant.vcf.gz") == sample.calls
+    assert vcf_calls(out / "s_snp.indel.deepvariant.vcf.gz") == sample.calls
     assert not (out / deepvariant.WORK_DIRECTORY).exists()
 
 
@@ -131,7 +131,9 @@ def test_1061_native_cram_missing_ur_still_calls_variants(
     monkeypatch.setenv("REF_PATH", str(linux_native.tmp / "missing"))
     monkeypatch.setenv("REF_CACHE", str(linux_native.tmp / "missing-cache"))
     call(linux_native, *(["--gpu"] if gpu else []), reads=sample.cram, threads="2")
-    assert vcf_calls(linux_native.out / "deepvariant.vcf.gz") == sample.calls
+    assert (
+        vcf_calls(linux_native.out / "s_snp.indel.deepvariant.vcf.gz") == sample.calls
+    )
     assert not (linux_native.out / deepvariant.WORK_DIRECTORY).exists()
 
 
@@ -171,7 +173,8 @@ def test_1061_interrupted_cache_is_reclaimed_before_disk_preflight(
     monkeypatch.setattr(shutil, "disk_usage", usage)
     call(linux_native, reads=linux_native.sample.cram, threads="2")
     assert (
-        vcf_calls(linux_native.out / "deepvariant.vcf.gz") == linux_native.sample.calls
+        vcf_calls(linux_native.out / "s_snp.indel.deepvariant.vcf.gz")
+        == linux_native.sample.calls
     )
     assert not work.exists()
 
@@ -206,7 +209,10 @@ def test_apple_silicon_runs_the_native_arm64_image(apple):
     assert {r["image"] for r in apple.docker.runs()} == {
         deepvariant.DEFAULT_ARM64_IMAGE
     }
-    assert visible(apple.out) == ["deepvariant.vcf.gz", "deepvariant.vcf.gz.tbi"]
+    assert visible(apple.out) == [
+        "s_snp.indel.deepvariant.vcf.gz",
+        "s_snp.indel.deepvariant.vcf.gz.tbi",
+    ]
 
 
 def test_apple_silicon_calls_with_wgse_deepvariant_without_docker_647(mac_native):
@@ -214,8 +220,11 @@ def test_apple_silicon_calls_with_wgse_deepvariant_without_docker_647(mac_native
     assert mac_native.docker.runs() == []
     assert mac_native.deepvariant.stages() == STAGES
     out = mac_native.out
-    assert visible(out) == ["deepvariant.vcf.gz", "deepvariant.vcf.gz.tbi"]
-    assert vcf_calls(out / "deepvariant.vcf.gz") == mac_native.sample.calls
+    assert visible(out) == [
+        "s_snp.indel.deepvariant.vcf.gz",
+        "s_snp.indel.deepvariant.vcf.gz.tbi",
+    ]
+    assert vcf_calls(out / "s_snp.indel.deepvariant.vcf.gz") == mac_native.sample.calls
 
 
 def test_wgse_deepvariant_resumes_after_a_failed_stage_647(mac_native):
@@ -224,7 +233,10 @@ def test_wgse_deepvariant_resumes_after_a_failed_stage_647(mac_native):
         call(mac_native)
     rerun(mac_native)
     assert mac_native.deepvariant.stages() == ["call_variants", "postprocess_variants"]
-    assert vcf_calls(mac_native.out / "deepvariant.vcf.gz") == mac_native.sample.calls
+    assert (
+        vcf_calls(mac_native.out / "s_snp.indel.deepvariant.vcf.gz")
+        == mac_native.sample.calls
+    )
 
 
 def test_wgse_deepvariant_gets_a_selection_as_one_bed_of_its_intervals_647(
@@ -240,7 +252,7 @@ def test_wgse_deepvariant_gets_a_selection_as_one_bed_of_its_intervals_647(
     assert examples["regions_bed"] == (
         "chr1\t899\t1200\nchr1\t1400\t1600\nchr1\t2000\t2100\n"
     )
-    assert (mac_native.out / "deepvariant.vcf.gz").exists()
+    assert (mac_native.out / "s_snp.indel.deepvariant.vcf.gz").exists()
 
 
 @real_dv_subprocess
@@ -268,7 +280,7 @@ def test_wgse_deepvariant_calls_a_selection_too_big_for_a_command_line_647(
         "--outdir", str(mac_native.out), "--threads", "2", "-r", str(bed),
     )  # fmt: skip
     assert mac_native.deepvariant.stages() == STAGES
-    assert (mac_native.out / "deepvariant.vcf.gz").exists()
+    assert (mac_native.out / "wide_snp.indel.deepvariant.vcf.gz").exists()
 
 
 def test_wgse_deepvariant_reruns_for_a_changed_selection_647(mac_native):
@@ -295,7 +307,10 @@ def test_wgse_deepvariant_reads_cram_31_without_staging_647(mac_native):
     call(mac_native, reads=cram)
     reads = mac_native.deepvariant.runs("wgse-deepvariant make_examples")[0]["opts"]
     assert reads["reads"] == cram
-    assert vcf_calls(mac_native.out / "deepvariant.vcf.gz") == mac_native.sample.calls
+    assert (
+        vcf_calls(mac_native.out / "v3.1_snp.indel.deepvariant.vcf.gz")
+        == mac_native.sample.calls
+    )
 
 
 @pytest.mark.parametrize(
@@ -342,7 +357,7 @@ def test_wgse_deepvariant_fits_a_16_gb_mac_647(mac_native, monkeypatch):
     call(mac_native)
     planned = mac_native.deepvariant.runs("wgse-deepvariant call_variants")[0]
     assert planned["opts"]["batch_size"] == "512"
-    assert (mac_native.out / "deepvariant.vcf.gz").exists()
+    assert (mac_native.out / "s_snp.indel.deepvariant.vcf.gz").exists()
 
 
 def test_wgse_deepvariant_0_1_0_is_refused_for_its_pileup_drift_647(mac_native):
@@ -357,7 +372,7 @@ def test_wgse_deepvariant_0_1_0_is_refused_for_its_pileup_drift_647(mac_native):
     )
     with pytest.raises(WGSExtractError, match=r"0\.1\.0 is too old.*0\.1\.1 or later"):
         call(mac_native)
-    assert not (mac_native.out / "deepvariant.vcf.gz").exists()
+    assert not (mac_native.out / "s_snp.indel.deepvariant.vcf.gz").exists()
 
 
 def test_linux_calls_with_wgse_deepvariant_on_the_cpu_without_docker_719(
@@ -369,8 +384,13 @@ def test_linux_calls_with_wgse_deepvariant_on_the_cpu_without_docker_719(
     # contract: without --gpu, call_variants never takes the GPU.
     assert native_inference(linux_native)["inference_backend"] == "cpu"
     out = linux_native.out
-    assert visible(out) == ["deepvariant.vcf.gz", "deepvariant.vcf.gz.tbi"]
-    assert vcf_calls(out / "deepvariant.vcf.gz") == linux_native.sample.calls
+    assert visible(out) == [
+        "s_snp.indel.deepvariant.vcf.gz",
+        "s_snp.indel.deepvariant.vcf.gz.tbi",
+    ]
+    assert (
+        vcf_calls(out / "s_snp.indel.deepvariant.vcf.gz") == linux_native.sample.calls
+    )
 
 
 def test_gpu_calls_with_wgse_deepvariant_on_cuda_without_parabricks_719(
@@ -380,7 +400,7 @@ def test_gpu_calls_with_wgse_deepvariant_on_cuda_without_parabricks_719(
     assert linux_native.docker.runs() == []
     # contract: --gpu runs call_variants on CUDA, never silently on the CPU.
     assert native_inference(linux_native)["inference_backend"] == "cuda"
-    calls = vcf_calls(linux_native.out / "deepvariant.vcf.gz")
+    calls = vcf_calls(linux_native.out / "s_snp.indel.deepvariant.vcf.gz")
     assert calls == linux_native.sample.calls
 
 
@@ -399,7 +419,7 @@ def test_gpu_finds_wgse_deepvariant_in_its_pixi_environment_719(
     call(linux_native, "--gpu", "-r", "chr1:1-1500,chr1:1501-3000")
     assert linux_native.docker.runs() == []
     assert native_inference(linux_native)["inference_backend"] == "cuda"
-    calls = vcf_calls(linux_native.out / "deepvariant.vcf.gz")
+    calls = vcf_calls(linux_native.out / "s_snp.indel.deepvariant.vcf.gz")
     assert calls == linux_native.sample.calls
 
 
@@ -483,7 +503,10 @@ def test_ont_reads_call_with_wgse_deepvariant_0_3_0_739(linux_native, gpu):
     assert native_inference(linux_native)["inference_backend"] == (
         "cuda" if gpu else "cpu"
     )
-    assert visible(linux_native.out) == ["deepvariant.vcf.gz", "deepvariant.vcf.gz.tbi"]
+    assert visible(linux_native.out) == [
+        "s_snp.indel.deepvariant.vcf.gz",
+        "s_snp.indel.deepvariant.vcf.gz.tbi",
+    ]
 
 
 def test_ont_reads_need_the_ont_r104_weights_739(linux_native):
@@ -636,7 +659,10 @@ def test_arm_runs_the_native_image_past_its_entrypoint_and_local_launchers(
     (examples,) = arm64.deepvariant.runs("make_examples")
     assert Path(examples["reads"]).name == "reads.cram"
     assert examples["tmpdir"] == str(arm64.out / deepvariant.WORK_DIRECTORY / ".tmp")
-    assert visible(arm64.out) == ["deepvariant.vcf.gz", "deepvariant.vcf.gz.tbi"]
+    assert visible(arm64.out) == [
+        "v3.1_snp.indel.deepvariant.vcf.gz",
+        "v3.1_snp.indel.deepvariant.vcf.gz.tbi",
+    ]
 
 
 @pytest.mark.parametrize(

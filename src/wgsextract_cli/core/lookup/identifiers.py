@@ -2,8 +2,8 @@
 offline against installed resources.
 
 rsIDs go through the packaged dbSNP build 157 identity history (merged IDs to
-their current ID) and are placed by the reference library's genome-wide
-microarray targets (``ref microarray-targets``); genes come from the packaged
+their current ID) and are placed by the reference bootstrap's genome-wide
+microarray targets (``microarray/all_sites``); genes come from the packaged
 NCBI RefSeq annotation ``health panel bed`` uses. Nothing is fetched: a missing
 resource is an error naming the command that installs it, and an identifier
 with several placements is answered with the candidates, never the first one.
@@ -185,9 +185,8 @@ def placements_path(reflib: str, build: str) -> Path:
 def _missing_placements(path: Path, build: str, why: str) -> WGSExtractError:
     return WGSExtractError(
         f"rsID lookup on {build} needs the rsID placements {path} ({why}). "
-        "Build them from the reference library's chip templates with "
-        "'wgsextract ref microarray-targets' (after 'wgsextract ref bootstrap'), "
-        "or ask with a build-qualified --locus instead."
+        "They ship with the reference bootstrap: run 'wgsextract ref bootstrap' "
+        "(Reference page), or ask with a build-qualified --locus instead."
     )
 
 

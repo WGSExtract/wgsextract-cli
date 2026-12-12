@@ -18,14 +18,47 @@ from wgsextract_cli.core.aadr_resources import aadr_2m_path, require_aadr_2m
 from wgsextract_cli.core.builds import canonical_build
 from wgsextract_cli.core.chromosomes import aadr_chrom as _chrom_name
 from wgsextract_cli.core.chromosomes import chromosome_name
+from wgsextract_cli.core.liftover_chains import MISSING_CHAIN_HINT
 from wgsextract_cli.core.microarray.targets import (
+    _VERSION_LINE,
     HG19_TO_HG38_CHAIN,
-    _write_target,
-    hg19_to_hg38_chain,
-    installed_chain_copy,
 )
 from wgsextract_cli.core.temp_directory import move_file, scratch_parent
 from wgsextract_cli.core.utils import WGSExtractError, run_command
+
+
+def _write_target(markers: dict[tuple[str, int], str], out: str) -> None:
+    """Write and index out through private temporary files, then rename both into
+    place; only this run's temporary files are ever removed."""
+    import subprocess
+
+    from wgsextract_cli.core.bgzf import bgzip_command
+    from wgsextract_cli.core.microarray.templates import chr_to_int
+
+    fd, plain = tempfile.mkstemp(
+        prefix=".targets_", suffix=".tab", dir=Path(out).parent
+    )
+    staged = plain + ".gz"
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(_VERSION_LINE + "#CHROM\tPOS\tID\n")
+            for (chrom, pos), rsid in sorted(
+                markers.items(), key=lambda m: (chr_to_int(m[0][0]), m[0][1])
+            ):
+                f.write(f"{chrom}\t{pos}\t{rsid}\n")
+        with open(staged, "wb") as gz:
+            run_command(bgzip_command("-c", plain), stdout=gz)
+        run_command(["tabix", "-f", "-s", "1", "-b", "2", "-e", "2", staged])
+        Path(staged).replace(out)
+        Path(staged + ".tbi").replace(out + ".tbi")
+    except (OSError, subprocess.SubprocessError) as e:
+        raise WGSExtractError(
+            f"Could not write the microarray target {out}: {e}"
+        ) from e
+    finally:
+        for path in (plain, staged, staged + ".tbi"):
+            Path(path).unlink(missing_ok=True)
+
 
 AADR_FORMATS = {
     "aadr_1240k": "1240k",
@@ -100,11 +133,10 @@ def find_installed_aadr_chain(
     build: str | None,
     roots: Sequence[str | None],
     *,
-    outdir: str | Path | None = None,
-    allow_outdir: bool = False,
     exists: Callable[[Path], bool] = Path.is_file,
 ) -> Path | None:
-    """First installed hg19->hg38 chain for GRCh38 AADR projection across ``roots``."""
+    """The bootstrap's GRCh37->GRCh38 chain for GRCh38 AADR projection, from
+    the first of ``roots`` holding it."""
     if canonical_build(build or "") != "hg38":
         return None
     for folder in roots:
@@ -113,21 +145,16 @@ def find_installed_aadr_chain(
         candidate = Path(folder, HG19_TO_HG38_CHAIN.name)
         if exists(candidate) and online_only.may_read(candidate):
             return candidate
-    if allow_outdir and outdir:
-        found = installed_chain_copy(HG19_TO_HG38_CHAIN, (outdir,))
-        if found is not None and exists(found):
-            return found
     return None
 
 
 def aadr_chain(
-    build: str | None,
-    outdir: str,
-    reflib_dir: str | None = None,
-    *,
-    allow_download: bool = True,
+    build: str | None, outdir: str, reflib_dir: str | None = None
 ) -> str | None:
-    """Resolve the same installed or fallback chain for calling and reuse."""
+    """The chain projecting AADR's GRCh37 markers onto a GRCh38 input, read
+    from the reference library (it ships with reference bootstrap v1); the
+    same one for calling and reuse."""
+    del outdir  # Chains are never fetched beside outputs (#2609).
     build = canonical_build(build or "")
     if build == "hg19":
         return None
@@ -136,22 +163,16 @@ def aadr_chain(
     installed = find_installed_aadr_chain(build, (reflib_dir,))
     if installed is not None:
         return str(installed)
-    if not allow_download:
-        raise WGSExtractError(
-            "AADR 2M on GRCh38 requires an installed hg19ToHg38.over.chain.gz "
-            "in the reference library; use 'wgsextract ref download' explicitly."
-        )
-    return hg19_to_hg38_chain(outdir)
+    raise WGSExtractError(
+        f"AADR on GRCh38 needs {HG19_TO_HG38_CHAIN.name} in the reference "
+        f"library. {MISSING_CHAIN_HINT}"
+    )
 
 
 def aadr_lifter(
-    build: str | None,
-    outdir: str,
-    reflib_dir: str | None = None,
-    *,
-    allow_download: bool = True,
+    build: str | None, outdir: str, reflib_dir: str | None = None
 ) -> LiftOver | None:
-    chain = aadr_chain(build, outdir, reflib_dir, allow_download=allow_download)
+    chain = aadr_chain(build, outdir, reflib_dir)
     return LiftOver(chain) if chain else None
 
 

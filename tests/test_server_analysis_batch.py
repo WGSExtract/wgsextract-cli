@@ -167,7 +167,7 @@ def test_2110_analysis_batch_waits_in_server_queue_and_cancels_only_its_pending_
         members = [
             {
                 "id": str(uuid4()),
-                "params": {**params(name), "network": "full", "download": True},
+                "params": {**params(name), "network": "full"},
             }
             for name in ("first", "second", "third")
         ]
@@ -175,7 +175,7 @@ def test_2110_analysis_batch_waits_in_server_queue_and_cancels_only_its_pending_
             "POST", "/jobs/analysis-batch", {"op": "microarray", "jobs": members}
         )
         ids = [member["id"] for member in members]
-        assert status == 202 and response["ids"] == ids
+        assert status == 202 and response["ids"] == ids, response
         _, unrelated = client.request("POST", "/ops/microarray", params("unrelated"))
         assert unrelated["status"] == "queued"
 
@@ -185,9 +185,8 @@ def test_2110_analysis_batch_waits_in_server_queue_and_cancels_only_its_pending_
         for job_id in ids:
             status, queued = reloaded.request("GET", f"/jobs/{job_id}?full=1")
             assert status == 200 and queued["status"] == "queued"
-            assert (
-                queued["params"]["network"] == "off"
-                and not queued["params"]["download"]
+            assert queued["params"]["network"] == "off" and not queued["params"].get(
+                "download"
             )
             assert (tmp_path / "state" / "jobs" / f"{job_id}.json").exists()
 

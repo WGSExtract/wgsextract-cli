@@ -3,23 +3,45 @@ import os
 import platform
 import shutil
 import sys
+from functools import cache
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from tests.fake_tool_launchers import python_tool
-from tests.fakes.pixi import fake_pixi as fake_pixi
-from tests.htslib_helpers import needs_tools, run_wgsextract, snp_sample, vcf_calls
+from tests.fakes.in_process_callers import install_in_process_caller_fakes
+from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
+from tests.htslib_helpers import needs_tools, snp_sample, vcf_calls
 from tests.test_caller_ploidy import sex_par as sex_par
 from tests.test_caller_ploidy_review import _sample
 from tests.test_clair3 import DORADO_RG, make_model
 from tests.test_clair3 import clair3_gpu as clair3_gpu
 from tests.test_clair3 import fake_clair3 as fake_clair3
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.api.vcf import VcfClair3Params
+from wgsextract_cli.cli.parser import build_parser, parse_args
 from wgsextract_cli.commands.vcf import clair3
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@pytest.fixture(autouse=True)
+def _fast_caller_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_in_process_caller_fakes(monkeypatch)
+
+
+@cache
+def _cli_parser() -> tuple[Any, Any]:
+    return build_parser(lazy=True)
+
+
+def run_wgsextract(*argv: str) -> None:
+    args, _ = parse_args(*_cli_parser(), list(argv))
+    args.func(args)
 
 
 @pytest.mark.parametrize(
@@ -156,7 +178,7 @@ def test_1877_mps_uses_bundled_model_from_its_own_environment(
         check=False,
     )
     assert result.status == "ok", result.error
-    assert vcf_calls(out / "clair3.vcf.gz") == reads.calls
+    assert vcf_calls(out / "s_snp.indel.clair3.vcf.gz") == reads.calls
 
 
 @needs_tools("samtools", "bcftools", "tabix")
@@ -184,10 +206,10 @@ def test_1101_mps_calls_use_streaming_not_cuda_tensors(tmp_path, mps_clair3, evi
         "--reference-evidence",
         evidence,
     )
-    assert vcf_calls(out / "clair3.vcf.gz") == reads.calls[:1]
+    assert vcf_calls(out / "s_snp.indel.clair3.vcf.gz") == reads.calls[:1]
     if evidence == "gvcf":
-        assert (out / "clair3.g.vcf.gz").is_file()
-        assert (out / "clair3.g.vcf.gz.tbi").is_file()
+        assert (out / "s_snp.indel.clair3.g.vcf.gz").is_file()
+        assert (out / "s_snp.indel.clair3.g.vcf.gz.tbi").is_file()
     (run,) = mps_clair3.caller.runs()
     # contract: MPS must retain CPU streaming/scaling, not CUDA's disk tensors.
     assert (run["opts"]["device"], run["opts"]["use_gpu"]) == ("mps", "False")
@@ -218,7 +240,7 @@ def test_1106_mps_sex_partitions_handle_haploid_and_excluded_intervals(
         )
     )
     assert result.status == "ok", result.error
-    observed = {row[0]: row[-1] for row in vcf_calls(out / "clair3.vcf.gz")}
+    observed = {row[0]: row[-1] for row in vcf_calls(out / "s_snp.indel.clair3.vcf.gz")}
     assert observed == (
         {"chr20": "1/1", "chrX": "1", "chrY": "1"}
         if sex == "Male"
@@ -227,7 +249,9 @@ def test_1106_mps_sex_partitions_handle_haploid_and_excluded_intervals(
     if evidence == "gvcf":
         import gzip
 
-        with gzip.open(out / "clair3.g.vcf.gz", "rt", encoding="utf-8") as source:
+        with gzip.open(
+            out / "s_snp.indel.clair3.g.vcf.gz", "rt", encoding="utf-8"
+        ) as source:
             contigs = {
                 line.split("\t")[0] for line in source if not line.startswith("#")
             }

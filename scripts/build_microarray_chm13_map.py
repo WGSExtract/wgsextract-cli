@@ -29,6 +29,10 @@ from scripts.chm13_mito_bridge import (  # noqa: E402
     mitochondrial_artifact,
 )
 from wgsextract_cli.core.chromosomes import aadr_chrom
+from wgsextract_cli.core.liftover_chains import (
+    GRCH37_TO_GRCH38_CHAIN,
+    GRCH38_TO_GRCH37_CHAIN,
+)
 from wgsextract_cli.core.microarray.aadr import (
     _MARKERS,
     aadr_markers,
@@ -557,8 +561,8 @@ def write_site_map(
 def audit_grch38(
     sites: Sequence[SiteProjection], chains: Path, outdir: Path
 ) -> dict[str, object]:
-    forward = LiftOver(str(chains / "hg19ToHg38.over.chain.gz"))
-    reverse = LiftOver(str(chains / "hg38ToHg19.over.chain.gz"))
+    forward = LiftOver(str(chains / GRCH37_TO_GRCH38_CHAIN.name))
+    reverse = LiftOver(str(chains / GRCH38_TO_GRCH37_CHAIN.name))
     native_forward = LiftOver(str(chains / "grch38-chm13v2.chain"))
     native_reverse = LiftOver(str(chains / "chm13v2-grch38.chain"))
     destinations: dict[tuple[str, int], int] = {}
@@ -632,13 +636,50 @@ def audit_grch38(
         "chains": {
             filename: file_sha256(chains / filename)
             for filename in (
-                "hg19ToHg38.over.chain.gz",
-                "hg38ToHg19.over.chain.gz",
+                GRCH37_TO_GRCH38_CHAIN.name,
+                GRCH38_TO_GRCH37_CHAIN.name,
                 "grch38-chm13v2.chain",
                 "chm13v2-grch38.chain",
             )
         },
     }
+
+
+def unmasked_chrY_variant(
+    masked: ReferenceSequences,
+    unmasked: ReferenceSequences,
+    par: Sequence[PARInterval],
+) -> list[dict[str, str]]:
+    """The chrY signatures runtime accepts: the masked analysis set's, and the
+    official release's, whose chrY differs only inside the PARs (#2609)."""
+    for chrom in _CHROMS:
+        if unmasked.lengths[chrom] != masked.lengths[chrom] or (
+            chrom != "chrY" and unmasked.md5s[chrom] != masked.md5s[chrom]
+        ):
+            raise ValueError(f"Unmasked CHM13 differs from the masked set on {chrom}")
+    y_masked, y_unmasked = masked.sequence("chrY"), unmasked.sequence("chrY")
+    cursor = 0
+    for row in sorted(
+        (row for row in par if row["chrom"] == "chrY"), key=lambda r: r["start0"]
+    ):
+        if y_masked[cursor : row["start0"]] != y_unmasked[cursor : row["start0"]]:
+            raise ValueError("Unmasked CHM13 chrY differs outside its PARs")
+        if set(y_unmasked[row["start0"] : row["end0"]]) <= {"N"}:
+            raise ValueError("The unmasked CHM13 reference has masked chrY PARs")
+        cursor = row["end0"]
+    if y_masked[cursor:] != y_unmasked[cursor:]:
+        raise ValueError("Unmasked CHM13 chrY differs outside its PARs")
+    return [
+        {"masking": "masked", "md5": masked.md5s["chrY"]},
+        {
+            "masking": "unmasked",
+            "md5": unmasked.md5s["chrY"],
+            "upstream_url": (
+                "https://s3-us-west-2.amazonaws.com/human-pangenomics/T2T/"
+                "CHM13/assemblies/chm13v2.0.fa.gz"
+            ),
+        },
+    ]
 
 
 def main() -> None:
@@ -649,6 +690,13 @@ def main() -> None:
     parser.add_argument("--source-dictionary", type=Path, required=True)
     parser.add_argument("--native-reference", type=Path, required=True)
     parser.add_argument("--native-dictionary", type=Path, required=True)
+    parser.add_argument(
+        "--unmasked-native-reference",
+        type=Path,
+        required=True,
+        help="the official chm13v2.0.fa.gz, whose chrY PARs are not masked",
+    )
+    parser.add_argument("--unmasked-native-dictionary", type=Path, required=True)
     parser.add_argument("--par-bed", type=Path, required=True)
     parser.add_argument("--outdir", type=Path, required=True)
     args = parser.parse_args()
@@ -698,12 +746,16 @@ def main() -> None:
         raise ValueError(
             "Phase-A asset requires the original-MT, masked-Y analysis set"
         )
+    unmasked = ReferenceSequences(
+        args.unmasked_native_reference, args.unmasked_native_dictionary
+    )
+    chrY_variants = unmasked_chrY_variant(native, unmasked, par)
     lift_chains = {
         build: args.chains / source.name for build, source in _CHAINS_TO_GRCH37.items()
     }
     for build, chain in lift_chains.items():
         if file_sha256(chain) != _CHAINS_TO_GRCH37[build].sha256:
-            raise ValueError(f"{chain.name} is not the pinned UCSC chain")
+            raise ValueError(f"{chain.name} is not the reference bootstrap's chain")
     markers, marker_provenance = collect_markers(
         [str(path) for path in args.templates],
         lift_chains,
@@ -761,6 +813,7 @@ def main() -> None:
             "gzi_sha256": file_sha256(Path(str(args.native_reference) + ".gzi")),
             "contigs": native.signature(),
             "chrY_PAR_masking": "masked",
+            "chrY_variants": chrY_variants,
             "par_intervals": par,
             "par_bed_sha256": file_sha256(args.par_bed),
         },

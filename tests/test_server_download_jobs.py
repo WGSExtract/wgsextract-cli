@@ -1020,7 +1020,7 @@ def test_2002_ybrowse_uses_download_lane_only_for_remote_install(tmp_path):
     source = tmp_path / "snapshot.vcf"
     source.touch()
     chain = ybrowse_grch37.library_chain(tmp_path)
-    chain.parent.mkdir()
+    chain.parent.mkdir(exist_ok=True)
     chain.write_bytes(b"synthetic chain placeholder")
     trace = tmp_path / "consent-access.json"
     worker = recorded_worker_command(trace, online_only=[chain])
@@ -1093,6 +1093,8 @@ def test_2194_annotation_bootstrap_and_ancestry_download_reviews_stay_offline(
     reload_settings()
     cases = [
         ("bootstrap", {}, "https://github.com", True),
+        # #2609: bootstrap v1 ships the targets; Install updates the bootstrap.
+        ("microarray-targets", {}, "https://github.com", True),
         ("ancestry", {}, "https://github.com", True),
         ("clinvar", {}, "https://ftp.ncbi.nlm.nih.gov", True),
         ("revel", {}, "https://www.openbioinformatics.org", True),
@@ -1125,6 +1127,10 @@ def test_2194_annotation_bootstrap_and_ancestry_download_reviews_stay_offline(
                 assert plan["download_bytes"] is None
             plans[(resource_id, json.dumps(options, sort_keys=True))] = plan
 
+        assert (
+            plans[("microarray-targets", "{}")]["files"]
+            == plans[("bootstrap", "{}")]["files"]
+        )
         # Distinct build / release options yield distinct reviewed plans.
         gnomad_41_plan = plans[("gnomad", '{"release": "4.1"}')]
         assert (

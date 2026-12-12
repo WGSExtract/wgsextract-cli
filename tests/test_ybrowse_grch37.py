@@ -12,7 +12,6 @@ from tests.htslib_helpers import needs_htslib, run_wgsextract, sam_to_bam, write
 from tests.test_ybrowse import mini_snapshot
 from wgsextract_cli.core import ybrowse, ybrowse_grch37
 from wgsextract_cli.core.config import settings
-from wgsextract_cli.core.network_policy import DownloadRequired
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.core.y_liftover import YLiftOver
 
@@ -227,14 +226,20 @@ def test_issue_1186_grch37_targeted_call_annotates_lifted_markers(
 
 @needs_htslib
 def test_issue_1186_missing_chain_needs_download_and_installs_nothing(tmp_path):
+    """#2609: the chain comes from the reference bootstrap, never a download."""
     library = tmp_path / "library"
     ybrowse.install_snapshot(library, mini_snapshot(tmp_path / "mini.vcf", ROWS))
-    with pytest.raises(DownloadRequired, match="GRCh38_to_GRCh37.chain.gz.*--download"):
+    with pytest.raises(
+        WGSExtractError, match="GRCh38_to_GRCh37.chain.gz.*ref bootstrap"
+    ):
         run_wgsextract("ref", "ybrowse", "--install", "--grch37", "--ref", str(library))
-    # A library copy that isn't Ensembl's pinned chain is refused, not used.
+    assert (
+        ybrowse_grch37.library_chain(library) == library / "GRCh38_to_GRCh37.chain.gz"
+    )
+    # A library copy that isn't the bootstrap's pinned chain is refused, not used.
     ybrowse_grch37.library_chain(library).write_text(CHAIN, encoding="utf-8")
-    with pytest.raises(WGSExtractError, match="not Ensembl's pinned"):
-        ybrowse_grch37.lift_chain(library, None, download=True)
+    with pytest.raises(WGSExtractError, match="no pinned GRCh38_to_GRCh37"):
+        ybrowse_grch37.lift_chain(library, None)
     assert not (library / "ybrowse" / "hg19").exists()
     with pytest.raises(WGSExtractError, match="No GRCh37 yBrowse resource"):
         ybrowse_grch37.installed_grch37(library)

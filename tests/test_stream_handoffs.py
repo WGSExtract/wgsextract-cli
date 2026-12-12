@@ -152,8 +152,8 @@ def test_1125_failed_gpu_call_preserves_the_entire_callset(
     region = "chr1:900-1100"
     options = ("--reference-evidence", "gvcf", "--threads", "1")
     names = (
-        "clair3.vcf.gz", "clair3.vcf.gz.tbi",
-        "clair3.g.vcf.gz", "clair3.g.vcf.gz.tbi",
+        "s_snp.indel.clair3.vcf.gz", "s_snp.indel.clair3.vcf.gz.tbi",
+        "s_snp.indel.clair3.g.vcf.gz", "s_snp.indel.clair3.g.vcf.gz.tbi",
     )  # fmt: skip
     paths = [clair3_gpu.out / name for name in names]
     with atomic_output_mode(True):
@@ -185,10 +185,10 @@ def test_1125_callset_replacement_does_not_expose_new_private_indexes(
     model = make_model(tmp_path, "my_r1041_model")
     options = ("--reference-evidence", "gvcf", "--threads", "1")
     gpu_call(clair3_gpu, model, *options)
-    for name in ("clair3.vcf.gz", "clair3.g.vcf.gz"):
+    for name in ("s_snp.indel.clair3.vcf.gz", "s_snp.indel.clair3.g.vcf.gz"):
         path = clair3_gpu.out / name
         path.chmod(0o600)
         path.with_name(name + ".tbi").unlink()
     gpu_call(clair3_gpu, model, *options)
-    for name in ("clair3.vcf.gz", "clair3.g.vcf.gz"):
+    for name in ("s_snp.indel.clair3.vcf.gz", "s_snp.indel.clair3.g.vcf.gz"):
         assert (clair3_gpu.out / (name + ".tbi")).stat().st_mode & 0o077 == 0

@@ -17,27 +17,36 @@ or convert a nucleotide call into a vendor insertion/deletion code.
 
 ## Reference requirements
 
-Only the CHM13v2.0 analysis set with **original chrM and masked chrY PARs** is
-supported. The unmasked-Y and masked-Y/rCRS analysis sets are different reference
-variants and are rejected. The packaged manifest records all 25 primary sequence
-lengths and MD5s, the reference/index hashes, and the published PAR intervals.
+CHM13v2.0 with its **original chrM** is supported in two forms: the analysis
+set with masked chrY PARs (`chm13v2.0_maskedY.fa.gz`) and the official release
+with unmasked chrY PARs (`chm13v2.0.fa.gz`, #2609). Their sequences differ only
+in chrY's PARs. chrY PAR sites are never called on either; PAR genotypes come
+from chrX. The unmasked release's chrY PARs are HG002's own Y sequence, not a
+copy of chrX's, so each PAR read aligns to whichever copy its haplotype
+matches. In a male the two alleles of a heterozygous PAR site split between
+chrX and chrY, and chrX alone would call it homozygous: on one 30x sample a
+fifth of chrX PAR calls disagreed with GRCh37. On the unmasked release chrX
+PAR sites are therefore no-calls (reason `unmasked_chrY_PAR`); use the masked-Y
+set for PAR genotypes.
+The masked-Y/rCRS set (rCRS chrM) and earlier CHM13 builds with another chrY
+are rejected. The packaged manifest records all 25 primary sequence lengths and
+MD5s, both accepted chrY MD5s, the reference/index hashes, and the published PAR
+intervals.
 
 The FASTA must already be indexed. Equivalent FASTA encodings are checked through
 their actual indexed sequences, not a filename or a stale sequence dictionary.
 BAM/CRAM input must carry matching primary `@SQ` names, lengths and `M5`
-signatures; missing signatures cannot establish which reference variant was used.
+signatures, with the same chrY as the FASTA; missing signatures cannot
+establish which reference variant was used.
 VCF input is normalized to the reference's chromosome names, checked against any
 declared contig signatures, and every observed REF is checked against the actual
 FASTA before projection.
 
-The complete installed marker-template union and the installed
-`hg18ToHg19.over.chain.gz` and `hg38ToHg19.over.chain.gz` are required: they
-place the NCBI36 (FTDNA_V1_Affy) and GRCh38 (FTDNA's Y files) templates'
-markers on GRCh37. Among same-named chains in the searched folders, the copy
-with UCSC's pinned SHA-256 is used; any other copy is used only when no pinned
-one is found, with a warning, and then the site-map union check can fail with
-"Installed templates differ". No tools, templates or chains are
-installed by this path. Custom `--ref-vcf-tab` and `--ploidy-file` overrides are
+Marker IDs for the site map's GRCh37 sites come from reference bootstrap v1's
+GRCh37 all-sites target (`microarray/all_sites/All_SNPs_GRCh37_chr.tab.gz`)
+and the AADR 1240K panel; no chain is read to name them. A map site neither
+names is left out of the run. No tools, templates or chains are installed by
+this path. Custom `--ref-vcf-tab` and `--ploidy-file` overrides are
 not supported for CHM13.
 
 ## Calls and diagnostics
@@ -114,7 +123,8 @@ near other variants or at low coverage.
 
 Ploidy must be consistent across the full flanked interval. Female chrY,
 masked male chrY PARs, intervals crossing PAR boundaries or the mitochondrial
-origin, and missing reference flanks are no-calls. Male non-PAR chrX/chrY and
+origin, and missing reference flanks are no-calls. On the unmasked-Y release,
+chrX PAR probes are no-calls too, as its chrX PAR SNPs are. Male non-PAR chrX/chrY and
 chrM are haploid; male chrX PARs and female chrX are diploid. As in existing
 SNP calling, unclassified sex defaults to female ploidy.
 
@@ -157,10 +167,13 @@ disagree on which chrM it is (rCRS or CHM13) is refused before calling.
 ## Regeneration
 
 `scripts/build_microarray_chm13_map.py --help` documents the developer generator.
-It requires the complete marker-only templates, direct and reciprocal chains,
-the pinned `hg18ToHg19` and `hg38ToHg19` lifts (in the `--chains` folder),
-the independent GRCh38 cross-check chains, indexed source/native references with
-sequence dictionaries, and the published CHM13 PAR BED.
+It requires the complete marker-only templates (reference bootstrap v1's, on
+their native builds), the T2T direct and reciprocal chains, the Ensembl
+`NCBI36_to_GRCh37` and `GRCh38_to_GRCh37` lifts and the Ensembl GRCh37↔GRCh38
+cross-check chains (all in the `--chains` folder, as the bootstrap ships them),
+indexed source/native references with sequence dictionaries (the masked-Y set,
+plus the unmasked official release to record its chrY), and the published
+CHM13 PAR BED.
 
 The runtime asset is bounded delta-encoded arrays plus a JSON manifest and its
 SHA256 sidecar. The independent GRCh38 eligibility
@@ -170,11 +183,14 @@ authoritative when the GRCh38 route disagrees.
 The v2 map covers every CombinedKit v5 template (`CHM13_V2_FORMATS` in
 `core/microarray/targets.py`), including the merged 23andMe v4 (v4a–c) and
 FTDNA v2 (v2a–d) layouts, letter-named variants, FTDNA's GRCh38 Y files (lifted
-with `hg38ToHg19`), tellmeGen, Genera, MTHFR Genetics, meuDNA and SelfDecode
-(GRCh38, as SelfDecode delivers it, also lifted with `hg38ToHg19`; its MT keeps
-its rCRS positions). Its union contains 2,991,108 sites (2,529,911 template
-sites plus the pinned AADR union); the sites v1 had keep identical projections.
-Its compact payload is 7,016,828 compressed / 17,295,163 decoded bytes. The map
+with Ensembl `GRCh38_to_GRCh37`), tellmeGen, Genera, MTHFR Genetics, meuDNA and
+SelfDecode (GRCh38, as SelfDecode delivers it, lifted the same way; its MT keeps
+its rCRS positions). FTDNA v1 and 23andMe v2 are lifted from Build 36 with
+Ensembl `NCBI36_to_GRCh37`. Its union contains 2,991,181 sites (2,531,149
+template sites plus the pinned AADR union). Its compact payload is 7,017,278
+compressed / 17,295,623 decoded bytes. The map was rebuilt for reference
+bootstrap v1 (#2609), which replaced the UCSC lifts with Ensembl's and moved
+23andMe v2 to Build 36: 73 more sites than before. The map
 was rebuilt when SelfDecode's template moved from GRCh37 to GRCh38: 1,480
 earlier SelfDecode-only sites left it, 940 of them MT positions the GRCh37
 export had placed on hg19's Yoruba chrM rather than the rCRS.
@@ -183,9 +199,10 @@ export had placed on hg19's Yoruba chrM rather than the rCRS.
 |---|---:|---:|---:|
 | v1 (pre-v5 templates) | 2,862,500 | 6,802,944 | 16,621,310 |
 | v2 (CombinedKit v5) | 2,991,108 | 7,016,828 | 17,295,163 |
+| v2, bootstrap v1 (Ensembl lifts) | 2,991,181 | 7,017,278 | 17,295,623 |
 
 Runtime limits are 7 MiB (7,340,032) compressed, 17 MiB (17,825,792) decoded
-and 3,000,000 rows, so v2 has about 8,900 rows of headroom: the next template
+and 3,000,000 rows, so v2 has about 8,800 rows of headroom: the next template
 that adds many new markers will need these budgets raised. Changing these
 measured budgets requires an explicit asset update, not a writable cache or an
 automatic download. A template added to `_FORMATS` after `CHM13_V2_FORMATS`
@@ -194,16 +211,15 @@ map is rebuilt with it.
 
 ### Derived caches
 
-Runs reuse decoded site-map columns, the validated marker-ID union, and indexed
-native targets under `microarray/chm13/` in the configured reference library.
+Runs reuse decoded site-map columns under `microarray/chm13/` in the
+configured reference library; marker IDs and native targets are read or
+written per run.
 The packaged assets are never modified: their SHA256 checks still run before
 using cached columns. Derived files have checksums and are published under
 builder locks; missing, truncated, or corrupt files are rebuilt.
 
-Keys include the catalogue manifest/reference profile, builder version, and
-template/chain/AADR file paths, sizes, and modification times. Target keys also
-include chromosome aliases and the selected native regions. Changing these
-inputs invalidates the corresponding cache. These files are disposable; delete
+Keys include the catalogue manifest/reference profile and builder version.
+Changing these inputs invalidates the cache. These files are disposable; delete
 `microarray/chm13/` to reclaim them or force a rebuild. Without a configured
 reference library, setup remains uncached. An explicit `--ref` FASTA never
 chooses the cache location. Unwritable caches also fall back to uncached setup

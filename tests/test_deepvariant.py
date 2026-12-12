@@ -38,12 +38,7 @@ from tests.htslib_helpers import (
 from tests.prepared_data import cacheable_tool, copy_prepared, prepared_files
 from wgsextract_cli import api
 from wgsextract_cli.commands.vcf import deepvariant
-from wgsextract_cli.core import (
-    containers,
-    dataless_io,
-    native_deepvariant,
-    parabricks,
-)
+from wgsextract_cli.core import containers, native_deepvariant, parabricks
 from wgsextract_cli.core.alignment import memory as alignment_memory
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.reference_evidence import (
@@ -56,7 +51,6 @@ from wgsextract_cli.core.utils import (
 )
 from wgsextract_cli.core.variant_confidence import Thresholds
 
-HOST_PLATFORM = sys.platform
 # Found before a test replaces PATH.
 CORE_TOOLS = {tool: shutil.which(tool) for tool in ("samtools", "bcftools", "tabix")}
 STAGES = ["make_examples", "call_variants", "postprocess_variants"]
@@ -127,8 +121,6 @@ def arm64(dv, monkeypatch):
 def apple(dv, monkeypatch):
     """An Apple Silicon Mac: Docker Desktop's Linux VM is aarch64, and only
     Google's amd64 image is pulled."""
-    # The backend is simulated; filesystem reads use the real host's I/O policy.
-    monkeypatch.setattr(dataless_io, "sys", SimpleNamespace(platform=HOST_PLATFORM))
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(deepvariant.platform, "machine", lambda: "arm64")
     dv.docker.set(arch="aarch64")
@@ -152,7 +144,7 @@ def test_963_par_free_haploid_calls_do_not_pass_an_empty_par_bed(dv, contig, bou
     call(dv, *(["--region", contig] if bounded else []))
     calls = [
         (*row[:-1], row[-1].replace("|", "/"))
-        for row in vcf_calls(dv.out / "deepvariant.vcf.gz")
+        for row in vcf_calls(dv.out / "s_snp.indel.deepvariant.vcf.gz")
     ]
     assert calls == dv.sample.calls
     plan = dv.deepvariant.runs("run_deepvariant")[-1]["opts"]
@@ -291,8 +283,11 @@ def test_the_image_calls_reads_from_folders_it_mounts(dv):
         dv, "--model-type", "WES", "--checkpoint", str(model), "-r", "chr1", reads=reads
     )
 
-    assert vcf_calls(dv.out / "deepvariant.vcf.gz") == dv.sample.calls
-    assert visible(dv.out) == ["deepvariant.vcf.gz", "deepvariant.vcf.gz.tbi"]
+    assert vcf_calls(dv.out / "s_snp.indel.deepvariant.vcf.gz") == dv.sample.calls
+    assert visible(dv.out) == [
+        "s_snp.indel.deepvariant.vcf.gz",
+        "s_snp.indel.deepvariant.vcf.gz.tbi",
+    ]
     assert not (dv.out / deepvariant.WORK_DIRECTORY).exists()
     flags = dv_flags(dv)
     # contract: the chosen model, checkpoint, region and one shard per thread.
@@ -308,7 +303,7 @@ def test_local_run_deepvariant_runs_without_docker_our_python_or_stdin(
     monkeypatch.setenv("PYTHONPATH", str(dv.tmp / "our-site-packages"))
     clear_tool_caches()
     call(dv)
-    assert vcf_calls(dv.out / "deepvariant.vcf.gz") == dv.sample.calls
+    assert vcf_calls(dv.out / "s_snp.indel.deepvariant.vcf.gz") == dv.sample.calls
     assert dv.docker.runs() == []
     assert dv.deepvariant.stages() == STAGES
     assert "regions" not in dv_flags(dv)

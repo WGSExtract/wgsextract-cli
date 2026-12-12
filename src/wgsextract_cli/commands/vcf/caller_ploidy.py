@@ -327,8 +327,15 @@ def call_partitioned(
     active = {i.ploidy for i in intervals if i.ploidy}
     if not active:
         raise WGSExtractError("The sex/ploidy policy excludes every requested base.")
-    output = Path(setup.outdir, f"{name}.vcf.gz")
-    out_gvcf = Path(setup.outdir, f"{name}.g.vcf.gz")
+    from ._naming import vcf_output_name
+
+    output = Path(
+        setup.outdir, vcf_output_name(params.input, ("snp", "indel"), caller=name)
+    )
+    out_gvcf = Path(
+        setup.outdir,
+        vcf_output_name(params.input, ("snp", "indel"), caller=name, gvcf=True),
+    )
     provenance = (
         caller_provenance(
             gvcf.engine,
@@ -425,7 +432,7 @@ def call_partitioned(
                     "-Oz",
                     "-o",
                     bounded,
-                    str(part / f"{name}.vcf.gz"),
+                    str(part / output.name),
                 ]
             )
             ensure_vcf_indexed(bounded)

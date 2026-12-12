@@ -7,8 +7,10 @@ import re
 import shutil
 import sys
 import tempfile
+from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -17,16 +19,17 @@ from tests.fake_tool_launchers import expose_tool_fakes, require_bare_name_fakes
 from tests.fakes.clair3 import FakeClair3
 from tests.fakes.docker import FakeDocker
 from tests.fakes.gpu import fake_image_torch, fake_nvidia_smi, set_gpus
-from tests.fakes.pixi import fake_pixi as fake_pixi
+from tests.fakes.in_process_callers import install_in_process_caller_fakes
+from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
 from tests.htslib_helpers import (
     caller_output_names,
     needs_tools,
     require_runnable,
-    run_wgsextract,
     snp_sample,
     vcf_calls,
 )
-from wgsextract_cli.cli.parser import build_parser
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from wgsextract_cli.cli.parser import build_parser, parse_args
 from wgsextract_cli.cli.platform_support import verify_platform_support
 from wgsextract_cli.commands.vcf import clair3, clair3_models
 from wgsextract_cli.core.dependencies import clear_tool_caches
@@ -36,6 +39,24 @@ from wgsextract_cli.core.utils import (
     WGSExtractError,
     run_command,
 )
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@pytest.fixture(autouse=True)
+def _fast_caller_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_in_process_caller_fakes(monkeypatch)
+
+
+@cache
+def _cli_parser() -> tuple[Any, Any]:
+    return build_parser(lazy=True)
+
+
+def run_wgsextract(*argv: str) -> None:
+    args, _ = parse_args(*_cli_parser(), list(argv))
+    args.func(args)
+
 
 # Found before fake_pixi replaces PATH.
 CORE_TOOLS = {
@@ -248,11 +269,14 @@ def test_clair3_calls_the_region_for_the_reads_sample(
         "--outdir", str(outdir), "--model", str(model), "-r", "chr1:900-1100",
     )  # fmt: skip
 
-    vcf = outdir / "clair3.vcf.gz"
+    vcf = outdir / "s_snp.indel.clair3.vcf.gz"
     assert vcf_calls(vcf) == reads.calls[:1]
     samples = run_command(["bcftools", "query", "-l", str(vcf)], capture_output=True)
     assert samples.stdout.split() == ["HG002"]
-    assert caller_output_names(outdir) == ["clair3.vcf.gz", "clair3.vcf.gz.tbi"]
+    assert caller_output_names(outdir) == [
+        "s_snp.indel.clair3.vcf.gz",
+        "s_snp.indel.clair3.vcf.gz.tbi",
+    ]
     (run,) = fake_clair3.runs()
     assert run["bed"] == "chr1\t899\t1100\n"
     # contract: Nanopore reads called with the chosen model.
@@ -302,10 +326,11 @@ def test_clair3_reads_cram_31(
     (run,) = fake_clair3.runs()
     assert run["cram_version"] == ([3, 0] if staged else [3, int(version[-1])])
     assert ("Transcoding CRAM" in caplog.text) == staged
-    assert vcf_calls(outdir / "clair3.vcf.gz") == reads.calls[:1]
+    expected_vcf = f"v{version}_snp.indel.clair3.vcf.gz"
+    assert vcf_calls(outdir / expected_vcf) == reads.calls[:1]
     assert caller_output_names(outdir) == [
-        "clair3.vcf.gz",
-        "clair3.vcf.gz.tbi",
+        expected_vcf,
+        f"{expected_vcf}.tbi",
     ]
     assert Path(cram).read_bytes() == before
 
@@ -332,13 +357,18 @@ def test_clair3_calls_from_paths_with_spaces(
         "--outdir", str(outdir), "--model", str(model), "-r", "chr1:900-1100",
     )  # fmt: skip
 
-    assert vcf_calls(outdir / "clair3.vcf.gz") == reads.calls[:1]
+    expected_vcf = (
+        "my reads_snp.indel.clair3.vcf.gz"
+        if reads_format == "cram"
+        else "s_snp.indel.clair3.vcf.gz"
+    )
+    assert vcf_calls(outdir / expected_vcf) == reads.calls[:1]
     assert caller_output_names(outdir) == [
-        "clair3.vcf.gz",
-        "clair3.vcf.gz.tbi",
+        expected_vcf,
+        f"{expected_vcf}.tbi",
     ]
     # The header names the user's files, not Clair3's deleted links (#633).
-    header = header_lines(outdir / "clair3.vcf.gz")
+    header = header_lines(outdir / expected_vcf)
     assert f"##reference={reads.ref}" in header
     (cmdline,) = [line for line in header if line.startswith("##cmdline=")]
     for option in (f"--bam_fn={source}", f"--ref_fn={reads.ref}",
@@ -370,7 +400,7 @@ def test_clair3_model_given_as_dot_or_dotdot(
         "--outdir", str(outdir), "--model", relative, "-r", "chr1:900-1100",
     )  # fmt: skip
 
-    assert vcf_calls(outdir / "clair3.vcf.gz") == reads.calls[:1]
+    assert vcf_calls(outdir / "s_snp.indel.clair3.vcf.gz") == reads.calls[:1]
     (run,) = fake_clair3.runs()
     assert Path(run["opts"]["model_path"]).name == "my_r1041_model"
     assert run["model"] == str(model.resolve())
@@ -400,7 +430,7 @@ def test_clair3_links_go_in_the_configured_temp_directory(
     run_wgsextract(*args, "--input", reads.bam, "--outdir", str(tmp_path / "out"))
     (run,) = fake_clair3.runs()
     assert run["opts"]["bam_fn"].startswith(str(chosen))
-    assert vcf_calls(tmp_path / "out" / "clair3.vcf.gz") == reads.calls[:1]
+    assert vcf_calls(tmp_path / "out" / "s_snp.indel.clair3.vcf.gz") == reads.calls[:1]
 
     plain = snp_sample(tmp_path, DORADO_RG)
     run_wgsextract(
@@ -408,7 +438,7 @@ def test_clair3_links_go_in_the_configured_temp_directory(
         "-r", "chr1:900-1100", "--input", plain.bam,
         "--outdir", str(tmp_path / "o3"),
     )  # fmt: skip
-    assert vcf_calls(tmp_path / "o3" / "clair3.vcf.gz") == plain.calls[:1]
+    assert vcf_calls(tmp_path / "o3" / "s_snp.indel.clair3.vcf.gz") == plain.calls[:1]
 
     monkeypatch.setitem(clair3.settings, "temp_directory", str(spaced))
     with pytest.raises(WGSExtractError, match="temp_directory"):
@@ -592,12 +622,14 @@ def test_gpu_calls_in_hkus_gpu_image_from_paths_with_spaces(tmp_path, clair3_gpu
     gpu_call(clair3_gpu, model, "--threads", "2", reads=reads)
 
     outdir = clair3_gpu.out
-    assert vcf_calls(outdir / "clair3.vcf.gz") == reads.calls[:1]
+    assert vcf_calls(outdir / "s_snp.indel.clair3.vcf.gz") == reads.calls[:1]
     assert caller_output_names(outdir) == [
-        "clair3.vcf.gz",
-        "clair3.vcf.gz.tbi",
+        "s_snp.indel.clair3.vcf.gz",
+        "s_snp.indel.clair3.vcf.gz.tbi",
     ]
-    assert f"##reference={reads.ref}" in header_lines(outdir / "clair3.vcf.gz")
+    assert f"##reference={reads.ref}" in header_lines(
+        outdir / "s_snp.indel.clair3.vcf.gz"
+    )
     (run,) = clair3_gpu.clair3.runs()
     # contract: Clair3's networks run on the GPU, with the chosen model.
     assert (run["opts"]["use_gpu"], run["model"]) == ("True", str(model.resolve()))
@@ -620,7 +652,10 @@ def test_gpu_mounts_model_weights_linked_from_elsewhere(tmp_path, clair3_gpu):
         (linked / name).symlink_to(model / name)
     gpu_call(clair3_gpu, linked)
 
-    assert vcf_calls(clair3_gpu.out / "clair3.vcf.gz") == clair3_gpu.reads.calls[:1]
+    assert (
+        vcf_calls(clair3_gpu.out / "s_snp.indel.clair3.vcf.gz")
+        == clair3_gpu.reads.calls[:1]
+    )
 
 
 @needs_tools("samtools", "bcftools", "tabix")
@@ -639,7 +674,10 @@ def test_custom_gpu_image_tag_doesnt_decide_its_clair3_version(
 
     (run,) = clair3_gpu.clair3.runs()
     assert run["cram_version"] == [3, 0]
-    assert vcf_calls(clair3_gpu.out / "clair3.vcf.gz") == clair3_gpu.reads.calls[:1]
+    assert (
+        vcf_calls(clair3_gpu.out / "reads_snp.indel.clair3.vcf.gz")
+        == clair3_gpu.reads.calls[:1]
+    )
     assert {c["image"] for c in clair3_containers(clair3_gpu)} == {image}
 
 
@@ -653,7 +691,10 @@ def test_gpu_skips_gpus_that_report_no_free_memory(tmp_path, clair3_gpu):
     (run,) = clair3_gpu.clair3.runs()
     # contract: Clair3's --device picks the GPUs its workers start on.
     assert run["opts"]["device"] == "cuda:1"
-    assert vcf_calls(clair3_gpu.out / "clair3.vcf.gz") == clair3_gpu.reads.calls[:1]
+    assert (
+        vcf_calls(clair3_gpu.out / "s_snp.indel.clair3.vcf.gz")
+        == clair3_gpu.reads.calls[:1]
+    )
 
 
 @needs_tools("samtools", "bcftools", "tabix")
@@ -706,10 +747,13 @@ def test_gpu_refuses_before_calling_when_its_tensors_wont_fit(
     ):
         gpu_call(clair3_gpu, model)
     assert clair3_gpu.clair3.runs() == []
-    assert not (clair3_gpu.out / "clair3.vcf.gz").exists()
+    assert not (clair3_gpu.out / "s_snp.indel.clair3.vcf.gz").exists()
 
     gpu_call(clair3_gpu, model, "--no-preflight")
-    assert vcf_calls(clair3_gpu.out / "clair3.vcf.gz") == clair3_gpu.reads.calls[:1]
+    assert (
+        vcf_calls(clair3_gpu.out / "s_snp.indel.clair3.vcf.gz")
+        == clair3_gpu.reads.calls[:1]
+    )
     assert "Preflight disk   LOW" in caplog.text
 
 
@@ -794,7 +838,7 @@ def test_clair3_states_its_host_requirement_and_only_warns_short_of_ram(
         caplog.text,
     )
     assert clair3_gpu.clair3.runs()
-    assert (clair3_gpu.out / "clair3.vcf.gz").is_file()
+    assert (clair3_gpu.out / "s_snp.indel.clair3.vcf.gz").is_file()
 
 
 @needs_tools("samtools", "bcftools", "tabix")

@@ -191,6 +191,9 @@ def test_chm13_microarray_exports_its_grch37_genotype_table(tmp_path, monkeypatc
         ),
     )  # fmt: skip
     monkeypatch.setattr(chm13, "run_chm13", lambda *_a, **_k: kit)
+    from wgsextract_cli.core.constants import BOOTSTRAP_VERSION
+
+    (tmp_path / f".bootstrap-{BOOTSTRAP_VERSION}").write_text("ok\n", encoding="utf-8")
     microarray.run(
         argparse.Namespace(
             input=str(bam), ref=str(tmp_path), formats="23andme_v5", threads="1",
@@ -210,7 +213,7 @@ def test_microarray_format_names_formats(capsys):
 
     with pytest.raises(SystemExit):
         build_parser()[0].parse_args(["microarray", "--format", "23andme_v5"])
-    assert "pick vendor kits with --formats" in capsys.readouterr().err
+    assert "pick vendor formats with --formats" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(

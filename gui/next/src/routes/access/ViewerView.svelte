@@ -37,6 +37,8 @@
   const indexHref = $derived(toolTaskHref("sort-index", { op: format === "VCF" ? "vcf/index" : "reads/index" }));
   let frame = $state<HTMLIFrameElement>();
   let frameHeight = $state(420);
+  let windowMinHeight = $state(420);
+  const viewerHeight = $derived(Math.max(frameHeight, windowMinHeight));
   let result = $state.raw<ViewerResult>();
   let labels = $state.raw<ViewerLabels>();
   let current = true;
@@ -134,6 +136,7 @@
       controls = { locus, label, placeholder };
       position = locus;
       lastPosition = locus;
+      send({ type: "genomeViewerViewportHeight", height: windowMinHeight });
     } else if (type === "genomeViewerLocus" && typeof locus === "string") {
       position = locus;
       lastPosition = locus;
@@ -196,10 +199,17 @@
         void load();
       }
     };
+    const updateMinHeight = () => {
+      windowMinHeight = Math.max(360, window.innerHeight - 210);
+      send({ type: "genomeViewerViewportHeight", height: windowMinHeight });
+    };
+    updateMinHeight();
+    window.addEventListener("resize", updateMinHeight);
     window.addEventListener("pagehide", unload);
     window.addEventListener("pageshow", reload);
     void load();
     return () => {
+      window.removeEventListener("resize", updateMinHeight);
       window.removeEventListener("pagehide", unload);
       window.removeEventListener("pageshow", reload);
       unload();
@@ -211,7 +221,7 @@
 
 <section class="scoped-viewer" aria-labelledby="viewer-title">
   <div class="viewer-toolbar">
-    <h1 id="viewer-title">{t.title}</h1>
+    <h1 id="viewer-title" title={labels?.strings.limits}>{t.title}</h1>
     {#if session}
       <label class="visually-hidden" for="viewer-preset">{t.presets}</label>
       <select id="viewer-preset" onchange={choosePreset}>
@@ -271,6 +281,15 @@
           onclick={() => send({ type: "genomeViewerZoom", direction: "out" })}
         >
           −
+        </button>
+        <button
+          class="quiet"
+          type="button"
+          title={labels?.strings.snapshotTooltip}
+          disabled={!controls}
+          onclick={() => send({ type: "genomeViewerSnapshot" })}
+        >
+          {labels?.strings.snapshot ?? "Snapshot"}
         </button>
       </form>
     {/if}
@@ -376,8 +395,8 @@
         bind:this={frame}
         src="/viewer/context"
         title={t.title}
-        style:height={`${frameHeight}px`}
-        sandbox="allow-scripts allow-same-origin"
+        style:height={`${viewerHeight}px`}
+        sandbox="allow-scripts allow-same-origin allow-downloads"
       ></iframe>
     {/key}
   {/if}

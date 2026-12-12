@@ -15,8 +15,9 @@ import hashlib
 import zlib
 from pathlib import Path
 
-from wgsextract_cli.core.bgzf import is_bgzf
+from wgsextract_cli.core.bgzf import is_bgzf_stream
 from wgsextract_cli.core.chromosomes import strip_chr_prefix
+from wgsextract_cli.core.online_only import fasta_body_read
 from wgsextract_cli.core.operation_signals import checkpoint
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_files import match_chromosome_name
@@ -328,11 +329,16 @@ def analyze_dfasta_file(
         fai_main = dict(reader.main_contigs)
         fai_insertions = dict(reader.insertion_index)
 
-    try:
-        bgzf_ok = is_bgzf(str(target)) if compressed else False
-    except WGSExtractError:
-        bgzf_ok = False
-    idx_state = _index_state(target, compressed)
+    bgzf_ok = False
+    if compressed:
+        try:
+            with fasta_body_read(target, sample=True), target.open("rb") as probe:
+                bgzf_ok = is_bgzf_stream(probe)
+        except OSError:
+            pass
+    idx_state = (
+        _index_state(target, bgzf_ok) if not compressed or bgzf_ok else "missing"
+    )
 
     format_version = meta.get("format") or None
     assembly_type = meta.get("assembly_type") or None
@@ -363,7 +369,7 @@ def analyze_dfasta_file(
             ins_count = 0
             cur_main: str | None = None
             try:
-                with open_text_maybe_gz(target) as handle:
+                with open_text_maybe_gz(target, sample=True) as handle:
                     for lineno, line in enumerate(handle, start=1):
                         if lineno & 0xFFFF == 0:
                             checkpoint()
@@ -482,7 +488,7 @@ def analyze_dfasta_file(
         active_ins = None
 
     try:
-        with open_text_maybe_gz(target) as handle:
+        with open_text_maybe_gz(target, sample=True) as handle:
             for lineno, raw_line in enumerate(handle, start=1):
                 if lineno & 0xFFFF == 0:
                     checkpoint()

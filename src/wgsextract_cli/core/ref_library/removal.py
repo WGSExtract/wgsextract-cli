@@ -96,15 +96,15 @@ def aadr_paths(reflib: str) -> list[Path]:
 
 def ybrowse_paths(reflib: str) -> list[Path]:
     """Every installed snapshot, with the pointer to the current one, the
-    GRCh37 sites lifted from them and the chain they were lifted with."""
-    from wgsextract_cli.core.ybrowse_grch37 import chain_staging_paths, library_chain
+    GRCh37 sites lifted from them and any chain an older release downloaded
+    for them (the bootstrap's chain stays)."""
+    from wgsextract_cli.core.ybrowse_grch37 import legacy_chain_paths
 
     root = Path(reflib, "ybrowse")
     return [
         root / "hg38",
         root / "hg19",
-        library_chain(Path(reflib)),
-        *chain_staging_paths(Path(reflib)),
+        *legacy_chain_paths(Path(reflib)),
     ]
 
 

@@ -9,7 +9,9 @@ import random
 import shutil
 import time
 from argparse import Namespace
+from functools import cache
 from pathlib import Path
+from typing import Any
 
 import psutil
 import pytest
@@ -17,20 +19,39 @@ import pytest
 from tests.disk_volumes import GIB, Volumes
 from tests.fake_tool_launchers import require_bare_name_fakes
 from tests.fakes.gatk import FakeGatk
+from tests.fakes.in_process_callers import install_in_process_caller_fakes
 from tests.htslib_helpers import (
     caller_output_names,
     needs_tools,
     require_runnable,
-    run_wgsextract,
     sam_to_bam,
     vcf_calls,
     write_fasta,
 )
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from wgsextract_cli.cli.parser import build_parser, parse_args
 from wgsextract_cli.commands.vcf import callers, gatk_scatter
 from wgsextract_cli.core import paths, resource_estimates
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 from wgsextract_cli.main import main
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@pytest.fixture(autouse=True)
+def _fast_caller_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_in_process_caller_fakes(monkeypatch)
+
+
+@cache
+def _cli_parser() -> tuple[Any, Any]:
+    return build_parser(lazy=True)
+
+
+def run_wgsextract(*argv: str) -> None:
+    args, _ = parse_args(*_cli_parser(), list(argv))
+    args.func(args)
 
 
 def _reference(tmp_path):
@@ -187,7 +208,7 @@ def test_scatter_gathers_shards_in_reference_order(
     result, log = _scatter(capsys, ultima, tmp_path, "--threads", "2", *temp)
 
     assert result["status"] == "ok", result["error"]
-    output = tmp_path / "out" / "gatk.vcf.gz"
+    output = tmp_path / "out" / "ultima_snp.indel.gatk.vcf.gz"
     assert vcf_calls(output) == ultima.calls
     assert vcf_calls(output, "chr1") == ultima.calls[1:]  # the index is current
     assert "can change annotations and genotypes" in log
@@ -199,11 +220,13 @@ def test_scatter_gathers_shards_in_reference_order(
         assert argv[argv.index("--native-pair-hmm-threads") + 1] == "1"
         assert argv[argv.index("--flow-mode") + 1] == "ADVANCED"
     assert caller_output_names(output.parent) == [
-        "gatk.vcf.gz",
-        "gatk.vcf.gz.tbi",
         "manifests",
+        "ultima_snp.indel.gatk.vcf.gz",
+        "ultima_snp.indel.gatk.vcf.gz.tbi",
     ]
-    assert (output.parent / "manifests" / "gatk.vcf.manifest.json").is_file()
+    assert (
+        output.parent / "manifests" / "ultima_snp.indel.gatk.vcf.manifest.json"
+    ).is_file()
     assert list(scratch.iterdir()) == []
 
 
@@ -254,10 +277,15 @@ def test_1125_scattered_ultima_whole_contig_cram_matches_bam(
     assert "Reading indexed CRAM directly" in caplog.text
     bodies = [
         run_command(
-            ["bcftools", "view", "-H", tmp_path / mode / "gatk.vcf.gz"],
+            [
+                "bcftools",
+                "view",
+                "-H",
+                tmp_path / mode / f"{base}_snp.indel.gatk.vcf.gz",
+            ],
             capture_output=True,
         ).stdout
-        for mode in ("staged", "direct")
+        for mode, base in (("staged", "staged"), ("direct", "ultima"))
     ]
     assert bodies[0] and bodies[0] == bodies[1]
 
@@ -265,7 +293,7 @@ def test_1125_scattered_ultima_whole_contig_cram_matches_bam(
 def test_scatter_that_fits_one_worker_runs_one_gatk(ultima, gatk, tmp_path, capsys):
     result, log = _scatter(capsys, ultima, tmp_path, "--threads", "1")
     assert result["status"] == "ok", result["error"]
-    assert vcf_calls(tmp_path / "out" / "gatk.vcf.gz") == ultima.calls
+    assert vcf_calls(tmp_path / "out" / "ultima_snp.indel.gatk.vcf.gz") == ultima.calls
     assert len(gatk.runs()) == 1
     assert "using the unscattered path" in log
 
@@ -284,7 +312,7 @@ def test_worker_failure_stops_peers_and_preserves_existing_output(
     """chr1's worker and its Java child are stopped when chr2's fails; the
     previous VCF and index stay, and nothing is gathered."""
     gatk.set(on_contig={"chr2": "fail", "chr1": "hang"})
-    output = tmp_path / "out" / "gatk.vcf.gz"
+    output = tmp_path / "out" / "ultima_snp.indel.gatk.vcf.gz"
     output.parent.mkdir()
     output.write_text("existing output", encoding="utf-8")
     Path(f"{output}.tbi").write_text("existing index", encoding="utf-8")
@@ -310,7 +338,7 @@ def test_gatk_scatter_rejects_gpu_before_any_work(gatk, tmp_path):
 def test_atomic_scatter_publishes_an_index_of_the_new_vcf(
     ultima, gatk, tmp_path, capsys
 ):
-    output = tmp_path / "out" / "gatk.vcf.gz"
+    output = tmp_path / "out" / "ultima_snp.indel.gatk.vcf.gz"
     output.parent.mkdir()
     output.write_text("previous VCF", encoding="utf-8")
     Path(f"{output}.tbi").write_text("previous index", encoding="utf-8")

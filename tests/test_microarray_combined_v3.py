@@ -14,7 +14,7 @@ from wgsextract_cli.core.microarray.formats import (
     resolve_format_key,
 )
 from wgsextract_cli.core.microarray.identity import MicroarrayIdentity, load_rsid_map
-from wgsextract_cli.core.microarray.targets import installed_lifted_chain
+from wgsextract_cli.core.microarray.targets import lifted_chain
 from wgsextract_cli.core.microarray.templates import template_resource_paths
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
@@ -49,7 +49,7 @@ def _install_classic_v3_templates(
                 (body / f"{name}_{idx}{suffix}").write_text("", encoding="utf-8")
         else:
             (body / f"{name}{suffix}").write_text(content, encoding="utf-8")
-    chain = root / "hg18ToHg19.over.chain.gz"
+    chain = root / "NCBI36_to_GRCh37.chain.gz"
     chain.write_bytes(gzip.compress(_HG18_CHAIN.encode()))
     return str(chain)
 
@@ -104,8 +104,8 @@ def test_combined_v3_filters_combinedkit_v5_to_classic_templates(tmp_path):
 
 
 def test_combined_v3_resolve_rsids_and_offline_chain_lookup(tmp_path):
-    # Missing chain returns None locally without touching the network.
-    assert installed_lifted_chain(str(tmp_path), "NCBI36") is None
+    # A missing chain returns None (warned) without touching the network.
+    assert lifted_chain(str(tmp_path), "NCBI36") is None
 
     # Find a real retired/withdrawn rsID in the packaged dbSNP map.
     retired = next(
@@ -218,7 +218,7 @@ def test_stale_v03_delta_falls_through_to_packaged_templates(tmp_path):
 
 def test_combined_v3_requires_hg18_chain_when_affy_template_present(tmp_path):
     """PR #1490 review: never silently drop FTDNA_V1_Affy markers from CombinedKit v3
-    when the Affy template is installed without hg18ToHg19.over.chain.gz."""
+    when the Affy template is installed without NCBI36_to_GRCh37.chain.gz."""
     _install_classic_v3_templates(
         tmp_path,
         {"23andMe_V3": "rs1\t1\t100\n", "FTDNA_V1_Affy": '"rs2","1","200"\n'},
@@ -230,7 +230,7 @@ def test_combined_v3_requires_hg18_chain_when_affy_template_present(tmp_path):
     )
     out_v3 = tmp_path / "sample_CombinedKit_v3.txt"
 
-    with pytest.raises(WGSExtractError, match="hg18ToHg19.over.chain.gz"):
+    with pytest.raises(WGSExtractError, match="NCBI36_to_GRCh37.chain.gz"):
         convert_to_combined_v3(str(kit_v5), str(out_v3), str(tmp_path), lift_chain=None)
     assert not out_v3.exists()
 

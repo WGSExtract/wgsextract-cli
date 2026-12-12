@@ -35,6 +35,7 @@ class DepsReadyParams(Params):
 
     COMMAND = "deps ready"
     LOCAL_ONLY = True
+    CLI_INPUT_SCHEMA = False
 
     command_line: tuple[str, ...] = param(
         help="The wgsextract command line to check, after --.",

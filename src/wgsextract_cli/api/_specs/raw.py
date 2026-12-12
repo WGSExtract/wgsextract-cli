@@ -7,8 +7,10 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from wgsextract_cli.core import messages
+from wgsextract_cli.core import messages, online_only, read_scope
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.paths import absolute_path, append_suffix
+from wgsextract_cli.core.ref_library.assets import ReferenceProbe, ReferenceProbeLimit
 from wgsextract_cli.core.utils import UsageError
 
 from .._params import Params, param
@@ -29,7 +31,14 @@ def _yield_ref_companions(
             if dfna_header:
                 from wgsextract_cli.core.raw._io import resolve_ref_for_dfna
 
-                found = resolve_ref_for_dfna(ref, os.fspath(input_path))
+                with online_only.local_reads_only():
+                    found = (
+                        resolve_ref_for_dfna(
+                            ref, os.fspath(input_path), probe=ReferenceProbe()
+                        )
+                        if read_scope.may_follow(input_path)
+                        else None
+                    )
             else:
                 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 
@@ -37,10 +46,14 @@ def _yield_ref_companions(
                 found = ReferenceLibrary(ref, None, input_path=in_arg).fasta
             if found:
                 resolved = Path(found)
-        except OSError:
+        except (OSError, OnlineOnlyError, ReferenceProbeLimit):
             resolved = None
     if resolved is not None:
-        ref_p = absolute_path(resolved) if ".." in resolved.parts else resolved
+        ref_p = (
+            absolute_path(resolved)
+            if not dfna_header and ".." in resolved.parts
+            else resolved
+        )
         yield "ref", ref_p
         yield "ref", append_suffix(ref_p, ".fai")
         yield "ref", append_suffix(ref_p, ".gzi")
@@ -60,8 +73,9 @@ class ConsensusDfastaParams(Params):
     keeps exact 1:1 coordinate concordance. Alphabetic case changes only when
     an insertion occurs immediately after the base.
 
-    From a BAM/CRAM it first calls the sample's gVCF into the output folder
-    (``bcftools.g.vcf.gz``, as ``call all --reference-evidence gvcf`` writes
+    From a BAM/CRAM it first reuses or creates the sample's SNP, InDel and CNV
+    gVCF in the output folder (``<stem>_snp.indel.cnv.g.vcf.gz``, as
+    ``call all --types snp,indel,cnv --reference-evidence gvcf --merge`` writes
     it), then converts that.
     """
 
@@ -98,11 +112,12 @@ class ConsensusDfastaParams(Params):
         flags=("-r", "--region"),
     )
     uncalled: str = param(
-        "auto",
-        help="What to write where the input has no passing call: n ('N'), "
-        "ref (reference base), or auto (default: n for a gVCF, ref for a "
-        "variant-only VCF).",
-        choices=("auto", "n", "ref"),
+        "n",
+        help="What to write where the input has no passing call: n ('N', "
+        "default — unread or undetermined sites are never assumed to match the "
+        "reference), ref (fill uncalled sites with the reference base), or "
+        "auto (n for a gVCF, ref for a variant-only VCF).",
+        choices=("n", "ref", "auto"),
     )
     min_dp: int = param(
         0,

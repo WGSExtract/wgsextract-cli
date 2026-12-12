@@ -178,10 +178,15 @@ def test_915_passed_hashes_skip_pytest_and_are_listed_in_the_summary(
 
 
 def test_915_missing_corrupt_or_stale_cache_runs_every_selected_test(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    suite_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.chdir(suite_repo)
     # Both runs below hash the same checkout: fingerprint it once.
-    monkeypatch.setattr(ci_run_tests, "fingerprint", cache(fingerprint))
+    monkeypatch.setattr(
+        ci_run_tests,
+        "fingerprint",
+        cache(lambda job: fingerprint(job, repository=suite_repo)),
+    )
     corrupt = tmp_path / "corrupt.json"
     corrupt.write_text("{not json", encoding="utf-8")
     stale = tmp_path / "stale.json"
@@ -189,7 +194,7 @@ def test_915_missing_corrupt_or_stale_cache_runs_every_selected_test(
     old.record({"0" * 32}, frozenset(), NOW)
     old.save(stale)
     sources = {"missing": tmp_path / "missing.json", "corrupt": corrupt, "stale": stale}
-    selected = ["tests/test_table_writer.py"]
+    selected = ["tests/test_helper_cached.py"]
     assert apply_cache(selected, "job", sources, None)[0] == selected
     # Without a usable cache an 'all' selection stays the unfiltered suite.
     assert apply_cache(None, "job", sources, None)[0] is None
@@ -235,12 +240,19 @@ QUEUE_FILES = {
 JOB = "os=test tier=all"
 
 
-@pytest.fixture
-def suite_repo(tmp_path: Path) -> Path:
-    repo = checkout(tmp_path / "checkout", QUEUE_FILES)
+@pytest.fixture(scope="module")
+def _suite_repo_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    repo = checkout(tmp_path_factory.mktemp("suite-repo") / "checkout", QUEUE_FILES)
     shutil.copytree(
         ROOT / "scripts", repo / "scripts", ignore=shutil.ignore_patterns("__pycache__")
     )
+    return repo
+
+
+@pytest.fixture
+def suite_repo(_suite_repo_template: Path, tmp_path: Path) -> Path:
+    repo = tmp_path / "checkout"
+    shutil.copytree(_suite_repo_template, repo)
     return repo
 
 
@@ -272,7 +284,11 @@ def run_suite(repo: Path, tmp_path: Path, *args: str) -> dict[str, Any]:
         text=True,
         encoding="utf-8",
         cwd=repo,
-        env=os.environ | {"PATH": f"{binary}{os.pathsep}{os.environ['PATH']}"},
+        env=os.environ
+        | {
+            "PATH": f"{binary}{os.pathsep}{os.environ['PATH']}",
+            "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+        },
     )
     assert result.returncode == 0, result.stderr
     report: dict[str, Any] = json.loads(scope.read_text(encoding="utf-8"))

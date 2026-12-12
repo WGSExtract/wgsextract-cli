@@ -15,6 +15,7 @@ import pytest
 
 from wgsextract_cli.core import haplogrep_trees
 from wgsextract_cli.core.config import get_config_path, reload_settings, settings
+from wgsextract_cli.core.ref_library import downloads
 
 # Each haplogroup's defining positions; A1 and B1 descend from A and B.
 TREE = {"A": (100, 200), "A1": (300,), "B": (400, 500), "B1": (600,)}
@@ -123,5 +124,5 @@ def mini_tree(
         return True
 
     # The network is the boundary: serve the tree archives locally.
-    monkeypatch.setattr(haplogrep_trees, "download_file", download)
+    monkeypatch.setattr(downloads, "download_file", download)
     yield tree

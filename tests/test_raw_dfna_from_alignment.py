@@ -25,8 +25,9 @@ def test_to_fasta_from_a_bam_calls_its_gvcf_first(tmp_path: Path) -> None:
         )
     )
     roles = {o.role: Path(o.path) for o in result.outputs}
-    assert roles["reference_evidence"].name == "bcftools.g.vcf.gz"
-    assert is_gvcf(str(roles["reference_evidence"]))
+    gvcf_path = roles.get("merged_variants") or roles["reference_evidence"]
+    assert gvcf_path.name in ("s_snp.indel.cnv.g.vcf.gz", "s_snp.indel.g.vcf.gz")
+    assert is_gvcf(str(gvcf_path))
     dfna = roles["diploid_consensus_fasta"]
     assert dfna.name == "s.dfna.gz"
     text = gzip.decompress(dfna.read_bytes()).decode()
@@ -55,7 +56,8 @@ def test_to_fasta_refuses_to_write_over_its_bam_before_calling(tmp_path: Path) -
     )
     assert result.exit_code and "would overwrite the input" in result.error.message
     assert Path(sample.bam).read_bytes() == before
-    assert not (tmp_path / "o" / "bcftools.g.vcf.gz").exists()
+    assert not (tmp_path / "o" / "s_snp.indel.g.vcf.gz").exists()
+    assert not (tmp_path / "o" / "s_snp.indel.cnv.g.vcf.gz").exists()
 
 
 def test_1969_cli_uncalled_n_accepted_and_removed_flags_rejected(

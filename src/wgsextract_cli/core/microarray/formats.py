@@ -25,8 +25,9 @@ class TemplateFormat(_TemplateFormatOptions):
 
 # Ported from WGS Extract v4 program/aconv.py, then extended
 _TEMPLATE_FORMATS: dict[str, TemplateFormat] = {
-    # v1 and v2 chips share one marker list (see assets/microarray).
-    "23andMe_V2": {"suffix": ".txt", "parts": 1},
+    # v1 and v2 chips share one marker list (see assets/microarray), on Build
+    # 36 as 23andMe first delivered it (#2609).
+    "23andMe_V2": {"suffix": ".txt", "parts": 1, "build": "NCBI36"},
     "23andMe_V3": {"suffix": ".txt", "parts": 1},
     # Merged v4a-c template; frozen v0.2.0 v4a body stays as 23andMe_V4_v3 for
     # CombinedKit v3.

@@ -396,7 +396,7 @@ def test_1994_library_links_job_result_to_current_visible_source(
         run_command(["samtools", "faidx", fasta])
     output = work / "results"
     output.mkdir()
-    calls = output / "snps.vcf.gz"
+    calls = output / f"{reads.stem}_snp.vcf.gz"
     params = {
         "input": str(root / reads.name),
         "ref": str(root / fasta.name),
@@ -822,7 +822,6 @@ def test_2066_sample_selected_kit_does_not_inherit_the_joint_vcf_person(
                 "ref": fasta,
                 "ref_vcf_tab": str(targets),
                 "outdir": str(alice),
-                "download": False,
             },
         )
         assert status == 202
@@ -836,7 +835,6 @@ def test_2066_sample_selected_kit_does_not_inherit_the_joint_vcf_person(
                 "ref": fasta,
                 "ref_vcf_tab": str(targets),
                 "outdir": str(bob),
-                "download": False,
                 "aadr_sample_id": "sample",
             },
         )

@@ -29,6 +29,7 @@ from wgsextract_cli.core.ref_library.assets import is_fasta_path, read_fai_lengt
 GENOME_COMMANDS = frozenset(
     {
         "analyze comprehensive",
+        "ancestry admixture",
         "bam to-cram",
         "consensus mt",
         "call mt",
@@ -37,6 +38,7 @@ GENOME_COMMANDS = frozenset(
         "methylation pileup",
         "microarray",
         "qc contamination",
+        "consensus dfasta",
         "health cyp2d6",
         "health repeats",
         "call all",
@@ -682,7 +684,10 @@ def ancestry_reference_need(
 
     ref = _given_path(args, "ref")
     reflib = ancestry_reference.library_for(ref)
-    if ancestry_reference.installed(reflib):
+    needs_painting = bool(getattr(args, "paint", None))
+    if ancestry_reference.installed(reflib) and (
+        not needs_painting or ancestry_reference.painting_installed(reflib)
+    ):
         return None
     return MissingReference(
         id="ancestry-reference",

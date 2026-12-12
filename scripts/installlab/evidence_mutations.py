@@ -22,7 +22,9 @@ MUTATIONS: dict[str, Callable[[Path], object]] = {
         r / "workload" / "mt_haplo" / "haplogrep_results.txt", "H16a1", "H1"
     ),
     "missing-output": lambda r: shutil.rmtree(r / "workload" / "align"),
-    "empty-calls": lambda r: (r / "workload" / "snp" / "snps.vcf.gz").write_bytes(b""),
+    "empty-calls": lambda r: (
+        r / "workload" / "snp" / "HG00096.hg19-mini_snp.vcf.gz"
+    ).write_bytes(b""),
     "leftover-state": lambda r: _append(
         r / "inventory-after_uninstall.txt", f"dir\t{_planted(r)['leftover']}"
     ),

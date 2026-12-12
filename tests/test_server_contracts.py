@@ -6,6 +6,7 @@ import json
 import os
 import shlex
 import shutil
+import subprocess
 import sys
 from collections.abc import Iterator
 from functools import cache
@@ -41,13 +42,14 @@ from tests.server_helpers import Client, _serve
 from tests.tool_version_cache import install_tool_version_cache
 from tests.yleaf_helpers import make_data
 from wgsextract_cli.core.config import get_config_path, reload_settings
+from wgsextract_cli.core.constants import BOOTSTRAP_VERSION
 from wgsextract_cli.core.output_schema import Constraints
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.server.http_api import openapi_document
 from wgsextract_cli.server.job_failure import advice_line
 from wgsextract_cli.server.job_origin import origin_label
 from wgsextract_cli.server.job_record import Job, save_record
-from wgsextract_cli.server.operations import operations
+from wgsextract_cli.server.operations import find, operations
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMAS = ROOT / "src/wgsextract_cli/assets/schemas"
@@ -287,6 +289,32 @@ def test_1992_library_reports_declared_kit_and_vcf_caller_header_facts(
             f for p in updated["people"] for f in p["files"] if f["name"] == calls.name
         )
         assert "caller" not in changed
+
+
+def test_find_loads_only_the_requested_api_group() -> None:
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import sys
+from wgsextract_cli.server.operations import find
+
+op = find("/fastq/info/")
+assert op.name == "fastq/info"
+assert "wgsextract_cli.api.fastq" in sys.modules
+assert "wgsextract_cli.api.vcf" not in sys.modules
+assert "wgsextract_cli.api._public" not in sys.modules
+""",
+        ],
+        cwd=ROOT,
+        check=True,
+    )
+
+
+def test_find_resolves_every_operation_in_the_catalog() -> None:
+    for name, operation in operations().items():
+        assert find(name) == operation
 
 
 def test_operations_declare_whether_sample_selects_input_or_labels_output() -> None:
@@ -876,6 +904,11 @@ def test_1998_estimate_and_job_admission_use_the_same_params(
             encoding="utf-8",
         )
         params["input"] = str(vcf)
+    if op == "microarray":
+        # Vendor kits need the installed reference bootstrap (#2609).
+        (allowed / f".bootstrap-{BOOTSTRAP_VERSION}").write_text(
+            "ok\n", encoding="utf-8"
+        )
     if op == "example-genome/download":
         params = {"example_ids": ["phase3-chrmt-vcf"], "network": "full"}
         destination_field, destination = "target_root", collection
@@ -949,6 +982,8 @@ def test_1998_tool_estimates_cover_modeled_resources_without_jobs(
     tmp_path: Path,
 ) -> None:
     ref = write_fasta(tmp_path / "reference.fa", {"chr1": "A" * 1000})
+    # Microarray needs the installed reference bootstrap (#2609).
+    (tmp_path / f".bootstrap-{BOOTSTRAP_VERSION}").write_text("ok\n", encoding="utf-8")
     bam = tmp_path / "coordinate.bam"
     sam_to_bam(
         [
