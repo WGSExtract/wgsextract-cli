@@ -731,3 +731,90 @@ def test_trio_normalizes_parent_contigs_without_proband_records(
         header = "".join(line for line in stream if line.startswith("#"))
     assert f"##contig=<ID=chr{contig}," in header
     assert f"##contig=<ID={contig}," not in header
+
+
+def test_2639_trio_vcf_keeps_hemizygous_x_linked_calls(tmp_path: Path) -> None:
+    """#2639: VCF trio keeps male haploid chrX denovo/recessive calls and
+    female chrX calls inherited from a hemizygous father."""
+    son_dir = tmp_path / "son"
+    son_dir.mkdir()
+    son_files = (
+        _vcf(
+            son_dir / "child.vcf.gz",
+            [
+                "100 hemi_dn A G 1:99",
+                "200 hemi_dn_weak A G 1:99",
+                "300 xlinked_rec A G 1:99",
+            ],
+            chrom="chrX",
+        ),
+        _vcf(
+            son_dir / "mother.vcf.gz",
+            [
+                "100 . A . 0/0:99",
+                "200 . A . 0/0:5",
+                "300 . A G 0/1:99",
+            ],
+            chrom="chrX",
+        ),
+        _vcf(
+            son_dir / "father.vcf.gz",
+            [
+                "100 . A . 0:99",
+                "200 . A . 0:99",
+                "300 . A . 0:99",
+            ],
+            chrom="chrX",
+        ),
+    )
+    son_out = son_dir / "out"
+    _run_trio(son_files, son_out, "--mode", "all")
+    assert _ids(son_out / "trio_denovo.vcf.gz") == ["hemi_dn"]
+    assert _ids(son_out / "trio_denovo_inconclusive.vcf.gz") == ["hemi_dn_weak"]
+    assert _ids(son_out / "trio_recessive.vcf.gz") == ["xlinked_rec"]
+
+    daughter_dir = tmp_path / "daughter"
+    daughter_dir.mkdir()
+    daughter_files = (
+        _vcf(
+            daughter_dir / "child.vcf.gz",
+            [
+                "100 daughter_rec A G 1/1:99",
+                "200 daughter_comphet_pat A G 0/1:99",
+                "300 daughter_comphet_uncertain A G 0/1:99",
+                # Diploid hom-alt father (1/1) is not hemizygous A.
+                "400 auto_hom_father_rec A G 1/1:99",
+                "500 auto_hom_father_het A G 0/1:99",
+            ],
+            chrom="chrX",
+        ),
+        _vcf(
+            daughter_dir / "mother.vcf.gz",
+            [
+                "100 . A G 0/1:99",
+                "200 . A . 0/0:99",
+                "300 . A G ./.:.",
+                "400 . A G 0/1:99",
+                "500 . A . 0/0:99",
+            ],
+            chrom="chrX",
+        ),
+        _vcf(
+            daughter_dir / "father.vcf.gz",
+            [
+                "100 . A G 1:99",
+                "200 . A G 1:99",
+                "300 . A G 1:99",
+                "400 . A G 1/1:99",
+                "500 . A G 1/1:99",
+            ],
+            chrom="chrX",
+        ),
+    )
+    daughter_out = daughter_dir / "out"
+    _run_trio(daughter_files, daughter_out, "--mode", "all")
+    assert _ids(daughter_out / "trio_recessive.vcf.gz") == ["daughter_rec"]
+    assert _ids(daughter_out / "trio_comphet.vcf.gz") == ["daughter_comphet_pat"]
+    assert _ids(daughter_out / "trio_comphet_inconclusive.vcf.gz") == [
+        "daughter_comphet_uncertain"
+    ]

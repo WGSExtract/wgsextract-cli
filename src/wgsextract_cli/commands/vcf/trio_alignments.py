@@ -53,14 +53,15 @@ JOINT_TRIO_FILTERS = {
         'FMT/AD[0:1]>={f}*FMT/DP[0] && GT[1]="ref" && GT[2]="ref" && '
         "FMT/AD[1:1]=0 && FMT/AD[2:1]=0 && " + _DEPTH
     ),
-    # Autosomal recessive, or X-linked in a son (from a carrier mother).
+    # Autosomal recessive, X-linked in a son (from a carrier mother), or
+    # X-linked in a daughter (from a carrier mother and hemizygous father).
     "recessive": (
-        '((GT[0]="AA" && GT[1]="het" && GT[2]="het") || '
+        '((GT[0]="AA" && GT[1]="het" && (GT[2]="het" || GT[2]="A")) || '
         '(GT[0]="A" && GT[1]="het" && GT[2]="ref")) && ' + _DEPTH
     ),
     "comphet": (
         'GT[0]="het" && ((GT[1]="het" && GT[2]="ref") || (GT[1]="ref" && '
-        'GT[2]="het")) && ' + _DEPTH
+        '(GT[2]="het" || GT[2]="A"))) && ' + _DEPTH
     ),
 }
 

@@ -61,6 +61,7 @@ def publish_chain(
     sidecar: Path,
     *,
     pairs: str | None = None,
+    reference: str | Path | None = None,
     checkpoint: Callable[[], None] | None = None,
     recoverable: bool = False,
     retire_gtex: bool = False,
@@ -83,7 +84,14 @@ def publish_chain(
         if table is not None:
             tsv = outputs.enter_context(atomic_output(sidecar, retire_indexes=False))
             with _gtex_errors(recoverable):
-                metrics = write_sidecar(str(vcf), table, Path(tsv), sidecar, pairs)
+                metrics = write_sidecar(
+                    str(vcf),
+                    table,
+                    Path(tsv),
+                    sidecar,
+                    pairs,
+                    reference=reference,
+                )
         indexes = {
             Path(str(vcf) + ext): Path(str(final) + ext) for ext in (".tbi", ".csi")
         }
@@ -179,6 +187,7 @@ def publish_gtex(
     pairs: str | None,
     *,
     recoverable: bool,
+    reference: str | Path | None = None,
 ) -> None:
     source_indexes = vcf_indexes(source) if source != input_file else ()
     inputs: dict[str, str | Path] = {
@@ -187,6 +196,8 @@ def publish_gtex(
         "track_provenance": gtex_data.receipt_path(table),
         **{f"index:{p.name}": p for p in source_indexes},
     }
+    if reference is not None and Path(reference).is_file():
+        inputs["reference"] = reference
     generations = input_generations(inputs)
 
     def unchanged() -> None:
@@ -219,6 +230,7 @@ def publish_gtex(
                     table,
                     sidecar,
                     pairs=pairs,
+                    reference=reference,
                     checkpoint=unchanged,
                     recoverable=recoverable,
                 )

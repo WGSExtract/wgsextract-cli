@@ -157,15 +157,23 @@ cmd_filter = vcf_input_handler(VcfFilterParams, run_filter)
 
 
 # bcftools genotype classes: "mis" is a missing genotype (a parent with no record
-# here is ./. after the merge; GT="." never matches it), "AA" is hom-alt ("hom"
-# would also match 0/0).
+# here is ./. after the merge; GT="." never matches it), "AA" is diploid hom-alt
+# ("hom" would also match 0/0), and "A" is haploid alt (male non-PAR chrX).
 _TRIO_FILTERS = {
-    # Child het, both parents assessed reference.
-    "denovo": '{p}="het" && {m}="ref" && {f}="ref"',
-    # Child hom-alt, both parents het.
-    "recessive": '{p}="AA" && {m}="het" && {f}="het"',
-    # Simplified: child het, exactly one parent het, the other reference.
-    "comphet": ('{p}="het" && (({m}="het" && {f}="ref") || ({m}="ref" && {f}="het"))'),
+    # Child het (or hemizygous alt on male non-PAR chrX), both parents ref.
+    "denovo": '({p}="het" || {p}="A") && {m}="ref" && {f}="ref"',
+    # Autosomal recessive, X-linked recessive in a son (carrier mother, ref
+    # father), or X-linked recessive in a daughter (carrier mother, hemizygous
+    # alt father).
+    "recessive": (
+        '({p}="AA" && {m}="het" && ({f}="het" || {f}="A")) || '
+        '({p}="A" && {m}="het" && {f}="ref")'
+    ),
+    # Simplified: child het, one parent carrier/hemizygous-alt, the other ref.
+    "comphet": (
+        '{p}="het" && (({m}="het" && {f}="ref") || '
+        '({m}="ref" && ({f}="het" || {f}="A")))'
+    ),
 }
 
 
@@ -205,9 +213,9 @@ def _vcf_trio_expressions(mode: str, merged_vcf: str) -> tuple[str, str | None]:
     if mode == "denovo":
         child_assessed, _ = confidence(p_idx)
         confident = f"({child_assessed} && {confident})"
-        possible = f'{p}="het" && {mr} && {fr}'
+        possible = f'({p}="het" || {p}="A") && {mr} && {fr}'
     else:
-        mh, fh = f'({m}="het" || {mu})', f'({f}="het" || {fu})'
+        mh, fh = f'({m}="het" || {mu})', f'({f}="het" || {f}="A" || {fu})'
         possible = f'{p}="het" && (({mh} && {fr}) || ({mr} && {fh}))'
     return f"({pattern}) && {confident}", f"({possible}) && {uncertain}"
 

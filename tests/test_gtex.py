@@ -212,8 +212,11 @@ def test_1669_pairs_are_exact_alt_and_use_the_egene_threshold(
         ("10", "C", "3", "ENSG2.1", "0.001", "0.25", "0.125", "0.0004", "0"),
     ]
     if not chain:
-        expected.append(
-            ("20", "AT", "1", "ENSG1.2", "5e-05", "1.5", "0.25", "0.002", "1")
+        expected.extend(
+            [
+                ("19", "CAT", "1", "ENSG1.2", "5e-05", "1.5", "0.25", "0.002", "1"),
+                ("20", "AT", "1", "ENSG1.2", "5e-05", "1.5", "0.25", "0.002", "1"),
+            ]
         )
     assert [
         (
@@ -393,18 +396,31 @@ def test_1662_exact_alt_retains_tissue_gene_set_and_effect(
         ),
     ]  # fmt: skip
     if mode != "scoped-screen-chain":
-        expected.append(
-            (
-                "20",
-                "A",
-                "AT",
-                "1",
-                "Whole_Blood",
-                "ENSG00000000001.2",
-                "1",
-                "1.0",
-                "0.75",
-            )
+        expected.extend(
+            [
+                (
+                    "19",
+                    "CA",
+                    "CAT",
+                    "1",
+                    "Whole_Blood",
+                    "ENSG00000000001.2",
+                    "1",
+                    "1.0",
+                    "0.75",
+                ),
+                (
+                    "20",
+                    "A",
+                    "AT",
+                    "1",
+                    "Whole_Blood",
+                    "ENSG00000000001.2",
+                    "1",
+                    "1.0",
+                    "0.75",
+                ),
+            ]
         )
     assert hits == expected
     assert result.metrics["gtex_associations"] == len(expected)
@@ -690,7 +706,7 @@ def test_1662_ref_gtex_rejects_and_repairs_corruption(
     assert not (tmp_path / "gtex_eqtl.tsv").exists()
     api.ref.gtex(install)
     result = api.annotate.gtex(annotate)
-    assert result.metrics["gtex_associations"] == 5
+    assert result.metrics["gtex_associations"] == 6
     with (tmp_path / "gtex_eqtl.tsv").open(encoding="utf-8", newline="") as stream:
         (repaired,) = (
             row for row in csv.DictReader(stream, delimiter="\t") if row["pos"] == "20"
@@ -750,3 +766,82 @@ def test_1662_ref_status_refuses_a_non_file_receipt(tmp_path, gtex_bundle):
     )
     assert rc == 0, err
     assert not json.loads(stdout)["details"]["gtex"]["installed"]
+
+
+def test_2639_gtex_normalizes_multiallelic_and_unnormalized_indels(
+    tmp_path: Path,
+) -> None:
+    """#2639: GTEx matching trims multiallelic-padded SNPs/indels to their
+    parsimonious minimal representation and left-aligns repeat indels against
+    an indexed GRCh38 FASTA when available."""
+    db_path = tmp_path / "gtex.sqlite"
+    with closing(sqlite3.connect(db_path)) as db:
+        db.executescript(
+            """
+            CREATE TABLE association (
+                chrom TEXT, pos INTEGER, ref TEXT, alt TEXT, ordinal INTEGER,
+                tissue TEXT, gene TEXT, gene_name TEXT, cs INTEGER, pip REAL, afc REAL,
+                PRIMARY KEY (chrom, pos, ref, alt, ordinal)
+            ) WITHOUT ROWID;
+            """
+        )
+        db.executemany(
+            "INSERT INTO association VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            [
+                ("chr1", 10, "C", "T", 1, "Whole_Blood", "ENSG1", "G1", 1, 0.8, 0.4),
+                ("chr1", 20, "AT", "A", 2, "Whole_Blood", "ENSG2", "G2", 1, 0.7, -0.3),
+                ("chr1", 30, "A", "AT", 3, "Whole_Blood", "ENSG3", "G3", 1, 0.9, 0.5),
+                ("chr1", 40, "C", "CA", 4, "Whole_Blood", "ENSG4", "G4", 1, 0.6, 0.2),
+            ],
+        )
+        db.commit()
+
+        vcf = tmp_path / "unnormalized.vcf"
+        vcf.write_text(
+            "##fileformat=VCFv4.2\n"
+            "##contig=<ID=1,length=248956422>\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            # Multiallelic padded SNP: CA>TA normalizes to 10 C>T (alt_index=2).
+            "1\t10\t.\tCA\tC,TA\t.\tPASS\t.\n"
+            # Multiallelic padded deletion: ATG>AG normalizes to 20 AT>A (alt_index=1).
+            "1\t20\t.\tATG\tAG,A\t.\tPASS\t.\n"
+            # Prefix-padded insertion: 29 CA>CAT normalizes to 30 A>AT.
+            "1\t29\t.\tCA\tCAT\t.\tPASS\t.\n"
+            # Right-aligned homopolymer insertion: needs FASTA to shift 43 A>AA -> 40 C>CA.
+            "1\t43\t.\tA\tAA\t.\tPASS\t.\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        # Without FASTA: parsimonious trimming matches the first three records.
+        no_ref_out = tmp_path / "no_ref.tsv"
+        metrics = gtex_matches.write_matches(str(vcf), no_ref_out, no_ref_out, db)
+        assert metrics["gtex_associations"] == 3
+        with no_ref_out.open(encoding="utf-8", newline="") as stream:
+            rows = list(csv.DictReader(stream, delimiter="\t"))
+        assert [
+            (r["pos"], r["ref"], r["alt"], r["alt_index"], r["gene_id"]) for r in rows
+        ] == [
+            ("10", "CA", "TA", "2", "ENSG1"),
+            ("20", "ATG", "AG", "1", "ENSG2"),
+            ("29", "CA", "CAT", "1", "ENSG3"),
+        ]
+
+        # With an indexed FASTA (chr1:40-44 = CAAAA): also left-aligns 43 A>AA -> 40 C>CA.
+        fasta = tmp_path / "grch38.fa"
+        seq = "N" * 39 + "CAAAAG" + "N" * 55
+        fasta.write_text(f">chr1\n{seq}\n", encoding="utf-8", newline="\n")
+        run_command(["samtools", "faidx", str(fasta)])
+        with_ref_out = tmp_path / "with_ref.tsv"
+        metrics = gtex_matches.write_matches(
+            str(vcf), with_ref_out, with_ref_out, db, reference=fasta
+        )
+        assert metrics["gtex_associations"] == 4
+        with with_ref_out.open(encoding="utf-8", newline="") as stream:
+            rows = list(csv.DictReader(stream, delimiter="\t"))
+        assert (
+            rows[-1]["pos"],
+            rows[-1]["ref"],
+            rows[-1]["alt"],
+            rows[-1]["alt_index"],
+            rows[-1]["gene_id"],
+        ) == ("43", "A", "AA", "1", "ENSG4")

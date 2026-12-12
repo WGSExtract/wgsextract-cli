@@ -462,3 +462,44 @@ def test_trio_from_alignments_without_candidates_writes_empty_outputs(tmp_path):
         )  # fmt: skip
     assert _positions(out / "trio_denovo.vcf.gz") == []
     assert _positions(out / "trio_denovo_isolated.vcf.gz") == []
+
+
+@needs_htslib
+def test_2639_joint_filters_keep_paternal_hemizygous_x_linked_calls(tmp_path):
+    """#2639: joint alignment filters retain a daughter's X-linked recessive
+    and comphet calls inherited from a hemizygous alt father (GT[2]='A')."""
+    sites = [
+        ("daughter_rec", "G", "1/1:20:0,20", "0/1:20:10,10", "1:20:0,20"),
+        ("daughter_comphet_pat", "G", "0/1:20:10,10", "0/0:20:20,0", "1:20:0,20"),
+        ("auto_hom_father_rec", "G", "1/1:20:0,20", "0/1:20:10,10", "1/1:20:0,20"),
+        ("auto_hom_father_het", "G", "0/1:20:10,10", "0/0:20:20,0", "1/1:20:0,20"),
+    ]
+    plain = tmp_path / "xlinked.vcf"
+    plain.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=chrX,length=1000000>\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="g">\n'
+        '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="d">\n'
+        '##FORMAT=<ID=AD,Number=R,Type=Integer,Description="a">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t"
+        "PROBAND\tMOTHER\tFATHER\n"
+        + "".join(
+            f"chrX\t{100 * (i + 1)}\t{site}\tA\t{alt}\t99\tPASS\t.\tGT:DP:AD\t"
+            f"{p}\t{m}\t{f}\n"
+            for i, (site, alt, p, m, f) in enumerate(sites)
+        ),
+        encoding="utf-8",
+    )
+    split = split_multiallelic(bgzip_index(plain), str(tmp_path / "split.vcf.gz"))
+    bcftools = get_tool_path("bcftools")
+    for mode, expected in (
+        ("recessive", ["daughter_rec"]),
+        ("comphet", ["daughter_comphet_pat"]),
+    ):
+        kept = subprocess.run(
+            [bcftools, "query", "-i", joint_filter(mode, 15), "-f", "%ID\n", split],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        ).stdout.split()
+        assert kept == expected

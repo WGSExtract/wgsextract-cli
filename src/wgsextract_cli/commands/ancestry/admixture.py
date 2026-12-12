@@ -57,6 +57,7 @@ from wgsextract_cli.core import (
     sample_workspace,
     variant_confidence,
 )
+from wgsextract_cli.core.alignment.metadata import get_bam_header, read_group_samples
 from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.builds import build_from_chr1_length, canonical_build
 from wgsextract_cli.core.chromosomes import chromosome_aliases, chromosome_name
@@ -222,6 +223,16 @@ def _pileup(
             raise WGSExtractError("\n".join(errors))
 
 
+def _require_one_sample(path: str, reference: str | None = None) -> None:
+    samples = sorted(read_group_samples(get_bam_header(path, reference) or ""))
+    if len(samples) > 1:
+        raise WGSExtractError(
+            "ancestry admixture needs a single-sample alignment; "
+            f"{Path(path).name} has read groups of {len(samples)} samples "
+            f"({', '.join(samples)})."
+        )
+
+
 def _alignment_genotypes(
     params: AncestryAdmixtureParams,
     reference: ancestry_reference.SiteReference,
@@ -232,6 +243,7 @@ def _alignment_genotypes(
     ``read_error``; without one it is fitted, which needs the K=7 view."""
     aln = open_alignment(params, purpose="ancestry admixture", any_build=True)
     fasta = aln.require_reference()
+    _require_one_sample(aln.path, fasta)
     build = _given_build(params) or aln.build
     sites = reference.sites(build)
     verify_dependencies(["bcftools"])
@@ -647,6 +659,8 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
     outdir.mkdir(parents=True, exist_ok=True)
     result = current_result()
     dfasta = path
+    if kind == "alignment":
+        _require_one_sample(path)
     if kind == "alignment" and _too_shallow_to_call(path, outdir, params.ref):
         logging.info(
             "Running Ancestral Roots from the reads' genotype likelihoods: "

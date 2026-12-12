@@ -21,7 +21,7 @@ import subprocess
 import tempfile
 import zipfile
 from collections import Counter
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -454,6 +454,25 @@ def _inventory(databases: Iterable[_Database]) -> list[dict[str, object]]:
     return found
 
 
+def _strip_csq_command(
+    vcf: str, classified: Sequence[str], skipped: Sequence[str], work: str
+) -> list[str]:
+    """Build the ``bcftools annotate`` command feeding fastVEP without CSQ."""
+    strip = ["bcftools", "annotate", "--no-version", "-x", "INFO/CSQ", "-Ov", vcf]
+    if skipped:
+        # In the index's order, which is the file's: fastVEP's records must
+        # come in the input's order. A regions file keeps contig names with ':'
+        # (such as HLA-*) literal, which `-r` would parse as coordinates.
+        regions = Path(work, "classified.regions.tsv")
+        regions.write_text(
+            "".join(f"{contig}\t1\t{2**31 - 1}\n" for contig in classified),
+            encoding="utf-8",
+            newline="\n",
+        )
+        strip[-1:-1] = ["-R", str(regions)]
+    return strip
+
+
 def run_acmg(params: HealthAcmgParams) -> None:
     require_opt_in(params.research_acmg)
     tools = ["bcftools", "bgzip", "tabix", "fastvep"]
@@ -568,11 +587,7 @@ def run_acmg(params: HealthAcmgParams) -> None:
             "--gff3", gff3, "--fasta", lib.fasta, "--sa-dir", run_sa,
             "--acmg", "--pick-allele", "--pick-order", PICK_ORDER, "--no-progress",
         ]  # fmt: skip
-        strip = ["bcftools", "annotate", "--no-version", "-x", "INFO/CSQ", "-Ov", vcf]
-        if skipped:
-            # In the index's order, which is the file's: fastVEP's records must
-            # come in the input's order.
-            strip[-1:-1] = ["-r", ",".join(classified)]
+        strip = _strip_csq_command(vcf, classified, skipped, work)
         per_run = sorted({db.source for db in site_dbs})
         orientation = (
             f'##WGSE_ACMG=<Disclaimer="{DISCLAIMER}",Tool="fastVEP {version}",'
