@@ -220,10 +220,11 @@ def _window_genotypes(
         [
             "bcftools",
             "query",
+            "--allow-undef-tags",
             "-r",
             f"{contig}:{start}-{end}",
             "-f",
-            r"%POS\t%END\t%REF\t%ALT\t%FILTER[\t%GT]\n",
+            r"%POS\t%END\t%REF\t%ALT\t%FILTER[\t%GT\t%FT]\n",
             indexed,
         ]
     )
@@ -234,8 +235,16 @@ def _window_genotypes(
     no_call_through = start - 1
     has_nonmissing_allele = False
     for row in query.splitlines():
-        position, last, ref, alt, passed, gt = row.split("\t")
-        if passed not in {".", "PASS"} or ref not in _BASES:
+        fields = row.split("\t")
+        if len(fields) < 6:
+            continue
+        position, last, ref, alt, passed, gt = fields[:6]
+        sample_ft = fields[6] if len(fields) > 6 else "."
+        if (
+            passed not in {".", "PASS"}
+            or sample_ft not in {".", "PASS", ""}
+            or ref not in _BASES
+        ):
             continue
         primary, sep, symbolic = alt.partition(",")
         variant = primary in _BASES and (not sep or symbolic in _GVCF_ALTS)
@@ -351,6 +360,10 @@ def _dfasta(path: Path) -> SexEvidence:
             return SexEvidence(method="the input is unavailable for sex screening")
 
     with DiploidFastaReader(path) as reader:
+        if reader.metadata.get("uncalled", "").strip().lower() == "ref":
+            return SexEvidence(
+                method="reference-filled dFASTA cannot infer sex from callability"
+            )
         if reader.indexed:
             by_chrom = {
                 contig_key(name): (name, length)
@@ -416,6 +429,27 @@ def _dfasta(path: Path) -> SexEvidence:
         if x_het_rate >= 0.0002 and y_total >= 50 and y_frac < 0.01:
             return SexEvidence("Female", _DFASTA_METHOD, "medium")
     return SexEvidence(method="insufficient or conflicting non-PAR consensus calls")
+
+
+def screen_vcf_sex(path: str | Path) -> SexEvidence:
+    """Quality-filtered, distributed non-PAR chrX/chrY sex screen on an indexed VCF/BCF."""
+    target = Path(path).absolute()
+    if not target.is_file() or "##idx##" in str(target):
+        return SexEvidence(method="the input is unavailable for sex screening")
+    kind = "bcf" if target.suffix.lower() == ".bcf" else "vcf"
+    indexes = index_paths(target, kind)
+    if not indexes:
+        return SexEvidence(method="no local index; sex was not checked")
+    indexed = f"{target}##idx##{indexes[0]}"
+    deadline = monotonic() + _TIME_LIMIT
+
+    def output(command: list[str]) -> str:
+        return _output(command, deadline)
+
+    try:
+        return _variants(indexed, output)
+    except (OSError, ValueError, subprocess.SubprocessError, WGSExtractError):
+        return SexEvidence(method="local sex-chromosome evidence could not be read")
 
 
 def detect_sex(
