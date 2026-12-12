@@ -54,7 +54,8 @@ var (
 )
 
 type jobFileArtifact struct {
-	Retained *bool `json:"retained,omitempty"`
+	Retained *bool    `json:"retained,omitempty"`
+	Samples  []string `json:"samples,omitempty"`
 }
 
 type jobFileMetrics struct {
@@ -81,6 +82,7 @@ type jobResultSnapshot struct {
 	Inputs     []jobFileRecord `json:"inputs,omitempty"`
 	Outputs    []jobFileRecord `json:"outputs,omitempty"`
 	Manifest   string          `json:"manifest,omitempty"`
+	Metrics    map[string]any  `json:"metrics,omitempty"`
 	Provenance any             `json:"provenance,omitempty"`
 }
 
@@ -537,6 +539,19 @@ func (s *Server) handleSavedArtifactRoute(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	if checked.onlineOnly || s.isOnlineOnlyArtifact(r.Context(), ws, checked.resolved, true) {
+		msg := fmt.Sprintf("Make %s available on this device first.", baseFileName(checked.resolved))
+		if !local {
+			msg = "Make this file available on the host device first."
+		}
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusConflict,
+			Message: msg,
+			Code:    "file_online_only",
+		}, jobServerErrorShape)
+		return
+	}
+
 	if !local && s.isRemoteAccessSuppressed() {
 		writeHTTPError(w, auth.RemoteAccessSuppressedError(), jobServerErrorShape)
 		return
@@ -546,6 +561,10 @@ func (s *Server) handleSavedArtifactRoute(w http.ResponseWriter, r *http.Request
 		lookupEval, ok := s.preflight.(jobs.LookupEvaluator)
 		if !ok || lookupEval == nil {
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Artifact lookup is unavailable.", Code: "upstream_unavailable"}, jobServerErrorShape)
+			return
+		}
+		if !s.isCurrentWorkspace(ws.generation) {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "The job server changed. Refresh and try again.", Code: "workspace_changed"}, jobServerErrorShape)
 			return
 		}
 		lookupName := "report_section"
@@ -559,12 +578,44 @@ func (s *Server) handleSavedArtifactRoute(w http.ResponseWriter, r *http.Request
 				args[k] = vals[0]
 			}
 		}
-		pctx := s.buildPreflightContext(ws.nativeJobs, local)
-		res, err := lookupEval.RunLookup(r.Context(), lookupName, args, pctx)
+		pctx := s.buildPreflightContextForWorkspace(ws, local)
+		pctx.Allowed = roots
+		pctx.ExpectedIdentity = &jobs.ArtifactIdentity{
+			Dev:     checked.identity.Dev,
+			Ino:     checked.identity.Ino,
+			Size:    checked.identity.Size,
+			MtimeNs: checked.identity.MtimeNs,
+		}
+
+		lookupCtx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		stopWatch := context.AfterFunc(ws.ctx, cancel)
+		defer stopWatch()
+
+		res, err := lookupEval.RunLookup(lookupCtx, lookupName, args, pctx)
+		if !s.isCurrentWorkspace(ws.generation) {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "The job server changed. Refresh and try again.", Code: "workspace_changed"}, jobServerErrorShape)
+			return
+		}
 		if err != nil {
+			if r.Context().Err() != nil {
+				return
+			}
+			if ws.ctx.Err() != nil {
+				writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "The job server changed. Refresh and try again.", Code: "workspace_changed"}, jobServerErrorShape)
+				return
+			}
+			if !local {
+				writeRemoteSavedArtifactError(w, err, jobServerErrorShape)
+				return
+			}
 			writeJobsError(w, err, jobServerErrorShape)
 			return
 		}
+		if !local {
+			res = projectSavedArtifactForRemote(kind, res)
+		}
+		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusOK, res)
 		return
 	}
@@ -1025,4 +1076,107 @@ func matchesWGSEFP1(ctx context.Context, record jobFileRecord, roots []string, f
 		return false
 	}
 	return "wgse-fp1:"+hex.EncodeToString(h.Sum(nil)) == record.Fingerprint
+}
+
+// projectSavedArtifactForRemote returns a remote-safe projection of a saved report
+// or variant page, guaranteeing zero host filesystem paths are exposed to remote sessions.
+func projectSavedArtifactForRemote(kind string, res map[string]any) map[string]any {
+	if res == nil {
+		return map[string]any{}
+	}
+	if kind == "variants" {
+		out := map[string]any{
+			"rows":        res["rows"],
+			"next_cursor": res["next_cursor"],
+		}
+		if d, ok := res["disclaimer"]; ok && d != nil {
+			out["disclaimer"] = d
+		}
+		return out
+	}
+	projected, _ := redactReportValueForRemote(res).(map[string]any)
+	if projected == nil {
+		return map[string]any{}
+	}
+	return projected
+}
+
+func redactReportValueForRemote(v any) any {
+	switch val := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(val))
+		for k, child := range val {
+			switch k {
+			case "path", "canonical_path", "location":
+				continue
+			case "manifest", "file":
+				if s, ok := child.(string); ok {
+					if isLocalAbsolutePath(s) || strings.ContainsAny(s, `/\`) {
+						continue
+					}
+				}
+			}
+			out[k] = redactReportValueForRemote(child)
+		}
+		return out
+	case []any:
+		out := make([]any, len(val))
+		for i, item := range val {
+			out[i] = redactReportValueForRemote(item)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+// writeRemoteSavedArtifactError writes a fixed, path-free HTTP error for remote saved-artifact
+// lookups so Python error messages interpolating host paths never reach remote sessions.
+func writeRemoteSavedArtifactError(w http.ResponseWriter, err error, jobServerErrorShape bool) {
+	var reqErr *jobs.RequestError
+	if errors.As(err, &reqErr) && reqErr != nil {
+		switch reqErr.Code {
+		case "online_only", "file_online_only":
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Code: "file_online_only", Message: "Make this file available on the host device first."}, jobServerErrorShape)
+			return
+		case "file_changed":
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Code: "file_changed", Message: "The saved file changed after this job finished."}, jobServerErrorShape)
+			return
+		case "path_not_allowed", "forbidden", "not_regular":
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Code: "path_not_allowed", Message: "The saved file is no longer accessible."}, jobServerErrorShape)
+			return
+		case "too_large":
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusRequestEntityTooLarge, Code: "too_large", Message: "The saved file is too large to read."}, jobServerErrorShape)
+			return
+		case "query_limit":
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Code: "query_limit", Message: "Variant query exceeded its scan budget. Try a narrower filter."}, jobServerErrorShape)
+			return
+		case "no_section":
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Code: "no_section", Message: "The requested report section was not found."}, jobServerErrorShape)
+			return
+		case "no_report":
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Code: "no_report", Message: "This job has no readable saved report."}, jobServerErrorShape)
+			return
+		case "not_found":
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Code: "not_found", Message: "The saved file was moved or deleted."}, jobServerErrorShape)
+			return
+		case "unreadable":
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Code: "unreadable", Message: "The saved file could not be read."}, jobServerErrorShape)
+			return
+		case "unsupported_format":
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotImplemented, Code: "unsupported_format", Message: "This saved artifact format is not supported for lookup."}, jobServerErrorShape)
+			return
+		case "usage":
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Code: "usage", Message: "The saved file could not be read or the query parameters are invalid."}, jobServerErrorShape)
+			return
+		default:
+			status := reqErr.Status
+			if status < 400 || status >= 600 {
+				status = http.StatusInternalServerError
+			}
+			writeHTTPError(w, &auth.HTTPError{Status: status, Code: reqErr.Code, Message: "Could not read the saved artifact."}, jobServerErrorShape)
+			return
+		}
+	}
+	writeHTTPError(w, &auth.HTTPError{Status: http.StatusInternalServerError, Code: "internal", Message: "Could not read the saved artifact."}, jobServerErrorShape)
 }

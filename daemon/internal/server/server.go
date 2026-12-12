@@ -950,17 +950,23 @@ func (s *Server) detachWorkspaceForMove() uint64 {
 }
 
 // publishNativeAllowedRootsIfGen publishes authoritative allowed roots to nativeLibrary
-// only if the workspace generation still matches expectedGen.
+// and nativeJobs only if the workspace generation still matches expectedGen.
 func (s *Server) publishNativeAllowedRootsIfGen(expectedGen uint64, roots []string) bool {
 	s.workspaceMu.RLock()
 	current := s.workspace.generation == expectedGen
 	lib := s.workspace.nativeLibrary
+	mgr := s.workspace.nativeJobs
 	s.workspaceMu.RUnlock()
-	if !current || lib == nil {
+	if !current {
 		return false
 	}
-	lib.SetAllowedRoots(roots)
-	return true
+	if lib != nil {
+		lib.SetAllowedRoots(roots)
+	}
+	if mgr != nil {
+		mgr.SetAllowed(roots)
+	}
+	return lib != nil || mgr != nil
 }
 
 // publishNativeDestructiveIfGen publishes the effective destructive-mode policy to nativeLibrary

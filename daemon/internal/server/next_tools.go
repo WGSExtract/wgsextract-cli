@@ -138,7 +138,7 @@ func (s *Server) checkNextToolsNative(ctx context.Context, ws workspaceSnapshot,
 		}
 	}()
 
-	pctx := s.buildPreflightContext(mgr, true)
+	pctx := s.buildPreflightContextForWorkspace(ws, true)
 	pctx.Network = "off"
 	sub, err := preflight.PrepareSubmission(checkCtx, jobs.PrepareRequest{
 		Op:      "deps/list",

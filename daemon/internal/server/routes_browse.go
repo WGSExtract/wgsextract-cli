@@ -120,15 +120,7 @@ func (s *Server) fetchUpstreamAllowedPathsWithSnapshot(ctx context.Context, ws w
 
 func (s *Server) allowedPathsWithSnapshot(ctx context.Context, ws workspaceSnapshot) ([]string, *auth.HTTPError) {
 	if ws.nativeLibrary != nil || ws.nativeJobs != nil {
-		var rawRoots []string
-		switch {
-		case ws.nativeLibrary != nil:
-			rawRoots = ws.nativeLibrary.AllowedRoots()
-		case s.cfg.PreflightAllowed != nil:
-			rawRoots = s.cfg.PreflightAllowed
-		default:
-			rawRoots = ws.nativeJobs.Allowed()
-		}
+		rawRoots := s.effectiveNativeAllowedRoots(ws)
 		roots := make([]string, 0, len(rawRoots))
 		for _, raw := range rawRoots {
 			if raw == "" {
@@ -232,12 +224,10 @@ func (s *Server) readLibrarySnapshotWithSnapshot(ctx context.Context, ws workspa
 			for i, f := range p.Files {
 				files[i] = convertFile(f)
 			}
-			snap.People = append(snap.People, struct {
-				Removed bool               `json:"removed"`
-				Files   []libraryFileEntry `json:"files"`
-			}{
-				Removed: false,
-				Files:   files,
+			snap.People = append(snap.People, libraryPersonEntry{
+				Removed:           false,
+				CatalogUnreadable: p.CatalogUnreadable,
+				Files:             files,
 			})
 		}
 		return snap, nil

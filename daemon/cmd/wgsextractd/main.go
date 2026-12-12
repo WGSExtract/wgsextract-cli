@@ -427,6 +427,13 @@ func runServe(args []string) error {
 
 	if *nativeJobs || *mcpEnabled {
 		pyExec := *pythonBin
+		if pyExec != "" && !filepath.IsAbs(pyExec) && strings.ContainsAny(pyExec, `/\`) {
+			absPy, aerr := filepath.Abs(pyExec)
+			if aerr != nil {
+				return fmt.Errorf("resolve --python path: %w", aerr)
+			}
+			pyExec = absPy
+		}
 		preflightEvaluator = &jobs.PythonPreflightEvaluator{
 			Executable: pyExec,
 		}

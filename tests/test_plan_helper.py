@@ -5,14 +5,16 @@ from __future__ import annotations
 import io
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
+from wgsextract_cli.core import personal_report
 from wgsextract_cli.core.results import SCHEMA_ID as RESULT_SCHEMA
-from wgsextract_cli.server import online_only_approval, plan_helper
+from wgsextract_cli.server import online_only_approval, plan_helper, queries
 
 
 def _write_manifest(path: Path) -> Path:
@@ -437,3 +439,166 @@ def test_capabilities_and_working_copies_actions(tmp_path: Path) -> None:
     assert missing["ok"] is False
     assert missing["error"]["status"] == 404
     assert missing["error"]["code"] == "not_found"
+
+
+def _stat_identity(path: Path) -> dict[str, int]:
+    st = path.lstat()
+    return {
+        "dev": st.st_dev,
+        "ino": st.st_ino,
+        "size": st.st_size,
+        "mtime_ns": st.st_mtime_ns,
+    }
+
+
+def test_pinned_lookup_verifies_identity_and_refuses_symlinks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path.resolve() / "allowed"
+    sub = root / "run1"
+    sub.mkdir(parents=True)
+
+    report = sub / "alice_personal_report.json"
+    report.write_text(
+        json.dumps(
+            {
+                "schema": personal_report.SCHEMA_ID,
+                "generated": "2026-01-01T00:00:00Z",
+                "sample": "Alice",
+                "sections": {"overview": {"status": "ok", "summary": "All good"}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    report_id = _stat_identity(report)
+
+    tsv = sub / "alice_variants.tsv"
+    tsv.write_text("chrom\tpos\tgene\nchr1\t100\tBRCA1\n", encoding="utf-8")
+    tsv_id = _stat_identity(tsv)
+
+    db_path = sub / "alice_variants.sqlite"
+    with sqlite3.connect(db_path) as db:
+        db.execute("CREATE TABLE variants (chrom TEXT, pos INTEGER, gene TEXT)")
+        db.execute("INSERT INTO variants VALUES ('chr1', 200, 'BRCA2')")
+        db.commit()
+    db_id = _stat_identity(db_path)
+
+    # 1. Valid pinned reads succeed for report JSON, TSV, and SQLite.
+    rep_ok = plan_helper.handle_request(
+        {
+            "action": "lookup",
+            "name": "report_section",
+            "args": {"path": str(report)},
+            "context": {"allowed": [str(root)], "expected_identity": report_id},
+        }
+    )
+    assert rep_ok["ok"] is True
+    assert rep_ok["data"]["sample"] == "Alice"
+
+    tsv_ok = plan_helper.handle_request(
+        {
+            "action": "lookup",
+            "name": "query_variants",
+            "args": {"path": str(tsv), "limit": 10},
+            "context": {"allowed": [str(root)], "expected_identity": tsv_id},
+        }
+    )
+    assert tsv_ok["ok"] is True
+    assert tsv_ok["data"]["rows"] == [{"chrom": "chr1", "pos": 100, "gene": "BRCA1"}]
+
+    db_ok = plan_helper.handle_request(
+        {
+            "action": "lookup",
+            "name": "query_variants",
+            "args": {"path": str(db_path), "limit": 10},
+            "context": {"allowed": [str(root)], "expected_identity": db_id},
+        }
+    )
+    assert db_ok["ok"] is True
+    assert db_ok["data"]["rows"] == [{"chrom": "chr1", "pos": 200, "gene": "BRCA2"}]
+
+    # 2. Mismatched identity fails closed with 409 file_changed.
+    stale_id = {**report_id, "size": report_id["size"] + 1}
+    changed = plan_helper.handle_request(
+        {
+            "action": "lookup",
+            "name": "report_section",
+            "args": {"path": str(report)},
+            "context": {"allowed": [str(root)], "expected_identity": stale_id},
+        }
+    )
+    assert changed["ok"] is False
+    assert changed["error"]["status"] == 409
+    assert changed["error"]["code"] == "file_changed"
+
+    # 3. Cloud-offline pre-check refuses pinned lookup before opening file data.
+    monkeypatch.setattr(queries, "is_cloud_offline", lambda _info: True)
+    offline = plan_helper.handle_request(
+        {
+            "action": "lookup",
+            "name": "report_section",
+            "args": {"path": str(report)},
+            "context": {"allowed": [str(root)], "expected_identity": report_id},
+        }
+    )
+    assert offline["ok"] is False
+    assert offline["error"]["status"] == 409
+    assert offline["error"]["code"] == "file_online_only"
+    monkeypatch.setattr(queries, "is_cloud_offline", lambda _info: False)
+
+    # 4. Oversized SQLite fails closed instead of falling back to by-path open.
+    monkeypatch.setattr(queries, "MAX_PINNED_SQLITE_BYTES", 16)
+    oversized = plan_helper.handle_request(
+        {
+            "action": "lookup",
+            "name": "query_variants",
+            "args": {"path": str(db_path), "limit": 10},
+            "context": {"allowed": [str(root)], "expected_identity": db_id},
+        }
+    )
+    assert oversized["ok"] is False
+    assert oversized["error"]["status"] == 413
+    assert oversized["error"]["code"] == "too_large"
+
+    # 5. Malformed expected_identity is rejected with 400 usage.
+    bad_ident = plan_helper.handle_request(
+        {
+            "action": "lookup",
+            "name": "report_section",
+            "args": {"path": str(report)},
+            "context": {"allowed": [str(root)], "expected_identity": {"size": True}},
+        }
+    )
+    assert bad_ident["ok"] is False
+    assert bad_ident["error"]["status"] == 400
+    assert bad_ident["error"]["code"] == "usage"
+
+    # 6. Leaf symlink and parent-directory symlink are refused (O_NOFOLLOW).
+    if sys.platform != "win32":
+        leaf_link = sub / "linked_personal_report.json"
+        leaf_link.symlink_to(report)
+        leaf_resp = plan_helper.handle_request(
+            {
+                "action": "lookup",
+                "name": "report_section",
+                "args": {"path": str(leaf_link)},
+                "context": {"allowed": [str(root)], "expected_identity": report_id},
+            }
+        )
+        assert leaf_resp["ok"] is False
+        assert leaf_resp["error"]["status"] == 403
+        assert leaf_resp["error"]["code"] == "path_not_allowed"
+
+        dir_link = root / "linked_dir"
+        dir_link.symlink_to(sub)
+        parent_resp = plan_helper.handle_request(
+            {
+                "action": "lookup",
+                "name": "report_section",
+                "args": {"path": str(dir_link / report.name)},
+                "context": {"allowed": [str(root)], "expected_identity": report_id},
+            }
+        )
+        assert parent_resp["ok"] is False
+        assert parent_resp["error"]["status"] == 403
+        assert parent_resp["error"]["code"] == "path_not_allowed"

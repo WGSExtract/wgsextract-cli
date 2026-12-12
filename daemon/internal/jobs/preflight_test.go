@@ -460,6 +460,41 @@ func TestPythonBridgeEnvPrependsExplicitPythonBinAndScrubsGFC(t *testing.T) {
 	}
 }
 
+func TestPythonBridgeEnvResolvesRelativeExecutableAndSkipsSeparatorDirs(t *testing.T) {
+	launchDir := t.TempDir()
+	binDir := filepath.Join(launchDir, "venv", "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	relPy := filepath.Join("venv", "bin", "python")
+	env := pythonBridgeEnvWithDir([]string{"PATH=/usr/bin"}, relPy, launchDir)
+	var gotPath string
+	for _, kv := range env {
+		if k, v, ok := strings.Cut(kv, "="); ok && strings.EqualFold(k, "PATH") {
+			gotPath = v
+		}
+	}
+	parts := filepath.SplitList(gotPath)
+	if len(parts) < 2 || !filepath.IsAbs(parts[0]) || filepath.Clean(parts[0]) != filepath.Clean(binDir) {
+		t.Fatalf("expected absolute %q prepended to PATH, got %q", binDir, gotPath)
+	}
+
+	// Candidate directory containing the platform PATH list separator must be skipped
+	// so it can never split into multiple PATH search entries.
+	sep := string(os.PathListSeparator)
+	sepDir := filepath.Join(launchDir, "env"+sep+"evil", "bin")
+	if err := os.MkdirAll(sepDir, 0o755); err == nil {
+		envSep := pythonBridgeEnvWithDir([]string{"PATH=/usr/bin"}, filepath.Join(sepDir, "python"), launchDir)
+		for _, kv := range envSep {
+			if k, v, ok := strings.Cut(kv, "="); ok && strings.EqualFold(k, "PATH") {
+				if v != "/usr/bin" {
+					t.Fatalf("expected separator-bearing dir to be skipped, got PATH=%q", v)
+				}
+			}
+		}
+	}
+}
+
 func TestLimitPreflightEvaluatorPreservesServerQueryEvaluator(t *testing.T) {
 	eval := LimitPreflightEvaluator(&PythonPreflightEvaluator{}, 2)
 	if _, ok := eval.(LookupEvaluator); !ok {

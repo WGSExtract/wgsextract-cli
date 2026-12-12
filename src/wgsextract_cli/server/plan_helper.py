@@ -30,6 +30,7 @@ from . import (
     queries,
     working_copies,
 )
+from .lookup_inputs import ManifestInputs, ReportInputs, VariantInputs
 from .operations import (
     REFERENCE_REMOVAL,
     Operation,
@@ -89,6 +90,7 @@ class PreflightContext:
     allow_large_download: bool = False
     working_copy_overrides: dict[str, Any] | None = None
     local: bool = False
+    expected_identity: queries.ArtifactIdentity | None = None
 
 
 class _EstimateAdapter:
@@ -155,6 +157,31 @@ def _validate_allowed_roots(roots: list[str]) -> list[str]:
     return validated
 
 
+def _parse_expected_identity(raw: object) -> queries.ArtifactIdentity | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, Mapping):
+        raise RequestError(400, "usage", "'expected_identity' must be a JSON object.")
+    parsed: dict[str, int] = {}
+    for key in ("dev", "ino", "size", "mtime_ns"):
+        val = raw.get(key)
+        if not isinstance(val, int) or isinstance(val, bool):
+            raise RequestError(
+                400, "usage", f"'expected_identity.{key}' must be an integer."
+            )
+        parsed[key] = val
+    if parsed["size"] < 0:
+        raise RequestError(
+            400, "usage", "'expected_identity.size' must be nonnegative."
+        )
+    return queries.ArtifactIdentity(
+        dev=parsed["dev"],
+        ino=parsed["ino"],
+        size=parsed["size"],
+        mtime_ns=parsed["mtime_ns"],
+    )
+
+
 def parse_context(raw: object) -> PreflightContext:
     """Parse and validate the ``context`` object from a preflight request."""
     if raw is None:
@@ -184,6 +211,7 @@ def parse_context(raw: object) -> PreflightContext:
         )
 
     catalog_root_raw = _optional_str(raw, "catalog_root")
+    expected_identity = _parse_expected_identity(raw.get("expected_identity"))
     return PreflightContext(
         allowed=allowed,
         allow_destructive=bool(raw.get("allow_destructive")),
@@ -196,6 +224,7 @@ def parse_context(raw: object) -> PreflightContext:
         allow_large_download=bool(raw.get("allow_large_download")),
         working_copy_overrides=overrides,
         local=bool(raw.get("local")),
+        expected_identity=expected_identity,
     )
 
 
@@ -387,6 +416,37 @@ def _handle_lookup(
     query = QUERIES[name]
     args = _object_field(req, "args")
     parsed = query.inputs.parse(args)
+
+    expected = ctx.expected_identity
+    if expected is None and req.get("expected_identity") is not None:
+        expected = _parse_expected_identity(req.get("expected_identity"))
+
+    if expected is not None:
+        if ctx.allowed is None:
+            raise RequestError(
+                403, "path_not_allowed", "The saved file is no longer accessible."
+            )
+        target_path = Path(os.path.normpath(os.path.expanduser(parsed.path)))
+        with (
+            without_dataless_materialization(),
+            queries.open_pinned_artifact(parsed.path, ctx.allowed, expected) as stream,
+        ):
+            if name == "report_section":
+                return queries.report_section_from_stream(
+                    stream, target_path, cast(ReportInputs, parsed), expected
+                )
+            if name == "query_variants":
+                return dict(
+                    queries.query_variants_from_stream(
+                        stream, target_path, cast(VariantInputs, parsed), expected
+                    )
+                )
+            if name == "read_manifest":
+                return queries.read_manifest_from_stream(
+                    stream, target_path, cast(ManifestInputs, parsed), expected
+                )
+        raise RequestError(404, "unknown_op", f"Unknown lookup {name!r}.")
+
     target = queries._path(lookup_guard, parsed)
     if is_cloud_offline_path(target):
         raise online_only_approval.OnlineOnlyRefused([target], changed=False)

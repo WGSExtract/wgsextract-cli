@@ -12,12 +12,14 @@ import (
 	"math"
 	"net/http"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/hts"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 )
 
@@ -580,7 +582,7 @@ func (s *Server) serveNativeV1JobLog(w http.ResponseWriter, r *http.Request, mgr
 			}, true)
 			return
 		}
-		s.serveNativeRawLog(w, r, mgr, jobID)
+		s.serveNativeRawLog(w, r, mgr, jobID, false, true)
 		return
 	}
 
@@ -620,10 +622,10 @@ func (s *Server) serveNativeV1JobLog(w http.ResponseWriter, r *http.Request, mgr
 	}
 }
 
-func (s *Server) serveNativeRawLog(w http.ResponseWriter, r *http.Request, mgr *jobs.Manager, jobID string) {
+func (s *Server) serveNativeRawLog(w http.ResponseWriter, r *http.Request, mgr *jobs.Manager, jobID string, attachment, jobServerErrorShape bool) {
 	f, _, err := mgr.OpenLogFile(jobID)
 	if err != nil {
-		writeJobsError(w, err, true)
+		writeJobsError(w, err, jobServerErrorShape)
 		return
 	}
 	var (
@@ -637,7 +639,7 @@ func (s *Server) serveNativeRawLog(w http.ResponseWriter, r *http.Request, mgr *
 		defer f.Close()
 		meta, merr := confined.FileHandleMeta(f)
 		if merr != nil {
-			writeJobsError(w, merr, true)
+			writeJobsError(w, merr, jobServerErrorShape)
 			return
 		}
 		version = fmt.Sprintf("(%d, %d, %d, %d)", meta.Dev, meta.Ino, meta.Size, meta.MtimeNs)
@@ -647,10 +649,20 @@ func (s *Server) serveNativeRawLog(w http.ResponseWriter, r *http.Request, mgr *
 	etag := `"` + hex.EncodeToString(sum[:]) + `"`
 
 	w.Header().Set("Content-Type", "application/octet-stream")
+	if attachment {
+		w.Header().Set("Content-Disposition", artifactDisposition("attachment", jobID+".log"))
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Accept-Ranges", "bytes")
 	w.Header().Set("ETag", etag)
 	http.ServeContent(w, r, jobID+".log", time.Time{}, content)
+}
+
+var nativeGuidedReportOps = map[string]struct{}{
+	"ancestry/admixture":  {},
+	"extract/hirisplex-s": {},
+	"lineage/y":           {},
+	"lineage/mt":          {},
 }
 
 var nativeGuidedOperations = map[string]struct{}{
@@ -666,6 +678,18 @@ var nativeGuidedOperations = map[string]struct{}{
 	"reads/subset":        {},
 	"reads/extract":       {},
 	"consensus/dfasta":    {},
+}
+
+func compareGuidedCandidatesDesc(a, b jobs.JobSummary) bool {
+	if a.Finished != b.Finished {
+		ta, erra := time.Parse(time.RFC3339Nano, a.Finished)
+		tb, errb := time.Parse(time.RFC3339Nano, b.Finished)
+		if erra == nil && errb == nil && !ta.Equal(tb) {
+			return ta.After(tb)
+		}
+		return a.Finished > b.Finished
+	}
+	return a.ID > b.ID
 }
 
 func (s *Server) handleNativeV1SourceJobs(w http.ResponseWriter, r *http.Request, ws workspaceSnapshot, mgr *jobs.Manager) {
@@ -690,13 +714,22 @@ func (s *Server) handleNativeV1SourceJobs(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	summaries := mgr.Summaries(string(jobs.StatusSucceeded))
+	rawSummaries := mgr.Summaries(string(jobs.StatusSucceeded))
+	candidates := make([]jobs.JobSummary, 0, len(rawSummaries))
+	for _, summary := range rawSummaries {
+		if _, ok := nativeGuidedOperations[summary.Op]; ok {
+			candidates = append(candidates, summary)
+		}
+	}
+	// Match Python job_history.guided_candidates: rank by finished DESC, job_id DESC
+	// before deduplicating per operation so the latest completed run wins.
+	sort.Slice(candidates, func(i, j int) bool {
+		return compareGuidedCandidatesDesc(candidates[i], candidates[j])
+	})
+
 	found := make([]map[string]any, 0)
 	seen := make(map[string]struct{}, len(nativeGuidedOperations))
-	for _, summary := range summaries {
-		if _, ok := nativeGuidedOperations[summary.Op]; !ok {
-			continue
-		}
+	for _, summary := range candidates {
 		if _, dup := seen[summary.Op]; dup {
 			continue
 		}
@@ -726,11 +759,156 @@ func (s *Server) handleNativeV1SourceJobs(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]any{"jobs": found})
 }
 
+func isTruthyParam(v any) bool {
+	switch val := v.(type) {
+	case nil:
+		return false
+	case bool:
+		return val
+	case string:
+		return val != ""
+	case float64:
+		return val != 0
+	case int:
+		return val != 0
+	case int64:
+		return val != 0
+	case []any:
+		return len(val) > 0
+	case map[string]any:
+		return len(val) > 0
+	default:
+		return true
+	}
+}
+
+func guidedSelectsSample(job *jobSnapshot) bool {
+	if job == nil || job.Params == nil {
+		return false
+	}
+	for _, key := range []string{"samples", "proband_sample", "mother_sample", "father_sample"} {
+		if isTruthyParam(job.Params[key]) {
+			return true
+		}
+	}
+	if isTruthyParam(job.Params["sample"]) && job.Op != "bam/to-ubam" {
+		return true
+	}
+	return false
+}
+
+func isGuidedVCFPath(p string) bool {
+	lower := strings.ToLower(p)
+	for _, suf := range []string{".vcf", ".vcf.gz", ".vcf.bgz", ".gvcf", ".gvcf.gz", ".gvcf.bgz", ".bcf"} {
+		if strings.HasSuffix(lower, suf) {
+			return true
+		}
+	}
+	return false
+}
+
+func isGuidedAlignmentPath(p string) bool {
+	lower := strings.ToLower(p)
+	return strings.HasSuffix(lower, ".bam") || strings.HasSuffix(lower, ".cram")
+}
+
+func isGuidedAlignmentKind(kind string) bool {
+	lower := strings.ToLower(kind)
+	return lower == "bam" || lower == "cram"
+}
+
+func alignmentHeaderSingleSampleComplete(headerText string) bool {
+	rgCount := 0
+	distinctSM := make(map[string]struct{})
+	for _, line := range strings.Split(headerText, "\n") {
+		line = strings.TrimRight(line, "\r")
+		if !strings.HasPrefix(line, "@RG\t") {
+			continue
+		}
+		rgCount++
+		lastSM := ""
+		for _, field := range strings.Split(line[4:], "\t") {
+			tag, val, ok := strings.Cut(field, ":")
+			if !ok || tag != "SM" {
+				continue
+			}
+			lastSM = val
+			if val != "" {
+				distinctSM[val] = struct{}{}
+			}
+		}
+		if strings.TrimSpace(lastSM) == "" {
+			return false
+		}
+	}
+	return rgCount > 0 && len(distinctSM) == 1
+}
+
+const guidedAlignmentHeaderLimit int64 = 2 << 20
+
+func verifyGuidedSingleSampleAlignment(
+	ctx context.Context,
+	rec jobFileRecord,
+	resolvedPath string,
+	expectedID FileIdentity,
+	roots []string,
+) bool {
+	kind := strings.ToLower(rec.Kind)
+	if kind != "bam" && kind != "cram" {
+		return false
+	}
+	if rec.Fingerprint == "" {
+		return false
+	}
+	var samples []string
+	if rec.Artifact != nil {
+		samples = rec.Artifact.Samples
+	}
+	single := len(samples) == 1 && strings.TrimSpace(samples[0]) != ""
+	if !((kind == "bam" && single) || (kind == "cram" && (single || len(samples) == 0))) {
+		return false
+	}
+
+	f, openID, _, err := openConfinedRegularFile(ctx, resolvedPath, roots, true, nil)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if !fileIdentityEqual(openID, expectedID) {
+		return false
+	}
+	hdr, err := hts.SniffReader(f, guidedAlignmentHeaderLimit)
+	if err != nil || hdr == nil {
+		return false
+	}
+	if (kind == "bam" && hdr.Format != hts.FormatBAM) || (kind == "cram" && hdr.Format != hts.FormatCRAM) {
+		return false
+	}
+	if !alignmentHeaderSingleSampleComplete(hdr.HeaderText) {
+		return false
+	}
+	afterMeta, err := confined.FileHandleMeta(f)
+	if err != nil || !fileIdentityEqual(metaToIdentity(afterMeta), openID) {
+		return false
+	}
+	return true
+}
+
 func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource string, roots []string) bool {
 	if job.Params == nil || job.Result == nil {
 		return false
 	}
-	if s, ok := job.Params["sample"].(string); ok && strings.TrimSpace(s) != "" {
+	var (
+		hasMultisample bool
+		multisample    bool
+	)
+	if job.Result.Metrics != nil {
+		if ms, ok := job.Result.Metrics["vcf_multisample"].(bool); ok {
+			hasMultisample = true
+			multisample = ms
+		}
+	}
+	if guidedSelectsSample(job) || (hasMultisample && multisample) {
 		return false
 	}
 	if job.Op == "bam/to-cram" || job.Op == "bam/to-bam" {
@@ -757,12 +935,14 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 		}
 	}
 	matchedSource := false
+	rawInputs := make([]string, 0, len(inputFields))
 	resolvedInputs := make([]string, 0, len(inputFields))
 	for _, field := range inputFields {
 		p, _ := job.Params[field].(string)
 		if p == "" {
 			return false
 		}
+		rawInputs = append(rawInputs, p)
 		chk := checkJobFileRecord(jobFileRecord{Path: p}, roots, false)
 		if chk.state != "available" || chk.onlineOnly {
 			return false
@@ -775,18 +955,41 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 	if !matchedSource {
 		return false
 	}
+	// Reject VCF/BCF inputs unless the job explicitly verified vcf_multisample == false.
+	if !(hasMultisample && !multisample) {
+		for _, p := range rawInputs {
+			if isGuidedVCFPath(p) {
+				return false
+			}
+		}
+		for _, p := range resolvedInputs {
+			if isGuidedVCFPath(p) {
+				return false
+			}
+		}
+	}
 	finishedTime, err := time.Parse(time.RFC3339Nano, job.Finished)
 	if err != nil {
 		finishedTime = time.Now()
 	}
+	_, isReportOp := nativeGuidedReportOps[job.Op]
 	for _, inpPath := range resolvedInputs {
 		matchedRec := false
 		for _, rec := range job.Result.Inputs {
 			chk := checkJobFileRecord(rec, roots, true)
-			if chk.state == "available" && sameCanonicalPath(chk.resolved, inpPath) && matchesWGSEFP1(ctx, rec, roots, finishedTime, false) {
-				matchedRec = true
-				break
+			if chk.state != "available" || chk.onlineOnly || !sameCanonicalPath(chk.resolved, inpPath) {
+				continue
 			}
+			if !matchesWGSEFP1(ctx, rec, roots, finishedTime, false) {
+				continue
+			}
+			if isReportOp && (isGuidedAlignmentPath(inpPath) || isGuidedAlignmentKind(rec.Kind)) {
+				if !verifyGuidedSingleSampleAlignment(ctx, rec, chk.resolved, chk.identity, roots) {
+					continue
+				}
+			}
+			matchedRec = true
+			break
 		}
 		if !matchedRec {
 			return false

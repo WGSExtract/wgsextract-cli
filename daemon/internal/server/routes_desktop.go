@@ -337,6 +337,8 @@ func (s *Server) upstreamHasActiveJobs(ctx context.Context, ws workspaceSnapshot
 				return true, nil
 			}
 		}
+	}
+	if ws.upstream == nil {
 		return false, nil
 	}
 	checkCtx, cancel := context.WithTimeout(ctx, 5*time.Second)

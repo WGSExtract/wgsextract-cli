@@ -7,26 +7,33 @@ and change nothing, so MCP offers them without ``--allow-jobs``.
 from __future__ import annotations
 
 import csv
+import errno
 import gzip
+import io
 import json
 import os
 import re
 import sqlite3
+import stat
+import sys
 import zlib
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from time import monotonic
-from typing import Any, Generic, TypeGuard, TypeVar
+from typing import IO, Any, BinaryIO, Generic, TypeGuard, TypeVar, cast
 
 from wgsextract_cli.core import acmg, personal_report
-from wgsextract_cli.core.paths import sqlite_readonly_uri
+from wgsextract_cli.core.folder_scope import is_network_path
+from wgsextract_cli.core.paths import is_cloud_offline, sqlite_readonly_uri
 from wgsextract_cli.core.region_selection import region_coordinates
 from wgsextract_cli.core.results import MANIFEST_SUFFIX
 from wgsextract_cli.core.results import SCHEMA_ID as RESULT_SCHEMA
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_table import COLUMN_NAMES, COLUMNS, INTEGER, REAL
 
+from . import online_only_approval
 from .lookup_inputs import (
     CONFIDENCE_RANK,
     LookupInputs,
@@ -37,6 +44,9 @@ from .lookup_inputs import (
 from .operations import PathGuard, RequestError
 from .transport import VariantPage
 
+if sys.platform == "win32":
+    from ._viewer_windows import open_windows_viewer
+
 _FAR = 2**62
 _TYPES = {c.name: c.type for c in COLUMNS}
 _RSID = re.compile(r"rs\d+")
@@ -45,12 +55,219 @@ _FALSE = ("0", "false", "no")
 _SIGNIFICANCE_SPLIT = re.compile(r"[/|,]")
 _ACMG_COLUMNS = tuple(name for name in COLUMN_NAMES if name.startswith("acmg_"))
 MAX_JSON_BYTES = 16 * 1024 * 1024
+MAX_PINNED_SQLITE_BYTES = 64 * 1024 * 1024
 MAX_SCAN_ROWS = 1_000_000
 MAX_SCAN_SECONDS = 10.0
 MAX_SQL_STEPS = 20_000_000
 _SQL_PROGRESS_INTERVAL = 1000
 _MAX_TSV_LINE = 1024 * 1024
+_MTIME_DRIFT_NS = 1_000
 InputT = TypeVar("InputT", bound=LookupInputs)
+
+
+@dataclass(frozen=True)
+class ArtifactIdentity:
+    """Kernel stat identity pinning a saved-artifact lookup to one file object."""
+
+    dev: int
+    ino: int
+    size: int
+    mtime_ns: int
+
+    def matches(self, info: os.stat_result) -> bool:
+        if info.st_size != self.size:
+            return False
+        if abs(info.st_mtime_ns - self.mtime_ns) > _MTIME_DRIFT_NS:
+            return False
+        if self.dev == 0 and self.ino == 0:
+            return True
+        mask = 0xFFFFFFFFFFFFFFFF
+        return (info.st_dev & mask) == (self.dev & mask) and (info.st_ino & mask) == (
+            self.ino & mask
+        )
+
+
+def _match_pinned_root(
+    norm_path: Path, allowed_roots: Sequence[str]
+) -> tuple[Path, tuple[str, ...]]:
+    best_root: Path | None = None
+    best_rel: tuple[str, ...] = ()
+    for raw_root in allowed_roots:
+        if not raw_root or "\0" in raw_root or is_network_path(raw_root):
+            continue
+        expanded_root = os.path.expanduser(raw_root)
+        if "\0" in expanded_root or is_network_path(expanded_root):
+            continue
+        root = Path(os.path.normpath(os.path.abspath(expanded_root)))
+        if sys.platform == "win32":
+            norm_parts = tuple(p.casefold() for p in norm_path.parts)
+            root_parts = tuple(p.casefold() for p in root.parts)
+            if (
+                len(norm_parts) > len(root_parts)
+                and norm_parts[: len(root_parts)] == root_parts
+            ):
+                rel = norm_path.parts[len(root.parts) :]
+                if best_root is None or len(root.parts) > len(best_root.parts):
+                    best_root = root
+                    best_rel = rel
+        else:
+            try:
+                rel = norm_path.relative_to(root).parts
+            except ValueError:
+                continue
+            if rel and (best_root is None or len(root.parts) > len(best_root.parts)):
+                best_root = root
+                best_rel = rel
+    if best_root is None or not best_rel:
+        raise RequestError(
+            403, "path_not_allowed", "The saved file is no longer accessible."
+        )
+    return best_root, best_rel
+
+
+def _verify_opened_identity(
+    stream: BinaryIO, path: Path, expected: ArtifactIdentity
+) -> os.stat_result:
+    try:
+        finfo = os.fstat(stream.fileno())
+    except OSError:
+        raise RequestError(
+            409, "file_changed", "The saved file changed after this job finished."
+        ) from None
+    if not stat.S_ISREG(finfo.st_mode):
+        raise RequestError(403, "not_regular", "Saved artifacts must be regular files.")
+    if is_cloud_offline(finfo):
+        raise online_only_approval.OnlineOnlyRefused([path], changed=False)
+    if not expected.matches(finfo):
+        raise RequestError(
+            409, "file_changed", "The saved file changed after this job finished."
+        )
+    return finfo
+
+
+@contextmanager
+def open_pinned_artifact(
+    raw_path: str,
+    allowed_roots: Sequence[str],
+    expected: ArtifactIdentity,
+) -> Iterator[BinaryIO]:
+    """Open a receipt-authorized artifact without following symlinks and verify its identity."""
+    if not raw_path or "\0" in raw_path or ".." in re.split(r"[\\/]", raw_path):
+        raise RequestError(
+            403, "path_not_allowed", "The saved file is no longer accessible."
+        )
+    expanded = os.path.expanduser(raw_path)
+    if "\0" in expanded or is_network_path(raw_path) or is_network_path(expanded):
+        raise RequestError(
+            403, "path_not_allowed", "The saved file is no longer accessible."
+        )
+    norm_path = Path(os.path.normpath(expanded))
+    if not norm_path.is_absolute():
+        raise RequestError(
+            403, "path_not_allowed", "The saved file is no longer accessible."
+        )
+    root, rel_parts = _match_pinned_root(norm_path, allowed_roots)
+
+    if sys.platform == "win32":
+        try:
+            cm = open_windows_viewer(
+                root, rel_parts, share_write=False, share_delete=False
+            )
+        except FileNotFoundError:
+            raise RequestError(
+                404, "not_found", "The saved file was moved or deleted."
+            ) from None
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 32:
+                raise RequestError(
+                    409,
+                    "file_changed",
+                    "The saved file is busy; close writers and retry.",
+                ) from None
+            raise RequestError(
+                403, "path_not_allowed", "The saved file is no longer accessible."
+            ) from None
+        with cm as stream:
+            _verify_opened_identity(stream, norm_path, expected)
+            yield stream
+        return
+
+    if not (
+        os.open in os.supports_dir_fd
+        and hasattr(os, "O_DIRECTORY")
+        and hasattr(os, "O_NOFOLLOW")
+        and hasattr(os, "O_NONBLOCK")
+    ):
+        raise RequestError(
+            503,
+            "viewer_unavailable",
+            "This platform lacks safe directory-relative file opens.",
+        )
+
+    cloexec = getattr(os, "O_CLOEXEC", 0)
+    dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | cloexec
+    file_flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | cloexec
+
+    dir_fd = -1
+    file_fd = -1
+    stream_out: BinaryIO | None = None
+    try:
+        segments = [seg for seg in norm_path.parts if seg not in ("", "/")]
+        if not segments:
+            raise RequestError(
+                403, "path_not_allowed", "The saved file is no longer accessible."
+            )
+        try:
+            dir_fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY | cloexec)
+            for seg in segments[:-1]:
+                if seg in (".", ".."):
+                    raise RequestError(
+                        403,
+                        "path_not_allowed",
+                        "The saved file is no longer accessible.",
+                    )
+                next_fd = os.open(seg, dir_flags, dir_fd=dir_fd)
+                os.close(dir_fd)
+                dir_fd = next_fd
+            leaf = segments[-1]
+            # Metadata-only pre-check refuses symlinks, non-regular files, and
+            # cloud-offline placeholders before opening file data.
+            pre_info = os.stat(leaf, dir_fd=dir_fd, follow_symlinks=False)
+            if stat.S_ISLNK(pre_info.st_mode):
+                raise RequestError(
+                    403, "path_not_allowed", "The saved file is no longer accessible."
+                )
+            if not stat.S_ISREG(pre_info.st_mode):
+                raise RequestError(
+                    403, "not_regular", "Saved artifacts must be regular files."
+                )
+            if is_cloud_offline(pre_info):
+                raise online_only_approval.OnlineOnlyRefused([norm_path], changed=False)
+            file_fd = os.open(leaf, file_flags, dir_fd=dir_fd)
+        except RequestError:
+            raise
+        except OSError as exc:
+            if exc.errno == errno.ENOENT:
+                raise RequestError(
+                    404, "not_found", "The saved file was moved or deleted."
+                ) from None
+            raise RequestError(
+                403, "path_not_allowed", "The saved file is no longer accessible."
+            ) from None
+
+        os.close(dir_fd)
+        dir_fd = -1
+        stream_out = os.fdopen(file_fd, "rb")
+        file_fd = -1
+        _verify_opened_identity(stream_out, norm_path, expected)
+        yield stream_out
+    finally:
+        if stream_out is not None:
+            stream_out.close()
+        if file_fd >= 0:
+            os.close(file_fd)
+        if dir_fd >= 0:
+            os.close(dir_fd)
 
 
 @dataclass(frozen=True)
@@ -115,16 +332,31 @@ def _path(guard: PathGuard, arguments: LookupInputs) -> Path:
     return Path(os.path.expanduser(text))
 
 
+def _read_json_stream(
+    stream: BinaryIO, path: Path, expected: ArtifactIdentity | None = None
+) -> object:
+    try:
+        data = stream.read(MAX_JSON_BYTES + 1)
+        if len(data) > MAX_JSON_BYTES:
+            raise RequestError(413, "too_large", "JSON files are limited to 16 MiB.")
+        if expected is not None:
+            _verify_opened_identity(stream, path, expected)
+        value: object = json.loads(data.decode("utf-8"))
+        return value
+    except RequestError:
+        raise
+    except (OSError, ValueError, RecursionError) as e:
+        raise RequestError(404, "unreadable", f"Can't read {path}: {e}") from None
+
+
 def _read_json(path: Path) -> object:
     try:
         if not path.is_file():
             raise OSError("Not a regular file.")
         with path.open("rb") as stream:
-            data = stream.read(MAX_JSON_BYTES + 1)
-        if len(data) > MAX_JSON_BYTES:
-            raise RequestError(413, "too_large", "JSON files are limited to 16 MiB.")
-        value: object = json.loads(data.decode("utf-8"))
-        return value
+            return _read_json_stream(stream, path)
+    except RequestError:
+        raise
     except (OSError, ValueError, RecursionError) as e:
         raise RequestError(404, "unreadable", f"Can't read {path}: {e}") from None
 
@@ -136,18 +368,36 @@ def _is_object(value: object) -> TypeGuard[dict[str, object]]:
     return isinstance(value, dict) and all(isinstance(key, str) for key in value)
 
 
+def _format_manifest(
+    path: Path, document: object, arguments: ManifestInputs
+) -> dict[str, object]:
+    if not _is_object(document) or document.get("schema") != RESULT_SCHEMA:
+        raise RequestError(400, "usage", f"{path} is not a {RESULT_SCHEMA} manifest.")
+    if not arguments.full:
+        document.pop("provenance", None)
+    return document
+
+
 def read_manifest(guard: PathGuard, arguments: ManifestInputs) -> dict[str, object]:
     path = _path(guard, arguments)
     if not path.name.endswith(MANIFEST_SUFFIX):
         raise RequestError(
             400, "usage", f"path must be a result manifest (*{MANIFEST_SUFFIX})."
         )
-    document = _read_json(path)
-    if not _is_object(document) or document.get("schema") != RESULT_SCHEMA:
-        raise RequestError(400, "usage", f"{path} is not a {RESULT_SCHEMA} manifest.")
-    if not arguments.full:
-        document.pop("provenance", None)
-    return document
+    return _format_manifest(path, _read_json(path), arguments)
+
+
+def read_manifest_from_stream(
+    stream: BinaryIO,
+    path: Path,
+    arguments: ManifestInputs,
+    expected: ArtifactIdentity,
+) -> dict[str, object]:
+    if not path.name.endswith(MANIFEST_SUFFIX):
+        raise RequestError(
+            400, "usage", f"path must be a result manifest (*{MANIFEST_SUFFIX})."
+        )
+    return _format_manifest(path, _read_json_stream(stream, path, expected), arguments)
 
 
 # Variants --------------------------------------------------------------------
@@ -185,6 +435,22 @@ def _query_limit() -> RequestError:
     )
 
 
+def _iter_tsv_text(text_stream: io.TextIOBase) -> Iterator[tuple[int, dict[str, Any]]]:
+    def lines() -> Iterator[str]:
+        while line := text_stream.readline(_MAX_TSV_LINE + 1):
+            if len(line) > _MAX_TSV_LINE:
+                raise _query_limit()
+            yield line
+
+    reader = csv.reader(lines(), delimiter="\t", quoting=csv.QUOTE_NONE)
+    header = next(reader, [])
+    for number, values in enumerate(reader, 1):
+        yield (
+            number,
+            {k: _typed(k, v) for k, v in zip(header, values, strict=False)},
+        )
+
+
 def _tsv_rows(path: Path) -> Iterator[tuple[int, dict[str, Any]]]:
     stream = (
         gzip.open(path, "rt", encoding="utf-8", newline="")
@@ -192,24 +458,30 @@ def _tsv_rows(path: Path) -> Iterator[tuple[int, dict[str, Any]]]:
         else open(path, encoding="utf-8", newline="")  # noqa: SIM115
     )
     with stream:
-
-        def lines() -> Iterator[str]:
-            while line := stream.readline(_MAX_TSV_LINE + 1):
-                if len(line) > _MAX_TSV_LINE:
-                    raise _query_limit()
-                yield line
-
-        reader = csv.reader(lines(), delimiter="\t", quoting=csv.QUOTE_NONE)
-        header = next(reader, [])
-        for number, values in enumerate(reader, 1):
-            yield (
-                number,
-                {k: _typed(k, v) for k, v in zip(header, values, strict=False)},
-            )
+        yield from _iter_tsv_text(stream)
 
 
-def _parquet_rows(
-    path: Path, columns: set[str]
+def _tsv_rows_from_stream(
+    stream: BinaryIO, *, gzipped: bool
+) -> Iterator[tuple[int, dict[str, Any]]]:
+    gz_stream = gzip.GzipFile(fileobj=stream, mode="rb") if gzipped else None
+    raw_stream: IO[bytes] = (
+        cast("IO[bytes]", gz_stream) if gz_stream is not None else stream
+    )
+    text_stream = io.TextIOWrapper(raw_stream, encoding="utf-8", newline="")
+    try:
+        yield from _iter_tsv_text(text_stream)
+    finally:
+        try:
+            text_stream.detach()
+        except (ValueError, OSError):
+            pass
+        if gz_stream is not None:
+            gz_stream.close()
+
+
+def _parquet_rows_from_source(
+    source: Path | BinaryIO, path: Path, columns: set[str]
 ) -> Iterator[tuple[int, dict[str, Any]]]:
     from wgsextract_cli.core.table_writer import require_pyarrow
 
@@ -221,7 +493,7 @@ def _parquet_rows(
 
     number = 0
     try:
-        with pq.ParquetFile(path) as parquet:
+        with pq.ParquetFile(source) as parquet:
             present = [name for name in parquet.schema_arrow.names if name in columns]
             for batch in parquet.iter_batches(
                 batch_size=1024, columns=present, use_threads=False
@@ -231,6 +503,12 @@ def _parquet_rows(
                     yield number, row
     except ArrowException as e:
         raise RequestError(400, "usage", f"Can't read {path}: {e}") from None
+
+
+def _parquet_rows(
+    path: Path, columns: set[str]
+) -> Iterator[tuple[int, dict[str, Any]]]:
+    yield from _parquet_rows_from_source(path, path, columns)
 
 
 def _json_value(value: Any) -> Any:
@@ -243,13 +521,14 @@ def _json_value(value: Any) -> Any:
     return str(value)
 
 
-def _sqlite_rows(
-    path: Path, after: int, where: list[str], values: list[Any], deadline: float
+def _iter_sqlite_connection(
+    db: sqlite3.Connection,
+    path: Path,
+    after: int,
+    where: list[str],
+    values: list[Any],
+    deadline: float,
 ) -> Iterator[tuple[int, dict[str, Any]]]:
-    try:
-        db = sqlite3.connect(sqlite_readonly_uri(path.resolve()), uri=True, timeout=1)
-    except sqlite3.Error as e:
-        raise RequestError(400, "usage", f"Can't open {path}: {e}") from None
     steps = 0
     stopped = False
 
@@ -279,11 +558,72 @@ def _sqlite_rows(
         db.close()
 
 
-def query_variants(guard: PathGuard, arguments: VariantInputs) -> VariantPage:
+def _sqlite_rows(
+    path: Path, after: int, where: list[str], values: list[Any], deadline: float
+) -> Iterator[tuple[int, dict[str, Any]]]:
+    try:
+        db = sqlite3.connect(sqlite_readonly_uri(path.resolve()), uri=True, timeout=1)
+    except sqlite3.Error as e:
+        raise RequestError(400, "usage", f"Can't open {path}: {e}") from None
+    yield from _iter_sqlite_connection(db, path, after, where, values, deadline)
+
+
+def _sqlite_rows_from_stream(
+    stream: BinaryIO,
+    path: Path,
+    expected: ArtifactIdentity,
+    after: int,
+    where: list[str],
+    values: list[Any],
+    deadline: float,
+) -> Iterator[tuple[int, dict[str, Any]]]:
+    finfo = _verify_opened_identity(stream, path, expected)
+    if finfo.st_size > MAX_PINNED_SQLITE_BYTES:
+        raise RequestError(
+            413,
+            "too_large",
+            "Saved SQLite variant database exceeds the handle-pinned lookup limit.",
+        )
+    db = sqlite3.connect(":memory:")
+    deserialize = getattr(db, "deserialize", None)
+    if not callable(deserialize):
+        db.close()
+        raise RequestError(
+            501,
+            "unsupported_format",
+            "Saved SQLite variant database cannot be read safely through a pinned handle.",
+        )
+    try:
+        data = stream.read(MAX_PINNED_SQLITE_BYTES + 1)
+        if len(data) > MAX_PINNED_SQLITE_BYTES:
+            db.close()
+            raise RequestError(
+                413,
+                "too_large",
+                "Saved SQLite variant database exceeds the handle-pinned lookup limit.",
+            )
+        _verify_opened_identity(stream, path, expected)
+        deserialize(data)
+        db.execute("PRAGMA query_only = ON")
+    except RequestError:
+        db.close()
+        raise
+    except (OSError, sqlite3.Error, ValueError) as e:
+        db.close()
+        raise RequestError(
+            400, "usage", f"{path} isn't a variant database: {e}"
+        ) from None
+    yield from _iter_sqlite_connection(db, path, after, where, values, deadline)
+
+
+def _run_variant_query(
+    path: Path,
+    arguments: VariantInputs,
+    *,
+    stream: BinaryIO | None = None,
+    expected: ArtifactIdentity | None = None,
+) -> VariantPage:
     deadline = monotonic() + MAX_SCAN_SECONDS
-    path = _path(guard, arguments)
-    if not path.is_file():
-        raise RequestError(404, "not_found", f"No variant table {path}.")
     gene = arguments.gene
     rsid = arguments.rsid
     if rsid is not None and not _RSID.fullmatch(rsid):
@@ -335,7 +675,13 @@ def query_variants(guard: PathGuard, arguments: VariantInputs) -> VariantPage:
         if region is not None:
             where.append("chrom = ? AND pos BETWEEN ? AND ?")
             values.extend(region)
-        rows = _sqlite_rows(path, after, where, values, deadline)
+        if stream is not None:
+            assert expected is not None
+            rows = _sqlite_rows_from_stream(
+                stream, path, expected, after, where, values, deadline
+            )
+        else:
+            rows = _sqlite_rows(path, after, where, values, deadline)
     elif name.endswith(".parquet"):
         columns = set(wanted)
         if gene is not None:
@@ -348,9 +694,15 @@ def query_variants(guard: PathGuard, arguments: VariantInputs) -> VariantPage:
             columns.add("clinvar_significance")
         if least >= 0:
             columns.add("confidence")
-        rows = _parquet_rows(path, columns)
+        if stream is not None:
+            rows = _parquet_rows_from_source(stream, path, columns)
+        else:
+            rows = _parquet_rows(path, columns)
     elif name.endswith((".tsv", ".tsv.gz")):
-        rows = _tsv_rows(path)
+        if stream is not None:
+            rows = _tsv_rows_from_stream(stream, gzipped=name.endswith(".gz"))
+        else:
+            rows = _tsv_rows(path)
     else:
         raise RequestError(
             400,
@@ -373,6 +725,10 @@ def query_variants(guard: PathGuard, arguments: VariantInputs) -> VariantPage:
             last = number
         if monotonic() >= deadline:
             raise _query_limit()
+        if stream is not None and expected is not None:
+            _verify_opened_identity(stream, path, expected)
+    except RequestError:
+        raise
     except (OSError, EOFError, ValueError, csv.Error, zlib.error) as e:
         raise RequestError(400, "usage", f"Can't read {path}: {e}") from None
     finally:
@@ -383,6 +739,22 @@ def query_variants(guard: PathGuard, arguments: VariantInputs) -> VariantPage:
     if any(key in row for row in found for key in _ACMG_COLUMNS):
         page["disclaimer"] = acmg.DISCLAIMER
     return page
+
+
+def query_variants(guard: PathGuard, arguments: VariantInputs) -> VariantPage:
+    path = _path(guard, arguments)
+    if not path.is_file():
+        raise RequestError(404, "not_found", f"No variant table {path}.")
+    return _run_variant_query(path, arguments)
+
+
+def query_variants_from_stream(
+    stream: BinaryIO,
+    path: Path,
+    arguments: VariantInputs,
+    expected: ArtifactIdentity,
+) -> VariantPage:
+    return _run_variant_query(path, arguments, stream=stream, expected=expected)
 
 
 # Report ----------------------------------------------------------------------
@@ -411,9 +783,9 @@ def _report_file(guard: PathGuard, path: Path) -> Path:
     return path
 
 
-def report_section(guard: PathGuard, arguments: ReportInputs) -> dict[str, object]:
-    path = _report_file(guard, _path(guard, arguments))
-    document = _read_json(path)
+def _format_report_section(
+    path: Path, document: object, arguments: ReportInputs
+) -> dict[str, object]:
     if not _is_object(document) or document.get("schema") != (
         personal_report.SCHEMA_ID
     ):
@@ -448,6 +820,22 @@ def report_section(guard: PathGuard, arguments: ReportInputs) -> dict[str, objec
             f"No section {name!r}; the report has {', '.join(section_objects)}.",
         )
     return {**head, "section": name, **section_objects[name]}
+
+
+def report_section(guard: PathGuard, arguments: ReportInputs) -> dict[str, object]:
+    path = _report_file(guard, _path(guard, arguments))
+    return _format_report_section(path, _read_json(path), arguments)
+
+
+def report_section_from_stream(
+    stream: BinaryIO,
+    path: Path,
+    arguments: ReportInputs,
+    expected: ArtifactIdentity,
+) -> dict[str, object]:
+    return _format_report_section(
+        path, _read_json_stream(stream, path, expected), arguments
+    )
 
 
 LookupQuery = Query[ManifestInputs] | Query[VariantInputs] | Query[ReportInputs]

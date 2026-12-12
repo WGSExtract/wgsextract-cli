@@ -274,11 +274,11 @@ func (s *ExecWorkerSpawner) Spawn(ctx context.Context, spec WorkerLaunchSpec) (W
 		cmd.Dir = s.Cwd
 	}
 	if spec.Env != nil {
-		cmd.Env = pythonBridgeEnv(spec.Env, resolved.Executable)
+		cmd.Env = pythonBridgeEnvWithDir(spec.Env, resolved.Executable, cmd.Dir)
 	} else if s.Env != nil {
-		cmd.Env = pythonBridgeEnv(s.Env, resolved.Executable)
+		cmd.Env = pythonBridgeEnvWithDir(s.Env, resolved.Executable, cmd.Dir)
 	} else {
-		cmd.Env = pythonBridgeEnv(nil, resolved.Executable)
+		cmd.Env = pythonBridgeEnvWithDir(nil, resolved.Executable, cmd.Dir)
 	}
 	runner.ConfigureProcessGroup(cmd, false)
 

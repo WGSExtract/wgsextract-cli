@@ -38,20 +38,30 @@ const (
 	maxPreflightStderrBytes       = 64 << 10 // 64 KiB
 )
 
+// ArtifactIdentity pins a saved-artifact lookup to the exact file identity verified
+// against a job receipt before delegating format reading to Python.
+type ArtifactIdentity struct {
+	Dev     uint64 `json:"dev"`
+	Ino     uint64 `json:"ino"`
+	Size    int64  `json:"size"`
+	MtimeNs int64  `json:"mtime_ns"`
+}
+
 // PreflightContext carries authorization and path-scope settings for preflight and catalog queries.
 // Allowed preserves nil (unrestricted) vs non-nil empty []string{} (deny all) across JSON encoding.
 type PreflightContext struct {
-	Allowed               []string       `json:"allowed"`
-	AllowDestructive      bool           `json:"allow_destructive"`
-	AllowReferenceRemoval bool           `json:"allow_reference_removal"`
-	ConfigPath            string         `json:"config_path,omitempty"`
-	DefaultOutdir         string         `json:"default_outdir,omitempty"`
-	CatalogRoot           string         `json:"catalog_root,omitempty"`
-	JobsDir               string         `json:"jobs_dir,omitempty"`
-	Network               string         `json:"network,omitempty"`
-	AllowLargeDownload    bool           `json:"allow_large_download,omitempty"`
-	WorkingCopyOverrides  map[string]any `json:"working_copy_overrides,omitempty"`
-	Local                 bool           `json:"local,omitempty"`
+	Allowed               []string          `json:"allowed"`
+	AllowDestructive      bool              `json:"allow_destructive"`
+	AllowReferenceRemoval bool              `json:"allow_reference_removal"`
+	ConfigPath            string            `json:"config_path,omitempty"`
+	DefaultOutdir         string            `json:"default_outdir,omitempty"`
+	CatalogRoot           string            `json:"catalog_root,omitempty"`
+	JobsDir               string            `json:"jobs_dir,omitempty"`
+	Network               string            `json:"network,omitempty"`
+	AllowLargeDownload    bool              `json:"allow_large_download,omitempty"`
+	WorkingCopyOverrides  map[string]any    `json:"working_copy_overrides,omitempty"`
+	Local                 bool              `json:"local,omitempty"`
+	ExpectedIdentity      *ArtifactIdentity `json:"expected_identity,omitempty"`
 }
 
 // Clone returns a defensive copy of pctx preserving nil vs non-nil empty Allowed.
@@ -62,6 +72,10 @@ func (pctx PreflightContext) Clone() PreflightContext {
 		copy(cp.Allowed, pctx.Allowed)
 	}
 	cp.WorkingCopyOverrides = cloneMap(pctx.WorkingCopyOverrides)
+	if pctx.ExpectedIdentity != nil {
+		id := *pctx.ExpectedIdentity
+		cp.ExpectedIdentity = &id
+	}
 	return cp
 }
 
@@ -1228,7 +1242,7 @@ func (e *PythonPreflightEvaluator) invoke(ctx context.Context, req preflightBrid
 	if e.Cwd != "" {
 		cmd.Dir = e.Cwd
 	}
-	cmd.Env = pythonBridgeEnv(e.Env, resolved.Executable)
+	cmd.Env = pythonBridgeEnvWithDir(e.Env, resolved.Executable, cmd.Dir)
 	runner.ConfigureProcessGroup(cmd, false)
 
 	cmd.Stdin = bytes.NewReader(payload)
@@ -1351,11 +1365,15 @@ func scrubBridgeEnv(custom []string) []string {
 
 // pythonBridgeEnv scrubs daemon-internal GFC_* credentials and, when executable
 // is an explicit path (such as a Pixi/conda/venv Python binary), prepends its
-// environment bin directories to PATH so bundled CLI tools like samtools and
+// absolute environment bin directories to PATH so bundled CLI tools like samtools and
 // bcftools are discovered even when wgsextractd was started outside that env.
 func pythonBridgeEnv(custom []string, executable string) []string {
+	return pythonBridgeEnvWithDir(custom, executable, "")
+}
+
+func pythonBridgeEnvWithDir(custom []string, executable, launchDir string) []string {
 	out := scrubBridgeEnv(custom)
-	dirs := pythonEnvBinDirs(executable)
+	dirs := pythonEnvBinDirs(executable, launchDir)
 	if len(dirs) == 0 {
 		return out
 	}
@@ -1417,15 +1435,31 @@ func pythonBridgeEnv(custom []string, executable string) []string {
 	return out
 }
 
-func pythonEnvBinDirs(executable string) []string {
+func pythonEnvBinDirs(executable, launchDir string) []string {
 	if executable == "" {
 		return nil
 	}
 	if !filepath.IsAbs(executable) && !strings.ContainsAny(executable, `/\`) {
 		return nil
 	}
-	dir := filepath.Clean(filepath.Dir(executable))
-	if dir == "" || dir == "." {
+	resolvedExec := executable
+	if !filepath.IsAbs(resolvedExec) {
+		if launchDir != "" {
+			absLaunch, err := filepath.Abs(launchDir)
+			if err != nil {
+				return nil
+			}
+			resolvedExec = filepath.Join(absLaunch, resolvedExec)
+		} else {
+			absExec, err := filepath.Abs(resolvedExec)
+			if err != nil {
+				return nil
+			}
+			resolvedExec = absExec
+		}
+	}
+	dir := filepath.Clean(filepath.Dir(resolvedExec))
+	if dir == "" || !filepath.IsAbs(dir) {
 		return nil
 	}
 	candidates := []string{dir}
@@ -1438,8 +1472,13 @@ func pythonEnvBinDirs(executable string) []string {
 			candidates = append(candidates, filepath.Join(dir, "Scripts"), filepath.Join(dir, "Library", "bin"))
 		}
 	}
+	sep := string(os.PathListSeparator)
 	out := make([]string, 0, len(candidates))
 	for _, cand := range candidates {
+		cand = filepath.Clean(cand)
+		if cand == "" || !filepath.IsAbs(cand) || strings.Contains(cand, sep) || strings.ContainsRune(cand, 0) {
+			continue
+		}
 		if info, err := os.Stat(cand); err == nil && info.IsDir() {
 			out = append(out, cand)
 		}

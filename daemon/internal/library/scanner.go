@@ -234,6 +234,16 @@ func (s *Service) snapshotConfigWithGen() (Options, uint64) {
 	return cp, gen
 }
 
+// ResolvedFile describes a library file's private host location and metadata after
+// enforcing visibility policy (including remote fail-closed checks when RedactRemote is true).
+type ResolvedFile struct {
+	ID        string
+	Name      string
+	Location  string
+	SizeBytes int64
+	Status    FileStatus
+}
+
 // Snapshot returns a consistent Library inventory for the configured allowed roots.
 func (s *Service) Snapshot(ctx context.Context, snapOpts SnapshotOptions) (*Library, error) {
 	if ctx == nil {
@@ -247,8 +257,110 @@ func (s *Service) Snapshot(ctx context.Context, snapOpts SnapshotOptions) (*Libr
 	defer s.scanMu.Unlock()
 
 	for {
-		if err := ctx.Err(); err != nil {
+		full, locs, stamps, normRoots, opts, startGen, isOnlineOnly, err := s.loadFullSnapshotLocked(ctx, snapOpts)
+		if err != nil {
 			return nil, err
+		}
+		proj := projectSnapshot(full, snapOpts)
+		if snapOpts.IncludeUnlisted && !snapOpts.RedactRemote {
+			s.attachDesktopSelections(ctx, proj, normRoots, locs, stamps, opts.IsOnlineOnlyPath != nil, isOnlineOnly)
+		}
+		if s.cache.currentGen() != startGen {
+			continue
+		}
+		return proj, nil
+	}
+}
+
+// ResolveFileLocation resolves a library file ID to its private host location in one
+// atomic library operation. When snapOpts.RedactRemote is true, it fails closed with
+// ErrVisibilityPolicyUnavailable if the registry is unreadable or online-only, and
+// withholds unlisted files, files belonging to people with unreadable catalogs, and
+// files marked withholdRemote.
+func (s *Service) ResolveFileLocation(ctx context.Context, fileID string, snapOpts SnapshotOptions) (*ResolvedFile, error) {
+	if fileID == "" {
+		return nil, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	s.scanMu.Lock()
+	defer s.scanMu.Unlock()
+
+	for {
+		full, locs, _, _, _, startGen, _, err := s.loadFullSnapshotLocked(ctx, snapOpts)
+		if err != nil {
+			return nil, err
+		}
+		resolved := resolveVisibleFileFromFull(full, locs, fileID, snapOpts.RedactRemote)
+		if s.cache.currentGen() != startGen {
+			continue
+		}
+		return resolved, nil
+	}
+}
+
+func resolveVisibleFileFromFull(full *Library, locs map[string]string, fileID string, redactRemote bool) *ResolvedFile {
+	if full == nil || fileID == "" {
+		return nil
+	}
+	makeResolved := func(f LibraryFile) *ResolvedFile {
+		if redactRemote && f.withholdRemote {
+			return nil
+		}
+		loc := f.Location
+		if loc == "" && locs != nil {
+			loc = locs[f.ID]
+		}
+		if loc == "" {
+			return nil
+		}
+		return &ResolvedFile{
+			ID:        f.ID,
+			Name:      f.Name,
+			Location:  loc,
+			SizeBytes: f.SizeBytes,
+			Status:    f.Status,
+		}
+	}
+	for _, f := range full.Unassigned {
+		if f.ID == fileID {
+			return makeResolved(f)
+		}
+	}
+	for _, p := range full.People {
+		if redactRemote && p.CatalogUnreadable {
+			continue
+		}
+		for _, f := range p.Files {
+			if f.ID == fileID {
+				return makeResolved(f)
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Service) loadFullSnapshotLocked(
+	ctx context.Context,
+	snapOpts SnapshotOptions,
+) (
+	*Library,
+	map[string]string,
+	map[string]FileStamp,
+	[]string,
+	Options,
+	uint64,
+	func(context.Context, string) (bool, error),
+	error,
+) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, nil, nil, Options{}, 0, nil, err
 		}
 
 		opts, startGen := s.snapshotConfigWithGen()
@@ -265,7 +377,7 @@ func (s *Service) Snapshot(ctx context.Context, snapOpts SnapshotOptions) (*Libr
 		// Read optional library.json and distinguish absent vs unavailable policy.
 		regRes := ReadRegistryFile(ctx, opts.RegistryPath, isOnlineOnly)
 		if snapOpts.RedactRemote && (regRes.Status == RegistryOnlineOnly || regRes.Status == RegistryUnreadable) {
-			return nil, ErrVisibilityPolicyUnavailable
+			return nil, nil, nil, nil, Options{}, 0, nil, ErrVisibilityPolicyUnavailable
 		}
 
 		s.cache.mu.Lock()
@@ -292,15 +404,7 @@ func (s *Service) Snapshot(ctx context.Context, snapOpts SnapshotOptions) (*Libr
 				locs := s.cache.lastLocations
 				stamps := s.cache.lastStamps
 				s.cache.mu.Unlock()
-
-				proj := projectSnapshot(cached, snapOpts)
-				if snapOpts.IncludeUnlisted && !snapOpts.RedactRemote {
-					s.attachDesktopSelections(ctx, proj, normRoots, locs, stamps, opts.IsOnlineOnlyPath != nil, isOnlineOnly)
-				}
-				if s.cache.currentGen() != startGen {
-					continue
-				}
-				return proj, nil
+				return cached, locs, stamps, normRoots, opts, startGen, isOnlineOnly, nil
 			}
 		}
 
@@ -314,7 +418,7 @@ func (s *Service) Snapshot(ctx context.Context, snapOpts SnapshotOptions) (*Libr
 
 		full, locs, stamps, err := s.scanAndBuild(ctx, opts, startGen, normRoots, scanRoots, normRefRoots, normMG, regRes.File, isOnlineOnly)
 		if err != nil {
-			return nil, err
+			return nil, nil, nil, nil, Options{}, 0, nil, err
 		}
 
 		s.cache.mu.Lock()
@@ -335,14 +439,7 @@ func (s *Service) Snapshot(ctx context.Context, snapOpts SnapshotOptions) (*Libr
 		s.cache.lastBuiltGen = startGen
 		s.cache.mu.Unlock()
 
-		proj := projectSnapshot(full, snapOpts)
-		if snapOpts.IncludeUnlisted && !snapOpts.RedactRemote {
-			s.attachDesktopSelections(ctx, proj, normRoots, locs, stamps, opts.IsOnlineOnlyPath != nil, isOnlineOnly)
-		}
-		if s.cache.currentGen() != startGen {
-			continue
-		}
-		return proj, nil
+		return full, locs, stamps, normRoots, opts, startGen, isOnlineOnly, nil
 	}
 }
 

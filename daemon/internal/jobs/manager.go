@@ -173,6 +173,10 @@ type Manager struct {
 	unsaved    map[string]*JobRecord
 	finished   []string
 
+	allowedMu      sync.RWMutex
+	allowed        []string
+	dynamicAllowed bool
+
 	wg          sync.WaitGroup
 	closeOnce   sync.Once
 	finishedGen atomic.Uint64
@@ -248,6 +252,7 @@ func NewManager(opts ManagerOptions) (*Manager, error) {
 		ownerLock:  lock,
 		history:    history,
 		hub:        hub,
+		allowed:    opts.Allowed,
 		jobs:       make(map[string]*managedJob),
 		active:     make(map[string]*activeWorker),
 		cancelling: make(map[string]struct{}),
@@ -285,12 +290,34 @@ func (m *Manager) FinishedGeneration() uint64 { return m.finishedGen.Load() }
 // Allowed returns a defensive copy of the configured allowed roots, preserving nil (unrestricted)
 // vs non-nil empty []string{} (deny all).
 func (m *Manager) Allowed() []string {
-	if m.opts.Allowed == nil {
+	m.allowedMu.RLock()
+	defer m.allowedMu.RUnlock()
+	if m.allowed == nil {
 		return nil
 	}
-	cp := make([]string, len(m.opts.Allowed))
-	copy(cp, m.opts.Allowed)
+	cp := make([]string, len(m.allowed))
+	copy(cp, m.allowed)
 	return cp
+}
+
+// SetAllowed updates the manager's live allowed roots without restarting the daemon.
+func (m *Manager) SetAllowed(roots []string) {
+	var cp []string
+	if roots != nil {
+		cp = make([]string, len(roots))
+		copy(cp, roots)
+	}
+	m.allowedMu.Lock()
+	m.allowed = cp
+	m.dynamicAllowed = true
+	m.allowedMu.Unlock()
+}
+
+// HasDynamicAllowed reports whether SetAllowed has published an updated root policy.
+func (m *Manager) HasDynamicAllowed() bool {
+	m.allowedMu.RLock()
+	defer m.allowedMu.RUnlock()
+	return m.dynamicAllowed
 }
 
 // ConfigPath returns the configured config.toml path forwarded to workers and preflight.
@@ -321,9 +348,7 @@ func (m *Manager) CloneEphemeralOptions(tempJobsDir string, cardOverride *bool) 
 	opts := m.opts
 	opts.StateDir = ""
 	opts.JobsDir = tempJobsDir
-	if m.opts.Allowed != nil {
-		opts.Allowed = append([]string(nil), m.opts.Allowed...)
-	}
+	opts.Allowed = m.Allowed()
 	opts.WorkingCopyOverrides = cloneMap(m.opts.WorkingCopyOverrides)
 	if cardOverride != nil {
 		opts.Card = cloneBoolPtr(cardOverride)
@@ -1378,11 +1403,7 @@ func (m *Manager) buildWorkerRequest(mj *managedJob) WorkerRequest {
 		cfgPtr = &c
 	}
 	// Preserve nil (unrestricted) versus non-nil empty []string{} (deny-all read scope in worker.py).
-	var allowed []string
-	if m.opts.Allowed != nil {
-		allowed = make([]string, len(m.opts.Allowed))
-		copy(allowed, m.opts.Allowed)
-	}
+	allowed := m.Allowed()
 	var card *bool
 	if m.opts.Card != nil && !*m.opts.Card {
 		f := false

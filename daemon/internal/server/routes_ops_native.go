@@ -31,16 +31,43 @@ var allowedOriginSurfaces = map[string]struct{}{
 	"batch":      {},
 }
 
-func (s *Server) buildPreflightContext(mgr *jobs.Manager, local bool) jobs.PreflightContext {
-	var pctx jobs.PreflightContext
-	if mgr != nil {
-		pctx = mgr.PreflightContext(s.cfg.AllowDestructive, false)
-	}
-	if s.cfg.PreflightAllowed != nil {
+func (s *Server) effectiveNativeAllowedRoots(ws workspaceSnapshot) []string {
+	switch {
+	case ws.nativeLibrary != nil:
+		roots := ws.nativeLibrary.AllowedRoots()
+		if roots == nil {
+			return []string{}
+		}
+		return roots
+	case ws.nativeJobs != nil && ws.nativeJobs.HasDynamicAllowed():
+		roots := ws.nativeJobs.Allowed()
+		if roots == nil {
+			return []string{}
+		}
+		return roots
+	case s.cfg.PreflightAllowed != nil:
 		cp := make([]string, len(s.cfg.PreflightAllowed))
 		copy(cp, s.cfg.PreflightAllowed)
-		pctx.Allowed = cp
+		return cp
+	case ws.nativeJobs != nil:
+		return ws.nativeJobs.Allowed()
+	default:
+		return nil
 	}
+}
+
+func (s *Server) buildPreflightContext(mgr *jobs.Manager, local bool) jobs.PreflightContext {
+	ws := s.snapshotWorkspace()
+	ws.nativeJobs = mgr
+	return s.buildPreflightContextForWorkspace(ws, local)
+}
+
+func (s *Server) buildPreflightContextForWorkspace(ws workspaceSnapshot, local bool) jobs.PreflightContext {
+	var pctx jobs.PreflightContext
+	if ws.nativeJobs != nil {
+		pctx = ws.nativeJobs.PreflightContext(s.cfg.AllowDestructive, false)
+	}
+	pctx.Allowed = s.effectiveNativeAllowedRoots(ws)
 	if pctx.ConfigPath == "" {
 		pctx.ConfigPath = s.activeConfigFilePath()
 	}
@@ -94,7 +121,7 @@ func (s *Server) handleNativeV1Ops(w http.ResponseWriter, r *http.Request, info 
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Code: "bad_length", Message: "This route does not accept a request body."}, true)
 			return true
 		}
-		pctx := s.buildPreflightContext(mgr, true)
+		pctx := s.buildPreflightContextForWorkspace(ws, true)
 		ops, err := preflight.ListOperations(r.Context(), pctx)
 		if err != nil {
 			writeJobsError(w, err, true)
@@ -127,7 +154,7 @@ func (s *Server) handleNativeV1Ops(w http.ResponseWriter, r *http.Request, info 
 			writeJSON(w, http.StatusOK, cached)
 			return true
 		}
-		pctx := s.buildPreflightContext(mgr, true)
+		pctx := s.buildPreflightContextForWorkspace(ws, true)
 		caps, err := qe.Capabilities(r.Context(), pctx)
 		if err != nil {
 			writeJobsError(w, err, true)
@@ -152,7 +179,7 @@ func (s *Server) handleNativeV1Ops(w http.ResponseWriter, r *http.Request, info 
 		if !ok {
 			return false
 		}
-		pctx := s.buildPreflightContext(mgr, true)
+		pctx := s.buildPreflightContextForWorkspace(ws, true)
 		res, err := qe.ListWorkingCopies(r.Context(), pctx)
 		if err != nil {
 			writeJobsError(w, err, true)
@@ -175,7 +202,7 @@ func (s *Server) handleNativeV1Ops(w http.ResponseWriter, r *http.Request, info 
 			return false
 		}
 		key := strings.TrimPrefix(pathname, "/v1/working-copies/")
-		pctx := s.buildPreflightContext(mgr, true)
+		pctx := s.buildPreflightContextForWorkspace(ws, true)
 		res, err := qe.RemoveWorkingCopy(r.Context(), key, pctx)
 		if err != nil {
 			writeJobsError(w, err, true)
@@ -185,7 +212,7 @@ func (s *Server) handleNativeV1Ops(w http.ResponseWriter, r *http.Request, info 
 		return true
 
 	case pathname == "/v1/estimate" && method == http.MethodPost:
-		s.handleNativeV1Estimate(w, r, mgr, preflight)
+		s.handleNativeV1Estimate(w, r, ws, preflight)
 		return true
 
 	case v1OperationRe.MatchString(pathname) && method == http.MethodGet:
@@ -194,7 +221,7 @@ func (s *Server) handleNativeV1Ops(w http.ResponseWriter, r *http.Request, info 
 			return true
 		}
 		opName := strings.TrimPrefix(pathname, "/v1/ops/")
-		pctx := s.buildPreflightContext(mgr, true)
+		pctx := s.buildPreflightContextForWorkspace(ws, true)
 		desc, err := preflight.DescribeOperation(r.Context(), opName, pctx)
 		if err != nil {
 			writeJobsError(w, err, true)
@@ -215,7 +242,7 @@ func (s *Server) handleNativeV1Ops(w http.ResponseWriter, r *http.Request, info 
 func (s *Server) handleNativeV1Estimate(
 	w http.ResponseWriter,
 	r *http.Request,
-	mgr *jobs.Manager,
+	ws workspaceSnapshot,
 	preflight jobs.PreflightEvaluator,
 ) {
 	raw, herr := s.readBoundedJSONBody(r)
@@ -254,7 +281,7 @@ func (s *Server) handleNativeV1Estimate(
 	}
 	callerChecks := q.Get("caller_checks") == "1"
 
-	pctx := s.buildPreflightContext(mgr, true)
+	pctx := s.buildPreflightContextForWorkspace(ws, true)
 	est, err := preflight.Estimate(r.Context(), jobs.EstimateRequest{
 		Op:                opName,
 		Params:            offlineParams,
@@ -366,7 +393,7 @@ func (s *Server) handleNativeV1RunOp(
 		}
 	}()
 
-	pctx := s.buildPreflightContext(mgr, true)
+	pctx := s.buildPreflightContextForWorkspace(ws, true)
 	sub, err := preflight.PrepareSubmission(r.Context(), jobs.PrepareRequest{
 		Op:               opName,
 		Params:           params,

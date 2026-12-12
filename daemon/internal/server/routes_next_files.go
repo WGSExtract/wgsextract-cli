@@ -21,6 +21,7 @@ import (
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/opener"
 )
 
@@ -114,13 +115,16 @@ type libraryFileEntry struct {
 	Status    string `json:"status"`
 }
 
+type libraryPersonEntry struct {
+	Removed           bool               `json:"removed"`
+	CatalogUnreadable bool               `json:"catalog_unreadable,omitempty"`
+	Files             []libraryFileEntry `json:"files"`
+}
+
 type librarySnapshot struct {
-	People []struct {
-		Removed bool               `json:"removed"`
-		Files   []libraryFileEntry `json:"files"`
-	} `json:"people"`
-	Unassigned []libraryFileEntry `json:"unassigned"`
-	Unlisted   []libraryFileEntry `json:"unlisted,omitempty"`
+	People     []libraryPersonEntry `json:"people"`
+	Unassigned []libraryFileEntry   `json:"unassigned"`
+	Unlisted   []libraryFileEntry   `json:"unlisted,omitempty"`
 }
 
 func (s *Server) checkPlatformOnlineOnly(ctx context.Context, filePath string) (bool, error) {
@@ -455,24 +459,23 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 				return
 			}
 
-			logFile, _, err := ws.nativeJobs.OpenLogFile(logID)
-			if err != nil {
-				writeJobsError(w, err, false)
-				return
-			}
-			var content io.ReadSeeker = bytes.NewReader(nil)
-			if logFile != nil {
-				defer logFile.Close()
-				content = logFile
-			}
 			if prepare {
+				logFile, _, err := ws.nativeJobs.OpenLogFile(logID)
+				if err != nil {
+					writeJobsError(w, err, false)
+					return
+				}
+				if logFile != nil {
+					_ = logFile.Close()
+				}
 				s.writeFileNavigationGrant(w, r, pathname, nil)
 				return
 			}
-			w.Header().Set("Content-Type", "application/octet-stream")
-			w.Header().Set("Content-Disposition", artifactDisposition("attachment", logID+".log"))
-			w.Header().Set("Cache-Control", "no-store")
-			http.ServeContent(w, r, logID+".log", time.Time{}, content)
+			if _, ok := singleRangeHeader(r.Header); !ok {
+				writeHTTPError(w, &auth.HTTPError{Status: http.StatusRequestedRangeNotSatisfiable, Message: "Multiple Range headers are not supported.", Code: "range_not_satisfiable"}, false)
+				return
+			}
+			s.serveNativeRawLog(w, r, ws.nativeJobs, logID, true, false)
 			return
 		}
 		if isSave {
@@ -541,32 +544,57 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 	// 4. Library or job-output file artifact route
 	var fileRec *jobFileRecord
 	if libraryID != "" {
-		snapPtr, herr := s.readLibrarySnapshotWithSnapshot(r.Context(), ws)
-		if herr != nil {
-			writeHTTPError(w, herr, false)
-			return
-		}
-		snap := *snapPtr
 		var found *libraryFileEntry
-		for i := range snap.Unassigned {
-			if snap.Unassigned[i].ID == libraryID {
-				found = &snap.Unassigned[i]
-				break
+		if ws.nativeLibrary != nil {
+			var jobEpoch uint64
+			if ws.nativeJobs != nil {
+				jobEpoch = ws.nativeJobs.FinishedGeneration()
 			}
-		}
-		if found == nil {
-			for i := range snap.People {
-				if snap.People[i].Removed {
-					continue
+			resolved, rerr := ws.nativeLibrary.ResolveFileLocation(r.Context(), libraryID, library.SnapshotOptions{
+				RedactRemote: !local,
+				JobEpoch:     jobEpoch,
+			})
+			if rerr != nil {
+				s.writeNativeLibraryError(w, r, rerr, false)
+				return
+			}
+			if resolved != nil {
+				sz := resolved.SizeBytes
+				found = &libraryFileEntry{
+					ID:        resolved.ID,
+					Name:      resolved.Name,
+					Location:  resolved.Location,
+					SizeBytes: &sz,
+					Status:    string(resolved.Status),
 				}
-				for j := range snap.People[i].Files {
-					if snap.People[i].Files[j].ID == libraryID {
-						found = &snap.People[i].Files[j]
+			}
+		} else {
+			snapPtr, herr := s.readLibrarySnapshotWithSnapshot(r.Context(), ws)
+			if herr != nil {
+				writeHTTPError(w, herr, false)
+				return
+			}
+			snap := *snapPtr
+			for i := range snap.Unassigned {
+				if snap.Unassigned[i].ID == libraryID {
+					found = &snap.Unassigned[i]
+					break
+				}
+			}
+			if found == nil {
+				for i := range snap.People {
+					if snap.People[i].Removed || (!local && snap.People[i].CatalogUnreadable) {
+						continue
+					}
+					for j := range snap.People[i].Files {
+						if snap.People[i].Files[j].ID == libraryID {
+							found = &snap.People[i].Files[j]
+							break
+						}
+					}
+					if found != nil {
 						break
 					}
-				}
-				if found != nil {
-					break
 				}
 			}
 		}
