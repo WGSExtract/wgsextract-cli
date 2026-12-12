@@ -42,7 +42,7 @@
       })
       .sort((a, b) => a.term.localeCompare(b.term, locale, { sensitivity: "base" }))
   );
-  const letters = $derived(terms.filter(({ letter }, index) => !index || terms[index - 1].letter !== letter));
+  const letters = $derived(terms.filter(({ letter }, index) => !index || terms[index - 1]?.letter !== letter));
   const shown = $derived(terms.filter((term) => term.searchText.includes(query.trim().toLocaleLowerCase(locale))));
 
   function source(href: string) {

@@ -254,7 +254,8 @@ export function hasChoiceLabel(value: string): boolean {
 }
 
 export function choiceLabel(value: string): string {
-  if (Object.hasOwn(choiceLabels, value)) return localizedCopy(choiceLabels[value]);
+  const key = Object.hasOwn(choiceLabels, value) ? choiceLabels[value] : undefined;
+  if (key !== undefined) return localizedCopy(key);
   if (numericVersion.test(value)) return value;
   return message("next.tools.unknownOption");
 }

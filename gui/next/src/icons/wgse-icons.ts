@@ -35,10 +35,11 @@ export function parseWgseSvg(raw: string): readonly SvgPrimitive[] {
   const nodes: SvgPrimitive[] = [];
   for (const match of raw.matchAll(ELEMENT_RE)) {
     const [, tag, attrText] = match;
-    if (!isPrimitiveTag(tag)) continue;
+    if (!tag || !isPrimitiveTag(tag) || attrText === undefined) continue;
     const attrs: Record<string, string> = {};
     for (const attr of attrText.matchAll(ATTR_RE)) {
-      attrs[attr[1]] = attr[2];
+      const [, name, value] = attr;
+      if (name !== undefined && value !== undefined) attrs[name] = value;
     }
     nodes.push({ tag, attrs });
   }

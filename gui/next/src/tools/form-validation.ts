@@ -203,7 +203,8 @@ export function prepareToolCheck(ctx: ToolValidationContext): ToolValidation {
   ) {
     problems.output = formText.chooseANewOutputFileFor;
   }
-  const jointVcf = ctx.requirePair && ctx.multiSelected.length === 1 && isVariantInput(ctx.multiSelected[0].path);
+  const singleMulti = ctx.multiSelected.length === 1 ? ctx.multiSelected[0] : undefined;
+  const jointVcf = Boolean(ctx.requirePair && singleMulti && isVariantInput(singleMulti.path));
   if (ctx.multi && ctx.multiSelected.length < ctx.multi.minimum && !jointVcf) {
     if (ctx.multi.primary) delete problems[ctx.multi.primary];
     problems[ctx.multi.field] =

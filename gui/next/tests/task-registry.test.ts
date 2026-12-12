@@ -148,8 +148,10 @@ test("guided Convert and Microarray payloads use only fields in the CLI catalog"
       });
       assert.ok(request, `${op}: ${input}`);
       const params = conversionJobParams(op, request, "one");
+      const opSpec = api[op];
+      assert.ok(opSpec, op);
       assert.deepEqual(
-        Object.keys(params).filter((key) => !Object.hasOwn(api[op].fields, key)),
+        Object.keys(params).filter((key) => !Object.hasOwn(opSpec.fields, key)),
         [],
         op
       );
@@ -169,8 +171,10 @@ test("guided Convert and Microarray payloads use only fields in the CLI catalog"
     aadrSex: "M",
   });
   assert.ok(params);
+  const microarraySpec = api.microarray;
+  assert.ok(microarraySpec);
   assert.deepEqual(
-    Object.keys(params).filter((key) => !Object.hasOwn(api.microarray.fields, key)),
+    Object.keys(params).filter((key) => !Object.hasOwn(microarraySpec.fields, key)),
     []
   );
 });
@@ -216,8 +220,8 @@ test("#2301: expert actions and capabilities that were CLI-only have tasks", () 
     assert.ok(tool, op);
     assert.equal(taskForTool(tool.slug, op)?.task.id, id, op);
   }
-  assert.equal(taskById("yfull")?.parts[0].tool, "yfull");
-  assert.equal(taskById("dfasta")?.parts[0].tool, "diploid-consensus");
+  assert.equal(taskById("yfull")?.parts[0]?.tool, "yfull");
+  assert.equal(taskById("dfasta")?.parts[0]?.tool, "diploid-consensus");
 });
 
 test("#2301: the registry is consistent: unique ids, known groups, known tools and op subsets", () => {

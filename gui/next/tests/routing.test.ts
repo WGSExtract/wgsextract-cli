@@ -107,8 +107,11 @@ test("#2190: colliding 6-char suffixes extend until unique and reject ambiguous 
   setUseNamesInLinks(false);
   assert.equal(personLinkSlug(first), "5qwz0yp");
   assert.equal(personLinkSlug(second), "5qwz0y3");
-  assert.equal(fileLinkSlug(first.files[0]), "5qwz0yp");
-  assert.equal(fileLinkSlug(second.files[0]), "5qwz0y3");
+  const firstFile = first.files[0];
+  const secondFile = second.files[0];
+  assert.ok(firstFile && secondFile);
+  assert.equal(fileLinkSlug(firstFile), "5qwz0yp");
+  assert.equal(fileLinkSlug(secondFile), "5qwz0y3");
 
   // Ambiguous 6-char suffix (opaque or named) MUST be rejected, never falling back to matches[0].
   assert.deepEqual(resolveBySlug([first, second], "5qwz0y"), { status: "ambiguous" });
@@ -330,8 +333,10 @@ test("#2190: privacy-off canonicalization strips names from tasks, add-person, f
   syncRouteEntities([person], [unassignedFile]);
   setUseNamesInLinks(true);
 
+  const personFile = person.files[0];
+  assert.ok(personFile);
   const namedPerson = personLinkSlug(person);
-  const namedFile = fileLinkSlug(person.files[0]);
+  const namedFile = fileLinkSlug(personFile);
   const namedUnassigned = fileLinkSlug(unassignedFile);
   assert.ok(namedPerson.includes("minoo"));
   assert.ok(namedFile.includes("minoo"));
@@ -339,7 +344,7 @@ test("#2190: privacy-off canonicalization strips names from tasks, add-person, f
 
   setUseNamesInLinks(false);
   const opaquePerson = personLinkSlug(person);
-  const opaqueFile = fileLinkSlug(person.files[0]);
+  const opaqueFile = fileLinkSlug(personFile);
   const opaqueUnassigned = fileLinkSlug(unassignedFile);
   assert.equal(opaquePerson.includes("minoo"), false);
   assert.equal(opaqueFile.includes("minoo"), false);
@@ -612,8 +617,11 @@ test("#2190: syncRouteEntities precomputes unique suffixes beyond the 2048 fallb
   const seen = new Set<string>();
   for (const person of people) seen.add(personLinkSlug(person));
   assert.equal(seen.size, people.length);
-  assert.equal(fileLinkSlug(people[0].files[0]), idSuffix(people[0].files[0].id));
-  assert.equal(fileLinkSlug(people[2199].files[0]), idSuffix(people[2199].files[0].id));
+  const firstPersonFile = people[0]?.files[0];
+  const lastPersonFile = people[2199]?.files[0];
+  assert.ok(firstPersonFile && lastPersonFile);
+  assert.equal(fileLinkSlug(firstPersonFile), idSuffix(firstPersonFile.id));
+  assert.equal(fileLinkSlug(lastPersonFile), idSuffix(lastPersonFile.id));
 });
 
 test("#2279: multi-source lookups reuse one precomputed file-key map instead of rehashing per source", (t) => {
@@ -628,7 +636,10 @@ test("#2279: multi-source lookups reuse one precomputed file-key map instead of 
   }));
   const expectedKeys = buildKeyMap(files.map((entry) => entry.id));
   const expectedSuffixes = buildSuffixMap(expectedKeys);
-  const targets = [files[0], files[733], files[1500], files[2199]];
+  const targets = [files[0], files[733], files[1500], files[2199]].filter(
+    (entry): entry is (typeof files)[number] => entry !== undefined
+  );
+  assert.equal(targets.length, 4);
   const sourceSlugs = targets.map((entry) => formatEntitySlug(expectedSuffixes.get(entry.id) ?? "", entry.name, true));
 
   let hashCalls = 0;

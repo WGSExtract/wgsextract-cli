@@ -23,7 +23,7 @@ function rows(text: string | undefined, required: string[]): TsvRow[] | undefine
   return lines.flatMap((line) => {
     if (!line) return [];
     const cells = line.split("\t");
-    return cells.length === header.length ? [new Map(header.map((key, i) => [key, cells[i]]))] : [];
+    return cells.length === header.length ? [new Map(header.map((key, i) => [key, cells[i] ?? ""]))] : [];
   });
 }
 

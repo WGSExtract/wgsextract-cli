@@ -56,18 +56,20 @@ test("#1993: batch recipes prefer usable higher-information files and explain a 
   const reads = file("reads.bam", { readiness: { index: "missing" } });
   const kit = file("raw.txt", { tag: "RAW" });
   const [unindexed] = analysisPeople(analysis("info/coverage-sample"), [person("Fixture", reads, kit)]);
+  assert.ok(unindexed);
   assert.equal(unindexed.source, undefined);
   assert.match(unindexed.reason, /index/);
   const local = file("reads.cram", { readiness: { index: "present" } });
   const [ready] = analysisPeople(analysis("ancestry/admixture"), [person("Fixture", reads, kit, local)]);
-  assert.equal(ready.source?.file.id, local.id);
+  assert.equal(ready?.source?.file.id, local.id);
   const [kitOnly] = analysisPeople(analysis("ancestry/admixture"), [person("Fixture", reads, kit)]);
-  assert.equal(kitOnly.source?.file.id, kit.id);
+  assert.equal(kitOnly?.source?.file.id, kit.id);
 });
 
 test("#1993: a result is skipped only with a current receipt for the same source and recipe", () => {
   const recipe = analysis("ancestry/admixture");
   const [row] = analysisPeople(recipe, [person("Fixture", file("reads.bam"))]);
+  assert.ok(row);
   const item = analysisItem(recipe, row);
   assert.ok(item);
   const schema = { properties: { bootstrap: { type: "integer", default: 100 } } };
@@ -126,7 +128,7 @@ test("#2110: an uninstalled catalog FASTA doesn't block BAM coverage or Y, or re
         file(`genome.${format}`, { ref: "catalog", readiness: { index: "present", catalog_reference: "missing" } })
       ),
     ]);
-    assert.ok(choice.source);
+    assert.ok(choice?.source);
     assert.equal(missingGenome(recipe, choice, unconfirmed), needs ? "catalog" : undefined);
     assert.equal(missingGenome(recipe, choice, { ...unconfirmed, diagnostics: [] }), undefined);
   }
@@ -137,11 +139,12 @@ test("#2110: a higher-ranked arrival doesn't invalidate the reviewed source, but
   const original = file("z.bam", { generation: "initial", readiness: { index: "present" } });
   const owner = person("Fixture", original);
   const [reviewed] = analysisPeople(recipe, [owner]);
+  assert.ok(reviewed);
   const item = analysisItem(recipe, reviewed);
   assert.ok(item);
   const newcomer = file("a.bam", { readiness: { index: "present" } });
   const changed = { ...owner, files: [newcomer, original] };
-  assert.equal(analysisPeople(recipe, [changed])[0].source?.name, "a.bam");
+  assert.equal(analysisPeople(recipe, [changed])[0]?.source?.name, "a.bam");
   assert.equal(currentAnalysisSource(recipe, changed, item), true);
   assert.equal(currentAnalysisSource(recipe, { ...changed, files: [newcomer] }, item), false);
   assert.equal(

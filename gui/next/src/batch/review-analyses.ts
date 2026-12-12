@@ -49,12 +49,11 @@ async function lookup<T>(path: `/api/${string}` | `/v1/${string}`, signal: Abort
 
 async function mapLimited<T, R>(values: T[], work: (value: T) => Promise<R>) {
   const results: R[] = [];
-  let next = 0;
+  const entries = values.entries();
   await Promise.all(
     Array.from({ length: Math.min(values.length, 3) }, async () => {
-      while (next < values.length) {
-        const index = next++;
-        results[index] = await work(values[index]);
+      for (const [index, value] of entries) {
+        results[index] = await work(value);
       }
     })
   );
