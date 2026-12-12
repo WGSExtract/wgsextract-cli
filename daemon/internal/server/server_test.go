@@ -1118,23 +1118,22 @@ func TestUpstreamProxyIdentityHeaderAllowlistOfflinePolicyAndURLValidation(t *te
 		t.Fatalf("desktop request leaked client headers: %+v", last.Headers)
 	}
 
-	// 3. P1-8: Deferred /api/next/jobs/{id}/(outputs|relatedness|report|variants) MUST return 404 without hitting upstream.
+	// 3. Unknown /api/next/jobs sub-routes MUST return 404 without hitting upstream.
 	mu.Lock()
 	beforeCount := len(captured)
 	mu.Unlock()
-	for _, deferred := range []string{
-		"/api/next/jobs/job1/outputs",
-		"/api/next/jobs/job1/relatedness",
-		"/api/next/jobs/job1/report",
-		"/api/next/jobs/job1/variants",
+	for _, unknown := range []string{
+		"/api/next/jobs/job1/unknown",
+		"/api/next/jobs/job1/outputs/bad-receipt/reveal",
+		"/api/next/unknown",
 	} {
-		r, _ := doJSON(t, client, http.MethodGet, ts.URL+deferred, nil, map[string]string{auth.APITokenHeader: testDesktopToken})
+		r, _ := doJSON(t, client, http.MethodGet, ts.URL+unknown, nil, map[string]string{auth.APITokenHeader: testDesktopToken})
 		if r.StatusCode != http.StatusNotFound {
-			t.Fatalf("expected 404 for deferred route %s, got %d", deferred, r.StatusCode)
+			t.Fatalf("expected 404 for unknown route %s, got %d", unknown, r.StatusCode)
 		}
 	}
 
-	// 4. P0-3: Unsupported/unported /v1 routes (including /v1/downloads, /v1/viewer-file, /v1/jobs/{id}/rerun) MUST return 404 before hitting upstream.
+	// 4. P0-3: Disallowed /v1 routes (including /v1/downloads, /v1/openapi.json, /v1/health, and disabled /v1/viewer-file) MUST return 404 before hitting upstream.
 	for _, tc := range []struct {
 		method string
 		path   string
@@ -1144,8 +1143,6 @@ func TestUpstreamProxyIdentityHeaderAllowlistOfflinePolicyAndURLValidation(t *te
 		{http.MethodGet, "/v1/viewer-file", nil},
 		{http.MethodGet, "/v1/openapi.json", nil},
 		{http.MethodGet, "/v1/health", nil},
-		{http.MethodPost, "/v1/jobs/job1/rerun", map[string]any{}},
-		{http.MethodGet, "/v1/browse?picker=1", nil},
 	} {
 		r, _ := doJSON(t, client, tc.method, ts.URL+tc.path, tc.body, map[string]string{auth.APITokenHeader: testDesktopToken})
 		if r.StatusCode != http.StatusNotFound {
@@ -1156,7 +1153,7 @@ func TestUpstreamProxyIdentityHeaderAllowlistOfflinePolicyAndURLValidation(t *te
 	afterCount := len(captured)
 	mu.Unlock()
 	if afterCount != beforeCount {
-		t.Fatalf("disallowed/deferred routes reached upstream (%d unexpected calls)", afterCount-beforeCount)
+		t.Fatalf("disallowed routes reached upstream (%d unexpected calls)", afterCount-beforeCount)
 	}
 
 	// 5. P0-3: Offline enforcement on POST /v1/ops/* and POST /v1/estimate, plus lossless >53-bit integer preservation.

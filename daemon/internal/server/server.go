@@ -16,6 +16,7 @@ import (
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/opener"
 )
 
 const (
@@ -77,6 +78,29 @@ type Config struct {
 	UpstreamResponseHeaderTimeout time.Duration
 	// OnShutdown is invoked asynchronously when POST /api/shutdown is authorized.
 	OnShutdown func()
+	// ViewerFilesEnabled enables GET/HEAD /v1/viewer-file confined byte-range serving.
+	ViewerFilesEnabled bool
+	// ViewerAllowedRoots pins the allowed root directories for /v1/viewer-file (falls back to upstream /v1 allowed_paths when empty).
+	ViewerAllowedRoots []string
+	// WorkspaceDir is the user's WGS Extract workspace directory (containing config.toml).
+	WorkspaceDir string
+	// BundleRoot is the active bundle directory for /api/open-bundle-workspace and relative result paths.
+	BundleRoot string
+	// AppSupportDir is the app support directory included in /api/storage/summary.
+	AppSupportDir string
+	// AppSettingsFilePath is the optional JSON file storing UI preference and network settings.
+	AppSettingsFilePath string
+	// AppVersion and CLIVersion are optional version strings reported by /api/next/settings.
+	AppVersion string
+	CLIVersion string
+	// OpenerLauncher overrides OS process launching for detached open/reveal routes (useful in tests).
+	OpenerLauncher opener.LaunchFunc
+	// EffectiveNetworkMode optionally overrides the effective network mode ("off", "low", "full") for guarded reruns.
+	EffectiveNetworkMode func() string
+	// ToolsInventoryProvider optionally supplies tool inventory data for POST /api/next/tools.
+	ToolsInventoryProvider func(ctx context.Context, diagnostics bool) (map[string]any, error)
+	// StorageClassifier optionally classifies storage paths ("", "cloud", "network") for POST /api/next/settings/storage.
+	StorageClassifier func(ctx context.Context, paths []string) ([]string, error)
 }
 
 type workspaceSnapshot struct {
@@ -156,9 +180,14 @@ type Server struct {
 
 	listenPort atomic.Int64
 
-	remoteTransitionMu sync.Mutex
-	inMemoryRemoteMu   sync.RWMutex
-	inMemoryRemote     auth.RemoteAccessConfig
+	remoteTransitionMu  sync.Mutex
+	inMemoryRemoteMu    sync.RWMutex
+	inMemoryRemote      auth.RemoteAccessConfig
+	appSettingsMu       sync.RWMutex
+	inMemoryAppSettings map[string]any
+
+	resultPaths    *opener.ResultPaths
+	rerunApprovals *rerunApprovalStore
 
 	workspaceMu sync.RWMutex
 	workspace   workspaceSnapshot
@@ -285,6 +314,9 @@ func New(cfg Config) (*Server, error) {
 			PasswordHash: cfg.RemotePasswordHash,
 			RemotePort:   cfg.RemotePort,
 		},
+		inMemoryAppSettings: make(map[string]any),
+		resultPaths:         opener.NewResultPaths(),
+		rerunApprovals:      newRerunApprovalStore(nil),
 		workspace: workspaceSnapshot{
 			upstream:      validatedUpstream,
 			upstreamToken: upstreamToken,
@@ -464,6 +496,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		APIToken:               s.cfg.APIToken,
 		ListenPort:             listenPort,
 		Hostnames:              hostnames,
+		AllowNavigation:        func() bool { return localDesktop && s.hasFileNavigationGrant(r, pathname, "") },
 		AllowPublicAuth:        allowPublicAuth,
 		RemoteSession:          remoteSession,
 		RemoteAccessSuppressed: suppressed,
@@ -514,6 +547,28 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		s.handlePathPick(w, req, authInfo)
 	case method == http.MethodPost && pathname == "/api/shutdown":
 		s.handleShutdown(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/result/open":
+		s.handleResultOpen(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/open-bundle-workspace":
+		s.handleOpenBundleWorkspace(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/next/settings":
+		s.handleNextSettings(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/next/settings/save":
+		s.handleNextSettingsSave(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/next/settings/allowed-roots":
+		s.handleNextAllowedRoots(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/next/tools":
+		s.handleNextTools(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/ui-preference":
+		s.handleUIPreference(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/storage/summary":
+		s.handleStorageSummary(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/next/settings/storage":
+		s.handleNextStorage(w, req, authInfo)
+	case isNextFilesRoute(pathname):
+		s.handleNextFiles(w, req, authInfo)
+	case isNextJobRoute(pathname):
+		s.handleNextJobs(w, req, authInfo)
 	case jobServerReq:
 		s.handleV1Proxy(w, req, authInfo)
 	case isNextProxyPath(pathname):
@@ -543,7 +598,16 @@ func isKnownPostRoute(pathname string) bool {
 		"/api/remote-access/config",
 		"/api/remote-access/sessions/revoke",
 		"/api/path/pick",
-		"/api/shutdown":
+		"/api/shutdown",
+		"/api/result/open",
+		"/api/open-bundle-workspace",
+		"/api/next/settings",
+		"/api/next/settings/save",
+		"/api/next/settings/allowed-roots",
+		"/api/next/tools",
+		"/api/ui-preference",
+		"/api/storage/summary",
+		"/api/next/settings/storage":
 		return true
 	default:
 		return false

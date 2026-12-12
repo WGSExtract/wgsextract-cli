@@ -225,7 +225,36 @@ func (s *Server) handleV1Proxy(w http.ResponseWriter, r *http.Request, info requ
 
 	pathname := r.URL.Path
 	method := r.Method
-	if !isRawPathClean(r) || !isAllowedV1Route(method, pathname) {
+	if !isRawPathClean(r) {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "No matching desktop job route.", Code: "not_found"}, true)
+		return
+	}
+
+	// Slice 2 native /v1 routes handled directly by the Go daemon before generic upstream allow-listing.
+	if pathname == "/v1/viewer-file" {
+		s.handleViewerFile(w, r, info)
+		return
+	}
+	if method == http.MethodPost && v1JobRerunRe.MatchString(pathname) {
+		s.handleV1JobRerun(w, r, info)
+		return
+	}
+	if method == http.MethodGet && pathname == "/v1/browse" && r.URL.Query().Has("picker") {
+		s.handleV1BrowsePicker(w, r, info)
+		return
+	}
+	if method == http.MethodGet {
+		if m := v1JobArtifactRe.FindStringSubmatch(pathname); m != nil {
+			if hasRequestBody(r) {
+				writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "This route does not accept a request body.", Code: "bad_length"}, true)
+				return
+			}
+			s.handleSavedArtifactRoute(w, r, m[1], m[2], true, true)
+			return
+		}
+	}
+
+	if !isAllowedV1Route(method, pathname) {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "No matching desktop job route.", Code: "not_found"}, true)
 		return
 	}
@@ -438,6 +467,7 @@ type upstreamForwardSpec struct {
 	photoRead           bool
 	allowLogTruncated   bool
 	useAdmissionGate    bool
+	attachmentFilename  string
 }
 
 func (s *Server) forwardToUpstream(w http.ResponseWriter, r *http.Request, spec upstreamForwardSpec) {
@@ -530,6 +560,9 @@ func (s *Server) forwardToUpstream(w http.ResponseWriter, r *http.Request, spec 
 		if truncated := resp.Header.Get("X-WGSE-Log-Truncated"); truncated != "" {
 			w.Header().Set("X-WGSE-Log-Truncated", truncated)
 		}
+	}
+	if spec.attachmentFilename != "" && status >= 200 && status < 300 {
+		w.Header().Set("Content-Disposition", `attachment; filename="`+spec.attachmentFilename+`"`)
 	}
 	w.WriteHeader(status)
 

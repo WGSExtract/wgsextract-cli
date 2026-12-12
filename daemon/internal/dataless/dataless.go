@@ -33,6 +33,12 @@ func WithoutMaterialization(fn func() error) error {
 	return withThreadPolicy(IOPolMaterializeDatalessFilesOff, fn)
 }
 
+// WithoutRecall prevents macOS from recalling/materializing cloud dataless files
+// on the calling goroutine's pinned OS thread while fn executes.
+func WithoutRecall(fn func() error) error {
+	return WithoutMaterialization(fn)
+}
+
 // WithMaterialization explicitly allows dataless file materialization on the
 // calling goroutine's pinned OS thread while fn executes.
 func WithMaterialization(fn func() error) error {
