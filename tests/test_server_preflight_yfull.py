@@ -1,4 +1,4 @@
-"""Preflight and execution parity tests for ``extract/y-mt-extract`` (YFull preset)."""
+"""Preflight and execution parity tests for ``reads/extract`` (YFull preset)."""
 
 from __future__ import annotations
 
@@ -120,7 +120,8 @@ def test_2188_yfull_t2t_ont_blocks_when_minimap2_missing(
     # command_tools() includes minimap2 for non-T2T ONT --t2t.
     assert "minimap2" in command_tools(
         Namespace(
-            _command="extract y-mt-extract",
+            _command="reads extract",
+            region="ymt",
             input=Path(alignment),
             ref=source_fasta if as_cram else None,
             t2t=True,
@@ -131,6 +132,7 @@ def test_2188_yfull_t2t_ont_blocks_when_minimap2_missing(
     hidden.add("minimap2")
     with _serve(tmp_path, [tmp_path], network="off") as client:
         params: dict[str, object] = {
+            "region": "ymt",
             "input": alignment,
             "outdir": str(tmp_path),
             "t2t": True,
@@ -138,7 +140,7 @@ def test_2188_yfull_t2t_ont_blocks_when_minimap2_missing(
         if as_cram:
             params["ref"] = str(source_fasta)
         status, blocked = client.request(
-            "POST", route, {"op": "extract/y-mt-extract", "params": params}
+            "POST", route, {"op": "reads/extract", "params": params}
         )
         assert status == 200 and not blocked["ready"], blocked
         validate(blocked, "Estimate")
@@ -152,7 +154,7 @@ def test_2188_yfull_t2t_ont_blocks_when_minimap2_missing(
         hidden.clear()
         hidden.add("bwa")
         status, ready = client.request(
-            "POST", route, {"op": "extract/y-mt-extract", "params": params}
+            "POST", route, {"op": "reads/extract", "params": params}
         )
         assert status == 200 and ready["ready"], ready
 
@@ -211,8 +213,13 @@ def test_2188_yfull_t2t_mapper_selection_across_read_types(
             (pb_pe_bam, "bwa", "minimap2"),
         ):
             body = {
-                "op": "extract/y-mt-extract",
-                "params": {"input": bam, "outdir": str(tmp_path), "t2t": True},
+                "op": "reads/extract",
+                "params": {
+                    "region": "ymt",
+                    "input": bam,
+                    "outdir": str(tmp_path),
+                    "t2t": True,
+                },
             }
             hidden.clear()
             hidden.add(required_mapper)
@@ -254,10 +261,12 @@ def test_2188_yfull_non_realign_paths_do_not_require_t2t_or_mappers(
     hg38_bam = sam_to_bam(_HG38_HEADER, tmp_path / "hg38.bam")
 
     assert command_tools(
-        Namespace(_command="extract y-mt-extract", input=Path(t2t_bam), t2t=True)
+        Namespace(_command="reads extract", region="ymt", input=Path(t2t_bam), t2t=True)
     ) == ["samtools"]
     assert command_tools(
-        Namespace(_command="extract y-mt-extract", input=Path(hg38_bam), t2t=False)
+        Namespace(
+            _command="reads extract", region="ymt", input=Path(hg38_bam), t2t=False
+        )
     ) == ["samtools"]
 
     with _serve(tmp_path, [tmp_path], network="off") as client:
@@ -266,8 +275,9 @@ def test_2188_yfull_non_realign_paths_do_not_require_t2t_or_mappers(
                 "POST",
                 "/estimate?check_dependencies=1",
                 {
-                    "op": "extract/y-mt-extract",
+                    "op": "reads/extract",
                     "params": {
+                        "region": "ymt",
                         "input": bam,
                         "outdir": str(tmp_path),
                         "t2t": use_t2t,
@@ -359,8 +369,8 @@ def test_2188_yfull_preflight_blocks_index_sort_contigs_and_read_mismatches(
                 "POST",
                 "/estimate?check_dependencies=1",
                 {
-                    "op": "extract/y-mt-extract",
-                    "params": {"outdir": str(tmp_path), **params},
+                    "op": "reads/extract",
+                    "params": {"region": "ymt", "outdir": str(tmp_path), **params},
                 },
             )
             assert status == 200 and not report["ready"], (expected_code, report)
@@ -379,8 +389,8 @@ def test_2188_yfull_preflight_blocks_index_sort_contigs_and_read_mismatches(
                 "POST",
                 "/estimate?check_dependencies=1",
                 {
-                    "op": "extract/y-mt-extract",
-                    "params": {"outdir": str(tmp_path), **params},
+                    "op": "reads/extract",
+                    "params": {"region": "ymt", "outdir": str(tmp_path), **params},
                 },
             )
             assert status == 200 and ok["ready"], (params, ok)
@@ -394,8 +404,13 @@ def test_2188_yfull_preflight_blocks_index_sort_contigs_and_read_mismatches(
             "POST",
             "/estimate?check_dependencies=1",
             {
-                "op": "extract/y-mt-extract",
-                "params": {"input": ultima, "outdir": str(tmp_path), "t2t": True},
+                "op": "reads/extract",
+                "params": {
+                    "region": "ymt",
+                    "input": ultima,
+                    "outdir": str(tmp_path),
+                    "t2t": True,
+                },
             },
         )
         assert status == 200 and ultima_ok["ready"], ultima_ok
@@ -408,8 +423,13 @@ def test_2188_yfull_preflight_blocks_index_sort_contigs_and_read_mismatches(
             "POST",
             "/estimate?check_dependencies=1",
             {
-                "op": "extract/y-mt-extract",
-                "params": {"input": ultima, "outdir": str(tmp_path), "t2t": True},
+                "op": "reads/extract",
+                "params": {
+                    "region": "ymt",
+                    "input": ultima,
+                    "outdir": str(tmp_path),
+                    "t2t": True,
+                },
             },
         )
         assert status == 200 and not ultima_arm64["ready"], ultima_arm64
@@ -452,8 +472,9 @@ def test_2188_yfull_preflight_ref_mismatches_for_bam_and_cram(
             "POST",
             "/estimate",
             {
-                "op": "extract/y-mt-extract",
+                "op": "reads/extract",
                 "params": {
+                    "region": "ymt",
                     "input": hg38_bam,
                     "ref": str(wrong_fasta),
                     "outdir": str(tmp_path),
@@ -471,8 +492,9 @@ def test_2188_yfull_preflight_ref_mismatches_for_bam_and_cram(
             "POST",
             "/estimate",
             {
-                "op": "extract/y-mt-extract",
+                "op": "reads/extract",
                 "params": {
+                    "region": "ymt",
                     "input": str(ki_cram),
                     "ref": str(src_fa),
                     "outdir": str(tmp_path),
@@ -535,16 +557,23 @@ def test_2188_yfull_t2t_female_sample_ready_in_preflight_and_extracts_mtdna(
             "POST",
             "/estimate?check_dependencies=1",
             {
-                "op": "extract/y-mt-extract",
-                "params": {"input": female_bam, "outdir": str(tmp_path), "t2t": True},
+                "op": "reads/extract",
+                "params": {
+                    "region": "ymt",
+                    "input": female_bam,
+                    "outdir": str(tmp_path),
+                    "t2t": True,
+                },
             },
         )
         assert status == 200 and report["ready"], report
 
     out = tmp_path / "out_female"
     run_wgsextract(
+        "reads",
         "extract",
-        "y-mt-extract",
+        "--region",
+        "ymt",
         "--input",
         female_bam,
         "--outdir",
@@ -615,8 +644,10 @@ def test_2188_yfull_t2t_execution_respects_read_scope_for_symlinked_fasta(
         assert _extract_yfull.find_t2t_reference(link_dir) is None
         with pytest.raises(UsageError, match="T2T CHM13 v2.0"):
             run_wgsextract(
+                "reads",
                 "extract",
-                "y-mt-extract",
+                "--region",
+                "ymt",
                 "--input",
                 bam,
                 "--outdir",

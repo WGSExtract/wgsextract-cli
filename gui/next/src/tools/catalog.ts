@@ -77,9 +77,9 @@ const entries = [
     get label() {
       return message("next.data.catalog.variant-calling");
     },
-    ops: ["call/all"],
+    ops: ["call/all", "call/small"],
     group: "Call variants",
-    keywords: "bcftools vcf snp indel delly sv cnv",
+    keywords: "bcftools snp indel vcf delly sv cnv",
   },
   {
     slug: "callability",
@@ -112,7 +112,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.clair3");
     },
-    ops: ["vcf/clair3"],
+    ops: ["call/small"],
     group: "Call variants",
     keywords: "nanopore pacbio long read",
   },
@@ -192,7 +192,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.deepvariant");
     },
-    ops: ["vcf/deepvariant"],
+    ops: ["call/small"],
     group: "Call variants",
     keywords: "google deep learning",
   },
@@ -245,7 +245,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.freebayes");
     },
-    ops: ["vcf/freebayes"],
+    ops: ["call/small"],
     group: "Call variants",
     keywords: "haplotype bayesian",
   },
@@ -254,7 +254,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.gatk-haplotypecaller");
     },
-    ops: ["vcf/gatk"],
+    ops: ["call/small"],
     group: "Call variants",
     keywords: "broad java",
   },
@@ -323,7 +323,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.mitochondrial-dna");
     },
-    ops: ["consensus/mt", "call/mt", "extract/mt-bam"],
+    ops: ["consensus/mt", "call/mt", "reads/extract"],
     group: "Extract",
     keywords: "mtdna fasta yfull mitochondria",
   },
@@ -417,7 +417,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.region-or-gene");
     },
-    ops: ["extract/custom"],
+    ops: ["reads/extract"],
     group: "Extract",
     keywords: "gene brca bam subset",
   },
@@ -435,7 +435,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.repair-familytreedna-files");
     },
-    ops: ["reads/repair", "repair/ftdna-vcf"],
+    ops: ["reads/repair", "vcf/repair"],
     group: "Files",
     keywords: "ftdna gatk filter",
   },
@@ -546,7 +546,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.unmapped-reads");
     },
-    ops: ["extract/unmapped"],
+    ops: ["reads/extract"],
     group: "Extract",
     keywords: "microbiome bacteria virus kraken",
   },
@@ -582,7 +582,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.y-chromosome");
     },
-    ops: ["extract/ydna-bam", "call/y"],
+    ops: ["reads/extract", "call/y"],
     group: "Extract",
     keywords: "ydna yfull big y",
   },
@@ -609,7 +609,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.yfull-upload");
     },
-    ops: ["extract/y-mt-extract"],
+    ops: ["reads/extract"],
     group: "Extract",
     keywords: "yfull y-mt t2t chm13 y chromosome mtdna bam upload",
   },
@@ -675,8 +675,6 @@ const pageOrder: Record<string, string[]> = {
     "contamination",
     "relatedness",
     "vcf-quality",
-    "variantqc",
-    "granite-qc",
     "compare-raw",
     "dfasta-compare",
     "reference-n-counts",
@@ -727,13 +725,18 @@ export function linksInGroup(group: string, links: readonly ToolLink[]) {
   return links.filter((item) => item.group === group).sort((a, b) => rank(a.slug) - rank(b.slug));
 }
 
-export function recipeReceiptHref(op: string, receipt: string, slug?: string) {
+export function toolForOperation(op: string, slug?: string) {
+  const tools = [...catalog, ...taskOnlyTools];
+  const preferred = tools.find(
+    (tool) => tool.slug === slug && (tool.ops.includes(op) || (slug === "scores" && op === "annotate/chain"))
+  );
+  return preferred ?? tools.find(({ ops }) => ops.includes(op));
+}
+
+export function recipeReceiptHref(op: string, receipt: string, slug?: string, selector?: string) {
   if (!/^[A-Za-z0-9-]{1,64}$/.test(receipt)) return;
-  const tool =
-    slug === "scores" && op === "annotate/chain"
-      ? catalog.find((item) => item.slug === slug)
-      : [...catalog, ...taskOnlyTools].find(({ ops }) => ops.includes(op));
-  if (tool) return toolTaskHref(tool.slug, { op, receipt });
+  const tool = toolForOperation(op, slug);
+  if (tool) return toolTaskHref(tool.slug, { op, receipt, selector });
 }
 
 export const operationLabels: Record<string, string> = {

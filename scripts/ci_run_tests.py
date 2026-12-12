@@ -9,6 +9,7 @@ import shlex
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
+from collections.abc import Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -101,11 +102,58 @@ def apply_cache(
     return remaining, current, skipped
 
 
-def record_passes(manifest_path: Path, tests: list[str], current: Fingerprint) -> None:
-    """Add passing hashes; write only when new, so unchanged caches aren't resaved."""
+def verified_passed_tests(junit: Path, candidates: list[str]) -> list[str]:
+    """Return candidate files with >= 1 passing test and no failures or skips."""
+    results, unmapped = file_results(junit, set(candidates))
+    if unmapped:
+        raise ValueError(f"{unmapped} pytest results could not be mapped")
+    return sorted(
+        path
+        for path, result in results.items()
+        if result["passed"] and not (result["failed"] or result["skipped"])
+    )
+
+
+def _pytest_junit_path(options: list[str]) -> Path | None:
+    for index, option in enumerate(options):
+        if option.startswith("--junitxml="):
+            value = option.partition("=")[2]
+            return Path(value) if value else None
+        if option == "--junitxml" and index + 1 < len(options):
+            return Path(options[index + 1])
+    return None
+
+
+def record_passes(
+    manifest_path: Path,
+    tests: list[str],
+    current: Fingerprint,
+    *,
+    junit: Path | None = None,
+    cached: Iterable[str] = (),
+) -> None:
+    """Add passing hashes; write only when new, so unchanged caches aren't resaved.
+
+    When ``junit`` is supplied, ``tests`` are treated as newly executed files
+    and filtered through JUnit XML verification so skipped or 0-test files are
+    never stamped into the cache. Previously verified cache hits can be carried
+    over via ``cached``.
+    """
+    verified = list(cached)
+    if junit is not None:
+        if tests:
+            try:
+                verified.extend(verified_passed_tests(junit, tests))
+            except (OSError, ValueError, ET.ParseError) as error:
+                print(
+                    f"Cannot verify executed test passes ({error}); "
+                    "skipping cache update for executed files."
+                )
+    else:
+        verified.extend(tests)
     manifest = Manifest.load(manifest_path)
-    hashes = {current.hashes[test] for test in tests if test in current.hashes}
-    if manifest.record(hashes, current.names, datetime.now(timezone.utc)):
+    hashes = {current.hashes[test] for test in verified if test in current.hashes}
+    if hashes and manifest.record(hashes, current.names, datetime.now(timezone.utc)):
         manifest.save(manifest_path)
         # Outside the cached directory: tells the workflow to save a new entry.
         directory = manifest_path.parent
@@ -124,15 +172,10 @@ def record_executed(
 ) -> None:
     """Share only verified passing files, not files omitted by pytest itself."""
     try:
-        results, unmapped = file_results(junit, set(candidates))
-        if unmapped:
-            raise ValueError(f"{unmapped} pytest results could not be mapped")
         passed = {
             current.hashes[path]
-            for path, result in results.items()
+            for path in verified_passed_tests(junit, candidates)
             if path in current.hashes
-            and result["passed"]
-            and not (result["failed"] or result["skipped"])
         }
         if passed:
             manifest = Manifest()
@@ -159,8 +202,14 @@ def main() -> None:
     parser.add_argument(
         "--cache-record",
         type=Path,
-        help="After a passing run, add its test hashes to this manifest; "
-        "DIR.updated marks a manifest DIR that learned new hashes.",
+        help="After a passing run, add its JUnit-verified passing test hashes to "
+        "this manifest; DIR.updated marks a manifest DIR that learned new hashes.",
+    )
+    parser.add_argument(
+        "--cache-junit",
+        type=Path,
+        help="JUnit XML report used to verify executed files for --cache-record "
+        "(defaults to --junitxml in pytest args or out/pytest.xml).",
     )
     parser.add_argument(
         "--record-executed",
@@ -181,14 +230,15 @@ def main() -> None:
     needs_job = (
         args.cache_read,
         args.cache_record,
+        args.cache_junit,
         args.record_executed,
         args.scope,
         args.summary,
     )
     if any(needs_job) and not args.cache_job:
         parser.error(
-            "--cache-read, --cache-record, --record-executed, --scope and "
-            "--summary need --cache-job"
+            "--cache-read, --cache-record, --cache-junit, --record-executed, "
+            "--scope and --summary need --cache-job"
         )
     targets = test_targets(args.selection)
     current: Fingerprint | None = None
@@ -217,6 +267,13 @@ def main() -> None:
     options = args.pytest_args
     if options[:1] == ["--"]:
         options = options[1:]
+    cache_junit = (
+        args.cache_junit or _pytest_junit_path(options) or Path("out/pytest.xml")
+    )
+    if args.cache_record:
+        cache_junit.unlink(missing_ok=True)
+    if args.record_executed:
+        args.record_executed[1].unlink(missing_ok=True)
     result = subprocess.run(
         ["pixi", "run", "--no-install", "test-ci", *options, *(targets or [])]
     )
@@ -227,7 +284,16 @@ def main() -> None:
         if ran is None:
             ran = test_targets(json.dumps(sorted(current.hashes))) or []
         if args.cache_record:
-            record_passes(args.cache_record, [*ran, *skipped], current)
+            if result.returncode == 0:
+                record_passes(
+                    args.cache_record,
+                    ran,
+                    current,
+                    junit=cache_junit,
+                    cached=list(skipped),
+                )
+            elif skipped:
+                record_passes(args.cache_record, list(skipped), current)
         if args.record_executed and result.returncode == 0:
             output, junit = args.record_executed
             record_executed(output, junit, ran, current)

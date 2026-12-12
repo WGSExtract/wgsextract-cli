@@ -95,7 +95,7 @@ export function basicCommandPrefixes(manifest: BundleManifest, except?: ControlS
     return actions.map((action) => commandPrefix(action.command?.arguments)).filter((prefix) => prefix.words.length || prefix.open);
 }
 
-/** Whether command `path` ("vcf variantqc") is one some prefix runs. */
+/** Whether command `path` ("qc vcf") is one some prefix runs. */
 export function commandRunBy(path: string, prefixes: readonly CommandPrefix[]): boolean {
     const words = path.split(/\s+/).filter(Boolean);
     const startsWith = (whole: string[], start: string[]) => start.every((word, index) => whole[index] === word);

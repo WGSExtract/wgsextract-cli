@@ -2,7 +2,7 @@
 
 [mimalloc](https://github.com/microsoft/mimalloc) 3.6.1, built with malloc
 override on (`-DMI_OVERRIDE=ON`) as a conda package for macOS arm64. On Apple
-Silicon, `vcf snp` and `vcf indel` start their bcftools processes with
+Silicon, `call small` and `call small --variants indel` start their bcftools processes with
 `DYLD_INSERT_LIBRARIES` pointing at its `lib/wgse-mimalloc/libmimalloc.dylib`:
 the same records, about a fifth faster
 ([hardware.md](../../docs/hardware.md#bcftools-with-mimalloc), #646).

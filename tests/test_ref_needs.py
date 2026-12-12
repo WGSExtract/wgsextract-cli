@@ -139,7 +139,7 @@ def test_a_bam_needs_a_reference_holding_its_contigs(tmp_path, library, capsys):
     # Same build, other contig names: bcftools can't call this BAM against it.
     _install_fasta(library, "hg19.fa.gz", [("chr1", 249250621), ("chrM", 16571)])
 
-    calls = _needs(capsys, library, "vcf", "snp", "--input", bam)
+    calls = _needs(capsys, library, "call", "small", "--input", bam)
 
     assert [m["id"] for m in calls] == ["hs37d5"]
 
@@ -222,7 +222,7 @@ def test_a_bam_needs_no_reference_to_read_but_one_to_call_variants(
     bam = sam_to_bam(_header(HS37D5_LIKE) + [READ], tmp_path / "sample.bam")
 
     assert _needs(capsys, library, "info", "--input", bam) == []
-    calls = _needs(capsys, library, "vcf", "snp", "--input", bam)
+    calls = _needs(capsys, library, "call", "small", "--input", bam)
     assert [m["id"] for m in calls] == ["hs37d5"]
     # The GUI's Default calling button runs call all (PR 1060 review).
     calls = _needs(capsys, library, "call", "all", "--input", bam)

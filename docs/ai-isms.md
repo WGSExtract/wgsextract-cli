@@ -22,7 +22,7 @@ term names a concept) live in [Terminology rules](terminology.md).
 ## Banned patterns
 
 - **The app describing its own plumbing.** Don't put *job server*, *CLI*,
-  *runtime*, *bundle*, *recipe*, op names (`vcf/snp`), config keys or raw
+  *runtime*, *bundle*, *recipe*, op names (`call/small`), config keys or raw
   enum values (`illumina`, `ont`) in app text when referring to internal
   implementation. Describe the person's task and the fix. Use *preview* for
   an actual report, output or pedigree preview, and use Illumina or ONT when

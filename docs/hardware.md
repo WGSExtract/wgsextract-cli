@@ -404,7 +404,7 @@ contain this table. Only M1 and the 10-core M1 Pro are available for measurement
 
 ### Experimental Apple Silicon NEON PairHMM
 
-`vcf gatk --pair-hmm-neon JAR` opts into the existing native ARM64 GKL
+`call small --caller gatk --pair-hmm-neon JAR` opts into the existing native ARM64 GKL
 PairHMM port, built for macOS. It is **not Parabricks**; `--gpu` keeps its
 existing meaning. GATK 4.6.2.0, JDK 17+, Apple Silicon and locally installed
 libomp are required. No dependency is installed or downloaded by calling.
@@ -450,7 +450,7 @@ double. The CLI therefore always requests native double precision.
 maximum errors are 0.00000425 (float) and 0.00000106 (double).
 JVM thread FP-state restoration passes for both thread counts.
 
-Full `vcf gatk --reference-evidence gvcf` timings on the initial 1 Mb slice
+Full `call small --caller gatk --reference-evidence gvcf` timings on the initial 1 Mb slice
 (`--threads 4 --qc-min-depth 0`, JVM default heap) confirm the CLI gate:
 interleaved Java/NEON/NEON/Java runs took **45.29 / 25.00 / 25.61 / 45.38 s**.
 Mean wall falls from 45.34 to 25.31 s (**44.2%**). Every CLI gVCF body
@@ -472,7 +472,7 @@ runtime estimate.
 
 On 2026-11-20, five matched intervals totaling **12.551 Mb** replaced the
 infeasible whole-chr20 comparison. Each Java/NEON run used the real CLI:
-`vcf gatk --threads 4 --reference-evidence gvcf --qc-min-depth 0`, default
+`call small --caller gatk --threads 4 --reference-evidence gvcf --qc-min-depth 0`, default
 JVM heap, the same shared HG002 BAM/hs38, and no scattering. This differs
 from the direct 10 Mb HC microbenchmark's explicit 4 GiB heap; those results
 are not combined. The sidecar and scientific options were unchanged.
@@ -614,8 +614,8 @@ from BAM/CRAM refuses `--gpu` to retain tags; supply FASTQs for that GPU path.
 | :--- | :--- |
 | `reads align`, `reads realign` (short reads) | `pbrun fq2bam`, same index, `.alt` and read group as `--aligner bwa` |
 | `reads align`, `reads realign` with supplied FASTQs (HiFi) | minimap2 `map-hifi`, or `map-pbmm2` for `--aligner pbmm2` |
-| `vcf deepvariant` | WGS, WES, PACBIO or ONT_R104 (`--mode ont`); no checkpoint/hybrid. ONT mapping is tested, GPU ONT accuracy is not qualified. With native wgse-deepvariant ≥0.3.0 and weights installed, WGS/ONT use CUDA instead. |
-| `vcf gatk` | HaplotypeCaller |
+| `call small --caller deepvariant` | WGS, WES, PACBIO or ONT_R104 (`--mode ont`); no checkpoint/hybrid. ONT mapping is tested, GPU ONT accuracy is not qualified. With native wgse-deepvariant ≥0.3.0 and weights installed, WGS/ONT use CUDA instead. |
+| `call small --caller gatk` | HaplotypeCaller |
 
 These are BWA-MEM, DeepVariant and GATK-equivalent paths, not new callers.
 On the measured RTX 3090, DeepVariant and HaplotypeCaller took about a minute
@@ -661,7 +661,7 @@ What `--gpu` refuses:
 - **PacBio CLR/subreads**: there is no GPU preset.
 - **`--aligner bwa-mem2`**: Parabricks runs its own BWA-MEM; use `auto` or `bwa`.
 
-Parabricks has no Ultima model. `vcf deepvariant --gpu` on Ultima
+Parabricks has no Ultima model. `call small --caller deepvariant --gpu` on Ultima
 (or `--model-type ULTIMA`) instead runs Google's experimental
 `google/deepvariant:gh1100-ultima-gpu`, pinned by digest:
 
@@ -679,8 +679,8 @@ sizes are ~10/17.5 GB.
 
 ## Experimental native CUDA PairHMM for GATK
 
-`vcf gatk --pair-hmm-cuda JAR` opts into a locally built native PairHMM
-sidecar, **not Parabricks**. `vcf gatk --gpu` keeps its existing Parabricks
+`call small --caller gatk --pair-hmm-cuda JAR` opts into a locally built native PairHMM
+sidecar, **not Parabricks**. `call small --caller gatk --gpu` keeps its existing Parabricks
 meaning. This prototype is pinned to Linux x86-64, GATK 4.6.2.0 and
 GKL 0.8.11; see [build and validation instructions](../native/pairhmm/README.md).
 The CLI validates local dependencies but installs or downloads nothing.
@@ -821,7 +821,7 @@ standalone `wgse-deepvariant` on `PATH` too, since it takes precedence.
   `wgse-deepvariant` installed (on `PATH`, or `pixi install -e deepvariant`,
   which installs 0.4.0 from `linux-deepvariant-4`) and `deepvariant_weights`
   set to its weights folder (`wgse-deepvariant-weights-1.10.0`, with both
-  models), `vcf deepvariant`
+  models), `call small --caller deepvariant`
   calls the WGS model with it instead of Google's image: on the CPU, or with
   `--gpu` on the GPU instead of Parabricks; from 0.3.0, ONT reads' ONT_R104
   model too (#739). Until `deepvariant_weights` is set,
@@ -842,7 +842,7 @@ standalone `wgse-deepvariant` on `PATH` too, since it takes precedence.
   of 256 on an RTX 3090. `--gpu` never falls back to the CPU: a GPU that fails
   stops the run, which resumes from its finished stages.
 - **How much faster (measured, HG002 35x, 4 threads, RTX 3090):** on chr1
-  and chr20 (823,376 sites, 270,091 call_variants examples), `vcf deepvariant
+  and chr20 (823,376 sites, 270,091 call_variants examples), `call small --caller deepvariant
   --gpu` took 17 minutes end to end (call_variants 72 s), against 41 minutes
   without `--gpu` and 93 minutes for Google's CPU image (call_variants 50
   minutes), with the same GIAB v4.2.1 counts. On chr20 alone call_variants took
@@ -1019,14 +1019,14 @@ allocator. `wgse-mimalloc` is WGS Extract's build of
 The published [wgse-mimalloc-1 package](https://github.com/WGSExtract/wgsextract-cli/releases/tag/wgse-mimalloc-1)
 is pinned by URL and SHA-256 and included in the default Pixi environment on
 Apple Silicon; `pixi install --locked` installs it alongside bcftools.
-When it is installed in bcftools' environment, `vcf snp` and `vcf indel` start
+When it is installed in bcftools' environment, `call small` and `call small --variants indel` start
 their bcftools processes, and only those, with `DYLD_INSERT_LIBRARIES` pointing
 at it (`mimalloc = "auto"`, the default; `--mimalloc off` or `mimalloc = "off"`
 in `config.toml` turns this off). The CLI never installs it at runtime.
 
 The records are the same. On 5M HG002 read pairs on hs38 with 9 threads on the
-M1 Pro (medians of 3 interleaved runs), `vcf snp` took 102 s against 132 s and
-`vcf indel` 155 s against 193 s, with a quarter less CPU time.
+M1 Pro (medians of 3 interleaved runs), `call small` took 102 s against 132 s and
+`call small --variants indel` 155 s against 193 s, with a quarter less CPU time.
 Each run first checks that bcftools loads the library (macOS drops `DYLD_*`
 variables for protected binaries, and a damaged file stops it starting); if not,
 or if `DYLD_INSERT_LIBRARIES` is already set, bcftools runs with the system
@@ -1059,7 +1059,7 @@ showed less than 2% wall-time changes. No full-human-genome allocator
 comparison or Linux packaging/default change followed this gate; these
 measurements do not qualify Linux ARM64 or every glibc version.
 
-`vcf clair3` defaults to Clair3 2.0.6 on the CPU. On Apple Silicon, opt-in
+`call small --caller clair3` defaults to Clair3 2.0.6 on the CPU. On Apple Silicon, opt-in
 `--gpu` uses PyTorch MPS with the WGSE-built Clair3 2.0.5 caller, preserving CPU
 streaming and high-depth scaling (gVCF included). Install it separately with
 `pixi install -e clair3-mps`. The CLI refuses unavailable MPS or a missing
@@ -1123,7 +1123,7 @@ give no meaningful benefit.
   threads; set up bwa-mem2 first if you have the memory.
 - **Many genomes, or quick turnaround:** an NVIDIA GPU with 16 GB+ on Linux
   turns hours into tens of minutes. A rented cloud GPU works too.
-- **Variant calling:** `vcf deepvariant --gpu` and `vcf gatk --gpu` run
+- **Variant calling:** `call small --caller deepvariant --gpu` and `call small --caller gatk --gpu` run
   Parabricks' DeepVariant and HaplotypeCaller, about a minute for chr20 on the
   RTX 3090 (**measured**). CPU DeepVariant is much slower. On Linux x86-64,
   [wgse-deepvariant](#deepvariant-on-nvidia-gpus-without-parabricks-wgse-deepvariant)

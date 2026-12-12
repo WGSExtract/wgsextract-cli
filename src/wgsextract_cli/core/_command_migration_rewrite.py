@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import re
+import shlex
 import stat
 import sys
 import tempfile
@@ -18,6 +19,7 @@ from types import MappingProxyType
 from typing import Any
 
 from wgsextract_cli.core.folder_scope import is_network_path
+from wgsextract_cli.core.region_selection import READS_EXTRACT_PRESETS
 from wgsextract_cli.core.sample_types import SCHEMA_ID as _SAMPLE_SCHEMA
 from wgsextract_cli.core.sample_workspace_format import WORKSPACE_FILE, render, tomllib
 from wgsextract_cli.core.step_documents import SCHEMA as _STEPS_SCHEMA
@@ -98,6 +100,74 @@ def _rewrite_name_field(
     return False
 
 
+def _renamed_arguments(command: str) -> Mapping[str, str]:
+    from .command_migration import RENAMED_COMMAND_ARGUMENTS
+
+    return RENAMED_COMMAND_ARGUMENTS.get(command, {})
+
+
+def _is_legacy_custom_extract(command: str) -> bool:
+    from .command_migration import LEGACY_CUSTOM_EXTRACT
+
+    return command == LEGACY_CUSTOM_EXTRACT
+
+
+def _rewritten_params(old: str, current: object) -> dict[str, Any] | None:
+    params = current if isinstance(current, dict) else {}
+    if _is_legacy_custom_extract(old) and params.get("region") in READS_EXTRACT_PRESETS:
+        params = dict(params)
+        params["literal_region"] = params.pop("region")
+        return params
+    if added := _renamed_arguments(old):
+        return {**params, **added}
+    return None
+
+
+def _custom_region_argv(args: list[str]) -> list[str] | None:
+    """Change the old region option only if its effective value is a preset name."""
+    rewritten = args.copy()
+    region = None
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--":
+            break
+        if arg in ("--region", "-r") and index + 1 < len(args):
+            rewritten[index] = "--literal-region"
+            index += 1
+            region = args[index]
+        elif arg.startswith(("--region=", "-r")):
+            region = (
+                arg.partition("=")[2]
+                if arg.startswith("--region=")
+                else arg[2:].removeprefix("=")
+            )
+            rewritten[index] = f"--literal-region={region}"
+        index += 1
+    return rewritten if region in READS_EXTRACT_PRESETS else None
+
+
+def _renamed_argv(old: str, new: str) -> list[str]:
+    return [
+        *new.split(),
+        *(
+            arg
+            for key, value in _renamed_arguments(old).items()
+            for arg in ("--" + key.replace("_", "-"), value)
+        ),
+    ]
+
+
+def _rewrite_op(mapping: dict[str, Any], renamed_ops: Mapping[str, str]) -> bool:
+    old = mapping.get("op")
+    if not isinstance(old, str) or not _rewrite_name_field(mapping, renamed_ops, "op"):
+        return False
+    params = _rewritten_params(old.replace("/", " "), mapping.get("params"))
+    if params is not None:
+        mapping["params"] = params
+    return True
+
+
 def _rewrite_command_prefix(
     value: str, renamed_commands: Mapping[str, str]
 ) -> str | None:
@@ -107,7 +177,12 @@ def _rewrite_command_prefix(
         renamed_commands.items(), key=lambda item: len(item[0]), reverse=True
     ):
         if body == old or (body.startswith(old) and body[len(old)].isspace()):
-            return f"{prefix}{new}{body[len(old) :]}"
+            args = body[len(old) :]
+            if _is_legacy_custom_extract(old):
+                with contextlib.suppress(ValueError):
+                    if (literal := _custom_region_argv(shlex.split(args))) is not None:
+                        args = " " + shlex.join(literal)
+            return f"{prefix}{shlex.join(_renamed_argv(old, new))}{args}"
     return None
 
 
@@ -189,7 +264,10 @@ def _rewrite_step_argv(
     for old in sorted(renamed_commands, key=len, reverse=True):
         words = old.split()
         if argv[: len(words)] == words:
-            return [*renamed_commands[old].split(), *argv[len(words) :]]
+            args = argv[len(words) :]
+            if _is_legacy_custom_extract(old):
+                args = _custom_region_argv(args) or args
+            return [*_renamed_argv(old, renamed_commands[old]), *args]
     return None
 
 
@@ -248,7 +326,14 @@ def _rewrite_step_journal(
 def _rewrite_result_dict(
     document: dict[str, Any], renamed_commands: Mapping[str, str]
 ) -> bool:
+    old = document.get("command")
     changed = _rewrite_name_field(document, renamed_commands)
+    if changed and isinstance(old, str):
+        provenance = document.get("provenance")
+        if isinstance(provenance, dict):
+            params = _rewritten_params(old, provenance.get("params"))
+            if params is not None:
+                provenance["params"] = params
 
     run = document.get("run")
     children = run.get("children") if isinstance(run, dict) else None
@@ -291,7 +376,7 @@ def _rewrite_document(
     if schema == _STEPS_SCHEMA:
         return _rewrite_step_journal(document, renamed_commands)
     if schema == _JOB_SCHEMA:
-        changed = _rewrite_name_field(document, renamed_ops, "op")
+        changed = _rewrite_op(document, renamed_ops)
         if changed:
             document.pop("invocation", None)
         error = document.get("error")
@@ -299,7 +384,7 @@ def _rewrite_document(
             changed |= _rewrite_name_field(error, renamed_ops, "repair_op")
             repair = error.get("repair")
             if isinstance(repair, dict):
-                changed |= _rewrite_name_field(repair, renamed_ops, "op")
+                changed |= _rewrite_op(repair, renamed_ops)
         result = document.get("result")
         if isinstance(result, dict) and _rewrite_result_dict(result, renamed_commands):
             changed = True

@@ -104,7 +104,7 @@ test("summarizeCoverage prefers usable measured alignments and skips files being
 
 test("summarizePerson tracks running progress, attention badges, quick fixes and filtering", () => {
   const runningJob = makeJob({ id: "j-run", op: "reads/realign", status: "running" });
-  const failedJob = makeJob({ id: "j-fail", op: "vcf/snp", status: "failed" });
+  const failedJob = makeJob({ id: "j-fail", op: "call/small", status: "failed" });
   const ada: Person = {
     id: "ada",
     name: "Ada Lovelace",
@@ -251,7 +251,7 @@ test("a person with both a running job and an unresolved failed job keeps attent
   });
   const failedJob = makeJob({
     id: "j-fail",
-    op: "vcf/snp",
+    op: "call/small",
     status: "failed",
     created: "2026-01-01T01:00:00Z",
     inputs: { paths: ["/fixture/gordon.bam"] },
@@ -299,7 +299,7 @@ test("a person with both a running job and an unresolved failed job keeps attent
   // Retrying the failed job also clears attention.
   const retryJob = makeJob({
     id: "j-retry",
-    op: "vcf/snp",
+    op: "call/small",
     status: "queued",
     created: "2026-01-01T03:00:00Z",
     rerun_of: "j-fail",
@@ -423,7 +423,7 @@ test("filterLibraryFileGroups keeps attention and running job groups eligible in
 
   const failedJob = makeJob({
     id: "j-alex-fail",
-    op: "vcf/snp",
+    op: "call/small",
     status: "failed",
     inputs: { paths: ["/fixture/alex.bam"] },
   });
@@ -482,7 +482,7 @@ test("filterLibraryFileGroups keeps attention and running job groups eligible in
     ["alex"]
   );
   assert.deepEqual(
-    filterLibraryFileGroups(summaries, "attention", "call snps", jobs, rail.activePaths).map(
+    filterLibraryFileGroups(summaries, "attention", "variant calling", jobs, rail.activePaths).map(
       ({ summary }) => summary.person.id
     ),
     ["alex"]

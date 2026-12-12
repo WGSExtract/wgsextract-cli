@@ -78,8 +78,9 @@ def test_in_process_dv_matches_subprocess_fakes(
         dv.deepvariant.fail(None)
         out = dv.tmp / f"parity-{label}"
         recorded: list[list[str]] = []
-        result = api.vcf.deepvariant(
-            api.VcfDeepvariantParams(
+        result = api.call.small(
+            api.CallSmallParams(
+                caller="deepvariant",
                 input=Path(dv.sample.bam),
                 ref=Path(dv.sample.ref),
                 outdir=out,
@@ -182,8 +183,9 @@ def test_in_process_wgse_dv_and_nvidia_smi_match_subprocess_fakes(
         failed_gpus = parabricks.gpu_memory()
         set_gpus(linux_native.gpus, (24_576, 0))
         out = linux_native.tmp / f"native-parity-{label}"
-        result = api.vcf.deepvariant(
-            api.VcfDeepvariantParams(
+        result = api.call.small(
+            api.CallSmallParams(
+                caller="deepvariant",
                 input=Path(linux_native.sample.bam),
                 ref=Path(linux_native.sample.ref),
                 outdir=out,

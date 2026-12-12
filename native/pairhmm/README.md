@@ -57,7 +57,7 @@ offline with the verified source archive.
 Opt in through the CLI (also validates the local sidecar and GATK version):
 
 ```bash
-wgsextract vcf gatk --input reads.bam --ref reference.fa \
+wgsextract call small --caller gatk --input reads.bam --ref reference.fa \
   --pair-hmm-cuda out/pairhmm/package/gkl-native-wgse-linux-cuda.jar \
   --reference-evidence gvcf --outdir out/calls
 ```
@@ -79,7 +79,7 @@ sidecar path free of whitespace and `:`. Its log must name this jar when
 loading `libgkl_pairhmm_omp.so`, and report a nonzero GPU-pair count after a
 nontrivial run. Otherwise it is not evidence of CUDA execution.
 Unmodified invocations stay on stock GKL. In particular,
-`wgsextract vcf gatk --gpu` still means Parabricks.
+`wgsextract call small --caller gatk --gpu` still means Parabricks.
 
 ## Numerical qualification
 

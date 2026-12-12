@@ -66,7 +66,7 @@ def test_1531_help_recovers_without_writing_package(
     original = cache_path.read_bytes()
     warm = subprocess.check_output(discovery, env=env, cwd=tmp_path)
     assert warm == cold and cache_path.read_bytes() == original
-    assert "vcf snp" in {item["path"] for item in json.loads(warm)["commands"]}
+    assert "call small" in {item["path"] for item in json.loads(warm)["commands"]}
     assert not (package / PACKAGE_INDEX).exists()
     if old_cache is None:
         messages = package / "core" / "messages.py"
@@ -79,9 +79,9 @@ def test_1531_help_recovers_without_writing_package(
         # A command-summary edit must also invalidate the already-warm index.
         messages = package / "core" / "command_messages" / "vcf.py"
         with messages.open("a", encoding="utf-8") as stream:
-            stream.write('\nCLI_HELP["cmd_snp"] = "Updated SNP summary"\n')
+            stream.write('\nCLI_HELP["cmd_small"] = "Updated SNP summary"\n')
         updated = subprocess.check_output(discovery, env=env, cwd=tmp_path)
         commands = json.loads(updated)["commands"]
         assert next(
-            item["summary"] for item in commands if item["path"] == "vcf snp"
+            item["summary"] for item in commands if item["path"] == "call small"
         ) == ("Updated SNP summary")

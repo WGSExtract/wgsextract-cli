@@ -24,9 +24,11 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract qc multiqc-metrics --input results/",
     ),
     "qc vcf": _h(
-        "<input file name>.vcfstats.txt (e.g. sample.vcf.gz.vcfstats.txt), in "
-        "--outdir, else beside the input.",
+        "<input file name>.vcfstats.txt by default, <stem>.variantqc.html "
+        "with variantqc, or <stem>.granite_qc.json with granite.",
         f"wgsextract qc vcf {_VCF_IN}",
+        f"wgsextract qc vcf {_VCF_IN} --engine variantqc",
+        f"wgsextract qc vcf {_VCF_IN} --engine granite",
     ),
     "qc contamination": _h(
         "<stem>.contamination.selfSM (FREEMIX) and <stem>.contamination.Ancestry.",

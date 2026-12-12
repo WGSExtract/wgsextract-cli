@@ -1,10 +1,10 @@
 import { toolIcon, type WgseIconName } from "../icons/wgse-icons.ts";
 import type { GenomeFile, Person } from "../library.ts";
-import { catalog } from "../tools/catalog.ts";
+import { catalog, toolForOperation } from "../tools/catalog.ts";
+import { readExtractSlug } from "../tools/recipes.ts";
 import { message } from "../locale.ts";
 import { text } from "../strings.ts";
 import { toolTaskHref } from "../tasks/routes.ts";
-import { toolForOp } from "../tasks/task-tools.ts";
 import type { Job, Progress, ProgressUpdate } from "./api.ts";
 import { opLabels } from "./op-labels.ts";
 
@@ -124,9 +124,19 @@ export function stageLabel(stage: string) {
   return tool ? message("next.jobs.runningTool", { tool }) : message("next.jobs.working");
 }
 
-export function toolHref(op: string) {
-  const tool = toolForOp(op);
-  return tool ? toolTaskHref(tool.slug, { op }) : undefined;
+export function savedRecipeSlug({ op, recipe_selector: selector }: Job) {
+  if (op === "reads/extract") return readExtractSlug(selector) ?? "region";
+  if (op === "call/small" && selector && selector !== "indel") return selector;
+  if (op === "vcf/repair") return selector === "ftdna" ? "repair-ftdna" : "vcf-prepare";
+}
+
+export function savedRecipeSelector(job: Job) {
+  return savedRecipeSlug(job) ? undefined : job.recipe_selector;
+}
+
+export function toolHref(op: string, slug?: string, selector?: string) {
+  const tool = toolForOperation(op, slug);
+  return tool ? toolTaskHref(tool.slug, { op, selector }) : undefined;
 }
 
 export function recoveryLink(code?: string, repair?: string) {

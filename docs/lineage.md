@@ -235,7 +235,7 @@ The result manifest's `details` records the `definition`, `marker_sets`,
 
 ## Y and mitochondrial extracts
 
-`extract ydna-bam --poz` writes indexed `_Y_poz.bam` from the original
+`reads extract --region y --poz` writes indexed `_Y_poz.bam` from the original
 WGS Extract CombBED/McDonald/Poznik union (~12 Mb), **not** all stable SNPs
 or a BigY/exome capture. Exact GRCh37/hg19, GRCh38 or T2T-CHM13v2.0 Y lengths
 are required, with `chrY` or `Y`, including Y-only inputs. The T2T regions are
@@ -247,7 +247,7 @@ no download. Without `--poz`, whole-Y extraction is unchanged.
 
 ### Y-associated contigs (`--y-scope`)
 
-`extract ydna-bam`, `call y`, `extract y-mt-extract` and
+`reads extract --region y`, `call y`, `reads extract --region ymt` and
 `extract region --target y|ymt` read only the primary chrY (and chrM for Y+MT)
 by default: `--y-scope primary`.
 `--y-scope associated` adds the reference's Y-associated contigs, writing
@@ -292,7 +292,7 @@ outputs keep their meaning. It restores retained reads; no change in
 haplogroup predictions was measured, and tools that read only chrY
 coordinates ignore the contig.
 
-`extract unmapped --fastq` adds `_unmapped_R1.fastq.gz`,
+`reads extract --region unmapped --fastq` adds `_unmapped_R1.fastq.gz`,
 `_unmapped_R2.fastq.gz`, `_unmapped_SE.fastq.gz` (unpaired) and
 `_unmapped_singletons.fastq.gz` (absent mates). Without it, only BAM is written.
 

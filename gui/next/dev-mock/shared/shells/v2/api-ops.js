@@ -10,6 +10,7 @@
   /* op: [kind, title, minutes (CPU) or GB (download), summary]. "net" ops
    * are downloads: their time comes from the simulated network speed. */
   var OPS = {
+    "call/small": ["job", "Call small variants", 40, "Call small variants from aligned reads"],
     info: ["query", "File info", 0.2, "Read a BAM, CRAM or FASTQ header and summarise it"],
     "info/calculate-coverage": ["job", "Coverage", 25, "Coverage per chromosome"],
     "sample/show": ["query", "Sample", 0.1, "Show a sample's settings"],
@@ -20,11 +21,7 @@
     "reads/align": ["job", "Align", 300, "Align FASTQ reads to a reference"],
     "reads/index": ["job", "Index", 6, "Create a BAM or CRAM index"],
     "bam/to-cram": ["job", "Convert to CRAM", 55, "Convert a BAM to CRAM"],
-    "vcf/snp": ["job", "Call SNPs", 40, "Call SNPs with bcftools"],
-    "vcf/indel": ["job", "Call indels", 45, "Call indels with bcftools"],
     "call/all": ["job", "Variant calling", 45, "Call the selected variant types"],
-    "vcf/deepvariant": ["job", "DeepVariant", 190, "Call variants with DeepVariant"],
-    "vcf/gatk": ["job", "GATK HaplotypeCaller", 420, "Call variants with GATK"],
     "call/phase": ["job", "Phase", 70, "Phase variants"],
     "call/impute": ["job", "Impute", 90, "Impute genotypes from a panel"],
     "annotate/clinvar": ["job", "ClinVar", 4, "Annotate with ClinVar"],
@@ -44,8 +41,6 @@
     "ref/gnomad": ["net", "Download gnomAD", 34, "Install gnomAD frequencies"],
     "ref/gnomad-sv": ["net", "Download gnomAD-SV", 1.7, "Install gnomAD structural variants"],
     "ref/test-genome": ["net", "Download an example genome", 9.6, "Install an example genome"],
-    "vcf/freebayes": ["job", "FreeBayes", 300, "Call variants with FreeBayes"],
-    "vcf/clair3": ["job", "Clair3", 165, "Call long-read variants with Clair3"],
     "call/sv": ["job", "Structural variants", 80, "Find structural variants"],
     "call/cnv": ["job", "Copy-number changes", 90, "Find copy-number changes"],
     "vcf/trio": ["job", "Family trio", 10, "Analyse a child with both parents"],
@@ -64,14 +59,11 @@
     "health/cyp2d6": ["job", "CYP2D6 typing", 10, "Type CYP2D6"],
     "health/smn": ["job", "SMN typing", 5, "Count SMN1 and SMN2 copies"],
     "health/repeats": ["job", "Repeat expansions", 40, "Size repeat expansions"],
-    "extract/custom": ["job", "Extract a region", 2, "Copy the reads of a region or gene"],
+    "reads/extract": ["job", "Extract reads", 2, "Copy reads by preset, region or gene"],
     "extract/region": ["job", "Extract a region", 10, "Extract a chromosome set"],
     "consensus/mt": ["job", "mtDNA FASTA", 2, "Extract the mtDNA sequence"],
     "call/mt": ["job", "mtDNA VCF", 2, "Extract mtDNA variants"],
-    "extract/mt-bam": ["job", "mtDNA BAM", 2, "Extract mtDNA reads"],
-    "extract/ydna-bam": ["job", "Y-DNA BAM", 4, "Extract Y reads"],
     "call/y": ["job", "Y-DNA VCF", 4, "Extract Y SNP calls"],
-    "extract/unmapped": ["job", "Unmapped reads", 20, "Extract unmapped reads"],
     "health/pgs": ["job", "Polygenic score", 5, "Compute a polygenic score"],
     "methylation/pileup": ["job", "Methylation", 180, "Read methylation marks"],
     "ref/revel": ["net", "Download REVEL", 0.6, "Install REVEL scores"],
@@ -87,7 +79,7 @@
     "reads/merge": ["job", "Merge runs", 35, "Merge sorted files from one sample"],
     "bam/identify": ["query", "Identify reference", 0.1, "Read the sequence dictionary"],
     "reads/repair": ["job", "Repair FTDNA read names", 20, "Write a repaired BAM copy"],
-    "repair/ftdna-vcf": ["job", "Repair FTDNA FILTER labels", 1, "Write a repaired plain VCF"],
+    "vcf/repair": ["job", "Repair a VCF", 1, "Write a repaired VCF copy"],
     "sample/set": ["job", "Set sample overrides", 0.1, "Record sex and platform overrides"],
     "sample/unset": ["job", "Remove sample overrides", 0.1, "Return selected facts to detection"],
     "sign/create": ["job", "Create checksums", 5, "Hash files and optionally sign the manifest"],
@@ -108,7 +100,6 @@
     "annotate/gnomad-sv": ["job", "SV frequencies", 4, "Match structural variants to population data"],
     "consensus/apply": ["job", "Consensus FASTA", 5, "Apply variants to the reference"],
     "reads/subset": ["job", "Random subset", 15, "Downsample reads to a new BAM"],
-    "extract/y-mt-extract": ["job", "Y and mtDNA reads", 3, "Copy Y and mitochondrial reads"],
     "health/panel/bed": ["job", "Gene-panel BED", 0.1, "Pad and merge local gene coordinates"],
     "reads/basecall": ["job", "Basecall signal", 180, "Turn POD5 into an unaligned BAM"],
     "pet-align": ["job", "Align pet reads", 240, "Align and call a dog or cat genome"],
@@ -137,11 +128,9 @@
 
   /* Steps: [name, weight] (CPU: share of the time; downloads: GB) */
   var STEPS = {
+    "call/small": [["Call variants", 36], ["Index variants", 4]],
     "reads/realign": [["Extract reads", 37.7], ["Align", 135.1, "reads"], ["Sort and index", 40.4]],
     "reads/align": [["Align", 240, "reads"], ["Sort", 40], ["Index", 20]],
-    "vcf/snp": [["Call by chromosome", 36], ["Merge", 4]],
-    "vcf/indel": [["Call by chromosome", 40], ["Merge", 5]],
-    "vcf/deepvariant": [["Make examples", 80], ["Call variants", 90], ["Write VCF", 20]],
     microarray: [["Call chip positions", 9], ["Write files", 2]],
     "bam/to-cram": [["Convert", 50], ["Index", 5]],
     "reads/index": [["Index", 1]],
@@ -212,10 +201,7 @@
           { path: dir + "/" + stem + "_CombinedKit_v5.txt", gb: 0.024, kind: "tsv", role: "kit" },
           { path: dir + "/" + stem + "_23andMe_v5.txt.zip", gb: 0.006, kind: "zip", role: "kit" },
         ];
-      case "vcf/snp":
-      case "vcf/indel":
-      case "vcf/deepvariant":
-      case "vcf/gatk":
+      case "call/small":
         return [{ path: dir + "/" + stem + "." + op.split("/")[1] + ".vcf.gz", gb: 0.15, kind: "vcf", role: "calls" }];
       case "call/all":
         var types = (p.types || "snp,indel").split(",");
@@ -253,7 +239,7 @@
     }
     if (op === "reads/merge") return output("merged" + (p.cram ? ".cram" : ".bam"), bamSize * (p.inputs || []).length * (p.cram ? 0.38 : 1), p.cram ? "cram" : "bam");
     if (op === "reads/repair") return output(stem + "_repaired.bam", bamSize, "bam");
-    if (op === "repair/ftdna-vcf") return output(stem + "_repaired.vcf", size * 4, "vcf");
+    if (op === "vcf/repair") return output(stem + (p.source === "ftdna" ? "_repaired.vcf" : "_prepared.vcf.gz"), size, "vcf");
     if (op === "sign/create") return output("SHA256SUMS", 0.000001, "text");
     if (op === "analyze/batch-gen") return output("batch.csv", 0.00001, "csv");
     if (/^deps\//.test(op)) return [];
@@ -262,8 +248,8 @@
     if (op === "health/panel/bed") return p.list_presets ? [] : output("panel.bed", 0.0001, "bed");
     if (op === "reads/subset") return output(stem + "_subset.bam", bamSize * (p.fraction || 0.1), "bam");
     var associated = p.y_scope === "associated" ? "_associated" : "";
-    if (op === "extract/ydna-bam") return output(stem + "_Y" + (p.poz ? "_poz" : associated) + ".bam", bamSize * (p.poz ? 0.008 : 0.02), "bam");
-    if (op === "extract/y-mt-extract") return output(stem + (p.t2t ? "_Y_MT_T2T.bam" : "_Y_MT" + associated + ".bam"), bamSize * 0.01, "bam");
+    if (op === "reads/extract" && p.region === "y") return output(stem + "_Y" + (p.poz ? "_poz" : associated) + ".bam", bamSize * (p.poz ? 0.008 : 0.02), "bam");
+    if (op === "reads/extract" && p.region === "ymt") return output(stem + (p.t2t ? "_Y_MT_T2T.bam" : "_Y_MT" + associated + ".bam"), bamSize * 0.01, "bam");
     if (op === "extract/region") {
       var target = { mt: "MT", y: "Y", ymt: "Y_MT", autox: "autosomes_X" }[p.target];
       return String(p.formats || "bam").split(",").map(function (format) {

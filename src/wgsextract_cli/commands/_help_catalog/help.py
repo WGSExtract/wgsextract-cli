@@ -6,6 +6,6 @@ ENTRIES: dict[str, CommandHelp] = {
     "help": _h(
         "Prints to stdout; writes no files.",
         "wgsextract help --all",
-        "wgsextract help vcf snp",
+        "wgsextract help call small",
     ),
 }

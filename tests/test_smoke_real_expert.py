@@ -110,8 +110,8 @@ class TestExpertScenariosSmoke:
         outdir = str(tmp_path)
         region = "chr1:1-1000,chr1:5000-6000"
         args = [
+            "reads",
             "extract",
-            "custom",
             "--input",
             self.bam,
             "--outdir",
@@ -234,8 +234,8 @@ class TestMixedNamingSmoke:
         # Test if extract handles the mismatch (it should normalize)
         rc, stdout, stderr = run_cli(
             [
+                "reads",
                 "extract",
-                "custom",
                 "--input",
                 alt_bam,
                 "--outdir",

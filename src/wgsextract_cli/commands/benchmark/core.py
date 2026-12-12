@@ -79,8 +79,10 @@ def _run_core_benchmark_analysis_steps(
             name="Mitochondrial BAM extraction",
             slug="04b-mt-bam",
             command_args=[
+                "reads",
                 "extract",
-                "mt-bam",
+                "--region",
+                "mt",
                 "--input",
                 str(analysis_bam),
                 "--ref",
@@ -102,8 +104,10 @@ def _run_core_benchmark_analysis_steps(
             name="Y-DNA BAM extraction",
             slug="04c-ydna-bam",
             command_args=[
+                "reads",
                 "extract",
-                "ydna-bam",
+                "--region",
+                "y",
                 "--input",
                 str(analysis_bam),
                 "--ref",
@@ -201,8 +205,8 @@ def _run_core_benchmark_analysis_steps(
     snp_dir = steps_dir / "vcf-snp"
     snp_vcf = snp_dir / vcf_output_name(analysis_bam, "snp")
     snp_cmd = [
-        "vcf",
-        "snp",
+        "call",
+        "small",
         "--input",
         str(analysis_bam),
         "--ref",
@@ -228,7 +232,9 @@ def _run_core_benchmark_analysis_steps(
 
     indel_dir = steps_dir / "vcf-indel"
     indel_cmd = [
-        "vcf",
+        "call",
+        "small",
+        "--variants",
         "indel",
         "--input",
         str(analysis_bam),

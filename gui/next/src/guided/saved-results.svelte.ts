@@ -9,6 +9,7 @@ type Summary = { id: string; op: string; status: string };
 export type SavedResult = Summary &
   YResultJob & {
     finished?: string;
+    recipe_selector?: string;
     result?: {
       metrics?: Record<string, unknown>;
       details?: Record<string, unknown>;
@@ -21,7 +22,7 @@ const ops = new Set([
   "ancestry/admixture",
   "lineage/y",
   "lineage/mt",
-  "extract/y-mt-extract",
+  "reads/extract",
   "consensus/dfasta",
 ]);
 
@@ -107,8 +108,10 @@ export function useSavedResults(
   };
 }
 
-export function resultFor(lookup: ResultLookup, op: string) {
-  return lookup.state === "ready" ? lookup.jobs.find((job) => job.op === op) : undefined;
+export function resultFor(lookup: ResultLookup, op: string, selector?: string) {
+  return lookup.state === "ready"
+    ? lookup.jobs.find((job) => job.op === op && (!selector || job.recipe_selector === selector))
+    : undefined;
 }
 
 export function outputName(path: string) {

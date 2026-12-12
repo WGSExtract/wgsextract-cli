@@ -691,7 +691,7 @@ def test_2291_variantqc_discloses_the_default_library_fasta_it_passes_as_r(
         resolve_reference_library(), calculate_bam_md5(vcf, None), input_path=vcf
     )
     assert worker.fasta == str(fasta)
-    submission = _submission(tmp_path, vcf, "vcf/variantqc")
+    submission = _submission(tmp_path, vcf, "qc/vcf", engine="variantqc")
     assert ("ref", fasta) in submission.online_only_fields
 
 

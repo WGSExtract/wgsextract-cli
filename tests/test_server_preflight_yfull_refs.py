@@ -1,4 +1,4 @@
-"""Server preflight and reference-lookup tests for ``extract/y-mt-extract`` (YFull T2T)."""
+"""Server preflight and reference-lookup tests for ``reads/extract`` (YFull T2T)."""
 
 from __future__ import annotations
 
@@ -181,8 +181,9 @@ def test_2188_yfull_t2t_preflight_requires_t2t_reference_and_offers_download(
             "POST",
             "/estimate",
             {
-                "op": "extract/y-mt-extract",
+                "op": "reads/extract",
                 "params": {
+                    "region": "ymt",
                     "input": str(grch38_bam),
                     "ref": str(other_fasta),
                     "outdir": str(tmp_path),
@@ -209,8 +210,9 @@ def test_2188_yfull_t2t_preflight_requires_t2t_reference_and_offers_download(
             "POST",
             "/estimate",
             {
-                "op": "extract/y-mt-extract",
+                "op": "reads/extract",
                 "params": {
+                    "region": "ymt",
                     "input": str(t2t_bam),
                     "outdir": str(tmp_path),
                     "t2t": True,
@@ -230,8 +232,9 @@ def test_2188_yfull_t2t_preflight_requires_t2t_reference_and_offers_download(
             "POST",
             "/estimate",
             {
-                "op": "extract/y-mt-extract",
+                "op": "reads/extract",
                 "params": {
+                    "region": "ymt",
                     "input": str(grch38_bam),
                     "outdir": str(tmp_path),
                     "t2t": True,
@@ -253,8 +256,9 @@ def test_2188_yfull_t2t_preflight_requires_t2t_reference_and_offers_download(
             "POST",
             "/estimate",
             {
-                "op": "extract/y-mt-extract",
+                "op": "reads/extract",
                 "params": {
+                    "region": "ymt",
                     "input": str(grch38_bam),
                     "outdir": str(tmp_path),
                     "t2t": True,
@@ -293,8 +297,13 @@ def test_2188_yfull_t2t_custom_ref_library_dir_shared_between_preflight_and_exec
             "POST",
             "/estimate",
             {
-                "op": "extract/y-mt-extract",
-                "params": {"input": str(sample), "outdir": str(tmp_path), "t2t": True},
+                "op": "reads/extract",
+                "params": {
+                    "region": "ymt",
+                    "input": str(sample),
+                    "outdir": str(tmp_path),
+                    "t2t": True,
+                },
             },
         )
         assert status == 200 and not without_ref["ready"], without_ref
@@ -303,8 +312,9 @@ def test_2188_yfull_t2t_custom_ref_library_dir_shared_between_preflight_and_exec
             "POST",
             "/estimate",
             {
-                "op": "extract/y-mt-extract",
+                "op": "reads/extract",
                 "params": {
+                    "region": "ymt",
                     "input": str(sample),
                     "ref": str(custom_lib),
                     "outdir": str(tmp_path),
@@ -319,8 +329,9 @@ def test_2188_yfull_t2t_custom_ref_library_dir_shared_between_preflight_and_exec
             {_cloud_stat_key(fai.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
         )
         out = tmp_path / "out_with_source"
-        route = "/ops/extract/y-mt-extract"
+        route = "/ops/reads/extract"
         params = {
+            "region": "ymt",
             "input": str(sample),
             "ref": str(custom_lib),
             "outdir": str(out),
@@ -350,8 +361,10 @@ def test_2188_yfull_t2t_custom_ref_library_dir_shared_between_preflight_and_exec
         sidecar.unlink()
     out_only_t2t = tmp_path / "out_only_t2t"
     run_wgsextract(
+        "reads",
         "extract",
-        "y-mt-extract",
+        "--region",
+        "ymt",
         "--input",
         sample,
         "--ref",
@@ -392,8 +405,9 @@ def test_2188_yfull_t2t_preflight_blocks_plain_gzip_and_unreadable_fasta(
             "POST",
             "/estimate",
             {
-                "op": "extract/y-mt-extract",
+                "op": "reads/extract",
                 "params": {
+                    "region": "ymt",
                     "input": str(grch38_bam),
                     "outdir": str(tmp_path),
                     "t2t": True,
@@ -428,8 +442,9 @@ def test_2188_yfull_t2t_preflight_blocks_plain_gzip_and_unreadable_fasta(
             "POST",
             "/estimate",
             {
-                "op": "extract/y-mt-extract",
+                "op": "reads/extract",
                 "params": {
+                    "region": "ymt",
                     "input": str(grch38_bam),
                     "outdir": str(tmp_path),
                     "t2t": True,
@@ -484,8 +499,9 @@ def test_2188_yfull_t2t_tilde_ref_library_expanded_in_preflight_and_execution(
             "POST",
             "/estimate",
             {
-                "op": "extract/y-mt-extract",
+                "op": "reads/extract",
                 "params": {
+                    "region": "ymt",
                     "input": str(sample),
                     "ref": "~/custom_lib",
                     "outdir": str(tmp_path),
@@ -497,8 +513,10 @@ def test_2188_yfull_t2t_tilde_ref_library_expanded_in_preflight_and_execution(
 
     out_with_source = tmp_path / "out_tilde_with_source"
     run_wgsextract(
+        "reads",
         "extract",
-        "y-mt-extract",
+        "--region",
+        "ymt",
         "--input",
         sample,
         "--ref",
@@ -515,8 +533,10 @@ def test_2188_yfull_t2t_tilde_ref_library_expanded_in_preflight_and_execution(
         sidecar.unlink()
     out_only_t2t = tmp_path / "out_tilde_only_t2t"
     run_wgsextract(
+        "reads",
         "extract",
-        "y-mt-extract",
+        "--region",
+        "ymt",
         "--input",
         sample,
         "--ref",
@@ -607,8 +627,9 @@ def test_2228_yfull_subset_cram_with_library_reference_passes_preflight_and_exec
                     "POST",
                     route,
                     {
-                        "op": "extract/y-mt-extract",
+                        "op": "reads/extract",
                         "params": {
+                            "region": "ymt",
                             "input": str(subset_cram),
                             "outdir": str(work),
                             "t2t": True,
@@ -624,8 +645,10 @@ def test_2228_yfull_subset_cram_with_library_reference_passes_preflight_and_exec
 
     out = tmp_path / "out_subset"
     run_wgsextract(
+        "reads",
         "extract",
-        "y-mt-extract",
+        "--region",
+        "ymt",
         "--input",
         str(subset_cram),
         "--ref",
@@ -744,8 +767,9 @@ def test_2228_yfull_subset_cram_unsuitable_library_references_still_block(
                 "POST",
                 "/estimate",
                 {
-                    "op": "extract/y-mt-extract",
+                    "op": "reads/extract",
                     "params": {
+                        "region": "ymt",
                         "input": str(cram),
                         "ref": str(lib),
                         "outdir": str(work),
@@ -792,8 +816,9 @@ def test_2228_yfull_preflight_enforces_8mib_metadata_guard_on_fai(
             "POST",
             "/estimate",
             {
-                "op": "extract/y-mt-extract",
+                "op": "reads/extract",
                 "params": {
+                    "region": "ymt",
                     "input": bam,
                     "ref": str(wrong_fasta),
                     "outdir": str(tmp_path),
@@ -804,7 +829,14 @@ def test_2228_yfull_preflight_enforces_8mib_metadata_guard_on_fai(
         assert status == 200 and not small_report["ready"], small_report
         with pytest.raises(WGSExtractError, match="chr1 is 500 bp there") as clash:
             run_wgsextract(
-                "extract", "y-mt-extract", "--input", bam, "--ref", str(wrong_fasta)
+                "reads",
+                "extract",
+                "--region",
+                "ymt",
+                "--input",
+                bam,
+                "--ref",
+                str(wrong_fasta),
             )
         assert any(
             d["code"] == "reference_mismatch" and d["message"] == str(clash.value)
@@ -819,8 +851,9 @@ def test_2228_yfull_preflight_enforces_8mib_metadata_guard_on_fai(
                 "POST",
                 "/estimate",
                 {
-                    "op": "extract/y-mt-extract",
+                    "op": "reads/extract",
                     "params": {
+                        "region": "ymt",
                         "input": bam,
                         "ref": str(wrong_fasta),
                         "outdir": str(tmp_path),
@@ -843,7 +876,14 @@ def test_2228_yfull_preflight_enforces_8mib_metadata_guard_on_fai(
         # Execution still reads the full .fai and applies the same length check.
         with pytest.raises(WGSExtractError, match="chr1 is 500 bp there"):
             run_wgsextract(
-                "extract", "y-mt-extract", "--input", bam, "--ref", str(wrong_fasta)
+                "reads",
+                "extract",
+                "--region",
+                "ymt",
+                "--input",
+                bam,
+                "--ref",
+                str(wrong_fasta),
             )
 
         # Subset CRAM with a library FASTA whose .fai exceeds 8 MiB (and no .dict) stays unconfirmed.
@@ -866,8 +906,9 @@ def test_2228_yfull_preflight_enforces_8mib_metadata_guard_on_fai(
                     "POST",
                     "/estimate",
                     {
-                        "op": "extract/y-mt-extract",
+                        "op": "reads/extract",
                         "params": {
+                            "region": "ymt",
                             "input": str(cram),
                             "outdir": str(tmp_path),
                             "t2t": True,
@@ -942,14 +983,21 @@ def test_2270_yfull_subset_cram_uses_header_override(
             "POST",
             "/estimate",
             {
-                "op": "extract/y-mt-extract",
-                "params": {"input": str(cram), "outdir": str(tmp_path), "t2t": True},
+                "op": "reads/extract",
+                "params": {
+                    "region": "ymt",
+                    "input": str(cram),
+                    "outdir": str(tmp_path),
+                    "t2t": True,
+                },
             },
         )
     assert status == 200 and estimate["ready"], estimate
     run_wgsextract(
+        "reads",
         "extract",
-        "y-mt-extract",
+        "--region",
+        "ymt",
         "--input",
         str(cram),
         "--outdir",
@@ -993,8 +1041,12 @@ def test_2270_yfull_blocks_truncated_reference_directory(
             "POST",
             "/estimate",
             {
-                "op": "extract/y-mt-extract",
-                "params": {"input": str(cram), "outdir": str(tmp_path)},
+                "op": "reads/extract",
+                "params": {
+                    "region": "ymt",
+                    "input": str(cram),
+                    "outdir": str(tmp_path),
+                },
             },
         )
     assert status == 200 and not estimate["ready"], estimate
@@ -1082,8 +1134,9 @@ def test_2270_y_mt_uses_binary_bam_sequences_when_text_lacks_sq(tmp_path: Path) 
             "POST",
             "/estimate",
             {
-                "op": "extract/y-mt-extract",
+                "op": "reads/extract",
                 "params": {
+                    "region": "ymt",
                     "input": str(bam),
                     "ref": str(wrong),
                     "outdir": str(tmp_path),
@@ -1120,8 +1173,8 @@ def test_2270_y_mt_preflight_keeps_an_oversized_bam_header_unread(
             "POST",
             "/estimate",
             {
-                "op": "extract/y-mt-extract",
-                "params": {"input": str(bam), "outdir": str(tmp_path)},
+                "op": "reads/extract",
+                "params": {"region": "ymt", "input": str(bam), "outdir": str(tmp_path)},
             },
         )
     assert status == 200, report
@@ -1145,8 +1198,8 @@ def test_2533_y_mt_preflight_rejects_bam_truncated_inside_text_header(
             "POST",
             "/estimate",
             {
-                "op": "extract/y-mt-extract",
-                "params": {"input": str(bam), "outdir": str(tmp_path)},
+                "op": "reads/extract",
+                "params": {"region": "ymt", "input": str(bam), "outdir": str(tmp_path)},
             },
         )
     assert status == 200 and not report["ready"], report
@@ -1205,8 +1258,8 @@ def test_2533_y_mt_preflight_reports_oversized_binary_bam_dictionary_unavailable
             "POST",
             "/estimate",
             {
-                "op": "extract/y-mt-extract",
-                "params": {"input": str(bam), "outdir": str(tmp_path)},
+                "op": "reads/extract",
+                "params": {"region": "ymt", "input": str(bam), "outdir": str(tmp_path)},
             },
         )
     assert status == 200, report

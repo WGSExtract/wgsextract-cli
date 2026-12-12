@@ -4,7 +4,7 @@
 sites, genotypes and filters as Google's x86-64 image: the WGS model on Apple
 Silicon with call_variants on the Metal GPU, and the WGS and ONT_R104 models
 on Linux x86-64 with call_variants on the CPU or, for ``--gpu``, an NVIDIA GPU
-through CUDA. ``vcf deepvariant`` uses it when it is on PATH; its weights
+through CUDA. ``call small --caller deepvariant`` uses it when it is on PATH; its weights
 (converted from Google's image) are a separate download whose folder the
 ``deepvariant_weights`` setting names. ``deepvariant_native = "off"`` in
 config.toml keeps the Docker (or Parabricks) path instead. Neither is ever

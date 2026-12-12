@@ -15,12 +15,14 @@ from typing import Any
 
 import pytest
 
+from tests.consent_worker import read_worker_access
 from tests.server_fast_runtime import (
     InProcessMcp,
     _cleanup_mcp_state_dir,
     _ZygoteProcess,
     hold_worker_command,
     install_fast_server_workers,
+    recorded_worker_command,
     run_cli_process,
 )
 from wgsextract_cli.server import jobs as server_jobs
@@ -204,3 +206,37 @@ def test_in_process_mcp_close_waits_for_manager_cleanup_after_server_thread_exit
         release.set()
     assert mcp.close(timeout=10.0) == 0
     assert not state_dir.exists()
+
+
+def test_recorded_worker_command_runs_setup_without_online_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """recorded_worker_command runs setup code and works with default online_only."""
+    install_fast_server_workers(monkeypatch)
+    trace = tmp_path / "trace.json"
+    marker = tmp_path / "setup-ran.txt"
+    setup = (
+        "from pathlib import Path\n"
+        f"Path({str(marker)!r}).write_text('ok', encoding='utf-8')\n"
+    )
+    cmd = recorded_worker_command(trace, setup, deletion_roots=[tmp_path])
+    proc = server_jobs.spawn_worker(
+        cmd,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert proc.stdin is not None
+        proc.stdin.close()
+        assert proc.wait(timeout=15) != 0
+    finally:
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            if stream is not None:
+                stream.close()
+        server_jobs.release_worker(proc)
+    assert marker.read_text(encoding="utf-8") == "ok"
+    access = read_worker_access(trace)
+    assert access.opened_paths == set()
+    assert access.deleted_paths == set()

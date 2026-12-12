@@ -11,7 +11,7 @@ import pytest
 
 from tests.fake_tool_launchers import expose_tool_fakes, python_tool
 from tests.htslib_helpers import require_runnable, sam_to_bam, vcf_calls, write_fasta
-from wgsextract_cli.api.vcf import VcfGatkParams
+from wgsextract_cli.api.vcf_specs.calling import VcfGatkParams
 from wgsextract_cli.core import native_pairhmm, native_support
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.native_pairhmm import neon_pairhmm_command
@@ -180,7 +180,9 @@ vcf.unlink()
     out = tmp_path / "out"
     main(
         [
-            "vcf",
+            "call",
+            "small",
+            "--caller",
             "gatk",
             "--input",
             str(bam),
@@ -230,7 +232,9 @@ def test_1117_invalid_sidecar_fails_before_cram_reindex(
     with pytest.raises(SystemExit) as done:
         main(
             [
-                "vcf",
+                "call",
+                "small",
+                "--caller",
                 "gatk",
                 "--input",
                 str(cram),
@@ -271,7 +275,9 @@ def test_1117_flow_aware_ultima_rejected_before_input_preparation(
     with pytest.raises(SystemExit) as done:
         main(
             [
-                "vcf",
+                "call",
+                "small",
+                "--caller",
                 "gatk",
                 "--input",
                 str(bam),

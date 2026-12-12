@@ -465,13 +465,13 @@ def test_global_options_parse_the_same_before_or_after_the_command(
     ("argv", "message"),
     [
         (["-i", "a.bam", "info", "--input", "b.bam"], "'-i a.bam' and '--input b.bam'"),
-        (["vcf", "-t", "auto", "snp", "-t", "4"], "'-t auto' and '-t 4'"),
+        (["call", "-t", "auto", "small", "-t", "4"], "'-t auto' and '-t 4'"),
         (["--keep-awake", "info", "--no-keep-awake"], "'--keep-awake' and '--no-keep-awake'"),
         (["--outdir", "a", "--outdir", "b", "info", "-o", "a"], "'--outdir b' and '-o a'"),
         # Only each level's last value counts, whatever the order (#371 review).
         (["--input", "a", "info", "--input", "a", "--input", "b"], "'--input a' and '--input b'"),
         (["--keep-awake", "info", "--keep-awake", "--no-keep-awake"], "'--keep-awake' and '--no-keep-awake'"),
-        (["--no-atomic-output", "vcf", "--atomic-output", "snp", "--no-atomic-output"], "'--no-atomic-output' and '--atomic-output'"),
+        (["--no-atomic-output", "call", "--atomic-output", "small", "--no-atomic-output"], "'--no-atomic-output' and '--atomic-output'"),
     ],
 )  # fmt: skip
 def test_conflicting_global_options_are_a_usage_error(argv, message, capsys):
@@ -507,14 +507,14 @@ def test_the_last_global_option_wins_within_one_command_level():
 def test_config_defaults_do_not_hide_a_global_given_before_the_command():
     _config('input = "/cfg/in.bam"\nthreads = 6\n')
 
-    args, _ = _parse(["--input", "x.bam", "vcf", "snp", "-t", "3"])
+    args, _ = _parse(["--input", "x.bam", "call", "small", "-t", "3"])
 
     assert (args.input, args.threads) == ("x.bam", 3)
 
 
 def test_command_help_lists_global_options_in_one_short_group(capsys):
     with pytest.raises(SystemExit):
-        main(["vcf", "snp", "--help"])
+        main(["call", "small", "--help"])
 
     out = capsys.readouterr().out
     usage, rest = out.split("\n\n", 1)
@@ -550,3 +550,283 @@ def test_2195_server_allow_removals_setting_defaults_false_and_validates_bool(ca
 
     with pytest.raises(WGSExtractError, match="server.allow_removals"):
         _config('[server]\nallow_removals = "yes"\n')
+
+
+@pytest.mark.parametrize("lazy", [False, True])
+def test_2617_subcommand_all_and_allow_options_parse_with_global_allow_flags(lazy):
+    built = parser.build_parser(lazy=lazy)
+    args, explicit = parser.parse_args(
+        *built,
+        [
+            "--config",
+            "settings.toml",
+            "example-genome",
+            "download",
+            "--tag",
+            "smallest",
+            "--all",
+            "--method",
+            "auto",
+            "--force",
+        ],
+    )
+    assert args._command == "example-genome download"
+    assert args.all is True
+    assert {"config_path", "tag", "all", "method", "force"} <= explicit
+
+    help_args, help_explicit = parser.parse_args(*built, ["help", "--all"])
+    assert help_args._command == "help"
+    assert help_args.all_commands is True
+    assert "all_commands" in help_explicit
+
+    serve_args, _ = parser.parse_args(*built, ["serve", "--allow", "/tmp"])
+    assert serve_args._command == "serve"
+    assert serve_args.allow == ["/tmp"]
+
+    serve_eq_args, _ = parser.parse_args(*built, ["serve", "--allow=/tmp"])
+    assert serve_eq_args._command == "serve"
+    assert serve_eq_args.allow == ["/tmp"]
+
+
+def test_2617_subcommand_option_defers_ambiguity_against_eager_base_parser(
+    monkeypatch,
+):
+    """Python 3.10–3.11 ArgumentParser._parse_optional errors eagerly on any
+    ambiguous prefix match before a subparser can claim the token."""
+    base_parse_optional = argparse.ArgumentParser._parse_optional
+
+    def eager_py311_parse_optional(self, arg_string):
+        result = base_parse_optional(self, arg_string)
+        if isinstance(result, list) and len(result) > 1:
+            matches = ", ".join(item[1] for item in result)
+            self.error(f"ambiguous option: {arg_string} could match {matches}")
+        return result
+
+    monkeypatch.setattr(
+        argparse.ArgumentParser, "_parse_optional", eager_py311_parse_optional
+    )
+
+    built = parser.build_parser(lazy=False)
+    args, explicit = parser.parse_args(
+        *built,
+        [
+            "--config",
+            "settings.toml",
+            "example-genome",
+            "download",
+            "--tag",
+            "smallest",
+            "--all",
+            "--method",
+            "auto",
+            "--force",
+        ],
+    )
+    assert args._command == "example-genome download"
+    assert args.all is True
+    assert "all" in explicit
+
+
+def _simulate_argparse_parse_optional_shape(
+    monkeypatch: pytest.MonkeyPatch, shape: str
+) -> list[tuple[str, object]]:
+    """Simulate CPython's three ``argparse._parse_optional`` return shapes.
+
+    - ``"3-tuple"``: CPython 3.10–3.11.8 and 3.12.0 (eager ambiguity error)
+    - ``"4-tuple"``: CPython 3.11.9+ and early 3.12.x (eager ambiguity error)
+    - ``"list-of-4-tuples"``: CPython 3.12.7+ and 3.13+ (deferred list)
+
+    Returns every non-``None`` result produced by
+    ``WgsArgumentParser._parse_optional`` after verifying it unpacks with that
+    CPython release's exact shape.
+    """
+    base_parse_optional = argparse.ArgumentParser._parse_optional
+    base_parse_known_args = argparse.ArgumentParser._parse_known_args
+
+    probe_parser = argparse.ArgumentParser(add_help=False)
+    probe_parser.add_argument("--probe")
+    host_probe: object = base_parse_optional(probe_parser, "--probe")
+    host_is_list = isinstance(host_probe, list)
+    host_sample = host_probe[0] if isinstance(host_probe, list) else host_probe
+    assert isinstance(host_sample, tuple)
+    host_len = len(host_sample)
+
+    def _to_four_tuple(
+        item: tuple[object, ...],
+    ) -> tuple[object, object, object, object]:
+        if len(item) == 4:
+            return (item[0], item[1], item[2], item[3])
+        return (item[0], item[1], None, item[2])
+
+    def _pack_for_host(
+        items: list[tuple[object, object, object, object]],
+    ) -> object:
+        formatted = [
+            (a, opt, sep, exp) if host_len == 4 else (a, opt, exp)
+            for a, opt, sep, exp in items
+        ]
+        return formatted if host_is_list else formatted[0]
+
+    def simulated_base_parse_optional(self, arg_string):
+        raw: object = base_parse_optional(self, arg_string)
+        if raw is None:
+            return None
+        raw_items = raw if isinstance(raw, list) else [raw]
+        items = [_to_four_tuple(x) for x in raw_items]
+        if shape == "list-of-4-tuples":
+            return items
+        if len(items) > 1:
+            matches = ", ".join(str(item[1]) for item in items)
+            self.error(f"ambiguous option: {arg_string} could match {matches}")
+        action, option_string, sep, explicit_arg = items[0]
+        if shape == "4-tuple":
+            return (action, option_string, sep, explicit_arg)
+        return (action, option_string, explicit_arg)
+
+    observed: list[tuple[str, object]] = []
+
+    class _HostShapeAdapter:
+        """Delegate to the real parser while checking the simulated CPython
+        ``_parse_optional`` return shape before handing it to the host stdlib
+        ``_parse_known_args`` unpacker."""
+
+        def __init__(self, target: argparse.ArgumentParser) -> None:
+            object.__setattr__(self, "_target", target)
+
+        def _parse_optional(self, arg_string: str) -> object:
+            result = self._target._parse_optional(arg_string)
+            if result is None:
+                return None
+            observed.append((arg_string, result))
+            if shape == "3-tuple":
+                assert isinstance(result, tuple), f"expected 3-tuple, got {result!r}"
+                action, option_string, explicit_arg = result
+                return _pack_for_host([(action, option_string, None, explicit_arg)])
+            if shape == "4-tuple":
+                assert isinstance(result, tuple), f"expected 4-tuple, got {result!r}"
+                action, option_string, sep, explicit_arg = result
+                return _pack_for_host([(action, option_string, sep, explicit_arg)])
+            assert isinstance(result, list), (
+                f"expected list of 4-tuples, got {result!r}"
+            )
+            unpacked = [
+                (action, option_string, sep, explicit_arg)
+                for action, option_string, sep, explicit_arg in result
+            ]
+            return _pack_for_host(unpacked)
+
+        def __getattr__(self, name: str) -> object:
+            return getattr(object.__getattribute__(self, "_target"), name)
+
+        def __setattr__(self, name: str, value: object) -> None:
+            setattr(object.__getattribute__(self, "_target"), name, value)
+
+    def simulated_base_parse_known_args(self, *args, **kwargs):
+        return base_parse_known_args(
+            _HostShapeAdapter(self),  # type: ignore[arg-type]
+            *args,
+            **kwargs,
+        )
+
+    monkeypatch.setattr(
+        argparse.ArgumentParser, "_parse_optional", simulated_base_parse_optional
+    )
+    monkeypatch.setattr(
+        argparse.ArgumentParser, "_parse_known_args", simulated_base_parse_known_args
+    )
+    return observed
+
+
+@pytest.mark.parametrize("shape", ["3-tuple", "4-tuple", "list-of-4-tuples"])
+def test_2617_deferred_ambiguity_matches_runtime_argparse_shape(
+    monkeypatch, capsys, shape
+):
+    observed = _simulate_argparse_parse_optional_shape(monkeypatch, shape)
+    built = parser.build_parser(lazy=False)
+
+    # Genuine ambiguity at the root parser exits with status 2 instead of
+    # failing to unpack the deferred option result.
+    with pytest.raises(SystemExit) as exit_info:
+        parser.parse_args(*built, ["--all", "help"])
+
+    assert exit_info.value.code == 2
+    assert (
+        "wgsextract: error: ambiguous option: --all could match "
+        "--allow-large-download, --allow-online-only"
+    ) in capsys.readouterr().err
+
+    # Valid child --all options still parse cleanly when deferred by parents.
+    observed.clear()
+    args, explicit = parser.parse_args(
+        *built,
+        [
+            "--config",
+            "settings.toml",
+            "example-genome",
+            "download",
+            "--tag",
+            "smallest",
+            "--all",
+            "--method",
+            "auto",
+            "--force",
+        ],
+    )
+    assert args._command == "example-genome download"
+    assert args.all is True
+    assert "all" in explicit
+
+    help_args, help_explicit = parser.parse_args(*built, ["help", "--all"])
+    assert help_args._command == "help"
+    assert help_args.all_commands is True
+    assert "all_commands" in help_explicit
+
+    deferred_all = [
+        res
+        for token, res in observed
+        if token == "--all"
+        and isinstance(
+            res[0][0] if isinstance(res, list) else res[0],
+            parser._AmbiguousOptionAction,
+        )
+    ]
+    assert deferred_all
+    for res in deferred_all:
+        if shape == "3-tuple":
+            assert isinstance(res, tuple) and len(res) == 3
+        elif shape == "4-tuple":
+            assert isinstance(res, tuple) and len(res) == 4
+        else:
+            assert isinstance(res, list) and len(res) == 1 and len(res[0]) == 4
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected_prog", "expected_option"),
+    [
+        (["--all", "help"], "wgsextract", "--all"),
+        (
+            ["example-genome", "--all", "download"],
+            "wgsextract example-genome",
+            "--all",
+        ),
+        (["--allow=/tmp", "serve"], "wgsextract", "--allow=/tmp"),
+        (["info", "--all"], "wgsextract info", "--all"),
+        (
+            ["example-genome", "download", "--allow"],
+            "wgsextract example-genome download",
+            "--allow",
+        ),
+    ],
+)
+def test_2617_genuinely_ambiguous_options_still_fail(
+    argv, expected_prog, expected_option, capsys
+):
+    with pytest.raises(SystemExit) as exit_info:
+        _parse(argv)
+
+    assert exit_info.value.code == 2
+    err = capsys.readouterr().err
+    assert (
+        f"{expected_prog}: error: ambiguous option: {expected_option} could match "
+        "--allow-large-download, --allow-online-only"
+    ) in err

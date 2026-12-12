@@ -491,7 +491,7 @@ def public_run(cache: Path, outdir: Path) -> int:
         {k: want[k] for k in ("current_mapped", "current_raw")},
     )
 
-    # vcf indel requires the BAM's sequence dictionary to match the chr20-only
+    # call small --variants indel requires the BAM's sequence dictionary to match the chr20-only
     # reference: drop the unused @SQ lines through SAM text, which re-numbers
     # the records' contig references (records are otherwise unchanged).
     contig = public["reference"]["contig"]
@@ -508,7 +508,7 @@ def public_run(cache: Path, outdir: Path) -> int:
     sam_file.unlink()
     run([tool("samtools"), "index", indel_bam])
     cli(
-        config, "vcf", "indel", "--input", indel_bam, "--ref", inputs["fasta"],
+        config, "call", "small", "--variants", "indel", "--input", indel_bam, "--ref", inputs["fasta"],
         "--outdir", work / "indel", "--threads", "1", "--region", region,
         "--ploidy-file", inputs["ploidy"],
     )  # fmt: skip

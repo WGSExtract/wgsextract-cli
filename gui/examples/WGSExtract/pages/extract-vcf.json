@@ -147,8 +147,10 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
+              "vcf",
               "repair",
-              "ftdna-vcf",
+              "--source",
+              "ftdna",
               "--input",
               "{{vcf_path}}"
             ],

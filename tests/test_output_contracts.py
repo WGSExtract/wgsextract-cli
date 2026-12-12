@@ -663,11 +663,22 @@ def test_1180_real_outputs_of_every_stable_role_producer_meet_the_baseline(
         "rM\t0\tchrM\t1\t60\t4M\t*\t0\t0\tACGT\tIIII",
     ]
     bam = Path(sam_to_bam(sam, tmp_path / "fake.bam"))
-    from_api = api.extract.mt_bam(
-        api.MtBamParams(input=bam, outdir=tmp_path / "api", threads=1)
+    from_api = api.reads.extract(
+        api.ReadsExtractParams(
+            region="mt", input=bam, outdir=tmp_path / "api", threads=1
+        )
     ).to_dict()
     rc, stdout, stderr = _run_cli_in_process(
-        ["extract", "mt-bam", "--input", str(bam), "--outdir", str(tmp_path / "cli")]
+        [
+            "reads",
+            "extract",
+            "--region",
+            "mt",
+            "--input",
+            str(bam),
+            "--outdir",
+            str(tmp_path / "cli"),
+        ]
         + ["--threads", "1", "--card", "--json"]
     )
     assert rc == 0, stderr

@@ -301,7 +301,7 @@ def _call_diploid_snps(
     *,
     threads: int | None,
 ) -> None:
-    """Autosome and chrX SNPs, called contig by contig as ``vcf snp --parallel``
+    """Autosome and chrX SNPs, called contig by contig as ``call small --parallel``
     does, chrX with the sample's sex-aware ploidy."""
     from .vcf.basic import caller_setup
     from .vcf.contig_calling import call_small_variants, calling_contigs

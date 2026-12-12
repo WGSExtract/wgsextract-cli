@@ -47,12 +47,12 @@ const sample = {
 
 test("an action's command words run from its first word to its first option, or stay open at a placeholder", () => {
   assert.deepEqual(commandPrefix(["--json", "deps", "list"]), { words: ["deps", "list"], open: false });
-  assert.deepEqual(commandPrefix(["vcf", "variantqc", "--vcf", "{{input}}"]), { words: ["vcf", "variantqc"], open: false });
+  assert.deepEqual(commandPrefix(["qc", "vcf", "--engine", "variantqc", "--vcf", "{{input}}"]), { words: ["qc", "vcf"], open: false });
   assert.deepEqual(commandPrefix(["vcf", "{{caller}}", "--ref"]), { words: ["vcf"], open: true });
 
-  const prefixes = [commandPrefix(["vcf", "variantqc", "--vcf", "x"]), commandPrefix(["health", "{{kind}}"])];
-  assert.ok(commandRunBy("vcf variantqc", prefixes));
-  assert.ok(commandRunBy("vcf", prefixes));
+  const prefixes = [commandPrefix(["qc", "vcf", "--engine", "variantqc", "--vcf", "x"]), commandPrefix(["health", "{{kind}}"])];
+  assert.ok(commandRunBy("qc vcf", prefixes));
+  assert.ok(commandRunBy("qc", prefixes));
   assert.ok(commandRunBy("health cyp2d6", prefixes));
   assert.ok(!commandRunBy("call phase", prefixes));
 });
@@ -62,8 +62,8 @@ test("WGS Extract's Basic mode runs VariantQC but not DeepVariant, and the Tools
   const tools = manifest.pages.find((page) => page.id === "tools").sections[0].controls[0];
   const prefixes = basicCommandPrefixes(manifest, tools);
 
-  assert.ok(commandRunBy("vcf variantqc", prefixes));
-  assert.ok(!commandRunBy("vcf deepvariant", prefixes));
+  assert.ok(commandRunBy("qc vcf", prefixes));
+  assert.ok(!commandRunBy("call small", prefixes));
   assert.ok(!commandRunBy("deps install", prefixes));
   assert.ok(commandRunBy("deps install", basicCommandPrefixes(manifest)));
 });

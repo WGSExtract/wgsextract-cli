@@ -11,6 +11,7 @@ from coverage import Coverage
 from scripts.ci_impact_diff import git_blob, impact_diff
 from scripts.ci_impact_observations import read_observations
 from scripts.ci_impact_scopes import changed_scopes, module_scopes, shadow_candidates
+from scripts.ci_impact_static import StaticUsers
 
 CI_POLICY = True
 
@@ -197,3 +198,70 @@ def test_diff_preserves_deleted_and_renamed_inputs_across_diverged_branches(
         (removed, None),
     }
     assert git_blob(tmp_path, diff.base, moved) == original
+
+
+def test_2649_read_observations_attributes_pytest_current_test_contexts(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "module.py"
+    source.write_text(
+        "def alpha():\n    return 1\n\ndef beta():\n    return 2\n",
+        encoding="utf-8",
+    )
+    traced = Coverage(config_file=False, data_file=None, include=[str(source)])
+    traced.set_option("run:core", "ctrace")
+    with traced.collect():
+        module = run_path(str(source))
+        traced.switch_context("tests/test_sub.py::test_cli[a (b)] (call)")
+        assert module["alpha"]() == 1
+        traced.switch_context("tests/test_setup.py::test_fixture (setup)")
+        assert module["beta"]() == 2
+        traced.switch_context("tests/test_bad.py::test_ignored (invalid)")
+        assert module["beta"]() == 2
+    observed = read_observations(
+        traced.get_data(),
+        tmp_path,
+        {
+            "module.py",
+            "tests/test_sub.py",
+            "tests/test_setup.py",
+            "tests/test_bad.py",
+        },
+    )
+
+    assert observed["functions"]["module.py"] == {
+        "alpha": ["tests/test_sub.py"],
+        "beta": ["tests/test_setup.py"],
+    }
+    assert observed["observed_tests"] == ["tests/test_setup.py", "tests/test_sub.py"]
+
+
+def test_2649_static_users_resolves_bare_tests_imports(tmp_path: Path) -> None:
+    def git(*args: str) -> str:
+        return subprocess.check_output(
+            ["git", "-c", "core.hooksPath=/dev/null", *args],
+            cwd=tmp_path,
+            text=True,
+            encoding="utf-8",
+        ).strip()
+
+    git("init", "-q", "-b", "main")
+    git("config", "user.email", "test@example.com")
+    git("config", "user.name", "CI test")
+    tests_dir = tmp_path / "tests"
+    tests_dir.mkdir()
+    (tests_dir / "smoke_utils.py").write_text(
+        "def run_cli(args):\n    return args\n", encoding="utf-8"
+    )
+    (tests_dir / "test_bare_importer.py").write_text(
+        "from smoke_utils import run_cli\n\ndef test_cli():\n    run_cli([])\n",
+        encoding="utf-8",
+    )
+    git("add", ".")
+    git("commit", "-qm", "Add bare tests import")
+    sha = git("rev-parse", "HEAD")
+
+    users = StaticUsers(tmp_path, sha)
+    assert users.historical_importers(
+        "tests/smoke_utils.py", {"tests/test_bare_importer.py"}
+    ) == {"tests/test_bare_importer.py"}

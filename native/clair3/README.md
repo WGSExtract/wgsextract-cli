@@ -2,7 +2,7 @@
 
 Code-only osx-arm64 package, version 0.1.0, based on Clair3 2.0.5
 (`ca47c1f3e004524ab466857b59df280c8b8cd7ce`). CPU remains the default.
-`vcf clair3 --gpu` selects MPS only on Apple Silicon and refuses before
+`call small --caller clair3 --gpu` selects MPS only on Apple Silicon and refuses before
 processing reads if the patched package or PyTorch MPS is unavailable.
 There is no automatic installation, download, or CPU fallback.
 The MPS ploidy/gVCF finalization patch does not apply cleanly to Clair3 2.0.6.

@@ -110,7 +110,7 @@ An existing directory of that name is refused, never deleted.
 bash packaging/arm64/gkl/build-darwin-aarch64.sh \
   out/pairhmm/source /path/to/gatk-package-4.6.2.0-local.jar out/pairhmm/package \
   --download
-wgsextract vcf gatk --input sample.bam --ref reference.fa \
+wgsextract call small --caller gatk --input sample.bam --ref reference.fa \
   --pair-hmm-neon out/pairhmm/package/gkl-native-wgse-darwin-aarch64.jar \
   --threads 4 --reference-evidence gvcf --outdir out/calls
 ```
@@ -174,10 +174,10 @@ For a matched interval panel, run each backend through the real CLI with
 the same input, reference, interval and scientific settings:
 
 ```bash
-pixi run wgsextract vcf gatk --input HG002.bam --ref hs38.fa \
+pixi run wgsextract call small --caller gatk --input HG002.bam --ref hs38.fa \
   --region chr20:17000001-20000000 --threads 4 \
   --reference-evidence gvcf --qc-min-depth 0 --outdir out/pairhmm/java
-pixi run wgsextract vcf gatk --input HG002.bam --ref hs38.fa \
+pixi run wgsextract call small --caller gatk --input HG002.bam --ref hs38.fa \
   --region chr20:17000001-20000000 --threads 4 \
   --reference-evidence gvcf --qc-min-depth 0 --outdir out/pairhmm/neon \
   --pair-hmm-neon out/pairhmm/package/gkl-native-wgse-darwin-aarch64.jar

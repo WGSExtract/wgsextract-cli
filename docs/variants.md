@@ -9,7 +9,7 @@ see [local cohort summaries](cohort.md).
 
 ## bcftools calling and consensus
 
-`vcf snp` and `vcf indel` call indexed whole-genome BAM/CRAM contigs in up
+`call small` and `call small --variants indel` call indexed whole-genome BAM/CRAM contigs in up
 to `--threads` workers when threads exceed 1. Sex/ploidy resolve once, and
 outputs concatenate in reference-index order before indexing.
 `--no-parallel`, `--threads 1`, explicit `--region`, unindexed inputs,
@@ -23,7 +23,7 @@ so workers already match. Indels omit INFO/BQBZ and INFO/MQSBZ because
 bcftools does not compute them for indels and otherwise repeats the previous
 SNP site's values.
 
-`vcf indel` normalizes IUPAC reference codes to their first alphabetical
+`call small --variants indel` normalizes IUPAC reference codes to their first alphabetical
 base (`R` → `A`), as VCF requires, preventing full hs38DH calls aborting at
 ambiguous bases. Ordinary alleles are unchanged. `consensus apply` reconciles
 compatible ambiguity in temporary input, not exported VCFs or called ALTs.
@@ -90,7 +90,7 @@ A 30x genome trio took about 70 minutes with 8 threads.
 
 ## DeepVariant
 
-`vcf deepvariant` can use:
+`call small --caller deepvariant` can use:
 
 - Google's Docker image on x64 Linux/Intel Macs
   (`docker pull google/deepvariant:1.10.0`; `deepvariant_image` overrides),
@@ -111,7 +111,7 @@ Docker/images are validated, never installed. Bioconda's `deepvariant`
 package has held no Google DeepVariant since 1.8: the optional native
 `deepvariant` environment above is different.
 Google's x86-only image fails under Apple Silicon Docker emulation (no AVX)
-and is refused. Alternatives are `vcf clair3` for ONT, `vcf snp`/`indel`,
+and is refused. Alternatives are `call small --caller clair3` for ONT, `call small`/`indel`,
 or x86-64 hardware.
 
 Updating WGS Extract preserves the optional `deepvariant` environment.
@@ -153,7 +153,7 @@ unchanged. Preflight separates batch inference from concurrent make_examples;
 lowering threads alone does not remove that floor. Example:
 
 ```bash
-wgsextract vcf deepvariant -i sample.bam --ref reference.fna --batch-size 256 -t 8 -o results
+wgsextract call small --caller deepvariant -i sample.bam --ref reference.fna --batch-size 256 -t 8 -o results
 ```
 
 The conservative WGS inference estimate is 33 GiB at 16 default shards,
@@ -188,7 +188,7 @@ FASTQs whose names SRA replaces.
 
 ## FreeBayes regions
 
-Pass one or more comma-separated regions to `vcf freebayes --region`, or pass a
+Pass one or more comma-separated regions to `call small --caller freebayes --region`, or pass a
 BED file. Text ranges use 1-based inclusive coordinates and accept thousands
 separators, as in `chr1:1,000-2,000`. If a comma could separate a whole contig
 name rather than group digits, use a BED file to make the selection explicit.
@@ -213,7 +213,7 @@ publishing, so no record is lost.
   left-aligned.
 - Undeclared IDs are declared as `Type=String` so their values stay exactly
   as written. Legacy FTDNA FILTER expressions such as `DP=1` are refused with
-  a pointer to [`repair ftdna-vcf`](ftdna-vcf-repair.md).
+  a pointer to [`vcf repair --source ftdna`](ftdna-vcf-repair.md).
 - An already valid VCF is copied and indexed with no repairs; running it
   again on its own output repairs nothing.
 

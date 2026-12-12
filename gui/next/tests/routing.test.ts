@@ -514,9 +514,9 @@ test("#2301: toolTaskHref preserves unresolved path segments verbatim without do
     toolTaskHref("deepvariant", {
       personSegment: "minoo-bassari-abc123",
       fileSegment: "minoo-30x-cram-def456",
-      op: "vcf/deepvariant",
+      op: "call/small",
     }),
-    "/next/task/variants/minoo-bassari-abc123/minoo-30x-cram-def456?tool=deepvariant&op=vcf%2Fdeepvariant"
+    "/next/task/variants/minoo-bassari-abc123/minoo-30x-cram-def456?tool=deepvariant&op=call%2Fsmall"
   );
   assert.equal(
     toolTaskHref("file-info", { fileSegment: "reads-def456" }),
@@ -565,10 +565,10 @@ test("#2190: routeHref, routeFromLocation and parseRoute handle all /next paths 
   assert.equal(parseRoute("settings/network").settings, true);
   assert.equal(parseRoute("programs").task, undefined);
 
-  const task = parseRoute("task/variants/minoo-8dsaf2/cram-4k9p2a?tool=deepvariant&op=vcf%2Fdeepvariant");
+  const task = parseRoute("task/variants/minoo-8dsaf2/cram-4k9p2a?tool=deepvariant&op=call%2Fsmall");
   assert.deepEqual(task.task, { id: "variants", personSlug: "minoo-8dsaf2", fileSlug: "cram-4k9p2a" });
   assert.equal(task.query.get("tool"), "deepvariant");
-  assert.equal(task.query.get("op"), "vcf/deepvariant");
+  assert.equal(task.query.get("op"), "call/small");
 
   assert.equal(isInternalNextHref("/next/jobs"), true);
   assert.equal(isInternalNextHref("/next/assets/index.js"), false);

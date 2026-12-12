@@ -484,7 +484,7 @@ def _run_vep_on_input(
             lib.set_validated_fasta_build(reference_build)
         _apply_forced_assembly(lib, params.vep_assembly, alignment=is_bam)
         # Before the slower checks, so a build without a ploidy policy (T2T,
-        # unknown) is refused as `vcf snp` refuses it, not called as another's.
+        # unknown) is refused as `call small` refuses it, not called as another's.
         ploidy = (
             ploidy_args(
                 params.ploidy,

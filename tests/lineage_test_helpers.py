@@ -251,8 +251,8 @@ def _ensure_worker_called_snps() -> tuple[Path, str, list[tuple[str, ...]]]:
     calls = root / "calls"
     code, _, stderr = run_cli_in_process(
         [
-            "vcf",
-            "snp",
+            "call",
+            "small",
             "--input",
             sample.bam,
             "--ref",
@@ -272,7 +272,7 @@ def _ensure_worker_called_snps() -> tuple[Path, str, list[tuple[str, ...]]]:
 
 def prepared_called_snps(work: Path) -> tuple[Namespace, Path]:
     """Copy a fresh writable ``(sample, calls)`` pair produced once per worker
-    by real ``vcf snp`` and rebase its manifest paths to ``work``."""
+    by real ``call small`` and rebase its manifest paths to ``work``."""
     root, old_root, calls = _ensure_worker_called_snps()
     work_resolved = work.resolve()
     for rel in _CALLED_SNP_FILES:

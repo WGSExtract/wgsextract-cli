@@ -230,13 +230,13 @@ with `rerun_of`; a partial file with no matching job uses the standalone
 catalog consent flow.
 
 Operation names are the CLI command with `/` between words: `info`,
-`info/chip`, `vcf/snp`, `lineage/mt`, `sample/show`. Parameters
+`info/chip`, `call/small`, `lineage/mt`, `sample/show`. Parameters
 are the API's Params fields, for example:
 
 ```sh
 curl -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  "$URL/ops/vcf/snp" -d '{"input": "/home/<user>/wgs/HG002.cram", "region": "chrM", "ploidy": "1"}'
-# 202 {"id":"20260105-100425-986af7","op":"vcf/snp","kind":"job","status":"running",...}
+  "$URL/ops/call/small" -d '{"input": "/home/<user>/wgs/HG002.cram", "region": "chrM", "ploidy": "1"}'
+# 202 {"id":"20260105-100425-986af7","op":"call/small","kind":"job","status":"running",...}
 curl -N -H "Authorization: Bearer $TOKEN" "$URL/jobs/20260105-100425-986af7/events"
 curl -H "Authorization: Bearer $TOKEN" "$URL/jobs/20260105-100425-986af7?wait=600"
 ```
@@ -442,8 +442,7 @@ The loopback analysis-batch endpoint accepts two distinct request shapes:
   `lineage/mt`, `lineage/y`, or `microarray`, with
   the same operation on every member.
 - `{"jobs": [{"id": "<UUIDv4>", "op": "...", "params": {...}}]}` to choose
-  the operation per member. This also accepts `vcf/snp`, `vcf/indel`,
-  `vcf/deepvariant`, `vcf/gatk`, `vcf/clair3`, `vcf/freebayes`, `call/sv`,
+  the operation per member. This also accepts `call/small` (with the selected caller), `call/sv`,
   and `call/cnv`. Use `params.caller` on `call/sv` to select a specific caller.
   Review local caller readiness with `POST /v1/estimate?caller_checks=1`
   before submitting. Admission repeats those checks.
@@ -1344,7 +1343,7 @@ example:
 ```
 
 Tools are named after the operations, with `_` between words: `info`,
-`info_chip`, `lookup`, `sample_show`, and with `--allow-jobs` also `vcf_snp`,
+`info_chip`, `lookup`, `sample_show`, and with `--allow-jobs` also `call_small`,
 `lineage_mt_haplogroup` and the others. Each tool's input schema is its
 Params' JSON Schema. These tools are always offered:
 

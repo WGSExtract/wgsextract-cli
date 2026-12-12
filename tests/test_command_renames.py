@@ -92,14 +92,12 @@ _ALLOWED_EXACT = frozenset(
         "gui/docs/CHANGELOG.md",
         "docs/release-notes/unreleased/2181-cli-reorganisation.md",
         "docs/release-notes/unreleased/2181-phase-3-command-renames.md",
-        # The pinned previous-release contract must preserve historical enum values.
-        "contracts/baselines/v0.15.0.json",
         "gui/docs/changelog/unreleased/2181-cli-reorganisation.md",
         # Guard test listing retired op names so humanised labels never show them.
         "gui/next/tests/humanised-labels.test.ts",
     }
 )
-_ALLOWED_PREFIXES = ("docs/release-notes/v",)
+_ALLOWED_PREFIXES = ("docs/release-notes/v", "contracts/baselines/")
 
 # Command paths that are also ordinary English words or noun phrases; only match
 # them in command/code/op/identifier contexts rather than bare prose.
@@ -197,6 +195,7 @@ def test_rename_table_targets_exist_and_sources_are_retired(
         ["fastq", "split", "--help"],
         ["extract", "bam-subset", "--help"],
         ["repair", "ftdna-bam", "--help"],
+        ["repair", "ftdna-vcf", "--help"],
         ["fastq", "archive", "--help"],
         ["fastq", "restore", "--help"],
     ],
@@ -1154,6 +1153,9 @@ def _find_retired_command_references(root: Path) -> list[str]:
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
+        if rel == "contracts/output-contracts.json":
+            # Keep this exact stable field meaning from the shipped baseline.
+            text = text.replace("The subcommand path that ran, e.g. 'vcf snp'.", "")
         hits: set[str] = set()
         n = len(text)
         for pfx, toks in cmd_groups:
@@ -1373,3 +1375,148 @@ def test_retired_name_scan_catches_operation_in_task_route(
     git_bytes("init", "-q", cwd=tmp_path)
     git_bytes("add", "-f", "--", "route.ts", cwd=tmp_path)
     assert _find_retired_command_references(tmp_path) == [f"route.ts: vcf{sep}bgzf"]
+
+
+def test_consolidated_ftdna_vcf_repair_migrates_saved_job_params(
+    tmp_path: Path,
+) -> None:
+    job = tmp_path / "job-repair.json"
+    job.write_text(
+        json.dumps(_job_doc("job-repair", "repair/ftdna-vcf", "repair ftdna-vcf")),
+        encoding="utf-8",
+    )
+
+    assert migrate_paths([job]).rewritten == 1
+    saved = json.loads(job.read_text(encoding="utf-8"))
+    assert saved["op"] == "vcf/repair"
+    assert saved["params"] == {"input": "/tmp/sample.cram", "source": "ftdna"}
+    assert saved["result"]["command"] == "vcf repair"
+    assert migrate_paths([job]).rewritten == 0
+
+
+@pytest.mark.parametrize(
+    "engine,leaf", [("variantqc", "variantqc"), ("granite", "granite-qc")]
+)
+def test_consolidated_vcf_qc_migrates_engine_in_saved_jobs(
+    tmp_path: Path, engine: str, leaf: str
+) -> None:
+    job = tmp_path / "job-qc.json"
+    job.write_text(
+        json.dumps(_job_doc("job-qc", f"vcf/{leaf}", f"vcf {leaf}")), encoding="utf-8"
+    )
+
+    assert migrate_paths([job]).rewritten == 1
+    saved = json.loads(job.read_text(encoding="utf-8"))
+    assert saved["op"] == "qc/vcf"
+    assert saved["params"]["engine"] == engine
+    assert saved["result"]["command"] == "qc vcf"
+    assert migrate_paths([job]).rewritten == 0
+
+
+@pytest.mark.parametrize(
+    ("leaf", "old_params", "selector"),
+    [
+        ("mt-bam", {}, {"region": "mt"}),
+        ("ydna-bam", {}, {"region": "y"}),
+        ("y-mt-extract", {"t2t": True}, {"region": "ymt", "t2t": True}),
+        ("unmapped", {}, {"region": "unmapped"}),
+        ("custom", {"region": "chr1:1-100"}, {"region": "chr1:1-100"}),
+        *(
+            ("custom", {"region": name}, {"literal_region": name})
+            for name in ("unmapped", "mt", "y", "ymt")
+        ),
+    ],
+)
+def test_consolidated_reads_extract_preserves_the_saved_region(
+    tmp_path: Path, leaf: str, old_params: dict, selector: dict
+) -> None:
+    old_command = f"extract {leaf}"
+    doc = _job_doc("job-extract", f"extract/{leaf}", old_command)
+    doc["params"] = {"input": "sample.cram", **old_params}
+    doc["result"] = _manifest(old_command, provenance={"params": old_params})
+    path = tmp_path / "job-extract.json"
+    path.write_text(json.dumps(doc), encoding="utf-8")
+
+    assert migrate_paths([path]).rewritten == 1
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["op"] == "reads/extract"
+    assert saved["params"] == {"input": "sample.cram", **selector}
+    assert saved["result"]["provenance"]["params"] == selector
+    assert migrate_paths([path]).rewritten == 0
+
+
+@pytest.mark.parametrize("args", [("-r", "ymt"), ("--region=ymt",), ("-rymt",)])
+def test_consolidated_custom_extract_migrates_workflow_region(tmp_path, args):
+    from wgsextract_cli.core.steps import ResumePolicy, Step, StepJournal
+
+    path = tmp_path / "analyze.steps.json"
+    workflow = "analyze comprehensive"
+    with StepJournal(path, workflow, ResumePolicy()) as journal:
+        step = Step("extract", params={"command": ["extract", "custom", *args]})
+        with journal.running(journal.decide(step)):
+            pass
+
+    assert migrate_paths([path]).rewritten == 1
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    argv = doc["steps"]["extract"]["params"]["command"]
+    assert argv[:2] == ["reads", "extract"]
+    assert argv[2:] in (["--literal-region", "ymt"], ["--literal-region=ymt"])
+    assert migrate_paths([path]).rewritten == 0
+
+
+@pytest.mark.parametrize(
+    "old,options",
+    [
+        ("snp", {"caller": "bcftools", "variants": "snp"}),
+        ("indel", {"caller": "bcftools", "variants": "indel"}),
+        *(
+            (name, {"caller": name})
+            for name in ("freebayes", "gatk", "deepvariant", "clair3")
+        ),
+    ],
+)
+def test_consolidated_small_call_migrates_the_caller(
+    tmp_path: Path, old: str, options: dict[str, str]
+) -> None:
+    job = tmp_path / "job-caller.json"
+    job.write_text(
+        json.dumps(_job_doc("job-caller", f"vcf/{old}", f"vcf {old}")), encoding="utf-8"
+    )
+
+    assert migrate_paths([job]).rewritten == 1
+    saved = json.loads(job.read_text(encoding="utf-8"))
+    assert saved["op"] == "call/small"
+    assert saved["params"] == {"input": "/tmp/sample.cram", **options}
+    assert saved["result"]["provenance"]["params"] == options
+    assert migrate_paths([job]).rewritten == 0
+
+
+@pytest.mark.parametrize(
+    ("leaf", "group", "params", "selector"),
+    [
+        ("y-mt-extract", "extract", {}, "ymt"),
+        ("custom", "extract", {"region": "y"}, None),
+        ("custom", "extract", {"region": "/tmp/private.bed"}, None),
+        ("deepvariant", "vcf", {}, "deepvariant"),
+        ("indel", "vcf", {}, "indel"),
+        ("variantqc", "vcf", {}, "variantqc"),
+        ("ftdna-vcf", "repair", {}, "ftdna"),
+    ],
+)
+def test_migrated_job_http_view_discloses_only_known_recipe_selectors(
+    tmp_path, leaf, group, params, selector
+):
+    from tests.server_helpers import _serve
+
+    directory = tmp_path / "state" / "jobs"
+    directory.mkdir(parents=True)
+    path = directory / "saved-job.json"
+    doc = _job_doc("saved-job", f"{group}/{leaf}", f"{group} {leaf}")
+    doc["params"] = {"input": "/tmp/sample.cram", **params}
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    assert migrate_paths([directory]).rewritten == 1
+    with _serve(tmp_path, [tmp_path]) as client:
+        status, saved = client.request("GET", "/jobs/saved-job")
+    assert status == 200
+    assert saved.get("recipe_selector") == selector
+    assert "params" not in saved

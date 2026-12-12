@@ -312,8 +312,8 @@ def test_cli_result_file_records_a_missing_tool(tmp_path):
 
 def test_every_subcommand_gets_its_full_command_name():
     parser, _ = build_parser()
-    args = parser.parse_args(["vcf", "snp", "--json"])
-    assert args._command == "vcf snp" and args.json is True
+    args = parser.parse_args(["call", "small", "--json"])
+    assert args._command == "call small" and args.json is True
     assert parser.parse_args(["info", "chip", "--list"])._command == "info chip"
     assert parser.parse_args(["info"])._command == "info"
 
@@ -332,8 +332,10 @@ def test_cli_extract_writes_a_valid_manifest(tmp_path):
     ensure_fake_data(str(FAKE_DIR))
     rc, stdout, stderr = run_cli_in_process(
         [
+            "reads",
             "extract",
-            "mt-bam",
+            "--region",
+            "mt",
             "--input",
             str(FAKE_DIR / "fake.bam"),
             "--ref",
@@ -346,7 +348,7 @@ def test_cli_extract_writes_a_valid_manifest(tmp_path):
     assert rc == 0, stderr
     document = json.loads(stdout)
     assert_valid(document)
-    assert document["command"] == "extract mt-bam"
+    assert document["command"] == "reads extract"
     assert [o["role"] for o in document["outputs"]] == ["mt_bam"]
     assert document["inputs"][0]["fingerprint"].startswith("wgse-fp1:")
     assert document["provenance"]["reference"]["path"].endswith("fake_ref.fa")
@@ -356,7 +358,7 @@ def test_cli_extract_writes_a_valid_manifest(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "pair", [("consensus mt", "call mt"), ("extract ydna-bam", "call y")]
+    "pair", [("consensus mt", "call mt"), ("reads extract --region y", "call y")]
 )
 def test_cli_region_output_pairs_keep_both_manifests(tmp_path, pair):
     if not (shutil.which("samtools") and shutil.which("bcftools")):
@@ -372,7 +374,7 @@ def test_cli_region_output_pairs_keep_both_manifests(tmp_path, pair):
         document = json.loads(manifest.read_text(encoding="utf-8"))
         assert_valid(document)
         commands.add(document["command"])
-    assert commands == set(pair)
+    assert commands == {" ".join(command.split()[:2]) for command in pair}
 
 
 def test_urls_and_secret_options_are_redacted_from_argv_and_params(tmp_path, capsys):
@@ -632,9 +634,17 @@ def test_cli_failed_run_reports_failure_with_exit_1(tmp_path):
     "argv",
     [
         ["call", "sv", "--pacbio", "--ont"],
-        ["vcf", "deepvariant", "--batch-size", "0"],
-        ["vcf", "deepvariant", "--gpu", "--checkpoint", "model.ckpt"],
-        ["vcf", "deepvariant", "--ont", "--pacbio"],
+        ["call", "small", "--caller", "deepvariant", "--batch-size", "0"],
+        [
+            "call",
+            "small",
+            "--caller",
+            "deepvariant",
+            "--gpu",
+            "--checkpoint",
+            "model.ckpt",
+        ],
+        ["call", "small", "--caller", "deepvariant", "--ont", "--pacbio"],
         ["reads", "realign", "--aligner", "bwa", "--preset", "map-ont"],
     ],
 )
@@ -858,7 +868,16 @@ def test_cli_repair_vcf_counts_only_changed_records(tmp_path):
         "1\t300\t.\tG\tA\t50\tq10\t.\n", encoding="utf-8"
     )  # fmt: skip
     rc, stdout, stderr = run_cli_in_process(
-        ["repair", "ftdna-vcf", "--input", str(vcf), "--outdir", str(tmp_path / "o")]
+        [
+            "vcf",
+            "repair",
+            "--source",
+            "ftdna",
+            "--input",
+            str(vcf),
+            "--outdir",
+            str(tmp_path / "o"),
+        ]
         + ["--json"]
     )
     assert rc == 0, stderr
@@ -870,7 +889,7 @@ def test_cli_repair_vcf_counts_only_changed_records(tmp_path):
 
 
 def test_cli_repair_pipe_mode_refuses_json():
-    rc, stdout, _ = run_cli_in_process(["repair", "ftdna-vcf", "--json"])
+    rc, stdout, _ = run_cli_in_process(["vcf", "repair", "--source", "ftdna", "--json"])
     document = json.loads(stdout)
     assert_valid(document)
     assert rc == document["exit_code"] == 2 and document["error"]["kind"] == "usage"

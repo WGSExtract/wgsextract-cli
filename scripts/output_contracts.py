@@ -360,6 +360,24 @@ def settle(
     return settled
 
 
+def _records_role(producer: Mapping[str, Any], document: Mapping[str, Any]) -> bool:
+    from wgsextract_cli.core.command_migration import (
+        RENAMED_COMMAND_ARGUMENTS,
+        RENAMED_COMMANDS,
+    )
+
+    command = producer["command"]
+    params = document.get("provenance", {}).get("params", {})
+    expected = producer.get("params", {})
+    if document.get("command") != command:
+        if document.get("command") != RENAMED_COMMANDS.get(command, command):
+            return False
+        expected = {**expected, **RENAMED_COMMAND_ARGUMENTS.get(command, {})}
+    return all(params.get(name) == value for name, value in expected.items()) and (
+        "when" not in producer or bool(params.get(producer["when"]))
+    )
+
+
 def check_output(root: Path, document: Mapping[str, Any]) -> list[Finding]:
     """Check one real output document (a manifest, --json or API result)."""
     name = str(document.get("schema", ""))
@@ -389,13 +407,7 @@ def check_output(root: Path, document: Mapping[str, Any]) -> list[Finding]:
                 entry["tier"] == "stable"
                 and role not in seen
                 and any(
-                    producer["command"] == document.get("command")
-                    and (
-                        "when" not in producer
-                        or document.get("provenance", {})
-                        .get("params", {})
-                        .get(producer["when"])
-                    )
+                    _records_role(producer, document)
                     for producer in entry.get("producers", [])
                 )
             ):

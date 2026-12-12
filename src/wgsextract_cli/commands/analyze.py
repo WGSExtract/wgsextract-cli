@@ -263,7 +263,18 @@ def _run_comprehensive(
 
         for name in ("snp", "indel"):
             vcf = str(Path(outdir, vcf_output_name(input_file, name)))
-            command = ["vcf", name, "--input", input_file, "--outdir", outdir]
+            command = [
+                "call",
+                "small",
+                "--caller",
+                "bcftools",
+                "--variants",
+                name,
+                "--input",
+                input_file,
+                "--outdir",
+                outdir,
+            ]
             if baq:
                 command += ["--baq"]
             outputs = [vcf]

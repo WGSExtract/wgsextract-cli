@@ -1,5 +1,6 @@
 """Bounded facts shared by Library inventory, preflight and safe VCF copying."""
 
+import argparse
 import gzip
 import os
 import re
@@ -262,6 +263,16 @@ def copy_conflict(destination: Path) -> str | None:
             "An existing index uses the compressed copy's name. It won't be replaced."
         )
     return None
+
+
+def ftdna_pipe_mode(args: argparse.Namespace) -> bool:
+    return (
+        getattr(args, "vcf_cmd", None) == "repair"
+        and getattr(args, "source", None) == "ftdna"
+        and not {"input", "vcf_input"}.intersection(
+            getattr(args, "_explicit_dests", ())
+        )
+    )
 
 
 def sort_conflict(destination: Path) -> str | None:

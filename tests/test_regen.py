@@ -144,7 +144,7 @@ def test_regen_resolve_rebuilds_and_stages_all_generated_outputs(
     assert not git(regen_repo, "diff", "--name-only").stdout
     [cache] = (regen_repo / "home").rglob("help-index.json")
     index = json.loads(cache.read_bytes())["index"]
-    assert any(item["path"] == "vcf snp" for item in index["commands"])
+    assert any(item["path"] == "call small" for item in index["commands"])
     document = json.loads(
         (regen_repo / "out/contracts/wgsextract.server.openapi.json").read_text(
             encoding="utf-8"

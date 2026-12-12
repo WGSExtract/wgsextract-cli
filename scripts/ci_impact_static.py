@@ -94,6 +94,7 @@ class StaticUsers:
     def __init__(self, root: Path, sha: str) -> None:
         self.root = root
         self.files = tracked_python(root, sha)
+        self.known_modules = {module_name(path) for path in self.files}
         self.importers: dict[str, set[str]] = defaultdict(set)
         self.reads: dict[str, set[str]] = {}
         self.calls: dict[str, dict[str, set[str]]] = {}
@@ -102,6 +103,14 @@ class StaticUsers:
         for path, blob in self.files.items():
             if not path.startswith("scripts/"):
                 self._add(path, blob)
+
+    def _resolve_import(self, imported: str) -> str:
+        # pytest's pythonpath includes tests/, so `from smoke_utils import ...`
+        # resolves to `tests.smoke_utils`.
+        first = imported.split(".", 1)[0]
+        if first not in self.known_modules and f"tests.{first}" in self.known_modules:
+            return f"tests.{imported}"
+        return imported
 
     def _add(self, path: str, blob: str) -> None:
         try:
@@ -116,7 +125,7 @@ class StaticUsers:
         for node in ast.walk(tree):
             match node:
                 case ast.Import(names=aliases):
-                    imports = {alias.name for alias in aliases}
+                    imports = {self._resolve_import(alias.name) for alias in aliases}
                 case ast.ImportFrom(module=stem, level=level, names=aliases):
                     prefix = stem or ""
                     if level:
@@ -125,6 +134,8 @@ class StaticUsers:
                             parts[: len(parts) + 1 - level]
                             + ([prefix] if prefix else [])
                         )
+                    elif prefix:
+                        prefix = self._resolve_import(prefix)
                     imports = {prefix, *(f"{prefix}.{alias.name}" for alias in aliases)}
                     self.reads[path].update(alias.name for alias in aliases)
                     for alias in aliases:

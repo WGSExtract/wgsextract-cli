@@ -55,6 +55,8 @@ export const choiceLabels: Readonly<Record<string, string>> = {
   hs38DH: "next.data.choice.hs38dh",
 
   // File & table formats
+  generic: "next.data.recipe.vcf-standard-repair",
+  ftdna: "next.data.recipe.vcf-ftdna-repair",
   bam: "next.data.recipe.bam",
   BAM: "next.data.recipe.bam",
   cram: "next.data.recipe.cram",
@@ -85,6 +87,13 @@ export const choiceLabels: Readonly<Record<string, string>> = {
   strkit: "next.data.recipe.strkit",
   ensembl: "next.data.recipe.ensembl-vep",
   "vep-rs": "next.data.recipe.vep-rs",
+  deepvariant: "next.data.catalog.deepvariant",
+  gatk: "next.data.catalog.gatk-haplotypecaller",
+  clair3: "next.data.catalog.clair3",
+  freebayes: "next.data.catalog.freebayes",
+  bcftools: "next.data.choice.bcftools-stats",
+  variantqc: "next.data.file-catalog.discvrseq-variantqc",
+  granite: "next.data.file-catalog.granite-qc",
 
   // DeepVariant models
   WGS: "next.data.recipe.whole-genome-wgs",

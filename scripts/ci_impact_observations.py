@@ -4,16 +4,18 @@ from __future__ import annotations
 
 import argparse
 import ast
+import configparser
 import gzip
 import hashlib
 import json
+import os
 import platform
 import subprocess
 from collections import defaultdict
 from collections.abc import Iterable
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, TypedDict
+from typing import TYPE_CHECKING, Any, TypedDict
 
 if TYPE_CHECKING:
     import coverage
@@ -24,6 +26,8 @@ from scripts.ci_impact_scopes import module_scopes
 SCHEMA = 2
 SOURCE = "src/wgsextract_cli/"
 PHASES = {"setup", "run", "teardown"}
+PYTEST_CURRENT_TEST_PHASES = {"setup", "call", "teardown"}
+_SUBPROCESS_COV_ENV: dict[str, str | None] | None = None
 
 
 class Observations(TypedDict):
@@ -36,11 +40,72 @@ class Observations(TypedDict):
 def _context_file(context: str, tracked: set[str]) -> str | None:
     node, separator, phase = context.rpartition("|")
     if not separator or phase not in PHASES:
-        return None
+        if not context.endswith(")"):
+            return None
+        node, separator, phase = context[:-1].rpartition(" (")
+        if not separator or phase not in PYTEST_CURRENT_TEST_PHASES:
+            return None
     test, separator, _ = node.partition("::")
     if separator and test.startswith("tests/") and test in tracked:
         return test
     return None
+
+
+def _configured_data_file(config_path: Path, root: Path) -> Path:
+    if env_file := os.environ.get("COVERAGE_FILE"):
+        candidate = Path(env_file)
+    else:
+        parser = configparser.ConfigParser()
+        parser.read(config_path, encoding="utf-8")
+        candidate = Path(parser.get("run", "data_file", fallback=".coverage"))
+    return candidate if candidate.is_absolute() else root / candidate
+
+
+def pytest_sessionstart(session: Any) -> None:
+    """Propagate coverage config and absolute data file to child processes.
+
+    Loaded via ``-p scripts.ci_impact_observations`` only during nightly
+    ``--cov-context=test`` runs so PR and local runs incur zero overhead.
+    """
+    global _SUBPROCESS_COV_ENV
+    config = session.config
+    if config.getoption("--cov-context", None) != "test":
+        return
+    # Skip the xdist master so freshly spawned workers are not double-traced by
+    # coverage's .pth startup hook before pytest-cov configures DistWorker.
+    if not hasattr(config, "workerinput") and config.getoption("numprocesses", None):
+        return
+    cov_config = config.getoption("--cov-config", None)
+    if not cov_config or not isinstance(cov_config, str):
+        return
+    root = Path(config.rootpath).resolve()
+    config_path = Path(cov_config)
+    if not config_path.is_absolute():
+        config_path = root / config_path
+    if not config_path.is_file():
+        return
+    data_file = _configured_data_file(config_path, root)
+    _SUBPROCESS_COV_ENV = {
+        "COVERAGE_PROCESS_START": os.environ.get("COVERAGE_PROCESS_START"),
+        "COVERAGE_FILE": os.environ.get("COVERAGE_FILE"),
+    }
+    os.environ["COVERAGE_PROCESS_START"] = str(config_path.resolve())
+    os.environ["COVERAGE_FILE"] = str(data_file.resolve())
+
+
+def pytest_sessionfinish(session: Any) -> None:
+    """Restore coverage environment variables set by ``pytest_sessionstart``."""
+    del session
+    global _SUBPROCESS_COV_ENV
+    if _SUBPROCESS_COV_ENV is None:
+        return
+    previous = _SUBPROCESS_COV_ENV
+    _SUBPROCESS_COV_ENV = None
+    for key, value in previous.items():
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = value
 
 
 def read_observations(

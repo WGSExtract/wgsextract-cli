@@ -39,8 +39,6 @@ export async function partForFiles(
   }
 }
 
-export const toolForOp = (op: string) => [...catalog, ...taskOnlyTools].find(({ ops }) => ops.includes(op));
-
 /** What the Tasks page and search match: names, Classic aliases and the wrapped tools' names and operations. */
 export const taskSearchText = (task: TaskDefinition) =>
   [
