@@ -1,15 +1,18 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import fsPromises, { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dataEnvironment } from "./workspace-fixture.mjs";
 
 const { createRequestHandler } = await import("../dist/web/src/server/routes.js");
+const { sendOpenedEventStream } = await import("../dist/web/src/server/routes/job-server.js");
 const { appSettingsPath } = await import("../dist/web/src/server/workspace-location.js");
 const { withWorkspaceMove } = await import("../dist/web/src/server/workspace-activity.js");
 const { systemNetworkCost } = await import("../dist/web/src/server/network-cost/detector.js");
@@ -299,4 +302,112 @@ test("#2648: cross-process workspace move closes an active SSE stream gracefully
   child.stdin.end();
   const [exitCode] = await waitWithTimeout(once(child, "exit"), 5_000, "cross-process mover exit");
   assert.equal(exitCode, 0, stderr);
+});
+
+test("#2648: SSE stream completes cleanly when upstream sends, ends, and closes during slow lease release", async (t) => {
+  const realRm = fsPromises.rm;
+  let delayedUseMarkerRemovals = 0;
+  const mockRm = t.mock.method(fsPromises, "rm", async (target, options) => {
+    if (typeof target === "string" && path.basename(target).startsWith("use-")) {
+      delayedUseMarkerRemovals += 1;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return realRm(target, options);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    mockRm.mock.restore();
+    syncBuiltinESMExports();
+  });
+
+  const payload = 'event: status\ndata: {"status":"succeeded"}\n\n';
+  const { bridgePort } = await setupFixture(t, (req, res) => {
+    if (req.url === "/v1/jobs/job-fast-eof/events") {
+      res.writeHead(200, {
+        "content-type": "text/event-stream",
+        "cache-control": "no-store",
+        connection: "close",
+      });
+      res.end(payload);
+      return;
+    }
+    res.writeHead(404, { "content-type": "application/json" }).end("{}");
+  });
+
+  const result = await waitWithTimeout(
+    openSse(bridgePort, "/v1/jobs/job-fast-eof/events"),
+    5_000,
+    "SSE EOF after delayed lease release"
+  );
+  assert.ok(delayedUseMarkerRemovals >= 1, "must exercise delayed use-marker removal");
+  assert.equal(result.ended, true);
+  assert.equal(result.complete, true);
+  assert.equal(result.buffer, payload);
+});
+
+test("#2648: sendOpenedEventStream settles cleanly when upstream is destroyed+complete or closes with complete=true", async (t) => {
+  const server = createServer((_req, res) => {
+    const upstream = new PassThrough();
+    upstream.complete = true;
+    upstream.destroy();
+    assert.equal(upstream.destroyed, true);
+    assert.equal(upstream.readableEnded, false);
+    const controller = new AbortController();
+    void sendOpenedEventStream(
+      {
+        upstream,
+        status: 200,
+        contentType: "text/event-stream",
+        signal: controller.signal,
+        clientSignal: controller.signal,
+      },
+      res,
+      new AbortController().signal,
+    );
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.closeAllConnections();
+    return new Promise((resolve) => server.close(resolve));
+  });
+
+  const alreadyDestroyed = await waitWithTimeout(
+    openSse(server.address().port, "/v1/jobs/already-destroyed/events"),
+    5_000,
+    "sendOpenedEventStream on destroyed+complete upstream"
+  );
+  assert.equal(alreadyDestroyed.ended, true);
+  assert.equal(alreadyDestroyed.complete, true);
+
+  const closeServer = createServer((_req, res) => {
+    const upstream = new PassThrough();
+    upstream.complete = true;
+    const controller = new AbortController();
+    const done = sendOpenedEventStream(
+      {
+        upstream,
+        status: 200,
+        contentType: "text/event-stream",
+        signal: controller.signal,
+        clientSignal: controller.signal,
+      },
+      res,
+      new AbortController().signal,
+    );
+    setImmediate(() => upstream.destroy());
+    void done;
+  }).listen(0, "127.0.0.1");
+  await once(closeServer, "listening");
+  t.after(() => {
+    closeServer.closeAllConnections();
+    return new Promise((resolve) => closeServer.close(resolve));
+  });
+
+  const closedComplete = await waitWithTimeout(
+    openSse(closeServer.address().port, "/v1/jobs/closed-complete/events"),
+    5_000,
+    "sendOpenedEventStream on close with complete=true"
+  );
+  assert.equal(closedComplete.ended, true);
+  assert.equal(closedComplete.complete, true);
 });

@@ -148,7 +148,7 @@ export async function isOnlineOnlyPath(
     try {
         const { stdout } = await execFileAsync(
             windowsPowerShellPath(),
-            ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
+            ["-NoLogo", "-NoProfile", "-NonInteractive", "-InputFormat", "None", "-Command", script],
             {
                 env: windowsPowerShellEnv(targetPath),
                 timeout: 10_000,

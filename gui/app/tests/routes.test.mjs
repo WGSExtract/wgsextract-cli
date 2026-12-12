@@ -121,6 +121,7 @@ async function withTestServer(t, overrides = {}, { fresh = false, onRequestSettl
     distRoot: tempRoot,
     dynamicActions: new Map(),
     enableDevReload: false,
+    isOnlineOnlyPath: async () => false,
     async launchExternalProcess(executable, args, options = {}) {
       calls.launchExternalProcess.push({ executable, args, options });
     },
@@ -4829,6 +4830,7 @@ test("#2647: open-bundle-workspace and result/open launch detached without proce
     body: JSON.stringify({}),
   });
   assert.equal(workspaceOpen.status, 200);
+  await workspaceOpen.text();
   const resultOpen = await fetch(`${baseURL}/api/result/open`, {
     method: "POST",
     signal: AbortSignal.timeout(3000),
@@ -4836,6 +4838,7 @@ test("#2647: open-bundle-workspace and result/open launch detached without proce
     body: JSON.stringify({ path: report, reveal: false }),
   });
   assert.equal(resultOpen.status, 200);
+  await resultOpen.text();
   assert.equal(runProcessCalls, 0, "open/reveal must not route through processManager.runProcess");
   assert.equal(openerCalls.length, 2);
   for (const call of openerCalls) {

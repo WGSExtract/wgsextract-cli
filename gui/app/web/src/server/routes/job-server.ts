@@ -307,12 +307,13 @@ export async function forwardPersonPhoto(
     await sendOpenedPersonPhoto(photo, response, signal);
 }
 
-interface OpenedForward {
+export interface OpenedForward {
     upstream: IncomingMessage;
     status: number;
     contentType: string;
     signal: AbortSignal;
     clientSignal: AbortSignal;
+    takeEarlyError?: () => { occurred: boolean; error: unknown };
 }
 
 async function openForward(
@@ -360,17 +361,36 @@ async function openForward(
         upstream.destroy();
         throw unavailable(502);
     }
-    return { upstream, status, contentType, signal, clientSignal };
+    // Pause and capture errors until the caller attaches stream listeners (for
+    // example while the event-stream route releases its workspace activity lease).
+    let earlyError: unknown;
+    let hasEarlyError = false;
+    const onEarlyError = (error: unknown) => {
+        hasEarlyError = true;
+        earlyError = error;
+    };
+    upstream.pause();
+    upstream.on("error", onEarlyError);
+    const takeEarlyError = () => {
+        upstream.removeListener("error", onEarlyError);
+        return { occurred: hasEarlyError, error: earlyError };
+    };
+    return { upstream, status, contentType, signal, clientSignal, takeEarlyError };
 }
 
-async function sendOpenedEventStream(
+export async function sendOpenedEventStream(
     opened: OpenedForward, response: ServerResponse, moveSignal: AbortSignal,
 ) {
+    const noopError = () => {};
     if (opened.clientSignal.aborted || response.destroyed) {
+        opened.upstream.on("error", noopError);
+        opened.takeEarlyError?.();
         opened.upstream.destroy();
         return;
     }
     if (moveSignal.aborted) {
+        opened.upstream.on("error", noopError);
+        opened.takeEarlyError?.();
         opened.upstream.destroy();
         if (!response.headersSent) {
             response.writeHead(opened.status, { "content-type": opened.contentType, "cache-control": "no-store" });
@@ -390,8 +410,16 @@ async function sendOpenedEventStream(
         return;
     }
     if (opened.signal.aborted) {
+        opened.upstream.on("error", noopError);
+        opened.takeEarlyError?.();
         opened.upstream.destroy();
         throw unavailable(502);
+    }
+    const early = opened.takeEarlyError?.();
+    if (early?.occurred) {
+        opened.upstream.on("error", noopError);
+        opened.upstream.destroy();
+        throw early.error;
     }
     // Never pass through headers such as Set-Cookie, Location, CORS or credentials.
     response.writeHead(opened.status, { "content-type": opened.contentType, "cache-control": "no-store" });
@@ -399,7 +427,6 @@ async function sendOpenedEventStream(
     await new Promise<void>((resolve, reject) => {
         let settled = false;
         let endingGracefully = false;
-        const noopError = () => {};
         const cleanup = () => {
             moveSignal.removeEventListener("abort", onMove);
             opened.clientSignal.removeEventListener("abort", onClientAbort);
@@ -469,6 +496,7 @@ async function sendOpenedEventStream(
                 finish();
                 return;
             }
+            opened.upstream.on("error", noopError);
             opened.upstream.destroy();
             finish(error);
         };
@@ -478,7 +506,9 @@ async function sendOpenedEventStream(
                 endGracefully();
             } else if (opened.clientSignal.aborted) {
                 finish();
-            } else if (!opened.upstream.complete) {
+            } else if (opened.upstream.complete) {
+                onUpstreamEnd();
+            } else {
                 if (!response.writableEnded && !response.destroyed) response.destroy();
                 finish();
             }
@@ -507,24 +537,40 @@ async function sendOpenedEventStream(
 
         if (moveSignal.aborted) {
             onMove();
-        } else if (opened.clientSignal.aborted) {
+        } else if (opened.clientSignal.aborted || response.destroyed) {
             onClientAbort();
-        } else if (opened.upstream.readableEnded) {
+        } else if (
+            opened.upstream.readableEnded ||
+            (opened.upstream.destroyed && opened.upstream.complete && opened.upstream.readableLength === 0)
+        ) {
             onUpstreamEnd();
         } else if (opened.upstream.destroyed) {
             onUpstreamClose();
+        } else {
+            opened.upstream.resume();
         }
     });
 }
 
 async function sendOpenedForward(opened: OpenedForward, response: ServerResponse) {
+    const noopError = () => {};
     if (opened.clientSignal.aborted || response.destroyed) {
+        opened.upstream.on("error", noopError);
+        opened.takeEarlyError?.();
         opened.upstream.destroy();
         return;
     }
     if (opened.signal.aborted) {
+        opened.upstream.on("error", noopError);
+        opened.takeEarlyError?.();
         opened.upstream.destroy();
         throw unavailable(502);
+    }
+    const early = opened.takeEarlyError?.();
+    if (early?.occurred) {
+        opened.upstream.on("error", noopError);
+        opened.upstream.destroy();
+        throw early.error;
     }
     try {
         // Never pass through headers such as Set-Cookie, Location, CORS or credentials.
@@ -532,6 +578,7 @@ async function sendOpenedForward(opened: OpenedForward, response: ServerResponse
         response.flushHeaders();
         await pipeline(opened.upstream, response, { signal: opened.signal });
     } catch (error) {
+        opened.upstream.on("error", noopError);
         opened.upstream.destroy();
         throw error;
     }
