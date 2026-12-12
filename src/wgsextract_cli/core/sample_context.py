@@ -138,6 +138,19 @@ def known_within(name: str, file: PathInput, *, max_bytes: int) -> Fact | None:
 
     workspace = workspace_for(file)
     if workspace is None:
+        candidate = Path(file).parent / WORKSPACE_FILE
+        try:
+            info = candidate.lstat()
+        except FileNotFoundError:
+            return None
+        except OSError:
+            raise WorkspaceBeyondBounds(candidate) from None
+        if (
+            not read_scope.may_follow(candidate)
+            or is_reparse_link(info)
+            or not stat.S_ISREG(info.st_mode)
+        ):
+            raise WorkspaceBeyondBounds(candidate)
         return None
     path = workspace.path
     try:

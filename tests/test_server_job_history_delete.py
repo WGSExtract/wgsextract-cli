@@ -538,8 +538,8 @@ def test_2644_same_size_preserved_mtime_json_replacement_triggers_recovery(
         ],
         "inputs": [],
     }
-    _save_job(jobs_dir, "job-recover", 1, op="bam/sort", result=output_result)
-    _save_job(jobs_dir, "job-corrupt", 2, op="bam/sort", result=output_result)
+    _save_job(jobs_dir, "job-recover", 1, op="reads/sort", result=output_result)
+    _save_job(jobs_dir, "job-corrupt", 2, op="reads/sort", result=output_result)
     policy = JobHistoryPolicy(min_jobs=10, max_bytes=10**8)
 
     first = JobHistory(jobs_dir, [str(work)], policy)
