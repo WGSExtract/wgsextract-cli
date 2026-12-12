@@ -4759,8 +4759,13 @@ test("#2647: open-bundle-workspace and result/open launch detached without proce
   const mockSpawn = t.mock.method(childProcess.default, "spawn", (program, args, options) => {
     if (program === systemOpener()) {
       openerCalls.push({ program, args, options });
-      // Simulate an opener/file manager that stays alive after launching.
-      const child = realSpawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], options);
+      // Simulate an opener/file manager that stays alive past terminateAllProcesses,
+      // while avoiding Windows CREATE_NEW_CONSOLE/conhost handles and immortal orphans.
+      const child = realSpawn(
+        process.execPath,
+        ["-e", "setTimeout(() => {}, 10_000)"],
+        { ...options, windowsHide: true },
+      );
       spawned.push(child);
       return child;
     }
@@ -4794,7 +4799,7 @@ test("#2647: open-bundle-workspace and result/open launch detached without proce
     for (const child of spawned) {
       if (child.pid != null && isAlive(child.pid)) {
         try {
-          process.kill(child.pid, process.platform === "win32" ? undefined : "SIGKILL");
+          child.kill(process.platform === "win32" ? undefined : "SIGKILL");
         } catch {
           // Already exited.
         }
