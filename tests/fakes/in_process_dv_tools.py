@@ -95,20 +95,10 @@ def _alignment_semantic_sha256(reads_path: str | Path, ref_path: str | Path) -> 
                     if not line.startswith("@PG\t"):
                         h.update(line.encode("utf-8"))
                         h.update(b"\n")
+                h.update(b"\0")
                 for read in aln.fetch(until_eof=True):
-                    quals = (
-                        bytes(read.query_qualities)
-                        if read.query_qualities is not None
-                        else b""
-                    )
-                    rg = str(read.get_tag("RG")) if read.has_tag("RG") else ""
-                    rec = (
-                        f"{read.reference_id}|{read.reference_start}|"
-                        f"{read.query_name}|{read.flag}|{read.mapping_quality}|"
-                        f"{read.cigarstring}|{read.query_sequence}|{rg}\n"
-                    )
-                    h.update(rec.encode("utf-8"))
-                    h.update(quals)
+                    h.update(read.to_string().encode("utf-8"))
+                    h.update(b"\n")
             digest = h.digest()
             _ALIGNMENT_SEMANTIC_CACHE[key] = digest
             return digest

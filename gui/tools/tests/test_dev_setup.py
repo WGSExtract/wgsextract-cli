@@ -598,6 +598,144 @@ class NpmCiRetryTests(unittest.TestCase):
         self.assertEqual(stdout, "")
         self.assertIn("failing setup", stderr)
 
+    def test_issue_2612_diagnostics_select_install_log_before_npm_diagnostics(
+        self,
+    ) -> None:
+        (setup.ROOT / "tmp").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=setup.ROOT / "tmp") as directory:
+            root = Path(directory)
+            cache_dir = root / "npm-cache"
+            logs_dir = cache_dir / "_logs"
+            logs_dir.mkdir(parents=True)
+            archive_dir = root / "archive"
+            events: list[str] = []
+            clock = [time.time()]
+
+            def write_log(name: str, body: str) -> Path:
+                clock[0] += 0.05
+                path = logs_dir / name
+                path.write_text(body, encoding="utf-8")
+                os.utime(path, (clock[0], clock[0]))
+                return path
+
+            def fake_capture(*args: str) -> str:
+                events.append(" ".join(args))
+                if args == ("npm", "config", "get", "cache"):
+                    write_log(
+                        "2026-12-10T06_30_00_000Z-debug-0.log",
+                        "cache query diagnostic log\n",
+                    )
+                    return str(cache_dir)
+                if args == ("node", "--version"):
+                    return "v24.15.0"
+                if args == ("npm", "--version"):
+                    write_log(
+                        "2026-12-10T06_32_00_000Z-debug-0.log",
+                        "npm version diagnostic log\n",
+                    )
+                    return "11.3.0"
+                return "unavailable (unexpected)"
+
+            attempts = 0
+
+            def fake_run(*args: str) -> None:
+                nonlocal attempts
+                attempts += 1
+                events.append(f"run:{' '.join(args)}")
+                if attempts == 1:
+                    write_log(
+                        "2026-12-10T06_31_00_000Z-debug-0.log",
+                        "failed npm ci install log\n",
+                    )
+                    raise subprocess.CalledProcessError(3221226505, list(args))
+
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with (
+                patch.object(setup.sys, "platform", "win32"),
+                patch.object(setup, "run", side_effect=fake_run),
+                patch.object(setup, "capture_command_output", side_effect=fake_capture),
+                redirect_stdout(stdout),
+                redirect_stderr(stderr),
+            ):
+                setup.run_npm_ci(
+                    "app",
+                    retry_on_windows_crash=True,
+                    archive_dir=archive_dir,
+                )
+
+            self.assertEqual(
+                events,
+                [
+                    "npm config get cache",
+                    "run:npm --prefix app ci",
+                    "node --version",
+                    "npm --version",
+                    "run:npm --prefix app ci",
+                ],
+            )
+            archived = sorted(archive_dir.glob("*.log"))
+            self.assertEqual(len(archived), 1)
+            self.assertEqual(
+                archived[0].read_text(encoding="utf-8"),
+                "failed npm ci install log\n",
+            )
+            out = stdout.getvalue()
+            self.assertIn("failed npm ci install log", out)
+            self.assertNotIn("cache query diagnostic log", out)
+            self.assertNotIn("npm version diagnostic log", out)
+            self.assertEqual(stderr.getvalue(), "")
+
+    def test_issue_2612_crash_without_install_log_ignores_diagnostic_logs(
+        self,
+    ) -> None:
+        (setup.ROOT / "tmp").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=setup.ROOT / "tmp") as directory:
+            root = Path(directory)
+            cache_dir = root / "npm-cache"
+            logs_dir = cache_dir / "_logs"
+            logs_dir.mkdir(parents=True)
+            archive_dir = root / "archive"
+
+            def fake_capture(*args: str) -> str:
+                if args == ("npm", "config", "get", "cache"):
+                    (logs_dir / "2026-12-10T06_30_00_000Z-debug-0.log").write_text(
+                        "cache query diagnostic log\n", encoding="utf-8"
+                    )
+                    return str(cache_dir)
+                if args == ("node", "--version"):
+                    return "v24.15.0"
+                if args == ("npm", "--version"):
+                    (logs_dir / "2026-12-10T06_32_00_000Z-debug-0.log").write_text(
+                        "npm version diagnostic log\n", encoding="utf-8"
+                    )
+                    return "11.3.0"
+                return "unavailable (unexpected)"
+
+            error = subprocess.CalledProcessError(
+                3221226505, ["npm", "--prefix", "app", "ci"]
+            )
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with (
+                patch.object(setup.sys, "platform", "win32"),
+                patch.object(setup, "run", side_effect=error),
+                patch.object(setup, "capture_command_output", side_effect=fake_capture),
+                redirect_stdout(stdout),
+                redirect_stderr(stderr),
+            ):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    setup.run_npm_ci(
+                        "app",
+                        retry_on_windows_crash=False,
+                        archive_dir=archive_dir,
+                    )
+
+            archived = sorted(archive_dir.glob("*.log")) if archive_dir.is_dir() else []
+            self.assertEqual(archived, [])
+            err = stderr.getvalue()
+            self.assertIn("no recent npm debug log found", err)
+            self.assertNotIn("cache query diagnostic log", err)
+            self.assertNotIn("npm version diagnostic log", err)
+
     def test_issue_2612_main_cli_flag_controls_npm_ci_retry(self) -> None:
         for flags, expected in [([], False), (["--retry-npm-crash"], True)]:
             with (

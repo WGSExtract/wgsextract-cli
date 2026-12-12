@@ -5,8 +5,10 @@ import os
 import platform
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -269,3 +271,85 @@ def test_1208_cancel_token_interrupts_active_chunk_pipeline(
         thread.join()
     assert not finished.exists()
     assert not Path(chunked_run.output).exists()
+
+
+def test_in_process_chunk_groups_terminate_stops_and_joins_worker(
+    tmp_path: Path,
+) -> None:
+    """Terminating the threaded chunk splitter stops it cooperatively and joins it."""
+    pysam = pytest.importorskip("pysam")
+    from tests.fakes.in_process_cli import _ChunkGroupsThreadProcess
+
+    (tmp_path / "group-000").mkdir()
+    (tmp_path / "group-001").mkdir()
+    manifest = tmp_path / "split-groups.json"
+    manifest.write_text('[["chr1"], ["chr2", "*"]]', encoding="utf-8")
+
+    header = {
+        "HD": {"VN": "1.6", "SO": "coordinate"},
+        "SQ": [{"SN": "chr1", "LN": 100}, {"SN": "chr2", "LN": 100}],
+    }
+    read_fd, write_fd = os.pipe()
+    release_second_group = threading.Event()
+    writer_errors: list[BaseException] = []
+
+    def feed_bam() -> None:
+        try:
+            with os.fdopen(write_fd, "wb") as stream:
+                with pysam.AlignmentFile(stream, "wbu", header=header) as out:
+                    for i in range(10):
+                        rec = pysam.AlignedSegment(out.header)
+                        rec.query_name = f"r1-{i}"
+                        rec.flag = 0
+                        rec.reference_id = 0
+                        rec.reference_start = i
+                        rec.mapping_quality = 60
+                        rec.cigarstring = "4M"
+                        rec.query_sequence = "ACGT"
+                        rec.query_qualities = pysam.qualitystring_to_array("IIII")
+                        out.write(rec)
+                    stream.flush()
+                    release_second_group.wait(timeout=10)
+                    rec2 = pysam.AlignedSegment(out.header)
+                    rec2.query_name = "r2-0"
+                    rec2.flag = 0
+                    rec2.reference_id = 1
+                    rec2.reference_start = 5
+                    rec2.mapping_quality = 60
+                    rec2.cigarstring = "4M"
+                    rec2.query_sequence = "ACGT"
+                    rec2.query_qualities = pysam.qualitystring_to_array("IIII")
+                    out.write(rec2)
+        except BaseException as exc:
+            writer_errors.append(exc)
+
+    writer = threading.Thread(target=feed_bam, daemon=True)
+    writer.start()
+    proc = _ChunkGroupsThreadProcess(
+        ["python", "-m", "wgsextract_cli.core.alignment._chunk_groups"],
+        read_fd,
+        None,
+        manifest,
+        1,
+        "",
+        "BAM",
+        [],
+        1,
+    )
+    try:
+        group0 = tmp_path / "group-000/chunk-00001.bam"
+        deadline = time.monotonic() + 10
+        while not group0.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert group0.exists()
+
+        proc.terminate()
+    finally:
+        release_second_group.set()
+        writer.join(timeout=10)
+
+    rc = proc.wait(timeout=10)
+    assert rc == -signal.SIGTERM
+    assert not proc._thread.is_alive()
+    assert not (tmp_path / "group-001/chunk-00001.bam").exists()
+    assert not writer_errors

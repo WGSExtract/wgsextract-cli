@@ -4,10 +4,15 @@ import json
 import logging
 import re
 import sys
+import threading
 from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
 from typing import BinaryIO
+
+
+class SplitCancelled(Exception):
+    """Raised when cooperative cancellation stops an in-process split_groups run."""
 
 
 def binary_group_splitter_available() -> bool:
@@ -106,7 +111,10 @@ def split_groups(
     threads: int,
     *,
     source_stream: BinaryIO | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise SplitCancelled()
     pysam = import_module("pysam")
     groups: list[list[str]] = json.loads(manifest.read_bytes())
     group_by_name = {
@@ -132,6 +140,8 @@ def split_groups(
         records = iter(source)
         record = next(records, None)
         for index in range(len(groups)):
+            if cancel_event is not None and cancel_event.is_set():
+                raise SplitCancelled()
             path = (
                 manifest.parent
                 / f"group-{index:03d}"
@@ -145,6 +155,8 @@ def split_groups(
                 **options,
             ) as output:
                 while record is not None and group(record.reference_id) == index:
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise SplitCancelled()
                     output.write(record)
                     record = next(records, None)
         if record is not None:

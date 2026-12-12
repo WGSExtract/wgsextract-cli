@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 from wgsextract_cli.api._specs._examples_catalog import EXAMPLES
 from wgsextract_cli.api._specs._target_cnv_data import ASSEMBLIES as TARGET_CNV_BUILDS
+from wgsextract_cli.api._specs.reads import DORADO_MODELS
 from wgsextract_cli.core import (
     _acmg_data_plan,
     aadr_resources,
@@ -50,9 +51,16 @@ from wgsextract_cli.core.ref_library.needs import ANNOTATION_COMMANDS
 from wgsextract_cli.server.reference_resources import RESOURCE_INSTALLS
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = ROOT / "src/wgsextract_cli"
-ASSETS = PACKAGE / "assets"
 STANDARD_DOC = ROOT / "docs/standards/resource-licences.md"
+RESOURCE_MIRRORS_JSON = ROOT / "src/wgsextract_cli/assets/resource_mirrors.json"
+SEED_GENOMES_CSV = ROOT / "src/wgsextract_cli/assets/reference/seed_genomes.csv"
+YLEAF_TREES_JSON = ROOT / "src/wgsextract_cli/ydna/yleaf_native/trees.json"
+YLEAF_MANIFEST_JSON = ROOT / "src/wgsextract_cli/ydna/yleaf_native/data_manifest.json"
+HAPLOGREP_TREES_JSON = ROOT / "src/wgsextract_cli/core/haplogrep_trees.json"
+CLAIR3_MODELS_JSON = ROOT / "src/wgsextract_cli/assets/clair3/models.json"
+GENE_LISTS_JSON = ROOT / "src/wgsextract_cli/assets/report/gene_lists.json"
+CPIC_JSON = ROOT / "src/wgsextract_cli/assets/report/cpic.json"
+RIGHTS_JSON = ROOT / "src/wgsextract_cli/assets/resource_terms/rights.json"
 
 EXPECTED_HEADERS = (
     "ID",
@@ -358,7 +366,7 @@ def _mirror_id_to_register_id(mirror_id: str) -> str | None:
 
 def test_2615_resource_mirrors_catalog_completely_covered() -> None:
     register = load_register()
-    mirrors = json.loads((ASSETS / "resource_mirrors.json").read_text(encoding="utf-8"))
+    mirrors = json.loads(RESOURCE_MIRRORS_JSON.read_text(encoding="utf-8"))
     uncovered: list[str] = []
     for row in mirrors["resources"]:
         mirror_id = row["id"]
@@ -382,8 +390,8 @@ def test_2615_acmg_sources_covered_and_restricted_flags_match() -> None:
         "spliceai": "spliceai",
         "phylop": "phylop",
         "repeatmasker": "acmg-repeatmasker",
-        "lcr": "gnomad-v4.1",
-        "segdup": "gnomad-v4.1",
+        "lcr": "acmg-region-masks",
+        "segdup": "acmg-region-masks",
     }
     for source in _acmg_data_plan.SOURCES:
         assert source.key in acmg_to_id, (
@@ -397,6 +405,9 @@ def test_2615_acmg_sources_covered_and_restricted_flags_match() -> None:
             assert entry.allowed_use is None or "commercial" not in entry.allowed_use, (
                 f"Restricted ACMG source {source.key!r} must not allow commercial use"
             )
+    region_masks = register["acmg-region-masks"]
+    assert region_masks.allowed_use is None
+    assert region_masks.commercial_licence_required == "unverified"
 
 
 def test_2615_reference_genomes_and_chains_completely_covered() -> None:
@@ -408,9 +419,7 @@ def test_2615_reference_genomes_and_chains_completely_covered() -> None:
     for row in genome_rows:
         documented_codes.update(_BACKTICK.findall(row.licence_summary))
 
-    with (ASSETS / "reference/seed_genomes.csv").open(
-        newline="", encoding="utf-8"
-    ) as handle:
+    with SEED_GENOMES_CSV.open(newline="", encoding="utf-8") as handle:
         seed_codes = {row["Pyth Code"].strip() for row in csv.DictReader(handle)}
     catalog_codes = (
         seed_codes
@@ -453,10 +462,7 @@ def test_2615_reference_genomes_and_chains_completely_covered() -> None:
 def test_2615_trees_models_gene_lists_pgs_tools_and_examples_covered() -> None:
     register = load_register()
 
-    yleaf_dir = PACKAGE / "ydna/yleaf_native"
-    yleaf_trees = json.loads((yleaf_dir / "trees.json").read_text(encoding="utf-8"))[
-        "trees"
-    ]
+    yleaf_trees = json.loads(YLEAF_TREES_JSON.read_text(encoding="utf-8"))["trees"]
     yleaf_tree_map = {
         "yfull": ("yleaf:yfull-tree", "yleaf:yfull-positions"),
         "yfull_v10": ("yleaf:yfull-v10",),
@@ -469,26 +475,24 @@ def test_2615_trees_models_gene_lists_pgs_tools_and_examples_covered() -> None:
     for ids in yleaf_tree_map.values():
         assert set(ids) <= set(register)
 
-    yleaf_archives = json.loads(
-        (yleaf_dir / "data_manifest.json").read_text(encoding="utf-8")
-    )["archives"]
+    yleaf_archives = json.loads(YLEAF_MANIFEST_JSON.read_text(encoding="utf-8"))[
+        "archives"
+    ]
     archive_row = register["yleaf:archives"]
     documented_archives = set(_BACKTICK.findall(archive_row.licence_summary))
     assert not (set(yleaf_archives) - documented_archives), (
         f"Uncovered yleaf archives: {sorted(set(yleaf_archives) - documented_archives)}"
     )
 
-    haplogrep_trees = json.loads(
-        (PACKAGE / "core/haplogrep_trees.json").read_text(encoding="utf-8")
-    )["trees"]
+    haplogrep_trees = json.loads(HAPLOGREP_TREES_JSON.read_text(encoding="utf-8"))[
+        "trees"
+    ]
     for tree_id in haplogrep_trees:
         assert f"haplogrep:{tree_id}" in register, (
             f"Haplogrep tree {tree_id!r} missing from resource-licences.md"
         )
 
-    clair3_models = json.loads(
-        (ASSETS / "clair3/models.json").read_text(encoding="utf-8")
-    )["models"]
+    clair3_models = json.loads(CLAIR3_MODELS_JSON.read_text(encoding="utf-8"))["models"]
     for model_id, meta in clair3_models.items():
         url = meta["url"]
         if "/clair3_models_pytorch/" in url:
@@ -506,16 +510,23 @@ def test_2615_trees_models_gene_lists_pgs_tools_and_examples_covered() -> None:
     missing_dv = set(native_deepvariant.WEIGHTS_SHA256) - dv_summary_tokens
     assert not missing_dv, f"Uncovered DeepVariant models: {sorted(missing_dv)}"
 
-    gene_lists = json.loads(
-        (ASSETS / "report/gene_lists.json").read_text(encoding="utf-8")
-    )["lists"]
+    dorado_models = register["dorado-models"]
+    dorado_tokens = set(_BACKTICK.findall(dorado_models.licence_summary))
+    missing_dorado = set(DORADO_MODELS) - dorado_tokens
+    assert not missing_dorado, (
+        f"Uncovered Dorado model complexes: {sorted(missing_dorado)}"
+    )
+    assert dorado_models.allowed_use is None
+    assert dorado_models.commercial_licence_required != "no"
+
+    gene_lists = json.loads(GENE_LISTS_JSON.read_text(encoding="utf-8"))["lists"]
     acmg_sf_tokens = set(
         _BACKTICK.findall(register["acmg-sf-gene-lists"].licence_summary)
     )
     assert not (set(gene_lists) - acmg_sf_tokens), (
         f"Uncovered built-in gene lists: {sorted(set(gene_lists) - acmg_sf_tokens)}"
     )
-    cpic = json.loads((ASSETS / "report/cpic.json").read_text(encoding="utf-8"))
+    cpic = json.loads(CPIC_JSON.read_text(encoding="utf-8"))
     assert cpic["url"] and "cpic" in register
 
     assert pgs.CURATED and pgs_reference.URL
@@ -622,9 +633,7 @@ def test_2615_known_use_type_restrictions_and_rights_json_alignment() -> None:
 
     # Cross-check against rights.json: any genome/tree/model marked 'unspecified'
     # there must stay unverified (never silently promoted to commercial='no').
-    rights = json.loads(
-        (ASSETS / "resource_terms/rights.json").read_text(encoding="utf-8")
-    )
+    rights = json.loads(RIGHTS_JSON.read_text(encoding="utf-8"))
     unspecified_refs = {
         code
         for row in rights["records"]

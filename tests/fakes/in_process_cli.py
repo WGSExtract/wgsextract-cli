@@ -618,6 +618,8 @@ class _ChunkGroupsThreadProcess:
         self.stdout: Any = None
         self.stderr: Any = None
         self._done = threading.Event()
+        self._cancel = threading.Event()
+        self._terminated_code: int | None = None
         self._in_fd: int | None = in_fd
         self._err_fd: int | None = err_fd
         self._lock = threading.Lock()
@@ -638,7 +640,10 @@ class _ChunkGroupsThreadProcess:
         format_options: list[str],
         threads: int,
     ) -> None:
-        from wgsextract_cli.core.alignment._chunk_groups import split_groups
+        from wgsextract_cli.core.alignment._chunk_groups import (
+            SplitCancelled,
+            split_groups,
+        )
 
         code = 0
         err_text = ""
@@ -655,10 +660,14 @@ class _ChunkGroupsThreadProcess:
                     format_options,
                     threads,
                     source_stream=stream,
+                    cancel_event=self._cancel,
                 )
+        except SplitCancelled:
+            code = -signal.SIGTERM
         except BaseException:
-            code = 1
-            err_text = traceback.format_exc()
+            if not self._cancel.is_set():
+                code = 1
+                err_text = traceback.format_exc()
         finally:
             if err_text and self._err_fd is not None:
                 with suppress(OSError):
@@ -670,7 +679,10 @@ class _ChunkGroupsThreadProcess:
                     os.close(fd)
             with self._lock:
                 if self.returncode is None:
-                    self.returncode = code
+                    if self._cancel.is_set() and self._terminated_code is not None:
+                        self.returncode = self._terminated_code
+                    else:
+                        self.returncode = code
             self._done.set()
 
     def poll(self) -> int | None:
@@ -682,7 +694,7 @@ class _ChunkGroupsThreadProcess:
     def wait(self, timeout: float | None = None) -> int:
         if not self._done.wait(timeout=timeout):
             raise subprocess.TimeoutExpired(self.args, timeout or 0.0)
-        self._thread.join(timeout=1.0)
+        self._thread.join()
         assert self.returncode is not None
         return self.returncode
 
@@ -694,14 +706,17 @@ class _ChunkGroupsThreadProcess:
         return None, None
 
     def terminate(self) -> None:
-        # Upstream pipeline termination closes our stdin pipe so split_groups
-        # exits promptly; mark killed if it has not already finished.
         with self._lock:
-            if self.returncode is None and self._done.is_set():
-                self.returncode = -signal.SIGTERM
+            if self.returncode is None and self._terminated_code is None:
+                self._terminated_code = -signal.SIGTERM
+        self._cancel.set()
 
     def kill(self) -> None:
-        self.terminate()
+        sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
+        with self._lock:
+            if self.returncode is None:
+                self._terminated_code = -sigkill
+        self._cancel.set()
 
 
 def install_spawn_hooks(

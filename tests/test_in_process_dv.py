@@ -842,3 +842,65 @@ def test_tool_version_cache_matches_production_semantics(
     )
     assert dependency_checks.get_tool_version("samtools") == "Error: not native arm64"
     assert probe_count() == 5
+
+
+def test_alignment_semantic_sha256_hashes_complete_records_ignoring_pg(
+    tmp_path: Path,
+) -> None:
+    """Cache digest ignores only @PG header lines and distinguishes mate fields and tags."""
+    pysam = pytest.importorskip("pysam")
+    from tests.fakes.in_process_dv_tools import _alignment_semantic_sha256
+
+    ref = tmp_path / "ref.fa"
+    ref.write_text(">chr1\n" + "ACGT" * 25 + "\n", encoding="utf-8")
+
+    def write_bam(
+        name: str,
+        *,
+        pg_cl: str = "cmd-a",
+        next_reference_start: int = 50,
+        template_length: int = 44,
+        bq_tag: str | None = None,
+    ) -> Path:
+        path = tmp_path / name
+        header = {
+            "HD": {"VN": "1.6", "SO": "coordinate"},
+            "SQ": [{"SN": "chr1", "LN": 100}],
+            "RG": [{"ID": "rg1", "SM": "s1"}],
+            "PG": [{"ID": "p1", "PN": "aligner", "CL": pg_cl}],
+        }
+        with pysam.AlignmentFile(path, "wb", header=header) as out:
+            rec = pysam.AlignedSegment(out.header)
+            rec.query_name = "r1"
+            rec.flag = 99
+            rec.reference_id = 0
+            rec.reference_start = 10
+            rec.mapping_quality = 60
+            rec.cigarstring = "4M"
+            rec.next_reference_id = 0
+            rec.next_reference_start = next_reference_start
+            rec.template_length = template_length
+            rec.query_sequence = "ACGT"
+            rec.query_qualities = pysam.qualitystring_to_array("IIII")
+            rec.set_tag("RG", "rg1")
+            if bq_tag is not None:
+                rec.set_tag("BQ", bq_tag)
+            out.write(rec)
+        return path
+
+    base = _alignment_semantic_sha256(write_bam("base.bam"), ref)
+    same_except_pg = _alignment_semantic_sha256(
+        write_bam("other_pg.bam", pg_cl="cmd-b"), ref
+    )
+    diff_mate_pos = _alignment_semantic_sha256(
+        write_bam("diff_mate.bam", next_reference_start=60), ref
+    )
+    diff_tlen = _alignment_semantic_sha256(
+        write_bam("diff_tlen.bam", template_length=54), ref
+    )
+    diff_bq = _alignment_semantic_sha256(write_bam("diff_bq.bam", bq_tag="@@@@"), ref)
+
+    assert base == same_except_pg
+    assert base != diff_mate_pos
+    assert base != diff_tlen
+    assert base != diff_bq

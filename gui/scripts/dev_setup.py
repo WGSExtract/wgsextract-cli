@@ -81,20 +81,41 @@ def npm_log_directories() -> list[Path]:
     return unique
 
 
-def recent_npm_debug_log(log_dirs: list[Path], since: float) -> Path | None:
-    newest: tuple[float, str, Path] | None = None
-    cutoff = since - 2.0
+def snapshot_npm_debug_logs(log_dirs: list[Path]) -> dict[Path, int]:
+    """Record existing npm debug log mtimes so pre-install logs are ignored."""
+    snapshot: dict[Path, int] = {}
     for directory in log_dirs:
         if not directory.is_dir():
             continue
         for candidate in directory.glob("*-debug-*.log"):
             try:
-                mtime = candidate.stat().st_mtime
+                snapshot[candidate] = candidate.stat().st_mtime_ns
             except OSError:
                 continue
-            if mtime < cutoff:
+    return snapshot
+
+
+def recent_npm_debug_log(
+    log_dirs: list[Path],
+    since: float,
+    *,
+    ignore_logs: dict[Path, int] | None = None,
+) -> Path | None:
+    newest: tuple[int, str, Path] | None = None
+    cutoff_ns = int((since - 2.0) * 1_000_000_000)
+    for directory in log_dirs:
+        if not directory.is_dir():
+            continue
+        for candidate in directory.glob("*-debug-*.log"):
+            try:
+                mtime_ns = candidate.stat().st_mtime_ns
+            except OSError:
                 continue
-            key = (mtime, candidate.name, candidate)
+            if mtime_ns < cutoff_ns:
+                continue
+            if ignore_logs is not None and ignore_logs.get(candidate) == mtime_ns:
+                continue
+            key = (mtime_ns, candidate.name, candidate)
             if newest is None or key[:2] > newest[:2]:
                 newest = key
     return newest[2] if newest is not None else None
@@ -109,11 +130,36 @@ def log_npm_ci_diagnostics(
     retrying: bool,
     log_dirs: list[Path] | None = None,
     archive_dir: Path | None = None,
+    ignore_logs: dict[Path, int] | None = None,
 ) -> None:
     # Pre-retry output goes to stdout so Windows PowerShell 5.1 with
     # $ErrorActionPreference = "Stop" never aborts a retrying setup on stderr.
     stream = sys.stdout if retrying else sys.stderr
     hex_code = f"0x{returncode & 0xFFFFFFFF:08X}"
+    # Select and snapshot the failed npm ci attempt's debug log before invoking
+    # any further npm command (such as `npm --version`), which would write a
+    # newer debug log and shadow the failed install's log.
+    directories = npm_log_directories() if log_dirs is None else log_dirs
+    debug_log = recent_npm_debug_log(directories, since, ignore_logs=ignore_logs)
+    archived_path: Path | None = None
+    archive_error: OSError | None = None
+    log_lines: list[str] | None = None
+    read_error: OSError | None = None
+    if debug_log is not None:
+        if archive_dir is not None:
+            try:
+                archive_dir.mkdir(parents=True, exist_ok=True)
+                archived = archive_dir / f"npm-ci-attempt{attempt}-{debug_log.name}"
+                shutil.copy2(debug_log, archived)
+                archived_path = archived
+            except OSError as error:
+                archive_error = error
+        try:
+            log_lines = debug_log.read_text(
+                encoding="utf-8", errors="replace"
+            ).splitlines()
+        except OSError as error:
+            read_error = error
     node_version = capture_command_output("node", "--version")
     npm_version = capture_command_output("npm", "--version")
     action = (
@@ -132,8 +178,6 @@ def log_npm_ci_diagnostics(
         file=stream,
         flush=True,
     )
-    directories = npm_log_directories() if log_dirs is None else log_dirs
-    debug_log = recent_npm_debug_log(directories, since)
     if debug_log is None:
         searched = ", ".join(str(directory) for directory in directories) or "(none)"
         print(
@@ -142,41 +186,36 @@ def log_npm_ci_diagnostics(
             flush=True,
         )
         return
-    if archive_dir is not None:
-        try:
-            archive_dir.mkdir(parents=True, exist_ok=True)
-            archived = archive_dir / f"npm-ci-attempt{attempt}-{debug_log.name}"
-            shutil.copy2(debug_log, archived)
-            print(
-                f"Diagnostics: archived npm debug log to {archived}",
-                file=stream,
-                flush=True,
-            )
-        except OSError as error:
-            print(
-                f"Diagnostics: could not archive npm debug log {debug_log}: {error}",
-                file=stream,
-                flush=True,
-            )
-    try:
-        lines = debug_log.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError as error:
+    if archived_path is not None:
         print(
-            f"Diagnostics: could not read npm debug log {debug_log}: {error}",
+            f"Diagnostics: archived npm debug log to {archived_path}",
+            file=stream,
+            flush=True,
+        )
+    elif archive_error is not None:
+        print(
+            f"Diagnostics: could not archive npm debug log {debug_log}: {archive_error}",
+            file=stream,
+            flush=True,
+        )
+    if read_error is not None:
+        print(
+            f"Diagnostics: could not read npm debug log {debug_log}: {read_error}",
             file=stream,
             flush=True,
         )
         return
+    assert log_lines is not None
     print(f"Diagnostics: npm debug log {debug_log}", file=stream, flush=True)
-    if len(lines) > NPM_DEBUG_LOG_TAIL_LINES:
-        omitted = len(lines) - NPM_DEBUG_LOG_TAIL_LINES
+    if len(log_lines) > NPM_DEBUG_LOG_TAIL_LINES:
+        omitted = len(log_lines) - NPM_DEBUG_LOG_TAIL_LINES
         print(
             f"... ({omitted} earlier lines omitted) ...",
             file=stream,
             flush=True,
         )
-        lines = lines[-NPM_DEBUG_LOG_TAIL_LINES:]
-    for line in lines:
+        log_lines = log_lines[-NPM_DEBUG_LOG_TAIL_LINES:]
+    for line in log_lines:
         print(f"  {line}", file=stream, flush=True)
 
 
@@ -189,7 +228,13 @@ def run_npm_ci(
 ) -> None:
     command = ("npm", "--prefix", prefix, "ci", *extra_args)
     max_attempts = 2 if retry_on_windows_crash else 1
+    # Resolve npm's log directory before running `npm ci` so the cache query
+    # itself cannot create a newer debug log after a failed install attempt.
+    resolved_log_dirs = npm_log_directories() if log_dirs is None else log_dirs
     for attempt in range(1, max_attempts + 1):
+        prior_logs = (
+            snapshot_npm_debug_logs(resolved_log_dirs) if log_dirs is None else None
+        )
         started_at = time.time()
         try:
             run(*command)
@@ -204,10 +249,11 @@ def run_npm_ci(
                 attempt=attempt,
                 since=started_at,
                 retrying=will_retry,
-                log_dirs=log_dirs,
+                log_dirs=resolved_log_dirs,
                 archive_dir=(
                     ROOT / "tmp/dev-setup" if archive_dir is None else archive_dir
                 ),
+                ignore_logs=prior_logs,
             )
             if not will_retry:
                 raise
