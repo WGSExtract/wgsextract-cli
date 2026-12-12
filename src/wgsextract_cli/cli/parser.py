@@ -212,7 +212,55 @@ class WgsArgumentParser(argparse.ArgumentParser):
                 raise
             raise argparse.ArgumentError(action, f"{error.message}. {hint}") from None
 
+    def _deferred_ambiguous_option(self, arg_string: str) -> Any:
+        """Defer an ambiguous prefix match until this parser consumes it.
+
+        Python 3.10 and 3.11 call ``self.error`` inside ``_parse_optional``
+        while scanning tokens ahead of a subcommand, rejecting subcommand
+        options like ``example-genome download --all`` against parent
+        ``--allow-*`` globals. Returning an action that raises only if
+        consumed gives the same behaviour on Python 3.10 through 3.13+.
+        """
+        if (
+            not arg_string
+            or arg_string[0] not in self.prefix_chars
+            or len(arg_string) == 1
+            or arg_string in self._option_string_actions
+        ):
+            return None
+        option_prefix, sep, _ = arg_string.partition("=")
+        if sep and option_prefix in self._option_string_actions:
+            return None
+        option_tuples = self._get_option_tuples(arg_string)
+        if len(option_tuples) <= 1:
+            return None
+        action = _AmbiguousOptionAction(arg_string, [item[1] for item in option_tuples])
+        return self._format_parse_optional_match(action, arg_string)
+
+    def _format_parse_optional_match(
+        self, action: argparse.Action, arg_string: str
+    ) -> Any:
+        """Match the runtime ``argparse._parse_optional`` return shape.
+
+        CPython changed ``_parse_optional`` across patch releases (3-tuple in
+        3.10–3.11.8 and 3.12.0, 4-tuple in 3.11.9+, list of 4-tuples in
+        3.12.7+), so probe a known exact option instead of branching on
+        ``sys.version_info``.
+        """
+        known_option = next(iter(self._option_string_actions))
+        probe: Any = argparse.ArgumentParser._parse_optional(self, known_option)
+        is_list = isinstance(probe, list)
+        sample = probe[0] if is_list else probe
+        entry = (
+            (action, arg_string, None, None)
+            if len(sample) == 4
+            else (action, arg_string, None)
+        )
+        return [entry] if is_list else entry
+
     def _parse_optional(self, arg_string):  # type: ignore[no-untyped-def]
+        if (deferred := self._deferred_ambiguous_option(arg_string)) is not None:
+            return deferred
         # A command without subcommands knows every option it accepts, so an
         # unknown one is an error now, with a suggestion, rather than an
         # "unrecognized arguments" error (or a misread value) later.
@@ -234,6 +282,8 @@ class WgsArgumentParser(argparse.ArgumentParser):
         for token in self._parsing_args:
             if token in (value, "--"):
                 break
+            if self._deferred_ambiguous_option(token) is not None:
+                continue
             if _is_unknown_option(argparse.ArgumentParser._parse_optional(self, token)):
                 return token
         return None
@@ -258,6 +308,24 @@ def _is_unknown_option(parsed: Any) -> bool:
         return False
     first = parsed[0] if isinstance(parsed, list) else parsed
     return first[0] is None
+
+
+class _AmbiguousOptionAction(argparse.Action):
+    """Raise argparse's ambiguous-option error only when consumed."""
+
+    def __init__(self, option_string: str, matches: list[str]) -> None:
+        super().__init__(
+            option_strings=[option_string], dest=argparse.SUPPRESS, nargs=0
+        )
+        self._matches = matches
+
+    def __call__(  # type: ignore[no-untyped-def]
+        self, parser, namespace, values, option_string=None
+    ) -> None:
+        message = (
+            f"ambiguous option: {option_string} could match {', '.join(self._matches)}"
+        )
+        raise argparse.ArgumentError(None, message)
 
 
 class _HelpAllAction(argparse._HelpAction):
@@ -436,8 +504,8 @@ def build_parser(
     global options from.
 
     Global options are accepted on every parser in the tree, so they work
-    before or after the command at any depth (``wgsextract --input x vcf snp``
-    and ``wgsextract vcf snp --input x`` are the same). Only the top-level
+    before or after the command at any depth (``wgsextract --input x call small``
+    and ``wgsextract call small --input x`` are the same). Only the top-level
     help lists them in full; each command's help names them in one line.
 
     With ``lazy=True``, parsing loads only the selected command group.
@@ -498,7 +566,7 @@ def build_parser(
         help="Show the command tree, list every command (--all), explain one "
         "command or a topic.",
         description="Without arguments, show the command tree. 'help --all' "
-        "lists every command in one line each; 'help vcf snp' shows one "
+        "lists every command in one line each; 'help call small' shows one "
         "command's help; 'help topics' lists concept pages such as 'help "
         "references'. --json prints a compact command index, full schemas "
         "for a specific command, or topics as JSON. --all --json --full "
@@ -508,7 +576,7 @@ def build_parser(
         "topic",
         nargs="*",
         metavar="COMMAND|TOPIC",
-        help="A command or command path, e.g. 'vcf' or 'vcf snp', or a topic "
+        help="A command or command path, e.g. 'call' or 'call small', or a topic "
         "from 'help topics'.",
     )
     help_parser.add_argument(
@@ -557,7 +625,7 @@ def _walk_commands(
 ) -> None:
     """Give every subcommand parser the global options it lacks (command
     groups such as ``vcf`` don't inherit them) and a ``_command`` default
-    naming its path ("vcf snp"); a deeper parser's default wins. Aliases keep
+    naming its path ("call small"); a deeper parser's default wins. Aliases keep
     the canonical name."""
     seen: list[argparse.ArgumentParser] = []
     for action in parser._actions:

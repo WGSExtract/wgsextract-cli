@@ -85,7 +85,7 @@ test("#2282: lineage/y min_score describes haplogroup prediction quality", () =>
 
 test("#2282: mimalloc labels name the platform and tool each operation tunes", () => {
   setLocale("en");
-  for (const op of ["vcf/snp", "vcf/indel"]) {
+  for (const op of ["call/small"]) {
     assert.match(fieldLabel("mimalloc", op), /Apple Silicon bcftools/);
     assert.doesNotMatch(`${fieldLabel("mimalloc", op)} ${fieldHelp("mimalloc", op)}`, /Windows|CRAM/);
   }

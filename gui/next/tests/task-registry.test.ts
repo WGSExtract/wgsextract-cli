@@ -9,9 +9,9 @@ import { maternalTool } from "../src/sample-sex.ts";
 import { personTaskHref, topTasks } from "../src/tasks/person.ts";
 import { taskById, taskForTool, taskGroups, taskOnlyTools, tasks } from "../src/tasks/registry.ts";
 import { geneHref, taskHref, tasksHref, toolTaskHref } from "../src/tasks/routes.ts";
-import { partOps, taskSearchText, toolForOp, wrappedTool } from "../src/tasks/task-tools.ts";
+import { partOps, taskSearchText, wrappedTool } from "../src/tasks/task-tools.ts";
 import { entrySlugs } from "../src/caller-batch/matrix.ts";
-import { catalog } from "../src/tools/catalog.ts";
+import { catalog, toolForOperation } from "../src/tools/catalog.ts";
 import { recipeFor, resolveRows, scoresOp } from "../src/tools/recipes.ts";
 import type { FieldSchema } from "../src/tools/schema.ts";
 import { conversionJobParams } from "../src/guided/convert-jobs.ts";
@@ -56,7 +56,7 @@ test("#2301: every operation reachable from the old tool catalog maps to a task"
 test("#2301: nothing is command-line only; every API operation has a task or its own page", () => {
   // Reference, program and example data stay on their own pages; the caller matrix runs the bcftools callers.
   const ownPage = /^(?:ref|deps|example-genome)\/|^vep\/(?:download|delete|verify)$/;
-  const callerMatrix = new Set(["vcf/snp", "vcf/indel"]);
+  const callerMatrix = new Set(["call/small"]);
   // A generator of small fake genomes for tests, not a person's task.
   const developerOnly = new Set(["qc/fake-data"]);
   const reachable = new Set(tasks.flatMap((task) => task.parts.flatMap(partOps)));
@@ -75,7 +75,7 @@ test("#2301: the full forms for DNA tests, Convert, Ancestry and HIrisPlex-S kee
   );
   // Sort/index and read sampling also have full forms on their own tasks.
   for (const { op } of conversions) {
-    const tool = toolForOp(op);
+    const tool = toolForOperation(op);
     assert.ok(tool && taskForTool(tool.slug, op), `${op} needs a full form`);
     forms.set(op, tool.slug);
   }
@@ -100,17 +100,18 @@ test("#2301: inline guided options cover the schema without duplicating a curate
   const api = apiSchema();
   const ancestry = taskById("haplogroups");
   assert.ok(ancestry);
-  const cases = [
+  const cases: readonly { op: string; slug?: string; curated: readonly string[] }[] = [
     { op: "microarray", curated: microarrayControls },
-    ...["extract/y-mt-extract", "consensus/dfasta"].map((op) => ({ op, curated: genomeExportControls(op) })),
+    { op: "reads/extract", slug: "yfull", curated: genomeExportControls("reads/extract") },
+    { op: "consensus/dfasta", slug: "diploid-consensus", curated: genomeExportControls("consensus/dfasta") },
     ...conversions.map(({ op }) => ({ op, curated: conversionControls(op) })),
     ...ancestry.parts.flatMap((part) => partOps(part).map((op) => ({ op, curated: ancestryControls(op, false) }))),
     { op: "ancestry/admixture", curated: ancestryControls("ancestry/admixture", true) },
   ];
   const managed = new Set(["network", "allow_large_download", "download"]);
-  for (const { op, curated } of cases) {
+  for (const { op, slug, curated } of cases) {
     const entry = api[op];
-    const tool = toolForOp(op);
+    const tool = toolForOperation(op, slug);
     assert.ok(entry && tool, op);
     const options = remainingOptionFields(
       { properties: entry.fields, required: entry.required },
@@ -197,7 +198,7 @@ test("#2301: expert actions and capabilities that were CLI-only have tasks", () 
     ["qc/multiqc-metrics", "multiqc-metrics"],
   ]);
   for (const [op, id] of advanced) {
-    const tool = toolForOp(op);
+    const tool = toolForOperation(op);
     assert.ok(tool, op);
     const match = taskForTool(tool.slug, op);
     assert.equal(match?.task.id, id, op);
@@ -211,7 +212,7 @@ test("#2301: expert actions and capabilities that were CLI-only have tasks", () 
     ["report-delta", "report-changes"],
   ]);
   for (const [op, id] of formerlyCliOnly) {
-    const tool = toolForOp(op);
+    const tool = toolForOperation(op);
     assert.ok(tool, op);
     assert.equal(taskForTool(tool.slug, op)?.task.id, id, op);
   }

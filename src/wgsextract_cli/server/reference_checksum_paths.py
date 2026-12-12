@@ -47,7 +47,11 @@ from wgsextract_cli.api.vcf_specs.annotations import (
     AnnotateRevelParams,
     AnnotateSpliceaiParams,
 )
-from wgsextract_cli.api.vcf_specs.calling import VcfClair3Params, VcfDeepvariantParams
+from wgsextract_cli.api.vcf_specs.calling import (
+    CallSmallParams,
+    VcfClair3Params,
+    VcfDeepvariantParams,
+)
 from wgsextract_cli.api.vcf_specs.files import AnnotateCustomParams
 from wgsextract_cli.api.vcf_specs.shared import _VcfFileParams
 from wgsextract_cli.core import online_only, read_scope, sample_workspace
@@ -129,7 +133,7 @@ CHECKSUM_OPERATIONS = frozenset(
         RefGeneMapParams, RefGnomadSvParams, RefLibraryParams, RefStatusParams,
         AnalyzeComprehensiveParams, HealthPgxParams, HealthTargetCnvParams,
         MethylationRegionsParams, AnnotateChainParams, AnnotateCustomParams,
-        AnnotateGnomadSvParams, VcfClair3Params, VcfDeepvariantParams,
+        AnnotateGnomadSvParams, CallSmallParams,
         VepDownloadParams, VepVerifyParams,
     )
 ) | frozenset(cls.COMMAND.replace(" ", "/") for cls in _INDEXED_ANNOTATION_TYPES)  # fmt: skip
@@ -711,6 +715,8 @@ def reference_checksum_paths(
     params: Params, *, report_unconfirmed: Callable[[Path], None]
 ) -> Iterator[tuple[str, Path]]:
     """Pairs of approval field and exact path; callers still apply path scope."""
+    if isinstance(params, CallSmallParams):
+        params = params.backend_params()
     if isinstance(params, AnalyzeComprehensiveParams):
         yield from _analyze_annotation_paths(params)
     elif isinstance(params, AnnotateCustomParams):

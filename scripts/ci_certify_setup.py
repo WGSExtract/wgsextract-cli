@@ -135,7 +135,7 @@ def prepare_reference(*, download: bool) -> None:
             f"Shared reference inputs are missing in {store.version}; run just certify-setup --reference"
         )
     with exclusive_lock(store.version / "setup", timeout=120):
-        if not store.verified():
+        if not store.ensure_verified_locked():
             if store.receipt.exists() or store.receipt.is_symlink():
                 raise ValueError(
                     f"Verified inputs changed in {store.version}; "

@@ -87,7 +87,7 @@ bytes, 723,327,664 records, against full hs38DH (3,366 reference contigs).
 On a Linux x86-64 host, samtools/HTSlib 1.24 encoded
 the same coordinate-sorted input with four additional threads and the
 product's profile options. **Write time includes encoding and indexing
-only**, not mapping or sorting. `vcf snp --threads 4 --parallel --ploidy 2`
+only**, not mapping or sorting. `call small --threads 4 --parallel --ploidy 2`
 then read each CRAM unchanged, without compatibility conversion; its time
 includes calling and output, not just decoding.
 
@@ -121,7 +121,7 @@ slice and a chr20:10–11 Mb slice of the realigned output remain. The latter
 contains 3,493 records with the full supplementary sequences and modification
 tags. Both used full hs38, the same samtools build and four additional encoder
 threads. Here write time includes **sort/encode/index** (`sort -m 256M`),
-not mapping; `vcf snp` used four threads, serial traversal and diploid ploidy.
+not mapping; `call small` used four threads, serial traversal and diploid ploidy.
 
 | ONT slice | Profile | CRAM bytes | Write s | Read + SNP calling s | SNP records |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -147,7 +147,7 @@ sequence/tag preservation. The full run used coordinator lease L6448
 
 ## Whole-genome host requirement
 
-Before a run starts, `reads realign` (chunked or not), `vcf deepvariant` and `vcf
+Before a run starts, `reads realign` (chunked or not), `call small --caller deepvariant` and `vcf
 clair3` print what it needs of this computer in one line, from the estimates
 below and the measured whole-genome runs:
 
@@ -263,8 +263,8 @@ BAM-to-CRAM pass with both files on disk.
 ## Other pipelines
 
 Native `reads align` (BWA/BWA-MEM2 and minimap2), `reads realign`, `reads sort`, `bam to-bam`,
-`bam to-cram`, `vcf snp`/`indel`/`gatk`/`deepvariant` (CPU, every platform) and
-`vcf clair3` report estimates before starting their heavy pipelines. For example:
+`bam to-cram`, `call small`/`indel`/`gatk`/`deepvariant` (CPU, every platform) and
+`call small --caller clair3` report estimates before starting their heavy pipelines. For example:
 
 ```text
 Preflight align: estimated peak / available (GiB)
@@ -282,8 +282,8 @@ Python's native `disk_usage`, including Windows drives.
 
 `LOW` warns. Some commands also refuse: explicitly selected
 BWA-MEM2 refuses inadequate RAM, BWA warns, auto can fall back to BWA,
-whole-file sorting retains its disk guard, and `reads realign`, `vcf deepvariant`
-and `vcf clair3` refuse what their [host requirement](#whole-genome-host-requirement)
+whole-file sorting retains its disk guard, and `reads realign`, `call small --caller deepvariant`
+and `call small --caller clair3` refuse what their [host requirement](#whole-genome-host-requirement)
 can't get. `--no-preflight` bypasses those, not BWA-MEM2's memory guard;
 informational estimates are still printed. Realignment reports before FASTQ
 extraction and alignment reports again when the final aligner is selected.
@@ -562,7 +562,7 @@ whole-genome run stopped at 12% of its input had already spilled 33.6 GB.
 
 ## NVIDIA GPUs (Parabricks)
 
-With `--gpu`, `reads align`, `reads realign`, `vcf deepvariant` and `vcf gatk` read each
+With `--gpu`, `reads align`, `reads realign`, `call small --caller deepvariant` and `call small --caller gatk` read each
 GPU's total and free memory from `nvidia-smi` before starting Parabricks, and
 report a `gpu` row beside the host `memory` row. pbrun uses every GPU, so each
 GPU is checked against its own memory: low-memory mode is chosen when any GPU
@@ -622,7 +622,7 @@ same host with the GPU free, ran fq2bam in its default mode with no warnings:
 | fq2bam: align, mark duplicates, sort | 53 min | 21.6 GiB | 40.8 GiB, while sorting |
 | Total | 88 min | | |
 
-`vcf deepvariant --gpu` on Ultima reads runs Google's DeepVariant 1.10 GPU image
+`call small --caller deepvariant --gpu` on Ultima reads runs Google's DeepVariant 1.10 GPU image
 (`gh1100-ultima-gpu`) instead of Parabricks, and checks only that each GPU has
 7.3 GiB free before call_variants. On the same RTX 3090, chr20 of GIAB HG008
 Ultima reads at 30x (182,666 examples, 4 make_examples shards):
@@ -644,7 +644,7 @@ CPU image.
 
 ### DeepVariant on the GPU with wgse-deepvariant
 
-On Linux x86-64, `vcf deepvariant --gpu` uses
+On Linux x86-64, `call small --caller deepvariant --gpu` uses
 [wgse-deepvariant](../native/deepvariant/README.md#linux-x86-64-and-nvidia-gpus-cuda)
 only for the WGS model (and from 0.3.0 ONT_R104), when it is installed,
 `deepvariant_weights` is set and `deepvariant_native` isn't `off`; WES and
@@ -683,7 +683,7 @@ and chr20: 823,376 sites, 270,091 call_variants examples. Google's
 
 ### Clair3 on the GPU
 
-On x86-64 Linux, `vcf clair3 --gpu` runs HKU's pinned Clair3 2.0.6 GPU image
+On x86-64 Linux, `call small --caller clair3 --gpu` runs HKU's pinned Clair3 2.0.6 GPU image
 and checks that a GPU has 7.8 GiB free: Clair3 starts a full-alignment GPU
 worker for each 8,000 MiB free and a pileup worker for each 5,000 MiB.
 The measurements below are from Clair3 2.0.5, not a 2.0.6 GPU qualification.
@@ -798,7 +798,7 @@ GPU image) as the work folder's peak, sampled every 2 s:
 | the whole genome ([#431](https://github.com/WGSExtract/wgsextract-cli/issues/431) whole-genome run, 6 threads) | 3,088 Mb | 99.7 GiB | 35 B |
 | all of chr20 on the CPU | 64.4 Mb | 61 MB | 0.9 B |
 
-Before starting, `vcf clair3` samples the reads' mean depth (about 200 windows
+Before starting, `call small --caller clair3` samples the reads' mean depth (about 200 windows
 of 1 kb) over the `--region`, taking its shallowest chromosome group (a man's
 chrX), or else over the bases the reads cover. It interpolates the bytes per
 base above (held flat beyond 6x and 43x), adds 45% (all of chr20 needed 1.44x
@@ -839,8 +839,8 @@ accuracy and caveats are in
 | Step | Host, threads | Wall time | Peak RAM | Disk |
 | --- | --- | ---: | ---: | --- |
 | `reads realign`, chunked, streamed from the URL, `--memory 512M` | Apple M1 16 GB, 7 | 21.4 h | 10.5 GB (minimap2) | 185.5 GB output (1.79x input); preflight asked for about 211 GiB |
-| `vcf deepvariant --ont`, Google's CPU image | Ryzen 5 5600X, 10 | 11.3 h | not recorded | from the 81.4 GB primary-only CRAM 3.0 copy: work directory not recorded, 150 GB was enough; CRAM 3.1 input also needs about 1.95x its size free for a staged CRAM 3.0 copy |
-| `vcf clair3 --gpu` | Ryzen 5 5600X + RTX 3090, 6 | 2.5 h | 15.2 GiB, GPU 6.1 GiB | about 100 GiB temporary (full-alignment tensors, about 1 GiB per 1% of the genome) |
+| `call small --caller deepvariant --ont`, Google's CPU image | Ryzen 5 5600X, 10 | 11.3 h | not recorded | from the 81.4 GB primary-only CRAM 3.0 copy: work directory not recorded, 150 GB was enough; CRAM 3.1 input also needs about 1.95x its size free for a staged CRAM 3.0 copy |
+| `call small --caller clair3 --gpu` | Ryzen 5 5600X + RTX 3090, 6 | 2.5 h | 15.2 GiB, GPU 6.1 GiB | about 100 GiB temporary (full-alignment tensors, about 1 GiB per 1% of the genome) |
 | `rtg vcfeval` of one whole-genome VCF | 4 | 1 min | 7.2 GB | |
 
 On Linux x86-64, [one whole-genome run per backend](https://github.com/WGSExtract/wgsextract-cli/issues/1122#issuecomment-7205786003)
@@ -883,7 +883,7 @@ budget. Budget at least 230 GiB per run for output and staging, plus
 about 97 GiB for a local copy of this input if needed.
 
 Both callers read a primary-only CRAM 3.0 copy (81.4 GB) of the realigned
-output from the Apple M1 run in #431. `vcf clair3` checks
+output from the Apple M1 run in #431. `call small --caller clair3` checks
 [its temporary space](#clair3s-temporary-space)
 before it starts. See also the [Apple Silicon Clair3 measurements](#clair3-on-the-gpu)
 for the separate benchmark using the original HG002 ONT alignment.
@@ -1165,7 +1165,7 @@ also applies.
   in the API, calls them in one stream), capped by reference contig count and
   one worker for an explicit region. GATK uses a **6 GiB
   heuristic per worker**, not a claim about its Java heap limit. The opt-in
-  `vcf gatk --scatter` flow-mode path selects at most `--threads` workers and
+  `call small --caller gatk --scatter` flow-mode path selects at most `--threads` workers and
   one worker per 6 GiB of currently available physical RAM, then supplies that
   count as `gatk_workers` to the reusable estimator. Each parallel JVM has an
   explicit 4 GiB heap and one native PairHMM/GC worker; the remaining allowance
@@ -1316,7 +1316,7 @@ was measured on one 30x Ultima genome; deeper or noisier inputs and other
 models can produce more candidates. A chr20 replay with 16 shards peaked at
 0.6 GiB per worker, consistent with the base allowance.
 
-Before running, `vcf deepvariant` (CPU, not WES, which DeepVariant
+Before running, `call small --caller deepvariant` (CPU, not WES, which DeepVariant
 postprocesses in one sequential pass) bounds this step by the RAM available
 now, capped by `docker info`'s engine memory, such as Docker Desktop's VM:
 

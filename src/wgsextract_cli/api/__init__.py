@@ -6,7 +6,7 @@ Every operation takes a frozen ``*Params`` dataclass and returns a
     from pathlib import Path
     from wgsextract_cli import api
 
-    res = api.vcf.snp(api.VcfSnpParams(input=Path("x.cram"), region="chrM"))
+    res = api.call.small(api.CallSmallParams(input=Path("x.cram"), region="chrM"))
     res.outputs, res.metrics, res.warnings
 
 Operations raise ``CommandFailed`` (carrying the failed ``Result``) unless
@@ -38,7 +38,7 @@ Stability: the names exported here and the group modules (``api.extract``,
 ``api.info``, ``api.bam``, ``api.qc``, ``api.ancestry``, ``api.health``,
 ``api.reads``, ``api.call``, ``api.consensus``, ``api.annotate``,
 ``api.vcf``, ``api.lineage``, ``api.methylation``,
-``api.microarray``, ``api.raw``, ``api.ref``, ``api.repair``, ``api.report``,
+``api.microarray``, ``api.raw``, ``api.ref``, ``api.report``,
 ``api.lookup``, ``api.sample``, ``api.mygenomes``, ``api.support``,
 ``api.pet``, ``api.analyze``, ``api.sign``, ``api.deps``, ``api.examples``,
 ``api.vep``, ``api.benchmark``, ``api.fastq``) follow

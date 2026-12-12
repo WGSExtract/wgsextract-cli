@@ -1,12 +1,17 @@
 """The comprehensive analysis journal must not open undisclosed dataset inputs."""
 
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
 from tests.consent_disclosure import record_consent_access
-from tests.consent_worker import read_worker_access, recorded_worker
+from tests.consent_worker import read_worker_access
 from tests.htslib_helpers import bgzip_index, needs_htslib, write_build_vcf, write_fasta
+from tests.server_fast_runtime import (
+    install_fast_server_workers,
+    recorded_worker_command,
+)
 from tests.server_helpers import _serve
 from tests.test_online_only_files import (
     _CLOUD_REPARSE_TAG,
@@ -19,6 +24,12 @@ from wgsextract_cli.core.ref_library.download_manifest import (
     stage_derived_manifest,
 )
 from wgsextract_cli.core.utils import run_command
+
+
+@pytest.fixture(autouse=True)
+def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    install_fast_server_workers(monkeypatch)
+    yield
 
 
 @pytest.fixture
@@ -50,7 +61,7 @@ def test_analyze_comprehensive_discloses_inferred_tracks_and_indexes(
 ) -> None:
     params, paths = analyze_annotations
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=paths)
+    worker = recorded_worker_command(trace, online_only=paths)
     _patch_cloud_stats(
         monkeypatch,
         {
@@ -116,7 +127,7 @@ def test_analyze_comprehensive_discloses_cadd_indels_and_verification_receipts(
 ) -> None:
     params, paths = analyze_cadd
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=paths)
+    worker = recorded_worker_command(trace, online_only=paths)
     _patch_cloud_stats(
         monkeypatch,
         {
@@ -157,7 +168,7 @@ def test_analyze_comprehensive_guards_cadd_indels_before_dispatch(
 ) -> None:
     params, (indel, _) = analyze_cadd
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=[indel])
+    worker = recorded_worker_command(trace, online_only=[indel])
     with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
         status, done = client.request(
             "POST", "/ops/analyze/comprehensive?wait=30", params
@@ -178,7 +189,7 @@ def test_analyze_comprehensive_checks_dataset_access_before_fingerprinting(
     params["dry_run"] = False
     path = paths[dependency]
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=[path])
+    worker = recorded_worker_command(trace, online_only=[path])
     with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
         status, done = client.request(
             "POST", "/ops/analyze/comprehensive?wait=30", params

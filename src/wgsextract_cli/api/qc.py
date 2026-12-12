@@ -100,7 +100,7 @@ def vcf(
     cancel: CancelToken | None = None,
     check: bool = True,
 ) -> CommandResult:
-    """Write the VCF statistics (output role ``vcf_stats``)."""
+    """Write a QC report (``vcf_stats``, ``variantqc_report`` or ``granite_qc_json``)."""
     from wgsextract_cli.commands.qc.commands import run_vcf_qc
 
     return execute(params, run_vcf_qc, progress=progress, cancel=cancel, check=check)

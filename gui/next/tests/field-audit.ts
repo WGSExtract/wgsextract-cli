@@ -16,7 +16,7 @@ export const sharedFieldMeanings: Readonly<Record<string, string>> = {
   detailed: "Report detailed file facts",
   download: "Allow downloads of missing public data",
   dry_run: "Plan without running",
-  engine: "VEP engine",
+  engine: "Tool that generates the report or annotation",
   entry: "My Genomes library entry",
   exons: "Exon model TSV",
   fast: "bwa-mem3 fast preset",
@@ -107,7 +107,7 @@ export const caveatHelpDrops: Readonly<Record<string, string>> = {
       "vcf/filter",
       "annotate/gerp",
       "annotate/gnomad",
-      "vcf/granite-qc",
+      "qc/vcf",
       "vcf/gvcf-to-vcf",
       "vcf/index",
       "vcf/info",
@@ -122,7 +122,6 @@ export const caveatHelpDrops: Readonly<Record<string, string>> = {
       "consensus/apply",
       "vcf/trio",
       "vcf/unindex",
-      "vcf/variantqc",
     ].map((op) => [`${op}.input`, variantFilePrecedence])
   ),
   "ancestry/relate.require_pair":
@@ -131,8 +130,8 @@ export const caveatHelpDrops: Readonly<Record<string, string>> = {
   "info/chip.input": "Mechanical: only listing chip revisions runs without a file.",
   "reads/realign.input": "Streaming a URL is for the command line and Python only; the desktop picks local files.",
   "reads/repair.output": "The generic output help already asks for a separate file, so the input is never replaced.",
-  "repair/ftdna-vcf.output":
-    "The generic output help already asks for a separate file, so the input is never replaced.",
+  "vcf/repair.input": "The dedicated variant file field explains that it takes precedence over the primary input.",
+  "vcf/repair.output": "The generic output help already asks for a separate file, so the input is never replaced.",
   "sample/set.input": "Mechanical default: the workspace is the input’s folder unless one is chosen.",
   "sample/show.input": "Mechanical default: the workspace is the input’s folder unless one is chosen.",
   "sample/unset.input": "Mechanical default: the workspace is the input’s folder unless one is chosen.",

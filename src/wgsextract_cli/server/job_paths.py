@@ -54,6 +54,7 @@ from wgsextract_cli.core.ref_library.resolver import (
     reference_search_dirs,
     resolve_metadata_reference,
 )
+from wgsextract_cli.core.region_selection import READS_EXTRACT_PRESETS, is_region_file
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.core.variant_files import calculate_bam_md5, is_vcf_path
 from wgsextract_cli.core.vcf_repair import probe_vcf_header
@@ -124,7 +125,7 @@ _NO_VCF_REFERENCE_OPERATIONS = frozenset(
 def _t2t_reference_files(
     specified: Path | None, guard: PathGuard | None
 ) -> tuple[Path, ...]:
-    """The files ``extract y-mt-extract --t2t``'s realignment reads: the T2T
+    """The files ``reads extract --region ymt --t2t``'s realignment reads: the T2T
     CHM13 v2.0 FASTA ``find_t2t_reference`` finds (fixed names, no listing)
     with its indexes and aligner indexes."""
     from wgsextract_cli.commands._extract_yfull import find_t2t_reference
@@ -228,11 +229,6 @@ def _reference_folders(
     if root is None:
         return [], None
     return reference_search_dirs(root, input_path), input_path
-
-
-# Operations whose worker's ReferenceLibrary falls back to the built-in default
-# library (resolve_reference_library()) when --ref is not given.
-_DEFAULT_LIBRARY_OPERATIONS = frozenset({"vcf/variantqc"})
 
 
 def _worker_references(
@@ -351,6 +347,35 @@ class OnlineOnlyInputs(NamedTuple):
     unconfirmed_annotations: tuple[Path, ...] = ()
 
 
+def skips_reference_input(
+    op_name: str, params: Params, values: Mapping[str, Any]
+) -> bool:
+    """Whether ``op_name`` ignores ``ref`` for these parameters."""
+    return (
+        (op_name == "annotate/custom" and bool(values.get("ann_vcf")))
+        or (op_name == "vcf/repair" and getattr(params, "source", None) == "ftdna")
+        or (op_name == "qc/vcf" and getattr(params, "engine", None) != "variantqc")
+    )
+
+
+def _custom_region_bed(op_name: str, params: Params) -> tuple[str, Path] | None:
+    """Return ``(field, path)`` when ``reads/extract`` selects an actual BED file."""
+    if op_name != "reads/extract":
+        return None
+    literal = getattr(params, "literal_region", None)
+    if isinstance(literal, str) and literal:
+        field_name, text = "literal_region", literal
+    else:
+        region = getattr(params, "region", None)
+        if not isinstance(region, str) or not region or region in READS_EXTRACT_PRESETS:
+            return None
+        field_name, text = "region", region
+    candidate = Path(text)
+    if not read_scope.may_follow(candidate) or not is_region_file(text):
+        return None
+    return field_name, candidate
+
+
 def online_only_input_entries(
     op_name: str,
     params: Params,
@@ -366,7 +391,7 @@ def online_only_input_entries(
     still identify those files.
     """
     skipped: set[str] = set(_OUTPUT_PATH_FIELDS)
-    if op_name == "annotate/custom" and values.get("ann_vcf"):
+    if skips_reference_input(op_name, params, values):
         skipped.add("ref")
     if references_only and isinstance(params, RefGeneMapParams):
         # --ref locates the library. Checksum discovery below handles installs.
@@ -591,6 +616,12 @@ def online_only_input_entries(
                         for ext in (".tbi", ".csi"):
                             record(field.name, Path(f"{path}{ext}"))
 
+        if (
+            not references_only
+            and (region_bed := _custom_region_bed(op_name, params)) is not None
+        ):
+            record(*region_bed)
+
         if references_only and isinstance(params, RefVerifyParams) and params.ref:
             folder = Path(expand_path(params.ref))
             if read_scope.may_follow(folder) and folder.is_dir():
@@ -630,7 +661,11 @@ def online_only_input_entries(
                 and read_scope.may_follow(specified)
                 and specified.is_dir()
             ):
-                if specified is None and op_name in _DEFAULT_LIBRARY_OPERATIONS:
+                if (
+                    specified is None
+                    and op_name == "qc/vcf"
+                    and getattr(params, "engine", None) == "variantqc"
+                ):
                     specified = Path(resolve_reference_library())
                 for input_path, kind in (*genomic_inputs, *online_only_genomic):
                     alignment = kind in {"bam", "cram"}
@@ -677,7 +712,7 @@ def online_only_input_entries(
                     else:
                         for candidate in files:
                             record(ref_field, candidate)
-        if op_name == "extract/y-mt-extract" and getattr(params, "t2t", False):
+        if op_name == "reads/extract" and getattr(params, "t2t", False):
             # An input already on T2T is only extracted; any other, or one
             # whose header isn't read here, is realigned to T2T CHM13 v2.0.
             if not genomic_inputs or not all(

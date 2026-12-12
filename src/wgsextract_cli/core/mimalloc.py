@@ -3,7 +3,7 @@
 About a third of ``bcftools mpileup``'s time on macOS goes to the system
 malloc. WGS Extract's ``wgse-mimalloc`` package (packaging/mimalloc) is
 mimalloc built to replace malloc in the process it is injected into, so
-``vcf snp``/``vcf indel`` start their bcftools processes with
+``call small``/``call small --variants indel`` start their bcftools processes with
 ``DYLD_INSERT_LIBRARIES`` pointing at it: the same records, about a fifth
 faster. It is used only on macOS arm64 when the package is installed beside
 bcftools; the CLI never installs it at runtime. A probe checks once per process

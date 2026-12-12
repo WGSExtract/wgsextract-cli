@@ -63,7 +63,7 @@ test("#2188: every Classic page title resolves to a New UI search destination", 
   }
 });
 
-test("#2188: person-page eligibility matches consensus/dfasta and extract/y-mt-extract inputs", () => {
+test("#2188: person-page eligibility matches consensus/dfasta and reads/extract inputs", () => {
   const bam = makeFile({ name: "sample.bam", tag: "BAM" });
   const cram = makeFile({ name: "sample.cram", tag: "CRAM" });
   const gvcf = makeFile({ name: "sample.g.vcf.gz", tag: "gVCF" });
@@ -135,15 +135,15 @@ test("#2188: YFull preset defaults to T2T, hides y_scope, requires T2Tv20 readin
       y_scope: { type: "string", enum: ["primary", "associated"], default: "primary" },
     },
   };
-  assert.deepEqual(recipeDefaults("extract/y-mt-extract", schema), { t2t: true });
-  assert.deepEqual(inactiveFields("extract/y-mt-extract", { t2t: true }), ["y_scope"]);
-  assert.deepEqual(inactiveFields("extract/y-mt-extract", { t2t: false }), []);
-  assert.deepEqual(readinessConfig("extract/y-mt-extract", "yfull", "GRCh38", { t2t: true }), {
+  assert.deepEqual(recipeDefaults("reads/extract", schema, "yfull"), { t2t: true });
+  assert.deepEqual(inactiveFields("reads/extract", { region: "ymt", t2t: true }), ["fastq", "poz", "y_scope"]);
+  assert.deepEqual(inactiveFields("reads/extract", { region: "ymt", t2t: false }), ["fastq", "poz"]);
+  assert.deepEqual(readinessConfig("reads/extract", "yfull", "GRCh38", { t2t: true }), {
     genome: "T2Tv20",
     sourceBuild: "GRCh38",
   });
-  assert.equal(readinessConfig("extract/y-mt-extract", "yfull", "GRCh38", { t2t: false }), undefined);
-  const recipe = recipeFor("extract/y-mt-extract", "yfull");
+  assert.equal(readinessConfig("reads/extract", "yfull", "GRCh38", { t2t: false }), undefined);
+  const recipe = recipeFor("reads/extract", "yfull");
   assert.equal(recipe?.externalLink?.href, YFULL_UPLOAD_URL);
   assert.match(recipe?.output ?? "", /_Y_MT_T2T\.bam/);
 });

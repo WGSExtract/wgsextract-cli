@@ -96,10 +96,43 @@ def sample(tmp_path: Path, _sample_template: Namespace) -> Namespace:
     )
 
 
+@pytest.mark.parametrize(
+    ("source", "suffix", "tools"),
+    [
+        ("ftdna", None, set()),
+        ("ftdna", ".vcf", set()),
+        ("ftdna", ".vcf.gz", set()),
+        ("ftdna", ".BCF", {"bcftools"}),
+        ("generic", ".vcf", {"bcftools", "tabix"}),
+    ],
+)
+def test_vcf_repair_readiness_reports_tools_for_source_and_input(
+    offline, tmp_path, capsys, source, suffix, tools
+):
+    config = tmp_path / "config.toml"
+    config.write_text('default_input_vcf = "unused.bcf"\n', encoding="utf-8")
+    argv = ["--config", str(config), "vcf", "repair", "--source", source]
+    if suffix is not None:
+        vcf = tmp_path / f"sample{suffix}"
+        vcf.touch()
+        argv.extend(("--vcf-input", str(vcf)))
+
+    _, details = ready(capsys, *argv)
+
+    assert {i["name"] for i in details["items"] if i["kind"] == "tool"} == tools
+    if source == "ftdna":
+        assert [i["path"] for i in details["items"] if i["kind"] == "input"] == (
+            [str(vcf)] if suffix is not None else []
+        )
+        assert not {"index", "reference", "coverage"} & {
+            i["kind"] for i in details["items"]
+        }
+
+
 @needs_tools("samtools", "bcftools", "tabix")
 def test_1183_a_samtools_bcftools_call_is_ready_offline(offline, sample, capsys):
     code, details = ready(
-        capsys, "vcf", "snp", "--input", sample.bam, "--ref", sample.ref
+        capsys, "call", "small", "--input", sample.bam, "--ref", sample.ref
     )
 
     assert (code, details["status"], details["blocking"]) == (0, "ready", [])
@@ -163,7 +196,7 @@ def test_1183_stale_and_missing_indexes_block_and_name_their_offline_fix(
     fai.unlink()
 
     code, details = ready(
-        capsys, "vcf", "snp", "--input", sample.bam, "--ref", sample.ref
+        capsys, "call", "small", "--input", sample.bam, "--ref", sample.ref
     )
 
     assert (code, details["status"]) == (3, "not_ready")
@@ -179,14 +212,14 @@ def test_1183_stale_and_missing_indexes_block_and_name_their_offline_fix(
     for fix in (stale["fix_arguments"], missing["fix_arguments"]):
         main(fix)
     code, details = ready(
-        capsys, "vcf", "snp", "--input", sample.bam, "--ref", sample.ref
+        capsys, "call", "small", "--input", sample.bam, "--ref", sample.ref
     )
     assert (code, details["status"]) == (0, "ready")
 
 
 @needs_tools("samtools", "bcftools", "tabix")
 def test_1183_api_and_cli_report_the_same_readiness(offline, sample, capsys):
-    command = ("vcf", "snp", "--input", sample.bam, "--ref", sample.ref)
+    command = ("call", "small", "--input", sample.bam, "--ref", sample.ref)
 
     _, cli = ready(capsys, *command)
     api = deps.ready(deps.DepsReadyParams(command_line=command)).details
@@ -257,7 +290,7 @@ def test_1183_absent_java_blocks_mt_haplogroups(sample, offline, fake_pixi, caps
 def test_1183_unparseable_command_lines_are_usage_errors(capsys):
     capsys.readouterr()
     with pytest.raises(SystemExit) as exit_:
-        main(["deps", "ready", "--", "vcf", "snp", "--no-such-option"])
+        main(["deps", "ready", "--", "call", "small", "--no-such-option"])
     assert exit_.value.code == 2
 
 
@@ -268,7 +301,9 @@ def test_1183_clair3_names_hosts_it_cant_run_on(offline, monkeypatch, capsys, sa
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(platform, "machine", lambda: "x86_64")
 
-    code, details = ready(capsys, "vcf", "clair3", "--input", sample.bam)
+    code, details = ready(
+        capsys, "call", "small", "--caller", "clair3", "--input", sample.bam
+    )
 
     clair3_host = item(details, "platform", "Clair3 host")
     assert (code, clair3_host["status"]) == (3, "unsupported")
@@ -280,7 +315,13 @@ def test_1183_clair3_readiness_recommends_wsl2_on_native_windows(
     offline, capsys, tmp_path
 ):
     code, details = ready(
-        capsys, "vcf", "clair3", "--input", str(tmp_path / "reads.bam")
+        capsys,
+        "call",
+        "small",
+        "--caller",
+        "clair3",
+        "--input",
+        str(tmp_path / "reads.bam"),
     )
 
     clair3_host = item(details, "platform", "Clair3 host")
@@ -296,7 +337,7 @@ def test_1183_clair3_readiness_recommends_wsl2_on_native_windows(
 def test_1183_a_samtools_older_than_the_minimum_is_incompatible(
     offline, sample, tmp_path, monkeypatch, capsys
 ):
-    """samtools 1.9 runs, but `vcf snp` refuses anything before 1.10."""
+    """samtools 1.9 runs, but `call small` refuses anything before 1.10."""
     from tests.fake_tool_launchers import python_tool
     from wgsextract_cli.core.dependencies import clear_tool_caches
 
@@ -305,7 +346,7 @@ def test_1183_a_samtools_older_than_the_minimum_is_incompatible(
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
     clear_tool_caches()
 
-    code, details = ready(capsys, "vcf", "snp", "--input", sample.bam)
+    code, details = ready(capsys, "call", "small", "--input", sample.bam)
 
     samtools = item(details, "tool", "samtools")
     assert (code, samtools["status"], samtools["blocking"]) == (3, "incompatible", True)
@@ -314,7 +355,16 @@ def test_1183_a_samtools_older_than_the_minimum_is_incompatible(
 
 @needs_tools("samtools", "bcftools", "tabix")
 def test_1183_deepvariant_gvcf_evidence_needs_bcftools(offline, sample, capsys):
-    command = ("vcf", "deepvariant", "--input", sample.bam, "--ref", sample.ref)
+    command = (
+        "call",
+        "small",
+        "--caller",
+        "deepvariant",
+        "--input",
+        sample.bam,
+        "--ref",
+        sample.ref,
+    )
 
     _, plain = ready(capsys, *command)
     _, gvcf = ready(capsys, *command, "--reference-evidence", "gvcf")
@@ -447,7 +497,7 @@ def test_1183_a_reference_with_other_sequences_of_the_same_lengths_is_incompatib
     )
 
     code, details = ready(
-        capsys, "vcf", "snp", "--input", str(bam), "--ref", sample.ref
+        capsys, "call", "small", "--input", str(bam), "--ref", sample.ref
     )
 
     reference = item(details, "reference")
@@ -469,7 +519,15 @@ def test_1183_an_ordinary_gzip_reference_isnt_required_to_have_an_fai(
     packed.write_bytes(gzip.compress(plain.read_bytes()))
 
     code, details = ready(
-        capsys, "vcf", "clair3", "--input", sample.bam, "--ref", str(packed)
+        capsys,
+        "call",
+        "small",
+        "--caller",
+        "clair3",
+        "--input",
+        sample.bam,
+        "--ref",
+        str(packed),
     )
 
     index = item(details, "index", "plain.fa.gz.fai")

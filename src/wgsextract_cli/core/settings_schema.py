@@ -336,15 +336,15 @@ class Settings:
         None, "Path to ONT's dorado executable for `basecall`", path=True
     )
     discvrseq_jar: str | None = setting(
-        None, "Path to DISCVRseq.jar for `vcf variantqc`", path=True
+        None, "Path to DISCVRseq.jar for `qc vcf --engine variantqc`", path=True
     )
     java17_executable: str | None = setting(
         None,
-        "Path to a Java 17 binary for tools requiring Java 17 (such as `vcf variantqc`)",
+        "Path to a Java 17 binary for tools requiring Java 17 (such as `qc vcf --engine variantqc`)",
         path=True,
     )
     granite_executable: str | None = setting(
-        None, "Path to the granite executable for `vcf granite-qc`", path=True
+        None, "Path to the granite executable for `qc vcf --engine granite`", path=True
     )
     native_aligners: str | None = setting(
         None,
@@ -387,7 +387,7 @@ class Settings:
     )
     mimalloc: str | None = setting(
         None,
-        "Apple Silicon: `vcf snp`/`vcf indel` run bcftools with WGS Extract's "
+        "Apple Silicon: `call small`/`call small --variants indel` run bcftools with WGS Extract's "
         "wgse-mimalloc allocator. Native Windows: `bam to-cram --cram-version 3.1` "
         "with a local reference uses the matching samtools-mimalloc encoder. "
         "Only validated installed variants run (auto, default), or never (off)",
@@ -396,13 +396,13 @@ class Settings:
     )
     baq: bool = setting(
         False,
-        "`vcf snp`/`vcf indel`: enable heuristic base alignment quality "
+        "`call small`/`call small --variants indel`: enable heuristic base alignment quality "
         "(BAQ) in bcftools mpileup (slower; may reduce low-depth recall); "
         "off by default; see docs/variant-confidence.md",
     )
     reference_evidence: str = setting(
         "none",
-        "`vcf snp`/`vcf indel`/`vcf deepvariant`/`vcf gatk`/`vcf clair3`: also "
+        "`call small`/`call small --variants indel`/`call small --caller deepvariant`/`call small --caller gatk`/`call small --caller clair3`: also "
         "write a gVCF of reference evidence (bcftools.g.vcf.gz, "
         "deepvariant.g.vcf.gz, gatk.g.vcf.gz, clair3.g.vcf.gz) beside "
         "the variant VCF (gvcf), or not (none, the default); see "
@@ -456,7 +456,7 @@ class Settings:
     )
     deepvariant_native: str | None = setting(
         None,
-        "`vcf deepvariant` runs wgse-deepvariant (Apple Silicon, Linux x86-64) "
+        "`call small --caller deepvariant` runs wgse-deepvariant (Apple Silicon, Linux x86-64) "
         "when it is on PATH (auto, the default) or never (off)",
         choices=AUTO_OFF,
         fold_case=True,
@@ -480,12 +480,12 @@ class Settings:
     )
     clair3_model: str | None = setting(
         None,
-        "Clair3 ONT model for `vcf clair3`: a model directory or the name of one "
+        "Clair3 ONT model for `call small --caller clair3`: a model directory or the name of one "
         "Clair3 bundles (default: chosen from the reads' basecaller metadata)",
     )
     clair3_gpu_image: str | None = setting(
         None,
-        "Clair3 GPU Docker image for `vcf clair3 --gpu` (default "
+        "Clair3 GPU Docker image for `call small --caller clair3 --gpu` (default "
         "hkubal/clair3:v2.0.6_gpu, pinned by digest)",
     )
     methylation_context: str = setting(

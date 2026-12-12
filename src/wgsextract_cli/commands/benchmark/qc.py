@@ -177,8 +177,10 @@ def _run_heavy_coverage_extract_and_qc_steps(
             name="Y and mitochondrial BAM extraction",
             slug="14d-y-mt-extract",
             command_args=[
+                "reads",
                 "extract",
-                "y-mt-extract",
+                "--region",
+                "ymt",
                 "--input",
                 str(analysis_bam),
                 "--ref",
@@ -202,7 +204,9 @@ def _run_heavy_coverage_extract_and_qc_steps(
             name="Unmapped-read BAM extraction",
             slug="14e-unmapped",
             command_args=[
+                "reads",
                 "extract",
+                "--region",
                 "unmapped",
                 "--input",
                 str(analysis_bam),
@@ -225,8 +229,8 @@ def _run_heavy_coverage_extract_and_qc_steps(
                 name="Custom region BAM extraction",
                 slug="14f-custom-extract",
                 command_args=[
+                    "reads",
                     "extract",
-                    "custom",
                     "--input",
                     str(analysis_bam),
                     "--ref",

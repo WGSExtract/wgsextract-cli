@@ -88,8 +88,13 @@ def _expected(bam, contigs) -> Counter:
 
 
 _COMMANDS = {
-    "ydna-bam": (api.extract.ydna_bam, api.YdnaBamParams, {}, "Y"),
-    "y-mt-extract": (api.extract.y_mt_extract, api.YMtExtractParams, {}, "Y_MT"),
+    "ydna-bam": (api.reads.extract, api.ReadsExtractParams, {"region": "y"}, "Y"),
+    "y-mt-extract": (
+        api.reads.extract,
+        api.ReadsExtractParams,
+        {"region": "ymt"},
+        "Y_MT",
+    ),
     "region-y": (
         api.extract.region,
         api.ExtractRegionParams,

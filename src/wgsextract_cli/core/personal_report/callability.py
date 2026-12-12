@@ -174,7 +174,7 @@ def _exon_callability(
             _missing(
                 section,
                 "Reference evidence (a gVCF beside the variant calls)",
-                f"{ctx.command_for('vcf snp', ctx.alignment, 'cram')} "
+                f"{ctx.command_for('call small', ctx.alignment, 'cram')} "
                 "--reference-evidence gvcf",
             )
         _missing(

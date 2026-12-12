@@ -184,11 +184,11 @@ def test_help_all_prints_one_line_per_runnable_command(capsys, entries):
 
 
 def test_help_all_for_a_group_lists_its_core_subcommands_first(capsys):
-    main(["help", "--all", "vcf"])
+    main(["help", "--all", "call"])
 
     out = capsys.readouterr().out
     core, advanced = out.split("Advanced:")
-    assert "vcf snp " in core and "vcf deepvariant " in advanced
+    assert "call small " in core and "call phase " in advanced
 
 
 def test_help_all_json_is_a_versioned_command_index(capsys, entries):
@@ -197,7 +197,7 @@ def test_help_all_json_is_a_versioned_command_index(capsys, entries):
     doc = json.loads(capsys.readouterr().out)
     assert doc["schema"] == "wgsextract.help-index/1"
     assert [command["path"] for command in doc["commands"]] == [e.path for e in entries]
-    snp = next(c for c in doc["commands"] if c["path"] == "vcf snp")
+    snp = next(c for c in doc["commands"] if c["path"] == "call small")
     assert snp["tier"] == CORE and snp["summary"]
     assert snp["key_flags"]
     assert all("options" not in c and "input_schema" not in c for c in doc["commands"])
@@ -350,9 +350,9 @@ def test_full_json_dump_is_opt_in_and_keeps_command_details(capsys, entries):
     doc = json.loads(capsys.readouterr().out)
     assert doc["schema"] == "wgsextract.help/1"
     assert [c["path"] for c in doc["commands"]] == [e.path for e in entries]
-    snp = next(c for c in doc["commands"] if c["path"] == "vcf snp")
+    snp = next(c for c in doc["commands"] if c["path"] == "call small")
     assert snp["examples"] and snp["outputs"] and snp["input_schema"]
-    assert snp["usage"].startswith("wgsextract vcf snp ")
+    assert snp["usage"].startswith("wgsextract call small ")
 
 
 def test_2085_storage_topic_keeps_advanced_cache_flags_discoverable(capsys):
@@ -384,11 +384,11 @@ def test_full_requires_json(capsys):
 
 
 def test_help_for_a_command_shows_its_examples_and_outputs(capsys):
-    main(["help", "vcf", "snp"])
+    main(["help", "call", "small"])
 
     out = capsys.readouterr().out
-    assert out.startswith("usage: wgsextract vcf snp")
-    assert "examples:\n  wgsextract vcf snp --input sample.cram" in out
+    assert out.startswith("usage: wgsextract call small")
+    assert "examples:\n  wgsextract call small --input sample.cram" in out
     assert "outputs (in the output directory unless noted):\n  snps.vcf.gz" in out
 
 
@@ -396,8 +396,8 @@ def test_help_for_a_command_shows_its_examples_and_outputs(capsys):
     ("argv", "hint"),
     [
         (["linage"], "unknown command 'linage'. Did you mean 'lineage'?"),
-        (["vcf", "snpp"], "unknown 'vcf' subcommand 'snpp'. Did you mean 'snp'?"),
-        (["help", "vcf", "snpp"], "Did you mean 'snp'? See 'wgsextract help vcf'."),
+        (["call", "smal"], "unknown 'call' subcommand 'smal'. Did you mean 'small'?"),
+        (["help", "call", "smal"], "Did you mean 'small'? See 'wgsextract help call'."),
         (["annotate", "vep", "--assembly", "grch38"], "Did you mean 'GRCh38'?"),
         (
             ["info", "--inptu", "x.bam"],
@@ -405,8 +405,8 @@ def test_help_for_a_command_shows_its_examples_and_outputs(capsys):
         ),
         (["info", "--inptu"], "Did you mean '--input'? See 'wgsextract info --help'."),
         (
-            ["vcf", "snp", "--inptu=x.bam"],
-            "unrecognized option '--inptu'. Did you mean '--input'?",
+            ["call", "small", "--inptu=x.bam"],
+            "unrecognized option '--inptu'. Did you mean '--input'",
         ),
         (["microarray", "--formts", "all"], "Did you mean '--formats'"),
         (
@@ -421,13 +421,13 @@ def test_typos_are_usage_errors_with_a_suggestion(argv, hint, capsys):
 
 def test_an_unknown_subcommand_without_a_close_match_lists_the_choices(capsys):
     err = _usage_error(["vcf", "zzz"], capsys)
-    assert "Choose from: snp, indel," in err
+    assert "Choose from: filter, export, repair," in err
 
 
 def test_vcf_help_marks_advanced_subcommands(root):
     text = cli_help.resolve_command(root, ["vcf"]).format_help()
-    assert text.index("snp ") < text.index("deepvariant")
-    assert re.search(r"deepvariant\s+\(advanced\) ", text)
+    assert text.index("filter ") < text.index("clair3-onnx")
+    assert re.search(r"clair3-onnx\s+\(advanced\) ", text)
 
 
 class _Tty(io.StringIO):
@@ -696,7 +696,7 @@ def test_typed_commands_embed_their_input_schema(capsys, root):
     main(["help", "--all", "--json", "--full"])
     doc = json.loads(capsys.readouterr().out)
     typed = {c["path"]: c for c in doc["commands"] if "input_schema" in c}
-    assert {"microarray", "vcf snp", "lineage y"} <= set(typed)
+    assert {"microarray", "call small", "lineage y"} <= set(typed)
     kinds = {"integer": "integer", "number": "number", "boolean": "flag"}
     for path, command in typed.items():
         known = cli_help.resolve_command(root, path.split())._option_string_actions
@@ -835,7 +835,7 @@ def test_next_step_hints_only_on_a_terminal_and_not_for_json_or_quiet(monkeypatc
     monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.setattr(cli_help, "_WINDOWS", False)
     args = parser.argparse.Namespace(input="my genome.cram", genome=None)
-    result = _finished("vcf snp", ("/data/snps.vcf.gz", "vcf"))
+    result = _finished("call small", ("/data/snps.vcf.gz", "vcf"))
 
     tty = _Tty()
     hints.print_next_steps(args, result, tty)

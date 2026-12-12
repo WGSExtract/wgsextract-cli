@@ -1,4 +1,4 @@
-"""`vcf freebayes` and `vcf gatk` (CPU HaplotypeCaller) on a tiny genome."""
+"""`call small --caller freebayes` and `call small --caller gatk` (CPU HaplotypeCaller) on a tiny genome."""
 
 import ctypes
 import gzip
@@ -49,7 +49,7 @@ def genome(tmp_path_factory) -> Namespace:
 
 def _call(caller: str, genome: Namespace, input_path: str, outdir: Path, *extra: str):
     require_runnable(caller, "samtools", "tabix")
-    run_wgsextract("vcf", caller, "--input", input_path, "--ref", genome.ref,
+    run_wgsextract("call", "small", "--caller", caller, "--input", input_path, "--ref", genome.ref,
                    "--outdir", str(outdir), *extra)  # fmt: skip
     vcf = outdir / f"{Path(input_path).stem}_snp.indel.{caller}.vcf.gz"
     assert Path(f"{vcf}.tbi").is_file()
@@ -80,7 +80,7 @@ def test_freebayes_decompresses_a_gzipped_reference_and_removes_it(genome, tmp_p
         run_command(["bgzip", "-c", genome.ref], stdout=f)
     run_command(["samtools", "faidx", str(gz)])
     outdir = tmp_path / "out"
-    run_wgsextract("vcf", "freebayes", "--input", genome.bam, "--ref", str(gz),
+    run_wgsextract("call", "small", "--caller", "freebayes", "--input", genome.bam, "--ref", str(gz),
                    "--outdir", str(outdir))  # fmt: skip
     assert vcf_calls(outdir / "s_snp.indel.freebayes.vcf.gz") == genome.calls
     assert not list(outdir.glob(".wgse_ref_*"))
@@ -155,7 +155,7 @@ def test_1654_native_callers_preserve_records_on_soft_masked_reference(
     for label, ref in [("plain", genome.ref), ("masked", masked)]:
         out = tmp_path / label
         run_wgsextract(
-            "vcf", caller, "--input", genome.bam, "--ref", ref,
+            "call", "small", "--caller", caller, "--input", genome.bam, "--ref", ref,
             "--outdir", str(out), "--threads", "1", "-r", "chr1:900-1100",
         )  # fmt: skip
         vcf = out / f"s_snp.indel.{caller}.vcf.gz"
@@ -176,7 +176,7 @@ def test_gatk_calls_the_snp_from_a_regional_cram(genome, tmp_path):
     run_command(["samtools", "faidx", str(ref)])
     outdir = tmp_path / "out"
     run_wgsextract(
-        "vcf", "gatk", "--input", Path(genome.cram).as_posix(),
+        "call", "small", "--caller", "gatk", "--input", Path(genome.cram).as_posix(),
         "--ref", ref.as_posix(), "--outdir", outdir.as_posix(),
         "-r", "chr1:900-1100",
     )  # fmt: skip
@@ -217,7 +217,7 @@ def test_1125_gatk_whole_contig_cram_matches_staged_bam(genome, tmp_path, caplog
     with caplog.at_level(logging.INFO):
         for mode, path in (("staged", staged), ("direct", cram)):
             run_wgsextract(
-                "vcf", "gatk", "--input", str(path), "--ref", genome.ref,
+                "call", "small", "--caller", "gatk", "--input", str(path), "--ref", genome.ref,
                 "--outdir", str(tmp_path / mode), "--threads", "1",
                 "--region", "chr1",
                 *(["--reference-evidence", "gvcf"] if gvcf else []),
@@ -299,7 +299,7 @@ def _1000_genomes_style_cram(genome: Namespace, folder: Path) -> Path:
 def test_1034_gatk_reads_a_cram_whose_crai_htsjdk_rejects(
     genome, tmp_path, caplog, linked, regional
 ):
-    """#1034 (vcf gatk rejects 1000 Genomes CRAM indexes): htsjdk refused the
+    """#1034 (call small --caller gatk rejects 1000 Genomes CRAM indexes): htsjdk refused the
     .crai ("unmapped slice with unexpected alignment start (0) or span"). GATK
     now reads the whole CRAM through a fresh temporary index in --tmp-dir, and
     the CRAM and its index are left as they were. htsjdk also finds the index
@@ -318,7 +318,7 @@ def test_1034_gatk_reads_a_cram_whose_crai_htsjdk_rejects(
     scratch.mkdir()
     caplog.set_level(logging.INFO)
     run_wgsextract(
-        "vcf", "gatk", "--input", reads.as_posix(), "--ref", ref,
+        "call", "small", "--caller", "gatk", "--input", reads.as_posix(), "--ref", ref,
         "--outdir", outdir.as_posix(), "--tmp-dir", scratch.as_posix(),
         *(["--region", "chr1"] if regional else []),
     )  # fmt: skip
@@ -343,7 +343,7 @@ def test_1125_whole_contig_still_requires_a_cram_index(tmp_path, genome):
     shutil.copyfile(genome.cram, cram)
     with pytest.raises(ArtifactIncompatible, match="index .* is missing"):
         run_wgsextract(
-            "vcf", "gatk", "--input", str(cram), "--ref", genome.ref,
+            "call", "small", "--caller", "gatk", "--input", str(cram), "--ref", genome.ref,
             "--outdir", str(tmp_path / "out"), "--region", "chr1",
         )  # fmt: skip
     assert not Path(f"{cram}.crai").exists()
@@ -386,13 +386,13 @@ def _reference_copy(genome: Namespace, folder: Path, *, gzip: bool = False) -> s
 
 def _gatk(capsys, genome: Namespace, input_path: str, ref: str, outdir: Path,
           scratch: Path | None, *extra: str) -> tuple[dict, str]:  # fmt: skip
-    """`vcf gatk` through the CLI: its --json result manifest and its log.
+    """`call small --caller gatk` through the CLI: its --json result manifest and its log.
     Without a scratch folder the temporary BAM goes beside the output."""
     if scratch:
         scratch.mkdir(exist_ok=True)
         extra = ("--tmp-dir", str(scratch), *extra)
     try:
-        main(["vcf", "gatk", "--input", input_path, "--ref", ref,
+        main(["call", "small", "--caller", "gatk", "--input", input_path, "--ref", ref,
               "--outdir", str(outdir), *extra, "--json"])  # fmt: skip
     except SystemExit:
         pass
@@ -523,7 +523,7 @@ def test_gatk_failure_on_a_cram_region_cleans_up_without_a_cram_hint(
 def test_1034_gatk_cram_hint_names_htsjdks_error_not_cram_31(
     genome, gatk, tmp_path, capsys, version, error, hint
 ):
-    """#1034 (vcf gatk rejects 1000 Genomes CRAM indexes): the hint blamed CRAM
+    """#1034 (call small --caller gatk rejects 1000 Genomes CRAM indexes): the hint blamed CRAM
     3.1 for a CRAM 3.0 that htsjdk refused; it names 3.1 only for a 3.1 file."""
     gatk.set(reads_cram=version == "3.0", fail=error)
     ref = _reference_copy(genome, tmp_path / "ref")
@@ -591,3 +591,15 @@ def test_gatk_on_windows_gets_native_paths_and_a_numeric_warning(
     assert ("compression remains Java-based" in log) == (platform == "win32")
     assert "temp directory has a space" not in log
     assert list(scratch.iterdir()) == []
+
+
+def test_small_caller_rejects_options_for_another_caller(tmp_path):
+    from wgsextract_cli import api
+
+    params = api.CallSmallParams(
+        input=tmp_path / "reads.bam", caller="freebayes", variants="indel"
+    )
+    with pytest.raises(
+        api.UsageError, match="--variants does not apply to --caller freebayes"
+    ):
+        params.preflight()

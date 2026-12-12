@@ -19,8 +19,8 @@ UNSUPPORTED = [
     (["call", "sv", "--caller", "pbsv"], "pbsv"),
     (["call", "sv", "--caller", "sniffles"], "sniffles"),
     (["call", "sv", "--pacbio"], "pbsv/sniffles"),
-    (["vcf", "freebayes"], "FreeBayes"),
-    (["vcf", "deepvariant"], "DeepVariant"),
+    (["call", "small", "--caller", "freebayes"], "FreeBayes"),
+    (["call", "small", "--caller", "deepvariant"], "DeepVariant"),
     (["annotate", "vep", "--engine", "ensembl"], "Ensembl VEP"),
     (["vep", "download", "--engine", "ensembl"], "Ensembl VEP"),
     (["vep", "verify", "--engine", "ensembl"], "Ensembl VEP"),
@@ -84,8 +84,8 @@ def test_unsupported_windows_command_fails_before_work(
     [
         ["reads", "align", "--gpu"],
         ["reads", "realign", "--gpu"],
-        ["vcf", "gatk", "--gpu"],
-        ["vcf", "deepvariant", "--gpu"],
+        ["call", "small", "--caller", "gatk", "--gpu"],
+        ["call", "small", "--caller", "deepvariant", "--gpu"],
     ],
 )
 @pytest.mark.parametrize("platform", ["win32", "darwin"])

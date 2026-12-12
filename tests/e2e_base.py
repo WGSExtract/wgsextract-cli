@@ -140,7 +140,9 @@ def _deepvariant_image() -> bool:
     (#665)."""
     import subprocess
 
-    from wgsextract_cli.commands.vcf.deepvariant import deepvariant_image
+    from wgsextract_cli.commands.vcf.deepvariant_pipeline.models import (
+        deepvariant_image,
+    )
 
     docker = shutil.which("docker")
     if not docker:
@@ -202,6 +204,8 @@ class E2EBase:
         expected_key: str,
         min_duration: float = 0,
         input_path: str | None = None,
+        *,
+        keep_region: bool = False,
     ) -> None:
         """Run a CLI command in-process and fail unless it exits 0.
 
@@ -233,18 +237,19 @@ class E2EBase:
             for arg in args
         ]
         region_flags = {"-r", "--region"}
-        if self.REGION is None:
-            args = [
-                arg
-                for i, arg in enumerate(args)
-                if arg not in region_flags
-                and (i == 0 or args[i - 1] not in region_flags)
-            ]
-        else:
-            args = [
-                self.REGION if i > 0 and args[i - 1] in region_flags else arg
-                for i, arg in enumerate(args)
-            ]
+        if not keep_region:
+            if self.REGION is None:
+                args = [
+                    arg
+                    for i, arg in enumerate(args)
+                    if arg not in region_flags
+                    and (i == 0 or args[i - 1] not in region_flags)
+                ]
+            else:
+                args = [
+                    self.REGION if i > 0 and args[i - 1] in region_flags else arg
+                    for i, arg in enumerate(args)
+                ]
 
         needs_index = bool(region_flags & set(args)) or args[0] in {
             "extract",
@@ -349,18 +354,28 @@ class E2EBase:
 
     def test_31_extract_mt_bam(self) -> None:
         self.run_real(
-            "31 extract mt-bam",
-            ["extract", "mt-bam", "--input", "{input}", "--ref", "{ref}"],
+            "31 reads extract --region mt",
+            [
+                "reads",
+                "extract",
+                "--region",
+                "mt",
+                "--input",
+                "{input}",
+                "--ref",
+                "{ref}",
+            ],
             "ButtonMitoBAM",
+            keep_region=True,
         )
 
     # --- VCF ---
     def test_13_vcf_snp_chrm(self) -> None:
         self.run_real(
-            "13 vcf snp (chrM)",
+            "13 call small (chrM)",
             [
-                "vcf",
-                "snp",
+                "call",
+                "small",
                 "--region",
                 "chrM",
                 "--input",
@@ -379,8 +394,19 @@ class E2EBase:
         if not optional_tool_installed("freebayes"):
             pytest.skip("FreeBayes not found")
         self.run_real(
-            "32 vcf freebayes (chrM)",
-            ["vcf", "freebayes", "-r", "chrM", "--input", "{input}", "--ref", "{ref}"],
+            "32 call small --caller freebayes (chrM)",
+            [
+                "call",
+                "small",
+                "--caller",
+                "freebayes",
+                "-r",
+                "chrM",
+                "--input",
+                "{input}",
+                "--ref",
+                "{ref}",
+            ],
             "ButtonSNPVCF",
             min_duration=1800 if self.REGION is None else 0,
         )
@@ -389,8 +415,19 @@ class E2EBase:
         if not optional_tool_installed("gatk"):
             pytest.skip("GATK not found")
         self.run_real(
-            "37 vcf gatk (chrM)",
-            ["vcf", "gatk", "-r", "chrM", "--input", "{input}", "--ref", "{ref}"],
+            "37 call small --caller gatk (chrM)",
+            [
+                "call",
+                "small",
+                "--caller",
+                "gatk",
+                "-r",
+                "chrM",
+                "--input",
+                "{input}",
+                "--ref",
+                "{ref}",
+            ],
             "ButtonSNPVCF",
             min_duration=3600 if self.REGION is None else 0,
         )
@@ -402,9 +439,11 @@ class E2EBase:
                 "neither run_deepvariant nor a DeepVariant image this host runs"
             )
         self.run_real(
-            "38 vcf deepvariant (chrM)",
+            "38 call small --caller deepvariant (chrM)",
             [
-                "vcf",
+                "call",
+                "small",
+                "--caller",
                 "deepvariant",
                 "-r",
                 "chrM",

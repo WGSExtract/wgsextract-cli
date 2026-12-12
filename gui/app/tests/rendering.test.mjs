@@ -552,7 +552,7 @@ test("a library list hides rows only Advanced uses in Basic, and tagged rows whi
     hideRows: { label: "Hide built-in", tags: ["mandatory"] },
     rows: [
       { id: "samtools", values: { usedBy: "vcf info" }, tags: [{ id: "mandatory" }] },
-      { id: "deepvariant", values: { usedBy: "vcf deepvariant" } },
+      { id: "deepvariant", values: { usedBy: "call small --caller deepvariant" } },
       { id: "plain", values: { usedBy: "" } },
     ],
   };

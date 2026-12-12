@@ -285,7 +285,7 @@ def test_issue_430_vcf_region_is_judged_by_its_own_depth(
 ):
     # #430: `vcf ... --region` warned about the whole genome's depth.
     outdir = tmp_path / "out"
-    argv = ["vcf", "snp", "--input", slice_bam["bam"], "--ref", slice_bam["ref"]]
+    argv = ["call", "small", "--input", slice_bam["bam"], "--ref", slice_bam["ref"]]
     argv += ["--region", region, "--ploidy", "2", "--outdir", str(outdir)]
     main([*argv, "--config", str(tmp_path / "config.toml")])
     (manifest,) = outdir.glob("manifests/*.manifest.json")

@@ -1,4 +1,4 @@
-"""`vcf gatk --scatter`: budgets, ordered gathering and failure isolation, with
+"""`call small --caller gatk --scatter`: budgets, ordered gathering and failure isolation, with
 GATK faked at its process boundary."""
 
 import errno
@@ -167,9 +167,9 @@ def gatk(tmp_path, monkeypatch) -> FakeGatk:
 def _scatter(
     capsys, ultima: Namespace, tmp_path: Path, *extra: str
 ) -> tuple[dict, str]:
-    """`vcf gatk --scatter` through the CLI: its --json result manifest and log."""
+    """`call small --caller gatk --scatter` through the CLI: its --json result manifest and log."""
     try:
-        main(["vcf", "gatk", "--scatter", "--input", ultima.bam, "--ref", ultima.ref,
+        main(["call", "small", "--caller", "gatk", "--scatter", "--input", ultima.bam, "--ref", ultima.ref,
               "--outdir", str(tmp_path / "out"), *extra, "--json"])  # fmt: skip
     except SystemExit:
         pass
@@ -271,7 +271,7 @@ def test_1125_scattered_ultima_whole_contig_cram_matches_bam(
     caplog.set_level("INFO")
     for mode, path in (("staged", staged), ("direct", cram)):
         run_wgsextract(
-            "vcf", "gatk", "--scatter", "--input", str(path), "--ref", str(ref),
+            "call", "small", "--caller", "gatk", "--scatter", "--input", str(path), "--ref", str(ref),
             "--outdir", str(tmp_path / mode), "--threads", "2", "--region", "chr2,1",
         )  # fmt: skip
     assert "Reading indexed CRAM directly" in caplog.text
@@ -330,7 +330,7 @@ def test_worker_failure_stops_peers_and_preserves_existing_output(
 
 def test_gatk_scatter_rejects_gpu_before_any_work(gatk, tmp_path):
     with pytest.raises(UsageError, match="cannot be combined"):
-        run_wgsextract("vcf", "gatk", "--scatter", "--gpu", "--input",
+        run_wgsextract("call", "small", "--caller", "gatk", "--scatter", "--gpu", "--input",
                        str(tmp_path / "missing.bam"))  # fmt: skip
     assert gatk.runs() == []
 

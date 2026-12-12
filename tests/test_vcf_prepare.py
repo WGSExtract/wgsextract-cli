@@ -429,14 +429,16 @@ def test_records_on_contigs_missing_from_ref_are_kept_unnormalized(tmp_path, ref
 
 
 def test_ftdna_filter_expressions_point_to_repair_ftdna_vcf(tmp_path):
-    """#1292: legacy FTDNA FILTERs are routed to `repair ftdna-vcf`."""
+    """#1292: legacy FTDNA FILTERs are routed to `vcf repair --source ftdna`."""
     fixture = Path(__file__).parent / "fixtures" / "ftdna_vcf" / "legacy_filters.vcf"
 
     result = api.vcf.repair(
         api.VcfRepairParams(input=fixture, outdir=tmp_path / "o"), check=False
     )
 
-    assert result.error is not None and "repair ftdna-vcf" in result.error.message
+    assert (
+        result.error is not None and "vcf repair --source ftdna" in result.error.message
+    )
     assert not list((tmp_path / "o").glob("*.vcf.gz"))
 
 

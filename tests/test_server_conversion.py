@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 from collections import Counter
+from collections.abc import Iterator
 from contextlib import ExitStack
 from dataclasses import asdict
 from pathlib import Path
@@ -16,14 +17,19 @@ from uuid import uuid4
 
 import pytest
 
-from tests.consent_worker import read_worker_access, recorded_worker
+from tests.consent_worker import read_worker_access
 from tests.fake_sambamba import fake_sambamba
 from tests.htslib_helpers import needs_htslib, needs_tools, sam_to_bam, write_fasta
 from tests.server_data import fake_data as fake_data
 from tests.server_data import slow_coverage as slow_coverage
+from tests.server_fast_runtime import (
+    install_fast_server_workers,
+    recorded_worker_command,
+)
 from tests.server_helpers import _serve
 from tests.server_helpers import work as work
 from tests.test_server_library_visibility import _library_files
+from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli.api import CancelToken
 from wgsextract_cli.api._server_bam import RemoveSourceParams, remove_source
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
@@ -38,6 +44,13 @@ from wgsextract_cli.server.job_history import JobHistoryPolicy
 from wgsextract_cli.server.job_record import Job, save_record
 
 pytestmark = [needs_htslib, pytest.mark.shared_fake_data]
+
+
+@pytest.fixture(autouse=True)
+def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    install_fast_server_workers(monkeypatch)
+    install_tool_version_cache(monkeypatch)
+    yield
 
 
 def test_1992_saved_conversion_matches_the_current_source_after_restart(
@@ -171,7 +184,9 @@ def test_1992_guided_convert_runs_offline_without_replacing_its_source(
         f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
     )
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=[other_ref, Path(f"{other_ref}.fai")])
+    worker = recorded_worker_command(
+        trace, online_only=[other_ref, Path(f"{other_ref}.fai")]
+    )
     with (
         scoped_config(config),
         _serve(tmp_path, [tmp_path], worker_command=worker) as client,
@@ -351,13 +366,17 @@ def _saved_library_result(
 
 
 @pytest.mark.parametrize(
-    ("op", "suffix", "multisample", "reusable"),
+    ("op", "suffix", "extra_params", "multisample", "reusable"),
     [
-        ("extract/y-mt-extract", ".bam", None, True),
-        ("consensus/dfasta", ".bam", None, True),
-        ("consensus/dfasta", ".g.vcf.gz", False, True),
-        ("consensus/dfasta", ".g.vcf.gz", True, False),
-        ("consensus/dfasta", ".g.vcf.gz", None, False),
+        ("reads/extract", ".bam", {"region": "ymt"}, None, True),
+        ("reads/extract", ".bam", {"region": "mt"}, None, False),
+        ("reads/extract", ".bam", {"region": "y"}, None, False),
+        ("reads/extract", ".bam", {"region": "chr1:1-100"}, None, False),
+        ("reads/extract", ".bam", {"literal_region": "ymt"}, None, False),
+        ("consensus/dfasta", ".bam", {}, None, True),
+        ("consensus/dfasta", ".g.vcf.gz", {}, False, True),
+        ("consensus/dfasta", ".g.vcf.gz", {}, True, False),
+        ("consensus/dfasta", ".g.vcf.gz", {}, None, False),
     ],
 )
 def test_2301_saved_genome_export_is_indexed_by_a_single_person_source(
@@ -365,13 +384,14 @@ def test_2301_saved_genome_export_is_indexed_by_a_single_person_source(
     work: Path,
     op: str,
     suffix: str,
+    extra_params: dict[str, str],
     multisample: bool | None,
     reusable: bool,
 ) -> None:
     original = work / f"source{suffix}"
     original.write_bytes(b"fixture input")
     exported = work / (
-        "source_Y_MT_T2T.bam" if op.startswith("extract/") else "source.dfna"
+        "source_Y_MT_T2T.bam" if op == "reads/extract" else "source.dfna"
     )
     exported.write_bytes(b"fixture output")
     job = _saved_library_result(
@@ -381,6 +401,7 @@ def test_2301_saved_genome_export_is_indexed_by_a_single_person_source(
         FileRecord.describe(exported, "output"),
         metrics={"vcf_multisample": multisample},
         input=str(original),
+        **extra_params,
     )
     with _serve(tmp_path, [work]) as http:
         status, listing = http.request(
@@ -388,6 +409,10 @@ def test_2301_saved_genome_export_is_indexed_by_a_single_person_source(
         )
         assert status == 200
         assert [row["id"] for row in listing["jobs"]] == ([job] if reusable else [])
+        if reusable and op == "reads/extract":
+            detail_status, detail = http.request("GET", f"/jobs/{job}")
+            assert detail_status == 200
+            assert detail.get("recipe_selector") == "ymt"
 
 
 @pytest.mark.parametrize(

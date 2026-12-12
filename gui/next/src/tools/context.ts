@@ -21,23 +21,16 @@ const alignmentInputs = new Set([
   "info/coverage-sample",
   "info/gene",
   "call/all",
-  "vcf/clair3",
   "call/cnv",
-  "vcf/deepvariant",
-  "vcf/freebayes",
-  "vcf/gatk",
+  "call/small",
   "call/impute",
   "call/phase",
   "call/sv",
   "reads/subset",
-  "extract/custom",
   "consensus/mt",
   "call/mt",
-  "extract/mt-bam",
   "extract/region",
-  "extract/unmapped",
-  "extract/y-mt-extract",
-  "extract/ydna-bam",
+  "reads/extract",
   "call/y",
   "bam/identify",
   "reads/index",
@@ -73,7 +66,6 @@ const variantInputs = new Set([
   "vcf/filter",
   "annotate/gerp",
   "annotate/gnomad",
-  "vcf/granite-qc",
   "vcf/index",
   "vcf/info",
   "vcf/merge",
@@ -88,10 +80,9 @@ const variantInputs = new Set([
   "consensus/apply",
   "vcf/trio",
   "vcf/unindex",
-  "vcf/variantqc",
   "lookup",
   "qc/vcf",
-  "repair/ftdna-vcf",
+  "vcf/repair",
   "health/pgs",
 ]);
 const mixedInputs = new Set([
@@ -126,8 +117,7 @@ export function sourceFormats(op: string, field: string): readonly string[] {
   if (op === "lineage/mt") return [...alignment, "VCF", "GVCF", ...dfasta];
   if (op === "lineage/y" || op === "lineage/y-private" || op === "ancestry/relate" || op === "report")
     return [...alignmentOrVariants, ...dfasta];
-  if (["consensus/mt", "call/mt", "extract/region", "extract/y-mt-extract"].includes(op))
-    return [...alignment, ...dfasta];
+  if (["consensus/mt", "call/mt", "extract/region", "reads/extract"].includes(op)) return [...alignment, ...dfasta];
   if (["ancestry/roh", "health/callability", "health/pgs", "health/pgx", "lookup"].includes(op))
     return [...variants, ...dfasta];
   if (op === "microarray") return [...alignmentOrVariants, ...dfasta];

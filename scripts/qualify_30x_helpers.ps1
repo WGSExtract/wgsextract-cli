@@ -248,7 +248,7 @@ function Invoke-GenomeQualification([string]$Part, [string]$InputBam, [string]$R
     # HG002 is known Male; chr22-only coverage cannot infer sex. Apply the same declaration to both phases.
     Invoke-Wgse "${Part}_sex" @('sample', 'set', '--input', $Aligned, '--sex', 'Male')
     foreach ($Kind in @('snp', 'indel')) {
-        Invoke-Wgse "${Part}_$Kind" @('vcf', $Kind, '--input', $Aligned, '--ref', $Ref, '--ploidy', 'GRCh38',
+        Invoke-Wgse "${Part}_$Kind" @('call', 'small', '--variants', $Kind, '--input', $Aligned, '--ref', $Ref, '--ploidy', 'GRCh38',
             '--outdir', "$Work/$Kind", '--threads', "$Threads") -Outputs @("$Work/$Kind/*.vcf.gz")
         $Vcfs = @(Get-Item "$Work/$Kind/*.vcf.gz")
         if ($Vcfs.Count -ne 1) { throw "Expected one $Kind VCF, found $($Vcfs.Count)." }

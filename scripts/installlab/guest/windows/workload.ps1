@@ -29,7 +29,7 @@ W "bootstrap" @("ref", "bootstrap", "--ref", (Join-Path $Out "reference"))
 W "sample_sex" @("sample", "set", "--input", $BAM, "--sex", "Male")
 W "info" @("info", "--input", $BAM, "--ref", $REF, "--outdir", (Join-Path $Out "info"), "--detailed")
 W "info_cram" @("info", "--input", $CRAM, "--ref", $REF, "--outdir", (Join-Path $Out "info_cram"))
-W "mt_bam" @("extract", "mt-bam", "--input", $BAM, "--ref", $REF, "--outdir", (Join-Path $Out "mt_bam"))
+W "mt_bam" @("reads", "extract", "--region", "mt", "--input", $BAM, "--ref", $REF, "--outdir", (Join-Path $Out "mt_bam"))
 W "mito_vcf" @("call", "mt", "--input", $BAM, "--ref", $REF, "--outdir", (Join-Path $Out "mito_vcf"))
 W "mt_haplo" @("lineage", "mt", "--download", "--input", $BAM, "--ref", $REF, "--outdir", (Join-Path $Out "mt_haplo"))
 W "y_haplo" @("lineage", "y", "--download", "--input", $BAM, "--ref", $REF, "--outdir", (Join-Path $Out "y_haplo"))
@@ -40,13 +40,13 @@ foreach ($Cache in @("reference/yleaf", "reference/haplogrep3")) {
         Remove-Item -LiteralPath $CachePath -Recurse -Force
     }
 }
-W "snp" @("vcf", "snp", "--input", $BAM, "--ref", $REF, "--region", "20", "--ploidy", "2", "--outdir", (Join-Path $Out "snp"))
+W "snp" @("call", "small", "--input", $BAM, "--ref", $REF, "--region", "20", "--ploidy", "2", "--outdir", (Join-Path $Out "snp"))
 # HG00096 is male, but the mini genome has no chrX reads, so microarray refuses
 # Unknown-sex ploidy until the sex is declared (#975).
 W "sample_sex" @("sample", "set", "--input", $BAM, "--sex", "Male")
 # The 5x fixture uses the real confidence defaults; explain weak-site no-calls.
 W "microarray" @("microarray", "--input", $BAM, "--ref", $REF, "--ref-vcf-tab", $TARGETS, "--ploidy-file", (Join-Path (Split-Path $PSScriptRoot) "hg19-mini.ploidy.txt"), "--formats", "23andme_v5", "--call-reasons", "--outdir", (Join-Path $Out "microarray"))
 W "align" @("reads", "align", "--r1", $R1, "--r2", $R2, "--ref", $REF, "--outdir", (Join-Path $Out "align"))
-W "gatk" @("vcf", "gatk", "--input", $BAM, "--ref", $REF, "--region", "20:1-200000", "--outdir", (Join-Path $Out "gatk"))
+W "gatk" @("call", "small", "--caller", "gatk", "--input", $BAM, "--ref", $REF, "--region", "20:1-200000", "--outdir", (Join-Path $Out "gatk"))
 W "must_fail" @("info", "--input", (Join-Path $Data "does-not-exist.bam"), "--outdir", (Join-Path $Out "must_fail"))
 Write-Host "workload finished"

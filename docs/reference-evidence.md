@@ -14,10 +14,10 @@ default) because it costs time, memory and disk.
 
 | Caller | gVCF | Status |
 | --- | --- | --- |
-| `vcf snp`, `vcf indel` (bcftools) | `bcftools.g.vcf.gz` | available |
-| `vcf deepvariant` (Google's image, `wgse-deepvariant`, Parabricks) | `deepvariant.g.vcf.gz` | available |
-| `vcf gatk` (HaplotypeCaller on the CPU; not `--gpu` or `--scatter`) | `gatk.g.vcf.gz` | available |
-| `vcf clair3` (CPU and `--gpu`) | `clair3.g.vcf.gz` | available, about 2.4x slower on the CPU and 4.3x with `--gpu` |
+| `call small`, `call small --variants indel` (bcftools) | `bcftools.g.vcf.gz` | available |
+| `call small --caller deepvariant` (Google's image, `wgse-deepvariant`, Parabricks) | `deepvariant.g.vcf.gz` | available |
+| `call small --caller gatk` (HaplotypeCaller on the CPU; not `--gpu` or `--scatter`) | `gatk.g.vcf.gz` | available |
+| `call small --caller clair3` (CPU and `--gpu`) | `clair3.g.vcf.gz` | available, about 2.4x slower on the CPU and 4.3x with `--gpu` |
 
 `analyze` follows the `config.toml` setting: its SNP step writes the gVCF
 (its indel step doesn't repeat it), and a rerun repeats the SNP step when the
@@ -47,7 +47,7 @@ The gVCF's `##wgseReferenceEvidence` header (schema
 
 ## bcftools
 
-The gVCF comes from its own pileup of SNPs and indels together. `vcf snp`'s
+The gVCF comes from its own pileup of SNPs and indels together. `call small`'s
 SNP-only pileup can't be reused: it reports indel sites as reference (420 of
 3,007 GIAB truth variants in a 2 Mb test). Its blocks are grouped by minimum
 depth with bands `0,5,10,20`, the smallest of those tested, and carry no GQ,
@@ -60,7 +60,7 @@ depend on `--threads`.
 
 Measured on HG002 (35x Illumina, GRCh38) against GIAB v4.2.1:
 
-| Region | `vcf snp` | with the gVCF | gVCF + index |
+| Region | `call small` | with the gVCF | gVCF + index |
 | --- | --- | --- | --- |
 | chr20:10-12 Mb, 1 thread | 13.2 s | 24.4 s | 0.23 MB |
 | chr20, 2 threads | 240 s | 468 s | 7.8 MB (about 0.4 GB for a genome) |
@@ -202,7 +202,7 @@ one starting before the selection, such as a deletion whose REF reaches
 into it, is kept where it covers the selected bases, once. Bases the policy gives ploidy 0, such as
 a woman's chrY, aren't called and are recorded in `PloidyZero`.
 
-`vcf gatk`, `vcf clair3` and Parabricks DeepVariant keep no step journal:
+`call small --caller gatk`, `call small --caller clair3` and Parabricks DeepVariant keep no step journal:
 a rerun calls again, with or without the gVCF.
 
 ## Evidence states

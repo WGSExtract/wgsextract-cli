@@ -4,21 +4,27 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
+import zlib
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from scripts import ci_certify_inputs
 from scripts.ci_certify_inputs import check_reference_bytes, validate_reference
 from scripts.ci_certify_setup import prepare_reference
-from scripts.ci_reference_store import ReferenceStore
+from scripts.ci_reference_store import ReferenceStore, fingerprint
 from wgsextract_cli.core import constants
 from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.errors import WGSExtractError
+from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.microarray import targets
 from wgsextract_cli.core.ref_library import catalog
 
@@ -27,6 +33,35 @@ CI_POLICY = True
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32", reason="Unix certification library aliases"
 )
+
+
+def _bgzf_block(data: bytes) -> bytes:
+    compressor = zlib.compressobj(
+        zlib.Z_DEFAULT_COMPRESSION, zlib.DEFLATED, -zlib.MAX_WBITS
+    )
+    compressed = compressor.compress(data) + compressor.flush()
+    bsize = 18 + len(compressed) + 8 - 1
+    header = (
+        b"\x1f\x8b\x08\x04"
+        + b"\x00\x00\x00\x00"
+        + b"\x00\xff"
+        + struct.pack("<H", 6)
+        + b"BC"
+        + struct.pack("<HH", 2, bsize)
+    )
+    trailer = struct.pack("<II", zlib.crc32(data) & 0xFFFFFFFF, len(data))
+    return header + compressed + trailer
+
+
+def _build_fixture_bgzf_fasta() -> tuple[bytes, bytes, bytes]:
+    block1 = b">tiny\nACGTACGT\n"
+    block2 = b">tiny2\nTGCATGCA\n"
+    b1 = _bgzf_block(block1)
+    b2 = _bgzf_block(block2)
+    fasta = b1 + b2 + _bgzf_block(b"")
+    fai = b"tiny\t8\t6\t8\t9\ntiny2\t8\t22\t8\t9\n"
+    gzi = struct.pack("<QQQ", 1, len(b1), len(block1))
+    return fasta, fai, gzi
 
 
 @pytest.fixture
@@ -52,7 +87,7 @@ def shared_reference(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Referen
     (tmp_path / "primary/.git/info/exclude").write_text(
         "/reference\n", encoding="utf-8"
     )
-    fasta = b">tiny\nACGTACGT\n"
+    fasta, fai, gzi = _build_fixture_bgzf_fasta()
     monkeypatch.setattr(
         catalog,
         "get_available_genomes",
@@ -85,8 +120,8 @@ def shared_reference(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Referen
     (store.library / "support.txt").write_bytes(data)
     (store.library / targets.HG19_TO_HG38_CHAIN.name).write_bytes(data)
     (store.library / "genomes/hs38.fa.gz").write_bytes(fasta)
-    for suffix in ("fai", "gzi"):
-        (store.library / f"genomes/hs38.fa.gz.{suffix}").write_bytes(data)
+    (store.library / "genomes/hs38.fa.gz.fai").write_bytes(fai)
+    (store.library / "genomes/hs38.fa.gz.gzi").write_bytes(gzi)
     store.record_verified(
         check_reference_bytes(store.library, store.version, shared=True)
     )
@@ -209,3 +244,326 @@ def test_1637_legacy_certification_validates_the_worktree_reference(
     (legacy / "genomes" / "hs38.fa.gz").unlink()
     with pytest.raises(ValueError, match="missing or corrupt"):
         validate_reference()
+
+
+def _shift_receipt_device(
+    store: ReferenceStore, delta: int = -7
+) -> dict[str, list[int]]:
+    receipt: dict[str, list[int]] = json.loads(
+        store.receipt.read_text(encoding="utf-8")
+    )
+    shifted = {name: [stamp[0] + delta, *stamp[1:]] for name, stamp in receipt.items()}
+    store.receipt.write_text(json.dumps(shifted), encoding="utf-8")
+    return shifted
+
+
+def test_2620_device_only_change_reverifies_and_updates_receipt(
+    shared_reference: ReferenceStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = shared_reference
+    original = json.loads(store.receipt.read_text(encoding="utf-8"))
+
+    _shift_receipt_device(store)
+    assert not store.verified()
+    validate_reference()
+    assert store.verified()
+    assert json.loads(store.receipt.read_text(encoding="utf-8")) == original
+
+    _shift_receipt_device(store)
+    assert not store.verified()
+    monkeypatch.chdir(Path.cwd().parent / "second")
+    prepare_reference(download=False)
+    assert store.verified()
+    assert json.loads(store.receipt.read_text(encoding="utf-8")) == original
+    assert (Path.cwd() / "reference").resolve() == store.library
+
+
+def test_2620_device_change_with_tampered_bytes_fails_closed(
+    shared_reference: ReferenceStore,
+) -> None:
+    store = shared_reference
+    support = store.library / "support.txt"
+    support.write_bytes(b"tamperd\n")
+    tampered_stamp = fingerprint(support, store.version)
+
+    receipt: dict[str, list[int]] = json.loads(
+        store.receipt.read_text(encoding="utf-8")
+    )
+    receipt["library/support.txt"] = tampered_stamp
+    shifted = {name: [stamp[0] - 7, *stamp[1:]] for name, stamp in receipt.items()}
+    before = json.dumps(shifted)
+    store.receipt.write_text(before, encoding="utf-8")
+
+    with pytest.raises(ValueError, match="unverified"):
+        validate_reference()
+    for download in (False, True):
+        with pytest.raises(ValueError, match="Verified inputs changed"):
+            prepare_reference(download=download)
+    assert store.receipt.read_text(encoding="utf-8") == before
+    assert not store.verified()
+
+
+@pytest.mark.parametrize(
+    ("field", "index"),
+    [("ino", 1), ("size", 2), ("mtime_ns", 3), ("ctime_ns", 4)],
+)
+def test_2620_non_device_metadata_change_fails_closed(
+    shared_reference: ReferenceStore, field: str, index: int
+) -> None:
+    store = shared_reference
+    shifted = _shift_receipt_device(store)
+    shifted["library/support.txt"][index] += 1
+    before = json.dumps(shifted)
+    store.receipt.write_text(before, encoding="utf-8")
+
+    with pytest.raises(ValueError, match="unverified"):
+        validate_reference()
+    with pytest.raises(ValueError, match="Verified inputs changed"):
+        prepare_reference(download=False)
+    assert store.receipt.read_text(encoding="utf-8") == before, field
+    assert not store.verified()
+
+
+def test_2620_inconsistent_single_file_device_change_fails_closed(
+    shared_reference: ReferenceStore,
+) -> None:
+    store = shared_reference
+    receipt: dict[str, list[int]] = json.loads(
+        store.receipt.read_text(encoding="utf-8")
+    )
+    receipt["library/genomes/hs38.fa.gz.gzi"][0] -= 7
+    before = json.dumps(receipt)
+    store.receipt.write_text(before, encoding="utf-8")
+
+    with pytest.raises(ValueError, match="unverified"):
+        validate_reference()
+    with pytest.raises(ValueError, match="Verified inputs changed"):
+        prepare_reference(download=False)
+    assert store.receipt.read_text(encoding="utf-8") == before
+    assert not store.verified()
+
+
+@pytest.mark.parametrize("suffix", ["fai", "gzi"])
+def test_2620_device_change_with_tampered_index_fails_closed(
+    shared_reference: ReferenceStore, suffix: str
+) -> None:
+    store = shared_reference
+    index = store.library / f"genomes/hs38.fa.gz.{suffix}"
+    original_bytes = bytearray(index.read_bytes())
+    original_bytes[-1] ^= 0x01
+    index.write_bytes(bytes(original_bytes))
+    tampered_stamp = fingerprint(index, store.version)
+
+    receipt: dict[str, list[int]] = json.loads(
+        store.receipt.read_text(encoding="utf-8")
+    )
+    receipt[f"library/genomes/hs38.fa.gz.{suffix}"] = tampered_stamp
+    shifted = {name: [stamp[0] - 7, *stamp[1:]] for name, stamp in receipt.items()}
+    before = json.dumps(shifted)
+    store.receipt.write_text(before, encoding="utf-8")
+
+    with pytest.raises(ValueError, match="unverified"):
+        validate_reference()
+    for download in (False, True):
+        with pytest.raises(ValueError, match="Verified inputs changed"):
+            prepare_reference(download=download)
+    assert store.receipt.read_text(encoding="utf-8") == before
+    assert not store.verified()
+
+
+def test_2620_concurrent_recovery_accepts_newly_published_receipt(
+    shared_reference: ReferenceStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = shared_reference
+    original = json.loads(store.receipt.read_text(encoding="utf-8"))
+    _shift_receipt_device(store)
+    assert not store.verified()
+
+    rehash_calls = 0
+    real_check = ci_certify_inputs.check_reference_bytes
+
+    def counting_check(
+        root: Path, retained: Path, *, shared: bool = False
+    ) -> dict[Path, list[int]]:
+        nonlocal rehash_calls
+        rehash_calls += 1
+        return real_check(root, retained, shared=shared)
+
+    monkeypatch.setattr(ci_certify_inputs, "check_reference_bytes", counting_check)
+
+    real_verified = ReferenceStore.verified
+    published = False
+
+    def publish_after_first_miss(self: ReferenceStore) -> bool:
+        nonlocal published
+        result = real_verified(self)
+        if not result and not published:
+            published = True
+            validate_reference()
+            assert real_verified(self)
+        return result
+
+    monkeypatch.setattr(ReferenceStore, "verified", publish_after_first_miss)
+
+    validate_reference()
+    assert published
+    assert rehash_calls == 1
+    assert real_verified(store)
+    assert json.loads(store.receipt.read_text(encoding="utf-8")) == original
+
+
+def test_2620_lock_contention_preserves_diagnostic(
+    shared_reference: ReferenceStore,
+) -> None:
+    store = shared_reference
+    _shift_receipt_device(store)
+    assert not store.verified()
+
+    with exclusive_lock(store.version / "setup", timeout=5):
+        with pytest.raises(WGSExtractError, match="Timed out waiting for lock") as info:
+            validate_reference(lock_timeout=0.05)
+        assert "retry" in str(info.value).lower()
+        assert "unverified" not in str(info.value).lower()
+
+    validate_reference()
+    assert store.verified()
+
+
+@pytest.mark.parametrize("suffix", ["fai", "gzi"])
+def test_2620_oversized_sidecar_is_rejected_without_unbounded_read(
+    shared_reference: ReferenceStore, suffix: str
+) -> None:
+    store = shared_reference
+    index = store.library / f"genomes/hs38.fa.gz.{suffix}"
+    original_bytes = index.read_bytes()
+    with index.open("wb") as stream:
+        stream.write(original_bytes)
+        stream.truncate(64 * 1024 * 1024)
+
+    with pytest.raises(ValueError, match="corrupt or does not match"):
+        check_reference_bytes(store.library, store.version, shared=True)
+
+    receipt: dict[str, list[int]] = json.loads(
+        store.receipt.read_text(encoding="utf-8")
+    )
+    receipt[f"library/genomes/hs38.fa.gz.{suffix}"] = fingerprint(index, store.version)
+    shifted = {name: [stamp[0] - 7, *stamp[1:]] for name, stamp in receipt.items()}
+    before = json.dumps(shifted)
+    store.receipt.write_text(before, encoding="utf-8")
+
+    with pytest.raises(ValueError, match="unverified"):
+        validate_reference()
+    assert store.receipt.read_text(encoding="utf-8") == before
+    assert not store.verified()
+
+
+def _write_bgzf_blocks(path: Path, blocks: list[bytes]) -> Path:
+    path.write_bytes(
+        b"".join(_bgzf_block(chunk) for chunk in blocks) + _bgzf_block(b"")
+    )
+    return path
+
+
+def test_2620_bgzf_fasta_indexes_split_lines_crlf_and_short_final_line(
+    tmp_path: Path,
+) -> None:
+    # LF FASTA with lines split across BGZF blocks, full-line fast-path blocks,
+    # and a valid short final sequence line.
+    lf_blocks = [
+        b">chr1 desc\nACGT\nAC",
+        b"GT\nACGT\nACGT\n",
+        b"ACGT\nACGT\nAC\n>chr2\nTTGG\n",
+        b"TTGG\nT\n",
+    ]
+    lf_fasta = _write_bgzf_blocks(tmp_path / "split_lf.fa.gz", lf_blocks)
+    fai, gzi = ci_certify_inputs.expected_bgzf_fasta_indexes(lf_fasta)
+    assert fai == b"chr1\t26\t11\t4\t5\nchr2\t9\t50\t4\t5\n"
+    assert struct.unpack("<Q", gzi[:8])[0] == len(lf_blocks) - 1
+
+    # Consistent CRLF FASTA with a CRLF terminator split across blocks and a
+    # short final line.
+    crlf_blocks = [
+        b">chr1\r\nACGT\r",
+        b"\nACGT\r\nACGT\r\n",
+        b"ACGT\r\nAC\r\n>chr2\r\nTT\r\n",
+    ]
+    crlf_fasta = _write_bgzf_blocks(tmp_path / "split_crlf.fa.gz", crlf_blocks)
+    crlf_fai, crlf_gzi = ci_certify_inputs.expected_bgzf_fasta_indexes(crlf_fasta)
+    assert crlf_fai == b"chr1\t18\t7\t4\t6\nchr2\t2\t42\t2\t4\n"
+    assert struct.unpack("<Q", crlf_gzi[:8])[0] == len(crlf_blocks) - 1
+
+
+@pytest.mark.parametrize(
+    ("label", "blocks"),
+    [
+        ("short_middle_same_block", [b">a\nACGT\nAC\nACGT\n"]),
+        ("short_middle_across_blocks", [b">a\nACGT\nAC\n", b"ACGT\n"]),
+        ("short_middle_split_across_blocks", [b">a\nACGT\nA", b"C\nACGT\n"]),
+        ("long_second_line", [b">a\nAC\nACGT\n"]),
+        ("inconsistent_lf_then_crlf", [b">a\nACGT\nACGT\r\n"]),
+        ("inconsistent_crlf_then_lf", [b">a\r\nACGT\r\nACGT\n"]),
+        ("inconsistent_crlf_then_short_lf", [b">a\r\nACGT\r\nAC\n"]),
+        ("inconsistent_header_lf_seq_crlf", [b">a\nACGT\r\nAC\r\n"]),
+        ("inconsistent_eol_in_fast_block", [b">a\nACGT\n", b"ACGT\nACG\r\n"]),
+        ("trailing_space", [b">a\nACGT \nACGT\n"]),
+        ("trailing_space_in_fast_block", [b">a\nACGT\n", b"ACGT\nACG \n"]),
+        ("trailing_tab", [b">a\nACGT\t\nACGT\n"]),
+        ("internal_space", [b">a\nAC GT\nACGT\n"]),
+        ("bare_cr_in_sequence", [b">a\nAC\rGT\nACGT\n"]),
+        ("empty_sequence_line", [b">a\nACGT\n\nACGT\n"]),
+    ],
+)
+def test_2620_bgzf_fasta_indexes_rejects_malformed_lines(
+    tmp_path: Path, label: str, blocks: list[bytes]
+) -> None:
+    fasta = _write_bgzf_blocks(tmp_path / f"{label}.fa.gz", blocks)
+    with pytest.raises(ValueError):
+        ci_certify_inputs.expected_bgzf_fasta_indexes(fasta)
+
+
+@pytest.mark.parametrize(
+    ("label", "blocks"),
+    [
+        (
+            "lf_split_and_fast_path",
+            [
+                b">chr1 some comment\nACGTACGT\nACGT",
+                b"ACGT\nACGTACGT\nACGTACGT\n",
+                b"ACGTACGT\nACGTACGT\nACG\n>chr2\nTTGGTTGG\nTTGG\n",
+            ],
+        ),
+        (
+            "crlf_split_and_fast_path",
+            [
+                b">chr1\r\nACGTACGT\r",
+                b"\nACGTACGT\r\nACGTACGT\r\n",
+                b"ACGTACGT\r\nACGT\r\n>chr2\r\nTTGG\r\nTT\r\n",
+            ],
+        ),
+    ],
+)
+def test_2620_bgzf_fasta_indexes_matches_samtools_faidx(
+    tmp_path: Path, label: str, blocks: list[bytes]
+) -> None:
+    samtools = shutil.which("samtools")
+    if samtools is None:
+        pytest.skip("samtools not installed")
+    fasta = _write_bgzf_blocks(tmp_path / f"{label}.fa.gz", blocks)
+    samtools_fai = tmp_path / f"{label}.samtools.fai"
+    samtools_gzi = tmp_path / f"{label}.samtools.gzi"
+    subprocess.run(
+        [
+            samtools,
+            "faidx",
+            "--fai-idx",
+            str(samtools_fai),
+            "--gzi-idx",
+            str(samtools_gzi),
+            str(fasta),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    actual_fai, actual_gzi = ci_certify_inputs.expected_bgzf_fasta_indexes(fasta)
+    assert actual_fai == samtools_fai.read_bytes()
+    assert actual_gzi == samtools_gzi.read_bytes()

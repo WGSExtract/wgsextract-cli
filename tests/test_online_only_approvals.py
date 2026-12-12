@@ -30,7 +30,7 @@ from tests.test_online_only_files import (
 from tests.test_online_only_files_jobs import _write_bam_with_m5
 from tests.test_online_only_files_remaining import _write_download_manifest
 from wgsextract_cli import api
-from wgsextract_cli.api import VcfGraniteQcParams
+from wgsextract_cli.api import QcVcfParams
 from wgsextract_cli.core import (
     ancestry_reference,
     execution_context,
@@ -633,7 +633,7 @@ def test_2274_yfull_preflight_does_not_open_an_online_only_ref_fai(
 def test_2351_granite_qc_does_not_hash_an_online_only_library_fasta(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """vcf granite-qc names the library's FASTA for provenance only, so it
+    """qc vcf --engine granite names the library's FASTA for provenance only, so it
     doesn't read a managed online-only FASTA to verify its SHA-256."""
     genomes = tmp_path / "reflib" / "genomes"
     genomes.mkdir(parents=True)
@@ -662,8 +662,8 @@ def test_2351_granite_qc_does_not_hash_an_online_only_library_fasta(
     _offline(monkeypatch, fasta)
     attempts = _forbid_reads(monkeypatch, {fasta})
 
-    result = api.vcf.granite_qc(
-        VcfGraniteQcParams(vcf_input=vcf, outdir=tmp_path / "out")
+    result = api.qc.vcf(
+        QcVcfParams(engine="granite", vcf_input=vcf, outdir=tmp_path / "out")
     )
 
     reference = result.provenance.reference
@@ -676,7 +676,7 @@ def test_2351_y_mt_extract_t2t_discloses_the_online_only_t2t_reference(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Admission names the T2T CHM13 v2.0 FASTA and aligner index that
-    ``extract y-mt-extract --t2t`` realigns to when they are online-only, so
+    ``reads extract --region ymt --t2t`` realigns to when they are online-only, so
     the job asks first and the estimate warns rather than calling the FASTA
     unindexable."""
     genomes = tmp_path / "reflib" / "genomes"
@@ -694,16 +694,19 @@ def test_2351_y_mt_extract_t2t_discloses_the_online_only_t2t_reference(
     _use_library(tmp_path, monkeypatch, tmp_path / "reflib")
     _offline(monkeypatch, t2t, bwt)
     attempts = _forbid_reads(monkeypatch, {t2t, bwt})
-    params = {"input": str(bam), "t2t": True, "outdir": str(tmp_path / "out")}
+    params = {
+        "region": "ymt",
+        "input": str(bam),
+        "t2t": True,
+        "outdir": str(tmp_path / "out"),
+    }
     guard = PathGuard([tmp_path])
     manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
     try:
-        submission = manager.prepare_submission(
-            find("extract/y-mt-extract"), params, guard
-        )
-        rows = estimate(
-            {"op": "extract/y-mt-extract", "params": params}, guard, manager
-        )["diagnostics"]
+        submission = manager.prepare_submission(find("reads/extract"), params, guard)
+        rows = estimate({"op": "reads/extract", "params": params}, guard, manager)[
+            "diagnostics"
+        ]
     finally:
         manager.shutdown()
 

@@ -269,8 +269,8 @@ FORMAT/GQ, and its alt read fraction only from AD with FORMAT/DP (or a per-ALT
 VAF/AF); otherwise they are `gq_unknown` and `allele_balance_unknown`, which
 cap it at `moderate` rather than wrongly making it `low`. On HG002 chr20, the
 641 multiallelic bcftools calls were 98.4% correct; judged on the split
-evidence, 523 of them would have been `low`. `wgsextract vcf snp` and
-`vcf indel` write FORMAT/AD and FORMAT/DP, so their split calls keep their
+evidence, 523 of them would have been `low`. `wgsextract call small` and
+`call small --variants indel` write FORMAT/AD and FORMAT/DP, so their split calls keep their
 allele balance.
 
 Change the depth and genotype-quality thresholds for every run in
@@ -385,10 +385,10 @@ Ryzen 5350GE.
 
 | Caller | SNP precision | SNP recall | SNP F1 | Indel precision | Indel recall | Indel F1 | Time |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `vcf snp` + `vcf indel` (bcftools) | 0.974 | 0.993 | 0.984 | 0.949 | 0.949 | 0.949 | 6 min |
-| `vcf freebayes` | 0.976 | 0.995 | 0.985 | 0.970 | 0.966 | 0.968 | 9.5 min |
-| `vcf gatk` | 0.991 | 0.994 | 0.993 | 0.993 | 0.991 | 0.992 | 21 min |
-| `vcf deepvariant` | 0.999 | 0.995 | **0.997** | 0.998 | 0.994 | **0.996** | 18.5 min |
+| `call small` + `call small --variants indel` (bcftools) | 0.974 | 0.993 | 0.984 | 0.949 | 0.949 | 0.949 | 6 min |
+| `call small --caller freebayes` | 0.976 | 0.995 | 0.985 | 0.970 | 0.966 | 0.968 | 9.5 min |
+| `call small --caller gatk` | 0.991 | 0.994 | 0.993 | 0.993 | 0.991 | 0.992 | 21 min |
+| `call small --caller deepvariant` | 0.999 | 0.995 | **0.997** | 0.998 | 0.994 | **0.996** | 18.5 min |
 
 **Ultima:** no GIAB truth exists for an Ultima sample with public reads.
 Instead, HG008-N-D's Ultima GIAB CRAM was downsampled to ~30x, realigned
@@ -410,7 +410,7 @@ prefer DeepVariant for them. See [flow-aware calling](variants.md#ultima-reads).
 
 ### Ultima GATK scatter
 
-`vcf gatk --scatter` optionally runs independent flow-aware HaplotypeCaller
+`call small --caller gatk --scatter` optionally runs independent flow-aware HaplotypeCaller
 processes over nonoverlapping intervals, gathering in reference order.
 It is **off by default**: annotations/genotypes can differ far from boundaries,
 because processes reset random state (annotation jitter, read downsampling)
@@ -430,7 +430,7 @@ preparation; this was neither a controlled throughput benchmark nor an
 accuracy comparison. A separate 200 kb realigned-read smoke was byte-identical
 across 395 decoded records, but slower scattered due to startup.
 
-## Opt-in BAQ in `vcf snp` and `vcf indel`
+## Opt-in BAQ in `call small` and `call small --variants indel`
 
 By default, both commands keep BAQ (base alignment quality) **off**
 (`bcftools mpileup -B`), preserving existing calls and runtime. `--baq`
@@ -470,9 +470,9 @@ step keys, so changing `baq` reruns SNP and indel calling on resume.
 With BAQ off, the commands stay identical to those from before this option,
 so existing default-setting journals resume without redoing completed calls.
 
-## The calling prior in `vcf snp` and `vcf indel`
+## The calling prior in `call small` and `call small --variants indel`
 
-`vcf snp` and `vcf indel` run `bcftools call -m` with a flat prior (`-P 0`)
+`call small` and `call small --variants indel` run `bcftools call -m` with a flat prior (`-P 0`)
 instead of bcftools' default variant prior of 1.1e-3, so they keep more
 low-QUAL calls. On HG002 chr20 and chr22 (Illumina 35x, scored by hap.py with
 vcfeval against GIAB v4.2.1 inside its confident regions;

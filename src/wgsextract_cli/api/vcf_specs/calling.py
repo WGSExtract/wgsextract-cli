@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from pathlib import Path
+from typing import TypeAlias
 
-from wgsextract_cli.api._params import Params, param
+from wgsextract_cli.api._params import Params, param, param_fields
 from wgsextract_cli.api._shared import (
     depth_param,
     dry_run_param,
@@ -55,21 +56,14 @@ class _SmallVariantParams(Params):
     )
     parallel: bool | None = param(
         None,
-        help="Call contigs in parallel with up to --threads workers (default: on "
-        "with --threads above 1). SNP calling recalls the stretches with sites "
-        "deeper than 255 reads in one stream, because bcftools subsamples them "
-        "with one random stream per process, so the calls match a single stream.",
+        help="Use contig workers (default: on above 1 thread). "
+        "Recall SNP sites above 255 reads in one stream.",
         action="boolean_optional",
     )
     baq: bool | None = param(
         None,
-        help="Enable heuristic base alignment quality (BAQ) in bcftools mpileup "
-        "(slower; may reduce low-depth recall). Default: config baq, else off.",
-        doc="Omit mpileup -B for both variant calls and optional reference "
-        "evidence. This is heuristic BAQ, not full BAQ (-D) or redo BAQ (-E). "
-        "Ultima input is rejected because its profile disables BAQ. "
-        "Requires bcftools 1.13 or newer. None uses config baq, else off. "
-        "See docs/variant-confidence.md.",
+        help="Use heuristic BAQ (bcftools 1.13+, not Ultima). "
+        "May reduce low-depth recall. Default: off unless configured.",
         action="boolean_optional",
         config_key="baq",
     )
@@ -79,9 +73,7 @@ class _SmallVariantParams(Params):
     )
     mimalloc: str | None = param(
         None,
-        help="Apple Silicon: bcftools uses wgse-mimalloc if installed (auto) or "
-        "not (off). Default: config mimalloc, else auto.",
-        doc="auto: bcftools uses wgse-mimalloc on Apple Silicon if installed.",
+        help="Apple Silicon: use wgse-mimalloc if installed (auto) or skip it (off).",
         choices=MIMALLOC_SETTINGS,
         config_key="mimalloc",
     )
@@ -102,14 +94,14 @@ class VcfSnpParams(_SmallVariantParams):
     A file or folder name alone does not select a ploidy table.
     """
 
-    COMMAND = "vcf snp"
+    COMMAND = "call small"
 
 
 @dataclass(frozen=True, kw_only=True)
 class VcfIndelParams(_SmallVariantParams):
     """Call indels from a BAM/CRAM into ``indels.vcf.gz``; ploidy as for SNPs."""
 
-    COMMAND = "vcf indel"
+    COMMAND = "call small"
 
 
 DEEPVARIANT_STEPS = (
@@ -247,8 +239,8 @@ def _call_types_arg(text: str) -> str:
 @dataclass(frozen=True, kw_only=True)
 class CallAllParams(_CallerParams):
     """Call the chosen variant types in one run, each into the file its own
-    command writes: ``snps.vcf.gz`` (``vcf snp``), ``indels.vcf.gz``
-    (``vcf indel``), the SV caller's VCF (``call sv``) and ``cnv.vcf.gz``
+    command writes: ``snps.vcf.gz`` (``call small``), ``indels.vcf.gz``
+    (``call small --variants indel``), the SV caller's VCF (``call sv``) and ``cnv.vcf.gz``
     (``call cnv``). With ``reference_evidence`` gvcf, SNPs and indels go into
     ``bcftools.g.vcf.gz`` alone. ``merge`` joins the parts, by position, into
     ``variants.vcf.gz`` (``variants.g.vcf.gz`` with the gVCF, or
@@ -285,7 +277,7 @@ class CallAllParams(_CallerParams):
         config_key="reference_evidence",
     )
     ploidy: str | None = param(
-        None, help="SNP and indel ploidy name or value, as for vcf snp."
+        None, help="SNP and indel ploidy name or value, as for call small."
     )
     cnv_ploidy: int | None = param(
         None, help="CNV baseline ploidy, as call cnv's --ploidy (default: 2)."
@@ -324,7 +316,7 @@ class CallAllParams(_CallerParams):
 class VcfFreebayesParams(_CallerParams):
     """Call small variants with FreeBayes into ``freebayes.vcf.gz``."""
 
-    COMMAND = "vcf freebayes"
+    COMMAND = "call small"
 
     region: str | None = param(
         None,
@@ -340,7 +332,7 @@ class VcfGatkParams(_CallerParams):
     """Call small variants with GATK HaplotypeCaller into ``gatk.vcf.gz``
     (flow mode for Ultima reads), or with Parabricks on a GPU."""
 
-    COMMAND = "vcf gatk"
+    COMMAND = "call small"
 
     region: str | None = param(
         None,
@@ -351,10 +343,8 @@ class VcfGatkParams(_CallerParams):
     )
     scatter: bool = param(
         False,
-        help="Opt-in Ultima flow-mode interval scattering, bounded by --threads "
-        "and available RAM (6 GiB per worker, 4 GiB Java heap). "
-        "Can change genotypes/annotations away from interval boundaries; "
-        "default: one unscattered process.",
+        help="Opt in to GATK Ultima flow-mode interval scattering. Can change "
+        "genotypes and annotations; limited by threads and RAM (6 GiB per worker).",
         action="store_true",
     )
     gpu: bool = param(
@@ -366,17 +356,13 @@ class VcfGatkParams(_CallerParams):
     pair_hmm_cuda: Path | None = param(
         None,
         local_only=True,
-        help="Experimental Linux x86-64 CUDA PairHMM sidecar jar for GATK "
-        "4.6.2.0, with GKL CPU fallback. Opt-in; not Parabricks. "
-        "See native/pairhmm/README.md. Not with --gpu or --scatter.",
+        help="Opt in to GATK 4.6.2.0 CUDA PairHMM on Linux x86-64. Not with --gpu or --scatter.",
         path="file",
     )
     pair_hmm_neon: Path | None = param(
         None,
         local_only=True,
-        help="Experimental Apple Silicon double-precision NEON PairHMM sidecar jar for GATK "
-        "4.6.2.0, with Java fallback. Opt-in; not Parabricks. "
-        "See packaging/arm64/gkl/README.md. Not with --gpu or --scatter.",
+        help="Opt in to GATK 4.6.2.0 NEON PairHMM on Apple Silicon. Not with --gpu or --scatter.",
         path="file",
     )
     no_gpu_memory_check: bool = no_gpu_memory_check_param()
@@ -411,7 +397,7 @@ class VcfDeepvariantParams(_CallerParams):
     Google's ULTIMA GPU image runs the stages with call_variants on the GPU.
     """
 
-    COMMAND = "vcf deepvariant"
+    COMMAND = "call small"
 
     region: str | None = param(
         None,
@@ -426,15 +412,13 @@ class VcfDeepvariantParams(_CallerParams):
     )
     model_type: str | None = param(
         None,
-        help="DeepVariant model type (default: ONT_R104 for detected ONT, "
-        "ULTIMA for Ultima reads with their flow tags, else WGS). "
-        "ONT_R104 supports R10.4.1 only and requires x86-64; "
-        "Linux ARM64 supports WGS only. Use PACBIO for PacBio HiFi/CCS alignments.",
+        help="DeepVariant model: ONT_R104 for R10.4.1 on x86-64, ULTIMA for flow-tagged "
+        "reads, PACBIO for HiFi/CCS. Default: detect ONT/Ultima, else WGS; Linux ARM64 is WGS only.",
         choices=DEEPVARIANT_MODELS,
     )
     ont: bool = param(
         False,
-        help="Alias for --model-type ONT_R104 (R10.4.1 only; x86-64).",
+        help="Alias for ONT_R104 (R10.4.1, x86-64).",
         action="store_true",
     )
     pacbio: bool = param(
@@ -454,7 +438,7 @@ class VcfDeepvariantParams(_CallerParams):
     )
     direct_cram31: bool = param(
         False,
-        help="Experimental: skip staging. Unsafe with default x86-64 images.",
+        help="Skip CRAM staging; unsafe with default x86-64 images.",
         action="store_true",
     )
     gpu: bool = param(
@@ -480,7 +464,7 @@ class VcfClair3Params(_CallerParams):
     """Call small variants in Nanopore reads with Clair3 into
     ``clair3.vcf.gz``."""
 
-    COMMAND = "vcf clair3"
+    COMMAND = "call small"
 
     region: str | None = param(
         None,
@@ -490,9 +474,8 @@ class VcfClair3Params(_CallerParams):
     )
     model: str | None = param(
         None,
-        help="Clair3 model directory, or the name of a bundled model, matching the "
-        "reads' basecaller (e.g. r1041_e82_400bps_sup_v500). Overrides config "
-        "clair3_model; default: chosen from the basecaller metadata.",
+        help="Clair3 model for the reads' basecaller. "
+        "Overrides clair3_model; default: detect from reads.",
         metavar="NAME|DIR",
         may_name_file=True,
     )
@@ -507,6 +490,102 @@ class VcfClair3Params(_CallerParams):
     reference_evidence: str | None = reference_evidence_param(
         "clair3.g.vcf.gz", "~2.4x the time on a CPU, ~4.3x on CUDA; MPS varies"
     )
+
+
+SMALL_CALLERS = ("bcftools", "freebayes", "gatk", "deepvariant", "clair3")
+SmallCallerParams: TypeAlias = (
+    VcfSnpParams
+    | VcfIndelParams
+    | VcfFreebayesParams
+    | VcfGatkParams
+    | VcfDeepvariantParams
+    | VcfClair3Params
+)
+
+
+def _small_region_items(params: CallSmallParams, text: str) -> list[str]:
+    if params.caller == "deepvariant":
+        return _deepvariant_items(params, text)
+    if params.caller == "bcftools":
+        return [text]
+    return _comma_items(params, text)
+
+
+@dataclass(frozen=True, kw_only=True)
+class CallSmallParams(
+    VcfClair3Params,
+    VcfDeepvariantParams,
+    VcfGatkParams,
+    VcfFreebayesParams,
+    _SmallVariantParams,
+):
+    """Write indexed small-variant calls from a BAM or CRAM. bcftools calls
+    SNPs or indels; other callers write both types."""
+
+    COMMAND = "call small"
+
+    caller: str = param("bcftools", help="Small-variant caller.", choices=SMALL_CALLERS)
+    variants: str | None = param(
+        None,
+        help="bcftools only: call snp (default) or indel.",
+        choices=("snp", "indel"),
+    )
+    region: str | None = param(
+        None,
+        help="Region; BED and lists depend on the caller.",
+        flags=("-r", "--region"),
+        splits=_small_region_items,
+    )
+    gpu: bool = param(
+        False,
+        help="GPU calling (GATK, DeepVariant or Clair3).",
+        action="store_true",
+    )
+    reference_evidence: str | None = reference_evidence_param(
+        "a gVCF", "not with FreeBayes"
+    )
+
+    @property
+    def caller_kind(self) -> str:
+        return self.variants or "snp" if self.caller == "bcftools" else self.caller
+
+    def backend_params(self) -> SmallCallerParams:
+        cls: type[SmallCallerParams] = {
+            "snp": VcfSnpParams,
+            "indel": VcfIndelParams,
+            "freebayes": VcfFreebayesParams,
+            "gatk": VcfGatkParams,
+            "deepvariant": VcfDeepvariantParams,
+            "clair3": VcfClair3Params,
+        }[self.caller_kind]
+        names = {field.name for field in fields(cls)}
+        result = cls(**{name: getattr(self, name) for name in names})
+        object.__setattr__(
+            result, "_config_default_fields", self._config_default_fields & names
+        )
+        return result
+
+    def preflight(self) -> None:
+        backend = self.backend_params()
+        names = {field.name for field in fields(backend)}
+        for item in param_fields(type(self)):
+            if (
+                item.name in names
+                or item.name == "caller"
+                or not self.explicitly_set(item.name)
+            ):
+                continue
+            value = getattr(self, item.name)
+            if (
+                value is not None
+                and value is not False
+                and not (self.caller == "bcftools" and item.name == "variants")
+                and not (item.name == "reference_evidence" and value == "none")
+            ):
+                raise UsageError(
+                    f"{item.flags[0]} does not apply to --caller {self.caller}."
+                )
+        backend.preflight()
 
 
 PHASERS = ("whatshap", "longphase")

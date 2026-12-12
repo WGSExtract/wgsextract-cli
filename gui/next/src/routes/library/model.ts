@@ -130,7 +130,7 @@ export function canMakeYfull(file: GenomeFile) {
     !file.compressed_copy_id &&
     !fileIssue(file) &&
     (file.tag === "BAM" || !referenceIssue(file)) &&
-    compatibleFile(file, "extract/y-mt-extract", "input")
+    compatibleFile(file, "reads/extract", "input")
   );
 }
 

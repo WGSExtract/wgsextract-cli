@@ -11,7 +11,6 @@ from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
-from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api.vcf_specs.calling import VcfDeepvariantParams
 from wgsextract_cli.core import native_deepvariant
 from wgsextract_cli.core.alignment.cram_staging import cram_version
@@ -463,7 +462,7 @@ def _native_model(path: str, model_type: str, checkpoint: str | None) -> bool:
 
 
 def run_deepvariant(params: VcfDeepvariantParams) -> None:
-    """``vcf deepvariant``: DeepVariant into ``deepvariant.vcf.gz``, in
+    """``call small --caller deepvariant``: DeepVariant into ``deepvariant.vcf.gz``, in
     resumable stages, or Parabricks."""
     require_native_tool("run_deepvariant")
     batch_size = params.batch_size
@@ -813,6 +812,3 @@ def run_deepvariant(params: VcfDeepvariantParams) -> None:
         record_variants(out_vcf, "variants", warn_if_no_variants(out_vcf, ref, region))
         if out_gvcf:
             record_gvcf(out_gvcf)
-
-
-cmd_deepvariant = cli_handler(VcfDeepvariantParams, run_deepvariant)

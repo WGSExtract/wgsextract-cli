@@ -27,7 +27,14 @@
   import { estimateSummary } from "./estimates.ts";
   import type { Library } from "../library.ts";
   import { fieldType, type Draft, type Params } from "./schema.ts";
-  import { initialRecipeDrafts, recipeFor, resolveRows, type PresentedField, type RegionMode } from "./recipes.ts";
+  import {
+    initialRecipeDrafts,
+    readExtractPreset,
+    recipeFor,
+    resolveRows,
+    type PresentedField,
+    type RegionMode,
+  } from "./recipes.ts";
   import { referenceText } from "../references/strings.ts";
   import TrioSources from "./TrioSources.svelte";
   import RecipeRegion from "./RecipeRegion.svelte";
@@ -71,6 +78,7 @@
     file,
     linkedFiles,
     repair,
+    selector,
     moreLabel,
     onEdited,
     onSubmitted,
@@ -81,6 +89,7 @@
     person: string | null;
     file: string | null;
     repair: string | null;
+    selector?: string | null;
     jobsApi: JobsApi;
     linkedFiles?: string[];
     moreLabel?: string;
@@ -134,13 +143,16 @@
   const moreOptions = $derived(moreLabel ?? recipe?.more ?? formText.moreOptions);
   const mode = $derived(operation && recipeMode(op, operation.params));
   const modeValue = $derived(selectedMode || (mode && activeMode(mode.options, drafts)));
-  const multi = $derived(operation && sourceRule(op, operation.params));
+  const multi = $derived(
+    (operation && (op !== "qc/vcf" || drafts.engine === "variantqc") && sourceRule(op, operation.params)) || undefined
+  );
   const familyOption = $derived(op === "ancestry/relate" && operation?.params.properties.pedigree_records);
   const requirePair = $derived(op === "ancestry/relate" && operation?.params.properties.require_pair);
   const family = $derived(libraryPedigree(library?.people ?? [], multiSelected));
   const inactive = $derived(inactiveFields(op, drafts));
   const hiddenFields = $derived(
     new Set([
+      ...(op === "reads/extract" && readExtractPreset(slug) ? ["region", "literal_region", "gene"] : []),
       ...(multi ? [multi.field, ...(multi.primary ? [multi.primary, "input"] : [])] : []),
       ...(familyOption ? ["pedigree_records", ...(useLibraryPed ? ["ped"] : [])] : []),
       ...(requirePair ? ["require_pair"] : []),
@@ -212,7 +224,7 @@
     op.startsWith("vep/") ||
       op.startsWith("vcf/") ||
       op.startsWith("annotate/") ||
-      ["call/all", "call/cnv", "call/sv", "call/phase", "call/impute", "consensus/apply"].includes(op) ||
+      ["call/all", "call/small", "call/cnv", "call/sv", "call/phase", "call/impute", "consensus/apply"].includes(op) ||
       ["reads/align", "reads/realign", "health/callability"].includes(op)
   );
   const extraMate = $derived(paired && typeof drafts.r2 === "string" ? drafts.r2.split(/[/\\]/).at(-1) : "");
@@ -266,8 +278,8 @@
       operation = await describe(op, controller.signal);
       Object.assign(
         drafts,
-        recipeDefaults(op, operation.params),
-        initialRecipeDrafts(op, slug),
+        recipeDefaults(op, operation.params, slug),
+        initialRecipeDrafts(op, slug, selector),
         repairDraft(op, repair, operation.params)
       );
     } catch (error) {
@@ -401,6 +413,7 @@
     if (mode === regionMode) return;
     selectedRegion = mode;
     delete errors.region;
+    delete errors.literal_region;
     if (regionGene) delete errors.gene;
     if (panelScope) delete errors.bed;
     invalidateCheck(true);
@@ -415,6 +428,7 @@
     if (regionMode === "chromosomes") {
       chromosomeDraft = value;
       delete errors.region;
+      delete errors.literal_region;
       invalidateCheck(true);
     } else if (regionMode === "coordinates" || regionMode === "gene") {
       update(regionMode === "gene" ? "gene" : "region", value);

@@ -19,11 +19,15 @@ from uuid import uuid4
 import psutil
 import pytest
 
-from tests.consent_worker import read_worker_access, recorded_worker
+from tests.consent_worker import read_worker_access
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from tests.server_data import fake_data as fake_data
 from tests.server_data import slow_coverage as slow_coverage
+from tests.server_fast_runtime import (
+    install_fast_server_workers,
+    recorded_worker_command,
+)
 from tests.server_helpers import (
     FAKE_DIR,
     TOKEN,
@@ -37,12 +41,20 @@ from tests.server_helpers import work as work
 # The loadgroup scheduler recognizes this import for shared fake_30x fixtures.
 from tests.smoke_utils import get_cli_command
 from tests.test_realign import _old_alignment, _write_realign_reference
+from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli.core.last_run import state_directory
 from wgsextract_cli.core.workspace_activity import desktop_data_dir
 from wgsextract_cli.server.job_record import Job, save_record
 from wgsextract_cli.server.jobs import JobManager, write_private_json
 
 pytestmark = pytest.mark.shared_fake_data
+
+
+@pytest.fixture(autouse=True)
+def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    install_fast_server_workers(monkeypatch)
+    install_tool_version_cache(monkeypatch)
+    yield
 
 
 def _job_logs(tmp_path: Path) -> str:
@@ -67,7 +79,7 @@ def test_cancel_stops_running_jobs_and_drops_queued_ones(
     bam, ref = fake_data
     params = {"input": str(bam), "ref": str(ref), "outdir": str(work)}
     _, running = client.request("POST", "/ops/info/calculate-coverage", params)
-    _, queued = client.request("POST", "/ops/vcf/snp", {**params, "region": "chrM"})
+    _, queued = client.request("POST", "/ops/call/small", {**params, "region": "chrM"})
     assert queued["status"] == "queued"
 
     status, cancelled = client.request("DELETE", f"/jobs/{queued['id']}")
@@ -941,7 +953,7 @@ def test_2195_estimate_removal_targets_follow_detected_content(tmp_path: Path) -
     tbi = Path(f"{vcf}.tbi")
     tbi.write_bytes(b"tbi")
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, deletion_roots=[work])
+    worker = recorded_worker_command(trace, deletion_roots=[work])
     with _serve(
         tmp_path, [work], network="off", allow_destructive=True, worker_command=worker
     ) as client:

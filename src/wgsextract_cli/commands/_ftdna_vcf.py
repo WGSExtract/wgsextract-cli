@@ -34,13 +34,11 @@ CATEGORIES: dict[str, str] = {
     "QF": "FTDNA filter QUAL=q with q >= 40: failed an FTDNA quality filter "
     "whose threshold FTDNA does not document",
     "GTL": "FTDNA filter GTL=x: failed FTDNA's undocumented GTL filter",
-    UNKNOWN: "FTDNA filter expression repair ftdna-vcf cannot interpret: "
+    UNKNOWN: "FTDNA filter expression vcf repair --source ftdna cannot interpret: "
     "the call failed a vendor filter of unknown meaning",
 }
 UNDECLARED = "Used by the input VCF without a header declaration; meaning unknown"
-EVIDENCE_DESCRIPTION = (
-    "Original FTDNA FILTER expressions replaced by repair ftdna-vcf, percent-encoded"
-)
+EVIDENCE_DESCRIPTION = "Original FTDNA FILTER expressions replaced by vcf repair --source ftdna, percent-encoded"
 # Y-haplogroup INFO keys of FTDNA tooling and WGS Extract v4's yBrowse
 # annotation; declared only when records use them undeclared.
 HAPLOGROUP_INFO = {

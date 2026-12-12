@@ -99,7 +99,9 @@ def test_1061_native_cram_missing_ur_keeps_the_planted_variants(
     monkeypatch.setenv("REF_CACHE", str(tmp_path / "missing-cache"))
     out = tmp_path / "calls"
     run_wgsextract(
-        "vcf",
+        "call",
+        "small",
+        "--caller",
         "deepvariant",
         "--input",
         sample.cram,
@@ -196,7 +198,12 @@ def test_apple_silicon_refuses_googles_amd64_image_before_any_container(
         monkeypatch.setitem(deepvariant.settings, "deepvariant_image", configured)
     with pytest.raises(WGSExtractError, match=message) as error:
         call(apple)
-    for alternative in ("vcf clair3", "vcf snp", "x86-64 host", "build.sh"):
+    for alternative in (
+        "call small --caller clair3",
+        "call small",
+        "x86-64 host",
+        "build.sh",
+    ):
         assert alternative in str(error.value)
     assert "docker pull" not in str(error.value)
     assert apple.docker.runs() == []
@@ -276,7 +283,7 @@ def test_wgse_deepvariant_calls_a_selection_too_big_for_a_command_line_647(
         "".join(f"chrW\t{i}\t{i + 1}\n" for i in range(0, 300_000, 3)), encoding="utf-8"
     )
     run_wgsextract(
-        "vcf", "deepvariant", "--input", bam, "--ref", str(ref),
+        "call", "small", "--caller", "deepvariant", "--input", bam, "--ref", str(ref),
         "--outdir", str(mac_native.out), "--threads", "2", "-r", str(bed),
     )  # fmt: skip
     assert mac_native.deepvariant.stages() == STAGES

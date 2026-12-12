@@ -34,7 +34,7 @@ export function ancestryControls(op: string, kit: boolean) {
 }
 
 export function genomeExportControls(op: string) {
-  return op === "extract/y-mt-extract" ? ["input", "t2t"] : ["input"];
+  return op === "reads/extract" ? ["input", "t2t"] : ["input"];
 }
 
 export function remainingOptionFields(schema: InputSchema, op: string, slug: string, curated: readonly string[]) {

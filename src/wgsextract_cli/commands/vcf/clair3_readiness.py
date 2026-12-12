@@ -1,4 +1,4 @@
-"""``deps ready -- vcf clair3 ...``: whether this host can call with Clair3,
+"""``deps ready -- call small --caller clair3 ...``: whether this host can call with Clair3,
 on the backend the options choose (the CPU, Apple Silicon MPS, or HKU's
 CUDA image), and with which model, checked by the very functions a run
 checks with (``require_supported_platform``, ``verify_gpu``,

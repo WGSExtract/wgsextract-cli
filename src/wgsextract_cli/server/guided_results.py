@@ -22,7 +22,7 @@ GUIDED_OPERATIONS = _REPORT_OPERATIONS | frozenset(
         "bam/unalign",
         "bam/to-ubam",
         "reads/subset",
-        "extract/y-mt-extract",
+        "reads/extract",
         "consensus/dfasta",
     }
 )
@@ -62,6 +62,8 @@ def source_paths(job: Job, resolve: PathResolver) -> tuple[str, ...]:
         job.params.get(field) for field in ("region", "gene")
     ):
         return ()
+    if job.op == "reads/extract" and job.params.get("region") != "ymt":
+        return ()
     paths = _input_paths(job.op, job.params)
     sources = _resolve_sources(paths, resolve)
     if multisample is not False and any(map(is_vcf_path, paths + sources)):
@@ -94,6 +96,8 @@ def available(
     *,
     params: Mapping[str, object],
 ) -> bool:
+    if job["op"] == "reads/extract" and params.get("region") != "ymt":
+        return False
     result = job.get("result") or {}
     inputs, outputs = result.get("inputs"), result.get("outputs")
     if not isinstance(inputs, list) or not isinstance(outputs, list):

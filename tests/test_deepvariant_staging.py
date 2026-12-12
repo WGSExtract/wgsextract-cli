@@ -172,8 +172,8 @@ def test_1125_direct_cram31_publishes_the_same_indexed_calls(dv):
     staged_bodies = [vcf_body(path) for path in paths]
 
     dv.deepvariant.clear()
-    result = api.vcf.deepvariant(
-        api.VcfDeepvariantParams(
+    result = api.call.small(
+        api.CallSmallParams(caller="deepvariant",
             input=Path(cram), ref=Path(dv.sample.ref), outdir=dv.out,
             threads=4, reference_evidence="gvcf", direct_cram31=True,
         )
@@ -290,7 +290,7 @@ def test_colon_contigs_select_like_deepvariant_does(dv, selection, reads):
     )
     cram = as_cram(hla, "3.1")
     run_wgsextract(
-        "vcf", "deepvariant", "--input", cram, "--ref", str(ref),
+        "call", "small", "--caller", "deepvariant", "--input", cram, "--ref", str(ref),
         "--outdir", str(dv.out), "-r", selection,
     )  # fmt: skip
     (examples,) = dv.deepvariant.runs("make_examples")
@@ -416,7 +416,7 @@ def test_crai_slices_follow_the_header_order_and_shared_slices_count_once(
     ]:
         with pytest.raises(WGSExtractError, match=rf"needs ~{needs} GiB"):
             run_wgsextract(
-                "vcf", "deepvariant", "--input", cram, "--ref", str(ref),
+                "call", "small", "--caller", "deepvariant", "--input", cram, "--ref", str(ref),
                 "--outdir", str(dv.out), "-r", region, "--no-preflight",
             )  # fmt: skip
 

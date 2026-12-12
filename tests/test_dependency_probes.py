@@ -687,7 +687,7 @@ def test_deps_check_report(host, monkeypatch, encoding, found, warning, missing)
     ("machine", "listed"), [("x86_64", False), ("arm64", True)], ids=["intel", "arm"]
 )
 def test_deps_check_lists_clair3_only_where_it_runs(host, monkeypatch, machine, listed):
-    """#640: Bioconda has no Clair3 2.x for Intel macOS and `vcf clair3`
+    """#640: Bioconda has no Clair3 2.x for Intel macOS and `call small --caller clair3`
     refuses it there, so `deps check` names it unavailable, not an old one on PATH."""
     _mandatory_tools(host)
     _tool(host, "run_clair3.sh", 'print("Clair3 v1.0.10")')

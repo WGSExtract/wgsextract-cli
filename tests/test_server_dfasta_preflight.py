@@ -6,13 +6,18 @@ import contextlib
 import gzip
 import json
 import os
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
 from tests.consent_disclosure import record_consent_access
-from tests.consent_worker import read_worker_access, recorded_worker
+from tests.consent_worker import read_worker_access
 from tests.htslib_helpers import needs_tools, write_fasta
+from tests.server_fast_runtime import (
+    install_fast_server_workers,
+    recorded_worker_command,
+)
 from tests.server_helpers import _serve
 from tests.test_lineage_haplogroups import _haplogrep as fake_haplogrep
 from tests.test_online_only_files import (
@@ -34,6 +39,12 @@ from wgsextract_cli.core.ref_library.mitochondrial import RCRS_MD5, pinned_seque
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.server.job_paths import online_only_input_paths
 from wgsextract_cli.server.operations import PathGuard, find, params_from_json
+
+
+@pytest.fixture(autouse=True)
+def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    install_fast_server_workers(monkeypatch)
+    yield
 
 
 def _write_plain_dfna(
@@ -257,7 +268,7 @@ def test_dfasta_header_tag_discloses_index_without_dfna_suffix(
     fai = Path(f"{source}.fai")
     placeholders = (source, fai) if source_online_only else (fai,)
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=placeholders)
+    worker = recorded_worker_command(trace, online_only=placeholders)
     params = {"input": str(source)}
     with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
         _patch_cloud_stats(
@@ -322,7 +333,7 @@ def test_dfasta_discloses_header_selected_library_reference(
     (library / "hg38.fa.fai").write_bytes(b"chr1\t10\t6\t10\t11\n")
     placeholder = library / offline_file
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=(placeholder,))
+    worker = recorded_worker_command(trace, online_only=(placeholder,))
     route = f"/ops/{op}"
     params = {"input": str(source), "ref": str(library), **options}
 
@@ -445,7 +456,7 @@ def test_cloud_dfasta_and_header_selected_reference_complete_after_approval(
     )
     placeholders = (source, ref)
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=placeholders)
+    worker = recorded_worker_command(trace, online_only=placeholders)
     route = "/ops/raw/info"
     params = {"input": str(source), "ref": str(library), "verify_md5": True}
     with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
@@ -621,7 +632,7 @@ def test_dfasta_reference_probe_limit_requires_approval(
 
     placeholders = (ref,) if ref_online_only else ()
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=placeholders)
+    worker = recorded_worker_command(trace, online_only=placeholders)
     route = "/ops/raw/info"
     params = {"input": str(source), "ref": str(library), "verify_md5": True}
     with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
@@ -690,7 +701,7 @@ def test_extract_region_discloses_indexed_reference_despite_oversized_manifest(
         encoding="utf-8",
     )
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=[fai, gzi])
+    worker = recorded_worker_command(trace, online_only=[fai, gzi])
     route = "/ops/extract/region?wait=15"
     params = {
         "input": str(source),
@@ -750,7 +761,7 @@ def test_raw_info_ignores_online_only_gzi_for_plain_dfasta(
     gzi = Path(f"{source}.gzi")
     gzi.touch()
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=[gzi])
+    worker = recorded_worker_command(trace, online_only=[gzi])
     _patch_cloud_stats(
         monkeypatch,
         {_cloud_stat_key(gzi.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
@@ -799,7 +810,7 @@ def test_dfasta_bgzf_indexes_are_disclosed_before_worker_reads(
     fai, gzi = Path(f"{bgz}.fai"), Path(f"{bgz}.gzi")
     indexes = (fai, gzi)
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=indexes)
+    worker = recorded_worker_command(trace, online_only=indexes)
     params = {"input": str(bgz)}
 
     with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
@@ -882,7 +893,7 @@ def test_lineage_mt_dfasta_discloses_explicit_bgzf_reference_index(
     trace = tmp_path / "consent-access.json"
     # The Python classifier needs no installed tree and uses native paths,
     # even when cloud-stat simulation selects Windows path conversion.
-    worker = recorded_worker(
+    worker = recorded_worker_command(
         trace,
         "from wgsextract_cli.commands import lineage\n"
         "from wgsextract_cli.core.haplogrep_trees import tree_location\n"

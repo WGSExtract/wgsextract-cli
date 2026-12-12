@@ -25,7 +25,7 @@ for mode in java neon fallback; do
     backend=()
     [ "$mode" != neon ] || backend=(--pair-hmm-neon "$SIDECAR")
     [ "$mode" != fallback ] || backend=(--pair-hmm-neon "$OUT/unloadable.jar")
-    wgsextract --config "$OUT/config.toml" vcf gatk \
+    wgsextract --config "$OUT/config.toml" call small --caller gatk \
         --input "$OUT/input/reads.bam" --ref "$OUT/input/ref.fa" \
         --threads 4 --reference-evidence gvcf --outdir "$OUT/$mode" \
         ${backend[@]+"${backend[@]}"} > "$OUT/$mode.log" 2>&1
