@@ -738,7 +738,10 @@ def test_a_cancelled_segmented_download_keeps_its_pieces(segmented_server, tmp_p
     finally:
         release.set()
         worker.join()
-        srv.body_pauses.clear()
+        try:
+            srv.drain()
+        finally:
+            srv.body_pauses.clear()
     assert not dest.exists()
     state = json.loads(
         (tmp_path / "hs38.fa.gz.partial.segments").read_text(encoding="utf-8")
