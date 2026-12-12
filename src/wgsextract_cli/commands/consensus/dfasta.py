@@ -397,7 +397,29 @@ def _cached_gvcf_valid(
         check_vcf_build(str(candidate), lengths, "--ref")
     except WGSExtractError:
         return False
-    if provenance.sex:
+    from wgsextract_cli.core.sample_ploidy import (
+        ploidy_args as resolve_ploidy_args,
+    )
+    from wgsextract_cli.core.sample_ploidy import (
+        sex_dependent_ploidy,
+    )
+
+    try:
+        ref_lib = ReferenceLibrary(
+            ref, None, skip_full_search=True, input_path=str(source)
+        )
+        p_args = resolve_ploidy_args(None, None, ref_lib)
+    except (OSError, subprocess.SubprocessError, WGSExtractError):
+        return False
+    expected_ploidy = " ".join(p_args[1:2]) if p_args else ""
+    if "--ploidy-file" in p_args:
+        expected_ploidy = Path(expected_ploidy).name
+    if provenance.ploidy != expected_ploidy:
+        return False
+    sex_dependent = sex_dependent_ploidy(
+        list(p_args), params.region, contigs=set(lengths)
+    )
+    if sex_dependent or provenance.sex:
         from wgsextract_cli.core.alignment.metrics import sample_sex_evidence
 
         try:
@@ -461,21 +483,35 @@ def _call_gvcf(params: ConsensusDfastaParams, ref: str, outdir: str) -> str:
             "SNP+InDel gVCF without CNVs for dFASTA."
         )
     else:
-        given_call: dict[str, Any] = {
-            "input": params.input,
-            "ref": Path(ref),
-            "outdir": Path(outdir),
-            "threads": params.threads,
-            "region": params.region,
-            "types": "snp,indel,cnv",
-            "reference_evidence": "gvcf",
-            "merge": True,
-        }
-        run_call(with_config_defaults(CallAllParams(**given_call), keep=given_call))
-        for record in reversed(current_result().outputs):
-            if record.role in ("merged_variants", "reference_evidence"):
-                return record.path
-        raise WGSExtractError("Calling the SNP/InDel/CNV gVCF wrote no file.")
+        with tempfile.TemporaryDirectory(
+            dir=outdir, prefix=".wgse_dfasta_gvcf_", ignore_cleanup_errors=True
+        ) as call_staging:
+            given_call: dict[str, Any] = {
+                "input": params.input,
+                "ref": Path(ref),
+                "outdir": Path(call_staging),
+                "threads": params.threads,
+                "region": params.region,
+                "types": "snp,indel,cnv",
+                "reference_evidence": "gvcf",
+                "merge": True,
+            }
+            res = current_result()
+            prior_outputs = len(res.outputs)
+            run_call(with_config_defaults(CallAllParams(**given_call), keep=given_call))
+            staged_gvcf: Path | None = None
+            for record in reversed(res.outputs[prior_outputs:]):
+                if record.role in ("merged_variants", "reference_evidence"):
+                    staged_gvcf = Path(record.path)
+                    break
+            if staged_gvcf is None or not staged_gvcf.is_file():
+                raise WGSExtractError("Calling the SNP/InDel/CNV gVCF wrote no file.")
+            dest_gvcf = Path(outdir) / staged_gvcf.name
+            outputs, obsolete = indexed_vcf_publication(staged_gvcf, dest_gvcf)
+            publish_output_set(outputs, retire=obsolete, checkpoint=checkpoint)
+            del res.outputs[prior_outputs:]
+            res.add_output(dest_gvcf, "merged_variants", kind="vcf")
+            return str(dest_gvcf)
     given: dict[str, Any] = {
         "input": params.input,
         "ref": Path(ref),

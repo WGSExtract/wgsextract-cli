@@ -932,17 +932,62 @@ def test_2618_cached_gvcf_checks_sex_and_delly_runtime_errors_propagate(
         dfasta_cmd._call_gvcf(params, str(ref), str(tmp_path))
 
     # Cached gVCF with sex=F is rejected when current effective sex is Male.
+    import json
+
+    from wgsextract_cli.core.result_files import FileRecord
+    from wgsextract_cli.core.results import MANIFEST_SUFFIX, MANIFESTS_DIR
+
     gvcf = _write_gvcf(
-        tmp_path / "sample_snp.indel.cnv.g.vcf.gz", _blk(1, "A", 10), {"chr1": 60_000}
+        tmp_path / "sample_snp.indel.cnv.g.vcf.gz",
+        _blk(1, "A", 10),
+        {"chr1": 60_000},
     )
-    monkeypatch.setattr(dfasta_cmd, "_manifest_matches_source", lambda *a, **kw: True)
+    manifests = tmp_path / MANIFESTS_DIR
+    manifests.mkdir(exist_ok=True)
+    gvcf_desc = FileRecord.describe(gvcf, role="output")
+    bam_desc = FileRecord.describe(bam, role="input")
+    ref_desc = FileRecord.describe(ref, role="reference")
+    (manifests / f"call{MANIFEST_SUFFIX}").write_text(
+        json.dumps(
+            {
+                "status": "ok",
+                "outputs": [
+                    {
+                        "path": str(gvcf),
+                        "size_bytes": gvcf_desc.size_bytes,
+                        "mtime": gvcf_desc.mtime,
+                        "fingerprint": gvcf_desc.fingerprint,
+                    }
+                ],
+                "inputs": [
+                    {
+                        "path": str(bam),
+                        "size_bytes": bam_desc.size_bytes,
+                        "mtime": bam_desc.mtime,
+                        "fingerprint": bam_desc.fingerprint,
+                    }
+                ],
+                "provenance": {
+                    "reference": {
+                        "path": str(ref),
+                        "fingerprint": ref_desc.fingerprint,
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
     monkeypatch.setattr(
         "wgsextract_cli.core.reference_evidence.parse_provenance",
         lambda line: (
-            SimpleNamespace(sex="F", region=None)
+            SimpleNamespace(sex="F", ploidy="GRCh38", region=None)
             if line.startswith("##fileformat")
             else None
         ),
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.sample_ploidy.ploidy_args",
+        lambda *a, **kw: ["--ploidy", "GRCh38"],
     )
     monkeypatch.setattr(
         "wgsextract_cli.core.alignment.metrics.sample_sex_evidence",
