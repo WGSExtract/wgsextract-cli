@@ -22,8 +22,11 @@ from wgsextract_cli.api._ref_resources import (
     RefRevelParams,
     RefSpliceaiParams,
 )
+from wgsextract_cli.api._ref_ybrowse import RefYbrowseParams
 from wgsextract_cli.api._specs.analyze import AnalyzeComprehensiveParams
+from wgsextract_cli.api._specs.extract import CallYParams, ExtractRegionParams
 from wgsextract_cli.api._specs.health import HealthPgxParams, HealthTargetCnvParams
+from wgsextract_cli.api._specs.lineage import YPrivateParams
 from wgsextract_cli.api._specs.methylation import MethylationRegionsParams
 from wgsextract_cli.api._specs.ref import (
     RefBootstrapParams,
@@ -131,8 +134,9 @@ CHECKSUM_OPERATIONS = frozenset(
     for cls in (
         *_MANAGED_TRACKS, *_CATALOG_INSTALLERS, RefAcmgDataParams, RefGnomadParams,
         RefGeneMapParams, RefGnomadSvParams, RefLibraryParams, RefStatusParams,
-        AnalyzeComprehensiveParams, HealthPgxParams, HealthTargetCnvParams,
-        MethylationRegionsParams, AnnotateChainParams, AnnotateCustomParams,
+        RefYbrowseParams, AnalyzeComprehensiveParams, CallYParams, ExtractRegionParams,
+        HealthPgxParams, HealthTargetCnvParams, MethylationRegionsParams,
+        YPrivateParams, AnnotateChainParams, AnnotateCustomParams,
         AnnotateGnomadSvParams, CallSmallParams,
         VepDownloadParams, VepVerifyParams,
     )
@@ -550,6 +554,18 @@ def _bootstrap_verification_paths(root: Path) -> Iterator[Path]:
         return  # Verification reports malformed or out-of-scope records.
 
 
+def _ybrowse_snapshot_resource_paths(root: Path) -> Iterator[Path]:
+    from wgsextract_cli.core import ybrowse
+
+    for entry in _directory_entries(root):
+        if (
+            re.fullmatch(r"[a-f0-9]{64}", entry.name)
+            and read_scope.may_follow(entry)
+            and entry.is_dir()
+        ):
+            yield from (path for path in ybrowse.resource_paths(entry) if path != entry)
+
+
 def _ybrowse_verification_paths(root: Path) -> Iterator[Path]:
     from wgsextract_cli.core import ybrowse
 
@@ -557,24 +573,158 @@ def _ybrowse_verification_paths(root: Path) -> Iterator[Path]:
     if not _candidate(pointer):
         return
     yield pointer
-    directories: Iterator[Path]
     try:
         version = ybrowse.current_version(root, guard_reads=True)
     except OnlineOnlyError:
         # The pointer is unknown. Disclose candidate snapshots without opening it.
-        directories = (
-            entry
-            for entry in _directory_entries(root)
-            if re.fullmatch(r"[a-f0-9]{64}", entry.name)
-            and read_scope.may_follow(entry)
-            and entry.is_dir()
-        )
-    else:
-        directories = iter((root / version,)) if version else iter(())
-    for directory in directories:
+        yield from _ybrowse_snapshot_resource_paths(root)
+        return
+    if version:
+        directory = root / version
         yield from (
             path for path in ybrowse.resource_paths(directory) if path != directory
         )
+
+
+def _y_input_build(path: Path) -> str | None:
+    """Return hg19, hg38 or t2t from a local input's Y contig length, or None."""
+    from wgsextract_cli.commands._extract_poz import y_build
+    from wgsextract_cli.core.alignment.cram_header import read_cram_header
+    from wgsextract_cli.core.artifact_facts import header_lengths, read_header
+    from wgsextract_cli.core.y_contigs import primary_y
+
+    if not (_candidate(path) and online_only.may_read(path)):
+        return None
+    suffix = path.suffix.casefold()
+    if suffix in {".bam", ".cram", ".bcf"}:
+        kind = suffix[1:]
+    elif is_vcf_path(path) or path.name.casefold().endswith(
+        (".gvcf", ".gvcf.gz", ".gvcf.bgz")
+    ):
+        kind = "vcf"
+    else:
+        return None
+    try:
+        with without_dataless_materialization(), sample_workspace.recording_paused():
+            if kind == "cram":
+                header = read_cram_header(path)
+            elif kind == "vcf":
+                probe = probe_vcf_header(path)
+                header = probe.text if probe else read_header(path, kind)
+            else:
+                header = read_header(path, kind, bam_sequences=kind == "bam")
+    except (OSError, OnlineOnlyError):
+        return None
+    if not header:
+        return None
+    lengths = header_lengths(header)
+    chr_y = primary_y(list(lengths))
+    if chr_y is None:
+        return None
+    return y_build(lengths, chr_y)
+
+
+def _ybrowse_install_paths(params: RefYbrowseParams) -> Iterator[tuple[str, Path]]:
+    from wgsextract_cli.core import ybrowse_grch37
+    from wgsextract_cli.core.paths import append_suffix
+    from wgsextract_cli.core.ref_library.assets import (
+        reference_fasta_candidates,
+        reference_genomes_dir,
+    )
+
+    if params.delete:
+        return
+    library = params.library()
+    if params.snapshot is not None:
+        yield "snapshot", params.snapshot
+    hg38 = library / "ybrowse" / "hg38"
+    if not params.grch37:
+        yield from (("ref", path) for path in _ybrowse_snapshot_resource_paths(hg38))
+        return
+    if params.snapshot is None:
+        yield from (("ref", path) for path in _ybrowse_verification_paths(hg38))
+    else:
+        yield from (("ref", path) for path in _ybrowse_snapshot_resource_paths(hg38))
+    yield from (
+        ("ref", path)
+        for path in _ybrowse_snapshot_resource_paths(library / "ybrowse" / "hg19")
+    )
+    yield "chain", params.chain or ybrowse_grch37.library_chain(library)
+    ref_file = params.ref if params.ref is not None and _candidate(params.ref) else None
+    if ref_file is not None:
+        yield from (("ref", path) for path in ybrowse_grch37.fasta_paths(ref_file))
+        if ybrowse_grch37.is_grch37(ref_file):
+            return
+    for directory in dict.fromkeys((library, Path(reference_genomes_dir(library)))):
+        if not _metadata_directory(directory):
+            continue
+        with without_dataless_materialization():
+            try:
+                candidates = reference_fasta_candidates(directory)
+            except OSError:
+                continue
+        for candidate_str in candidates:
+            candidate = Path(candidate_str)
+            fai = append_suffix(candidate, ".fai")
+            yield "ref", fai
+            if ybrowse_grch37.is_grch37(candidate) or not online_only.may_read(fai):
+                yield from (
+                    ("ref", path) for path in ybrowse_grch37.fasta_paths(candidate)
+                )
+
+
+def _y_private_ybrowse_paths(params: YPrivateParams) -> Iterator[tuple[str, Path]]:
+    from wgsextract_cli.core.ref_library.assets import resolve_reference_library
+
+    if params.build == "t2t":
+        return
+    build = _y_input_build(params.input)
+    if build is not None and build != "hg38":
+        return
+    roots = library_roots(params.ref)
+    folders = [roots.beside_fasta, roots.root, resolve_reference_library()]
+    found = next(
+        (
+            folder
+            for folder in folders
+            if folder and _candidate(Path(folder, "ybrowse", "hg38", "current.json"))
+        ),
+        None,
+    )
+    library = Path(resolve_reference_library(found or roots.root))
+    yield from (
+        ("ref", path)
+        for path in _ybrowse_verification_paths(library / "ybrowse" / "hg38")
+    )
+
+
+def _call_ybrowse_paths(
+    params: CallYParams | ExtractRegionParams,
+) -> Iterator[tuple[str, Path]]:
+    from wgsextract_cli.core.ref_library.assets import resolve_reference_library
+
+    if not params.ybrowse:
+        return
+    library = Path(resolve_reference_library())
+    build = _y_input_build(params.input)
+    if build == "hg38":
+        yield from (
+            ("ref", path)
+            for path in _ybrowse_verification_paths(library / "ybrowse" / "hg38")
+        )
+    elif build == "hg19":
+        if _candidate(library / "ybrowse" / "hg19" / "current.json"):
+            yield "ref", library / "ybrowse" / "hg38" / "current.json"
+            yield from (
+                ("ref", path)
+                for path in _ybrowse_verification_paths(library / "ybrowse" / "hg19")
+            )
+    elif build is None:
+        for assembly in ("hg38", "hg19"):
+            yield from (
+                ("ref", path)
+                for path in _ybrowse_verification_paths(library / "ybrowse" / assembly)
+            )
 
 
 def _status_checksum_paths(params: RefStatusParams) -> Iterator[tuple[str, Path]]:
@@ -740,6 +890,12 @@ def reference_checksum_paths(
         yield from (("ref", path) for path in _gene_map_checksum_paths(params))
     elif isinstance(params, RefStatusParams):
         yield from _status_checksum_paths(params)
+    elif isinstance(params, RefYbrowseParams):
+        yield from _ybrowse_install_paths(params)
+    elif isinstance(params, YPrivateParams):
+        yield from _y_private_ybrowse_paths(params)
+    elif isinstance(params, (CallYParams, ExtractRegionParams)) and params.ybrowse:
+        yield from _call_ybrowse_paths(params)
     elif isinstance(params, _CATALOG_INSTALLERS):
         from wgsextract_cli.core.annotation_resources import annotation_source_key
 

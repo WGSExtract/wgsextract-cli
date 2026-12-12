@@ -170,10 +170,13 @@ def _marker_library(ref: Path | None, build: str) -> Path:
 
 
 def _ybrowse_set(library: Path) -> tuple[Path, dict[str, Any]]:
+    from wgsextract_cli.core.dataless_io import OnlineOnlyError
     from wgsextract_cli.core.ybrowse import installed_snapshot
 
     try:
         directory, manifest = installed_snapshot(library)
+    except OnlineOnlyError:
+        raise
     except WGSExtractError as error:
         raise WGSExtractError(
             "lineage y-private on GRCh38 needs the YBrowse SNP snapshot as its "
@@ -320,16 +323,27 @@ def _read_calls(path: Path) -> tuple[list[str], list[_Call]]:
 def _ybrowse_alleles(
     sites: Path, positions: set[int], work: Path
 ) -> dict[int, set[frozenset[str]]]:
+    from wgsextract_cli.core.online_only import reference_read
+
     regions = work / "positions.tsv"
     regions.write_text(
         "".join(f"chrY\t{pos}\t{pos}\n" for pos in sorted(positions)),
         encoding="utf-8",
         newline="\n",
     )
-    rows = run_command(
-        ["bcftools", "query", "-R", str(regions), "-f", "%POS\t%REF\t%ALT\n", sites],
-        capture_output=True,
-    ).stdout.splitlines()
+    with reference_read(sites), reference_read(Path(f"{sites}.tbi")):
+        rows = run_command(
+            [
+                "bcftools",
+                "query",
+                "-R",
+                str(regions),
+                "-f",
+                "%POS\t%REF\t%ALT\n",
+                sites,
+            ],
+            capture_output=True,
+        ).stdout.splitlines()
     known: dict[int, set[frozenset[str]]] = {}
     for row in rows:
         pos, ref, alts = row.split("\t")
