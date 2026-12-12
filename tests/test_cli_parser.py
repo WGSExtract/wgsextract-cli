@@ -627,6 +627,179 @@ def test_2617_subcommand_option_defers_ambiguity_against_eager_base_parser(
     assert "all" in explicit
 
 
+def _simulate_argparse_parse_optional_shape(
+    monkeypatch: pytest.MonkeyPatch, shape: str
+) -> list[tuple[str, object]]:
+    """Simulate CPython's three ``argparse._parse_optional`` return shapes.
+
+    - ``"3-tuple"``: CPython 3.10–3.11.8 and 3.12.0 (eager ambiguity error)
+    - ``"4-tuple"``: CPython 3.11.9+ and early 3.12.x (eager ambiguity error)
+    - ``"list-of-4-tuples"``: CPython 3.12.7+ and 3.13+ (deferred list)
+
+    Returns every non-``None`` result produced by
+    ``WgsArgumentParser._parse_optional`` after verifying it unpacks with that
+    CPython release's exact shape.
+    """
+    base_parse_optional = argparse.ArgumentParser._parse_optional
+    base_parse_known_args = argparse.ArgumentParser._parse_known_args
+
+    probe_parser = argparse.ArgumentParser(add_help=False)
+    probe_parser.add_argument("--probe")
+    host_probe: object = base_parse_optional(probe_parser, "--probe")
+    host_is_list = isinstance(host_probe, list)
+    host_sample = host_probe[0] if isinstance(host_probe, list) else host_probe
+    assert isinstance(host_sample, tuple)
+    host_len = len(host_sample)
+
+    def _to_four_tuple(
+        item: tuple[object, ...],
+    ) -> tuple[object, object, object, object]:
+        if len(item) == 4:
+            return (item[0], item[1], item[2], item[3])
+        return (item[0], item[1], None, item[2])
+
+    def _pack_for_host(
+        items: list[tuple[object, object, object, object]],
+    ) -> object:
+        formatted = [
+            (a, opt, sep, exp) if host_len == 4 else (a, opt, exp)
+            for a, opt, sep, exp in items
+        ]
+        return formatted if host_is_list else formatted[0]
+
+    def simulated_base_parse_optional(self, arg_string):
+        raw: object = base_parse_optional(self, arg_string)
+        if raw is None:
+            return None
+        raw_items = raw if isinstance(raw, list) else [raw]
+        items = [_to_four_tuple(x) for x in raw_items]
+        if shape == "list-of-4-tuples":
+            return items
+        if len(items) > 1:
+            matches = ", ".join(str(item[1]) for item in items)
+            self.error(f"ambiguous option: {arg_string} could match {matches}")
+        action, option_string, sep, explicit_arg = items[0]
+        if shape == "4-tuple":
+            return (action, option_string, sep, explicit_arg)
+        return (action, option_string, explicit_arg)
+
+    observed: list[tuple[str, object]] = []
+
+    class _HostShapeAdapter:
+        """Delegate to the real parser while checking the simulated CPython
+        ``_parse_optional`` return shape before handing it to the host stdlib
+        ``_parse_known_args`` unpacker."""
+
+        def __init__(self, target: argparse.ArgumentParser) -> None:
+            object.__setattr__(self, "_target", target)
+
+        def _parse_optional(self, arg_string: str) -> object:
+            result = self._target._parse_optional(arg_string)
+            if result is None:
+                return None
+            observed.append((arg_string, result))
+            if shape == "3-tuple":
+                assert isinstance(result, tuple), f"expected 3-tuple, got {result!r}"
+                action, option_string, explicit_arg = result
+                return _pack_for_host([(action, option_string, None, explicit_arg)])
+            if shape == "4-tuple":
+                assert isinstance(result, tuple), f"expected 4-tuple, got {result!r}"
+                action, option_string, sep, explicit_arg = result
+                return _pack_for_host([(action, option_string, sep, explicit_arg)])
+            assert isinstance(result, list), (
+                f"expected list of 4-tuples, got {result!r}"
+            )
+            unpacked = [
+                (action, option_string, sep, explicit_arg)
+                for action, option_string, sep, explicit_arg in result
+            ]
+            return _pack_for_host(unpacked)
+
+        def __getattr__(self, name: str) -> object:
+            return getattr(object.__getattribute__(self, "_target"), name)
+
+        def __setattr__(self, name: str, value: object) -> None:
+            setattr(object.__getattribute__(self, "_target"), name, value)
+
+    def simulated_base_parse_known_args(self, *args, **kwargs):
+        return base_parse_known_args(
+            _HostShapeAdapter(self),  # type: ignore[arg-type]
+            *args,
+            **kwargs,
+        )
+
+    monkeypatch.setattr(
+        argparse.ArgumentParser, "_parse_optional", simulated_base_parse_optional
+    )
+    monkeypatch.setattr(
+        argparse.ArgumentParser, "_parse_known_args", simulated_base_parse_known_args
+    )
+    return observed
+
+
+@pytest.mark.parametrize("shape", ["3-tuple", "4-tuple", "list-of-4-tuples"])
+def test_2617_deferred_ambiguity_matches_runtime_argparse_shape(
+    monkeypatch, capsys, shape
+):
+    observed = _simulate_argparse_parse_optional_shape(monkeypatch, shape)
+    built = parser.build_parser(lazy=False)
+
+    # Genuine ambiguity at the root parser exits with status 2 instead of
+    # failing to unpack the deferred option result.
+    with pytest.raises(SystemExit) as exit_info:
+        parser.parse_args(*built, ["--all", "help"])
+
+    assert exit_info.value.code == 2
+    assert (
+        "wgsextract: error: ambiguous option: --all could match "
+        "--allow-large-download, --allow-online-only"
+    ) in capsys.readouterr().err
+
+    # Valid child --all options still parse cleanly when deferred by parents.
+    observed.clear()
+    args, explicit = parser.parse_args(
+        *built,
+        [
+            "--config",
+            "settings.toml",
+            "example-genome",
+            "download",
+            "--tag",
+            "smallest",
+            "--all",
+            "--method",
+            "auto",
+            "--force",
+        ],
+    )
+    assert args._command == "example-genome download"
+    assert args.all is True
+    assert "all" in explicit
+
+    help_args, help_explicit = parser.parse_args(*built, ["help", "--all"])
+    assert help_args._command == "help"
+    assert help_args.all_commands is True
+    assert "all_commands" in help_explicit
+
+    deferred_all = [
+        res
+        for token, res in observed
+        if token == "--all"
+        and isinstance(
+            res[0][0] if isinstance(res, list) else res[0],
+            parser._AmbiguousOptionAction,
+        )
+    ]
+    assert deferred_all
+    for res in deferred_all:
+        if shape == "3-tuple":
+            assert isinstance(res, tuple) and len(res) == 3
+        elif shape == "4-tuple":
+            assert isinstance(res, tuple) and len(res) == 4
+        else:
+            assert isinstance(res, list) and len(res) == 1 and len(res[0]) == 4
+
+
 @pytest.mark.parametrize(
     ("argv", "expected_prog", "expected_option"),
     [

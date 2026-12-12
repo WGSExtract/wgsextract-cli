@@ -235,11 +235,28 @@ class WgsArgumentParser(argparse.ArgumentParser):
         if len(option_tuples) <= 1:
             return None
         action = _AmbiguousOptionAction(arg_string, [item[1] for item in option_tuples])
-        if sys.version_info >= (3, 12):
-            return [(action, arg_string, None, None)]
-        if sys.version_info >= (3, 11):
-            return action, arg_string, None, None
-        return action, arg_string, None
+        return self._format_parse_optional_match(action, arg_string)
+
+    def _format_parse_optional_match(
+        self, action: argparse.Action, arg_string: str
+    ) -> Any:
+        """Match the runtime ``argparse._parse_optional`` return shape.
+
+        CPython changed ``_parse_optional`` across patch releases (3-tuple in
+        3.10–3.11.8 and 3.12.0, 4-tuple in 3.11.9+, list of 4-tuples in
+        3.12.7+), so probe a known exact option instead of branching on
+        ``sys.version_info``.
+        """
+        known_option = next(iter(self._option_string_actions))
+        probe: Any = argparse.ArgumentParser._parse_optional(self, known_option)
+        is_list = isinstance(probe, list)
+        sample = probe[0] if is_list else probe
+        entry = (
+            (action, arg_string, None, None)
+            if len(sample) == 4
+            else (action, arg_string, None)
+        )
+        return [entry] if is_list else entry
 
     def _parse_optional(self, arg_string):  # type: ignore[no-untyped-def]
         if (deferred := self._deferred_ambiguous_option(arg_string)) is not None:

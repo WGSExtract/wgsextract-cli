@@ -27,7 +27,6 @@ from tests.server_data import slow_coverage as slow_coverage
 from tests.server_fast_runtime import (
     install_fast_server_workers,
     recorded_worker_command,
-    spawn_cli_process,
 )
 from tests.server_helpers import (
     FAKE_DIR,
@@ -770,23 +769,17 @@ def test_799_interrupted_private_json_never_publishes_partial_data(
 def test_serve_exits_with_its_parent_and_frees_the_state_folder(work):
     # #523 review: a server orphaned by a hard-killed GUI kept the jobs folder's
     # lock, so every later server refused to start.
-    def serve() -> Any:
-        return spawn_cli_process(
-            [
-                "--parent-pid",
-                str(parent.pid),
-                "serve",
-                "--allow",
-                str(work),
-                "--ready-json",
-            ],
+    def serve() -> subprocess.Popen[str]:
+        return subprocess.Popen(
+            [*get_cli_command(), "--parent-pid", str(parent.pid), "serve"]
+            + ["--allow", str(work), "--ready-json"],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
             encoding="utf-8",
         )
 
-    def ready_line(proc: Any) -> dict[str, Any]:
+    def ready_line(proc: subprocess.Popen[str]) -> dict[str, Any]:
         assert proc.stdout is not None
         return json.loads(proc.stdout.readline())
 
