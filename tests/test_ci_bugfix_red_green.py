@@ -41,6 +41,10 @@ GIT_COMMIT = (
     "user.email=ci@example.invalid",
     "-c",
     "commit.gpgsign=false",
+    "-c",
+    "gc.auto=0",
+    "-c",
+    "maintenance.auto=false",
     "commit",
     "-qm",
 )
@@ -142,6 +146,12 @@ def _make_fixture_repo(tmp_path: Path) -> tuple[Path, str]:
         template = template_root / "fixture-repo"
         template.mkdir(parents=True)
         subprocess.run(["git", "init", "-q"], cwd=template, check=True)
+        # Disable background auto-maintenance so detached git processes never
+        # create/unlink transient .git/objects/maintenance.lock during copytree.
+        subprocess.run(
+            ["git", "config", "maintenance.auto", "false"], cwd=template, check=True
+        )
+        subprocess.run(["git", "config", "gc.auto", "0"], cwd=template, check=True)
         _write_files(
             template,
             {
@@ -162,7 +172,7 @@ def _make_fixture_repo(tmp_path: Path) -> tuple[Path, str]:
         _FIXTURE_REPO_TEMPLATE = (template, base_sha)
     template, base = _FIXTURE_REPO_TEMPLATE
     repo = tmp_path / "fixture-repo"
-    shutil.copytree(template, repo)
+    shutil.copytree(template, repo, ignore=shutil.ignore_patterns("*.lock"))
     return repo, base
 
 

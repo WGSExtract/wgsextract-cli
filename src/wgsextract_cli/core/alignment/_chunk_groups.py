@@ -159,6 +159,8 @@ def split_groups(
                         raise SplitCancelled()
                     output.write(record)
                     record = next(records, None)
+        if cancel_event is not None and cancel_event.is_set():
+            raise SplitCancelled()
         if record is not None:
             raise ValueError("Sorted chunk has records outside reference group order")
 

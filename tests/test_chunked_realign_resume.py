@@ -8,7 +8,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import threading
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -289,42 +288,33 @@ def test_in_process_chunk_groups_terminate_stops_and_joins_worker(
         "HD": {"VN": "1.6", "SO": "coordinate"},
         "SQ": [{"SN": "chr1", "LN": 100}, {"SN": "chr2", "LN": 100}],
     }
+    bgzf_eof = (
+        b"\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00BC"
+        b"\x02\x00\x1b\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+    )
+    seed_bam = tmp_path / "seed-group0.bam"
+    with pysam.AlignmentFile(str(seed_bam), "wbu", header=header) as out:
+        # Write enough uncompressed BAM bytes (>1 KiB for htslib format
+        # detection, <4 KiB so os.write never blocks on any OS pipe buffer).
+        for i in range(50):
+            rec = pysam.AlignedSegment(out.header)
+            rec.query_name = f"r1-{i}"
+            rec.flag = 0
+            rec.reference_id = 0
+            rec.reference_start = i
+            rec.mapping_quality = 60
+            rec.cigarstring = "4M"
+            rec.query_sequence = "ACGT"
+            rec.query_qualities = pysam.qualitystring_to_array("IIII")
+            out.write(rec)
+    seed_bytes = seed_bam.read_bytes()
+    assert seed_bytes.endswith(bgzf_eof)
+    first_block = seed_bytes[: -len(bgzf_eof)]
+    assert 1024 < len(first_block) < 4096
+
     read_fd, write_fd = os.pipe()
-    release_second_group = threading.Event()
-    writer_errors: list[BaseException] = []
+    os.write(write_fd, first_block)
 
-    def feed_bam() -> None:
-        try:
-            with os.fdopen(write_fd, "wb") as stream:
-                with pysam.AlignmentFile(stream, "wbu", header=header) as out:
-                    for i in range(10):
-                        rec = pysam.AlignedSegment(out.header)
-                        rec.query_name = f"r1-{i}"
-                        rec.flag = 0
-                        rec.reference_id = 0
-                        rec.reference_start = i
-                        rec.mapping_quality = 60
-                        rec.cigarstring = "4M"
-                        rec.query_sequence = "ACGT"
-                        rec.query_qualities = pysam.qualitystring_to_array("IIII")
-                        out.write(rec)
-                    stream.flush()
-                    release_second_group.wait(timeout=10)
-                    rec2 = pysam.AlignedSegment(out.header)
-                    rec2.query_name = "r2-0"
-                    rec2.flag = 0
-                    rec2.reference_id = 1
-                    rec2.reference_start = 5
-                    rec2.mapping_quality = 60
-                    rec2.cigarstring = "4M"
-                    rec2.query_sequence = "ACGT"
-                    rec2.query_qualities = pysam.qualitystring_to_array("IIII")
-                    out.write(rec2)
-        except BaseException as exc:
-            writer_errors.append(exc)
-
-    writer = threading.Thread(target=feed_bam, daemon=True)
-    writer.start()
     proc = _ChunkGroupsThreadProcess(
         ["python", "-m", "wgsextract_cli.core.alignment._chunk_groups"],
         read_fd,
@@ -345,11 +335,13 @@ def test_in_process_chunk_groups_terminate_stops_and_joins_worker(
 
         proc.terminate()
     finally:
-        release_second_group.set()
-        writer.join(timeout=10)
+        try:
+            os.write(write_fd, bgzf_eof)
+        except BrokenPipeError:
+            pass
+        os.close(write_fd)
 
     rc = proc.wait(timeout=10)
     assert rc == -signal.SIGTERM
     assert not proc._thread.is_alive()
     assert not (tmp_path / "group-001/chunk-00001.bam").exists()
-    assert not writer_errors
