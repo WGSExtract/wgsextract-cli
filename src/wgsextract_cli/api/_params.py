@@ -21,9 +21,6 @@ from wgsextract_cli.core.remote_input import is_url
 from wgsextract_cli.core.settings_schema import SETTINGS
 from wgsextract_cli.core.utils import UsageError
 
-if typing.TYPE_CHECKING:
-    from wgsextract_cli.core.output_location import OutputFallback
-
 PathKind = Literal["file", "directory", "file_or_directory"]
 # extend: like append, and one flag may also take several values (--file a b).
 Action = Literal["store", "store_true", "append", "extend", "boolean_optional"]
@@ -420,10 +417,7 @@ def param_fields(cls: type[Params]) -> tuple[ParamField, ...]:
 
 
 def output_directory_default(
-    cls: type[Params],
-    values: Mapping[str, Any],
-    *,
-    on_output_fallback: Callable[[OutputFallback], None] | None = None,
+    cls: type[Params], values: Mapping[str, Any]
 ) -> str | None:
     """Resolve outputs from a command's contract without constructing it.
 
@@ -447,8 +441,7 @@ def output_directory_default(
         return output_directory(
             [local_path(entries[0].partition("=")[2])]
             if entries and "=" in entries[0]
-            else [],
-            on_fallback=on_output_fallback,
+            else []
         )
     inputs = (
         []
@@ -474,7 +467,7 @@ def output_directory_default(
             )
         ]
     )
-    return output_directory(inputs, on_fallback=on_output_fallback)
+    return output_directory(inputs)
 
 
 def with_config_defaults(
@@ -482,7 +475,6 @@ def with_config_defaults(
     keep: Collection[str] = (),
     *,
     only: Collection[str] | None = None,
-    on_output_fallback: Callable[[OutputFallback], None] | None = None,
 ) -> P:
     """Fill ``None`` fields that have a ``config_key`` from config.toml, except
     the fields named in ``keep``. ``only`` limits which defaults are filled."""
@@ -501,9 +493,7 @@ def with_config_defaults(
             continue
         value = (
             output_directory_default(
-                type(params),
-                {f.name: getattr(params, f.name) for f in fields},
-                on_output_fallback=on_output_fallback,
+                type(params), {f.name: getattr(params, f.name) for f in fields}
             )
             if key == "output_directory"
             else setting_or_default(key)

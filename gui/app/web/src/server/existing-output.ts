@@ -44,7 +44,6 @@ interface CandidateMatch {
     result: ExistingOutputResult;
     document: ResultDocument;
     timestampMs: number;
-    folder: string;
 }
 
 /**
@@ -72,43 +71,30 @@ export async function findExistingOutput(
     const configured = await loadConfiguredSettings(manifest, bundleRoot);
     const configuredOutdir = parsed.explicitOutdir ? undefined : configured.outputDirectory;
     const outdir = resolveOutputDirectory(args, parsed.explicitOutdir, configuredOutdir, parsed.inputPaths, bundleRoot);
-    const normal = outdir && await safeRealpath(outdir);
-    // Resolver-selected fallback folders are recorded in the results. Look up
-    // those manifests rather than predicting the resolver's input identity.
-    const fallbacks = !parsed.explicitOutdir && !configuredOutdir && parsed.inputPaths.length
-        ? await savedFallbackFolders(bundleRoot) : [];
+    if (!outdir) {
+        return { kind: "none" };
+    }
+    const realOutdir = await safeRealpath(outdir);
+    if (!realOutdir) {
+        return { kind: "none" };
+    }
+    const manifestPaths = await listManifestFiles(realOutdir);
+    if (!manifestPaths.length) {
+        return { kind: "none" };
+    }
+
     let best: CandidateMatch | undefined;
-    for (const folder of new Set(normal ? [normal, ...fallbacks] : fallbacks)) {
-        const manifestPaths = await listManifestFiles(folder);
-        for (const manifestPath of manifestPaths) {
-            const candidate = await evaluateManifest(manifestPath, folder, manifestPaths, args, action, spec.format, bundleRoot, configured.configFile);
-            if (candidate && (!best || candidate.timestampMs > best.timestampMs)) best = candidate;
+    for (const manifestPath of manifestPaths) {
+        const candidate = await evaluateManifest(manifestPath, realOutdir, manifestPaths, args, action, spec.format, bundleRoot, configured.configFile);
+        if (candidate && (!best || candidate.timestampMs > best.timestampMs)) {
+            best = candidate;
         }
     }
     if (!best) {
         return { kind: "none" };
     }
-    resultPaths.remember(best.document, best.folder);
+    resultPaths.remember(best.document, realOutdir);
     return best.result;
-}
-
-async function savedFallbackFolders(bundleRoot: string): Promise<string[]> {
-    const workspace = await safeRealpath(usersWorkspaceFor(bundleRoot));
-    if (!workspace) return [];
-    const root = path.join(workspace, "output");
-    if (await safeRealpath(root) !== root) return [];
-    const inputs = await containedFolders(root);
-    const runs = await Promise.all(inputs.map(containedFolders));
-    return [...inputs, ...runs.flat()];
-}
-
-async function containedFolders(parent: string): Promise<string[]> {
-    const entries = await readdir(parent, { withFileTypes: true }).catch(() => []);
-    const folders = await Promise.all(entries.filter((entry) => entry.isDirectory() && entry.name !== "manifests").map(async ({ name }) => {
-        const folder = path.join(parent, name);
-        return await safeRealpath(folder) === folder ? folder : undefined;
-    }));
-    return folders.filter((folder): folder is string => folder !== undefined);
 }
 
 async function evaluateManifest(
@@ -121,11 +107,9 @@ async function evaluateManifest(
     bundleRoot: string,
     configFile: string | undefined,
 ): Promise<CandidateMatch | undefined> {
-    const canonicalManifest = await safeRealpath(manifestPath);
-    if (!canonicalManifest || !isContainedInDirectory(canonicalManifest, realOutdir)) return;
     let raw: unknown;
     try {
-        raw = JSON.parse(await readFile(canonicalManifest, "utf8"));
+        raw = JSON.parse(await readFile(manifestPath, "utf8"));
     } catch {
         return undefined;
     }
@@ -181,7 +165,7 @@ async function evaluateManifest(
         // E.g. a report-only action whose result card is absent: re-run to produce the card.
         return undefined;
     }
-    return { result, document: validatedDoc, timestampMs: checked.timestampMs, folder: realOutdir };
+    return { result, document: validatedDoc, timestampMs: checked.timestampMs };
 }
 
 function extractRecordedInputs(raw: LooseRecord): RecordedInput[] {

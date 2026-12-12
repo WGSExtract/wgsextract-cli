@@ -17,9 +17,7 @@ const { loadLocalizedBundle } = await import("../dist/web/src/server/bundle-load
 const { streamNDJSON } = await import("../dist/web/src/server/ndjson.js");
 const { hasUnsafeLocalPathComponents } = await import("../dist/web/src/server/next-local-path.js");
 const { isLocalDesktopRequest, takeApiToken } = await import("../dist/web/src/server/request-guard.js");
-const { recordWorkspaceMove, usersWorkspaceFor } = await import("../dist/web/src/server/users-workspace.js");
-const { hashRemotePassword, writeRemoteAccessConfig } = await import("../dist/web/src/server/remote-access-config.js");
-const { remoteAccessConfigFilePath } = await import("../dist/web/src/server/routes/remote-access.js");
+const { recordWorkspaceMove } = await import("../dist/web/src/server/users-workspace.js");
 const { appSettingsPath } = await import("../dist/web/src/server/workspace-location.js");
 const { systemNetworkCost } = await import("../dist/web/src/server/network-cost/detector.js");
 const {
@@ -43,14 +41,14 @@ async function listenTestServer(t, listener) {
   return server;
 }
 
-async function mockJobServer(t, listener, desktopToken) {
+async function mockJobServer(t, listener) {
   const token = randomUUID();
   const server = await listenTestServer(t, (request, response) => {
     // Ignore unrelated loopback traffic before it reaches the fixture's assertions.
-    if (![token, desktopToken].filter(Boolean).some((value) => request.headers.authorization === `Bearer ${value}`)) return response.writeHead(401).end();
+    if (request.headers.authorization !== `Bearer ${token}`) return response.writeHead(401).end();
     return listener(request, response, token);
   });
-  return { url: `http://127.0.0.1:${server.address().port}/v1`, token, ...(desktopToken ? { desktopToken } : {}) };
+  return { url: `http://127.0.0.1:${server.address().port}/v1`, token };
 }
 
 function testManifest() {
@@ -672,8 +670,8 @@ test("#1993: Classic is the default and opting into Next serves the real templat
   assert.equal(saved.networkConsent, "deferred");
 });
 
-async function bridgeServer(t, upstreamHandler, desktopToken) {
-  const address = await mockJobServer(t, upstreamHandler, desktopToken);
+async function bridgeServer(t, upstreamHandler) {
+  const address = await mockJobServer(t, upstreamHandler);
   const app = await withTestServer(t, {
     manifest: { ...testManifest(), id: "wgs-extract" },
     jobServer: { address: async () => address, activeAddress: () => address, stop() {} },
@@ -763,46 +761,6 @@ test("#2062: a tool reader follows the recorded output-directory link only while
   await unlink(alias);
   await symlink(replacement, alias, linkType);
   assert.equal((await apiFetch(baseURL, reader)).status, 403);
-});
-
-test("an interactive report reads its fallback through the authenticated job route", async (t) => {
-  const desktopToken = randomUUID();
-  let destination;
-  let artifact;
-  let remoteEnabled = false;
-  const artifactRoute = "/v1/jobs/saved-report/report";
-  const { baseURL, context, tempRoot } = await bridgeServer(t, (request, response, ordinaryToken) => {
-    const url = new URL(request.url, "http://localhost");
-    assert.equal(request.headers.authorization, `Bearer ${remoteEnabled ? ordinaryToken : desktopToken}`);
-    let body;
-    switch (url.pathname) {
-      case "/v1":
-        body = { allowed_paths: [] };
-        break;
-      case "/v1/jobs/saved-report":
-        body = { id: "saved-report", op: "report", status: "succeeded", output_fallback: { destination },
-          result: { outputs: [{ path: artifact, exists: true, role: "report_json", size_bytes: 2 }] } };
-        break;
-      default:
-        assert.equal(url.pathname, artifactRoute);
-        assert.equal(url.searchParams.get("path"), artifact);
-        body = { sample: { name: "Fallback sample" } };
-    }
-    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
-  }, desktopToken);
-  await mkdir(usersWorkspaceFor(tempRoot), { recursive: true });
-  destination = path.join(await realpath(usersWorkspaceFor(tempRoot)), "output", "sample");
-  artifact = path.join(destination, "sample_personal_report.json");
-  await mkdir(destination, { recursive: true });
-  await writeFile(artifact, "{}");
-  assert.deepEqual(await (await apiFetch(baseURL, artifactRoute)).json(), { sample: { name: "Fallback sample" } });
-  const forwarded = await apiFetch(baseURL, artifactRoute, { headers: { "x-forwarded-for": "203.0.113.17" } });
-  assert.equal(forwarded.status, 401);
-  await writeRemoteAccessConfig(await remoteAccessConfigFilePath(context), {
-    enabled: true, passwordHash: await hashRemotePassword("a test desktop password"),
-  });
-  remoteEnabled = true;
-  assert.equal((await apiFetch(baseURL, artifactRoute)).status, 403);
 });
 
 test("#2053: the desktop forwards only the authenticated alternate-output route and keeps its job ID", async (t) => {

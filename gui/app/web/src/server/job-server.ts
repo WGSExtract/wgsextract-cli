@@ -289,8 +289,6 @@ function readyAddress(line: string): JobServerAddress | undefined {
                 return {
                     url: local,
                     token,
-                    ...("desktop_token" in value && typeof value.desktop_token === "string" && value.desktop_token
-                        ? { desktopToken: value.desktop_token } : {}),
                     clientJobIDs: "client_job_ids" in value && value.client_job_ids === true,
                     ...("reference_removal" in value && value.reference_removal === true ? { referenceRemoval: true } : {}),
                     destructiveAllowed: "destructive_allowed" in value && value.destructive_allowed === true,

@@ -83,7 +83,6 @@ from .transport import (
     JobOrigin,
     JobProgress,
     JobSummary,
-    OutputFallbackNotice,
     Status,
 )
 from .worker_process import (
@@ -165,7 +164,6 @@ class JobManager:
         self.allowed = None if allowed is None else [os.fspath(a) for a in allowed]
         self.catalog_root = catalog_root
         self.default_outdir = default_outdir
-        self.fallback_root = job_paths.workspace_fallback_root()
         self.config_path = config_path
         self.working_copy_overrides = working_copy_overrides()
         self.max_jobs = max(1, max_jobs)
@@ -225,7 +223,6 @@ class JobManager:
                 directory,
                 self._effective_allowed if self.catalog_root else (self.allowed or ()),
                 history_policy or JobHistoryPolicy(),
-                fallback_root=self.fallback_root,
             )
             self._prune_requested = not ephemeral and self.history.prune(
                 self._release_history
@@ -330,9 +327,6 @@ class JobManager:
         origin: JobOrigin | None = None,
         allow_online_only: bool = False,
         online_only_digest: str | None = None,
-        saved_fallback: OutputFallbackNotice | None = None,
-        keep_destination: bool = False,
-        desktop_session: bool = False,
     ) -> JobSnapshot:
         submission = self.prepare_submission(
             op,
@@ -342,9 +336,6 @@ class JobManager:
             allow_online_only=allow_online_only,
             job_id=job_id,
             origin=origin,
-            saved_fallback=saved_fallback,
-            keep_destination=keep_destination,
-            desktop_session=desktop_session,
         )
         return self.submit_prepared(
             op,
@@ -382,7 +373,6 @@ class JobManager:
             workspace = hold_workspace()
         except WGSExtractError as error:
             raise RequestError(409, "workspace_busy", str(error)) from error
-        fallback = submission.output_fallback
         with workspace.cleanup:
             return self._submit(
                 op,
@@ -395,31 +385,9 @@ class JobManager:
                 batch=batch,
                 origin=origin,
                 approved_online_only=submission.online_only,
-                output_fallback={
-                    "reason": fallback.reason,
-                    "lab_folder": str(fallback.lab_folder),
-                    "destination": submission.outdir,
-                }
-                if fallback is not None
-                else None,
-                fallback_root=submission.fallback_root,
                 pinned_outputs=submission.pinned_outputs,
                 reserved=reserved,
             )
-
-    def saved_output_guard(
-        self, guard: PathGuard, job: JobSnapshot, *, desktop_session: bool
-    ) -> PathGuard:
-        notice = job.output_fallback
-        if (
-            desktop_session
-            and notice is not None
-            and job.params.get("outdir") == notice["destination"]
-        ):
-            destination = Path(notice["destination"])
-            job_paths.check_fallback_destination(destination, self.fallback_root)
-            return guard.with_verified_output(destination)
-        return guard
 
     def _effective_allowed(self) -> list[str] | None:
         if self.allowed is None or self.catalog_root is None:
@@ -440,9 +408,6 @@ class JobManager:
         job_id: str | None = None,
         origin: JobOrigin | None = None,
         batch_job_id: str | None = None,
-        saved_fallback: OutputFallbackNotice | None = None,
-        keep_destination: bool = False,
-        desktop_session: bool = False,
     ) -> job_paths.Submission:
         return job_paths.prepare_submission(
             op,
@@ -467,9 +432,6 @@ class JobManager:
                 )
                 else None
             ),
-            fallback_root=self.fallback_root if desktop_session else None,
-            saved_fallback=saved_fallback,
-            keep_destination=keep_destination,
         )
 
     def _submit(
@@ -485,8 +447,6 @@ class JobManager:
         batch: AnalysisBatch | None,
         origin: JobOrigin | None,
         approved_online_only: tuple[Path, ...] = (),
-        output_fallback: OutputFallbackNotice | None = None,
-        fallback_root: Path | None = None,
         pinned_outputs: tuple[tuple[str, str], ...] = (),
         reserved: bool = False,
     ) -> JobSnapshot:
@@ -506,8 +466,6 @@ class JobManager:
             batch=batch,
             batch_member=batch is not None,
             origin=origin,
-            output_fallback=output_fallback,
-            fallback_root=fallback_root,
             pinned_outputs=pinned_outputs,
         )
         folders = job_paths.write_folders(op, job.params, self.default_outdir)

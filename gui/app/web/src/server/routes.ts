@@ -75,12 +75,11 @@ export function createRequestHandler(context: RequestHandlerContext) {
         storePath: () => path.join(context.bundleRoot, "remote-sessions.json"),
     });
     const requestAuth = new WeakMap<IncomingMessage, RemoteAccessAuthInfo>();
-    const desktopOutputRequests = new WeakSet<IncomingMessage>();
     const postRoutes: PostRoutes = {
         ...viewer.post,
         ...geneRoutes(context, resultPaths),
         ...docsRoutes(context),
-        ...actionRoutes(context, resultPaths, (request) => desktopOutputRequests.has(request)),
+        ...actionRoutes(context, resultPaths),
         ...setupRoutes(context),
         ...bundleRoutes(context),
         ...workspaceRoutes(context),
@@ -103,10 +102,7 @@ export function createRequestHandler(context: RequestHandlerContext) {
             const remoteListenerReq = isRemoteListenerRequest(request);
             const desktopAuthenticated = !remoteListenerReq && !hasForwardedHeaders(request)
                 && suppliedToken !== undefined && tokenMatches(suppliedToken, context.apiToken);
-            const jobResultRequest = url.pathname === "/api/next/jobs" || url.pathname.startsWith("/api/next/jobs/") || nextFullLog.test(url.pathname);
-            const jobFileRequest = isNextFilesPath(url.pathname);
-            const outputSessionRoute = jobServerRequest || jobResultRequest || jobFileRequest || url.pathname === "/api/run/stream";
-            const needsRemoteConfig = outputSessionRoute || !isTrustedDesktopRequest(request) || url.pathname.startsWith("/api/remote-access/");
+            const needsRemoteConfig = !isTrustedDesktopRequest(request) || url.pathname.startsWith("/api/remote-access/");
             const remoteConfig = needsRemoteConfig ? await loadRemoteAccessState(context) : { enabled: false };
             const suppressedBeforeAuth = isRemoteAccessSuppressed(context);
             if (needsRemoteConfig && (!remoteConfig.enabled || !remoteConfig.passwordHash || suppressedBeforeAuth)) {
@@ -141,10 +137,6 @@ export function createRequestHandler(context: RequestHandlerContext) {
                 remoteAccessSuppressed,
                 allowNavigation: () => hasFileNavigationGrant(request, url.pathname, context),
             });
-            const desktopFileNavigation = jobFileRequest && !remoteSession && hasFileNavigationGrant(request, url.pathname, context);
-            const desktopOutput = outputSessionRoute && (desktopAuthenticated || desktopFileNavigation)
-                && isLocalDesktopRequest(request) && !remoteConfig.enabled && !context.wildcardHost;
-            if (desktopOutput) desktopOutputRequests.add(request);
             const trackRemoteResponse = Boolean(remoteSession) && url.pathname !== "/api/remote-access/logout";
             const untrackRemoteResponse = trackRemoteResponse && remoteSession
                 ? remoteAccessStore.trackResponse(remoteSession.id, response)
@@ -157,17 +149,17 @@ export function createRequestHandler(context: RequestHandlerContext) {
                     await serveRemoteAccessStatus(request, response, context, remoteAccessStore, authInfo);
                     return;
                 }
-                if (jobFileRequest) {
-                    await serveNextFiles(request, response, url, context, remoteSession, desktopOutput);
+                if (isNextFilesPath(url.pathname)) {
+                    await serveNextFiles(request, response, url, context, remoteSession);
                     return;
                 }
                 if (jobServerRequest) {
-                    await serveJobServerBridge(request, response, url, context, desktopOutput);
+                    await serveJobServerBridge(request, response, url, context);
                     return;
                 }
                 const headOnly = method === "HEAD";
-                if (jobResultRequest) {
-                    await serveNextJobs(request, response, url, context, desktopOutput);
+                if (url.pathname === "/api/next/jobs" || url.pathname.startsWith("/api/next/jobs/") || nextFullLog.test(url.pathname)) {
+                    await serveNextJobs(request, response, url, context);
                     return;
                 }
                 if (url.pathname.startsWith("/viewer-remote-data/")) {

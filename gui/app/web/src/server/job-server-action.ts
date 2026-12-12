@@ -5,7 +5,7 @@ import type { ActionSpec, CommandContext, LooseRecord, RunProcess, ServerOperati
 import { contextWithFileState, runAction, type ActionEmit, type ActionRunResult } from "./action-runner.js";
 import { errorMessage } from "./errors.js";
 import { acquireJobResultLease, withJobSubmission } from "./job-admission-gate.js";
-import { cancelJob, desktopJobServerAddress, followJob, getJob, jobLog, startJob, type JobEvent, type JobServerAddress } from "./job-server-client.js";
+import { cancelJob, followJob, getJob, jobLog, startJob, type JobEvent, type JobServerAddress } from "./job-server-client.js";
 import type { JobServer } from "./job-server.js";
 import { TailBuffer } from "./tail-buffer.js";
 
@@ -44,12 +44,11 @@ export async function runActionPreferringServer(
     emit: ActionEmit = () => { },
     resultSpec?: ResultDocumentSpec,
     registerStop?: (stop: () => Promise<void>) => void,
-    desktopSession = false,
 ): Promise<ActionRunResult> {
     const operation = action.serverOperation;
     if (operation && jobServer && !signal?.aborted) {
         const parameters = renderedParameters(operation, await contextWithFileState(context, bundleRoot));
-        const job = await startServerJob(jobServer, operation.operation, parameters, action.resultCard === true, emit, desktopSession, signal);
+        const job = await startServerJob(jobServer, operation.operation, parameters, action.resultCard === true, emit, signal);
         if (job) {
             try {
                 return await runJob(job.address, job.id, `${operation.operation} ${JSON.stringify(parameters)}`, signal, emit, resultSpec, registerStop);
@@ -62,7 +61,7 @@ export async function runActionPreferringServer(
 }
 
 /** Returns no job only when the server could not have accepted the submission. */
-async function startServerJob(jobServer: JobServer, operation: string, parameters: LooseRecord, card: boolean, emit: ActionEmit, desktopSession: boolean, signal?: AbortSignal): Promise<{ address: JobServerAddress; id: string; releaseReader: () => void } | undefined> {
+async function startServerJob(jobServer: JobServer, operation: string, parameters: LooseRecord, card: boolean, emit: ActionEmit, signal?: AbortSignal): Promise<{ address: JobServerAddress; id: string; releaseReader: () => void } | undefined> {
     const id = randomUUID();
     for (let attempt = 0; attempt < 2; attempt += 1) {
         const submission = await withJobSubmission(jobServer, async () => {
@@ -72,7 +71,7 @@ async function startServerJob(jobServer: JobServer, operation: string, parameter
             await emit({ type: "submission-pending", jobID });
             const network = await jobServer.networkMode?.();
             if (signal?.aborted) return undefined;
-            const started = await startJob(desktopSession ? desktopJobServerAddress(address) : address, jobID, operation, network ? { ...parameters, network } : parameters, card);
+            const started = await startJob(address, jobID, operation, network ? { ...parameters, network } : parameters, card);
             const releaseReader = started.kind === "accepted" ? acquireJobResultLease(jobServer, address) : undefined;
             return { address, jobID, started, releaseReader };
         }, { signal });

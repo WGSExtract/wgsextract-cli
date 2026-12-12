@@ -31,7 +31,6 @@
   import DownloadConsent from "./DownloadConsent.svelte";
   import type { DownloadConsent as Consent } from "./consent.ts";
   import { canRerun, canReviewDownload, needsPublicData } from "./recovery.ts";
-  import OutputFallbackNotice from "./OutputFallbackNotice.svelte";
   import ResultFiles from "./ResultFiles.svelte";
   import HirisPlexCoverage from "../guided/HirisPlexCoverage.svelte";
   import HirisPlexDisclosure from "../guided/HirisPlexDisclosure.svelte";
@@ -317,12 +316,6 @@
           reviewDisabled={!!rerunState || alternatePending}
           bind:reviewButton
         />
-      {/if}
-      {#if !remote() && job.output_fallback}
-        {#key job.id}<OutputFallbackNotice
-            fallback={job.output_fallback}
-            saved={Boolean(job.result?.outputs?.length)}
-          />{/key}
       {/if}
       {#if active(job)}
         <StateNotice

@@ -45,7 +45,14 @@
   {@render details?.()}
   {#if error}<span class="visually-hidden" role="alert">{error}</span>{/if}
   {#if diagnostic}
-    <FailureNotice {diagnostic} {op} announce="status" inline actions={download ? downloadAction : undefined} />
+    <FailureNotice
+      {diagnostic}
+      {op}
+      announce="status"
+      inline
+      actions={download ? downloadAction : undefined}
+      onFolderAllowed={onDownloaded}
+    />
   {/if}
 </div>
 

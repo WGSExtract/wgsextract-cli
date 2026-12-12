@@ -261,7 +261,6 @@ test(
       return route.fulfill({ status: 202, json: { id } });
     });
     const reviewIds = new Map();
-    const fallbackNotice = "The lab folder isn't writable. Output folder: /workspace/output/gordon-fixture";
     await page.route(`${url}/v1/estimate`, (route) => {
       const request = route.request();
       const { input, outdir } = request.postDataJSON().params;
@@ -271,9 +270,7 @@ test(
       return route.fulfill({
         json: {
           ready: true,
-          diagnostics: input.endsWith("gordon.cram")
-            ? [{ code: "output_fallback", severity: "warning", message: fallbackNotice }]
-            : [],
+          diagnostics: [],
           output_bytes: 10,
           temp_bytes: null,
           wall_time_class: "under_hour",
@@ -326,7 +323,6 @@ test(
     await page.getByRole("button", { name: "Review batch" }).click();
     const confirm = page.getByRole("dialog", { name: /Review batch: Quick coverage/ });
     await confirm.getByText("gordon.cram").waitFor(); // locator-guard: dynamic — fixture filename
-    await confirm.getByText(fallbackNotice, { exact: true }).waitFor(); // locator-guard: dynamic — server diagnostic fixture
     await confirm.getByText("30 bytes").waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
     await confirm.getByText("Up to 3 hr").waitFor();
     assert.equal(await confirm.getByText(/unknown/i).count(), 0);

@@ -3,7 +3,7 @@ import { pipeline } from "node:stream/promises";
 import { HttpError } from "../errors.js";
 import { json, readJSONBody } from "../http.js";
 import { withJobSubmission } from "../job-admission-gate.js";
-import { desktopJobServerAddress, openJobServerResponse, type JobServerAddress } from "../job-server-client.js";
+import { openJobServerResponse, type JobServerAddress } from "../job-server-client.js";
 import { allowedPhotoMediaTypes, isLocalDesktopRequest } from "../request-guard.js";
 import { requestObject } from "../request-bodies.js";
 import type { RequestHandlerContext } from "./context.js";
@@ -68,7 +68,7 @@ function usesJobAdmissionGate(method: string, pathname: string) {
 }
 
 export async function serveJobServerBridge(
-    request: IncomingMessage, response: ServerResponse, url: URL, context: RequestHandlerContext, desktopOutput: boolean,
+    request: IncomingMessage, response: ServerResponse, url: URL, context: RequestHandlerContext,
 ) {
     if (!isLocalDesktopRequest(request)) {
         throw new HttpError(403, "The desktop job bridge is only available on loopback.", "bad_host");
@@ -129,25 +129,24 @@ export async function serveJobServerBridge(
                 const address = rerun ? jobServer.activeAddress() : await jobServer.address().catch(() => undefined);
                 if (controller.signal.aborted) return;
                 if (!address || context.jobServer !== jobServer || context.setupContextChanging) throw unavailable();
-                const desktopAddress = desktopOutput ? desktopJobServerAddress(address) : address;
                 const picker = method === "GET" && url.pathname === "/v1/browse" && url.searchParams.has("picker");
                 const artifact = method === "GET" && artifactRoute.test(url.pathname);
                 const signal = rerun || picker || artifact
                     ? AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])
                     : controller.signal;
                 if (rerun) {
-                    await guardedRerun(desktopAddress, url.pathname, parameters ?? {}, response, signal, async (target) => {
+                    await guardedRerun(address, url.pathname, parameters ?? {}, response, signal, async (target) => {
                         if (signal.aborted) return;
                         if (jobServer.activeAddress() !== address || context.setupContextChanging) throw unavailable();
-                        await forward(request, response, method, url, target, desktopAddress, undefined, signal, {
+                        await forward(request, response, method, url, target, address, undefined, signal, {
                             clientSignal: controller.signal, upstreamSignal: AbortSignal.timeout(15_000),
                         });
                     });
                 } else if (picker) {
-                    return json(response, await browsePicker(desktopAddress, url.searchParams, signal));
+                    return json(response, await browsePicker(address, url.searchParams, signal));
                 } else if (artifact) {
-                    const target = await savedArtifact(desktopAddress, url, signal, context.bundleRoot);
-                    await forward(request, response, method, url, target, desktopAddress, undefined, signal, {
+                    const target = await savedArtifact(address, url, signal);
+                    await forward(request, response, method, url, target, address, undefined, signal, {
                         clientSignal: controller.signal, upstreamSignal: signal,
                     });
                 } else if (photoRead) {
@@ -156,7 +155,7 @@ export async function serveJobServerBridge(
                     const search = url.pathname === "/v1/estimate"
                         ? `?check_dependencies=1${url.searchParams.get("caller_checks") === "1" ? "&caller_checks=1" : ""}`
                         : url.search;
-                    await forward(request, response, method, url, `${url.pathname}${search}`, desktopAddress, body, signal, {
+                    await forward(request, response, method, url, `${url.pathname}${search}`, address, body, signal, {
                         clientSignal: controller.signal,
                         upstreamSignal: gated ? undefined : signal,
                         binaryUpload: photoUpload,

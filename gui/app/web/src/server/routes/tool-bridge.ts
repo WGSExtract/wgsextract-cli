@@ -4,12 +4,12 @@ import path from "node:path";
 import type { BrowsePickerListing } from "../../../../shared/types.js";
 import { HttpError } from "../errors.js";
 import { openJobServerResponse, type JobServerAddress } from "../job-server-client.js";
-import { checkFile, localAbsolute, savedFallbackRoot, type FileRecord } from "./next-job-results.js";
+import { checkFile, localAbsolute, type FileRecord } from "./next-job-results.js";
 
 export const artifactRoute = /^\/v1\/jobs\/([A-Za-z0-9-]+)\/(variants|report)$/;
 
-export async function readJobServerJSON<T>(address: JobServerAddress, target: string, signal: AbortSignal, headers: Record<string, string> = {}): Promise<T> {
-    const response = await openJobServerResponse(address, "GET", target, headers, undefined, signal)
+export async function readJobServerJSON<T>(address: JobServerAddress, target: string, signal: AbortSignal): Promise<T> {
+    const response = await openJobServerResponse(address, "GET", target, {}, undefined, signal)
         .catch(() => { throw new HttpError(502, "Could not read the local job server."); });
     const status = response.statusCode ?? 502;
     if (status !== 200 || !response.headers["content-type"]?.startsWith("application/json")) {
@@ -108,16 +108,15 @@ const variantDatabase = (file: FileRecord) => file.role === "variant_database" &
 const variantTable = (file: FileRecord) => file.role === "variant_table" && /_variants\.(?:tsv|parquet)$/.test(file.path);
 const reportJson = (file: FileRecord) => file.role === "report_json" && /_personal_report\.json$/.test(file.path);
 
-export async function savedArtifact(address: JobServerAddress, url: URL, signal: AbortSignal, bundleRoot?: string) {
+export async function savedArtifact(address: JobServerAddress, url: URL, signal: AbortSignal) {
     const match = artifactRoute.exec(url.pathname);
     if (!match) throw new HttpError(404, "Unknown tool artifact.");
     const [, id, kind] = match;
     const variants = kind === "variants";
     checkQuery(url.searchParams, variants ? variantFilters : reportFilters);
     const expectedOp = variants ? "vcf/export" : "report";
-    const desktop = bundleRoot !== undefined && Boolean(address.desktopToken && address.token === address.desktopToken);
-    const job = await readJobServerJSON<{ id?: string; status?: string; op?: string; result?: { outputs?: FileRecord[] }; output_fallback?: { destination?: unknown } }>(
-        address, `/v1/jobs/${id}`, signal, desktop ? { "X-WGSE-Job-Inputs": "1" } : {},
+    const job = await readJobServerJSON<{ id?: string; status?: string; op?: string; result?: { outputs?: FileRecord[] } }>(
+        address, `/v1/jobs/${id}`, signal,
     );
     if (job.id !== id || job.op !== expectedOp || job.status !== "succeeded") {
         throw new HttpError(404, "This job has no saved result of that type.");
@@ -125,14 +124,12 @@ export async function savedArtifact(address: JobServerAddress, url: URL, signal:
     const outputs = (job.result?.outputs ?? []).filter((file) => file.exists === true && localAbsolute(file.path));
     const artifact = variants ? outputs.find(variantDatabase) ?? outputs.find(variantTable) : outputs.find(reportJson);
     if (!artifact) throw new HttpError(404, "This job did not save a readable artifact.");
-    const roots = await allowedPaths(address, signal);
-    const fallback = desktop ? await savedFallbackRoot(bundleRoot, job.output_fallback?.destination) : undefined;
-    const checked = await checkFile(artifact, fallback ? [...roots, fallback] : roots);
+    const checked = await checkFile(artifact, await allowedPaths(address, signal));
     if (checked.state === "missing") throw new HttpError(404, "The saved file was moved or deleted.");
     if (checked.state === "changed") throw new HttpError(409, "The saved file changed after this job finished.");
     if (checked.state !== "available") throw new HttpError(403, "The saved file is no longer accessible.");
     const query = new URLSearchParams(url.searchParams);
     query.set("path", checked.resolved);
     if (variants) query.set("limit", "25");
-    return fallback ? `/v1/jobs/${id}/${kind}?${query}` : `/v1/${kind}?${query}`;
+    return `/v1/${kind}?${query}`;
 }

@@ -81,6 +81,7 @@
               inline
               kind={item.severity === "warning" ? "info" : "failed"}
               actions={target ? downloadAction : undefined}
+              onFolderAllowed={() => check.recheck()}
             />
             {#snippet downloadAction()}
               {#if target}

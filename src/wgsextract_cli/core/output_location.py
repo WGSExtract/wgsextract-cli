@@ -15,14 +15,11 @@ into a ``manifests/`` subfolder of the output directory: when a run writes an
 index into the lab's folder, its manifest goes to the output directory's
 ``manifests/``. (``sign create`` writes beside its inputs by design.)"""
 
-import hashlib
-import logging
 import os
 import stat
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from os import PathLike, fspath
 from pathlib import Path
-from typing import Literal, NamedTuple
 from zipfile import BadZipFile, ZipFile
 
 from wgsextract_cli.core.paths import PathInput, absolute_path, expand_path
@@ -98,37 +95,9 @@ def primary_input(values: Iterable[object]) -> Path | None:
     return best[1] if best else None
 
 
-class OutputFallback(NamedTuple):
-    reason: Literal["not_allowed", "not_writable"]
-    lab_folder: Path
-    destination: Path
-
-    def message(self, destination: str | Path | None = None) -> str:
-        why = (
-            "isn't in your allowed folders"
-            if self.reason == "not_allowed"
-            else "isn't writable"
-        )
-        return f"The lab folder {self.lab_folder} {why}. Output folder: {destination or self.destination}"
-
-
-def workspace_output_directory() -> Path:
-    from wgsextract_cli.core.users_workspace import users_workspace
-
-    return users_workspace() / "output"
-
-
-def fallback_output_directory(source: Path, root: Path) -> Path:
-    # The readable stem is not unique: independent lab folders often deliver
-    # files named sample.bam. Use the canonical input path to separate them.
-    identity = os.fsencode(os.path.normcase(str(source.resolve())))
-    digest = hashlib.sha256(identity).hexdigest()[:20]
-    stem = source.stem[:48].rstrip(". ")
-    return root / f"{stem}-{digest}"
-
-
-def _writable_directory(folder: Path) -> bool:
-    # Estimates and API parameter binding must not create directories or files.
+def writable_directory(folder: Path) -> bool:
+    """Whether ``folder`` (or its nearest existing ancestor) is a writable
+    directory, without creating directories or files."""
     for ancestor in (folder, *folder.parents):
         try:
             mode = ancestor.stat().st_mode
@@ -144,36 +113,15 @@ def _writable_directory(folder: Path) -> bool:
     return False
 
 
-def default_output_directory(
-    values: Iterable[object],
-    *,
-    on_fallback: Callable[[OutputFallback], None] | None = None,
-) -> Path | None:
-    """Use a writable, allowed WGSEv6/ beside the primary input, else an input folder under workspace output/."""
-    from wgsextract_cli.core import read_scope
-
+def default_output_directory(values: Iterable[object]) -> Path | None:
+    """``WGSEv6/`` beside the primary input, or the input's own folder when
+    it already is an output folder (``WGSEv6/``, or an older ``wgse/``); None
+    when the command reads no primary file (it then keeps its own default)."""
     source = primary_input(values)
     if source is None:
         return None
-    parent = source.parent
-    folder = (
-        parent if parent.name.lower() in _OUTPUT_FOLDERS else parent / OUTPUT_FOLDER
-    )
-    reason: Literal["not_allowed", "not_writable"]
-    if not read_scope.may_follow(folder):
-        reason = "not_allowed"
-    elif (folder == parent or not folder.is_symlink()) and _writable_directory(folder):
-        return folder
-    else:
-        reason = "not_writable"
-    notice = OutputFallback(
-        reason, parent, fallback_output_directory(source, workspace_output_directory())
-    )
-    if on_fallback is not None:
-        on_fallback(notice)
-    else:
-        logging.warning(notice.message())
-    return notice.destination
+    folder = source.parent
+    return folder if folder.name.lower() in _OUTPUT_FOLDERS else folder / OUTPUT_FOLDER
 
 
 def primary_overwrite_warning(
@@ -203,9 +151,24 @@ def primary_overwrite_warning(
 
 def make_output_folder(folder: str | PathLike[str]) -> Path | None:
     """Create ``folder`` (and its parents); returns it when this created it."""
+    from wgsextract_cli.core.errors import CodedError
+
     path = Path(expand_path(fspath(folder)))
+    if not writable_directory(path):
+        raise CodedError(
+            "output_not_writable",
+            f"The output folder {path} isn't writable. "
+            "Choose another output folder with --outdir or output_directory in Settings.",
+        )
     existed = path.exists()
-    path.mkdir(parents=True, exist_ok=True)
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+    except PermissionError as error:
+        raise CodedError(
+            "output_not_writable",
+            f"The output folder {path} isn't writable. "
+            "Choose another output folder with --outdir or output_directory in Settings.",
+        ) from error
     return None if existed else path
 
 

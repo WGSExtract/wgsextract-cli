@@ -2397,28 +2397,6 @@
         "command"
       ]
     },
-    "OutputFallbackNotice": {
-      "type": "object",
-      "properties": {
-        "reason": {
-          "enum": [
-            "not_allowed",
-            "not_writable"
-          ]
-        },
-        "lab_folder": {
-          "type": "string"
-        },
-        "destination": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "reason",
-        "lab_folder",
-        "destination"
-      ]
-    },
     "Job": {
       "type": "object",
       "properties": {
@@ -2482,9 +2460,6 @@
         "params": {
           "type": "object",
           "additionalProperties": {}
-        },
-        "output_fallback": {
-          "$ref": "#/$defs/OutputFallbackNotice"
         },
         "y_sex_override": {
           "const": true

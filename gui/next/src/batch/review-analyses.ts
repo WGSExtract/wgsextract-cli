@@ -180,8 +180,8 @@ export async function reviewAnalyses(
             eligibility: { kind: "redundant", reason: t.current },
           },
         };
-      const blocked = (reason: string, warning = item.warning): { item: BatchItem } => ({
-        item: { ...item, warning, eligibility: { kind: "decision", reason } },
+      const blocked = (reason: string): { item: BatchItem } => ({
+        item: { ...item, eligibility: { kind: "decision", reason } },
       });
       const input = eligibility.params.input;
       if (typeof input !== "string") return blocked(t.checkFailed);
@@ -191,19 +191,11 @@ export async function reviewAnalyses(
         () => undefined
       );
       if (!check) return blocked(t.checkFailed);
-      const warning = [
-        yDnaOperations.has(analysis.op)
-          ? check.diagnostics.find(({ code }) => code === "y_sex_unknown")?.message
-          : item.warning,
-        check.diagnostics.find(({ code }) => code === "output_fallback")?.message,
-      ]
-        .filter(Boolean)
-        .join(" ");
       const genome = missingGenome(analysis, choice, check);
       if (!check.ready) {
         const errors = check.diagnostics.filter(({ severity }) => severity !== "warning");
         if (!genome || !errors.length || errors.some(({ code }) => code !== "reference_unconfirmed")) {
-          return blocked(errors.map(({ message }) => message).join(" ") || t.checkFailed, warning);
+          return blocked(errors.map(({ message }) => message).join(" ") || t.checkFailed);
         }
       }
       const needs: DownloadSelection[] = [
@@ -214,12 +206,14 @@ export async function reviewAnalyses(
       try {
         transfers = (await Promise.all(needs.map(review))).filter((entry) => entry !== undefined);
       } catch (error) {
-        return blocked(error instanceof BlockedDownload ? error.message : t.missingData, warning);
+        return blocked(error instanceof BlockedDownload ? error.message : t.missingData);
       }
       return {
         item: {
           ...item,
-          warning,
+          warning: yDnaOperations.has(analysis.op)
+            ? check.diagnostics.find(({ code }) => code === "y_sex_unknown")?.message
+            : item.warning,
           eligibility: {
             ...eligibility,
             params,

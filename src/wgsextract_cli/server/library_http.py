@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from wgsextract_cli.core.photo_thumbnails import (
@@ -80,16 +79,12 @@ def _library(http: Handler, match: re.Match[str], query: dict[str, list[str]]) -
         raise RequestError(
             401, "unauthorized", "Viewing unlisted files requires a server token."
         )
-    history = server.manager.history
     library = server.library_registry.snapshot(
         server.guard,
         server.browse_guard,
         include_unlisted=bool(query),
-        results=partial(history.library_results, desktop_session=http.desktop_session),
-        coverage=history.library_coverage,
-        recorded_outputs=history.private_library_outputs()
-        if http.desktop_session
-        else (),
+        results=server.manager.history.library_results,
+        coverage=server.manager.history.library_coverage,
         active_sources=server.manager.active_library_sources() if query else None,
     )
     http._send_json(200, library)

@@ -2442,9 +2442,11 @@
 "next.jobs.emptyHelp" = "Les emplois apparaissent ici quand une opération commence sur cet ordinateur."  # i18n-source-hash:d97053fa
 "next.jobs.estimate.with" = "À propos de %{time} gauche"  # i18n-source-hash:71013c30
 "next.jobs.estimate.without" = "A propos de %{time} gauche dans cette étape"  # i18n-source-hash:96be3992
+"next.jobs.failure.allowOrChooseOutputFolder" = "Autorisez ce dossier ou choisissez un dossier de sortie dans les paramètres ou pour cette exécution."  # i18n-source-hash:c12ecbff
 "next.jobs.failure.allowedFolders" = "Vérifier les dossiers autorisés"  # i18n-source-hash:172ab990
 "next.jobs.failure.analysisTools" = "Ouvrir les programmes installés"  # i18n-source-hash:c3d96a26
 "next.jobs.failure.assemblyMismatch" = "Les entrées sélectionnées utilisent des assemblages différents"  # i18n-source-hash:b6d8f496
+"next.jobs.failure.chooseOutputFolder" = "Choisissez un dossier de sortie dans les paramètres ou pour cette exécution."  # i18n-source-hash:de27813c
 "next.jobs.failure.compress" = "Ce VCF doit être compressé en BGZF avant de pouvoir être indexé"  # i18n-source-hash:544982ae
 "next.jobs.failure.compressRepair" = "Vérifier la compression"  # i18n-source-hash:38225c9d
 "next.jobs.failure.destination" = "Cet emplacement n’est pas disponible pour cette opération"  # i18n-source-hash:e61bc2a3
@@ -2468,6 +2470,7 @@
 "next.jobs.failure.offlineHelp" = "Vérifiez le téléchargement nécessaire et autorisez-le avant de relancer la tâche."  # i18n-source-hash:da829376
 "next.jobs.failure.openLibrary" = "Ouvrir la bibliothèque"  # i18n-source-hash:bcb71c2d
 "next.jobs.failure.outputExists" = "Un fichier de sortie existe déjà. Choisissez un autre nom ou dossier."  # i18n-source-hash:68901566
+"next.jobs.failure.outputNotWritable" = "Ce dossier de sortie n’est pas accessible en écriture."  # i18n-source-hash:c92cf301
 "next.jobs.failure.publicData" = "Des données publiques nécessaires sont manquantes"  # i18n-source-hash:cf84e94b
 "next.jobs.failure.publicDataHelp" = "Vérifiez les données à télécharger avant de relancer la tâche."  # i18n-source-hash:c372042f
 "next.jobs.failure.referenceDownload" = "Vérifier le téléchargement de la référence"  # i18n-source-hash:807b9dc2
@@ -2594,7 +2597,6 @@
 "next.jobs.reviewDownloadRetry" = "Vérifier le téléchargement et relancer"  # i18n-source-hash:f779ae51
 "next.jobs.running" = "En cours"  # i18n-source-hash:73989d9c
 "next.jobs.runningTool" = "Exécution de %{tool}"  # i18n-source-hash:b22a5ceb
-"next.jobs.savedInFolder" = "Enregistré dans %{folder}."  # i18n-source-hash:0503d6ac
 "next.jobs.selectAllHistory" = "Tout sélectionner"  # i18n-source-hash:913afff1
 "next.jobs.selectHistoryJob" = "Sélectionner %{job}"  # i18n-source-hash:8772afcd
 "next.jobs.staleAt" = "L’état de la tâche est inconnu pendant la reconnexion. Dernière mise à jour : %{time}."  # i18n-source-hash:c0b45429

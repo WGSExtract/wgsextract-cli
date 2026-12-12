@@ -162,18 +162,13 @@ def inspect_submission(
 ) -> SubmissionInspection:
     params, values = submission.params, submission.values
     diagnostics = [submission.diagnostic] if submission.diagnostic else []
-    if fallback := submission.output_fallback:
-        diagnostics.append(
-            diagnostic(
-                "output_fallback",
-                "outdir",
-                fallback.message(submission.outdir),
-                severity="warning",
-            )
-        )
     checked: dict[str, list[Path]] = {}
     skipped: set[str] = set()
-    if submission.diagnostic and submission.diagnostic["severity"] == "error":
+    if (
+        submission.diagnostic
+        and submission.diagnostic["severity"] == "error"
+        and submission.diagnostic["field"] == "input"
+    ):
         skipped.add("input")
     if name == "annotate/custom" and values.get("ann_vcf"):
         skipped.add("ref")
@@ -360,7 +355,6 @@ def estimate(
     caller_checks: bool = False,
     job_id: str | None = None,
     origin: JobOrigin | None = None,
-    desktop_session: bool = False,
 ) -> Estimate:
     if not isinstance(payload, dict) or set(payload) != {"op", "params"}:
         raise RequestError(400, "usage", "Expected an object with 'op' and 'params'.")
@@ -374,7 +368,6 @@ def estimate(
         rerun=rerun,
         job_id=job_id,
         origin=origin,
-        desktop_session=desktop_session,
     )
     inspection = inspect_submission(
         name,
@@ -418,13 +411,6 @@ def estimate(
     if result["ready"]:
         if targets := _removal_targets(name, checked):
             result["removal_targets"] = targets
-        # Inspect and report the bound destination without granting access to
-        # the fallback tree for any caller-supplied path.
-        output_guard = (
-            guard.with_verified_output(Path(submission.outdir))
-            if submission.fallback_root is not None
-            else guard
-        )
         try:
             plan_resources(
                 result,
@@ -433,7 +419,7 @@ def estimate(
                 params,
                 values,
                 submission.outdir,
-                output_guard,
+                guard,
             )
         except UsageError as error:
             raise RequestError(400, "usage", str(error)) from None

@@ -24,7 +24,6 @@ from wgsextract_cli.server.operations import PathGuard
 
 FAKE_DIR = Path(__file__).resolve().parents[1] / "out" / "fake_30x"
 TOKEN = "test-token"
-HTTP_TOKEN = "test-http-token"
 
 
 class Client:
@@ -99,8 +98,6 @@ def _serve(
     browse_roots: list[Path] | None = None,
     comparison_slot: ComparisonSlot | None = None,
     mygenomes_root: Path | None = None,
-    desktop_session: bool = False,
-    allowed_hosts: frozenset[str] = frozenset(),
 ) -> Iterator[Client]:
     guard = PathGuard(
         roots,
@@ -123,11 +120,9 @@ def _serve(
     )
     server = Server(
         0,
-        HTTP_TOKEN if desktop_session else TOKEN,
+        TOKEN,
         manager,
         guard,
-        desktop_token=TOKEN if desktop_session else None,
-        allowed_hosts=allowed_hosts,
         browse_guard=PathGuard(browse_roots or ()),
         mygenomes_root=mygenomes_root,
         max_connections=max_connections,

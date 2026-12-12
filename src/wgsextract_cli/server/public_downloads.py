@@ -142,14 +142,9 @@ def review_or_launch(
                     "analysis_download_unavailable",
                     "This operation does not support reviewed public data downloads.",
                 )
-            plan_guard = (
-                guard.with_verified_output(Path(submission.outdir))
-                if submission.fallback_root
-                else guard
-            )
             plan = public_download_plan(
                 submission.params,
-                plan_guard,
+                guard,
                 unavailable=(
                     _analysis_download_unavailable if kind == "analysis" else None
                 ),

@@ -1,4 +1,3 @@
-import { desktopJobServerAddress } from "../job-server-client.js";
 import { createHmac } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
@@ -59,7 +58,7 @@ async function forwardResponse(
 
 /** The renderer receives job data, never the CLI's bearer or a generic proxy. */
 export async function serveNextJobs(
-    request: IncomingMessage, response: ServerResponse, url: URL, context: RequestHandlerContext, desktopOutput: boolean,
+    request: IncomingMessage, response: ServerResponse, url: URL, context: RequestHandlerContext,
 ) {
     const download = nextFullLog.exec(url.pathname);
     const attachment = download ? `${download[1]}.log` : undefined;
@@ -117,9 +116,8 @@ export async function serveNextJobs(
                     response.setHeader("x-wgse-full-log", `/next-job-log/${id}/${ticket}`);
                 }
             }
-            const scopedAddress = desktopOutput ? desktopJobServerAddress(address) : address;
-            const headers: Record<string, string> = { authorization: `Bearer ${scopedAddress.token}` };
-            if (method === "GET" && !action && local) {
+            const headers: Record<string, string> = { authorization: `Bearer ${address.token}` };
+            if (method === "GET" && !action && !result && local) {
                 headers["x-wgse-job-inputs"] = "1";
             }
             if (method === "GET" && id && !action && local) {
@@ -128,7 +126,7 @@ export async function serveNextJobs(
             if (result) {
                 const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
                 const read = (suffix: string) => fetch(`${base}${suffix}`, { headers, signal, redirect: "error" });
-                const serve = () => serveNextJobResult(result, response, context, read, signal, local, desktopOutput && Boolean(address.desktopToken));
+                const serve = () => serveNextJobResult(result, response, context, read, signal, local);
                 if (address.concurrentJobEvents) await serve();
                 else await oneAtATime(jobServer, serve);
                 return undefined;
@@ -136,7 +134,7 @@ export async function serveNextJobs(
             if (reader) {
                 const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
                 const serve = async () => {
-                    const target = await savedArtifact(scopedAddress, new URL(`/v1${path}${url.search}`, base), signal, desktopOutput ? context.bundleRoot : undefined);
+                    const target = await savedArtifact(address, new URL(`/v1${path}${url.search}`, base), signal);
                     await forwardResponse(
                         await fetch(`${base.replace(/\/v1$/, "")}${target}`, { headers, signal, redirect: "error" }),
                         response,

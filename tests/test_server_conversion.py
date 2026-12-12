@@ -32,7 +32,6 @@ from wgsextract_cli.core.artifacts import edge, input_artifact
 from wgsextract_cli.core.config import scoped_config
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.execution_context import bound
-from wgsextract_cli.core.output_location import fallback_output_directory
 from wgsextract_cli.core.result_files import FileRecord, fingerprint
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.server import library_lineage
@@ -281,7 +280,7 @@ def test_guided_fastq_export_isolates_outputs_inside_the_selected_location(
         "default": source / "WGSEv6",
         "settings": configured,
         "per-run": requested,
-        "read-only": fallback_output_directory(bam, workspace / "output"),
+        "read-only": source / "WGSEv6",
     }[choice]
     config = tmp_path / "config.toml"
     config.write_text(
@@ -307,9 +306,7 @@ def test_guided_fastq_export_isolates_outputs_inside_the_selected_location(
         headers = {"X-WGSE-Origin": '{"surface":"guided"}', "X-WGSE-Job-ID": job_id}
         with (
             scoped_config(config),
-            _serve(
-                tmp_path, [source, configured, requested], desktop_session=True
-            ) as client,
+            _serve(tmp_path, [source, configured, requested]) as client,
         ):
             estimate_status, estimate = client.request(
                 "POST",
@@ -323,18 +320,18 @@ def test_guided_fastq_export_isolates_outputs_inside_the_selected_location(
                 params,
                 headers=headers,
             )
-            if choice == "read-only":
-                disk_id = str(uuid4())
-                disk_status, disk_estimate = client.request(
-                    "POST",
-                    "/estimate",
-                    {"op": "reads/sort", "params": {"input": str(bam)}},
-                    headers={**headers, "X-WGSE-Job-ID": disk_id},
-                )
-                assert disk_status == 200 and disk_estimate["ready"], disk_estimate
-                assert str(output / f"convert-{disk_id}") in {
-                    path for row in disk_estimate["disk"] for path in row["paths"]
-                }, disk_estimate
+        if choice == "read-only":
+            assert estimate_status == 200 and not estimate["ready"], estimate
+            assert any(
+                issue["code"] == "output_not_writable"
+                and issue["field"] == "outdir"
+                and issue.get("path") == str(source)
+                for issue in estimate["diagnostics"]
+            ), estimate
+            assert status == 403 and job["error"]["code"] == "output_not_writable", job
+            assert not (source / "WGSEv6").exists()
+            assert not (workspace / "output").exists()
+            return
         assert (
             estimate_status == 200
             and estimate["params"]["outdir"] == job["params"]["outdir"]
@@ -348,8 +345,6 @@ def test_guided_fastq_export_isolates_outputs_inside_the_selected_location(
             in gzip.decompress(files["fastq_single"].read_bytes()).splitlines()
         )
         assert (source / "WGSEv6").exists() == (choice == "default")
-        if choice == "read-only":
-            assert job["output_fallback"]["destination"] == str(run)
     finally:
         source.chmod(mode)
 

@@ -74,7 +74,6 @@ class Server(LimitedHTTPServer):
         manager: JobManager,
         guard: PathGuard,
         *,
-        desktop_token: str | None = None,
         browse_guard: PathGuard | None = None,
         mygenomes_root: Path | None = None,
         listen: str = "127.0.0.1",
@@ -124,13 +123,6 @@ class Server(LimitedHTTPServer):
         )
         self.token = token
         self.manager = manager
-        self.desktop_token = (
-            desktop_token
-            if self.loopback
-            and desktop_token != token
-            and not (allowed_hosts or allowed_origins or viewer_files or public_url)
-            else None
-        )
         self.guard = guard
         self._wait_slots = BoundedSemaphore(max(1, max_connections // 2))
         self._cache_janitor = working_copies.CacheJanitor(
@@ -200,7 +192,6 @@ class Handler(LimitedHandler):
     protocol_version = "HTTP/1.1"
     server_version = f"wgsextract/{__version__}"
     _response_status = 200
-    desktop_session = False
 
     # Plumbing ---------------------------------------------------------------
 
@@ -412,33 +403,6 @@ class Handler(LimitedHandler):
         arguments = lookup.from_query_string(query)
         self._send_json(200, lookup.run(self.server.guard, arguments))
 
-    def job_artifact(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
-        job = self._job(match)
-        kind = match["route"]
-        variants = kind == "variants"
-        roles = {"variant_database", "variant_table"} if variants else {"report_json"}
-        outputs = (job.view().get("result") or {}).get("outputs")
-        paths = query.get("path", [])
-        if (
-            job.status != "succeeded"
-            or job.op != ("vcf/export" if variants else "report")
-            or len(paths) != 1
-            or not isinstance(outputs, list)
-            or not any(
-                isinstance(row, dict)
-                and row.get("exists")
-                and row.get("role") in roles
-                and paths[0] == (row.get("canonical_path") or row.get("path"))
-                for row in outputs
-            )
-        ):
-            raise RequestError(404, "not_found", "This job did not save that result.")
-        guard = self.server.manager.saved_output_guard(
-            self.server.guard, job, desktop_session=self.desktop_session
-        )
-        lookup = QUERIES["query_variants" if variants else "report_section"]
-        self._send_json(200, lookup.run(guard, lookup.from_query_string(query)))
-
     def list_ops(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         self._send_json(
             200, Operations(ops=[op.describe() for op in operations().values()])
@@ -472,7 +436,6 @@ class Handler(LimitedHandler):
                 job_id=job_id,
                 origin=origin,
                 variant_verdicts=self.server.library_registry.variant_verdicts,
-                desktop_session=self.desktop_session,
                 check_dependencies=query.get("check_dependencies") == ["1"],
                 caller_checks=self.server.loopback
                 and query.get("caller_checks") == ["1"],
@@ -505,7 +468,6 @@ class Handler(LimitedHandler):
                 origin=origin,
                 allow_online_only=_flag(query, "allow_online_only"),
                 online_only_digest=job_api.online_only_digest(query),
-                desktop_session=self.desktop_session,
             )
             if wait:
                 job = self.server.manager.wait(job.id, wait) or job
@@ -527,7 +489,6 @@ class Handler(LimitedHandler):
             guard=server.guard if server.loopback else None,
             authenticated=bool(server.token),
             include_inputs=self.headers.get("X-WGSE-Job-Inputs") == "1",
-            desktop_session=self.desktop_session,
         )
         self._send_json(200, jobs)
 
@@ -545,18 +506,18 @@ class Handler(LimitedHandler):
         local_invocation = (
             self.server.loopback and self.headers.get("X-WGSE-Job-Invocation") == "1"
         )
-        view = job.view(
-            full=_flag(query, "full"),
-            invocation=local_invocation,
-            inputs=(
-                self.server.loopback
-                and bool(self.server.token)
-                and self.headers.get("X-WGSE-Job-Inputs") == "1"
+        self._send_json(
+            200,
+            job.view(
+                full=_flag(query, "full"),
+                invocation=local_invocation,
+                inputs=(
+                    self.server.loopback
+                    and bool(self.server.token)
+                    and self.headers.get("X-WGSE-Job-Inputs") == "1"
+                ),
             ),
         )
-        if not self.desktop_session:
-            view.pop("output_fallback", None)
-        self._send_json(200, view)
 
     def job_coverage(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         from .coverage_results import OPERATIONS, coverage_outcome
@@ -572,17 +533,16 @@ class Handler(LimitedHandler):
                 "coverage_local_only",
                 "Coverage results are available on this computer.",
             )
-        snapshot = self._job(match)
-        job = snapshot.view(full=True)
+        job = self._job(match).view(full=True)
         if job["op"] not in OPERATIONS:
             raise RequestError(
                 404, "no_coverage_result", "This job did not calculate coverage."
             )
-        guard = self.server.manager.saved_output_guard(
-            self.server.guard, snapshot, desktop_session=self.desktop_session
-        )
         self._send_json(
-            200, coverage_outcome(job, lineage_path_resolver(map(str, guard.roots)))
+            200,
+            coverage_outcome(
+                job, lineage_path_resolver(map(str, self.server.guard.roots))
+            ),
         )
 
     def cancel_job(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
@@ -593,23 +553,16 @@ class Handler(LimitedHandler):
     def rerun_job(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         require_empty_body(self.headers)
         new = job_api.rerun(
-            self.server.manager,
-            self.server.guard,
-            self._job(match),
-            query,
-            desktop_session=self.desktop_session,
+            self.server.manager, self.server.guard, self._job(match), query
         )
         self._send_json(202, job_view(new, query))
 
     def rerun_plan(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
-        job = self._job(match)
         self._send_json(
             200,
             describe_rerun(
-                job,
-                self.server.manager.saved_output_guard(
-                    self.server.guard, job, desktop_session=self.desktop_session
-                ),
+                self._job(match),
+                self.server.guard,
                 review=_flag(query, "download"),
                 allow_online_only=_flag(query, "allow_online_only"),
                 online_only_digest=job_api.online_only_digest(query),
@@ -736,7 +689,6 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
         ),
         ("GET", f"/v1/jobs/{_ID}", Handler.get_job),
         ("GET", f"/v1/jobs/{_ID}/coverage", Handler.job_coverage),
-        ("GET", f"/v1/jobs/{_ID}/(?P<route>variants|report)", Handler.job_artifact),
         ("DELETE", f"/v1/jobs/{_ID}", Handler.cancel_job),
         ("POST", f"/v1/jobs/{_ID}/rerun", Handler.rerun_job),
         ("GET", f"/v1/jobs/{_ID}/rerun", Handler.rerun_plan),

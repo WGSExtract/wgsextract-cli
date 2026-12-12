@@ -917,3 +917,102 @@ test(
     assert.equal(cramCalls, callsBeforeCoalesce + 1);
   }
 );
+
+test(
+  "#2614: preflight refuses disallowed or read-only lab folders and offers the Allow Folder consent flow",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t, ["--mock-guided"]);
+    const page = await openPage(t);
+    let state = "not_allowed";
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell";
+    });
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({
+        json: {
+          remote: false,
+          path: "/config.toml",
+          target: "/config.toml",
+          allowedRoots: state === "allowed" ? ["/lab"] : [],
+          network: { consent: "deferred" },
+        },
+      })
+    );
+    await page.route("**/v1/ops/bam/to-cram", (route) =>
+      route.fulfill({
+        json: { op: "bam/to-cram", params: { properties: { input: { type: "string", format: "path" } } } },
+      })
+    );
+    await page.route("**/v1/estimate", (route) => {
+      if (state === "not_allowed") {
+        return route.fulfill({
+          json: {
+            ready: false,
+            diagnostics: [
+              {
+                code: "path_not_allowed",
+                field: "outdir",
+                severity: "error",
+                path: "/lab",
+                message:
+                  "The lab folder /lab isn't in your allowed folders. Allow this folder or choose an output folder in Settings or for this run.",
+              },
+            ],
+          },
+        });
+      }
+      if (state === "not_writable") {
+        return route.fulfill({
+          json: {
+            ready: false,
+            diagnostics: [
+              {
+                code: "output_not_writable",
+                field: "outdir",
+                severity: "error",
+                path: "/lab",
+                message: "The lab folder /lab isn't writable. Choose an output folder in Settings or for this run.",
+              },
+            ],
+          },
+        });
+      }
+      return route.fulfill({ json: { ready: true, diagnostics: [] } });
+    });
+    await page.route("**/api/path/pick", (route) => {
+      const { defaultPath, newRoot } = route.request().postDataJSON();
+      assert.equal(defaultPath, "/lab");
+      assert.equal(newRoot, true);
+      return route.fulfill({ json: { path: "/lab", canonicalPath: "/lab" } });
+    });
+    const grants = [];
+    await page.route("**/api/next/settings/allowed-roots", (route) => {
+      grants.push(route.request().postDataJSON());
+      state = "allowed";
+      return route.fulfill({ json: { allowedRoots: ["/lab"], allowedRootLabels: ["/lab"] } });
+    });
+
+    await page.goto(`${url}/next/task/convert`);
+    await page.getByRole("textbox", { name: "From", exact: true }).fill("/lab/sample.bam");
+    const convert = page.getByRole("button", { name: "Convert", exact: true });
+    await page.getByText("The lab folder /lab isn’t in your allowed folders.").waitFor();
+    assert.equal(await convert.isDisabled(), true);
+
+    await page.getByRole("button", { name: "Allow this folder", exact: true }).click();
+    const confirmation = page.getByRole("group", { name: "Allow access to this folder?" });
+    await confirmation.getByText("/lab", { exact: true }).waitFor();
+    assert.equal(grants.length, 0);
+    await confirmation.getByRole("button", { name: "Allow folder", exact: true }).click();
+    await confirmation.waitFor({ state: "hidden" });
+    assert.equal(grants[0].confirmedCanonicalPath, "/lab");
+    await convert.and(page.locator(":enabled")).waitFor();
+
+    state = "not_writable";
+    await page.getByRole("textbox", { name: "From", exact: true }).fill("/lab/readonly.bam");
+    await page.getByText("The lab folder /lab isn’t writable.").waitFor();
+    assert.equal(await convert.isDisabled(), true);
+    assert.equal(await page.getByRole("button", { name: "Allow this folder", exact: true }).count(), 0);
+    await page.getByRole("link", { name: "Open Settings", exact: true }).waitFor();
+  }
+);

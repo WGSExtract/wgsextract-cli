@@ -9,7 +9,6 @@ import { localJobServerURL } from "./local-job-server-url.js";
 export interface JobServerAddress {
     url: string;
     token: string;
-    desktopToken?: string;
     clientJobIDs?: boolean;
     referenceRemoval?: boolean;
     destructiveAllowed?: boolean;
@@ -17,11 +16,6 @@ export interface JobServerAddress {
     guardedJobRerun?: boolean;
     guardedPublicDownload?: boolean;
     concurrentJobEvents?: boolean;
-}
-
-/** Call only after authenticating the desktop request; never forward this bearer remotely. */
-export function desktopJobServerAddress(address: JobServerAddress): JobServerAddress {
-    return address.desktopToken ? { ...address, token: address.desktopToken } : address;
 }
 
 /** A job record; servers may add fields. `exit_code` is set once the job has finished. */

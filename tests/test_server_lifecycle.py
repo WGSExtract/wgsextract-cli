@@ -26,7 +26,6 @@ from tests.server_data import fake_data as fake_data
 from tests.server_data import slow_coverage as slow_coverage
 from tests.server_helpers import (
     FAKE_DIR,
-    HTTP_TOKEN,
     TOKEN,
     Client,
     _serve,
@@ -38,11 +37,7 @@ from tests.server_helpers import work as work
 # The loadgroup scheduler recognizes this import for shared fake_30x fixtures.
 from tests.smoke_utils import get_cli_command
 from tests.test_realign import _old_alignment, _write_realign_reference
-from wgsextract_cli.core import users_workspace
 from wgsextract_cli.core.last_run import state_directory
-from wgsextract_cli.core.mygenomes.catalog import CatalogFile, Entry
-from wgsextract_cli.core.output_location import fallback_output_directory
-from wgsextract_cli.core.steps import JOURNAL_SUFFIX
 from wgsextract_cli.core.workspace_activity import desktop_data_dir
 from wgsextract_cli.server.job_record import Job, save_record
 from wgsextract_cli.server.jobs import JobManager, write_private_json
@@ -286,12 +281,7 @@ def test_2053_alternate_output_rechecks_folder_aliases_before_start(
 
 
 @needs_tools("bwa", "samtools")
-@pytest.mark.parametrize(
-    "fallback", [False, True], ids=["explicit", "workspace-fallback"]
-)
-def test_2000_resume_reuses_outputs_of_an_interrupted_realign(
-    tmp_path, work, monkeypatch, fallback
-):
+def test_2000_resume_reuses_outputs_of_an_interrupted_realign(tmp_path, work):
     data = tmp_path / "synthetic"
     data.mkdir()
     genome, ref = _write_realign_reference(data)
@@ -307,62 +297,20 @@ def test_2000_resume_reuses_outputs_of_an_interrupted_realign(
         "no_preflight": True,
         "native_aligners": "off",
     }
-    workspace = tmp_path / "workspace"
-    monkeypatch.setattr(users_workspace, "users_workspace", lambda: workspace)
-    library = workspace / "MyGenomes"
-    entry = library / "sample"
-    entry.mkdir(parents=True)
-    Entry(
-        "sample", entry, "Sample", files=[CatalogFile(Path(bam), "alignment", "lab")]
-    ).save()
-    destination = work
-    roots = [work, data]
-    if fallback:
-        params.pop("outdir")
-        destination = fallback_output_directory(Path(bam), workspace / "output")
-        roots = [library, Path(ref).parent]
-    with _serve(
-        tmp_path, roots, mygenomes_root=library, desktop_session=fallback
-    ) as client:
-        status, first = client.request(
-            "POST", "/ops/reads/realign?wait=30&full=1", params
-        )
+    with _serve(tmp_path, [work, data]) as client:
+        status, first = client.request("POST", "/ops/reads/realign?wait=30", params)
         assert status == 200 and first["status"] == "succeeded", _job_logs(tmp_path)
-    alignment = next(destination.glob("*_aligned.bam"))
-    journal = Path(str(alignment) + JOURNAL_SUFFIX)
-    assert journal.is_file()
+    alignment = next(work.glob("*_aligned.bam"))
     modified = alignment.stat().st_mtime_ns
     interrupted = Job(
         id="interrupted-realign",
         op="reads/realign",
         kind="job",
-        params={**first["params"], "restart": True, "force_steps": ["align"]},
-        output_fallback=first.get("output_fallback"),
+        params={**params, "restart": True, "force_steps": ["align"]},
         status="running",
     )
     save_record(tmp_path / "state" / "jobs", interrupted.record())
-    with _serve(
-        tmp_path, roots, mygenomes_root=library, desktop_session=fallback
-    ) as client:
-        if fallback:
-            _, library_view = client.request("GET", "/library?include_unlisted=1")
-            outputs = [
-                file
-                for file in library_view["unassigned"]
-                + [
-                    file
-                    for person in library_view["people"]
-                    for file in person["files"]
-                ]
-                if file.get("location") == str(alignment)
-            ]
-            (output,) = outputs
-            assert output["job"] == first["id"]
-            assert output["source_ids"] and output["sources_complete"]
-            _, ordinary = client.request(
-                "GET", "/library?include_unlisted=1", token=HTTP_TOKEN
-            )
-            assert str(alignment) not in json.dumps(ordinary)
+    with _serve(tmp_path, [work, data]) as client:
         _, listing = client.request("GET", "/jobs?detail=1&status=interrupted")
         (row,) = listing["jobs"]
         assert row["id"] == interrupted.id and row["supports_step_resume"]
@@ -370,16 +318,9 @@ def test_2000_resume_reuses_outputs_of_an_interrupted_realign(
             "POST", f"/jobs/{interrupted.id}/rerun?resume=1&offline=1"
         )
         assert status == 202
-        events = client.events(resumed["id"])
-        assert any(
-            event.get("step") == "align" and event.get("step_status") == "skipped"
-            for event in events
-        )
-        _, done = client.request("GET", f"/jobs/{resumed['id']}?wait=30&full=1")
+        _, done = client.request("GET", f"/jobs/{resumed['id']}?wait=30")
         assert done["status"] == "succeeded", _job_logs(tmp_path)
         assert done["rerun_of"] == interrupted.id
-        assert Path(done["params"]["outdir"]) == destination
-        assert done.get("output_fallback") == first.get("output_fallback")
         assert alignment.stat().st_mtime_ns == modified
 
 
