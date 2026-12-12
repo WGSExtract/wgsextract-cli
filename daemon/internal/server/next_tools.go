@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 )
 
 const nextToolsCheckTimeout = 45 * time.Second
@@ -25,6 +27,9 @@ var (
 // matching gui/app/web/src/server/next-tool-check.ts.
 func (s *Server) checkNextTools(ctx context.Context, diagnostics bool) map[string]any {
 	ws := s.snapshotWorkspace()
+	if ws.nativeJobs != nil && s.preflight != nil {
+		return s.checkNextToolsNative(ctx, ws, diagnostics)
+	}
 	if ws.upstream == nil || ws.upstreamToken == "" {
 		return map[string]any{"status": "runtime_unavailable"}
 	}
@@ -69,6 +74,124 @@ func (s *Server) checkNextTools(ctx context.Context, diagnostics bool) map[strin
 	}
 
 	tools := normalizeToolInventoryDetails(job.Result.Details, diagnostics)
+	if len(tools) == 0 {
+		return map[string]any{"status": "check_failed"}
+	}
+	out := map[string]any{
+		"status": "ok",
+		"tools":  tools,
+	}
+	for _, item := range tools {
+		if m, ok := item.(map[string]any); ok && m["name"] == "WGSExtract-cli" {
+			if v, ok := m["version"].(string); ok && v != "" {
+				out["cliVersion"] = v
+			}
+			break
+		}
+	}
+	return out
+}
+
+func (s *Server) checkNextToolsNative(ctx context.Context, ws workspaceSnapshot, diagnostics bool) map[string]any {
+	checkCtx, cancel := context.WithTimeout(ctx, nextToolsCheckTimeout)
+	defer cancel()
+	stopWatch := context.AfterFunc(ws.ctx, cancel)
+	defer stopWatch()
+
+	mgr := ws.nativeJobs
+	preflight := s.preflight
+	if mgr == nil || preflight == nil {
+		return map[string]any{"status": "runtime_unavailable"}
+	}
+
+	if ws.admissionGate != nil {
+		select {
+		case ws.admissionGate <- struct{}{}:
+		case <-checkCtx.Done():
+			if errors.Is(checkCtx.Err(), context.DeadlineExceeded) {
+				return map[string]any{"status": "check_timed_out"}
+			}
+			return map[string]any{"status": "check_failed"}
+		}
+	}
+	gateHeld := ws.admissionGate != nil
+	releaseGate := func() {
+		if gateHeld {
+			<-ws.admissionGate
+			gateHeld = false
+		}
+	}
+	defer releaseGate()
+
+	if !s.isCurrentWorkspace(ws.generation) {
+		return map[string]any{"status": "runtime_unavailable"}
+	}
+
+	wsLease, leaseErr := mgr.HoldWorkspace()
+	if leaseErr != nil {
+		return map[string]any{"status": "check_failed"}
+	}
+	leaseTransferred := false
+	defer func() {
+		if !leaseTransferred && wsLease != nil {
+			wsLease.Release()
+		}
+	}()
+
+	pctx := s.buildPreflightContext(mgr, true)
+	pctx.Network = "off"
+	sub, err := preflight.PrepareSubmission(checkCtx, jobs.PrepareRequest{
+		Op:      "deps/list",
+		Params:  map[string]any{"network": "off"},
+		Context: pctx,
+	})
+	if err != nil {
+		if errors.Is(checkCtx.Err(), context.DeadlineExceeded) {
+			return map[string]any{"status": "check_timed_out"}
+		}
+		return map[string]any{"status": "check_rejected"}
+	}
+	if sub.Op == "" {
+		sub.Op = "deps/list"
+	}
+	if sub.Kind == "" {
+		sub.Kind = jobs.KindQuery
+	}
+
+	leaseTransferred = true
+	snap, err := mgr.Submit(jobs.SubmitRequest{
+		Op:                 sub.Op,
+		Kind:               sub.Kind,
+		Params:             sub.Params,
+		WriteFolders:       sub.WriteFolders,
+		Origin:             &jobs.JobOrigin{Surface: "automatic"},
+		HeldWorkspaceLease: wsLease,
+	})
+	releaseGate()
+	if err != nil {
+		return map[string]any{"status": "check_rejected"}
+	}
+
+	releaseReader := s.acquireResultReader(ws.generation)
+	defer releaseReader()
+
+	doneSnap, err := mgr.Wait(checkCtx, snap.ID(), nextToolsCheckTimeout)
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(checkCtx.Err(), context.DeadlineExceeded) {
+			return map[string]any{"status": "check_timed_out"}
+		}
+		return map[string]any{"status": "check_failed"}
+	}
+	view := doneSnap.View(jobs.ViewOptions{Full: true})
+	if view.Status != jobs.StatusSucceeded || view.Result == nil {
+		return map[string]any{"status": "check_failed"}
+	}
+	details, _ := view.Result["details"].(map[string]any)
+	if details == nil {
+		return map[string]any{"status": "check_failed"}
+	}
+
+	tools := normalizeToolInventoryDetails(details, diagnostics)
 	if len(tools) == 0 {
 		return map[string]any{"status": "check_failed"}
 	}

@@ -20,6 +20,7 @@ import (
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/opener"
 )
 
@@ -462,15 +463,15 @@ func (s *Server) handleSavedArtifactRoute(w http.ResponseWriter, r *http.Request
 	}
 
 	ws := s.snapshotWorkspace()
-	if ws.upstream == nil || ws.upstreamToken == "" {
+	if ws.nativeJobs == nil && (ws.upstream == nil || ws.upstreamToken == "") {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Upstream job server unavailable.", Code: "upstream_unavailable"}, jobServerErrorShape)
 		return
 	}
 	releaseReader := s.acquireResultReader(ws.generation)
 	defer releaseReader()
 
-	var job jobSnapshot
-	if herr := s.readUpstreamJSONWithSnapshot(r.Context(), ws, "/v1/jobs/"+jobID, "", &job); herr != nil {
+	jobPtr, herr := s.readJobSnapshotWithSnapshot(r.Context(), ws, jobID, false)
+	if herr != nil {
 		if herr.Status == http.StatusNotFound {
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "This job has no saved result of that type.", Code: "not_found"}, jobServerErrorShape)
 			return
@@ -478,6 +479,7 @@ func (s *Server) handleSavedArtifactRoute(w http.ResponseWriter, r *http.Request
 		writeHTTPError(w, herr, jobServerErrorShape)
 		return
 	}
+	job := *jobPtr
 	if job.ID != jobID || job.Op != expectedOp || job.Status != "succeeded" || job.Result == nil {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "This job has no saved result of that type.", Code: "not_found"}, jobServerErrorShape)
 		return
@@ -515,7 +517,7 @@ func (s *Server) handleSavedArtifactRoute(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	roots, herr := s.fetchUpstreamAllowedPathsWithSnapshot(r.Context(), ws)
+	roots, herr := s.allowedPathsWithSnapshot(r.Context(), ws)
 	if herr != nil {
 		writeHTTPError(w, herr, jobServerErrorShape)
 		return
@@ -537,6 +539,33 @@ func (s *Server) handleSavedArtifactRoute(w http.ResponseWriter, r *http.Request
 
 	if !local && s.isRemoteAccessSuppressed() {
 		writeHTTPError(w, auth.RemoteAccessSuppressedError(), jobServerErrorShape)
+		return
+	}
+
+	if ws.nativeJobs != nil {
+		lookupEval, ok := s.preflight.(jobs.LookupEvaluator)
+		if !ok || lookupEval == nil {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Artifact lookup is unavailable.", Code: "upstream_unavailable"}, jobServerErrorShape)
+			return
+		}
+		lookupName := "report_section"
+		args := map[string]any{"path": checked.resolved}
+		if isVariants {
+			lookupName = "query_variants"
+			args["limit"] = 25
+		}
+		for k, vals := range parsedQ {
+			if len(vals) > 0 && vals[0] != "" {
+				args[k] = vals[0]
+			}
+		}
+		pctx := s.buildPreflightContext(ws.nativeJobs, local)
+		res, err := lookupEval.RunLookup(r.Context(), lookupName, args, pctx)
+		if err != nil {
+			writeJobsError(w, err, jobServerErrorShape)
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
 		return
 	}
 
@@ -563,19 +592,16 @@ func (s *Server) handleSavedArtifactRoute(w http.ResponseWriter, r *http.Request
 
 func (s *Server) handleNextJobResult(w http.ResponseWriter, r *http.Request, jobID, action, receipt string, local bool) {
 	ws := s.snapshotWorkspace()
-	if ws.upstream == nil || ws.upstreamToken == "" {
+	if ws.nativeJobs == nil && (ws.upstream == nil || ws.upstreamToken == "") {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Job server unavailable.", Code: "upstream_unavailable"}, false)
 		return
 	}
 	releaseReader := s.acquireResultReader(ws.generation)
 	defer releaseReader()
 
-	q := ""
-	if action == "provenance" || action == "current" {
-		q = "full=1"
-	}
-	var job jobSnapshot
-	if herr := s.readUpstreamJSONWithSnapshot(r.Context(), ws, "/v1/jobs/"+jobID, q, &job); herr != nil {
+	full := action == "provenance" || action == "current"
+	jobPtr, herr := s.readJobSnapshotWithSnapshot(r.Context(), ws, jobID, full)
+	if herr != nil {
 		if herr.Status == http.StatusNotFound {
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "This job receipt is no longer available.", Code: "not_found"}, false)
 			return
@@ -583,6 +609,7 @@ func (s *Server) handleNextJobResult(w http.ResponseWriter, r *http.Request, job
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadGateway, Message: "Could not read the saved job receipt.", Code: "upstream_proxy_error"}, false)
 		return
 	}
+	job := *jobPtr
 	if job.ID != jobID || job.Result == nil {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "No result was saved for this job.", Code: "not_found"}, false)
 		return
@@ -633,7 +660,7 @@ func (s *Server) handleNextJobResult(w http.ResponseWriter, r *http.Request, job
 		return
 	}
 
-	roots, herr := s.fetchUpstreamAllowedPathsWithSnapshot(r.Context(), ws)
+	roots, herr := s.allowedPathsWithSnapshot(r.Context(), ws)
 	if herr != nil {
 		writeHTTPError(w, herr, false)
 		return

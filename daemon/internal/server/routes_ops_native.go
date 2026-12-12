@@ -107,6 +107,83 @@ func (s *Server) handleNativeV1Ops(w http.ResponseWriter, r *http.Request, info 
 		writeJSON(w, http.StatusOK, map[string]any{"ops": summaries})
 		return true
 
+	case pathname == "/v1/system" && method == http.MethodGet:
+		if hasRequestBody(r) {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Code: "bad_length", Message: "This route does not accept a request body."}, true)
+			return true
+		}
+		if r.URL.RawQuery != "" {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Code: "usage", Message: "This route does not accept query parameters."}, true)
+			return true
+		}
+		qe, ok := preflight.(jobs.ServerQueryEvaluator)
+		if !ok {
+			return false
+		}
+		s.capabilitiesMu.Lock()
+		cached := s.cachedCapabilities
+		s.capabilitiesMu.Unlock()
+		if cached != nil {
+			writeJSON(w, http.StatusOK, cached)
+			return true
+		}
+		pctx := s.buildPreflightContext(mgr, true)
+		caps, err := qe.Capabilities(r.Context(), pctx)
+		if err != nil {
+			writeJobsError(w, err, true)
+			return true
+		}
+		s.capabilitiesMu.Lock()
+		s.cachedCapabilities = caps
+		s.capabilitiesMu.Unlock()
+		writeJSON(w, http.StatusOK, caps)
+		return true
+
+	case pathname == "/v1/working-copies" && method == http.MethodGet:
+		if hasRequestBody(r) {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Code: "bad_length", Message: "This route does not accept a request body."}, true)
+			return true
+		}
+		if r.URL.RawQuery != "" {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Code: "usage", Message: "Working copies do not accept query parameters."}, true)
+			return true
+		}
+		qe, ok := preflight.(jobs.ServerQueryEvaluator)
+		if !ok {
+			return false
+		}
+		pctx := s.buildPreflightContext(mgr, true)
+		res, err := qe.ListWorkingCopies(r.Context(), pctx)
+		if err != nil {
+			writeJobsError(w, err, true)
+			return true
+		}
+		writeJSON(w, http.StatusOK, res)
+		return true
+
+	case v1WorkingCopyRe.MatchString(pathname) && method == http.MethodDelete:
+		if hasRequestBody(r) {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Code: "bad_length", Message: "This route does not accept a request body."}, true)
+			return true
+		}
+		if r.URL.RawQuery != "" {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Code: "usage", Message: "Working copies do not accept query parameters."}, true)
+			return true
+		}
+		qe, ok := preflight.(jobs.ServerQueryEvaluator)
+		if !ok {
+			return false
+		}
+		key := strings.TrimPrefix(pathname, "/v1/working-copies/")
+		pctx := s.buildPreflightContext(mgr, true)
+		res, err := qe.RemoveWorkingCopy(r.Context(), key, pctx)
+		if err != nil {
+			writeJobsError(w, err, true)
+			return true
+		}
+		writeJSON(w, http.StatusOK, res)
+		return true
+
 	case pathname == "/v1/estimate" && method == http.MethodPost:
 		s.handleNativeV1Estimate(w, r, mgr, preflight)
 		return true

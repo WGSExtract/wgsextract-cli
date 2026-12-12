@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -12,6 +13,8 @@ import (
 	"strings"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
 )
 
 const maxUpstreamJSONBytes = 16 << 20 // 16 MiB matching tool-bridge.ts
@@ -113,6 +116,137 @@ func (s *Server) fetchUpstreamAllowedPathsWithSnapshot(ctx context.Context, ws w
 		}
 	}
 	return roots, nil
+}
+
+func (s *Server) allowedPathsWithSnapshot(ctx context.Context, ws workspaceSnapshot) ([]string, *auth.HTTPError) {
+	if ws.nativeLibrary != nil || ws.nativeJobs != nil {
+		var rawRoots []string
+		switch {
+		case ws.nativeLibrary != nil:
+			rawRoots = ws.nativeLibrary.AllowedRoots()
+		case s.cfg.PreflightAllowed != nil:
+			rawRoots = s.cfg.PreflightAllowed
+		default:
+			rawRoots = ws.nativeJobs.Allowed()
+		}
+		roots := make([]string, 0, len(rawRoots))
+		for _, raw := range rawRoots {
+			if raw == "" {
+				continue
+			}
+			abs, err := filepath.Abs(raw)
+			if err == nil && isLocalAbsolutePath(abs) {
+				roots = append(roots, filepath.Clean(abs))
+			}
+		}
+		return roots, nil
+	}
+	return s.fetchUpstreamAllowedPathsWithSnapshot(ctx, ws)
+}
+
+func jobsErrToHTTPError(err error) *auth.HTTPError {
+	var reqErr *jobs.RequestError
+	if errors.As(err, &reqErr) && reqErr != nil {
+		return &auth.HTTPError{
+			Status:  reqErr.Status,
+			Code:    reqErr.Code,
+			Message: reqErr.Message,
+		}
+	}
+	return &auth.HTTPError{
+		Status:  http.StatusInternalServerError,
+		Code:    "internal",
+		Message: "Internal server error.",
+	}
+}
+
+func (s *Server) readJobSnapshotWithSnapshot(ctx context.Context, ws workspaceSnapshot, jobID string, full bool) (*jobSnapshot, *auth.HTTPError) {
+	if ws.nativeJobs != nil {
+		snap, err := ws.nativeJobs.Get(jobID)
+		if err != nil {
+			return nil, jobsErrToHTTPError(err)
+		}
+		raw, merr := json.Marshal(snap.View(jobs.ViewOptions{
+			Full:          full,
+			IncludeInputs: true,
+		}))
+		if merr != nil {
+			return nil, &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not encode job snapshot.", Code: "internal"}
+		}
+		var job jobSnapshot
+		if uerr := json.Unmarshal(raw, &job); uerr != nil {
+			return nil, &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not decode job snapshot.", Code: "internal"}
+		}
+		return &job, nil
+	}
+	q := ""
+	if full {
+		q = "full=1"
+	}
+	var job jobSnapshot
+	if herr := s.readUpstreamJSONWithSnapshot(ctx, ws, "/v1/jobs/"+jobID, q, &job); herr != nil {
+		return nil, herr
+	}
+	return &job, nil
+}
+
+func (s *Server) readLibrarySnapshotWithSnapshot(ctx context.Context, ws workspaceSnapshot) (*librarySnapshot, *auth.HTTPError) {
+	if ws.nativeLibrary != nil {
+		var jobEpoch uint64
+		if ws.nativeJobs != nil {
+			jobEpoch = ws.nativeJobs.FinishedGeneration()
+		}
+		lib, err := ws.nativeLibrary.Snapshot(ctx, library.SnapshotOptions{
+			IncludeUnlisted: true,
+			JobEpoch:        jobEpoch,
+		})
+		if err != nil {
+			var libErr *library.APIError
+			if errors.As(err, &libErr) && libErr != nil {
+				return nil, &auth.HTTPError{Status: libErr.Status, Code: libErr.Code, Message: libErr.Message}
+			}
+			return nil, &auth.HTTPError{Status: http.StatusInternalServerError, Code: "internal", Message: "Could not read the library."}
+		}
+		convertFile := func(f library.LibraryFile) libraryFileEntry {
+			sz := f.SizeBytes
+			return libraryFileEntry{
+				ID:        f.ID,
+				Name:      f.Name,
+				Location:  f.Location,
+				SizeBytes: &sz,
+				Status:    string(f.Status),
+			}
+		}
+		snap := &librarySnapshot{
+			Unassigned: make([]libraryFileEntry, len(lib.Unassigned)),
+			Unlisted:   make([]libraryFileEntry, len(lib.Unlisted)),
+		}
+		for i, f := range lib.Unassigned {
+			snap.Unassigned[i] = convertFile(f)
+		}
+		for i, f := range lib.Unlisted {
+			snap.Unlisted[i] = convertFile(f)
+		}
+		for _, p := range lib.People {
+			files := make([]libraryFileEntry, len(p.Files))
+			for i, f := range p.Files {
+				files[i] = convertFile(f)
+			}
+			snap.People = append(snap.People, struct {
+				Removed bool               `json:"removed"`
+				Files   []libraryFileEntry `json:"files"`
+			}{
+				Removed: false,
+				Files:   files,
+			})
+		}
+		return snap, nil
+	}
+	var snap librarySnapshot
+	if herr := s.readUpstreamJSONWithSnapshot(ctx, ws, "/v1/library", "include_unlisted=1", &snap); herr != nil {
+		return nil, herr
+	}
+	return &snap, nil
 }
 
 func resolveBrowsePathFromRoots(allowedRoots []string, rootID, rel string) (string, bool) {

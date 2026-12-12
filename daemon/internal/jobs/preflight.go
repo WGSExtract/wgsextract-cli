@@ -173,6 +173,14 @@ type LookupEvaluator interface {
 	RunLookup(ctx context.Context, name string, args map[string]any, pctx PreflightContext) (map[string]any, error)
 }
 
+// ServerQueryEvaluator is an optional interface implemented alongside PreflightEvaluator
+// for host capability and working-copy cache routes (/v1/system, /v1/working-copies).
+type ServerQueryEvaluator interface {
+	Capabilities(ctx context.Context, pctx PreflightContext) (map[string]any, error)
+	ListWorkingCopies(ctx context.Context, pctx PreflightContext) (map[string]any, error)
+	RemoveWorkingCopy(ctx context.Context, id string, pctx PreflightContext) (map[string]any, error)
+}
+
 // ComputeOnlineOnlyDigest computes the exact SHA-256 digest matching
 // online_only_approval.online_only_digest() in Python:
 // sha256(json.dumps(sorted(set(approval_keys))).encode("ascii")).hexdigest().
@@ -762,9 +770,19 @@ type limitedPreflightLookupEvaluator struct {
 	lookups LookupEvaluator
 }
 
+type limitedPreflightQueryEvaluator struct {
+	*limitedPreflightEvaluator
+	queries ServerQueryEvaluator
+}
+
+type limitedPreflightFullEvaluator struct {
+	*limitedPreflightLookupEvaluator
+	queries ServerQueryEvaluator
+}
+
 // LimitPreflightEvaluator wraps inner with a shared non-blocking concurrency semaphore
-// bounding catalog, estimate, prepare, and lookup calls across HTTP and MCP.
-// Preserves LookupEvaluator if inner implements it.
+// bounding catalog, estimate, prepare, lookup, and server-query calls across HTTP and MCP.
+// Preserves LookupEvaluator and ServerQueryEvaluator when inner implements them.
 func LimitPreflightEvaluator(inner PreflightEvaluator, maxConcurrent int) PreflightEvaluator {
 	if inner == nil {
 		return nil
@@ -776,13 +794,30 @@ func LimitPreflightEvaluator(inner PreflightEvaluator, maxConcurrent int) Prefli
 		inner: inner,
 		sem:   make(chan struct{}, maxConcurrent),
 	}
-	if le, ok := inner.(LookupEvaluator); ok {
+	le, hasLookup := inner.(LookupEvaluator)
+	qe, hasQuery := inner.(ServerQueryEvaluator)
+	switch {
+	case hasLookup && hasQuery:
+		return &limitedPreflightFullEvaluator{
+			limitedPreflightLookupEvaluator: &limitedPreflightLookupEvaluator{
+				limitedPreflightEvaluator: base,
+				lookups:                   le,
+			},
+			queries: qe,
+		}
+	case hasLookup:
 		return &limitedPreflightLookupEvaluator{
 			limitedPreflightEvaluator: base,
 			lookups:                   le,
 		}
+	case hasQuery:
+		return &limitedPreflightQueryEvaluator{
+			limitedPreflightEvaluator: base,
+			queries:                   qe,
+		}
+	default:
+		return base
 	}
-	return base
 }
 
 func (l *limitedPreflightEvaluator) acquire() (func(), error) {
@@ -848,6 +883,60 @@ func (l *limitedPreflightLookupEvaluator) RunLookup(ctx context.Context, name st
 	return l.lookups.RunLookup(ctx, name, args, pctx)
 }
 
+func (l *limitedPreflightQueryEvaluator) Capabilities(ctx context.Context, pctx PreflightContext) (map[string]any, error) {
+	release, err := l.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return l.queries.Capabilities(ctx, pctx)
+}
+
+func (l *limitedPreflightQueryEvaluator) ListWorkingCopies(ctx context.Context, pctx PreflightContext) (map[string]any, error) {
+	release, err := l.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return l.queries.ListWorkingCopies(ctx, pctx)
+}
+
+func (l *limitedPreflightQueryEvaluator) RemoveWorkingCopy(ctx context.Context, id string, pctx PreflightContext) (map[string]any, error) {
+	release, err := l.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return l.queries.RemoveWorkingCopy(ctx, id, pctx)
+}
+
+func (l *limitedPreflightFullEvaluator) Capabilities(ctx context.Context, pctx PreflightContext) (map[string]any, error) {
+	release, err := l.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return l.queries.Capabilities(ctx, pctx)
+}
+
+func (l *limitedPreflightFullEvaluator) ListWorkingCopies(ctx context.Context, pctx PreflightContext) (map[string]any, error) {
+	release, err := l.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return l.queries.ListWorkingCopies(ctx, pctx)
+}
+
+func (l *limitedPreflightFullEvaluator) RemoveWorkingCopy(ctx context.Context, id string, pctx PreflightContext) (map[string]any, error) {
+	release, err := l.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return l.queries.RemoveWorkingCopy(ctx, id, pctx)
+}
+
 // PythonPreflightEvaluator delegates operation cataloging, resource estimation, domain
 // bioinformatics preflight, and read-only lookups to the shipped Python wgsextract_cli.server
 // modules over bounded stdin/stdout JSON without touching the jobs owner.guard lock.
@@ -881,6 +970,7 @@ func (e *PythonPreflightEvaluator) acquireSlot() (func(), error) {
 
 type preflightBridgeRequest struct {
 	Action            string           `json:"action"`
+	ID                string           `json:"id,omitempty"`
 	Op                string           `json:"op,omitempty"`
 	Name              string           `json:"name,omitempty"`
 	Params            map[string]any   `json:"params"`
@@ -1037,6 +1127,55 @@ func (e *PythonPreflightEvaluator) RunLookup(ctx context.Context, name string, a
 	return out, nil
 }
 
+// Capabilities delegates GET /v1/system host capability inspection to Python preflight.capabilities().
+func (e *PythonPreflightEvaluator) Capabilities(ctx context.Context, pctx PreflightContext) (map[string]any, error) {
+	raw, err := e.invoke(ctx, preflightBridgeRequest{
+		Action:  "capabilities",
+		Context: pctx,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil || out == nil {
+		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid capabilities response from preflight."}
+	}
+	return out, nil
+}
+
+// ListWorkingCopies delegates GET /v1/working-copies to Python working_copies.inventory().
+func (e *PythonPreflightEvaluator) ListWorkingCopies(ctx context.Context, pctx PreflightContext) (map[string]any, error) {
+	raw, err := e.invoke(ctx, preflightBridgeRequest{
+		Action:  "list_working_copies",
+		Context: pctx,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil || out == nil {
+		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid working-copies response from preflight."}
+	}
+	return out, nil
+}
+
+// RemoveWorkingCopy delegates DELETE /v1/working-copies/{id} to Python working_copies.remove().
+func (e *PythonPreflightEvaluator) RemoveWorkingCopy(ctx context.Context, id string, pctx PreflightContext) (map[string]any, error) {
+	raw, err := e.invoke(ctx, preflightBridgeRequest{
+		Action:  "remove_working_copy",
+		ID:      id,
+		Context: pctx,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil || out == nil {
+		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid working-copy removal response from preflight."}
+	}
+	return out, nil
+}
+
 func (e *PythonPreflightEvaluator) invoke(ctx context.Context, req preflightBridgeRequest) (json.RawMessage, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -1089,7 +1228,7 @@ func (e *PythonPreflightEvaluator) invoke(ctx context.Context, req preflightBrid
 	if e.Cwd != "" {
 		cmd.Dir = e.Cwd
 	}
-	cmd.Env = scrubBridgeEnv(e.Env)
+	cmd.Env = pythonBridgeEnv(e.Env, resolved.Executable)
 	runner.ConfigureProcessGroup(cmd, false)
 
 	cmd.Stdin = bytes.NewReader(payload)
@@ -1206,6 +1345,104 @@ func scrubBridgeEnv(custom []string) []string {
 			continue
 		}
 		out = append(out, kv)
+	}
+	return out
+}
+
+// pythonBridgeEnv scrubs daemon-internal GFC_* credentials and, when executable
+// is an explicit path (such as a Pixi/conda/venv Python binary), prepends its
+// environment bin directories to PATH so bundled CLI tools like samtools and
+// bcftools are discovered even when wgsextractd was started outside that env.
+func pythonBridgeEnv(custom []string, executable string) []string {
+	out := scrubBridgeEnv(custom)
+	dirs := pythonEnvBinDirs(executable)
+	if len(dirs) == 0 {
+		return out
+	}
+
+	pathIdx := -1
+	pathKey := "PATH"
+	existingVal := ""
+	for i, kv := range out {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		if (runtime.GOOS == "windows" && strings.EqualFold(k, "PATH")) || k == "PATH" {
+			pathIdx = i
+			pathKey = k
+			existingVal = v
+			break
+		}
+	}
+
+	existingEntries := filepath.SplitList(existingVal)
+	seen := make(map[string]struct{}, len(existingEntries)+len(dirs))
+	normKey := func(p string) string {
+		cleaned := filepath.Clean(p)
+		if runtime.GOOS == "windows" {
+			return strings.ToLower(cleaned)
+		}
+		return cleaned
+	}
+	for _, entry := range existingEntries {
+		if entry != "" {
+			seen[normKey(entry)] = struct{}{}
+		}
+	}
+
+	var prepend []string
+	for _, dir := range dirs {
+		k := normKey(dir)
+		if _, dup := seen[k]; dup {
+			continue
+		}
+		seen[k] = struct{}{}
+		prepend = append(prepend, dir)
+	}
+	if len(prepend) == 0 {
+		return out
+	}
+
+	sep := string(os.PathListSeparator)
+	newVal := strings.Join(prepend, sep)
+	if existingVal != "" {
+		newVal = newVal + sep + existingVal
+	}
+	if pathIdx >= 0 {
+		out[pathIdx] = pathKey + "=" + newVal
+	} else {
+		out = append(out, pathKey+"="+newVal)
+	}
+	return out
+}
+
+func pythonEnvBinDirs(executable string) []string {
+	if executable == "" {
+		return nil
+	}
+	if !filepath.IsAbs(executable) && !strings.ContainsAny(executable, `/\`) {
+		return nil
+	}
+	dir := filepath.Clean(filepath.Dir(executable))
+	if dir == "" || dir == "." {
+		return nil
+	}
+	candidates := []string{dir}
+	if runtime.GOOS == "windows" {
+		base := strings.ToLower(filepath.Base(dir))
+		if base == "scripts" || base == "bin" {
+			parent := filepath.Dir(dir)
+			candidates = append(candidates, parent, filepath.Join(parent, "Library", "bin"))
+		} else {
+			candidates = append(candidates, filepath.Join(dir, "Scripts"), filepath.Join(dir, "Library", "bin"))
+		}
+	}
+	out := make([]string, 0, len(candidates))
+	for _, cand := range candidates {
+		if info, err := os.Stat(cand); err == nil && info.IsDir() {
+			out = append(out, cand)
+		}
 	}
 	return out
 }

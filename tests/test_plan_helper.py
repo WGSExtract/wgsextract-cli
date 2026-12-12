@@ -390,3 +390,50 @@ def test_run_stream_bounds_and_subprocess_entrypoint() -> None:
     sub_resp = json.loads(proc.stdout)
     assert sub_resp["ok"] is True
     assert any(item["name"] == "read_manifest" for item in sub_resp["data"])
+
+
+def test_capabilities_and_working_copies_actions(tmp_path: Path) -> None:
+    caps = plan_helper.handle_request(
+        {"action": "capabilities", "context": {"allowed": []}}
+    )
+    assert caps["ok"] is True
+    assert "logical_cpus" in caps["data"]
+    assert "architecture" in caps["data"]
+
+    listed = plan_helper.handle_request(
+        {
+            "action": "list_working_copies",
+            "context": {
+                "allowed": [str(tmp_path)],
+                "working_copy_overrides": {"working_copy_dir": str(tmp_path / "wc")},
+            },
+        }
+    )
+    assert listed["ok"] is True
+    assert isinstance(listed["data"]["copies"], list)
+    assert "mode" in listed["data"]
+
+    bad_id = plan_helper.handle_request(
+        {
+            "action": "remove_working_copy",
+            "id": "not-hex",
+            "context": {"allowed": [str(tmp_path)]},
+        }
+    )
+    assert bad_id["ok"] is False
+    assert bad_id["error"]["status"] == 400
+    assert bad_id["error"]["code"] == "usage"
+
+    missing = plan_helper.handle_request(
+        {
+            "action": "remove_working_copy",
+            "id": "0" * 64,
+            "context": {
+                "allowed": [str(tmp_path)],
+                "working_copy_overrides": {"working_copy_dir": str(tmp_path / "wc")},
+            },
+        }
+    )
+    assert missing["ok"] is False
+    assert missing["error"]["status"] == 404
+    assert missing["error"]["code"] == "not_found"

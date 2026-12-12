@@ -21,8 +21,15 @@ from wgsextract_cli.api._runtime import use_config
 from wgsextract_cli.core.dataless_io import without_dataless_materialization
 from wgsextract_cli.core.folder_scope import is_network_path
 from wgsextract_cli.core.paths import is_cloud_offline_path
+from wgsextract_cli.core.working_copies import WorkingCopyOverrides
 
-from . import job_paths, online_only_approval, preflight, queries
+from . import (
+    job_paths,
+    online_only_approval,
+    preflight,
+    queries,
+    working_copies,
+)
 from .operations import (
     REFERENCE_REMOVAL,
     Operation,
@@ -391,6 +398,33 @@ def _handle_lookup(
         return dict(query.run(lookup_guard, args))
 
 
+def _handle_capabilities() -> dict[str, Any]:
+    return dict(preflight.capabilities())
+
+
+def _handle_list_working_copies(ctx: PreflightContext) -> dict[str, Any]:
+    guard = _fail_closed_guard(ctx)
+    config = Path(ctx.config_path) if ctx.config_path else None
+    overrides = cast("WorkingCopyOverrides", ctx.working_copy_overrides or {})
+    return dict(working_copies.inventory(config, guard, overrides))
+
+
+def _handle_remove_working_copy(
+    req: Mapping[str, Any], ctx: PreflightContext
+) -> dict[str, Any]:
+    key = req.get("id")
+    if (
+        not isinstance(key, str)
+        or len(key) != 64
+        or any(ch not in "0123456789abcdef" for ch in key)
+    ):
+        raise RequestError(400, "usage", "'id' must be a 64-character hex digest.")
+    guard = _fail_closed_guard(ctx)
+    config = Path(ctx.config_path) if ctx.config_path else None
+    overrides = cast("WorkingCopyOverrides", ctx.working_copy_overrides or {})
+    return dict(working_copies.remove(config, guard, key, overrides))
+
+
 def _error_response(
     status: int,
     code: str,
@@ -428,6 +462,12 @@ def handle_request(req: Mapping[str, Any]) -> HelperResponse:
             return {"ok": True, "data": _handle_list_lookups()}
         if action in {"lookup", "run_lookup"}:
             return {"ok": True, "data": _handle_lookup(req, ctx, guard)}
+        if action == "capabilities":
+            return {"ok": True, "data": _handle_capabilities()}
+        if action == "list_working_copies":
+            return {"ok": True, "data": _handle_list_working_copies(ctx)}
+        if action == "remove_working_copy":
+            return {"ok": True, "data": _handle_remove_working_copy(req, ctx)}
         raise RequestError(400, "usage", f"Unknown preflight action {action!r}.")
     except RequestError as err:
         online_only: OnlineOnlyErrorPayload | None = None

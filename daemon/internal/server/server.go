@@ -344,8 +344,10 @@ type Server struct {
 	resultReadersCond *sync.Cond
 	resultReaders     map[uint64]int
 
-	preflight       jobs.PreflightEvaluator
-	mcpHandler      *mcp.Handler
+	preflight          jobs.PreflightEvaluator
+	capabilitiesMu     sync.Mutex
+	cachedCapabilities map[string]any
+	mcpHandler         *mcp.Handler
 	mcpToken        string
 	mcpManager      *jobs.Manager
 	mcpOwnedManager *jobs.Manager

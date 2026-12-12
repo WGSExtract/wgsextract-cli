@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -147,10 +148,11 @@ func (s *Server) isOnlineOnlyArtifact(ctx context.Context, ws workspaceSnapshot,
 	if !checkLibrary {
 		return false
 	}
-	var snap librarySnapshot
-	if herr := s.readUpstreamJSONWithSnapshot(ctx, ws, "/v1/library", "include_unlisted=1", &snap); herr != nil {
+	snapPtr, herr := s.readLibrarySnapshotWithSnapshot(ctx, ws)
+	if herr != nil {
 		return false
 	}
+	snap := *snapPtr
 	matchesEntry := func(entry libraryFileEntry) bool {
 		if entry.Status != "online_only" || entry.Location == "" {
 			return false
@@ -367,7 +369,13 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 
 	// Pin ONE workspace snapshot for the full file/log authorization + save/stream operation.
 	ws := s.snapshotWorkspace()
-	if ws.upstream == nil || ws.upstreamToken == "" {
+	hasBackend := ws.upstream != nil && ws.upstreamToken != ""
+	if logID != "" || jobID != "" {
+		hasBackend = hasBackend || ws.nativeJobs != nil
+	} else if libraryID != "" {
+		hasBackend = hasBackend || ws.nativeLibrary != nil
+	}
+	if !hasBackend {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Job server unavailable.", Code: "upstream_unavailable"}, false)
 		return
 	}
@@ -406,6 +414,67 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 
 	// 3. Log file route: /api/next/files/logs/{logId}/(download|save)
 	if logID != "" {
+		if ws.nativeJobs != nil {
+			if isSave {
+				probe, _, err := ws.nativeJobs.OpenLogFile(logID)
+				if err != nil {
+					writeJobsError(w, err, false)
+					return
+				}
+				if probe != nil {
+					_ = probe.Close()
+				}
+
+				dest, handled, cerr := chooseSaveDestination(logID + ".log")
+				if cerr != nil {
+					writeHTTPError(w, cerr, false)
+					return
+				}
+				if handled {
+					return
+				}
+				if !s.isCurrentWorkspace(ws.generation) {
+					writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "The job server changed. Refresh and try again.", Code: "workspace_changed"}, false)
+					return
+				}
+				logFile, _, err := ws.nativeJobs.OpenLogFile(logID)
+				if err != nil {
+					writeJobsError(w, err, false)
+					return
+				}
+				var reader io.Reader = bytes.NewReader(nil)
+				if logFile != nil {
+					defer logFile.Close()
+					reader = logFile
+				}
+				if serr := saveArtifactStream(r.Context(), dest, reader, browserSave); serr != nil {
+					writeHTTPError(w, serr, false)
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+				return
+			}
+
+			logFile, _, err := ws.nativeJobs.OpenLogFile(logID)
+			if err != nil {
+				writeJobsError(w, err, false)
+				return
+			}
+			var content io.ReadSeeker = bytes.NewReader(nil)
+			if logFile != nil {
+				defer logFile.Close()
+				content = logFile
+			}
+			if prepare {
+				s.writeFileNavigationGrant(w, r, pathname, nil)
+				return
+			}
+			w.Header().Set("Content-Type", "application/octet-stream")
+			w.Header().Set("Content-Disposition", artifactDisposition("attachment", logID+".log"))
+			w.Header().Set("Cache-Control", "no-store")
+			http.ServeContent(w, r, logID+".log", time.Time{}, content)
+			return
+		}
 		if isSave {
 			probe, herr := s.openUpstreamRawLog(r.Context(), ws, logID, r, false)
 			if herr != nil {
@@ -472,11 +541,12 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 	// 4. Library or job-output file artifact route
 	var fileRec *jobFileRecord
 	if libraryID != "" {
-		var snap librarySnapshot
-		if herr := s.readUpstreamJSONWithSnapshot(r.Context(), ws, "/v1/library", "include_unlisted=1", &snap); herr != nil {
+		snapPtr, herr := s.readLibrarySnapshotWithSnapshot(r.Context(), ws)
+		if herr != nil {
 			writeHTTPError(w, herr, false)
 			return
 		}
+		snap := *snapPtr
 		var found *libraryFileEntry
 		for i := range snap.Unassigned {
 			if snap.Unassigned[i].ID == libraryID {
@@ -518,11 +588,12 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 			}
 		}
 	} else {
-		var job jobSnapshot
-		if herr := s.readUpstreamJSONWithSnapshot(r.Context(), ws, "/v1/jobs/"+jobID, "", &job); herr != nil {
+		jobPtr, herr := s.readJobSnapshotWithSnapshot(r.Context(), ws, jobID, false)
+		if herr != nil {
 			writeHTTPError(w, herr, false)
 			return
 		}
+		job := *jobPtr
 		if job.ID == jobID && job.Status != "queued" && job.Status != "running" && job.Result != nil {
 			for i := range job.Result.Outputs {
 				if s.receiptFor(jobID, job.Result.Outputs[i], "output") == receipt {
@@ -539,7 +610,7 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 		return
 	}
 
-	roots, herr := s.fetchUpstreamAllowedPathsWithSnapshot(r.Context(), ws)
+	roots, herr := s.allowedPathsWithSnapshot(r.Context(), ws)
 	if herr != nil {
 		writeHTTPError(w, herr, false)
 		return

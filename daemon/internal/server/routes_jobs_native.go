@@ -158,11 +158,18 @@ func (s *Server) handleNativeV1Jobs(w http.ResponseWriter, r *http.Request, _ re
 	}
 
 	if pathname == "/v1/jobs" {
-		if method != http.MethodGet || r.URL.Query().Has("source") {
+		if method != http.MethodGet {
 			return false
 		}
 		if hasRequestBody(r) {
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "This route does not accept a request body.", Code: "bad_length"}, true)
+			return true
+		}
+		if r.URL.Query().Has("source") {
+			if ws.upstream != nil {
+				return false
+			}
+			s.handleNativeV1SourceJobs(w, r, ws, mgr)
 			return true
 		}
 		status := r.URL.Query().Get("status")
@@ -644,4 +651,165 @@ func (s *Server) serveNativeRawLog(w http.ResponseWriter, r *http.Request, mgr *
 	w.Header().Set("Accept-Ranges", "bytes")
 	w.Header().Set("ETag", etag)
 	http.ServeContent(w, r, jobID+".log", time.Time{}, content)
+}
+
+var nativeGuidedOperations = map[string]struct{}{
+	"ancestry/admixture":  {},
+	"extract/hirisplex-s": {},
+	"lineage/y":           {},
+	"lineage/mt":          {},
+	"bam/to-cram":         {},
+	"bam/to-bam":          {},
+	"reads/sort":          {},
+	"bam/unalign":         {},
+	"bam/to-ubam":         {},
+	"reads/subset":        {},
+	"reads/extract":       {},
+	"consensus/dfasta":    {},
+}
+
+func (s *Server) handleNativeV1SourceJobs(w http.ResponseWriter, r *http.Request, ws workspaceSnapshot, mgr *jobs.Manager) {
+	q := r.URL.Query()
+	sources := q["source"]
+	if len(q) != 1 || len(sources) != 1 || sources[0] == "" {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Code: "usage", Message: "Expected one absolute source path."}, true)
+		return
+	}
+	roots, herr := s.allowedPathsWithSnapshot(r.Context(), ws)
+	if herr != nil {
+		writeHTTPError(w, herr, true)
+		return
+	}
+	sourceCheck := checkJobFileRecord(jobFileRecord{Path: sources[0]}, roots, false)
+	if sourceCheck.state == "denied" {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Code: "path_not_allowed", Message: "Source is outside allowed folders."}, true)
+		return
+	}
+	if sourceCheck.state != "available" || sourceCheck.onlineOnly {
+		writeJSON(w, http.StatusOK, map[string]any{"jobs": []any{}})
+		return
+	}
+
+	summaries := mgr.Summaries(string(jobs.StatusSucceeded))
+	found := make([]map[string]any, 0)
+	seen := make(map[string]struct{}, len(nativeGuidedOperations))
+	for _, summary := range summaries {
+		if _, ok := nativeGuidedOperations[summary.Op]; !ok {
+			continue
+		}
+		if _, dup := seen[summary.Op]; dup {
+			continue
+		}
+		jobSnap, jerr := s.readJobSnapshotWithSnapshot(r.Context(), ws, summary.ID, true)
+		if jerr != nil || jobSnap == nil || jobSnap.Status != "succeeded" || jobSnap.Result == nil {
+			continue
+		}
+		if !isGuidedSourceMatch(r.Context(), jobSnap, sourceCheck.resolved, roots) {
+			continue
+		}
+		seen[summary.Op] = struct{}{}
+		finished := jobSnap.Finished
+		if finished == "" {
+			finished = summary.Created
+		}
+		found = append(found, map[string]any{
+			"id":       summary.ID,
+			"op":       summary.Op,
+			"status":   "succeeded",
+			"created":  summary.Created,
+			"finished": finished,
+		})
+		if len(seen) == len(nativeGuidedOperations) {
+			break
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"jobs": found})
+}
+
+func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource string, roots []string) bool {
+	if job.Params == nil || job.Result == nil {
+		return false
+	}
+	if s, ok := job.Params["sample"].(string); ok && strings.TrimSpace(s) != "" {
+		return false
+	}
+	if job.Op == "bam/to-cram" || job.Op == "bam/to-bam" {
+		if r, _ := job.Params["region"].(string); r != "" {
+			return false
+		}
+		if g, _ := job.Params["gene"].(string); g != "" {
+			return false
+		}
+	}
+	if job.Op == "reads/extract" {
+		if r, _ := job.Params["region"].(string); r != "ymt" {
+			return false
+		}
+	}
+	inputFields := []string{"input"}
+	if job.Op == "bam/to-ubam" {
+		if inp, _ := job.Params["input"].(string); inp == "" {
+			if r2, _ := job.Params["r2"].(string); r2 != "" {
+				inputFields = []string{"r1", "r2"}
+			} else {
+				inputFields = []string{"r1"}
+			}
+		}
+	}
+	matchedSource := false
+	resolvedInputs := make([]string, 0, len(inputFields))
+	for _, field := range inputFields {
+		p, _ := job.Params[field].(string)
+		if p == "" {
+			return false
+		}
+		chk := checkJobFileRecord(jobFileRecord{Path: p}, roots, false)
+		if chk.state != "available" || chk.onlineOnly {
+			return false
+		}
+		resolvedInputs = append(resolvedInputs, chk.resolved)
+		if sameCanonicalPath(chk.resolved, resolvedSource) {
+			matchedSource = true
+		}
+	}
+	if !matchedSource {
+		return false
+	}
+	finishedTime, err := time.Parse(time.RFC3339Nano, job.Finished)
+	if err != nil {
+		finishedTime = time.Now()
+	}
+	for _, inpPath := range resolvedInputs {
+		matchedRec := false
+		for _, rec := range job.Result.Inputs {
+			chk := checkJobFileRecord(rec, roots, true)
+			if chk.state == "available" && sameCanonicalPath(chk.resolved, inpPath) && matchesWGSEFP1(ctx, rec, roots, finishedTime, false) {
+				matchedRec = true
+				break
+			}
+		}
+		if !matchedRec {
+			return false
+		}
+	}
+	foundOutput := false
+	for _, outRec := range job.Result.Outputs {
+		if outRec.Artifact != nil && outRec.Artifact.Retained != nil && !*outRec.Artifact.Retained {
+			continue
+		}
+		chk := checkJobFileRecord(outRec, roots, true)
+		if chk.state != "available" || chk.onlineOnly {
+			return false
+		}
+		for _, inpPath := range resolvedInputs {
+			if sameCanonicalPath(chk.resolved, inpPath) {
+				return false
+			}
+		}
+		if !matchesWGSEFP1(ctx, outRec, roots, finishedTime, false) {
+			return false
+		}
+		foundOutput = true
+	}
+	return foundOutput
 }

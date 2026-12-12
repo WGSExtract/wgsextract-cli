@@ -331,6 +331,14 @@ func (s *Server) folderPermissionsPayload(roots []string, allowRemovals any, res
 }
 
 func (s *Server) upstreamHasActiveJobs(ctx context.Context, ws workspaceSnapshot) (bool, error) {
+	if ws.nativeJobs != nil {
+		for _, summary := range ws.nativeJobs.Summaries("") {
+			if _, terminal := terminalJobStatuses[string(summary.Status)]; !terminal {
+				return true, nil
+			}
+		}
+		return false, nil
+	}
 	checkCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var listing struct {

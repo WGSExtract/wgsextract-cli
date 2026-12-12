@@ -389,6 +389,85 @@ func TestPythonPreflightEvaluatorRealPlanHelperModule(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), "sample.manifest.json")
 	_, err = eval.RunLookup(context.Background(), "read_manifest", map[string]any{"path": outside}, pctx)
 	assertRequestError(t, err, http.StatusForbidden, "path_not_allowed")
+
+	// Capabilities and working copies actions via real plan_helper.
+	caps, err := eval.Capabilities(context.Background(), pctx)
+	if err != nil {
+		t.Fatalf("Capabilities via plan_helper: %v", err)
+	}
+	if _, ok := caps["logical_cpus"]; !ok {
+		t.Fatalf("expected logical_cpus in capabilities: %+v", caps)
+	}
+	wc, err := eval.ListWorkingCopies(context.Background(), pctx)
+	if err != nil {
+		t.Fatalf("ListWorkingCopies via plan_helper: %v", err)
+	}
+	if _, ok := wc["copies"]; !ok {
+		t.Fatalf("expected copies in ListWorkingCopies: %+v", wc)
+	}
+}
+
+func TestPythonBridgeEnvPrependsExplicitPythonBinAndScrubsGFC(t *testing.T) {
+	binDir := t.TempDir()
+	pyExe := filepath.Join(binDir, "python")
+
+	env := pythonBridgeEnv([]string{
+		"GFC_API_TOKEN=secret",
+		"gfc_upstream_token=secret2",
+		"KEEP=1",
+		"PATH=/usr/bin",
+	}, pyExe)
+
+	var gotPath string
+	var gotKeep bool
+	for _, kv := range env {
+		if strings.HasPrefix(strings.ToUpper(kv), "GFC_") {
+			t.Fatalf("expected GFC_* env scrubbed, found %q", kv)
+		}
+		if kv == "KEEP=1" {
+			gotKeep = true
+		}
+		if k, v, ok := strings.Cut(kv, "="); ok && strings.EqualFold(k, "PATH") {
+			gotPath = v
+		}
+	}
+	if !gotKeep {
+		t.Fatal("expected KEEP=1 preserved")
+	}
+	parts := filepath.SplitList(gotPath)
+	if len(parts) < 2 || filepath.Clean(parts[0]) != filepath.Clean(binDir) {
+		t.Fatalf("expected %q prepended to PATH, got %q", binDir, gotPath)
+	}
+
+	// Already present on PATH must not be duplicated.
+	envDup := pythonBridgeEnv([]string{"PATH=" + binDir + string(os.PathListSeparator) + "/usr/bin"}, pyExe)
+	for _, kv := range envDup {
+		if k, v, ok := strings.Cut(kv, "="); ok && strings.EqualFold(k, "PATH") {
+			if len(filepath.SplitList(v)) != 2 {
+				t.Fatalf("expected no duplicate PATH entry, got %q", v)
+			}
+		}
+	}
+
+	// Bare executable name ("python3") must NOT prepend "." to PATH.
+	envBare := pythonBridgeEnv([]string{"PATH=/usr/bin"}, "python3")
+	for _, kv := range envBare {
+		if k, v, ok := strings.Cut(kv, "="); ok && strings.EqualFold(k, "PATH") {
+			if v != "/usr/bin" {
+				t.Fatalf("bare executable mutated PATH to %q", v)
+			}
+		}
+	}
+}
+
+func TestLimitPreflightEvaluatorPreservesServerQueryEvaluator(t *testing.T) {
+	eval := LimitPreflightEvaluator(&PythonPreflightEvaluator{}, 2)
+	if _, ok := eval.(LookupEvaluator); !ok {
+		t.Fatal("expected LimitPreflightEvaluator to preserve LookupEvaluator")
+	}
+	if _, ok := eval.(ServerQueryEvaluator); !ok {
+		t.Fatal("expected LimitPreflightEvaluator to preserve ServerQueryEvaluator")
+	}
 }
 
 func assertRequestError(t *testing.T, err error, wantStatus int, wantCode string) {
