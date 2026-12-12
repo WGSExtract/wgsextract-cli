@@ -107,7 +107,12 @@ def base_args(
         return BaseArgs(threads, memory, outdir, cram_opt, resolved_ref)
 
     try:
-        resolved_ref = resolve_reference(ref_arg, calculate_bam_md5(input_path, None))
+        header = get_bam_header(input_path) or ""
+        resolved_ref = resolve_reference(
+            ref_arg,
+            calculate_bam_md5(input_path, header=header),
+            header=header,
+        )
     except (OSError, RuntimeError, ValueError) as e:
         raise WGSExtractError(f"Failed to resolve the reference: {e}") from e
     if resolved_ref and Path(resolved_ref).is_dir():

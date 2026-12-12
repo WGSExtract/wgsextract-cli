@@ -618,7 +618,8 @@ def test_internal_steps_write_no_cards_when_config_asks_for_them(tmp_path):
     ("fasta_name", "build", "expected_badge"),
     [
         ("hs37d5.fa.gz", "hg19", "hs37d5 [1K37g]"),
-        ("chm13v2.0.fa.gz", "t2t", "T2Tv20 [T2T CHM13]"),
+        ("chm13v2.0_maskedY.fa.gz", "t2t", "T2Tv20 [T2T CHM13]"),
+        ("chm13v2.0.fa.gz", "t2t", "T2Tv20u [T2T CHM13]"),
         ("hg01243_v3.fna.gz", None, "THG1243v3 [T2T PR1]"),
         ("hg002xy_v2.7.fasta.gz", None, "THGv27 [T2T HG002]"),
         ("custom.fa", "hg19", "GRCh37"),

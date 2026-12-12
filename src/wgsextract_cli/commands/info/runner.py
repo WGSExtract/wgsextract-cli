@@ -493,7 +493,7 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
         else None
     )
     user_fasta = ref if ref and is_fasta_path(ref) else None
-    resolved_ref = resolve_reference(ref, md5_sig)
+    resolved_ref = resolve_reference(ref, md5_sig, header=header)
     # resolve_reference hands back a --ref folder as is when no FASTA in it
     # matches; only a file is a resolved reference.
     if resolved_ref and Path(resolved_ref).is_file():

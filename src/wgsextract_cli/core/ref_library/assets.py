@@ -590,29 +590,96 @@ def fasta_signature(
     return sequence_signature(lengths) if lengths else None
 
 
+def _candidate_confirms_chry_m5(
+    candidate: str, expected_chry_m5: str, probe: ReferenceProbe | None
+) -> bool:
+    """Whether a differently-named FASTA's local .dict confirms chrY M5."""
+    from wgsextract_cli.core.ref_library.mitochondrial import header_md5
+
+    dict_path = Path(reference_dict_path(candidate))
+    if (
+        not read_scope.may_follow(dict_path)
+        or not online_only.may_read(dict_path)
+        or execution_context.is_unapproved_online_only(dict_path)
+        or not dict_path.is_file()
+    ):
+        return False
+    try:
+        with _open_reference_metadata(dict_path, probe) as handle:
+            text = handle.read(256 * 1024)
+    except OSError:
+        return False
+    return header_md5(text, "chrY") == expected_chry_m5
+
+
 def find_fasta_by_signature(
     directories: Iterable[PathInput],
     signature: str,
     *,
+    header: str = "",
     probe: ReferenceProbe | None = None,
 ) -> str | None:
     """Find an indexed FASTA whose sequence dictionary matches a BAM/CRAM
-    signature."""
+    signature. When ``header`` disambiguates a shared CHM13 v2.0 signature
+    (masked vs unmasked via chrY M5 or explicit filename), prefer the matching
+    filename and reject the conflicting variant. When CHM13 v2.0 is ambiguous
+    and multiple variants are installed, return ``None`` rather than guessing."""
+    preferred = ""
+    expected_chry_m5: str | None = None
+    chm13_sig = "ed9f80c8e04c461cba35dd1b85a2e2e8"
+    chm13_variants = frozenset({"chm13v2.0_maskedY.fa.gz", "chm13v2.0.fa.gz"})
+    from wgsextract_cli.core.ref_library.models import (
+        CHM13_CHRY_MASKED_MD5,
+        CHM13_CHRY_UNMASKED_MD5,
+        _chm13_v2_variant_for_name,
+        identify_reference,
+    )
+
+    if header:
+        from wgsextract_cli.core.ref_library.mitochondrial import header_md5
+
+        identified = identify_reference(header, signature)
+        if identified and identified.fasta:
+            preferred = identified.fasta
+        chry_m5 = header_md5(header, "chrY")
+        if chry_m5 in {CHM13_CHRY_MASKED_MD5, CHM13_CHRY_UNMASKED_MD5}:
+            expected_chry_m5 = chry_m5
+    strict_chm13 = preferred in chm13_variants
+    if signature == chm13_sig and not strict_chm13:
+        # Masked and unmasked CHM13 v2.0 share this signature; without chrY M5
+        # or an explicit filename, require an explicit --ref rather than guessing.
+        return None
+    first_match: str | None = None
     for directory in directories:
         for candidate in reference_fasta_candidates(directory, probe=probe):
-            if fasta_signature(candidate, probe=probe) == signature:
+            if fasta_signature(candidate, probe=probe) != signature:
+                continue
+            cand_name = Path(candidate).name
+            cand_variant = _chm13_v2_variant_for_name(cand_name)
+            cand_canonical = cand_variant[1] if cand_variant else cand_name
+            if not preferred or cand_name == preferred or cand_canonical == preferred:
                 return candidate
-    return None
+            if strict_chm13:
+                if cand_canonical in chm13_variants:
+                    continue  # Never return the opposite masked/unmasked CHM13 variant.
+                if expected_chry_m5 and _candidate_confirms_chry_m5(
+                    candidate, expected_chry_m5, probe
+                ):
+                    return candidate
+                continue
+            if first_match is None:
+                first_match = candidate
+    return first_match
 
 
 def library_fasta_by_signature(
-    signature: str, *, probe: ReferenceProbe | None = None
+    signature: str, *, header: str = "", probe: ReferenceProbe | None = None
 ) -> str | None:
     """The FASTA ``find_fasta_by_signature`` finds in the configured reference
     library, else the built-in default one (``resolve_reference_library``)."""
     reflib = resolve_reference_library()
     return find_fasta_by_signature(
-        [reflib, reference_genomes_dir(reflib)], signature, probe=probe
+        [reflib, reference_genomes_dir(reflib)], signature, header=header, probe=probe
     )
 
 

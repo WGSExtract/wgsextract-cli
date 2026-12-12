@@ -163,6 +163,10 @@
                 <div class="inventory-row-title">
                   <span>{row.name}</span>
                   {#if row.build}<span class="tag">{row.build}</span>{/if}
+                  {#if row.catalog?.y_par_masked === true}<span class="tag" data-kind="plain">{t.yParMasked}</span>{/if}
+                  {#if row.catalog?.y_par_masked === false}<span class="tag" data-kind="plain">
+                      {t.yParUnmasked}
+                    </span>{/if}
                   {#if row.local?.configured}<span class="tag" data-kind="plain">{t.configured}</span>{/if}
                 </div>
                 {#if row.description}<p class="row-desc">{row.description}</p>{/if}

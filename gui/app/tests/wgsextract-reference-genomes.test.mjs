@@ -94,3 +94,40 @@ test("Reference Genomes reports disk storage used for an existing genomes folder
     });
     assert.deepEqual(payload.facts, [{ label: "Storage used", value: "5.0 KB" }]);
 });
+
+test("Reference Genomes shows Y PAR masked/unmasked tags when y_par_masked is reported", async () => {
+    const payload = await items(
+        libraryList([
+            genome({
+                code: "T2Tv20",
+                tag: "T2T CHM13",
+                source: "AWS",
+                label: "T2T CHM13 v2.0 (masked Y PAR) (Rec)",
+                file: "chm13v2.0_maskedY.fa.gz",
+                y_par_masked: true,
+            }),
+            genome({
+                code: "T2Tv20u",
+                tag: "T2T CHM13",
+                label: "T2T CHM13 v2.0 (unmasked Y)",
+                file: "chm13v2.0.fa.gz",
+                y_par_masked: false,
+            }),
+            genome({
+                code: "T2Tv11",
+                tag: "T2T CHM13",
+                label: "T2T CHM13 v1.1 Draft",
+                file: "chm13.draft_v1.1.fasta.gz",
+                y_par_masked: null,
+            }),
+        ])
+    );
+    assert.deepEqual(payload.items[0].tags, [
+        { id: "recommended", title: "Recommended", style: "primary" },
+        { id: "y-par-masked", title: "Y PAR masked", style: "secondary" },
+    ]);
+    assert.deepEqual(payload.items[1].tags, [
+        { id: "y-par-unmasked", title: "Y PAR unmasked", style: "warning" },
+    ]);
+    assert.deepEqual(payload.items[2].tags, []);
+});

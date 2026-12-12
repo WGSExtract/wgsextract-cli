@@ -79,7 +79,7 @@ def _long_read_reference(job: RealignJob, target: str | None) -> str | None:
     before fingerprinting or aligning to an online-only one."""
     if target and Path(target).is_file():
         return target
-    resolved = resolve_reference(job.ref, calculate_bam_md5(job.input, None))
+    resolved = resolve_reference(job.ref, calculate_bam_md5(job.input, None), job.input)
     if not resolved or not Path(resolved).is_file():
         return None
     refuse_unapproved_online_only_reference(resolved)
@@ -95,13 +95,14 @@ def _input_cram_reference(job: RealignJob) -> list[str]:
         warn_reference_storage(job.input_ref)
         return ["-T", job.input_ref]
     reflib = resolve_reference_library()
-    signature = calculate_bam_md5(job.input)
+    header = get_bam_header(job.input) or ""
+    signature = calculate_bam_md5(job.input, header=header)
     target = job.ref
     # Re-mapping to the same build (e.g. with a newer aligner) decodes with --ref.
     if target and Path(target).is_file() and cram_encoded_with(target, job.input):
         fasta: str | None = target
     else:
-        fasta = library_fasta_by_signature(signature)
+        fasta = library_fasta_by_signature(signature, header=header)
     if not fasta:
         raise WGSExtractError(
             f"Neither --ref nor any FASTA in the reference library ({reflib}) "
