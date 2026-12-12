@@ -4,6 +4,7 @@ package library
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -143,35 +144,53 @@ func TestP3S2LabProtectionByFilesystemIdentityAndCaseSensitivity(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. Same (dev, ino) under different spelling (models case-insensitive macOS APFS alias).
+	// 1. Same (dev, ino) under different spelling (native on case-insensitive macOS APFS,
+	//    modeled via hardlink on case-sensitive filesystems).
 	bamUpper := filepath.Join(wgseDir, "Sample.bam")
 	bamLowerAlias := filepath.Join(wgseDir, "sample.bam")
 	writeFile(t, bamUpper, buildTestBAM(t, "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:248956422\n"))
+	caseInsensitive := false
 	if err := os.Link(bamUpper, bamLowerAlias); err != nil {
-		t.Fatalf("hardlink failed: %v", err)
+		if errors.Is(err, os.ErrExist) {
+			uInfo, uErr := os.Stat(bamUpper)
+			lInfo, lErr := os.Stat(bamLowerAlias)
+			if uErr == nil && lErr == nil && os.SameFile(uInfo, lInfo) {
+				caseInsensitive = true
+			}
+		}
+		if !caseInsensitive {
+			t.Fatalf("hardlink failed: %v", err)
+		}
 	}
 
-	// 2. Distinct files on a case-sensitive volume (different inodes): catalog marks lowercase as lab,
-	//    uppercase is a completely distinct generated file.
-	distinctLab := filepath.Join(wgseDir, "distinct.bam")
-	distinctGen := filepath.Join(wgseDir, "DISTINCT.bam")
-	writeFile(t, distinctLab, buildTestBAM(t, "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:248956422\n"))
-	writeFile(t, distinctGen, buildTestBAM(t, "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:248956422\n@CO\tgen\n"))
+	// 2. On a case-sensitive volume, verify two distinct files differing only in case (different inodes)
+	//    do NOT falsely collide; on a case-insensitive volume, use a distinct generated BAM for the
+	//    sidecar inode-alias assertion below.
+	var genBAM string
+	catalogText := "[entry]\nname = \"Alice\"\nkind = \"genome\"\n\n" +
+		"[[files]]\npath = \"wgse/sample.bam\"\nrole = \"alignment\"\norigin = \"lab\"\n\n" +
+		"[[files]]\npath = \"wgse/lab_index_alias.bai\"\nrole = \"other\"\norigin = \"lab\"\n"
+	if !caseInsensitive {
+		distinctLab := filepath.Join(wgseDir, "distinct.bam")
+		distinctGen := filepath.Join(wgseDir, "DISTINCT.bam")
+		writeFile(t, distinctLab, buildTestBAM(t, "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:248956422\n"))
+		writeFile(t, distinctGen, buildTestBAM(t, "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:248956422\n@CO\tgen\n"))
+		genBAM = distinctGen
+		catalogText += "\n[[files]]\npath = \"wgse/distinct.bam\"\nrole = \"alignment\"\norigin = \"lab\"\n"
+	} else {
+		genBAM = filepath.Join(wgseDir, "generated.bam")
+		writeFile(t, genBAM, buildTestBAM(t, "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:248956422\n@CO\tgen\n"))
+	}
 
 	// 3. Sidecar protected by (dev, ino) alias.
-	distinctGenBAI := distinctGen + ".bai"
+	genBAI := genBAM + ".bai"
 	baiAlias := filepath.Join(wgseDir, "lab_index_alias.bai")
-	writeFile(t, distinctGenBAI, []byte("shared-inode-bai"))
-	if err := os.Link(distinctGenBAI, baiAlias); err != nil {
+	writeFile(t, genBAI, []byte("shared-inode-bai"))
+	if err := os.Link(genBAI, baiAlias); err != nil {
 		t.Fatal(err)
 	}
 
-	writeFile(t, filepath.Join(aliceDir, GenomeConfigFileName), []byte(
-		"[entry]\nname = \"Alice\"\nkind = \"genome\"\n\n"+
-			"[[files]]\npath = \"wgse/sample.bam\"\nrole = \"alignment\"\norigin = \"lab\"\n\n"+
-			"[[files]]\npath = \"wgse/distinct.bam\"\nrole = \"alignment\"\norigin = \"lab\"\n\n"+
-			"[[files]]\npath = \"wgse/lab_index_alias.bai\"\nrole = \"other\"\norigin = \"lab\"\n",
-	))
+	writeFile(t, filepath.Join(aliceDir, GenomeConfigFileName), []byte(catalogText))
 
 	snap, err := svc.Snapshot(ctx, SnapshotOptions{IncludeUnlisted: true})
 	if err != nil {
@@ -190,18 +209,18 @@ func TestP3S2LabProtectionByFilesystemIdentityAndCaseSensitivity(t *testing.T) {
 	if origins[PathID(bamUpper)] != OriginLab {
 		t.Fatalf("expected bamUpper protected as lab via (dev, ino), got %q", origins[PathID(bamUpper)])
 	}
-	// distinctGen is a DIFFERENT inode on case-sensitive Linux -> MUST remain OriginGenerated!
-	if origins[PathID(distinctGen)] != OriginGenerated {
-		t.Fatalf("expected distinctGen (separate inode on case-sensitive FS) to stay generated, got %q", origins[PathID(distinctGen)])
+	// genBAM is a distinct generated inode -> MUST remain OriginGenerated!
+	if origins[PathID(genBAM)] != OriginGenerated {
+		t.Fatalf("expected genBAM (%s) to stay generated, got %q", filepath.Base(genBAM), origins[PathID(genBAM)])
 	}
 
-	// Preview MUST exclude bamUpper and MUST exclude distinctGenBAI (protected by inode alias)!
+	// Preview MUST exclude bamUpper and MUST exclude genBAI (protected by inode alias)!
 	preview, err := svc.PreviewRemovableOutputs(ctx, aliceID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(preview.Files) != 1 || preview.Files[0].ID != PathID(distinctGen) {
-		t.Fatalf("expected ONLY distinctGen in removable preview, got %+v", preview.Files)
+	if len(preview.Files) != 1 || preview.Files[0].ID != PathID(genBAM) {
+		t.Fatalf("expected ONLY %s in removable preview, got %+v", filepath.Base(genBAM), preview.Files)
 	}
 	if len(preview.Files[0].Indexes) != 0 {
 		t.Fatalf("expected inode-aliased lab .bai excluded from preview indexes, got %+v", preview.Files[0].Indexes)

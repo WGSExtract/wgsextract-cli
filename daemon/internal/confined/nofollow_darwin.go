@@ -17,17 +17,19 @@ import (
 )
 
 const (
-	darwinSFDataless  uint32 = 0x40000000
-	darwinATRemoveDir int32  = 0x80
+	darwinSFDataless        uint32 = 0x40000000
+	darwinATSymLinkNoFollow int32  = 0x20
+	darwinATRemoveDir       int32  = 0x80
 )
 
 var (
-	darwinLibOnce   sync.Once
-	darwinLibErr    error
-	darwinSymOpenat uintptr
-	darwinSymRename uintptr
-	darwinSymUnlink uintptr
-	darwinSymMkdir  uintptr
+	darwinLibOnce    sync.Once
+	darwinLibErr     error
+	darwinSymOpenat  uintptr
+	darwinSymFstatat uintptr
+	darwinSymRename  uintptr
+	darwinSymUnlink  uintptr
+	darwinSymMkdir   uintptr
 )
 
 func initDarwinOpenat() error {
@@ -37,11 +39,16 @@ func initDarwinOpenat() error {
 			darwinLibErr = fmt.Errorf("dlopen libSystem.B.dylib: %w", err)
 			return
 		}
+		fstatatSym := "fstatat"
+		if runtime.GOARCH == "amd64" {
+			fstatatSym = "fstatat64"
+		}
 		syms := []struct {
 			name string
 			dst  *uintptr
 		}{
 			{"openat", &darwinSymOpenat},
+			{fstatatSym, &darwinSymFstatat},
 			{"renameat", &darwinSymRename},
 			{"unlinkat", &darwinSymUnlink},
 			{"mkdirat", &darwinSymMkdir},
@@ -265,19 +272,43 @@ func openChildFileNoFollow(parent *os.File, name string, _ bool) (*os.File, erro
 	return os.NewFile(uintptr(fd), filepath.Join(parent.Name(), name)), nil
 }
 
-func statChildNoFollow(parent *os.File, name string) (FileMeta, error) {
-	// O_EVTONLY | O_SYMLINK opens a metadata-only vnode descriptor without following symlinks,
-	// without materializing dataless cloud files, and without blocking on FIFOs.
-	fd, err := openatDarwin(int(parent.Fd()), name, syscall.O_EVTONLY|syscall.O_SYMLINK|syscall.O_CLOEXEC)
+func fstatatDarwin(dirfd int, name string, st *syscall.Stat_t, flags int32) error {
+	if err := initDarwinOpenat(); err != nil {
+		return err
+	}
+	cpath, err := syscall.BytePtrFromString(name)
 	if err != nil {
+		return err
+	}
+	for {
+		r1, _, rawErr := purego.SyscallN(
+			darwinSymFstatat,
+			uintptr(int32(dirfd)),
+			uintptr(unsafe.Pointer(cpath)),
+			uintptr(unsafe.Pointer(st)),
+			uintptr(flags),
+		)
+		runtime.KeepAlive(cpath)
+		runtime.KeepAlive(st)
+		if int32(r1) == 0 {
+			return nil
+		}
+		callErr := darwinSyscallErrno(rawErr)
+		if errors.Is(callErr, syscall.EINTR) {
+			continue
+		}
+		return callErr
+	}
+}
+
+func statChildNoFollow(parent *os.File, name string) (FileMeta, error) {
+	// fstatat(..., AT_SYMLINK_NOFOLLOW) inspects metadata directly without opening the vnode,
+	// so it never follows symlinks, never materializes dataless cloud files, and never blocks on FIFOs.
+	var st syscall.Stat_t
+	if err := fstatatDarwin(int(parent.Fd()), name, &st, darwinATSymLinkNoFollow); err != nil {
 		if errors.Is(err, syscall.ENOENT) {
 			return FileMeta{}, os.ErrNotExist
 		}
-		return FileMeta{}, err
-	}
-	defer syscall.Close(fd)
-	var st syscall.Stat_t
-	if err := syscall.Fstat(fd, &st); err != nil {
 		return FileMeta{}, err
 	}
 	return metaFromStat(&st), nil

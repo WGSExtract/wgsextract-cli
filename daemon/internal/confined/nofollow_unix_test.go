@@ -13,8 +13,18 @@ import (
 	"time"
 )
 
+func realTempDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	realDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatalf("EvalSymlinks(%s): %v", dir, err)
+	}
+	return realDir
+}
+
 func TestOpenDirNoFollowRefusesReplacedRootSymlink(t *testing.T) {
-	base := t.TempDir()
+	base := realTempDir(t)
 	allowedRoot := filepath.Join(base, "allowed")
 	outsideDir := filepath.Join(base, "outside")
 	if err := os.MkdirAll(allowedRoot, 0o755); err != nil {
@@ -57,7 +67,7 @@ func TestOpenDirNoFollowRefusesReplacedRootSymlink(t *testing.T) {
 }
 
 func TestFIFODoesNotHangStatOrOpen(t *testing.T) {
-	root := t.TempDir()
+	root := realTempDir(t)
 	fifoPath := filepath.Join(root, "pipe.fifo")
 	if err := syscall.Mkfifo(fifoPath, 0o600); err != nil {
 		t.Fatalf("mkfifo: %v", err)
@@ -93,11 +103,8 @@ func TestFIFODoesNotHangStatOrOpen(t *testing.T) {
 }
 
 func TestWriteFileAtomicInDirAndUnlinkChildNoFollow(t *testing.T) {
-	dir := t.TempDir()
-	if real, err := filepath.EvalSymlinks(dir); err == nil {
-		dir = real
-	}
-	outside := filepath.Join(t.TempDir(), "outside.txt")
+	dir := realTempDir(t)
+	outside := filepath.Join(realTempDir(t), "outside.txt")
 	if err := os.WriteFile(outside, []byte("untouched"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -150,10 +157,7 @@ func TestWriteFileAtomicInDirAndUnlinkChildNoFollow(t *testing.T) {
 }
 
 func TestCreateChildFileExclusiveNoFollowInitialModeAndConcurrentErrors(t *testing.T) {
-	dir := t.TempDir()
-	if real, err := filepath.EvalSymlinks(dir); err == nil {
-		dir = real
-	}
+	dir := realTempDir(t)
 	parentFD, err := OpenDirNoFollow(dir)
 	if err != nil {
 		t.Fatalf("OpenDirNoFollow: %v", err)

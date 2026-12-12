@@ -20,7 +20,21 @@ func repoRoot(t *testing.T) string {
 		t.Fatal("runtime.Caller failed")
 	}
 	// daemon/internal/hts/hts_test.go -> repo root is 3 levels above daemon/
-	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", ".."))
+	root := filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", ".."))
+	if _, err := os.Stat(filepath.Join(root, "gui", "app", "tests", "fixtures")); err == nil {
+		return root
+	}
+	if wd, err := os.Getwd(); err == nil {
+		for dir := wd; ; dir = filepath.Dir(dir) {
+			if _, serr := os.Stat(filepath.Join(dir, "gui", "app", "tests", "fixtures")); serr == nil {
+				return dir
+			}
+			if parent := filepath.Dir(dir); parent == dir {
+				break
+			}
+		}
+	}
+	return root
 }
 
 // buildBGZF wraps payload in a valid RFC1952 BGZF block (with BC\x02\x00 FEXTRA subfield)
