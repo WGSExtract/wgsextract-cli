@@ -379,6 +379,7 @@ def test_2626_chm13_v2_disambiguates_unmasked_cram_and_preserves_ambiguity():
     assert ambiguous_model is not None
     assert ambiguous_model.name == "T2T CHM13"
     assert ambiguous_model.fasta == ""
+    assert "[T2T CHM13]" not in ambiguous_model.describe()
 
 
 def test_2626_yfull_t2t_reference_matches_masked_install_and_legacy_fallback(tmp_path):

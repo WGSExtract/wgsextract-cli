@@ -42,7 +42,7 @@ class ReferenceModel:
 
     def describe(self) -> str:
         """The one-line form `info` prints, e.g. "hs38 [1K38h] (Chr), rCRS, 195 SNs"."""
-        tag = f" [{self.tag}]" if self.tag else ""
+        tag = f" [{self.tag}]" if self.tag and self.tag != self.name else ""
         naming = f" ({self.naming})" if self.naming else ""
         return f"{self.name}{tag}{naming}, {self.mito}, {self.contigs} SNs"
 
