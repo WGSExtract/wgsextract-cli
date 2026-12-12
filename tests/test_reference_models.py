@@ -57,10 +57,34 @@ def test_hs38d1_variants_are_hg38_by_signature_and_contig_count(
 
 
 def test_1167_distributed_t2t_signature_does_not_identify_mitochondria():
-    model = identify_reference("", "ed9f80c8e04c461cba35dd1b85a2e2e8")
-    assert model is not None and (model.name, model.tag, model.mito) == (
-        "T2Tv20",
+    from wgsextract_cli.core.ref_library.models import (
+        CHM13_CHRY_MASKED_MD5,
+        CHM13_CHRY_UNMASKED_MD5,
+    )
+
+    bare = identify_reference("", "ed9f80c8e04c461cba35dd1b85a2e2e8")
+    assert bare is not None and (bare.name, bare.tag, bare.fasta, bare.mito) == (
         "T2T CHM13",
+        "T2T CHM13",
+        "",
+        "",
+    )
+    masked = identify_reference(
+        f"@SQ\tSN:chrY\tLN:62460029\tM5:{CHM13_CHRY_MASKED_MD5}\n",
+        "ed9f80c8e04c461cba35dd1b85a2e2e8",
+    )
+    assert masked is not None and (masked.name, masked.fasta, masked.mito) == (
+        "T2Tv20",
+        "chm13v2.0_maskedY.fa.gz",
+        "",
+    )
+    unmasked = identify_reference(
+        f"@SQ\tSN:chrY\tLN:62460029\tM5:{CHM13_CHRY_UNMASKED_MD5}\n",
+        "ed9f80c8e04c461cba35dd1b85a2e2e8",
+    )
+    assert unmasked is not None and (unmasked.name, unmasked.fasta, unmasked.mito) == (
+        "T2Tv20u",
+        "chm13v2.0.fa.gz",
         "",
     )
 
@@ -322,3 +346,56 @@ def test_catalog_y_par_masked_matches_reference_ncounts():
                 assert n_bases == masked_y_ns[length], (final, length, n_bases)
             else:
                 assert n_bases == unmasked_y_ns[length], (final, length, n_bases)
+
+
+def test_2626_chm13_v2_disambiguates_unmasked_cram_and_preserves_ambiguity():
+    """Shared CHM13 v2.0 signature disambiguates masked (T2Tv20) vs unmasked
+    (T2Tv20u) from chrY M5 or explicit filename, and stays ambiguous without."""
+    from wgsextract_cli.core.ref_library.catalog import catalog_genome_for
+    from wgsextract_cli.core.ref_library.models import (
+        CHM13_CHRY_MASKED_MD5,
+        CHM13_CHRY_UNMASKED_MD5,
+    )
+
+    sig = "ed9f80c8e04c461cba35dd1b85a2e2e8"
+    unmasked_header = f"@SQ\tSN:chr1\tLN:248387328\n@SQ\tSN:chrY\tLN:62460029\tM5:{CHM13_CHRY_UNMASKED_MD5}\n"
+    masked_header = f"@SQ\tSN:chr1\tLN:248387328\n@SQ\tSN:chrY\tLN:62460029\tM5:{CHM13_CHRY_MASKED_MD5}\n"
+    ur_unmasked_header = "@SQ\tSN:chr1\tLN:248387328\tUR:file:///refs/chm13v2.0.fa.gz\n"
+    ambiguous_header = "@SQ\tSN:chr1\tLN:248387328\n@SQ\tSN:chrY\tLN:62460029\n"
+
+    unmasked = catalog_genome_for(unmasked_header, sig)
+    assert unmasked is not None and unmasked["code"] == "T2Tv20u"
+    assert unmasked["final"] == "chm13v2.0.fa.gz"
+
+    masked = catalog_genome_for(masked_header, sig)
+    assert masked is not None and masked["code"] == "T2Tv20"
+    assert masked["final"] == "chm13v2.0_maskedY.fa.gz"
+
+    from_ur = catalog_genome_for(ur_unmasked_header, sig)
+    assert from_ur is not None and from_ur["code"] == "T2Tv20u"
+
+    assert catalog_genome_for(ambiguous_header, sig) is None
+    ambiguous_model = identify_reference(ambiguous_header, sig)
+    assert ambiguous_model is not None
+    assert ambiguous_model.name == "T2T CHM13"
+    assert ambiguous_model.fasta == ""
+
+
+def test_2626_yfull_t2t_reference_matches_masked_install_and_legacy_fallback(tmp_path):
+    """Installing T2Tv20 creates chm13v2.0_maskedY.fa.gz; find_t2t_reference
+    finds it first and still accepts a legacy chm13v2.0.fa.gz install."""
+    from wgsextract_cli.commands import _extract_yfull
+
+    genomes = tmp_path / "genomes"
+    genomes.mkdir()
+    assert _extract_yfull.T2T_CODE == "T2Tv20"
+    assert _extract_yfull.T2T_FASTA == "chm13v2.0_maskedY.fa.gz"
+    assert _extract_yfull.find_t2t_reference(tmp_path) is None
+
+    legacy = genomes / "chm13v2.0.fa.gz"
+    legacy.write_bytes(b"legacy")
+    assert _extract_yfull.find_t2t_reference(tmp_path) == legacy
+
+    masked = genomes / "chm13v2.0_maskedY.fa.gz"
+    masked.write_bytes(b"masked")
+    assert _extract_yfull.find_t2t_reference(tmp_path) == masked

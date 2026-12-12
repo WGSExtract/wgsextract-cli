@@ -25,6 +25,9 @@ from wgsextract_cli.core.ref_library.mitochondrial import (
 from wgsextract_cli.core.vcf_header import attributes
 
 _VCF_CONTIG_PREFIX = "##contig=<"
+_CHM13_V2_SIGNATURE = "ed9f80c8e04c461cba35dd1b85a2e2e8"
+CHM13_CHRY_MASKED_MD5 = "dd7264df17e7e4a4dac5b0f1f19dcfe0"
+CHM13_CHRY_UNMASKED_MD5 = "775564f397e3690ae4e4f0372537ff49"
 
 
 @dataclass(frozen=True)
@@ -91,6 +94,50 @@ def _model_name(fasta: str) -> str | None:
     return next((m[0] for m in REFERENCE_MODELS.values() if m[2] == fasta), None)
 
 
+def _header_reference_names(header: str) -> set[str]:
+    """Basenames of explicit reference files named in @SQ UR: or ##reference=."""
+    from wgsextract_cli.core.builds import reference_header_name
+
+    names: set[str] = set()
+    for line in header.splitlines():
+        if line.startswith("@SQ"):
+            for part in line.split("\t")[1:]:
+                if part.startswith("UR:"):
+                    name = reference_header_name(part[3:])
+                    if name:
+                        names.add(name)
+        elif line.startswith("##reference="):
+            name = reference_header_name(line[len("##reference=") :])
+            if name:
+                names.add(name)
+    return names
+
+
+def _disambiguate_chm13_v2(header: str, reference_fasta: str | None) -> tuple[str, str]:
+    """Distinguish masked (T2Tv20) from unmasked (T2Tv20u) CHM13 v2.0 when
+    chrY sequence MD5 or an explicit FASTA name identifies one; otherwise
+    preserve ambiguity."""
+    chry_md5 = header_md5(header, "chrY")
+    if chry_md5 == CHM13_CHRY_MASKED_MD5:
+        return "T2Tv20", "chm13v2.0_maskedY.fa.gz"
+    if chry_md5 == CHM13_CHRY_UNMASKED_MD5:
+        return "T2Tv20u", "chm13v2.0.fa.gz"
+    if reference_fasta:
+        ref_name = Path(reference_fasta).name
+        if ref_name == "chm13v2.0_maskedY.fa.gz":
+            return "T2Tv20", "chm13v2.0_maskedY.fa.gz"
+        if ref_name == "chm13v2.0.fa.gz":
+            return "T2Tv20u", "chm13v2.0.fa.gz"
+    header_names = _header_reference_names(header)
+    has_masked = "chm13v2.0_maskedY.fa.gz" in header_names
+    has_unmasked = "chm13v2.0.fa.gz" in header_names
+    if has_masked and not has_unmasked:
+        return "T2Tv20", "chm13v2.0_maskedY.fa.gz"
+    if has_unmasked and not has_masked:
+        return "T2Tv20u", "chm13v2.0.fa.gz"
+    return "T2T CHM13", ""
+
+
 def identify_reference(
     header: str, signature: str | None = None, reference_fasta: str | None = None
 ) -> ReferenceModel | None:
@@ -106,6 +153,8 @@ def identify_reference(
 
     if signature and signature in REFERENCE_MODELS:
         name, _catalog_mito, fasta = REFERENCE_MODELS[signature]
+        if signature == _CHM13_V2_SIGNATURE:
+            name, fasta = _disambiguate_chm13_v2(header, reference_fasta)
         mito = _mito(header, lengths, reference_fasta)
         return ReferenceModel(
             name,
@@ -114,7 +163,7 @@ def identify_reference(
             naming,
             contigs,
             "signature",
-            tag=MODEL_TAGS_BY_CODE.get(name, ""),
+            tag=MODEL_TAGS_BY_CODE.get(name, name if name == "T2T CHM13" else ""),
         )
 
     count_entry = REFGEN_BY_SNCOUNT.get(contigs)

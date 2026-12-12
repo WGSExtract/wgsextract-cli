@@ -230,9 +230,9 @@ def catalog_genome_for(header: str, signature: str) -> dict[str, Any] | None:
     from wgsextract_cli.core.ref_library.models import identify_reference
 
     genomes = get_available_genomes()
-    genome = next((g for g in genomes if g["md5"] == signature), None)
-    if genome:
-        return genome
+    matches = [g for g in genomes if g["md5"] == signature]
+    if matches and len({g["final"] for g in matches}) == 1:
+        return matches[0]
     model = identify_reference(header, signature)
     if not model or not model.fasta:
         return None
