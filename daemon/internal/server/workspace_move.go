@@ -1,0 +1,439 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
+)
+
+func isSameOrInsidePath(parent, child string) bool {
+	p := filepath.Clean(parent)
+	c := filepath.Clean(child)
+	rel, err := filepath.Rel(p, c)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
+
+func relocatePathPrefix(value, from, to string) string {
+	cleanVal := filepath.Clean(value)
+	cleanFrom := filepath.Clean(from)
+	if !isSameOrInsidePath(cleanFrom, cleanVal) {
+		return value
+	}
+	rel, err := filepath.Rel(cleanFrom, cleanVal)
+	if err != nil {
+		return value
+	}
+	if rel == "." {
+		return filepath.Clean(to)
+	}
+	return filepath.Join(filepath.Clean(to), rel)
+}
+
+func relocateAnyStrings(v any, from, to string) any {
+	switch x := v.(type) {
+	case string:
+		if x == "" {
+			return x
+		}
+		if filepath.IsAbs(x) && isSameOrInsidePath(from, x) {
+			return relocatePathPrefix(x, from, to)
+		}
+		return x
+	case []any:
+		out := make([]any, len(x))
+		for i, item := range x {
+			out[i] = relocateAnyStrings(item, from, to)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, val := range x {
+			out[k] = relocateAnyStrings(val, from, to)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+func isDirEmptyOrMissing(dir string) (bool, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return true, nil
+		}
+		return false, err
+	}
+	return len(entries) == 0, nil
+}
+
+func copyDirWithProgress(ctx context.Context, from, to string, emit func(map[string]any)) error {
+	var totalBytes int64
+	err := filepath.WalkDir(from, func(path string, d fs.DirEntry, werr error) error {
+		if werr != nil {
+			return werr
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if d.Type().IsRegular() {
+			if info, err := d.Info(); err == nil {
+				totalBytes += info.Size()
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+
+	var copiedBytes int64
+	lastPercent := -1
+	reportProgress := func() {
+		if emit == nil {
+			return
+		}
+		pct := 100
+		if totalBytes > 0 {
+			pct = int((copiedBytes * 100) / totalBytes)
+			if pct > 99 {
+				pct = 99
+			}
+		}
+		if pct != lastPercent {
+			lastPercent = pct
+			emit(map[string]any{"type": "progress", "percent": pct})
+		}
+	}
+
+	if err := os.MkdirAll(to, 0o755); err != nil {
+		return err
+	}
+	err = filepath.WalkDir(from, func(srcPath string, d fs.DirEntry, werr error) error {
+		if werr != nil {
+			return werr
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(from, srcPath)
+		if err != nil {
+			return err
+		}
+		dstPath := filepath.Join(to, rel)
+		if d.Type()&os.ModeSymlink != 0 {
+			target, err := os.Readlink(srcPath)
+			if err != nil {
+				return err
+			}
+			return os.Symlink(target, dstPath)
+		}
+		if d.IsDir() {
+			info, err := d.Info()
+			mode := os.FileMode(0o755)
+			if err == nil && info.Mode().Perm() != 0 {
+				mode = info.Mode().Perm()
+			}
+			return os.MkdirAll(dstPath, mode)
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		in, err := os.Open(srcPath)
+		if err != nil {
+			return err
+		}
+		defer in.Close()
+		out, err := os.OpenFile(dstPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode().Perm())
+		if err != nil {
+			return err
+		}
+		n, cerr := io.Copy(out, in)
+		if serr := out.Sync(); cerr == nil {
+			cerr = serr
+		}
+		if clerr := out.Close(); cerr == nil {
+			cerr = clerr
+		}
+		if cerr != nil {
+			return cerr
+		}
+		_ = os.Chtimes(dstPath, info.ModTime(), info.ModTime())
+		copiedBytes += n
+		reportProgress()
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if emit != nil {
+		emit(map[string]any{"type": "progress", "percent": 100})
+	}
+	return nil
+}
+
+func moveDirectoryTree(ctx context.Context, from, to string, emit func(map[string]any)) (remainingSource string, err error) {
+	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+		return "", err
+	}
+	// Remove an empty pre-existing target directory so os.Rename succeeds cleanly.
+	_ = os.Remove(to)
+	if err := os.Rename(from, to); err == nil {
+		if emit != nil {
+			emit(map[string]any{"type": "progress", "percent": 100})
+		}
+		return "", nil
+	}
+	// Cross-volume fallback: copy everything first, then retire the original to a recovery folder.
+	if err := copyDirWithProgress(ctx, from, to, emit); err != nil {
+		_ = os.RemoveAll(to)
+		return "", err
+	}
+	recovery := fmt.Sprintf("%s.moved-%d", from, time.Now().UnixMilli())
+	if rerr := os.Rename(from, recovery); rerr != nil {
+		return from, nil
+	}
+	return recovery, nil
+}
+
+func (s *Server) defaultMoveWorkspace(
+	ctx context.Context,
+	bundleRoot string,
+	manifest *runner.BundleManifest,
+	target WorkspaceMoveTarget,
+	emit func(map[string]any),
+) (newWorkspaceDir string, remainingSource string, err error) {
+	if target.ControlID != "" && target.Key != "" {
+		rem, merr := s.defaultMoveSettingFolder(ctx, bundleRoot, manifest, target, emit)
+		return "", rem, merr
+	}
+
+	from := s.activeWorkspaceDir()
+	if from == "" {
+		return "", "", &auth.HTTPError{Status: http.StatusBadRequest, Message: "This bundle has no users workspace to move.", Code: "usage"}
+	}
+	from = filepath.Clean(from)
+
+	dest := strings.TrimSpace(target.Folder)
+	if dest == "" {
+		if manifest != nil && manifest.DefaultUsersWorkspace != "" {
+			dest = runner.ExpandPathTokens(manifest.DefaultUsersWorkspace, bundleRoot, from, s.cfg.AppSupportDir, "")
+		}
+		if dest == "" {
+			return "", "", &auth.HTTPError{Status: http.StatusBadRequest, Message: "Expected a target folder path.", Code: "usage"}
+		}
+	}
+	if !filepath.IsAbs(dest) {
+		return "", "", &auth.HTTPError{Status: http.StatusBadRequest, Message: "The users workspace folder must be an absolute path.", Code: "usage"}
+	}
+	dest = filepath.Clean(dest)
+
+	if bundleRoot != "" && isSameOrInsidePath(bundleRoot, from) && from == filepath.Clean(bundleRoot) {
+		return "", "", &auth.HTTPError{Status: http.StatusBadRequest, Message: "This bundle has no separate users workspace to move.", Code: "usage"}
+	}
+	if from == dest {
+		return dest, "", nil
+	}
+	if isSameOrInsidePath(from, dest) || isSameOrInsidePath(dest, from) {
+		return "", "", &auth.HTTPError{Status: http.StatusBadRequest, Message: "Target folder cannot overlap with the current workspace.", Code: "usage"}
+	}
+	if bundleRoot != "" && (isSameOrInsidePath(bundleRoot, dest) || isSameOrInsidePath(dest, bundleRoot)) {
+		return "", "", &auth.HTTPError{Status: http.StatusBadRequest, Message: "Target folder cannot overlap with the bundle folder.", Code: "usage"}
+	}
+	empty, eerr := isDirEmptyOrMissing(dest)
+	if eerr != nil {
+		return "", "", &auth.HTTPError{Status: http.StatusBadRequest, Message: "Could not inspect target folder: " + eerr.Error(), Code: "usage"}
+	}
+	if !empty {
+		return "", "", &auth.HTTPError{Status: http.StatusConflict, Message: "Target folder must be empty.", Code: "target_not_empty"}
+	}
+
+	// Stop active tracked commands and managed job server before moving files.
+	stopCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if jm := s.currentJobManager(); jm != nil {
+		if serr := jm.Stop(stopCtx, nil); serr != nil {
+			return "", "", fmt.Errorf("stop job server before workspace move: %w", serr)
+		}
+	}
+	if s.pm != nil {
+		if serr := s.pm.TerminateAll(stopCtx); serr != nil {
+			return "", "", fmt.Errorf("stop running commands before workspace move: %w", serr)
+		}
+	}
+
+	// Move workspace directory if it exists on disk, else create the target directory.
+	if _, serr := os.Stat(from); serr == nil {
+		remainingSource, err = moveDirectoryTree(ctx, from, dest, emit)
+		if err != nil {
+			return "", "", err
+		}
+	} else if errors.Is(serr, os.ErrNotExist) {
+		if err := os.MkdirAll(dest, 0o755); err != nil {
+			return "", "", err
+		}
+		if emit != nil {
+			emit(map[string]any{"type": "progress", "percent": 100})
+		}
+	} else {
+		return "", "", serr
+	}
+
+	// Rewrite path references inside the moved config.toml (if it exists).
+	movedCfg := filepath.Join(dest, "config.toml")
+	if _, serr := os.Stat(movedCfg); serr == nil {
+		_ = auth.WithSettingsFileLock(movedCfg, func(lockedTarget string) error {
+			doc, rerr := readConfigTOMLDoc(lockedTarget)
+			if rerr != nil {
+				return rerr
+			}
+			relocated, _ := relocateAnyStrings(doc, from, dest).(map[string]any)
+			if relocated == nil {
+				relocated = doc
+			}
+			return writeConfigTOMLDocAtomically(lockedTarget, relocated)
+		})
+	}
+
+	// Rewrite path references in bundle state.json (confined inside bundleRoot).
+	if bundleRoot != "" {
+		state, status, serr := s.readBundleStateConfined(ctx, bundleRoot)
+		if serr == nil && status == bundleStateOK {
+			relocated, _ := relocateAnyStrings(state, from, dest).(map[string]any)
+			if relocated != nil {
+				_, _ = s.saveBundleStatePatch(bundleRoot, relocated, nil)
+			}
+		}
+	}
+
+	// Persist the relocated workspace path in app settings.
+	bundleKey := bundleRoot
+	if manifest != nil && manifest.ID != "" {
+		bundleKey = manifest.ID
+	}
+	_ = s.updateAppSettingsMap(func(m map[string]any) {
+		wsMap, _ := m["usersWorkspaces"].(map[string]any)
+		if wsMap == nil {
+			wsMap = make(map[string]any)
+		}
+		wsMap[bundleKey] = dest
+		m["usersWorkspaces"] = wsMap
+	})
+
+	return dest, remainingSource, nil
+}
+
+func (s *Server) defaultMoveSettingFolder(
+	ctx context.Context,
+	bundleRoot string,
+	manifest *runner.BundleManifest,
+	target WorkspaceMoveTarget,
+	emit func(map[string]any),
+) (string, error) {
+	ctrl, err := runner.FindConfigEditorControl(manifest, target.ControlID)
+	if err != nil {
+		return "", &auth.HTTPError{Status: http.StatusBadRequest, Message: err.Error(), Code: "usage"}
+	}
+	var setting *runner.ConfigSetting
+	for i := range ctrl.Settings {
+		key := ctrl.Settings[i].Key
+		if key == "" {
+			key = ctrl.Settings[i].ID
+		}
+		if key == target.Key {
+			setting = &ctrl.Settings[i]
+			break
+		}
+	}
+	if setting == nil || (!setting.MoveContents && setting.Kind != "path") {
+		return "", &auth.HTTPError{Status: http.StatusBadRequest, Message: target.Key + " is not a folder the app can move.", Code: "usage"}
+	}
+	wsDir := s.activeWorkspaceDir()
+	expandedFolder := runner.ExpandPathTokens(target.Folder, bundleRoot, wsDir, s.cfg.AppSupportDir, "")
+	if expandedFolder == "" || !filepath.IsAbs(expandedFolder) {
+		return "", &auth.HTTPError{Status: http.StatusBadRequest, Message: "The new folder must be an absolute path.", Code: "usage"}
+	}
+	dest := filepath.Clean(expandedFolder)
+
+	cfgPath, herr := resolveClassicConfigPath(ctrl, "", bundleRoot, wsDir, s.cfg.AppSupportDir)
+	if herr != nil {
+		return "", herr
+	}
+	doc, rerr := readConfigTOMLDoc(cfgPath)
+	if rerr != nil {
+		return "", &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not read config file.", Code: "config_read_failed"}
+	}
+	rawCur := doc[target.Key]
+	if rawCur == nil {
+		rawCur = setting.Value
+	}
+	curStr, _ := rawCur.(string)
+	current := ""
+	if curStr != "" {
+		current = filepath.Clean(runner.ExpandPathTokens(curStr, bundleRoot, wsDir, s.cfg.AppSupportDir, cfgPath))
+	}
+
+	if target.Expected != nil {
+		expPath, _ := target.Expected["path"].(string)
+		expTarget, _ := target.Expected["target"].(string)
+		expVal, _ := target.Expected["value"].(string)
+		realCfg, _ := auth.RealPathAllowingMissing(cfgPath)
+		expValResolved := runner.ResolveUserPath(expVal, bundleRoot)
+		curResolved := runner.ResolveUserPath(current, bundleRoot)
+		if (expPath != "" && expPath != cfgPath) ||
+			(expTarget != "" && expTarget != realCfg) ||
+			(expVal != "" && expValResolved != curResolved) {
+			return "", &auth.HTTPError{Status: http.StatusConflict, Message: "workspaceMoveStale", Code: "workspaceMoveStale"}
+		}
+	}
+
+	var remaining string
+	if current != "" && filepath.IsAbs(current) && current != dest {
+		if isSameOrInsidePath(current, dest) || isSameOrInsidePath(dest, current) {
+			return "", &auth.HTTPError{Status: http.StatusBadRequest, Message: "Target folder cannot overlap with the current folder.", Code: "usage"}
+		}
+		if empty, _ := isDirEmptyOrMissing(current); !empty {
+			destEmpty, derr := isDirEmptyOrMissing(dest)
+			if derr != nil || !destEmpty {
+				return "", &auth.HTTPError{Status: http.StatusConflict, Message: "Target folder must be empty.", Code: "target_not_empty"}
+			}
+			remaining, err = moveDirectoryTree(ctx, current, dest, emit)
+			if err != nil {
+				return "", err
+			}
+		}
+	}
+
+	if err := auth.WithSettingsFileLock(cfgPath, func(lockedTarget string) error {
+		latest, lerr := readConfigTOMLDoc(lockedTarget)
+		if lerr != nil {
+			return lerr
+		}
+		if target.Key == "mygenomes_library" {
+			delete(latest, "dataset_library")
+			delete(latest, "genome_library")
+		}
+		latest[target.Key] = dest
+		return writeConfigTOMLDocAtomically(lockedTarget, latest)
+	}); err != nil {
+		return remaining, err
+	}
+	return remaining, nil
+}

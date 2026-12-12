@@ -1,0 +1,329 @@
+package runner
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestManifestRejectsClientExecutablePlaceholder(t *testing.T) {
+	dir := t.TempDir()
+	badManifest := `{
+		"id": "bad",
+		"pages": [{
+			"id": "p1",
+			"sections": [{
+				"id": "s1",
+				"actions": [{
+					"id": "a1",
+					"command": {"executable": "{{user_exe}}", "arguments": ["ok"]}
+				}]
+			}]
+		}]
+	}`
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(badManifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadManifestFromRoot(dir); !errors.Is(err, ErrUnsafeExecutable) {
+		t.Fatalf("expected ErrUnsafeExecutable from LoadManifestFromRoot, got %v", err)
+	}
+
+	// RenderedCommand must also never pull client FieldValues into Executable.
+	rendered := RenderedCommand(CommandSpec{
+		Executable: "{{user_exe}}",
+		Arguments:  []string{"{{user_arg}}"},
+	}, CommandContext{
+		BundleRootPath: dir,
+		FieldValues: map[string]any{
+			"user_exe": "/bin/sh",
+			"user_arg": "hello",
+		},
+	})
+	if rendered.Executable != "" {
+		t.Fatalf("expected client FieldValues to be excluded from executable interpolation, got %q", rendered.Executable)
+	}
+}
+
+func TestOptionInjectionRejectedAndManifestOptionsAllowed(t *testing.T) {
+	manifest := &BundleManifest{
+		ID: "test",
+		Pages: []BundlePage{
+			{
+				ID: "p1",
+				Sections: []PageSection{
+					{
+						ID: "s1",
+						Controls: []ControlSpec{
+							{ID: "raw_merge_files", Kind: "path", Multiple: true},
+							{ID: "bam_path", Kind: "path"},
+							{
+								ID:   "multiqc_force",
+								Kind: "checkboxGroup",
+								Options: []ControlOption{
+									{ID: "--force"},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	mergeCmd := CommandSpec{
+		Executable: "{{bundleRoot}}/scripts/run-wgsextract.sh",
+		Arguments:  []string{"microarray", "merge", "{{raw_merge_files.all}}"},
+	}
+
+	// Leading-dash item in path list MUST be rejected.
+	err := ValidateRenderedArguments(manifest, mergeCmd, CommandContext{
+		BundleRootPath:    "/bundle",
+		MultiPathControls: []string{"raw_merge_files"},
+		FieldValues: map[string]any{
+			"raw_merge_files": "/data/a.txt\n--outdir=/tmp/pwn",
+		},
+	})
+	if !errors.Is(err, ErrUnsafeArgument) {
+		t.Fatalf("expected ErrUnsafeArgument for leading-dash item in .all path list, got %v", err)
+	}
+
+	// Clean path list MUST pass.
+	if err := ValidateRenderedArguments(manifest, mergeCmd, CommandContext{
+		BundleRootPath:    "/bundle",
+		MultiPathControls: []string{"raw_merge_files"},
+		FieldValues: map[string]any{
+			"raw_merge_files": "/data/a.txt\n/data/b.txt",
+		},
+	}); err != nil {
+		t.Fatalf("expected clean path list to pass, got %v", err)
+	}
+
+	// Manifest-declared option slot (--force) MUST pass for --force and fail for --evil.
+	optCmd := CommandSpec{
+		Executable: "{{bundleRoot}}/scripts/run-wgsextract.sh",
+		Arguments:  []string{"qc", "multiqc", "--input", "{{bam_path}}"},
+		OptionalArguments: [][]string{
+			{"{{multiqc_force}}"},
+		},
+	}
+	if err := ValidateRenderedArguments(manifest, optCmd, CommandContext{
+		BundleRootPath: "/bundle",
+		FieldValues:    map[string]any{"bam_path": "/data/sample.bam"},
+		CheckedOptions: map[string]string{"multiqc_force": "--force"},
+	}); err != nil {
+		t.Fatalf("expected manifest-declared --force option to pass, got %v", err)
+	}
+	if err := ValidateRenderedArguments(manifest, optCmd, CommandContext{
+		BundleRootPath: "/bundle",
+		FieldValues:    map[string]any{"bam_path": "/data/sample.bam"},
+		CheckedOptions: map[string]string{"multiqc_force": "--evil"},
+	}); !errors.Is(err, ErrUnsafeArgument) {
+		t.Fatalf("expected undeclared --evil option to fail with ErrUnsafeArgument, got %v", err)
+	}
+
+	// Leading-dash scalar path value MUST be rejected.
+	if err := ValidateRenderedArguments(manifest, optCmd, CommandContext{
+		BundleRootPath: "/bundle",
+		FieldValues:    map[string]any{"bam_path": "--help"},
+	}); !errors.Is(err, ErrUnsafeArgument) {
+		t.Fatalf("expected leading-dash bam_path to fail with ErrUnsafeArgument, got %v", err)
+	}
+}
+
+func TestOnlineOnlyChecksAllListPathsSelectedPathsAndFailsClosed(t *testing.T) {
+	dir := t.TempDir()
+	local1 := filepath.Join(dir, "local1.txt")
+	cloud2 := filepath.Join(dir, "cloud2.txt")
+	if err := os.WriteFile(local1, []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cloud2, []byte("placeholder"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	pm := NewProcessManager(ProcessManagerOptions{})
+	act := ActionSpec{
+		ID: "merge",
+		Command: &CommandSpec{
+			Executable: "echo",
+			Arguments:  []string{"merge", "{{raw_merge_files.all}}"},
+		},
+	}
+
+	// Second path in multi-path list is online-only -> MUST reject even though 1st path is local
+	// and RejectOnlineOnlyInputs is NOT explicitly set by caller!
+	_, err := RunAction(context.Background(), act, CommandContext{
+		BundleRootPath:    dir,
+		MultiPathControls: []string{"raw_merge_files"},
+		FieldValues: map[string]any{
+			"raw_merge_files": local1 + "\n" + cloud2,
+		},
+	}, dir, pm, nil, ActionOptions{
+		IsOnlineOnlyPath: func(_ context.Context, p string) (bool, error) {
+			return filepath.Clean(p) == filepath.Clean(cloud2), nil
+		},
+	})
+	if !errors.Is(err, ErrOnlineOnlyInput) {
+		t.Fatalf("expected ErrOnlineOnlyInput for 2nd path in list, got %v", err)
+	}
+
+	// Metadata probe error MUST fail closed.
+	_, err = RunAction(context.Background(), act, CommandContext{
+		BundleRootPath:    dir,
+		MultiPathControls: []string{"raw_merge_files"},
+		FieldValues: map[string]any{
+			"raw_merge_files": local1,
+		},
+	}, dir, pm, nil, ActionOptions{
+		IsOnlineOnlyPath: func(_ context.Context, _ string) (bool, error) {
+			return false, errors.New("stat metadata unavailable")
+		},
+	})
+	if !errors.Is(err, ErrOnlineOnlyInput) {
+		t.Fatalf("expected fail-closed ErrOnlineOnlyInput on metadata error, got %v", err)
+	}
+
+	// selectedPath.* pointing to online-only path MUST also be rejected.
+	selAct := ActionSpec{
+		ID: "sel",
+		Command: &CommandSpec{
+			Executable: "echo",
+			Arguments:  []string{"--input", "{{selectedPath.picker}}"},
+		},
+	}
+	_, err = RunAction(context.Background(), selAct, CommandContext{
+		BundleRootPath: dir,
+		FieldValues: map[string]any{
+			"picker":   "bam_path",
+			"bam_path": cloud2,
+		},
+	}, dir, pm, nil, ActionOptions{
+		IsOnlineOnlyPath: func(_ context.Context, p string) (bool, error) {
+			return filepath.Clean(p) == filepath.Clean(cloud2), nil
+		},
+	})
+	if !errors.Is(err, ErrOnlineOnlyInput) {
+		t.Fatalf("expected ErrOnlineOnlyInput for selectedPath.*, got %v", err)
+	}
+}
+
+func TestFindExistingOutputAndActionWithForce(t *testing.T) {
+	dir := t.TempDir()
+	inputFile := filepath.Join(dir, "sample.bam")
+	outDir := filepath.Join(dir, "out")
+	if err := os.MkdirAll(filepath.Join(outDir, "manifests"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(inputFile, []byte("bam"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-10 * time.Second)
+	_ = os.Chtimes(inputFile, past, past)
+
+	cardFile := filepath.Join(outDir, "coverage.card.html")
+	tsvFile := filepath.Join(outDir, "coverage.tsv")
+	if err := os.WriteFile(cardFile, []byte("<html>card</html>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tsvFile, []byte("col1\n1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	manifestDoc := map[string]any{
+		"schema":    ResultDocumentFormatV1,
+		"command":   "info calculate-coverage",
+		"status":    "ok",
+		"exit_code": 0,
+		"inputs": []any{
+			map[string]any{"path": inputFile, "role": "input", "size_bytes": 3},
+		},
+		"outputs": []any{
+			map[string]any{"path": cardFile, "role": "result_card", "exists": true},
+			map[string]any{"path": tsvFile, "role": "table", "exists": true},
+		},
+		"provenance": map[string]any{
+			"argv":     []any{"info", "calculate-coverage", "--with-bins", "--input", inputFile, "--outdir", outDir},
+			"finished": "2026-04-01T00:00:00Z",
+		},
+	}
+	rawMan, _ := json.Marshal(manifestDoc)
+	if err := os.WriteFile(filepath.Join(outDir, "manifests", "cov.manifest.json"), rawMan, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	bundleManifest := &BundleManifest{
+		ID: "wgs-extract",
+		ResultDocument: &ResultDocumentSpec{
+			Format:      ResultDocumentFormatV1,
+			Executables: []string{"{{bundleRoot}}/scripts/run-wgsextract.sh"},
+		},
+	}
+	action := ActionSpec{
+		ID:         "calculate-coverage",
+		ResultCard: true,
+		Command: &CommandSpec{
+			Executable: "{{bundleRoot}}/scripts/run-wgsextract.sh",
+			Arguments:  []string{"info", "calculate-coverage", "--with-bins", "--input", "{{bam_path}}", "--outdir", "{{out_dir}}"},
+		},
+	}
+	cmdCtx := CommandContext{
+		BundleRootPath: dir,
+		FieldValues:    map[string]any{"bam_path": inputFile, "out_dir": outDir},
+	}
+
+	res, _, err := FindExistingOutput(context.Background(), bundleManifest, action, cmdCtx, dir, ExistingOutputOptions{})
+	if err != nil {
+		t.Fatalf("FindExistingOutput: %v", err)
+	}
+	if res.Kind != "display" || res.CardPath == "" || !strings.HasSuffix(res.CardPath, ".card.html") {
+		t.Fatalf("expected kind=display with cardPath, got %+v", res)
+	}
+
+	// Without ResultCard -> kind == "already-run".
+	actionNoCard := action
+	actionNoCard.ResultCard = false
+	res2, _, err := FindExistingOutput(context.Background(), bundleManifest, actionNoCard, cmdCtx, dir, ExistingOutputOptions{})
+	if err != nil {
+		t.Fatalf("FindExistingOutput no-card: %v", err)
+	}
+	if res2.Kind != "already-run" || len(res2.Outputs) != 1 || res2.Outputs[0] != "coverage.tsv" {
+		t.Fatalf("expected kind=already-run with coverage.tsv, got %+v", res2)
+	}
+
+	// Newer input invalidates existing output -> kind == "none".
+	future := time.Now().Add(10 * time.Second)
+	_ = os.Chtimes(inputFile, future, future)
+	res3, _, err := FindExistingOutput(context.Background(), bundleManifest, action, cmdCtx, dir, ExistingOutputOptions{})
+	if err != nil {
+		t.Fatalf("FindExistingOutput stale: %v", err)
+	}
+	if res3.Kind != "none" {
+		t.Fatalf("expected kind=none when input is newer, got %+v", res3)
+	}
+
+	// ActionWithForce adds --force for qc multiqc and --restart for reads realign.
+	mq := ActionSpec{
+		ID: "multiqc",
+		Command: &CommandSpec{
+			Executable: "{{bundleRoot}}/scripts/run-wgsextract.sh",
+			Arguments:  []string{"qc", "multiqc", "--input", inputFile},
+		},
+		ServerOperation: map[string]any{"operation": "qc/multiqc", "parameters": map[string]any{"input": inputFile}},
+	}
+	forced, err := ActionWithForce(context.Background(), mq, cmdCtx, dir, nil)
+	if err != nil {
+		t.Fatalf("ActionWithForce: %v", err)
+	}
+	renderedForced := RenderedCommand(*forced.Command, cmdCtx)
+	if !strings.Contains(strings.Join(renderedForced.Arguments, " "), "--force") {
+		t.Fatalf("expected --force appended, got %v", renderedForced.Arguments)
+	}
+	if params, _ := forced.ServerOperation["parameters"].(map[string]any); params["force"] != true {
+		t.Fatalf("expected serverOperation.parameters.force=true, got %+v", forced.ServerOperation)
+	}
+}

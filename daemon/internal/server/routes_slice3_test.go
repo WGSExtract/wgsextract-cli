@@ -275,7 +275,7 @@ EOF
 		if err := os.WriteFile(filepath.Join(bundleDir, "scripts", "deps-list.sh"), []byte(depsScript), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		cardFile := filepath.Join(bundleDir, "card.html")
+		cardFile := filepath.Join(bundleDir, "report.card.html")
 		if err := os.WriteFile(cardFile, []byte("<html><body>Result Card OK</body></html>"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -590,7 +590,7 @@ func TestClassicRoutesActionTransformCancelAndBundleLifecycle(t *testing.T) {
 	}
 
 	// Result card emitted by quick-run is now authorized for POST /api/result/card!
-	cardPath := filepath.Join(bundleDir, "card.html")
+	cardPath := filepath.Join(bundleDir, "report.card.html")
 	resp = postJSON("/api/result/card", map[string]any{"path": cardPath}, nil)
 	var cardResp map[string]any
 	_ = json.NewDecoder(resp.Body).Decode(&cardResp)
@@ -740,12 +740,16 @@ func TestClassicRoutesActionTransformCancelAndBundleLifecycle(t *testing.T) {
 	}
 	openedMu.Unlock()
 
-	// 8. POST /api/workspace-location/move streams progress + complete.
-	resp = postJSON("/api/workspace-location/move", map[string]any{"folder": t.TempDir()}, nil)
+	// 8. POST /api/workspace-location/move streams progress + complete and bumps bundleGeneration.
+	movedWS := t.TempDir()
+	resp = postJSON("/api/workspace-location/move", map[string]any{"folder": movedWS}, nil)
 	moveOut, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(moveOut), `"type":"complete"`) {
 		t.Fatalf("unexpected /api/workspace-location/move: status=%d body=%s", resp.StatusCode, moveOut)
+	}
+	if srv.ActiveWorkspaceDir() != movedWS {
+		t.Fatalf("expected activeWorkspaceDir %q after move, got %q", movedWS, srv.ActiveWorkspaceDir())
 	}
 
 	// 9. POST /api/bundle/load refuses unpicked path (403) and succeeds once authorized via picker.
@@ -763,7 +767,7 @@ func TestClassicRoutesActionTransformCancelAndBundleLifecycle(t *testing.T) {
 	}
 	_ = json.NewDecoder(resp.Body).Decode(&loadResp)
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || loadResp.BundleRoot != bundleDir2 || loadResp.BundleGeneration != 1 || loadResp.SetupRevision != 1 {
+	if resp.StatusCode != http.StatusOK || loadResp.BundleRoot != bundleDir2 || loadResp.BundleGeneration != 2 || loadResp.SetupRevision != 1 {
 		t.Fatalf("unexpected /api/bundle/load: status=%d body=%+v", resp.StatusCode, loadResp)
 	}
 }

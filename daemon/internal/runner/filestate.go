@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/hts"
 )
@@ -98,11 +99,45 @@ func fileStateForPath(ctx context.Context, id string, rawPath any, bundleRoot st
 		id + ".fileSizeGB":    "",
 		id + ".parentDir":     "",
 	}
-	pathText := FirstPathValue(rawPath)
-	if pathText == "" {
+	paths := SplitPathList(rawPath)
+	if len(paths) == 0 {
 		return vals, nil
 	}
-	resolved := ResolveUserPath(pathText, bundleRoot)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	// Check online-only status across EVERY path in the list (not just the first),
+	// failing closed on metadata errors.
+	anyOnlineOnly := false
+	for _, p := range paths {
+		resPath := ResolveUserPath(p, bundleRoot)
+		st, serr := os.Stat(resPath)
+		if serr != nil {
+			if errors.Is(serr, os.ErrNotExist) || isNotDirError(serr) {
+				continue
+			}
+			// Fail closed on unexpected stat errors.
+			anyOnlineOnly = true
+			break
+		}
+		if st.IsDir() {
+			continue
+		}
+		if !st.Mode().IsRegular() {
+			continue
+		}
+		online, oerr := isOnlineOnly(ctx, resPath)
+		if oerr != nil || online {
+			anyOnlineOnly = true
+			break
+		}
+	}
+	if anyOnlineOnly {
+		vals[id+".isOnlineOnly"] = "true"
+	}
+
+	resolved := ResolveUserPath(paths[0], bundleRoot)
 	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(resolved), "."))
 	vals[id+".pathExtension"] = ext
 	vals[id+".parentDir"] = filepath.Dir(resolved)
@@ -112,10 +147,12 @@ func fileStateForPath(ctx context.Context, id string, rawPath any, bundleRoot st
 		if errors.Is(err, os.ErrNotExist) || isNotDirError(err) {
 			return vals, nil
 		}
+		vals[id+".isOnlineOnly"] = "true"
 		return vals, nil
 	}
 	vals[id+".exists"] = "true"
-	if info.IsDir() {
+	// Reject directories AND all other non-regular files (FIFOs, sockets, devices) before sniffing.
+	if !info.Mode().IsRegular() {
 		return vals, nil
 	}
 
@@ -130,10 +167,8 @@ func fileStateForPath(ctx context.Context, id string, rawPath any, bundleRoot st
 		vals[id+".isIndexed"] = strconv.FormatBool(isIndexedAlignment(resolved))
 	}
 
-	// Online-only check BEFORE opening file content to avoid cloud placeholder hydration.
-	onlineOnly, oerr := isOnlineOnly(ctx, resolved)
-	if oerr != nil || onlineOnly {
-		vals[id+".isOnlineOnly"] = "true"
+	// Never open file content if any path in this field is online-only (or metadata failed).
+	if anyOnlineOnly {
 		return vals, nil
 	}
 
@@ -197,13 +232,12 @@ func readSAMHeader(filePath string) (string, bool) {
 		complete bool
 	)
 	_ = dataless.WithoutMaterialization(func() error {
-		f, err := os.Open(filePath)
+		f, st, err := confined.OpenRegularReadOnlyNonBlocking(filePath)
 		if err != nil {
 			return err
 		}
 		defer f.Close()
-		st, err := f.Stat()
-		if err != nil || !st.Mode().IsRegular() || st.Size() < 4 {
+		if st.Size() < 4 {
 			return nil
 		}
 		limit := st.Size()
@@ -309,7 +343,7 @@ func isIndexedVariantFile(resolved, kind string) bool {
 func isBgzfVariantFile(resolved string) bool {
 	var ok bool
 	_ = dataless.WithoutMaterialization(func() error {
-		f, err := os.Open(resolved)
+		f, _, err := confined.OpenRegularReadOnlyNonBlocking(resolved)
 		if err != nil {
 			return err
 		}
@@ -367,7 +401,7 @@ func isGvcfFile(resolved, kind string) bool {
 }
 
 func readVariantPrefix(filePath, kind string) ([]byte, error) {
-	f, err := os.Open(filePath)
+	f, _, err := confined.OpenRegularReadOnlyNonBlocking(filePath)
 	if err != nil {
 		return nil, err
 	}

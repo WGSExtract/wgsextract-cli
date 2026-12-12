@@ -2,13 +2,16 @@ package runner
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 )
+
+const maxManifestFileBytes = 16 << 20 // 16 MiB
 
 // BundleManifest represents a Classic bundle manifest.json (with resolved pages/*.json).
 type BundleManifest struct {
@@ -69,12 +72,18 @@ type PageSection struct {
 	Actions    []ActionSpec    `json:"actions,omitempty"`
 }
 
+// ControlOption represents a manifest-declared option on a checkboxGroup, picker, or config setting.
+type ControlOption struct {
+	ID string `json:"id"`
+}
+
 // ControlSpec represents a UI control in a PageSection.
 type ControlSpec struct {
 	ID         string          `json:"id"`
 	Kind       string          `json:"kind,omitempty"`
 	Label      string          `json:"label,omitempty"`
 	Multiple   bool            `json:"multiple,omitempty"`
+	Options    []ControlOption `json:"options,omitempty"`
 	ConfigFile *ConfigFileSpec `json:"configFile,omitempty"`
 	Settings   []ConfigSetting `json:"settings,omitempty"`
 	DataSource *DataSourceSpec `json:"dataSource,omitempty"`
@@ -83,17 +92,20 @@ type ControlSpec struct {
 
 // ConfigFileSpec describes control.configFile.
 type ConfigFileSpec struct {
-	Path string `json:"path"`
+	Path          string   `json:"path"`
+	PreviousPaths []string `json:"previousPaths,omitempty"`
 }
 
 // ConfigSetting represents a setting within a configEditor control.
 type ConfigSetting struct {
-	ID         string          `json:"id"`
-	Key        string          `json:"key,omitempty"`
-	Kind       string          `json:"kind,omitempty"`
-	Label      string          `json:"label,omitempty"`
-	Value      any             `json:"value,omitempty"`
-	DataSource *DataSourceSpec `json:"dataSource,omitempty"`
+	ID           string          `json:"id"`
+	Key          string          `json:"key,omitempty"`
+	Kind         string          `json:"kind,omitempty"`
+	Label        string          `json:"label,omitempty"`
+	Value        any             `json:"value,omitempty"`
+	MoveContents bool            `json:"moveContents,omitempty"`
+	Options      []ControlOption `json:"options,omitempty"`
+	DataSource   *DataSourceSpec `json:"dataSource,omitempty"`
 }
 
 // ManifestLocation addresses a section, control, or config setting in a manifest.
@@ -193,13 +205,18 @@ func StripJSONComments(input []byte) []byte {
 }
 
 // LoadManifestFromRoot loads and parses manifest.json (including JSONC comments and external pages/*.json)
-// from bundleRoot.
+// from bundleRoot using root-confined, no-follow, dataless-checked reads.
 func LoadManifestFromRoot(bundleRoot string) (*BundleManifest, error) {
+	return LoadManifestFromRootWithOptions(context.Background(), bundleRoot, nil)
+}
+
+// LoadManifestFromRootWithOptions loads manifest.json and pages/*.json strictly confined inside bundleRoot
+// without following symlinks and checking online-only cloud metadata before opening content.
+func LoadManifestFromRootWithOptions(ctx context.Context, bundleRoot string, isOnlineOnly OnlineOnlyCheckFunc) (*BundleManifest, error) {
 	if bundleRoot == "" {
 		return nil, errors.New("bundle root is empty")
 	}
-	manifestPath := filepath.Join(bundleRoot, "manifest.json")
-	rawBytes, err := os.ReadFile(manifestPath)
+	rawBytes, err := confined.ReadRegularInRootNoFollow(ctx, bundleRoot, "manifest.json", maxManifestFileBytes, isOnlineOnly)
 	if err != nil {
 		return nil, fmt.Errorf("read manifest.json: %w", err)
 	}
@@ -229,8 +246,7 @@ func LoadManifestFromRoot(bundleRoot string) (*BundleManifest, error) {
 				if !IsSafePageFileName(pf) {
 					return nil, fmt.Errorf("invalid page file name: %s", pf)
 				}
-				pagePath := filepath.Join(bundleRoot, "pages", pf)
-				pb, perr := os.ReadFile(pagePath)
+				pb, perr := confined.ReadRegularInRootNoFollow(ctx, bundleRoot, "pages/"+pf, maxManifestFileBytes, isOnlineOnly)
 				if perr != nil {
 					return nil, fmt.Errorf("read page %s: %w", pf, perr)
 				}
@@ -267,7 +283,61 @@ func LoadManifestFromRoot(bundleRoot string) (*BundleManifest, error) {
 	if manifest.DefaultLocalizationCode == "" {
 		manifest.DefaultLocalizationCode = "en"
 	}
+	if err := ValidateManifestCommands(&manifest); err != nil {
+		return nil, err
+	}
 	return &manifest, nil
+}
+
+// ValidateManifestCommands verifies that no command or dataSource executable template
+// in manifest interpolates client-controlled placeholders.
+func ValidateManifestCommands(manifest *BundleManifest) error {
+	if manifest == nil {
+		return nil
+	}
+	if manifest.JobServer != nil && strings.TrimSpace(manifest.JobServer.Command.Executable) != "" {
+		if err := ValidateCommandExecutable(manifest.JobServer.Command.Executable); err != nil {
+			return fmt.Errorf("jobServer command: %w", err)
+		}
+	}
+	for _, page := range manifest.Pages {
+		for _, section := range page.Sections {
+			if section.DataSource != nil && strings.TrimSpace(section.DataSource.Path) != "" {
+				if err := ValidateCommandExecutable(section.DataSource.Path); err != nil {
+					return fmt.Errorf("section %s/%s dataSource: %w", page.ID, section.ID, err)
+				}
+			}
+			for _, act := range section.Actions {
+				if act.Command != nil && strings.TrimSpace(act.Command.Executable) != "" {
+					if err := ValidateCommandExecutable(act.Command.Executable); err != nil {
+						return fmt.Errorf("action %s/%s/%s: %w", page.ID, section.ID, act.ID, err)
+					}
+				}
+			}
+			for _, ctrl := range section.Controls {
+				if ctrl.DataSource != nil && strings.TrimSpace(ctrl.DataSource.Path) != "" {
+					if err := ValidateCommandExecutable(ctrl.DataSource.Path); err != nil {
+						return fmt.Errorf("control %s/%s/%s dataSource: %w", page.ID, section.ID, ctrl.ID, err)
+					}
+				}
+				for _, act := range ctrl.RowActions {
+					if act.Command != nil && strings.TrimSpace(act.Command.Executable) != "" {
+						if err := ValidateCommandExecutable(act.Command.Executable); err != nil {
+							return fmt.Errorf("rowAction %s/%s/%s/%s: %w", page.ID, section.ID, ctrl.ID, act.ID, err)
+						}
+					}
+				}
+				for _, setting := range ctrl.Settings {
+					if setting.DataSource != nil && strings.TrimSpace(setting.DataSource.Path) != "" {
+						if err := ValidateCommandExecutable(setting.DataSource.Path); err != nil {
+							return fmt.Errorf("setting %s/%s/%s/%s dataSource: %w", page.ID, section.ID, ctrl.ID, setting.ID, err)
+						}
+					}
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // MultiPathControlsFromManifest returns all control IDs with kind=="path" and multiple==true.

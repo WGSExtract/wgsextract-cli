@@ -1,10 +1,15 @@
 package confined
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 )
 
 var (
@@ -14,6 +19,10 @@ var (
 	ErrFileBusy = errors.New("file is busy")
 	// ErrSymlink indicates a symlink or reparse point was encountered where traversal is forbidden.
 	ErrSymlink = errors.New("symlink or reparse point refused")
+	// ErrOnlineOnly indicates a file is an unhydrated cloud placeholder.
+	ErrOnlineOnly = errors.New("file is online-only (cloud placeholder)")
+	// ErrTooLarge indicates a file exceeds the configured read byte limit.
+	ErrTooLarge = errors.New("file exceeds maximum size")
 )
 
 // FileMeta captures kernel metadata from an open file handle or no-follow metadata lookup.
@@ -167,4 +176,137 @@ func StatInDirNoFollow(absRoot, relSlash string) (FileMeta, error) {
 		defer parent.Close()
 	}
 	return StatChildNoFollow(parent, base)
+}
+
+// CanonicalRoot resolves rootDir to an absolute symlink-free directory path.
+func CanonicalRoot(rootDir string) (string, error) {
+	if strings.TrimSpace(rootDir) == "" {
+		return "", ErrOutsideRoot
+	}
+	abs, err := filepath.Abs(rootDir)
+	if err != nil {
+		return "", err
+	}
+	realRoot, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(realRoot)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", ErrOutsideRoot
+	}
+	return filepath.Clean(realRoot), nil
+}
+
+// StatEntryInRootNoFollow canonicalizes rootDir once (allowing OS-level symlinks such as /var -> /private/var),
+// then inspects relSlash strictly inside canonicalRoot without following ANY symlinks or reparse points.
+func StatEntryInRootNoFollow(rootDir, relSlash string) (FileMeta, string, error) {
+	canonicalRoot, err := CanonicalRoot(rootDir)
+	if err != nil {
+		return FileMeta{}, "", err
+	}
+	meta, err := StatInDirNoFollow(canonicalRoot, relSlash)
+	return meta, canonicalRoot, err
+}
+
+// ReadRegularInRootNoFollow reads relSlash strictly inside rootDir without following ANY symlinks
+// or reparse points beneath rootDir, verifying dataless/online-only metadata BEFORE opening content,
+// without blocking on FIFOs, and capping the read at maxBytes.
+func ReadRegularInRootNoFollow(
+	ctx context.Context,
+	rootDir, relSlash string,
+	maxBytes int64,
+	isOnlineOnly func(context.Context, string) (bool, error),
+) ([]byte, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if isOnlineOnly == nil {
+		isOnlineOnly = dataless.IsOnlineOnlyPath
+	}
+	canonicalRoot, err := CanonicalRoot(rootDir)
+	if err != nil {
+		return nil, err
+	}
+	cleaned, err := cleanRelPath(relSlash)
+	if err != nil {
+		return nil, err
+	}
+	rootFD, err := OpenDirNoFollow(canonicalRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer rootFD.Close()
+
+	parent, ownsParent, base, err := walkRelParent(rootFD, cleaned)
+	if err != nil {
+		return nil, err
+	}
+	if ownsParent {
+		defer parent.Close()
+	}
+
+	preMeta, err := StatChildNoFollow(parent, base)
+	if err != nil {
+		return nil, err
+	}
+	if preMeta.IsSymlink {
+		return nil, ErrSymlink
+	}
+	if !preMeta.IsRegular {
+		return nil, ErrNotRegular
+	}
+	if preMeta.IsOnlineOnly {
+		return nil, ErrOnlineOnly
+	}
+	fullPath := filepath.Join(canonicalRoot, filepath.FromSlash(cleaned))
+	if online, oerr := isOnlineOnly(ctx, fullPath); oerr != nil || online {
+		return nil, ErrOnlineOnly
+	}
+
+	var data []byte
+	err = dataless.WithoutMaterialization(func() error {
+		f, oerr := OpenChildFileNoFollow(parent, base, false)
+		if oerr != nil {
+			return oerr
+		}
+		defer f.Close()
+		meta, merr := FileHandleMeta(f)
+		if merr != nil {
+			return merr
+		}
+		if !meta.IsRegular {
+			return ErrNotRegular
+		}
+		if meta.IsOnlineOnly {
+			return ErrOnlineOnly
+		}
+		if maxBytes > 0 && meta.Size > maxBytes {
+			return fmt.Errorf("%w: %s (%d > %d)", ErrTooLarge, cleaned, meta.Size, maxBytes)
+		}
+		if maxBytes > 0 {
+			b, rerr := io.ReadAll(io.LimitReader(f, maxBytes+1))
+			if rerr != nil {
+				return rerr
+			}
+			if int64(len(b)) > maxBytes {
+				return fmt.Errorf("%w: %s (>%d bytes)", ErrTooLarge, cleaned, maxBytes)
+			}
+			data = b
+			return nil
+		}
+		b, rerr := io.ReadAll(f)
+		if rerr != nil {
+			return rerr
+		}
+		data = b
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return data, nil
 }

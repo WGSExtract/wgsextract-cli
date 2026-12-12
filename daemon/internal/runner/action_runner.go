@@ -37,6 +37,9 @@ type ActionSpec struct {
 	Role            string         `json:"role,omitempty"`
 	Quiet           bool           `json:"quiet,omitempty"`
 	ResultCard      bool           `json:"resultCard,omitempty"`
+	OpenOutput      []string       `json:"openOutput,omitempty"`
+	ViewerInput     string         `json:"viewerInput,omitempty"`
+	Confirm         map[string]any `json:"confirm,omitempty"`
 	Command         *CommandSpec   `json:"command,omitempty"`
 	Precheck        *PrecheckSpec  `json:"precheck,omitempty"`
 	ServerOperation map[string]any `json:"serverOperation,omitempty"`
@@ -188,14 +191,15 @@ type ActionEmit func(event ActionEvent)
 
 // ActionOptions configures RunAction behavior.
 type ActionOptions struct {
+	Manifest             *BundleManifest
 	ResultSpec           *ResultDocumentSpec
 	ExtraEnv             map[string]string
 	UsersWorkspace       string
 	AppDataDir           string
 	Timeout              time.Duration
 	ValidatePlaceholders bool
-	// RejectOnlineOnlyInputs rejects execution before opening/passing files when any referenced
-	// existing input path in FieldValues/RowValues is an online-only cloud placeholder.
+	// RejectOnlineOnlyInputs is kept for source compatibility; online-only rejection is
+	// ALWAYS enforced server-side on every input path passed to the child.
 	RejectOnlineOnlyInputs bool
 	IsOnlineOnlyPath       OnlineOnlyCheckFunc
 }
@@ -247,10 +251,8 @@ func RunAction(
 		}
 	}
 
-	if opts.RejectOnlineOnlyInputs {
-		if onlinePath := findOnlineOnlyInputPath(action.Command, resolvedCtx, bundleRoot); onlinePath != "" {
-			return ActionRunResult{}, fmt.Errorf("%w: %s", ErrOnlineOnlyInput, onlinePath)
-		}
+	if err := ValidateRenderedArguments(opts.Manifest, *action.Command, resolvedCtx); err != nil {
+		return ActionRunResult{}, err
 	}
 
 	var docDir, docPath string
@@ -266,12 +268,16 @@ func RunAction(
 	cmdWithResult := CommandWithResultArguments(*action.Command, opts.ResultSpec, docPath, action.ResultCard)
 	rendered := RenderedCommand(cmdWithResult, resolvedCtx)
 
-	executable := rendered.Executable
-	if IsPlatformScriptReference(executable, bundleRoot) {
-		executable, err = ResolvePlatformScriptPath(executable, bundleRoot)
-		if err != nil {
-			return ActionRunResult{}, err
-		}
+	executable, err := ResolveConfinedExecutable(action.Command.Executable, rendered.Executable, bundleRoot)
+	if err != nil {
+		return ActionRunResult{}, err
+	}
+
+	// Server-side online-only enforcement on EVERY actual input path passed to the child
+	// (including multi-path lists, selectedPath.*, secondary paths, and rendered arguments),
+	// failing closed on metadata errors.
+	if err := CheckCommandInputsOnlineOnly(ctx, action.Command, resolvedCtx, executable, rendered.Arguments, bundleRoot, isOnlineOnly); err != nil {
+		return ActionRunResult{}, err
 	}
 
 	display, err := PlatformCommand(executable, rendered.Arguments)
@@ -343,39 +349,147 @@ func RunAction(
 	return actionRes, nil
 }
 
-func findOnlineOnlyInputPath(cmd *CommandSpec, resolvedCtx CommandContext, bundleRoot string) string {
-	if cmd == nil {
-		return ""
+// CheckOnlineOnlyPath fails closed if filePath exists (not a directory) and is online-only
+// or if metadata inspection fails with an error other than ENOENT/ENOTDIR.
+func CheckOnlineOnlyPath(ctx context.Context, filePath, bundleRoot string, isOnlineOnly OnlineOnlyCheckFunc) error {
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	all := make([]string, 0, 1+len(cmd.Arguments))
-	all = append(all, cmd.Executable)
-	all = append(all, cmd.Arguments...)
-	for _, grp := range cmd.OptionalArguments {
-		all = append(all, grp...)
+	if isOnlineOnly == nil {
+		isOnlineOnly = dataless.IsOnlineOnlyPath
 	}
-	for _, p := range PlaceholdersIn(all) {
-		base := p
-		if strings.HasPrefix(base, "row.") {
-			base = strings.TrimPrefix(base, "row.")
-		} else if strings.HasPrefix(base, "config.") {
-			base = strings.TrimPrefix(base, "config.")
+	trimmed := strings.TrimSpace(filePath)
+	if trimmed == "" || strings.Contains(trimmed, "://") {
+		return nil
+	}
+	resolved := ResolveUserPath(trimmed, bundleRoot)
+	info, err := os.Stat(resolved)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) || isNotDirError(err) {
+			return nil
 		}
-		if idx := strings.IndexByte(base, '.'); idx > 0 {
-			base = base[:idx]
+		return fmt.Errorf("%w: %s", ErrOnlineOnlyInput, resolved)
+	}
+	if info.IsDir() {
+		return nil
+	}
+	online, oerr := isOnlineOnly(ctx, resolved)
+	if oerr != nil || online {
+		return fmt.Errorf("%w: %s", ErrOnlineOnlyInput, resolved)
+	}
+	return nil
+}
+
+// CheckCommandInputsOnlineOnly verifies that neither executable nor any input path passed to
+// the child (across all placeholders, selectedPath.*, .all/.extra lists, and rendered argv)
+// is an online-only cloud placeholder, failing closed on metadata errors.
+func CheckCommandInputsOnlineOnly(
+	ctx context.Context,
+	cmd *CommandSpec,
+	resolvedCtx CommandContext,
+	executable string,
+	renderedArgs []string,
+	bundleRoot string,
+	isOnlineOnly OnlineOnlyCheckFunc,
+) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if isOnlineOnly == nil {
+		isOnlineOnly = dataless.IsOnlineOnlyPath
+	}
+	checked := make(map[string]struct{})
+	checkOne := func(candidate string) error {
+		trimmed := strings.TrimSpace(candidate)
+		if trimmed == "" || strings.Contains(trimmed, "://") {
+			return nil
 		}
-		if resolvedCtx.FileStateValues[base+".isOnlineOnly"] == "true" {
-			raw := rawContextValue(resolvedCtx, base)
-			if first := FirstPathValue(raw); first != "" {
-				return ResolveUserPath(first, bundleRoot)
+		resolved := ResolveUserPath(trimmed, bundleRoot)
+		if _, seen := checked[resolved]; seen {
+			return nil
+		}
+		checked[resolved] = struct{}{}
+		return CheckOnlineOnlyPath(ctx, resolved, bundleRoot, isOnlineOnly)
+	}
+
+	if executable != "" && (filepath.IsAbs(executable) || strings.ContainsAny(executable, `/\`)) {
+		if err := checkOne(executable); err != nil {
+			return err
+		}
+	}
+
+	if cmd != nil {
+		all := make([]string, 0, len(cmd.Arguments))
+		all = append(all, cmd.Arguments...)
+		for _, grp := range cmd.OptionalArguments {
+			if len(expandOptionalGroup(grp, resolvedCtx)) == 0 {
+				continue
 			}
-			return base
+			all = append(all, grp...)
+		}
+		for _, p := range PlaceholdersIn(all) {
+			for _, candidate := range placeholderPathsForCheck(resolvedCtx, p) {
+				if err := checkOne(candidate); err != nil {
+					return err
+				}
+			}
 		}
 	}
-	return ""
+
+	for _, arg := range renderedArgs {
+		if arg == "" {
+			continue
+		}
+		val := arg
+		if strings.HasPrefix(val, "-") {
+			if _, rhs, hasEq := strings.Cut(val, "="); hasEq {
+				val = rhs
+			} else {
+				continue
+			}
+		}
+		if err := checkOne(val); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func placeholderPathsForCheck(ctx CommandContext, placeholder string) []string {
+	if list, ok := contextPathList(ctx, placeholder); ok {
+		return list
+	}
+	if strings.HasPrefix(placeholder, "selectedPath.") {
+		parts := strings.Split(placeholder, ".")
+		if len(parts) >= 2 {
+			field := selectedPathField(ctx, parts[1])
+			if field != "" {
+				if len(parts) == 2 {
+					return SplitPathList(rawContextValue(ctx, field))
+				}
+				if len(parts) == 5 && parts[2] == "for" && field == parts[3] && parts[4] != "" {
+					return SplitPathList(rawContextValue(ctx, parts[4]))
+				}
+			}
+		}
+		return nil
+	}
+	if isServerOwnedPlaceholder(placeholder) {
+		return nil
+	}
+	// Check raw value list so multi-path values are completely inspected.
+	if raw := rawContextValue(ctx, placeholder); raw != nil {
+		return SplitPathList(raw)
+	}
+	if v := ContextValue(ctx, placeholder); v != "" {
+		return SplitPathList(v)
+	}
+	return nil
 }
 
 // DataSourceOptions configures RunDataSource and RunDataSourceScript.
 type DataSourceOptions struct {
+	Manifest         *BundleManifest
 	Timeout          time.Duration
 	UsersWorkspace   string
 	AppDataDir       string
@@ -387,6 +501,9 @@ type DataSourceOptions struct {
 func ValidateDataSourceSpec(spec *DataSourceSpec) error {
 	if spec == nil || strings.TrimSpace(spec.Path) == "" {
 		return errors.New("Missing data source path.")
+	}
+	if err := ValidateCommandExecutable(spec.Path); err != nil {
+		return err
 	}
 	if spec.TimeoutSeconds < 0 || math.IsNaN(spec.TimeoutSeconds) || math.IsInf(spec.TimeoutSeconds, 0) {
 		return fmt.Errorf("Data source %s timeoutSeconds must be a positive number.", spec.Path)
@@ -420,6 +537,10 @@ func RunDataSourceScript(
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	isOnlineOnly := opts.IsOnlineOnlyPath
+	if isOnlineOnly == nil {
+		isOnlineOnly = dataless.IsOnlineOnlyPath
+	}
 
 	executable, err := ResolvePlatformScriptPath(spec.Path, bundleRoot)
 	if err != nil {
@@ -436,16 +557,24 @@ func RunDataSourceScript(
 	if cmdCtx.BundleRootPath == "" {
 		cmdCtx.BundleRootPath = bundleRoot
 	}
-	resolvedCtx, err := ContextWithFileState(ctx, cmdCtx, bundleRoot, opts.IsOnlineOnlyPath)
+	resolvedCtx, err := ContextWithFileState(ctx, cmdCtx, bundleRoot, isOnlineOnly)
 	if err != nil {
 		return "", "", nil, err
 	}
 
-	rendered := RenderedCommand(CommandSpec{
+	dsCmd := CommandSpec{
 		Executable:        spec.Path,
 		Arguments:         spec.Arguments,
 		OptionalArguments: spec.OptionalArguments,
-	}, resolvedCtx)
+	}
+	if err := ValidateRenderedArguments(opts.Manifest, dsCmd, resolvedCtx); err != nil {
+		return "", "", nil, err
+	}
+	rendered := RenderedCommand(dsCmd, resolvedCtx)
+
+	if err := CheckCommandInputsOnlineOnly(ctx, &dsCmd, resolvedCtx, executable, rendered.Arguments, bundleRoot, isOnlineOnly); err != nil {
+		return "", "", nil, err
+	}
 
 	envOverrides := BundleEnvironment(bundleRoot, opts.UsersWorkspace, opts.AppDataDir)
 	envOverrides["WGSEXTRACT_GUI_DATA_SOURCE"] = "1"

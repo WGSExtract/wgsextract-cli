@@ -9,12 +9,12 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
-	"os"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 )
 
@@ -55,13 +55,13 @@ type HeaderInfo struct {
 	FASTQReadLength int              `json:"fastqReadLength,omitempty"`
 }
 
-// SniffFile opens path and sniffs its HTS format and header facts inside
-// dataless.WithoutMaterialization so inspecting a cloud placeholder on macOS
-// cannot trigger an unintended download.
+// SniffFile opens path without blocking on non-regular files (e.g. FIFOs) and sniffs
+// its HTS format and header facts inside dataless.WithoutMaterialization so inspecting
+// a cloud placeholder on macOS cannot trigger an unintended download.
 func SniffFile(path string) (*HeaderInfo, error) {
 	var info *HeaderInfo
 	err := dataless.WithoutMaterialization(func() error {
-		f, err := os.Open(path)
+		f, _, err := confined.OpenRegularReadOnlyNonBlocking(path)
 		if err != nil {
 			return err
 		}

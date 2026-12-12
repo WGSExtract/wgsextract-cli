@@ -99,6 +99,13 @@ type Config struct {
 	OpenerLauncher opener.LaunchFunc
 	// EffectiveNetworkMode optionally overrides the effective network mode ("off", "low", "full") for guarded reruns.
 	EffectiveNetworkMode func() string
+	// DetectNetworkCost optionally probes OS connection cost ("unconstrained", "constrained", "unknown").
+	// When nil and EffectiveNetworkMode is nil, unknown cost is assumed (mapping automatic -> low).
+	DetectNetworkCost func() string
+	// StreamWriteTimeout bounds individual HTTP stream writes so slow/stalled readers cannot block cancellation.
+	StreamWriteTimeout time.Duration
+	// ManageJobServer enables daemon supervision and bundle-switch/post-setup lifecycle for manifest.jobServer.
+	ManageJobServer bool
 	// ToolsInventoryProvider optionally supplies tool inventory data for POST /api/next/tools.
 	ToolsInventoryProvider func(ctx context.Context, diagnostics bool) (map[string]any, error)
 	// StorageClassifier optionally classifies storage paths ("", "cloud", "network") for POST /api/next/settings/storage.
@@ -159,10 +166,17 @@ type JobServerLifecycle struct {
 type workspaceSnapshot struct {
 	upstream      *url.URL
 	upstreamToken string
+	managed       bool
 	generation    uint64
 	ctx           context.Context
 	cancel        context.CancelFunc
 	admissionGate chan struct{}
+}
+
+type admittedBundleRun struct {
+	gen    int64
+	cancel context.CancelFunc
+	done   chan struct{}
 }
 
 type requestAuthInfo struct {
@@ -244,17 +258,25 @@ type Server struct {
 	pinnedViewerRoots []pinnedRoot
 
 	pm          *runner.ProcessManager
+	jobMgrMu    sync.RWMutex
 	jobMgr      *jobserver.Manager
 	setupLocker *runner.SetupLocker
 
+	bundleTransitionMu    sync.Mutex
 	bundleMu              sync.RWMutex
 	bundleRoot            string
+	workspaceDir          string
+	configFilePath        string
 	manifest              *runner.BundleManifest
 	bundleGeneration      int64
 	setupRevision         int64
 	setupContextChanging  bool
 	workspaceMoveRevision string
 	dynamicActions        map[string][]runner.ActionSpec
+	nextAdmittedRunID     uint64
+	admittedRuns          map[uint64]*admittedBundleRun
+	bundleStateWarnings   map[string]string
+	admittedStateWritesWg sync.WaitGroup
 
 	pickedBundlesMu sync.Mutex
 	pickedBundles   map[string]struct{}
@@ -295,6 +317,7 @@ func New(cfg Config) (*Server, error) {
 
 	var validatedUpstream *url.URL
 	upstreamToken := strings.TrimSpace(cfg.UpstreamToken)
+	upstreamManaged := false
 	if cfg.UpstreamURL != nil {
 		u, err := ValidateLocalJobServerURL(cfg.UpstreamURL)
 		if err != nil {
@@ -304,17 +327,21 @@ func New(cfg Config) (*Server, error) {
 			return nil, errors.New("upstream bearer token is required when upstream URL is configured")
 		}
 		validatedUpstream = u
+		if cfg.JobServerManager != nil {
+			if addr := cfg.JobServerManager.ActiveAddress(); addr != nil && addr.BaseURL != nil &&
+				addr.BaseURL.String() == u.String() && addr.Token == upstreamToken {
+				upstreamManaged = true
+			}
+		}
 	} else if cfg.JobServerManager != nil {
 		if addr := cfg.JobServerManager.ActiveAddress(); addr != nil && addr.BaseURL != nil && addr.Token != "" {
 			u, err := ValidateLocalJobServerURL(addr.BaseURL)
 			if err == nil {
 				validatedUpstream = u
 				upstreamToken = addr.Token
+				upstreamManaged = true
 			}
 		}
-	}
-	if cfg.JobServerLifecycle == nil && cfg.JobServerManager != nil {
-		cfg.JobServerLifecycle = NewJobServerLifecycle(cfg.JobServerManager)
 	}
 	pm := cfg.ProcessManager
 	if pm == nil {
@@ -423,13 +450,18 @@ func New(cfg Config) (*Server, error) {
 		jobMgr:              cfg.JobServerManager,
 		setupLocker:         runner.NewSetupLocker(),
 		bundleRoot:          cfg.BundleRoot,
+		workspaceDir:        cfg.WorkspaceDir,
+		configFilePath:      cfg.ConfigFilePath,
 		dynamicActions:      make(map[string][]runner.ActionSpec),
+		admittedRuns:        make(map[uint64]*admittedBundleRun),
+		bundleStateWarnings: make(map[string]string),
 		pickedBundles:       make(map[string]struct{}),
 		activeRuns:          make(map[string]*activeActionRun),
 		resultReaders:       make(map[uint64]int),
 		workspace: workspaceSnapshot{
 			upstream:      validatedUpstream,
 			upstreamToken: upstreamToken,
+			managed:       upstreamManaged,
 			generation:    1,
 			ctx:           wsCtx,
 			cancel:        wsCancel,
@@ -437,8 +469,35 @@ func New(cfg Config) (*Server, error) {
 		},
 	}
 	s.resultReadersCond = sync.NewCond(&s.resultReadersMu)
-	if cfg.JobServerLifecycle != nil && cfg.JobServerLifecycle.ActiveDestructiveAllowed != nil {
-		v := *cfg.JobServerLifecycle.ActiveDestructiveAllowed
+	if cfg.JobServerManager != nil {
+		cfg.JobServerManager.SetOnExit(s.onManagedJobServerExit)
+	}
+	if s.cfg.JobServerLifecycle == nil && (cfg.JobServerManager != nil || cfg.ManageJobServer) {
+		lc := &JobServerLifecycle{
+			Stop: func(ctx context.Context) error {
+				if jm := s.currentJobManager(); jm != nil {
+					return jm.Stop(ctx, nil)
+				}
+				return nil
+			},
+			Start: func(ctx context.Context) (*url.URL, string, bool, error) {
+				jm := s.currentJobManager()
+				if jm == nil {
+					return nil, "", false, jobserver.ErrJobServerUnavailable
+				}
+				return jm.StartForServer(ctx)
+			},
+		}
+		if cfg.JobServerManager != nil {
+			if addr := cfg.JobServerManager.ActiveAddress(); addr != nil {
+				v := addr.DestructiveAllowed
+				lc.ActiveDestructiveAllowed = &v
+			}
+		}
+		s.cfg.JobServerLifecycle = lc
+	}
+	if s.cfg.JobServerLifecycle != nil && s.cfg.JobServerLifecycle.ActiveDestructiveAllowed != nil {
+		v := *s.cfg.JobServerLifecycle.ActiveDestructiveAllowed
 		s.activeDestructiveAllowed = &v
 	}
 	s.listenPort.Store(int64(cfg.ListenPort))
@@ -463,8 +522,8 @@ func (s *Server) Close() error {
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if s.jobMgr != nil {
-		_ = s.jobMgr.Close(shutdownCtx)
+	if jm := s.currentJobManager(); jm != nil {
+		_ = jm.Close(shutdownCtx)
 	}
 	if s.pm != nil {
 		_ = s.pm.TerminateAll(shutdownCtx)
@@ -498,7 +557,109 @@ func (s *Server) ListenPort() int {
 // bumping the workspace generation. Because /v1/* SSE streams NEVER hold workspaceMu across their
 // lifetime (fixing #2648), this write lock is always uncontended and completes immediately.
 // All workspace contexts derive from s.serverCtx so Server.Close cancels even retained streams.
-func (s *Server) UpdateWorkspace(newUpstream *url.URL, newUpstreamToken string, cancelExistingStreams bool) (uint64, error) {
+func (s *Server) currentJobManager() *jobserver.Manager {
+	s.jobMgrMu.RLock()
+	defer s.jobMgrMu.RUnlock()
+	return s.jobMgr
+}
+
+func (s *Server) setJobManager(mgr *jobserver.Manager) {
+	if mgr != nil {
+		mgr.SetOnExit(s.onManagedJobServerExit)
+	}
+	s.jobMgrMu.Lock()
+	s.jobMgr = mgr
+	s.jobMgrMu.Unlock()
+}
+
+// onManagedJobServerExit invalidates the matching workspace generation immediately when
+// a managed job server exits so no subsequent or in-flight request can send the dead bearer
+// token to a reused loopback port.
+func (s *Server) onManagedJobServerExit(exitedAddr *jobserver.Address) {
+	s.workspaceMu.Lock()
+	shouldClear := false
+	if exitedAddr != nil && exitedAddr.BaseURL != nil && s.workspace.upstream != nil {
+		if s.workspace.upstream.String() == exitedAddr.BaseURL.String() && s.workspace.upstreamToken == exitedAddr.Token {
+			shouldClear = true
+		}
+	} else if exitedAddr == nil && s.workspace.managed && s.workspace.upstream != nil {
+		shouldClear = true
+	}
+	var prevCancel context.CancelFunc
+	if shouldClear {
+		prevCancel = s.workspace.cancel
+		wsCtx, wsCancel := context.WithCancel(s.serverCtx)
+		s.workspace = workspaceSnapshot{
+			upstream:      nil,
+			upstreamToken: "",
+			managed:       false,
+			generation:    s.workspace.generation + 1,
+			ctx:           wsCtx,
+			cancel:        wsCancel,
+			admissionGate: make(chan struct{}, 1),
+		}
+	}
+	s.workspaceMu.Unlock()
+	if prevCancel != nil {
+		prevCancel()
+	}
+}
+
+func (s *Server) newManagedJobServerForBundle(bundleRoot string, manifest *runner.BundleManifest) *jobserver.Manager {
+	if bundleRoot == "" || manifest == nil || manifest.JobServer == nil || strings.TrimSpace(manifest.JobServer.Command.Executable) == "" {
+		return nil
+	}
+	startupTimeout := time.Duration(manifest.JobServer.StartupTimeoutSeconds * float64(time.Second))
+	mgr := jobserver.NewManager(jobserver.Options{
+		Spec: jobserver.Spec{
+			Command:        manifest.JobServer.Command,
+			StartupTimeout: startupTimeout,
+		},
+		BundleRoot:     bundleRoot,
+		UsersWorkspace: s.activeWorkspaceDir(),
+		AppDataDir:     s.cfg.AppSupportDir,
+		ProcessManager: s.pm,
+		ReadAllowRemovals: func(_ context.Context) (bool, error) {
+			return jobserver.ReadAllowRemovalsFromConfig(s.activeConfigFilePath())
+		},
+		OnExit: s.onManagedJobServerExit,
+	})
+	return mgr
+}
+
+// ensureManagedJobServerForGen ensures the active bundle's managed job server is started
+// and installs its fresh address & token ONLY if expectedBundleGen still matches.
+func (s *Server) ensureManagedJobServerForGen(ctx context.Context, expectedBundleGen int64) (*jobserver.Address, error) {
+	jm := s.currentJobManager()
+	if jm == nil {
+		return nil, jobserver.ErrJobServerUnavailable
+	}
+	addr, err := jm.EnsureStarted(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if addr == nil || addr.BaseURL == nil || addr.Token == "" {
+		return nil, jobserver.ErrJobServerUnavailable
+	}
+	// Verify bundle generation and manager identity before installing into workspace snapshot.
+	s.bundleMu.RLock()
+	stale := s.setupContextChanging || s.bundleGeneration != expectedBundleGen
+	s.bundleMu.RUnlock()
+	if stale || s.currentJobManager() != jm {
+		_ = jm.Stop(context.Background(), addr)
+		return nil, jobserver.ErrJobServerStopping
+	}
+	if _, err := s.updateWorkspaceManaged(addr.BaseURL, addr.Token, true, false); err != nil {
+		return nil, err
+	}
+	v := addr.DestructiveAllowed
+	s.restartStateMu.Lock()
+	s.activeDestructiveAllowed = &v
+	s.restartStateMu.Unlock()
+	return addr, nil
+}
+
+func (s *Server) updateWorkspaceManaged(newUpstream *url.URL, newUpstreamToken string, managed, cancelExistingStreams bool) (uint64, error) {
 	var validated *url.URL
 	token := strings.TrimSpace(newUpstreamToken)
 	if newUpstream != nil {
@@ -518,6 +679,7 @@ func (s *Server) UpdateWorkspace(newUpstream *url.URL, newUpstreamToken string, 
 	s.workspace = workspaceSnapshot{
 		upstream:      validated,
 		upstreamToken: token,
+		managed:       managed && validated != nil,
 		generation:    s.workspace.generation + 1,
 		ctx:           wsCtx,
 		cancel:        wsCancel,
@@ -530,6 +692,10 @@ func (s *Server) UpdateWorkspace(newUpstream *url.URL, newUpstreamToken string, 
 		prevCancel()
 	}
 	return gen, nil
+}
+
+func (s *Server) UpdateWorkspace(newUpstream *url.URL, newUpstreamToken string, cancelExistingStreams bool) (uint64, error) {
+	return s.updateWorkspaceManaged(newUpstream, newUpstreamToken, false, cancelExistingStreams)
 }
 
 func (s *Server) snapshotWorkspace() workspaceSnapshot {
@@ -575,6 +741,7 @@ func (s *Server) swapWorkspaceIfGeneration(expectedGen uint64, newUpstream *url.
 	s.workspace = workspaceSnapshot{
 		upstream:      validated,
 		upstreamToken: token,
+		managed:       s.currentJobManager() != nil && validated != nil,
 		generation:    s.workspace.generation + 1,
 		ctx:           wsCtx,
 		cancel:        wsCancel,

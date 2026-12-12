@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -117,6 +118,7 @@ func runServe(args []string) error {
 	appSettingsFile := fs.String("app-settings-file", "", "JSON file storing UI preference and network settings")
 	viewerFiles := fs.Bool("viewer-files", false, "enable confined /v1/viewer-file byte-range serving")
 	manageJobServer := fs.Bool("manage-job-server", false, "spawn and manage the bundle manifest's Python job server lifecycle")
+	resourcesDir := fs.String("resources-dir", "", "optional directory containing BuiltinStrings/ and BuiltinIconMap/")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -167,16 +169,26 @@ func runServe(args []string) error {
 	}
 
 	pm := runner.NewProcessManager(runner.ProcessManagerOptions{})
-	var jobMgr *jobserver.Manager
+	var (
+		jobMgr        *jobserver.Manager
+		srvOwnsJobMgr bool
+		srvPtr        atomic.Pointer[server.Server]
+	)
+	defer func() {
+		if jobMgr != nil && !srvOwnsJobMgr {
+			_ = jobMgr.Close(context.Background())
+		}
+	}()
+
 	if *manageJobServer && upstreamURL == nil && *bundleRoot != "" {
 		manifest, merr := runner.LoadManifestFromRoot(*bundleRoot)
 		if merr != nil {
 			return fmt.Errorf("load bundle manifest for managed job server: %w", merr)
 		}
 		if manifest.JobServer != nil && manifest.JobServer.Command.Executable != "" {
-			cfgPath := *configFile
-			if cfgPath == "" && *workspaceDir != "" {
-				cfgPath = filepath.Join(*workspaceDir, "config.toml")
+			initialCfgPath := *configFile
+			if initialCfgPath == "" && *workspaceDir != "" {
+				initialCfgPath = filepath.Join(*workspaceDir, "config.toml")
 			}
 			startupTimeout := time.Duration(manifest.JobServer.StartupTimeoutSeconds * float64(time.Second))
 			jobMgr = jobserver.NewManager(jobserver.Options{
@@ -189,6 +201,12 @@ func runServe(args []string) error {
 				AppDataDir:     *appSupportDir,
 				ProcessManager: pm,
 				ReadAllowRemovals: func(_ context.Context) (bool, error) {
+					cfgPath := initialCfgPath
+					if activeSrv := srvPtr.Load(); activeSrv != nil {
+						if p := activeSrv.ActiveConfigFilePath(); p != "" {
+							cfgPath = p
+						}
+					}
 					return jobserver.ReadAllowRemovalsFromConfig(cfgPath)
 				},
 			})
@@ -196,11 +214,13 @@ func runServe(args []string) error {
 			addr, serr := jobMgr.EnsureStarted(startCtx)
 			startCancel()
 			if serr != nil {
-				_ = jobMgr.Close(context.Background())
-				return fmt.Errorf("start managed job server: %w", serr)
+				// Keep the desktop and setup routes available on a fresh install so Setup
+				// can install the runtime and start/retry the managed job server afterward.
+				fmt.Fprintf(os.Stderr, "wgsextractd: managed job server not yet ready (setup may be required): %v\n", serr)
+			} else if addr != nil {
+				upstreamURL = addr.BaseURL
+				upstreamToken = addr.Token
 			}
-			upstreamURL = addr.BaseURL
-			upstreamToken = addr.Token
 		}
 	}
 
@@ -224,12 +244,16 @@ func runServe(args []string) error {
 		BundleRoot:                 *bundleRoot,
 		AppSupportDir:              *appSupportDir,
 		AppSettingsFilePath:        *appSettingsFile,
+		RepoResourcesDir:           *resourcesDir,
 		ProcessManager:             pm,
 		JobServerManager:           jobMgr,
+		ManageJobServer:            *manageJobServer,
 	})
 	if err != nil {
 		return err
 	}
+	srvOwnsJobMgr = true
+	srvPtr.Store(srv)
 	defer srv.Close()
 
 	addr := net.JoinHostPort(*host, strconv.Itoa(*port))

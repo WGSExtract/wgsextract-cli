@@ -295,6 +295,11 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 
 	var terminateFn func(context.Context) error
 	watchFailedTreeExit := func() {
+		if !pm.canConfirmTreeByLive {
+			// On platforms without process-group liveness probing (Windows), a failed
+			// tree kill cannot be assumed gone merely because the direct child exited.
+			return
+		}
 		stateMu.Lock()
 		shouldWatch := terminationState == "failed" && exited && pipesClosed && pid > 0
 		stateMu.Unlock()
@@ -302,9 +307,7 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 			return
 		}
 		if !pm.opts.IsTreeAlive(pid) {
-			if pm.canConfirmTreeByLive {
-				removeActive()
-			}
+			removeActive()
 			confirmExited()
 			return
 		}
@@ -319,9 +322,7 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 					return
 				}
 				if !pm.opts.IsTreeAlive(pid) {
-					if pm.canConfirmTreeByLive {
-						removeActive()
-					}
+					removeActive()
 					confirmExited()
 					return
 				}
@@ -336,7 +337,7 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 		}
 		stateMu.Lock()
 		canStart := terminationDone == nil ||
-			(terminationState == "failed" && (!exited || (pm.canConfirmTreeByLive && pm.opts.IsTreeAlive(pid))))
+			(terminationState == "failed" && (!exited || !pm.canConfirmTreeByLive || pm.opts.IsTreeAlive(pid)))
 		if !canStart {
 			ch := terminationDone
 			stateMu.Unlock()
@@ -451,13 +452,16 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 		pipesWG.Wait()
 		stateMu.Lock()
 		pipesClosed = true
+		ex := exited
 		ts := terminationState
 		sr := stopReason
 		stateMu.Unlock()
-		if ts == "" || ts == "confirmed" {
+		// Pipe EOF alone does NOT mean the child exited (it may have closed/redirected stdout/stderr).
+		// Only remove from active tracking or close Exited() once Process.Wait has confirmed exit.
+		if ex && (ts == "" || ts == "confirmed") {
 			removeActive()
 		}
-		if (ts == "" && sr == "") || ts == "confirmed" {
+		if ex && ((ts == "" && sr == "") || ts == "confirmed") {
 			confirmExited()
 		} else if ts == "failed" {
 			watchFailedTreeExit()
@@ -562,6 +566,7 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 		close(childExitedCh)
 
 		if ts == "" && sr == "" {
+			removeActive()
 			confirmExited()
 		} else if ts == "failed" {
 			watchFailedTreeExit()

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
@@ -23,6 +24,57 @@ type WorkspaceMoveTarget struct {
 	ControlID string         `json:"controlID,omitempty"`
 	Key       string         `json:"key,omitempty"`
 	Expected  map[string]any `json:"expected,omitempty"`
+}
+
+// checkDownloadPolicy implements the single fail-closed download consent & network-mode gate
+// for automatic setup, manual setup, bootstrap-reference-library, and optional tool installs.
+// Pending first-launch consent ALWAYS denies downloads, and unknown network cost maps to "low".
+func (s *Server) checkDownloadPolicy(automatic, allowLargeDownload, isToolInstall bool) *auth.HTTPError {
+	st := s.readNetworkSettingsState()
+	if st.Consent == "pending" {
+		return &auth.HTTPError{
+			Status:  http.StatusForbidden,
+			Message: "Choose your network preferences before running downloads.",
+			Code:    "network_forbidden",
+		}
+	}
+	if st.EffectiveMode == "off" {
+		return &auth.HTTPError{
+			Status:  http.StatusForbidden,
+			Message: "Downloads are not allowed by the Network mode setting.",
+			Code:    "network_forbidden",
+		}
+	}
+	if automatic {
+		if st.Consent != "accepted" || st.EffectiveMode != "full" {
+			return &auth.HTTPError{
+				Status:  http.StatusForbidden,
+				Message: "Automatic setup downloads are not allowed by the Network mode setting.",
+				Code:    "network_forbidden",
+			}
+		}
+		return nil
+	}
+	if isToolInstall {
+		if !allowLargeDownload {
+			return &auth.HTTPError{
+				Status:  http.StatusForbidden,
+				Message: "Tool downloads require confirmation and a Network mode other than Off.",
+				Code:    "network_forbidden",
+			}
+		}
+		return nil
+	}
+	// Manual setup / bootstrap: low mode (including automatic with unknown/constrained cost)
+	// requires explicit allowLargeDownload confirmation.
+	if st.EffectiveMode == "low" && !allowLargeDownload {
+		return &auth.HTTPError{
+			Status:  http.StatusForbidden,
+			Message: "Setup downloads are not allowed by the Network mode setting without confirmation.",
+			Code:    "network_forbidden",
+		}
+	}
+	return nil
 }
 
 func (s *Server) handleSetupStream(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
@@ -54,7 +106,7 @@ func (s *Server) handleStepStream(w http.ResponseWriter, r *http.Request, info r
 		return
 	}
 
-	bundleRoot, manifest, _, herr := s.snapshotBundleForRequest()
+	snap, herr := s.snapshotBundleForRequest(r.Context(), r)
 	if herr != nil {
 		writeHTTPError(w, herr, false)
 		return
@@ -87,31 +139,34 @@ func (s *Server) handleStepStream(w http.ResponseWriter, r *http.Request, info r
 		if herr := assertSetupRevision(); herr != nil {
 			return herr
 		}
-		net := s.readNetworkSettingsPayload()
-		eff, _ := net["effectiveMode"].(string)
-		consent, _ := net["consent"].(string)
-		mode, _ := net["mode"].(string)
-		if body.Automatic {
-			if consent != "accepted" || eff == "off" || eff == "low" {
-				return &auth.HTTPError{Status: http.StatusForbidden, Message: "Setup downloads are not allowed by the Network mode setting.", Code: "network_forbidden"}
-			}
-		} else {
-			// Explicit user-initiated setup is allowed when mode != "off", and low mode requires allowLargeDownload confirmation.
-			if mode == "off" || (eff == "low" && !confirmedLargeDownload) {
-				return &auth.HTTPError{Status: http.StatusForbidden, Message: "Setup downloads are not allowed by the Network mode setting.", Code: "network_forbidden"}
-			}
-		}
-		return nil
+		return s.checkDownloadPolicy(body.Automatic, confirmedLargeDownload, false)
 	}
 
 	if herr := checkSetupNetwork(); herr != nil {
 		writeHTTPError(w, herr, false)
 		return
 	}
+	// Running manual setup after "Not now" (deferred) answers the first-launch question while keeping update checks as set.
+	if isSetup && !body.Automatic {
+		s.acceptNetworkConsentForSetup()
+	}
 
-	sw := newEventStreamWriter(w, r)
+	runCtx, runCancel := context.WithCancel(r.Context())
+	defer runCancel()
+	releaseAdmit, herr := s.admitBundleRun(snap.generation, "", nil, runCancel)
+	if herr != nil {
+		writeHTTPError(w, herr, false)
+		return
+	}
+	defer releaseAdmit()
+
+	sw := newEventStreamWriterWithTimeout(w, r, s.cfg.StreamWriteTimeout)
 	sw.Start()
-	defer sw.Close()
+	unbindCancel := sw.BindCancel(runCtx)
+	defer func() {
+		unbindCancel()
+		sw.Close()
+	}()
 
 	runOpts := runner.SetupRunOptions{
 		UsersWorkspace: s.activeWorkspaceDir(),
@@ -133,17 +188,25 @@ func (s *Server) handleStepStream(w http.ResponseWriter, r *http.Request, info r
 		err     error
 	)
 	if isSetup {
-		summary, err = runner.RunSetup(r.Context(), manifest, bundleRoot, s.pm, func(ev runner.SetupEvent) {
+		summary, err = runner.RunSetup(runCtx, snap.manifest, snap.bundleRoot, s.pm, func(ev runner.SetupEvent) {
+			if ev.Type == "complete" {
+				_ = sw.EmitTerminal(ev)
+				return
+			}
 			_ = sw.Emit(ev)
 		}, runOpts)
 	} else {
-		summary, err = runner.RunUninstall(r.Context(), manifest, bundleRoot, s.pm, func(ev runner.SetupEvent) {
+		summary, err = runner.RunUninstall(runCtx, snap.manifest, snap.bundleRoot, s.pm, func(ev runner.SetupEvent) {
+			if ev.Type == "complete" {
+				_ = sw.EmitTerminal(ev)
+				return
+			}
 			_ = sw.Emit(ev)
 		}, runOpts)
 	}
 
 	if err != nil {
-		_ = sw.Emit(map[string]any{
+		_ = sw.EmitTerminal(map[string]any{
 			"type": "complete",
 			"result": map[string]any{
 				"status":  "failed",
@@ -154,7 +217,7 @@ func (s *Server) handleStepStream(w http.ResponseWriter, r *http.Request, info r
 		return
 	}
 
-	if isSetup && body.PersistResult && r.Context().Err() == nil {
+	if isSetup && body.PersistResult && runCtx.Err() == nil {
 		if assertSetupRevision() == nil {
 			compact := make([]map[string]any, 0, len(summary.Results))
 			for _, res := range summary.Results {
@@ -166,7 +229,7 @@ func (s *Server) handleStepStream(w http.ResponseWriter, r *http.Request, info r
 					"durationMs": res.DurationMs,
 				})
 			}
-			_, _ = s.saveBundleStatePatch(bundleRoot, map[string]any{
+			_, _ = s.saveBundleStatePatch(snap.bundleRoot, map[string]any{
 				"setupRun": map[string]any{
 					"status":      summary.Status,
 					"results":     compact,
@@ -178,6 +241,17 @@ func (s *Server) handleStepStream(w http.ResponseWriter, r *http.Request, info r
 				}
 				return nil
 			})
+		}
+	}
+
+	// Fresh-install recovery: if Setup succeeded and a managed job server is configured
+	// (including one that failed initial startup before Setup installed the runtime),
+	// start or retry it now and install its ready address into the proxy workspace.
+	if isSetup && summary.Status == "ok" && runCtx.Err() == nil {
+		if jm := s.currentJobManager(); jm != nil && jm.ActiveAddress() == nil {
+			startCtx, cancel := context.WithTimeout(s.serverCtx, 30*time.Second)
+			_, _ = s.ensureManagedJobServerForGen(startCtx, snap.generation)
+			cancel()
 		}
 	}
 }
@@ -211,16 +285,16 @@ func (s *Server) handleSetupReportProblem(w http.ResponseWriter, r *http.Request
 		writeHTTPError(w, herr, false)
 		return
 	}
-	_, manifest, _, herr := s.snapshotBundleForRequest()
+	snap, herr := s.snapshotBundleForRequest(r.Context(), nil)
 	if herr != nil {
 		writeHTTPError(w, herr, false)
 		return
 	}
-	if manifest.Setup == nil || manifest.Setup.ProblemReport == nil || strings.TrimSpace(manifest.Setup.ProblemReport.URL) == "" {
+	if snap.manifest.Setup == nil || snap.manifest.Setup.ProblemReport == nil || strings.TrimSpace(snap.manifest.Setup.ProblemReport.URL) == "" {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "This app has no place to report setup problems.", Code: "not_found"}, false)
 		return
 	}
-	u, err := url.Parse(manifest.Setup.ProblemReport.URL)
+	u, err := url.Parse(snap.manifest.Setup.ProblemReport.URL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "Invalid problem report URL.", Code: "not_found"}, false)
 		return
@@ -229,7 +303,7 @@ func (s *Server) handleSetupReportProblem(w http.ResponseWriter, r *http.Request
 	if strings.TrimSpace(body.Title) != "" {
 		q.Set("title", strings.TrimSpace(body.Title))
 	}
-	field := manifest.Setup.ProblemReport.Field
+	field := snap.manifest.Setup.ProblemReport.Field
 	if field == "" {
 		field = "body"
 	}
@@ -239,8 +313,8 @@ func (s *Server) handleSetupReportProblem(w http.ResponseWriter, r *http.Request
 	if s.cfg.AppVersion != "" {
 		diagLines = append(diagLines, "App version: "+s.cfg.AppVersion)
 	}
-	if manifest.Version != "" {
-		diagLines = append(diagLines, "Bundle version: "+manifest.Version)
+	if snap.manifest.Version != "" {
+		diagLines = append(diagLines, "Bundle version: "+snap.manifest.Version)
 	}
 	if strings.TrimSpace(body.Details) != "" {
 		diagLines = append(diagLines, "", strings.TrimSpace(body.Details))
@@ -265,23 +339,19 @@ func (s *Server) handleNextSetup(w http.ResponseWriter, r *http.Request, info re
 		writeHTTPError(w, herr, false)
 		return
 	}
-	bundleRoot, manifest, _, herr := s.snapshotBundleForRequest()
+	snap, herr := s.snapshotBundleForRequest(r.Context(), nil)
 	if herr != nil {
 		writeHTTPError(w, herr, false)
 		return
 	}
-	if manifest.ID != "" && manifest.ID != "wgs-extract" {
+	if snap.manifest.ID != "" && snap.manifest.ID != "wgs-extract" {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "Not found.", Code: "not_found"}, false)
 		return
 	}
 
-	s.bundleMu.RLock()
-	rev := s.setupRevision
-	s.bundleMu.RUnlock()
-
 	var rawSteps []runner.SetupStep
-	if manifest.Setup != nil {
-		rawSteps = runner.SetupStepsForPlatform(manifest.Setup.Steps, "")
+	if snap.manifest.Setup != nil {
+		rawSteps = runner.SetupStepsForPlatform(snap.manifest.Setup.Steps, "")
 	}
 	steps := make([]map[string]any, 0, len(rawSteps))
 	for _, st := range rawSteps {
@@ -290,13 +360,13 @@ func (s *Server) handleNextSetup(w http.ResponseWriter, r *http.Request, info re
 			"label": st.Label,
 		})
 	}
-	state := s.readBundleState(bundleRoot)
+	state := s.readBundleState(snap.bundleRoot)
 	var lastRun any
 	if sr, ok := state["setupRun"].(map[string]any); ok && sr != nil {
 		lastRun = sr["status"]
 	}
 	resp := map[string]any{
-		"revision": rev,
+		"revision": snap.setupRevision,
 		"steps":    steps,
 	}
 	if lastRun != nil {
@@ -327,30 +397,25 @@ func (s *Server) handleNextSetupToolStream(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	bundleRoot, manifest, _, herr := s.snapshotBundleForRequest()
+	snap, herr := s.snapshotBundleForRequest(r.Context(), r)
 	if herr != nil {
 		writeHTTPError(w, herr, false)
 		return
 	}
-	if manifest.ID != "" && manifest.ID != "wgs-extract" {
+	if snap.manifest.ID != "" && snap.manifest.ID != "wgs-extract" {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "Not found.", Code: "not_found"}, false)
 		return
 	}
 
-	s.bundleMu.RLock()
-	rev := s.setupRevision
-	changing := s.setupContextChanging
-	s.bundleMu.RUnlock()
-	if changing || (body.SetupRevision != nil && *body.SetupRevision != rev) {
+	if body.SetupRevision != nil && *body.SetupRevision != snap.setupRevision {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "setupBundleChanged", Code: "setupBundleChanged"}, false)
 		return
 	}
 
+	// Single fail-closed download consent & network-mode check before probing.
 	if install {
-		net := s.readNetworkSettingsPayload()
-		mode, _ := net["mode"].(string)
-		if !body.AllowDownload || mode == "off" {
-			writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: "Tool downloads require confirmation and a Network mode other than Off.", Code: "network_forbidden"}, false)
+		if herr := s.checkDownloadPolicy(false, body.AllowDownload, true); herr != nil {
+			writeHTTPError(w, herr, false)
 			return
 		}
 	}
@@ -415,7 +480,7 @@ func (s *Server) handleNextSetupToolStream(w http.ResponseWriter, r *http.Reques
 			actionID = "tool-install"
 		}
 	}
-	action, err := runner.ResolveActionReference(manifest, runner.ActionReference{
+	action, err := runner.ResolveActionReference(snap.manifest, runner.ActionReference{
 		PageID:    "tools",
 		SectionID: "tool-management",
 		ControlID: "tools",
@@ -426,18 +491,49 @@ func (s *Server) handleNextSetupToolStream(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	sw := newEventStreamWriter(w, r)
-	sw.Start()
-	defer sw.Close()
+	// Re-check fail-closed download policy right at dispatch after async tool probe.
+	if install {
+		if herr := s.checkDownloadPolicy(false, body.AllowDownload, true); herr != nil {
+			writeHTTPError(w, herr, false)
+			return
+		}
+	}
 
-	runErr := s.setupLocker.WithLock(bundleRoot, func() error {
-		_, err := runner.RunAction(r.Context(), action, runner.CommandContext{
-			BundleRootPath:     bundleRoot,
+	runCtx, runCancel := context.WithCancel(r.Context())
+	defer runCancel()
+	releaseAdmit, herr := s.admitBundleRun(snap.generation, "", nil, runCancel)
+	if herr != nil {
+		writeHTTPError(w, herr, false)
+		return
+	}
+	defer releaseAdmit()
+
+	sw := newEventStreamWriterWithTimeout(w, r, s.cfg.StreamWriteTimeout)
+	sw.Start()
+	unbindCancel := sw.BindCancel(runCtx)
+	defer func() {
+		unbindCancel()
+		sw.Close()
+	}()
+
+	runErr := s.setupLocker.WithLock(snap.bundleRoot, func() error {
+		if install {
+			if herr := s.checkDownloadPolicy(false, body.AllowDownload, true); herr != nil {
+				return herr
+			}
+		}
+		_, err := runner.RunAction(runCtx, action, runner.CommandContext{
+			BundleRootPath:     snap.bundleRoot,
 			UsersWorkspacePath: s.activeWorkspaceDir(),
 			RowValues:          map[string]any{"tool": body.Tool},
-		}, bundleRoot, s.pm, func(ev runner.ActionEvent) {
+		}, snap.bundleRoot, s.pm, func(ev runner.ActionEvent) {
+			if ev.Type == "complete" {
+				_ = sw.EmitTerminal(ev)
+				return
+			}
 			_ = sw.Emit(ev)
 		}, runner.ActionOptions{
+			Manifest:         snap.manifest,
 			UsersWorkspace:   s.activeWorkspaceDir(),
 			AppDataDir:       s.cfg.AppSupportDir,
 			IsOnlineOnlyPath: s.cfg.IsOnlineOnlyPath,
@@ -445,7 +541,7 @@ func (s *Server) handleNextSetupToolStream(w http.ResponseWriter, r *http.Reques
 		return err
 	})
 	if runErr != nil {
-		_ = sw.Emit(map[string]any{"type": "error", "error": runErr.Error()})
+		_ = sw.EmitTerminal(map[string]any{"type": "error", "error": runErr.Error()})
 	}
 }
 
@@ -459,22 +555,14 @@ func (s *Server) handleNextSetupJobServer(w http.ResponseWriter, r *http.Request
 		return
 	}
 	logEntries := []string{}
-	if s.jobMgr != nil {
-		logEntries = s.jobMgr.StartupLog()
+	if jm := s.currentJobManager(); jm != nil {
+		logEntries = jm.StartupLog()
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"log": logEntries})
 }
 
 func (s *Server) handleWorkspaceMove(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
 	if !s.requireDesktopRoute(w, r, info) {
-		return
-	}
-	if herr := s.assertCurrentBundleGenerationHeader(r); herr != nil {
-		writeHTTPError(w, herr, false)
-		return
-	}
-	if herr := s.assertCurrentWorkspaceRevisionHeader(r); herr != nil {
-		writeHTTPError(w, herr, false)
 		return
 	}
 
@@ -495,9 +583,32 @@ func (s *Server) handleWorkspaceMove(w http.ResponseWriter, r *http.Request, inf
 		return
 	}
 
-	if s.cfg.WorkspaceMoveFunc == nil {
-		writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Workspace move is not configured.", Code: "workspace_move_unavailable"}, false)
+	// Acquire move lock BEFORE starting stream so stale revision/generation checks are
+	// re-evaluated atomically under the lock and return HTTP 409/412 cleanly.
+	s.workspaceMoveMu.Lock()
+	defer s.workspaceMoveMu.Unlock()
+
+	if herr := s.assertCurrentBundleGenerationHeader(r); herr != nil {
+		writeHTTPError(w, herr, false)
 		return
+	}
+	if herr := s.assertCurrentWorkspaceRevisionHeader(r); herr != nil {
+		writeHTTPError(w, herr, false)
+		return
+	}
+
+	var snap bundleSnapshot
+	if s.cfg.WorkspaceMoveFunc == nil {
+		var herr *auth.HTTPError
+		snap, herr = s.snapshotBundleForRequest(r.Context(), r)
+		if herr != nil {
+			// Still allow moving workspace even when no manifest is loaded if workspaceDir is set.
+			if s.activeWorkspaceDir() == "" {
+				writeHTTPError(w, herr, false)
+				return
+			}
+			snap.bundleRoot = s.activeBundleRoot()
+		}
 	}
 
 	target := WorkspaceMoveTarget{
@@ -507,41 +618,76 @@ func (s *Server) handleWorkspaceMove(w http.ResponseWriter, r *http.Request, inf
 		Expected:  body.Expected,
 	}
 
-	sw := newEventStreamWriter(w, r)
+	sw := newEventStreamWriterWithTimeout(w, r, s.cfg.StreamWriteTimeout)
 	sw.Start()
-	defer sw.Close()
+	unbindCancel := sw.BindCancel(r.Context())
+	defer func() {
+		unbindCancel()
+		sw.Close()
+	}()
 
-	s.workspaceMoveMu.Lock()
-	defer s.workspaceMoveMu.Unlock()
-
-	remaining, err := s.cfg.WorkspaceMoveFunc(r.Context(), target, func(ev map[string]any) {
-		_ = sw.Emit(ev)
-	})
+	oldWS := s.activeWorkspaceDir()
+	var (
+		newWorkspaceDir string
+		remaining       string
+		err             error
+	)
+	if s.cfg.WorkspaceMoveFunc != nil {
+		remaining, err = s.cfg.WorkspaceMoveFunc(r.Context(), target, func(ev map[string]any) {
+			_ = sw.Emit(ev)
+		})
+		if err == nil && target.ControlID == "" && target.Folder != "" {
+			newWorkspaceDir = filepath.Clean(target.Folder)
+		}
+	} else {
+		newWorkspaceDir, remaining, err = s.defaultMoveWorkspace(r.Context(), snap.bundleRoot, snap.manifest, target, func(ev map[string]any) {
+			_ = sw.Emit(ev)
+		})
+	}
 	if err != nil {
-		_ = sw.Emit(map[string]any{"type": "error", "error": err.Error()})
+		_ = sw.EmitTerminal(map[string]any{"type": "error", "error": err.Error()})
 		return
 	}
 
-	// Bump workspace move revision after a successful move.
-	s.bundleMu.Lock()
-	s.workspaceMoveRevision = fmt.Sprintf("rev-%d", time.Now().UnixNano())
-	rev := s.workspaceMoveRevision
-	s.bundleMu.Unlock()
-
-	// If a managed job server is configured and running, stop it so the next request starts with the moved workspace.
-	if s.jobMgr != nil && s.jobMgr.ActiveAddress() != nil {
-		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = s.jobMgr.Stop(stopCtx, nil)
-		cancel()
-		_, _ = s.UpdateWorkspace(nil, "", true)
+	// Stop any running managed job server and invalidate the old proxy snapshot BEFORE committing
+	// the new workspace location and emitting completion.
+	if jm := s.currentJobManager(); jm != nil {
+		if jm.ActiveAddress() != nil {
+			stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = jm.Stop(stopCtx, nil)
+			cancel()
+		}
+		if newWorkspaceDir != "" {
+			jm.UpdateUsersWorkspace(newWorkspaceDir)
+		}
 	}
+	_, _ = s.updateWorkspaceManaged(nil, "", false, true)
+
+	// Atomically update workspace path, config path, workspaceMoveRevision, and bundleGeneration
+	// BEFORE emitting completion.
+	s.bundleMu.Lock()
+	if newWorkspaceDir != "" {
+		s.workspaceDir = newWorkspaceDir
+		if s.configFilePath != "" && oldWS != "" && isSameOrInsidePath(oldWS, s.configFilePath) {
+			s.configFilePath = relocatePathPrefix(s.configFilePath, oldWS, newWorkspaceDir)
+		}
+	}
+	s.workspaceMoveRevision = fmt.Sprintf("rev-%d", time.Now().UnixNano())
+	s.bundleGeneration++
+	rev := s.workspaceMoveRevision
+	gen := s.bundleGeneration
+	s.bundleMu.Unlock()
 
 	complete := map[string]any{
 		"type":                  "complete",
 		"workspaceMoveRevision": rev,
+		"bundleGeneration":      gen,
+	}
+	if newWorkspaceDir != "" {
+		complete["workspacePath"] = newWorkspaceDir
 	}
 	if remaining != "" {
 		complete["remainingSource"] = remaining
 	}
-	_ = sw.Emit(complete)
+	_ = sw.EmitTerminal(complete)
 }

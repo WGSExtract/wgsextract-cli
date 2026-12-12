@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -11,11 +12,18 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/opener"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
+)
+
+const (
+	resultCardSuffix   = ".card.html"
+	maxResultCardBytes = 8 << 20 // 8 MiB (matches gui/app/web/src/server/result-card.ts)
 )
 
 type activeActionRun struct {
@@ -129,8 +137,8 @@ func (s *Server) parseCommandContextFromBody(raw any, manifest *runner.BundleMan
 			case []any:
 				parts := make([]string, 0, len(x))
 				for _, item := range x {
-					if s, ok := item.(string); ok && s != "" {
-						parts = append(parts, s)
+					if sv, ok := item.(string); ok && sv != "" {
+						parts = append(parts, sv)
 					}
 				}
 				checked[k] = strings.Join(parts, " ")
@@ -143,10 +151,6 @@ func (s *Server) parseCommandContextFromBody(raw any, manifest *runner.BundleMan
 
 func (s *Server) handleDataSource(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
 	if !s.requireDesktopRoute(w, r, info) {
-		return
-	}
-	if herr := s.assertCurrentBundleGenerationHeader(r); herr != nil {
-		writeHTTPError(w, herr, false)
 		return
 	}
 	if herr := s.assertCurrentWorkspaceRevisionHeader(r); herr != nil {
@@ -167,12 +171,12 @@ func (s *Server) handleDataSource(w http.ResponseWriter, r *http.Request, info r
 		return
 	}
 
-	bundleRoot, manifest, gen, herr := s.snapshotBundleForRequest()
+	snap, herr := s.snapshotBundleForRequest(r.Context(), r)
 	if herr != nil {
 		writeHTTPError(w, herr, false)
 		return
 	}
-	dsSpec, err := runner.ResolveDataSource(manifest, *body.Source)
+	dsSpec, err := runner.ResolveDataSource(snap.manifest, *body.Source)
 	if err != nil {
 		status := http.StatusInternalServerError
 		if errors.Is(err, runner.ErrDataSourceNotFound) {
@@ -182,13 +186,31 @@ func (s *Server) handleDataSource(w http.ResponseWriter, r *http.Request, info r
 		return
 	}
 
-	cmdCtx := s.parseCommandContextFromBody(body.Context, manifest, bundleRoot)
-	payload, err := runner.RunDataSource(r.Context(), dsSpec, cmdCtx, bundleRoot, s.pm, runner.DataSourceOptions{
+	runCtx, runCancel := context.WithCancel(r.Context())
+	defer runCancel()
+	releaseAdmit, herr := s.admitBundleRun(snap.generation, "", nil, runCancel)
+	if herr != nil {
+		writeHTTPError(w, herr, false)
+		return
+	}
+	defer releaseAdmit()
+
+	cmdCtx := s.parseCommandContextFromBody(body.Context, snap.manifest, snap.bundleRoot)
+	payload, err := runner.RunDataSource(runCtx, dsSpec, cmdCtx, snap.bundleRoot, s.pm, runner.DataSourceOptions{
+		Manifest:         snap.manifest,
 		UsersWorkspace:   s.activeWorkspaceDir(),
 		AppDataDir:       s.cfg.AppSupportDir,
 		IsOnlineOnlyPath: s.cfg.IsOnlineOnlyPath,
 	})
 	if err != nil {
+		if errors.Is(err, runner.ErrOnlineOnlyInput) {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: err.Error(), Code: "online_only"}, false)
+			return
+		}
+		if errors.Is(err, runner.ErrUnsafeExecutable) || errors.Is(err, runner.ErrUnsafeArgument) {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: err.Error(), Code: "invalid_argument"}, false)
+			return
+		}
 		var dsErr *runner.DataSourceProcessError
 		if errors.As(err, &dsErr) {
 			writeJSON(w, http.StatusInternalServerError, map[string]any{
@@ -203,7 +225,7 @@ func (s *Server) handleDataSource(w http.ResponseWriter, r *http.Request, info r
 
 	// Cache dynamic rowActions/actions scoped to (bundleRoot, bundleGeneration), matching actions.ts.
 	if body.Source.ControlID != "" && body.Source.SettingID == "" {
-		s.rememberDynamicActionsIfCurrent(bundleRoot, gen, *body.Source, payload)
+		s.rememberDynamicActionsIfCurrent(snap.bundleRoot, snap.generation, *body.Source, payload)
 	}
 	writeJSON(w, http.StatusOK, payload)
 }
@@ -234,15 +256,21 @@ func (s *Server) rememberDynamicActionsIfCurrent(bundleRoot string, gen int64, l
 	if err := json.Unmarshal(encoded, &actions); err != nil {
 		return
 	}
-	s.dynamicActions[key] = actions
+	// Reject any dynamic action whose executable uses client-controlled placeholders.
+	safe := make([]runner.ActionSpec, 0, len(actions))
+	for _, act := range actions {
+		if act.Command != nil && strings.TrimSpace(act.Command.Executable) != "" {
+			if runner.ValidateCommandExecutable(act.Command.Executable) != nil {
+				continue
+			}
+		}
+		safe = append(safe, act)
+	}
+	s.dynamicActions[key] = safe
 }
 
 func (s *Server) handleRunStream(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
 	if !s.requireDesktopRoute(w, r, info) {
-		return
-	}
-	if herr := s.assertCurrentBundleGenerationHeader(r); herr != nil {
-		writeHTTPError(w, herr, false)
 		return
 	}
 	if herr := s.assertCurrentWorkspaceRevisionHeader(r); herr != nil {
@@ -251,12 +279,11 @@ func (s *Server) handleRunStream(w http.ResponseWriter, r *http.Request, info re
 	}
 
 	var body struct {
-		Action           *runner.ActionReference `json:"action"`
-		Context          any                     `json:"context"`
-		RunID            string                  `json:"runID"`
-		Force            bool                    `json:"force"`
-		ValidateArgs     bool                    `json:"validateArguments"`
-		RejectOnlineOnly bool                    `json:"rejectOnlineOnly"`
+		Action       *runner.ActionReference `json:"action"`
+		Context      any                     `json:"context"`
+		RunID        string                  `json:"runID"`
+		Force        bool                    `json:"force"`
+		ValidateArgs bool                    `json:"validateArguments"`
 	}
 	if herr := decodeJSONBody(r, s.cfg.MaxBodyBytes, &body); herr != nil {
 		writeHTTPError(w, herr, false)
@@ -267,16 +294,13 @@ func (s *Server) handleRunStream(w http.ResponseWriter, r *http.Request, info re
 		return
 	}
 
-	bundleRoot, manifest, gen, herr := s.snapshotBundleForRequest()
+	snap, herr := s.snapshotBundleForRequest(r.Context(), r)
 	if herr != nil {
 		writeHTTPError(w, herr, false)
 		return
 	}
-	s.bundleMu.RLock()
-	dyn := copyDynamicActions(s.dynamicActions)
-	s.bundleMu.RUnlock()
 
-	action, err := runner.ResolveActionReference(manifest, *body.Action, dyn)
+	resolvedAction, err := runner.ResolveActionReference(snap.manifest, *body.Action, snap.dynamicActions)
 	if err != nil {
 		status := http.StatusNotFound
 		if errors.Is(err, runner.ErrActionAmbiguous) {
@@ -286,42 +310,42 @@ func (s *Server) handleRunStream(w http.ResponseWriter, r *http.Request, info re
 		return
 	}
 
-	// Re-check bundle generation after resolution.
-	s.bundleMu.RLock()
-	stillCurrent := !s.setupContextChanging && s.bundleRoot == bundleRoot && s.bundleGeneration == gen
-	s.bundleMu.RUnlock()
-	if !stillCurrent {
-		writeHTTPError(w, &auth.HTTPError{Status: http.StatusPreconditionFailed, Message: "bundleStateStale", Code: "stale_bundle_generation"}, false)
-		return
+	cmdCtx := s.parseCommandContextFromBody(body.Context, snap.manifest, snap.bundleRoot)
+	cmdCtx.LastResultDocumentPaths = s.readLastResultDocPaths(snap.bundleRoot)
+
+	action := resolvedAction
+	if body.Force {
+		action, err = runner.ActionWithForce(r.Context(), resolvedAction, cmdCtx, snap.bundleRoot, s.cfg.IsOnlineOnlyPath)
+		if err != nil {
+			writeHTTPError(w, err, false)
+			return
+		}
 	}
 
 	runID := strings.TrimSpace(body.RunID)
 	active := &activeActionRun{}
-	if runID != "" {
-		s.activeRunsMu.Lock()
-		if _, dup := s.activeRuns[runID]; dup {
-			s.activeRunsMu.Unlock()
-			writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "Run ID is already in use.", Code: "conflict"}, false)
-			return
-		}
-		s.activeRuns[runID] = active
-		s.activeRunsMu.Unlock()
-		defer func() {
-			s.activeRunsMu.Lock()
-			delete(s.activeRuns, runID)
-			s.activeRunsMu.Unlock()
-		}()
-	}
-
 	stopCtx, stopCancel := context.WithCancel(s.serverCtx)
 	defer stopCancel()
 
+	// Atomically verify bundle generation & register run BEFORE starting process or streaming.
+	releaseAdmit, herr := s.admitBundleRun(snap.generation, runID, active, stopCancel)
+	if herr != nil {
+		writeHTTPError(w, herr, false)
+		return
+	}
+	defer releaseAdmit()
+
 	var stoppedByUser bool
 	var stopFlagMu sync.Mutex
+	var serverStopFn func()
 	active.setStop(func() {
 		stopFlagMu.Lock()
 		stoppedByUser = true
+		fn := serverStopFn
 		stopFlagMu.Unlock()
+		if fn != nil {
+			fn()
+		}
 		stopCancel()
 	})
 
@@ -336,52 +360,119 @@ func (s *Server) handleRunStream(w http.ResponseWriter, r *http.Request, info re
 		}
 	}()
 
-	cmdCtx := s.parseCommandContextFromBody(body.Context, manifest, bundleRoot)
-	cmdCtx.LastResultDocumentPaths = s.readLastResultDocPaths(bundleRoot)
-	resultSpec := runner.ResultDocumentSpecFor(manifest, action)
+	resultSpec := runner.ResultDocumentSpecFor(snap.manifest, action)
 
-	sw := newEventStreamWriter(w, r)
+	sw := newEventStreamWriterWithTimeout(w, r, s.cfg.StreamWriteTimeout)
 	sw.Start()
-	defer sw.Close()
+	unbindCancel := sw.BindCancel(stopCtx)
+	defer func() {
+		unbindCancel()
+		sw.Close()
+	}()
 
-	_, runErr := runner.RunAction(stopCtx, action, cmdCtx, bundleRoot, s.pm, func(ev runner.ActionEvent) {
-		if ev.Type == "start" {
+	historyJobID := ""
+	startedAt := time.Now().UTC().Format(time.RFC3339Nano)
+	if !action.Quiet {
+		historyJobID = newUUIDv4()
+	}
+
+	completed := false
+	res, runErr := s.runActionPreferringServer(
+		stopCtx,
+		action,
+		cmdCtx,
+		snap.bundleRoot,
+		snap.generation,
+		snap.manifest,
+		resultSpec,
+		body.ValidateArgs,
+		historyJobID,
+		func(fn func()) {
+			stopFlagMu.Lock()
+			serverStopFn = fn
+			stopFlagMu.Unlock()
+		},
+		func(ev map[string]any) {
+			evType, _ := ev["type"].(string)
+			if evType == "start" {
+				_ = sw.Emit(ev)
+				if runID != "" {
+					_ = sw.Emit(map[string]any{"type": "stop-available"})
+				}
+				return
+			}
+			if evType == "complete" {
+				completed = true
+				_ = sw.EmitTerminal(ev)
+				return
+			}
 			_ = sw.Emit(ev)
-			if runID != "" {
-				_ = sw.Emit(map[string]any{"type": "stop-available"})
+		},
+	)
+
+	// Persist non-quiet run history in bundleRoot/state.json.
+	if historyJobID != "" {
+		outcome := "succeeded"
+		var exitCode any
+		if completed {
+			if res.ExitCode != nil {
+				exitCode = *res.ExitCode
+				if *res.ExitCode != 0 {
+					outcome = "failed"
+				}
+			} else if res.Signal != "" {
+				outcome = "failed"
 			}
-			return
-		}
-		if ev.Type == "complete" && ev.Result != nil {
-			if ev.Result.ResultDocument != nil {
-				s.RememberResultPaths(bundleRoot, ev.Result.ResultDocument.Paths()...)
-				s.saveLastResultDocument(bundleRoot, ev.Result.ResultDocument)
+		} else if runErr != nil {
+			stopFlagMu.Lock()
+			wasStopped := stoppedByUser
+			stopFlagMu.Unlock()
+			var unknownErr *jobStatusUnknownError
+			switch {
+			case errors.As(runErr, &unknownErr):
+				outcome = "unknown"
+			case errors.Is(runErr, errJobCancelled), wasStopped && errors.Is(runErr, runner.ErrProcessCancelled):
+				outcome = "cancelled"
+			default:
+				outcome = "error"
 			}
-			ev.Result.LastResultDocumentPaths = s.readLastResultDocPaths(bundleRoot)
 		}
-		_ = sw.Emit(ev)
-	}, runner.ActionOptions{
-		ResultSpec:             resultSpec,
-		UsersWorkspace:         s.activeWorkspaceDir(),
-		AppDataDir:             s.cfg.AppSupportDir,
-		ValidatePlaceholders:   body.ValidateArgs,
-		RejectOnlineOnlyInputs: body.RejectOnlineOnly,
-		IsOnlineOnlyPath:       s.cfg.IsOnlineOnlyPath,
-	})
+		entry := map[string]any{
+			"id":         historyJobID,
+			"actionID":   action.ID,
+			"title":      action.Title,
+			"status":     outcome,
+			"startedAt":  startedAt,
+			"finishedAt": time.Now().UTC().Format(time.RFC3339Nano),
+		}
+		if exitCode != nil {
+			entry["exitCode"] = exitCode
+		}
+		s.recordRunHistoryEntry(snap.bundleRoot, snap.generation, entry)
+	}
 
 	if runErr != nil {
 		stopFlagMu.Lock()
 		wasStopped := stoppedByUser
 		stopFlagMu.Unlock()
-		if wasStopped && errors.Is(runErr, runner.ErrProcessCancelled) {
-			_ = sw.Emit(map[string]any{"type": "cancelled"})
+		var unknownErr *jobStatusUnknownError
+		if errors.As(runErr, &unknownErr) {
+			_ = sw.EmitTerminal(map[string]any{"type": "status-unknown", "jobID": unknownErr.jobID})
+			return
+		}
+		if errors.Is(runErr, errJobCancelled) || (wasStopped && errors.Is(runErr, runner.ErrProcessCancelled)) {
+			_ = sw.EmitTerminal(map[string]any{"type": "cancelled"})
 			return
 		}
 		if errors.Is(runErr, runner.ErrOnlineOnlyInput) {
-			_ = sw.Emit(map[string]any{"type": "error", "code": "online_only", "error": runErr.Error()})
+			_ = sw.EmitTerminal(map[string]any{"type": "error", "code": "online_only", "error": runErr.Error()})
 			return
 		}
-		_ = sw.Emit(map[string]any{"type": "error", "error": runErr.Error()})
+		if errors.Is(runErr, runner.ErrUnsafeExecutable) || errors.Is(runErr, runner.ErrUnsafeArgument) {
+			_ = sw.EmitTerminal(map[string]any{"type": "error", "code": "invalid_argument", "error": runErr.Error()})
+			return
+		}
+		_ = sw.EmitTerminal(map[string]any{"type": "error", "error": runErr.Error()})
 	}
 }
 
@@ -445,10 +536,6 @@ func (s *Server) handlePrecheck(w http.ResponseWriter, r *http.Request, info req
 	if !s.requireDesktopRoute(w, r, info) {
 		return
 	}
-	if herr := s.assertCurrentBundleGenerationHeader(r); herr != nil {
-		writeHTTPError(w, herr, false)
-		return
-	}
 	var body struct {
 		Target  map[string]any    `json:"target"`
 		Context any               `json:"context"`
@@ -458,7 +545,7 @@ func (s *Server) handlePrecheck(w http.ResponseWriter, r *http.Request, info req
 		writeHTTPError(w, herr, false)
 		return
 	}
-	bundleRoot, manifest, _, herr := s.snapshotBundleForRequest()
+	snap, herr := s.snapshotBundleForRequest(r.Context(), r)
 	if herr != nil {
 		writeHTTPError(w, herr, false)
 		return
@@ -468,7 +555,7 @@ func (s *Server) handlePrecheck(w http.ResponseWriter, r *http.Request, info req
 		return
 	}
 	if kind, _ := body.Target["kind"].(string); kind == "setup" {
-		eval, err := runner.EvaluateSetupInstallSizePrecheck(r.Context(), manifest, body.Labels, bundleRoot)
+		eval, err := runner.EvaluateSetupInstallSizePrecheck(r.Context(), snap.manifest, body.Labels, snap.bundleRoot)
 		if err != nil {
 			writeHTTPError(w, err, false)
 			return
@@ -486,16 +573,13 @@ func (s *Server) handlePrecheck(w http.ResponseWriter, r *http.Request, info req
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid precheck target.", Code: "usage"}, false)
 		return
 	}
-	s.bundleMu.RLock()
-	dyn := copyDynamicActions(s.dynamicActions)
-	s.bundleMu.RUnlock()
-	action, err := runner.ResolveActionReference(manifest, ref, dyn)
+	action, err := runner.ResolveActionReference(snap.manifest, ref, snap.dynamicActions)
 	if err != nil {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: err.Error(), Code: "not_found"}, false)
 		return
 	}
-	cmdCtx := s.parseCommandContextFromBody(body.Context, manifest, bundleRoot)
-	eval, err := runner.EvaluatePrecheck(r.Context(), action.Precheck, cmdCtx, body.Labels, bundleRoot)
+	cmdCtx := s.parseCommandContextFromBody(body.Context, snap.manifest, snap.bundleRoot)
+	eval, err := runner.EvaluatePrecheck(r.Context(), action.Precheck, cmdCtx, body.Labels, snap.bundleRoot)
 	if err != nil {
 		writeHTTPError(w, err, false)
 		return
@@ -519,7 +603,11 @@ func (s *Server) handleFileState(w http.ResponseWriter, r *http.Request, info re
 		return
 	}
 	bundleRoot := s.activeBundleRoot()
-	manifest, _ := s.currentManifest()
+	var manifest *runner.BundleManifest
+	if snap, herr := s.snapshotBundleForRequest(r.Context(), r); herr == nil {
+		bundleRoot = snap.bundleRoot
+		manifest = snap.manifest
+	}
 	cmdCtx := s.parseCommandContextFromBody(body.Context, manifest, bundleRoot)
 	vals, err := runner.FileStateValues(r.Context(), cmdCtx, bundleRoot, s.cfg.IsOnlineOnlyPath)
 	if err != nil {
@@ -529,6 +617,9 @@ func (s *Server) handleFileState(w http.ResponseWriter, r *http.Request, info re
 	writeJSON(w, http.StatusOK, map[string]any{"values": vals})
 }
 
+// handleResultCard enforces Classic's result-card rules (gui/app/web/src/server/result-card.ts):
+// requires .card.html suffix + remembered output authorization, checks online-only metadata,
+// opens non-blocking and verifies regular file + size limit BEFORE reading, and caps the read.
 func (s *Server) handleResultCard(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
 	if !s.requireDesktopRoute(w, r, info) {
 		return
@@ -554,8 +645,13 @@ func (s *Server) handleResultCard(w http.ResponseWriter, r *http.Request, info r
 		resolved = filepath.Join(baseDir, resolved)
 	}
 	resolved, err := filepath.Abs(resolved)
-	if err != nil || opener.ValidatePathForOS(resolved, runtime.GOOS) != nil || !s.resultPaths.Has(resolved) {
-		writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: "Only files listed in an action's result can be opened.", Code: "forbidden"}, false)
+	if err != nil || !strings.HasSuffix(resolved, resultCardSuffix) || opener.ValidatePathForOS(resolved, runtime.GOOS) != nil || !s.resultPaths.Has(resolved) {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: "Only result cards listed in an action's result can be shown.", Code: "forbidden"}, false)
+		return
+	}
+	// Ensure symlinked paths also resolve to a .card.html file.
+	if canonical, cerr := filepath.EvalSymlinks(resolved); cerr == nil && !strings.HasSuffix(canonical, resultCardSuffix) {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: "Only result cards listed in an action's result can be shown.", Code: "forbidden"}, false)
 		return
 	}
 	isOnlineOnly := s.cfg.IsOnlineOnlyPath
@@ -566,31 +662,47 @@ func (s *Server) handleResultCard(w http.ResponseWriter, r *http.Request, info r
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "Result card is stored online-only and has not been downloaded locally.", Code: "online_only"}, false)
 		return
 	}
-	data, err := os.ReadFile(resolved)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "Result card not found.", Code: "not_found"}, false)
-			return
+
+	var data []byte
+	readErr := dataless.WithoutMaterialization(func() error {
+		f, st, oerr := confined.OpenRegularReadOnlyNonBlocking(resolved)
+		if oerr != nil {
+			return oerr
 		}
-		writeHTTPError(w, err, false)
-		return
-	}
-	if len(data) > maxResultDocumentBytes {
-		writeHTTPError(w, &auth.HTTPError{Status: http.StatusRequestEntityTooLarge, Message: "Result card exceeds maximum size.", Code: "too_large"}, false)
+		defer f.Close()
+		if st.Size() > maxResultCardBytes {
+			return confined.ErrTooLarge
+		}
+		b, rerr := io.ReadAll(io.LimitReader(f, maxResultCardBytes+1))
+		if rerr != nil {
+			return rerr
+		}
+		if int64(len(b)) > maxResultCardBytes {
+			return confined.ErrTooLarge
+		}
+		data = b
+		return nil
+	})
+	if readErr != nil {
+		switch {
+		case errors.Is(readErr, os.ErrNotExist), errors.Is(readErr, confined.ErrNotRegular):
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "Result card not found.", Code: "not_found"}, false)
+		case errors.Is(readErr, confined.ErrTooLarge):
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusRequestEntityTooLarge, Message: "Result card exceeds maximum size.", Code: "too_large"}, false)
+		default:
+			writeHTTPError(w, readErr, false)
+		}
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"path": resolved,
+		"name": filepath.Base(resolved),
 		"html": string(data),
 	})
 }
 
 func (s *Server) handleExistingOutput(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
 	if !s.requireDesktopRoute(w, r, info) {
-		return
-	}
-	if herr := s.assertCurrentBundleGenerationHeader(r); herr != nil {
-		writeHTTPError(w, herr, false)
 		return
 	}
 	var body struct {
@@ -605,33 +717,81 @@ func (s *Server) handleExistingOutput(w http.ResponseWriter, r *http.Request, in
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid action reference.", Code: "usage"}, false)
 		return
 	}
-	_, manifest, _, herr := s.snapshotBundleForRequest()
+	snap, herr := s.snapshotBundleForRequest(r.Context(), r)
 	if herr != nil {
 		writeHTTPError(w, herr, false)
 		return
 	}
-	s.bundleMu.RLock()
-	dyn := copyDynamicActions(s.dynamicActions)
-	s.bundleMu.RUnlock()
-	if _, err := runner.ResolveActionReference(manifest, *body.Action, dyn); err != nil {
+	action, err := runner.ResolveActionReference(snap.manifest, *body.Action, snap.dynamicActions)
+	if err != nil {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: err.Error(), Code: "not_found"}, false)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"existing": []any{}})
+	cmdCtx := s.parseCommandContextFromBody(body.Context, snap.manifest, snap.bundleRoot)
+	cfgOutdir, cfgFile := s.loadConfiguredOutputDir(snap.manifest, snap.bundleRoot)
+	res, realOutdir, err := runner.FindExistingOutput(r.Context(), snap.manifest, action, cmdCtx, snap.bundleRoot, runner.ExistingOutputOptions{
+		ConfiguredOutputDir: cfgOutdir,
+		ConfigFilePath:      cfgFile,
+		IsOnlineOnlyPath:    s.cfg.IsOnlineOnlyPath,
+	})
+	if err != nil {
+		writeHTTPError(w, err, false)
+		return
+	}
+	if res.Document != nil && realOutdir != "" {
+		s.RememberResultPaths(realOutdir, res.Document.Paths()...)
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) loadConfiguredOutputDir(manifest *runner.BundleManifest, bundleRoot string) (outDir string, configFile string) {
+	wsDir := s.activeWorkspaceDir()
+	ctrl, err := runner.FindConfigEditorControl(manifest, "wgs_settings")
+	if err == nil && ctrl != nil {
+		state := s.readBundleState(bundleRoot)
+		savedPaths, _ := state["configFilePaths"].(map[string]any)
+		reqPath := ""
+		if savedPaths != nil {
+			reqPath, _ = savedPaths["wgs_settings"].(string)
+		}
+		if target, herr := resolveClassicConfigPath(ctrl, reqPath, bundleRoot, wsDir, s.cfg.AppSupportDir); herr == nil {
+			configFile = target
+		}
+	}
+	if configFile == "" {
+		configFile = s.activeConfigFilePath()
+	}
+	if configFile == "" {
+		return "", ""
+	}
+	doc, err := readConfigTOMLDoc(configFile)
+	if err != nil {
+		return "", configFile
+	}
+	if raw, ok := doc["output_directory"].(string); ok && strings.TrimSpace(raw) != "" {
+		base := wsDir
+		if base == "" {
+			base = bundleRoot
+		}
+		outDir = runner.ResolveUserPath(strings.TrimSpace(raw), base)
+	}
+	return outDir, configFile
 }
 
 func (s *Server) readLastResultDocPaths(bundleRoot string) *runner.LastResultDocumentPaths {
 	if bundleRoot == "" {
 		return nil
 	}
-	out := &runner.LastResultDocumentPaths{}
-	lastPath := filepath.Join(bundleRoot, ".last-results", "last.json")
-	if info, err := os.Stat(lastPath); err == nil && info.Mode().IsRegular() {
-		out.Last = lastPath
+	canonicalRoot, err := confined.CanonicalRoot(bundleRoot)
+	if err != nil {
+		return nil
 	}
-	lastFailed := filepath.Join(bundleRoot, ".last-results", "last-failed.json")
-	if info, err := os.Stat(lastFailed); err == nil && info.Mode().IsRegular() {
-		out.LastFailed = lastFailed
+	out := &runner.LastResultDocumentPaths{}
+	if meta, err := confined.StatInDirNoFollow(canonicalRoot, ".last-results/last.json"); err == nil && meta.IsRegular && !meta.IsSymlink {
+		out.Last = filepath.Join(canonicalRoot, ".last-results", "last.json")
+	}
+	if meta, err := confined.StatInDirNoFollow(canonicalRoot, ".last-results/last-failed.json"); err == nil && meta.IsRegular && !meta.IsSymlink {
+		out.LastFailed = filepath.Join(canonicalRoot, ".last-results", "last-failed.json")
 	}
 	if out.Last == "" && out.LastFailed == "" {
 		return nil
@@ -643,17 +803,31 @@ func (s *Server) saveLastResultDocument(bundleRoot string, doc *runner.ResultDoc
 	if bundleRoot == "" || doc == nil || doc.Raw == nil {
 		return
 	}
+	canonicalRoot, err := confined.CanonicalRoot(bundleRoot)
+	if err != nil {
+		return
+	}
+	// Refuse to follow a symlinked .last-results directory outside bundleRoot.
+	if meta, serr := confined.StatInDirNoFollow(canonicalRoot, ".last-results"); serr == nil {
+		if meta.IsSymlink || !meta.IsDir {
+			return
+		}
+	}
 	raw, err := json.MarshalIndent(doc.Raw, "", "  ")
 	if err != nil {
 		return
 	}
-	dir := filepath.Join(bundleRoot, ".last-results")
+	dir := filepath.Join(canonicalRoot, ".last-results")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return
 	}
-	_ = writeFileAtomic(filepath.Join(dir, "last.json"), append(raw, '\n'), 0o600)
+	if meta, serr := confined.StatInDirNoFollow(canonicalRoot, ".last-results/last.json"); serr != nil || (meta.IsRegular && !meta.IsSymlink) {
+		_ = writeFileAtomic(filepath.Join(dir, "last.json"), append(raw, '\n'), 0o600)
+	}
 	if doc.Status != "ok" && doc.Status != "succeeded" {
-		_ = writeFileAtomic(filepath.Join(dir, "last-failed.json"), append(raw, '\n'), 0o600)
+		if meta, serr := confined.StatInDirNoFollow(canonicalRoot, ".last-results/last-failed.json"); serr != nil || (meta.IsRegular && !meta.IsSymlink) {
+			_ = writeFileAtomic(filepath.Join(dir, "last-failed.json"), append(raw, '\n'), 0o600)
+		}
 	}
 }
 

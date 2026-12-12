@@ -2,9 +2,11 @@ package runner
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -22,6 +24,20 @@ var (
 	singlePlaceholderPattern = regexp.MustCompile(`^\{\{([^}]+)\}\}$`)
 	safeShellTokenPattern    = regexp.MustCompile(`^[A-Za-z0-9_./-]+$`)
 	selectedFieldPattern     = regexp.MustCompile(`^[\w-]+$`)
+	negativeNumberPattern    = regexp.MustCompile(`^-\d+(?:\.\d+)?$`)
+
+	// ErrUnsafeExecutable indicates a manifest command executable uses disallowed placeholders or escapes the bundle.
+	ErrUnsafeExecutable = errors.New("unsafe command executable")
+	// ErrUnsafeArgument indicates a client-supplied value attempted option or NUL injection.
+	ErrUnsafeArgument = errors.New("unsafe command argument")
+
+	allowedExecutablePlaceholders = map[string]struct{}{
+		"bundleRoot":      {},
+		"bundleWorkspace": {},
+		"usersWorkspace":  {},
+		"home":            {},
+		"hostPlatform":    {},
+	}
 )
 
 // CommandSpec defines a Classic manifest command with required and optional argument groups.
@@ -407,8 +423,75 @@ func expandOptionalGroup(group []string, ctx CommandContext) []string {
 	return out
 }
 
-// RenderedCommand interpolates executable, base arguments (expanding .all/.extra path lists),
-// and optional argument groups (omitting any group whose placeholder is empty).
+// serverOnlyContext strips all client-supplied maps so executable interpolation can
+// never pull values from fieldValues, rowValues, configValues, or checkedOptions.
+func serverOnlyContext(ctx CommandContext) CommandContext {
+	return CommandContext{
+		SetupReady:              ctx.SetupReady,
+		UIMode:                  ctx.UIMode,
+		BundleRootPath:          ctx.BundleRootPath,
+		UsersWorkspacePath:      ctx.UsersWorkspacePath,
+		HomePath:                ctx.HomePath,
+		LastResultDocumentPaths: ctx.LastResultDocumentPaths,
+	}
+}
+
+// ValidateCommandExecutable ensures executable contains no NUL bytes and interpolates
+// only server-owned placeholders (bundleRoot, bundleWorkspace, usersWorkspace, home, hostPlatform).
+func ValidateCommandExecutable(executable string) error {
+	trimmed := strings.TrimSpace(executable)
+	if trimmed == "" {
+		return fmt.Errorf("%w: empty executable", ErrUnsafeExecutable)
+	}
+	if strings.ContainsRune(trimmed, 0) {
+		return fmt.Errorf("%w: NUL byte in executable", ErrUnsafeExecutable)
+	}
+	for _, p := range PlaceholdersIn([]string{trimmed}) {
+		if _, ok := allowedExecutablePlaceholders[p]; !ok {
+			return fmt.Errorf("%w: executable placeholder %q is not server-owned", ErrUnsafeExecutable, p)
+		}
+	}
+	return nil
+}
+
+// ResolveConfinedExecutable validates the executable template and confines bundle-relative
+// or {{bundleRoot}}/{{bundleWorkspace}}-rooted executables strictly inside bundleRoot.
+func ResolveConfinedExecutable(templateExecutable, renderedExecutable, bundleRoot string) (string, error) {
+	if err := ValidateCommandExecutable(templateExecutable); err != nil {
+		return "", err
+	}
+	if strings.ContainsRune(renderedExecutable, 0) || strings.TrimSpace(renderedExecutable) == "" {
+		return "", fmt.Errorf("%w: empty or invalid executable", ErrUnsafeExecutable)
+	}
+	mustConfine := false
+	for _, p := range PlaceholdersIn([]string{templateExecutable}) {
+		if p == "bundleRoot" || p == "bundleWorkspace" {
+			mustConfine = true
+			break
+		}
+	}
+	if !mustConfine && !filepath.IsAbs(templateExecutable) && !strings.HasPrefix(templateExecutable, "{{") {
+		// Relative path with path separator (e.g. "scripts/run.sh" or "../escape.sh") must stay inside bundleRoot.
+		if strings.ContainsAny(templateExecutable, `/\`) || IsPlatformScriptReference(renderedExecutable, bundleRoot) {
+			mustConfine = true
+		}
+	}
+	if mustConfine || IsPlatformScriptReference(renderedExecutable, bundleRoot) {
+		if bundleRoot == "" {
+			return "", fmt.Errorf("%w: bundle root required for bundle executable", ErrUnsafeExecutable)
+		}
+		resolved, err := ResolvePlatformScriptPath(renderedExecutable, bundleRoot)
+		if err != nil {
+			return "", fmt.Errorf("%w: %v", ErrUnsafeExecutable, err)
+		}
+		return resolved, nil
+	}
+	return renderedExecutable, nil
+}
+
+// RenderedCommand interpolates executable (strictly against server-owned context),
+// base arguments (expanding .all/.extra path lists), and optional argument groups
+// (omitting any group whose placeholder is empty).
 func RenderedCommand(cmd CommandSpec, ctx CommandContext) CommandSpec {
 	baseArgs := make([]string, 0, len(cmd.Arguments))
 	for _, arg := range cmd.Arguments {
@@ -425,9 +508,219 @@ func RenderedCommand(cmd CommandSpec, ctx CommandContext) CommandSpec {
 		optArgs = append(optArgs, expandOptionalGroup(group, ctx)...)
 	}
 	return CommandSpec{
-		Executable: Interpolate(cmd.Executable, ctx),
+		Executable: Interpolate(cmd.Executable, serverOnlyContext(ctx)),
 		Arguments:  append(baseArgs, optArgs...),
 	}
+}
+
+type manifestSlotPolicy struct {
+	isPathControl   bool
+	isOptionControl bool
+	allowedOptions  map[string]struct{}
+}
+
+func manifestControlPolicies(manifest *BundleManifest) map[string]manifestSlotPolicy {
+	if manifest == nil {
+		return nil
+	}
+	policies := make(map[string]manifestSlotPolicy)
+	for _, page := range manifest.Pages {
+		for _, section := range page.Sections {
+			for _, ctrl := range section.Controls {
+				p := manifestSlotPolicy{
+					isPathControl: ctrl.Kind == "path",
+				}
+				if len(ctrl.Options) > 0 {
+					p.isOptionControl = true
+					p.allowedOptions = make(map[string]struct{}, len(ctrl.Options))
+					for _, opt := range ctrl.Options {
+						if opt.ID != "" {
+							p.allowedOptions[opt.ID] = struct{}{}
+						}
+					}
+				}
+				if ctrl.ID != "" {
+					policies[ctrl.ID] = p
+				}
+				for _, setting := range ctrl.Settings {
+					sp := manifestSlotPolicy{
+						isPathControl: setting.Kind == "path",
+					}
+					if len(setting.Options) > 0 {
+						sp.isOptionControl = true
+						sp.allowedOptions = make(map[string]struct{}, len(setting.Options))
+						for _, opt := range setting.Options {
+							if opt.ID != "" {
+								sp.allowedOptions[opt.ID] = struct{}{}
+							}
+						}
+					}
+					for _, key := range []string{setting.ID, setting.Key} {
+						if key != "" {
+							policies[key] = sp
+						}
+					}
+				}
+			}
+		}
+	}
+	return policies
+}
+
+func placeholderBaseID(placeholder string) string {
+	base := placeholder
+	base = strings.TrimPrefix(base, "row.")
+	base = strings.TrimPrefix(base, "config.")
+	base = strings.TrimSuffix(base, ".all")
+	base = strings.TrimSuffix(base, ".extra")
+	return base
+}
+
+func isServerOwnedPlaceholder(placeholder string) bool {
+	switch placeholder {
+	case "setupReady", "uiMode", "bundleRoot", "bundleWorkspace", "usersWorkspace", "home",
+		"hostPlatform", "lastResultDocumentPath", "lastFailedResultDocumentPath":
+		return true
+	default:
+		return false
+	}
+}
+
+// ValidateRenderedArguments checks that client-supplied placeholder values cannot inject
+// CLI flags/options or NUL bytes into argv. Intentional option slots declared via manifest
+// control options (e.g. checkboxGroup with id "--force") are restricted strictly to their
+// manifest-declared option IDs.
+func ValidateRenderedArguments(manifest *BundleManifest, cmd CommandSpec, ctx CommandContext) error {
+	if err := ValidateCommandExecutable(cmd.Executable); err != nil {
+		return err
+	}
+	policies := manifestControlPolicies(manifest)
+
+	validateTemplateSeq := func(templates []string) error {
+		for idx, tpl := range templates {
+			if strings.ContainsRune(tpl, 0) {
+				return fmt.Errorf("%w: NUL byte in argument template", ErrUnsafeArgument)
+			}
+			trimmed := strings.TrimSpace(tpl)
+			// Only templates whose leading bytes come from a placeholder can inject a leading '-'.
+			if !strings.HasPrefix(trimmed, "{{") {
+				rendered := Interpolate(tpl, ctx)
+				if strings.ContainsRune(rendered, 0) {
+					return fmt.Errorf("%w: NUL byte in argument", ErrUnsafeArgument)
+				}
+				continue
+			}
+
+			precededByLiteralFlag := idx > 0 &&
+				strings.HasPrefix(strings.TrimSpace(templates[idx-1]), "-") &&
+				!strings.Contains(templates[idx-1], "{{")
+
+			if m := singlePlaceholderPattern.FindStringSubmatch(trimmed); len(m) == 2 {
+				placeholder := strings.TrimSpace(m[1])
+				if isServerOwnedPlaceholder(placeholder) {
+					rendered := ContextValue(ctx, placeholder)
+					if strings.ContainsRune(rendered, 0) {
+						return fmt.Errorf("%w: NUL byte in server placeholder %q", ErrUnsafeArgument, placeholder)
+					}
+					continue
+				}
+				if list, isList := contextPathList(ctx, placeholder); isList {
+					for _, item := range list {
+						if err := validateValueSlot(placeholder, item, true, precededByLiteralFlag, policies, ctx); err != nil {
+							return err
+						}
+					}
+					continue
+				}
+				rendered := ContextValue(ctx, placeholder)
+				if err := validateValueSlot(placeholder, rendered, false, precededByLiteralFlag, policies, ctx); err != nil {
+					return err
+				}
+				continue
+			}
+
+			// Mixed template starting with a placeholder (e.g. "{{dir}}/file").
+			rendered := Interpolate(tpl, ctx)
+			if strings.ContainsRune(rendered, 0) {
+				return fmt.Errorf("%w: NUL byte in argument", ErrUnsafeArgument)
+			}
+			if strings.HasPrefix(rendered, "-") {
+				return fmt.Errorf("%w: interpolated argument %q starts with '-'", ErrUnsafeArgument, tpl)
+			}
+		}
+		return nil
+	}
+
+	if err := validateTemplateSeq(cmd.Arguments); err != nil {
+		return err
+	}
+	for _, group := range cmd.OptionalArguments {
+		// Validate active optional groups (skip groups that would be omitted because a placeholder is empty).
+		if len(expandOptionalGroup(group, ctx)) == 0 {
+			continue
+		}
+		if err := validateTemplateSeq(group); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateValueSlot(
+	placeholder, value string,
+	isList bool,
+	precededByLiteralFlag bool,
+	policies map[string]manifestSlotPolicy,
+	ctx CommandContext,
+) error {
+	if strings.ContainsRune(value, 0) {
+		return fmt.Errorf("%w: NUL byte in %q", ErrUnsafeArgument, placeholder)
+	}
+	if value == "" {
+		return nil
+	}
+	base := placeholderBaseID(placeholder)
+	isPathLike := isList || strings.HasPrefix(placeholder, "selectedPath.") || isMultiPathControl(ctx, base)
+
+	if policy, ok := policies[base]; ok {
+		if policy.isPathControl {
+			isPathLike = true
+		}
+		if policy.isOptionControl && !isPathLike {
+			// Intentional manifest-declared option slot: allow ONLY values declared in manifest options.
+			if _, exact := policy.allowedOptions[value]; exact {
+				return nil
+			}
+			// checkboxGroup joins multiple checked option IDs with spaces.
+			tokens := strings.Fields(value)
+			if len(tokens) > 0 {
+				allAllowed := true
+				for _, tok := range tokens {
+					if _, ok := policy.allowedOptions[tok]; !ok {
+						allAllowed = false
+						break
+					}
+				}
+				if allAllowed {
+					return nil
+				}
+			}
+			if strings.HasPrefix(value, "-") {
+				return fmt.Errorf("%w: option %q is not declared by manifest control %q", ErrUnsafeArgument, value, base)
+			}
+		}
+	}
+
+	if !strings.HasPrefix(value, "-") {
+		return nil
+	}
+	if isPathLike {
+		return fmt.Errorf("%w: path/list placeholder %q cannot start with '-': %q", ErrUnsafeArgument, placeholder, value)
+	}
+	if precededByLiteralFlag && negativeNumberPattern.MatchString(value) {
+		return nil
+	}
+	return fmt.Errorf("%w: client value for %q cannot start with '-': %q", ErrUnsafeArgument, placeholder, value)
 }
 
 // ShellQuote formats an argument for human-readable command display.

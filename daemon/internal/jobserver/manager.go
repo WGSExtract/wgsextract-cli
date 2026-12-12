@@ -112,15 +112,26 @@ type Options struct {
 	TokenEnvVar string
 	// ExtraEnv supplies additional environment variables for the spawned server.
 	ExtraEnv map[string]string
+	// OnExit is invoked when a supervised job server instance exits (crash, spontaneous exit,
+	// or Stop), passing the address that was active (or nil if it exited before ready).
+	OnExit func(addr *Address)
+}
+
+type startAttempt struct {
+	done chan struct{}
+	addr *Address
+	err  error
 }
 
 type serverRun struct {
-	cancel     context.CancelFunc
-	exited     chan struct{}
-	stopping   bool
-	address    *Address
-	handle     *runner.ProcessHandle
-	handoffTok string
+	cancel      context.CancelFunc
+	exited      chan struct{}
+	attempt     *startAttempt
+	stopping    bool
+	address     *Address
+	handle      *runner.ProcessHandle
+	handoffTok  string
+	parsedToken string
 }
 
 // Manager supervises the lifecycle of the bundle's Python job server (`wgsextract serve`):
@@ -134,14 +145,13 @@ type Manager struct {
 
 	mu             sync.Mutex
 	activeRun      *serverRun
-	startingCh     chan struct{}
-	startingAddr   *Address
-	startingErr    error
+	starting       *startAttempt
 	currentAddress *Address
 	stopEpoch      uint64
 	startupLog     []string
 	lastError      string
 	lastStderr     string
+	onExit         func(addr *Address)
 }
 
 // NewManager constructs a managed job server Manager.
@@ -175,6 +185,7 @@ func NewManager(opts Options) *Manager {
 		opts:      opts,
 		isWgsCLI:  IsWgsExtractCLI(opts.Spec.Command.Executable, opts.Spec.Command.Arguments),
 		transport: transport,
+		onExit:    opts.OnExit,
 		client: &http.Client{
 			Transport: transport,
 			Timeout:   3 * time.Second,
@@ -185,19 +196,37 @@ func NewManager(opts Options) *Manager {
 	}
 }
 
+// SetOnExit registers or replaces the exit notification callback invoked whenever a managed child exits.
+func (m *Manager) SetOnExit(fn func(addr *Address)) {
+	m.mu.Lock()
+	m.onExit = fn
+	m.mu.Unlock()
+}
+
+// UpdateUsersWorkspace updates the UsersWorkspace path used for subsequent job-server launches.
+func (m *Manager) UpdateUsersWorkspace(usersWorkspace string) {
+	m.mu.Lock()
+	m.opts.UsersWorkspace = usersWorkspace
+	m.mu.Unlock()
+}
+
+func cloneAddress(addr *Address) *Address {
+	if addr == nil {
+		return nil
+	}
+	cp := *addr
+	if addr.BaseURL != nil {
+		u := *addr.BaseURL
+		cp.BaseURL = &u
+	}
+	return &cp
+}
+
 // ActiveAddress returns the currently running job server's Address without starting a process.
 func (m *Manager) ActiveAddress() *Address {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.currentAddress == nil {
-		return nil
-	}
-	cp := *m.currentAddress
-	if m.currentAddress.BaseURL != nil {
-		u := *m.currentAddress.BaseURL
-		cp.BaseURL = &u
-	}
-	return &cp
+	return cloneAddress(m.currentAddress)
 }
 
 // StartupLog returns a copy of the bounded recent startup status entries.
@@ -259,65 +288,48 @@ func (m *Manager) EnsureStarted(ctx context.Context) (*Address, error) {
 	}
 
 	if m.currentAddress != nil {
-		cp := *m.currentAddress
-		if m.currentAddress.BaseURL != nil {
-			u := *m.currentAddress.BaseURL
-			cp.BaseURL = &u
-		}
+		cp := cloneAddress(m.currentAddress)
 		m.mu.Unlock()
-		return &cp, nil
+		return cp, nil
 	}
 
-	if m.startingCh != nil {
-		waitCh := m.startingCh
+	if m.starting != nil {
+		attempt := m.starting
 		m.mu.Unlock()
 		select {
-		case <-waitCh:
-			m.mu.Lock()
-			addr := m.startingAddr
-			err := m.startingErr
-			m.mu.Unlock()
-			if addr != nil {
-				cp := *addr
-				if addr.BaseURL != nil {
-					u := *addr.BaseURL
-					cp.BaseURL = &u
-				}
-				return &cp, nil
-			}
-			return nil, err
+		case <-attempt.done:
+			return cloneAddress(attempt.addr), attempt.err
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
 	}
 
-	startCh := make(chan struct{})
-	m.startingCh = startCh
-	m.startingAddr = nil
-	m.startingErr = nil
+	// Publish one cohesive attempt + activeRun under the same lock before starting any work,
+	// so Stop() can never miss an in-flight start and waiters always read this exact attempt's result.
+	procCtx, procCancel := context.WithCancel(context.Background())
+	attempt := &startAttempt{done: make(chan struct{})}
+	run := &serverRun{
+		cancel:  procCancel,
+		exited:  make(chan struct{}),
+		attempt: attempt,
+	}
+	m.starting = attempt
+	m.activeRun = run
 	m.recordLogLocked("starting")
 	m.mu.Unlock()
 
-	addr, err := m.launch(ctx)
+	addr, err := m.launch(ctx, procCtx, procCancel, run)
 
+	attempt.addr = cloneAddress(addr)
+	attempt.err = err
 	m.mu.Lock()
-	if m.startingCh == startCh {
-		m.startingAddr = addr
-		m.startingErr = err
-		m.startingCh = nil
+	if m.starting == attempt {
+		m.starting = nil
 	}
 	m.mu.Unlock()
-	close(startCh)
+	close(attempt.done)
 
-	if addr != nil {
-		cp := *addr
-		if addr.BaseURL != nil {
-			u := *addr.BaseURL
-			cp.BaseURL = &u
-		}
-		return &cp, nil
-	}
-	return nil, err
+	return cloneAddress(addr), err
 }
 
 // StartForServer satisfies Slice 2's server.JobServerLifecycle.Start signature directly.
@@ -394,50 +406,48 @@ func waitExited(ctx context.Context, exited <-chan struct{}, timeout time.Durati
 	}
 }
 
-func (m *Manager) launch(callerCtx context.Context) (*Address, error) {
-	procCtx, procCancel := context.WithCancel(context.Background())
-	run := &serverRun{
-		cancel: procCancel,
-		exited: make(chan struct{}),
-	}
-
+func (m *Manager) launch(callerCtx, procCtx context.Context, procCancel context.CancelFunc, run *serverRun) (*Address, error) {
 	var confirmOnce sync.Once
 	confirmExit := func() {
 		confirmOnce.Do(func() {
 			m.mu.Lock()
+			exitedAddr := cloneAddress(run.address)
+			onExit := m.onExit
 			if m.activeRun == run {
 				m.currentAddress = nil
 				m.activeRun = nil
 			}
 			m.mu.Unlock()
 			close(run.exited)
+			if onExit != nil {
+				onExit(exitedAddr)
+			}
 		})
 	}
 
 	m.mu.Lock()
-	m.activeRun = run
+	usersWorkspace := m.opts.UsersWorkspace
+	bundleRoot := m.opts.BundleRoot
+	appDataDir := m.opts.AppDataDir
+	specCmd := m.opts.Spec.Command
 	m.mu.Unlock()
 
 	home, _ := os.UserHomeDir()
-	rendered := runner.RenderedCommand(m.opts.Spec.Command, runner.CommandContext{
-		BundleRootPath:     m.opts.BundleRoot,
-		UsersWorkspacePath: m.opts.UsersWorkspace,
+	rendered := runner.RenderedCommand(specCmd, runner.CommandContext{
+		BundleRootPath:     bundleRoot,
+		UsersWorkspacePath: usersWorkspace,
 		HomePath:           home,
 		FieldValues: map[string]any{
 			"appPid": strconv.Itoa(os.Getpid()),
 		},
 	})
 
-	executable := rendered.Executable
-	if runner.IsPlatformScriptReference(executable, m.opts.BundleRoot) {
-		var err error
-		executable, err = runner.ResolvePlatformScriptPath(executable, m.opts.BundleRoot)
-		if err != nil {
-			m.recordFailure(run, "failed", err.Error())
-			procCancel()
-			confirmExit()
-			return nil, err
-		}
+	executable, err := runner.ResolveConfinedExecutable(specCmd.Executable, rendered.Executable, bundleRoot)
+	if err != nil {
+		m.recordFailure(run, "failed", err.Error())
+		procCancel()
+		confirmExit()
+		return nil, err
 	}
 
 	allowRemovals := false
@@ -455,7 +465,7 @@ func (m *Manager) launch(callerCtx context.Context) (*Address, error) {
 		launchArgs = CLIRemovalArguments(launchArgs, allowRemovals)
 	}
 
-	envOverrides := runner.BundleEnvironment(m.opts.BundleRoot, m.opts.UsersWorkspace, m.opts.AppDataDir)
+	envOverrides := runner.BundleEnvironment(bundleRoot, usersWorkspace, appDataDir)
 	for k, v := range m.opts.ExtraEnv {
 		envOverrides[k] = v
 	}
@@ -471,7 +481,9 @@ func (m *Manager) launch(callerCtx context.Context) (*Address, error) {
 			return nil, err
 		}
 		handoffToken = tok
+		m.mu.Lock()
 		run.handoffTok = tok
+		m.mu.Unlock()
 		if m.opts.TokenHandoff == TokenHandoffEnv {
 			envOverrides[m.opts.TokenEnvVar] = tok
 		} else {
@@ -531,12 +543,27 @@ func (m *Manager) launch(callerCtx context.Context) (*Address, error) {
 			if line == "" {
 				continue
 			}
+			// Privately capture any token emitted in JSON lines BEFORE announcing readiness
+			// or publishing diagnostics so even a fast exit right after printing ready-json
+			// always scrubs unlabelled copies of the token from stderr.
+			if rawTok := extractJSONToken(line); rawTok != "" {
+				m.mu.Lock()
+				if run.parsedToken == "" {
+					run.parsedToken = rawTok
+				}
+				m.mu.Unlock()
+			}
 			if refusal := parseStartupError(line); refusal != "" {
-				scrubbed := ScrubToken(refusal, handoffToken)
+				scrubbed := m.scrubForRun(run, refusal)
 				announce(readyResult{entry: "refused", err: fmt.Errorf("%w: refused to start: %s", ErrJobServerUnavailable, scrubbed)})
 				return
 			}
 			if addr := parseReadyAddress(line, handoffToken); addr != nil {
+				if addr.Token != "" {
+					m.mu.Lock()
+					run.parsedToken = addr.Token
+					m.mu.Unlock()
+				}
 				announce(readyResult{addr: addr, entry: "ready"})
 				return
 			}
@@ -554,7 +581,7 @@ func (m *Manager) launch(callerCtx context.Context) (*Address, error) {
 	}
 
 	handle, err := m.opts.ProcessManager.Start(procCtx, executable, launchArgs, runner.RunOptions{
-		Cwd:            m.opts.BundleRoot,
+		Cwd:            bundleRoot,
 		Env:            runner.MergeEnvironment(nil, envOverrides),
 		MaxOutputBytes: 64 * 1024,
 		MaxErrorBytes:  64 * 1024,
@@ -563,7 +590,7 @@ func (m *Manager) launch(callerCtx context.Context) (*Address, error) {
 		OnStderr:       onStderr,
 	})
 	if err != nil {
-		scrubbed := ScrubToken(err.Error(), handoffToken)
+		scrubbed := m.scrubForRun(run, err.Error())
 		m.recordFailure(run, "failed", scrubbed)
 		procCancel()
 		confirmExit()
@@ -585,12 +612,9 @@ func (m *Manager) launch(callerCtx context.Context) (*Address, error) {
 		if rawStderr == "" {
 			rawStderr = res.Stderr
 		}
-		var activeTok string
 		m.mu.Lock()
-		if run.address != nil {
-			activeTok = run.address.Token
-		}
-		scrubbedStderr := ScrubToken(strings.TrimSpace(rawStderr), handoffToken, activeTok)
+		tokens := runTokensLocked(run)
+		scrubbedStderr := ScrubToken(strings.TrimSpace(rawStderr), tokens...)
 		if len(scrubbedStderr) > 500 {
 			scrubbedStderr = scrubbedStderr[len(scrubbedStderr)-500:]
 		}
@@ -599,7 +623,7 @@ func (m *Manager) launch(callerCtx context.Context) (*Address, error) {
 		m.mu.Unlock()
 
 		if werr != nil {
-			msg := ScrubToken(werr.Error(), handoffToken, activeTok)
+			msg := ScrubToken(werr.Error(), tokens...)
 			if isCurrent {
 				m.recordFailure(run, "failed", msg)
 			}
@@ -640,11 +664,20 @@ func (m *Manager) launch(callerCtx context.Context) (*Address, error) {
 		if m.opts.ProbeReadiness {
 			probeCtx, probeCancel := context.WithTimeout(procCtx, remainingOrDefault(timeout))
 			stopWatch := context.AfterFunc(callerCtx, probeCancel)
+			probeDone := make(chan struct{})
+			go func() {
+				select {
+				case <-run.exited:
+					probeCancel()
+				case <-probeDone:
+				}
+			}()
 			err := m.probeReady(probeCtx, addr)
+			close(probeDone)
 			stopWatch()
 			probeCancel()
 			if err != nil {
-				scrubbed := ScrubToken(err.Error(), handoffToken, addr.Token)
+				scrubbed := m.scrubForRun(run, err.Error(), addr.Token)
 				m.failAndAbort(run, "failed", fmt.Errorf("readiness probe failed: %s", scrubbed))
 				return nil, fmt.Errorf("%w: readiness probe failed: %s", ErrJobServerUnavailable, scrubbed)
 			}
@@ -717,6 +750,43 @@ func (m *Manager) probeReady(ctx context.Context, addr *Address) error {
 	}
 }
 
+func runTokensLocked(run *serverRun, extra ...string) []string {
+	tokens := make([]string, 0, 3+len(extra))
+	if run != nil {
+		if run.handoffTok != "" {
+			tokens = append(tokens, run.handoffTok)
+		}
+		if run.parsedToken != "" {
+			tokens = append(tokens, run.parsedToken)
+		}
+		if run.address != nil && run.address.Token != "" {
+			tokens = append(tokens, run.address.Token)
+		}
+	}
+	for _, t := range extra {
+		if t != "" {
+			tokens = append(tokens, t)
+		}
+	}
+	return tokens
+}
+
+func (m *Manager) scrubForRun(run *serverRun, text string, extra ...string) string {
+	m.mu.Lock()
+	tokens := runTokensLocked(run, extra...)
+	m.mu.Unlock()
+	return ScrubToken(text, tokens...)
+}
+
+func extractJSONToken(line string) string {
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(line), &doc); err != nil || doc == nil {
+		return ""
+	}
+	tok, _ := doc["token"].(string)
+	return tok
+}
+
 func (m *Manager) recordFailure(run *serverRun, entry, msg string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -724,7 +794,7 @@ func (m *Manager) recordFailure(run *serverRun, entry, msg string) {
 		if entry != "" {
 			m.recordLogLocked(entry)
 		}
-		m.lastError = ScrubToken(msg, run.handoffTok)
+		m.lastError = ScrubToken(msg, runTokensLocked(run)...)
 	}
 }
 
@@ -735,7 +805,7 @@ func (m *Manager) failAndAbort(run *serverRun, entry string, err error) {
 			m.recordLogLocked(entry)
 		}
 		if err != nil {
-			m.lastError = ScrubToken(err.Error(), run.handoffTok)
+			m.lastError = ScrubToken(err.Error(), runTokensLocked(run)...)
 		}
 		run.stopping = true
 		m.currentAddress = nil

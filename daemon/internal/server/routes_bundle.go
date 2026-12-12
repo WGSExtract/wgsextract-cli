@@ -1,27 +1,30 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"strconv"
 	"strings"
 	"time"
 
-	toml "github.com/pelletier/go-toml/v2"
-
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
 
 const (
 	maxRememberedBundlePicks = 16
 	bundleStateFileName      = "state.json"
+	maxBundleStateBytes      = 8 << 20 // 8 MiB
 )
 
 var (
@@ -35,6 +38,23 @@ type localeOption struct {
 	IsAITranslated bool   `json:"isAITranslated"`
 }
 
+type bundleSnapshot struct {
+	bundleRoot     string
+	manifest       *runner.BundleManifest
+	generation     int64
+	setupRevision  int64
+	moveRevision   string
+	dynamicActions map[string][]runner.ActionSpec
+}
+
+type bundleStateStatus int
+
+const (
+	bundleStateOK bundleStateStatus = iota
+	bundleStateMissing
+	bundleStateMalformed
+)
+
 func (s *Server) activeBundleRoot() string {
 	s.bundleMu.RLock()
 	root := s.bundleRoot
@@ -45,46 +65,141 @@ func (s *Server) activeBundleRoot() string {
 	return s.cfg.BundleRoot
 }
 
-func (s *Server) currentManifest() (*runner.BundleManifest, error) {
-	s.bundleMu.RLock()
-	m := s.manifest
-	root := s.bundleRoot
-	s.bundleMu.RUnlock()
-	if m != nil {
-		return m, nil
+// snapshotBundleForRequest captures a coherent (bundleRoot, manifest, generation, dynamicActions)
+// tuple under a single lock acquisition and optionally validates X-WGSE-Bundle-Generation against
+// that exact snapshot.
+func (s *Server) snapshotBundleForRequest(ctx context.Context, r *http.Request) (bundleSnapshot, *auth.HTTPError) {
+	if ctx == nil {
+		ctx = context.Background()
 	}
+
+	var requestedGen *int64
+	if r != nil {
+		if raw := strings.TrimSpace(r.Header.Get("X-WGSE-Bundle-Generation")); raw != "" {
+			parsed, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil {
+				return bundleSnapshot{}, &auth.HTTPError{Status: http.StatusPreconditionFailed, Message: "bundleStateStale", Code: "stale_bundle_generation"}
+			}
+			requestedGen = &parsed
+		}
+	}
+
+	s.bundleMu.RLock()
+	if s.setupContextChanging {
+		s.bundleMu.RUnlock()
+		if requestedGen != nil {
+			return bundleSnapshot{}, &auth.HTTPError{Status: http.StatusPreconditionFailed, Message: "bundleStateStale", Code: "stale_bundle_generation"}
+		}
+		return bundleSnapshot{}, &auth.HTTPError{Status: http.StatusConflict, Message: "setupBundleChanged", Code: "setupBundleChanged"}
+	}
+	if s.manifest != nil {
+		snap := bundleSnapshot{
+			bundleRoot:     s.bundleRoot,
+			manifest:       s.manifest,
+			generation:     s.bundleGeneration,
+			setupRevision:  s.setupRevision,
+			moveRevision:   s.workspaceMoveRevision,
+			dynamicActions: copyDynamicActions(s.dynamicActions),
+		}
+		s.bundleMu.RUnlock()
+		if requestedGen != nil && *requestedGen != snap.generation {
+			return bundleSnapshot{}, &auth.HTTPError{Status: http.StatusPreconditionFailed, Message: "bundleStateStale", Code: "stale_bundle_generation"}
+		}
+		return snap, nil
+	}
+	root := s.bundleRoot
 	if root == "" {
 		root = s.cfg.BundleRoot
 	}
+	s.bundleMu.RUnlock()
+
 	if root == "" {
-		return nil, errors.New("no bundle is configured")
+		return bundleSnapshot{}, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Bundle manifest is not available.", Code: "bundle_unavailable"}
 	}
-	loaded, err := runner.LoadManifestFromRoot(root)
+
+	loaded, err := runner.LoadManifestFromRootWithOptions(ctx, root, s.cfg.IsOnlineOnlyPath)
 	if err != nil {
-		return nil, err
+		if errors.Is(err, confined.ErrOnlineOnly) {
+			return bundleSnapshot{}, &auth.HTTPError{Status: http.StatusConflict, Message: "Bundle manifest is online-only and has not been downloaded locally.", Code: "online_only"}
+		}
+		return bundleSnapshot{}, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Bundle manifest is not available.", Code: "bundle_unavailable"}
 	}
+
 	s.bundleMu.Lock()
-	if s.bundleRoot == "" || s.bundleRoot == root {
+	if s.setupContextChanging {
+		s.bundleMu.Unlock()
+		if requestedGen != nil {
+			return bundleSnapshot{}, &auth.HTTPError{Status: http.StatusPreconditionFailed, Message: "bundleStateStale", Code: "stale_bundle_generation"}
+		}
+		return bundleSnapshot{}, &auth.HTTPError{Status: http.StatusConflict, Message: "setupBundleChanged", Code: "setupBundleChanged"}
+	}
+	if s.manifest == nil && (s.bundleRoot == "" || s.bundleRoot == root) {
 		s.bundleRoot = root
 		s.manifest = loaded
-	} else {
-		loaded = s.manifest
+	}
+	snap := bundleSnapshot{
+		bundleRoot:     s.bundleRoot,
+		manifest:       s.manifest,
+		generation:     s.bundleGeneration,
+		setupRevision:  s.setupRevision,
+		moveRevision:   s.workspaceMoveRevision,
+		dynamicActions: copyDynamicActions(s.dynamicActions),
 	}
 	s.bundleMu.Unlock()
-	return loaded, nil
+
+	if snap.manifest == nil {
+		return bundleSnapshot{}, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Bundle manifest is not available.", Code: "bundle_unavailable"}
+	}
+	if requestedGen != nil && *requestedGen != snap.generation {
+		return bundleSnapshot{}, &auth.HTTPError{Status: http.StatusPreconditionFailed, Message: "bundleStateStale", Code: "stale_bundle_generation"}
+	}
+	return snap, nil
 }
 
-func (s *Server) snapshotBundleForRequest() (bundleRoot string, manifest *runner.BundleManifest, gen int64, herr *auth.HTTPError) {
-	manifest, err := s.currentManifest()
-	if err != nil {
-		return "", nil, 0, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Bundle manifest is not available.", Code: "bundle_unavailable"}
+// admitBundleRun atomically verifies that expectedGen is still current and no bundle switch
+// is in progress, registering the run BEFORE releasing s.bundleMu so a concurrent bundle load
+// cannot complete TerminateAll before this run starts.
+func (s *Server) admitBundleRun(expectedGen int64, runID string, active *activeActionRun, cancel context.CancelFunc) (release func(), herr *auth.HTTPError) {
+	s.bundleMu.Lock()
+	if s.setupContextChanging || s.bundleGeneration != expectedGen {
+		s.bundleMu.Unlock()
+		return nil, &auth.HTTPError{Status: http.StatusPreconditionFailed, Message: "bundleStateStale", Code: "stale_bundle_generation"}
 	}
-	s.bundleMu.RLock()
-	defer s.bundleMu.RUnlock()
-	if s.setupContextChanging {
-		return "", nil, 0, &auth.HTTPError{Status: http.StatusConflict, Message: "setupBundleChanged", Code: "setupBundleChanged"}
+	if runID != "" {
+		s.activeRunsMu.Lock()
+		if _, dup := s.activeRuns[runID]; dup {
+			s.activeRunsMu.Unlock()
+			s.bundleMu.Unlock()
+			return nil, &auth.HTTPError{Status: http.StatusConflict, Message: "Run ID is already in use.", Code: "conflict"}
+		}
+		s.activeRuns[runID] = active
+		s.activeRunsMu.Unlock()
 	}
-	return s.bundleRoot, manifest, s.bundleGeneration, nil
+	s.nextAdmittedRunID++
+	admitID := s.nextAdmittedRunID
+	entry := &admittedBundleRun{
+		gen:    expectedGen,
+		cancel: cancel,
+		done:   make(chan struct{}),
+	}
+	s.admittedRuns[admitID] = entry
+	s.bundleMu.Unlock()
+
+	var once bool
+	return func() {
+		s.bundleMu.Lock()
+		if !once {
+			once = true
+			delete(s.admittedRuns, admitID)
+			close(entry.done)
+		}
+		s.bundleMu.Unlock()
+		if runID != "" {
+			s.activeRunsMu.Lock()
+			delete(s.activeRuns, runID)
+			s.activeRunsMu.Unlock()
+		}
+	}, nil
 }
 
 // RememberPickedBundle authorizes path for a subsequent POST /api/bundle/load (bounded FIFO of 16),
@@ -146,45 +261,13 @@ func (s *Server) handleLocales(w http.ResponseWriter, r *http.Request, info requ
 		writeHTTPError(w, auth.RemoteAccessSuppressedError(), false)
 		return
 	}
-	defaultCode := "en"
+	var manifest *runner.BundleManifest
 	bundleRoot := s.activeBundleRoot()
-	if manifest, err := s.currentManifest(); err == nil && manifest != nil && manifest.DefaultLocalizationCode != "" {
-		defaultCode = manifest.DefaultLocalizationCode
+	if snap, herr := s.snapshotBundleForRequest(r.Context(), nil); herr == nil {
+		manifest = snap.manifest
+		bundleRoot = snap.bundleRoot
 	}
-
-	seen := make(map[string]localeOption)
-	if s.cfg.RepoResourcesDir != "" {
-		for _, opt := range readLocalesFromDir(filepath.Join(s.cfg.RepoResourcesDir, "BuiltinStrings"), false) {
-			seen[opt.Code] = opt
-		}
-	}
-	if bundleRoot != "" {
-		for _, opt := range readLocalesFromDir(filepath.Join(bundleRoot, "strings"), true) {
-			if prev, exists := seen[opt.Code]; exists {
-				if opt.DisplayName == opt.Code && prev.DisplayName != "" {
-					opt.DisplayName = prev.DisplayName
-				}
-			}
-			seen[opt.Code] = opt
-		}
-	}
-	if _, hasDef := seen[defaultCode]; !hasDef {
-		seen[defaultCode] = localeOption{Code: defaultCode, DisplayName: defaultCode, IsAITranslated: false}
-	}
-
-	options := make([]localeOption, 0, len(seen))
-	for _, opt := range seen {
-		options = append(options, opt)
-	}
-	sort.Slice(options, func(i, j int) bool {
-		if options[i].Code == defaultCode {
-			return true
-		}
-		if options[j].Code == defaultCode {
-			return false
-		}
-		return strings.ToLower(options[i].DisplayName) < strings.ToLower(options[j].DisplayName)
-	})
+	defaultCode, options := s.collectLocaleOptions(r.Context(), manifest, bundleRoot)
 
 	if info.remoteSession != nil && s.isRemoteAccessSuppressed() {
 		writeHTTPError(w, auth.RemoteAccessSuppressedError(), false)
@@ -196,89 +279,147 @@ func (s *Server) handleLocales(w http.ResponseWriter, r *http.Request, info requ
 	})
 }
 
-func readLocalesFromDir(dir string, readAIFlag bool) []localeOption {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
-	}
-	var out []localeOption
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		m := localeFilePattern.FindStringSubmatch(entry.Name())
-		if len(m) != 2 {
-			continue
-		}
-		code := m[1]
-		opt := localeOption{Code: code, DisplayName: code}
-		if raw, err := os.ReadFile(filepath.Join(dir, entry.Name())); err == nil {
-			var doc map[string]any
-			if toml.Unmarshal(raw, &doc) == nil {
-				if lang, ok := doc["language"].(map[string]any); ok {
-					if name, ok := lang["name"].(string); ok && strings.TrimSpace(name) != "" {
-						opt.DisplayName = strings.TrimSpace(name)
-					}
-					if readAIFlag {
-						if b, ok := lang["aiTranslated"].(bool); ok {
-							opt.IsAITranslated = b
-						} else if s, ok := lang["aiTranslated"].(string); ok {
-							lower := strings.ToLower(strings.TrimSpace(s))
-							opt.IsAITranslated = lower == "true" || lower == "yes" || lower == "1"
-						}
-					}
-				}
-			}
-		}
-		out = append(out, opt)
-	}
-	return out
-}
-
 func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
 	if !s.requireDesktopRoute(w, r, info) {
 		return
 	}
-	bundleRoot, manifest, gen, herr := s.snapshotBundleForRequest()
+	snap, herr := s.snapshotBundleForRequest(r.Context(), nil)
 	if herr != nil {
 		writeHTTPError(w, herr, false)
 		return
 	}
 
-	s.bundleMu.RLock()
-	setupRev := s.setupRevision
-	moveRev := s.workspaceMoveRevision
-	s.bundleMu.RUnlock()
+	bundleState, stateErr := s.loadBundleStateWithRecovery(r.Context(), snap.bundleRoot)
+	if stateErr != nil {
+		writeHTTPError(w, stateErr, false)
+		return
+	}
+	stateWarning := s.takeBundleStateWarning(snap.bundleRoot)
 
-	locale := r.URL.Query().Get("locale")
-	if locale == "" {
-		locale = s.cfg.DefaultLocale
+	defaultCode, rawOptions := s.collectLocaleOptions(r.Context(), snap.manifest, snap.bundleRoot)
+
+	requestedLocale := strings.TrimSpace(r.URL.Query().Get("locale"))
+	if requestedLocale == "" && !r.URL.Query().Has("locale") {
+		requestedLocale = s.cfg.DefaultLocale
 	}
-	if locale == "" {
-		locale = manifest.DefaultLocalizationCode
+	hasOption := func(code string) bool {
+		for _, o := range rawOptions {
+			if o.Code == code {
+				return true
+			}
+		}
+		return false
 	}
-	if locale == "" {
-		locale = "en"
+	savedLocale, _ := bundleState["localizationCode"].(string)
+	effectiveLocale := ""
+	switch {
+	case requestedLocale != "" && hasOption(requestedLocale):
+		effectiveLocale = requestedLocale
+	case savedLocale != "" && hasOption(savedLocale):
+		effectiveLocale = savedLocale
+	default:
+		if matched := matchLocalizationCode(preferredLocalesFromHeader(r.Header.Get("Accept-Language")), rawOptions); matched != "" {
+			effectiveLocale = matched
+		} else if defaultCode != "" {
+			effectiveLocale = defaultCode
+		} else {
+			effectiveLocale = "en"
+		}
 	}
 
-	state := s.readBundleState(bundleRoot)
+	table := s.loadStringTable(r.Context(), snap.manifest, effectiveLocale, snap.bundleRoot)
+	localizedOptions := make([]localeOption, len(rawOptions))
+	for i, opt := range rawOptions {
+		cp := opt
+		if translated, ok := table["language.names."+opt.Code]; ok && strings.TrimSpace(translated) != "" {
+			cp.DisplayName = translated
+		}
+		localizedOptions[i] = cp
+	}
+	localizedManifest := localizeManifestRaw(snap.manifest.Raw, table)
+	labels := localizationLabels(table)
+	iconMap := s.loadIconMap(r.Context(), snap.bundleRoot)
+
+	configFilePaths, configValues, fieldValues, checkedOptions, configWarnings := s.initialManifestBootstrapValues(snap.manifest, snap.bundleRoot, bundleState)
+
+	// Localize saved jobHistory titles if they are string-table keys.
+	if rawHist, ok := bundleState["jobHistory"].([]any); ok && len(rawHist) > 0 {
+		localizedHist := make([]any, len(rawHist))
+		for i, item := range rawHist {
+			if jm, ok := item.(map[string]any); ok && jm != nil {
+				cp := deepCloneMap(jm)
+				if title, ok := cp["title"].(string); ok {
+					if tr, found := table[title]; found {
+						cp["title"] = tr
+					}
+				}
+				localizedHist[i] = cp
+			} else {
+				localizedHist[i] = item
+			}
+		}
+		bundleState["jobHistory"] = localizedHist
+	}
+
 	netSettings := s.readNetworkSettingsPayload()
 	wsDir := s.activeWorkspaceDir()
+	defaultWS := ""
+	if snap.manifest.DefaultUsersWorkspace != "" {
+		defaultWS = runner.ExpandPathTokens(snap.manifest.DefaultUsersWorkspace, snap.bundleRoot, wsDir, s.cfg.AppSupportDir, "")
+	}
+	isDefaultWS := defaultWS == "" || filepath.Clean(wsDir) == filepath.Clean(defaultWS)
+
+	lastDocs := map[string]any{}
+	if lrd := s.readLastResultDocPaths(snap.bundleRoot); lrd != nil {
+		if lrd.Last != "" {
+			lastDocs["last"] = lrd.Last
+		}
+		if lrd.LastFailed != "" {
+			lastDocs["lastFailed"] = lrd.LastFailed
+		}
+	}
+
+	// Verify bundle did not change while assembling the bootstrap response.
+	s.bundleMu.RLock()
+	stillCurrent := !s.setupContextChanging && s.bundleRoot == snap.bundleRoot && s.bundleGeneration == snap.generation && s.setupRevision == snap.setupRevision
+	s.bundleMu.RUnlock()
+	if !stillCurrent {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "setupBundleChanged", Code: "setupBundleChanged"}, false)
+		return
+	}
 
 	payload := map[string]any{
-		"bundleRoot":              bundleRoot,
-		"localizationCode":        locale,
-		"defaultLocalizationCode": manifest.DefaultLocalizationCode,
-		"manifest":                manifest.Raw,
-		"bundleState":             state,
-		"networkSettings":         netSettings,
+		"bundleRoot":               snap.bundleRoot,
+		"bundleRootPath":           snap.bundleRoot,
+		"sourceRootPath":           snap.bundleRoot,
+		"usersWorkspacePath":       wsDir,
+		"cloudStorageAliases":      nil,
+		"localizationCode":         effectiveLocale,
+		"defaultLocalizationCode":  defaultCode,
+		"localizationOptions":      localizedOptions,
+		"usingSystemDefaultLocale": requestedLocale == "" && savedLocale == "",
+		"labels":                   labels,
+		"iconMap":                  iconMap,
+		"manifest":                 localizedManifest,
+		"bundleState":              bundleState,
+		"configWarnings":           configWarnings,
+		"configFilePaths":          configFilePaths,
+		"configValues":             configValues,
+		"fieldValues":              fieldValues,
+		"checkedOptions":           checkedOptions,
+		"lastResultDocumentPaths":  lastDocs,
+		"networkSettings":          netSettings,
 		"workspaceLocation": map[string]any{
-			"path":      wsDir,
-			"isDefault": true,
+			"workspaceRoot": wsDir,
+			"defaultRoot":   defaultWS,
+			"usingDefault":  isDefaultWS,
 		},
-		"workspaceMoveRevision": moveRev,
-		"setupRevision":         setupRev,
-		"bundleGeneration":      gen,
+		"workspaceMoveRevision": snap.moveRevision,
+		"setupRevision":         snap.setupRevision,
+		"bundleGeneration":      snap.generation,
+	}
+	if stateWarning != "" {
+		payload["stateWarning"] = stateWarning
 	}
 	if s.cfg.AppVersion != "" {
 		payload["appVersion"] = s.cfg.AppVersion
@@ -296,65 +437,16 @@ func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request, info req
 	writeJSON(w, http.StatusOK, payload)
 }
 
-func (s *Server) handleNetworkSettingsGet(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
-	if !s.requireDesktopRoute(w, r, info) {
-		return
-	}
-	writeJSON(w, http.StatusOK, s.readNetworkSettingsPayload())
+// NetworkSettings mirrors gui/app/shared/network-settings.ts.
+type networkSettingsState struct {
+	Consent           string
+	AllowUpdateChecks bool
+	Mode              string
+	DetectedCost      string
+	EffectiveMode     string
 }
 
-func (s *Server) handleNetworkSettingsSave(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
-	if !s.requireDesktopRoute(w, r, info) {
-		return
-	}
-	var body struct {
-		Mode                    *string `json:"mode"`
-		Consent                 *string `json:"consent"`
-		PrivacyMode             *bool   `json:"privacyMode"`
-		CheckForUpdatesAtLaunch *bool   `json:"checkForUpdatesAtLaunch"`
-	}
-	if herr := decodeJSONBody(r, s.cfg.MaxBodyBytes, &body); herr != nil {
-		writeHTTPError(w, herr, false)
-		return
-	}
-	if body.Mode != nil {
-		switch *body.Mode {
-		case "off", "low", "full", "automatic":
-		default:
-			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid network mode.", Code: "usage"}, false)
-			return
-		}
-	}
-	if body.Consent != nil {
-		switch *body.Consent {
-		case "pending", "accepted", "deferred":
-		default:
-			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid network consent.", Code: "usage"}, false)
-			return
-		}
-	}
-	if err := s.updateAppSettingsMap(func(m map[string]any) {
-		if body.Mode != nil {
-			m["networkMode"] = *body.Mode
-		}
-		if body.Consent != nil {
-			m["networkConsent"] = *body.Consent
-		}
-		if body.PrivacyMode != nil {
-			m["privacyMode"] = *body.PrivacyMode
-		}
-		if body.CheckForUpdatesAtLaunch != nil {
-			m["checkForUpdatesAtLaunch"] = *body.CheckForUpdatesAtLaunch
-		}
-	}); err != nil {
-		writeHTTPError(w, err, false)
-		return
-	}
-	writeJSON(w, http.StatusOK, s.readNetworkSettingsPayload())
-}
-
-func (s *Server) readNetworkSettingsPayload() map[string]any {
-	m := s.readAppSettingsMap()
+func networkSettingsFromMap(m map[string]any, detectedCost string) networkSettingsState {
 	mode, _ := m["networkMode"].(string)
 	if mode != "off" && mode != "low" && mode != "full" && mode != "automatic" {
 		mode = "automatic"
@@ -363,31 +455,198 @@ func (s *Server) readNetworkSettingsPayload() map[string]any {
 	if consent != "accepted" && consent != "deferred" {
 		consent = "pending"
 	}
-	privacyMode, _ := m["privacyMode"].(bool)
-	allowUpdates := !privacyMode
-	if !privacyMode {
-		if cu, ok := m["checkForUpdatesAtLaunch"].(bool); ok {
-			allowUpdates = cu
+	allowUpdates := m["privacyMode"] != true && m["checkForUpdatesAtLaunch"] != false
+	if detectedCost != "unconstrained" && detectedCost != "constrained" && detectedCost != "unknown" {
+		detectedCost = "unknown"
+	}
+	effective := computeEffectiveNetworkMode(consent, mode, detectedCost)
+	return networkSettingsState{
+		Consent:           consent,
+		AllowUpdateChecks: allowUpdates,
+		Mode:              mode,
+		DetectedCost:      detectedCost,
+		EffectiveMode:     effective,
+	}
+}
+
+func computeEffectiveNetworkMode(consent, mode, detectedCost string) string {
+	if consent == "pending" {
+		return "off"
+	}
+	if mode != "automatic" {
+		return mode
+	}
+	// Classic parity (gui/app/shared/network-settings.ts): unknown or constrained cost maps to "low", NEVER "full".
+	if detectedCost == "unconstrained" {
+		return "full"
+	}
+	return "low"
+}
+
+func (s *Server) detectNetworkCost() string {
+	if s.cfg.DetectNetworkCost != nil {
+		switch s.cfg.DetectNetworkCost() {
+		case "unconstrained":
+			return "unconstrained"
+		case "constrained":
+			return "constrained"
+		default:
+			return "unknown"
 		}
 	}
-	effective := mode
-	if effective == "automatic" {
-		if s.cfg.EffectiveNetworkMode != nil {
-			effective = s.cfg.EffectiveNetworkMode()
-		} else {
-			effective = "full"
+	if s.cfg.EffectiveNetworkMode != nil {
+		switch s.cfg.EffectiveNetworkMode() {
+		case "full":
+			return "unconstrained"
+		case "low":
+			return "constrained"
+		default:
+			return "unknown"
 		}
 	}
-	if consent != "accepted" {
-		effective = "off"
-	}
+	return "unknown"
+}
+
+func (s *Server) readNetworkSettingsState() networkSettingsState {
+	m := s.readAppSettingsMap()
+	return networkSettingsFromMap(m, s.detectNetworkCost())
+}
+
+func (s *Server) readNetworkSettingsPayload() map[string]any {
+	st := s.readNetworkSettingsState()
 	return map[string]any{
-		"mode":                    mode,
-		"consent":                 consent,
-		"effectiveMode":           effective,
-		"privacyMode":             privacyMode,
-		"checkForUpdatesAtLaunch": allowUpdates,
+		"consent":           st.Consent,
+		"allowUpdateChecks": st.AllowUpdateChecks,
+		"mode":              st.Mode,
+		"detectedCost":      st.DetectedCost,
+		"effectiveMode":     st.EffectiveMode,
 	}
+}
+
+func (s *Server) effectiveNetworkMode() string {
+	return s.readNetworkSettingsState().EffectiveMode
+}
+
+func (s *Server) acceptNetworkConsentForSetup() {
+	_ = s.updateAppSettingsMap(func(m map[string]any) {
+		cur := networkSettingsFromMap(m, "unknown")
+		if cur.Consent == "deferred" {
+			delete(m, "privacyMode")
+			m["checkForUpdatesAtLaunch"] = cur.AllowUpdateChecks
+			m["networkConsent"] = "accepted"
+		}
+	})
+}
+
+func (s *Server) handleNetworkSettingsGet(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
+	if !s.requireDesktopRoute(w, r, info) {
+		return
+	}
+	writeJSON(w, http.StatusOK, s.readNetworkSettingsPayload())
+}
+
+// handleNetworkSettingsSave preserves Classic's locked first-choice consent transition and wire schema
+// (gui/app/web/src/server/network-settings.ts:65-99).
+func (s *Server) handleNetworkSettingsSave(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
+	if !s.requireDesktopRoute(w, r, info) {
+		return
+	}
+	var raw map[string]any
+	if herr := decodeJSONBody(r, s.cfg.MaxBodyBytes, &raw); herr != nil {
+		writeHTTPError(w, herr, false)
+		return
+	}
+
+	var (
+		hasConsent bool
+		consentVal string
+		hasMode    bool
+		modeVal    string
+		hasAllow   bool
+		allowVal   bool
+	)
+	if v, exists := raw["consent"]; exists && v != nil {
+		sv, ok := v.(string)
+		if !ok || (sv != "accepted" && sv != "deferred") {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid network settings.", Code: "usage"}, false)
+			return
+		}
+		hasConsent = true
+		consentVal = sv
+	}
+	if v, exists := raw["mode"]; exists && v != nil {
+		sv, ok := v.(string)
+		if !ok || (sv != "automatic" && sv != "full" && sv != "low" && sv != "off") {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid network settings.", Code: "usage"}, false)
+			return
+		}
+		hasMode = true
+		modeVal = sv
+	}
+	if v, exists := raw["allowUpdateChecks"]; exists && v != nil {
+		bv, ok := v.(bool)
+		if !ok {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid network settings.", Code: "usage"}, false)
+			return
+		}
+		hasAllow = true
+		allowVal = bv
+	}
+
+	var (
+		recordedChoice bool
+		conflictErr    *auth.HTTPError
+		savedSnap      map[string]any
+	)
+	if err := s.updateAppSettingsMap(func(m map[string]any) {
+		cur := networkSettingsFromMap(m, "unknown")
+		if cur.Consent == "pending" {
+			if !hasConsent {
+				conflictErr = &auth.HTTPError{Status: http.StatusConflict, Message: "Choose your network preferences first.", Code: "consent_required"}
+				return
+			}
+			recordedChoice = true
+			delete(m, "privacyMode")
+			// Classic contract: "accepted" (OK) enables update checks; "deferred" (Not now) turns them off.
+			m["checkForUpdatesAtLaunch"] = (consentVal == "accepted")
+			m["networkConsent"] = consentVal
+			if hasMode {
+				m["networkMode"] = modeVal
+			}
+		} else if !hasConsent {
+			// Consent is already recorded: allow mode & allowUpdateChecks updates,
+			// but a stale consent dialog (sending consent != nil) MUST NOT overwrite the recorded choice.
+			delete(m, "privacyMode")
+			nextAllow := cur.AllowUpdateChecks
+			if hasAllow {
+				nextAllow = allowVal
+			}
+			m["checkForUpdatesAtLaunch"] = nextAllow
+			if hasMode {
+				m["networkMode"] = modeVal
+			}
+		}
+		savedSnap = make(map[string]any, len(m))
+		for k, v := range m {
+			savedSnap[k] = v
+		}
+	}); err != nil {
+		writeHTTPError(w, err, false)
+		return
+	}
+	if conflictErr != nil {
+		writeHTTPError(w, conflictErr, false)
+		return
+	}
+	st := networkSettingsFromMap(savedSnap, s.detectNetworkCost())
+	writeJSON(w, http.StatusOK, map[string]any{
+		"consent":           st.Consent,
+		"allowUpdateChecks": st.AllowUpdateChecks,
+		"mode":              st.Mode,
+		"detectedCost":      st.DetectedCost,
+		"effectiveMode":     st.EffectiveMode,
+		"recordedChoice":    recordedChoice,
+	})
 }
 
 func (s *Server) handleBundleLoad(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
@@ -411,6 +670,10 @@ func (s *Server) handleBundleLoad(w http.ResponseWriter, r *http.Request, info r
 		return
 	}
 
+	// Serialize all bundle transitions so concurrent loads cannot race or clobber setupContextChanging.
+	s.bundleTransitionMu.Lock()
+	defer s.bundleTransitionMu.Unlock()
+
 	var (
 		newRoot  string
 		manifest *runner.BundleManifest
@@ -419,16 +682,20 @@ func (s *Server) handleBundleLoad(w http.ResponseWriter, r *http.Request, info r
 	if s.cfg.BundleLoaderFunc != nil {
 		newRoot, manifest, err = s.cfg.BundleLoaderFunc(r.Context(), requested)
 	} else {
-		newRoot, manifest, err = loadBundleFromPath(requested)
+		newRoot, manifest, err = s.loadBundleFromPath(r.Context(), requested)
 	}
 	if err != nil {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: err.Error(), Code: "bundle_load_failed"}, false)
 		return
 	}
 
-	// Switch bundle atomically, terminating tracked bundle processes & stopping any active managed job server.
+	// Atomically stop admitting new runs for the old generation and snapshot all currently admitted runs.
 	s.bundleMu.Lock()
 	s.setupContextChanging = true
+	runsToDrain := make([]*admittedBundleRun, 0, len(s.admittedRuns))
+	for _, run := range s.admittedRuns {
+		runsToDrain = append(runsToDrain, run)
+	}
 	s.bundleMu.Unlock()
 
 	defer func() {
@@ -437,13 +704,61 @@ func (s *Server) handleBundleLoad(w http.ResponseWriter, r *http.Request, info r
 		s.bundleMu.Unlock()
 	}()
 
+	// Revoke all admitted runs from the old generation.
+	for _, run := range runsToDrain {
+		if run.cancel != nil {
+			run.cancel()
+		}
+	}
+
 	stopCtx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	if s.jobMgr != nil {
-		_ = s.jobMgr.Stop(stopCtx, nil)
+
+	// Stop the old managed job server and clear the proxy workspace snapshot immediately so
+	// no request can send the old bearer token to a dead or reused loopback port.
+	oldJobMgr := s.currentJobManager()
+	if oldJobMgr != nil {
+		if err := oldJobMgr.Stop(stopCtx, nil); err != nil {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Could not stop active job server before switching bundles: " + err.Error(), Code: "bundle_switch_failed"}, false)
+			return
+		}
 	}
+	_, _ = s.updateWorkspaceManaged(nil, "", false, true)
+
 	if s.pm != nil {
-		_ = s.pm.TerminateAll(stopCtx)
+		if err := s.pm.TerminateAll(stopCtx); err != nil {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Could not terminate active bundle processes before switching bundles: " + err.Error(), Code: "bundle_switch_failed"}, false)
+			return
+		}
+	}
+
+	// Drain all admitted runs before committing the new generation.
+	for _, run := range runsToDrain {
+		select {
+		case <-run.done:
+		case <-stopCtx.Done():
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Timed out draining active commands before switching bundles.", Code: "bundle_switch_failed"}, false)
+			return
+		}
+	}
+
+	// Wait for already-admitted state.json writes to finish committing on disk.
+	stateDone := make(chan struct{})
+	go func() {
+		s.admittedStateWritesWg.Wait()
+		close(stateDone)
+	}()
+	select {
+	case <-stateDone:
+	case <-stopCtx.Done():
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Timed out waiting for saved state writes before switching bundles.", Code: "bundle_switch_failed"}, false)
+		return
+	}
+
+	// Replace the managed job server spec with the new bundle's jobServer spec (if managed).
+	if oldJobMgr != nil || s.cfg.ManageJobServer {
+		newMgr := s.newManagedJobServerForBundle(newRoot, manifest)
+		s.setJobManager(newMgr)
 	}
 
 	s.bundleMu.Lock()
@@ -458,13 +773,14 @@ func (s *Server) handleBundleLoad(w http.ResponseWriter, r *http.Request, info r
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"bundleRoot":       newRoot,
+		"bundleRootPath":   newRoot,
 		"manifest":         manifest.Raw,
 		"bundleGeneration": gen,
 		"setupRevision":    setupRev,
 	})
 }
 
-func loadBundleFromPath(requested string) (string, *runner.BundleManifest, error) {
+func (s *Server) loadBundleFromPath(ctx context.Context, requested string) (string, *runner.BundleManifest, error) {
 	resolved, err := filepath.Abs(requested)
 	if err != nil {
 		return "", nil, err
@@ -480,7 +796,7 @@ func loadBundleFromPath(requested string) (string, *runner.BundleManifest, error
 		}
 		root = filepath.Dir(resolved)
 	}
-	manifest, err := runner.LoadManifestFromRoot(root)
+	manifest, err := runner.LoadManifestFromRootWithOptions(ctx, root, s.cfg.IsOnlineOnlyPath)
 	if err != nil {
 		return "", nil, err
 	}
@@ -528,7 +844,7 @@ func (s *Server) handleStateSave(w http.ResponseWriter, r *http.Request, info re
 	updated, err := s.saveBundleStatePatch(bundleRoot, body.State, func() error {
 		s.bundleMu.RLock()
 		defer s.bundleMu.RUnlock()
-		if s.bundleGeneration != *body.BundleGeneration || (s.bundleRoot != "" && s.bundleRoot != bundleRoot) {
+		if s.setupContextChanging || s.bundleGeneration != *body.BundleGeneration || (s.bundleRoot != "" && s.bundleRoot != bundleRoot) {
 			return &auth.HTTPError{Status: http.StatusPreconditionFailed, Message: "bundleStateStale", Code: "stale_bundle_generation"}
 		}
 		return nil
@@ -561,43 +877,302 @@ func defaultBundleState() map[string]any {
 	}
 }
 
-func (s *Server) readBundleState(bundleRoot string) map[string]any {
+func (s *Server) recordBundleStateWarning(bundleRoot, warning string) {
+	canonical, err := confined.CanonicalRoot(bundleRoot)
+	if err != nil {
+		canonical = bundleRoot
+	}
+	s.bundleMu.Lock()
+	if s.bundleStateWarnings == nil {
+		s.bundleStateWarnings = make(map[string]string)
+	}
+	s.bundleStateWarnings[canonical] = warning
+	s.bundleMu.Unlock()
+}
+
+func (s *Server) takeBundleStateWarning(bundleRoot string) string {
+	canonical, err := confined.CanonicalRoot(bundleRoot)
+	if err != nil {
+		canonical = bundleRoot
+	}
+	s.bundleMu.Lock()
+	defer s.bundleMu.Unlock()
+	w := s.bundleStateWarnings[canonical]
+	delete(s.bundleStateWarnings, canonical)
+	return w
+}
+
+// readBundleStateConfined reads bundleRoot/state.json strictly confined inside bundleRoot
+// without following symlinks, checking online-only metadata BEFORE opening content, and
+// distinguishing missing vs malformed JSON vs symlink/IO/online-only errors.
+func (s *Server) readBundleStateConfined(ctx context.Context, bundleRoot string) (map[string]any, bundleStateStatus, error) {
 	base := defaultBundleState()
 	if bundleRoot == "" {
-		return base
+		return base, bundleStateMissing, nil
 	}
-	raw, err := os.ReadFile(filepath.Join(bundleRoot, bundleStateFileName))
+	raw, err := confined.ReadRegularInRootNoFollow(ctx, bundleRoot, bundleStateFileName, maxBundleStateBytes, s.cfg.IsOnlineOnlyPath)
 	if err != nil {
-		return base
+		if errors.Is(err, os.ErrNotExist) {
+			return base, bundleStateMissing, nil
+		}
+		return nil, bundleStateMalformed, err
 	}
-	var parsed map[string]any
-	if err := json.Unmarshal(raw, &parsed); err != nil || parsed == nil {
-		return base
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	var parsed any
+	if err := dec.Decode(&parsed); err != nil {
+		return base, bundleStateMalformed, nil
 	}
-	for k, v := range parsed {
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return base, bundleStateMalformed, nil
+	}
+	obj, ok := parsed.(map[string]any)
+	if !ok || obj == nil {
+		return base, bundleStateMalformed, nil
+	}
+	for k, v := range obj {
 		base[k] = v
 	}
-	return base
+	return base, bundleStateOK, nil
+}
+
+func preserveCorruptBundleState(canonicalRoot string) (string, error) {
+	meta, err := confined.StatInDirNoFollow(canonicalRoot, bundleStateFileName)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", nil
+		}
+		return "", err
+	}
+	if meta.IsSymlink {
+		return "", confined.ErrSymlink
+	}
+	if !meta.IsRegular {
+		return "", confined.ErrNotRegular
+	}
+	ts := strings.ReplaceAll(time.Now().UTC().Format(time.RFC3339Nano), ":", "-")
+	src := filepath.Join(canonicalRoot, bundleStateFileName)
+	backup := fmt.Sprintf("%s.corrupt-%s", src, ts)
+	if err := os.Rename(src, backup); err != nil {
+		return "", err
+	}
+	return backup, nil
+}
+
+// loadBundleStateWithRecovery loads state.json safely; if malformed JSON is encountered on a
+// regular confined file, moves the original aside to state.json.corrupt-<ts> and queues a warning.
+// Symlinks, non-regular files, online-only placeholders, and IO errors are rejected without touching disk.
+func (s *Server) loadBundleStateWithRecovery(ctx context.Context, bundleRoot string) (map[string]any, error) {
+	if bundleRoot == "" {
+		return defaultBundleState(), nil
+	}
+	canonicalRoot, err := confined.CanonicalRoot(bundleRoot)
+	if err != nil {
+		return nil, &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Invalid bundle directory.", Code: "state_read_failed"}
+	}
+	state, status, err := s.readBundleStateConfined(ctx, canonicalRoot)
+	if err != nil {
+		return nil, mapBundleStateError(err)
+	}
+	if status != bundleStateMalformed {
+		return state, nil
+	}
+	// Preserve the malformed file under the confined state lock before resetting to defaults.
+	statePath := filepath.Join(canonicalRoot, bundleStateFileName)
+	var recovered map[string]any
+	lockErr := auth.WithSettingsFileLock(statePath, func(target string) error {
+		if filepath.Clean(target) != filepath.Clean(statePath) {
+			return &auth.HTTPError{Status: http.StatusForbidden, Message: "Bundle state path cannot be a symlink.", Code: "forbidden"}
+		}
+		recheck, restatus, rerr := s.readBundleStateConfined(ctx, canonicalRoot)
+		if rerr != nil {
+			return mapBundleStateError(rerr)
+		}
+		if restatus != bundleStateMalformed {
+			recovered = recheck
+			return nil
+		}
+		backupPath, perr := preserveCorruptBundleState(canonicalRoot)
+		if perr != nil {
+			return mapBundleStateError(perr)
+		}
+		if backupPath != "" {
+			s.recordBundleStateWarning(canonicalRoot, fmt.Sprintf("Saved app state could not be read; it was reset and the old file was kept at %s.", backupPath))
+		}
+		recovered = defaultBundleState()
+		return nil
+	})
+	if lockErr != nil {
+		return nil, lockErr
+	}
+	return recovered, nil
+}
+
+func mapBundleStateError(err error) *auth.HTTPError {
+	var httpErr *auth.HTTPError
+	if errors.As(err, &httpErr) && httpErr != nil {
+		return httpErr
+	}
+	switch {
+	case errors.Is(err, confined.ErrSymlink), errors.Is(err, confined.ErrOutsideRoot):
+		return &auth.HTTPError{Status: http.StatusForbidden, Message: "Bundle state file cannot be a symlink.", Code: "forbidden"}
+	case errors.Is(err, confined.ErrOnlineOnly):
+		return &auth.HTTPError{Status: http.StatusConflict, Message: "Bundle state file is online-only and has not been downloaded locally.", Code: "online_only"}
+	case errors.Is(err, confined.ErrNotRegular):
+		return &auth.HTTPError{Status: http.StatusBadRequest, Message: "Bundle state path is not a regular file.", Code: "invalid_state"}
+	default:
+		return &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not access bundle state file.", Code: "state_io_error"}
+	}
+}
+
+func (s *Server) readBundleState(bundleRoot string) map[string]any {
+	state, status, err := s.readBundleStateConfined(context.Background(), bundleRoot)
+	if err != nil || status != bundleStateOK {
+		return defaultBundleState()
+	}
+	return state
+}
+
+func applyBundleStatePatch(current, patch map[string]any) {
+	for k, v := range patch {
+		switch k {
+		case "finishedJob":
+			if jobMap, ok := v.(map[string]any); ok && jobMap != nil {
+				var hist []any
+				if existing, ok := current["jobHistory"].([]any); ok {
+					hist = append(hist, existing...)
+				}
+				jobID, _ := jobMap["id"].(string)
+				filtered := make([]any, 0, len(hist)+1)
+				filtered = append(filtered, jobMap)
+				for _, item := range hist {
+					if m, ok := item.(map[string]any); ok && jobID != "" && m["id"] == jobID {
+						continue
+					}
+					filtered = append(filtered, item)
+					if len(filtered) >= maxClassicRecentActions {
+						break
+					}
+				}
+				current["jobHistory"] = filtered
+			}
+		case "removedJobIDs":
+			if rawIDs, ok := v.([]any); ok {
+				removeSet := make(map[string]struct{}, len(rawIDs))
+				for _, item := range rawIDs {
+					if id, ok := item.(string); ok && id != "" {
+						removeSet[id] = struct{}{}
+					}
+				}
+				if existing, ok := current["jobHistory"].([]any); ok {
+					kept := make([]any, 0, len(existing))
+					for _, item := range existing {
+						if m, ok := item.(map[string]any); ok {
+							if id, _ := m["id"].(string); id != "" {
+								if _, drop := removeSet[id]; drop {
+									continue
+								}
+							}
+						}
+						kept = append(kept, item)
+					}
+					current["jobHistory"] = kept
+				}
+			}
+		case "dismissJobID":
+			if id, ok := v.(string); ok && id != "" {
+				var dismissed []any
+				if existing, ok := current["dismissedJobIDs"].([]any); ok {
+					dismissed = append(dismissed, existing...)
+				}
+				found := false
+				for _, item := range dismissed {
+					if item == id {
+						found = true
+						break
+					}
+				}
+				if !found {
+					dismissed = append(dismissed, id)
+				}
+				if len(dismissed) > 512 {
+					dismissed = dismissed[len(dismissed)-512:]
+				}
+				current["dismissedJobIDs"] = dismissed
+			}
+		default:
+			current[k] = v
+		}
+	}
 }
 
 func (s *Server) saveBundleStatePatch(bundleRoot string, patch map[string]any, verify func() error) (map[string]any, error) {
-	statePath := filepath.Join(bundleRoot, bundleStateFileName)
+	canonicalRoot, err := confined.CanonicalRoot(bundleRoot)
+	if err != nil {
+		return nil, mapBundleStateError(err)
+	}
+	// Pre-check that state.json is NOT a symlink or non-regular file BEFORE calling WithSettingsFileLock,
+	// so locking never resolves or creates a lock file outside canonicalRoot.
+	if preMeta, serr := confined.StatInDirNoFollow(canonicalRoot, bundleStateFileName); serr == nil {
+		if preMeta.IsSymlink {
+			return nil, mapBundleStateError(confined.ErrSymlink)
+		}
+		if !preMeta.IsRegular {
+			return nil, mapBundleStateError(confined.ErrNotRegular)
+		}
+	} else if !errors.Is(serr, os.ErrNotExist) {
+		return nil, mapBundleStateError(serr)
+	}
+
+	s.admittedStateWritesWg.Add(1)
+	defer s.admittedStateWritesWg.Done()
+
+	statePath := filepath.Join(canonicalRoot, bundleStateFileName)
 	var result map[string]any
-	err := auth.WithSettingsFileLock(statePath, func(target string) error {
+	err = auth.WithSettingsFileLock(statePath, func(target string) error {
+		if filepath.Clean(target) != filepath.Clean(statePath) {
+			return mapBundleStateError(confined.ErrSymlink)
+		}
 		if verify != nil {
 			if err := verify(); err != nil {
 				return err
 			}
 		}
-		current := s.readBundleState(bundleRoot)
-		for k, v := range patch {
-			current[k] = v
+		// Re-verify no symlink was raced into place after lock acquisition.
+		if meta, serr := confined.StatInDirNoFollow(canonicalRoot, bundleStateFileName); serr == nil {
+			if meta.IsSymlink {
+				return mapBundleStateError(confined.ErrSymlink)
+			}
+			if !meta.IsRegular {
+				return mapBundleStateError(confined.ErrNotRegular)
+			}
+		} else if !errors.Is(serr, os.ErrNotExist) {
+			return mapBundleStateError(serr)
 		}
+
+		current, status, rerr := s.readBundleStateConfined(context.Background(), canonicalRoot)
+		if rerr != nil {
+			// Refuse to overwrite on symlink, non-regular, online-only, or IO error.
+			return mapBundleStateError(rerr)
+		}
+		if status == bundleStateMalformed {
+			// Preserve corrupt original before resetting and writing the new state (Classic parity).
+			backupPath, perr := preserveCorruptBundleState(canonicalRoot)
+			if perr != nil {
+				return mapBundleStateError(perr)
+			}
+			if backupPath != "" {
+				s.recordBundleStateWarning(canonicalRoot, fmt.Sprintf("Saved app state could not be read; it was reset and the old file was kept at %s.", backupPath))
+			}
+			current = defaultBundleState()
+		}
+
+		applyBundleStatePatch(current, patch)
 		encoded, err := json.MarshalIndent(current, "", "  ")
 		if err != nil {
 			return err
 		}
-		if err := writeFileAtomic(target, append(encoded, '\n'), 0o600); err != nil {
+		if err := writeFileAtomic(statePath, append(encoded, '\n'), 0o600); err != nil {
 			return err
 		}
 		result = current
@@ -608,10 +1183,6 @@ func (s *Server) saveBundleStatePatch(bundleRoot string, patch map[string]any, v
 
 func (s *Server) handleConfigLoad(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
 	if !s.requireDesktopRoute(w, r, info) {
-		return
-	}
-	if herr := s.assertCurrentBundleGenerationHeader(r); herr != nil {
-		writeHTTPError(w, herr, false)
 		return
 	}
 	var body struct {
@@ -626,19 +1197,27 @@ func (s *Server) handleConfigLoad(w http.ResponseWriter, r *http.Request, info r
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Expected controlID.", Code: "usage"}, false)
 		return
 	}
-	bundleRoot, manifest, _, herr := s.snapshotBundleForRequest()
+	snap, herr := s.snapshotBundleForRequest(r.Context(), r)
 	if herr != nil {
 		writeHTTPError(w, herr, false)
 		return
 	}
-	ctrl, err := runner.FindConfigEditorControl(manifest, body.ControlID)
+	ctrl, err := runner.FindConfigEditorControl(snap.manifest, body.ControlID)
 	if err != nil {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: err.Error(), Code: "not_found"}, false)
 		return
 	}
-	target, herr := resolveClassicConfigPath(ctrl, body.Path, bundleRoot, s.activeWorkspaceDir(), s.cfg.AppSupportDir)
+	target, herr := resolveClassicConfigPath(ctrl, body.Path, snap.bundleRoot, s.activeWorkspaceDir(), s.cfg.AppSupportDir)
 	if herr != nil {
 		writeHTTPError(w, herr, false)
+		return
+	}
+	isOnlineOnly := s.cfg.IsOnlineOnlyPath
+	if isOnlineOnly == nil {
+		isOnlineOnly = dataless.IsOnlineOnlyPath
+	}
+	if err := runner.CheckOnlineOnlyPath(r.Context(), target, snap.bundleRoot, isOnlineOnly); err != nil {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "Settings file is online-only and has not been downloaded locally.", Code: "online_only"}, false)
 		return
 	}
 	doc, err := readConfigTOMLDoc(target)
@@ -671,10 +1250,6 @@ func (s *Server) handleConfigSave(w http.ResponseWriter, r *http.Request, info r
 	if !s.requireDesktopRoute(w, r, info) {
 		return
 	}
-	if herr := s.assertCurrentBundleGenerationHeader(r); herr != nil {
-		writeHTTPError(w, herr, false)
-		return
-	}
 	var body struct {
 		ControlID string         `json:"controlID"`
 		Path      string         `json:"path"`
@@ -688,17 +1263,18 @@ func (s *Server) handleConfigSave(w http.ResponseWriter, r *http.Request, info r
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Expected controlID and values.", Code: "usage"}, false)
 		return
 	}
-	bundleRoot, manifest, _, herr := s.snapshotBundleForRequest()
+	snap, herr := s.snapshotBundleForRequest(r.Context(), r)
 	if herr != nil {
 		writeHTTPError(w, herr, false)
 		return
 	}
-	ctrl, err := runner.FindConfigEditorControl(manifest, body.ControlID)
+	ctrl, err := runner.FindConfigEditorControl(snap.manifest, body.ControlID)
 	if err != nil {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: err.Error(), Code: "not_found"}, false)
 		return
 	}
-	target, herr := resolveClassicConfigPath(ctrl, body.Path, bundleRoot, s.activeWorkspaceDir(), s.cfg.AppSupportDir)
+	wsDir := s.activeWorkspaceDir()
+	target, herr := resolveClassicConfigPath(ctrl, body.Path, snap.bundleRoot, wsDir, s.cfg.AppSupportDir)
 	if herr != nil {
 		writeHTTPError(w, herr, false)
 		return
@@ -724,13 +1300,25 @@ func (s *Server) handleConfigSave(w http.ResponseWriter, r *http.Request, info r
 		}
 		if setting.Kind == "path" {
 			if sv, ok := val.(string); ok {
-				val = runner.ExpandPathTokens(sv, bundleRoot, s.activeWorkspaceDir(), s.cfg.AppSupportDir, target)
+				val = runner.ExpandPathTokens(sv, snap.bundleRoot, wsDir, s.cfg.AppSupportDir, target)
 			}
 		}
 		updates[key] = val
 	}
 
+	isOnlineOnly := s.cfg.IsOnlineOnlyPath
+	if isOnlineOnly == nil {
+		isOnlineOnly = dataless.IsOnlineOnlyPath
+	}
+
 	err = auth.WithSettingsFileLock(target, func(lockedTarget string) error {
+		// Re-authorize the canonical locked target inside the lock in case a symlink changed concurrently.
+		if herr := authorizeCanonicalConfigTarget(ctrl, lockedTarget, snap.bundleRoot, wsDir, s.cfg.AppSupportDir); herr != nil {
+			return herr
+		}
+		if oerr := runner.CheckOnlineOnlyPath(r.Context(), lockedTarget, snap.bundleRoot, isOnlineOnly); oerr != nil {
+			return &auth.HTTPError{Status: http.StatusConflict, Message: "Settings file is online-only and has not been downloaded locally.", Code: "online_only"}
+		}
 		doc, rerr := readConfigTOMLDoc(lockedTarget)
 		if rerr != nil {
 			return &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Refusing to update malformed config file.", Code: "config_read_failed"}
@@ -750,12 +1338,30 @@ func (s *Server) handleConfigSave(w http.ResponseWriter, r *http.Request, info r
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"path":   target,
-		"values": updates,
+		"path":     target,
+		"keyCount": len(updates),
+		"values":   updates,
 	})
 }
 
-func resolveClassicConfigPath(ctrl *runner.ControlSpec, requestedPath, bundleRoot, usersWorkspace, appSupport string) (string, *auth.HTTPError) {
+func isPreviousConfigPath(ctrl *runner.ControlSpec, requested, bundleRoot, usersWorkspace, appSupport string) bool {
+	if ctrl == nil || ctrl.ConfigFile == nil {
+		return false
+	}
+	cleanReq := filepath.Clean(requested)
+	for _, prev := range ctrl.ConfigFile.PreviousPaths {
+		exp := runner.ExpandPathTokens(prev, bundleRoot, usersWorkspace, appSupport, "")
+		if !filepath.IsAbs(exp) {
+			exp = filepath.Join(bundleRoot, exp)
+		}
+		if filepath.Clean(exp) == cleanReq {
+			return true
+		}
+	}
+	return false
+}
+
+func declaredConfigPath(ctrl *runner.ControlSpec, bundleRoot, usersWorkspace, appSupport string) (string, *auth.HTTPError) {
 	if ctrl == nil || ctrl.ConfigFile == nil || strings.TrimSpace(ctrl.ConfigFile.Path) == "" {
 		return "", &auth.HTTPError{Status: http.StatusBadRequest, Message: "Settings editor has no configFile.", Code: "usage"}
 	}
@@ -763,22 +1369,81 @@ func resolveClassicConfigPath(ctrl *runner.ControlSpec, requestedPath, bundleRoo
 	if !filepath.IsAbs(declaredExpanded) {
 		declaredExpanded = filepath.Join(bundleRoot, declaredExpanded)
 	}
+	return filepath.Clean(declaredExpanded), nil
+}
+
+func authorizeCanonicalConfigTarget(ctrl *runner.ControlSpec, canonicalTarget, bundleRoot, usersWorkspace, appSupport string) *auth.HTTPError {
+	declared, herr := declaredConfigPath(ctrl, bundleRoot, usersWorkspace, appSupport)
+	if herr != nil {
+		return herr
+	}
+	declaredCanonical, err := auth.RealPathAllowingMissing(declared)
+	if err != nil {
+		return &auth.HTTPError{Status: http.StatusForbidden, Message: "Could not resolve declared settings file path.", Code: "forbidden"}
+	}
+	cleanTarget := filepath.Clean(canonicalTarget)
+	if cleanTarget == declaredCanonical {
+		return nil
+	}
+	declaredExt := strings.ToLower(filepath.Ext(declared))
+	// Classic parity (paths.ts:248-262): allow NO override for extensionless declarations.
+	if declaredExt == "" {
+		return &auth.HTTPError{
+			Status:  http.StatusForbidden,
+			Message: "Settings file must use the bundle-declared path.",
+			Code:    "forbidden",
+		}
+	}
+	if strings.ToLower(filepath.Ext(cleanTarget)) != declaredExt {
+		return &auth.HTTPError{
+			Status:  http.StatusForbidden,
+			Message: fmt.Sprintf("Settings file must use the %s extension.", declaredExt),
+			Code:    "forbidden",
+		}
+	}
+	return nil
+}
+
+func resolveClassicConfigPath(ctrl *runner.ControlSpec, requestedPath, bundleRoot, usersWorkspace, appSupport string) (string, *auth.HTTPError) {
+	declared, herr := declaredConfigPath(ctrl, bundleRoot, usersWorkspace, appSupport)
+	if herr != nil {
+		return "", herr
+	}
 	if strings.TrimSpace(requestedPath) == "" {
-		return filepath.Clean(declaredExpanded), nil
+		return declared, nil
 	}
 	reqExpanded := runner.ExpandPathTokens(requestedPath, bundleRoot, usersWorkspace, appSupport, "")
 	if !filepath.IsAbs(reqExpanded) {
 		reqExpanded = filepath.Join(bundleRoot, reqExpanded)
 	}
-	// Preserve Node's safety guard: requested config file must share the declared file extension.
-	declaredExt := strings.ToLower(filepath.Ext(declaredExpanded))
-	reqExt := strings.ToLower(filepath.Ext(reqExpanded))
-	if declaredExt != "" && reqExt != declaredExt {
+	reqClean := filepath.Clean(reqExpanded)
+	if reqClean == declared || isPreviousConfigPath(ctrl, reqClean, bundleRoot, usersWorkspace, appSupport) {
+		return declared, nil
+	}
+
+	declaredExt := strings.ToLower(filepath.Ext(declared))
+	// Reject ANY override when declared file has no extension.
+	if declaredExt == "" {
+		return "", &auth.HTTPError{
+			Status:  http.StatusForbidden,
+			Message: "Settings file must use the bundle-declared path.",
+			Code:    "forbidden",
+		}
+	}
+	if strings.ToLower(filepath.Ext(reqClean)) != declaredExt {
 		return "", &auth.HTTPError{
 			Status:  http.StatusForbidden,
 			Message: fmt.Sprintf("Settings file must use the %s extension.", declaredExt),
 			Code:    "forbidden",
 		}
 	}
-	return filepath.Clean(reqExpanded), nil
+	// Authorize the canonical target behind any symlinks BEFORE reading or writing.
+	reqCanonical, err := auth.RealPathAllowingMissing(reqClean)
+	if err != nil {
+		return "", &auth.HTTPError{Status: http.StatusForbidden, Message: "Could not resolve settings file path.", Code: "forbidden"}
+	}
+	if herr := authorizeCanonicalConfigTarget(ctrl, reqCanonical, bundleRoot, usersWorkspace, appSupport); herr != nil {
+		return "", herr
+	}
+	return reqCanonical, nil
 }
