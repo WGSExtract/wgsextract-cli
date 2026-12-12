@@ -16,6 +16,7 @@ import (
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/opener"
 )
 
 const (
@@ -77,6 +78,46 @@ type Config struct {
 	UpstreamResponseHeaderTimeout time.Duration
 	// OnShutdown is invoked asynchronously when POST /api/shutdown is authorized.
 	OnShutdown func()
+	// ViewerFilesEnabled enables GET/HEAD /v1/viewer-file confined byte-range serving.
+	ViewerFilesEnabled bool
+	// ViewerAllowedRoots pins the allowed root directories for /v1/viewer-file (falls back to upstream /v1 allowed_paths when empty).
+	ViewerAllowedRoots []string
+	// WorkspaceDir is the user's WGS Extract workspace directory (containing config.toml).
+	WorkspaceDir string
+	// BundleRoot is the active bundle directory for /api/open-bundle-workspace and relative result paths.
+	BundleRoot string
+	// AppSupportDir is the app support directory included in /api/storage/summary.
+	AppSupportDir string
+	// AppSettingsFilePath is the optional JSON file storing UI preference and network settings.
+	AppSettingsFilePath string
+	// AppVersion and CLIVersion are optional version strings reported by /api/next/settings.
+	AppVersion string
+	CLIVersion string
+	// OpenerLauncher overrides OS process launching for detached open/reveal routes (useful in tests).
+	OpenerLauncher opener.LaunchFunc
+	// EffectiveNetworkMode optionally overrides the effective network mode ("off", "low", "full") for guarded reruns.
+	EffectiveNetworkMode func() string
+	// ToolsInventoryProvider optionally supplies tool inventory data for POST /api/next/tools.
+	ToolsInventoryProvider func(ctx context.Context, diagnostics bool) (map[string]any, error)
+	// StorageClassifier optionally classifies storage paths ("", "cloud", "network") for POST /api/next/settings/storage.
+	StorageClassifier func(ctx context.Context, paths []string) ([]string, error)
+	// JobServerLifecycle optionally controls restarting the running local job server when
+	// Settings adds/removes allowed folders or applies pending restarts.
+	JobServerLifecycle *JobServerLifecycle
+	// IsOnlineOnlyPath optionally overrides platform cloud-offline metadata inspection (useful in tests).
+	IsOnlineOnlyPath func(ctx context.Context, filePath string) (bool, error)
+}
+
+// JobServerLifecycle controls stopping and restarting the local upstream job server
+// when Settings changes allowed folders or destructive-removal permissions.
+type JobServerLifecycle struct {
+	// Stop stops the active job server instance.
+	Stop func(ctx context.Context) error
+	// Start launches a replacement job server using the updated config.toml and returns
+	// its loopback URL, bearer token, and whether destructive removals are active.
+	Start func(ctx context.Context) (upstream *url.URL, token string, destructiveAllowed bool, err error)
+	// ActiveDestructiveAllowed optionally reports whether the initial job server allows removals.
+	ActiveDestructiveAllowed *bool
 }
 
 type workspaceSnapshot struct {
@@ -156,9 +197,26 @@ type Server struct {
 
 	listenPort atomic.Int64
 
-	remoteTransitionMu sync.Mutex
-	inMemoryRemoteMu   sync.RWMutex
-	inMemoryRemote     auth.RemoteAccessConfig
+	remoteTransitionMu  sync.Mutex
+	inMemoryRemoteMu    sync.RWMutex
+	inMemoryRemote      auth.RemoteAccessConfig
+	appSettingsMu       sync.RWMutex
+	inMemoryAppSettings map[string]any
+
+	resultPaths       *opener.ResultPaths
+	rerunApprovals    *rerunApprovalStore
+	pinnedViewerRoots []pinnedRoot
+
+	jobRestartMu             sync.Mutex
+	restartStateMu           sync.RWMutex
+	rootsRestartRequired     bool
+	rootsRestartFailed       bool
+	removalsRestartRequired  bool
+	activeDestructiveAllowed *bool
+
+	resultReadersMu   sync.Mutex
+	resultReadersCond *sync.Cond
+	resultReaders     map[uint64]int
 
 	workspaceMu sync.RWMutex
 	workspace   workspaceSnapshot
@@ -285,6 +343,11 @@ func New(cfg Config) (*Server, error) {
 			PasswordHash: cfg.RemotePasswordHash,
 			RemotePort:   cfg.RemotePort,
 		},
+		inMemoryAppSettings: make(map[string]any),
+		resultPaths:         opener.NewResultPaths(),
+		rerunApprovals:      newRerunApprovalStore(nil),
+		pinnedViewerRoots:   pinAllowedRoots(cfg.ViewerAllowedRoots),
+		resultReaders:       make(map[uint64]int),
 		workspace: workspaceSnapshot{
 			upstream:      validatedUpstream,
 			upstreamToken: upstreamToken,
@@ -293,6 +356,11 @@ func New(cfg Config) (*Server, error) {
 			cancel:        wsCancel,
 			admissionGate: make(chan struct{}, 1),
 		},
+	}
+	s.resultReadersCond = sync.NewCond(&s.resultReadersMu)
+	if cfg.JobServerLifecycle != nil && cfg.JobServerLifecycle.ActiveDestructiveAllowed != nil {
+		v := *cfg.JobServerLifecycle.ActiveDestructiveAllowed
+		s.activeDestructiveAllowed = &v
 	}
 	s.listenPort.Store(int64(cfg.ListenPort))
 	s.remoteListener = NewRemoteListener(RemoteListenerOptions{
@@ -382,6 +450,106 @@ func (s *Server) snapshotWorkspace() workspaceSnapshot {
 	return snap
 }
 
+func (s *Server) currentWorkspaceGen() uint64 {
+	s.workspaceMu.RLock()
+	gen := s.workspace.generation
+	s.workspaceMu.RUnlock()
+	return gen
+}
+
+func (s *Server) isCurrentWorkspace(gen uint64) bool {
+	return s.currentWorkspaceGen() == gen
+}
+
+func (s *Server) swapWorkspaceIfGeneration(expectedGen uint64, newUpstream *url.URL, newUpstreamToken string, cancelExistingStreams bool) (uint64, bool, error) {
+	var validated *url.URL
+	token := strings.TrimSpace(newUpstreamToken)
+	if newUpstream != nil {
+		u, err := ValidateLocalJobServerURL(newUpstream)
+		if err != nil {
+			return 0, false, fmt.Errorf("invalid upstream URL: %w", err)
+		}
+		if token == "" {
+			return 0, false, errors.New("upstream bearer token is required when upstream URL is configured")
+		}
+		validated = u
+	}
+
+	s.workspaceMu.Lock()
+	if s.workspace.generation != expectedGen {
+		s.workspaceMu.Unlock()
+		return 0, false, nil
+	}
+	prevCancel := s.workspace.cancel
+	wsCtx, wsCancel := context.WithCancel(s.serverCtx)
+	s.workspace = workspaceSnapshot{
+		upstream:      validated,
+		upstreamToken: token,
+		generation:    s.workspace.generation + 1,
+		ctx:           wsCtx,
+		cancel:        wsCancel,
+		admissionGate: make(chan struct{}, 1),
+	}
+	gen := s.workspace.generation
+	s.workspaceMu.Unlock()
+
+	if cancelExistingStreams && prevCancel != nil {
+		prevCancel()
+	}
+	return gen, true, nil
+}
+
+func (s *Server) acquireResultReader(gen uint64) func() {
+	s.resultReadersMu.Lock()
+	s.resultReaders[gen]++
+	s.resultReadersMu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			s.resultReadersMu.Lock()
+			if s.resultReaders[gen] <= 1 {
+				delete(s.resultReaders, gen)
+			} else {
+				s.resultReaders[gen]--
+			}
+			s.resultReadersCond.Broadcast()
+			s.resultReadersMu.Unlock()
+		})
+	}
+}
+
+func (s *Server) waitForResultReaders(ctx context.Context, gen uint64, timeout time.Duration) bool {
+	if timeout <= 0 {
+		timeout = 2 * time.Second
+	}
+	deadline := time.Now().Add(timeout)
+	done := make(chan struct{})
+	go func() {
+		timer := time.NewTimer(timeout)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+		case <-done:
+			return
+		}
+		s.resultReadersMu.Lock()
+		s.resultReadersCond.Broadcast()
+		s.resultReadersMu.Unlock()
+	}()
+	defer close(done)
+
+	s.resultReadersMu.Lock()
+	defer s.resultReadersMu.Unlock()
+	for s.resultReaders[gen] > 0 {
+		if ctx.Err() != nil || !time.Now().Before(deadline) {
+			return false
+		}
+		s.resultReadersCond.Wait()
+	}
+	return true
+}
+
 // Handler returns the root http.Handler used by both the desktop and optional remote listeners.
 func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(s.serveHTTP)
@@ -464,6 +632,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		APIToken:               s.cfg.APIToken,
 		ListenPort:             listenPort,
 		Hostnames:              hostnames,
+		AllowNavigation:        func() bool { return localDesktop && s.hasFileNavigationGrant(r, pathname, "") },
 		AllowPublicAuth:        allowPublicAuth,
 		RemoteSession:          remoteSession,
 		RemoteAccessSuppressed: suppressed,
@@ -514,6 +683,28 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		s.handlePathPick(w, req, authInfo)
 	case method == http.MethodPost && pathname == "/api/shutdown":
 		s.handleShutdown(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/result/open":
+		s.handleResultOpen(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/open-bundle-workspace":
+		s.handleOpenBundleWorkspace(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/next/settings":
+		s.handleNextSettings(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/next/settings/save":
+		s.handleNextSettingsSave(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/next/settings/allowed-roots":
+		s.handleNextAllowedRoots(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/next/tools":
+		s.handleNextTools(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/ui-preference":
+		s.handleUIPreference(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/storage/summary":
+		s.handleStorageSummary(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/next/settings/storage":
+		s.handleNextStorage(w, req, authInfo)
+	case isNextFilesRoute(pathname):
+		s.handleNextFiles(w, req, authInfo)
+	case isNextJobRoute(pathname):
+		s.handleNextJobs(w, req, authInfo)
 	case jobServerReq:
 		s.handleV1Proxy(w, req, authInfo)
 	case isNextProxyPath(pathname):
@@ -543,7 +734,16 @@ func isKnownPostRoute(pathname string) bool {
 		"/api/remote-access/config",
 		"/api/remote-access/sessions/revoke",
 		"/api/path/pick",
-		"/api/shutdown":
+		"/api/shutdown",
+		"/api/result/open",
+		"/api/open-bundle-workspace",
+		"/api/next/settings",
+		"/api/next/settings/save",
+		"/api/next/settings/allowed-roots",
+		"/api/next/tools",
+		"/api/ui-preference",
+		"/api/storage/summary",
+		"/api/next/settings/storage":
 		return true
 	default:
 		return false

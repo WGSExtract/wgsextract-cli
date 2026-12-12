@@ -1,0 +1,219 @@
+package server
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/url"
+	"path/filepath"
+	"strings"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+)
+
+const maxUpstreamJSONBytes = 16 << 20 // 16 MiB matching tool-bridge.ts
+
+var allowedBrowsePickerParams = map[string]struct{}{
+	"root":   {},
+	"path":   {},
+	"picker": {},
+	"files":  {},
+}
+
+func validateAllowedQueryParams(rawQuery string, allowed map[string]struct{}) (url.Values, *auth.HTTPError) {
+	parsed, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return nil, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Unexpected or repeated tool parameter.", Code: "usage"}
+	}
+	for key, vals := range parsed {
+		if _, ok := allowed[key]; !ok || len(vals) != 1 || len(vals[0]) > 4096 {
+			return nil, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Unexpected or repeated tool parameter.", Code: "usage"}
+		}
+	}
+	return parsed, nil
+}
+
+func (s *Server) readUpstreamJSON(ctx context.Context, upstreamPath, upstreamQuery string, dst any) *auth.HTTPError {
+	ws := s.snapshotWorkspace()
+	return s.readUpstreamJSONWithSnapshot(ctx, ws, upstreamPath, upstreamQuery, dst)
+}
+
+func (s *Server) readUpstreamJSONWithSnapshot(ctx context.Context, ws workspaceSnapshot, upstreamPath, upstreamQuery string, dst any) *auth.HTTPError {
+	if ws.upstream == nil || ws.upstreamToken == "" {
+		return &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Upstream job server unavailable.", Code: "upstream_unavailable"}
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, s.cfg.UpstreamResponseHeaderTimeout)
+	defer cancel()
+	stopWatch := context.AfterFunc(ws.ctx, cancel)
+	defer stopWatch()
+
+	targetURL := url.URL{
+		Scheme:   ws.upstream.Scheme,
+		Host:     ws.upstream.Host,
+		Path:     upstreamPath,
+		RawQuery: upstreamQuery,
+	}
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, targetURL.String(), nil)
+	if err != nil {
+		return &auth.HTTPError{Status: http.StatusBadGateway, Message: "Could not read the local job server.", Code: "upstream_proxy_error"}
+	}
+	req.Header.Set("Authorization", "Bearer "+ws.upstreamToken)
+
+	resp, err := s.upstreamClient.Do(req)
+	if err != nil {
+		return &auth.HTTPError{Status: http.StatusBadGateway, Message: "Could not read the local job server.", Code: "upstream_proxy_error"}
+	}
+	defer resp.Body.Close()
+
+	ct := normalizeMediaType(resp.Header.Get("Content-Type"))
+	if resp.StatusCode != http.StatusOK || ct != "application/json" {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+		status := http.StatusBadGateway
+		if resp.StatusCode >= 400 && resp.StatusCode < 500 {
+			status = resp.StatusCode
+		}
+		return &auth.HTTPError{Status: status, Message: "Could not read the local selection or job receipt.", Code: "upstream_proxy_error"}
+	}
+
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxUpstreamJSONBytes+1))
+	if err != nil {
+		return &auth.HTTPError{Status: http.StatusBadGateway, Message: "Could not read the local job server.", Code: "upstream_proxy_error"}
+	}
+	if int64(len(data)) > maxUpstreamJSONBytes {
+		return &auth.HTTPError{Status: http.StatusBadGateway, Message: "The local job server response is too large.", Code: "upstream_proxy_error"}
+	}
+	if err := json.Unmarshal(data, dst); err != nil {
+		return &auth.HTTPError{Status: http.StatusBadGateway, Message: "The local job server returned an invalid response.", Code: "upstream_proxy_error"}
+	}
+	return nil
+}
+
+func (s *Server) fetchUpstreamAllowedPaths(ctx context.Context) ([]string, *auth.HTTPError) {
+	ws := s.snapshotWorkspace()
+	return s.fetchUpstreamAllowedPathsWithSnapshot(ctx, ws)
+}
+
+func (s *Server) fetchUpstreamAllowedPathsWithSnapshot(ctx context.Context, ws workspaceSnapshot) ([]string, *auth.HTTPError) {
+	var discovery struct {
+		AllowedPaths []any `json:"allowed_paths"`
+	}
+	if herr := s.readUpstreamJSONWithSnapshot(ctx, ws, "/v1", "", &discovery); herr != nil {
+		return nil, herr
+	}
+	if discovery.AllowedPaths == nil {
+		return nil, &auth.HTTPError{Status: http.StatusBadGateway, Message: "The job server did not report its allowed folders.", Code: "upstream_proxy_error"}
+	}
+	roots := make([]string, 0, len(discovery.AllowedPaths))
+	for _, raw := range discovery.AllowedPaths {
+		if p, ok := raw.(string); ok && isLocalAbsolutePath(p) {
+			roots = append(roots, p)
+		}
+	}
+	return roots, nil
+}
+
+func resolveBrowsePathFromRoots(allowedRoots []string, rootID, rel string) (string, bool) {
+	rootByID := make(map[string]string, len(allowedRoots))
+	for _, root := range allowedRoots {
+		sum := sha256.Sum256([]byte(root))
+		rootByID[hex.EncodeToString(sum[:])] = root
+	}
+	root, ok := rootByID[rootID]
+	if !ok {
+		return "", false
+	}
+	var parts []string
+	if rel != "" {
+		parts = strings.Split(rel, "/")
+	}
+	for _, part := range parts {
+		if part == "" || part == "." || part == ".." || strings.ContainsAny(part, "\\:\x00") {
+			return "", false
+		}
+	}
+	resolved := filepath.Join(append([]string{root}, parts...)...)
+	if !pathSameOrInsideRoot(root, resolved) {
+		return "", false
+	}
+	return resolved, true
+}
+
+type browseEntry struct {
+	Root     string `json:"root"`
+	Path     string `json:"path"`
+	Name     string `json:"name"`
+	Kind     string `json:"kind"`
+	Absolute string `json:"absolute,omitempty"`
+}
+
+func (s *Server) handleV1BrowsePicker(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
+	if !auth.IsLocalDesktopRequest(r, info.listenPort) || !info.desktopAuthenticated {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: "The desktop job bridge is only available on loopback.", Code: "bad_host"}, true)
+		return
+	}
+	if r.Method != http.MethodGet {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "No matching desktop job route.", Code: "not_found"}, true)
+		return
+	}
+	if hasRequestBody(r) {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "This route does not accept a request body.", Code: "bad_length"}, true)
+		return
+	}
+
+	q, herr := validateAllowedQueryParams(r.URL.RawQuery, allowedBrowsePickerParams)
+	if herr != nil {
+		writeHTTPError(w, herr, true)
+		return
+	}
+	if q.Get("picker") != "1" || (q.Has("files") && q.Get("files") != "all") {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Unknown picker mode.", Code: "usage"}, true)
+		return
+	}
+
+	rootID := q.Get("root")
+	relative := q.Get("path")
+	browseQ := url.Values{
+		"root": {rootID},
+		"path": {relative},
+	}
+	if q.Has("files") {
+		browseQ.Set("files", "all")
+	}
+
+	ws := s.snapshotWorkspace()
+	var listing struct {
+		Entries   []browseEntry `json:"entries"`
+		Truncated bool          `json:"truncated"`
+	}
+	if herr := s.readUpstreamJSONWithSnapshot(r.Context(), ws, "/v1/browse", browseQ.Encode(), &listing); herr != nil {
+		writeHTTPError(w, herr, true)
+		return
+	}
+	allowedRoots, herr := s.fetchUpstreamAllowedPathsWithSnapshot(r.Context(), ws)
+	if herr != nil {
+		writeHTTPError(w, herr, true)
+		return
+	}
+
+	outEntries := make([]browseEntry, 0, len(listing.Entries))
+	for _, entry := range listing.Entries {
+		if abs, ok := resolveBrowsePathFromRoots(allowedRoots, entry.Root, entry.Path); ok {
+			entry.Absolute = abs
+			outEntries = append(outEntries, entry)
+		}
+	}
+
+	payload := map[string]any{
+		"entries":   outEntries,
+		"truncated": listing.Truncated,
+	}
+	if rootID != "" {
+		if folder, ok := resolveBrowsePathFromRoots(allowedRoots, rootID, relative); ok {
+			payload["folder"] = folder
+		}
+	}
+	writeJSON(w, http.StatusOK, payload)
+}

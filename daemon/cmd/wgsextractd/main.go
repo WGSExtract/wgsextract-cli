@@ -109,7 +109,11 @@ func runServe(args []string) error {
 	sessionsFile := fs.String("sessions-file", "", "path to remote-sessions.json for persistent sessions")
 	remoteBind := fs.String("remote-bind", "", "optional comma-separated bind addresses for the remote listener")
 	pickerPortFlag := fs.Int("picker-port", 0, "Tauri native picker loopback port (overrides GFC_NATIVE_PICKER_PORT)")
-	_ = fs.String("bundle", "", "bundle path (accepted for Tauri launch CLI compatibility)")
+	bundleRoot := fs.String("bundle", "", "bundle root directory (accepted for Tauri launch CLI compatibility)")
+	workspaceDir := fs.String("workspace-dir", "", "user WGS Extract workspace directory containing config.toml")
+	appSupportDir := fs.String("app-support-dir", "", "application support directory for storage summaries")
+	appSettingsFile := fs.String("app-settings-file", "", "JSON file storing UI preference and network settings")
+	viewerFiles := fs.Bool("viewer-files", false, "enable confined /v1/viewer-file byte-range serving")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -174,6 +178,11 @@ func runServe(args []string) error {
 		WildcardHost:               *host == "0.0.0.0" || *host == "::",
 		RemoteBindHosts:            remoteBindHosts,
 		OnShutdown:                 triggerShutdown,
+		ViewerFilesEnabled:         *viewerFiles,
+		WorkspaceDir:               *workspaceDir,
+		BundleRoot:                 *bundleRoot,
+		AppSupportDir:              *appSupportDir,
+		AppSettingsFilePath:        *appSettingsFile,
 	})
 	if err != nil {
 		return err

@@ -63,7 +63,13 @@ func (s *Server) preferNextUI() bool {
 	case "next":
 		return true
 	default:
-		return !s.hasClassicIndex() || s.cfg.UIOverride == ""
+		if !s.hasClassicIndex() {
+			return true
+		}
+		if savedUI, _ := s.readAppSettingsMap()["ui"].(string); savedUI == "classic" {
+			return false
+		}
+		return true
 	}
 }
 
