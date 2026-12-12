@@ -209,13 +209,35 @@ def _reference_record_matches(entry: object, target: Path, expected_fp: str) -> 
     return fp == expected_fp
 
 
-def _manifest_matches_source(
+def _manifest_lists_artifact(outputs: list[object], target_resolved: str) -> bool:
+    """True when any output entry in ``outputs`` points to ``target_resolved``."""
+    for entry in outputs:
+        if not isinstance(entry, dict):
+            continue
+        raw_path = entry.get("path")
+        if not isinstance(raw_path, str):
+            continue
+        try:
+            if str(Path(raw_path).resolve()) == target_resolved:
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _manifest_status_for_source(
     artifact: Path, source: Path, *, ref: Path | None = None
-) -> bool:
-    """True when ``artifact`` has a successful result manifest in its
-    ``manifests/`` folder whose recorded output matches ``artifact``, whose
-    recorded inputs match ``source``, and (when ``ref`` is given) whose
-    ``provenance.reference`` matches ``ref``'s path and fingerprint."""
+) -> str:
+    """Return ``"match"``, ``"mismatch"``, or ``"untracked"`` for ``artifact``.
+
+    - ``"match"``: a successful manifest in ``manifests/`` records ``artifact``
+      (matching path, size, mtime, fingerprint), ``source``, and (when given)
+      ``provenance.reference`` for ``ref``.
+    - ``"untracked"``: paths are within ``read_scope`` and no manifest in
+      ``manifests/`` records ``artifact`` as an output.
+    - ``"mismatch"``: paths fall outside ``read_scope``, cannot be fingerprinted,
+      or at least one manifest records ``artifact`` without matching ``source``/``ref``.
+    """
     import json
 
     from wgsextract_cli.core import read_scope
@@ -223,18 +245,21 @@ def _manifest_matches_source(
     from wgsextract_cli.core.results import MANIFEST_SUFFIX, MANIFESTS_DIR
 
     if not read_scope.may_follow(artifact) or not read_scope.may_follow(source):
-        return False
+        return "mismatch"
     if ref is not None and not read_scope.may_follow(ref):
-        return False
+        return "mismatch"
     manifests_dir = artifact.parent / MANIFESTS_DIR
-    if not read_scope.may_follow(manifests_dir) or not manifests_dir.is_dir():
-        return False
+    if not read_scope.may_follow(manifests_dir):
+        return "mismatch"
+    if not manifests_dir.is_dir():
+        return "untracked"
     try:
+        target_resolved = str(artifact.resolve())
         art_desc = FileRecord.describe(artifact, role="output")
         src_desc = FileRecord.describe(source, role="input")
         ref_desc = FileRecord.describe(ref, role="reference") if ref else None
     except OSError:
-        return False
+        return "mismatch"
     if (
         not art_desc.exists
         or art_desc.fingerprint is None
@@ -245,7 +270,7 @@ def _manifest_matches_source(
             and (not ref_desc.exists or ref_desc.fingerprint is None)
         )
     ):
-        return False
+        return "mismatch"
     candidates: list[tuple[float, Path]] = []
     for manifest in manifests_dir.glob(f"*{MANIFEST_SUFFIX}"):
         if not read_scope.may_follow(manifest):
@@ -256,14 +281,21 @@ def _manifest_matches_source(
             continue
         candidates.append((mtime, manifest))
     candidates.sort(key=lambda item: item[0], reverse=True)
+    tracked = False
     for _, manifest in candidates:
         try:
             doc = json.loads(manifest.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, ValueError):
             continue
-        if not isinstance(doc, dict) or doc.get("status") != "ok":
+        if not isinstance(doc, dict):
             continue
         outputs = doc.get("outputs")
+        if isinstance(outputs, list) and _manifest_lists_artifact(
+            outputs, target_resolved
+        ):
+            tracked = True
+        if doc.get("status") != "ok":
+            continue
         inputs = doc.get("inputs")
         if not isinstance(outputs, list) or not isinstance(inputs, list):
             continue
@@ -282,8 +314,18 @@ def _manifest_matches_source(
             )
             if not _reference_record_matches(ref_entry, ref, ref_desc.fingerprint):
                 continue
-        return True
-    return False
+        return "match"
+    return "mismatch" if tracked else "untracked"
+
+
+def _manifest_matches_source(
+    artifact: Path, source: Path, *, ref: Path | None = None
+) -> bool:
+    """True when ``artifact`` has a successful result manifest in its
+    ``manifests/`` folder whose recorded output matches ``artifact``, whose
+    recorded inputs match ``source``, and (when ``ref`` is given) whose
+    ``provenance.reference`` matches ``ref``'s path and fingerprint."""
+    return _manifest_status_for_source(artifact, source, ref=ref) == "match"
 
 
 def _cached_gvcf_valid(
@@ -300,7 +342,9 @@ def _cached_gvcf_valid(
     if not candidate.is_file() or candidate.stat().st_size <= 0:
         return False
     source = Path(params.input)
-    if source.is_file() and candidate.stat().st_mtime < source.stat().st_mtime:
+    if source.is_file() and int(candidate.stat().st_mtime) < int(
+        source.stat().st_mtime
+    ):
         return False
     if not _manifest_matches_source(candidate, source, ref=Path(ref)):
         return False

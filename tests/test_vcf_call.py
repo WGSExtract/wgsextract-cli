@@ -201,7 +201,9 @@ def test_merge_leaves_only_the_merged_vcf(tmp_path, small_sample, _plain_records
         "chr1",
         "chr2",
     }
-    _plain_records_cache[("--merge",)] = _read_vcf_records(tmp_path / "variants.vcf.gz")
+    _plain_records_cache[("--merge",)] = _read_vcf_records(
+        tmp_path / "sample_snp.indel.vcf.gz"
+    )
 
 
 @needs_htslib
@@ -216,7 +218,7 @@ def test_gvcf_replaces_the_snp_and_indel_vcfs(
         "chr2",
     }
     _plain_records_cache[("--reference-evidence", "gvcf")] = _read_vcf_records(
-        tmp_path / "bcftools.g.vcf.gz"
+        tmp_path / "sample_snp.indel.g.vcf.gz"
     )
 
 
