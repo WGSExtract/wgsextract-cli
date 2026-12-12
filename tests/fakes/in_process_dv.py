@@ -30,6 +30,15 @@ import pytest
 
 from tests.fakes.deepvariant import FakeDeepVariant
 from tests.fakes.docker import FakeDocker
+from tests.fakes.in_process_callers import (
+    _BCFTOOLS,
+    _CompletedProcess,
+    _is_bgzip_pipe_cmd,
+    _is_vcf_alleles_cmd,
+    _ThreadedBgzipProcess,
+    _ThreadedVcfAllelesProcess,
+    _try_cached_samtools_header,
+)
 from tests.fakes.in_process_dv_tools import (
     can_run_dv_command,
     map_container_command,
@@ -684,6 +693,31 @@ def enable_in_process_dv(
                 kwargs,
                 lambda: _run_fake_nvidia_smi(gpus_path, tokens[1:]),
             )
+        if (
+            _is_vcf_alleles_cmd(tokens)
+            and kwargs.get("stdout") not in (None, subprocess.DEVNULL)
+            and shutil.which("bcftools") == _BCFTOOLS
+        ):
+            return _ThreadedVcfAllelesProcess(
+                tokens,
+                stdin=kwargs.get("stdin"),
+                stdout=kwargs.get("stdout"),
+                stderr=kwargs.get("stderr"),
+            )
+        if (
+            _is_bgzip_pipe_cmd(tokens, env)
+            and kwargs.get("stdin") not in (None, subprocess.DEVNULL)
+            and kwargs.get("stdout") not in (None, subprocess.DEVNULL)
+        ):
+            return _ThreadedBgzipProcess(
+                tokens,
+                stdin=kwargs.get("stdin"),
+                stdout=kwargs.get("stdout"),
+                stderr=kwargs.get("stderr"),
+            )
+        cached_header = _try_cached_samtools_header(tokens, kwargs)
+        if cached_header is not None:
+            return cached_header
         return orig_spawn(
             self, key, command, new_group=new_group, factory=factory, **kwargs
         )
@@ -691,7 +725,15 @@ def enable_in_process_dv(
     def patched_terminate_trees(processes: Sequence[Any]) -> None:
         real = []
         for proc in processes:
-            if isinstance(proc, _FakeProcess):
+            if isinstance(
+                proc,
+                (
+                    _FakeProcess,
+                    _CompletedProcess,
+                    _ThreadedVcfAllelesProcess,
+                    _ThreadedBgzipProcess,
+                ),
+            ):
                 proc.terminate()
             else:
                 real.append(proc)

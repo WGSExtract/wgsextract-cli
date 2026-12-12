@@ -20,11 +20,13 @@ import re
 import shlex
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import threading
 import time
 import traceback
+import zlib
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from pathlib import Path
@@ -48,10 +50,18 @@ _FILE_SHA256_CACHE: dict[tuple[str, int, int], bytes] = {}
 _MPILEUP_CALL_CACHE: dict[tuple[bytes, bytes, str, str], bytes] = {}
 _DEPTH_CACHE: dict[tuple[bytes, str], str] = {}
 _IDXSTATS_CACHE: dict[bytes, list[str]] = {}
+_SAMTOOLS_HEADER_CACHE: dict[tuple[bytes, bytes, bool], tuple[str, str]] = {}
 _BGZIP = shutil.which("bgzip") or "bgzip"
 _TABIX = shutil.which("tabix") or "tabix"
 _BCFTOOLS = shutil.which("bcftools") or "bcftools"
 _SAMTOOLS = shutil.which("samtools") or "samtools"
+_BGZIP_RESOLVED = Path(_BGZIP).resolve() if shutil.which("bgzip") else None
+_SAMTOOLS_RESOLVED = Path(_SAMTOOLS).resolve() if shutil.which("samtools") else None
+_BGZF_EOF = (
+    b"\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00BC\x02\x00"
+    b"\x1b\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+)
+_BGZF_MAX_BLOCK = 65_280
 
 
 class _ScriptExit(BaseException):
@@ -1402,6 +1412,223 @@ def _is_vcf_alleles_cmd(cmd: list[str]) -> bool:
         return False
 
 
+def _bgzf_block(data: bytes) -> bytes:
+    compressor = zlib.compressobj(6, zlib.DEFLATED, -zlib.MAX_WBITS)
+    compressed = compressor.compress(data) + compressor.flush()
+    bsize = 18 + len(compressed) + 8 - 1
+    header = (
+        b"\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00BC\x02\x00"
+        + struct.pack("<H", bsize)
+    )
+    trailer = struct.pack("<II", zlib.crc32(data) & 0xFFFFFFFF, len(data) & 0xFFFFFFFF)
+    return header + compressed + trailer
+
+
+def _is_bgzip_pipe_cmd(cmd: list[str], env: Mapping[str, str] | None) -> bool:
+    if len(cmd) < 2 or _BGZIP_RESOLVED is None:
+        return False
+    resolved = _resolve_executable(cmd[0], env)
+    if resolved is None or resolved != _BGZIP_RESOLVED:
+        return False
+    seen_c = False
+    i = 1
+    while i < len(cmd):
+        arg = cmd[i]
+        if arg == "-c":
+            seen_c = True
+            i += 1
+        elif arg in ("-@", "--threads") and i + 1 < len(cmd) and cmd[i + 1].isdigit():
+            i += 2
+        else:
+            return False
+    return seen_c
+
+
+class _ThreadedBgzipProcess:
+    """In-process RFC 1952 BGZF compressor for `bgzip [-@ N] -c` pipeline stages."""
+
+    def __init__(
+        self,
+        cmd: list[str],
+        *,
+        stdin: Any,
+        stdout: Any,
+        stderr: Any,
+    ) -> None:
+        self.args = cmd
+        self.pid = 0
+        self.returncode: int | None = None
+        self.stdin: Any = None
+        self.stderr: Any = None
+        self._done = threading.Event()
+
+        if stdin == subprocess.PIPE:
+            in_fd, in_w_fd = os.pipe()
+            self.stdin = os.fdopen(in_w_fd, "wb")
+        else:
+            raw_in_fd = stdin if isinstance(stdin, int) else stdin.fileno()
+            in_fd = os.dup(raw_in_fd)
+
+        out_w_fd: int | None = None
+        if stdout == subprocess.PIPE:
+            r_fd, out_w_fd = os.pipe()
+            self.stdout: Any = os.fdopen(r_fd, "rb")
+        elif isinstance(stdout, int):
+            out_w_fd = os.dup(stdout)
+            self.stdout = None
+        elif stdout is not None and hasattr(stdout, "fileno"):
+            out_w_fd = os.dup(stdout.fileno())
+            self.stdout = None
+        else:
+            self.stdout = None
+
+        err_fd: int | None = None
+        if isinstance(stderr, int):
+            err_fd = os.dup(stderr)
+        elif stderr not in (None, subprocess.PIPE, subprocess.DEVNULL) and hasattr(
+            stderr, "fileno"
+        ):
+            err_fd = os.dup(stderr.fileno())
+
+        def _worker() -> None:
+            rc = 0
+            try:
+                assert out_w_fd is not None
+                with os.fdopen(in_fd, "rb") as src, os.fdopen(out_w_fd, "wb") as sink:
+                    while True:
+                        chunk = src.read(_BGZF_MAX_BLOCK)
+                        if not chunk:
+                            break
+                        sink.write(_bgzf_block(chunk))
+                    sink.write(_BGZF_EOF)
+            except BrokenPipeError:
+                rc = 141
+            except Exception:
+                rc = 1
+                if err_fd is not None:
+                    with suppress(OSError):
+                        _write_all_fd(err_fd, traceback.format_exc().encode("utf-8"))
+            finally:
+                if err_fd is not None:
+                    with suppress(OSError):
+                        os.close(err_fd)
+                self.returncode = rc
+                self._done.set()
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def poll(self) -> int | None:
+        return self.returncode
+
+    def _internal_poll(self, *_args: Any, **_kwargs: Any) -> int | None:
+        return self.returncode
+
+    def wait(self, timeout: float | None = None) -> int:
+        if not self._done.wait(timeout):
+            raise subprocess.TimeoutExpired(self.args, timeout or 0)
+        assert self.returncode is not None
+        return self.returncode
+
+    def communicate(
+        self, input: Any = None, timeout: float | None = None
+    ) -> tuple[Any, Any]:
+        del input
+        self.wait(timeout)
+        out = self.stdout.read() if self.stdout is not None else None
+        return out, None
+
+    def terminate(self) -> None:
+        pass
+
+    def kill(self) -> None:
+        pass
+
+    def __enter__(self) -> _ThreadedBgzipProcess:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        if self.stdin is not None:
+            with suppress(OSError):
+                self.stdin.close()
+        if self.stdout is not None:
+            with suppress(OSError):
+                self.stdout.close()
+        self.wait()
+
+
+def _try_cached_samtools_header(
+    cmd: list[str], kwargs: Mapping[str, Any]
+) -> _CompletedProcess | None:
+    """Serve pure `samtools view -H [-T ref] [--no-PG] [--] <path>` from cache."""
+    if len(cmd) < 4 or cmd[1:3] != ["view", "-H"] or _SAMTOOLS_RESOLVED is None:
+        return None
+    if kwargs.get("stdout") != subprocess.PIPE:
+        return None
+    if kwargs.get("stdin") not in (None, subprocess.DEVNULL):
+        return None
+    env = cast(Mapping[str, str] | None, kwargs.get("env"))
+    if _resolve_executable(cmd[0], env) != _SAMTOOLS_RESOLVED:
+        return None
+    no_pg = False
+    ref_arg: str | None = None
+    positional: list[str] = []
+    i = 3
+    end_of_opts = False
+    while i < len(cmd):
+        arg = cmd[i]
+        if not end_of_opts and arg == "--":
+            end_of_opts = True
+            i += 1
+        elif not end_of_opts and arg == "--no-PG":
+            no_pg = True
+            i += 1
+        elif not end_of_opts and arg in ("-T", "--reference") and i + 1 < len(cmd):
+            ref_arg = cmd[i + 1]
+            i += 2
+        elif not end_of_opts and arg.startswith("-"):
+            return None
+        else:
+            positional.append(arg)
+            i += 1
+    if len(positional) != 1:
+        return None
+    cwd = kwargs.get("cwd")
+    base = Path(str(cwd)) if cwd is not None else None
+    aln_path = Path(positional[0])
+    if base is not None and not aln_path.is_absolute():
+        aln_path = base / aln_path
+    ref_path: Path | None = None
+    if ref_arg is not None:
+        ref_path = Path(ref_arg)
+        if base is not None and not ref_path.is_absolute():
+            ref_path = base / ref_path
+    try:
+        aln_sha = _file_sha256(aln_path)
+        ref_sha = _file_sha256(ref_path) if ref_path is not None else b""
+    except OSError:
+        return None
+    key = (aln_sha, ref_sha, no_pg)
+    cached = _SAMTOOLS_HEADER_CACHE.get(key)
+    if cached is not None:
+        out_s, err_s = cached
+        return _build_process(cmd, 0, out_s, err_s, kwargs)
+    res = _REAL_RUN(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        errors="replace",
+        env=dict(env) if env is not None else None,
+        cwd=str(cwd) if cwd is not None else None,
+        check=False,
+    )
+    out_s = res.stdout or ""
+    err_s = res.stderr or ""
+    if res.returncode == 0:
+        _SAMTOOLS_HEADER_CACHE[key] = (out_s, err_s)
+    return _build_process(cmd, res.returncode, out_s, err_s, kwargs)
+
+
 def _run_fake_wgse_clair3(
     script_text: str,
     args: list[str],
@@ -1507,6 +1734,7 @@ def install_in_process_caller_fakes(monkeypatch: pytest.MonkeyPatch) -> None:
     """Run FakeGatk, FakeClair3, FakeParabricks, FakeDocker, fake nvidia-smi,
     fake wgse-clair3, fake pharmcat_pipeline, and pipeline vcf_alleles.py stages
     in-process at ``ProcessRegistry.spawn``."""
+    current_spawn = process_registry.ProcessRegistry.spawn
 
     def spawn(
         self: process_registry.ProcessRegistry,
@@ -1530,6 +1758,24 @@ def install_in_process_caller_fakes(monkeypatch: pytest.MonkeyPatch) -> None:
                         stderr=kwargs.get("stderr"),
                     ),
                 )
+            env = cast(Mapping[str, str] | None, kwargs.get("env"))
+            if (
+                _is_bgzip_pipe_cmd(cmd, env)
+                and kwargs.get("stdin") not in (None, subprocess.DEVNULL)
+                and kwargs.get("stdout") not in (None, subprocess.DEVNULL)
+            ):
+                return cast(
+                    subprocess.Popen[Any],
+                    _ThreadedBgzipProcess(
+                        cmd,
+                        stdin=kwargs.get("stdin"),
+                        stdout=kwargs.get("stdout"),
+                        stderr=kwargs.get("stderr"),
+                    ),
+                )
+            cached_header = _try_cached_samtools_header(cmd, kwargs)
+            if cached_header is not None:
+                return cast(subprocess.Popen[Any], cached_header)
             if (
                 len(cmd) >= 2
                 and cmd[0] == sys.executable
@@ -1544,7 +1790,6 @@ def install_in_process_caller_fakes(monkeypatch: pytest.MonkeyPatch) -> None:
                         subprocess.Popen[Any],
                         _build_process(cmd, code, out_s, err_s, kwargs),
                     )
-            env = cast(Mapping[str, str] | None, kwargs.get("env"))
             resolved = _resolve_executable(cmd[0], env)
             script = _read_tool_script(resolved) if resolved is not None else None
             if resolved is not None and script is not None:
@@ -1597,7 +1842,7 @@ def install_in_process_caller_fakes(monkeypatch: pytest.MonkeyPatch) -> None:
                         subprocess.Popen[Any],
                         _build_process(cmd, code, out_s, err_s, kwargs),
                     )
-        return _REAL_SPAWN(self, key, command, **kwargs)
+        return current_spawn(self, key, command, **kwargs)
 
     monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", spawn)
 
