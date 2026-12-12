@@ -5,9 +5,8 @@ from __future__ import annotations
 import hashlib
 import logging
 from dataclasses import dataclass, field
-from typing import IO
-
-import numpy as np
+from functools import cache
+from typing import IO, TYPE_CHECKING
 
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.results import warn
@@ -38,11 +37,21 @@ from .diploid_codes import (
     encode_insertion_pair,
 )
 
+if TYPE_CHECKING:
+    import numpy as np
+
 _MAX_SPAN_HET_SEARCH = 10
 _GVCF_CHUNK_BASES = 4_194_304
 _N_ORD = ord("N")
-_CANONICAL_LUT = np.zeros(256, dtype=np.bool_)
-_CANONICAL_LUT[list(b"ACGT")] = True
+
+
+@cache
+def _canonical_lut() -> np.ndarray:
+    import numpy as np
+
+    lut = np.zeros(256, dtype=np.bool_)
+    lut[list(b"ACGT")] = True
+    return lut
 
 
 class _UnrepresentableSpanError(WGSExtractError):
@@ -463,10 +472,12 @@ def _classify_gvcf_chunk(
         r_bytes = ref_chunk.encode("ascii")
     except UnicodeEncodeError:
         return None
+    import numpy as np
+
     c_arr = np.frombuffer(c_bytes, dtype=np.uint8)
     r_arr = np.frombuffer(r_bytes, dtype=np.uint8)
     state = np.zeros(chunk_len, dtype=np.uint8)
-    state[(c_arr == r_arr) & _CANONICAL_LUT[r_arr]] = 1
+    state[(c_arr == r_arr) & _canonical_lut()[r_arr]] = 1
     state[c_arr == _N_ORD] = 2
     stops = np.empty(chunk_len, dtype=np.bool_)
     stops[0] = True

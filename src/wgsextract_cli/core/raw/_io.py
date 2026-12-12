@@ -14,8 +14,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, BinaryIO
 
-import numpy as np
-
 from wgsextract_cli.core.online_only import (
     fasta_body_read,
     indexed_fasta_read,
@@ -93,13 +91,19 @@ def write_wrapped_sequence(
             ]
             stream.write("\n".join(lines) + "\n")
             return
+        import numpy as np
+
         arr = np.frombuffer(raw, dtype=np.uint8)
     elif isinstance(seq_bytes, memoryview):
+        import numpy as np
+
         raw = seq_bytes if seq_bytes.c_contiguous else seq_bytes.tobytes()
         arr = np.frombuffer(raw, dtype=np.uint8)
         if int(arr.max()) > 127:
             bytes(raw).decode("ascii")
     else:
+        import numpy as np
+
         if not seq_bytes.isascii():
             seq_bytes.decode("ascii")
         raw = seq_bytes

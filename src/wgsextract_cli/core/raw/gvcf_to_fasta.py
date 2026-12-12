@@ -6,10 +6,9 @@ import hashlib
 import logging
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
-from typing import IO
-
-import numpy as np
+from typing import IO, TYPE_CHECKING
 
 from wgsextract_cli.core.online_only import indexed_fasta_read, reference_read
 from wgsextract_cli.core.results import warn
@@ -44,17 +43,31 @@ from .diploid_codes import (
     insertion_needs_allele_metadata,
 )
 
+if TYPE_CHECKING:
+    import numpy as np
+
 _GVCF_SYMBOLIC_ALTS = frozenset({".", *SYMBOLIC_REFERENCE_ALTS})
 _N_ORD = ord("N")
 _DASH_ORD = ord("-")
 _TALLY_CHUNK_BASES = 4_194_304
-_UPPER_LUT = np.arange(256, dtype=np.uint8)
-_UPPER_LUT[ord("a") : ord("z") + 1] = np.arange(ord("A"), ord("Z") + 1, dtype=np.uint8)
-_ACGT_UPPER_LUT = np.zeros(256, dtype=np.bool_)
-_ACGT_UPPER_LUT[list(b"ACGT")] = True
-_HET_DEL_ORDS = np.frombuffer(b"BDHVbdhv", dtype=np.uint8)
-_HET_SNV_ORDS = np.frombuffer(b"RYSWKMryswkm", dtype=np.uint8)
-_ACGT_ANYCASE_ORDS = np.frombuffer(b"ACGTacgt", dtype=np.uint8)
+
+
+@cache
+def _tally_luts() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    import numpy as np
+
+    upper_lut = np.arange(256, dtype=np.uint8)
+    upper_lut[ord("a") : ord("z") + 1] = np.arange(
+        ord("A"), ord("Z") + 1, dtype=np.uint8
+    )
+    acgt_upper_lut = np.zeros(256, dtype=np.bool_)
+    acgt_upper_lut[list(b"ACGT")] = True
+    het_del_ords = np.frombuffer(b"BDHVbdhv", dtype=np.uint8)
+    het_snv_ords = np.frombuffer(b"RYSWKMryswkm", dtype=np.uint8)
+    acgt_anycase_ords = np.frombuffer(b"ACGTacgt", dtype=np.uint8)
+    return upper_lut, acgt_upper_lut, het_del_ords, het_snv_ords, acgt_anycase_ords
+
+
 # Map any non-ACGTN reference ambiguity code (e.g. R/Y/M/K in GRCh38) to 'N'
 # when copying reference bases into consensus, so reference ambiguities are
 # never misinterpreted as called heterozygous SNVs or deletions.
@@ -543,6 +556,11 @@ def _tally_contig_stats(
     if length == 0:
         return
 
+    import numpy as np
+
+    upper_lut, acgt_upper_lut, het_del_ords, het_snv_ords, acgt_anycase_ords = (
+        _tally_luts()
+    )
     b_arr = np.frombuffer(buf, dtype=np.uint8)
     r_arr = np.frombuffer(ref_bytes, dtype=np.uint8)
     unread = 0
@@ -569,7 +587,7 @@ def _tally_contig_stats(
         if ref_sanitized:
             diff_mask = (b_chunk != r_chunk) & (~is_n)
         else:
-            diff_mask = ((b_chunk != r_chunk) | (~_ACGT_UPPER_LUT[r_chunk])) & (~is_n)
+            diff_mask = ((b_chunk != r_chunk) | (~acgt_upper_lut[r_chunk])) & (~is_n)
         diff_idx = np.flatnonzero(diff_mask)
         n_diff = len(diff_idx)
         called_ref += chunk_len - n_unread - n_diff
@@ -579,12 +597,12 @@ def _tally_contig_stats(
             sub_r = r_chunk[diff_idx]
             sub_counts = np.bincount(sub_b, minlength=256)
             hom_del += int(sub_counts[_DASH_ORD])
-            het_del += int(sub_counts[_HET_DEL_ORDS].sum())
-            het_snv += int(sub_counts[_HET_SNV_ORDS].sum())
-            sub_acgt = int(sub_counts[_ACGT_ANYCASE_ORDS].sum())
-            sub_u = _UPPER_LUT[sub_b]
+            het_del += int(sub_counts[het_del_ords].sum())
+            het_snv += int(sub_counts[het_snv_ords].sum())
+            sub_acgt = int(sub_counts[acgt_anycase_ords].sum())
+            sub_u = upper_lut[sub_b]
             sub_hom_alt = int(
-                np.count_nonzero((sub_u != sub_r) & _ACGT_UPPER_LUT[sub_u])
+                np.count_nonzero((sub_u != sub_r) & acgt_upper_lut[sub_u])
             )
             hom_alt += sub_hom_alt
             called_ref += sub_acgt - sub_hom_alt
