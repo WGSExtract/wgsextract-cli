@@ -523,12 +523,14 @@ func ValidateSubmissionAdmission(
 
 // ValidateBatchAdmission enforces Go-side admission invariants for every member of an
 // analysis batch plus the batch-wide union online-only/unconfirmed-reference digest check.
+// It returns one per-member slice of approved online-only keys so each worker receives
+// only its own member's online-only paths rather than the batch-wide union.
 func ValidateBatchAdmission(
 	batch *PreparedAnalysisBatch,
 	pctx PreflightContext,
 	allowOnlineOnly bool,
 	providedDigest string,
-) ([]string, error) {
+) ([][]string, error) {
 	if batch == nil || len(batch.Members) == 0 {
 		return nil, &RequestError{
 			Status:  http.StatusBadRequest,
@@ -609,7 +611,79 @@ func ValidateBatchAdmission(
 		UnconfirmedAnnotations:   batch.UnconfirmedAnnotations,
 		OnlineOnlyDigest:         batch.OnlineOnlyDigest,
 	}
-	return ValidateSubmissionAdmission(unionSub, PreflightContext{}, allowOnlineOnly, providedDigest)
+	if _, err := ValidateSubmissionAdmission(unionSub, PreflightContext{}, allowOnlineOnly, providedDigest); err != nil {
+		return nil, err
+	}
+
+	approvedUnion := make(map[string]struct{}, len(batch.OnlineOnlyKeys)+len(batch.UnconfirmedReferenceKeys))
+	for _, k := range batch.OnlineOnlyKeys {
+		approvedUnion[k] = struct{}{}
+	}
+	for _, k := range batch.UnconfirmedReferenceKeys {
+		if strings.HasPrefix(k, UnconfirmedReferencePrefix) {
+			approvedUnion[k] = struct{}{}
+		} else {
+			approvedUnion[UnconfirmedReferencePrefix+k] = struct{}{}
+		}
+	}
+
+	perMember := make([][]string, len(batch.Members))
+	for i := range batch.Members {
+		sub := &batch.Members[i].PreparedSubmission
+		memberNeeds := len(sub.OnlineOnlyFiles) > 0 ||
+			len(sub.OnlineOnlyKeys) > 0 ||
+			len(sub.UnconfirmedReferences) > 0 ||
+			len(sub.UnconfirmedReferenceKeys) > 0 ||
+			strings.TrimSpace(sub.OnlineOnlyDigest) != ""
+		if !memberNeeds {
+			continue
+		}
+		covered := len(sub.OnlineOnlyKeys)+len(sub.UnconfirmedReferenceKeys) > 0
+		if covered {
+			for _, k := range sub.OnlineOnlyKeys {
+				if _, ok := approvedUnion[k]; !ok {
+					covered = false
+					break
+				}
+			}
+		}
+		if covered {
+			for _, k := range sub.UnconfirmedReferenceKeys {
+				norm := k
+				if !strings.HasPrefix(norm, UnconfirmedReferencePrefix) {
+					norm = UnconfirmedReferencePrefix + norm
+				}
+				if _, ok := approvedUnion[norm]; !ok {
+					covered = false
+					break
+				}
+			}
+		}
+		if !covered {
+			// Refuse any member whose online-only or unconfirmed-reference keys are not
+			// covered by the approved batch union (matching Submission.require_approved).
+			checkAllow := len(approvedUnion) > 0
+			checkDigest := ""
+			if checkAllow {
+				checkDigest = "uncovered"
+			}
+			_, err := ValidateSubmissionAdmission(sub, PreflightContext{}, checkAllow, checkDigest)
+			if err != nil {
+				return nil, err
+			}
+			return nil, &RequestError{
+				Status:  http.StatusConflict,
+				Code:    "file_online_only",
+				Message: "Approve online-only inputs before running this job.",
+			}
+		}
+		if len(sub.OnlineOnlyKeys) > 0 {
+			cp := make([]string, len(sub.OnlineOnlyKeys))
+			copy(cp, sub.OnlineOnlyKeys)
+			perMember[i] = cp
+		}
+	}
+	return perMember, nil
 }
 
 // IsNetworkOrDevicePath reports whether raw would reach the network or a device path

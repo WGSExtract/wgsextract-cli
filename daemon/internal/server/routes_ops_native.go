@@ -644,7 +644,7 @@ func (s *Server) handleNativeAnalysisBatch(
 		return
 	}
 
-	approvedOnlineOnly, err := jobs.ValidateBatchAdmission(batch, pctx, allowOnlineOnly, onlineOnlyDigest)
+	memberApprovedOnlineOnly, err := jobs.ValidateBatchAdmission(batch, pctx, allowOnlineOnly, onlineOnlyDigest)
 	if err != nil {
 		writeJobsError(w, err, jobServerErrorShape)
 		return
@@ -666,7 +666,7 @@ func (s *Server) handleNativeAnalysisBatch(
 			Params:             member.Params,
 			WriteFolders:       member.WriteFolders,
 			BatchMember:        true,
-			ApprovedOnlineOnly: approvedOnlineOnly,
+			ApprovedOnlineOnly: memberApprovedOnlineOnly[i],
 			Origin: &jobs.JobOrigin{
 				Surface:  "batch",
 				Position: &pos,

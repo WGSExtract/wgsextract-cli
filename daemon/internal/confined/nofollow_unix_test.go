@@ -228,3 +228,47 @@ func TestCreateChildFileExclusiveNoFollowInitialModeAndConcurrentErrors(t *testi
 		t.Fatal(e)
 	}
 }
+
+func TestWriteFileAtomicInDirPreserveMode(t *testing.T) {
+	dir := realTempDir(t)
+	parentFD, err := OpenDirNoFollow(dir)
+	if err != nil {
+		t.Fatalf("OpenDirNoFollow: %v", err)
+	}
+	defer parentFD.Close()
+
+	// 1. Replacing an existing 0600 file under permissive umask 0022 preserves 0600.
+	prevMask := syscall.Umask(0o022)
+	defer syscall.Umask(prevMask)
+
+	privPath := filepath.Join(dir, "private.jpg")
+	if err := os.WriteFile(privPath, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(privPath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteFileAtomicInDirPreserveMode(parentFD, "private.jpg", []byte("new-private")); err != nil {
+		t.Fatalf("WriteFileAtomicInDirPreserveMode replace 0600: %v", err)
+	}
+	info, err := os.Lstat(privPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Fatalf("expected replaced file mode 0600, got %04o", got)
+	}
+
+	// 2. Creating a new file under restrictive umask 0077 respects umask (0600, not 0644).
+	syscall.Umask(0o077)
+	if err := WriteFileAtomicInDirPreserveMode(parentFD, "new_umask.jpg", []byte("new-umask")); err != nil {
+		t.Fatalf("WriteFileAtomicInDirPreserveMode new under 0077: %v", err)
+	}
+	newInfo, err := os.Lstat(filepath.Join(dir, "new_umask.jpg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := newInfo.Mode().Perm(); got != 0o600 {
+		t.Fatalf("expected new file mode 0600 under umask 0077, got %04o", got)
+	}
+}

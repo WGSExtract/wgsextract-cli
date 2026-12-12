@@ -334,6 +334,7 @@ func metaFromStat(st *syscall.Stat_t) FileMeta {
 		MtimeNs:      st.Mtimespec.Nano(),
 		CtimeNs:      ctimeNs,
 		BirthTimeNs:  ctimeNs,
+		Mode:         os.FileMode(st.Mode & 0o777),
 		IsRegular:    isReg,
 		IsDir:        kind == syscall.S_IFDIR,
 		IsSymlink:    kind == syscall.S_IFLNK,
@@ -363,7 +364,7 @@ func createChildFileExclusiveNoFollow(parent *os.File, name string, perm os.File
 	return os.NewFile(uintptr(fd), filepath.Join(parent.Name(), name)), nil
 }
 
-func writeFileAtomicInDir(parent *os.File, name string, data []byte, perm os.FileMode) error {
+func writeFileAtomicInDir(parent *os.File, name string, data []byte, createPerm os.FileMode, chmodPerm *os.FileMode) error {
 	dirFD := int(parent.Fd())
 	var tmpName string
 	var tmpFD int
@@ -377,7 +378,7 @@ func writeFileAtomicInDir(parent *os.File, name string, data []byte, perm os.Fil
 			dirFD,
 			tmpName,
 			syscall.O_WRONLY|syscall.O_CREAT|syscall.O_EXCL|syscall.O_NOFOLLOW|syscall.O_CLOEXEC,
-			uint32(perm&0o777),
+			uint32(createPerm&0o777),
 		)
 		if err == nil {
 			break
@@ -393,10 +394,12 @@ func writeFileAtomicInDir(parent *os.File, name string, data []byte, perm os.Fil
 	cleanup := func() {
 		_ = unlinkatDarwin(dirFD, tmpName, 0)
 	}
-	if err := tmpFile.Chmod(perm & 0o777); err != nil {
-		_ = tmpFile.Close()
-		cleanup()
-		return err
+	if chmodPerm != nil {
+		if err := tmpFile.Chmod(*chmodPerm & 0o777); err != nil {
+			_ = tmpFile.Close()
+			cleanup()
+			return err
+		}
 	}
 	if _, err := tmpFile.Write(data); err != nil {
 		_ = tmpFile.Close()

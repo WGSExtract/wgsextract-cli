@@ -42,12 +42,18 @@ type cachedFileEntry struct {
 	Fingerprint string
 }
 
+type cachedPhotoCandidate struct {
+	Name  string
+	Stamp FileStamp
+}
+
 type cachedDirEntry struct {
 	Path               string
 	Root               string
 	Stamp              FileStamp
 	Subdirs            []string
 	Files              []cachedFileEntry
+	PhotoCandidates    []cachedPhotoCandidate
 	IndexFiles         map[string]FileStamp
 	RejectedCandidates map[string]FileStamp
 	HasWorkspace       bool

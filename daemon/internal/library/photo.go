@@ -230,6 +230,14 @@ func personPhotoNameKeys(folder, personName string) []string {
 	return keys
 }
 
+func isAllowedPhotoFilename(name string) bool {
+	if strings.HasPrefix(name, ".") {
+		return false
+	}
+	_, ok := allowedPhotoExtensions[strings.ToLower(filepath.Ext(name))]
+	return ok
+}
+
 func isUploadPhotoName(name string) bool {
 	ext := strings.ToLower(filepath.Ext(name))
 	if _, ok := allowedPhotoExtensions[ext]; !ok {
@@ -268,15 +276,66 @@ func eligiblePhotoRank(name string, personKeys []string) ([2]int, bool) {
 	return [2]int{}, false
 }
 
+func readDirNamesBounded(ctx context.Context, dirFD *os.File, maxEntries int) ([]string, bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if maxEntries <= 0 {
+		maxEntries = MaxEntries
+	}
+	readCap := maxEntries + 1
+	var names []string
+	for len(names) < readCap {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+		batch := readCap - len(names)
+		if batch > readDirBatchSize {
+			batch = readDirBatchSize
+		}
+		chunk, rerr := dirFD.ReadDir(batch)
+		for _, de := range chunk {
+			names = append(names, de.Name())
+		}
+		if rerr != nil {
+			if errors.Is(rerr, io.EOF) {
+				break
+			}
+			return nil, false, rerr
+		}
+		if len(chunk) == 0 {
+			break
+		}
+	}
+	if len(names) > maxEntries {
+		return nil, true, nil
+	}
+	return names, false, nil
+}
+
 // DetectPersonPhoto detects the highest-precedence valid raster image directly inside folder
-// without following any symlinks or reparse points and without materializing online-only files.
+// without following any symlinks or reparse points and without materializing online-only files,
+// bounded by MaxEntries and failing closed on directory truncation.
 func DetectPersonPhoto(
 	ctx context.Context,
 	folder string,
 	personName string,
 	isOnlineOnly func(context.Context, string) (bool, error),
 ) *DetectedPhoto {
-	if strings.TrimSpace(folder) == "" {
+	return DetectPersonPhotoWithLimit(ctx, folder, personName, MaxEntries, isOnlineOnly)
+}
+
+// DetectPersonPhotoWithLimit detects the highest-precedence valid raster image directly inside
+// folder using at most maxEntries directory entries and failing closed if the directory exceeds
+// that budget.
+func DetectPersonPhotoWithLimit(
+	ctx context.Context,
+	folder string,
+	personName string,
+	maxEntries int,
+	isOnlineOnly func(context.Context, string) (bool, error),
+) *DetectedPhoto {
+	if folder == "" {
 		return nil
 	}
 	if ctx == nil {
@@ -286,28 +345,80 @@ func DetectPersonPhoto(
 		isOnlineOnly = dataless.IsOnlineOnlyPath
 	}
 
-	dirFD, err := confined.OpenDirNoFollow(filepath.Clean(folder))
+	cleaned := filepath.Clean(folder)
+	dirFD, err := confined.OpenDirNoFollow(cleaned)
 	if err != nil {
 		return nil
 	}
 	defer dirFD.Close()
 
-	entries, err := dirFD.ReadDir(-1)
+	names, truncated, err := readDirNamesBounded(ctx, dirFD, maxEntries)
+	if err != nil || truncated || len(names) == 0 {
+		return nil
+	}
+	return detectPersonPhotoInDirFD(ctx, dirFD, cleaned, personName, names, isOnlineOnly)
+}
+
+func detectPersonPhotoFromCandidates(
+	ctx context.Context,
+	folder string,
+	personName string,
+	names []string,
+	isOnlineOnly func(context.Context, string) (bool, error),
+) *DetectedPhoto {
+	if folder == "" || len(names) == 0 {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if isOnlineOnly == nil {
+		isOnlineOnly = dataless.IsOnlineOnlyPath
+	}
+
+	cleaned := filepath.Clean(folder)
+	dirFD, err := confined.OpenDirNoFollow(cleaned)
 	if err != nil {
 		return nil
 	}
+	defer dirFD.Close()
 
+	return detectPersonPhotoInDirFD(ctx, dirFD, cleaned, personName, names, isOnlineOnly)
+}
+
+func detectPersonPhotoInDirFD(
+	ctx context.Context,
+	dirFD *os.File,
+	folder string,
+	personName string,
+	names []string,
+	isOnlineOnly func(context.Context, string) (bool, error),
+) *DetectedPhoto {
 	personKeys := personPhotoNameKeys(folder, personName)
 	type candidate struct {
-		name string
-		rank [2]int
+		name     string
+		rank     [2]int
+		mtimeKey int64
+		meta     confined.FileMeta
 	}
 	var cands []candidate
-	for _, entry := range entries {
-		name := entry.Name()
-		if rank, ok := eligiblePhotoRank(name, personKeys); ok {
-			cands = append(cands, candidate{name: name, rank: rank})
+	for _, name := range names {
+		if ctx.Err() != nil {
+			return nil
 		}
+		rank, ok := eligiblePhotoRank(name, personKeys)
+		if !ok {
+			continue
+		}
+		meta, err := confined.StatChildNoFollow(dirFD, name)
+		if err != nil || meta.IsSymlink || !meta.IsRegular || meta.IsOnlineOnly || meta.Size <= 0 || meta.Size > MaxPhotoBytes {
+			continue
+		}
+		var mtimeKey int64
+		if rank[0] == 0 {
+			mtimeKey = -meta.MtimeNs
+		}
+		cands = append(cands, candidate{name: name, rank: rank, mtimeKey: mtimeKey, meta: meta})
 	}
 	if len(cands) == 0 {
 		return nil
@@ -318,6 +429,9 @@ func DetectPersonPhoto(
 		}
 		if cands[i].rank[1] != cands[j].rank[1] {
 			return cands[i].rank[1] < cands[j].rank[1]
+		}
+		if cands[i].mtimeKey != cands[j].mtimeKey {
+			return cands[i].mtimeKey < cands[j].mtimeKey
 		}
 		li, lj := strings.ToLower(cands[i].name), strings.ToLower(cands[j].name)
 		if li != lj {
@@ -330,10 +444,7 @@ func DetectPersonPhoto(
 		if ctx.Err() != nil {
 			return nil
 		}
-		meta, err := confined.StatChildNoFollow(dirFD, cand.name)
-		if err != nil || meta.IsSymlink || !meta.IsRegular || meta.IsOnlineOnly || meta.Size <= 0 || meta.Size > MaxPhotoBytes {
-			continue
-		}
+		meta := cand.meta
 		fullPath := filepath.Join(folder, cand.name)
 		if online, oerr := isOnlineOnly(ctx, fullPath); oerr != nil || online {
 			continue
@@ -372,7 +483,7 @@ func DetectPersonPhoto(
 			continue
 		}
 		return &DetectedPhoto{
-			Folder:      filepath.Clean(folder),
+			Folder:      folder,
 			RelPath:     cand.name,
 			MediaType:   sniffed,
 			SizeBytes:   openMeta.Size,
@@ -426,6 +537,7 @@ func lockPersonPhotoFolder(folder string) func() {
 type personPhotoTarget struct {
 	owner        string
 	personName   string
+	maxEntries   int
 	isOnlineOnly func(context.Context, string) (bool, error)
 }
 
@@ -497,7 +609,8 @@ func (s *Service) resolvePersonPhotoTarget(
 			}
 		}
 
-		owner := strings.TrimSpace(found.Location)
+		// Preserve exact POSIX folder spellings (e.g. "Alice " vs "Alice") without trimming.
+		owner := found.Location
 		if owner == "" {
 			if requireFolderConflict {
 				return nil, &APIError{
@@ -533,6 +646,7 @@ func (s *Service) resolvePersonPhotoTarget(
 		return &personPhotoTarget{
 			owner:        filepath.Clean(owner),
 			personName:   found.Name,
+			maxEntries:   opts.MaxEntries,
 			isOnlineOnly: isOnlineOnly,
 		}, nil
 	}
@@ -546,7 +660,7 @@ func (s *Service) OpenPersonPhoto(ctx context.Context, personID string, snapOpts
 	if err != nil {
 		return nil, err
 	}
-	detected := DetectPersonPhoto(ctx, target.owner, target.personName, target.isOnlineOnly)
+	detected := DetectPersonPhotoWithLimit(ctx, target.owner, target.personName, target.maxEntries, target.isOnlineOnly)
 	if detected == nil {
 		return nil, &APIError{
 			Status:  http.StatusNotFound,
@@ -662,6 +776,10 @@ func (s *Service) UploadPersonPhoto(ctx context.Context, personID string, data [
 	s.policyMu.RLock()
 	defer s.policyMu.RUnlock()
 
+	if s.StateDirInAllowedRoots() {
+		return nil, errLibraryReadOnly("Photo edits need state outside the genome folders.")
+	}
+
 	target, err := s.resolvePersonPhotoTarget(ctx, personID, SnapshotOptions{IncludeUnlisted: true}, true)
 	if err != nil {
 		return nil, err
@@ -676,7 +794,7 @@ func (s *Service) UploadPersonPhoto(ctx context.Context, personID string, data [
 	}
 	defer dirFD.Close()
 
-	if werr := confined.WriteFileAtomicInDir(dirFD, targetName, data, 0o644); werr != nil {
+	if werr := confined.WriteFileAtomicInDirPreserveMode(dirFD, targetName, data); werr != nil {
 		return nil, mapPhotoWriteError(werr, "Could not save person photo.")
 	}
 	savedMeta, serr := confined.StatChildNoFollow(dirFD, targetName)
@@ -684,33 +802,72 @@ func (s *Service) UploadPersonPhoto(ctx context.Context, personID string, data [
 		return nil, &APIError{Status: http.StatusInternalServerError, Code: "io_error", Message: "Could not verify saved person photo."}
 	}
 
+	savedDetected := DetectedPhoto{
+		Folder:      target.owner,
+		RelPath:     targetName,
+		MediaType:   mediaType,
+		SizeBytes:   savedMeta.Size,
+		MtimeNs:     savedMeta.MtimeNs,
+		MtimeMs:     savedMeta.MtimeNs / 1_000_000,
+		ETag:        PhotoETag(savedMeta),
+		Removable:   true,
+		Dev:         savedMeta.Dev,
+		Ino:         savedMeta.Ino,
+		CtimeNs:     savedMeta.CtimeNs,
+		BirthTimeNs: savedMeta.BirthTimeNs,
+	}
+
 	// Remove older superseded person_photo.* regular files while leaving all other files intact.
-	if entries, rerr := dirFD.ReadDir(-1); rerr == nil {
-		for _, entry := range entries {
-			name := entry.Name()
-			if !isUploadPhotoName(name) || strings.EqualFold(name, targetName) {
+	// Skip ONLY the exact saved filename or entries with the exact same (Dev, Ino) identity so
+	// case variants like PERSON_PHOTO.JPG on case-sensitive filesystems are properly removed.
+	var cleanupErr error
+	names, truncated, rerr := readDirNamesBounded(ctx, dirFD, target.maxEntries)
+	if rerr != nil {
+		cleanupErr = rerr
+	} else if truncated {
+		cleanupErr = errPhotoDirTruncated
+	} else {
+		for _, name := range names {
+			if name == targetName || !isUploadPhotoName(name) {
 				continue
 			}
 			em, merr := confined.StatChildNoFollow(dirFD, name)
-			if merr != nil || em.IsSymlink || !em.IsRegular {
+			if merr != nil {
+				if errors.Is(merr, os.ErrNotExist) {
+					continue
+				}
+				if cleanupErr == nil {
+					cleanupErr = merr
+				}
+				continue
+			}
+			if em.IsSymlink || !em.IsRegular {
 				continue
 			}
 			if em.Dev == savedMeta.Dev && em.Ino == savedMeta.Ino && (em.Dev != 0 || em.Ino != 0) {
 				continue
 			}
-			_ = confined.UnlinkChildNoFollow(dirFD, name)
+			if uerr := confined.UnlinkChildNoFollow(dirFD, name); uerr != nil && !errors.Is(uerr, os.ErrNotExist) {
+				if cleanupErr == nil {
+					cleanupErr = uerr
+				}
+			}
 		}
 	}
 
 	s.Invalidate()
-
-	avatar := LibraryAvatar{
-		Path:      targetName,
-		Mtime:     savedMeta.MtimeNs / 1_000_000,
-		MediaType: mediaType,
-		ETag:      PhotoETag(savedMeta),
-		Removable: true,
+	if regPath := strings.TrimSpace(s.RegistryPath()); regPath != "" {
+		InvalidatePersonPhotoThumbnails(filepath.Dir(regPath), personID)
 	}
+
+	if cleanupErr != nil {
+		active := DetectPersonPhotoWithLimit(ctx, target.owner, "", target.maxEntries, target.isOnlineOnly)
+		if !isSameDetectedPhoto(active, savedDetected) {
+			return nil, mapPhotoCleanupError(cleanupErr)
+		}
+	}
+
+	avatar := savedDetected.ToWire()
 	return &avatar, nil
 }
 
@@ -720,6 +877,10 @@ func (s *Service) UploadPersonPhoto(ctx context.Context, personID string, data [
 func (s *Service) DeletePersonPhoto(ctx context.Context, personID string) (bool, *LibraryAvatar, error) {
 	s.policyMu.RLock()
 	defer s.policyMu.RUnlock()
+
+	if s.StateDirInAllowedRoots() {
+		return false, nil, errLibraryReadOnly("Photo edits need state outside the genome folders.")
+	}
 
 	target, err := s.resolvePersonPhotoTarget(ctx, personID, SnapshotOptions{IncludeUnlisted: true}, true)
 	if err != nil {
@@ -735,13 +896,15 @@ func (s *Service) DeletePersonPhoto(ctx context.Context, personID string) (bool,
 	}
 	defer dirFD.Close()
 
-	entries, rerr := dirFD.ReadDir(-1)
+	names, truncated, rerr := readDirNamesBounded(ctx, dirFD, target.maxEntries)
 	if rerr != nil {
 		return false, nil, mapPhotoWriteError(rerr, "Could not remove person photo.")
 	}
+	if truncated {
+		return false, nil, mapPhotoWriteError(errPhotoDirTruncated, "Could not remove person photo.")
+	}
 	removed := false
-	for _, entry := range entries {
-		name := entry.Name()
+	for _, name := range names {
 		if !isUploadPhotoName(name) {
 			continue
 		}
@@ -765,16 +928,42 @@ func (s *Service) DeletePersonPhoto(ctx context.Context, personID string) (bool,
 	}
 
 	s.Invalidate()
+	if regPath := strings.TrimSpace(s.RegistryPath()); regPath != "" {
+		InvalidatePersonPhotoThumbnails(filepath.Dir(regPath), personID)
+	}
 
 	var nextAvatar *LibraryAvatar
-	if detected := DetectPersonPhoto(ctx, target.owner, target.personName, target.isOnlineOnly); detected != nil {
+	if detected := DetectPersonPhotoWithLimit(ctx, target.owner, target.personName, target.maxEntries, target.isOnlineOnly); detected != nil {
 		w := detected.ToWire()
 		nextAvatar = &w
 	}
 	return removed, nextAvatar, nil
 }
 
-var errPhotoChanged = errors.New("person photo changed")
+var (
+	errPhotoChanged      = errors.New("person photo changed")
+	errPhotoDirTruncated = errors.New("person photo directory exceeded entry budget")
+)
+
+const photoCleanupShadowMessage = "An older photo file could not be removed, so the uploaded photo is not active."
+
+func isSameDetectedPhoto(detected *DetectedPhoto, saved DetectedPhoto) bool {
+	return detected != nil &&
+		strings.EqualFold(detected.RelPath, saved.RelPath) &&
+		detected.MediaType == saved.MediaType &&
+		detected.Dev == saved.Dev &&
+		detected.Ino == saved.Ino &&
+		detected.SizeBytes == saved.SizeBytes &&
+		detected.MtimeNs == saved.MtimeNs &&
+		detected.ETag == saved.ETag
+}
+
+func mapPhotoCleanupError(err error) error {
+	if errors.Is(err, confined.ErrSymlink) || errors.Is(err, confined.ErrOutsideRoot) || errors.Is(err, os.ErrPermission) {
+		return &APIError{Status: http.StatusForbidden, Code: "path_not_allowed", Message: photoCleanupShadowMessage}
+	}
+	return &APIError{Status: http.StatusInternalServerError, Code: "io_error", Message: photoCleanupShadowMessage}
+}
 
 func mapPhotoOpenError(err error) error {
 	switch {

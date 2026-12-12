@@ -424,7 +424,7 @@ func openVerifiedWindowsRoot(parent *os.File) (*os.Root, error) {
 	return root, nil
 }
 
-func writeFileAtomicInDir(parent *os.File, name string, data []byte, perm os.FileMode) error {
+func writeFileAtomicInDir(parent *os.File, name string, data []byte, createPerm os.FileMode, _ *os.FileMode) error {
 	if strings.ContainsRune(name, ':') {
 		return ErrOutsideRoot
 	}
@@ -441,7 +441,7 @@ func writeFileAtomicInDir(parent *os.File, name string, data []byte, perm os.Fil
 		if err != nil {
 			return err
 		}
-		tmpFile, err = root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm&0o777)
+		tmpFile, err = root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, createPerm&0o777)
 		if err == nil {
 			break
 		}

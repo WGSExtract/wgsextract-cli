@@ -8,13 +8,15 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
-	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
 )
 
@@ -1018,31 +1020,45 @@ func writeLibraryResponse(w http.ResponseWriter, r *http.Request, snap *library.
 	_, _ = w.Write(body)
 }
 
-const nativePhotoChunkBytes = 64 << 10 // 64 KiB
-
-func parseNativePhotoReadQuery(r *http.Request, strict bool) *auth.HTTPError {
-	if !strict || r.URL.RawQuery == "" {
-		return nil
+func parseNativePhotoReadQuery(r *http.Request, strict bool) (int, *auth.HTTPError) {
+	if r.URL.RawQuery == "" {
+		return 0, nil
 	}
 	q := r.URL.Query()
+	if !strict {
+		switch q.Get("size") {
+		case "64":
+			return 64, nil
+		case "256":
+			return 256, nil
+		default:
+			return 0, nil
+		}
+	}
+	thumbSize := 0
 	for k, vals := range q {
 		switch k {
 		case "v":
 			if len(vals) != 1 {
-				return &auth.HTTPError{Status: http.StatusBadRequest, Code: "usage", Message: "Expected at most one cache-buster parameter."}
+				return 0, &auth.HTTPError{Status: http.StatusBadRequest, Code: "usage", Message: "Expected at most one cache-buster parameter."}
 			}
 		case "size":
 			if len(vals) != 1 {
-				return &auth.HTTPError{Status: http.StatusBadRequest, Code: "usage", Message: "Expected at most one thumbnail size."}
+				return 0, &auth.HTTPError{Status: http.StatusBadRequest, Code: "usage", Message: "Expected at most one thumbnail size."}
 			}
-			if vals[0] != "64" && vals[0] != "256" {
-				return &auth.HTTPError{Status: http.StatusBadRequest, Code: "usage", Message: "Thumbnail size must be 64 or 256."}
+			switch vals[0] {
+			case "64":
+				thumbSize = 64
+			case "256":
+				thumbSize = 256
+			default:
+				return 0, &auth.HTTPError{Status: http.StatusBadRequest, Code: "usage", Message: "Thumbnail size must be 64 or 256."}
 			}
 		default:
-			return &auth.HTTPError{Status: http.StatusBadRequest, Code: "usage", Message: "Expected only optional cache-buster (v) and size parameters."}
+			return 0, &auth.HTTPError{Status: http.StatusBadRequest, Code: "usage", Message: "Expected only optional cache-buster (v) and size parameters."}
 		}
 	}
-	return nil
+	return thumbSize, nil
 }
 
 func isNotModifiedPhoto(r *http.Request, etag string, mtime time.Time) bool {
@@ -1055,6 +1071,144 @@ func isNotModifiedPhoto(r *http.Request, etag string, mtime time.Time) bool {
 		}
 	}
 	return false
+}
+
+// readCheckedPhotoBytes reads all bytes of f in 64 KiB chunks under dataless.WithoutRecall,
+// checking context cancellation, remote suppression, and kernel file identity on every chunk.
+func readCheckedPhotoBytes(
+	ctx context.Context,
+	f *os.File,
+	expected FileIdentity,
+	isSuppressed func() bool,
+) ([]byte, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if expected.Size <= 0 || expected.Size > library.MaxPhotoBytes {
+		return nil, errFileChanged
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if isSuppressed != nil && isSuppressed() {
+		return nil, context.Canceled
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+
+	out := make([]byte, 0, expected.Size)
+	chunk := make([]byte, viewerChunkBytes)
+	remaining := expected.Size
+	for remaining > 0 {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if isSuppressed != nil && isSuppressed() {
+			return nil, context.Canceled
+		}
+		toRead := int64(len(chunk))
+		if remaining < toRead {
+			toRead = remaining
+		}
+		var (
+			n       int
+			readErr error
+			changed bool
+		)
+		scopeErr := dataless.WithoutRecall(func() error {
+			n, readErr = f.Read(chunk[:toRead])
+			if n > 0 {
+				if curID, serr := fileHandleIdentity(f); serr != nil || !fileIdentityEqual(curID, expected) {
+					changed = true
+				}
+			}
+			return nil
+		})
+		if scopeErr != nil {
+			return nil, scopeErr
+		}
+		if changed {
+			return nil, errFileChanged
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if isSuppressed != nil && isSuppressed() {
+			return nil, context.Canceled
+		}
+		if n > 0 {
+			out = append(out, chunk[:n]...)
+			remaining -= int64(n)
+		}
+		if readErr != nil {
+			if errors.Is(readErr, io.EOF) && remaining == 0 {
+				break
+			}
+			return nil, readErr
+		}
+		if n == 0 {
+			return nil, errFileChanged
+		}
+	}
+	if int64(len(out)) != expected.Size {
+		return nil, errFileChanged
+	}
+	return out, nil
+}
+
+func serveCheckedPhotoBytes(
+	w http.ResponseWriter,
+	r *http.Request,
+	mediaType string,
+	data []byte,
+	etag string,
+	mtime time.Time,
+	lastModified string,
+	isSuppressed func() bool,
+	jobServerErrorShape bool,
+) {
+	if isSuppressed != nil && isSuppressed() {
+		writeHTTPError(w, auth.RemoteAccessSuppressedError(), jobServerErrorShape)
+		return
+	}
+	if r.Context().Err() != nil {
+		return
+	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, no-cache")
+	w.Header().Set("ETag", etag)
+	w.Header().Set("Last-Modified", lastModified)
+	if isNotModifiedPhoto(r, etag, mtime) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("Content-Type", mediaType)
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodHead {
+		return
+	}
+
+	rc := http.NewResponseController(w)
+	stopCancel := context.AfterFunc(r.Context(), func() {
+		_ = rc.SetWriteDeadline(time.Now())
+	})
+	defer stopCancel()
+
+	for off := 0; off < len(data); {
+		if r.Context().Err() != nil || (isSuppressed != nil && isSuppressed()) {
+			panic(http.ErrAbortHandler)
+		}
+		end := off + int(viewerChunkBytes)
+		if end > len(data) {
+			end = len(data)
+		}
+		if _, werr := w.Write(data[off:end]); werr != nil {
+			panic(http.ErrAbortHandler)
+		}
+		off = end
+	}
 }
 
 func (s *Server) handleNativePersonPhotoRead(
@@ -1070,11 +1224,16 @@ func (s *Server) handleNativePersonPhotoRead(
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "File requests do not accept a body.", Code: "bad_length"}, jobServerErrorShape)
 		return
 	}
-	if herr := parseNativePhotoReadQuery(r, jobServerErrorShape); herr != nil {
+	thumbSize, herr := parseNativePhotoReadQuery(r, jobServerErrorShape)
+	if herr != nil {
 		writeHTTPError(w, herr, jobServerErrorShape)
 		return
 	}
-	if !local && s.isRemoteAccessSuppressed() {
+	var isSuppressed func() bool
+	if !local {
+		isSuppressed = s.isRemoteAccessSuppressed
+	}
+	if isSuppressed != nil && isSuppressed() {
 		writeHTTPError(w, auth.RemoteAccessSuppressedError(), jobServerErrorShape)
 		return
 	}
@@ -1099,15 +1258,60 @@ func (s *Server) handleNativePersonPhotoRead(
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusUnsupportedMediaType, Code: "unsupported_media_type", Message: "Unsupported photo media type."}, jobServerErrorShape)
 		return
 	}
-	if !local && s.isRemoteAccessSuppressed() {
+	if isSuppressed != nil && isSuppressed() {
 		writeHTTPError(w, auth.RemoteAccessSuppressedError(), jobServerErrorShape)
 		return
 	}
 
-	etag := `"` + opened.Detected.ETag + `"`
+	rawETag := opened.Detected.ETag
 	mtime := time.Unix(0, opened.Detected.MtimeNs).UTC()
 	lastModified := mtime.Format(http.TimeFormat)
+	expectedID := metaToIdentity(opened.Meta)
 
+	if thumbSize > 0 {
+		stateDir := ""
+		if regPath := strings.TrimSpace(lib.RegistryPath()); regPath != "" {
+			stateDir = filepath.Dir(regPath)
+		}
+		thumbETag := `"` + rawETag + "-t" + strconv.Itoa(thumbSize) + `"`
+		if cached := library.ReadCachedPhotoThumbnail(stateDir, personID, rawETag, thumbSize); cached != nil {
+			_ = opened.Close()
+			serveCheckedPhotoBytes(w, r, cached.MediaType, cached.Data, thumbETag, mtime, lastModified, isSuppressed, jobServerErrorShape)
+			return
+		}
+		if !library.ThumbnailDecodeFailed(rawETag) {
+			rawBytes, rerr := readCheckedPhotoBytes(r.Context(), opened.File, expectedID, isSuppressed)
+			_ = opened.Close()
+			if rerr != nil {
+				if isSuppressed != nil && isSuppressed() {
+					writeHTTPError(w, auth.RemoteAccessSuppressedError(), jobServerErrorShape)
+					return
+				}
+				if r.Context().Err() != nil {
+					return
+				}
+				writeHTTPError(w, &auth.HTTPError{
+					Status:  http.StatusConflict,
+					Code:    "file_changed",
+					Message: "Person photo changed while reading; try again.",
+				}, jobServerErrorShape)
+				return
+			}
+			thumb := library.GeneratePhotoThumbnail(rawBytes, thumbSize)
+			if thumb == nil {
+				library.RememberThumbnailDecodeFailure(rawETag)
+				serveCheckedPhotoBytes(w, r, opened.Detected.MediaType, rawBytes, `"`+rawETag+`"`, mtime, lastModified, isSuppressed, jobServerErrorShape)
+				return
+			}
+			if stateDir != "" && !lib.StateDirInAllowedRoots() {
+				library.WriteCachedPhotoThumbnail(stateDir, personID, rawETag, thumbSize, thumb)
+			}
+			serveCheckedPhotoBytes(w, r, thumb.MediaType, thumb.Data, thumbETag, mtime, lastModified, isSuppressed, jobServerErrorShape)
+			return
+		}
+	}
+
+	etag := `"` + rawETag + `"`
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, no-cache")
 	w.Header().Set("ETag", etag)
@@ -1125,35 +1329,16 @@ func (s *Server) handleNativePersonPhotoRead(
 		return
 	}
 
-	buf := make([]byte, nativePhotoChunkBytes)
-	remaining := opened.Detected.SizeBytes
-	expected := opened.Meta
-	for remaining > 0 {
-		if r.Context().Err() != nil || (!local && s.isRemoteAccessSuppressed()) {
-			panic(http.ErrAbortHandler)
-		}
-		toRead := int64(len(buf))
-		if remaining < toRead {
-			toRead = remaining
-		}
-		n, rerr := opened.File.Read(buf[:toRead])
-		if n > 0 {
-			curMeta, merr := confined.FileHandleMeta(opened.File)
-			if merr != nil || curMeta.Dev != expected.Dev || curMeta.Ino != expected.Ino ||
-				curMeta.Size != expected.Size || curMeta.MtimeNs != expected.MtimeNs || curMeta.CtimeNs != expected.CtimeNs {
-				panic(http.ErrAbortHandler)
-			}
-			if _, werr := w.Write(buf[:n]); werr != nil {
-				panic(http.ErrAbortHandler)
-			}
-			remaining -= int64(n)
-		}
-		if rerr != nil {
-			if errors.Is(rerr, io.EOF) && remaining == 0 {
-				break
-			}
-			panic(http.ErrAbortHandler)
-		}
+	if err := streamCheckedRange(
+		r.Context(),
+		w,
+		opened.File,
+		expectedID,
+		0,
+		opened.Detected.SizeBytes-1,
+		isSuppressed,
+	); err != nil {
+		panic(http.ErrAbortHandler)
 	}
 }
 

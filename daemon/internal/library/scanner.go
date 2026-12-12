@@ -165,17 +165,34 @@ func (s *Service) MyGenomesRoot() string {
 }
 
 // StateDirInAllowedRoots reports whether the library.json parent directory falls inside
-// any configured allowed root or authorized My Genomes root (matching
+// any configured allowed root, browse root, or authorized My Genomes root (matching
 // library_browse.py:state_dir_in_library_roots).
 func (s *Service) StateDirInAllowedRoots() bool {
 	s.cfgMu.RLock()
 	regPath := strings.TrimSpace(s.opts.RegistryPath)
 	roots := append([]string(nil), s.opts.AllowedRoots...)
+	browseRoots := append([]string(nil), s.opts.BrowseRoots...)
 	mgRoot := s.opts.MyGenomesRoot
 	s.cfgMu.RUnlock()
 	normRoots := normalizeConfiguredRoots(roots)
 	normMG := normalizeConfiguredPath(mgRoot)
-	return stateDirInRoots(regPath, effectiveScanRoots(normRoots, normMG))
+	if stateDirInRoots(regPath, effectiveScanRoots(normRoots, normMG)) {
+		return true
+	}
+	if len(browseRoots) > 0 {
+		return stateDirInRoots(regPath, normalizeConfiguredRoots(browseRoots))
+	}
+	return false
+}
+
+func (s *Service) maxEntriesBudget() int {
+	s.cfgMu.RLock()
+	n := s.opts.MaxEntries
+	s.cfgMu.RUnlock()
+	if n <= 0 {
+		return MaxEntries
+	}
+	return n
 }
 
 func stateDirInRoots(regPath string, roots []string) bool {
@@ -187,9 +204,18 @@ func stateDirInRoots(regPath string, roots []string) bool {
 		return false
 	}
 	stateDir := filepath.Dir(normReg)
+	realState := ""
+	if resolved, err := filepath.EvalSymlinks(stateDir); err == nil {
+		realState = filepath.Clean(resolved)
+	}
 	for _, r := range roots {
 		if isPathWithinRoot(stateDir, r) {
 			return true
+		}
+		if realState != "" {
+			if realR, err := filepath.EvalSymlinks(r); err == nil && isPathWithinRoot(realState, filepath.Clean(realR)) {
+				return true
+			}
 		}
 	}
 	return false
@@ -1273,6 +1299,12 @@ func (s *Service) validateSingleDir(
 			return false
 		}
 	}
+	for _, pc := range entry.PhotoCandidates {
+		meta, err := confined.StatChildNoFollow(dirFD, pc.Name)
+		if err != nil || meta.IsSymlink || !meta.IsRegular || stampFromMeta(meta) != pc.Stamp {
+			return false
+		}
+	}
 	return true
 }
 
@@ -1432,6 +1464,12 @@ func (s *Service) scanSingleDir(
 		}
 
 		stamp := stampFromMeta(meta)
+		if isAllowedPhotoFilename(name) {
+			entry.PhotoCandidates = append(entry.PhotoCandidates, cachedPhotoCandidate{
+				Name:  name,
+				Stamp: stamp,
+			})
+		}
 		if isIndexSidecarName(name) {
 			entry.IndexFiles[name] = stamp
 			continue
@@ -1988,8 +2026,12 @@ func (s *Service) assembleLibrary(
 	catalogFileOwner := make(map[string]string) // pathKey(filePath) -> personID
 	catalogFileHidden := make(map[string]bool)  // pathKey(filePath) -> hidden
 	scannedByID := make(map[string]cachedFileEntry)
+	dirsByPath := make(map[string]*cachedDirEntry, len(scannedDirs))
 
 	for _, sd := range scannedDirs {
+		if sd.entry != nil {
+			dirsByPath[PathKey(sd.entry.Path)] = sd.entry
+		}
 		if sd.entry.HasWorkspace {
 			st := sd.entry.WorkspaceStamp
 			workspaceStamps[sd.entry.Path] = &st
@@ -2460,7 +2502,18 @@ func (s *Service) assembleLibrary(
 				p.Folder = filepath.Base(rootPath)
 			}
 			p.Location = ownerPath
-			if detected := DetectPersonPhoto(ctx, ownerPath, p.Name, isOnlineOnly); detected != nil {
+			if de, ok := dirsByPath[PathKey(ownerPath)]; ok {
+				if !de.HitEntryLimit && len(de.PhotoCandidates) > 0 {
+					candNames := make([]string, len(de.PhotoCandidates))
+					for k, c := range de.PhotoCandidates {
+						candNames[k] = c.Name
+					}
+					if detected := detectPersonPhotoFromCandidates(ctx, ownerPath, p.Name, candNames, isOnlineOnly); detected != nil {
+						av := detected.ToWire()
+						p.Avatar = &av
+					}
+				}
+			} else if detected := DetectPersonPhotoWithLimit(ctx, ownerPath, p.Name, s.maxEntriesBudget(), isOnlineOnly); detected != nil {
 				av := detected.ToWire()
 				p.Avatar = &av
 			}

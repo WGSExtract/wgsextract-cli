@@ -707,6 +707,19 @@ def test_job_coverage_pinned_identity_and_bands(tmp_path: Path) -> None:
     assert no_bins["ok"] is True
     assert no_bins["data"]["bands_unavailable"] is True
 
+    # Missing expected_identity fails closed with 400 usage (no pathname fallback).
+    missing_pin = plan_helper.handle_request(
+        {
+            "action": "job_coverage",
+            "job": job_doc,
+            "bins_identity": bins_id,
+            "context": {"allowed": [str(root)]},
+        }
+    )
+    assert missing_pin["ok"] is False
+    assert missing_pin["error"]["status"] == 400
+    assert missing_pin["error"]["code"] == "usage"
+
     # Stale expected_identity fails closed with 409 coverage_source_unverified.
     stale = plan_helper.handle_request(
         {

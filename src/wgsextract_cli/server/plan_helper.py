@@ -518,31 +518,30 @@ def _handle_job_coverage(
     expected = ctx.expected_identity
     if expected is None and req.get("expected_identity") is not None:
         expected = _parse_expected_identity(req.get("expected_identity"))
+    if expected is None:
+        raise RequestError(
+            400,
+            "usage",
+            "Missing expected_identity pin for coverage source verification.",
+        )
     bins_identity = _parse_expected_identity(req.get("bins_identity"))
 
     with without_dataless_materialization():
-        if expected is not None:
-            source_path = Path(source.identity.path)
-            try:
-                with queries.open_pinned_artifact(
-                    source.identity.path, ctx.allowed, expected
-                ) as stream:
-                    computed = _stream_fingerprint(stream, source_path, expected)
-            except online_only_approval.OnlineOnlyRefused:
-                raise
-            except RequestError:
-                raise RequestError(
-                    409,
-                    "coverage_source_unverified",
-                    "The alignment for this result could not be verified.",
-                ) from None
-            if computed != source.digest:
-                raise RequestError(
-                    409,
-                    "coverage_source_unverified",
-                    "The alignment for this result could not be verified.",
-                )
-        elif coverage_results.current_digest(source.identity, resolve) != source.digest:
+        source_path = Path(source.identity.path)
+        try:
+            with queries.open_pinned_artifact(
+                source.identity.path, ctx.allowed, expected
+            ) as stream:
+                computed = _stream_fingerprint(stream, source_path, expected)
+        except online_only_approval.OnlineOnlyRefused:
+            raise
+        except RequestError:
+            raise RequestError(
+                409,
+                "coverage_source_unverified",
+                "The alignment for this result could not be verified.",
+            ) from None
+        if computed != source.digest:
             raise RequestError(
                 409,
                 "coverage_source_unverified",
@@ -586,11 +585,6 @@ def _handle_job_coverage(
                     bands = _pinned_bands(
                         candidates[0], ctx.allowed, bins_identity, summary.get("region")
                     )
-                elif expected is None:
-                    raw_bands = coverage_results._read_bands(
-                        candidates[0], resolve, summary.get("region")
-                    )
-                    bands = dict(raw_bands) if raw_bands is not None else None
             if bands is not None:
                 outcome["bands"] = cast(Any, bands)
             else:

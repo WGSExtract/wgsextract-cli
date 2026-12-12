@@ -3,6 +3,12 @@ package library
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
+	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"image/png"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -147,5 +153,269 @@ func TestDetectUploadAndDeletePersonPhotoPrecedence(t *testing.T) {
 		if ae, ok := AsAPIError(err); !ok || ae.Status != 403 || ae.Code != "path_not_allowed" {
 			t.Fatalf("expected 403 path_not_allowed when person_photo.jpg is a symlink, got %v", err)
 		}
+	}
+}
+
+func TestPhotoMutationsEnforceStateDirIsolation(t *testing.T) {
+	base := t.TempDir()
+	genomes := filepath.Join(base, "genomes")
+	browseRoot := filepath.Join(base, "browse_root")
+	aliceDir := filepath.Join(genomes, "Alice")
+	if err := os.MkdirAll(aliceDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(aliceDir, "a.vcf"), []byte("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	origPhoto := append(append([]byte(nil), testPNGBytes...), []byte("ORIGINAL-UNMODIFIED")...)
+	photoPath := filepath.Join(aliceDir, "person_photo.png")
+	if err := os.WriteFile(photoPath, origPhoto, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	aliceID := PathID(aliceDir)
+
+	cases := []struct {
+		name     string
+		stateDir string
+		browse   []string
+	}{
+		{
+			name:     "state_dir_in_allowed_roots",
+			stateDir: filepath.Join(genomes, "state"),
+			browse:   nil,
+		},
+		{
+			name:     "state_dir_in_browse_roots",
+			stateDir: filepath.Join(browseRoot, "state"),
+			browse:   []string{browseRoot},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.MkdirAll(tc.stateDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			svc := NewService(Options{
+				AllowedRoots: []string{genomes},
+				BrowseRoots:  tc.browse,
+				RegistryPath: filepath.Join(tc.stateDir, "library.json"),
+			})
+
+			if _, err := svc.UploadPersonPhoto(context.Background(), aliceID, testJPEGBytes); err == nil {
+				t.Fatal("expected UploadPersonPhoto to fail with 403 library_read_only")
+			} else if ae, ok := AsAPIError(err); !ok || ae.Status != 403 || ae.Code != "library_read_only" {
+				t.Fatalf("UploadPersonPhoto expected 403 library_read_only, got %v", err)
+			}
+
+			if _, _, err := svc.DeletePersonPhoto(context.Background(), aliceID); err == nil {
+				t.Fatal("expected DeletePersonPhoto to fail with 403 library_read_only")
+			} else if ae, ok := AsAPIError(err); !ok || ae.Status != 403 || ae.Code != "library_read_only" {
+				t.Fatalf("DeletePersonPhoto expected 403 library_read_only, got %v", err)
+			}
+
+			got, err := os.ReadFile(photoPath)
+			if err != nil || !bytes.Equal(got, origPhoto) {
+				t.Fatalf("rejected photo mutation modified existing bytes: err=%v len=%d", err, len(got))
+			}
+			if _, err := os.Stat(filepath.Join(aliceDir, "person_photo.jpg")); !os.IsNotExist(err) {
+				t.Fatalf("rejected upload created person_photo.jpg: err=%v", err)
+			}
+		})
+	}
+}
+
+func TestAvatarDetectionRespectsScanEntryBudget(t *testing.T) {
+	root := t.TempDir()
+	aliceDir := filepath.Join(root, "Alice")
+	if err := os.MkdirAll(aliceDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(aliceDir, GenomeConfigFileName), []byte("name = \"Alice\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(aliceDir, "avatar.png"), testPNGBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 25; i++ {
+		if err := os.WriteFile(filepath.Join(aliceDir, fmt.Sprintf("pad_%03d.txt", i)), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Tight budget: scan truncates and MUST fail closed (no avatar) without unbounded ReadDir(-1).
+	tightSvc := NewService(Options{
+		AllowedRoots: []string{root},
+		MaxEntries:   10,
+	})
+	snap, err := tightSvc.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true})
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	if !snap.Truncated {
+		t.Fatal("expected truncated snapshot under MaxEntries=10")
+	}
+	if len(snap.People) != 1 {
+		t.Fatalf("expected 1 person from catalog, got %d", len(snap.People))
+	}
+	if snap.People[0].Avatar != nil {
+		t.Fatalf("expected nil avatar when person directory scan hit MaxEntries, got %+v", snap.People[0].Avatar)
+	}
+	if got := DetectPersonPhotoWithLimit(context.Background(), aliceDir, "Alice", 10, nil); got != nil {
+		t.Fatalf("DetectPersonPhotoWithLimit(10) must fail closed on truncation, got %+v", got)
+	}
+
+	// Sufficient budget detects avatar.png cleanly.
+	wideSvc := NewService(Options{
+		AllowedRoots: []string{root},
+		MaxEntries:   100,
+	})
+	wideSnap, err := wideSvc.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true})
+	if err != nil {
+		t.Fatalf("wide Snapshot: %v", err)
+	}
+	if wideSnap.Truncated || len(wideSnap.People) != 1 || wideSnap.People[0].Avatar == nil || wideSnap.People[0].Avatar.Path != "avatar.png" {
+		t.Fatalf("expected avatar.png under sufficient budget, got truncated=%v people=%+v", wideSnap.Truncated, wideSnap.People)
+	}
+}
+
+func makeTestJPEG(t *testing.T, w, h int, orient int) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.SetRGBA(x, y, color.RGBA{
+				R: uint8((x * 255) / max(1, w-1)),
+				G: uint8((y * 255) / max(1, h-1)),
+				B: uint8(((x + y) * 127) / max(1, w+h-2)),
+				A: 255,
+			})
+		}
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 95}); err != nil {
+		t.Fatal(err)
+	}
+	raw := buf.Bytes()
+	if orient <= 1 {
+		return raw
+	}
+	// Splice a minimal EXIF APP1 segment with Orientation tag (0x0112) right after SOI.
+	var tiff bytes.Buffer
+	tiff.WriteString("Exif\x00\x00")
+	tiff.WriteString("MM")
+	_ = binary.Write(&tiff, binary.BigEndian, uint16(42))
+	_ = binary.Write(&tiff, binary.BigEndian, uint32(8))
+	_ = binary.Write(&tiff, binary.BigEndian, uint16(1))
+	_ = binary.Write(&tiff, binary.BigEndian, uint16(0x0112))
+	_ = binary.Write(&tiff, binary.BigEndian, uint16(3))
+	_ = binary.Write(&tiff, binary.BigEndian, uint32(1))
+	_ = binary.Write(&tiff, binary.BigEndian, uint16(orient))
+	_ = binary.Write(&tiff, binary.BigEndian, uint16(0))
+	_ = binary.Write(&tiff, binary.BigEndian, uint32(0))
+
+	var out bytes.Buffer
+	out.Write(raw[:2]) // SOI
+	out.Write([]byte{0xff, 0xe1})
+	_ = binary.Write(&out, binary.BigEndian, uint16(tiff.Len()+2))
+	out.Write(tiff.Bytes())
+	out.Write(raw[2:])
+	return out.Bytes()
+}
+
+func makeTestAlphaPNG(t *testing.T, w, h int) []byte {
+	t.Helper()
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			alpha := uint8(255)
+			if x < w/2 {
+				alpha = 128
+			}
+			img.SetNRGBA(x, y, color.NRGBA{R: 40, G: 160, B: 220, A: alpha})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestGenerateAndCachePhotoThumbnails(t *testing.T) {
+	// 1. Opaque 600x400 JPEG -> 64x43 JPEG thumbnail.
+	bigJPEG := makeTestJPEG(t, 600, 400, 1)
+	thumb64 := GeneratePhotoThumbnail(bigJPEG, 64)
+	if thumb64 == nil || thumb64.MediaType != "image/jpeg" {
+		t.Fatalf("expected JPEG thumbnail, got %+v", thumb64)
+	}
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(thumb64.Data))
+	if err != nil {
+		t.Fatalf("DecodeConfig thumbnail: %v", err)
+	}
+	if cfg.Width != 64 || cfg.Height != 43 {
+		t.Fatalf("expected 64x43 JPEG thumbnail, got %dx%d", cfg.Width, cfg.Height)
+	}
+
+	// 2. EXIF Orientation 6 (90° CW) on 400x200 landscape JPEG -> 32x64 portrait thumbnail.
+	rotJPEG := makeTestJPEG(t, 400, 200, 6)
+	rotThumb := GeneratePhotoThumbnail(rotJPEG, 64)
+	if rotThumb == nil || rotThumb.MediaType != "image/jpeg" {
+		t.Fatalf("expected rotated JPEG thumbnail, got %+v", rotThumb)
+	}
+	rcfg, err := jpeg.DecodeConfig(bytes.NewReader(rotThumb.Data))
+	if err != nil {
+		t.Fatalf("DecodeConfig rotated thumbnail: %v", err)
+	}
+	if rcfg.Width != 32 || rcfg.Height != 64 {
+		t.Fatalf("expected 32x64 EXIF-transposed thumbnail, got %dx%d", rcfg.Width, rcfg.Height)
+	}
+
+	// 3. Transparent 400x200 PNG -> 64x32 PNG thumbnail preserving alpha.
+	alphaPNG := makeTestAlphaPNG(t, 400, 200)
+	pngThumb := GeneratePhotoThumbnail(alphaPNG, 64)
+	if pngThumb == nil || pngThumb.MediaType != "image/png" {
+		t.Fatalf("expected PNG thumbnail for alpha source, got %+v", pngThumb)
+	}
+	pcfg, err := png.DecodeConfig(bytes.NewReader(pngThumb.Data))
+	if err != nil {
+		t.Fatalf("DecodeConfig PNG thumbnail: %v", err)
+	}
+	if pcfg.Width != 64 || pcfg.Height != 32 {
+		t.Fatalf("expected 64x32 PNG thumbnail, got %dx%d", pcfg.Width, pcfg.Height)
+	}
+
+	// 4. Decompression bomb header (10000 x 10000 = 100 MP > 40 MP) rejected without OOM.
+	var bombPNG bytes.Buffer
+	bombPNG.Write([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'})
+	_ = binary.Write(&bombPNG, binary.BigEndian, uint32(13))
+	bombPNG.WriteString("IHDR")
+	_ = binary.Write(&bombPNG, binary.BigEndian, uint32(10000))
+	_ = binary.Write(&bombPNG, binary.BigEndian, uint32(10000))
+	bombPNG.Write([]byte{8, 2, 0, 0, 0, 0, 0, 0, 0})
+	if bomb := GeneratePhotoThumbnail(bombPNG.Bytes(), 64); bomb != nil {
+		t.Fatalf("expected nil thumbnail for >40MP PNG header, got %+v", bomb)
+	}
+
+	// 5. Confined disk cache write, read, stale-etag prune, and invalidation.
+	stateDir := t.TempDir()
+	pid := "0123456789abcdef0123456789abcdef"
+	oldETag := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	newETag := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	WriteCachedPhotoThumbnail(stateDir, pid, oldETag, 64, thumb64)
+	gotOld := ReadCachedPhotoThumbnail(stateDir, pid, oldETag, 64)
+	if gotOld == nil || !bytes.Equal(gotOld.Data, thumb64.Data) {
+		t.Fatalf("expected cached thumbnail hit for oldETag, got %+v", gotOld)
+	}
+	WriteCachedPhotoThumbnail(stateDir, pid, newETag, 64, thumb64)
+	if stale := ReadCachedPhotoThumbnail(stateDir, pid, oldETag, 64); stale != nil {
+		t.Fatalf("expected stale oldETag thumbnail to be pruned, got %+v", stale)
+	}
+	if fresh := ReadCachedPhotoThumbnail(stateDir, pid, newETag, 64); fresh == nil {
+		t.Fatal("expected fresh newETag thumbnail to remain cached")
+	}
+	InvalidatePersonPhotoThumbnails(stateDir, pid)
+	if after := ReadCachedPhotoThumbnail(stateDir, pid, newETag, 64); after != nil {
+		t.Fatalf("expected cache miss after invalidation, got %+v", after)
 	}
 }

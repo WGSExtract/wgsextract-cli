@@ -181,6 +181,10 @@ type Manager struct {
 	wg          sync.WaitGroup
 	closeOnce   sync.Once
 	finishedGen atomic.Uint64
+
+	// Optional white-box test hooks (nil in production).
+	onBatchRecordSaved    func(index int, jobID string)
+	onBeforeBatchRollback func()
 }
 
 // NewManager creates a JobManager, claims exclusive kernel ownership of <stateDir>/jobs/
@@ -377,15 +381,28 @@ func (m *Manager) PreflightContext(allowDestructive, allowRefRemoval bool) Prefl
 func (m *Manager) Submit(req SubmitRequest) (*JobSnapshot, error) {
 	wsLease := req.HeldWorkspaceLease
 	var admLease *AdmissionLease
+	var jobID string
+	reserved := false
+	savedRecord := false
 	admitted := false
 	defer func() {
 		if !admitted {
+			if savedRecord && jobID != "" {
+				m.history.RemoveUnadmittedRecord(jobID)
+			}
 			if admLease != nil {
 				admLease.Release()
 			}
 			if wsLease != nil {
 				wsLease.Release()
 			}
+		}
+		if reserved {
+			m.mu.Lock()
+			delete(m.submitting, jobID)
+			m.cond.Broadcast()
+			m.mu.Unlock()
+			m.wg.Done()
 		}
 	}()
 
@@ -407,7 +424,7 @@ func (m *Manager) Submit(req SubmitRequest) (*JobSnapshot, error) {
 		return nil, &RequestError{Status: http.StatusBadRequest, Code: "usage", Message: "Invalid job kind."}
 	}
 
-	jobID := req.ID
+	jobID = req.ID
 	if jobID != "" {
 		if err := RequireUUIDv4(jobID); err != nil {
 			return nil, err
@@ -447,15 +464,8 @@ func (m *Manager) Submit(req SubmitRequest) (*JobSnapshot, error) {
 	}
 	m.submitting[jobID] = struct{}{}
 	m.wg.Add(1)
+	reserved = true
 	m.mu.Unlock()
-
-	defer func() {
-		m.mu.Lock()
-		delete(m.submitting, jobID)
-		m.cond.Broadcast()
-		m.mu.Unlock()
-		m.wg.Done()
-	}()
 
 	var admErr error
 	admLease, admErr = m.acquireJobAdmission(false)
@@ -494,6 +504,7 @@ func (m *Manager) Submit(req SubmitRequest) (*JobSnapshot, error) {
 	if err := m.history.SaveAdmitted(rec); err != nil {
 		return nil, err
 	}
+	savedRecord = true
 
 	leaseName := req.WorkspaceLease
 	if wsLease != nil && wsLease.Name() != "" {
@@ -514,7 +525,6 @@ func (m *Manager) Submit(req SubmitRequest) (*JobSnapshot, error) {
 	m.mu.Lock()
 	if m.closing {
 		m.mu.Unlock()
-		m.history.RemoveUnadmittedRecord(jobID)
 		return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "stopping", Message: "The server is stopping."}
 	}
 	admitted = true
@@ -578,9 +588,13 @@ func (m *Manager) SubmitBatch(reqs []SubmitRequest) ([]string, error) {
 	wsLeases := make([]*WorkspaceLease, len(reqs))
 	admLeases := make([]*AdmissionLease, len(reqs))
 	var savedIDs []string
+	reserved := false
 	admitted := false
 	defer func() {
 		if !admitted {
+			if m.onBeforeBatchRollback != nil {
+				m.onBeforeBatchRollback()
+			}
 			for _, id := range savedIDs {
 				m.history.RemoveUnadmittedRecord(id)
 			}
@@ -594,6 +608,15 @@ func (m *Manager) SubmitBatch(reqs []SubmitRequest) ([]string, error) {
 					wl.Release()
 				}
 			}
+		}
+		if reserved {
+			m.mu.Lock()
+			for _, id := range ids {
+				delete(m.submitting, id)
+			}
+			m.cond.Broadcast()
+			m.mu.Unlock()
+			m.wg.Done()
 		}
 	}()
 
@@ -634,17 +657,8 @@ func (m *Manager) SubmitBatch(reqs []SubmitRequest) ([]string, error) {
 		m.submitting[id] = struct{}{}
 	}
 	m.wg.Add(1)
+	reserved = true
 	m.mu.Unlock()
-
-	defer func() {
-		m.mu.Lock()
-		for _, id := range ids {
-			delete(m.submitting, id)
-		}
-		m.cond.Broadcast()
-		m.mu.Unlock()
-		m.wg.Done()
-	}()
 
 	// Acquire admission leases and verify no ID collides with saved history on disk.
 	for i, id := range ids {
@@ -687,6 +701,9 @@ func (m *Manager) SubmitBatch(reqs []SubmitRequest) ([]string, error) {
 			return nil, err
 		}
 		savedIDs = append(savedIDs, ids[i])
+		if m.onBatchRecordSaved != nil {
+			m.onBatchRecordSaved(i, ids[i])
+		}
 
 		leaseName := req.WorkspaceLease
 		if wsLeases[i] != nil && wsLeases[i].Name() != "" {

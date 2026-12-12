@@ -36,6 +36,7 @@ type FileMeta struct {
 	MtimeNs      int64
 	CtimeNs      int64
 	BirthTimeNs  int64
+	Mode         os.FileMode
 	IsRegular    bool
 	IsDir        bool
 	IsSymlink    bool
@@ -364,7 +365,40 @@ func WriteFileAtomicInDir(parent *os.File, name string, data []byte, perm os.Fil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	return writeFileAtomicInDir(parent, name, data, perm)
+	mode := perm & 0o777
+	return writeFileAtomicInDir(parent, name, data, mode, &mode)
+}
+
+// WriteFileAtomicInDirPreserveMode atomically writes data to name inside parent while
+// preserving the existing regular file's POSIX permission bits (including on the temporary
+// file) or, when creating a new file, opening with 0666 without chmod so the process umask
+// governs both the temporary and final file permissions.
+func WriteFileAtomicInDirPreserveMode(parent *os.File, name string, data []byte) error {
+	if parent == nil {
+		return ErrOutsideRoot
+	}
+	if err := validateSingleName(name); err != nil {
+		return err
+	}
+	createPerm := os.FileMode(0o666)
+	var chmodPerm *os.FileMode
+	if meta, err := StatChildNoFollow(parent, name); err == nil {
+		if meta.IsSymlink {
+			return ErrSymlink
+		}
+		if !meta.IsRegular {
+			return ErrNotRegular
+		}
+		if meta.IsOnlineOnly {
+			return ErrOnlineOnly
+		}
+		existing := meta.Mode & 0o777
+		createPerm = existing
+		chmodPerm = &existing
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return writeFileAtomicInDir(parent, name, data, createPerm, chmodPerm)
 }
 
 // UnlinkChildNoFollow directly unlinks a single immediate non-directory child inside parent
