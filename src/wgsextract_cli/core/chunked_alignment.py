@@ -29,13 +29,14 @@ import math
 import os
 import re
 import shutil
+import stat
 from collections.abc import Callable, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.core import execution_context
+from wgsextract_cli.core import execution_context, paths, step_identity
 from wgsextract_cli.core.alignment import splice as alignment_splice
 from wgsextract_cli.core.alignment._chunk_groups import (
     ChunkGroupOutput,
@@ -297,6 +298,68 @@ def chunked_disk_phases(
     )
 
 
+def _local_file_identity(raw_path: str) -> dict[str, Any] | None:
+    """Fast local file identity for chunked-resume keys without cloud recall.
+
+    Returns ``None`` for remote URLs or absent/non-regular paths. Online-only
+    placeholders record stat metadata only so they are never opened.
+    """
+    if not raw_path or is_url(raw_path):
+        return None
+    path = Path(raw_path)
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        return None
+    if paths.is_cloud_offline(info):
+        return {
+            "online_only": True,
+            "size": info.st_size,
+            "mtime_ns": info.st_mtime_ns,
+            "ctime_ns": info.st_ctime_ns,
+            "device": info.st_dev,
+            "inode": info.st_ino,
+        }
+    try:
+        identity = step_identity.file_identity(path)
+    except (step_identity.NotARegularFile, OSError):
+        return None
+    if identity["digest"]["strength"] == "full":
+        return {
+            "size": identity["size"],
+            "fingerprint": identity["fingerprint"],
+            "digest": identity["digest"],
+        }
+    # Large files (> FULL_DIGEST_LIMIT) use sampled blocks rather than a full
+    # SHA-256; include stat identity too so in-place or mtime-preserving edits
+    # invalidate stale chunks without reading a whole-genome file end-to-end.
+    return {
+        **identity,
+        "device": info.st_dev,
+        "inode": info.st_ino,
+        "ctime_ns": info.st_ctime_ns,
+    }
+
+
+def _decode_reference_paths(decode: Sequence[str]) -> list[str]:
+    """Reference paths carried in samtools decode options (``-T`` / ``--reference``)."""
+    found: list[str] = []
+    take_next = False
+    for arg in decode:
+        if take_next:
+            found.append(arg)
+            take_next = False
+        elif arg in ("-T", "--reference"):
+            take_next = True
+        elif arg.startswith("--reference="):
+            found.append(arg.removeprefix("--reference="))
+        elif arg.startswith("-T") and len(arg) > 2:
+            found.append(arg[2:])
+    return found
+
+
 @dataclass
 class ChunkedAlignment:
     """A chunked long-read alignment of ``input`` into ``output``.
@@ -419,8 +482,19 @@ class ChunkedAlignment:
                 if not any(o in unkeyed for o in argv[i - 1 : i] + [a])
             ]
 
+        input_source, _, explicit_index = self.input.partition("##idx##")
+        input_index = (
+            explicit_index
+            or (alignment_index(input_source) if not is_url(input_source) else None)
+            or ""
+        )
+        decode_identities = [
+            _local_file_identity(path) for path in _decode_reference_paths(self.decode)
+        ]
         plan = {
             "input": self.input,
+            "input_identity": _local_file_identity(input_source),
+            "input_index_identity": _local_file_identity(input_index),
             "chunks": [[str(region) for region in chunk] for chunk in self.chunks],
             "groups": [[str(region) for region in group] for group in groups],
             "format": self.format,
@@ -430,9 +504,11 @@ class ChunkedAlignment:
                 else {}
             ),
             "reference": self.reference,
+            "reference_identity": _local_file_identity(self.reference),
             "mapper": settings(self.mapper),
             "indexer": settings(self.indexer),
             "decode": self.decode,
+            **({"decode_identities": decode_identities} if decode_identities else {}),
             "reads": self.reads,
             "engine": self._engine(),
         }
