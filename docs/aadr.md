@@ -35,10 +35,9 @@ through the existing `reference_library` setting in `config.toml`. Pass the same
 library to the extraction (a FASTA under its `genomes/` directory is also supported).
 The marker data are **not bundled**. `microarray` checks that the file is present
 and hash-correct before calling; it never automatically fetches or repairs it.
-For GRCh38 input, `hg19ToHg38.over.chain.gz` must also already be in the library:
-install it explicitly with `wgsextract ref download --url
-https://hgdownload.soe.ucsc.edu/goldenPath/hg19/liftOver/hg19ToHg38.over.chain.gz
---out reference/hg19ToHg38.over.chain.gz`. T2T remains unsupported.
+For GRCh38 input, the library also needs `GRCh37_to_GRCh38.chain.gz`, which
+reference bootstrap v1 installs (`wgsextract ref bootstrap`). T2T remains
+unsupported.
 
 The 2M panel contains **2,142,271** GRCh37 SNPs, including every current v66.p1
 1240K and HO SNP with the same ID, physical coordinate and reference/variant
@@ -89,7 +88,7 @@ No individual genotypes, annotations or identifiers are installed.
   (including insertion genotypes) are masked directly from the per-record VCF
   calls, before any CombinedKit reference-filling assumption can affect AADR.
   This masking only removes calls; it never restores a quality-rejected call.
-- GRCh38 input uses the forward GRCh37-to-GRCh38 UCSC chain to locate each AADR
+- GRCh38 input uses Ensembl's GRCh37-to-GRCh38 chain to locate each AADR
   marker. Only unique primary-contig hits are used; inverted mappings explicitly
   complement the call back to the AADR strand. Output remains GRCh37. Unmapped
   and ambiguous markers are missing. Unknown builds are not supported.

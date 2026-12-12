@@ -444,7 +444,7 @@ def test_2224_default_yfull_download_discloses_bundled_dataset_licences(
 
 
 @needs_htslib
-def test_2224_yleaf_legacy_ucsc_licences_and_omitted_build_detection(
+def test_2224_yleaf_build_detection_and_no_chain_licence(
     tmp_path: Path,
 ) -> None:
     library = tmp_path / "reference"
@@ -457,11 +457,10 @@ def test_2224_yleaf_legacy_ucsc_licences_and_omitted_build_detection(
     calls38 = write_build_vcf(tmp_path / "calls38.vcf", "GRCh38")
     assets = yleaf_data.manifest()
     archives = assets["archives"]
-    ucsc_licence = assets["third_party"]["hg19/hg38ToHg19.over.chain.gz"]["license"]
     polarity_size = yleaf_trees.tree_metadata("ftdna")["modules"]["polarity"]["size"]
 
     with _serve(tmp_path, [tmp_path], network="off") as client:
-        # Omitted build on GRCh37 VCF detects hg19: only hg19 archive + UCSC licence.
+        # Omitted build on GRCh37 VCF detects hg19: only the hg19 archive.
         status, plan37 = client.request(
             "POST",
             "/downloads",
@@ -477,12 +476,12 @@ def test_2224_yleaf_legacy_ucsc_licences_and_omitted_build_detection(
             + archives["hg19"]["size"]
             + polarity_size
         )
-        assert ucsc_licence in plan37["licences"]
+        assert not any("UCSC" in licence for licence in plan37["licences"])
         assert Path(archives["hg19"]["url"]).name in plan37["files"]
         assert Path(archives["hg38"]["url"]).name not in plan37["files"]
         assert Path(archives["t2t"]["url"]).name not in plan37["files"]
 
-        # Omitted build on GRCh38 VCF detects hg38: only hg38 archive, no UCSC chain bundled.
+        # Omitted build on GRCh38 VCF detects hg38: only the hg38 archive.
         status, plan38 = client.request(
             "POST",
             "/downloads",
@@ -498,11 +497,10 @@ def test_2224_yleaf_legacy_ucsc_licences_and_omitted_build_detection(
             + archives["hg38"]["size"]
             + polarity_size
         )
-        assert ucsc_licence not in plan38["licences"]
         assert Path(archives["hg38"]["url"]).name in plan38["files"]
         assert Path(archives["hg19"]["url"]).name not in plan38["files"]
 
-        # Explicit t2t includes UCSC chain licence for bundled hg38ToHs1.over.chain.gz.
+        # Explicit t2t: the packs carry no chains, so no chain licence (#2609).
         status, plant2t = client.request(
             "POST",
             "/downloads",
@@ -512,7 +510,9 @@ def test_2224_yleaf_legacy_ucsc_licences_and_omitted_build_detection(
                 "options": {"input": str(calls38), "tree": "ftdna", "build": "t2t"},
             },
         )
-        assert status == 200 and ucsc_licence in plant2t["licences"]
+        assert status == 200, plant2t
+        assert Path(archives["t2t"]["url"]).name in plant2t["files"]
+        assert not any("UCSC" in licence for licence in plant2t["licences"])
 
 
 def test_2224_analysis_download_empty_plan_uses_analysis_message(

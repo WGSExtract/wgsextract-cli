@@ -171,10 +171,7 @@ _LEGACY_ARCHIVE_NOTICES: tuple[tuple[str, str, str], ...] = (
 
 
 def _archive_licenses(
-    files: dict[str, Any],
-    third_party: dict[str, Any],
-    *,
-    build: str | None = None,
+    files: dict[str, Any], *, build: str | None = None
 ) -> tuple[str, ...]:
     """Notices for registered and legacy datasets present in this shared Yleaf archive."""
     terms: list[str] = []
@@ -194,11 +191,6 @@ def _archive_licenses(
             build is not None and pos_template.format(build=build) in files
         ):
             terms.append(notice)
-    for name in files:
-        entry = third_party.get(name)
-        licence = entry.get("license") if isinstance(entry, dict) else None
-        if licence:
-            terms.append(str(licence))
     return tuple(dict.fromkeys(terms))
 
 
@@ -252,7 +244,6 @@ def tree_download_assets(
     base = Path(library or resolve_reference_library())
     assets = manifest()
     archives = assets["archives"]
-    third_party = assets.get("third_party", {})
     data_root = archive_root(assets, base)
     prediction = archives["hg_prediction_tables"]
     found: list[TreeDownloadAsset] = [
@@ -265,7 +256,7 @@ def tree_download_assets(
             size=prediction["size"]
             if isinstance(prediction.get("size"), int)
             else None,
-            licenses=_archive_licenses(prediction["files"], third_party),
+            licenses=_archive_licenses(prediction["files"]),
         )
     ]
     if not modular:
@@ -280,7 +271,7 @@ def tree_download_assets(
                     extract_root=data_root,
                     files=asset["files"],
                     size=asset["size"] if isinstance(asset.get("size"), int) else None,
-                    licenses=_archive_licenses(asset["files"], third_party, build=key),
+                    licenses=_archive_licenses(asset["files"], build=key),
                 )
             )
     for module in required_modules(tree_id, use_panel=use_panel):

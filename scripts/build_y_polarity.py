@@ -9,10 +9,13 @@ same SNP name AND position are corrected. Other disagreements are reported,
 never guessed. Branch placement must match or be ancestral to the source node,
 and corrected alleles must agree with the reference's known lineage.
 Liftover must reproduce the upstream target position and allele
-pair, including reverse-strand complementation.
+pair, including reverse-strand complementation. Positions are lifted from
+GRCh38 with reference bootstrap v1's chains: Ensembl's GRCh38_to_GRCh37 and
+the T2T consortium's grch38-chm13v2 (--chains: a folder holding them, such as
+a reference library).
 
     pixi run python scripts/build_y_polarity.py \
-        --data out/reference/yleaf/v4.1.6 \
+        --data out/reference/yleaf/v4.1.6 --chains <reference library> \
         --ybrowse out/ybrowse-snps_hg38-2026-11-05.csv.gz \
         --ref-hg38 hs38.fa.gz --ref-hg19 hg19.fa --ref-t2t hs1.fa \
         --output out/y-polarity --write-manifest
@@ -31,6 +34,11 @@ from typing import TYPE_CHECKING, Any
 
 from pyliftover import LiftOver
 
+from wgsextract_cli.core.liftover_chains import (
+    GRCH38_TO_CHM13_CHAIN,
+    GRCH38_TO_GRCH37_CHAIN,
+    ChainSource,
+)
 from wgsextract_cli.ydna.yleaf_native.markers import Marker, read_markers
 
 if TYPE_CHECKING or __package__:
@@ -40,13 +48,21 @@ if TYPE_CHECKING or __package__:
         sha256_file,
         write_pack,
     )
+    from scripts.maintainer_files import bootstrap_chain
 else:
     from build_yfull_tree import chr_y, sequence_identity, sha256_file, write_pack
+    from maintainer_files import bootstrap_chain
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "src/wgsextract_cli/ydna/yleaf_native"
 COMPLEMENT = str.maketrans("ACGT", "TGCA")
 BASES = {"A", "C", "G", "T"}
+VERSION = 3
+# GRCh38 -> build chains, from reference bootstrap v1.
+CHAINS: dict[str, ChainSource] = {
+    "hg19": GRCH38_TO_GRCH37_CHAIN,
+    "t2t": GRCH38_TO_CHM13_CHAIN,
+}
 Site = tuple[str, str, str, str, str, str]
 
 
@@ -257,17 +273,15 @@ def audited_alleles(
 
 
 def build(
-    data: Path, ybrowse: Path, output: Path, references: dict[str, Path]
+    data: Path,
+    ybrowse: Path,
+    output: Path,
+    references: dict[str, Path],
+    chain_folder: Path,
 ) -> dict[str, Any]:
     sites = ybrowse_sites(ybrowse)
     tables: dict[str, Any] = {}
-    chains = {
-        build: data / build / name
-        for build, name in (
-            ("hg19", "hg38ToHg19.over.chain.gz"),
-            ("t2t", "hg38ToHs1.over.chain.gz"),
-        )
-    }
+    chains = {build: bootstrap_chain(chain_folder, s) for build, s in CHAINS.items()}
     lifters = {build: LiftOver(str(chain)) for build, chain in chains.items()}
     identities: dict[str, Any] = {}
     tree_identities: dict[str, str] = {}
@@ -345,7 +359,7 @@ def build(
         "script": "scripts/build_y_polarity.py",
     }
     output.mkdir(parents=True, exist_ok=True)
-    archive = output / "y-polarity-2.tar.gz"
+    archive = output / f"y-polarity-{VERSION}.tar.gz"
     files = write_pack(
         {
             "polarity.json": content,
@@ -355,20 +369,21 @@ def build(
         archive,
     )
     (output / "build_info.json").write_text(
-        json.dumps(info, indent=2) + "\n", encoding="utf-8"
+        json.dumps(info, indent=2) + "\n", encoding="utf-8", newline="\n"
     )
     spec = {
         "folder": "y-polarity",
         "license": metadata["source"]["license"],
         "source": f"YBrowse snapshot {ybrowse.name}",
         "notice": "Licence: Y marker polarity corrections are a separate CC-BY-SA YBrowse data module (NOTICE-YBrowse.md).",
-        "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/yleaf-polarity-v2/y-polarity-2.tar.gz",
+        "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/"
+        f"yleaf-polarity-v{VERSION}/{archive.name}",
         "sha256": sha256_file(archive),
         "size": archive.stat().st_size,
         "files": files,
     }
     (output / "module.json").write_text(
-        json.dumps(spec, indent=2) + "\n", encoding="utf-8"
+        json.dumps(spec, indent=2) + "\n", encoding="utf-8", newline="\n"
     )
     return spec
 
@@ -377,6 +392,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--ybrowse", type=Path, required=True)
+    parser.add_argument(
+        "--chains",
+        type=Path,
+        required=True,
+        help="Folder holding reference bootstrap v1's chains (a reference library)",
+    )
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--write-manifest", action="store_true")
     for genome in ("hg38", "hg19", "t2t"):
@@ -387,13 +408,16 @@ def main() -> None:
         args.ybrowse,
         args.output,
         {genome: getattr(args, f"ref_{genome}") for genome in ("hg38", "hg19", "t2t")},
+        args.chains,
     )
     if args.write_manifest:
         path = PACKAGE / "trees.json"
         manifest = json.loads(path.read_text(encoding="utf-8"))
         for tree in ("ftdna", "isogg"):
             manifest["trees"][tree]["modules"] = {"polarity": spec}
-        path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        path.write_text(
+            json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n"
+        )
 
 
 if __name__ == "__main__":

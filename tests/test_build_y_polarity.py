@@ -10,8 +10,10 @@ from pathlib import Path
 
 import pytest
 
+import scripts.build_y_polarity as builder
 from scripts.build_y_polarity import build
 from scripts.build_yfull_tree import reference_polarity
+from wgsextract_cli.core.liftover_chains import ChainSource
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.ydna.yleaf_native.analysis import analyze
 from wgsextract_cli.ydna.yleaf_native.data import extract_archive
@@ -19,6 +21,18 @@ from wgsextract_cli.ydna.yleaf_native.markers import Call, match_markers, read_m
 from wgsextract_cli.ydna.yleaf_native.polarity import correct_polarity
 from wgsextract_cli.ydna.yleaf_native.predict import QcRules
 from wgsextract_cli.ydna.yleaf_native.trees import YleafTree
+
+
+@pytest.fixture(autouse=True)
+def _toy_chains(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Toy chains stand in for bootstrap v1's; the pinned SHA-256 check is
+    covered by tests/test_build_yfull_tree.py."""
+    monkeypatch.setattr(
+        builder,
+        "CHAINS",
+        {b: ChainSource(f"to-{b}.chain.gz", (), "") for b in ("hg19", "t2t")},
+    )
+    monkeypatch.setattr(builder, "bootstrap_chain", lambda folder, s: folder / s.name)
 
 
 def _module(
@@ -86,9 +100,9 @@ def _module(
         subprocess.run(["samtools", "faidx", str(reference)], check=True)
         references[genome] = reference
         if genome != "hg38":
-            chain = "hg38ToHg19" if genome == "hg19" else "hg38ToHs1"
+            (data / "chains").mkdir(exist_ok=True)
             with gzip.open(
-                folder / f"{chain}.over.chain.gz", "wt", encoding="utf-8"
+                data / "chains" / f"to-{genome}.chain.gz", "wt", encoding="utf-8"
             ) as stream:
                 strand = "-" if genome == "t2t" and reverse_t2t else "+"
                 stream.write(
@@ -101,10 +115,10 @@ def _module(
         encoding="utf-8",
     )
     output = tmp_path / "module"
-    spec = build(data, snapshot, output, references)
+    spec = build(data, snapshot, output, references, data / "chains")
     installed = tmp_path / "installed"
     installed.mkdir()
-    extract_archive(output / "y-polarity-2.tar.gz", installed, spec["files"])
+    extract_archive(output / "y-polarity-3.tar.gz", installed, spec["files"])
     return data, installed / "polarity.json"
 
 
@@ -252,9 +266,10 @@ def test_issue1168_ancient_filter_follows_corrected_polarity_and_preserves_recur
         tmp_path / "snps_hg38.csv",
         rebuilt,
         {genome: data / genome / "chrY.fa" for genome in ("hg38", "hg19", "t2t")},
+        data / "chains",
     )
-    assert (rebuilt / "y-polarity-2.tar.gz").read_bytes() == (
-        tmp_path / "module/y-polarity-2.tar.gz"
+    assert (rebuilt / "y-polarity-3.tar.gz").read_bytes() == (
+        tmp_path / "module/y-polarity-3.tar.gz"
     ).read_bytes()
     table.write_text(rows + "chrY\tnew\tR\t50\tA->G\tA\tG\n", encoding="utf-8")
     with pytest.raises(WGSExtractError, match="source table"):

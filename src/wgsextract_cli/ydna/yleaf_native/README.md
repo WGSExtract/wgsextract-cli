@@ -151,29 +151,36 @@ original table digest and separately records the correction module digest and
 audit. A changed module pin also invalidates the Y-lineage step on resume.
 
 To regenerate the correction asset, run the builder with `--data` pointing to
-the pinned Yleaf cache, `--ybrowse` pointing to the archived YBrowse snapshot,
+the pinned Yleaf cache, `--chains` to a reference library with reference
+bootstrap v1, `--ybrowse` pointing to the archived YBrowse snapshot,
 `--ref-hg38`, `--ref-hg19` and `--ref-t2t` pointing to indexed reference FASTAs,
 and `--output out/y-polarity`. Compare the resulting tarball's SHA-256 with
 `trees.json` before publishing. Upload the tarball and `build_info.json` to a
-non-latest `yleaf-polarity-v2` data release; publish that data release before
+non-latest `yleaf-polarity-v<N>` data release; publish that data release before
 using its browser-download URL. The application PR can remain draft.
 For changed inputs, use a new data-release version and update the manifest
 only after reviewing the audit and public-sample before/after results.
 Version 1 contained incorrect flips from name/coordinate-only matching and
-is superseded by version 2; do not use version 1.
+is superseded by version 2; do not use version 1. Version 3 lifts with
+reference bootstrap v1's Ensembl and T2T chains.
 
-Version 2's pinned-input audit accepts:
+Version 3's pinned-input audit accepts:
 
 | Source | hg38 | hg19 | T2T |
 |---|---:|---:|---:|
-| FTDNA | 56 | 57 | 792 |
-| ISOGG | 3 | 2 | 41 |
+| FTDNA | 56 | 56 | 483 |
+| ISOGG | 3 | 2 | 25 |
 
 FTDNA hg38 leaves 101 branch disagreements, 4 reference-path contradictions,
 2 off-path contradictions and 4 unresolved reference descendants unchanged.
-T2T retains strand-complemented corrections while leaving 6,803 other allele
-disagreements unchanged. Full-chrY HG00096 (R-CTS110) and HG002 (J-FT299855)
-retain their calls: each gains 54 derived CT markers and one corrected
+T2T retains strand-complemented corrections while leaving 3,989 other allele
+disagreements unchanged. Upstream's T2T tables were lifted with a different
+chain: where the T2T consortium's chain places a marker elsewhere (15,062
+FTDNA rows) or not at all (8,415), no correction is made, so version 3 makes
+fewer T2T corrections than version 2 (FTDNA 792, ISOGG 41).
+
+With version 2, full-chrY HG00096 (R-CTS110) and HG002 (J-FT299855) retained
+their calls: each gains 54 derived CT markers and one corrected
 ancestral off-path T marker, with no derived-to-ancestral change on its own
 path and no ancestral-to-derived change off it.
 
@@ -188,9 +195,11 @@ counted as recurrent even if one row is later discarded. It is recorded in
 
 Each SNP group on a branch (`/`-separated aliases) becomes one marker when its
 aliases name exactly one GRCh38 chrY single-base substitution in YBrowse.
-hg19 and T2T positions are lifted with Yleaf's UCSC chains (alleles are
-complemented on reverse-strand blocks) and kept only when the lift is unique
-and the target reference base is the ancestral or derived allele. The ancient
+hg19 positions are lifted with Ensembl's GRCh38_to_GRCh37 chain and T2T
+positions with the T2T consortium's grch38-chm13v2 chain, both as reference
+bootstrap v1 ships them (alleles are complemented on reverse-strand blocks).
+A marker is kept only when the lift is unique and the target reference base is
+the ancestral or derived allele. The ancient
 tables drop C>T and G>A markers, as upstream does.
 
 Each module's `build_info.json` records its exact inputs: the YTree commit and
@@ -260,15 +269,10 @@ Sources and their licenses:
 * **ISOGG**: the built-in `isogg` tree comes from Yleaf's data release.
   ISOGG's tree pages say "Copyright 2019. International Society of Genetic
   Genealogy. All Rights Reserved." and publish no licence.
-* **UCSC chains**: Yleaf's hg19 and T2T packs include UCSC's
-  `hg38ToHg19.over.chain.gz` and `hg38ToHs1.over.chain.gz`, byte-identical to
-  [UCSC's](https://hgdownload.soe.ucsc.edu/goldenPath/hg38/liftOver/). UCSC
-  licenses them free for non-commercial use by independent researchers and
-  nonprofit organizations only, and redistribution must keep its liftOver
-  README with the chains. `data_manifest.json` records those terms under
-  `third_party`, and the CLI installs the README (`UCSC-liftOver-README.txt`,
-  verbatim) beside each chain it unpacks. `scripts/sync_yleaf.py` packs the
-  README beside the chains in future packs; the v4.1.6 packs predate that.
+* **LiftOver chains**: upstream Yleaf's data folders also hold liftOver
+  chain files. Native Yleaf never reads them, so `scripts/sync_yleaf.py`
+  leaves them out of the packs. Chains an older pack installed are left in
+  place and ignored.
 * **theytree.com**: not supported. WGS Extract doesn't fetch or redistribute
   it, because it has no known export or license
   ([#584](https://github.com/WGSExtract/wgsextract-cli/issues/584)). A tree
@@ -278,16 +282,16 @@ Sources and their licenses:
 
 1. Clone [YFullTeam/YTree](https://github.com/YFullTeam/YTree) and download
    YBrowse's `snps_hg38.csv` into `scratch/`. Have indexed hg38, hg19 and T2T
-   (CHM13v2.0) FASTAs, Yleaf's liftover chains (in an upstream Yleaf checkout's
-   `yleaf/data`) and the Yleaf v4.1.6 data cache at hand.
+   (CHM13v2.0) FASTAs, a reference library with reference bootstrap v1 (for
+   its `GRCh38_to_GRCh37.chain.gz` and `grch38-chm13v2.chain`) and the Yleaf
+   v4.1.6 data cache at hand.
 2. Build both modules and review `build_info.json`'s counts (capture under
    `out/`). The tarballs are byte-reproducible from the same inputs:
 
    ```sh
    pixi run python scripts/build_yfull_tree.py --ytree scratch/YTree \
      --version 14.06.0 --ybrowse scratch/ybrowse/snps_hg38.csv --ybrowse-date 2026-11-05 \
-     --chain-hg19 scratch/Yleaf/yleaf/data/hg19/hg38ToHg19.over.chain.gz \
-     --chain-t2t scratch/Yleaf/yleaf/data/t2t/hg38ToHs1.over.chain.gz \
+     --chains <reference_library> \
      --ref-hg38 hs38DH.fa.gz --ref-hg19 hg19.fa.gz --ref-t2t chm13v2.0.fa.gz \
      --major-tables <reference_library>/yleaf/v4.1.6/hg_prediction_tables/major_tables \
      --output out/yleaf-yfull/14.06.0
@@ -295,6 +299,8 @@ Sources and their licenses:
 
 3. Benchmark the tree against the previous tree on male WGS with known
    haplogroups (for example 1000 Genomes, Poznik et al. 2016).
+   Rebuilding the same tree version (new chains, say) takes `--release N`,
+   which names the release `yleaf-yfull-v<version>-<N>`.
 4. Create a draft, non-latest release `yleaf-yfull-v<version>` with the files
    listed in the output's `SHA256SUMS` (each module's tarball and
    `<module>-<version>.build_info.json`, `LICENSE-YTree.md`,
@@ -329,7 +335,8 @@ results are in the issue.
 
 `data_manifest.json` pins archive URLs, sizes and SHA-256 digests, and the digest
 of every extracted file. Assets are hosted on this repository's dedicated
-`yleaf-data-v4.1.6` release, not in the wheel or GUI bundle. Only the selected
+`yleaf-data-v4.1.6-2` release (a repack of v4.1.6 without upstream's liftOver
+chains), not in the wheel or GUI bundle. Only the selected
 build and prediction tables are lazily downloaded into
 `<reference_library>/yleaf/v4.1.6/`. Downloads use the reference-library
 resumable, checksum-verifying downloader. Archives are staged under that
@@ -350,10 +357,10 @@ A valid cache works offline; an uncached offline run reports what is missing.
 
    The script diffs the prediction, tree, extraction/constants source against
    the recorded base and reports data changes. It creates deterministic gzip
-   tarballs per build and prediction directory, a source-pinned file/archive
-   manifest (with UCSC's chain terms under `third_party`), `SHA256SUMS` and the
-   upstream GPL license. A pack with UCSC chains also carries UCSC's liftOver
-   README beside them.
+   tarballs per build and prediction directory, leaving out upstream's
+   liftOver chains, a source-pinned file/archive manifest, `SHA256SUMS` and
+   the upstream GPL license. `--release N` repacks the same tag as
+   `yleaf-data-vNEXT-<N>`.
 3. Review/port algorithm changes, preserving original attribution. Run focused
    tests, upstream parity (below), and real male WGS parity for each build.
    Only then repeat with `--write-manifest` to update package data pins and
@@ -364,7 +371,7 @@ A valid cache works offline; an uncached offline run reports what is missing.
    ```sh
    gh release create yleaf-data-vNEXT out/yleaf-native/vNEXT/* \
      --draft --target main --title "Yleaf data vNEXT" \
-     --notes "Unmodified Yleaf tables; upstream source/tag/commit and GPL license in assets; UCSC's chain README inside the packs that have chains."
+     --notes "Unmodified Yleaf tables; upstream source/tag/commit and GPL license in assets."
    ```
 
    Check uploaded draft assets with `gh release download` and `SHA256SUMS`.
