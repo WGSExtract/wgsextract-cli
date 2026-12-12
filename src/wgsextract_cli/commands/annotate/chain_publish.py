@@ -2,7 +2,7 @@ import json
 import shutil
 import subprocess
 from collections.abc import Callable, Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -17,7 +17,9 @@ from wgsextract_cli.core import gtex_data, read_scope, stop
 from wgsextract_cli.core.artifacts import ended_as
 from wgsextract_cli.core.atomic_output import atomic_output, publish_output_set
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.gtex_matches import GtexQueryError
+from wgsextract_cli.core.online_only import indexed_fasta_read
 from wgsextract_cli.core.paths import file_generation
 from wgsextract_cli.core.result_files import FULL_FINGERPRINT_LIMIT
 from wgsextract_cli.core.results import (
@@ -176,6 +178,33 @@ def _owned_sidecar(final: Path, sidecar: Path) -> tuple[int, int, int, int, int]
     return None
 
 
+_GTEX_STEP_VERSION = 2
+
+
+def _gtex_normalization_inputs(
+    reference: str | Path | None,
+) -> tuple[dict[str, Path], dict[str, Path]]:
+    """Return ``(effective_inputs, watched_inputs)`` for GTEx left-alignment."""
+    if reference is None:
+        return {}, {}
+    ref = Path(reference)
+    if not read_scope.may_follow(ref):
+        return {}, {}
+    fai = Path(f"{ref}.fai")
+    gzi = Path(f"{ref}.gzi")
+    watched: dict[str, Path] = {"reference": ref}
+    if read_scope.may_follow(fai):
+        watched["reference_fai"] = fai
+    if read_scope.may_follow(gzi):
+        watched["reference_gzi"] = gzi
+    if not (read_scope.may_follow(fai) and ref.is_file() and fai.is_file()):
+        return {}, watched
+    effective: dict[str, Path] = {"reference": ref, "reference_fai": fai}
+    if read_scope.may_follow(gzi) and gzi.is_file():
+        effective["reference_gzi"] = gzi
+    return effective, watched
+
+
 def publish_gtex(
     journal: StepJournal,
     source: str,
@@ -196,27 +225,33 @@ def publish_gtex(
         "track_provenance": gtex_data.receipt_path(table),
         **{f"index:{p.name}": p for p in source_indexes},
     }
-    if reference is not None and Path(reference).is_file():
-        inputs["reference"] = reference
-    generations = input_generations(inputs)
+    norm_inputs, watched_norm = _gtex_normalization_inputs(reference)
+    inputs.update(norm_inputs)
+    watched: dict[str, str | Path] = {**inputs, **watched_norm}
+    generations = input_generations(watched)
+    tools = ["bcftools", "tabix"]
+    if "reference_gzi" in norm_inputs and get_tool_path("samtools"):
+        tools.append("samtools")
 
     def unchanged() -> None:
         protect_sidecar()
-        if input_generations(inputs) != generations:
+        if input_generations(watched) != generations:
             raise WGSExtractError(
                 "A GTEx chain input changed during annotation. Rerun the chain."
             )
 
-    decision = journal.decide(
-        Step(
-            "gtex",
-            inputs=inputs,
-            # Journal completion re-reads paths; key reuse to the generation we used.
-            params={"input_generations": generations},
-            outputs=[final, sidecar],
-            tools=["bcftools", "tabix"],
-        )
+    norm_ref = norm_inputs.get("reference")
+    step = Step(
+        "gtex",
+        inputs=inputs,
+        # Journal completion re-reads paths; key reuse to the generation we used.
+        params={"input_generations": generations},
+        outputs=[final, sidecar],
+        tools=tools,
+        version=_GTEX_STEP_VERSION,
     )
+    with indexed_fasta_read(norm_ref) if norm_ref is not None else nullcontext():
+        decision = journal.decide(step)
     if journal.dry_run:
         return
     if decision.run:

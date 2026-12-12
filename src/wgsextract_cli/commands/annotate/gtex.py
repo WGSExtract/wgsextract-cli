@@ -10,6 +10,7 @@ from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.builds import canonical_build
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.paths import same_path
+from wgsextract_cli.core.ref_library.assets import fasta_index_build
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.utils import UsageError
@@ -59,8 +60,8 @@ def record_sidecar_source(
 
 
 def grch38_reference(lib: ReferenceLibrary) -> str | None:
-    """Return the resolved FASTA when it is GRCh38, for indel left-alignment."""
-    if lib.fasta and canonical_build(lib.build) == "hg38":
+    """Return the resolved FASTA when its own index confirms GRCh38."""
+    if lib.fasta and canonical_build(fasta_index_build(lib.fasta)) == "hg38":
         return lib.fasta
     return None
 

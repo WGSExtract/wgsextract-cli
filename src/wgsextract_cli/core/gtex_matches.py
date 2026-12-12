@@ -13,17 +13,21 @@ from pathlib import Path
 from typing import BinaryIO
 
 from wgsextract_cli.core import read_scope, stop
+from wgsextract_cli.core.bgzf import is_bgzf_stream
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.gtex_data import SEQUENCE
 from wgsextract_cli.core.gtex_pairs import TSV_COLUMNS
+from wgsextract_cli.core.online_only import indexed_fasta_read, reference_read
 from wgsextract_cli.core.utils import WGSExtractError, popen, run_command
 from wgsextract_cli.core.vcf_build import primary_grch38_aliases
 
 _COLUMNS = (
     "chrom", "pos", "ref", "alt", "alt_index", "tissue", "gene_id", "gene_name",
 )  # fmt: skip
-_PLAIN_WINDOW = 4096
-_COMPRESSED_WINDOW = 65536
+_PLAIN_BACK = 1024
+_PLAIN_FORWARD = 3072
+_COMPRESSED_BACK = 4096
+_COMPRESSED_FORWARD = 61440
 
 
 class GtexQueryError(WGSExtractError):
@@ -42,28 +46,23 @@ class _FaiEntry:
 
 
 class _ReferenceSequence:
-    """Cached upstream base lookups for left-aligning indels against a FASTA."""
+    """Cached upstream/forward base lookups for left-aligning indels against a FASTA."""
 
-    def __init__(self, reference: Path, entries: dict[str, _FaiEntry]) -> None:
+    def __init__(
+        self,
+        reference: Path,
+        entries: dict[str, _FaiEntry],
+        *,
+        compressed: bool,
+        handle: BinaryIO | None,
+        samtools: str | None,
+    ) -> None:
         self._reference = reference
         self._entries = entries
-        self._compressed = self._is_compressed(reference)
-        self._handle: BinaryIO | None = (
-            None if self._compressed else reference.open("rb")
-        )
-        self._samtools: str | None = (
-            get_tool_path("samtools")
-            if self._compressed and Path(f"{reference}.gzi").is_file()
-            else None
-        )
+        self._compressed = compressed
+        self._handle = handle
+        self._samtools = samtools
         self._cache: tuple[str, int, str] | None = None
-
-    @staticmethod
-    def _is_compressed(path: Path) -> bool:
-        if path.suffix.lower() in {".gz", ".bgz"}:
-            return True
-        with path.open("rb") as handle:
-            return handle.read(2) == b"\x1f\x8b"
 
     @classmethod
     def open(
@@ -74,35 +73,55 @@ class _ReferenceSequence:
         path = Path(reference)
         fai = Path(f"{path}.fai")
         if not (
-            path.is_file()
-            and fai.is_file()
-            and read_scope.may_follow(path)
+            read_scope.may_follow(path)
             and read_scope.may_follow(fai)
+            and path.is_file()
+            and fai.is_file()
         ):
             return nullcontext(None)
+        try:
+            with reference_read(path), path.open("rb") as source:
+                gzipped = source.read(2) == b"\x1f\x8b"
+                if gzipped:
+                    source.seek(0)
+                    bgzf = is_bgzf_stream(source)
+                else:
+                    bgzf = False
+        except OSError:
+            return nullcontext(None)
+        if gzipped and not bgzf:
+            return nullcontext(None)
+        samtools: str | None = None
+        if bgzf:
+            gzi = Path(f"{path}.gzi")
+            samtools = get_tool_path("samtools")
+            if not (read_scope.may_follow(gzi) and gzi.is_file() and samtools):
+                return nullcontext(None)
         aliases = primary_grch38_aliases()
         entries: dict[str, _FaiEntry] = {}
         try:
-            for line in fai.read_text(encoding="utf-8").splitlines():
-                parts = line.split("\t")
-                if len(parts) < 5:
-                    continue
-                entry = _FaiEntry(
-                    name=parts[0],
-                    length=int(parts[1]),
-                    offset=int(parts[2]),
-                    line_bases=int(parts[3]),
-                    line_bytes=int(parts[4]),
-                )
-                entries[entry.name] = entry
-                alias = aliases.get(entry.name.upper())
-                if alias and alias.name not in entries:
-                    entries[alias.name] = entry
+            with indexed_fasta_read(path):
+                for line in fai.read_text(encoding="utf-8").splitlines():
+                    parts = line.split("\t")
+                    if len(parts) < 5:
+                        continue
+                    entry = _FaiEntry(
+                        name=parts[0],
+                        length=int(parts[1]),
+                        offset=int(parts[2]),
+                        line_bases=int(parts[3]),
+                        line_bytes=int(parts[4]),
+                    )
+                    entries[entry.name] = entry
+                    alias = aliases.get(entry.name.upper())
+                    if alias and alias.name not in entries:
+                        entries[alias.name] = entry
+                if not entries:
+                    return nullcontext(None)
+                handle = None if bgzf else path.open("rb")
         except (OSError, ValueError):
             return nullcontext(None)
-        if not entries:
-            return nullcontext(None)
-        return cls(path, entries)
+        return cls(path, entries, compressed=bgzf, handle=handle, samtools=samtools)
 
     def __enter__(self) -> "_ReferenceSequence":
         return self
@@ -119,8 +138,9 @@ class _ReferenceSequence:
         end_line, end_col = divmod(end - 1, entry.line_bases)
         byte_start = entry.offset + start_line * entry.line_bytes + start_col
         byte_end = entry.offset + end_line * entry.line_bytes + end_col + 1
-        self._handle.seek(byte_start)
-        raw = self._handle.read(byte_end - byte_start)
+        with indexed_fasta_read(self._reference):
+            self._handle.seek(byte_start)
+            raw = self._handle.read(byte_end - byte_start)
         seq = raw.replace(b"\r", b"").replace(b"\n", b"").decode("ascii", "ignore")
         return seq.upper() if len(seq) == end - start + 1 else None
 
@@ -128,15 +148,16 @@ class _ReferenceSequence:
         if not self._samtools:
             return None
         try:
-            result = run_command(
-                [
-                    self._samtools,
-                    "faidx",
-                    str(self._reference),
-                    f"{entry.name}:{start}-{end}",
-                ],
-                capture_output=True,
-            )
+            with indexed_fasta_read(self._reference):
+                result = run_command(
+                    [
+                        self._samtools,
+                        "faidx",
+                        str(self._reference),
+                        f"{entry.name}:{start}-{end}",
+                    ],
+                    capture_output=True,
+                )
         except (OSError, subprocess.SubprocessError):
             return None
         seq = "".join(
@@ -159,9 +180,13 @@ class _ReferenceSequence:
             ):
                 offset = start - cached_start
                 return cached_seq[offset : offset + (end - start + 1)]
-        window = _COMPRESSED_WINDOW if self._compressed else _PLAIN_WINDOW
-        win_start = max(1, min(start, end - window + 1))
-        win_end = min(entry.length, max(end, win_start + window - 1))
+        back, forward = (
+            (_COMPRESSED_BACK, _COMPRESSED_FORWARD)
+            if self._compressed
+            else (_PLAIN_BACK, _PLAIN_FORWARD)
+        )
+        win_start = max(1, start - back)
+        win_end = min(entry.length, end + forward)
         seq = (
             self._read_compressed(entry, win_start, win_end)
             if self._compressed
@@ -260,7 +285,8 @@ def write_matches(
                     alt = alt.upper()
                     if ref == alt:
                         continue
-                    norm_pos, norm_ref, norm_alt = normalize_allele(pos, ref, alt)
+                    trim_pos, trim_ref, trim_alt = normalize_allele(pos, ref, alt)
+                    norm_pos, norm_ref, norm_alt = trim_pos, trim_ref, trim_alt
                     if (
                         ref_seq is not None
                         and len(norm_ref) != len(norm_alt)
@@ -277,17 +303,48 @@ def write_matches(
                             norm_alt,
                             partial(ref_seq.base_at, contig),
                         )
-                    hits = db.execute(
-                        f"SELECT tissue, gene, gene_name, {fields} "
-                        "FROM association WHERE chrom=? AND pos=? AND ref=? AND alt=? "
-                        "ORDER BY ordinal",
-                        (contig, norm_pos, norm_ref, norm_alt),
+                    keys = tuple(
+                        dict.fromkeys(
+                            (
+                                (pos, ref, alt),
+                                (trim_pos, trim_ref, trim_alt),
+                                (norm_pos, norm_ref, norm_alt),
+                            )
+                        )
                     )
                     found = False
-                    for hit in hits:
-                        writer.writerow((chrom, pos, ref, alt, index, *hit))
-                        found = True
-                        associations += 1
+                    if len(keys) == 1:
+                        hits = db.execute(
+                            f"SELECT tissue, gene, gene_name, {fields} "
+                            "FROM association "
+                            "WHERE chrom=? AND pos=? AND ref=? AND alt=? "
+                            "ORDER BY ordinal",
+                            (contig, pos, ref, alt),
+                        )
+                        for hit in hits:
+                            writer.writerow((chrom, pos, ref, alt, index, *hit))
+                            found = True
+                            associations += 1
+                    else:
+                        combined: list[tuple[int, tuple[object, ...]]] = []
+                        for qpos, qref, qalt in keys:
+                            for ordinal, *hit_fields in db.execute(
+                                f"SELECT ordinal, tissue, gene, gene_name, {fields} "
+                                "FROM association "
+                                "WHERE chrom=? AND pos=? AND ref=? AND alt=? "
+                                "ORDER BY ordinal",
+                                (contig, qpos, qref, qalt),
+                            ):
+                                combined.append((ordinal, tuple(hit_fields)))
+                        combined.sort(key=lambda item: item[0])
+                        seen_hits: set[tuple[object, ...]] = set()
+                        for _, hit in combined:
+                            if hit in seen_hits:
+                                continue
+                            seen_hits.add(hit)
+                            writer.writerow((chrom, pos, ref, alt, index, *hit))
+                            found = True
+                            associations += 1
                     matched_alts += found
                 matched_records += matched_alts > before
             if returncode := query.wait():
