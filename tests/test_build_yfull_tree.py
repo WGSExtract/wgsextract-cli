@@ -301,14 +301,30 @@ def test_unverifiable_inputs_are_rejected(
 @pytest.mark.skipif(not shutil.which("samtools"), reason="samtools required")
 def test_2609_a_chain_other_than_the_bootstrap_pin_is_refused(tmp_path: Path) -> None:
     """Only the chains reference bootstrap v1 ships (by SHA-256) lift markers."""
+    from wgsextract_cli.core.liftover_chains import GRCH38_TO_GRCH37_CHAIN
+
     args = _inputs(tmp_path)
-    result = subprocess.run(
-        [sys.executable, ROOT / "scripts/build_yfull_tree.py", *args,
-         "--output", tmp_path / "out"],
-        capture_output=True, text=True, encoding="utf-8",
-    )  # fmt: skip
+
+    def run() -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, ROOT / "scripts/build_yfull_tree.py", *args,
+             "--output", tmp_path / "out"],
+            capture_output=True, text=True, encoding="utf-8",
+        )  # fmt: skip
+
+    result = run()
     assert result.returncode != 0
     assert "GRCh38_to_GRCh37.chain.gz is missing" in result.stderr
+    assert not (tmp_path / "out").exists()
+
+    # PR #2676 review: a file under the canonical name is still refused unless
+    # its bytes match the bootstrap pin.
+    chains = tmp_path / "chains"
+    impostor = chains / GRCH38_TO_GRCH37_CHAIN.name
+    impostor.write_bytes((chains / "to-hg19.chain").read_bytes())
+    result = run()
+    assert result.returncode != 0
+    assert f"expected {GRCH38_TO_GRCH37_CHAIN.sha256}" in result.stderr
     assert not (tmp_path / "out").exists()
 
 
