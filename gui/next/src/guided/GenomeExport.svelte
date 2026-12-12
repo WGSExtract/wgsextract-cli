@@ -11,7 +11,7 @@
   import { inactiveFields } from "../tools/recipe-modes.ts";
   import ReferenceReadiness from "../tools/ReferenceReadiness.svelte";
   import type { Draft } from "../tools/schema.ts";
-  import { YFULL_UPLOAD_URL, yfullOutputPreview } from "../tools/yfull-recipe.ts";
+  import { YFULL_UPLOAD_URL, yfullOutputPreview, yfullSummary, yfullT2tHelp } from "../tools/yfull-recipe.ts";
   import type { AncestryRun } from "./ancestry-jobs.ts";
   import AllOptions from "./AllOptions.svelte";
   import { acceptsAlignment } from "./convert.ts";
@@ -98,10 +98,10 @@
     visible: (name) =>
       !yfull || (!yfullFixedOptions.has(name) && !inactiveFields(op, { region: "ymt", t2t }).includes(name)),
   });
+  const yfullDrafts = $derived({ ...drafts, t2t });
   const params = $derived(options.extend(path ? { input: path, ...(yfull ? { region: "ymt", t2t } : {}) } : undefined));
-  const output = $derived(
-    yfull ? yfullOutputPreview({ ...drafts, t2t }) : message("next.data.run.raw-to-fasta.output")
-  );
+  const output = $derived(yfull ? yfullOutputPreview(yfullDrafts, path) : message("next.data.run.raw-to-fasta.output"));
+  const summary = $derived(yfull ? yfullSummary(yfullDrafts, path) : message("next.data.run.raw-to-fasta.lesson"));
   const history = useSavedResults(
     () => (path ? [path] : []),
     () => historyRevision,
@@ -112,7 +112,7 @@
 </script>
 
 <article class="guided guided-task genome-export">
-  {@render header(title, yfull ? message("next.yfull.summary") : message("next.data.run.raw-to-fasta.lesson"))}
+  {@render header(title, summary)}
 
   <SourceField
     regionLabel={sourceLabel}
@@ -140,7 +140,7 @@
           <input type="checkbox" bind:checked={t2t} aria-labelledby={`${id}-t2t`} aria-describedby={`${id}-t2t-help`} />
           <span>
             <strong id={`${id}-t2t`}>{message("next.yfull.t2tLabel")}</strong>
-            <small id={`${id}-t2t-help`}>{message("next.yfull.t2tHelp")}</small>
+            <small id={`${id}-t2t-help`}>{yfullT2tHelp(path)}</small>
           </span>
         </label>
       </div>

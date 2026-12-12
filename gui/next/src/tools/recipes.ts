@@ -102,8 +102,8 @@ export function resolveRows(schema: InputSchema, recipe?: Recipe, op?: string) {
     recipe?.rows.map((entry) => (typeof entry === "string" ? [entry, { name: entry }] : [entry.name, entry]))
   );
   const mainSources = new Set(
-    op === "vcf/trio"
-      ? Object.keys(recipe?.sourceRoles ?? {})
+    recipe?.sourceRoles
+      ? Object.keys(recipe.sourceRoles)
       : [...(op ? primaryInputs(op, schema).map(({ name }) => name) : []), ...(op === "reads/align" ? ["r2"] : [])]
   );
   return [

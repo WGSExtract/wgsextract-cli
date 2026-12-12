@@ -17,9 +17,9 @@ same columns, types and provenance in both formats.
 | `info calculate-coverage --bins` | Depth bands per contig | `<input>_coverage_bins.tsv` | `<input>_coverage_bins.parquet` |
 | `microarray` | Every target's genotype, before liftover and vendor formatting (CHM13 inputs: projected to GRCh37) | Written only with `--format` | `<stem>_genotypes.parquet` |
 
-The vendor kits, VCF, BAM/CRAM and bedMethyl files keep their own formats,
+The vendor microarray files, VCF, BAM/CRAM and bedMethyl files keep their own formats,
 because downstream tools need them exactly. `microarray --formats` still picks
-the vendor kits; `--format` only adds the genotype table.
+the vendor formats; `--format` only adds the genotype table.
 
 `methylation regions` streams either sorted BGZF bedMethyl or typed
 bedMethyl Parquet. It does not use a Tabix index to skip sites, and reads

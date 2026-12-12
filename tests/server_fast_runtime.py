@@ -526,6 +526,7 @@ class _ZygoteClient:
                     "--zygote",
                     sock_path,
                 ],
+                cwd=str(Path(__file__).resolve().parents[1]),
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=None,

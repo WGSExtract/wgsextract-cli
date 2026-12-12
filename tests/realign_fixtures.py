@@ -19,6 +19,7 @@ from pathlib import Path
 import psutil
 import pytest
 
+from tests.fakes.fast_collate import install_fast_samtools_collate
 from tests.htslib_helpers import sam_to_bam, write_fasta, write_read_pairs
 from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import (
@@ -476,6 +477,7 @@ def reuse_realign_tool_versions(
     _SESSION_CACHE_ROOT = realign_session_cache_root(tmp_path_factory)
     start_platform = _platform_key()
     install_realign_tool_version_cache(monkeypatch)
+    install_fast_samtools_collate(monkeypatch)
     try:
         yield
     finally:

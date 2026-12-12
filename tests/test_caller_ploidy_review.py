@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from tests.fake_tool_launchers import require_bare_name_fakes
+from tests.fakes.in_process_callers import install_in_process_caller_fakes
 from tests.fat_volume import exfat_volume as exfat_volume
 from tests.htslib_helpers import (
     needs_htslib,
@@ -35,10 +36,20 @@ pytestmark = needs_htslib
 @pytest.fixture(autouse=True)
 def _cache_tool_versions(monkeypatch: pytest.MonkeyPatch) -> None:
     install_tool_version_cache(monkeypatch)
+    install_in_process_caller_fakes(monkeypatch)
+
+
+_SAMPLE_TEMPLATE_CACHE: dict[tuple[tuple[str, ...], str], dict[str, bytes]] = {}
 
 
 def _sample(folder: Path, names: tuple[str, ...], build: str):
     folder.mkdir()
+    key = (names, build)
+    cached = _SAMPLE_TEMPLATE_CACHE.get(key)
+    if cached is not None:
+        for name, data in cached.items():
+            (folder / name).write_bytes(data)
+        return SimpleNamespace(ref=folder / f"{build}.fa", bam=folder / "s.bam")
     seq = "ACGT" * 750
     ref = write_fasta(folder / f"{build}.fa", dict.fromkeys(names, seq), assembly=build)
     rows = ["@HD\tVN:1.6\tSO:coordinate", "@RG\tID:r\tSM:S\tPL:ONT"]
@@ -52,6 +63,9 @@ def _sample(folder: Path, names: tuple[str, ...], build: str):
                 f"\t{sample[start - 1 : start + 149]}\t{'I' * 150}\tRG:Z:r"
             )
     bam = sam_to_bam(rows, folder / "s.bam")
+    _SAMPLE_TEMPLATE_CACHE[key] = {
+        p.name: p.read_bytes() for p in folder.iterdir() if p.is_file()
+    }
     return SimpleNamespace(ref=ref, bam=Path(bam))
 
 

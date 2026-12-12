@@ -18,7 +18,7 @@ from scripts.ci_certify import (  # noqa: E402
     host_platform,
     platform_commands,
     required_environments,
-    run_layer,
+    run_layer_result,
     run_release_suite,
 )
 from scripts.ci_certify_inputs import validate_environments, validate_reference  # noqa: E402
@@ -45,7 +45,7 @@ def execute(
     workers: int,
     *,
     prepared_only: bool = False,
-) -> None:
+) -> tuple[int, int]:
     verify_checkout(sha, platform)
     head = head_selection(base, sha, platform)
     cli, targets = head.cli, head.platform_targets
@@ -93,8 +93,9 @@ def execute(
             setup_selected=setup_checks(head.paths),
         )
     )
-    run_layer(name, commands, sha, workers, stream_output=True)
+    outcome = run_layer_result(name, commands, sha, workers, stream_output=True)
     verify_checkout(sha, platform)
+    return outcome.pytest_count, outcome.duration_s
 
 
 def main() -> int:
@@ -110,7 +111,7 @@ def main() -> int:
     parser.add_argument("--weights-url", default="")
     args = parser.parse_args()
     sha, base, name, platform = args.sha, args.base, args.layer, args.platform
-    result: dict[str, str | bool] = {
+    result: dict[str, str | int | bool] = {
         "sha_before": "",
         "sha_after": "",
         "base": base,
@@ -143,7 +144,7 @@ def main() -> int:
         else:
             if name not in {platform, "generic"}:
                 raise ValueError(f"Unsupported remote layer {name}")
-            execute(
+            pytest_count, duration_s = execute(
                 sha,
                 base,
                 name,
@@ -151,6 +152,8 @@ def main() -> int:
                 args.workers,
                 prepared_only=args.prepared_only,
             )
+            result["pytest_count"] = pytest_count
+            result["duration_s"] = duration_s
         result["state"], code = "success", 0
     except CertificationTestFailure as error:
         print(error, flush=True)
