@@ -13,6 +13,7 @@ import {
 } from "../src/jobs/api.ts";
 import {
   ACTIVE_POLL_INTERVAL_MS,
+  IDLE_BACKOFF_POLLS,
   IDLE_POLL_INTERVAL_MS,
   STREAM_RETRY_BASE_MS,
   STREAM_RETRY_MAX_MS,
@@ -307,7 +308,34 @@ test("#2375: a changed online-only list names its files and only a well-formed d
 });
 
 test("#2644: polling keeps low-frequency discovery when idle and fast polling until streams are healthy", () => {
-  // Focused idle window with no jobs still reconciles at low frequency for cross-client discovery.
+  // Recently opened or changed visible window stays responsive at 5 s before relaxing to 30 s.
+  for (let idlePolls = 0; idlePolls < IDLE_BACKOFF_POLLS; idlePolls += 1) {
+    assert.equal(
+      nextPollDelayMs({
+        started: true,
+        aborted: false,
+        hidden: false,
+        disconnected: false,
+        activeJobIds: [],
+        healthyStreamIds: new Set(),
+        unchangedIdlePolls: idlePolls,
+      }),
+      ACTIVE_POLL_INTERVAL_MS
+    );
+  }
+  // Focused idle window with no recent changes reconciles at low frequency for cross-client discovery.
+  assert.equal(
+    nextPollDelayMs({
+      started: true,
+      aborted: false,
+      hidden: false,
+      disconnected: false,
+      activeJobIds: [],
+      healthyStreamIds: new Set(),
+      unchangedIdlePolls: IDLE_BACKOFF_POLLS,
+    }),
+    IDLE_POLL_INTERVAL_MS
+  );
   assert.equal(
     nextPollDelayMs({
       started: true,

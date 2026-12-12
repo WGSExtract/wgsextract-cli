@@ -439,7 +439,7 @@ def test_2644_job_history_incremental_sync_and_rebuild_guards(
     reads.clear()
 
     # Schema version mismatch triggers automatic full rebuild.
-    with sqlite3.connect(jobs_dir / "summaries.sqlite") as db:
+    with contextlib.closing(sqlite3.connect(jobs_dir / "summaries.sqlite")) as db, db:
         db.execute("PRAGMA user_version = 1")
     JobHistory(jobs_dir, allowed, policy)
     assert set(reads) == {"job-a", "job-c", "job-d"}
@@ -472,7 +472,7 @@ def test_2644_same_length_rerun_edit_and_corrupt_child_recompute_parent_pins(
     policy = JobHistoryPolicy(min_jobs=1, max_bytes=10**8)
 
     def keep_flags() -> dict[str, int]:
-        with sqlite3.connect(jobs_dir / "summaries.sqlite") as db:
+        with contextlib.closing(sqlite3.connect(jobs_dir / "summaries.sqlite")) as db:
             return dict(db.execute("SELECT id, keep_record FROM jobs").fetchall())
 
     first = JobHistory(jobs_dir, [str(tmp_path)], policy)
@@ -547,7 +547,7 @@ def test_2644_same_size_preserved_mtime_json_replacement_triggers_recovery(
         "job-recover": "succeeded",
         "job-corrupt": "succeeded",
     }
-    with sqlite3.connect(jobs_dir / "summaries.sqlite") as db:
+    with contextlib.closing(sqlite3.connect(jobs_dir / "summaries.sqlite")) as db:
         assert (
             db.execute(
                 "SELECT COUNT(*) FROM library_outputs WHERE job_id = 'job-recover'"
@@ -585,7 +585,7 @@ def test_2644_same_size_preserved_mtime_json_replacement_triggers_recovery(
     warm = JobHistory(jobs_dir, [str(work)], policy)
     statuses = {j["id"]: j["status"] for j in warm.summaries(None)}
     assert statuses == {"job-recover": "interrupted"}
-    with sqlite3.connect(jobs_dir / "summaries.sqlite") as db:
+    with contextlib.closing(sqlite3.connect(jobs_dir / "summaries.sqlite")) as db:
         assert db.execute("SELECT COUNT(*) FROM library_outputs").fetchone()[0] == 0
 
 
@@ -638,7 +638,7 @@ def test_2644_temporary_allowed_root_grant_is_rebuilt_on_restart(
         },
     )
     assert history.save(job) is True
-    with sqlite3.connect(jobs_dir / "summaries.sqlite") as db:
+    with contextlib.closing(sqlite3.connect(jobs_dir / "summaries.sqlite")) as db:
         assert (
             db.execute(
                 "SELECT COUNT(*) FROM library_outputs WHERE job_id = 'temp-grant-job'"
@@ -650,7 +650,7 @@ def test_2644_temporary_allowed_root_grant_is_rebuilt_on_restart(
     current_roots.remove(str(root_b))
     restarted = JobHistory(jobs_dir, lambda: list(current_roots), policy)
     assert restarted.library_results([identity]) == []
-    with sqlite3.connect(jobs_dir / "summaries.sqlite") as db:
+    with contextlib.closing(sqlite3.connect(jobs_dir / "summaries.sqlite")) as db:
         assert (
             db.execute(
                 "SELECT COUNT(*) FROM library_outputs WHERE job_id = 'temp-grant-job'"
@@ -730,7 +730,7 @@ def test_2673_retargeting_allowed_symlink_between_restarts_triggers_reconciliati
 
     first = JobHistory(jobs_dir, [str(allow_link)], policy)
     assert [res.job_id for res in first.library_results([id_a, id_b])] == ["job-a"]
-    with sqlite3.connect(jobs_dir / "summaries.sqlite") as db:
+    with contextlib.closing(sqlite3.connect(jobs_dir / "summaries.sqlite")) as db:
         fp_a = db.execute(
             "SELECT value FROM meta WHERE key = 'allowed_roots'"
         ).fetchone()[0]
@@ -754,7 +754,7 @@ def test_2673_retargeting_allowed_symlink_between_restarts_triggers_reconciliati
     restarted = JobHistory(jobs_dir, [str(allow_link)], policy)
     assert set(reads) == {"job-a", "job-b"}
     assert [res.job_id for res in restarted.library_results([id_a, id_b])] == ["job-b"]
-    with sqlite3.connect(jobs_dir / "summaries.sqlite") as db:
+    with contextlib.closing(sqlite3.connect(jobs_dir / "summaries.sqlite")) as db:
         fp_b = db.execute(
             "SELECT value FROM meta WHERE key = 'allowed_roots'"
         ).fetchone()[0]

@@ -81,9 +81,13 @@ def test_preprocess_vcf_chr_prefix_reads_gzip_input(tmp_path):
 @pytest.fixture(autouse=True)
 def _ensembl_engine(monkeypatch):
     """These are Ensembl VEP's cache commands; vep-rs's are in test_vep_rs."""
+    from types import SimpleNamespace
+
+    from wgsextract_cli.api import _platform_support
     from wgsextract_cli.core.config import settings
 
     monkeypatch.setitem(settings, "vep_engine", "ensembl")
+    monkeypatch.setattr(_platform_support, "sys", SimpleNamespace(platform="linux"))
 
 
 # --- vep download / verify ------------------------------------------------------

@@ -1,5 +1,6 @@
 export const ACTIVE_POLL_INTERVAL_MS = 5_000;
 export const IDLE_POLL_INTERVAL_MS = 30_000;
+export const IDLE_BACKOFF_POLLS = 3;
 export const STREAM_RETRY_BASE_MS = 5_000;
 export const STREAM_RETRY_MAX_MS = 60_000;
 
@@ -15,6 +16,8 @@ export interface PollScheduleInput {
   disconnected: boolean;
   activeJobIds: readonly string[];
   healthyStreamIds: ReadonlySet<string>;
+  /** Consecutive unchanged idle polls since the last change, active job, or focus return. */
+  unchangedIdlePolls?: number;
 }
 
 /** Choose the next list-reconciliation delay, or undefined when polling is paused. */
@@ -25,7 +28,10 @@ export function nextPollDelayMs(
 ): number | undefined {
   if (!input.started || input.aborted || input.hidden) return undefined;
   if (input.disconnected) return activeIntervalMs;
-  if (input.activeJobIds.length === 0) return idleIntervalMs;
+  if (input.activeJobIds.length === 0) {
+    const idlePolls = input.unchangedIdlePolls ?? IDLE_BACKOFF_POLLS;
+    return idlePolls < IDLE_BACKOFF_POLLS ? activeIntervalMs : idleIntervalMs;
+  }
   return input.activeJobIds.every((id) => input.healthyStreamIds.has(id)) ? idleIntervalMs : activeIntervalMs;
 }
 

@@ -72,6 +72,7 @@ const submissionTimeoutMs = 15_000;
 const jobPollIntervalMs = 500;
 const transientConnectionCodes = new Set(["ECONNREFUSED", "ECONNRESET", "EPIPE", "UND_ERR_SOCKET"]);
 const terminalJobStatuses = new Set(["succeeded", "failed", "cancelled", "interrupted"]);
+const bridgeIdleTimeoutMs = 4_000;
 // Explicit bounded keep-alive agent for short-lived ordinary requests (status,
 // cancellation, submissions, library): keep all 16 sockets reserved apart from
 // long-lived SSE/wait requests, matching the CLI's 16/16 connection split, and
@@ -81,7 +82,13 @@ const bridgeAgent = new Agent({
     keepAliveMsecs: 1_000,
     maxSockets: 16,
     maxFreeSockets: 2,
-    timeout: 4_000,
+    timeout: bridgeIdleTimeoutMs,
+});
+// Reset per-request idle timeouts and unref free pooled sockets so idle
+// keep-alive connections never hold a test or shutdown process open.
+bridgeAgent.on("free", (socket) => {
+    socket.setTimeout(bridgeIdleTimeoutMs);
+    socket.unref();
 });
 // Separate bounded pool for long-lived event streams and wait-slot requests so
 // up to 16 concurrent streams can never starve ordinary cancellation/status calls.

@@ -3,7 +3,13 @@ import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { saveDesktopState } from "../settings/api.ts";
 import { active, userJobs, type Job, type JobsApi, type ProgressUpdate } from "./api.ts";
 import { rememberStep, type ObservedStep } from "./details.ts";
-import { canOpenStream, nextPollDelayMs, recordStreamFailure, type StreamBackoffEntry } from "./polling.ts";
+import {
+  IDLE_BACKOFF_POLLS,
+  canOpenStream,
+  nextPollDelayMs,
+  recordStreamFailure,
+  type StreamBackoffEntry,
+} from "./polling.ts";
 
 export interface AlternateAttempt {
   id: string;
@@ -57,6 +63,7 @@ export function createJobsStore(api: JobsApi) {
   let started = false;
   let tracking = false;
   let revision = 0;
+  let unchangedIdlePolls = 0;
   let bundleGeneration: number | undefined;
 
   function isHidden() {
@@ -76,6 +83,7 @@ export function createJobsStore(api: JobsApi) {
       disconnected,
       activeJobIds,
       healthyStreamIds,
+      unchangedIdlePolls,
     });
   }
 
@@ -102,7 +110,10 @@ export function createJobsStore(api: JobsApi) {
     clearTimeout(focusTimer);
     focusTimer = setTimeout(() => {
       focusTimer = undefined;
-      if (!scope.signal.aborted && !isHidden()) void refresh();
+      if (!scope.signal.aborted && !isHidden()) {
+        unchangedIdlePolls = 0;
+        void refresh();
+      }
     }, FOCUS_DEBOUNCE_MS);
   }
 
@@ -174,7 +185,7 @@ export function createJobsStore(api: JobsApi) {
             if (!sawTerminal) {
               recordStreamFailure(streamBackoff, id, Date.now());
             }
-            void reconcile(false);
+            schedulePoll();
           } else {
             schedulePoll();
           }
@@ -251,6 +262,8 @@ export function createJobsStore(api: JobsApi) {
         snapshotRevision = observedAt;
         for (const id of updates.keys()) if (jobs.get(id)?.status !== "running") updates.delete(id);
         for (const id of last.keys()) if (jobs.get(id)?.status !== "running") last.delete(id);
+        const hasActiveJobs = [...jobs.values()].some(active);
+        unchangedIdlePolls = changed || hasActiveJobs ? 0 : Math.min(unchangedIdlePolls + 1, IDLE_BACKOFF_POLLS);
         disconnected = false;
         syncStreams();
         schedulePoll();

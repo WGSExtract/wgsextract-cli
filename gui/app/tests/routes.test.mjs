@@ -12,6 +12,7 @@ import { exploreSchedules } from "./support/schedule.mjs";
 import { dataEnvironment } from "./workspace-fixture.mjs";
 
 const { createRequestHandler } = await import("../dist/web/src/server/routes.js");
+const { destroyBridgeAgent } = await import("../dist/web/src/server/job-server-client.js");
 const { bundleStateIO, loadBundleState, replaceBundleContext } = await import("../dist/web/src/server/bundle-state.js");
 const { loadLocalizedBundle } = await import("../dist/web/src/server/bundle-loader.js");
 const { streamNDJSON } = await import("../dist/web/src/server/ndjson.js");
@@ -34,6 +35,7 @@ const apiClientSignals = new Map();
 async function listenTestServer(t, listener) {
   const server = createServer(listener);
   t.after(() => new Promise((resolve) => {
+    destroyBridgeAgent();
     server.close(resolve);
     server.closeAllConnections();
   }));
@@ -4649,8 +4651,11 @@ test("#2647: open-bundle-workspace and result/open launch detached without proce
   const mockSpawn = t.mock.method(childProcess.default, "spawn", (program, args, options) => {
     if (program === systemOpener()) {
       openerCalls.push({ program, args, options });
-      // Simulate an opener/file manager that stays alive after launching.
-      const child = realSpawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], options);
+      // Simulate an opener/file manager that stays alive after launching (bounded safety lifetime).
+      const child = realSpawn(process.execPath, ["-e", "setTimeout(() => {}, 10_000)"], {
+        ...options,
+        windowsHide: true,
+      });
       spawned.push(child);
       return child;
     }
@@ -4668,15 +4673,6 @@ test("#2647: open-bundle-workspace and result/open launch detached without proce
   t.after(() => {
     mockSpawn.mock.restore();
     syncBuiltinESMExports();
-    for (const child of spawned) {
-      if (child.pid != null && isAlive(child.pid)) {
-        try {
-          process.kill(child.pid, process.platform === "win32" ? undefined : "SIGKILL");
-        } catch {
-          // Already exited.
-        }
-      }
-    }
   });
 
   const manager = createProcessManager({ maxOutputBytes: 1_048_576, maxErrorBytes: 65_536 });
@@ -4687,6 +4683,22 @@ test("#2647: open-bundle-workspace and result/open launch detached without proce
       runProcessCalls += 1;
       return manager.runProcess(executable, args, options);
     },
+  });
+  // Register after withTestServer so LIFO teardown terminates detached children before rm(tempRoot) on Windows.
+  t.after(async () => {
+    for (const child of spawned) {
+      if (child.pid != null && isAlive(child.pid)) {
+        try {
+          child.kill(process.platform === "win32" ? undefined : "SIGKILL");
+        } catch {
+          // Already exited.
+        }
+      }
+    }
+    const deadline = Date.now() + 2_000;
+    while (Date.now() < deadline && spawned.some((child) => child.pid != null && isAlive(child.pid))) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
   });
   context.manifest.resultDocument = { format: "wgsextract.result/1", executables: ["tool"], arguments: ["--json"] };
   const report = path.join(tempRoot, "report.html");

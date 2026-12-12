@@ -328,6 +328,9 @@ def test_2634_unknown_sex_allows_sex_independent_regions(
 def test_sex_par_850_gpu_gatk_refuses_unsupported_haploid_policy(
     sex_par, architecture, monkeypatch
 ):
+    from wgsextract_cli.api import _platform_support
+
+    monkeypatch.setattr(_platform_support, "sys", SimpleNamespace(platform="linux"))
     if architecture == "aarch64":
         monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(platform, "machine", lambda: architecture)

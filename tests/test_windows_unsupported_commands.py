@@ -1,9 +1,12 @@
 import logging
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
+from wgsextract_cli import api
+from wgsextract_cli.api._params import Params
 from wgsextract_cli.cli import dispatch
 from wgsextract_cli.cli.parser import build_parser, parse_args
 from wgsextract_cli.cli.platform_support import verify_platform_support
@@ -146,3 +149,30 @@ def test_issue_629_acmg_packaging_removes_windows_refusal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _passes_platform_check(["health", "acmg", "--research-acmg"], "win32", monkeypatch)
+
+
+@pytest.mark.parametrize(
+    ("argv", "params_factory"),
+    [
+        (
+            ["vep", "delete", "--engine", "ensembl"],
+            lambda: api.VepDeleteParams(engine="ensembl"),
+        ),
+        (
+            ["ref", "phylop", "--delete"],
+            lambda: api.RefPhylopParams(delete=True),
+        ),
+        (
+            ["ref", "gerp", "--delete"],
+            lambda: api.RefGerpParams(delete=True),
+        ),
+    ],
+)
+def test_windows_cleanup_deletes_remain_supported(
+    argv: list[str],
+    params_factory: Callable[[], Params],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _passes_platform_check(argv, "win32", monkeypatch)
+    monkeypatch.setattr(sys, "platform", "win32")
+    verify_platform_support(params_factory())

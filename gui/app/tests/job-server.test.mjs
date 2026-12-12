@@ -1668,3 +1668,41 @@ test("#2644: 16 concurrent SSE bridge streams never starve ordinary cancellation
   }
   for (const response of streamResponses) response.destroy();
 });
+
+test("#2644: idle bridge keep-alive sockets are unrefed and never block process exit", async (t) => {
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end('{"ok":true}');
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  const clientModule = new URL("../dist/web/src/server/job-server-client.js", import.meta.url).href;
+  const script = `
+    const { openJobServerResponse } = await import(${JSON.stringify(clientModule)});
+    const address = { url: ${JSON.stringify(`http://127.0.0.1:${server.address().port}/v1`)}, token: "unref-test" };
+    const response = await openJobServerResponse(address, "GET", "/v1/health", {}, undefined);
+    for await (const _chunk of response) {}
+  `;
+  const startedAt = Date.now();
+  const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const stderr = [];
+  child.stderr.on("data", (chunk) => stderr.push(chunk));
+  const [code, signal] = await Promise.race([
+    once(child, "exit"),
+    new Promise((_, reject) => setTimeout(() => {
+      child.kill("SIGKILL");
+      reject(new Error("Child process hung on idle keep-alive bridge socket"));
+    }, 3_000)),
+  ]);
+  const elapsed = Date.now() - startedAt;
+  assert.equal(signal, null);
+  assert.equal(code, 0, Buffer.concat(stderr).toString("utf8"));
+  assert.ok(elapsed < 2_500, `Expected prompt exit without waiting for 4s/610s timeout (${elapsed}ms)`);
+});

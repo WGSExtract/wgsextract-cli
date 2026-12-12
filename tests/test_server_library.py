@@ -1287,7 +1287,9 @@ def test_2644_library_snapshot_cache_invalidation_and_fingerprint_reuse(
         )
         if os.name != "nt":
             assert scan_calls == 2
-            assert open_calls == 2
+            # macOS intentionally disables the selection cache to re-check dataless eviction.
+            expected_opens = 2 if library_browse._selection_cache_supported() else 3
+            assert open_calls == expected_opens
         assert len(snap4["people"][0]["files"]) == 2
 
         # Allowed-roots change invalidates immediately.
@@ -1327,7 +1329,8 @@ def test_2644_library_snapshot_cache_invalidation_and_fingerprint_reuse(
         fresh_sel = genome_selection(guard_a, root_id, "Alice/alice.bam")
         assert cached_sel.file_version == fresh_sel.file_version
         if os.name != "nt":
-            assert open_calls == before_sel + 1
+            expected_delta = 1 if library_browse._selection_cache_supported() else 2
+            assert open_calls == before_sel + expected_delta
     finally:
         reg.close()
 
@@ -1482,15 +1485,22 @@ def test_2644_directory_genome_selections_rejects_separators_and_absolute_names(
     outside = tmp_path / "outside.vcf"
     outside.write_text("##fileformat=VCFv4.2\n#CHROM\tPOS\n", encoding="utf-8")
 
-    probed: list[str] = []
+    stat_targets: list[str] = []
     real_stat = os.stat
+    real_lstat = os.lstat
 
     def spying_stat(path: Any, *args: Any, **kwargs: Any) -> Any:
-        if isinstance(path, str):
-            probed.append(path)
+        if isinstance(path, (str, os.PathLike)):
+            stat_targets.append(os.fspath(path))
         return real_stat(path, *args, **kwargs)
 
+    def spying_lstat(path: Any, *args: Any, **kwargs: Any) -> Any:
+        if isinstance(path, (str, os.PathLike)):
+            stat_targets.append(os.fspath(path))
+        return real_lstat(path, *args, **kwargs)
+
     monkeypatch.setattr(os, "stat", spying_stat)
+    monkeypatch.setattr(os, "lstat", spying_lstat)
     guard = PathGuard([root])
     root_id = path_id(root.resolve())
 
@@ -1508,7 +1518,12 @@ def test_2644_directory_genome_selections_rejects_separators_and_absolute_names(
         ],
     )
     assert list(result) == ["valid.vcf"]
-    assert probed == ["valid.vcf"]
+    assert any(Path(target).name == "valid.vcf" for target in stat_targets)
+    assert not any(
+        bad in target
+        for target in stat_targets
+        for bad in ("outside.vcf", "passwd", "nested.vcf")
+    )
 
 
 def test_2644_windows_same_size_preserved_mtime_edit_does_not_retain_assignment(
