@@ -13,29 +13,48 @@ from struct import error as StructError
 from typing import cast
 
 from wgsextract_cli.core import execution_context, read_scope
-from wgsextract_cli.core.alignment.bam_digest import decoded_bam_digest
+from wgsextract_cli.core._context_executor import ContextThreadPoolExecutor
+from wgsextract_cli.core.alignment.bam_digest import (
+    count_alignment_flags,
+    stream_checksum_and_sha256,
+)
 from wgsextract_cli.core.alignment.publication import (
     alignment_format,
     alignment_sidecars,
 )
 from wgsextract_cli.core.alignment.sambamba import run_sam_index
+from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.conversion_evidence import (
     ConversionEvidence,
     FileIdentity,
     checked_stat,
+    fast_identity,
     identity,
+    identity_matches,
     require_current,
 )
 from wgsextract_cli.core.errors import CodedError
 from wgsextract_cli.core.operation_signals import cancel_event, checkpoint, report
 from wgsextract_cli.core.ref_library.assets import header_sequences
+from wgsextract_cli.core.resource_policy import stage_thread_plan
 from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.temp_directory import scratch_directory
+from wgsextract_cli.core.thread_count import parse_thread_count
 from wgsextract_cli.core.utils import UsageError, run_command
 
 
 class _VerifiedConversion(ConversionEvidence):
     reference_files: list[FileIdentity]
+
+
+def _verification_threads() -> int:
+    threads: int | str | None = execution_context.current().compression_threads
+    if threads is None:
+        try:
+            threads = parse_thread_count(settings.get("cpu_threads"))
+        except ValueError:
+            pass
+    return max(1, stage_thread_plan(threads).compression)
 
 
 def _evidence() -> dict[str, object]:
@@ -57,7 +76,7 @@ def verify(conversion_job_id: str) -> None:
     result.set_details({"verification": verification})
     index = evidence["index"]
     files = [*evidence["source"], *evidence["outputs"], *([index] if index else [])]
-    require_current(files, full=True)
+    require_current(files, verify_fingerprint=True)
     if evidence["ineligible"]:
         verification["status"] = "not_equivalent"
         return
@@ -83,6 +102,7 @@ def verify(conversion_job_id: str) -> None:
     ref = Path(reference)
     if ref.suffix.lower() not in {".fa", ".fasta", ".fna", ".gz", ".bgz", ".bgzf"}:
         raise CodedError("reference_mismatch", "Expected a local reference FASTA.")
+    threads = _verification_threads()
     ref_files = _reference_files(ref)
     try:
         report("verify_header", "Checking alignment headers and the local reference.")
@@ -90,17 +110,51 @@ def verify(conversion_job_id: str) -> None:
         bam, cram = (src, dst) if src_fmt == "bam" else (dst, src)
         _verify_headers(bam, cram, ref)
         report("verify_records", "Comparing every alignment record.")
-        source_digest, counts = decoded_bam_digest(
-            src, ref if src_fmt == "cram" else None
-        )
-        if (source_digest, counts) != decoded_bam_digest(
-            dst, ref if dst_fmt == "cram" else None, stored_tags=True
-        ):
+        per_stream = max(1, threads // 2)
+        with ContextThreadPoolExecutor(max_workers=2) as pool:
+            src_future = pool.submit(
+                stream_checksum_and_sha256,
+                src,
+                ref if src_fmt == "cram" else None,
+                threads=per_stream,
+            )
+            dst_future = pool.submit(
+                stream_checksum_and_sha256,
+                dst,
+                ref if dst_fmt == "cram" else None,
+                stored_tags=True,
+                threads=per_stream,
+            )
+            src_digest, src_records, verified_src = src_future.result()
+            dst_digest, dst_records, verified_dst = dst_future.result()
+        if not identity_matches(verified_src, source):
+            raise CodedError(
+                "conversion_changed",
+                f"File changed since conversion or verification: {src}",
+            )
+        if not identity_matches(verified_dst, output):
+            raise CodedError(
+                "conversion_changed",
+                f"File changed since conversion or verification: {dst}",
+            )
+        if (src_digest, src_records) != (dst_digest, dst_records):
             raise CodedError(
                 "conversion_mismatch", "The decoded alignment records differ."
             )
+        counts = count_alignment_flags(cram, ref, threads=threads)
+        if sum(counts.values()) != src_records:
+            raise CodedError(
+                "conversion_mismatch", "The decoded alignment record counts differ."
+            )
         report("verify_index", "Checking the converted alignment index.")
-        _check_index(dst, Path(index["path"]))
+        index_path = Path(index["path"])
+        _check_index(dst, index_path, threads=str(threads))
+        verified_index = identity(index_path)
+        if not identity_matches(verified_index, index):
+            raise CodedError(
+                "conversion_changed",
+                f"File changed since conversion or verification: {index_path}",
+            )
     except (
         OSError,
         EOFError,
@@ -111,23 +165,27 @@ def verify(conversion_job_id: str) -> None:
         raise CodedError(
             "conversion_mismatch", f"Could not validate the conversion: {exc}"
         ) from exc
-    require_current([*files, *ref_files])
+    verified_files = [verified_src, verified_dst, verified_index]
+    require_current([*verified_files, *ref_files])
     verification.update(
+        source=[verified_src],
+        outputs=[verified_dst],
+        index=verified_index,
         status="equivalent",
         removable=True,
-        records=sum(counts.values()),
+        records=src_records,
         flag_counts={str(flag): count for flag, count in sorted(counts.items())},
         reference_files=ref_files,
     )
 
 
 def _reference_files(ref: Path) -> list[FileIdentity]:
-    fasta = identity(ref)
+    fasta = fast_identity(ref)
     with ref.open("rb") as stream:
         compressed = stream.read(2) == b"\x1f\x8b"
-    files = [fasta, identity(Path(f"{ref}.fai"))]
+    files = [fasta, fast_identity(Path(f"{ref}.fai"))]
     if compressed:
-        files.append(identity(Path(f"{ref}.gzi")))
+        files.append(fast_identity(Path(f"{ref}.gzi")))
     return files
 
 
@@ -207,11 +265,11 @@ def _index_matches(index: Path, rebuilt: Path) -> bool:
                 return True
 
 
-def _check_index(output: Path, index: Path) -> None:
+def _check_index(output: Path, index: Path, *, threads: str = "1") -> None:
     _require_only_index(output, index)
     with scratch_directory(output.parent, ".verify-index-") as work:
         rebuilt = Path(work) / index.name
-        tool = run_sam_index(output, index=rebuilt)
+        tool = run_sam_index(output, threads=threads, index=rebuilt)
         if _index_matches(index, rebuilt):
             logging.info(
                 "The converted alignment index matches a fresh %s index.", tool
@@ -223,7 +281,9 @@ def _check_index(output: Path, index: Path) -> None:
             # the linear index). Keep byte verification, checking both encodings.
             checkpoint()
             rebuilt.unlink()
-            tool = run_sam_index(output, index=rebuilt, prefer_sambamba=False)
+            tool = run_sam_index(
+                output, threads=threads, index=rebuilt, prefer_sambamba=False
+            )
             if _index_matches(index, rebuilt):
                 logging.info(
                     "The converted alignment index matches a fresh %s index.", tool
@@ -248,7 +308,7 @@ def remove(verification_job_id: str, *, confirmed: bool) -> None:
     src, dst = Path(source["path"]), Path(output["path"])
     files = [source, output, index, *references]
     report("check_receipt", "Rechecking all verified files before moving the source.")
-    require_current(files, full=True)
+    require_current(files, verify_fingerprint=True)
     _require_only_index(dst, Path(index["path"]))
     recovery = src.parent / f".wgse-removed-{secrets.token_hex(8)}"
     target = recovery / src.name
