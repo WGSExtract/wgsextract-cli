@@ -354,18 +354,6 @@
               "text": "options.microarray.formats.footnote.build38"
             }
           ]
-        },
-        {
-          "id": "microarray_download",
-          "label": "controls.settings.privacy.downloads.label",
-          "kind": "checkboxGroup",
-          "tooltip": "controls.settings.privacy.downloads.tooltip",
-          "options": [
-            {
-              "id": "--download",
-              "title": "controls.settings.privacy.downloads.label"
-            }
-          ]
         }
       ],
       "actions": [
@@ -394,9 +382,6 @@
               "{{microarray_formats}}"
             ],
             "optionalArguments": [
-              [
-                "{{microarray_download}}"
-              ],
               [
                 "--outdir",
                 "{{out_dir}}"

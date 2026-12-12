@@ -27,6 +27,7 @@ from wgsextract_cli.core.paths import (
     PathInput,
     absolute_path,
     append_suffix,
+    dataless_read_refused,
     expand_path,
 )
 from wgsextract_cli.core.ref_library.layout import download_dirs
@@ -101,6 +102,13 @@ class ReferenceProbeLimit(Exception):
     def __init__(self, path: Path) -> None:
         super().__init__(f"{path} is beyond the reference probe's bounds")
         self.path = path
+
+
+def _raise_if_metadata_refused(
+    error: OSError, path: Path, probe: ReferenceProbe | None
+) -> None:
+    if probe is not None and dataless_read_refused(error):
+        raise ReferenceProbeLimit(path) from error
 
 
 @contextmanager
@@ -392,12 +400,17 @@ def read_fai_lengths(
                 cols = line.split("\t")
                 if len(cols) >= 2:
                     lengths[cols[0]] = int(cols[1])
-    except (OSError, ValueError):
+    except OSError as error:
+        _raise_if_metadata_refused(error, Path(index), probe)
+        return {}
+    except ValueError:
         return {}
     return lengths
 
 
-def online_only_fasta_candidates(fasta: Path) -> tuple[Path, ...]:
+def online_only_fasta_candidates(
+    fasta: Path, *, include_gzi: bool = False
+) -> tuple[Path, ...]:
     """Files admission discloses and FASTA readers check, excluding aligner indexes."""
     from .download_manifest import manifest_path
 
@@ -407,8 +420,8 @@ def online_only_fasta_candidates(fasta: Path) -> tuple[Path, ...]:
         Path(reference_dict_path(fasta)),
         manifest_path(fasta),
     ]
-    if fasta.name.casefold().endswith((".gz", ".bgz", ".bgzf")):
-        candidates.append(Path(f"{fasta}.gzi"))
+    if include_gzi or fasta.name.casefold().endswith((".gz", ".bgz", ".bgzf")):
+        candidates.extend(online_only.fasta_index_candidates(fasta)[1:])
     return tuple(candidates)
 
 
@@ -419,13 +432,15 @@ def reference_files(fasta: PathInput) -> tuple[Path, ...]:
     wgse-bwa reads for a BWA index, without listing the folder."""
     from wgsextract_cli.core.dense_suffix_array import INTERVALS, side_file
 
+    indexes = online_only.fasta_index_candidates(Path(fasta))
     return (
         Path(fasta),
         Path(reference_dict_path(fasta)),
+        *indexes,
         *(
             Path(f"{fasta}{suffix}")
             for suffix in GENOME_SIDECARS
-            if suffix not in DOWNLOAD_STATE_SIDECARS
+            if suffix not in (*DOWNLOAD_STATE_SIDECARS, ".fai", ".gzi")
         ),
         *(side_file(fspath(fasta), interval) for interval in INTERVALS),
     )
@@ -485,7 +500,10 @@ def fasta_index_build(
         if readable:
             with _open_reference_metadata(dict_path, probe) as stream:
                 dictionary = header_sequences(stream.read())
-    except (OSError, UnicodeDecodeError):
+    except OSError as error:
+        _raise_if_metadata_refused(error, dict_path, probe)
+        dictionary = []
+    except UnicodeDecodeError:
         dictionary = []
     lengths = lengths or {
         row["SN"]: int(row["LN"])
@@ -514,17 +532,26 @@ def _fasta_description(fasta: PathInput, *, probe: ReferenceProbe | None = None)
     import zlib
 
     path = fspath(fasta)
-    if not read_scope.may_follow(path) or execution_context.is_unapproved_online_only(
-        path
+    if (
+        not read_scope.may_follow(path)
+        or not online_only.may_read(path)
+        or execution_context.is_unapproved_online_only(path)
     ):
         return ""
     if probe is not None and not Path(path).is_file():
         return ""
-    opener = gzip.open if path.lower().endswith(".gz") else open
+    target = Path(path)
     try:
-        with opener(path, "rb") as handle:
+        with (
+            gzip.open(target, "rb")
+            if path.lower().endswith(".gz")
+            else target.open("rb")
+        ) as handle:
             line = handle.readline(4096)
-    except (OSError, EOFError, zlib.error):
+    except OSError as error:
+        _raise_if_metadata_refused(error, Path(path), probe)
+        return ""
+    except (EOFError, zlib.error):
         return ""
     parts = line[1:].decode("utf-8", "replace").split(None, 1)
     return parts[1].strip() if line.startswith(b">") and len(parts) == 2 else ""
@@ -609,6 +636,7 @@ def resolve_input_reference_fasta(
     manifest_path = directory / "manifest.json"
     if (
         read_scope.may_follow(manifest_path)
+        and online_only.may_read(manifest_path)
         and manifest_path.is_file()
         and not execution_context.is_unapproved_online_only(manifest_path)
     ):
@@ -620,7 +648,9 @@ def resolve_input_reference_fasta(
                 candidate = directory / ref_file
                 if read_scope.may_follow(candidate) and candidate.is_file():
                     return str(candidate)
-        except (OSError, json.JSONDecodeError, TypeError, AttributeError):
+        except OSError as error:
+            _raise_if_metadata_refused(error, manifest_path, probe)
+        except (json.JSONDecodeError, TypeError, AttributeError):
             pass
     return select_reference_fasta(
         reference_fasta_candidates(directory, probe=probe), input_path

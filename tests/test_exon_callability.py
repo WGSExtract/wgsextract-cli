@@ -129,7 +129,7 @@ def sample(tmp_path_factory: pytest.TempPathFactory) -> Path:
     )
     api.annotate.clinvar(
         api.AnnotateClinvarParams(
-            vcf_input=folder / "bcftools.g.vcf.gz",
+            vcf_input=folder / "S_snp.indel.g.vcf.gz",
             clinvar_file=Path(bgzip_index_fast(clinvar)),
             ref=ref,
             outdir=folder,
@@ -154,7 +154,7 @@ def _called_sample(sample: Path, tmp_path_factory: pytest.TempPathFactory) -> Pa
 def _callability(folder: Path, **params: object) -> api.Result:
     return api.health.callability(
         api.HealthCallabilityParams(
-            vcf_input=folder / "snps.vcf.gz",
+            vcf_input=folder / "S_snp.vcf.gz",
             gene_list=str(folder / "genes.tsv"),
             exons=folder / "exons.tsv",
             outdir=folder,
@@ -251,7 +251,7 @@ def test_1177_records_model_reference_evidence_and_thresholds(sample: Path) -> N
     assert document["evidence"]["quality_model"] == "depth_only"
     assert document["evidence"]["region"] == "chr7:1-5500"
     # Relative to the document: no private folder names (PR #1357 review).
-    assert document["evidence"]["file"] == "bcftools.g.vcf.gz"
+    assert document["evidence"]["file"] == "S_snp.indel.g.vcf.gz"
     assert (document["thresholds"]["min_depth"], document["thresholds"]["flank"]) == (
         15.0,
         5,
@@ -273,7 +273,7 @@ def test_1177_refuses_an_exon_model_of_another_build(
     other = _model(tmp_path / "other.tsv", length=LENGTH + 1)
     result = api.health.callability(
         api.HealthCallabilityParams(
-            vcf_input=sample / "snps.vcf.gz", gene_list=str(sample / "genes.tsv"),
+            vcf_input=sample / "S_snp.vcf.gz", gene_list=str(sample / "genes.tsv"),
             exons=other, outdir=tmp_path,
         ),
         check=False,
@@ -281,7 +281,7 @@ def test_1177_refuses_an_exon_model_of_another_build(
     assert result.exit_code != 0
     assert "another build" in _error(result)
     bundled = api.health.callability(
-        api.HealthCallabilityParams(vcf_input=sample / "snps.vcf.gz", outdir=tmp_path),
+        api.HealthCallabilityParams(vcf_input=sample / "S_snp.vcf.gz", outdir=tmp_path),
         check=False,
     )
     assert bundled.exit_code != 0
@@ -340,7 +340,7 @@ def test_1177_an_exon_model_missing_an_exon_is_refused(
     )
     result = api.health.callability(
         api.HealthCallabilityParams(
-            vcf_input=sample / "snps.vcf.gz", gene_list=str(sample / "genes.tsv"),
+            vcf_input=sample / "S_snp.vcf.gz", gene_list=str(sample / "genes.tsv"),
             exons=model, outdir=tmp_path,
         ),
         check=False,
@@ -409,7 +409,7 @@ def test_1357_invalid_cds_bounds_do_not_hide_unread_exon(
     model.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     result = api.health.callability(
         api.HealthCallabilityParams(
-            vcf_input=sample / "snps.vcf.gz", exons=model,
+            vcf_input=sample / "S_snp.vcf.gz", exons=model,
             gene_list=str(sample / "genes.tsv"), outdir=tmp_path,
         ),
         check=False,
@@ -591,7 +591,7 @@ def test_1177_report_separates_not_reported_not_readable_and_not_run(
     )
     assert section["counts"]["result_not_reported"] == 1
     assert section["all_exons"] == "exon_callability.tsv"
-    assert section["evidence"] == "bcftools.g.vcf.gz"
+    assert section["evidence"] == "S_snp.indel.g.vcf.gz"
     assert section["sources"][0]["command"] == "health callability"
     assert "does not rule out disease" in section["note"]
     markdown = (tmp_path / "S_personal_report.md").read_text(encoding="utf-8")
@@ -649,7 +649,7 @@ def test_1177_unplaced_clinvar_calls_leave_no_gene_not_reported(
     )
     api.annotate.clinvar(
         api.AnnotateClinvarParams(
-            vcf_input=folder / "bcftools.g.vcf.gz",
+            vcf_input=folder / "S_snp.indel.g.vcf.gz",
             ref=folder / "ref.fa",
             threads=1,
             clinvar_file=Path(bgzip_index_fast(clinvar, folder / "unnamed.vcf.gz")),
@@ -677,7 +677,7 @@ def test_1177_clinvar_on_another_call_set_is_not_combined(
     )  # fmt: skip
     api.annotate.clinvar(
         api.AnnotateClinvarParams(
-            vcf_input=folder / "indels.vcf.gz", ref=folder / "ref.fa", threads=1,
+            vcf_input=folder / "S_indel.vcf.gz", ref=folder / "ref.fa", threads=1,
             clinvar_file=folder / "clinvar.vcf.gz", outdir=folder,
         )
     )  # fmt: skip
@@ -700,7 +700,7 @@ def test_1177_clinvar_on_rewritten_calls_is_not_combined_with_a_stale_assessment
     )  # fmt: skip
     api.annotate.clinvar(
         api.AnnotateClinvarParams(
-            vcf_input=folder / "bcftools.g.vcf.gz", ref=folder / "ref.fa", threads=1,
+            vcf_input=folder / "S_snp.indel.g.vcf.gz", ref=folder / "ref.fa", threads=1,
             clinvar_file=folder / "clinvar.vcf.gz", outdir=folder,
         )
     )  # fmt: skip
@@ -716,7 +716,7 @@ def test_1357_snp_only_annotation_does_not_exclude_indel_findings(
     folder = _copy_with_callability(_called_sample, tmp_path)
     api.annotate.clinvar(
         api.AnnotateClinvarParams(
-            vcf_input=folder / "snps.vcf.gz", ref=folder / "ref.fa", threads=1,
+            vcf_input=folder / "S_snp.vcf.gz", ref=folder / "ref.fa", threads=1,
             clinvar_file=folder / "clinvar.vcf.gz", outdir=folder,
         )
     )  # fmt: skip

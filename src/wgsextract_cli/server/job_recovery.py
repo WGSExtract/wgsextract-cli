@@ -108,7 +108,9 @@ def alternate_output(
             409, "original_output_unknown", "The original output folder is unknown."
         )
     destination = _check_destination(guard, original, outdir)
-    values = {key: value for key, value in saved.items() if key not in _RESET}
+    values = op.without_retired(
+        {key: value for key, value in saved.items() if key not in _RESET}
+    )
     values.update(outdir=destination, network="off", allow_large_download=False)
     if issubclass(op.params, DownloadParams):
         values["download"] = False

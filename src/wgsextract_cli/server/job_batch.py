@@ -65,9 +65,7 @@ def submit(handler: Handler, match: re.Match[str], query: dict[str, list[str]]) 
             raise _usage()
         op = find(name)
         manager.check_job_id(job_id)
-        offline = {**params, "network": "off", "download": False}
-        if mixed and not any(field.name == "download" for field in op.fields()):
-            offline.pop("download")
+        offline = op.without_retired({**params, "network": "off", "download": False})
         try:
             submission = manager.prepare_submission(
                 op,

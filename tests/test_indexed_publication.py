@@ -55,13 +55,16 @@ def test_1093_failed_cross_volume_rerun_preserves_the_previous_indexed_vcf(
             region="chr1:1000-1100", reference_evidence="gvcf",
         )  # fmt: skip
         command = api.vcf.deepvariant
-        final = output / "deepvariant.vcf.gz"
+        final = output / "s_snp.indel.deepvariant.vcf.gz"
         region = "chr1:1000-1100"
     command(params)
     index = Path(str(final) + ".tbi")
     files = [final, index]
     if engine == "parabricks":
-        files += [output / "deepvariant.g.vcf.gz", output / "deepvariant.g.vcf.gz.tbi"]
+        files += [
+            output / "s_snp.indel.deepvariant.g.vcf.gz",
+            output / "s_snp.indel.deepvariant.g.vcf.gz.tbi",
+        ]
     before = [file.read_bytes() for file in files]
     expected = run_command(
         ["bcftools", "query", "-r", region, "-f", "%CHROM:%POS:%ALT\n", final],

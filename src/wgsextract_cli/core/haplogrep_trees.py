@@ -21,7 +21,6 @@ from wgsextract_cli.core.dev_download_cache import process_umask
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.online_only import reference_sha256
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
-from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.utils import WGSExtractError
 
 MANIFEST: dict[str, Any] = json.loads(
@@ -136,6 +135,8 @@ def ensure_tree(tree_id: str, library: str | Path | None = None) -> HaplogrepTre
     with build_lock(str(root.parent / f"{version}.lock")):
         if _verified(root, files):
             return tree
+        from wgsextract_cli.core.ref_library.downloads import download_file
+
         logging.info(f"Downloading Haplogrep tree {tree.spec} ({tree.name})...")
         archive = tree_archive_path(tree)
         try:

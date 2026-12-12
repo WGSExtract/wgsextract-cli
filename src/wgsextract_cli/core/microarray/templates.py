@@ -309,7 +309,7 @@ def lift_to_grch37(
     unless the chain places it exactly once on a primary chromosome.
 
     A GRCh38 template's MT keeps its position: GRCh37's MT and GRCh38's chrM
-    are both the rCRS, while the UCSC chain maps onto hg19's Yoruba chrM."""
+    are both the rCRS; a chain is not used for it."""
     if not pos.isdigit():
         return None
     if build == "GRCh38" and _chrom_for_liftover(chrom) == "chrM":
@@ -691,7 +691,8 @@ def convert_to_vendor_format(
 
     A template on another build (FTDNA's NCBI36 Affymetrix export, its GRCh38
     Y files) finds its calls at its markers' GRCh37 positions, lifted with
-    lift_chain (UCSC hg18ToHg19, hg38ToHg19); without the chain, by marker ID.
+    lift_chain (the bootstrap's NCBI36_to_GRCh37 or GRCh38_to_GRCh37); without
+    the chain, by marker ID.
 
     Calls are written on the forward strand (quirks="corrected"); "vendor"
     writes the markers the vendor reported on the reverse strand that way.

@@ -16,7 +16,14 @@ export type SavedResult = Summary &
     };
   };
 
-const ops = new Set([...conversions.map(({ op }) => op), "ancestry/admixture", "lineage/y", "lineage/mt"]);
+const ops = new Set([
+  ...conversions.map(({ op }) => op),
+  "ancestry/admixture",
+  "lineage/y",
+  "lineage/mt",
+  "extract/y-mt-extract",
+  "consensus/dfasta",
+]);
 
 export function resultRevision(jobs: readonly Summary[]) {
   return jobs

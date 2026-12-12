@@ -1,17 +1,29 @@
 """`vcf trio` from the proband's, mother's and father's VCFs, and `vcf filter`."""
 
+import gzip
 import logging
-import subprocess
 from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import bgzip_index, needs_htslib, run_wgsextract
+from tests.htslib_helpers import needs_htslib
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import (
+    fast_bgzip_index as bgzip_index,
+)
+from tests.vcf_pipeline_helpers import (
+    fast_bgzip_index_text,
+    read_vcf_gt,
+    read_vcf_ids,
+    read_vcf_rows,
+)
+from tests.vcf_pipeline_helpers import (
+    fast_run_wgsextract as run_wgsextract,
+)
 from wgsextract_cli.core.config import settings
-from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError
 
-pytestmark = needs_htslib
+pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 
 HEADER = (
     "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=100000>\n"
@@ -32,7 +44,6 @@ def _vcf(
 ) -> str:
     """A bgzipped, indexed single-sample VCF on chr1; rows are
     'POS ID REF ALT GT:GQ', tab-separated, with INFO given as '.'."""
-    plain = path.with_suffix("")
     body = []
     for row in rows:
         pos, vid, ref, alt, fmt = row.split()
@@ -43,27 +54,18 @@ def _vcf(
             f"{chrom}\t{pos}\t{vid}\t{ref}\t{alt}\t50\tPASS\t{info}\tGT:GQ\t{fmt}"
         )
     contig = f"ID={chrom},length={length}" + (f",md5={md5}" if md5 else "")
-    plain.write_text(
+    text = (
         HEADER.replace("ID=chr1,length=100000", contig)
         + header
         + f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{sample}\n"
-        + "".join(line + "\n" for line in body),
-        encoding="utf-8",
+        + "".join(line + "\n" for line in body)
     )
-    return bgzip_index(plain, path)
+    return fast_bgzip_index_text(path, text)
 
 
 def _ids(vcf: str | Path, region: str | None = None) -> list[str]:
     """IDs of the records, of those in region (read through the index)."""
-    query = [get_tool_path("bcftools"), "query", "-f", "%ID\n"]
-    out = subprocess.run(
-        query + (["-r", region] if region else []) + [str(vcf)],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=True,
-    ).stdout
-    return out.split()
+    return read_vcf_ids(vcf, region=region)
 
 
 def _trio(tmp_path: Path, child: list[str], mother: list[str], father: list[str]):
@@ -382,10 +384,11 @@ def test_838_missing_partial_or_unassessed_parent_is_reported_inconclusive(
     if not confident:
         assert result.metrics["denovo_inconclusive_variants"] == 1
         assert "inconclusive_parent_genotypes" in {w.code for w in result.warnings}
-        query = subprocess.run(
-            [get_tool_path("bcftools"), "query", "-f", "[%GT ]\n", str(unresolved)],
-            capture_output=True, text=True, encoding="utf-8", check=True,
-        ).stdout.split()  # fmt: skip
+        query = [
+            read_vcf_gt(row, i)
+            for row in read_vcf_rows(unresolved)
+            for i in range(len(row) - 9)
+        ]
         assert query == ["0/1", gt, "0/0"]
         report = personal_report.build_report(out)
         assert "inconclusive inheritance" in personal_report.render_markdown(report)
@@ -719,14 +722,12 @@ def test_trio_normalizes_parent_contigs_without_proband_records(
     _run_trio((child, *parents), out, *(["--ref", str(ref)] if gvcf else []), *region)
     output = out / "trio_denovo.vcf.gz"
     assert _ids(output) == ["dn"]
-    query = subprocess.run(
-        [get_tool_path("bcftools"), "query", "-f", "%CHROM[ %GT]\n", str(output)],
-        capture_output=True, text=True, encoding="utf-8", check=True,
-    ).stdout.strip()  # fmt: skip
+    query = "\n".join(
+        " ".join([row[0], *(read_vcf_gt(row, i) for i in range(len(row) - 9))])
+        for row in read_vcf_rows(output)
+    )
     assert query == "chr1 0/1 0/0 0/0"
-    header = subprocess.run(
-        [get_tool_path("bcftools"), "view", "-h", str(output)],
-        capture_output=True, text=True, encoding="utf-8", check=True,
-    ).stdout  # fmt: skip
+    with gzip.open(output, "rt", encoding="utf-8") as stream:
+        header = "".join(line for line in stream if line.startswith("#"))
     assert f"##contig=<ID=chr{contig}," in header
     assert f"##contig=<ID={contig}," not in header

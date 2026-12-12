@@ -146,7 +146,7 @@ def rerun(
 ) -> JobSnapshot:
     check_finished(job)
     op = find(job.op)
-    values = job.params
+    values = op.without_retired(job.params)
     resume = flag(query, "resume")
     offline = flag(query, "offline")
     download = flag(query, "download")

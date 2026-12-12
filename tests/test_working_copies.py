@@ -751,9 +751,9 @@ def test_2082_cli_override_and_library_keep_original_cram_and_fasta(
         == source_hash
     )
     assert ".wgse-working-copies" not in json.dumps(manifest)
-    called = out / "snps.vcf.gz"
+    called = out / f"{Path(sample.cram).stem}_snp.vcf.gz"
     assert vcf_calls(called) == sample.calls
-    for output_vcf in (called, out / "bcftools.g.vcf.gz"):
+    for output_vcf in (called, out / f"{Path(sample.cram).stem}_snp.indel.g.vcf.gz"):
         header = "\n".join(_vcf_header_lines(output_vcf))
         assert sample.ref in header and ".wgse-working-copies" not in header
     variant = next(item for item in manifest["outputs"] if item["path"] == str(called))
@@ -818,7 +818,7 @@ with MonkeyPatch.context() as patch:
     finally:
         manager.shutdown()
     assert list(ssd.rglob(Path(sample.ref).name))
-    assert vcf_calls(out / "snps.vcf.gz") == sample.calls
+    assert vcf_calls(out / f"{Path(sample.bam).stem}_snp.vcf.gz") == sample.calls
     gvcf = next(
         output
         for output in done.view(full=True)["result"]["outputs"]
@@ -879,7 +879,10 @@ def test_2082_bcftools_path_sample_keeps_original_name_and_ploidy(
     assert result.status == "ok"
     assert list(ssd.rglob(Path(made.ref).name))
     assert not list(ssd.rglob(reads.name))
-    for output in (out / "snps.vcf.gz", out / "bcftools.g.vcf.gz"):
+    for output in (
+        out / f"{reads.stem}_snp.vcf.gz",
+        out / f"{reads.stem}_snp.indel.g.vcf.gz",
+    ):
         assert _vcf_samples(output) == [str(reads)]
         (call,) = vcf_calls(output, "chrX:1000")
         assert call[1] == "1000" and call[-1] == ("1" if male else "1/1")

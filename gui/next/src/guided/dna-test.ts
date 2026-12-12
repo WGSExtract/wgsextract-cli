@@ -114,7 +114,6 @@ export function dnaRequest(options: DnaOptions): Parameters | undefined {
   const params: Parameters = {
     input: input.trim(),
     formats: formats.join(","),
-    download: false,
     call_reasons: reasons,
   };
   if (strand) params.strand_ambiguous = strand;

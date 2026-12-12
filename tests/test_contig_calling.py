@@ -109,7 +109,7 @@ def _call(
         "vcf", kind, "--input", bam, "--ref", ref, "--ploidy", "GRCh38",
         "--threads", str(threads), "--outdir", str(output), *extra,
     )  # fmt: skip
-    return str(output / f"{kind}s.vcf.gz")
+    return str(output / f"{Path(bam).stem}_{kind}.vcf.gz")
 
 
 def _contig_events(events: list[api.ProgressEvent]) -> list[tuple[str, float]]:
@@ -143,7 +143,7 @@ def test_968_auto_calling_budget_keeps_calls_identical_to_explicit_override(
         else:
             result = api.vcf.indel(api.VcfIndelParams(**params))
         assert result.provenance.params["thread_plan"]["calling"] == expected
-        output = tmp_path / str(threads) / f"{kind}s.vcf.gz"
+        output = tmp_path / str(threads) / f"{Path(bam).stem}_{kind}.vcf.gz"
         calls.append(
             run_command(["bcftools", "view", "-H", output], capture_output=True).stdout
         )
@@ -846,7 +846,7 @@ def test_concat_failure_preserves_previous_output(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     outdir = tmp_path / "out"
-    output = outdir / "indels.vcf.gz"
+    output = outdir / f"{Path(multicontig_sample[0]).stem}_indel.vcf.gz"
     outdir.mkdir()
     output.write_bytes(b"previous output")
     index = Path(str(output) + ".tbi")

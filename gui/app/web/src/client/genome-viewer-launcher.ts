@@ -45,7 +45,7 @@ export function openGenomeViewer(locale: string, labels: Labels, opener: HTMLEle
     back.textContent = backLabel ?? labels.viewerStrings?.back ?? "";
     const frame = document.createElement("iframe");
     frame.title = labels.viewerTitle ?? "";
-    frame.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms");
+    frame.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms allow-downloads");
     frame.src = "/viewer";
     const sessions = new Set<string>();
     const pending = new Map<string, AbortController>();

@@ -28,18 +28,13 @@ class RefYbrowseParams(_InLibrary, Params):
     )
     grch37: bool = param(
         False,
-        help="Lift the installed GRCh38 sites to GRCh37 with Ensembl's chain, "
+        help="Lift the installed GRCh38 sites to GRCh37 with Ensembl's chain "
+        "(from the reference bootstrap), "
         "checked against the GRCh37 FASTA --ref names or the library's.",
         action="store_true",
     )
     chain: Path | None = param(
         None, help="With --grch37, lift with this chain.", path="file", cli_type=Path
-    )
-    download: bool = param(
-        False,
-        help="With --grch37, download Ensembl's pinned chain (730 KB) if missing.",
-        action="store_true",
-        writes=True,
     )
     ref: Path | None = ref_param()
 
@@ -67,11 +62,7 @@ class RefYbrowseParams(_InLibrary, Params):
         for path in guarded_snapshot_paths(root / "hg19"):
             yield "ref", path
         if self.chain is None:
-            chain = ybrowse_grch37.library_chain(library)
-            yield "chain", chain
-            if self.download and not chain.is_file():
-                for path in ybrowse_grch37.chain_staging_paths(library):
-                    yield "chain", path
+            yield "chain", ybrowse_grch37.library_chain(library)
         for path in ybrowse_grch37.guarded_fasta_paths(
             library, ref if ref is not None and ref.is_file() else None
         ):

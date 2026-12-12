@@ -1,11 +1,11 @@
 """Which reference builds a consumer microarray RAW file can be lifted to.
 
 Builds are NCBI36 (hg18), GRCh37 (hg19), GRCh38 (hg38) and T2T CHM13 v2.0.
-Each step is one pinned liftOver chain: UCSC's hg18ToHg19, hg19ToHg18,
-hg19ToHg38 and hg38ToHg19, and the T2T consortium's CHM13 v2.0 chains that
-``ref bootstrap`` installs. A pair without a direct chain goes through GRCh37 (or GRCh38) when
-both steps exist. A chain is never inverted: the reverse direction needs its
-own chain, so a target with none is not offered.
+Each step is one pinned liftOver chain ``ref bootstrap`` installs: Ensembl's
+between NCBI36, GRCh37 and GRCh38, and the T2T consortium's CHM13 v2.0 chains
+(core/liftover_chains.py). A pair without a direct chain goes through GRCh37
+(or GRCh38) when both steps exist. A chain is never inverted: the reverse
+direction needs its own chain, so a target with none is not offered.
 """
 
 from __future__ import annotations
@@ -13,15 +13,13 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from wgsextract_cli.core.microarray.raw_parse import build_key
-from wgsextract_cli.core.microarray.targets import (
-    HG18_TO_HG19_CHAIN,
-    HG19_TO_HG18_CHAIN,
-    HG19_TO_HG38_CHAIN,
-    HG38_TO_HG19_CHAIN,
+from wgsextract_cli.core.liftover_chains import (
+    CHAINS,
+    MISSING_CHAIN_HINT,
     ChainSource,
-    installed_chain_copy,
 )
+from wgsextract_cli.core.microarray.raw_parse import build_key
+from wgsextract_cli.core.microarray.targets import installed_chain_copy
 from wgsextract_cli.core.online_only import local_reads_only
 from wgsextract_cli.core.utils import UsageError
 
@@ -36,47 +34,6 @@ BUILD_NAMES = {
 # The tag an output file name carries.
 BUILD_TAGS = {"hg18": "NCBI36", "hg19": "GRCh37", "hg38": "GRCh38", "t2t": "CHM13v2"}
 
-_T2T_CHAINS = (
-    "https://s3-us-west-2.amazonaws.com/human-pangenomics/T2T/CHM13/"
-    "assemblies/chain/v1_nflo/{}"
-)
-
-
-def _t2t_chain(name: str, sha256: str, size: int) -> ChainSource:
-    return ChainSource(name, (_T2T_CHAINS.format(name),), sha256, size=size)
-
-
-HG19_TO_CHM13_CHAIN = _t2t_chain(
-    "hg19-chm13v2.chain",
-    "63516480fe3b752c35b9e9e08df550c4e595975104a83ccae4716db4cade8b5c",
-    6_249_927,
-)
-CHM13_TO_HG19_CHAIN = _t2t_chain(
-    "chm13v2-hg19.chain",
-    "c498d65fda77a6df62aeee9d1e99966614fa8631f06b85ce36dcb481920a25ce",
-    6_249_876,
-)
-GRCH38_TO_CHM13_CHAIN = _t2t_chain(
-    "grch38-chm13v2.chain",
-    "2a4086a9fda2cbc035ac354b5034dd5fd89f45c1213e046b55ab1b9aaf7b5d2b",
-    6_288_201,
-)
-CHM13_TO_GRCH38_CHAIN = _t2t_chain(
-    "chm13v2-grch38.chain",
-    "f5bd06d6d1ab4e44b22ee150bcd75ee8f1d6709ecb111a9029b64647e0cba8bf",
-    6_288_151,
-)
-
-CHAINS: dict[tuple[str, str], ChainSource] = {
-    ("hg18", "hg19"): HG18_TO_HG19_CHAIN,
-    ("hg19", "hg18"): HG19_TO_HG18_CHAIN,
-    ("hg19", "hg38"): HG19_TO_HG38_CHAIN,
-    ("hg38", "hg19"): HG38_TO_HG19_CHAIN,
-    ("hg19", "t2t"): HG19_TO_CHM13_CHAIN,
-    ("t2t", "hg19"): CHM13_TO_HG19_CHAIN,
-    ("hg38", "t2t"): GRCH38_TO_CHM13_CHAIN,
-    ("t2t", "hg38"): CHM13_TO_GRCH38_CHAIN,
-}
 _HUBS = ("hg19", "hg38")
 
 
@@ -94,9 +51,9 @@ class LiftStep:
 class TargetStatus:
     """Whether ``target`` can be reached from ``source`` with this library.
 
-    ``state``: ``ready`` (every chain installed), ``download`` (a chain is
-    missing but can be downloaded), ``same`` (the file is already on it) or
-    ``unavailable`` (no chain leads there)."""
+    ``state``: ``ready`` (every chain installed), ``missing`` (a chain is
+    missing: the reference bootstrap needs installing or updating), ``same``
+    (the file is already on it) or ``unavailable`` (no chain leads there)."""
 
     target: str
     state: str
@@ -204,7 +161,7 @@ def target_status(
             )
             if all(step.path for step in steps):
                 return TargetStatus(target, "ready", steps)
-            first = first or TargetStatus(target, "download", steps)
+            first = first or TargetStatus(target, "missing", steps)
     return first or TargetStatus(target, "unavailable")
 
 
@@ -219,9 +176,8 @@ def missing_chains_message(status: TargetStatus, source: str) -> str:
     names = ", ".join(chain.name for chain in status.missing)
     return (
         f"Lifting {BUILD_NAMES[source]} to {BUILD_NAMES[status.target]} needs "
-        f"liftOver chain(s) not in the reference library: {names}. Rerun with "
-        "--download to fetch them (public chain files only; no genotypes are "
-        "sent), or run 'wgsextract ref bootstrap'."
+        f"liftOver chain(s) not in the reference library: {names}. "
+        f"{MISSING_CHAIN_HINT}"
     )
 
 
@@ -229,6 +185,6 @@ def unavailable_message(source: str, target: str) -> str:
     return (
         f"No liftOver chain leads from {BUILD_NAMES[source]} to "
         f"{BUILD_NAMES[target]}, so this file can't be lifted there. Reachable "
-        "pairs: GRCh37 to and from NCBI36, GRCh38 and T2T CHM13 v2.0, GRCh38 to "
-        "and from T2T, and the others through GRCh37."
+        "pairs: NCBI36, GRCh37 and GRCh38 to and from each other, GRCh37 and "
+        "GRCh38 to and from T2T CHM13 v2.0, and NCBI36 and T2T through GRCh37."
     )

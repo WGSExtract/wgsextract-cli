@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO
 
+from wgsextract_cli.core.online_only import indexed_fasta_read, reference_read
 from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_confidence import SYMBOLIC_REFERENCE_ALTS
@@ -409,6 +410,15 @@ def _apply_records_to_contig(
                 and chr(buf[local_i]).upper() not in (ref_ch, "N")
             ):
                 continue
+            # Do not let a later SNV/indel silently overwrite a spanning deletion
+            # (e.g. a CNV <DEL> merged into the gVCF): mark conflicting sites unread.
+            if (
+                abs_i < variant_end0
+                and chr(buf[local_i]).upper() in DELETION_CHARS
+                and code.upper() not in DELETION_CHARS
+            ):
+                buf[local_i] = ord("N")
+                continue
             buf[local_i] = ord(code)
 
         # Record any insertion(s) attached to an anchor inside this region.
@@ -645,12 +655,14 @@ def gvcf_to_diploid_fasta(
         if not fai_path.is_file():
             from wgsextract_cli.core.fasta_index import build_fasta_indexes
 
-            build_fasta_indexes(ref_path)
-        ref_contigs = [
-            line.split("\t", 1)[0]
-            for line in fai_path.read_text(encoding="utf-8").splitlines()
-            if line.strip()
-        ]
+            with indexed_fasta_read(ref_path):
+                build_fasta_indexes(ref_path)
+        with reference_read(fai_path):
+            ref_contigs = [
+                line.split("\t", 1)[0]
+                for line in fai_path.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
         ref_to_vcf: dict[str, str] = {}
         skipped_vcf: list[str] = []
         for vc in vcf_contigs:

@@ -1,3 +1,4 @@
+import gzip
 import hashlib
 import json
 import shutil
@@ -18,7 +19,6 @@ from wgsextract_cli.core.microarray import aadr
 from wgsextract_cli.core.microarray.chm13 import CHM13Catalogue, ReferenceContig
 from wgsextract_cli.core.microarray.site_map import SiteProjection, load_site_map
 from wgsextract_cli.core.results import CommandResult, collecting
-from wgsextract_cli.core.utils import WGSExtractError
 
 pytestmark = pytest.mark.skipif(
     not all(shutil.which(tool) for tool in ("bcftools", "samtools", "tabix", "bgzip")),
@@ -68,9 +68,10 @@ def _native_library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(
         command, "validate_chm13_reference", lambda *_args: {"chr1": "chr1"}
     )
-    (tmp_path / "hg18ToHg19.over.chain.gz").touch()
-    (tmp_path / "hg38ToHg19.over.chain.gz").touch()
-    monkeypatch.setattr(command, "collect_template_markers", lambda *_args: {})
+    # Bootstrap v1's GRCh37 all-sites target names no toy site; AADR does.
+    all_sites = tmp_path / "All_SNPs_GRCh37_chr.tab.gz"
+    all_sites.write_bytes(gzip.compress(b"#CHROM\tPOS\tID\n"))
+    monkeypatch.setattr(command, "all_sites_target", lambda *_args: str(all_sites))
 
     def markers(_panel, _reflib_dir=None):
         for position in range(10, 15):
@@ -82,73 +83,21 @@ def _native_library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return fasta
 
 
-def test_missing_hg38_chain_is_named_not_no_called(
+def test_2609_chm13_marker_ids_come_from_the_bootstrap_not_chains(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The v2 map includes FTDNA's GRCh38 Y templates; without their chain the
-    # union can't be rebuilt, so the run stops and names the missing file.
-    fasta = _native_library(tmp_path, monkeypatch)
-    (tmp_path / "hg38ToHg19.over.chain.gz").unlink()
-    # The configured library is searched too; CI's bootstrapped one has the chain.
-    monkeypatch.setitem(settings, "reference_library", str(tmp_path))
-    source = tmp_path / "sample.vcf"
-    source.write_text(
-        "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=100>\n"
-        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n",
-        encoding="utf-8",
-    )
-    args = microarray_params(
-        input=str(source), region=None, ref_vcf_tab=None, ploidy_file=None
-    )
-    with pytest.raises(
-        WGSExtractError, match=r"hg38ToHg19\.over\.chain\.gz.*--download"
-    ):
-        command.run_chm13(
-            args, SimpleNamespace(root=str(tmp_path)), str(fasta), str(tmp_path), "1"
-        )
+    """#2609: CHM13 runs read the site map's marker IDs from bootstrap v1's
+    GRCh37 all-sites target; a library without bootstrap v1 is refused."""
+    from wgsextract_cli.core.microarray import all_sites
+    from wgsextract_cli.core.utils import UsageError
 
+    _native_library(tmp_path, monkeypatch)
+    catalogue = command.load_chm13_catalogue(cache_dir=None)
+    ids = command._marker_ids(catalogue, SimpleNamespace(root=str(tmp_path)))
+    assert ids == {("chr1", p): f"rs{p}" for p in range(10, 15)}
 
-def test_pr1490_chm13_download_installs_missing_chain_before_marker_ids(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """PR #1490 review: --download fetches missing CHM13 chains before _marker_ids
-    requires them locally, instead of failing before reaching output conversion."""
-    from wgsextract_cli.core.microarray import targets as mt
-
-    fasta = _native_library(tmp_path, monkeypatch)
-    chain_path = tmp_path / "hg18ToHg19.over.chain.gz"
-    saved_chain = chain_path.read_bytes()
-    chain_path.unlink()
-    monkeypatch.setitem(settings, "reference_library", str(tmp_path))
-
-    def fake_download(source: mt.ChainSource, dest: str) -> bool:
-        assert source.name == "hg18ToHg19.over.chain.gz"
-        Path(dest).write_bytes(saved_chain)
-        return True
-
-    monkeypatch.setattr(mt, "download_chain", fake_download)
-    source = tmp_path / "sample.vcf"
-    source.write_text(
-        "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=100>\n"
-        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
-        "chr1\t10\t.\tC\t.\t50\tPASS\t.\tGT\t0/0\n",
-        encoding="utf-8",
-    )
-    args = microarray_params(
-        input=str(source),
-        formats="all",
-        download=True,
-        region=None,
-        ref_vcf_tab=None,
-        ploidy_file=None,
-    )
-    out = command.run_chm13(
-        args, SimpleNamespace(root=str(tmp_path)), str(fasta), str(tmp_path), "1"
-    )
-    assert chain_path.is_file()
-    assert out.is_file()
+    with pytest.raises(UsageError, match="ref bootstrap"):
+        all_sites.all_sites_target(str(tmp_path / "empty"), "GRCh37", None)
 
 
 @pytest.mark.parametrize("chrom", ["chr1", "1"])
@@ -373,8 +322,8 @@ def test_native_gvcf_reference_blocks_are_calls_and_gaps_are_no_calls(
     # not beside --ref.
     chm13 = library / "microarray" / "chm13"
     assert len(list(chm13.glob("sites-v1-*.bin"))) == 1
-    assert len(list(chm13.rglob("markers.tsv"))) == 1
-    assert len(list(chm13.rglob("target-*.tab.gz.lock.guard"))) == 1
+    # Marker IDs and targets come from the bootstrap; nothing else is cached.
+    assert not list(chm13.rglob("markers.tsv"))
     assert not list(tmp_path.glob("sites-v1-*.bin"))
     assert not list(out.rglob("markers.tsv"))
     assert max(len(str(path.absolute())) for path in library.rglob("*")) < 260
@@ -405,7 +354,6 @@ def test_chm13_cache_is_reused_and_ignores_full_digest_caches(
     cached = {
         path: path.stat().st_mtime_ns for path in library.rglob("*") if path.is_file()
     }
-    assert any(path.name.endswith(".tab.gz") for path in cached)
     calls, _result = _run_gvcf(tmp_path, fasta, tmp_path / "second")
     assert calls == expected
     assert {
@@ -430,14 +378,59 @@ def test_windows_library_too_deep_for_caches_runs_uncached_with_a_warning(
     assert not (library / "microarray").exists()
 
 
-def test_templates_must_cover_every_pinned_site(
+def test_map_sites_without_a_marker_id_are_skipped(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A pinned map site neither the bootstrap nor AADR names is left out,
+    not a reason to stop (#2609; PR C rebuilds the map on Ensembl chains)."""
+    _native_library(tmp_path, monkeypatch)
+    covered = list(aadr.aadr_markers("1240k"))[:-1]
+    monkeypatch.setattr(command, "aadr_markers", lambda *_args: iter(covered))
+    catalogue = command.load_chm13_catalogue(cache_dir=None)
+    ids = command._marker_ids(catalogue, SimpleNamespace(root=str(tmp_path)))
+    assert sorted(ids.values()) == ["rs10", "rs11", "rs12", "rs13"]
+
+
+def test_2609_a_run_with_unnamed_map_sites_skips_them_end_to_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Calling, parsing and projection leave out a map site no bootstrap
+    target names (rs14 here), where projection used to stop the run."""
     fasta = _native_library(tmp_path, monkeypatch)
     covered = list(aadr.aadr_markers("1240k"))[:-1]
     monkeypatch.setattr(command, "aadr_markers", lambda *_args: iter(covered))
-    args = microarray_params(input=str(tmp_path / "s.vcf"), region=None)
-    with pytest.raises(WGSExtractError, match="do not cover the pinned CHM13 map"):
-        command.run_chm13(
-            args, SimpleNamespace(root=str(tmp_path)), str(fasta), str(tmp_path), "1"
-        )
+    source = tmp_path / "sample.vcf"
+    source.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr1,length=100>\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
+        '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Quality">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        + "".join(
+            f"chr1\t{position}\t.\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t0/1:10:30\n"
+            for position in range(20, 25)
+        ),
+        encoding="utf-8",
+    )
+    out = tmp_path / "outputs"
+    args = microarray_params(
+        input=str(source),
+        region=None,
+        ref_vcf_tab=None,
+        ploidy_file=None,
+        formats="aadr_1240k",
+        min_dp=5,
+        min_gq=0,
+        assume_hom_ref=True,
+        exclude_filtered=False,
+        call_reasons=True,
+        strand_ambiguous="keep",
+        resolve_rsids=False,
+        parallel=False,
+    )
+    combined = command.run_chm13(
+        args, SimpleNamespace(root=str(tmp_path)), str(fasta), str(out), "1"
+    )
+    rows = combined.read_text(encoding="utf-8").splitlines()[1:]
+    assert [row.split("\t")[0] for row in rows] == ["rs10", "rs11", "rs12", "rs13"]

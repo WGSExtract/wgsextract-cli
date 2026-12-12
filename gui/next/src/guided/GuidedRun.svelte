@@ -25,11 +25,15 @@
     params,
     label,
     runs,
+    output,
+    folderPrefix = "ancestry",
   }: {
     op: string;
     params?: Parameters;
     label: string;
     runs: Map<string, AncestryRun>;
+    output?: string;
+    folderPrefix?: string;
   } = $props();
   let operation = $state<"checking" | "ready" | "missing" | "error">("checking");
   let schema = $state.raw<InputSchema>();
@@ -50,11 +54,9 @@
     const properties = schema?.properties;
     if (!properties || typeof params?.input !== "string") return;
     const { outdir, ...options } = params;
-    const values = {
-      ...options,
-      ...(typeof outdir === "string" && outdir.trim() ? { outdir: childPath(outdir, `ancestry-${nextId}`) } : {}),
-      network: "off",
-    };
+    const folder =
+      typeof outdir === "string" && outdir.trim() ? childPath(outdir, `${folderPrefix}-${nextId}`) : undefined;
+    const values = { ...options, ...(folder ? { outdir: folder } : {}), network: "off" };
     return Object.fromEntries(Object.entries(values).filter(([name]) => Object.hasOwn(properties, name)));
   });
   const downloadTarget = $derived<PublicDownloadTarget>({ kind: "analysis", id: op, label });
@@ -145,7 +147,7 @@
   }
 </script>
 
-<div class="guided-run">
+{#snippet runButton()}
   <button
     class="ui-button"
     data-kind="primary"
@@ -159,6 +161,9 @@
         ? message("next.ui.guided.guidedRun.run-again")
         : label}
   </button>
+{/snippet}
+
+{#snippet runStatus()}
   {#if id}<a href={jobLink(id)}>{message("next.ui.guided.guidedRun.view-job")}</a>{/if}
   {#if job}<span role="status">{job.status}</span>{/if}
   {#if operation === "checking"}<span role="status">{message("next.ui.guided.guidedRun.checking-availability")}</span>
@@ -203,7 +208,14 @@
       announce="alert"
     />
   {/if}
-</div>
+{/snippet}
+
+{#if !output}
+  <div class="guided-run">
+    {@render runButton()}
+    {@render runStatus()}
+  </div>
+{/if}
 {#key key}
   {#if recovering}
     <PublicDataPrompt
@@ -219,9 +231,24 @@
       {op}
       params={planned}
       origin={{ surface: "guided" }}
+      compact={Boolean(output)}
+      part={output ? "notices" : "all"}
       disabled={operation !== "ready"}
       onApproving={() => approvedPlanIds.set(key, nextId)}
       onStarted={downloadStarted}
     />
   {/if}
 {/key}
+
+{#if output}
+  <section class="guided-action sticky-actions" aria-label={label}>
+    <div class="guided-action-copy">
+      <strong>{output}</strong>
+      {@render runStatus()}
+      {#if !locked && !recovering}
+        <Preflight check={preflight} {op} compact part="summary" />
+      {/if}
+    </div>
+    {@render runButton()}
+  </section>
+{/if}

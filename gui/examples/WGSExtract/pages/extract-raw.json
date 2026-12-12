@@ -27,9 +27,6 @@
           [
             "--input",
             "{{raw_liftover_file}}"
-          ],
-          [
-            "{{raw_liftover_download}}"
           ]
         ]
       },
@@ -95,18 +92,6 @@
               "disabledTooltip": "options.cli.raw_liftover_target.disabled.tooltip"
             }
           ]
-        },
-        {
-          "id": "raw_liftover_download",
-          "label": "controls.settings.privacy.downloads.label",
-          "kind": "checkboxGroup",
-          "tooltip": "controls.cli.raw_liftover_download.tooltip",
-          "options": [
-            {
-              "id": "--download",
-              "title": "controls.settings.privacy.downloads.label"
-            }
-          ]
         }
       ],
       "actions": [
@@ -138,9 +123,6 @@
               "{{raw_liftover_target}}"
             ],
             "optionalArguments": [
-              [
-                "{{raw_liftover_download}}"
-              ],
               [
                 "--outdir",
                 "{{out_dir}}"

@@ -24,6 +24,10 @@
               "title": "sidebar.groups.bam"
             },
             {
+              "id": "dfasta_path",
+              "title": "options.admixture.source.dfasta.title"
+            },
+            {
               "id": "vcf_path",
               "title": "sidebar.groups.vcf"
             },
@@ -43,6 +47,20 @@
             {
               "placeholder": "admixture_input_source",
               "equals": "bam_path"
+            }
+          ]
+        },
+        {
+          "id": "dfasta_path",
+          "label": "controls.cli.dfna_fasta_input.label",
+          "kind": "path",
+          "pathType": "file",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.admixture.dfasta_path.tooltip",
+          "visibleWhen": [
+            {
+              "placeholder": "admixture_input_source",
+              "equals": "dfasta_path"
             }
           ]
         },

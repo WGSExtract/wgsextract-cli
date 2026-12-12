@@ -7,6 +7,7 @@ import shutil
 import struct
 import sys
 import threading
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ import pytest
 
 from tests.htslib_helpers import needs_htslib, needs_tools
 from tests.server_data import fake_data as fake_data
+from tests.server_fast_runtime import install_fast_server_workers
 from tests.server_helpers import Client, _serve
 from tests.server_helpers import work as work
 from tests.test_microarray_simulation import _library as make_microarray_library
@@ -22,6 +24,7 @@ from tests.test_microarray_unindexed_vcf import _plain_vcf
 from tests.test_server_contracts import validate
 from tests.test_server_library import _choice, _inventory
 from tests.test_server_library import client as client
+from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli.core.artifact_facts import read_header
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.ref_library.assets import (
@@ -31,10 +34,18 @@ from wgsextract_cli.core.ref_library.assets import (
 from wgsextract_cli.core.ref_library.catalog import get_available_genomes
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
 from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.server import library as server_library
 from wgsextract_cli.server import library_catalog
 from wgsextract_cli.server.library_catalog import catalog_readiness, match_catalog
 
 pytestmark = pytest.mark.shared_fake_data
+
+
+@pytest.fixture(autouse=True)
+def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    install_fast_server_workers(monkeypatch)
+    install_tool_version_cache(monkeypatch)
+    yield
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="Native APFS root aliases")
@@ -68,8 +79,9 @@ def test_1994_macos_alias_cannot_relist_a_hidden_file(
 
 
 def test_1994_undo_after_a_truncated_scan_does_not_override_automatic_grouping(
-    tmp_path: Path, work: Path
+    tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(server_library, "MAX_FILES", 20)
     sample, noise = work / "sample", work / "noise"
     sample.mkdir()
     noise.mkdir()
@@ -87,7 +99,7 @@ def test_1994_undo_after_a_truncated_scan_does_not_override_automatic_grouping(
             )[0]
             == 200
         )
-        for index in range(2_050):
+        for index in range(25):
             (noise / f"{index}.bam").touch()
         limited = _inventory(client, including_unlisted=True)
         assert limited["truncated"]
@@ -250,15 +262,23 @@ def test_2009_library_queues_vcf_compression_beyond_the_16_mib_dead_end(
         b'##INFO=<ID=NOTE,Number=1,Type=String,Description="Fixture padding">\n'
         b"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
     )
-    record_count = 200_000
+    record_count = 17_000
+    padding = "x" * 1000
     digest = hashlib.sha256(header)
-    opener = gzip.open if compressed else open
-    with opener(source, "wb") as stream:
+    if compressed:
+        stream_ctx = gzip.open(source, "wb", compresslevel=1)
+    else:
+        stream_ctx = open(source, "wb")
+    with stream_ctx as stream:
         stream.write(header)
-        for pos in range(1, record_count + 1):
-            row = f"1\t{pos}\t.\tA\tG\t.\tPASS\tNOTE={'x' * 72}\n".encode()
-            stream.write(row)
-            digest.update(row)
+        for start in range(1, record_count + 1, 1000):
+            chunk = "".join(
+                f"1\t{pos}\t.\tA\tG\t.\tPASS\tNOTE={padding}\n"
+                for pos in range(start, min(start + 1000, record_count + 1))
+            ).encode()
+            stream.write(chunk)
+            digest.update(chunk)
+    opener = gzip.open if compressed else open
     [hint] = _library_files(client, including_unlisted=True)[source.name]["readiness"][
         "repairs"
     ]
@@ -360,13 +380,23 @@ def test_1994_library_links_job_result_to_current_visible_source(
     shutil.copyfile(bam, reads)
     mtime_ns = 1_795_000_000_000_000_597  # Near a manifest microsecond boundary.
     os.utime(reads, ns=(mtime_ns, mtime_ns))
+    reads_bai = Path(f"{reads}.bai")
+    src_bai = Path(f"{bam}.bai")
+    if src_bai.is_file():
+        shutil.copyfile(src_bai, reads_bai)
+        os.utime(reads_bai, ns=(mtime_ns + 1_000_000_000, mtime_ns + 1_000_000_000))
+    else:
+        run_command(["samtools", "index", reads])
     fasta = work / ref.name
     shutil.copyfile(ref, fasta)
-    run_command(["samtools", "index", reads])
-    run_command(["samtools", "faidx", fasta])
+    src_fai = Path(f"{ref}.fai")
+    if src_fai.is_file():
+        shutil.copyfile(src_fai, Path(f"{fasta}.fai"))
+    else:
+        run_command(["samtools", "faidx", fasta])
     output = work / "results"
     output.mkdir()
-    calls = output / "snps.vcf.gz"
+    calls = output / f"{reads.stem}_snp.vcf.gz"
     params = {
         "input": str(root / reads.name),
         "ref": str(root / fasta.name),
@@ -792,7 +822,6 @@ def test_2066_sample_selected_kit_does_not_inherit_the_joint_vcf_person(
                 "ref": fasta,
                 "ref_vcf_tab": str(targets),
                 "outdir": str(alice),
-                "download": False,
             },
         )
         assert status == 202
@@ -806,7 +835,6 @@ def test_2066_sample_selected_kit_does_not_inherit_the_joint_vcf_person(
                 "ref": fasta,
                 "ref_vcf_tab": str(targets),
                 "outdir": str(bob),
-                "download": False,
                 "aadr_sample_id": "sample",
             },
         )

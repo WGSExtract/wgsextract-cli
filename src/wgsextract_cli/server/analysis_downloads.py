@@ -2,32 +2,18 @@
 
 from pathlib import Path
 from typing import TYPE_CHECKING
-from urllib.parse import urlsplit
 
 from wgsextract_cli.api._params import Params, with_config_defaults
 from wgsextract_cli.api._specs.ancestry import AncestryAdmixtureParams
 from wgsextract_cli.api._specs.health import HealthPgsParams
 from wgsextract_cli.api._specs.lineage import LineageMtParams, LineageYParams
-from wgsextract_cli.api._specs.microarray import (
-    MicroarrayLiftoverParams,
-    MicroarrayParams,
-)
 from wgsextract_cli.core import online_only
 
 from .catalog_sizes import transfer_bytes
 
 if TYPE_CHECKING:
-    from wgsextract_cli.core.microarray.targets import ChainSource
     from wgsextract_cli.ydna.yleaf_native.trees import TreeDownloadAsset
 
-_UCSC_CHAIN_LICENCE = (
-    "UCSC Chain Files: free for non-commercial use by independent researchers "
-    "and nonprofit organizations; any other use needs a commercial licence from UCSC"
-)
-_T2T_CHAIN_LICENCE = (
-    "T2T CHM13 v2.0 liftOver chains: public domain (CC0-1.0); "
-    "the T2T Consortium asks to be cited"
-)
 _PGS_SCORE_TERMS = "Individual scores may set their own terms; shown in the result"
 
 
@@ -37,8 +23,6 @@ REVIEWABLE_ANALYSIS_OPS = frozenset(
         "health/pgs",
         "lineage/mt",
         "lineage/y",
-        "microarray",
-        "microarray/liftover",
     }
 )
 
@@ -67,19 +51,6 @@ def can_review(op: str, values: dict[str, object]) -> bool:
         tree = values.get("tree")
         return values.get("tree_file") is None and (
             tree is None or (isinstance(tree, str) and tree in trees.MANIFEST["trees"])
-        )
-    if op == "microarray":
-        from wgsextract_cli.core.microarray.aadr import aadr_panel
-
-        raw_formats = values.get("formats")
-        formats = raw_formats if isinstance(raw_formats, str) and raw_formats else "all"
-        keys = [key.strip() for key in formats.split(",") if key.strip()]
-        aadr_panels = [panel for key in keys if (panel := aadr_panel(key))]
-        legacy_requested = any(aadr_panel(key) is None for key in keys)
-        return legacy_requested or (bool(aadr_panels) and "2m" not in aadr_panels)
-    if op == "microarray/liftover":
-        return bool(
-            values.get("input") and values.get("target") and not values.get("targets")
         )
     return False
 
@@ -176,95 +147,6 @@ def _mt_files(params: LineageMtParams) -> list[tuple[str, Path]]:
     return [(meta["url"], haplogrep_trees.tree_archive_path(tree))]
 
 
-def _microarray_files(params: MicroarrayParams) -> list[tuple[str, Path]]:
-    from wgsextract_cli.commands._microarray.outputs import (
-        target_root as microarray_target_root,
-    )
-    from wgsextract_cli.core.microarray.aadr import aadr_panel
-    from wgsextract_cli.core.microarray.targets import (
-        HG18_TO_HG19_CHAIN,
-        HG19_TO_HG38_CHAIN,
-        HG38_TO_HG19_CHAIN,
-    )
-    from wgsextract_cli.core.ref_library.assets import resolve_reference_library
-    from wgsextract_cli.core.ref_library.resolver import library_roots
-
-    params = with_config_defaults(params)
-    keys = [key.strip() for key in params.formats.split(",") if key.strip()]
-    aadr_panels = [panel for key in keys if (panel := aadr_panel(key))]
-    legacy_requested = any(aadr_panel(key) is None for key in keys)
-    files: list[tuple[str, Path]] = []
-    if legacy_requested:
-        roots = library_roots(params.ref)
-        root = Path(resolve_reference_library(roots.root))
-        target = Path(resolve_reference_library(microarray_target_root(roots)))
-        files.extend(
-            (url, root / HG38_TO_HG19_CHAIN.name) for url in HG38_TO_HG19_CHAIN.urls
-        )
-        for chain in (HG19_TO_HG38_CHAIN, HG18_TO_HG19_CHAIN):
-            files.extend((url, target / chain.name) for url in chain.urls)
-    if aadr_panels and "2m" not in aadr_panels and params.input is not None:
-        outdir = Path(params.outdir or params.input.parent)
-        files.extend(
-            (url, outdir / HG19_TO_HG38_CHAIN.name) for url in HG19_TO_HG38_CHAIN.urls
-        )
-    return files
-
-
-def _liftover_chains(
-    params: MicroarrayLiftoverParams,
-) -> tuple[Path, list["ChainSource"]]:
-    from wgsextract_cli.commands.microarray_liftover import (
-        liftover_library,
-        resolve_source_build,
-    )
-    from wgsextract_cli.core import read_scope
-    from wgsextract_cli.core.microarray import raw_liftover_chains
-    from wgsextract_cli.core.utils import WGSExtractError
-
-    params = with_config_defaults(params)
-    if params.targets or not params.input or not params.target:
-        return Path(), []
-    target = raw_liftover_chains.parse_build(params.target, "--target")
-    source: str | None = None
-    if params.source_build:
-        source = raw_liftover_chains.parse_build(params.source_build, "--source-build")
-    else:
-        input_path = Path(params.input).expanduser().absolute()
-        # An online-only kit is never parsed here: its build stays unknown.
-        if (
-            read_scope.may_follow(input_path)
-            and input_path.is_file()
-            and online_only.may_read(input_path)
-        ):
-            try:
-                source, _, _ = resolve_source_build(params, input_path)
-            except WGSExtractError:
-                return Path(), []
-    reflib, directories = liftover_library(params)
-    if source is not None:
-        status = raw_liftover_chains.target_status(source, target, directories)
-        if status.state in ("ready", "download"):
-            return Path(reflib), list(status.missing)
-        return Path(reflib), []
-    seen: list[ChainSource] = []
-    for start in raw_liftover_chains.BUILDS:
-        if start == target:
-            continue
-        for pairs in raw_liftover_chains.routes(start, target):
-            for pair in pairs:
-                chain = raw_liftover_chains.CHAINS[pair]
-                if chain not in seen:
-                    seen.append(chain)
-            break
-    return Path(reflib), seen
-
-
-def _liftover_files(params: MicroarrayLiftoverParams) -> list[tuple[str, Path]]:
-    root, chains = _liftover_chains(params)
-    return [(url, root / chain.name) for chain in chains for url in chain.urls]
-
-
 def _ancestry_reference_files(
     params: AncestryAdmixtureParams,
 ) -> list[tuple[str, Path]]:
@@ -320,10 +202,6 @@ def analysis_files(params: Params) -> list[tuple[str, Path]]:
         return _mt_files(params)
     if isinstance(params, LineageYParams):
         return _yleaf_files(params)
-    if isinstance(params, MicroarrayParams):
-        return _microarray_files(params)
-    if isinstance(params, MicroarrayLiftoverParams):
-        return _liftover_files(params)
     if not isinstance(params, HealthPgsParams):
         return []
     from wgsextract_cli.commands.health.pgs import (
@@ -394,16 +272,8 @@ def analysis_transfer_size(
 def _pinned_sizes() -> dict[str, int]:
     """Sizes the code pins for analysis downloads the mirror manifest lacks."""
     from wgsextract_cli.core import ancestry_reference
-    from wgsextract_cli.core.microarray.raw_liftover_chains import CHAINS
 
-    sizes = {
-        url: chain.size
-        for chain in CHAINS.values()
-        if chain.size is not None
-        for url in chain.urls
-    }
-    sizes.update(ancestry_reference.APPROX_DOWNLOAD_SIZES)
-    return sizes
+    return dict(ancestry_reference.APPROX_DOWNLOAD_SIZES)
 
 
 def analysis_licences(params: Params) -> list[str]:
@@ -438,22 +308,4 @@ def analysis_licences(params: Params) -> list[str]:
                 licence for asset in _yleaf_assets(params) for licence in asset.licenses
             )
         )
-    if isinstance(params, MicroarrayParams):
-        return [_UCSC_CHAIN_LICENCE]
-    if isinstance(params, MicroarrayLiftoverParams):
-        _, chains = _liftover_chains(params)
-        chain_terms: list[str] = []
-        if any(
-            urlsplit(url).hostname == "hgdownload.soe.ucsc.edu"
-            for chain in chains
-            for url in chain.urls
-        ):
-            chain_terms.append(_UCSC_CHAIN_LICENCE)
-        if any(
-            urlsplit(url).path.startswith("/human-pangenomics/")
-            for chain in chains
-            for url in chain.urls
-        ):
-            chain_terms.append(_T2T_CHAIN_LICENCE)
-        return chain_terms
     return []

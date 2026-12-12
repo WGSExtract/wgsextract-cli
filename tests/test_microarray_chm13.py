@@ -2,14 +2,19 @@ import gzip
 import hashlib
 import io
 import json
+from dataclasses import replace
 from pathlib import Path
+from types import MappingProxyType
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from scripts.build_microarray_chm13_map import write_site_map
+from tests.htslib_helpers import needs_tools
 from tests.microarray_template_cache import chm13_site_map_cache_dir
 from wgsextract_cli.core.microarray.chm13 import (
+    CHM13Catalogue,
+    CHM13Names,
     load_chm13_catalogue,
     validate_chm13_alignment_header,
     validate_chm13_reference,
@@ -42,11 +47,16 @@ def test_packaged_catalogue_loads_and_roundtrips_native_sites() -> None:
         ) == [site]
 
 
+# chrY as the official release has it: the PARs (0-8, 75-80) not masked.
+_UNMASKED_Y = b"C" * 8 + b"A" * 67 + b"C" * 5
+
+
 def _catalogue(
     directory: Path,
     *,
     bad_mask: bool = False,
     source_alleles: dict[str, object] | None = None,
+    chrY_variants: bool = False,
 ) -> Path:
     directory.mkdir(parents=True, exist_ok=True)
     alignment = b">rCRS\nA\n>CHM13\nA\n"
@@ -81,6 +91,11 @@ def _catalogue(
             {"chrom": "chrY", "start0": 75, "end0": 80},
         ],
     }
+    if chrY_variants:
+        profile["chrY_variants"] = [
+            {"masking": "masked", "md5": hashlib.md5(b"A" * 80).hexdigest()},
+            {"masking": "unmasked", "md5": hashlib.md5(_UNMASKED_Y).hexdigest()},
+        ]
     return write_site_map(
         [
             SiteProjection("chr1", 10, "chr1", 250, False, "mapped", "ref_equal"),
@@ -227,3 +242,162 @@ def test_reference_rejects_same_length_wrong_mitochondrial_sequence(
         pytest.raises(WGSExtractError, match="chrM"),
     ):
         validate_chm13_reference(fasta, catalogue)
+
+
+def _validate_with_chrY(
+    tmp_path: Path, catalogue: CHM13Catalogue, chrY: bytes
+) -> CHM13Names:
+    fasta = tmp_path / "input.fa"
+    fasta.write_text(">unused\nA\n", encoding="utf-8")
+    Path(str(fasta) + ".fai").write_text(
+        "".join(
+            f"{chrom}\t{contig.length}\t0\t1\t2\n"
+            for chrom, contig in catalogue.contigs.items()
+        ),
+        encoding="utf-8",
+    )
+
+    def command(args: list[str], **_kwargs: object) -> object:
+        chrom = args[-1]
+        bases = (
+            chrY
+            if chrom == "chrY"
+            else (b"A" * catalogue.contigs[chrom].length if chrom != "chrM" else b"")
+        )
+        process = MagicMock()
+        process.__enter__.return_value = process
+        process.stdout = io.BytesIO(f">{chrom}\n".encode() + bases + b"\n")
+        process.wait.return_value = 0
+        return process
+
+    with patch("wgsextract_cli.core.microarray.chm13.subprocess.Popen", command):
+        return validate_chm13_reference(fasta, catalogue)
+
+
+def test_2609_the_official_unmasked_chrY_is_accepted_and_must_match_the_alignment(
+    tmp_path: Path,
+) -> None:
+    catalogue = load_chm13_catalogue(_catalogue(tmp_path, chrY_variants=True))
+    # chrM's sequence check is covered above; let this run reach chrY.
+    catalogue = replace(
+        catalogue,
+        contigs=MappingProxyType(
+            {
+                **catalogue.contigs,
+                "chrM": replace(
+                    catalogue.contigs["chrM"],
+                    length=0,
+                    md5=hashlib.md5(b"").hexdigest(),
+                ),
+            }
+        ),
+    )
+    names = _validate_with_chrY(tmp_path, catalogue, _UNMASKED_Y)
+    unmasked = hashlib.md5(_UNMASKED_Y).hexdigest()
+    assert names.chrY_md5 == unmasked
+    assert catalogue.chrY_masking(unmasked) == "unmasked"
+
+    def header(chrY_md5: str) -> str:
+        return "".join(
+            f"@SQ\tSN:{name}\tLN:{contig.length}\t"
+            f"M5:{chrY_md5 if name == 'chrY' else contig.md5}\n"
+            for name, contig in catalogue.contigs.items()
+        )
+
+    assert validate_chm13_alignment_header(header(unmasked), catalogue, names)
+    # A masked-set alignment can't be paired with the unmasked FASTA.
+    with pytest.raises(WGSExtractError, match="same chrY"):
+        validate_chm13_alignment_header(
+            header(catalogue.contigs["chrY"].md5), catalogue, names
+        )
+    # Any other chrY (an earlier CHM13 Y, for example) is still refused.
+    with pytest.raises(WGSExtractError, match="chrY PARs masked or not"):
+        _validate_with_chrY(tmp_path, catalogue, b"G" * 80)
+
+
+def test_2609_a_chrY_variant_list_must_name_the_profiles_masked_chrY(
+    tmp_path: Path,
+) -> None:
+    manifest = _catalogue(tmp_path, chrY_variants=True)
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    data["provenance"]["native_reference"]["chrY_variants"][0]["md5"] = "1" * 32
+    manifest.write_bytes(json.dumps(data).encode())
+    Path(f"{manifest}.sha256").write_text(
+        hashlib.sha256(manifest.read_bytes()).hexdigest() + "\n", encoding="ascii"
+    )
+    with pytest.raises(WGSExtractError, match="masked variant"):
+        load_chm13_catalogue(manifest)
+
+
+def test_2609_unmasked_chrY_no_calls_chrX_par_sites(tmp_path: Path) -> None:
+    """The release's chrY PARs are HG002's own Y, so a male's PAR alleles
+    split between chrX and chrY: chrX PAR sites are no-calls there, and
+    only there."""
+    from wgsextract_cli.commands._microarray import chm13 as command
+
+    catalogue = load_chm13_catalogue(_catalogue(tmp_path, chrY_variants=True))
+    sites = {
+        position: SiteProjection(
+            "chrX", position * 10, "chrX", position, False, "mapped", "ref_equal"
+        )
+        for position in (5, 50, 95)
+    }
+
+    class Mapping:
+        def native_range(self, chrom: str, start: int, end: int) -> list:
+            assert chrom == "chrX"
+            return [site for pos, site in sites.items() if start <= pos <= end]
+
+    catalogue = replace(catalogue, mapping=Mapping())  # type: ignore[arg-type]
+    unmasked, masked = CHM13Names(), CHM13Names()
+    unmasked.chrY_md5 = hashlib.md5(_UNMASKED_Y).hexdigest()
+    masked.chrY_md5 = catalogue.contigs["chrY"].md5
+    assert command._unmasked_chrx_par_sites(catalogue, unmasked) == [
+        ("chrX", 50),
+        ("chrX", 950),
+    ]
+    assert command._unmasked_chrx_par_sites(catalogue, masked) == []
+
+
+def test_2609_catalogue_defaults_are_hashable_on_python_3_11() -> None:
+    """Python 3.11's dataclass refuses an unhashable default, and a
+    mappingproxy is unhashable before 3.12: importing the module failed."""
+    from dataclasses import MISSING, fields
+
+    (variants,) = (f for f in fields(CHM13Catalogue) if f.name == "chrY_variants")
+    assert variants.default is MISSING and variants.default_factory is not MISSING
+
+
+@needs_tools("bcftools")
+@pytest.mark.parametrize("fasta_chrY", ["masked", "unmasked"])
+@pytest.mark.parametrize("vcf_chrY", ["masked", "unmasked"])
+def test_2609_vcf_chrY_signature_must_match_the_references_chrY(
+    tmp_path: Path, fasta_chrY: str, vcf_chrY: str
+) -> None:
+    from wgsextract_cli.commands._microarray import chm13 as command
+
+    catalogue = load_chm13_catalogue(_catalogue(tmp_path, chrY_variants=True))
+    md5 = {
+        "masked": catalogue.contigs["chrY"].md5,
+        "unmasked": hashlib.md5(_UNMASKED_Y).hexdigest(),
+    }
+    names = CHM13Names({chrom: chrom for chrom in catalogue.contigs})
+    names.chrY_md5 = md5[fasta_chrY]
+    vcf = tmp_path / "in.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        + "".join(
+            f"##contig=<ID={chrom},length={contig.length},"
+            f"md5={md5[vcf_chrY] if chrom == 'chrY' else contig.md5}>\n"
+            for chrom, contig in catalogue.contigs.items()
+        )
+        + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+        encoding="utf-8",
+    )
+    with patch.object(command, "run_pipeline") as extract:
+        if fasta_chrY == vcf_chrY:
+            command._extract_vcf(str(vcf), "t", "o", catalogue, names, tmp_path)
+            extract.assert_called_once()
+        else:
+            with pytest.raises(WGSExtractError, match="signature mismatch: chrY"):
+                command._extract_vcf(str(vcf), "t", "o", catalogue, names, tmp_path)

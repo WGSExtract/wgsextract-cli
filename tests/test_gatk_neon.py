@@ -201,7 +201,9 @@ vcf.unlink()
     )
     result = json.loads(capsys.readouterr().out)
     assert result["status"] == "ok"
-    assert vcf_calls(out / "gatk.vcf.gz") == [("chr1", "50", "A", "C", "1/1")]
+    assert vcf_calls(out / "reads_snp.indel.gatk.vcf.gz") == [
+        ("chr1", "50", "A", "C", "1/1")
+    ]
     args = json.loads(args_file.read_text(encoding="utf-8"))
     # contract: double precision prevents the observed reference-block DP regression.
     assert args[args.index("--native-pair-hmm-use-double-precision") + 1] == "true"

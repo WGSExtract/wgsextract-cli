@@ -22,11 +22,11 @@ from tests.htslib_helpers import (
     sam_to_bam,
     write_fasta,
 )
+from tests.microarray_helpers import install_all_sites
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
-from wgsextract_cli.core.microarray.targets import build_genome_wide_target
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
 try:
@@ -96,6 +96,18 @@ def _library(
     (root / "genomes").mkdir(parents=True)
     fasta = write_fasta(root / "genomes" / genome, seqs, assembly=assembly)
     _templates(root)
+    if assembly == "GRCh37":
+        # Stand in for bootstrap v1's GRCh37 all-sites target (#2609).
+        from wgsextract_cli.core.microarray import targets as microarray_targets
+
+        saved, microarray_targets._FORMATS = (
+            microarray_targets._FORMATS,
+            ["23andMe_V3", "FTDNA_V2"],
+        )
+        try:
+            install_all_sites(root, "hg19")
+        finally:
+            microarray_targets._FORMATS = saved
     return str(fasta), seqs
 
 
@@ -147,17 +159,9 @@ def _ensure_base_library(
     if cached is not None and cached[0].is_dir():
         return cached
 
-    from wgsextract_cli.core.microarray import targets as microarray_targets
-
     base = tmp_path_factory.mktemp("sim_library_base")
     ref_root = base / "reference"
     _, seqs = _library(ref_root)
-    saved_formats = microarray_targets._FORMATS
-    microarray_targets._FORMATS = ["23andMe_V3", "FTDNA_V2"]
-    try:
-        build_genome_wide_target(str(ref_root), "hg19", [str(ref_root)])
-    finally:
-        microarray_targets._FORMATS = saved_formats
     entry = (ref_root, seqs)
     _BASE_LIBRARY_CACHE[basetemp] = entry
     return entry
@@ -237,7 +241,9 @@ def _synthetic_templates_only(monkeypatch):
         pytest.fail(f"Synthetic microarray simulation attempted a download: {url}")
 
     monkeypatch.setattr(microarray_targets, "_FORMATS", ["23andMe_V3", "FTDNA_V2"])
-    monkeypatch.setattr(microarray_targets, "download_file", unexpected_download)
+    from wgsextract_cli.core.ref_library import downloads
+
+    monkeypatch.setattr(downloads, "download_file", unexpected_download)
 
 
 @pytest.fixture
@@ -258,10 +264,6 @@ def test_parallel_genotyping_reports_each_finished_chromosome(
     tmp_path, library, _base_male_bam
 ):
     fasta, _ = library
-    for suffix in ("", ".tbi"):
-        (
-            tmp_path / "reference" / "microarray" / f"All_SNPs_hg19_ref.tab.gz{suffix}"
-        ).unlink()
     bam = _copy_male_bam(_base_male_bam, tmp_path)
     events: list[api.ProgressEvent] = []
     params = api.MicroarrayParams(
@@ -277,11 +279,6 @@ def test_parallel_genotyping_reports_each_finished_chromosome(
 
 def test_male_kit_genotypes_and_no_calls(tmp_path, library, _base_male_bam):
     fasta, _ = library
-    # Verify genome-wide target generation from templates from scratch.
-    for suffix in ("", ".tbi"):
-        (
-            tmp_path / "reference" / "microarray" / f"All_SNPs_hg19_ref.tab.gz{suffix}"
-        ).unlink()
     bam = _copy_male_bam(_base_male_bam, tmp_path)
 
     _microarray(bam, fasta, tmp_path / "out")
@@ -309,10 +306,10 @@ def test_male_kit_genotypes_and_no_calls(tmp_path, library, _base_male_bam):
     assert [line.split(",")[0].strip('"') for line in lines[1:]] == [
         r for r, _, _ in MARKERS
     ]
-    # The genome-wide target was built from the templates and saved in the library.
-    assert (
+    # The run reads the bootstrap's all-sites target; it builds none (#2609).
+    assert not (
         tmp_path / "reference" / "microarray" / "All_SNPs_hg19_ref.tab.gz"
-    ).is_file()
+    ).exists()
 
 
 def test_male_y_markers_are_called(_base_male_default_output):
@@ -353,7 +350,7 @@ def test_hg38_without_a_liftover_chain_fails_before_calling(tmp_path):
     bam = _bam(tmp_path / "male.bam", seqs, MALE)
     targets = _target_tab(tmp_path / "targets.tab")
 
-    with pytest.raises(WGSExtractError, match="liftover chain"):
+    with pytest.raises(WGSExtractError, match="GRCh38_to_GRCh37.*ref bootstrap"):
         _microarray(bam, fasta, tmp_path / "out", "--ref-vcf-tab", targets)
     assert not list(tmp_path.glob("out/*.vcf.gz"))
 
@@ -928,14 +925,12 @@ def test_retired_identity_is_reported_and_cannot_reappear_in_vendor_output(
     from wgsextract_cli.core.microarray import identity as microarray_identity
 
     fasta, _ = quality_library
-    for suffix in ("", ".tbi"):
-        (
-            Path(fasta).parents[1] / f"microarray/All_SNPs_hg19_ref.tab.gz{suffix}"
-        ).unlink()
     for template in (
         Path(fasta).parents[1] / "microarray/raw_file_templates/body"
     ).iterdir():
         template.write_text(template.read_text(encoding="utf-8").replace("rsHet", "rs20"), encoding="utf-8")  # fmt: skip
+    # The release build would ship a target naming the renamed marker.
+    install_all_sites(Path(fasta).parents[1], "hg19")
     monkeypatch.setattr(
         microarray_identity,
         "load_rsid_map",
@@ -971,14 +966,14 @@ def test_vcf_input_region_in_the_vcfs_naming_style(tmp_path, library):
 
 
 def test_hg38_input_is_lifted_to_the_hg19_templates(tmp_path, monkeypatch):
-    # hg38 = hg19 + 100 on every contig: hg38ToHg19 maps [100, 5000) to [0, 4900).
+    # hg38 = hg19 + 100 on every contig: GRCh38_to_GRCh37 maps [100, 5000) to [0, 4900).
     root = tmp_path / "reference"
     seqs = _genome()
     shifted = {c: "N" * 100 + s[:-100] for c, s in seqs.items()}
     (root / "genomes").mkdir(parents=True)
     fasta = str(write_fasta(root / "genomes" / "hg38.fa", shifted, assembly="GRCh38"))
     _templates(root)
-    with gzip.open(root / "hg38ToHg19.over.chain.gz", "wt", encoding="utf-8") as chain:
+    with gzip.open(root / "GRCh38_to_GRCh37.chain.gz", "wt", encoding="utf-8") as chain:
         for i, c in enumerate(CONTIGS, 1):
             chain.write(
                 f"chain 1 {c} {LENGTH} + 100 {LENGTH} {c} {LENGTH} + 0 "

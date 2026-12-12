@@ -23,6 +23,7 @@ from wgsextract_cli.core import (
     resource_mirrors,
 )
 from wgsextract_cli.core.config import get_config_path, reload_settings
+from wgsextract_cli.core.microarray.targets import HG19_TO_HG38_CHAIN
 from wgsextract_cli.server.preflight_analysis_data import missing_analysis_data
 
 
@@ -282,9 +283,11 @@ def test_2224_resource_download_carries_guarded_explicit_library_destination(
 
 
 @needs_htslib
-def test_2224_aadr_prerequisites_only_gate_2m_and_check_hg38_projection_chain(
-    tmp_path: Path,
-) -> None:
+def test_2224_aadr_prerequisites_only_gate_2m(tmp_path: Path) -> None:
+    """Shipped AADR panels need nothing downloaded on either build; AADR 2M
+    needs only its metadata. The GRCh38 projection chain ships with the
+    reference bootstrap: missing, it blocks the run but is never offered as
+    a download (#2609)."""
     library = tmp_path / "reference"
     library.mkdir()
     get_config_path().write_text(
@@ -294,110 +297,36 @@ def test_2224_aadr_prerequisites_only_gate_2m_and_check_hg38_projection_chain(
     calls_38 = write_build_vcf(tmp_path / "calls38.vcf", "GRCh38")
     calls_37 = write_build_vcf(tmp_path / "calls37.vcf", "GRCh37")
 
-    with _serve(tmp_path, [tmp_path], network="off") as client:
-        # Shipped AADR panels run completely offline on GRCh37 (no 2M metadata, no chain).
-        for fmt in ("aadr_ho", "aadr_1240k", "aadr_1240k+ho"):
-            status, body = client.request(
-                "POST",
-                "/estimate",
-                {
-                    "op": "microarray",
-                    "params": {"input": str(calls_37), "formats": fmt},
-                },
-            )
-            assert status == 200
-            assert not any(
-                d["code"] == "analysis_data_missing" for d in body["diagnostics"]
-            ), (fmt, body)
-
-        # On GRCh38, shipped AADR panels still do NOT require 2M metadata,
-        # but DO require hg19ToHg38.over.chain.gz via a chain-only microarray download.
-        for fmt in ("aadr_ho", "aadr_1240k", "aadr_1240k+ho"):
-            status, body = client.request(
-                "POST",
-                "/estimate",
-                {
-                    "op": "microarray",
-                    "params": {"input": str(calls_38), "formats": fmt},
-                },
-            )
-            assert status == 200 and not body["ready"], (fmt, body)
-            missing = next(
-                d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"
-            )
-            assert "hg19ToHg38.over.chain.gz" in missing["message"]
-            assert "AADR 2M" not in missing["message"]
-            assert missing["download"] == {
-                "kind": "analysis",
-                "id": "microarray",
-                "label": "Microarray liftOver chain",
-            }
-
-        # GRCh37 aadr_2m requires only AADR 2M metadata (no hg19ToHg38 chain).
+    def missing(calls: Path, fmt: str) -> list[dict]:
         status, body = client.request(
             "POST",
             "/estimate",
-            {
-                "op": "microarray",
-                "params": {"input": str(calls_37), "formats": "aadr_2m"},
-            },
+            {"op": "microarray", "params": {"input": str(calls), "formats": fmt}},
         )
-        assert status == 200
-        missing = next(
-            d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"
-        )
-        assert missing["download"]["id"] == "aadr"
-        assert "hg19ToHg38.over.chain.gz" not in missing["message"]
+        assert status == 200, body
+        return [d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"]
 
-        # Install 2M metadata: GRCh37 is satisfied, but GRCh38 still needs hg19ToHg38 chain.
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        # Without the bootstrap's chain a GRCh38 AADR run is blocked, with
+        # no download offered: the chain comes with `ref bootstrap`.
+        for fmt in ("aadr_ho", "aadr_2m"):
+            blocked = [
+                d for d in missing(calls_38, fmt) if "ref bootstrap" in d["message"]
+            ]
+            assert len(blocked) == 1 and "download" not in blocked[0], fmt
+        (library / HG19_TO_HG38_CHAIN.name).write_bytes(b"chain")
+        for calls in (calls_37, calls_38):
+            for fmt in ("aadr_ho", "aadr_1240k", "aadr_1240k+ho"):
+                assert missing(calls, fmt) == [], (calls, fmt)
+            (needed,) = missing(calls, "aadr_2m")
+            assert needed["download"]["id"] == "aadr"
+            assert "chain" not in needed["message"]
+
         aadr_file = aadr_resources.aadr_2m_path(str(library))
         aadr_file.parent.mkdir(parents=True, exist_ok=True)
         aadr_file.write_text("rs1 1 0.0 100 A G\n", encoding="utf-8")
-
-        status, body = client.request(
-            "POST",
-            "/estimate",
-            {
-                "op": "microarray",
-                "params": {"input": str(calls_37), "formats": "aadr_2m"},
-            },
-        )
-        assert status == 200 and not any(
-            d["code"] == "analysis_data_missing" for d in body["diagnostics"]
-        )
-
-        status, body = client.request(
-            "POST",
-            "/estimate",
-            {
-                "op": "microarray",
-                "params": {"input": str(calls_38), "formats": "aadr_2m"},
-            },
-        )
-        assert status == 200
-        missing = next(
-            d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"
-        )
-        assert "hg19ToHg38.over.chain.gz" in missing["message"]
-        assert missing["download"] == {
-            "kind": "resource",
-            "id": "aadr",
-            "label": "AADR 2M SNP metadata",
-        }
-
-        # Installing hg19ToHg38 chain satisfies GRCh38 aadr_2m completely.
-        (library / "hg19ToHg38.over.chain.gz").write_bytes(b"")
-        status, body = client.request(
-            "POST",
-            "/estimate",
-            {
-                "op": "microarray",
-                "params": {"input": str(calls_38), "formats": "aadr_2m"},
-            },
-        )
-        assert status == 200 and not any(
-            d["code"] == "analysis_data_missing" for d in body["diagnostics"]
-        )
+        for calls in (calls_37, calls_38):
+            assert missing(calls, "aadr_2m") == []
 
 
 @needs_htslib
@@ -532,3 +461,45 @@ def test_2224_gnomad_v41_and_pharmgkb_download_sizes_and_files(
             expected_keys["variants"].name,
         }
         assert pharm_plan["download_bytes"] == 4_600_000
+
+
+def test_2609_vendor_kits_and_raw_liftover_are_blocked_until_bootstrap_v1(
+    tmp_path: Path,
+) -> None:
+    """Review: dropping the chain download offers left no readiness check, so
+    a run against an empty or v0.4 library looked ready, then failed."""
+    from wgsextract_cli.api._specs.microarray import (
+        MicroarrayLiftoverParams,
+        MicroarrayParams,
+    )
+    from wgsextract_cli.core.constants import BOOTSTRAP_VERSION
+
+    library = tmp_path / "reference"
+    library.mkdir()
+    get_config_path().write_text(
+        f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
+    )
+    reload_settings()
+    calls = write_build_vcf(tmp_path / "calls.vcf", "GRCh37")
+    kit = MicroarrayParams(input=calls, formats="23andme_v5", ref=library)
+    lift = MicroarrayLiftoverParams(
+        input=calls, target="GRCh38", source_build="GRCh37", ref=library
+    )
+
+    def blocked(params: object) -> list[str]:
+        found = missing_analysis_data(params, "hg19")  # type: ignore[arg-type]
+        assert all(asset.download_target() is None for asset in found)
+        return [asset.label for asset in found]
+
+    (vendor,) = blocked(kit)
+    assert "bootstrap v1" in vendor and "no reference bootstrap" in vendor
+    (library / ".bootstrap-0.4.0").write_text("", encoding="utf-8")
+    (vendor,) = blocked(kit)
+    assert "bootstrap v0.4.0" in vendor
+    (chains,) = blocked(lift)
+    assert "GRCh37_to_GRCh38.chain.gz" in chains and "ref bootstrap" in chains
+
+    (library / f".bootstrap-{BOOTSTRAP_VERSION}").write_text("", encoding="utf-8")
+    (library / "GRCh37_to_GRCh38.chain.gz").write_bytes(b"chain")
+    assert blocked(kit) == []
+    assert blocked(lift) == []
