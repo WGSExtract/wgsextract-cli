@@ -72,22 +72,37 @@ def stage_read_input(path: str, directory: str, cleanup: ExitStack) -> str:
         else:
             flags = os.O_RDONLY | os.O_NONBLOCK
             source = os.fdopen(os.open(path, flags), "rb", buffering=0)
-            with (
-                source,
-                staged.open("wb") as target,
-                selectors.PollSelector() as selector,
-            ):
-                selector.register(source, selectors.EVENT_READ)
-                while True:
-                    checkpoint()
-                    if not selector.select(0.1):
-                        continue
-                    chunk = source.read(1024 * 1024)
-                    if chunk is None:
-                        continue
-                    if not chunk:
-                        break
-                    target.write(chunk)
+            selector: selectors.BaseSelector = selectors.DefaultSelector()
+            try:
+                try:
+                    selector.register(source, selectors.EVENT_READ)
+                except PermissionError:
+                    # Linux epoll rejects regular files (e.g. redirected /dev/stdin).
+                    selector.close()
+                    selector = selectors.PollSelector()
+                    selector.register(source, selectors.EVENT_READ)
+                with source, staged.open("wb") as target, selector:
+                    eof = False
+                    while not eof:
+                        checkpoint()
+                        if not selector.select(0.1):
+                            continue
+                        # Drain non-blocking reads until EAGAIN (None) or EOF (b"").
+                        # On macOS, kqueue/poll wake once when a FIFO writer writes and
+                        # closes; returning to select() before reading EOF hangs.
+                        while True:
+                            checkpoint()
+                            chunk = source.read(1024 * 1024)
+                            if chunk is None:
+                                break
+                            if not chunk:
+                                eof = True
+                                break
+                            target.write(chunk)
+            except BaseException:
+                selector.close()
+                source.close()
+                raise
         with staged.open("rb") as sniff:
             compressed = sniff.read(2) == b"\x1f\x8b"
         if compressed and not staged.name.endswith(".gz"):

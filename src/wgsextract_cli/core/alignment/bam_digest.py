@@ -535,7 +535,7 @@ def alignment_flags(
     if threads > 1:
         args += ["-@", str(threads - 1)]
     if alignment_format(path) == "cram":
-        args += ["--input-fmt-option", "required_fields=0x002"]
+        args += ["--input-fmt-option", "required_fields=2"]
     if ref is not None:
         args += ["-T", str(ref)]
     args += ["--", str(path)]
