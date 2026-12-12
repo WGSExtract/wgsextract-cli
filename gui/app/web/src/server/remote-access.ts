@@ -895,3 +895,249 @@ function isStoredSession(value: unknown): value is StoredSession {
         && typeof item.secretHash === "string" && /^[a-f0-9]{64}$/.test(item.secretHash)
         && typeof item.passwordFingerprint === "string" && /^[a-f0-9]{64}$/.test(item.passwordFingerprint);
 }
+
+const REDACTED_PATH = "[redacted path]";
+const REMOTE_PATH_KEY_PATTERN = /(?:^|_)(?:path|paths|dir|directory|folder|folders|root|roots|file|files|filename|source|sources|target|targets|input|inputs|output|outputs|outdir|library|manifest|index|indexes|workspace|working_dir|location|command|argv|url|uri|href)$/i;
+const REMOTE_OMITTED_DETAIL_KEYS = new Set(["removal", "verification", "provenance", "resources"]);
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Replaces raw host filesystem paths (POSIX, Windows drive, UNC, file://, ~/) embedded in freeform text. */
+export function redactHostPaths(text: string): string {
+    return text
+        .replace(/file:\/\/[^\s"'`,;)\]}<>]+/gi, REDACTED_PATH)
+        .replace(/(["'])(?:\\\\[?.]\\)?[A-Za-z]:[\\/][^"'\r\n]+?\1/g, `$1${REDACTED_PATH}$1`)
+        .replace(/(["'])\\\\[A-Za-z0-9._-]+\\[^"'\r\n]+?\1/g, `$1${REDACTED_PATH}$1`)
+        .replace(/(["'])\/(?:[^"'/\r\n]+\/)+[^"'\r\n]*\1/g, `$1${REDACTED_PATH}$1`)
+        .replace(/\\\\[?.]\\[^\s"'`,;)\]}<>|]+/g, REDACTED_PATH)
+        .replace(/\\\\[A-Za-z0-9._-]+\\[^\s"'`,;)\]}<>|]+/g, REDACTED_PATH)
+        .replace(/(?<![A-Za-z0-9_])[A-Za-z]:[\\/][^\s"'`,;)\]}<>|]*/g, REDACTED_PATH)
+        .replace(/(?<![A-Za-z0-9_.:-])\/(?:[A-Za-z0-9._@+-]+\/)+[A-Za-z0-9._@+-]*/g, REDACTED_PATH)
+        .replace(/(?<![A-Za-z0-9_.-])~\/[^\s"'`,;)\]}<>]+/g, REDACTED_PATH);
+}
+
+function basenameOnly(raw: unknown): string | undefined {
+    if (typeof raw !== "string") return undefined;
+    const segments = raw.split(/[\\/]+/).filter(Boolean);
+    const last = segments.at(-1);
+    if (!last || last === "." || last === ".." || /^[A-Za-z]:$/.test(last)) return undefined;
+    return last;
+}
+
+function sanitizeRemoteWorkingCopy(value: unknown): Record<string, number> | undefined {
+    if (!isPlainRecord(value)) return undefined;
+    const out: Record<string, number> = {};
+    if (typeof value.bytes === "number" && Number.isFinite(value.bytes)) out.bytes = value.bytes;
+    if (typeof value.idle_hours === "number" && Number.isFinite(value.idle_hours)) out.idle_hours = value.idle_hours;
+    return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function sanitizeRemoteProgress(value: unknown): Record<string, unknown> | undefined {
+    if (!isPlainRecord(value)) return undefined;
+    const out: Record<string, unknown> = {};
+    for (const key of ["stage", "step", "step_status", "fraction_scope"] as const) {
+        if (typeof value[key] === "string") out[key] = redactHostPaths(value[key]);
+    }
+    for (const key of ["fraction", "bytes_done", "bytes_total", "eta_s"] as const) {
+        if (typeof value[key] === "number" && Number.isFinite(value[key])) out[key] = value[key];
+    }
+    if (typeof value.message === "string") out.message = redactHostPaths(value.message);
+    const wc = sanitizeRemoteWorkingCopy(value.working_copy);
+    if (wc) out.working_copy = wc;
+    return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function sanitizeRemoteError(value: unknown): Record<string, unknown> | undefined {
+    if (!isPlainRecord(value)) return undefined;
+    const out: Record<string, unknown> = {};
+    if (typeof value.kind === "string") out.kind = value.kind;
+    if (typeof value.code === "string" || value.code === null) out.code = value.code;
+    if (typeof value.message === "string") out.message = redactHostPaths(value.message);
+    return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function sanitizeRemoteScalars(value: unknown): Record<string, unknown> | undefined {
+    if (!isPlainRecord(value)) return undefined;
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value)) {
+        if (REMOTE_PATH_KEY_PATTERN.test(key)) continue;
+        if (typeof entry === "number" || typeof entry === "boolean" || entry === null) {
+            out[key] = entry;
+        } else if (typeof entry === "string") {
+            out[key] = redactHostPaths(entry);
+        }
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function sanitizeRemoteOutput(value: unknown): Record<string, unknown> | undefined {
+    if (!isPlainRecord(value)) return undefined;
+    const name = basenameOnly(value.path);
+    if (!name) return undefined;
+    const out: Record<string, unknown> = { path: name };
+    for (const key of ["kind", "role", "mtime"] as const) {
+        if (typeof value[key] === "string") out[key] = value[key];
+    }
+    if (typeof value.label === "string") out.label = redactHostPaths(value.label);
+    if (typeof value.exists === "boolean") out.exists = value.exists;
+    if (typeof value.size_bytes === "number" && Number.isFinite(value.size_bytes)) out.size_bytes = value.size_bytes;
+    const metrics = sanitizeRemoteScalars(value.metrics);
+    if (metrics) out.metrics = metrics;
+    return out;
+}
+
+function sanitizeRemoteWarning(value: unknown): Record<string, unknown> | undefined {
+    if (!isPlainRecord(value)) return undefined;
+    const out: Record<string, unknown> = {};
+    if (typeof value.code === "string") out.code = value.code;
+    if (typeof value.kind === "string") out.kind = value.kind;
+    if (typeof value.message === "string") out.message = redactHostPaths(value.message);
+    return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function sanitizeRemoteDetailValue(value: unknown, depth: number): unknown {
+    if (depth > 6) return undefined;
+    if (value === null || typeof value === "boolean") return value;
+    if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
+    if (typeof value === "string") return redactHostPaths(value);
+    if (Array.isArray(value)) {
+        return value
+            .map((item) => sanitizeRemoteDetailValue(item, depth + 1))
+            .filter((item) => item !== undefined);
+    }
+    if (!isPlainRecord(value)) return undefined;
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value)) {
+        if (REMOTE_PATH_KEY_PATTERN.test(key) || REMOTE_OMITTED_DETAIL_KEYS.has(key)) continue;
+        const clean = sanitizeRemoteDetailValue(entry, depth + 1);
+        if (clean !== undefined) out[key] = clean;
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function sanitizeRemoteResult(value: unknown): Record<string, unknown> | undefined {
+    if (!isPlainRecord(value)) return undefined;
+    const out: Record<string, unknown> = {};
+    for (const key of ["command", "status", "certification"] as const) {
+        if (typeof value[key] === "string") out[key] = value[key];
+    }
+    if (typeof value.exit_code === "number" && Number.isFinite(value.exit_code)) out.exit_code = value.exit_code;
+    if (Array.isArray(value.outputs)) {
+        const outputs = value.outputs.map(sanitizeRemoteOutput).filter((item): item is Record<string, unknown> => Boolean(item));
+        if (outputs.length > 0) out.outputs = outputs;
+    }
+    const metrics = sanitizeRemoteScalars(value.metrics);
+    if (metrics) out.metrics = metrics;
+    if (Array.isArray(value.warnings)) {
+        const warnings = value.warnings.map(sanitizeRemoteWarning).filter((item): item is Record<string, unknown> => Boolean(item));
+        if (warnings.length > 0) out.warnings = warnings;
+    }
+    const err = sanitizeRemoteError(value.error);
+    if (err) out.error = err;
+    const details = sanitizeRemoteDetailValue(value.details, 0);
+    if (isPlainRecord(details)) out.details = details;
+    return out;
+}
+
+/** Projects a CLI job payload to an explicit remote-safe DTO with zero raw host filesystem paths. */
+export function sanitizeRemoteJob(value: unknown): Record<string, unknown> {
+    if (!isPlainRecord(value)) return {};
+    const out: Record<string, unknown> = {};
+    for (const key of [
+        "id", "op", "kind", "status", "lane", "created", "started", "finished",
+        "cancel_requested", "recipe_selector", "rerun_of",
+    ] as const) {
+        if (typeof value[key] === "string") out[key] = value[key];
+    }
+    for (const key of [
+        "destructive", "review_download", "y_sex_override", "batch_member", "supports_step_resume",
+    ] as const) {
+        if (typeof value[key] === "boolean") out[key] = value[key];
+    }
+    for (const key of ["exit_code", "output_count", "warning_count"] as const) {
+        if (typeof value[key] === "number" && Number.isFinite(value[key])) out[key] = value[key];
+    }
+    const wc = sanitizeRemoteWorkingCopy(value.working_copy);
+    if (wc) out.working_copy = wc;
+    if (isPlainRecord(value.origin)) {
+        const origin: Record<string, unknown> = {};
+        if (typeof value.origin.surface === "string") origin.surface = value.origin.surface;
+        if (typeof value.origin.position === "number" && Number.isFinite(value.origin.position)) origin.position = value.origin.position;
+        if (typeof value.origin.total === "number" && Number.isFinite(value.origin.total)) origin.total = value.origin.total;
+        if (Object.keys(origin).length > 0) out.origin = origin;
+    }
+    if (isPlainRecord(value.failure)) {
+        const failure: Record<string, unknown> = {};
+        if (typeof value.failure.reason === "string") failure.reason = value.failure.reason;
+        if (Array.isArray(value.failure.tools)) {
+            const tools = value.failure.tools
+                .filter((tool): tool is string => typeof tool === "string")
+                .map((tool) => redactHostPaths(tool));
+            if (tools.length > 0) failure.tools = tools;
+        }
+        if (Object.keys(failure).length > 0) out.failure = failure;
+    }
+    if (isPlainRecord(value.queue)) {
+        const queue: Record<string, unknown> = {};
+        if (typeof value.queue.position === "number" && Number.isFinite(value.queue.position)) queue.position = value.queue.position;
+        if (typeof value.queue.reason === "string") queue.reason = value.queue.reason;
+        if (typeof value.queue.blocking_job === "string") queue.blocking_job = value.queue.blocking_job;
+        if (typeof value.queue.eta_s === "number" && Number.isFinite(value.queue.eta_s)) queue.eta_s = value.queue.eta_s;
+        if (Object.keys(queue).length > 0) out.queue = queue;
+    }
+    if (isPlainRecord(value.reference_download) && typeof value.reference_download.code === "string") {
+        // Keep only the reference code; never expose the host `library` directory path.
+        out.reference_download = { code: value.reference_download.code };
+    }
+    const progress = sanitizeRemoteProgress(value.progress);
+    if (progress) out.progress = progress;
+    const err = sanitizeRemoteError(value.error);
+    if (err) out.error = err;
+    const result = sanitizeRemoteResult(value.result);
+    if (result) out.result = result;
+    return out;
+}
+
+/** Projects a CLI `GET /v1/jobs?detail=1` list to remote-safe job DTOs. */
+export function sanitizeRemoteJobList(value: unknown): { jobs: Record<string, unknown>[] } {
+    if (!isPlainRecord(value) || !Array.isArray(value.jobs)) return { jobs: [] };
+    return { jobs: value.jobs.map((job) => sanitizeRemoteJob(job)) };
+}
+
+/** Projects a CLI SSE job event payload to a remote-safe event object. */
+export function sanitizeRemoteJobEvent(value: unknown): Record<string, unknown> {
+    if (!isPlainRecord(value)) return {};
+    const out: Record<string, unknown> = { ...(sanitizeRemoteProgress(value) ?? {}) };
+    if (typeof value.seq === "number" && Number.isFinite(value.seq)) out.seq = value.seq;
+    if (typeof value.type === "string") out.type = value.type;
+    if (typeof value.time === "string") out.time = value.time;
+    if (typeof value.status === "string") out.status = value.status;
+    return out;
+}
+
+/** Sanitizes a non-2xx upstream JSON error response for remote sessions. */
+export function sanitizeRemoteErrorResponse(value: unknown): Record<string, unknown> {
+    if (!isPlainRecord(value)) return { error: { code: "error", message: "Request failed." } };
+    if (isPlainRecord(value.error)) {
+        const cleanError = sanitizeRemoteError(value.error);
+        if (cleanError) return { error: cleanError };
+    }
+    return { error: { code: "error", message: "Request failed." } };
+}
+
+/** Strips raw host paths from saved artifact reader payloads (`/variants`, `/report`) on remote sessions. */
+export function sanitizeRemoteArtifactPayload(value: unknown): unknown {
+    if (!isPlainRecord(value)) return value;
+    const copy: Record<string, unknown> = { ...value };
+    if (typeof copy.path === "string") {
+        const name = basenameOnly(copy.path);
+        if (name) copy.path = name;
+        else delete copy.path;
+    }
+    if (isPlainRecord(copy.error)) {
+        copy.error = sanitizeRemoteError(copy.error);
+    }
+    return copy;
+}

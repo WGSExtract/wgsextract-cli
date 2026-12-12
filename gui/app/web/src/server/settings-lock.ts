@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync, readlinkSync } from "node:fs";
-import { mkdir, open, readFile, readlink, realpath, stat, unlink } from "node:fs/promises";
+import { readFileSync, readlinkSync, type BigIntStats } from "node:fs";
+import { lstat, mkdir, open, readFile, readlink, realpath, stat, unlink } from "node:fs/promises";
 import { hostname } from "node:os";
 import path from "node:path";
 import { errnoCode } from "./errors.js";
@@ -86,12 +86,42 @@ export async function realPathAllowingMissing(filePath: string, links = 0): Prom
     }
 }
 
+function readProcessStartTicks(pid: number): number | "missing" | null {
+    if (process.platform !== "linux") {
+        return null;
+    }
+    let raw: string;
+    try {
+        raw = readFileSync(`/proc/${pid}/stat`, "utf8");
+    }
+    catch (error) {
+        const code = errnoCode(error);
+        if (code === "ENOENT" || code === "ESRCH") {
+            return "missing";
+        }
+        return null;
+    }
+    const rparen = raw.lastIndexOf(")");
+    if (rparen === -1) {
+        return null;
+    }
+    const fields = raw.slice(rparen + 1).trim().split(/\s+/);
+    const token = fields[19];
+    if (!token || !/^\d+$/.test(token)) {
+        return null;
+    }
+    const ticks = Number(token);
+    return Number.isSafeInteger(ticks) ? ticks : null;
+}
+
 function lockRecord() {
     const identity = processIdentity();
+    const startTicks = readProcessStartTicks(process.pid);
     return JSON.stringify({
         pid: process.pid,
         host: hostname(),
         token: randomUUID(),
+        ...(typeof startTicks === "number" ? { proc_start_ticks: startTicks } : {}),
         ...(identity?.machineId == null ? {} : { machine_id: identity.machineId }),
         ...(identity == null ? {} : { pid_namespace: identity.pidNamespace }),
     });
@@ -142,31 +172,34 @@ function readMachineId(): string | null {
     return null;
 }
 
+type ProcessTableRelation = "same" | "previous_boot" | "other";
+
 /**
- * Whether an owner whose record names `machineId` and `namespace` has a process ID that can be checked here. A record
- * without them, from an older release or a computer that can't tell them, is taken to be from this table. One with
- * them is checked when its machine ID matches this process's, or neither has one, and it is from this PID namespace.
- * One naming this machine ID is also checked when it is from before the machine's last reboot: a process from before a
- * reboot has exited, or its ID was reused, which the process ID check tells apart. Without a machine ID, another boot
- * may be another machine's. Where this process can't tell its own boot and namespace, such as on Windows reading a
- * lock from WSL, no record that names them is checked. The CLI's `_same_process_table` decides the same way.
+ * Classifies an owner's process table relative to this process, mirroring the CLI's
+ * `_process_table_relation`:
+ * - `"same"`: same machine and PID namespace (or legacy record without them).
+ * - `"previous_boot"`: same machine ID from an earlier boot (every process from that boot has exited).
+ * - `"other"`: another machine, another PID namespace on this boot, or an uncheckable identity.
  */
-function sameProcessTable(machineId: unknown, namespace: unknown): boolean {
+function processTableRelation(machineId: unknown, namespace: unknown): ProcessTableRelation {
     if (machineId == null && namespace == null) {
-        return true;
+        return "same";
     }
     const ours = processIdentity();
     if (ours == null || (machineId ?? null) !== ours.machineId || typeof namespace !== "string") {
-        return false;
+        return "other";
     }
     if (namespace === ours.pidNamespace) {
-        return true;
+        return "same";
     }
     if (machineId == null) {
-        return false;
+        return "other";
     }
     const slash = namespace.indexOf("/");
-    return slash > 0 && namespace.slice(0, slash) !== ours.pidNamespace.slice(0, ours.pidNamespace.indexOf("/"));
+    if (slash > 0 && namespace.slice(0, slash) !== ours.pidNamespace.slice(0, ours.pidNamespace.indexOf("/"))) {
+        return "previous_boot";
+    }
+    return "other";
 }
 
 /** Windows refuses to create or delete a file another process is deleting or reading. */
@@ -189,6 +222,28 @@ async function create(lock: string, record: string): Promise<boolean> {
     return created;
 }
 
+async function unlinkIfSameFile(lock: string, createdStat: BigIntStats, record: string): Promise<void> {
+    let currentStat: BigIntStats;
+    try {
+        currentStat = await lstat(lock, { bigint: true });
+    }
+    catch {
+        return;
+    }
+    if (createdStat.ino !== 0n && currentStat.ino !== 0n) {
+        if (currentStat.dev !== createdStat.dev || currentStat.ino !== createdStat.ino) {
+            return;
+        }
+    }
+    else {
+        const currentContent = await readFile(lock, "utf8").catch(() => undefined);
+        if (currentContent === undefined || (currentContent.length > 0 && !record.startsWith(currentContent))) {
+            return;
+        }
+    }
+    await unlink(lock).catch(() => undefined);
+}
+
 async function publish(lock: string, record: string): Promise<boolean> {
     let handle;
     try {
@@ -200,12 +255,13 @@ async function publish(lock: string, record: string): Promise<boolean> {
         }
         throw error;
     }
+    const createdStat = await handle.stat({ bigint: true });
     try {
         await handle.writeFile(record, "utf8");
     }
     catch (error) {
-        await handle.close();
-        await unlink(lock).catch(() => undefined);
+        await handle.close().catch(() => undefined);
+        await unlinkIfSameFile(lock, createdStat, record);
         throw error;
     }
     await handle.close();
@@ -267,13 +323,27 @@ async function removeIfAbandoned(lock: string) {
 
 /**
  * Whether the process that wrote `record` has provably exited, or is this one and no longer holds the lock (its
- * removal failed). An owner on another computer or machine, in another PID namespace, or whose process ID is in use,
- * keeps its lock until it is released, so a slow save is never overtaken. Undefined for a record that is not one.
+ * removal failed). An owner from a prior boot on this machine has provably exited even if its PID was reused.
+ * Within the same boot and PID namespace, `proc_start_ticks` (Linux) detects same-boot PID reuse. An owner on
+ * another computer or machine, in another PID namespace, or whose same process is still alive, keeps its lock
+ * until it is released. Undefined for a record that is not one.
  */
 function ownerExited(record: string): boolean | undefined {
-    let owner: { pid?: unknown; host?: unknown; machine_id?: unknown; pid_namespace?: unknown };
+    let owner: {
+        pid?: unknown;
+        host?: unknown;
+        machine_id?: unknown;
+        pid_namespace?: unknown;
+        proc_start_ticks?: unknown;
+    };
     try {
-        owner = JSON.parse(record) as { pid?: unknown; host?: unknown; machine_id?: unknown; pid_namespace?: unknown };
+        owner = JSON.parse(record) as {
+            pid?: unknown;
+            host?: unknown;
+            machine_id?: unknown;
+            pid_namespace?: unknown;
+            proc_start_ticks?: unknown;
+        };
     }
     catch {
         return undefined;
@@ -284,11 +354,28 @@ function ownerExited(record: string): boolean | undefined {
     if (owner.host.toLowerCase() !== hostname().toLowerCase()) {
         return false;
     }
-    if (!sameProcessTable(owner.machine_id, owner.pid_namespace)) {
+    const relation = processTableRelation(owner.machine_id, owner.pid_namespace);
+    if (relation === "other") {
         return false;
+    }
+    if (relation === "previous_boot") {
+        return true;
     }
     if (owner.pid === process.pid) {
         return !held.has(record);
+    }
+    if (
+        process.platform === "linux"
+        && typeof owner.proc_start_ticks === "number"
+        && Number.isSafeInteger(owner.proc_start_ticks)
+    ) {
+        const currentTicks = readProcessStartTicks(owner.pid);
+        if (currentTicks === "missing") {
+            return true;
+        }
+        if (typeof currentTicks === "number") {
+            return currentTicks !== owner.proc_start_ticks;
+        }
     }
     try {
         process.kill(owner.pid, 0);

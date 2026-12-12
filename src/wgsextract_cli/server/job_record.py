@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import stat
+import sys
 import tempfile
 from collections import deque
 from collections.abc import Mapping
@@ -515,6 +516,22 @@ def _rerun_origin(path: Path) -> str | None:
     return None
 
 
+def _sync_directory(directory: Path) -> None:
+    """Best-effort POSIX directory fsync after an atomic rename."""
+    if sys.platform == "win32":
+        return
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    try:
+        dir_fd = os.open(directory, flags)
+    except OSError:
+        return
+    try:
+        with contextlib.suppress(OSError):
+            os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
+
+
 def save_record(directory: Path, record: Mapping[str, Any]) -> None:
     path = directory / f"{record['id']}.json"
     data = dict(record)
@@ -522,19 +539,22 @@ def save_record(directory: Path, record: Mapping[str, Any]) -> None:
         write_private_json(path.with_suffix(".rerun"), {"id": origin})
     else:
         path.with_suffix(".rerun").unlink(missing_ok=True)
-    staged = path.with_suffix(".json.tmp")
-    staged.write_text(json.dumps(data, indent=1), encoding="utf-8", newline="\n")
-    os.replace(staged, path)
+    write_private_json(path, data)
 
 
 def write_private_json(path: Path, data: Mapping[str, Any]) -> None:
     """Atomically publish ``data`` readable by this user only."""
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            if sys.platform != "win32":
+                os.fchmod(f.fileno(), 0o600)
             json.dump(data, f, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(temporary, path)
+        _sync_directory(path.parent)
     finally:
         with contextlib.suppress(FileNotFoundError):
             os.unlink(temporary)

@@ -15,6 +15,7 @@ import time
 import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Literal
 
 from wgsextract_cli.core.execution_context import context_thread
 from wgsextract_cli.core.utils import WGSExtractError
@@ -165,30 +166,64 @@ def _process_identity() -> tuple[str | None, str] | None:
     return _machine_id(), f"{boot_id.strip()}/{namespace}"
 
 
-def _same_process_table(owner: dict[str, object]) -> bool:
-    """Whether ``owner``'s process ID can be checked here. A record without
-    a machine ID or PID namespace, from an older release or a computer that
-    can't tell them, is taken to be from this table. One with them is checked
-    when its machine ID matches this process's, or neither has one, and it is
-    from this PID namespace. One naming this machine ID is also checked when
-    it is from before the machine's last reboot: a process from before a
-    reboot has exited, or its ID was reused, which the process ID check tells
-    apart. Without a machine ID, another boot may be another machine's. Where
-    this process can't tell its own boot and namespace, such as on Windows
-    reading a lock from WSL, no record that names them is checked."""
+def _process_start_ticks(pid: int) -> int | None:
+    """Kernel clock-tick start time of ``pid`` on Linux (``/proc/<pid>/stat`` field 22).
+
+    Raises ``FileNotFoundError`` or ``ProcessLookupError`` if ``pid`` does not
+    exist; returns ``None`` off Linux or when unreadable/unparseable.
+    """
+    if sys.platform != "linux":
+        return None
+    try:
+        raw = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+    except (FileNotFoundError, ProcessLookupError):
+        raise
+    except OSError:
+        return None
+    rparen = raw.rfind(")")
+    if rparen == -1:
+        return None
+    fields = raw[rparen + 1 :].split()
+    if len(fields) <= 19:
+        return None
+    try:
+        return int(fields[19])
+    except ValueError:
+        return None
+
+
+def _process_table_relation(
+    owner: dict[str, object],
+) -> Literal["same", "previous_boot", "other"]:
+    """Classify ``owner``'s process table relative to this process.
+
+    - ``"same"``: same machine and PID namespace (or a legacy record with no
+      machine ID / PID namespace).
+    - ``"previous_boot"``: same machine ID, but from a boot prior to the
+      current one — every process from that boot has provably exited.
+    - ``"other"``: another machine, another PID namespace on this boot, or an
+      uncheckable identity (e.g. macOS/Windows reading a WSL lock).
+    """
     machine_id = owner.get("machine_id")
     namespace = owner.get("pid_namespace")
     if machine_id is None and namespace is None:
-        return True
+        return "same"
     ours = _process_identity()
     if ours is None or machine_id != ours[0] or not isinstance(namespace, str):
-        return False
+        return "other"
     if namespace == ours[1]:
-        return True
+        return "same"
     if machine_id is None:
-        return False
+        return "other"
     boot_id, slash, _ = namespace.partition("/")
-    return bool(slash and boot_id) and boot_id != ours[1].partition("/")[0]
+    if bool(slash and boot_id) and boot_id != ours[1].partition("/")[0]:
+        return "previous_boot"
+    return "other"
+
+
+def _same_process_table(owner: dict[str, object]) -> bool:
+    """Whether ``owner``'s process ID can be checked or proven dead here."""
+    return _process_table_relation(owner) != "other"
 
 
 def _with_process_identity(record: dict[str, object]) -> dict[str, object]:
@@ -206,8 +241,11 @@ def _abandoned(path: Path, timeout: float) -> bool:
 
     try:
         record = json.loads(path.read_text(encoding="utf-8"))
-        if record["host"] != socket.gethostname() or not _same_process_table(record):
+        relation = _process_table_relation(record)
+        if record["host"] != socket.gethostname() or relation == "other":
             return time.time() - path.stat().st_mtime > _REMOTE_STALE_SECONDS
+        if relation == "previous_boot":
+            return True
         try:
             process = psutil.Process(record["pid"])
             return bool(process.create_time() != record["created"])
@@ -332,32 +370,64 @@ _HELD: set[bytes] = set()
 
 
 def _shared_lock_record() -> bytes:
-    return json.dumps(
-        _with_process_identity(
-            {
-                "pid": os.getpid(),
-                "host": socket.gethostname(),
-                "token": uuid.uuid4().hex,
-            }
-        )
-    ).encode()
+    import psutil
+
+    payload: dict[str, object] = {
+        "pid": os.getpid(),
+        "host": socket.gethostname(),
+        "token": uuid.uuid4().hex,
+        "created": psutil.Process().create_time(),
+    }
+    with contextlib.suppress(OSError):
+        ticks = _process_start_ticks(os.getpid())
+        if ticks is not None:
+            payload["proc_start_ticks"] = ticks
+    return json.dumps(_with_process_identity(payload)).encode()
 
 
 def _owner_exited(record: bytes) -> bool:
     """Whether the process that wrote ``record`` has provably exited, or is
-    this one and no longer holds the lock (its removal failed). An owner on
-    another computer or machine, in another PID namespace, or whose process
-    ID is in use, keeps its lock until it is released, so a slow save is never
-    overtaken. Raises ValueError, KeyError or TypeError for a record that is
-    not one."""
+    this one and no longer holds the lock (its removal failed). An owner from
+    a prior boot on this machine has provably exited even if its PID was reused.
+    Within the same boot and PID namespace, ``proc_start_ticks`` (Linux) and
+    ``created`` detect same-boot PID reuse. An owner on another computer or
+    machine, in another PID namespace, or whose same process is still alive,
+    keeps its lock until it is released. Raises ValueError, KeyError or
+    TypeError for a record that is not one."""
     owner = json.loads(record)
     pid, host = int(owner["pid"]), str(owner["host"])
     if host.casefold() != socket.gethostname().casefold():
         return False
-    if not _same_process_table(owner):
+    relation = _process_table_relation(owner)
+    if relation == "other":
         return False
+    if relation == "previous_boot":
+        return True
     if pid == os.getpid():
         return record not in _HELD
+    owner_ticks = owner.get("proc_start_ticks")
+    if (
+        sys.platform == "linux"
+        and isinstance(owner_ticks, int)
+        and not isinstance(owner_ticks, bool)
+    ):
+        try:
+            current_ticks = _process_start_ticks(pid)
+        except (FileNotFoundError, ProcessLookupError):
+            return True
+        if current_ticks is not None:
+            return current_ticks != owner_ticks
+    owner_created = owner.get("created")
+    if isinstance(owner_created, (int, float)) and not isinstance(owner_created, bool):
+        import psutil
+
+        try:
+            current_created = psutil.Process(pid).create_time()
+        except psutil.NoSuchProcess:
+            return True
+        except psutil.AccessDenied:
+            return False
+        return bool(abs(float(current_created) - float(owner_created)) > 0.05)
     import psutil
 
     return not psutil.pid_exists(pid)
@@ -404,18 +474,41 @@ class _LockFile:
         with os.fdopen(fd, "rb") as stream:
             return stream.read()
 
-    def mtime(self) -> float:
+    def lstat(self) -> os.stat_result:
         if self.dir_fd is None:
-            return self.path.stat().st_mtime
-        return os.stat(
-            self.path.name, dir_fd=self.dir_fd, follow_symlinks=False
-        ).st_mtime
+            return os.lstat(self.path)
+        return os.stat(self.path.name, dir_fd=self.dir_fd, follow_symlinks=False)
+
+    def mtime(self) -> float:
+        return self.lstat().st_mtime
 
     def unlink(self) -> None:
         if self.dir_fd is None:
             self.path.unlink()
         else:
             os.unlink(self.path.name, dir_fd=self.dir_fd)
+
+
+def _unlink_if_same_file(
+    lock: _LockFile, created_stat: os.stat_result, record: bytes
+) -> None:
+    """Remove ``lock`` only if it is still the inode this attempt created."""
+    try:
+        current_stat = lock.lstat()
+    except OSError:
+        return
+    if created_stat.st_ino and current_stat.st_ino:
+        if not os.path.samestat(current_stat, created_stat):
+            return
+    else:
+        try:
+            current_bytes = lock.read()
+        except OSError:
+            return
+        if current_bytes and not record.startswith(current_bytes):
+            return
+    with contextlib.suppress(OSError):
+        lock.unlink()
 
 
 def _create_shared_lock(lock: _LockFile, record: bytes) -> bool:
@@ -436,12 +529,18 @@ def _publish_shared_lock(lock: _LockFile, record: bytes) -> bool:
         fd = lock.create()
     except FileExistsError:
         return False
+    created_stat = os.fstat(fd)
     try:
-        os.write(fd, record)
+        offset = 0
+        while offset < len(record):
+            written = os.write(fd, record if offset == 0 else record[offset:])
+            if written <= 0:
+                raise OSError(errno.EIO, "Short write on lock file")
+            offset += written
     except BaseException:
-        os.close(fd)
-        with contextlib.suppress(FileNotFoundError):
-            lock.unlink()
+        with contextlib.suppress(OSError):
+            os.close(fd)
+        _unlink_if_same_file(lock, created_stat, record)
         raise
     os.close(fd)
     # A maker that stalled before writing may have lost its empty lock.

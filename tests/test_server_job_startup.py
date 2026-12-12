@@ -18,7 +18,7 @@ import pytest
 from tests.server_helpers import client as client
 from tests.server_helpers import work as work
 from wgsextract_cli.core.workspace_activity import desktop_data_dir
-from wgsextract_cli.server import jobs
+from wgsextract_cli.server import job_history, job_record, jobs
 from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.operations import find
 
@@ -59,13 +59,22 @@ def _outdir(tmp_path, name):
 
 
 def test_1226_failing_to_record_a_started_job_frees_its_slot(
-    tmp_path, worker_processes
+    tmp_path, worker_processes, monkeypatch
 ):
-    jobs = tmp_path / "jobs"
+    jobs_dir = tmp_path / "jobs"
     worker = [sys.executable, "-c", _STARTUP_WORKER, str(tmp_path / "closed")]
-    manager = JobManager(jobs, config_path=None, worker_command=worker)
+    manager = JobManager(jobs_dir, config_path=None, worker_command=worker)
     op = find("qc/fake-data")
     job_id = "86f82f25-86e5-423f-acec-1c996d97e259"
+    real_save = jobs.save_record
+    blocked = False
+
+    def maybe_fail(directory: Path, record: dict[str, Any]) -> None:
+        if blocked and record["id"] == job_id:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        real_save(directory, record)
+
+    monkeypatch.setattr(jobs, "save_record", maybe_fail)
     try:
         holder = manager.submit(op, _outdir(tmp_path, "hold"))
         events, _ = manager.events(holder.id, 2, 10)
@@ -73,7 +82,7 @@ def test_1226_failing_to_record_a_started_job_frees_its_slot(
         queued = manager.submit(op, _outdir(tmp_path, "queued"), job_id=job_id)
         assert (holder.status, queued.status) == ("running", "queued")
         # Its record can't be written once its worker has started.
-        (jobs / f"{job_id}.json.tmp").mkdir()
+        blocked = True
         manager.cancel(holder.id)
         failed = manager.wait(job_id, 10)
         assert failed is not None and failed.status == "failed"
@@ -85,7 +94,7 @@ def test_1226_failing_to_record_a_started_job_frees_its_slot(
             (job["id"], job["status"]) for job in manager.summaries()
         }
 
-        (jobs / f"{job_id}.json.tmp").rmdir()
+        blocked = False
         later = manager.submit(op, _outdir(tmp_path, "later"))
         done = manager.wait(later.id, 10)
         assert done is not None and done.status == "succeeded"
@@ -96,7 +105,7 @@ def test_1226_failing_to_record_a_started_job_frees_its_slot(
     finally:
         manager.shutdown()
     # Once the disk recovered, the failure was saved too.
-    restarted = JobManager(jobs, config_path=None)
+    restarted = JobManager(jobs_dir, config_path=None)
     try:
         saved = restarted.get(job_id)
         assert saved is not None and saved.status == "failed"
@@ -141,24 +150,200 @@ def test_1226_a_worker_that_closes_its_control_pipe_is_stopped(
         manager.shutdown()
 
 
-def test_1226_a_job_that_cannot_be_recorded_is_refused_without_a_trace(tmp_path):
-    jobs = tmp_path / "jobs"
+def test_1226_a_job_that_cannot_be_recorded_is_refused_without_a_trace(
+    tmp_path, monkeypatch
+):
+    jobs_dir = tmp_path / "jobs"
     worker = [sys.executable, "-c", _STARTUP_WORKER, str(tmp_path / "closed")]
-    manager = JobManager(jobs, config_path=None, worker_command=worker)
+    manager = JobManager(jobs_dir, config_path=None, worker_command=worker)
     op = find("qc/fake-data")
     job_id = "86f82f25-86e5-423f-acec-1c996d97e259"
+    real_save = job_history.save_record
+    blocked = True
+
+    def maybe_fail(directory: Path, record: dict[str, Any]) -> None:
+        if blocked and record["id"] == job_id:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        real_save(directory, record)
+
+    monkeypatch.setattr(job_history, "save_record", maybe_fail)
     try:
-        (jobs / f"{job_id}.json.tmp").mkdir()
         with pytest.raises(OSError):
             manager.submit(op, _outdir(tmp_path, "first"), job_id=job_id)
         assert manager.summaries() == []
 
-        (jobs / f"{job_id}.json.tmp").rmdir()
+        blocked = False
         retried = manager.submit(op, _outdir(tmp_path, "again"), job_id=job_id)
         done = manager.wait(retried.id, 10)
         assert done is not None and done.status == "succeeded"
     finally:
         manager.shutdown()
+
+
+def test_2646_save_record_uses_private_unique_temp_file_and_fsyncs_before_replace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    jobs_dir = tmp_path / "jobs"
+    jobs_dir.mkdir()
+    job_id = "job-2646-atomic"
+    # A pre-existing fixed .json.tmp decoy (or symlink) must never be written or followed.
+    outside = tmp_path / "outside.txt"
+    outside.write_text("untouched", encoding="utf-8")
+    decoy = jobs_dir / f"{job_id}.json.tmp"
+    if sys.platform != "win32":
+        decoy.symlink_to(outside)
+    else:
+        decoy.write_text("decoy", encoding="utf-8")
+
+    events: list[str] = []
+    real_fsync = os.fsync
+    real_replace = os.replace
+
+    def track_fsync(fd: int) -> None:
+        events.append("fsync")
+        real_fsync(fd)
+
+    def track_replace(src: Any, dst: Any) -> None:
+        src_path = Path(src)
+        assert src_path.name != f"{job_id}.json.tmp"
+        assert src_path.name.startswith(f".{job_id}.json.")
+        if sys.platform != "win32":
+            assert src_path.stat().st_mode & 0o777 == 0o600
+        events.append("replace")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "fsync", track_fsync)
+    monkeypatch.setattr(os, "replace", track_replace)
+
+    job_record.save_record(
+        jobs_dir, {"id": job_id, "op": "info", "status": "succeeded"}
+    )
+
+    saved = jobs_dir / f"{job_id}.json"
+    assert json.loads(saved.read_text(encoding="utf-8"))["id"] == job_id
+    assert outside.read_text(encoding="utf-8") == "untouched"
+    assert "fsync" in events and "replace" in events
+    assert events.index("fsync") < events.index("replace")
+    if sys.platform != "win32":
+        assert saved.stat().st_mode & 0o777 == 0o600
+
+
+def test_2646_write_private_json_fsyncs_before_replace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "state" / "server.json"
+    events: list[str] = []
+    real_fsync = os.fsync
+    real_replace = os.replace
+
+    def track_fsync(fd: int) -> None:
+        events.append("fsync")
+        real_fsync(fd)
+
+    def track_replace(src: Any, dst: Any) -> None:
+        if sys.platform != "win32":
+            assert Path(src).stat().st_mode & 0o777 == 0o600
+        events.append("replace")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "fsync", track_fsync)
+    monkeypatch.setattr(os, "replace", track_replace)
+
+    job_record.write_private_json(target, {"token": "secret"})
+
+    assert json.loads(target.read_text(encoding="utf-8")) == {"token": "secret"}
+    assert events.index("fsync") < events.index("replace")
+    if sys.platform != "win32":
+        assert target.stat().st_mode & 0o777 == 0o600
+        assert target.parent.stat().st_mode & 0o777 == 0o700
+
+
+def test_2646_job_manager_enforces_private_state_dir_permissions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ctypes
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    jobs_dir = tmp_path / "jobs"
+    if sys.platform != "win32":
+        jobs_dir.mkdir(mode=0o755)
+        jobs_dir.chmod(0o755)
+        manager = JobManager(jobs_dir, config_path=None)
+        try:
+            assert jobs_dir.stat().st_mode & 0o777 == 0o700
+        finally:
+            manager.shutdown()
+
+    # On Windows, ensure_private_directory builds a protected owner-only DACL
+    # via advapi32 SetNamedSecurityInfoW.
+    win_dir = tmp_path / "win-jobs"
+    sid_text = ctypes.create_unicode_buffer("S-1-5-21-1000")
+    sid_ptr = ctypes.addressof(sid_text)
+    applied: list[tuple[str, int, int]] = []
+    sddls: list[str] = []
+
+    def open_token(proc: object, access: int, out_token: Any) -> int:
+        out_token._obj.value = 42
+        return 1
+
+    def token_info(
+        token: object, info_class: int, buf: Any, length: int, out_len: Any
+    ) -> int:
+        out_len._obj.value = 32
+        return 1 if buf is not None else 0
+
+    def sid_to_string(sid: object, out_ptr: Any) -> int:
+        out_ptr._obj.value = sid_ptr
+        return 1
+
+    def string_to_sd(sddl: str, rev: int, out_sd: Any, out_size: object) -> int:
+        sddls.append(sddl)
+        out_sd._obj.value = 99
+        return 1
+
+    def get_dacl(sd: object, present: Any, out_dacl: Any, defaulted: Any) -> int:
+        present._obj.value = 1
+        out_dacl._obj.value = 123
+        defaulted._obj.value = 0
+        return 1
+
+    def set_security(
+        name: str,
+        obj_type: int,
+        sec_info: int,
+        owner: object,
+        group: object,
+        dacl: Any,
+        sacl: object,
+    ) -> int:
+        applied.append((name, obj_type, sec_info))
+        return 0
+
+    kernel32 = SimpleNamespace(
+        LocalFree=Mock(return_value=None),
+        CloseHandle=Mock(return_value=1),
+        GetCurrentProcess=Mock(return_value=1),
+    )
+    advapi32 = SimpleNamespace(
+        OpenProcessToken=Mock(side_effect=open_token),
+        GetTokenInformation=Mock(side_effect=token_info),
+        ConvertSidToStringSidW=Mock(side_effect=sid_to_string),
+        ConvertStringSecurityDescriptorToSecurityDescriptorW=Mock(
+            side_effect=string_to_sd
+        ),
+        GetSecurityDescriptorDacl=Mock(side_effect=get_dacl),
+        SetNamedSecurityInfoW=Mock(side_effect=set_security),
+    )
+    libraries = {"kernel32": kernel32, "advapi32": advapi32}
+    monkeypatch.setattr(jobs.sys, "platform", "win32")
+    monkeypatch.setattr(
+        ctypes, "WinDLL", lambda name, **kw: libraries[name], raising=False
+    )
+    jobs.ensure_private_directory(win_dir)
+    assert win_dir.is_dir()
+    assert sddls == ["D:P(A;OICI;FA;;;S-1-5-21-1000)"]
+    assert applied == [(str(win_dir), 1, 0x80000004)]
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows Job Object")

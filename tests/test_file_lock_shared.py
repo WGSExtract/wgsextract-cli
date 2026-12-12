@@ -10,6 +10,7 @@ this boot and PID namespace is (#2354)."""
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import os
 import socket
@@ -402,3 +403,123 @@ def test_2335_a_lock_records_its_machine_boot_and_pid_namespace_on_linux(
     assert {
         key: record[key] for key in ("machine_id", "pid_namespace") if key in record
     } == expected
+
+
+@_needs_identity
+def test_2646_shared_lock_from_previous_boot_with_reused_live_pid_is_reclaimed(
+    tmp_path: Path,
+) -> None:
+    # After a reboot, the old owner's PID is now held by a live process (os.getppid()).
+    target = tmp_path / "config.toml"
+    lock = target.with_name(f".{target.name}.lock")
+    owner = {
+        "pid": os.getppid(),
+        "host": socket.gethostname(),
+        "token": "before-reboot",
+        "machine_id": _THIS_MACHINE_ID,
+        "pid_namespace": _OTHER_BOOT_PID_NAMESPACE,
+    }
+    lock.write_text(json.dumps(owner), encoding="utf-8")
+
+    with shared_file_lock_at(target, timeout=2):
+        assert json.loads(lock.read_text(encoding="utf-8"))["pid"] == os.getpid()
+    assert not lock.exists()
+
+
+@_needs_identity
+def test_2646_builder_lock_from_previous_boot_is_reclaimed_even_on_access_denied(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import psutil
+
+    lock = tmp_path / "index.lock"
+    owner = {
+        "pid": os.getppid(),
+        "created": 0,
+        "host": socket.gethostname(),
+        "machine_id": _THIS_MACHINE_ID,
+        "pid_namespace": _OTHER_BOOT_PID_NAMESPACE,
+    }
+    lock.write_text(json.dumps(owner), encoding="utf-8")
+
+    def deny(pid: int) -> object:
+        raise psutil.AccessDenied(pid)
+
+    monkeypatch.setattr(psutil, "Process", deny)
+    assert not file_lock.held(str(lock))
+
+
+def test_2646_same_boot_pid_reuse_detected_via_start_time_and_live_owner_kept(
+    tmp_path: Path,
+) -> None:
+    import psutil
+
+    target = tmp_path / "config.toml"
+    lock = target.with_name(f".{target.name}.lock")
+    parent_pid = os.getppid()
+    parent_created = psutil.Process(parent_pid).create_time()
+    parent_ticks = file_lock._process_start_ticks(parent_pid)
+
+    # Stale start time on a live PID proves the PID was reused -> reclaim immediately.
+    stale_owner: dict[str, object] = {
+        "pid": parent_pid,
+        "host": socket.gethostname(),
+        "token": "reused-pid",
+        "created": parent_created - 100.0,
+    }
+    if parent_ticks is not None:
+        stale_owner["proc_start_ticks"] = max(0, parent_ticks - 100)
+    lock.write_text(
+        json.dumps(file_lock._with_process_identity(stale_owner)), encoding="utf-8"
+    )
+
+    with shared_file_lock_at(target, timeout=2):
+        recorded = json.loads(lock.read_text(encoding="utf-8"))
+        assert recorded["pid"] == os.getpid()
+        assert isinstance(recorded["created"], (int, float))
+        if sys.platform == "linux":
+            assert isinstance(recorded["proc_start_ticks"], int)
+    assert not lock.exists()
+
+    # Matching start time on a live PID means the original owner is still alive -> keep.
+    live_owner: dict[str, object] = {
+        "pid": parent_pid,
+        "host": socket.gethostname(),
+        "token": "live-owner",
+        "created": parent_created,
+    }
+    if parent_ticks is not None:
+        live_owner["proc_start_ticks"] = parent_ticks
+    lock.write_text(
+        json.dumps(file_lock._with_process_identity(live_owner)), encoding="utf-8"
+    )
+
+    with pytest.raises(WGSExtractError, match="Timed out waiting"):
+        with shared_file_lock_at(target, timeout=0.15):
+            pytest.fail("took a lock held by a live same-start-time owner")
+    assert json.loads(lock.read_text(encoding="utf-8"))["token"] == "live-owner"
+
+
+def test_2646_publish_write_failure_does_not_unlink_replacement_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "config.toml"
+    lock_path = target.with_name(f".{target.name}.lock")
+    lock = file_lock._LockFile(lock_path)
+    replacement = json.dumps(
+        {"pid": os.getppid(), "host": socket.gethostname(), "token": "new-holder"}
+    ).encode()
+
+    def fail_after_swap(fd: int, data: bytes) -> int:
+        # Simulate a stall where another saver reclaimed and replaced the empty lock.
+        lock_path.unlink()
+        lock_path.write_bytes(replacement)
+        raise OSError(errno.ENOSPC, "disk full")
+
+    monkeypatch.setattr(os, "write", fail_after_swap)
+
+    with pytest.raises(OSError, match="disk full"):
+        file_lock._publish_shared_lock(lock, b'{"pid":1,"host":"x","token":"mine"}')
+
+    # The replacement holder's lock must remain intact.
+    assert lock_path.read_bytes() == replacement

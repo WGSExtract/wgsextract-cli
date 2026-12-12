@@ -3983,3 +3983,321 @@ test("#2647: POST /api/remote-access/logout on the desktop port revokes the remo
     const desktopStatusB = await env.desktop("/api/remote-access/status", { method: "GET" });
     assert.deepEqual(desktopStatusB.json().sessions, []);
 });
+
+test("#2646: remote GET /api/next/jobs, /api/next/jobs/:id, and /events redact all raw host filesystem paths", async (t) => {
+    const tempRoot = await mkdtemp(path.join(tmpdir(), "wgse-remote-job-redact-"));
+    for (const [key, value] of Object.entries(dataEnvironment(tempRoot))) {
+        const original = process.env[key];
+        process.env[key] = value;
+        t.after(() => {
+            if (original === undefined) delete process.env[key];
+            else process.env[key] = original;
+        });
+    }
+    t.after(() => rm(tempRoot, { force: true, recursive: true }));
+
+    const posixPath = "/srv/private-genomes/cohort/sample.bam";
+    const linuxPath = "/opt/secret-workspace/ref/hs38.fa";
+    const winPath = "D:\\Genomics Data\\cohort\\sample.vcf.gz";
+    const uncPath = "\\\\server\\genomics\\restricted\\cohort.cram";
+    const manifestPath = "/srv/private-genomes/cohort/sample.manifest.json";
+    const indexPath = "/srv/private-genomes/cohort/sample.vcf.gz.tbi";
+    const refLibraryPath = "/srv/wgsextract/reference/genomes";
+    const forbiddenSubstrings = [
+        "/srv/private-genomes",
+        "private-genomes",
+        "/opt/secret-workspace",
+        "secret-workspace",
+        "D:\\Genomics Data",
+        "\\\\server\\genomics",
+        refLibraryPath,
+        manifestPath,
+        indexPath,
+    ];
+
+    const cliToken = "fake-cli-token-2646";
+    const leakyJobList = {
+        jobs: [
+            {
+                id: "leak1",
+                op: "call/small",
+                kind: "job",
+                status: "failed",
+                created: "2026-12-06T00:00:00Z",
+                supports_step_resume: true,
+                output_count: 1,
+                warning_count: 1,
+                reference_download: { code: "hs38", library: refLibraryPath },
+                inputs: { paths: [posixPath], sample_selected: false },
+                analysis_key: `key:${posixPath}`,
+                origin: { surface: "tools", people: ["Alice"] },
+                progress: {
+                    stage: "calling",
+                    fraction: 0.5,
+                    message: `Reading ${posixPath} and '${winPath}'`,
+                },
+                error: {
+                    kind: "failure",
+                    code: "input_unreadable",
+                    message: `Failed to open ${posixPath} (index ${indexPath}) or ${uncPath}`,
+                    repair_op: "reads/index",
+                    repair: { op: "reads/index", path: posixPath, params: { input: posixPath } },
+                },
+                failure: { reason: "input_unreadable", tools: ["samtools"] },
+            },
+        ],
+    };
+    const leakyJobDetail = {
+        id: "leak1",
+        op: "call/small",
+        kind: "job",
+        status: "failed",
+        created: "2026-12-06T00:00:00Z",
+        finished: "2026-12-06T00:05:00Z",
+        exit_code: 1,
+        params: { input: posixPath, ref: linuxPath },
+        inputs: { paths: [posixPath], sample_selected: false },
+        invocation: { argv: ["wgsextract", "call", "small", posixPath], shell: "posix", command: `wgsextract ${posixPath}` },
+        origin: { surface: "tools", people: ["Alice"], position: 1, total: 1 },
+        progress: {
+            stage: "calling",
+            fraction: 0.75,
+            message: `Aligning ${posixPath} against ${linuxPath}`,
+        },
+        error: {
+            kind: "failure",
+            code: "input_unreadable",
+            message: `Cannot read '${winPath}' with reference ${linuxPath}`,
+            repair_op: "reads/index",
+            repair: { op: "reads/index", path: posixPath, params: { input: posixPath } },
+        },
+        failure: { reason: "input_unreadable", tools: ["bcftools"] },
+        result: {
+            schema: "wgsextract.result/1",
+            command: "call small",
+            status: "failed",
+            exit_code: 1,
+            manifest: manifestPath,
+            provenance: { reference: { path: linuxPath } },
+            run: { id: "r1", working_dir: "/srv/private-genomes" },
+            inputs: [
+                { path: posixPath, canonical_path: posixPath, index: `${posixPath}.bai`, role: "input", kind: "bam" },
+            ],
+            outputs: [
+                {
+                    path: winPath,
+                    canonical_path: posixPath,
+                    index: indexPath,
+                    role: "variants",
+                    kind: "vcf",
+                    exists: true,
+                    size_bytes: 1234,
+                    label: `Exported from ${posixPath}`,
+                    metrics: { format: "vcf.gz", source_path: posixPath, variants: 42 },
+                    artifact: {
+                        origin: "this_run",
+                        retained: true,
+                        index: { path: indexPath, state: "ready" },
+                        sources: [{ path: posixPath, role: "input" }],
+                        called_from: [{ path: uncPath, role: "reads" }],
+                    },
+                },
+            ],
+            resources: [
+                { role: "reference", path: linuxPath, canonical_path: linuxPath },
+            ],
+            metrics: {
+                haplogroup: "R-M269",
+                autosomal_called: 650000,
+                reference_path: linuxPath,
+                note: `Checked against ${linuxPath}`,
+            },
+            warnings: [
+                {
+                    code: "missing_index",
+                    kind: "warning",
+                    message: `No index beside ${posixPath}; skipped ${uncPath}`,
+                    path: posixPath,
+                    repair: { op: "reads/index", path: posixPath, params: {} },
+                },
+            ],
+            error: {
+                kind: "failure",
+                code: "input_unreadable",
+                message: `Worker failed on ${posixPath}`,
+                repair: { op: "reads/index", path: posixPath, params: {} },
+            },
+            details: {
+                tree: "YFull",
+                missing_markers: ["rs123"],
+                output_dir: "/srv/private-genomes",
+                source: posixPath,
+                note: `Derived from ${linuxPath}`,
+                verification: { source_path: posixPath },
+            },
+        },
+    };
+
+    const upstream = createServer((req, res) => {
+        if (req.headers.authorization !== `Bearer ${cliToken}`) {
+            res.writeHead(401).end();
+            return;
+        }
+        if (req.url?.startsWith("/v1/jobs/leak1/events")) {
+            res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
+            res.end(
+                `event: progress\nid: 1\ndata: ${JSON.stringify({
+                    seq: 1,
+                    type: "progress",
+                    time: "2026-12-06T00:01:00Z",
+                    stage: "calling",
+                    fraction: 0.4,
+                    message: `Reading ${posixPath} and ${uncPath}`,
+                })}\n\n`,
+            );
+            return;
+        }
+        res.setHeader("content-type", "application/json");
+        if (req.url?.startsWith("/v1/jobs?detail=1")) {
+            res.end(JSON.stringify(leakyJobList));
+            return;
+        }
+        if (req.url?.startsWith("/v1/jobs/leak1")) {
+            res.end(JSON.stringify(leakyJobDetail));
+            return;
+        }
+        res.writeHead(404).end(JSON.stringify({ error: { code: "unknown_job", message: `No file at ${posixPath}` } }));
+    }).listen(0, "127.0.0.1");
+    await once(upstream, "listening");
+    t.after(() => {
+        upstream.closeAllConnections();
+        return new Promise((resolve) => upstream.close(resolve));
+    });
+
+    const upstreamAddress = {
+        url: `http://127.0.0.1:${upstream.address().port}/v1`,
+        token: cliToken,
+        concurrentJobEvents: true,
+    };
+    const remoteAccessStore = new RemoteAccessStore({
+        storePath: () => path.join(tempRoot, "remote-sessions.json"),
+    });
+    const manifest = wgsManifest();
+    const context = {
+        addDevReloadClient() {},
+        apiToken,
+        appVersion: "1.2.3",
+        bundleRoot: tempRoot,
+        defaultLocale: "en",
+        distRoot: tempRoot,
+        dynamicActions: new Map(),
+        enableDevReload: false,
+        hostnames: ["phone.test"],
+        jobServer: { activeAddress: () => upstreamAddress, address: async () => upstreamAddress },
+        localizedBundleLoader: { async load() { return { manifest, labels: {} }; } },
+        async loadBundle() { return {}; },
+        async moveWorkspace() {},
+        manifest,
+        maxBodyBytes: 1_048_576,
+        remoteAccessStore,
+        repoRoot: path.resolve(".."),
+        userConfigPath: path.join(tempRoot, "config.toml"),
+    };
+    const server = createServer(createRequestHandler(context)).listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(() => {
+        server.closeAllConnections();
+        return new Promise((resolve) => server.close(resolve));
+    });
+    const baseURL = `http://127.0.0.1:${server.address().port}`;
+    const remoteHost = `phone.test:${server.address().port}`;
+
+    await rawRequest(baseURL, "/api/remote-access/config", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-gfc-token": apiToken },
+        body: { action: "enable", password: "redaction-password-1" },
+    });
+    const login = await rawRequest(baseURL, "/api/remote-access/login", {
+        method: "POST",
+        headers: { host: remoteHost, origin: `http://${remoteHost}`, "content-type": "application/json" },
+        body: { password: "redaction-password-1" },
+    });
+    assert.equal(login.status, 200);
+    const cookie = cookiePair(login.headers["set-cookie"]);
+
+    // 1. Remote GET /api/next/jobs (list): zero host path strings anywhere in serialized JSON.
+    const remoteList = await rawRequest(baseURL, "/api/next/jobs", {
+        headers: { host: remoteHost, cookie },
+    });
+    assert.equal(remoteList.status, 200);
+    for (const secret of forbiddenSubstrings) {
+        assert.ok(!remoteList.text.includes(secret), `Remote /api/next/jobs leaked ${secret}: ${remoteList.text}`);
+    }
+    const listItem = remoteList.json().jobs[0];
+    assert.equal(listItem.id, "leak1");
+    assert.deepEqual(listItem.reference_download, { code: "hs38" });
+    assert.equal(listItem.inputs, undefined);
+    assert.equal(listItem.analysis_key, undefined);
+    assert.equal(listItem.error.repair, undefined);
+    assert.equal(listItem.origin.people, undefined);
+
+    // 2. Remote GET /api/next/jobs/:id (detail): zero host path strings anywhere in serialized JSON.
+    const remoteDetail = await rawRequest(baseURL, "/api/next/jobs/leak1", {
+        headers: { host: remoteHost, cookie },
+    });
+    assert.equal(remoteDetail.status, 200);
+    for (const secret of forbiddenSubstrings) {
+        assert.ok(!remoteDetail.text.includes(secret), `Remote /api/next/jobs/:id leaked ${secret}: ${remoteDetail.text}`);
+    }
+    const detail = remoteDetail.json();
+    assert.equal(detail.id, "leak1");
+    assert.equal(detail.params, undefined);
+    assert.equal(detail.inputs, undefined);
+    assert.equal(detail.invocation, undefined);
+    assert.equal(detail.result.inputs, undefined);
+    assert.equal(detail.result.resources, undefined);
+    assert.equal(detail.result.manifest, undefined);
+    assert.equal(detail.result.provenance, undefined);
+    assert.equal(detail.result.outputs.length, 1);
+    assert.equal(detail.result.outputs[0].path, "sample.vcf.gz");
+    assert.equal(detail.result.outputs[0].canonical_path, undefined);
+    assert.equal(detail.result.outputs[0].index, undefined);
+    assert.equal(detail.result.outputs[0].artifact, undefined);
+    assert.equal(detail.result.outputs[0].metrics.format, "vcf.gz");
+    assert.equal(detail.result.outputs[0].metrics.source_path, undefined);
+    assert.equal(detail.result.metrics.haplogroup, "R-M269");
+    assert.equal(detail.result.metrics.autosomal_called, 650000);
+    assert.equal(detail.result.metrics.reference_path, undefined);
+    assert.equal(detail.result.details.tree, "YFull");
+    assert.deepEqual(detail.result.details.missing_markers, ["rs123"]);
+    assert.equal(detail.result.details.output_dir, undefined);
+    assert.equal(detail.result.details.verification, undefined);
+    assert.equal(detail.result.warnings[0].code, "missing_index");
+    assert.equal(detail.result.warnings[0].path, undefined);
+
+    // 3. Remote GET /api/next/jobs/:id/events (SSE): progress.message redacts host paths.
+    const remoteEvents = await rawRequest(baseURL, "/api/next/jobs/leak1/events", {
+        headers: { host: remoteHost, cookie },
+    });
+    assert.equal(remoteEvents.status, 200);
+    for (const secret of forbiddenSubstrings) {
+        assert.ok(!remoteEvents.text.includes(secret), `Remote /events leaked ${secret}: ${remoteEvents.text}`);
+    }
+    assert.match(remoteEvents.text, /"stage":"calling"/);
+
+    // 4. Remote non-2xx JSON error response also redacts host paths.
+    const remoteMissing = await rawRequest(baseURL, "/api/next/jobs/missing1", {
+        headers: { host: remoteHost, cookie },
+    });
+    assert.equal(remoteMissing.status, 404);
+    for (const secret of forbiddenSubstrings) {
+        assert.ok(!remoteMissing.text.includes(secret), `Remote 404 leaked ${secret}: ${remoteMissing.text}`);
+    }
+
+    // 5. Local desktop request still receives the unmodified local job payload.
+    const desktopDetail = await rawRequest(baseURL, "/api/next/jobs/leak1", {
+        headers: { "x-gfc-token": apiToken },
+    });
+    assert.equal(desktopDetail.status, 200);
+    assert.equal(desktopDetail.json().result.outputs[0].canonical_path, posixPath);
+});
