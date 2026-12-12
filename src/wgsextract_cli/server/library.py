@@ -273,6 +273,11 @@ def file_order(file: LibraryFile) -> tuple[int, str, str, str]:
     )
 
 
+def stat_ctime_reliable() -> bool:
+    """Whether pathname ``lstat()`` exposes kernel change time (not creation time)."""
+    return os.name != "nt" and sys.platform != "win32"
+
+
 def file_stamp(info: os.stat_result) -> tuple[int, ...]:
     return (
         info.st_dev,
@@ -326,7 +331,7 @@ def scan_library(
     preview_exclude: Path | None = None,
 ) -> LibraryScan:
     entry_limit = 1_000 if preview else MAX_ENTRIES
-    track_cache = not preview
+    track_cache = not preview and stat_ctime_reliable()
     scan_start_ns = time.time_ns() if track_cache else 0
     people: dict[str, LibraryPerson] = {}
     unassigned: list[LibraryFile] = []
@@ -370,6 +375,7 @@ def scan_library(
                 folder_info = folder.lstat()
             except OSError:
                 watched_dirs[folder] = None
+                cacheable = False
             else:
                 watched_dirs[folder] = dir_cache_stamp(folder_info)
         if any(folder.is_relative_to(ref) for ref in references) or reference_folder(
@@ -378,8 +384,14 @@ def scan_library(
             continue
         local_workspace = _workspace_with_stat(folder, guard, read_facts=not preview)
         if track_cache and local_workspace is not None:
-            ws_obj, _ws_doc, ws_info = local_workspace
+            ws_obj, ws_doc, ws_info = local_workspace
             watched_files[ws_obj.path] = file_cache_stamp(ws_info)
+            if (
+                ws_doc.exists
+                and not ws_doc.writable
+                and (ws_doc.problem or "").startswith("unreadable:")
+            ):
+                cacheable = False
             if scan_start_ns - ws_info.st_mtime_ns < _RACY_MTIME_NS:
                 racy_content_files.add(ws_obj.path)
         workspace = (
@@ -463,33 +475,36 @@ def scan_library(
                             ):
                                 header_checked = True
                                 if _header_only(path, info.st_size):
-                                    if (
-                                        track_cache
-                                        and watched_non_genome < _MAX_WATCHED_NON_GENOME
-                                    ):
-                                        watched_files[path] = file_cache_stamp(info)
-                                        watched_non_genome += 1
-                                        if (
-                                            scan_start_ns - info.st_mtime_ns
-                                            < _RACY_MTIME_NS
-                                        ):
-                                            racy_content_files.add(path)
+                                    if track_cache:
+                                        if watched_non_genome < _MAX_WATCHED_NON_GENOME:
+                                            watched_files[path] = file_cache_stamp(info)
+                                            watched_non_genome += 1
+                                            if (
+                                                scan_start_ns - info.st_mtime_ns
+                                                < _RACY_MTIME_NS
+                                            ):
+                                                racy_content_files.add(path)
+                                        else:
+                                            cacheable = False
                                     continue
                         except OSError as error:
                             if not dataless_read_refused(error):
                                 raise
                             online_only = True
+                            cacheable = False
                             kind = _kind(path, allow_read=False)
                         if kind is None:
-                            if (
-                                track_cache
-                                and content_sniffed
-                                and watched_non_genome < _MAX_WATCHED_NON_GENOME
-                            ):
-                                watched_files[path] = file_cache_stamp(info)
-                                watched_non_genome += 1
-                                if scan_start_ns - info.st_mtime_ns < _RACY_MTIME_NS:
-                                    racy_content_files.add(path)
+                            if track_cache and content_sniffed:
+                                if watched_non_genome < _MAX_WATCHED_NON_GENOME:
+                                    watched_files[path] = file_cache_stamp(info)
+                                    watched_non_genome += 1
+                                    if (
+                                        scan_start_ns - info.st_mtime_ns
+                                        < _RACY_MTIME_NS
+                                    ):
+                                        racy_content_files.add(path)
+                                else:
+                                    cacheable = False
                             continue
                         if preview and (kind != "VCF" or online_only):
                             continue
@@ -507,6 +522,7 @@ def scan_library(
                             workspaces[file["id"]] = workspace
                     except OSError:
                         truncated |= preview
+                        cacheable = False
                         continue
                     if assign_owner:
                         if person_id not in people:
@@ -528,6 +544,7 @@ def scan_library(
                     files += 1
         except OSError:
             truncated |= preview
+            cacheable = False
             continue
         if dir_names is not None:
             if dir_truncated:
@@ -536,12 +553,15 @@ def scan_library(
                 racy_dir_names[folder] = frozenset(dir_names)
     for person in people.values():
         person["files"].sort(key=file_order)
+    scan_truncated = truncated or bool(pending)
+    if scan_truncated:
+        cacheable = False
     return LibraryScan(
         people=list(people.values()),
         unassigned=unassigned,
         stamps=stamps,
         locations=locations,
-        truncated=truncated or bool(pending),
+        truncated=scan_truncated,
         person_folders=person_folders,
         workspaces=workspaces,
         watched_dirs=watched_dirs,

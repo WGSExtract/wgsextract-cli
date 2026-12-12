@@ -15,15 +15,17 @@ from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, BinaryIO, Literal, Protocol
 
+from wgsextract_cli.core import dataless_io
 from wgsextract_cli.core.dataless_io import without_dataless_materialization
 from wgsextract_cli.core.folder_scope import is_network_path
 from wgsextract_cli.core.paths import (
     dataless_read_refused,
     is_cloud_offline,
+    is_darwin_platform,
     online_only_message,
 )
 
-from .library import _id, _kind, _linked, _visible, file_stamp
+from .library import _id, _kind, _linked, _visible, file_stamp, stat_ctime_reliable
 from .operations import PathGuard, RequestError
 from .transport import BrowseEntry, GenomeKind, LibraryBrowse
 
@@ -53,12 +55,19 @@ def _apple_path(descriptor: int) -> Path:
 MAX_BROWSE_ENTRIES = 2_000
 MAX_PATH_DEPTH = 24
 MAX_PATH_LENGTH = 4096
-_INVALID_PART = re.compile(r"[:\\\x00-\x1f\ud800-\udfff]")
+_INVALID_PART = re.compile(r"[:/\\\x00-\x1f\ud800-\udfff]")
 _WINDOWS_SPECIAL = re.compile(r'[<>"/|?*]')
 _SAMPLE = 4096
 _SELECTION_CACHE_MAX = 8_192
 _selection_cache_lock = threading.Lock()
 _selection_cache: dict[tuple[object, ...], tuple[Path, GenomeKind, str, str]] = {}
+
+
+def _selection_cache_supported() -> bool:
+    """Selection cache requires reliable lstat change time and non-Darwin open checks."""
+    return (
+        stat_ctime_reliable() and not dataless_io.IS_DARWIN and not is_darwin_platform()
+    )
 
 
 def _selection_cache_key(
@@ -86,6 +95,8 @@ def _cached_selection_get(
     *,
     cloud_reparse: bool,
 ) -> tuple[Path, GenomeKind, str, str] | None:
+    if not _selection_cache_supported():
+        return None
     key = _selection_cache_key(root, parts, info, cloud_reparse=cloud_reparse)
     with _selection_cache_lock:
         return _selection_cache.get(key)
@@ -99,7 +110,7 @@ def _cached_selection_put(
     cloud_reparse: bool,
     selected: GenomeSelection,
 ) -> None:
-    if selected.online_only:
+    if selected.online_only or not _selection_cache_supported():
         return
     key = _selection_cache_key(root, parts, info, cloud_reparse=cloud_reparse)
     entry = (selected.path, selected.kind, selected.fingerprint, selected.file_version)
@@ -617,17 +628,26 @@ def directory_genome_selections(
     except RequestError:
         return {}
     results: dict[str, GenomeSelection | Literal["online_only"]] = {}
+    valid_names: list[str] = []
+    for name in names:
+        if (
+            not isinstance(name, str)
+            or "/" in name
+            or "\\" in name
+            or Path(name).is_absolute()
+            or not _valid_part(name)
+        ):
+            continue
+        parts = (*parent_parts, name)
+        if len(parts) > MAX_PATH_DEPTH or len("/".join(parts)) > MAX_PATH_LENGTH:
+            continue
+        valid_names.append(name)
+    if not valid_names:
+        return results
     try:
         with _directory(root, parent_parts) as directory:
-            for name in names:
-                if not _valid_part(name):
-                    continue
+            for name in valid_names:
                 parts = (*parent_parts, name)
-                if (
-                    len(parts) > MAX_PATH_DEPTH
-                    or len("/".join(parts)) > MAX_PATH_LENGTH
-                ):
-                    continue
                 try:
                     with _report_dataless_read_refusal(name):
                         results[name] = _selection_in_directory(

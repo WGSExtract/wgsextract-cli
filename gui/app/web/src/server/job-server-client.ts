@@ -72,8 +72,10 @@ const submissionTimeoutMs = 15_000;
 const jobPollIntervalMs = 500;
 const transientConnectionCodes = new Set(["ECONNREFUSED", "ECONNRESET", "EPIPE", "UND_ERR_SOCKET"]);
 const terminalJobStatuses = new Set(["succeeded", "failed", "cancelled", "interrupted"]);
-// Explicit bounded keep-alive agent: do not inherit an environment proxy, stay well below
-// the CLI's max_connections (32), and close idle sockets before its 10 s header timeout.
+// Explicit bounded keep-alive agent for short-lived ordinary requests (status,
+// cancellation, submissions, library): keep all 16 sockets reserved apart from
+// long-lived SSE/wait requests, matching the CLI's 16/16 connection split, and
+// close idle sockets before its 10 s header timeout.
 const bridgeAgent = new Agent({
     keepAlive: true,
     keepAliveMsecs: 1_000,
@@ -81,10 +83,36 @@ const bridgeAgent = new Agent({
     maxFreeSockets: 2,
     timeout: 4_000,
 });
+// Separate bounded pool for long-lived event streams and wait-slot requests so
+// up to 16 concurrent streams can never starve ordinary cancellation/status calls.
+const streamBridgeAgent = new Agent({
+    keepAlive: false,
+    maxSockets: 16,
+});
+
+const bridgeEventStreamPath = /^\/v1\/jobs\/[^/]+\/events$/;
+
+function isLongLivedBridgeRequest(method: string, path: string): boolean {
+    let parsed: URL;
+    try {
+        parsed = new URL(path, "http://127.0.0.1");
+    } catch {
+        return false;
+    }
+    if (method === "GET" && bridgeEventStreamPath.test(parsed.pathname)) {
+        return true;
+    }
+    if (method === "POST" && parsed.pathname === "/v1/library/suggest-person") {
+        return true;
+    }
+    const wait = parsed.searchParams.get("wait");
+    return wait !== null && wait !== "" && wait !== "0";
+}
 
 /** Close all pooled bridge sockets on shutdown or job-server stop. */
 export function destroyBridgeAgent(): void {
     bridgeAgent.destroy();
+    streamBridgeAgent.destroy();
 }
 
 /** Starts a job once. A lost reply can be recovered by reading the original ID, not by submitting again. */
@@ -314,8 +342,9 @@ export async function openJobServerResponse(
                 : new Error("Local job server response header timed out."));
         };
         const cleanup = () => headerSignal?.removeEventListener("abort", onHeaderAbort);
+        const agent = isLongLivedBridgeRequest(method, path) ? streamBridgeAgent : bridgeAgent;
         const upstream = httpRequest(base, {
-            agent: bridgeAgent, method, path, ...(signal ? { signal } : {}),
+            agent, method, path, ...(signal ? { signal } : {}),
             headers: {
                 ...headers,
                 ...jobServerAuthorization(address),

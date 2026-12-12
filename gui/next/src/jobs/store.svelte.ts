@@ -3,6 +3,7 @@ import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { saveDesktopState } from "../settings/api.ts";
 import { active, userJobs, type Job, type JobsApi, type ProgressUpdate } from "./api.ts";
 import { rememberStep, type ObservedStep } from "./details.ts";
+import { canOpenStream, nextPollDelayMs, recordStreamFailure, type StreamBackoffEntry } from "./polling.ts";
 
 export interface AlternateAttempt {
   id: string;
@@ -26,14 +27,19 @@ type RerunAttempt =
   | { state: "accepted"; childId: string }
   | ({ known: ReadonlySet<string> } & ({ state: "sending" } | { state: "uncertain"; after: number }));
 
-const POLL_INTERVAL_MS = 5_000;
 const FOCUS_DEBOUNCE_MS = 100;
+
+interface ManagedStream {
+  controller: AbortController;
+  healthy: boolean;
+}
 
 export function createJobsStore(api: JobsApi) {
   const jobs = new SvelteMap<string, Job>();
   const serialized = new SvelteMap<string, string>();
   const updates = new SvelteMap<string, ProgressUpdate>();
-  const streams = new SvelteMap<string, AbortController>();
+  const streams = new SvelteMap<string, ManagedStream>();
+  const streamBackoff = new SvelteMap<string, StreamBackoffEntry>();
   const last = new SvelteMap<string, number>();
   const steps = new SvelteMap<string, readonly ObservedStep[]>();
   const reruns = new SvelteMap<string, RerunAttempt>();
@@ -57,22 +63,31 @@ export function createJobsStore(api: JobsApi) {
     return typeof document !== "undefined" && document.hidden;
   }
 
-  function needsPolling() {
-    if (!started || scope.signal.aborted || isHidden()) return false;
-    if (disconnected) return true;
-    const activeJobs = [...jobs.values()].filter(active);
-    if (activeJobs.length === 0) return false;
-    return !activeJobs.every((job) => streams.has(job.id));
+  function pollDelayMs() {
+    const activeJobIds = [...jobs.values()].filter(active).map((job) => job.id);
+    const healthyStreamIds = new SvelteSet<string>();
+    for (const [id, entry] of streams) {
+      if (entry.healthy) healthyStreamIds.add(id);
+    }
+    return nextPollDelayMs({
+      started,
+      aborted: scope.signal.aborted,
+      hidden: isHidden(),
+      disconnected,
+      activeJobIds,
+      healthyStreamIds,
+    });
   }
 
   function schedulePoll() {
     clearTimeout(timer);
     timer = undefined;
-    if (!needsPolling()) return;
+    const delayMs = pollDelayMs();
+    if (delayMs === undefined) return;
     timer = setTimeout(() => {
       timer = undefined;
-      if (needsPolling()) void refresh();
-    }, POLL_INTERVAL_MS);
+      if (pollDelayMs() !== undefined) void refresh();
+    }, delayMs);
   }
 
   function onFocusOrVisible() {
@@ -98,14 +113,26 @@ export function createJobsStore(api: JobsApi) {
   }
 
   function follow(id: string) {
-    const stream = new AbortController();
-    streams.set(id, stream);
+    const controller = new AbortController();
+    const managed: ManagedStream = { controller, healthy: false };
+    streams.set(id, managed);
+    let failed = false;
+    let sawTerminal = false;
+    const markHealthy = () => {
+      if (controller.signal.aborted || streams.get(id) !== managed) return;
+      if (!managed.healthy) {
+        managed.healthy = true;
+        streamBackoff.delete(id);
+        schedulePoll();
+      }
+    };
     void api
       .follow(
         id,
-        stream.signal,
+        controller.signal,
         (event) => {
-          if (stream.signal.aborted) return;
+          if (controller.signal.aborted) return;
+          markHealthy();
           if (event.type === "progress") {
             const seq = event.progress.seq;
             if (seq !== undefined) {
@@ -117,27 +144,36 @@ export function createJobsStore(api: JobsApi) {
           } else if (event.status !== "running" && event.status !== "queued") {
             const job = jobs.get(id);
             if (job && active(job) && event.status !== "cancelling") {
+              sawTerminal = true;
               const nextJob = { ...job, status: event.status };
               jobs.set(id, nextJob);
               serialized.set(id, JSON.stringify(nextJob));
-              stream.abort();
+              controller.abort();
             }
             void reconcile(false);
           }
         },
-        last.get(id)
+        last.get(id),
+        markHealthy
       )
       .catch(() => {
-        if (!stream.signal.aborted) {
-          // The next snapshot reconciles after connection loss or a busy wait pool.
+        if (!controller.signal.aborted) {
+          failed = true;
+          recordStreamFailure(streamBackoff, id, Date.now());
           updates.delete(id);
         }
       })
       .finally(() => {
-        if (streams.get(id) === stream) {
+        if (streams.get(id) === managed) {
           streams.delete(id);
           updates.delete(id);
-          if (!stream.signal.aborted && !scope.signal.aborted) {
+          if (failed) {
+            // Back off failed stream opens (such as 503 busy) and rely on timed list polling.
+            schedulePoll();
+          } else if (!controller.signal.aborted && !scope.signal.aborted) {
+            if (!sawTerminal) {
+              recordStreamFailure(streamBackoff, id, Date.now());
+            }
             void reconcile(false);
           } else {
             schedulePoll();
@@ -147,7 +183,12 @@ export function createJobsStore(api: JobsApi) {
   }
 
   function syncStreams() {
+    const nowMs = Date.now();
     const running = tracking && !disconnected ? userJobs(jobs.values()).filter((job) => job.status === "running") : [];
+    const runningIds = new SvelteSet(running.map((job) => job.id));
+    for (const id of streamBackoff.keys()) {
+      if (!runningIds.has(id)) streamBackoff.delete(id);
+    }
     const analysis = running.filter((job) => job.lane !== "download" && job.kind !== "query");
     const downloads = running.filter((job) => job.lane === "download");
     const queries = running.filter((job) => job.kind === "query" && job.lane !== "download");
@@ -158,14 +199,16 @@ export function createJobsStore(api: JobsApi) {
         .slice(0, 3)
         .map((job) => job.id)
     );
-    for (const [id, stream] of streams) {
+    for (const [id, managed] of streams) {
       if (!wanted.has(id)) {
-        stream.abort();
+        managed.controller.abort();
         streams.delete(id);
         updates.delete(id);
       }
     }
-    for (const id of wanted) if (!streams.has(id)) follow(id);
+    for (const id of wanted) {
+      if (!streams.has(id) && canOpenStream(streamBackoff, id, nowMs)) follow(id);
+    }
   }
 
   function refresh(connect = false) {
@@ -342,7 +385,7 @@ export function createJobsStore(api: JobsApi) {
       if (typeof window !== "undefined") {
         window.removeEventListener("focus", onFocusOrVisible);
       }
-      for (const stream of streams.values()) stream.abort();
+      for (const managed of streams.values()) managed.controller.abort();
     },
   };
 }

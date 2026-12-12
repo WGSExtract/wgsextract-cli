@@ -217,6 +217,8 @@ class SourceOverlayDiscovery:
     overlays: dict[str, MyGenomesOverlay]
     incomplete: bool = False
     online_only: bool = False
+    watched_files: frozenset[Path] = frozenset()
+    watched_dirs: frozenset[Path] = frozenset()
 
 
 _MAX_SOURCE_SCAN_DIRS = 500
@@ -260,6 +262,8 @@ def _scan_mygenomes_overlays(
     scope: PathGuard,
     checked: set[str],
     discovered: dict[str, MyGenomesOverlay],
+    watched_files: set[Path],
+    watched_dirs: set[Path],
 ) -> tuple[bool, bool]:
     """Find existing ``genome-config.toml`` catalogs under ``mg_root`` without following symlinks.
 
@@ -272,6 +276,8 @@ def _scan_mygenomes_overlays(
     stack: list[tuple[Path, int, bool]] = [(mg_root, 0, False)]
     while stack and visited < _MAX_SOURCE_SCAN_DIRS:
         folder, depth, in_legacy = stack.pop()
+        if scope.allows(folder):
+            watched_dirs.add(folder)
         try:
             with os.scandir(folder) as entries:
                 children = sorted(
@@ -293,6 +299,7 @@ def _scan_mygenomes_overlays(
             visited += 1
             if not scope.allows(child):
                 continue
+            watched_files.add(child / "genome-config.toml")
             key = path_key(child)
             found_entry = False
             result = read_existing_mygenomes_overlay_status(child, scope)
@@ -331,6 +338,8 @@ def discover_source_overlays(
     scopes = (canonical_library_scope(guard), canonical_library_scope(browse_guard))
     checked: set[str] = {path_key(folder) for folder in existing_folders}
     discovered: dict[str, MyGenomesOverlay] = {}
+    watched_files: set[Path] = set()
+    watched_dirs: set[Path] = set()
     incomplete = False
     online_only = False
     for path in locations:
@@ -342,6 +351,7 @@ def discover_source_overlays(
                 key = path_key(current)
                 if key not in checked:
                     checked.add(key)
+                    watched_files.add(current / "genome-config.toml")
                     result = read_existing_mygenomes_overlay_status(current, scope)
                     if result.unreadable:
                         incomplete = True
@@ -366,14 +376,18 @@ def discover_source_overlays(
                 continue
             seen_roots.add(root_key)
             scan_incomplete, scan_online_only = _scan_mygenomes_overlays(
-                mg_root, scope, checked, discovered
+                mg_root, scope, checked, discovered, watched_files, watched_dirs
             )
             if scan_incomplete:
                 incomplete = True
             if scan_online_only:
                 online_only = True
     return SourceOverlayDiscovery(
-        overlays=discovered, incomplete=incomplete, online_only=online_only
+        overlays=discovered,
+        incomplete=incomplete,
+        online_only=online_only,
+        watched_files=frozenset(watched_files),
+        watched_dirs=frozenset(watched_dirs),
     )
 
 

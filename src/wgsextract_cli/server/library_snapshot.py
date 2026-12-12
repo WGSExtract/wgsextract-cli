@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, TypedDict
 from wgsextract_cli.core.dataless_io import without_dataless_materialization
 from wgsextract_cli.core.paths import dataless_read_refused
 from wgsextract_cli.core.person_photo import detect_person_photo
+from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE as REF_SIZES_FILE
 from wgsextract_cli.core.ref_library.resolver import library_roots
 
 from .catalog_sizes import catalog_sizes
@@ -71,6 +72,10 @@ class ResolvedScan:
     provenance_incomplete: bool = False
     provenance_online_only: bool = False
     catalog: CatalogSnapshot | None = None
+    has_browse_only_external: bool = False
+    dynamic_online_only: bool = False
+    watched_files: set[Path] = field(default_factory=set)
+    watched_dirs: set[Path] = field(default_factory=set)
 
     def all_overlays(self) -> tuple[MyGenomesOverlay, ...]:
         return (*self.overlays.values(), *self.source_overlays.values())
@@ -173,6 +178,7 @@ def _attach_person_folders(
     guard: PathGuard,
     *,
     include_unlisted: bool,
+    watched_files: set[Path] | None = None,
 ) -> None:
     for person in people:
         if found := scanned.person_folders.get(person["id"]):
@@ -184,6 +190,8 @@ def _attach_person_folders(
                 owner, person_name=person["name"], allowed=guard.allows
             ):
                 person["avatar"] = photo.to_wire()
+                if watched_files is not None:
+                    watched_files.add(photo.path)
 
 
 @without_dataless_materialization()
@@ -222,6 +230,7 @@ def resolve_scan(
     aliases: dict[str, set[str]] = {}
     assigned: set[str] = set()
     migrated: dict[str, Assignment] = {}
+    has_browse_only_external = False
     durable_browse = canonical_library_scope(browse_guard)
     for stored_id, assignment in registry.assignments.items():
         try:
@@ -248,6 +257,8 @@ def resolve_scan(
                 and chosen.fingerprint != assignment.get("fingerprint")
             ) or (file_id != stored_id and file_id in assigned):
                 continue
+            if not guard.allows_in_roots(chosen.path):
+                has_browse_only_external = True
             stamp = file_stamp(chosen.info)
             previous = files.get(file_id)
             file = (
@@ -273,6 +284,11 @@ def resolve_scan(
             else:
                 migrated.pop(file_id, None)
         except (OSError, RequestError):
+            # A missing/unresolvable browse-only assignment could reappear on disk;
+            # skip snapshot caching if an assignment sits outside scan roots.
+            raw_location = assignment.get("location")
+            if raw_location is None or not guard.allows_in_roots(raw_location):
+                has_browse_only_external = True
             continue
 
     visibility_only: set[str] = set()
@@ -288,11 +304,15 @@ def resolve_scan(
             )
             if _id(chosen.path) != file_id:
                 continue
+            if not guard.allows_in_roots(chosen.path):
+                has_browse_only_external = True
             files[file_id] = (selection_file(file_id, chosen), None)
             stamps[file_id] = file_stamp(chosen.info)
             locations[file_id] = chosen.path
             visibility_only.add(file_id)
         except (OSError, RequestError):
+            if not guard.allows_in_roots(entry["location"]):
+                has_browse_only_external = True
             continue
     person_folders = {
         pid: folder for pid, (folder, _root) in scanned.person_folders.items()
@@ -311,6 +331,9 @@ def resolve_scan(
     source_discovery = discover_source_overlays(
         locations.values(), person_folders.values(), guard, browse_guard
     )
+    watched_files: set[Path] = set(source_discovery.watched_files)
+    if catalog is not None:
+        watched_files.update(catalog.checked_files)
     resolved = ResolvedScan(
         names,
         files,
@@ -331,6 +354,10 @@ def resolve_scan(
             person_catalog_online_only or source_discovery.online_only
         ),
         catalog=catalog,
+        has_browse_only_external=has_browse_only_external,
+        dynamic_online_only=bool(catalog and catalog.dynamic_online_only),
+        watched_files=watched_files,
+        watched_dirs=set(source_discovery.watched_dirs),
     )
     for file_id, assignment in migrated.items():
         set_assignment(registry, resolved, file_id, assignment)
@@ -448,19 +475,30 @@ def enrich_static_snapshot(
     include_unlisted: bool,
     variant_verdicts: VariantVerdicts,
     sex: LibrarySexScreen,
+    watched_files: set[Path] | None = None,
+    evicted_ids: Collection[str] = (),
 ) -> tuple[Library, dict[LibraryIdentity, str]]:
     """Run filesystem/readiness/sex/selection enrichment independent of live jobs."""
     if not include_unlisted:
         library["unlisted"] = []
     _attach_person_folders(
-        library["people"], scanned, guard, include_unlisted=include_unlisted
+        library["people"],
+        scanned,
+        guard,
+        include_unlisted=include_unlisted,
+        watched_files=watched_files,
     )
     identity_ids: dict[LibraryIdentity, str] = {}
     variant_headers: dict[str, VariantHeader] = {}
     browse_scope = canonical_library_scope(browse_guard)
     ref_root = library_roots(None).root
+    if watched_files is not None and ref_root:
+        sizes_cache = Path(ref_root) / REF_SIZES_FILE
+        if guard.allows(sizes_cache):
+            watched_files.add(sizes_cache)
     sizes = catalog_sizes(ref_root, guard)
     hidden = {file["id"] for file in library["unlisted"]}
+    evicted_set = frozenset(evicted_ids)
     sex_snapshot = LibrarySexSnapshot()
     for file in (
         *library["unlisted"],
@@ -478,6 +516,8 @@ def enrich_static_snapshot(
             file["generation"] = hashlib.sha256(
                 encoded_json([file["id"], stamp])
             ).hexdigest()
+        if file["id"] in evicted_set:
+            file["status"] = "online_only"
         if file["status"] == "online_only":
             continue
         if not listed and file["kind"] in {"VCF", "gVCF"}:
@@ -491,6 +531,7 @@ def enrich_static_snapshot(
             variant_verdicts=variant_verdicts,
             ref_root=ref_root,
             sizes=sizes,
+            watched_files=watched_files,
         )
         if listed:
             try:
@@ -512,6 +553,8 @@ def enrich_static_snapshot(
         if variant and include_unlisted:
             variant_headers[file["id"]] = variant
     sex.finish(sex_snapshot)
+    if watched_files is not None:
+        watched_files.update(sex_snapshot.watched_files)
     if include_unlisted:
         relate_variant_sources(library["people"], variant_headers)
         roots = sorted(
@@ -538,6 +581,7 @@ def enrich_static_snapshot(
     return library, identity_ids
 
 
+@without_dataless_materialization()
 def apply_job_enrichment(
     library: Library,
     identity_ids: Mapping[LibraryIdentity, str],

@@ -1599,3 +1599,72 @@ test("#2644: bridge keep-alive reuses loopback sockets and destroyBridgeAgent cl
   }
   assert.equal(connections, 1, "sequential bridge requests should reuse one loopback TCP socket");
 });
+
+test("#2644: 16 concurrent SSE bridge streams never starve ordinary cancellation or status requests", async (t) => {
+  const openStreams = [];
+  const server = createServer((request, response) => {
+    if (request.url?.endsWith("/events")) {
+      response.writeHead(200, {
+        "content-type": "text/event-stream",
+        connection: "close",
+      });
+      response.write(": keepalive\n\n");
+      openStreams.push(response);
+      return;
+    }
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify({ method: request.method, url: request.url }));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const controllers = [];
+  t.after(async () => {
+    for (const controller of controllers) controller.abort();
+    for (const stream of openStreams) stream.end();
+    destroyBridgeAgent();
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  const address = {
+    url: `http://127.0.0.1:${server.address().port}/v1`,
+    token: "stream-pool-test",
+  };
+
+  // Occupy all 16 SSE stream slots.
+  const streamResponses = await Promise.all(
+    Array.from({ length: 16 }, (_, index) => {
+      const controller = new AbortController();
+      controllers.push(controller);
+      return openJobServerResponse(
+        address,
+        "GET",
+        `/v1/jobs/job-${index}/events`,
+        {},
+        undefined,
+        controller.signal,
+        AbortSignal.timeout(2_000),
+      );
+    }),
+  );
+  assert.equal(streamResponses.length, 16);
+
+  // Ordinary cancellation and status requests must complete immediately without queuing behind SSE.
+  for (const [method, target] of [
+    ["DELETE", "/v1/jobs/job-0"],
+    ["GET", "/v1/jobs"],
+  ]) {
+    const response = await openJobServerResponse(
+      address,
+      method,
+      target,
+      {},
+      undefined,
+      AbortSignal.timeout(2_000),
+    );
+    const chunks = [];
+    for await (const chunk of response) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    assert.deepEqual(body, { method, url: target });
+  }
+  for (const response of streamResponses) response.destroy();
+});

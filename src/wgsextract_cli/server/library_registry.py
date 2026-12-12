@@ -12,10 +12,16 @@ from pathlib import Path
 from typing import Literal, TypedDict, cast
 from uuid import uuid4
 
+from wgsextract_cli.core import dataless_io
 from wgsextract_cli.core.atomic_output import atomic_write
+from wgsextract_cli.core.dataless_io import without_dataless_materialization
 from wgsextract_cli.core.mygenomes.files import Origin
 from wgsextract_cli.core.mygenomes.not_genomes import reference_roots
-from wgsextract_cli.core.paths import is_cloud_offline
+from wgsextract_cli.core.paths import (
+    dataless_read_refused,
+    is_cloud_offline,
+    is_darwin_platform,
+)
 from wgsextract_cli.core.ref_library.assets import reference_genomes_dir
 from wgsextract_cli.core.ref_library.resolver import library_roots
 from wgsextract_cli.core.utils import WGSExtractError
@@ -28,6 +34,7 @@ from .library import (
     file_cache_stamp,
     file_stamp,
     scan_library,
+    stat_ctime_reliable,
 )
 from .library_active import SourceStamp
 from .library_browse import canonical_library_scope, genome_selection
@@ -50,7 +57,11 @@ from .library_metadata import (
     removable_outputs_version,
     sync_deleted_output_catalogs,
 )
-from .library_mygenomes import add_catalog_person_folders
+from .library_mygenomes import (
+    _catalog_stamp,
+    add_catalog_person_folders,
+    canonical_dir,
+)
 from .library_mygenomes_writes import (
     apply_mygenomes_edit,
     apply_mygenomes_registration,
@@ -91,6 +102,22 @@ from .transport import (
 
 MAX_RECORDS = 2_000
 _PREVIEW_REGISTRY_LIMIT = 4 << 20
+_MAX_RACY_DIR_NAMES = 2_048
+
+
+def _darwin_availability_required() -> bool:
+    return dataless_io.IS_DARWIN or is_darwin_platform()
+
+
+def _has_pending_sex(library: Library) -> bool:
+    return any(
+        file.get("sex_pending") or file.get("sex_refreshing")
+        for file in (
+            *library["unlisted"],
+            *library["unassigned"],
+            *(item for person in library["people"] for item in person["files"]),
+        )
+    )
 
 
 @dataclass(frozen=True)
@@ -171,6 +198,7 @@ class _SnapshotCacheEntry:
     ref_roots: tuple[str | None, str | None]
     sex_revision: int
     scan_entry: _ScanCacheEntry
+    root_ancestors: dict[Path, tuple[int, ...] | None]
     extra_dirs: dict[Path, tuple[int, ...] | None]
     extra_racy_dir_names: dict[Path, frozenset[str]]
     extra_files: dict[Path, tuple[int, ...] | None]
@@ -188,76 +216,122 @@ def _watch_extra_dir(
     watched_dirs: Mapping[Path, tuple[int, ...] | None],
     extra_dirs: dict[Path, tuple[int, ...] | None],
     extra_racy_dir_names: dict[Path, frozenset[str]],
-) -> None:
+) -> bool:
+    """Watch an authorized directory; return False if a bounded watch cannot be established."""
     if path in watched_dirs or path in extra_dirs:
-        return
+        return True
     try:
         info = path.lstat()
     except OSError:
         extra_dirs[path] = None
-        return
+        return True
     extra_dirs[path] = dir_cache_stamp(info)
     if now_ns - info.st_mtime_ns < _RACY_MTIME_NS:
+        names: list[str] = []
         try:
             with os.scandir(path) as listing:
-                extra_racy_dir_names[path] = frozenset(item.name for item in listing)
+                for item in listing:
+                    if len(names) >= _MAX_RACY_DIR_NAMES:
+                        return False
+                    names.append(item.name)
         except OSError:
-            pass
+            return False
+        extra_racy_dir_names[path] = frozenset(names)
+    return True
+
+
+def _watch_root_ancestors(
+    guard: PathGuard, browse_guard: PathGuard
+) -> dict[Path, tuple[int, ...] | None]:
+    ancestors: dict[Path, tuple[int, ...] | None] = {}
+    for root in (*guard.roots, *browse_guard.roots):
+        current = root
+        while True:
+            if current not in ancestors:
+                ancestors[current] = _lstat_dir_optional(current)
+            if current == current.parent:
+                break
+            current = current.parent
+    return ancestors
 
 
 def _collect_snapshot_watches(
     registry_path: Path,
+    registry_stamp: tuple[int, ...] | None,
     verdicts_path: Path,
+    verdicts_stamp: tuple[int, ...] | None,
     mygenomes_root: Path | None,
-    ref_roots: tuple[str | None, str | None],
+    guard: PathGuard,
+    browse_guard: PathGuard,
     scan_entry: _ScanCacheEntry,
     resolved: ResolvedScan,
+    enrichment_watched_files: Collection[Path],
 ) -> tuple[
+    dict[Path, tuple[int, ...] | None],
     dict[Path, tuple[int, ...] | None],
     dict[Path, frozenset[str]],
     dict[Path, tuple[int, ...] | None],
+    bool,
 ]:
     now_ns = time.time_ns()
+    cacheable = True
+    root_ancestors = _watch_root_ancestors(guard, browse_guard)
     extra_dirs: dict[Path, tuple[int, ...] | None] = {}
     extra_racy_dir_names: dict[Path, frozenset[str]] = {}
     extra_files: dict[Path, tuple[int, ...] | None] = {
-        registry_path: _lstat_file_optional(registry_path),
-        verdicts_path: _lstat_file_optional(verdicts_path),
+        registry_path: registry_stamp,
+        verdicts_path: verdicts_stamp,
     }
-    for ref_dir in ref_roots:
-        if ref_dir:
-            _watch_extra_dir(
-                Path(ref_dir),
-                now_ns,
-                scan_entry.watched_dirs,
-                extra_dirs,
-                extra_racy_dir_names,
-            )
     if mygenomes_root is not None:
-        _watch_extra_dir(
+        if not _watch_extra_dir(
             mygenomes_root,
             now_ns,
             scan_entry.watched_dirs,
             extra_dirs,
             extra_racy_dir_names,
-        )
-        try:
-            with os.scandir(mygenomes_root) as listing:
-                for item in listing:
-                    if item.is_dir(follow_symlinks=False):
+        ):
+            cacheable = False
+        pending_mg: list[tuple[Path, int]] = [(mygenomes_root, 1)]
+        seen_mg = 0
+        while pending_mg and cacheable:
+            mg_dir, depth = pending_mg.pop()
+            try:
+                with os.scandir(mg_dir) as listing:
+                    for item in listing:
+                        seen_mg += 1
+                        if seen_mg > _MAX_RACY_DIR_NAMES:
+                            cacheable = False
+                            break
+                        if item.name.startswith(".") or not item.is_dir(
+                            follow_symlinks=False
+                        ):
+                            continue
                         sub = Path(item.path)
-                        _watch_extra_dir(
+                        if not _watch_extra_dir(
                             sub,
                             now_ns,
                             scan_entry.watched_dirs,
                             extra_dirs,
                             extra_racy_dir_names,
-                        )
+                        ):
+                            cacheable = False
+                            break
                         cfg = sub / "genome-config.toml"
                         if cfg not in scan_entry.watched_files:
                             extra_files[cfg] = _lstat_file_optional(cfg)
-        except OSError:
-            pass
+                        if extra_files.get(cfg) is None and depth < 3:
+                            pending_mg.append((sub, depth + 1))
+            except OSError:
+                cacheable = False
+    for watched_dir in resolved.watched_dirs:
+        if not _watch_extra_dir(
+            watched_dir,
+            now_ns,
+            scan_entry.watched_dirs,
+            extra_dirs,
+            extra_racy_dir_names,
+        ):
+            cacheable = False
     for folder in resolved.person_folders.values():
         cfg = folder / "genome-config.toml"
         if cfg not in scan_entry.watched_files:
@@ -266,21 +340,14 @@ def _collect_snapshot_watches(
         cfg = overlay.folder / "genome-config.toml"
         if cfg not in scan_entry.watched_files:
             extra_files[cfg] = _lstat_file_optional(cfg)
-    for path in resolved.locations.values():
-        if path not in scan_entry.watched_files:
+    for path in (
+        *resolved.locations.values(),
+        *resolved.watched_files,
+        *enrichment_watched_files,
+    ):
+        if path not in scan_entry.watched_files and path not in extra_files:
             extra_files[path] = _lstat_file_optional(path)
-        _watch_extra_dir(
-            path.parent,
-            now_ns,
-            scan_entry.watched_dirs,
-            extra_dirs,
-            extra_racy_dir_names,
-        )
-        for suffix in (".bai", ".crai", ".tbi", ".csi", ".fai", ".gzi"):
-            sidecar = Path(f"{path}{suffix}")
-            if (stamp := _lstat_file_optional(sidecar)) is not None:
-                extra_files[sidecar] = stamp
-    return extra_dirs, extra_racy_dir_names, extra_files
+    return root_ancestors, extra_dirs, extra_racy_dir_names, extra_files, cacheable
 
 
 def _has_dynamic_online_only(library: Library, locations: Mapping[str, Path]) -> bool:
@@ -308,6 +375,65 @@ def _current_ref_roots() -> tuple[str | None, str | None]:
     return (root, reference_genomes_dir(root)) if root else (None, None)
 
 
+def _validate_darwin_availability(
+    entry: _SnapshotCacheEntry,
+) -> tuple[bool, frozenset[str]]:
+    """Confirm cached ready and watched files still open without dataless eviction."""
+    ready_by_path: dict[Path, str] = {}
+    online_only_paths: set[Path] = set()
+    for file in (
+        *entry.library["unlisted"],
+        *entry.library["unassigned"],
+        *(item for person in entry.library["people"] for item in person["files"]),
+    ):
+        path = entry.locations.get(file["id"])
+        if path is None:
+            continue
+        if file.get("status") == "online_only":
+            online_only_paths.add(path)
+        else:
+            ready_by_path[path] = file["id"]
+
+    expected_by_path: dict[Path, tuple[int, ...]] = {}
+    for path, stamp in entry.scan_entry.watched_files.items():
+        # Skip files already known to be cloud-offline so we never open placeholders.
+        if path not in online_only_paths and not stamp[6]:
+            expected_by_path[path] = stamp
+    for path, opt_stamp in entry.extra_files.items():
+        if opt_stamp is not None and path not in online_only_paths and not opt_stamp[6]:
+            expected_by_path.setdefault(path, opt_stamp)
+
+    open_flags = (
+        os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    )
+    evicted_ids: set[str] = set()
+    all_ok = True
+    for path, expected_stamp in expected_by_path.items():
+        try:
+            fd = os.open(os.fspath(path), open_flags)
+            try:
+                finfo = os.fstat(fd)
+            finally:
+                os.close(fd)
+            if is_cloud_offline(finfo) or file_cache_stamp(finfo) != expected_stamp:
+                all_ok = False
+                continue
+            with path.open("rb") as stream:
+                pinfo = os.fstat(stream.fileno())
+            if is_cloud_offline(pinfo) or file_cache_stamp(pinfo) != expected_stamp:
+                all_ok = False
+        except OSError as error:
+            all_ok = False
+            if (
+                dataless_read_refused(error)
+                and (file_id := ready_by_path.get(path)) is not None
+            ):
+                evicted_ids.add(file_id)
+            elif not evicted_ids:
+                return False, frozenset()
+    return all_ok, frozenset(evicted_ids)
+
+
 def _snapshot_cache_valid(
     entry: _SnapshotCacheEntry,
     guard: PathGuard,
@@ -315,7 +441,9 @@ def _snapshot_cache_valid(
     *,
     include_unlisted: bool,
     sex_state: tuple[int, bool, bool],
-) -> bool:
+) -> tuple[bool, frozenset[str]]:
+    if not stat_ctime_reliable():
+        return False, frozenset()
     sex_rev, sex_has_done, sex_has_expired = sex_state
     if (
         sex_has_done
@@ -326,27 +454,38 @@ def _snapshot_cache_valid(
         or entry.browse_key != _guard_cache_key(browse_guard)
         or entry.ref_roots != _current_ref_roots()
     ):
-        return False
+        return False, frozenset()
     if not _scan_cache_valid(entry.scan_entry, guard):
-        return False
+        return False, frozenset()
+    for ancestor, expected_ancestor in entry.root_ancestors.items():
+        if _lstat_dir_optional(ancestor) != expected_ancestor:
+            return False, frozenset()
     for folder, expected in entry.extra_dirs.items():
         if _lstat_dir_optional(folder) != expected:
-            return False
+            return False, frozenset()
         if (expected_names := entry.extra_racy_dir_names.get(folder)) is not None:
+            names: list[str] = []
             try:
                 with os.scandir(folder) as listing:
-                    actual_names = frozenset(item.name for item in listing)
+                    for item in listing:
+                        if len(names) >= _MAX_RACY_DIR_NAMES:
+                            return False, frozenset()
+                        names.append(item.name)
             except OSError:
-                return False
-            if actual_names != expected_names:
-                return False
+                return False, frozenset()
+            if frozenset(names) != expected_names:
+                return False, frozenset()
     for file_path, expected_file in entry.extra_files.items():
         if _lstat_file_optional(file_path) != expected_file:
-            return False
-    return True
+            return False, frozenset()
+    if _darwin_availability_required():
+        return _validate_darwin_availability(entry)
+    return True, frozenset()
 
 
 def _scan_cache_valid(entry: _ScanCacheEntry, guard: PathGuard) -> bool:
+    if not stat_ctime_reliable():
+        return False
     if entry.roots != guard.roots or entry.references != tuple(reference_roots()):
         return False
     if entry.racy_content_files:
@@ -359,12 +498,16 @@ def _scan_cache_valid(entry: _ScanCacheEntry, guard: PathGuard) -> bool:
         if actual != expected:
             return False
         if (expected_names := entry.racy_dir_names.get(folder)) is not None:
+            names: list[str] = []
             try:
                 with os.scandir(folder) as listing:
-                    actual_names = frozenset(item.name for item in listing)
+                    for item in listing:
+                        if len(names) >= _MAX_RACY_DIR_NAMES:
+                            return False
+                        names.append(item.name)
             except OSError:
                 return False
-            if actual_names != expected_names:
+            if frozenset(names) != expected_names:
                 return False
     for file_path, expected_file in entry.watched_files.items():
         try:
@@ -469,6 +612,7 @@ class LibraryRegistry:
         self.mygenomes_root = mygenomes_root
         self.lock = threading.Lock()
         self._scan_cache_lock = threading.Lock()
+        self._cache_generation = 0
         self._scan_cache: _ScanCacheEntry | None = None
         self._snapshot_cache: dict[bool, _SnapshotCacheEntry] = {}
         self._folder_index = PersonFolderIndex()
@@ -480,6 +624,7 @@ class LibraryRegistry:
     def invalidate_cache(self) -> None:
         """Drop any cached directory scan and snapshot so the next read re-walks disk."""
         with self._scan_cache_lock:
+            self._cache_generation += 1
             self._scan_cache = None
             self._snapshot_cache.clear()
 
@@ -487,12 +632,13 @@ class LibraryRegistry:
         self, guard: PathGuard
     ) -> tuple[LibraryScan, _ScanCacheEntry | None]:
         with self._scan_cache_lock:
+            gen = self._cache_generation
             entry = self._scan_cache
         if entry is not None and _scan_cache_valid(entry, guard):
             return _clone_scan(entry.scan), entry
         scanned = scan_library(guard)
         cached: _ScanCacheEntry | None = None
-        if scanned.cacheable:
+        if scanned.cacheable and stat_ctime_reliable():
             cached = _ScanCacheEntry(
                 roots=guard.roots,
                 references=scanned.reference_roots_used,
@@ -503,7 +649,8 @@ class LibraryRegistry:
                 racy_content_files=scanned.racy_content_files,
             )
             with self._scan_cache_lock:
-                self._scan_cache = cached
+                if self._cache_generation == gen:
+                    self._scan_cache = cached
         return scanned, cached
 
     def _scan(self, guard: PathGuard) -> LibraryScan:
@@ -637,6 +784,7 @@ class LibraryRegistry:
 
         return undo
 
+    @without_dataless_materialization()
     def snapshot(
         self,
         guard: PathGuard,
@@ -653,32 +801,49 @@ class LibraryRegistry:
         guard = canonical_library_scope(guard)
         with self._scan_cache_lock:
             cached_snapshot = self._snapshot_cache.get(include_unlisted)
-        if cached_snapshot is not None and _snapshot_cache_valid(
-            cached_snapshot,
-            guard,
-            browse_guard,
-            include_unlisted=include_unlisted,
-            sex_state=self._sex.state_token(),
-        ):
-            cloned = cast("Library", _clone_json(cached_snapshot.library))
-            return apply_job_enrichment(
-                cloned,
-                cached_snapshot.identity_ids,
-                cached_snapshot.locations,
-                cached_snapshot.stamps,
-                cached_snapshot.registry_origins,
-                cached_snapshot.all_overlays,
+        evicted_ids: frozenset[str] = frozenset()
+        if cached_snapshot is not None:
+            valid, evicted_ids = _snapshot_cache_valid(
+                cached_snapshot,
+                guard,
+                browse_guard,
                 include_unlisted=include_unlisted,
-                results=results,
-                coverage=coverage,
-                active_sources=active_sources,
+                sex_state=self._sex.state_token(),
             )
+            if valid:
+                cloned = cast("Library", _clone_json(cached_snapshot.library))
+                return apply_job_enrichment(
+                    cloned,
+                    cached_snapshot.identity_ids,
+                    cached_snapshot.locations,
+                    cached_snapshot.stamps,
+                    cached_snapshot.registry_origins,
+                    cached_snapshot.all_overlays,
+                    include_unlisted=include_unlisted,
+                    results=results,
+                    coverage=coverage,
+                    active_sources=active_sources,
+                )
+        with self._scan_cache_lock:
+            gen = self._cache_generation
         scanned, scan_entry = self._scan_entry(guard)
         with self.lock:
+            registry_stamp_before = _lstat_file_optional(self.path)
             registry = self._read()
+            registry_stamp_after = _lstat_file_optional(self.path)
+        mg_canon = (
+            canonical_dir(self.mygenomes_root)
+            if self.mygenomes_root is not None
+            else None
+        )
+        mg_stamp_before = _catalog_stamp(mg_canon) if mg_canon is not None else None
         resolved = self._resolve(scanned, registry, guard, browse_guard)
         self._folder_index.record(guard, scanned)
         library = self._combine(resolved, registry)
+        ref_roots_before = _current_ref_roots()
+        verdicts_stamp_before = _lstat_file_optional(self.variant_verdicts.path)
+        sex_rev_before, _, _ = self._sex.state_token()
+        enrichment_watched_files: set[Path] = set()
         static_library, identity_ids = enrich_static_snapshot(
             library,
             scanned,
@@ -688,42 +853,71 @@ class LibraryRegistry:
             include_unlisted=include_unlisted,
             variant_verdicts=self.variant_verdicts,
             sex=self._sex,
+            watched_files=enrichment_watched_files,
+            evicted_ids=evicted_ids,
         )
+        sex_rev_after, sex_done_after, sex_expired_after = self._sex.state_token()
         all_overlays = resolved.all_overlays()
         if (
-            scan_entry is not None
+            stat_ctime_reliable()
+            and scan_entry is not None
+            and not evicted_ids
+            and not resolved.has_browse_only_external
             and not resolved.provenance_incomplete
+            and not resolved.dynamic_online_only
+            and not _has_pending_sex(static_library)
             and not _has_dynamic_online_only(static_library, resolved.locations)
+            and sex_rev_after == sex_rev_before
+            and not sex_done_after
+            and not sex_expired_after
+            and registry_stamp_before == registry_stamp_after
+            and _lstat_file_optional(self.path) == registry_stamp_before
+            and _lstat_file_optional(self.variant_verdicts.path)
+            == verdicts_stamp_before
+            and _current_ref_roots() == ref_roots_before
+            and (mg_canon is None or _catalog_stamp(mg_canon) == mg_stamp_before)
+            and _scan_cache_valid(scan_entry, guard)
         ):
-            ref_roots_pair = _current_ref_roots()
-            sex_rev, _, _ = self._sex.state_token()
-            extra_dirs, extra_racy_dir_names, extra_files = _collect_snapshot_watches(
+            (
+                root_ancestors,
+                extra_dirs,
+                extra_racy_dir_names,
+                extra_files,
+                watches_cacheable,
+            ) = _collect_snapshot_watches(
                 self.path,
+                registry_stamp_before,
                 self.variant_verdicts.path,
+                verdicts_stamp_before,
                 self.mygenomes_root,
-                ref_roots_pair,
+                guard,
+                browse_guard,
                 scan_entry,
                 resolved,
+                enrichment_watched_files,
             )
-            snapshot_entry = _SnapshotCacheEntry(
-                guard_key=_guard_cache_key(guard),
-                browse_key=_guard_cache_key(browse_guard),
-                include_unlisted=include_unlisted,
-                ref_roots=ref_roots_pair,
-                sex_revision=sex_rev,
-                scan_entry=scan_entry,
-                extra_dirs=extra_dirs,
-                extra_racy_dir_names=extra_racy_dir_names,
-                extra_files=extra_files,
-                library=cast("Library", _clone_json(static_library)),
-                identity_ids=identity_ids,
-                locations=resolved.locations.copy(),
-                stamps=resolved.stamps.copy(),
-                registry_origins=registry.origins.copy(),
-                all_overlays=all_overlays,
-            )
-            with self._scan_cache_lock:
-                self._snapshot_cache[include_unlisted] = snapshot_entry
+            if watches_cacheable:
+                snapshot_entry = _SnapshotCacheEntry(
+                    guard_key=_guard_cache_key(guard),
+                    browse_key=_guard_cache_key(browse_guard),
+                    include_unlisted=include_unlisted,
+                    ref_roots=ref_roots_before,
+                    sex_revision=sex_rev_after,
+                    scan_entry=scan_entry,
+                    root_ancestors=root_ancestors,
+                    extra_dirs=extra_dirs,
+                    extra_racy_dir_names=extra_racy_dir_names,
+                    extra_files=extra_files,
+                    library=cast("Library", _clone_json(static_library)),
+                    identity_ids=identity_ids,
+                    locations=resolved.locations.copy(),
+                    stamps=resolved.stamps.copy(),
+                    registry_origins=registry.origins.copy(),
+                    all_overlays=all_overlays,
+                )
+                with self._scan_cache_lock:
+                    if self._cache_generation == gen:
+                        self._snapshot_cache[include_unlisted] = snapshot_entry
         return apply_job_enrichment(
             static_library,
             identity_ids,

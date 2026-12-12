@@ -9,12 +9,14 @@ import os
 import re
 import sqlite3
 import stat
+import sys
 import threading
 import time
 from collections.abc import Callable, Collection, Iterable, Mapping
 from contextlib import closing, suppress
 from dataclasses import dataclass
 from pathlib import Path
+from time import time_ns as _time_ns
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 from wgsextract_cli.api._specs._server_bam import REMOVE
@@ -66,7 +68,8 @@ def merge_listings(
 
 
 _PRUNE_BATCH = 64
-_SCHEMA_VERSION = 2
+_SCHEMA_VERSION = 3
+_RACY_CTIME_NS = 100_000_000
 _NEWEST = "finished DESC, record_mtime DESC, id DESC"
 _OLDEST = "finished, record_mtime, id"
 _JOB_ID = re.compile(r"[A-Za-z0-9-]+")
@@ -84,12 +87,49 @@ def _allowed_fingerprint(raw: Iterable[str] | None) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+def _record_stat_token(info: os.stat_result) -> str:
+    return (
+        f"{info.st_dev}:{info.st_ino}:{info.st_size}:"
+        f"{info.st_mtime_ns}:{info.st_ctime_ns}"
+    )
+
+
+def _file_sha256(path: Path) -> str | None:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def _rerun_content_token(path: Path) -> str:
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return ""
+    except OSError:
+        return "err"
+    if not stat.S_ISREG(info.st_mode):
+        return ""
+    digest = _file_sha256(path)
+    return digest if digest is not None else "err"
+
+
+def _needs_content_check(info: os.stat_result, indexed_ns: int, now_ns: int) -> bool:
+    return (
+        os.name == "nt"
+        or sys.platform == "win32"
+        or info.st_ino == 0
+        or (now_ns - info.st_ctime_ns) < _RACY_CTIME_NS
+        or (indexed_ns - info.st_ctime_ns) < _RACY_CTIME_NS
+    )
+
+
 def _scan_job_files(
     directory: Path,
-) -> tuple[dict[str, tuple[int, int]], dict[str, int], dict[str, int]]:
+) -> tuple[dict[str, os.stat_result], dict[str, os.stat_result], dict[str, int]]:
     """Collect regular ``.json``, ``.rerun`` and ``.log`` stats in one scandir pass."""
-    records: dict[str, tuple[int, int]] = {}
-    reruns: dict[str, int] = {}
+    records: dict[str, os.stat_result] = {}
+    reruns: dict[str, os.stat_result] = {}
     logs: dict[str, int] = {}
     try:
         with os.scandir(directory) as listing:
@@ -109,15 +149,19 @@ def _scan_job_files(
                 if not _JOB_ID.fullmatch(job_id):
                     continue
                 try:
-                    info = entry.stat(follow_symlinks=False)
+                    info = (
+                        Path(entry.path).lstat()
+                        if sys.platform == "win32"
+                        else entry.stat(follow_symlinks=False)
+                    )
                 except OSError:
                     continue
                 if not stat.S_ISREG(info.st_mode):
                     continue
                 if target == "json":
-                    records[job_id] = (info.st_mtime_ns, info.st_size)
+                    records[job_id] = info
                 elif target == "rerun":
-                    reruns[job_id] = info.st_size
+                    reruns[job_id] = info
                 else:
                     logs[job_id] = info.st_size
     except FileNotFoundError:
@@ -189,33 +233,39 @@ class JobHistory:
         self.policy = policy
         self.path = directory / "summaries.sqlite"
         self._lock = threading.Lock()
+        self._scope_lock = threading.Lock()
         self._pending_lock = threading.Lock()
         self._pending: dict[str, Job] = {}
         if callable(allowed):
-            cache: (
-                tuple[tuple[str, ...] | None, Callable[[str, str | None], str | None]]
-                | None
-            ) = None
+            scope_cache: tuple[tuple[str, ...] | None, str, PathResolver] | None = None
 
-            def resolve(value: str, root: str | None = None) -> str | None:
-                nonlocal cache
+            def current_scope() -> tuple[str, PathResolver]:
+                nonlocal scope_cache
                 raw = allowed()
                 current = None if raw is None else tuple(raw)
-                cached = cache
-                if cached is None or cached[0] != current:
-                    cached = (current, lineage_path_resolver(current or ()))
-                    cache = cached
-                return cached[1](value, root)
+                with self._scope_lock:
+                    cached = scope_cache
+                    if cached is None or cached[0] != current:
+                        cached = (
+                            current,
+                            _allowed_fingerprint(current),
+                            lineage_path_resolver(current or ()),
+                        )
+                        scope_cache = cached
+                    return cached[1], cached[2]
 
-            self._resolve: Callable[[str, str | None], str | None] = resolve
-            initial_allowed = allowed()
-            allowed_fp = _allowed_fingerprint(
-                None if initial_allowed is None else tuple(initial_allowed)
-            )
+            def resolve(value: str, root: str | None = None) -> str | None:
+                return self._current_scope()[1](value, root)
+
+            self._current_scope: Callable[[], tuple[str, PathResolver]] = current_scope
+            self._resolve: PathResolver = resolve
         else:
             allowed_tuple = tuple(allowed)
-            self._resolve = lineage_path_resolver(allowed_tuple)
-            allowed_fp = _allowed_fingerprint(allowed_tuple)
+            fixed_fp = _allowed_fingerprint(allowed_tuple)
+            fixed_resolver = lineage_path_resolver(allowed_tuple)
+            self._current_scope = lambda: (fixed_fp, fixed_resolver)
+            self._resolve = fixed_resolver
+        allowed_fp, resolver = self._current_scope()
         self._alignment_verification = AlignmentVerificationCache()
         self._rerun_lock = threading.Lock()
         self._rerun_origins: set[str] = set()
@@ -226,11 +276,20 @@ class JobHistory:
             if _JOB_ID.fullmatch(job_id):
                 self._cleanup_retired_job(job_id)
         disk_json, disk_rerun, disk_log = _scan_job_files(directory)
-        if not self._try_reconcile(allowed_fp, disk_json, disk_rerun, disk_log):
+        if not self._try_reconcile(
+            allowed_fp, resolver, disk_json, disk_rerun, disk_log
+        ):
             self._rerun_origins.clear()
-            self._rebuild(allowed_fp, disk_json)
+            self._rebuild(allowed_fp, resolver, disk_json)
 
-    def _recover_and_index(self, db: sqlite3.Connection, job_id: str) -> None:
+    def _recover_and_index(
+        self,
+        db: sqlite3.Connection,
+        job_id: str,
+        *,
+        resolver: PathResolver,
+        allowed_fp: str,
+    ) -> None:
         path = self.directory / f"{job_id}.json"
         job = read_record(path)
         if job is None or job.id != job_id:
@@ -252,14 +311,21 @@ class JobHistory:
             }
             append_completion_notes(self.directory / f"{job.id}.log", job)
             save_record(self.directory, job.record())
-        job.prepare_reference_identity(self._resolve)
-        self._index(db, job, library_results(job, self._resolve))
+        job.prepare_reference_identity(resolver)
+        self._index(
+            db,
+            job,
+            library_results(job, resolver),
+            resolver=resolver,
+            allowed_fp=allowed_fp,
+        )
 
     def _try_reconcile(
         self,
         allowed_fp: str,
-        disk_json: dict[str, tuple[int, int]],
-        disk_rerun: dict[str, int],
+        resolver: PathResolver,
+        disk_json: dict[str, os.stat_result],
+        disk_rerun: dict[str, os.stat_result],
         disk_log: dict[str, int],
     ) -> bool:
         try:
@@ -276,11 +342,6 @@ class JobHistory:
                 check_row = db.execute("PRAGMA quick_check(1)").fetchone()
                 if check_row != ("ok",):
                     return False
-                meta_row = db.execute(
-                    "SELECT value FROM meta WHERE key = 'allowed_roots'"
-                ).fetchone()
-                if meta_row != (allowed_fp,):
-                    return False
                 usage_row = db.execute("SELECT jobs FROM usage").fetchone()
                 count_row = db.execute("SELECT COUNT(*) FROM jobs").fetchone()
                 if (
@@ -291,38 +352,88 @@ class JobHistory:
                     return False
                 rows = db.execute(
                     "SELECT id, status, record_mtime, record_bytes, log_bytes, "
-                    "rerun_of, keep_record FROM jobs"
+                    "rerun_of, keep_record, record_token, record_sha256, "
+                    "rerun_token, indexed_ns, allowed_fp FROM jobs"
                 ).fetchall()
-                existing: dict[str, tuple[str, int, int, int, str | None, int]] = {
-                    row[0]: (row[1], row[2], row[3], row[4], row[5], row[6])
+                existing: dict[
+                    str,
+                    tuple[
+                        str,
+                        int,
+                        int,
+                        int,
+                        str | None,
+                        int,
+                        str,
+                        str,
+                        str,
+                        int,
+                        str,
+                    ],
+                ] = {
+                    row[0]: (
+                        row[1],
+                        row[2],
+                        row[3],
+                        row[4],
+                        row[5],
+                        row[6],
+                        row[7],
+                        row[8],
+                        row[9],
+                        row[10],
+                        row[11],
+                    )
                     for row in rows
                 }
+                now_ns = _time_ns()
                 removed_ids = [jid for jid in existing if jid not in disk_json]
                 changed_ids: list[str] = []
                 changed_set: set[str] = set()
-                for jid, (mtime_ns, json_size) in disk_json.items():
-                    expected_record_bytes = json_size + disk_rerun.get(jid, 0)
+                for jid, json_info in disk_json.items():
+                    rerun_info = disk_rerun.get(jid)
+                    expected_record_bytes = json_info.st_size + (
+                        rerun_info.st_size if rerun_info is not None else 0
+                    )
                     expected_log_bytes = disk_log.get(jid, 0)
                     row = existing.get(jid)
-                    if (
+                    stale = (
                         row is None
                         or row[0] not in FINISHED
-                        or row[1] != mtime_ns
+                        or row[10] != allowed_fp
+                        or row[1] != json_info.st_mtime_ns
                         or row[2] != expected_record_bytes
                         or row[3] != expected_log_bytes
+                        or row[6] != _record_stat_token(json_info)
+                        or ((rerun_info is None) != (row[8] == ""))
+                    )
+                    if not stale and row is not None and rerun_info is not None:
+                        if (
+                            _rerun_content_token(self.directory / f"{jid}.rerun")
+                            != row[8]
+                        ):
+                            stale = True
+                    if (
+                        not stale
+                        and row is not None
+                        and _needs_content_check(json_info, row[9], now_ns)
                     ):
+                        if _file_sha256(self.directory / f"{jid}.json") != row[7]:
+                            stale = True
+                    if stale:
                         changed_ids.append(jid)
                         changed_set.add(jid)
-                # If a removed rerun child used to pin its origin, re-evaluate the origin's keep_record.
+                # Any removed or changed child may have dropped or switched its
+                # rerun origin, so re-evaluate its old parent's keep_record pin.
+                recheck_origins: set[str] = set()
                 for jid in removed_ids:
-                    origin = existing[jid][4]
-                    if (
-                        origin is not None
-                        and origin in disk_json
-                        and origin not in changed_set
-                    ):
-                        changed_ids.append(origin)
-                        changed_set.add(origin)
+                    if (origin := existing[jid][4]) is not None:
+                        recheck_origins.add(origin)
+                for jid in changed_ids:
+                    if (saved := existing.get(jid)) is not None and (
+                        origin := saved[4]
+                    ) is not None:
+                        recheck_origins.add(origin)
                 for jid, row in existing.items():
                     if jid in disk_json and jid not in changed_set:
                         if row[4] is not None:
@@ -346,7 +457,20 @@ class JobHistory:
                     for jid in changed_ids:
                         if jid in existing:
                             self._delete_secondary_rows(db, jid)
-                        self._recover_and_index(db, jid)
+                        self._recover_and_index(
+                            db, jid, resolver=resolver, allowed_fp=allowed_fp
+                        )
+                    for origin in recheck_origins:
+                        if (
+                            origin in disk_json
+                            and origin not in changed_set
+                            and origin not in self._rerun_origins
+                        ):
+                            if origin in existing:
+                                self._delete_secondary_rows(db, origin)
+                            self._recover_and_index(
+                                db, origin, resolver=resolver, allowed_fp=allowed_fp
+                            )
                     if self._rerun_origins:
                         db.executemany(
                             "UPDATE jobs SET keep_record = 1 WHERE id = ?",
@@ -356,7 +480,12 @@ class JobHistory:
         except (OSError, sqlite3.Error):
             return False
 
-    def _rebuild(self, allowed_fp: str, disk_json: dict[str, tuple[int, int]]) -> None:
+    def _rebuild(
+        self,
+        allowed_fp: str,
+        resolver: PathResolver,
+        disk_json: dict[str, os.stat_result],
+    ) -> None:
         self.path.unlink(missing_ok=True)
         for suffix in (".sqlite-journal", ".sqlite-wal", ".sqlite-shm"):
             self.path.with_suffix(suffix).unlink(missing_ok=True)
@@ -370,7 +499,9 @@ class JobHistory:
                 db.execute(
                     "CREATE TABLE jobs (id TEXT PRIMARY KEY, status TEXT, summary TEXT, "
                     "detail TEXT, finished TEXT, record_mtime INTEGER, record_bytes INTEGER, "
-                    "log_bytes INTEGER, keep_record INTEGER, rerun_of TEXT)"
+                    "log_bytes INTEGER, keep_record INTEGER, rerun_of TEXT, "
+                    "record_token TEXT, record_sha256 TEXT, rerun_token TEXT, "
+                    "indexed_ns INTEGER, allowed_fp TEXT)"
                 )
                 db.execute("CREATE INDEX jobs_status ON jobs (status)")
                 db.execute(
@@ -422,7 +553,9 @@ class JobHistory:
                     "CREATE INDEX coverage_sources_job_id ON coverage_sources (job_id)"
                 )
                 for job_id in disk_json:
-                    self._recover_and_index(db, job_id)
+                    self._recover_and_index(
+                        db, job_id, resolver=resolver, allowed_fp=allowed_fp
+                    )
                 db.executemany(
                     "UPDATE jobs SET keep_record = 1 WHERE id = ?",
                     ((job_id,) for job_id in self._rerun_origins),
@@ -447,15 +580,25 @@ class JobHistory:
             self._rerun_origins.add(origin)
 
     def _index(
-        self, db: sqlite3.Connection, job: Job, results: list[LibraryResult]
+        self,
+        db: sqlite3.Connection,
+        job: Job,
+        results: list[LibraryResult],
+        *,
+        resolver: PathResolver,
+        allowed_fp: str,
     ) -> None:
         path = self.directory / f"{job.id}.json"
-        record = path.stat()
+        record = path.lstat()
+        record_sha256 = _file_sha256(path) or ""
+        indexed_ns = _time_ns()
         log = _file_stat(self.directory / f"{job.id}.log")
-        rerun = _file_stat(path.with_suffix(".rerun"))
+        rerun_path = path.with_suffix(".rerun")
+        rerun = _file_stat(rerun_path)
+        rerun_token = _rerun_content_token(rerun_path) if rerun is not None else ""
         keep_result = _keep_result(job)
-        guided_paths = source_paths(job, self._resolve) if keep_result else ()
-        coverage = coverage_receipt(job.view(full=True), self._resolve)
+        guided_paths = source_paths(job, resolver) if keep_result else ()
+        coverage = coverage_receipt(job.view(full=True), resolver)
         if coverage is not None and (
             coverage[1]["scope"] != "whole_file" or "mean_depth" not in coverage[1]
         ):
@@ -468,12 +611,14 @@ class JobHistory:
             or coverage is not None
         )
         db.execute(
-            "INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT(id) DO UPDATE SET status = excluded.status, "
             "summary = excluded.summary, detail = excluded.detail, finished = excluded.finished, "
             "record_mtime = excluded.record_mtime, record_bytes = excluded.record_bytes, "
             "log_bytes = excluded.log_bytes, keep_record = excluded.keep_record, "
-            "rerun_of = excluded.rerun_of",
+            "rerun_of = excluded.rerun_of, record_token = excluded.record_token, "
+            "record_sha256 = excluded.record_sha256, rerun_token = excluded.rerun_token, "
+            "indexed_ns = excluded.indexed_ns, allowed_fp = excluded.allowed_fp",
             (
                 job.id,
                 job.status,
@@ -485,6 +630,11 @@ class JobHistory:
                 log.st_size if log is not None else 0,
                 keep,
                 job.rerun_of,
+                _record_stat_token(record),
+                record_sha256,
+                rerun_token,
+                indexed_ns,
+                allowed_fp,
             ),
         )
         db.executemany(
@@ -1010,10 +1160,14 @@ class JobHistory:
             logging.warning(f"Could not save job {job.id}'s record: {e}")
             return False
         try:
-            results = library_results(job, self._resolve)
+            allowed_fp, resolver = self._current_scope()
+            results = library_results(job, resolver)
             with self._lock:
                 with closing(sqlite3.connect(self.path, timeout=0)) as db, db:
-                    self._index(db, job, results)
+                    self._delete_secondary_rows(db, job.id)
+                    self._index(
+                        db, job, results, resolver=resolver, allowed_fp=allowed_fp
+                    )
                 self._retry_pending_cleanups()
         except (OSError, sqlite3.Error) as e:
             logging.warning(f"Could not list job {job.id}: {e}")
