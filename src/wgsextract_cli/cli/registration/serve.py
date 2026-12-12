@@ -24,6 +24,7 @@ NEEDS = {
 
 run = command_handler("wgsextract_cli.commands.serve", "run")
 MCP_TRANSPORTS = ("stdio", "http")
+SERVE_ENGINES = ("python", "go")
 
 
 def register(
@@ -109,5 +110,11 @@ def register(
         "--openapi",
         action="store_true",
         help="Print HTTP API OpenAPI JSON and exit.",
+    )
+    parser.add_argument(
+        "--engine",
+        choices=SERVE_ENGINES,
+        default="python",
+        help="Server engine: python (default) or go (launches the wgsextractd binary).",
     )
     parser.set_defaults(func=run)

@@ -1457,6 +1457,7 @@ running ones and removes the job records, as on stdio.
 | `server_mcp_port` | `--port`, for MCP over HTTP | 0: any free port |
 | | `--allow-destructive` | off: requests that delete data are refused |
 | | `--ready-json` | off: the address is only printed to stderr and saved |
+| | `--engine python\|go` | `python`; `go` launches the `wgsextractd` binary with native jobs and library routes |
 
 Workers use the same config.toml as the server (`--config`). A request
 parameter that is left out takes its setting, as on the CLI.

@@ -1,4 +1,4 @@
-//! Launches the Node WebUI backend and owns its lifetime.
+//! Launches the WebUI backend (Node by default, or optional `wgsextractd`) and owns its lifetime.
 
 use std::{
     env, fs,
@@ -31,6 +31,107 @@ pub(crate) struct BackendLaunch<'a> {
     pub application_version: &'a str,
     pub api_token: &'a str,
     pub ui_override: Option<&'static str>,
+    /// Optional `wgsextractd` binary path; when `None`, launches the default Node backend.
+    pub daemon_path: Option<&'a Path>,
+}
+
+const DAEMON_BINARY_NAME: &str = if cfg!(windows) {
+    "wgsextractd.exe"
+} else {
+    "wgsextractd"
+};
+
+/// Searches bundled resource and sidecar locations for an optional `wgsextractd` binary.
+pub(crate) fn resolve_bundled_daemon_path(
+    repo_root: &Path,
+    current_exe: Option<&Path>,
+) -> Option<PathBuf> {
+    let mut candidates = vec![
+        repo_root.join("daemon").join(DAEMON_BINARY_NAME),
+        repo_root.join(DAEMON_BINARY_NAME),
+    ];
+    if let Some(exe_dir) = current_exe.and_then(Path::parent) {
+        candidates.push(exe_dir.join(DAEMON_BINARY_NAME));
+    }
+    candidates.into_iter().find(|path| path.is_file())
+}
+
+fn apply_backend_env(command: &mut Command, launch: &BackendLaunch<'_>, port_file: &Path) {
+    // Secrets and ports go through the environment, never argv (which other users can list).
+    command
+        .env("GFC_API_TOKEN", launch.api_token)
+        .env("GFC_PORT_FILE", port_file)
+        .env("GFC_PARENT_PID", std::process::id().to_string())
+        .env("WGSEXTRACT_GUI_APP_DATA_NAME", &launch.paths.app_data_name)
+        .env("WGSEXTRACT_GUI_APPLICATION_NAME", launch.application_name)
+        .env(
+            "WGSEXTRACT_GUI_APPLICATION_VERSION",
+            launch.application_version,
+        )
+        .env("GFC_NATIVE_PICKER_PORT", launch.picker_port.to_string())
+        .stdin(Stdio::null());
+    if let Some(ui) = launch.ui_override {
+        command.args(["--ui", ui]);
+    }
+}
+
+fn build_node_command(
+    launch: &BackendLaunch<'_>,
+    port_file: &Path,
+) -> Result<Command, Box<dyn std::error::Error>> {
+    let mut command = Command::new(&launch.paths.node_path);
+    command
+        .current_dir(child_process_path(&launch.paths.repo_root))
+        .arg(child_process_path(&launch.paths.server_script))
+        // Keep the primary desktop listener loopback-only for the Tauri webview and API token;
+        // when [remote_access] is enabled, the Node backend opens a separate all-interfaces
+        // remote listener on server.remote_port (or the next free port) and closes it on disable/shutdown.
+        .args(["--port", "0", "--host", "127.0.0.1", "--bundle"])
+        .arg(child_process_path(&launch.paths.bundle_root));
+    apply_backend_env(&mut command, launch, port_file);
+    #[cfg(target_os = "macos")]
+    command
+        .arg("--network-cost-executable")
+        .arg(env::current_exe()?);
+    Ok(command)
+}
+
+fn build_daemon_command(
+    daemon_path: &Path,
+    launch: &BackendLaunch<'_>,
+    port_file: &Path,
+) -> Command {
+    let mut command = Command::new(child_process_path(daemon_path));
+    command
+        .current_dir(child_process_path(&launch.paths.repo_root))
+        .args(["--port", "0", "--host", "127.0.0.1", "--bundle"])
+        .arg(child_process_path(&launch.paths.bundle_root))
+        .arg("--picker-port")
+        .arg(launch.picker_port.to_string())
+        .arg("--manage-job-server");
+    for (flag, rel) in [
+        ("--next-dir", "app/dist/next"),
+        ("--classic-web-dir", "app/web"),
+        ("--classic-dist-dir", "app/dist"),
+        ("--resources-dir", "resources"),
+    ] {
+        let dir = launch.paths.repo_root.join(rel);
+        if dir.is_dir() {
+            command.arg(flag).arg(child_process_path(&dir));
+        }
+    }
+    apply_backend_env(&mut command, launch, port_file);
+    command
+}
+
+fn build_backend_command(
+    launch: &BackendLaunch<'_>,
+    port_file: &Path,
+) -> Result<Command, Box<dyn std::error::Error>> {
+    match launch.daemon_path {
+        Some(daemon_path) => Ok(build_daemon_command(daemon_path, launch, port_file)),
+        None => build_node_command(launch, port_file),
+    }
 }
 
 struct BackendState {
@@ -149,34 +250,7 @@ impl BackendProcess {
             std::process::id(),
             crate::random_token(8)?
         )));
-        let mut command = Command::new(&launch.paths.node_path);
-        command
-            .current_dir(child_process_path(&launch.paths.repo_root))
-            .arg(child_process_path(&launch.paths.server_script))
-            // Keep the primary desktop listener loopback-only for the Tauri webview and API token;
-            // when [remote_access] is enabled, the Node backend opens a separate all-interfaces
-            // remote listener on server.remote_port (or the next free port) and closes it on disable/shutdown.
-            .args(["--port", "0", "--host", "127.0.0.1", "--bundle"])
-            .arg(child_process_path(&launch.paths.bundle_root))
-            // Secrets and ports go through the environment, never argv (which other users can list).
-            .env("GFC_API_TOKEN", launch.api_token)
-            .env("GFC_PORT_FILE", &port_file.0)
-            .env("GFC_PARENT_PID", std::process::id().to_string())
-            .env("WGSEXTRACT_GUI_APP_DATA_NAME", &launch.paths.app_data_name)
-            .env("WGSEXTRACT_GUI_APPLICATION_NAME", launch.application_name)
-            .env(
-                "WGSEXTRACT_GUI_APPLICATION_VERSION",
-                launch.application_version,
-            )
-            .env("GFC_NATIVE_PICKER_PORT", launch.picker_port.to_string())
-            .stdin(Stdio::null());
-        if let Some(ui) = launch.ui_override {
-            command.args(["--ui", ui]);
-        }
-        #[cfg(target_os = "macos")]
-        command
-            .arg("--network-cost-executable")
-            .arg(env::current_exe()?);
+        let mut command = build_backend_command(&launch, &port_file.0)?;
         match backend_log(launch.paths.backend_log.as_deref()) {
             Some((stdout, stderr)) => command.stdout(stdout).stderr(stderr),
             None => command.stdout(Stdio::null()).stderr(Stdio::null()),
@@ -279,6 +353,265 @@ fn request_backend_shutdown(port: u16, api_token: &str) -> bool {
         return false;
     };
     response[..count].starts_with(b"HTTP/1.1 200")
+}
+
+#[cfg(test)]
+mod command_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    struct TempDirGuard(PathBuf);
+
+    impl TempDirGuard {
+        fn new(label: &str) -> Self {
+            let dir = env::temp_dir().join(format!(
+                "gfc-backend-test-{label}-{}-{}",
+                std::process::id(),
+                crate::random_token(6).unwrap()
+            ));
+            fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn command_args(command: &Command) -> Vec<String> {
+        command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    fn command_envs(command: &Command) -> BTreeMap<String, String> {
+        command
+            .get_envs()
+            .filter_map(|(k, v)| {
+                v.map(|val| {
+                    (
+                        k.to_string_lossy().into_owned(),
+                        val.to_string_lossy().into_owned(),
+                    )
+                })
+            })
+            .collect()
+    }
+
+    fn sample_paths(repo_root: &Path) -> AppPaths {
+        AppPaths {
+            repo_root: repo_root.to_path_buf(),
+            node_path: "/opt/node/bin/node".to_string(),
+            server_script: repo_root.join("app/dist/web/src/server/main.js"),
+            bundle_root: repo_root.join("examples/EmbeddedBundle"),
+            app_data_name: "WGSExtract-gui-test".to_string(),
+            backend_log: None,
+            daemon_path: None,
+        }
+    }
+
+    #[test]
+    fn default_launch_uses_node_and_keeps_api_token_out_of_argv() {
+        let tmp = TempDirGuard::new("node-cmd");
+        let paths = sample_paths(&tmp.0);
+        let port_file = tmp.0.join("backend.port");
+        let token = "secret-desktop-token-0123456789abcdef";
+        let launch = BackendLaunch {
+            paths: &paths,
+            picker_port: 43210,
+            application_name: "WGS Extract GUI",
+            application_version: "1.2.3",
+            api_token: token,
+            ui_override: Some("next"),
+            daemon_path: None,
+        };
+
+        let command = build_backend_command(&launch, &port_file).unwrap();
+        assert_eq!(
+            command.get_program().to_string_lossy(),
+            "/opt/node/bin/node"
+        );
+        let args = command_args(&command);
+        assert_eq!(args[0], child_process_path(&paths.server_script));
+        assert!(args.windows(2).any(|w| w == ["--port", "0"]));
+        assert!(args.windows(2).any(|w| w == ["--host", "127.0.0.1"]));
+        assert!(args
+            .windows(2)
+            .any(|w| w == ["--bundle", &child_process_path(&paths.bundle_root)]));
+        assert!(args.windows(2).any(|w| w == ["--ui", "next"]));
+        assert!(!args.iter().any(|arg| arg.contains(token)));
+
+        let envs = command_envs(&command);
+        assert_eq!(envs.get("GFC_API_TOKEN").map(String::as_str), Some(token));
+        assert_eq!(
+            envs.get("GFC_PORT_FILE").map(String::as_str),
+            Some(port_file.to_string_lossy().as_ref())
+        );
+        assert_eq!(
+            envs.get("GFC_NATIVE_PICKER_PORT").map(String::as_str),
+            Some("43210")
+        );
+        assert_eq!(
+            envs.get("WGSEXTRACT_GUI_APP_DATA_NAME").map(String::as_str),
+            Some("WGSExtract-gui-test")
+        );
+        assert_eq!(
+            envs.get("WGSEXTRACT_GUI_APPLICATION_NAME")
+                .map(String::as_str),
+            Some("WGS Extract GUI")
+        );
+        assert_eq!(
+            envs.get("WGSEXTRACT_GUI_APPLICATION_VERSION")
+                .map(String::as_str),
+            Some("1.2.3")
+        );
+    }
+
+    #[test]
+    fn daemon_launch_builds_wgsextractd_argv_env_and_optional_asset_dirs() {
+        let tmp = TempDirGuard::new("daemon-cmd");
+        let next_dir = tmp.0.join("app/dist/next");
+        let classic_web_dir = tmp.0.join("app/web");
+        let resources_dir = tmp.0.join("resources");
+        fs::create_dir_all(&next_dir).unwrap();
+        fs::create_dir_all(&classic_web_dir).unwrap();
+        fs::create_dir_all(&resources_dir).unwrap();
+        // app/dist exists because app/dist/next was created; verify all four present dirs are wired.
+        let classic_dist_dir = tmp.0.join("app/dist");
+
+        let daemon_bin = tmp.0.join("daemon").join(DAEMON_BINARY_NAME);
+        let paths = sample_paths(&tmp.0);
+        let port_file = tmp.0.join("daemon.port");
+        let token = "daemon-secret-token-0123456789abcdef";
+        let launch = BackendLaunch {
+            paths: &paths,
+            picker_port: 49999,
+            application_name: "WGS Extract GUI",
+            application_version: "2.0.0",
+            api_token: token,
+            ui_override: Some("classic"),
+            daemon_path: Some(&daemon_bin),
+        };
+
+        let command = build_backend_command(&launch, &port_file).unwrap();
+        assert_eq!(
+            command.get_program().to_string_lossy(),
+            child_process_path(&daemon_bin)
+        );
+        assert_eq!(
+            command
+                .get_current_dir()
+                .map(|p| p.to_string_lossy().into_owned()),
+            Some(child_process_path(&paths.repo_root))
+        );
+
+        let args = command_args(&command);
+        assert!(!args.contains(&child_process_path(&paths.server_script)));
+        assert!(args.windows(2).any(|w| w == ["--port", "0"]));
+        assert!(args.windows(2).any(|w| w == ["--host", "127.0.0.1"]));
+        assert!(args
+            .windows(2)
+            .any(|w| w == ["--bundle", &child_process_path(&paths.bundle_root)]));
+        assert!(args.windows(2).any(|w| w == ["--picker-port", "49999"]));
+        assert!(args.iter().any(|arg| arg == "--manage-job-server"));
+        assert!(args
+            .windows(2)
+            .any(|w| w == ["--next-dir", &child_process_path(&next_dir)]));
+        assert!(args
+            .windows(2)
+            .any(|w| w == ["--classic-web-dir", &child_process_path(&classic_web_dir)]));
+        assert!(args
+            .windows(2)
+            .any(|w| w == ["--classic-dist-dir", &child_process_path(&classic_dist_dir)]));
+        assert!(args
+            .windows(2)
+            .any(|w| w == ["--resources-dir", &child_process_path(&resources_dir)]));
+        assert!(args.windows(2).any(|w| w == ["--ui", "classic"]));
+        assert!(!args.iter().any(|arg| arg.contains(token)));
+
+        let envs = command_envs(&command);
+        assert_eq!(envs.get("GFC_API_TOKEN").map(String::as_str), Some(token));
+        assert_eq!(
+            envs.get("GFC_PORT_FILE").map(String::as_str),
+            Some(port_file.to_string_lossy().as_ref())
+        );
+        assert_eq!(
+            envs.get("GFC_NATIVE_PICKER_PORT").map(String::as_str),
+            Some("49999")
+        );
+        assert_eq!(
+            envs.get("GFC_PARENT_PID").map(String::as_str),
+            Some(std::process::id().to_string().as_str())
+        );
+    }
+
+    #[test]
+    fn daemon_launch_omits_missing_asset_directories() {
+        let tmp = TempDirGuard::new("daemon-minimal");
+        let daemon_bin = tmp.0.join(DAEMON_BINARY_NAME);
+        let paths = sample_paths(&tmp.0);
+        let port_file = tmp.0.join("daemon.port");
+        let launch = BackendLaunch {
+            paths: &paths,
+            picker_port: 12345,
+            application_name: "WGS Extract GUI",
+            application_version: "2.0.0",
+            api_token: "token-0123456789abcdef0123456789abcdef",
+            ui_override: None,
+            daemon_path: Some(&daemon_bin),
+        };
+
+        let command = build_backend_command(&launch, &port_file).unwrap();
+        let args = command_args(&command);
+        for flag in [
+            "--next-dir",
+            "--classic-web-dir",
+            "--classic-dist-dir",
+            "--resources-dir",
+            "--ui",
+        ] {
+            assert!(!args.iter().any(|arg| arg == flag), "unexpected {flag}");
+        }
+    }
+
+    #[test]
+    fn resolve_bundled_daemon_path_prefers_daemon_dir_then_root_then_sidecar() {
+        let tmp = TempDirGuard::new("daemon-resolve");
+        let repo_root = tmp.0.join("resources");
+        let exe_dir = tmp.0.join("bin");
+        fs::create_dir_all(repo_root.join("daemon")).unwrap();
+        fs::create_dir_all(&exe_dir).unwrap();
+        let fake_exe = exe_dir.join("wgsextract-gui");
+
+        assert_eq!(
+            resolve_bundled_daemon_path(&repo_root, Some(&fake_exe)),
+            None
+        );
+
+        let sidecar = exe_dir.join(DAEMON_BINARY_NAME);
+        fs::write(&sidecar, b"sidecar").unwrap();
+        assert_eq!(
+            resolve_bundled_daemon_path(&repo_root, Some(&fake_exe)),
+            Some(sidecar)
+        );
+
+        let root_bin = repo_root.join(DAEMON_BINARY_NAME);
+        fs::write(&root_bin, b"root").unwrap();
+        assert_eq!(
+            resolve_bundled_daemon_path(&repo_root, Some(&fake_exe)),
+            Some(root_bin)
+        );
+
+        let bundled = repo_root.join("daemon").join(DAEMON_BINARY_NAME);
+        fs::write(&bundled, b"bundled").unwrap();
+        assert_eq!(
+            resolve_bundled_daemon_path(&repo_root, Some(&fake_exe)),
+            Some(bundled)
+        );
+    }
 }
 
 #[cfg(all(test, unix))]
