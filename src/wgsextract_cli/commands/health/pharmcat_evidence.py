@@ -3,17 +3,32 @@
 from __future__ import annotations
 
 import re
+import subprocess
 from bisect import bisect_left, bisect_right
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from wgsextract_cli.core import reference_evidence as evidence
 from wgsextract_cli.core import variant_confidence as vc
-from wgsextract_cli.core.utils import WGSExtractError, run_command
-from wgsextract_cli.core.variant_files import chromosome_rename_mapping, vcf_chromosomes
+from wgsextract_cli.core.chromosomes import strip_chr_prefix
+from wgsextract_cli.core.results import current_result, warn
+from wgsextract_cli.core.sample_ploidy import (
+    expected_chrx_ploidy,
+    normalize_sex_label,
+)
+from wgsextract_cli.core.sample_types import is_sex
+from wgsextract_cli.core.sex_inference import nonpar_interval
+from wgsextract_cli.core.utils import WGSExtractError, popen, run_command
+from wgsextract_cli.core.variant_files import (
+    chromosome_rename_mapping,
+    match_chromosome_name,
+    vcf_chromosomes,
+)
 
 from .pharmcat_alignment import AlignmentPileup, Locus
+
+_MAX_VCF_NONPAR_X_RECORDS = 200
 
 
 @dataclass
@@ -111,7 +126,12 @@ def gvcf_evidence(
         inside = positions.get(chrom, [])
         for p in inside[bisect_left(inside, first) : bisect_right(inside, last)]:
             key = (back.get(chrom, chrom), p)
-            found.ploidy[key] = len(alleles)
+            prov_ploidy = (
+                source.provenance.record_ploidy(chrom, p, p)
+                if source.provenance is not None
+                else None
+            )
+            found.ploidy[key] = prov_ploidy if prov_ploidy in (1, 2) else len(alleles)
             if depths:
                 found.depth[key] = min([*depths, found.depth.get(key, min(depths))])
             if _is_number(gq):
@@ -226,8 +246,9 @@ def _from_evidence(
         else "."
         for values in (depths, qualities)
     ]
-    ploidy = next(iter(ploidies)) if callable_reference else 2
-    gt = "/".join(("0" if callable_reference else ".") for _ in range(ploidy or 2))
+    known_ploidy = next(iter(ploidies)) if len(ploidies) == 1 else None
+    ploidy = known_ploidy or 2
+    gt = "/".join(("0" if callable_reference else ".") for _ in range(ploidy))
     return [
         target[0], target[1], ".", target[3], target[4], ".", "PASS",
         f"PGX_STATE={state}",
@@ -289,6 +310,137 @@ def _index_source_records(
     return _IndexedRecords(records, observations, calls, reference_records), output
 
 
+def _vcf_nonpar_x_sex(
+    records: Sequence[list[str]],
+    source_vcf: str | None,
+    x_length: int | None,
+) -> str | None:
+    """Infer non-PAR chrX ploidy from unambiguous VCF genotypes.
+
+    Returns ``'Male'`` when non-PAR chrX genotypes are exclusively haploid,
+    ``'Female'`` when heterozygous diploid genotypes are observed without
+    haploid calls, and ``None`` when absent, mixed, or homozygous-diploid only.
+    """
+    interval = nonpar_interval("X", x_length) if x_length is not None else None
+    if interval is None:
+        return None
+    lo, hi = interval
+    has_haploid = False
+    has_diploid_het = False
+    has_diploid_hom = False
+    seen = 0
+
+    def tally(gt: str) -> None:
+        nonlocal has_haploid, has_diploid_het, has_diploid_hom, seen
+        alleles = re.split(r"[/|]", gt)
+        if not alleles or any(a == "." or not a for a in alleles):
+            return
+        seen += 1
+        if len(alleles) == 1:
+            has_haploid = True
+        elif len(alleles) == 2:
+            if alleles[0] != alleles[1]:
+                has_diploid_het = True
+            else:
+                has_diploid_hom = True
+
+    for fields in records:
+        if strip_chr_prefix(fields[0]).upper() != "X":
+            continue
+        pos = int(fields[1])
+        if lo <= pos <= hi:
+            tally(_format(fields).get("GT", "."))
+
+    if seen == 0 and source_vcf:
+        vcf_x = match_chromosome_name("chrX", vcf_chromosomes(source_vcf))
+        if vcf_x is not None:
+            proc: subprocess.Popen[str] | None = None
+            try:
+                proc = popen(
+                    [
+                        "bcftools",
+                        "query",
+                        "-r",
+                        f"{vcf_x}:{lo}-{hi}",
+                        "-f",
+                        "[%GT]\n",
+                        source_vcf,
+                    ],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                )
+                assert proc.stdout is not None
+                for line in proc.stdout:
+                    tally(line.strip())
+                    if seen >= _MAX_VCF_NONPAR_X_RECORDS or (
+                        has_haploid and (has_diploid_het or has_diploid_hom)
+                    ):
+                        break
+            except (OSError, subprocess.SubprocessError):
+                pass
+            finally:
+                if proc is not None:
+                    if proc.stdout is not None:
+                        proc.stdout.close()
+                    if proc.poll() is None:
+                        proc.terminate()
+                    proc.wait()
+
+    if has_haploid and not has_diploid_het and not has_diploid_hom:
+        return "Male"
+    if has_diploid_het and not has_haploid:
+        return "Female"
+    return None
+
+
+def _resolve_alignment_sex(
+    alignment: AlignmentPileup,
+    records: Sequence[list[str]],
+    *,
+    source_vcf: str | None,
+    x_length: int | None,
+    sex: str | None,
+) -> str | None:
+    """Resolve sample sex for sex-dependent chrX alignment evidence."""
+    from wgsextract_cli.core.alignment.metrics import sample_sex_evidence
+    from wgsextract_cli.core.sample_context import known
+
+    if (explicit := normalize_sex_label(sex)) is not None:
+        return explicit
+
+    effective, observed, declared = sample_sex_evidence(
+        alignment.path, None, reference=alignment.reference
+    )
+    resolved = normalize_sex_label(effective)
+    if resolved is None and source_vcf is not None:
+        fact = known("sex", source_vcf)
+        if fact is not None and is_sex(fact.value):
+            resolved = normalize_sex_label(fact.value)
+    if resolved is None:
+        resolved = _vcf_nonpar_x_sex(records, source_vcf, x_length)
+
+    current_result().add_metrics(
+        effective_sex=resolved or effective,
+        declared_sex=declared,
+        observed_sex=observed.sex,
+        sex_method=observed.method,
+        sex_confidence=observed.confidence,
+    )
+    return resolved
+
+
+def _alignment_x_length(
+    alignment: AlignmentPileup, chroms: Iterable[str]
+) -> int | None:
+    for chrom in chroms:
+        if strip_chr_prefix(chrom).upper() == "X":
+            matched = match_chromosome_name(chrom, alignment.lengths)
+            if matched is not None:
+                return alignment.lengths[matched]
+    return None
+
+
 def _external_reference_evidence(
     targets: list[list[str]],
     sequence: Mapping[Locus, str],
@@ -299,6 +451,9 @@ def _external_reference_evidence(
     alignment: AlignmentPileup | None,
     gvcf: str | None,
     report: EvidenceReport | None,
+    records: Sequence[list[str]] = (),
+    source_vcf: str | None = None,
+    sex: str | None = None,
 ) -> ReferenceObservations | None:
     absent_loci: set[Locus] = set()
     if alignment is not None or gvcf is not None:
@@ -309,10 +464,46 @@ def _external_reference_evidence(
                 absent_loci.update(loci)
     reference_evidence = None
     if alignment is not None:
-        pileup = alignment.collect(absent_loci, sequence, thresholds, work)
+        x_length = _alignment_x_length(alignment, {c for c, _ in absent_loci})
+        needs_sex = any(
+            expected_chrx_ploidy(chrom, pos, x_length, None) is None
+            for chrom, pos in absent_loci
+        )
+        resolved_sex = (
+            _resolve_alignment_sex(
+                alignment,
+                records,
+                source_vcf=source_vcf,
+                x_length=x_length,
+                sex=sex,
+            )
+            if needs_sex
+            else None
+        )
+        loci_ploidy: dict[Locus, int] = {}
+        assessable_loci: set[Locus] = set()
+        withheld_chrx = False
+        for locus in absent_loci:
+            chrom, pos = locus
+            ploidy = expected_chrx_ploidy(chrom, pos, x_length, resolved_sex)
+            if ploidy is None:
+                withheld_chrx = True
+            else:
+                assessable_loci.add(locus)
+                loci_ploidy[locus] = ploidy
+        if withheld_chrx:
+            warn(
+                "pgx_chrx_sex_unknown",
+                "Sample sex could not be determined for non-PAR chrX; withholding "
+                "chrX reference evidence rather than assuming diploid ploidy. "
+                "Declare sex with `wgsextract sample set --input FILE --sex Male|Female`.",
+            )
+        pileup = alignment.collect(
+            assessable_loci, sequence, thresholds, work, loci_ploidy=loci_ploidy
+        )
         reference_evidence = ReferenceObservations(
             states={locus: state for locus, (state, _) in pileup.items()},
-            ploidy=dict.fromkeys(pileup, 2),
+            ploidy={locus: loci_ploidy[locus] for locus in pileup},
             depth={locus: depth for locus, (_, depth) in pileup.items()},
         )
     elif gvcf is not None:
@@ -450,6 +641,8 @@ def _fill_definition_records(
         gt = (
             "/".join("0" for _ in range(next(iter(ploidies))))
             if observed_reference
+            else "/".join("." for _ in range(next(iter(ploidies))))
+            if len(ploidies) == 1
             else "./."
         )
         span_info = f"PGX_STATE={state}"
@@ -541,6 +734,8 @@ def expand(
     alignment: AlignmentPileup | None = None,
     report: EvidenceReport | None = None,
     require_depth_gq: bool = True,
+    source_vcf: str | None = None,
+    sex: str | None = None,
 ) -> str:
     """Keep original support in evidence.vcf; mask unsupported reference in expanded.vcf.
 
@@ -603,6 +798,9 @@ def expand(
         alignment=alignment,
         gvcf=gvcf,
         report=report,
+        records=records,
+        source_vcf=source_vcf,
+        sex=sex,
     )
     output.extend(
         _project_reference_records(indexed, sequence, require_depth_gq=require_depth_gq)

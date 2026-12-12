@@ -23,11 +23,25 @@ from wgsextract_cli.core.online_only import indexed_fasta_read
 from wgsextract_cli.core.operation_signals import checkpoint
 from wgsextract_cli.core.pgs_inputs import check_build
 from wgsextract_cli.core.reference_evidence import Interval, Provenance, Span, State
-from wgsextract_cli.core.utils import WGSExtractError, run_command
+from wgsextract_cli.core.results import warn
+from wgsextract_cli.core.sample_context import known as known_sample_fact
+from wgsextract_cli.core.sample_ploidy import (
+    normalize_sex_label,
+    split_chrx_interval_by_par,
+)
+from wgsextract_cli.core.sample_types import is_sex
+from wgsextract_cli.core.sex_inference import coverage_windows, nonpar_interval
+from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 from wgsextract_cli.core.variant_confidence import Thresholds
 from wgsextract_cli.core.variant_files import ensure_vcf_indexed
 
-from ._io import InsertionContig, sanitize_vcf_sample
+from ._io import (
+    InsertionContig,
+    parse_region_spec,
+    reference_contig_lengths,
+    sanitize_vcf_sample,
+    write_gvcf_header,
+)
 from .diploid_codes import (
     HET_DELETION_CODES,
     INSERTION_FLAG_LOWER,
@@ -42,6 +56,7 @@ if TYPE_CHECKING:
 
 _SNV_BASES = frozenset({"A", "C", "G", "T"})
 _SNV_CODES = frozenset({"A", "C", "G", "T", "R", "Y", "S", "W", "K", "M"})
+_DFNA_HET_CHARS = frozenset("RYSWKMBDHVryswkmbdhv")
 
 
 class DfastaReferenceEvidence:
@@ -377,11 +392,134 @@ def extract_dfasta_region_vcf(
     return out_path
 
 
+def _sample_dfasta_windows(
+    seq_start1: int,
+    seq_end1: int | None,
+    clen: int,
+    chrom_kind: str,
+    ref_length: int | None,
+) -> list[tuple[int, int]]:
+    """Return 0-based contig slices inside non-PAR chrX/chrY for sex inference."""
+    if clen <= 0:
+        return []
+    full_length = ref_length if seq_end1 is not None else clen
+    interval = (
+        nonpar_interval(chrom_kind, full_length) if full_length is not None else None
+    )
+    eff_lo = seq_start1
+    eff_hi = seq_end1 if seq_end1 is not None else seq_start1 + clen - 1
+    if chrom_kind == "X":
+        if interval is None:
+            return []
+        eff_lo = max(eff_lo, interval[0])
+        eff_hi = min(eff_hi, interval[1])
+        if eff_lo > eff_hi:
+            return []
+        if eff_hi - eff_lo + 1 <= 500_000:
+            return [(eff_lo - seq_start1, eff_hi - seq_start1 + 1)]
+        windows = coverage_windows(eff_lo, eff_hi, count=20, width=25_000)
+        return [(w0 - seq_start1, w1 - seq_start1 + 1) for w0, w1 in windows]
+    if interval is not None:
+        eff_lo = max(eff_lo, interval[0])
+        eff_hi = min(eff_hi, interval[1])
+    if eff_lo > eff_hi:
+        return []
+    if eff_hi - eff_lo + 1 <= 50_000:
+        return [(eff_lo - seq_start1, eff_hi - seq_start1 + 1)]
+    windows = coverage_windows(eff_lo, eff_hi, count=5, width=10_000)
+    return [(w0 - seq_start1, w1 - seq_start1 + 1) for w0, w1 in windows]
+
+
+def _ref_length_for(
+    raw_chrom: str, ref_lengths: Mapping[str, int] | None
+) -> int | None:
+    if not ref_lengths:
+        return None
+    matched = match_chromosome_name(raw_chrom, list(ref_lengths))
+    return ref_lengths[matched] if matched is not None else None
+
+
+def resolve_dfasta_sex(
+    dfna_path: str | Path,
+    *,
+    sex: str | None = None,
+    ref_lengths: Mapping[str, int] | None = None,
+) -> str | None:
+    """Resolve sample sex (``'Male'``, ``'Female'``, or ``None``) for a ``.dfna``.
+
+    Checks, in order: explicit ``sex`` override, sample workspace override,
+    ``[sex=...]`` header metadata, fast non-PAR chrY callability and non-PAR
+    chrX heterozygosity sampling, and finally workspace-detected sex.
+    """
+    if sex is not None:
+        normalized = normalize_sex_label(sex)
+        if normalized is None:
+            raise UsageError(
+                f"Unsupported sex value: {sex!r}. Expected Male or Female."
+            )
+        return normalized
+
+    fact = known_sample_fact("sex", dfna_path)
+    if fact is not None and fact.source == "override" and is_sex(fact.value):
+        return normalize_sex_label(fact.value)
+
+    y_slices: list[str] = []
+    x_slices: list[str] = []
+    with DiploidFastaReader(dfna_path) as reader:
+        header_sex = normalize_sex_label(reader.metadata.get("sex"))
+        if header_sex is not None:
+            return header_sex
+        if reader.indexed:
+            for name, entry in reader.main_contigs.items():
+                raw_chrom, seq_start1, seq_end1 = parse_region_spec(name, strict=False)
+                key = strip_chr_prefix(raw_chrom).upper()
+                if key not in {"X", "Y"}:
+                    continue
+                ref_len = _ref_length_for(raw_chrom, ref_lengths)
+                for s0, e0 in _sample_dfasta_windows(
+                    seq_start1, seq_end1, entry.length, key, ref_len
+                ):
+                    piece = reader.fetch_raw_slice(entry, s0, e0)
+                    (x_slices if key == "X" else y_slices).append(piece)
+        else:
+            for header, seq, _ins in reader.iter_contigs():
+                raw_chrom, seq_start1, seq_end1 = parse_region_spec(
+                    header.name, strict=False
+                )
+                key = strip_chr_prefix(raw_chrom).upper()
+                if key not in {"X", "Y"}:
+                    continue
+                ref_len = _ref_length_for(raw_chrom, ref_lengths)
+                for s0, e0 in _sample_dfasta_windows(
+                    seq_start1, seq_end1, len(seq), key, ref_len
+                ):
+                    (x_slices if key == "X" else y_slices).append(seq[s0:e0])
+
+    y_called = sum(len(s) - s.upper().count("N") for s in y_slices)
+    y_total = sum(len(s) for s in y_slices)
+    y_call_frac = (y_called / y_total) if y_total > 0 else 0.0
+    x_called = sum(len(s) - s.upper().count("N") for s in x_slices)
+    x_het = sum(sum(1 for ch in s if ch in _DFNA_HET_CHARS) for s in x_slices)
+    x_het_rate = (x_het / x_called) if x_called > 0 else None
+
+    has_y = y_called >= 20 and y_call_frac >= 0.05
+    has_x_het = x_called >= 20 and x_het_rate is not None and x_het_rate >= 0.0002
+    if has_y and not has_x_het:
+        return "Male"
+    if has_x_het and not has_y:
+        return "Female"
+    if fact is not None and is_sex(fact.value):
+        return normalize_sex_label(fact.value)
+    return None
+
+
 def extract_dfasta_pgx_gvcf(
     dfna_path: str | Path,
     ref_fasta: str | Path,
     regions_bed: str | Path,
     out_vcf_gz: str | Path,
+    *,
+    sex: str | None = None,
 ) -> tuple[Path, str]:
     """Convert PharmCAT BED intervals of a ``.dfna`` into an indexed single-sample gVCF."""
     ref_p = Path(ref_fasta)
@@ -392,7 +530,8 @@ def extract_dfasta_pgx_gvcf(
         with indexed_fasta_read(ref_p):
             build_fasta_indexes(ref_p)
 
-    regions: list[str] = []
+    ref_lengths = reference_contig_lengths(str(ref_p))
+    segments: list[tuple[str, int, int, bool | None]] = []
     with open(regions_bed, encoding="utf-8") as fh:
         for line in fh:
             if not line.strip() or line.startswith(("#", "track", "browser")):
@@ -401,19 +540,49 @@ def extract_dfasta_pgx_gvcf(
             if len(parts) < 3:
                 continue
             chrom, start0, end1 = parts[0], int(parts[1]), int(parts[2])
-            regions.append(f"{chrom}:{start0 + 1}-{end1}")
-    if not regions:
+            x_len = _ref_length_for(chrom, ref_lengths)
+            for seg_start1, seg_end1, is_nonpar in split_chrx_interval_by_par(
+                chrom, start0 + 1, end1, x_len
+            ):
+                segments.append((chrom, seg_start1, seg_end1, is_nonpar))
+    if not segments:
         raise WGSExtractError(f"No regions found in {regions_bed}.")
+
+    needs_sex = any(is_nonpar is not False for _, _, _, is_nonpar in segments)
+    resolved_sex = (
+        resolve_dfasta_sex(dfna_path, sex=sex, ref_lengths=ref_lengths)
+        if needs_sex
+        else None
+    )
 
     with DiploidFastaReader(dfna_path) as reader:
         sample_name = sanitize_vcf_sample(reader.sample)
 
     out_path = Path(out_vcf_gz)
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    withheld_chrx = False
     with tempfile.TemporaryDirectory(dir=out_path.parent, prefix=".dfasta_pgx_") as tmp:
         work = Path(tmp)
         part_vcfs: list[Path] = []
-        for idx, reg in enumerate(regions):
+        for idx, (chrom, seg_start1, seg_end1, is_nonpar) in enumerate(segments):
+            if is_nonpar is True:
+                if resolved_sex == "Male":
+                    haploid_contigs: set[str] | None = {chrom}
+                elif resolved_sex == "Female":
+                    haploid_contigs = None
+                else:
+                    withheld_chrx = True
+                    continue
+            elif is_nonpar is None:
+                if resolved_sex == "Female":
+                    haploid_contigs = None
+                else:
+                    withheld_chrx = True
+                    continue
+            else:
+                haploid_contigs = None
+
+            reg = f"{chrom}:{seg_start1}-{seg_end1}"
             raw_gvcf = work / f"reg_{idx}.g.vcf"
             with raw_gvcf.open("w", encoding="utf-8", newline="\n") as stream:
                 diploid_fasta_to_gvcf(
@@ -422,6 +591,7 @@ def extract_dfasta_pgx_gvcf(
                     stream,
                     sample=sample_name,
                     region=reg,
+                    haploid_contigs=haploid_contigs,
                     verify_md5=False,
                 )
             part_gz = work / f"reg_{idx}.g.vcf.gz"
@@ -429,7 +599,22 @@ def extract_dfasta_pgx_gvcf(
             ensure_vcf_indexed(str(part_gz))
             part_vcfs.append(part_gz)
 
-        if len(part_vcfs) == 1:
+        if withheld_chrx:
+            warn(
+                "pgx_chrx_sex_unknown",
+                "Sample sex could not be determined for non-PAR chrX; withholding "
+                "chrX reference evidence rather than assuming diploid ploidy. "
+                "Declare sex with `wgsextract sample set --input FILE --sex Male|Female`.",
+            )
+
+        if not part_vcfs:
+            empty_gvcf = work / "empty.g.vcf"
+            with empty_gvcf.open("w", encoding="utf-8", newline="\n") as stream:
+                write_gvcf_header(stream, str(dfna_path), ref_lengths, sample_name)
+            run_command(
+                ["bcftools", "view", "-Oz", "-o", str(out_path), str(empty_gvcf)]
+            )
+        elif len(part_vcfs) == 1:
             run_command(
                 ["bcftools", "view", "-Oz", "-o", str(out_path), str(part_vcfs[0])]
             )

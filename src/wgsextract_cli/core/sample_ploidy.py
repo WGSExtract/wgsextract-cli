@@ -15,6 +15,7 @@ from wgsextract_cli.core.alignment.metadata import read_group_samples
 from wgsextract_cli.core.builds import ploidy_preset
 from wgsextract_cli.core.chromosomes import strip_chr_prefix
 from wgsextract_cli.core.sample_types import is_sex
+from wgsextract_cli.core.sex_inference import nonpar_bounds
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 
 
@@ -280,3 +281,88 @@ def sex_samples_args(
         yield [option, f.name]
     finally:
         Path(f.name).unlink(missing_ok=True)
+
+
+_SEX_LABELS = {
+    "male": "Male",
+    "m": "Male",
+    "xy": "Male",
+    "female": "Female",
+    "f": "Female",
+    "xx": "Female",
+}
+
+
+def normalize_sex_label(value: str | None) -> str | None:
+    """Normalize a sex declaration to ``'Male'``, ``'Female'``, or ``None``."""
+    if value is None:
+        return None
+    return _SEX_LABELS.get(value.strip().lower())
+
+
+def expected_chrx_ploidy(
+    chrom: str,
+    pos: int,
+    x_length: int | None,
+    sex: str | None,
+) -> int | None:
+    """Expected ploidy at 1-based ``(chrom, pos)`` with PAR-aware chrX handling.
+
+    Returns ``2`` for autosomes, female chrX, and known GRCh37/GRCh38/T2T
+    PAR1/PAR2 loci; ``1`` for male non-PAR chrX and mitochondrial contigs;
+    ``0`` for female chrY; and ``None`` whenever sex or PAR boundaries are
+    unknown on a sex-dependent locus (never silently assuming diploid on
+    non-PAR chrX).
+    """
+    key = strip_chr_prefix(chrom).upper()
+    norm_sex = normalize_sex_label(sex)
+    if key in {"M", "MT"}:
+        return 1
+    if key == "Y":
+        if norm_sex == "Male":
+            return 1
+        if norm_sex == "Female":
+            return 0
+        return None
+    if key != "X":
+        return 2
+    if norm_sex == "Female":
+        return 2
+    bounds = nonpar_bounds("X", x_length) if x_length is not None else None
+    if bounds is None:
+        return None
+    start0, end0 = bounds
+    if pos <= start0 or pos > end0:
+        return 2
+    return 1 if norm_sex == "Male" else None
+
+
+def split_chrx_interval_by_par(
+    chrom: str,
+    start1: int,
+    end1: int,
+    x_length: int | None,
+) -> list[tuple[int, int, bool | None]]:
+    """Split a 1-based inclusive interval into PAR vs non-PAR segments.
+
+    Each item is ``(seg_start1, seg_end1, is_nonpar)`` where ``is_nonpar`` is:
+    - ``False`` for autosomes or known chrX PAR1/PAR2 intervals,
+    - ``True`` for known chrX non-PAR intervals,
+    - ``None`` for chrX when ``x_length`` has no known PAR boundaries.
+    """
+    if strip_chr_prefix(chrom).upper() != "X":
+        return [(start1, end1, False)]
+    bounds = nonpar_bounds("X", x_length) if x_length is not None else None
+    if bounds is None:
+        return [(start1, end1, None)]
+    nonpar_start1, nonpar_end1 = bounds[0] + 1, bounds[1]
+    segments: list[tuple[int, int, bool | None]] = []
+    if start1 < nonpar_start1:
+        segments.append((start1, min(end1, nonpar_start1 - 1), False))
+    mid_lo = max(start1, nonpar_start1)
+    mid_hi = min(end1, nonpar_end1)
+    if mid_lo <= mid_hi:
+        segments.append((mid_lo, mid_hi, True))
+    if end1 > nonpar_end1:
+        segments.append((max(start1, nonpar_end1 + 1), end1, False))
+    return segments

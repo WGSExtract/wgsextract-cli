@@ -118,6 +118,8 @@ class AlignmentPileup:
         sequence: Mapping[Locus, str],
         thresholds: Thresholds,
         work: str,
+        *,
+        loci_ploidy: Mapping[Locus, int] | None = None,
     ) -> dict[Locus, tuple[evidence.State, int]]:
         """Read only absent definition bases; return point evidence in PharmCAT names."""
         if not loci:
@@ -207,8 +209,12 @@ class AlignmentPileup:
                 raise WGSExtractError(
                     f"Alignment FASTA and PharmCAT FASTA disagree at {locus[0]}:{locus[1]}."
                 )
+            ploidy = loci_ploidy.get(locus, 2) if loci_ploidy is not None else 2
             found[locus] = _point_evidence(
-                fields, thresholds, blocked=(fields[0], int(fields[1])) in vetoes
+                fields,
+                thresholds,
+                blocked=(fields[0], int(fields[1])) in vetoes,
+                ploidy=ploidy,
             )
         for aligned_locus, locus in wanted.items():
             state = (
@@ -266,7 +272,11 @@ def _write_regions(regions: Path, loci: Set[Locus]) -> None:
 
 
 def _point_evidence(
-    fields: list[str], thresholds: Thresholds, *, blocked: bool
+    fields: list[str],
+    thresholds: Thresholds,
+    *,
+    blocked: bool,
+    ploidy: int = 2,
 ) -> tuple[evidence.State, int]:
     values = dict(zip(fields[8].split(":"), fields[9].split(":"), strict=False))
     dp = values.get("DP", ".")
@@ -278,5 +288,9 @@ def _point_evidence(
         or (depth and (not ad[0].isdecimal() or int(ad[0]) != depth))
     ):
         return evidence.State.NO_CALL, depth
-    point = [*fields[:4], ".", ".", "PASS", ".", "GT:DP", f"0/0:{depth}"]
-    return evidence.record_state(point, evidence.DEPTH_ONLY, thresholds), depth
+    gt = "/".join("0" for _ in range(ploidy))
+    point = [*fields[:4], ".", ".", "PASS", ".", "GT:DP", f"{gt}:{depth}"]
+    return (
+        evidence.record_state(point, evidence.DEPTH_ONLY, thresholds, ploidy=ploidy),
+        depth,
+    )

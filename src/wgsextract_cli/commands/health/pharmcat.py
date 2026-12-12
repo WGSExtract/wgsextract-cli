@@ -118,6 +118,7 @@ def prepare_input(
     alignment: AlignmentPileup | None = None,
     evidence_report: EvidenceReport | None = None,
     require_depth_gq: bool = True,
+    sex: str | None = None,
 ) -> str:
     """Subset and rename the input, expand reference evidence, and keep only GT."""
     regions = str(Path(directory, "pharmcat_regions.bed"))
@@ -166,6 +167,8 @@ def prepare_input(
         alignment=alignment,
         report=evidence_report,
         require_depth_gq=require_depth_gq,
+        source_vcf=input_vcf,
+        sex=sex,
     )
     # GATK/DRAGEN gVCFs keep ##GVCFBlock lines after expansion, and PharmCAT's
     # pipeline refuses any VCF that has them as a gVCF.
