@@ -41,8 +41,9 @@ export function hiddenRowTags(control: ControlSpec, checked: boolean | undefined
 export function renderLibraryList(control: ControlSpec, context: CommandContext, location: ManifestLocation, invocations: ActionInvocations = new Map()) {
     const listed = withoutRemovedRows(control, modeRows(control, state.manifest, state.uiMode));
     const key = `control:${control.id}`;
-    const hiddenTags = hiddenRowTags(control, state.libraryHideRows.get(key));
-    const hide = control.hideRows as { label?: unknown } | undefined;
+    const hide = control.hideRows as { label?: unknown; tooltip?: unknown; advancedOnly?: boolean } | undefined;
+    const showHide = Boolean(listed.length && hide && typeof hide.label === "string" && isShownInUIMode(hide, state.uiMode));
+    const hiddenTags = showHide ? hiddenRowTags(control, state.libraryHideRows.get(key)) : [];
     const columns = (control.columns ?? []).filter((column) => isShownInUIMode(column, state.uiMode));
     const sort = state.librarySorts.get(key);
     const rows = sortedRows(listed.filter((row) => !(row.tags ?? []).some((tag) => hiddenTags.includes(String(tag.id ?? "")))), columns, sort);
@@ -78,8 +79,8 @@ export function renderLibraryList(control: ControlSpec, context: CommandContext,
               aria-label="${escapeAttribute(state.labels.libraryFilterLabel)}">
           ${renderDefaultSortButton(key, sort)}`
         : ""}
-        ${listed.length && hide && typeof hide.label === "string"
-        ? `<label class="library-hide-rows"><input type="checkbox" data-library-hide-rows="${escapeAttribute(key)}" ${hiddenTags.length ? "checked" : ""}> ${escapeHTML(hide.label)}</label>`
+        ${showHide
+        ? `<label class="library-hide-rows"><input type="checkbox" data-library-hide-rows="${escapeAttribute(key)}" ${hiddenTags.length ? "checked" : ""}> ${escapeHTML(String(hide?.label ?? ""))}${typeof hide?.tooltip === "string" ? renderTooltip(hide.tooltip) : ""}</label>`
         : ""}
       </div>
       ${listed.length

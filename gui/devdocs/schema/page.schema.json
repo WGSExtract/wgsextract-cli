@@ -156,8 +156,10 @@
           "description": "libraryList: a checkbox beside the filter that hides rows carrying any of these tag ids.",
           "properties": {
             "label": { "type": "string" },
+            "tooltip": { "type": "string", "description": "Optional help tooltip shown beside the hide checkbox." },
             "tags": { "type": "array", "items": { "type": "string" } },
-            "checked": { "type": "boolean", "default": true, "description": "Whether the checkbox starts checked." }
+            "checked": { "type": "boolean", "default": true, "description": "Whether the checkbox starts checked." },
+            "advancedOnly": { "type": "boolean", "default": false, "description": "Show and apply this hide checkbox only in Advanced mode." }
           }
         },
         "selectable": {

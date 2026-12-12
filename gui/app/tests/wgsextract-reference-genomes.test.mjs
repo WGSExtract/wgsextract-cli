@@ -131,3 +131,34 @@ test("Reference Genomes shows Y PAR masked/unmasked tags when y_par_masked is re
     ]);
     assert.deepEqual(payload.items[2].tags, []);
 });
+
+test("Reference Genomes tags -Alt rows and configures hideRows to hide alt-site versions", async () => {
+    const rows = (await items(catalog)).items;
+    assert.deepEqual(rows[0].tags, [{ id: "recommended", title: "Recommended", style: "primary" }]);
+    assert.deepEqual(rows[1].tags, [
+        { id: "recommended", title: "Recommended", style: "primary" },
+        { id: "alt-site", title: "Alt site", style: "secondary" },
+    ]);
+
+    const { readFile } = await import("node:fs/promises");
+    const page = JSON.parse(
+        await readFile(new URL("../../examples/WGSExtract/pages/reference-genomes.json", import.meta.url), "utf8")
+    );
+    const control = page.sections.flatMap((section) => section.controls).find((entry) => entry.id === "reference_genomes");
+    assert.deepEqual(control.hideRows, {
+        label: "controls.library.genome-management.reference_genomes.hideRows.label",
+        tooltip: "controls.library.genome-management.reference_genomes.hideRows.tooltip",
+        tags: ["alt-site"],
+        checked: true,
+        advancedOnly: true,
+    });
+    const schema = JSON.parse(
+        await readFile(new URL("../../devdocs/schema/page.schema.json", import.meta.url), "utf8")
+    );
+    const hideProps = schema.$defs.control.properties.hideRows.properties;
+    for (const key of Object.keys(control.hideRows)) {
+        assert.ok(key in hideProps, `page.schema.json hideRows missing property ${key}`);
+    }
+    assert.equal(hideProps.tooltip.type, "string");
+    assert.equal(hideProps.advancedOnly.type, "boolean");
+});
