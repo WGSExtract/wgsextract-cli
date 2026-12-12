@@ -1724,8 +1724,11 @@ found 52 observed test-file failures across 215 retained receipts. Decisive,
 symbol, tight and wide each included 48, with no unique hits; the legacy safety
 net included all 52. The line arm had no eligible comparisons. Hosted PRs no
 longer recompute those advisory sets or run the advisory import probe. Nightly
-no longer exports or scores an advisory line map. The offline tools remain
-available for historical comparisons. Shared reporting and line-map steps cost
+no longer exports or scores an advisory line map. The retired offline
+comparison tools have since been removed from `scripts/`; check out a
+pre-removal revision in Git history (before
+[CI sprawl pruning (#2654)](https://github.com/WGSExtract/wgsextract-cli/issues/2654))
+if you need historical offline comparisons. Shared reporting and line-map steps cost
 about 117 runner-minutes in the post-cutover sample; savings will be lower
 because the receipt remains. No gating coverage is removed.
 
