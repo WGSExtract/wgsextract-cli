@@ -4,16 +4,19 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"hash/crc32"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 )
@@ -37,10 +40,39 @@ var (
 	ErrHeaderLimit = errors.New("header read exceeded byte budget")
 	// ErrUnrecognizedFormat indicates the file did not match BAM, CRAM, VCF, or FASTQ.
 	ErrUnrecognizedFormat = errors.New("unrecognized HTS format")
+	// ErrOnlineOnly indicates the file is an online-only cloud placeholder that
+	// must not be opened or recalled without user consent.
+	ErrOnlineOnly = errors.New("file is online-only")
 
 	vcfContigIDRe  = regexp.MustCompile(`ID=([^,>]+)`)
 	vcfContigLenRe = regexp.MustCompile(`length=(\d+)`)
+
+	sniffHooksMu    sync.RWMutex
+	checkOnlineOnly = dataless.IsOnlineOnlyPath
+	openFileForRead = os.Open
 )
+
+func setSniffHooksForTest(
+	check func(ctx context.Context, path string) (bool, error),
+	openFn func(path string) (*os.File, error),
+) func() {
+	sniffHooksMu.Lock()
+	prevCheck := checkOnlineOnly
+	prevOpen := openFileForRead
+	if check != nil {
+		checkOnlineOnly = check
+	}
+	if openFn != nil {
+		openFileForRead = openFn
+	}
+	sniffHooksMu.Unlock()
+	return func() {
+		sniffHooksMu.Lock()
+		checkOnlineOnly = prevCheck
+		openFileForRead = prevOpen
+		sniffHooksMu.Unlock()
+	}
+}
 
 // HeaderInfo summarizes header facts extracted in pure Go with zero cgo / zero pysam.
 type HeaderInfo struct {
@@ -55,13 +87,27 @@ type HeaderInfo struct {
 	FASTQReadLength int              `json:"fastqReadLength,omitempty"`
 }
 
-// SniffFile opens path and sniffs its HTS format and header facts inside
-// dataless.WithoutMaterialization so inspecting a cloud placeholder on macOS
-// cannot trigger an unintended download.
+// SniffFile checks platform cloud-offline metadata before opening path and sniffs
+// its HTS format and header facts inside dataless.WithoutMaterialization so
+// inspecting an online-only placeholder on Windows or macOS cannot trigger an
+// unintended download.
 func SniffFile(path string) (*HeaderInfo, error) {
+	sniffHooksMu.RLock()
+	checkFn := checkOnlineOnly
+	openFn := openFileForRead
+	sniffHooksMu.RUnlock()
+
+	onlineOnly, err := checkFn(context.Background(), path)
+	if err != nil {
+		return nil, fmt.Errorf("check online-only status for %q: %w", path, err)
+	}
+	if onlineOnly {
+		return nil, fmt.Errorf("%w: make %s available on this device first", ErrOnlineOnly, filepath.Base(path))
+	}
+
 	var info *HeaderInfo
-	err := dataless.WithoutMaterialization(func() error {
-		f, err := os.Open(path)
+	err = dataless.WithoutMaterialization(func() error {
+		f, err := openFn(path)
 		if err != nil {
 			return err
 		}

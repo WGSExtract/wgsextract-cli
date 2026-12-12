@@ -3,6 +3,7 @@ package hts
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
@@ -224,4 +225,87 @@ func TestSniffGzipDecompressedBudgetEnforcedBeforeAllocation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSniffFileRefusesOnlineOnlyWithoutOpeningBody(t *testing.T) {
+	dir := t.TempDir()
+	vcfPath := filepath.Join(dir, "cloud.vcf")
+	vcfContent := "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=1000>\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n"
+	if err := os.WriteFile(vcfPath, []byte(vcfContent), 0o600); err != nil {
+		t.Fatalf("write temp vcf: %v", err)
+	}
+
+	t.Run("online_only_refused_before_open", func(t *testing.T) {
+		openCalls := 0
+		var checkedPath string
+		restore := setSniffHooksForTest(
+			func(_ context.Context, p string) (bool, error) {
+				checkedPath = p
+				return true, nil
+			},
+			func(p string) (*os.File, error) {
+				openCalls++
+				return os.Open(p)
+			},
+		)
+		defer restore()
+
+		info, err := SniffFile(vcfPath)
+		if !errors.Is(err, ErrOnlineOnly) {
+			t.Fatalf("expected ErrOnlineOnly, got info=%+v err=%v", info, err)
+		}
+		if checkedPath != vcfPath {
+			t.Fatalf("IsOnlineOnlyPath checked %q, want %q", checkedPath, vcfPath)
+		}
+		if openCalls != 0 {
+			t.Fatalf("file body was opened %d times for online-only placeholder; want 0", openCalls)
+		}
+	})
+
+	t.Run("metadata_probe_error_refused_before_open", func(t *testing.T) {
+		openCalls := 0
+		probeErr := errors.New("cloud metadata probe failed")
+		restore := setSniffHooksForTest(
+			func(_ context.Context, _ string) (bool, error) {
+				return false, probeErr
+			},
+			func(p string) (*os.File, error) {
+				openCalls++
+				return os.Open(p)
+			},
+		)
+		defer restore()
+
+		if _, err := SniffFile(vcfPath); !errors.Is(err, probeErr) {
+			t.Fatalf("expected probeErr, got %v", err)
+		}
+		if openCalls != 0 {
+			t.Fatalf("file body was opened %d times after probe error; want 0", openCalls)
+		}
+	})
+
+	t.Run("local_file_opens_and_sniffs", func(t *testing.T) {
+		openCalls := 0
+		restore := setSniffHooksForTest(
+			func(_ context.Context, _ string) (bool, error) {
+				return false, nil
+			},
+			func(p string) (*os.File, error) {
+				openCalls++
+				return os.Open(p)
+			},
+		)
+		defer restore()
+
+		info, err := SniffFile(vcfPath)
+		if err != nil {
+			t.Fatalf("SniffFile local vcf: %v", err)
+		}
+		if openCalls != 1 {
+			t.Fatalf("expected 1 open call for local file, got %d", openCalls)
+		}
+		if info.Format != FormatVCF || info.Contigs["chr1"] != 1000 {
+			t.Fatalf("unexpected local vcf info: %+v", info)
+		}
+	})
 }

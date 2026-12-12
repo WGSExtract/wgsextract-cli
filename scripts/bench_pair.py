@@ -27,6 +27,7 @@ import argparse
 import json
 import os
 import shutil
+import signal
 import statistics
 import subprocess
 import sys
@@ -39,6 +40,8 @@ from pathlib import Path
 from typing import Literal
 
 Side = Literal["A", "B"]
+
+_TERM_GRACE_SECONDS = 2.0
 
 # Executed inside `agent-coord run -- ...` so lease queue wait time is excluded
 # from the reported wall-clock duration.
@@ -153,6 +156,128 @@ def _parse_env(entries: list[str]) -> dict[str, str]:
     return env
 
 
+def _terminate_process_tree(
+    proc: subprocess.Popen[str], *, grace_seconds: float | None = None
+) -> None:
+    """Terminate and reap ``proc`` and every descendant in its process tree."""
+    grace = _TERM_GRACE_SECONDS if grace_seconds is None else grace_seconds
+    try:
+        if sys.platform == "win32":
+            try:
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=False,
+                    timeout=10,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+        else:
+            pgid = proc.pid
+            try:
+                os.killpg(pgid, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError):
+                pass
+            deadline = time.monotonic() + grace
+            try:
+                while time.monotonic() < deadline:
+                    if proc.poll() is not None:
+                        try:
+                            os.killpg(pgid, 0)
+                        except (ProcessLookupError, PermissionError):
+                            break
+                    time.sleep(0.025)
+            finally:
+                needs_kill = proc.poll() is None
+                if not needs_kill:
+                    try:
+                        os.killpg(pgid, 0)
+                        needs_kill = True
+                    except (ProcessLookupError, PermissionError):
+                        needs_kill = False
+                if needs_kill:
+                    try:
+                        os.killpg(pgid, signal.SIGKILL)
+                    except (ProcessLookupError, PermissionError):
+                        pass
+                    kill_deadline = time.monotonic() + 2.0
+                    while time.monotonic() < kill_deadline:
+                        try:
+                            os.killpg(pgid, 0)
+                        except (ProcessLookupError, PermissionError):
+                            break
+                        time.sleep(0.01)
+    finally:
+        for stream in (proc.stdout, proc.stderr):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+        try:
+            proc.wait(timeout=5.0)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+
+def _run_managed(
+    cmd: str | list[str],
+    *,
+    shell: bool,
+    cwd: Path,
+    env: dict[str, str],
+    timeout: float | None,
+    verbose: bool,
+) -> subprocess.CompletedProcess[str]:
+    """Run ``cmd`` in its own process group and kill+reap the tree on abort."""
+    stdout_target = None if verbose else subprocess.PIPE
+    stderr_target = None if verbose else subprocess.PIPE
+    if sys.platform == "win32":
+        proc = subprocess.Popen(
+            cmd,
+            shell=shell,
+            cwd=cwd,
+            env=env,
+            stdout=stdout_target,
+            stderr=stderr_target,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
+        )
+    else:
+        proc = subprocess.Popen(
+            cmd,
+            shell=shell,
+            cwd=cwd,
+            env=env,
+            stdout=stdout_target,
+            stderr=stderr_target,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            start_new_session=True,
+        )
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except BaseException:
+        # Terminate and reap the entire process tree on TimeoutExpired,
+        # KeyboardInterrupt, or any other abort before re-raising.
+        _terminate_process_tree(proc)
+        raise
+    return subprocess.CompletedProcess(
+        args=cmd,
+        returncode=proc.returncode,
+        stdout=stdout,
+        stderr=stderr,
+    )
+
+
 def _measure_once(
     cmd: str,
     *,
@@ -167,9 +292,6 @@ def _measure_once(
     timing_dir: Path,
     verbose: bool,
 ) -> float:
-    stdout_target = None if verbose else subprocess.PIPE
-    stderr_target = None if verbose else subprocess.PIPE
-
     if lease:
         timing_file = timing_dir / f"timing-{time.time_ns()}.txt"
         argv = [
@@ -189,17 +311,13 @@ def _measure_once(
             str(timing_file),
             cmd,
         ]
-        proc = subprocess.run(
+        proc = _run_managed(
             argv,
+            shell=False,
             cwd=cwd,
             env=env,
             timeout=timeout,
-            stdout=stdout_target,
-            stderr=stderr_target,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
+            verbose=verbose,
         )
         if proc.returncode != 0:
             detail = ""
@@ -216,18 +334,13 @@ def _measure_once(
         return float(timing_file.read_text(encoding="utf-8").strip())
 
     started = time.perf_counter()
-    proc = subprocess.run(
+    proc = _run_managed(
         cmd,
         shell=True,
         cwd=cwd,
         env=env,
         timeout=timeout,
-        stdout=stdout_target,
-        stderr=stderr_target,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
+        verbose=verbose,
     )
     elapsed = time.perf_counter() - started
     if proc.returncode != 0:

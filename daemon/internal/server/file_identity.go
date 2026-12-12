@@ -298,6 +298,8 @@ func mapConfinedError(err error) error {
 		return nil
 	case errors.Is(err, confined.ErrFileBusy):
 		return errFileBusy
+	case errors.Is(err, confined.ErrOnlineOnly):
+		return errFileOnlineOnly
 	case errors.Is(err, confined.ErrNotRegular):
 		return errNotRegularFile
 	case errors.Is(err, os.ErrNotExist):

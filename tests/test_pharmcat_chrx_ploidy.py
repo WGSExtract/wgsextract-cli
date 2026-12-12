@@ -814,6 +814,51 @@ def test_2633_dfasta_uncalled_ref_sparse_y_and_conflicting_sex_headers(
     SampleWorkspace(ref_filled_ws).set_overrides({"sex": "Male"}, file=ref_filled)
     assert resolve_dfasta_sex(ref_filled) == "Male"
 
+    # 1b. A persisted v7 detected Male fact on an [uncalled=ref] dFASTA must be invalidated
+    # after bumping the sex detector to v8, so neither file_sex(), resolve_dfasta_sex(), nor
+    # PharmCAT uses the stale Male classification.
+    from wgsextract_cli.core import sample_workspace
+    from wgsextract_cli.core.quick_sex import file_sex
+
+    assert sample_workspace.FACTS["sex"].version == 8
+    v7_ws = tmp_path / "v7_uncalled_ref_ws"
+    v7_ws.mkdir()
+    (v7_ws / "genome-config.toml").write_text("", encoding="utf-8")
+    v7_dfna = _write_full_grch38_dfna(
+        v7_ws / "ref_filled_v7.dfna.gz",
+        sample="REF_FILLED_V7",
+        x_fill=b"A",
+        y_fill=b"A",
+        extra_tags=("[uncalled=ref]",),
+    )
+    fp = sample_workspace.file_fingerprint(v7_dfna)
+    assert fp is not None
+    (v7_ws / sample_workspace.WORKSPACE_FILE).write_text(
+        f'schema = "{sample_workspace.SCHEMA_ID}"\n'
+        f'[detected."{v7_dfna.name}"]\n'
+        f'fingerprint = "{fp}"\n'
+        f'[detected."{v7_dfna.name}".sex]\n'
+        'value = "Male"\n'
+        'method = "chrX/chrY consensus calls"\n'
+        'confidence = "medium"\n'
+        "version = 7\n"
+        'by = "wgsextract 0.1"\n'
+        'at = "2026-01-01T00:00:00+00:00"\n',
+        encoding="utf-8",
+    )
+    assert SampleWorkspace(v7_ws).detected("sex", v7_dfna) is None
+    assert file_sex(v7_dfna)[0].value == "Unknown"
+    assert resolve_dfasta_sex(v7_dfna) is None
+    res_v7 = api.health.pgx(
+        api.HealthPgxParams(
+            vcf_input=v7_dfna,
+            pharmcat_dir=release,
+            outdir=tmp_path / "out_ref_filled_v7",
+        )
+    )
+    assert any(w.code == "pgx_chrx_sex_unknown" for w in res_v7.warnings)
+    assert _seen_genotypes(release)[("chrX", _G6PD_HIGH_POS)] == "./."
+
     # 2. Sparse dFASTA evidence & unknown Y length must NOT assign Male or Female.
     # 2a. Unknown Y length (short 500 bp chrY contig) -> Unknown, never Male.
     unknown_y_len = _write_full_grch38_dfna(

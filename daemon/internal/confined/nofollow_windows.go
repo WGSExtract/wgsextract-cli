@@ -13,36 +13,34 @@ import (
 )
 
 const (
-	ntObjCaseInsensitive   = 0x00000040
-	ntObjDontReparse       = 0x00001000
-	ntSynchronize          = 0x00100000
-	ntFileListDirectory    = 0x00000001
-	ntFileReadData         = 0x00000001
-	ntFileTraverse         = 0x00000020
-	ntFileReadAttributes   = 0x00000080
-	ntFileShareRead        = 0x00000001
-	ntFileShareWrite       = 0x00000002
-	ntFileShareDelete      = 0x00000004
-	ntFileDirectoryFile    = 0x00000001
-	ntFileSynchronousIO    = 0x00000020
-	ntFileNonDirectoryFile = 0x00000040
-	ntFileOpenReparsePoint = 0x00200000
-	winFileTypeDisk        = 0x0001
-	winFileBasicInfoClass  = 0
-	winDriveRemovable      = 2
-	winDriveFixed          = 3
-	winDriveCDROM          = 5
-	winDriveRAMDisk        = 6
-	winErrSharingViolation = syscall.Errno(32)
-	winErrReparsePoint     = syscall.Errno(4390)
-	winErrCantAccessFile   = syscall.Errno(1920)
-	winAttrDirectory       = 0x10
-	winAttrReparsePoint    = 0x400
-	winAttrOffline         = 0x1000
-	winAttrRecallOnOpen    = 0x40000
-	winAttrRecallOnData    = 0x400000
-	winCloudOfflineMask    = winAttrOffline | winAttrRecallOnOpen | winAttrRecallOnData
-	filetimeEpochDiff100ns = 116444736000000000
+	ntObjCaseInsensitive            = 0x00000040
+	ntObjDontReparse                = 0x00001000
+	ntSynchronize                   = 0x00100000
+	ntFileListDirectory             = 0x00000001
+	ntFileReadData                  = 0x00000001
+	ntFileTraverse                  = 0x00000020
+	ntFileReadAttributes            = 0x00000080
+	ntFileShareRead                 = 0x00000001
+	ntFileShareWrite                = 0x00000002
+	ntFileShareDelete               = 0x00000004
+	ntFileDirectoryFile             = 0x00000001
+	ntFileSynchronousIO             = 0x00000020
+	ntFileNonDirectoryFile          = 0x00000040
+	ntFileOpenReparsePoint          = 0x00200000
+	winFileTypeDisk                 = 0x0001
+	winFileBasicInfoClass           = 0
+	winFileAttributeTagInfoClass    = 9
+	winDriveRemovable               = 2
+	winDriveFixed                   = 3
+	winDriveCDROM                   = 5
+	winDriveRAMDisk                 = 6
+	winErrSharingViolation          = syscall.Errno(32)
+	winErrReparsePoint              = syscall.Errno(4390)
+	ntStatusReparsePointEncountered = uint32(0xC000050B)
+	ntStatusStoppedOnSymlink        = uint32(0x8000002D)
+	ntStatusStoppedOnSymlinkAlt     = uint32(0x80000603)
+	ntStatusNotAReparsePoint        = uint32(0xC0000275)
+	filetimeEpochDiff100ns          = 116444736000000000
 )
 
 var (
@@ -84,6 +82,28 @@ type fileBasicInfo struct {
 	_              uint32
 }
 
+type fileAttributeTagInfo struct {
+	FileAttributes uint32
+	ReparseTag     uint32
+}
+
+func queryFileAttributeTagInfo(h syscall.Handle) (fileAttributeTagInfo, error) {
+	var info fileAttributeTagInfo
+	r1, _, callErr := procGetFileInformationByHandleE.Call(
+		uintptr(h),
+		uintptr(winFileAttributeTagInfoClass),
+		uintptr(unsafe.Pointer(&info)),
+		uintptr(unsafe.Sizeof(info)),
+	)
+	if r1 == 0 {
+		if callErr != nil && callErr != syscall.Errno(0) {
+			return fileAttributeTagInfo{}, callErr
+		}
+		return fileAttributeTagInfo{}, ErrSymlink
+	}
+	return info, nil
+}
+
 func isLocalDriveAnchor(anchor string) bool {
 	ptr, err := syscall.UTF16PtrFromString(anchor)
 	if err != nil {
@@ -98,15 +118,37 @@ func isLocalDriveAnchor(anchor string) bool {
 	}
 }
 
-func ntOpenHandle(parent syscall.Handle, name string, access, sharing, options uint32, dontReparse bool) (syscall.Handle, error) {
+func ntStatusToError(status int32) error {
+	code := uint32(status)
+	if code == ntStatusReparsePointEncountered ||
+		code == ntStatusStoppedOnSymlink ||
+		code == ntStatusStoppedOnSymlinkAlt ||
+		code == ntStatusNotAReparsePoint {
+		return ErrSymlink
+	}
+	dosR1, _, _ := procRtlNtStatusToDosError.Call(uintptr(code))
+	errno := syscall.Errno(dosR1)
+	switch {
+	case errors.Is(errno, winErrSharingViolation):
+		return ErrFileBusy
+	case errors.Is(errno, syscall.ERROR_FILE_NOT_FOUND), errors.Is(errno, syscall.ERROR_PATH_NOT_FOUND):
+		return os.ErrNotExist
+	case errors.Is(errno, winErrReparsePoint):
+		return ErrSymlink
+	default:
+		return errno
+	}
+}
+
+func ntOpenHandleRaw(parent syscall.Handle, name string, access, sharing, options uint32, dontReparse bool) (syscall.Handle, int32, error) {
 	utf16, err := syscall.UTF16FromString(name)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	// Exclude trailing NUL from UNICODE_STRING.Length.
 	byteLen := (len(utf16) - 1) * 2
 	if byteLen > 65534 {
-		return 0, ErrOutsideRoot
+		return 0, 0, ErrOutsideRoot
 	}
 	us := unicodeString{
 		Length:        uint16(byteLen),
@@ -139,24 +181,60 @@ func ntOpenHandle(parent syscall.Handle, name string, access, sharing, options u
 
 	status := int32(r1)
 	if status < 0 {
-		dosR1, _, _ := procRtlNtStatusToDosError.Call(uintptr(uint32(status)))
-		errno := syscall.Errno(dosR1)
-		switch {
-		case errors.Is(errno, winErrSharingViolation):
-			return 0, ErrFileBusy
-		case errors.Is(errno, syscall.ERROR_FILE_NOT_FOUND), errors.Is(errno, syscall.ERROR_PATH_NOT_FOUND):
-			return 0, os.ErrNotExist
-		case errors.Is(errno, winErrReparsePoint), errors.Is(errno, winErrCantAccessFile), errors.Is(errno, syscall.ERROR_ACCESS_DENIED):
-			// STATUS_STOPPED_ON_SYMLINK / reparse refusal maps here.
-			if status == -0x7FFFFFFF || uint32(status) == 0x8000002D || uint32(status) == 0xC0000275 {
-				return 0, ErrSymlink
-			}
-			return 0, errno
-		default:
-			if uint32(status) == 0x8000002D || uint32(status) == 0xC0000275 {
-				return 0, ErrSymlink
-			}
-			return 0, errno
+		return 0, status, ntStatusToError(status)
+	}
+	return h, status, nil
+}
+
+func ntOpenHandle(parent syscall.Handle, name string, access, sharing, options uint32, dontReparse bool) (syscall.Handle, error) {
+	h, _, err := ntOpenHandleRaw(parent, name, access, sharing, options, dontReparse)
+	return h, err
+}
+
+// ntOpenRelativeNoFollow mirrors src/wgsextract_cli/core/windows_no_reparse.py:
+// open a single component relative to an already-open parent with OBJ_DONT_REPARSE.
+// If NtOpenFile stops at a reparse point (STATUS_REPARSE_POINT_ENCOUNTERED), retry
+// that single component with FILE_OPEN_REPARSE_POINT and inspect FileAttributeTagInfo
+// on the exact returned handle without reopening by name. Hydrated Cloud Filter
+// reparse points (IO_REPARSE_TAG_CLOUD*) are accepted; links, junctions, unknown or
+// non-cloud reparse tags are refused with ErrSymlink, and online-only cloud files are
+// refused with ErrOnlineOnly before any data read can trigger recall.
+func ntOpenRelativeNoFollow(parent syscall.Handle, name string, access, sharing, options uint32, isDir bool) (syscall.Handle, error) {
+	h, status, err := ntOpenHandleRaw(parent, name, access, sharing, options, true)
+	if err == nil {
+		return h, nil
+	}
+	if parent == 0 || uint32(status) != ntStatusReparsePointEncountered {
+		return 0, err
+	}
+	h, _, retryErr := ntOpenHandleRaw(
+		parent,
+		name,
+		access|ntFileReadAttributes,
+		sharing,
+		options|ntFileOpenReparsePoint,
+		false,
+	)
+	if retryErr != nil {
+		return 0, retryErr
+	}
+	tagInfo, qerr := queryFileAttributeTagInfo(h)
+	if qerr != nil {
+		_ = syscall.CloseHandle(h)
+		return 0, qerr
+	}
+	if isWindowsDisallowedReparse(tagInfo.FileAttributes, tagInfo.ReparseTag) {
+		_ = syscall.CloseHandle(h)
+		return 0, ErrSymlink
+	}
+	if !isDir {
+		if (tagInfo.FileAttributes & winAttrDirectory) != 0 {
+			_ = syscall.CloseHandle(h)
+			return 0, ErrNotRegular
+		}
+		if (tagInfo.FileAttributes & winCloudOfflineMask) != 0 {
+			_ = syscall.CloseHandle(h)
+			return 0, ErrOnlineOnly
 		}
 	}
 	return h, nil
@@ -209,7 +287,7 @@ func openChildDirNoFollow(parent *os.File, name string) (*os.File, error) {
 	if strings.ContainsRune(name, ':') {
 		return nil, ErrOutsideRoot
 	}
-	h, err := ntOpenHandle(
+	h, err := ntOpenRelativeNoFollow(
 		syscall.Handle(parent.Fd()),
 		name,
 		ntSynchronize|ntFileListDirectory|ntFileTraverse,
@@ -231,13 +309,13 @@ func openChildFileNoFollow(parent *os.File, name string, strictShare bool) (*os.
 	if !strictShare {
 		sharing = ntFileShareRead | ntFileShareWrite | ntFileShareDelete
 	}
-	h, err := ntOpenHandle(
+	h, err := ntOpenRelativeNoFollow(
 		syscall.Handle(parent.Fd()),
 		name,
 		ntSynchronize|ntFileReadData|ntFileReadAttributes,
 		sharing,
 		ntFileNonDirectoryFile|ntFileSynchronousIO,
-		true,
+		false,
 	)
 	if err != nil {
 		return nil, err
@@ -304,9 +382,17 @@ func metaFromHandle(h syscall.Handle) (FileMeta, error) {
 		attrs = basic.FileAttributes
 	}
 
-	isReparse := (attrs & winAttrReparsePoint) != 0
-	isDir := (attrs & winAttrDirectory) != 0
-	isReg := isDisk && !isDir && !isReparse
+	var reparseTag uint32
+	if (attrs & winAttrReparsePoint) != 0 {
+		if tagInfo, qerr := queryFileAttributeTagInfo(h); qerr == nil {
+			attrs = tagInfo.FileAttributes
+			reparseTag = tagInfo.ReparseTag
+		}
+		// If FileAttributeTagInfo fails, reparseTag remains 0 so
+		// classifyWindowsFileMeta fails closed as a disallowed reparse point.
+	}
+
+	isReg, isDir, isSymlink, isOnlineOnly := classifyWindowsFileMeta(isDisk, attrs, reparseTag)
 	return FileMeta{
 		Dev:          uint64(byHandle.VolumeSerialNumber),
 		Ino:          (uint64(byHandle.FileIndexHigh) << 32) | uint64(byHandle.FileIndexLow),
@@ -315,8 +401,8 @@ func metaFromHandle(h syscall.Handle) (FileMeta, error) {
 		MtimeNs:      mtimeNs,
 		CtimeNs:      ctimeNs,
 		IsRegular:    isReg,
-		IsDir:        isDir && !isReparse,
-		IsSymlink:    isReparse,
-		IsOnlineOnly: isReg && (attrs&winCloudOfflineMask) != 0,
+		IsDir:        isDir,
+		IsSymlink:    isSymlink,
+		IsOnlineOnly: isOnlineOnly,
 	}, nil
 }

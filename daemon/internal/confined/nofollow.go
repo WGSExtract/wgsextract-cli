@@ -14,6 +14,8 @@ var (
 	ErrFileBusy = errors.New("file is busy")
 	// ErrSymlink indicates a symlink or reparse point was encountered where traversal is forbidden.
 	ErrSymlink = errors.New("symlink or reparse point refused")
+	// ErrOnlineOnly indicates a cloud placeholder is not locally available and must not be recalled.
+	ErrOnlineOnly = errors.New("file is online-only")
 )
 
 // FileMeta captures kernel metadata from an open file handle or no-follow metadata lookup.
@@ -146,6 +148,10 @@ func OpenRegularInDirNoFollow(absRoot, relSlash string, strictShare bool) (*os.F
 	if !meta.IsRegular {
 		_ = f.Close()
 		return nil, FileMeta{}, ErrNotRegular
+	}
+	if meta.IsOnlineOnly {
+		_ = f.Close()
+		return nil, FileMeta{}, ErrOnlineOnly
 	}
 	return f, meta, nil
 }
