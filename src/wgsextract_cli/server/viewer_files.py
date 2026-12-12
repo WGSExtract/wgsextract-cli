@@ -14,7 +14,8 @@ from typing import BinaryIO
 from .operations import PathGuard, RequestError
 
 if sys.platform == "win32":
-    from ._viewer_windows import open_windows_viewer
+    from wgsextract_cli.core.windows_no_reparse import open_windows_viewer
+
     from .operations import is_network_path
 
 MAX_FALLBACK_BYTES = 32 * 1024 * 1024
