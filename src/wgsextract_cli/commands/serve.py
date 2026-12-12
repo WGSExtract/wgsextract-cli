@@ -21,7 +21,7 @@ from wgsextract_cli.core.config import (
     settings,
     typed_settings,
 )
-from wgsextract_cli.core.folder_scope import is_network_path
+from wgsextract_cli.core.folder_scope import is_disallowed_root_path
 from wgsextract_cli.core.results import json_mode
 from wgsextract_cli.core.users_workspace import users_workspace
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
@@ -43,9 +43,9 @@ def _explicit_roots(extra: Iterable[str]) -> list[Path]:
         configured = [configured]
     roots = [Path(os.path.expanduser(root)) for root in (*extra, *configured)]
     for root in roots:
-        if is_network_path(str(root)):
+        if is_disallowed_root_path(str(root)):
             raise UsageError(
-                "Allowed folders must be local paths, not network or device paths."
+                "Allowed folders must be local or UNC share paths, not device or server-only paths."
             )
         if not root.is_dir():
             raise UsageError(f"Allowed folder {root} doesn't exist.")
@@ -53,12 +53,12 @@ def _explicit_roots(extra: Iterable[str]) -> list[Path]:
 
 
 def _configured_mygenomes_root() -> Path | None:
-    """The configured My Genomes folder when it is a valid local workspace root."""
+    """The configured My Genomes folder when it is a valid allowed workspace root."""
     value = mygenomes_library()
     if not value:
         return None
     root = Path(os.path.expanduser(str(value)))
-    if is_network_path(str(root)):
+    if is_disallowed_root_path(str(root)):
         return None
     workspace = users_workspace()
     if root.is_dir() or (workspace and _uncreated_workspace_root(root, workspace)):
@@ -79,7 +79,7 @@ def _configured_roots() -> list[Path]:
         if not value:
             continue
         root = Path(os.path.expanduser(str(value)))
-        if is_network_path(str(root)):
+        if is_disallowed_root_path(str(root)):
             continue
         workspace = None
         if key == "mygenomes_library":
@@ -241,7 +241,7 @@ def _run(args: argparse.Namespace) -> None:
     if (
         default_outdir
         and "\0" not in default_outdir
-        and not is_network_path(default_outdir)
+        and not is_disallowed_root_path(default_outdir)
         and os.path.isabs(default_outdir)
     ):
         default_outdir = os.path.realpath(default_outdir)

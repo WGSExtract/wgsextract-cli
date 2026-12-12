@@ -14,9 +14,14 @@ from typing import BinaryIO
 from .operations import PathGuard, RequestError
 
 if sys.platform == "win32":
+    from wgsextract_cli.core.folder_scope import (
+        is_device_path,
+        is_disallowed_root_path,
+        is_network_path,
+        is_unc_share_path,
+        path_in_root,
+    )
     from wgsextract_cli.core.windows_no_reparse import open_windows_viewer
-
-    from .operations import is_network_path
 
 MAX_FALLBACK_BYTES = 32 * 1024 * 1024
 MAX_CLOSED_RANGE_BYTES = 64 * 1024 * 1024
@@ -65,7 +70,13 @@ if sys.platform == "win32":
         value: str, guard: PathGuard, *, share_write: bool, share_delete: bool
     ) -> Iterator[BinaryIO]:
         expanded = os.path.expanduser(value)
-        if is_network_path(value) or is_network_path(expanded):
+        if is_device_path(value) or is_device_path(expanded):
+            raise RequestError(
+                403, "path_not_allowed", "Viewer device paths are refused."
+            )
+        if (is_network_path(value) or is_network_path(expanded)) and not guard.allows(
+            expanded
+        ):
             raise RequestError(
                 403, "path_not_allowed", "Viewer network paths are refused."
             )
@@ -75,7 +86,7 @@ if sys.platform == "win32":
         matches = [
             r
             for r in guard.roots
-            if not is_network_path(str(r)) and path.is_relative_to(r)
+            if not is_disallowed_root_path(str(r)) and path.is_relative_to(r)
         ]
         # Case-sensitive NTFS folders can hold roots that differ only by case.
         exact = [r for r in matches if path.parts[: len(r.parts)] == r.parts]
@@ -88,6 +99,38 @@ if sys.platform == "win32":
             raise RequestError(
                 403, "path_not_allowed", "Viewer path is outside allowed roots."
             )
+        if is_unc_share_path(str(root)):
+            try:
+                canonical = Path(os.path.realpath(path, strict=True))
+            except FileNotFoundError:
+                raise RequestError(
+                    404, "not_found", "Viewer file does not exist."
+                ) from None
+            except (OSError, ValueError):
+                raise RequestError(
+                    403, "path_not_allowed", "Viewer file cannot be opened safely."
+                ) from None
+            if not path_in_root(canonical, root):
+                raise RequestError(
+                    403, "path_not_allowed", "Viewer path is outside allowed roots."
+                )
+            try:
+                info = canonical.lstat()
+                if not stat.S_ISREG(info.st_mode):
+                    raise RequestError(
+                        403, "not_regular", "Viewer paths must be regular files."
+                    )
+                with canonical.open("rb") as unc_file:
+                    yield unc_file
+            except FileNotFoundError:
+                raise RequestError(
+                    404, "not_found", "Viewer file does not exist."
+                ) from None
+            except OSError:
+                raise RequestError(
+                    403, "path_not_allowed", "Viewer file cannot be opened safely."
+                ) from None
+            return
         with ExitStack() as stack:
             try:
                 file = stack.enter_context(

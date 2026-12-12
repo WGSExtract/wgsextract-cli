@@ -15,7 +15,11 @@ from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, BinaryIO, Protocol
 
 from wgsextract_cli.core.dataless_io import without_dataless_materialization
-from wgsextract_cli.core.folder_scope import is_network_path
+from wgsextract_cli.core.folder_scope import (
+    is_disallowed_root_path,
+    is_unc_share_path,
+    path_in_root,
+)
 from wgsextract_cli.core.paths import (
     dataless_read_refused,
     is_cloud_offline,
@@ -106,7 +110,7 @@ def _selection(
     root = next((path for path in guard.roots if _id(path) == root_id), None)
     if (
         root is None
-        or is_network_path(str(root))
+        or is_disallowed_root_path(str(root))
         or (not durable and len(relative) > MAX_PATH_LENGTH)
     ):
         raise _denied()
@@ -162,6 +166,135 @@ def _directory(
         raise _denied() from None
     except ValueError:
         raise _denied() from None
+
+
+def _real_root(root: Path) -> Path:
+    try:
+        return Path(os.path.realpath(root, strict=True))
+    except OSError as error:
+        if error.errno == errno.ENOENT:
+            raise _missing() from None
+        raise _denied() from None
+
+
+def _resolve_intra_root_target(real_root: Path, candidate: Path) -> Path | None:
+    """Resolve a symlink canonically inside ``real_root``; return None on escape, loop, or broken link."""
+    try:
+        target = Path(os.path.realpath(candidate, strict=True))
+    except OSError:
+        return None
+    if not path_in_root(target, real_root):
+        return None
+    return target
+
+
+def _resolve_browse_dir(
+    root: Path, parts: tuple[str, ...]
+) -> tuple[Path, tuple[str, ...], frozenset[str]]:
+    """Resolve ``parts`` under ``root`` allowing intra-root directory symlinks with cycle detection."""
+    real_root = _real_root(root)
+    visited: set[str] = {os.path.normcase(str(real_root))}
+    current = real_root
+    for part in parts:
+        candidate = current / part
+        try:
+            info = candidate.lstat()
+        except OSError as error:
+            if error.errno == errno.ENOENT:
+                raise _missing() from None
+            raise _denied() from None
+        if stat.S_ISLNK(info.st_mode) or _linked(info):
+            target = _resolve_intra_root_target(real_root, candidate)
+            if target is None:
+                raise _denied()
+            target_key = os.path.normcase(str(target))
+            if target_key in visited:
+                raise _denied()
+            try:
+                target_info = target.lstat()
+            except OSError:
+                raise _denied() from None
+            if (
+                not stat.S_ISDIR(target_info.st_mode)
+                or stat.S_ISLNK(target_info.st_mode)
+                or _linked(target_info)
+            ):
+                raise _denied()
+            visited.add(target_key)
+            current = target
+        else:
+            if not stat.S_ISDIR(info.st_mode):
+                raise _denied()
+            current = candidate
+            visited.add(os.path.normcase(str(current)))
+    try:
+        resolved_parts = current.relative_to(real_root).parts
+    except ValueError:
+        raise _denied() from None
+    return real_root, resolved_parts, frozenset(visited)
+
+
+@contextmanager
+def _browse_directory(
+    real_root: Path, resolved_parts: tuple[str, ...]
+) -> Iterator[int | Path]:
+    """Open a canonical directory under ``real_root`` for read-only browsing."""
+    if sys.platform == "win32" and is_unc_share_path(str(real_root)):
+        target = real_root.joinpath(*resolved_parts)
+        try:
+            info = target.lstat()
+            if (
+                not stat.S_ISDIR(info.st_mode)
+                or stat.S_ISLNK(info.st_mode)
+                or _linked(info)
+            ):
+                raise _denied()
+            resolved = Path(os.path.realpath(target, strict=True))
+            if not path_in_root(resolved, real_root):
+                raise _denied()
+            yield target
+        except OSError as error:
+            if error.errno == errno.ENOENT:
+                raise _missing() from None
+            raise _denied() from None
+        return
+    with _directory(real_root, resolved_parts) as directory:
+        yield directory
+
+
+@contextmanager
+def _resolved_file_in_root(
+    real_root: Path,
+    parent_dir: int | Path,
+    parent_parts: tuple[str, ...],
+    leaf_name: str,
+) -> Iterator[tuple[int | Path, tuple[str, ...], os.stat_result, bool]]:
+    """Open the canonical parent directory and stat for ``leaf_name`` inside ``real_root``.
+
+    Follows an intra-root symlink only when its canonical ``realpath`` resolves
+    strictly inside ``real_root`` to a regular non-link file; refuses escaping,
+    broken, and looping links.
+    """
+    info = _entry_info(parent_dir, leaf_name)
+    cloud_reparse = _verified_cloud_reparse(parent_dir, leaf_name, info)
+    if not _disallowed_link(info, cloud_reparse=cloud_reparse):
+        yield parent_dir, (*parent_parts, leaf_name), info, cloud_reparse
+        return
+    candidate = real_root.joinpath(*parent_parts, leaf_name)
+    target = _resolve_intra_root_target(real_root, candidate)
+    if target is None:
+        raise _denied()
+    target_parts = target.relative_to(real_root).parts
+    if not target_parts:
+        raise _denied()
+    with _browse_directory(real_root, target_parts[:-1]) as target_dir:
+        target_info = _entry_info(target_dir, target_parts[-1])
+        target_cloud_reparse = _verified_cloud_reparse(
+            target_dir, target_parts[-1], target_info
+        )
+        if _disallowed_link(target_info, cloud_reparse=target_cloud_reparse):
+            raise _denied()
+        yield target_dir, target_parts, target_info, target_cloud_reparse
 
 
 def canonical_library_scope(guard: PathGuard) -> PathGuard:
@@ -254,6 +387,29 @@ def _open_file(
     cloud_reparse: bool = False,
 ) -> Iterator[BinaryIO]:
     if sys.platform == "win32":
+        if is_unc_share_path(str(root)):
+            target = root.joinpath(*parts)
+            try:
+                resolved = Path(os.path.realpath(target, strict=True))
+            except OSError:
+                raise _denied() from None
+            if not path_in_root(resolved, root):
+                raise _denied()
+            with target.open("rb") as stream:
+                if not _same_file(
+                    info,
+                    _entry_info(directory, parts[-1]),
+                    cloud_reparse=cloud_reparse,
+                ):
+                    raise _changed()
+                yield stream
+                if not _same_file(
+                    info,
+                    _entry_info(directory, parts[-1]),
+                    cloud_reparse=cloud_reparse,
+                ):
+                    raise _changed()
+            return
         with open_windows_viewer(root, parts) as stream:
             if not _same_file(
                 info,
@@ -306,6 +462,7 @@ def _file_kind(
     parts: tuple[str, ...],
     info: os.stat_result,
     *,
+    name: str | None = None,
     cloud_reparse: bool = False,
     open_file: BrowseFileOpener = _open_file,
 ) -> GenomeKind | None:
@@ -313,8 +470,9 @@ def _file_kind(
         info, cloud_reparse=cloud_reparse
     ):
         return None
+    display = Path(name if name is not None else parts[-1])
     if is_cloud_offline(info):
-        return _kind(Path(parts[-1]), allow_read=False)
+        return _kind(display, allow_read=False)
 
     def read_head(path: Path) -> bytes:
         with open_file(
@@ -322,7 +480,7 @@ def _file_kind(
         ) as stream:
             return stream.read(_SAMPLE)
 
-    return _kind(Path(parts[-1]), read_head)
+    return _kind(display, read_head)
 
 
 def _file_version(
@@ -358,25 +516,40 @@ def opened_genome(
         raise RequestError(400, "usage", "Choose a supported genome file.")
     if allowed_storage is not None and not allowed_storage(root.joinpath(*parts)):
         raise _denied()
+    real_root, parent_parts, _ = _resolve_browse_dir(root, parts[:-1])
     with (
-        _directory(root, parts[:-1]) as directory,
+        _browse_directory(real_root, parent_parts) as parent_dir,
         _report_dataless_read_refusal(parts[-1]),
+        _resolved_file_in_root(real_root, parent_dir, parent_parts, parts[-1]) as (
+            target_dir,
+            target_parts,
+            info,
+            cloud_reparse,
+        ),
     ):
-        info = _entry_info(directory, parts[-1])
-        if stat.S_ISLNK(info.st_mode):
-            raise _denied()
         if is_cloud_offline(info):
             raise _online_only(parts[-1])
-        cloud_reparse = _verified_cloud_reparse(directory, parts[-1], info)
-        if _disallowed_link(info, cloud_reparse=cloud_reparse):
+        target_path = real_root.joinpath(*target_parts)
+        if allowed_storage is not None and not allowed_storage(target_path):
             raise _denied()
-        kind = _file_kind(directory, root, parts, info, cloud_reparse=cloud_reparse)
+        kind = _file_kind(
+            target_dir,
+            real_root,
+            target_parts,
+            info,
+            name=parts[-1],
+            cloud_reparse=cloud_reparse,
+        )
         if kind is not None:
             with _open_file(
-                directory, root, parts, info, cloud_reparse=cloud_reparse
+                target_dir,
+                real_root,
+                target_parts,
+                info,
+                cloud_reparse=cloud_reparse,
             ) as stream:
                 fingerprint = _fingerprint(stream, info)
-                path = root.joinpath(*parts)
+                path = target_path
                 if sys.platform == "win32":
                     # The pinned file supplies the real spelling, not a caller's
                     # case or short-name alias. Case-distinct entries stay distinct.
@@ -414,13 +587,16 @@ def _resolve_online_only(
     root, parts = _selection(guard, root_id, relative, durable=durable)
     if not parts:
         raise RequestError(400, "usage", "Choose a supported genome file.")
-    with _directory(root, parts[:-1]) as directory:
-        info = _entry_info(directory, parts[-1])
-        if stat.S_ISLNK(info.st_mode):
-            raise _denied()
-        cloud_reparse = _verified_cloud_reparse(directory, parts[-1], info)
-        if _disallowed_link(info, cloud_reparse=cloud_reparse):
-            raise _denied()
+    real_root, parent_parts, _ = _resolve_browse_dir(root, parts[:-1])
+    with (
+        _browse_directory(real_root, parent_parts) as parent_dir,
+        _resolved_file_in_root(real_root, parent_dir, parent_parts, parts[-1]) as (
+            _target_dir,
+            target_parts,
+            info,
+            cloud_reparse,
+        ),
+    ):
         if not is_cloud_offline(info):
             return None
         if not stat.S_ISREG(info.st_mode):
@@ -428,7 +604,7 @@ def _resolve_online_only(
         kind = _kind(Path(parts[-1]), allow_read=False)
         if kind is None:
             raise RequestError(400, "usage", "Choose a supported genome file.")
-        path = root.joinpath(*parts)
+        path = real_root.joinpath(*target_parts)
         if sys.platform == "win32":
             resolved = path.resolve(strict=True)
             if not guard.allows(resolved) or not _same_file(
@@ -489,6 +665,76 @@ def open_library_resource(root: Path, parts: tuple[str, ...]) -> Iterator[Binary
             yield stream
 
 
+def _browse_file_entry(
+    root: Path,
+    root_id: str,
+    child: tuple[str, ...],
+    path: str,
+    name: str,
+    target_dir: int | Path,
+    real_root: Path,
+    target_parts: tuple[str, ...],
+    info: os.stat_result,
+    *,
+    online_only: bool,
+    all_files: bool,
+    cloud_reparse: bool,
+    open_file: BrowseFileOpener,
+) -> BrowseEntry | None:
+    if not stat.S_ISREG(info.st_mode):
+        return None
+    if all_files:
+        return {
+            "root": root_id,
+            "path": path,
+            "name": name,
+            "kind": "file",
+            "size_bytes": info.st_size,
+        }
+    if not online_only:
+        try:
+            kind = _file_kind(
+                target_dir,
+                real_root,
+                target_parts,
+                info,
+                name=name,
+                cloud_reparse=cloud_reparse,
+                open_file=open_file,
+            )
+            if kind is None:
+                return None
+            with open_file(
+                target_dir,
+                real_root,
+                target_parts,
+                info,
+                cloud_reparse=cloud_reparse,
+            ) as stream:
+                fingerprint = _fingerprint(stream, info)
+        except OSError as error:
+            if not dataless_read_refused(error):
+                raise
+            online_only = True
+        else:
+            return {
+                "root": root_id,
+                "path": path,
+                "name": name,
+                "kind": kind,
+                "file_version": _file_version(root, child, info, fingerprint),
+            }
+    if online_only and (kind := _kind(Path(name), allow_read=False)):
+        return {
+            "root": root_id,
+            "path": path,
+            "name": name,
+            "kind": kind,
+            "online_only": True,
+        }
+    return None
+
+
 @without_dataless_materialization()
 def browse(
     guard: PathGuard,
@@ -505,17 +751,26 @@ def browse(
             {
                 "root": _id(root),
                 "path": "",
-                "name": root.name or "Allowed folder",
+                "name": (
+                    PureWindowsPath(str(root)).name
+                    if is_unc_share_path(str(root))
+                    else root.name
+                )
+                or "Allowed folder",
                 "kind": "directory",
             }
             for root in guard.roots
-            if not is_network_path(str(root))
+            if not is_disallowed_root_path(str(root))
         ]
         return {"entries": entries, "truncated": False}
     root, parts = _selection(guard, root_id, relative)
+    real_root, resolved_parts, visited = _resolve_browse_dir(root, parts)
     entries = []
     truncated = False
-    with _directory(root, parts) as directory, os.scandir(directory) as listing:
+    with (
+        _browse_directory(real_root, resolved_parts) as directory,
+        os.scandir(directory) as listing,
+    ):
         for count, item in enumerate(listing):
             if count >= MAX_BROWSE_ENTRIES:
                 truncated = True
@@ -529,11 +784,63 @@ def browse(
                 continue
             try:
                 item_info = item.stat(follow_symlinks=False)
-                if _linked(item_info):
-                    continue
                 item_cloud_reparse = _is_cloud_reparse(item_info)
                 info = _entry_info(directory, item.name)
-                if _disallowed_link(info, cloud_reparse=item_cloud_reparse):
+                is_link = _linked(item_info) or _disallowed_link(
+                    info, cloud_reparse=item_cloud_reparse
+                )
+                if is_link:
+                    candidate = real_root.joinpath(*resolved_parts, item.name)
+                    target = _resolve_intra_root_target(real_root, candidate)
+                    if target is None:
+                        continue
+                    target_parts = target.relative_to(real_root).parts
+                    if not target_parts:
+                        continue
+                    target_info = target.lstat()
+                    if stat.S_ISLNK(target_info.st_mode) or _linked(target_info):
+                        continue
+                    if stat.S_ISDIR(target_info.st_mode):
+                        if os.path.normcase(str(target)) in visited:
+                            continue
+                        entries.append(
+                            {
+                                "root": root_id,
+                                "path": path,
+                                "name": item.name,
+                                "kind": "directory",
+                            }
+                        )
+                        continue
+                    if not stat.S_ISREG(target_info.st_mode):
+                        continue
+                    with _browse_directory(real_root, target_parts[:-1]) as target_dir:
+                        target_entry_info = _entry_info(target_dir, target_parts[-1])
+                        target_cloud_reparse = _verified_cloud_reparse(
+                            target_dir, target_parts[-1], target_entry_info
+                        )
+                        if _disallowed_link(
+                            target_entry_info, cloud_reparse=target_cloud_reparse
+                        ):
+                            continue
+                        entry = _browse_file_entry(
+                            root,
+                            root_id,
+                            child,
+                            path,
+                            item.name,
+                            target_dir,
+                            real_root,
+                            target_parts,
+                            target_entry_info,
+                            online_only=is_cloud_offline(target_info)
+                            or is_cloud_offline(target_entry_info),
+                            all_files=all_files,
+                            cloud_reparse=target_cloud_reparse,
+                            open_file=open_file,
+                        )
+                    if entry is not None:
+                        entries.append(entry)
                     continue
                 if stat.S_ISDIR(info.st_mode):
                     entries.append(
@@ -545,65 +852,23 @@ def browse(
                         }
                     )
                     continue
-                if all_files:
-                    if stat.S_ISREG(info.st_mode):
-                        entries.append(
-                            {
-                                "root": root_id,
-                                "path": path,
-                                "name": item.name,
-                                "kind": "file",
-                                "size_bytes": info.st_size,
-                            }
-                        )
-                    continue
-                online_only = is_cloud_offline(item_info) or is_cloud_offline(info)
-                if not online_only:
-                    try:
-                        kind = _file_kind(
-                            directory,
-                            root,
-                            child,
-                            info,
-                            cloud_reparse=item_cloud_reparse,
-                            open_file=open_file,
-                        )
-                        if kind is None:
-                            continue
-                        with open_file(
-                            directory,
-                            root,
-                            child,
-                            info,
-                            cloud_reparse=item_cloud_reparse,
-                        ) as stream:
-                            fingerprint = _fingerprint(stream, info)
-                    except OSError as error:
-                        if not dataless_read_refused(error):
-                            raise
-                        online_only = True
-                    else:
-                        entries.append(
-                            {
-                                "root": root_id,
-                                "path": path,
-                                "name": item.name,
-                                "kind": kind,
-                                "file_version": _file_version(
-                                    root, child, info, fingerprint
-                                ),
-                            }
-                        )
-                if online_only and (kind := _kind(Path(item.name), allow_read=False)):
-                    entries.append(
-                        {
-                            "root": root_id,
-                            "path": path,
-                            "name": item.name,
-                            "kind": kind,
-                            "online_only": True,
-                        }
-                    )
+                entry = _browse_file_entry(
+                    root,
+                    root_id,
+                    child,
+                    path,
+                    item.name,
+                    directory,
+                    real_root,
+                    (*resolved_parts, item.name),
+                    info,
+                    online_only=is_cloud_offline(item_info) or is_cloud_offline(info),
+                    all_files=all_files,
+                    cloud_reparse=item_cloud_reparse,
+                    open_file=open_file,
+                )
+                if entry is not None:
+                    entries.append(entry)
             except (OSError, ValueError, RequestError):
                 continue
     entries.sort(

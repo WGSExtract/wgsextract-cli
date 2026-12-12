@@ -14,6 +14,7 @@ from typing import Literal
 
 from wgsextract_cli.core.alignment.metrics import DEPTH_SAMPLED
 from wgsextract_cli.core.dataless_io import without_dataless_materialization
+from wgsextract_cli.core.folder_scope import path_in_root
 from wgsextract_cli.core.mygenomes.not_genomes import (
     HEADER_TEMPLATE_BYTES,
     header_only,
@@ -266,6 +267,25 @@ def file_stamp(info: os.stat_result) -> tuple[int, ...]:
     )
 
 
+def _resolve_intra_root_link(
+    path: Path, real_root: Path
+) -> tuple[Path, os.stat_result] | None:
+    """Resolve a symlink strictly inside ``real_root``; refuse escapes, loops, and broken links."""
+    try:
+        target = Path(os.path.realpath(path, strict=True))
+    except OSError:
+        return None
+    if not path_in_root(target, real_root):
+        return None
+    try:
+        info = target.lstat()
+    except OSError:
+        return None
+    if stat.S_ISLNK(info.st_mode) or _linked(info):
+        return None
+    return target, info
+
+
 @without_dataless_materialization()
 def scan_library(
     guard: PathGuard,
@@ -282,28 +302,68 @@ def scan_library(
     person_folders: dict[str, tuple[Path, Path]] = {}
     workspaces: dict[str, tuple[SampleWorkspace, WorkspaceState]] = {}
     seen: set[str] = set()
-    pending: list[
+    seen_real_dirs: set[str] = set()
+    real_roots: dict[Path, Path] = {}
+    for root in guard.roots:
+        try:
+            real_roots[root] = Path(os.path.realpath(root, strict=True))
+        except OSError:
+            continue
+    pending_real: list[
         tuple[Path, int, tuple[SampleWorkspace, WorkspaceState] | None, Path]
     ] = [
         (root, 0, None, root)
         for root in sorted(guard.roots, key=lambda p: len(p.parts), reverse=True)
+        if root in real_roots
     ]
+    pending_linked: list[
+        tuple[Path, int, tuple[SampleWorkspace, WorkspaceState] | None, Path]
+    ] = []
     entries = files = 0
     truncated = False
     references = reference_roots()
-    while pending and entries < entry_limit and files < MAX_FILES:
-        folder, depth, inherited, root = pending.pop()
-        if preview_exclude is not None and folder.is_relative_to(preview_exclude):
+    while (
+        (pending_real or pending_linked) and entries < entry_limit and files < MAX_FILES
+    ):
+        folder, depth, inherited, root = (
+            pending_real.pop() if pending_real else pending_linked.pop()
+        )
+        real_root = real_roots[root]
+        try:
+            real_folder = Path(os.path.realpath(folder, strict=True))
+        except OSError:
+            truncated |= preview
             continue
-        if preview_allowed is not None and not preview_allowed(folder):
+        if not path_in_root(real_folder, real_root):
+            continue
+        if preview_exclude is not None and (
+            folder.is_relative_to(preview_exclude)
+            or real_folder.is_relative_to(preview_exclude)
+        ):
+            continue
+        if preview_allowed is not None and not (
+            preview_allowed(folder) and preview_allowed(real_folder)
+        ):
             truncated = True
             continue
         folder_id = _id(folder)
-        if folder_id in seen or not guard.allows(folder):
+        real_folder_id = _id(real_folder)
+        if (
+            folder_id in seen
+            or real_folder_id in seen_real_dirs
+            or not guard.allows(folder)
+            or not guard.allows(real_folder)
+        ):
             continue
         seen.add(folder_id)
-        if any(folder.is_relative_to(ref) for ref in references) or reference_folder(
-            folder
+        seen_real_dirs.add(real_folder_id)
+        if (
+            any(
+                folder.is_relative_to(ref) or real_folder.is_relative_to(ref)
+                for ref in references
+            )
+            or reference_folder(folder)
+            or reference_folder(real_folder)
         ):
             continue
         workspace = _workspace(folder, guard, read_facts=not preview) or inherited
@@ -324,7 +384,7 @@ def scan_library(
         person_id = _id(owner)
         subfolder = folder.relative_to(owner).as_posix() if folder != owner else ""
         try:
-            with os.scandir(folder) as listing:
+            with os.scandir(real_folder) as listing:
                 for entry in listing:
                     entries += 1
                     if entries > entry_limit or files >= MAX_FILES:
@@ -339,31 +399,88 @@ def scan_library(
                     try:
                         entry_info = entry.stat(follow_symlinks=False)
                         if entry.is_symlink() or _linked(entry_info):
-                            continue
-                        if entry.is_dir(follow_symlinks=False):
-                            if depth < MAX_DEPTH:
-                                pending.append((path, depth + 1, workspace, root))
-                            else:
+                            resolved = _resolve_intra_root_link(path, real_root)
+                            if resolved is None:
+                                continue
+                            target, target_info = resolved
+                            if preview_exclude is not None and target.is_relative_to(
+                                preview_exclude
+                            ):
+                                continue
+                            if preview_allowed is not None and not preview_allowed(
+                                target
+                            ):
                                 truncated = True
-                            continue
-                        if not entry.is_file(follow_symlinks=False) or not guard.allows(
-                            path
-                        ):
-                            continue
-                        if preview and not path.name.lower().endswith(_SUFFIXES[3][1]):
-                            continue
-                        info = _file_info(path, entry_info)
-                        if info is None:
-                            continue
+                                continue
+                            if stat.S_ISDIR(target_info.st_mode):
+                                if _id(target) in seen_real_dirs:
+                                    continue
+                                if any(
+                                    target.is_relative_to(ref) for ref in references
+                                ) or reference_folder(target):
+                                    continue
+                                if depth < MAX_DEPTH:
+                                    pending_linked.append(
+                                        (path, depth + 1, workspace, root)
+                                    )
+                                else:
+                                    truncated = True
+                                continue
+                            if (
+                                not stat.S_ISREG(target_info.st_mode)
+                                or not guard.allows(path)
+                                or not guard.allows(target)
+                            ):
+                                continue
+                            if preview and not path.name.lower().endswith(
+                                _SUFFIXES[3][1]
+                            ):
+                                continue
+                            info = target_info
+                            read_target = target
+                        else:
+                            if entry.is_dir(follow_symlinks=False):
+                                if depth < MAX_DEPTH:
+                                    pending_real.append(
+                                        (path, depth + 1, workspace, root)
+                                    )
+                                else:
+                                    truncated = True
+                                continue
+                            if not entry.is_file(
+                                follow_symlinks=False
+                            ) or not guard.allows(path):
+                                continue
+                            if preview and not path.name.lower().endswith(
+                                _SUFFIXES[3][1]
+                            ):
+                                continue
+                            info_or_none = _file_info(
+                                real_folder / entry.name, entry_info
+                            )
+                            if info_or_none is None:
+                                continue
+                            info = info_or_none
+                            read_target = real_folder / entry.name
                         online_only = is_cloud_offline(entry_info) or is_cloud_offline(
                             info
                         )
+
+                        def _read_target(
+                            _path: Path, *, target: Path = read_target
+                        ) -> bytes:
+                            return _read_head(target)
+
                         try:
-                            kind = _kind(path, allow_read=not online_only)
+                            kind = _kind(
+                                path,
+                                _read_target,
+                                allow_read=not online_only,
+                            )
                             if (
                                 not online_only
                                 and kind == "RAW"
-                                and _header_only(path, info.st_size)
+                                and _header_only(read_target, info.st_size)
                             ):
                                 continue
                         except OSError as error:
@@ -412,7 +529,7 @@ def scan_library(
         unassigned=unassigned,
         stamps=stamps,
         locations=locations,
-        truncated=truncated or bool(pending),
+        truncated=truncated or bool(pending_real) or bool(pending_linked),
         person_folders=person_folders,
         workspaces=workspaces,
     )

@@ -1197,3 +1197,93 @@ def test_2603_browse_all_files_is_metadata_only_and_explicitly_scoped(
         assert http.request("GET", f"/browse?root={outside_id}&files=all")[0] == 403
         assert http.request("GET", f"{url}&path=..&files=all")[0] == 403
         assert http.request("GET", f"{url}&files=all&files=all")[0] == 400
+
+
+def test_2654_library_scan_allows_intra_root_symlinks_with_cycle_protection_and_keeps_delete_safe(
+    client: Client, tmp_path: Path, work: Path
+) -> None:
+    from wgsextract_cli.server.library_outputs import (
+        delete_verified_outputs,
+        verify_regular_file_in_root,
+    )
+    from wgsextract_cli.server.operations import PathGuard, RequestError
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.bam").write_bytes(b"secret")
+
+    # Hidden storage inside the same allowed root exposed through intra-root symlinks.
+    storage = work / ".storage"
+    alice_real = storage / "alice"
+    alice_real.mkdir(parents=True)
+    real_bam = alice_real / "v2.bam"
+    real_bam.write_bytes(b"synthetic-bam")
+
+    bob_dir = work / "Bob"
+    bob_dir.mkdir()
+    bob_vcf = bob_dir / "bob.vcf"
+    bob_vcf.write_text("##fileformat=VCFv4.2\n", encoding="utf-8")
+
+    try:
+        # Intra-root directory symlink to hidden storage + intra-root file symlink.
+        (work / "Alice").symlink_to(alice_real, target_is_directory=True)
+        latest_link = bob_dir / "latest.vcf"
+        latest_link.symlink_to(bob_vcf)
+        # Ancestor cycle and mutual directory cycle inside work.
+        (bob_dir / "back_to_root").symlink_to(work, target_is_directory=True)
+        (work / "loop_self").symlink_to(work / "loop_self")
+        # Broken symlink and escaping symlinks.
+        (work / "broken.bam").symlink_to(work / "missing.bam")
+        (work / "escape.bam").symlink_to(outside / "secret.bam")
+        (work / "escape_dir").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("Symlinks are unavailable")
+
+    status, inventory = client.request("GET", "/library")
+    assert status == 200, inventory
+    assert inventory["truncated"] is False
+    files_by_person = {
+        person["name"]: [file["name"] for file in person["files"]]
+        for person in inventory["people"]
+    }
+    assert files_by_person == {
+        "Alice": ["v2.bam"],
+        "Bob": ["bob.vcf", "latest.vcf"],
+    }
+    assert "secret.bam" not in str(inventory)
+    assert "broken.bam" not in str(inventory)
+
+    # Destructive output verification and deletion still strictly refuse even an intra-root symlink.
+    from wgsextract_cli.server.library import file_stamp
+    from wgsextract_cli.server.transport import LibraryFile
+
+    guard = PathGuard([work], allow_destructive=True)
+    with pytest.raises(RequestError) as refused:
+        verify_regular_file_in_root(latest_link, guard)
+    assert (refused.value.status, refused.value.code) == (403, "path_not_allowed")
+
+    bob_entry = next(p for p in inventory["people"] if p["name"] == "Bob")
+    latest_entry = next(f for f in bob_entry["files"] if f["name"] == "latest.vcf")
+    latest_id = str(latest_entry["id"])
+    latest_generated = LibraryFile(
+        id=latest_id,
+        name=str(latest_entry["name"]),
+        kind="VCF",
+        size_bytes=int(latest_entry["size_bytes"]),
+        status="ready",
+        origin="generated",
+    )
+    with pytest.raises(RequestError) as refused_del:
+        delete_verified_outputs(
+            [latest_id],
+            {latest_id: latest_generated},
+            {latest_id: latest_link},
+            {latest_id: file_stamp(latest_link.lstat())},
+            guard,
+        )
+    assert (refused_del.value.status, refused_del.value.code) == (
+        403,
+        "path_not_allowed",
+    )
+    assert latest_link.is_symlink()
+    assert bob_vcf.exists()
