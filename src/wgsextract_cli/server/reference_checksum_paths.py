@@ -1,5 +1,6 @@
 """Discover the library files a checksum check can read, without verifying them."""
 
+import errno
 import os
 import re
 import sys
@@ -595,19 +596,40 @@ def _recorded_verification_paths(path: Path) -> Iterator[Path]:
 _BOOTSTRAP_FALLBACK_ENTRY_LIMIT = 20_000
 
 
-def _bootstrap_manifest_asset_candidates(root: Path) -> Iterator[Path]:
-    if not _metadata_directory(root):
+def _unconfirmed_directory(path: Path, fallback: Path) -> Path:
+    try:
+        return path if path.is_dir() else fallback
+    except OSError:
+        return fallback
+
+
+def _bootstrap_manifest_asset_candidates(
+    root: Path, report_unconfirmed: Callable[[Path], None]
+) -> Iterator[Path]:
+    if not read_scope.may_follow(root):
+        return
+    if not online_only.may_read(root):
+        report_unconfirmed(root)
         return
     with without_dataless_materialization():
         try:
             resolved_root = root.resolve()
         except (OSError, RuntimeError):
+            report_unconfirmed(root)
             return
         pending: list[tuple[Path, frozenset[Path]]] = [(root, frozenset())]
         remaining = _BOOTSTRAP_FALLBACK_ENTRY_LIMIT
-        while pending and remaining:
+        candidates: list[Path] = []
+        unconfirmed: set[Path] = set()
+        while pending:
+            if not remaining:
+                report_unconfirmed(root)
+                return
             base, ancestors = pending.pop()
-            if not _metadata_directory(base):
+            if not read_scope.may_follow(base):
+                continue
+            if not online_only.may_read(base):
+                unconfirmed.add(_unconfirmed_directory(base, root))
                 continue
             try:
                 resolved = base.resolve()
@@ -619,6 +641,7 @@ def _bootstrap_manifest_asset_candidates(root: Path) -> Iterator[Path]:
                 with os.scandir(base) as entries:
                     for entry in entries:
                         if not remaining:
+                            report_unconfirmed(root)
                             return
                         remaining -= 1
                         path = base / entry.name
@@ -626,22 +649,32 @@ def _bootstrap_manifest_asset_candidates(root: Path) -> Iterator[Path]:
                             continue
                         try:
                             is_directory = entry.is_dir()
-                        except OSError:
+                        except OSError as error:
+                            if error.errno != errno.ELOOP:
+                                unconfirmed.add(_unconfirmed_directory(base, root))
                             continue
                         if is_directory:
                             pending.append((path, trail))
                         else:
-                            yield path
+                            candidates.append(path)
                             # Verification accepts either spelling of the root.
                             if resolved_root != root:
                                 alternate = resolved_root / path.relative_to(root)
                                 if read_scope.may_follow(alternate):
-                                    yield alternate
+                                    candidates.append(alternate)
             except (OSError, RuntimeError):
+                unconfirmed.add(_unconfirmed_directory(base, root))
                 continue  # A directory may become unavailable or unresolvable.
+        if unconfirmed:
+            for folder in sorted(unconfirmed):
+                report_unconfirmed(folder)
+            return
+        yield from candidates
 
 
-def _bootstrap_verification_paths(root: Path) -> Iterator[Path]:
+def _bootstrap_verification_paths(
+    root: Path, report_unconfirmed: Callable[[Path], None]
+) -> Iterator[Path]:
     from wgsextract_cli.commands.ref.managed_resources import (
         bootstrap_manifest_path,
         bootstrap_manifest_records,
@@ -674,7 +707,7 @@ def _bootstrap_verification_paths(root: Path) -> Iterator[Path]:
     except OnlineOnlyError:
         # An unreadable manifest can list files from anywhere under the
         # library. Disclose individual candidates using metadata only.
-        yield from _bootstrap_manifest_asset_candidates(root)
+        yield from _bootstrap_manifest_asset_candidates(root, report_unconfirmed)
     except (WGSExtractError, OSError, ValueError):
         return  # Verification reports malformed or out-of-scope records.
 
@@ -706,7 +739,9 @@ def _ybrowse_verification_paths(root: Path) -> Iterator[Path]:
         )
 
 
-def _status_checksum_paths(params: RefStatusParams) -> Iterator[tuple[str, Path]]:
+def _status_checksum_paths(
+    params: RefStatusParams, report_unconfirmed: Callable[[Path], None]
+) -> Iterator[tuple[str, Path]]:
     from wgsextract_cli.commands.ref.managed_resources import (
         BUILDS,
         annotation_verification_files,
@@ -747,7 +782,8 @@ def _status_checksum_paths(params: RefStatusParams) -> Iterator[tuple[str, Path]
         )
     elif kind == "bootstrap":
         yield from (
-            ("ref", path) for path in _bootstrap_verification_paths(Path(library))
+            ("ref", path)
+            for path in _bootstrap_verification_paths(Path(library), report_unconfirmed)
         )
     elif kind == "ybrowse":
         if build == "hg19":  # Provenance reads only the source snapshot pointer.
@@ -841,7 +877,10 @@ def _vep_checksum_paths(version: Path) -> Iterator[Path]:
 
 
 def reference_checksum_paths(
-    params: Params, *, report_unconfirmed: Callable[[Path], None]
+    params: Params,
+    *,
+    report_unconfirmed: Callable[[Path], None],
+    report_unconfirmed_annotation: Callable[[Path], None],
 ) -> Iterator[tuple[str, Path]]:
     """Pairs of approval field and exact path; callers still apply path scope."""
     if isinstance(params, CallSmallParams):
@@ -849,7 +888,7 @@ def reference_checksum_paths(
     if isinstance(params, AnalyzeComprehensiveParams):
         yield from _analyze_annotation_paths(params)
     elif isinstance(params, AnnotateCustomParams):
-        yield from _custom_annotation_paths(params, report_unconfirmed)
+        yield from _custom_annotation_paths(params, report_unconfirmed_annotation)
     elif isinstance(params, AnnotateChainParams):
         yield from _indexed_annotation_paths(params)
         yield from params.implied_paths()
@@ -868,7 +907,7 @@ def reference_checksum_paths(
     elif isinstance(params, RefGeneMapParams) and not params.delete:
         yield from (("ref", path) for path in _gene_map_checksum_paths(params))
     elif isinstance(params, RefStatusParams):
-        yield from _status_checksum_paths(params)
+        yield from _status_checksum_paths(params, report_unconfirmed)
     elif isinstance(params, _CATALOG_INSTALLERS):
         from wgsextract_cli.core.annotation_resources import annotation_source_key
 
