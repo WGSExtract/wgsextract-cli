@@ -346,8 +346,6 @@ def catalogued_allowed_paths(mygenomes_root: Path) -> frozenset[str]:
             if kind is None:
                 continue
             allowed.add(str(canon_path))
-            raw_abs = os.path.normpath(os.path.abspath(str(catalog_entry.path)))
-            allowed.add(raw_abs)
             if kind == "dFASTA":
                 dfasta_sidecars: list[Path] = [Path(f"{canon_path}.fai")]
                 if canon_path.name.lower().endswith((".gz", ".bgz")):

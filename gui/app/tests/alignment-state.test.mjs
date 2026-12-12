@@ -6,7 +6,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { fileStateValues } from "../dist/web/src/server/action-runner.js";
-import { isCoordinateSortedHeader, isIndexedAlignment, isSortedAlignment, isUnalignedHeader } from "../dist/web/src/server/alignment-state.js";
+import { alignmentHeaderState, isCoordinateSortedHeader, isIndexedAlignment, isSortedAlignment, isUnalignedHeader } from "../dist/web/src/server/alignment-state.js";
 import { loadManifestFromRoot } from "../dist/web/src/server/bundle-loader.js";
 import { localizeManifest, parseTomlStrings } from "../dist/shared/localization.js";
 import { commandContextFromState, disabledReason, isActionVisible } from "../dist/shared/rendering.js";
@@ -323,4 +323,25 @@ test("To Unaligned BAM is hidden for an input that is one already", async () => 
   });
   assert.equal(isActionVisible(toUbam, context("false")), true);
   assert.equal(isActionVisible(toUbam, context("true")), false);
+});
+
+test("#2645: fileStateValues and alignmentHeaderState skip reading online-only alignment files", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "bam-online-only-"));
+  try {
+    const sorted = path.join(dir, "cloud.bam");
+    await writeFile(sorted, makeBamBuffer("@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:1000\n"));
+    const checked = [];
+    const checker = async (filePath) => {
+      checked.push(filePath);
+      return filePath === sorted;
+    };
+    const state = await fileStateValues({ fieldValues: { bam_path: sorted } }, dir, checker);
+    assert.equal(state["bam_path.exists"], "true");
+    assert.equal(state["bam_path.isSorted"], "false");
+    assert.equal(state["bam_path.isUnaligned"], "false");
+    assert.deepEqual(await alignmentHeaderState(sorted, checker), { sorted: false, unaligned: false });
+    assert.ok(checked.includes(sorted));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

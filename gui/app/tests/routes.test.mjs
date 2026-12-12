@@ -4629,3 +4629,65 @@ test("#2603: Allow Folder returns the canonical target and rejects a retargeted 
   assert.equal(added.status, 200);
   assert.deepEqual((await added.json()).allowedRoots, [confirmedTarget]);
 });
+
+test("#2645: relatedness and /api/file-state refuse or skip reading online-only files", async (t) => {
+  const token = "fixture-cli-online-only-read";
+  const outputs = [];
+  let roots = [];
+  const upstream = await listenTestServer(t, (request, response) => {
+    if (request.headers.authorization !== `Bearer ${token}`) return response.writeHead(401).end();
+    const data = request.url === "/v1" ? { allowed_paths: roots } : {
+      id: "compare", op: "ancestry/relate", status: "succeeded", result: { outputs },
+    };
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(data));
+  });
+  const onlineOnlyFiles = new Set();
+  const checkedPaths = [];
+  const { baseURL, tempRoot } = await withTestServer(t, {
+    manifest: { ...testManifest(), id: "wgs-extract" },
+    jobServer: { activeAddress: () => ({ url: `http://127.0.0.1:${upstream.address().port}/v1`, token }) },
+    isOnlineOnlyPath: async (filePath) => {
+      checkedPaths.push(filePath);
+      return onlineOnlyFiles.has(filePath);
+    },
+  });
+  const canonical = await realpath(tempRoot);
+  const root = path.join(canonical, "allowed");
+  roots = [root];
+  await mkdir(root);
+  const pairsFile = path.join(root, "relate.pairs.tsv");
+  const pairs = "sample_a\tsample_b\trelatedness\nfirst\tsecond\t0.5\n";
+  const mtime = new Date("2026-12-05T15:04:00Z");
+  await writeFile(pairsFile, pairs);
+  await utimes(pairsFile, mtime, mtime);
+  outputs.push({ path: pairsFile, role: "relate_pairs", exists: true, size_bytes: Buffer.byteLength(pairs), mtime: mtime.toISOString() });
+  onlineOnlyFiles.add(pairsFile);
+
+  if (process.platform !== "win32") {
+    await chmod(pairsFile, 0o000);
+    t.after(() => chmod(pairsFile, 0o644).catch(() => {}));
+  }
+
+  const blocked = await apiFetch(baseURL, "/api/next/jobs/compare/relatedness");
+  assert.equal(blocked.status, 409);
+  assert.match(await blocked.text(), /Make relate\.pairs\.tsv available on this device first\./);
+  assert.ok(checkedPaths.includes(pairsFile));
+
+  // Classic /api/file-state skips content inspection for online-only genome files.
+  const vcf = path.join(root, "cloud.g.vcf");
+  await writeFile(vcf, "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t1\t.\tA\t<NON_REF>\t.\t.\tEND=10\n");
+  onlineOnlyFiles.add(vcf);
+  if (process.platform !== "win32") {
+    await chmod(vcf, 0o000);
+    t.after(() => chmod(vcf, 0o644).catch(() => {}));
+  }
+  const fileStateRes = await apiFetch(baseURL, "/api/file-state", {
+    body: { context: { fieldValues: { vcf_input: vcf } } },
+  });
+  assert.equal(fileStateRes.status, 200);
+  const { values } = await fileStateRes.json();
+  assert.equal(values["vcf_input.exists"], "true");
+  assert.equal(values["vcf_input.isGvcf"], "false");
+  assert.equal(values["vcf_input.isBgzf"], "false");
+  assert.ok(checkedPaths.includes(vcf));
+});

@@ -12,6 +12,7 @@ import sys
 import threading
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlencode, urlsplit
 
 import pytest
@@ -569,3 +570,52 @@ def test_issue_1160_cli_listen_override_binds_chosen_interface_and_warns(
                 "0.0.0.0" in banner and "entire authenticated HTTP/JSON API" in banner
             )
             assert "unencrypted" in banner
+
+
+@requires_safe_reads
+def test_2645_viewer_file_refuses_online_only_before_opening(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import errno
+
+    from wgsextract_cli.core import paths as core_paths
+    from wgsextract_cli.server import viewer_files
+
+    file = tmp_path / secrets.token_hex(12)
+    file.write_bytes(b"0123456789")
+    file_inode = file.stat().st_ino
+    monkeypatch.setattr(core_paths, "sys", type("S", (), {"platform": "darwin"})())
+    monkeypatch.setattr(
+        core_paths,
+        "is_cloud_offline",
+        lambda info: info.st_ino == file_inode,
+    )
+    with remote_server(tmp_path) as server:
+        target = "/v1/viewer-file?" + urlencode({"path": str(file)})
+        for method in ("GET", "HEAD"):
+            status, _, body = request(server, target, method=method)
+            assert status == 409, (method, body)
+            if method == "GET":
+                assert json.loads(body)["error"]["code"] == "file_online_only"
+
+    if sys.platform != "win32":
+        monkeypatch.setattr(core_paths, "is_cloud_offline", lambda info: False)
+        monkeypatch.setattr(viewer_files, "safe_viewer_reads", lambda: True)
+        real_open = os.open
+
+        def deadlk_open(path_arg: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+            if (
+                isinstance(path_arg, (str, bytes, os.PathLike))
+                and os.fsdecode(path_arg) == file.name
+            ):
+                raise OSError(errno.EDEADLK, "dataless read refused")
+            return real_open(path_arg, flags, *args, **kwargs)
+
+        monkeypatch.setattr(os, "open", deadlk_open)
+        with remote_server(tmp_path) as server:
+            target = "/v1/viewer-file?" + urlencode({"path": str(file)})
+            status, _, body = request(server, target)
+            assert (status, json.loads(body)["error"]["code"]) == (
+                409,
+                "file_online_only",
+            )

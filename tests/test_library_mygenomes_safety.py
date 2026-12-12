@@ -590,3 +590,155 @@ def test_a_shared_catalog_save_never_drops_tables_it_cannot_read(
 
     assert (refused.value.status, refused.value.code) == (409, "conflict")
     assert (mygenomes / "Jane" / GENOME_CONFIG_NAME).read_text() == body
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX symlinks")
+def test_2645_catalogued_symlink_escape_and_file_as_root_escalation_refused(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli.api.vcf import VcfExportParams
+    from wgsextract_cli.core import read_scope
+    from wgsextract_cli.core.folder_scope import FolderScope
+    from wgsextract_cli.core.mygenomes.catalog import CatalogFile
+
+    mygenomes = tmp_path / "mygenomes"
+    mygenomes.mkdir()
+    secret_dir = tmp_path / "secret"
+    secret_dir.mkdir()
+    secret_file = secret_dir / "private.txt"
+    secret_file.write_text("top-secret", encoding="utf-8")
+
+    external = tmp_path / "external"
+    external.mkdir()
+    bam = (external / "sample.bam").resolve()
+    bam.write_bytes(b"synthetic-bam")
+    sibling = external / "sibling.bam"
+    sibling.write_bytes(b"sibling-bam")
+
+    # Catalogue through a symlinked parent directory so raw_abs != canon_path.
+    parent_link = tmp_path / "parent_alias"
+    parent_link.symlink_to(external, target_is_directory=True)
+    alias_bam = parent_link / "sample.bam"
+    entry_folder = mygenomes / "Alice"
+    entry_folder.mkdir()
+    Entry(
+        "Alice",
+        entry_folder,
+        "Alice",
+        files=[CatalogFile(alias_bam, "alignment", "lab")],
+    ).save()
+
+    # Warm the catalog cache before any symlinks exist at absent sidecars.
+    allowed = library_mygenomes.catalogued_allowed_paths(mygenomes)
+    assert str(bam) in allowed
+    assert str(alias_bam) not in allowed
+
+    guard = PathGuard([mygenomes], catalog_root=mygenomes)
+    assert guard.refusal(bam) is None
+    assert guard.refusal(sibling) == "outside"
+    assert guard.refusal(external) == "outside"
+
+    # Catalogued external files are read inputs only, never output destinations.
+    with pytest.raises(RequestError) as output_refused:
+        guard.check_request(VcfExportParams(vcf_input=bam, outdir=bam))
+    assert (output_refused.value.status, output_refused.value.code) == (
+        403,
+        "path_not_allowed",
+    )
+
+    # 1. Absent sidecar turned into symlink to outside file/root AFTER cache hit.
+    csi_escape = external / "sample.bam.csi"
+    csi_escape.symlink_to(secret_dir, target_is_directory=True)
+    bai_escape = external / "sample.bam.bai"
+    bai_escape.symlink_to(secret_file)
+    # Also create a real directory at the short sidecar path.
+    dir_sidecar = external / "sample.csi"
+    dir_sidecar.mkdir()
+    (dir_sidecar / "nested.txt").write_text("nested", encoding="utf-8")
+
+    assert guard.refusal(csi_escape) == "outside"
+    assert guard.refusal(csi_escape / "private.txt") == "outside"
+    assert guard.refusal(bai_escape) == "outside"
+    assert guard.refusal(dir_sidecar) == "outside"
+    assert guard.refusal(dir_sidecar / "nested.txt") == "outside"
+
+    # 2. Retargeting the symlinked parent directory must not bypass PathGuard.
+    parent_link.unlink()
+    parent_link.symlink_to(secret_dir, target_is_directory=True)
+    (secret_dir / "sample.bam").write_bytes(b"secret-bam")
+    assert guard.refusal(alias_bam) == "outside"
+
+    # 3. Worker read_scope and JobManager keep directory roots separate from files.
+    manager = JobManager(
+        tmp_path / "state" / "jobs",
+        config_path=get_config_path(),
+        allowed=[mygenomes],
+        catalog_root=mygenomes,
+    )
+    try:
+        catalogued = manager._catalogued_files()
+        assert str(bam) in catalogued
+        assert str(bam) not in (manager.allowed or ())
+        scope = FolderScope([mygenomes], files=catalogued)
+        assert scope.allows(bam)
+        assert not scope.allows(csi_escape)
+        assert not scope.allows(csi_escape / "private.txt")
+        assert not scope.allows(bai_escape)
+        assert not scope.allows(dir_sidecar)
+        assert not scope.allows(dir_sidecar / "nested.txt")
+        assert not scope.allows(sibling)
+        assert not scope.allows(external)
+
+        with read_scope.limited_to_folders([mygenomes], files=catalogued):
+            assert read_scope.may_follow(bam)
+            assert not read_scope.may_follow(csi_escape / "private.txt")
+            assert not read_scope.may_follow(dir_sidecar / "nested.txt")
+            cli_args = read_scope.child_args()
+        assert cli_args[0] == "--read-scope"
+        with read_scope.from_argument(cli_args[1]):
+            assert read_scope.may_follow(bam)
+            assert not read_scope.may_follow(csi_escape / "private.txt")
+            assert not read_scope.may_follow(dir_sidecar / "nested.txt")
+    finally:
+        manager.shutdown()
+
+    # 4. HTTP server refuses symlinked sidecars and replaced catalogued files with 403,
+    #    while still accepting the legitimate catalogued file.
+    with _serve(tmp_path, [mygenomes], mygenomes_root=mygenomes) as client:
+        ok_status, _ = client.request(
+            "POST",
+            "/estimate",
+            {"op": "info", "params": {"input": str(bam), "outdir": str(mygenomes)}},
+        )
+        assert ok_status == 200
+        for bad_target in (
+            csi_escape,
+            csi_escape / "private.txt",
+            bai_escape,
+            dir_sidecar,
+            dir_sidecar / "nested.txt",
+            alias_bam,
+        ):
+            status, body = client.request(
+                "POST",
+                "/estimate",
+                {
+                    "op": "info",
+                    "params": {"input": str(bad_target), "outdir": str(mygenomes)},
+                },
+            )
+            assert (status, body["error"]["code"]) == (403, "path_not_allowed"), (
+                bad_target,
+                body,
+            )
+
+        # Replacing the catalogued BAM itself with a symlink without touching
+        # genome-config.toml must also be refused immediately.
+        bam.unlink()
+        bam.symlink_to(secret_file)
+        status, body = client.request(
+            "POST",
+            "/estimate",
+            {"op": "info", "params": {"input": str(bam), "outdir": str(mygenomes)}},
+        )
+        assert (status, body["error"]["code"]) == (403, "path_not_allowed"), body

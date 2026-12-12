@@ -6,7 +6,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { fileStateValues } from "../dist/web/src/server/action-runner.js";
-import { isGvcfText } from "../dist/web/src/server/variant-state.js";
+import { isBgzfVariantFile, isGvcfFile, isGvcfText } from "../dist/web/src/server/variant-state.js";
 import { localizeManifest, parseTomlStrings } from "../dist/shared/localization.js";
 import { commandContextFromState, disabledReason, isActionVisible } from "../dist/shared/rendering.js";
 import { visibleActions } from "../dist/shared/ui-mode.js";
@@ -194,6 +194,28 @@ test("a BCF gVCF is told by its records, not only its header (PR #1740 review)",
     assert.equal(state["symbolic.isGvcf"], "true");
     assert.equal(state["evidence.isGvcf"], "true");
     assert.equal(state["calls.isGvcf"], "false");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("#2645: fileStateValues and variant helpers skip reading online-only VCF files", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "vcf-online-only-"));
+  try {
+    const gvcf = path.join(dir, "cloud.g.vcf.gz");
+    await writeFile(gvcf, bgzf(gatkGvcf));
+    const checked = [];
+    const checker = async (filePath) => {
+      checked.push(filePath);
+      return filePath === gvcf;
+    };
+    const state = await fileStateValues({ fieldValues: { vcf_path: gvcf } }, dir, checker);
+    assert.equal(state["vcf_path.exists"], "true");
+    assert.equal(state["vcf_path.isGvcf"], "false");
+    assert.equal(state["vcf_path.isBgzf"], "false");
+    assert.equal(await isGvcfFile(gvcf, checker), false);
+    assert.equal(await isBgzfVariantFile(gvcf, checker), false);
+    assert.ok(checked.includes(gvcf));
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

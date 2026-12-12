@@ -1,6 +1,7 @@
 import { open, stat, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
+import { isOnlineOnlyPath, type CloudOfflineChecker } from "./cloud-offline.js";
 import { errnoCode } from "./errors.js";
 
 const maxReadBytes = 4 * 1024 * 1024;
@@ -25,21 +26,31 @@ export async function isIndexedAlignment(resolvedPath: string): Promise<boolean>
     return (await Promise.all(candidates.map((candidate) => isRegularFile(candidate)))).some(Boolean);
 }
 
+/** Whether a path's suffix identifies an alignment whose header can be inspected. */
+export function isAlignmentHeaderFile(resolvedPath: string): boolean {
+    return sortedAlignmentExtensions.has(path.extname(resolvedPath).toLowerCase());
+}
+
 /** Reads the BAM, CRAM, or SAM header to check whether `@HD` declares `SO:coordinate`. */
-export async function isSortedAlignment(resolvedPath: string): Promise<boolean> {
-    return (await alignmentHeaderState(resolvedPath)).sorted;
+export async function isSortedAlignment(resolvedPath: string, checkOnlineOnly?: CloudOfflineChecker): Promise<boolean> {
+    return (await alignmentHeaderState(resolvedPath, checkOnlineOnly)).sorted;
 }
 
 /**
  * What one read of a BAM, CRAM, or SAM header tells: coordinate-sorted, and
- * unaligned (a uBAM, see isUnalignedHeader). An unreadable header is neither.
+ * unaligned (a uBAM, see isUnalignedHeader). An unreadable or online-only header is neither.
  */
-export async function alignmentHeaderState(resolvedPath: string): Promise<{ sorted: boolean; unaligned: boolean }> {
-    const ext = path.extname(resolvedPath).toLowerCase();
-    if (!sortedAlignmentExtensions.has(ext)) {
+export async function alignmentHeaderState(
+    resolvedPath: string,
+    checkOnlineOnly?: CloudOfflineChecker,
+): Promise<{ sorted: boolean; unaligned: boolean }> {
+    if (!isAlignmentHeaderFile(resolvedPath)) {
         return { sorted: false, unaligned: false };
     }
     try {
+        if (await isOnlineOnlyPath(resolvedPath, { checkOnlineOnly })) {
+            return { sorted: false, unaligned: false };
+        }
         const header = await readAlignmentHeader(resolvedPath);
         // Only a header read to its end shows that no @SQ line follows.
         return { sorted: isCoordinateSortedHeader(header.text), unaligned: header.complete && isUnalignedHeader(header.text) };

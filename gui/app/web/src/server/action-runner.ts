@@ -8,7 +8,8 @@ import { decodeXML, environmentKey, formatGB, resolveBundlePath, resolveUserPath
 import { platformCommand } from "./platform-command.js";
 import { isPlatformScriptReference, resolvePlatformScriptPath } from "./platform-scripts.js";
 import { errnoCode, errorMessage } from "./errors.js";
-import { alignmentHeaderState, isIndexedAlignment } from "./alignment-state.js";
+import { alignmentHeaderState, isAlignmentHeaderFile, isIndexedAlignment } from "./alignment-state.js";
+import { isOnlineOnlyPath, type CloudOfflineChecker } from "./cloud-offline.js";
 import { isBgzfVariantFile, isGvcfFile, isIndexedVariantFile, variantFileKind } from "./variant-state.js";
 import { dataSourceTransform, transformedPayload, type DataSourceTransform } from "./data-source-transform.js";
 
@@ -62,11 +63,12 @@ export async function runAction(
     emit: ActionEmit = () => { },
     resultSpec?: ResultDocumentSpec,
     extraEnv?: StringMap,
+    checkOnlineOnly?: CloudOfflineChecker,
 ): Promise<ActionRunResult> {
     if (!action?.command) {
         throw new Error("Missing action command.");
     }
-    const resolvedContext = await contextWithFileState(context, bundleRoot);
+    const resolvedContext = await contextWithFileState(context, bundleRoot, checkOnlineOnly);
     const documentDirectory = resultSpec && resultDocumentInFile(resultSpec) ? await mkdtemp(path.join(tmpdir(), "wgsextract-gui-result-")) : undefined;
     const documentPath = documentDirectory ? path.join(documentDirectory, "result.json") : "";
     try {
@@ -155,8 +157,16 @@ function isPositiveNumber(value: unknown): value is number {
     return typeof value === "number" && Number.isFinite(value) && value > 0;
 }
 
-export async function runDataSource(dataSourceValue: LooseRecord | undefined, context: CommandContext, bundleRoot: string, runProcess: RunProcess): Promise<DataSourcePayload> {
-    const { path: sourcePath, stdout, transform } = await runDataSourceScript(dataSourceValue, context, bundleRoot, runProcess);
+export async function runDataSource(
+    dataSourceValue: LooseRecord | undefined,
+    context: CommandContext,
+    bundleRoot: string,
+    runProcess: RunProcess,
+    checkOnlineOnly?: CloudOfflineChecker,
+): Promise<DataSourcePayload> {
+    const { path: sourcePath, stdout, transform } = await runDataSourceScript(
+        dataSourceValue, context, bundleRoot, runProcess, undefined, checkOnlineOnly,
+    );
     if (transform) {
         return transformedPayload(sourcePath, stdout, transform, bundleRoot);
     }
@@ -191,11 +201,12 @@ export async function runDataSourceScript(
     bundleRoot: string,
     runProcess: RunProcess,
     timeoutMs?: number,
+    checkOnlineOnly?: CloudOfflineChecker,
 ): Promise<{ path: string; stdout: string; transform?: DataSourceTransform }> {
     const dataSource = dataSourceSpec(dataSourceValue);
     const executable = await resolvePlatformScriptPath(dataSource.path, bundleRoot);
     const workingDirectory = dataSource.workingDirectory ? resolveBundlePath(dataSource.workingDirectory, bundleRoot) : bundleRoot;
-    const resolvedContext = await contextWithFileState(context, bundleRoot);
+    const resolvedContext = await contextWithFileState(context, bundleRoot, checkOnlineOnly);
     // Each optional group is left out when a placeholder in it is empty, as in an action's command.
     const args = renderedCommand({ executable: dataSource.path, arguments: dataSource.arguments, optionalArguments: dataSource.optionalArguments }, resolvedContext).arguments ?? [];
     const env: Record<string, string | undefined> = {
@@ -218,10 +229,18 @@ export async function runDataSourceScript(
     }
     return { path: dataSource.path, stdout: result.stdout, ...(dataSource.transform ? { transform: dataSource.transform } : {}) };
 }
-export async function contextWithFileState(context: CommandContext, bundleRoot: string): Promise<CommandContext> {
-    return { ...context, fileStateValues: await fileStateValues(context, bundleRoot) };
+export async function contextWithFileState(
+    context: CommandContext,
+    bundleRoot: string,
+    checkOnlineOnly?: CloudOfflineChecker,
+): Promise<CommandContext> {
+    return { ...context, fileStateValues: await fileStateValues(context, bundleRoot, checkOnlineOnly) };
 }
-export async function fileStateValues(context: CommandContext, bundleRoot: string): Promise<StringMap> {
+export async function fileStateValues(
+    context: CommandContext,
+    bundleRoot: string,
+    checkOnlineOnly?: CloudOfflineChecker,
+): Promise<StringMap> {
     const values: StringMap = {};
     const sourceValues: ValueMap = {
         ...(context.fieldValues ?? {}),
@@ -229,11 +248,16 @@ export async function fileStateValues(context: CommandContext, bundleRoot: strin
         ...(context.rowValues ?? {}),
     };
     for (const [id, rawPath] of Object.entries(sourceValues)) {
-        Object.assign(values, await fileStateForPath(id, rawPath, bundleRoot));
+        Object.assign(values, await fileStateForPath(id, rawPath, bundleRoot, checkOnlineOnly));
     }
     return values;
 }
-async function fileStateForPath(id: string, rawPath: unknown, bundleRoot: string): Promise<StringMap> {
+async function fileStateForPath(
+    id: string,
+    rawPath: unknown,
+    bundleRoot: string,
+    checkOnlineOnly?: CloudOfflineChecker,
+): Promise<StringMap> {
     const pathText = firstPathValue(rawPath);
     const values: StringMap = {
         [`${id}.pathExtension`]: "",
@@ -263,11 +287,15 @@ async function fileStateForPath(id: string, rawPath: unknown, bundleRoot: string
             values[`${id}.isIndexed`] = String(
                 variantFile ? await isIndexedVariantFile(resolvedPath) : await isIndexedAlignment(resolvedPath),
             );
-            values[`${id}.isGvcf`] = String(variantFile && (await isGvcfFile(resolvedPath)));
-            values[`${id}.isBgzf`] = String(variantFile && (await isBgzfVariantFile(resolvedPath)));
-            const header = await alignmentHeaderState(resolvedPath);
-            values[`${id}.isSorted`] = String(header.sorted);
-            values[`${id}.isUnaligned`] = String(header.unaligned);
+            const readsContent = variantFile || isAlignmentHeaderFile(resolvedPath);
+            if (readsContent && !(await isOnlineOnlyPath(resolvedPath, { checkOnlineOnly }))) {
+                const localOnly: CloudOfflineChecker = async () => false;
+                values[`${id}.isGvcf`] = String(variantFile && (await isGvcfFile(resolvedPath, localOnly)));
+                values[`${id}.isBgzf`] = String(variantFile && (await isBgzfVariantFile(resolvedPath, localOnly)));
+                const header = await alignmentHeaderState(resolvedPath, localOnly);
+                values[`${id}.isSorted`] = String(header.sorted);
+                values[`${id}.isUnaligned`] = String(header.unaligned);
+            }
         }
     }
     catch (error) {

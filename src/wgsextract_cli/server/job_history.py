@@ -132,6 +132,8 @@ class JobHistory:
         directory: Path,
         allowed: Iterable[str] | Callable[[], Iterable[str] | None],
         policy: JobHistoryPolicy,
+        *,
+        allowed_files: Iterable[str] | Callable[[], Iterable[str]] = (),
     ) -> None:
         self.directory = directory
         self.policy = policy
@@ -139,25 +141,39 @@ class JobHistory:
         self._lock = threading.Lock()
         self._pending_lock = threading.Lock()
         self._pending: dict[str, Job] = {}
-        if callable(allowed):
+        if callable(allowed) or callable(allowed_files):
             cache: (
-                tuple[tuple[str, ...] | None, Callable[[str, str | None], str | None]]
+                tuple[
+                    tuple[tuple[str, ...] | None, tuple[str, ...]],
+                    Callable[[str, str | None], str | None],
+                ]
                 | None
             ) = None
+            static_roots = None if callable(allowed) else tuple(allowed)
+            static_files = None if callable(allowed_files) else tuple(allowed_files)
 
             def resolve(value: str, root: str | None = None) -> str | None:
                 nonlocal cache
-                raw = allowed()
-                current = None if raw is None else tuple(raw)
+                raw_roots = allowed() if callable(allowed) else static_roots
+                current_roots = None if raw_roots is None else tuple(raw_roots)
+                current_files = (
+                    tuple(allowed_files())
+                    if callable(allowed_files)
+                    else (static_files or ())
+                )
+                key = (current_roots, current_files)
                 cached = cache
-                if cached is None or cached[0] != current:
-                    cached = (current, lineage_path_resolver(current or ()))
+                if cached is None or cached[0] != key:
+                    cached = (
+                        key,
+                        lineage_path_resolver(current_roots or (), files=current_files),
+                    )
                     cache = cached
                 return cached[1](value, root)
 
             self._resolve: Callable[[str, str | None], str | None] = resolve
         else:
-            self._resolve = lineage_path_resolver(allowed)
+            self._resolve = lineage_path_resolver(allowed, files=allowed_files)
         self._alignment_verification = AlignmentVerificationCache()
         self._rerun_lock = threading.Lock()
         self._rerun_origins: set[str] = set()

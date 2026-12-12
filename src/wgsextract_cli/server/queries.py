@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import csv
 import gzip
+import io
 import json
 import os
 import re
 import sqlite3
+import stat
 import zlib
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
@@ -20,7 +22,14 @@ from time import monotonic
 from typing import Any, Generic, TypeGuard, TypeVar
 
 from wgsextract_cli.core import acmg, personal_report
-from wgsextract_cli.core.paths import sqlite_readonly_uri
+from wgsextract_cli.core.paths import (
+    dataless_read_refused,
+    is_cloud_offline,
+    is_cloud_offline_path,
+    is_reparse_link,
+    online_only_message,
+    sqlite_readonly_uri,
+)
 from wgsextract_cli.core.region_selection import region_coordinates
 from wgsextract_cli.core.results import MANIFEST_SUFFIX
 from wgsextract_cli.core.results import SCHEMA_ID as RESULT_SCHEMA
@@ -36,6 +45,7 @@ from .lookup_inputs import (
 )
 from .operations import PathGuard, RequestError
 from .transport import VariantPage
+from .viewer_files import open_viewer_file
 
 _FAR = 2**62
 _TYPES = {c.name: c.type for c in COLUMNS}
@@ -115,17 +125,26 @@ def _path(guard: PathGuard, arguments: LookupInputs) -> Path:
     return Path(os.path.expanduser(text))
 
 
-def _read_json(path: Path) -> object:
+def _read_json(guard: PathGuard, path: Path) -> object:
     try:
-        if not path.is_file():
-            raise OSError("Not a regular file.")
-        with path.open("rb") as stream:
+        with open_viewer_file(
+            str(path), guard, permission_error=(404, "unreadable")
+        ) as stream:
             data = stream.read(MAX_JSON_BYTES + 1)
-        if len(data) > MAX_JSON_BYTES:
-            raise RequestError(413, "too_large", "JSON files are limited to 16 MiB.")
+    except RequestError:
+        raise
+    except OSError as e:
+        if dataless_read_refused(e):
+            raise RequestError(
+                409, "file_online_only", online_only_message(path)
+            ) from None
+        raise RequestError(404, "unreadable", f"Can't read {path}: {e}") from None
+    if len(data) > MAX_JSON_BYTES:
+        raise RequestError(413, "too_large", "JSON files are limited to 16 MiB.")
+    try:
         value: object = json.loads(data.decode("utf-8"))
         return value
-    except (OSError, ValueError, RecursionError) as e:
+    except (ValueError, RecursionError) as e:
         raise RequestError(404, "unreadable", f"Can't read {path}: {e}") from None
 
 
@@ -142,7 +161,7 @@ def read_manifest(guard: PathGuard, arguments: ManifestInputs) -> dict[str, obje
         raise RequestError(
             400, "usage", f"path must be a result manifest (*{MANIFEST_SUFFIX})."
         )
-    document = _read_json(path)
+    document = _read_json(guard, path)
     if not _is_object(document) or document.get("schema") != RESULT_SCHEMA:
         raise RequestError(400, "usage", f"{path} is not a {RESULT_SCHEMA} manifest.")
     if not arguments.full:
@@ -185,52 +204,56 @@ def _query_limit() -> RequestError:
     )
 
 
-def _tsv_rows(path: Path) -> Iterator[tuple[int, dict[str, Any]]]:
-    stream = (
-        gzip.open(path, "rt", encoding="utf-8", newline="")
-        if path.name.lower().endswith(".gz")
-        else open(path, encoding="utf-8", newline="")  # noqa: SIM115
-    )
-    with stream:
+def _tsv_rows(guard: PathGuard, path: Path) -> Iterator[tuple[int, dict[str, Any]]]:
+    with open_viewer_file(str(path), guard, permission_error=(400, "usage")) as raw:
+        binary = (
+            gzip.GzipFile(fileobj=raw, mode="rb")
+            if path.name.lower().endswith(".gz")
+            else raw
+        )
+        with io.TextIOWrapper(binary, encoding="utf-8", newline="") as stream:
 
-        def lines() -> Iterator[str]:
-            while line := stream.readline(_MAX_TSV_LINE + 1):
-                if len(line) > _MAX_TSV_LINE:
-                    raise _query_limit()
-                yield line
+            def lines() -> Iterator[str]:
+                while line := stream.readline(_MAX_TSV_LINE + 1):
+                    if len(line) > _MAX_TSV_LINE:
+                        raise _query_limit()
+                    yield line
 
-        reader = csv.reader(lines(), delimiter="\t", quoting=csv.QUOTE_NONE)
-        header = next(reader, [])
-        for number, values in enumerate(reader, 1):
-            yield (
-                number,
-                {k: _typed(k, v) for k, v in zip(header, values, strict=False)},
-            )
+            reader = csv.reader(lines(), delimiter="\t", quoting=csv.QUOTE_NONE)
+            header = next(reader, [])
+            for number, values in enumerate(reader, 1):
+                yield (
+                    number,
+                    {k: _typed(k, v) for k, v in zip(header, values, strict=False)},
+                )
 
 
 def _parquet_rows(
-    path: Path, columns: set[str]
+    guard: PathGuard, path: Path, columns: set[str]
 ) -> Iterator[tuple[int, dict[str, Any]]]:
     from wgsextract_cli.core.table_writer import require_pyarrow
 
-    try:
-        pq = require_pyarrow()
-    except WGSExtractError as e:
-        raise RequestError(400, "usage", str(e)) from None
-    from pyarrow import ArrowException
+    with open_viewer_file(str(path), guard, permission_error=(400, "usage")) as raw:
+        try:
+            pq = require_pyarrow()
+        except WGSExtractError as e:
+            raise RequestError(400, "usage", str(e)) from None
+        from pyarrow import ArrowException
 
-    number = 0
-    try:
-        with pq.ParquetFile(path) as parquet:
-            present = [name for name in parquet.schema_arrow.names if name in columns]
-            for batch in parquet.iter_batches(
-                batch_size=1024, columns=present, use_threads=False
-            ):
-                for row in batch.to_pylist():
-                    number += 1
-                    yield number, row
-    except ArrowException as e:
-        raise RequestError(400, "usage", f"Can't read {path}: {e}") from None
+        number = 0
+        try:
+            with pq.ParquetFile(raw) as parquet:
+                present = [
+                    name for name in parquet.schema_arrow.names if name in columns
+                ]
+                for batch in parquet.iter_batches(
+                    batch_size=1024, columns=present, use_threads=False
+                ):
+                    for row in batch.to_pylist():
+                        number += 1
+                        yield number, row
+        except ArrowException as e:
+            raise RequestError(400, "usage", f"Can't read {path}: {e}") from None
 
 
 def _json_value(value: Any) -> Any:
@@ -244,46 +267,85 @@ def _json_value(value: Any) -> Any:
 
 
 def _sqlite_rows(
-    path: Path, after: int, where: list[str], values: list[Any], deadline: float
+    guard: PathGuard,
+    path: Path,
+    after: int,
+    where: list[str],
+    values: list[Any],
+    deadline: float,
 ) -> Iterator[tuple[int, dict[str, Any]]]:
-    try:
-        db = sqlite3.connect(sqlite_readonly_uri(path.resolve()), uri=True, timeout=1)
-    except sqlite3.Error as e:
-        raise RequestError(400, "usage", f"Can't open {path}: {e}") from None
-    steps = 0
-    stopped = False
+    with open_viewer_file(str(path), guard, permission_error=(400, "usage")) as raw:
+        pinned = os.fstat(raw.fileno())
+        try:
+            canonical = path.resolve(strict=True)
+        except OSError:
+            raise RequestError(404, "not_found", f"No variant table {path}.") from None
+        try:
+            # immutable=1 avoids opening unchecked -wal/-shm sidecars and prevents
+            # SQLite from creating -shm files during read-only lookups.
+            db = sqlite3.connect(
+                sqlite_readonly_uri(canonical, immutable=True), uri=True, timeout=1
+            )
+        except sqlite3.Error as e:
+            if is_cloud_offline_path(canonical, follow_symlinks=False):
+                raise RequestError(
+                    409, "file_online_only", online_only_message(path)
+                ) from None
+            raise RequestError(400, "usage", f"Can't open {path}: {e}") from None
+        steps = 0
+        stopped = False
 
-    def interrupt() -> int:
-        nonlocal steps, stopped
-        steps += _SQL_PROGRESS_INTERVAL
-        stopped = steps >= MAX_SQL_STEPS or monotonic() >= deadline
-        return int(stopped)
+        def interrupt() -> int:
+            nonlocal steps, stopped
+            steps += _SQL_PROGRESS_INTERVAL
+            stopped = steps >= MAX_SQL_STEPS or monotonic() >= deadline
+            return int(stopped)
 
-    try:
-        db.set_progress_handler(interrupt, _SQL_PROGRESS_INTERVAL)
-        db.row_factory = sqlite3.Row
-        sql = " AND ".join(["rowid > ?", *where])
-        for row in db.execute(
-            f"SELECT rowid, * FROM variants WHERE {sql} ORDER BY rowid",  # noqa: S608
-            [after, *values],
-        ):
-            values_ = {k: _json_value(v) for k, v in dict(row).items()}
-            yield values_.pop("rowid"), values_
-    except sqlite3.Error as e:
-        if stopped:
-            raise _query_limit() from None
-        raise RequestError(
-            400, "usage", f"{path} isn't a variant database: {e}"
-        ) from None
-    finally:
-        db.close()
+        try:
+            try:
+                check = canonical.lstat()
+            except OSError:
+                raise RequestError(
+                    403, "path_not_allowed", f"{path} cannot be opened safely."
+                ) from None
+            if is_reparse_link(check) or not os.path.samestat(pinned, check):
+                raise RequestError(
+                    409, "file_changed", f"{path} changed while opening."
+                )
+            db.set_progress_handler(interrupt, _SQL_PROGRESS_INTERVAL)
+            db.row_factory = sqlite3.Row
+            sql = " AND ".join(["rowid > ?", *where])
+            for row in db.execute(
+                f"SELECT rowid, * FROM variants WHERE {sql} ORDER BY rowid",  # noqa: S608
+                [after, *values],
+            ):
+                values_ = {k: _json_value(v) for k, v in dict(row).items()}
+                yield values_.pop("rowid"), values_
+        except sqlite3.Error as e:
+            if is_cloud_offline_path(
+                canonical, follow_symlinks=False
+            ) or is_cloud_offline(os.fstat(raw.fileno())):
+                raise RequestError(
+                    409, "file_online_only", online_only_message(path)
+                ) from None
+            if stopped:
+                raise _query_limit() from None
+            raise RequestError(
+                400, "usage", f"{path} isn't a variant database: {e}"
+            ) from None
+        finally:
+            db.close()
 
 
 def query_variants(guard: PathGuard, arguments: VariantInputs) -> VariantPage:
     deadline = monotonic() + MAX_SCAN_SECONDS
     path = _path(guard, arguments)
-    if not path.is_file():
-        raise RequestError(404, "not_found", f"No variant table {path}.")
+    try:
+        canonical = path.resolve(strict=True)
+        if not stat.S_ISREG(canonical.lstat().st_mode):
+            raise RequestError(404, "not_found", f"No variant table {path}.")
+    except OSError:
+        raise RequestError(404, "not_found", f"No variant table {path}.") from None
     gene = arguments.gene
     rsid = arguments.rsid
     if rsid is not None and not _RSID.fullmatch(rsid):
@@ -335,7 +397,7 @@ def query_variants(guard: PathGuard, arguments: VariantInputs) -> VariantPage:
         if region is not None:
             where.append("chrom = ? AND pos BETWEEN ? AND ?")
             values.extend(region)
-        rows = _sqlite_rows(path, after, where, values, deadline)
+        rows = _sqlite_rows(guard, path, after, where, values, deadline)
     elif name.endswith(".parquet"):
         columns = set(wanted)
         if gene is not None:
@@ -348,9 +410,9 @@ def query_variants(guard: PathGuard, arguments: VariantInputs) -> VariantPage:
             columns.add("clinvar_significance")
         if least >= 0:
             columns.add("confidence")
-        rows = _parquet_rows(path, columns)
+        rows = _parquet_rows(guard, path, columns)
     elif name.endswith((".tsv", ".tsv.gz")):
-        rows = _tsv_rows(path)
+        rows = _tsv_rows(guard, path)
     else:
         raise RequestError(
             400,
@@ -374,6 +436,10 @@ def query_variants(guard: PathGuard, arguments: VariantInputs) -> VariantPage:
         if monotonic() >= deadline:
             raise _query_limit()
     except (OSError, EOFError, ValueError, csv.Error, zlib.error) as e:
+        if isinstance(e, OSError) and dataless_read_refused(e):
+            raise RequestError(
+                409, "file_online_only", online_only_message(path)
+            ) from None
         raise RequestError(400, "usage", f"Can't read {path}: {e}") from None
     finally:
         close = getattr(rows, "close", None)
@@ -392,13 +458,28 @@ _REPORT_SUFFIX = "_personal_report.json"
 
 def _report_file(guard: PathGuard, path: Path) -> Path:
     if path.is_dir():
-        # A dangling link, or a report deleted since the glob, is skipped.
-        dated = []
-        for candidate in path.glob(f"*{_REPORT_SUFFIX}"):
+        dated: list[tuple[float, Path]] = []
+        try:
+            with os.scandir(path) as listing:
+                entries = list(listing)
+        except OSError:
+            entries = []
+        for entry in entries:
+            if not entry.name.endswith(_REPORT_SUFFIX):
+                continue
+            candidate = path / entry.name
             try:
-                dated.append((candidate.stat().st_mtime, candidate))
+                info = entry.stat(follow_symlinks=False)
             except OSError:
                 continue
+            if is_reparse_link(info):
+                # Refuse out-of-scope symlinks without calling stat() on their target;
+                # skip in-scope or dangling symlinks rather than following them.
+                guard.check_path("path", candidate)
+                continue
+            if not stat.S_ISREG(info.st_mode):
+                continue
+            dated.append((info.st_mtime, candidate))
         found = [p for _, p in sorted(dated)]
         if not found:
             raise RequestError(
@@ -413,7 +494,7 @@ def _report_file(guard: PathGuard, path: Path) -> Path:
 
 def report_section(guard: PathGuard, arguments: ReportInputs) -> dict[str, object]:
     path = _report_file(guard, _path(guard, arguments))
-    document = _read_json(path)
+    document = _read_json(guard, path)
     if not _is_object(document) or document.get("schema") != (
         personal_report.SCHEMA_ID
     ):

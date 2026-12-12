@@ -26,7 +26,13 @@ export function actionRoutes(context: RequestHandlerContext, resultPaths: Result
             const location = parseManifestLocation(body.source);
             const { bundleRoot, dynamicActions, manifest } = context;
             const bundleGeneration = context.bundleGeneration ?? 0;
-            const payload = await runDataSource(resolveDataSource(manifest, location), commandContext(body, context), bundleRoot, context.runProcess);
+            const payload = await runDataSource(
+                resolveDataSource(manifest, location),
+                commandContext(body, context),
+                bundleRoot,
+                context.runProcess,
+                context.isOnlineOnlyPath,
+            );
             if (
                 !context.setupContextChanging &&
                 context.dynamicActions === dynamicActions &&
@@ -88,7 +94,7 @@ export function actionRoutes(context: RequestHandlerContext, resultPaths: Result
                                 resultPaths.remember(event.result.resultDocument, bundleRoot);
                                 await rememberLastResultDocument(bundleRoot, action, event.result);
                                 return emit({ ...event, result: { ...event.result, historyCardID, lastResultDocumentPaths: await lastResultDocumentPaths(bundleRoot) } });
-                            }, resultSpec, (stopJob) => { active.stop = stopJob; });
+                            }, resultSpec, (stopJob) => { active.stop = stopJob; }, context.isOnlineOnlyPath);
                         }
                         catch (error) {
                             if (!completed) {
@@ -159,7 +165,9 @@ export function actionRoutes(context: RequestHandlerContext, resultPaths: Result
                 (error) => ({ type: "error", error }),
             );
         },
-        "/api/file-state": jsonRoute(context, async (body) => ({ values: await fileStateValues(commandContext(body, context), context.bundleRoot) })),
+        "/api/file-state": jsonRoute(context, async (body) => ({
+            values: await fileStateValues(commandContext(body, context), context.bundleRoot, context.isOnlineOnlyPath),
+        })),
     };
 }
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import contextlib
 import os
 import re
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -857,6 +857,7 @@ def prepare_submission(
     guard: PathGuard | None,
     *,
     allowed: list[str] | None,
+    allowed_files: Iterable[str] = (),
     network: str | None,
     allow_large_download: bool,
     rerun: bool,
@@ -960,7 +961,7 @@ def prepare_submission(
     location_guard = (
         guard
         if guard is not None
-        else PathGuard(allowed)
+        else PathGuard(allowed, files=allowed_files)
         if bound and allowed is not None
         else None
     )

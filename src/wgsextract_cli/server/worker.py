@@ -138,9 +138,10 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
         )
 
     allowed = request.get("allowed")
+    allowed_files = tuple(request.get("allowed_files") or ())
 
     def check_destinations() -> None:
-        guard = PathGuard(allowed) if allowed is not None else None
+        guard = PathGuard(allowed, files=allowed_files) if allowed is not None else None
         for path, expected in request.get("pinned_outputs", ()):
             if not unchanged_destination(Path(path), Path(expected)) or (
                 guard is not None and not guard.allows_in_roots(path)
@@ -170,13 +171,19 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
     if approved := request.get("approved_download_plan"):
         from .job_rerun_plan import public_download_plan
 
-        plan = public_download_plan(params, PathGuard(allowed or ()))
+        plan = public_download_plan(
+            params, PathGuard(allowed or (), files=allowed_files)
+        )
         if plan["plan"] != approved:
             raise ValueError(
                 "The public download changed before it started; review it again."
             )
         origins = frozenset(plan["origins"])
-    scope = nullcontext() if allowed is None else read_scope.limited_to_folders(allowed)
+    scope = (
+        nullcontext()
+        if allowed is None
+        else read_scope.limited_to_folders(allowed, files=allowed_files)
+    )
     with (
         scope,
         working_copy_options(**request.get("working_copy_overrides", {})),
@@ -215,7 +222,9 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
         result = outcome.to_dict()
         if outcome.error and outcome.failure_artifact and allowed is not None:
             repair = failed_job_hint(
-                outcome.error.code, outcome.failure_artifact, PathGuard(allowed)
+                outcome.error.code,
+                outcome.failure_artifact,
+                PathGuard(allowed, files=allowed_files),
             )
             if repair:
                 # Private worker envelope; the public result/manifest is unchanged.

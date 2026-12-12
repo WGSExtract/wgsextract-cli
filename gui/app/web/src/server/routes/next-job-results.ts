@@ -3,6 +3,7 @@ import { constants, type BigIntStats } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import path from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { isOnlineOnlyPath, type CloudOfflineChecker } from "../cloud-offline.js";
 import { errnoCode, HttpError } from "../errors.js";
 import { json } from "../http.js";
 import { isLocalDesktopRequest, remoteAccessSuppressedError } from "../request-guard.js";
@@ -92,12 +93,22 @@ export async function checkFile(output: FileRecord, roots: string[], requireIden
 
 const maxRelatednessTableBytes = 4 * 1024 ** 2;
 
-async function relatednessTable(outputs: FileRecord[], role: string, roots: string[], signal: AbortSignal) {
+async function relatednessTable(
+    outputs: FileRecord[],
+    role: string,
+    roots: string[],
+    signal: AbortSignal,
+    checkOnlineOnly?: CloudOfflineChecker,
+) {
     const record = outputs.find((file) => file.role === role && /\.tsv$/i.test(file.path));
     const size = record?.size_bytes;
     if (!record || size === undefined || size <= 0 || size > maxRelatednessTableBytes) return;
     const file = await checkFile(record, roots, true);
     if (file.state !== "available") return;
+    signal.throwIfAborted();
+    if (await isOnlineOnlyPath(file.resolved, { signal, checkOnlineOnly })) {
+        throw new HttpError(409, `Make ${path.basename(file.resolved)} available on this device first.`);
+    }
     signal.throwIfAborted();
     const handle = await open(file.resolved, constants.O_RDONLY | constants.O_NONBLOCK | (constants.O_NOFOLLOW ?? 0))
         .catch(() => undefined);
@@ -165,7 +176,8 @@ export async function serveNextJobResult(
     const roots = allowed.filter(localAbsolute);
     if (action === "relatedness") {
         const [pairs, samples] = await Promise.all(
-            ["relate_pairs", "relate_samples"].map((role) => relatednessTable(outputs, role, roots, signal)),
+            ["relate_pairs", "relate_samples"].map((role) =>
+                relatednessTable(outputs, role, roots, signal, context.isOnlineOnlyPath)),
         );
         if (!local && isRemoteAccessSuppressed(context)) throw remoteAccessSuppressedError();
         return json(response, { pairs, samples });

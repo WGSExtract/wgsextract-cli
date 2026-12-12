@@ -1,6 +1,7 @@
 import { open, type FileHandle } from "node:fs/promises";
 import { constants, gunzipSync } from "node:zlib";
 import { bgzfBlockSize, isRegularFile } from "./alignment-state.js";
+import { isOnlineOnlyPath, type CloudOfflineChecker } from "./cloud-offline.js";
 
 // Enough decompressed text for the header and the first records, where a
 // gVCF's reference blocks start.
@@ -41,12 +42,18 @@ export async function isIndexedVariantFile(resolvedPath: string): Promise<boolea
  * the BC extra field. A plain-gzip VCF (as lab vendors often deliver) or an
  * uncompressed one is not, and most tools refuse it until it is.
  */
-export async function isBgzfVariantFile(resolvedPath: string): Promise<boolean> {
+export async function isBgzfVariantFile(
+    resolvedPath: string,
+    checkOnlineOnly?: CloudOfflineChecker,
+): Promise<boolean> {
     if (!variantFileKind(resolvedPath)) {
         return false;
     }
     let handle: FileHandle | undefined;
     try {
+        if (await isOnlineOnlyPath(resolvedPath, { checkOnlineOnly })) {
+            return false;
+        }
         handle = await open(resolvedPath, "r");
         const fixed = await readAt(handle, 0, 12);
         if (!fixed || fixed[0] !== 0x1f || fixed[1] !== 0x8b || (fixed[3]! & 4) === 0) {
@@ -65,14 +72,20 @@ export async function isBgzfVariantFile(resolvedPath: string): Promise<boolean> 
  * Whether a VCF is a gVCF, decided as the CLI's `is_gvcf` does: header lines
  * declaring reference evidence, else reference blocks among its first records
  * (a symbolic reference ALT, or ALT "." with an END). A BCF's binary records
- * are decoded for the same test. Unreadable says no.
+ * are decoded for the same test. Unreadable or online-only says no.
  */
-export async function isGvcfFile(resolvedPath: string): Promise<boolean> {
+export async function isGvcfFile(
+    resolvedPath: string,
+    checkOnlineOnly?: CloudOfflineChecker,
+): Promise<boolean> {
     const kind = variantFileKind(resolvedPath);
     if (!kind) {
         return false;
     }
     try {
+        if (await isOnlineOnlyPath(resolvedPath, { checkOnlineOnly })) {
+            return false;
+        }
         const data = await readVariantData(resolvedPath, kind);
         if (kind !== "bcf") {
             return isGvcfText(data.toString("utf8"));

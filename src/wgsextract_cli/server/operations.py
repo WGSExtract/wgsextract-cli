@@ -541,12 +541,13 @@ class PathGuard(FolderScope):
         self,
         roots: Iterable[str | os.PathLike[str]],
         *,
+        files: Iterable[str | os.PathLike[str]] = (),
         allow_destructive: bool = False,
         allow_reference_removal: bool = False,
         catalog_root: Path | None = None,
         pathmod: Any = os.path,
     ) -> None:
-        super().__init__(roots, pathmod=pathmod)
+        super().__init__(roots, files=files, pathmod=pathmod)
         self.allow_destructive = allow_destructive
         self.allow_reference_removal = allow_reference_removal
         self.catalog_root = catalog_root
@@ -563,67 +564,59 @@ class PathGuard(FolderScope):
         if "\0" in raw or is_network_path(raw):
             return refusal
         text = os.path.expanduser(raw)
-        if not os.path.isabs(text):
+        if is_network_path(text) or not os.path.isabs(text):
             return refusal
         from .library_mygenomes import catalogued_allowed_paths
 
         allowed = catalogued_allowed_paths(self.catalog_root)
         if not allowed:
             return refusal
-        lexical = os.path.normcase(os.path.normpath(os.path.abspath(text)))
-        if lexical in {os.path.normcase(item) for item in allowed}:
+        exact = frozenset(os.path.normcase(item) for item in allowed)
+        if self._allows_exact_file(text, exact):
             return None
         return refusal
 
     def allows_in_roots(self, path: str | os.PathLike[str]) -> bool:
         """Whether ``path`` is inside ``self.roots`` (ignoring catalogued external files)."""
-        return super().refusal(path) is None
+        return self.refusal_in_roots(path) is None
 
-    def effective_allowed(self) -> list[str]:
-        """Allowed root directories plus exact catalogued external file paths."""
-        roots = [os.fspath(root) for root in self.roots]
-        if self.catalog_root is None:
-            return roots
-        from .library_mygenomes import catalogued_allowed_paths
+    def catalogued_files(self) -> list[str]:
+        """Exact canonical external file paths allowed for read inputs only."""
+        extra: set[str] = set(self.files)
+        if self.catalog_root is not None:
+            from .library_mygenomes import catalogued_allowed_paths
 
-        extra = catalogued_allowed_paths(self.catalog_root)
-        return [*roots, *sorted(extra)] if extra else roots
+            extra.update(catalogued_allowed_paths(self.catalog_root))
+        return sorted(extra)
+
+    def _raise_refusal(self, name: str, text: str, refusal: PathRefusal | None) -> None:
+        if refusal == "nul":
+            raise RequestError(400, "usage", f"{name!r} contains a NUL character.")
+        if refusal == "relative":
+            expanded = self.pathmod.expanduser(text)
+            raise RequestError(
+                400, "usage", f"{name!r} must be an absolute path, not {expanded!r}."
+            )
+        if refusal == "outside":
+            raise RequestError(
+                403,
+                "path_not_allowed",
+                f"{name!r}: {text} is outside the folders this server may use "
+                "(serve --allow DIR, or config server_allowed_paths).",
+            )
 
     def check_path(self, name: str, value: str | os.PathLike[str]) -> None:
         text = os.fspath(value)
-        refusal = self.refusal(text)
-        if refusal == "nul":
-            raise RequestError(400, "usage", f"{name!r} contains a NUL character.")
-        if refusal == "relative":
-            expanded = self.pathmod.expanduser(text)
-            raise RequestError(
-                400, "usage", f"{name!r} must be an absolute path, not {expanded!r}."
-            )
-        if refusal == "outside":
-            raise RequestError(
-                403,
-                "path_not_allowed",
-                f"{name!r}: {text} is outside the folders this server may use "
-                "(serve --allow DIR, or config server_allowed_paths).",
-            )
+        self._raise_refusal(name, text, self.refusal(text))
+
+    def check_root_path(self, name: str, value: str | os.PathLike[str]) -> None:
+        """Require ``value`` to be inside directory ``self.roots`` (not catalogued files)."""
+        text = os.fspath(value)
+        self._raise_refusal(name, text, self.refusal_in_roots(text))
 
     def check_output_path(self, name: str, value: str | os.PathLike[str]) -> None:
         text = os.fspath(value)
-        refusal = super().refusal(text)
-        if refusal == "nul":
-            raise RequestError(400, "usage", f"{name!r} contains a NUL character.")
-        if refusal == "relative":
-            expanded = self.pathmod.expanduser(text)
-            raise RequestError(
-                400, "usage", f"{name!r} must be an absolute path, not {expanded!r}."
-            )
-        if refusal == "outside":
-            raise RequestError(
-                403,
-                "path_not_allowed",
-                f"{name!r}: {text} is outside the folders this server may use "
-                "(serve --allow DIR, or config server_allowed_paths).",
-            )
+        self._raise_refusal(name, text, self.refusal_in_roots(text))
         if self.pathmod is os.path and Path(text).is_symlink():
             raise RequestError(
                 403,
@@ -689,7 +682,10 @@ class PathGuard(FolderScope):
             value = getattr(params, item.name)
             for path in value if isinstance(value, tuple) else (value,):
                 if isinstance(path, Path):
-                    self.check_path(item.name, path)
+                    if item.spec.writes or item.name == "output":
+                        self.check_root_path(item.name, path)
+                    else:
+                        self.check_path(item.name, path)
                 elif (
                     bam_unalign
                     and item.name in _BAM_UNALIGN_OUTPUT_FIELDS
