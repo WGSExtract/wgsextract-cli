@@ -328,12 +328,44 @@ def _manifest_matches_source(
     return _manifest_status_for_source(artifact, source, ref=ref) == "match"
 
 
+_MIN_DELLY_CNV_SPAN_BP = 50_000
+
+
+def _region_supports_delly_cnv(ref: str, region: str | None) -> bool:
+    """True when the reference (or requested region) spans enough bases for
+    Delly's 10 kb CNV windowing (rejecting tiny synthetic/regional slices)."""
+    lengths = _reference_lengths(ref)
+    req = (region or "").strip()
+    if not req:
+        return sum(lengths.values()) >= _MIN_DELLY_CNV_SPAN_BP
+    total = 0
+    for item in (part.strip() for part in req.split(",") if part.strip()):
+        try:
+            raw_chrom, start1, end1 = parse_region_spec(
+                item, known_contigs=set(lengths)
+            )
+        except WGSExtractError:
+            return True
+        matched = match_chromosome_name(raw_chrom, list(lengths))
+        if not matched:
+            return True
+        contig_len = lengths[matched]
+        span_end = min(end1, contig_len) if end1 is not None else contig_len
+        if span_end >= start1:
+            total += span_end - start1 + 1
+    return total >= _MIN_DELLY_CNV_SPAN_BP
+
+
 def _cached_gvcf_valid(
-    candidate: Path, params: ConsensusDfastaParams, ref: str
+    candidate: Path,
+    params: ConsensusDfastaParams,
+    ref: str,
+    outdir: str | None = None,
 ) -> bool:
     """True only when ``candidate`` is a valid, up-to-date gVCF with a matching
     manifest for ``params.input`` and ``ref`` whose provenance covers
-    ``params.region`` (whole-genome or normalized exact match)."""
+    ``params.region`` (whole-genome or normalized exact match) and matches the
+    current effective sex/ploidy policy."""
     from wgsextract_cli.core import read_scope
     from wgsextract_cli.core.reference_evidence import parse_provenance
 
@@ -365,6 +397,18 @@ def _cached_gvcf_valid(
         check_vcf_build(str(candidate), lengths, "--ref")
     except WGSExtractError:
         return False
+    if provenance.sex:
+        from wgsextract_cli.core.alignment.metrics import sample_sex_evidence
+
+        try:
+            effective_sex, _, _ = sample_sex_evidence(
+                str(source), outdir or str(candidate.parent), reference=ref
+            )
+        except (OSError, subprocess.SubprocessError, WGSExtractError):
+            return False
+        expected_sex = {"Male": "M", "Female": "F"}.get(effective_sex, "")
+        if expected_sex != provenance.sex:
+            return False
     cached_region = (provenance.region or "").strip()
     requested_region = (params.region or "").strip()
     # A whole-genome gVCF (cached_region == "") covers any requested region;
@@ -386,7 +430,8 @@ def _call_gvcf(params: ConsensusDfastaParams, ref: str, outdir: str) -> str:
     """The BAM/CRAM's SNP+InDel+CNV gVCF, reused if a validated one is already
     present in ``outdir`` or beside ``params.input``, else created with
     ``call all --types snp,indel,cnv --reference-evidence gvcf --merge``
-    (falling back to SNP+InDel gVCF only when ``delly`` is unavailable)."""
+    (falling back to SNP+InDel gVCF only when ``delly`` is unavailable or the
+    target span is too small for Delly's CNV windowing)."""
     from wgsextract_cli.api._params import with_config_defaults
     from wgsextract_cli.api.vcf_specs.calling import CallAllParams, VcfSnpParams
     from wgsextract_cli.commands.call.all import run_call
@@ -397,7 +442,7 @@ def _call_gvcf(params: ConsensusDfastaParams, ref: str, outdir: str) -> str:
     expected_name = vcf_output_name(params.input, ("snp", "indel", "cnv"), gvcf=True)
     for folder in dict.fromkeys((Path(outdir), Path(params.input).parent)):
         candidate = folder / expected_name
-        if _cached_gvcf_valid(candidate, params, ref):
+        if _cached_gvcf_valid(candidate, params, ref, outdir):
             logging.info(
                 f"Reusing existing SNP/InDel/CNV gVCF {candidate.name} for dFASTA."
             )
@@ -405,7 +450,17 @@ def _call_gvcf(params: ConsensusDfastaParams, ref: str, outdir: str) -> str:
             return str(candidate)
 
     logging.info(RAW_LOG["raw_to_fasta_calling_gvcf"].format(input=params.input))
-    if get_tool_path("delly"):
+    if not get_tool_path("delly"):
+        logging.warning(
+            "delly is not available on this computer; calling a SNP+InDel gVCF "
+            "without CNVs for dFASTA."
+        )
+    elif not _region_supports_delly_cnv(ref, params.region):
+        logging.warning(
+            "Target span is too small for delly CNV calling; calling a "
+            "SNP+InDel gVCF without CNVs for dFASTA."
+        )
+    else:
         given_call: dict[str, Any] = {
             "input": params.input,
             "ref": Path(ref),
@@ -416,28 +471,11 @@ def _call_gvcf(params: ConsensusDfastaParams, ref: str, outdir: str) -> str:
             "reference_evidence": "gvcf",
             "merge": True,
         }
-        try:
-            run_call(with_config_defaults(CallAllParams(**given_call), keep=given_call))
-            for record in reversed(current_result().outputs):
-                if record.role in ("merged_variants", "reference_evidence"):
-                    return record.path
-            raise WGSExtractError("Calling the SNP/InDel/CNV gVCF wrote no file.")
-        except WGSExtractError as err:
-            if "CNV calling failed" not in str(err):
-                raise
-            logging.warning(
-                f"{err}; falling back to SNP+InDel gVCF without CNVs for dFASTA."
-            )
-            # The SNP+InDel gVCF pass already succeeded before CNV calling failed;
-            # reuse it if present.
-            for record in reversed(current_result().outputs):
-                if record.role == "reference_evidence" and Path(record.path).is_file():
-                    return record.path
-    else:
-        logging.warning(
-            "delly is not available on this computer; calling a SNP+InDel gVCF "
-            "without CNVs for dFASTA."
-        )
+        run_call(with_config_defaults(CallAllParams(**given_call), keep=given_call))
+        for record in reversed(current_result().outputs):
+            if record.role in ("merged_variants", "reference_evidence"):
+                return record.path
+        raise WGSExtractError("Calling the SNP/InDel/CNV gVCF wrote no file.")
     given: dict[str, Any] = {
         "input": params.input,
         "ref": Path(ref),

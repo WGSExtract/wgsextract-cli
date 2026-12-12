@@ -899,3 +899,53 @@ def test_2618_manifest_cache_provenance_malformed_and_read_scope(
     (manifests / f"ext{MANIFEST_SUFFIX}").symlink_to(outside_manifest)
     with read_scope.limited_to_folders([allowed]):
         assert _manifest_matches_source(art, src, ref=ref) is False
+
+
+def test_2618_cached_gvcf_checks_sex_and_delly_runtime_errors_propagate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #2618: cached gVCF rejects mismatched effective sex, and Delly runtime
+    failures propagate instead of silently falling back."""
+    from types import SimpleNamespace
+
+    from wgsextract_cli.commands.consensus import dfasta as dfasta_cmd
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    ref = _write_ref(tmp_path / "ref.fa", {"chr1": "A" * 60_000})
+    assert dfasta_cmd._region_supports_delly_cnv(str(ref), None) is True
+    assert dfasta_cmd._region_supports_delly_cnv(str(ref), "chr1:1-20000") is False
+
+    # Delly runtime failure (e.g. OOM exit 137) must propagate.
+    bam = tmp_path / "sample.bam"
+    bam.write_bytes(b"bam")
+    monkeypatch.setattr(
+        "wgsextract_cli.core.dependencies.get_tool_path",
+        lambda name: "/usr/bin/delly" if name == "delly" else None,
+    )
+
+    def _boom(_params: object) -> None:
+        raise WGSExtractError("CNV calling failed with exit code 137")
+
+    monkeypatch.setattr("wgsextract_cli.commands.call.all.run_call", _boom)
+    params = api.ConsensusDfastaParams(input=bam, ref=ref, outdir=tmp_path)
+    with pytest.raises(WGSExtractError, match="exit code 137"):
+        dfasta_cmd._call_gvcf(params, str(ref), str(tmp_path))
+
+    # Cached gVCF with sex=F is rejected when current effective sex is Male.
+    gvcf = _write_gvcf(
+        tmp_path / "sample_snp.indel.cnv.g.vcf.gz", _blk(1, "A", 10), {"chr1": 60_000}
+    )
+    monkeypatch.setattr(dfasta_cmd, "_manifest_matches_source", lambda *a, **kw: True)
+    monkeypatch.setattr(
+        "wgsextract_cli.core.reference_evidence.parse_provenance",
+        lambda line: (
+            SimpleNamespace(sex="F", region=None)
+            if line.startswith("##fileformat")
+            else None
+        ),
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.alignment.metrics.sample_sex_evidence",
+        lambda *a, **kw: ("Male", None, "Male"),
+    )
+    assert dfasta_cmd._cached_gvcf_valid(gvcf, params, str(ref), str(tmp_path)) is False
