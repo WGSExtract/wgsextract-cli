@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 from collections.abc import Iterator
-from contextlib import redirect_stdout
+from contextlib import ExitStack, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -22,6 +22,7 @@ import pytest
 
 from tests.server_helpers import TOKEN, Client, _serve
 from tests.server_helpers import work as work
+from wgsextract_cli.core import _person_photo_windows as win_photo
 from wgsextract_cli.core._person_photo_common import is_linked
 from wgsextract_cli.core.folder_scope import FolderScope
 from wgsextract_cli.core.person_photo import (
@@ -1127,6 +1128,7 @@ def test_2191_windows_write_readonly_target_cleans_up_temp_file(
     existing.write_bytes(PNG_BYTES)
     os.chmod(existing, 0o444)
 
+    native_win32 = sys.platform == "win32"
     monkeypatch.setattr(sys, "platform", "win32")
     real_open = os.open
     real_unlink = Path.unlink
@@ -1157,11 +1159,25 @@ def test_2191_windows_write_readonly_target_cleans_up_temp_file(
         raise PermissionError("Target is read-only on Windows")
 
     try:
-        with (
-            patch.object(os, "open", spy_open),
-            patch.object(os, "replace", failing_replace),
-            patch.object(Path, "unlink", win_unlink),
-        ):
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(os, "open", spy_open))
+            if native_win32 and sys.platform == "win32":
+                real_open_file = win_photo.windows_no_reparse.open_file
+
+                def spy_open_file(
+                    folder: int, name: str, flags: int, mode: int = 0o666
+                ) -> int:
+                    if name.startswith(".person_photo."):
+                        open_modes.append(mode)
+                    return real_open_file(folder, name, flags, mode)
+
+                stack.enter_context(
+                    patch.object(
+                        win_photo.windows_no_reparse, "open_file", spy_open_file
+                    )
+                )
+            stack.enter_context(patch.object(os, "replace", failing_replace))
+            stack.enter_context(patch.object(Path, "unlink", win_unlink))
             with pytest.raises(PermissionError):
                 _write_person_photo_windows(
                     person_dir, PNG_BYTES, "image/png", "person_photo.png", None

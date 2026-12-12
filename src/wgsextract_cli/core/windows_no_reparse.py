@@ -1,22 +1,20 @@
-"""Open files on a local Windows drive without following links.
+"""Open files and folders on a local Windows drive without following links.
 
 The walk opens the volume, then each folder relative to the handle of the one
-above it, with NtCreateFile and OBJ_DONT_REPARSE. For a reparse point at a
-relative name, it can instead open the object itself and check its tag. A
-junction, symbolic link or other name surrogate is refused with ELOOP, not
-followed. Files are opened the same way relative to the last folder. Folder
-handles deny delete sharing to prevent renames and deletion.
+above it, with NtCreateFile and OBJ_DONT_REPARSE. When ``retry_reparse`` is
+enabled for a relative name, it can instead open the object itself and check
+its reparse tag; a junction, symbolic link or other name surrogate is refused
+with ELOOP, not followed. Folder handles deny delete sharing to prevent
+renames and deletion, and read-only pinned walks can also deny write sharing.
 
 Known residual risk: a local writer can turn an empty held folder into a
 junction in place using FILE_WRITE_ATTRIBUTES, which share modes don't cover.
 On NTFS this is limited to the last held folder while empty: the others each
-hold the next one open without delete sharing. Denying write sharing wouldn't
-close this, and would make renames into the held folders fail.
+hold the next one open without delete sharing.
 
 Mounted-folder volumes use the junction tag too. If realpath does not resolve
 one before the walk, configure the library via the volume's resolved path.
 Network drives aren't walked: their server can resolve links itself.
-``server/_viewer_windows.py`` has the read-only walk this one follows.
 """
 
 from __future__ import annotations
@@ -25,7 +23,10 @@ import errno
 import os
 import stat
 import sys
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
+from typing import BinaryIO
 
 if sys.platform == "win32":
     import ctypes
@@ -60,6 +61,15 @@ if sys.platform == "win32":
     class _FileAttributeTagInfo(ctypes.Structure):
         _fields_ = [("attributes", wintypes.DWORD), ("tag", wintypes.DWORD)]
 
+    class _FileBasicInfo(ctypes.Structure):
+        _fields_ = [
+            ("created", ctypes.c_int64),
+            ("accessed", ctypes.c_int64),
+            ("written", ctypes.c_int64),
+            ("changed", ctypes.c_int64),
+            ("attributes", wintypes.DWORD),
+        ]
+
     _ntdll = ctypes.WinDLL("ntdll")
     _create_file = _ntdll.NtCreateFile
     _create_file.argtypes = (
@@ -87,20 +97,29 @@ if sys.platform == "win32":
     _drive_type = _kernel32.GetDriveTypeW
     _drive_type.argtypes = (wintypes.LPCWSTR,)
     _drive_type.restype = wintypes.UINT
-
     _file_information = _kernel32.GetFileInformationByHandleEx
     _file_information.argtypes = (
         wintypes.HANDLE,
         ctypes.c_int,
-        ctypes.POINTER(_FileAttributeTagInfo),
+        ctypes.c_void_p,
         wintypes.DWORD,
     )
     _file_information.restype = wintypes.BOOL
+    _final_path_of = _kernel32.GetFinalPathNameByHandleW
+    _final_path_of.argtypes = (
+        wintypes.HANDLE,
+        wintypes.LPWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+    )
+    _final_path_of.restype = wintypes.DWORD
 
+    _FILE_BASIC_INFO = 0
     _FILE_ATTRIBUTE_TAG_INFO = 9
     _OBJ_CASE_INSENSITIVE = 0x40
     _OBJ_DONT_REPARSE = 0x1000
     _SYNCHRONIZE = 0x100000
+    _FILE_READ_DATA = 0x01
     _FILE_TRAVERSE = 0x20
     # SYNCHRONIZE alone does not participate in share checks. FILE_TRAVERSE
     # counts as read access, making the lack of FILE_SHARE_DELETE effective.
@@ -110,6 +129,7 @@ if sys.platform == "win32":
     _FILE_GENERIC_WRITE = 0x120116
     _FILE_SHARE_READ = 0x01
     _FILE_SHARE_WRITE = 0x02
+    _FILE_SHARE_DELETE = 0x04
     _FILE_ATTRIBUTE_READONLY = 0x01
     _FILE_ATTRIBUTE_NORMAL = 0x80
     _FILE_OPEN = 1
@@ -123,6 +143,9 @@ if sys.platform == "win32":
     _STATUS_STOPPED_ON_SYMLINK = 0x80000603
     _LOCAL_DRIVE_TYPES = {2, 3, 5, 6}  # Removable, fixed, optical, RAM disk.
 
+    def _invalid_component(name: str) -> bool:
+        return not name or name in {".", ".."} or any(sep in name for sep in "\\/:")
+
     def _create(
         name: str,
         parent: int | None,
@@ -131,9 +154,11 @@ if sys.platform == "win32":
         disposition: int,
         options: int,
         attributes: int = 0,
+        sharing: int = _FILE_SHARE_READ | _FILE_SHARE_WRITE,
         ignore_case: bool = False,
+        retry_reparse: bool = True,
     ) -> int:
-        """Open without following links, including when checking a reparse tag."""
+        """Open without following links, optionally checking non-link reparse tags."""
         buffer = ctypes.create_unicode_buffer(name)
         length = len(buffer) * ctypes.sizeof(ctypes.c_wchar)
         if length > 65535:
@@ -164,7 +189,7 @@ if sys.platform == "win32":
                 ctypes.byref(_IoStatusBlock()),
                 None,
                 attributes,
-                _FILE_SHARE_READ | _FILE_SHARE_WRITE,
+                sharing,
                 disposition,
                 create_options,
                 None,
@@ -175,8 +200,10 @@ if sys.platform == "win32":
         status = create(reparse=False)
         # Only a single name relative to an already-open parent is eligible:
         # FILE_OPEN_REPARSE_POINT protects the final component, not ancestors.
-        retry = parent is not None and (
-            status & 0xFFFFFFFF == _STATUS_REPARSE_POINT_ENCOUNTERED
+        retry = (
+            retry_reparse
+            and parent is not None
+            and (status & 0xFFFFFFFF == _STATUS_REPARSE_POINT_ENCOUNTERED)
         )
         if retry:
             status = create(reparse=True)
@@ -221,9 +248,51 @@ if sys.platform == "win32":
         anchor = _drive_anchor(path)
         return anchor is not None and _drive_type(anchor) in _LOCAL_DRIVE_TYPES
 
+    def windows_change_time_fd(fd: int) -> int | None:
+        """Return the opened descriptor's Windows change time, or None if unavailable."""
+        info = _FileBasicInfo()
+        try:
+            handle = msvcrt.get_osfhandle(fd)
+        except OSError:
+            return None
+        if not _file_information(
+            handle,
+            _FILE_BASIC_INFO,
+            ctypes.byref(info),
+            ctypes.sizeof(info),
+        ):
+            return None
+        changed = int(info.changed)
+        return changed if changed > 0 else None
+
     def close_handles(handles: list[int]) -> None:
         while handles:
             _close_handle(handles.pop())
+
+    def final_path(fd: int) -> str:
+        """The path the opened file descriptor has, after every junction and link."""
+        handle = msvcrt.get_osfhandle(fd)
+        size = 512
+        while True:
+            buffer = ctypes.create_unicode_buffer(size)
+            length = _final_path_of(handle, buffer, size, 0)
+            if length == 0:
+                raise ctypes.WinError(ctypes.get_last_error())
+            if length < size:
+                return buffer.value
+            size = length
+
+    def windows_change_time(file: BinaryIO) -> int:
+        """Return the opened file's Windows change time, not its creation time."""
+        info = _FileBasicInfo()
+        if not _file_information(
+            msvcrt.get_osfhandle(file.fileno()),
+            _FILE_BASIC_INFO,
+            ctypes.byref(info),
+            ctypes.sizeof(info),
+        ):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return int(info.changed)
 
     def open_folders(path: Path, *, create_last: bool = False) -> list[int]:
         """Handles for the volume and every folder of ``path``, outermost first.
@@ -235,6 +304,8 @@ if sys.platform == "win32":
         if anchor is None:
             raise OSError(errno.EINVAL, "Not on a drive letter", str(path))
         parts = path.parts[1:]
+        if any(_invalid_component(part) for part in parts):
+            raise OSError(errno.EINVAL, "Invalid path component", str(path))
         handles: list[int] = []
         try:
             handles.append(
@@ -271,7 +342,7 @@ if sys.platform == "win32":
         ``flags`` are :func:`os.open` flags; O_CREAT with ``mode`` lacking the
         owner write bit creates a read-only file, as :func:`os.open` does.
         """
-        if not name or any(sep in name for sep in "\\/:"):
+        if _invalid_component(name):
             raise OSError(errno.EINVAL, "Not a single file name", name)
         access_mode = flags & (os.O_RDONLY | os.O_WRONLY | os.O_RDWR)
         access = _SYNCHRONIZE | _FILE_READ_ATTRIBUTES
@@ -311,3 +382,82 @@ if sys.platform == "win32":
             os.close(fd)
             raise
         return fd
+
+    @contextmanager
+    def windows_directory(
+        root: Path, parts: tuple[str, ...], *, pin: bool = False
+    ) -> Iterator[int]:
+        """Hold the no-reparse handle chain from ``root`` to ``parts`` open."""
+        anchor = _drive_anchor(root)
+        if anchor is None or _drive_type(anchor) not in _LOCAL_DRIVE_TYPES:
+            raise ValueError("Files must be on a local drive.")
+        if any(_invalid_component(part) for part in parts):
+            raise ValueError("Invalid directory path component.")
+        sharing = _FILE_SHARE_READ if pin else _FILE_SHARE_READ | _FILE_SHARE_WRITE
+        with ExitStack() as stack:
+            parent = _create(
+                "\\??\\" + anchor,
+                None,
+                access=_FOLDER_ACCESS,
+                disposition=_FILE_OPEN,
+                options=_FILE_DIRECTORY_FILE,
+                sharing=sharing,
+                ignore_case=True,
+                retry_reparse=False,
+            )
+            stack.callback(_close_handle, parent)
+            for index, part in enumerate((*root.parts[1:], *parts), start=1):
+                parent = _create(
+                    part,
+                    parent,
+                    access=_FOLDER_ACCESS,
+                    disposition=_FILE_OPEN,
+                    options=_FILE_DIRECTORY_FILE,
+                    sharing=sharing,
+                    ignore_case=index >= len(root.parts),
+                    retry_reparse=False,
+                )
+                stack.callback(_close_handle, parent)
+            yield parent
+
+    @contextmanager
+    def open_windows_viewer(
+        root: Path,
+        parts: tuple[str, ...],
+        *,
+        share_write: bool = False,
+        share_delete: bool = False,
+    ) -> Iterator[BinaryIO]:
+        """Open a regular read-only file under ``root`` without following links."""
+        if not parts or any(_invalid_component(part) for part in parts):
+            raise ValueError(
+                "Viewer paths must name a file, not a directory or stream."
+            )
+        sharing = _FILE_SHARE_READ
+        if share_write:
+            sharing |= _FILE_SHARE_WRITE
+        if share_delete:
+            sharing |= _FILE_SHARE_DELETE
+        with windows_directory(root, parts[:-1]) as parent:
+            handle = _create(
+                parts[-1],
+                parent,
+                access=_SYNCHRONIZE | _FILE_READ_DATA | _FILE_READ_ATTRIBUTES,
+                disposition=_FILE_OPEN,
+                options=_FILE_NON_DIRECTORY_FILE,
+                sharing=sharing,
+                ignore_case=True,
+                retry_reparse=False,
+            )
+            try:
+                descriptor = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+            except BaseException:
+                _close_handle(handle)
+                raise
+            try:
+                file = os.fdopen(descriptor, "rb")
+            except BaseException:
+                os.close(descriptor)
+                raise
+            with file:
+                yield file

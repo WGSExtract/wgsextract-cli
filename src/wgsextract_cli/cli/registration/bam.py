@@ -51,7 +51,7 @@ CERTIFICATION = {
 }
 
 NEEDS = {
-    "bam to-cram": _n(MINUTES, *_SAM, optional="bcftools sambamba"),
+    "bam to-cram": _n(MINUTES, *_SAM, optional="bcftools"),
     "bam to-bam": _n(HOURS, *_SAM, optional="bcftools sambamba"),
     "bam unalign": _n(HOURS, *_SAM, optional="bcftools"),
     "bam identify": _n(SECONDS, *_SAM, optional="bcftools", scale=""),

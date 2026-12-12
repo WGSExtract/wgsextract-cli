@@ -1,12 +1,9 @@
 """Targeted annotation chains and step resume (issue #1291)."""
 
-import contextlib
 import csv
 import gzip
 import hashlib
-import io
 import json
-import logging
 import shutil
 import subprocess
 import sys
@@ -15,27 +12,26 @@ from typing import Any
 
 import pytest
 
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_tools, reference_for_vcf
 from tests.smoke_utils import run_cli
 from tests.test_vcf_annotations import (
     REVEL_HEADER,
     SAMPLE_ROWS,
-    _bgzip,
     _query,
     _sample,
     _tsv,
     _vcf,
 )
 from tests.tool_version_cache import install_tool_version_cache
+from tests.vcf_pipeline_helpers import fast_bgzip_index_text, run_cli_in_process
 from wgsextract_cli.commands.annotate import chain as chain_mod
 from wgsextract_cli.commands.ref.needs import check_command
 from wgsextract_cli.core import stop
-from wgsextract_cli.core.config import get_config_path, reload_settings, set_config_path
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.core.workspace_activity import WORKSPACE_LEASE_ARGUMENT
-from wgsextract_cli.main import main
 
 pytestmark = needs_tools("samtools", "bcftools", "bgzip", "tabix")
 ChainCase = tuple[list[str], Path, str]
@@ -44,31 +40,21 @@ ChainCase = tuple[list[str], Path, str]
 def _run_main_in_process(
     args: list[str], *, admitted_by: str | None = None
 ) -> tuple[int, str, str]:
-    stdout, stderr = io.StringIO(), io.StringIO()
-    root_logger = logging.getLogger()
-    saved_handlers = list(root_logger.handlers)
-    saved_level = root_logger.level
-    saved_config = get_config_path()
-    saved_stop = (stop.signum, stop._delivered, stop._installed)
-    code = 0
-    try:
-        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            try:
-                main(list(args), admitted_by=admitted_by)
-            except SystemExit as exc:
-                code = exc.code if isinstance(exc.code, int) else (1 if exc.code else 0)
-    finally:
-        stop.signum, stop._delivered, stop._installed = saved_stop
-        root_logger.handlers[:] = saved_handlers
-        root_logger.setLevel(saved_level)
-        set_config_path(saved_config)
-        reload_settings()
-    return code, stdout.getvalue(), stderr.getvalue()
+    return run_cli_in_process(args, admitted_by=admitted_by)
+
+
+@pytest.fixture(scope="module")
+def _chain_xdg_cache(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("vcf-chain-xdg-cache")
 
 
 @pytest.fixture(autouse=True)
-def _in_process_chain_children(monkeypatch: pytest.MonkeyPatch) -> None:
+def _in_process_chain_children(
+    monkeypatch: pytest.MonkeyPatch, _chain_xdg_cache: Path
+) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(_chain_xdg_cache))
     install_tool_version_cache(monkeypatch)
+    install_fast_htslib_queries(monkeypatch)
 
     def run_step_command(command: list[str], **kwargs: Any) -> Any:
         if command[:3] == [sys.executable, "-m", "wgsextract_cli.main"]:
@@ -109,8 +95,9 @@ def chain_inputs(tmp_path_factory: pytest.TempPathFactory) -> Path:
         "##contig=<ID=chr1,length=1000>\n",
         "##contig=<ID=chr1,length=1000>\n##contig=<ID=chr2,length=1000>\n",
     )
-    _bgzip(Path(sample), content + "chr2\t100\tofftarget\tA\tG\t.\tPASS\t.\tGT\t0/1\n")
-    subprocess.run([_tool("tabix"), "-f", "-p", "vcf", sample], check=True)
+    fast_bgzip_index_text(
+        Path(sample), content + "chr2\t100\tofftarget\tA\tG\t.\tPASS\t.\tGT\t0/1\n"
+    )
     reference_for_vcf(tmp_path / "ref" / "hg38.fa.gz", sample)
     _vcf(tmp_path / "clinvar.vcf.gz",
          ["100 c1 C T . . CLNSIG=Pathogenic;CLNDN=X GT 0/1"],
@@ -120,11 +107,13 @@ def chain_inputs(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture
 def chain_case(tmp_path: Path, chain_inputs: Path) -> ChainCase:
-    # Resume cases rewrite the input VCF and index; never share those files.
-    shutil.copytree(chain_inputs, tmp_path, dirs_exist_ok=True)
+    # Resume cases rewrite the input VCF and index; copy only the writable sample
+    # while sharing the read-only reference and ClinVar files so normalized
+    # resource caches hit across tests.
+    shutil.copytree(chain_inputs / "in", tmp_path / "in", dirs_exist_ok=True)
     sample = str(tmp_path / "in" / "sample.vcf.gz")
-    ref = tmp_path / "ref" / "hg38.fa.gz"
-    clinvar = str(tmp_path / "clinvar.vcf.gz")
+    ref = chain_inputs / "ref" / "hg38.fa.gz"
+    clinvar = str(chain_inputs / "clinvar.vcf.gz")
     revel = tmp_path / "revel.tsv.gz"
     config = tmp_path / "config.toml"
     config.write_text(
@@ -593,8 +582,7 @@ def test_1291_chain_resumes_after_failed_child_and_invalidates_downstream(
 
     with gzip.open(sample, "rt", encoding="utf-8") as f:
         text = f.read()
-    _bgzip(Path(sample), text.replace("\tsnv\t", "\tchanged\t"))
-    subprocess.run([_tool("tabix"), "-f", "-p", "vcf", sample], check=True)
+    fast_bgzip_index_text(Path(sample), text.replace("\tsnv\t", "\tchanged\t"))
     assert rerun("revel,clinvar") == [("revel:1", "run"), ("clinvar:2", "run")]
     assert "changed:Pathogenic:0.9" in _query(final, "%ID:%CLNSIG:%REVEL\n")
 

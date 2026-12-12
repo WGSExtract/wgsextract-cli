@@ -25,8 +25,11 @@ Crash cuts cover terminal record replacement and the single-record retirement
 rename; this is not a proof of multi-file or power-loss atomicity.
 """
 
+import gzip
 import json
 import multiprocessing
+import os
+import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator
@@ -140,11 +143,17 @@ class JobServerModel(RuleBasedStateMachine):
     def start(self, *, prune: bool = False) -> None:
         self.generation += 1
         if self.process is None:
+            if sys.platform != "win32":
+                job_server_model_runner.ensure_untraced_forkserver()
             self.control, child = self.context.Pipe()
             with child:
                 process = self.context.Process(
                     target=job_server_model_runner.serve,
-                    args=(self.root, self.env, child),
+                    args=(
+                        self.root,
+                        job_server_model_runner.child_coverage_env(self.env),
+                        child,
+                    ),
                 )
                 process.start()
                 self.process = process
@@ -835,6 +844,7 @@ def job_server_model_profile(
     else:
         multiprocessing.set_forkserver_preload(["tests.server_helpers"])
         JobServerModel.context = multiprocessing.get_context("forkserver")
+        job_server_model_runner.ensure_untraced_forkserver()
     profile = pytestconfig.getoption("--job-server-model-profile")
     JobServerModel.smoke = profile == "ci"
     TestJobServerModel.settings = PROFILES[profile]
@@ -857,3 +867,80 @@ def test_job_server_dispatch(mode: str) -> None:
         model.agrees_with_server()
     finally:
         model.teardown()
+
+
+def test_2649_forkserver_child_coverage_reaches_impact_observations(
+    tmp_path: Path,
+) -> None:
+    """Real forkserver model children flush and attribute coverage to this test file."""
+    repo_root = Path(__file__).resolve().parents[1]
+    cov_file = tmp_path / ".coverage"
+    observations_file = tmp_path / "observations.json.gz"
+    clean_env = {
+        key: value
+        for key, value in os.environ.items()
+        if key
+        not in {
+            "COVERAGE_PROCESS_START",
+            "COVERAGE_PROCESS_CONFIG",
+            "COVERAGE_FILE",
+            "PYTEST_CURRENT_TEST",
+        }
+    }
+    clean_env["COVERAGE_FILE"] = str(cov_file)
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-o",
+            "addopts=",
+            "--cov=wgsextract_cli",
+            "--cov-report=",
+            "--cov-context=test",
+            "--cov-config=.github/coverage-impact.ini",
+            "-p",
+            "scripts.ci_impact_observations",
+            f"--basetemp={tmp_path / 'pytest'}",
+            "tests/test_server_job_model.py::test_job_server_dispatch",
+        ],
+        cwd=repo_root,
+        env=clean_env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+    # Invoke the observations exporter as a subprocess so this dev-only
+    # Hypothesis test file stays out of the minimal ci-policy selector.
+    exported = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "scripts.ci_impact_observations",
+            "--coverage-file",
+            str(cov_file),
+            "--output",
+            str(observations_file),
+            "--run-id",
+            "1",
+            "--attempt",
+            "1",
+        ],
+        cwd=repo_root,
+        env=clean_env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert exported.returncode == 0, exported.stdout + exported.stderr
+
+    with gzip.open(observations_file, "rt", encoding="utf-8") as stream:
+        observed = json.load(stream)
+    assert "tests/test_server_job_model.py" in observed["functions"].get(
+        "src/wgsextract_cli/server/jobs.py", {}
+    ).get("JobManager.submit", ())

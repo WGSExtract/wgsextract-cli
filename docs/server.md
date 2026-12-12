@@ -817,25 +817,11 @@ without making another edit.
 - To also delete a person's generated outputs, the server must allow
   destructive requests. Preview them with `removable-outputs`, then send
   `{version, confirmed: true, delete_outputs: true, delete_file_ids}` to the
-  removal route. Lab files are never deleted. Each output is first moved
-  into a `.wgse-delete-quarantine` folder beside it and checked there. Only
-  the file you reviewed is deleted; a file swapped in meanwhile is put back
-  under its name (409 `library_changed`). If that name has been taken again,
-  the file stays in the quarantine folder and the error
-  (500 `delete_restore_failed`) says where it is. If the server stops
-  mid-deletion, the next deletion in that folder puts leftovers back, or
-  logs a warning naming any it can't. A deletion still running in another
-  server process holds a lock on its slot (`<id>.lock` beside it), and its
-  file is never put back. You can also move them back yourself
-  from `.wgse-delete-quarantine/<id>/`. The quarantine folders are open
-  only to the user running the server (mode 0700, or on Windows an
-  owner-only access list that inherits nothing from the output folder).
-  Nothing is put back from a quarantine folder that another user owns or
-  can change, and deletions in that folder fail (500 `delete_failed`,
-  naming it) until you check and remove it. On a drive that can't restrict
-  folder access, such as a FAT or exFAT drive on Windows, each output is
-  checked once more and deleted by name instead, with a warning in the
-  server log; there, a file swapped in at that moment can still be deleted.
+  removal route. Lab files are never deleted. Before unlinking, each file is
+  verified inside its allowed folder without following symbolic links and
+  checked against the stamp reviewed in the preview; a file that changed or
+  disappeared meanwhile is refused (409 `library_changed`), and an OS unlink
+  failure returns 500 `delete_failed`.
 - To unlist a file, send `{version, confirmed: true, listed: false}` to its
   visibility route. This hides the file's location, including on later scans,
   without altering the file or its association. To see the hidden entries on
@@ -1133,11 +1119,16 @@ with `{"conversion_job_id":"<id>"}` after a supported conversion job
 succeeds. The server uses its own job records, not paths or a manifest
 supplied by the client. A conversion and its verification must run in the
 same server session. CLI conversions and jobs from a prior server session
-have no usable receipt. The conversion records each source's identity before
-running and each output's afterward: absolute path, byte size, nanosecond
-mtime, filesystem identity and whole-file SHA-256. Files must be regular files
-at direct paths in allowed folders, not symlinks. Verification reads the files
-back and refuses any change.
+have no usable receipt. For eligible whole-file conversions, the conversion
+receipt records each source's identity before running and each output and index
+identity afterward: absolute path, byte size, nanosecond mtime, filesystem
+identity (including the Windows file change time when available) and a sampled
+`wgse-fp1` content fingerprint (at most 3 MiB read per file, avoiding redundant
+full-file hashing during conversion). Ineligible conversions record stat
+metadata only. Files must be regular files at direct paths in allowed folders,
+not symlinks. Verification reads the source and replacement back once, refuses
+any change, and computes and records whole-file `sha256` digests for the
+verified source, replacement and index in `result.details.verification`.
 
 The verification job reports `result.details.verification`:
 

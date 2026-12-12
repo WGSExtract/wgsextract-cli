@@ -28,6 +28,7 @@ the same most probable (unordered) pair of components.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Protocol, cast
 
 import numpy as np
 
@@ -38,6 +39,10 @@ _P_FLOOR = 1e-3
 CM_PER_MB = 1.2
 GENERATIONS = (2.0, 4.0, 8.0, 16.0, 32.0, 64.0)
 MIN_SHARE = 0.01
+# Process markers in bounded blocks so scalar-unrolled K=2 and vectorized grid
+# transition coefficients keep working memory O(_BLOCK_SIZE) at whole-chromosome
+# scale (~1M markers) while staying L2-cache resident.
+_BLOCK_SIZE = 4096
 
 
 @dataclass(frozen=True)
@@ -84,28 +89,129 @@ def _switch(pos: np.ndarray, generations: float, cm_per_mb: float) -> np.ndarray
     return switch
 
 
+class _FloatBuffer(Protocol):
+    def __setitem__(self, index: int, value: float) -> None: ...
+
+
+def _float_view(arr: np.ndarray) -> _FloatBuffer:
+    """Writable 1-D float64 buffer view backed by a contiguous array."""
+    return cast(_FloatBuffer, memoryview(arr.reshape(-1)))
+
+
+def _can_shortcut_k1(emissions: np.ndarray, switch: np.ndarray, q: np.ndarray) -> bool:
+    """True when K=1 collapses identically to constant state 1 and scale=emissions."""
+    em = emissions[:, 0, 0]
+    sw = switch[..., 1:]
+    return bool(
+        q.shape == (1,)
+        and float(q[0]) == 1.0
+        and np.all((em > 0.0) & np.isfinite(em))
+        and (sw.size == 0 or np.all((sw >= 0.0) & (sw <= 1.0)))
+    )
+
+
 def _forward(
     emissions: np.ndarray, switch: np.ndarray, q: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
     """Scaled forward probabilities (m, S, S) and the scale factors (m,)."""
+    emissions = np.asarray(emissions, dtype=np.float64)
+    switch = np.asarray(switch, dtype=np.float64)
+    q = np.asarray(q, dtype=np.float64)
     m, s, _ = emissions.shape
-    alpha = np.empty_like(emissions)
-    scale = np.empty(m)
+    if s == 1 and _can_shortcut_k1(emissions, switch, q):
+        return np.ones((m, 1, 1), dtype=np.float64), emissions[:, 0, 0].copy()
+    if s == 2:
+        q0 = float(q[0])
+        q1 = float(q[1])
+        p00 = q0 * q0
+        p01 = q0 * q1
+        p10 = q1 * q0
+        p11 = q1 * q1
+        em_flat = np.ascontiguousarray(emissions, dtype=np.float64).reshape(m, 4)
+        alpha = np.empty((m, 2, 2), dtype=np.float64)
+        scale = np.empty(m, dtype=np.float64)
+        al_mv = _float_view(alpha)
+        sc_mv = _float_view(scale)
+        e00, e01, e10, e11 = em_flat[0].tolist()
+        s00 = p00 * e00
+        s01 = p01 * e01
+        s10 = p10 * e10
+        s11 = p11 * e11
+        tot = s00 + s01 + s10 + s11
+        if tot:
+            s00 /= tot
+            s01 /= tot
+            s10 /= tot
+            s11 /= tot
+        else:
+            s00 = s01 = s10 = s11 = float("nan")
+        sc_mv[0] = tot
+        al_mv[0] = s00
+        al_mv[1] = s01
+        al_mv[2] = s10
+        al_mv[3] = s11
+        for lo in range(1, m, _BLOCK_SIZE):
+            hi = min(lo + _BLOCK_SIZE, m)
+            em_blk = em_flat[lo:hi].ravel().tolist()
+            sw_blk = switch[lo:hi].tolist()
+            j = lo * 4
+            k4 = 0
+            for idx in range(hi - lo):
+                r = sw_blk[idx]
+                k = 1.0 - r
+                kk = k * k
+                kr = k * r
+                rr = r * r
+                r0 = s00 + s01
+                r1 = s10 + s11
+                c0 = s00 + s10
+                c1 = s01 + s11
+                s00 = (kk * s00 + kr * (r0 * q0 + q0 * c0) + rr * p00) * em_blk[k4]
+                s01 = (kk * s01 + kr * (r0 * q1 + q0 * c1) + rr * p01) * em_blk[k4 + 1]
+                s10 = (kk * s10 + kr * (r1 * q0 + q1 * c0) + rr * p10) * em_blk[k4 + 2]
+                s11 = (kk * s11 + kr * (r1 * q1 + q1 * c1) + rr * p11) * em_blk[k4 + 3]
+                tot = s00 + s01 + s10 + s11
+                if tot:
+                    s00 /= tot
+                    s01 /= tot
+                    s10 /= tot
+                    s11 /= tot
+                else:
+                    s00 = s01 = s10 = s11 = float("nan")
+                sc_mv[lo + idx] = tot
+                al_mv[j] = s00
+                al_mv[j + 1] = s01
+                al_mv[j + 2] = s10
+                al_mv[j + 3] = s11
+                j += 4
+                k4 += 4
+        return alpha, scale
+    alpha = np.empty((m, s, s), dtype=np.float64)
+    scale = np.empty(m, dtype=np.float64)
     prior = np.outer(q, q)
+    q_col = q[:, None]
+    q_row = q[None, :]
     state = prior * emissions[0]
-    for i in range(m):
-        if i:
-            r = switch[i]
-            keep = 1.0 - r
-            state = (
-                keep * keep * state
-                + keep * r * np.outer(state.sum(axis=1), q)
-                + r * keep * np.outer(q, state.sum(axis=0))
-                + r * r * prior * state.sum()
-            ) * emissions[i]
-        total = state.sum()
+    total = float(state.sum())
+    scale[0] = total
+    state /= total
+    alpha[0] = state
+    for i in range(1, m):
+        r = float(switch[i])
+        keep = 1.0 - r
+        kr = keep * r
+        state = (
+            (keep * keep) * state
+            + kr
+            * (
+                state.sum(axis=1, keepdims=True) * q_row
+                + q_col * state.sum(axis=0, keepdims=True)
+            )
+            + (r * r) * prior
+        ) * emissions[i]
+        total = float(state.sum())
         scale[i] = total
-        state = state / total
+        state /= total
         alpha[i] = state
     return alpha, scale
 
@@ -114,28 +220,203 @@ def _posterior(
     emissions: np.ndarray, switch: np.ndarray, q: np.ndarray
 ) -> tuple[np.ndarray, float]:
     """(m, S, S) posterior of the ordered pairs, and the log-likelihood."""
+    emissions = np.asarray(emissions, dtype=np.float64)
+    switch = np.asarray(switch, dtype=np.float64)
+    q = np.asarray(q, dtype=np.float64)
+    m, s, _ = emissions.shape
+    if s == 1 and _can_shortcut_k1(emissions, switch, q):
+        ll = float(np.log(emissions[:, 0, 0]).sum())
+        return np.ones((m, 1, 1), dtype=np.float64), ll
     alpha, scale = _forward(emissions, switch, q)
-    m = len(scale)
+    ll = float(np.log(scale).sum())
+    if s == 2:
+        q0 = float(q[0])
+        q1 = float(q[1])
+        em_flat = np.ascontiguousarray(emissions, dtype=np.float64).reshape(m, 4)
+        al_flat = alpha.reshape(m, 4)
+        posterior = np.empty((m, 2, 2), dtype=np.float64)
+        posterior[-1] = alpha[-1]
+        post_mv = _float_view(posterior)
+        b00 = b01 = b10 = b11 = 1.0
+        for hi in range(m, 1, -_BLOCK_SIZE):
+            lo = max(1, hi - _BLOCK_SIZE)
+            n = hi - lo
+            em_blk = em_flat[lo:hi].ravel().tolist()
+            sw_blk = switch[lo:hi].tolist()
+            sc_blk = scale[lo:hi].tolist()
+            al_blk = al_flat[lo - 1 : hi - 1].ravel().tolist()
+            k4 = (n - 1) * 4
+            j = (hi - 2) * 4
+            for idx in range(n - 1, -1, -1):
+                w00 = em_blk[k4] * b00
+                w01 = em_blk[k4 + 1] * b01
+                w10 = em_blk[k4 + 2] * b10
+                w11 = em_blk[k4 + 3] * b11
+                r = sw_blk[idx]
+                k = 1.0 - r
+                kk = k * k
+                kr = k * r
+                rr = r * r
+                wq0 = w00 * q0 + w01 * q1
+                wq1 = w10 * q0 + w11 * q1
+                qw0 = q0 * w00 + q1 * w10
+                qw1 = q0 * w01 + q1 * w11
+                qwq = q0 * wq0 + q1 * wq1
+                sc = sc_blk[idx]
+                if sc:
+                    b00 = (kk * w00 + kr * (wq0 + qw0) + rr * qwq) / sc
+                    b01 = (kk * w01 + kr * (wq0 + qw1) + rr * qwq) / sc
+                    b10 = (kk * w10 + kr * (wq1 + qw0) + rr * qwq) / sc
+                    b11 = (kk * w11 + kr * (wq1 + qw1) + rr * qwq) / sc
+                else:
+                    b00 = b01 = b10 = b11 = float("nan")
+                j00 = al_blk[k4] * b00
+                j01 = al_blk[k4 + 1] * b01
+                j10 = al_blk[k4 + 2] * b10
+                j11 = al_blk[k4 + 3] * b11
+                jtot = j00 + j01 + j10 + j11
+                if jtot:
+                    post_mv[j] = j00 / jtot
+                    post_mv[j + 1] = j01 / jtot
+                    post_mv[j + 2] = j10 / jtot
+                    post_mv[j + 3] = j11 / jtot
+                else:
+                    post_mv[j] = float("nan")
+                    post_mv[j + 1] = float("nan")
+                    post_mv[j + 2] = float("nan")
+                    post_mv[j + 3] = float("nan")
+                k4 -= 4
+                j -= 4
+        return posterior, ll
     posterior = np.empty_like(alpha)
     posterior[-1] = alpha[-1]
-    beta = np.ones_like(alpha[0])
+    beta = np.ones((s, s), dtype=np.float64)
     for i in range(m - 1, 0, -1):
         weighted = emissions[i] * beta
-        r = switch[i]
+        r = float(switch[i])
         keep = 1.0 - r
+        kr = keep * r
+        wq = weighted @ q
+        qw = q @ weighted
+        qwq = float(q @ wq)
         beta = (
-            keep * keep * weighted
-            + keep * r * (weighted @ q)[:, None]
-            + r * keep * (q @ weighted)[None, :]
-            + r * r * float(q @ weighted @ q)
+            (keep * keep) * weighted + kr * (wq[:, None] + qw[None, :]) + (r * r) * qwq
         ) / scale[i]
         joint = alpha[i - 1] * beta
         posterior[i - 1] = joint / joint.sum()
-    return posterior, float(np.log(scale).sum())
+    return posterior, ll
 
 
 def _log_likelihood(emissions: np.ndarray, switch: np.ndarray, q: np.ndarray) -> float:
     return float(np.log(_forward(emissions, switch, q)[1]).sum())
+
+
+def _log_likelihood_grid(
+    emissions: np.ndarray, switches: np.ndarray, q: np.ndarray
+) -> np.ndarray:
+    """Log-likelihoods for a (G, m) grid of switch curves -> shape (G,)."""
+    emissions = np.asarray(emissions, dtype=np.float64)
+    switches = np.asarray(switches, dtype=np.float64)
+    q = np.asarray(q, dtype=np.float64)
+    g, m = switches.shape
+    s = emissions.shape[1]
+    if s == 1 and _can_shortcut_k1(emissions, switches, q):
+        return np.full(g, float(np.log(emissions[:, 0, 0]).sum()), dtype=np.float64)
+    if s == 2:
+        q0 = float(q[0])
+        q1 = float(q[1])
+        p00 = q0 * q0
+        p01 = q0 * q1
+        p10 = q1 * q0
+        p11 = q1 * q1
+        em_flat = np.ascontiguousarray(emissions, dtype=np.float64).reshape(m, 4)
+        e00, e01, e10, e11 = em_flat[0].tolist()
+        s00_0 = p00 * e00
+        s01_0 = p01 * e01
+        s10_0 = p10 * e10
+        s11_0 = p11 * e11
+        tot0 = s00_0 + s01_0 + s10_0 + s11_0
+        if tot0:
+            s00_0 /= tot0
+            s01_0 /= tot0
+            s10_0 /= tot0
+            s11_0 /= tot0
+        else:
+            s00_0 = s01_0 = s10_0 = s11_0 = float("nan")
+        out = np.full(g, float(np.log(tot0)), dtype=np.float64)
+        states = [(s00_0, s01_0, s10_0, s11_0)] * g
+        scale_buf = np.empty(min(_BLOCK_SIZE, max(m - 1, 1)), dtype=np.float64)
+        sc_mv = _float_view(scale_buf)
+        for lo in range(1, m, _BLOCK_SIZE):
+            hi = min(lo + _BLOCK_SIZE, m)
+            n = hi - lo
+            em_blk = em_flat[lo:hi].ravel().tolist()
+            for gi in range(g):
+                s00, s01, s10, s11 = states[gi]
+                sw_blk = switches[gi, lo:hi].tolist()
+                k4 = 0
+                for idx in range(n):
+                    r = sw_blk[idx]
+                    k = 1.0 - r
+                    kk = k * k
+                    kr = k * r
+                    rr = r * r
+                    r0 = s00 + s01
+                    r1 = s10 + s11
+                    c0 = s00 + s10
+                    c1 = s01 + s11
+                    s00 = (kk * s00 + kr * (r0 * q0 + q0 * c0) + rr * p00) * em_blk[k4]
+                    s01 = (kk * s01 + kr * (r0 * q1 + q0 * c1) + rr * p01) * em_blk[
+                        k4 + 1
+                    ]
+                    s10 = (kk * s10 + kr * (r1 * q0 + q1 * c0) + rr * p10) * em_blk[
+                        k4 + 2
+                    ]
+                    s11 = (kk * s11 + kr * (r1 * q1 + q1 * c1) + rr * p11) * em_blk[
+                        k4 + 3
+                    ]
+                    tot = s00 + s01 + s10 + s11
+                    if tot:
+                        s00 /= tot
+                        s01 /= tot
+                        s10 /= tot
+                        s11 /= tot
+                    else:
+                        s00 = s01 = s10 = s11 = float("nan")
+                    sc_mv[idx] = tot
+                    k4 += 4
+                states[gi] = (s00, s01, s10, s11)
+                out[gi] += float(np.log(scale_buf[:n]).sum())
+        return out
+    prior = np.outer(q, q)[None, :, :]
+    q_col = q[None, :, None]
+    q_row = q[None, None, :]
+    state = np.broadcast_to(prior * emissions[0], (g, s, s)).copy()
+    total = state.sum(axis=(1, 2))
+    ll_arr: np.ndarray = np.log(total)
+    state /= total[:, None, None]
+    ones = np.ones((s, 1), dtype=np.float64)
+    ones_t = np.ones((1, s), dtype=np.float64)
+    for lo in range(1, m, _BLOCK_SIZE):
+        hi = min(lo + _BLOCK_SIZE, m)
+        sw_t = np.ascontiguousarray(switches[:, lo:hi].T)[:, :, None, None]
+        keep_t = 1.0 - sw_t
+        kk_t = keep_t * keep_t
+        kr_t = keep_t * sw_t
+        rr_t = sw_t * sw_t
+        for j in range(hi - lo):
+            row_s = state @ ones
+            col_s = ones_t @ state
+            state = (
+                kk_t[j] * state
+                + kr_t[j] * (row_s * q_row + q_col * col_s)
+                + rr_t[j] * prior
+            )
+            state *= emissions[lo + j]
+            total = state.reshape(g, s * s).sum(axis=1)
+            ll_arr += np.log(total)
+            state /= total[:, None, None]
+    return ll_arr
 
 
 def _unordered(posterior: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -232,13 +513,13 @@ def paint(
         if states.size == 1:
             generations = GENERATIONS[0]
         else:
-            generations = max(
-                GENERATIONS,
-                key=lambda t: sum(
-                    _log_likelihood(emissions[c], _switch(pos[rows], t, cm_per_mb), q)
-                    for c, rows in chromosomes
-                ),
-            )
+            totals = np.zeros(len(GENERATIONS), dtype=np.float64)
+            for c, rows in chromosomes:
+                switches = np.stack(
+                    [_switch(pos[rows], t, cm_per_mb) for t in GENERATIONS]
+                )
+                totals += _log_likelihood_grid(emissions[c], switches, q)
+            generations = GENERATIONS[int(np.argmax(totals))]
     segments: list[Segment] = []
     log_likelihood = 0.0
     support_sum = 0.0

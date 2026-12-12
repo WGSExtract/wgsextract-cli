@@ -105,11 +105,14 @@ subprocess.run([T["samtools"], "sort", "-o", out, "-"], input=records, check=Tru
 @pytest.mark.skipif(sys.platform == "win32", reason="pbmm2 has no Windows build")
 @needs_tools("samtools", "minimap2")
 @pytest.mark.parametrize("platform", ["hifi", "clr"])
+@pytest.mark.parametrize("record_limit", [None, 1])
 def test_pbmm2_fastq_retains_unmapped_reads_and_all_subreads(
-    tmp_path, genome, monkeypatch, platform
+    tmp_path, genome, monkeypatch, platform, record_limit
 ):
-    """Exact read accounting must retain unmapped reads and avoid median filtering."""
+    """FASTQ inputs must retain unmapped reads and avoid median filtering even
+    when prefix validation samples instead of recounting."""
     from wgsextract_cli import api
+    from wgsextract_cli.core import utils
 
     seq, ref = genome
     reads = tmp_path / "subreads.fastq"
@@ -119,6 +122,19 @@ def test_pbmm2_fastq_retains_unmapped_reads_and_all_subreads(
         encoding="utf-8",
     )
     _fake_pbmm2(tmp_path, monkeypatch)
+    seen_cmds: list[list[str]] = []
+    if record_limit is not None:
+        monkeypatch.setattr(
+            "wgsextract_cli.core.alignment.fastq.DEFAULT_VALIDATION_RECORDS",
+            record_limit,
+        )
+        real_run = utils.run_command
+
+        def spy_run(cmd, *args, **kwargs):
+            seen_cmds.append([str(part) for part in cmd])
+            return real_run(cmd, *args, **kwargs)
+
+        monkeypatch.setattr("wgsextract_cli.core.utils.run_command", spy_run)
     result = api.reads.align(
         api.ReadsAlignParams(
             r1=reads, ref=ref, aligner="pbmm2", platform=platform,
@@ -128,7 +144,12 @@ def test_pbmm2_fastq_retains_unmapped_reads_and_all_subreads(
     records = _view(tmp_path / "out/subreads_aligned.bam", "-F", "0x900")
     assert {record[0] for record in records} == {"movie/1/0_1000", "movie/1/1000_2000"}
     assert sum(bool(int(record[1]) & 4) for record in records) == 1
-    assert result.metrics["primary_records"] == result.metrics["input_reads"] == 2
+    if record_limit is None:
+        assert result.metrics["primary_records"] == result.metrics["input_reads"] == 2
+    else:
+        assert "primary_records" not in result.metrics
+        assert "input_reads" not in result.metrics
+        assert not any("-c" in cmd and "0x900" in cmd for cmd in seen_cmds)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="pbmm2 has no Windows build")

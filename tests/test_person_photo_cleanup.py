@@ -2,21 +2,25 @@
 
 from __future__ import annotations
 
+import errno
 import http.client
 import json
 import logging
 import os
+import sys
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 from urllib.parse import urlsplit
 
 import pytest
 
 from tests.server_helpers import TOKEN, Client, _serve
 from tests.server_helpers import work as work
+from wgsextract_cli.core import _person_photo_windows as win_photo
 from wgsextract_cli.core.person_photo import (
     _detect_person_photo_windows,
     _write_person_photo_windows,
@@ -309,17 +313,282 @@ def test_2191_windows_cleanup_outer_folder_change_with_future_leftover_raises(
             person_dir.rename(moved_dir)
             person_dir.mkdir()
 
-    with (
-        caplog.at_level(logging.WARNING, logger="wgsextract_cli.core.person_photo"),
-        patch(
-            "wgsextract_cli.core.person_photo.os.scandir",
-            side_effect=swap_folder_after_scandir,
-        ),
-        pytest.raises(PermissionError, match=r"older photo file could not be removed"),
-    ):
+    with ExitStack() as stack:
+        stack.enter_context(
+            caplog.at_level(logging.WARNING, logger="wgsextract_cli.core.person_photo")
+        )
+        if sys.platform == "win32":
+            # Exercise the unpinned fallback explicitly; on local Windows drives
+            # _pinned_windows_dir holds the folder without delete sharing.
+            stack.enter_context(
+                patch.object(
+                    win_photo.windows_no_reparse,
+                    "on_local_drive",
+                    return_value=False,
+                )
+            )
+        stack.enter_context(
+            patch(
+                "wgsextract_cli.core.person_photo.os.scandir",
+                side_effect=swap_folder_after_scandir,
+            )
+        )
+        stack.enter_context(
+            pytest.raises(
+                PermissionError, match=r"older photo file could not be removed"
+            )
+        )
         _write_person_photo_windows(
             person_dir, PNG_BYTES, "image/png", "person_photo.png", None
         )
 
     assert swapped
     assert any("folder changed" in record.getMessage() for record in caplog.records)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows local-drive pinning")
+def test_2654_windows_pinned_dir_refuses_folder_rename_during_cleanup(
+    tmp_path: Path,
+) -> None:
+    assert sys.platform == "win32"
+    person_dir = tmp_path / "Ada"
+    person_dir.mkdir()
+    if not win_photo.windows_no_reparse.on_local_drive(person_dir):
+        pytest.skip("Test directory is not on a local Windows drive")
+    old_jpg = person_dir / "person_photo.jpg"
+    old_jpg.write_bytes(JPEG_BYTES)
+    future_time = time.time() + 3600
+    os.utime(old_jpg, (future_time, future_time))
+
+    moved_dir = tmp_path / "Ada_moved"
+    real_scandir = os.scandir
+    rename_refused = False
+
+    @contextmanager
+    def attempt_rename_during_cleanup(
+        path: str | os.PathLike[str],
+    ) -> Iterator[Iterator[os.DirEntry[str]]]:
+        nonlocal rename_refused
+        with real_scandir(path) as listing:
+            yield listing
+        if not rename_refused and Path(os.fsdecode(path)) == person_dir:
+            try:
+                person_dir.rename(moved_dir)
+            except PermissionError:
+                rename_refused = True
+
+    with patch(
+        "wgsextract_cli.core.person_photo.os.scandir",
+        side_effect=attempt_rename_during_cleanup,
+    ):
+        saved = _write_person_photo_windows(
+            person_dir, PNG_BYTES, "image/png", "person_photo.png", None
+        )
+
+    assert rename_refused
+    assert not moved_dir.exists()
+    assert saved.rel_path == "person_photo.png"
+    assert not old_jpg.exists()
+
+
+def _mock_windows_pin_env(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    build: int = 16299,
+    open_folders: object | None = None,
+    open_file: object | None = None,
+    close_handles: object | None = None,
+) -> SimpleNamespace:
+    close_mock = Mock() if close_handles is None else close_handles
+    fake_native = SimpleNamespace(
+        on_local_drive=lambda _path: True,
+        open_folders=open_folders or Mock(return_value=[10, 20]),
+        open_file=open_file or Mock(),
+        close_handles=close_mock,
+    )
+    fake_sys = SimpleNamespace(
+        platform="win32",
+        getwindowsversion=lambda: SimpleNamespace(build=build),
+    )
+    monkeypatch.setattr(win_photo, "sys", fake_sys)
+    monkeypatch.setattr(win_photo, "windows_no_reparse", fake_native, raising=False)
+    return fake_native
+
+
+def test_2654_windows_photo_pinned_revalidates_after_open_and_closes_handles(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    person_dir = tmp_path / "Ada"
+    person_dir.mkdir()
+    moved_dir = tmp_path / "Ada_moved"
+
+    def swap_then_return_handles(path: Path) -> list[int]:
+        assert path == Path(os.path.realpath(person_dir))
+        person_dir.rename(moved_dir)
+        person_dir.mkdir()
+        return [10, 20]
+
+    fake_native = _mock_windows_pin_env(
+        monkeypatch, open_folders=swap_then_return_handles
+    )
+
+    with pytest.raises(PermissionError, match="folder changed"):
+        _write_person_photo_windows(
+            person_dir, PNG_BYTES, "image/png", "person_photo.png", None
+        )
+
+    fake_native.close_handles.assert_called_once_with([10, 20])
+    assert list(person_dir.iterdir()) == []
+
+
+def test_2654_windows_photo_pinned_upload_creates_temp_via_folder_handle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    person_dir = tmp_path / "Ada"
+    person_dir.mkdir()
+    opened_via_handle: list[tuple[int, str, int, int]] = []
+    real_open = os.open
+
+    def fake_open_file(handle: int, name: str, flags: int, mode: int = 0o666) -> int:
+        opened_via_handle.append((handle, name, flags, mode))
+        return real_open(person_dir / name, flags, mode)
+
+    fake_native = _mock_windows_pin_env(monkeypatch, open_file=fake_open_file)
+
+    saved = _write_person_photo_windows(
+        person_dir, PNG_BYTES, "image/png", "person_photo.png", None
+    )
+
+    assert saved.rel_path == "person_photo.png"
+    assert len(opened_via_handle) == 1
+    assert opened_via_handle[0][0] == 20
+    assert opened_via_handle[0][1].startswith(".person_photo.")
+    assert (person_dir / "person_photo.png").read_bytes() == PNG_BYTES
+    fake_native.close_handles.assert_called_once_with([10, 20])
+
+
+@pytest.mark.parametrize("build", [16298, 16299], ids=["before-1709", "1709"])
+def test_2654_windows_photo_einval_falls_back_only_before_windows_1709(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    build: int,
+) -> None:
+    person_dir = tmp_path / "Ada"
+    person_dir.mkdir()
+    (person_dir / "person_photo.png").write_bytes(PNG_BYTES)
+    einval = OSError(errno.EINVAL, "OBJ_DONT_REPARSE unsupported")
+    _mock_windows_pin_env(
+        monkeypatch, build=build, open_folders=Mock(side_effect=einval)
+    )
+
+    with caplog.at_level(logging.WARNING, logger="wgsextract_cli.core.person_photo"):
+        detected = _detect_person_photo_windows(person_dir, ("ada",), None)
+
+    if build == 16298:
+        assert detected is not None
+        assert detected.rel_path == "person_photo.png"
+        assert any(
+            "Windows 10 version 1709" in record.getMessage()
+            for record in caplog.records
+        )
+        saved = _write_person_photo_windows(
+            person_dir, JPEG_BYTES, "image/jpeg", "person_photo.jpg", None
+        )
+        assert saved.rel_path == "person_photo.jpg"
+    else:
+        assert detected is None
+        with pytest.raises(PermissionError, match="not accessible or not allowed"):
+            _write_person_photo_windows(
+                person_dir, JPEG_BYTES, "image/jpeg", "person_photo.jpg", None
+            )
+
+
+def test_2654_windows_photo_non_einval_fails_closed_even_before_windows_1709(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    person_dir = tmp_path / "Ada"
+    person_dir.mkdir()
+    (person_dir / "person_photo.png").write_bytes(PNG_BYTES)
+    eloop = OSError(errno.ELOOP, "junction encountered")
+    _mock_windows_pin_env(
+        monkeypatch, build=16298, open_folders=Mock(side_effect=eloop)
+    )
+
+    assert _detect_person_photo_windows(person_dir, ("ada",), None) is None
+    with pytest.raises(PermissionError, match="not accessible or not allowed"):
+        _write_person_photo_windows(
+            person_dir, JPEG_BYTES, "image/jpeg", "person_photo.jpg", None
+        )
+
+
+def test_2654_windows_photo_unpinned_upload_refuses_swap_before_writing_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    person_dir = tmp_path / "Ada"
+    person_dir.mkdir()
+    moved_dir = tmp_path / "Ada_moved"
+    if sys.platform == "win32":
+        monkeypatch.setattr(
+            win_photo.windows_no_reparse, "on_local_drive", lambda _path: False
+        )
+    real_open = os.open
+    swapped = False
+
+    def swap_on_temp_open(
+        path: object, flags: int, mode: int = 0o777, **kwargs: object
+    ) -> int:
+        nonlocal swapped
+        # Swap before opening the temp file because Windows refuses to rename
+        # a directory once a handle inside it is open (WinError 5).
+        if not swapped and ".tmp" in str(path):
+            swapped = True
+            person_dir.rename(moved_dir)
+            person_dir.mkdir()
+        return real_open(path, flags, mode, **kwargs)  # type: ignore[arg-type]
+
+    with (
+        patch.object(os, "open", swap_on_temp_open),
+        pytest.raises(PermissionError, match="folder changed"),
+    ):
+        _write_person_photo_windows(
+            person_dir, PNG_BYTES, "image/png", "person_photo.png", None
+        )
+
+    assert swapped
+    assert list(moved_dir.iterdir()) == []
+    assert not (person_dir / "person_photo.png").exists()
+    # Temp file opened after the swap stayed empty because write was aborted.
+    temp_files = list(person_dir.glob(".person_photo.*.tmp"))
+    assert len(temp_files) == 1
+    assert temp_files[0].read_bytes() == b""
+
+
+def test_2654_windows_photo_unpinned_detect_refuses_folder_swap_during_sniff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    person_dir = tmp_path / "Ada"
+    person_dir.mkdir()
+    (person_dir / "person_photo.png").write_bytes(PNG_BYTES)
+    moved_dir = tmp_path / "Ada_moved"
+    if sys.platform == "win32":
+        monkeypatch.setattr(
+            win_photo.windows_no_reparse, "on_local_drive", lambda _path: False
+        )
+    real_open = os.open
+    swapped = False
+
+    def swap_on_candidate_open(
+        path: object, flags: int, mode: int = 0o777, **kwargs: object
+    ) -> int:
+        nonlocal swapped
+        if not swapped and Path(str(path)) == person_dir / "person_photo.png":
+            swapped = True
+            person_dir.rename(moved_dir)
+            person_dir.mkdir()
+            (person_dir / "person_photo.png").write_bytes(PNG_BYTES)
+        return real_open(path, flags, mode, **kwargs)  # type: ignore[arg-type]
+
+    with patch.object(os, "open", swap_on_candidate_open):
+        assert _detect_person_photo_windows(person_dir, ("ada",), None) is None
+    assert swapped
