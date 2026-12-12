@@ -5,6 +5,7 @@ import logging
 
 import pytest
 
+from wgsextract_cli.core import download_progress
 from wgsextract_cli.core.download_progress import (
     DownloadCancelled,
     PercentProgressLogger,
@@ -127,6 +128,46 @@ def test_copy_response_to_file_raises_when_cancelled_after_partial_write():
         )
 
     assert output.getvalue() == b"x" * 10
+
+
+def test_2661_copy_response_to_file_reports_first_partial_chunk_before_throttle_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = iter([10.0, 10.05, 10.10, 10.60, 10.65, 10.70])
+    monkeypatch.setattr(download_progress.time, "monotonic", lambda: next(clock))
+
+    cancelled_events = []
+    with (
+        bound(progress=cancelled_events.append),
+        pytest.raises(DownloadCancelled),
+    ):
+        copy_response_to_file(
+            FakeDownloadResponse(b"x" * 30, 30),
+            io.BytesIO(),
+            cancel_event=CancelAfterFirstCheck(),
+            chunk_size=10,
+        )
+    assert [event.bytes_done for event in cancelled_events] == [0, 10]
+
+    clock = iter([20.0, 20.05, 20.10, 20.60, 20.65, 20.70])
+    completed_events = []
+    with bound(progress=completed_events.append):
+        copy_response_to_file(
+            FakeDownloadResponse(b"x" * 40, 40),
+            io.BytesIO(),
+            chunk_size=10,
+        )
+    assert [event.bytes_done for event in completed_events] == [0, 10, 30, 40]
+
+    clock = iter([30.0, 30.05, 30.10])
+    single_chunk_events = []
+    with bound(progress=single_chunk_events.append):
+        copy_response_to_file(
+            FakeDownloadResponse(b"x" * 10, 10),
+            io.BytesIO(),
+            chunk_size=10,
+        )
+    assert [event.bytes_done for event in single_chunk_events] == [0, 10]
 
 
 def test_require_http_url_rejects_non_network_schemes():
