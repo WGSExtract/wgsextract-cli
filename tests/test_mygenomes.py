@@ -649,6 +649,31 @@ def test_unreadable_catalog_refuses_generated_outputs_and_remove(
         remove_entry(loaded, delete_outputs=True)
     assert lab_vcf.exists()
 
+    alice.config_path.write_bytes(b'[entry]\nname = "\xff"\n')
+    with pytest.raises(WGSExtractError, match="invalid UTF-8"):
+        entry_generated_outputs(loaded)
+    with pytest.raises(WGSExtractError, match="invalid UTF-8"):
+        remove_entry(loaded, delete_outputs=True)
+    assert lab_vcf.exists()
+
+
+def test_invalid_utf8_catalog_is_reported_as_unreadable(library: Path) -> None:
+    from wgsextract_cli.core.mygenomes.catalog import create_entry, load_entry
+    from wgsextract_cli.core.mygenomes.library import entries
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    good = create_entry("Good", "genome", library)
+    bad = create_entry("Bad", "genome", library)
+    bad.config_path.write_bytes(b"\xff\xfeinvalid")
+
+    with pytest.raises(WGSExtractError, match="invalid UTF-8 at byte 1"):
+        load_entry(bad.folder, bad.id)
+
+    unreadable: list[Path] = []
+    listed = entries(library, unreadable=unreadable)
+    assert [item.id for item in listed] == [good.id]
+    assert unreadable == [bad.folder]
+
 
 def test_catalog_save_refuses_to_overwrite_a_concurrent_edit(tmp_path: Path) -> None:
     from wgsextract_cli.core.genome_library import (
