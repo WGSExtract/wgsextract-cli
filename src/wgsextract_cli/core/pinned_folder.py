@@ -56,10 +56,6 @@ from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.paths import is_reparse_link, same_stat_file
 
 if sys.platform == "win32":
-    import ctypes
-    import msvcrt
-    from ctypes import wintypes
-
     from wgsextract_cli.core import windows_no_reparse
 else:
     import fcntl
@@ -259,33 +255,11 @@ def _same_windows_path(final: str, expected: str) -> bool:
 
 
 if sys.platform == "win32":
-    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    _final_path_of = _kernel32.GetFinalPathNameByHandleW
-    _final_path_of.argtypes = (
-        wintypes.HANDLE,
-        wintypes.LPWSTR,
-        wintypes.DWORD,
-        wintypes.DWORD,
-    )
-    _final_path_of.restype = wintypes.DWORD
-
-    def _final_path(fd: int) -> str:
-        """The path the opened file has, after every junction and link."""
-        handle = msvcrt.get_osfhandle(fd)
-        size = 512
-        while True:
-            buffer = ctypes.create_unicode_buffer(size)
-            length = _final_path_of(handle, buffer, size, 0)
-            if length == 0:
-                raise ctypes.WinError(ctypes.get_last_error())
-            if length < size:
-                return buffer.value
-            size = length
 
     def _require_final_path(fd: int, path: Path) -> None:
         """Refuse a final path we cannot verify or that the client redirected."""
         try:
-            final = _final_path(fd)
+            final = windows_no_reparse.final_path(fd)
         except OSError as exc:
             raise StagedPathError(
                 f"Cannot verify the drive for {path}: Windows could not read the "

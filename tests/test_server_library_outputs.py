@@ -849,3 +849,98 @@ def test_2255_sidecar_owner_lookup_reused_once_per_directory_in_plan_and_delete(
     assert unscanned_lab_vcf.exists()
     assert shared_csi.exists()
     assert len(deleted) == 12 + 12 + 11  # 12 vcf.gz + 12 .tbi + 11 unshared .csi
+
+
+def test_2654_unlink_verified_file_deletes_directly_without_staging_dir(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "genomes"
+    output = _make_file(root / "Ann" / "wgse" / "calls.vcf.gz", b"generated")
+    guard = PathGuard([root], allow_destructive=True)
+    verified = verify_regular_file_in_root(output, guard)
+
+    unlink_verified_file(verified, guard, expected_stamp=file_stamp(verified.info))
+
+    assert not output.exists()
+    assert list(output.parent.iterdir()) == []
+
+
+def test_2654_unlink_verified_file_refuses_swapped_or_missing_file_as_library_changed(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "genomes"
+    output = _make_file(root / "Ann" / "wgse" / "calls.vcf.gz", b"generated")
+    guard = PathGuard([root], allow_destructive=True)
+    verified = verify_regular_file_in_root(output, guard)
+    expected = file_stamp(verified.info)
+
+    staged = output.with_name(output.name + ".swap")
+    staged.write_bytes(b"replacement-file")
+    os.replace(staged, output)
+
+    with pytest.raises(RequestError) as swapped_err:
+        unlink_verified_file(verified, guard, expected_stamp=expected)
+    assert (swapped_err.value.status, swapped_err.value.code) == (
+        409,
+        "library_changed",
+    )
+    assert output.read_bytes() == b"replacement-file"
+
+    output.unlink()
+    with pytest.raises(RequestError) as missing_err:
+        unlink_verified_file(verified, guard, expected_stamp=expected)
+    assert (missing_err.value.status, missing_err.value.code) == (
+        409,
+        "library_changed",
+    )
+
+
+def test_2654_unlink_verified_file_maps_os_permission_error_to_delete_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "genomes"
+    output = _make_file(root / "Ann" / "wgse" / "calls.vcf.gz", b"generated")
+    guard = PathGuard([root], allow_destructive=True)
+    verified = verify_regular_file_in_root(output, guard)
+
+    def _deny_unlink(*args: Any, **kwargs: Any) -> None:
+        raise PermissionError(errno.EACCES, "denied")
+
+    if sys.platform == "win32":
+        monkeypatch.setattr(Path, "unlink", _deny_unlink)
+    else:
+        monkeypatch.setattr(os, "unlink", _deny_unlink)
+
+    with pytest.raises(RequestError) as err:
+        unlink_verified_file(verified, guard, expected_stamp=file_stamp(verified.info))
+    assert (err.value.status, err.value.code) == (500, "delete_failed")
+    assert output.read_bytes() == b"generated"
+
+
+def test_2654_swapped_output_keeps_both_output_and_sidecar(tmp_path: Path) -> None:
+    root = tmp_path / "genomes"
+    output = _make_file(root / "Ann" / "wgse" / "calls.vcf.gz", b"generated")
+    index = _make_file(root / "Ann" / "wgse" / "calls.vcf.gz.tbi", b"index")
+    guard = PathGuard([root], allow_destructive=True)
+    file_id = _id(output)
+    file = LibraryFile(
+        id=file_id,
+        name=output.name,
+        kind="VCF",
+        size_bytes=output.stat().st_size,
+        status="ready",
+        origin="generated",
+    )
+    stamps = {file_id: file_stamp(output.lstat())}
+
+    staged = output.with_name(output.name + ".swap")
+    staged.write_bytes(b"replacement-output")
+    os.replace(staged, output)
+
+    with pytest.raises(RequestError) as err:
+        delete_verified_outputs(
+            [file_id], {file_id: file}, {file_id: output}, stamps, guard
+        )
+    assert (err.value.status, err.value.code) == (409, "library_changed")
+    assert output.read_bytes() == b"replacement-output"
+    assert index.read_bytes() == b"index"

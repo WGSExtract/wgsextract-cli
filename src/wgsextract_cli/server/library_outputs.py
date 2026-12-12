@@ -13,15 +13,10 @@ from pathlib import Path
 
 from wgsextract_cli.core.folder_scope import is_network_path
 from wgsextract_cli.core.mygenomes.catalog import path_key
+from wgsextract_cli.core.paths import retry_windows_file_in_use
 
 from .library import _linked, file_stamp
 from .library_browse import _directory, _entry_info, canonical_library_scope
-from .library_output_quarantine import (
-    delete_through_quarantine,
-    deletion_error,
-    pinned_output,
-    restore_quarantined_outputs,
-)
 from .operations import PathGuard, RequestError
 from .transport import LibraryFile, LibraryRemovableFile
 
@@ -173,18 +168,24 @@ def verify_regular_file_in_root(path: Path, guard: PathGuard) -> VerifiedFile:
     return VerifiedFile(root=root, parts=parts, path=path, info=info)
 
 
+def _deletion_error(error: OSError, name: str) -> RequestError:
+    """Map an OSError from unlinking ``name`` to its request error."""
+    if isinstance(error, FileNotFoundError):
+        return RequestError(
+            409,
+            "library_changed",
+            "The file changed before deletion. Refresh and review it again.",
+        )
+    return RequestError(500, "delete_failed", f"Could not delete {name}: {error}")
+
+
 def unlink_verified_file(
     target: VerifiedFile,
     guard: PathGuard,
     *,
     expected_stamp: tuple[int, ...] | None = None,
 ) -> None:
-    """Delete ``target`` through a same-folder quarantine, never following symlinks.
-
-    The file is held open from its check, moved aside, checked there against
-    the reviewed identity and deleted only on a match; anything else is put
-    back (#2252, #2382).
-    """
+    """Delete ``target`` inside its verified parent folder, never following symlinks."""
     scope = canonical_library_scope(guard)
     if not scope.allows(target.path):
         raise RequestError(
@@ -193,11 +194,9 @@ def unlink_verified_file(
             "Refusing to delete a file outside allowed folders.",
         )
     folder, name = target.parts[:-1], target.parts[-1]
-    # Unpinned: Windows refuses renames in a folder held without write sharing.
-    with _directory(target.root, folder, pin=False) as parent:
+    with _directory(target.root, folder, pin=True) as parent:
         # Mapped here: _directory reports any OSError left to it as a denial.
         try:
-            restore_quarantined_outputs(parent, target.root, folder)
             info = _entry_info(parent, name)
             if _linked(info) or not stat.S_ISREG(info.st_mode):
                 raise RequestError(
@@ -205,18 +204,20 @@ def unlink_verified_file(
                     "path_not_allowed",
                     "Refusing to delete a symbolic link or non-regular file.",
                 )
-            # Checked through the held file, which stays open until deleted.
-            with pinned_output(parent, name, info) as output:
-                stamp = file_stamp(output.info)
-                if expected_stamp is not None and stamp != expected_stamp:
-                    raise RequestError(
-                        409,
-                        "library_changed",
-                        "The file changed before deletion. Refresh and review it again.",
-                    )
-                delete_through_quarantine(parent, target.root, folder, name, output)
+            if expected_stamp is not None and file_stamp(info) != expected_stamp:
+                raise RequestError(
+                    409,
+                    "library_changed",
+                    "The file changed before deletion. Refresh and review it again.",
+                )
+            if sys.platform != "win32":
+                assert isinstance(parent, int)
+                os.unlink(name, dir_fd=parent)
+            else:
+                assert isinstance(parent, Path)
+                retry_windows_file_in_use((parent / name).unlink)
         except OSError as error:
-            raise deletion_error(error, name) from None
+            raise _deletion_error(error, name) from None
 
 
 def _format_index_candidates(path: Path) -> list[Path]:
