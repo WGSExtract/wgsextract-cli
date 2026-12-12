@@ -388,6 +388,7 @@ func (s *Server) handleV1Proxy(w http.ResponseWriter, r *http.Request, info requ
 		}
 	}
 
+	rememberJobPaths := method == http.MethodGet && (pathname == "/v1/jobs" || v1JobRe.MatchString(pathname))
 	s.forwardToUpstream(w, r, upstreamForwardSpec{
 		method:              method,
 		upstreamPath:        pathname,
@@ -398,6 +399,7 @@ func (s *Server) handleV1Proxy(w http.ResponseWriter, r *http.Request, info requ
 		photoRead:           photoRead,
 		allowLogTruncated:   v1JobLogRe.MatchString(pathname),
 		useAdmissionGate:    usesJobAdmissionGate(method, pathname),
+		rememberResultPaths: rememberJobPaths,
 	})
 }
 
@@ -454,6 +456,7 @@ func (s *Server) handleNextProxy(w http.ResponseWriter, r *http.Request, info re
 		upstreamQuery:       upstreamQuery,
 		headers:             upstreamHeaders,
 		jobServerErrorShape: false,
+		rememberResultPaths: trustedDesktop && (pathname == "/api/next/jobs" || nextJobReadRe.MatchString(pathname)),
 	})
 }
 
@@ -468,13 +471,24 @@ type upstreamForwardSpec struct {
 	allowLogTruncated   bool
 	useAdmissionGate    bool
 	attachmentFilename  string
+	workspace           *workspaceSnapshot
+	rememberResultPaths bool
 }
 
 func (s *Server) forwardToUpstream(w http.ResponseWriter, r *http.Request, spec upstreamForwardSpec) {
 	// Snapshot workspace state under RLock and RELEASE IMMEDIATELY before proxying.
 	// This prevents long-lived SSE streams (/v1/jobs/{id}/events or /api/next/jobs/{id}/events)
 	// from ever holding the workspace lock (#2648).
-	ws := s.snapshotWorkspace()
+	var ws workspaceSnapshot
+	if spec.workspace != nil {
+		ws = *spec.workspace
+		if !s.isCurrentWorkspace(ws.generation) {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "The job server changed. Refresh and try again.", Code: "workspace_changed"}, spec.jobServerErrorShape)
+			return
+		}
+	} else {
+		ws = s.snapshotWorkspace()
+	}
 	if ws.upstream == nil || ws.upstreamToken == "" {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Upstream job server unavailable.", Code: "upstream_unavailable"}, spec.jobServerErrorShape)
 		return
@@ -494,6 +508,10 @@ func (s *Server) forwardToUpstream(w http.ResponseWriter, r *http.Request, spec 
 		case <-proxyCtx.Done():
 			return
 		}
+	}
+	if spec.workspace != nil && !s.isCurrentWorkspace(ws.generation) {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "The job server changed. Refresh and try again.", Code: "workspace_changed"}, spec.jobServerErrorShape)
+		return
 	}
 
 	targetURL := url.URL{
@@ -586,6 +604,18 @@ func (s *Server) forwardToUpstream(w http.ResponseWriter, r *http.Request, spec 
 				return
 			}
 		}
+	}
+
+	if spec.rememberResultPaths && status == http.StatusOK && contentType == "application/json" {
+		data, rerr := io.ReadAll(io.LimitReader(resp.Body, maxUpstreamJSONBytes+1))
+		if rerr == nil && int64(len(data)) <= maxUpstreamJSONBytes {
+			s.rememberTrustedJobResultJSON(data)
+		}
+		_, _ = w.Write(data)
+		if int64(len(data)) > maxUpstreamJSONBytes {
+			_, _ = io.Copy(w, resp.Body)
+		}
+		return
 	}
 
 	_, _ = io.Copy(w, resp.Body)

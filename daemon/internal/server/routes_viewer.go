@@ -122,8 +122,11 @@ func (s *Server) handleViewerFile(w http.ResponseWriter, r *http.Request, info r
 	}
 	reqPath := paths[0]
 
-	allowedRoots := s.cfg.ViewerAllowedRoots
-	if len(allowedRoots) == 0 {
+	var allowedRoots []string
+	var pinned []pinnedRoot
+	if len(s.pinnedViewerRoots) > 0 {
+		pinned = s.pinnedViewerRoots
+	} else {
 		roots, err := s.fetchUpstreamAllowedPaths(r.Context())
 		if err != nil {
 			writeHTTPError(w, err, true)
@@ -132,9 +135,29 @@ func (s *Server) handleViewerFile(w http.ResponseWriter, r *http.Request, info r
 		allowedRoots = roots
 	}
 
-	f, id, _, err := openConfinedRegularFile(reqPath, allowedRoots)
+	// Metadata-only cloud-offline check before opening file data.
+	if onlineOnly, _ := s.checkPlatformOnlineOnly(r.Context(), reqPath); onlineOnly {
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusConflict,
+			Message: fmt.Sprintf("Make %s available on this device first.", baseFileName(reqPath)),
+			Code:    "file_online_only",
+		}, true)
+		return
+	}
+
+	// strictShare=true on Windows refuses active writers (ERROR_SHARING_VIOLATION -> 409)
+	// so deferred last-write timestamps cannot hide concurrent edits.
+	f, id, _, err := openConfinedRegularFile(r.Context(), reqPath, allowedRoots, true, pinned)
 	if err != nil {
 		switch {
+		case errors.Is(err, errFileOnlineOnly):
+			writeHTTPError(w, &auth.HTTPError{
+				Status:  http.StatusConflict,
+				Message: fmt.Sprintf("Make %s available on this device first.", baseFileName(reqPath)),
+				Code:    "file_online_only",
+			}, true)
+		case errors.Is(err, errFileBusy):
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "Viewer file is busy; close writers and retry.", Code: "file_changed"}, true)
 		case errors.Is(err, os.ErrNotExist):
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "Viewer file does not exist.", Code: "not_found"}, true)
 		case errors.Is(err, errNotRegularFile):
@@ -148,7 +171,14 @@ func (s *Server) handleViewerFile(w http.ResponseWriter, r *http.Request, info r
 
 	bodyless := r.Method == http.MethodHead
 	etag := fileIdentityHexETag(id)
-	start, end, partial, ok := ParseByteRange(r.Header.Get("Range"), id.Size, bodyless, viewerMaxFallbackBytes, viewerMaxClosedRangeBytes)
+	rangeHdr, rangeValid := singleRangeHeader(r.Header)
+	var (
+		start, end  int64
+		partial, ok bool
+	)
+	if rangeValid {
+		start, end, partial, ok = ParseByteRange(rangeHdr, id.Size, bodyless, viewerMaxFallbackBytes, viewerMaxClosedRangeBytes)
+	}
 
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Cache-Control", "no-store")
@@ -176,11 +206,9 @@ func (s *Server) handleViewerFile(w http.ResponseWriter, r *http.Request, info r
 	if bodyless || length == 0 {
 		return
 	}
-	if err := streamCheckedRange(w, f, id, start, end); err != nil {
-		// Headers were already sent; force connection teardown if the file changed mid-stream
-		// so clients never accept a silently truncated or inconsistent byte range.
-		if errors.Is(err, errFileChanged) {
-			panic(http.ErrAbortHandler)
-		}
+	if err := streamCheckedRange(r.Context(), w, f, id, start, end, nil); err != nil {
+		// Headers were already sent; force connection teardown on file change, revocation,
+		// dataless policy failure, or read error so clients never accept a truncated range.
+		panic(http.ErrAbortHandler)
 	}
 }

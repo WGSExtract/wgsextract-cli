@@ -1,25 +1,32 @@
 package server
 
 import (
+	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	toml "github.com/pelletier/go-toml/v2"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/classic"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/opener"
 )
+
+const maxResultDocumentBytes = 4 << 20 // 4 MiB
 
 var (
 	nextSettingsTables = map[string]string{
@@ -68,6 +75,13 @@ var (
 		"reference_genome_library",
 		"log_dir",
 	}
+
+	terminalJobStatuses = map[string]struct{}{
+		"succeeded": {},
+		"failed":    {},
+		"cancelled": {},
+		"canceled":  {},
+	}
 )
 
 func (s *Server) openerOptions() opener.Options {
@@ -83,6 +97,103 @@ func (s *Server) openerOptions() opener.Options {
 // RememberResultPaths registers file paths authorized for POST /api/result/open.
 func (s *Server) RememberResultPaths(baseDir string, paths ...string) {
 	s.resultPaths.Remember(baseDir, paths...)
+}
+
+// RememberResultDocument parses a trusted wgsextract.result/1 JSON document and registers
+// its outputs and manifest path in the server's authorized ResultPaths set, matching
+// resultDocumentPaths in gui/app/shared/result-document.ts.
+func (s *Server) RememberResultDocument(raw []byte, baseDir string) error {
+	var doc struct {
+		Schema   string `json:"schema"`
+		Status   string `json:"status"`
+		Manifest string `json:"manifest"`
+		Outputs  []struct {
+			Path string `json:"path"`
+		} `json:"outputs"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return err
+	}
+	if doc.Schema != "wgsextract.result/1" || doc.Status == "" {
+		return errors.New("not a wgsextract.result/1 document")
+	}
+	paths := make([]string, 0, len(doc.Outputs)+1)
+	for _, out := range doc.Outputs {
+		if out.Path != "" {
+			paths = append(paths, out.Path)
+		}
+	}
+	if doc.Manifest != "" {
+		paths = append(paths, doc.Manifest)
+	}
+	if len(paths) > 0 {
+		s.resultPaths.Remember(baseDir, paths...)
+	}
+	return nil
+}
+
+func (s *Server) rememberJobSnapshotPaths(job *jobSnapshot) {
+	if job == nil || job.Result == nil {
+		return
+	}
+	baseDir := s.cfg.BundleRoot
+	if baseDir == "" {
+		baseDir = s.activeWorkspaceDir()
+	}
+	paths := make([]string, 0, len(job.Result.Outputs)+1)
+	for _, out := range job.Result.Outputs {
+		if (out.Exists == nil || *out.Exists) && isLocalAbsolutePath(out.Path) {
+			paths = append(paths, out.Path)
+		}
+		if out.CanonicalPath != nil && *out.CanonicalPath != "" && (out.Exists == nil || *out.Exists) && isLocalAbsolutePath(*out.CanonicalPath) {
+			paths = append(paths, *out.CanonicalPath)
+		}
+	}
+	if job.Result.Manifest != "" && isLocalAbsolutePath(job.Result.Manifest) {
+		paths = append(paths, job.Result.Manifest)
+	}
+	if len(paths) > 0 {
+		s.resultPaths.Remember(baseDir, paths...)
+	}
+}
+
+// rememberTrustedJobResultJSON extracts output and manifest paths from trusted upstream
+// /v1/jobs or /v1/jobs/{id} JSON responses so /api/result/open authorizes real action outputs.
+func (s *Server) rememberTrustedJobResultJSON(raw []byte) {
+	var list struct {
+		Jobs []jobSnapshot `json:"jobs"`
+	}
+	if err := json.Unmarshal(raw, &list); err == nil && len(list.Jobs) > 0 {
+		for i := range list.Jobs {
+			s.rememberJobSnapshotPaths(&list.Jobs[i])
+		}
+		return
+	}
+	var single jobSnapshot
+	if err := json.Unmarshal(raw, &single); err == nil && single.Result != nil {
+		s.rememberJobSnapshotPaths(&single)
+	}
+}
+
+// refreshLastResultDocuments reads trusted saved result documents from BundleRoot/.last-results/
+// via a confined os.Root handle (never accepting client-supplied document paths).
+func (s *Server) refreshLastResultDocuments() {
+	bundleRoot := s.cfg.BundleRoot
+	if bundleRoot == "" {
+		return
+	}
+	reader, err := confined.OpenRoot(bundleRoot)
+	if err != nil {
+		return
+	}
+	defer reader.Close()
+	for _, rel := range []string{".last-results/last.json", ".last-results/last-failed.json"} {
+		data, rerr := reader.ReadFile(rel, maxResultDocumentBytes)
+		if rerr != nil {
+			continue
+		}
+		_ = s.RememberResultDocument(data, bundleRoot)
+	}
 }
 
 func (s *Server) activeConfigFilePath() string {
@@ -128,6 +239,9 @@ func (s *Server) handleResultOpen(w http.ResponseWriter, r *http.Request, info r
 	if baseDir == "" {
 		baseDir = s.activeWorkspaceDir()
 	}
+	// Refresh trusted saved result documents from BundleRoot/.last-results/ before checking allow-list.
+	s.refreshLastResultDocuments()
+
 	err := s.resultPaths.OpenAuthorized(r.Context(), body.Path, body.Reveal, baseDir, s.openerOptions())
 	if err != nil {
 		switch {
@@ -166,6 +280,214 @@ func (s *Server) handleOpenBundleWorkspace(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) removalsRestartNeeded(allowRemovals any) bool {
+	desired := allowRemovals == true
+	s.restartStateMu.RLock()
+	activeDest := s.activeDestructiveAllowed
+	pendingFlag := s.removalsRestartRequired
+	s.restartStateMu.RUnlock()
+	ws := s.snapshotWorkspace()
+	if ws.upstream != nil && activeDest != nil {
+		return *activeDest != desired
+	}
+	return pendingFlag
+}
+
+func (s *Server) folderPermissionsPayload(roots []string, allowRemovals any, restartFailed bool) map[string]any {
+	s.restartStateMu.RLock()
+	rootsReq := s.rootsRestartRequired
+	s.restartStateMu.RUnlock()
+
+	payload := map[string]any{
+		"allowedRoots":            roots,
+		"allowedRootLabels":       roots,
+		"rootsRestartRequired":    rootsReq,
+		"removalsRestartRequired": s.removalsRestartNeeded(allowRemovals),
+	}
+	if restartFailed {
+		payload["rootsRestartFailed"] = true
+	}
+	return payload
+}
+
+func (s *Server) upstreamHasActiveJobs(ctx context.Context, ws workspaceSnapshot) (bool, error) {
+	checkCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var listing struct {
+		Jobs []any `json:"jobs"`
+	}
+	if herr := s.readUpstreamJSONWithSnapshot(checkCtx, ws, "/v1/jobs", "", &listing); herr != nil {
+		return true, herr
+	}
+	if listing.Jobs == nil {
+		return true, errors.New("invalid jobs listing response")
+	}
+	for _, raw := range listing.Jobs {
+		jobMap, ok := raw.(map[string]any)
+		if !ok {
+			return true, nil
+		}
+		status, ok := jobMap["status"].(string)
+		if !ok {
+			return true, nil
+		}
+		if _, terminal := terminalJobStatuses[status]; !terminal {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// applyAllowedRoots implements the applied/deferred/failed restart contract from
+// gui/app/web/src/server/routes/next-settings.ts:106-206 so a removed folder is never
+// reported as active before the running job server actually restarts with the updated config.
+func (s *Server) applyAllowedRoots(ctx context.Context, capturedGen uint64, target string) string {
+	s.jobRestartMu.Lock()
+	defer s.jobRestartMu.Unlock()
+
+	isCurrent := func() bool {
+		return s.isCurrentWorkspace(capturedGen)
+	}
+	markDeferred := func() string {
+		s.restartStateMu.Lock()
+		s.rootsRestartRequired = true
+		s.restartStateMu.Unlock()
+		return "deferred"
+	}
+	markFailed := func() string {
+		s.restartStateMu.Lock()
+		s.rootsRestartRequired = true
+		s.rootsRestartFailed = true
+		s.restartStateMu.Unlock()
+		return "failed"
+	}
+	markApplied := func(destructive *bool) string {
+		s.restartStateMu.Lock()
+		s.rootsRestartRequired = false
+		s.rootsRestartFailed = false
+		s.removalsRestartRequired = false
+		if destructive != nil {
+			v := *destructive
+			s.activeDestructiveAllowed = &v
+		}
+		s.restartStateMu.Unlock()
+		return "applied"
+	}
+
+	if !isCurrent() {
+		return markDeferred()
+	}
+
+	ws := s.snapshotWorkspace()
+	if ws.admissionGate != nil {
+		select {
+		case ws.admissionGate <- struct{}{}:
+			defer func() { <-ws.admissionGate }()
+		case <-ctx.Done():
+			return markDeferred()
+		}
+	}
+	if !isCurrent() {
+		return markDeferred()
+	}
+
+	lifecycle := s.cfg.JobServerLifecycle
+	if ws.upstream == nil {
+		if lifecycle != nil && lifecycle.Stop != nil {
+			if err := lifecycle.Stop(ctx); err != nil {
+				return markFailed()
+			}
+		}
+		s.restartStateMu.RLock()
+		prevFailed := s.rootsRestartFailed
+		s.restartStateMu.RUnlock()
+		if prevFailed {
+			if !isCurrent() {
+				return markDeferred()
+			}
+			if lifecycle == nil || lifecycle.Start == nil {
+				return markFailed()
+			}
+			newURL, newToken, destructive, err := lifecycle.Start(ctx)
+			if err != nil || newURL == nil {
+				return markFailed()
+			}
+			if _, swapped, err := s.swapWorkspaceIfGeneration(capturedGen, newURL, newToken, true); err != nil {
+				return markFailed()
+			} else if !swapped {
+				return markDeferred()
+			}
+			return markApplied(&destructive)
+		}
+		return markApplied(nil)
+	}
+
+	// Active running job server: confirm it has no queued/running jobs before restarting.
+	busy, err := s.upstreamHasActiveJobs(ctx, ws)
+	if err != nil || busy {
+		return markDeferred()
+	}
+	// Wait briefly for in-flight job-result readers on this server generation.
+	if !s.waitForResultReaders(ctx, ws.generation, 2*time.Second) {
+		return markDeferred()
+	}
+	if !isCurrent() {
+		return markDeferred()
+	}
+	if lifecycle == nil || lifecycle.Stop == nil {
+		// No lifecycle controller to restart the running job server: fail closed as deferred.
+		return markDeferred()
+	}
+
+	keepPendingRemovals := func() {
+		doc, rerr := readConfigTOMLDoc(target)
+		if rerr != nil {
+			return
+		}
+		desired := extractEditableSettings(doc)["allow_removals"] == true
+		s.restartStateMu.Lock()
+		if s.activeDestructiveAllowed != nil && *s.activeDestructiveAllowed != desired {
+			s.removalsRestartRequired = true
+		}
+		s.restartStateMu.Unlock()
+	}
+	keepPendingRemovals()
+	if !isCurrent() {
+		return markDeferred()
+	}
+
+	if err := lifecycle.Stop(ctx); err != nil {
+		keepPendingRemovals()
+		return markFailed()
+	}
+	// Clear the stopped upstream atomically so no request targets the stopped server and
+	// a failed Start can be recovered cleanly on the next action:"apply".
+	stoppedGen, swapped, _ := s.swapWorkspaceIfGeneration(capturedGen, nil, "", true)
+	if !swapped {
+		keepPendingRemovals()
+		return markDeferred()
+	}
+	capturedGen = stoppedGen
+
+	if lifecycle.Start == nil {
+		keepPendingRemovals()
+		return markFailed()
+	}
+	newURL, newToken, destructive, err := lifecycle.Start(ctx)
+	if err != nil || newURL == nil {
+		keepPendingRemovals()
+		return markFailed()
+	}
+	if _, swapped, err := s.swapWorkspaceIfGeneration(capturedGen, newURL, newToken, true); err != nil {
+		keepPendingRemovals()
+		return markFailed()
+	} else if !swapped {
+		keepPendingRemovals()
+		return markDeferred()
+	}
+	return markApplied(&destructive)
 }
 
 func (s *Server) handleNextSettings(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
@@ -232,8 +554,8 @@ func (s *Server) handleNextSettings(w http.ResponseWriter, r *http.Request, info
 
 	appSettings := s.readAppSettingsMap()
 	uiVal := "classic"
-	if savedUI, _ := appSettings["ui"].(string); savedUI == "next" {
-		uiVal = "next"
+	if savedUI, _ := appSettings["ui"].(string); savedUI == "next" || savedUI == "classic" {
+		uiVal = savedUI
 	} else if s.preferNextUI() {
 		uiVal = "next"
 	}
@@ -253,19 +575,22 @@ func (s *Server) handleNextSettings(w http.ResponseWriter, r *http.Request, info
 		allowUpdates = cu
 	}
 
+	perms := s.folderPermissionsPayload(allowedRoots, values["allow_removals"], false)
 	payload := map[string]any{
-		"path":              cfgPath,
-		"target":            target,
-		"displayPath":       cfgPath,
-		"values":            values,
-		"workspace":         workspace,
-		"workspaceLabel":    workspace,
-		"bundleWorkspace":   s.cfg.BundleRoot,
-		"allowedRoots":      allowedRoots,
-		"allowedRootLabels": allowedRoots,
-		"hostName":          hostName,
-		"remote":            false,
-		"ui":                uiVal,
+		"path":                    cfgPath,
+		"target":                  target,
+		"displayPath":             cfgPath,
+		"values":                  values,
+		"workspace":               workspace,
+		"workspaceLabel":          workspace,
+		"bundleWorkspace":         s.cfg.BundleRoot,
+		"allowedRoots":            perms["allowedRoots"],
+		"allowedRootLabels":       perms["allowedRootLabels"],
+		"rootsRestartRequired":    perms["rootsRestartRequired"],
+		"removalsRestartRequired": perms["removalsRestartRequired"],
+		"hostName":                hostName,
+		"remote":                  false,
+		"ui":                      uiVal,
 		"network": map[string]any{
 			"consent":           consent,
 			"mode":              netMode,
@@ -327,6 +652,7 @@ func (s *Server) handleNextSettingsSave(w http.ResponseWriter, r *http.Request, 
 	}
 
 	var updatedValues map[string]any
+	var removalsChanged bool
 	err = auth.WithSettingsFileLock(cfgPath, func(lockedTarget string) error {
 		if lockedTarget != expectedTarget {
 			return &auth.HTTPError{Status: http.StatusConflict, Message: "The active settings file has changed", Code: "stale_settings"}
@@ -335,13 +661,16 @@ func (s *Server) handleNextSettingsSave(w http.ResponseWriter, r *http.Request, 
 		if rerr != nil {
 			return &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Refusing to update malformed config.toml.", Code: "config_read_failed"}
 		}
+		current := extractEditableSettings(doc)
 		if len(body.Expected) > 0 {
-			current := extractEditableSettings(doc)
 			for k, expVal := range body.Expected {
 				if _, updating := body.Values[k]; !updating || !settingValuesEqual(current[k], expVal) {
 					return &auth.HTTPError{Status: http.StatusConflict, Message: "workspaceMoveStale", Code: "workspaceMoveStale"}
 				}
 			}
+		}
+		if newRem, hasRem := body.Values["allow_removals"]; hasRem {
+			removalsChanged = (current["allow_removals"] == true) != (newRem == true)
 		}
 		for k, v := range body.Values {
 			normalized := normalizeSettingValueForTOML(k, v)
@@ -368,7 +697,22 @@ func (s *Server) handleNextSettingsSave(w http.ResponseWriter, r *http.Request, 
 		writeHTTPError(w, err, false)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"values": updatedValues})
+
+	if removalsChanged {
+		desired := updatedValues["allow_removals"] == true
+		s.restartStateMu.Lock()
+		if s.activeDestructiveAllowed != nil && *s.activeDestructiveAllowed == desired {
+			s.removalsRestartRequired = false
+		} else {
+			s.removalsRestartRequired = true
+		}
+		s.restartStateMu.Unlock()
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"values":                  updatedValues,
+		"removalsRestartRequired": s.removalsRestartNeeded(updatedValues["allow_removals"]),
+	})
 }
 
 func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
@@ -389,6 +733,7 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
+	capturedGen := s.currentWorkspaceGen()
 	cfgPath := s.activeConfigFilePath()
 	if cfgPath == "" {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "allowedRootsUnavailable", Code: "allowedRootsUnavailable"}, false)
@@ -411,10 +756,16 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 			return
 		}
 		roots := extractAllowedRoots(doc)
-		writeJSON(w, http.StatusOK, map[string]any{
-			"allowedRoots":      roots,
-			"allowedRootLabels": roots,
-		})
+		allowRemovals := extractEditableSettings(doc)["allow_removals"]
+
+		s.restartStateMu.RLock()
+		needsRestart := s.rootsRestartRequired
+		s.restartStateMu.RUnlock()
+		outcome := "applied"
+		if needsRestart {
+			outcome = s.applyAllowedRoots(r.Context(), capturedGen, expectedTarget)
+		}
+		writeJSON(w, http.StatusOK, s.folderPermissionsPayload(roots, allowRemovals, outcome == "failed"))
 		return
 	}
 
@@ -425,6 +776,8 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 	}
 
 	var updatedRoots []string
+	var allowRemovals any
+	var changed bool
 	err = auth.WithSettingsFileLock(cfgPath, func(lockedTarget string) error {
 		if lockedTarget != expectedTarget {
 			return &auth.HTTPError{Status: http.StatusConflict, Message: "The active settings file has changed", Code: "stale_settings"}
@@ -433,6 +786,7 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 		if rerr != nil {
 			return &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Refusing to update malformed config.toml."}
 		}
+		allowRemovals = extractEditableSettings(doc)["allow_removals"]
 		current := extractAllowedRoots(doc)
 		if len(current) != len(body.Expected) {
 			return &auth.HTTPError{Status: http.StatusConflict, Message: "allowedRootsChanged", Code: "allowedRootsChanged"}
@@ -444,7 +798,6 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 		}
 
 		var next []string
-		changed := false
 		if body.Action == "add" {
 			resolved, cerr := canonicalAllowedFolder(body.Folder)
 			if cerr != nil {
@@ -455,7 +808,7 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 			}
 			duplicate := false
 			for _, existing := range current {
-				if rel, rerr := filepath.Rel(existing, resolved); rerr == nil && (rel == "." || rel == "") {
+				if sameCanonicalPath(existing, resolved) {
 					duplicate = true
 					break
 				}
@@ -492,10 +845,15 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 		writeHTTPError(w, err, false)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"allowedRoots":      updatedRoots,
-		"allowedRootLabels": updatedRoots,
-	})
+
+	s.restartStateMu.RLock()
+	alreadyPending := s.rootsRestartRequired
+	s.restartStateMu.RUnlock()
+	outcome := "applied"
+	if changed || alreadyPending {
+		outcome = s.applyAllowedRoots(r.Context(), capturedGen, expectedTarget)
+	}
+	writeJSON(w, http.StatusOK, s.folderPermissionsPayload(updatedRoots, allowRemovals, outcome == "failed"))
 }
 
 func canonicalAllowedFolder(folder string) (string, error) {
@@ -504,7 +862,7 @@ func canonicalAllowedFolder(folder string) (string, error) {
 	}
 	var resolved string
 	var isDir bool
-	_ = dataless.WithoutRecall(func() error {
+	scopeErr := dataless.WithoutRecall(func() error {
 		c, err := filepath.EvalSymlinks(folder)
 		if err != nil {
 			return nil
@@ -517,7 +875,7 @@ func canonicalAllowedFolder(folder string) (string, error) {
 		isDir = true
 		return nil
 	})
-	if !isDir || resolved == "" || !isLocalAbsolutePath(resolved) {
+	if scopeErr != nil || !isDir || resolved == "" || !isLocalAbsolutePath(resolved) {
 		return "", &auth.HTTPError{Status: http.StatusBadRequest, Message: "invalidAllowedRoot", Code: "invalidAllowedRoot"}
 	}
 	// Refuse filesystem root (e.g. "/" or "C:\").
@@ -539,29 +897,23 @@ func (s *Server) handleNextTools(w http.ResponseWriter, r *http.Request, info re
 		writeHTTPError(w, herr, false)
 		return
 	}
+	var inv map[string]any
 	if s.cfg.ToolsInventoryProvider != nil {
-		inv, err := s.cfg.ToolsInventoryProvider(r.Context(), body.Diagnostics)
+		var err error
+		inv, err = s.cfg.ToolsInventoryProvider(r.Context(), body.Diagnostics)
 		if err != nil {
 			writeHTTPError(w, err, false)
 			return
 		}
-		if body.Diagnostics {
-			enrichToolsWithProvenance(inv)
-		}
-		writeJSON(w, http.StatusOK, inv)
-		return
+	} else {
+		// Production implementation: run `deps/list` job on the local CLI job server,
+		// matching next-tool-check.ts (never falling back to /v1/system).
+		inv = s.checkNextTools(r.Context(), body.Diagnostics)
 	}
-
-	// Fallback: query upstream /v1/system for tool info if available.
-	var sys map[string]any
-	if herr := s.readUpstreamJSON(r.Context(), "/v1/system", "", &sys); herr != nil {
-		writeHTTPError(w, herr, false)
-		return
+	if body.Diagnostics && inv["status"] == "ok" {
+		enrichToolsWithProvenance(inv)
 	}
-	if body.Diagnostics {
-		enrichToolsWithProvenance(sys)
-	}
-	writeJSON(w, http.StatusOK, sys)
+	writeJSON(w, http.StatusOK, inv)
 }
 
 func enrichToolsWithProvenance(inventory map[string]any) {
@@ -685,8 +1037,19 @@ func (s *Server) computeStorageSummary() storageSummaryResponse {
 		}
 	}
 
+	coreCanons := make([]string, 0, 3)
+	for _, c := range []string{appCanon, runtimeCanon, workspaceCanon} {
+		if c != "" {
+			coreCanons = append(coreCanons, c)
+		}
+	}
+
+	type externalCandidate struct {
+		canon string
+		bytes int64
+	}
 	folders := make(map[string]storageUsageEntry, len(items))
-	var externalBytes int64
+	var externalCandidates []externalCandidate
 	for _, item := range items {
 		nested := make([]string, 0)
 		for _, other := range items {
@@ -696,12 +1059,75 @@ func (s *Server) computeStorageSummary() storageSummaryResponse {
 		}
 		b := classic.RecursiveDirectoryBytes(item.canon, &classic.DiskUsageOptions{ExcludePaths: nested})
 		folders[item.key] = storageUsageEntry{Path: item.resolved, Bytes: b}
-		insideCore := (appCanon != "" && classic.PathContains(appCanon, item.canon)) ||
-			(runtimeCanon != "" && classic.PathContains(runtimeCanon, item.canon)) ||
-			(workspaceCanon != "" && classic.PathContains(workspaceCanon, item.canon))
-		if !insideCore {
-			externalBytes += b
+		insideCore := false
+		for _, core := range coreCanons {
+			if classic.PathContains(core, item.canon) {
+				insideCore = true
+				break
+			}
 		}
+		if !insideCore && item.canon != "" {
+			externalCandidates = append(externalCandidates, externalCandidate{canon: item.canon, bytes: b})
+		}
+	}
+
+	// Deduplicate canonical external folders (matching gui/app/web/src/server/storage-usage.ts:154-174)
+	// so two settings pointing to the same directory (or nested directories) are never double-counted.
+	uniqueExternal := make([]externalCandidate, 0, len(externalCandidates))
+	for i, cand := range externalCandidates {
+		dup := false
+		for j := 0; j < i; j++ {
+			if samePath(externalCandidates[j].canon, cand.canon) {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			uniqueExternal = append(uniqueExternal, cand)
+		}
+	}
+
+	topExternal := make([]externalCandidate, 0, len(uniqueExternal))
+	for i, cand := range uniqueExternal {
+		containedInOther := false
+		for j, other := range uniqueExternal {
+			if i != j && classic.PathContains(other.canon, cand.canon) {
+				containedInOther = true
+				break
+			}
+		}
+		if !containedInOther {
+			topExternal = append(topExternal, cand)
+		}
+	}
+
+	var externalBytes int64
+	for _, folder := range topExternal {
+		containsCore := false
+		for _, core := range coreCanons {
+			if classic.PathContains(folder.canon, core) {
+				containsCore = true
+				break
+			}
+		}
+		if containsCore {
+			externalBytes += classic.RecursiveDirectoryBytes(folder.canon, &classic.DiskUsageOptions{ExcludePaths: coreCanons})
+		} else {
+			for _, cand := range uniqueExternal {
+				if classic.PathContains(folder.canon, cand.canon) {
+					externalBytes += cand.bytes
+				}
+			}
+		}
+	}
+
+	appContribution := appDataBytes
+	if samePath(appCanon, runtimeCanon) || samePath(appCanon, workspaceCanon) {
+		appContribution = 0
+	}
+	runtimeContribution := runtimeBytes
+	if samePath(runtimeCanon, workspaceCanon) {
+		runtimeContribution = 0
 	}
 
 	return storageSummaryResponse{
@@ -709,7 +1135,7 @@ func (s *Server) computeStorageSummary() storageSummaryResponse {
 		Runtime:   storageUsageEntry{Path: runtimeRoot, Bytes: runtimeBytes},
 		Workspace: storageUsageEntry{Path: workspace, Bytes: workspaceBytes},
 		Folders:   folders,
-		Total:     appDataBytes + runtimeBytes + workspaceBytes + externalBytes,
+		Total:     appContribution + runtimeContribution + workspaceBytes + externalBytes,
 	}
 }
 
@@ -729,12 +1155,7 @@ func (s *Server) resolveMovableFolders() map[string]string {
 	}
 	for _, k := range movableFolderKeys {
 		if raw, ok := doc[k].(string); ok && strings.TrimSpace(raw) != "" {
-			p := strings.TrimSpace(raw)
-			if strings.HasPrefix(p, "~/") || strings.HasPrefix(p, "~\\") || p == "~" {
-				if home, herr := os.UserHomeDir(); herr == nil {
-					p = filepath.Join(home, strings.TrimPrefix(strings.TrimPrefix(p, "~"), string(filepath.Separator)))
-				}
-			}
+			p := expandHomePath(strings.TrimSpace(raw))
 			if abs, aerr := filepath.Abs(p); aerr == nil {
 				out[k] = abs
 			}
@@ -805,16 +1226,16 @@ func (s *Server) handleNextStorage(w http.ResponseWriter, r *http.Request, info 
 		}
 	}
 
-	if s.cfg.StorageClassifier == nil {
-		writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "localDiagnosticUnavailable", Code: "localDiagnosticUnavailable"}, false)
-		return
+	classifier := s.cfg.StorageClassifier
+	if classifier == nil {
+		classifier = ClassifyStoragePaths
 	}
 
 	paths := make([]string, len(entries))
 	for i, e := range entries {
 		paths[i] = e.path
 	}
-	results, err := s.cfg.StorageClassifier(r.Context(), paths)
+	results, err := classifier(r.Context(), paths)
 	if err != nil || len(results) != len(entries) {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "localDiagnosticUnavailable", Code: "localDiagnosticUnavailable"}, false)
 		return
@@ -977,6 +1398,32 @@ func settingValuesEqual(current, expected any) bool {
 	return current == expected
 }
 
+// readAppSettingsFile distinguishes missing (ENOENT) from IO read errors and malformed/non-object
+// JSON (such as `null` or `[]`), matching gui/app/web/src/server/workspace-location.ts.
+func readAppSettingsFile(target string) (doc map[string]any, unreadable bool, ioErr error) {
+	raw, err := os.ReadFile(target)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return make(map[string]any), false, nil
+		}
+		return nil, true, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	var parsed any
+	if err := dec.Decode(&parsed); err != nil {
+		return make(map[string]any), true, nil
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return make(map[string]any), true, nil
+	}
+	obj, ok := parsed.(map[string]any)
+	if !ok || obj == nil {
+		return make(map[string]any), true, nil
+	}
+	return obj, false, nil
+}
+
 func (s *Server) readAppSettingsMap() map[string]any {
 	if s.cfg.AppSettingsFilePath == "" {
 		s.appSettingsMu.RLock()
@@ -987,12 +1434,8 @@ func (s *Server) readAppSettingsMap() map[string]any {
 		}
 		return cp
 	}
-	raw, err := os.ReadFile(s.cfg.AppSettingsFilePath)
-	if err != nil {
-		return map[string]any{}
-	}
-	var doc map[string]any
-	if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
+	doc, _, err := readAppSettingsFile(s.cfg.AppSettingsFilePath)
+	if err != nil || doc == nil {
 		return map[string]any{}
 	}
 	return doc
@@ -1009,9 +1452,21 @@ func (s *Server) updateAppSettingsMap(mutate func(m map[string]any)) error {
 		return nil
 	}
 	return auth.WithSettingsFileLock(s.cfg.AppSettingsFilePath, func(target string) error {
-		doc := make(map[string]any)
-		if raw, err := os.ReadFile(target); err == nil && len(strings.TrimSpace(string(raw))) > 0 {
-			_ = json.Unmarshal(raw, &doc)
+		doc, unreadable, ioErr := readAppSettingsFile(target)
+		if ioErr != nil {
+			// Refuse to overwrite an existing settings file that failed with an IO/permission error;
+			// it may hold the only record of a moved users workspace.
+			return &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not read app settings file.", Code: "settings_read_failed"}
+		}
+		if doc == nil {
+			doc = make(map[string]any)
+		}
+		if unreadable {
+			// Preserve malformed/non-object settings beside the new file (matching workspace-location.ts).
+			kept := fmt.Sprintf("%s.unreadable-%d", target, time.Now().UnixMilli())
+			if err := os.Rename(target, kept); err != nil {
+				return &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not preserve unreadable app settings file.", Code: "settings_preserve_failed"}
+			}
 		}
 		mutate(doc)
 		encoded, err := json.MarshalIndent(doc, "", "  ")

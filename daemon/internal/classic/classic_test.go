@@ -94,6 +94,44 @@ func TestFormatSizeAndDiskBytes(t *testing.T) {
 	if got := FormatDiskBytes(1.25*1024*1024*1024*1024, false); got != "1.25 TB" {
 		t.Fatalf("FormatDiskBytes(1.25 TiB) = %q, want 1.25 TB", got)
 	}
+
+	// Boundary-value parity with ECMA-262 Number.prototype.toFixed (verified against Node.js).
+	boundary := []struct {
+		bytes float64
+		want  string
+	}{
+		{1149, "1.1 KB"},
+		{1150, "1.1 KB"}, // 1150/1000 is 1.14999999999999991118... in IEEE-754 -> Node toFixed(1) = "1.1"
+		{1151, "1.2 KB"},
+		{1250, "1.3 KB"},
+		{1350, "1.4 KB"},
+		{1450, "1.4 KB"},
+		{1500, "1.5 KB"},
+		{1550, "1.6 KB"},
+		{1005, "1.0 KB"},
+		{2550, "2.5 KB"},
+		{35855, "35.9 KB"},
+		{1_150_000, "1.1 MB"},
+	}
+	for _, tc := range boundary {
+		if got := FormatSize(tc.bytes); got != tc.want {
+			t.Fatalf("FormatSize(%v) = %q, want %q (Node toFixed parity)", tc.bytes, got, tc.want)
+		}
+	}
+}
+
+func TestRecursiveDirectoryBytesBoundedEntryBudget(t *testing.T) {
+	dir := t.TempDir()
+	for i := 0; i < 40; i++ {
+		name := filepath.Join(dir, "f"+string(rune('a'+i/26))+string(rune('a'+i%26))+".bin")
+		if err := os.WriteFile(name, make([]byte, 100), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := RecursiveDirectoryBytes(dir, &DiskUsageOptions{MaxEntries: 10})
+	if got != 1000 {
+		t.Fatalf("RecursiveDirectoryBytes with MaxEntries=10 = %d, want 1000", got)
+	}
 }
 
 func TestRecursiveDirectoryBytesHardlinksAndSymlinks(t *testing.T) {

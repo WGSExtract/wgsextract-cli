@@ -71,6 +71,25 @@ func (r *Reader) Open(relPath string) (*os.File, error) {
 	return r.root.Open(cleaned)
 }
 
+// Lstat returns confined metadata for relPath without opening file data or following a
+// final symlink (so named pipes/FIFOs never block and cloud files are not recalled).
+func (r *Reader) Lstat(relPath string) (os.FileInfo, error) {
+	cleaned, err := cleanRelPath(relPath)
+	if err != nil {
+		return nil, err
+	}
+	return r.root.Lstat(cleaned)
+}
+
+// Stat returns confined metadata for relPath without opening file data.
+func (r *Reader) Stat(relPath string) (os.FileInfo, error) {
+	cleaned, err := cleanRelPath(relPath)
+	if err != nil {
+		return nil, err
+	}
+	return r.root.Stat(cleaned)
+}
+
 // ReadFile reads up to maxBytes from a confined file inside the root.
 func (r *Reader) ReadFile(relPath string, maxBytes int64) ([]byte, error) {
 	f, err := r.Open(relPath)

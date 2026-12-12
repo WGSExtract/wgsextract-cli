@@ -801,9 +801,10 @@ func TestNextJobResultsFilesAndPhotoAdapters(t *testing.T) {
 	if !strings.HasPrefix(fullLogPath, "/next-job-log/job-micro/") {
 		t.Fatalf("missing X-WGSE-Full-Log header: %q", fullLogPath)
 	}
-	resp, body = doRawJSON(t, client, http.MethodGet, ts.URL+fullLogPath, nil, map[string]string{auth.APITokenHeader: testDesktopToken})
+	// Ordinary browser navigation to the ticketed /next-job-log/... URL does NOT carry X-GFC-Token.
+	resp, body = doRawJSON(t, client, http.MethodGet, ts.URL+fullLogPath, nil, nil)
 	if resp.StatusCode != http.StatusOK || !strings.Contains(resp.Header.Get("Content-Disposition"), "job-micro.log") {
-		t.Fatalf("full log download failed: %d disp=%q", resp.StatusCode, resp.Header.Get("Content-Disposition"))
+		t.Fatalf("full log download without X-GFC-Token failed: %d disp=%q body=%q", resp.StatusCode, resp.Header.Get("Content-Disposition"), string(body))
 	}
 
 	// 7. Next file routes: POST view grant cookie -> top-level GET without X-GFC-Token!

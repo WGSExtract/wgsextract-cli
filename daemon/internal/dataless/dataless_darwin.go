@@ -3,6 +3,8 @@
 package dataless
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"runtime"
 	"sync"
@@ -72,6 +74,18 @@ func withThreadPolicy(policy int32, fn func() error) (retErr error) {
 		}
 	}()
 	return fn()
+}
+
+func isOnlineOnlyPath(_ context.Context, filePath string) (bool, error) {
+	var st syscall.Stat_t
+	if err := syscall.Stat(filePath, &st); err != nil {
+		if errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ENOTDIR) {
+			return false, nil
+		}
+		// Fail closed so an unreadable metadata probe never falls through to opening the file.
+		return true, nil
+	}
+	return (st.Mode&syscall.S_IFMT) == syscall.S_IFREG && (st.Flags&DarwinSFDataless) != 0, nil
 }
 
 func probePlatform(goos, goarch string) (ProbeResult, error) {

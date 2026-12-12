@@ -36,11 +36,12 @@ var (
 )
 
 type rerunApproval struct {
-	path    string
-	plan    string
-	mode    string
-	review  bool
-	expires time.Time
+	generation uint64
+	path       string
+	plan       string
+	mode       string
+	review     bool
+	expires    time.Time
 }
 
 type rerunApprovalStore struct {
@@ -197,6 +198,7 @@ func (s *Server) handleV1JobRerun(w http.ResponseWriter, r *http.Request, info r
 		return
 	}
 
+	// Capture ONE workspace snapshot for the entire authorization + dispatch sequence.
 	ws := s.snapshotWorkspace()
 	if ws.upstream == nil || ws.upstreamToken == "" {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Upstream job server unavailable.", Code: "upstream_unavailable"}, true)
@@ -216,6 +218,10 @@ func (s *Server) handleV1JobRerun(w http.ResponseWriter, r *http.Request, info r
 		case <-proxyCtx.Done():
 			return
 		}
+	}
+	if !s.isCurrentWorkspace(ws.generation) {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "The job server changed. Refresh and try again.", Code: "workspace_changed"}, true)
+		return
 	}
 
 	var approved rerunApproval
@@ -252,6 +258,10 @@ func (s *Server) handleV1JobRerun(w http.ResponseWriter, r *http.Request, info r
 		writeHTTPError(w, planErr, true)
 		return
 	}
+	if !s.isCurrentWorkspace(ws.generation) {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "The job server changed. Refresh and try again.", Code: "workspace_changed"}, true)
+		return
+	}
 
 	if plan.kind == "online-only" && resumeVal {
 		writeJSON(w, http.StatusConflict, plan.disclosure)
@@ -265,6 +275,7 @@ func (s *Server) handleV1JobRerun(w http.ResponseWriter, r *http.Request, info r
 			headers:             make(http.Header),
 			jobServerErrorShape: true,
 			useAdmissionGate:    false, // already holding admissionGate above
+			workspace:           &ws,   // pinned to the same workspace snapshot & generation
 		})
 		return
 	}
@@ -273,57 +284,73 @@ func (s *Server) handleV1JobRerun(w http.ResponseWriter, r *http.Request, info r
 		return
 	}
 
-	mode := s.effectiveNetworkMode()
-	if mode == "off" {
-		writeRerunConsentReply(w, plan, "blocked", "")
-		return
-	}
-	if foundApproved &&
-		approved.path == pathname &&
-		approved.plan == plan.plan &&
-		approved.mode == mode &&
-		approved.review == reviewVal &&
-		approved.expires.After(s.rerunApprovals.now()) {
-		dispatchQ := url.Values{
-			"download": {"1"},
-			"network":  {mode},
-			"plan":     {plan.plan},
+	// Serialize the final network mode check, approval verification/issuance, and approved
+	// download POST admission with app-settings writes (matching withCurrentNetworkMode).
+	if err := s.withCurrentNetworkMode(func(mode string) error {
+		if proxyCtx.Err() != nil {
+			return proxyCtx.Err()
 		}
-		if resumeVal {
-			dispatchQ.Set("resume", "1")
+		if !s.isCurrentWorkspace(ws.generation) {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "The job server changed. Refresh and try again.", Code: "workspace_changed"}, true)
+			return nil
 		}
-		if mode == "low" {
-			dispatchQ.Set("allow_large_download", "1")
+		if mode == "off" {
+			writeRerunConsentReply(w, plan, "blocked", "")
+			return nil
 		}
-		if allowOnlineOnly {
-			dispatchQ.Set("allow_online_only", "1")
+		if foundApproved &&
+			approved.generation == ws.generation &&
+			approved.path == pathname &&
+			approved.plan == plan.plan &&
+			approved.mode == mode &&
+			approved.review == reviewVal &&
+			approved.expires.After(s.rerunApprovals.now()) {
+			dispatchQ := url.Values{
+				"download": {"1"},
+				"network":  {mode},
+				"plan":     {plan.plan},
+			}
+			if resumeVal {
+				dispatchQ.Set("resume", "1")
+			}
+			if mode == "low" {
+				dispatchQ.Set("allow_large_download", "1")
+			}
+			if allowOnlineOnly {
+				dispatchQ.Set("allow_online_only", "1")
+			}
+			if onlineOnlyDigest != "" {
+				dispatchQ.Set("online_only_digest", onlineOnlyDigest)
+			}
+			s.forwardToUpstream(w, r, upstreamForwardSpec{
+				method:              http.MethodPost,
+				upstreamPath:        pathname,
+				upstreamQuery:       dispatchQ.Encode(),
+				headers:             make(http.Header),
+				jobServerErrorShape: true,
+				useAdmissionGate:    false, // already holding admissionGate above
+				workspace:           &ws,   // pinned to the same workspace snapshot & generation
+			})
+			return nil
 		}
-		if onlineOnlyDigest != "" {
-			dispatchQ.Set("online_only_digest", onlineOnlyDigest)
-		}
-		s.forwardToUpstream(w, r, upstreamForwardSpec{
-			method:              http.MethodPost,
-			upstreamPath:        pathname,
-			upstreamQuery:       dispatchQ.Encode(),
-			headers:             make(http.Header),
-			jobServerErrorShape: true,
-			useAdmissionGate:    false, // already holding admissionGate above
-		})
-		return
-	}
 
-	ticket, err := s.rerunApprovals.put(rerunApproval{
-		path:    pathname,
-		plan:    plan.plan,
-		mode:    mode,
-		review:  reviewVal,
-		expires: s.rerunApprovals.now().Add(rerunApprovalLifetime),
-	})
-	if err != nil {
-		writeHTTPError(w, &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not issue rerun approval.", Code: "job_rerun_unavailable"}, true)
-		return
+		ticket, err := s.rerunApprovals.put(rerunApproval{
+			generation: ws.generation,
+			path:       pathname,
+			plan:       plan.plan,
+			mode:       mode,
+			review:     reviewVal,
+			expires:    s.rerunApprovals.now().Add(rerunApprovalLifetime),
+		})
+		if err != nil {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not issue rerun approval.", Code: "job_rerun_unavailable"}, true)
+			return nil
+		}
+		writeRerunConsentReply(w, plan, mode, ticket)
+		return nil
+	}); err != nil && proxyCtx.Err() == nil {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Could not verify current network settings.", Code: "job_rerun_unavailable"}, true)
 	}
-	writeRerunConsentReply(w, plan, mode, ticket)
 }
 
 func writeRerunConsentReply(w http.ResponseWriter, plan rerunPlan, mode, approval string) {
@@ -458,7 +485,7 @@ func nonEmptyStringList(v any) ([]string, bool) {
 	return out, true
 }
 
-func (s *Server) effectiveNetworkMode() string {
+func (s *Server) effectiveNetworkModeFromSettings(settings map[string]any) string {
 	if s.cfg.EffectiveNetworkMode != nil {
 		mode := strings.ToLower(strings.TrimSpace(s.cfg.EffectiveNetworkMode()))
 		if mode == "off" || mode == "low" || mode == "full" {
@@ -466,7 +493,6 @@ func (s *Server) effectiveNetworkMode() string {
 		}
 	}
 	// Default offline per AGENTS.md and network-settings.ts when consent is pending/deferred or unconfigured.
-	settings := s.readAppSettingsMap()
 	consent, _ := settings["networkConsent"].(string)
 	if consent != "accepted" {
 		return "off"
@@ -483,4 +509,18 @@ func (s *Server) effectiveNetworkMode() string {
 		// Automatic mode defaults to "low" unless cost detection reports free.
 		return "low"
 	}
+}
+
+// withCurrentNetworkMode holds the shared app-settings lock across the final mode
+// evaluation and dispatch of an approved download POST, matching network-settings.ts.
+func (s *Server) withCurrentNetworkMode(fn func(mode string) error) error {
+	if s.cfg.AppSettingsFilePath == "" {
+		s.appSettingsMu.RLock()
+		defer s.appSettingsMu.RUnlock()
+		return fn(s.effectiveNetworkModeFromSettings(s.inMemoryAppSettings))
+	}
+	return auth.WithSettingsFileLock(s.cfg.AppSettingsFilePath, func(target string) error {
+		settings, _, _ := readAppSettingsFile(target)
+		return fn(s.effectiveNetworkModeFromSettings(settings))
+	})
 }

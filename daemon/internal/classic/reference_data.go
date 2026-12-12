@@ -517,18 +517,17 @@ func confinedRegularFileBytes(root *confined.Reader, relPath string) int64 {
 		return 0
 	}
 	var size int64
-	_ = dataless.WithoutRecall(func() error {
-		f, err := root.Open(relPath)
-		if err != nil {
-			return nil
-		}
-		defer f.Close()
-		info, err := f.Stat()
+	if err := dataless.WithoutRecall(func() error {
+		// Use confined metadata-only inspection (Lstat) so named pipes/FIFOs never block
+		// and cloud dataless files are never opened.
+		info, err := root.Lstat(relPath)
 		if err == nil && info.Mode().IsRegular() && info.Size() > 0 {
 			size = info.Size()
 		}
 		return nil
-	})
+	}); err != nil {
+		return 0
+	}
 	return size
 }
 
@@ -563,13 +562,15 @@ func regularFileBytes(filePath string) int64 {
 		return 0
 	}
 	var size int64
-	_ = dataless.WithoutRecall(func() error {
+	if err := dataless.WithoutRecall(func() error {
 		info, err := os.Stat(filePath)
 		if err == nil && info.Mode().IsRegular() && info.Size() > 0 {
 			size = info.Size()
 		}
 		return nil
-	})
+	}); err != nil {
+		return 0
+	}
 	return size
 }
 
@@ -593,7 +594,7 @@ func shallowDirectoryBytes(dirPath string) int64 {
 		return 0
 	}
 	var total int64
-	_ = dataless.WithoutRecall(func() error {
+	if err := dataless.WithoutRecall(func() error {
 		info, err := os.Stat(dirPath)
 		if err != nil {
 			return nil
@@ -619,7 +620,9 @@ func shallowDirectoryBytes(dirPath string) int64 {
 			}
 		}
 		return nil
-	})
+	}); err != nil {
+		return 0
+	}
 	return total
 }
 

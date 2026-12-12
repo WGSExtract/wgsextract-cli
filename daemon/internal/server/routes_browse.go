@@ -38,6 +38,10 @@ func validateAllowedQueryParams(rawQuery string, allowed map[string]struct{}) (u
 
 func (s *Server) readUpstreamJSON(ctx context.Context, upstreamPath, upstreamQuery string, dst any) *auth.HTTPError {
 	ws := s.snapshotWorkspace()
+	return s.readUpstreamJSONWithSnapshot(ctx, ws, upstreamPath, upstreamQuery, dst)
+}
+
+func (s *Server) readUpstreamJSONWithSnapshot(ctx context.Context, ws workspaceSnapshot, upstreamPath, upstreamQuery string, dst any) *auth.HTTPError {
 	if ws.upstream == nil || ws.upstreamToken == "" {
 		return &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Upstream job server unavailable.", Code: "upstream_unavailable"}
 	}
@@ -88,10 +92,15 @@ func (s *Server) readUpstreamJSON(ctx context.Context, upstreamPath, upstreamQue
 }
 
 func (s *Server) fetchUpstreamAllowedPaths(ctx context.Context) ([]string, *auth.HTTPError) {
+	ws := s.snapshotWorkspace()
+	return s.fetchUpstreamAllowedPathsWithSnapshot(ctx, ws)
+}
+
+func (s *Server) fetchUpstreamAllowedPathsWithSnapshot(ctx context.Context, ws workspaceSnapshot) ([]string, *auth.HTTPError) {
 	var discovery struct {
 		AllowedPaths []any `json:"allowed_paths"`
 	}
-	if herr := s.readUpstreamJSON(ctx, "/v1", "", &discovery); herr != nil {
+	if herr := s.readUpstreamJSONWithSnapshot(ctx, ws, "/v1", "", &discovery); herr != nil {
 		return nil, herr
 	}
 	if discovery.AllowedPaths == nil {
@@ -104,6 +113,32 @@ func (s *Server) fetchUpstreamAllowedPaths(ctx context.Context) ([]string, *auth
 		}
 	}
 	return roots, nil
+}
+
+func resolveBrowsePathFromRoots(allowedRoots []string, rootID, rel string) (string, bool) {
+	rootByID := make(map[string]string, len(allowedRoots))
+	for _, root := range allowedRoots {
+		sum := sha256.Sum256([]byte(root))
+		rootByID[hex.EncodeToString(sum[:])] = root
+	}
+	root, ok := rootByID[rootID]
+	if !ok {
+		return "", false
+	}
+	var parts []string
+	if rel != "" {
+		parts = strings.Split(rel, "/")
+	}
+	for _, part := range parts {
+		if part == "" || part == "." || part == ".." || strings.ContainsAny(part, "\\:\x00") {
+			return "", false
+		}
+	}
+	resolved := filepath.Join(append([]string{root}, parts...)...)
+	if !pathSameOrInsideRoot(root, resolved) {
+		return "", false
+	}
+	return resolved, true
 }
 
 type browseEntry struct {
@@ -148,50 +183,24 @@ func (s *Server) handleV1BrowsePicker(w http.ResponseWriter, r *http.Request, in
 		browseQ.Set("files", "all")
 	}
 
+	ws := s.snapshotWorkspace()
 	var listing struct {
 		Entries   []browseEntry `json:"entries"`
 		Truncated bool          `json:"truncated"`
 	}
-	if herr := s.readUpstreamJSON(r.Context(), "/v1/browse", browseQ.Encode(), &listing); herr != nil {
+	if herr := s.readUpstreamJSONWithSnapshot(r.Context(), ws, "/v1/browse", browseQ.Encode(), &listing); herr != nil {
 		writeHTTPError(w, herr, true)
 		return
 	}
-	allowedRoots, herr := s.fetchUpstreamAllowedPaths(r.Context())
+	allowedRoots, herr := s.fetchUpstreamAllowedPathsWithSnapshot(r.Context(), ws)
 	if herr != nil {
 		writeHTTPError(w, herr, true)
 		return
 	}
 
-	rootByID := make(map[string]string, len(allowedRoots))
-	for _, root := range allowedRoots {
-		sum := sha256.Sum256([]byte(root))
-		rootByID[hex.EncodeToString(sum[:])] = root
-	}
-
-	resolveEntry := func(id, rel string) (string, bool) {
-		root, ok := rootByID[id]
-		if !ok {
-			return "", false
-		}
-		var parts []string
-		if rel != "" {
-			parts = strings.Split(rel, "/")
-		}
-		for _, part := range parts {
-			if part == "" || part == "." || part == ".." || strings.ContainsAny(part, "\\:\x00") {
-				return "", false
-			}
-		}
-		resolved := filepath.Join(append([]string{root}, parts...)...)
-		if !pathSameOrInsideRoot(root, resolved) {
-			return "", false
-		}
-		return resolved, true
-	}
-
 	outEntries := make([]browseEntry, 0, len(listing.Entries))
 	for _, entry := range listing.Entries {
-		if abs, ok := resolveEntry(entry.Root, entry.Path); ok {
+		if abs, ok := resolveBrowsePathFromRoots(allowedRoots, entry.Root, entry.Path); ok {
 			entry.Absolute = abs
 			outEntries = append(outEntries, entry)
 		}
@@ -202,7 +211,7 @@ func (s *Server) handleV1BrowsePicker(w http.ResponseWriter, r *http.Request, in
 		"truncated": listing.Truncated,
 	}
 	if rootID != "" {
-		if folder, ok := resolveEntry(rootID, relative); ok {
+		if folder, ok := resolveBrowsePathFromRoots(allowedRoots, rootID, relative); ok {
 			payload["folder"] = folder
 		}
 	}

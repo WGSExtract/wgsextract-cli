@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -33,6 +34,8 @@ var (
 	errPathOutsideRoots = errors.New("path is outside allowed roots")
 	errNotRegularFile   = errors.New("path is not a regular file")
 	errFileChanged      = errors.New("file changed during read")
+	errFileBusy         = errors.New("file is busy")
+	errFileOnlineOnly   = errors.New("file is online-only")
 
 	winDriveAbsRe      = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
 	inlineExtRe        = regexp.MustCompile(`(?i)\.[a-z0-9]+$`)
@@ -68,6 +71,71 @@ type FileIdentity struct {
 	IsRegular bool
 }
 
+// pinnedRoot records the canonical path and directory identity captured when a static root was granted.
+type pinnedRoot struct {
+	path    string
+	dev     uint64
+	ino     uint64
+	hasStat bool
+}
+
+func pinAllowedRoots(roots []string) []pinnedRoot {
+	if len(roots) == 0 {
+		return nil
+	}
+	out := make([]pinnedRoot, 0, len(roots))
+	for _, raw := range roots {
+		if !isLocalAbsolutePath(raw) {
+			continue
+		}
+		cleaned := filepath.Clean(raw)
+		canon := cleaned
+		var dev, ino uint64
+		var hasStat bool
+		_ = dataless.WithoutRecall(func() error {
+			if c, err := filepath.EvalSymlinks(cleaned); err == nil && isLocalAbsolutePath(c) {
+				canon = filepath.Clean(c)
+			}
+			dir, err := confined.OpenDirNoFollow(canon)
+			if err == nil {
+				defer dir.Close()
+				if meta, merr := confined.FileHandleMeta(dir); merr == nil && meta.IsDir {
+					dev = meta.Dev
+					ino = meta.Ino
+					hasStat = true
+				}
+			}
+			return nil
+		})
+		out = append(out, pinnedRoot{
+			path:    canon,
+			dev:     dev,
+			ino:     ino,
+			hasStat: hasStat,
+		})
+	}
+	return out
+}
+
+func metaToIdentity(m confined.FileMeta) FileIdentity {
+	return FileIdentity{
+		Dev:       m.Dev,
+		Ino:       m.Ino,
+		Size:      m.Size,
+		MtimeNs:   m.MtimeNs,
+		CtimeNs:   m.CtimeNs,
+		IsRegular: m.IsRegular,
+	}
+}
+
+func fileHandleIdentity(f *os.File) (FileIdentity, error) {
+	meta, err := confined.FileHandleMeta(f)
+	if err != nil {
+		return FileIdentity{}, err
+	}
+	return metaToIdentity(meta), nil
+}
+
 func fileIdentityEqual(a, b FileIdentity) bool {
 	return a.IsRegular == b.IsRegular &&
 		a.Dev == b.Dev &&
@@ -89,6 +157,36 @@ func fileIdentityBase64ETag(id FileIdentity) string {
 	return `"` + base64.RawURLEncoding.EncodeToString(sum[:]) + `"`
 }
 
+// singleRangeHeader enforces HTTP Range header field cardinality (rejecting multiple separate
+// Range header fields instead of silently selecting the first).
+func singleRangeHeader(h http.Header) (string, bool) {
+	if h == nil {
+		return "", true
+	}
+	vals := h.Values("Range")
+	if len(vals) == 0 {
+		return "", true
+	}
+	if len(vals) > 1 {
+		return "", false
+	}
+	return vals[0], true
+}
+
+func singleIfRangeMatches(h http.Header, etag string) bool {
+	if h == nil {
+		return true
+	}
+	vals := h.Values("If-Range")
+	if len(vals) == 0 {
+		return true
+	}
+	if len(vals) > 1 {
+		return false
+	}
+	return vals[0] == "" || vals[0] == etag
+}
+
 // isLocalAbsolutePath matches localAbsolute in next-job-results.ts and viewer-scope.ts.
 func isLocalAbsolutePath(p string) bool {
 	if p == "" || strings.ContainsRune(p, 0) {
@@ -108,11 +206,27 @@ func isLocalAbsolutePath(p string) bool {
 	return filepath.IsAbs(p)
 }
 
+func normalizedComparePath(p string) string {
+	cleaned := filepath.Clean(p)
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(cleaned)
+	}
+	return cleaned
+}
+
+func sameCanonicalPath(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	rel, err := filepath.Rel(normalizedComparePath(a), normalizedComparePath(b))
+	return err == nil && (rel == "." || rel == "")
+}
+
 func pathInsideRoot(root, candidate string) bool {
 	if root == "" || candidate == "" {
 		return false
 	}
-	rel, err := filepath.Rel(root, candidate)
+	rel, err := filepath.Rel(normalizedComparePath(root), normalizedComparePath(candidate))
 	if err != nil {
 		return false
 	}
@@ -124,7 +238,7 @@ func pathSameOrInsideRoot(root, candidate string) bool {
 	if root == "" || candidate == "" {
 		return false
 	}
-	rel, err := filepath.Rel(root, candidate)
+	rel, err := filepath.Rel(normalizedComparePath(root), normalizedComparePath(candidate))
 	if err != nil {
 		return false
 	}
@@ -132,104 +246,278 @@ func pathSameOrInsideRoot(root, candidate string) bool {
 	return rel == "." || rel == "" || (rel != ".." && !strings.HasPrefix(rel, ".."+sep) && !filepath.IsAbs(rel))
 }
 
-// openConfinedRegularFile opens absPath strictly confined inside one of allowedRoots
-// using confined.OpenRoot (os.OpenRoot) + dataless.WithoutRecall so symlinks/escapes are
-// blocked by the kernel and cloud dataless files are never accidentally recalled.
-func openConfinedRegularFile(absPath string, allowedRoots []string) (*os.File, FileIdentity, string, error) {
-	if !isLocalAbsolutePath(absPath) {
-		return nil, FileIdentity{}, "", errPathOutsideRoots
+func matchCanonicalRoot(cleanedAbs string, allowedRoots []string, pinned []pinnedRoot) (string, string, *pinnedRoot, bool) {
+	if len(pinned) > 0 {
+		for i := range pinned {
+			root := pinned[i].path
+			if !isLocalAbsolutePath(root) {
+				continue
+			}
+			if !pathInsideRoot(root, cleanedAbs) {
+				continue
+			}
+			rel, err := filepath.Rel(root, cleanedAbs)
+			if err != nil {
+				continue
+			}
+			relSlash := filepath.ToSlash(rel)
+			if relSlash == "" || relSlash == "." || strings.HasPrefix(relSlash, "/") || strings.Contains(relSlash, "\\") {
+				continue
+			}
+			return root, relSlash, &pinned[i], true
+		}
+		return "", "", nil, false
 	}
-	cleanedAbs := filepath.Clean(absPath)
+
 	for _, root := range allowedRoots {
 		if !isLocalAbsolutePath(root) {
 			continue
 		}
 		cleanedRoot := filepath.Clean(root)
-		// Allow matching against either the spelling root or its canonical target.
-		var canonicalRoot string
-		_ = dataless.WithoutRecall(func() error {
-			if c, err := filepath.EvalSymlinks(cleanedRoot); err == nil {
-				canonicalRoot = c
-			}
-			return nil
-		})
-		if canonicalRoot == "" {
+		// Never re-resolve allowedRoots via EvalSymlinks: discovery supplies canonical roots,
+		// and following a replaced root symlink would widen access outside the granted folder.
+		if !pathInsideRoot(cleanedRoot, cleanedAbs) {
 			continue
 		}
-
-		var rel string
-		switch {
-		case pathInsideRoot(cleanedRoot, cleanedAbs):
-			var err error
-			rel, err = filepath.Rel(cleanedRoot, cleanedAbs)
-			if err != nil {
-				continue
-			}
-		case pathInsideRoot(canonicalRoot, cleanedAbs):
-			var err error
-			rel, err = filepath.Rel(canonicalRoot, cleanedAbs)
-			if err != nil {
-				continue
-			}
-		default:
+		rel, err := filepath.Rel(cleanedRoot, cleanedAbs)
+		if err != nil {
 			continue
 		}
-
-		// Convert to clean slash-separated relative path for confined.Reader.
 		relSlash := filepath.ToSlash(rel)
 		if relSlash == "" || relSlash == "." || strings.HasPrefix(relSlash, "/") || strings.Contains(relSlash, "\\") {
 			continue
 		}
+		return cleanedRoot, relSlash, nil, true
+	}
+	return "", "", nil, false
+}
 
-		var (
-			openedFile *os.File
-			id         FileIdentity
-			openErr    error
-		)
-		_ = dataless.WithoutRecall(func() error {
-			reader, err := confined.OpenRoot(canonicalRoot)
-			if err != nil {
-				openErr = err
-				return nil
-			}
-			defer reader.Close()
-			f, err := reader.Open(relSlash)
-			if err != nil {
-				openErr = err
-				return nil
-			}
-			info, err := f.Stat()
-			if err != nil {
-				_ = f.Close()
-				openErr = err
-				return nil
-			}
-			fi := statIdentity(info)
-			if !fi.IsRegular {
-				_ = f.Close()
-				openErr = errNotRegularFile
-				return nil
-			}
-			openedFile = f
-			id = fi
+func mapConfinedError(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, confined.ErrFileBusy):
+		return errFileBusy
+	case errors.Is(err, confined.ErrNotRegular):
+		return errNotRegularFile
+	case errors.Is(err, os.ErrNotExist):
+		return os.ErrNotExist
+	default:
+		return errPathOutsideRoots
+	}
+}
+
+func verifyPinnedRootDir(dir *os.File, pin *pinnedRoot) error {
+	if pin == nil || !pin.hasStat {
+		return nil
+	}
+	meta, err := confined.FileHandleMeta(dir)
+	if err != nil || !meta.IsDir || meta.Dev != pin.dev || meta.Ino != pin.ino {
+		return confined.ErrOutsideRoot
+	}
+	return nil
+}
+
+// statConfinedRegularFile inspects absPath strictly confined inside one of allowedRoots
+// without following replacement symlinks along the root or relative path, without opening
+// file data, and without blocking on POSIX FIFOs.
+func statConfinedRegularFile(absPath string, allowedRoots []string, pinned []pinnedRoot) (FileIdentity, string, bool, error) {
+	if !isLocalAbsolutePath(absPath) {
+		return FileIdentity{}, "", false, errPathOutsideRoots
+	}
+	cleanedAbs := filepath.Clean(absPath)
+	cleanedRoot, relSlash, pin, ok := matchCanonicalRoot(cleanedAbs, allowedRoots, pinned)
+	if !ok {
+		return FileIdentity{}, "", false, errPathOutsideRoots
+	}
+
+	var (
+		meta    confined.FileMeta
+		statErr error
+	)
+	scopeErr := dataless.WithoutRecall(func() error {
+		rootDir, err := confined.OpenDirNoFollow(cleanedRoot)
+		if err != nil {
+			statErr = err
 			return nil
-		})
+		}
+		defer rootDir.Close()
+		if err := verifyPinnedRootDir(rootDir, pin); err != nil {
+			statErr = err
+			return nil
+		}
+		parts := strings.Split(relSlash, "/")
+		cur := rootDir
+		ownsCur := false
+		for _, seg := range parts[:len(parts)-1] {
+			next, oerr := confined.OpenChildDirNoFollow(cur, seg)
+			if ownsCur {
+				_ = cur.Close()
+			}
+			if oerr != nil {
+				statErr = oerr
+				return nil
+			}
+			cur = next
+			ownsCur = true
+		}
+		if ownsCur {
+			defer cur.Close()
+		}
+		m, merr := confined.StatChildNoFollow(cur, parts[len(parts)-1])
+		if merr != nil {
+			statErr = merr
+			return nil
+		}
+		if m.IsSymlink {
+			statErr = confined.ErrSymlink
+			return nil
+		}
+		if !m.IsRegular {
+			statErr = confined.ErrNotRegular
+			return nil
+		}
+		meta = m
+		return nil
+	})
+	if scopeErr != nil {
+		return FileIdentity{}, "", false, fmt.Errorf("dataless policy failed: %w", scopeErr)
+	}
+	if statErr != nil {
+		return FileIdentity{}, "", false, mapConfinedError(statErr)
+	}
+	id := metaToIdentity(meta)
+	if !id.IsRegular {
+		return FileIdentity{}, "", false, errNotRegularFile
+	}
+	resolved := filepath.Join(cleanedRoot, filepath.FromSlash(relSlash))
+	return id, resolved, meta.IsOnlineOnly, nil
+}
 
-		if openErr != nil {
-			if errors.Is(openErr, errNotRegularFile) {
-				return nil, FileIdentity{}, "", errNotRegularFile
+// openConfinedRegularFile opens absPath strictly confined inside one of allowedRoots
+// without following replacement symlinks on the root or any component, without blocking
+// on POSIX FIFOs, and refusing online-only cloud files before opening data.
+func openConfinedRegularFile(ctx context.Context, absPath string, allowedRoots []string, strictShare bool, pinned []pinnedRoot) (*os.File, FileIdentity, string, error) {
+	if !isLocalAbsolutePath(absPath) {
+		return nil, FileIdentity{}, "", errPathOutsideRoots
+	}
+	cleanedAbs := filepath.Clean(absPath)
+	cleanedRoot, relSlash, pin, ok := matchCanonicalRoot(cleanedAbs, allowedRoots, pinned)
+	if !ok {
+		return nil, FileIdentity{}, "", errPathOutsideRoots
+	}
+
+	var (
+		openedFile *os.File
+		id         FileIdentity
+		openErr    error
+	)
+	scopeErr := dataless.WithoutRecall(func() error {
+		rootDir, err := confined.OpenDirNoFollow(cleanedRoot)
+		if err != nil {
+			openErr = err
+			return nil
+		}
+		defer rootDir.Close()
+		if err := verifyPinnedRootDir(rootDir, pin); err != nil {
+			openErr = err
+			return nil
+		}
+		parts := strings.Split(relSlash, "/")
+		cur := rootDir
+		ownsCur := false
+		for _, seg := range parts[:len(parts)-1] {
+			next, oerr := confined.OpenChildDirNoFollow(cur, seg)
+			if ownsCur {
+				_ = cur.Close()
 			}
-			if errors.Is(openErr, os.ErrNotExist) {
-				return nil, FileIdentity{}, "", os.ErrNotExist
+			if oerr != nil {
+				openErr = oerr
+				return nil
 			}
-			// Symlink escape / outside root rejected by os.Root.
-			return nil, FileIdentity{}, "", errPathOutsideRoots
+			cur = next
+			ownsCur = true
+		}
+		if ownsCur {
+			defer cur.Close()
 		}
 
-		resolved := filepath.Join(canonicalRoot, filepath.FromSlash(relSlash))
-		return openedFile, id, resolved, nil
+		// Metadata-only pre-check before opening file data so online-only cloud files are never recalled.
+		base := parts[len(parts)-1]
+		preMeta, perr := confined.StatChildNoFollow(cur, base)
+		if perr != nil {
+			openErr = perr
+			return nil
+		}
+		if preMeta.IsSymlink {
+			openErr = confined.ErrSymlink
+			return nil
+		}
+		if !preMeta.IsRegular {
+			openErr = confined.ErrNotRegular
+			return nil
+		}
+		if preMeta.IsOnlineOnly {
+			openErr = errFileOnlineOnly
+			return nil
+		}
+		if ctx != nil && ctx.Err() != nil {
+			openErr = ctx.Err()
+			return nil
+		}
+
+		f, ferr := confined.OpenChildFileNoFollow(cur, base, strictShare)
+		if ferr != nil {
+			openErr = ferr
+			return nil
+		}
+		meta, merr := confined.FileHandleMeta(f)
+		if merr != nil {
+			_ = f.Close()
+			openErr = merr
+			return nil
+		}
+		if !meta.IsRegular {
+			_ = f.Close()
+			openErr = confined.ErrNotRegular
+			return nil
+		}
+		if meta.IsOnlineOnly {
+			_ = f.Close()
+			openErr = errFileOnlineOnly
+			return nil
+		}
+		openedFile = f
+		id = metaToIdentity(meta)
+		return nil
+	})
+	if scopeErr != nil {
+		if openedFile != nil {
+			_ = openedFile.Close()
+		}
+		return nil, FileIdentity{}, "", fmt.Errorf("dataless policy failed: %w", scopeErr)
 	}
-	return nil, FileIdentity{}, "", errPathOutsideRoots
+	if openErr != nil {
+		if openedFile != nil {
+			_ = openedFile.Close()
+		}
+		if errors.Is(openErr, errFileOnlineOnly) {
+			return nil, FileIdentity{}, "", errFileOnlineOnly
+		}
+		if errors.Is(openErr, context.Canceled) || errors.Is(openErr, context.DeadlineExceeded) {
+			return nil, FileIdentity{}, "", openErr
+		}
+		return nil, FileIdentity{}, "", mapConfinedError(openErr)
+	}
+	if openedFile == nil || !id.IsRegular {
+		if openedFile != nil {
+			_ = openedFile.Close()
+		}
+		return nil, FileIdentity{}, "", errNotRegularFile
+	}
+
+	resolved := filepath.Join(cleanedRoot, filepath.FromSlash(relSlash))
+	return openedFile, id, resolved, nil
 }
 
 func recordedTimeNs(mtime string) (int64, bool) {
@@ -306,17 +594,49 @@ func artifactDisposition(action, name string) string {
 }
 
 // streamCheckedRange streams [start, end] from f in 64 KiB chunks under dataless.WithoutRecall,
-// verifying file identity between chunks so concurrent edits/truncations abort cleanly.
-func streamCheckedRange(w http.ResponseWriter, f *os.File, expected FileIdentity, start, end int64) error {
+// honoring context cancellation (e.g., remote session revocation/expiry/logout/suppression)
+// before every read and write, and verifying kernel file identity between chunks.
+func streamCheckedRange(
+	ctx context.Context,
+	w http.ResponseWriter,
+	f *os.File,
+	expected FileIdentity,
+	start, end int64,
+	isSuppressed func() bool,
+) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	remaining := end - start + 1
 	if remaining <= 0 {
 		return nil
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if isSuppressed != nil && isSuppressed() {
+		return context.Canceled
+	}
 	if _, err := f.Seek(start, io.SeekStart); err != nil {
 		return err
 	}
+
+	// Cancel any blocked socket write immediately when ctx is canceled (e.g. session revoked).
+	rc := http.NewResponseController(w)
+	stopCancel := context.AfterFunc(ctx, func() {
+		_ = rc.SetWriteDeadline(time.Now())
+	})
+	defer stopCancel()
+
 	buf := make([]byte, viewerChunkBytes)
 	for remaining > 0 {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if isSuppressed != nil && isSuppressed() {
+			return context.Canceled
+		}
+
 		toRead := int64(len(buf))
 		if remaining < toRead {
 			toRead = remaining
@@ -326,17 +646,26 @@ func streamCheckedRange(w http.ResponseWriter, f *os.File, expected FileIdentity
 			readErr error
 			changed bool
 		)
-		_ = dataless.WithoutRecall(func() error {
+		scopeErr := dataless.WithoutRecall(func() error {
 			n, readErr = f.Read(buf[:toRead])
 			if n > 0 {
-				if info, serr := f.Stat(); serr != nil || !fileIdentityEqual(statIdentity(info), expected) {
+				if curID, serr := fileHandleIdentity(f); serr != nil || !fileIdentityEqual(curID, expected) {
 					changed = true
 				}
 			}
 			return nil
 		})
+		if scopeErr != nil {
+			return fmt.Errorf("dataless policy failed: %w", scopeErr)
+		}
 		if changed {
 			return errFileChanged
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if isSuppressed != nil && isSuppressed() {
+			return context.Canceled
 		}
 		if n > 0 {
 			if _, werr := w.Write(buf[:n]); werr != nil {

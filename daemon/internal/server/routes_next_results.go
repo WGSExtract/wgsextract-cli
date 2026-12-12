@@ -79,6 +79,7 @@ type jobFileRecord struct {
 type jobResultSnapshot struct {
 	Inputs     []jobFileRecord `json:"inputs,omitempty"`
 	Outputs    []jobFileRecord `json:"outputs,omitempty"`
+	Manifest   string          `json:"manifest,omitempty"`
 	Provenance any             `json:"provenance,omitempty"`
 }
 
@@ -93,9 +94,10 @@ type jobSnapshot struct {
 }
 
 type checkedFileResult struct {
-	state    string // "available", "denied", "changed", "missing", "not_saved"
-	resolved string
-	identity FileIdentity
+	state      string // "available", "denied", "changed", "missing", "not_saved"
+	resolved   string
+	identity   FileIdentity
+	onlineOnly bool
 }
 
 func isNextJobRoute(pathname string) bool {
@@ -145,9 +147,12 @@ func checkJobFileRecord(output jobFileRecord, roots []string, requireIdentity bo
 	if !isLocalAbsolutePath(file) || !isLocalAbsolutePath(expected) {
 		return checkedFileResult{state: "denied"}
 	}
+	cleanedFile := filepath.Clean(file)
+	cleanedExpected := filepath.Clean(expected)
+
 	inRoot := false
 	for _, root := range roots {
-		if pathInsideRoot(root, expected) {
+		if pathInsideRoot(root, cleanedExpected) {
 			inRoot = true
 			break
 		}
@@ -171,28 +176,46 @@ func checkJobFileRecord(output jobFileRecord, roots []string, requireIdentity bo
 		return checkedFileResult{state: "denied"}
 	}
 
-	f, id, resolved, err := openConfinedRegularFile(file, roots)
+	// If the receipt recorded a symlink alias pointing to canonical_path, verify the alias
+	// still resolves to the exact canonical_path before inspecting canonical_path with O_NOFOLLOW.
+	if !sameCanonicalPath(cleanedFile, cleanedExpected) {
+		var (
+			aliasTarget string
+			aliasErr    error
+		)
+		scopeErr := dataless.WithoutRecall(func() error {
+			aliasTarget, aliasErr = filepath.EvalSymlinks(cleanedFile)
+			return nil
+		})
+		if scopeErr != nil {
+			return checkedFileResult{state: "denied"}
+		}
+		if aliasErr != nil {
+			if errors.Is(aliasErr, os.ErrNotExist) {
+				return checkedFileResult{state: "missing"}
+			}
+			return checkedFileResult{state: "denied"}
+		}
+		if !sameCanonicalPath(aliasTarget, cleanedExpected) {
+			return checkedFileResult{state: "denied"}
+		}
+	}
+
+	// Confined metadata-only inspection with O_NOFOLLOW/OBJ_DONT_REPARSE across EVERY component
+	// of both the allowed root and the relative path:
+	//   - refuses replaced root symlinks (P0)
+	//   - never opens file data / never recalls online-only cloud files (P1)
+	//   - never blocks on POSIX FIFOs (P1)
+	id, resolved, onlineOnly, err := statConfinedRegularFile(cleanedExpected, roots, nil)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return checkedFileResult{state: "missing"}
 		}
 		return checkedFileResult{state: "denied"}
 	}
-	_ = f.Close()
 
-	// Ensure resolved canonical path matches expected canonical path (prevents symlink retargeting).
-	var expectedCanon string
-	_ = dataless.WithoutRecall(func() error {
-		if c, evalErr := filepath.EvalSymlinks(expected); evalErr == nil {
-			expectedCanon = c
-		}
-		return nil
-	})
-	if expectedCanon == "" {
-		expectedCanon = filepath.Clean(expected)
-	}
-	relCheck, relErr := filepath.Rel(expectedCanon, resolved)
-	if relErr != nil || (relCheck != "." && relCheck != "") {
+	// Never re-resolve expected with EvalSymlinks: both expected and resolved are canonical.
+	if !sameCanonicalPath(cleanedExpected, resolved) {
 		return checkedFileResult{state: "denied"}
 	}
 
@@ -200,23 +223,27 @@ func checkJobFileRecord(output jobFileRecord, roots []string, requireIdentity bo
 		return checkedFileResult{state: "changed"}
 	}
 	return checkedFileResult{
-		state:    "available",
-		resolved: resolved,
-		identity: id,
+		state:      "available",
+		resolved:   resolved,
+		identity:   id,
+		onlineOnly: onlineOnly,
 	}
 }
 
 func (s *Server) handleNextJobs(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
 	pathname := r.URL.Path
 	method := r.Method
-	local := auth.IsLocalDesktopRequest(r, info.listenPort) && info.desktopAuthenticated
+	directDesktop := auth.IsLocalDesktopRequest(r, info.listenPort)
+	local := directDesktop && info.desktopAuthenticated
 
+	// Full-log download link: opened via ordinary browser navigation (<a href="/next-job-log/...">)
+	// without X-GFC-Token. Require direct desktop loopback + valid job/upstream-bound HMAC ticket.
 	if fullLogMatch := nextFullLogRe.FindStringSubmatch(pathname); fullLogMatch != nil {
-		if method != http.MethodGet {
+		if method != http.MethodGet || !isRawPathClean(r) {
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "Not found.", Code: "not_found"}, false)
 			return
 		}
-		if !local {
+		if !directDesktop {
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: "Job logs are only available on this computer.", Code: "desktop_only"}, false)
 			return
 		}
@@ -247,6 +274,7 @@ func (s *Server) handleNextJobs(w http.ResponseWriter, r *http.Request, info req
 			jobServerErrorShape: false,
 			allowLogTruncated:   true,
 			attachmentFilename:  jobID + ".log",
+			workspace:           &ws, // pin to the exact snapshot whose upstreamToken authenticated the ticket
 		})
 		return
 	}
@@ -299,6 +327,7 @@ func (s *Server) handleNextJobs(w http.ResponseWriter, r *http.Request, info req
 			upstreamQuery:       "detail=1",
 			headers:             headers,
 			jobServerErrorShape: false,
+			rememberResultPaths: local,
 		})
 		return
 	}
@@ -340,6 +369,7 @@ func (s *Server) handleNextJobs(w http.ResponseWriter, r *http.Request, info req
 			upstreamPath:        "/v1/jobs/" + jobID,
 			headers:             headers,
 			jobServerErrorShape: false,
+			rememberResultPaths: local,
 		})
 	case "events":
 		headers := make(http.Header)
@@ -371,6 +401,7 @@ func (s *Server) handleNextJobs(w http.ResponseWriter, r *http.Request, info req
 			headers:             make(http.Header),
 			jobServerErrorShape: false,
 			allowLogTruncated:   true,
+			workspace:           &ws,
 		})
 	case "coverage":
 		if !local {
@@ -406,8 +437,16 @@ func (s *Server) handleSavedArtifactRoute(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	ws := s.snapshotWorkspace()
+	if ws.upstream == nil || ws.upstreamToken == "" {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Upstream job server unavailable.", Code: "upstream_unavailable"}, jobServerErrorShape)
+		return
+	}
+	releaseReader := s.acquireResultReader(ws.generation)
+	defer releaseReader()
+
 	var job jobSnapshot
-	if herr := s.readUpstreamJSON(r.Context(), "/v1/jobs/"+jobID, "", &job); herr != nil {
+	if herr := s.readUpstreamJSONWithSnapshot(r.Context(), ws, "/v1/jobs/"+jobID, "", &job); herr != nil {
 		if herr.Status == http.StatusNotFound {
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "This job has no saved result of that type.", Code: "not_found"}, jobServerErrorShape)
 			return
@@ -452,7 +491,7 @@ func (s *Server) handleSavedArtifactRoute(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	roots, herr := s.fetchUpstreamAllowedPaths(r.Context())
+	roots, herr := s.fetchUpstreamAllowedPathsWithSnapshot(r.Context(), ws)
 	if herr != nil {
 		writeHTTPError(w, herr, jobServerErrorShape)
 		return
@@ -494,16 +533,25 @@ func (s *Server) handleSavedArtifactRoute(w http.ResponseWriter, r *http.Request
 		upstreamQuery:       upstreamQ.Encode(),
 		headers:             make(http.Header),
 		jobServerErrorShape: jobServerErrorShape,
+		workspace:           &ws,
 	})
 }
 
 func (s *Server) handleNextJobResult(w http.ResponseWriter, r *http.Request, jobID, action, receipt string, local bool) {
+	ws := s.snapshotWorkspace()
+	if ws.upstream == nil || ws.upstreamToken == "" {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Job server unavailable.", Code: "upstream_unavailable"}, false)
+		return
+	}
+	releaseReader := s.acquireResultReader(ws.generation)
+	defer releaseReader()
+
 	q := ""
 	if action == "provenance" || action == "current" {
 		q = "full=1"
 	}
 	var job jobSnapshot
-	if herr := s.readUpstreamJSON(r.Context(), "/v1/jobs/"+jobID, q, &job); herr != nil {
+	if herr := s.readUpstreamJSONWithSnapshot(r.Context(), ws, "/v1/jobs/"+jobID, q, &job); herr != nil {
 		if herr.Status == http.StatusNotFound {
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "This job receipt is no longer available.", Code: "not_found"}, false)
 			return
@@ -514,6 +562,9 @@ func (s *Server) handleNextJobResult(w http.ResponseWriter, r *http.Request, job
 	if job.ID != jobID || job.Result == nil {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "No result was saved for this job.", Code: "not_found"}, false)
 		return
+	}
+	if local {
+		s.rememberJobSnapshotPaths(&job)
 	}
 	if action == "provenance" {
 		writeJSON(w, http.StatusOK, map[string]any{"provenance": job.Result.Provenance})
@@ -558,7 +609,7 @@ func (s *Server) handleNextJobResult(w http.ResponseWriter, r *http.Request, job
 		return
 	}
 
-	roots, herr := s.fetchUpstreamAllowedPaths(r.Context())
+	roots, herr := s.fetchUpstreamAllowedPathsWithSnapshot(r.Context(), ws)
 	if herr != nil {
 		writeHTTPError(w, herr, false)
 		return
@@ -616,6 +667,14 @@ func (s *Server) handleNextJobResult(w http.ResponseWriter, r *http.Request, job
 		}
 		if action == "source" {
 			writeJSON(w, http.StatusOK, map[string]any{"path": checked.resolved})
+			return
+		}
+		if checked.onlineOnly || s.isOnlineOnlyArtifact(r.Context(), ws, checked.resolved, true) {
+			writeHTTPError(w, &auth.HTTPError{
+				Status:  http.StatusConflict,
+				Message: fmt.Sprintf("Make %s available on this device first.", baseFileName(checked.resolved)),
+				Code:    "file_online_only",
+			}, false)
 			return
 		}
 		// Reveal in file manager using #2647 detached opener!
@@ -677,8 +736,7 @@ func (s *Server) handleNextJobResult(w http.ResponseWriter, r *http.Request, job
 		firstFolder := folders[0]
 		allSame := true
 		for _, cand := range folders[1:] {
-			rel, err := filepath.Rel(firstFolder, cand)
-			if err != nil || (rel != "." && rel != "") {
+			if !sameCanonicalPath(firstFolder, cand) {
 				allSame = false
 				break
 			}
@@ -717,10 +775,10 @@ func readRelatednessTable(ctx context.Context, outputs []jobFileRecord, role str
 	}
 	expectedSize := *record.SizeBytes
 	checked := checkJobFileRecord(*record, roots, true)
-	if checked.state != "available" || ctx.Err() != nil {
+	if checked.state != "available" || checked.onlineOnly || ctx.Err() != nil {
 		return nil
 	}
-	f, before, _, err := openConfinedRegularFile(checked.resolved, roots)
+	f, before, _, err := openConfinedRegularFile(ctx, checked.resolved, roots, false, nil)
 	if err != nil {
 		return nil
 	}
@@ -740,19 +798,15 @@ func readRelatednessTable(ctx context.Context, outputs []jobFileRecord, role str
 	var readErr error
 	var after FileIdentity
 	var statErr error
-	_ = dataless.WithoutRecall(func() error {
+	scopeErr := dataless.WithoutRecall(func() error {
 		_, readErr = io.ReadFull(f, buf)
 		if readErr != nil {
 			return nil
 		}
-		var info os.FileInfo
-		info, statErr = f.Stat()
-		if statErr == nil {
-			after = statIdentity(info)
-		}
+		after, statErr = fileHandleIdentity(f)
 		return nil
 	})
-	if readErr != nil || statErr != nil || after.CtimeNs != before.CtimeNs || after.Size != before.Size {
+	if scopeErr != nil || readErr != nil || statErr != nil || after.CtimeNs != before.CtimeNs || after.Size != before.Size {
 		return nil
 	}
 	text := string(buf)
@@ -774,7 +828,7 @@ func (s *Server) isCurrentJobResult(ctx context.Context, job *jobSnapshot, roots
 		return false
 	}
 	var cfgUnchanged bool
-	_ = dataless.WithoutRecall(func() error {
+	scopeErr := dataless.WithoutRecall(func() error {
 		info, err := os.Lstat(cfgPath)
 		if err != nil || !info.Mode().IsRegular() {
 			return nil
@@ -787,7 +841,7 @@ func (s *Server) isCurrentJobResult(ctx context.Context, job *jobSnapshot, roots
 		cfgUnchanged = maxNs <= startedTime.UnixNano()
 		return nil
 	})
-	if !cfgUnchanged {
+	if scopeErr != nil || !cfgUnchanged {
 		return false
 	}
 
@@ -851,7 +905,7 @@ func matchesWGSEFP1(ctx context.Context, record jobFileRecord, roots []string, f
 		return false
 	}
 	checked := checkJobFileRecord(record, roots, !isRef)
-	if checked.state != "available" {
+	if checked.state != "available" || checked.onlineOnly {
 		return false
 	}
 	if record.Index != "" {
@@ -861,7 +915,7 @@ func matchesWGSEFP1(ctx context.Context, record jobFileRecord, roots []string, f
 		}
 	}
 
-	f, before, _, err := openConfinedRegularFile(checked.resolved, roots)
+	f, before, _, err := openConfinedRegularFile(ctx, checked.resolved, roots, false, nil)
 	if err != nil {
 		return false
 	}
@@ -892,7 +946,7 @@ func matchesWGSEFP1(ctx context.Context, record jobFileRecord, roots []string, f
 	_, _ = fmt.Fprintf(h, "wgse-fp1\x00%d\x00", size)
 
 	var failed bool
-	_ = dataless.WithoutRecall(func() error {
+	scopeErr := dataless.WithoutRecall(func() error {
 		for _, off := range offsets {
 			if ctx.Err() != nil {
 				failed = true
@@ -910,18 +964,13 @@ func matchesWGSEFP1(ctx context.Context, record jobFileRecord, roots []string, f
 				h.Write(buf)
 			}
 		}
-		info, err := f.Stat()
-		if err != nil {
-			failed = true
-			return nil
-		}
-		after := statIdentity(info)
-		if after.CtimeNs != before.CtimeNs || after.Size != before.Size {
+		after, err := fileHandleIdentity(f)
+		if err != nil || after.CtimeNs != before.CtimeNs || after.Size != before.Size {
 			failed = true
 		}
 		return nil
 	})
-	if failed {
+	if scopeErr != nil || failed {
 		return false
 	}
 	return "wgse-fp1:"+hex.EncodeToString(h.Sum(nil)) == record.Fingerprint

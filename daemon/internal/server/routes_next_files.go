@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -8,14 +9,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/opener"
 )
 
@@ -25,9 +29,10 @@ const (
 )
 
 var (
-	nextFileRouteRe   = regexp.MustCompile(`^/api/next/files/(?:jobs/([A-Za-z0-9-]+)/([A-Za-z0-9_-]{43})|library/([a-f0-9]{64}))/(view|download|open|reveal)$`)
-	nextPersonPhotoRe = regexp.MustCompile(`^/api/next/people/([a-f0-9]{32}|[a-f0-9]{64})/photo$`)
-	fileCookieValRe   = regexp.MustCompile(`^(\d{10})\.([A-Za-z0-9_-]{43})$`)
+	nextFileRouteRe    = regexp.MustCompile(`^/api/next/files/(?:jobs/([A-Za-z0-9-]+)/([A-Za-z0-9_-]{43})|library/([a-f0-9]{64}))/(view|download|open|reveal|save)$`)
+	nextLogFileRouteRe = regexp.MustCompile(`^/api/next/files/logs/([A-Za-z0-9-]+)/(download|save)$`)
+	nextPersonPhotoRe  = regexp.MustCompile(`^/api/next/people/([a-f0-9]{32}|[a-f0-9]{64})/photo$`)
+	fileCookieValRe    = regexp.MustCompile(`^(\d{10})\.([A-Za-z0-9_-]{43})$`)
 )
 
 func isNextFilesRoute(pathname string) bool {
@@ -47,7 +52,11 @@ func (s *Server) hasFileNavigationGrant(r *http.Request, pathname, remoteSession
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return false
 	}
-	if !nextFileRouteRe.MatchString(pathname) || (!strings.HasSuffix(pathname, "/view") && !strings.HasSuffix(pathname, "/download")) {
+	validRoute := nextFileRouteRe.MatchString(pathname)
+	if !validRoute && remoteSessionID == "" {
+		validRoute = nextLogFileRouteRe.MatchString(pathname)
+	}
+	if !validRoute || (!strings.HasSuffix(pathname, "/view") && !strings.HasSuffix(pathname, "/download")) {
 		return false
 	}
 	vals := auth.ExtractNamedCookies(auth.CookieHeaderValue(r), fileNavigationCookieName)
@@ -113,10 +122,127 @@ type librarySnapshot struct {
 	Unlisted   []libraryFileEntry `json:"unlisted,omitempty"`
 }
 
+func (s *Server) checkPlatformOnlineOnly(ctx context.Context, filePath string) (bool, error) {
+	if s.cfg.IsOnlineOnlyPath != nil {
+		online, err := s.cfg.IsOnlineOnlyPath(ctx, filePath)
+		if err != nil {
+			return true, err
+		}
+		return online, nil
+	}
+	online, err := dataless.IsOnlineOnlyPath(ctx, filePath)
+	if err != nil {
+		return true, err
+	}
+	return online, nil
+}
+
+// isOnlineOnlyArtifact checks platform cloud-offline metadata (without opening file data)
+// and, when checkLibrary is true, checks the upstream library snapshot for online_only status,
+// matching isOnlineOnlyArtifact in gui/app/web/src/server/routes/next-files.ts.
+func (s *Server) isOnlineOnlyArtifact(ctx context.Context, ws workspaceSnapshot, resolved string, checkLibrary bool) bool {
+	if online, err := s.checkPlatformOnlineOnly(ctx, resolved); err != nil || online {
+		return true
+	}
+	if !checkLibrary {
+		return false
+	}
+	var snap librarySnapshot
+	if herr := s.readUpstreamJSONWithSnapshot(ctx, ws, "/v1/library", "include_unlisted=1", &snap); herr != nil {
+		return false
+	}
+	matchesEntry := func(entry libraryFileEntry) bool {
+		if entry.Status != "online_only" || entry.Location == "" {
+			return false
+		}
+		if sameCanonicalPath(entry.Location, resolved) {
+			return true
+		}
+		// Match symlinked alias or case-normalized paths without opening file data.
+		var candCanon string
+		if err := dataless.WithoutRecall(func() error {
+			if c, err := filepath.EvalSymlinks(entry.Location); err == nil {
+				candCanon = c
+			}
+			return nil
+		}); err == nil && candCanon != "" && sameCanonicalPath(candCanon, resolved) {
+			return true
+		}
+		return false
+	}
+	for _, entry := range snap.Unassigned {
+		if matchesEntry(entry) {
+			return true
+		}
+	}
+	for _, entry := range snap.Unlisted {
+		if matchesEntry(entry) {
+			return true
+		}
+	}
+	for _, person := range snap.People {
+		for _, entry := range person.Files {
+			if matchesEntry(entry) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (s *Server) openUpstreamRawLog(ctx context.Context, ws workspaceSnapshot, jobID string, r *http.Request, save bool) (*http.Response, *auth.HTTPError) {
+	if ws.upstream == nil || ws.upstreamToken == "" {
+		return nil, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Job server unavailable.", Code: "upstream_unavailable"}
+	}
+	method := http.MethodGet
+	if !save && r.Method == http.MethodHead {
+		method = http.MethodHead
+	}
+	targetURL := url.URL{
+		Scheme:   ws.upstream.Scheme,
+		Host:     ws.upstream.Host,
+		Path:     "/v1/jobs/" + jobID + "/log",
+		RawQuery: "raw=1",
+	}
+	req, err := http.NewRequestWithContext(ctx, method, targetURL.String(), nil)
+	if err != nil {
+		return nil, &auth.HTTPError{Status: http.StatusBadGateway, Message: "Could not read the saved job log.", Code: "upstream_proxy_error"}
+	}
+	req.Header.Set("Authorization", "Bearer "+ws.upstreamToken)
+	if !save {
+		if rangeVal, ok := singleRangeHeader(r.Header); !ok {
+			return nil, &auth.HTTPError{Status: http.StatusRequestedRangeNotSatisfiable, Message: "Multiple Range headers are not supported.", Code: "range_not_satisfiable"}
+		} else if rangeVal != "" && len(rangeVal) <= 128 {
+			req.Header.Set("Range", rangeVal)
+		}
+		if vals := r.Header.Values("If-Range"); len(vals) == 1 && len(vals[0]) <= 128 {
+			req.Header.Set("If-Range", vals[0])
+		}
+	}
+
+	resp, err := s.upstreamClient.Do(req)
+	if err != nil {
+		return nil, &auth.HTTPError{Status: http.StatusBadGateway, Message: "Could not read the saved job log.", Code: "upstream_proxy_error"}
+	}
+	status := resp.StatusCode
+	ct := normalizeMediaType(resp.Header.Get("Content-Type"))
+	if (status != http.StatusOK && status != http.StatusPartialContent && status != http.StatusRequestedRangeNotSatisfiable) || ct != "application/octet-stream" {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+		_ = resp.Body.Close()
+		outStatus := http.StatusBadGateway
+		if status == http.StatusForbidden || status == http.StatusNotFound {
+			outStatus = status
+		}
+		return nil, &auth.HTTPError{Status: outStatus, Message: "Could not read the saved job log."}
+	}
+	return resp, nil
+}
+
 func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
 	pathname := r.URL.Path
 	method := r.Method
-	local := auth.IsLocalDesktopRequest(r, info.listenPort) && info.desktopAuthenticated
+	directDesktop := auth.IsLocalDesktopRequest(r, info.listenPort)
+	local := directDesktop && info.desktopAuthenticated
 
 	// 1. /api/next/people/{personId}/photo
 	if pm := nextPersonPhotoRe.FindStringSubmatch(pathname); pm != nil {
@@ -162,14 +288,23 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 		return
 	}
 
-	// 2. /api/next/files/(jobs/{id}/{receipt}|library/{id})/(view|download|open|reveal)
-	m := nextFileRouteRe.FindStringSubmatch(pathname)
-	if m == nil || !isRawPathClean(r) || r.URL.RawQuery != "" {
+	// 2. Match file or log artifact route
+	fileMatch := nextFileRouteRe.FindStringSubmatch(pathname)
+	logMatch := nextLogFileRouteRe.FindStringSubmatch(pathname)
+	if (fileMatch == nil && logMatch == nil) || !isRawPathClean(r) || r.URL.RawQuery != "" {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "Not found.", Code: "not_found"}, false)
 		return
 	}
-	jobID, receipt, libraryID, action := m[1], m[2], m[3], m[4]
-	nativeAction := action == "open" || action == "reveal"
+
+	var jobID, receipt, libraryID, action, logID, logAction string
+	if fileMatch != nil {
+		jobID, receipt, libraryID, action = fileMatch[1], fileMatch[2], fileMatch[3], fileMatch[4]
+	} else {
+		logID, logAction = logMatch[1], logMatch[2]
+	}
+
+	isSave := action == "save" || logAction == "save"
+	nativeAction := action == "open" || action == "reveal" || isSave
 	prepare := method == http.MethodPost
 
 	if nativeAction {
@@ -181,14 +316,48 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusMethodNotAllowed, Message: "Method not allowed.", Code: "method_not_allowed"}, false)
 			return
 		}
+	} else if logID != "" {
+		if !directDesktop || (prepare && !info.desktopAuthenticated) {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: "This action is only available on this computer.", Code: "desktop_only"}, false)
+			return
+		}
+		if !prepare && method != http.MethodGet && method != http.MethodHead {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusMethodNotAllowed, Message: "Method not allowed.", Code: "method_not_allowed"}, false)
+			return
+		}
 	} else if !prepare && method != http.MethodGet && method != http.MethodHead {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusMethodNotAllowed, Message: "Method not allowed.", Code: "method_not_allowed"}, false)
 		return
 	}
-	if hasRequestBody(r) {
+
+	hasPicker := s.cfg.NativePickerPort > 0
+	browserSave := isSave && !hasPicker
+	bodyPresent := hasRequestBody(r)
+	if bodyPresent && !browserSave {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "File requests do not accept a body.", Code: "bad_length"}, false)
 		return
 	}
+	var saveDestBody map[string]any
+	if bodyPresent && browserSave {
+		raw, err := io.ReadAll(io.LimitReader(r.Body, s.cfg.MaxBodyBytes+1))
+		if err != nil {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Could not read request body.", Code: "bad_request"}, false)
+			return
+		}
+		if int64(len(raw)) > s.cfg.MaxBodyBytes {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusRequestEntityTooLarge, Message: "Request body is too large.", Code: "too_large"}, false)
+			return
+		}
+		parsed, herr := parseJSONObjectPreserveNumbers(raw)
+		if herr != nil {
+			writeHTTPError(w, herr, false)
+			return
+		}
+		if len(parsed) > 0 {
+			saveDestBody = parsed
+		}
+	}
+
 	if info.remoteSession != nil && !prepare &&
 		len(auth.ExtractNamedCookies(auth.CookieHeaderValue(r), fileNavigationCookieName)) > 0 &&
 		!s.hasFileNavigationGrant(r, pathname, info.remoteSession.ID) {
@@ -196,10 +365,115 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 		return
 	}
 
+	// Pin ONE workspace snapshot for the full file/log authorization + save/stream operation.
+	ws := s.snapshotWorkspace()
+	if ws.upstream == nil || ws.upstreamToken == "" {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Job server unavailable.", Code: "upstream_unavailable"}, false)
+		return
+	}
+	releaseReader := s.acquireResultReader(ws.generation)
+	defer releaseReader()
+
+	chooseSaveDestination := func(defaultName string) (destination string, handled bool, herr *auth.HTTPError) {
+		if hasPicker {
+			dest, cancelled, perr := s.pickSavePath(r.Context(), defaultName)
+			if perr != nil {
+				return "", false, perr
+			}
+			if cancelled {
+				writeJSON(w, http.StatusOK, map[string]any{"cancelled": true})
+				return "", true, nil
+			}
+			return dest, false, nil
+		}
+		if saveDestBody == nil {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"picker":   "browse",
+				"filename": artifactFilename(defaultName),
+			})
+			return "", true, nil
+		}
+		name, ok := saveDestBody["filename"].(string)
+		if !ok || !isValidBrowserSaveFilename(name) {
+			return "", false, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid save file name.", Code: "usage"}
+		}
+		folder, ferr := s.resolveBrowseSaveFolder(r.Context(), ws, saveDestBody["folder"])
+		if ferr != nil {
+			return "", false, ferr
+		}
+		return filepath.Join(folder, name), false, nil
+	}
+
+	// 3. Log file route: /api/next/files/logs/{logId}/(download|save)
+	if logID != "" {
+		if isSave {
+			probe, herr := s.openUpstreamRawLog(r.Context(), ws, logID, r, false)
+			if herr != nil {
+				writeHTTPError(w, herr, false)
+				return
+			}
+			_ = probe.Body.Close()
+
+			dest, handled, cerr := chooseSaveDestination(logID + ".log")
+			if cerr != nil {
+				writeHTTPError(w, cerr, false)
+				return
+			}
+			if handled {
+				return
+			}
+			if !s.isCurrentWorkspace(ws.generation) {
+				writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "The job server changed. Refresh and try again.", Code: "workspace_changed"}, false)
+				return
+			}
+			logResp, herr := s.openUpstreamRawLog(r.Context(), ws, logID, r, true)
+			if herr != nil {
+				writeHTTPError(w, herr, false)
+				return
+			}
+			defer logResp.Body.Close()
+			if serr := saveArtifactStream(r.Context(), dest, logResp.Body, browserSave); serr != nil {
+				writeHTTPError(w, serr, false)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+			return
+		}
+
+		logResp, herr := s.openUpstreamRawLog(r.Context(), ws, logID, r, false)
+		if herr != nil {
+			writeHTTPError(w, herr, false)
+			return
+		}
+		defer logResp.Body.Close()
+		if prepare {
+			_, _ = io.Copy(io.Discard, io.LimitReader(logResp.Body, 4<<10))
+			s.writeFileNavigationGrant(w, r, pathname, nil)
+			return
+		}
+		for _, hdr := range []string{"Accept-Ranges", "Content-Range", "Content-Length", "ETag"} {
+			if v := logResp.Header.Get(hdr); v != "" {
+				w.Header().Set(hdr, v)
+			}
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", artifactDisposition("attachment", logID+".log"))
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(logResp.StatusCode)
+		if method == http.MethodHead {
+			return
+		}
+		if _, err := io.Copy(w, logResp.Body); err != nil {
+			panic(http.ErrAbortHandler)
+		}
+		return
+	}
+
+	// 4. Library or job-output file artifact route
 	var fileRec *jobFileRecord
 	if libraryID != "" {
 		var snap librarySnapshot
-		if herr := s.readUpstreamJSON(r.Context(), "/v1/library", "include_unlisted=1", &snap); herr != nil {
+		if herr := s.readUpstreamJSONWithSnapshot(r.Context(), ws, "/v1/library", "include_unlisted=1", &snap); herr != nil {
 			writeHTTPError(w, herr, false)
 			return
 		}
@@ -245,7 +519,7 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 		}
 	} else {
 		var job jobSnapshot
-		if herr := s.readUpstreamJSON(r.Context(), "/v1/jobs/"+jobID, "", &job); herr != nil {
+		if herr := s.readUpstreamJSONWithSnapshot(r.Context(), ws, "/v1/jobs/"+jobID, "", &job); herr != nil {
 			writeHTTPError(w, herr, false)
 			return
 		}
@@ -265,7 +539,7 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 		return
 	}
 
-	roots, herr := s.fetchUpstreamAllowedPaths(r.Context())
+	roots, herr := s.fetchUpstreamAllowedPathsWithSnapshot(r.Context(), ws)
 	if herr != nil {
 		writeHTTPError(w, herr, false)
 		return
@@ -282,6 +556,71 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 		// ok
 	default:
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "This saved file is no longer available.", Code: "not_found"}, false)
+		return
+	}
+
+	// Check cloud-offline metadata + library online_only status BEFORE native open/reveal,
+	// save, or streaming (never opening or recalling file data).
+	if checked.onlineOnly || s.isOnlineOnlyArtifact(r.Context(), ws, checked.resolved, libraryID == "") {
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusConflict,
+			Message: fmt.Sprintf("Make %s available on this device first.", baseFileName(checked.resolved)),
+			Code:    "file_online_only",
+		}, false)
+		return
+	}
+
+	if isSave {
+		dest, handled, cerr := chooseSaveDestination(baseFileName(fileRec.Path))
+		if cerr != nil {
+			writeHTTPError(w, cerr, false)
+			return
+		}
+		if handled {
+			return
+		}
+		if !s.isCurrentWorkspace(ws.generation) {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "The job server changed. Refresh and try again.", Code: "workspace_changed"}, false)
+			return
+		}
+		rechecked := checkJobFileRecord(*fileRec, roots, false)
+		if rechecked.state != "available" || !fileIdentityEqual(rechecked.identity, checked.identity) {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "The saved file changed.", Code: "file_changed"}, false)
+			return
+		}
+		// Picker may have stayed open long enough for another cloud eviction.
+		if rechecked.onlineOnly || s.isOnlineOnlyArtifact(r.Context(), ws, rechecked.resolved, true) {
+			writeHTTPError(w, &auth.HTTPError{
+				Status:  http.StatusConflict,
+				Message: fmt.Sprintf("Make %s available on this device first.", baseFileName(rechecked.resolved)),
+				Code:    "file_online_only",
+			}, false)
+			return
+		}
+		f, openID, _, err := openConfinedRegularFile(r.Context(), rechecked.resolved, roots, true, nil)
+		if err != nil || !fileIdentityEqual(openID, rechecked.identity) {
+			if f != nil {
+				_ = f.Close()
+			}
+			if errors.Is(err, errFileOnlineOnly) {
+				writeHTTPError(w, &auth.HTTPError{
+					Status:  http.StatusConflict,
+					Message: fmt.Sprintf("Make %s available on this device first.", baseFileName(rechecked.resolved)),
+					Code:    "file_online_only",
+				}, false)
+				return
+			}
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "The file changed. Refresh and try again.", Code: "file_changed"}, false)
+			return
+		}
+		defer f.Close()
+
+		reader := &checkedFileReader{ctx: r.Context(), f: f, expected: openID}
+		if serr := saveArtifactStream(r.Context(), dest, reader, browserSave); serr != nil {
+			writeHTTPError(w, serr, false)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		return
 	}
 
@@ -316,15 +655,23 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 		return
 	}
 
-	// GET or HEAD: stream artifact via confined.OpenRoot + dataless.WithoutRecall
+	// GET or HEAD: stream artifact via confined no-follow open + dataless.WithoutRecall
 	if info.remoteSession != nil && s.isRemoteAccessSuppressed() {
 		writeHTTPError(w, auth.RemoteAccessSuppressedError(), false)
 		return
 	}
-	f, openID, _, err := openConfinedRegularFile(checked.resolved, roots)
+	f, openID, _, err := openConfinedRegularFile(r.Context(), checked.resolved, roots, true, nil)
 	if err != nil || !fileIdentityEqual(openID, checked.identity) {
 		if f != nil {
 			_ = f.Close()
+		}
+		if errors.Is(err, errFileOnlineOnly) {
+			writeHTTPError(w, &auth.HTTPError{
+				Status:  http.StatusConflict,
+				Message: fmt.Sprintf("Make %s available on this device first.", baseFileName(checked.resolved)),
+				Code:    "file_online_only",
+			}, false)
+			return
 		}
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "The file changed. Refresh and try again.", Code: "file_changed"}, false)
 		return
@@ -332,12 +679,18 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 	defer f.Close()
 
 	etag := fileIdentityBase64ETag(openID)
-	rangeHdr := r.Header.Get("Range")
-	if ifRange := r.Header.Get("If-Range"); ifRange != "" && ifRange != etag {
+	rangeHdr, rangeValid := singleRangeHeader(r.Header)
+	if rangeValid && !singleIfRangeMatches(r.Header, etag) {
 		rangeHdr = ""
 	}
 	bodyless := method == http.MethodHead
-	start, end, partial, ok := ParseByteRange(rangeHdr, openID.Size, bodyless, 0, 0)
+	var (
+		start, end  int64
+		partial, ok bool
+	)
+	if rangeValid {
+		start, end, partial, ok = ParseByteRange(rangeHdr, openID.Size, bodyless, 0, 0)
+	}
 
 	w.Header().Set("Accept-Ranges", "bytes")
 	w.Header().Set("Cache-Control", "no-store")
@@ -371,9 +724,13 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 	if bodyless || length == 0 {
 		return
 	}
-	if err := streamCheckedRange(w, f, openID, start, end); err != nil {
-		if errors.Is(err, errFileChanged) {
-			panic(http.ErrAbortHandler)
-		}
+	var suppressedFn func() bool
+	if info.remoteSession != nil {
+		suppressedFn = s.isRemoteAccessSuppressed
+	}
+	if err := streamCheckedRange(r.Context(), w, f, openID, start, end, suppressedFn); err != nil {
+		// Abort partial response on remote session revocation, suppression, file change,
+		// dataless policy failure, or read/write error.
+		panic(http.ErrAbortHandler)
 	}
 }
