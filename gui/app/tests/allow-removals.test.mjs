@@ -585,3 +585,46 @@ test("#2263: timed-out stop that clears activeAddress keeps removalsRestartRequi
   assert.equal(recoveredAfterEdit.json.removalsRestartRequired, false);
   assert.equal(fixture.current()?.destructiveAllowed, false);
 });
+
+test("#2648: toggling allow_removals before the job server starts does not falsely flag removalsRestartRequired", async (t) => {
+  let stopCalls = 0;
+  const jobServer = {
+    activeAddress: () => undefined,
+    address: async () => undefined,
+    stop: async () => {
+      stopCalls += 1;
+    },
+  };
+  const app = await startSettingsServer(t, { jobServer });
+  const config = path.join(app.root, "config.toml");
+  await writeFile(config, "threads = 4\n");
+
+  const initial = await app.post("/api/next/settings", {});
+  assert.equal(initial.status, 200);
+  assert.equal(initial.json.values.allow_removals, false);
+  assert.equal(initial.json.removalsRestartRequired, false);
+
+  const save = (values) => app.post("/api/next/settings/save", {
+    path: initial.json.path,
+    target: initial.json.target,
+    values,
+  });
+
+  const enabled = await save({ allow_removals: true });
+  assert.equal(enabled.status, 200);
+  assert.equal(enabled.json.values.allow_removals, true);
+  assert.equal(enabled.json.removalsRestartRequired, false);
+  assert.equal(stopCalls, 1);
+
+  const afterEnable = await app.post("/api/next/settings", {});
+  assert.equal(afterEnable.json.removalsRestartRequired, false);
+
+  const disabled = await save({ allow_removals: false });
+  assert.equal(disabled.status, 200);
+  assert.equal(disabled.json.values.allow_removals, false);
+  assert.equal(disabled.json.removalsRestartRequired, false);
+  assert.equal(stopCalls, 2);
+
+  const afterDisable = await app.post("/api/next/settings", {});
+  assert.equal(afterDisable.json.removalsRestartRequired, false);
+});

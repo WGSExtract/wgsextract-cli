@@ -126,6 +126,23 @@ export interface ToolValidation {
   entered: boolean;
 }
 
+function stableCheckValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stableCheckValue);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([key, entry]) => [key, stableCheckValue(entry)])
+    );
+  }
+  return value;
+}
+
+/** Semantic key for preflight deduplication so unrelated library refreshes keep checked state intact. */
+export function toolCheckKey(candidate: Pick<ToolValidation, "params" | "problems">): string {
+  return JSON.stringify([stableCheckValue(candidate.params), stableCheckValue(candidate.problems)]);
+}
+
 /** The fields of ToolValidationContext that decide which drafts are active. */
 export type ActiveDraftContext = Pick<
   ToolValidationContext,

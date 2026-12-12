@@ -62,6 +62,7 @@
     prepareToolCheck,
     savedToolProblems,
     selectedToolSources,
+    toolCheckKey,
     toolLibraryChoices,
     toolOutputPreview,
     toolRegionState,
@@ -111,7 +112,7 @@
   let checkTimer: ReturnType<typeof setTimeout>;
   let checkToken = 0;
   let checkRequest: AbortController | undefined;
-  let lastChecked: ToolValidation | undefined;
+  let lastCheckedKey: string | undefined;
   let retentionRequestKey = $state<string>();
   let confirmPending = $state<{ params: Params; removalTargets?: readonly string[] }>();
   let pendingDownloads = $state(0);
@@ -394,7 +395,7 @@
   function invalidateCheck(edited = false) {
     if (edited) onEdited?.();
     cancelCheck();
-    lastChecked = undefined;
+    lastCheckedKey = undefined;
     submission = toolSubmission.invalidateToolCheck(submission);
     confirmPending = undefined;
     message = "";
@@ -404,7 +405,7 @@
   function handleResourceUpdate() {
     if (job || busy || !validation || blocked) {
       if (!job && !busy) cancelCheck();
-      lastChecked = undefined;
+      lastCheckedKey = undefined;
       submission = toolSubmission.clearCheckedState(submission);
       if (toolSubmission.canReplayPending(submission) && phase === "idle") void validatePendingReadiness(false, false);
       return;
@@ -493,7 +494,7 @@
         if (checked || plan || checking) {
           if (job || busy) {
             cancelCheck();
-            lastChecked = undefined;
+            lastCheckedKey = undefined;
             submission = toolSubmission.clearCheckedState(submission);
           } else {
             void checkInputs(candidate, false);
@@ -502,7 +503,8 @@
       });
       return;
     }
-    if (!candidate.entered || blocked || onlineOnly.needsConfirm || candidate === lastChecked) return;
+    const candidateKey = toolCheckKey(candidate);
+    if (!candidate.entered || blocked || onlineOnly.needsConfirm || candidateKey === lastCheckedKey) return;
     checkTimer = setTimeout(() => {
       if (!busy && !job && !controller.signal.aborted) void checkInputs(candidate, false);
     }, 400);
@@ -526,7 +528,7 @@
     manual: boolean
   ): Promise<boolean> {
     cancelCheck();
-    if (target === "replay") lastChecked = undefined;
+    if (target === "replay") lastCheckedKey = undefined;
     errors = problems;
     submission = toolSubmission.beginCheck(submission, target);
     message = target === "replay" ? formText.theServerHasNotRecordedThis : "";
@@ -568,7 +570,7 @@
   }
 
   function checkInputs(candidate: ToolValidation, manual: boolean) {
-    lastChecked = candidate;
+    lastCheckedKey = toolCheckKey(candidate);
     return checkRequestState("normal", candidate.params, candidate.problems, manual);
   }
 
@@ -655,7 +657,7 @@
         preflightError = error;
         submission = toolSubmission.markSubmissionRejected(submission, params.dry_run === true);
       } else {
-        lastChecked = undefined;
+        lastCheckedKey = undefined;
         submission = toolSubmission.markSubmissionUncertain(submission, id, params);
         await recover();
       }
@@ -667,7 +669,7 @@
   function submitted(id: string, dryRun: boolean) {
     const result = toolSubmission.completeSubmission(submission, id, dryRun);
     submission = result.state;
-    if (!result.state.checked) lastChecked = undefined;
+    if (!result.state.checked) lastCheckedKey = undefined;
     message = "";
     preflightError = undefined;
     onSubmitted?.(id);
