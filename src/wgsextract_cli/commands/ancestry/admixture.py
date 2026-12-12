@@ -76,6 +76,7 @@ from wgsextract_cli.core.result_card import set_card_html, set_card_title
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import (
+    UsageError,
     WGSExtractError,
     popen,
     run_command,
@@ -633,8 +634,16 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
     elif kind == "alignment" or (params.paint and kind == "vcf" and is_gvcf(path)):
         # BAM/CRAM (and gVCF when painting) route through the sample's dFASTA
         # (creating <stem>_snp.indel.cnv.g.vcf.gz -> <stem>.dfna.gz when missing).
-        dfasta = _dfasta.routed_dfasta(params, path, outdir)
-        kind = "dfasta"
+        try:
+            dfasta = _dfasta.routed_dfasta(params, path, outdir)
+            kind = "dfasta"
+        except UsageError as err:
+            if kind != "alignment" or params.paint or not _given_build(params):
+                raise
+            logging.warning(
+                f"Cannot call dFASTA for {Path(path).name} ({err}); "
+                "falling back to read genotype likelihoods."
+            )
     chip = None
     with tempfile.TemporaryDirectory(
         dir=scratch_parent(outdir), prefix=".wgse_ancestry_"

@@ -690,8 +690,10 @@ def run_deepvariant(params: VcfDeepvariantParams) -> None:
         **(native.weight_files() if native else {}),
     }
 
+    # Share one StepJournal lock per output folder because all runs in outdir
+    # share WORK_DIRECTORY (.deepvariant.work).
     with StepJournal.for_output(
-        out_vcf, "deepvariant", resume_policy(params)
+        str(Path(outdir, "deepvariant.vcf.gz")), "deepvariant", resume_policy(params)
     ) as journal:
         shards = _shard_count(journal, int(threads))
         if native:

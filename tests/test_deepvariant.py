@@ -547,9 +547,7 @@ def pinned_ultima_gpu(dv):
 
 def recorded_images(dv):
     journal = json.loads(
-        (dv.out / "s_snp.indel.deepvariant.vcf.gz.steps.json").read_text(
-            encoding="utf-8"
-        )
+        (dv.out / "deepvariant.vcf.gz.steps.json").read_text(encoding="utf-8")
     )
     return {
         name: record["params"]["image"]
@@ -564,7 +562,7 @@ OTHER_DIGEST = "sha256:" + "b" * 64
 def as_v085_journal(dv, image_id):
     """Rewrite the run's journal as v0.8.5 wrote it: the pinned image with
     Docker's image ID appended (#597), keyed as StepJournal keys its records."""
-    path = dv.out / "s_snp.indel.deepvariant.vcf.gz.steps.json"
+    path = dv.out / "deepvariant.vcf.gz.steps.json"
     journal = json.loads(path.read_text(encoding="utf-8"))
     for name, record in journal["steps"].items():
         if "image" not in record.get("params", {}):
@@ -599,9 +597,7 @@ CPU_DIGEST = "google/deepvariant@sha256:" + "d" * 64
 
 def recorded_params(dv):
     journal = json.loads(
-        (dv.out / "s_snp.indel.deepvariant.vcf.gz.steps.json").read_text(
-            encoding="utf-8"
-        )
+        (dv.out / "deepvariant.vcf.gz.steps.json").read_text(encoding="utf-8")
     )
     return [
         {k: v for k, v in record["params"].items() if k.startswith("image")}
@@ -613,7 +609,7 @@ def recorded_params(dv):
 def as_pre601_journal(dv, image_id):
     """Rewrite the run's journal as v0.8.5 to #601 wrote it for a tag: the tag
     with Docker's image ID appended, keyed as StepJournal keys its records."""
-    path = dv.out / "s_snp.indel.deepvariant.vcf.gz.steps.json"
+    path = dv.out / "deepvariant.vcf.gz.steps.json"
     journal = json.loads(path.read_text(encoding="utf-8"))
     for name, record in journal["steps"].items():
         params = record.get("params", {})

@@ -180,9 +180,7 @@ def test_a_relative_outdir_keeps_the_examples_of_a_skipped_make_examples(
         "s_snp.indel.deepvariant.vcf.gz.tbi",
     ]
     steps = json.loads(
-        (dv.out / "s_snp.indel.deepvariant.vcf.gz.steps.json").read_text(
-            encoding="utf-8"
-        )
+        (dv.out / "deepvariant.vcf.gz.steps.json").read_text(encoding="utf-8")
     )["steps"]
     called = [Path(o["path"]).name for o in steps["call_variants"]["outputs"]]
     assert called and not [name for name in called if "make_examples" in name]
