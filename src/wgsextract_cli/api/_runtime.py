@@ -7,9 +7,11 @@ import logging
 import os
 import threading
 from collections.abc import Callable, Collection, Iterator, Sequence
+from contextvars import ContextVar
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, TypeVar
+from urllib.parse import urlsplit
 
 from wgsextract_cli.core import execution_context
 from wgsextract_cli.core._context_state import ConfigState
@@ -91,6 +93,171 @@ READ_ONLY_COMMANDS = frozenset(
 # Serializes the operations that write files or run long, and config changes.
 _LOCK = threading.RLock()
 
+# Commands that only report: they mustn't create the configured output folder
+# (it may be on a drive that isn't mounted), check inputs or need a temp dir.
+# `sample` only reads and edits the small workspace file; `mygenomes` only
+# its library's catalogs.
+CLI_READ_ONLY_COMMANDS = frozenset(
+    {"help", "config", "deps", "report-issue", "sample", "mygenomes", "serve"}
+)
+
+_NO_ALIGNMENT_PREFLIGHT = {
+    *CLI_READ_ONLY_COMMANDS,
+    "ref",
+    "benchmark",
+    "sign",
+    "report",
+    "fastq",
+}
+
+_NO_ALIGNMENT_PREFLIGHT_SUBCOMMANDS = frozenset(
+    {
+        ("qc", "fake-data"),
+        ("reads", "archive"),
+        ("reads", "restore"),
+        ("reads", "split"),
+    }
+)
+
+# Arguments that name a command's primary input files, and their manifest role.
+INPUT_ARGS = {
+    "input": "input",
+    "vcf_input": "vcf_input",
+    "proband": "proband",
+    "r1": "fastq_r1",
+    "r2": "fastq_r2",
+}
+
+_reference_input_checker: ContextVar[Callable[[Params], None] | None] = ContextVar(
+    "reference_input_checker", default=None
+)
+
+
+@contextlib.contextmanager
+def bind_reference_input_checker(
+    checker: Callable[[Params], None] | None,
+) -> Iterator[None]:
+    """Bind the CLI online-only reference checker without api importing cli."""
+    token = _reference_input_checker.set(checker)
+    try:
+        yield
+    finally:
+        _reference_input_checker.reset(token)
+
+
+def checks_alignment_input(path: str) -> bool:
+    """Whether the command at ``path`` (e.g. 'call small') runs ``samtools
+    quickcheck`` on a BAM/CRAM ``--input`` before its handler starts."""
+    words = tuple(path.split())
+    exempt = not words or words[0] in _NO_ALIGNMENT_PREFLIGHT
+    return not exempt and words not in _NO_ALIGNMENT_PREFLIGHT_SUBCOMMANDS
+
+
+def reports_status(args: object) -> bool:
+    """Whether a ``--status`` run only reports on existing outputs: it neither
+    reads its input nor makes its output folder."""
+    return bool(getattr(args, "status", False))
+
+
+def input_role(command: str, dest: str) -> str:
+    if command == "reads restore" and dest == "input":
+        return "fastq_archive"
+    return INPUT_ARGS[dest]
+
+
+def command_reads_urls(command: str) -> bool:
+    """Whether the command's ``--input`` may be an http(s) URL."""
+    return command == "reads realign"
+
+
+def card_wanted(command: str, requested: bool | None) -> bool:
+    """Whether a run of ``command`` writes a result card: as ``requested``
+    (--card/--no-card), else as config.toml's result_card. Help and settings
+    commands never do, so a config that asks for cards doesn't litter the
+    output folder with one per `config` run."""
+    if command.split()[:1] and command.split()[0] in CLI_READ_ONLY_COMMANDS:
+        return False
+    if requested is None:
+        from wgsextract_cli.core.config import settings
+
+        return bool(settings.get("result_card", False))
+    return requested
+
+
+def record_in_library(result: CommandResult) -> None:
+    """Catalogue the run's outputs, and what it measured, in the My Genomes
+    entry its input belongs to."""
+    first = result.command.split()[:1]
+    if result.status != "ok" or not first or first[0] in CLI_READ_ONLY_COMMANDS:
+        return
+    from wgsextract_cli.core.mygenomes.outputs import record_result
+
+    record_result(result)
+
+
+def workspace_scope(
+    target: object, *, private: bool = False, command: str = ""
+) -> contextlib.AbstractContextManager[None]:
+    """Enter the active sample workspace for ``target`` (CLI Namespace or Params)."""
+    if private:
+        return contextlib.nullcontext()
+    from wgsextract_cli.core import read_scope
+    from wgsextract_cli.core.sample_workspace import active_workspace
+
+    files = tuple(
+        value
+        for dest in INPUT_ARGS
+        if (value := getattr(target, dest, None))
+        and not (isinstance(value, str) and is_url(value))
+    )
+    folder = getattr(target, "genome_dir", None)
+    first = command.split()[0] if command.split() else ""
+    if folder is None and files and first not in CLI_READ_ONLY_COMMANDS:
+        from wgsextract_cli.core.mygenomes.outputs import owning_entry
+        from wgsextract_cli.core.output_location import primary_input
+
+        primary = primary_input(files)
+        if primary is not None:
+            try:
+                entry = owning_entry(primary)
+            except Exception as exc:  # noqa: BLE001 - best-effort workspace lookup
+                logging.debug(
+                    "Skipping My Genomes workspace lookup for %s: %s", primary, exc
+                )
+                entry = None
+            if entry is not None and read_scope.may_follow(entry.folder):
+                folder = entry.folder
+    return active_workspace(folder, files)
+
+
+def _alignment_suffix(input_path: str | Path) -> str:
+    if isinstance(input_path, str) and is_url(input_path):
+        return Path(urlsplit(input_path).path).suffix.lower()
+    return Path(input_path).suffix.lower()
+
+
+def validate_alignment_preflight(
+    command: str,
+    input_path: str | Path | None,
+    *,
+    status: bool = False,
+    dry_run: bool = False,
+) -> None:
+    """Validate local or remote BAM/CRAM alignment input before running ``command``."""
+    if not input_path or status or not checks_alignment_input(command):
+        return
+    remote = is_url(input_path)
+    if remote and command_reads_urls(command) and dry_run:
+        return
+    if _alignment_suffix(input_path) not in {".bam", ".cram"}:
+        return
+    from wgsextract_cli.core.alignment.input import validate_alignment_input
+
+    if remote:
+        validate_alignment_input(input_path, allow_remote=command_reads_urls(command))
+    else:
+        validate_alignment_input(Path(input_path).expanduser())
+
 
 def _runs_concurrently(params: Params) -> bool:
     """Whether a library call with ``params`` runs beside others rather than
@@ -113,7 +280,11 @@ def _before_tool(command: Sequence[str]) -> None:
 
 
 def run_inline(
-    params: P, impl: Callable[[P], None], explicit: Collection[str] = ()
+    params: P,
+    impl: Callable[[P], None],
+    explicit: Collection[str] = (),
+    *,
+    preflight: bool = True,
 ) -> None:
     """Run ``impl`` inside the caller's active result (the CLI's dispatch).
 
@@ -123,6 +294,8 @@ def run_inline(
     from wgsextract_cli.core.output_location import remove_if_empty
 
     filled = with_config_defaults(params, keep=explicit)
+    if preflight and not reports_status(filled):
+        filled.preflight()
     outdir = getattr(filled, "outdir", None)
     # The command creates its default output folder; a run that leaves it
     # empty (it failed, or wrote nothing) doesn't leave an empty WGSEv6/ behind.
@@ -141,9 +314,13 @@ def run_inline(
             execution_context.bound(allow_downloads=_allows_downloads(filled)),
         ):
             if execution_context.current().cli_run:
-                from wgsextract_cli.cli.online_only import check_reference_inputs
+                checker = _reference_input_checker.get()
+                if checker is not None:
+                    checker(filled)
+                else:
+                    from wgsextract_cli.api._online_only import check_reference_inputs
 
-                check_reference_inputs(filled)
+                    check_reference_inputs(filled)
             impl(filled)
     finally:
         remove_if_empty(fresh)
@@ -242,7 +419,7 @@ def execute(
         contextlib.nullcontext() if read_only else _LOCK,
         output_publication_scope(),
     ):
-        result, error, created, card = _run(
+        result, error, created, card, config = _run(
             params, impl, progress, cancel, read_only, card=write_manifest
         )
         if write_manifest:
@@ -255,6 +432,8 @@ def execute(
         from wgsextract_cli.core.output_location import remove_if_empty
 
         remove_if_empty(created)
+        with execution_context.bound(config=config):
+            record_in_library(result)
     if check and result.exit_code:
         raise CommandFailed(result) from error
     return result
@@ -266,7 +445,6 @@ def _card_path(
     """Where the run's result card goes when the caller (``wgsextract serve
     --card``) or config.toml asks for one, as the CLI does. ``params`` are the
     ones the run used, with config defaults filled in."""
-    from wgsextract_cli.cli.dispatch import card_wanted
     from wgsextract_cli.core.result_card import NO_CARD, card_path
 
     if not card_wanted(params.COMMAND, requested):
@@ -285,10 +463,13 @@ def _run(
     read_only: bool,
     *,
     card: bool = False,
-) -> tuple[CommandResult, BaseException | None, Path | None, Path | None]:
+) -> tuple[
+    CommandResult, BaseException | None, Path | None, Path | None, ConfigState | None
+]:
     """Run ``impl`` in a context of its own; the result, what failed it, and
     the default output folder it created (to remove if the run left it empty)
     and, with ``card``, where its result card goes."""
+    from wgsextract_cli.api._platform_support import verify_platform_support
     from wgsextract_cli.commands._certification import record_certification
     from wgsextract_cli.core.atomic_output import atomic_output_mode
     from wgsextract_cli.core.config import (
@@ -339,17 +520,23 @@ def _run(
         try:
             checkpoint()
             report("start", params.COMMAND, 0.0)
-            created = _prepare(params, result)
-            with (
-                atomic_output_mode(bool(settings.get("atomic_outputs", False))),
-                run_temporary_directory(None, fallback=getattr(params, "outdir", None)),
-                execution_context.bound(
-                    allow_downloads=_allows_downloads(params),
-                    compression_threads=getattr(params, "threads", None),
-                ),
-                _conversion_scope(params, result),
+            verify_platform_support(params)
+            with workspace_scope(
+                params, private=params.PRIVATE_PROVENANCE, command=params.COMMAND
             ):
-                impl(params)
+                created = _prepare(params, result)
+                with (
+                    atomic_output_mode(bool(settings.get("atomic_outputs", False))),
+                    run_temporary_directory(
+                        None, fallback=getattr(params, "outdir", None)
+                    ),
+                    execution_context.bound(
+                        allow_downloads=_allows_downloads(params),
+                        compression_threads=getattr(params, "threads", None),
+                    ),
+                    _conversion_scope(params, result),
+                ):
+                    impl(params)
             checkpoint()
             report("finish", params.COMMAND, 1.0)
         except KeyboardInterrupt:
@@ -373,7 +560,7 @@ def _run(
         requested = execution_context.current().result_card
         with execution_context.bound(config=config):
             card_path = _card_path(params, result, requested)
-    return result, error, created if default_outdir else None, card_path
+    return result, error, created if default_outdir else None, card_path, config
 
 
 def _conversion_scope(
@@ -415,25 +602,20 @@ def _one_vcf_input(params: P) -> P:
 def _prepare(params: Params, result: CommandResult) -> Path | None:
     """What dispatch does before a command: record and check the inputs, make
     the output folder."""
-    from wgsextract_cli.cli.dispatch import (
-        INPUT_ARGS,
-        checks_alignment_input,
-        input_role,
-        reports_status,
-    )
-
     if reports_status(params):
         return None
     params.preflight()
     input_path = getattr(params, "input", None)
-    if isinstance(input_path, str) and is_url(input_path):
+    if (
+        isinstance(input_path, str)
+        and is_url(input_path)
+        and command_reads_urls(params.COMMAND)
+    ):
         check_public(input_path)  # Before a secret in it is recorded.
         result.add_input(
             input_path,
             "input",
-            probe_remote=not (
-                params.COMMAND == "reads realign" and getattr(params, "dry_run", False)
-            ),
+            probe_remote=not getattr(params, "dry_run", False),
         )
     for name in () if params.PRIVATE_PROVENANCE else INPUT_ARGS:
         path = getattr(params, name, None)
@@ -447,14 +629,12 @@ def _prepare(params: Params, result: CommandResult) -> Path | None:
         )
         if manifest_outdir:
             result.set_manifest_dir(manifest_outdir)
-    if isinstance(input_path, Path):
-        input_path = input_path.expanduser()
-        if input_path.suffix.lower() in {".bam", ".cram"} and checks_alignment_input(
-            params.COMMAND
-        ):
-            from wgsextract_cli.core.alignment.input import validate_alignment_input
-
-            validate_alignment_input(input_path)
+    validate_alignment_preflight(
+        params.COMMAND,
+        None if params.PRIVATE_PROVENANCE else input_path,
+        status=False,
+        dry_run=bool(getattr(params, "dry_run", False)),
+    )
     outdir = getattr(params, "outdir", None)
     if not params.PRIVATE_PROVENANCE and isinstance(outdir, Path):
         from wgsextract_cli.core.output_location import make_output_folder

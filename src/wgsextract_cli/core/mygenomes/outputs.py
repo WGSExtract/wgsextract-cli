@@ -129,6 +129,7 @@ def record_run(
     """Catalogue a finished run's outputs for the entry its primary input
     belongs to, and keep the figures it measured for that input. Returns the
     entry when it changed."""
+    from wgsextract_cli.core import read_scope
     from wgsextract_cli.core.output_location import primary_input
 
     if status != "ok":
@@ -137,7 +138,7 @@ def record_run(
     if source is None:
         return None
     entry = owning_entry(source)
-    if entry is None:
+    if entry is None or not read_scope.may_follow(entry.folder):
         return None
     changed = False
     for text in outputs:

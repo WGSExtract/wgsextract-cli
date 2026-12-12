@@ -1,12 +1,11 @@
 """VCF input selection and callset kind detection."""
 
-import argparse
 import subprocess
 from collections.abc import Callable
 from typing import Literal
 
 
-def vcf_input_option(args: argparse.Namespace) -> Literal["vcf_input", "input"] | None:
+def vcf_input_option(args: object) -> Literal["vcf_input", "input"] | None:
     """
     Pick the VCF a command should read.
 
@@ -26,7 +25,7 @@ def vcf_input_option(args: argparse.Namespace) -> Literal["vcf_input", "input"] 
     return "input" if input_path else None
 
 
-def select_vcf_input(args: argparse.Namespace) -> str | None:
+def select_vcf_input(args: object) -> str | None:
     option = vcf_input_option(args)
     return str(getattr(args, option)) if option else None
 

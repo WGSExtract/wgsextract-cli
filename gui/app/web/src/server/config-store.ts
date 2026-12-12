@@ -4,7 +4,12 @@ import type { BundleManifest, ConfigSetting, ControlSpec, StringMap, ValueMap } 
 import { writeFileAtomically } from "./atomic-file.js";
 import type { BundleState } from "./bundle-state.js";
 import { loadedSettingValue, settingKey, typedSettingValue } from "./config-settings.js";
-import { parseConfigToml as parseToml, readOptionalFlatToml, serializeConfigToml as serializeToml } from "./config-toml.js";
+import {
+    deleteConfigAliasesFor,
+    parseConfigToml as parseToml,
+    readOptionalRawFlatToml,
+    serializeConfigToml as serializeToml,
+} from "./config-toml.js";
 import { errnoCode } from "./errors.js";
 import { configPath, expandWorkspaceToken, isPreviousConfigPath } from "./paths.js";
 import { withSettingsFileLock } from "./settings-lock.js";
@@ -197,15 +202,13 @@ export async function saveConfigAtPath(
     // what is there now, under the lock they all take.
     await withSettingsFileLock(filePath, async (target) => {
         await checkTarget?.(target);
-        const existing = await readOptionalFlatToml(target) ?? {};
-        // Remove former names only when the editor owns their canonical setting.
-        if (Object.hasOwn(byKey, "mygenomes_library")) {
-            delete existing.dataset_library;
-            delete existing.genome_library;
-        }
+        const existing = await readOptionalRawFlatToml(target) ?? {};
         for (const [key, value] of Object.entries(byKey)) {
             const table = Object.hasOwn(tables, key) ? tables[key] : undefined;
-            if (!table) existing[key] = value;
+            if (!table) {
+                deleteConfigAliasesFor(existing, key);
+                existing[key] = value;
+            }
             else {
                 const nested = configTable(existing[table]);
                 if (!nested && Object.hasOwn(existing, table)) throw new Error(`Invalid settings table: ${table}`);

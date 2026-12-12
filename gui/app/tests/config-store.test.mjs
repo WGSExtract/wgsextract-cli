@@ -750,3 +750,41 @@ test("controls with persist: false ignore stale values in state.json", async (t)
   assert.equal(bundle.fieldValues.mygenomes_proposals_removed, "");
   assert.deepEqual(bundle.bundleState.autoFilledFieldIDs, ["bam_path"]);
 });
+
+test("#2650 Desktop config TOML reads legacy CLI aliases and clears them when saving canonical keys", async (t) => {
+  const { parseConfigToml } = await import("../dist/web/src/server/config-toml.js");
+  const bundleRoot = await tempDirectory(t);
+  const file = path.join(bundleRoot, "config.toml");
+  await writeFile(
+    file,
+    'outdir = "/legacy/out"\nreflib = "/legacy/ref"\ngenomes = "/legacy/mygenomes"\nthreads = 6\ncustom_unknown = "keep"\n',
+  );
+
+  const parsed = parseConfigToml(await readFile(file, "utf8"));
+  assert.equal(parsed.output_directory, "/legacy/out");
+  assert.equal(parsed.reference_library, "/legacy/ref");
+  assert.equal(parsed.mygenomes_library, "/legacy/mygenomes");
+  assert.equal(parsed.cpu_threads, 6);
+
+  const control = {
+    id: "settings",
+    kind: "configEditor",
+    configFile: { path: "{{bundleWorkspace}}/config.toml", format: "toml" },
+    settings: [
+      { id: "output", key: "output_directory", kind: "path" },
+      { id: "reference", key: "reference_library", kind: "path" },
+      { id: "mygenomes", key: "mygenomes_library", kind: "path" },
+    ],
+  };
+
+  await saveConfig(control, undefined, { output_directory: "/new/out", mygenomes_library: "/new/mygenomes" }, bundleRoot);
+
+  const saved = parseSavedToml(await readFile(file, "utf8"));
+  assert.equal(saved.output_directory, "/new/out");
+  assert.equal(saved.outdir, undefined);
+  assert.equal(saved.mygenomes_library, "/new/mygenomes");
+  assert.equal(saved.genomes, undefined);
+  assert.equal(saved.reflib, "/legacy/ref");
+  assert.equal(saved.reference_library, undefined);
+  assert.equal(saved.custom_unknown, "keep");
+});

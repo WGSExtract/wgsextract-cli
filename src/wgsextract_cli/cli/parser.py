@@ -36,109 +36,16 @@ from .help import (
 )
 from .help import print_full_help as print_full_help  # re-exported
 
-DEFAULT_CONFIG = """# WGS Extract Configuration
+if TYPE_CHECKING:
+    DEFAULT_CONFIG: str
 
-# --- Path Configuration ---
-# Default input and output paths
-# input = "~/my_genome.bam"
-# outdir = "~/wgs-extract/output"  # otherwise: WGSEv6/ beside the lab input
 
-# Path to a specific reference genome FASTA
-# ref = "~/my_genome.fa"
+def __getattr__(name: str) -> Any:
+    if name == "DEFAULT_CONFIG":
+        from wgsextract_cli.core.settings_schema import default_config_template
 
-# Reference library directory (where multiple genomes are stored)
-# reflib = "~/wgse_reference"
-
-# Folder for the reference genomes alone (default: the genomes/ folder beside
-# a reflib named reference/, else genomes/ in reflib)
-# reference_genome_library = "~/wgs-extract/genomes"
-
-# My Genomes library, with one subfolder per person/sample
-# (default: mygenomes/ in the users workspace, ~/wgs-extract).
-# mygenomes_library = "~/wgs-extract/mygenomes"
-
-# --- Analysis Settings ---
-# System resources
-# threads = "auto"  # Per-stage Apple Silicon core-layout plan; all cores elsewhere
-# memory = "2G"  # per thread; "auto" uses 25% of RAM split across threads
-# keep_awake = false  # opt-in best-effort sleep inhibition during commands
-
-# --- External Tools ---
-# Paths to specific tool executables or directories
-# haplogrep_path = "/path/to/haplogrep3"
-# haplocheck_path = "/path/to/haplocheck"
-# haplogrep_tree = "phylotree-fu-rcrs"  # or phylotree-rcrs, mitotree-rcrs
-# jar_dir = "/path/to/jars"
-# Optional native aligner builds (native/README.md): "auto" or "off"
-# native_aligners = "auto"
-# Windows x86-64: optional path to a local wgse-bwa build
-# wgse_bwa_path = 'C:\\tools\\wgse-bwa.exe'
-# prefer_native_gpu = false  # Force CPU for native aligners on Windows
-# wgse-bwa reads the dense suffix-array file `ref dense-sa` builds (opt-in)
-# dense_suffix_array = false
-# Apple Silicon: bcftools calls variants with wgse-mimalloc when installed: "auto" or "off"
-# mimalloc = "auto"
-
-# --- Y haplogroup trees (lineage y) ---
-# y_tree = "yfull"  # or ftdna, isogg, or a [y_trees] id (end of file)
-
-# --- Variant Processing ---
-# Default VEP cache location
-# vep_cache = "~/vep_cache"
-
-# Default VCF inputs for trio or batch analysis
-# input_vcf = "/path/to/sample.vcf.gz"
-# mother_vcf = "/path/to/mother.vcf.gz"
-# father_vcf = "/path/to/father.vcf.gz"
-
-# --- Genotype QC warnings (see docs/genotype-qc.md) ---
-# qc_min_diploid_depth = 15.0  # autosomes; 0 disables
-# qc_min_haploid_depth = 3.0  # chrY, mtDNA, a man's chrX; 0 disables
-# qc_min_autosomal_homozygosity = 0.6
-# qc_max_autosomal_homozygosity = 0.88
-# qc_max_no_call_rate = 0.1
-# qc_max_contamination = 0.03  # FREEMIX from `qc contamination` (docs/contamination.md)
-
-# --- Confidence labels on rare/clinical variants (docs/variant-confidence.md) ---
-# confidence_min_depth = 10.0  # below: low confidence (halved for haploid calls)
-# confidence_high_depth = 20.0  # below: moderate
-# confidence_min_gq = 20.0  # genotype quality below: low
-# confidence_high_gq = 30.0  # below: moderate
-
-# --- Personal report (docs/personal-report.md) ---
-# report_gene_list = "acmg-sf-3.3"  # or acmg-sf-3.2, or a TSV or BED file
-
-# --- Research-only polygenic scoring (docs/pgs.md) ---
-# pgs_min_match = 0.75  # below this fraction, percentile eligibility is refused
-# pgs_keep_ambiguous = false  # only enable after verifying scoring-allele strands
-# pgs_scoring_file = "/path/to/my_score.txt.gz"  # overrides Catalog selection
-
-# --- Persistent Run Logs (off by default; a log_dir keeps the newest 100 runs) ---
-# log_dir = "~/wgse_logs"
-
-# --- Verified SSD working copies (keep tables last in this file) ---
-# [storage]
-# working_copies = "auto"  # or "always", "never"
-# working_copy_dir = "~/wgse-temp"
-# working_copy_max_size = 250  # GiB
-# working_copy_idle_hours = 24
-
-# --- Developer and test settings (a table: keep tables last in this file) ---
-# [dev]
-# real_genome_test_path = "~/genomes/sample"  # a real genome for smoke tests
-# real_genome_tests_enabled = false
-# download_cache = false  # reuse downloads across test runs
-
-# --- Your own Y haplogroup trees (keep tables last in this file) ---
-# A Yleaf-format tree JSON and a marker table per build. A path is local
-# (relative to this file), or a url with its sha256 for a download.
-# [y_trees.mytree]
-# version = "2026-01"
-# license = "CC-BY-4.0"
-# tree = "trees/mytree.json"
-# positions.hg38 = "trees/mytree_hg38.txt"
-# qc = "none"  # or yfull, ftdna, isogg backbone checks
-"""
+        return default_config_template()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 GLOBAL_OPTIONS_TITLE = "global options"
@@ -889,11 +796,14 @@ def bootstrap_default_config(config_path: Path) -> None:
         answer = prompt("Would you like to bootstrap a default config.toml? [y/N]: ")
         if answer.strip().lower() != "y":
             print("\nSkipping bootstrap.")
-        elif write_initial_config(config_path, DEFAULT_CONFIG):
-            print(f"\n✅ Created default config at {config_path}")
-            print("You can now edit this file to persist your settings.")
         else:
-            print(f"\n{config_path} was created meanwhile; leaving it as it is.")
+            from wgsextract_cli.core.settings_schema import default_config_template
+
+            if write_initial_config(config_path, default_config_template()):
+                print(f"\n✅ Created default config at {config_path}")
+                print("You can now edit this file to persist your settings.")
+            else:
+                print(f"\n{config_path} was created meanwhile; leaving it as it is.")
     except (EOFError, KeyboardInterrupt):
         print("\nBootstrap cancelled.")
 

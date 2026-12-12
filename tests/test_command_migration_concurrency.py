@@ -928,3 +928,125 @@ def test_reverse_order_cohort_repair_rescans_already_migrated_roots(
     assert repaired["participants"][0]["ancestry"]["sha256"] == new_ancestry_sha
     assert repaired["participants"][1]["ancestry"]["sha256"] == "0" * 64
     assert repaired["relatedness"]["result"]["sha256"] == new_relate_sha
+
+
+def test_2650_lock_free_fast_path_skips_lock_and_root_stat_when_current(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """When command-migration.json is already at MIGRATION_VERSION and
+    configured roots are recorded, ensure_migrated() skips the exclusive lock
+    and skips statting/scanning migrated roots, while still locking on absent,
+    older, corrupt, or newly added roots."""
+    lib = tmp_path / "mygenomes"
+    outdir = tmp_path / "out"
+    lib.mkdir()
+    outdir.mkdir()
+    state_dir = tmp_path / "state"
+
+    monkeypatch.setattr(
+        "wgsextract_cli.core.users_workspace.users_workspace",
+        lambda: tmp_path / "workspace",
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.config.settings",
+        {"mygenomes_library": str(lib), "output_directory": str(outdir)},
+    )
+
+    # First run migrates and writes the current marker.
+    first = ensure_migrated(state_dir=state_dir)
+    assert first is not None
+    marker = state_dir / MARKER_FILENAME
+    assert marker.is_file()
+
+    # Hold the exclusive migration lock from another process.
+    ctx = multiprocessing.get_context("spawn")
+    acquired = ctx.Event()
+    release = ctx.Event()
+    holder = ctx.Process(
+        target=_worker_hold_lock, args=(str(state_dir), acquired, release)
+    )
+    holder.start()
+    try:
+        assert acquired.wait(timeout=10), "lock holder did not acquire migration lock"
+
+        # Fast path: must return None immediately without waiting on the lock or
+        # statting/walking the already-migrated roots.
+        real_stat = Path.stat
+
+        def _forbid_root_stat(self: Path, *args: Any, **kwargs: Any) -> Any:
+            if self in (lib, outdir):
+                raise AssertionError(f"fast path unexpectedly statted {self}")
+            return real_stat(self, *args, **kwargs)
+
+        def _forbid_walk(*args: Any, **kwargs: Any) -> Any:
+            raise AssertionError("fast path unexpectedly walked roots")
+
+        with monkeypatch.context() as mp:
+            mp.setattr(Path, "stat", _forbid_root_stat)
+            mp.setattr(os, "walk", _forbid_walk)
+            caplog.clear()
+            with caplog.at_level(logging.WARNING):
+                assert ensure_migrated(state_dir=state_dir, lock_timeout=0.1) is None
+        assert caplog.records == []
+
+        # New unmigrated root must bypass the fast path and try to acquire the lock.
+        new_root = tmp_path / "new_allowed"
+        new_root.mkdir()
+        (new_root / "old.manifest.json").write_text(
+            json.dumps(_manifest(_retired_for("health hla"))), encoding="utf-8"
+        )
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            assert (
+                ensure_migrated(
+                    extra_roots=[new_root], state_dir=state_dir, lock_timeout=0.15
+                )
+                is None
+            )
+        assert any(
+            "another migration is still running" in r.message for r in caplog.records
+        )
+
+        # Older marker version must also acquire the lock.
+        marker_doc = json.loads(marker.read_text(encoding="utf-8"))
+        saved_doc = dict(marker_doc)
+        marker_doc["version"] = 1
+        marker.write_text(json.dumps(marker_doc), encoding="utf-8")
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            assert ensure_migrated(state_dir=state_dir, lock_timeout=0.15) is None
+        assert any(
+            "another migration is still running" in r.message for r in caplog.records
+        )
+
+        # Corrupt marker must also acquire the lock.
+        marker.write_text("{corrupt", encoding="utf-8")
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            assert ensure_migrated(state_dir=state_dir, lock_timeout=0.15) is None
+        assert any(
+            "another migration is still running" in r.message for r in caplog.records
+        )
+
+        # Restore valid marker before releasing lock so new_root migrates next.
+        marker.write_text(json.dumps(saved_doc), encoding="utf-8")
+    finally:
+        release.set()
+        holder.join(timeout=10)
+        if holder.is_alive():
+            holder.terminate()
+            holder.join(timeout=5)
+    assert holder.exitcode == 0
+
+    # Once unlocked, the new root migrates atomically.
+    migrated = ensure_migrated(extra_roots=[new_root], state_dir=state_dir)
+    assert migrated is not None
+    assert migrated.rewritten == 1
+    assert (
+        json.loads((new_root / "old.manifest.json").read_text(encoding="utf-8"))[
+            "command"
+        ]
+        == "health hla"
+    )

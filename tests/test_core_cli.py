@@ -401,6 +401,34 @@ def test_save_config_clears_aliases_of_cleared_key(temp_config):
     assert config.settings["cpu_threads"] == 4
 
 
+def test_2650_save_config_preserves_unknown_keys_and_canonicalizes_aliases(temp_config):
+    temp_config.write_text(
+        'existing_custom = "keep"\noutdir = "/old/out"\n', encoding="utf-8"
+    )
+    config.reload_settings()
+
+    config.save_config(
+        {
+            "outdir": "/new/out",
+            "threads": 6,
+            "custom_extension_flag": "enabled",
+        }
+    )
+
+    saved = tomllib.loads(temp_config.read_text(encoding="utf-8"))
+    assert saved == {
+        "existing_custom": "keep",
+        "output_directory": "/new/out",
+        "cpu_threads": 6,
+        "custom_extension_flag": "enabled",
+    }
+
+    config.save_config({"custom_extension_flag": None})
+    saved_after_clear = tomllib.loads(temp_config.read_text(encoding="utf-8"))
+    assert "custom_extension_flag" not in saved_after_clear
+    assert saved_after_clear["existing_custom"] == "keep"
+
+
 @pytest.mark.parametrize(
     ("content", "diagnostic"),
     [

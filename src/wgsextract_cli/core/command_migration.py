@@ -397,6 +397,7 @@ def _write_marker(
     summary: MigrationSummary,
     *,
     migrated_roots: Sequence[str],
+    checked_roots: Sequence[str] = (),
     skipped_files: Sequence[str],
     missing_roots: Sequence[str],
     migrated_digests: Mapping[str, str],
@@ -413,6 +414,8 @@ def _write_marker(
         "unchanged": summary.unchanged,
         "skipped": summary.skipped,
     }
+    if checked_roots:
+        payload["checked_roots"] = sorted(set(checked_roots))
     if migrated_digests:
         payload["migrated_digests"] = dict(sorted(migrated_digests.items()))
     encoded = (json.dumps(payload, indent=2) + "\n").encode("utf-8")
@@ -572,6 +575,100 @@ def _migrate_jobs_pass(
     return None, {}, str(jobs_resolved)
 
 
+def _is_migration_current_lock_free(
+    marker: Path,
+    *,
+    extra_roots: Sequence[Path],
+    state_dir: Path | None,
+) -> bool:
+    """Lock-free startup check: True when the marker is already at
+    ``MIGRATION_VERSION``, no journal or previously missing roots remain, and
+    every configured root is already recorded without statting/scanning them."""
+    existing = _read_marker(marker)
+    if existing is None:
+        return False
+    if _digest_journal_path(marker).exists():
+        return False
+    if _marker_strings(existing, "missing_roots"):
+        return False
+
+    known = _marker_strings(existing, "migrated_roots") | _marker_strings(
+        existing, "checked_roots"
+    )
+
+    from wgsextract_cli.core.config import (
+        configured_mygenomes_library,
+        ensure_settings_loaded,
+        mygenomes_library,
+        settings,
+    )
+    from wgsextract_cli.core.last_run import state_directory
+    from wgsextract_cli.core.users_workspace import users_workspace
+
+    ensure_settings_loaded()
+
+    configured_raw: list[str | os.PathLike[str]] = []
+    explicit_lib = configured_mygenomes_library()
+    if explicit_lib:
+        configured_raw.append(explicit_lib)
+    if outdir := settings.get("output_directory"):
+        configured_raw.append(str(outdir))
+    allowed = settings.get("server_allowed_paths") or []
+    if isinstance(allowed, str):
+        allowed = [allowed]
+    for raw_allowed in allowed:
+        if isinstance(raw_allowed, str) and raw_allowed.strip():
+            configured_raw.append(raw_allowed)
+    configured_raw.extend(extra_roots)
+
+    for raw in configured_raw:
+        if _is_network_root(raw):
+            continue
+        expanded = str(Path(os.path.expanduser(os.fspath(raw))))
+        if expanded not in known:
+            return False
+
+    # Optional state/workspace roots: skip stat when already recorded; if not
+    # recorded yet, only trigger locked migration when they now exist on disk.
+    resolved_state = state_dir or state_directory()
+    for candidate in (
+        resolved_state / "server" / "jobs",
+        resolved_state / "last-run.json",
+        resolved_state / "last-failed-run.json",
+    ):
+        if _is_network_root(candidate):
+            continue
+        expanded_path = Path(os.path.expanduser(os.fspath(candidate)))
+        if str(expanded_path) in known:
+            continue
+        try:
+            if expanded_path.exists():
+                return False
+        except OSError:
+            continue
+
+    try:
+        workspace = users_workspace()
+        if not _is_network_root(workspace) and str(workspace) not in known:
+            if workspace.is_dir():
+                return False
+    except OSError:
+        pass
+
+    if not explicit_lib:
+        fallback_lib = mygenomes_library()
+        if fallback_lib and not _is_network_root(fallback_lib):
+            fallback_path = Path(os.path.expanduser(fallback_lib))
+            if str(fallback_path) not in known:
+                try:
+                    if fallback_path.exists():
+                        return False
+                except OSError:
+                    pass
+
+    return True
+
+
 def _run_migration_locked(
     *,
     marker: Path,
@@ -584,6 +681,7 @@ def _run_migration_locked(
     journal = _digest_journal_path(marker)
     journal_digests = _read_digest_journal(journal)
     already_migrated = _marker_strings(existing, "migrated_roots")
+    prior_checked = _marker_strings(existing, "checked_roots") if incremental else set()
     prior_skipped = _marker_strings(existing, "skipped_files") if incremental else set()
     prior_digests = {**_marker_digests(existing), **journal_digests}
 
@@ -683,10 +781,20 @@ def _run_migration_locked(
         skipped_roots=tuple(skipped_roots),
     )
     _log_summary(summary)
+    all_migrated = already_migrated | set(summary.roots)
+    resolved_other_excludes = _resolved_excludes(other_excludes)
+    checked_roots = set(prior_checked)
+    for target in targets:
+        resolved_target = _resolve_root(target, resolved_other_excludes)
+        if resolved_target is not None and str(resolved_target) in all_migrated:
+            checked_roots.add(str(target))
+    if jobs_resolved is not None and str(jobs_resolved) in all_migrated:
+        checked_roots.add(str(jobs_dir))
     if _write_marker(
         marker,
         summary,
-        migrated_roots=sorted(already_migrated | set(summary.roots)),
+        migrated_roots=sorted(all_migrated),
+        checked_roots=sorted(checked_roots),
         skipped_files=sorted(prior_skipped | set(summary.skipped_files)),
         missing_roots=sorted(set(summary.missing_roots)),
         migrated_digests=all_digests,
@@ -707,6 +815,14 @@ def _run_migration(
     from wgsextract_cli.core.utils import WGSExtractError
 
     marker = marker_path(state_dir)
+    if (
+        incremental
+        and library is None
+        and _is_migration_current_lock_free(
+            marker, extra_roots=extra_roots, state_dir=state_dir
+        )
+    ):
+        return None
     timeout = (
         lock_timeout
         if lock_timeout is not None
