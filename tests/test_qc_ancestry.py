@@ -659,3 +659,34 @@ def test_863_partial_variants_only_vcf_uses_its_gvcf_for_reference_sites(
     for name in ("s_snp.indel.g.vcf.gz", "s_snp.indel.g.vcf.gz.tbi"):
         (tmp_path / "calls" / name).unlink()
     assert _run(sample, vcf).exit_code == 1
+
+
+@needs_htslib
+def test_2639_admixture_rejects_multisample_alignment(tmp_path, sample):
+    """#2639: multi-SM BAM/CRAMs would concatenate per-sample AD columns in
+    bcftools query; ancestry admixture must refuse them cleanly."""
+    from tests.htslib_helpers import sam_to_bam
+    from wgsextract_cli.commands.ancestry import admixture
+    from wgsextract_cli.core import ancestry_reference
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    lines = [
+        "@HD\tVN:1.6\tSO:coordinate",
+        "@SQ\tSN:chr1\tLN:10000",
+        "@RG\tID:rg1\tSM:SAMPLE_A",
+        "@RG\tID:rg2\tSM:SAMPLE_B",
+        f"r1\t0\tchr1\t10\t60\t20M\t*\t0\t0\t{'A' * 20}\t{'I' * 20}\tRG:Z:rg1",
+        f"r2\t0\tchr1\t10\t60\t20M\t*\t0\t0\t{'A' * 20}\t{'I' * 20}\tRG:Z:rg2",
+    ]
+    bam = Path(sam_to_bam(lines, tmp_path / "multi.bam"))
+    ref = ancestry_reference.load(str(sample["reflib"]))
+    params = api.AncestryAdmixtureParams(
+        input=bam, ref=sample["fasta"], outdir=tmp_path / "out", build="hg38"
+    )
+    with pytest.raises(
+        WGSExtractError, match="single-sample alignment.*SAMPLE_A.*SAMPLE_B"
+    ):
+        admixture._alignment_genotypes(params, ref, tmp_path)
+    result = _run(sample, bam, build="hg38")
+    assert result.exit_code == 1
+    assert result.error and "single-sample alignment" in result.error.message

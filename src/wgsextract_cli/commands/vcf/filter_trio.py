@@ -42,6 +42,7 @@ from .trio_alignments import (
     is_alignment,
     joint_filter,
     joint_trio_vcf,
+    nonpar_x_expression,
     remove_index,
     split_multiallelic,
     trio_contig_lengths,
@@ -157,29 +158,36 @@ cmd_filter = vcf_input_handler(VcfFilterParams, run_filter)
 
 
 # bcftools genotype classes: "mis" is a missing genotype (a parent with no record
-# here is ./. after the merge; GT="." never matches it), "AA" is hom-alt ("hom"
-# would also match 0/0).
-_TRIO_FILTERS = {
-    # Child het, both parents assessed reference.
-    "denovo": '{p}="het" && {m}="ref" && {f}="ref"',
-    # Child hom-alt, both parents het.
-    "recessive": '{p}="AA" && {m}="het" && {f}="het"',
-    # Simplified: child het, exactly one parent het, the other reference.
-    "comphet": ('{p}="het" && (({m}="het" && {f}="ref") || ({m}="ref" && {f}="het"))'),
-}
+# here is ./. after the merge; GT="." never matches it), "AA" is diploid hom-alt
+# ("hom" would also match 0/0), and "A" is haploid alt (gated to male non-PAR X).
+_TRIO_MODES = ("denovo", "recessive", "comphet")
 
 
-def _vcf_trio_expressions(mode: str, merged_vcf: str) -> tuple[str, str | None]:
+def _vcf_trio_expressions(
+    mode: str, merged_vcf: str, *, header: str | None = None
+) -> tuple[str, str | None]:
     # Each input was reduced to its selected sample; bcftools merge preserves
     # input order, even when --force-samples renames duplicate labels.
     p_idx, m_idx, f_idx = 0, 1, 2
     p, m, f = (f"GT[{i}]" for i in (p_idx, m_idx, f_idx))
-    pattern = _TRIO_FILTERS[mode].format(p=p, m=m, f=f)
+    if header is None:
+        header = run_command(
+            ["bcftools", "view", "-h", merged_vcf], capture_output=True
+        ).stdout
+    nonpar_x = nonpar_x_expression(header)
     if mode == "recessive":
+        # Autosomal recessive, X-linked recessive in a son (carrier mother on
+        # non-PAR X, regardless of father's genotype), or X-linked recessive in
+        # a daughter (carrier mother and hemizygous alt father on non-PAR X).
+        if nonpar_x:
+            pattern = (
+                f'({p}="AA" && {m}="het" && '
+                f'({f}="het" || ({nonpar_x} && {f}="A"))) || '
+                f'({nonpar_x} && {p}="A" && {m}="het")'
+            )
+        else:
+            pattern = f'{p}="AA" && {m}="het" && {f}="het"'
         return pattern, None
-    header = run_command(
-        ["bcftools", "view", "-h", merged_vcf], capture_output=True
-    ).stdout
     formats = vcf_header_ids(header, "FORMAT")
 
     def confidence(idx: int) -> tuple[str, str]:
@@ -203,12 +211,30 @@ def _vcf_trio_expressions(mode: str, merged_vcf: str) -> tuple[str, str | None]:
     uncertain = f"({mu} || {fu})"
     mr, fr = f'({m}="ref" || {mu})', f'({f}="ref" || {fu})'
     if mode == "denovo":
+        child_dn = (
+            f'({p}="het" || ({nonpar_x} && {p}="A"))' if nonpar_x else f'{p}="het"'
+        )
+        pattern = f'{child_dn} && {m}="ref" && {f}="ref"'
         child_assessed, _ = confidence(p_idx)
         confident = f"({child_assessed} && {confident})"
-        possible = f'{p}="het" && {mr} && {fr}'
-    else:
-        mh, fh = f'({m}="het" || {mu})', f'({f}="het" || {fu})'
+        possible = f"{child_dn} && {mr} && {fr}"
+    elif mode == "comphet":
+        father_carrier = (
+            f'({f}="het" || ({nonpar_x} && {f}="A"))' if nonpar_x else f'{f}="het"'
+        )
+        pattern = (
+            f'{p}="het" && (({m}="het" && {f}="ref") || '
+            f'({m}="ref" && {father_carrier}))'
+        )
+        mh = f'({m}="het" || {mu})'
+        fh = (
+            f'({f}="het" || ({nonpar_x} && {f}="A") || {fu})'
+            if nonpar_x
+            else f'({f}="het" || {fu})'
+        )
         possible = f'{p}="het" && (({mh} && {fr}) || ({mr} && {fh}))'
+    else:
+        raise KeyError(mode)
     return f"({pattern}) && {confident}", f"({possible}) && {uncertain}"
 
 
@@ -274,7 +300,7 @@ def run_trio(params: VcfTrioParams) -> None:
     result.set_manifest_stem(Path(outdir, "trio"))
     for path, role in ((proband, "proband"), (mother, "mother"), (father, "father")):
         result.add_input(path, role)
-    modes = [params.mode] if params.mode != "all" else list(_TRIO_FILTERS)
+    modes = [params.mode] if params.mode != "all" else list(_TRIO_MODES)
 
     alignments = [is_alignment(p) for p in (proband, mother, father)]
     selections = (params.proband_sample, params.mother_sample, params.father_sample)
@@ -344,12 +370,17 @@ def run_trio(params: VcfTrioParams) -> None:
         except (OSError, subprocess.SubprocessError) as e:
             raise WGSExtractError(f"VCF trio merge failed: {e}") from e
 
+        merged_header = run_command(
+            ["bcftools", "view", "-h", merged_vcf], capture_output=True
+        ).stdout
         for mode in modes:
             out_vcf = str(Path(outdir, f"trio_{mode}.vcf.gz"))
             logging.info(
                 LOG_MESSAGES["vcf_trio_analysis"].format(mode=mode, output=out_vcf)
             )
-            filter_expr, inconclusive_expr = _vcf_trio_expressions(mode, merged_vcf)
+            filter_expr, inconclusive_expr = _vcf_trio_expressions(
+                mode, merged_vcf, header=merged_header
+            )
             try:
                 remove_index(out_vcf)
                 run_command(
@@ -472,17 +503,28 @@ def _trio_from_alignments(
         dir=scratch_parent(outdir), prefix=".wgse_trio_"
     ) as work:
         split = split_multiallelic(joint, str(Path(work, "split.vcf.gz")))
+        split_header = run_command(
+            ["bcftools", "view", "-h", split], capture_output=True
+        ).stdout
+        nonpar_x = nonpar_x_expression(split_header)
         for mode in modes:
-            _filter_joint_trio(mode, split, outdir, min_depth)
+            _filter_joint_trio(mode, split, outdir, min_depth, nonpar_x=nonpar_x)
 
 
-def _filter_joint_trio(mode: str, split: str, outdir: str, min_depth: int) -> None:
+def _filter_joint_trio(
+    mode: str,
+    split: str,
+    outdir: str,
+    min_depth: int,
+    *,
+    nonpar_x: str | None = None,
+) -> None:
     out_vcf = str(Path(outdir, f"trio_{mode}.vcf.gz"))
     logging.info(LOG_MESSAGES["vcf_trio_analysis"].format(mode=mode, output=out_vcf))
     try:
         remove_index(out_vcf)
         run_command(
-            ["bcftools", "view", "-i", joint_filter(mode, min_depth)]
+            ["bcftools", "view", "-i", joint_filter(mode, min_depth, nonpar_x=nonpar_x)]
             + ["-Oz", "-o", out_vcf, split],
             capture_output=True,
         )

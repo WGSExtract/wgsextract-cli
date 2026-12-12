@@ -7,8 +7,11 @@ from wgsextract_cli.commands.vcf.annotation_helpers import annotation_context
 from wgsextract_cli.commands.vcf.basic import vcf_input_handler
 from wgsextract_cli.core import gtex_data, gtex_matches, resource_releases
 from wgsextract_cli.core.atomic_output import atomic_output
+from wgsextract_cli.core.builds import canonical_build
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.paths import same_path
+from wgsextract_cli.core.ref_library.assets import fasta_index_build
+from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.core.vcf_build import require_grch38
@@ -56,8 +59,21 @@ def record_sidecar_source(
     resource_releases.record_pinned(gtex_data.resource(pairs), gtex_data.BUILD, table)
 
 
+def grch38_reference(lib: ReferenceLibrary) -> str | None:
+    """Return the resolved FASTA when its own index confirms GRCh38."""
+    if lib.fasta and canonical_build(fasta_index_build(lib.fasta)) == "hg38":
+        return lib.fasta
+    return None
+
+
 def write_sidecar(
-    input_file: str, table: Path, staged: Path, destination: Path, pairs: str | None
+    input_file: str,
+    table: Path,
+    staged: Path,
+    destination: Path,
+    pairs: str | None,
+    *,
+    reference: str | Path | None = None,
 ) -> dict[str, int]:
     with gtex_data.open_track(
         table, pairs=pairs, verify=True, cancel=cancel_event()
@@ -66,7 +82,12 @@ def write_sidecar(
         source,
     ):
         metrics = gtex_matches.write_matches(
-            input_file, staged, destination, db, pairs=pairs is not None
+            input_file,
+            staged,
+            destination,
+            db,
+            pairs=pairs is not None,
+            reference=reference,
         )
     record_sidecar_source(table, source, metrics, pairs)
     return metrics
@@ -81,7 +102,14 @@ def run_gtex(params: AnnotateGtexParams) -> None:
     table, output = gtex_data.path(lib.root, pairs), Path(outdir, filename)
     protect_output(output, input_file, table, gtex_data.receipt_path(table))
     with atomic_output(output, retire_indexes=False) as staged:
-        write_sidecar(input_file, table, Path(staged), output, pairs)
+        write_sidecar(
+            input_file,
+            table,
+            Path(staged),
+            output,
+            pairs,
+            reference=grch38_reference(lib),
+        )
     current_result().add_output(output, "gtex_eqtl_associations")
 
 

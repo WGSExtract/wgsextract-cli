@@ -21,9 +21,10 @@ VCF and sidecar together; use `--force-step gtex` to regenerate the pair.
 
 The VCF header must identify GRCh38 through a build declaration, known
 primary-contig lengths or versioned accessions. Conflicting build evidence
-is rejected. Matching uses position, REF and each literal ALT, with
-case-insensitive bases and known primary chromosome aliases. It does not
-normalize variants, lift coordinates, reverse-complement alleles or swap
+is rejected. Matching normalizes each literal ALT to its parsimonious minimal
+representation (and left-aligns indels when an indexed GRCh38 reference FASTA
+is available), with case-insensitive bases and known primary chromosome
+aliases. It does not lift coordinates, reverse-complement alleles or swap
 REF and ALT. Symbolic alleles, breakends and spanning deletions do not
 match. A reference FASTA, VCF index and sample genotypes are not needed
 for the standalone command.
