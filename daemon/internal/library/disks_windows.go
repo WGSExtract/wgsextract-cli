@@ -4,6 +4,7 @@ package library
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -12,9 +13,12 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 )
 
+const winVolumeNameGUID = 0x1
+
 var (
-	modKernel32LibraryDisk = syscall.NewLazyDLL("kernel32.dll")
-	procGetDiskFreeSpaceEx = modKernel32LibraryDisk.NewProc("GetDiskFreeSpaceExW")
+	modKernel32LibraryDisk       = syscall.NewLazyDLL("kernel32.dll")
+	procGetDiskFreeSpaceEx       = modKernel32LibraryDisk.NewProc("GetDiskFreeSpaceExW")
+	procGetFinalPathNameByHandle = modKernel32LibraryDisk.NewProc("GetFinalPathNameByHandleW")
 )
 
 type platformVolumeLookup struct{}
@@ -23,8 +27,53 @@ func newPlatformVolumeLookup() *platformVolumeLookup {
 	return &platformVolumeLookup{}
 }
 
-func (l *platformVolumeLookup) usage(path string, meta confined.FileMeta) (volumeUsage, error) {
-	ptr, err := syscall.UTF16PtrFromString(path)
+// volumeGUIDRootFromHandle resolves the exact volume GUID root (\\?\Volume{...}\) for an
+// open directory handle so GetDiskFreeSpaceExW probes the verified handle's volume rather
+// than re-resolving a mutable pathname.
+func volumeGUIDRootFromHandle(h syscall.Handle) (string, bool) {
+	buf := make([]uint16, 260)
+	for {
+		r1, _, _ := procGetFinalPathNameByHandle.Call(
+			uintptr(h),
+			uintptr(unsafe.Pointer(&buf[0])),
+			uintptr(len(buf)),
+			uintptr(winVolumeNameGUID),
+		)
+		n := int(r1)
+		if n == 0 {
+			return "", false
+		}
+		if n < len(buf) {
+			full := syscall.UTF16ToString(buf[:n])
+			// Expected form: \\?\Volume{xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}\...
+			const pref = `\\?\Volume{`
+			if !strings.HasPrefix(full, pref) {
+				return "", false
+			}
+			end := strings.IndexByte(full[len(pref):], '}')
+			if end < 0 {
+				return "", false
+			}
+			return full[:len(pref)+end+1] + `\`, true
+		}
+		if n > 32768 {
+			return "", false
+		}
+		buf = make([]uint16, n+1)
+	}
+}
+
+func (l *platformVolumeLookup) usage(dirFD *os.File, path string, meta confined.FileMeta) (volumeUsage, error) {
+	probeTarget := path
+	volKey := fmt.Sprintf("device:%d", meta.Dev)
+	if guidRoot, ok := volumeGUIDRootFromHandle(syscall.Handle(dirFD.Fd())); ok {
+		probeTarget = guidRoot
+		volKey = "guid:" + strings.ToLower(guidRoot)
+	} else if meta.Dev == 0 {
+		volKey = "volume:" + strings.ToLower(filepath.VolumeName(path))
+	}
+
+	ptr, err := syscall.UTF16PtrFromString(probeTarget)
 	if err != nil {
 		return volumeUsage{}, err
 	}
@@ -42,10 +91,6 @@ func (l *platformVolumeLookup) usage(path string, meta confined.FileMeta) (volum
 			return volumeUsage{}, callErr
 		}
 		return volumeUsage{}, syscall.EINVAL
-	}
-	volKey := fmt.Sprintf("device:%d", meta.Dev)
-	if meta.Dev == 0 {
-		volKey = "volume:" + strings.ToLower(filepath.VolumeName(path))
 	}
 	return volumeUsage{
 		VolumeKey:  volKey,

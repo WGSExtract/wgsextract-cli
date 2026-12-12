@@ -739,3 +739,18 @@ func TestRunServeNativeLibraryFlag(t *testing.T) {
 		t.Fatal("timed out waiting for --native-library runServe exit")
 	}
 }
+
+func TestRunServeNativeLibraryRequiresRegistryPath(t *testing.T) {
+	allowedDir := t.TempDir()
+	t.Setenv("GFC_API_TOKEN", strings.Repeat("M", 40))
+
+	err := runServe([]string{
+		"--host", "127.0.0.1",
+		"--port", "0",
+		"--native-library",
+		"--allow", allowedDir,
+	})
+	if err == nil || !strings.Contains(err.Error(), "--native-library requires") {
+		t.Fatalf("expected startup validation error when --native-library has no registry path, got: %v", err)
+	}
+}

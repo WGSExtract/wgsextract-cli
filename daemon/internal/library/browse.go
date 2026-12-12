@@ -127,6 +127,8 @@ func (s *Service) Browse(ctx context.Context, rootID, relative string, allFiles 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	s.policyMu.RLock()
+	defer s.policyMu.RUnlock()
 	opts, _ := s.snapshotConfigWithGen()
 	isOnlineOnly := opts.IsOnlineOnlyPath
 	if isOnlineOnly == nil {
@@ -346,6 +348,8 @@ func (s *Service) ResolveGenomeSelection(ctx context.Context, rootID, relative s
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	s.policyMu.RLock()
+	defer s.policyMu.RUnlock()
 	opts, _ := s.snapshotConfigWithGen()
 	isOnlineOnly := opts.IsOnlineOnlyPath
 	if isOnlineOnly == nil {

@@ -556,8 +556,12 @@ func New(cfg Config) (*Server, error) {
 		v := *s.cfg.JobServerLifecycle.ActiveDestructiveAllowed
 		s.activeDestructiveAllowed = &v
 	}
-	if cfg.NativeLibrary != nil && cfg.AllowDestructive {
-		cfg.NativeLibrary.SetAllowDestructive(true)
+	if cfg.NativeLibrary != nil {
+		effectiveDestructive := cfg.AllowDestructive
+		if s.activeDestructiveAllowed != nil {
+			effectiveDestructive = *s.activeDestructiveAllowed
+		}
+		cfg.NativeLibrary.SetAllowDestructive(effectiveDestructive)
 	}
 	s.listenPort.Store(int64(cfg.ListenPort))
 	if cfg.PreflightEvaluator != nil {
@@ -800,13 +804,15 @@ func (s *Server) ensureManagedJobServerForGen(ctx context.Context, expectedBundl
 		_ = jm.Stop(context.Background(), addr)
 		return nil, jobserver.ErrJobServerStopping
 	}
-	if _, err := s.updateWorkspaceManaged(addr.BaseURL, addr.Token, true, false); err != nil {
+	gen, err := s.updateWorkspaceManaged(addr.BaseURL, addr.Token, true, false)
+	if err != nil {
 		return nil, err
 	}
 	v := addr.DestructiveAllowed
 	s.restartStateMu.Lock()
 	s.activeDestructiveAllowed = &v
 	s.restartStateMu.Unlock()
+	s.publishNativeDestructiveIfGen(gen, v)
 	return addr, nil
 }
 
@@ -932,6 +938,20 @@ func (s *Server) publishNativeAllowedRootsIfGen(expectedGen uint64, roots []stri
 		return false
 	}
 	lib.SetAllowedRoots(roots)
+	return true
+}
+
+// publishNativeDestructiveIfGen publishes the effective destructive-mode policy to nativeLibrary
+// only if the workspace generation still matches expectedGen.
+func (s *Server) publishNativeDestructiveIfGen(expectedGen uint64, allowed bool) bool {
+	s.workspaceMu.RLock()
+	current := s.workspace.generation == expectedGen
+	lib := s.workspace.nativeLibrary
+	s.workspaceMu.RUnlock()
+	if !current || lib == nil {
+		return false
+	}
+	lib.SetAllowDestructive(allowed)
 	return true
 }
 

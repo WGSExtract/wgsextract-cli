@@ -65,10 +65,15 @@ type SnapshotOptions struct {
 
 // Service provides confined, cloud-safe, stat-cached library scanning and My Genomes grouping.
 type Service struct {
-	cfgMu  sync.RWMutex
-	opts   Options
-	scanMu sync.Mutex
-	cache  *scanCache
+	// Lock hierarchy (strictly ordered to prevent deadlocks):
+	// policyMu -> scanMu -> cfgMu -> cache.mu.
+	// Policy publishers (SetAllowedRoots, SetAllowDestructive) take policyMu.Lock(),
+	// while mutations take policyMu.RLock() from admission through commit.
+	policyMu sync.RWMutex
+	cfgMu    sync.RWMutex
+	opts     Options
+	scanMu   sync.Mutex
+	cache    *scanCache
 }
 
 // NewService constructs a native Go library scanning service.
@@ -101,7 +106,11 @@ func NewService(opts Options) *Service {
 }
 
 // SetAllowedRoots replaces the configured allowed roots and immediately invalidates the cache.
+// Serializes against in-flight mutations via policyMu so root revocation cannot complete while
+// a mutation is still operating on a previously captured root set.
 func (s *Service) SetAllowedRoots(roots []string) {
+	s.policyMu.Lock()
+	defer s.policyMu.Unlock()
 	s.cfgMu.Lock()
 	s.opts.AllowedRoots = append([]string(nil), roots...)
 	s.cache.invalidate()
@@ -123,9 +132,13 @@ func (s *Service) AllowDestructive() bool {
 }
 
 // SetAllowDestructive updates whether confirmed generated output deletion is permitted.
+// Serializes against in-flight destructive mutations via policyMu.
 func (s *Service) SetAllowDestructive(allowed bool) {
+	s.policyMu.Lock()
+	defer s.policyMu.Unlock()
 	s.cfgMu.Lock()
 	s.opts.AllowDestructive = allowed
+	s.cache.invalidate()
 	s.cfgMu.Unlock()
 }
 
@@ -144,13 +157,21 @@ func (s *Service) MyGenomesRoot() string {
 }
 
 // StateDirInAllowedRoots reports whether the library.json parent directory falls inside
-// any configured allowed root (matching library_browse.py:state_dir_in_library_roots).
+// any configured allowed root or authorized My Genomes root (matching
+// library_browse.py:state_dir_in_library_roots).
 func (s *Service) StateDirInAllowedRoots() bool {
 	s.cfgMu.RLock()
 	regPath := strings.TrimSpace(s.opts.RegistryPath)
 	roots := append([]string(nil), s.opts.AllowedRoots...)
+	mgRoot := s.opts.MyGenomesRoot
 	s.cfgMu.RUnlock()
-	if regPath == "" {
+	normRoots := normalizeConfiguredRoots(roots)
+	normMG := normalizeConfiguredPath(mgRoot)
+	return stateDirInRoots(regPath, effectiveScanRoots(normRoots, normMG))
+}
+
+func stateDirInRoots(regPath string, roots []string) bool {
+	if strings.TrimSpace(regPath) == "" {
 		return false
 	}
 	normReg := normalizeConfiguredPath(regPath)
@@ -158,12 +179,30 @@ func (s *Service) StateDirInAllowedRoots() bool {
 		return false
 	}
 	stateDir := filepath.Dir(normReg)
-	for _, r := range normalizeConfiguredRoots(roots) {
+	for _, r := range roots {
 		if isPathWithinRoot(stateDir, r) {
 			return true
 		}
 	}
 	return false
+}
+
+// effectiveScanRoots returns the roots scanned for library inventory and catalog provenance:
+// all normalized AllowedRoots plus MyGenomesRoot (if configured and not already nested inside
+// an AllowedRoot), without adding MyGenomesRoot to browsable AllowedRoots.
+func effectiveScanRoots(normRoots []string, normMG string) []string {
+	if normMG == "" {
+		return normRoots
+	}
+	for _, r := range normRoots {
+		if isPathWithinRoot(normMG, r) {
+			return normRoots
+		}
+	}
+	combined := make([]string, 0, len(normRoots)+1)
+	combined = append(combined, normRoots...)
+	combined = append(combined, normMG)
+	return normalizeConfiguredRoots(combined)
 }
 
 // Invalidate clears the cached snapshot and directory listings so the next Snapshot re-walks disk
@@ -213,6 +252,7 @@ func (s *Service) Snapshot(ctx context.Context, snapOpts SnapshotOptions) (*Libr
 		normRoots := normalizeConfiguredRoots(opts.AllowedRoots)
 		normRefRoots := normalizeConfiguredRoots(opts.ReferenceRoots)
 		normMG := normalizeConfiguredPath(opts.MyGenomesRoot)
+		scanRoots := effectiveScanRoots(normRoots, normMG)
 
 		// Read optional library.json and distinguish absent vs unavailable policy.
 		regRes := ReadRegistryFile(ctx, opts.RegistryPath, isOnlineOnly)
@@ -233,7 +273,7 @@ func (s *Service) Snapshot(ctx context.Context, snapOpts SnapshotOptions) (*Libr
 		s.cache.mu.Unlock()
 
 		if canFastCheck {
-			if s.validateCachedTree(ctx, normRoots, opts.Workers, opts.IsOnlineOnlyPath != nil, isOnlineOnly) {
+			if s.validateCachedTree(ctx, scanRoots, opts.Workers, opts.IsOnlineOnlyPath != nil, isOnlineOnly) {
 				s.cache.mu.Lock()
 				if s.cache.invalidationGen != startGen || s.cache.lastSnapshot == nil {
 					s.cache.mu.Unlock()
@@ -264,7 +304,7 @@ func (s *Service) Snapshot(ctx context.Context, snapOpts SnapshotOptions) (*Libr
 		s.cache.stats.SnapshotMisses++
 		s.cache.mu.Unlock()
 
-		full, locs, stamps, err := s.scanAndBuild(ctx, opts, startGen, normRoots, normRefRoots, normMG, regRes.File, isOnlineOnly)
+		full, locs, stamps, err := s.scanAndBuild(ctx, opts, startGen, normRoots, scanRoots, normRefRoots, normMG, regRes.File, isOnlineOnly)
 		if err != nil {
 			return nil, err
 		}
@@ -472,6 +512,11 @@ func (s *Service) validateCachedTree(
 		for _, root := range normRoots {
 			rootFD, err := confined.OpenDirNoFollow(root)
 			if err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					if _, wasCached := dirsCopy[root]; !wasCached {
+						continue
+					}
+				}
 				valid = false
 				return nil
 			}
@@ -498,6 +543,7 @@ func (s *Service) scanAndBuild(
 	opts Options,
 	startGen uint64,
 	normRoots []string,
+	scanRoots []string,
 	normRefRoots []string,
 	normMG string,
 	reg *RegistryFile,
@@ -602,7 +648,7 @@ func (s *Service) scanAndBuild(
 			s.cache.mu.Unlock()
 			var dirTruncated, completed bool
 			var serr error
-			dirEntry, dirTruncated, completed, serr = s.scanSingleDir(
+			dirEntry, dirTruncated, completed, _, serr = s.scanSingleDir(
 				ctx, dirFD, item.path, item.root, dirStamp, normMG, opts,
 				&totalEntries, &totalFiles, isOnlineOnly,
 			)
@@ -692,7 +738,7 @@ func (s *Service) scanAndBuild(
 	}
 
 	_ = dataless.WithoutMaterialization(func() error {
-		for _, root := range normRoots {
+		for _, root := range scanRoots {
 			if ctx.Err() != nil {
 				walkErr = ctx.Err()
 				return nil
@@ -721,15 +767,18 @@ func (s *Service) scanAndBuild(
 		return nil, nil, nil, err
 	}
 
-	lib, locs, stamps, _ := s.assembleLibrary(ctx, scannedDirs, normRoots, opts.RegistryPath, reg, truncated, opts.IsOnlineOnlyPath != nil, isOnlineOnly)
+	lib, locs, stamps, _ := s.assembleLibrary(ctx, scannedDirs, normRoots, scanRoots, opts.RegistryPath, reg, truncated, opts.IsOnlineOnlyPath != nil, isOnlineOnly)
 	return lib, locs, stamps, nil
 }
 
 type assembledMeta struct {
 	allOverlays          []*MyGenomesEntry
 	catalogByFolder      map[string]*MyGenomesEntry
+	unreadableCatalogs   map[string]bool // folder -> onlineOnly
+	workspaceStamps      map[string]*FileStamp
 	personFolders        map[string][2]string
 	visOnlyIDs           map[string]struct{}
+	prot                 *catalogProtectionIndex
 	provenanceIncomplete bool
 	provenanceOnlineOnly bool
 }
@@ -737,22 +786,29 @@ type assembledMeta struct {
 type mutationInventory struct {
 	opts                 Options
 	normRoots            []string
+	scanRoots            []string
 	normRefRoots         []string
 	normMG               string
 	isOnlineOnly         func(context.Context, string) (bool, error)
 	reg                  *RegistryFile
+	regStamp             *FileStamp
+	regLoadedRevision    string
 	lib                  *Library
 	locations            map[string]string
 	stamps               map[string]FileStamp
 	allOverlays          []*MyGenomesEntry
 	catalogByFolder      map[string]*MyGenomesEntry
+	unreadableCatalogs   map[string]bool
+	workspaceStamps      map[string]*FileStamp
 	personFolders        map[string][2]string
 	visOnlyIDs           map[string]struct{}
+	prot                 *catalogProtectionIndex
 	provenanceIncomplete bool
 	provenanceOnlineOnly bool
 }
 
-// scanForMutationLocked performs a fresh confined inventory while s.scanMu is held.
+// scanForMutationLocked performs a fresh confined inventory while s.policyMu.RLock()
+// and s.scanMu.Lock() are held.
 func (s *Service) scanForMutationLocked(ctx context.Context) (*mutationInventory, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -768,6 +824,7 @@ func (s *Service) scanForMutationLocked(ctx context.Context) (*mutationInventory
 	normRoots := normalizeConfiguredRoots(opts.AllowedRoots)
 	normRefRoots := normalizeConfiguredRoots(opts.ReferenceRoots)
 	normMG := normalizeConfiguredPath(opts.MyGenomesRoot)
+	scanRoots := effectiveScanRoots(normRoots, normMG)
 
 	regRes := ReadRegistryFile(ctx, opts.RegistryPath, isOnlineOnly)
 	switch regRes.Status {
@@ -788,31 +845,43 @@ func (s *Service) scanForMutationLocked(ctx context.Context) (*mutationInventory
 			Origins:     map[string]Origin{},
 		}
 	}
+	var regStampCopy *FileStamp
+	if regRes.Stamp != nil {
+		st := *regRes.Stamp
+		regStampCopy = &st
+	}
+	regLoadedRev := reg.Revision
 
 	// Walk fresh without relying on potentially stale directory snapshots.
 	s.cache.invalidate()
 	_, startGen = s.snapshotConfigWithGen()
 
-	scannedDirs, truncated, err := s.walkAllowedRoots(ctx, opts, startGen, normRoots, normRefRoots, normMG, isOnlineOnly)
+	scannedDirs, truncated, walkProvIncomplete, err := s.walkAllowedRoots(ctx, opts, startGen, scanRoots, normRefRoots, normMG, isOnlineOnly)
 	if err != nil {
 		return nil, err
 	}
-	lib, locs, stamps, meta := s.assembleLibrary(ctx, scannedDirs, normRoots, opts.RegistryPath, reg, truncated, opts.IsOnlineOnlyPath != nil, isOnlineOnly)
+	lib, locs, stamps, meta := s.assembleLibrary(ctx, scannedDirs, normRoots, scanRoots, opts.RegistryPath, reg, truncated, opts.IsOnlineOnlyPath != nil, isOnlineOnly)
 	return &mutationInventory{
 		opts:                 opts,
 		normRoots:            normRoots,
+		scanRoots:            scanRoots,
 		normRefRoots:         normRefRoots,
 		normMG:               normMG,
 		isOnlineOnly:         isOnlineOnly,
 		reg:                  reg,
+		regStamp:             regStampCopy,
+		regLoadedRevision:    regLoadedRev,
 		lib:                  lib,
 		locations:            locs,
 		stamps:               stamps,
 		allOverlays:          meta.allOverlays,
 		catalogByFolder:      meta.catalogByFolder,
+		unreadableCatalogs:   meta.unreadableCatalogs,
+		workspaceStamps:      meta.workspaceStamps,
 		personFolders:        meta.personFolders,
 		visOnlyIDs:           meta.visOnlyIDs,
-		provenanceIncomplete: meta.provenanceIncomplete,
+		prot:                 meta.prot,
+		provenanceIncomplete: meta.provenanceIncomplete || walkProvIncomplete,
 		provenanceOnlineOnly: meta.provenanceOnlineOnly,
 	}, nil
 }
@@ -821,15 +890,16 @@ func (s *Service) walkAllowedRoots(
 	ctx context.Context,
 	opts Options,
 	startGen uint64,
-	normRoots, normRefRoots []string,
+	scanRoots, normRefRoots []string,
 	normMG string,
 	isOnlineOnly func(context.Context, string) (bool, error),
-) ([]scannedDirResult, bool, error) {
+) ([]scannedDirResult, bool, bool, error) {
 	seenDirs := make(map[string]struct{})
 	var scannedDirs []scannedDirResult
 	totalEntries := 0
 	totalFiles := 0
 	truncated := false
+	provenanceIncomplete := false
 	var walkErr error
 
 	type walkItem struct {
@@ -865,6 +935,7 @@ func (s *Service) walkAllowedRoots(
 
 		dirMeta, err := confined.FileHandleMeta(dirFD)
 		if err != nil || !dirMeta.IsDir {
+			provenanceIncomplete = true
 			return
 		}
 		dirStamp := stampFromMeta(dirMeta)
@@ -873,7 +944,7 @@ func (s *Service) walkAllowedRoots(
 			return
 		}
 
-		dirEntry, dirTruncated, _, serr := s.scanSingleDir(
+		dirEntry, dirTruncated, completed, dirProvIncomplete, serr := s.scanSingleDir(
 			ctx, dirFD, item.path, item.root, dirStamp, normMG, opts,
 			&totalEntries, &totalFiles, isOnlineOnly,
 		)
@@ -883,6 +954,9 @@ func (s *Service) walkAllowedRoots(
 		}
 		if dirTruncated {
 			truncated = true
+		}
+		if !completed || dirProvIncomplete {
+			provenanceIncomplete = true
 		}
 
 		ws := dirEntry.Workspace
@@ -935,6 +1009,10 @@ func (s *Service) walkAllowedRoots(
 			}
 			childFD, err := confined.OpenChildDirNoFollow(dirFD, sub)
 			if err != nil {
+				// An inaccessible directory may hold a genome-config.toml marking a file lab.
+				if !errors.Is(err, os.ErrNotExist) {
+					provenanceIncomplete = true
+				}
 				continue
 			}
 			walkDir(childFD, walkItem{
@@ -951,13 +1029,27 @@ func (s *Service) walkAllowedRoots(
 	}
 
 	_ = dataless.WithoutMaterialization(func() error {
-		for _, root := range normRoots {
+		// Explicitly verify MyGenomesRoot accessibility even when nested inside AllowedRoots
+		// (e.g. a symlinked or unreadable MyGenomesRoot would otherwise be skipped during walk).
+		if normMG != "" {
+			if mgFD, merr := confined.OpenDirNoFollow(normMG); merr != nil {
+				if !errors.Is(merr, os.ErrNotExist) {
+					provenanceIncomplete = true
+				}
+			} else {
+				_ = mgFD.Close()
+			}
+		}
+		for _, root := range scanRoots {
 			if ctx.Err() != nil {
 				walkErr = ctx.Err()
 				return nil
 			}
 			rootFD, err := confined.OpenDirNoFollow(root)
 			if err != nil {
+				if !errors.Is(err, os.ErrNotExist) {
+					provenanceIncomplete = true
+				}
 				continue
 			}
 			walkDir(rootFD, walkItem{
@@ -974,9 +1066,9 @@ func (s *Service) walkAllowedRoots(
 	})
 	_ = startGen
 	if walkErr != nil {
-		return nil, false, walkErr
+		return nil, false, false, walkErr
 	}
-	return scannedDirs, truncated, nil
+	return scannedDirs, truncated, provenanceIncomplete, nil
 }
 
 func (s *Service) validateSingleDir(
@@ -1079,7 +1171,7 @@ func (s *Service) scanSingleDir(
 	opts Options,
 	totalEntries, totalFiles *int,
 	isOnlineOnly func(context.Context, string) (bool, error),
-) (*cachedDirEntry, bool, bool, error) {
+) (*cachedDirEntry, bool, bool, bool, error) {
 	entry := &cachedDirEntry{
 		Path:               dirPath,
 		Root:               rootPath,
@@ -1089,7 +1181,7 @@ func (s *Service) scanSingleDir(
 	}
 
 	if err := ctx.Err(); err != nil {
-		return nil, false, false, err
+		return nil, false, false, false, err
 	}
 
 	// Probe known metadata filenames independently of directory listing order or entry/file budgets
@@ -1101,7 +1193,7 @@ func (s *Service) scanSingleDir(
 		entry.Catalog = catRes
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, false, false, err
+		return nil, false, false, false, err
 	}
 	inMG := normMG != "" && dirPath != normMG && isPathWithinRoot(dirPath, normMG)
 	ws, wsStamp := ReadSampleWorkspaceConfined(ctx, dirFD, dirPath, entry.HasCatalog, inMG, isOnlineOnly)
@@ -1111,7 +1203,7 @@ func (s *Service) scanSingleDir(
 		entry.Workspace = ws
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, false, false, err
+		return nil, false, false, false, err
 	}
 
 	// Enumerate directory in bounded batches up to remainingEntries + 1 so large directories
@@ -1119,15 +1211,16 @@ func (s *Service) scanSingleDir(
 	remainingEntries := opts.MaxEntries - *totalEntries
 	if remainingEntries <= 0 {
 		entry.HitEntryLimit = true
-		return entry, true, true, nil
+		return entry, true, true, false, nil
 	}
 
 	readCap := remainingEntries + 1
 	var rawEntries []os.DirEntry
 	dirTruncated := false
+	dirProvIncomplete := false
 	for len(rawEntries) < readCap {
 		if err := ctx.Err(); err != nil {
-			return nil, false, false, err
+			return nil, false, false, false, err
 		}
 		batch := readCap - len(rawEntries)
 		if batch > readDirBatchSize {
@@ -1141,8 +1234,8 @@ func (s *Service) scanSingleDir(
 			if errors.Is(rerr, io.EOF) {
 				break
 			}
-			// Do not cache partial directory listings on I/O errors.
-			return entry, false, false, nil
+			// Do not cache partial directory listings on I/O errors; mark provenance incomplete.
+			return entry, false, false, true, nil
 		}
 		if len(chunk) == 0 {
 			break
@@ -1164,7 +1257,7 @@ func (s *Service) scanSingleDir(
 
 	for _, de := range rawEntries {
 		if err := ctx.Err(); err != nil {
-			return nil, false, false, err
+			return nil, false, false, false, err
 		}
 		name := de.Name()
 		*totalEntries++
@@ -1185,6 +1278,9 @@ func (s *Service) scanSingleDir(
 		// Inspect entry strictly via handle-relative no-follow metadata lookup.
 		meta, serr := confined.StatChildNoFollow(dirFD, name)
 		if serr != nil {
+			if !errors.Is(serr, os.ErrNotExist) {
+				dirProvIncomplete = true
+			}
 			continue
 		}
 		if meta.IsSymlink {
@@ -1203,7 +1299,7 @@ func (s *Service) scanSingleDir(
 		if !onlineOnly {
 			if o, oerr := isOnlineOnly(ctx, fullPath); oerr != nil {
 				if ctx.Err() != nil {
-					return nil, false, false, ctx.Err()
+					return nil, false, false, false, ctx.Err()
 				}
 				onlineOnly = true
 			} else if o {
@@ -1238,7 +1334,7 @@ func (s *Service) scanSingleDir(
 	cursor := 0
 	for cursor < len(workItems) {
 		if err := ctx.Err(); err != nil {
-			return nil, false, false, err
+			return nil, false, false, false, err
 		}
 		remainingFiles := opts.MaxFiles - *totalFiles
 		if remainingFiles <= 0 {
@@ -1284,7 +1380,7 @@ func (s *Service) scanSingleDir(
 			if workers <= 1 {
 				for _, idx := range toInspect {
 					if err := ctx.Err(); err != nil {
-						return nil, false, false, err
+						return nil, false, false, false, err
 					}
 					wi := wave[idx]
 					info, ierr := inspectChildFile(dirFD, parentName, wi.name, wi.meta, wi.suffixKind, wi.needsContent)
@@ -1327,7 +1423,7 @@ func (s *Service) scanSingleDir(
 				}
 				wg.Wait()
 				if err := ctx.Err(); err != nil {
-					return nil, false, false, err
+					return nil, false, false, false, err
 				}
 			}
 		}
@@ -1355,9 +1451,9 @@ func (s *Service) scanSingleDir(
 	}
 
 	if err := ctx.Err(); err != nil {
-		return nil, false, false, err
+		return nil, false, false, false, err
 	}
-	return entry, dirTruncated, true, nil
+	return entry, dirTruncated, true, dirProvIncomplete, nil
 }
 
 type resolvedAssignment struct {
@@ -1750,6 +1846,7 @@ func (s *Service) assembleLibrary(
 	ctx context.Context,
 	scannedDirs []scannedDirResult,
 	normRoots []string,
+	scanRoots []string,
 	registryPath string,
 	reg *RegistryFile,
 	truncated bool,
@@ -1760,6 +1857,8 @@ func (s *Service) assembleLibrary(
 	var allOverlays []*MyGenomesEntry
 	catalogByFolder := make(map[string]*MyGenomesEntry)
 	unreadableByFolder := make(map[string]bool)
+	unreadableCatalogs := make(map[string]bool) // folder -> onlineOnly
+	workspaceStamps := make(map[string]*FileStamp)
 	provenanceIncomplete := false
 	provenanceOnlineOnly := false
 	catalogFileOwner := make(map[string]string) // pathKey(filePath) -> personID
@@ -1767,9 +1866,14 @@ func (s *Service) assembleLibrary(
 	scannedByID := make(map[string]cachedFileEntry)
 
 	for _, sd := range scannedDirs {
+		if sd.entry.HasWorkspace {
+			st := sd.entry.WorkspaceStamp
+			workspaceStamps[sd.entry.Path] = &st
+		}
 		if sd.entry.HasCatalog {
 			if sd.entry.Catalog.Unreadable {
 				unreadableByFolder[sd.entry.Path] = true
+				unreadableCatalogs[sd.entry.Path] = sd.entry.Catalog.OnlineOnly
 				provenanceIncomplete = true
 				if sd.entry.Catalog.OnlineOnly {
 					provenanceOnlineOnly = true
@@ -1799,8 +1903,10 @@ func (s *Service) assembleLibrary(
 		}
 	}
 
+	prot := buildCatalogProtectionIndex(allOverlays, scanRoots)
+
 	// Resolve persisted library.json assignments and visibility-only entries.
-	regAssignments, visExtras := s.resolveRegistryExtras(ctx, normRoots, reg, scannedByID, customOnlineHook, isOnlineOnly)
+	regAssignments, visExtras := s.resolveRegistryExtras(ctx, scanRoots, reg, scannedByID, customOnlineHook, isOnlineOnly)
 
 	peopleMap := make(map[string]*LibraryPerson)
 	personOverlay := make(map[string]*MyGenomesEntry)
@@ -2013,7 +2119,7 @@ func (s *Service) assembleLibrary(
 				}
 			}
 
-			origin := EffectiveOrigin(fileID, f.Path, regOrigins, allOverlays)
+			origin := EffectiveOriginWithIdentity(fileID, f.Path, fileIdentityFromStamp(f.Stamp), regOrigins, allOverlays, prot)
 
 			status := StatusReady
 			if f.OnlineOnly {
@@ -2086,7 +2192,7 @@ func (s *Service) assembleLibrary(
 		fullStampsByID[fileID] = f.Stamp
 		locationsByID[fileID] = f.Path
 
-		origin := EffectiveOrigin(fileID, f.Path, regOrigins, allOverlays)
+		origin := EffectiveOriginWithIdentity(fileID, f.Path, fileIdentityFromStamp(f.Stamp), regOrigins, allOverlays, prot)
 		status := StatusReady
 		if f.OnlineOnly {
 			status = StatusOnlineOnly
@@ -2126,7 +2232,7 @@ func (s *Service) assembleLibrary(
 		fullStampsByID[fileID] = f.Stamp
 		locationsByID[fileID] = f.Path
 
-		origin := EffectiveOrigin(fileID, f.Path, regOrigins, allOverlays)
+		origin := EffectiveOriginWithIdentity(fileID, f.Path, fileIdentityFromStamp(f.Stamp), regOrigins, allOverlays, prot)
 		status := StatusReady
 		if f.OnlineOnly {
 			status = StatusOnlineOnly
@@ -2255,8 +2361,11 @@ func (s *Service) assembleLibrary(
 	return lib, locationsByID, fullStampsByID, assembledMeta{
 		allOverlays:          allOverlays,
 		catalogByFolder:      catalogByFolder,
+		unreadableCatalogs:   unreadableCatalogs,
+		workspaceStamps:      workspaceStamps,
 		personFolders:        personFolders,
 		visOnlyIDs:           visOnlyIDs,
+		prot:                 prot,
 		provenanceIncomplete: provenanceIncomplete,
 		provenanceOnlineOnly: provenanceOnlineOnly,
 	}

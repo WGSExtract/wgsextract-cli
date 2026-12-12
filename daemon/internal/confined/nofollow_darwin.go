@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
+	"unsafe"
 
 	"github.com/ebitengine/purego"
 )
@@ -20,13 +22,12 @@ const (
 )
 
 var (
-	darwinLibOnce  sync.Once
-	darwinLibErr   error
-	darwinOpenat   func(dirfd int32, path string, flags int32, mode uint32) int32
-	darwinRenameat func(olddirfd int32, oldpath string, newdirfd int32, newpath string) int32
-	darwinUnlinkat func(dirfd int32, path string, flags int32) int32
-	darwinMkdirat  func(dirfd int32, path string, mode uint32) int32
-	darwinErrPtr   func() *int32
+	darwinLibOnce   sync.Once
+	darwinLibErr    error
+	darwinSymOpenat uintptr
+	darwinSymRename uintptr
+	darwinSymUnlink uintptr
+	darwinSymMkdir  uintptr
 )
 
 func initDarwinOpenat() error {
@@ -36,40 +37,79 @@ func initDarwinOpenat() error {
 			darwinLibErr = fmt.Errorf("dlopen libSystem.B.dylib: %w", err)
 			return
 		}
-		purego.RegisterLibFunc(&darwinOpenat, handle, "openat")
-		purego.RegisterLibFunc(&darwinRenameat, handle, "renameat")
-		purego.RegisterLibFunc(&darwinUnlinkat, handle, "unlinkat")
-		purego.RegisterLibFunc(&darwinMkdirat, handle, "mkdirat")
-		purego.RegisterLibFunc(&darwinErrPtr, handle, "__error")
+		syms := []struct {
+			name string
+			dst  *uintptr
+		}{
+			{"openat", &darwinSymOpenat},
+			{"renameat", &darwinSymRename},
+			{"unlinkat", &darwinSymUnlink},
+			{"mkdirat", &darwinSymMkdir},
+		}
+		for _, item := range syms {
+			sym, serr := purego.Dlsym(handle, item.name)
+			if serr != nil {
+				darwinLibErr = fmt.Errorf("dlsym %s: %w", item.name, serr)
+				return
+			}
+			*item.dst = sym
+		}
 	})
 	return darwinLibErr
 }
 
-func darwinErrno() error {
-	if darwinErrPtr == nil {
+// darwinSyscallErrno decodes the 32-bit errno captured on the calling OS thread inside
+// purego's syscallX assembly trampoline (sys_arm64.s / sys_amd64.s call __error() before
+// returning to Go, loading 64 bits from int *errno, so the low 32 bits are the exact errno).
+func darwinSyscallErrno(raw uintptr) error {
+	e := int32(uint32(raw))
+	if e <= 0 {
 		return syscall.EIO
 	}
-	p := darwinErrPtr()
-	if p == nil {
-		return syscall.EIO
-	}
-	return syscall.Errno(*p)
+	return syscall.Errno(e)
 }
 
 func openatDarwinMode(dirfd int, name string, flags int, mode uint32) (int, error) {
 	if err := initDarwinOpenat(); err != nil {
 		return -1, err
 	}
+	cpath, err := syscall.BytePtrFromString(name)
+	if err != nil {
+		return -1, err
+	}
 	for {
-		fd := darwinOpenat(int32(dirfd), name, int32(flags), mode)
+		var r1, rawErr uintptr
+		if runtime.GOARCH == "arm64" {
+			// Darwin arm64 ABI passes variadic arguments (mode_t in openat) on the stack at 0(RSP),
+			// NOT in X3. purego.SyscallN places argument 9 (a9) at 0(RSP) in sys_arm64.s.
+			r1, _, rawErr = purego.SyscallN(
+				darwinSymOpenat,
+				uintptr(int32(dirfd)),
+				uintptr(unsafe.Pointer(cpath)),
+				uintptr(int32(flags)),
+				0, 0, 0, 0, 0,
+				uintptr(mode),
+			)
+		} else {
+			// System V amd64 ABI passes the 4th integer argument (mode_t) in RCX (a4) with AL=0.
+			r1, _, rawErr = purego.SyscallN(
+				darwinSymOpenat,
+				uintptr(int32(dirfd)),
+				uintptr(unsafe.Pointer(cpath)),
+				uintptr(int32(flags)),
+				uintptr(mode),
+			)
+		}
+		runtime.KeepAlive(cpath)
+		fd := int32(r1)
 		if fd >= 0 {
 			return int(fd), nil
 		}
-		err := darwinErrno()
-		if errors.Is(err, syscall.EINTR) {
+		callErr := darwinSyscallErrno(rawErr)
+		if errors.Is(callErr, syscall.EINTR) {
 			continue
 		}
-		return -1, err
+		return -1, callErr
 	}
 }
 
@@ -81,16 +121,32 @@ func renameatDarwin(olddirfd int, oldname string, newdirfd int, newname string) 
 	if err := initDarwinOpenat(); err != nil {
 		return err
 	}
+	oldP, err := syscall.BytePtrFromString(oldname)
+	if err != nil {
+		return err
+	}
+	newP, err := syscall.BytePtrFromString(newname)
+	if err != nil {
+		return err
+	}
 	for {
-		rc := darwinRenameat(int32(olddirfd), oldname, int32(newdirfd), newname)
-		if rc == 0 {
+		r1, _, rawErr := purego.SyscallN(
+			darwinSymRename,
+			uintptr(int32(olddirfd)),
+			uintptr(unsafe.Pointer(oldP)),
+			uintptr(int32(newdirfd)),
+			uintptr(unsafe.Pointer(newP)),
+		)
+		runtime.KeepAlive(oldP)
+		runtime.KeepAlive(newP)
+		if int32(r1) == 0 {
 			return nil
 		}
-		err := darwinErrno()
-		if errors.Is(err, syscall.EINTR) {
+		callErr := darwinSyscallErrno(rawErr)
+		if errors.Is(callErr, syscall.EINTR) {
 			continue
 		}
-		return err
+		return callErr
 	}
 }
 
@@ -98,16 +154,26 @@ func unlinkatDarwin(dirfd int, name string, flags int32) error {
 	if err := initDarwinOpenat(); err != nil {
 		return err
 	}
+	cpath, err := syscall.BytePtrFromString(name)
+	if err != nil {
+		return err
+	}
 	for {
-		rc := darwinUnlinkat(int32(dirfd), name, flags)
-		if rc == 0 {
+		r1, _, rawErr := purego.SyscallN(
+			darwinSymUnlink,
+			uintptr(int32(dirfd)),
+			uintptr(unsafe.Pointer(cpath)),
+			uintptr(flags),
+		)
+		runtime.KeepAlive(cpath)
+		if int32(r1) == 0 {
 			return nil
 		}
-		err := darwinErrno()
-		if errors.Is(err, syscall.EINTR) {
+		callErr := darwinSyscallErrno(rawErr)
+		if errors.Is(callErr, syscall.EINTR) {
 			continue
 		}
-		return err
+		return callErr
 	}
 }
 
@@ -115,16 +181,26 @@ func mkdiratDarwin(dirfd int, name string, mode uint32) error {
 	if err := initDarwinOpenat(); err != nil {
 		return err
 	}
+	cpath, err := syscall.BytePtrFromString(name)
+	if err != nil {
+		return err
+	}
 	for {
-		rc := darwinMkdirat(int32(dirfd), name, mode)
-		if rc == 0 {
+		r1, _, rawErr := purego.SyscallN(
+			darwinSymMkdir,
+			uintptr(int32(dirfd)),
+			uintptr(unsafe.Pointer(cpath)),
+			uintptr(mode),
+		)
+		runtime.KeepAlive(cpath)
+		if int32(r1) == 0 {
 			return nil
 		}
-		err := darwinErrno()
-		if errors.Is(err, syscall.EINTR) {
+		callErr := darwinSyscallErrno(rawErr)
+		if errors.Is(callErr, syscall.EINTR) {
 			continue
 		}
-		return err
+		return callErr
 	}
 }
 
@@ -232,6 +308,28 @@ func metaFromStat(st *syscall.Stat_t) FileMeta {
 		IsSymlink:    kind == syscall.S_IFLNK,
 		IsOnlineOnly: isReg && (st.Flags&darwinSFDataless) != 0,
 	}
+}
+
+func createChildFileExclusiveNoFollow(parent *os.File, name string, perm os.FileMode) (*os.File, error) {
+	fd, err := openatDarwinMode(
+		int(parent.Fd()),
+		name,
+		syscall.O_WRONLY|syscall.O_CREAT|syscall.O_EXCL|syscall.O_NOFOLLOW|syscall.O_CLOEXEC,
+		uint32(perm&0o777),
+	)
+	if err != nil {
+		if errors.Is(err, syscall.EEXIST) {
+			return nil, os.ErrExist
+		}
+		if errors.Is(err, syscall.ELOOP) {
+			return nil, ErrSymlink
+		}
+		if errors.Is(err, syscall.ENOENT) {
+			return nil, os.ErrNotExist
+		}
+		return nil, err
+	}
+	return os.NewFile(uintptr(fd), filepath.Join(parent.Name(), name)), nil
 }
 
 func writeFileAtomicInDir(parent *os.File, name string, data []byte, perm os.FileMode) error {

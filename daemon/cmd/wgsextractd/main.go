@@ -341,9 +341,17 @@ func runServe(args []string) error {
 				regPath = filepath.Join(*appSupportDir, "server", "library.json")
 			}
 		}
+		if regPath == "" {
+			return errors.New("--native-library requires --library-registry, --workspace-dir, or --app-support-dir")
+		}
 		mgDir := strings.TrimSpace(*myGenomesDirFlag)
 		if mgDir == "" {
 			mgDir = readStringFromConfig(effectiveCfgPath, "mygenomes_library")
+		}
+		if mgDir != "" {
+			if err := jobs.ValidateAllowedRoots([]string{mgDir}); err != nil {
+				return fmt.Errorf("invalid --mygenomes-dir / mygenomes_library: %w", err)
+			}
 		}
 		nativeLibrarySvc = library.NewService(library.Options{
 			AllowedRoots:     nativeAllowed,

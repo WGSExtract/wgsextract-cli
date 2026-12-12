@@ -120,6 +120,28 @@ func metaFromStat(st *syscall.Stat_t) FileMeta {
 	}
 }
 
+func createChildFileExclusiveNoFollow(parent *os.File, name string, perm os.FileMode) (*os.File, error) {
+	fd, err := syscall.Openat(
+		int(parent.Fd()),
+		name,
+		syscall.O_WRONLY|syscall.O_CREAT|syscall.O_EXCL|syscall.O_NOFOLLOW|syscall.O_CLOEXEC,
+		uint32(perm&0o777),
+	)
+	if err != nil {
+		if errors.Is(err, syscall.EEXIST) {
+			return nil, os.ErrExist
+		}
+		if errors.Is(err, syscall.ELOOP) {
+			return nil, ErrSymlink
+		}
+		if errors.Is(err, syscall.ENOENT) {
+			return nil, os.ErrNotExist
+		}
+		return nil, err
+	}
+	return os.NewFile(uintptr(fd), filepath.Join(parent.Name(), name)), nil
+}
+
 func writeFileAtomicInDir(parent *os.File, name string, data []byte, perm os.FileMode) error {
 	dirFD := int(parent.Fd())
 	var tmpName string

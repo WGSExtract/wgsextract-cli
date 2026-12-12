@@ -44,6 +44,9 @@ func (s *Service) ListDisks(ctx context.Context, unspecified DiskReservation) (*
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	s.policyMu.RLock()
+	defer s.policyMu.RUnlock()
+
 	opts, _ := s.snapshotConfigWithGen()
 
 	disks := make([]LibraryDisk, 0, len(opts.AllowedRoots))
@@ -64,18 +67,20 @@ func (s *Service) ListDisks(ctx context.Context, unspecified DiskReservation) (*
 		}
 		seenRoots[root] = struct{}{}
 
-		// Verify the root exists as a real non-symlink local directory before probing disk usage.
+		// Verify the root exists as a real non-symlink local directory and keep the pinned
+		// handle open while probing disk usage so a concurrent replacement cannot redirect the probe.
 		dirFD, err := confined.OpenDirNoFollow(root)
 		if err != nil {
 			continue
 		}
 		meta, merr := confined.FileHandleMeta(dirFD)
-		_ = dirFD.Close()
 		if merr != nil || !meta.IsDir {
+			_ = dirFD.Close()
 			continue
 		}
 
-		usage, uerr := lookup.usage(filepath.Clean(root), meta)
+		usage, uerr := lookup.usage(dirFD, filepath.Clean(root), meta)
+		_ = dirFD.Close()
 		if uerr != nil || usage.VolumeKey == "" {
 			continue
 		}

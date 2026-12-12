@@ -78,9 +78,9 @@ func unescapeMountInfoField(s string) string {
 	return r.Replace(s)
 }
 
-func (l *platformVolumeLookup) usage(path string, meta confined.FileMeta) (volumeUsage, error) {
+func (l *platformVolumeLookup) usage(dirFD *os.File, path string, meta confined.FileMeta) (volumeUsage, error) {
 	var st syscall.Statfs_t
-	if err := syscall.Statfs(path, &st); err != nil {
+	if err := syscall.Fstatfs(int(dirFD.Fd()), &st); err != nil {
 		return volumeUsage{}, err
 	}
 	bsize := uint64(st.Bsize)

@@ -4,8 +4,10 @@ package confined
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -144,5 +146,81 @@ func TestWriteFileAtomicInDirAndUnlinkChildNoFollow(t *testing.T) {
 	}
 	if err := RemoveDirChildNoFollow(parentFD, "sub"); err != nil {
 		t.Fatalf("RemoveDirChildNoFollow: %v", err)
+	}
+}
+
+func TestCreateChildFileExclusiveNoFollowInitialModeAndConcurrentErrors(t *testing.T) {
+	dir := t.TempDir()
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = real
+	}
+	parentFD, err := OpenDirNoFollow(dir)
+	if err != nil {
+		t.Fatalf("OpenDirNoFollow: %v", err)
+	}
+	defer parentFD.Close()
+
+	// CreateChildFileExclusiveNoFollow does NOT call Chmod, so checking Lstat directly
+	// verifies initial creation permissions (0600, no group/other bits) on Linux and Darwin arm64/amd64.
+	f, err := CreateChildFileExclusiveNoFollow(parentFD, "private-at-creation.lock", 0o600)
+	if err != nil {
+		t.Fatalf("CreateChildFileExclusiveNoFollow: %v", err)
+	}
+	info, err := os.Lstat(filepath.Join(dir, "private-at-creation.lock"))
+	_ = f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := info.Mode().Perm(); perm&0o077 != 0 || perm&0o600 != 0o600 {
+		t.Fatalf("expected private 0600 initial creation mode (no group/other bits), got %04o", perm)
+	}
+
+	// Duplicate creation must return os.ErrExist.
+	if f2, err := CreateChildFileExclusiveNoFollow(parentFD, "private-at-creation.lock", 0o600); !errors.Is(err, os.ErrExist) {
+		if f2 != nil {
+			_ = f2.Close()
+		}
+		t.Fatalf("expected os.ErrExist on duplicate exclusive create, got: %v", err)
+	}
+
+	// Existing symlink must return os.ErrExist (O_CREAT|O_EXCL|O_NOFOLLOW).
+	if err := os.Symlink(filepath.Join(dir, "nonexistent"), filepath.Join(dir, "dangling.lock")); err != nil {
+		t.Fatal(err)
+	}
+	if f3, err := CreateChildFileExclusiveNoFollow(parentFD, "dangling.lock", 0o600); !errors.Is(err, os.ErrExist) && !errors.Is(err, ErrSymlink) {
+		if f3 != nil {
+			_ = f3.Close()
+		}
+		t.Fatalf("expected os.ErrExist/ErrSymlink on dangling symlink create, got: %v", err)
+	}
+
+	// Concurrent error-returning operations must always retrieve accurate thread-local errno.
+	var wg sync.WaitGroup
+	errCh := make(chan error, 16)
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; i < 50; i++ {
+				missing := fmt.Sprintf("missing-%d-%d", id, i)
+				if err := UnlinkChildNoFollow(parentFD, missing); !errors.Is(err, os.ErrNotExist) {
+					errCh <- fmt.Errorf("UnlinkChildNoFollow(%s): want ErrNotExist, got %v", missing, err)
+					return
+				}
+				if _, err := CreateChildFileExclusiveNoFollow(parentFD, "private-at-creation.lock", 0o600); !errors.Is(err, os.ErrExist) {
+					errCh <- fmt.Errorf("CreateChildFileExclusiveNoFollow dup: want ErrExist, got %v", err)
+					return
+				}
+				if _, err := OpenChildDirNoFollow(parentFD, "dangling.lock"); !errors.Is(err, ErrSymlink) && !errors.Is(err, os.ErrNotExist) {
+					errCh <- fmt.Errorf("OpenChildDirNoFollow symlink: want ErrSymlink, got %v", err)
+					return
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+	close(errCh)
+	for e := range errCh {
+		t.Fatal(e)
 	}
 }

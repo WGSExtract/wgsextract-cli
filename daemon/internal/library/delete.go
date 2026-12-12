@@ -167,20 +167,18 @@ func openDirPartsNoFollow(root string, parts []string) (*os.File, error) {
 }
 
 // UnlinkVerifiedFile performs the #2654 simplified direct verified unlink:
-// verifies containment in normRoots, opens a pinned no-symlink parent directory handle,
-// re-checks regular non-symlink type and exact FileStamp, and unlinks directly without
-// quarantine staging.
+// derives containment root and relative parts from target.Path against normRoots,
+// opens a pinned no-symlink parent directory handle, re-checks regular non-symlink type
+// and exact FileStamp, and unlinks directly without quarantine staging.
 func UnlinkVerifiedFile(target VerifiedFile, normRoots []string, expectedStamp *FileStamp) error {
-	if _, _, ok := findAllowedRootForPath(normRoots, target.Path); !ok {
+	root, parts, ok := findAllowedRootForPath(normRoots, target.Path)
+	if !ok || len(parts) == 0 {
 		return errPathNotAllowed("Refusing to delete a file outside allowed folders.")
 	}
-	if len(target.Parts) == 0 {
-		return errPathNotAllowed("Refusing to delete a file outside allowed folders.")
-	}
-	folderParts := target.Parts[:len(target.Parts)-1]
-	name := target.Parts[len(target.Parts)-1]
+	folderParts := parts[:len(parts)-1]
+	name := parts[len(parts)-1]
 
-	parentFD, err := openDirPartsNoFollow(target.Root, folderParts)
+	parentFD, err := openDirPartsNoFollow(root, folderParts)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return errLibraryChanged("The file changed before deletion. Refresh and review it again.")
@@ -251,7 +249,7 @@ func formatIndexCandidates(filePath string) []string {
 	return out
 }
 
-func protectedIndexKeys(retainedPaths []string) map[string]struct{} {
+func protectedIndexKeys(retainedPaths []string, prot *catalogProtectionIndex) map[string]struct{} {
 	protected := make(map[string]struct{}, len(retainedPaths)*2)
 	for _, p := range retainedPaths {
 		if p == "" {
@@ -262,12 +260,25 @@ func protectedIndexKeys(retainedPaths []string) map[string]struct{} {
 			protected[PathKey(cand)] = struct{}{}
 		}
 	}
+	if prot != nil {
+		for k := range prot.labPathKeys {
+			protected[k] = struct{}{}
+		}
+		for k := range prot.excludedPathKeys {
+			protected[k] = struct{}{}
+		}
+	}
 	return protected
 }
 
-type dirOwnerCache map[string]map[string]map[string]struct{} // dirPath -> sidecarKey -> ownerKeys (nil value means unreadable)
+type diskOwnerRef struct {
+	key string
+	id  FileIdentity
+}
 
-func dirSidecarOwners(root string, dirParts []string, dirPath string, cache dirOwnerCache) (map[string]map[string]struct{}, bool) {
+type dirOwnerCache map[string]map[string][]diskOwnerRef // dirPath -> sidecarKey -> owners (nil value means unreadable)
+
+func dirSidecarOwners(root string, dirParts []string, dirPath string, cache dirOwnerCache) (map[string][]diskOwnerRef, bool) {
 	if existing, ok := cache[dirPath]; ok {
 		return existing, existing != nil
 	}
@@ -278,7 +289,7 @@ func dirSidecarOwners(root string, dirParts []string, dirPath string, cache dirO
 	}
 	defer parentFD.Close()
 
-	ownersBySidecar := make(map[string]map[string]struct{})
+	ownersBySidecar := make(map[string][]diskOwnerRef)
 	for {
 		names, rerr := parentFD.Readdirnames(readDirBatchSize)
 		for _, name := range names {
@@ -288,26 +299,24 @@ func dirSidecarOwners(root string, dirParts []string, dirPath string, cache dirO
 				continue
 			}
 			meta, serr := confined.StatChildNoFollow(parentFD, name)
-			ownerKey := ""
+			var owner diskOwnerRef
 			if serr != nil {
 				if errors.Is(serr, os.ErrNotExist) {
 					continue
 				}
-				// Unreadable sibling fails closed with empty ownerKey (never in deletingKeys).
+				// Unreadable sibling fails closed with empty owner key/id (never in deletingKeys).
 			} else {
 				if meta.IsDir {
 					continue
 				}
-				ownerKey = PathKey(sibling)
+				owner = diskOwnerRef{
+					key: PathKey(sibling),
+					id:  FileIdentity{Dev: meta.Dev, Ino: meta.Ino},
+				}
 			}
 			for _, cand := range cands {
 				ck := PathKey(cand)
-				set, ok := ownersBySidecar[ck]
-				if !ok {
-					set = make(map[string]struct{})
-					ownersBySidecar[ck] = set
-				}
-				set[ownerKey] = struct{}{}
+				ownersBySidecar[ck] = append(ownersBySidecar[ck], owner)
 			}
 		}
 		if errors.Is(rerr, io.EOF) {
@@ -322,19 +331,34 @@ func dirSidecarOwners(root string, dirParts []string, dirPath string, cache dirO
 	return ownersBySidecar, true
 }
 
-func hasOtherDiskOwner(cand VerifiedFile, deletingKeys map[string]struct{}, cache dirOwnerCache) bool {
+func hasOtherDiskOwner(
+	cand VerifiedFile,
+	deletingKeys map[string]struct{},
+	deletingIDs map[FileIdentity]struct{},
+	cache dirOwnerCache,
+) bool {
 	ownersBySidecar, ok := dirSidecarOwners(cand.Root, cand.Parts[:len(cand.Parts)-1], filepath.Dir(cand.Path), cache)
 	if !ok {
 		return true // Fail closed if directory cannot be inspected.
 	}
 	candKey := PathKey(cand.Path)
+	candID := fileIdentityFromStamp(cand.Stamp)
 	owners := ownersBySidecar[candKey]
-	for ownerKey := range owners {
-		if ownerKey != candKey {
-			if _, deleting := deletingKeys[ownerKey]; !deleting {
-				return true
+	for _, owner := range owners {
+		if owner.key == candKey || (candID.Valid() && owner.id.Valid() && owner.id == candID) {
+			continue
+		}
+		if owner.key != "" {
+			if _, deleting := deletingKeys[owner.key]; deleting {
+				continue
 			}
 		}
+		if owner.id.Valid() {
+			if _, deleting := deletingIDs[owner.id]; deleting {
+				continue
+			}
+		}
+		return true
 	}
 	return false
 }
@@ -343,19 +367,35 @@ func verifiedIndexes(
 	filePath string,
 	normRoots []string,
 	protectedKeys map[string]struct{},
+	protectedIDs map[FileIdentity]struct{},
 	deletingKeys map[string]struct{},
+	deletingIDs map[FileIdentity]struct{},
+	regOrigins map[string]Origin,
+	prot *catalogProtectionIndex,
 	cache dirOwnerCache,
 ) []VerifiedFile {
 	var out []VerifiedFile
 	for _, cand := range formatIndexCandidates(filePath) {
-		if _, prot := protectedKeys[PathKey(cand)]; prot {
+		if _, isProt := protectedKeys[PathKey(cand)]; isProt {
 			continue
 		}
 		vf, err := VerifyRegularFileInRoots(cand, normRoots)
 		if err != nil {
 			continue
 		}
-		if hasOtherDiskOwner(vf, deletingKeys, cache) {
+		vfID := fileIdentityFromStamp(vf.Stamp)
+		if vfID.Valid() {
+			if _, isProt := protectedIDs[vfID]; isProt {
+				continue
+			}
+		}
+		if prot.isProtectedLab(vf.Path, vfID) {
+			continue
+		}
+		if regOrigins != nil && regOrigins[PathID(vf.Path)] == OriginLab {
+			continue
+		}
+		if hasOtherDiskOwner(vf, deletingKeys, deletingIDs, cache) {
 			continue
 		}
 		out = append(out, vf)
@@ -367,7 +407,10 @@ func verifiedIndexes(
 func removableOutputsPlan(
 	files []LibraryFile,
 	locations map[string]string,
+	stamps map[string]FileStamp,
 	normRoots []string,
+	regOrigins map[string]Origin,
+	prot *catalogProtectionIndex,
 ) ([]LibraryRemovableFile, map[string][]sidecarStamp) {
 	genIDs := make(map[string]struct{})
 	for _, f := range files {
@@ -377,14 +420,24 @@ func removableOutputsPlan(
 	}
 	retained := make([]string, 0, len(locations))
 	deletingKeys := make(map[string]struct{}, len(genIDs))
+	deletingIDs := make(map[FileIdentity]struct{}, len(genIDs))
+	protectedIDs := make(map[FileIdentity]struct{}, len(locations))
 	for fid, loc := range locations {
+		st, hasSt := stamps[fid]
+		id := fileIdentityFromStamp(st)
 		if _, isGen := genIDs[fid]; isGen {
 			deletingKeys[PathKey(loc)] = struct{}{}
+			if hasSt && id.Valid() {
+				deletingIDs[id] = struct{}{}
+			}
 		} else {
 			retained = append(retained, loc)
+			if hasSt && id.Valid() {
+				protectedIDs[id] = struct{}{}
+			}
 		}
 	}
-	protected := protectedIndexKeys(retained)
+	protected := protectedIndexKeys(retained, prot)
 	cache := make(dirOwnerCache)
 
 	items := make([]LibraryRemovableFile, 0, len(genIDs))
@@ -401,7 +454,10 @@ func removableOutputsPlan(
 		if err != nil {
 			continue
 		}
-		sidecars := verifiedIndexes(loc, normRoots, protected, deletingKeys, cache)
+		if prot.isProtectedLab(vf.Path, fileIdentityFromStamp(vf.Stamp)) {
+			continue
+		}
+		sidecars := verifiedIndexes(loc, normRoots, protected, protectedIDs, deletingKeys, deletingIDs, regOrigins, prot, cache)
 		scList := make([]sidecarStamp, len(sidecars))
 		idxPaths := make([]string, len(sidecars))
 		for i, sc := range sidecars {
@@ -446,6 +502,8 @@ func (s *Service) PreviewRemovableOutputs(ctx context.Context, personID string) 
 	if !personIDRe.MatchString(personID) {
 		return nil, errNotFound("This person is no longer available.")
 	}
+	s.policyMu.RLock()
+	defer s.policyMu.RUnlock()
 	s.scanMu.Lock()
 	defer s.scanMu.Unlock()
 
@@ -457,7 +515,7 @@ func (s *Service) PreviewRemovableOutputs(ctx context.Context, personID string) 
 	if person == nil {
 		return nil, errNotFound("This person is no longer available.")
 	}
-	items, sidecarStamps := removableOutputsPlan(person.Files, inv.locations, inv.normRoots)
+	items, sidecarStamps := removableOutputsPlan(person.Files, inv.locations, inv.stamps, inv.normRoots, inv.reg.Origins, inv.prot)
 	blocker := destructiveRemovalBlocker(inv.lib.Truncated, inv.provenanceIncomplete, inv.provenanceOnlineOnly)
 	return &LibraryRemovableOutputs{
 		Version:            computeRemovableOutputsVersion(inv.lib.Version, personID, sidecarStamps),
@@ -469,6 +527,9 @@ func (s *Service) PreviewRemovableOutputs(ctx context.Context, personID string) 
 // DeleteOutputs implements POST /v1/library/outputs/delete:
 // desktop-only direct verified deletion of generated outputs with optimistic concurrency,
 // lab-file protection, symlink/out-of-scope refusal, and immediate cache invalidation.
+// When PersonID and a PreviewRemovableOutputs plan token are supplied, reviewed sidecar
+// indexes bound by that token are verified and unlinked; when only the ordinary library
+// version is supplied, unreviewed sidecars are left untouched.
 func (s *Service) DeleteOutputs(ctx context.Context, req DeleteOutputsRequest) (*DeleteOutputsResult, error) {
 	if !validLibraryVersion(req.Version) {
 		return nil, errUsage("Expected a library version and confirmed file IDs.")
@@ -483,6 +544,8 @@ func (s *Service) DeleteOutputs(ctx context.Context, req DeleteOutputsRequest) (
 		return nil, errNotFound("This person is no longer available.")
 	}
 
+	s.policyMu.RLock()
+	defer s.policyMu.RUnlock()
 	s.scanMu.Lock()
 	defer s.scanMu.Unlock()
 
@@ -497,26 +560,49 @@ func (s *Service) DeleteOutputs(ctx context.Context, req DeleteOutputsRequest) (
 	if err != nil {
 		return nil, err
 	}
+	if !inv.opts.AllowDestructive {
+		return nil, errDestructiveDisabled()
+	}
+	if stateDirInRoots(inv.opts.RegistryPath, inv.scanRoots) {
+		return nil, errLibraryReadOnly("Library edits need state outside the genome folders.")
+	}
 	if blocker := destructiveRemovalBlocker(inv.lib.Truncated, inv.provenanceIncomplete, inv.provenanceOnlineOnly); blocker != nil {
 		return nil, blocker
 	}
-	if req.Version != inv.lib.Version {
-		return nil, errLibraryChanged("")
-	}
 
-	// Build candidate file map (scoped to PersonID if provided, else all listed files).
+	// Build candidate file map (scoped to PersonID if provided, else all listed files)
+	// and verify whether req.Version is a sidecar-binding plan token or ordinary library version.
 	candidateFiles := make(map[string]LibraryFile)
 	ownerByFID := make(map[string]string)
+	var expectedSidecars map[string][]sidecarStamp
+	deleteSidecars := false
 	if req.PersonID != "" {
 		person := findPerson(inv.lib, req.PersonID)
 		if person == nil {
-			return nil, errNotFound("This person is no longer available.")
+			if req.Version == inv.lib.Version {
+				return nil, errNotFound("This person is no longer available.")
+			}
+			return nil, errLibraryChanged("")
+		}
+		_, sidecarStamps := removableOutputsPlan(person.Files, inv.locations, inv.stamps, inv.normRoots, inv.reg.Origins, inv.prot)
+		previewVersion := computeRemovableOutputsVersion(inv.lib.Version, req.PersonID, sidecarStamps)
+		switch req.Version {
+		case previewVersion:
+			deleteSidecars = true
+			expectedSidecars = sidecarStamps
+		case inv.lib.Version:
+			deleteSidecars = false
+		default:
+			return nil, errLibraryChanged("")
 		}
 		for _, f := range person.Files {
 			candidateFiles[f.ID] = f
 			ownerByFID[f.ID] = person.ID
 		}
 	} else {
+		if req.Version != inv.lib.Version {
+			return nil, errLibraryChanged("")
+		}
 		for _, p := range inv.lib.People {
 			for _, f := range p.Files {
 				candidateFiles[f.ID] = f
@@ -534,8 +620,11 @@ func (s *Service) DeleteOutputs(ctx context.Context, req DeleteOutputsRequest) (
 		inv.locations,
 		inv.stamps,
 		inv.normRoots,
+		inv.reg.Origins,
+		inv.prot,
 		inv.opts.AllowDestructive,
-		nil,
+		deleteSidecars,
+		expectedSidecars,
 		req.FileStamps,
 	)
 	if err != nil {
@@ -561,8 +650,9 @@ func (s *Service) DeleteOutputs(ctx context.Context, req DeleteOutputsRequest) (
 		dropFileFromAllRegistryPrimaries(fid, inv.reg)
 	}
 	if inv.opts.RegistryPath != "" {
+		inv.reg.Registration = nil
 		inv.reg.Revision = newHexToken16()
-		if werr := WriteRegistryFileConfined(ctx, inv.opts.RegistryPath, inv.reg, inv.isOnlineOnly); werr != nil {
+		if _, werr := WriteRegistryFileConfined(ctx, inv.opts.RegistryPath, inv.reg, inv.regStamp, inv.regLoadedRevision, inv.isOnlineOnly); werr != nil {
 			s.cache.invalidate()
 			return nil, werr
 		}
@@ -586,7 +676,10 @@ func deleteVerifiedOutputsLocked(
 	locations map[string]string,
 	stamps map[string]FileStamp,
 	normRoots []string,
+	regOrigins map[string]Origin,
+	prot *catalogProtectionIndex,
 	allowDestructive bool,
+	deleteSidecars bool,
 	expectedSidecars map[string][]sidecarStamp,
 	explicitStamps map[string][5]int64,
 ) ([]string, error) {
@@ -600,14 +693,24 @@ func deleteVerifiedOutputsLocked(
 	}
 	retained := make([]string, 0, len(locations))
 	deletingKeys := make(map[string]struct{}, len(fileIDs))
+	deletingIDs := make(map[FileIdentity]struct{}, len(fileIDs))
+	protectedIDs := make(map[FileIdentity]struct{}, len(locations))
 	for fid, loc := range locations {
+		st, hasSt := stamps[fid]
+		id := fileIdentityFromStamp(st)
 		if _, deleting := deleteSet[fid]; deleting {
 			deletingKeys[PathKey(loc)] = struct{}{}
+			if hasSt && id.Valid() {
+				deletingIDs[id] = struct{}{}
+			}
 		} else {
 			retained = append(retained, loc)
+			if hasSt && id.Valid() {
+				protectedIDs[id] = struct{}{}
+			}
 		}
 	}
-	protected := protectedIndexKeys(retained)
+	protected := protectedIndexKeys(retained, prot)
 	ownerCache := make(dirOwnerCache)
 
 	type plannedTarget struct {
@@ -646,6 +749,9 @@ func deleteVerifiedOutputsLocked(
 		if err != nil {
 			return nil, err
 		}
+		if prot.isProtectedLab(verified.Path, fileIdentityFromStamp(verified.Stamp)) {
+			return nil, errLabFileProtected(f.Name)
+		}
 		expected, hasStamp := stamps[fid]
 		if !hasStamp || verified.Stamp.PythonTuple() != expected.PythonTuple() {
 			return nil, errLibraryChanged("The file changed before deletion. Refresh and review it again.")
@@ -659,11 +765,15 @@ func deleteVerifiedOutputsLocked(
 			return nil, err
 		}
 
-		sidecars := verifiedIndexes(loc, normRoots, protected, deletingKeys, ownerCache)
+		if !deleteSidecars {
+			continue
+		}
+
+		sidecars := verifiedIndexes(loc, normRoots, protected, protectedIDs, deletingKeys, deletingIDs, regOrigins, prot, ownerCache)
 		if expectedSidecars != nil {
 			var filteredExp []sidecarStamp
 			for _, sc := range expectedSidecars[fid] {
-				if _, prot := protected[PathKey(sc.Path)]; !prot {
+				if _, isProt := protected[PathKey(sc.Path)]; !isProt && !prot.isProtectedLab(sc.Path, fileIdentityFromStamp(sc.Stamp)) {
 					filteredExp = append(filteredExp, sc)
 				}
 			}
@@ -731,7 +841,7 @@ func syncDeletedOutputCatalogs(ctx context.Context, personID string, deletedPath
 	}
 
 	for _, folder := range folders {
-		if !isDirInAllowedRoots(folder, inv.normRoots) {
+		if !isAuthorizedCatalogDir(folder, inv.normRoots, inv.normMG) {
 			continue
 		}
 		ov, ok := inv.catalogByFolder[folder]
@@ -743,6 +853,10 @@ func syncDeletedOutputCatalogs(ctx context.Context, personID string, deletedPath
 			_ = WriteGenomeConfigConfined(ctx, ov, inv.isOnlineOnly)
 		}
 	}
+}
+
+func isAuthorizedCatalogDir(dirPath string, normRoots []string, normMG string) bool {
+	return isDirInAllowedRoots(dirPath, effectiveScanRoots(normRoots, normMG))
 }
 
 func isDirInAllowedRoots(dirPath string, normRoots []string) bool {

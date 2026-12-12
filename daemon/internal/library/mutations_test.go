@@ -368,10 +368,11 @@ origin = "generated"
 		t.Fatalf("unexpected removable preview: %+v", preview)
 	}
 
-	// 4. Direct verified output deletion unlinks generated VCF + .tbi with NO quarantine directory!
+	// 4. Direct verified output deletion with reviewed preview token unlinks generated VCF + .tbi with NO quarantine directory!
 	delRes, err := svc.DeleteOutputs(ctx, DeleteOutputsRequest{
-		Version:   snap.Version,
+		Version:   preview.Version,
 		Confirmed: true,
+		PersonID:  aliceID,
 		FileIDs:   []string{genID},
 	})
 	if err != nil {

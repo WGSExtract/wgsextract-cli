@@ -322,6 +322,22 @@ func randomTempChildName() (string, error) {
 	return ".wgse-tmp-" + hex.EncodeToString(b[:]), nil
 }
 
+// CreateChildFileExclusiveNoFollow atomically creates a new private regular file inside parent
+// with O_CREAT|O_EXCL|O_NOFOLLOW semantics, failing with os.ErrExist if any entry (including a
+// symlink) already exists at name. The initial creation permissions are set directly at open time.
+func CreateChildFileExclusiveNoFollow(parent *os.File, name string, perm os.FileMode) (*os.File, error) {
+	if parent == nil {
+		return nil, ErrOutsideRoot
+	}
+	if err := validateSingleName(name); err != nil {
+		return nil, err
+	}
+	if perm == 0 {
+		perm = 0o600
+	}
+	return createChildFileExclusiveNoFollow(parent, name, perm)
+}
+
 // WriteFileAtomicInDir writes data to a unique temporary file inside parent with mode perm
 // (defaulting to 0600), fsyncs the temp file, verifies target name is absent or a local
 // regular non-symlink file, and atomically renames it into place inside parent.

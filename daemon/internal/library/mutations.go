@@ -496,10 +496,47 @@ func dropFileFromAllRegistryPrimaries(fileID string, reg *RegistryFile) {
 	}
 }
 
-func (s *Service) commitRegistryAndRescanLocked(ctx context.Context, inv *mutationInventory) (string, error) {
-	if inv.opts.RegistryPath != "" {
+func requireWritableCatalog(inv *mutationInventory, folder string, ov *MyGenomesEntry, action string) error {
+	if folder != "" {
+		if online, unreadable := inv.unreadableCatalogs[folder]; unreadable {
+			if online {
+				return errOnlineOnly(fmt.Sprintf("%s in %s is online-only; make it available offline before %s.", GenomeConfigFileName, folder, action))
+			}
+			return errConflict(fmt.Sprintf("This person's %s is unreadable; fix it before %s.", GenomeConfigFileName, action))
+		}
+	}
+	if ov != nil {
+		if ov.ConfigOnlineOnly {
+			return errOnlineOnly(fmt.Sprintf("%s in %s is online-only; make it available offline before %s.", GenomeConfigFileName, ov.Folder, action))
+		}
+		if ov.Malformed {
+			return errConflict(fmt.Sprintf("This person's %s is unreadable; fix it before %s.", GenomeConfigFileName, action))
+		}
+	}
+	return nil
+}
+
+func checkEnclosingUnreadableCatalogs(inv *mutationInventory, loc, action string) error {
+	for folder, online := range inv.unreadableCatalogs {
+		if isPathWithinRoot(loc, folder) && loc != folder {
+			if online {
+				return errOnlineOnly(fmt.Sprintf("%s in %s is online-only; make it available offline before %s.", GenomeConfigFileName, folder, action))
+			}
+			return errConflict(fmt.Sprintf("This person's %s is unreadable; fix it before %s.", GenomeConfigFileName, action))
+		}
+	}
+	return nil
+}
+
+func (s *Service) commitRegistryAndRescanLocked(ctx context.Context, inv *mutationInventory, requireRegistry bool) (string, error) {
+	if strings.TrimSpace(inv.opts.RegistryPath) == "" {
+		if requireRegistry {
+			return "", errLibraryReadOnly("Library edits require a configured library state path.")
+		}
+	} else {
+		inv.reg.Registration = nil
 		inv.reg.Revision = newHexToken16()
-		if err := WriteRegistryFileConfined(ctx, inv.opts.RegistryPath, inv.reg, inv.isOnlineOnly); err != nil {
+		if _, err := WriteRegistryFileConfined(ctx, inv.opts.RegistryPath, inv.reg, inv.regStamp, inv.regLoadedRevision, inv.isOnlineOnly); err != nil {
 			s.cache.invalidate()
 			return "", err
 		}
@@ -522,6 +559,8 @@ func (s *Service) CreatePerson(ctx context.Context, req CreatePersonRequest) (*L
 		return nil, err
 	}
 
+	s.policyMu.RLock()
+	defer s.policyMu.RUnlock()
 	s.scanMu.Lock()
 	defer s.scanMu.Unlock()
 
@@ -532,6 +571,9 @@ func (s *Service) CreatePerson(ctx context.Context, req CreatePersonRequest) (*L
 	if err != nil {
 		return nil, err
 	}
+	if stateDirInRoots(inv.opts.RegistryPath, inv.scanRoots) {
+		return nil, errLibraryReadOnly("Library edits need state outside the genome folders.")
+	}
 	if req.Version != inv.lib.Version {
 		return nil, errLibraryChanged("")
 	}
@@ -541,7 +583,7 @@ func (s *Service) CreatePerson(ctx context.Context, req CreatePersonRequest) (*L
 		if cerr != nil {
 			return nil, cerr
 		}
-		newVersion, verr := s.commitRegistryAndRescanLocked(ctx, inv)
+		newVersion, verr := s.commitRegistryAndRescanLocked(ctx, inv, false)
 		if verr != nil {
 			return nil, verr
 		}
@@ -551,6 +593,9 @@ func (s *Service) CreatePerson(ctx context.Context, req CreatePersonRequest) (*L
 		}, nil
 	}
 
+	if strings.TrimSpace(inv.opts.RegistryPath) == "" {
+		return nil, errLibraryReadOnly("Library edits require a configured library state path.")
+	}
 	if len(inv.reg.People) >= MaxRegistryRecords {
 		return nil, errEditLimit()
 	}
@@ -561,7 +606,7 @@ func (s *Service) CreatePerson(ctx context.Context, req CreatePersonRequest) (*L
 		Relationship: rel,
 		Created:      true,
 	}
-	newVersion, verr := s.commitRegistryAndRescanLocked(ctx, inv)
+	newVersion, verr := s.commitRegistryAndRescanLocked(ctx, inv, true)
 	if verr != nil {
 		return nil, verr
 	}
@@ -586,6 +631,8 @@ func (s *Service) EditPerson(ctx context.Context, personID string, req EditPerso
 		return nil, err
 	}
 
+	s.policyMu.RLock()
+	defer s.policyMu.RUnlock()
 	s.scanMu.Lock()
 	defer s.scanMu.Unlock()
 
@@ -596,6 +643,9 @@ func (s *Service) EditPerson(ctx context.Context, personID string, req EditPerso
 	if err != nil {
 		return nil, err
 	}
+	if stateDirInRoots(inv.opts.RegistryPath, inv.scanRoots) {
+		return nil, errLibraryReadOnly("Library edits need state outside the genome folders.")
+	}
 	if req.Version != inv.lib.Version {
 		return nil, errLibraryChanged("")
 	}
@@ -604,10 +654,14 @@ func (s *Service) EditPerson(ctx context.Context, personID string, req EditPerso
 		return nil, errNotFound("This person is no longer available.")
 	}
 
-	// If this person corresponds to a My Genomes catalog folder inside allowed roots or MyGenomesRoot, update it directly.
+	// If this person corresponds to a My Genomes catalog folder, verify it is readable before mutating.
 	var catalogEntry *MyGenomesEntry
 	if pair, ok := inv.personFolders[personID]; ok && pair[0] != "" {
-		if ov, exists := inv.catalogByFolder[pair[0]]; exists && ov != nil {
+		ov := inv.catalogByFolder[pair[0]]
+		if err := requireWritableCatalog(inv, pair[0], ov, "updating this person"); err != nil {
+			return nil, err
+		}
+		if ov != nil {
 			catalogEntry = ov
 		}
 	}
@@ -644,13 +698,16 @@ func (s *Service) EditPerson(ctx context.Context, personID string, req EditPerso
 				inv.reg.People[personID] = edit
 			}
 		}
-		newVersion, verr := s.commitRegistryAndRescanLocked(ctx, inv)
+		newVersion, verr := s.commitRegistryAndRescanLocked(ctx, inv, false)
 		if verr != nil {
 			return nil, verr
 		}
 		return &LibraryRevision{Version: newVersion}, nil
 	}
 
+	if strings.TrimSpace(inv.opts.RegistryPath) == "" {
+		return nil, errLibraryReadOnly("Library edits require a configured library state path.")
+	}
 	if _, exists := inv.reg.People[personID]; !exists && len(inv.reg.People) >= MaxRegistryRecords {
 		return nil, errEditLimit()
 	}
@@ -667,7 +724,7 @@ func (s *Service) EditPerson(ctx context.Context, personID string, req EditPerso
 	}
 	inv.reg.People[personID] = edit
 
-	newVersion, verr := s.commitRegistryAndRescanLocked(ctx, inv)
+	newVersion, verr := s.commitRegistryAndRescanLocked(ctx, inv, true)
 	if verr != nil {
 		return nil, verr
 	}
@@ -693,6 +750,8 @@ func (s *Service) RemovePerson(ctx context.Context, personID string, req RemoveP
 		return nil, errUsage("delete_file_ids requires delete_outputs to be true.")
 	}
 
+	s.policyMu.RLock()
+	defer s.policyMu.RUnlock()
 	s.scanMu.Lock()
 	defer s.scanMu.Unlock()
 
@@ -706,6 +765,12 @@ func (s *Service) RemovePerson(ctx context.Context, personID string, req RemoveP
 	inv, err := s.scanForMutationLocked(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if req.DeleteOutputs && !inv.opts.AllowDestructive {
+		return nil, errDestructiveDisabled()
+	}
+	if stateDirInRoots(inv.opts.RegistryPath, inv.scanRoots) {
+		return nil, errLibraryReadOnly("Library edits need state outside the genome folders.")
 	}
 
 	var person *LibraryPerson
@@ -721,7 +786,7 @@ func (s *Service) RemovePerson(ctx context.Context, personID string, req RemoveP
 			}
 			return nil, errLibraryChanged("")
 		}
-		_, sidecarStamps = removableOutputsPlan(person.Files, inv.locations, inv.normRoots)
+		_, sidecarStamps = removableOutputsPlan(person.Files, inv.locations, inv.stamps, inv.normRoots, inv.reg.Origins, inv.prot)
 		expectedVersion := computeRemovableOutputsVersion(inv.lib.Version, personID, sidecarStamps)
 		if req.Version != expectedVersion {
 			return nil, errLibraryChanged("")
@@ -734,6 +799,19 @@ func (s *Service) RemovePerson(ctx context.Context, personID string, req RemoveP
 		if person == nil {
 			return nil, errNotFound("This person is no longer available.")
 		}
+	}
+
+	// Pre-validate catalog readability and persistence backing BEFORE deleting outputs or mutating state.
+	var personCatalog *MyGenomesEntry
+	if pair, ok := inv.personFolders[personID]; ok && pair[0] != "" {
+		ov := inv.catalogByFolder[pair[0]]
+		if err := requireWritableCatalog(inv, pair[0], ov, "removing this person"); err != nil {
+			return nil, err
+		}
+		personCatalog = ov
+	}
+	if personCatalog == nil && strings.TrimSpace(inv.opts.RegistryPath) == "" {
+		return nil, errLibraryReadOnly("Library edits require a configured library state path.")
 	}
 
 	if _, exists := inv.reg.People[personID]; !exists && len(inv.reg.People) >= MaxRegistryRecords {
@@ -752,7 +830,10 @@ func (s *Service) RemovePerson(ctx context.Context, personID string, req RemoveP
 			inv.locations,
 			inv.stamps,
 			inv.normRoots,
+			inv.reg.Origins,
+			inv.prot,
 			inv.opts.AllowDestructive,
+			true,
 			sidecarStamps,
 			nil,
 		)
@@ -776,26 +857,18 @@ func (s *Service) RemovePerson(ctx context.Context, personID string, req RemoveP
 
 	// Update My Genomes catalog entry if present.
 	catalogHandled := false
-	if pair, ok := inv.personFolders[personID]; ok && pair[0] != "" {
-		if ov, exists := inv.catalogByFolder[pair[0]]; exists && ov != nil {
-			if ov.ConfigOnlineOnly {
-				return nil, errOnlineOnly(fmt.Sprintf("%s in %s is online-only; make it available offline before removing this person.", GenomeConfigFileName, ov.Folder))
-			}
-			if ov.Malformed {
-				return nil, errConflict(fmt.Sprintf("This person's %s is unreadable; fix it before removing this person.", GenomeConfigFileName))
-			}
-			ov.Removed = true
-			ov.PrimaryBySlot = map[string]string{}
-			ov.PrimaryByPathKey = map[string]string{}
-			if werr := WriteGenomeConfigConfined(ctx, ov, inv.isOnlineOnly); werr != nil {
-				return nil, werr
-			}
-			catalogHandled = true
-			delete(inv.reg.People, personID)
-			for fid, assign := range inv.reg.Assignments {
-				if assign.Person == personID {
-					delete(inv.reg.Assignments, fid)
-				}
+	if personCatalog != nil {
+		personCatalog.Removed = true
+		personCatalog.PrimaryBySlot = map[string]string{}
+		personCatalog.PrimaryByPathKey = map[string]string{}
+		if werr := WriteGenomeConfigConfined(ctx, personCatalog, inv.isOnlineOnly); werr != nil {
+			return nil, werr
+		}
+		catalogHandled = true
+		delete(inv.reg.People, personID)
+		for fid, assign := range inv.reg.Assignments {
+			if assign.Person == personID {
+				delete(inv.reg.Assignments, fid)
 			}
 		}
 	}
@@ -805,7 +878,7 @@ func (s *Service) RemovePerson(ctx context.Context, personID string, req RemoveP
 		inv.reg.People[personID] = edit
 	}
 
-	newVersion, verr := s.commitRegistryAndRescanLocked(ctx, inv)
+	newVersion, verr := s.commitRegistryAndRescanLocked(ctx, inv, !catalogHandled)
 	if verr != nil {
 		return nil, verr
 	}
@@ -828,6 +901,8 @@ func (s *Service) SetPrimary(ctx context.Context, personID string, req SetPrimar
 		return nil, errUsage("Expected a library file ID for mate_file_id.")
 	}
 
+	s.policyMu.RLock()
+	defer s.policyMu.RUnlock()
 	s.scanMu.Lock()
 	defer s.scanMu.Unlock()
 
@@ -837,6 +912,9 @@ func (s *Service) SetPrimary(ctx context.Context, personID string, req SetPrimar
 	inv, err := s.scanForMutationLocked(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if stateDirInRoots(inv.opts.RegistryPath, inv.scanRoots) {
+		return nil, errLibraryReadOnly("Library edits need state outside the genome folders.")
 	}
 	if req.Version != inv.lib.Version {
 		return nil, errLibraryChanged("")
@@ -914,25 +992,39 @@ func (s *Service) SetPrimary(ctx context.Context, personID string, req SetPrimar
 
 	clearFastqR2 := mateFileID == "" && slot == "fastq_r1"
 
+	// Pre-validate catalog readability before mutating any maps.
+	var catalogEntry *MyGenomesEntry
+	if pair, ok := inv.personFolders[personID]; ok && pair[0] != "" {
+		ov := inv.catalogByFolder[pair[0]]
+		if err := requireWritableCatalog(inv, pair[0], ov, "setting default files"); err != nil {
+			return nil, err
+		}
+		catalogEntry = ov
+	}
+	if catalogEntry == nil && strings.TrimSpace(inv.opts.RegistryPath) == "" {
+		return nil, errLibraryReadOnly("Library edits require a configured library state path.")
+	}
+
 	// Sync to My Genomes catalog if present.
 	syncedCatalog := false
-	if pair, ok := inv.personFolders[personID]; ok && pair[0] != "" {
-		if ov, exists := inv.catalogByFolder[pair[0]]; exists && ov != nil {
-			ov.PrimaryBySlot[slot] = targetPath
-			if mateSlot != "" && matePath != "" {
-				ov.PrimaryBySlot[mateSlot] = matePath
-			} else if clearFastqR2 {
-				delete(ov.PrimaryBySlot, "fastq_r2")
-			}
-			ov.PrimaryByPathKey = map[string]string{}
-			for sl, p := range ov.PrimaryBySlot {
-				ov.PrimaryByPathKey[PathKey(p)] = sl
-			}
-			if werr := WriteGenomeConfigConfined(ctx, ov, inv.isOnlineOnly); werr != nil {
-				return nil, werr
-			}
-			syncedCatalog = true
+	if catalogEntry != nil {
+		if catalogEntry.PrimaryBySlot == nil {
+			catalogEntry.PrimaryBySlot = map[string]string{}
 		}
+		catalogEntry.PrimaryBySlot[slot] = targetPath
+		if mateSlot != "" && matePath != "" {
+			catalogEntry.PrimaryBySlot[mateSlot] = matePath
+		} else if clearFastqR2 {
+			delete(catalogEntry.PrimaryBySlot, "fastq_r2")
+		}
+		catalogEntry.PrimaryByPathKey = map[string]string{}
+		for sl, p := range catalogEntry.PrimaryBySlot {
+			catalogEntry.PrimaryByPathKey[PathKey(p)] = sl
+		}
+		if werr := WriteGenomeConfigConfined(ctx, catalogEntry, inv.isOnlineOnly); werr != nil {
+			return nil, werr
+		}
+		syncedCatalog = true
 	}
 
 	if syncedCatalog {
@@ -961,7 +1053,7 @@ func (s *Service) SetPrimary(ctx context.Context, personID string, req SetPrimar
 		inv.reg.People[personID] = edit
 	}
 
-	newVersion, verr := s.commitRegistryAndRescanLocked(ctx, inv)
+	newVersion, verr := s.commitRegistryAndRescanLocked(ctx, inv, !syncedCatalog)
 	if verr != nil {
 		return nil, verr
 	}
@@ -994,6 +1086,8 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 		return nil, err
 	}
 
+	s.policyMu.RLock()
+	defer s.policyMu.RUnlock()
 	s.scanMu.Lock()
 	defer s.scanMu.Unlock()
 
@@ -1004,10 +1098,14 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 	if err != nil {
 		return nil, err
 	}
+	if stateDirInRoots(inv.opts.RegistryPath, inv.scanRoots) {
+		return nil, errLibraryReadOnly("Library edits need state outside the genome folders.")
+	}
 	if req.Version != inv.lib.Version {
 		return nil, errLibraryChanged("")
 	}
 
+	needsRegistry := false
 	if !req.Listed {
 		// Unlisting: every file_id must currently be listed (person or unassigned).
 		validOwners := make(map[string]string)
@@ -1032,8 +1130,50 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 			return nil, errEditLimit()
 		}
 
-		// Sync with My Genomes catalogs that own these files.
-		catalogHandled := make(map[string]bool)
+		// Pre-validate all affected catalogs (and registry persistence requirement) BEFORE mutating anything.
+		catalogAuthoritative := make(map[string]bool)
+		for _, fid := range req.FileIDs {
+			loc := inv.locations[fid]
+			pk := PathKey(loc)
+			if err := checkEnclosingUnreadableCatalogs(inv, loc, "unlisting files"); err != nil {
+				return nil, err
+			}
+			for _, ov := range inv.allOverlays {
+				if ov == nil {
+					continue
+				}
+				inFiles := false
+				for i := range ov.Files {
+					if PathKey(ov.Files[i].Path) == pk {
+						inFiles = true
+						break
+					}
+				}
+				inside := isPathWithinRoot(loc, ov.Folder) && loc != ov.Folder
+				if !inFiles && !inside {
+					continue
+				}
+				if err := requireWritableCatalog(inv, ov.Folder, ov, "unlisting files"); err != nil {
+					return nil, err
+				}
+				if !ov.Removed {
+					catalogAuthoritative[fid] = true
+				}
+			}
+			// A registry-assigned file overrides folder-detected ownership in the scanner and skips
+			// catalog exclusion checks, so we must keep an authoritative hidden registry record.
+			if _, hasRegAssign := inv.reg.Assignments[fid]; hasRegAssign {
+				catalogAuthoritative[fid] = false
+			}
+			if !catalogAuthoritative[fid] {
+				needsRegistry = true
+			}
+		}
+		if needsRegistry && strings.TrimSpace(inv.opts.RegistryPath) == "" {
+			return nil, errLibraryReadOnly("Library edits require a configured library state path.")
+		}
+
+		// Sync with My Genomes catalogs that own or enclose these files.
 		touchedEntries := make(map[string]*MyGenomesEntry)
 		for _, fid := range req.FileIDs {
 			loc := inv.locations[fid]
@@ -1052,7 +1192,6 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 				}
 				inside := isPathWithinRoot(loc, ov.Folder) && loc != ov.Folder
 				if inFiles || inside {
-					catalogHandled[fid] = true
 					if inside {
 						if rel, rerr := filepath.Rel(ov.Folder, loc); rerr == nil {
 							relSlash := filepath.ToSlash(rel)
@@ -1065,6 +1204,9 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 							}
 							if !found {
 								ov.Excluded = append(ov.Excluded, relSlash)
+								if ov.ExcludedPathKeys == nil {
+									ov.ExcludedPathKeys = map[string]struct{}{}
+								}
 								ov.ExcludedPathKeys[pk] = struct{}{}
 							}
 							touchedEntries[ov.Folder] = ov
@@ -1087,7 +1229,7 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 		}
 
 		for _, fid := range req.FileIDs {
-			if catalogHandled[fid] {
+			if catalogAuthoritative[fid] {
 				delete(inv.reg.Visibility, fid)
 				dropFileFromAllRegistryPrimaries(fid, inv.reg)
 				continue
@@ -1131,6 +1273,43 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 			if _, ok := unlistedSet[fid]; !ok {
 				return nil, errNotFound("This file is no longer available.")
 			}
+		}
+
+		// Pre-validate all affected catalogs before mutating anything.
+		for _, fid := range req.FileIDs {
+			loc := inv.locations[fid]
+			pk := PathKey(loc)
+			if err := checkEnclosingUnreadableCatalogs(inv, loc, "restoring files"); err != nil {
+				return nil, err
+			}
+			for _, ov := range inv.allOverlays {
+				if ov == nil {
+					continue
+				}
+				affected := false
+				for i := range ov.Files {
+					if PathKey(ov.Files[i].Path) == pk && ov.Files[i].Hidden {
+						affected = true
+						break
+					}
+				}
+				if !affected && isPathWithinRoot(loc, ov.Folder) && loc != ov.Folder {
+					if _, excl := ov.ExcludedPathKeys[pk]; excl {
+						affected = true
+					}
+				}
+				if affected {
+					if err := requireWritableCatalog(inv, ov.Folder, ov, "restoring files"); err != nil {
+						return nil, err
+					}
+				}
+			}
+			if _, hasVis := inv.reg.Visibility[fid]; hasVis {
+				needsRegistry = true
+			}
+		}
+		if needsRegistry && strings.TrimSpace(inv.opts.RegistryPath) == "" {
+			return nil, errLibraryReadOnly("Library edits require a configured library state path.")
 		}
 
 		touchedEntries := make(map[string]*MyGenomesEntry)
@@ -1200,7 +1379,7 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 		}
 	}
 
-	newVersion, verr := s.commitRegistryAndRescanLocked(ctx, inv)
+	newVersion, verr := s.commitRegistryAndRescanLocked(ctx, inv, needsRegistry)
 	if verr != nil {
 		return nil, verr
 	}
@@ -1228,6 +1407,8 @@ func (s *Service) SetFileOrigins(ctx context.Context, req SetFileOriginsRequest)
 		return nil, err
 	}
 
+	s.policyMu.RLock()
+	defer s.policyMu.RUnlock()
 	s.scanMu.Lock()
 	defer s.scanMu.Unlock()
 
@@ -1237,6 +1418,9 @@ func (s *Service) SetFileOrigins(ctx context.Context, req SetFileOriginsRequest)
 	inv, err := s.scanForMutationLocked(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if stateDirInRoots(inv.opts.RegistryPath, inv.scanRoots) {
+		return nil, errLibraryReadOnly("Library edits need state outside the genome folders.")
 	}
 	if req.Version != inv.lib.Version {
 		return nil, errLibraryChanged("")
@@ -1264,13 +1448,15 @@ func (s *Service) SetFileOrigins(ctx context.Context, req SetFileOriginsRequest)
 		return nil, errEditLimit()
 	}
 
-	// Update any My Genomes catalog recording or enclosing each file.
-	touchedEntries := make(map[string]*MyGenomesEntry)
-	catalogDecided := make(map[string]bool)
+	// Pre-validate every affected catalog BEFORE mutating or writing any file.
+	affectedByFID := make(map[string][]*MyGenomesEntry, len(req.FileIDs))
+	needsRegistry := false
 	for _, fid := range req.FileIDs {
 		loc := inv.locations[fid]
 		pk := PathKey(loc)
-		lf := knownFiles[fid]
+		if err := checkEnclosingUnreadableCatalogs(inv, loc, "updating file origin"); err != nil {
+			return nil, err
+		}
 		for _, ov := range inv.allOverlays {
 			if ov == nil {
 				continue
@@ -1281,9 +1467,30 @@ func (s *Service) SetFileOrigins(ctx context.Context, req SetFileOriginsRequest)
 			if !inOrigins && !inside {
 				continue
 			}
-			if !isDirInAllowedRoots(ov.Folder, inv.normRoots) {
+			if err := requireWritableCatalog(inv, ov.Folder, ov, "updating file origin"); err != nil {
+				return nil, err
+			}
+			if !isAuthorizedCatalogDir(ov.Folder, inv.normRoots, inv.normMG) {
 				return nil, errPathNotAllowed(fmt.Sprintf("Cannot change file origin because source catalog %s is outside allowed writable folders.", ov.Folder))
 			}
+			affectedByFID[fid] = append(affectedByFID[fid], ov)
+		}
+		if len(affectedByFID[fid]) == 0 {
+			needsRegistry = true
+		}
+	}
+	if needsRegistry && strings.TrimSpace(inv.opts.RegistryPath) == "" {
+		return nil, errLibraryReadOnly("Library edits require a configured library state path.")
+	}
+
+	// Update validated My Genomes catalogs recording or enclosing each file.
+	touchedEntries := make(map[string]*MyGenomesEntry)
+	catalogDecided := make(map[string]bool)
+	for _, fid := range req.FileIDs {
+		loc := inv.locations[fid]
+		pk := PathKey(loc)
+		lf := knownFiles[fid]
+		for _, ov := range affectedByFID[fid] {
 			updated := false
 			for i := range ov.Files {
 				if PathKey(ov.Files[i].Path) == pk {
@@ -1297,6 +1504,9 @@ func (s *Service) SetFileOrigins(ctx context.Context, req SetFileOriginsRequest)
 					Role:   kindToCatalogRole(lf.Kind),
 					Origin: req.Origin,
 				})
+			}
+			if ov.OriginByPathKey == nil {
+				ov.OriginByPathKey = map[string]Origin{}
 			}
 			ov.OriginByPathKey[pk] = req.Origin
 			touchedEntries[ov.Folder] = ov
@@ -1317,7 +1527,7 @@ func (s *Service) SetFileOrigins(ctx context.Context, req SetFileOriginsRequest)
 		}
 	}
 
-	newVersion, verr := s.commitRegistryAndRescanLocked(ctx, inv)
+	newVersion, verr := s.commitRegistryAndRescanLocked(ctx, inv, needsRegistry)
 	if verr != nil {
 		return nil, verr
 	}
@@ -1344,6 +1554,8 @@ func (s *Service) MoveFilePerson(ctx context.Context, fileID string, req MoveFil
 		return nil, errNotFound("That file or destination person was not found.")
 	}
 
+	s.policyMu.RLock()
+	defer s.policyMu.RUnlock()
 	s.scanMu.Lock()
 	defer s.scanMu.Unlock()
 
@@ -1353,6 +1565,9 @@ func (s *Service) MoveFilePerson(ctx context.Context, fileID string, req MoveFil
 	inv, err := s.scanForMutationLocked(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if stateDirInRoots(inv.opts.RegistryPath, inv.scanRoots) {
+		return nil, errLibraryReadOnly("Library edits need state outside the genome folders.")
 	}
 	if req.Version != inv.lib.Version {
 		return nil, errLibraryChanged("")
@@ -1406,7 +1621,37 @@ func (s *Service) MoveFilePerson(ctx context.Context, fileID string, req MoveFil
 		var destEntry *MyGenomesEntry
 		if destPersonID != "" {
 			if pair, ok := inv.personFolders[destPersonID]; ok && pair[0] != "" {
-				destEntry = inv.catalogByFolder[pair[0]]
+				ov := inv.catalogByFolder[pair[0]]
+				if err := requireWritableCatalog(inv, pair[0], ov, "moving files"); err != nil {
+					return nil, err
+				}
+				destEntry = ov
+			}
+		}
+		if destEntry != nil || destPersonID == "" {
+			// Pre-validate all source catalogs enclosing or referencing loc BEFORE creating/writing destination.
+			if err := checkEnclosingUnreadableCatalogs(inv, loc, "moving files"); err != nil {
+				return nil, err
+			}
+			pk := PathKey(loc)
+			for _, ov := range inv.allOverlays {
+				if ov == nil || (destEntry != nil && PathKey(ov.Folder) == PathKey(destEntry.Folder)) {
+					continue
+				}
+				affected := isPathWithinRoot(loc, ov.Folder) && loc != ov.Folder
+				if !affected {
+					for _, cf := range ov.Files {
+						if PathKey(cf.Path) == pk {
+							affected = true
+							break
+						}
+					}
+				}
+				if affected {
+					if err := requireWritableCatalog(inv, ov.Folder, ov, "moving files"); err != nil {
+						return nil, err
+					}
+				}
 			}
 		}
 		if destEntry == nil && destPersonID == "" {
@@ -1454,7 +1699,7 @@ func (s *Service) MoveFilePerson(ctx context.Context, fileID string, req MoveFil
 			}
 			delete(inv.reg.Assignments, fileID)
 			dropFileFromAllRegistryPrimaries(fileID, inv.reg)
-			newVersion, verr := s.commitRegistryAndRescanLocked(ctx, inv)
+			newVersion, verr := s.commitRegistryAndRescanLocked(ctx, inv, false)
 			if verr != nil {
 				return nil, verr
 			}
@@ -1463,6 +1708,9 @@ func (s *Service) MoveFilePerson(ctx context.Context, fileID string, req MoveFil
 	}
 
 	// Registry-only assignment move.
+	if strings.TrimSpace(inv.opts.RegistryPath) == "" {
+		return nil, errLibraryReadOnly("Library edits require a configured library state path.")
+	}
 	if destPersonID == "" {
 		if len(inv.reg.People) >= MaxRegistryRecords {
 			return nil, errEditLimit()
@@ -1474,7 +1722,7 @@ func (s *Service) MoveFilePerson(ctx context.Context, fileID string, req MoveFil
 		}
 	}
 	// Compute browse fingerprint through confined parent dir.
-	rootPath, relSlash, _, ok := matchPathInRoots(inv.normRoots, loc)
+	rootPath, relSlash, _, ok := matchPathInRoots(inv.scanRoots, loc)
 	if !ok {
 		return nil, errPathNotAllowed("This file is outside allowed folders.")
 	}
@@ -1502,7 +1750,7 @@ func (s *Service) MoveFilePerson(ctx context.Context, fileID string, req MoveFil
 		Location:    loc,
 	}
 	dropFileFromAllRegistryPrimaries(fileID, inv.reg)
-	newVersion, verr := s.commitRegistryAndRescanLocked(ctx, inv)
+	newVersion, verr := s.commitRegistryAndRescanLocked(ctx, inv, true)
 	if verr != nil {
 		return nil, verr
 	}
@@ -1528,6 +1776,8 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*LibraryRe
 		}
 	}
 
+	s.policyMu.RLock()
+	defer s.policyMu.RUnlock()
 	s.scanMu.Lock()
 	defer s.scanMu.Unlock()
 
@@ -1569,6 +1819,9 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*LibraryRe
 	inv, err := s.scanForMutationLocked(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if stateDirInRoots(inv.opts.RegistryPath, inv.scanRoots) {
+		return nil, errLibraryReadOnly("Library edits need state outside the genome folders.")
 	}
 	if saved := inv.reg.Registration; saved != nil && saved.Request == requestID && saved.FileID == fileID {
 		return &LibraryRegistration{
@@ -1613,9 +1866,38 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*LibraryRe
 		var targetEntry *MyGenomesEntry
 		if personID != "" {
 			if pair, ok := inv.personFolders[personID]; ok && pair[0] != "" {
-				targetEntry = inv.catalogByFolder[pair[0]]
+				ov := inv.catalogByFolder[pair[0]]
+				if err := requireWritableCatalog(inv, pair[0], ov, "registering files"); err != nil {
+					return nil, err
+				}
+				targetEntry = ov
 			}
 		}
+		// Pre-validate all affected source catalogs BEFORE creating/mutating/writing targetEntry.
+		if err := checkEnclosingUnreadableCatalogs(inv, selection.Path, "registering files"); err != nil {
+			return nil, err
+		}
+		pk := PathKey(selection.Path)
+		for _, ov := range inv.allOverlays {
+			if ov == nil || (targetEntry != nil && PathKey(ov.Folder) == PathKey(targetEntry.Folder)) {
+				continue
+			}
+			affected := isPathWithinRoot(selection.Path, ov.Folder) && selection.Path != ov.Folder
+			if !affected {
+				for _, cf := range ov.Files {
+					if PathKey(cf.Path) == pk {
+						affected = true
+						break
+					}
+				}
+			}
+			if affected {
+				if err := requireWritableCatalog(inv, ov.Folder, ov, "registering files"); err != nil {
+					return nil, err
+				}
+			}
+		}
+
 		if targetEntry == nil {
 			var cerr error
 			targetEntry, cerr = createMyGenomesEntryConfined(ctx, inv.normMG, name, "genome", "", "", "", inv.isOnlineOnly)
@@ -1624,7 +1906,7 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*LibraryRe
 			}
 			personID = PathID(targetEntry.Folder)
 		}
-		origin := EffectiveOrigin(fileID, selection.Path, inv.reg.Origins, inv.allOverlays)
+		origin := EffectiveOriginWithIdentity(fileID, selection.Path, fileIdentityFromStamp(selection.Stamp), inv.reg.Origins, inv.allOverlays, inv.prot)
 		sz := selection.Stamp.Size
 		mt := selection.Stamp.MtimeNs / 1e9
 		addFileToEntry(targetEntry, CatalogFileRecord{
@@ -1652,6 +1934,9 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*LibraryRe
 		}
 		delete(inv.reg.Assignments, fileID)
 	} else {
+		if strings.TrimSpace(inv.opts.RegistryPath) == "" {
+			return nil, errLibraryReadOnly("Library edits require a configured library state path.")
+		}
 		if personID == "" {
 			personID = newHexToken16()
 		}
@@ -1669,11 +1954,15 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*LibraryRe
 	// Write registry with new revision, then compute final version and persist replay receipt.
 	rev := newHexToken16()
 	inv.reg.Revision = rev
-	if inv.opts.RegistryPath != "" {
-		if werr := WriteRegistryFileConfined(ctx, inv.opts.RegistryPath, inv.reg, inv.isOnlineOnly); werr != nil {
+	inv.reg.Registration = nil
+	var postFirstWriteStamp *FileStamp
+	if strings.TrimSpace(inv.opts.RegistryPath) != "" {
+		st, werr := WriteRegistryFileConfined(ctx, inv.opts.RegistryPath, inv.reg, inv.regStamp, inv.regLoadedRevision, inv.isOnlineOnly)
+		if werr != nil {
 			s.cache.invalidate()
 			return nil, werr
 		}
+		postFirstWriteStamp = st
 	}
 	s.cache.invalidate()
 	fresh, err := s.scanForMutationLocked(ctx)
@@ -1685,7 +1974,7 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*LibraryRe
 		FileID:   fileID,
 		Version:  fresh.lib.Version,
 	}
-	if inv.opts.RegistryPath != "" {
+	if strings.TrimSpace(inv.opts.RegistryPath) != "" {
 		inv.reg.Registration = &RegistrationReplay{
 			Request:  requestID,
 			PersonID: personID,
@@ -1694,7 +1983,7 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*LibraryRe
 		}
 		// Keep the exact revision so fresh.lib.Version stays valid for the next edit!
 		inv.reg.Revision = rev
-		if werr := WriteRegistryFileConfined(ctx, inv.opts.RegistryPath, inv.reg, inv.isOnlineOnly); werr != nil {
+		if _, werr := WriteRegistryFileConfined(ctx, inv.opts.RegistryPath, inv.reg, postFirstWriteStamp, rev, inv.isOnlineOnly); werr != nil {
 			s.cache.invalidate()
 			return nil, werr
 		}
@@ -1741,6 +2030,8 @@ func (s *Service) SetFileFactOverrides(ctx context.Context, fileID string, req S
 		}
 	}
 
+	s.policyMu.RLock()
+	defer s.policyMu.RUnlock()
 	s.scanMu.Lock()
 	defer s.scanMu.Unlock()
 
@@ -1751,43 +2042,51 @@ func (s *Service) SetFileFactOverrides(ctx context.Context, fileID string, req S
 	if err != nil {
 		return nil, err
 	}
+	if stateDirInRoots(inv.opts.RegistryPath, inv.scanRoots) {
+		return nil, errLibraryReadOnly("Library edits need state outside the genome folders.")
+	}
 	if req.Version != inv.lib.Version {
 		return nil, errLibraryChanged("")
+	}
+	if req.Platform != nil && strings.TrimSpace(inv.opts.RegistryPath) == "" {
+		return nil, errLibraryReadOnly("Library edits require a configured library state path.")
 	}
 
 	loc, ok := inv.locations[fileID]
 	if !ok || loc == "" {
 		return nil, errNotFound("This file is no longer available.")
 	}
-	if _, _, allowed := findAllowedRootForPath(inv.normRoots, loc); !allowed {
+	if _, _, allowed := findAllowedRootForPath(inv.scanRoots, loc); !allowed {
 		return nil, errPathNotAllowed("Refusing to write workspace outside allowed folders.")
 	}
 
-	// Determine the owning folder (person folder if file is inside it, else file's directory).
+	// Determine the owning folder (person folder if file is inside it, else file's directory)
+	// and classify genome-folder status identically to the SampleWorkspace reader.
 	folder := filepath.Dir(loc)
-	isGenomeFolder := false
 	for _, p := range inv.lib.People {
 		for _, f := range p.Files {
 			if f.ID == fileID {
 				if pair, exists := inv.personFolders[p.ID]; exists && pair[0] != "" && isPathWithinRoot(loc, pair[0]) {
 					folder = pair[0]
-					isGenomeFolder = true
 				}
 				break
 			}
 		}
 	}
-	if _, hasCat := inv.catalogByFolder[folder]; hasCat {
-		isGenomeFolder = true
+	_, hasCatalog := inv.catalogByFolder[folder]
+	if !hasCatalog {
+		_, hasCatalog = inv.unreadableCatalogs[folder]
 	}
+	isGenomeFolder := isGenomeWorkspaceFolder(folder, hasCatalog, inv.normMG)
 
-	if err := WriteSampleWorkspaceOverrideConfined(ctx, folder, loc, isGenomeFolder, overrides, inv.isOnlineOnly); err != nil {
+	if err := WriteSampleWorkspaceOverrideConfined(ctx, folder, loc, isGenomeFolder, overrides, inv.workspaceStamps[folder], inv.isOnlineOnly); err != nil {
 		return nil, err
 	}
-	s.cache.invalidate()
-	fresh, err := s.scanForMutationLocked(ctx)
-	if err != nil {
-		return nil, err
+	// Advance mutation revision (and clear registration replay) so even platform-only edits
+	// produce a new library version and preserve optimistic concurrency.
+	newVersion, verr := s.commitRegistryAndRescanLocked(ctx, inv, req.Platform != nil)
+	if verr != nil {
+		return nil, verr
 	}
-	return &LibraryRevision{Version: fresh.lib.Version}, nil
+	return &LibraryRevision{Version: newVersion}, nil
 }

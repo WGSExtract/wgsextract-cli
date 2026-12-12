@@ -307,10 +307,20 @@ func TestNativeLibrarySlice2MutationsBrowseDisksAndDeleteHTTP(t *testing.T) {
 		t.Fatalf("expected lab_file_protected, got %s", raw)
 	}
 
-	// 8. POST /api/next/library/outputs/delete works on authenticated desktop and directly unlinks generated VCF + .tbi!
+	// 8. Preview removable outputs, then POST /api/next/library/outputs/delete with the reviewed plan token
+	// unlinks generated VCF + reviewed .tbi sidecar!
+	resp, raw = doJSONString(t, client, http.MethodGet, desktopBase+"/v1/library/people/"+created.PersonID+"/removable-outputs", nil, desktopHdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET removable-outputs: %d %s", resp.StatusCode, raw)
+	}
+	var preview library.LibraryRemovableOutputs
+	if err := json.Unmarshal([]byte(raw), &preview); err != nil {
+		t.Fatal(err)
+	}
 	resp, raw = doJSONString(t, client, http.MethodPost, desktopBase+"/api/next/library/outputs/delete", map[string]any{
-		"version":   rev.Version,
+		"version":   preview.Version,
 		"confirmed": true,
+		"person_id": created.PersonID,
 		"file_ids":  []string{regVCF.FileID},
 	}, desktopHdr)
 	if resp.StatusCode != http.StatusOK {

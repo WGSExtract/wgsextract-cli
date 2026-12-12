@@ -16,6 +16,7 @@ const (
 	ntObjCaseInsensitive       = 0x00000040
 	ntObjDontReparse           = 0x00001000
 	ntSynchronize              = 0x00100000
+	ntDelete                   = 0x00010000
 	ntFileListDirectory        = 0x00000001
 	ntFileReadData             = 0x00000001
 	ntFileTraverse             = 0x00000020
@@ -30,8 +31,11 @@ const (
 	ntStatusStoppedOnSymlink   = 0x8000002D
 	ntStatusNotAReparsePoint   = 0xC0000275
 	ntStatusReparseEncountered = 0xC000050B
+	ntStatusFileIsADirectory   = 0xC00000BA
+	ntStatusNotADirectory      = 0xC0000103
 	winFileTypeDisk            = 0x0001
 	winFileBasicInfoClass      = 0
+	winFileDispositionClass    = 4
 	winFileAttributeTagClass   = 9
 	winDriveRemovable          = 2
 	winDriveFixed              = 3
@@ -51,6 +55,7 @@ var (
 	procGetDriveTypeW               = kernel32.NewProc("GetDriveTypeW")
 	procGetFileType                 = kernel32.NewProc("GetFileType")
 	procGetFileInformationByHandleE = kernel32.NewProc("GetFileInformationByHandleEx")
+	procSetFileInformationByHandle  = kernel32.NewProc("SetFileInformationByHandle")
 )
 
 type unicodeString struct {
@@ -156,6 +161,12 @@ func ntOpenHandle(parent syscall.Handle, name string, access, sharing, options u
 		code := uint32(status)
 		if code == ntStatusStoppedOnSymlink || code == ntStatusNotAReparsePoint || code == ntStatusReparseEncountered {
 			return 0, ErrSymlink
+		}
+		if code == ntStatusFileIsADirectory {
+			return 0, ErrNotRegular
+		}
+		if code == ntStatusNotADirectory {
+			return 0, syscall.ENOTDIR
 		}
 		dosR1, _, _ := procRtlNtStatusToDosError.Call(uintptr(code))
 		errno := syscall.Errno(dosR1)
@@ -482,16 +493,61 @@ func writeFileAtomicInDir(parent *os.File, name string, data []byte, perm os.Fil
 	return nil
 }
 
+func createChildFileExclusiveNoFollow(parent *os.File, name string, perm os.FileMode) (*os.File, error) {
+	if strings.ContainsRune(name, ':') {
+		return nil, ErrOutsideRoot
+	}
+	root, err := openVerifiedWindowsRoot(parent)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm&0o777)
+}
+
+func setDeleteDisposition(h syscall.Handle) error {
+	disp := uint8(1)
+	r1, _, callErr := procSetFileInformationByHandle.Call(
+		uintptr(h),
+		uintptr(winFileDispositionClass),
+		uintptr(unsafe.Pointer(&disp)),
+		uintptr(unsafe.Sizeof(disp)),
+	)
+	if r1 == 0 {
+		if callErr != nil && callErr != syscall.Errno(0) {
+			return callErr
+		}
+		return syscall.EIO
+	}
+	return nil
+}
+
 func unlinkChildNoFollow(parent *os.File, name string) error {
 	if strings.ContainsRune(name, ':') {
 		return ErrOutsideRoot
 	}
-	root, err := openVerifiedWindowsRoot(parent)
+	// FILE_NON_DIRECTORY_FILE enforces the file-only contract in the kernel,
+	// while FILE_OPEN_REPARSE_POINT ensures symlinks are never followed.
+	h, err := ntOpenHandle(
+		syscall.Handle(parent.Fd()),
+		name,
+		ntDelete|ntFileReadAttributes|ntSynchronize,
+		ntFileShareRead|ntFileShareWrite|ntFileShareDelete,
+		ntFileNonDirectoryFile|ntFileOpenReparsePoint|ntFileSynchronousIO,
+		false,
+	)
 	if err != nil {
 		return err
 	}
-	defer root.Close()
-	return root.Remove(name)
+	defer syscall.CloseHandle(h)
+	meta, merr := metaFromHandle(h)
+	if merr != nil {
+		return merr
+	}
+	if meta.IsDir {
+		return ErrNotRegular
+	}
+	return setDeleteDisposition(h)
 }
 
 func mkdirChildNoFollow(parent *os.File, name string, perm os.FileMode) error {
@@ -510,10 +566,29 @@ func removeDirChildNoFollow(parent *os.File, name string) error {
 	if strings.ContainsRune(name, ':') {
 		return ErrOutsideRoot
 	}
-	root, err := openVerifiedWindowsRoot(parent)
+	// FILE_DIRECTORY_FILE enforces the empty-directory-only contract in the kernel,
+	// while FILE_OPEN_REPARSE_POINT ensures junctions/directory symlinks are never followed.
+	h, err := ntOpenHandle(
+		syscall.Handle(parent.Fd()),
+		name,
+		ntDelete|ntFileReadAttributes|ntSynchronize,
+		ntFileShareRead|ntFileShareWrite|ntFileShareDelete,
+		ntFileDirectoryFile|ntFileOpenReparsePoint|ntFileSynchronousIO,
+		false,
+	)
 	if err != nil {
 		return err
 	}
-	defer root.Close()
-	return root.Remove(name)
+	defer syscall.CloseHandle(h)
+	meta, merr := metaFromHandle(h)
+	if merr != nil {
+		return merr
+	}
+	if meta.IsSymlink {
+		return ErrSymlink
+	}
+	if !meta.IsDir {
+		return ErrNotRegular
+	}
+	return setDeleteDisposition(h)
 }

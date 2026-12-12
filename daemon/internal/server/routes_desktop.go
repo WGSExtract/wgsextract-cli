@@ -382,17 +382,30 @@ func (s *Server) applyAllowedRoots(ctx context.Context, capturedGen uint64, targ
 		return "failed"
 	}
 	markApplied := func(appliedGen uint64, destructive *bool) string {
+		var effectiveDestructive *bool
+		if destructive != nil {
+			v := *destructive
+			effectiveDestructive = &v
+		}
+		doc, rerr := readConfigTOMLDoc(target)
+		if rerr == nil && effectiveDestructive == nil {
+			desired := extractEditableSettings(doc)["allow_removals"] == true
+			effectiveDestructive = &desired
+		}
 		s.restartStateMu.Lock()
 		s.rootsRestartRequired = false
 		s.rootsRestartFailed = false
 		s.removalsRestartRequired = false
-		if destructive != nil {
-			v := *destructive
+		if effectiveDestructive != nil {
+			v := *effectiveDestructive
 			s.activeDestructiveAllowed = &v
 		}
 		s.restartStateMu.Unlock()
-		if doc, rerr := readConfigTOMLDoc(target); rerr == nil {
+		if rerr == nil {
 			s.publishNativeAllowedRootsIfGen(appliedGen, extractAllowedRoots(doc))
+		}
+		if effectiveDestructive != nil {
+			s.publishNativeDestructiveIfGen(appliedGen, *effectiveDestructive)
 		}
 		return "applied"
 	}
@@ -785,13 +798,17 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 		allowRemovals := extractEditableSettings(doc)["allow_removals"]
 
 		s.restartStateMu.RLock()
-		needsRestart := s.rootsRestartRequired
+		needsRestart := s.rootsRestartRequired || s.removalsRestartRequired
+		activeDest := s.activeDestructiveAllowed
 		s.restartStateMu.RUnlock()
 		outcome := "applied"
 		if needsRestart {
 			outcome = s.applyAllowedRoots(r.Context(), capturedGen, expectedTarget)
 		} else {
 			s.publishNativeAllowedRootsIfGen(capturedGen, roots)
+			if activeDest != nil {
+				s.publishNativeDestructiveIfGen(capturedGen, *activeDest)
+			}
 		}
 		writeJSON(w, http.StatusOK, s.folderPermissionsPayload(roots, allowRemovals, outcome == "failed"))
 		return
