@@ -101,15 +101,17 @@ func fileHandleMeta(f *os.File) (FileMeta, error) {
 
 func metaFromStat(st *syscall.Stat_t) FileMeta {
 	kind := st.Mode & syscall.S_IFMT
+	ctimeNs := st.Ctim.Nano()
 	return FileMeta{
-		Dev:       uint64(st.Dev),
-		Ino:       uint64(st.Ino),
-		Nlink:     uint64(st.Nlink),
-		Size:      st.Size,
-		MtimeNs:   st.Mtim.Nano(),
-		CtimeNs:   st.Ctim.Nano(),
-		IsRegular: kind == syscall.S_IFREG,
-		IsDir:     kind == syscall.S_IFDIR,
-		IsSymlink: kind == syscall.S_IFLNK,
+		Dev:         uint64(st.Dev),
+		Ino:         uint64(st.Ino),
+		Nlink:       uint64(st.Nlink),
+		Size:        st.Size,
+		MtimeNs:     st.Mtim.Nano(),
+		CtimeNs:     ctimeNs,
+		BirthTimeNs: ctimeNs,
+		IsRegular:   kind == syscall.S_IFREG,
+		IsDir:       kind == syscall.S_IFDIR,
+		IsSymlink:   kind == syscall.S_IFLNK,
 	}
 }

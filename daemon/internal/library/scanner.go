@@ -1,11 +1,13 @@
 package library
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -15,6 +17,15 @@ import (
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
+)
+
+const (
+	readDirBatchSize          = 256
+	vcfCopyMaxBytes           = 16 << 20
+	vcfCopyMaxCompressedBytes = vcfCopyMaxBytes + (vcfCopyMaxBytes >> 6) + (64 << 10)
+	vcfCopyCompareChunk       = 256 << 10
+	maxBrowsePathDepth        = 24
+	maxBrowsePathLength       = 4096
 )
 
 // Options configures a native Go library Scanner/Service.
@@ -41,10 +52,10 @@ type Options struct {
 
 // SnapshotOptions selects projection, redaction, and invalidation inputs for a Snapshot call.
 type SnapshotOptions struct {
-	// IncludeUnlisted includes unlisted files and absolute desktop locations/generations.
+	// IncludeUnlisted includes unlisted files and absolute desktop locations/generations/selections.
 	// Ignored whenever RedactRemote is true.
 	IncludeUnlisted bool
-	// RedactRemote strips ALL raw host filesystem paths, folder roots, selections, and unlisted items.
+	// RedactRemote strips ALL raw host filesystem paths, folder roots, selections, prose notes, and unlisted items.
 	RedactRemote bool
 	// JobEpoch tracks the native JobManager completion generation so job finishes invalidate immediately.
 	JobEpoch uint64
@@ -91,8 +102,8 @@ func NewService(opts Options) *Service {
 func (s *Service) SetAllowedRoots(roots []string) {
 	s.cfgMu.Lock()
 	s.opts.AllowedRoots = append([]string(nil), roots...)
-	s.cfgMu.Unlock()
 	s.cache.invalidate()
+	s.cfgMu.Unlock()
 }
 
 // AllowedRoots returns a copy of the configured allowed roots.
@@ -103,7 +114,7 @@ func (s *Service) AllowedRoots() []string {
 }
 
 // Invalidate clears the cached snapshot and directory listings so the next Snapshot re-walks disk
-// (per-file header cache keyed by path+FileStamp stays valid for unchanged files).
+// (per-file content caches keyed by path+FileStamp stay valid for unchanged files).
 func (s *Service) Invalidate() {
 	s.cache.invalidate()
 }
@@ -113,13 +124,14 @@ func (s *Service) Stats() CacheStats {
 	return s.cache.snapshotStats()
 }
 
-func (s *Service) snapshotConfig() Options {
+func (s *Service) snapshotConfigWithGen() (Options, uint64) {
 	s.cfgMu.RLock()
-	defer s.cfgMu.RUnlock()
 	cp := s.opts
 	cp.AllowedRoots = append([]string(nil), s.opts.AllowedRoots...)
 	cp.ReferenceRoots = append([]string(nil), s.opts.ReferenceRoots...)
-	return cp
+	gen := s.cache.currentGen()
+	s.cfgMu.RUnlock()
+	return cp, gen
 }
 
 // Snapshot returns a consistent Library inventory for the configured allowed roots.
@@ -134,69 +146,103 @@ func (s *Service) Snapshot(ctx context.Context, snapOpts SnapshotOptions) (*Libr
 	s.scanMu.Lock()
 	defer s.scanMu.Unlock()
 
-	opts := s.snapshotConfig()
-	isOnlineOnly := opts.IsOnlineOnlyPath
-	if isOnlineOnly == nil {
-		isOnlineOnly = dataless.IsOnlineOnlyPath
-	}
-
-	canonRoots := canonicalizeRoots(opts.AllowedRoots)
-	canonRefRoots := canonicalizeRoots(opts.ReferenceRoots)
-	canonMG := ""
-	if strings.TrimSpace(opts.MyGenomesRoot) != "" && !IsNetworkPath(opts.MyGenomesRoot) {
-		if r, err := confined.CanonicalRoot(opts.MyGenomesRoot); err == nil {
-			canonMG = r
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-	}
 
-	// Read optional library.json stamp for cache validation.
-	var reg *RegistryFile
-	var regStamp *FileStamp
-	if strings.TrimSpace(opts.RegistryPath) != "" {
-		reg, regStamp = ReadRegistryFile(ctx, opts.RegistryPath, isOnlineOnly)
-	}
+		opts, startGen := s.snapshotConfigWithGen()
+		isOnlineOnly := opts.IsOnlineOnlyPath
+		if isOnlineOnly == nil {
+			isOnlineOnly = dataless.IsOnlineOnlyPath
+		}
 
-	s.cache.mu.Lock()
-	curInvGen := s.cache.invalidationGen
-	canFastCheck := s.cache.lastSnapshot != nil &&
-		s.cache.lastBuiltGen == curInvGen &&
-		s.cache.lastJobEpoch == snapOpts.JobEpoch &&
-		sameStringSlice(s.cache.lastRoots, canonRoots) &&
-		s.cache.lastMyGenomesRoot == canonMG &&
-		s.cache.lastRegistryPath == opts.RegistryPath &&
-		sameOptionalStamp(s.cache.lastRegistryStamp, regStamp)
-	s.cache.mu.Unlock()
+		normRoots := normalizeConfiguredRoots(opts.AllowedRoots)
+		normRefRoots := normalizeConfiguredRoots(opts.ReferenceRoots)
+		normMG := normalizeConfiguredPath(opts.MyGenomesRoot)
 
-	if canFastCheck {
-		if s.validateCachedTree(ctx, canonRoots, opts.Workers, opts.IsOnlineOnlyPath != nil, isOnlineOnly) {
-			s.cache.mu.Lock()
-			s.cache.stats.SnapshotHits++
-			cached := s.cache.lastSnapshot
+		// Read optional library.json and distinguish absent vs unavailable policy.
+		regRes := ReadRegistryFile(ctx, opts.RegistryPath, isOnlineOnly)
+		if snapOpts.RedactRemote && (regRes.Status == RegistryOnlineOnly || regRes.Status == RegistryUnreadable) {
+			return nil, ErrVisibilityPolicyUnavailable
+		}
+
+		s.cache.mu.Lock()
+		canFastCheck := s.cache.lastSnapshot != nil &&
+			s.cache.invalidationGen == startGen &&
+			s.cache.lastBuiltGen == startGen &&
+			s.cache.lastJobEpoch == snapOpts.JobEpoch &&
+			sameStringSlice(s.cache.lastRoots, normRoots) &&
+			s.cache.lastMyGenomesRoot == normMG &&
+			s.cache.lastRegistryPath == opts.RegistryPath &&
+			s.cache.lastRegistryStatus == regRes.Status &&
+			sameOptionalStamp(s.cache.lastRegistryStamp, regRes.Stamp)
+		s.cache.mu.Unlock()
+
+		if canFastCheck {
+			if s.validateCachedTree(ctx, normRoots, opts.Workers, opts.IsOnlineOnlyPath != nil, isOnlineOnly) {
+				s.cache.mu.Lock()
+				if s.cache.invalidationGen != startGen || s.cache.lastSnapshot == nil {
+					s.cache.mu.Unlock()
+					continue
+				}
+				s.cache.stats.SnapshotHits++
+				cached := s.cache.lastSnapshot
+				locs := s.cache.lastLocations
+				stamps := s.cache.lastStamps
+				s.cache.mu.Unlock()
+
+				proj := projectSnapshot(cached, snapOpts)
+				if snapOpts.IncludeUnlisted && !snapOpts.RedactRemote {
+					s.attachDesktopSelections(ctx, proj, normRoots, locs, stamps, opts.IsOnlineOnlyPath != nil, isOnlineOnly)
+				}
+				if s.cache.currentGen() != startGen {
+					continue
+				}
+				return proj, nil
+			}
+		}
+
+		s.cache.mu.Lock()
+		if s.cache.invalidationGen != startGen {
 			s.cache.mu.Unlock()
-			return projectSnapshot(cached, snapOpts), nil
+			continue
 		}
+		s.cache.stats.SnapshotMisses++
+		s.cache.mu.Unlock()
+
+		full, locs, stamps, err := s.scanAndBuild(ctx, opts, startGen, normRoots, normRefRoots, normMG, regRes.File, isOnlineOnly)
+		if err != nil {
+			return nil, err
+		}
+
+		s.cache.mu.Lock()
+		if s.cache.invalidationGen != startGen {
+			s.cache.mu.Unlock()
+			// Configuration or cache was invalidated while this scan ran: discard obsolete result and retry.
+			continue
+		}
+		s.cache.lastSnapshot = full
+		s.cache.lastLocations = locs
+		s.cache.lastStamps = stamps
+		s.cache.lastRoots = normRoots
+		s.cache.lastMyGenomesRoot = normMG
+		s.cache.lastRegistryPath = opts.RegistryPath
+		s.cache.lastRegistryStatus = regRes.Status
+		s.cache.lastRegistryStamp = regRes.Stamp
+		s.cache.lastJobEpoch = snapOpts.JobEpoch
+		s.cache.lastBuiltGen = startGen
+		s.cache.mu.Unlock()
+
+		proj := projectSnapshot(full, snapOpts)
+		if snapOpts.IncludeUnlisted && !snapOpts.RedactRemote {
+			s.attachDesktopSelections(ctx, proj, normRoots, locs, stamps, opts.IsOnlineOnlyPath != nil, isOnlineOnly)
+		}
+		if s.cache.currentGen() != startGen {
+			continue
+		}
+		return proj, nil
 	}
-
-	s.cache.mu.Lock()
-	s.cache.stats.SnapshotMisses++
-	s.cache.mu.Unlock()
-
-	full, err := s.scanAndBuild(ctx, opts, canonRoots, canonRefRoots, canonMG, reg, isOnlineOnly)
-	if err != nil {
-		return nil, err
-	}
-
-	s.cache.mu.Lock()
-	s.cache.lastSnapshot = full
-	s.cache.lastRoots = canonRoots
-	s.cache.lastMyGenomesRoot = canonMG
-	s.cache.lastRegistryPath = opts.RegistryPath
-	s.cache.lastRegistryStamp = regStamp
-	s.cache.lastJobEpoch = snapOpts.JobEpoch
-	s.cache.lastBuiltGen = curInvGen
-	s.cache.mu.Unlock()
-
-	return projectSnapshot(full, snapOpts), nil
 }
 
 func projectSnapshot(full *Library, opts SnapshotOptions) *Library {
@@ -209,23 +255,33 @@ func projectSnapshot(full *Library, opts SnapshotOptions) *Library {
 	return full.Clone()
 }
 
-func canonicalizeRoots(roots []string) []string {
+// normalizeConfiguredPath cleans an approved path WITHOUT calling EvalSymlinks so that
+// replacing a configured root or ancestor with a symlink is always refused by OpenDirNoFollow.
+func normalizeConfiguredPath(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || IsNetworkPath(trimmed) || strings.ContainsRune(trimmed, 0) {
+		return ""
+	}
+	abs, err := filepath.Abs(trimmed)
+	if err != nil {
+		return ""
+	}
+	return filepath.Clean(abs)
+}
+
+func normalizeConfiguredRoots(roots []string) []string {
 	seen := make(map[string]struct{}, len(roots))
 	out := make([]string, 0, len(roots))
 	for _, raw := range roots {
-		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" || IsNetworkPath(trimmed) {
+		norm := normalizeConfiguredPath(raw)
+		if norm == "" {
 			continue
 		}
-		canon, err := confined.CanonicalRoot(trimmed)
-		if err != nil {
+		if _, dup := seen[norm]; dup {
 			continue
 		}
-		if _, dup := seen[canon]; dup {
-			continue
-		}
-		seen[canon] = struct{}{}
-		out = append(out, canon)
+		seen[norm] = struct{}{}
+		out = append(out, norm)
 	}
 	// Longest path (most path components) first, matching library.py.
 	sort.Slice(out, func(i, j int) bool {
@@ -239,12 +295,13 @@ func canonicalizeRoots(roots []string) []string {
 	return out
 }
 
-// validateCachedTree checks that every cached directory, config file, genomic file, and index
-// sidecar in canonRoots still has the exact same kernel stat metadata without running ReadDir
-// or opening any file content. Returns false on any detected change, error, or symlink swap.
+// validateCachedTree checks that every cached directory, config file, genomic file,
+// rejected content-dependent candidate, and index sidecar in normRoots still has the exact
+// same kernel stat metadata without running ReadDir or opening any file content.
+// Returns false on any detected change, error, or symlink swap.
 func (s *Service) validateCachedTree(
 	ctx context.Context,
-	canonRoots []string,
+	normRoots []string,
 	workers int,
 	customOnlineHook bool,
 	isOnlineOnly func(context.Context, string) (bool, error),
@@ -272,13 +329,7 @@ func (s *Service) validateCachedTree(
 		if err != nil || !dirMeta.IsDir {
 			return false
 		}
-		curDirStamp := FileStamp{
-			Dev:     dirMeta.Dev,
-			Ino:     dirMeta.Ino,
-			Size:    dirMeta.Size,
-			MtimeNs: dirMeta.MtimeNs,
-			CtimeNs: dirMeta.CtimeNs,
-		}
+		curDirStamp := stampFromMeta(dirMeta)
 		if !sameDirStamp(curDirStamp, entry.Stamp) {
 			return false
 		}
@@ -286,90 +337,8 @@ func (s *Service) validateCachedTree(
 			return true
 		}
 
-		// Validate genome-config.toml if cached.
-		if entry.HasCatalog {
-			meta, err := confined.StatChildNoFollow(dirFD, GenomeConfigFileName)
-			if err != nil || meta.IsSymlink || !meta.IsRegular {
-				return false
-			}
-			st := stampFromMeta(meta)
-			if st != entry.CatalogStamp {
-				return false
-			}
-			online := meta.IsOnlineOnly
-			if !online && (customOnlineHook || runtime.GOOS == "windows") {
-				if o, oerr := isOnlineOnly(ctx, filepath.Join(dirPath, GenomeConfigFileName)); oerr != nil || o {
-					online = true
-				}
-			}
-			if online != entry.Catalog.OnlineOnly {
-				return false
-			}
-		}
-
-		// Validate wgsextract.sample.toml if cached.
-		if entry.HasWorkspace {
-			meta, err := confined.StatChildNoFollow(dirFD, WorkspaceFileName)
-			if err != nil || meta.IsSymlink || !meta.IsRegular {
-				return false
-			}
-			st := stampFromMeta(meta)
-			if st != entry.WorkspaceStamp {
-				return false
-			}
-			online := meta.IsOnlineOnly
-			if !online && (customOnlineHook || runtime.GOOS == "windows") {
-				if o, oerr := isOnlineOnly(ctx, filepath.Join(dirPath, WorkspaceFileName)); oerr != nil || o {
-					online = true
-				}
-			}
-			wsOnline := entry.Workspace != nil && entry.Workspace.OnlineOnly
-			if online != wsOnline {
-				return false
-			}
-		}
-
-		// Validate tracked genomic files (catches in-place writes, symlink swaps, cloud eviction).
-		for _, f := range entry.Files {
-			meta, err := confined.StatChildNoFollow(dirFD, f.Name)
-			if err != nil {
-				return false
-			}
-			online := false
-			if meta.IsSymlink {
-				if runtime.GOOS == "windows" {
-					if o, oerr := isOnlineOnly(ctx, f.Path); oerr == nil && o {
-						online = true
-					} else {
-						return false
-					}
-				} else {
-					return false
-				}
-			} else if !meta.IsRegular {
-				return false
-			} else {
-				online = meta.IsOnlineOnly
-				if !online && (customOnlineHook || runtime.GOOS == "windows") {
-					if o, oerr := isOnlineOnly(ctx, f.Path); oerr != nil || o {
-						online = true
-					}
-				}
-			}
-			if stampFromMeta(meta) != f.Stamp || online != f.OnlineOnly {
-				return false
-			}
-		}
-
-		// Validate tracked index sidecars (catches stale/updated .bai/.crai/.tbi/.csi).
-		for idxName, idxStamp := range entry.IndexFiles {
-			meta, err := confined.StatChildNoFollow(dirFD, idxName)
-			if err != nil || meta.IsSymlink || !meta.IsRegular {
-				return false
-			}
-			if stampFromMeta(meta) != idxStamp {
-				return false
-			}
+		if !s.validateSingleDir(ctx, dirFD, entry, customOnlineHook, isOnlineOnly) {
+			return false
 		}
 
 		// Validate child subdirectories via handle-relative OpenChildDirNoFollow.
@@ -406,22 +375,25 @@ func (s *Service) validateCachedTree(
 				wg.Add(1)
 				go func() {
 					defer wg.Done()
-					for sub := range subCh {
-						if isFailed() || ctx.Err() != nil {
-							return
+					_ = dataless.WithoutMaterialization(func() error {
+						for sub := range subCh {
+							if isFailed() || ctx.Err() != nil {
+								return nil
+							}
+							childFD, err := confined.OpenChildDirNoFollow(dirFD, sub)
+							if err != nil {
+								markFail()
+								return nil
+							}
+							ok := validateDir(childFD, filepath.Join(dirPath, sub), false)
+							_ = childFD.Close()
+							if !ok {
+								markFail()
+								return nil
+							}
 						}
-						childFD, err := confined.OpenChildDirNoFollow(dirFD, sub)
-						if err != nil {
-							markFail()
-							return
-						}
-						ok := validateDir(childFD, filepath.Join(dirPath, sub), false)
-						_ = childFD.Close()
-						if !ok {
-							markFail()
-							return
-						}
-					}
+						return nil
+					})
 				}()
 			}
 			wg.Wait()
@@ -442,18 +414,24 @@ func (s *Service) validateCachedTree(
 		return true
 	}
 
-	for _, root := range canonRoots {
-		rootFD, err := confined.OpenDirNoFollow(root)
-		if err != nil {
-			return false
+	valid := true
+	_ = dataless.WithoutMaterialization(func() error {
+		for _, root := range normRoots {
+			rootFD, err := confined.OpenDirNoFollow(root)
+			if err != nil {
+				valid = false
+				return nil
+			}
+			ok := validateDir(rootFD, root, true)
+			_ = rootFD.Close()
+			if !ok {
+				valid = false
+				return nil
+			}
 		}
-		ok := validateDir(rootFD, root, true)
-		_ = rootFD.Close()
-		if !ok {
-			return false
-		}
-	}
-	return true
+		return nil
+	})
+	return valid
 }
 
 type scannedDirResult struct {
@@ -465,17 +443,19 @@ type scannedDirResult struct {
 func (s *Service) scanAndBuild(
 	ctx context.Context,
 	opts Options,
-	canonRoots []string,
-	canonRefRoots []string,
-	canonMG string,
+	startGen uint64,
+	normRoots []string,
+	normRefRoots []string,
+	normMG string,
 	reg *RegistryFile,
 	isOnlineOnly func(context.Context, string) (bool, error),
-) (*Library, error) {
+) (*Library, map[string]string, map[string]FileStamp, error) {
 	seenDirs := make(map[string]struct{})
 	var scannedDirs []scannedDirResult
 	totalEntries := 0
 	totalFiles := 0
 	truncated := false
+	var walkErr error
 
 	type walkItem struct {
 		path      string
@@ -487,6 +467,7 @@ func (s *Service) scanAndBuild(
 	var walkDir func(dirFD *os.File, item walkItem)
 	walkDir = func(dirFD *os.File, item walkItem) {
 		if ctx.Err() != nil {
+			walkErr = ctx.Err()
 			return
 		}
 		if totalEntries >= opts.MaxEntries || totalFiles >= opts.MaxFiles {
@@ -500,7 +481,7 @@ func (s *Service) scanAndBuild(
 		seenDirs[dirID] = struct{}{}
 
 		// Skip configured reference roots.
-		for _, refRoot := range canonRefRoots {
+		for _, refRoot := range normRefRoots {
 			if isPathWithinRoot(item.path, refRoot) {
 				return
 			}
@@ -514,45 +495,78 @@ func (s *Service) scanAndBuild(
 
 		if IsReferenceFolder(dirFD, filepath.Base(item.path)) {
 			s.cache.mu.Lock()
-			s.cache.dirs[item.path] = &cachedDirEntry{
-				Path:        item.path,
-				Root:        item.root,
-				Stamp:       dirStamp,
-				IsRefFolder: true,
+			if s.cache.invalidationGen == startGen {
+				s.cache.dirs[item.path] = &cachedDirEntry{
+					Path:        item.path,
+					Root:        item.root,
+					Stamp:       dirStamp,
+					IsRefFolder: true,
+				}
 			}
 			s.cache.mu.Unlock()
 			return
 		}
 
-		// Try reusing cachedDirEntry when directory mtime/ctime and tracked files are unchanged.
+		// Try reusing cachedDirEntry when directory mtime/ctime and tracked files are unchanged
+		// AND the remaining entry/file budget is enforced.
 		var dirEntry *cachedDirEntry
 		s.cache.mu.Lock()
 		prev := s.cache.dirs[item.path]
 		s.cache.mu.Unlock()
 
+		reused := false
 		if prev != nil && !prev.IsRefFolder && !prev.HitEntryLimit && sameDirStamp(prev.Stamp, dirStamp) &&
 			s.validateSingleDir(ctx, dirFD, prev, opts.IsOnlineOnlyPath != nil, isOnlineOnly) {
-			s.cache.mu.Lock()
-			s.cache.stats.DirCacheHits++
-			s.cache.mu.Unlock()
-			dirEntry = prev
-			totalEntries += dirEntry.EntryCount
-			totalFiles += len(dirEntry.Files)
-		} else {
+			if totalEntries+prev.EntryCount <= opts.MaxEntries && totalFiles+len(prev.Files) <= opts.MaxFiles {
+				s.cache.mu.Lock()
+				s.cache.stats.DirCacheHits++
+				s.cache.mu.Unlock()
+				dirEntry = prev
+				totalEntries += dirEntry.EntryCount
+				totalFiles += len(dirEntry.Files)
+				reused = true
+			} else if totalEntries+prev.EntryCount <= opts.MaxEntries && totalFiles < opts.MaxFiles {
+				// Entry budget fits, only file budget is tighter: slice a bounded copy without mutating prev.
+				s.cache.mu.Lock()
+				s.cache.stats.DirCacheHits++
+				s.cache.mu.Unlock()
+				remFiles := opts.MaxFiles - totalFiles
+				sliced := *prev
+				sliced.Files = append([]cachedFileEntry(nil), prev.Files[:remFiles]...)
+				sliced.Subdirs = nil
+				sliced.HitEntryLimit = true
+				dirEntry = &sliced
+				totalEntries += prev.EntryCount
+				totalFiles += remFiles
+				truncated = true
+				reused = true
+			}
+		}
+
+		if !reused {
 			s.cache.mu.Lock()
 			s.cache.stats.DirCacheMisses++
 			s.cache.mu.Unlock()
-			var dirTruncated bool
-			dirEntry, dirTruncated = s.scanSingleDir(
-				ctx, dirFD, item.path, item.root, dirStamp, canonMG, opts,
+			var dirTruncated, completed bool
+			var serr error
+			dirEntry, dirTruncated, completed, serr = s.scanSingleDir(
+				ctx, dirFD, item.path, item.root, dirStamp, normMG, opts,
 				&totalEntries, &totalFiles, isOnlineOnly,
 			)
+			if serr != nil {
+				walkErr = serr
+				return
+			}
 			if dirTruncated {
 				truncated = true
 			}
-			s.cache.mu.Lock()
-			s.cache.dirs[item.path] = dirEntry
-			s.cache.mu.Unlock()
+			if completed && ctx.Err() == nil {
+				s.cache.mu.Lock()
+				if s.cache.invalidationGen == startGen {
+					s.cache.dirs[item.path] = dirEntry
+				}
+				s.cache.mu.Unlock()
+			}
 		}
 
 		ws := dirEntry.Workspace
@@ -563,6 +577,10 @@ func (s *Service) scanAndBuild(
 		// Compute lazy wgse-fp1 fingerprints ONLY for non-online files that the active workspace references.
 		if ws != nil && ws.Valid {
 			for i := range dirEntry.Files {
+				if ctx.Err() != nil {
+					walkErr = ctx.Err()
+					return
+				}
 				f := &dirEntry.Files[i]
 				if f.OnlineOnly || f.Fingerprint != "" {
 					continue
@@ -591,6 +609,7 @@ func (s *Service) scanAndBuild(
 		// Recurse into visible non-symlink subdirectories.
 		for _, sub := range dirEntry.Subdirs {
 			if ctx.Err() != nil {
+				walkErr = ctx.Err()
 				return
 			}
 			if totalEntries >= opts.MaxEntries || totalFiles >= opts.MaxFiles {
@@ -613,30 +632,44 @@ func (s *Service) scanAndBuild(
 				inherited: ws,
 			})
 			_ = childFD.Close()
+			if walkErr != nil {
+				return
+			}
 		}
 	}
 
-	for _, root := range canonRoots {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
+	_ = dataless.WithoutMaterialization(func() error {
+		for _, root := range normRoots {
+			if ctx.Err() != nil {
+				walkErr = ctx.Err()
+				return nil
+			}
+			rootFD, err := confined.OpenDirNoFollow(root)
+			if err != nil {
+				continue
+			}
+			walkDir(rootFD, walkItem{
+				path:  root,
+				depth: 0,
+				root:  root,
+			})
+			_ = rootFD.Close()
+			if walkErr != nil {
+				return nil
+			}
 		}
-		rootFD, err := confined.OpenDirNoFollow(root)
-		if err != nil {
-			continue
-		}
-		walkDir(rootFD, walkItem{
-			path:  root,
-			depth: 0,
-			root:  root,
-		})
-		_ = rootFD.Close()
-	}
+		return nil
+	})
 
+	if walkErr != nil {
+		return nil, nil, nil, walkErr
+	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 
-	return assembleLibrary(scannedDirs, opts.RegistryPath, reg, truncated), nil
+	lib, locs, stamps := s.assembleLibrary(ctx, scannedDirs, normRoots, opts.RegistryPath, reg, truncated, opts.IsOnlineOnlyPath != nil, isOnlineOnly)
+	return lib, locs, stamps, nil
 }
 
 func (s *Service) validateSingleDir(
@@ -679,32 +712,36 @@ func (s *Service) validateSingleDir(
 	}
 	for _, f := range entry.Files {
 		meta, err := confined.StatChildNoFollow(dirFD, f.Name)
-		if err != nil {
+		if err != nil || meta.IsSymlink || !meta.IsRegular {
 			return false
 		}
-		online := false
-		if meta.IsSymlink {
-			if runtime.GOOS == "windows" {
-				if o, oerr := isOnlineOnly(ctx, f.Path); oerr == nil && o {
-					online = true
-				} else {
-					return false
-				}
-			} else {
-				return false
-			}
-		} else if !meta.IsRegular {
-			return false
-		} else {
-			online = meta.IsOnlineOnly
-			if !online && (customOnlineHook || runtime.GOOS == "windows") {
-				if o, oerr := isOnlineOnly(ctx, f.Path); oerr != nil || o {
-					online = true
-				}
+		online := meta.IsOnlineOnly
+		if !online && (customOnlineHook || runtime.GOOS == "windows") {
+			if o, oerr := isOnlineOnly(ctx, f.Path); oerr != nil || o {
+				online = true
 			}
 		}
 		if stampFromMeta(meta) != f.Stamp || online != f.OnlineOnly {
 			return false
+		}
+	}
+	// Validate rejected content-dependent candidates so in-place edits (e.g. .txt -> microarray)
+	// invalidate the cache even when the parent directory's mtime does not change.
+	for rejName, rejStamp := range entry.RejectedCandidates {
+		meta, err := confined.StatChildNoFollow(dirFD, rejName)
+		if err != nil || meta.IsSymlink || !meta.IsRegular {
+			return false
+		}
+		if stampFromMeta(meta) != rejStamp {
+			return false
+		}
+		if meta.IsOnlineOnly {
+			return false
+		}
+		if customOnlineHook || runtime.GOOS == "windows" {
+			if o, oerr := isOnlineOnly(ctx, filepath.Join(entry.Path, rejName)); oerr != nil || o {
+				return false
+			}
 		}
 	}
 	for idxName, idxStamp := range entry.IndexFiles {
@@ -731,35 +768,96 @@ func (s *Service) scanSingleDir(
 	dirFD *os.File,
 	dirPath, rootPath string,
 	dirStamp FileStamp,
-	canonMG string,
+	normMG string,
 	opts Options,
 	totalEntries, totalFiles *int,
 	isOnlineOnly func(context.Context, string) (bool, error),
-) (*cachedDirEntry, bool) {
+) (*cachedDirEntry, bool, bool, error) {
 	entry := &cachedDirEntry{
-		Path:       dirPath,
-		Root:       rootPath,
-		Stamp:      dirStamp,
-		IndexFiles: make(map[string]FileStamp),
+		Path:               dirPath,
+		Root:               rootPath,
+		Stamp:              dirStamp,
+		IndexFiles:         make(map[string]FileStamp),
+		RejectedCandidates: make(map[string]FileStamp),
 	}
 
-	rawEntries, err := dirFD.ReadDir(-1)
-	if err != nil {
-		return entry, false
+	if err := ctx.Err(); err != nil {
+		return nil, false, false, err
 	}
+
+	// Probe known metadata filenames independently of directory listing order or entry/file budgets
+	// so truncated listings never miss genome-config.toml hidden/excluded/removed records.
+	catRes, catStamp := ReadGenomeConfigConfined(ctx, dirFD, dirPath, isOnlineOnly)
+	if catStamp != nil {
+		entry.HasCatalog = true
+		entry.CatalogStamp = *catStamp
+		entry.Catalog = catRes
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, false, false, err
+	}
+	inMG := normMG != "" && dirPath != normMG && isPathWithinRoot(dirPath, normMG)
+	ws, wsStamp := ReadSampleWorkspaceConfined(ctx, dirFD, dirPath, entry.HasCatalog, inMG, isOnlineOnly)
+	if wsStamp != nil {
+		entry.HasWorkspace = true
+		entry.WorkspaceStamp = *wsStamp
+		entry.Workspace = ws
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, false, false, err
+	}
+
+	// Enumerate directory in bounded batches up to remainingEntries + 1 so large directories
+	// never trigger unbounded ReadDir(-1) work or memory allocation.
+	remainingEntries := opts.MaxEntries - *totalEntries
+	if remainingEntries <= 0 {
+		entry.HitEntryLimit = true
+		return entry, true, true, nil
+	}
+
+	readCap := remainingEntries + 1
+	var rawEntries []os.DirEntry
+	dirTruncated := false
+	for len(rawEntries) < readCap {
+		if err := ctx.Err(); err != nil {
+			return nil, false, false, err
+		}
+		batch := readCap - len(rawEntries)
+		if batch > readDirBatchSize {
+			batch = readDirBatchSize
+		}
+		chunk, rerr := dirFD.ReadDir(batch)
+		if len(chunk) > 0 {
+			rawEntries = append(rawEntries, chunk...)
+		}
+		if rerr != nil {
+			if errors.Is(rerr, io.EOF) {
+				break
+			}
+			// Do not cache partial directory listings on I/O errors.
+			return entry, false, false, nil
+		}
+		if len(chunk) == 0 {
+			break
+		}
+	}
+
+	if len(rawEntries) > remainingEntries {
+		dirTruncated = true
+		entry.HitEntryLimit = true
+		rawEntries = rawEntries[:remainingEntries]
+	}
+
 	sort.Slice(rawEntries, func(i, j int) bool {
 		return rawEntries[i].Name() < rawEntries[j].Name()
 	})
 
-	hasGenomeConfig := false
-	hasWorkspace := false
 	var workItems []fileWorkItem
-	dirTruncated := false
 	parentName := filepath.Base(dirPath)
 
 	for _, de := range rawEntries {
-		if ctx.Err() != nil {
-			break
+		if err := ctx.Err(); err != nil {
+			return nil, false, false, err
 		}
 		name := de.Name()
 		*totalEntries++
@@ -770,12 +868,7 @@ func (s *Service) scanSingleDir(
 			break
 		}
 
-		if name == GenomeConfigFileName {
-			hasGenomeConfig = true
-			continue
-		}
-		if name == WorkspaceFileName {
-			hasWorkspace = true
+		if name == GenomeConfigFileName || name == WorkspaceFileName {
 			continue
 		}
 		if !IsVisibleName(name) {
@@ -787,34 +880,27 @@ func (s *Service) scanSingleDir(
 		if serr != nil {
 			continue
 		}
-
-		if meta.IsDir && !meta.IsSymlink {
+		if meta.IsSymlink {
+			continue
+		}
+		if meta.IsDir {
 			entry.Subdirs = append(entry.Subdirs, name)
+			continue
+		}
+		if !meta.IsRegular {
 			continue
 		}
 
 		fullPath := filepath.Join(dirPath, name)
-		onlineOnly := false
-		if meta.IsSymlink {
-			// Never follow symlinks/junctions. On Windows, check whether a non-dir reparse
-			// point is actually a cloud-offline placeholder (which we NEVER open).
-			if runtime.GOOS == "windows" && !meta.IsDir {
-				if o, oerr := isOnlineOnly(ctx, fullPath); oerr == nil && o {
-					onlineOnly = true
-				} else {
-					continue
+		onlineOnly := meta.IsOnlineOnly
+		if !onlineOnly {
+			if o, oerr := isOnlineOnly(ctx, fullPath); oerr != nil {
+				if ctx.Err() != nil {
+					return nil, false, false, ctx.Err()
 				}
-			} else {
-				continue
-			}
-		} else if !meta.IsRegular {
-			continue
-		} else {
-			onlineOnly = meta.IsOnlineOnly
-			if !onlineOnly {
-				if o, oerr := isOnlineOnly(ctx, fullPath); oerr != nil || o {
-					onlineOnly = true
-				}
+				onlineOnly = true
+			} else if o {
+				onlineOnly = true
 			}
 		}
 
@@ -840,130 +926,536 @@ func (s *Service) scanSingleDir(
 		})
 	}
 
-	// Read genome-config.toml and wgsextract.sample.toml strictly confined & cloud-safe.
-	if hasGenomeConfig {
-		catRes, catStamp := ReadGenomeConfigConfined(ctx, dirFD, dirPath, isOnlineOnly)
-		if catStamp != nil {
-			entry.HasCatalog = true
-			entry.CatalogStamp = *catStamp
-			entry.Catalog = catRes
+	// Inspect candidates in bounded waves capped by the remaining MaxFiles budget so cold
+	// header parsing never overshoots MaxFiles.
+	cursor := 0
+	for cursor < len(workItems) {
+		if err := ctx.Err(); err != nil {
+			return nil, false, false, err
 		}
-	}
-	if hasWorkspace {
-		inMG := canonMG != "" && dirPath != canonMG && isPathWithinRoot(dirPath, canonMG)
-		ws, wsStamp := ReadSampleWorkspaceConfined(ctx, dirFD, dirPath, hasGenomeConfig, inMG, isOnlineOnly)
-		if wsStamp != nil {
-			entry.HasWorkspace = true
-			entry.WorkspaceStamp = *wsStamp
-			entry.Workspace = ws
-		}
-	}
-
-	// Inspect genomic/microarray candidate files (reusing headerCache, concurrent for cold items).
-	results := make([]inspectedFile, len(workItems))
-	validMask := make([]bool, len(workItems))
-	var toInspect []int
-
-	for i, wi := range workItems {
-		if wi.onlineOnly {
-			// Online-only: NEVER open or materialize! Classify strictly from suffix + stat.
-			results[i] = inspectedFile{
-				Kind:       onlineOnlyKind(wi.suffixKind, wi.needsContent),
-				OnlineOnly: true,
-			}
-			validMask[i] = true
-			continue
-		}
-		if cachedInfo, ok := s.cache.getHeader(wi.path, wi.stamp); ok {
-			results[i] = cachedInfo
-			validMask[i] = cachedInfo.Kind != "" && !cachedInfo.HeaderOnlySkipped
-			continue
-		}
-		toInspect = append(toInspect, i)
-	}
-
-	if len(toInspect) > 0 {
-		workers := opts.Workers
-		if workers > len(toInspect) {
-			workers = len(toInspect)
-		}
-		if workers <= 1 {
-			for _, idx := range toInspect {
-				wi := workItems[idx]
-				info, ierr := inspectChildFile(dirFD, parentName, wi.name, wi.meta, wi.suffixKind, wi.needsContent)
-				if ierr != nil {
-					continue
-				}
-				s.cache.putHeader(wi.path, wi.stamp, info)
-				results[idx] = info
-				validMask[idx] = info.Kind != "" && !info.HeaderOnlySkipped
-			}
-		} else {
-			jobsCh := make(chan int, len(toInspect))
-			for _, idx := range toInspect {
-				jobsCh <- idx
-			}
-			close(jobsCh)
-
-			var wg sync.WaitGroup
-			for w := 0; w < workers; w++ {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					for idx := range jobsCh {
-						if ctx.Err() != nil {
-							return
-						}
-						wi := workItems[idx]
-						info, ierr := inspectChildFile(dirFD, parentName, wi.name, wi.meta, wi.suffixKind, wi.needsContent)
-						if ierr != nil {
-							continue
-						}
-						s.cache.putHeader(wi.path, wi.stamp, info)
-						results[idx] = info
-						validMask[idx] = info.Kind != "" && !info.HeaderOnlySkipped
-					}
-				}()
-			}
-			wg.Wait()
-		}
-	}
-
-	for i, wi := range workItems {
-		if !validMask[i] {
-			continue
-		}
-		if *totalFiles >= opts.MaxFiles {
+		remainingFiles := opts.MaxFiles - *totalFiles
+		if remainingFiles <= 0 {
 			dirTruncated = true
 			entry.HitEntryLimit = true
 			break
 		}
-		*totalFiles++
-		info := results[i]
-		entry.Files = append(entry.Files, cachedFileEntry{
-			Name:       wi.name,
-			Path:       wi.path,
-			Stamp:      wi.stamp,
-			OnlineOnly: wi.onlineOnly || info.OnlineOnly,
-			Inspected:  info,
-		})
+
+		waveEnd := cursor + remainingFiles
+		if waveEnd > len(workItems) {
+			waveEnd = len(workItems)
+		}
+		wave := workItems[cursor:waveEnd]
+		cursor = waveEnd
+
+		results := make([]inspectedFile, len(wave))
+		validMask := make([]bool, len(wave))
+		var toInspect []int
+
+		for i, wi := range wave {
+			if wi.onlineOnly {
+				// Online-only: NEVER open or materialize! Classify strictly from suffix + stat.
+				results[i] = inspectedFile{
+					Kind:       onlineOnlyKind(wi.suffixKind, wi.needsContent),
+					OnlineOnly: true,
+				}
+				validMask[i] = true
+				continue
+			}
+			if cachedInfo, ok := s.cache.getHeader(wi.path, wi.stamp); ok {
+				results[i] = cachedInfo
+				validMask[i] = cachedInfo.Kind != "" && !cachedInfo.HeaderOnlySkipped
+				continue
+			}
+			toInspect = append(toInspect, i)
+		}
+
+		if len(toInspect) > 0 {
+			workers := opts.Workers
+			if workers > len(toInspect) {
+				workers = len(toInspect)
+			}
+			if workers <= 1 {
+				for _, idx := range toInspect {
+					if err := ctx.Err(); err != nil {
+						return nil, false, false, err
+					}
+					wi := wave[idx]
+					info, ierr := inspectChildFile(dirFD, parentName, wi.name, wi.meta, wi.suffixKind, wi.needsContent)
+					if ierr != nil {
+						continue
+					}
+					s.cache.putHeader(wi.path, wi.stamp, info)
+					results[idx] = info
+					validMask[idx] = info.Kind != "" && !info.HeaderOnlySkipped
+				}
+			} else {
+				jobsCh := make(chan int, len(toInspect))
+				for _, idx := range toInspect {
+					jobsCh <- idx
+				}
+				close(jobsCh)
+
+				var wg sync.WaitGroup
+				for w := 0; w < workers; w++ {
+					wg.Add(1)
+					go func() {
+						defer wg.Done()
+						_ = dataless.WithoutMaterialization(func() error {
+							for idx := range jobsCh {
+								if ctx.Err() != nil {
+									return nil
+								}
+								wi := wave[idx]
+								info, ierr := inspectChildFile(dirFD, parentName, wi.name, wi.meta, wi.suffixKind, wi.needsContent)
+								if ierr != nil {
+									continue
+								}
+								s.cache.putHeader(wi.path, wi.stamp, info)
+								results[idx] = info
+								validMask[idx] = info.Kind != "" && !info.HeaderOnlySkipped
+							}
+							return nil
+						})
+					}()
+				}
+				wg.Wait()
+				if err := ctx.Err(); err != nil {
+					return nil, false, false, err
+				}
+			}
+		}
+
+		for i, wi := range wave {
+			if !validMask[i] {
+				entry.RejectedCandidates[wi.name] = wi.stamp
+				continue
+			}
+			if *totalFiles >= opts.MaxFiles {
+				dirTruncated = true
+				entry.HitEntryLimit = true
+				break
+			}
+			*totalFiles++
+			info := results[i]
+			entry.Files = append(entry.Files, cachedFileEntry{
+				Name:       wi.name,
+				Path:       wi.path,
+				Stamp:      wi.stamp,
+				OnlineOnly: wi.onlineOnly || info.OnlineOnly,
+				Inspected:  info,
+			})
+		}
 	}
 
-	return entry, dirTruncated
+	if err := ctx.Err(); err != nil {
+		return nil, false, false, err
+	}
+	return entry, dirTruncated, true, nil
 }
 
-func assembleLibrary(
+type resolvedAssignment struct {
+	personID string
+	name     string
+	extra    *cachedFileEntry // non-nil only when the assigned file was not discovered by the directory walk
+}
+
+func (s *Service) resolveRegistryExtras(
+	ctx context.Context,
+	normRoots []string,
+	reg *RegistryFile,
+	scannedByID map[string]cachedFileEntry,
+	customOnlineHook bool,
+	isOnlineOnly func(context.Context, string) (bool, error),
+) (map[string]resolvedAssignment, map[string]cachedFileEntry) {
+	if reg == nil || (len(reg.Assignments) == 0 && len(reg.Visibility) == 0) {
+		return nil, nil
+	}
+	assignments := make(map[string]resolvedAssignment)
+	visExtras := make(map[string]cachedFileEntry)
+	assignedIDs := make(map[string]struct{})
+
+	// Sort keys for deterministic resolution when legacy root/path aliases collide.
+	assignKeys := make([]string, 0, len(reg.Assignments))
+	for k := range reg.Assignments {
+		assignKeys = append(assignKeys, k)
+	}
+	sort.Strings(assignKeys)
+
+	_ = dataless.WithoutMaterialization(func() error {
+		for _, storedID := range assignKeys {
+			if ctx.Err() != nil {
+				return nil
+			}
+			assign := reg.Assignments[storedID]
+			if assign.Person == "" || assign.Name == "" {
+				continue
+			}
+			rootPath, relSlash, fullPath, ok := matchAssignmentTarget(normRoots, assign)
+			if !ok {
+				continue
+			}
+			fileID := PathID(fullPath)
+			if fileID != storedID {
+				if assign.Location != "" {
+					continue
+				}
+				legacyID := PathID(filepath.Join(rootPath, filepath.FromSlash(relSlash)))
+				if legacyID != storedID {
+					continue
+				}
+			}
+			if fileID != storedID {
+				if _, already := assignedIDs[fileID]; already {
+					continue
+				}
+			}
+
+			resolved, rok := s.verifyRegistryFile(ctx, rootPath, relSlash, fullPath, assign.Fingerprint, true, scannedByID, customOnlineHook, isOnlineOnly)
+			if !rok {
+				continue
+			}
+			assignedIDs[fileID] = struct{}{}
+			ra := resolvedAssignment{
+				personID: assign.Person,
+				name:     assign.Name,
+			}
+			if _, inScan := scannedByID[fileID]; !inScan {
+				cp := resolved
+				ra.extra = &cp
+			}
+			assignments[fileID] = ra
+		}
+
+		// Also resolve visibility-only files not already in scan/assignments.
+		visKeys := make([]string, 0, len(reg.Visibility))
+		for k := range reg.Visibility {
+			visKeys = append(visKeys, k)
+		}
+		sort.Strings(visKeys)
+
+		for _, fileID := range visKeys {
+			if ctx.Err() != nil {
+				return nil
+			}
+			if _, ok := scannedByID[fileID]; ok {
+				continue
+			}
+			if _, ok := assignments[fileID]; ok {
+				continue
+			}
+			vis := reg.Visibility[fileID]
+			if vis.Location == "" {
+				continue
+			}
+			rootPath, relSlash, fullPath, ok := matchPathInRoots(normRoots, vis.Location)
+			if !ok || PathID(fullPath) != fileID {
+				continue
+			}
+			resolved, rok := s.verifyRegistryFile(ctx, rootPath, relSlash, fullPath, "", false, scannedByID, customOnlineHook, isOnlineOnly)
+			if !rok {
+				continue
+			}
+			visExtras[fileID] = resolved
+		}
+		return nil
+	})
+
+	return assignments, visExtras
+}
+
+func matchAssignmentTarget(normRoots []string, assign RegistryAssignment) (rootPath, relSlash, fullPath string, ok bool) {
+	if assign.Location != "" {
+		return matchPathInRoots(normRoots, assign.Location)
+	}
+	if assign.Root == "" || assign.Path == "" {
+		return "", "", "", false
+	}
+	cleanedRel, ok := cleanBrowseRelPath(assign.Path, true)
+	if !ok {
+		return "", "", "", false
+	}
+	for _, r := range normRoots {
+		if PathID(r) == assign.Root {
+			return r, cleanedRel, filepath.Join(r, filepath.FromSlash(cleanedRel)), true
+		}
+	}
+	return "", "", "", false
+}
+
+func matchPathInRoots(normRoots []string, rawPath string) (rootPath, relSlash, fullPath string, ok bool) {
+	norm := normalizeConfiguredPath(rawPath)
+	if norm == "" {
+		return "", "", "", false
+	}
+	// normRoots is sorted longest-first.
+	for _, r := range normRoots {
+		if norm == r || !isPathWithinRoot(norm, r) {
+			continue
+		}
+		rel, err := filepath.Rel(r, norm)
+		if err != nil || rel == "" || rel == "." {
+			continue
+		}
+		cleanedRel, valid := cleanBrowseRelPath(filepath.ToSlash(rel), true)
+		if !valid {
+			continue
+		}
+		return r, cleanedRel, norm, true
+	}
+	return "", "", "", false
+}
+
+func cleanBrowseRelPath(relSlash string, durable bool) (string, bool) {
+	if relSlash == "" || strings.ContainsRune(relSlash, 0) || strings.ContainsRune(relSlash, '\\') {
+		return "", false
+	}
+	if strings.HasPrefix(relSlash, "/") || strings.HasSuffix(relSlash, "/") {
+		return "", false
+	}
+	if !durable && len(relSlash) > maxBrowsePathLength {
+		return "", false
+	}
+	parts := strings.Split(relSlash, "/")
+	if !durable && len(parts) > maxBrowsePathDepth {
+		return "", false
+	}
+	for _, seg := range parts {
+		if seg == "" || seg == "." || seg == ".." || strings.ContainsAny(seg, ":\x00") {
+			return "", false
+		}
+	}
+	return relSlash, true
+}
+
+func (s *Service) verifyRegistryFile(
+	ctx context.Context,
+	rootPath, relSlash, fullPath, expectedFP string,
+	checkFP bool,
+	scannedByID map[string]cachedFileEntry,
+	customOnlineHook bool,
+	isOnlineOnly func(context.Context, string) (bool, error),
+) (cachedFileEntry, bool) {
+	parentFD, ownsParent, base, err := openRelParentNoFollow(rootPath, relSlash)
+	if err != nil {
+		return cachedFileEntry{}, false
+	}
+	defer func() {
+		if ownsParent && parentFD != nil {
+			_ = parentFD.Close()
+		}
+	}()
+
+	meta, err := confined.StatChildNoFollow(parentFD, base)
+	if err != nil || meta.IsSymlink || !meta.IsRegular {
+		return cachedFileEntry{}, false
+	}
+	onlineOnly := meta.IsOnlineOnly
+	if !onlineOnly && (customOnlineHook || runtime.GOOS == "windows") {
+		if o, oerr := isOnlineOnly(ctx, fullPath); oerr != nil || o {
+			onlineOnly = true
+		}
+	}
+	stamp := stampFromMeta(meta)
+
+	if checkFP && !onlineOnly {
+		fp, ferr := s.getOrComputeBrowseFP(parentFD, base, fullPath, stamp)
+		if ferr != nil {
+			if errors.Is(ferr, confined.ErrOnlineOnly) {
+				onlineOnly = true
+			} else {
+				return cachedFileEntry{}, false
+			}
+		} else if fp != expectedFP {
+			return cachedFileEntry{}, false
+		}
+	}
+
+	fileID := PathID(fullPath)
+	if prev, exists := scannedByID[fileID]; exists && prev.Stamp == stamp && (!onlineOnly || prev.OnlineOnly) {
+		return prev, true
+	}
+
+	suffixKind, needsContent := ClassifyBySuffix(base)
+	if suffixKind == "" && !needsContent {
+		return cachedFileEntry{}, false
+	}
+	var info inspectedFile
+	if onlineOnly {
+		info = inspectedFile{
+			Kind:       onlineOnlyKind(suffixKind, needsContent),
+			OnlineOnly: true,
+		}
+	} else if cached, ok := s.cache.getHeader(fullPath, stamp); ok {
+		info = cached
+	} else {
+		parentName := filepath.Base(filepath.Dir(fullPath))
+		insp, ierr := inspectChildFile(parentFD, parentName, base, meta, suffixKind, needsContent)
+		if ierr != nil {
+			return cachedFileEntry{}, false
+		}
+		s.cache.putHeader(fullPath, stamp, insp)
+		info = insp
+	}
+	if info.Kind == "" || info.HeaderOnlySkipped {
+		return cachedFileEntry{}, false
+	}
+	return cachedFileEntry{
+		Name:       base,
+		Path:       fullPath,
+		Stamp:      stamp,
+		OnlineOnly: onlineOnly || info.OnlineOnly,
+		Inspected:  info,
+	}, true
+}
+
+func openRelParentNoFollow(absRoot, relSlash string) (*os.File, bool, string, error) {
+	rootFD, err := confined.OpenDirNoFollow(absRoot)
+	if err != nil {
+		return nil, false, "", err
+	}
+	parts := strings.Split(relSlash, "/")
+	cur := rootFD
+	for _, seg := range parts[:len(parts)-1] {
+		next, oerr := confined.OpenChildDirNoFollow(cur, seg)
+		_ = cur.Close()
+		if oerr != nil {
+			return nil, false, "", oerr
+		}
+		cur = next
+	}
+	return cur, true, parts[len(parts)-1], nil
+}
+
+func (s *Service) getOrComputeBrowseFP(parentFD *os.File, name, fullPath string, expectedStamp FileStamp) (string, error) {
+	if fp, ok := s.cache.getBrowseFP(fullPath, expectedStamp); ok {
+		return fp, nil
+	}
+	fp, actualStamp, err := ComputeBrowseFingerprint(parentFD, name)
+	if err != nil {
+		return "", err
+	}
+	if actualStamp != expectedStamp {
+		return "", os.ErrInvalid
+	}
+	s.cache.putBrowseFP(fullPath, expectedStamp, fp)
+	return fp, nil
+}
+
+func (s *Service) attachDesktopSelections(
+	ctx context.Context,
+	lib *Library,
+	normRoots []string,
+	locations map[string]string,
+	stamps map[string]FileStamp,
+	customOnlineHook bool,
+	isOnlineOnly func(context.Context, string) (bool, error),
+) {
+	if lib == nil || len(normRoots) == 0 {
+		return
+	}
+	attachOne := func(f *LibraryFile) {
+		if f.Status == StatusOnlineOnly || f.OnlineOnly {
+			return
+		}
+		fullPath, ok := locations[f.ID]
+		if !ok || fullPath == "" {
+			return
+		}
+		expectedStamp, ok := stamps[f.ID]
+		if !ok {
+			return
+		}
+		rootPath, relSlash, _, matched := matchPathInRoots(normRoots, fullPath)
+		if !matched {
+			return
+		}
+		if _, ok := cleanBrowseRelPath(relSlash, false); !ok {
+			return
+		}
+		parentFD, ownsParent, base, err := openRelParentNoFollow(rootPath, relSlash)
+		if err != nil {
+			return
+		}
+		defer func() {
+			if ownsParent && parentFD != nil {
+				_ = parentFD.Close()
+			}
+		}()
+		meta, serr := confined.StatChildNoFollow(parentFD, base)
+		if serr != nil || meta.IsSymlink || !meta.IsRegular {
+			return
+		}
+		online := meta.IsOnlineOnly
+		if !online && (customOnlineHook || runtime.GOOS == "windows") {
+			if o, oerr := isOnlineOnly(ctx, fullPath); oerr != nil || o {
+				online = true
+			}
+		}
+		if online {
+			f.Status = StatusOnlineOnly
+			f.OnlineOnly = true
+			return
+		}
+		if stampFromMeta(meta) != expectedStamp {
+			return
+		}
+		fp, ferr := s.getOrComputeBrowseFP(parentFD, base, fullPath, expectedStamp)
+		if ferr != nil {
+			if errors.Is(ferr, confined.ErrOnlineOnly) {
+				f.Status = StatusOnlineOnly
+				f.OnlineOnly = true
+			}
+			return
+		}
+		f.Selection = &LibrarySelection{
+			Root:        PathID(rootPath),
+			Path:        relSlash,
+			FileVersion: ComputeFileVersion(fullPath, expectedStamp, fp),
+		}
+	}
+
+	_ = dataless.WithoutMaterialization(func() error {
+		for i := range lib.Unassigned {
+			if ctx.Err() != nil {
+				return nil
+			}
+			attachOne(&lib.Unassigned[i])
+		}
+		for i := range lib.People {
+			for j := range lib.People[i].Files {
+				if ctx.Err() != nil {
+					return nil
+				}
+				attachOne(&lib.People[i].Files[j])
+			}
+		}
+		return nil
+	})
+}
+
+type enrichFileMeta struct {
+	entry          cachedFileEntry
+	siblingIndexes map[string]FileStamp
+	hidden         bool
+}
+
+func (s *Service) assembleLibrary(
+	ctx context.Context,
 	scannedDirs []scannedDirResult,
+	normRoots []string,
 	registryPath string,
 	reg *RegistryFile,
 	truncated bool,
-) *Library {
+	customOnlineHook bool,
+	isOnlineOnly func(context.Context, string) (bool, error),
+) (*Library, map[string]string, map[string]FileStamp) {
 	// Collect all MyGenomesEntry overlays from scanned directories.
 	var allOverlays []*MyGenomesEntry
 	catalogByFolder := make(map[string]*MyGenomesEntry)
 	unreadableByFolder := make(map[string]bool)
 	catalogFileOwner := make(map[string]string) // pathKey(filePath) -> personID
 	catalogFileHidden := make(map[string]bool)  // pathKey(filePath) -> hidden
+	scannedByID := make(map[string]cachedFileEntry)
 
 	for _, sd := range scannedDirs {
 		if sd.entry.HasCatalog {
@@ -989,15 +1481,23 @@ func assembleLibrary(
 				}
 			}
 		}
+		for _, f := range sd.entry.Files {
+			scannedByID[PathID(f.Path)] = f
+		}
 	}
+
+	// Resolve persisted library.json assignments and visibility-only entries.
+	regAssignments, visExtras := s.resolveRegistryExtras(ctx, normRoots, reg, scannedByID, customOnlineHook, isOnlineOnly)
 
 	peopleMap := make(map[string]*LibraryPerson)
 	personOverlay := make(map[string]*MyGenomesEntry)
 	personFolders := make(map[string][2]string) // personID -> [ownerPath, rootPath]
 	var unassigned []LibraryFile
 	var unlisted []LibraryFile
-	stampsByID := make(map[string][5]int64)
+	pythonStampsByID := make(map[string][5]int64)
+	fullStampsByID := make(map[string]FileStamp)
 	locationsByID := make(map[string]string)
+	enrichMetaByID := make(map[string]enrichFileMeta)
 
 	var regOrigins map[string]Origin
 	if reg != nil {
@@ -1006,6 +1506,14 @@ func assembleLibrary(
 
 	ensurePerson := func(personID, defaultName, ownerPath, rootPath string) *LibraryPerson {
 		if p, exists := peopleMap[personID]; exists {
+			if ownerPath != "" && rootPath != "" {
+				if _, hasFolder := personFolders[personID]; !hasFolder {
+					personFolders[personID] = [2]string{ownerPath, rootPath}
+				}
+			}
+			if ownerPath != "" && unreadableByFolder[ownerPath] {
+				p.CatalogUnreadable = true
+			}
 			return p
 		}
 		ov := catalogByFolder[ownerPath]
@@ -1046,16 +1554,9 @@ func assembleLibrary(
 			FirstTested:  firstTested,
 		}
 		if ownerPath != "" && rootPath != "" {
-			rel, err := filepath.Rel(rootPath, ownerPath)
-			if err == nil && rel != "" && rel != "." {
-				p.Folder = filepath.ToSlash(filepath.Join(filepath.Base(rootPath), rel))
-			} else {
-				p.Folder = filepath.Base(rootPath)
-			}
-			p.Location = ownerPath
 			personFolders[personID] = [2]string{ownerPath, rootPath}
 		}
-		if unreadableByFolder[ownerPath] {
+		if ownerPath != "" && unreadableByFolder[ownerPath] {
 			p.CatalogUnreadable = true
 		}
 		peopleMap[personID] = p
@@ -1082,12 +1583,21 @@ func assembleLibrary(
 		ensurePerson(pid, defaultName, sd.entry.Path, sd.root)
 	}
 
-	// Find nearest enclosing catalog folder for a scanned directory (if any).
-	findEnclosingCatalog := func(dirPath, rootPath string) (*MyGenomesEntry, string) {
+	// Find nearest enclosing catalog folder (and whether any enclosing catalog is unreadable).
+	findEnclosingCatalog := func(dirPath, rootPath string) (*MyGenomesEntry, string, bool) {
+		var nearest *MyGenomesEntry
+		nearestFolder := ""
+		anyUnreadable := false
 		cur := dirPath
 		for {
-			if ov, ok := catalogByFolder[cur]; ok {
-				return ov, cur
+			if unreadableByFolder[cur] {
+				anyUnreadable = true
+			}
+			if nearest == nil {
+				if ov, ok := catalogByFolder[cur]; ok {
+					nearest = ov
+					nearestFolder = cur
+				}
 			}
 			if cur == rootPath {
 				break
@@ -1098,7 +1608,7 @@ func assembleLibrary(
 			}
 			cur = parent
 		}
-		return nil, ""
+		return nearest, nearestFolder, anyUnreadable
 	}
 
 	for _, sd := range scannedDirs {
@@ -1106,8 +1616,7 @@ func assembleLibrary(
 		root := sd.root
 		ws := sd.workspace
 
-		// Determine owner person for files in this directory.
-		enclosingCat, catFolder := findEnclosingCatalog(folder, root)
+		enclosingCat, catFolder, enclosingUnreadable := findEnclosingCatalog(folder, root)
 		var owner string
 		var ownerName string
 		assignOwner := false
@@ -1139,16 +1648,26 @@ func assembleLibrary(
 		for _, f := range sd.entry.Files {
 			fileID := PathID(f.Path)
 			pk := PathKey(f.Path)
-			stampsByID[fileID] = f.Stamp.Tuple()
+			pythonStampsByID[fileID] = f.Stamp.PythonTuple()
+			fullStampsByID[fileID] = f.Stamp
 			locationsByID[fileID] = f.Path
 
-			// Check if an active catalog explicitly claims this file.
 			targetPersonID := ""
 			targetOwner := owner
 			targetOwnerName := ownerName
 			isAssigned := assignOwner
+			excludedHidden := false
 
-			if claimedPID, ok := catalogFileOwner[pk]; ok {
+			if ra, ok := regAssignments[fileID]; ok {
+				// Persisted registry assignment overrides folder-detected owner (matching library_snapshot.py).
+				targetPersonID = ra.personID
+				targetOwnerName = ra.name
+				targetOwner = ""
+				if pair, exists := personFolders[ra.personID]; exists {
+					targetOwner = pair[0]
+				}
+				isAssigned = true
+			} else if claimedPID, ok := catalogFileOwner[pk]; ok {
 				targetPersonID = claimedPID
 				isAssigned = true
 				if pair, exists := personFolders[claimedPID]; exists {
@@ -1156,9 +1675,12 @@ func assembleLibrary(
 				}
 			} else if isAssigned {
 				targetPersonID = PathID(targetOwner)
-				// Check catalog exclusion for files inside a catalog folder.
-				if enclosingCat != nil {
+				// Check catalog exclusion for files inside an active catalog folder.
+				// Matching library_mygenomes.py:404-412: excluded files not claimed by another
+				// catalog are hidden (unlisted), NOT remotely visible unassigned files!
+				if enclosingCat != nil && !enclosingCat.Removed {
 					if _, excl := enclosingCat.ExcludedPathKeys[pk]; excl {
+						excludedHidden = true
 						isAssigned = false
 						targetPersonID = ""
 					}
@@ -1170,9 +1692,11 @@ func assembleLibrary(
 				if reg != nil && reg.People[targetPersonID].Removed {
 					isAssigned = false
 					targetPersonID = ""
-				} else if ov := catalogByFolder[targetOwner]; ov != nil && ov.Removed {
-					isAssigned = false
-					targetPersonID = ""
+				} else if targetOwner != "" {
+					if ov := catalogByFolder[targetOwner]; ov != nil && ov.Removed {
+						isAssigned = false
+						targetPersonID = ""
+					}
 				}
 			}
 
@@ -1183,15 +1707,16 @@ func assembleLibrary(
 				status = StatusOnlineOnly
 			}
 
+			// Pre-enrichment LibraryFile (matching Python scan_library + combine_library).
 			lf := LibraryFile{
-				ID:         fileID,
-				Name:       f.Name,
-				Kind:       f.Inspected.Kind,
-				SizeBytes:  f.Stamp.Size,
-				Status:     status,
-				OnlineOnly: f.OnlineOnly,
-				Location:   f.Path,
-				Origin:     origin,
+				ID:             fileID,
+				Name:           f.Name,
+				Kind:           f.Inspected.Kind,
+				SizeBytes:      f.Stamp.Size,
+				Status:         status,
+				OnlineOnly:     f.OnlineOnly,
+				Origin:         origin,
+				withholdRemote: enclosingUnreadable,
 			}
 
 			if isAssigned && targetOwner != "" && folder != targetOwner && isPathWithinRoot(folder, targetOwner) {
@@ -1200,26 +1725,23 @@ func assembleLibrary(
 				}
 			}
 
-			// Apply SampleWorkspace facts (overrides + detected) before header fallback.
+			// Apply SampleWorkspace facts (overrides + detected) BEFORE version hash (matching scan_library).
 			if !f.OnlineOnly && ws != nil {
 				fpVal := f.Fingerprint
 				ws.ApplyFacts(&lf, f.Path, func() string { return fpVal })
 			}
 
-			// Apply header-sniffed facts & readiness for local (non-online-only) files.
-			if !f.OnlineOnly {
-				applyHeaderFactsAndReadiness(&lf, f, sd.entry.IndexFiles)
-			}
-
-			// Check visibility (unlisted vs listed).
-			hidden := catalogFileHidden[pk]
+			hidden := catalogFileHidden[pk] || excludedHidden
 			if reg != nil {
 				if vis, ok := reg.Visibility[fileID]; ok && vis.Hidden {
 					hidden = true
 				}
 			}
-			if !hidden {
-				lf.Generation = FileGeneration(fileID, f.Stamp)
+
+			enrichMetaByID[fileID] = enrichFileMeta{
+				entry:          f,
+				siblingIndexes: sd.entry.IndexFiles,
+				hidden:         hidden,
 			}
 
 			if hidden {
@@ -1233,7 +1755,89 @@ func assembleLibrary(
 			}
 
 			p := ensurePerson(targetPersonID, targetOwnerName, targetOwner, root)
+			if enclosingUnreadable {
+				p.CatalogUnreadable = true
+			}
 			p.Files = append(p.Files, lf)
+		}
+	}
+
+	// Include extra files from registry.assignments not discovered during the directory walk.
+	for fileID, ra := range regAssignments {
+		if ra.extra == nil {
+			continue
+		}
+		f := *ra.extra
+		pk := PathKey(f.Path)
+		pythonStampsByID[fileID] = f.Stamp.PythonTuple()
+		fullStampsByID[fileID] = f.Stamp
+		locationsByID[fileID] = f.Path
+
+		origin := EffectiveOrigin(fileID, f.Path, regOrigins, allOverlays)
+		status := StatusReady
+		if f.OnlineOnly {
+			status = StatusOnlineOnly
+		}
+		lf := LibraryFile{
+			ID:         fileID,
+			Name:       f.Name,
+			Kind:       f.Inspected.Kind,
+			SizeBytes:  f.Stamp.Size,
+			Status:     status,
+			OnlineOnly: f.OnlineOnly,
+			Origin:     origin,
+		}
+		hidden := catalogFileHidden[pk]
+		if reg != nil {
+			if vis, ok := reg.Visibility[fileID]; ok && vis.Hidden {
+				hidden = true
+			}
+		}
+		enrichMetaByID[fileID] = enrichFileMeta{entry: f, hidden: hidden}
+		if hidden {
+			unlisted = append(unlisted, lf)
+			continue
+		}
+		if reg != nil && reg.People[ra.personID].Removed {
+			unassigned = append(unassigned, lf)
+			continue
+		}
+		p := ensurePerson(ra.personID, ra.name, "", "")
+		p.Files = append(p.Files, lf)
+	}
+
+	// Include visibility-only files not discovered during the directory walk.
+	for fileID, f := range visExtras {
+		pk := PathKey(f.Path)
+		pythonStampsByID[fileID] = f.Stamp.PythonTuple()
+		fullStampsByID[fileID] = f.Stamp
+		locationsByID[fileID] = f.Path
+
+		origin := EffectiveOrigin(fileID, f.Path, regOrigins, allOverlays)
+		status := StatusReady
+		if f.OnlineOnly {
+			status = StatusOnlineOnly
+		}
+		lf := LibraryFile{
+			ID:         fileID,
+			Name:       f.Name,
+			Kind:       f.Inspected.Kind,
+			SizeBytes:  f.Stamp.Size,
+			Status:     status,
+			OnlineOnly: f.OnlineOnly,
+			Origin:     origin,
+		}
+		hidden := catalogFileHidden[pk]
+		if reg != nil {
+			if vis, ok := reg.Visibility[fileID]; ok && vis.Hidden {
+				hidden = true
+			}
+		}
+		enrichMetaByID[fileID] = enrichFileMeta{entry: f, hidden: hidden}
+		if hidden {
+			unlisted = append(unlisted, lf)
+		} else {
+			unassigned = append(unassigned, lf)
 		}
 	}
 
@@ -1258,8 +1862,6 @@ func assembleLibrary(
 	for pid, p := range peopleMap {
 		SortFiles(p.Files)
 		applyPrimaryMarks(p, personOverlay[pid], reg, locationsByID)
-		relateCompanions(p.Files, locationsByID)
-		SummarizePersonSex(p)
 		people = append(people, *p)
 	}
 	SortPeople(people)
@@ -1268,7 +1870,6 @@ func assembleLibrary(
 		unassigned = []LibraryFile{}
 	}
 	SortFiles(unassigned)
-	relateCompanions(unassigned, locationsByID)
 
 	if unlisted == nil {
 		unlisted = []LibraryFile{}
@@ -1282,12 +1883,165 @@ func assembleLibrary(
 		Truncated:  truncated,
 	}
 
+	// Compute authoritative Python-compatible mutation version BEFORE enrichment
+	// (exact match with combine_library() in src/wgsextract_cli/server/library_snapshot.py:401-410).
 	regRev := ""
 	if reg != nil {
 		regRev = reg.Revision
 	}
-	lib.Version = computeLibraryVersion(registryPath, regRev, lib, stampsByID)
-	return lib
+	lib.Version = computePythonLibraryVersion(registryPath, regRev, lib, pythonStampsByID)
+
+	// Enrich snapshot AFTER computing lib.Version (matching enrich_snapshot() in library_snapshot.py).
+	enrichFile := func(lf *LibraryFile) {
+		em, ok := enrichMetaByID[lf.ID]
+		if !ok {
+			return
+		}
+		lf.Location = em.entry.Path
+		if !em.hidden {
+			lf.Generation = FileGeneration(lf.ID, em.entry.Stamp)
+		}
+		if !em.entry.OnlineOnly {
+			applyHeaderFactsAndReadiness(lf, em.entry, em.siblingIndexes)
+		}
+	}
+
+	for i := range lib.People {
+		p := &lib.People[i]
+		if pair, ok := personFolders[p.ID]; ok {
+			ownerPath, rootPath := pair[0], pair[1]
+			rel, err := filepath.Rel(rootPath, ownerPath)
+			if err == nil && rel != "" && rel != "." {
+				p.Folder = filepath.ToSlash(filepath.Join(filepath.Base(rootPath), rel))
+			} else {
+				p.Folder = filepath.Base(rootPath)
+			}
+			p.Location = ownerPath
+		}
+		for j := range p.Files {
+			enrichFile(&p.Files[j])
+		}
+		s.relateVCFCopies(ctx, p.Files, locationsByID, fullStampsByID, customOnlineHook, isOnlineOnly)
+		relateFASTQCompanions(p.Files, locationsByID)
+		SummarizePersonSex(p)
+	}
+	for i := range lib.Unassigned {
+		enrichFile(&lib.Unassigned[i])
+	}
+	s.relateVCFCopies(ctx, lib.Unassigned, locationsByID, fullStampsByID, customOnlineHook, isOnlineOnly)
+	relateFASTQCompanions(lib.Unassigned, locationsByID)
+
+	for i := range lib.Unlisted {
+		enrichFile(&lib.Unlisted[i])
+	}
+
+	return lib, locationsByID, fullStampsByID
+}
+
+func preEnrichFileMap(f LibraryFile) map[string]any {
+	m := map[string]any{
+		"id":         f.ID,
+		"name":       f.Name,
+		"kind":       string(f.Kind),
+		"size_bytes": f.SizeBytes,
+		"status":     string(f.Status),
+	}
+	if f.Origin != "" {
+		m["origin"] = string(f.Origin)
+	}
+	if f.Folder != "" {
+		m["folder"] = f.Folder
+	}
+	if f.Primary {
+		m["primary"] = true
+	}
+	if f.Build != "" {
+		m["build"] = f.Build
+	}
+	if f.Depth != nil {
+		m["depth"] = *f.Depth
+	}
+	if f.DepthEstimated {
+		m["depth_estimated"] = true
+	}
+	if f.Sex != "" {
+		m["sex"] = f.Sex
+	}
+	if f.SexEvidence != nil {
+		m["sex_evidence"] = map[string]any{
+			"value":      f.SexEvidence.Value,
+			"method":     f.SexEvidence.Method,
+			"confidence": f.SexEvidence.Confidence,
+			"declared":   f.SexEvidence.Declared,
+		}
+	}
+	if f.ObservedSex != nil {
+		m["observed_sex"] = map[string]any{
+			"value":      f.ObservedSex.Value,
+			"method":     f.ObservedSex.Method,
+			"confidence": f.ObservedSex.Confidence,
+			"declared":   f.ObservedSex.Declared,
+		}
+	}
+	return m
+}
+
+func preEnrichPersonMap(p LibraryPerson) map[string]any {
+	files := make([]any, len(p.Files))
+	for i, f := range p.Files {
+		files[i] = preEnrichFileMap(f)
+	}
+	m := map[string]any{
+		"id":    p.ID,
+		"name":  p.Name,
+		"files": files,
+	}
+	if p.Note != "" {
+		m["note"] = p.Note
+	}
+	if p.Relationship != "" {
+		m["relationship"] = p.Relationship
+	}
+	if p.FirstTested != "" {
+		m["first_tested"] = p.FirstTested
+	}
+	if p.CatalogUnreadable {
+		m["catalog_unreadable"] = true
+	}
+	return m
+}
+
+// computePythonLibraryVersion computes the exact SHA-256 mutation version produced by
+// combine_library() in src/wgsextract_cli/server/library_snapshot.py:401-410:
+// hashlib.sha256(encoded_json([_id(registry_path), registry.revision, library, scanned.stamps])).hexdigest()
+func computePythonLibraryVersion(registryPath, registryRevision string, lib *Library, stamps map[string][5]int64) string {
+	people := make([]any, len(lib.People))
+	for i, p := range lib.People {
+		people[i] = preEnrichPersonMap(p)
+	}
+	unassigned := make([]any, len(lib.Unassigned))
+	for i, f := range lib.Unassigned {
+		unassigned[i] = preEnrichFileMap(f)
+	}
+	unlisted := make([]any, len(lib.Unlisted))
+	for i, f := range lib.Unlisted {
+		unlisted[i] = preEnrichFileMap(f)
+	}
+	preLib := map[string]any{
+		"people":     people,
+		"unassigned": unassigned,
+		"unlisted":   unlisted,
+		"truncated":  lib.Truncated,
+		"version":    "",
+	}
+	raw := encodePythonCanonicalJSON([]any{
+		PathID(registryPath),
+		registryRevision,
+		preLib,
+		stamps,
+	})
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
 }
 
 func applyHeaderFactsAndReadiness(lf *LibraryFile, f cachedFileEntry, siblingIndexes map[string]FileStamp) {
@@ -1385,9 +2139,209 @@ func applyPrimaryMarks(person *LibraryPerson, ov *MyGenomesEntry, reg *RegistryF
 	}
 }
 
-// relateCompanions links plain VCFs to compressed .vcf.gz/.vcf.bgz siblings (compressed_copy_id)
-// and links paired R1/R2 FASTQ mates (companion_ids) within the same directory.
-func relateCompanions(files []LibraryFile, locations map[string]string) {
+// vcfCopyDestination matches core/vcf_repair.py:copy_destination().
+func vcfCopyDestination(path string) string {
+	dir := filepath.Dir(path)
+	name := filepath.Base(path)
+	lower := strings.ToLower(name)
+	for _, suffix := range []string{".vcf.gz", ".vcf.bgz"} {
+		if strings.HasSuffix(lower, suffix) {
+			return filepath.Join(dir, name[:len(name)-len(suffix)]+"_bgzf.vcf.gz")
+		}
+	}
+	return filepath.Join(dir, name+".gz")
+}
+
+// relateVCFCopies pairs a plain VCF with a ready, indexable BGZF copy ONLY after a
+// bounded byte-for-byte equivalence verification, matching library_vcf_copies.py:67-95.
+func (s *Service) relateVCFCopies(
+	ctx context.Context,
+	files []LibraryFile,
+	locations map[string]string,
+	stamps map[string]FileStamp,
+	customOnlineHook bool,
+	isOnlineOnly func(context.Context, string) (bool, error),
+) {
+	if len(files) < 2 {
+		return
+	}
+	copies := make(map[string]int, len(files))
+	for i, f := range files {
+		if (f.Kind != KindVCF && f.Kind != KindGVCF) || f.Status != StatusReady || f.OnlineOnly {
+			continue
+		}
+		if f.Readiness == nil || (f.Readiness.Index != "present" && f.Readiness.Index != "missing") {
+			continue
+		}
+		if loc := locations[f.ID]; loc != "" {
+			copies[loc] = i
+		}
+	}
+	if len(copies) == 0 {
+		return
+	}
+
+	for i := range files {
+		source := &files[i]
+		if source.Status == StatusOnlineOnly || source.OnlineOnly {
+			continue
+		}
+		if source.Readiness == nil || !source.Readiness.PlainVCF {
+			continue
+		}
+		srcPath := locations[source.ID]
+		if srcPath == "" {
+			continue
+		}
+		destPath := vcfCopyDestination(srcPath)
+		copyIdx, ok := copies[destPath]
+		if !ok || copyIdx == i {
+			continue
+		}
+		copyFile := &files[copyIdx]
+		srcStamp := stamps[source.ID]
+		copyStamp := stamps[copyFile.ID]
+		if srcStamp.Size <= 0 || srcStamp.Size > vcfCopyMaxBytes ||
+			copyStamp.Size <= 0 || copyStamp.Size > vcfCopyMaxCompressedBytes {
+			continue
+		}
+
+		cacheKey := vcfCopyCacheKey{
+			SourcePath:  srcPath,
+			SourceStamp: srcStamp,
+			CopyPath:    destPath,
+			CopyStamp:   copyStamp,
+		}
+		same, cached := s.cache.getVCFCopy(cacheKey)
+		if !cached {
+			same = compareLocalVCFCopy(ctx, srcPath, destPath, srcStamp, copyStamp, customOnlineHook, isOnlineOnly)
+			s.cache.putVCFCopy(cacheKey, same)
+		}
+		if same {
+			source.CompressedCopyID = copyFile.ID
+			source.Readiness.IndexBlocker = ""
+		}
+	}
+}
+
+func compareLocalVCFCopy(
+	ctx context.Context,
+	srcPath, copyPath string,
+	srcStamp, copyStamp FileStamp,
+	customOnlineHook bool,
+	isOnlineOnly func(context.Context, string) (bool, error),
+) bool {
+	if filepath.Dir(srcPath) != filepath.Dir(copyPath) {
+		return false
+	}
+	dirPath := filepath.Dir(srcPath)
+	srcName := filepath.Base(srcPath)
+	copyName := filepath.Base(copyPath)
+
+	same := false
+	_ = dataless.WithoutMaterialization(func() error {
+		dirFD, err := confined.OpenDirNoFollow(dirPath)
+		if err != nil {
+			return nil
+		}
+		defer dirFD.Close()
+
+		srcPre, err := confined.StatChildNoFollow(dirFD, srcName)
+		if err != nil || srcPre.IsSymlink || !srcPre.IsRegular || srcPre.IsOnlineOnly || stampFromMeta(srcPre) != srcStamp {
+			return nil
+		}
+		copyPre, err := confined.StatChildNoFollow(dirFD, copyName)
+		if err != nil || copyPre.IsSymlink || !copyPre.IsRegular || copyPre.IsOnlineOnly || stampFromMeta(copyPre) != copyStamp {
+			return nil
+		}
+		if customOnlineHook || runtime.GOOS == "windows" {
+			if o, oerr := isOnlineOnly(ctx, srcPath); oerr != nil || o {
+				return nil
+			}
+			if o, oerr := isOnlineOnly(ctx, copyPath); oerr != nil || o {
+				return nil
+			}
+		}
+
+		srcF, err := confined.OpenChildFileNoFollow(dirFD, srcName, false)
+		if err != nil {
+			return nil
+		}
+		defer srcF.Close()
+
+		copyF, err := confined.OpenChildFileNoFollow(dirFD, copyName, false)
+		if err != nil {
+			return nil
+		}
+		defer copyF.Close()
+
+		srcHMeta, err := confined.FileHandleMeta(srcF)
+		if err != nil || !srcHMeta.IsRegular || srcHMeta.IsOnlineOnly || stampFromMeta(srcHMeta) != srcStamp {
+			return nil
+		}
+		copyHMeta, err := confined.FileHandleMeta(copyF)
+		if err != nil || !copyHMeta.IsRegular || copyHMeta.IsOnlineOnly || stampFromMeta(copyHMeta) != copyStamp {
+			return nil
+		}
+
+		gz, err := gzip.NewReader(io.LimitReader(copyF, vcfCopyMaxCompressedBytes+1))
+		if err != nil {
+			return nil
+		}
+		defer gz.Close()
+
+		remaining := srcStamp.Size
+		leftBuf := make([]byte, vcfCopyCompareChunk)
+		rightBuf := make([]byte, vcfCopyCompareChunk)
+		for remaining > 0 {
+			if ctx.Err() != nil {
+				return nil
+			}
+			want := int64(vcfCopyCompareChunk)
+			if remaining < want {
+				want = remaining
+			}
+			nLeft, lerr := io.ReadFull(srcF, leftBuf[:want])
+			if lerr != nil || int64(nLeft) != want {
+				return nil
+			}
+			nRight, rerr := io.ReadFull(gz, rightBuf[:want])
+			if rerr != nil || nRight != nLeft {
+				return nil
+			}
+			if !bytes.Equal(leftBuf[:nLeft], rightBuf[:nRight]) {
+				return nil
+			}
+			remaining -= int64(nLeft)
+		}
+
+		// Both streams must be at exact EOF.
+		var extra [1]byte
+		if n, _ := srcF.Read(extra[:]); n != 0 {
+			return nil
+		}
+		if n, rerr := gz.Read(extra[:]); n != 0 || (rerr != nil && !errors.Is(rerr, io.EOF)) {
+			return nil
+		}
+
+		// Re-verify open handle stamps after comparison to catch concurrent modification.
+		srcAfter, err := confined.FileHandleMeta(srcF)
+		if err != nil || stampFromMeta(srcAfter) != srcStamp {
+			return nil
+		}
+		copyAfter, err := confined.FileHandleMeta(copyF)
+		if err != nil || stampFromMeta(copyAfter) != copyStamp {
+			return nil
+		}
+
+		same = true
+		return nil
+	})
+	return same
+}
+
+// relateFASTQCompanions links paired R1/R2 FASTQ mates within the same directory (internal metadata).
+func relateFASTQCompanions(files []LibraryFile, locations map[string]string) {
 	if len(files) < 2 {
 		return
 	}
@@ -1397,38 +2351,27 @@ func relateCompanions(files []LibraryFile, locations map[string]string) {
 	}
 	byDirName := make(map[dirKey]int, len(files))
 	for i, f := range files {
+		if f.Kind != KindFASTQ {
+			continue
+		}
 		loc := locations[f.ID]
 		if loc == "" {
 			continue
 		}
 		byDirName[dirKey{dir: filepath.Dir(loc), name: strings.ToLower(f.Name)}] = i
 	}
-
 	for i := range files {
 		f := &files[i]
+		if f.Kind != KindFASTQ {
+			continue
+		}
 		loc := locations[f.ID]
 		if loc == "" {
 			continue
 		}
-		dir := filepath.Dir(loc)
-		lower := strings.ToLower(f.Name)
-
-		// Plain VCF -> compressed sibling (.vcf.gz / .vcf.bgz).
-		if (f.Kind == KindVCF || f.Kind == KindGVCF) && strings.HasSuffix(lower, ".vcf") {
-			for _, ext := range []string{".gz", ".bgz"} {
-				if idx, ok := byDirName[dirKey{dir: dir, name: lower + ext}]; ok && idx != i {
-					f.CompressedCopyID = files[idx].ID
-					break
-				}
-			}
-		}
-
-		// Paired FASTQ mates (_R1/_R2, _1/_2).
-		if f.Kind == KindFASTQ {
-			if mateName, ok := fastqMateCandidate(lower); ok {
-				if idx, exists := byDirName[dirKey{dir: dir, name: mateName}]; exists && idx != i {
-					f.CompanionIDs = append(f.CompanionIDs, files[idx].ID)
-				}
+		if mateName, ok := fastqMateCandidate(strings.ToLower(f.Name)); ok {
+			if idx, exists := byDirName[dirKey{dir: filepath.Dir(loc), name: mateName}]; exists && idx != i {
+				f.CompanionIDs = append(f.CompanionIDs, files[idx].ID)
 			}
 		}
 	}
@@ -1479,29 +2422,13 @@ func hasUnownedProcessingSegment(folder, root string) bool {
 
 func stampFromMeta(m confined.FileMeta) FileStamp {
 	return FileStamp{
-		Dev:     m.Dev,
-		Ino:     m.Ino,
-		Size:    m.Size,
-		MtimeNs: m.MtimeNs,
-		CtimeNs: m.CtimeNs,
+		Dev:         m.Dev,
+		Ino:         m.Ino,
+		Size:        m.Size,
+		MtimeNs:     m.MtimeNs,
+		CtimeNs:     m.CtimeNs,
+		BirthTimeNs: m.BirthTimeNs,
 	}
-}
-
-func computeLibraryVersion(registryPath, registryRevision string, lib *Library, stamps map[string][5]int64) string {
-	payload := struct {
-		RegID  string              `json:"reg_id"`
-		RegRev string              `json:"reg_rev"`
-		Lib    *Library            `json:"lib"`
-		Stamps map[string][5]int64 `json:"stamps"`
-	}{
-		RegID:  PathID(registryPath),
-		RegRev: registryRevision,
-		Lib:    lib,
-		Stamps: stamps,
-	}
-	raw, _ := json.Marshal(payload)
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:])
 }
 
 // ErrInvalidRoot indicates an invalid or unresolvable root directory.

@@ -1,12 +1,17 @@
 package library
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
-	"path/filepath"
+	"errors"
+	"fmt"
+	"math"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+	"unicode/utf16"
 )
 
 // Scanner and metadata bounds matching src/wgsextract_cli/server/library.py.
@@ -18,6 +23,10 @@ const (
 	MaxCatalogBytes   = 1 << 20 // 1 MiB
 	MaxRegistryBytes  = 4 << 20 // 4 MiB
 )
+
+// ErrVisibilityPolicyUnavailable indicates registry visibility metadata exists or failed
+// to load in a way that prevents safe remote publication (fail closed).
+var ErrVisibilityPolicyUnavailable = errors.New("library visibility metadata is unavailable")
 
 // FileKind matches GenomeKind in src/wgsextract_cli/server/transport.py.
 type FileKind string
@@ -51,17 +60,30 @@ const (
 )
 
 // FileStamp captures kernel stat identity for change detection and generation tokens.
+// On Windows, CtimeNs holds NTFS ChangeTime (for internal cache invalidation) while
+// BirthTimeNs holds CreationTime (matching Python's stat_identity_time_ns).
 type FileStamp struct {
-	Dev     uint64 `json:"dev"`
-	Ino     uint64 `json:"ino"`
-	Size    int64  `json:"size"`
-	MtimeNs int64  `json:"mtime_ns"`
-	CtimeNs int64  `json:"ctime_ns"`
+	Dev         uint64 `json:"dev"`
+	Ino         uint64 `json:"ino"`
+	Size        int64  `json:"size"`
+	MtimeNs     int64  `json:"mtime_ns"`
+	CtimeNs     int64  `json:"ctime_ns"`
+	BirthTimeNs int64  `json:"birthtime_ns"`
 }
 
 // Tuple returns the 5-element integer stamp matching Python's file_stamp().
 func (s FileStamp) Tuple() [5]int64 {
-	return [5]int64{int64(s.Dev), int64(s.Ino), s.Size, s.MtimeNs, s.CtimeNs}
+	return s.PythonTuple()
+}
+
+// PythonTuple returns the 5-element integer stamp matching Python's file_stamp()
+// (using BirthTimeNs when set, which equals CreationTime on Windows and CtimeNs on Unix).
+func (s FileStamp) PythonTuple() [5]int64 {
+	identityNs := s.BirthTimeNs
+	if identityNs == 0 {
+		identityNs = s.CtimeNs
+	}
+	return [5]int64{int64(s.Dev), int64(s.Ino), s.Size, s.MtimeNs, identityNs}
 }
 
 // LibrarySex matches LibrarySex in src/wgsextract_cli/server/transport.py.
@@ -120,17 +142,19 @@ type LibrarySelection struct {
 }
 
 // LibraryFile matches LibraryFile in src/wgsextract_cli/server/transport.py.
+// Native-only metadata (OnlineOnly, RefSignature, CompanionIDs) stays internal (json:"-")
+// so wire JSON matches transport.py exactly.
 type LibraryFile struct {
 	ID               string            `json:"id"`
 	Name             string            `json:"name"`
 	Kind             FileKind          `json:"kind"`
 	SizeBytes        int64             `json:"size_bytes"`
 	Status           FileStatus        `json:"status"`
-	OnlineOnly       bool              `json:"online_only,omitempty"`
+	OnlineOnly       bool              `json:"-"`
 	Generation       string            `json:"generation,omitempty"`
 	Build            string            `json:"build,omitempty"`
 	Ref              string            `json:"ref,omitempty"`
-	RefSignature     string            `json:"ref_signature,omitempty"`
+	RefSignature     string            `json:"-"`
 	Depth            *float64          `json:"depth,omitempty"`
 	DepthEstimated   bool              `json:"depth_estimated,omitempty"`
 	Sex              string            `json:"sex,omitempty"`
@@ -143,9 +167,13 @@ type LibraryFile struct {
 	Readiness        *LibraryReadiness `json:"readiness,omitempty"`
 	Selection        *LibrarySelection `json:"selection,omitempty"`
 	CompressedCopyID string            `json:"compressed_copy_id,omitempty"`
-	CompanionIDs     []string          `json:"companion_ids,omitempty"`
+	CompanionIDs     []string          `json:"-"`
 	Origin           Origin            `json:"origin,omitempty"`
 	Primary          bool              `json:"primary,omitempty"`
+
+	// withholdRemote is set when an enclosing genome-config.toml is unreadable/online-only,
+	// causing RedactForRemote to fail closed and withhold this file from remote publication.
+	withholdRemote bool
 }
 
 // Clone returns a deep copy of LibraryFile.
@@ -246,24 +274,153 @@ func (l *Library) RedactForSummary() *Library {
 	return cp
 }
 
+var (
+	winDrivePathRe    = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9])[A-Za-z]:`)
+	unixAbsPathRe     = regexp.MustCompile(`(?:^|[\s:=(\["',;])/(?:[A-Za-z0-9._~-])`)
+	homeRelPathRe     = regexp.MustCompile(`(?:^|[\s:=(\["',;])~/`)
+	dotRelPathRe      = regexp.MustCompile(`(?:^|[\s:=(\["',;])\.\.?/`)
+	multiSlashPathRe  = regexp.MustCompile(`[^/\s]+/[^/\s]+/[^/\s]+`)
+	fileURIRe         = regexp.MustCompile(`(?i)\bfile://`)
+	safeRemoteTokenRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._ +-]{0,63}$`)
+	safeSexValues     = map[string]bool{
+		"Male": true, "Female": true, "Other": true, "Unknown": true,
+		"XY": true, "XX": true, "XXY": true, "X0": true, "XXX": true, "XYY": true,
+	}
+)
+
+// containsPathLikeText reports whether s appears to embed a Unix or Windows filesystem path.
+func containsPathLikeText(s string) bool {
+	if s == "" {
+		return false
+	}
+	if strings.ContainsRune(s, '\\') || strings.ContainsRune(s, 0) {
+		return true
+	}
+	if winDrivePathRe.MatchString(s) ||
+		unixAbsPathRe.MatchString(s) ||
+		homeRelPathRe.MatchString(s) ||
+		dotRelPathRe.MatchString(s) ||
+		multiSlashPathRe.MatchString(s) ||
+		fileURIRe.MatchString(s) {
+		return true
+	}
+	return false
+}
+
+func sanitizeRemoteToken(s string) string {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
+		return ""
+	}
+	if strings.ContainsAny(trimmed, `/\:~`) || containsPathLikeText(trimmed) {
+		return ""
+	}
+	if !safeRemoteTokenRe.MatchString(trimmed) {
+		return ""
+	}
+	return trimmed
+}
+
+func sanitizeRemoteLabel(s string) string {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" || containsPathLikeText(trimmed) {
+		return ""
+	}
+	return trimmed
+}
+
+func sanitizeRemotePersonName(name string) string {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" || containsPathLikeText(trimmed) {
+		return "Person"
+	}
+	return trimmed
+}
+
+func sanitizeRemoteSexValue(v string) string {
+	trimmed := strings.TrimSpace(v)
+	if safeSexValues[trimmed] {
+		return trimmed
+	}
+	return ""
+}
+
+func sanitizeRemoteSex(s *LibrarySex) *LibrarySex {
+	if s == nil {
+		return nil
+	}
+	val := sanitizeRemoteSexValue(s.Value)
+	if val == "" {
+		return nil
+	}
+	method := strings.TrimSpace(s.Method)
+	if method == "" || containsPathLikeText(method) || strings.ContainsAny(method, `\:~`) {
+		if s.Declared {
+			method = "declared"
+		} else {
+			method = "recorded evidence"
+		}
+	}
+	conf := "low"
+	switch s.Confidence {
+	case "high", "medium":
+		conf = s.Confidence
+	}
+	return &LibrarySex{
+		Value:      val,
+		Method:     method,
+		Confidence: conf,
+		Declared:   s.Declared,
+	}
+}
+
 // RedactForRemote returns a copy safe for remote browser sessions (/api/next/library):
-// guarantees zero raw host filesystem paths, folder roots, selections, repair hints, or unlisted entries.
+// guarantees zero raw host filesystem paths, folder roots, selections, repair hints,
+// unrestricted prose notes, unreadable-catalog entries, or unlisted entries.
 func (l *Library) RedactForRemote() *Library {
 	cp := l.Clone()
 	if cp == nil {
 		return nil
 	}
 	cp.Unlisted = []LibraryFile{}
-	for i := range cp.People {
-		cp.People[i].Location = ""
-		cp.People[i].Folder = ""
-		for j := range cp.People[i].Files {
-			stripFileDesktopDetails(&cp.People[i].Files[j], true)
+
+	filteredPeople := make([]LibraryPerson, 0, len(cp.People))
+	for _, p := range cp.People {
+		// Fail closed: never publish files/metadata from folders whose genome-config.toml
+		// could not be read (hidden/excluded/removed policy cannot be verified).
+		if p.CatalogUnreadable {
+			continue
 		}
+		p.Location = ""
+		p.Folder = ""
+		p.Note = ""
+		p.Name = sanitizeRemotePersonName(p.Name)
+		p.Relationship = sanitizeRemoteLabel(p.Relationship)
+		p.FirstTested = sanitizeRemoteLabel(p.FirstTested)
+		p.SexEvidence = sanitizeRemoteSex(p.SexEvidence)
+
+		keptFiles := make([]LibraryFile, 0, len(p.Files))
+		for _, f := range p.Files {
+			if f.withholdRemote {
+				continue
+			}
+			stripFileDesktopDetails(&f, true)
+			keptFiles = append(keptFiles, f)
+		}
+		p.Files = keptFiles
+		filteredPeople = append(filteredPeople, p)
 	}
-	for i := range cp.Unassigned {
-		stripFileDesktopDetails(&cp.Unassigned[i], true)
+	cp.People = filteredPeople
+
+	filteredUnassigned := make([]LibraryFile, 0, len(cp.Unassigned))
+	for _, f := range cp.Unassigned {
+		if f.withholdRemote {
+			continue
+		}
+		stripFileDesktopDetails(&f, true)
+		filteredUnassigned = append(filteredUnassigned, f)
 	}
+	cp.Unassigned = filteredUnassigned
 	return cp
 }
 
@@ -273,12 +430,33 @@ func stripFileDesktopDetails(f *LibraryFile, remote bool) {
 	f.Selection = nil
 	if remote {
 		f.Folder = ""
-		if strings.ContainsAny(f.Ref, "/\\") {
-			f.Ref = filepath.Base(strings.ReplaceAll(f.Ref, "\\", "/"))
-		}
+		f.Build = sanitizeRemoteToken(f.Build)
+		f.Ref = sanitizeRemoteToken(f.Ref)
+		f.Caller = sanitizeRemoteToken(f.Caller)
+		f.Kit = sanitizeRemoteLabel(f.Kit)
+		f.Sex = sanitizeRemoteSexValue(f.Sex)
+		f.SexEvidence = sanitizeRemoteSex(f.SexEvidence)
+		f.ObservedSex = sanitizeRemoteSex(f.ObservedSex)
 	}
 	if f.Readiness != nil {
 		f.Readiness.Repairs = nil
+		if remote {
+			if containsPathLikeText(f.Readiness.IndexBlocker) {
+				f.Readiness.IndexBlocker = ""
+			}
+			if containsPathLikeText(f.Readiness.VariantProblem) {
+				f.Readiness.VariantProblem = ""
+			}
+			if len(f.Readiness.PossibleSources) > 0 {
+				kept := make([]string, 0, len(f.Readiness.PossibleSources))
+				for _, src := range f.Readiness.PossibleSources {
+					if src != "" && !strings.ContainsAny(src, `/\:~`) && !strings.Contains(src, "..") {
+						kept = append(kept, src)
+					}
+				}
+				f.Readiness.PossibleSources = kept
+			}
+		}
 		if f.Readiness.Index == "" &&
 			f.Readiness.IndexBlocker == "" &&
 			f.Readiness.VariantProblem == "" &&
@@ -291,18 +469,150 @@ func stripFileDesktopDetails(f *LibraryFile, remote bool) {
 	}
 }
 
-// PathID derives the 64-char hex opaque identifier for a canonical path,
+// PathID derives the 64-char hex opaque identifier for a path,
 // matching hashlib.sha256(os.fsencode(path)).hexdigest() in library.py.
 func PathID(path string) string {
 	sum := sha256.Sum256([]byte(path))
 	return hex.EncodeToString(sum[:])
 }
 
-// FileGeneration computes the per-file generation hash matching library_snapshot.py.
+// FileGeneration computes the per-file generation hash matching library_snapshot.py:
+// hashlib.sha256(encoded_json([file["id"], stamp])).hexdigest().
 func FileGeneration(fileID string, stamp FileStamp) string {
-	raw, _ := json.Marshal([]any{fileID, stamp.Tuple()})
+	raw := encodePythonCanonicalJSON([]any{fileID, stamp.PythonTuple()})
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
+}
+
+// encodePythonCanonicalJSON produces bytes identical to Python's
+// json.dumps(value, sort_keys=True, separators=(",", ":")).encode() (ensure_ascii=True).
+func encodePythonCanonicalJSON(v any) []byte {
+	var buf bytes.Buffer
+	writePythonJSON(&buf, v)
+	return buf.Bytes()
+}
+
+func writePythonJSON(buf *bytes.Buffer, v any) {
+	switch val := v.(type) {
+	case nil:
+		buf.WriteString("null")
+	case bool:
+		if val {
+			buf.WriteString("true")
+		} else {
+			buf.WriteString("false")
+		}
+	case int:
+		buf.WriteString(strconv.Itoa(val))
+	case int64:
+		buf.WriteString(strconv.FormatInt(val, 10))
+	case uint64:
+		buf.WriteString(strconv.FormatUint(val, 10))
+	case float64:
+		if math.IsNaN(val) || math.IsInf(val, 0) {
+			buf.WriteString("null")
+			return
+		}
+		s := strconv.FormatFloat(val, 'g', -1, 64)
+		if !strings.ContainsAny(s, ".eE") {
+			s += ".0"
+		}
+		buf.WriteString(s)
+	case string:
+		writePythonJSONString(buf, val)
+	case FileKind:
+		writePythonJSONString(buf, string(val))
+	case FileStatus:
+		writePythonJSONString(buf, string(val))
+	case Origin:
+		writePythonJSONString(buf, string(val))
+	case [5]int64:
+		buf.WriteByte('[')
+		for i, n := range val {
+			if i > 0 {
+				buf.WriteByte(',')
+			}
+			buf.WriteString(strconv.FormatInt(n, 10))
+		}
+		buf.WriteByte(']')
+	case []any:
+		buf.WriteByte('[')
+		for i, elem := range val {
+			if i > 0 {
+				buf.WriteByte(',')
+			}
+			writePythonJSON(buf, elem)
+		}
+		buf.WriteByte(']')
+	case map[string][5]int64:
+		keys := make([]string, 0, len(val))
+		for k := range val {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		buf.WriteByte('{')
+		for i, k := range keys {
+			if i > 0 {
+				buf.WriteByte(',')
+			}
+			writePythonJSONString(buf, k)
+			buf.WriteByte(':')
+			writePythonJSON(buf, val[k])
+		}
+		buf.WriteByte('}')
+	case map[string]any:
+		keys := make([]string, 0, len(val))
+		for k := range val {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		buf.WriteByte('{')
+		for i, k := range keys {
+			if i > 0 {
+				buf.WriteByte(',')
+			}
+			writePythonJSONString(buf, k)
+			buf.WriteByte(':')
+			writePythonJSON(buf, val[k])
+		}
+		buf.WriteByte('}')
+	default:
+		writePythonJSONString(buf, fmt.Sprint(val))
+	}
+}
+
+func writePythonJSONString(buf *bytes.Buffer, s string) {
+	buf.WriteByte('"')
+	for _, r := range s {
+		switch r {
+		case '"':
+			buf.WriteString(`\"`)
+		case '\\':
+			buf.WriteString(`\\`)
+		case '\b':
+			buf.WriteString(`\b`)
+		case '\f':
+			buf.WriteString(`\f`)
+		case '\n':
+			buf.WriteString(`\n`)
+		case '\r':
+			buf.WriteString(`\r`)
+		case '\t':
+			buf.WriteString(`\t`)
+		default:
+			if r < 0x20 {
+				fmt.Fprintf(buf, `\u%04x`, r)
+			} else if r < 0x80 {
+				buf.WriteByte(byte(r))
+			} else if r <= 0xFFFF {
+				fmt.Fprintf(buf, `\u%04x`, r)
+			} else {
+				r1, r2 := utf16.EncodeRune(r)
+				fmt.Fprintf(buf, `\u%04x\u%04x`, r1, r2)
+			}
+		}
+	}
+	buf.WriteByte('"')
 }
 
 var kindOrder = map[FileKind]int{

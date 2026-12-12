@@ -55,8 +55,17 @@ func buildServerTestBAM(t *testing.T, samText string) []byte {
 	return buildServerTestBGZF(t, raw.Bytes())
 }
 
+func realServerTempDir(t *testing.T) string {
+	t.Helper()
+	d := t.TempDir()
+	if real, err := filepath.EvalSymlinks(d); err == nil {
+		return real
+	}
+	return d
+}
+
 func TestNativeLibraryRoutesDesktopRemoteRedactionAndETag(t *testing.T) {
-	libRoot := t.TempDir()
+	libRoot := realServerTempDir(t)
 	aliceDir := filepath.Join(libRoot, "alice_secret_host_folder")
 	bamPath := filepath.Join(aliceDir, "alice.bam")
 	hiddenPath := filepath.Join(aliceDir, "secret_unlisted.vcf.gz")

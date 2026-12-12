@@ -153,10 +153,39 @@ type recordedFact struct {
 
 // RegistryFile mirrors the read-only portion of library.json.
 type RegistryFile struct {
-	Revision   string                      `json:"revision"`
-	People     map[string]RegistryPerson   `json:"people"`
-	Visibility map[string]RegistryVisEntry `json:"visibility"`
-	Origins    map[string]Origin           `json:"origins"`
+	Revision    string                        `json:"revision"`
+	Assignments map[string]RegistryAssignment `json:"assignments"`
+	People      map[string]RegistryPerson     `json:"people"`
+	Visibility  map[string]RegistryVisEntry   `json:"visibility"`
+	Origins     map[string]Origin             `json:"origins"`
+}
+
+// RegistryAssignment mirrors Assignment in library_registry.py.
+type RegistryAssignment struct {
+	Person      string `json:"person"`
+	Name        string `json:"name"`
+	Fingerprint string `json:"fingerprint"`
+	Location    string `json:"location,omitempty"`
+	Root        string `json:"root,omitempty"`
+	Path        string `json:"path,omitempty"`
+}
+
+// RegistryReadStatus distinguishes an absent library.json from an unavailable/unreadable policy.
+type RegistryReadStatus int
+
+const (
+	RegistryAbsent RegistryReadStatus = iota
+	RegistryOK
+	RegistryOnlineOnly
+	RegistryUnreadable
+)
+
+// RegistryReadResult reports both parsed registry contents and whether policy metadata could be verified.
+type RegistryReadResult struct {
+	Status RegistryReadStatus
+	File   *RegistryFile
+	Stamp  *FileStamp
+	Err    error
 }
 
 // RegistryPerson mirrors PersonEdit in library_registry.py.
@@ -220,11 +249,12 @@ func readConfinedChildBytes(
 		return nil, FileStamp{}, false, true, confined.ErrNotRegular
 	}
 	stamp = FileStamp{
-		Dev:     meta.Dev,
-		Ino:     meta.Ino,
-		Size:    meta.Size,
-		MtimeNs: meta.MtimeNs,
-		CtimeNs: meta.CtimeNs,
+		Dev:         meta.Dev,
+		Ino:         meta.Ino,
+		Size:        meta.Size,
+		MtimeNs:     meta.MtimeNs,
+		CtimeNs:     meta.CtimeNs,
+		BirthTimeNs: meta.BirthTimeNs,
 	}
 	if meta.IsOnlineOnly {
 		return nil, stamp, true, true, nil
@@ -267,11 +297,12 @@ func readConfinedChildBytes(
 			return confined.ErrTooLarge
 		}
 		stamp = FileStamp{
-			Dev:     fmeta.Dev,
-			Ino:     fmeta.Ino,
-			Size:    fmeta.Size,
-			MtimeNs: fmeta.MtimeNs,
-			CtimeNs: fmeta.CtimeNs,
+			Dev:         fmeta.Dev,
+			Ino:         fmeta.Ino,
+			Size:        fmeta.Size,
+			MtimeNs:     fmeta.MtimeNs,
+			CtimeNs:     fmeta.CtimeNs,
+			BirthTimeNs: fmeta.BirthTimeNs,
 		}
 		buf = b
 		return nil
@@ -1003,46 +1034,160 @@ func EffectiveOrigin(
 	return OriginLab
 }
 
-// ReadRegistryFile reads an optional library.json file safely without following symlinks.
-func ReadRegistryFile(ctx context.Context, registryPath string, isOnlineOnly func(context.Context, string) (bool, error)) (*RegistryFile, *FileStamp) {
-	if strings.TrimSpace(registryPath) == "" {
-		return nil, nil
-	}
-	abs, err := filepath.Abs(registryPath)
-	if err != nil {
-		return nil, nil
-	}
-	parentDir, err := confined.CanonicalRoot(filepath.Dir(abs))
-	if err != nil {
-		return nil, nil
-	}
-	dirFD, err := confined.OpenDirNoFollow(parentDir)
-	if err != nil {
-		return nil, nil
-	}
-	defer dirFD.Close()
+const browseSampleBytes int64 = 4096
 
-	data, stamp, onlineOnly, exists, err := readConfinedChildBytes(
-		ctx, dirFD, parentDir, filepath.Base(abs), MaxRegistryBytes, isOnlineOnly,
-	)
-	if !exists || onlineOnly || err != nil || !utf8.Valid(data) {
-		return nil, nil
+// ComputeBrowseFingerprint computes the assignment/selection fingerprint through an open
+// confined directory handle without following symlinks and without materializing dataless files,
+// matching library_browse.py:_fingerprint() (_SAMPLE = 4096).
+func ComputeBrowseFingerprint(parentFD *os.File, name string) (string, FileStamp, error) {
+	var out string
+	var stamp FileStamp
+	err := dataless.WithoutMaterialization(func() error {
+		f, oerr := confined.OpenChildFileNoFollow(parentFD, name, false)
+		if oerr != nil {
+			return oerr
+		}
+		defer f.Close()
+		beforeMeta, merr := confined.FileHandleMeta(f)
+		if merr != nil {
+			return merr
+		}
+		if !beforeMeta.IsRegular {
+			return confined.ErrNotRegular
+		}
+		if beforeMeta.IsOnlineOnly {
+			return confined.ErrOnlineOnly
+		}
+		size := beforeMeta.Size
+		h := sha256.New()
+		fmt.Fprintf(h, "%d:%d:", size, beforeMeta.MtimeNs)
+		if size <= 3*browseSampleBytes {
+			if _, cerr := io.Copy(h, io.LimitReader(f, 3*browseSampleBytes)); cerr != nil {
+				return cerr
+			}
+		} else {
+			buf := make([]byte, browseSampleBytes)
+			offsets := [3]int64{
+				0,
+				(size - browseSampleBytes) / 2,
+				size - browseSampleBytes,
+			}
+			for _, off := range offsets {
+				if _, serr := f.Seek(off, io.SeekStart); serr != nil {
+					return serr
+				}
+				n, rerr := io.ReadFull(f, buf)
+				if rerr != nil && !errors.Is(rerr, io.EOF) && !errors.Is(rerr, io.ErrUnexpectedEOF) {
+					return rerr
+				}
+				h.Write(buf[:n])
+			}
+		}
+		afterMeta, aerr := confined.FileHandleMeta(f)
+		if aerr != nil {
+			return aerr
+		}
+		beforeStamp := stampFromMeta(beforeMeta)
+		afterStamp := stampFromMeta(afterMeta)
+		if beforeStamp != afterStamp {
+			return os.ErrInvalid
+		}
+		stamp = afterStamp
+		out = hex.EncodeToString(h.Sum(nil))
+		return nil
+	})
+	if err != nil {
+		if isDatalessReadRefused(err) {
+			return "", FileStamp{}, confined.ErrOnlineOnly
+		}
+		return "", FileStamp{}, err
 	}
-	var reg RegistryFile
-	if err := json.Unmarshal(data, &reg); err != nil {
-		return nil, nil
+	return out, stamp, nil
+}
+
+// ComputeFileVersion computes the exact file_version hash matching library_browse.py:_file_version().
+func ComputeFileVersion(fullPath string, stamp FileStamp, browseFingerprint string) string {
+	t := stamp.PythonTuple()
+	h := sha256.New()
+	h.Write([]byte(fullPath))
+	fmt.Fprintf(h, ":(%d, %d, %d, %d, %d):%s", t[0], t[1], t[2], t[3], t[4], browseFingerprint)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// ReadRegistryFile reads an optional library.json file safely without following symlinks
+// and without calling EvalSymlinks on the configured registry parent path.
+// It distinguishes an absent registry from an online-only or unreadable policy so callers
+// can fail closed for remote publication.
+func ReadRegistryFile(ctx context.Context, registryPath string, isOnlineOnly func(context.Context, string) (bool, error)) RegistryReadResult {
+	trimmed := strings.TrimSpace(registryPath)
+	if trimmed == "" {
+		return RegistryReadResult{Status: RegistryAbsent}
 	}
-	if reg.People == nil {
-		reg.People = map[string]RegistryPerson{}
+	if IsNetworkPath(trimmed) {
+		return RegistryReadResult{Status: RegistryUnreadable, Err: confined.ErrOutsideRoot}
 	}
-	if reg.Visibility == nil {
-		reg.Visibility = map[string]RegistryVisEntry{}
+	abs, err := filepath.Abs(trimmed)
+	if err != nil {
+		return RegistryReadResult{Status: RegistryUnreadable, Err: err}
 	}
-	if reg.Origins == nil {
-		reg.Origins = map[string]Origin{}
-	}
-	stCopy := stamp
-	return &reg, &stCopy
+	abs = filepath.Clean(abs)
+	parentDir := filepath.Dir(abs)
+	baseName := filepath.Base(abs)
+
+	var res RegistryReadResult
+	_ = dataless.WithoutMaterialization(func() error {
+		dirFD, derr := confined.OpenDirNoFollow(parentDir)
+		if derr != nil {
+			if errors.Is(derr, os.ErrNotExist) {
+				res = RegistryReadResult{Status: RegistryAbsent}
+			} else {
+				res = RegistryReadResult{Status: RegistryUnreadable, Err: derr}
+			}
+			return nil
+		}
+		defer dirFD.Close()
+
+		data, stamp, onlineOnly, exists, rerr := readConfinedChildBytes(
+			ctx, dirFD, parentDir, baseName, MaxRegistryBytes, isOnlineOnly,
+		)
+		if !exists && rerr == nil {
+			res = RegistryReadResult{Status: RegistryAbsent}
+			return nil
+		}
+		stCopy := stamp
+		if onlineOnly {
+			res = RegistryReadResult{Status: RegistryOnlineOnly, Stamp: &stCopy, Err: confined.ErrOnlineOnly}
+			return nil
+		}
+		if rerr != nil {
+			res = RegistryReadResult{Status: RegistryUnreadable, Stamp: &stCopy, Err: rerr}
+			return nil
+		}
+		if !utf8.Valid(data) {
+			res = RegistryReadResult{Status: RegistryUnreadable, Stamp: &stCopy, Err: errors.New("registry is not valid UTF-8")}
+			return nil
+		}
+		var reg RegistryFile
+		if jerr := json.Unmarshal(data, &reg); jerr != nil {
+			res = RegistryReadResult{Status: RegistryUnreadable, Stamp: &stCopy, Err: jerr}
+			return nil
+		}
+		if reg.Assignments == nil {
+			reg.Assignments = map[string]RegistryAssignment{}
+		}
+		if reg.People == nil {
+			reg.People = map[string]RegistryPerson{}
+		}
+		if reg.Visibility == nil {
+			reg.Visibility = map[string]RegistryVisEntry{}
+		}
+		if reg.Origins == nil {
+			reg.Origins = map[string]Origin{}
+		}
+		res = RegistryReadResult{Status: RegistryOK, File: &reg, Stamp: &stCopy}
+		return nil
+	})
+	return res
 }
 
 func toInt64(v any) (int64, bool) {

@@ -144,8 +144,17 @@ func findFileByName(t *testing.T, files []LibraryFile, name string) LibraryFile 
 	return LibraryFile{}
 }
 
+func realTempDir(tb testing.TB) string {
+	tb.Helper()
+	d := tb.TempDir()
+	if real, err := filepath.EvalSymlinks(d); err == nil {
+		return real
+	}
+	return d
+}
+
 func TestScanClassificationHTSAndCompanions(t *testing.T) {
-	root := t.TempDir()
+	root := realTempDir(t)
 	personDir := filepath.Join(root, "ken-mcdonald")
 	cramDir := filepath.Join(personDir, "cram")
 	vcfDir := filepath.Join(personDir, "vcf")
@@ -287,7 +296,7 @@ func TestScanClassificationHTSAndCompanions(t *testing.T) {
 }
 
 func TestMyGenomesConfigSampleWorkspaceAndInvalidUTF8(t *testing.T) {
-	root := t.TempDir()
+	root := realTempDir(t)
 	aliceDir := filepath.Join(root, "alice_folder")
 	bamPath := filepath.Join(aliceDir, "alice.bam")
 	hiddenVCF := filepath.Join(aliceDir, "hidden_work.vcf.gz")
@@ -433,7 +442,7 @@ version = 7
 }
 
 func TestOnlineOnlyPlaceholderNeverOpened(t *testing.T) {
-	root := t.TempDir()
+	root := realTempDir(t)
 	personDir := filepath.Join(root, "cloud_user")
 	bamPath := filepath.Join(personDir, "cloud.bam")
 	txtPath := filepath.Join(personDir, "maybe_raw.txt")
@@ -487,7 +496,7 @@ func TestOnlineOnlyPlaceholderNeverOpened(t *testing.T) {
 }
 
 func TestCacheHitAndMtimeInvalidation(t *testing.T) {
-	root := t.TempDir()
+	root := realTempDir(t)
 	p1 := filepath.Join(root, "person_a")
 	p2 := filepath.Join(root, "person_b")
 	bam1 := filepath.Join(p1, "a.bam")
@@ -563,42 +572,147 @@ func TestCacheHitAndMtimeInvalidation(t *testing.T) {
 	}
 
 	// 5. JobEpoch bump forces immediate cache invalidation.
+	st4 := svc.Stats()
 	s5, err := svc.Snapshot(context.Background(), SnapshotOptions{JobEpoch: 1})
 	if err != nil {
 		t.Fatalf("after JobEpoch Snapshot: %v", err)
 	}
 	st5 := svc.Stats()
-	if st5.SnapshotMisses <= svc.Stats().SnapshotMisses-1 || s5.Version != s4.Version {
-		t.Fatalf("unexpected JobEpoch rescan state: stats=%+v", st5)
+	if st5.SnapshotMisses != st4.SnapshotMisses+1 || st5.SnapshotHits != st4.SnapshotHits || s5.Version != s4.Version {
+		t.Fatalf("expected JobEpoch bump to force snapshot miss: before=%+v after=%+v", st4, st5)
 	}
 }
 
 func TestBoundedDepthAndFileLimits(t *testing.T) {
-	root := t.TempDir()
-	// Create depth > 2 tree.
-	deep := filepath.Join(root, "p1", "d1", "d2", "d3")
-	writeFile(t, filepath.Join(deep, "too_deep.bam"), buildTestBAM(t, "@HD\tVN:1.6\n"))
-	writeFile(t, filepath.Join(root, "p1", "shallow.bam"), buildTestBAM(t, "@HD\tVN:1.6\n"))
+	t.Run("MaxDepth", func(t *testing.T) {
+		root := realTempDir(t)
+		deep := filepath.Join(root, "p1", "d1", "d2", "d3")
+		writeFile(t, filepath.Join(deep, "too_deep.bam"), buildTestBAM(t, "@HD\tVN:1.6\n"))
+		writeFile(t, filepath.Join(root, "p1", "shallow.bam"), buildTestBAM(t, "@HD\tVN:1.6\n"))
 
-	svc := NewService(Options{
-		AllowedRoots: []string{root},
-		MaxDepth:     2,
+		svc := NewService(Options{
+			AllowedRoots: []string{root},
+			MaxDepth:     2,
+		})
+		lib, err := svc.Snapshot(context.Background(), SnapshotOptions{})
+		if err != nil {
+			t.Fatalf("Snapshot: %v", err)
+		}
+		if !lib.Truncated {
+			t.Fatal("expected Truncated=true when MaxDepth exceeded")
+		}
+		p := findPersonByName(t, lib, "P1")
+		if len(p.Files) != 1 || p.Files[0].Name != "shallow.bam" {
+			t.Fatalf("expected only shallow.bam within MaxDepth=2, got %+v", p.Files)
+		}
 	})
-	lib, err := svc.Snapshot(context.Background(), SnapshotOptions{})
-	if err != nil {
-		t.Fatalf("Snapshot: %v", err)
-	}
-	if !lib.Truncated {
-		t.Fatal("expected Truncated=true when MaxDepth exceeded")
-	}
-	p := findPersonByName(t, lib, "P1")
-	if len(p.Files) != 1 || p.Files[0].Name != "shallow.bam" {
-		t.Fatalf("expected only shallow.bam within MaxDepth=2, got %+v", p.Files)
-	}
+
+	t.Run("MaxFiles_ColdInspectionBounded", func(t *testing.T) {
+		root := realTempDir(t)
+		pdir := filepath.Join(root, "alice")
+		bam := buildTestBAM(t, "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:248956422\n")
+		for i := 0; i < 10; i++ {
+			writeFile(t, filepath.Join(pdir, fmt.Sprintf("f_%02d.bam", i)), bam)
+		}
+
+		svc := NewService(Options{
+			AllowedRoots: []string{root},
+			MaxFiles:     3,
+		})
+		lib, err := svc.Snapshot(context.Background(), SnapshotOptions{})
+		if err != nil {
+			t.Fatalf("Snapshot: %v", err)
+		}
+		if !lib.Truncated {
+			t.Fatal("expected Truncated=true when MaxFiles exceeded")
+		}
+		total := len(lib.Unassigned)
+		for _, p := range lib.People {
+			total += len(p.Files)
+		}
+		if total != 3 {
+			t.Fatalf("expected exactly 3 files within MaxFiles=3, got %d", total)
+		}
+		st := svc.Stats()
+		if st.HeaderCacheMisses > 3 {
+			t.Fatalf("expected cold header inspections bounded by MaxFiles=3, got %d", st.HeaderCacheMisses)
+		}
+	})
+
+	t.Run("MaxFiles_WarmPartialRebuildEnforcesRemainingBudget", func(t *testing.T) {
+		root := realTempDir(t)
+		dirA := filepath.Join(root, "a_person")
+		dirB := filepath.Join(root, "b_person")
+		bam := buildTestBAM(t, "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:248956422\n")
+		writeFile(t, filepath.Join(dirA, "a1.bam"), bam)
+		for i := 0; i < 4; i++ {
+			writeFile(t, filepath.Join(dirB, fmt.Sprintf("b%d.bam", i)), bam)
+		}
+
+		svc := NewService(Options{
+			AllowedRoots: []string{root},
+			MaxFiles:     5,
+		})
+		s1, err := svc.Snapshot(context.Background(), SnapshotOptions{})
+		if err != nil {
+			t.Fatalf("initial Snapshot: %v", err)
+		}
+		if s1.Truncated {
+			t.Fatal("expected initial 5-file scan not truncated")
+		}
+
+		// Grow earlier dirA by 2 files -> partial rebuild reuses cached dirB but MUST NOT exceed MaxFiles=5!
+		writeFile(t, filepath.Join(dirA, "a2.bam"), bam)
+		writeFile(t, filepath.Join(dirA, "a3.bam"), bam)
+		future := time.Now().Add(3 * time.Second)
+		_ = os.Chtimes(dirA, future, future)
+
+		s2, err := svc.Snapshot(context.Background(), SnapshotOptions{})
+		if err != nil {
+			t.Fatalf("post-growth Snapshot: %v", err)
+		}
+		if !s2.Truncated {
+			t.Fatal("expected Truncated=true after dirA grew past MaxFiles=5")
+		}
+		total := len(s2.Unassigned)
+		for _, p := range s2.People {
+			total += len(p.Files)
+		}
+		if total > 5 {
+			t.Fatalf("warm partial rebuild exceeded MaxFiles=5: got %d files", total)
+		}
+	})
+
+	t.Run("MaxEntries_Bounded", func(t *testing.T) {
+		root := realTempDir(t)
+		pdir := filepath.Join(root, "bob")
+		bam := buildTestBAM(t, "@HD\tVN:1.6\n")
+		for i := 0; i < 20; i++ {
+			writeFile(t, filepath.Join(pdir, fmt.Sprintf("e_%02d.bam", i)), bam)
+		}
+		svc := NewService(Options{
+			AllowedRoots: []string{root},
+			MaxEntries:   5,
+		})
+		lib, err := svc.Snapshot(context.Background(), SnapshotOptions{})
+		if err != nil {
+			t.Fatalf("Snapshot: %v", err)
+		}
+		if !lib.Truncated {
+			t.Fatal("expected Truncated=true when MaxEntries exceeded")
+		}
+		total := len(lib.Unassigned)
+		for _, p := range lib.People {
+			total += len(p.Files)
+		}
+		if total > 5 {
+			t.Fatalf("expected <= 5 files when MaxEntries=5, got %d", total)
+		}
+	})
 }
 
 func BenchmarkLibraryScan(b *testing.B) {
-	root := b.TempDir()
+	root := realTempDir(b)
 	bamData := buildTestBAM(b, "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:248956422\n@RG\tID:1\tSM:BENCH\n")
 	vcfData := buildTestBGZF(b, []byte("##fileformat=VCFv4.2\n##DeepVariant_version=\"1.6.1\"\n##contig=<ID=chr1,length=248956422>\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"))
 

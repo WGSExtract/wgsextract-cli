@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -54,6 +56,22 @@ func (s *Server) handleNativeV1Library(w http.ResponseWriter, r *http.Request, _
 		if errors.Is(err, context.Canceled) || r.Context().Err() != nil {
 			return true
 		}
+		if errors.Is(err, library.ErrVisibilityPolicyUnavailable) {
+			writeHTTPError(w, &auth.HTTPError{
+				Status:  http.StatusServiceUnavailable,
+				Message: "Library visibility metadata is currently unavailable.",
+				Code:    "service_unavailable",
+			}, true)
+			return true
+		}
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusInternalServerError,
+			Message: "Could not scan library.",
+			Code:    "internal",
+		}, true)
+		return true
+	}
+	if snap == nil {
 		writeHTTPError(w, &auth.HTTPError{
 			Status:  http.StatusInternalServerError,
 			Message: "Could not scan library.",
@@ -62,8 +80,7 @@ func (s *Server) handleNativeV1Library(w http.ResponseWriter, r *http.Request, _
 		return true
 	}
 
-	etag := formatLibraryETag(snap.Version, includeUnlisted, false)
-	writeLibraryResponse(w, r, snap, etag)
+	writeLibraryResponse(w, r, snap, includeUnlisted, false)
 	return true
 }
 
@@ -104,6 +121,22 @@ func (s *Server) handleNativeNextLibrary(w http.ResponseWriter, r *http.Request,
 		if errors.Is(err, context.Canceled) || r.Context().Err() != nil {
 			return true
 		}
+		if errors.Is(err, library.ErrVisibilityPolicyUnavailable) {
+			writeHTTPError(w, &auth.HTTPError{
+				Status:  http.StatusServiceUnavailable,
+				Message: "Library visibility metadata is currently unavailable.",
+				Code:    "service_unavailable",
+			}, false)
+			return true
+		}
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusInternalServerError,
+			Message: "Could not scan library.",
+			Code:    "internal",
+		}, false)
+		return true
+	}
+	if snap == nil {
 		writeHTTPError(w, &auth.HTTPError{
 			Status:  http.StatusInternalServerError,
 			Message: "Could not scan library.",
@@ -112,8 +145,7 @@ func (s *Server) handleNativeNextLibrary(w http.ResponseWriter, r *http.Request,
 		return true
 	}
 
-	etag := formatLibraryETag(snap.Version, false, redactRemote)
-	writeLibraryResponse(w, r, snap, etag)
+	writeLibraryResponse(w, r, snap, false, redactRemote)
 	return true
 }
 
@@ -133,14 +165,18 @@ func parseV1LibraryQuery(r *http.Request) (bool, *auth.HTTPError) {
 	return true, nil
 }
 
-func formatLibraryETag(version string, includeUnlisted, redactRemote bool) string {
+// formatLibraryRepresentationETag hashes the serialized HTTP representation bytes,
+// keeping the representation ETag strictly distinct from the pre-enrichment mutation Version.
+func formatLibraryRepresentationETag(body []byte, includeUnlisted, redactRemote bool) string {
+	sum := sha256.Sum256(body)
+	tag := hex.EncodeToString(sum[:])
 	switch {
 	case redactRemote:
-		return `"` + version + `-r"`
+		return `"` + tag + `-r"`
 	case includeUnlisted:
-		return `"` + version + `-u"`
+		return `"` + tag + `-u"`
 	default:
-		return `"` + version + `"`
+		return `"` + tag + `"`
 	}
 }
 
@@ -163,20 +199,19 @@ func ifNoneMatchMatches(headerVal, etag string) bool {
 	return false
 }
 
-func writeLibraryResponse(w http.ResponseWriter, r *http.Request, snap *library.Library, etag string) {
+func writeLibraryResponse(w http.ResponseWriter, r *http.Request, snap *library.Library, includeUnlisted, redactRemote bool) {
 	w.Header().Set("Cache-Control", "no-store")
-	if etag != "" {
-		w.Header().Set("ETag", etag)
-		if ifNoneMatchMatches(r.Header.Get("If-None-Match"), etag) {
-			w.WriteHeader(http.StatusNotModified)
-			return
-		}
-	}
 	body, err := json.Marshal(snap)
 	if err != nil {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = w.Write([]byte(`{"error":{"code":"internal","message":"Could not encode library snapshot."}}`))
+		return
+	}
+	etag := formatLibraryRepresentationETag(body, includeUnlisted, redactRemote)
+	w.Header().Set("ETag", etag)
+	if ifNoneMatchMatches(r.Header.Get("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

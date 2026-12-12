@@ -381,7 +381,7 @@ func (s *Server) applyAllowedRoots(ctx context.Context, capturedGen uint64, targ
 		s.restartStateMu.Unlock()
 		return "failed"
 	}
-	markApplied := func(destructive *bool) string {
+	markApplied := func(appliedGen uint64, destructive *bool) string {
 		s.restartStateMu.Lock()
 		s.rootsRestartRequired = false
 		s.rootsRestartFailed = false
@@ -391,6 +391,9 @@ func (s *Server) applyAllowedRoots(ctx context.Context, capturedGen uint64, targ
 			s.activeDestructiveAllowed = &v
 		}
 		s.restartStateMu.Unlock()
+		if doc, rerr := readConfigTOMLDoc(target); rerr == nil {
+			s.publishNativeAllowedRootsIfGen(appliedGen, extractAllowedRoots(doc))
+		}
 		return "applied"
 	}
 
@@ -432,14 +435,16 @@ func (s *Server) applyAllowedRoots(ctx context.Context, capturedGen uint64, targ
 			if err != nil || newURL == nil {
 				return markFailed()
 			}
-			if _, swapped, err := s.swapWorkspaceIfGeneration(capturedGen, newURL, newToken, true); err != nil {
+			if newGen, swapped, err := s.swapWorkspaceIfGeneration(capturedGen, newURL, newToken, true); err != nil {
 				return markFailed()
 			} else if !swapped {
 				return markDeferred()
+			} else {
+				capturedGen = newGen
 			}
-			return markApplied(&destructive)
+			return markApplied(capturedGen, &destructive)
 		}
-		return markApplied(nil)
+		return markApplied(capturedGen, nil)
 	}
 
 	// Active running job server: confirm it has no queued/running jobs before restarting.
@@ -499,14 +504,16 @@ func (s *Server) applyAllowedRoots(ctx context.Context, capturedGen uint64, targ
 		keepPendingRemovals()
 		return markFailed()
 	}
-	if _, swapped, err := s.swapWorkspaceIfGeneration(capturedGen, newURL, newToken, true); err != nil {
+	if newGen, swapped, err := s.swapWorkspaceIfGeneration(capturedGen, newURL, newToken, true); err != nil {
 		keepPendingRemovals()
 		return markFailed()
 	} else if !swapped {
 		keepPendingRemovals()
 		return markDeferred()
+	} else {
+		capturedGen = newGen
 	}
-	return markApplied(&destructive)
+	return markApplied(capturedGen, &destructive)
 }
 
 func (s *Server) handleNextSettings(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
@@ -783,11 +790,8 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 		outcome := "applied"
 		if needsRestart {
 			outcome = s.applyAllowedRoots(r.Context(), capturedGen, expectedTarget)
-		}
-		if outcome == "applied" {
-			if lib := s.snapshotWorkspace().nativeLibrary; lib != nil {
-				lib.SetAllowedRoots(roots)
-			}
+		} else {
+			s.publishNativeAllowedRootsIfGen(capturedGen, roots)
 		}
 		writeJSON(w, http.StatusOK, s.folderPermissionsPayload(roots, allowRemovals, outcome == "failed"))
 		return
@@ -876,11 +880,8 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 	outcome := "applied"
 	if changed || alreadyPending {
 		outcome = s.applyAllowedRoots(r.Context(), capturedGen, expectedTarget)
-	}
-	if changed && outcome == "applied" {
-		if lib := s.snapshotWorkspace().nativeLibrary; lib != nil {
-			lib.SetAllowedRoots(updatedRoots)
-		}
+	} else {
+		s.publishNativeAllowedRootsIfGen(capturedGen, updatedRoots)
 	}
 	writeJSON(w, http.StatusOK, s.folderPermissionsPayload(updatedRoots, allowRemovals, outcome == "failed"))
 }

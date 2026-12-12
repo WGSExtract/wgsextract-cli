@@ -10,8 +10,8 @@ import (
 )
 
 func TestSymlinkEscapeRefused(t *testing.T) {
-	allowed := t.TempDir()
-	outside := t.TempDir()
+	allowed := realTempDir(t)
+	outside := realTempDir(t)
 
 	// Create sensitive BAM outside allowed root.
 	outsideBAM := filepath.Join(outside, "secret.bam")
@@ -50,7 +50,7 @@ func TestOnlineOnlyUnreadableFileNeverOpened(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root bypasses chmod 0000")
 	}
-	root := t.TempDir()
+	root := realTempDir(t)
 	pdir := filepath.Join(root, "dana")
 	placeholder := filepath.Join(pdir, "evicted.cram")
 	writeFile(t, placeholder, []byte("placeholder-bytes"))

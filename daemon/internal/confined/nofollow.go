@@ -33,6 +33,7 @@ type FileMeta struct {
 	Size         int64
 	MtimeNs      int64
 	CtimeNs      int64
+	BirthTimeNs  int64
 	IsRegular    bool
 	IsDir        bool
 	IsSymlink    bool

@@ -892,6 +892,46 @@ func (s *Server) UpdateNativeLibrary(newLib *library.Service) uint64 {
 	return gen
 }
 
+// detachWorkspaceForMove atomically clears the upstream proxy AND detaches the old workspace's
+// nativeLibrary service so stale registry/root bindings can never be served after a workspace move.
+func (s *Server) detachWorkspaceForMove() uint64 {
+	s.workspaceMu.Lock()
+	prevCancel := s.workspace.cancel
+	wsCtx, wsCancel := context.WithCancel(s.serverCtx)
+	s.workspace = workspaceSnapshot{
+		upstream:      nil,
+		upstreamToken: "",
+		managed:       false,
+		nativeJobs:    s.workspace.nativeJobs,
+		nativeLibrary: nil,
+		generation:    s.workspace.generation + 1,
+		ctx:           wsCtx,
+		cancel:        wsCancel,
+		admissionGate: make(chan struct{}, 1),
+	}
+	gen := s.workspace.generation
+	s.workspaceMu.Unlock()
+
+	if prevCancel != nil {
+		prevCancel()
+	}
+	return gen
+}
+
+// publishNativeAllowedRootsIfGen publishes authoritative allowed roots to nativeLibrary
+// only if the workspace generation still matches expectedGen.
+func (s *Server) publishNativeAllowedRootsIfGen(expectedGen uint64, roots []string) bool {
+	s.workspaceMu.RLock()
+	current := s.workspace.generation == expectedGen
+	lib := s.workspace.nativeLibrary
+	s.workspaceMu.RUnlock()
+	if !current || lib == nil {
+		return false
+	}
+	lib.SetAllowedRoots(roots)
+	return true
+}
+
 func (s *Server) snapshotWorkspace() workspaceSnapshot {
 	s.workspaceMu.RLock()
 	snap := s.workspace

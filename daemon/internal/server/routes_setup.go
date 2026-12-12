@@ -669,7 +669,7 @@ func (s *Server) handleWorkspaceMove(w http.ResponseWriter, r *http.Request, inf
 			jm.UpdateUsersWorkspace(newWorkspaceDir)
 		}
 	}
-	_, _ = s.updateWorkspaceManaged(nil, "", false, true)
+	s.detachWorkspaceForMove()
 
 	// Atomically update workspace path, config path, workspaceMoveRevision, and bundleGeneration
 	// BEFORE emitting completion.

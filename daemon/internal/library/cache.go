@@ -5,13 +5,22 @@ import (
 )
 
 const (
-	maxHeaderCacheEntries = 8192
-	maxFPCacheEntries     = 2048
+	maxHeaderCacheEntries   = 8192
+	maxFPCacheEntries       = 2048
+	maxBrowseFPCacheEntries = 4096
+	maxVCFCopyCacheEntries  = 256
 )
 
 type headerCacheKey struct {
 	Path  string
 	Stamp FileStamp
+}
+
+type vcfCopyCacheKey struct {
+	SourcePath  string
+	SourceStamp FileStamp
+	CopyPath    string
+	CopyStamp   FileStamp
 }
 
 // CacheStats exposes scanner cache telemetry for diagnostics and tests.
@@ -34,37 +43,43 @@ type cachedFileEntry struct {
 }
 
 type cachedDirEntry struct {
-	Path           string
-	Root           string
-	Stamp          FileStamp
-	Subdirs        []string
-	Files          []cachedFileEntry
-	IndexFiles     map[string]FileStamp
-	HasWorkspace   bool
-	WorkspaceStamp FileStamp
-	Workspace      *SampleWorkspace
-	HasCatalog     bool
-	CatalogStamp   FileStamp
-	Catalog        CatalogReadResult
-	EntryCount     int
-	HitEntryLimit  bool
-	IsRefFolder    bool
+	Path               string
+	Root               string
+	Stamp              FileStamp
+	Subdirs            []string
+	Files              []cachedFileEntry
+	IndexFiles         map[string]FileStamp
+	RejectedCandidates map[string]FileStamp
+	HasWorkspace       bool
+	WorkspaceStamp     FileStamp
+	Workspace          *SampleWorkspace
+	HasCatalog         bool
+	CatalogStamp       FileStamp
+	Catalog            CatalogReadResult
+	EntryCount         int
+	HitEntryLimit      bool
+	IsRefFolder        bool
 }
 
 type scanCache struct {
-	mu                sync.Mutex
-	dirs              map[string]*cachedDirEntry
-	headers           map[headerCacheKey]inspectedFile
-	fingerprints      map[headerCacheKey]string
-	lastSnapshot      *Library
-	lastRoots         []string
-	lastMyGenomesRoot string
-	lastRegistryPath  string
-	lastRegistryStamp *FileStamp
-	lastJobEpoch      uint64
-	invalidationGen   uint64
-	lastBuiltGen      uint64
-	stats             CacheStats
+	mu                 sync.Mutex
+	dirs               map[string]*cachedDirEntry
+	headers            map[headerCacheKey]inspectedFile
+	fingerprints       map[headerCacheKey]string
+	browseFPs          map[headerCacheKey]string
+	vcfCopies          map[vcfCopyCacheKey]bool
+	lastSnapshot       *Library
+	lastLocations      map[string]string
+	lastStamps         map[string]FileStamp
+	lastRoots          []string
+	lastMyGenomesRoot  string
+	lastRegistryPath   string
+	lastRegistryStatus RegistryReadStatus
+	lastRegistryStamp  *FileStamp
+	lastJobEpoch       uint64
+	invalidationGen    uint64
+	lastBuiltGen       uint64
+	stats              CacheStats
 }
 
 func newScanCache() *scanCache {
@@ -72,7 +87,15 @@ func newScanCache() *scanCache {
 		dirs:         make(map[string]*cachedDirEntry),
 		headers:      make(map[headerCacheKey]inspectedFile),
 		fingerprints: make(map[headerCacheKey]string),
+		browseFPs:    make(map[headerCacheKey]string),
+		vcfCopies:    make(map[vcfCopyCacheKey]bool),
 	}
+}
+
+func (c *scanCache) currentGen() uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.invalidationGen
 }
 
 func (c *scanCache) invalidate() uint64 {
@@ -80,8 +103,10 @@ func (c *scanCache) invalidate() uint64 {
 	defer c.mu.Unlock()
 	c.invalidationGen++
 	c.lastSnapshot = nil
+	c.lastLocations = nil
+	c.lastStamps = nil
 	// Drop directory listings so the next scan re-lists directories, while retaining
-	// per-(path, FileStamp) header inspection cache so unchanged files never re-read headers.
+	// per-(path, FileStamp) content caches so unchanged files never re-read headers/content.
 	clear(c.dirs)
 	return c.invalidationGen
 }
@@ -120,6 +145,38 @@ func (c *scanCache) putFingerprint(path string, stamp FileStamp, fp string) {
 		clear(c.fingerprints)
 	}
 	c.fingerprints[headerCacheKey{Path: path, Stamp: stamp}] = fp
+}
+
+func (c *scanCache) getBrowseFP(path string, stamp FileStamp) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	v, ok := c.browseFPs[headerCacheKey{Path: path, Stamp: stamp}]
+	return v, ok
+}
+
+func (c *scanCache) putBrowseFP(path string, stamp FileStamp, fp string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.browseFPs) >= maxBrowseFPCacheEntries {
+		clear(c.browseFPs)
+	}
+	c.browseFPs[headerCacheKey{Path: path, Stamp: stamp}] = fp
+}
+
+func (c *scanCache) getVCFCopy(key vcfCopyCacheKey) (bool, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	v, ok := c.vcfCopies[key]
+	return v, ok
+}
+
+func (c *scanCache) putVCFCopy(key vcfCopyCacheKey, same bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.vcfCopies) >= maxVCFCopyCacheEntries {
+		clear(c.vcfCopies)
+	}
+	c.vcfCopies[key] = same
 }
 
 func (c *scanCache) snapshotStats() CacheStats {

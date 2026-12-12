@@ -577,8 +577,16 @@ func (s *Server) forwardToUpstream(w http.ResponseWriter, r *http.Request, spec 
 	}
 
 	if spec.photoRead {
+		if ws.nativeLibrary != nil && (spec.method == http.MethodPost || spec.method == http.MethodDelete) && status >= 200 && status < 300 {
+			ws.nativeLibrary.Invalidate()
+		}
 		s.writePhotoProxyResponse(w, spec.method, resp)
 		return
+	}
+
+	if ws.nativeLibrary != nil && (spec.method == http.MethodPost || spec.method == http.MethodDelete) &&
+		strings.HasPrefix(spec.upstreamPath, "/v1/library/") && status >= 200 && status < 300 {
+		ws.nativeLibrary.Invalidate()
 	}
 
 	contentType := normalizeMediaType(resp.Header.Get("Content-Type"))
