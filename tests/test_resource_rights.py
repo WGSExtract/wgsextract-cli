@@ -37,7 +37,10 @@ def test_864_reference_listing_distinguishes_assembly_terms_from_mirror(tmp_path
         == "CC0-1.0"
     )
     t2t_masked = next(row for row in genomes if row["code"] == "T2Tv20")
-    assert "/releases/download/" in t2t_masked["url"]
+    assert t2t_masked["url"] == (
+        "https://github.com/WGSExtract/wgsextract-cli/releases/download/"
+        "reference-genomes-1/chm13v2.0_maskedY.fa.gz"
+    )
     assert "marbl/CHM13" in t2t_masked["terms"]["source_url"]
     assert t2t_masked["terms"]["license"] == "CC0-1.0"
     hla = next(row for row in genomes if row["code"] == "hs38DH")
