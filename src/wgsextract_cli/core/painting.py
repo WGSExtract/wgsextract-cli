@@ -88,24 +88,89 @@ def _forward(
     emissions: np.ndarray, switch: np.ndarray, q: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
     """Scaled forward probabilities (m, S, S) and the scale factors (m,)."""
+    emissions = np.asarray(emissions, dtype=np.float64)
+    switch = np.asarray(switch, dtype=np.float64)
+    q = np.asarray(q, dtype=np.float64)
     m, s, _ = emissions.shape
-    alpha = np.empty_like(emissions)
-    scale = np.empty(m)
+    if s == 1:
+        return np.ones((m, 1, 1), dtype=np.float64), emissions[:, 0, 0].copy()
+    if s == 2:
+        q0 = float(q[0])
+        q1 = float(q[1])
+        p00 = q0 * q0
+        p01 = q0 * q1
+        p10 = q1 * q0
+        p11 = q1 * q1
+        em_list = emissions.reshape(m, 4).tolist()
+        sw_list = switch.tolist()
+        alpha_list: list[tuple[float, float, float, float]] = [(0.0, 0.0, 0.0, 0.0)] * m
+        scale_list = [0.0] * m
+        e0 = em_list[0]
+        s00 = p00 * e0[0]
+        s01 = p01 * e0[1]
+        s10 = p10 * e0[2]
+        s11 = p11 * e0[3]
+        tot = s00 + s01 + s10 + s11
+        inv = 1.0 / tot if tot else float("nan")
+        s00 *= inv
+        s01 *= inv
+        s10 *= inv
+        s11 *= inv
+        scale_list[0] = tot
+        alpha_list[0] = (s00, s01, s10, s11)
+        for i in range(1, m):
+            r = sw_list[i]
+            k = 1.0 - r
+            kk = k * k
+            kr = k * r
+            rr = r * r
+            r0 = s00 + s01
+            r1 = s10 + s11
+            c0 = s00 + s10
+            c1 = s01 + s11
+            e = em_list[i]
+            s00 = (kk * s00 + kr * (r0 * q0 + q0 * c0) + rr * p00) * e[0]
+            s01 = (kk * s01 + kr * (r0 * q1 + q0 * c1) + rr * p01) * e[1]
+            s10 = (kk * s10 + kr * (r1 * q0 + q1 * c0) + rr * p10) * e[2]
+            s11 = (kk * s11 + kr * (r1 * q1 + q1 * c1) + rr * p11) * e[3]
+            tot = s00 + s01 + s10 + s11
+            inv = 1.0 / tot if tot else float("nan")
+            s00 *= inv
+            s01 *= inv
+            s10 *= inv
+            s11 *= inv
+            scale_list[i] = tot
+            alpha_list[i] = (s00, s01, s10, s11)
+        return (
+            np.array(alpha_list, dtype=np.float64).reshape(m, 2, 2),
+            np.array(scale_list, dtype=np.float64),
+        )
+    alpha = np.empty((m, s, s), dtype=np.float64)
+    scale = np.empty(m, dtype=np.float64)
     prior = np.outer(q, q)
+    q_col = q[:, None]
+    q_row = q[None, :]
     state = prior * emissions[0]
-    for i in range(m):
-        if i:
-            r = switch[i]
-            keep = 1.0 - r
-            state = (
-                keep * keep * state
-                + keep * r * np.outer(state.sum(axis=1), q)
-                + r * keep * np.outer(q, state.sum(axis=0))
-                + r * r * prior * state.sum()
-            ) * emissions[i]
-        total = state.sum()
+    total = float(state.sum())
+    scale[0] = total
+    state /= total
+    alpha[0] = state
+    for i in range(1, m):
+        r = float(switch[i])
+        keep = 1.0 - r
+        kr = keep * r
+        state = (
+            (keep * keep) * state
+            + kr
+            * (
+                state.sum(axis=1, keepdims=True) * q_row
+                + q_col * state.sum(axis=0, keepdims=True)
+            )
+            + (r * r) * prior
+        ) * emissions[i]
+        total = float(state.sum())
         scale[i] = total
-        state = state / total
+        state /= total
         alpha[i] = state
     return alpha, scale
 
@@ -114,28 +179,166 @@ def _posterior(
     emissions: np.ndarray, switch: np.ndarray, q: np.ndarray
 ) -> tuple[np.ndarray, float]:
     """(m, S, S) posterior of the ordered pairs, and the log-likelihood."""
+    emissions = np.asarray(emissions, dtype=np.float64)
+    switch = np.asarray(switch, dtype=np.float64)
+    q = np.asarray(q, dtype=np.float64)
     alpha, scale = _forward(emissions, switch, q)
-    m = len(scale)
+    m, s, _ = alpha.shape
+    ll = float(np.log(scale).sum())
+    if s == 1:
+        return np.ones((m, 1, 1), dtype=np.float64), ll
+    if s == 2:
+        q0 = float(q[0])
+        q1 = float(q[1])
+        em_list = emissions.reshape(m, 4).tolist()
+        sw_list = switch.tolist()
+        al_list = alpha.reshape(m, 4).tolist()
+        sc_list = scale.tolist()
+        post_list: list[tuple[float, float, float, float]] = [(0.0, 0.0, 0.0, 0.0)] * m
+        last = al_list[-1]
+        post_list[-1] = (last[0], last[1], last[2], last[3])
+        b00 = b01 = b10 = b11 = 1.0
+        for i in range(m - 1, 0, -1):
+            e = em_list[i]
+            w00 = e[0] * b00
+            w01 = e[1] * b01
+            w10 = e[2] * b10
+            w11 = e[3] * b11
+            r = sw_list[i]
+            k = 1.0 - r
+            kk = k * k
+            kr = k * r
+            rr = r * r
+            wq0 = w00 * q0 + w01 * q1
+            wq1 = w10 * q0 + w11 * q1
+            qw0 = q0 * w00 + q1 * w10
+            qw1 = q0 * w01 + q1 * w11
+            qwq = q0 * wq0 + q1 * wq1
+            sc = sc_list[i]
+            inv_s = 1.0 / sc if sc else float("nan")
+            b00 = (kk * w00 + kr * (wq0 + qw0) + rr * qwq) * inv_s
+            b01 = (kk * w01 + kr * (wq0 + qw1) + rr * qwq) * inv_s
+            b10 = (kk * w10 + kr * (wq1 + qw0) + rr * qwq) * inv_s
+            b11 = (kk * w11 + kr * (wq1 + qw1) + rr * qwq) * inv_s
+            a = al_list[i - 1]
+            j00 = a[0] * b00
+            j01 = a[1] * b01
+            j10 = a[2] * b10
+            j11 = a[3] * b11
+            jtot = j00 + j01 + j10 + j11
+            inv_j = 1.0 / jtot if jtot else float("nan")
+            post_list[i - 1] = (j00 * inv_j, j01 * inv_j, j10 * inv_j, j11 * inv_j)
+        return np.array(post_list, dtype=np.float64).reshape(m, 2, 2), ll
     posterior = np.empty_like(alpha)
     posterior[-1] = alpha[-1]
-    beta = np.ones_like(alpha[0])
+    beta = np.ones((s, s), dtype=np.float64)
     for i in range(m - 1, 0, -1):
         weighted = emissions[i] * beta
-        r = switch[i]
+        r = float(switch[i])
         keep = 1.0 - r
+        kr = keep * r
+        wq = weighted @ q
+        qw = q @ weighted
+        qwq = float(q @ wq)
         beta = (
-            keep * keep * weighted
-            + keep * r * (weighted @ q)[:, None]
-            + r * keep * (q @ weighted)[None, :]
-            + r * r * float(q @ weighted @ q)
+            (keep * keep) * weighted + kr * (wq[:, None] + qw[None, :]) + (r * r) * qwq
         ) / scale[i]
         joint = alpha[i - 1] * beta
         posterior[i - 1] = joint / joint.sum()
-    return posterior, float(np.log(scale).sum())
+    return posterior, ll
 
 
 def _log_likelihood(emissions: np.ndarray, switch: np.ndarray, q: np.ndarray) -> float:
     return float(np.log(_forward(emissions, switch, q)[1]).sum())
+
+
+def _log_likelihood_grid(
+    emissions: np.ndarray, switches: np.ndarray, q: np.ndarray
+) -> np.ndarray:
+    """Log-likelihoods for a (G, m) grid of switch curves -> shape (G,)."""
+    emissions = np.asarray(emissions, dtype=np.float64)
+    switches = np.asarray(switches, dtype=np.float64)
+    q = np.asarray(q, dtype=np.float64)
+    g, m = switches.shape
+    s = emissions.shape[1]
+    if s == 1:
+        return np.full(g, float(np.log(emissions[:, 0, 0]).sum()), dtype=np.float64)
+    if s == 2:
+        q0 = float(q[0])
+        q1 = float(q[1])
+        p00 = q0 * q0
+        p01 = q0 * q1
+        p10 = q1 * q0
+        p11 = q1 * q1
+        em_list = emissions.reshape(m, 4).tolist()
+        e0 = em_list[0]
+        s00_0 = p00 * e0[0]
+        s01_0 = p01 * e0[1]
+        s10_0 = p10 * e0[2]
+        s11_0 = p11 * e0[3]
+        tot0 = s00_0 + s01_0 + s10_0 + s11_0
+        inv0 = 1.0 / tot0 if tot0 else float("nan")
+        s00_0 *= inv0
+        s01_0 *= inv0
+        s10_0 *= inv0
+        s11_0 *= inv0
+        out = np.empty(g, dtype=np.float64)
+        for gi in range(g):
+            sw_list = switches[gi].tolist()
+            s00, s01, s10, s11 = s00_0, s01_0, s10_0, s11_0
+            scales = [0.0] * m
+            scales[0] = tot0
+            for i in range(1, m):
+                r = sw_list[i]
+                k = 1.0 - r
+                kk = k * k
+                kr = k * r
+                rr = r * r
+                r0 = s00 + s01
+                r1 = s10 + s11
+                c0 = s00 + s10
+                c1 = s01 + s11
+                e = em_list[i]
+                s00 = (kk * s00 + kr * (r0 * q0 + q0 * c0) + rr * p00) * e[0]
+                s01 = (kk * s01 + kr * (r0 * q1 + q0 * c1) + rr * p01) * e[1]
+                s10 = (kk * s10 + kr * (r1 * q0 + q1 * c0) + rr * p10) * e[2]
+                s11 = (kk * s11 + kr * (r1 * q1 + q1 * c1) + rr * p11) * e[3]
+                tot = s00 + s01 + s10 + s11
+                inv = 1.0 / tot if tot else float("nan")
+                s00 *= inv
+                s01 *= inv
+                s10 *= inv
+                s11 *= inv
+                scales[i] = tot
+            out[gi] = float(np.log(np.asarray(scales, dtype=np.float64)).sum())
+        return out
+    prior = np.outer(q, q)[None, :, :]
+    q_col = q[None, :, None]
+    q_row = q[None, None, :]
+    state = np.broadcast_to(prior * emissions[0], (g, s, s)).copy()
+    total = state.sum(axis=(1, 2))
+    ll_arr: np.ndarray = np.log(total)
+    state /= total[:, None, None]
+    sw_t = np.ascontiguousarray(switches.T)[:, :, None, None]
+    keep_t = 1.0 - sw_t
+    kk_t = keep_t * keep_t
+    kr_t = keep_t * sw_t
+    rr_t = sw_t * sw_t
+    ones = np.ones((s, 1), dtype=np.float64)
+    ones_t = np.ones((1, s), dtype=np.float64)
+    for i in range(1, m):
+        row_s = state @ ones
+        col_s = ones_t @ state
+        state = (
+            kk_t[i] * state
+            + kr_t[i] * (row_s * q_row + q_col * col_s)
+            + rr_t[i] * prior
+        )
+        state *= emissions[i]
+        total = state.reshape(g, s * s).sum(axis=1)
+        ll_arr += np.log(total)
+        state /= total[:, None, None]
+    return ll_arr
 
 
 def _unordered(posterior: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -232,13 +435,13 @@ def paint(
         if states.size == 1:
             generations = GENERATIONS[0]
         else:
-            generations = max(
-                GENERATIONS,
-                key=lambda t: sum(
-                    _log_likelihood(emissions[c], _switch(pos[rows], t, cm_per_mb), q)
-                    for c, rows in chromosomes
-                ),
-            )
+            totals = np.zeros(len(GENERATIONS), dtype=np.float64)
+            for c, rows in chromosomes:
+                switches = np.stack(
+                    [_switch(pos[rows], t, cm_per_mb) for t in GENERATIONS]
+                )
+                totals += _log_likelihood_grid(emissions[c], switches, q)
+            generations = GENERATIONS[int(np.argmax(totals))]
     segments: list[Segment] = []
     log_likelihood = 0.0
     support_sum = 0.0
