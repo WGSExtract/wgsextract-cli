@@ -140,7 +140,9 @@ def _deepvariant_image() -> bool:
     (#665)."""
     import subprocess
 
-    from wgsextract_cli.commands.api.call.small import deepvariant_image
+    from wgsextract_cli.commands.vcf.deepvariant_pipeline.models import (
+        deepvariant_image,
+    )
 
     docker = shutil.which("docker")
     if not docker:
@@ -202,6 +204,8 @@ class E2EBase:
         expected_key: str,
         min_duration: float = 0,
         input_path: str | None = None,
+        *,
+        keep_region: bool = False,
     ) -> None:
         """Run a CLI command in-process and fail unless it exits 0.
 
@@ -233,18 +237,19 @@ class E2EBase:
             for arg in args
         ]
         region_flags = {"-r", "--region"}
-        if self.REGION is None:
-            args = [
-                arg
-                for i, arg in enumerate(args)
-                if arg not in region_flags
-                and (i == 0 or args[i - 1] not in region_flags)
-            ]
-        else:
-            args = [
-                self.REGION if i > 0 and args[i - 1] in region_flags else arg
-                for i, arg in enumerate(args)
-            ]
+        if not keep_region:
+            if self.REGION is None:
+                args = [
+                    arg
+                    for i, arg in enumerate(args)
+                    if arg not in region_flags
+                    and (i == 0 or args[i - 1] not in region_flags)
+                ]
+            else:
+                args = [
+                    self.REGION if i > 0 and args[i - 1] in region_flags else arg
+                    for i, arg in enumerate(args)
+                ]
 
         needs_index = bool(region_flags & set(args)) or args[0] in {
             "extract",
@@ -361,6 +366,7 @@ class E2EBase:
                 "{ref}",
             ],
             "ButtonMitoBAM",
+            keep_region=True,
         )
 
     # --- VCF ---
