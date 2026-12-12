@@ -37,9 +37,9 @@ function fieldLabel(key: string, op: string): string {
   return schemaFieldLabel(key, op);
 }
 
-function formatParamValue(value: string, schema: FieldSchema | undefined): string {
+function formatParamValue(value: string, schema: FieldSchema | undefined, field?: string, op?: string): string {
   const trimmed = value.trim();
-  return schema?.enum?.includes(trimmed) ? choiceLabel(trimmed) : trimmed;
+  return schema?.enum?.includes(trimmed) ? choiceLabel(trimmed, { op, field }) : trimmed;
 }
 
 function isPathSchema(schema: FieldSchema | undefined): boolean {
@@ -74,12 +74,12 @@ function genericTargetsAndItems(operation: Description, params: Params, fallback
     if (value === true) {
       items.push(fieldLabel(key, operation.op));
     } else if (typeof value === "string" && value.trim()) {
-      items.push(`${fieldLabel(key, operation.op)}: ${formatParamValue(value, schema)}`);
+      items.push(`${fieldLabel(key, operation.op)}: ${formatParamValue(value, schema, key, operation.op)}`);
     } else if (typeof value === "number") {
       items.push(`${fieldLabel(key, operation.op)}: ${value}`);
     } else if (Array.isArray(value) && value.length) {
       items.push(
-        `${fieldLabel(key, operation.op)}: ${value.map((entry) => formatParamValue(String(entry), schema?.items)).join(", ")}`
+        `${fieldLabel(key, operation.op)}: ${value.map((entry) => formatParamValue(String(entry), schema?.items, key, operation.op)).join(", ")}`
       );
     }
   }

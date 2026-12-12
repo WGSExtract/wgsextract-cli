@@ -36,8 +36,8 @@
       (field.presentation.control === "switch"
         ? type === "boolean"
         : field.presentation.control === "checklist" || field.presentation.control === "ordered"
-          ? (type === "string" || type === "array") && offeredChoices(field, field.presentation).length
-          : offeredChoices(field, field.presentation).length)
+          ? (type === "string" || type === "array") && offeredChoices(field, field.presentation, op).length
+          : offeredChoices(field, field.presentation, op).length)
       ? field.presentation
       : undefined
   );
@@ -83,6 +83,7 @@
     {#if custom}
       <RecipeChoice
         {field}
+        {op}
         presentation={custom}
         {id}
         {value}
@@ -130,11 +131,13 @@
           {field.required
             ? message("next.ui.tools.fieldControl.choose-an-option")
             : placeholder
-              ? message("next.ui.tools.fieldControl.default-value1", { value1: choiceLabel(placeholder) })
+              ? message("next.ui.tools.fieldControl.default-value1", {
+                  value1: choiceLabel(placeholder, { op, field: field.name }),
+                })
               : message("next.ui.tools.fieldControl.use-default")}
         </option>
         {#each schema.enum.filter(isScalar) as option (option)}
-          <option value={String(option)}>{choiceLabel(String(option))}</option>
+          <option value={String(option)}>{choiceLabel(String(option), { op, field: field.name })}</option>
         {/each}
       </select>
     {:else if type === "array" && schema.items?.enum?.length}
@@ -150,7 +153,7 @@
         onchange={(event) => update([...event.currentTarget.selectedOptions].map((option) => option.value).join("\n"))}
       >
         {#each schema.items.enum.filter(isScalar) as option (option)}
-          <option value={String(option)}>{choiceLabel(String(option))}</option>
+          <option value={String(option)}>{choiceLabel(String(option), { op, field: field.name })}</option>
         {/each}
       </select>
     {:else if type === "array"}

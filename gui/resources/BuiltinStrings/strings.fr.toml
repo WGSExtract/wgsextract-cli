@@ -991,6 +991,7 @@
 "next.data.choice.archive" = "Archive"  # i18n-ignore
 "next.data.choice.aspera" = "Aspera"  # i18n-ignore
 "next.data.choice.autoimmune" = "Auto-immun"  # i18n-source-hash:6b2ba8e0
+"next.data.choice.bcftools" = "BCFtools"  # i18n-ignore
 "next.data.choice.bcftools-stats" = "BCFtools Stats"  # i18n-ignore
 "next.data.choice.bonefish" = "Bonefish"  # i18n-ignore
 "next.data.choice.bwa" = "BWA-MEM"  # i18n-ignore

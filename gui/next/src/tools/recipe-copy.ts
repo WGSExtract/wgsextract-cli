@@ -2,7 +2,7 @@ import type { RecipeField } from "./recipe-types.ts";
 import { localizedCopy, message } from "../locale.ts";
 import { extraFieldLabels } from "./field-labels.ts";
 import { operationRefinements, perOperationCopy, type FieldCopy } from "./operation-field-copy.ts";
-export { choiceLabel, choiceLabels, hasChoiceLabel } from "./choice-labels.ts";
+export { choiceLabel, choiceLabels, hasChoiceLabel, type ChoiceLabelContext } from "./choice-labels.ts";
 
 // Field-only copy for names that mean the same in every operation that uses them.
 const copy: Readonly<Record<string, FieldCopy>> = {
