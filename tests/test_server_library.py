@@ -22,7 +22,7 @@ from tests.server_helpers import Client, _serve
 from tests.server_helpers import work as work
 from tests.sex_fixtures import distributed_alignment
 from tests.yleaf_helpers import make_data
-from wgsextract_cli.core import somalier_resources
+from wgsextract_cli.core import quick_sex, somalier_resources
 from wgsextract_cli.core.alignment.metrics import DEPTH_SAMPLED
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.quick_sex import file_sex
@@ -84,6 +84,9 @@ def sex_client(
         pools.append(pool)
         return pool
 
+    # Keep library sex-screen integration tests immune to CPU starvation under
+    # -n 4; timeout behaviour is tested deterministically in test_sex_inference.py.
+    monkeypatch.setattr(quick_sex, "TIME_LIMIT", 60.0)
     monkeypatch.setattr(library_sex, "ThreadPoolExecutor", make_pool)
     with _serve(tmp_path, [work], browse_roots=[work]) as http:
         [pool] = pools
@@ -173,7 +176,9 @@ def test_2102_rechecking_unknown_file_does_not_remove_supported_person_sex(
 def test_2102_nested_file_keeps_inherited_y_eligibility_without_index(
     client: Client,
     work: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(quick_sex, "TIME_LIMIT", 60.0)
     nested = work / "reads"
     nested.mkdir()
     reads = Path(distributed_alignment(nested / "female.bam", x_depth=4, y_depth=0))
