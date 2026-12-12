@@ -11,12 +11,17 @@ from http.client import HTTPException
 from pathlib import Path
 from typing import Any, TextIO, cast
 
-from wgsextract_cli.core import read_scope
+from wgsextract_cli.core import online_only, read_scope
 from wgsextract_cli.core.bgzf import bgzip_command
 from wgsextract_cli.core.cancellable_http import http_response
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.download_progress import redact_urls
 from wgsextract_cli.core.network_policy import require_network
-from wgsextract_cli.core.online_only import reference_read, reference_sha256
+from wgsextract_cli.core.online_only import (
+    local_reads_only,
+    reference_read,
+    reference_sha256,
+)
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 
 SOURCE_URL = "https://ybrowse.org/gbrowse2/gff/snps_hg38.vcf.gz"
@@ -47,8 +52,27 @@ def guarded_snapshot_paths(root: Path) -> Iterator[Path]:
     """Yield the pointer for authorization before reading the version it names."""
     yield root
     yield root / "current.json"
-    if version := current_version(root):
+    with local_reads_only():
+        try:
+            version = current_version(root, guard_reads=True)
+        except OnlineOnlyError:
+            if not online_only.may_read(root):
+                return
+            try:
+                entries = list(root.iterdir())
+            except OSError:
+                return
+            version = None
+        else:
+            entries = []
+    if version:
         yield from resource_paths(root / version)
+        return
+    for entry in entries:
+        if re.fullmatch(r"[a-f0-9]{64}", entry.name) and (
+            entry.is_symlink() or entry.is_dir()
+        ):
+            yield from resource_paths(entry)
 
 
 def file_sha256(path: Path) -> str:
@@ -57,11 +81,12 @@ def file_sha256(path: Path) -> str:
 
 @contextlib.contextmanager
 def _text(path: Path) -> Iterator[TextIO]:
-    with path.open("rb") as stream:
-        compressed = stream.read(2) == b"\x1f\x8b"
-    opener = gzip.open if compressed else open
-    with opener(path, "rt", encoding="utf-8") as text:
-        yield text
+    with reference_read(path):
+        with path.open("rb") as stream:
+            compressed = stream.read(2) == b"\x1f\x8b"
+        opener = gzip.open if compressed else open
+        with opener(path, "rt", encoding="utf-8") as text:
+            yield text
 
 
 def _validate_header(lines: list[str]) -> None:
@@ -308,6 +333,8 @@ def install_snapshot(library: Path, snapshot: Path | None = None) -> Path:
         def valid(existing: Path) -> bool:
             try:
                 _validate_resource(existing)
+            except OnlineOnlyError:
+                raise
             except WGSExtractError:
                 return False
             return True
@@ -342,7 +369,7 @@ def publish(
     return destination
 
 
-def current_version(root: Path, *, guard_reads: bool = False) -> str | None:
+def current_version(root: Path, *, guard_reads: bool = True) -> str | None:
     """The version ``root/current.json`` names, None when it names none."""
     pointer = root / "current.json"
     require_allowed_paths((root, pointer))
@@ -357,7 +384,9 @@ def current_version(root: Path, *, guard_reads: bool = False) -> str | None:
     return None
 
 
-def read_snapshot_manifest(directory: Path, *, guard_reads: bool) -> dict[str, Any]:
+def read_snapshot_manifest(
+    directory: Path, *, guard_reads: bool = True
+) -> dict[str, Any]:
     path = directory / "manifest.json"
     guard = reference_read(path) if guard_reads else contextlib.nullcontext()
     with guard:
@@ -365,7 +394,7 @@ def read_snapshot_manifest(directory: Path, *, guard_reads: bool) -> dict[str, A
 
 
 def _validate_resource(
-    directory: Path, *, guard_reads: bool = False
+    directory: Path, *, guard_reads: bool = True
 ) -> dict[str, object]:
     try:
         manifest = read_snapshot_manifest(directory, guard_reads=guard_reads)
@@ -393,7 +422,7 @@ def _validate_resource(
 
 
 def installed_snapshot(
-    library: Path, *, guard_reads: bool = False
+    library: Path, *, guard_reads: bool = True
 ) -> tuple[Path, dict[str, object]]:
     root = library / "ybrowse" / "hg38"
     version = current_version(root, guard_reads=guard_reads)
