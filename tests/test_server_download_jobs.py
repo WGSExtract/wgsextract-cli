@@ -8,6 +8,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlsplit
@@ -16,11 +17,17 @@ from uuid import uuid4
 import pytest
 
 from tests.consent_downloads import assert_reviewed_download
-from tests.consent_worker import read_worker_access, recorded_worker
+from tests.consent_worker import read_worker_access
 from tests.http_server import RangeServer, serving
+from tests.server_fast_runtime import (
+    catalog_worker_command,
+    install_fast_server_workers,
+    recorded_worker_command,
+    spawn_cli_process,
+)
 from tests.server_helpers import Client, _serve
-from tests.smoke_utils import get_cli_command
 from tests.test_ref_commands import _genome, needs_library_tools
+from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli.api._specs._examples_catalog import COLLECTION_DIR, EXAMPLES_BY_ID
 from wgsextract_cli.commands.ref import library_commands
 from wgsextract_cli.core import mini_genome, ybrowse_grch37
@@ -30,16 +37,16 @@ from wgsextract_cli.server import library_browse, library_lineage
 from wgsextract_cli.server.job_record import Job, save_record
 
 
+@pytest.fixture(autouse=True)
+def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    install_fast_server_workers(monkeypatch)
+    install_tool_version_cache(monkeypatch)
+    yield
+
+
 def _worker(catalog: list[dict[str, str]]) -> list[str]:
     # Replace the public network catalogue in the subprocess, not the downloader.
-    return [
-        sys.executable,
-        "-c",
-        "from wgsextract_cli.commands.ref import library_commands;"
-        f"library_commands.get_available_genomes = lambda: {catalog!r};"
-        "from wgsextract_cli.server.worker import main;"
-        "raise SystemExit(main())",
-    ]
+    return catalog_worker_command(catalog)
 
 
 def test_2009_pgs_retry_discloses_catalog_data_without_reusing_approval(tmp_path):
@@ -131,11 +138,14 @@ def _pause(
 @pytest.fixture(scope="module")
 def reference_archive() -> bytes:
     rng = random.Random(2002)
-    records = "".join(rng.choices("ACGT", k=4_000_000))
-    fasta = ">chr1\n" + "".join(
-        records[i : i + 80] + "\n" for i in range(0, len(records), 80)
+    table = bytes(b"ACGT"[i & 3] for i in range(256))
+    raw_bases = rng.randbytes(4_000_000).translate(table)
+    fasta = (
+        b">chr1\n"
+        + b"\n".join(raw_bases[i : i + 80] for i in range(0, len(raw_bases), 80))
+        + b"\n"
     )
-    return gzip.compress(fasta.encode())
+    return gzip.compress(fasta, compresslevel=1)
 
 
 @needs_library_tools
@@ -255,7 +265,9 @@ def test_2002_cancelling_one_transfer_keeps_concurrent_progress_separate(
 ) -> None:
     fasta = gzip.decompress(reference_archive)
     archives = {
-        "stop": gzip.compress(fasta[:3_000_000].rsplit(b"\n", 1)[0] + b"\n"),
+        "stop": gzip.compress(
+            fasta[:3_000_000].rsplit(b"\n", 1)[0] + b"\n", compresslevel=1
+        ),
         "keep": reference_archive,
     }
     with serving(None) as source:
@@ -266,7 +278,7 @@ def test_2002_cancelling_one_transfer_keeps_concurrent_progress_separate(
         for entry in catalog:
             entry.pop("md5")
         source.etags = True
-        source.body_chunk_delay = 0.15
+        source.body_chunk_delay = 0.09
         source.body_pause_timeout = 60
         keep_prefix = 640 * 1024
         stopped, stop_release = _pause(source, catalog[0]["description"])
@@ -376,9 +388,8 @@ def test_2060_fresh_workspace_can_review_an_example_before_mygenomes_exists(
     allowed = tmp_path / "allowed"
     allowed.mkdir()
     assert not destination.exists()
-    with subprocess.Popen(
+    with spawn_cli_process(
         [
-            *get_cli_command(),
             "--config",
             str(config),
             "serve",
@@ -523,11 +534,10 @@ def test_1993_first_download_is_reviewed_offline_and_cannot_change_selection(
         reload_settings()
         trace = tmp_path / "consent-access.json"
         first_url = source.url_for("first/first.fa.gz")
-        worker = recorded_worker(
+        worker = recorded_worker_command(
             trace,
-            "from wgsextract_cli.commands.ref import library_commands\n"
-            f"library_commands.get_available_genomes = lambda: {catalog!r}",
             online_only=[fasta],
+            catalog=catalog,
         )
         with _serve(tmp_path, [tmp_path], worker_command=worker) as client:
             selector = {"kind": "reference", "id": "first"}
@@ -1013,7 +1023,7 @@ def test_2002_ybrowse_uses_download_lane_only_for_remote_install(tmp_path):
     chain.parent.mkdir(exist_ok=True)
     chain.write_bytes(b"synthetic chain placeholder")
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=[chain])
+    worker = recorded_worker_command(trace, online_only=[chain])
     with _serve(tmp_path, [tmp_path], worker_command=worker) as client:
         for options, lane in (
             ({}, "download"),
@@ -1038,7 +1048,7 @@ def test_2002_failed_forced_download_is_not_replayed_as_a_non_forced_resume(tmp_
     cached = dest / Path(EXAMPLES_BY_ID[example_id].files[0].url_path).name
     cached.write_bytes(b"synthetic cached payload")
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=[cached])
+    worker = recorded_worker_command(trace, online_only=[cached])
     with _serve(tmp_path, [tmp_path], worker_command=worker) as client:
         _, refused = client.request(
             "POST",

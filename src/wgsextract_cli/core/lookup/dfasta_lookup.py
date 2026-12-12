@@ -261,7 +261,7 @@ def dfasta_site_result(
     # Determine reference base(s) from allele-qualified locus or optional --ref FASTA.
     ref_base = locus.ref.upper() if locus.ref else None
     if ref_base is None and ref_fasta is not None and ref_fasta.is_file():
-        with DiploidFastaReader(ref_fasta) as ref_reader:
+        with DiploidFastaReader(ref_fasta, reference=True) as ref_reader:
             if ref_reader.indexed:
                 r_contig = ref_reader.resolve_contig(local)
                 if r_contig is not None:
@@ -338,7 +338,7 @@ def dfasta_region_result(
 
     ref_seq: str | None = None
     if ref_fasta is not None and ref_fasta.is_file():
-        with DiploidFastaReader(ref_fasta) as ref_reader:
+        with DiploidFastaReader(ref_fasta, reference=True) as ref_reader:
             if ref_reader.indexed:
                 r_contig = ref_reader.resolve_contig(local)
                 if r_contig is not None:

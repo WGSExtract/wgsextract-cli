@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { expect } from "playwright/test";
 import { launchBrowser, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 import { readPanel } from "../scripts/ancestry-region-colours.mjs";
@@ -730,14 +731,20 @@ test(
     await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [] } }));
 
     async function assertDisclosure(button, expected) {
-      assert.equal(await button.getAttribute("title"), expected);
-      const describedBy = await button.getAttribute("aria-describedby");
-      assert.ok(describedBy, "expected aria-describedby disclosure on external link button");
-      const descriptionText = await page.evaluate(
-        (id) => document.getElementById(id)?.textContent?.trim() ?? "",
-        describedBy
-      );
-      assert.equal(descriptionText, expected);
+      // Re-resolve the locator if the saved result replaces the button during the read.
+      await expect
+        .poll(() =>
+          button.evaluate((element) => {
+            const describedBy = element.getAttribute("aria-describedby");
+            return {
+              title: element.getAttribute("title"),
+              description: describedBy
+                ? element.ownerDocument.getElementById(describedBy)?.textContent?.trim()
+                : undefined,
+            };
+          })
+        )
+        .toEqual({ title: expected, description: expected });
     }
 
     // Guided Ancestry view displays long-form Y haplogroup (R1b1) while links prefer

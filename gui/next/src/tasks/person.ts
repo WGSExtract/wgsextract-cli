@@ -29,7 +29,7 @@ export function canStartTask(task: TaskDefinition, file: GenomeFile) {
   return true;
 }
 
-/** Prefer alignments on guided pages; other tasks need a single usable choice. */
+/** Prefer alignments for DNA tests, ancestry, conversion and HIrisPlex-S; other tasks need a single usable choice. */
 export function personTaskHref(
   task: TaskDefinition,
   person: Person,
@@ -37,7 +37,9 @@ export function personTaskHref(
   preferred?: GenomeFile
 ) {
   const fitting = files.filter((file) => canStartTask(task, file));
-  const alignments = task.page === "tools" ? [] : fitting.filter(isAlignment);
+  const preferAlignment =
+    task.page === "dna-test" || task.page === "ancestry" || task.page === "convert" || task.page === hirisplexTask;
+  const alignments = preferAlignment ? fitting.filter(isAlignment) : [];
   const choices = alignments.length ? alignments : fitting;
   const preferredAlignment = preferred && alignments.find(({ id }) => id === preferred.id);
   const file = preferredAlignment ?? (choices.length === 1 ? choices[0] : undefined);

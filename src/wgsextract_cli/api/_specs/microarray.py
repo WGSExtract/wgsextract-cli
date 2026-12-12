@@ -47,12 +47,12 @@ def _formats_type(text: str) -> str:
 
 @dataclass(frozen=True, kw_only=True)
 class MicroarrayParams(Params):
-    """Generate a combined 23andMe-style kit and the selected vendor or AADR
+    """Generate a CombinedKit file and the selected vendor or AADR
     formats from a BAM, CRAM, VCF/gVCF, or diploid consensus FASTA (.dfna).
 
     Fields left at ``None`` fall back to config.toml (``microarray_*``
-    settings) and then to the documented default. Missing public liftOver
-    chains require ``download``; lifting sample coordinates stays local.
+    settings) and then to the documented default. liftOver chains come from
+    the reference bootstrap; nothing is downloaded.
     """
 
     COMMAND = "microarray"
@@ -66,13 +66,13 @@ class MicroarrayParams(Params):
         help=CLI_HELP["micro_formats_help"],
         cli_type=_formats_type,
         doc="Comma-separated formats to generate, e.g. "
-        '"23andme_v5,ancestry_v2" (default: "all", the combined kit only); see '
+        '"23andme_v5,ancestry_v2" (default: "all", CombinedKit only); see '
         "`wgsextract microarray --help` for the list.",
     )
     table_format: str | None = table_format_param(
         "Also save the genotypes as <input>_genotypes.tsv or .parquet (needs "
         "pyarrow): rsID, chrom, pos (in the input's build) and genotype",
-        hint="--format is the genotype table's format; pick vendor kits with "
+        hint="--format is the genotype table's format; pick vendor formats with "
         "--formats.",
     )
     indel_manifest: tuple[str, ...] = param(

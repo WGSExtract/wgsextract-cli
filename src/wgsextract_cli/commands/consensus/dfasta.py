@@ -352,6 +352,8 @@ def run_to_fasta(params: ConsensusDfastaParams) -> None:
     result = current_result()
     result.set_reference(ref)
     result.add_output(out_path, "diploid_consensus_fasta")
+    if not called_from_alignment:
+        result.add_metrics(vcf_multisample=len(samples) > 1)
     result.add_metrics(
         sample=used_sample,
         reference_code=ref_code,

@@ -213,7 +213,7 @@ def test_microarray_format_names_formats(capsys):
 
     with pytest.raises(SystemExit):
         build_parser()[0].parse_args(["microarray", "--format", "23andme_v5"])
-    assert "pick vendor kits with --formats" in capsys.readouterr().err
+    assert "pick vendor formats with --formats" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(

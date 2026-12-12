@@ -1,7 +1,9 @@
 """Focused server_paths schema regressions."""
 
+import json
 import typing
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -35,6 +37,21 @@ from wgsextract_cli.server.operations import (
     find_tool,
     params_from_json,
 )
+
+_WINDOWS_GUARD = PathGuard([_DATA], pathmod=_RecordingFlavour())
+_WINDOWS_DESTRUCTIVE_GUARD = PathGuard(
+    [_DATA], allow_destructive=True, pathmod=_RecordingFlavour()
+)
+_VERIFIED_ALLOWED: set[tuple[str, bool, str]] = set()
+
+
+def _check_allowed_once(
+    guard: PathGuard, op: str, body: dict[str, Any], *, destructive: bool = False
+) -> None:
+    key = (op, destructive, json.dumps(body, sort_keys=True))
+    if key not in _VERIFIED_ALLOWED:
+        guard.check(params_from_json(find(op), body))
+        _VERIFIED_ALLOWED.add(key)
 
 
 def test_cohort_1288_manifest_children_are_not_http_or_mcp_inputs():
@@ -71,9 +88,9 @@ def test_1786_folder_policy_refuses_nul_in_run_and_request_paths(tmp_path):
 def test_path_guard_covers_every_alignment_path(op, field, value):
     # PR #445: align and realign became server jobs; each file they read or
     # write must be inside an allowed folder, drive-relative names included.
-    guard = PathGuard([r"C:\data"], pathmod=_RecordingFlavour())
+    guard = _WINDOWS_GUARD
     allowed = {**_ALIGN_REQUESTS[op], "outdir": r"C:\data"}
-    guard.check(params_from_json(find(op), allowed))
+    _check_allowed_once(guard, op, allowed)
     with pytest.raises(RequestError) as refused:
         guard.check(params_from_json(find(op), {**allowed, field: value}))
     assert refused.value.code in ("usage", "path_not_allowed")
@@ -100,13 +117,13 @@ def test_1924_server_rejects_an_unsafe_alignment_sample(tmp_path):
 def test_path_guard_covers_every_vcf_path(op, field, value):
     # #346: the VCF-file commands became server operations; each file they
     # read or write must be inside an allowed folder, drive-relative included.
-    guard = PathGuard([r"C:\data"], pathmod=_RecordingFlavour())
+    guard = _WINDOWS_GUARD
     allowed = {
         **_base_request(op),
         "vcf_input": r"C:\data\in.vcf.gz",
         "outdir": r"C:\data",
     }
-    guard.check(params_from_json(find(op), allowed))
+    _check_allowed_once(guard, op, allowed)
     item = next(f for f in find(op).fields() if f.name == field)
     bad = [value] if typing.get_origin(item.base_type) is tuple else value
     with pytest.raises(RequestError) as refused:
@@ -147,14 +164,14 @@ def test_compare_1295_path_guard_checks_paths_inside_labelled_values(field, path
 def test_path_guard_covers_every_ref_path(op, field, value):
     # #346: the ref commands became server operations; each file or library
     # they read or write must be inside an allowed folder.
-    guard = PathGuard([_DATA], allow_destructive=True, pathmod=_RecordingFlavour())
+    guard = _WINDOWS_DESTRUCTIVE_GUARD
     item = next(f for f in find(op).fields() if f.name == field)
     allowed = {
         **_base_request(op),
         **_COMPANIONS.get((op, field), {}),
         field: _path_value(item, rf"{_DATA}\{field}"),
     }
-    guard.check(params_from_json(find(op), allowed))
+    _check_allowed_once(guard, op, allowed, destructive=True)
     bad = {**allowed, field: _path_value(item, value)}
     with pytest.raises(RequestError) as refused:
         guard.check(params_from_json(find(op), bad))
@@ -185,11 +202,11 @@ def test_fixed_track_checks_configured_unc_ref_before_library_lookup(monkeypatch
 def test_path_guard_covers_every_pet_and_analyze_path(op, field, value):
     # #346: pet-align and analyze became server operations; each file they
     # read or write must be inside an allowed folder, drive-relative included.
-    guard = PathGuard([r"C:\data"], pathmod=_RecordingFlavour())
+    guard = _WINDOWS_GUARD
     allowed = {**_PET_ANALYZE_REQUESTS[op], "outdir": r"C:\data"}
     if "outdir" not in {f.name for f in find(op).fields()}:
         del allowed["outdir"]
-    guard.check(params_from_json(find(op), allowed))
+    _check_allowed_once(guard, op, allowed)
     item = next(f for f in find(op).fields() if f.name == field)
     bad = [value] if typing.get_origin(item.base_type) is tuple else value
     with pytest.raises(RequestError) as refused:
@@ -257,9 +274,9 @@ def test_path_guard_covers_every_caller_path(op, field, value):
     # #346: the BAM/CRAM variant callers became server operations; each file
     # they read or write (a DeepVariant region BED, a Clair3 model folder
     # included) must be inside an allowed folder, drive-relative included.
-    guard = PathGuard([r"C:\data"], pathmod=_RecordingFlavour())
+    guard = _WINDOWS_GUARD
     allowed = {"input": r"C:\data\a.bam", "outdir": r"C:\data"}
-    guard.check(params_from_json(find(op), allowed))
+    _check_allowed_once(guard, op, allowed)
     with pytest.raises(RequestError) as refused:
         guard.check(params_from_json(find(op), {**allowed, field: value}))
     assert refused.value.code in ("usage", "path_not_allowed")
@@ -276,9 +293,9 @@ def test_path_guard_covers_every_caller_path(op, field, value):
 def test_path_guard_covers_every_repair_path(op, field, value):
     # #478: the FTDNA repairs became server operations; the file each reads
     # or writes (an --output path included) must be inside an allowed folder.
-    guard = PathGuard([r"C:\data"], pathmod=_RecordingFlavour())
+    guard = _WINDOWS_GUARD
     allowed = {"input": r"C:\data\a.bam", "outdir": r"C:\data"}
-    guard.check(params_from_json(find(op), allowed))
+    _check_allowed_once(guard, op, allowed)
     with pytest.raises(RequestError) as refused:
         guard.check(params_from_json(find(op), {**allowed, field: value}))
     assert refused.value.code in ("usage", "path_not_allowed")
@@ -312,7 +329,7 @@ def test_path_guard_covers_every_sign_path(op, field, value):
     # #478: sign create/verify became server operations; every file they hash,
     # read a key or signature from, or write a manifest to must be inside an
     # allowed folder, and the signing key is never taken from a request.
-    guard = PathGuard([r"C:\data"], pathmod=_RecordingFlavour())
+    guard = _WINDOWS_GUARD
     allowed = _SIGN_REQUESTS[op]
     if field == "paths":
         value = [r"C:\data\a.bam", value]
@@ -376,9 +393,9 @@ def test_path_guard_covers_the_deps_check_tool(tool):
 def test_path_guard_covers_every_example_genome_path(op, field, value):
     # #478: example-genome became server operations; the library a download
     # writes into and the Aspera key it reads must be inside an allowed folder.
-    guard = PathGuard([r"C:\data"], pathmod=_RecordingFlavour())
+    guard = _WINDOWS_GUARD
     allowed = {"target_root": r"C:\data"}
-    guard.check(params_from_json(find(op), allowed))
+    _check_allowed_once(guard, op, allowed)
     with pytest.raises(RequestError) as refused:
         guard.check(params_from_json(find(op), {**allowed, field: value}))
     assert refused.value.code in ("usage", "path_not_allowed")
@@ -406,11 +423,11 @@ def test_example_genome_paths_cover_every_file():
 def test_path_guard_covers_every_typing_path(op, field, value):
     # #478: the typing commands became server operations; each file they read
     # (an HLA index or STR catalog included) must be inside an allowed folder.
-    guard = PathGuard([r"C:\data"], pathmod=_RecordingFlavour())
+    guard = _WINDOWS_GUARD
     allowed = {"input": r"C:\data\a.bam", "outdir": r"C:\data"}
     if op == "health/target-cnv":
         allowed["bed"] = r"C:\data\targets.bed"
-    guard.check(params_from_json(find(op), allowed))
+    _check_allowed_once(guard, op, allowed)
     with pytest.raises(RequestError) as refused:
         guard.check(params_from_json(find(op), {**allowed, field: value}))
     assert refused.value.code in ("usage", "path_not_allowed")
@@ -432,9 +449,9 @@ def test_typing_paths_cover_every_file():
 def test_path_guard_covers_every_vep_path(field, value):
     # #478: `annotate vep` became a server operation; every file or folder it
     # reads or writes must be inside an allowed folder.
-    guard = PathGuard([r"C:\data"], pathmod=_RecordingFlavour())
+    guard = _WINDOWS_GUARD
     allowed = {"input": r"C:\data\a.vcf.gz", "outdir": r"C:\data"}
-    guard.check(params_from_json(find("annotate/vep"), allowed))
+    _check_allowed_once(guard, "annotate/vep", allowed)
     with pytest.raises(RequestError) as refused:
         guard.check(params_from_json(find("annotate/vep"), {**allowed, field: value}))
     assert refused.value.code in ("usage", "path_not_allowed")
@@ -473,9 +490,9 @@ def test_caller_paths_cover_every_file():
 def test_path_guard_covers_every_vep_cache_path(op, field, value):
     # #478: `vep download` and `vep verify` became server operations; the
     # cache folder and the library naming it must be inside an allowed folder.
-    guard = PathGuard([r"C:\data"], pathmod=_RecordingFlavour())
+    guard = _WINDOWS_GUARD
     allowed = {"vep_cache": r"C:\data\vep", "ref": r"C:\data\lib"}
-    guard.check(params_from_json(find(op), allowed))
+    _check_allowed_once(guard, op, allowed)
     with pytest.raises(RequestError) as refused:
         guard.check(params_from_json(find(op), {**allowed, field: value}))
     assert refused.value.code in ("usage", "path_not_allowed")
@@ -494,10 +511,12 @@ def test_vep_cache_paths_cover_every_file(op):
 def test_path_guard_covers_every_methylation_path(field, value):
     # #478: `methylation pileup` became a server operation; every file or
     # folder it reads or writes must be inside an allowed folder.
-    guard = PathGuard([r"C:\data"], pathmod=_RecordingFlavour())
+    guard = _WINDOWS_GUARD
     allowed = {"input": r"C:\data\a.bam", "outdir": r"C:\data"}
     op = find("methylation/pileup")
-    guard.check(params_from_json(op, {**allowed, "region": "chr20:1-9,chr21"}))
+    _check_allowed_once(
+        guard, "methylation/pileup", {**allowed, "region": "chr20:1-9,chr21"}
+    )
     with pytest.raises(RequestError) as refused:
         guard.check(params_from_json(op, {**allowed, field: value}))
     assert refused.value.code in ("usage", "path_not_allowed")
@@ -581,8 +600,9 @@ def test_every_path_of_every_operation_must_be_inside_an_allowed_folder(
         guard = PathGuard([allowed], allow_destructive=True)
         body = {"paths": [str(allowed / "sample.bam")], "outdir": str(allowed)}
         outside_path = str(tmp_path / "outside.vcf.gz")
+        guard.check(params_from_json(find(op), body))
     else:
-        guard = PathGuard([_DATA], allow_destructive=True, pathmod=_RecordingFlavour())
+        guard = _WINDOWS_DESTRUCTIVE_GUARD
         body = {**_base_request(op), **_COMPANIONS.get((op, field), {})}
         if (op, field) == ("health/pgx", "alignment_reference"):
             body["alignment"] = _DATA + r"\sample.bam"
@@ -591,7 +611,7 @@ def test_every_path_of_every_operation_must_be_inside_an_allowed_folder(
             if op in _ALIGN_REQUESTS
             else r"E:\elsewhere\x.vcf.gz"
         )
-    guard.check(params_from_json(find(op), body))
+        _check_allowed_once(guard, op, body, destructive=True)
     item = next(f for f in find(op).fields() if f.name == field)
     base_val = body.get(field)
     outside_val = (

@@ -1,0 +1,223 @@
+{
+  "exceptions": [
+    {
+      "path": "docs/diploid-consensus-fasta.md",
+      "rule": "ai-marketing-verbs",
+      "match": "Transform",
+      "contains": "& Transform",
+      "reason": "Reference to the Classic UI 'RAW: Extract & Transform' page name."
+    },
+    {
+      "path": "docs/fastq-archive.md",
+      "rule": "ai-marketing-verbs",
+      "match": "transformed",
+      "count": 2,
+      "reason": "Technical byte-stream transform in the FASTQ archive format specification."
+    },
+    {
+      "path": "docs/fastq-merge-split.md",
+      "rule": "ai-marketing-verbs",
+      "match": "Transform",
+      "contains": "Extract & Transform",
+      "reason": "Reference to the Classic UI 'FASTQ: Extract & Transform' page name."
+    },
+    {
+      "path": "docs/microarray-benchmarks.md",
+      "rule": "generic-kit",
+      "match": "kit",
+      "contains": "kit IDs",
+      "reason": "Lab or vendor kit identifier mentioned in privacy guidance."
+    },
+    {
+      "path": "docs/migrating-from-v4.md",
+      "rule": "ai-marketing-verbs",
+      "match": "Transform",
+      "contains": "Extract & Transform",
+      "count": 16,
+      "reason": "References to the Classic UI 'Extract & Transform' page name in the v4 migration table."
+    },
+    {
+      "path": "docs/ont.md",
+      "rule": "generic-kit",
+      "match": "kit",
+      "contains": "pore, kit or speed",
+      "reason": "Oxford Nanopore sequencing library chemistry kit (for example SQK-LSK114), not a consumer microarray."
+    },
+    {
+      "path": "docs/variant-confidence.md",
+      "rule": "ai-marketing-adjectives",
+      "match": "next-generation",
+      "contains": "ACMG clinical laboratory standards",
+      "reason": "Verbatim journal title citing next-generation sequencing (line-wrapped)."
+    },
+    {
+      "path": "docs/variant-confidence.md",
+      "rule": "ai-marketing-adjectives",
+      "match": "next-generation",
+      "contains": "Standards and guidelines for validating",
+      "reason": "Verbatim journal title citing next-generation sequencing (line-wrapped)."
+    },
+    {
+      "path": "gui/docs/modes.md",
+      "rule": "ai-marketing-verbs",
+      "match": "Transform",
+      "contains": "Transform",
+      "count": 4,
+      "reason": "References to the Classic UI 'Extract & Transform' page name."
+    },
+    {
+      "path": "gui/examples/WGSExtract/strings/strings.en.toml",
+      "rule": "ai-marketing-verbs",
+      "location": "pages.extract.title",
+      "match": "Transform",
+      "reason": "Classic UI page name 'Extract & Transform' inherited from WGS Extract v4."
+    },
+    {
+      "path": "gui/examples/WGSExtract/strings/strings.en.toml",
+      "rule": "ai-marketing-verbs",
+      "location": "pages.extract.summary",
+      "match": "transform",
+      "reason": "Classic UI page description matching the 'Extract & Transform' page title."
+    },
+    {
+      "path": "gui/examples/WGSExtract/strings/strings.en.toml",
+      "rule": "ai-marketing-verbs",
+      "location": "pages.extract-fastq.title",
+      "match": "Transform",
+      "reason": "Classic UI page name 'Extract & Transform' inherited from WGS Extract v4."
+    },
+    {
+      "path": "gui/examples/WGSExtract/strings/strings.en.toml",
+      "rule": "ai-marketing-verbs",
+      "location": "pages.extract-fastq.header",
+      "match": "Transform",
+      "reason": "Classic UI page header 'FASTQ: Extract & Transform' inherited from WGS Extract v4."
+    },
+    {
+      "path": "gui/examples/WGSExtract/strings/strings.en.toml",
+      "rule": "ai-marketing-verbs",
+      "location": "pages.extract.header",
+      "match": "Transform",
+      "reason": "Classic UI page header 'BAM / CRAM: Extract & Transform' inherited from WGS Extract v4."
+    },
+    {
+      "path": "gui/examples/WGSExtract/strings/strings.en.toml",
+      "rule": "ai-marketing-verbs",
+      "location": "pages.extract-vcf.title",
+      "match": "Transform",
+      "reason": "Classic UI page name 'Extract & Transform' inherited from WGS Extract v4."
+    },
+    {
+      "path": "gui/examples/WGSExtract/strings/strings.en.toml",
+      "rule": "ai-marketing-verbs",
+      "location": "pages.extract-vcf.summary",
+      "match": "transform",
+      "reason": "Classic UI page description matching the 'Extract & Transform' page title."
+    },
+    {
+      "path": "gui/examples/WGSExtract/strings/strings.en.toml",
+      "rule": "ai-marketing-verbs",
+      "location": "pages.extract-vcf.header",
+      "match": "Transform",
+      "reason": "Classic UI page header 'VCF / gVCF: Extract & Transform' inherited from WGS Extract v4."
+    },
+    {
+      "path": "gui/examples/WGSExtract/strings/strings.en.toml",
+      "rule": "ai-marketing-verbs",
+      "location": "pages.extract-raw.title",
+      "match": "Transform",
+      "reason": "Classic UI page name 'Extract & Transform' inherited from WGS Extract v4."
+    },
+    {
+      "path": "gui/examples/WGSExtract/strings/strings.en.toml",
+      "rule": "ai-marketing-verbs",
+      "location": "pages.extract-raw.summary",
+      "match": "transforming",
+      "reason": "Classic UI page description matching the 'Extract & Transform' page title."
+    },
+    {
+      "path": "gui/examples/WGSExtract/strings/strings.en.toml",
+      "rule": "ai-marketing-verbs",
+      "location": "pages.extract-raw.header",
+      "match": "Transform",
+      "reason": "Classic UI page header 'RAW: Extract & Transform' inherited from WGS Extract v4."
+    },
+    {
+      "path": "gui/examples/WGSExtract/strings/strings.en.toml",
+      "rule": "ai-marketing-verbs",
+      "location": "sections.cli.dfna-generate.subtitle",
+      "match": "Transform",
+      "reason": "Reference to the Classic UI 'RAW: Extract & Transform' page name."
+    },
+    {
+      "path": "gui/resources/BuiltinStrings/strings.en.toml",
+      "rule": "ai-marketing-verbs",
+      "location": "next.jobs.allowRerunHelp",
+      "match": "unlocks",
+      "reason": "Literal UI action: unlocking disabled retry controls."
+    },
+    {
+      "path": "gui/resources/BuiltinStrings/strings.en.toml",
+      "rule": "app-plumbing-terms",
+      "location": "next.learn.glossary.cuda.short",
+      "match": "runtime",
+      "reason": "Technical glossary definition of NVIDIA CUDA as a parallel-computing runtime."
+    },
+    {
+      "path": "gui/resources/BuiltinStrings/strings.en.toml",
+      "rule": "app-plumbing-terms",
+      "location": "next.learn.glossary.docker.short",
+      "match": "runtime",
+      "reason": "Technical glossary definition of Docker as a container runtime."
+    },
+    {
+      "path": "gui/resources/BuiltinStrings/strings.en.toml",
+      "rule": "app-plumbing-terms",
+      "location": "next.learn.glossary.staralleles.short",
+      "match": "bundle",
+      "reason": "Plain-English 'bundle of variants' in haplotype glossary entry, not app bundle plumbing."
+    },
+    {
+      "path": "gui/resources/BuiltinStrings/strings.en.toml",
+      "rule": "generic-kit",
+      "location": "next.learn.glossary.genographic.short",
+      "match": "kits",
+      "reason": "Historical physical cheek-swab collection kits sold by the Genographic Project."
+    },
+    {
+      "path": "gui/resources/BuiltinStrings/strings.en.toml",
+      "rule": "generic-kit",
+      "location": "next.learn.glossary.ttandme.short",
+      "match": "kit",
+      "reason": "Physical saliva collection kit described in the 23andMe glossary entry."
+    },
+    {
+      "path": "gui/resources/BuiltinStrings/strings.en.toml",
+      "rule": "generic-kit",
+      "location": "next.learn.glossary.unmapped.more",
+      "match": "kits",
+      "reason": "Physical saliva collection kits where oral bacteria originate."
+    },
+    {
+      "path": "gui/resources/BuiltinStrings/strings.en.toml",
+      "rule": "generic-kit",
+      "location": "next.ui.jobs.resultFiles.sign-in-at-gedmatch-com-and",
+      "match": "kit",
+      "reason": "External GEDmatch UI label ('kit visibility choices' on gedmatch.com)."
+    },
+    {
+      "path": "src/wgsextract_cli/api/_specs/mygenomes.py",
+      "rule": "generic-kit",
+      "match": "kit",
+      "contains": "sample or kit ID",
+      "reason": "Sequencing lab sample or kit identifier passed to --sample-id."
+    },
+    {
+      "path": "src/wgsextract_cli/api/raw.py",
+      "rule": "ai-marketing-verbs",
+      "match": "transforms",
+      "contains": "diploid consensus FASTA",
+      "reason": "Technical file-format transformation between .dfna and gVCF."
+    }
+  ]
+}

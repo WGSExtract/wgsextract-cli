@@ -106,6 +106,13 @@ repos:
         additional_dependencies: [tomli]
         pass_filenames: false
         files: ^(site_src/.*\.(md|toml)|scripts/(build_site|validate_site_sources|site_source_validation)\.py)$
+      - id: terminology
+        name: ratchet user-facing terminology and AI-isms
+        entry: python scripts/check_terminology.py
+        language: python
+        additional_dependencies: [tomli]
+        pass_filenames: false
+        files: ^(docs/.*\.md|gui/docs/.*\.md|gui/resources/BuiltinStrings/strings\..*\.toml|gui/examples/WGSExtract/strings/strings\..*\.toml|site_src/.*\.(md|toml)|README\.md|src/wgsextract_cli/(api|cli/registration|commands/_help_catalog|commands/_messages|core/command_messages)/.*\.py|src/wgsextract_cli/(cli/help|cli/help_topics|commands/_help_topics|commands/registry|core/messages)\.py|scripts/check_terminology(?:_allowlist\.json|_baseline\.json|\.py))$
       - id: mypy
         name: mypy (via pixi)
         entry: pixi run typecheck

@@ -1,11 +1,15 @@
 """Generated response contracts must describe actual server responses (#929)."""
 
 import gzip
+import importlib.util
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
+from collections.abc import Iterator
+from functools import cache
 from pathlib import Path
 from typing import Annotated, Any, TypedDict
 from urllib.parse import quote
@@ -13,6 +17,7 @@ from urllib.parse import quote
 import pytest
 from jsonschema import Draft202012Validator
 
+from scripts import server_transport_typescript
 from scripts.gen_server_openapi import build_openapi, render_typescript
 from scripts.server_transport_typescript import (
     report_typescript,
@@ -27,7 +32,14 @@ from tests.htslib_helpers import (
     snp_sample,
     write_fasta,
 )
-from tests.server_helpers import Client, Mcp, _serve
+from tests.server_fast_runtime import (
+    InProcessMcp,
+    install_fast_server_workers,
+    install_pixi_lock_cache,
+    run_cli_process,
+)
+from tests.server_helpers import Client, _serve
+from tests.tool_version_cache import install_tool_version_cache
 from tests.yleaf_helpers import make_data
 from wgsextract_cli.core.config import get_config_path, reload_settings
 from wgsextract_cli.core.output_schema import Constraints
@@ -36,10 +48,67 @@ from wgsextract_cli.server.http_api import openapi_document
 from wgsextract_cli.server.job_failure import advice_line
 from wgsextract_cli.server.job_origin import origin_label
 from wgsextract_cli.server.job_record import Job, save_record
-from wgsextract_cli.server.operations import operations
+from wgsextract_cli.server.operations import find, operations
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMAS = ROOT / "src/wgsextract_cli/assets/schemas"
+
+
+@pytest.fixture(autouse=True)
+def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    install_fast_server_workers(monkeypatch)
+    install_pixi_lock_cache(monkeypatch)
+    install_tool_version_cache(monkeypatch)
+    yield
+
+
+@pytest.fixture(scope="module")
+def _snp_sample_template(tmp_path_factory: pytest.TempPathFactory) -> Any:
+    return snp_sample(tmp_path_factory.mktemp("contracts_snp_sample"))
+
+
+def _copy_snp_sample(template: Any, dest: Path) -> Any:
+    dest.mkdir(parents=True, exist_ok=True)
+    for src in Path(template.bam).parent.iterdir():
+        if src.is_file():
+            shutil.copy2(src, dest / src.name)
+    return type(template)(
+        bam=str(dest / Path(template.bam).name),
+        ref=str(dest / Path(template.ref).name),
+    )
+
+
+@pytest.fixture(scope="module")
+def _indexed_sample_template(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[Path, Path]:
+    base = tmp_path_factory.mktemp("contracts_indexed_sample")
+    ref = write_fasta(base / "ref.fa", {"chr1": "A" * 1000})
+    bam = base / "sample.bam"
+    sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate",
+            "@SQ\tSN:chr1\tLN:1000",
+            "read\t0\tchr1\t1\t60\t4M\t*\t0\t0\tAAAA\tIIII",
+        ],
+        bam,
+    )
+    run_command(["samtools", "index", bam])
+    return bam, ref
+
+
+def _copy_indexed_sample(
+    template: tuple[Path, Path],
+    bam_dir: Path,
+    ref_dest: Path,
+) -> tuple[Path, Path]:
+    src_bam, src_ref = template
+    bam = bam_dir / "sample.bam"
+    shutil.copy2(src_bam, bam)
+    shutil.copy2(Path(f"{src_bam}.bai"), Path(f"{bam}.bai"))
+    shutil.copy2(src_ref, ref_dest)
+    shutil.copy2(Path(f"{src_ref}.fai"), Path(f"{ref_dest}.fai"))
+    return bam, ref_dest
 
 
 def test_2009_job_command_uses_worker_arguments_and_survives_restart(
@@ -101,11 +170,8 @@ def test_2009_job_command_uses_worker_arguments_and_survives_restart(
             assert "O''Brien $sample.fastq" in invocation["command"]
         else:
             assert shlex.split(invocation["command"]) == invocation["argv"]
-        replay = subprocess.run(
-            [sys.executable, "-m", "wgsextract_cli", "--json", *invocation["argv"][1:]],
-            capture_output=True,
-            check=True,
-        )
+        replay = run_cli_process(["--json", *invocation["argv"][1:]])
+        assert replay.returncode == 0, replay.stderr
         assert json.loads(replay.stdout)["metrics"] == job["result"]["metrics"]
     with _serve(tmp_path, [tmp_path]) as client:
         _, saved = client.request("GET", path, headers=opt_in)
@@ -224,6 +290,32 @@ def test_1992_library_reports_declared_kit_and_vcf_caller_header_facts(
         assert "caller" not in changed
 
 
+def test_find_loads_only_the_requested_api_group() -> None:
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import sys
+from wgsextract_cli.server.operations import find
+
+op = find("/fastq/info/")
+assert op.name == "fastq/info"
+assert "wgsextract_cli.api.fastq" in sys.modules
+assert "wgsextract_cli.api.vcf" not in sys.modules
+assert "wgsextract_cli.api._public" not in sys.modules
+""",
+        ],
+        cwd=ROOT,
+        check=True,
+    )
+
+
+def test_find_resolves_every_operation_in_the_catalog() -> None:
+    for name, operation in operations().items():
+        assert find(name) == operation
+
+
 def test_operations_declare_whether_sample_selects_input_or_labels_output() -> None:
     unclassified = [
         op.name
@@ -313,15 +405,25 @@ def test_929_empty_writer_enum_does_not_emit_invalid_typescript() -> None:
         typescript_records({Document: "Document"})
 
 
-def validate(value: object, name: str) -> None:
-    schema = json.loads(
+@cache
+def _response_schema_doc() -> dict[str, Any]:
+    schema: dict[str, Any] = json.loads(
         (SCHEMAS / "wgsextract.server.responses.1.schema.json").read_text(
             encoding="utf-8"
         )
     )
-    schema["$ref"] = f"#/$defs/{name}"
     Draft202012Validator.check_schema(schema)
-    Draft202012Validator(schema).validate(value)
+    return schema
+
+
+@cache
+def _response_validator(name: str) -> Draft202012Validator:
+    schema = {**_response_schema_doc(), "$ref": f"#/$defs/{name}"}
+    return Draft202012Validator(schema)
+
+
+def validate(value: object, name: str) -> None:
+    _response_validator(name).validate(value)
 
 
 @needs_htslib
@@ -333,9 +435,13 @@ def validate(value: object, name: str) -> None:
     ],
 )
 def test_2003_failed_calls_report_allowlisted_repair_without_running_it(
-    tmp_path: Path, problem: str, code: str, repair: str
+    tmp_path: Path,
+    _snp_sample_template: Any,
+    problem: str,
+    code: str,
+    repair: str,
 ) -> None:
-    sample = snp_sample(tmp_path / "input")
+    sample = _copy_snp_sample(_snp_sample_template, tmp_path / "input")
     index = Path(f"{sample.bam}.bai")
     if problem == "index":
         index.unlink()
@@ -378,9 +484,9 @@ def test_2003_failed_calls_report_allowlisted_repair_without_running_it(
 
 @needs_htslib
 def test_2003_failed_analysis_repairs_the_variant_not_the_primary_alignment(
-    tmp_path: Path,
+    tmp_path: Path, _snp_sample_template: Any
 ) -> None:
-    sample = snp_sample(tmp_path / "input")
+    sample = _copy_snp_sample(_snp_sample_template, tmp_path / "input")
     plain = tmp_path / "variants.vcf"
     plain.write_text(
         "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=5000>\n"
@@ -412,7 +518,9 @@ def test_2003_failed_analysis_repairs_the_variant_not_the_primary_alignment(
         assert index.read_bytes() == b"not an index"
 
 
-def test_929_checked_in_response_and_writer_schemas_do_not_drift() -> None:
+def test_929_checked_in_response_and_writer_schemas_do_not_drift(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     for name, generate in (
         ("result-records", result_typescript),
         ("report-records", report_typescript),
@@ -420,11 +528,19 @@ def test_929_checked_in_response_and_writer_schemas_do_not_drift() -> None:
         assert (ROOT / f"gui/app/shared/generated/{name}.ts").read_text(
             encoding="utf-8"
         ) == generate()
-    subprocess.run(
-        [sys.executable, "scripts/gen_server_contracts.py", "--check"],
-        cwd=ROOT,
-        check=True,
+    script = ROOT / "scripts/gen_server_contracts.py"
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.setitem(
+        sys.modules,
+        "server_transport_typescript",
+        server_transport_typescript,
     )
+    spec = importlib.util.spec_from_file_location("gen_server_contracts", script)
+    assert spec is not None and spec.loader is not None
+    gen_server_contracts = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gen_server_contracts)
+    for path, expected in gen_server_contracts.artifacts().items():
+        assert path.read_text(encoding="utf-8") == expected, path
 
 
 def test_1537_generated_openapi_matches_runtime_and_resolves_refs(
@@ -746,24 +862,18 @@ def test_2526_dfasta_retention_follows_its_reference_header(tmp_path: Path) -> N
         "lineage/y",
         "example-genome/download",
         "microarray",
+        "extract/y-mt-extract",
+        "consensus/dfasta",
     ],
 )
 def test_1998_estimate_and_job_admission_use_the_same_params(
-    tmp_path: Path, op: str
+    tmp_path: Path, _indexed_sample_template: tuple[Path, Path], op: str
 ) -> None:
     allowed = tmp_path / "allowed"
     allowed.mkdir()
-    ref = write_fasta(allowed / "ref.fa", {"chr1": "A" * 1000})
-    bam = allowed / "sample.bam"
-    sam_to_bam(
-        [
-            "@HD\tVN:1.6\tSO:coordinate",
-            "@SQ\tSN:chr1\tLN:1000",
-            "read\t0\tchr1\t1\t60\t4M\t*\t0\t0\tAAAA\tIIII",
-        ],
-        bam,
+    bam, ref = _copy_indexed_sample(
+        _indexed_sample_template, allowed, allowed / "ref.fa"
     )
-    run_command(["samtools", "index", bam])
     out = allowed / "new-output"
     collection = allowed / "examples"
     with get_config_path().open("a", encoding="utf-8") as config:
@@ -782,6 +892,17 @@ def test_1998_estimate_and_job_admission_use_the_same_params(
             tree_file=str(assets / "tree.json"),
             pos_file=str(assets / "hg38/new_positions.txt"),
         )
+    if op == "consensus/dfasta":
+        vcf = allowed / "sample.vcf"
+        vcf.write_text(
+            "##fileformat=VCFv4.2\n"
+            "##contig=<ID=chr1,length=1000>\n"
+            '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n"
+            "chr1\t1\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\n",
+            encoding="utf-8",
+        )
+        params["input"] = str(vcf)
     if op == "example-genome/download":
         params = {"example_ids": ["phase3-chrmt-vcf"], "network": "full"}
         destination_field, destination = "target_root", collection
@@ -812,26 +933,25 @@ def test_1998_estimate_and_job_admission_use_the_same_params(
         status, job = client.request("POST", f"/ops/{op}?wait=15&full=1", params)
         assert status == 200, job
         assert estimate["params"] == job["params"]
+        if op in {"extract/y-mt-extract", "consensus/dfasta"}:
+            assert job["status"] == "succeeded", job
+            assert job["result"]["outputs"]
+            assert all(
+                Path(output["path"]).is_relative_to(out)
+                for output in job["result"]["outputs"]
+            )
 
 
 @needs_htslib
 @pytest.mark.parametrize("op", ["info/coverage-sample", "bam/to-cram", "vcf/snp"])
 def test_2128_configured_reference_outside_allowed_roots_does_not_block_jobs(
-    tmp_path: Path, op: str
+    tmp_path: Path, _indexed_sample_template: tuple[Path, Path], op: str
 ) -> None:
     allowed = tmp_path / "allowed"
     allowed.mkdir()
-    ref = write_fasta(tmp_path / "configured.fa", {"chr1": "A" * 1000})
-    bam = allowed / "sample.bam"
-    sam_to_bam(
-        [
-            "@HD\tVN:1.6\tSO:coordinate",
-            "@SQ\tSN:chr1\tLN:1000",
-            "read\t0\tchr1\t1\t60\t4M\t*\t0\t0\tAAAA\tIIII",
-        ],
-        bam,
+    bam, ref = _copy_indexed_sample(
+        _indexed_sample_template, allowed, tmp_path / "configured.fa"
     )
-    run_command(["samtools", "index", bam])
     with get_config_path().open("a", encoding="utf-8") as config:
         config.write(f"\nreference_fasta = {json.dumps(str(ref))}\n")
     reload_settings()
@@ -1138,7 +1258,7 @@ def test_1284_variant_pages_return_in_silico_score_columns(tmp_path: Path) -> No
     ]
     assert body["rows"] == expected
 
-    mcp = Mcp("--allow", str(tmp_path))
+    mcp = InProcessMcp("--allow", str(tmp_path))
     try:
         result = mcp.call("query_variants", path=str(table), columns=columns)
         assert result["structuredContent"]["rows"] == expected

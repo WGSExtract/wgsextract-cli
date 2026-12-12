@@ -3,6 +3,7 @@
   import Ancestry from "../guided/Ancestry.svelte";
   import Convert from "../guided/Convert.svelte";
   import DnaTest from "../guided/DnaTest.svelte";
+  import GenomeExport from "../guided/GenomeExport.svelte";
   import HirisPlex from "../guided/HirisPlex.svelte";
   import type { ParsedRoute } from "../router.ts";
   import { text } from "../strings.ts";
@@ -56,6 +57,18 @@
         submissions={guided.conversions}
         followUps={guided.conversionFollowUps}
         trackConversion={guided.trackConversion}
+        installed={guided.installed}
+        historyRevision={guided.historyRevision}
+      />
+    {/key}
+  {:else if kind === "yfull" || kind === "dfasta"}
+    {#key parsed.path}
+      <GenomeExport
+        {kind}
+        {header}
+        person={resolved.taskPerson}
+        fileId={resolved.taskFile}
+        runs={guided.exportRuns}
         installed={guided.installed}
         historyRevision={guided.historyRevision}
       />

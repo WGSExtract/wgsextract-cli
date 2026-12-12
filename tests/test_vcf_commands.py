@@ -1,7 +1,6 @@
 """Focused regressions for vcf/, VEP and analyze command helpers."""
 
 import argparse
-import contextlib
 import csv
 import gzip
 import json
@@ -15,18 +14,41 @@ from unittest.mock import patch
 import pytest
 
 from tests.htslib_helpers import (
-    bgzip_index,
     needs_tools,
     reference_for_vcf,
-    run_wgsextract,
     write_fasta,
 )
 from tests.http_server import serving
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import (
+    fast_bgzip_index as bgzip_index,
+)
+from tests.vcf_pipeline_helpers import (
+    fast_bgzip_index_text,
+    fast_tabix_tsv,
+    query_vcf_colon_format,
+    run_cli_in_process,
+)
+from tests.vcf_pipeline_helpers import (
+    fast_run_wgsextract as run_wgsextract,
+)
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
-from wgsextract_cli.main import main
 
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 needs_bcftools = needs_tools("bcftools", "bgzip", "tabix")
+
+
+@pytest.fixture(scope="module")
+def _commands_xdg_cache(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("vcf-commands-xdg-cache")
+
+
+@pytest.fixture(autouse=True)
+def _share_commands_xdg_cache(
+    monkeypatch: pytest.MonkeyPatch, _commands_xdg_cache: Path
+) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(_commands_xdg_cache))
 
 
 def _write_vcf(
@@ -43,20 +65,11 @@ def _write_vcf(
         + f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO{fmt}\n"
         + body.format(c=contig)
     )
-    plain = path.with_suffix("")
-    plain.write_text(text, encoding="utf-8")
-    return bgzip_index(plain, path)
+    return fast_bgzip_index_text(path, text)
 
 
 def _query(vcf: str, fmt: str = "%ID\n") -> list[str]:
-    res = subprocess.run(
-        [get_tool_path("bcftools"), "query", "-f", fmt, vcf],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=True,
-    )
-    return res.stdout.split()
+    return query_vcf_colon_format(vcf, fmt)
 
 
 # --- BSD sum (VEP cache checksums) ---------------------------------------------
@@ -366,9 +379,9 @@ def test_filter_reads_the_vcf_input_not_the_alignment(tmp_path):
 
 def _cli_json(capsys: pytest.CaptureFixture[str], *argv: str) -> dict:
     """The --json result of a full CLI run (dispatch included)."""
-    with contextlib.suppress(SystemExit):
-        main([*argv, "--json"])
-    return json.loads(capsys.readouterr().out)
+    del capsys
+    _code, stdout, _stderr = run_cli_in_process([*argv, "--json"])
+    return json.loads(stdout)
 
 
 def _inputs(result: dict) -> list[tuple[str, str]]:
@@ -955,12 +968,9 @@ def test_annotate_vcf_per_contig_threads_match_single_process(tmp_path):
     )
     sample = _write_vcf(tmp_path / "s.vcf.gz", body, header=contigs)
     table = tmp_path / "t.tsv"
-    table.write_text(
-        "1\t5\tA\tG\t0.1\n1\t9\tA\tG\t0.2\n2\t9\tA\tG\t0.3\n", encoding="utf-8"
-    )
-    subprocess.run([get_tool_path("bgzip"), "-f", str(table)], check=True)
-    subprocess.run(
-        [get_tool_path("tabix"), "-s1", "-b2", "-e2", f"{table}.gz"], check=True
+    fast_tabix_tsv(
+        f"{table}.gz",
+        "1\t5\tA\tG\t0.1\n1\t9\tA\tG\t0.2\n2\t9\tA\tG\t0.3\n",
     )
     results = []
     for threads in (1, 4):

@@ -9,6 +9,7 @@ import random
 import shutil
 import subprocess
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -19,23 +20,60 @@ from tests.htslib_helpers import (
     caller_output_names,
     needs_htslib,
     needs_tools,
-    run_wgsextract,
     sam_to_bam,
     soft_mask_reference,
     vcf_body,
     write_fasta,
 )
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import (
+    _CompletedProcess,
+    _deliver_stream,
+    fast_bgzip_bytes,
+    read_vcf_info,
+    read_vcf_rows,
+)
+from tests.vcf_pipeline_helpers import (
+    fast_run_wgsextract as run_wgsextract,
+)
 from wgsextract_cli import api
 from wgsextract_cli.api import CallAllParams, CallSvParams
 from wgsextract_cli.commands.call import structural
+from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.artifact_checks import ArtifactIncompatible
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 needs_delly = needs_tools("delly", "bcftools", "bgzip", "tabix", "samtools")
 
 GENOME = 60_000
 DELETION = (30_000, 32_000)  # 0-based, half-open: missing from the sample
+
+_SAMPLE_TEMPLATE_ROOT: Path | None = None
+_SAMPLE_TEMPLATES: dict[tuple[bool, bool], tuple[Path, Path]] = {}
+_LONG_READ_REF_TEMPLATE: Path | None = None
+_LONG_READ_BAM_TEMPLATES: dict[str, Path] = {}
+_ACTIVE_LONG_READ_LAUNCHERS: dict[Path, tuple[str, Path, Path]] = {}
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _structural_template_dir(tmp_path_factory: pytest.TempPathFactory) -> None:
+    global _SAMPLE_TEMPLATE_ROOT, _LONG_READ_REF_TEMPLATE
+    _SAMPLE_TEMPLATE_ROOT = tmp_path_factory.mktemp("structural-templates")
+    _SAMPLE_TEMPLATES.clear()
+    _LONG_READ_REF_TEMPLATE = None
+    _LONG_READ_BAM_TEMPLATES.clear()
+
+
+def _copy_sample_files(src_bam: Path, src_ref: Path, dest: Path) -> tuple[str, str]:
+    dst_bam = dest / "s.bam"
+    dst_ref = dest / "ref.fa"
+    shutil.copyfile(src_bam, dst_bam)
+    shutil.copyfile(Path(f"{src_bam}.bai"), Path(f"{dst_bam}.bai"))
+    shutil.copyfile(src_ref, dst_ref)
+    shutil.copyfile(Path(f"{src_ref}.fai"), Path(f"{dst_ref}.fai"))
+    return str(dst_bam), str(dst_ref)
 
 
 def _sample(
@@ -44,12 +82,22 @@ def _sample(
     """(BAM, reference): ~10,000 read pairs over chr1 of a sample missing
     DELETION; the BAM also lists a decoy contig the reference lacks, with one
     read whose mate is there."""
+    key = (deletion, reference_only_contig)
+    cached = _SAMPLE_TEMPLATES.get(key)
+    if cached is not None:
+        return _copy_sample_files(cached[0], cached[1], tmp_path)
+    build_dir = (
+        _SAMPLE_TEMPLATE_ROOT / f"del{int(deletion)}_ref{int(reference_only_contig)}"
+        if _SAMPLE_TEMPLATE_ROOT is not None
+        else tmp_path
+    )
+    build_dir.mkdir(parents=True, exist_ok=True)
     rng = random.Random(1)
     seq = "".join(rng.choice("ACGT") for _ in range(GENOME))
     contigs = {"chr1": seq}
     if reference_only_contig:
         contigs["chr2"] = "ACGT"
-    ref = write_fasta(tmp_path / "ref.fa", contigs)
+    ref = write_fasta(build_dir / "ref.fa", contigs)
     start, end = DELETION if deletion else (GENOME, GENOME)
     sample = seq[:start] + seq[end:]
 
@@ -79,16 +127,18 @@ def _sample(
         f"d0\t65\tchr1\t5001\t60\t100M\tchrUn_decoy\t100\t0\t{seq[5000:5100]}\t{qual}"
         "\tRG:Z:1"
     )
-    return sam_to_bam(lines, tmp_path / "s.bam"), str(ref)
+    bam = Path(sam_to_bam(lines, build_dir / "s.bam"))
+    if _SAMPLE_TEMPLATE_ROOT is not None:
+        _SAMPLE_TEMPLATES[key] = (bam, ref)
+        return _copy_sample_files(bam, ref, tmp_path)
+    return str(bam), str(ref)
 
 
 def _records(vcf: Path, region: str | None = None) -> list[tuple[str, ...]]:
-    query = [get_tool_path("bcftools"), "query", "-f", "%CHROM %POS %INFO/END\n"]
-    query += ["-r", region] if region else []
-    out = subprocess.run(
-        [*query, str(vcf)], capture_output=True, encoding="utf-8", check=True
-    ).stdout
-    return [tuple(line.split()) for line in out.splitlines()]
+    return [
+        (row[0], row[1], read_vcf_info(row).get("END", "."))
+        for row in read_vcf_rows(vcf, region=region)
+    ]
 
 
 def _near_deletion(records: list[tuple[str, ...]]) -> bool:
@@ -402,6 +452,107 @@ else:
 """
 
 
+def _run_fake_caller_in_process(
+    name: str, state_path: Path, header_path: Path, args: list[str]
+) -> tuple[int, str, str]:
+    if args in (["--version"], ["--help"]):
+        return 0, f"{name} 2.0.0\n", ""
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    record: dict[str, Any] = {"argv": [name, *args]}
+    if "--regions" in args:
+        record["bed"] = Path(args[args.index("--regions") + 1]).read_text(
+            encoding="utf-8"
+        )
+    if args[:1] == ["call"]:
+        with open(args[-3], "rb") as ref_stream:
+            record["reference"] = ref_stream.read(1).decode("utf-8")
+    if args[:1] == ["discover"]:
+        with gzip.open(args[-2], "rb") as reads_stream:
+            record["reads"] = reads_stream.read(3).decode("utf-8")
+    with open(state["log"], "a", encoding="utf-8") as log:
+        log.write(json.dumps(record) + "\n")
+    if name == state["fail"]:
+        return 3, "", ""
+    vcf = header_path.read_text(encoding="utf-8") + state["records"]
+    if args[:1] == ["discover"]:
+        fast_bgzip_bytes(args[-1], b"# svsig\nX\t0\tchr1\t100\n")
+    elif args[:1] == ["call"]:
+        with gzip.open(args[-2], "rb") as svsig_stream:
+            assert svsig_stream.read().startswith(b"# svsig")
+        if "--region" in args and not os.path.exists(args[-2] + ".tbi"):
+            return 1, "", "Index doesn't exist\n"
+        Path(args[-1]).write_text(vcf, encoding="utf-8")
+    else:
+        Path(args[args.index("--vcf") + 1]).write_text(vcf, encoding="utf-8")
+    return 0, "", ""
+
+
+@pytest.fixture(autouse=True)
+def _in_process_long_read_callers(monkeypatch: pytest.MonkeyPatch):
+    _ACTIVE_LONG_READ_LAUNCHERS.clear()
+    prev_spawn = process_registry.ProcessRegistry.spawn
+
+    def _spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: list[str] | tuple[str, ...],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        cmd_list = [str(part) for part in cmd]
+        if cmd_list and _ACTIVE_LONG_READ_LAUNCHERS:
+            exe = cmd_list[0]
+            env = kwargs.get("env")
+            path_env = env.get("PATH") if isinstance(env, dict) else None
+            resolved_str = (
+                exe
+                if os.path.sep in exe or (os.path.altsep and os.path.altsep in exe)
+                else shutil.which(exe, path=path_env)
+            )
+            if resolved_str:
+                try:
+                    resolved = Path(resolved_str).resolve()
+                except OSError:
+                    resolved = None
+                entry = (
+                    _ACTIVE_LONG_READ_LAUNCHERS.get(resolved)
+                    if resolved is not None
+                    else None
+                )
+                if entry is not None:
+                    tool_name, state_path, header_path = entry
+                    code, stdout_text, stderr_text = _run_fake_caller_in_process(
+                        tool_name, state_path, header_path, cmd_list[1:]
+                    )
+                    text = bool(kwargs.get("text") or kwargs.get("encoding"))
+                    stdout_target = kwargs.get("stdout")
+                    stderr_target = kwargs.get("stderr")
+                    if stderr_target == subprocess.STDOUT:
+                        stdout_text += stderr_text
+                        stderr_text = ""
+                        stderr_target = None
+                    out_stream, out_data = _deliver_stream(
+                        stdout_target, stdout_text, text=text, fallback_stream=None
+                    )
+                    err_stream, err_data = _deliver_stream(
+                        stderr_target, stderr_text, text=text, fallback_stream=None
+                    )
+                    return _CompletedProcess(
+                        cmd_list,
+                        code,
+                        out_stream,
+                        err_stream,
+                        stdout_data=out_data,
+                        stderr_data=err_data,
+                    )
+        return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+    yield
+    _ACTIVE_LONG_READ_LAUNCHERS.clear()
+
+
 class _LongReadCallers:
     """pbsv and Sniffles stand-ins in ``bindir``, writing the VCF each would
     (one deletion, or none) and logging how they were run."""
@@ -413,12 +564,17 @@ class _LongReadCallers:
         header = bindir / "header.vcf"
         header.write_text(SV_VCF, encoding="utf-8")
         for name in tools:
-            python_tool(
+            launcher = python_tool(
                 bindir,
                 name,
                 _FAKE_CALLER.format(
                     name=name, state=str(self._state), header=str(header)
                 ),
+            )
+            _ACTIVE_LONG_READ_LAUNCHERS[launcher.resolve()] = (
+                name,
+                self._state,
+                header,
             )
 
     def _set(self, key, value):
@@ -456,15 +612,46 @@ class _LongReadCallers:
         Path(self._data["log"]).unlink(missing_ok=True)
 
 
+def _long_read_ref(tmp_path: Path) -> Path:
+    global _LONG_READ_REF_TEMPLATE
+    if _LONG_READ_REF_TEMPLATE is None and _SAMPLE_TEMPLATE_ROOT is not None:
+        _LONG_READ_REF_TEMPLATE = write_fasta(
+            _SAMPLE_TEMPLATE_ROOT / "long_read_ref.fa", {"chr1": "ACGT" * 15_000}
+        )
+    if _LONG_READ_REF_TEMPLATE is not None:
+        dst = tmp_path / "ref.fa"
+        shutil.copyfile(_LONG_READ_REF_TEMPLATE, dst)
+        shutil.copyfile(Path(f"{_LONG_READ_REF_TEMPLATE}.fai"), Path(f"{dst}.fai"))
+        return dst
+    return write_fasta(tmp_path / "ref.fa", {"chr1": "ACGT" * 15_000})
+
+
 def _long_read_bam(tmp_path: Path, name: str = "hifi", platform: str = "") -> str:
     """A real one-read BAM, its read group naming ``platform`` if given."""
+    cached = _LONG_READ_BAM_TEMPLATES.get(platform)
+    if cached is not None:
+        dst = tmp_path / f"{name}.bam"
+        shutil.copyfile(cached, dst)
+        shutil.copyfile(Path(f"{cached}.bai"), Path(f"{dst}.bai"))
+        return str(dst)
     group = [f"@RG\tID:1\tSM:S\tPL:{platform}"] if platform else []
     tag = "\tRG:Z:1" if platform else ""
-    return sam_to_bam(
-        ["@HD\tVN:1.6\tSO:coordinate", "@SQ\tSN:chr1\tLN:60000", *group,
-         f"r1\t0\tchr1\t100\t60\t4M\t*\t0\t0\tACGT\tIIII{tag}"],
-        tmp_path / f"{name}.bam",
-    )  # fmt: skip
+    lines = [
+        "@HD\tVN:1.6\tSO:coordinate",
+        "@SQ\tSN:chr1\tLN:60000",
+        *group,
+        f"r1\t0\tchr1\t100\t60\t4M\t*\t0\t0\tACGT\tIIII{tag}",
+    ]
+    if _SAMPLE_TEMPLATE_ROOT is not None:
+        built = Path(
+            sam_to_bam(lines, _SAMPLE_TEMPLATE_ROOT / f"lr_{platform or 'none'}.bam")
+        )
+        _LONG_READ_BAM_TEMPLATES[platform] = built
+        dst = tmp_path / f"{name}.bam"
+        shutil.copyfile(built, dst)
+        shutil.copyfile(Path(f"{built}.bai"), Path(f"{dst}.bai"))
+        return str(dst)
+    return sam_to_bam(lines, tmp_path / f"{name}.bam")
 
 
 def _sv(bam: str, ref: str, outdir: Path, check: bool = True, **options):
@@ -482,7 +669,7 @@ def long_read(tmp_path, monkeypatch):
     bindir.mkdir()
     callers = _LongReadCallers(bindir)
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
-    ref = write_fasta(tmp_path / "ref.fa", {"chr1": "ACGT" * 15_000})
+    ref = _long_read_ref(tmp_path)
     return callers, _long_read_bam(tmp_path), str(ref)
 
 
