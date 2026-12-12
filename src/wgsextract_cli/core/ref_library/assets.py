@@ -618,9 +618,11 @@ def find_fasta_by_signature(
         if chry_m5 in {CHM13_CHRY_MASKED_MD5, CHM13_CHRY_UNMASKED_MD5}:
             expected_chry_m5 = chry_m5
     strict_chm13 = preferred in chm13_variants
-    ambiguous_chm13 = signature == chm13_sig and not strict_chm13
+    if signature == chm13_sig and not strict_chm13:
+        # Masked and unmasked CHM13 v2.0 share this signature; without chrY M5
+        # or an explicit filename, require an explicit --ref rather than guessing.
+        return None
     first_match: str | None = None
-    ambiguous_matches: dict[str, str] = {}
     for directory in directories:
         for candidate in reference_fasta_candidates(directory, probe=probe):
             if fasta_signature(candidate, probe=probe) != signature:
@@ -628,9 +630,6 @@ def find_fasta_by_signature(
             cand_name = Path(candidate).name
             cand_variant = _chm13_v2_variant_for_name(cand_name)
             cand_canonical = cand_variant[1] if cand_variant else cand_name
-            if ambiguous_chm13:
-                ambiguous_matches.setdefault(cand_canonical, candidate)
-                continue
             if not preferred or cand_name == preferred or cand_canonical == preferred:
                 return candidate
             if strict_chm13:
@@ -643,10 +642,6 @@ def find_fasta_by_signature(
                 continue
             if first_match is None:
                 first_match = candidate
-    if ambiguous_chm13:
-        if len(ambiguous_matches) == 1:
-            return next(iter(ambiguous_matches.values()))
-        return None
     return first_match
 
 

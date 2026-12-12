@@ -541,6 +541,8 @@ def test_2626_both_chm13_variants_installed_selects_matching_chrY_m5(
         is None
     )
     assert find_fasta_by_signature([genomes], sig, header=unmasked_hdr) == str(unmasked)
+    # Even with only one CHM13 variant installed, an ambiguous header stays unresolved.
+    assert find_fasta_by_signature([genomes], sig, header=ambiguous_hdr) is None
 
 
 def test_2626_server_match_catalog_disambiguates_chm13_by_chry_m5_without_ur(tmp_path):
