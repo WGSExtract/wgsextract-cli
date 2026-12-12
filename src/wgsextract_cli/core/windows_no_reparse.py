@@ -60,6 +60,15 @@ if sys.platform == "win32":
     class _FileAttributeTagInfo(ctypes.Structure):
         _fields_ = [("attributes", wintypes.DWORD), ("tag", wintypes.DWORD)]
 
+    class _FileBasicInfo(ctypes.Structure):
+        _fields_ = [
+            ("created", ctypes.c_int64),
+            ("accessed", ctypes.c_int64),
+            ("written", ctypes.c_int64),
+            ("changed", ctypes.c_int64),
+            ("attributes", wintypes.DWORD),
+        ]
+
     _ntdll = ctypes.WinDLL("ntdll")
     _create_file = _ntdll.NtCreateFile
     _create_file.argtypes = (
@@ -92,11 +101,12 @@ if sys.platform == "win32":
     _file_information.argtypes = (
         wintypes.HANDLE,
         ctypes.c_int,
-        ctypes.POINTER(_FileAttributeTagInfo),
+        ctypes.c_void_p,
         wintypes.DWORD,
     )
     _file_information.restype = wintypes.BOOL
 
+    _FILE_BASIC_INFO = 0
     _FILE_ATTRIBUTE_TAG_INFO = 9
     _OBJ_CASE_INSENSITIVE = 0x40
     _OBJ_DONT_REPARSE = 0x1000
@@ -220,6 +230,23 @@ if sys.platform == "win32":
         """Whether ``path`` is on a local drive the walk can open."""
         anchor = _drive_anchor(path)
         return anchor is not None and _drive_type(anchor) in _LOCAL_DRIVE_TYPES
+
+    def windows_change_time(fd: int) -> int | None:
+        """Return the opened descriptor's Windows change time, or None if unavailable."""
+        info = _FileBasicInfo()
+        try:
+            handle = msvcrt.get_osfhandle(fd)
+        except OSError:
+            return None
+        if not _file_information(
+            handle,
+            _FILE_BASIC_INFO,
+            ctypes.byref(info),
+            ctypes.sizeof(info),
+        ):
+            return None
+        changed = int(info.changed)
+        return changed if changed > 0 else None
 
     def close_handles(handles: list[int]) -> None:
         while handles:

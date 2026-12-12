@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import stat
+import sys
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
@@ -50,6 +51,7 @@ class _FileIdentityRequired(FileStat):
 class FileIdentity(_FileIdentityRequired, total=False):
     sha256: str
     fingerprint: str
+    change_time: int
 
 
 class ConversionEvidence(TypedDict):
@@ -92,12 +94,49 @@ def checked_stat(path: Path) -> FileStat:
     return stat_values(info)
 
 
-def _build_identity(
+def fd_change_time(fd: int) -> int | None:
+    """Return the Windows NTFS FileBasicInfo.ChangeTime for ``fd`` when available."""
+    if sys.platform == "win32":
+        from wgsextract_cli.core.windows_no_reparse import windows_change_time
+
+        return windows_change_time(fd)
+    return None
+
+
+def _path_change_time(path: Path, expected: FileStat) -> int | None:
+    """Query the Windows change time without reading file data."""
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        raise CodedError("conversion_changed", f"Cannot access {path}: {exc}") from exc
+    try:
+        opened = os.fstat(fd)
+        if stat_values(opened) != expected:
+            raise _changed(path)
+        change_time = fd_change_time(fd)
+        after = os.fstat(fd)
+        if stat_values(after) != expected or after.st_ctime_ns != opened.st_ctime_ns:
+            raise _changed(path)
+    except OSError as exc:
+        raise CodedError("conversion_changed", f"Cannot access {path}: {exc}") from exc
+    finally:
+        os.close(fd)
+    return change_time
+
+
+def build_identity(
     path: Path,
     info: FileStat,
     *,
     sha256: str | None = None,
     fingerprint: str | None = None,
+    change_time: int | None = None,
 ) -> FileIdentity:
     record: FileIdentity = {
         "path": str(path),
@@ -111,11 +150,15 @@ def _build_identity(
         record["sha256"] = sha256
     if fingerprint is not None:
         record["fingerprint"] = fingerprint
+    if change_time is not None:
+        record["change_time"] = change_time
     return record
 
 
 def stat_identity(path: Path) -> FileIdentity:
-    return _build_identity(path, checked_stat(path))
+    info = checked_stat(path)
+    change_time = _path_change_time(path, info) if sys.platform == "win32" else None
+    return build_identity(path, info, change_time=change_time)
 
 
 def fingerprint_windows(size: int) -> tuple[tuple[int, int], ...]:
@@ -169,6 +212,7 @@ def fast_identity(path: Path) -> FileIdentity:
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     size = before["size"]
     fp = hashlib.sha256(b"wgse-fp1\0" + str(size).encode() + b"\0")
+    change_time: int | None = None
     try:
         with os.fdopen(
             os.open(path, flags | getattr(os, "O_BINARY", 0)), "rb"
@@ -176,6 +220,7 @@ def fast_identity(path: Path) -> FileIdentity:
             opened = os.fstat(stream.fileno())
             if stat_values(opened) != before:
                 raise _changed(path)
+            change_time = fd_change_time(stream.fileno())
             for win_start, win_end in fingerprint_windows(size):
                 if win_start:
                     stream.seek(win_start)
@@ -185,14 +230,22 @@ def fast_identity(path: Path) -> FileIdentity:
                     raise _changed(path)
                 fp.update(data)
             after = os.fstat(stream.fileno())
-            if stat_values(after) != before or after.st_ctime_ns != opened.st_ctime_ns:
+            change_after = fd_change_time(stream.fileno())
+            if (
+                stat_values(after) != before
+                or after.st_ctime_ns != opened.st_ctime_ns
+                or change_after != change_time
+            ):
                 raise _changed(path)
     except OSError as exc:
         raise CodedError("conversion_changed", f"Cannot read {path}: {exc}") from exc
     if checked_stat(path) != before:
         raise _changed(path)
-    return _build_identity(
-        path, before, fingerprint=FINGERPRINT_PREFIX + fp.hexdigest()
+    return build_identity(
+        path,
+        before,
+        fingerprint=FINGERPRINT_PREFIX + fp.hexdigest(),
+        change_time=change_time,
     )
 
 
@@ -205,6 +258,7 @@ def identity(path: Path) -> FileIdentity:
     fp = hashlib.sha256(b"wgse-fp1\0" + str(size).encode() + b"\0")
     windows = fingerprint_windows(size)
     offset = 0
+    change_time: int | None = None
     try:
         with os.fdopen(
             os.open(path, flags | getattr(os, "O_BINARY", 0)), "rb"
@@ -212,6 +266,7 @@ def identity(path: Path) -> FileIdentity:
             opened = os.fstat(stream.fileno())
             if stat_values(opened) != before:
                 raise _changed(path)
+            change_time = fd_change_time(stream.fileno())
             while chunk := stream.read(4 << 20):
                 checkpoint()
                 digest.update(chunk)
@@ -220,17 +275,23 @@ def identity(path: Path) -> FileIdentity:
             if offset != size:
                 raise _changed(path)
             after = os.fstat(stream.fileno())
-            if stat_values(after) != before or after.st_ctime_ns != opened.st_ctime_ns:
+            change_after = fd_change_time(stream.fileno())
+            if (
+                stat_values(after) != before
+                or after.st_ctime_ns != opened.st_ctime_ns
+                or change_after != change_time
+            ):
                 raise _changed(path)
     except OSError as exc:
         raise CodedError("conversion_changed", f"Cannot read {path}: {exc}") from exc
     if checked_stat(path) != before:
         raise _changed(path)
-    return _build_identity(
+    return build_identity(
         path,
         before,
         sha256=digest.hexdigest(),
         fingerprint=FINGERPRINT_PREFIX + fp.hexdigest(),
+        change_time=change_time,
     )
 
 
@@ -245,6 +306,10 @@ def identity_matches(measured: FileIdentity, expected: FileIdentity) -> bool:
     for key in ("path", "size", "mtime_ns", "ctime_ns", "device", "inode"):
         if measured.get(key) != expected.get(key):
             return False
+    if ("change_time" in expected or "change_time" in measured) and measured.get(
+        "change_time"
+    ) != expected.get("change_time"):
+        return False
     if (
         "fingerprint" in expected
         and "fingerprint" in measured
@@ -260,6 +325,12 @@ def identity_matches(measured: FileIdentity, expected: FileIdentity) -> bool:
     return True
 
 
+def _needs_full_hash_for_verify(item: FileIdentity) -> bool:
+    # POSIX st_ctime_ns is kernel change time. Windows st_ctime_ns is creation
+    # time, so require NTFS FileBasicInfo.ChangeTime or a full SHA-256 recheck.
+    return sys.platform == "win32" and "change_time" not in item
+
+
 def require_current(
     files: list[FileIdentity],
     *,
@@ -268,7 +339,8 @@ def require_current(
 ) -> None:
     for item in files:
         path = Path(item["path"])
-        if full and "sha256" in item:
+        needs_full = full or (verify_fingerprint and _needs_full_hash_for_verify(item))
+        if needs_full and "sha256" in item:
             if not identity_matches(identity(path), item):
                 raise _changed(path)
         elif (full or verify_fingerprint) and "fingerprint" in item:
@@ -278,8 +350,19 @@ def require_current(
             if not identity_matches(identity(path), item):
                 raise _changed(path)
         else:
-            if any(item.get(key) != value for key, value in checked_stat(path).items()):
+            current = checked_stat(path)
+            if any(item.get(key) != value for key, value in current.items()):
                 raise _changed(path)
+            if "change_time" in item:
+                if _path_change_time(path, current) != item["change_time"]:
+                    raise _changed(path)
+
+
+def _capture_file_identity(path: Path) -> FileIdentity:
+    record = fast_identity(path)
+    if sys.platform == "win32" and "change_time" not in record:
+        return identity(path)
+    return record
 
 
 def _ineligible(params: _ConversionCommand, sources: Sequence[Path]) -> str | None:
@@ -305,7 +388,7 @@ def capture_conversion(
         if isinstance(path := getattr(params, name, None), Path)
     ]
     reason = _ineligible(params, source_paths)
-    record_file = fast_identity if reason is None else stat_identity
+    record_file = _capture_file_identity if reason is None else stat_identity
     try:
         report("conversion_source", "Recording the source file identity.")
         sources = [record_file(path) for path in source_paths]
@@ -328,7 +411,7 @@ def capture_conversion(
         evidence: ConversionEvidence = {
             "source": sources,
             "outputs": outputs,
-            "index": fast_identity(Path(written_index(outputs[0]["path"])))
+            "index": _capture_file_identity(Path(written_index(outputs[0]["path"])))
             if reason is None
             else None,
             "reference": ref.path if ref else None,

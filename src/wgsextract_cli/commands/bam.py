@@ -1,6 +1,8 @@
+import gzip
 import logging
 import subprocess
 import tempfile
+import zlib
 from os import fspath
 from pathlib import Path
 
@@ -38,6 +40,7 @@ from wgsextract_cli.core.alignment.samtools_commands import (
     indexed_output,
     regular_files_bytes,
     sort_memory,
+    written_index,
 )
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
@@ -468,6 +471,59 @@ def run_unsort(params: ReadsUnsortParams) -> None:
     )
 
 
+def validate_crai_order(crai_path: Path) -> None:
+    """Reject an inline ``--write-index`` CRAI whose same-reference containers
+    have descending start coordinates (matching HTSlib ``cram_index.c``)."""
+    prev_ref_id = -2
+    prev_start = 0
+    cur_offset: int | None = None
+    cur_ref_id: int | None = None
+    cur_min_start = 0
+
+    def _flush_container() -> None:
+        nonlocal prev_ref_id, prev_start
+        if cur_offset is None:
+            return
+        if cur_ref_id is not None and cur_ref_id >= 0:
+            if prev_ref_id == cur_ref_id and cur_min_start < prev_start:
+                raise WGSExtractError(
+                    "CRAM file is not sorted by chromosome / position; "
+                    "cannot publish CRAM index."
+                )
+            prev_ref_id = cur_ref_id
+            prev_start = cur_min_start
+        else:
+            prev_ref_id = -2
+            prev_start = 0
+
+    try:
+        with gzip.open(crai_path, "rt", encoding="ascii") as stream:
+            for raw_line in stream:
+                line = raw_line.strip()
+                if not line:
+                    continue
+                parts = line.split("\t")
+                if len(parts) < 6:
+                    raise ValueError("Malformed CRAI entry.")
+                ref_id = int(parts[0])
+                start = int(parts[1])
+                offset = int(parts[3])
+                if cur_offset != offset:
+                    _flush_container()
+                    cur_offset = offset
+                    cur_ref_id = ref_id
+                    cur_min_start = start
+                elif cur_ref_id != ref_id:
+                    cur_ref_id = -2
+                elif start < cur_min_start:
+                    cur_min_start = start
+            _flush_container()
+    except WGSExtractError:
+        raise
+    except (OSError, EOFError, zlib.error, ValueError) as exc:
+        raise WGSExtractError(f"Invalid CRAM index {crai_path}: {exc}") from exc
+
+
 def run_to_cram(params: BamToCramParams) -> None:
     from wgsextract_cli.core.execution_context import current
 
@@ -526,6 +582,7 @@ def run_to_cram(params: BamToCramParams) -> None:
                     *regions,
                 ]
             )
+            validate_crai_order(Path(written_index(staged)))
     except (OSError, subprocess.SubprocessError) as e:
         raise WGSExtractError(f"Conversion to CRAM failed: {e}") from e
     current_result().set_reference(resolved_ref)

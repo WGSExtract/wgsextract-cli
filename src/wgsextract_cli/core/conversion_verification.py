@@ -7,6 +7,7 @@ import logging
 import os
 import secrets
 import subprocess
+import sys
 from contextlib import suppress
 from pathlib import Path
 from struct import error as StructError
@@ -15,8 +16,10 @@ from typing import cast
 from wgsextract_cli.core import execution_context, read_scope
 from wgsextract_cli.core._context_executor import ContextThreadPoolExecutor
 from wgsextract_cli.core.alignment.bam_digest import (
-    count_alignment_flags,
+    alignment_flags,
+    samtools_checksum_supported,
     stream_checksum_and_sha256,
+    stream_decoded_digest_and_sha256,
 )
 from wgsextract_cli.core.alignment.publication import (
     alignment_format,
@@ -111,41 +114,102 @@ def verify(conversion_job_id: str) -> None:
         _verify_headers(bam, cram, ref)
         report("verify_records", "Comparing every alignment record.")
         per_stream = max(1, threads // 2)
-        with ContextThreadPoolExecutor(max_workers=2) as pool:
-            src_future = pool.submit(
-                stream_checksum_and_sha256,
-                src,
-                ref if src_fmt == "cram" else None,
-                threads=per_stream,
-            )
-            dst_future = pool.submit(
-                stream_checksum_and_sha256,
-                dst,
-                ref if dst_fmt == "cram" else None,
-                stored_tags=True,
-                threads=per_stream,
-            )
-            src_digest, src_records, verified_src = src_future.result()
-            dst_digest, dst_records, verified_dst = dst_future.result()
-        if not identity_matches(verified_src, source):
-            raise CodedError(
-                "conversion_changed",
-                f"File changed since conversion or verification: {src}",
-            )
-        if not identity_matches(verified_dst, output):
-            raise CodedError(
-                "conversion_changed",
-                f"File changed since conversion or verification: {dst}",
-            )
-        if (src_digest, src_records) != (dst_digest, dst_records):
-            raise CodedError(
-                "conversion_mismatch", "The decoded alignment records differ."
-            )
-        counts = count_alignment_flags(cram, ref, threads=threads)
-        if sum(counts.values()) != src_records:
-            raise CodedError(
-                "conversion_mismatch", "The decoded alignment record counts differ."
-            )
+        if samtools_checksum_supported():
+            with ContextThreadPoolExecutor(max_workers=2) as pool:
+                src_future = pool.submit(
+                    stream_checksum_and_sha256,
+                    src,
+                    ref if src_fmt == "cram" else None,
+                    threads=per_stream,
+                )
+                dst_future = pool.submit(
+                    stream_checksum_and_sha256,
+                    dst,
+                    ref if dst_fmt == "cram" else None,
+                    stored_tags=True,
+                    threads=per_stream,
+                )
+                src_digest, src_records, verified_src = src_future.result()
+                dst_digest, dst_records, verified_dst = dst_future.result()
+            if not identity_matches(verified_src, source):
+                raise CodedError(
+                    "conversion_changed",
+                    f"File changed since conversion or verification: {src}",
+                )
+            if not identity_matches(verified_dst, output):
+                raise CodedError(
+                    "conversion_changed",
+                    f"File changed since conversion or verification: {dst}",
+                )
+            if (src_digest, src_records) != (dst_digest, dst_records):
+                raise CodedError(
+                    "conversion_mismatch", "The decoded alignment records differ."
+                )
+            with ContextThreadPoolExecutor(max_workers=2) as pool:
+                src_flags_future = pool.submit(
+                    alignment_flags,
+                    src,
+                    ref if src_fmt == "cram" else None,
+                    threads=per_stream,
+                )
+                dst_flags_future = pool.submit(
+                    alignment_flags,
+                    dst,
+                    ref if dst_fmt == "cram" else None,
+                    threads=per_stream,
+                )
+                src_flag_digest, src_flag_counts = src_flags_future.result()
+                dst_flag_digest, dst_flag_counts = dst_flags_future.result()
+            if (
+                sum(src_flag_counts.values()) != src_records
+                or sum(dst_flag_counts.values()) != dst_records
+            ):
+                raise CodedError(
+                    "conversion_mismatch",
+                    "The decoded alignment record counts differ.",
+                )
+            if (src_flag_digest, src_flag_counts) != (
+                dst_flag_digest,
+                dst_flag_counts,
+            ):
+                raise CodedError(
+                    "conversion_mismatch", "The decoded alignment flags differ."
+                )
+            counts = dst_flag_counts
+            record_count = src_records
+        else:
+            with ContextThreadPoolExecutor(max_workers=2) as pool:
+                src_fallback_future = pool.submit(
+                    stream_decoded_digest_and_sha256,
+                    src,
+                    ref if src_fmt == "cram" else None,
+                    threads=per_stream,
+                )
+                dst_fallback_future = pool.submit(
+                    stream_decoded_digest_and_sha256,
+                    dst,
+                    ref if dst_fmt == "cram" else None,
+                    stored_tags=True,
+                    threads=per_stream,
+                )
+                src_digest, src_counts, verified_src = src_fallback_future.result()
+                dst_digest, dst_counts, verified_dst = dst_fallback_future.result()
+            if not identity_matches(verified_src, source):
+                raise CodedError(
+                    "conversion_changed",
+                    f"File changed since conversion or verification: {src}",
+                )
+            if not identity_matches(verified_dst, output):
+                raise CodedError(
+                    "conversion_changed",
+                    f"File changed since conversion or verification: {dst}",
+                )
+            if (src_digest, src_counts) != (dst_digest, dst_counts):
+                raise CodedError(
+                    "conversion_mismatch", "The decoded alignment records differ."
+                )
+            counts = dst_counts
+            record_count = sum(dst_counts.values())
         report("verify_index", "Checking the converted alignment index.")
         index_path = Path(index["path"])
         _check_index(dst, index_path, threads=str(threads))
@@ -173,19 +237,26 @@ def verify(conversion_job_id: str) -> None:
         index=verified_index,
         status="equivalent",
         removable=True,
-        records=src_records,
+        records=record_count,
         flag_counts={str(flag): count for flag, count in sorted(counts.items())},
         reference_files=ref_files,
     )
 
 
+def _reference_file_identity(path: Path) -> FileIdentity:
+    info = fast_identity(path)
+    if sys.platform == "win32" and "change_time" not in info:
+        return identity(path)
+    return info
+
+
 def _reference_files(ref: Path) -> list[FileIdentity]:
-    fasta = fast_identity(ref)
+    fasta = _reference_file_identity(ref)
     with ref.open("rb") as stream:
         compressed = stream.read(2) == b"\x1f\x8b"
-    files = [fasta, fast_identity(Path(f"{ref}.fai"))]
+    files = [fasta, _reference_file_identity(Path(f"{ref}.fai"))]
     if compressed:
-        files.append(fast_identity(Path(f"{ref}.gzi")))
+        files.append(_reference_file_identity(Path(f"{ref}.gzi")))
     return files
 
 
