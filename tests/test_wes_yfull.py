@@ -128,6 +128,48 @@ def test_bam_subset_wes_with_a_fraction_samples_the_exome_reads(tmp_path, librar
     assert kept < {f"on{i}" for i in range(ON_TARGET)} and kept
 
 
+@needs_tools("samtools")
+@pytest.mark.parametrize("fraction", [None, "0.5"], ids=["full", "sampled"])
+@pytest.mark.parametrize("indexed", [True, False], ids=["indexed", "unindexed"])
+def test_bam_subset_wes_uses_indexed_multiregion_2653(
+    tmp_path, library, monkeypatch, fraction, indexed
+):
+    from wgsextract_cli.commands import extract as extract_mod
+
+    seen_views: list[list[str]] = []
+    real_run = extract_mod.run_command
+
+    def spy_run(cmd, *args, **kwargs):
+        args_list = [str(part) for part in cmd]
+        if (
+            len(args_list) >= 2
+            and args_list[0] == "samtools"
+            and args_list[1] == "view"
+        ):
+            seen_views.append(args_list)
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(extract_mod, "run_command", spy_run)
+
+    sample = _exome_sample(tmp_path)
+    if not indexed:
+        Path(f"{sample}.bai").unlink()
+    out = tmp_path / "out"
+    extra = ["--fraction", fraction] if fraction is not None else []
+    run_wgsextract(
+        "reads", "subset", "--input", sample, "--outdir", str(out), "--wes", *extra
+    )
+    bed_views = [cmd for cmd in seen_views if "-L" in cmd]
+    assert len(bed_views) == 1
+    assert ("-M" in bed_views[0]) is indexed
+    expected_name = "exome_WES_subset.bam" if fraction else "exome_WES.bam"
+    kept = _names(out / expected_name)
+    if fraction is None:
+        assert kept == {f"on{i}" for i in range(ON_TARGET)}
+    else:
+        assert kept < {f"on{i}" for i in range(ON_TARGET)} and kept
+
+
 @pytest.mark.parametrize(
     ("argv", "message"),
     [
