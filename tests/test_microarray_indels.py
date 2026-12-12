@@ -431,17 +431,177 @@ def test_haploid_indels_follow_each_verified_vendor_ploidy_style(
 @pytest.mark.parametrize(
     ("record_specs", "policy", "expected"),
     [
-        ([(700, "CGT", ".", ".", "0/0:30:60")], {}, "II"),
-        ([(700, "CGT", "<NON_REF>", ".", "0/0:30:60")], {}, "II"),
-        ([(700, "CGT", "<*>", ".", "0/0:30:60")], {}, "II"),
-        ([(690, "{b690}", "<NON_REF>", "END=750", "0/0:30:60")], {}, "II"),
-        ([(700, "C", "<NON_REF>", "END=701", "0/0:30:60")], {}, "--"),
-        ([(700, "CGT", "<NON_REF>", ".", "0/1:30:60")], {}, "--"),
-        ([(700, "CGT", "<NON_REF>", ".", "0/0:5:60")], {"min_dp": 20}, "--"),
+        ([(700, "CGT", ".", ".", "GT:DP:GQ", "0/0:30:60")], {}, "II"),
+        ([(700, "CGT", "<NON_REF>", ".", "GT:DP:GQ", "0/0:30:60")], {}, "II"),
+        ([(700, "CGT", "<*>", ".", "GT:DP:GQ", "0/0:30:60")], {}, "II"),
+        (
+            [(700, "C", ".", ".", "GT:DP:GQ", "0/0:30:60")],
+            {},
+            "--",
+        ),
         (
             [
-                (700, "C", ".", ".", "0/0:30:60"),
-                (701, "G", "T", ".", "0/1:30:60"),
+                (
+                    690,
+                    "{b690}",
+                    "<NON_REF>",
+                    "END=750",
+                    "GT:DP:MIN_DP:GQ",
+                    "0/0:30:30:60",
+                )
+            ],
+            {"min_dp": 10},
+            "II",
+        ),
+        (
+            [(690, "{b690}", "<NON_REF>", "END=750", "GT:MIN_DP:GQ", "0/0:30:60")],
+            {"min_dp": 10},
+            "II",
+        ),
+        (
+            [(690, "{b690}", "<NON_REF>", "END=750;MIN_DP=30", "GT:GQ", "0/0:60")],
+            {"min_dp": 10},
+            "II",
+        ),
+        (
+            [(690, "{b690}", "<NON_REF>", "END=750", "GT:DP:GQ", "0/0:30:60")],
+            {"min_dp": 10},
+            "--",
+        ),
+        (
+            [(690, "{b690}", "<NON_REF>", "END=750", "GT:DP:MIN_DP:GQ", "0/0:30:0:60")],
+            {"min_dp": 10},
+            "--",
+        ),
+        (
+            [
+                (
+                    690,
+                    "{b690}",
+                    "<NON_REF>",
+                    "END=750;MIN_DP=5",
+                    "GT:DP:MIN_DP:GQ",
+                    "0/0:30:30:60",
+                )
+            ],
+            {"min_dp": 10},
+            "--",
+        ),
+        (
+            [(700, "C", "<NON_REF>", "END=701", "GT:DP:MIN_DP:GQ", "0/0:30:30:60")],
+            {},
+            "--",
+        ),
+        ([(700, "CGT", "<NON_REF>", ".", "GT:DP:GQ", "0/1:30:60")], {}, "--"),
+        (
+            [(700, "CGT", "<NON_REF>", ".", "GT:DP:GQ", "0/0:5:60")],
+            {"min_dp": 20},
+            "--",
+        ),
+        (
+            [
+                (700, "CGT", ".", ".", "GT:DP:GQ", "0/0:30:60"),
+                (701, "G", "T", ".", "GT:DP:GQ", "0/1:30:60"),
+            ],
+            {},
+            "--",
+        ),
+        (
+            [
+                (
+                    690,
+                    "{b690}",
+                    "<NON_REF>",
+                    "END=750",
+                    "GT:DP:MIN_DP:GQ",
+                    "0/0:30:30:60",
+                ),
+                (700, "CGT", "C", ".", "GT:DP:GQ", "0/1:30:60"),
+            ],
+            {},
+            "DI",
+        ),
+        (
+            [
+                (
+                    690,
+                    "{b690}",
+                    "<NON_REF>",
+                    "END=750",
+                    "GT:DP:MIN_DP:GQ",
+                    "0/0:30:30:60",
+                ),
+                (700, "CGT", "C", ".", "GT:DP:GQ", "0/1:2:60"),
+            ],
+            {"min_dp": 10},
+            "--",
+        ),
+        (
+            [
+                (
+                    690,
+                    "{b690}",
+                    "<NON_REF>",
+                    "END=750",
+                    "GT:DP:MIN_DP:GQ",
+                    "0/0:30:30:60",
+                ),
+                (701, "G", "T", ".", "GT:DP:GQ", "./.:30:60"),
+            ],
+            {},
+            "--",
+        ),
+        (
+            [
+                (700, "CGT", "C", ".", "GT:DP:GQ", "1/1:30:60"),
+                (701, "G", "T,*", ".", "GT:DP:GQ", "2/2:30:60"),
+            ],
+            {},
+            "DD",
+        ),
+        (
+            [
+                (700, "CGT", "C", ".", "GT:DP:GQ", "0/1:30:60"),
+                (701, "G", "T,*", ".", "GT:DP:GQ", "0/2:30:60"),
+            ],
+            {},
+            "DI",
+        ),
+        (
+            [
+                (700, "CGT", "C", ".", "GT:DP:GQ", "1/1:30:60"),
+                (701, "G", "T,*", ".", "GT:DP:GQ", "1/2:30:60"),
+            ],
+            {},
+            "--",
+        ),
+        (
+            [
+                (700, "CGT", "C", ".", "GT:DP:GQ", "0/1:30:60"),
+                (701, "G", "T,*", ".", "GT:DP:GQ", "2/2:30:60"),
+            ],
+            {},
+            "--",
+        ),
+        (
+            [
+                (
+                    690,
+                    "{b690}",
+                    "<NON_REF>",
+                    "END=750",
+                    "GT:DP:MIN_DP:GQ",
+                    "0/0:30:30:60",
+                ),
+                (701, "G", "T,*", ".", "GT:DP:GQ", "2/2:30:60"),
+            ],
+            {},
+            "--",
+        ),
+        (
+            [
+                (700, "CGT", "C", ".", "GT:DP:GQ", "1/1:30:60"),
+                (700, "C", "A,*", ".", "GT:DP:GQ", "2/2:30:60"),
             ],
             {},
             "--",
@@ -451,11 +611,26 @@ def test_haploid_indels_follow_each_verified_vendor_ploidy_style(
         "dot-alt-homref",
         "nonref-alt-homref",
         "star-alt-homref",
+        "anchor-only-homref-rejected",
         "gvcf-block-covering-indel",
+        "gvcf-block-format-min-dp-without-dp",
+        "gvcf-block-info-min-dp-without-dp",
+        "gvcf-block-dp-only-rejected",
+        "gvcf-block-zero-min-dp-rejected",
+        "gvcf-block-info-min-dp-floor-rejected",
         "gvcf-block-truncated-inside-del",
         "carried-nonref-rejected",
         "low-dp-homref-rejected",
         "overlapping-snp-rejects-homref",
+        "exact-indel-wins-over-overlapping-block",
+        "failing-indel-not-rescued-by-block",
+        "overlapping-nocall-blocks-gvcf-fallback",
+        "explained-homozygous-spanning-star-keeps-dd",
+        "explained-heterozygous-spanning-star-keeps-di",
+        "competing-allele-with-spanning-star-rejected",
+        "incompatible-spanning-star-genotype-rejected",
+        "unexplained-spanning-star-rejected",
+        "anchor-spanning-star-rejected",
     ],
 )
 def test_2638_vcf_hom_ref_records_and_gvcf_blocks_emit_reference_indel_call(
@@ -464,8 +639,8 @@ def test_2638_vcf_hom_ref_records_and_gvcf_blocks_emit_reference_indel_call(
     manifest, lib = probe_inputs
     sequence = "".join(Path(lib.fasta).read_text(encoding="utf-8").splitlines()[1:])
     rows = [
-        f"1\t{pos}\t.\t{ref.format(b690=sequence[689])}\t{alt}\t.\tPASS\t{info}\tGT:DP:GQ\t{call}\n"
-        for pos, ref, alt, info, call in record_specs
+        f"1\t{pos}\t.\t{ref.format(b690=sequence[689])}\t{alt}\t.\tPASS\t{info}\t{fmt}\t{call}\n"
+        for pos, ref, alt, info, fmt, call in record_specs
     ]
     source = tmp_path / "homref.vcf"
     source.write_text(
@@ -473,8 +648,10 @@ def test_2638_vcf_hom_ref_records_and_gvcf_blocks_emit_reference_indel_call(
         "##contig=<ID=1,length=1000>\n"
         '##ALT=<ID=NON_REF,Description="Any other allele">\n'
         '##INFO=<ID=END,Number=1,Type=Integer,Description="Block end">\n'
+        '##INFO=<ID=MIN_DP,Number=1,Type=Integer,Description="Block minimum depth">\n'
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
         '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
+        '##FORMAT=<ID=MIN_DP,Number=1,Type=Integer,Description="Minimum depth">\n'
         '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Quality">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample\n"
         + "".join(rows),
@@ -496,35 +673,46 @@ def test_2638_vcf_hom_ref_records_and_gvcf_blocks_emit_reference_indel_call(
 
 @needs_tools("bcftools", "samtools", "bgzip", "tabix")
 @pytest.mark.parametrize(
-    ("extra_alt", "gt", "expected"),
+    ("extra_alt", "gt", "with_block", "expected"),
     [
-        ("", "0/0", "II"),
-        ("", "0/1", "DI"),
-        ("", "1/1", "DD"),
-        ("", "0/2", "--"),
-        ("", "1/2", "--"),
-        ("", "2/2", "--"),
-        (",<NON_REF>", "0/1", "DI"),
-        (",<NON_REF>", "0/0", "II"),
+        ("", "0/0", False, "II"),
+        ("", "0/1", False, "DI"),
+        ("", "1/1", False, "DD"),
+        ("", "0/2", False, "--"),
+        ("", "1/2", False, "--"),
+        ("", "2/2", False, "--"),
+        (",<NON_REF>", "0/1", False, "DI"),
+        (",<NON_REF>", "0/1", True, "DI"),
+        (",<NON_REF>", "1/1", True, "DD"),
+        (",<NON_REF>", "0/0", False, "II"),
+        (",<NON_REF>", "./.", True, "--"),
     ],
 )
 def test_2638_padded_multiallelic_indels_normalize_and_reject_other_alts(
-    tmp_path, probe_inputs, extra_alt, gt, expected
+    tmp_path, probe_inputs, extra_alt, gt, with_block, expected
 ):
     manifest, lib = probe_inputs
     sequence = "".join(Path(lib.fasta).read_text(encoding="utf-8").splitlines()[1:])
     pad = sequence[702]
+    block_row = (
+        f"1\t690\t.\t{sequence[689]}\t<NON_REF>\t.\tPASS\tEND=750\tGT:DP:MIN_DP:GQ\t0/0:30:30:60\n"
+        if with_block
+        else ""
+    )
     # Padded multiallelic: REF=CGT+pad, ALT1=C+pad (manifest CGT->C), ALT2=C.
     source = tmp_path / "multiallelic.vcf"
     source.write_text(
         "##fileformat=VCFv4.2\n"
         "##contig=<ID=1,length=1000>\n"
         '##ALT=<ID=NON_REF,Description="Any other allele">\n'
+        '##INFO=<ID=END,Number=1,Type=Integer,Description="Block end">\n'
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
         '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
+        '##FORMAT=<ID=MIN_DP,Number=1,Type=Integer,Description="Minimum depth">\n'
         '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Quality">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample\n"
-        f"1\t700\t.\tCGT{pad}\tC{pad},C{extra_alt}\t.\tPASS\t.\tGT:DP:GQ\t{gt}:30:60\n",
+        + block_row
+        + f"1\t700\t.\tCGT{pad}\tC{pad},C{extra_alt}\t.\tPASS\t.\tGT:DP:GQ\t{gt}:30:60\n",
         encoding="utf-8",
     )
     calls = call_manifest_indels(

@@ -6,6 +6,6 @@
   (including covering gVCF reference blocks) instead of emitting no-calls
   ([#2638](https://github.com/WGSExtract/wgsextract-cli/issues/2638)).
 - `call small --caller gatk --scatter` now clips each shard to its owned
-  coordinate range before gathering with `bcftools concat` so boundary-spanning
+  coordinate range while streaming shards into publication so boundary-spanning
   indels are neither duplicated nor emitted out of order
   ([#2638](https://github.com/WGSExtract/wgsextract-cli/issues/2638)).

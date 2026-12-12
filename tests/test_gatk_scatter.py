@@ -486,3 +486,32 @@ subprocess.run([{bcftools!r}, "view", "-Oz", "-o", out], input=vcf, text=True, c
 
     assert vcf_calls(output) == expected
     assert vcf_calls(output, "chr1:999-2010") == expected
+    assert sorted(p.name for p in work.glob("*.vcf.gz")) == [
+        f"{index:06d}.vcf.gz" for index in range(len(shards))
+    ]
+
+
+def test_2638_gatk_gather_rejects_mismatched_shard_columns(tmp_path):
+    from io import BytesIO
+
+    from wgsextract_cli.commands.vcf._gatk_gather import stream_bounded_shards
+
+    first = tmp_path / "000000.vcf"
+    second = tmp_path / "000001.vcf"
+    first.write_text(
+        "##fileformat=VCFv4.2\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n"
+        "chr1\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n",
+        encoding="utf-8",
+    )
+    second.write_text(
+        "##fileformat=VCFv4.2\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS2\n"
+        "chr1\t20\t.\tC\tT\t50\tPASS\t.\tGT\t0/1\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="sample columns do not match"):
+        stream_bounded_shards(
+            [(str(first), [("chr1", 1, 15)]), (str(second), [("chr1", 16, 30)])],
+            BytesIO(),
+        )
