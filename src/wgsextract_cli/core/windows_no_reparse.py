@@ -159,12 +159,15 @@ if sys.platform == "win32":
     _FILE_OPEN_REPARSE_POINT = 0x00200000
     _STATUS_REPARSE_POINT_ENCOUNTERED = 0xC000050B
     _STATUS_STOPPED_ON_SYMLINK = 0x80000603
+    _ERROR_INVALID_FUNCTION = 1
+    _ERROR_NOT_SUPPORTED = 50
+    _ERROR_INVALID_PARAMETER = 87
     _LOCAL_DRIVE_TYPES = {2, 3, 5, 6}  # Removable, fixed, optical, RAM disk.
 
     def _invalid_component(name: str) -> bool:
         return not name or name in {".", ".."} or any(sep in name for sep in "\\/:")
 
-    def _query_file_id(handle: int) -> tuple[int, bytes]:
+    def _query_file_id(handle: int, name: str) -> tuple[int, bytes]:
         """Return ``(volume_serial_number, 128-bit file_id)`` for ``handle``."""
         info = _FileIdInfo()
         if not _file_information(
@@ -173,7 +176,19 @@ if sys.platform == "win32":
             ctypes.byref(info),
             ctypes.sizeof(info),
         ):
-            raise ctypes.WinError(ctypes.get_last_error())
+            winerror = ctypes.get_last_error()
+            if winerror in (
+                _ERROR_INVALID_FUNCTION,
+                _ERROR_NOT_SUPPORTED,
+                _ERROR_INVALID_PARAMETER,
+            ):
+                raise OSError(
+                    errno.ENOTSUP,
+                    "Cannot verify reparse target identity because this volume "
+                    "does not support FileIdInfo queries; refusing unverified reopen",
+                    name,
+                )
+            raise ctypes.WinError(winerror)
         return int(info.volume_serial_number), bytes(info.file_id)
 
     def _raise_nt_status(status: int, name: str) -> NoReturn:
@@ -305,7 +320,7 @@ if sys.platform == "win32":
                     "Online-only cloud file is not available locally",
                     name,
                 )
-            probe_id = _query_file_id(probe)
+            probe_id = _query_file_id(probe, name)
 
             # Reopen without FILE_OPEN_REPARSE_POINT so reads and writes go
             # through the owning minifilter (cldflt/dedup) instead of raw stubs,
@@ -320,7 +335,7 @@ if sys.platform == "win32":
             if reopen_status < 0:
                 _raise_nt_status(reopen_status, name)
             try:
-                if _query_file_id(reopened) != probe_id:
+                if _query_file_id(reopened, name) != probe_id:
                     raise OSError(
                         errno.ELOOP,
                         "Path changed during reparse check",

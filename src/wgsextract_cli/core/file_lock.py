@@ -169,15 +169,14 @@ def _process_identity() -> tuple[str | None, str] | None:
 def _process_start_ticks(pid: int) -> int | None:
     """Kernel clock-tick start time of ``pid`` on Linux (``/proc/<pid>/stat`` field 22).
 
-    Raises ``FileNotFoundError`` or ``ProcessLookupError`` if ``pid`` does not
-    exist; returns ``None`` off Linux or when unreadable/unparseable.
+    Returns ``None`` off Linux or when unreadable/unparseable (including
+    ``hidepid=2`` where ``/proc/<pid>/stat`` yields ``ENOENT`` for another
+    user's live process). Never treat ``None`` as proof that ``pid`` exited.
     """
     if sys.platform != "linux":
         return None
     try:
         raw = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
-    except (FileNotFoundError, ProcessLookupError):
-        raise
     except OSError:
         return None
     rparen = raw.rfind(")")
@@ -190,6 +189,92 @@ def _process_start_ticks(pid: int) -> int | None:
         return int(fields[19])
     except ValueError:
         return None
+
+
+def _pid_is_absent_posix(pid: int) -> bool:
+    """Whether ``os.kill(pid, 0)`` proves ``pid`` does not exist (``ESRCH``).
+
+    ``PermissionError`` (``EPERM``) proves a live process owned by another user
+    exists, so it returns ``False`` to preserve the lock.
+    """
+    if pid <= 0:
+        return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+    return False
+
+
+def _windows_process_creation_time(pid: int) -> str | None:
+    """Exact 64-bit Windows ``FILETIME`` creation timestamp of ``pid`` as a decimal string.
+
+    Shared with ``gui/app/web/src/server/settings-lock.ts`` so both CLI and
+    desktop writers can detect Windows PID reuse with full 100ns precision.
+    Returns ``None`` off Windows or when the process cannot be queried.
+    """
+    if sys.platform != "win32" or pid <= 0:
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    class _FileTime(ctypes.Structure):
+        _fields_ = [
+            ("dwLowDateTime", wintypes.DWORD),
+            ("dwHighDateTime", wintypes.DWORD),
+        ]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    get_current_process = kernel32.GetCurrentProcess
+    get_current_process.argtypes = ()
+    get_current_process.restype = wintypes.HANDLE
+    open_process = kernel32.OpenProcess
+    open_process.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    open_process.restype = wintypes.HANDLE
+    get_process_times = kernel32.GetProcessTimes
+    get_process_times.argtypes = (
+        wintypes.HANDLE,
+        ctypes.POINTER(_FileTime),
+        ctypes.POINTER(_FileTime),
+        ctypes.POINTER(_FileTime),
+        ctypes.POINTER(_FileTime),
+    )
+    get_process_times.restype = wintypes.BOOL
+    close_handle = kernel32.CloseHandle
+    close_handle.argtypes = (wintypes.HANDLE,)
+    close_handle.restype = wintypes.BOOL
+
+    process_query_limited_information = 0x1000
+    is_self = pid == os.getpid()
+    handle = (
+        get_current_process()
+        if is_self
+        else open_process(process_query_limited_information, False, pid)
+    )
+    if not handle:
+        return None
+    try:
+        created, exited, kernel, user = (
+            _FileTime(),
+            _FileTime(),
+            _FileTime(),
+            _FileTime(),
+        )
+        if not get_process_times(
+            handle,
+            ctypes.byref(created),
+            ctypes.byref(exited),
+            ctypes.byref(kernel),
+            ctypes.byref(user),
+        ):
+            return None
+        filetime = (int(created.dwHighDateTime) << 32) | int(created.dwLowDateTime)
+        return str(filetime) if filetime > 0 else None
+    finally:
+        if not is_self:
+            close_handle(handle)
 
 
 def _process_table_relation(
@@ -241,16 +326,21 @@ def _abandoned(path: Path, timeout: float) -> bool:
 
     try:
         record = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(record, dict):
+            raise TypeError("Lock record must be a JSON object")
         relation = _process_table_relation(record)
         if record["host"] != socket.gethostname() or relation == "other":
             return time.time() - path.stat().st_mtime > _REMOTE_STALE_SECONDS
         if relation == "previous_boot":
             return True
+        raw_pid = record["pid"]
+        if isinstance(raw_pid, bool) or not isinstance(raw_pid, int) or raw_pid <= 0:
+            raise ValueError("Invalid lock owner PID")
         try:
-            process = psutil.Process(record["pid"])
+            process = psutil.Process(raw_pid)
             return bool(process.create_time() != record["created"])
         except psutil.NoSuchProcess:
-            return True
+            return True if sys.platform == "win32" else _pid_is_absent_posix(raw_pid)
         except psutil.AccessDenied:
             return False
     except (ValueError, KeyError, TypeError):
@@ -378,10 +468,12 @@ def _shared_lock_record() -> bytes:
         "token": uuid.uuid4().hex,
         "created": psutil.Process().create_time(),
     }
-    with contextlib.suppress(OSError):
-        ticks = _process_start_ticks(os.getpid())
-        if ticks is not None:
-            payload["proc_start_ticks"] = ticks
+    ticks = _process_start_ticks(os.getpid())
+    if ticks is not None:
+        payload["proc_start_ticks"] = ticks
+    win_created = _windows_process_creation_time(os.getpid())
+    if win_created is not None:
+        payload["win_proc_creation_time"] = win_created
     return json.dumps(_with_process_identity(payload)).encode()
 
 
@@ -389,13 +481,19 @@ def _owner_exited(record: bytes) -> bool:
     """Whether the process that wrote ``record`` has provably exited, or is
     this one and no longer holds the lock (its removal failed). An owner from
     a prior boot on this machine has provably exited even if its PID was reused.
-    Within the same boot and PID namespace, ``proc_start_ticks`` (Linux) and
-    ``created`` detect same-boot PID reuse. An owner on another computer or
-    machine, in another PID namespace, or whose same process is still alive,
-    keeps its lock until it is released. Raises ValueError, KeyError or
-    TypeError for a record that is not one."""
+    Within the same boot and PID namespace, ``proc_start_ticks`` (Linux),
+    ``win_proc_creation_time`` (Windows) and ``created`` detect same-boot PID
+    reuse. An owner on another computer or machine, in another PID namespace,
+    or whose same process is still alive (including a ``hidepid=2`` hidden PID
+    that yields ``EPERM``), keeps its lock until it is released. Raises
+    ValueError, KeyError or TypeError for a record that is not one."""
     owner = json.loads(record)
-    pid, host = int(owner["pid"]), str(owner["host"])
+    if not isinstance(owner, dict):
+        raise TypeError("Lock record must be a JSON object")
+    raw_pid = owner["pid"]
+    if isinstance(raw_pid, bool) or not isinstance(raw_pid, int) or raw_pid <= 0:
+        raise ValueError("Invalid lock owner PID")
+    pid, host = raw_pid, str(owner["host"])
     if host.casefold() != socket.gethostname().casefold():
         return False
     relation = _process_table_relation(owner)
@@ -405,22 +503,51 @@ def _owner_exited(record: bytes) -> bool:
         return True
     if pid == os.getpid():
         return record not in _HELD
-    owner_ticks = owner.get("proc_start_ticks")
-    if (
-        sys.platform == "linux"
-        and isinstance(owner_ticks, int)
-        and not isinstance(owner_ticks, bool)
-    ):
-        try:
-            current_ticks = _process_start_ticks(pid)
-        except (FileNotFoundError, ProcessLookupError):
+
+    if sys.platform != "win32":
+        # Independently check PID liveness first: only ESRCH proves absence;
+        # EPERM (or success) proves a live process even when procfs hides it.
+        if _pid_is_absent_posix(pid):
             return True
-        if current_ticks is not None:
-            return current_ticks != owner_ticks
+        owner_ticks = owner.get("proc_start_ticks")
+        if (
+            sys.platform == "linux"
+            and isinstance(owner_ticks, int)
+            and not isinstance(owner_ticks, bool)
+        ):
+            current_ticks = _process_start_ticks(pid)
+            if current_ticks is not None:
+                return current_ticks != owner_ticks
+            return _pid_is_absent_posix(pid)
+        owner_created = owner.get("created")
+        if isinstance(owner_created, (int, float)) and not isinstance(
+            owner_created, bool
+        ):
+            import psutil
+
+            try:
+                current_created = psutil.Process(pid).create_time()
+            except psutil.NoSuchProcess:
+                # On Linux hidepid=2, psutil raises NoSuchProcess on /proc ENOENT;
+                # confirm via os.kill(pid, 0) so a live hidden PID is never evicted.
+                return _pid_is_absent_posix(pid)
+            except psutil.AccessDenied:
+                return False
+            return bool(abs(float(current_created) - float(owner_created)) > 0.05)
+        return _pid_is_absent_posix(pid)
+
+    import psutil
+
+    if not psutil.pid_exists(pid):
+        return True
+    owner_win_created = owner.get("win_proc_creation_time")
+    if isinstance(owner_win_created, str) and owner_win_created.isdigit():
+        current_win_created = _windows_process_creation_time(pid)
+        if current_win_created is not None:
+            return current_win_created != owner_win_created
+        return not psutil.pid_exists(pid)
     owner_created = owner.get("created")
     if isinstance(owner_created, (int, float)) and not isinstance(owner_created, bool):
-        import psutil
-
         try:
             current_created = psutil.Process(pid).create_time()
         except psutil.NoSuchProcess:
@@ -428,8 +555,6 @@ def _owner_exited(record: bytes) -> bool:
         except psutil.AccessDenied:
             return False
         return bool(abs(float(current_created) - float(owner_created)) > 0.05)
-    import psutil
-
     return not psutil.pid_exists(pid)
 
 
@@ -489,28 +614,6 @@ class _LockFile:
             os.unlink(self.path.name, dir_fd=self.dir_fd)
 
 
-def _unlink_if_same_file(
-    lock: _LockFile, created_stat: os.stat_result, record: bytes
-) -> None:
-    """Remove ``lock`` only if it is still the inode this attempt created."""
-    try:
-        current_stat = lock.lstat()
-    except OSError:
-        return
-    if created_stat.st_ino and current_stat.st_ino:
-        if not os.path.samestat(current_stat, created_stat):
-            return
-    else:
-        try:
-            current_bytes = lock.read()
-        except OSError:
-            return
-        if current_bytes and not record.startswith(current_bytes):
-            return
-    with contextlib.suppress(OSError):
-        lock.unlink()
-
-
 def _create_shared_lock(lock: _LockFile, record: bytes) -> bool:
     """Create ``lock`` holding ``record``; False if another holds it. One this
     leaves behind on failing, this process reclaims."""
@@ -529,7 +632,6 @@ def _publish_shared_lock(lock: _LockFile, record: bytes) -> bool:
         fd = lock.create()
     except FileExistsError:
         return False
-    created_stat = os.fstat(fd)
     try:
         offset = 0
         while offset < len(record):
@@ -538,9 +640,11 @@ def _publish_shared_lock(lock: _LockFile, record: bytes) -> bool:
                 raise OSError(errno.EIO, "Short write on lock file")
             offset += written
     except BaseException:
+        # Never unlink by pathname after a failed write: another saver may have
+        # reclaimed and replaced an empty lock during a stall. The guarded
+        # reclaimer removes an unwritten file safely once it ages out.
         with contextlib.suppress(OSError):
             os.close(fd)
-        _unlink_if_same_file(lock, created_stat, record)
         raise
     os.close(fd)
     # A maker that stalled before writing may have lost its empty lock.
@@ -579,32 +683,49 @@ def _release_shared_lock(lock: _LockFile, record: bytes) -> None:
         _HELD.discard(record)
 
 
-def _remove_if_abandoned(lock: _LockFile) -> None:
+def _read_abandoned_record(lock: _LockFile) -> bytes | None:
+    """Return ``lock``'s bytes if it is provably abandoned, else ``None``."""
     try:
         record = lock.read()
         age = time.time() - lock.mtime()
     except FileNotFoundError:
-        return
+        return None
     except OSError as error:
         if _windows_busy(error):
-            return
+            return None
         raise
     try:
         abandoned = _owner_exited(record)
     except (ValueError, KeyError, TypeError):
         abandoned = age > _UNWRITTEN_SECONDS
-    if abandoned and _remove_shared_lock(lock, record):
+    return record if abandoned else None
+
+
+def _remove_if_abandoned(lock: _LockFile) -> None:
+    record = _read_abandoned_record(lock)
+    if record is not None and _remove_shared_lock(lock, record):
         logging.info(f"Removed abandoned lock {lock}")
 
 
 def _reclaim_abandoned_shared_lock(lock: _LockFile) -> None:
+    # Avoid creating the reclaim guard while the main lock is held by a live saver.
+    if _read_abandoned_record(lock) is None:
+        return
     # One reclaimer at a time, so none deletes the lock a saver has just made
-    # in place of the abandoned one another reclaimer removed.
+    # in place of the abandoned one another reclaimer removed. Never unlink
+    # another process's reclaim guard: two waiters racing to unlink a stale
+    # guard can delete each other's fresh guard and overlap on the main lock.
     guard = lock.sibling(f"{lock.path.name}.reclaim")
     record = _shared_lock_record()
     try:
         if not _create_shared_lock(guard, record):
-            _remove_if_abandoned(guard)
+            if _read_abandoned_record(guard) is not None:
+                raise WGSExtractError(
+                    f"Abandoned lock reclaim guard {guard} prevents automatic "
+                    f"recovery of {lock}. If no other WGS Extract command or "
+                    f"the app is saving this file, delete {guard} and {lock} "
+                    "and try again."
+                )
             return
     except OSError as error:
         if _windows_busy(error):

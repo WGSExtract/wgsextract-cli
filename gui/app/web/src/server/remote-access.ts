@@ -896,77 +896,149 @@ function isStoredSession(value: unknown): value is StoredSession {
         && typeof item.passwordFingerprint === "string" && /^[a-f0-9]{64}$/.test(item.passwordFingerprint);
 }
 
-const REDACTED_PATH = "[redacted path]";
-const REMOTE_PATH_KEY_PATTERN = /(?:^|_)(?:path|paths|dir|directory|folder|folders|root|roots|file|files|filename|source|sources|target|targets|input|inputs|output|outputs|outdir|library|manifest|index|indexes|workspace|working_dir|location|command|argv|url|uri|href)$/i;
-const REMOTE_OMITTED_DETAIL_KEYS = new Set(["removal", "verification", "provenance", "resources"]);
+const REMOTE_ERROR_MESSAGE = "Job details are only available on this computer.";
+const REMOTE_REQUEST_ERROR_MESSAGE = "Request failed.";
+const REMOTE_WARNING_MESSAGE = "Warning details are only available on this computer.";
+
+const SAFE_TOKEN_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
+const SAFE_OP_PATTERN = /^[a-z0-9-]+(?:\/[a-z0-9-]+){0,2}$/;
+const SAFE_TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T[0-9:.+-]+Z?$/;
+const SAFE_STAGE_PATTERN = /^(?:tool:[A-Za-z0-9._+-]{1,48}|[A-Za-z0-9][A-Za-z0-9 _.+-]{0,79})$/;
+const SAFE_LABEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9 _().,*+-]{0,127}$/;
+const SAFE_POPULATION_KEY_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/;
+const SAFE_ANCESTRY_METRIC_PATTERN = /^ancestry_(?:k7|k12|regions)_[A-Za-z0-9_]+$/;
+const SAFE_ANCESTRY_SITE_PATTERN = /^ancestry_missing_sites_[a-z_]+$/;
+const SAFE_INTEGER_STRING_PATTERN = /^\d+$/;
+const SAFE_DECIMAL_STRING_PATTERN = /^\d+(?:\.\d+)?$/;
+const SAFE_PERCENT_STRING_PATTERN = /^\d+(?:\.\d+)?%$/;
+
+const STEP_STATUS_VALUES = new Set(["planned", "running", "skipped", "succeeded", "failed"]);
+const FRACTION_SCOPE_VALUES = new Set(["job", "step"]);
+
+const REMOTE_STRING_METRIC_KEYS = new Set([
+    "aligner", "types", "engine", "sample", "reference_build", "annotations_applied",
+    "vcf_sample", "freemix_confidence", "haplogroup", "haplogroup_marker",
+    "mt_contamination", "panel", "ancestry_build", "ancestry_confidence",
+]);
+const REMOTE_NUMERIC_METRIC_KEYS = new Set([
+    "autosomal_called", "ard_mapped", "mean_depth", "records", "mapped_records",
+    "unmapped_records", "variants", "inputs", "succeeded", "skipped", "failed",
+    "rows", "findings", "denovo_variants", "recessive_variants", "comphet_variants",
+    "annotations_skipped", "annotations_failed", "total_sequences", "modules_pass",
+    "modules_warn", "modules_fail", "reads_before_filtering", "reads_after_filtering",
+    "q30_rate_after_filtering", "freemix", "freemix_sites", "samples", "pairs",
+    "flagged_pairs", "snps", "indels", "manifests", "removed_indexes", "files",
+    "missing_files", "changed_files", "haplogroup_quality", "qc_score", "markers",
+    "called", "ancestry_sites", "path_derived_markers", "path_ancestral_markers",
+    "terminal_derived_markers", "terminal_ancestral_markers",
+]);
+const REMOTE_BOOLEAN_METRIC_KEYS = new Set(["vcf_multisample"]);
+const PGS_NUMERIC_FIELDS = ["score_sum", "match_rate", "variants_matched", "variants_total", "percentile"] as const;
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Replaces raw host filesystem paths (POSIX, Windows drive, UNC, file://, ~/) embedded in freeform text. */
-export function redactHostPaths(text: string): string {
-    return text
-        .replace(/file:\/\/[^\s"'`,;)\]}<>]+/gi, REDACTED_PATH)
-        .replace(/(["'])(?:\\\\[?.]\\)?[A-Za-z]:[\\/][^"'\r\n]+?\1/g, `$1${REDACTED_PATH}$1`)
-        .replace(/(["'])\\\\[A-Za-z0-9._-]+\\[^"'\r\n]+?\1/g, `$1${REDACTED_PATH}$1`)
-        .replace(/(["'])\/(?:[^"'/\r\n]+\/)+[^"'\r\n]*\1/g, `$1${REDACTED_PATH}$1`)
-        .replace(/\\\\[?.]\\[^\s"'`,;)\]}<>|]+/g, REDACTED_PATH)
-        .replace(/\\\\[A-Za-z0-9._-]+\\[^\s"'`,;)\]}<>|]+/g, REDACTED_PATH)
-        .replace(/(?<![A-Za-z0-9_])[A-Za-z]:[\\/][^\s"'`,;)\]}<>|]*/g, REDACTED_PATH)
-        .replace(/(?<![A-Za-z0-9_.:-])\/(?:[A-Za-z0-9._@+-]+\/)+[A-Za-z0-9._@+-]*/g, REDACTED_PATH)
-        .replace(/(?<![A-Za-z0-9_.-])~\/[^\s"'`,;)\]}<>]+/g, REDACTED_PATH);
+function safeString(value: unknown, pattern: RegExp): string | undefined {
+    return typeof value === "string" && pattern.test(value) ? value : undefined;
+}
+
+function finiteNumber(value: unknown): number | undefined {
+    return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
 function basenameOnly(raw: unknown): string | undefined {
     if (typeof raw !== "string") return undefined;
     const segments = raw.split(/[\\/]+/).filter(Boolean);
     const last = segments.at(-1);
-    if (!last || last === "." || last === ".." || /^[A-Za-z]:$/.test(last)) return undefined;
+    if (!last || last === "." || last === ".." || last.includes(":")) return undefined;
     return last;
 }
 
 function sanitizeRemoteWorkingCopy(value: unknown): Record<string, number> | undefined {
     if (!isPlainRecord(value)) return undefined;
     const out: Record<string, number> = {};
-    if (typeof value.bytes === "number" && Number.isFinite(value.bytes)) out.bytes = value.bytes;
-    if (typeof value.idle_hours === "number" && Number.isFinite(value.idle_hours)) out.idle_hours = value.idle_hours;
+    const bytes = finiteNumber(value.bytes);
+    if (bytes !== undefined) out.bytes = bytes;
+    const idleHours = finiteNumber(value.idle_hours);
+    if (idleHours !== undefined) out.idle_hours = idleHours;
     return Object.keys(out).length > 0 ? out : undefined;
 }
 
 function sanitizeRemoteProgress(value: unknown): Record<string, unknown> | undefined {
     if (!isPlainRecord(value)) return undefined;
     const out: Record<string, unknown> = {};
-    for (const key of ["stage", "step", "step_status", "fraction_scope"] as const) {
-        if (typeof value[key] === "string") out[key] = redactHostPaths(value[key]);
+    const stage = safeString(value.stage, SAFE_STAGE_PATTERN);
+    if (stage !== undefined) out.stage = stage;
+    const step = safeString(value.step, SAFE_STAGE_PATTERN);
+    if (step !== undefined) out.step = step;
+    if (typeof value.step_status === "string" && STEP_STATUS_VALUES.has(value.step_status)) {
+        out.step_status = value.step_status;
+    }
+    if (typeof value.fraction_scope === "string" && FRACTION_SCOPE_VALUES.has(value.fraction_scope)) {
+        out.fraction_scope = value.fraction_scope;
     }
     for (const key of ["fraction", "bytes_done", "bytes_total", "eta_s"] as const) {
-        if (typeof value[key] === "number" && Number.isFinite(value[key])) out[key] = value[key];
+        const num = finiteNumber(value[key]);
+        if (num !== undefined) out[key] = num;
     }
-    if (typeof value.message === "string") out.message = redactHostPaths(value.message);
+    // Freeform progress.message may embed raw host filesystem paths; omit it on remote sessions.
     const wc = sanitizeRemoteWorkingCopy(value.working_copy);
     if (wc) out.working_copy = wc;
     return Object.keys(out).length > 0 ? out : undefined;
 }
 
-function sanitizeRemoteError(value: unknown): Record<string, unknown> | undefined {
+function sanitizeRemoteError(
+    value: unknown,
+    genericMessage: string = REMOTE_ERROR_MESSAGE,
+): Record<string, unknown> | undefined {
     if (!isPlainRecord(value)) return undefined;
     const out: Record<string, unknown> = {};
-    if (typeof value.kind === "string") out.kind = value.kind;
-    if (typeof value.code === "string" || value.code === null) out.code = value.code;
-    if (typeof value.message === "string") out.message = redactHostPaths(value.message);
+    const kind = safeString(value.kind, SAFE_TOKEN_PATTERN);
+    if (kind !== undefined) out.kind = kind;
+    if (value.code === null) {
+        out.code = null;
+    } else {
+        const code = safeString(value.code, SAFE_TOKEN_PATTERN);
+        if (code !== undefined) out.code = code;
+    }
+    if (typeof value.message === "string" || Object.keys(out).length > 0) {
+        out.message = genericMessage;
+    }
     return Object.keys(out).length > 0 ? out : undefined;
 }
 
-function sanitizeRemoteScalars(value: unknown): Record<string, unknown> | undefined {
+function sanitizeRemoteOutputMetrics(value: unknown): Record<string, unknown> | undefined {
+    if (!isPlainRecord(value)) return undefined;
+    const out: Record<string, unknown> = {};
+    const format = safeString(value.format, SAFE_TOKEN_PATTERN);
+    if (format !== undefined) out.format = format;
+    const locus = safeString(value.locus, SAFE_LABEL_PATTERN);
+    if (locus !== undefined) out.locus = locus;
+    const variants = finiteNumber(value.variants);
+    if (variants !== undefined) out.variants = variants;
+    return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function sanitizeRemoteResultMetrics(value: unknown): Record<string, unknown> | undefined {
     if (!isPlainRecord(value)) return undefined;
     const out: Record<string, unknown> = {};
     for (const [key, entry] of Object.entries(value)) {
-        if (REMOTE_PATH_KEY_PATTERN.test(key)) continue;
-        if (typeof entry === "number" || typeof entry === "boolean" || entry === null) {
-            out[key] = entry;
-        } else if (typeof entry === "string") {
-            out[key] = redactHostPaths(entry);
+        if (REMOTE_STRING_METRIC_KEYS.has(key)) {
+            const label = safeString(entry, SAFE_LABEL_PATTERN);
+            if (label !== undefined) out[key] = label;
+            continue;
+        }
+        if (REMOTE_BOOLEAN_METRIC_KEYS.has(key)) {
+            if (typeof entry === "boolean") out[key] = entry;
+            continue;
+        }
+        const isNumericAllowed = REMOTE_NUMERIC_METRIC_KEYS.has(key)
+            || (SAFE_ANCESTRY_METRIC_PATTERN.test(key) && !key.endsWith("_version"))
+            || SAFE_ANCESTRY_SITE_PATTERN.test(key);
+        if (isNumericAllowed) {
+            const num = finiteNumber(entry);
+            if (num !== undefined) out[key] = num;
         }
     }
     return Object.keys(out).length > 0 ? out : undefined;
@@ -977,13 +1049,16 @@ function sanitizeRemoteOutput(value: unknown): Record<string, unknown> | undefin
     const name = basenameOnly(value.path);
     if (!name) return undefined;
     const out: Record<string, unknown> = { path: name };
-    for (const key of ["kind", "role", "mtime"] as const) {
-        if (typeof value[key] === "string") out[key] = value[key];
-    }
-    if (typeof value.label === "string") out.label = redactHostPaths(value.label);
+    const kind = safeString(value.kind, SAFE_TOKEN_PATTERN);
+    if (kind !== undefined) out.kind = kind;
+    const role = safeString(value.role, SAFE_TOKEN_PATTERN);
+    if (role !== undefined) out.role = role;
+    const mtime = safeString(value.mtime, SAFE_TIMESTAMP_PATTERN);
+    if (mtime !== undefined) out.mtime = mtime;
     if (typeof value.exists === "boolean") out.exists = value.exists;
-    if (typeof value.size_bytes === "number" && Number.isFinite(value.size_bytes)) out.size_bytes = value.size_bytes;
-    const metrics = sanitizeRemoteScalars(value.metrics);
+    const sizeBytes = finiteNumber(value.size_bytes);
+    if (sizeBytes !== undefined) out.size_bytes = sizeBytes;
+    const metrics = sanitizeRemoteOutputMetrics(value.metrics);
     if (metrics) out.metrics = metrics;
     return out;
 }
@@ -991,44 +1066,137 @@ function sanitizeRemoteOutput(value: unknown): Record<string, unknown> | undefin
 function sanitizeRemoteWarning(value: unknown): Record<string, unknown> | undefined {
     if (!isPlainRecord(value)) return undefined;
     const out: Record<string, unknown> = {};
-    if (typeof value.code === "string") out.code = value.code;
-    if (typeof value.kind === "string") out.kind = value.kind;
-    if (typeof value.message === "string") out.message = redactHostPaths(value.message);
+    const code = safeString(value.code, SAFE_TOKEN_PATTERN);
+    if (code !== undefined) out.code = code;
+    const kind = safeString(value.kind, SAFE_TOKEN_PATTERN);
+    if (kind !== undefined) out.kind = kind;
+    if (typeof value.message === "string" || Object.keys(out).length > 0) {
+        out.message = REMOTE_WARNING_MESSAGE;
+    }
     return Object.keys(out).length > 0 ? out : undefined;
 }
 
-function sanitizeRemoteDetailValue(value: unknown, depth: number): unknown {
-    if (depth > 6) return undefined;
-    if (value === null || typeof value === "boolean") return value;
-    if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
-    if (typeof value === "string") return redactHostPaths(value);
-    if (Array.isArray(value)) {
-        return value
-            .map((item) => sanitizeRemoteDetailValue(item, depth + 1))
-            .filter((item) => item !== undefined);
-    }
+function sanitizeRemoteScoreRow(value: unknown): Record<string, unknown> | undefined {
     if (!isPlainRecord(value)) return undefined;
     const out: Record<string, unknown> = {};
-    for (const [key, entry] of Object.entries(value)) {
-        if (REMOTE_PATH_KEY_PATTERN.test(key) || REMOTE_OMITTED_DETAIL_KEYS.has(key)) continue;
-        const clean = sanitizeRemoteDetailValue(entry, depth + 1);
-        if (clean !== undefined) out[key] = clean;
+    const pgsId = safeString(value.pgs_id, SAFE_TOKEN_PATTERN);
+    if (pgsId !== undefined) out.pgs_id = pgsId;
+    for (const key of PGS_NUMERIC_FIELDS) {
+        const num = finiteNumber(value[key]);
+        if (num !== undefined) out[key] = num;
     }
+    return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function sanitizeRemoteDetails(value: unknown): Record<string, unknown> | undefined {
+    if (!isPlainRecord(value)) return undefined;
+    const out: Record<string, unknown> = {};
+
+    const treeLabel = safeString(value.tree, SAFE_LABEL_PATTERN);
+    if (treeLabel !== undefined) {
+        out.tree = treeLabel;
+    } else if (isPlainRecord(value.tree)) {
+        const tree: Record<string, unknown> = {};
+        const name = safeString(value.tree.name, SAFE_LABEL_PATTERN) ?? finiteNumber(value.tree.name);
+        if (name !== undefined) tree.name = name;
+        const version = safeString(value.tree.version, SAFE_LABEL_PATTERN) ?? finiteNumber(value.tree.version);
+        if (version !== undefined) tree.version = version;
+        if (Object.keys(tree).length > 0) out.tree = tree;
+    }
+
+    if (Array.isArray(value.predictions)) {
+        const predictions: Record<string, unknown>[] = [];
+        for (const item of value.predictions) {
+            if (!isPlainRecord(item)) continue;
+            const row: Record<string, unknown> = {};
+            const hg = safeString(item.Hg, SAFE_LABEL_PATTERN);
+            if (hg !== undefined) row.Hg = hg;
+            const validMarkers = finiteNumber(item.Valid_markers)
+                ?? safeString(item.Valid_markers, SAFE_INTEGER_STRING_PATTERN);
+            if (validMarkers !== undefined) row.Valid_markers = validMarkers;
+            if (Object.keys(row).length > 0) predictions.push(row);
+        }
+        if (predictions.length > 0) out.predictions = predictions;
+    }
+
+    if (isPlainRecord(value.reference_populations)) {
+        const populations: Record<string, string[]> = {};
+        for (const [key, entry] of Object.entries(value.reference_populations)) {
+            if (!SAFE_POPULATION_KEY_PATTERN.test(key) || !Array.isArray(entry)) continue;
+            const names = entry
+                .map((item) => safeString(item, SAFE_LABEL_PATTERN))
+                .filter((item): item is string => item !== undefined);
+            if (names.length > 0) populations[key] = names;
+        }
+        if (Object.keys(populations).length > 0) out.reference_populations = populations;
+    }
+
+    if (Array.isArray(value.scores)) {
+        const scores = value.scores
+            .map(sanitizeRemoteScoreRow)
+            .filter((item): item is Record<string, unknown> => Boolean(item));
+        if (scores.length > 0) out.scores = scores;
+    }
+    const topScore = sanitizeRemoteScoreRow(value);
+    if (topScore) Object.assign(out, topScore);
+
+    if (Array.isArray(value.chromosomes)) {
+        const chromosomes: Record<string, unknown>[] = [];
+        for (const item of value.chromosomes) {
+            if (!isPlainRecord(item)) continue;
+            const name = safeString(item["Seq Name"], SAFE_LABEL_PATTERN);
+            if (name === undefined) continue;
+            const row: Record<string, unknown> = { "Seq Name": name };
+            const mapped = finiteNumber(item["# Segs Map"])
+                ?? safeString(item["# Segs Map"], SAFE_INTEGER_STRING_PATTERN);
+            if (mapped !== undefined) row["# Segs Map"] = mapped;
+            const depth = finiteNumber(item["Map ARD"])
+                ?? safeString(item["Map ARD"], SAFE_DECIMAL_STRING_PATTERN);
+            if (depth !== undefined) row["Map ARD"] = depth;
+            const breadth = safeString(item["Breadth Coverage"], SAFE_PERCENT_STRING_PATTERN);
+            if (breadth !== undefined) row["Breadth Coverage"] = breadth;
+            chromosomes.push(row);
+        }
+        if (chromosomes.length > 0) out.chromosomes = chromosomes;
+    }
+
+    if (Array.isArray(value.calls)) {
+        const calls: Record<string, unknown>[] = [];
+        for (const item of value.calls) {
+            if (!isPlainRecord(item)) continue;
+            const marker = safeString(item.marker, SAFE_LABEL_PATTERN);
+            const status = safeString(item.status, SAFE_TOKEN_PATTERN);
+            if (marker === undefined || status === undefined) continue;
+            const row: Record<string, unknown> = { marker, status };
+            const callValue = finiteNumber(item.value) ?? safeString(item.value, SAFE_LABEL_PATTERN);
+            if (callValue !== undefined) row.value = callValue;
+            const support = finiteNumber(item.support) ?? safeString(item.support, SAFE_INTEGER_STRING_PATTERN);
+            if (support !== undefined) row.support = support;
+            if (typeof item.value_verified === "boolean") row.value_verified = item.value_verified;
+            calls.push(row);
+        }
+        if (calls.length > 0) out.calls = calls;
+    }
+
     return Object.keys(out).length > 0 ? out : undefined;
 }
 
 function sanitizeRemoteResult(value: unknown): Record<string, unknown> | undefined {
     if (!isPlainRecord(value)) return undefined;
     const out: Record<string, unknown> = {};
-    for (const key of ["command", "status", "certification"] as const) {
-        if (typeof value[key] === "string") out[key] = value[key];
-    }
-    if (typeof value.exit_code === "number" && Number.isFinite(value.exit_code)) out.exit_code = value.exit_code;
+    const command = safeString(value.command, SAFE_STAGE_PATTERN);
+    if (command !== undefined) out.command = command;
+    const status = safeString(value.status, SAFE_TOKEN_PATTERN);
+    if (status !== undefined) out.status = status;
+    const certification = safeString(value.certification, SAFE_TOKEN_PATTERN);
+    if (certification !== undefined) out.certification = certification;
+    const exitCode = finiteNumber(value.exit_code);
+    if (exitCode !== undefined) out.exit_code = exitCode;
     if (Array.isArray(value.outputs)) {
         const outputs = value.outputs.map(sanitizeRemoteOutput).filter((item): item is Record<string, unknown> => Boolean(item));
         if (outputs.length > 0) out.outputs = outputs;
     }
-    const metrics = sanitizeRemoteScalars(value.metrics);
+    const metrics = sanitizeRemoteResultMetrics(value.metrics);
     if (metrics) out.metrics = metrics;
     if (Array.isArray(value.warnings)) {
         const warnings = value.warnings.map(sanitizeRemoteWarning).filter((item): item is Record<string, unknown> => Boolean(item));
@@ -1036,8 +1204,8 @@ function sanitizeRemoteResult(value: unknown): Record<string, unknown> | undefin
     }
     const err = sanitizeRemoteError(value.error);
     if (err) out.error = err;
-    const details = sanitizeRemoteDetailValue(value.details, 0);
-    if (isPlainRecord(details)) out.details = details;
+    const details = sanitizeRemoteDetails(value.details);
+    if (details) out.details = details;
     return out;
 }
 
@@ -1045,11 +1213,15 @@ function sanitizeRemoteResult(value: unknown): Record<string, unknown> | undefin
 export function sanitizeRemoteJob(value: unknown): Record<string, unknown> {
     if (!isPlainRecord(value)) return {};
     const out: Record<string, unknown> = {};
-    for (const key of [
-        "id", "op", "kind", "status", "lane", "created", "started", "finished",
-        "cancel_requested", "recipe_selector", "rerun_of",
-    ] as const) {
-        if (typeof value[key] === "string") out[key] = value[key];
+    const op = safeString(value.op, SAFE_OP_PATTERN);
+    if (op !== undefined) out.op = op;
+    for (const key of ["id", "kind", "status", "lane", "recipe_selector", "rerun_of"] as const) {
+        const token = safeString(value[key], SAFE_TOKEN_PATTERN);
+        if (token !== undefined) out[key] = token;
+    }
+    for (const key of ["created", "started", "finished", "cancel_requested"] as const) {
+        const ts = safeString(value[key], SAFE_TIMESTAMP_PATTERN);
+        if (ts !== undefined) out[key] = ts;
     }
     for (const key of [
         "destructive", "review_download", "y_sex_override", "batch_member", "supports_step_resume",
@@ -1057,39 +1229,49 @@ export function sanitizeRemoteJob(value: unknown): Record<string, unknown> {
         if (typeof value[key] === "boolean") out[key] = value[key];
     }
     for (const key of ["exit_code", "output_count", "warning_count"] as const) {
-        if (typeof value[key] === "number" && Number.isFinite(value[key])) out[key] = value[key];
+        const num = finiteNumber(value[key]);
+        if (num !== undefined) out[key] = num;
     }
     const wc = sanitizeRemoteWorkingCopy(value.working_copy);
     if (wc) out.working_copy = wc;
     if (isPlainRecord(value.origin)) {
         const origin: Record<string, unknown> = {};
-        if (typeof value.origin.surface === "string") origin.surface = value.origin.surface;
-        if (typeof value.origin.position === "number" && Number.isFinite(value.origin.position)) origin.position = value.origin.position;
-        if (typeof value.origin.total === "number" && Number.isFinite(value.origin.total)) origin.total = value.origin.total;
+        const surface = safeString(value.origin.surface, SAFE_TOKEN_PATTERN);
+        if (surface !== undefined) origin.surface = surface;
+        const position = finiteNumber(value.origin.position);
+        if (position !== undefined) origin.position = position;
+        const total = finiteNumber(value.origin.total);
+        if (total !== undefined) origin.total = total;
         if (Object.keys(origin).length > 0) out.origin = origin;
     }
     if (isPlainRecord(value.failure)) {
         const failure: Record<string, unknown> = {};
-        if (typeof value.failure.reason === "string") failure.reason = value.failure.reason;
+        const reason = safeString(value.failure.reason, SAFE_TOKEN_PATTERN);
+        if (reason !== undefined) failure.reason = reason;
         if (Array.isArray(value.failure.tools)) {
             const tools = value.failure.tools
-                .filter((tool): tool is string => typeof tool === "string")
-                .map((tool) => redactHostPaths(tool));
+                .map((tool) => safeString(tool, SAFE_TOKEN_PATTERN))
+                .filter((tool): tool is string => tool !== undefined);
             if (tools.length > 0) failure.tools = tools;
         }
         if (Object.keys(failure).length > 0) out.failure = failure;
     }
     if (isPlainRecord(value.queue)) {
         const queue: Record<string, unknown> = {};
-        if (typeof value.queue.position === "number" && Number.isFinite(value.queue.position)) queue.position = value.queue.position;
-        if (typeof value.queue.reason === "string") queue.reason = value.queue.reason;
-        if (typeof value.queue.blocking_job === "string") queue.blocking_job = value.queue.blocking_job;
-        if (typeof value.queue.eta_s === "number" && Number.isFinite(value.queue.eta_s)) queue.eta_s = value.queue.eta_s;
+        const position = finiteNumber(value.queue.position);
+        if (position !== undefined) queue.position = position;
+        const reason = safeString(value.queue.reason, SAFE_TOKEN_PATTERN);
+        if (reason !== undefined) queue.reason = reason;
+        const blockingJob = safeString(value.queue.blocking_job, SAFE_TOKEN_PATTERN);
+        if (blockingJob !== undefined) queue.blocking_job = blockingJob;
+        const eta = finiteNumber(value.queue.eta_s);
+        if (eta !== undefined) queue.eta_s = eta;
         if (Object.keys(queue).length > 0) out.queue = queue;
     }
-    if (isPlainRecord(value.reference_download) && typeof value.reference_download.code === "string") {
+    if (isPlainRecord(value.reference_download)) {
+        const code = safeString(value.reference_download.code, SAFE_TOKEN_PATTERN);
         // Keep only the reference code; never expose the host `library` directory path.
-        out.reference_download = { code: value.reference_download.code };
+        if (code !== undefined) out.reference_download = { code };
     }
     const progress = sanitizeRemoteProgress(value.progress);
     if (progress) out.progress = progress;
@@ -1110,21 +1292,27 @@ export function sanitizeRemoteJobList(value: unknown): { jobs: Record<string, un
 export function sanitizeRemoteJobEvent(value: unknown): Record<string, unknown> {
     if (!isPlainRecord(value)) return {};
     const out: Record<string, unknown> = { ...(sanitizeRemoteProgress(value) ?? {}) };
-    if (typeof value.seq === "number" && Number.isFinite(value.seq)) out.seq = value.seq;
-    if (typeof value.type === "string") out.type = value.type;
-    if (typeof value.time === "string") out.time = value.time;
-    if (typeof value.status === "string") out.status = value.status;
+    const seq = finiteNumber(value.seq);
+    if (seq !== undefined) out.seq = seq;
+    const type = safeString(value.type, SAFE_TOKEN_PATTERN);
+    if (type !== undefined) out.type = type;
+    const time = safeString(value.time, SAFE_TIMESTAMP_PATTERN);
+    if (time !== undefined) out.time = time;
+    const status = safeString(value.status, SAFE_TOKEN_PATTERN);
+    if (status !== undefined) out.status = status;
     return out;
 }
 
 /** Sanitizes a non-2xx upstream JSON error response for remote sessions. */
 export function sanitizeRemoteErrorResponse(value: unknown): Record<string, unknown> {
-    if (!isPlainRecord(value)) return { error: { code: "error", message: "Request failed." } };
+    if (!isPlainRecord(value)) {
+        return { error: { code: "error", message: REMOTE_REQUEST_ERROR_MESSAGE } };
+    }
     if (isPlainRecord(value.error)) {
-        const cleanError = sanitizeRemoteError(value.error);
+        const cleanError = sanitizeRemoteError(value.error, REMOTE_REQUEST_ERROR_MESSAGE);
         if (cleanError) return { error: cleanError };
     }
-    return { error: { code: "error", message: "Request failed." } };
+    return { error: { code: "error", message: REMOTE_REQUEST_ERROR_MESSAGE } };
 }
 
 /** Strips raw host paths from saved artifact reader payloads (`/variants`, `/report`) on remote sessions. */
@@ -1137,7 +1325,7 @@ export function sanitizeRemoteArtifactPayload(value: unknown): unknown {
         else delete copy.path;
     }
     if (isPlainRecord(copy.error)) {
-        copy.error = sanitizeRemoteError(copy.error);
+        copy.error = sanitizeRemoteError(copy.error, REMOTE_REQUEST_ERROR_MESSAGE);
     }
     return copy;
 }

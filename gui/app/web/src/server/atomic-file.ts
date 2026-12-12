@@ -66,8 +66,10 @@ export async function writeFileAtomically(filePath: string, contents: string, op
     await mkdir(path.dirname(target), { recursive: true });
     const temporaryPath = `${target}.${process.pid}.${randomUUID()}.tmp`;
     const openFlags = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0);
+    let created = false;
     try {
         const handle = await open(temporaryPath, openFlags, fileMode ?? 0o666);
+        created = true;
         try {
             await handle.writeFile(contents, "utf8");
             if (process.platform !== "win32" && fileMode != null) {
@@ -82,10 +84,13 @@ export async function writeFileAtomically(filePath: string, contents: string, op
         }
         await handle.close();
         await renameReplacing(temporaryPath, target);
+        created = false;
         await syncDirectoryBestEffort(path.dirname(target));
     }
     catch (error) {
-        await rm(temporaryPath, { force: true });
+        if (created) {
+            await rm(temporaryPath, { force: true });
+        }
         throw error;
     }
 }

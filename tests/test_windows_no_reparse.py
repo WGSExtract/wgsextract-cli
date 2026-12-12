@@ -515,3 +515,50 @@ def test_2646_windows_directory_rejects_invalid_root_components(windows, bad_roo
     with pytest.raises(ValueError, match="Invalid directory path component"):
         with windows.native.windows_directory(PureWindowsPath(bad_root), ()):
             pass
+
+
+@pytest.mark.parametrize(
+    "winerror", [1, 50, 87], ids=["invalid-fn", "not-supported", "invalid-param"]
+)
+@pytest.mark.parametrize("fail_on", ["probe", "reopened"])
+def test_2646_reparse_reopen_unsupported_file_id_info_fails_closed_with_diagnostic(
+    windows, monkeypatch, winerror, fail_on
+):
+    import ctypes
+
+    opens = _native_creates(windows, [_REPARSE_ENCOUNTERED, 20, 25])
+    target_handle = 20 if fail_on == "probe" else 25
+
+    def query(handle, info_class, result, size):
+        if info_class == 9:  # FileAttributeTagInfo
+            result._obj.attributes = _FILE_ATTRIBUTE_REPARSE_POINT
+            result._obj.tag = _CLOUD_TAG
+            return True
+        if info_class == _FILE_ID_INFO:
+            if handle == target_handle:
+                return False
+            result._obj.volume_serial_number = 1
+            for idx in range(16):
+                result._obj.file_id[idx] = idx
+            return True
+        raise AssertionError(f"Unexpected info class {info_class}")
+
+    windows.kernel.GetFileInformationByHandleEx.side_effect = query
+    monkeypatch.setattr(ctypes, "get_last_error", lambda: winerror)
+
+    with pytest.raises(OSError) as refused:
+        windows.native.open_file(10, "cloud.bam", os.O_RDONLY)
+
+    assert refused.value.errno == errno.ENOTSUP
+    assert "FileIdInfo" in str(refused.value)
+    assert "refusing unverified reopen" in str(refused.value)
+    if fail_on == "probe":
+        # Never proceeded to reopen without FILE_OPEN_REPARSE_POINT.
+        assert len(opens) == 2
+        assert [c.args[0] for c in windows.kernel.CloseHandle.call_args_list] == [20]
+    else:
+        assert len(opens) == 3
+        assert [c.args[0] for c in windows.kernel.CloseHandle.call_args_list] == [
+            25,
+            20,
+        ]

@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { Readable } from "node:stream";
+import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { HttpError } from "../errors.js";
 import type { JobServer } from "../job-server.js";
@@ -40,15 +40,35 @@ async function oneAtATime(server: JobServer, send: () => Promise<void>) {
 
 type RemoteSanitizeMode = "job-list" | "job-detail" | "job-events" | "artifact";
 
-function sanitizeSseLine(line: string): string {
-    if (!line.startsWith("data:")) return line;
-    const raw = line.slice("data:".length).trim();
-    if (!raw) return line;
-    try {
-        return `data: ${JSON.stringify(sanitizeRemoteJobEvent(JSON.parse(raw)))}`;
-    } catch {
-        return "data: {}";
+const SAFE_SSE_EVENT_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/;
+const SAFE_SSE_ID_PATTERN = /^\d{1,15}$/;
+const SAFE_SSE_RETRY_PATTERN = /^\d{1,9}$/;
+
+function sanitizeSseLine(line: string): string | null {
+    if (line === "") return "";
+    if (line.startsWith("data:")) {
+        const raw = line.slice("data:".length).trim();
+        if (!raw) return "data: {}";
+        try {
+            return `data: ${JSON.stringify(sanitizeRemoteJobEvent(JSON.parse(raw)))}`;
+        } catch {
+            return "data: {}";
+        }
     }
+    if (line.startsWith("event:")) {
+        const name = line.slice("event:".length).trim();
+        return SAFE_SSE_EVENT_PATTERN.test(name) ? `event: ${name}` : null;
+    }
+    if (line.startsWith("id:")) {
+        const id = line.slice("id:".length).trim();
+        return SAFE_SSE_ID_PATTERN.test(id) ? `id: ${id}` : null;
+    }
+    if (line.startsWith("retry:")) {
+        const retry = line.slice("retry:".length).trim();
+        return SAFE_SSE_RETRY_PATTERN.test(retry) ? `retry: ${retry}` : null;
+    }
+    // Drop SSE comments and unknown fields so freeform upstream text cannot leak host paths.
+    return null;
 }
 
 async function forwardRemoteEvents(
@@ -65,7 +85,7 @@ async function forwardRemoteEvents(
         return;
     }
     response.writeHead(upstream.status, {
-        "content-type": upstream.headers.get("content-type") ?? "text/event-stream",
+        "content-type": "text/event-stream; charset=utf-8",
         "cache-control": "no-store",
     });
     if (!upstream.body) {
@@ -74,28 +94,50 @@ async function forwardRemoteEvents(
     }
     const decoder = new TextDecoder();
     let buffer = "";
-    for await (const chunk of Readable.from(upstream.body)) {
-        if (response.destroyed || isSuppressed()) {
-            await upstream.body.cancel().catch(() => undefined);
+    const sanitize = new Transform({
+        transform(chunk, _encoding, callback) {
+            if (response.destroyed || isSuppressed()) {
+                callback(new Error("remote_sse_closed"));
+                return;
+            }
+            buffer += typeof chunk === "string" ? chunk : decoder.decode(chunk as Uint8Array, { stream: true });
+            let newline = buffer.indexOf("\n");
+            let out = "";
+            while (newline !== -1) {
+                const rawLine = buffer.slice(0, newline);
+                buffer = buffer.slice(newline + 1);
+                const hasCarriage = rawLine.endsWith("\r");
+                const line = hasCarriage ? rawLine.slice(0, -1) : rawLine;
+                const sanitized = sanitizeSseLine(line);
+                if (sanitized !== null) {
+                    out += `${sanitized}${hasCarriage ? "\r\n" : "\n"}`;
+                }
+                newline = buffer.indexOf("\n");
+            }
+            if (out.length > 0) this.push(out);
+            callback();
+        },
+        flush(callback) {
+            buffer += decoder.decode();
+            if (buffer.length > 0 && !response.destroyed && !isSuppressed()) {
+                const sanitized = sanitizeSseLine(buffer);
+                if (sanitized !== null) this.push(sanitized);
+            }
+            callback();
+        },
+    });
+    const source = Readable.from(upstream.body);
+    try {
+        await pipeline(source, sanitize, response);
+    } catch (error) {
+        await upstream.body.cancel().catch(() => undefined);
+        if (isSuppressed()) {
             if (!response.destroyed) response.destroy();
             return;
         }
-        buffer += typeof chunk === "string" ? chunk : decoder.decode(chunk as Uint8Array, { stream: true });
-        let newline = buffer.indexOf("\n");
-        while (newline !== -1) {
-            const rawLine = buffer.slice(0, newline);
-            buffer = buffer.slice(newline + 1);
-            const hasCarriage = rawLine.endsWith("\r");
-            const line = hasCarriage ? rawLine.slice(0, -1) : rawLine;
-            response.write(`${sanitizeSseLine(line)}${hasCarriage ? "\r\n" : "\n"}`);
-            newline = buffer.indexOf("\n");
-        }
+        if (response.destroyed) return;
+        throw error;
     }
-    buffer += decoder.decode();
-    if (buffer.length > 0 && !response.destroyed) {
-        response.write(sanitizeSseLine(buffer));
-    }
-    if (!response.destroyed) response.end();
 }
 
 async function forwardResponse(
@@ -114,36 +156,51 @@ async function forwardResponse(
         await upstream.body?.cancel().catch(() => undefined);
         return;
     }
-    const contentType = upstream.headers.get("content-type") ?? "application/json";
-    if (remoteMode === "job-events" && upstream.ok && contentType.startsWith("text/event-stream")) {
-        await forwardRemoteEvents(upstream, response, isSuppressed ?? (() => suppressed));
-        return;
-    }
-    if (remoteMode && contentType.startsWith("application/json")) {
-        const text = await upstream.text();
-        if (isSuppressed?.() || suppressed) {
-            throw remoteAccessSuppressedError();
+    const rawContentType = upstream.headers.get("content-type");
+    const mediaType = ((rawContentType ?? "").split(";", 1)[0] ?? "").trim().toLowerCase();
+    if (remoteMode) {
+        if (remoteMode === "job-events" && upstream.ok && mediaType === "text/event-stream") {
+            await forwardRemoteEvents(upstream, response, isSuppressed ?? (() => suppressed));
+            return;
         }
-        if (response.destroyed) return;
-        let sanitized: unknown;
-        try {
-            const parsed: unknown = JSON.parse(text);
-            if (!upstream.ok) {
-                sanitized = sanitizeRemoteErrorResponse(parsed);
-            } else if (remoteMode === "job-list") {
-                sanitized = sanitizeRemoteJobList(parsed);
-            } else if (remoteMode === "job-detail") {
-                sanitized = sanitizeRemoteJob(parsed);
-            } else if (remoteMode === "artifact") {
-                sanitized = sanitizeRemoteArtifactPayload(parsed);
-            } else {
-                sanitized = sanitizeRemoteJobEvent(parsed);
+        if (mediaType === "application/json") {
+            const text = await upstream.text();
+            if (isSuppressed?.() || suppressed) {
+                throw remoteAccessSuppressedError();
             }
-        } catch {
-            sanitized = upstream.ok ? {} : { error: { code: "error", message: "Request failed." } };
+            if (response.destroyed) return;
+            let sanitized: unknown;
+            try {
+                const parsed: unknown = JSON.parse(text);
+                if (!upstream.ok) {
+                    sanitized = sanitizeRemoteErrorResponse(parsed);
+                } else if (remoteMode === "job-list") {
+                    sanitized = sanitizeRemoteJobList(parsed);
+                } else if (remoteMode === "job-detail") {
+                    sanitized = sanitizeRemoteJob(parsed);
+                } else if (remoteMode === "artifact") {
+                    sanitized = sanitizeRemoteArtifactPayload(parsed);
+                } else {
+                    sanitized = sanitizeRemoteJobEvent(parsed);
+                }
+            } catch {
+                sanitized = upstream.ok ? {} : { error: { code: "error", message: "Request failed." } };
+            }
+            const body = JSON.stringify(sanitized);
+            response.writeHead(upstream.status, {
+                "content-type": "application/json; charset=utf-8",
+                "cache-control": "no-store",
+                "content-length": String(Buffer.byteLength(body)),
+            });
+            response.end(body);
+            return;
         }
-        const body = JSON.stringify(sanitized);
-        response.writeHead(upstream.status, {
+        // Reject unexpected upstream content types in remote mode; never forward raw bodies.
+        await upstream.body?.cancel().catch(() => undefined);
+        const body = JSON.stringify({
+            error: { code: "unexpected_upstream_content_type", message: "Request failed." },
+        });
+        response.writeHead(502, {
             "content-type": "application/json; charset=utf-8",
             "cache-control": "no-store",
             "content-length": String(Buffer.byteLength(body)),
@@ -151,6 +208,7 @@ async function forwardResponse(
         response.end(body);
         return;
     }
+    const contentType = rawContentType ?? "application/json";
     const truncated = upstream.headers.get("x-wgse-log-truncated");
     response.writeHead(upstream.status, {
         "content-type": contentType,
