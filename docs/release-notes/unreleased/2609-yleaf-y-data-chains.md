@@ -15,5 +15,5 @@
     1,134 more lift, and markers whose T2T base matches neither allele fall
     from 678 to 127. Haplogroup calls on five real male genomes (three T2T, two
     hg19; YFull, FTDNA and ISOGG trees) are unchanged.
-  - The T2T Poz region BED (`extract ydna-bam --poz`) is lifted with the T2T
+  - The T2T Poz region BED (`reads extract --poz`) is lifted with the T2T
     consortium's chain: 11.47 Mb instead of 11.60 Mb, 98% of it shared.
