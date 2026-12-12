@@ -22,6 +22,7 @@ def windows_native_machine() -> int | None:
             raise OSError("Windows native architecture query is unavailable")
         return None
     kernel = loader("kernel32", use_last_error=True)
+    kernel.GetCurrentProcess.argtypes = ()
     kernel.GetCurrentProcess.restype = ctypes.c_void_p
     query = kernel.IsWow64Process2
     query.argtypes = [

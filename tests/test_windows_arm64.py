@@ -134,6 +134,14 @@ def test_os_architecture_is_queried_instead_of_emulated_python_machine(
         windows_arm64.ctypes, "WinDLL", lambda *a, **kw: kernel, raising=False
     )
     assert windows_arm64.windows_native_machine() == 0xAA64
+    assert kernel.GetCurrentProcess.argtypes == ()
+    assert kernel.GetCurrentProcess.restype is windows_arm64.ctypes.c_void_p
+    assert query.argtypes == [
+        windows_arm64.ctypes.c_void_p,
+        windows_arm64.ctypes.POINTER(windows_arm64.ctypes.c_ushort),
+        windows_arm64.ctypes.POINTER(windows_arm64.ctypes.c_ushort),
+    ]
+    assert query.restype is windows_arm64.ctypes.c_int
     assert windows_arm64.unsupported_windows_arm64_tool("gatk") is not None
 
 

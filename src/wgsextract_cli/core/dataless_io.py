@@ -57,7 +57,9 @@ def _dataless_materialization(policy: int) -> Iterator[None]:
     get_policy = libc.getiopolicy_np
     set_policy = libc.setiopolicy_np
     get_policy.argtypes = [ctypes.c_int, ctypes.c_int]
+    get_policy.restype = ctypes.c_int
     set_policy.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int]
+    set_policy.restype = ctypes.c_int
     args = (_IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, _IOPOL_SCOPE_THREAD)
     previous = get_policy(*args)
     if previous == -1:

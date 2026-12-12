@@ -521,6 +521,54 @@ def test_gatk_workspace_uses_the_selected_volume(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
+def test_2656_gatk_short_path_sets_win32_signature_and_rejects_truncation(
+    tmp_path, monkeypatch
+):
+    import ctypes
+    from ctypes import wintypes
+    from types import SimpleNamespace
+
+    from wgsextract_cli.commands.vcf import callers
+
+    spaced = tmp_path / "Scratch space"
+    spaced.mkdir()
+    loaded: list[tuple[str, bool]] = []
+    outcome = {"mode": "truncate"}
+
+    def get_short_path(path, buffer, size):
+        if outcome["mode"] == "truncate":
+            return size + 10
+        buffer.value = path.replace("Scratch space", "SCRATC~1")
+        return len(buffer.value)
+
+    kernel32 = SimpleNamespace(GetShortPathNameW=get_short_path)
+
+    def fake_windll(name, *, use_last_error=False):
+        loaded.append((name, use_last_error))
+        return kernel32
+
+    monkeypatch.setattr(callers, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(ctypes, "WinDLL", fake_windll, raising=False)
+
+    with run_temporary_directory(spaced):
+        truncated = callers._gatk_tmp_dir()
+        assert "Scratch space" in truncated
+        shutil.rmtree(truncated)
+
+        outcome["mode"] = "ok"
+        shortened = callers._gatk_tmp_dir()
+        assert "SCRATC~1" in shortened
+        shutil.rmtree(shortened.replace("SCRATC~1", "Scratch space"))
+
+    assert loaded == [("kernel32", True), ("kernel32", True)]
+    assert get_short_path.argtypes == (
+        wintypes.LPCWSTR,
+        wintypes.LPWSTR,
+        wintypes.DWORD,
+    )
+    assert get_short_path.restype is wintypes.DWORD
+
+
 def test_1727_gatk_warns_on_a_synced_system_temp_directory(tmp_path, monkeypatch):
     import tempfile
 

@@ -577,7 +577,10 @@ def test_gatk_on_windows_gets_native_paths_and_a_numeric_warning(
 
         kernel32 = Namespace(GetShortPathNameW=short_path)
         monkeypatch.setattr(
-            ctypes, "windll", Namespace(kernel32=kernel32), raising=False
+            ctypes,
+            "WinDLL",
+            lambda name, *, use_last_error=False: kernel32,
+            raising=False,
         )
     ref = _reference_copy(genome, tmp_path / "Reference genome", gzip=True)
     # A missing .dict would be written by the host's samtools at a native path.

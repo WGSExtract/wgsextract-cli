@@ -1,3 +1,4 @@
+import errno
 import logging
 import re
 import shutil
@@ -314,7 +315,11 @@ def _probe_version_in(tool: str, full_cmd: list[str], cwd: str | None) -> str:
         return f"Error: {e}"
     except OSError as e:
         # Darwin's EBADARCH: the kernel can't launch this Mach-O architecture.
-        if tool.startswith("GLIMPSE2_") and sys.platform == "darwin" and e.errno == 86:
+        if (
+            tool.startswith("GLIMPSE2_")
+            and sys.platform == "darwin"
+            and e.errno == getattr(errno, "EBADARCH", 86)
+        ):
             return (
                 f"Error: {tool} has an incompatible CPU architecture. "
                 "Use native GLIMPSE2 (pixi install --locked -e imputation) "

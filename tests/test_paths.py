@@ -235,6 +235,53 @@ def test_long_wrapper_command_is_not_treated_as_a_filename(
     assert _normalize_subprocess_cmd([command]) == expected
 
 
+def test_2656_windows_command_line_split_uses_private_windll_and_typed_localfree(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ctypes
+    import stat
+    from types import SimpleNamespace
+
+    from wgsextract_cli.core import runtime
+
+    tokens = ["samtools", "view", "a b.bam"]
+    freed: list[object] = []
+
+    def cmd_to_argv(command_line: str, argc_ptr: object) -> list[str]:
+        assert command_line == 'samtools view "a b.bam"'
+        argc_ptr._obj.value = len(tokens)  # type: ignore[attr-defined]
+        return tokens
+
+    def local_free(ptr: object) -> None:
+        freed.append(ptr)
+
+    libraries = {
+        "shell32": SimpleNamespace(CommandLineToArgvW=cmd_to_argv),
+        "kernel32": SimpleNamespace(LocalFree=local_free),
+    }
+    loaded: list[tuple[str, bool]] = []
+
+    def fake_windll(name: str, *, use_last_error: bool = False) -> SimpleNamespace:
+        loaded.append((name, use_last_error))
+        return libraries[name]
+
+    monkeypatch.setattr(runtime, "is_windows_host", lambda: True)
+    monkeypatch.setattr(ctypes, "WinDLL", fake_windll, raising=False)
+
+    assert tool_commands._tool_command_parts('samtools view "a b.bam"') == tokens
+    assert loaded == [("shell32", True), ("kernel32", True)]
+    assert cmd_to_argv.argtypes == (  # type: ignore[attr-defined]
+        ctypes.c_wchar_p,
+        ctypes.POINTER(ctypes.c_int),
+    )
+    assert cmd_to_argv.restype == ctypes.POINTER(ctypes.c_wchar_p)  # type: ignore[attr-defined]
+    assert local_free.argtypes == (ctypes.c_void_p,)  # type: ignore[attr-defined]
+    assert local_free.restype is ctypes.c_void_p  # type: ignore[attr-defined]
+    assert freed == [tokens]
+    assert paths.FILE_ATTRIBUTE_OFFLINE == stat.FILE_ATTRIBUTE_OFFLINE == 0x1000
+    assert paths._SF_DATALESS == stat.SF_DATALESS == 0x40000000
+
+
 def test_expansion_preserves_command_syntax_and_empty_settings() -> None:
     command = r'pixi run --manifest-path "C:\Tool Suite\pixi.toml" samtools'
     assert expand_path(command) == command

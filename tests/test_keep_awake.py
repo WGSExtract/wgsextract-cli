@@ -76,6 +76,26 @@ def test_windows_restores_previous_state_even_on_failure(monkeypatch, previous):
     )
 
 
+def test_2656_windows_execution_state_binds_explicit_32bit_uint(monkeypatch):
+    import ctypes
+    from types import SimpleNamespace
+
+    set_state = Mock(return_value=0x80000000)
+    kernel32 = SimpleNamespace(SetThreadExecutionState=set_state)
+    loaded: list[tuple[str, bool]] = []
+
+    def fake_windll(name: str, *, use_last_error: bool = False) -> SimpleNamespace:
+        loaded.append((name, use_last_error))
+        return kernel32
+
+    monkeypatch.setattr(ctypes, "WinDLL", fake_windll, raising=False)
+    bound = awake._windows_execution_state()
+    assert loaded == [("kernel32", True)]
+    assert bound is set_state
+    assert set_state.argtypes == (ctypes.c_uint32,)
+    assert set_state.restype is ctypes.c_uint32
+
+
 def test_config_and_run_specific_disable_override(monkeypatch):
     from wgsextract_cli.cli.parser import build_parser, parse_args
     from wgsextract_cli.core.config import settings
