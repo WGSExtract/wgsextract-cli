@@ -804,7 +804,17 @@ def test_2649_subprocess_and_zygote_coverage_reach_symbol_gate(
     (tmp_path / "pixi.lock").write_bytes(b"lock")
     target = tmp_path / "src" / "wgsextract_cli" / "sample_target.py"
     target.parent.mkdir(parents=True)
-    target.write_text("def compute():\n    return 'before'\n", encoding="utf-8")
+    target.write_text(
+        "def compute():\n"
+        "    return 'before'\n\n"
+        "def parent_loss_cleanup():\n"
+        "    return 'cleaned'\n\n"
+        "def forkserver_first():\n"
+        "    return 'first'\n\n"
+        "def forkserver_second():\n"
+        "    return 'second'\n",
+        encoding="utf-8",
+    )
 
     tests_dir = tmp_path / "tests"
     tests_dir.mkdir()
@@ -829,10 +839,27 @@ def test_2649_subprocess_and_zygote_coverage_reach_symbol_gate(
         "    assert result.returncode == 0, result.stderr\n",
         encoding="utf-8",
     )
+    (tests_dir / "test_subprocess_os_exit.py").write_text(
+        "import subprocess, sys\n\n"
+        "def test_parent_loss_os_exit(tmp_path):\n"
+        "    result = subprocess.run(\n"
+        "        [sys.executable, '-c',\n"
+        "         'import os; from sample_target import parent_loss_cleanup; '\n"
+        "         \"assert parent_loss_cleanup() == 'cleaned'; os._exit(1)\"],\n"
+        "        cwd=tmp_path,\n"
+        "        capture_output=True,\n"
+        "        text=True,\n"
+        "        encoding='utf-8',\n"
+        "        check=False,\n"
+        "    )\n"
+        "    assert result.returncode == 1, result.stderr\n",
+        encoding="utf-8",
+    )
     (tests_dir / "test_legacy.py").write_text(
         "def test_unrelated():\n    assert True\n", encoding="utf-8"
     )
-    selected_tests = ["tests/test_inproc.py", "tests/test_subprocess_cli.py"]
+    compute_tests = ["tests/test_inproc.py", "tests/test_subprocess_cli.py"]
+    run_tests = [*compute_tests, "tests/test_subprocess_os_exit.py"]
     if sys.platform != "win32":
         (tests_dir / "test_zygote_child.py").write_text(
             "import os\n"
@@ -854,7 +881,61 @@ def test_2649_subprocess_and_zygote_coverage_reach_symbol_gate(
             "    assert os.waitstatus_to_exitcode(status) == 0\n",
             encoding="utf-8",
         )
-        selected_tests.append("tests/test_zygote_child.py")
+        (tmp_path / "forkserver_target.py").write_text(
+            "import sample_target\n"
+            "from tests.job_server_model_runner import child_coverage\n\n"
+            "def run_target(func_name, env):\n"
+            "    with child_coverage(env):\n"
+            "        getattr(sample_target, func_name)()\n",
+            encoding="utf-8",
+        )
+        (tests_dir / "test_forkserver_first.py").write_text(
+            "import multiprocessing\n"
+            "import forkserver_target\n"
+            "from tests.job_server_model_runner import (\n"
+            "    child_coverage_env,\n"
+            "    ensure_untraced_forkserver,\n"
+            ")\n\n"
+            "def test_forkserver_first():\n"
+            "    multiprocessing.set_forkserver_preload(['sample_target'])\n"
+            "    ensure_untraced_forkserver()\n"
+            "    ctx = multiprocessing.get_context('forkserver')\n"
+            "    proc = ctx.Process(\n"
+            "        target=forkserver_target.run_target,\n"
+            "        args=('forkserver_first', child_coverage_env()),\n"
+            "    )\n"
+            "    proc.start()\n"
+            "    proc.join(10)\n"
+            "    assert proc.exitcode == 0\n",
+            encoding="utf-8",
+        )
+        (tests_dir / "test_forkserver_second.py").write_text(
+            "import multiprocessing\n"
+            "import forkserver_target\n"
+            "from tests.job_server_model_runner import (\n"
+            "    child_coverage_env,\n"
+            "    ensure_untraced_forkserver,\n"
+            ")\n\n"
+            "def test_forkserver_second():\n"
+            "    ensure_untraced_forkserver()\n"
+            "    ctx = multiprocessing.get_context('forkserver')\n"
+            "    proc = ctx.Process(\n"
+            "        target=forkserver_target.run_target,\n"
+            "        args=('forkserver_second', child_coverage_env()),\n"
+            "    )\n"
+            "    proc.start()\n"
+            "    proc.join(10)\n"
+            "    assert proc.exitcode == 0\n",
+            encoding="utf-8",
+        )
+        compute_tests.append("tests/test_zygote_child.py")
+        run_tests.extend(
+            [
+                "tests/test_zygote_child.py",
+                "tests/test_forkserver_first.py",
+                "tests/test_forkserver_second.py",
+            ]
+        )
 
     git("add", ".")
     git("commit", "-qm", "Base")
@@ -873,7 +954,7 @@ def test_2649_subprocess_and_zygote_coverage_reach_symbol_gate(
         }
     }
     clean_env["PYTHONPATH"] = os.pathsep.join(
-        [str(tmp_path / "src" / "wgsextract_cli"), str(repo_root)]
+        [str(tmp_path / "src" / "wgsextract_cli"), str(repo_root), str(tmp_path)]
     )
     # The lean ci-policy env installs coverage without pytest-cov, so drive
     # coverage contexts in-process while loading scripts.ci_impact_observations.
@@ -921,7 +1002,7 @@ sys.exit(status)
             "-p",
             "scripts.ci_impact_observations",
             f"--basetemp={tmp_path / 'out' / 'pytest'}",
-            *selected_tests,
+            *run_tests,
         ],
         cwd=tmp_path,
         env=clean_env,
@@ -938,8 +1019,12 @@ sys.exit(status)
     observed = read_observations(cov_data, tmp_path, tracked)
 
     source_rel = "src/wgsextract_cli/sample_target.py"
-    callers = set(observed["functions"].get(source_rel, {}).get("compute", ()))
-    assert set(selected_tests) <= callers
+    functions = observed["functions"].get(source_rel, {})
+    assert set(compute_tests) <= set(functions.get("compute", ()))
+    assert functions.get("parent_loss_cleanup") == ["tests/test_subprocess_os_exit.py"]
+    if sys.platform != "win32":
+        assert functions.get("forkserver_first") == ["tests/test_forkserver_first.py"]
+        assert functions.get("forkserver_second") == ["tests/test_forkserver_second.py"]
 
     map_path = tmp_path / "out" / "map.json.gz"
     with gzip.open(map_path, "wt", encoding="utf-8") as stream:
@@ -963,8 +1048,18 @@ sys.exit(status)
             stream,
         )
 
-    target.write_text("def compute():\n    return 'after'\n", encoding="utf-8")
-    git("commit", "-qam", "Change compute body")
+    target.write_text(
+        "def compute():\n"
+        "    return 'after'\n\n"
+        "def parent_loss_cleanup():\n"
+        "    return 'cleaned-after'\n\n"
+        "def forkserver_first():\n"
+        "    return 'first'\n\n"
+        "def forkserver_second():\n"
+        "    return 'second-after'\n",
+        encoding="utf-8",
+    )
+    git("commit", "-qam", "Change target bodies")
 
     monkeypatch.chdir(tmp_path)
     decision = plan(
@@ -975,6 +1070,11 @@ sys.exit(status)
         legacy='["tests/test_legacy.py"]',
         disabled=False,
     )
+    expected_selected = {*compute_tests, "tests/test_subprocess_os_exit.py"}
+    if sys.platform != "win32":
+        expected_selected.add("tests/test_forkserver_second.py")
     assert decision["mode"] == "symbol"
-    assert set(selected_tests) <= set(decision["selection"])
+    assert expected_selected <= set(decision["selection"])
+    if sys.platform != "win32":
+        assert "tests/test_forkserver_first.py" not in decision["selection"]
     assert "tests/test_legacy.py" not in decision["selection"]

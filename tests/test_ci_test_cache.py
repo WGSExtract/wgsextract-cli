@@ -20,6 +20,7 @@ from typing import Any
 import pytest
 
 from scripts import ci_run_tests
+from scripts.ci_impact_results import file_results
 from scripts.ci_merge_group_passes import fetch
 from scripts.ci_run_tests import apply_cache, record_passes
 from scripts.ci_select_tests import select_tests
@@ -591,3 +592,68 @@ def test_2649_cache_record_cli_excludes_skipped_and_zero_test_files(
     )
     assert not empty_manifest.exists()
     assert not (tmp_path / "empty-run.updated").exists()
+
+
+def test_2649_module_collection_skip_does_not_reject_passing_files(
+    tmp_path: Path,
+) -> None:
+    candidates = ["tests/test_pass.py", "tests/test_mod.py"]
+    current = Fingerprint(
+        {
+            "tests/test_pass.py": "1" * 32,
+            "tests/test_mod.py": "2" * 32,
+        },
+        frozenset({"pixi.lock"}),
+    )
+    junit = tmp_path / "collection-skip.xml"
+    junit.write_text(
+        """<testsuite>
+        <testcase classname="" name="tests.test_mod" time="0.000">
+            <skipped message="collection skipped">could not import optional dep</skipped>
+        </testcase>
+        <testcase classname="tests.test_pass" name="test_ok" time="0.010" />
+        </testsuite>""",
+        encoding="utf-8",
+    )
+
+    results, unmapped = file_results(junit, set(candidates))
+    assert unmapped == 0
+    assert results["tests/test_pass.py"]["passed"] == 1
+    assert results["tests/test_mod.py"]["skipped"] == 1
+    assert ci_run_tests.verified_passed_tests(junit, candidates) == [
+        "tests/test_pass.py"
+    ]
+
+    manifest = tmp_path / "pr" / "passed.json"
+    record_passes(manifest, candidates, current, junit=junit)
+    loaded = Manifest.load(manifest)
+    assert loaded.passed_with(current.hashes["tests/test_pass.py"], current.names)
+    assert not loaded.passed_with(current.hashes["tests/test_mod.py"], current.names)
+
+    # Genuinely unidentified records still fail closed for the shard.
+    for label, xml in (
+        (
+            "unknown-module",
+            """<testsuite>
+            <testcase classname="" name="tests.test_unknown" time="0.000">
+                <skipped message="collection skipped">unknown</skipped>
+            </testcase>
+            <testcase classname="tests.test_pass" name="test_ok" time="0.010" />
+            </testsuite>""",
+        ),
+        (
+            "empty-classname-non-collection",
+            """<testsuite>
+            <testcase classname="" name="tests.test_mod" time="0.000" />
+            <testcase classname="tests.test_pass" name="test_ok" time="0.010" />
+            </testsuite>""",
+        ),
+    ):
+        bad_junit = tmp_path / f"{label}.xml"
+        bad_junit.write_text(xml, encoding="utf-8")
+        with pytest.raises(ValueError, match="could not be mapped"):
+            ci_run_tests.verified_passed_tests(bad_junit, candidates)
+        bad_manifest = tmp_path / label / "passed.json"
+        record_passes(bad_manifest, candidates, current, junit=bad_junit)
+        assert not bad_manifest.exists()
+        assert not (tmp_path / f"{label}.updated").exists()

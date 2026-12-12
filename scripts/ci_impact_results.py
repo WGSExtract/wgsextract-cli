@@ -23,10 +23,10 @@ def file_cases(
     for case in ET.parse(junit).iter("testcase"):
         name = case.get("classname", "")
         error = case.find("error")
-        if (
-            not name
-            and error is not None
-            and error.get("message") == "collection failure"
+        skipped = case.find("skipped")
+        if not name and (
+            (error is not None and error.get("message") == "collection failure")
+            or (skipped is not None and skipped.get("message") == "collection skipped")
         ):
             name = case.get("name", "")
         file = case.get("file")
