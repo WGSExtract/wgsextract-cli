@@ -253,3 +253,147 @@ def test_2649_os_tests_wires_subprocess_coverage_and_cache_junit() -> None:
         "--cache-record out/test-cache/main/passed.json --cache-junit out/pytest.xml"
         in main_block
     )
+
+
+def test_2654_backstop_observation_receipt_and_canary_steps_fail_loudly() -> None:
+    for name in (
+        "Export Linux test observations",
+        "Publish main's Linux observation artifact",
+        "Record the enforced Linux test selection and outcome",
+        "Attribute failed daily Linux tests",
+        "Upload Linux selector miss receipts",
+    ):
+        assert "continue-on-error" not in suite_step(name), name
+
+    # PR receipt upload transport stays best-effort so artifact-service errors
+    # cannot block a passing PR.
+    assert "continue-on-error: true" in suite_step("Upload the Linux selection receipt")
+
+    os_suite = (WORKFLOWS / "os_tests.yml").read_text(encoding="utf-8")
+    receipt_job = os_suite.split("\n  selection-receipt:\n", 1)[1]
+    receipt_job_header, receipt_steps = receipt_job.split("\n    steps:\n", 1)
+    assert "continue-on-error" not in receipt_job_header
+
+    def receipt_step(name: str) -> str:
+        return receipt_steps.split(f"      - name: {name}\n", 1)[1].split(
+            "      - name:", 1
+        )[0]
+
+    for name in (
+        "Download shard test reports",
+        "Upload the sharded Linux selection receipt",
+    ):
+        assert "continue-on-error: true" in receipt_step(name), name
+
+    publish_step = receipt_step("Publish one Linux selection receipt from every shard")
+    assert "continue-on-error" not in publish_step
+    assert "if [ -f out/shard-receipt/outcome ]; then" in publish_step
+
+
+def test_2654_canary_setup_and_fetch_are_advisory_while_verify_gates_on_setup() -> None:
+    pr_ci = (WORKFLOWS / "pr_ci.yml").read_text(encoding="utf-8")
+
+    def pr_step(name: str) -> str:
+        return pr_ci.split(f"      - name: {name}\n", 1)[1].split("      - name:", 1)[0]
+
+    setup = pr_step("Prepare selector activation canary")
+    fetch = pr_step("Fetch the Linux observation artifact for the activation canary")
+    verify = pr_step("Verify fresh Linux selector evidence on this change")
+
+    assert "continue-on-error: true" in setup
+    assert "continue-on-error: true" in fetch
+    assert "continue-on-error" not in verify
+
+    fetch_if = re.search(r"^\s+if: (.+)$", fetch, re.M)
+    verify_if = re.search(r"^\s+if: \$\{\{ (.+) \}\}$", verify, re.M)
+    assert fetch_if is not None
+    assert verify_if is not None
+
+    # A timed-out or failed setup marks outcome == 'failure' even with
+    # continue-on-error: true; both fetch and verify must stay gated on success.
+    for outcome in ("success", "failure", "skipped", ""):
+        expected = outcome == "success"
+        assert (
+            matches_workflow_condition(
+                fetch_if[1],
+                {"steps.selector-setup.outcome": outcome},
+            )
+            is expected
+        ), outcome
+        assert (
+            matches_workflow_condition(
+                verify_if[1],
+                {
+                    "cancelled()": False,
+                    "github.event_name": "pull_request",
+                    "steps.selector-setup.outcome": outcome,
+                },
+            )
+            is expected
+        ), outcome
+
+    assert (
+        matches_workflow_condition(
+            verify_if[1],
+            {
+                "cancelled()": True,
+                "github.event_name": "pull_request",
+                "steps.selector-setup.outcome": "success",
+            },
+        )
+        is False
+    )
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or shutil.which("bash") is None, reason="Ubuntu runner shell"
+)
+@pytest.mark.parametrize(
+    ("gate_exit", "expected_exit", "expected_marker"),
+    [
+        (0, 0, None),
+        (3, 0, "::warning::"),
+        (1, 1, "::error::"),
+        (124, 124, "::error::"),
+    ],
+)
+def test_2654_canary_verify_handles_unavailable_fallback_and_hard_errors(
+    tmp_path: Path,
+    gate_exit: int,
+    expected_exit: int,
+    expected_marker: str | None,
+) -> None:
+    pr_ci = (WORKFLOWS / "pr_ci.yml").read_text(encoding="utf-8")
+    verify = pr_ci.split(
+        "      - name: Verify fresh Linux selector evidence on this change\n", 1
+    )[1].split("      - name:", 1)[0]
+    script = textwrap.dedent(verify.split("        run: |\n", 1)[1])
+
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    fake_timeout = fake_bin / "timeout"
+    fake_timeout.write_text(
+        f"#!/usr/bin/env bash\nexit {gate_exit}\n", encoding="utf-8"
+    )
+    fake_timeout.chmod(0o755)
+
+    summary = tmp_path / "step-summary.md"
+    result = subprocess.run(
+        ["bash", "-ec", script],
+        env=os.environ
+        | {
+            "PATH": f"{fake_bin}{os.pathsep}{os.environ.get('PATH', '')}",
+            "TEST_SELECTION": '["tests/test_ci_impact_gate.py"]',
+            "SYMBOL_DISABLED": "",
+            "GITHUB_STEP_SUMMARY": summary.as_posix(),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == expected_exit
+    if expected_marker is not None:
+        assert expected_marker in result.stdout
+    else:
+        assert "::warning::" not in result.stdout
+        assert "::error::" not in result.stdout
