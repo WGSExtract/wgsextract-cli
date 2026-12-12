@@ -632,7 +632,7 @@ def _run_verification_with_head(
                     [
                         (status, path)
                         for status, path in entries
-                        if path.startswith("tests/")
+                        if _is_test_entry(path)
                     ],
                 )
                 python_parent = run_pytest(
@@ -703,11 +703,7 @@ def _run_verification_with_head(
             repo,
             parent_tree,
             head_sha,
-            [
-                (status, path)
-                for status, path in entries
-                if path.startswith(f"{GUI_TEST_ROOT}/")
-            ],
+            [(status, path) for status, path in entries if _is_test_entry(path)],
         )
         prepare_gui(parent_tree, gui_targets)
         gui_parent = combine_test_runs(
