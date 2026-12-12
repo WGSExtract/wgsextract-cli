@@ -1,0 +1,392 @@
+"""Focused unit tests for the wgsextractd Python preflight helper module."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from wgsextract_cli.core.results import SCHEMA_ID as RESULT_SCHEMA
+from wgsextract_cli.server import online_only_approval, plan_helper
+
+
+def _write_manifest(path: Path) -> Path:
+    path.write_text(
+        json.dumps(
+            {
+                "schema": RESULT_SCHEMA,
+                "command": "deps list",
+                "status": "ok",
+                "metrics": {"tools": 1},
+            }
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_list_ops_and_describe_op_return_catalog_metadata() -> None:
+    listed = plan_helper.handle_request(
+        {"action": "list_ops", "context": {"allowed": []}}
+    )
+    assert listed["ok"] is True
+    ops = listed["data"]
+    assert isinstance(ops, list) and len(ops) > 0
+    deps_list = next((item for item in ops if item["op"] == "deps/list"), None)
+    assert deps_list is not None
+    assert deps_list["tool_name"] == "deps_list"
+    assert deps_list["kind"] == "query"
+    assert isinstance(deps_list["input_schema"], dict)
+    assert isinstance(deps_list["read_only_schema"], dict)
+
+    described = plan_helper.handle_request(
+        {
+            "action": "describe_op",
+            "op": "deps/list",
+            "context": {"allowed": []},
+        }
+    )
+    assert described["ok"] is True
+    assert described["data"]["op"] == "deps/list"
+
+    missing = plan_helper.handle_request(
+        {
+            "action": "describe_op",
+            "op": "does/not-exist",
+            "context": {"allowed": []},
+        }
+    )
+    assert missing["ok"] is False
+    assert missing["error"]["status"] == 404
+    assert missing["error"]["code"] == "unknown_op"
+
+
+def test_estimate_succeeds_and_fails_closed_for_unallowed_paths(tmp_path: Path) -> None:
+    sample = tmp_path / "sample.bam"
+    sample.write_bytes(b"BAM")
+
+    ok = plan_helper.handle_request(
+        {
+            "action": "estimate",
+            "op": "deps/list",
+            "params": {},
+            "context": {"allowed": []},
+        }
+    )
+    assert ok["ok"] is True
+    assert ok["data"]["ready"] is True
+
+    # Non-nil empty allowed=[] MUST fail closed with 403 path_not_allowed.
+    denied_empty = plan_helper.handle_request(
+        {
+            "action": "estimate",
+            "op": "info/coverage-sample",
+            "params": {"input": str(sample)},
+            "context": {"allowed": []},
+        }
+    )
+    assert denied_empty["ok"] is False
+    assert denied_empty["error"]["status"] == 403
+    assert denied_empty["error"]["code"] == "path_not_allowed"
+
+    # Unrestricted allowed=None also fails closed for estimate.
+    denied_none = plan_helper.handle_request(
+        {
+            "action": "estimate",
+            "op": "info/coverage-sample",
+            "params": {"input": str(sample)},
+            "context": {"allowed": None},
+        }
+    )
+    assert denied_none["ok"] is False
+    assert denied_none["error"]["status"] == 403
+    assert denied_none["error"]["code"] == "path_not_allowed"
+
+
+def test_prepare_enforces_path_scope_destructive_auth_and_no_owner_guard(
+    tmp_path: Path,
+) -> None:
+    allowed_dir = tmp_path / "allowed"
+    outside_dir = tmp_path / "outside"
+    jobs_dir = tmp_path / "jobs"
+    allowed_dir.mkdir()
+    outside_dir.mkdir()
+    jobs_dir.mkdir()
+    sample = allowed_dir / "sample.bam"
+    sample.write_bytes(b"BAM")
+    outside_sample = outside_dir / "other.bam"
+    outside_sample.write_bytes(b"BAM")
+
+    # Valid submission inside allowed folder succeeds and never creates owner.guard.
+    prepared = plan_helper.handle_request(
+        {
+            "action": "prepare",
+            "op": "info/coverage-sample",
+            "params": {"input": str(sample)},
+            "context": {
+                "allowed": [str(allowed_dir)],
+                "jobs_dir": str(jobs_dir),
+            },
+        }
+    )
+    assert prepared["ok"] is True
+    assert prepared["data"]["op"] == "info/coverage-sample"
+    assert prepared["data"]["kind"] == "job"
+    assert not (jobs_dir / "owner.guard").exists()
+
+    # Non-nil empty allowed=[] fails closed with 403 path_not_allowed.
+    denied_empty = plan_helper.handle_request(
+        {
+            "action": "prepare",
+            "op": "info/coverage-sample",
+            "params": {"input": str(sample)},
+            "context": {"allowed": []},
+        }
+    )
+    assert denied_empty["ok"] is False
+    assert denied_empty["error"]["status"] == 403
+    assert denied_empty["error"]["code"] == "path_not_allowed"
+
+    # Path outside allowed fails with Option B 403 path_not_allowed.
+    denied_outside = plan_helper.handle_request(
+        {
+            "action": "prepare",
+            "op": "info/coverage-sample",
+            "params": {"input": str(outside_sample)},
+            "context": {"allowed": [str(allowed_dir)]},
+        }
+    )
+    assert denied_outside["ok"] is False
+    assert denied_outside["error"]["status"] == 403
+    assert denied_outside["error"]["code"] == "path_not_allowed"
+
+    # Parent traversal or relative path rejected with 400 usage.
+    denied_rel = plan_helper.handle_request(
+        {
+            "action": "prepare",
+            "op": "info/coverage-sample",
+            "params": {"input": "relative.bam"},
+            "context": {"allowed": [str(allowed_dir)]},
+        }
+    )
+    assert denied_rel["ok"] is False
+    assert denied_rel["error"]["status"] == 400
+    assert denied_rel["error"]["code"] == "usage"
+
+    # Unrestricted allowed=None still enforces destructive authorization independently.
+    denied_destructive = plan_helper.handle_request(
+        {
+            "action": "prepare",
+            "op": "ref/library-delete",
+            "params": {"genome": "hs38"},
+            "context": {"allowed": None, "allow_destructive": False},
+        }
+    )
+    assert denied_destructive["ok"] is False
+    assert denied_destructive["error"]["status"] == 403
+    assert denied_destructive["error"]["code"] == "destructive"
+
+    # Network/UNC roots in allowed are rejected lexically with 400 usage.
+    denied_unc = plan_helper.handle_request(
+        {
+            "action": "prepare",
+            "op": "deps/list",
+            "params": {},
+            "context": {"allowed": [r"\\server\share"]},
+        }
+    )
+    assert denied_unc["ok"] is False
+    assert denied_unc["error"]["status"] == 400
+    assert denied_unc["error"]["code"] == "usage"
+
+
+def test_prepare_reports_write_folders_and_caps_network_mode(tmp_path: Path) -> None:
+    allowed_dir = tmp_path / "allowed"
+    out_dir = allowed_dir / "out"
+    out_dir.mkdir(parents=True)
+    sample = allowed_dir / "sample.bam"
+    sample.write_bytes(b"BAM")
+
+    resp = plan_helper.handle_request(
+        {
+            "action": "prepare",
+            "op": "call/small",
+            "params": {"input": str(sample), "outdir": str(out_dir)},
+            "context": {"allowed": [str(allowed_dir)]},
+        }
+    )
+    assert resp["ok"] is True
+    assert resp["data"]["outdir"] == str(out_dir)
+    assert os.path.normcase(str(out_dir)) in resp["data"]["write_folders"]
+
+    # Output outside allowed fails with 403 path_not_allowed.
+    outside_out = tmp_path / "outside_out"
+    outside_out.mkdir()
+    denied_out = plan_helper.handle_request(
+        {
+            "action": "prepare",
+            "op": "call/small",
+            "params": {"input": str(sample), "outdir": str(outside_out)},
+            "context": {"allowed": [str(allowed_dir)]},
+        }
+    )
+    assert denied_out["ok"] is False
+    assert denied_out["error"]["status"] == 403
+    assert denied_out["error"]["code"] == "path_not_allowed"
+
+    # Network ceiling "off" caps client-requested network="full" to "off".
+    capped = plan_helper.handle_request(
+        {
+            "action": "prepare",
+            "op": "call/small",
+            "params": {
+                "input": str(sample),
+                "outdir": str(out_dir),
+                "network": "full",
+            },
+            "context": {"allowed": [str(allowed_dir)], "network": "off"},
+        }
+    )
+    assert capped["ok"] is True
+    assert capped["data"]["params"]["network"] == "off"
+
+
+def test_list_lookups_and_lookup_online_only_refusal_before_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    listed = plan_helper.handle_request(
+        {"action": "list_lookups", "context": {"allowed": []}}
+    )
+    assert listed["ok"] is True
+    names = {item["name"] for item in listed["data"]}
+    assert {"read_manifest", "query_variants", "report_section"} <= names
+
+    allowed_dir = tmp_path / "allowed"
+    allowed_dir.mkdir()
+    manifest = _write_manifest(allowed_dir / "sample.manifest.json")
+
+    # Valid lookup via canonical "lookup" action and legacy "run_lookup" alias.
+    for action in ("lookup", "run_lookup"):
+        ok = plan_helper.handle_request(
+            {
+                "action": action,
+                "name": "read_manifest",
+                "args": {"path": str(manifest)},
+                "context": {"allowed": [str(allowed_dir)]},
+            }
+        )
+        assert ok["ok"] is True
+        assert ok["data"]["status"] == "ok"
+
+    # Empty allowed=[] fails closed with 403 path_not_allowed.
+    denied = plan_helper.handle_request(
+        {
+            "action": "lookup",
+            "name": "read_manifest",
+            "args": {"path": str(manifest)},
+            "context": {"allowed": []},
+        }
+    )
+    assert denied["ok"] is False
+    assert denied["error"]["status"] == 403
+    assert denied["error"]["code"] == "path_not_allowed"
+
+    # Online-only file MUST be refused with 409 file_online_only BEFORE reading it.
+    cloud_manifest = allowed_dir / "cloud.manifest.json"
+    cloud_manifest.write_text(
+        "not even valid json because it must not be read", encoding="utf-8"
+    )
+    monkeypatch.setattr(
+        plan_helper,
+        "is_cloud_offline_path",
+        lambda path: Path(path) == cloud_manifest,
+    )
+    refused = plan_helper.handle_request(
+        {
+            "action": "lookup",
+            "name": "read_manifest",
+            "args": {"path": str(cloud_manifest)},
+            "context": {"allowed": [str(allowed_dir)]},
+        }
+    )
+    assert refused["ok"] is False
+    assert refused["error"]["status"] == 409
+    assert refused["error"]["code"] == "file_online_only"
+    assert refused["error"]["online_only"]["files"] == ["cloud.manifest.json"]
+    assert refused["error"]["online_only"]["digest"] == (
+        online_only_approval.online_only_digest([cloud_manifest])
+    )
+
+    # Unknown lookup returns 404 unknown_op.
+    unknown = plan_helper.handle_request(
+        {
+            "action": "lookup",
+            "name": "no_such_lookup",
+            "args": {},
+            "context": {"allowed": [str(allowed_dir)]},
+        }
+    )
+    assert unknown["ok"] is False
+    assert unknown["error"]["status"] == 404
+    assert unknown["error"]["code"] == "unknown_op"
+
+
+def test_run_stream_bounds_and_subprocess_entrypoint() -> None:
+    # Malformed JSON -> 400 usage.
+    out = io.StringIO()
+    assert plan_helper.run_stream(io.StringIO("{not json"), out) == 0
+    bad_json = json.loads(out.getvalue())
+    assert bad_json["ok"] is False
+    assert bad_json["error"]["status"] == 400
+    assert bad_json["error"]["code"] == "usage"
+
+    # Non-object JSON -> 400 usage.
+    out = io.StringIO()
+    assert plan_helper.run_stream(io.StringIO("[]"), out) == 0
+    non_obj = json.loads(out.getvalue())
+    assert non_obj["ok"] is False
+    assert non_obj["error"]["status"] == 400
+    assert non_obj["error"]["code"] == "usage"
+
+    # Oversized stdin -> 413 too_large.
+    out = io.StringIO()
+    assert (
+        plan_helper.run_stream(io.StringIO("x" * 128), out, max_request_bytes=64) == 0
+    )
+    too_big = json.loads(out.getvalue())
+    assert too_big["ok"] is False
+    assert too_big["error"]["status"] == 413
+    assert too_big["error"]["code"] == "too_large"
+
+    # Unknown action -> 400 usage.
+    out = io.StringIO()
+    assert (
+        plan_helper.run_stream(
+            io.StringIO(json.dumps({"action": "bogus", "context": {"allowed": []}})),
+            out,
+        )
+        == 0
+    )
+    bad_action = json.loads(out.getvalue())
+    assert bad_action["ok"] is False
+    assert bad_action["error"]["status"] == 400
+    assert bad_action["error"]["code"] == "usage"
+
+    # Real module invocation via `python -m wgsextract_cli.server.plan_helper`.
+    proc = subprocess.run(
+        [sys.executable, "-m", "wgsextract_cli.server.plan_helper"],
+        input=json.dumps({"action": "list_lookups", "context": {"allowed": []}}) + "\n",
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+        timeout=20,
+    )
+    sub_resp = json.loads(proc.stdout)
+    assert sub_resp["ok"] is True
+    assert any(item["name"] == "read_manifest" for item in sub_resp["data"])

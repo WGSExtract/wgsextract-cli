@@ -286,8 +286,8 @@ func TestPythonPreflightEvaluatorSubprocessProtocolAndEnvScrubbing(t *testing.T)
 	// Inline mock bridge script verifies stdin JSON ("allowed":[]), secret env scrubbing, and structured responses.
 	mockScript := `import json, os, sys
 req = json.loads(sys.stdin.read())
-assert "GFC_API_TOKEN" not in os.environ, "GFC_API_TOKEN leaked"
-assert "GFC_UPSTREAM_TOKEN" not in os.environ, "GFC_UPSTREAM_TOKEN leaked"
+leaked = [k for k in os.environ if k.upper().startswith("GFC_")]
+assert not leaked, f"GFC_* env leaked: {leaked!r}"
 action = req["action"]
 if action == "list_ops":
     allowed = req["context"]["allowed"]
@@ -297,12 +297,15 @@ elif action == "prepare" and req["op"] == "bad/path":
     print(json.dumps({"ok": False, "error": {"status": 403, "code": "path_not_allowed", "message": "outside allowed"}}))
 elif action == "estimate":
     print(json.dumps({"ok": True, "data": {"ready": True, "params": req["params"], "diagnostics": []}}))
+elif action == "lookup" and req["name"] == "read_manifest":
+    print(json.dumps({"ok": True, "data": {"schema": "wgsextract.result.v1", "status": "ok"}}))
 else:
     print(json.dumps({"ok": False, "error": {"status": 404, "code": "unknown_op", "message": "not found"}}))
 `
 
 	t.Setenv("GFC_API_TOKEN", "secret-api-token-must-be-scrubbed")
 	t.Setenv("GFC_UPSTREAM_TOKEN", "secret-upstream-token-must-be-scrubbed")
+	t.Setenv("GFC_PORT_FILE", "/tmp/secret-port-file-must-be-scrubbed")
 
 	eval := &PythonPreflightEvaluator{
 		Executable: py,
@@ -336,6 +339,56 @@ else:
 	if ready, _ := est["ready"].(bool); !ready {
 		t.Fatalf("expected ready=true, got %+v", est)
 	}
+
+	lookupRes, err := eval.RunLookup(context.Background(), "read_manifest", map[string]any{"path": "/safe/a.manifest.json"}, PreflightContext{Allowed: []string{}})
+	if err != nil {
+		t.Fatalf("RunLookup: %v", err)
+	}
+	if lookupRes["status"] != "ok" {
+		t.Fatalf("unexpected lookup result: %+v", lookupRes)
+	}
+}
+
+func TestPythonPreflightEvaluatorRealPlanHelperModule(t *testing.T) {
+	pyExec := findRepoPython(t)
+	if pyExec == "" {
+		t.Skip("repo Python environment unavailable; skipping real plan_helper check")
+	}
+
+	eval := &PythonPreflightEvaluator{
+		Executable: pyExec,
+		Timeout:    15 * time.Second,
+	}
+	pctx := PreflightContext{Allowed: []string{}}
+
+	ops, err := eval.ListOperations(context.Background(), pctx)
+	if err != nil {
+		t.Fatalf("ListOperations via plan_helper: %v", err)
+	}
+	if len(ops) == 0 {
+		t.Fatal("expected non-empty operations list from plan_helper")
+	}
+
+	desc, err := eval.DescribeOperation(context.Background(), "deps/list", pctx)
+	if err != nil {
+		t.Fatalf("DescribeOperation via plan_helper: %v", err)
+	}
+	if desc["op"] != "deps/list" {
+		t.Fatalf("unexpected DescribeOperation result: %+v", desc)
+	}
+
+	lookups, err := eval.ListLookups(context.Background(), pctx)
+	if err != nil {
+		t.Fatalf("ListLookups via plan_helper: %v", err)
+	}
+	if len(lookups) < 3 {
+		t.Fatalf("expected at least 3 lookups, got %d", len(lookups))
+	}
+
+	// Fail-closed non-nil empty Allowed MUST refuse lookup paths with 403 path_not_allowed.
+	outside := filepath.Join(t.TempDir(), "sample.manifest.json")
+	_, err = eval.RunLookup(context.Background(), "read_manifest", map[string]any{"path": outside}, pctx)
+	assertRequestError(t, err, http.StatusForbidden, "path_not_allowed")
 }
 
 func assertRequestError(t *testing.T, err error, wantStatus int, wantCode string) {

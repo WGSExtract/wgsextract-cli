@@ -26,6 +26,8 @@ import (
 )
 
 const (
+	// PlanHelperModule is the Python module invoked by PythonPreflightEvaluator.
+	PlanHelperModule = "wgsextract_cli.server.plan_helper"
 	// UnconfirmedReferencePrefix matches UNCONFIRMED_REFERENCE in online_only_approval.py.
 	UnconfirmedReferencePrefix = "reference-unconfirmed:"
 	// DefaultPreflightTimeout bounds a single Python preflight delegation call.
@@ -1020,7 +1022,7 @@ func (e *PythonPreflightEvaluator) RunLookup(ctx context.Context, name string, a
 		args = map[string]any{}
 	}
 	raw, err := e.invoke(ctx, preflightBridgeRequest{
-		Action:  "run_lookup",
+		Action:  "lookup",
 		Name:    name,
 		Args:    args,
 		Context: pctx,
@@ -1061,9 +1063,11 @@ func (e *PythonPreflightEvaluator) invoke(ctx context.Context, req preflightBrid
 	args := e.Args
 	if executable == "" {
 		executable = "python3"
-		args = []string{"-c", pythonPreflightBridgeScript}
+		if len(args) == 0 {
+			args = []string{"-m", PlanHelperModule}
+		}
 	} else if len(args) == 0 {
-		args = []string{"-c", pythonPreflightBridgeScript}
+		args = []string{"-m", PlanHelperModule}
 	}
 
 	resolved, err := runner.PlatformCommand(executable, args)
@@ -1198,227 +1202,10 @@ func scrubBridgeEnv(custom []string) []string {
 	out := make([]string, 0, len(base))
 	for _, kv := range base {
 		k, _, _ := strings.Cut(kv, "=")
-		upper := strings.ToUpper(k)
-		if upper == "GFC_API_TOKEN" || upper == "GFC_UPSTREAM_TOKEN" {
+		if strings.HasPrefix(strings.ToUpper(k), "GFC_") {
 			continue
 		}
 		out = append(out, kv)
 	}
 	return out
 }
-
-// pythonPreflightBridgeScript delegates domain bioinformatics preflight and catalog queries
-// directly to the shipped Python wgsextract_cli.server modules via stdin/stdout JSON, without
-// instantiating JobManager (so Go's NativeJobManager keeps exclusive ownership of owner.guard).
-const pythonPreflightBridgeScript = `import json, sys
-from dataclasses import replace
-from pathlib import Path
-
-def _respond(payload):
-    sys.stdout.write(json.dumps(payload, separators=(",", ":"), default=str) + "\n")
-    sys.stdout.flush()
-
-def _make_guard(ctx):
-    from wgsextract_cli.core.folder_scope import is_network_path
-    from wgsextract_cli.server.operations import PathGuard, RequestError
-    allowed = ctx.get("allowed")
-    if allowed is None:
-        return None
-    for root in allowed:
-        text = str(root)
-        if "\0" in text or is_network_path(text):
-            raise RequestError(400, "usage", "Allowed folders must be local paths, not network or device paths.")
-    catalog_root = Path(ctx["catalog_root"]) if ctx.get("catalog_root") else None
-    return PathGuard(
-        allowed,
-        allow_destructive=bool(ctx.get("allow_destructive")),
-        allow_reference_removal=bool(ctx.get("allow_reference_removal")),
-        catalog_root=catalog_root,
-    )
-
-def _check_destructive_independent(params, ctx):
-    from wgsextract_cli.server.operations import REFERENCE_REMOVAL, RequestError
-    allow_destructive = bool(ctx.get("allow_destructive"))
-    allow_ref_removal = bool(ctx.get("allow_reference_removal"))
-    if params.deletes_data() and not (
-        allow_destructive
-        or (allow_ref_removal and params.COMMAND.replace(" ", "/") == REFERENCE_REMOVAL)
-    ):
-        raise RequestError(
-            403,
-            "destructive",
-            f"{params.COMMAND} would delete data; the server does that only when started with serve --allow-destructive.",
-        )
-    if (
-        params.COMMAND.replace(" ", "/") == REFERENCE_REMOVAL
-        and not allow_destructive
-        and not getattr(params, "expected", None)
-    ):
-        raise RequestError(400, "usage", "Confirm the current catalog entry with its removal token.")
-
-def main():
-    from wgsextract_cli.api._runtime import use_config
-    from wgsextract_cli.core.paths import is_cloud_offline_path
-    from wgsextract_cli.server import job_paths, online_only_approval, preflight, queries
-    from wgsextract_cli.server.operations import RequestError, find, operations, params_from_json
-    from wgsextract_cli.server.queries import QUERIES
-
-    req = json.loads(sys.stdin.read() or "{}")
-    action = req.get("action")
-    ctx = req.get("context") or {}
-    if ctx.get("config_path"):
-        use_config(ctx["config_path"])
-    allowed = ctx.get("allowed")
-
-    try:
-        guard = _make_guard(ctx)
-        if action == "list_ops":
-            items = []
-            for op in operations().values():
-                desc = (
-                    f"{op.summary} ("
-                    + (f"\x60wgsextract {op.command}\x60" if op.params.certification_path() else "server-only operation")
-                    + ("; waits for the result)" if op.kind == "query" else "; starts a background job, follow it with job_status)")
-                    + " "
-                    + op.certification.describe()
-                )
-                items.append({
-                    "op": op.name,
-                    "tool_name": op.tool_name,
-                    "command": op.command,
-                    "kind": op.kind,
-                    "summary": op.summary,
-                    "description": desc,
-                    "certification": op.certification.level.value,
-                    "destructive": bool(op.may_delete),
-                    "deletes": bool(op.deletes),
-                    "input_schema": op.schema(read_only=False),
-                    "read_only_schema": op.schema(read_only=True),
-                })
-            _respond({"ok": True, "data": items})
-            return
-
-        if action == "describe_op":
-            op = find(str(req.get("op") or ""))
-            _respond({"ok": True, "data": op.describe_http(bool(ctx.get("allow_destructive")))})
-            return
-
-        if action == "estimate":
-            class _EstimateAdapter:
-                def __init__(self):
-                    self.working_copy_overrides = ctx.get("working_copy_overrides") or {}
-                def prepare_submission(self, op, raw, g, *, rerun=False, allow_online_only=False):
-                    return job_paths.prepare_submission(
-                        op, raw, g,
-                        allowed=allowed,
-                        network=ctx.get("network"),
-                        allow_large_download=bool(ctx.get("allow_large_download")),
-                        rerun=rerun,
-                        default_outdir=ctx.get("default_outdir"),
-                        allow_online_only=allow_online_only,
-                    )
-            est_guard = guard if guard is not None else _make_guard({"allowed": []})
-            payload = {"op": req.get("op"), "params": req.get("params") or {}}
-            result = preflight.estimate(
-                payload,
-                est_guard,
-                _EstimateAdapter(),
-                rerun=bool(req.get("rerun")),
-                check_dependencies=bool(req.get("check_dependencies")),
-                caller_checks=bool(req.get("caller_checks")),
-            )
-            _respond({"ok": True, "data": result})
-            return
-
-        if action == "prepare":
-            op = find(str(req.get("op") or ""))
-            raw_params = req.get("params")
-            if raw_params is None:
-                raw_params = {}
-            if req.get("read_only"):
-                typed = params_from_json(op, raw_params, read_only=True)
-                typed = replace(typed, **op.read_only_values())
-                raw_params = op.request_values(typed)
-            original = params_from_json(op, raw_params)
-            if guard is None:
-                _check_destructive_independent(original, ctx)
-            sub = job_paths.prepare_submission(
-                op,
-                raw_params,
-                guard,
-                allowed=allowed,
-                network=ctx.get("network"),
-                allow_large_download=bool(ctx.get("allow_large_download")),
-                rerun=bool(req.get("rerun")),
-                default_outdir=ctx.get("default_outdir"),
-                allow_online_only=bool(req.get("allow_online_only")),
-            )
-            if guard is None:
-                _check_destructive_independent(sub.params, ctx)
-            write_folders = sorted(job_paths.write_folders(op, sub.values, ctx.get("default_outdir")))
-            out = {
-                "op": op.name,
-                "kind": op.kind,
-                "params": sub.values,
-                "outdir": sub.outdir,
-                "write_folders": write_folders,
-                "diagnostic": sub.diagnostic,
-                "online_only_files": [p.name for p in sub.online_only],
-                "online_only_keys": [online_only_approval.approval_path_key(p) for p in sub.online_only],
-                "unconfirmed_references": online_only_approval.reference_names(sub.unconfirmed_references),
-                "unconfirmed_reference_keys": [online_only_approval.approval_path_key(p) for p in sub.unconfirmed_references],
-                "unconfirmed_annotations": [p.name for p in sub.unconfirmed_annotations],
-                "online_only_digest": sub.online_only_digest or "",
-                "deletes": bool(original.deletes_data() or sub.params.deletes_data()),
-            }
-            _respond({"ok": True, "data": out})
-            return
-
-        if action == "list_lookups":
-            items = [
-                {
-                    "name": q.name,
-                    "route": q.route,
-                    "summary": q.summary,
-                    "input_schema": q.schema,
-                }
-                for q in QUERIES.values()
-            ]
-            _respond({"ok": True, "data": items})
-            return
-
-        if action == "run_lookup":
-            from wgsextract_cli.core.dataless_io import without_dataless_materialization
-            name = str(req.get("name") or "")
-            if name not in QUERIES:
-                raise RequestError(404, "unknown_op", f"Unknown lookup {name!r}.")
-            lookup_guard = guard if guard is not None else _make_guard({"allowed": []})
-            q = QUERIES[name]
-            args = req.get("args") or {}
-            parsed = q.inputs.parse(args)
-            target = queries._path(lookup_guard, parsed)
-            if name == "report_section":
-                target = queries._report_file(lookup_guard, target)
-            if is_cloud_offline_path(target):
-                raise online_only_approval.OnlineOnlyRefused([target], changed=False)
-            with without_dataless_materialization():
-                data = q.run(lookup_guard, args)
-            _respond({"ok": True, "data": data})
-            return
-
-        raise RequestError(400, "usage", f"Unknown preflight action {action!r}.")
-    except RequestError as err:
-        err_obj = {"status": err.status, "code": err.code, "message": str(err)}
-        if isinstance(err, online_only_approval.OnlineOnlyRefused):
-            err_obj["online_only"] = {
-                "files": err.files,
-                "references": err.references,
-                "digest": err.digest,
-            }
-        _respond({"ok": False, "error": err_obj})
-    except Exception as exc:
-        _respond({"ok": False, "error": {"status": 500, "code": "internal", "message": f"Preflight failed: {exc}"}})
-
-if __name__ == "__main__":
-    main()
-`
