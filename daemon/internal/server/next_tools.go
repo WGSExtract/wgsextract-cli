@@ -1,0 +1,320 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+)
+
+const nextToolsCheckTimeout = 45 * time.Second
+
+var (
+	toolNameRe    = regexp.MustCompile(`^\w[\w .+()-]{0,47}$`)
+	toolVersionRe = regexp.MustCompile(`(?i)(?:^|[\s(v"'])(\d{1,4}(?:\.\d{1,8}){1,3})(?:$|[\s+()_"'-])`)
+	toolEnvNameRe = regexp.MustCompile(`^[\w-]+$`)
+)
+
+// checkNextTools runs the production `deps/list` job on the local upstream job server,
+// matching gui/app/web/src/server/next-tool-check.ts.
+func (s *Server) checkNextTools(ctx context.Context, diagnostics bool) map[string]any {
+	ws := s.snapshotWorkspace()
+	if ws.upstream == nil || ws.upstreamToken == "" {
+		return map[string]any{"status": "runtime_unavailable"}
+	}
+
+	checkCtx, cancel := context.WithTimeout(ctx, nextToolsCheckTimeout)
+	defer cancel()
+	stopWatch := context.AfterFunc(ws.ctx, cancel)
+	defer stopWatch()
+
+	// Submit `deps/list` under the workspace admission gate with offline mode.
+	jobID, submitStatus := s.submitDepsListJob(checkCtx, ws)
+	if submitStatus != "" {
+		return map[string]any{"status": submitStatus}
+	}
+
+	// Acquire a job-result reader lease while following & reading the job result.
+	releaseReader := s.acquireResultReader(ws.generation)
+	defer releaseReader()
+
+	if err := s.followUpstreamJobEvents(checkCtx, ws, jobID); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || checkCtx.Err() == context.DeadlineExceeded {
+			return map[string]any{"status": "check_timed_out"}
+		}
+		// Fall through to check job status once in case the job finished before events closed.
+	}
+
+	var job struct {
+		ID     string `json:"id"`
+		Status string `json:"status"`
+		Result struct {
+			Details map[string]any `json:"details"`
+		} `json:"result"`
+	}
+	if herr := s.readUpstreamJSONWithSnapshot(checkCtx, ws, "/v1/jobs/"+jobID, "", &job); herr != nil {
+		if checkCtx.Err() == context.DeadlineExceeded {
+			return map[string]any{"status": "check_timed_out"}
+		}
+		return map[string]any{"status": "check_failed"}
+	}
+	if job.Status != "succeeded" || job.Result.Details == nil {
+		return map[string]any{"status": "check_failed"}
+	}
+
+	tools := normalizeToolInventoryDetails(job.Result.Details, diagnostics)
+	if len(tools) == 0 {
+		return map[string]any{"status": "check_failed"}
+	}
+	out := map[string]any{
+		"status": "ok",
+		"tools":  tools,
+	}
+	for _, item := range tools {
+		if m, ok := item.(map[string]any); ok && m["name"] == "WGSExtract-cli" {
+			if v, ok := m["version"].(string); ok && v != "" {
+				out["cliVersion"] = v
+			}
+			break
+		}
+	}
+	return out
+}
+
+func (s *Server) submitDepsListJob(ctx context.Context, ws workspaceSnapshot) (string, string) {
+	if ws.admissionGate != nil {
+		select {
+		case ws.admissionGate <- struct{}{}:
+			defer func() { <-ws.admissionGate }()
+		case <-ctx.Done():
+			if ctx.Err() == context.DeadlineExceeded {
+				return "", "check_timed_out"
+			}
+			return "", "check_failed"
+		}
+	}
+	if !s.isCurrentWorkspace(ws.generation) {
+		return "", "runtime_unavailable"
+	}
+
+	targetURL := url.URL{
+		Scheme: ws.upstream.Scheme,
+		Host:   ws.upstream.Host,
+		Path:   "/v1/ops/deps/list",
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL.String(), bytes.NewReader([]byte(`{"network":"off"}`)))
+	if err != nil {
+		return "", "check_failed"
+	}
+	req.Header.Set("Authorization", "Bearer "+ws.upstreamToken)
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := s.upstreamClient.Do(req)
+	if err != nil {
+		if ctx.Err() == context.DeadlineExceeded {
+			return "", "check_timed_out"
+		}
+		return "", "runtime_unavailable"
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return "", "check_failed"
+	}
+	if resp.StatusCode != http.StatusAccepted && resp.StatusCode != http.StatusOK {
+		return "", "check_rejected"
+	}
+	var parsed struct {
+		ID  string `json:"id"`
+		Job struct {
+			ID string `json:"id"`
+		} `json:"job"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return "", "check_failed"
+	}
+	id := parsed.ID
+	if id == "" {
+		id = parsed.Job.ID
+	}
+	if id == "" {
+		return "", "check_rejected"
+	}
+	return id, ""
+}
+
+func (s *Server) followUpstreamJobEvents(ctx context.Context, ws workspaceSnapshot, jobID string) error {
+	targetURL := url.URL{
+		Scheme: ws.upstream.Scheme,
+		Host:   ws.upstream.Host,
+		Path:   "/v1/jobs/" + jobID + "/events",
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL.String(), nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+ws.upstreamToken)
+	resp, err := s.upstreamClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+		return nil
+	}
+	// Drain the SSE stream until the job reaches a terminal event and the server closes it.
+	_, err = io.Copy(io.Discard, resp.Body)
+	return err
+}
+
+func normalizeToolInventoryDetails(details map[string]any, diagnostics bool) []any {
+	var out []any
+	if rawTools, ok := details["tools"].([]any); ok {
+		for _, raw := range rawTools {
+			if row, ok := normalizeToolEntry(raw, diagnostics, ""); ok {
+				out = append(out, row)
+			}
+		}
+		return out
+	}
+	for _, group := range []string{"mandatory", "optional"} {
+		if rows, ok := details[group].([]any); ok {
+			for _, raw := range rows {
+				if row, ok := normalizeToolEntry(raw, diagnostics, group); ok {
+					out = append(out, row)
+				}
+			}
+		}
+	}
+	if unavail, ok := details["unavailable_on_platform"].([]any); ok {
+		for _, raw := range unavail {
+			if nameStr, ok := raw.(string); ok {
+				if row, ok := normalizeToolEntry(map[string]any{"name": nameStr, "status": "unavailable"}, diagnostics, "optional"); ok {
+					out = append(out, row)
+				}
+			}
+		}
+	}
+	return out
+}
+
+func normalizeToolEntry(raw any, diagnostics bool, fallbackGroup string) (map[string]any, bool) {
+	row, ok := raw.(map[string]any)
+	if !ok || row == nil {
+		return nil, false
+	}
+	nameStr, _ := row["name"].(string)
+	if !toolNameRe.MatchString(nameStr) {
+		return nil, false
+	}
+	group, _ := row["group"].(string)
+	if group != "mandatory" && group != "optional" {
+		group = fallbackGroup
+	}
+	if group != "mandatory" && group != "optional" {
+		return nil, false
+	}
+
+	rawVersion, _ := row["version"].(string)
+	rawPath, _ := row["path"].(string)
+	rawStatus, _ := row["status"].(string)
+
+	status := "missing"
+	switch {
+	case rawStatus == "unavailable":
+		status = "unavailable"
+	case strings.HasPrefix(rawVersion, "Error:"):
+		status = "blocked"
+	case rawPath != "":
+		status = "installed"
+	}
+
+	entry := map[string]any{
+		"name":   nameStr,
+		"group":  group,
+		"status": status,
+	}
+	if status == "installed" {
+		if ver := extractToolVersion(rawVersion); ver != "" {
+			entry["version"] = ver
+		}
+	}
+	if !diagnostics {
+		return entry, true
+	}
+
+	if isLocalAbsolutePath(rawPath) {
+		entry["location"] = rawPath
+	}
+	if note, ok := row["note"].(string); ok && note != "" {
+		entry["note"] = note
+	}
+	if env, ok := row["environment"].(string); ok && toolEnvNameRe.MatchString(env) {
+		entry["environment"] = env
+	}
+	if rawEnvTools, ok := row["environment_tools"].([]any); ok {
+		var envTools []string
+		for _, item := range rawEnvTools {
+			if s, ok := item.(string); ok && toolNameRe.MatchString(s) {
+				envTools = append(envTools, s)
+			}
+		}
+		if len(envTools) > 0 {
+			entry["environmentTools"] = envTools
+		}
+	}
+	if dlSize, ok := row["download_size"].(string); ok && dlSize != "" {
+		entry["downloadSize"] = dlSize
+	}
+	entry["canInstall"] = row["can_install"] == true
+	entry["canUninstall"] = row["can_uninstall"] == true
+	if row["license_acceptance_required"] == true {
+		entry["licenseAcceptanceRequired"] = true
+	}
+	if lic := normalizeToolLicense(row["license"]); lic != nil {
+		entry["license"] = lic
+	}
+	return entry, true
+}
+
+func extractToolVersion(raw string) string {
+	if raw == "" || strings.HasPrefix(raw, "Error:") {
+		return ""
+	}
+	firstLine, _, _ := strings.Cut(raw, "\n")
+	m := toolVersionRe.FindStringSubmatch(firstLine)
+	if m == nil {
+		return ""
+	}
+	return m[1]
+}
+
+func normalizeToolLicense(raw any) map[string]any {
+	m, ok := raw.(map[string]any)
+	if !ok || m == nil {
+		return nil
+	}
+	name, _ := m["name"].(string)
+	terms, _ := m["terms"].(string)
+	rawURL, _ := m["url"].(string)
+	if strings.TrimSpace(name) == "" || strings.TrimSpace(terms) == "" || rawURL == "" {
+		return nil
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil || strings.ToLower(u.Scheme) != "https" || u.User != nil {
+		return nil
+	}
+	return map[string]any{
+		"name":  name,
+		"terms": terms,
+		"url":   rawURL,
+	}
+}

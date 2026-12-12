@@ -71,6 +71,7 @@ test("HIrisPlex-S omits options absent from the schema and requires offline supp
   const input = "/lab/source.vcf";
   const options = { ...defaults, minDepth: "12" };
   const { input: source, network } = schema.properties;
+  assert.ok(source && network);
   assert.deepEqual(hirisplexRequest({ properties: { input: source, network } }, input, options), {
     input,
     network: "off",

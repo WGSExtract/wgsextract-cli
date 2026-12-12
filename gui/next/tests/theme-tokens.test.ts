@@ -76,7 +76,7 @@ test("#2289: dark-mode primary action colour is neutral/blue (not cyan) with >= 
 
   const token = (name: string) => {
     const match = darkBlock.match(new RegExp(`${name}:\\s*(#[0-9a-fA-F]{6})\\s*;`));
-    assert.ok(match, `Expected hex token ${name} in dark theme`);
+    assert.ok(match?.[1], `Expected hex token ${name} in dark theme`);
     return match[1].toLowerCase();
   };
 

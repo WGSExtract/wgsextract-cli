@@ -10,6 +10,7 @@ from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.file_limits import open_file_limit_hint, raise_nofile_limit
 from wgsextract_cli.core.paths import PathInput, append_suffix
+from wgsextract_cli.core.resource_policy import samtools_thread_args
 
 
 def alignment_index_candidates(path: PathInput) -> list[Path]:
@@ -202,11 +203,13 @@ def samtools_sort_options(
     *,
     input_bytes: int | None,
     decoded_bytes: int | None = None,
+    total_threads: bool = False,
 ) -> list[str]:
     threads, memory = samtools_sort_resources(
         threads, memory, input_bytes=input_bytes, decoded_bytes=decoded_bytes
     )
-    return ["-@", threads, "-m", memory]
+    thread_args = samtools_thread_args(threads) if total_threads else ["-@", threads]
+    return [*thread_args, "-m", memory]
 
 
 def regular_files_bytes(paths: Iterable[PathInput]) -> int | None:
@@ -281,6 +284,7 @@ def get_sam_sort_cmd(
     prefer_sambamba: bool = True,
     input_bytes: int | None = None,
     decoded_bytes: int | None = None,
+    total_threads: bool = False,
 ) -> list[str]:
     """
     Return a command list for sorting BAM/CRAM read from stdin.
@@ -326,7 +330,11 @@ def get_sam_sort_cmd(
         raise ValueError("Only a coordinate-sorted BAM or CRAM can be indexed")
     out = indexed_output(out_file) if write_index else fspath(out_file)
     sort_options = samtools_sort_options(
-        threads, memory, input_bytes=input_bytes, decoded_bytes=decoded_bytes
+        threads,
+        memory,
+        input_bytes=input_bytes,
+        decoded_bytes=decoded_bytes,
+        total_threads=total_threads,
     )
     cmd = ["samtools", "sort", *sort_options, "-o", out]
     if write_index:

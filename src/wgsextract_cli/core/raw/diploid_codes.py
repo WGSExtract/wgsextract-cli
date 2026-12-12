@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from wgsextract_cli.core.utils import WGSExtractError
 
@@ -88,6 +88,7 @@ class FastaHeader:
 
     name: str
     modifiers: dict[str, str]
+    modifier_values: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 def normalize_allele_char(base: str) -> str:
@@ -321,10 +322,18 @@ def parse_fasta_header(line: str) -> FastaHeader:
     """Parse a ``>`` FASTA header line into its sequence name and ``[k=v]`` tags."""
     text = line.lstrip(">").strip()
     name, _, rest = text.partition(" ")
-    modifiers = {
-        m.group(1).strip(): m.group(2).strip() for m in _MODIFIER_RE.finditer(rest)
-    }
-    return FastaHeader(name=name, modifiers=modifiers)
+    modifiers: dict[str, str] = {}
+    grouped: dict[str, list[str]] = {}
+    for m in _MODIFIER_RE.finditer(rest):
+        key = m.group(1).strip()
+        value = m.group(2).strip()
+        modifiers[key] = value
+        grouped.setdefault(key, []).append(value)
+    return FastaHeader(
+        name=name,
+        modifiers=modifiers,
+        modifier_values={k: tuple(v) for k, v in grouped.items()},
+    )
 
 
 def parse_insertion_anchor(

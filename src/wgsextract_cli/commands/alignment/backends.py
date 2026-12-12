@@ -422,7 +422,12 @@ def align_minimap2(
     )
     plan = stage_thread_plan(job.threads, metal=aligner.gpu)
     plan.record()
-    setup = setup._replace(alignment_threads=str(plan.alignment))
+    mapper_threads = (
+        min(plan.alignment, job.alignment_threads)
+        if job.alignment_threads is not None
+        else plan.alignment
+    )
+    setup = setup._replace(alignment_threads=str(mapper_threads))
     gpu_bytes = aligner_gpu_bytes(aligner, setup.ref, read_count)
     # realign checked a chunked alignment's disk space, chunk by chunk.
     if not job.chunks and not upstream:
@@ -477,7 +482,13 @@ def align_minimap2(
     )
     aligner.announce()
     aligner.record()
-    align_cmd = [*aligner.argv(), "-ax", preset, "-t", str(plan.alignment)]
+    align_cmd = [
+        *aligner.argv(),
+        "-ax",
+        preset,
+        "-t",
+        setup.alignment_threads or setup.threads,
+    ]
     reads = "-" if upstream else setup.r1
     description = job.read_group_description
     if is_long_read(job):
@@ -543,6 +554,7 @@ def align_minimap2(
             exact_reads=job.exact_reads,
             before_write=before_write,
             input_bytes=regular_files_bytes(read_files) if upstream else input_bytes,
+            sort_total_threads=job.sort_threads is not None,
         )
     except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
         raise WGSExtractError(f"{aligner.binary} alignment failed: {e}") from e

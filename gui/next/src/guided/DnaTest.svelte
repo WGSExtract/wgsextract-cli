@@ -191,7 +191,7 @@
     const usable = usableFiles;
     untrack(() => {
       if (person && !files.some((file) => file.path === input)) {
-        setInput(!fileId && usable.length === 1 ? (usable[0].path ?? "") : "");
+        setInput(!fileId && usable.length === 1 ? (usable[0]?.path ?? "") : "");
       }
     });
   });

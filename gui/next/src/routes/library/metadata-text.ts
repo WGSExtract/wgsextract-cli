@@ -35,18 +35,19 @@ export function canBePrimary(file: GenomeFile): boolean {
 }
 
 export function primaryTargets(files: GenomeFile[]): GenomeFile[] {
-  const lead = files[0];
+  const [lead, mate] = files;
   if (!lead) return [];
-  if (files.length === 2 && lead.tag === "FASTQ" && files[1].tag === "FASTQ") {
-    return [lead, files[1]];
+  if (files.length === 2 && lead.tag === "FASTQ" && mate?.tag === "FASTQ") {
+    return [lead, mate];
   }
   return [lead];
 }
 
 export function canSetPrimary(files: GenomeFile[]): boolean {
   const targets = primaryTargets(files);
-  if (targets.length === 0 || !targets.every(canBePrimary)) return false;
-  if (targets.length === 1 && targets[0].tag === "FASTQ" && fastqMate(targets[0].name) === 2) {
+  const [first] = targets;
+  if (!first || !targets.every(canBePrimary)) return false;
+  if (targets.length === 1 && first.tag === "FASTQ" && fastqMate(first.name) === 2) {
     return false;
   }
   return targets.some((item) => !item.primary);

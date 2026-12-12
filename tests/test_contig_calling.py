@@ -870,3 +870,55 @@ def test_unknown_cram_index_does_not_skip_any_contigs(
         "chr20",
         "chr21",
     }
+
+
+@needs_htslib
+def test_2639_split_batches_streams_compressed_parts_without_buffering(
+    tmp_path: Path,
+) -> None:
+    """#2639: _split_batches must stream compressed .vcf.gz outputs per contig
+    with bounded memory instead of loading the entire batch into RAM."""
+    import tracemalloc
+
+    header = (
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr20,length=1000000>\n"
+        "##contig=<ID=chr21,length=1000000>\n"
+        "##contig=<ID=chr22,length=1000000>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+    )
+    batch_gz = tmp_path / "batch.vcf.gz"
+    # ~5 MiB decompressed across chr20 and chr22; chr21 intentionally empty.
+    per_contig = 40_000
+    with gzip.open(batch_gz, "wb", compresslevel=1) as stream:
+        stream.write(header.encode())
+        for contig in ("chr20", "chr22"):
+            for pos in range(1, per_contig + 1):
+                stream.write(
+                    f"{contig}\t{pos}\t.\tA\tG\t50\tPASS\t"
+                    "INFO=placeholder_payload_0123456789\n".encode()
+                )
+
+    batches = [{"chr20": 1_000_000, "chr21": 1_000_000, "chr22": 1_000_000}]
+    tracemalloc.start()
+    try:
+        parts = contig_calling._split_batches(
+            batches, [str(batch_gz)], tmp_path / "split"
+        )
+        _, peak_bytes = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert len(parts) == 3
+    assert all(p.endswith(".vcf.gz") for p in parts)
+    # Streaming peak must stay far below the ~5 MiB decompressed batch payload.
+    assert peak_bytes < 1_000_000
+    counts = [
+        len(
+            run_command(
+                ["bcftools", "view", "-H", part], capture_output=True
+            ).stdout.splitlines()
+        )
+        for part in parts
+    ]
+    assert counts == [per_contig, 0, per_contig]

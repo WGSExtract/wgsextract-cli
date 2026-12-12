@@ -87,7 +87,7 @@ export function historicYResultNotice(job: YResultJob, person?: Person, file?: G
   const reason = noYChromosome(source) ?? noYChromosome(person && sampleSex(person));
   if (reason) {
     return message("next.library.sex.notMeaningful", {
-      reason: reason[0].toLocaleLowerCase(activeLocale()) + reason.slice(1),
+      reason: reason.slice(0, 1).toLocaleLowerCase(activeLocale()) + reason.slice(1),
     });
   }
 }

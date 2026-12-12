@@ -1,19 +1,21 @@
 import { message } from "../locale.ts";
 import type { Recipe } from "./recipe-types.ts";
 
-const traits = [
-  ["height", "Height"],
-  ["cad", "Coronary artery disease"],
-  ["t2d", "Type 2 diabetes"],
-  ["ldl-cholesterol", "LDL cholesterol"],
-  ["triglycerides", "Triglycerides"],
-  ["stroke", "Stroke"],
-  ["breast-cancer", "Breast cancer"],
-  ["prostate-cancer", "Prostate cancer"],
-  ["lung-cancer", "Lung cancer"],
-  ["thyroid-cancer", "Thyroid cancer"],
-  ["bmi", "Body mass index"],
-].map(([value, label]) => ({ value, label }));
+const traits = (
+  [
+    ["height", "Height"],
+    ["cad", "Coronary artery disease"],
+    ["t2d", "Type 2 diabetes"],
+    ["ldl-cholesterol", "LDL cholesterol"],
+    ["triglycerides", "Triglycerides"],
+    ["stroke", "Stroke"],
+    ["breast-cancer", "Breast cancer"],
+    ["prostate-cancer", "Prostate cancer"],
+    ["lung-cancer", "Lung cancer"],
+    ["thyroid-cancer", "Thyroid cancer"],
+    ["bmi", "Body mass index"],
+  ] as const
+).map(([value, label]) => ({ value, label }));
 
 export const pgsRecipe: Recipe = {
   action: "Calculate scores",

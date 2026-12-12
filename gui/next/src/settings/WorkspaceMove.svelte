@@ -104,7 +104,8 @@
       location.reload();
     } catch (cause) {
       const message = cause instanceof DesktopResponseError ? cause.message : "";
-      error = Object.hasOwn(t.moveErrors, message) ? t.moveErrors[message] : message || t.moveError;
+      const moveError = Object.hasOwn(t.moveErrors, message) ? t.moveErrors[message] : undefined;
+      error = moveError ?? (message || t.moveError);
       moving = false;
     }
   }

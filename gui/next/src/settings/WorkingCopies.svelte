@@ -31,9 +31,10 @@
   const locked = $derived(disabled || loading || removing);
   const selectionSummary = $derived(
     selection
-      ? (new Intl.PluralRules(activeLocale()).select(selection.length) === "one"
-          ? labels.confirmCountOne
-          : labels.confirmCountMany
+      ? (
+          (new Intl.PluralRules(activeLocale()).select(selection.length) === "one"
+            ? labels.confirmCountOne
+            : labels.confirmCountMany) ?? ""
         )
           .replace("%{count}", formatNumber(selection.length))
           .replace("%{size}", bytes(selection.reduce((total, copy) => total + copy.bytes, 0)))
@@ -157,15 +158,14 @@
   </div>
   <p class="utility-caption">
     {labels.inventoryHelp}
-    {#if inventory}{idleText(labels.expiry, inventory.idleHours)}{/if}
+    {#if inventory && labels.expiry}{idleText(labels.expiry, inventory.idleHours)}{/if}
   </p>
   {#if outcome?.failed}<p role="alert">{labels.removeFailed}</p>{/if}
   {#if outcome?.kept}
     <p role="status">
-      {(new Intl.PluralRules(activeLocale()).select(outcome.kept) === "one" ? labels.keptOne : labels.keptMany).replace(
-        "%{count}",
-        formatNumber(outcome.kept)
-      )}
+      {(
+        (new Intl.PluralRules(activeLocale()).select(outcome.kept) === "one" ? labels.keptOne : labels.keptMany) ?? ""
+      ).replace("%{count}", formatNumber(outcome.kept))}
     </p>
   {:else if outcome && !outcome.failed}
     <p role="status">{labels.removed}</p>
@@ -182,7 +182,9 @@
         <li class="utility-field">
           <span>
             <strong><bdi>{copy.name}</bdi></strong>
-            <small>{bytes(copy.bytes)} · {labels.used.replace("%{date}", time(copy.last_used * 1000, true))}</small>
+            <small>
+              {bytes(copy.bytes)} · {(labels.used ?? "").replace("%{date}", time(copy.last_used * 1000, true))}
+            </small>
           </span>
           <div class="utility-spread">
             <span>
@@ -217,7 +219,7 @@
 >
   <header><h2 id="copy-confirm-title">{labels.confirmTitle}</h2></header>
   <div class="library-dialog-body" id="copy-confirm-help">
-    {#if selection?.length === 1}<p><strong><bdi>{selection[0].name}</bdi></strong></p>{/if}
+    {#if selection?.length === 1 && selection[0]}<p><strong><bdi>{selection[0].name}</bdi></strong></p>{/if}
     <p>{selectionSummary}</p>
     <p>{labels.confirmHelp}</p>
   </div>

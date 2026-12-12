@@ -22,7 +22,7 @@ export function libraryPedigree(people: readonly Person[], selected: readonly Pi
         ? child.name.toLowerCase() === target && active.filter(({ name }) => name.toLowerCase() === target).length === 1
         : self.length === 1 && self[0]?.id === child.id;
     });
-    return matches.length === 1 ? position(matches[0].id) : 0;
+    return matches.length === 1 && matches[0] ? position(matches[0].id) : 0;
   };
   return selected.flatMap(({ person, file }, index) => {
     if (!person || !file) return [];

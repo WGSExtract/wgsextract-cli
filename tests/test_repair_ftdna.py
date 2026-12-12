@@ -285,14 +285,14 @@ def test_1093_repair_vcf_keeps_its_bcf_working_copy_off_system_temp(
         )
     assert result["status"] == "ok", result["error"]
     assert _filters(out) == ["101 PASS 7 1", "105 LowQual 2 1"]
-    relative = [
-        path.relative_to(selected.resolve())
+    # Streaming BCF directly from bcftools view writes no temporary VCF copy
+    # and keeps every scratch write under the configured temp or output dir.
+    assert not any(path.suffix == ".vcf" for path in written), sorted(map(str, written))
+    assert all(
+        path.is_relative_to(selected.resolve())
+        or path.is_relative_to(out.parent.resolve())
         for path in written
-        if path.is_relative_to(selected.resolve())
-    ]
-    assert any(path.suffix == ".vcf" and len(path.parts) > 1 for path in relative), (
-        sorted(map(str, written))
-    )
+    ), sorted(map(str, written))
     assert not any(p.name.startswith(".wgse") for p in out.parent.iterdir())
     assert list(scratch.iterdir()) == []
 
