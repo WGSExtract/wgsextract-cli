@@ -1,9 +1,13 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -13,10 +17,15 @@ import (
 	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 )
 
-const maxJobWaitSeconds = 600.0
+const (
+	maxJobWaitSeconds            = 600.0
+	nextLogPreviewTail           = 200
+	nextLogPreviewMaxBytes int64 = 262144
+)
 
 var (
 	v1JobCancelRe    = regexp.MustCompile(`^/v1/jobs/([A-Za-z0-9-]+)/cancel$`)
@@ -26,19 +35,24 @@ var (
 	v1JobHistoryIDRe = regexp.MustCompile(`^/v1/job-history/([A-Za-z0-9-]+)$`)
 )
 
-func (s *Server) sseOptions() jobs.SSEOptions {
+func (s *Server) sseOptions(redactRemote bool) jobs.SSEOptions {
 	return jobs.SSEOptions{
 		Keepalive:    s.cfg.SSEKeepalive,
 		WriteTimeout: s.cfg.SSEWriteTimeout,
+		RedactRemote: redactRemote,
 	}
 }
 
-func (s *Server) sseContext(r *http.Request) (context.Context, context.CancelFunc) {
+func (s *Server) sseContext(r *http.Request, ws workspaceSnapshot) (context.Context, context.CancelFunc) {
 	// Derive from r.Context() (which carries client disconnect + remote session revocation)
-	// and link s.serverCtx so graceful server shutdown closes open SSE streams immediately.
-	// Never acquires s.workspaceMu (#2648).
+	// and link ws.ctx (which carries workspace switch cancellation AND server shutdown).
+	// Never holds s.workspaceMu (#2648).
 	ctx, cancel := context.WithCancel(r.Context())
-	stop := context.AfterFunc(s.serverCtx, cancel)
+	parent := ws.ctx
+	if parent == nil {
+		parent = s.serverCtx
+	}
+	stop := context.AfterFunc(parent, cancel)
 	return ctx, func() {
 		stop()
 		cancel()
@@ -110,37 +124,38 @@ func parseLastEventID(r *http.Request) int64 {
 	return v
 }
 
-// handleNativeV1Jobs serves /v1/jobs* and /v1/job-history* directly from the native Go
-// JobManager when configured. Returns true if the route was handled.
+// handleNativeV1Jobs serves supported /v1/jobs* and /v1/job-history* operations directly from
+// the workspace's native Go JobManager when configured. Returns false for any route, method,
+// or query combination not implemented natively (such as POST /v1/jobs/analysis-batch or
+// GET /v1/jobs?source=...) so existing handlers and upstream proxying stay intact.
 func (s *Server) handleNativeV1Jobs(w http.ResponseWriter, r *http.Request, _ requestAuthInfo) bool {
-	mgr := s.cfg.NativeJobManager
+	ws := s.snapshotWorkspace()
+	mgr := ws.nativeJobs
 	if mgr == nil {
 		return false
 	}
 	pathname := r.URL.Path
 	method := r.Method
 
-	// Global job SSE stream: MUST be checked before v1JobIDRe since "events" matches [A-Za-z0-9-]+.
+	// Global job SSE stream: checked before v1JobIDRe since "events" matches [A-Za-z0-9-]+.
 	if pathname == "/v1/jobs/events" {
 		if method != http.MethodGet {
-			writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "No matching desktop job route.", Code: "not_found"}, true)
-			return true
+			return false
 		}
 		if hasRequestBody(r) {
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "This route does not accept a request body.", Code: "bad_length"}, true)
 			return true
 		}
-		sseCtx, cancel := s.sseContext(r)
+		sseCtx, cancel := s.sseContext(r, ws)
 		defer cancel()
 		sub := mgr.SubscribeGlobal(true)
-		_ = jobs.WriteGlobalSSE(sseCtx, w, sub, s.sseOptions())
+		_ = jobs.WriteGlobalSSE(sseCtx, w, sub, s.sseOptions(false))
 		return true
 	}
 
 	if pathname == "/v1/jobs" {
-		if method != http.MethodGet {
-			writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "No matching desktop job route.", Code: "not_found"}, true)
-			return true
+		if method != http.MethodGet || r.URL.Query().Has("source") {
+			return false
 		}
 		if hasRequestBody(r) {
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "This route does not accept a request body.", Code: "bad_length"}, true)
@@ -162,8 +177,7 @@ func (s *Server) handleNativeV1Jobs(w http.ResponseWriter, r *http.Request, _ re
 
 	if m := v1JobCancelRe.FindStringSubmatch(pathname); m != nil {
 		if method != http.MethodPost {
-			writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "No matching desktop job route.", Code: "not_found"}, true)
-			return true
+			return false
 		}
 		// Drain optional empty or JSON-object body cleanly.
 		raw, err := io.ReadAll(io.LimitReader(r.Body, s.cfg.MaxBodyBytes+1))
@@ -196,8 +210,7 @@ func (s *Server) handleNativeV1Jobs(w http.ResponseWriter, r *http.Request, _ re
 
 	if m := v1JobEventsIDRe.FindStringSubmatch(pathname); m != nil {
 		if method != http.MethodGet {
-			writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "No matching desktop job route.", Code: "not_found"}, true)
-			return true
+			return false
 		}
 		if hasRequestBody(r) {
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "This route does not accept a request body.", Code: "bad_length"}, true)
@@ -208,26 +221,32 @@ func (s *Server) handleNativeV1Jobs(w http.ResponseWriter, r *http.Request, _ re
 			writeJobsError(w, err, true)
 			return true
 		}
-		sseCtx, cancel := s.sseContext(r)
+		sseCtx, cancel := s.sseContext(r, ws)
 		defer cancel()
-		_ = jobs.WriteJobSSE(sseCtx, w, sub, s.sseOptions())
+		_ = jobs.WriteJobSSE(sseCtx, w, sub, s.sseOptions(false))
 		return true
 	}
 
 	if m := v1JobLogIDRe.FindStringSubmatch(pathname); m != nil {
 		if method != http.MethodGet && method != http.MethodHead {
-			writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "No matching desktop job route.", Code: "not_found"}, true)
-			return true
+			return false
 		}
 		if hasRequestBody(r) {
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "This route does not accept a request body.", Code: "bad_length"}, true)
 			return true
 		}
-		s.serveNativeJobLog(w, r, m[1], true)
+		s.serveNativeV1JobLog(w, r, mgr, m[1])
 		return true
 	}
 
 	if m := v1JobIDRe.FindStringSubmatch(pathname); m != nil {
+		// Never intercept reserved sub-routes such as POST /v1/jobs/analysis-batch.
+		if m[1] == "analysis-batch" || m[1] == "events" {
+			return false
+		}
+		if method != http.MethodGet && method != http.MethodDelete {
+			return false
+		}
 		if hasRequestBody(r) {
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "This route does not accept a request body.", Code: "bad_length"}, true)
 			return true
@@ -244,7 +263,9 @@ func (s *Server) handleNativeV1Jobs(w http.ResponseWriter, r *http.Request, _ re
 				err  error
 			)
 			if waitDur > 0 {
-				snap, err = mgr.Wait(r.Context(), m[1], waitDur)
+				waitCtx, cancel := s.sseContext(r, ws)
+				defer cancel()
+				snap, err = mgr.Wait(waitCtx, m[1], waitDur)
 			} else {
 				snap, err = mgr.Get(m[1])
 			}
@@ -274,9 +295,6 @@ func (s *Server) handleNativeV1Jobs(w http.ResponseWriter, r *http.Request, _ re
 			writeJSON(w, status, snap.View(jobs.ViewOptions{
 				Full: queryFlag(r, "full"),
 			}))
-			return true
-		default:
-			writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "No matching desktop job route.", Code: "not_found"}, true)
 			return true
 		}
 	}
@@ -375,10 +393,12 @@ func (s *Server) handleNativeV1Jobs(w http.ResponseWriter, r *http.Request, _ re
 	return false
 }
 
-// handleNativeNextJobs serves /api/next/jobs* directly from the native Go JobManager when
-// configured, enforcing desktop vs redacted remote serialization and session-revocation SSE cleanup.
+// handleNativeNextJobs serves /api/next/jobs* directly from the workspace's native Go JobManager
+// when configured, enforcing explicit remote field allowlists across list, detail, and both
+// live and replayed SSE streams, plus workspace-bound cancellation and bounded Next log previews.
 func (s *Server) handleNativeNextJobs(w http.ResponseWriter, r *http.Request, info requestAuthInfo) bool {
-	mgr := s.cfg.NativeJobManager
+	ws := s.snapshotWorkspace()
+	mgr := ws.nativeJobs
 	if mgr == nil {
 		return false
 	}
@@ -387,27 +407,31 @@ func (s *Server) handleNativeNextJobs(w http.ResponseWriter, r *http.Request, in
 	local := info.desktopAuthenticated && auth.IsLocalDesktopRequest(r, info.listenPort)
 
 	if pathname == "/api/next/jobs" {
-		if method != http.MethodGet {
-			writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "Not found.", Code: "not_found"}, false)
-			return true
+		if method != http.MethodGet || r.URL.Query().Has("source") {
+			return false
 		}
 		status := r.URL.Query().Get("status")
-		writeJSON(w, http.StatusOK, map[string]any{
-			"jobs": mgr.Details(status, local),
-		})
+		if local {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"jobs": mgr.Details(status, true),
+			})
+		} else {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"jobs": mgr.RemoteDetails(status),
+			})
+		}
 		return true
 	}
 
 	// Global SSE stream: check BEFORE nextJobActionRe since "events" matches [A-Za-z0-9-]+.
 	if pathname == "/api/next/jobs/events" {
 		if method != http.MethodGet {
-			writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "Not found.", Code: "not_found"}, false)
-			return true
+			return false
 		}
-		sseCtx, cancel := s.sseContext(r)
+		sseCtx, cancel := s.sseContext(r, ws)
 		defer cancel()
 		sub := mgr.SubscribeGlobal(true)
-		_ = jobs.WriteGlobalSSE(sseCtx, w, sub, s.sseOptions())
+		_ = jobs.WriteGlobalSSE(sseCtx, w, sub, s.sseOptions(!local))
 		return true
 	}
 
@@ -416,6 +440,9 @@ func (s *Server) handleNativeNextJobs(w http.ResponseWriter, r *http.Request, in
 		return false
 	}
 	jobID, action := am[1], am[2]
+	if jobID == "analysis-batch" {
+		return false
+	}
 
 	switch action {
 	case "":
@@ -441,8 +468,7 @@ func (s *Server) handleNativeNextJobs(w http.ResponseWriter, r *http.Request, in
 			return true
 		}
 		if method != http.MethodGet {
-			writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "Not found.", Code: "not_found"}, false)
-			return true
+			return false
 		}
 		snap, err := mgr.Get(jobID)
 		if err != nil {
@@ -464,29 +490,27 @@ func (s *Server) handleNativeNextJobs(w http.ResponseWriter, r *http.Request, in
 
 	case "events":
 		if method != http.MethodGet {
-			writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "Not found.", Code: "not_found"}, false)
-			return true
+			return false
 		}
 		sub, err := mgr.SubscribeJob(jobID, parseLastEventID(r))
 		if err != nil {
 			writeJobsError(w, err, false)
 			return true
 		}
-		sseCtx, cancel := s.sseContext(r)
+		sseCtx, cancel := s.sseContext(r, ws)
 		defer cancel()
-		_ = jobs.WriteJobSSE(sseCtx, w, sub, s.sseOptions())
+		_ = jobs.WriteJobSSE(sseCtx, w, sub, s.sseOptions(!local))
 		return true
 
 	case "log":
 		if method != http.MethodGet {
-			writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "Not found.", Code: "not_found"}, false)
-			return true
+			return false
 		}
 		if !local {
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: "Job logs are only available on this computer.", Code: "desktop_only"}, false)
 			return true
 		}
-		s.serveNativeJobLog(w, r, jobID, false)
+		s.serveNativeNextLogPreview(w, ws, mgr, jobID)
 		return true
 
 	default:
@@ -495,40 +519,125 @@ func (s *Server) handleNativeNextJobs(w http.ResponseWriter, r *http.Request, in
 	}
 }
 
-func (s *Server) serveNativeJobLog(w http.ResponseWriter, r *http.Request, jobID string, jobServerReq bool) {
-	mgr := s.cfg.NativeJobManager
+func (s *Server) serveNativeNextLogPreview(w http.ResponseWriter, ws workspaceSnapshot, mgr *jobs.Manager, jobID string) {
+	ticket := s.logTicket(jobID, s.logTicketScope(ws))
+	headerSent := false
+	err := mgr.StreamLog(jobID, nextLogPreviewTail, nextLogPreviewMaxBytes, func(truncated bool) {
+		headerSent = true
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-WGSE-Full-Log", "/next-job-log/"+jobID+"/"+ticket)
+		if truncated {
+			w.Header().Set("X-WGSE-Log-Truncated", "1")
+		} else {
+			w.Header().Set("X-WGSE-Log-Truncated", "0")
+		}
+		w.WriteHeader(http.StatusOK)
+	}, w)
+	if err != nil && !headerSent {
+		writeJobsError(w, err, false)
+	}
+}
+
+func (s *Server) streamNativeFullLogDownload(w http.ResponseWriter, mgr *jobs.Manager, jobID string) {
+	headerSent := false
+	err := mgr.StreamLog(jobID, 0, 0, func(truncated bool) {
+		headerSent = true
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Disposition", `attachment; filename="`+jobID+`.log"`)
+		if truncated {
+			w.Header().Set("X-WGSE-Log-Truncated", "1")
+		} else {
+			w.Header().Set("X-WGSE-Log-Truncated", "0")
+		}
+		w.WriteHeader(http.StatusOK)
+	}, w)
+	if err != nil && !headerSent {
+		writeJobsError(w, err, false)
+	}
+}
+
+func (s *Server) serveNativeV1JobLog(w http.ResponseWriter, r *http.Request, mgr *jobs.Manager, jobID string) {
+	q := r.URL.Query()
+	if q.Has("raw") || r.Method == http.MethodHead {
+		if len(q) != 1 || len(q["raw"]) != 1 || q["raw"][0] != "1" {
+			writeHTTPError(w, &auth.HTTPError{
+				Status:  http.StatusBadRequest,
+				Code:    "usage",
+				Message: "Raw log requests accept only raw=1.",
+			}, true)
+			return
+		}
+		s.serveNativeRawLog(w, r, mgr, jobID)
+		return
+	}
+
 	tail := 200
-	if rawTail := r.URL.Query().Get("tail"); rawTail != "" {
+	if rawTail := q.Get("tail"); rawTail != "" {
 		v, err := strconv.Atoi(rawTail)
 		if err != nil || v < 0 {
-			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Code: "usage", Message: "tail and max_bytes must be nonnegative integers."}, jobServerReq)
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Code: "usage", Message: "tail and max_bytes must be nonnegative integers."}, true)
 			return
 		}
 		tail = v
 	}
 	var maxBytes int64
-	if rawMax := r.URL.Query().Get("max_bytes"); rawMax != "" {
+	if rawMax := q.Get("max_bytes"); rawMax != "" {
 		v, err := strconv.ParseInt(rawMax, 10, 64)
 		if err != nil || v < 0 {
-			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Code: "usage", Message: "tail and max_bytes must be nonnegative integers."}, jobServerReq)
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Code: "usage", Message: "tail and max_bytes must be nonnegative integers."}, true)
 			return
 		}
 		maxBytes = v
 	}
-	data, truncated, err := mgr.ReadLog(jobID, tail, maxBytes)
+
+	headerSent := false
+	err := mgr.StreamLog(jobID, tail, maxBytes, func(truncated bool) {
+		headerSent = true
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		if truncated {
+			w.Header().Set("X-WGSE-Log-Truncated", "1")
+		} else {
+			w.Header().Set("X-WGSE-Log-Truncated", "0")
+		}
+		w.WriteHeader(http.StatusOK)
+	}, w)
+	if err != nil && !headerSent {
+		writeJobsError(w, err, true)
+	}
+}
+
+func (s *Server) serveNativeRawLog(w http.ResponseWriter, r *http.Request, mgr *jobs.Manager, jobID string) {
+	f, _, err := mgr.OpenLogFile(jobID)
 	if err != nil {
-		writeJobsError(w, err, jobServerReq)
+		writeJobsError(w, err, true)
 		return
 	}
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	if truncated {
-		w.Header().Set("X-WGSE-Log-Truncated", "1")
+	var (
+		version string
+		content io.ReadSeeker
+	)
+	if f == nil {
+		version = "(0, 0, 0, 0)"
+		content = bytes.NewReader(nil)
 	} else {
-		w.Header().Set("X-WGSE-Log-Truncated", "0")
+		defer f.Close()
+		meta, merr := confined.FileHandleMeta(f)
+		if merr != nil {
+			writeJobsError(w, merr, true)
+			return
+		}
+		version = fmt.Sprintf("(%d, %d, %d, %d)", meta.Dev, meta.Ino, meta.Size, meta.MtimeNs)
+		content = f
 	}
-	w.WriteHeader(http.StatusOK)
-	if r.Method != http.MethodHead && len(data) > 0 {
-		_, _ = w.Write(data)
-	}
+	sum := sha256.Sum256([]byte(version))
+	etag := `"` + hex.EncodeToString(sum[:]) + `"`
+
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Accept-Ranges", "bytes")
+	w.Header().Set("ETag", etag)
+	http.ServeContent(w, r, jobID+".log", time.Time{}, content)
 }

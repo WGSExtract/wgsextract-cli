@@ -442,12 +442,12 @@ func TestStartupRecoveryMarksOrphanedRunningAndQueuedAsFailed(t *testing.T) {
 		t.Fatalf("RecoveredIDs = %v, want [%s %s]", recovered, orphanRunning.ID, orphanQueued.ID)
 	}
 
-	// Verify orphaned running -> failed with server_restarted + failure advice "interrupted" + log note.
+	// Verify orphaned running -> interrupted with server_restarted + failure advice "interrupted" + log note.
 	s1, err := mgr.Get(orphanRunning.ID)
 	if err != nil {
 		t.Fatalf("Get orphanRunning: %v", err)
 	}
-	if s1.Status() != StatusFailed || s1.Error() == nil || s1.Error().Code == nil || *s1.Error().Code != "server_restarted" {
+	if s1.Status() != StatusInterrupted || s1.Error() == nil || s1.Error().Code == nil || *s1.Error().Code != "server_restarted" {
 		t.Fatalf("unexpected recovered running job: status=%s err=%+v", s1.Status(), s1.Error())
 	}
 	v1 := s1.View(ViewOptions{})
@@ -459,12 +459,12 @@ func TestStartupRecoveryMarksOrphanedRunningAndQueuedAsFailed(t *testing.T) {
 		t.Fatalf("expected recovery closing note in log, got %q err=%v", string(logBytes), err)
 	}
 
-	// Verify bam/remove-source got its specialized recovery message.
+	// Verify bam/remove-source got its specialized recovery message and interrupted status.
 	s2, err := mgr.Get(orphanQueued.ID)
 	if err != nil {
 		t.Fatalf("Get orphanQueued: %v", err)
 	}
-	if s2.Status() != StatusFailed || s2.Error() == nil || !strings.Contains(s2.Error().Message, "Source removal was interrupted") {
+	if s2.Status() != StatusInterrupted || s2.Error() == nil || !strings.Contains(s2.Error().Message, "Source removal was interrupted") {
 		t.Fatalf("unexpected recovered remove-source job: status=%s err=%+v", s2.Status(), s2.Error())
 	}
 

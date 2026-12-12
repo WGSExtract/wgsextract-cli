@@ -4,19 +4,21 @@ package jobs
 
 import (
 	"errors"
+	"os"
 	"syscall"
 )
 
-func isPIDAlive(pid int) (alive bool, known bool) {
-	if pid <= 0 {
-		return false, true
+func tryKernelLock(f *os.File) (bool, error) {
+	err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	if err == nil {
+		return true, nil
 	}
-	err := syscall.Kill(pid, 0)
-	if err == nil || errors.Is(err, syscall.EPERM) {
-		return true, true
+	if errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EACCES) {
+		return false, nil
 	}
-	if errors.Is(err, syscall.ESRCH) {
-		return false, true
-	}
-	return false, false
+	return false, err
+}
+
+func unlockKernelLock(f *os.File) error {
+	return syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 }

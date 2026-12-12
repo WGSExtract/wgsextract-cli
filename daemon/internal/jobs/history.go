@@ -4,7 +4,6 @@ import (
 	"errors"
 	"net/http"
 	"os"
-	"path/filepath"
 	"regexp"
 	"runtime"
 	"sort"
@@ -77,24 +76,29 @@ func normalizeHistoryPolicy(p HistoryPolicy) HistoryPolicy {
 }
 
 type historyEntry struct {
-	id          string
-	status      Status
-	summary     JobSummary
-	detailFull  JobDetail
-	detailPlain JobDetail
-	finished    string
-	recordMtime int64
-	recordBytes int64
-	logBytes    int64
-	keepRecord  bool
+	id           string
+	status       Status
+	summary      JobSummary
+	detailFull   JobDetail
+	detailPlain  JobDetail
+	detailRemote JobDetail
+	finished     string
+	recordMtime  int64
+	recordBytes  int64
+	logBytes     int64
+	keepRecord   bool
 }
 
-// HistoryStore manages durable 0600 job records in <stateDir>/jobs/ and a derived in-memory
-// summary/detail/usage index rebuilt on startup (zero CGO).
+// HistoryStore manages durable 0600 job records in <stateDir>/jobs/ through a pinned
+// confined *os.Root directory handle and a derived in-memory summary/detail/usage index
+// rebuilt on startup (zero CGO).
 type HistoryStore struct {
-	directory string
-	policy    HistoryPolicy
-	now       func() time.Time
+	directory   string
+	root        *os.Root
+	policy      HistoryPolicy
+	allowed     []string
+	maxLogBytes int64
+	now         func() time.Time
 
 	mu             sync.Mutex
 	entries        map[string]*historyEntry
@@ -104,14 +108,22 @@ type HistoryStore struct {
 	recoveredIDs   []string
 }
 
-// NewHistoryStore initializes the persistent jobs directory (0700), cleans retired sidecars,
-// recovers any orphaned queued/running records as failed cleanly, and rebuilds the index.
+// NewHistoryStore initializes the persistent jobs directory (0700, refusing symlinks),
+// cleans retired sidecars, recovers any orphaned queued/running records as interrupted,
+// and rebuilds the index.
 func NewHistoryStore(directory string, policy HistoryPolicy, nowFn func() time.Time) (*HistoryStore, error) {
+	return newHistoryStore(directory, policy, nil, DefaultMaxLogBytes, nowFn)
+}
+
+func newHistoryStore(directory string, policy HistoryPolicy, allowed []string, maxLogBytes int64, nowFn func() time.Time) (*HistoryStore, error) {
 	if directory == "" {
 		return nil, errors.New("history directory is empty")
 	}
 	if nowFn == nil {
 		nowFn = time.Now
+	}
+	if maxLogBytes <= 0 {
+		maxLogBytes = DefaultMaxLogBytes
 	}
 	if policy.MinJobs == 0 && policy.MaxBytes == 0 {
 		policy = HistoryPolicy{
@@ -122,18 +134,23 @@ func NewHistoryStore(directory string, policy HistoryPolicy, nowFn func() time.T
 		policy = normalizeHistoryPolicy(policy)
 	}
 
-	if err := os.MkdirAll(directory, privateDirMode); err != nil {
+	root, err := openConfinedJobsRoot(directory)
+	if err != nil {
 		return nil, err
 	}
-	if runtime.GOOS != "windows" {
-		if err := os.Chmod(directory, privateDirMode); err != nil {
-			return nil, err
-		}
+
+	var allowedCopy []string
+	if allowed != nil {
+		allowedCopy = make([]string, len(allowed))
+		copy(allowedCopy, allowed)
 	}
 
 	h := &HistoryStore{
 		directory:      directory,
+		root:           root,
 		policy:         policy,
+		allowed:        allowedCopy,
+		maxLogBytes:    maxLogBytes,
 		now:            nowFn,
 		entries:        make(map[string]*historyEntry),
 		rerunOrigins:   make(map[string]struct{}),
@@ -141,9 +158,18 @@ func NewHistoryStore(directory string, policy HistoryPolicy, nowFn func() time.T
 	}
 
 	if err := h.recoverAndIndex(); err != nil {
+		_ = root.Close()
 		return nil, err
 	}
 	return h, nil
+}
+
+// Close releases the pinned jobs directory handle.
+func (h *HistoryStore) Close() error {
+	if h == nil || h.root == nil {
+		return nil
+	}
+	return h.root.Close()
 }
 
 // Directory returns the backing jobs directory path.
@@ -151,7 +177,12 @@ func (h *HistoryStore) Directory() string {
 	return h.directory
 }
 
-// RecoveredIDs returns the IDs of orphaned queued/running records marked failed on startup.
+// Root returns the pinned confined *os.Root handle for the jobs directory.
+func (h *HistoryStore) Root() *os.Root {
+	return h.root
+}
+
+// RecoveredIDs returns the IDs of orphaned queued/running records recovered as interrupted on startup.
 func (h *HistoryStore) RecoveredIDs() []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -159,7 +190,12 @@ func (h *HistoryStore) RecoveredIDs() []string {
 }
 
 func (h *HistoryStore) recoverAndIndex() error {
-	dirEntries, err := os.ReadDir(h.directory)
+	dirFile, err := h.root.Open(".")
+	if err != nil {
+		return err
+	}
+	dirEntries, err := dirFile.ReadDir(-1)
+	_ = dirFile.Close()
 	if err != nil {
 		return err
 	}
@@ -171,12 +207,13 @@ func (h *HistoryStore) recoverAndIndex() error {
 			continue
 		}
 		jobID := strings.TrimSuffix(name, ".json.retired")
-		if jobIDPattern.MatchString(jobID) {
+		if jobIDPattern.MatchString(jobID) && len(jobID) <= MaxJobIDLength {
 			h.cleanupRetiredJobLocked(jobID)
 		}
 	}
 
-	// Phase 2: load durable *.json records, recovering orphaned active jobs cleanly.
+	// Phase 2: load durable *.json records, recovering orphaned active jobs as interrupted
+	// (preserving retention protection matching src/wgsextract_cli/server/job_history.py).
 	now := h.now().UTC()
 	for _, de := range dirEntries {
 		name := de.Name()
@@ -184,11 +221,10 @@ func (h *HistoryStore) recoverAndIndex() error {
 			continue
 		}
 		jobID := strings.TrimSuffix(name, ".json")
-		if !jobIDPattern.MatchString(jobID) {
+		if !jobIDPattern.MatchString(jobID) || len(jobID) > MaxJobIDLength {
 			continue
 		}
-		fullPath := filepath.Join(h.directory, name)
-		rec, rerr := ReadRecord(fullPath)
+		rec, rerr := readRecordInRoot(h.root, name)
 		if rerr != nil || rec == nil || rec.ID != jobID {
 			continue
 		}
@@ -196,7 +232,7 @@ func (h *HistoryStore) recoverAndIndex() error {
 			h.rerunOrigins[*rec.RerunOf] = struct{}{}
 		}
 		if !rec.Done() {
-			rec.Status = StatusFailed
+			rec.Status = StatusInterrupted
 			if rec.Finished == nil || *rec.Finished == "" {
 				ts := JobTimestamp(now)
 				rec.Finished = &ts
@@ -207,16 +243,17 @@ func (h *HistoryStore) recoverAndIndex() error {
 				msg = "Source removal was interrupted. Check the original path and the recovery folder before trying again."
 			}
 			rec.Error = &JobError{
-				Kind:    "failure",
+				Kind:    "cancelled",
 				Code:    &code,
 				Message: msg,
 			}
-			AppendCompletionNotes(filepath.Join(h.directory, rec.ID+".log"), rec, now)
-			if serr := SaveRecord(h.directory, rec); serr != nil {
+			AppendCompletionNotesInRoot(h.root, rec, now, h.maxLogBytes)
+			if serr := saveRecordInRoot(h.root, rec); serr != nil {
 				return serr
 			}
 			h.recoveredIDs = append(h.recoveredIDs, rec.ID)
 		}
+		rec.PrepareReferenceIdentity(h.allowed)
 		h.indexLocked(rec)
 	}
 	sort.Strings(h.recoveredIDs)
@@ -229,22 +266,21 @@ func (h *HistoryStore) recoverAndIndex() error {
 	return nil
 }
 
-// SaveAdmitted validates any rerun origin and persists a newly admitted job atomically.
+// SaveAdmitted prepares guarded metadata, validates any rerun origin, and persists a newly admitted job atomically.
 func (h *HistoryStore) SaveAdmitted(rec *JobRecord) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
+	rec.PrepareReferenceIdentity(h.allowed)
 	if rec.RerunOf != nil && *rec.RerunOf != "" {
 		origin := *rec.RerunOf
-		if !jobIDPattern.MatchString(origin) {
+		if !jobIDPattern.MatchString(origin) || len(origin) > MaxJobIDLength {
 			return &RequestError{Status: http.StatusNotFound, Code: "unknown_job", Message: "The previous job is no longer saved."}
 		}
-		originPath := filepath.Join(h.directory, origin+".json")
-		info, err := os.Lstat(originPath)
-		if err != nil || !info.Mode().IsRegular() {
+		if regularFileStatInRoot(h.root, origin+".json") == nil {
 			return &RequestError{Status: http.StatusNotFound, Code: "unknown_job", Message: "The previous job is no longer saved."}
 		}
-		if err := SaveRecord(h.directory, rec); err != nil {
+		if err := saveRecordInRoot(h.root, rec); err != nil {
 			return err
 		}
 		h.rerunOrigins[origin] = struct{}{}
@@ -253,12 +289,25 @@ func (h *HistoryStore) SaveAdmitted(rec *JobRecord) error {
 		}
 		return nil
 	}
-	return SaveRecord(h.directory, rec)
+	return saveRecordInRoot(h.root, rec)
+}
+
+// RemoveUnadmittedRecord removes a newly admitted record if admission rolls back before publication.
+func (h *HistoryStore) RemoveUnadmittedRecord(jobID string) {
+	validID, err := ValidateJobID(jobID)
+	if err != nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	_ = removeInRootIfExists(h.root, validID+".json")
+	_ = removeInRootIfExists(h.root, validID+".rerun")
 }
 
 // Save persists rec atomically to disk and updates the in-memory index.
 func (h *HistoryStore) Save(rec *JobRecord) error {
-	if err := SaveRecord(h.directory, rec); err != nil {
+	rec.PrepareReferenceIdentity(h.allowed)
+	if err := saveRecordInRoot(h.root, rec); err != nil {
 		return err
 	}
 	h.mu.Lock()
@@ -274,35 +323,25 @@ func (h *HistoryStore) Get(jobID string) (*JobRecord, error) {
 	if err != nil {
 		return nil, err
 	}
-	rec, err := ReadRecord(filepath.Join(h.directory, validID+".json"))
+	rec, err := readRecordInRoot(h.root, validID+".json")
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
 		}
 		return nil, err
 	}
+	rec.PrepareReferenceIdentity(h.allowed)
 	return rec, nil
 }
 
 // CheckSavedID rejects job IDs that already have a durable record (even a dangling symlink)
 // or pending sidecar cleanup, matching JobHistory.check_saved_id().
 func (h *HistoryStore) CheckSavedID(jobID string) error {
-	if _, err := ValidateJobID(jobID); err != nil {
-		return err
-	}
-	dirAbs, err := filepath.Abs(h.directory)
+	validID, err := ValidateJobID(jobID)
 	if err != nil {
 		return err
 	}
-	recAbs, err := filepath.Abs(filepath.Join(dirAbs, jobID+".json"))
-	if err != nil {
-		return err
-	}
-	prefix := strings.TrimRight(dirAbs, string(os.PathSeparator)) + string(os.PathSeparator)
-	if !strings.HasPrefix(recAbs, prefix) {
-		return &RequestError{Status: http.StatusBadRequest, Code: "invalid_job_id", Message: "Job ID is outside the job store."}
-	}
-	if _, lerr := os.Lstat(recAbs); lerr == nil {
+	if _, lerr := h.root.Lstat(validID + ".json"); lerr == nil {
 		return &RequestError{Status: http.StatusConflict, Code: "job_id_in_use", Message: "Job ID is already in use."}
 	} else if !errors.Is(lerr, os.ErrNotExist) {
 		return lerr
@@ -376,6 +415,26 @@ func (h *HistoryStore) Details(status string, includeInputs bool) []JobDetail {
 	return out
 }
 
+// RemoteDetails returns indexed strictly allowlisted remote job details filtered by optional status.
+func (h *HistoryStore) RemoteDetails(status string) []JobDetail {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make([]JobDetail, 0, len(h.entries))
+	for _, entry := range h.entries {
+		if status != "" && string(entry.status) != status {
+			continue
+		}
+		out = append(out, cloneJobDetail(entry.detailRemote))
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Created != out[j].Created {
+			return out[i].Created < out[j].Created
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
 // Usage reports saved job count, total bytes (records + sidecars + logs), and retention policy.
 func (h *HistoryStore) Usage() JobHistoryUsage {
 	h.mu.Lock()
@@ -425,9 +484,9 @@ func (h *HistoryStore) Remove(jobIDs []string) ([]string, error) {
 	}
 
 	type target struct {
-		id        string
-		record    string
-		hasRecord bool
+		id         string
+		recordName string
+		hasRecord  bool
 	}
 	targets := make([]target, 0, len(candidates))
 	for _, id := range candidates {
@@ -435,16 +494,16 @@ func (h *HistoryStore) Remove(jobIDs []string) ([]string, error) {
 		if entry != nil && !entry.status.IsFinished() {
 			continue
 		}
-		recPath := filepath.Join(h.directory, id+".json")
-		hasRecord := regularFileStat(recPath) != nil
+		recName := id + ".json"
+		hasRecord := regularFileStatInRoot(h.root, recName) != nil
 		if entry == nil && hasRecord {
-			saved, rerr := ReadRecord(recPath)
+			saved, rerr := readRecordInRoot(h.root, recName)
 			if rerr != nil || saved == nil || saved.ID != id || !saved.Done() {
 				continue
 			}
 		}
 		if hasRecord || entry != nil {
-			targets = append(targets, target{id: id, record: recPath, hasRecord: hasRecord})
+			targets = append(targets, target{id: id, recordName: recName, hasRecord: hasRecord})
 		}
 	}
 	if len(targets) == 0 {
@@ -452,13 +511,13 @@ func (h *HistoryStore) Remove(jobIDs []string) ([]string, error) {
 	}
 
 	type retiredPair struct {
-		record  string
-		retired string
+		recordName  string
+		retiredName string
 	}
 	retired := make([]retiredPair, 0, len(targets))
 	rollback := func() {
 		for i := len(retired) - 1; i >= 0; i-- {
-			_ = os.Rename(retired[i].retired, retired[i].record)
+			_ = h.root.Rename(retired[i].retiredName, retired[i].recordName)
 		}
 	}
 
@@ -466,12 +525,12 @@ func (h *HistoryStore) Remove(jobIDs []string) ([]string, error) {
 		if !t.hasRecord {
 			continue
 		}
-		retPath := t.record + ".retired"
-		if err := os.Rename(t.record, retPath); err != nil {
+		retName := t.recordName + ".retired"
+		if err := h.root.Rename(t.recordName, retName); err != nil {
 			rollback()
 			return nil, err
 		}
-		retired = append(retired, retiredPair{record: t.record, retired: retPath})
+		retired = append(retired, retiredPair{recordName: t.recordName, retiredName: retName})
 	}
 
 	removed := make([]string, 0, len(targets))
@@ -529,11 +588,11 @@ func (h *HistoryStore) Prune(release func(jobID string, removeRecord bool) bool)
 		if release != nil && !release(e.id, removeRecord) {
 			continue
 		}
-		_ = removeFileIfExists(filepath.Join(h.directory, e.id+".log"))
+		_ = removeInRootIfExists(h.root, e.id+".log")
 		if removeRecord {
-			recPath := filepath.Join(h.directory, e.id+".json")
-			retPath := recPath + ".retired"
-			if err := os.Rename(recPath, retPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			recName := e.id + ".json"
+			retName := recName + ".retired"
+			if err := h.root.Rename(recName, retName); err != nil && !errors.Is(err, os.ErrNotExist) {
 				continue
 			}
 			h.deleteIndexLocked(e.id)
@@ -562,13 +621,12 @@ func entryBefore(a, b *historyEntry) bool {
 }
 
 func (h *HistoryStore) indexLocked(rec *JobRecord) {
-	recPath := filepath.Join(h.directory, rec.ID+".json")
-	recInfo := regularFileStat(recPath)
+	recInfo := regularFileStatInRoot(h.root, rec.ID+".json")
 	if recInfo == nil {
 		return
 	}
-	logInfo := regularFileStat(filepath.Join(h.directory, rec.ID+".log"))
-	rerunInfo := regularFileStat(filepath.Join(h.directory, rec.ID+".rerun"))
+	logInfo := regularFileStatInRoot(h.root, rec.ID+".log")
+	rerunInfo := regularFileStatInRoot(h.root, rec.ID+".rerun")
 
 	recBytes := recInfo.Size()
 	if rerunInfo != nil {
@@ -591,16 +649,17 @@ func (h *HistoryStore) indexLocked(rec *JobRecord) {
 		h.totalBytes -= prev.recordBytes + prev.logBytes
 	}
 	entry := &historyEntry{
-		id:          rec.ID,
-		status:      rec.Status,
-		summary:     rec.Summary(),
-		detailFull:  rec.Detail(nil, true),
-		detailPlain: rec.Detail(nil, false),
-		finished:    finished,
-		recordMtime: recInfo.ModTime().UnixNano(),
-		recordBytes: recBytes,
-		logBytes:    logBytes,
-		keepRecord:  keep,
+		id:           rec.ID,
+		status:       rec.Status,
+		summary:      rec.Summary(),
+		detailFull:   rec.Detail(nil, true),
+		detailPlain:  rec.Detail(nil, false),
+		detailRemote: rec.RemoteDetail(nil),
+		finished:     finished,
+		recordMtime:  recInfo.ModTime().UnixNano(),
+		recordBytes:  recBytes,
+		logBytes:     logBytes,
+		keepRecord:   keep,
 	}
 	h.entries[rec.ID] = entry
 	h.totalBytes += entry.recordBytes + entry.logBytes
@@ -617,9 +676,9 @@ func (h *HistoryStore) deleteIndexLocked(jobID string) {
 }
 
 func (h *HistoryStore) cleanupRetiredJobLocked(jobID string) bool {
-	recordPath := filepath.Join(h.directory, jobID+".json")
-	retiredPath := recordPath + ".retired"
-	_, lerr := os.Lstat(recordPath)
+	recordName := jobID + ".json"
+	retiredName := recordName + ".retired"
+	_, lerr := h.root.Lstat(recordName)
 	hasRecord := lerr == nil
 	if lerr != nil && !errors.Is(lerr, os.ErrNotExist) {
 		h.pendingCleanup[jobID] = struct{}{}
@@ -627,15 +686,15 @@ func (h *HistoryStore) cleanupRetiredJobLocked(jobID string) bool {
 	}
 	var cleaned bool
 	if hasRecord {
-		cleaned = removeFileIfExists(retiredPath)
+		cleaned = removeInRootIfExists(h.root, retiredName)
 	} else {
-		logCleaned := removeFileIfExists(filepath.Join(h.directory, jobID+".log"))
-		rerunCleaned := removeFileIfExists(filepath.Join(h.directory, jobID+".rerun"))
+		logCleaned := removeInRootIfExists(h.root, jobID+".log")
+		rerunCleaned := removeInRootIfExists(h.root, jobID+".rerun")
 		if logCleaned && rerunCleaned {
-			cleaned = removeFileIfExists(retiredPath)
+			cleaned = removeInRootIfExists(h.root, retiredName)
 		} else {
-			if _, serr := os.Lstat(retiredPath); errors.Is(serr, os.ErrNotExist) {
-				if f, cerr := os.OpenFile(retiredPath, os.O_CREATE|os.O_WRONLY, privateFileMode); cerr == nil {
+			if _, serr := h.root.Lstat(retiredName); errors.Is(serr, os.ErrNotExist) {
+				if f, cerr := h.root.OpenFile(retiredName, os.O_CREATE|os.O_WRONLY, privateFileMode); cerr == nil {
 					_ = f.Close()
 				}
 			}
@@ -654,19 +713,6 @@ func (h *HistoryStore) retryPendingCleanupsLocked() {
 	for id := range h.pendingCleanup {
 		h.cleanupRetiredJobLocked(id)
 	}
-}
-
-func regularFileStat(path string) os.FileInfo {
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		return nil
-	}
-	return info
-}
-
-func removeFileIfExists(path string) bool {
-	err := os.Remove(path)
-	return err == nil || errors.Is(err, os.ErrNotExist)
 }
 
 func keepResultRecord(rec *JobRecord) bool {

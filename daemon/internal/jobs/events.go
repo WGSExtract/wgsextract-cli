@@ -204,6 +204,13 @@ func (h *EventHub) GlobalSubscriberCount() int {
 	return len(h.globalSubs)
 }
 
+// TrackedJobCount returns the number of jobs currently holding ring buffers in the hub.
+func (h *EventHub) TrackedJobCount() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.jobs)
+}
+
 // Close closes all active per-job and global subscribers immediately.
 func (h *EventHub) Close() {
 	h.mu.Lock()
@@ -420,10 +427,56 @@ func (h *EventHub) SubscribeGlobal(replay []GlobalJobEvent) *GlobalSubscription 
 
 // SSE HTTP Streaming ---------------------------------------------------------
 
-// SSEOptions configures SSE heartbeat keepalive interval and per-write deadlines.
+// SSEOptions configures SSE heartbeat keepalive interval, per-write deadlines,
+// and whether payloads must use the strict remote allowlist.
 type SSEOptions struct {
 	Keepalive    time.Duration
 	WriteTimeout time.Duration
+	RedactRemote bool
+}
+
+func redactRemoteJobEvent(ev JobEvent) JobEvent {
+	out := JobEvent{
+		Seq:           ev.Seq,
+		Type:          ev.Type,
+		Time:          ev.Time,
+		Status:        ev.Status,
+		Stage:         ev.Stage,
+		FractionScope: ev.FractionScope,
+		Step:          ev.Step,
+		StepStatus:    ev.StepStatus,
+		WorkingCopy:   ev.WorkingCopy.Clone(),
+	}
+	if ev.Fraction != nil {
+		v := *ev.Fraction
+		out.Fraction = &v
+	}
+	if ev.BytesDone != nil {
+		v := *ev.BytesDone
+		out.BytesDone = &v
+	}
+	if ev.BytesTotal != nil {
+		v := *ev.BytesTotal
+		out.BytesTotal = &v
+	}
+	if ev.EtaS != nil {
+		v := *ev.EtaS
+		out.EtaS = &v
+	}
+	return out
+}
+
+func redactRemoteGlobalJobEvent(ev GlobalJobEvent) GlobalJobEvent {
+	return GlobalJobEvent{
+		Seq:      ev.Seq,
+		JobID:    ev.JobID,
+		Op:       ev.Op,
+		Type:     ev.Type,
+		Time:     ev.Time,
+		Status:   ev.Status,
+		Progress: redactRemoteProgress(ev.Progress),
+		Error:    redactRemoteError(ev.Error),
+	}
 }
 
 func normalizeSSEOptions(opts SSEOptions) SSEOptions {
@@ -467,8 +520,12 @@ func WriteJobSSE(ctx context.Context, w http.ResponseWriter, sub *JobSubscriptio
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		payload := ev
+		if opts.RedactRemote {
+			payload = redactRemoteJobEvent(ev)
+		}
 		_ = rc.SetWriteDeadline(time.Now().Add(opts.WriteTimeout))
-		if err := writeSSEEvent(w, ev.Seq, ev.Type, ev); err != nil {
+		if err := writeSSEEvent(w, payload.Seq, payload.Type, payload); err != nil {
 			return err
 		}
 		if flusher != nil {
@@ -553,8 +610,12 @@ func WriteGlobalSSE(ctx context.Context, w http.ResponseWriter, sub *GlobalSubsc
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		payload := ev
+		if opts.RedactRemote {
+			payload = redactRemoteGlobalJobEvent(ev)
+		}
 		_ = rc.SetWriteDeadline(time.Now().Add(opts.WriteTimeout))
-		if err := writeSSEEvent(w, ev.Seq, ev.Type, ev); err != nil {
+		if err := writeSSEEvent(w, payload.Seq, payload.Type, payload); err != nil {
 			return err
 		}
 		if flusher != nil {

@@ -2,7 +2,7 @@ package jobs
 
 import (
 	"bytes"
-	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -611,8 +611,13 @@ func (rec *JobRecord) Detail(queue *JobQueue, includeInputs bool) JobDetail {
 	if rec.IsDownload() {
 		d.Lane = "download"
 		d.ReferenceDownload = rec.ReferenceIdentity.Clone()
-	} else if rec.Kind == KindJob && CanReview(rec.Op, rec.Params) {
-		d.ReviewDownload = true
+	} else if rec.Kind == KindJob {
+		if CanReview(rec.Op, rec.Params) {
+			d.ReviewDownload = true
+		}
+		if includeInputs && rec.Done() {
+			d.AnalysisKey = AnalysisKey(rec.Op, rec.Params)
+		}
 	}
 	if rec.Started != nil {
 		d.Started = *rec.Started
@@ -637,6 +642,57 @@ func (rec *JobRecord) Detail(queue *JobQueue, includeInputs bool) JobDetail {
 		if inputs := DisplayInputs(rec.Op, rec.Params); inputs != nil {
 			d.Inputs = inputs
 		}
+	}
+	return d
+}
+
+// RemoteDetail projects rec to a strictly allowlisted JobDetail safe for remote browser sessions.
+// Local paths, worker-authored messages, repair hints, reference library paths, inputs,
+// analysis keys, and origin.people are never copied into the remote projection.
+func (rec *JobRecord) RemoteDetail(queue *JobQueue) JobDetail {
+	outputsLen := 0
+	warningsLen := 0
+	if rec.Result != nil {
+		if list, ok := rec.Result["outputs"].([]any); ok {
+			outputsLen = len(list)
+		}
+		if list, ok := rec.Result["warnings"].([]any); ok {
+			warningsLen = len(list)
+		}
+	}
+	d := JobDetail{
+		ID:                 rec.ID,
+		Op:                 rec.Op,
+		Kind:               rec.Kind,
+		Status:             rec.Status,
+		Created:            rec.Created,
+		SupportsStepResume: SupportsStepResume(rec.Params),
+		OutputCount:        outputsLen,
+		WarningCount:       warningsLen,
+		Progress:           redactRemoteProgress(rec.Progress),
+		Error:              redactRemoteError(rec.Error),
+		BatchMember:        rec.BatchMember,
+		Queue:              queue.Clone(),
+		Origin:             redactRemoteOrigin(rec.Origin),
+		Destructive:        JobDeletesData(rec.Op, rec.Params),
+		Failure:            AdviceFor(rec.Status, rec.Error, rec.ExitCode, rec.Op),
+	}
+	if rec.IsDownload() {
+		d.Lane = "download"
+	} else if rec.Kind == KindJob && CanReview(rec.Op, rec.Params) {
+		d.ReviewDownload = true
+	}
+	if rec.Started != nil {
+		d.Started = *rec.Started
+	}
+	if rec.Finished != nil {
+		d.Finished = *rec.Finished
+	}
+	if rec.CancelRequested != nil {
+		d.CancelRequested = *rec.CancelRequested
+	}
+	if rec.RerunOf != nil {
+		d.RerunOf = *rec.RerunOf
 	}
 	return d
 }
@@ -688,11 +744,55 @@ func (s *JobSnapshot) Detail(includeInputs bool) JobDetail {
 // View projects the snapshot according to opts, enforcing desktop vs redacted remote parity
 // with Job.view() and JobSnapshot.view() in src/wgsextract_cli/server/job_record.py.
 func (s *JobSnapshot) View(opts ViewOptions) JobView {
-	full := opts.Full && !opts.RedactRemote
-	includeInvocation := opts.IncludeInvocation && !opts.RedactRemote
-	includeInputs := opts.IncludeInputs && !opts.RedactRemote
-
 	rec := s.rec
+	if opts.RedactRemote {
+		view := JobView{
+			ID:          rec.ID,
+			Op:          rec.Op,
+			Kind:        rec.Kind,
+			Status:      rec.Status,
+			Created:     rec.Created,
+			ExitCode:    cloneIntPtr(rec.ExitCode),
+			Error:       redactRemoteError(rec.Error),
+			Progress:    redactRemoteProgress(rec.Progress),
+			WorkingCopy: rec.WorkingCopy.Clone(),
+			BatchMember: rec.BatchMember,
+			Queue:       s.queue.Clone(),
+			Origin:      redactRemoteOrigin(rec.Origin),
+			Destructive: JobDeletesData(rec.Op, rec.Params),
+			Failure:     AdviceFor(rec.Status, rec.Error, rec.ExitCode, rec.Op),
+		}
+		if rec.IsDownload() {
+			view.Lane = "download"
+		} else if CanReview(rec.Op, rec.Params) {
+			view.ReviewDownload = true
+		}
+		if rec.Started != nil {
+			view.Started = *rec.Started
+		}
+		if rec.Finished != nil {
+			view.Finished = *rec.Finished
+		}
+		if rec.CancelRequested != nil {
+			view.CancelRequested = *rec.CancelRequested
+		}
+		if rec.RerunOf != nil {
+			view.RerunOf = *rec.RerunOf
+		}
+		if sel := recipeSelector(rec.Op, rec.Params); sel != "" {
+			view.RecipeSelector = sel
+		}
+		if isYLineageCommand(rec.Op) && boolParam(rec.Params, "force") {
+			view.YSexOverride = true
+		}
+		if rec.Result != nil {
+			if redacted := redactRemoteResult(rec.Result); len(redacted) > 0 {
+				view.Result = redacted
+			}
+		}
+		return view
+	}
+
 	view := JobView{
 		ID:          rec.ID,
 		Op:          rec.Op,
@@ -725,23 +825,23 @@ func (s *JobSnapshot) View(opts ViewOptions) JobView {
 	if rec.RerunOf != nil {
 		view.RerunOf = *rec.RerunOf
 	}
-	if includeInvocation && rec.Invocation != nil {
+	if opts.IncludeInvocation && rec.Invocation != nil {
 		view.Invocation = rec.Invocation.Clone()
 	}
-	if includeInputs {
+	if opts.IncludeInputs {
 		if inputs := DisplayInputs(rec.Op, rec.Params); inputs != nil {
 			view.Inputs = inputs
 		}
 	}
 	if rec.Origin != nil {
 		origin := rec.Origin.Clone()
-		if !includeInputs {
+		if !opts.IncludeInputs {
 			origin.People = nil
 		}
 		view.Origin = origin
 	}
 
-	if full {
+	if opts.Full {
 		view.Params = cloneMap(rec.Params)
 		if view.Params == nil {
 			view.Params = map[string]any{}
@@ -757,11 +857,7 @@ func (s *JobSnapshot) View(opts ViewOptions) JobView {
 			view.YSexOverride = true
 		}
 		if rec.Result != nil {
-			view.Result = compactResult(rec.Result, opts.RedactRemote)
-		}
-		if opts.RedactRemote && view.Error != nil && view.Error.Repair != nil {
-			// Strip local filesystem paths from remote error repair hints.
-			view.Error.Repair = nil
+			view.Result = compactResult(rec.Result)
 		}
 	}
 	return view
@@ -1003,7 +1099,7 @@ func isYLineageCommand(op string) bool {
 	return ok
 }
 
-func compactResult(result map[string]any, redactRemote bool) map[string]any {
+func compactResult(result map[string]any) map[string]any {
 	out := make(map[string]any, len(result))
 	for k, v := range result {
 		if k == "provenance" || k == "schema" {
@@ -1012,21 +1108,133 @@ func compactResult(result map[string]any, redactRemote bool) map[string]any {
 		if isEmptyJSONValue(v) {
 			continue
 		}
-		if redactRemote {
-			switch k {
-			case "manifest":
-				// Local manifest path is desktop-only.
-				continue
-			case "inputs":
-				continue
-			case "outputs":
-				if redacted := redactRemoteOutputs(v); len(redacted) > 0 {
-					out[k] = redacted
-				}
+		out[k] = deepCopyAny(v)
+	}
+	return out
+}
+
+// Explicit remote allowlist projections --------------------------------------
+
+func redactRemoteProgress(p *JobProgress) *JobProgress {
+	if p == nil {
+		return nil
+	}
+	cp := &JobProgress{
+		Stage:         p.Stage,
+		FractionScope: p.FractionScope,
+		Step:          p.Step,
+		StepStatus:    p.StepStatus,
+		WorkingCopy:   p.WorkingCopy.Clone(),
+	}
+	if p.Fraction != nil {
+		v := *p.Fraction
+		cp.Fraction = &v
+	}
+	if p.BytesDone != nil {
+		v := *p.BytesDone
+		cp.BytesDone = &v
+	}
+	if p.BytesTotal != nil {
+		v := *p.BytesTotal
+		cp.BytesTotal = &v
+	}
+	if p.EtaS != nil {
+		v := *p.EtaS
+		cp.EtaS = &v
+	}
+	if cp.Stage == "" && cp.Fraction == nil && cp.FractionScope == "" && cp.Step == "" &&
+		cp.StepStatus == "" && cp.BytesDone == nil && cp.BytesTotal == nil &&
+		cp.EtaS == nil && cp.WorkingCopy == nil {
+		return nil
+	}
+	return cp
+}
+
+func redactRemoteError(e *JobError) *JobError {
+	if e == nil {
+		return nil
+	}
+	cp := &JobError{
+		Kind:     e.Kind,
+		Code:     cloneStringPtr(e.Code),
+		RepairOp: e.RepairOp,
+	}
+	if cp.Kind == "" && cp.Code == nil && cp.RepairOp == "" {
+		return nil
+	}
+	return cp
+}
+
+func redactRemoteOrigin(o *JobOrigin) *JobOrigin {
+	if o == nil {
+		return nil
+	}
+	return &JobOrigin{
+		Surface:  o.Surface,
+		Position: cloneIntPtr(o.Position),
+		Total:    cloneIntPtr(o.Total),
+	}
+}
+
+// redactRemoteResult applies a strict field allowlist to result payloads returned to remote
+// sessions. Arbitrary worker subtrees (resources, details, metrics, inputs, manifest,
+// provenance, schema, artifact.sources, error/warning messages) are never copied.
+func redactRemoteResult(result map[string]any) map[string]any {
+	if len(result) == 0 {
+		return nil
+	}
+	out := make(map[string]any)
+	if v, ok := result["status"].(string); ok && v != "" {
+		out["status"] = v
+	}
+	if v, ok := result["op"].(string); ok && v != "" {
+		out["op"] = v
+	}
+	switch v := result["exit_code"].(type) {
+	case float64, int, int64:
+		out["exit_code"] = v
+	}
+	if rawOutputs, ok := result["outputs"]; ok {
+		if outs := redactRemoteOutputs(rawOutputs); len(outs) > 0 {
+			out["outputs"] = outs
+		}
+	}
+	if rawWarnings, ok := result["warnings"].([]any); ok {
+		var warnings []any
+		for _, item := range rawWarnings {
+			wm, ok := item.(map[string]any)
+			if !ok {
 				continue
 			}
+			safe := make(map[string]any)
+			if k, ok := wm["kind"].(string); ok && k != "" {
+				safe["kind"] = k
+			}
+			if c, ok := wm["code"].(string); ok && c != "" {
+				safe["code"] = c
+			}
+			if len(safe) > 0 {
+				warnings = append(warnings, safe)
+			}
 		}
-		out[k] = deepCopyAny(v)
+		if len(warnings) > 0 {
+			out["warnings"] = warnings
+		}
+	}
+	if rawErr, ok := result["error"].(map[string]any); ok {
+		safe := make(map[string]any)
+		if k, ok := rawErr["kind"].(string); ok && k != "" {
+			safe["kind"] = k
+		}
+		if c, ok := rawErr["code"].(string); ok && c != "" {
+			safe["code"] = c
+		}
+		if r, ok := rawErr["repair_op"].(string); ok && r != "" {
+			safe["repair_op"] = r
+		}
+		if len(safe) > 0 {
+			out["error"] = safe
+		}
 	}
 	return out
 }
@@ -1042,21 +1250,225 @@ func redactRemoteOutputs(raw any) []any {
 		if !ok {
 			continue
 		}
-		cp := make(map[string]any, len(m))
-		for k, v := range m {
-			switch k {
-			case "path", "canonical_path", "index":
-				continue
-			default:
-				cp[k] = deepCopyAny(v)
+		cp := make(map[string]any)
+		if p, ok := m["path"].(string); ok && p != "" {
+			cp["name"] = remoteBasename(p)
+		} else if n, ok := m["name"].(string); ok && n != "" {
+			cp["name"] = remoteBasename(n)
+		}
+		for _, field := range []string{"kind", "role", "label", "mtime", "fingerprint"} {
+			if s, ok := m[field].(string); ok && s != "" {
+				cp[field] = s
 			}
 		}
-		if p, ok := m["path"].(string); ok && p != "" {
-			cp["name"] = filepath.Base(p)
+		if b, ok := m["exists"].(bool); ok {
+			cp["exists"] = b
 		}
-		out = append(out, cp)
+		switch sz := m["size_bytes"].(type) {
+		case float64, int, int64:
+			cp["size_bytes"] = sz
+		}
+		if metrics, ok := m["metrics"].(map[string]any); ok {
+			safeMetrics := make(map[string]any)
+			if f, ok := metrics["format"].(string); ok && f != "" {
+				safeMetrics["format"] = f
+			}
+			if l, ok := metrics["locus"].(string); ok && l != "" {
+				safeMetrics["locus"] = l
+			}
+			if len(safeMetrics) > 0 {
+				cp["metrics"] = safeMetrics
+			}
+		}
+		if artifact, ok := m["artifact"].(map[string]any); ok {
+			if retained, ok := artifact["retained"].(bool); ok {
+				cp["artifact"] = map[string]any{"retained": retained}
+			}
+		}
+		if len(cp) > 0 {
+			out = append(out, cp)
+		}
 	}
 	return out
+}
+
+func remoteBasename(raw string) string {
+	// Handle both POSIX '/' and Windows '\' separators regardless of host OS.
+	idx := strings.LastIndexAny(raw, `/\`)
+	if idx >= 0 && idx+1 < len(raw) {
+		return raw[idx+1:]
+	}
+	return filepath.Base(raw)
+}
+
+// Desktop analysis_key and guarded reference_download projections ------------
+
+var analysisAttemptOptions = map[string]struct{}{
+	"network":              {},
+	"download":             {},
+	"allow_large_download": {},
+	"outdir":               {},
+	"tempdir":              {},
+	"restart":              {},
+	"force_steps":          {},
+}
+
+// AnalysisKey computes the deterministic SHA-256 identity of an analysis job's inputs
+// and non-attempt options, matching analysis_key() in src/wgsextract_cli/server/job_identity.py.
+// Used by the desktop Jobs view to mark earlier failures resolved when a later identical run succeeds.
+func AnalysisKey(op string, params map[string]any) string {
+	if op == "" || DisplayInputs(op, params) == nil || truthy(params["dry_run"]) {
+		return ""
+	}
+	inputs := make(map[string]any, len(params))
+	for k, v := range params {
+		if _, skip := analysisAttemptOptions[k]; skip {
+			continue
+		}
+		inputs[k] = v
+	}
+	encoded, err := json.Marshal([]any{op, inputs})
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:])
+}
+
+// PrepareReferenceIdentity resolves and guards rec.ReferenceIdentity for ref/library downloads
+// against allowed roots (nil means unrestricted; empty non-nil denies all), matching
+// Job.prepare_reference_identity() in src/wgsextract_cli/server/job_record.py.
+func (rec *JobRecord) PrepareReferenceIdentity(allowed []string) {
+	if rec == nil {
+		return
+	}
+	rec.ReferenceIdentity = nil
+	if rec.Op != "ref/library" || !rec.IsDownload() {
+		return
+	}
+	selector, okSel := rec.Params["install"].(string)
+	ref, okRef := rec.Params["ref"].(string)
+	if !okSel || !okRef || strings.TrimSpace(selector) == "" || strings.TrimSpace(ref) == "" {
+		return
+	}
+	if strParam(rec.Params, "network") == "off" || truthy(rec.Params["force"]) {
+		return
+	}
+	code := referenceDownloadCode(selector)
+	if code == "" {
+		return
+	}
+	absRef, err := filepath.Abs(ref)
+	if err != nil {
+		return
+	}
+	resolvedRef, err := resolvePathAllowingMissing(absRef)
+	if err != nil || !isPathWithinAllowed(resolvedRef, allowed) {
+		return
+	}
+
+	library := filepath.Clean(absRef)
+	if info, serr := os.Stat(resolvedRef); serr == nil && !info.IsDir() {
+		folder := filepath.Dir(library)
+		if strings.EqualFold(filepath.Base(folder), "genomes") {
+			library = filepath.Dir(folder)
+		} else {
+			library = folder
+		}
+	}
+	resolvedLib, err := resolvePathAllowingMissing(library)
+	if err != nil || !isPathWithinAllowed(resolvedLib, allowed) {
+		return
+	}
+	rec.ReferenceIdentity = &ReferenceDownload{
+		Code:    code,
+		Library: library,
+	}
+}
+
+func referenceDownloadCode(selector string) string {
+	trimmed := strings.TrimSpace(selector)
+	if trimmed == "" {
+		return ""
+	}
+	allDigits := true
+	for i := 0; i < len(trimmed); i++ {
+		if trimmed[i] < '0' || trimmed[i] > '9' {
+			allDigits = false
+			break
+		}
+	}
+	if allDigits {
+		// Numeric mirror selectors require Python's mirror catalog; skip rather than mislabel.
+		return ""
+	}
+	return trimmed
+}
+
+func resolvePathAllowingMissing(p string) (string, error) {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	abs = filepath.Clean(abs)
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		return filepath.Clean(real), nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	cur := abs
+	var tail []string
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return abs, nil
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+		if real, err := filepath.EvalSymlinks(cur); err == nil {
+			out := filepath.Clean(real)
+			for i := len(tail) - 1; i >= 0; i-- {
+				out = filepath.Join(out, tail[i])
+			}
+			return filepath.Clean(out), nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+	}
+}
+
+func isPathWithinAllowed(canonicalPath string, allowed []string) bool {
+	if allowed == nil {
+		return true
+	}
+	if len(allowed) == 0 {
+		return false
+	}
+	target := canonicalPath
+	if runtime.GOOS == "windows" {
+		target = strings.ToLower(target)
+	}
+	sep := string(os.PathSeparator)
+	for _, root := range allowed {
+		if strings.TrimSpace(root) == "" {
+			continue
+		}
+		resolvedRoot, err := resolvePathAllowingMissing(root)
+		if err != nil {
+			continue
+		}
+		if runtime.GOOS == "windows" {
+			resolvedRoot = strings.ToLower(resolvedRoot)
+		}
+		if target == resolvedRoot {
+			return true
+		}
+		prefix := strings.TrimRight(resolvedRoot, sep) + sep
+		if strings.HasPrefix(target, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func isEmptyJSONValue(v any) bool {
@@ -1233,109 +1645,96 @@ func SanitizeLogLine(value string) string {
 
 // Atomic 0600 Persistence ----------------------------------------------------
 
-// WritePrivateJSON atomically writes data as indented JSON with 0600 permissions,
-// fsyncing both the temporary file and parent directory.
+// WritePrivateJSON atomically writes data as indented JSON with 0600 permissions inside
+// a confined parent directory handle, fsyncing both the temporary file and directory.
 func WritePrivateJSON(path string, data any) error {
+	root, err := openConfinedJobsRoot(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return writePrivateJSONInRoot(root, filepath.Base(path), data)
+}
+
+func writePrivateJSONInRoot(root *os.Root, name string, data any) error {
 	raw, err := json.MarshalIndent(data, "", " ")
 	if err != nil {
 		return err
 	}
 	raw = append(raw, '\n')
-	return writeFileAtomically(path, raw, privateFileMode)
-}
-
-func writeFileAtomically(target string, data []byte, mode os.FileMode) error {
-	dir := filepath.Dir(target)
-	if err := os.MkdirAll(dir, privateDirMode); err != nil {
-		return err
-	}
-	var suffix [6]byte
-	if _, err := rand.Read(suffix[:]); err != nil {
-		return err
-	}
-	tmp := filepath.Join(dir, fmt.Sprintf(".%s.%d.%s.tmp", filepath.Base(target), os.Getpid(), hex.EncodeToString(suffix[:])))
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC|os.O_EXCL, mode)
-	if err != nil {
-		return err
-	}
-	cleanup := func() {
-		_ = os.Remove(tmp)
-	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		cleanup()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		cleanup()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		cleanup()
-		return err
-	}
-	if runtime.GOOS != "windows" {
-		if err := os.Chmod(tmp, mode); err != nil {
-			cleanup()
-			return err
-		}
-	}
-	if err := os.Rename(tmp, target); err != nil {
-		cleanup()
-		return err
-	}
-	return syncDirectory(dir)
-}
-
-func syncDirectory(dir string) error {
-	if runtime.GOOS == "windows" {
-		return nil
-	}
-	f, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	return f.Sync()
+	return writeFileAtomicallyInRoot(root, name, raw, privateFileMode)
 }
 
 // SaveRecord atomically writes <dir>/<id>.json (0600) and manages the <id>.rerun sidecar,
 // matching save_record() in src/wgsextract_cli/server/job_record.py.
 func SaveRecord(directory string, rec *JobRecord) error {
-	if rec == nil || rec.ID == "" {
-		return errors.New("job record missing ID")
+	if rec == nil {
+		return errors.New("job record is nil")
+	}
+	if _, err := ValidateJobID(rec.ID); err != nil {
+		return err
+	}
+	root, err := openConfinedJobsRoot(directory)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return saveRecordInRoot(root, rec)
+}
+
+func saveRecordInRoot(root *os.Root, rec *JobRecord) error {
+	if rec == nil {
+		return errors.New("job record is nil")
+	}
+	validID, err := ValidateJobID(rec.ID)
+	if err != nil {
+		return err
+	}
+	if rec.RerunOf != nil && *rec.RerunOf != "" {
+		if _, rerr := ValidateJobID(*rec.RerunOf); rerr != nil {
+			return rerr
+		}
 	}
 	cp := rec.Clone()
+	cp.ID = validID
 	if cp.Schema == "" {
 		cp.Schema = RecordSchema
 	}
 	if cp.Params == nil {
 		cp.Params = map[string]any{}
 	}
-	recordPath := filepath.Join(directory, cp.ID+".json")
-	rerunPath := filepath.Join(directory, cp.ID+".rerun")
+	recordName := cp.ID + ".json"
+	rerunName := cp.ID + ".rerun"
 	if cp.RerunOf != nil && *cp.RerunOf != "" {
-		if err := WritePrivateJSON(rerunPath, map[string]string{"id": *cp.RerunOf}); err != nil {
+		if err := writePrivateJSONInRoot(root, rerunName, map[string]string{"id": *cp.RerunOf}); err != nil {
 			return err
 		}
 	} else {
-		_ = os.Remove(rerunPath)
+		_ = removeInRootIfExists(root, rerunName)
 	}
-	return WritePrivateJSON(recordPath, cp)
+	return writePrivateJSONInRoot(root, recordName, cp)
 }
 
 // ReadRecord loads a durable <id>.json record (and optional <id>.rerun sidecar),
 // refusing symlinks and mismatched IDs, matching read_record() in job_record.py.
 func ReadRecord(path string) (*JobRecord, error) {
-	info, err := os.Lstat(path)
+	root, err := openConfinedJobsRoot(filepath.Dir(path))
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("job record %s is not a regular file", path)
+	defer root.Close()
+	return readRecordInRoot(root, filepath.Base(path))
+}
+
+func readRecordInRoot(root *os.Root, filename string) (*JobRecord, error) {
+	if !strings.HasSuffix(filename, ".json") {
+		return nil, fmt.Errorf("job record filename %q must end with .json", filename)
 	}
-	raw, err := os.ReadFile(path)
+	stem := strings.TrimSuffix(filename, ".json")
+	if !jobIDPattern.MatchString(stem) || len(stem) > MaxJobIDLength {
+		return nil, fmt.Errorf("job record filename %q has invalid job ID", filename)
+	}
+	raw, err := readRegularInRoot(root, filename)
 	if err != nil {
 		return nil, err
 	}
@@ -1343,7 +1742,6 @@ func ReadRecord(path string) (*JobRecord, error) {
 	if err := json.Unmarshal(raw, &rec); err != nil {
 		return nil, err
 	}
-	stem := strings.TrimSuffix(filepath.Base(path), ".json")
 	if rec.ID == "" || rec.ID != stem {
 		return nil, fmt.Errorf("job record ID %q does not match filename %q", rec.ID, stem)
 	}
@@ -1359,80 +1757,85 @@ func ReadRecord(path string) (*JobRecord, error) {
 	if rec.Schema == "" {
 		rec.Schema = RecordSchema
 	}
-	if origin := readRerunOrigin(path); origin != "" {
+	if origin := readRerunOriginInRoot(root, stem+".rerun"); origin != "" {
 		rec.RerunOf = &origin
 	}
 	return &rec, nil
 }
 
-func readRerunOrigin(recordPath string) string {
-	rerunPath := strings.TrimSuffix(recordPath, ".json") + ".rerun"
-	info, err := os.Lstat(rerunPath)
-	if err != nil || !info.Mode().IsRegular() {
-		return ""
-	}
-	raw, err := os.ReadFile(rerunPath)
+func readRerunOriginInRoot(root *os.Root, rerunName string) string {
+	raw, err := readRegularInRoot(root, rerunName)
 	if err != nil {
 		return ""
 	}
 	var body struct {
 		ID string `json:"id"`
 	}
-	if json.Unmarshal(raw, &body) == nil {
+	if json.Unmarshal(raw, &body) == nil && jobIDPattern.MatchString(body.ID) && len(body.ID) <= MaxJobIDLength {
 		return body.ID
 	}
 	return ""
 }
 
-// Bounded Log Writer & Tail Reader -------------------------------------------
+// Bounded Log Writer & Streaming Tail Reader ---------------------------------
 
 // BoundedLogWriter appends UTF-8 log output to a 0600 file while enforcing a hard byte cap.
-// Once the cap is reached, a single truncation note is written and subsequent writes succeed
-// as no-ops so a verbose tool never fills disk or aborts the job.
+// Space for the truncation marker is reserved inside maxBytes so total file size never exceeds maxBytes.
 type BoundedLogWriter struct {
-	mu        sync.Mutex
-	file      *os.File
-	written   int64
-	maxBytes  int64
-	truncated bool
-	closed    bool
+	mu         sync.Mutex
+	file       *os.File
+	written    int64
+	maxBytes   int64
+	contentCap int64
+	marker     []byte
+	truncated  bool
+	closed     bool
 }
 
-// OpenBoundedLog opens (or creates with 0600 permissions) a bounded log file at path.
+func formatTruncationMarker(maxBytes int64) []byte {
+	return []byte(fmt.Sprintf("\nWGS Extract: log output truncated at %d bytes.\n", maxBytes))
+}
+
+// OpenBoundedLog opens (or creates with 0600 permissions) a bounded log file at path,
+// refusing symlinks along the jobs directory or log filename.
 func OpenBoundedLog(path string, maxBytes int64) (*BoundedLogWriter, error) {
+	root, err := openConfinedJobsRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return OpenBoundedLogInRoot(root, filepath.Base(path), maxBytes)
+}
+
+// OpenBoundedLogInRoot opens (or creates with 0600 permissions) a bounded log file inside root.
+func OpenBoundedLogInRoot(root *os.Root, name string, maxBytes int64) (*BoundedLogWriter, error) {
 	if maxBytes <= 0 {
 		maxBytes = DefaultMaxLogBytes
 	}
-	if err := os.MkdirAll(filepath.Dir(path), privateDirMode); err != nil {
-		return nil, err
-	}
-	// Refuse to follow a pre-existing symlink at the log path.
-	if info, err := os.Lstat(path); err == nil {
-		if !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("job log %s is not a regular file", path)
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, privateFileMode)
+	f, info, err := openRegularInRoot(root, name, os.O_CREATE|os.O_WRONLY|os.O_APPEND, privateFileMode)
 	if err != nil {
 		return nil, err
 	}
 	if runtime.GOOS != "windows" {
 		_ = f.Chmod(privateFileMode)
 	}
-	var existing int64
-	if st, serr := f.Stat(); serr == nil {
-		existing = st.Size()
+	marker := formatTruncationMarker(maxBytes)
+	contentCap := maxBytes - int64(len(marker))
+	if contentCap < 0 {
+		contentCap = 0
 	}
+	existing := info.Size()
 	return &BoundedLogWriter{
-		file:     f,
-		written:  existing,
-		maxBytes: maxBytes,
+		file:       f,
+		written:    existing,
+		maxBytes:   maxBytes,
+		contentCap: contentCap,
+		marker:     marker,
+		truncated:  existing >= maxBytes,
 	}, nil
 }
 
-// Write appends p up to the configured byte limit.
+// Write appends p up to the configured hard byte ceiling (reserving room for the truncation marker).
 func (w *BoundedLogWriter) Write(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
@@ -1445,7 +1848,7 @@ func (w *BoundedLogWriter) Write(p []byte) (int, error) {
 	if w.truncated {
 		return len(p), nil
 	}
-	remaining := w.maxBytes - w.written
+	remaining := w.contentCap - w.written
 	if remaining <= 0 {
 		w.writeTruncationMarkerLocked()
 		return len(p), nil
@@ -1504,9 +1907,19 @@ func (w *BoundedLogWriter) writeTruncationMarkerLocked() {
 		return
 	}
 	w.truncated = true
-	marker := fmt.Sprintf("\n%s WGS Extract: log output truncated at %d bytes.\n", JobTimestamp(time.Now()), w.maxBytes)
-	n, _ := w.file.Write([]byte(marker))
-	w.written += int64(n)
+	avail := w.maxBytes - w.written
+	if avail <= 0 {
+		return
+	}
+	toWrite := w.marker
+	if int64(len(toWrite)) > avail {
+		cut := safeUTF8Cut(toWrite, int(avail))
+		toWrite = toWrite[:cut]
+	}
+	if len(toWrite) > 0 {
+		n, _ := w.file.Write(toWrite)
+		w.written += int64(n)
+	}
 }
 
 func safeUTF8Cut(b []byte, limit int) int {
@@ -1523,62 +1936,102 @@ func safeUTF8Cut(b []byte, limit int) int {
 	return cut
 }
 
-// AppendLogNote appends a best-effort timestamped closing note to a job log (matching append_log_note).
+// AppendLogNote appends a best-effort timestamped closing note to a job log respecting DefaultMaxLogBytes.
 func AppendLogNote(path string, message string, now time.Time) {
-	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
-		return
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, privateFileMode)
+	root, err := openConfinedJobsRoot(filepath.Dir(path))
 	if err != nil {
 		return
 	}
-	defer f.Close()
-	_, _ = fmt.Fprintf(f, "%s WGS Extract: %s\n", JobTimestamp(now), message)
+	defer root.Close()
+	AppendLogNoteInRoot(root, filepath.Base(path), message, now, DefaultMaxLogBytes)
 }
 
-// AppendCompletionNotes writes all closing notes for rec to path.
+// AppendLogNoteInRoot appends a timestamped closing note through the bounded log cap inside root.
+func AppendLogNoteInRoot(root *os.Root, name string, message string, now time.Time, maxBytes int64) {
+	bw, err := OpenBoundedLogInRoot(root, name, maxBytes)
+	if err != nil {
+		return
+	}
+	defer bw.Close()
+	bw.WriteLine(fmt.Sprintf("%s WGS Extract: %s", JobTimestamp(now), message))
+}
+
+// AppendCompletionNotes writes all closing notes for rec to path respecting DefaultMaxLogBytes.
 func AppendCompletionNotes(path string, rec *JobRecord, now time.Time) {
-	for _, note := range ClosingNotes(rec.Status, rec.Error, rec.ExitCode, rec.Op) {
-		AppendLogNote(path, note, now)
+	root, err := openConfinedJobsRoot(filepath.Dir(path))
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	AppendCompletionNotesInRoot(root, rec, now, DefaultMaxLogBytes)
+}
+
+// AppendCompletionNotesInRoot writes all closing notes for rec through the bounded log cap inside root.
+func AppendCompletionNotesInRoot(root *os.Root, rec *JobRecord, now time.Time, maxBytes int64) {
+	if rec == nil || rec.ID == "" {
+		return
+	}
+	notes := ClosingNotes(rec.Status, rec.Error, rec.ExitCode, rec.Op)
+	if len(notes) == 0 {
+		return
+	}
+	bw, err := OpenBoundedLogInRoot(root, rec.ID+".log", maxBytes)
+	if err != nil {
+		return
+	}
+	defer bw.Close()
+	ts := JobTimestamp(now)
+	for _, note := range notes {
+		bw.WriteLine(fmt.Sprintf("%s WGS Extract: %s", ts, note))
 	}
 }
 
-// ReadJobLog reads a bounded tail snapshot of path with UTF-8 normalization,
-// matching read_job_log() in src/wgsextract_cli/server/job_logs.py.
-func ReadJobLog(path string, tail int, maxBytes int64) ([]byte, bool, error) {
-	if tail < 0 || maxBytes < 0 {
-		return nil, false, &RequestError{
-			Status:  http.StatusBadRequest,
-			Code:    "usage",
-			Message: "tail and max_bytes must be nonnegative integers.",
-		}
-	}
-	info, err := os.Lstat(path)
+// OpenJobLogInRoot opens a job's regular log file inside root without following symlinks.
+// Returns (nil, nil, nil) if the log file does not yet exist.
+func OpenJobLogInRoot(root *os.Root, name string) (*os.File, os.FileInfo, error) {
+	f, info, err := openRegularInRoot(root, name, os.O_RDONLY, 0)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, false, nil
+			return nil, nil, nil
 		}
-		return nil, false, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, false, &RequestError{
+		return nil, nil, &RequestError{
 			Status:  http.StatusForbidden,
 			Code:    "path_not_allowed",
 			Message: "The job log is not a regular saved file.",
 		}
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, false, nil
+	return f, info, nil
+}
+
+// StreamJobLogInRoot streams a bounded tail snapshot of name inside root directly to dst in
+// fixed 64 KiB chunks with incremental UTF-8 and CR/CRLF->LF normalization (never buffering
+// the selected range in memory).
+func StreamJobLogInRoot(root *os.Root, name string, tail int, maxBytes int64, onHeader func(truncated bool), dst io.Writer) error {
+	if tail < 0 || maxBytes < 0 {
+		return &RequestError{
+			Status:  http.StatusBadRequest,
+			Code:    "usage",
+			Message: "tail and max_bytes must be nonnegative integers.",
 		}
-		return nil, false, err
+	}
+	f, info, err := OpenJobLogInRoot(root, name)
+	if err != nil {
+		return err
+	}
+	if f == nil {
+		if onHeader != nil {
+			onHeader(false)
+		}
+		return nil
 	}
 	defer f.Close()
 
 	size := info.Size()
 	if size == 0 {
-		return nil, false, nil
+		if onHeader != nil {
+			onHeader(false)
+		}
+		return nil
 	}
 	var floor int64
 	if maxBytes > 0 && size > maxBytes {
@@ -1589,7 +2042,7 @@ func ReadJobLog(path string, tail int, maxBytes int64) ([]byte, bool, error) {
 		start = tailStartOffset(f, size, tail, floor)
 	}
 	if _, err := f.Seek(start, io.SeekStart); err != nil {
-		return nil, false, err
+		return err
 	}
 	if start == floor && start > 0 {
 		// Skip up to 3 UTF-8 continuation bytes when maxBytes cut mid-rune.
@@ -1602,24 +2055,182 @@ func ReadJobLog(path string, tail int, maxBytes int64) ([]byte, bool, error) {
 			start++
 		}
 		if _, err := f.Seek(start, io.SeekStart); err != nil {
-			return nil, false, err
+			return err
 		}
 	}
-	if start >= size {
-		return nil, start > 0, nil
+	if onHeader != nil {
+		onHeader(start > 0)
 	}
-	raw := make([]byte, size-start)
-	n, err := io.ReadFull(f, raw)
-	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+	if start >= size || dst == nil {
+		return nil
+	}
+	return streamNormalizedLog(f, size-start, dst)
+}
+
+// ReadJobLog reads a bounded tail snapshot of path with UTF-8 normalization,
+// matching read_job_log() in src/wgsextract_cli/server/job_logs.py.
+func ReadJobLog(path string, tail int, maxBytes int64) ([]byte, bool, error) {
+	if tail < 0 || maxBytes < 0 {
+		return nil, false, &RequestError{
+			Status:  http.StatusBadRequest,
+			Code:    "usage",
+			Message: "tail and max_bytes must be nonnegative integers.",
+		}
+	}
+	root, err := openConfinedJobsRoot(filepath.Dir(path))
+	if err != nil {
 		return nil, false, err
 	}
-	raw = raw[:n]
-	normalized := normalizeLogText(raw)
-	return normalized, start > 0, nil
+	defer root.Close()
+	var buf bytes.Buffer
+	var truncated bool
+	err = StreamJobLogInRoot(root, filepath.Base(path), tail, maxBytes, func(t bool) {
+		truncated = t
+	}, &buf)
+	if err != nil {
+		return nil, false, err
+	}
+	if buf.Len() == 0 {
+		return nil, truncated, nil
+	}
+	return buf.Bytes(), truncated, nil
+}
+
+func streamNormalizedLog(r io.Reader, remaining int64, dst io.Writer) error {
+	const chunkSize = 64 * 1024
+	buf := make([]byte, chunkSize)
+	var (
+		carry     []byte
+		outBuf    bytes.Buffer
+		pendingCR bool
+		wroteAny  bool
+		endedLF   bool
+	)
+
+	emitText := func(raw []byte) error {
+		if len(raw) == 0 {
+			return nil
+		}
+		s := strings.ToValidUTF8(string(raw), "\uFFFD")
+		outBuf.Reset()
+		outBuf.Grow(len(s))
+		for i := 0; i < len(s); i++ {
+			b := s[i]
+			if pendingCR {
+				pendingCR = false
+				if b == '\n' {
+					continue
+				}
+			}
+			if b == '\r' {
+				outBuf.WriteByte('\n')
+				pendingCR = true
+				wroteAny = true
+				endedLF = true
+			} else {
+				outBuf.WriteByte(b)
+				wroteAny = true
+				endedLF = b == '\n'
+			}
+		}
+		if outBuf.Len() > 0 {
+			_, err := dst.Write(outBuf.Bytes())
+			return err
+		}
+		return nil
+	}
+
+	for remaining > 0 {
+		toRead := int64(len(buf))
+		if remaining < toRead {
+			toRead = remaining
+		}
+		n, rerr := r.Read(buf[:toRead])
+		if n > 0 {
+			remaining -= int64(n)
+			var data []byte
+			if len(carry) > 0 {
+				data = make([]byte, len(carry)+n)
+				copy(data, carry)
+				copy(data[len(carry):], buf[:n])
+				carry = carry[:0]
+			} else {
+				data = buf[:n]
+			}
+			// Preserve incomplete trailing multi-byte UTF-8 rune across chunk boundary.
+			if remaining > 0 && rerr == nil {
+				split := trailingIncompleteUTF8Start(data)
+				if split < len(data) {
+					carry = append(carry[:0], data[split:]...)
+					data = data[:split]
+				}
+			}
+			if err := emitText(data); err != nil {
+				return err
+			}
+		}
+		if rerr != nil {
+			if errors.Is(rerr, io.EOF) {
+				break
+			}
+			return rerr
+		}
+	}
+	if len(carry) > 0 {
+		if err := emitText(carry); err != nil {
+			return err
+		}
+	}
+	if wroteAny && !endedLF {
+		if _, err := dst.Write([]byte{'\n'}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func trailingIncompleteUTF8Start(data []byte) int {
+	n := len(data)
+	if n == 0 {
+		return 0
+	}
+	// Find the last rune start within the final utf8.UTFMax-1 bytes.
+	limit := n - (utf8.UTFMax - 1)
+	if limit < 0 {
+		limit = 0
+	}
+	for i := n - 1; i >= limit; i-- {
+		b := data[i]
+		if b < 0x80 {
+			return n
+		}
+		if utf8.RuneStart(b) {
+			rem := data[i:]
+			if utf8.FullRune(rem) {
+				return n
+			}
+			// Verify lead byte expects more bytes than rem currently has.
+			expected := 0
+			switch {
+			case b&0xE0 == 0xC0:
+				expected = 2
+			case b&0xF0 == 0xE0:
+				expected = 3
+			case b&0xF8 == 0xF0:
+				expected = 4
+			}
+			if expected > len(rem) {
+				return i
+			}
+			return n
+		}
+	}
+	return n
 }
 
 func tailStartOffset(f *os.File, size int64, tail int, floor int64) int64 {
 	const blockBytes int64 = 64 * 1024
+	buf := make([]byte, blockBytes)
 	end := size
 	nextStartsWithLF := false
 	for end > floor {
@@ -1627,11 +2238,11 @@ func tailStartOffset(f *os.File, size int64, tail int, floor int64) int64 {
 		if start < floor {
 			start = floor
 		}
-		buf := make([]byte, end-start)
-		if _, err := f.ReadAt(buf, start); err != nil && !errors.Is(err, io.EOF) {
+		chunk := buf[:end-start]
+		if _, err := f.ReadAt(chunk, start); err != nil && !errors.Is(err, io.EOF) {
 			return floor
 		}
-		scan := buf
+		scan := chunk
 		if nextStartsWithLF && len(scan) > 0 && scan[len(scan)-1] == '\r' {
 			scan = scan[:len(scan)-1]
 		}
@@ -1660,31 +2271,10 @@ func tailStartOffset(f *os.File, size int64, tail int, floor int64) int64 {
 				}
 			}
 		}
-		nextStartsWithLF = len(buf) > 0 && buf[0] == '\n'
+		nextStartsWithLF = len(chunk) > 0 && chunk[0] == '\n'
 		end = start
 	}
 	return floor
-}
-
-func normalizeLogText(raw []byte) []byte {
-	// Replace invalid UTF-8 sequences with U+FFFD and normalize CR/CRLF -> LF.
-	s := strings.ToValidUTF8(string(raw), "\uFFFD")
-	var out bytes.Buffer
-	out.Grow(len(s) + 1)
-	for i := 0; i < len(s); i++ {
-		if s[i] == '\r' {
-			if i+1 < len(s) && s[i+1] == '\n' {
-				i++
-			}
-			out.WriteByte('\n')
-		} else {
-			out.WriteByte(s[i])
-		}
-	}
-	if out.Len() > 0 && out.Bytes()[out.Len()-1] != '\n' {
-		out.WriteByte('\n')
-	}
-	return out.Bytes()
 }
 
 // Helpers --------------------------------------------------------------------

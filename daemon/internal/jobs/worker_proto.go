@@ -285,14 +285,33 @@ func (s *ExecWorkerSpawner) Spawn(ctx context.Context, spec WorkerLaunchSpec) (W
 		_ = stdinPipe.Close()
 		return nil, fmt.Errorf("create worker stdout pipe: %w", err)
 	}
+	var stderrPipe io.ReadCloser
 	if spec.Stderr != nil {
-		cmd.Stderr = spec.Stderr
+		stderrPipe, err = cmd.StderrPipe()
+		if err != nil {
+			_ = stdinPipe.Close()
+			_ = stdoutPipe.Close()
+			return nil, fmt.Errorf("create worker stderr pipe: %w", err)
+		}
 	}
 
 	if err := cmd.Start(); err != nil {
 		_ = stdinPipe.Close()
 		_ = stdoutPipe.Close()
+		if stderrPipe != nil {
+			_ = stderrPipe.Close()
+		}
 		return nil, err
+	}
+
+	var stderrDone chan struct{}
+	if stderrPipe != nil {
+		stderrDone = make(chan struct{})
+		go func(dst io.Writer, src io.ReadCloser, done chan struct{}) {
+			defer close(done)
+			defer src.Close()
+			_, _ = io.Copy(dst, src)
+		}(spec.Stderr, stderrPipe, stderrDone)
 	}
 
 	pid := 0
@@ -309,15 +328,21 @@ func (s *ExecWorkerSpawner) Spawn(ctx context.Context, spec WorkerLaunchSpec) (W
 		pid:           pid,
 		stdin:         stdinPipe,
 		stdout:        stdoutPipe,
+		stderrPipe:    stderrPipe,
+		stderrDone:    stderrDone,
 		terminateTree: termFn,
 	}, nil
 }
+
+const stderrDrainGraceAfterExit = 2 * time.Second
 
 type execWorkerProcess struct {
 	cmd           *exec.Cmd
 	pid           int
 	stdin         io.WriteCloser
 	stdout        io.ReadCloser
+	stderrPipe    io.ReadCloser
+	stderrDone    chan struct{}
 	terminateTree func(ctx context.Context, pid int, grace time.Duration) error
 
 	waitOnce   sync.Once
@@ -332,9 +357,11 @@ func (p *execWorkerProcess) Stdout() io.ReadCloser { return p.stdout }
 
 func (p *execWorkerProcess) Wait() (int, string, error) {
 	p.waitOnce.Do(func() {
-		// Reap via Process.Wait directly so a descendant holding stdout/stderr open
-		// cannot block reaping after process-tree termination.
+		// Reap via Process.Wait directly so an escaped descendant holding stdout/stderr open
+		// cannot block reaping, then join our managed stderr copier with a tight bound so final
+		// diagnostics are flushed before the caller closes the job log.
 		ps, err := p.cmd.Process.Wait()
+		p.drainStderrBounded()
 		if err != nil {
 			p.exitCode = -1
 			p.waitErr = err
@@ -357,6 +384,29 @@ func (p *execWorkerProcess) Wait() (int, string, error) {
 		p.exitCode = exitErr.ExitCode()
 	})
 	return p.exitCode, p.signalName, p.waitErr
+}
+
+func (p *execWorkerProcess) drainStderrBounded() {
+	if p.stderrDone == nil {
+		return
+	}
+	timer := time.NewTimer(stderrDrainGraceAfterExit)
+	defer timer.Stop()
+	select {
+	case <-p.stderrDone:
+		return
+	case <-timer.C:
+	}
+	if p.stderrPipe != nil {
+		if dl, ok := p.stderrPipe.(interface{ SetReadDeadline(time.Time) error }); ok {
+			_ = dl.SetReadDeadline(time.Now())
+		}
+		_ = p.stderrPipe.Close()
+	}
+	select {
+	case <-p.stderrDone:
+	case <-time.After(250 * time.Millisecond):
+	}
 }
 
 func (p *execWorkerProcess) Terminate(ctx context.Context, grace time.Duration) error {

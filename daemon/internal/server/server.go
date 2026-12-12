@@ -175,6 +175,7 @@ type workspaceSnapshot struct {
 	upstream      *url.URL
 	upstreamToken string
 	managed       bool
+	nativeJobs    *jobs.Manager
 	generation    uint64
 	ctx           context.Context
 	cancel        context.CancelFunc
@@ -470,6 +471,7 @@ func New(cfg Config) (*Server, error) {
 			upstream:      validatedUpstream,
 			upstreamToken: upstreamToken,
 			managed:       upstreamManaged,
+			nativeJobs:    cfg.NativeJobManager,
 			generation:    1,
 			ctx:           wsCtx,
 			cancel:        wsCancel,
@@ -601,6 +603,7 @@ func (s *Server) onManagedJobServerExit(exitedAddr *jobserver.Address) {
 			upstream:      nil,
 			upstreamToken: "",
 			managed:       false,
+			nativeJobs:    s.workspace.nativeJobs,
 			generation:    s.workspace.generation + 1,
 			ctx:           wsCtx,
 			cancel:        wsCancel,
@@ -688,6 +691,7 @@ func (s *Server) updateWorkspaceManaged(newUpstream *url.URL, newUpstreamToken s
 		upstream:      validated,
 		upstreamToken: token,
 		managed:       managed && validated != nil,
+		nativeJobs:    s.workspace.nativeJobs,
 		generation:    s.workspace.generation + 1,
 		ctx:           wsCtx,
 		cancel:        wsCancel,
@@ -704,6 +708,31 @@ func (s *Server) updateWorkspaceManaged(newUpstream *url.URL, newUpstreamToken s
 
 func (s *Server) UpdateWorkspace(newUpstream *url.URL, newUpstreamToken string, cancelExistingStreams bool) (uint64, error) {
 	return s.updateWorkspaceManaged(newUpstream, newUpstreamToken, false, cancelExistingStreams)
+}
+
+// UpdateNativeJobManager atomically updates the workspace's native Go JobManager and advances
+// workspace generation, cancelling existing workspace-bound streams when cancelExistingStreams is true.
+func (s *Server) UpdateNativeJobManager(newManager *jobs.Manager, cancelExistingStreams bool) uint64 {
+	s.workspaceMu.Lock()
+	prevCancel := s.workspace.cancel
+	wsCtx, wsCancel := context.WithCancel(s.serverCtx)
+	s.workspace = workspaceSnapshot{
+		upstream:      s.workspace.upstream,
+		upstreamToken: s.workspace.upstreamToken,
+		managed:       s.workspace.managed,
+		nativeJobs:    newManager,
+		generation:    s.workspace.generation + 1,
+		ctx:           wsCtx,
+		cancel:        wsCancel,
+		admissionGate: make(chan struct{}, 1),
+	}
+	gen := s.workspace.generation
+	s.workspaceMu.Unlock()
+
+	if cancelExistingStreams && prevCancel != nil {
+		prevCancel()
+	}
+	return gen
 }
 
 func (s *Server) snapshotWorkspace() workspaceSnapshot {
@@ -750,6 +779,7 @@ func (s *Server) swapWorkspaceIfGeneration(expectedGen uint64, newUpstream *url.
 		upstream:      validated,
 		upstreamToken: token,
 		managed:       s.currentJobManager() != nil && validated != nil,
+		nativeJobs:    s.workspace.nativeJobs,
 		generation:    s.workspace.generation + 1,
 		ctx:           wsCtx,
 		cancel:        wsCancel,
