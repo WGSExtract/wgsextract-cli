@@ -152,4 +152,13 @@ test("Reference Genomes tags -Alt rows and configures hideRows to hide alt-site 
         checked: true,
         advancedOnly: true,
     });
+    const schema = JSON.parse(
+        await readFile(new URL("../../devdocs/schema/page.schema.json", import.meta.url), "utf8")
+    );
+    const hideProps = schema.$defs.control.properties.hideRows.properties;
+    for (const key of Object.keys(control.hideRows)) {
+        assert.ok(key in hideProps, `page.schema.json hideRows missing property ${key}`);
+    }
+    assert.equal(hideProps.tooltip.type, "string");
+    assert.equal(hideProps.advancedOnly.type, "boolean");
 });
