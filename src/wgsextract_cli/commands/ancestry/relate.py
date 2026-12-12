@@ -40,7 +40,7 @@ from wgsextract_cli.core.dependency_checks import (
     verify_dependencies,
 )
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
-from wgsextract_cli.core.online_only import indexed_fasta_read
+from wgsextract_cli.core.online_only import fasta_body_read, indexed_fasta_read
 from wgsextract_cli.core.paths import PathInput, absolute_path, expand_path
 from wgsextract_cli.core.pedigree import (
     mask_unrecorded_pairs,
@@ -175,7 +175,7 @@ SKETCH_FORMAT = 2
 def sketch_sample(path: PathInput) -> str:
     """The sample name stored in a .somalier sketch, whatever its file name."""
     try:
-        with open(path, "rb") as f:
+        with fasta_body_read(path, sample=True), open(path, "rb") as f:
             version, length = f.read(2)
             name = f.read(length)
     except (OSError, ValueError) as e:

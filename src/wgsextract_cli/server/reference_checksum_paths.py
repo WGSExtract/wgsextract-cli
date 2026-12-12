@@ -6,7 +6,7 @@ import sys
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
 
-from wgsextract_cli.api._params import Params
+from wgsextract_cli.api._params import Params, with_config_defaults
 from wgsextract_cli.api._ref_acmg import RefAcmgDataParams
 from wgsextract_cli.api._ref_genomes import RefLibraryParams, RefStatusParams
 from wgsextract_cli.api._ref_resources import (
@@ -23,13 +23,19 @@ from wgsextract_cli.api._ref_resources import (
     RefSpliceaiParams,
 )
 from wgsextract_cli.api._specs.analyze import AnalyzeComprehensiveParams
-from wgsextract_cli.api._specs.health import HealthPgxParams, HealthTargetCnvParams
+from wgsextract_cli.api._specs.ancestry import AncestryRelateParams
+from wgsextract_cli.api._specs.health import (
+    HealthAcmgParams,
+    HealthPgxParams,
+    HealthTargetCnvParams,
+)
 from wgsextract_cli.api._specs.methylation import MethylationRegionsParams
 from wgsextract_cli.api._specs.ref import (
     RefBootstrapParams,
     RefGeneMapParams,
     RefGnomadSvParams,
     RefRegulatoryParams,
+    RefSomalierParams,
 )
 from wgsextract_cli.api._specs.vep import VepDownloadParams, VepVerifyParams
 from wgsextract_cli.api.vcf_specs.annotations import (
@@ -130,8 +136,9 @@ CHECKSUM_OPERATIONS = frozenset(
     cls.COMMAND.replace(" ", "/")
     for cls in (
         *_MANAGED_TRACKS, *_CATALOG_INSTALLERS, RefAcmgDataParams, RefGnomadParams,
-        RefGeneMapParams, RefGnomadSvParams, RefLibraryParams, RefStatusParams,
-        AnalyzeComprehensiveParams, HealthPgxParams, HealthTargetCnvParams,
+        RefGeneMapParams, RefGnomadSvParams, RefLibraryParams, RefSomalierParams,
+        RefStatusParams, AnalyzeComprehensiveParams, AncestryRelateParams,
+        HealthAcmgParams, HealthPgxParams, HealthTargetCnvParams,
         MethylationRegionsParams, AnnotateChainParams, AnnotateCustomParams,
         AnnotateGnomadSvParams, CallSmallParams,
         VepDownloadParams, VepVerifyParams,
@@ -599,10 +606,20 @@ def _status_checksum_paths(params: RefStatusParams) -> Iterator[tuple[str, Path]
         return
     library = resolve_status_library(params.ref)
     if not kind:
+        from wgsextract_cli.core import acmg_data
+        from wgsextract_cli.core.acmg_manifest import MANIFEST as ACMG_MANIFEST
+
         for assembly in BUILDS:
             if database := dbsnp.find_dbsnp_sqlite(library, assembly):
                 yield "ref", database
             yield "ref", Path(library, "ybrowse", assembly, "current.json")
+        configured_sa = settings.get("acmg_sa_dir")
+        sa_dir = acmg_data.acmg_sa_dir(
+            library,
+            configured_sa if isinstance(configured_sa, str) and configured_sa else None,
+        )
+        if sa_dir is not None:
+            yield "ref", sa_dir / ACMG_MANIFEST
     elif kind == "gene-map":
         if path := gene_map_path(library, build):
             yield "ref", path
@@ -647,9 +664,15 @@ def _status_checksum_paths(params: RefStatusParams) -> Iterator[tuple[str, Path]
 
 def _acmg_paths(params: RefAcmgDataParams) -> Iterator[tuple[str, Path]]:
     from wgsextract_cli.core import _acmg_data_plan as plan
+    from wgsextract_cli.core.acmg_manifest import MANIFEST as ACMG_MANIFEST
     from wgsextract_cli.core.acmg_regions import REGION_FLAGS, region_name
 
     library, databases = params.library(), params.databases()
+    yield "sa_dir", databases / ACMG_MANIFEST
+    for flag in REGION_FLAGS:
+        yield "sa_dir", databases / region_name(flag)
+    if params.dry_run:
+        return
     root = plan.folder(library)
     gff3 = root / plan.GFF3_NAME.format(release=params.ensembl_release)
     yield from (("ref", path) for path in _download_paths(gff3))
@@ -676,12 +699,172 @@ def _acmg_paths(params: RefAcmgDataParams) -> Iterator[tuple[str, Path]]:
     for chrom in plan.parse_chromosomes(params.chromosomes):
         target = databases / ".building" / Path(plan.source_url("phylop", chrom)).name
         yield from (("sa_dir", path) for path in _download_paths(target))
-    for flag in REGION_FLAGS:
-        yield "sa_dir", databases / region_name(flag)
     spliceai = params.spliceai_file or plan.library_spliceai_path(library)
     field = "spliceai_file" if params.spliceai_file else "ref"
     for target in (spliceai, Path(f"{spliceai}.tbi"), Path(f"{spliceai}.csi")):
         yield from ((field, path) for path in _download_paths(target))
+
+
+def _health_acmg_paths(params: HealthAcmgParams) -> Iterator[tuple[str, Path]]:
+    from wgsextract_cli.commands.health.acmg import _DB_SUFFIXES
+    from wgsextract_cli.core import acmg_data
+    from wgsextract_cli.core.acmg_manifest import MANIFEST as ACMG_MANIFEST
+    from wgsextract_cli.core.acmg_regions import REGION_FLAGS, region_name
+    from wgsextract_cli.core.paths import expand_path
+
+    filled = with_config_defaults(params)
+    root = library_roots(filled.ref).root
+    sa_dir = acmg_data.acmg_sa_dir(root, filled.sa_dir)
+    manifest_unreadable = False
+    manifest: dict[str, object] = {}
+    if sa_dir is not None:
+        yield "sa_dir", sa_dir / ACMG_MANIFEST
+        for entry in sorted(_directory_entries(sa_dir)):
+            if entry.suffix in _DB_SUFFIXES and _candidate(entry):
+                yield "sa_dir", entry
+                if entry.suffix == ".osa":
+                    yield "sa_dir", Path(f"{entry}.idx")
+        for flag in REGION_FLAGS:
+            yield "sa_dir", sa_dir / region_name(flag)
+        try:
+            manifest = acmg_data.load_manifest(sa_dir)
+        except OnlineOnlyError:
+            manifest_unreadable = True
+        except WGSExtractError:
+            manifest = {}
+    if filled.gff3 is not None:
+        yield "gff3", Path(expand_path(filled.gff3))
+    elif sa_dir is not None:
+        gff3_entry = manifest.get("gff3")
+        recorded = gff3_entry.get("file") if isinstance(gff3_entry, dict) else None
+        if isinstance(recorded, str) and recorded:
+            yield "gff3", Path(recorded)
+        elif manifest_unreadable:
+            gff3_dirs = [sa_dir.parent]
+            if root:
+                acmg_folder = acmg_data.folder(root)
+                if acmg_folder != sa_dir.parent:
+                    gff3_dirs.append(acmg_folder)
+            for folder in gff3_dirs:
+                for entry in sorted(_directory_entries(folder)):
+                    if entry.name.endswith((".gff3", ".gff3.gz")) and _candidate(entry):
+                        yield "gff3", entry
+    if filled.site_data == "per-run":
+        chosen = manifest.get("spliceai_file")
+        if isinstance(chosen, str) and chosen:
+            yield from _indexed_verification_paths("site_data", Path(chosen))
+        elif root:
+            yield from _indexed_verification_paths(
+                "site_data", acmg_data.library_spliceai_path(root)
+            )
+
+
+def _somalier_ancestry_paths(base: Path) -> Iterator[Path]:
+    from wgsextract_cli.core import somalier_resources
+
+    yield base / somalier_resources.LABELS.name
+    sketches = base / somalier_resources.SKETCH_DIR
+    yield sketches / somalier_resources.SKETCH_MARKER
+    for entry in sorted(_directory_entries(sketches)):
+        if entry.name.endswith(".somalier") and _candidate(entry):
+            yield entry
+
+
+def _somalier_input_sites_key(path: Path) -> tuple[str, bool] | None:
+    from wgsextract_cli.core.alignment.cram_header import read_cram_header
+    from wgsextract_cli.core.artifact_facts import read_header
+    from wgsextract_cli.core.builds import build_from_chr1_length
+    from wgsextract_cli.core.raw.reader import is_dfasta_path
+    from wgsextract_cli.core.ref_library.resolver import header_contig_lengths
+
+    if not (_candidate(path) and online_only.may_read(path)) or is_dfasta_path(path):
+        return None
+    suffix = path.suffix.casefold()
+    if suffix in {".bam", ".cram", ".bcf"}:
+        kind = suffix[1:]
+    elif is_vcf_path(path):
+        kind = "vcf"
+    else:
+        return None
+    try:
+        with without_dataless_materialization(), sample_workspace.recording_paused():
+            if kind == "cram":
+                header = read_cram_header(path)
+            elif kind == "vcf":
+                probe = probe_vcf_header(path)
+                header = probe.text if probe else read_header(path, kind)
+            else:
+                header = read_header(path, kind, bam_sequences=kind == "bam")
+    except (OSError, OnlineOnlyError):
+        return None
+    if not header:
+        return None
+    lengths = header_contig_lengths(header)
+    build = canonical_build(build_from_chr1_length(lengths))
+    return (build, "chr1" in lengths) if build else None
+
+
+def _ancestry_relate_paths(params: AncestryRelateParams) -> Iterator[tuple[str, Path]]:
+    from wgsextract_cli.core import somalier_resources
+    from wgsextract_cli.core.paths import expand_path
+    from wgsextract_cli.core.ref_library.assets import resolve_reference_library
+
+    filled = with_config_defaults(params)
+    root = library_roots(expand_path(filled.ref) if filled.ref else None)
+    reflib = resolve_reference_library(root.resource_root(somalier_resources.FOLDER))
+    base = somalier_resources.folder(reflib)
+    if filled.sites is None:
+        needed: dict[str, Path] = {
+            somalier_resources.SITES["hg38", True].name: (
+                base / somalier_resources.SITES["hg38", True].name
+            )
+        }
+        all_sites = False
+        for item in filled.inputs:
+            if item.suffix.casefold() == ".somalier":
+                continue
+            key = _somalier_input_sites_key(item)
+            if key is None:
+                all_sites = True
+                break
+            if resource := somalier_resources.SITES.get(key):
+                needed[resource.name] = base / resource.name
+        if all_sites:
+            for resource in somalier_resources.SITES.values():
+                needed[resource.name] = base / resource.name
+        for name in sorted(needed):
+            yield "ref", needed[name]
+    else:
+        yield "sites", Path(expand_path(filled.sites))
+    ancestry = filled.ancestry
+    if ancestry is None:
+        ancestry = (
+            filled.sites is None
+            and read_scope.may_follow(base)
+            and somalier_resources.installed(reflib)
+        )
+    if ancestry and filled.sites is None:
+        yield from (("ref", path) for path in _somalier_ancestry_paths(base))
+
+
+def _ref_somalier_paths(params: RefSomalierParams) -> Iterator[tuple[str, Path]]:
+    from wgsextract_cli.core import somalier_resources
+
+    if params.delete:
+        return
+    base = somalier_resources.folder(str(params.library()))
+    for resource in (*somalier_resources.SITES.values(), somalier_resources.LABELS):
+        yield from (
+            ("ref", path)
+            for path in _download_paths(base / resource.name, resource.url)
+        )
+    yield from (("ref", path) for path in _somalier_ancestry_paths(base))
+    yield from (
+        ("ref", path)
+        for path in _download_paths(
+            base / somalier_resources.SKETCHES.name, somalier_resources.SKETCHES.url
+        )
+    )
 
 
 def _vep_checksum_paths(version: Path) -> Iterator[Path]:
@@ -774,8 +957,14 @@ def reference_checksum_paths(
                     yield from _indexed_verification_paths("ref", target)
         elif params.download:
             yield from params.implied_paths()
-    elif isinstance(params, RefAcmgDataParams) and not params.dry_run:
+    elif isinstance(params, RefAcmgDataParams):
         yield from _acmg_paths(params)
+    elif isinstance(params, HealthAcmgParams):
+        yield from _health_acmg_paths(params)
+    elif isinstance(params, AncestryRelateParams):
+        yield from _ancestry_relate_paths(params)
+    elif isinstance(params, RefSomalierParams):
+        yield from _ref_somalier_paths(params)
     elif isinstance(params, HealthTargetCnvParams) and params.download:
         from wgsextract_cli.api._specs._target_cnv_data import (
             ASSEMBLIES,
