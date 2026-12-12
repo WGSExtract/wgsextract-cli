@@ -26,6 +26,7 @@ from tests.fakes.in_process_cli import (
 )
 from tests.htslib_helpers import needs_tools, run_wgsextract, sam_to_bam, write_fasta
 from tests.http_server import serving
+from tests.server_fast_runtime import _ZYGOTE, _communicate_zygote_process
 from tests.tool_version_cache import install_tool_version_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.core.alignment import splice as alignment_splice
@@ -40,7 +41,9 @@ pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 @pytest.fixture(autouse=True)
 def _cache_minimap2_indexes(monkeypatch: pytest.MonkeyPatch) -> None:
-    install_spawn_hooks(monkeypatch, cache_minimap2_index=True)
+    install_spawn_hooks(
+        monkeypatch, cache_minimap2_index=True, in_process_chunk_groups=True
+    )
 
 
 COMP = str.maketrans("ACGT", "TGCA")
@@ -216,7 +219,7 @@ def default_chunked_cram(ont, tmp_path_factory):
     root, source = tmp_path_factory.mktemp("default-chunked-cram"), ont["bam"]
     with (
         pytest.MonkeyPatch.context() as mp,
-        spawn_hooks_context(cache_minimap2_index=True),
+        spawn_hooks_context(cache_minimap2_index=True, in_process_chunk_groups=True),
     ):
         install_tool_version_cache(mp)
         _realign(source, ont["ref"], root, "--format", "CRAM",
@@ -453,9 +456,40 @@ def _realign_cli(tmp_path, shims, argv, die, cwd=None):
     (tmp_path / "count").unlink(missing_ok=True)
     if die:
         (tmp_path / "die").write_text("", encoding="utf-8")
+    cli_argv = ["reads", "realign", *argv]
+    if _ZYGOTE is not None and sys.platform != "win32":
+        old_path = os.environ.get("PATH")
+        old_cwd = os.getcwd() if cwd is not None else None
+        os.environ["PATH"] = f"{shims}{os.pathsep}{old_path or ''}"
+        if cwd is not None:
+            os.chdir(cwd)
+        try:
+            proc = _ZYGOTE.spawn(
+                ["wgsextract", *cli_argv],
+                "cli",
+                {"argv": cli_argv},
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=False,
+                encoding=None,
+                start_new_session=True,
+            )
+            (tmp_path / "run.pid").write_text(str(proc.pid), encoding="utf-8")
+        finally:
+            if old_cwd is not None:
+                os.chdir(old_cwd)
+            if old_path is None:
+                os.environ.pop("PATH", None)
+            else:
+                os.environ["PATH"] = old_path
+        return _communicate_zygote_process(
+            proc, cli_argv, input_data=None, text=True, timeout=300.0
+        )
+
     env = {**os.environ, "PATH": f"{shims}{os.pathsep}{os.environ['PATH']}"}
     with subprocess.Popen(
-        [sys.executable, "-m", "wgsextract_cli.main", "reads", "realign", *argv],
+        [sys.executable, "-m", "wgsextract_cli.main", *cli_argv],
         env=env,
         cwd=cwd,
         stdout=subprocess.PIPE,
@@ -483,7 +517,11 @@ def _realign_in_process(argv, *, cwd=None):
 
     with (
         pytest.MonkeyPatch.context() as mp,
-        spawn_hooks_context(cache_minimap2_index=True, on_spawn=record_spawn),
+        spawn_hooks_context(
+            cache_minimap2_index=True,
+            in_process_chunk_groups=True,
+            on_spawn=record_spawn,
+        ),
     ):
         install_tool_version_cache(mp)
         completed = run_cli_in_process(
@@ -881,16 +919,30 @@ def test_a_signed_url_leaks_its_token_nowhere(tmp_path, ont):
     with _serving(ont, "cram") as (_, _local, url):
         for address in _secret_urls(url):
             result_file = tmp_path / "result.json"
-            done = subprocess.run(
-                [sys.executable, "-m", "wgsextract_cli.main", "--json",
-                 "--result-file", str(result_file), "reads", "realign", "--input", address,
-                 "--ref", ont["ref"], "--outdir", str(tmp_path / "out")],
-                capture_output=True, encoding="utf-8", errors="replace", cwd=tmp_path,
-                check=False,
-            )  # fmt: skip
-            assert done.returncode != 0
-            assert "public http" in done.stdout + done.stderr
-            assert SECRET not in done.stdout + done.stderr
+            completed = run_cli_in_process(
+                [
+                    "--json",
+                    "--result-file",
+                    str(result_file),
+                    "reads",
+                    "realign",
+                    "--input",
+                    address,
+                    "--ref",
+                    ont["ref"],
+                    "--outdir",
+                    str(tmp_path / "out"),
+                ],
+                cwd=tmp_path,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            out_text = str(completed._stdout_data or "")
+            err_text = str(completed._stderr_data or "")
+            assert completed.returncode != 0
+            assert "public http" in out_text + err_text
+            assert SECRET not in out_text + err_text
             assert result_file.is_file()
 
             params = api.ReadsRealignParams(input=address, ref=Path(ont["ref"]),

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import gzip
+import hashlib
 import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable
@@ -13,6 +16,123 @@ from pathlib import Path
 from typing import Any, cast
 
 from tests.fakes.deepvariant import FakeDeepVariant
+
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:
+    _pysam = None
+
+_REAL_BCFTOOLS = (
+    Path(p).resolve() if (p := shutil.which("bcftools")) is not None else None
+)
+_REAL_SAMTOOLS = (
+    Path(p).resolve() if (p := shutil.which("samtools")) is not None else None
+)
+_FILE_SHA256_CACHE: dict[tuple[str, int, int], bytes] = {}
+_ALIGNMENT_SEMANTIC_CACHE: dict[tuple[str, int, int, bytes], bytes] = {}
+_MPILEUP_CALL_CACHE: dict[tuple[bytes, bytes, bytes, bytes, bool], bytes] = {}
+_DEPTH_CACHE: dict[tuple[bytes, bytes, bytes], str] = {}
+_GVCF_CACHE: dict[tuple[bytes, bytes, bytes, bytes], tuple[bytes, bytes]] = {}
+_READ_NAMES_CACHE: dict[tuple[bytes, bytes], list[str]] = {}
+_VALID_BAM_CACHE: set[bytes] = set()
+
+
+def _is_real_bcftools(dv: FakeDeepVariant) -> bool:
+    if _REAL_BCFTOOLS is None:
+        return False
+    try:
+        return Path(dv.bcftools).resolve() == _REAL_BCFTOOLS
+    except OSError:
+        return False
+
+
+def _is_real_samtools(dv: FakeDeepVariant) -> bool:
+    if _REAL_SAMTOOLS is None:
+        return False
+    try:
+        return Path(dv.samtools).resolve() == _REAL_SAMTOOLS
+    except OSError:
+        return False
+
+
+def _file_sha256(path: str | Path) -> bytes:
+    resolved = str(Path(path).resolve())
+    st = os.stat(resolved)
+    key = (resolved, st.st_mtime_ns, st.st_size)
+    cached = _FILE_SHA256_CACHE.get(key)
+    if cached is not None:
+        return cached
+    digest = hashlib.sha256(Path(resolved).read_bytes()).digest()
+    _FILE_SHA256_CACHE[key] = digest
+    return digest
+
+
+def _alignment_semantic_sha256(reads_path: str | Path, ref_path: str | Path) -> bytes:
+    """Content digest of BAM/CRAM header (excluding @PG) and records.
+
+    Staged CRAMs created in separate per-test directories differ only in @PG
+    command-line paths; hashing semantic header + alignment records lets
+    mpileup/call/depth/gvcf caches hit across tests while remaining exact.
+    """
+    resolved = str(Path(reads_path).resolve())
+    st = os.stat(resolved)
+    ref_sha = _file_sha256(ref_path)
+    key = (resolved, st.st_mtime_ns, st.st_size, ref_sha)
+    cached = _ALIGNMENT_SEMANTIC_CACHE.get(key)
+    if cached is not None:
+        return cached
+    if _pysam is not None and st.st_size <= 2_000_000:
+        try:
+            with open(resolved, "rb") as src:
+                head = src.read(4)
+            mode = "rc" if head == b"CRAM" else "rb"
+            h = hashlib.sha256()
+            with _pysam.AlignmentFile(
+                resolved, mode, reference_filename=str(ref_path)
+            ) as aln:
+                for line in str(aln.header).splitlines():
+                    if not line.startswith("@PG\t"):
+                        h.update(line.encode("utf-8"))
+                        h.update(b"\n")
+                h.update(b"\0")
+                for read in aln.fetch(until_eof=True):
+                    h.update(read.to_string().encode("utf-8"))
+                    h.update(b"\n")
+            digest = h.digest()
+            _ALIGNMENT_SEMANTIC_CACHE[key] = digest
+            return digest
+        except Exception:
+            pass
+    digest = _file_sha256(resolved)
+    _ALIGNMENT_SEMANTIC_CACHE[key] = digest
+    return digest
+
+
+def _optional_file_sha256(path: str | None, cwd: str | None) -> bytes:
+    if not path:
+        return b""
+    try:
+        return _file_sha256(_resolve(path, cwd))
+    except OSError:
+        return b""
+
+
+def _index_vcf(
+    dv: FakeDeepVariant,
+    vcf: str,
+    *,
+    env: dict[str, str],
+    cwd: str | None,
+) -> None:
+    resolved = _resolve(vcf, cwd)
+    if _pysam is not None and _is_real_bcftools(dv):
+        try:
+            _pysam.tabix_index(resolved, preset="vcf", force=True)
+            return
+        except Exception:
+            pass
+    _run_child([dv.bcftools, "index", "-t", vcf], env=env, cwd=cwd)
 
 
 class _ChildCommandError(Exception):
@@ -65,8 +185,39 @@ def _run_mpileup_call(
     output: str,
     env: dict[str, str],
     cwd: str | None,
+    fixploidy: bool = False,
 ) -> None:
-    call_cmd = [dv.bcftools, "call", *ploidy, "-mv", "-Oz", "-o", output]
+    resolved_output = _resolve(output, cwd)
+    cache_key: tuple[bytes, bytes, bytes, bytes, bool] | None = None
+    if _is_real_bcftools(dv):
+        try:
+            resolved_ref = _resolve(ref, cwd)
+            resolved_reads = _resolve(reads, cwd)
+            ref_sha = _file_sha256(resolved_ref)
+            reads_sha = _alignment_semantic_sha256(resolved_reads, resolved_ref)
+            regions_sha = (
+                _optional_file_sha256(regions[1], cwd)
+                if len(regions) == 2 and regions[0] == "-R"
+                else "|".join(regions).encode("utf-8")
+            )
+            ploidy_sha = (
+                _optional_file_sha256(ploidy[1], cwd)
+                if len(ploidy) == 2 and ploidy[0] == "--ploidy-file"
+                else "|".join(ploidy).encode("utf-8")
+            )
+            cache_key = (ref_sha, reads_sha, regions_sha, ploidy_sha, fixploidy)
+        except OSError:
+            cache_key = None
+
+    if (
+        cache_key is not None
+        and (cached := _MPILEUP_CALL_CACHE.get(cache_key)) is not None
+    ):
+        Path(resolved_output).write_bytes(cached)
+        return
+
+    raw_output = output + ".haploid.vcf.gz" if fixploidy else output
+    call_cmd = [dv.bcftools, "call", *ploidy, "-mv", "-Oz", "-o", raw_output]
     with tempfile.TemporaryFile(mode="w+b") as mpileup_err:
         mpileup = subprocess.Popen(
             [dv.bcftools, "mpileup", "-f", ref, *regions, "-Ou", reads],
@@ -98,6 +249,24 @@ def _run_mpileup_call(
         raise _ChildCommandError(
             _format_child_error(call_cmd, call.returncode, combined)
         )
+    if fixploidy:
+        _run_child(
+            [
+                dv.bcftools,
+                "+fixploidy",
+                raw_output,
+                "-Oz",
+                "-o",
+                output,
+                "--",
+                "-f",
+                "2",
+            ],
+            env=env,
+            cwd=cwd,
+        )
+    if cache_key is not None:
+        _MPILEUP_CALL_CACHE[cache_key] = Path(resolved_output).read_bytes()
 
 
 def dv_state(dv: FakeDeepVariant) -> dict[str, Any]:
@@ -207,6 +376,30 @@ def _write_gvcf(
     env: dict[str, str],
     cwd: str | None = None,
 ) -> None:
+    resolved_out = _resolve(out, cwd)
+    real_tools = _is_real_bcftools(dv) and _is_real_samtools(dv)
+    gvcf_key: tuple[bytes, bytes, bytes, bytes] | None = None
+    depth_key: tuple[bytes, bytes, bytes] | None = None
+    if real_tools:
+        try:
+            resolved_ref = _resolve(ref, cwd)
+            resolved_reads = _resolve(reads, cwd)
+            vcf_sha = _file_sha256(_resolve(vcf, cwd))
+            ref_sha = _file_sha256(resolved_ref)
+            reads_sha = _alignment_semantic_sha256(resolved_reads, resolved_ref)
+            bed_sha = _optional_file_sha256(bed, cwd)
+            gvcf_key = (vcf_sha, reads_sha, ref_sha, bed_sha)
+            depth_key = (reads_sha, ref_sha, bed_sha)
+        except OSError:
+            gvcf_key = None
+            depth_key = None
+
+    if gvcf_key is not None and (cached := _GVCF_CACHE.get(gvcf_key)) is not None:
+        gvcf_bytes, tbi_bytes = cached
+        Path(resolved_out).write_bytes(gvcf_bytes)
+        Path(resolved_out + ".tbi").write_bytes(tbi_bytes)
+        return
+
     sequence: dict[str, list[str]] = {}
     name: str | None = None
     with open(_resolve(ref, cwd), encoding="utf-8") as ref_stream:
@@ -217,32 +410,51 @@ def _write_gvcf(
             elif name is not None:
                 sequence[name].append(line.strip())
     joined = {k: "".join(v) for k, v in sequence.items()}
-    depth = _run_child(
-        [
-            dv.samtools,
-            "depth",
-            "-aa",
-            "--reference",
-            ref,
-            *(["-b", bed] if bed else []),
-            reads,
-        ],
-        env=env,
-        cwd=cwd,
-        capture_stdout=True,
-    )
-    header = _run_child(
-        [dv.bcftools, "view", "-h", vcf],
-        env=env,
-        cwd=cwd,
-        capture_stdout=True,
-    ).splitlines()
-    records = _run_child(
-        [dv.bcftools, "view", "-H", vcf],
-        env=env,
-        cwd=cwd,
-        capture_stdout=True,
-    ).splitlines()
+    if (
+        depth_key is not None
+        and (cached_depth := _DEPTH_CACHE.get(depth_key)) is not None
+    ):
+        depth = cached_depth
+    else:
+        depth = _run_child(
+            [
+                dv.samtools,
+                "depth",
+                "-aa",
+                "--reference",
+                ref,
+                *(["-b", bed] if bed else []),
+                reads,
+            ],
+            env=env,
+            cwd=cwd,
+            capture_stdout=True,
+        )
+        if depth_key is not None:
+            _DEPTH_CACHE[depth_key] = depth
+    if real_tools:
+        header = []
+        records = []
+        with gzip.open(_resolve(vcf, cwd), "rt", encoding="utf-8") as vcf_stream:
+            for line in vcf_stream:
+                stripped = line.rstrip("\r\n")
+                if stripped.startswith("#"):
+                    header.append(stripped)
+                elif stripped:
+                    records.append(stripped)
+    else:
+        header = _run_child(
+            [dv.bcftools, "view", "-h", vcf],
+            env=env,
+            cwd=cwd,
+            capture_stdout=True,
+        ).splitlines()
+        records = _run_child(
+            [dv.bcftools, "view", "-H", vcf],
+            env=env,
+            cwd=cwd,
+            capture_stdout=True,
+        ).splitlines()
     called = {
         (r.split("\t")[0], int(r.split("\t")[1]) + i)
         for r in records
@@ -280,7 +492,12 @@ def _write_gvcf(
         cwd=cwd,
     )
     os.unlink(_resolve(unsorted, cwd))
-    _run_child([dv.bcftools, "index", "-t", out], env=env, cwd=cwd)
+    _index_vcf(dv, out, env=env, cwd=cwd)
+    if gvcf_key is not None:
+        _GVCF_CACHE[gvcf_key] = (
+            Path(resolved_out).read_bytes(),
+            Path(resolved_out + ".tbi").read_bytes(),
+        )
 
 
 def _run_dv_run_deepvariant(
@@ -372,24 +589,48 @@ def _run_dv_make_examples(
         ):
             return 1, "", f"ValueError: Not found: Could not open {selection}\n"
     if task == 0:
-        try:
-            view_stdout = _run_child(
-                [dv.samtools, "view", "-T", ref, reads],
-                env=env,
-                cwd=cwd,
-                capture_stdout=True,
-            )
-        except _ChildCommandError as exc:
-            return 1, "", str(exc)
+        names: list[str] | None = None
+        names_key: tuple[bytes, bytes] | None = None
+        ref_path = _resolve(ref, cwd)
+        if _is_real_samtools(dv):
+            try:
+                names_key = (_file_sha256(reads_path), _file_sha256(ref_path))
+                names = _READ_NAMES_CACHE.get(names_key)
+            except OSError:
+                names_key = None
+            if names is None and _pysam is not None:
+                try:
+                    mode = "rc" if version is not None else "rb"
+                    with _pysam.AlignmentFile(
+                        reads_path, mode, reference_filename=ref_path
+                    ) as aln:
+                        names = sorted(
+                            read.query_name or "" for read in aln.fetch(until_eof=True)
+                        )
+                    if names_key is not None:
+                        _READ_NAMES_CACHE[names_key] = names
+                except Exception:
+                    names = None
+        if names is None:
+            try:
+                view_stdout = _run_child(
+                    [dv.samtools, "view", "-T", ref, reads],
+                    env=env,
+                    cwd=cwd,
+                    capture_stdout=True,
+                )
+            except _ChildCommandError as exc:
+                return 1, "", str(exc)
+            names = sorted(line.split("\t")[0] for line in view_stdout.splitlines())
+            if names_key is not None:
+                _READ_NAMES_CACHE[names_key] = names
         _dv_log(
             dv,
             {
                 "tool": "make_examples",
                 "reads": reads,
                 "cram_version": version,
-                "names": sorted(
-                    line.split("\t")[0] for line in view_stdout.splitlines()
-                ),
+                "names": names,
                 "regions": opts.get("regions"),
                 "tmpdir": env.get("TMPDIR"),
             },
@@ -500,38 +741,18 @@ def _run_dv_postprocess_variants(
                         cursor = end
                 out.write("* * * * 2\n")
             ploidy = ["--ploidy-file", table]
-        output = opts["outfile"] + ".haploid.vcf.gz" if ploidy else opts["outfile"]
         _run_mpileup_call(
             dv,
             ref=called["ref"],
             regions=regions,
             reads=called["reads"],
             ploidy=ploidy,
-            output=output,
+            output=opts["outfile"],
             env=env,
             cwd=cwd,
+            fixploidy=bool(ploidy),
         )
-        if ploidy:
-            _run_child(
-                [
-                    dv.bcftools,
-                    "+fixploidy",
-                    output,
-                    "-Oz",
-                    "-o",
-                    opts["outfile"],
-                    "--",
-                    "-f",
-                    "2",
-                ],
-                env=env,
-                cwd=cwd,
-            )
-        _run_child(
-            [dv.bcftools, "index", "-t", opts["outfile"]],
-            env=env,
-            cwd=cwd,
-        )
+        _index_vcf(dv, opts["outfile"], env=env, cwd=cwd)
         if opts.get("gvcf_outfile"):
             if not all(
                 os.path.exists(_resolve(s, cwd))
@@ -819,7 +1040,24 @@ def _run_wgse_dv_make_examples(
             f"[E::idx_find_and_load] Could not retrieve index file for '{reads}'\n",
         )
     # Native make_examples doesn't use --ref for CRAM decoding (#1061).
-    _run_child([dv.samtools, "view", reads], env=env, cwd=cwd)
+    with open(resolved_reads, "rb") as source:
+        is_cram = source.read(4) == b"CRAM"
+    validated = False
+    if not is_cram and _pysam is not None and _is_real_samtools(dv):
+        try:
+            reads_sha = _file_sha256(resolved_reads)
+            if reads_sha in _VALID_BAM_CACHE:
+                validated = True
+            else:
+                with _pysam.AlignmentFile(resolved_reads, "rb") as aln:
+                    for _ in aln.fetch(until_eof=True):
+                        pass
+                _VALID_BAM_CACHE.add(reads_sha)
+                validated = True
+        except Exception:
+            validated = False
+    if not validated:
+        _run_child([dv.samtools, "view", reads], env=env, cwd=cwd)
     for selection in (opts.get("regions") or "").split():
         if selection.endswith((".bed", ".bed.gz")):
             if not os.path.isfile(_resolve(selection, cwd)):

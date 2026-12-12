@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from tests.fake_tool_launchers import require_bare_name_fakes
+from tests.fakes.in_process_callers import install_in_process_caller_fakes
 from tests.htslib_helpers import (
     needs_htslib,
     run_wgsextract,
@@ -36,19 +37,38 @@ pytestmark = needs_htslib
 @pytest.fixture(autouse=True)
 def _cache_tool_versions(monkeypatch: pytest.MonkeyPatch) -> None:
     install_tool_version_cache(monkeypatch)
+    install_in_process_caller_fakes(monkeypatch)
+
+
+_SEX_PAR_TEMPLATE_CACHE: dict[
+    str, tuple[dict[str, bytes], int, dict[str, str], list[str]]
+] = {}
 
 
 @pytest.fixture(params=["hg38", "hg19"])
 def sex_par(tmp_path, request):
+    build = request.param
+    cached = _SEX_PAR_TEMPLATE_CACHE.get(build)
+    if cached is not None:
+        files, boundary, sequences, rows = cached
+        for name, data in files.items():
+            (tmp_path / name).write_bytes(data)
+        return SimpleNamespace(
+            build=build,
+            ref=tmp_path / f"{build}.fa",
+            bam=tmp_path / "sample.bam",
+            root=tmp_path,
+            boundary=boundary,
+            sequences=dict(sequences),
+            rows=list(rows),
+        )
     rng = random.Random(850)
-    boundary = 9999 if request.param == "hg38" else 60000
+    boundary = 9999 if build == "hg38" else 60000
     sequences = {
         chrom: "".join(rng.choice("ACGT") for _ in range(boundary + 2000))
         for chrom in ("chr20", "chrX")
     }
-    ref = write_fasta(
-        tmp_path / f"{request.param}.fa", sequences, assembly=request.param
-    )
+    ref = write_fasta(tmp_path / f"{build}.fa", sequences, assembly=build)
     rows = ["@HD\tVN:1.6\tSO:coordinate", "@RG\tID:r\tSM:sample\tPL:ONT"]
     rows += [f"@SQ\tSN:{chrom}\tLN:{len(seq)}" for chrom, seq in sequences.items()]
     for chrom, positions in (("chr20", [1000]), ("chrX", [boundary, boundary + 1])):
@@ -72,8 +92,10 @@ def sex_par(tmp_path, request):
                     f"\t{read}\t{'I' * 150}\tRG:Z:r"
                 )
     bam = sam_to_bam(rows, tmp_path / "sample.bam")
+    files = {p.name: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()}
+    _SEX_PAR_TEMPLATE_CACHE[build] = (files, boundary, dict(sequences), list(rows))
     return SimpleNamespace(
-        build=request.param,
+        build=build,
         ref=ref,
         bam=Path(bam),
         root=tmp_path,

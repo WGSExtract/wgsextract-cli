@@ -7,6 +7,7 @@ from pathlib import Path
 import psutil
 import pytest
 
+from tests.fakes.fast_collate import install_fast_samtools_collate
 from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
 from tests.test_alignment_commands import _samtools
 from tests.test_native_aligners import (
@@ -53,6 +54,11 @@ from wgsextract_cli.core.alignment.memory import (
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@pytest.fixture(autouse=True)
+def _fast_collate(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_fast_samtools_collate(monkeypatch)
 
 
 @pytest.fixture(scope="module")

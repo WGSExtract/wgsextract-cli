@@ -720,6 +720,15 @@ def test_1132_config_guide_changes_run_generated_reference_freshness() -> None:
     assert select_tests(paths) == sorted(expected)
 
 
+def test_2615_resource_licence_register_change_runs_enforcer() -> None:
+    paths = ["docs/standards/resource-licences.md"]
+    assert routes(paths)["docs"]
+    assert not routes(paths)["cli"]
+    expected = ["tests/test_resource_licences.py", *repository_guard_targets(paths)]
+    assert docs_test_targets(paths) == expected
+    assert select_tests(paths) == sorted(expected)
+
+
 def test_914_ci_observer_change_keeps_its_actual_readers() -> None:
     paths = ["scripts/ci_failures.py"]
     selected = ci_test_targets(paths)

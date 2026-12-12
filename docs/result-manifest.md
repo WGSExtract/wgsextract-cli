@@ -501,7 +501,7 @@ Other commands' metrics:
   CombinedKit's sites: `liftover_lifted`, and the no-calls by reason,
   `liftover_unmapped`, `liftover_alt_contig`, `liftover_ambiguous` (more than
   one placement) and `liftover_collision` (sharing an hg19 position with a
-  different site, or with one of its several placements). Each vendor kit and
+  different site, or with one of its several placements). Each vendor microarray file and
   the kept `combined_kit_hg19` carry the same counts, so a rerun that reuses
   them reports them too.
 - `vep` records `inputs`, `succeeded`, `skipped` and `failed`, and `variants`

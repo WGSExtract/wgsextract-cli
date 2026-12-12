@@ -9,6 +9,7 @@ import psutil
 import pytest
 
 from tests.fake_tool_launchers import python_tool
+from tests.fakes.fast_collate import install_fast_samtools_collate
 from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
 from tests.htslib_helpers import needs_tools, write_fasta
 from tests.test_alignment_commands import _samtools
@@ -57,6 +58,11 @@ from wgsextract_cli.core.bwa_mem2 import INDEX_SUFFIXES
 from wgsextract_cli.core.config import settings
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@pytest.fixture(autouse=True)
+def _fast_collate(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_fast_samtools_collate(monkeypatch)
 
 
 @pytest.fixture(scope="module")

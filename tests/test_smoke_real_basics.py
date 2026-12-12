@@ -1,37 +1,103 @@
+import glob
 import gzip
 import os
+import shutil
 
 import pytest
 
+from tests.fakes.in_process_cli import install_spawn_hooks
+from tests.server_fast_runtime import run_cli_process
 from tests.smoke_utils import (
     assert_file_contains,
     check_tool,
     ensure_fake_data,
-    run_cli,
     vep_cache_dir,
     verify_bam,
     verify_fastq,
     verify_vcf,
     yleaf_tables_cached,
 )
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import run_cli_in_process
 
-pytestmark = pytest.mark.shared_fake_data
+pytestmark = [
+    pytest.mark.shared_fake_data,
+    pytest.mark.usefixtures("reuse_tool_versions"),
+]
 
 # --- DEPENDENCY CHECKS ---
 SAMTOOLS_MISSING = not check_tool("samtools")
 BCFTOOLS_MISSING = not check_tool("bcftools")
 BWA_MISSING = not check_tool("bwa")
-FASTP_MISSING = not check_tool("fastp")
-FASTQC_MISSING = not check_tool("fastqc")
-SAMBAMBA_MISSING = not check_tool("sambamba")
-SAMBLASTER_MISSING = not check_tool("samblaster")
-BGZIP_MISSING = not check_tool("bgzip")
-TABIX_MISSING = not check_tool("tabix")
 VEP_MISSING = not check_tool("vep")
 
 # Base directory for the CLI project
 CLI_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 FAKE_DIR = os.path.join(CLI_ROOT, "out/fake_30x")
+
+
+def run_cli(
+    args: list[str],
+    env: dict[str, str] | None = None,
+    stdin_str: str | None = None,
+    timeout: float | None = None,
+) -> tuple[int, str, str]:
+    """Run CLI in-process (or via the warm POSIX zygote when stdin is piped)."""
+    if stdin_str is not None:
+        if env is not None:
+            saved = {k: os.environ.get(k) for k in env}
+            os.environ.update(env)
+            try:
+                proc = run_cli_process(
+                    args,
+                    input_data=stdin_str,
+                    timeout=30.0 if timeout is None else timeout,
+                )
+            finally:
+                for k, v in saved.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+        else:
+            proc = run_cli_process(
+                args,
+                input_data=stdin_str,
+                timeout=30.0 if timeout is None else timeout,
+            )
+        return proc.returncode, str(proc.stdout or ""), str(proc.stderr or "")
+    merged_env = {**os.environ, **env} if env else None
+    return run_cli_in_process(args, env=merged_env)
+
+
+@pytest.fixture(autouse=True)
+def _cache_bwa_index(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_spawn_hooks(monkeypatch, cache_bwa_index=True)
+
+
+@pytest.fixture(scope="module")
+def _small_align_fastq(tmp_path_factory: pytest.TempPathFactory) -> str:
+    fastq_dir = str(tmp_path_factory.mktemp("align_fastq"))
+    rc, _stdout, stderr = run_cli_in_process(
+        [
+            "qc",
+            "fake-data",
+            "--outdir",
+            fastq_dir,
+            "--build",
+            "hg38",
+            "--type",
+            "fastq",
+            "--coverage",
+            "0.01",
+            "--seed",
+            "123",
+            "--ref",
+            fastq_dir,
+        ]
+    )
+    assert rc == 0, stderr
+    return fastq_dir
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -174,43 +240,22 @@ class TestAlignBasicsSmoke:
     """Ported from test_align_basics.sh"""
 
     @pytest.fixture(autouse=True)
-    def setup_outdir(self, tmp_path):
+    def setup_outdir(self, tmp_path, _small_align_fastq):
         self.outdir = str(tmp_path)
         self.fastq_dir = os.path.join(self.outdir, "fastq")
-        os.makedirs(self.fastq_dir, exist_ok=True)
+        shutil.copytree(_small_align_fastq, self.fastq_dir)
 
     @pytest.mark.skipif(
         BWA_MISSING or SAMTOOLS_MISSING, reason="bwa or samtools not found in PATH"
     )
     def test_align_to_bam(self):
-        # 1. Generate small FASTQ
-        run_cli(
-            [
-                "qc",
-                "fake-data",
-                "--outdir",
-                self.fastq_dir,
-                "--build",
-                "hg38",
-                "--type",
-                "fastq",
-                "--coverage",
-                "0.01",
-                "--seed",
-                "123",
-                "--ref",
-                self.fastq_dir,
-            ]
-        )
         r1 = os.path.join(self.fastq_dir, "fake_R1.fastq.gz")
         r2 = os.path.join(self.fastq_dir, "fake_R2.fastq.gz")
-        import glob
-
         ref = glob.glob(os.path.join(self.fastq_dir, "fake_ref_hg38_*.fa"))[0]
 
         assert verify_fastq(r1)
 
-        # 2. Align to BAM
+        # Align to BAM
         args = [
             "reads",
             "align",
@@ -234,30 +279,8 @@ class TestAlignBasicsSmoke:
         BWA_MISSING or SAMTOOLS_MISSING, reason="bwa or samtools not found in PATH"
     )
     def test_align_to_cram(self):
-        # reuse fastq generation logic or just use FAKE_DIR if available
-        # But test_align_basics.sh generates its own small one.
-        run_cli(
-            [
-                "qc",
-                "fake-data",
-                "--outdir",
-                self.fastq_dir,
-                "--build",
-                "hg38",
-                "--type",
-                "fastq",
-                "--coverage",
-                "0.01",
-                "--seed",
-                "123",
-                "--ref",
-                self.fastq_dir,
-            ]
-        )
         r1 = os.path.join(self.fastq_dir, "fake_R1.fastq.gz")
         r2 = os.path.join(self.fastq_dir, "fake_R2.fastq.gz")
-        import glob
-
         ref = glob.glob(os.path.join(self.fastq_dir, "fake_ref_hg38_*.fa"))[0]
 
         args = [

@@ -5,6 +5,7 @@ import os
 import platform
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -13,18 +14,20 @@ from pathlib import Path
 
 import pytest
 
+from tests.fakes.in_process_cli import install_spawn_hooks
 from tests.htslib_helpers import needs_tools, run_wgsextract
 from tests.test_chunked_realign import (
     GROUP_SORT,
     MAPPING,
     _chunk_size,
     _dying_tools,
-    _realign,
     _realign_cli,
     _records,
     _view,
 )
 from tests.test_chunked_realign import ont as ont
+from tests.test_chunked_realign import whole_realign as whole_realign
+from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli.api import Cancelled, CancelToken
 from wgsextract_cli.core import execution_context
 from wgsextract_cli.core.alignment._chunk_groups import binary_group_splitter_available
@@ -35,6 +38,13 @@ from wgsextract_cli.core.tool_commands import _tool_command_parts
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
 
+@pytest.fixture(autouse=True)
+def _fast_chunked_spawns(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_spawn_hooks(
+        monkeypatch, cache_minimap2_index=True, in_process_chunk_groups=True
+    )
+
+
 @pytest.mark.skipif(
     platform.system() == "Windows" or not binary_group_splitter_available(),
     reason="requires a Bash shim and the binary chunk splitter",
@@ -42,8 +52,9 @@ from wgsextract_cli.core.utils import WGSExtractError, run_command
 @needs_tools("samtools", "minimap2")
 @pytest.mark.parametrize("fmt", ["BAM", "CRAM"], ids=["bam", "older-cram-groups"])
 def test_1125_killed_during_sorted_stream_keeps_committed_chunks(
-    tmp_path, ont, fmt, caplog
+    tmp_path, ont, whole_realign, fmt, caplog, monkeypatch
 ):
+    install_tool_version_cache(monkeypatch)
     out = tmp_path / "out"
     ext = fmt.lower()
     argv = [
@@ -79,11 +90,7 @@ def test_1125_killed_during_sorted_stream_keeps_committed_chunks(
     with caplog.at_level("INFO"):
         run_wgsextract("reads", "realign", *argv)
     assert "Resuming the chunked alignment: 2 of " in caplog.text
-    whole = tmp_path / "whole"
-    _realign(ont["cram"], ont["ref"], whole, "--chunk-size", "0", "--format", fmt)
-    assert _records(str(out / f"x_aligned.{ext}"), ont["ref"]) == _records(
-        str(whole / f"x_aligned.{ext}"), ont["ref"]
-    )
+    assert _records(str(out / f"x_aligned.{ext}"), ont["ref"]) == whole_realign[fmt][0]
     assert not workdir.exists()
 
 
@@ -263,3 +270,78 @@ def test_1208_cancel_token_interrupts_active_chunk_pipeline(
         thread.join()
     assert not finished.exists()
     assert not Path(chunked_run.output).exists()
+
+
+def test_in_process_chunk_groups_terminate_stops_and_joins_worker(
+    tmp_path: Path,
+) -> None:
+    """Terminating the threaded chunk splitter stops it cooperatively and joins it."""
+    pysam = pytest.importorskip("pysam")
+    from tests.fakes.in_process_cli import _ChunkGroupsThreadProcess
+
+    (tmp_path / "group-000").mkdir()
+    (tmp_path / "group-001").mkdir()
+    manifest = tmp_path / "split-groups.json"
+    manifest.write_text('[["chr1"], ["chr2", "*"]]', encoding="utf-8")
+
+    header = {
+        "HD": {"VN": "1.6", "SO": "coordinate"},
+        "SQ": [{"SN": "chr1", "LN": 100}, {"SN": "chr2", "LN": 100}],
+    }
+    bgzf_eof = (
+        b"\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00BC"
+        b"\x02\x00\x1b\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+    )
+    seed_bam = tmp_path / "seed-group0.bam"
+    with pysam.AlignmentFile(str(seed_bam), "wbu", header=header) as out:
+        # Write enough uncompressed BAM bytes (>1 KiB for htslib format
+        # detection, <4 KiB so os.write never blocks on any OS pipe buffer).
+        for i in range(50):
+            rec = pysam.AlignedSegment(out.header)
+            rec.query_name = f"r1-{i}"
+            rec.flag = 0
+            rec.reference_id = 0
+            rec.reference_start = i
+            rec.mapping_quality = 60
+            rec.cigarstring = "4M"
+            rec.query_sequence = "ACGT"
+            rec.query_qualities = pysam.qualitystring_to_array("IIII")
+            out.write(rec)
+    seed_bytes = seed_bam.read_bytes()
+    assert seed_bytes.endswith(bgzf_eof)
+    first_block = seed_bytes[: -len(bgzf_eof)]
+    assert 1024 < len(first_block) < 4096
+
+    read_fd, write_fd = os.pipe()
+    os.write(write_fd, first_block)
+
+    proc = _ChunkGroupsThreadProcess(
+        ["python", "-m", "wgsextract_cli.core.alignment._chunk_groups"],
+        read_fd,
+        None,
+        manifest,
+        1,
+        "",
+        "BAM",
+        [],
+        1,
+    )
+    try:
+        group0 = tmp_path / "group-000/chunk-00001.bam"
+        deadline = time.monotonic() + 10
+        while not group0.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert group0.exists()
+
+        proc.terminate()
+    finally:
+        try:
+            os.write(write_fd, bgzf_eof)
+        except BrokenPipeError:
+            pass
+        os.close(write_fd)
+
+    rc = proc.wait(timeout=10)
+    assert rc == -signal.SIGTERM
+    assert not proc._thread.is_alive()
+    assert not (tmp_path / "group-001/chunk-00001.bam").exists()

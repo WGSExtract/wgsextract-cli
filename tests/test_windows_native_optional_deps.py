@@ -1,3 +1,4 @@
+import functools
 import hashlib
 import io
 import json
@@ -7,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -159,6 +161,26 @@ def _test_conda(message: str) -> bytes:
     return buf.getvalue()
 
 
+@functools.cache
+def _pixi_host_platform(pixi: str) -> str:
+    with tempfile.TemporaryDirectory() as cache_root:
+        env = {
+            **os.environ,
+            "PIXI_CACHE_DIR": str(Path(cache_root) / "cache"),
+            "PIXI_NO_CONFIG": "true",
+        }
+        env.pop("PIXI_WORKSPACE_MANIFEST", None)
+        info = subprocess.check_output(
+            [pixi, "info", "--json"],
+            cwd=cache_root,
+            env=env,
+            text=True,
+            encoding="utf-8",
+            timeout=15,
+        )
+    return str(json.loads(info)["platform"])
+
+
 @pytest.mark.parametrize(
     "response", ["corrupt_zip", "wrong_digest", "always_wrong", "upgrade_corrupt_zip"]
 )
@@ -176,19 +198,12 @@ def test_1860_windows_installer_retries_with_the_original_digest(
         "PIXI_NO_CONFIG": "true",
     }
     env.pop("PIXI_WORKSPACE_MANIFEST", None)
-    info = subprocess.check_output(
-        [pixi, "info", "--json"],
-        cwd=tmp_path,
-        env=env,
-        text=True,
-        encoding="utf-8",
-        timeout=15,
-    )
-    host = json.loads(info)["platform"]
+    host = _pixi_host_platform(pixi)
     filename = "bcftools-1.0-wgse_0.conda"
     trusted = _test_conda("verified package")
     corrupt = b"bad!" + trusted[4:]
     wrong = _test_conda("different package")
+    sleeps_log = tmp_path / "sleeps.log"
 
     def install(url: str, package: bytes) -> subprocess.CompletedProcess[str]:
         digest = hashlib.sha256(package).hexdigest()
@@ -242,7 +257,10 @@ packages:
                 "Bypass",
                 "-Command",
                 # GUI setup's inherited PSModulePath can hide Get-FileHash in PS 5.1.
+                # Record retry backoff instead of sleeping real wall time.
                 "function Get-FileHash { throw 'Get-FileHash unavailable' }; "
+                "function Start-Sleep { param($Seconds, $Milliseconds) "
+                "Add-Content -LiteralPath './sleeps.log' -Value \"$Seconds\" }; "
                 "& ./windows_pixi_install.ps1; exit $LASTEXITCODE",
             ],
             cwd=tmp_path,
@@ -281,14 +299,21 @@ packages:
             expected_requests.append(old_path)
         result = install(server.url_for(new_path), trusted)
 
+    recorded_sleeps = (
+        sleeps_log.read_text(encoding="utf-8").splitlines()
+        if sleeps_log.is_file()
+        else []
+    )
     if response == "always_wrong":
         assert result.returncode != 0
         assert "hash mismatch" in result.stderr
         assert server.get_paths == [new_path] * 3
+        assert recorded_sleeps == ["2", "4"]
         assert not (envs / "default/payload.txt").exists()
     else:
         assert result.returncode == 0, result.stderr
         assert server.get_paths == [*expected_requests, new_path, new_path]
+        assert recorded_sleeps == ["2"]
         for environment in ("default", "gatk"):
             assert (envs / environment / "payload.txt").read_text(
                 encoding="utf-8"
@@ -308,33 +333,50 @@ def test_pixi_bootstrap_sha256_fails_closed(tmp_path: Path) -> None:
     script = tmp_path / "verify.ps1"
     quoted = str(payload).replace("'", "''")
     digest = hashlib.sha256(payload.read_bytes()).hexdigest()
-    for expected, error in [
+    cases = [
         (digest, ""),
         ("0" * 64, "SHA-256 mismatch"),
         ("", "requires a trusted SHA-256 digest"),
-    ]:
-        # Windows PowerShell started from PowerShell 7 (the GUI installer) can't
-        # load Get-FileHash; the check mustn't depend on it.
-        legacy_powershell = Path(pwsh).stem.lower() == "powershell"
-        script.write_text(
-            functions
-            + "\nfunction Get-FileHash { throw 'Get-FileHash unavailable' }"
-            + f"\nAssert-FileSha256 -Path '{quoted}' "
-            f"-ExpectedSha256 '{expected}' -Label 'Pixi executable'\n",
-            # Windows PowerShell 5.1 needs a BOM to recognize UTF-8 scripts.
-            encoding="utf-8-sig" if legacy_powershell else "utf-8",
-        )
-        result = subprocess.run(
-            [pwsh, "-NoProfile"]
-            + (["-ExecutionPolicy", "Bypass"] if legacy_powershell else [])
-            + ["-File", str(script)],
-            capture_output=True,
-            text=True,
-            encoding="oem" if legacy_powershell else "utf-8",
-        )
-        assert result.returncode == (1 if error else 0), result
+    ]
+    # Windows PowerShell started from PowerShell 7 (the GUI installer) can't
+    # load Get-FileHash; the check mustn't depend on it.
+    legacy_powershell = Path(pwsh).stem.lower() == "powershell"
+    results_path = tmp_path / "results.json"
+    results_quoted = str(results_path).replace("'", "''")
+    checks = "\n".join(
+        f"""\
+try {{
+    Assert-FileSha256 -Path '{quoted}' -ExpectedSha256 '{expected}' -Label 'Pixi executable'
+    $results += [pscustomobject]@{{ ok = $true; error = '' }}
+}} catch {{
+    $results += [pscustomobject]@{{ ok = $false; error = $_.Exception.Message }}
+}}"""
+        for expected, _error in cases
+    )
+    script.write_text(
+        functions
+        + "\nfunction Get-FileHash { throw 'Get-FileHash unavailable' }"
+        + "\n$results = @()"
+        + f"\n{checks}"
+        + f"\n[IO.File]::WriteAllText('{results_quoted}', (ConvertTo-Json -InputObject @($results) -Compress))\n",
+        # Windows PowerShell 5.1 needs a BOM to recognize UTF-8 scripts.
+        encoding="utf-8-sig" if legacy_powershell else "utf-8",
+    )
+    result = subprocess.run(
+        [pwsh, "-NoProfile"]
+        + (["-ExecutionPolicy", "Bypass"] if legacy_powershell else [])
+        + ["-File", str(script)],
+        capture_output=True,
+        text=True,
+        encoding="oem" if legacy_powershell else "utf-8",
+    )
+    assert result.returncode == 0, result
+    outcomes = json.loads(results_path.read_text(encoding="utf-8"))
+    assert len(outcomes) == len(cases)
+    for outcome, (_expected, error) in zip(outcomes, cases, strict=True):
+        assert outcome["ok"] == (not error), outcome
         if error:
-            assert error in result.stderr, result
+            assert error in outcome["error"], outcome
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows registry")

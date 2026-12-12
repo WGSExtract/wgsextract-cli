@@ -103,6 +103,7 @@ are generated from their sources.
 | [Site generation](site_generation.md) | Edit and build website sources |
 | [Terminology rules](terminology.md) | Choose user-facing terms and reference-genome names |
 | [AI-isms ban list](ai-isms.md) | Avoid AI phrasing in app, CLI and docs text; add new entries |
+| [Resource licences](standards/resource-licences.md) | Use-type rules (`personal`, `academic`, `commercial`) and resource licence register |
 | [Releasing](releasing.md) | Release the CLI and desktop app together |
 | [Bootstrap compression results](bootstrap_compression_results.md) | Read historical compression measurements |
 

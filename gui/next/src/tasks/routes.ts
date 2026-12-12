@@ -17,6 +17,7 @@ export interface TaskLinkOptions {
   callers?: string | null;
   receipt?: string | null;
   repair?: string | null;
+  sources?: readonly FileRef[] | null;
 }
 
 function entitySegments(head: string[], options?: TaskLinkOptions) {
@@ -43,6 +44,7 @@ export function taskHref(id: string, options?: TaskLinkOptions) {
   if (options?.receipt) query.set("receipt", jobLinkSlug(options.receipt));
   if (options?.callers) query.set("callers", options.callers);
   if (options?.repair) query.set("repair", options.repair);
+  for (const source of options?.sources ?? []) query.append("source", fileLinkSlug(source));
   return routeHref(entitySegments(["task", id], options), query);
 }
 
