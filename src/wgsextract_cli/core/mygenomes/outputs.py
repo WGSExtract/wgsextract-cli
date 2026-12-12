@@ -63,10 +63,11 @@ def _inside(path: Path, folder: Path) -> bool:
 def owning_entry(path: Path, root: Path | None = None) -> Entry | None:
     """The genome entry ``path`` belongs to: the innermost entry whose folder
     holds it, else one that catalogues it. None outside the library."""
+    from wgsextract_cli.core import read_scope
     from wgsextract_cli.core.mygenomes.library import entries
 
     root = root or library_root()
-    if not root.is_dir():
+    if not read_scope.may_follow(root) or not root.is_dir():
         return None
     found = [e for e in entries(root) if e.kind == "genome"]
     holding = [e for e in found if _inside(path, e.folder)]
@@ -137,8 +138,15 @@ def record_run(
     source = primary_input(list(inputs))
     if source is None:
         return None
-    entry = owning_entry(source)
-    if entry is None or not read_scope.may_follow(entry.folder):
+    root = library_root()
+    if not read_scope.may_follow(root):
+        return None
+    entry = owning_entry(source, root=root)
+    if (
+        entry is None
+        or not read_scope.may_follow(entry.folder)
+        or not read_scope.may_follow(entry.config_path)
+    ):
         return None
     changed = False
     for text in outputs:

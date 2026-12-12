@@ -202,7 +202,7 @@ def workspace_scope(
     if private:
         return contextlib.nullcontext()
     from wgsextract_cli.core import read_scope
-    from wgsextract_cli.core.sample_workspace import active_workspace
+    from wgsextract_cli.core.sample_workspace import WORKSPACE_FILE, active_workspace
 
     files = tuple(
         value
@@ -213,20 +213,31 @@ def workspace_scope(
     folder = getattr(target, "genome_dir", None)
     first = command.split()[0] if command.split() else ""
     if folder is None and files and first not in CLI_READ_ONLY_COMMANDS:
+        from wgsextract_cli.core.mygenomes.catalog import library_root
         from wgsextract_cli.core.mygenomes.outputs import owning_entry
         from wgsextract_cli.core.output_location import primary_input
 
         primary = primary_input(files)
-        if primary is not None:
+        root = library_root()
+        if primary is not None and read_scope.may_follow(root):
             try:
-                entry = owning_entry(primary)
+                entry = owning_entry(primary, root=root)
             except Exception as exc:  # noqa: BLE001 - best-effort workspace lookup
                 logging.debug(
                     "Skipping My Genomes workspace lookup for %s: %s", primary, exc
                 )
                 entry = None
-            if entry is not None and read_scope.may_follow(entry.folder):
+            if (
+                entry is not None
+                and read_scope.may_follow(entry.folder)
+                and read_scope.may_follow(entry.folder / WORKSPACE_FILE)
+            ):
                 folder = entry.folder
+    elif folder is not None and not (
+        read_scope.may_follow(folder)
+        and read_scope.may_follow(Path(folder) / WORKSPACE_FILE)
+    ):
+        folder = None
     return active_workspace(folder, files)
 
 
@@ -413,16 +424,24 @@ def execute(
     loaded or selected one (see ``use_config``).
     """
     from wgsextract_cli.core.atomic_output import output_publication_scope
+    from wgsextract_cli.core.workspace_activity import workspace_use
 
     read_only = _runs_concurrently(params)
+    read_only_invocation = execution_context.current().read_only
     with (
         contextlib.nullcontext() if read_only else _LOCK,
+        workspace_use(),
         output_publication_scope(),
     ):
         result, error, created, card, config = _run(
-            params, impl, progress, cancel, read_only, card=write_manifest
+            params,
+            impl,
+            progress,
+            cancel,
+            read_only,
+            card=write_manifest and not read_only_invocation,
         )
-        if write_manifest:
+        if write_manifest and not read_only_invocation:
             from wgsextract_cli.core.result_card import publish
 
             try:
@@ -432,8 +451,9 @@ def execute(
         from wgsextract_cli.core.output_location import remove_if_empty
 
         remove_if_empty(created)
-        with execution_context.bound(config=config):
-            record_in_library(result)
+        if not read_only_invocation:
+            with execution_context.bound(config=config):
+                record_in_library(result)
     if check and result.exit_code:
         raise CommandFailed(result) from error
     return result
@@ -479,6 +499,7 @@ def _run(
     )
     from wgsextract_cli.core.process_registry import proc_registry
     from wgsextract_cli.core.ref_library.lookup import local_reference_lookup
+    from wgsextract_cli.core.sample_workspace import recording_paused
     from wgsextract_cli.core.temp_directory import run_temporary_directory
 
     # A read-only call, running beside others, reads the configuration as it
@@ -492,6 +513,11 @@ def _run(
     scope = object()  # this call's tools, for cancel
     result = CommandResult(command=params.COMMAND)
     error: BaseException | None = None
+    pause_recording = (
+        recording_paused()
+        if execution_context.current().read_only
+        else contextlib.nullcontext()
+    )
     with (
         execution_context.bound(
             result=result,
@@ -503,6 +529,7 @@ def _run(
             config=config,
             process_scope=scope,
         ),
+        pause_recording,
         local_reference_lookup(),
         network_options(params.network, params.allow_large_download),
     ):

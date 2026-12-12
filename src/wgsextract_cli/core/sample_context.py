@@ -70,11 +70,18 @@ def workspace_for(file: PathInput | None) -> SampleWorkspace | None:
         path in active[1] or path.is_relative_to(active[0].folder)
     ):
         return active[0]
+    from wgsextract_cli.core import read_scope
     from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
     from wgsextract_cli.core.sample_workspace import SampleWorkspace
 
     folder = path.parent
-    if (folder / WORKSPACE_FILE).is_file() or (folder / GENOME_CONFIG_NAME).is_file():
+    if not read_scope.may_follow(folder):
+        return None
+    workspace_path = folder / WORKSPACE_FILE
+    config_path = folder / GENOME_CONFIG_NAME
+    if (read_scope.may_follow(workspace_path) and workspace_path.is_file()) or (
+        read_scope.may_follow(config_path) and config_path.is_file()
+    ):
         return SampleWorkspace(folder)
     return None
 

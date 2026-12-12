@@ -625,6 +625,18 @@ def _update_table(
         config.pop(table_name, None)
 
 
+def _normalize_config_updates(updates: Mapping[str, Any]) -> dict[str, Any]:
+    """Resolve legacy aliases in an update batch so an explicitly supplied
+    canonical key always wins over a stale alias regardless of dict order."""
+    normalized: dict[str, Any] = {
+        key: value for key, value in updates.items() if key not in CONFIG_ALIASES
+    }
+    for alias, canonical in CONFIG_ALIASES.items():
+        if alias in updates and canonical not in normalized:
+            normalized[canonical] = updates[alias]
+    return normalized
+
+
 def _apply_config_updates(config: dict[str, Any], updates: dict[str, Any]) -> None:
     """Merge save_config's ``updates`` into the settings read from config.toml."""
     from wgsextract_cli.core.settings_schema import (
@@ -638,7 +650,7 @@ def _apply_config_updates(config: dict[str, Any], updates: dict[str, Any]) -> No
 
     for legacy_key in LEGACY_SETTINGS:
         config.pop(legacy_key, None)
-    for key, value in updates.items():
+    for key, value in _normalize_config_updates(updates).items():
         if key in (DEV_TABLE, "server", "storage", "remote_access"):
             _update_table(
                 config,

@@ -36,9 +36,9 @@ export function parseRawConfigToml(text: string): Record<string, unknown> {
     return parse(text);
 }
 
-/** Read legacy alias keys without shadowing a deliberately set canonical value. */
-export function parseConfigToml(text: string): Record<string, unknown> {
-    const values = parse(text);
+/** Return a lookup view with legacy alias keys expanded onto canonical names without mutating ``raw``. */
+export function expandConfigAliases(raw: Record<string, unknown>): Record<string, unknown> {
+    const values = { ...raw };
     for (const [alias, canonical] of Object.entries(CONFIG_ALIASES)) {
         if (!Object.hasOwn(values, canonical) && Object.hasOwn(values, alias)) {
             const old = values[alias];
@@ -48,6 +48,11 @@ export function parseConfigToml(text: string): Record<string, unknown> {
         }
     }
     return values;
+}
+
+/** Read legacy alias keys without shadowing a deliberately set canonical value. */
+export function parseConfigToml(text: string): Record<string, unknown> {
+    return expandConfigAliases(parseRawConfigToml(text));
 }
 
 export { stringify as serializeConfigToml };

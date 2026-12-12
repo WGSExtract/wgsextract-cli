@@ -276,34 +276,54 @@ def test_1711_stdio_tool_slots_do_not_block_ping(tmp_path):
 
 
 def test_read_only_mcp_info_saves_nothing(tmp_path, fake_data):
-    # Security review of PR #422: read-only `info` created the folders named
-    # by outdir, and saved its metrics cache next to the input.
+    # Security review of PR #422 & #2650: read-only `info` must not create
+    # folders named by outdir, save its metrics cache, update a My Genomes
+    # catalog, or record sample facts in wgsextract.sample.toml.
+    from wgsextract_cli.core.config import scoped_config
+    from wgsextract_cli.core.mygenomes.catalog import Entry
+    from wgsextract_cli.core.sample_workspace import SampleWorkspace
+
     data = tmp_path / "data"
-    data.mkdir()
+    library = data / "mygenomes"
+    entry_dir = library / "alice"
+    entry_dir.mkdir(parents=True)
     for name in ("fake.bam", "fake.bam.bai"):
-        shutil.copy2(FAKE_DIR / name, data / name)
+        shutil.copy2(FAKE_DIR / name, entry_dir / name)
+    Entry(id="alice", folder=entry_dir, name="Alice", kind="genome").save()
+    SampleWorkspace(entry_dir).set_overrides({"sex": "female"}, entry_dir / "fake.bam")
+
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(f'mygenomes_library = "{library.as_posix()}"\n', encoding="utf-8")
+
+    catalog_path = entry_dir / "genome-config.toml"
+    workspace_path = entry_dir / "wgsextract.sample.toml"
+    catalog_before = catalog_path.read_bytes()
+    workspace_before = workspace_path.read_bytes()
     before = {p: p.read_bytes() if p.is_file() else None for p in data.rglob("*")}
 
-    mcp = InProcessMcp("--allow", str(data))
-    schema = next(
-        t["inputSchema"]
-        for t in mcp.request("tools/list", {})["result"]["tools"]
-        if t["name"] == "info"
-    )
-    assert not {"outdir", "detailed", "cache"} & set(schema["properties"])
-    bam = str(data / "fake.bam")
-    result = mcp.call("info", input=bam)
-    assert result["structuredContent"]["result"]["metrics"]["sorted"] is True
-    assert mcp.call("info", input=bam, cache=False)["isError"] is False
-    for refused in (
-        {"outdir": str(data / "a" / "b")},
-        {"detailed": True},
-        {"cache": True},
-    ):
-        result = mcp.call("info", input=bam, **refused)
-        assert result["structuredContent"]["error"]["code"] == "read_only", refused
-    assert mcp.close() == 0
+    with scoped_config(cfg):
+        mcp = InProcessMcp("--allow", str(data))
+        schema = next(
+            t["inputSchema"]
+            for t in mcp.request("tools/list", {})["result"]["tools"]
+            if t["name"] == "info"
+        )
+        assert not {"outdir", "detailed", "cache"} & set(schema["properties"])
+        bam = str(entry_dir / "fake.bam")
+        result = mcp.call("info", input=bam)
+        assert result["structuredContent"]["result"]["metrics"]["sorted"] is True
+        assert mcp.call("info", input=bam, cache=False)["isError"] is False
+        for refused in (
+            {"outdir": str(data / "a" / "b")},
+            {"detailed": True},
+            {"cache": True},
+        ):
+            result = mcp.call("info", input=bam, **refused)
+            assert result["structuredContent"]["error"]["code"] == "read_only", refused
+        assert mcp.close() == 0
 
+    assert catalog_path.read_bytes() == catalog_before
+    assert workspace_path.read_bytes() == workspace_before
     after = {p: p.read_bytes() if p.is_file() else None for p in data.rglob("*")}
     assert after == before
 

@@ -788,3 +788,72 @@ test("#2650 Desktop config TOML reads legacy CLI aliases and clears them when sa
   assert.equal(saved.reference_library, undefined);
   assert.equal(saved.custom_unknown, "keep");
 });
+
+test("#2650 unrelated Desktop saves preserve legacy alias-only files without synthesizing canonical keys", async (t) => {
+  const { canonicalAllowedFolder, changeAllowedRoots } = await import("../dist/web/src/server/next-allowed-roots.js");
+  const { writeRemoteAccessConfig } = await import("../dist/web/src/server/remote-access-config.js");
+  const { relocateSettingsFile } = await import("../dist/web/src/server/settings-relocation.js");
+
+  const bundleRoot = await tempDirectory(t);
+  const folder = path.join(bundleRoot, "allowed-folder");
+  await mkdir(folder, { recursive: true });
+  const canonicalFolder = await canonicalAllowedFolder(folder);
+
+  // 1. Allowed roots save must not synthesize cpu_threads from threads = 6.
+  const rootsConfig = path.join(bundleRoot, "roots-config.toml");
+  await writeFile(rootsConfig, "threads = 6\n");
+  const updatedRoots = await changeAllowedRoots(rootsConfig, [], "add", folder, canonicalFolder, async () => {});
+  assert.equal(updatedRoots.changed, true);
+  const savedRoots = parseSavedToml(await readFile(rootsConfig, "utf8"));
+  assert.equal(savedRoots.threads, 6);
+  assert.equal(savedRoots.cpu_threads, undefined);
+  assert.deepEqual(savedRoots.server_allowed_paths, [canonicalFolder]);
+
+  // 2. Remote-access save must not synthesize cpu_threads from threads = 6.
+  const remoteConfig = path.join(bundleRoot, "remote-config.toml");
+  await writeFile(remoteConfig, "threads = 6\n");
+  await writeRemoteAccessConfig(remoteConfig, { enabled: false });
+  const savedRemote = parseSavedToml(await readFile(remoteConfig, "utf8"));
+  assert.equal(savedRemote.threads, 6);
+  assert.equal(savedRemote.cpu_threads, undefined);
+  assert.deepEqual(savedRemote.remote_access, { enabled: false });
+
+  // 3. Bootstrap mergeMissing must keep threads = 6 unshadowed while adding unrelated missing defaults.
+  const bootstrapConfig = path.join(bundleRoot, "bootstrap-config.toml");
+  await writeFile(bootstrapConfig, "threads = 6\n");
+  const manifest = {
+    schemaVersion: "1",
+    bundle: { id: "alias-bootstrap", name: "Alias Bootstrap", version: "1.0.0" },
+    pages: [{
+      id: "settings-page",
+      title: "Settings",
+      sections: [{
+        controls: [{
+          id: "settings",
+          kind: "configEditor",
+          configFile: { path: "{{bundleWorkspace}}/bootstrap-config.toml", format: "toml", bootstrap: { mode: "mergeMissing" } },
+          settings: [
+            { id: "threads", key: "cpu_threads", kind: "text", value: "2" },
+            { id: "log_dir", key: "log_directory", kind: "path", value: "/default/logs" },
+          ],
+        }],
+      }],
+    }],
+  };
+  await bootstrapConfigFiles(manifest, bundleRoot, {});
+  const savedBootstrap = parseSavedToml(await readFile(bootstrapConfig, "utf8"));
+  assert.equal(savedBootstrap.threads, 6);
+  assert.equal(savedBootstrap.cpu_threads, undefined);
+  assert.equal(savedBootstrap.log_directory, "/default/logs");
+
+  // 4. Settings relocation must rewrite alias values in place without synthesizing canonical keys.
+  const relocateConfig = path.join(bundleRoot, "relocate-config.toml");
+  await writeFile(relocateConfig, 'threads = 6\noutdir = "/old/ws/out"\n');
+  const rewritten = [];
+  await relocateSettingsFile(relocateConfig, "/old/ws", "/new/ws", rewritten);
+  const savedRelocate = parseSavedToml(await readFile(relocateConfig, "utf8"));
+  assert.equal(savedRelocate.threads, 6);
+  assert.equal(savedRelocate.cpu_threads, undefined);
+  assert.equal(savedRelocate.outdir, "/new/ws/out");
+  assert.equal(savedRelocate.output_directory, undefined);
+});

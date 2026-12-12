@@ -10,6 +10,7 @@ from typing import Any
 
 import tomli_w
 
+from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.paths import is_cloud_offline_path
 from wgsextract_cli.core.sample_state import WorkspaceState
 from wgsextract_cli.core.sample_types import SCHEMA_ID
@@ -42,6 +43,8 @@ _HEADER = (
 
 
 def read_workspace(path: Path, *, max_bytes: int | None = None) -> WorkspaceState:
+    if not read_scope.may_follow(path):
+        return WorkspaceState({}, True, False, "outside allowed folders")
     if is_cloud_offline_path(path):
         return WorkspaceState({}, True, False, "online-only cloud file")
     try:
