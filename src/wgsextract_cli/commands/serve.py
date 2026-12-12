@@ -205,6 +205,9 @@ def _run(args: argparse.Namespace) -> None:
         roots,
         allow_destructive=args.allow_destructive,
         catalog_root=mygenomes_root,
+        allow_adjacent_index_repair=bool(
+            mygenomes_root and not (transport and not args.allow_jobs)
+        ),
     )
     if not guard.roots:
         logging.warning(

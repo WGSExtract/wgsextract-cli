@@ -22,6 +22,7 @@ const { appSettingsPath } = await import("../dist/web/src/server/workspace-locat
 const { systemNetworkCost } = await import("../dist/web/src/server/network-cost/detector.js");
 const {
   isCloudOfflineAttributes,
+  setNoRecallOpenerForTest,
   WINDOWS_FILE_ATTRIBUTE_DIRECTORY,
   WINDOWS_FILE_ATTRIBUTE_OFFLINE,
   WINDOWS_FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
@@ -4628,4 +4629,112 @@ test("#2603: Allow Folder returns the canonical target and rejects a retargeted 
   const added = await add(confirmedTarget);
   assert.equal(added.status, 200);
   assert.deepEqual((await added.json()).allowedRoots, [confirmedTarget]);
+});
+
+test("#2645: relatedness and /api/file-state refuse or skip reading online-only files", async (t) => {
+  const token = "fixture-cli-online-only-read";
+  const outputs = [];
+  let roots = [];
+  const upstream = await listenTestServer(t, (request, response) => {
+    if (request.headers.authorization !== `Bearer ${token}`) return response.writeHead(401).end();
+    const data = request.url === "/v1" ? { allowed_paths: roots } : {
+      id: "compare", op: "ancestry/relate", status: "succeeded", result: { outputs },
+    };
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(data));
+  });
+  const onlineOnlyFiles = new Set();
+  const checkedPaths = [];
+  const { baseURL, tempRoot } = await withTestServer(t, {
+    manifest: { ...testManifest(), id: "wgs-extract" },
+    jobServer: { activeAddress: () => ({ url: `http://127.0.0.1:${upstream.address().port}/v1`, token }) },
+    isOnlineOnlyPath: async (filePath) => {
+      checkedPaths.push(filePath);
+      return onlineOnlyFiles.has(filePath);
+    },
+  });
+  const canonical = await realpath(tempRoot);
+  const root = path.join(canonical, "allowed");
+  roots = [root];
+  await mkdir(root);
+  const pairsFile = path.join(root, "relate.pairs.tsv");
+  const pairs = "sample_a\tsample_b\trelatedness\nfirst\tsecond\t0.5\n";
+  const mtime = new Date("2026-12-05T15:04:00Z");
+  await writeFile(pairsFile, pairs);
+  await utimes(pairsFile, mtime, mtime);
+  outputs.push({ path: pairsFile, role: "relate_pairs", exists: true, size_bytes: Buffer.byteLength(pairs), mtime: mtime.toISOString() });
+  onlineOnlyFiles.add(pairsFile);
+
+  if (process.platform !== "win32") {
+    await chmod(pairsFile, 0o000);
+    t.after(() => chmod(pairsFile, 0o644).catch(() => {}));
+  }
+
+  const blocked = await apiFetch(baseURL, "/api/next/jobs/compare/relatedness");
+  assert.equal(blocked.status, 409);
+  assert.match(await blocked.text(), /Make relate\.pairs\.tsv available on this device first\./);
+  assert.ok(checkedPaths.includes(pairsFile));
+
+  // Classic /api/file-state skips content inspection for online-only genome files.
+  const vcf = path.join(root, "cloud.g.vcf");
+  await writeFile(vcf, "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t1\t.\tA\t<NON_REF>\t.\t.\tEND=10\n");
+  onlineOnlyFiles.add(vcf);
+  if (process.platform !== "win32") {
+    await chmod(vcf, 0o000);
+    t.after(() => chmod(vcf, 0o644).catch(() => {}));
+  }
+  const fileStateRes = await apiFetch(baseURL, "/api/file-state", {
+    body: { context: { fieldValues: { vcf_input: vcf } } },
+  });
+  assert.equal(fileStateRes.status, 200);
+  const { values } = await fileStateRes.json();
+  assert.equal(values["vcf_input.exists"], "true");
+  assert.equal(values["vcf_input.isGvcf"], "false");
+  assert.equal(values["vcf_input.isBgzf"], "false");
+  assert.ok(checkedPaths.includes(vcf));
+
+  // Symlinked path probes the actual target's online-only state instead of the link.
+  if (process.platform !== "win32") {
+    const linkVcf = path.join(root, "link.g.vcf");
+    await symlink(vcf, linkVcf);
+    checkedPaths.length = 0;
+    const linkRes = await apiFetch(baseURL, "/api/file-state", {
+      body: { context: { fieldValues: { vcf_input: linkVcf } } },
+    });
+    assert.equal(linkRes.status, 200);
+    const linkValues = (await linkRes.json()).values;
+    assert.equal(linkValues["vcf_input.exists"], "true");
+    assert.equal(linkValues["vcf_input.isGvcf"], "false");
+    assert.equal(linkValues["vcf_input.isBgzf"], "false");
+    assert.ok(checkedPaths.includes(vcf));
+  }
+
+  // Relatedness maps open-time and read-time EDEADLK to HTTP 409 when eviction races the probe.
+  onlineOnlyFiles.delete(pairsFile);
+  if (process.platform !== "win32") {
+    await chmod(pairsFile, 0o644);
+  }
+  const { open: fsOpen } = await import("node:fs/promises");
+  t.after(() => setNoRecallOpenerForTest(undefined));
+
+  setNoRecallOpenerForTest(async () => {
+    throw Object.assign(new Error("dataless open refused"), { code: "EDEADLK" });
+  });
+  const openDeadlk = await apiFetch(baseURL, "/api/next/jobs/compare/relatedness");
+  assert.equal(openDeadlk.status, 409);
+  assert.match(await openDeadlk.text(), /Make relate\.pairs\.tsv available on this device first\./);
+
+  setNoRecallOpenerForTest(async (filePath, flags) => {
+    const realHandle = await fsOpen(filePath, flags);
+    return {
+      stat: (opts) => realHandle.stat(opts),
+      read: async () => {
+        throw Object.assign(new Error("dataless read refused"), { code: "EDEADLK" });
+      },
+      close: () => realHandle.close(),
+    };
+  });
+  const readDeadlk = await apiFetch(baseURL, "/api/next/jobs/compare/relatedness");
+  assert.equal(readDeadlk.status, 409);
+  assert.match(await readDeadlk.text(), /Make relate\.pairs\.tsv available on this device first\./);
+  setNoRecallOpenerForTest(undefined);
 });

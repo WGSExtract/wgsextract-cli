@@ -3,6 +3,7 @@ import { interpolate } from "../../../shared/rendering.js";
 import { parseResultDocument, type ResultDocumentSpec } from "../../../shared/result-document.js";
 import type { ActionSpec, CommandContext, LooseRecord, RunProcess, ServerOperationSpec } from "../../../shared/types.js";
 import { contextWithFileState, runAction, type ActionEmit, type ActionRunResult } from "./action-runner.js";
+import type { CloudOfflineChecker } from "./cloud-offline.js";
 import { errorMessage } from "./errors.js";
 import { acquireJobResultLease, withJobSubmission } from "./job-admission-gate.js";
 import { cancelJob, followJob, getJob, jobLog, startJob, type JobEvent, type JobServerAddress } from "./job-server-client.js";
@@ -44,10 +45,11 @@ export async function runActionPreferringServer(
     emit: ActionEmit = () => { },
     resultSpec?: ResultDocumentSpec,
     registerStop?: (stop: () => Promise<void>) => void,
+    checkOnlineOnly?: CloudOfflineChecker,
 ): Promise<ActionRunResult> {
     const operation = action.serverOperation;
     if (operation && jobServer && !signal?.aborted) {
-        const parameters = renderedParameters(operation, await contextWithFileState(context, bundleRoot));
+        const parameters = renderedParameters(operation, await contextWithFileState(context, bundleRoot, checkOnlineOnly));
         const job = await startServerJob(jobServer, operation.operation, parameters, action.resultCard === true, emit, signal);
         if (job) {
             try {
@@ -57,7 +59,7 @@ export async function runActionPreferringServer(
             }
         }
     }
-    return runAction(action, context, signal, bundleRoot, runProcess, emit, resultSpec);
+    return runAction(action, context, signal, bundleRoot, runProcess, emit, resultSpec, undefined, checkOnlineOnly);
 }
 
 /** Returns no job only when the server could not have accepted the submission. */

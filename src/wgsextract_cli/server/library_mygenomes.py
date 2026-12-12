@@ -130,7 +130,10 @@ _GENOME_ROLES = frozenset({"fastq", "alignment", "vcf", "microarray", "fasta"})
 _ALLOWED_CACHE_LOCK = threading.Lock()
 
 
-_ALLOWED_CACHE: dict[Path, tuple[tuple[tuple[str, int, int], ...], frozenset[str]]] = {}
+_ALLOWED_CACHE: dict[
+    Path,
+    tuple[tuple[tuple[str, int, int], ...], frozenset[str], frozenset[str]],
+] = {}
 
 
 def _catalog_stamp(canon_root: Path) -> tuple[tuple[str, int, int], ...]:
@@ -309,17 +312,20 @@ _INDEX_SUFFIXES: dict[str, tuple[str, ...]] = {
 
 
 @without_dataless_materialization()
-def catalogued_allowed_paths(mygenomes_root: Path) -> frozenset[str]:
-    """Exact local file paths (and adjacent index paths) catalogued in ``mygenomes_root``."""
+def _catalogued_path_sets(
+    mygenomes_root: Path,
+) -> tuple[frozenset[str], frozenset[str]]:
+    """Return ``(read_allowed_paths, indexable_primary_paths)`` for ``mygenomes_root``."""
     canon_root = canonical_dir(mygenomes_root)
     if not canon_root.is_dir():
-        return frozenset()
+        return frozenset(), frozenset()
     stamp = _catalog_stamp(canon_root)
     with _ALLOWED_CACHE_LOCK:
         cached = _ALLOWED_CACHE.get(canon_root)
         if cached is not None and cached[0] == stamp:
-            return cached[1]
+            return cached[1], cached[2]
     allowed: set[str] = set()
+    indexable: set[str] = set()
     # An unreadable catalog allows none of its files.
     for entry in mygenomes_entries(canon_root, include_removed=False, unreadable=[]):
         for catalog_entry in entry.files:
@@ -346,8 +352,8 @@ def catalogued_allowed_paths(mygenomes_root: Path) -> frozenset[str]:
             if kind is None:
                 continue
             allowed.add(str(canon_path))
-            raw_abs = os.path.normpath(os.path.abspath(str(catalog_entry.path)))
-            allowed.add(raw_abs)
+            if kind in _INDEX_SUFFIXES:
+                indexable.add(str(canon_path))
             if kind == "dFASTA":
                 dfasta_sidecars: list[Path] = [Path(f"{canon_path}.fai")]
                 if canon_path.name.lower().endswith((".gz", ".bgz")):
@@ -374,10 +380,21 @@ def catalogued_allowed_paths(mygenomes_root: Path) -> frozenset[str]:
                     continue
                 if not _linked(cinfo) and stat.S_ISREG(cinfo.st_mode):
                     allowed.add(str(candidate))
-    frozen = frozenset(allowed)
+    frozen_allowed = frozenset(allowed)
+    frozen_indexable = frozenset(indexable)
     with _ALLOWED_CACHE_LOCK:
-        _ALLOWED_CACHE[canon_root] = (stamp, frozen)
-    return frozen
+        _ALLOWED_CACHE[canon_root] = (stamp, frozen_allowed, frozen_indexable)
+    return frozen_allowed, frozen_indexable
+
+
+def catalogued_allowed_paths(mygenomes_root: Path) -> frozenset[str]:
+    """Exact local file paths (and adjacent index paths) catalogued in ``mygenomes_root``."""
+    return _catalogued_path_sets(mygenomes_root)[0]
+
+
+def catalogued_indexable_paths(mygenomes_root: Path) -> frozenset[str]:
+    """Exact canonical primary genome files eligible for adjacent index repair."""
+    return _catalogued_path_sets(mygenomes_root)[1]
 
 
 def add_catalog_person_folders(

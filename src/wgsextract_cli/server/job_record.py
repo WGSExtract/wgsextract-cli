@@ -9,7 +9,7 @@ import os
 import stat
 import tempfile
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -148,6 +148,7 @@ class Job:
         allowed: list[str] | None,
         card: bool | None,
         *,
+        allowed_files: Iterable[str] = (),
         working_copy_overrides: WorkingCopyOverrides,
     ) -> dict[str, Any]:
         return {
@@ -161,6 +162,7 @@ class Job:
             "working_copy_overrides": working_copy_overrides,
             "debug": debug,
             "allowed": allowed,
+            "allowed_files": list(allowed_files),
             "pinned_outputs": self.pinned_outputs,
             "log_invocation": self.origin is not None,
             # A read-only MCP server writes no card, whatever the job asks.

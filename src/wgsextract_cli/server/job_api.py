@@ -81,7 +81,9 @@ def source_results(
     sources = query["source"]
     if len(sources) != 1 or not sources[0] or set(query) != {"source"}:
         raise RequestError(400, "usage", "Expected one absolute source path.")
-    resolve = lineage_path_resolver(guard.effective_allowed())
+    resolve = lineage_path_resolver(
+        [str(root) for root in guard.roots], files=guard.catalogued_files()
+    )
     if (path := resolve(sources[0], None)) is None:
         raise RequestError(
             403, "path_not_allowed", "Source is outside allowed folders."

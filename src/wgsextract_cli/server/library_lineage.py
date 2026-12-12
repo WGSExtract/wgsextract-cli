@@ -32,8 +32,10 @@ if sys.platform == "win32":
 PathResolver = Callable[[str, str | None], str | None]
 
 
-def lineage_path_resolver(roots: Iterable[str]) -> PathResolver:
-    guard = PathGuard(roots)
+def lineage_path_resolver(
+    roots: Iterable[str], *, files: Iterable[str] = ()
+) -> PathResolver:
+    guard = PathGuard(roots, files=files)
     apple_roots = (
         [
             (root, canonical_library_scope(PathGuard([root])).roots[0])

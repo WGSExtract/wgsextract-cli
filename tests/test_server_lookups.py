@@ -652,3 +652,274 @@ def test_1622_protein_columns_are_typed_and_older_tables_are_readable(
         assert result["structuredContent"]["rows"] == [expected]
     finally:
         assert mcp.close() == 0
+
+
+def test_2645_queries_refuse_online_only_files_without_reading(
+    tmp_path: Path,
+    work: Path,
+    variant_tables: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import errno
+
+    from wgsextract_cli.core import paths as core_paths
+    from wgsextract_cli.server import viewer_files
+
+    manifest = work / "sample.manifest.json"
+    manifest.write_text(
+        json.dumps({"schema": "wgsextract.result/1", "status": "ok"}),
+        encoding="utf-8",
+    )
+    report = work / "HG002_personal_report.json"
+    report.write_text(
+        json.dumps({"schema": "wgsextract.personal-report/1", "sections": {}}),
+        encoding="utf-8",
+    )
+    targets = [
+        ("/manifest", manifest),
+        ("/report", report),
+        *[("/variants", table) for table in variant_tables.values()],
+    ]
+    offline_inodes = {target.stat().st_ino for _, target in targets}
+    monkeypatch.setattr(core_paths, "sys", type("S", (), {"platform": "darwin"})())
+    monkeypatch.setattr(
+        core_paths,
+        "is_cloud_offline",
+        lambda info: info.st_ino in offline_inodes,
+    )
+    with _serve(tmp_path, [work]) as http:
+        for route, target in targets:
+            query = urllib.parse.urlencode({"path": str(target)})
+            status, body = http.request("GET", f"{route}?{query}")
+            assert (status, body["error"]["code"]) == (409, "file_online_only"), (
+                route,
+                target,
+                body,
+            )
+
+    if sys.platform != "win32":
+        # Simulate macOS eviction racing stat: os.open returns EDEADLK under
+        # IOPOL_MATERIALIZE_DATALESS_FILES_OFF and must map to 409 file_online_only.
+        monkeypatch.setattr(core_paths, "is_cloud_offline", lambda info: False)
+        monkeypatch.setattr(viewer_files, "safe_viewer_reads", lambda: True)
+        real_open = os.open
+
+        def deadlk_open(path_arg: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+            if (
+                isinstance(path_arg, (str, bytes, os.PathLike))
+                and os.fsdecode(path_arg) == manifest.name
+            ):
+                raise OSError(errno.EDEADLK, "dataless read refused")
+            return real_open(path_arg, flags, *args, **kwargs)
+
+        monkeypatch.setattr(os, "open", deadlk_open)
+        with _serve(tmp_path, [work]) as http:
+            query = urllib.parse.urlencode({"path": str(manifest)})
+            status, body = http.request("GET", f"/manifest?{query}")
+            assert (status, body["error"]["code"]) == (409, "file_online_only"), body
+
+
+def test_2645_sqlite_variants_query_uses_immutable_uri_and_ignores_wal_sidecars(
+    tmp_path: Path,
+    work: Path,
+    variant_tables: dict[str, Path],
+) -> None:
+    db_path = work / "wal_variants.sqlite"
+    shutil.copy(variant_tables["sqlite"], db_path)
+    # Switch the SQLite header to WAL mode (bytes 18-19 == 2), then clean up
+    # any sidecars and place an out-of-scope symlink at <db>-wal.
+    with contextlib.closing(sqlite3.connect(db_path)) as con, con:
+        con.execute("PRAGMA journal_mode=WAL")
+        con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    wal = Path(f"{db_path}-wal")
+    shm = Path(f"{db_path}-shm")
+    wal.unlink(missing_ok=True)
+    shm.unlink(missing_ok=True)
+
+    outside = tmp_path / "outside_wal"
+    outside.write_bytes(b"corrupt-out-of-scope-wal-payload")
+    if sys.platform != "win32":
+        wal.symlink_to(outside)
+
+    with _serve(tmp_path, [work]) as http:
+        query = urllib.parse.urlencode({"path": str(db_path), "rsid": "rs4"})
+        status, body = http.request("GET", f"/variants?{query}")
+        assert status == 200, body
+        assert [row["pos"] for row in body["rows"]] == [400]
+    # immutable=1 must never create -shm on disk during a read-only lookup.
+    assert not shm.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX symlinks and FIFOs")
+def test_2645_report_dir_refuses_older_outside_symlink_and_queries_refuse_fifos(
+    tmp_path: Path, work: Path
+) -> None:
+    sample = work / "HG002"
+    sample.mkdir()
+    valid_report = sample / "HG002_personal_report.json"
+    valid_report.write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.personal-report/1",
+                "sample": {"name": "HG002"},
+                "disclaimer": "demo",
+                "sections": {"pgx": {"status": "ok", "summary": "ok"}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    older_outside = outside / "OLD_personal_report.json"
+    older_outside.write_text("{}", encoding="utf-8")
+    # Make the outside file strictly older than HG002 so a stat()-then-sort
+    # implementation would probe it and still pick HG002 without refusing.
+    old_mtime = valid_report.stat().st_mtime - 3600
+    os.utime(older_outside, (old_mtime, old_mtime))
+    (sample / older_outside.name).symlink_to(older_outside)
+
+    fifo = work / "trap_variants.tsv"
+    os.mkfifo(fifo)
+
+    with _serve(tmp_path, [work]) as http:
+        status, body = http.request(
+            "GET", "/report?" + urllib.parse.urlencode({"path": str(sample)})
+        )
+        assert (status, body["error"]["code"]) == (403, "path_not_allowed"), body
+
+        status, body = http.request(
+            "GET", "/variants?" + urllib.parse.urlencode({"path": str(fifo)})
+        )
+        assert status in (403, 404), body
+
+
+def test_2645_sqlite_queries_pinned_descriptor_and_enforces_size_limit(
+    tmp_path: Path,
+    work: Path,
+    variant_tables: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db_path = work / "pinned_variants.sqlite"
+    shutil.copy(variant_tables["sqlite"], db_path)
+    replacement = work / "replacement_variants.sqlite"
+    shutil.copy(variant_tables["sqlite"], replacement)
+    with contextlib.closing(sqlite3.connect(replacement)) as con, con:
+        con.execute("UPDATE variants SET gene = 'SWAPPED_GENE' WHERE rsid = 'rs4'")
+
+    # Record every sqlite3.connect target and swap db_path on disk right after
+    # open_viewer_directory checks the WAL so a pathname connect would read SWAPPED_GENE.
+    seen_targets: list[object] = []
+    real_connect = sqlite3.connect
+    real_open_dir = queries.open_viewer_directory
+    swapped = False
+
+    def spy_connect(database: Any, *args: Any, **kwargs: Any) -> sqlite3.Connection:
+        seen_targets.append(database)
+        return real_connect(database, *args, **kwargs)
+
+    @contextlib.contextmanager
+    def swap_after_dir_check(value: str, guard: PathGuard, *, pin: bool = True) -> Any:
+        nonlocal swapped
+        with real_open_dir(value, guard, pin=pin) as directory:
+            yield directory
+        if not swapped and Path(value).resolve() == db_path.parent.resolve():
+            swapped = True
+            os.replace(replacement, db_path)
+
+    monkeypatch.setattr(sqlite3, "connect", spy_connect)
+    monkeypatch.setattr(queries, "open_viewer_directory", swap_after_dir_check)
+    with _serve(tmp_path, [work]) as http:
+        seen_targets.clear()
+        query = urllib.parse.urlencode({"path": str(db_path), "rsid": "rs4"})
+        status, body = http.request("GET", f"/variants?{query}")
+        assert status == 200, body
+        assert [row["gene"] for row in body["rows"]] == ["GENEB"]
+    assert swapped
+    assert seen_targets == [":memory:"]
+
+    # Oversized SQLite databases are refused cleanly before buffering into RAM.
+    monkeypatch.setattr(queries, "MAX_SQLITE_BYTES", 1024)
+    with _serve(tmp_path, [work]) as http:
+        query = urllib.parse.urlencode({"path": str(db_path), "rsid": "rs4"})
+        status, body = http.request("GET", f"/variants?{query}")
+        assert (status, body["error"]["code"]) == (413, "too_large"), body
+
+
+def test_2645_sqlite_refuses_uncheckpointed_live_wal(
+    tmp_path: Path,
+    work: Path,
+    variant_tables: dict[str, Path],
+) -> None:
+    db_path = work / "live_wal_variants.sqlite"
+    shutil.copy(variant_tables["sqlite"], db_path)
+    writer = sqlite3.connect(db_path)
+    try:
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("PRAGMA wal_autocheckpoint=0")
+        writer.execute(
+            "INSERT INTO variants (chrom, pos, rsid, gene, confidence) "
+            "VALUES ('chr1', 999, 'rs999', 'WAL_ONLY_GENE', 'high')"
+        )
+        writer.commit()
+        wal = Path(f"{db_path}-wal")
+        assert wal.is_file() and wal.stat().st_size > 0
+
+        with _serve(tmp_path, [work]) as http:
+            query = urllib.parse.urlencode({"path": str(db_path)})
+            status, body = http.request("GET", f"/variants?{query}")
+            assert (status, body["error"]["code"]) == (
+                409,
+                "sqlite_wal_active",
+            ), body
+
+        # Once checkpointed and truncated, the query succeeds and sees the new row.
+        writer.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    finally:
+        writer.close()
+
+    with _serve(tmp_path, [work]) as http:
+        query = urllib.parse.urlencode({"path": str(db_path), "rsid": "rs999"})
+        status, body = http.request("GET", f"/variants?{query}")
+        assert status == 200, body
+        assert [row["gene"] for row in body["rows"]] == ["WAL_ONLY_GENE"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX dir_fd scandir")
+def test_2645_report_dir_enumerates_pinned_fd(
+    tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sample = work / "HG002"
+    sample.mkdir()
+    older = sample / "A_personal_report.json"
+    newer = sample / "B_personal_report.json"
+    for target, label in ((older, "older"), (newer, "newer")):
+        target.write_text(
+            json.dumps(
+                {
+                    "schema": "wgsextract.report/1",
+                    "sample": {"name": label},
+                    "disclaimer": "demo",
+                    "sections": {"pgx": {"status": "ok", "summary": label}},
+                }
+            ),
+            encoding="utf-8",
+        )
+    old_time = newer.stat().st_mtime - 600
+    os.utime(older, (old_time, old_time))
+
+    scandir_args: list[object] = []
+    real_scandir = os.scandir
+
+    def spy_scandir(target: Any = ".") -> Any:
+        scandir_args.append(target)
+        return real_scandir(target)
+
+    monkeypatch.setattr(os, "scandir", spy_scandir)
+    monkeypatch.setattr(os, "supports_fd", os.supports_fd | {spy_scandir})
+    with _serve(tmp_path, [work]) as http:
+        status, body = http.request(
+            "GET", "/report?" + urllib.parse.urlencode({"path": str(sample)})
+        )
+        assert status == 200, body
+        assert body["sample"] == {"name": "newer"}
+    assert scandir_args and all(isinstance(arg, int) for arg in scandir_args)

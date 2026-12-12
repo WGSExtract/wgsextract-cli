@@ -182,6 +182,7 @@ def canonical_library_scope(guard: PathGuard) -> PathGuard:
             allow_destructive=guard.allow_destructive,
             allow_reference_removal=guard.allow_reference_removal,
             catalog_root=guard.catalog_root,
+            allow_adjacent_index_repair=guard.allow_adjacent_index_repair,
         )
         if tuple(roots) != guard.roots
         else guard
