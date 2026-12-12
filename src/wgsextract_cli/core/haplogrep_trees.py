@@ -16,7 +16,6 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.dev_download_cache import process_umask
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.online_only import reference_sha256
@@ -108,10 +107,11 @@ def tree_location(tree_id: str, library: str | Path | None = None) -> HaplogrepT
 
 
 def reference_library_for(ref: Path | None) -> str:
-    """Reference library for ``lineage mt``: an explicit folder, else config."""
-    return resolve_reference_library(
-        ref if ref is not None and read_scope.may_follow(ref) and ref.is_dir() else None
-    )
+    """Reference library for ``lineage mt``: explicit folder or owning library, else config."""
+    from wgsextract_cli.core.ref_library.resolver import library_roots
+
+    roots = library_roots(ref)
+    return resolve_reference_library(roots.root)
 
 
 def tree_archive_path(tree: HaplogrepTree) -> Path:

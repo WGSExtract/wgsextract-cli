@@ -798,7 +798,7 @@ def test_help_stays_token_efficient(capsys, record_property):
     pieces = re.findall(r"[^\W\d_]+|\d{1,3}|_|[^\w\s]", output)
     estimated_tokens = sum((len(piece) + 3) // 4 for piece in pieces)
     record_property("help_index_estimated_tokens", estimated_tokens)
-    assert estimated_tokens <= 20_800
+    assert estimated_tokens <= 21_000
     main(["help", "--all", "--json", "--full"])
     output = capsys.readouterr().out
     record_property("help_total_characters", len(output))

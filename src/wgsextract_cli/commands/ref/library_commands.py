@@ -165,9 +165,10 @@ def run_ancestry_reference(params: RefAncestryParams) -> None:
 
 
 def run_yleaf_reference(params: RefYleafParams) -> None:
+    from wgsextract_cli.core.ref_library.resolver import library_roots
     from wgsextract_cli.ydna.yleaf_native import trees
 
-    reflib = Path(_library(params.ref))
+    reflib = Path(resolve_reference_library(library_roots(params.ref).root))
     name = "Yleaf Y-DNA trees and tables"
     if params.delete:
         _delete(name, [reflib / "yleaf"])
@@ -184,7 +185,7 @@ def run_yleaf_reference(params: RefYleafParams) -> None:
 def run_haplogrep_reference(params: RefHaplogrepParams) -> None:
     from wgsextract_cli.core import haplogrep_trees
 
-    reflib = Path(_library(params.ref))
+    reflib = Path(haplogrep_trees.reference_library_for(params.ref))
     name = "Haplogrep mtDNA trees"
     if params.delete:
         _delete(name, [reflib / "haplogrep3"])

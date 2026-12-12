@@ -743,6 +743,7 @@ def yleaf_need(command: str, args: argparse.Namespace) -> list[MissingReference]
         resolve_reference_library,
     )
     from wgsextract_cli.core.ref_library.models import sequence_lengths
+    from wgsextract_cli.core.ref_library.resolver import library_roots
     from wgsextract_cli.core.variant_files import is_vcf_path
     from wgsextract_cli.ydna.yleaf_native import trees
 
@@ -755,7 +756,7 @@ def yleaf_need(command: str, args: argparse.Namespace) -> list[MissingReference]
             *[tid for tid in tree_ids if tid != trees.DEFAULT_TREE],
         ]
     ref = _given_path(args, "ref")
-    explicit_lib = _explicit_library(ref)
+    explicit_lib = (library_roots(ref).root if ref else None) or _explicit_library(ref)
     library = Path(resolve_reference_library(explicit_lib))
     build = canonical_build(getattr(args, "build", None))
     if build not in trees.BUILDS:
@@ -814,13 +815,14 @@ def haplogrep_need(command: str, args: argparse.Namespace) -> list[MissingRefere
         return []
     from wgsextract_cli.core import haplogrep_trees
     from wgsextract_cli.core.config import settings
+    from wgsextract_cli.core.ref_library.resolver import library_roots
 
     tree_ids = _split_tree_ids(
         getattr(args, "tree", None) or settings.get("haplogrep_tree"),
         haplogrep_trees.DEFAULT_TREE,
     )
     ref = _given_path(args, "ref")
-    explicit_lib = _explicit_library(ref)
+    explicit_lib = (library_roots(ref).root if ref else None) or _explicit_library(ref)
     library = haplogrep_trees.reference_library_for(Path(ref) if ref else None)
     lacking = [
         tree_id

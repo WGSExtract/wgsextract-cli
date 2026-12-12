@@ -90,7 +90,11 @@ export function initialFieldValues(manifest: BundleManifest, configValues: Value
     }
     return values;
 }
-export function initialCheckedOptions(manifest: BundleManifest, configValues: ValueMap, bundleState: Pick<BundleState, "checkedOptions">): Record<string, string[]> {
+export function initialCheckedOptions(
+    manifest: BundleManifest,
+    configValues: ValueMap,
+    bundleState: Pick<BundleState, "checkedOptions"> & Partial<Pick<BundleState, "fieldValues">>,
+): Record<string, string[]> {
     const nonPersisted = nonPersistedControlIDs(manifest);
     const values: Record<string, string[]> = {};
     for (const control of allControls(manifest).filter((candidate) => candidate.kind === "checkboxGroup")) {
@@ -102,6 +106,10 @@ export function initialCheckedOptions(manifest: BundleManifest, configValues: Va
             return items.length > 0 && filtered.length === 0 ? defaults : filtered;
         };
         const binding = configSettingBindings(manifest, control.id)[0];
+        const savedLegacyField = !nonPersisted.has(control.id) ? bundleState.fieldValues?.[control.id] : undefined;
+        const legacyItems = typeof savedLegacyField === "string"
+            ? savedLegacyField.split(",").map((item) => item.trim()).filter(Boolean)
+            : [];
         if (binding) {
             const configValue = configValues[`${binding.control.id}.${binding.setting.id}`] ?? binding.setting.value ?? "";
             values[control.id] = filterValid(String(configValue)
@@ -111,6 +119,9 @@ export function initialCheckedOptions(manifest: BundleManifest, configValues: Va
         }
         else if (!nonPersisted.has(control.id) && bundleState.checkedOptions?.[control.id]) {
             values[control.id] = filterValid(bundleState.checkedOptions[control.id] ?? []);
+        }
+        else if (legacyItems.length > 0) {
+            values[control.id] = filterValid(legacyItems);
         }
         else {
             values[control.id] = defaults;
