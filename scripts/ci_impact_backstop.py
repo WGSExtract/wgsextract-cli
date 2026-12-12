@@ -1,4 +1,4 @@
-"""Attribute daily Linux failures and score advisory line selections."""
+"""Attribute daily Linux selector misses from reproducible nightly failures."""
 
 from __future__ import annotations
 
@@ -106,36 +106,6 @@ def verified_omission(
         ).get("symbol", {}).get("omitted", ())
     legacy = receipt.get("legacy_selected")
     return receipt.get("schema") == 2 and isinstance(legacy, list) and test in legacy
-
-
-def line_detection(
-    receipt: dict[str, Any], tree: str, head: str, test: str, run: int, attempt: int
-) -> dict[str, bool] | None:
-    if not (
-        receipt.get("schema") == 1
-        and receipt.get("run_id") == run
-        and attempt > 0
-        and receipt.get("attempt") == attempt
-        and receipt.get("pr_head") == head
-        and receipt.get("tested_git_tree") == tree
-        and receipt.get("run_outcome") in ("success", "failure")
-        and receipt.get("gate_mode") == "symbol"
-    ):
-        return None
-    variants = receipt.get("variants")
-    line = variants.get("line") if isinstance(variants, dict) else None
-    if not isinstance(line, dict) or line.get("status") != "eligible":
-        return None
-    selected, omitted = line.get("selected"), line.get("omitted")
-    effective = receipt.get("effective_selected")
-    if not (
-        isinstance(selected, list)
-        and isinstance(omitted, list)
-        and isinstance(effective, list)
-        and (test in selected) != (test in omitted)
-    ):
-        return None
-    return {"line_caught": test in selected, "symbol_caught": test in effective}
 
 
 def git(root: Path, *args: str) -> str:
@@ -275,7 +245,7 @@ def receipt_from_run(gh: GitHub, run: int) -> dict[str, Any]:
 
 
 def matching_receipts(
-    gh: GitHub, root: Path, commit: str, *, include_failures: bool = False
+    gh: GitHub, root: Path, commit: str
 ) -> Iterator[tuple[int, str, str, dict[str, Any], dict[str, Any]]]:
     pulls = gh.api("GET", f"commits/{commit}/pulls")
     matching = [
@@ -299,10 +269,7 @@ def matching_receipts(
         f"actions/workflows/pr_ci.yml/runs?head_sha={head}&event=pull_request&status=completed&per_page=15",
     )
     for run in runs["workflow_runs"]:
-        if run["head_sha"] != head or not (
-            run["conclusion"] == "success"
-            or (include_failures and run["conclusion"] == "failure")
-        ):
+        if run["head_sha"] != head or run["conclusion"] != "success":
             continue
         run_id = int(run["id"])
         try:
@@ -339,49 +306,11 @@ def attribution(
     return None
 
 
-def write_line_recall(
-    output: Path, run: int, detections: list[dict[str, Any]]
-) -> list[dict[str, Any]]:
-    reports: dict[int, dict[str, Any]] = {}
-    for detection in detections:
-        report = reports.setdefault(
-            detection["pr_run"],
-            {
-                **{
-                    k: detection[k]
-                    for k in ("pr", "pr_run", "commit", "tested_git_tree")
-                },
-                "line_caught": 0,
-                "symbol_caught": 0,
-                "failing_files": [],
-                "line_missed_files": [],
-                "symbol_missed_files": [],
-            },
-        )
-        test = detection["test"]
-        if test in report["failing_files"]:
-            continue
-        report["failing_files"].append(test)
-        for arm in ("line", "symbol"):
-            if detection[f"{arm}_caught"]:
-                report[f"{arm}_caught"] += 1
-            else:
-                report[f"{arm}_missed_files"].append(test)
-    rows = list(reports.values())
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(
-        json.dumps({"nightly_run": run, "reports": rows}) + "\n", encoding="utf-8"
-    )
-    return rows
-
-
 def investigate(
     gh: GitHub,
     junit: Path,
     run: int,
     output: Path,
-    *,
-    witnesses: Path | None = None,
 ) -> None:
     root = Path.cwd().resolve()
     output = output.resolve()
@@ -404,7 +333,6 @@ def investigate(
         print("Nightly replay exceeds the automatic attribution budget.")
         return
     reports: list[dict[str, Any]] = []
-    confirmed: set[tuple[str, str]] = set()
     for test, nodes in sorted(failed.items()):
         for node, signature in sorted(nodes.items()):
 
@@ -420,71 +348,12 @@ def investigate(
             print(f"{test}: {bad or 'unattributed'} ({why})")
             if not bad:
                 continue
-            if witnesses is not None and (bad, test) not in confirmed:
-                try:
-                    with witnesses.open("a", encoding="utf-8") as stream:
-                        print(json.dumps([bad, test]), file=stream)
-                    confirmed.add((bad, test))
-                except OSError as error:
-                    print(f"Could not save an advisory line recall witness: {error}")
             miss = attribution(gh, root, bad, test)
             if miss and not any(
                 r["test"] == test and r["commit"] == bad for r in reports
             ):
                 reports.append(miss)
                 output.write_text(json.dumps(reports) + "\n", encoding="utf-8")
-
-
-def score_line_recall(
-    gh: GitHub, witnesses: Path, run: int, output: Path, summary: Path | None
-) -> None:
-    root = Path.cwd().resolve()
-    detections: list[dict[str, Any]] = []
-    if not witnesses.is_file():
-        return
-    by_commit: dict[str, set[str]] = {}
-    for record in witnesses.read_text(encoding="utf-8").splitlines():
-        commit, test = json.loads(record)
-        if SHA.fullmatch(commit) and TEST.fullmatch(test):
-            by_commit.setdefault(commit, set()).add(test)
-    rows = []
-    for commit, remaining in sorted(by_commit.items()):
-        for pr, tree, head, pr_run, receipt in matching_receipts(
-            gh, root, commit, include_failures=True
-        ):
-            run_id, attempt = int(pr_run["id"]), int(pr_run["run_attempt"])
-            for test in sorted(remaining):
-                result = line_detection(receipt, tree, head, test, run_id, attempt)
-                if result is None:
-                    continue
-                detections.append(
-                    {
-                        "pr": pr,
-                        "pr_run": run_id,
-                        "commit": commit,
-                        "test": test,
-                        "tested_git_tree": tree,
-                        **result,
-                    }
-                )
-                remaining.remove(test)
-            if detections:
-                rows = write_line_recall(output, run, detections)
-            if not remaining:
-                break
-    if rows and summary is not None:
-        with summary.open("a", encoding="utf-8") as stream:
-            print(
-                "\n### Linux selector recall (reproducible nightly failures)\n",
-                file=stream,
-            )
-            print("| PR run | Symbol | Line shadow |\n|---|---:|---:|", file=stream)
-            for row in rows:
-                total = len(row["failing_files"])
-                print(
-                    f"| {row['pr_run']} | {row['symbol_caught']}/{total} | {row['line_caught']}/{total} |",
-                    file=stream,
-                )
 
 
 def publish(gh: GitHub, run: int, report: Path) -> None:
@@ -522,20 +391,10 @@ def main() -> None:
     parser.add_argument("--run", type=int, required=True)
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--junit", type=Path)
-    parser.add_argument("--witnesses", type=Path)
-    parser.add_argument("--summary", type=Path)
     args = parser.parse_args()
     gh = GitHub(args.repository)
     if args.junit is not None:
-        investigate(
-            gh,
-            args.junit,
-            args.run,
-            args.report,
-            witnesses=args.witnesses,
-        )
-    elif args.witnesses is not None:
-        score_line_recall(gh, args.witnesses, args.run, args.report, args.summary)
+        investigate(gh, args.junit, args.run, args.report)
     else:
         publish(gh, args.run, args.report)
 

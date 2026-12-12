@@ -253,3 +253,30 @@ def test_2649_os_tests_wires_subprocess_coverage_and_cache_junit() -> None:
         "--cache-record out/test-cache/main/passed.json --cache-junit out/pytest.xml"
         in main_block
     )
+
+
+def test_2654_backstop_observation_receipt_and_canary_steps_fail_loudly() -> None:
+    for name in (
+        "Export Linux test observations",
+        "Publish main's Linux observation artifact",
+        "Record the enforced Linux test selection and outcome",
+        "Upload the Linux selection receipt",
+        "Attribute failed daily Linux tests",
+        "Upload Linux selector miss receipts",
+    ):
+        assert "continue-on-error" not in suite_step(name), name
+
+    os_suite = (WORKFLOWS / "os_tests.yml").read_text(encoding="utf-8")
+    receipt_job_header = os_suite.split("\n  selection-receipt:\n", 1)[1].split(
+        "\n    steps:\n", 1
+    )[0]
+    assert "continue-on-error" not in receipt_job_header
+
+    pr_ci = (WORKFLOWS / "pr_ci.yml").read_text(encoding="utf-8")
+    for name in (
+        "Prepare selector activation canary",
+        "Fetch the Linux observation artifact for the activation canary",
+        "Verify fresh Linux selector evidence on this change",
+    ):
+        step = pr_ci.split(f"      - name: {name}\n", 1)[1].split("      - name:", 1)[0]
+        assert "continue-on-error" not in step, name

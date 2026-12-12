@@ -233,7 +233,6 @@ jobs:
       - name: Prepare selector activation canary
         id: selector-setup
         if: github.event_name == 'pull_request' && contains(fromJSON(steps.diff.outputs.python_files), 'scripts/ci_impact_gate.py')
-        continue-on-error: true
         timeout-minutes: 3
         uses: ./.github/actions/setup-pixi
         with:
@@ -241,7 +240,6 @@ jobs:
           writer: "false"
       - name: Fetch the Linux observation artifact for the activation canary
         if: steps.selector-setup.outcome == 'success'
-        continue-on-error: true
         timeout-minutes: 2
         env:
           GH_TOKEN: ${{ github.token }}
@@ -251,7 +249,6 @@ jobs:
           --output out/test-impact-map/linux.json.gz
       - name: Verify fresh Linux selector evidence on this change
         if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.selector-setup.outcome != 'skipped' && steps.selector-setup.outcome != '' }}
-        continue-on-error: true
         env:
           TEST_SELECTION: ${{ steps.diff.outputs.tests }}
           SYMBOL_DISABLED: ${{ vars.CI_DISABLE_SYMBOL_SELECTION }}
@@ -259,12 +256,17 @@ jobs:
           set -o pipefail
           flags=()
           if [ "$SYMBOL_DISABLED" = true ]; then flags+=(--disabled); fi
-          if ! timeout 60 pixi run -e dev --no-install python -m scripts.ci_impact_gate \
+          status=0
+          timeout 60 pixi run -e dev --no-install python -m scripts.ci_impact_gate \
             --verify-wiring --ready-tier --event pull_request --base HEAD^1 --legacy "$TEST_SELECTION" \
             --observations out/test-impact-map/linux.json.gz \
-            --output out/test-selection-canary.json "${flags[@]}" | tee -a "$GITHUB_STEP_SUMMARY"; then
+            --output out/test-selection-canary.json "${flags[@]}" | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+          if [ "$status" -eq 3 ]; then
             echo '::warning::Linux selector verification unavailable; the current selection remains in force when the gate cannot validate its inputs.'
-            exit 1
+            exit 0
+          elif [ "$status" -ne 0 ]; then
+            echo "::error::Linux selector activation canary failed (exit $status)."
+            exit "$status"
           fi
       - name: Check CLI environment settings, machine paths and terminology
         env:

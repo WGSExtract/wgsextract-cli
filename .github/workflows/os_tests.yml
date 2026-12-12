@@ -406,7 +406,6 @@ jobs:
       - name: Export Linux test observations
         id: impact-map
         if: ${{ !cancelled() && steps.backstop.outputs.trusted == 'true' && steps.regular-pytest.outcome == 'success' }}
-        continue-on-error: true
         timeout-minutes: 3
         run: >-
           pixi run -e dev --no-install python -m scripts.ci_impact_observations
@@ -415,7 +414,6 @@ jobs:
           --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT"
       - name: Publish main's Linux observation artifact
         if: ${{ !cancelled() && steps.backstop.outputs.trusted == 'true' && steps.impact-map.outcome == 'success' }}
-        continue-on-error: true
         timeout-minutes: 2
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -426,7 +424,6 @@ jobs:
           compression-level: 0
       - name: Record the enforced Linux test selection and outcome
         if: ${{ !cancelled() && inputs.os == 'ubuntu' && github.event_name == 'pull_request' && strategy.job-total == 1 }}
-        continue-on-error: true
         timeout-minutes: 2
         shell: bash
         env:
@@ -440,7 +437,6 @@ jobs:
           --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT"
       - name: Upload the Linux selection receipt
         if: ${{ !cancelled() && inputs.os == 'ubuntu' && github.event_name == 'pull_request' && strategy.job-total == 1 }}
-        continue-on-error: true
         timeout-minutes: 2
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -450,7 +446,6 @@ jobs:
           if-no-files-found: ignore
       - name: Attribute failed daily Linux tests
         if: ${{ !cancelled() && steps.backstop.outputs.trusted == 'true' && steps.regular-pytest.outcome == 'failure' }}
-        continue-on-error: true
         timeout-minutes: 18
         env:
           GH_TOKEN: ${{ github.token }}
@@ -460,7 +455,6 @@ jobs:
           --junit out/pytest.xml --report out/selector-misses/report.json
       - name: Upload Linux selector miss receipts
         if: ${{ !cancelled() && steps.backstop.outputs.trusted == 'true' && steps.regular-pytest.outcome == 'failure' }}
-        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-selector-misses
@@ -473,7 +467,6 @@ jobs:
     if: ${{ !cancelled() && github.event.pull_request.draft != true && inputs.os == 'ubuntu' && github.event_name == 'pull_request' && fromJSON(inputs.matrix || '[]')[1].label == 'shard-2' && needs.test.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
