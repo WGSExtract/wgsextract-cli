@@ -1,0 +1,175 @@
+package hts
+
+import (
+	"bytes"
+	"compress/gzip"
+	"encoding/base64"
+	"encoding/binary"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func repoRoot(t *testing.T) string {
+	t.Helper()
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("runtime.Caller failed")
+	}
+	// daemon/internal/hts/hts_test.go -> repo root is 3 levels above daemon/
+	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", ".."))
+}
+
+// buildBGZF wraps payload in a valid RFC1952 BGZF block (with BC\x02\x00 FEXTRA subfield)
+// plus the standard 28-byte empty BGZF EOF block.
+func buildBGZF(t *testing.T, payload []byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	// Placeholder BC subfield; we patch BSIZE once compressed bytes are written.
+	gz.Header.Extra = []byte{'B', 'C', 2, 0, 0, 0}
+	if _, err := gz.Write(payload); err != nil {
+		t.Fatalf("gzip write: %v", err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatalf("gzip close: %v", err)
+	}
+	block := buf.Bytes()
+	// Patch BSIZE = len(block) - 1 at offset 16..18 (10-byte gzip hdr + 2-byte XLEN + 4-byte BC\x02\x00).
+	binary.LittleEndian.PutUint16(block[16:18], uint16(len(block)-1))
+
+	// Standard 28-byte BGZF EOF marker.
+	eofBlock := []byte{
+		0x1f, 0x8b, 0x08, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff,
+		0x06, 0x00, 0x42, 0x43, 0x02, 0x00, 0x1b, 0x00, 0x03, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	}
+	return append(block, eofBlock...)
+}
+
+func buildBAMBytes(t *testing.T, samText string, binaryRefs []struct {
+	name string
+	len  int32
+}) []byte {
+	t.Helper()
+	var raw bytes.Buffer
+	raw.WriteString("BAM\x01")
+	_ = binary.Write(&raw, binary.LittleEndian, int32(len(samText)))
+	raw.WriteString(samText)
+	_ = binary.Write(&raw, binary.LittleEndian, int32(len(binaryRefs)))
+	for _, ref := range binaryRefs {
+		nameBytes := append([]byte(ref.name), 0)
+		_ = binary.Write(&raw, binary.LittleEndian, int32(len(nameBytes)))
+		raw.Write(nameBytes)
+		_ = binary.Write(&raw, binary.LittleEndian, ref.len)
+	}
+	return buildBGZF(t, raw.Bytes())
+}
+
+func TestSniffBAMBGZFTextAndBinaryDict(t *testing.T) {
+	// Case 1: BAM with @SQ and @RG in SAM header text.
+	samText := "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:248956422\n@RG\tID:rg1\tSM:HG002\n"
+	bamData := buildBAMBytes(t, samText, []struct {
+		name string
+		len  int32
+	}{{"chr1", 248956422}})
+
+	info, err := SniffReader(bytes.NewReader(bamData), DefaultHeaderLimit)
+	if err != nil {
+		t.Fatalf("SniffReader BAM: %v", err)
+	}
+	if info.Format != FormatBAM || !info.Compressed || !info.BGZF {
+		t.Fatalf("unexpected BAM flags: %+v", info)
+	}
+	if info.Contigs["chr1"] != 248956422 {
+		t.Fatalf("unexpected BAM contigs: %+v", info.Contigs)
+	}
+	if len(info.Samples) != 1 || info.Samples[0] != "HG002" {
+		t.Fatalf("unexpected BAM samples: %+v", info.Samples)
+	}
+
+	// Case 2: BAM without @SQ in SAM text -> binary dictionary fallback.
+	bamBinaryOnly := buildBAMBytes(t, "@HD\tVN:1.6\n", []struct {
+		name string
+		len  int32
+	}{{"chrM", 16569}})
+	info2, err := SniffReader(bytes.NewReader(bamBinaryOnly), DefaultHeaderLimit)
+	if err != nil {
+		t.Fatalf("SniffReader BAM binary dict: %v", err)
+	}
+	if info2.Contigs["chrM"] != 16569 {
+		t.Fatalf("expected binary dict fallback chrM=16569, got %+v", info2.Contigs)
+	}
+}
+
+func TestSniffRealRepoFixtures(t *testing.T) {
+	root := repoRoot(t)
+
+	// 1. Real CRAM 3.x fixture: gui/app/tests/fixtures/viewer-bgzf/single.cram
+	cramPath := filepath.Join(root, "gui", "app", "tests", "fixtures", "viewer-bgzf", "single.cram")
+	cramInfo, err := SniffFile(cramPath)
+	if err != nil {
+		t.Fatalf("SniffFile single.cram: %v", err)
+	}
+	if cramInfo.Format != FormatCRAM || cramInfo.Contigs["chr1"] != 1200 {
+		t.Fatalf("unexpected single.cram info: %+v", cramInfo)
+	}
+	if !strings.Contains(cramInfo.HeaderText, "@HD\tVN:1.6\tSO:coordinate") {
+		t.Fatalf("unexpected single.cram header text: %q", cramInfo.HeaderText)
+	}
+
+	// 2. Real Ultima CRAM 3.1 fixture (base64 encoded in tests/fixtures/ultima-tp-rans.cram.b64)
+	b64Bytes, err := os.ReadFile(filepath.Join(root, "tests", "fixtures", "ultima-tp-rans.cram.b64"))
+	if err != nil {
+		t.Fatalf("read ultima-tp-rans.cram.b64: %v", err)
+	}
+	cramRaw, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(string(b64Bytes)), ""))
+	if err != nil {
+		t.Fatalf("decode ultima CRAM base64: %v", err)
+	}
+	ultimaInfo, err := SniffReader(bytes.NewReader(cramRaw), DefaultHeaderLimit)
+	if err != nil {
+		t.Fatalf("SniffReader ultima CRAM: %v", err)
+	}
+	if ultimaInfo.Format != FormatCRAM || ultimaInfo.CRAMVersion != "3.1" || ultimaInfo.Contigs["chr1"] != 1000 {
+		t.Fatalf("unexpected ultima CRAM info: %+v", ultimaInfo)
+	}
+
+	// 3. Real gzipped/BGZF VCF fixture: tests/fixtures/pharmcat_hg002/hg002_pgx.vcf.gz
+	vcfGzPath := filepath.Join(root, "tests", "fixtures", "pharmcat_hg002", "hg002_pgx.vcf.gz")
+	vcfGzInfo, err := SniffFile(vcfGzPath)
+	if err != nil {
+		t.Fatalf("SniffFile hg002_pgx.vcf.gz: %v", err)
+	}
+	if vcfGzInfo.Format != FormatVCF || !vcfGzInfo.Compressed || vcfGzInfo.Contigs["chr1"] != 248956422 {
+		t.Fatalf("unexpected hg002_pgx.vcf.gz info: %+v", vcfGzInfo)
+	}
+	if len(vcfGzInfo.Samples) == 0 {
+		t.Fatalf("expected sample names in hg002_pgx.vcf.gz, got %+v", vcfGzInfo.Samples)
+	}
+
+	// 4. Real plain VCF fixture: tests/fixtures/ont_hg002/truth_small.vcf
+	vcfPath := filepath.Join(root, "tests", "fixtures", "ont_hg002", "truth_small.vcf")
+	vcfInfo, err := SniffFile(vcfPath)
+	if err != nil {
+		t.Fatalf("SniffFile truth_small.vcf: %v", err)
+	}
+	if vcfInfo.Format != FormatVCF || vcfInfo.Compressed || vcfInfo.Contigs["chr20"] != 12000 {
+		t.Fatalf("unexpected truth_small.vcf info: %+v", vcfInfo)
+	}
+	if len(vcfInfo.Samples) != 1 || vcfInfo.Samples[0] != "HG002" {
+		t.Fatalf("unexpected truth_small.vcf samples: %+v", vcfInfo.Samples)
+	}
+
+	// 5. Real gzipped FASTQ fixture: tests/fixtures/ont_hg002/reads.fastq.gz
+	fqPath := filepath.Join(root, "tests", "fixtures", "ont_hg002", "reads.fastq.gz")
+	fqInfo, err := SniffFile(fqPath)
+	if err != nil {
+		t.Fatalf("SniffFile reads.fastq.gz: %v", err)
+	}
+	if fqInfo.Format != FormatFASTQ || !fqInfo.Compressed || fqInfo.FASTQFirstRead == "" || fqInfo.FASTQReadLength <= 0 {
+		t.Fatalf("unexpected reads.fastq.gz info: %+v", fqInfo)
+	}
+}
