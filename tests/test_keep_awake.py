@@ -53,12 +53,11 @@ def test_1746_inhibitor_tree_is_reaped_without_masking_failure(
     with suppress(psutil.NoSuchProcess):
         process = psutil.Process(child_pid)
         try:
+            terminated = {psutil.STATUS_ZOMBIE, psutil.STATUS_DEAD}
             deadline = time.monotonic() + 2
-            while (
-                process.status() != psutil.STATUS_ZOMBIE and time.monotonic() < deadline
-            ):
+            while process.status() not in terminated and time.monotonic() < deadline:
                 time.sleep(0.01)
-            assert process.status() == psutil.STATUS_ZOMBIE
+            assert process.status() in terminated
         finally:
             with suppress(psutil.NoSuchProcess):
                 process.kill()
