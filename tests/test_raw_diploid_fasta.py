@@ -1096,3 +1096,43 @@ def test_2643_vectorized_gvcf_conversion_and_tally_edge_equivalence() -> None:
             for off in range(0, seq_len, 80)
         )
         assert out_io.getvalue() == expected
+
+
+def test_write_wrapped_sequence_non_ascii_preflight_and_str_fallback() -> None:
+    """Invalid non-ASCII byte buffers must fail before writing any FASTA lines."""
+    import io
+
+    from wgsextract_cli.core.raw import _io as raw_io
+
+    invalid_payloads: list[bytes | bytearray | memoryview] = [
+        b"A" * 1600 + b"\xff",
+        bytearray(b"A" * 1600 + b"\xff"),
+        memoryview(b"A" * 1600 + b"\xff"),
+        b"A" * 10 + b"\xff",
+        memoryview(b"A" * 10 + b"\xff"),
+    ]
+    for bad in invalid_payloads:
+        stream = io.StringIO()
+        with pytest.raises(UnicodeDecodeError):
+            raw_io.write_wrapped_sequence(stream, bad)
+        assert stream.getvalue() == ""
+
+    # Valid memoryview inputs (both below and above the 1600-byte vectorization threshold).
+    for seq_len in (20, 1620):
+        raw_bytes = (b"ACGT" * ((seq_len // 4) + 1))[:seq_len]
+        stream = io.StringIO()
+        raw_io.write_wrapped_sequence(stream, memoryview(raw_bytes))
+        expected = "".join(
+            raw_bytes[off : off + 80].decode("ascii") + "\n"
+            for off in range(0, seq_len, 80)
+        )
+        assert stream.getvalue() == expected
+
+    # Non-ASCII str inputs wrap by character for both short and long payloads.
+    for text in ("A" * 79 + "é" + "C" * 5, "A" * 1600 + "é" + "C" * 5):
+        stream = io.StringIO()
+        raw_io.write_wrapped_sequence(stream, text)
+        expected = "".join(
+            text[off : off + 80] + "\n" for off in range(0, len(text), 80)
+        )
+        assert stream.getvalue() == expected

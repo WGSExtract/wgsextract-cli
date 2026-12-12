@@ -64,17 +64,20 @@ def open_text_maybe_gz(path: str | Path, *, sample: bool = False) -> Iterator[IO
                 yield stream
 
 
-def write_wrapped_sequence(stream: IO[str], seq_bytes: bytes | bytearray | str) -> None:
+def write_wrapped_sequence(
+    stream: IO[str], seq_bytes: bytes | bytearray | memoryview | str
+) -> None:
     """Write a FASTA sequence wrapped to 80 characters per line."""
     n = len(seq_bytes)
     if n == 0:
         return
     if n < 1600:
-        text = (
-            seq_bytes.decode("ascii")
-            if isinstance(seq_bytes, (bytes, bytearray))
-            else seq_bytes
-        )
+        if isinstance(seq_bytes, (bytes, bytearray)):
+            text = seq_bytes.decode("ascii")
+        elif isinstance(seq_bytes, memoryview):
+            text = seq_bytes.tobytes().decode("ascii")
+        else:
+            text = seq_bytes
         lines = [
             text[offset : offset + _WRAP_WIDTH] for offset in range(0, n, _WRAP_WIDTH)
         ]
@@ -82,7 +85,7 @@ def write_wrapped_sequence(stream: IO[str], seq_bytes: bytes | bytearray | str) 
         return
     if isinstance(seq_bytes, str):
         try:
-            raw: bytes | bytearray = seq_bytes.encode("ascii")
+            raw: bytes | bytearray | memoryview = seq_bytes.encode("ascii")
         except UnicodeEncodeError:
             lines = [
                 seq_bytes[offset : offset + _WRAP_WIDTH]
@@ -90,9 +93,17 @@ def write_wrapped_sequence(stream: IO[str], seq_bytes: bytes | bytearray | str) 
             ]
             stream.write("\n".join(lines) + "\n")
             return
+        arr = np.frombuffer(raw, dtype=np.uint8)
+    elif isinstance(seq_bytes, memoryview):
+        raw = seq_bytes if seq_bytes.c_contiguous else seq_bytes.tobytes()
+        arr = np.frombuffer(raw, dtype=np.uint8)
+        if int(arr.max()) > 127:
+            bytes(raw).decode("ascii")
     else:
+        if not seq_bytes.isascii():
+            seq_bytes.decode("ascii")
         raw = seq_bytes
-    arr = np.frombuffer(raw, dtype=np.uint8)
+        arr = np.frombuffer(raw, dtype=np.uint8)
     chunk_lines = 8192
     chunk_bases = chunk_lines * _WRAP_WIDTH
     full_bases = (n // _WRAP_WIDTH) * _WRAP_WIDTH

@@ -154,14 +154,36 @@ class HaploidFastaWriter:
         self._handle.write(text)
         self._col = 0
 
-    def write_sequence_chunk(self, seq: bytes | bytearray | str) -> None:
-        if isinstance(seq, str):
-            data: bytes | bytearray = seq.encode("ascii")
-        else:
-            data = seq
-        n = len(data)
+    def _write_text_chunk(self, text: str) -> None:
+        idx = 0
+        n = len(text)
+        while idx < n:
+            take = min(80 - self._col, n - idx)
+            self._handle.write(text[idx : idx + take])
+            idx += take
+            self._col += take
+            if self._col >= 80:
+                self._handle.write("\n")
+                self._col = 0
+
+    def write_sequence_chunk(self, seq: bytes | bytearray | memoryview | str) -> None:
+        n = len(seq)
         if n == 0:
             return
+        if isinstance(seq, str):
+            try:
+                data: bytes | bytearray | memoryview = seq.encode("ascii")
+            except UnicodeEncodeError:
+                self._write_text_chunk(seq)
+                return
+        elif isinstance(seq, memoryview):
+            data = seq if seq.c_contiguous else seq.tobytes()
+            if int(np.frombuffer(data, dtype=np.uint8).max()) > 127:
+                bytes(data).decode("ascii")
+        else:
+            if not seq.isascii():
+                seq.decode("ascii")
+            data = seq
         mv = memoryview(data)
         offset = 0
         if self._col > 0:

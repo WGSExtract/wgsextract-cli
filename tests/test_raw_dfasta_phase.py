@@ -681,3 +681,61 @@ def test_2643_vectorized_phase_lut_and_window_sweep_equivalence(
     assert _read_hfna(mat_x)["chrX"] == "AAARARAAAA"
     assert _read_hfna(pat_x)["chrX"] == "AGANNNNGAG"
     assert st_x.het_phased == 3 and st_x.het_unphased == 2
+
+
+def test_haploid_fasta_writer_non_ascii_str_wrap_state_and_invalid_bytes(
+    tmp_path: Path,
+) -> None:
+    """HaploidFastaWriter wraps non-ASCII str chunks by character and rejects invalid bytes atomically."""
+    from wgsextract_cli.core.raw._dfasta_phase_alleles import HaploidFastaWriter
+
+    out_path = tmp_path / "wrap_check.hfna"
+    writer = HaploidFastaWriter(out_path, compress=False)
+    try:
+        # Invalid bytes on an empty writer must leave output empty and wrap column at 0.
+        with pytest.raises(UnicodeDecodeError):
+            writer.write_sequence_chunk(b"A" * 160 + b"\xff")
+        writer._handle.flush()
+        assert writer._plain_path.read_text(encoding="utf-8") == ""
+
+        writer.write_raw(">chr1\n")
+        writer.write_sequence_chunk(b"A" * 50)
+        writer.write_sequence_chunk("é" * 40)
+        writer.write_sequence_chunk(b"C" * 155)
+        writer.write_sequence_chunk("ü" * 160)
+        writer.write_sequence_chunk("")
+        writer.write_sequence_chunk(b"")
+
+        # Invalid non-ASCII byte buffers mid-line must raise without writing partial output or altering wrap column.
+        for bad in (
+            b"G" * 160 + b"\xff",
+            bytearray(b"G" * 160 + b"\xff"),
+            memoryview(b"G" * 160 + b"\xff"),
+        ):
+            with pytest.raises(UnicodeDecodeError):
+                writer.write_sequence_chunk(bad)
+
+        writer.write_sequence_chunk(memoryview(b"T" * 75))
+        writer.write_sequence_chunk("G" * 3)
+        writer.finish_contig()
+        writer._handle.flush()
+        raw_text = writer._plain_path.read_text(encoding="utf-8")
+    finally:
+        writer.close(publish=False)
+
+    assert raw_text == (
+        ">chr1\n"
+        + ("A" * 50 + "é" * 30)
+        + "\n"
+        + ("é" * 10 + "C" * 70)
+        + "\n"
+        + ("C" * 80)
+        + "\n"
+        + ("C" * 5 + "ü" * 75)
+        + "\n"
+        + ("ü" * 80)
+        + "\n"
+        + ("ü" * 5 + "T" * 75)
+        + "\n"
+        + "GGG\n"
+    )
