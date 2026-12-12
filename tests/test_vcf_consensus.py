@@ -639,3 +639,42 @@ def test_2642_match_ambiguous_uses_fai_and_preserves_colocated_records(
         + _rec(13, "A", "G", "0/1")
         + _rec(21, "AC", "A", "1/1")
     )
+
+
+def test_2642_match_ambiguous_preserves_records_with_stale_index(tmp_path):
+    import os
+    import shutil
+
+    seq = "ACGT" * 20
+    seq = seq[:13] + "Y" + seq[14:]  # 1-based pos 14 is Y (matches C)
+    ref = tmp_path / "ref.fa"
+    ref.write_text(f">chr1\n{seq}\n", encoding="utf-8")
+    run_command(["samtools", "faidx", str(ref)])
+
+    # Build a stale index from a version missing the pos-13 records.
+    stale_source = _vcf(
+        tmp_path / "stale_source.vcf.gz", _rec(21, "AC", "A", "1/1"), length=len(seq)
+    )
+    full_body = (
+        _rec(13, "AC", "A", "1/1")
+        + _rec(13, "A", "G", "0/1")
+        + _rec(21, "AC", "A", "1/1")
+    )
+    vcf = _vcf(tmp_path / "target.vcf.gz", full_body, length=len(seq))
+    stale_tbi = Path(f"{vcf}.tbi")
+    shutil.copyfile(f"{stale_source}.tbi", stale_tbi)
+    # Even a newer mtime on the stale index must not cause records to be dropped.
+    newer = Path(vcf).stat().st_mtime + 60
+    os.utime(stale_tbi, (newer, newer))
+
+    work = tmp_path / "work"
+    work.mkdir()
+    prepared = consensus._match_ambiguous_ref_bases(vcf, str(ref), "4", str(work))
+    result = run_command(
+        ["bcftools", "view", "-H", prepared], capture_output=True
+    ).stdout
+    assert result == (
+        _rec(13, "AY", "A", "1/1")
+        + _rec(13, "A", "G", "0/1")
+        + _rec(21, "AC", "A", "1/1")
+    )

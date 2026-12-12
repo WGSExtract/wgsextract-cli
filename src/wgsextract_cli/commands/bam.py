@@ -55,6 +55,7 @@ from wgsextract_cli.core.resource_estimates import (
 )
 from wgsextract_cli.core.resource_policy import (
     configured_compression_threads,
+    samtools_thread_args,
     split_pipeline_threads,
 )
 from wgsextract_cli.core.results import current_result, human_output, warn
@@ -346,7 +347,15 @@ def run_index(params: ReadsIndexParams) -> None:
     try:
         with staged_alignment_index(input_path) as (staged, index):
             if index.suffix == ".crai":
-                run_command(["samtools", "index", "-@", threads, input_path, staged])
+                run_command(
+                    [
+                        "samtools",
+                        "index",
+                        *samtools_thread_args(threads),
+                        input_path,
+                        staged,
+                    ]
+                )
             else:
                 run_sam_index(input_path, threads=threads, index=staged)
     except (OSError, subprocess.SubprocessError) as e:
@@ -430,8 +439,7 @@ def run_unsort(params: ReadsUnsortParams) -> None:
         "view",
         "-uh",
         "--no-PG",
-        "-@",
-        str(view_t),
+        *samtools_thread_args(view_t),
         *cram_opt,
         input_path,
     ]
@@ -443,7 +451,14 @@ def run_unsort(params: ReadsUnsortParams) -> None:
     ):
         # contract: -N is Picard/GATK queryname order (strcmp), the order of
         # uBAMs (bam to-ubam) and what GATK's tools check for.
-        sort_cmd = ["samtools", "sort", "-N", "-@", str(sort_t), "-m", memory]
+        sort_cmd = [
+            "samtools",
+            "sort",
+            "-N",
+            *samtools_thread_args(sort_t),
+            "-m",
+            memory,
+        ]
         sort_cmd += ["-T", str(Path(tempdir, "sort")), "-O", fmt]
         if fmt == "CRAM" and resolved_ref:
             sort_cmd += ["--reference", resolved_ref]

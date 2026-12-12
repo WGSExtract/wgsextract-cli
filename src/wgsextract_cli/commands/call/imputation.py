@@ -38,9 +38,9 @@ from wgsextract_cli.core.alignment.samtools_commands import (
     alignment_index,
     parse_memory,
 )
-from wgsextract_cli.core.artifact_facts import index_paths
+from wgsextract_cli.core.artifact_facts import index_paths, index_state
 from wgsextract_cli.core.atomic_output import safe_output
-from wgsextract_cli.core.bgzf import bgzip_command
+from wgsextract_cli.core.bgzf import bgzip_command, is_bgzf
 from wgsextract_cli.core.chromosomes import has_chr_prefix, strip_chr_prefix
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
@@ -331,6 +331,22 @@ def beagle_command(prefix: Path) -> list[str]:
     return [str(java), "-jar", str(jars[-1])]
 
 
+def _has_usable_vcf_index(vcf: str, header: str) -> bool:
+    """Whether ``vcf`` is BGZF-compressed (VCF.GZ/BGZ or BCF) with a validated,
+    fresh sidecar index suitable for ``bcftools view -r``."""
+    path = Path(vcf)
+    kind = "bcf" if path.suffix.lower() == ".bcf" else "vcf"
+    try:
+        if not is_bgzf(vcf):
+            return False
+        state = index_state(vcf, kind, header)
+        if state is None or state.state != "ready" or state.path is None:
+            return False
+        return Path(state.path).stat().st_mtime_ns >= path.stat().st_mtime_ns
+    except (OSError, WGSExtractError):
+        return False
+
+
 def _beagle(
     params: CallImputeParams,
     sample: str,
@@ -378,8 +394,15 @@ def _beagle(
         raise UsageError(f"--memory: {e}") from e
     # Beagle's heap: the per-thread memory times the threads, in megabytes.
     heap = int(amount * (1024 if unit == "G" else 1) * int(threads))
-    select_flag = "-r" if index_paths(vcf, "vcf") else "-t"
-    prep_read_t, prep_write_t = split_pipeline_threads(threads, (1, 3))
+    select_flag = "-r" if _has_usable_vcf_index(vcf, header) else "-t"
+    if rename:
+        prep_read_t, _, _, _, prep_write_t = split_pipeline_threads(
+            threads, (1, 1, 1, 1, 3), caps=(None, 1, 1, 1, None)
+        )
+    else:
+        prep_read_t, _, _, prep_write_t = split_pipeline_threads(
+            threads, (1, 1, 1, 3), caps=(None, 1, 1, None)
+        )
     parts = []
     for panel in panels:
         bare = strip_chr_prefix(panel.chrom) if rename else panel.chrom
@@ -480,7 +503,9 @@ def _label(
     header.write_text(
         _header_lines(tool, version, params), encoding="utf-8", newline="\n"
     )
-    concat_t, filter_t = split_pipeline_threads(threads, (1, 3))
+    concat_t, _, filter_t = split_pipeline_threads(
+        threads, (1, 1, 3), caps=(None, 1, None)
+    )
     concat = [
         "bcftools",
         "concat",

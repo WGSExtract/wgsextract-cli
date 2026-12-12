@@ -43,7 +43,10 @@ from wgsextract_cli.core.region_selection import (
     region_items,
 )
 from wgsextract_cli.core.remote_input import is_url
-from wgsextract_cli.core.resource_policy import split_pipeline_threads
+from wgsextract_cli.core.resource_policy import (
+    samtools_thread_args,
+    split_pipeline_threads,
+)
 from wgsextract_cli.core.run_log import is_run_log_path
 from wgsextract_cli.core.temp_directory import configured_temp_directory
 from wgsextract_cli.core.utils import (
@@ -410,7 +413,13 @@ def _fastq_stages(
         view_t, collate_t, fastq_t = split_pipeline_threads(
             threads, (2, 1, 3), caps=(None, 2, None)
         )
-    view: list[str | Path] = ["samtools", "view", "-uh", "--no-PG", "-@", str(view_t)]
+    view: list[str | Path] = [
+        "samtools",
+        "view",
+        "-uh",
+        "--no-PG",
+        *samtools_thread_args(view_t),
+    ]
     if cram_opt:
         view.extend(
             Path(arg) if i and cram_opt[i - 1] in ("-T", "--reference") else arg
@@ -419,7 +428,14 @@ def _fastq_stages(
     source = fspath(input_path) if is_url(input_path) else Path(input_path)
     region_options, regions = samtools_region_args(region)
     view.extend([*region_options, "--", "-" if from_stdin else source, *regions])
-    collate = ["samtools", "collate", "-u", "-O", "--no-PG", "-@", str(collate_t)]
+    collate = [
+        "samtools",
+        "collate",
+        "-u",
+        "-O",
+        "--no-PG",
+        *samtools_thread_args(collate_t),
+    ]
     collate += [
         "-n",
         str(_collate_buckets(input_path, memory_threads or threads, memory)),
@@ -431,7 +447,7 @@ def _fastq_stages(
     fastq += ["-s", fspath(singletons)]
     if out_other:
         fastq += ["-0", fspath(out_other)]
-    fastq += ["-n", "-@", str(fastq_t), "-"]
+    fastq += ["-n", *samtools_thread_args(fastq_t), "-"]
     return [view, collate, fastq]
 
 

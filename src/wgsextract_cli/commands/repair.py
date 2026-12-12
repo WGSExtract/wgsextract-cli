@@ -30,6 +30,7 @@ from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.resource_policy import (
     bcftools_thread_args,
     configured_compression_threads,
+    samtools_thread_args,
     split_pipeline_threads,
 )
 from wgsextract_cli.core.results import current_result, json_mode
@@ -87,19 +88,28 @@ def repair_bam_file(params: ReadsRepairParams) -> None:
         guard_alignment_output(output_path, ref, fmt="bam")
         cram_opt = ["-T", ref]
 
-    read_t, write_t = split_pipeline_threads(configured_compression_threads(), (1, 2))
+    read_t, _, write_t = split_pipeline_threads(
+        configured_compression_threads(), (1, 1, 2), caps=(None, 1, None)
+    )
     with (
         _stage_repair(output_path, ".bam") as staged,
         tempfile.TemporaryFile() as read_err,
         tempfile.TemporaryFile() as write_err,
     ):
         reader = popen(
-            ["samtools", "view", "-h", "-@", str(read_t), *cram_opt, input_path],
+            [
+                "samtools",
+                "view",
+                "-h",
+                *samtools_thread_args(read_t),
+                *cram_opt,
+                input_path,
+            ],
             stdout=subprocess.PIPE,
             stderr=read_err,
         )
         writer = popen(
-            ["samtools", "view", "-b", "-@", str(write_t), "-"],
+            ["samtools", "view", "-b", *samtools_thread_args(write_t), "-"],
             stdin=subprocess.PIPE,
             stdout=staged,
             stderr=write_err,
@@ -160,10 +170,12 @@ def _repair_vcf_to(
 ) -> tuple[int, int]:
     spool_dir = scratch_parent(output_dir)
     if input_path.lower().endswith(".bcf"):
-        threads = configured_compression_threads()
-        with tempfile.TemporaryFile() as err:
+        read_t, _ = split_pipeline_threads(
+            configured_compression_threads(), (1, 1), caps=(None, 1)
+        )
+        with tempfile.TemporaryFile(dir=spool_dir) as err:
             reader = popen(
-                ["bcftools", "view", *bcftools_thread_args(threads), input_path],
+                ["bcftools", "view", *bcftools_thread_args(read_t), input_path],
                 stdout=subprocess.PIPE,
                 stderr=err,
             )

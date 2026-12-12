@@ -49,6 +49,7 @@ from wgsextract_cli.core.region_selection import (
     normalized_regions,
     region_output_suffix,
 )
+from wgsextract_cli.core.resource_policy import samtools_thread_args
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.temp_directory import scratch_directory
 from wgsextract_cli.core.utils import (
@@ -463,8 +464,7 @@ def run_bam_subset(params: ReadsSubsetParams) -> None:
                     "-s",
                     str(params.fraction),
                     *base.cram_opt,
-                    "-@",
-                    base.threads,
+                    *samtools_thread_args(base.threads),
                 ]
                 + (
                     ["-M", "-L", region]

@@ -254,8 +254,8 @@ def process_chrom(
     mpileup_args: list[str],
     call_format_args: list[str] | None = None,
     cancel_event: CancelEvent | None = None,
-) -> tuple[str, tuple[int, ...]]:
-    """Call one chromosome; returns its annotated VCF and deep site positions."""
+) -> tuple[str, int]:
+    """Call one chromosome; returns its annotated VCF and last deep site."""
     logging.debug(f"Processing chromosome {chrom}...")
     annotated = str(Path(chrom_tmp_dir, f"{chrom}_ann.vcf.gz"))
     _call_annotated(
@@ -271,7 +271,7 @@ def process_chrom(
         call_format_args=call_format_args or [],
         cancel_event=cancel_event,
     )
-    return annotated, _deep_positions(annotated)
+    return annotated, _last_deep_position(annotated)
 
 
 def _call_annotated(
@@ -286,9 +286,12 @@ def _call_annotated(
     input_path: str,
     mpileup_args: list[str],
     call_format_args: list[str],
-    annotate_threads: int | str = 1,
+    threads: int | str = 1,
     cancel_event: CancelEvent | None = None,
 ) -> None:
+    mpileup_t, _, annotate_t = split_pipeline_threads(
+        threads, (2, 1, 2), caps=(None, 1, None)
+    )
     # Keep both VCF text round-trips so QUAL rounding matches serial.
     run_pipeline(
         [
@@ -296,7 +299,7 @@ def _call_annotated(
                 input_path,
                 ref_fasta,
                 region_args,
-                mpileup_args,
+                [*bcftools_thread_args(mpileup_t), *mpileup_args],
                 ploidy_args,
                 [*call_format_args, "-Ov"],
                 targets_file=targets_file,
@@ -304,7 +307,7 @@ def _call_annotated(
             [
                 "bcftools",
                 "annotate",
-                *bcftools_thread_args(annotate_threads),
+                *bcftools_thread_args(annotate_t),
                 "-a",
                 ref_vcf_tab,
                 "-c",
@@ -328,51 +331,19 @@ def _call_annotated(
 # Its INFO/DP counts every read before the base-quality filter, so it is never
 # below the number of bases sampled from.
 SUBSAMPLED_DEPTH = 255
-# Lead-in bases before each deep target site so mpileup's pileup depth cap
-# reproduces the exact reads kept by a full-chromosome serial scan.
-_DEEP_LEAD_IN = 10_000
 
 
-def _deep_positions(vcf: str) -> tuple[int, ...]:
-    """Sorted positions whose likelihoods depend on the random stream."""
+def _last_deep_position(vcf: str) -> int:
+    """The last site whose likelihoods depend on the random stream, or 0."""
     result = run_command(
         ["bcftools", "query", "-i", f"INFO/DP>{SUBSAMPLED_DEPTH}", "-f", "%POS\\n"]
         + [vcf],
         capture_output=True,
     )
-    return tuple(sorted({int(pos) for pos in (result.stdout or "").split()}))
+    return max(map(int, (result.stdout or "").split()), default=0)
 
 
-def _deep_windows(
-    deep: dict[str, tuple[int, ...]], *, lead_in: int = _DEEP_LEAD_IN
-) -> dict[str, list[tuple[int, int]]]:
-    """Disjoint, merged 1-based lead-in windows covering every deep site."""
-    windows: dict[str, list[tuple[int, int]]] = {}
-    for chrom, positions in deep.items():
-        merged: list[tuple[int, int]] = []
-        for pos in positions:
-            start = max(1, pos - lead_in)
-            if merged and start <= merged[-1][1] + 1:
-                merged[-1] = (merged[-1][0], max(merged[-1][1], pos))
-            else:
-                merged.append((start, pos))
-        windows[chrom] = merged
-    return windows
-
-
-def _record_info_dp(line: str) -> str | None:
-    fields = line.split("\t", 8)
-    if len(fields) < 8:
-        return None
-    for item in fields[7].split(";"):
-        if item.startswith("DP="):
-            return item[3:]
-    return None
-
-
-def _partition_vcf_records(
-    vcf: str, contigs: dict[str, list[tuple[int, int]]]
-) -> dict[str, list[str]]:
+def _partition_vcf_records(vcf: str, contigs: dict[str, int]) -> dict[str, list[str]]:
     by_chrom: dict[str, list[str]] = {chrom: [] for chrom in contigs}
     with gzip.open(vcf, "rt", encoding="utf-8", newline="\n") as source:
         for line in source:
@@ -384,55 +355,19 @@ def _partition_vcf_records(
     return by_chrom
 
 
-def _verify_first_contig_windows(
-    chunk_path: str,
-    windows: list[tuple[int, int]],
-    replayed: list[str],
-    *,
-    verify_content: bool,
-) -> bool:
-    """Confirm the first deep contig's replay matches its worker (no rewrite)."""
-    w_idx = 0
-    r_idx = 0
-    with gzip.open(chunk_path, "rt", encoding="utf-8", newline="\n") as source:
-        for line in source:
-            if line.startswith("#"):
-                continue
-            pos = int(line.split("\t", 2)[1])
-            while w_idx < len(windows) and pos > windows[w_idx][1]:
-                w_idx += 1
-            if w_idx >= len(windows):
-                break
-            if pos < windows[w_idx][0]:
-                continue
-            if r_idx >= len(replayed):
-                return False
-            rep = replayed[r_idx]
-            r_idx += 1
-            if verify_content:
-                if rep != line:
-                    return False
-            elif int(rep.split("\t", 2)[1]) != pos:
-                return False
-    return r_idx == len(replayed)
-
-
-def _splice_contig_windows(
+def _splice_contig_prefix(
     chrom: str,
     chunk_path: str,
-    windows: list[tuple[int, int]],
+    last_pos: int,
     replayed: list[str],
-    deep_set: frozenset[int],
     work_dir: str,
     *,
-    verify: bool,
     bgzip_threads: int,
     cancel_event: CancelEvent | None = None,
     abort_event: Event | None = None,
 ) -> tuple[bool, Path | None]:
-    """Stream-splice ``replayed`` records inside ``windows`` into a new BGZF."""
+    """Stream-splice ``replayed`` records covering ``1..last_pos`` into a BGZF."""
     staged = Path(work_dir, f"{chrom}_deep.vcf.gz")
-    w_idx = 0
     r_idx = 0
     ok = True
     with (
@@ -458,12 +393,7 @@ def _splice_contig_windows(
                     proc.stdin.write(line.encode("utf-8"))
                     continue
                 pos = int(line.split("\t", 2)[1])
-                while w_idx < len(windows) and pos > windows[w_idx][1]:
-                    w_idx += 1
-                if (
-                    w_idx < len(windows)
-                    and windows[w_idx][0] <= pos <= windows[w_idx][1]
-                ):
+                if pos <= last_pos:
                     if r_idx >= len(replayed):
                         ok = False
                         break
@@ -472,14 +402,6 @@ def _splice_contig_windows(
                     if int(rep.split("\t", 2)[1]) != pos:
                         ok = False
                         break
-                    if verify:
-                        if pos in deep_set:
-                            if _record_info_dp(rep) != _record_info_dp(line):
-                                ok = False
-                                break
-                        elif rep != line:
-                            ok = False
-                            break
                     proc.stdin.write(rep.encode("utf-8"))
                 else:
                     proc.stdin.write(line.encode("utf-8"))
@@ -509,36 +431,40 @@ def _splice_contig_windows(
     return True, staged
 
 
-def _replay_deep_windows(
-    deep: dict[str, tuple[int, ...]],
-    windows: dict[str, list[tuple[int, int]]],
+def _recall_deep_contigs(
+    deep: dict[str, int],
     chunks: dict[str, str],
     work_dir: str,
     *,
-    tag: str,
-    verify: bool,
-    workers: int,
-    threads: str,
     ref_fasta: str,
     ref_vcf_tab: str,
     ploidy_args: list[str],
     input_path: str,
     mpileup_args: list[str],
     call_format_args: list[str],
+    workers: int = 1,
+    threads: str = "1",
     cancel_event: CancelEvent | None = None,
-) -> tuple[bool, str | None]:
-    """Replay ``windows`` in one stream and parallel-splice into ``chunks``."""
-    regions_file = Path(work_dir, f"deep_{tag}_regions.tsv")
+) -> None:
+    """Make per-contig calls identical to one stream.
+
+    A contig worker restarts bcftools' subsampling stream, so its deep sites
+    differ from a serial run once an earlier contig has drawn from that stream.
+    Only deep sites draw from it, so one process over every contig with a deep
+    site, in alignment order and each from base 1 through its last deep site,
+    consumes the pileup and PRNG streams identically to a serial run. Replayed
+    records are then spliced in parallel into every deep contig's BGZF chunk.
+    """
+    logging.info(
+        f"Recalling deep sites on {len(deep)} contigs to match serial calling."
+    )
+    regions_file = Path(work_dir, "deep_regions.tsv")
     regions_file.write_text(
-        "".join(
-            f"{chrom}\t{start}\t{end}\n"
-            for chrom, spans in windows.items()
-            for start, end in spans
-        ),
+        "".join(f"{chrom}\t1\t{last}\n" for chrom, last in deep.items()),
         encoding="utf-8",
         newline="\n",
     )
-    annotated = str(Path(work_dir, f"deep_{tag}_ann.vcf.gz"))
+    annotated = str(Path(work_dir, "deep_ann.vcf.gz"))
     _call_annotated(
         ["-R", str(regions_file)],
         ref_vcf_tab,
@@ -550,50 +476,34 @@ def _replay_deep_windows(
         input_path=input_path,
         mpileup_args=mpileup_args,
         call_format_args=call_format_args,
-        annotate_threads=threads,
+        threads=threads,
         cancel_event=cancel_event,
     )
-    by_chrom = _partition_vcf_records(annotated, windows)
+    if cancel_event is not None and cancel_event.is_set():
+        return
+    by_chrom = _partition_vcf_records(annotated, deep)
     chroms = list(deep)
-    first_chrom = chroms[0]
-    to_splice = chroms[1:]
     splice_workers = max(1, min(workers, len(chroms)))
-    per_worker_bgzip = max(1, int(threads) // max(1, min(workers, len(to_splice))))
+    per_worker_bgzip = max(1, int(threads) // splice_workers)
     staged_paths: dict[str, Path] = {}
     failed_chrom: str | None = None
     abort = Event()
 
     with ContextThreadPoolExecutor(max_workers=splice_workers) as executor:
-        futures: dict[Future[tuple[bool, Path | None]], str] = {}
-        futures[
+        futures: dict[Future[tuple[bool, Path | None]], str] = {
             executor.submit(
-                lambda: (
-                    _verify_first_contig_windows(
-                        chunks[first_chrom],
-                        windows[first_chrom],
-                        by_chrom[first_chrom],
-                        verify_content=verify,
-                    ),
-                    None,
-                )
-            )
-        ] = first_chrom
-        for chrom in to_splice:
-            futures[
-                executor.submit(
-                    _splice_contig_windows,
-                    chrom,
-                    chunks[chrom],
-                    windows[chrom],
-                    by_chrom[chrom],
-                    frozenset(deep[chrom]),
-                    work_dir,
-                    verify=verify,
-                    bgzip_threads=per_worker_bgzip,
-                    cancel_event=cancel_event,
-                    abort_event=abort,
-                )
-            ] = chrom
+                _splice_contig_prefix,
+                chrom,
+                chunks[chrom],
+                deep[chrom],
+                by_chrom[chrom],
+                work_dir,
+                bgzip_threads=per_worker_bgzip,
+                cancel_event=cancel_event,
+                abort_event=abort,
+            ): chrom
+            for chrom in chroms
+        }
         try:
             for future in completed(futures):
                 chrom = futures[future]
@@ -614,95 +524,15 @@ def _replay_deep_windows(
     if failed_chrom is not None:
         for staged in staged_paths.values():
             staged.unlink(missing_ok=True)
-        return False, failed_chrom
-
-    # Commit in deterministic alignment order.
-    for chrom in to_splice:
-        move_file(str(staged_paths[chrom]), chunks[chrom])
-    return True, None
-
-
-def _recall_deep_contigs(
-    deep: dict[str, tuple[int, ...]],
-    chunks: dict[str, str],
-    work_dir: str,
-    *,
-    ref_fasta: str,
-    ref_vcf_tab: str,
-    ploidy_args: list[str],
-    input_path: str,
-    mpileup_args: list[str],
-    call_format_args: list[str],
-    workers: int = 1,
-    threads: str = "1",
-    cancel_event: CancelEvent | None = None,
-) -> None:
-    """Make per-contig calls identical to one stream.
-
-    A contig worker restarts bcftools' subsampling stream, so its deep sites
-    differ from a serial run once an earlier contig has drawn from that stream.
-    Only deep sites draw from it, so one process replays merged lead-in windows
-    around the deep target sites in alignment order, verifies parity with the
-    per-contig workers, and splices the updated records in parallel. If any
-    window disagrees with the workers, falls back to replaying each deep contig
-    from base 1 through its last deep site.
-    """
-    windows = _deep_windows(deep)
-    window_count = sum(len(spans) for spans in windows.values())
-    window_bases = sum(
-        end - start + 1 for spans in windows.values() for start, end in spans
-    )
-    logging.info(
-        f"Recalling {window_count} deep-site window(s) ({window_bases:,} bp) "
-        f"across {len(deep)} contigs to match serial calling."
-    )
-    ok, _ = _replay_deep_windows(
-        deep,
-        windows,
-        chunks,
-        work_dir,
-        tag="windows",
-        verify=True,
-        workers=workers,
-        threads=threads,
-        ref_fasta=ref_fasta,
-        ref_vcf_tab=ref_vcf_tab,
-        ploidy_args=ploidy_args,
-        input_path=input_path,
-        mpileup_args=mpileup_args,
-        call_format_args=call_format_args,
-        cancel_event=cancel_event,
-    )
-    if ok:
-        return
-    if cancel_event is not None and cancel_event.is_set():
-        return
-    logging.warning(
-        "Deep-site replay windows disagreed with per-contig calls; "
-        f"replaying {len(deep)} deep contigs up to their last deep site."
-    )
-    full_windows = {chrom: [(1, positions[-1])] for chrom, positions in deep.items()}
-    ok, failed_chrom = _replay_deep_windows(
-        deep,
-        full_windows,
-        chunks,
-        work_dir,
-        tag="full",
-        verify=False,
-        workers=workers,
-        threads=threads,
-        ref_fasta=ref_fasta,
-        ref_vcf_tab=ref_vcf_tab,
-        ploidy_args=ploidy_args,
-        input_path=input_path,
-        mpileup_args=mpileup_args,
-        call_format_args=call_format_args,
-        cancel_event=cancel_event,
-    )
-    if not ok:
+        if cancel_event is not None and cancel_event.is_set():
+            return
         raise WGSExtractError(
             f"Recalling deep sites on {failed_chrom} produced different sites."
         )
+
+    # Commit in deterministic alignment order for every deep contig.
+    for chrom in chroms:
+        move_file(str(staged_paths[chrom]), chunks[chrom])
 
 
 # Reference-block ALTs: GATK, DeepVariant/bcftools, DRAGEN.

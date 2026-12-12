@@ -77,9 +77,15 @@ def configured_compression_threads(threads: int | str | None = None) -> str:
 
 
 def bcftools_thread_args(threads: int | str) -> list[str]:
-    """``--threads N`` for htslib-backed bcftools commands when ``N > 1``."""
-    count = max(1, int(threads))
-    return ["--threads", str(count)] if count > 1 else []
+    """``--threads N`` for htslib-backed bcftools commands (N additional workers)."""
+    extra = max(0, int(threads) - 1)
+    return ["--threads", str(extra)] if extra > 0 else []
+
+
+def samtools_thread_args(threads: int | str) -> list[str]:
+    """``-@ N`` for samtools commands (N additional worker threads)."""
+    extra = max(0, int(threads) - 1)
+    return ["-@", str(extra)] if extra > 0 else []
 
 
 def split_pipeline_threads(
@@ -90,10 +96,10 @@ def split_pipeline_threads(
 ) -> tuple[int, ...]:
     """Split a CPU thread budget across concurrent pipeline stages.
 
-    Every stage gets at least 1 thread and at most its optional cap. When
-    ``total >= len(weights)``, the returned counts sum to at most ``total``
-    (exactly ``total`` unless every stage hits its cap), allocated
-    proportionally to ``weights`` via largest remainders.
+    Every stage gets at least 1 thread (its own main thread) and at most its
+    optional cap. When ``total >= len(weights)``, the returned counts sum to at
+    most ``total`` (exactly ``total`` unless every stage hits its cap),
+    allocated proportionally to ``weights`` via largest remainders.
     """
     n = len(weights)
     if n == 0:
@@ -117,32 +123,28 @@ def split_pipeline_threads(
     while remaining > 0 and active:
         pool = sum(alloc[i] for i in active) + remaining
         weight_sum = sum(weights[i] for i in active)
-        capped_any = False
-        targets: dict[int, float] = {}
-        for i in active:
-            ideal = pool * weights[i] / weight_sum
-            cap = stage_caps[i]
-            if cap is not None and ideal >= cap:
+        ideals = {i: pool * weights[i] / weight_sum for i in active}
+        upper_capped = [
+            i for i in active if (cap := stage_caps[i]) is not None and ideals[i] >= cap
+        ]
+        if upper_capped:
+            for i in upper_capped:
+                cap = stage_caps[i]
+                assert cap is not None
                 remaining -= cap - alloc[i]
                 alloc[i] = cap
-                capped_any = True
-            elif ideal <= alloc[i]:
-                capped_any = True
-            else:
-                targets[i] = ideal
-        if capped_any:
-            active = [
-                i
-                for i in active
-                if i in targets and ((cap := stage_caps[i]) is None or alloc[i] < cap)
-            ]
+            active = [i for i in active if i not in upper_capped]
             continue
-        floors = {i: max(alloc[i], int(targets[i])) for i in active}
+        lower_clamped = [i for i in active if ideals[i] <= alloc[i]]
+        if lower_clamped:
+            active = [i for i in active if i not in lower_clamped]
+            continue
+        floors = {i: max(alloc[i], int(ideals[i])) for i in active}
         used = sum(floors[i] - alloc[i] for i in active)
         left = remaining - used
         order = sorted(
             active,
-            key=lambda i: (targets[i] - floors[i], weights[i], -i),
+            key=lambda i: (ideals[i] - floors[i], weights[i], -i),
             reverse=True,
         )
         for i in order[:left]:

@@ -26,7 +26,10 @@ from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.assets import (
     input_stem,
 )
-from wgsextract_cli.core.resource_policy import stage_thread_plan
+from wgsextract_cli.core.resource_policy import (
+    split_pipeline_threads,
+    stage_thread_plan,
+)
 from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.steps import Decision, Step, StepJournal
 from wgsextract_cli.core.temp_directory import configured_temp_directory
@@ -70,6 +73,35 @@ from .resources import (
     _short_read_plan,
 )
 from .stage_plan import plan_short_reads, planning_read_count
+
+
+def _streaming_thread_plan(
+    total: int, *, duplicates: str | None
+) -> tuple[int, int, int]:
+    """Allocate one unified thread budget across concurrent streamed-realignment
+    stages: ``(upstream_fastq_threads, mapper_threads, downstream_sort_threads)``."""
+    if duplicates == "markdup":
+        view_t, collate_t, fastq_t, mapper_t, fixmate_t, sort_t, markdup_t = (
+            split_pipeline_threads(
+                total, (2, 1, 1, 6, 1, 2, 3), caps=(4, 1, 1, None, 2, None, None)
+            )
+        )
+        return (
+            view_t + collate_t + fastq_t,
+            mapper_t,
+            fixmate_t + sort_t + markdup_t,
+        )
+    if duplicates == "samblaster":
+        view_t, collate_t, fastq_t, mapper_t, _samblaster_t, sort_t = (
+            split_pipeline_threads(
+                total, (2, 1, 1, 6, 1, 2), caps=(4, 1, 1, None, 1, None)
+            )
+        )
+        return view_t + collate_t + fastq_t, mapper_t, sort_t
+    view_t, collate_t, fastq_t, mapper_t, sort_t = split_pipeline_threads(
+        total, (2, 1, 1, 6, 2), caps=(4, 1, 1, None, None)
+    )
+    return view_t + collate_t + fastq_t, mapper_t, sort_t
 
 
 def _single_part_minimap2_reference(target: str | None) -> bool:
@@ -600,24 +632,26 @@ def _run_steps(
             job.input,
             "minimap2" if minimap2 else "BWA",
         )
+        duplicates = align_cmd.duplicate_marker(paired=bool(r2_path))
+        stream_budget = stage_thread_plan(job.threads).alignment
+        upstream_t, mapper_t, sort_t = _streaming_thread_plan(
+            stream_budget, duplicates=duplicates
+        )
         # Logical mate names preserve existing output stems/read groups, not read paths.
         align_job = replace(
             job,
             r1=r1_path,
             r2=r2_path,
             input_reads=InputReads(reads, read_length),
+            alignment_threads=mapper_t,
+            sort_threads=sort_t,
         )
         align_decision = journal.decide(align_step)
         mapper = align_cmd.align_minimap2 if minimap2 else align_cmd.align_bwa
         try:
-            # Cap upstream decode/collate/fastq threads so the concurrent
-            # aligner and downstream sorter keep the CPU budget.
-            stream_threads = str(
-                max(1, min(4, stage_thread_plan(job.threads).compression // 2))
-            )
             with paired_fastq_stream(
                 job.input,
-                threads=stream_threads,
+                threads=str(upstream_t),
                 memory=memory,
                 memory_threads=threads,
                 temp_parent=outdir,

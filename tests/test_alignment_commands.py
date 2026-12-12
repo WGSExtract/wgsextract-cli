@@ -1081,6 +1081,10 @@ def test_2642_piped_samtools_stages_split_thread_budget(tmp_path):
     from wgsextract_cli.commands._extract_helpers import _fastq_stages
     from wgsextract_cli.commands.alignment.output import _sort_and_mark_stages
 
+    def effective_samtools_threads(stage) -> int:
+        tokens = [str(t) for t in stage]
+        return 1 + int(tokens[tokens.index("-@") + 1]) if "-@" in tokens else 1
+
     bam = tmp_path / "in.bam"
     bam.write_bytes(b"")
     file_stages = _fastq_stages(
@@ -1092,7 +1096,7 @@ def test_2642_piped_samtools_stages_split_thread_budget(tmp_path):
         temporary=str(tmp_path),
         singletons=tmp_path / "single.fq",
     )
-    file_threads = [int(stage[stage.index("-@") + 1]) for stage in file_stages]
+    file_threads = [effective_samtools_threads(stage) for stage in file_stages]
     assert sum(file_threads) == 16
     assert file_threads[1] <= 2
 
@@ -1105,8 +1109,22 @@ def test_2642_piped_samtools_stages_split_thread_budget(tmp_path):
         temporary=str(tmp_path),
         singletons=tmp_path / "single.fq",
     )
-    stream_threads = [int(stage[stage.index("-@") + 1]) for stage in stream_stages]
+    stream_threads = [effective_samtools_threads(stage) for stage in stream_stages]
     assert stream_threads == [2, 1, 1]
+    assert "-@" not in stream_stages[1] and "-@" not in stream_stages[2]
+
+    # Low budgets (1 or 2 across 3 stages) must emit no -@ extra worker flags.
+    for low in ("1", "2"):
+        low_stages = _fastq_stages(
+            bam,
+            "-",
+            "-",
+            threads=low,
+            memory="1G",
+            temporary=str(tmp_path),
+            singletons=tmp_path / "single.fq",
+        )
+        assert all("-@" not in stage for stage in low_stages)
 
     markdup_stages = _sort_and_mark_stages(
         str(tmp_path / "out.bam"),
@@ -1116,7 +1134,77 @@ def test_2642_piped_samtools_stages_split_thread_budget(tmp_path):
         ref=str(tmp_path / "ref.fa"),
         input_bytes=1024,
     )
-    markdup_threads = [int(stage[stage.index("-@") + 1]) for stage in markdup_stages]
+    markdup_threads = [effective_samtools_threads(stage) for stage in markdup_stages]
     assert "fixmate" in markdup_stages[0]
     assert markdup_threads[0] <= 2
     assert sum(markdup_threads) == 12
+
+    low_markdup = _sort_and_mark_stages(
+        str(tmp_path / "out_low.bam"),
+        threads="2",
+        memory="512M",
+        fmt="BAM",
+        ref=str(tmp_path / "ref.fa"),
+        input_bytes=1024,
+    )
+    assert all("-@" not in stage for stage in low_markdup)
+
+
+def test_2642_streamed_realignment_allocates_unified_thread_budget(tmp_path):
+    from wgsextract_cli.commands._extract_helpers import _fastq_stages
+    from wgsextract_cli.commands.alignment.output import _sort_and_mark_stages
+    from wgsextract_cli.commands.realignment.steps import _streaming_thread_plan
+    from wgsextract_cli.core.alignment.samtools_commands import get_sam_sort_cmd
+
+    def effective_samtools_threads(stage) -> int:
+        tokens = [str(t) for t in stage]
+        return 1 + int(tokens[tokens.index("-@") + 1]) if "-@" in tokens else 1
+
+    bam = tmp_path / "in.bam"
+    bam.write_bytes(b"")
+    for budget in (8, 12, 16, 32):
+        for duplicates in ("samblaster", "markdup", None):
+            upstream_t, mapper_t, sort_t = _streaming_thread_plan(
+                budget, duplicates=duplicates
+            )
+            assert mapper_t < budget
+            upstream_stages = _fastq_stages(
+                bam,
+                "-",
+                "-",
+                threads=str(upstream_t),
+                memory="1G",
+                temporary=str(tmp_path),
+                singletons=tmp_path / "single.fq",
+            )
+            upstream_eff = sum(
+                effective_samtools_threads(stage) for stage in upstream_stages
+            )
+            if duplicates == "markdup":
+                downstream_stages = _sort_and_mark_stages(
+                    str(tmp_path / "out.bam"),
+                    threads=str(sort_t),
+                    memory="512M",
+                    fmt="BAM",
+                    ref=str(tmp_path / "ref.fa"),
+                    input_bytes=1024,
+                )
+                downstream_eff = sum(
+                    effective_samtools_threads(stage) for stage in downstream_stages
+                )
+            else:
+                sort_cmd = get_sam_sort_cmd(
+                    str(tmp_path / "out.bam"),
+                    str(sort_t),
+                    "512M",
+                    fmt="BAM",
+                    reference=str(tmp_path / "ref.fa"),
+                    sam_input=True,
+                    write_index=True,
+                    input_bytes=1024,
+                    total_threads=True,
+                )
+                downstream_eff = effective_samtools_threads(sort_cmd) + (
+                    1 if duplicates == "samblaster" else 0
+                )
+            assert upstream_eff + mapper_t + downstream_eff <= budget

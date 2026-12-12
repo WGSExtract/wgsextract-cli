@@ -537,6 +537,9 @@ def test_several_regions_are_tagged_and_nothing_else(aligned, tmp_path, phaser):
 def test_2642_phasing_threads_and_piped_whatshap_sort(tmp_path, monkeypatch):
     from wgsextract_cli.commands.call import phasing
 
+    def effective_bcftools_threads(cmd: list[str]) -> int:
+        return 1 + int(cmd[cmd.index("--threads") + 1]) if "--threads" in cmd else 1
+
     pipes: list[list[list[str]]] = []
     cmds: list[list[str]] = []
 
@@ -559,8 +562,19 @@ def test_2642_phasing_threads_and_piped_whatshap_sort(tmp_path, monkeypatch):
         threads=8,
     )
     view_cmd, ann_cmd = pipes[-1]
-    assert int(view_cmd[view_cmd.index("--threads") + 1]) == 2
-    assert int(ann_cmd[ann_cmd.index("--threads") + 1]) == 6
+    assert effective_bcftools_threads(view_cmd) == 2
+    assert effective_bcftools_threads(ann_cmd) == 6
+    assert sum(effective_bcftools_threads(s) for s in pipes[-1]) == 8
+
+    # Low budgets (1 or 2 across 2 stages) emit no extra worker threads.
+    phasing.prepare_vcf(
+        str(tmp_path / "in.vcf.gz"),
+        "HG002",
+        None,
+        str(tmp_path / "prepared2.vcf.gz"),
+        threads=2,
+    )
+    assert all("--threads" not in stage for stage in pipes[-1])
 
     pipes.clear()
     monkeypatch.setattr(phasing, "contig_batches", lambda _v, _t: [["chr1"], ["chr2"]])
@@ -576,7 +590,7 @@ def test_2642_phasing_threads_and_piped_whatshap_sort(tmp_path, monkeypatch):
     merge_stages = pipes[-1]
     assert "concat" in merge_stages[0] and "-Ou" in merge_stages[0]
     assert "sort" in merge_stages[1] and merge_stages[1][-1] == "-"
-    c_t = int(merge_stages[0][merge_stages[0].index("--threads") + 1])
-    s_t = int(merge_stages[1][merge_stages[1].index("--threads") + 1])
-    assert (c_t, s_t) == (2, 6)
+    assert effective_bcftools_threads(merge_stages[0]) == 2
+    assert effective_bcftools_threads(merge_stages[1]) == 6
+    assert sum(effective_bcftools_threads(s) for s in merge_stages) == 8
     assert not (tmp_path / "concat.bcf").exists()

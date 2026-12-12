@@ -10,7 +10,6 @@ from wgsextract_cli.api._runtime import checkpoint
 from wgsextract_cli.api.vcf_specs.files import ConsensusApplyParams
 from wgsextract_cli.commands.vcf.basic import require_vcf_input, vcf_input_handler
 from wgsextract_cli.core.alignment.metadata import get_bam_header
-from wgsextract_cli.core.artifact_facts import index_paths
 from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.chromosomes import match_chromosome_name
@@ -339,13 +338,20 @@ def _match_ambiguous_ref_bases(vcf: str, ref: str, threads: str, workdir: str) -
         newline="\n",
     )
     header = run_command(["bcftools", "view", "-h", vcf], capture_output=True).stdout
-    select_fixed = (
-        ["-R", str(fixed_regions), "-T", str(fixed_regions), "--targets-overlap", "0"]
-        if index_paths(vcf, "vcf")
-        else ["-T", str(fixed_regions), "--targets-overlap", "0"]
-    )
+    # Stream with -T (matching the complementary -T ^fixed_regions pass below)
+    # so a stale or mismatched sidecar index can never omit records.
     at_fixed = run_command(
-        ["bcftools", "view", "-H", *select_fixed, vcf],
+        [
+            "bcftools",
+            "view",
+            *bcftools_thread_args(threads),
+            "-H",
+            "-T",
+            str(fixed_regions),
+            "--targets-overlap",
+            "0",
+            vcf,
+        ],
         capture_output=True,
     ).stdout
     fixed_vcf = str(Path(workdir, "ambiguous.vcf"))

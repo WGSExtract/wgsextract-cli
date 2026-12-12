@@ -602,3 +602,38 @@ def test_ultima_realign_counts_index_once_and_passes_through_unknown_counts(
     # --no-preflight still prints the requirement.
     (needed,) = _disk_needs(caplog)
     assert (needed > 0) == (reads is not None)
+
+
+def test_2642_streamed_realign_passes_non_oversubscribed_shares_to_mapper_and_sorter(
+    tmp_path, monkeypatch, source, roomy_disk, ram
+):
+    ram(128 * GIB)
+    _Fakes(monkeypatch)
+    seen: list[tuple[int | None, int | None, list[list[str]]]] = []
+
+    def capture_align(args, *, upstream=(), before_write=None, **_kwargs):
+        if before_write is not None:
+            before_write()
+        seen.append(
+            (
+                args.alignment_threads,
+                args.sort_threads,
+                [[str(tok) for tok in stage] for stage in upstream],
+            )
+        )
+        _write_alignment(args)
+
+    monkeypatch.setattr(realign.align_cmd, "align_bwa", capture_align)
+    realign.run(_args(source, aligner="bwa", threads=8))
+
+    assert len(seen) == 1
+    mapper_t, sort_t, upstream = seen[0]
+    assert mapper_t is not None and sort_t is not None
+    assert mapper_t < 8
+    upstream_eff = sum(
+        1 + int(stage[stage.index("-@") + 1]) if "-@" in stage else 1
+        for stage in upstream
+    )
+    duplicates = realign.align_cmd.duplicate_marker(paired=True)
+    extra_stage = 1 if duplicates == "samblaster" else 0
+    assert upstream_eff + mapper_t + sort_t + extra_stage <= 8
