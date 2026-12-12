@@ -191,7 +191,9 @@ def _prepare_alignment(
     md5_sig = calculate_bam_md5(input_path, None) if job.input else None
     if not md5_sig:
         _require_unambiguous_library(job.ref, task)
-    resolved_ref = resolve_reference(job.ref, md5_sig)
+    resolved_ref = resolve_reference(
+        job.ref, md5_sig, input_path if job.input else None
+    )
     if not resolved_ref or not Path(resolved_ref).is_file():
         raise UsageError(LOG_MESSAGES["ref_required_for"].format(task=task))
     # Admission discloses an explicit --ref, not a FASTA chosen from a library.

@@ -246,7 +246,7 @@ def realign_library_reference(
     with execution_context.bound(approved_online_only=frozenset()):
         try:
             fasta = library_fasta_by_signature(
-                calculate_bam_md5("", header=header), probe=probe
+                calculate_bam_md5("", header=header), header=header, probe=probe
             )
         except ReferenceProbeLimit as limit:
             return ProbedReference(None, {}, [], limit.path)

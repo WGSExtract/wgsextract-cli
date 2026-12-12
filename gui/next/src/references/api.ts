@@ -9,6 +9,7 @@ export type CatalogGenome = {
   tag?: string;
   source?: string;
   sn_count?: number | null;
+  y_par_masked?: boolean | null;
   url?: string | null;
   description?: string;
   status: "installed" | "unindexed" | "incomplete" | "missing" | "unknown";

@@ -68,6 +68,7 @@ const CAT_FCA = {
 
 const GENOME_PROVENANCE = {
     T2Tv20: T2T_CHM13,
+    T2Tv20u: T2T_CHM13,
     T2Tv20a: T2T_CHM13,
     T2Tv11: T2T_CHM13,
     T2Tv10: T2T_CHM13,
@@ -161,6 +162,7 @@ const fallbackTagByCode = {
     hs38d1s: "1K38pg",
     hs38d1t: "1K38pg",
     T2Tv20: "T2T CHM13",
+    T2Tv20u: "T2T CHM13",
     T2Tv20a: "T2T CHM13",
     T2Tv11: "T2T CHM13",
     T2Tv10: "T2T CHM13",
@@ -215,11 +217,19 @@ export async function items(document) {
         const description = genome.description ?? "";
         const tag = modelTag(genome.tag, genome.code, genome.file, description);
         const provenance = genomeProvenance(genome, tag);
+        const tags = genome.label.includes("(Rec)")
+            ? [{ id: "recommended", title: "Recommended", style: "primary" }]
+            : [];
+        if (genome.y_par_masked === true) {
+            tags.push({ id: "y-par-masked", title: "Y PAR masked", style: "secondary" });
+        } else if (genome.y_par_masked === false) {
+            tags.push({ id: "y-par-unmasked", title: "Y PAR unmasked", style: "warning" });
+        }
         const row = {
             id: `${genome.code}-${genome.source}-${genome.file}`,
             title: name,
             status: genome.status,
-            tags: genome.label.includes("(Rec)") ? [{ id: "recommended", title: "Recommended", style: "primary" }] : [],
+            tags,
             tooltip: formatProvenanceTooltip({
                 summary: description || `${name} reference genome assembly.`,
                 ...provenance,

@@ -33,7 +33,7 @@
     },
     {
       "catalog": "reference",
-      "entries": ["T2Tv09", "T2Tv10", "T2Tv11", "T2Tv20", "T2Tv20a"],
+      "entries": ["T2Tv09", "T2Tv10", "T2Tv11", "T2Tv20", "T2Tv20a", "T2Tv20u"],
       "source_url": "https://github.com/marbl/CHM13#data-reuse-and-license",
       "license": "CC0-1.0",
       "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
