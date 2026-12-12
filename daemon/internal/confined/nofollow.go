@@ -2,6 +2,8 @@ package confined
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -310,4 +312,78 @@ func ReadRegularInRootNoFollow(
 		return nil, err
 	}
 	return data, nil
+}
+
+func randomTempChildName() (string, error) {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return ".wgse-tmp-" + hex.EncodeToString(b[:]), nil
+}
+
+// WriteFileAtomicInDir writes data to a unique temporary file inside parent with mode perm
+// (defaulting to 0600), fsyncs the temp file, verifies target name is absent or a local
+// regular non-symlink file, and atomically renames it into place inside parent.
+func WriteFileAtomicInDir(parent *os.File, name string, data []byte, perm os.FileMode) error {
+	if parent == nil {
+		return ErrOutsideRoot
+	}
+	if err := validateSingleName(name); err != nil {
+		return err
+	}
+	if perm == 0 {
+		perm = 0o600
+	}
+	if meta, err := StatChildNoFollow(parent, name); err == nil {
+		if meta.IsSymlink {
+			return ErrSymlink
+		}
+		if !meta.IsRegular {
+			return ErrNotRegular
+		}
+		if meta.IsOnlineOnly {
+			return ErrOnlineOnly
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return writeFileAtomicInDir(parent, name, data, perm)
+}
+
+// UnlinkChildNoFollow directly unlinks a single immediate non-directory child inside parent
+// without following symlinks.
+func UnlinkChildNoFollow(parent *os.File, name string) error {
+	if parent == nil {
+		return ErrOutsideRoot
+	}
+	if err := validateSingleName(name); err != nil {
+		return err
+	}
+	return unlinkChildNoFollow(parent, name)
+}
+
+// MkdirChildNoFollow creates a single immediate subdirectory inside parent without following symlinks.
+func MkdirChildNoFollow(parent *os.File, name string, perm os.FileMode) error {
+	if parent == nil {
+		return ErrOutsideRoot
+	}
+	if err := validateSingleName(name); err != nil {
+		return err
+	}
+	if perm == 0 {
+		perm = 0o700
+	}
+	return mkdirChildNoFollow(parent, name, perm)
+}
+
+// RemoveDirChildNoFollow removes an empty immediate subdirectory inside parent without following symlinks.
+func RemoveDirChildNoFollow(parent *os.File, name string) error {
+	if parent == nil {
+		return ErrOutsideRoot
+	}
+	if err := validateSingleName(name); err != nil {
+		return err
+	}
+	return removeDirChildNoFollow(parent, name)
 }

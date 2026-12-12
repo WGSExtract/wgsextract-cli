@@ -556,6 +556,9 @@ func New(cfg Config) (*Server, error) {
 		v := *s.cfg.JobServerLifecycle.ActiveDestructiveAllowed
 		s.activeDestructiveAllowed = &v
 	}
+	if cfg.NativeLibrary != nil && cfg.AllowDestructive {
+		cfg.NativeLibrary.SetAllowDestructive(true)
+	}
 	s.listenPort.Store(int64(cfg.ListenPort))
 	if cfg.PreflightEvaluator != nil {
 		s.preflight = jobs.LimitPreflightEvaluator(cfg.PreflightEvaluator, cfg.MaxConcurrentPreflight)
@@ -1246,6 +1249,8 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		s.handleStorageSummary(w, req, authInfo)
 	case method == http.MethodPost && pathname == "/api/next/settings/storage":
 		s.handleNextStorage(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/next/library/outputs/delete":
+		s.handleNativeNextLibraryOutputsDelete(w, req, authInfo)
 	case isNextFilesRoute(pathname):
 		s.handleNextFiles(w, req, authInfo)
 	case isNextJobRoute(pathname):
@@ -1308,7 +1313,8 @@ func isKnownPostRoute(pathname string) bool {
 		"/api/next/tools",
 		"/api/ui-preference",
 		"/api/storage/summary",
-		"/api/next/settings/storage":
+		"/api/next/settings/storage",
+		"/api/next/library/outputs/delete":
 		return true
 	default:
 		return false

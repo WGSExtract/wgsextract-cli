@@ -8,9 +8,13 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"unsafe"
 )
 
-const linuxOPath = 0x200000
+const (
+	linuxOPath       = 0x200000
+	linuxATRemoveDir = 0x200
+)
 
 func openDirNoFollow(absDir string) (*os.File, error) {
 	cleaned := filepath.Clean(absDir)
@@ -114,4 +118,110 @@ func metaFromStat(st *syscall.Stat_t) FileMeta {
 		IsDir:       kind == syscall.S_IFDIR,
 		IsSymlink:   kind == syscall.S_IFLNK,
 	}
+}
+
+func writeFileAtomicInDir(parent *os.File, name string, data []byte, perm os.FileMode) error {
+	dirFD := int(parent.Fd())
+	var tmpName string
+	var tmpFD int
+	var err error
+	for attempt := 0; attempt < 8; attempt++ {
+		tmpName, err = randomTempChildName()
+		if err != nil {
+			return err
+		}
+		tmpFD, err = syscall.Openat(
+			dirFD,
+			tmpName,
+			syscall.O_WRONLY|syscall.O_CREAT|syscall.O_EXCL|syscall.O_NOFOLLOW|syscall.O_CLOEXEC,
+			uint32(perm&0o777),
+		)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, syscall.EEXIST) {
+			return err
+		}
+	}
+	if err != nil {
+		return err
+	}
+	tmpFile := os.NewFile(uintptr(tmpFD), filepath.Join(parent.Name(), tmpName))
+	cleanup := func() {
+		_ = syscall.Unlinkat(dirFD, tmpName)
+	}
+	if err := tmpFile.Chmod(perm & 0o777); err != nil {
+		_ = tmpFile.Close()
+		cleanup()
+		return err
+	}
+	if _, err := tmpFile.Write(data); err != nil {
+		_ = tmpFile.Close()
+		cleanup()
+		return err
+	}
+	if err := tmpFile.Sync(); err != nil {
+		_ = tmpFile.Close()
+		cleanup()
+		return err
+	}
+	if err := tmpFile.Close(); err != nil {
+		cleanup()
+		return err
+	}
+	// Re-check target right before atomic rename so a concurrent symlink swap is refused.
+	if meta, serr := statChildNoFollow(parent, name); serr == nil {
+		if meta.IsSymlink {
+			cleanup()
+			return ErrSymlink
+		}
+		if !meta.IsRegular {
+			cleanup()
+			return ErrNotRegular
+		}
+		if meta.IsOnlineOnly {
+			cleanup()
+			return ErrOnlineOnly
+		}
+	} else if !errors.Is(serr, os.ErrNotExist) {
+		cleanup()
+		return serr
+	}
+	if err := syscall.Renameat(dirFD, tmpName, dirFD, name); err != nil {
+		cleanup()
+		return err
+	}
+	_ = parent.Sync()
+	return nil
+}
+
+func unlinkChildNoFollow(parent *os.File, name string) error {
+	err := syscall.Unlinkat(int(parent.Fd()), name)
+	if errors.Is(err, syscall.ENOENT) {
+		return os.ErrNotExist
+	}
+	return err
+}
+
+func mkdirChildNoFollow(parent *os.File, name string, perm os.FileMode) error {
+	err := syscall.Mkdirat(int(parent.Fd()), name, uint32(perm&0o777))
+	if errors.Is(err, syscall.EEXIST) {
+		return os.ErrExist
+	}
+	return err
+}
+
+func removeDirChildNoFollow(parent *os.File, name string) error {
+	p, err := syscall.BytePtrFromString(name)
+	if err != nil {
+		return err
+	}
+	_, _, errno := syscall.Syscall(syscall.SYS_UNLINKAT, parent.Fd(), uintptr(unsafe.Pointer(p)), uintptr(linuxATRemoveDir))
+	if errno == 0 {
+		return nil
+	}
+	if errno == syscall.ENOENT {
+		return os.ErrNotExist
+	}
+	return errno
 }

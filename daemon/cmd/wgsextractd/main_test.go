@@ -626,3 +626,116 @@ func TestRunServeNativeJobsAndMCPEndToEndSmoke(t *testing.T) {
 	}
 	_ = reopen.Close(context.Background())
 }
+
+func TestRunServeNativeLibraryFlag(t *testing.T) {
+	base := t.TempDir()
+	if real, err := filepath.EvalSymlinks(base); err == nil {
+		base = real
+	}
+	wsDir := filepath.Join(base, "workspace")
+	allowedDir := filepath.Join(base, "genomes")
+	if err := os.MkdirAll(wsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(allowedDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	portFile := filepath.Join(base, "lib.port")
+	token := strings.Repeat("L", 40)
+	t.Setenv("GFC_API_TOKEN", token)
+	t.Setenv("GFC_PORT_FILE", portFile)
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- runServe([]string{
+			"--host", "127.0.0.1",
+			"--port", "0",
+			"--workspace-dir", wsDir,
+			"--native-library",
+			"--mygenomes-dir", allowedDir,
+			"--allow", allowedDir,
+		})
+	}()
+
+	var port int
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if raw, err := os.ReadFile(portFile); err == nil {
+			if p, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil && p > 0 {
+				port = p
+				break
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if port == 0 {
+		t.Fatal("timed out waiting for --native-library port file")
+	}
+
+	baseURL := fmt.Sprintf("http://127.0.0.1:%d", port)
+	client := &http.Client{Timeout: 5 * time.Second}
+
+	// Verify /v1/library, /v1/disks, /v1/browse, and POST /v1/library/people all work natively.
+	doReq := func(method, path, body string) (*http.Response, string) {
+		t.Helper()
+		var rdr io.Reader
+		if body != "" {
+			rdr = strings.NewReader(body)
+		}
+		req, err := http.NewRequest(method, baseURL+path, rdr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set(auth.APITokenHeader, token)
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		return resp, string(b)
+	}
+
+	resp, libBody := doReq(http.MethodGet, "/v1/library", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /v1/library: %d %s", resp.StatusCode, libBody)
+	}
+	var libDoc struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal([]byte(libBody), &libDoc); err != nil || len(libDoc.Version) != 64 {
+		t.Fatalf("unexpected /v1/library body: %s", libBody)
+	}
+
+	resp, disksBody := doReq(http.MethodGet, "/v1/disks", "")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(disksBody, `"disks":[{`) {
+		t.Fatalf("GET /v1/disks: %d %s", resp.StatusCode, disksBody)
+	}
+
+	resp, browseBody := doReq(http.MethodGet, "/v1/browse", "")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(browseBody, `"kind":"directory"`) {
+		t.Fatalf("GET /v1/browse: %d %s", resp.StatusCode, browseBody)
+	}
+
+	resp, createBody := doReq(http.MethodPost, "/v1/library/people", fmt.Sprintf(`{"version":%q,"name":"CLI Person"}`, libDoc.Version))
+	if resp.StatusCode != http.StatusOK || !strings.Contains(createBody, `"person_id":"`) {
+		t.Fatalf("POST /v1/library/people: %d %s", resp.StatusCode, createBody)
+	}
+
+	resp, _ = doReq(http.MethodPost, "/api/shutdown", "{}")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("shutdown status = %d", resp.StatusCode)
+	}
+	select {
+	case err := <-errCh:
+		if err != nil {
+			t.Fatalf("runServe error: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for --native-library runServe exit")
+	}
+}

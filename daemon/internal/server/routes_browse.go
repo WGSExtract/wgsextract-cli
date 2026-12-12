@@ -184,22 +184,53 @@ func (s *Server) handleV1BrowsePicker(w http.ResponseWriter, r *http.Request, in
 	}
 
 	ws := s.snapshotWorkspace()
-	var listing struct {
-		Entries   []browseEntry `json:"entries"`
-		Truncated bool          `json:"truncated"`
-	}
-	if herr := s.readUpstreamJSONWithSnapshot(r.Context(), ws, "/v1/browse", browseQ.Encode(), &listing); herr != nil {
-		writeHTTPError(w, herr, true)
-		return
-	}
-	allowedRoots, herr := s.fetchUpstreamAllowedPathsWithSnapshot(r.Context(), ws)
-	if herr != nil {
-		writeHTTPError(w, herr, true)
-		return
+	var (
+		entries      []browseEntry
+		truncated    bool
+		allowedRoots []string
+	)
+	if ws.nativeLibrary != nil {
+		nativeListing, err := ws.nativeLibrary.Browse(r.Context(), rootID, relative, q.Has("files"))
+		if err != nil {
+			s.writeNativeLibraryError(w, r, err, true)
+			return
+		}
+		truncated = nativeListing.Truncated
+		entries = make([]browseEntry, len(nativeListing.Entries))
+		for i, e := range nativeListing.Entries {
+			entries[i] = browseEntry{
+				Root: e.Root,
+				Path: e.Path,
+				Name: e.Name,
+				Kind: e.Kind,
+			}
+		}
+		for _, raw := range ws.nativeLibrary.AllowedRoots() {
+			if abs, err := filepath.Abs(strings.TrimSpace(raw)); err == nil && isLocalAbsolutePath(abs) {
+				allowedRoots = append(allowedRoots, filepath.Clean(abs))
+			}
+		}
+	} else {
+		var listing struct {
+			Entries   []browseEntry `json:"entries"`
+			Truncated bool          `json:"truncated"`
+		}
+		if herr := s.readUpstreamJSONWithSnapshot(r.Context(), ws, "/v1/browse", browseQ.Encode(), &listing); herr != nil {
+			writeHTTPError(w, herr, true)
+			return
+		}
+		var herr *auth.HTTPError
+		allowedRoots, herr = s.fetchUpstreamAllowedPathsWithSnapshot(r.Context(), ws)
+		if herr != nil {
+			writeHTTPError(w, herr, true)
+			return
+		}
+		entries = listing.Entries
+		truncated = listing.Truncated
 	}
 
-	outEntries := make([]browseEntry, 0, len(listing.Entries))
-	for _, entry := range listing.Entries {
+	outEntries := make([]browseEntry, 0, len(entries))
+	for _, entry := range entries {
 		if abs, ok := resolveBrowsePathFromRoots(allowedRoots, entry.Root, entry.Path); ok {
 			entry.Absolute = abs
 			outEntries = append(outEntries, entry)
@@ -208,12 +239,13 @@ func (s *Server) handleV1BrowsePicker(w http.ResponseWriter, r *http.Request, in
 
 	payload := map[string]any{
 		"entries":   outEntries,
-		"truncated": listing.Truncated,
+		"truncated": truncated,
 	}
 	if rootID != "" {
 		if folder, ok := resolveBrowsePathFromRoots(allowedRoots, rootID, relative); ok {
 			payload["folder"] = folder
 		}
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, payload)
 }

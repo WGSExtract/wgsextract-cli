@@ -388,3 +388,132 @@ func metaFromHandle(h syscall.Handle) (FileMeta, error) {
 		IsOnlineOnly: isOnlineOnly,
 	}, nil
 }
+
+func openVerifiedWindowsRoot(parent *os.File) (*os.Root, error) {
+	parentMeta, err := fileHandleMeta(parent)
+	if err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(parent.Name())
+	if err != nil {
+		return nil, err
+	}
+	// Verify the opened os.Root matches the pinned no-reparse directory handle.
+	dot, err := root.Open(".")
+	if err != nil {
+		_ = root.Close()
+		return nil, err
+	}
+	dotMeta, merr := fileHandleMeta(dot)
+	_ = dot.Close()
+	if merr != nil || dotMeta.Dev != parentMeta.Dev || dotMeta.Ino != parentMeta.Ino {
+		_ = root.Close()
+		return nil, ErrSymlink
+	}
+	return root, nil
+}
+
+func writeFileAtomicInDir(parent *os.File, name string, data []byte, perm os.FileMode) error {
+	if strings.ContainsRune(name, ':') {
+		return ErrOutsideRoot
+	}
+	root, err := openVerifiedWindowsRoot(parent)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+
+	var tmpName string
+	var tmpFile *os.File
+	for attempt := 0; attempt < 8; attempt++ {
+		tmpName, err = randomTempChildName()
+		if err != nil {
+			return err
+		}
+		tmpFile, err = root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm&0o777)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return err
+		}
+	}
+	if err != nil {
+		return err
+	}
+	cleanup := func() {
+		_ = root.Remove(tmpName)
+	}
+	if _, err := tmpFile.Write(data); err != nil {
+		_ = tmpFile.Close()
+		cleanup()
+		return err
+	}
+	if err := tmpFile.Sync(); err != nil {
+		_ = tmpFile.Close()
+		cleanup()
+		return err
+	}
+	if err := tmpFile.Close(); err != nil {
+		cleanup()
+		return err
+	}
+	if meta, serr := statChildNoFollow(parent, name); serr == nil {
+		if meta.IsSymlink {
+			cleanup()
+			return ErrSymlink
+		}
+		if !meta.IsRegular {
+			cleanup()
+			return ErrNotRegular
+		}
+		if meta.IsOnlineOnly {
+			cleanup()
+			return ErrOnlineOnly
+		}
+	} else if !errors.Is(serr, os.ErrNotExist) {
+		cleanup()
+		return serr
+	}
+	if err := root.Rename(tmpName, name); err != nil {
+		cleanup()
+		return err
+	}
+	return nil
+}
+
+func unlinkChildNoFollow(parent *os.File, name string) error {
+	if strings.ContainsRune(name, ':') {
+		return ErrOutsideRoot
+	}
+	root, err := openVerifiedWindowsRoot(parent)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return root.Remove(name)
+}
+
+func mkdirChildNoFollow(parent *os.File, name string, perm os.FileMode) error {
+	if strings.ContainsRune(name, ':') {
+		return ErrOutsideRoot
+	}
+	root, err := openVerifiedWindowsRoot(parent)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return root.Mkdir(name, perm&0o777)
+}
+
+func removeDirChildNoFollow(parent *os.File, name string) error {
+	if strings.ContainsRune(name, ':') {
+		return ErrOutsideRoot
+	}
+	root, err := openVerifiedWindowsRoot(parent)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return root.Remove(name)
+}

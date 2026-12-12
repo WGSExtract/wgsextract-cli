@@ -19,6 +19,7 @@ import (
 
 	toml "github.com/pelletier/go-toml/v2"
 
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 )
@@ -70,12 +71,13 @@ var (
 	)
 
 	sexAliases = map[string]string{
-		"m":      "Male",
-		"male":   "Male",
-		"f":      "Female",
-		"female": "Female",
-		"other":  "Other",
-		"unk":    "Unknown",
+		"m":       "Male",
+		"male":    "Male",
+		"f":       "Female",
+		"female":  "Female",
+		"other":   "Other",
+		"unk":     "Unknown",
+		"unknown": "Unknown",
 	}
 )
 
@@ -112,6 +114,7 @@ type MyGenomesEntry struct {
 	ExcludedPathKeys map[string]struct{}
 	ConfigOnlineOnly bool
 	Malformed        bool
+	Raw              map[string]any
 }
 
 // CatalogReadResult distinguishes missing vs unreadable/online-only genome-config.toml.
@@ -151,13 +154,29 @@ type recordedFact struct {
 	HasVersion bool
 }
 
-// RegistryFile mirrors the read-only portion of library.json.
+// RegistrationReplay mirrors RegistrationReplay in library_registry.py for idempotent register().
+type RegistrationReplay struct {
+	Request  string `json:"request"`
+	PersonID string `json:"person_id"`
+	FileID   string `json:"file_id"`
+	Version  string `json:"version,omitempty"`
+}
+
+// RemovedPrimaryRecord stores registry primary slots held by a file before unlisting.
+type RemovedPrimaryRecord struct {
+	PersonID string            `json:"person_id"`
+	Slots    []string          `json:"slots"`
+	Mate     map[string]string `json:"mate,omitempty"`
+}
+
+// RegistryFile mirrors library.json persisted by LibraryRegistry.
 type RegistryFile struct {
-	Revision    string                        `json:"revision"`
-	Assignments map[string]RegistryAssignment `json:"assignments"`
-	People      map[string]RegistryPerson     `json:"people"`
-	Visibility  map[string]RegistryVisEntry   `json:"visibility"`
-	Origins     map[string]Origin             `json:"origins"`
+	Revision     string                        `json:"revision"`
+	Assignments  map[string]RegistryAssignment `json:"assignments"`
+	People       map[string]RegistryPerson     `json:"people"`
+	Visibility   map[string]RegistryVisEntry   `json:"visibility"`
+	Origins      map[string]Origin             `json:"origins,omitempty"`
+	Registration *RegistrationReplay           `json:"registration"`
 }
 
 // RegistryAssignment mirrors Assignment in library_registry.py.
@@ -201,8 +220,10 @@ type RegistryPerson struct {
 
 // RegistryVisEntry mirrors Visibility in library_registry.py.
 type RegistryVisEntry struct {
-	Location string `json:"location"`
-	Hidden   bool   `json:"hidden"`
+	Location  string                `json:"location"`
+	Hidden    bool                  `json:"hidden"`
+	MyGenomes map[string]any        `json:"mygenomes,omitempty"`
+	Primary   *RemovedPrimaryRecord `json:"primary,omitempty"`
 }
 
 // PathKey normalizes a path for case-consistent comparison on the current platform,
@@ -388,6 +409,7 @@ func parseGenomeConfigMap(folderPath string, raw map[string]any) (*MyGenomesEntr
 		PrimaryByPathKey: make(map[string]string),
 		OriginByPathKey:  make(map[string]Origin),
 		ExcludedPathKeys: make(map[string]struct{}),
+		Raw:              raw,
 	}
 
 	if v, ok := entryTable["name"].(string); ok && strings.TrimSpace(v) != "" {
@@ -1220,4 +1242,548 @@ func toFloat64(v any) (float64, bool) {
 		return float64(n), true
 	}
 	return 0, false
+}
+
+// ToDocument serializes MyGenomesEntry into a TOML-ready map matching Entry.to_document().
+func (e *MyGenomesEntry) ToDocument() map[string]any {
+	doc := make(map[string]any)
+	for k, v := range e.Raw {
+		if k == "entry" || k == "files" {
+			continue
+		}
+		if _, isSlot := primarySlotSet[k]; isSlot {
+			continue
+		}
+		doc[k] = v
+	}
+	for _, slot := range primarySlotKeys {
+		if target, ok := e.PrimaryBySlot[slot]; ok && target != "" {
+			doc[slot] = catalogDisplayPath(e.Folder, target)
+		}
+	}
+	kind := e.Kind
+	if kind != "genome" && kind != "microarray" {
+		kind = "genome"
+	}
+	entryTbl := map[string]any{
+		"name": e.Name,
+		"kind": kind,
+	}
+	if e.SampleID != "" {
+		entryTbl["sample_id"] = e.SampleID
+	}
+	if e.FirstTested != "" {
+		entryTbl["first_tested"] = e.FirstTested
+	}
+	if e.Created != "" {
+		entryTbl["created"] = e.Created
+	}
+	if e.Note != "" {
+		entryTbl["note"] = e.Note
+	}
+	if e.Relationship != "" {
+		entryTbl["relationship"] = e.Relationship
+	}
+	if e.Removed {
+		entryTbl["removed"] = true
+	}
+	if len(e.Excluded) > 0 {
+		seen := make(map[string]struct{}, len(e.Excluded))
+		sorted := make([]string, 0, len(e.Excluded))
+		for _, ex := range e.Excluded {
+			if ex == "" {
+				continue
+			}
+			if _, dup := seen[ex]; dup {
+				continue
+			}
+			seen[ex] = struct{}{}
+			sorted = append(sorted, ex)
+		}
+		if len(sorted) > 0 {
+			sortStrings(sorted)
+			entryTbl["excluded"] = sorted
+		}
+	}
+	doc["entry"] = entryTbl
+
+	if len(e.Files) > 0 {
+		files := make([]map[string]any, 0, len(e.Files))
+		for _, f := range e.Files {
+			tbl := map[string]any{
+				"path":   catalogDisplayPath(e.Folder, f.Path),
+				"role":   f.Role,
+				"origin": string(f.Origin),
+			}
+			if f.Size != nil {
+				tbl["size"] = *f.Size
+			}
+			if f.Mtime != nil {
+				tbl["mtime"] = *f.Mtime
+			}
+			if f.Added != "" {
+				tbl["added"] = f.Added
+			}
+			if f.User {
+				tbl["user"] = true
+			}
+			if f.Archive {
+				tbl["archive"] = true
+			}
+			if f.Hidden {
+				tbl["hidden"] = true
+			}
+			if len(f.Stats) > 0 {
+				tbl["stats"] = f.Stats
+			}
+			files = append(files, tbl)
+		}
+		doc["files"] = files
+	}
+	return doc
+}
+
+var primarySlotSet = map[string]struct{}{
+	"alignment": {},
+	"vcf":       {},
+	"fastq_r1":  {},
+	"fastq_r2":  {},
+}
+
+func sortStrings(s []string) {
+	for i := 1; i < len(s); i++ {
+		key := s[i]
+		j := i - 1
+		for j >= 0 && s[j] > key {
+			s[j+1] = s[j]
+			j--
+		}
+		s[j+1] = key
+	}
+}
+
+func catalogDisplayPath(folder, target string) string {
+	cleanFolder := filepath.Clean(folder)
+	cleanTarget := filepath.Clean(target)
+	if isPathWithinRoot(cleanTarget, cleanFolder) && cleanTarget != cleanFolder {
+		if rel, err := filepath.Rel(cleanFolder, cleanTarget); err == nil && rel != "" && rel != "." && !strings.HasPrefix(rel, "..") {
+			return filepath.ToSlash(rel)
+		}
+	}
+	return filepath.ToSlash(cleanTarget)
+}
+
+// WriteGenomeConfigConfined atomically writes genome-config.toml (mode 0600, fsync + rename)
+// under a confined no-follow directory handle and per-file lock, refusing symlinks, non-regular
+// files, online-only placeholders, and malformed catalogs.
+func WriteGenomeConfigConfined(
+	ctx context.Context,
+	entry *MyGenomesEntry,
+	isOnlineOnly func(context.Context, string) (bool, error),
+) error {
+	if entry == nil || entry.Folder == "" {
+		return errPathNotAllowed("Invalid My Genomes folder.")
+	}
+	if entry.ConfigOnlineOnly {
+		return errOnlineOnly(fmt.Sprintf("%s in %s is online-only; make it available offline before updating it.", GenomeConfigFileName, entry.Folder))
+	}
+	if entry.Malformed {
+		return errConflict(fmt.Sprintf("This person's %s is unreadable; fix it before updating it.", GenomeConfigFileName))
+	}
+	if isOnlineOnly == nil {
+		isOnlineOnly = dataless.IsOnlineOnlyPath
+	}
+	cfgPath := filepath.Join(entry.Folder, GenomeConfigFileName)
+	data, err := toml.Marshal(entry.ToDocument())
+	if err != nil {
+		return errCatalogSaveFailed(entry.Folder, err)
+	}
+	if len(data) == 0 || data[len(data)-1] != '\n' {
+		data = append(data, '\n')
+	}
+
+	return auth.WithSettingsFileLock(cfgPath, func(_ string) error {
+		dirFD, derr := confined.OpenDirNoFollow(entry.Folder)
+		if derr != nil {
+			if errors.Is(derr, confined.ErrSymlink) {
+				return errPathNotAllowed("Refusing to write a My Genomes catalog through a symbolic link or non-regular file.")
+			}
+			return errCatalogSaveFailed(entry.Folder, derr)
+		}
+		defer dirFD.Close()
+
+		// Refuse overwriting an online-only or symlinked genome-config.toml.
+		if meta, serr := confined.StatChildNoFollow(dirFD, GenomeConfigFileName); serr == nil {
+			if meta.IsSymlink || !meta.IsRegular {
+				return errPathNotAllowed("Refusing to write a My Genomes catalog through a symbolic link or non-regular file.")
+			}
+			if meta.IsOnlineOnly {
+				return errOnlineOnly(fmt.Sprintf("%s in %s is online-only; make it available offline before updating it.", GenomeConfigFileName, entry.Folder))
+			}
+			if online, oerr := isOnlineOnly(ctx, cfgPath); oerr != nil || online {
+				return errOnlineOnly(fmt.Sprintf("%s in %s is online-only; make it available offline before updating it.", GenomeConfigFileName, entry.Folder))
+			}
+		} else if !errors.Is(serr, os.ErrNotExist) {
+			return errCatalogSaveFailed(entry.Folder, serr)
+		}
+
+		if werr := confined.WriteFileAtomicInDir(dirFD, GenomeConfigFileName, data, 0o600); werr != nil {
+			if errors.Is(werr, confined.ErrSymlink) || errors.Is(werr, confined.ErrNotRegular) {
+				return errPathNotAllowed("Refusing to write a My Genomes catalog through a symbolic link or non-regular file.")
+			}
+			if errors.Is(werr, confined.ErrOnlineOnly) {
+				return errOnlineOnly(fmt.Sprintf("%s in %s is online-only; make it available offline before updating it.", GenomeConfigFileName, entry.Folder))
+			}
+			return errCatalogSaveFailed(entry.Folder, werr)
+		}
+		return nil
+	})
+}
+
+// WriteRegistryFileConfined atomically writes library.json (mode 0600, fsync + rename)
+// under a confined no-follow parent directory handle and per-file lock.
+func WriteRegistryFileConfined(
+	ctx context.Context,
+	registryPath string,
+	reg *RegistryFile,
+	isOnlineOnly func(context.Context, string) (bool, error),
+) error {
+	trimmed := strings.TrimSpace(registryPath)
+	if trimmed == "" {
+		return nil
+	}
+	if IsNetworkPath(trimmed) || strings.ContainsRune(trimmed, 0) {
+		return errPathNotAllowed("Registry path must be a local path.")
+	}
+	abs, err := filepath.Abs(trimmed)
+	if err != nil {
+		return errRegistrySaveFailed(err)
+	}
+	abs = filepath.Clean(abs)
+	parentDir := filepath.Dir(abs)
+	baseName := filepath.Base(abs)
+
+	if reg.Assignments == nil {
+		reg.Assignments = map[string]RegistryAssignment{}
+	}
+	if reg.People == nil {
+		reg.People = map[string]RegistryPerson{}
+	}
+	if reg.Visibility == nil {
+		reg.Visibility = map[string]RegistryVisEntry{}
+	}
+
+	body := map[string]any{
+		"revision":     reg.Revision,
+		"assignments":  reg.Assignments,
+		"people":       reg.People,
+		"visibility":   reg.Visibility,
+		"registration": reg.Registration,
+	}
+	if len(reg.Origins) > 0 {
+		body["origins"] = reg.Origins
+	}
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return errRegistrySaveFailed(err)
+	}
+	payload = append(payload, '\n')
+	restoreReserve := 0
+	for _, v := range reg.Visibility {
+		if v.Hidden {
+			restoreReserve++
+		}
+	}
+	if len(payload)+restoreReserve > MaxRegistryBytes {
+		return errEditLimit()
+	}
+
+	// Ensure parent directory exists, then verify no symlinks along parentDir before locking/writing.
+	if err := ensureLocalDirNoFollow(parentDir); err != nil {
+		if errors.Is(err, confined.ErrSymlink) {
+			return errPathNotAllowed("Refusing to write library registry through a symbolic link.")
+		}
+		return errRegistrySaveFailed(err)
+	}
+	if isOnlineOnly == nil {
+		isOnlineOnly = dataless.IsOnlineOnlyPath
+	}
+
+	return auth.WithSettingsFileLock(abs, func(_ string) error {
+		dirFD, derr := confined.OpenDirNoFollow(parentDir)
+		if derr != nil {
+			if errors.Is(derr, confined.ErrSymlink) {
+				return errPathNotAllowed("Refusing to write library registry through a symbolic link.")
+			}
+			return errRegistrySaveFailed(derr)
+		}
+		defer dirFD.Close()
+
+		if meta, serr := confined.StatChildNoFollow(dirFD, baseName); serr == nil {
+			if meta.IsSymlink || !meta.IsRegular {
+				return errPathNotAllowed("Refusing to write library registry through a symbolic link or non-regular file.")
+			}
+			if meta.IsOnlineOnly {
+				return errOnlineOnly("library.json is online-only; make it available offline first.")
+			}
+			if online, oerr := isOnlineOnly(ctx, abs); oerr != nil || online {
+				return errOnlineOnly("library.json is online-only; make it available offline first.")
+			}
+		} else if !errors.Is(serr, os.ErrNotExist) {
+			return errRegistrySaveFailed(serr)
+		}
+
+		if werr := confined.WriteFileAtomicInDir(dirFD, baseName, payload, 0o600); werr != nil {
+			if errors.Is(werr, confined.ErrSymlink) || errors.Is(werr, confined.ErrNotRegular) {
+				return errPathNotAllowed("Refusing to write library registry through a symbolic link or non-regular file.")
+			}
+			if errors.Is(werr, confined.ErrOnlineOnly) {
+				return errOnlineOnly("library.json is online-only; make it available offline first.")
+			}
+			return errRegistrySaveFailed(werr)
+		}
+		return nil
+	})
+}
+
+const sampleWorkspaceHeader = "# WGS Extract sample workspace (wgsextract.sample/1); see docs/sample-workspace.md.\n" +
+	"# [override] holds your corrections and wins over detection: edit it here\n" +
+	"# or with 'wgsextract sample set'. wgsextract rewrites [detected] and\n" +
+	"# [outputs]; comments are not kept.\n\n"
+
+// WriteSampleWorkspaceOverrideConfined updates [override] entries in wgsextract.sample.toml
+// atomically (mode 0600, fsync + rename) under a confined no-follow directory handle and file lock,
+// preserving existing [detected] and [outputs] sections.
+func WriteSampleWorkspaceOverrideConfined(
+	ctx context.Context,
+	folderPath string,
+	filePath string,
+	isGenomeFolder bool,
+	overrides map[string]string,
+	isOnlineOnly func(context.Context, string) (bool, error),
+) error {
+	if folderPath == "" || filePath == "" {
+		return errPathNotAllowed("Invalid workspace folder.")
+	}
+	if isOnlineOnly == nil {
+		isOnlineOnly = dataless.IsOnlineOnlyPath
+	}
+	wsPath := filepath.Join(folderPath, WorkspaceFileName)
+
+	return auth.WithSettingsFileLock(wsPath, func(_ string) error {
+		dirFD, derr := confined.OpenDirNoFollow(folderPath)
+		if derr != nil {
+			if errors.Is(derr, confined.ErrSymlink) {
+				return errPathNotAllowed("Refusing to write workspace through a symbolic link.")
+			}
+			return errCatalogSaveFailed(folderPath, derr)
+		}
+		defer dirFD.Close()
+
+		raw := map[string]any{"schema": WorkspaceSchemaID}
+		data, _, onlineOnly, exists, rerr := readConfinedChildBytes(
+			ctx, dirFD, folderPath, WorkspaceFileName, MaxWorkspaceBytes, isOnlineOnly,
+		)
+		if onlineOnly {
+			return errOnlineOnly("wgsextract.sample.toml is online-only; make it available offline first.")
+		}
+		if rerr != nil {
+			if errors.Is(rerr, confined.ErrSymlink) || errors.Is(rerr, confined.ErrNotRegular) {
+				return errPathNotAllowed("Refusing to write workspace through a symbolic link or non-regular file.")
+			}
+			return errConflict(fmt.Sprintf("Could not read %s: %v", WorkspaceFileName, rerr))
+		}
+		if exists {
+			if !utf8.Valid(data) {
+				return errConflict("wgsextract.sample.toml is not valid UTF-8.")
+			}
+			var parsed map[string]any
+			if err := toml.Unmarshal(data, &parsed); err != nil {
+				return errConflict(fmt.Sprintf("wgsextract.sample.toml is not valid TOML: %v", err))
+			}
+			if parsed != nil {
+				if schema, ok := parsed["schema"].(string); ok && schema != "" && schema != WorkspaceSchemaID {
+					if strings.HasPrefix(schema, WorkspaceSchemaPref) {
+						ver, verr := strconv.Atoi(strings.TrimPrefix(schema, WorkspaceSchemaPref))
+						if verr != nil || ver > WorkspaceSchemaVer {
+							return errConflict(fmt.Sprintf("wgsextract.sample.toml was written by a newer release (%s).", schema))
+						}
+						delete(parsed, "detected")
+						parsed["schema"] = WorkspaceSchemaID
+					} else {
+						return errConflict(fmt.Sprintf("wgsextract.sample.toml has unknown schema %q.", schema))
+					}
+				} else {
+					parsed["schema"] = WorkspaceSchemaID
+				}
+				raw = parsed
+			}
+		}
+
+		var overrideTbl map[string]any
+		if existing, ok := raw["override"]; ok && existing != nil {
+			m, ok := existing.(map[string]any)
+			if !ok {
+				return errConflict("[override] in wgsextract.sample.toml is malformed.")
+			}
+			overrideTbl = m
+		} else {
+			overrideTbl = map[string]any{}
+		}
+
+		// Compute file fingerprint lazily only when writing a per-file override.
+		var fileFP string
+		relKey, err := filepath.Rel(folderPath, filePath)
+		if err != nil || relKey == "" || relKey == "." || strings.HasPrefix(relKey, "..") {
+			return errPathNotAllowed("File is outside the workspace folder.")
+		}
+		relKey = filepath.ToSlash(relKey)
+
+		ensureFileFP := func() (string, error) {
+			if fileFP != "" {
+				return fileFP, nil
+			}
+			parts := strings.Split(relKey, "/")
+			cur := dirFD
+			ownsCur := false
+			for _, seg := range parts[:len(parts)-1] {
+				next, oerr := confined.OpenChildDirNoFollow(cur, seg)
+				if ownsCur {
+					_ = cur.Close()
+				}
+				if oerr != nil {
+					if errors.Is(oerr, confined.ErrSymlink) {
+						return "", errPathNotAllowed("Refusing to follow symbolic link inside workspace.")
+					}
+					return "", errNotFound("This file is no longer available.")
+				}
+				cur = next
+				ownsCur = true
+			}
+			if ownsCur {
+				defer cur.Close()
+			}
+			fp, ferr := ComputeFingerprint(cur, parts[len(parts)-1])
+			if ferr != nil {
+				if errors.Is(ferr, confined.ErrOnlineOnly) {
+					return "", errFileOnlineOnly(filepath.Base(filePath))
+				}
+				if errors.Is(ferr, confined.ErrSymlink) || errors.Is(ferr, confined.ErrNotRegular) {
+					return "", errPathNotAllowed("Refusing to access symbolic link or non-regular file.")
+				}
+				return "", errConflict(fmt.Sprintf("Could not fingerprint %s: %v", filepath.Base(filePath), ferr))
+			}
+			fileFP = fp
+			return fileFP, nil
+		}
+
+		for fact, val := range overrides {
+			// In a genome folder, person facts (sex) live at folder-wide [override], matching sample_workspace.py.
+			if isGenomeFolder && fact == "sex" {
+				if val == "" {
+					delete(overrideTbl, fact)
+				} else {
+					overrideTbl[fact] = val
+				}
+				continue
+			}
+			var fileTbl map[string]any
+			if existing, ok := overrideTbl[relKey].(map[string]any); ok {
+				fileTbl = existing
+			} else if val != "" {
+				fileTbl = map[string]any{}
+			}
+			if val == "" {
+				if fileTbl != nil {
+					delete(fileTbl, fact)
+					// Remove empty file override table (keeping only fingerprint is useless).
+					if len(fileTbl) == 0 || (len(fileTbl) == 1 && fileTbl["fingerprint"] != nil) {
+						delete(overrideTbl, relKey)
+					} else {
+						overrideTbl[relKey] = fileTbl
+					}
+				}
+				continue
+			}
+			fp, ferr := ensureFileFP()
+			if ferr != nil {
+				return ferr
+			}
+			fileTbl["fingerprint"] = fp
+			fileTbl[fact] = val
+			overrideTbl[relKey] = fileTbl
+		}
+
+		if len(overrideTbl) == 0 {
+			delete(raw, "override")
+		} else {
+			raw["override"] = overrideTbl
+		}
+
+		encoded, merr := toml.Marshal(raw)
+		if merr != nil {
+			return errCatalogSaveFailed(folderPath, merr)
+		}
+		out := append([]byte(sampleWorkspaceHeader), encoded...)
+		if len(out) == 0 || out[len(out)-1] != '\n' {
+			out = append(out, '\n')
+		}
+		if werr := confined.WriteFileAtomicInDir(dirFD, WorkspaceFileName, out, 0o600); werr != nil {
+			if errors.Is(werr, confined.ErrSymlink) || errors.Is(werr, confined.ErrNotRegular) {
+				return errPathNotAllowed("Refusing to write workspace through a symbolic link or non-regular file.")
+			}
+			if errors.Is(werr, confined.ErrOnlineOnly) {
+				return errOnlineOnly("wgsextract.sample.toml is online-only; make it available offline first.")
+			}
+			return errCatalogSaveFailed(folderPath, werr)
+		}
+		return nil
+	})
+}
+
+// ensureLocalDirNoFollow ensures absDir exists, creating missing leaf directories only
+// under existing symlink-free ancestors. Refuses any symlink along absDir.
+func ensureLocalDirNoFollow(absDir string) error {
+	cleaned := filepath.Clean(absDir)
+	if !filepath.IsAbs(cleaned) || IsNetworkPath(cleaned) || strings.ContainsRune(cleaned, 0) {
+		return confined.ErrOutsideRoot
+	}
+	if fd, err := confined.OpenDirNoFollow(cleaned); err == nil {
+		_ = fd.Close()
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	// Walk upward to find the deepest existing directory, then create missing children no-follow.
+	var missing []string
+	cur := cleaned
+	for {
+		fd, err := confined.OpenDirNoFollow(cur)
+		if err == nil {
+			for i := len(missing) - 1; i >= 0; i-- {
+				seg := missing[i]
+				if cerr := confined.MkdirChildNoFollow(fd, seg, 0o700); cerr != nil && !errors.Is(cerr, os.ErrExist) {
+					_ = fd.Close()
+					return cerr
+				}
+				next, oerr := confined.OpenChildDirNoFollow(fd, seg)
+				_ = fd.Close()
+				if oerr != nil {
+					return oerr
+				}
+				fd = next
+			}
+			_ = fd.Close()
+			return nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return err
+		}
+		missing = append(missing, filepath.Base(cur))
+		cur = parent
+	}
 }

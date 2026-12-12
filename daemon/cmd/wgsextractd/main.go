@@ -25,6 +25,7 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/hts"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobserver"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/server"
 )
@@ -174,6 +175,9 @@ func runServe(args []string) error {
 	resourcesDir := fs.String("resources-dir", "", "optional directory containing BuiltinStrings/ and BuiltinIconMap/")
 	nativeJobs := fs.Bool("native-jobs", false, "enable Phase 2 native Go job manager, SSE hub, and operation preflight routes")
 	jobsDirFlag := fs.String("jobs-dir", "", "directory storing persistent wgsextract.job/1 records and logs for --native-jobs")
+	nativeLibraryFlag := fs.Bool("native-library", false, "enable Phase 3 native Go library scanner, mutations, verified output deletion, browse, and disks routes")
+	myGenomesDirFlag := fs.String("mygenomes-dir", "", "My Genomes root directory for --native-library")
+	libraryRegistryFlag := fs.String("library-registry", "", "path to library.json for --native-library")
 	mcpEnabled := fs.Bool("mcp", false, "enable native Go MCP Streamable HTTP JSON-RPC endpoint at /mcp")
 	mcpAllowJobs := fs.Bool("mcp-allow-jobs", false, "allow mutating job tools and cancel_job over /mcp")
 	mcpDiscoveryFile := fs.String("mcp-discovery-file", "", "optional path to write per-launch MCP URL and bearer token JSON (mode 0600)")
@@ -288,6 +292,7 @@ func runServe(args []string) error {
 
 	var (
 		nativeJobMgr       *jobs.Manager
+		nativeLibrarySvc   *library.Service
 		mcpJobMgr          *jobs.Manager
 		mcpToken           string
 		preflightEvaluator jobs.PreflightEvaluator
@@ -311,7 +316,7 @@ func runServe(args []string) error {
 		return errors.New("--native-jobs requires --jobs-dir, --workspace-dir, or --app-support-dir")
 	}
 
-	if *nativeJobs || *mcpEnabled {
+	if *nativeJobs || *mcpEnabled || *nativeLibraryFlag {
 		cfgAllowed := readAllowedPathsFromConfig(effectiveCfgPath)
 		if err := jobs.ValidateAllowedRoots(allowedFlags); err != nil {
 			return fmt.Errorf("invalid --allow root: %w", err)
@@ -325,7 +330,30 @@ func runServe(args []string) error {
 			// Fail closed with non-nil empty []string{} when no allowed paths are configured.
 			nativeAllowed = cfgAllowed
 		}
+	}
 
+	if *nativeLibraryFlag {
+		regPath := strings.TrimSpace(*libraryRegistryFlag)
+		if regPath == "" {
+			if *workspaceDir != "" {
+				regPath = filepath.Join(*workspaceDir, "server", "library.json")
+			} else if *appSupportDir != "" {
+				regPath = filepath.Join(*appSupportDir, "server", "library.json")
+			}
+		}
+		mgDir := strings.TrimSpace(*myGenomesDirFlag)
+		if mgDir == "" {
+			mgDir = readStringFromConfig(effectiveCfgPath, "mygenomes_library")
+		}
+		nativeLibrarySvc = library.NewService(library.Options{
+			AllowedRoots:     nativeAllowed,
+			MyGenomesRoot:    mgDir,
+			RegistryPath:     regPath,
+			AllowDestructive: *allowDestructive,
+		})
+	}
+
+	if *nativeJobs || *mcpEnabled {
 		pyExec := strings.TrimSpace(*pythonBin)
 		preflightEvaluator = &jobs.PythonPreflightEvaluator{
 			Executable: pyExec,
@@ -418,6 +446,7 @@ func runServe(args []string) error {
 		JobServerManager:           jobMgr,
 		ManageJobServer:            *manageJobServer,
 		NativeJobManager:           nativeJobMgr,
+		NativeLibrary:              nativeLibrarySvc,
 		MCPJobManager:              mcpJobMgr,
 		PreflightEvaluator:         preflightEvaluator,
 		PreflightAllowed:           nativeAllowed,
@@ -490,6 +519,24 @@ func runServe(args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	return httpSrv.Shutdown(ctx)
+}
+
+func readStringFromConfig(configPath, key string) string {
+	if configPath == "" || key == "" {
+		return ""
+	}
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		return ""
+	}
+	var doc map[string]any
+	if err := toml.Unmarshal(raw, &doc); err != nil || doc == nil {
+		return ""
+	}
+	if v, ok := doc[key].(string); ok {
+		return strings.TrimSpace(v)
+	}
+	return ""
 }
 
 func writePortFileAtomic(dest string, port int) error {

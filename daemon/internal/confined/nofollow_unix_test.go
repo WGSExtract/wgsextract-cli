@@ -89,3 +89,60 @@ func TestFIFODoesNotHangStatOrOpen(t *testing.T) {
 		t.Fatal("FIFO stat/open hung indefinitely")
 	}
 }
+
+func TestWriteFileAtomicInDirAndUnlinkChildNoFollow(t *testing.T) {
+	dir := t.TempDir()
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = real
+	}
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	if err := os.WriteFile(outside, []byte("untouched"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	parentFD, err := OpenDirNoFollow(dir)
+	if err != nil {
+		t.Fatalf("OpenDirNoFollow: %v", err)
+	}
+	defer parentFD.Close()
+
+	// Atomic write creates file with mode 0600.
+	if err := WriteFileAtomicInDir(parentFD, "state.json", []byte(`{"ok":true}`), 0o600); err != nil {
+		t.Fatalf("WriteFileAtomicInDir: %v", err)
+	}
+	info, err := os.Lstat(filepath.Join(dir, "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Fatalf("expected 0600 perm, got %o", perm)
+	}
+
+	// Refuses overwriting a symlink target.
+	if err := os.Symlink(outside, filepath.Join(dir, "linked.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteFileAtomicInDir(parentFD, "linked.json", []byte("bad"), 0o600); !errors.Is(err, ErrSymlink) {
+		t.Fatalf("expected ErrSymlink on symlink write, got %v", err)
+	}
+	gotOutside, _ := os.ReadFile(outside)
+	if string(gotOutside) != "untouched" {
+		t.Fatalf("outside target modified through symlink: %q", string(gotOutside))
+	}
+
+	// Direct unlink removes regular file.
+	if err := UnlinkChildNoFollow(parentFD, "state.json"); err != nil {
+		t.Fatalf("UnlinkChildNoFollow: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "state.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected state.json removed, got %v", err)
+	}
+
+	// Mkdir + RemoveDir child no-follow.
+	if err := MkdirChildNoFollow(parentFD, "sub", 0o700); err != nil {
+		t.Fatalf("MkdirChildNoFollow: %v", err)
+	}
+	if err := RemoveDirChildNoFollow(parentFD, "sub"); err != nil {
+		t.Fatalf("RemoveDirChildNoFollow: %v", err)
+	}
+}

@@ -14,13 +14,19 @@ import (
 	"github.com/ebitengine/purego"
 )
 
-const darwinSFDataless uint32 = 0x40000000
+const (
+	darwinSFDataless  uint32 = 0x40000000
+	darwinATRemoveDir int32  = 0x80
+)
 
 var (
-	darwinLibOnce sync.Once
-	darwinLibErr  error
-	darwinOpenat  func(dirfd int32, path string, flags int32, mode uint32) int32
-	darwinErrPtr  func() *int32
+	darwinLibOnce  sync.Once
+	darwinLibErr   error
+	darwinOpenat   func(dirfd int32, path string, flags int32, mode uint32) int32
+	darwinRenameat func(olddirfd int32, oldpath string, newdirfd int32, newpath string) int32
+	darwinUnlinkat func(dirfd int32, path string, flags int32) int32
+	darwinMkdirat  func(dirfd int32, path string, mode uint32) int32
+	darwinErrPtr   func() *int32
 )
 
 func initDarwinOpenat() error {
@@ -31,6 +37,9 @@ func initDarwinOpenat() error {
 			return
 		}
 		purego.RegisterLibFunc(&darwinOpenat, handle, "openat")
+		purego.RegisterLibFunc(&darwinRenameat, handle, "renameat")
+		purego.RegisterLibFunc(&darwinUnlinkat, handle, "unlinkat")
+		purego.RegisterLibFunc(&darwinMkdirat, handle, "mkdirat")
 		purego.RegisterLibFunc(&darwinErrPtr, handle, "__error")
 	})
 	return darwinLibErr
@@ -47,12 +56,12 @@ func darwinErrno() error {
 	return syscall.Errno(*p)
 }
 
-func openatDarwin(dirfd int, name string, flags int) (int, error) {
+func openatDarwinMode(dirfd int, name string, flags int, mode uint32) (int, error) {
 	if err := initDarwinOpenat(); err != nil {
 		return -1, err
 	}
 	for {
-		fd := darwinOpenat(int32(dirfd), name, int32(flags), 0)
+		fd := darwinOpenat(int32(dirfd), name, int32(flags), mode)
 		if fd >= 0 {
 			return int(fd), nil
 		}
@@ -61,6 +70,61 @@ func openatDarwin(dirfd int, name string, flags int) (int, error) {
 			continue
 		}
 		return -1, err
+	}
+}
+
+func openatDarwin(dirfd int, name string, flags int) (int, error) {
+	return openatDarwinMode(dirfd, name, flags, 0)
+}
+
+func renameatDarwin(olddirfd int, oldname string, newdirfd int, newname string) error {
+	if err := initDarwinOpenat(); err != nil {
+		return err
+	}
+	for {
+		rc := darwinRenameat(int32(olddirfd), oldname, int32(newdirfd), newname)
+		if rc == 0 {
+			return nil
+		}
+		err := darwinErrno()
+		if errors.Is(err, syscall.EINTR) {
+			continue
+		}
+		return err
+	}
+}
+
+func unlinkatDarwin(dirfd int, name string, flags int32) error {
+	if err := initDarwinOpenat(); err != nil {
+		return err
+	}
+	for {
+		rc := darwinUnlinkat(int32(dirfd), name, flags)
+		if rc == 0 {
+			return nil
+		}
+		err := darwinErrno()
+		if errors.Is(err, syscall.EINTR) {
+			continue
+		}
+		return err
+	}
+}
+
+func mkdiratDarwin(dirfd int, name string, mode uint32) error {
+	if err := initDarwinOpenat(); err != nil {
+		return err
+	}
+	for {
+		rc := darwinMkdirat(int32(dirfd), name, mode)
+		if rc == 0 {
+			return nil
+		}
+		err := darwinErrno()
+		if errors.Is(err, syscall.EINTR) {
+			continue
+		}
+		return err
 	}
 }
 
@@ -168,4 +232,102 @@ func metaFromStat(st *syscall.Stat_t) FileMeta {
 		IsSymlink:    kind == syscall.S_IFLNK,
 		IsOnlineOnly: isReg && (st.Flags&darwinSFDataless) != 0,
 	}
+}
+
+func writeFileAtomicInDir(parent *os.File, name string, data []byte, perm os.FileMode) error {
+	dirFD := int(parent.Fd())
+	var tmpName string
+	var tmpFD int
+	var err error
+	for attempt := 0; attempt < 8; attempt++ {
+		tmpName, err = randomTempChildName()
+		if err != nil {
+			return err
+		}
+		tmpFD, err = openatDarwinMode(
+			dirFD,
+			tmpName,
+			syscall.O_WRONLY|syscall.O_CREAT|syscall.O_EXCL|syscall.O_NOFOLLOW|syscall.O_CLOEXEC,
+			uint32(perm&0o777),
+		)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, syscall.EEXIST) {
+			return err
+		}
+	}
+	if err != nil {
+		return err
+	}
+	tmpFile := os.NewFile(uintptr(tmpFD), filepath.Join(parent.Name(), tmpName))
+	cleanup := func() {
+		_ = unlinkatDarwin(dirFD, tmpName, 0)
+	}
+	if err := tmpFile.Chmod(perm & 0o777); err != nil {
+		_ = tmpFile.Close()
+		cleanup()
+		return err
+	}
+	if _, err := tmpFile.Write(data); err != nil {
+		_ = tmpFile.Close()
+		cleanup()
+		return err
+	}
+	if err := tmpFile.Sync(); err != nil {
+		_ = tmpFile.Close()
+		cleanup()
+		return err
+	}
+	if err := tmpFile.Close(); err != nil {
+		cleanup()
+		return err
+	}
+	if meta, serr := statChildNoFollow(parent, name); serr == nil {
+		if meta.IsSymlink {
+			cleanup()
+			return ErrSymlink
+		}
+		if !meta.IsRegular {
+			cleanup()
+			return ErrNotRegular
+		}
+		if meta.IsOnlineOnly {
+			cleanup()
+			return ErrOnlineOnly
+		}
+	} else if !errors.Is(serr, os.ErrNotExist) {
+		cleanup()
+		return serr
+	}
+	if err := renameatDarwin(dirFD, tmpName, dirFD, name); err != nil {
+		cleanup()
+		return err
+	}
+	_ = parent.Sync()
+	return nil
+}
+
+func unlinkChildNoFollow(parent *os.File, name string) error {
+	err := unlinkatDarwin(int(parent.Fd()), name, 0)
+	if errors.Is(err, syscall.ENOENT) {
+		return os.ErrNotExist
+	}
+	return err
+}
+
+func mkdirChildNoFollow(parent *os.File, name string, perm os.FileMode) error {
+	err := mkdiratDarwin(int(parent.Fd()), name, uint32(perm&0o777))
+	if errors.Is(err, syscall.EEXIST) {
+		return os.ErrExist
+	}
+	return err
+}
+
+func removeDirChildNoFollow(parent *os.File, name string) error {
+	err := unlinkatDarwin(int(parent.Fd()), name, darwinATRemoveDir)
+	if errors.Is(err, syscall.ENOENT) {
+		return os.ErrNotExist
+	}
+	return err
 }
