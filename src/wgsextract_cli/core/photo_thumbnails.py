@@ -319,7 +319,7 @@ def generate_thumbnail(raw: bytes, size: int) -> ThumbnailResult | None:
                 opened.seek(0)
             # JPEG DCT scaling; a no-op for other formats.
             opened.draft("RGB", (size * 2, size * 2))
-            image = opened
+            image: Image.Image = opened
             if opened.mode in ("L", "RGB") and "transparency" in opened.info:
                 # Resampling would blend away an exact color key, so make it alpha first.
                 image = opened.convert("RGBA")

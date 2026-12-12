@@ -468,6 +468,7 @@ def test_check_all_dependencies_marks_crashing_tools_missing(host):
         "minimap2",
     ]
     assert by_name["Python Runtime"]["path"] == sys.executable
+    assert "(Required >= 3.13)" in by_name["Python Runtime"]["version"]
     assert _same_path(by_name["samtools"]["path"], samtools)
     assert by_name["samtools"]["runtime"] == "native"
     assert by_name["samtools"]["version"] == "samtools 1.21"

@@ -21,7 +21,7 @@ powershell -ExecutionPolicy Bypass -File .\make.ps1 setup
 ## What setup does
 
 - Installs missing **user-level** uv, Node.js (22+; bootstraps 24.15.0), and
-  Rust/Cargo (minimal stable toolchain). uv supplies Python 3.11+ when needed.
+  Rust/Cargo (minimal stable toolchain). uv supplies Python 3.13+ when needed.
   Node archives are verified against the publisher's SHA-256 checksums.
 - Runs `uv sync --locked` and installs the locked npm dependencies in `app/`
   and `next/`; does not rewrite lockfiles.
