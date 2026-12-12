@@ -37,6 +37,8 @@ def test_864_reference_listing_distinguishes_assembly_terms_from_mirror(tmp_path
         == "CC0-1.0"
     )
     t2t_masked = next(row for row in genomes if row["code"] == "T2Tv20")
+    assert "/releases/download/" in t2t_masked["url"]
+    assert "marbl/CHM13" in t2t_masked["terms"]["source_url"]
     assert t2t_masked["terms"]["license"] == "CC0-1.0"
     hla = next(row for row in genomes if row["code"] == "hs38DH")
     assert hla["terms"]["license"] == "unspecified"

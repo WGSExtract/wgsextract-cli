@@ -118,13 +118,13 @@ FALLBACK_GENOMES: list[dict[str, Any]] = [
     {
         "code": "T2Tv20",
         "tag": "T2T CHM13",
-        "source": "AWS",
+        "source": "GitHub",
         "final": "chm13v2.0_maskedY.fa.gz",
-        "url": "https://s3-us-west-2.amazonaws.com/human-pangenomics/T2T/CHM13/assemblies/analysis_set/chm13v2.0_maskedY.fa.gz",
+        "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-genomes-1/chm13v2.0_maskedY.fa.gz",
         "label": "T2T CHM13 v2.0 (masked Y PAR) (Rec)",
         "description": "T2T CHM13 v2.0 (chm13 v1.1; HG002 Y v2.7 with masked PAR; UCSC SN; @AWS)",
         "md5": "ed9f80c8e04c461cba35dd1b85a2e2e8",
-        "sha256": "",
+        "sha256": "36b83c984efe3db0ad05065e875e72fdcc56ade32b5c61cbffc14698453125a3",
         "y_par_masked": True,
     },
     {
