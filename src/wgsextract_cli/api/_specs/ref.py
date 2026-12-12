@@ -162,6 +162,12 @@ class RefYleafParams(_InLibrary, Params):
     delete: bool = _delete_param("Yleaf trees and tables")
     ref: Path | None = ref_param()
 
+    def library(self) -> Path:
+        from wgsextract_cli.core.ref_library.assets import resolve_reference_library
+        from wgsextract_cli.core.ref_library.resolver import library_roots
+
+        return Path(resolve_reference_library(library_roots(self.ref).root))
+
     def write_folders(self) -> Iterator[Path]:
         yield from super().write_folders()
         yield self.library() / "yleaf"
@@ -176,6 +182,11 @@ class RefHaplogrepParams(_InLibrary, Params):
 
     delete: bool = _delete_param("Haplogrep mtDNA trees")
     ref: Path | None = ref_param()
+
+    def library(self) -> Path:
+        from wgsextract_cli.core import haplogrep_trees
+
+        return Path(haplogrep_trees.reference_library_for(self.ref))
 
     def write_folders(self) -> Iterator[Path]:
         yield from super().write_folders()
