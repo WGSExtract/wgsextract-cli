@@ -13,6 +13,10 @@ import pytest
 from tests.htslib_helpers import needs_tools, write_fasta, write_read_pairs
 from wgsextract_cli import api
 from wgsextract_cli.commands.align import run_streamed_alignment
+from wgsextract_cli.core.alignment.fastq import (
+    check_primary_reads,
+    validate_fastq,
+)
 from wgsextract_cli.core.atomic_output import atomic_output_mode
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
@@ -290,3 +294,123 @@ def test_cancellation_interrupts_waiting_for_a_fifo_producer(tmp_path, reads):
     assert result.status == "cancelled"
     assert not list((tmp_path / "aligned").glob("*aligned.bam"))
     assert not list((tmp_path / "aligned").glob(".wgse_reads_*"))
+
+
+def test_bounded_prefix_validation_extrapolates_and_respects_exhaustive_opt_in(
+    tmp_path,
+):
+    seq = "ACGT" * 25
+    qual = "I" * 100
+    r1_lines = [f"@r{i}/1\n{seq}\n+\n{qual}\n" for i in range(200)]
+    r2_lines = [
+        f"@{'bad' if i == 150 else f'r{i}'}/2\n{seq}\n+\n{qual}\n" for i in range(200)
+    ]
+    r1 = tmp_path / "big_R1.fq.gz"
+    r2 = tmp_path / "big_R2.fq.gz"
+    r1.write_bytes(gzip.compress("".join(r1_lines).encode("ascii")))
+    r2.write_bytes(gzip.compress("".join(r2_lines).encode("ascii")))
+
+    bounded = validate_fastq(str(r1), str(r2), max_records=50)
+    assert bounded.exact is False
+    assert bounded.read_length == 100.0
+    assert bounded.reads == pytest.approx(400, rel=0.1)
+
+    with pytest.raises(WGSExtractError, match="read name mismatch at pair 151"):
+        validate_fastq(str(r1), str(r2), exhaustive=True)
+
+    # Exact fit at max_records reports exact=True; a mate extending past max_records fails.
+    exact_r1 = tmp_path / "exact_R1.fq.gz"
+    exact_r2 = tmp_path / "exact_R2.fq.gz"
+    exact_r1.write_bytes(gzip.compress("".join(r1_lines[:50]).encode("ascii")))
+    exact_r2.write_bytes(
+        gzip.compress("".join(r1_lines[:50]).encode("ascii").replace(b"/1\n", b"/2\n"))
+    )
+    exact = validate_fastq(str(exact_r1), str(exact_r2), max_records=50)
+    assert exact.exact is True and exact.reads == 100
+
+    longer_r2 = tmp_path / "longer_R2.fq.gz"
+    longer_r2.write_bytes(
+        gzip.compress("".join(r1_lines[:51]).encode("ascii").replace(b"/1\n", b"/2\n"))
+    )
+    with pytest.raises(WGSExtractError, match="read count mismatch at pair 51"):
+        validate_fastq(str(exact_r1), str(longer_r2), max_records=50)
+
+    # Single read longer than max_bytes still validates cleanly.
+    long_fq = tmp_path / "long.fq"
+    long_fq.write_text(f"@long0\n{'A' * 500}\n+\n{'I' * 500}\n" * 3, encoding="utf-8")
+    capped = validate_fastq(str(long_fq), max_bytes=200)
+    assert capped.exact is False
+    assert capped.read_length == 500.0
+    assert capped.reads == 3
+
+
+@pytest.mark.parametrize(
+    ("payload", "match"),
+    [
+        (b"not_at_header\nACGT\n+\nIIII\n", "Invalid or truncated FASTQ"),
+        (b"@\nACGT\n+\nIIII\n", "Invalid or truncated FASTQ"),
+        (b"@r1\n\n+\n\n", "Invalid or truncated FASTQ"),
+        (b"@r1\nACGT\n+\nII\n", "Invalid or truncated FASTQ"),
+        (b"@r1\nACGT\n", "Invalid or truncated FASTQ"),
+        (b"\x1f\x8bcorrupt_gzip_stream", "Cannot read complete FASTQ"),
+    ],
+)
+def test_validate_fastq_rejects_malformed_headers_and_streams(tmp_path, payload, match):
+    bad = tmp_path / "bad.fq"
+    bad.write_bytes(payload)
+    with pytest.raises(WGSExtractError, match=match):
+        validate_fastq(str(bad))
+
+
+@pytest.mark.parametrize("compressed", [False, True])
+def test_validate_fastq_preserves_empty_input_handling(tmp_path, compressed):
+    empty = tmp_path / ("empty.fq.gz" if compressed else "empty.fq")
+    empty.write_bytes(gzip.compress(b"") if compressed else b"")
+    stats = validate_fastq(str(empty))
+    assert stats.reads == 0 and stats.read_length is None and stats.exact is True
+
+    non_empty = tmp_path / "one.fq"
+    non_empty.write_text("@r1/2\nACGT\n+\nIIII\n", encoding="utf-8")
+    with pytest.raises(WGSExtractError, match="read count mismatch at pair 1"):
+        validate_fastq(str(empty), str(non_empty))
+
+
+def test_check_primary_reads_threads_samtools_and_bounded_align_skips_recount(
+    tmp_path, reads, monkeypatch
+):
+    ref, r1, r2, seq = reads
+    sam = tmp_path / "single.sam"
+    sam.write_text(
+        "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:8000\n"
+        f"p0\t0\tchr1\t101\t60\t100M\t*\t0\t0\t{seq[100:200]}\t{'I' * 100}\n"
+        f"p0\t256\tchr1\t101\t0\t100M\t*\t0\t0\t{seq[100:200]}\t{'I' * 100}\n"
+        f"p0\t2048\tchr1\t201\t0\t100M\t*\t0\t0\t{seq[200:300]}\t{'I' * 100}\n",
+        encoding="utf-8",
+    )
+    bam = tmp_path / "single.bam"
+    run_command(["samtools", "view", "-b", "-o", str(bam), str(sam)])
+
+    seen_cmds: list[list[str]] = []
+    real_run = run_command
+
+    def spy_run(cmd, *args, **kwargs):
+        seen_cmds.append([str(part) for part in cmd])
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr("wgsextract_cli.core.utils.run_command", spy_run)
+    check_primary_reads(str(bam), 1, str(ref), threads=4)
+    assert len(seen_cmds) == 1
+    cmd = seen_cmds[0]
+    assert cmd[0] == "samtools" and cmd[1] == "view"
+    assert cmd[cmd.index("-@") + 1] == "4"
+    assert "-c" in cmd and "0x900" in cmd
+
+    # When prefix validation stops before EOF (exact=False), alignment skips recount.
+    monkeypatch.setattr(
+        "wgsextract_cli.core.alignment.fastq.DEFAULT_VALIDATION_RECORDS", 2
+    )
+    seen_cmds.clear()
+    result = _align(tmp_path, ref, r1, r2)
+    assert "input_reads" not in result.metrics
+    assert "primary_records" not in result.metrics
+    assert not any("-c" in cmd and "0x900" in cmd for cmd in seen_cmds)
