@@ -49,6 +49,7 @@ from wgsextract_cli.core.region_selection import (
     normalized_regions,
     region_output_suffix,
 )
+from wgsextract_cli.core.resource_policy import samtools_thread_args
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.temp_directory import scratch_directory
 from wgsextract_cli.core.utils import (
@@ -456,7 +457,15 @@ def run_bam_subset(params: ReadsSubsetParams) -> None:
     try:
         with staged_alignment_output(out_file, indexed=False) as staged:
             run_command(
-                ["samtools", "view", "-bh", "-s", str(params.fraction), *base.cram_opt]
+                [
+                    "samtools",
+                    "view",
+                    "-bh",
+                    "-s",
+                    str(params.fraction),
+                    *base.cram_opt,
+                    *samtools_thread_args(base.threads),
+                ]
                 + (
                     ["-M", "-L", region]
                     if bed and region

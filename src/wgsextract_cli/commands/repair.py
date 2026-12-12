@@ -27,13 +27,18 @@ from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.process_registry import is_sigpipe
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
+from wgsextract_cli.core.resource_policy import (
+    bcftools_thread_args,
+    configured_compression_threads,
+    samtools_thread_args,
+    split_pipeline_threads,
+)
 from wgsextract_cli.core.results import current_result, json_mode
-from wgsextract_cli.core.temp_directory import input_scratch_directory, scratch_parent
+from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
     popen,
-    run_command,
 )
 from wgsextract_cli.core.variant_files import calculate_bam_md5
 
@@ -83,18 +88,28 @@ def repair_bam_file(params: ReadsRepairParams) -> None:
         guard_alignment_output(output_path, ref, fmt="bam")
         cram_opt = ["-T", ref]
 
+    read_t, _, write_t = split_pipeline_threads(
+        configured_compression_threads(), (1, 1, 2), caps=(None, 1, None)
+    )
     with (
         _stage_repair(output_path, ".bam") as staged,
         tempfile.TemporaryFile() as read_err,
         tempfile.TemporaryFile() as write_err,
     ):
         reader = popen(
-            ["samtools", "view", "-h", *cram_opt, input_path],
+            [
+                "samtools",
+                "view",
+                "-h",
+                *samtools_thread_args(read_t),
+                *cram_opt,
+                input_path,
+            ],
             stdout=subprocess.PIPE,
             stderr=read_err,
         )
         writer = popen(
-            ["samtools", "view", "-b", "-"],
+            ["samtools", "view", "-b", *samtools_thread_args(write_t), "-"],
             stdin=subprocess.PIPE,
             stdout=staged,
             stderr=write_err,
@@ -155,26 +170,34 @@ def _repair_vcf_to(
 ) -> tuple[int, int]:
     spool_dir = scratch_parent(output_dir)
     if input_path.lower().endswith(".bcf"):
-        with tempfile.NamedTemporaryFile(
-            mode="w+",
-            suffix=".vcf",
-            delete=False,
-            encoding="utf-8",
-            dir=input_scratch_directory(output_dir),
-        ) as tmp_vcf:
-            tmp_path = tmp_vcf.name
-        try:
-            with open(tmp_path, "wb") as vcf_output:
-                run_command(["bcftools", "view", input_path], stdout=vcf_output)
-            with open(tmp_path, encoding="utf-8", errors="replace") as vcf_input:
-                return repair_vcf_stream(
-                    vcf_input, repaired_output, spool_dir=spool_dir
-                )
-        finally:
+        read_t, _ = split_pipeline_threads(
+            configured_compression_threads(), (1, 1), caps=(None, 1)
+        )
+        with tempfile.TemporaryFile(dir=spool_dir) as err:
+            reader = popen(
+                ["bcftools", "view", *bcftools_thread_args(read_t), input_path],
+                stdout=subprocess.PIPE,
+                stderr=err,
+            )
+            assert reader.stdout is not None
             try:
-                Path(tmp_path).unlink()
-            except OSError:
-                pass
+                with io.TextIOWrapper(
+                    reader.stdout, encoding="utf-8", errors="replace"
+                ) as vcf_input:
+                    counts = repair_vcf_stream(
+                        vcf_input, repaired_output, spool_dir=spool_dir
+                    )
+            except BaseException:
+                if reader.poll() is None:
+                    reader.kill()
+                reader.wait()
+                raise
+            code = reader.wait()
+            if code != 0:
+                raise WGSExtractError(
+                    f"FTDNA VCF repair failed in bcftools view (exit {code}): {_tail(err)}"
+                )
+            return counts
     with _open_text_variant_input(input_path) as vcf_input:
         return repair_vcf_stream(vcf_input, repaired_output, spool_dir=spool_dir)
 

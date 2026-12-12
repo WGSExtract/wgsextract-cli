@@ -1,3 +1,5 @@
+import { lineageLinkUrl } from "./lineage-links.js";
+
 /**
  * Canonical rendered-HTML documentation URLs (https://wgse.bio/wgsextract-cli/...)
  * and safe inline linkification for error banners, result notices, and terminal logs.
@@ -27,12 +29,21 @@ function diagnosticAction(url: URL, label: string): string {
     return `<button type="button" class="doc-link" data-diagnostic-doc="${escapeHTML(url.href)}">${escapeHTML(label)}</button>`;
 }
 
+function lineageAction(url: URL, label: string): string {
+    return `<button type="button" class="doc-link" data-lineage-link="${escapeHTML(url.href)}">${escapeHTML(label)}</button>`;
+}
+
 /** Replace the CLI card writer's standalone anchors before inserting a card in the app. */
 export function renderCardDocActions(html: string, label: string): string {
-    return html.replaceAll(/<a data-diagnostic-doc href="([^"]*)" target="_blank" rel="noopener noreferrer">[^<]*<\/a>/g, (anchor, href) => {
-        const url = diagnosticDocUrl(href);
-        return url ? diagnosticAction(url, label) : anchor;
-    });
+    return html
+        .replaceAll(/<a data-diagnostic-doc href="([^"]*)" target="_blank" rel="noopener noreferrer">[^<]*<\/a>/g, (anchor, href) => {
+            const url = diagnosticDocUrl(href);
+            return url ? diagnosticAction(url, label) : anchor;
+        })
+        .replaceAll(/<a data-lineage-link href="([^"]*)" target="_blank" rel="noopener noreferrer">([^<]*)<\/a>/g, (anchor, href, text) => {
+            const url = lineageLinkUrl(href.replaceAll("&amp;", "&"));
+            return url ? lineageAction(url, text) : anchor;
+        });
 }
 
 export function renderDiagnosticMessage(message: string, docUrl: string | undefined, label: string): string {

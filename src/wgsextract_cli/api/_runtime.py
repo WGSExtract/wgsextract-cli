@@ -157,6 +157,8 @@ def _allows_downloads(params: Params) -> bool:
             "ref somalier",
             "ref imputation",
             "ref ancestry",
+            "ref yleaf",
+            "ref haplogrep",
             "ref gnomad-sv",
             "ref ybrowse",
             "ref download",

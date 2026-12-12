@@ -64,10 +64,12 @@ from ._specs.ref import RefBootstrapParams as RefBootstrapParams
 from ._specs.ref import RefCytobandsParams as RefCytobandsParams
 from ._specs.ref import RefGeneMapParams as RefGeneMapParams
 from ._specs.ref import RefGnomadSvParams as RefGnomadSvParams
+from ._specs.ref import RefHaplogrepParams as RefHaplogrepParams
 from ._specs.ref import RefImputationParams as RefImputationParams
 from ._specs.ref import RefMicroarrayTargetsParams as RefMicroarrayTargetsParams
 from ._specs.ref import RefRegulatoryParams as RefRegulatoryParams
 from ._specs.ref import RefSomalierParams as RefSomalierParams
+from ._specs.ref import RefYleafParams as RefYleafParams
 
 
 def aadr(
@@ -178,6 +180,36 @@ def ybrowse(
     from wgsextract_cli.commands.ref.library_commands import run_ybrowse
 
     return execute(params, run_ybrowse, progress=progress, cancel=cancel, check=check)
+
+
+def yleaf(
+    params: RefYleafParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Install or delete Yleaf Y-DNA trees and tables; output role ``reference_resource``."""
+    from wgsextract_cli.commands.ref.library_commands import run_yleaf_reference
+
+    return execute(
+        params, run_yleaf_reference, progress=progress, cancel=cancel, check=check
+    )
+
+
+def haplogrep(
+    params: RefHaplogrepParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Install or delete Haplogrep 3 mtDNA trees; output role ``reference_resource``."""
+    from wgsextract_cli.commands.ref.library_commands import run_haplogrep_reference
+
+    return execute(
+        params, run_haplogrep_reference, progress=progress, cancel=cancel, check=check
+    )
 
 
 def download(

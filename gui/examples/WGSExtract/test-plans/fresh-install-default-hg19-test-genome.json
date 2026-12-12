@@ -24,7 +24,6 @@
       "vcf_father": "{{usersWorkspace}}/mygenomes/wgsextract-benchmark-hg19-mini/HG00096.hg19-mini.vcf.gz"
     },
     "checkedOptions": {
-      "lineage_download": ["--download"],
       "microarray_formats": [
         "23andme_v5",
         "ancestry_v2",
@@ -484,6 +483,20 @@
       "pageID": "vcf",
       "sectionID": "trio-analysis",
       "actionID": "vcf-trio",
+      "timeoutSeconds": 600
+    },
+    {
+      "id": "install-haplogrep-trees",
+      "kind": "action",
+      "pageID": "library",
+      "sectionID": "databases-tools",
+      "controlID": "reference_data",
+      "actionID": "haplogrep-trees-install",
+      "rowID": "haplogrep-trees",
+      "rowValues": {
+        "id": "haplogrep-trees",
+        "status": "missing"
+      },
       "timeoutSeconds": 600
     },
     {

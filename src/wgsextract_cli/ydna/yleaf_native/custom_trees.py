@@ -106,17 +106,9 @@ def available_tree_ids() -> list[str]:
     return [*TREE_IDS, *(i for i in configured_trees() if i not in TREE_IDS)]
 
 
-def configured_tree_step() -> tuple[dict[str, Any], dict[str, str]]:
-    """The tree a run without --tree uses (config.toml's y_tree, else the
-    default), as resume-journal params and input files.
-
-    The params hold no URL credentials or signed queries, since the journal
-    and its "settings changed" messages are written out; a remote file is
-    keyed by its pinned sha256, and a local file is an input so that editing
-    it reruns the step."""
-    from wgsextract_cli.core.config import settings
-
-    tree_id = str(settings.get("y_tree") or DEFAULT_TREE)
+def _single_tree_step(
+    tree_id: str, *, key_prefix: str = "y_tree"
+) -> tuple[dict[str, Any], dict[str, str]]:
     if tree_id in MANIFEST["trees"]:
         meta = MANIFEST["trees"][tree_id]
         identity = {"id": tree_id, "version": meta["version"]}
@@ -143,9 +135,38 @@ def configured_tree_step() -> tuple[dict[str, Any], dict[str, str]]:
         },
     }
     inputs = {
-        f"y_tree.{role}": ref.location for role, ref in refs.items() if not ref.remote
+        f"{key_prefix}.{role}": ref.location
+        for role, ref in refs.items()
+        if not ref.remote
     }
     return params, inputs
+
+
+def configured_tree_step() -> tuple[dict[str, Any], dict[str, str]]:
+    """The tree(s) a run without --tree uses (config.toml's y_tree, else the
+    default), as resume-journal params and input files.
+
+    The params hold no URL credentials or signed queries, since the journal
+    and its "settings changed" messages are written out; a remote file is
+    keyed by its pinned sha256, and a local file is an input so that editing
+    it reruns the step."""
+    from wgsextract_cli.core.config import settings
+
+    raw = str(settings.get("y_tree") or DEFAULT_TREE)
+    tree_ids = list(
+        dict.fromkeys(part.strip() for part in raw.split(",") if part.strip())
+    ) or [DEFAULT_TREE]
+    if DEFAULT_TREE in tree_ids and tree_ids[0] != DEFAULT_TREE:
+        tree_ids = [DEFAULT_TREE, *[tid for tid in tree_ids if tid != DEFAULT_TREE]]
+    if len(tree_ids) == 1:
+        return _single_tree_step(tree_ids[0])
+    identities: list[dict[str, Any]] = []
+    inputs: dict[str, str] = {}
+    for tid in tree_ids:
+        identity, tree_inputs = _single_tree_step(tid, key_prefix=f"y_tree.{tid}")
+        identities.append(identity)
+        inputs.update(tree_inputs)
+    return {"trees": identities}, inputs
 
 
 def _where(section: str, problem: str) -> str:

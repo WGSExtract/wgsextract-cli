@@ -271,6 +271,8 @@ def render_card(result: CommandResult, *, manifest_name: str | None = None) -> s
         body.append(card_html)
     elif text:
         body.append(f"<section><h2>Result</h2><pre>{escape(text)}</pre></section>")
+    if tree_section := _lineage_tree_links(result):
+        body.append(tree_section)
     if result.metrics:
         rows = _rows(
             (_label(k), _private(_scalar(v), result)) for k, v in result.metrics.items()
@@ -488,6 +490,77 @@ def _when(started: str, elapsed_s: float) -> str:
     return f"{stamp}, took {took}"
 
 
+def _lineage_tree_links(result: CommandResult) -> str:
+    """Public tree calls and links for a completed Y-DNA or mtDNA haplogroup run."""
+    if result.status != "ok" or result.command not in {"lineage y", "lineage mt"}:
+        return ""
+    from wgsextract_cli.core.lineage_links import (
+        link_target,
+        tree_links,
+        tree_links_for,
+    )
+
+    mitochondrial = result.command == "lineage mt"
+    tree_calls = (
+        result.details.get("tree_calls") if isinstance(result.details, dict) else None
+    )
+    if isinstance(tree_calls, list) and tree_calls:
+        score_header = "Quality" if mitochondrial else "QC Score"
+        rows_html: list[str] = []
+        for entry in tree_calls:
+            if not isinstance(entry, dict):
+                continue
+            tree_id = str(entry.get("id") or "")
+            tree_name = str(entry.get("name") or tree_id)
+            version = str(entry.get("version") or "")
+            label = f"{tree_name} ({version})" if version else tree_name
+            hg = str(entry.get("haplogroup") or "NA")
+            marker = entry.get("haplogroup_marker")
+            hg_display = (
+                f"{hg} ({marker})"
+                if not mitochondrial and marker and str(marker) not in {"", "NA", hg}
+                else hg
+            )
+            score = str(entry.get("quality" if mitochondrial else "qc_score") or "—")
+            target = link_target(hg, marker=marker, mitochondrial=mitochondrial)
+            links = tree_links_for(tree_id, target, mitochondrial=mitochondrial)
+            anchors = " · ".join(
+                f'<a data-lineage-link href="{escape(url, quote=True)}" target="_blank" '
+                f'rel="noopener noreferrer">{escape(text)}</a>'
+                for text, url in links
+            )
+            rows_html.append(
+                f"<tr><td>{escape(label)}</td><td><code>{escape(hg_display)}</code></td>"
+                f'<td class="num">{escape(score)}</td><td>{anchors or "—"}</td></tr>'
+            )
+        if rows_html:
+            return (
+                '<section class="lineage-links"><h2>Haplogroups by tree</h2>'
+                '<div class="table-wrap"><table class="data-table">'
+                f"<thead><tr><th>Tree</th><th>Haplogroup</th>"
+                f'<th class="num">{score_header}</th><th>Public tree</th></tr></thead>'
+                f"<tbody>{''.join(rows_html)}</tbody></table></div></section>"
+            )
+
+    target = link_target(
+        result.metrics.get("haplogroup"),
+        marker=result.metrics.get("haplogroup_marker"),
+        mitochondrial=mitochondrial,
+    )
+    links = tree_links(target, mitochondrial=mitochondrial)
+    if not links:
+        return ""
+    anchors = " · ".join(
+        f'<a data-lineage-link href="{escape(url, quote=True)}" target="_blank" '
+        f'rel="noopener noreferrer">{escape(label)}</a>'
+        for label, url in links
+    )
+    return (
+        f'<section class="lineage-links"><h2>Public trees</h2>'
+        f'<p class="tree-links">{anchors}</p></section>'
+    )
+
+
 _PAGE: Final = """<!doctype html>
 <html lang="en">
 <head>
@@ -556,9 +629,10 @@ th {{ font-weight: 500; color: var(--muted); width: 9.5em; padding-right: 12px; 
 .allele-grid th:nth-child(2n):not(:last-child) {{
   border-right: 1px solid var(--line); padding-right: 14px;
 }}
-a[data-diagnostic-doc], button.doc-link {{
+a[data-diagnostic-doc], a[data-lineage-link], button.doc-link {{
   color: var(--accent); text-decoration: underline; text-underline-offset: 2px;
 }}
+.tree-links {{ margin: 0; }}
 button.doc-link {{
   border: 0; background: none; font: inherit; padding: 0; cursor: pointer; text-align: inherit;
 }}
