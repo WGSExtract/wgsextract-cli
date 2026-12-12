@@ -9,12 +9,7 @@ import pytest
 from scripts.build_microarray_chm13_map import write_site_map
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from tests.microarray_helpers import microarray_params
-from wgsextract_cli.core.microarray.chm13 import (
-    CHM13Catalogue,
-    CHM13Names,
-    PARInterval,
-    ReferenceContig,
-)
+from wgsextract_cli.core.microarray.chm13 import CHM13Catalogue, ReferenceContig
 from wgsextract_cli.core.microarray.chm13_indels import (
     FlankedSite,
     call_chm13_indels,
@@ -307,19 +302,26 @@ def test_real_alignment_native_mapping_normalization_and_vendor_only_overlay(
             {},
         )
     )
-    unmasked = kind.startswith("unmaskedPAR")
-    catalogue = CHM13Catalogue(
-        mapping,
-        {chrom: ReferenceContig(2000, hashlib.md5(sequence.encode()).hexdigest())},
-        {chrom: 2000},
-        (PARInterval(chrom, 0, 1000),) if unmasked else (),
-        "",
-        "",
-        "",
-        chrY_variants={"y" * 32: "unmasked"} if unmasked else {},
-    )
-    names = CHM13Names({chrom: chrom})
-    names.chrY_md5 = "y" * 32 if unmasked else ""
+    contigs = {chrom: ReferenceContig(2000, hashlib.md5(sequence.encode()).hexdigest())}
+    names: dict[str, str] = {chrom: chrom}
+    if kind.startswith("unmaskedPAR"):
+        # #2609's names, imported here so the other cases run where they're absent.
+        from wgsextract_cli.core.microarray.chm13 import CHM13Names, PARInterval
+
+        catalogue = CHM13Catalogue(
+            mapping,
+            contigs,
+            {chrom: 2000},
+            (PARInterval(chrom, 0, 1000),),
+            "",
+            "",
+            "",
+            chrY_variants={"y" * 32: "unmasked"},
+        )
+        names = CHM13Names(names)
+        names.chrY_md5 = "y" * 32
+    else:
+        catalogue = CHM13Catalogue(mapping, contigs, {chrom: 2000}, (), "", "", "")
     rows = [
         "@HD\tVN:1.6\tSO:coordinate",
         f"@SQ\tSN:{chrom}\tLN:2000",

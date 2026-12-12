@@ -22,7 +22,12 @@ async function setup(t, schemas) {
   const descriptions = Object.fromEntries(
     Object.entries(schemas).map(([op, properties]) => [
       op,
-      { op, kind: "job", params: { properties: { ...properties, network: text, download: toggle } } },
+      {
+        op,
+        kind: "job",
+        // microarray has no download option since #2609.
+        params: { properties: { ...properties, network: text, ...(op === "microarray" ? {} : { download: toggle }) } },
+      },
     ])
   );
   await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: Object.values(descriptions) } }));
