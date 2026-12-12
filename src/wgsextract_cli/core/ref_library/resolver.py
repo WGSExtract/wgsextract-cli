@@ -359,7 +359,7 @@ class ReferenceLibrary:
         explicit_fasta = bool(self.fasta)
         signature_match = False
         if not self.fasta:
-            self.fasta = self._fasta_matching_signature()
+            self.fasta = self._fasta_matching_signature(header)
             signature_match = bool(self.fasta)
         if not self.fasta:
             self.fasta = self._default_fasta(root_path)
@@ -436,25 +436,27 @@ class ReferenceLibrary:
                 matches.setdefault(Path(path).resolve(), path)
         return list(matches.values())
 
-    def _fasta_matching_signature(self) -> str | None:
+    def _fasta_matching_signature(self, header: str | None = None) -> str | None:
         """Pick the FASTA whose sequence dictionary matches the input's: from the
         library, else beside the input (a dataset that ships its reference)."""
         if not self.md5 or self.md5 == _UNKNOWN_SIGNATURE:
             return None
         assert self.root is not None
-        header = ""
+        effective_header = header or ""
         if (
-            self.md5 == "ed9f80c8e04c461cba35dd1b85a2e2e8"
+            not effective_header
+            and self._probe is None
+            and self.md5 == "ed9f80c8e04c461cba35dd1b85a2e2e8"
             and self.input_path
             and self.input_path.lower().endswith((".bam", ".cram"))
             and Path(self.input_path).is_file()
         ):
             from wgsextract_cli.core.alignment.metadata import get_bam_header
 
-            header = get_bam_header(self.input_path) or ""
+            effective_header = get_bam_header(self.input_path) or ""
         search_dirs = reference_search_dirs(self.root, self.input_path)
         fasta = find_fasta_by_signature(
-            search_dirs, self.md5, header=header, probe=self._probe
+            search_dirs, self.md5, header=effective_header, probe=self._probe
         )
         if fasta:
             logging.debug(f"ReferenceLibrary: {fasta} matches signature {self.md5}")

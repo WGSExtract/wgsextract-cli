@@ -117,7 +117,7 @@ def match_catalog(signature: str, header: str) -> CatalogMatch | None:
     if len(models) == 1:
         return CatalogMatch(models, models[0], checksums)
     named = _from_uri({uri for row in rows if (uri := row.get("UR"))}, models)
-    if named is None:
+    if named is None and signature == "ed9f80c8e04c461cba35dd1b85a2e2e8":
         from wgsextract_cli.core.ref_library.models import identify_reference
 
         identified = identify_reference(header, signature)

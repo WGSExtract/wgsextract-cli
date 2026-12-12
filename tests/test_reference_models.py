@@ -484,6 +484,24 @@ def test_2626_both_chm13_variants_installed_selects_matching_chrY_m5(
     )
     assert lib.fasta == str(masked)
 
+    # Probe mode uses the supplied header without launching samtools, even without input_path.
+    def _no_samtools(_path):
+        raise AssertionError("probe mode must not call get_bam_header")
+
+    monkeypatch.setattr(
+        "wgsextract_cli.core.alignment.metadata.get_bam_header", _no_samtools
+    )
+    from wgsextract_cli.core.ref_library.resolver import resolve_metadata_reference
+
+    probed = resolve_metadata_reference(tmp_path, md5_sig=sig, header=masked_hdr)
+    assert probed.fasta == masked
+
+    # When only the opposite CHM13 variant is installed, do not return the conflicting FASTA.
+    masked.unlink()
+    Path(f"{masked}.fai").unlink()
+    assert find_fasta_by_signature([genomes], sig, header=masked_hdr) is None
+    assert find_fasta_by_signature([genomes], sig, header=unmasked_hdr) == str(unmasked)
+
 
 def test_2626_server_match_catalog_disambiguates_chm13_by_chry_m5_without_ur(tmp_path):
     """Desktop inventory match_catalog() resolves masked/unmasked CHM13 v2.0
