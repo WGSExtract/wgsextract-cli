@@ -118,6 +118,7 @@ def prepare_input(
     alignment: AlignmentPileup | None = None,
     evidence_report: EvidenceReport | None = None,
     require_depth_gq: bool = True,
+    fact_vcf: str | None = None,
     sex: str | None = None,
 ) -> str:
     """Subset and rename the input, expand reference evidence, and keep only GT."""
@@ -168,6 +169,7 @@ def prepare_input(
         report=evidence_report,
         require_depth_gq=require_depth_gq,
         source_vcf=input_vcf,
+        fact_vcf=fact_vcf,
         sex=sex,
     )
     # GATK/DRAGEN gVCFs keep ##GVCFBlock lines after expansion, and PharmCAT's
@@ -394,12 +396,13 @@ def run_pharmcat(params: HealthPgxParams) -> None:
         evidence_report = (
             EvidenceReport(evidence_source, thresholds) if evidence_source else None
         )
+        cohort_input = len(samples) > 1
         prepared = prepare_input(
             calls, directory, reference, work, params, gvcf,
             alignment=alignment, evidence_report=evidence_report,
             require_depth_gq=not is_dfasta,
+            fact_vcf=None if (is_dfasta or cohort_input) else original_vcf,
         )  # fmt: skip
-        cohort_input = len(samples) > 1
         confidence = label_pgx_calls(
             original_vcf,
             work,

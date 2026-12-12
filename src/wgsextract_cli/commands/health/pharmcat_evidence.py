@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-import subprocess
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -11,15 +10,15 @@ from pathlib import Path
 
 from wgsextract_cli.core import reference_evidence as evidence
 from wgsextract_cli.core import variant_confidence as vc
-from wgsextract_cli.core.chromosomes import strip_chr_prefix
+from wgsextract_cli.core.quick_sex import screen_vcf_sex
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.sample_ploidy import (
     expected_chrx_ploidy,
     normalize_sex_label,
+    ploidy_contig_kind,
 )
 from wgsextract_cli.core.sample_types import is_sex
-from wgsextract_cli.core.sex_inference import nonpar_interval
-from wgsextract_cli.core.utils import WGSExtractError, popen, run_command
+from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.core.variant_files import (
     chromosome_rename_mapping,
     match_chromosome_name,
@@ -27,8 +26,6 @@ from wgsextract_cli.core.variant_files import (
 )
 
 from .pharmcat_alignment import AlignmentPileup, Locus
-
-_MAX_VCF_NONPAR_X_RECORDS = 200
 
 
 @dataclass
@@ -315,83 +312,38 @@ def _vcf_nonpar_x_sex(
     source_vcf: str | None,
     x_length: int | None,
 ) -> str | None:
-    """Infer non-PAR chrX ploidy from unambiguous VCF genotypes.
+    """Infer sample sex via the quality-filtered, distributed VCF screen.
 
-    Returns ``'Male'`` when non-PAR chrX genotypes are exclusively haploid,
-    ``'Female'`` when heterozygous diploid genotypes are observed without
-    haploid calls, and ``None`` when absent, mixed, or homozygous-diploid only.
+    Delegates to ``core.quick_sex.screen_vcf_sex`` (checking FILTER, sample FT,
+    and distributed non-PAR chrX/chrY windows) and verifies that passing
+    non-PAR chrX genotypes in the regional PharmCAT subset do not contradict
+    the screened sex.
     """
-    interval = nonpar_interval("X", x_length) if x_length is not None else None
-    if interval is None:
+    if not source_vcf:
         return None
-    lo, hi = interval
-    has_haploid = False
-    has_diploid_het = False
-    has_diploid_hom = False
-    seen = 0
-
-    def tally(gt: str) -> None:
-        nonlocal has_haploid, has_diploid_het, has_diploid_hom, seen
-        alleles = re.split(r"[/|]", gt)
-        if not alleles or any(a == "." or not a for a in alleles):
-            return
-        seen += 1
-        if len(alleles) == 1:
-            has_haploid = True
-        elif len(alleles) == 2:
-            if alleles[0] != alleles[1]:
-                has_diploid_het = True
-            else:
-                has_diploid_hom = True
+    screened = screen_vcf_sex(source_vcf)
+    if not screened.supported:
+        return None
+    candidate = normalize_sex_label(screened.value)
+    if candidate is None:
+        return None
 
     for fields in records:
-        if strip_chr_prefix(fields[0]).upper() != "X":
+        if fields[6] not in {".", "PASS"}:
             continue
-        pos = int(fields[1])
-        if lo <= pos <= hi:
-            tally(_format(fields).get("GT", "."))
-
-    if seen == 0 and source_vcf:
-        vcf_x = match_chromosome_name("chrX", vcf_chromosomes(source_vcf))
-        if vcf_x is not None:
-            proc: subprocess.Popen[str] | None = None
-            try:
-                proc = popen(
-                    [
-                        "bcftools",
-                        "query",
-                        "-r",
-                        f"{vcf_x}:{lo}-{hi}",
-                        "-f",
-                        "[%GT]\n",
-                        source_vcf,
-                    ],
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.DEVNULL,
-                    text=True,
-                )
-                assert proc.stdout is not None
-                for line in proc.stdout:
-                    tally(line.strip())
-                    if seen >= _MAX_VCF_NONPAR_X_RECORDS or (
-                        has_haploid and (has_diploid_het or has_diploid_hom)
-                    ):
-                        break
-            except (OSError, subprocess.SubprocessError):
-                pass
-            finally:
-                if proc is not None:
-                    if proc.stdout is not None:
-                        proc.stdout.close()
-                    if proc.poll() is None:
-                        proc.terminate()
-                    proc.wait()
-
-    if has_haploid and not has_diploid_het and not has_diploid_hom:
-        return "Male"
-    if has_diploid_het and not has_haploid:
-        return "Female"
-    return None
+        fmt = _format(fields)
+        if fmt.get("FT", ".") not in {".", "PASS", ""}:
+            continue
+        if expected_chrx_ploidy(fields[0], int(fields[1]), x_length, "Male") != 1:
+            continue
+        alleles = re.split(r"[/|]", fmt.get("GT", "."))
+        if not alleles or any(a == "." or not a for a in alleles):
+            continue
+        if candidate == "Male" and len(alleles) == 2 and alleles[0] != alleles[1]:
+            return None
+        if candidate == "Female" and len(alleles) == 1:
+            return None
+    return candidate
 
 
 def _resolve_alignment_sex(
@@ -399,6 +351,7 @@ def _resolve_alignment_sex(
     records: Sequence[list[str]],
     *,
     source_vcf: str | None,
+    fact_vcf: str | None,
     x_length: int | None,
     sex: str | None,
 ) -> str | None:
@@ -413,8 +366,8 @@ def _resolve_alignment_sex(
         alignment.path, None, reference=alignment.reference
     )
     resolved = normalize_sex_label(effective)
-    if resolved is None and source_vcf is not None:
-        fact = known("sex", source_vcf)
+    if resolved is None and fact_vcf is not None:
+        fact = known("sex", fact_vcf)
         if fact is not None and is_sex(fact.value):
             resolved = normalize_sex_label(fact.value)
     if resolved is None:
@@ -434,7 +387,7 @@ def _alignment_x_length(
     alignment: AlignmentPileup, chroms: Iterable[str]
 ) -> int | None:
     for chrom in chroms:
-        if strip_chr_prefix(chrom).upper() == "X":
+        if ploidy_contig_kind(chrom) == "X":
             matched = match_chromosome_name(chrom, alignment.lengths)
             if matched is not None:
                 return alignment.lengths[matched]
@@ -453,6 +406,7 @@ def _external_reference_evidence(
     report: EvidenceReport | None,
     records: Sequence[list[str]] = (),
     source_vcf: str | None = None,
+    fact_vcf: str | None = None,
     sex: str | None = None,
 ) -> ReferenceObservations | None:
     absent_loci: set[Locus] = set()
@@ -474,6 +428,7 @@ def _external_reference_evidence(
                 alignment,
                 records,
                 source_vcf=source_vcf,
+                fact_vcf=fact_vcf,
                 x_length=x_length,
                 sex=sex,
             )
@@ -735,6 +690,7 @@ def expand(
     report: EvidenceReport | None = None,
     require_depth_gq: bool = True,
     source_vcf: str | None = None,
+    fact_vcf: str | None = None,
     sex: str | None = None,
 ) -> str:
     """Keep original support in evidence.vcf; mask unsupported reference in expanded.vcf.
@@ -800,6 +756,7 @@ def expand(
         report=report,
         records=records,
         source_vcf=source_vcf,
+        fact_vcf=fact_vcf,
         sex=sex,
     )
     output.extend(
