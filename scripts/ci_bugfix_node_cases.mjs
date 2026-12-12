@@ -174,6 +174,15 @@ function normalizeCall(source, file, originalCall) {
       );
     };
 
+    const rebuildCall = (node, expression, args) => {
+      const questionDotToken = node.questionDotToken
+        ? f.createToken(ts.SyntaxKind.QuestionDotToken)
+        : undefined;
+      return ts.isCallChain(node)
+        ? f.createCallChain(expression, questionDotToken, undefined, list(args))
+        : f.createCallExpression(expression, undefined, list(args));
+    };
+
     const visitTestCall = (node, contextNames, replaceLiteralTitle) => {
       const callback = findTestCallback(node.arguments);
       const expression = visitWith(node.expression, contextNames);
@@ -193,7 +202,7 @@ function normalizeCall(source, file, originalCall) {
         }
         return visitWith(arg, contextNames);
       });
-      return f.createCallExpression(expression, undefined, list(args));
+      return rebuildCall(node, expression, args);
     };
 
     const visitWith = (node, contextNames) => {
@@ -281,11 +290,7 @@ function normalizeCall(source, file, originalCall) {
         return f.createArrayLiteralExpression(list(node.elements), false);
       }
       if (ts.isCallExpression(node)) {
-        return f.createCallExpression(
-          node.expression,
-          undefined,
-          list(node.arguments),
-        );
+        return rebuildCall(node, node.expression, node.arguments);
       }
       if (ts.isNewExpression(node)) {
         return f.createNewExpression(

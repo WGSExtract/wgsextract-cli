@@ -90,24 +90,26 @@ def changed_gui_cases(
     return cases
 
 
-def _record_keys(record: Mapping[str, Any]) -> tuple[tuple[str, str], CaseKey]:
+def _record_keys(record: Mapping[str, Any]) -> tuple[str, tuple[str, str], CaseKey]:
     file = str(record["file"])
     ancestry = record.get("ancestry")
     if isinstance(ancestry, list) and ancestry:
         root = ancestry[0]
-        outer_loc = f"{file}.{root['line']}:{root['column']}"
+        root_file = str(root.get("file") or file)
+        outer_loc = f"{root_file}.{root['line']}:{root['column']}"
         outer_name = str(root["name"])
         parts: list[str] = [outer_loc, outer_name]
         for frame in ancestry[1:]:
-            parts.append(f"{frame['line']}:{frame['column']}")
+            frame_file = str(frame.get("file") or file)
+            parts.append(f"{frame_file}.{frame['line']}:{frame['column']}")
             parts.append(str(frame["name"]))
-        return (outer_loc, outer_name), tuple(parts)
+        return root_file, (outer_loc, outer_name), tuple(parts)
     name = str(record["name"])
     outer_name = str(record.get("outer_name", name))
     outer_line = record.get("outer_line", record["line"])
     outer_column = record.get("outer_column", record["column"])
     outer_loc = f"{file}.{outer_line}:{outer_column}"
-    return (outer_loc, outer_name), (outer_loc, name)
+    return file, (outer_loc, outer_name), (outer_loc, name)
 
 
 def parse_node_report(
@@ -131,8 +133,8 @@ def parse_node_report(
             if timed_out:  # A killed reporter may leave a partial final line.
                 break
             raise
-        file, status = record["file"], record["status"]
-        outer_key, case_key = _record_keys(record)
+        status = record["status"]
+        outer_file, outer_key, case_key = _record_keys(record)
         file_level = bool(record.get("file_level"))
         is_eligible = eligible is None or outer_key in eligible
         if is_eligible and not file_level:
@@ -146,8 +148,11 @@ def parse_node_report(
         elif status == "error":
             if is_eligible or file_level:
                 # Correlate load/setup failures with any eligible test in this file.
-                errors.append(("", file, record["message"]))
+                errors.append(("", outer_file, record["message"]))
         elif is_eligible:
+            # Identity-only "container" records (subtestsFailed / suite) are
+            # tracked above for duplicate-invocation ambiguity without adding
+            # assertion pass/fail evidence.
             if status == "pass":
                 passed.add(case_key)
             elif status == "fail":

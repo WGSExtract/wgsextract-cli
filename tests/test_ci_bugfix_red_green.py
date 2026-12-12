@@ -596,6 +596,48 @@ def _seed_gui_repo(
             ("tests/value.test.ts.4:1::regex",),
             id="regexp-test-argument-change-remains-eligible",
         ),
+        pytest.param(
+            {
+                "value.test.ts": (
+                    'test("optional call strengthened", () => {\n'
+                    "  const subject = { check: value === 1 ? () => true : undefined };\n"
+                    "  subject.check?.();\n"
+                    "});\n"
+                )
+            },
+            {
+                "value.test.ts": (
+                    'test("optional call strengthened", () => {\n'
+                    "  const subject = { check: value === 1 ? () => true : undefined };\n"
+                    "  subject.check();\n"
+                    "});\n"
+                )
+            },
+            "red-green",
+            ("tests/value.test.ts.4:1::optional call strengthened",),
+            id="optional-call-strengthened-to-required-call",
+        ),
+        pytest.param(
+            {
+                "value.test.ts": (
+                    'test("optional call cosmetic", () => {\n'
+                    "  const subject = { check: (x: number) => x === 1 };\n"
+                    "  assert.equal(subject.check?.(value), true);\n"
+                    "});\n"
+                )
+            },
+            {
+                "value.test.ts": (
+                    'test("optional call cosmetic", () => {\n'
+                    "  const subject = { check: (x: number) => x === 1 };\n"
+                    "  assert.equal(subject.check?.(/* comment */ value,), true);\n"
+                    "});\n"
+                )
+            },
+            "no-head-passes",
+            (),
+            id="optional-call-cosmetic-only",
+        ),
     ],
 )
 def test_2607_fixture_repo_ignores_moved_renamed_and_cosmetic_node_edits(
@@ -713,6 +755,38 @@ def test_2607_fixture_repo_ignores_moved_renamed_and_cosmetic_node_edits(
         ),
         pytest.param(
             'test("outer parity", async (t) => {\n'
+            '  const modes = value === 0 ? ["first", "second"] : ["second"];\n'
+            "  for (const mode of modes) {\n"
+            '    await t.test("mid", async (st) => {\n'
+            '      if (mode === "first" || value === 1) {\n'
+            '        await st.test("leaf", () => assert.equal(value, 1));\n'
+            "      } else {\n"
+            '        await st.test("other", () => assert.ok(true));\n'
+            "      }\n"
+            "    });\n"
+            "  }\n"
+            "});\n",
+            "green-green",
+            id="duplicate-container-subtests-failed-and-pass-ambiguous",
+        ),
+        pytest.param(
+            'test("outer parity", async (t) => {\n'
+            '  const modes = value === 0 ? ["first", "second"] : ["second"];\n'
+            "  for (const mode of modes) {\n"
+            '    await t.test("mid", async (st) => {\n'
+            '      if (mode === "first") {\n'
+            '        await st.test("leafA", () => assert.equal(value, 1));\n'
+            "      } else {\n"
+            '        await st.test("leafB", () => assert.equal(value, 1));\n'
+            "      }\n"
+            "    });\n"
+            "  }\n"
+            "});\n",
+            "green-green",
+            id="duplicate-container-both-subtests-failed-ambiguous",
+        ),
+        pytest.param(
+            'test("outer parity", async (t) => {\n'
             '  await t.test("de", () => assert.equal(value, 1));\n'
             '  if (value === 1) t.skip("skipped outer after child");\n'
             "});\n",
@@ -823,6 +897,90 @@ def test_2607_fixture_repo_attributes_nested_subtest_failures(
     else:
         assert not verdict.passed
     assert _worktree_count(repo) == 1
+
+
+def test_2607_helper_declared_subtests_inherit_outer_ancestry_and_file_identity(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    typescript_entry: str,
+) -> None:
+    gui = "/".join(("gui", "next"))
+    test = f"{gui}/tests/helper-parent.browser.mjs"
+    helper_a = (
+        'import assert from "node:assert/strict";\n'
+        'import { value } from "../src/value.mjs";\n'
+        "export async function runHelperA(t) {\n"
+        '  await t.test("helper check", () => {\n'
+        "    assert.equal(value, 1);\n"
+        "  });\n"
+        "}\n"
+    )
+    helper_b = (
+        'import assert from "node:assert/strict";\n'
+        'import { value } from "../src/value.mjs";\n'
+        "export async function runHelperB(t) {\n"
+        '  await t.test("helper check", () => {\n'
+        "    assert.ok(value >= 0);\n"
+        "  });\n"
+        "}\n"
+    )
+    repo, parent, head = _seed_gui_repo(
+        tmp_path / "genuine",
+        monkeypatch,
+        typescript_entry,
+        {
+            f"{gui}/src/value.mjs": "export const value = 0;\n",
+            f"{gui}/tests/helper-a.mjs": helper_a,
+        },
+        {
+            f"{gui}/src/value.mjs": "export const value = 1;\n",
+            test: (
+                'import { test } from "node:test";\n'
+                'import { runHelperA } from "./helper-a.mjs";\n'
+                'test("outer parity", async (t) => {\n'
+                "  await runHelperA(t);\n"
+                "});\n"
+            ),
+        },
+    )
+    verdict = verify_red_green(repo=repo, base=parent, head=head, bug_issues=[2592])
+    assert verdict.passed, verdict.summary
+    assert verdict.classification == "red-green"
+    assert verdict.red_tests == (
+        "tests/helper-parent.browser.mjs.3:1::outer parity :: helper check",
+    )
+    assert _worktree_count(repo) == 1
+
+    # Two different helper files at the exact same line/column/name must not match.
+    repo_diff, parent_diff, head_diff = _seed_gui_repo(
+        tmp_path / "distinct-helpers",
+        monkeypatch,
+        typescript_entry,
+        {
+            f"{gui}/src/value.mjs": "export const value = 0;\n",
+            f"{gui}/tests/helper-a.mjs": helper_a,
+            f"{gui}/tests/helper-b.mjs": helper_b,
+        },
+        {
+            f"{gui}/src/value.mjs": "export const value = 1;\n",
+            test: (
+                'import { test } from "node:test";\n'
+                'import { value } from "../src/value.mjs";\n'
+                'import { runHelperA } from "./helper-a.mjs";\n'
+                'import { runHelperB } from "./helper-b.mjs";\n'
+                'test("outer parity", async (t) => {\n'
+                "  if (value === 0) await runHelperA(t);\n"
+                "  else await runHelperB(t);\n"
+                "});\n"
+            ),
+        },
+    )
+    diff_verdict = verify_red_green(
+        repo=repo_diff, base=parent_diff, head=head_diff, bug_issues=[2592]
+    )
+    assert not diff_verdict.passed
+    assert diff_verdict.classification == "green-green"
+    assert _worktree_count(repo_diff) == 1
 
 
 def test_2607_retained_case_in_file_a_does_not_suppress_new_same_body_case_in_file_b(

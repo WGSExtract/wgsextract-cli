@@ -1,6 +1,8 @@
 // Keep file-level runner failures separate from failures inside a named test,
-// preserve structured outer + descendant subtest ancestry, and classify
-// harness setup errors and timeouts separately from assertion failures.
+// preserve structured outer + descendant subtest ancestry across declaration
+// files, emit identity-only container records so repeated container invocations
+// are marked ambiguous, and classify harness setup errors and timeouts
+// separately from assertion failures.
 import { relative } from "node:path";
 
 const MODULE_ERROR_CODES =
@@ -70,31 +72,43 @@ function isSetupOrLoadError(error) {
   return false;
 }
 
+function normalizePath(filePath) {
+  return relative(process.cwd(), filePath).replaceAll("\\", "/");
+}
+
 export default async function* (events) {
   const stacks = new Map();
   for await (const { type, data } of events) {
     if (type === "test:stderr") process.stderr.write(data.message);
     if (!data?.file) continue;
-    const file = relative(process.cwd(), data.file).replaceAll("\\", "/");
+    const file = normalizePath(data.file);
+    // Track parentage by worker entry file (or one stream stack when entryFile
+    // is unavailable) rather than declaration file so helper-declared t.test()
+    // subtests inherit their enclosing outer test's ancestry.
+    const stackKey = data.entryFile ? normalizePath(data.entryFile) : "";
+    const nesting = data.nesting ?? 0;
     if (type === "test:start") {
-      let stack = stacks.get(file);
+      let stack = stacks.get(stackKey);
       if (!stack) {
         stack = [];
-        stacks.set(file, stack);
+        stacks.set(stackKey, stack);
+      }
+      while (stack.length > 0 && stack[stack.length - 1].nesting >= nesting) {
+        stack.pop();
       }
       stack.push({
+        file,
         name: data.name,
         line: data.line,
         column: data.column,
-        nesting: data.nesting ?? 0,
+        nesting,
         descendantHookFailed: false,
       });
       continue;
     }
     if (type !== "test:pass" && type !== "test:fail") continue;
 
-    const stack = stacks.get(file) ?? [];
-    const nesting = data.nesting ?? 0;
+    const stack = stacks.get(stackKey) ?? [];
     let frame = null;
     while (stack.length > 0 && stack[stack.length - 1].nesting >= nesting) {
       const popped = stack.pop();
@@ -105,25 +119,33 @@ export default async function* (events) {
     }
     const parentFrame = stack.length > 0 ? stack[stack.length - 1] : null;
     const fileResult =
-      data.line === 1 && data.column === 1 && data.name === file;
+      stack.length === 0 &&
+      data.line === 1 &&
+      data.column === 1 &&
+      data.name === file;
     const error = data.details?.error;
     const message = error?.message ?? "";
     let status;
     if (type === "test:pass") {
-      if (fileResult || data.details?.type === "suite") continue;
-      status = data.skip || data.todo ? "skip" : "pass";
+      if (fileResult) continue;
+      if (data.skip || data.todo) {
+        status = "skip";
+      } else if (data.details?.type === "suite") {
+        status = "container";
+      } else {
+        status = "pass";
+      }
     } else if (error?.failureType === "subtestsFailed") {
       // Descendant failures carry their own structured ancestry so HEAD must
       // pass the exact failing descendant. Still emit skip/todo on the outer
-      // test so skipped/todo ancestors invalidate descendant evidence.
+      // test so skipped/todo ancestors invalidate descendant evidence, and emit
+      // an identity-only container record so repeated container invocations are
+      // marked ambiguous without supplying assertion failure evidence.
       if (parentFrame && frame?.descendantHookFailed) {
         parentFrame.descendantHookFailed = true;
       }
-      if (data.skip || data.todo) {
-        status = "skip";
-      } else {
-        continue;
-      }
+      if (fileResult) continue;
+      status = data.skip || data.todo ? "skip" : "container";
     } else if (isTimeoutError(error)) {
       status = "timeout";
     } else if (
@@ -146,18 +168,19 @@ export default async function* (events) {
 
     const ancestry = [
       ...stack.map((ancestor) => ({
+        file: ancestor.file,
         name: ancestor.name,
         line: ancestor.line,
         column: ancestor.column,
       })),
-      { name: data.name, line: data.line, column: data.column },
+      { file, name: data.name, line: data.line, column: data.column },
     ];
     const fullName = ancestry.map((entry) => entry.name).join(" :: ");
     const outer = ancestry[0];
 
     yield (
       JSON.stringify({
-        file,
+        file: outer.file,
         name: fullName,
         line: data.line,
         column: data.column,

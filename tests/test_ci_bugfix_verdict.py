@@ -331,3 +331,132 @@ def test_2607_evaluate_red_green_invalidates_descendants_of_skipped_ancestor() -
     )
     assert not verdict.passed
     assert verdict.classification == "no-head-passes"
+
+
+def test_2607_parse_node_report_marks_duplicate_container_ancestry_ambiguous() -> None:
+    outer = {
+        "file": "tests/nested.browser.mjs",
+        "name": "outer",
+        "line": 4,
+        "column": 1,
+    }
+    mid = [
+        outer,
+        {"file": "tests/nested.browser.mjs", "name": "mid", "line": 6, "column": 11},
+    ]
+    leaf = [
+        *mid,
+        {"file": "tests/nested.browser.mjs", "name": "leaf", "line": 8, "column": 15},
+    ]
+    other = [
+        *mid,
+        {"file": "tests/nested.browser.mjs", "name": "other", "line": 10, "column": 15},
+    ]
+    head = parse_node_report(
+        "\n".join(
+            [
+                _node_record(leaf, "pass"),
+                _node_record(mid, "pass"),
+                _node_record([outer], "pass"),
+            ]
+        ),
+        "",
+        0,
+        False,
+    )
+    # One container failure record + its leaf failure still verifies red->green.
+    single_parent = parse_node_report(
+        "\n".join(
+            [
+                _node_record(leaf, "fail"),
+                _node_record(mid, "container"),
+                _node_record([outer], "container"),
+            ]
+        ),
+        "",
+        1,
+        False,
+    )
+    single_verdict = evaluate_red_green(
+        head,
+        single_parent,
+        targets=["/".join(("gui", "next", "tests", "nested.browser.mjs"))],
+        parent_sha=PARENT_SHA,
+    )
+    assert single_verdict.passed
+    assert single_verdict.classification == "red-green"
+
+    # A repeated container (subtestsFailed + pass) invalidates descendants under mid.
+    dup_parent = parse_node_report(
+        "\n".join(
+            [
+                _node_record(leaf, "fail"),
+                _node_record(mid, "container"),
+                _node_record(other, "pass"),
+                _node_record(mid, "pass"),
+                _node_record([outer], "container"),
+            ]
+        ),
+        "",
+        1,
+        False,
+    )
+    dup_verdict = evaluate_red_green(
+        head,
+        dup_parent,
+        targets=["/".join(("gui", "next", "tests", "nested.browser.mjs"))],
+        parent_sha=PARENT_SHA,
+    )
+    assert not dup_verdict.passed
+    assert dup_verdict.classification == "green-green"
+    assert "ambiguous" in dup_verdict.summary
+
+
+def test_2607_parse_node_report_preserves_per_frame_file_identity() -> None:
+    outer = {
+        "file": "tests/nested.browser.mjs",
+        "name": "outer",
+        "line": 4,
+        "column": 1,
+    }
+    helper_a = [
+        outer,
+        {"file": "tests/helper-a.mjs", "name": "check", "line": 3, "column": 11},
+    ]
+    helper_b = [
+        outer,
+        {"file": "tests/helper-b.mjs", "name": "check", "line": 3, "column": 11},
+    ]
+    eligible = {("tests/nested.browser.mjs.4:1", "outer")}
+    head = parse_node_report(
+        "\n".join(
+            [
+                _node_record(helper_b, "pass"),
+                _node_record([outer], "pass"),
+            ]
+        ),
+        "",
+        0,
+        False,
+        eligible=eligible,
+    )
+    parent = parse_node_report(
+        "\n".join(
+            [
+                _node_record(helper_a, "fail"),
+                _node_record([outer], "container"),
+            ]
+        ),
+        "",
+        1,
+        False,
+        eligible=eligible,
+    )
+    verdict = evaluate_red_green(
+        head,
+        parent,
+        targets=["/".join(("gui", "next", "tests", "nested.browser.mjs"))],
+        parent_sha=PARENT_SHA,
+    )
+    assert not verdict.passed
+    assert verdict.classification == "green-green"
