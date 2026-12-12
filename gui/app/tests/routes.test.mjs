@@ -12,7 +12,6 @@ import { exploreSchedules } from "./support/schedule.mjs";
 import { dataEnvironment } from "./workspace-fixture.mjs";
 
 const { createRequestHandler } = await import("../dist/web/src/server/routes.js");
-const { destroyBridgeAgent } = await import("../dist/web/src/server/job-server-client.js");
 const { bundleStateIO, loadBundleState, replaceBundleContext } = await import("../dist/web/src/server/bundle-state.js");
 const { loadLocalizedBundle } = await import("../dist/web/src/server/bundle-loader.js");
 const { streamNDJSON } = await import("../dist/web/src/server/ndjson.js");
@@ -35,7 +34,6 @@ const apiClientSignals = new Map();
 async function listenTestServer(t, listener) {
   const server = createServer(listener);
   t.after(() => new Promise((resolve) => {
-    destroyBridgeAgent();
     server.close(resolve);
     server.closeAllConnections();
   }));

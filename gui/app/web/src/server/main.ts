@@ -8,7 +8,6 @@ import { createOneShotBundlePreload, loadLocalizedBundle, loadManifestFromRoot, 
 import { createDevReload } from "./dev-reload.js";
 import { formatServerUrl } from "./http.js";
 import { createJobServer } from "./job-server.js";
-import { destroyBridgeAgent } from "./job-server-client.js";
 import { readAllowRemovals } from "./allow-removals.js";
 import { createShutdownController } from "./lifecycle.js";
 import { parseArgs } from "./paths.js";
@@ -94,10 +93,7 @@ const remoteListener = createRemoteListener({
 const shutdownController = createShutdownController({
     getServer: () => server,
     terminateAllProcesses,
-    onShutdown: async () => {
-        destroyBridgeAgent();
-        await remoteListener.stop();
-    },
+    onShutdown: () => remoteListener.stop(),
 });
 const devReload = createDevReload({ enabled: enableDevReload, distRoot, webRoot });
 const requestContext: RequestHandlerContext = {

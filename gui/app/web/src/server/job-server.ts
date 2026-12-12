@@ -2,7 +2,7 @@ import { homedir } from "node:os";
 import { renderedCommand } from "../../../shared/rendering.js";
 import type { JobServerSpec, RunProcess } from "../../../shared/types.js";
 import { errorMessage, HttpError } from "./errors.js";
-import { destroyBridgeAgent, type JobServerAddress } from "./job-server-client.js";
+import type { JobServerAddress } from "./job-server-client.js";
 import { bundleEnvironment } from "./paths.js";
 import { isPlatformScriptReference, resolvePlatformScriptPath } from "./platform-scripts.js";
 import { localJobServerURL } from "./local-job-server-url.js";
@@ -245,7 +245,6 @@ export function createJobServer(
             stopEpoch += 1;
             starting = undefined;
             currentAddress = undefined;
-            destroyBridgeAgent();
             if (!alreadyStopping) {
                 run.stopping = true;
                 run.controller.abort();
