@@ -52,6 +52,32 @@ const ops = [
     params: { required: ["inputs"], properties: { inputs: { type: "array", items: path } } },
   },
   job("vcf/merge", { vcf_input: path }),
+  {
+    op: "ancestry/relate",
+    kind: "job",
+    params: {
+      required: ["inputs"],
+      properties: { inputs: { type: "array", items: path }, require_pair: { type: "boolean" } },
+    },
+  },
+  {
+    op: "vcf/trio",
+    kind: "job",
+    params: {
+      required: ["proband", "mother", "father"],
+      properties: { proband: path, mother: path, father: path },
+    },
+  },
+  {
+    op: "raw/compare",
+    kind: "job",
+    params: { required: ["input", "input2"], properties: { input: path, input2: path } },
+  },
+  {
+    op: "raw/phase",
+    kind: "job",
+    params: { required: ["input"], properties: { input: path, mother: path, father: path } },
+  },
 ];
 
 const gordon = {
@@ -107,7 +133,9 @@ async function openDesktop(
     globalThis.__GFC_API_TOKEN__ = "tasks-test";
   });
   await page.route("**/v1/library?include_unlisted=1", (route) =>
-    route.fulfill({ json: { version: "2301", people, unassigned: [] } })
+    route.fulfill({
+      json: { version: "2301", people: typeof people === "function" ? people() : people, unassigned: [] },
+    })
   );
   await page.route("**/api/next/jobs*", (route) => route.fulfill({ json: { jobs: [] } }));
   await page.route("**/api/next/settings", (route) =>
@@ -762,5 +790,546 @@ test(
       .getByRole("region", { name: "Health and medicines (research use)" })
       .getByRole("link", { name: /^Personal report/ })
       .waitFor();
+  }
+);
+
+test(
+  "#2301: Library multi-selection opens shared multi-person task pages prefilled at desktop and phone widths",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const family = [
+      {
+        ...gordon,
+        relationship: "self",
+        files: [
+          ...gordon.files,
+          {
+            id: "file-gordon-vcf",
+            name: "gordon.vcf.gz",
+            location: "/fixture/gordon.vcf.gz",
+            kind: "VCF",
+            build: "GRCh38",
+            size_bytes: 350_000_000,
+            status: "ready",
+          },
+          {
+            id: "file-gordon-dfna",
+            name: "gordon.dfna.gz",
+            location: "/fixture/gordon.dfna.gz",
+            kind: "DFASTA",
+            build: "GRCh38",
+            size_bytes: 200_000_000,
+            status: "ready",
+          },
+        ],
+      },
+      {
+        ...helen,
+        relationship: "mother of Gordon McDonald",
+        files: [
+          ...helen.files,
+          {
+            id: "file-helen-dfna",
+            name: "helen.dfna.gz",
+            location: "/fixture/helen.dfna.gz",
+            kind: "DFASTA",
+            build: "GRCh38",
+            size_bytes: 200_000_000,
+            status: "ready",
+          },
+        ],
+      },
+      {
+        id: "person-alex",
+        name: "Alex McDonald",
+        relationship: "father of Gordon McDonald",
+        files: [
+          {
+            id: "file-alex-vcf",
+            name: "alex.vcf.gz",
+            location: "/fixture/alex.vcf.gz",
+            kind: "VCF",
+            build: "GRCh38",
+            size_bytes: 380_000_000,
+            status: "ready",
+          },
+          {
+            id: "file-alex-dfna",
+            name: "alex.dfna.gz",
+            location: "/fixture/alex.dfna.gz",
+            kind: "DFASTA",
+            build: "GRCh38",
+            size_bytes: 200_000_000,
+            status: "ready",
+          },
+        ],
+      },
+    ];
+    const page = await openDesktop(browser, { people: family });
+    const main = page.getByRole("main");
+
+    // 1. Selecting 1 person hints to pick another; selecting 2 people opens the multi-person task bar.
+    await page.goto(`${url}/next/`);
+    const selectPerson = (name) => main.getByRole("checkbox", { name: `Select ${name}`, exact: true }); // locator-guard: dynamic — person name interpolation
+    await selectPerson("Gordon McDonald").check();
+    const bar = main.getByRole("region", { name: "Selected people", exact: true });
+    await bar.getByText("1 person selected", { exact: true }).waitFor(); // locator-guard: dynamic — interpolated selection count
+    await bar.getByText("Select at least one more person to compare or run a family task.", { exact: true }).waitFor();
+
+    await selectPerson("Helen McDonald").check();
+    await bar.getByText("2 people selected", { exact: true }).waitFor(); // locator-guard: dynamic — interpolated selection count
+    await assertMainFits(page);
+
+    // 2. Compare with a relative navigates to the shared /next/task/relatives page with both people pre-checked.
+    await bar.getByRole("link", { name: "Compare with a relative", exact: true }).click();
+    await page.waitForURL(/\/next\/task\/relatives\?source=/);
+    await main.getByRole("heading", { level: 1, name: "Compare with a relative", exact: true }).waitFor();
+    await main.getByText("2 files selected", { exact: true }).waitFor(); // locator-guard: dynamic — interpolated selected count
+    assert.equal(await main.getByRole("checkbox", { name: "Gordon McDonald", exact: true }).isChecked(), true); // locator-guard: dynamic — fixture person name
+    assert.equal(await main.getByRole("checkbox", { name: "Helen McDonald", exact: true }).isChecked(), true); // locator-guard: dynamic — fixture person name
+
+    // 3. Selecting 3 family members and choosing Family trio prefills Child, Mother and Father by relationship.
+    await page.goto(`${url}/next/`);
+    await selectPerson("Helen McDonald").check();
+    await selectPerson("Alex McDonald").check();
+    await selectPerson("Gordon McDonald").check();
+    await bar.getByText("3 people selected", { exact: true }).waitFor(); // locator-guard: dynamic — interpolated selection count
+    await bar.getByRole("link", { name: "Family trio", exact: true }).click();
+    await page.waitForURL(/\/next\/task\/trio\?source=/);
+    await main.getByRole("heading", { level: 1, name: "Family trio", exact: true }).waitFor();
+    await main.getByRole("combobox", { name: "Child", exact: true }).waitFor();
+    assert.equal(await main.getByRole("combobox", { name: "Child", exact: true }).inputValue(), "file-gordon-vcf");
+    assert.equal(await main.getByRole("combobox", { name: "Mother", exact: true }).inputValue(), "file-vcf");
+    assert.equal(await main.getByRole("combobox", { name: "Father", exact: true }).inputValue(), "file-alex-vcf");
+
+    // 4. Selecting 2 people with dFASTA files and choosing Compare dFASTA files prefills both files on the shared task page.
+    await page.goto(`${url}/next/`);
+    await selectPerson("Gordon McDonald").check();
+    await selectPerson("Helen McDonald").check();
+    await bar.getByRole("link", { name: "Compare dFASTA files", exact: true }).click();
+    await page.waitForURL(
+      (next) =>
+        next.pathname === "/next/task/dfasta" &&
+        next.searchParams.get("tool") === "dfasta-compare" &&
+        next.searchParams.getAll("source").length === 2
+    );
+    const compareUrl = new URL(page.url());
+    assert.equal(compareUrl.pathname, "/next/task/dfasta");
+    assert.equal(compareUrl.searchParams.get("tool"), "dfasta-compare");
+    assert.deepEqual(compareUrl.searchParams.getAll("source"), [
+      `gordon-dfna-gz-${slugFor("file-gordon-dfna")}`,
+      `helen-dfna-gz-${slugFor("file-helen-dfna")}`,
+    ]);
+    await main.getByRole("textbox", { name: "Second dFASTA or microarray file", exact: true }).waitFor();
+    assert.equal(
+      await main.getByRole("textbox", { name: "Second dFASTA or microarray file", exact: true }).inputValue(),
+      "/fixture/helen.dfna.gz"
+    );
+
+    // 5. Selecting 3 people with dFASTA files and choosing Trio-phase dFASTA prefills Child, Mother and Father dropdowns.
+    await page.goto(`${url}/next/`);
+    await selectPerson("Alex McDonald").check();
+    await selectPerson("Helen McDonald").check();
+    await selectPerson("Gordon McDonald").check();
+    await bar.getByRole("link", { name: "Trio-phase dFASTA (.hfna)", exact: true }).click();
+    await page.waitForURL(
+      (next) =>
+        next.pathname === "/next/task/dfasta" &&
+        next.searchParams.get("tool") === "dfasta-phase" &&
+        next.searchParams.getAll("source").length === 3
+    );
+    const phaseUrl = new URL(page.url());
+    assert.equal(phaseUrl.pathname, "/next/task/dfasta");
+    assert.equal(phaseUrl.searchParams.get("tool"), "dfasta-phase");
+    assert.deepEqual(phaseUrl.searchParams.getAll("source"), [
+      `alex-dfna-gz-${slugFor("file-alex-dfna")}`,
+      `helen-dfna-gz-${slugFor("file-helen-dfna")}`,
+      `gordon-dfna-gz-${slugFor("file-gordon-dfna")}`,
+    ]);
+    await main.getByRole("combobox", { name: "Child", exact: true }).waitFor();
+    assert.equal(await main.getByRole("combobox", { name: "Child", exact: true }).inputValue(), "file-gordon-dfna");
+    assert.equal(await main.getByRole("combobox", { name: "Mother", exact: true }).inputValue(), "file-helen-dfna");
+    assert.equal(await main.getByRole("combobox", { name: "Father", exact: true }).inputValue(), "file-alex-dfna");
+
+    // 6. Phone viewport (390 px): Library multi-selection fits without horizontal overflow and clears cleanly.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${url}/next/`);
+    await selectPerson("Gordon McDonald").check();
+    await selectPerson("Helen McDonald").check();
+    await bar.getByText("2 people selected", { exact: true }).waitFor(); // locator-guard: dynamic — interpolated selection count
+    await settledBoundingBoxes(page, [main]);
+    await assertMainFits(page);
+    await bar.getByRole("button", { name: "Clear selection", exact: true }).click();
+    assert.equal(await bar.count(), 0);
+  }
+);
+
+test(
+  "#2301: multi-person selection guards stale links, role conflicts, click order, mixed trios, missing files and filter/delete pruning",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const ada = {
+      id: "person-ada",
+      name: "Ada",
+      files: [
+        {
+          id: "file-ada-vcf",
+          name: "ada.vcf.gz",
+          location: "/fixture/ada.vcf.gz",
+          kind: "VCF",
+          build: "GRCh38",
+          size_bytes: 200_000_000,
+          status: "ready",
+        },
+        {
+          id: "file-ada-dfna",
+          name: "ada.dfna.gz",
+          location: "/fixture/ada.dfna.gz",
+          kind: "DFASTA",
+          build: "GRCh38",
+          size_bytes: 150_000_000,
+          status: "ready",
+        },
+      ],
+    };
+    const ben = {
+      id: "person-ben",
+      name: "Ben",
+      files: [
+        {
+          id: "file-ben-vcf",
+          name: "ben.vcf.gz",
+          location: "/fixture/ben.vcf.gz",
+          kind: "VCF",
+          build: "GRCh38",
+          size_bytes: 200_000_000,
+          status: "ready",
+        },
+        {
+          id: "file-ben-dfna",
+          name: "ben.dfna.gz",
+          location: "/fixture/ben.dfna.gz",
+          kind: "DFASTA",
+          build: "GRCh38",
+          size_bytes: 150_000_000,
+          status: "ready",
+        },
+      ],
+    };
+    const cam = {
+      id: "person-cam",
+      name: "Cam",
+      files: [
+        {
+          id: "file-cam-vcf",
+          name: "cam.vcf.gz",
+          location: "/fixture/cam.vcf.gz",
+          kind: "VCF",
+          build: "GRCh38",
+          size_bytes: 200_000_000,
+          status: "ready",
+        },
+        {
+          id: "file-cam-dfna",
+          name: "cam.dfna.gz",
+          location: "/fixture/cam.dfna.gz",
+          kind: "DFASTA",
+          build: "GRCh38",
+          size_bytes: 150_000_000,
+          status: "ready",
+        },
+      ],
+    };
+    const zoeBam = {
+      id: "person-zoe",
+      name: "Zoe",
+      files: [
+        {
+          id: "file-zoe-bam",
+          name: "zoe.bam",
+          location: "/fixture/zoe.bam",
+          kind: "BAM",
+          build: "GRCh38",
+          size_bytes: 1_000_000_000,
+          status: "ready",
+          readiness: { coordinate_sorted: true, index: "present" },
+        },
+      ],
+    };
+    const emptyPerson = { id: "person-empty", name: "Empty", files: [] };
+    const alex = {
+      id: "person-alex-c",
+      name: "Alex",
+      files: [
+        {
+          id: "file-alex-c-vcf",
+          name: "alex.vcf.gz",
+          location: "/fixture/alex.vcf.gz",
+          kind: "VCF",
+          build: "GRCh38",
+          size_bytes: 200_000_000,
+          status: "ready",
+        },
+      ],
+    };
+    const momOfAlex = {
+      id: "person-mom-alex",
+      name: "Clara",
+      relationship: "mother of Alex",
+      files: [
+        {
+          id: "file-clara-vcf",
+          name: "clara.vcf.gz",
+          location: "/fixture/clara.vcf.gz",
+          kind: "VCF",
+          build: "GRCh38",
+          size_bytes: 200_000_000,
+          status: "ready",
+        },
+      ],
+    };
+    const dadOfBen = {
+      id: "person-dad-ben",
+      name: "Dan",
+      relationship: "father of Ben",
+      files: [
+        {
+          id: "file-dan-vcf",
+          name: "dan.vcf.gz",
+          location: "/fixture/dan.vcf.gz",
+          kind: "VCF",
+          build: "GRCh38",
+          size_bytes: 200_000_000,
+          status: "ready",
+        },
+      ],
+    };
+    const dadOfAlex = {
+      id: "person-dad-alex",
+      name: "Evan",
+      relationship: "father of Alex",
+      files: [
+        {
+          id: "file-evan-vcf",
+          name: "evan.vcf.gz",
+          location: "/fixture/evan.vcf.gz",
+          kind: "VCF",
+          build: "GRCh38",
+          size_bytes: 200_000_000,
+          status: "ready",
+        },
+      ],
+    };
+    const sam = {
+      id: "person-sam",
+      name: "Sam",
+      files: [
+        {
+          id: "file-sam-vcf",
+          name: "sam.vcf.gz",
+          location: "/fixture/sam.vcf.gz",
+          kind: "VCF",
+          build: "GRCh38",
+          size_bytes: 200_000_000,
+          status: "ready",
+        },
+      ],
+    };
+    const mayaSelf = {
+      id: "person-maya-self",
+      name: "Maya",
+      relationship: "self",
+      files: [
+        {
+          id: "file-maya-dfna",
+          name: "maya.dfna.gz",
+          location: "/fixture/maya.dfna.gz",
+          kind: "DFASTA",
+          build: "GRCh38",
+          size_bytes: 150_000_000,
+          status: "ready",
+        },
+      ],
+    };
+
+    const allPeople = [ada, ben, cam, zoeBam, emptyPerson, alex, momOfAlex, dadOfBen, dadOfAlex, sam, mayaSelf];
+    let currentPeople = [...allPeople];
+    const page = await openDesktop(browser, { people: () => currentPeople });
+    let createdCount = 0;
+    await page.route("**/v1/library/people", (route) => {
+      createdCount += 1;
+      return route.fulfill({ json: { person_id: `person-created-${createdCount}`, version: `2301-${createdCount}` } });
+    });
+
+    const main = page.getByRole("main");
+    const selectPerson = (name) => main.getByRole("checkbox", { name: `Select ${name}`, exact: true }); // locator-guard: dynamic — person name interpolation
+    const bar = main.getByRole("region", { name: "Selected people", exact: true });
+
+    // 1. Stale child link on raw/phase and vcf/trio leaves all unlabeled roles blank (no mother->child promotion) and shows notice.
+    const benDfnaSlug = `ben-dfna-gz-${slugFor("file-ben-dfna")}`;
+    const camDfnaSlug = `cam-dfna-gz-${slugFor("file-cam-dfna")}`;
+    await page.goto(
+      `${url}/next/task/dfasta?tool=dfasta-phase&source=missing-child-000001&source=${benDfnaSlug}&source=${camDfnaSlug}`
+    );
+    await main.getByRole("combobox", { name: "Child", exact: true }).waitFor();
+    assert.equal(await main.getByRole("combobox", { name: "Child", exact: true }).inputValue(), "");
+    assert.equal(await main.getByRole("combobox", { name: "Mother", exact: true }).inputValue(), "");
+    assert.equal(await main.getByRole("combobox", { name: "Father", exact: true }).inputValue(), "");
+    await main
+      .getByText("A linked file is not available for this operation. Review the selection.", { exact: true })
+      .waitFor();
+
+    const benVcfSlug = `ben-vcf-gz-${slugFor("file-ben-vcf")}`;
+    const camVcfSlug = `cam-vcf-gz-${slugFor("file-cam-vcf")}`;
+    await page.goto(`${url}/next/task/trio?source=missing-child-000001&source=${benVcfSlug}&source=${camVcfSlug}`);
+    await main.getByRole("combobox", { name: "Child", exact: true }).waitFor();
+    assert.equal(await main.getByRole("combobox", { name: "Child", exact: true }).inputValue(), "");
+    assert.equal(await main.getByRole("combobox", { name: "Mother", exact: true }).inputValue(), "");
+    assert.equal(await main.getByRole("combobox", { name: "Father", exact: true }).inputValue(), "");
+    await main
+      .getByText("A linked file is not available for this operation. Review the selection.", { exact: true })
+      .waitFor();
+
+    // Opening the exact same link (unlabeled mother, self child, unlabeled father) before and after removing the child:
+    // before: self resolves Maya -> Child, Ada -> Mother, Cam -> Father; after: removing Maya leaves all roles blank.
+    await page.goto(`${url}/next/`);
+    await selectPerson("Ada").check();
+    await selectPerson("Maya").check();
+    await selectPerson("Cam").check();
+    await bar.getByRole("link", { name: "Trio-phase dFASTA (.hfna)", exact: true }).click();
+    await page.waitForURL((next) => next.pathname === "/next/task/dfasta");
+    const samePhaseUrl = page.url();
+    await main.getByRole("combobox", { name: "Child", exact: true }).waitFor();
+    assert.equal(await main.getByRole("combobox", { name: "Child", exact: true }).inputValue(), "file-maya-dfna");
+    assert.equal(await main.getByRole("combobox", { name: "Mother", exact: true }).inputValue(), "file-ada-dfna");
+    assert.equal(await main.getByRole("combobox", { name: "Father", exact: true }).inputValue(), "file-cam-dfna");
+
+    currentPeople = allPeople.filter((person) => person.id !== mayaSelf.id);
+    await page.goto(samePhaseUrl);
+    await main.getByRole("combobox", { name: "Child", exact: true }).waitFor();
+    assert.equal(await main.getByRole("combobox", { name: "Child", exact: true }).inputValue(), "");
+    assert.equal(await main.getByRole("combobox", { name: "Mother", exact: true }).inputValue(), "");
+    assert.equal(await main.getByRole("combobox", { name: "Father", exact: true }).inputValue(), "");
+    await main
+      .getByText("A linked file is not available for this operation. Review the selection.", { exact: true })
+      .waitFor();
+    currentPeople = [...allPeople];
+
+    // 2. Conflicting explicit relationships:
+    // 2a. Different targets: Alex + "mother of Alex" + "father of Ben" leaves Father empty and shows notice.
+    await page.goto(`${url}/next/`);
+    await selectPerson("Alex").check();
+    await selectPerson("Clara").check();
+    await selectPerson("Dan").check();
+    await bar.getByRole("link", { name: "Family trio", exact: true }).click();
+    await page.waitForURL((next) => next.pathname === "/next/task/trio");
+    await main.getByRole("combobox", { name: "Child", exact: true }).waitFor();
+    assert.equal(await main.getByRole("combobox", { name: "Child", exact: true }).inputValue(), "file-alex-c-vcf");
+    assert.equal(await main.getByRole("combobox", { name: "Mother", exact: true }).inputValue(), "file-clara-vcf");
+    assert.equal(await main.getByRole("combobox", { name: "Father", exact: true }).inputValue(), "");
+    await main
+      .getByText("Some linked family roles could not be matched automatically. Review the selection.", { exact: true })
+      .waitFor();
+
+    // 2b. Same target with non-matching child candidate: Sam + "mother of Alex" + "father of Alex" leaves all roles empty.
+    await page.goto(`${url}/next/`);
+    await selectPerson("Sam").check();
+    await selectPerson("Clara").check();
+    await selectPerson("Evan").check();
+    await bar.getByRole("link", { name: "Family trio", exact: true }).click();
+    await page.waitForURL((next) => next.pathname === "/next/task/trio");
+    await main.getByRole("combobox", { name: "Child", exact: true }).waitFor();
+    assert.equal(await main.getByRole("combobox", { name: "Child", exact: true }).inputValue(), "");
+    assert.equal(await main.getByRole("combobox", { name: "Mother", exact: true }).inputValue(), "");
+    assert.equal(await main.getByRole("combobox", { name: "Father", exact: true }).inputValue(), "");
+    await main
+      .getByText("Some linked family roles could not be matched automatically. Review the selection.", { exact: true })
+      .waitFor();
+
+    // 3. Unlabeled checkbox click order (Cam -> Ada -> Ben) is preserved in the link and trio prefill.
+    await page.goto(`${url}/next/`);
+    await selectPerson("Cam").check();
+    await selectPerson("Ada").check();
+    await selectPerson("Ben").check();
+    await bar.getByRole("link", { name: "Family trio", exact: true }).click();
+    await page.waitForURL((next) => next.pathname === "/next/task/trio");
+    assert.deepEqual(new URL(page.url()).searchParams.getAll("source"), [
+      `cam-vcf-gz-${slugFor("file-cam-vcf")}`,
+      `ada-vcf-gz-${slugFor("file-ada-vcf")}`,
+      `ben-vcf-gz-${slugFor("file-ben-vcf")}`,
+    ]);
+    await main.getByRole("combobox", { name: "Child", exact: true }).waitFor();
+    assert.equal(await main.getByRole("combobox", { name: "Child", exact: true }).inputValue(), "file-cam-vcf");
+    assert.equal(await main.getByRole("combobox", { name: "Mother", exact: true }).inputValue(), "file-ada-vcf");
+    assert.equal(await main.getByRole("combobox", { name: "Father", exact: true }).inputValue(), "file-ben-vcf");
+
+    // 4. Mixed BAM + 2 VCFs never offers Family trio; unchecking the BAM restores 2-person same-class Family trio.
+    await page.goto(`${url}/next/`);
+    await selectPerson("Zoe").check();
+    await selectPerson("Ada").check();
+    await selectPerson("Ben").check();
+    await bar.getByText("3 people selected", { exact: true }).waitFor(); // locator-guard: dynamic — interpolated selection count
+    await bar.getByRole("link", { name: "Compare with a relative", exact: true }).waitFor();
+    assert.equal(await bar.getByRole("link", { name: "Family trio", exact: true }).count(), 0);
+    await selectPerson("Zoe").uncheck();
+    await bar.getByText("2 people selected", { exact: true }).waitFor(); // locator-guard: dynamic — interpolated selection count
+    await bar.getByRole("link", { name: "Family trio", exact: true }).waitFor();
+
+    // 5. 3rd person with no compatible files prevents 2-source links from being offered silently.
+    await selectPerson("Empty").check();
+    await bar.getByText("3 people selected", { exact: true }).waitFor(); // locator-guard: dynamic — interpolated selection count
+    await bar.getByText("No multi-person tasks fit these files.", { exact: true }).waitFor();
+    assert.equal(await bar.getByRole("link").count(), 0);
+    await bar.getByRole("button", { name: "Clear selection", exact: true }).click();
+
+    // 6. Filtering prunes hidden selections and updates action links; clearing search does not reselect pruned rows.
+    await selectPerson("Ada").check();
+    await selectPerson("Ben").check();
+    await selectPerson("Cam").check();
+    const relateLink = bar.getByRole("link", { name: "Compare with a relative", exact: true });
+    await relateLink.waitFor();
+    assert.equal(new URL(await relateLink.getAttribute("href"), url).searchParams.getAll("source").length, 3);
+
+    const searchBox = main.getByRole("searchbox", { name: "Filter people or files", exact: true });
+    await searchBox.fill("Ada");
+    await bar.getByText("1 person selected", { exact: true }).waitFor(); // locator-guard: dynamic — interpolated selection count
+    assert.equal(await bar.getByRole("link").count(), 0);
+    await searchBox.fill("NoSuchPerson");
+    assert.equal(await bar.count(), 0);
+    await searchBox.fill("");
+    assert.equal(await selectPerson("Ada").isChecked(), false);
+    assert.equal(await selectPerson("Ben").isChecked(), false);
+    assert.equal(await selectPerson("Cam").isChecked(), false);
+
+    // 7. Removing a person during Library refresh purges their selection ID so restoring that ID does not reselect them.
+    await selectPerson("Ada").check();
+    await selectPerson("Ben").check();
+    await bar.getByText("2 people selected", { exact: true }).waitFor(); // locator-guard: dynamic — interpolated selection count
+    await relateLink.waitFor();
+
+    // Remove Ben from the server snapshot and trigger an in-place Library refresh while GenomeTable stays mounted.
+    const dana = { id: "person-created-1", name: "Dana", files: [] };
+    currentPeople = [ada, cam, zoeBam, emptyPerson, alex, momOfAlex, dadOfBen, dana];
+    await main.getByRole("button", { name: "New person", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Add a person", exact: true });
+    await dialog.getByRole("textbox", { name: "Name", exact: true }).fill("Dana");
+    await dialog.getByRole("button", { name: "Create person", exact: true }).click();
+    await bar.getByText("1 person selected", { exact: true }).waitFor(); // locator-guard: dynamic — interpolated selection count
+    assert.equal(await bar.getByRole("link").count(), 0);
+
+    // Restore Ben with the same ID on the next Library refresh: Ben must remain unchecked.
+    const eli = { id: "person-created-2", name: "Eli", files: [] };
+    currentPeople = [ada, ben, cam, zoeBam, emptyPerson, alex, momOfAlex, dadOfBen, dana, eli];
+    await main.getByRole("button", { name: "New person", exact: true }).click();
+    await dialog.getByRole("textbox", { name: "Name", exact: true }).fill("Eli");
+    await dialog.getByRole("button", { name: "Create person", exact: true }).click();
+    await selectPerson("Ben").waitFor();
+    assert.equal(await selectPerson("Ben").isChecked(), false);
+    assert.equal(await selectPerson("Ada").isChecked(), true);
+    await bar.getByText("1 person selected", { exact: true }).waitFor(); // locator-guard: dynamic — interpolated selection count
   }
 );

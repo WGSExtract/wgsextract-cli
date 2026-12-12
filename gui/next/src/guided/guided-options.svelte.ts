@@ -49,7 +49,10 @@ export function useGuidedOptions({
   const active = $derived.by(() => {
     const values = drafts();
     return Object.fromEntries(
-      fields.flatMap(({ name }) => (Object.hasOwn(values, name) ? [[name, values[name]]] : []))
+      fields.flatMap(({ name }) => {
+        const value = Object.hasOwn(values, name) ? values[name] : undefined;
+        return value !== undefined ? ([[name, value]] as const) : [];
+      })
     );
   });
   const validated = $derived.by(() => {

@@ -80,6 +80,7 @@ def _format_variant_record(
     hap2: str,
     *,
     haploid: bool,
+    withhold_haploid_hets: bool = False,
     stats: FastaToGvcfStats,
 ) -> str | None:
     """Format one VCF variant record from reconstructed diploid haplotypes."""
@@ -91,6 +92,11 @@ def _format_variant_record(
 
     if haploid:
         if h1 != h2:
+            if withhold_haploid_hets:
+                end1 = pos1 + len(ref_u) - 1
+                stats.nocall_blocks_written += 1
+                stats.warnings.append(f"haploid_het_withheld:{chrom}:{pos1}")
+                return f"{chrom}\t{pos1}\t.\t{ref_u[0]}\t<NON_REF>\t.\t.\tEND={end1}\tGT\t.\n"
             raise WGSExtractError(
                 f"Heterozygous call ({h1}/{h2}) at {chrom}:{pos1} on haploid contig "
                 f"'{chrom}'; haploid mode requires homozygous calls."
@@ -445,6 +451,7 @@ def _emit_contig_gvcf(
     consumed: set[tuple[str, int]],
     haploid: bool,
     emit_nocall_blocks: bool,
+    withhold_haploid_hets: bool = False,
     out_stream: IO[str],
     stats: FastaToGvcfStats,
 ) -> None:
@@ -524,7 +531,7 @@ def _emit_contig_gvcf(
     def emit_span(
         span_start: int, span_end: int, *, skip_trailing_ins: bool = False
     ) -> None:
-        for rec_pos1, rec_ref, hap1, hap2 in _reconstruct_span_records(
+        span_records = _reconstruct_span_records(
             chrom,
             ref_seq,
             cons_seq,
@@ -535,7 +542,22 @@ def _emit_contig_gvcf(
             consumed,
             stats,
             skip_trailing_ins=skip_trailing_ins,
+        )
+        if (
+            haploid
+            and withhold_haploid_hets
+            and any(h1.upper() != h2.upper() for _, _, h1, h2 in span_records)
         ):
+            start1 = region_start1 + span_start
+            end1 = region_start1 + span_end
+            ref_b_span = ref_seq[span_start].upper()
+            out_stream.write(
+                f"{chrom}\t{start1}\t.\t{ref_b_span}\t<NON_REF>\t.\t.\tEND={end1}\tGT\t.\n"
+            )
+            stats.nocall_blocks_written += 1
+            stats.warnings.append(f"haploid_het_withheld:{chrom}:{start1}")
+            return
+        for rec_pos1, rec_ref, hap1, hap2 in span_records:
             rec = _format_variant_record(
                 chrom,
                 rec_pos1,
@@ -543,6 +565,7 @@ def _emit_contig_gvcf(
                 hap1,
                 hap2,
                 haploid=haploid,
+                withhold_haploid_hets=withhold_haploid_hets,
                 stats=stats,
             )
             if rec:
@@ -624,6 +647,7 @@ def _emit_contig_gvcf(
                 hap1,
                 hap2,
                 haploid=haploid,
+                withhold_haploid_hets=withhold_haploid_hets,
                 stats=stats,
             )
             if rec:
@@ -646,7 +670,14 @@ def _emit_contig_gvcf(
         flush_ref_block(i - 1)
         a1, a2 = decode_diploid_base(ch)
         rec = _format_variant_record(
-            chrom, region_start1 + i, ref_b, a1, a2, haploid=haploid, stats=stats
+            chrom,
+            region_start1 + i,
+            ref_b,
+            a1,
+            a2,
+            haploid=haploid,
+            withhold_haploid_hets=withhold_haploid_hets,
+            stats=stats,
         )
         if rec:
             out_stream.write(rec)
@@ -666,6 +697,7 @@ def diploid_fasta_to_gvcf(
     region: str | None = None,
     haploid_contigs: set[str] | None = None,
     emit_nocall_blocks: bool = False,
+    withhold_haploid_hets: bool = False,
     verify_md5: bool = True,
 ) -> FastaToGvcfStats:
     """Transform a diploid consensus multi-FASTA back into a VCFv4.2 gVCF stream."""
@@ -673,22 +705,6 @@ def diploid_fasta_to_gvcf(
     ref_lengths = reference_contig_lengths(ref_path)
     ref_contig_list = list(ref_lengths)
     ref_contig_set = set(ref_contig_list)
-
-    insertions, first_meta, main_headers = scan_insertions_and_metadata(
-        fasta_path, ref_contig_set
-    )
-    if not main_headers:
-        raise WGSExtractError(f"No reference sequences found in {fasta_path}.")
-
-    sample_name = sanitize_vcf_sample(
-        sample or first_meta.get("name") or input_stem(fasta_path)
-    )
-    assembly_is_haploid = first_meta.get("assembly_type", "").lower() == "haploid"
-    haploid_set: set[str] = set()
-    if haploid_contigs:
-        for name in haploid_contigs:
-            matched = match_chromosome_name(name, ref_contig_list)
-            haploid_set.add(matched or name)
 
     # Resolve optional --region filter.
     filter_chrom: str | None = None
@@ -701,6 +717,89 @@ def diploid_fasta_to_gvcf(
         filter_chrom = match_chromosome_name(raw_c, ref_contig_list)
         if not filter_chrom:
             raise WGSExtractError(f"Region contig '{raw_c}' is not in the reference.")
+
+    haploid_set: set[str] = set()
+    if haploid_contigs:
+        for name in haploid_contigs:
+            matched = match_chromosome_name(name, ref_contig_list)
+            haploid_set.add(matched or name)
+
+    # Fast O(1) random-access path when extracting a region from an indexed .dfna(.gz).
+    if filter_chrom is not None and not verify_md5:
+        from .reader import DiploidFastaReader
+
+        with DiploidFastaReader(fasta_path) as reader:
+            if reader.indexed and reader.main_contigs:
+                resolved = reader.resolve_contig(filter_chrom)
+                if resolved is not None:
+                    _, _, resolved_end1 = parse_region_spec(
+                        resolved, known_contigs=ref_contig_set, strict=False
+                    )
+                    if resolved_end1 is None:
+                        entry = reader.main_contigs[resolved]
+                        ref_len = ref_lengths[filter_chrom]
+                        if entry.length != ref_len:
+                            raise WGSExtractError(
+                                f"Length mismatch on '{resolved}': consensus has "
+                                f"{entry.length} bp, reference '{filter_chrom}' has "
+                                f"{ref_len} bp. Diploid consensus FASTA must preserve "
+                                "exact reference coordinates."
+                            )
+                        sample_name = sanitize_vcf_sample(
+                            sample
+                            or reader.metadata.get("name")
+                            or input_stem(fasta_path)
+                        )
+                        assembly_is_haploid = (
+                            reader.metadata.get("assembly_type", "").lower()
+                            == "haploid"
+                        )
+                        write_gvcf_header(
+                            out_stream, fasta_path, ref_lengths, sample_name
+                        )
+                        eff_start1 = max(1, filter_start1)
+                        eff_end1 = (
+                            min(entry.length, filter_end1)
+                            if filter_end1 is not None
+                            else entry.length
+                        )
+                        if eff_start1 <= eff_end1:
+                            sliced = reader.fetch_region(
+                                resolved, eff_start1, eff_end1, include_insertions=True
+                            )
+                            ref_seq = fetch_ref_seq_str(
+                                ref_path, f"{filter_chrom}:{eff_start1}-{eff_end1}"
+                            )
+                            norm_ins = {
+                                (filter_chrom, pos1): ins
+                                for pos1, ins in sliced.insertions.items()
+                            }
+                            _emit_contig_gvcf(
+                                filter_chrom,
+                                ref_seq,
+                                sliced.sequence,
+                                region_start1=eff_start1,
+                                insertions=norm_ins,
+                                consumed=set(),
+                                haploid=assembly_is_haploid
+                                or (filter_chrom in haploid_set),
+                                emit_nocall_blocks=emit_nocall_blocks,
+                                withhold_haploid_hets=withhold_haploid_hets,
+                                out_stream=out_stream,
+                                stats=stats,
+                            )
+                        return stats
+
+    insertions, first_meta, main_headers = scan_insertions_and_metadata(
+        fasta_path, ref_contig_set
+    )
+    if not main_headers:
+        raise WGSExtractError(f"No reference sequences found in {fasta_path}.")
+
+    sample_name = sanitize_vcf_sample(
+        sample or first_meta.get("name") or input_stem(fasta_path)
+    )
+    assembly_is_haploid = first_meta.get("assembly_type", "").lower() == "haploid"
 
     write_gvcf_header(out_stream, fasta_path, ref_lengths, sample_name)
 
@@ -774,6 +873,7 @@ def diploid_fasta_to_gvcf(
             consumed=consumed,
             haploid=assembly_is_haploid or (ref_chrom in haploid_set),
             emit_nocall_blocks=emit_nocall_blocks,
+            withhold_haploid_hets=withhold_haploid_hets,
             out_stream=out_stream,
             stats=stats,
         )

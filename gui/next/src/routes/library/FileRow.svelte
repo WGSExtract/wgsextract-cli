@@ -20,6 +20,7 @@
   import FileActions from "./FileActions.svelte";
   import FileOriginBadges from "./FileOriginBadges.svelte";
   import type { LibraryManage } from "./metadata-text.ts";
+  import type { ReadGroup } from "./read-pairs.ts";
   import {
     assignHref,
     buildReference,
@@ -53,7 +54,7 @@
     toggleOrigin,
     moveFile,
   }: {
-    group: { name: string; files: GenomeFile[] };
+    group: ReadGroup<GenomeFile>;
     copy?: GenomeFile;
     person?: Person;
     preferred?: boolean;

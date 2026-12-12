@@ -9,7 +9,8 @@ const durationLabels: Record<string, string> = {
 
 export function duration(plan: Estimate): string | undefined {
   const estimate = plan.wall_time_class ?? "";
-  return Object.hasOwn(durationLabels, estimate) ? message(durationLabels[estimate]) : undefined;
+  const label = Object.hasOwn(durationLabels, estimate) ? durationLabels[estimate] : undefined;
+  return label ? message(label) : undefined;
 }
 
 export function bytes(value?: number | null): string | undefined {

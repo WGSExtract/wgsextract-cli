@@ -227,6 +227,8 @@ def parse_longtr(vcf: str) -> list[RepeatCall]:
                     if "|" in item
                 )
             }
+            dp = sample.get("DP")
+            coverage = float(dp) if dp not in (None, "", ".") else 0.0
             calls.append(
                 RepeatCall(
                     variant_id=fields[2],
@@ -234,7 +236,7 @@ def parse_longtr(vcf: str) -> list[RepeatCall]:
                     region=f"{fields[0]}:{start - 1}-{end}",
                     alleles=tuple(round((length + d) / period) for d in diffs),
                     intervals=None,
-                    coverage=float(sample.get("DP") or 0),
+                    coverage=coverage,
                     allele_reads=tuple(reads_at.get(d, 0) for d in diffs)
                     if reads_at
                     else None,

@@ -52,8 +52,8 @@ ANNOTATORS_WITH_GENOME_VCF = {
 def apply_genome_selection(
     args: Namespace, explicit_dests: set[str], *, persist: bool = True
 ) -> None:
-    """Resolve --genome to configured or discovered inputs and per-genome
-    outputs; with ``persist``, the files it discovers are saved in the
+    """Resolve --genome to configured or discovered inputs. With ``persist``,
+    the files it discovers are saved in the
     genome's configuration (not when only inspecting a command line)."""
     genome_id = getattr(args, "genome", None)
     if genome_id is None:
@@ -76,8 +76,6 @@ def apply_genome_selection(
         genome_dir, discover_vcf=not single_vcf_override, persist=persist
     )
     args.genome_dir = str(genome_dir)
-    if "outdir" not in explicit_dests and hasattr(args, "outdir"):
-        args.outdir = str(genome_dir)
 
     command = getattr(args, "command", None)
     if command in ("sample", "report"):
@@ -198,6 +196,10 @@ def read_genome_config(config_path: Path) -> dict[str, Any]:
         return {}
     try:
         return read_toml(config_path)
+    except UnicodeDecodeError as e:
+        raise WGSExtractError(
+            f"Failed to read {config_path}: invalid UTF-8 at byte {e.start + 1}"
+        ) from e
     except (OSError, tomllib.TOMLDecodeError) as e:
         raise WGSExtractError(f"Failed to read {config_path}: {e}") from e
 

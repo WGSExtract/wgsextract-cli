@@ -16,7 +16,9 @@ from urllib.parse import urlencode, urlsplit
 
 import pytest
 
-from tests.home_isolation import state_directory_setting
+from tests.home_isolation import isolate_home, state_directory_setting
+from tests.htslib_helpers import write_build_vcf
+from tests.server_helpers import Client
 from tests.smoke_utils import get_cli_command
 from wgsextract_cli.core.config import (
     get_config_path,
@@ -457,7 +459,7 @@ def test_issue_1160_preflight_is_exact_origin_without_general_token(
 
 @pytest.mark.parametrize("listen", ["127.0.0.2", "0.0.0.0"])
 def test_issue_1160_cli_listen_override_binds_chosen_interface_and_warns(
-    tmp_path: Path, listen: str
+    tmp_path: Path, listen: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     if listen == "127.0.0.2":
         with socket.socket() as probe:
@@ -465,6 +467,12 @@ def test_issue_1160_cli_listen_override_binds_chosen_interface_and_warns(
                 probe.bind((listen, 0))
             except OSError:
                 pytest.skip("alternate loopback address is unavailable")
+    home = tmp_path / "home"
+    isolate_home(monkeypatch, home)
+    lab = tmp_path / "lab"
+    lab.mkdir()
+    vcf = write_build_vcf(lab / "sample.vcf")
+    fallback = home / "wgs-extract" / "output"
     config = tmp_path / "config.toml"
     config.write_text(
         state_directory_setting(tmp_path)
@@ -482,7 +490,7 @@ def test_issue_1160_cli_listen_override_binds_chosen_interface_and_warns(
                 "--listen",
                 listen,
                 "--allow",
-                str(tmp_path),
+                str(lab),
                 "--ready-json",
             ],
             stdout=subprocess.PIPE,
@@ -522,6 +530,34 @@ def test_issue_1160_cli_listen_override_binds_chosen_interface_and_warns(
                 assert json.loads(response.read())["ok"]
             finally:
                 connection.close()
+            if listen == "0.0.0.0":
+                client = Client(f"http://127.0.0.1:{port}")
+                auth = {"token": address["token"], "headers": {"Host": HOST}}
+                _, info = client.request("GET", "", **auth)
+                assert str(fallback) not in info["allowed_paths"]
+                status, error = client.request(
+                    "POST",
+                    "/ops/vcf/export",
+                    {"vcf_input": str(vcf), "outdir": str(fallback)},
+                    **auth,
+                )
+                assert status == 403 and error["error"]["code"] == "path_not_allowed"
+                if os.name == "posix":
+                    lab.chmod(0o555)
+                    try:
+                        status, error = client.request(
+                            "POST",
+                            "/ops/vcf/export",
+                            {"vcf_input": str(vcf)},
+                            **auth,
+                        )
+                        assert (
+                            status == 403
+                            and error["error"]["code"] == "output_not_writable"
+                        )
+                    finally:
+                        lab.chmod(0o755)
+                assert not fallback.exists()
         finally:
             process.terminate()
             process.wait(timeout=30)

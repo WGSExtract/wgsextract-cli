@@ -1,6 +1,7 @@
 """Outputs go to a WGSEv6/ folder beside the lab's primary input, so the folder
 of original lab files stays untouched (only indexes may be added there)."""
 
+import json
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -22,25 +23,31 @@ from wgsextract_cli.core.output_location import (
     primary_overwrite_warning,
 )
 
+_OUTPUT_LOCATION_CASES = json.loads(
+    (Path(__file__).parent / "fixtures" / "output_location_cases.json").read_text(
+        encoding="utf-8"
+    )
+)
+
 
 @pytest.fixture(autouse=True)
 def _no_output_setting():
     settings.pop("output_directory", None)
 
 
-def _outdir(tmp_path: Path, name: str) -> Path | None:
-    params = ExtractRegionParams(input=tmp_path / name, target="mt", formats="fasta")
-    return with_config_defaults(params).outdir
-
-
-def test_outputs_go_to_wgse_beside_the_lab_file(tmp_path):
-    assert _outdir(tmp_path, "lab/HG002.bam") == tmp_path / "lab" / "WGSEv6"
-
-
-# The v0.8.8 folder was wgse/: its outputs must not get a nested WGSEv6/.
-@pytest.mark.parametrize("folder", ["WGSEv6", "wgse"])
-def test_an_input_already_in_an_output_folder_keeps_its_outputs_there(tmp_path, folder):
-    assert _outdir(tmp_path, f"lab/{folder}/HG002.bam") == tmp_path / "lab" / folder
+@pytest.mark.parametrize("case", _OUTPUT_LOCATION_CASES, ids=lambda case: case["name"])
+def test_output_location_matches_the_classic_contract(tmp_path, monkeypatch, case):
+    if case["settings"]:
+        monkeypatch.setitem(
+            settings, "output_directory", str(tmp_path / case["settings"])
+        )
+    params = ExtractRegionParams(
+        input=tmp_path / case["input"],
+        outdir=tmp_path / case["per_run"] if case["per_run"] else None,
+        target="mt",
+        formats="fasta",
+    )
+    assert with_config_defaults(params).outdir == tmp_path / case["expected"]
 
 
 def test_alignments_then_reads_then_variants_place_the_folder(tmp_path):
@@ -99,9 +106,11 @@ def test_1087_vcf_override_places_outputs_beside_the_file_actually_read(tmp_path
     )
 
 
-def test_1087_working_folder_workflows_keep_their_declared_output_default(tmp_path):
-    params = AnalyzeComprehensiveParams(input=tmp_path / "lab" / "sample.bam")
-    assert with_config_defaults(params).outdir is None
+def test_comprehensive_defaults_to_the_primary_input_or_no_folder_for_a_batch(tmp_path):
+    alignment = AnalyzeComprehensiveParams(input=tmp_path / "lab" / "sample.bam")
+    assert with_config_defaults(alignment).outdir == tmp_path / "lab" / "WGSEv6"
+    batch = AnalyzeComprehensiveParams(batch=tmp_path / "batch.csv")
+    assert with_config_defaults(batch).outdir is None
 
 
 def test_1087_zipped_microarray_outputs_do_not_land_in_lab_folder(tmp_path):

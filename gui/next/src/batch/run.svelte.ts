@@ -235,8 +235,12 @@ export function createBatchRun(
           const prepared = await preparations.get(id);
           if (prepared && !prepared.ok) throw prepared.error;
           signal.throwIfAborted();
+          const jobId = eligibility.jobId ?? newJobId();
           if (!durable || eligibility.prepare) {
-            const check = await estimate(op, params, AbortSignal.any([signal, AbortSignal.timeout(15_000)]));
+            const check = await estimate(op, params, AbortSignal.any([signal, AbortSignal.timeout(15_000)]), {
+              id: jobId,
+              origin: { surface: "batch" },
+            });
             signal.throwIfAborted();
             if (!check.ready) {
               submissions.set(id, {
@@ -247,7 +251,6 @@ export function createBatchRun(
             }
           }
           if (isCurrent(item)) {
-            const jobId = eligibility.jobId ?? newJobId();
             if (durable) {
               ready.push({ item, id: jobId, op, params });
               continue;

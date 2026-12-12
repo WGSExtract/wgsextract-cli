@@ -31,6 +31,7 @@ from wgsextract_cli.api.lineage import (
     y as lineage_y,
 )
 from wgsextract_cli.commands.info.metrics import (
+    SEX_INFERENCE_VERSION,
     infer_sex_call,
     parse_idxstats,
     sample_sex,
@@ -244,7 +245,7 @@ def test_2105_timed_out_low_pass_measurement_stays_unknown(tmp_path: Path) -> No
     assert call.confidence == "low"
 
 
-def test_2105_y_screen_reuses_version_seven_info_in_the_command_outdir(
+def test_2105_y_screen_reuses_current_info_in_the_command_outdir(
     tmp_path: Path,
 ) -> None:
     bam = Path(distributed_alignment(tmp_path / "female.bam", x_depth=4, y_depth=0))
@@ -252,7 +253,7 @@ def test_2105_y_screen_reuses_version_seven_info_in_the_command_outdir(
     api.info.info(api.InfoParams(input=bam, detailed=True, outdir=out))
     cache = info_cache_path(bam, out)
     record = json.loads(cache.read_text(encoding="utf-8"))
-    record["sex_inference_version"] = 7  # Evidence from before the quick screen.
+    record["sex_inference_version"] = SEX_INFERENCE_VERSION
     cache.write_text(json.dumps(record), encoding="utf-8")
     Path(f"{bam}.bai").unlink()
     assert detect_sex(bam).value == "Unknown"

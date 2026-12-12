@@ -7,10 +7,14 @@
 
   let {
     disabled = false,
+    defaultPath,
+    label = t.allowAnotherFolder,
     signal,
     onAllowed,
   }: {
     disabled?: boolean;
+    defaultPath?: string;
+    label?: string;
     signal?: AbortSignal;
     onAllowed: (folder: string) => void | Promise<void>;
   } = $props();
@@ -45,7 +49,7 @@
         error = t.pickError;
         return;
       }
-      const picked = await pickAllowedFolder(t.addRoot, settings.workspace, requestSignal);
+      const picked = await pickAllowedFolder(t.addRoot, defaultPath ?? settings.workspace, requestSignal);
       if (requestSignal.aborted) return;
       if (picked) pending = { picked, settings };
     } catch {
@@ -108,7 +112,7 @@
       disabled={busy || disabled || !!pending}
       onclick={pick}
     >
-      <FolderPlus size={16} aria-hidden="true" />{t.allowAnotherFolder}
+      <FolderPlus size={16} aria-hidden="true" />{label}
     </button>
     {#if pending}
       <div class="allow-confirm" role="group" aria-labelledby={titleId}>

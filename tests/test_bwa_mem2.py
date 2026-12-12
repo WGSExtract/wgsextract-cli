@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from tests.fake_tool_launchers import python_tool
+from tests.fakes.fast_collate import install_fast_samtools_collate
 from tests.htslib_helpers import (
     needs_tools,
     run_wgsextract,
@@ -37,6 +38,12 @@ from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.core.warnings import warn_alignment_sort_space
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@pytest.fixture(autouse=True)
+def _fast_collate(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_fast_samtools_collate(monkeypatch)
+
 
 GB = 1024**3
 

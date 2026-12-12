@@ -21,7 +21,7 @@ from scripts.ci_certifications import (
     gh_api,
     publish_certification,
 )
-from scripts.ci_certify import validate_head
+from scripts.ci_certify import format_layer_summary, validate_head
 from scripts.ci_certify_hosts import RemoteHost, hosts_for
 from scripts.ci_certify_ssh import (
     RESULT,
@@ -118,6 +118,12 @@ sys.exit(subprocess.run(command, stdin=subprocess.DEVNULL).returncode)
 """
 
 
+def _non_negative_int(value: Any) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return None
+
+
 def remote_layer(
     repository: str,
     pr: dict[str, Any],
@@ -139,6 +145,12 @@ def remote_layer(
         raise ValueError("PR base changed during remote certification")
     verify_remote_result(code, result, log, host)
     digest = hashlib.sha256(log.read_bytes()).hexdigest()
+    count = _non_negative_int(result.get("pytest_count"))
+    duration = _non_negative_int(result.get("duration_s"))
+    if count is not None and duration is not None:
+        summary = format_layer_summary(host.alias, count, duration, digest)
+        if len(summary) <= 140:
+            return summary, str(log)
     return f"{host.alias} sha256:{digest}", str(log)
 
 

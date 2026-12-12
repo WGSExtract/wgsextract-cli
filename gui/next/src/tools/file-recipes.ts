@@ -180,8 +180,9 @@ export function fileRecipeErrors(op: string, drafts: Record<string, Draft>): Rec
       : op === "reads/split"
         ? ["split_pairs", "split_lanes", "split_runs"]
         : [];
-  if (toggles.length && !toggles.some((name) => drafts[name] === true))
-    return { [toggles[0]]: message("next.tools.errors.chooseOption") };
+  const firstToggle = toggles[0];
+  if (firstToggle && !toggles.some((name) => drafts[name] === true))
+    return { [firstToggle]: message("next.tools.errors.chooseOption") };
   if (op === "microarray/liftover") {
     const errors: Record<string, string> = {};
     if (!drafts.input) errors.input = message("next.tools.errors.chooseDnaFile");
@@ -201,5 +202,6 @@ const hidden: Readonly<Record<string, readonly string[]>> = {
   "vcf/unindex": ["outdir"],
 };
 
-export const fileRecipeHidden = (op?: string) => (op && Object.hasOwn(hidden, op) ? hidden[op] : []);
+export const fileRecipeHidden = (op?: string): readonly string[] =>
+  op && Object.hasOwn(hidden, op) ? (hidden[op] ?? []) : [];
 import type { FileOperation } from "./file-catalog.ts";

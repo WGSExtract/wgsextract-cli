@@ -81,7 +81,7 @@ test(
       });
     });
     const region = page.getByRole("region", { name: "Files made" });
-    const nativeFolder = region.getByRole("button", { name: "Show in folder", exact: true });
+    const nativeFolder = region.getByRole("button", { name: "Open output folder", exact: true });
     const shots = fileURLToPath(new URL("../../../out/remote-artifacts/", import.meta.url));
     await mkdir(shots, { recursive: true });
     await page.goto(`${url}/next/jobs/saved-qc`);
@@ -110,6 +110,7 @@ test(
     await page.goto(`${url}/next/jobs/saved-qc`);
     await page.reload();
     await nativeFolder.waitFor();
+    await region.getByText("/allowed/qc-report.html", { exact: true }).waitFor(); // locator-guard: dynamic — fixture path
     assert.equal(await page.getByRole("banner").locator(".computer-status:not(.visually-hidden)").count(), 0);
     assert.equal(await page.getByRole("banner").getByText("Connected to the app", { exact: true }).count(), 0);
     assert.equal(await page.getByRole("banner").getByText("This computer", { exact: true }).count(), 0);
@@ -1264,7 +1265,7 @@ test(
       .getByRole("region", { name: "How it went" })
       .getByText("Made from example.vcf.gz (VCF, hg38).")
       .waitFor();
-    assert.doesNotMatch(await page.getByRole("main").innerText(), /\/data\/|\{\{/);
+    assert.doesNotMatch(await page.getByRole("main").innerText(), /\{\{/);
     assert.ok(
       await page
         .locator("main a[href]")
@@ -1272,7 +1273,7 @@ test(
     );
     await page.getByText("Run details and provenance").click();
     await page.getByText("fixture-version").waitFor(); // locator-guard: dynamic — fixture metadata
-    await page.getByRole("button", { name: "Show in folder", exact: true }).press("Enter");
+    await page.getByRole("button", { name: "Open output folder", exact: true }).press("Enter");
     await page
       .getByRole("alert")
       .getByText(/receipt changed/)

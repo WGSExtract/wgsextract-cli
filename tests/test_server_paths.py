@@ -166,8 +166,8 @@ def test_2552_serve_resolves_configured_default_outdir(tmp_path: Path, work: Pat
         # PR #442 review: with no input or outdir it saved into the server's
         # working folder.
         ("qc/fake-data", {}, 400, "usage"),
-        # #346: comprehensive saves into the working folder without outdir.
-        ("analyze/comprehensive", {"input": "{work}/a.bam"}, 400, "usage"),
+        # #346: without a primary input or chosen outdir, refuse the working folder.
+        ("analyze/comprehensive", {}, 400, "usage"),
         (
             "analyze/comprehensive",
             {"batch": "{work}/b.csv", "outdir": "{work}"},

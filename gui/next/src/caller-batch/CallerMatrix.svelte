@@ -80,7 +80,11 @@
   const selected = $derived(offered.filter(({ id }) => selection.has(id)));
   const checkContext = $derived(JSON.stringify([alignment, ref, folder, [...gpu], offered.map(({ id }) => id)]));
   const canCheck = $derived(
-    !checking && offered.length > 0 && localPath(alignment) && localPath(folder) && (!ref.trim() || localPath(ref))
+    !checking &&
+      offered.length > 0 &&
+      localPath(alignment) &&
+      (!folder.trim() || localPath(folder)) &&
+      (!ref.trim() || localPath(ref))
   );
   const checked = $derived(selected.flatMap(({ id }) => checks.get(id) ?? []));
   const canReview = $derived(
@@ -122,9 +126,13 @@
     async function next() {
       while (!active.signal.aborted && cursor < candidates.length) {
         const candidate = candidates[cursor++];
+        if (!candidate) continue;
         try {
           const signal = AbortSignal.any([active.signal, AbortSignal.timeout(30_000)]);
-          const { ready, diagnostics } = await estimateCaller(candidate.cell.op, candidate.params, signal);
+          const { ready, diagnostics } = await estimateCaller(candidate.cell.op, candidate.params, signal, {
+            id: candidate.id,
+            origin: { surface: "batch" },
+          });
           if (!active.signal.aborted) checks.set(candidate.cell.id, { candidate, ready, diagnostics });
         } catch (error) {
           if (!active.signal.aborted)
@@ -246,7 +254,7 @@
             {@const offeredCells = caller.cells.filter(({ op }) => available.has(op))}
             {@const rows = offeredCells.flatMap(({ id }) => checks.get(id) ?? [])}
             {@const accelerated = caller.gpu && offeredCells[0]}
-            {@const callerLabel = `matrix-${caller.cells[0].id}`}
+            {@const callerLabel = `matrix-${caller.cells[0]?.id ?? caller.name}`}
             <tr>
               <th id={callerLabel} scope="row">{caller.name}</th>
               {#each columns as column (column)}

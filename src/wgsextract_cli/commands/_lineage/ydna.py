@@ -171,8 +171,19 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
             if path
         }
     )
+    tree_ids = list(
+        dict.fromkeys(
+            part.strip()
+            for part in (params.tree or DEFAULT_TREE).split(",")
+            if part.strip()
+        )
+    ) or [DEFAULT_TREE]
+    # Keep DEFAULT_TREE primary even when multi-select UI sorts options alphabetically.
+    if DEFAULT_TREE in tree_ids and tree_ids[0] != DEFAULT_TREE:
+        tree_ids = [DEFAULT_TREE, *[tid for tid in tree_ids if tid != DEFAULT_TREE]]
     if not params.tree_file:
-        check_tree_id(params.tree or DEFAULT_TREE)
+        for tid in tree_ids:
+            check_tree_id(tid)
     tools = [] if is_dfasta else (["samtools", "bcftools"] if is_vcf else ["samtools"])
     if tools:
         verify_dependencies(tools)
@@ -217,7 +228,8 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
                 "FASTA, or use --no-ref-inference for a targeted VCF panel."
             )
 
-    tree: str | YleafTree = params.tree or DEFAULT_TREE
+    tree: str | YleafTree = tree_ids[0]
+    extra_trees: list[str] = [] if params.tree_file else tree_ids[1:]
     if params.tree_file:
         assert params.pos_file is not None
         tree = file_tree(params.tree_file, params.pos_file, yleaf_build)
@@ -226,7 +238,9 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
         Path(yleaf_outdir),
         build=yleaf_build,
         tree=tree,
+        extra_trees=extra_trees,
         reference=Path(lib.fasta) if lib.fasta else None,
+        library=Path(lib.root) if lib.root else None,
         pos_file=params.pos_file,
         min_reads=params.min_reads,
         quality=params.base_quality,
@@ -244,10 +258,12 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
     except OSError as e:
         raise WGSExtractError(f"Yleaf did not write {prediction}: {e}") from e
     rows = list(csv.DictReader(io.StringIO(content), delimiter="\t"))
-    # Newer Yleaf writes an NA row instead of a header alone when no call is possible.
-    if not rows or not any(
-        (row.get("Hg") or "").strip() not in ("", "NA") for row in rows
-    ):
+    called = next(
+        (row for row in rows if (row.get("Hg") or "").strip() not in ("", "NA")),
+        None,
+    )
+    run_record = Path(yleaf_outdir) / "run.json"
+    if called is None and not run_record.is_file():
         raise WGSExtractError(
             "Yleaf could not predict a Y haplogroup: no Y-chromosome markers "
             "matched or passed QC. Check that the input has chrY reads and that its reference "
@@ -256,7 +272,6 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
     from wgsextract_cli.ydna.yleaf_native.data import manifest
 
     version = manifest()["upstream"]["tag"]
-    run_record = Path(yleaf_outdir) / "run.json"
     try:
         run = json.loads(run_record.read_text(encoding="utf-8"))
         provenance = run["tree"]
@@ -264,34 +279,69 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
         raise WGSExtractError(
             f"Yleaf did not record its tree in {run_record}: {e}"
         ) from e
+    tree_calls = run.get("tree_calls") or []
+    called_secondary = (
+        None
+        if called is not None
+        else next(
+            (
+                entry
+                for entry in tree_calls
+                if (entry.get("haplogroup") or "").strip() not in ("", "NA")
+            ),
+            None,
+        )
+    )
+    # Newer Yleaf writes an NA row instead of a header alone when no call is possible.
+    if called is None and called_secondary is None:
+        raise WGSExtractError(
+            "Yleaf could not predict a Y haplogroup: no Y-chromosome markers "
+            "matched or passed QC. Check that the input has chrY reads and that its reference "
+            f"build is correct; details are in {yleaf_outdir}."
+        )
+    if called is not None:
+        reported_tree = provenance
+        reported_path = prediction
+    else:
+        assert called_secondary is not None
+        reported_tree = called_secondary
+        reported_path = Path(str(called_secondary.get("report") or prediction))
     result = current_result()
     result.set_reference(lib.fasta, lib.build)
-    result.add_output(prediction, "haplogroup_report")
+    result.add_output(reported_path, "haplogroup_report")
     result.set_details(
         {
             "build": yleaf_build,
             "tree": {
-                key: provenance[key]
+                key: reported_tree[key]
                 for key in ("id", "name", "version", "date", "license", "terms")
-                if key in provenance
+                if key in reported_tree
             },
             "tables": version,
             "predictions": rows,
+            **({"tree_calls": tree_calls} if tree_calls else {}),
         }
     )
-    called = next(
-        row for row in rows if (row.get("Hg") or "").strip() not in ("", "NA")
-    )
-    result.add_metrics(
-        haplogroup=called.get("Hg"),
-        haplogroup_marker=called.get("Hg_marker"),
-        qc_score=_number(called.get("QC-score")),
-        qc1_score=_number(called.get("QC-1")),
-        qc2_score=_number(called.get("QC-2")),
-        qc3_score=_number(called.get("QC-3")),
-    )
-    if marker_counts := run.get("prediction_marker_counts"):
-        result.add_metrics(**marker_counts)
+    if called is not None:
+        result.add_metrics(
+            haplogroup=called.get("Hg"),
+            haplogroup_marker=called.get("Hg_marker"),
+            qc_score=_number(called.get("QC-score")),
+            qc1_score=_number(called.get("QC-1")),
+            qc2_score=_number(called.get("QC-2")),
+            qc3_score=_number(called.get("QC-3")),
+        )
+        if marker_counts := run.get("prediction_marker_counts"):
+            result.add_metrics(**marker_counts)
+    elif called_secondary is not None:
+        result.add_metrics(
+            haplogroup=called_secondary.get("haplogroup"),
+            haplogroup_marker=called_secondary.get("haplogroup_marker"),
+            qc_score=_number(called_secondary.get("qc_score")),
+            qc1_score=_number(called_secondary.get("qc1_score")),
+            qc2_score=_number(called_secondary.get("qc2_score")),
+            qc3_score=_number(called_secondary.get("qc3_score")),
+        )
     human_output(
         f"\n🧬 {CREDIT}\nTables {version}; build {yleaf_build}; "
         f"tree {tree_label(provenance)}\n"
@@ -299,6 +349,16 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
     )
     human_output("-" * 30)
     human_output(content)
+    if len(tree_calls) > 1:
+        human_output("Additional tree calls:")
+        for entry in tree_calls[1:]:
+            hg = entry.get("haplogroup") or "NA"
+            marker = entry.get("haplogroup_marker") or ""
+            score = entry.get("qc_score") or ""
+            label = f"{entry.get('name', entry.get('id', ''))}"
+            marker_note = f" ({marker})" if marker and marker != "NA" else ""
+            score_note = f" [QC {score}]" if score and score != "NA" else ""
+            human_output(f"  {label}: {hg}{marker_note}{score_note}")
     if tree_links:
         from wgsextract_cli.core.lineage_links import link_target
 

@@ -28,6 +28,13 @@ installed and available to the app. A missing reference file is different:
 check [Reference Genomes](reference-genomes.md) or
 [Reference Data](../gui/docs/reference-data.md).
 
+### `output_not_writable`
+
+WGS Extract couldn't write results to the destination folder (for example,
+`WGSEv6/` beside read-only lab originals). Pass `--outdir` on the CLI or
+choose a writable output folder in Settings or the run form. See the
+[output location rules](standards/output-locations.md).
+
 ## Check the input, index and reference
 
 ### `index_missing`

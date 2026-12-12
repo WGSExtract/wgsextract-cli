@@ -842,7 +842,7 @@ test(
       requests.map(({ approval }) => approval),
       [undefined, id]
     );
-    assert.match(requests[0].options.outdir, /\/WGSEv6\/ancestry-[a-f0-9-]+$/);
+    assert.equal(requests[0].options.outdir, undefined);
     assert.equal(requests[1].options.outdir, requests[0].options.outdir);
   }
 );

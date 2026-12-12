@@ -661,3 +661,36 @@ def test_acmg_reports_fastveps_error_when_it_stops_partway(tmp_path):
     assert result.error is not None
     assert result.error.message.startswith("fastVEP failed: ")
     assert "UTF-8" in result.error.message
+
+
+def test_2639_acmg_strip_command_handles_colon_contigs_with_regions_file(
+    tmp_path: Path,
+) -> None:
+    """#2639: when skipping uncovered contigs, fastVEP's bcftools input uses a
+    regions file rather than -r so contig names with ':' (e.g. HLA-*) work."""
+    from wgsextract_cli.commands.health import acmg
+
+    plain = tmp_path / "hla.vcf"
+    plain.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr1,length=1000>\n"
+        "##contig=<ID=HLA-A*01:01:01:01,length=1000>\n"
+        "##contig=<ID=MT,length=16569>\n"
+        '##INFO=<ID=CSQ,Number=.,Type=String,Description="CSQ">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr1\t10\t.\tA\tG\t.\tPASS\tCSQ=x\n"
+        "HLA-A*01:01:01:01\t20\t.\tA\tG\t.\tPASS\tCSQ=y\n"
+        "MT\t30\t.\tA\tG\t.\tPASS\tCSQ=z\n",
+        encoding="utf-8",
+    )
+    vcf = bgzip_index(plain)
+    command = acmg._strip_csq_command(
+        vcf, ["chr1", "HLA-A*01:01:01:01"], ["MT"], str(tmp_path)
+    )
+    assert "-R" in command and "-r" not in command
+    out = run_command(command, capture_output=True).stdout
+    rows = [line.split("\t") for line in out.splitlines() if not line.startswith("#")]
+    assert [(row[0], row[1], row[7]) for row in rows] == [
+        ("chr1", "10", "."),
+        ("HLA-A*01:01:01:01", "20", "."),
+    ]

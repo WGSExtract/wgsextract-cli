@@ -43,7 +43,6 @@
     batch,
     openViewer,
     confirmAnalysis,
-    outputRoot,
   }: {
     people: Person[];
     unassigned: GenomeFile[];
@@ -66,7 +65,6 @@
     batch: ReturnType<typeof createBatchRun>;
     openViewer?: OpenViewer;
     confirmAnalysis?: (plan: BatchPlan, opener: HTMLElement) => void;
-    outputRoot?: string;
   } = $props();
   const needsFix = $derived(files.filter(fileIssue));
   const singleFix = $derived(needsFix.length === 1 ? needsFix[0] : undefined);
@@ -184,14 +182,7 @@
     </aside>
   {/if}
   {#if confirmAnalysis && people.length}
-    <BatchAnalysisPicker
-      {people}
-      {jobs}
-      {outputRoot}
-      busy={batch.busy}
-      reserved={batch.isReserved}
-      confirm={confirmAnalysis}
-    />
+    <BatchAnalysisPicker {people} {jobs} busy={batch.busy} reserved={batch.isReserved} confirm={confirmAnalysis} />
   {/if}
   {#if batch.outcomes.length}
     <BatchOutcomes outcomes={batch.outcomes} succeeded={batch.succeeded} {people}>

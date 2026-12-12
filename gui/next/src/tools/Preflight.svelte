@@ -167,6 +167,7 @@
             op={operation.op}
             kind={diagnostic.severity === "error" ? "failed" : "info"}
             actions={target ? downloadAction : undefined}
+            onFolderAllowed={onDownloaded}
           />
           {#snippet downloadAction()}
             {#if target}

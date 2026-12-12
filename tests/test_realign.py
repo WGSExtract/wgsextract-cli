@@ -1,4 +1,5 @@
 import gzip as gzip
+import hashlib
 import json as json
 import logging as logging
 import os as os
@@ -16,6 +17,7 @@ import pytest as pytest
 from tests.consent_worker import read_worker_access, recorded_worker
 from tests.disk_volumes import GIB as GIB
 from tests.disk_volumes import Volumes as Volumes
+from tests.fakes.fast_collate import install_fast_samtools_collate
 from tests.fakes.parabricks import FakeParabricks as FakeParabricks
 from tests.htslib_helpers import needs_tools as needs_tools
 from tests.htslib_helpers import sam_to_bam as sam_to_bam
@@ -48,6 +50,12 @@ from wgsextract_cli.core.utils import WGSExtractError as WGSExtractError
 from wgsextract_cli.core.utils import run_command as run_command
 
 FRAG = 300
+_OLD_ALIGNMENT_CACHE: dict[tuple[bytes, int], tuple[bytes, bytes]] = {}
+
+
+@pytest.fixture(autouse=True)
+def _fast_collate(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_fast_samtools_collate(monkeypatch)
 
 
 def _args(source, **overrides):
@@ -69,6 +77,15 @@ def _view(*args: str) -> str:
 def _old_alignment(tmp_path: Path, genome: str, pairs: int = 150) -> tuple[str, int]:
     """A coordinate-sorted, indexed BAM of FR pairs on the genome under its old
     contig name ``old1``, with pair p0 duplicated as ``dup``."""
+    dest = tmp_path / "old" / "x.bam"
+    key = (hashlib.sha256(genome.encode("ascii")).digest(), pairs)
+    cached = _OLD_ALIGNMENT_CACHE.get(key)
+    if cached is not None:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        bam_bytes, bai_bytes = cached
+        dest.write_bytes(bam_bytes)
+        Path(f"{dest}.bai").write_bytes(bai_bytes)
+        return str(dest), pairs + 1
     rng = random.Random(11)
     starts = rng.sample(range(len(genome) - FRAG), pairs)
     names = [f"p{i}" for i in range(pairs)] + ["dup"]
@@ -87,7 +104,12 @@ def _old_alignment(tmp_path: Path, genome: str, pairs: int = 150) -> tuple[str, 
             f"{name}\t147\told1\t{mate + 1}\t60\t100M\t=\t{start + 1}\t{-FRAG}\t"
             f"{genome[mate : mate + 100]}\t{qual}\tRG:Z:old",
         ]
-    return sam_to_bam(lines, tmp_path / "old" / "x.bam"), pairs + 1
+    built = sam_to_bam(lines, dest)
+    _OLD_ALIGNMENT_CACHE[key] = (
+        Path(built).read_bytes(),
+        Path(f"{built}.bai").read_bytes(),
+    )
+    return built, pairs + 1
 
 
 @pytest.fixture

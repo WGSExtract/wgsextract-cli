@@ -64,7 +64,7 @@ allele frequencies for K=7 and K=12, and a PCA of the reference samples, which
 [polygenic scores](pgs.md) use for their ancestry-adjusted percentiles. It is downloaded from this project's GitHub
 release `ancestry-ref-1` into `<library>/ancestry/` only with `--download`, or with
 `wgsextract ref ancestry --install`. Its SHA-256 is pinned and checked before
-every use. `ref ancestry --delete` removes it. It covers GRCh38, GRCh37/hg19
+every use. `ref ancestry --delete` removes it. It covers GRCh38, GRCh37
 (186,306 of the sites lift over) and T2T-CHM13 (140,020).
 `scripts/ancestry_reference/` rebuilds it from gnomAD. For the maintainer-only
 `package` step, pass `--config /path/to/config.toml` with the local assemblies:
@@ -124,7 +124,7 @@ groups are given at two sets of sites:
   consumer chip tests only 20,000–37,000 of them, which is too few to paint
   with. These sites are the union of WGSE's chip templates (2.0M autosomal
   sites), restricted to biallelic SNVs with a minor allele frequency of at
-  least 1%. They cover GRCh38, GRCh37/hg19 (1,475,287 sites) and T2T-CHM13
+  least 1%. They cover GRCh38, GRCh37 (1,475,287 sites) and T2T-CHM13
   (1,036,724). Their frequencies come from gnomAD's SHAPEIT5-phased HGDP+1KG
   genotypes (CC0 1.0), over the same training samples as the regions (2,655
   of 2,659; the phased release dropped four).
@@ -348,7 +348,7 @@ Painting from shallow reads hasn't been benchmarked.
 the base sites has chip density: whole genomes cover over 90% of them, and
 chips 12–20%. Such an input is painted at the
 [painting reference](#the-painting-reference)'s chip sites:
-380,000–460,000 sites for a MyHeritage v3 or 23andMe v4 kit,
+380,000–460,000 sites for a MyHeritage v3 or 23andMe v4 microarray,
 instead of about 24,000 (after both drop the A/T and C/G sites whose strand
 can't be checked). The global shares still come from the base sites. Nearby chip sites
 are in linkage disequilibrium, so they aren't independent evidence: each
@@ -372,10 +372,10 @@ painted length at posterior ≥ 0.9; the card fades the rest) and
 **Resolution.** On simulated admixed genomes drawn from the reference
 frequencies, painting put the right pair of continental groups on 97–98% of
 the sites of a whole genome (187,000 sites) for African, Indigenous American
-or East Asian admixture with European. On a 23andMe v5 kit's share of them
+or East Asian admixture with European. On a 23andMe v5 microarray's share of them
 (about 23,000 sites), the figure was 83–86%. Neighbouring groups are harder:
 European with Middle Eastern was 88% on a whole genome and 72% on the chip.
-Two real chip kits
+Two real microarray files
 (23andMe v5, AncestryDNA v2) of an unadmixed European painted European
 everywhere, at posterior ≥ 0.9.
 These are upper bounds, because the simulation matches the model. On real
@@ -387,8 +387,8 @@ Painting takes about 35 s for a whole genome and 5 s for a chip.
 **Chips with the painting reference's chip sites.** A harder test: admixed genomes
 were built from the real phased haplotypes of 202 held-out 1000 Genomes
 people, in no reference's training set (6 generations after admixture, 3
-genomes per mix). Each was written as a 23andMe v4 or MyHeritage v3 kit on
-GRCh37 and run end to end. The share of kit sites with the right pair:
+genomes per mix). Each was written as a 23andMe v4 or MyHeritage v3 file on
+GRCh37 and run end to end. The share of microarray sites with the right pair:
 
 | Mix | Base sites (about 24,000) | Chip reference (380,000–460,000) |
 | :--- | ---: | ---: |

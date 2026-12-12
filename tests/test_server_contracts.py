@@ -13,6 +13,7 @@ from functools import cache
 from pathlib import Path
 from typing import Annotated, Any, TypedDict
 from urllib.parse import quote
+from uuid import uuid4
 
 import pytest
 from jsonschema import Draft202012Validator
@@ -41,7 +42,7 @@ from tests.server_fast_runtime import (
 from tests.server_helpers import Client, _serve
 from tests.tool_version_cache import install_tool_version_cache
 from tests.yleaf_helpers import make_data
-from wgsextract_cli.core.config import get_config_path, reload_settings
+from wgsextract_cli.core.config import get_config_path, reload_settings, scoped_config
 from wgsextract_cli.core.constants import BOOTSTRAP_VERSION
 from wgsextract_cli.core.output_schema import Constraints
 from wgsextract_cli.core.utils import run_command
@@ -329,8 +330,10 @@ def test_operations_declare_whether_sample_selects_input_or_labels_output() -> N
 
 
 @needs_htslib
-def test_1992_guided_lineage_returns_the_y_haplogroup_in_the_job(
+@pytest.mark.parametrize("configured", [False, True])
+def test_2608_guided_lineage_isolates_reports_under_the_effective_output_directory(
     tmp_path: Path,
+    configured: bool,
 ) -> None:
     tables = make_data(tmp_path / "tables")
     vcf = tmp_path / "kit.vcf"
@@ -347,24 +350,44 @@ def test_1992_guided_lineage_returns_the_y_haplogroup_in_the_job(
         ),
         encoding="utf-8",
     )
-    with _serve(tmp_path, [tmp_path]) as client:
-        status, queued = client.request(
-            "POST",
-            "/ops/lineage/y",
-            {
-                "input": bgzip_index(vcf),
-                "outdir": str(tmp_path / "output"),
-                "download": False,
-                "tree_file": str(tables / "tree.json"),
-                "pos_file": str(tables / "hg38/new_positions.txt"),
-                "no_ref_inference": True,
-            },
-        )
-        assert status == 202, queued
-        status, job = client.request("GET", f"/jobs/{queued['id']}?wait=30")
-    assert status == 200 and job["status"] == "succeeded", job
-    assert job["result"]["metrics"]["haplogroup"] == "R1b1"
-    assert any(item["role"] == "haplogroup_report" for item in job["result"]["outputs"])
+    input_file = bgzip_index(vcf)
+    config = tmp_path / "config.toml"
+    output = tmp_path / ("configured" if configured else "WGSEv6")
+    config.write_text(
+        f"output_directory = {json.dumps(str(output))}\n" if configured else "",
+        encoding="utf-8",
+    )
+    reports = []
+    with scoped_config(config), _serve(tmp_path, [tmp_path]) as client:
+        for _ in range(2):
+            job_id = str(uuid4())
+            status, job = client.request(
+                "POST",
+                "/ops/lineage/y?wait=30&full=1",
+                {
+                    "input": input_file,
+                    "download": False,
+                    "tree_file": str(tables / "tree.json"),
+                    "pos_file": str(tables / "hg38/new_positions.txt"),
+                    "no_ref_inference": True,
+                },
+                headers={
+                    "X-WGSE-Origin": '{"surface":"guided"}',
+                    "X-WGSE-Job-ID": job_id,
+                },
+            )
+            assert status == 200 and job["status"] == "succeeded", job
+            assert job["result"]["metrics"]["haplogroup"] == "R1b1"
+            report = next(
+                Path(item["path"])
+                for item in job["result"]["outputs"]
+                if item["role"] == "haplogroup_report"
+            )
+            assert report.parent == output / f"ancestry-{job_id}" / "yleaf"
+            reports.append(report)
+    first, second = reports
+    assert first.name == second.name
+    assert first.is_file() and second.is_file()
 
 
 @pytest.mark.parametrize("nested", [False, True])

@@ -21,6 +21,7 @@ _INSTALLERS = frozenset(
         "ref/gene-map",
         "ref/gerp",
         "ref/gnomad-sv",
+        "ref/haplogrep",
         "ref/imputation",
         "ref/library",
         "ref/pharmgkb",
@@ -28,6 +29,7 @@ _INSTALLERS = frozenset(
         "ref/revel",
         "ref/somalier",
         "ref/spliceai",
+        "ref/yleaf",
         "vep/download",
     }
 )

@@ -223,7 +223,7 @@ export function localizationLabels(table: StringMap = {}) {
         storageSummaryTitle: table["app.storage.title"] ?? "Storage Used",
         storageTotalLabel: table["app.storage.total"] ?? "Total",
         storageAppDataLabel: table["app.storage.appData"] ?? "GUI App Data",
-        storageRuntimeLabel: table["app.storage.runtime"] ?? "Pixi & CLI",
+        storageRuntimeLabel: table["app.storage.runtime"] ?? "Installed tools",
         storageWorkspaceLabel: table["app.storage.workspace"] ?? "Users Workspace",
         storageCalculatingLabel: table["app.storage.calculating"] ?? "Calculating...",
         workspaceLocationMoveTitle: table["app.workspaceLocation.move.title"] ?? "Move",
@@ -295,7 +295,7 @@ export function localizationLabels(table: StringMap = {}) {
         dataSourceCommandUnavailableTitle: table["app.dataSource.commandUnavailable.title"] ?? "A command needed to load this data is unavailable.",
         dataSourceDetailsTitle: table["app.dataSource.details.title"] ?? "Details",
         dataSourceLoadFailedTitle: table["app.dataSource.loadFailed.title"] ?? "Could not load this data.",
-        dataSourceRuntimeMissingTitle: table["app.dataSource.runtimeMissing.title"] ?? "The WGS Extract runtime isn’t installed.",
+        dataSourceRuntimeMissingTitle: table["app.dataSource.runtimeMissing.title"] ?? "WGS Extract tools aren’t installed yet.",
         dataSourceSetupRequiredTitle: table["app.dataSource.setupRequired.title"] ?? "Finish setting up WGS Extract to use this page",
         sectionExpandLabel: table["app.section.expand.label"] ?? "Expand Section",
         sectionExpandAllLabel: table["app.section.expandAll.label"] ?? "Expand all",
@@ -343,6 +343,10 @@ export function localizationLabels(table: StringMap = {}) {
         resultUsageTitle: table["app.result.usage.title"] ?? "Check the selected options",
         resultTroubleshootingTitle: table["app.result.troubleshooting.title"] ?? "Troubleshooting guide",
         resultTroubleshootingOpenError: table["app.result.troubleshooting.openError"] ?? "Could not open the troubleshooting guide",
+        resultLineageLinkConfirmTitle: table["app.result.lineageLink.confirmTitle"] ?? "Open external public tree?",
+        resultLineageLinkConfirmMessage: table["app.result.lineageLink.confirmMessage"] ?? "This opens %{host} in your browser and sends the predicted haplogroup or marker %{value} in the URL (%{url}). No other sample data is sent.",
+        resultLineageLinkConfirmCancel: table["app.result.lineageLink.confirmCancel"] ?? "Cancel",
+        resultLineageLinkConfirmOpen: table["app.result.lineageLink.confirmOpen"] ?? "Open link",
         resultMissingDependencyTitle: table["app.result.missingDependency.title"] ?? "A required tool is not installed",
         resultOpenSetupTitle: table["app.result.openSetup.title"] ?? "Open Setup",
         resultCardTitle: table["app.result.card.title"] ?? "Result card",
@@ -458,7 +462,7 @@ function localizeSetting(setting: ConfigSetting, table: StringMap): ConfigSettin
     };
 }
 function localizeOption(option: ControlOption, table: StringMap): ControlOption {
-    return localizeFields(option, table, ["title", "group", "category", "groupTooltip", "categoryTooltip", "disabledTooltip"]);
+    return localizeFields(option, table, ["title", "tooltip", "group", "category", "groupTooltip", "categoryTooltip", "disabledTooltip"]);
 }
 /** Replaces each string field that names a string-table key with its translation. */
 function localizeFields<Record extends object>(record: Record, table: StringMap, fields: readonly string[]): Record {

@@ -13,7 +13,6 @@
       "haplogrep_path": "haplogrep3"
     },
     "checkedOptions": {
-      "lineage_download": ["--download"],
       "microarray_formats": [
         "23andme_v5"
       ]
@@ -163,6 +162,20 @@
           ]
         }
       }
+    },
+    {
+      "id": "install_haplogrep_trees",
+      "kind": "action",
+      "pageID": "library",
+      "sectionID": "databases-tools",
+      "controlID": "reference_data",
+      "actionID": "haplogrep-trees-install",
+      "rowID": "haplogrep-trees",
+      "rowValues": {
+        "id": "haplogrep-trees",
+        "status": "missing"
+      },
+      "timeoutSeconds": 600
     },
     {
       "id": "mt_haplo",

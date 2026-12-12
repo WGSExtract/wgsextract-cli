@@ -169,7 +169,7 @@
       "source_url": "https://github.com/genid/Yleaf/tree/c167c4e8951623a53c370e7c300a0cfc7f411b62",
       "license": "unspecified",
       "license_url": "https://github.com/YFullTeam/YTree",
-      "attribution": "YFull YTree 10.01.0 as packaged by Yleaf v4.1.6.",
+      "attribution": "YFull YTree 10.01.0 as packaged by Yleaf v4.1.6 (non-selectable legacy files still present in the upstream archive).",
       "restrictions": "Unspecified for the legacy positions and exact imported tree snapshot.",
       "reason": "The newer YFull YTree licence and the Yleaf code grant do not establish terms for every legacy table in the archive."
     },

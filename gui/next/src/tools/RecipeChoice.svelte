@@ -52,7 +52,11 @@
 
   function move(index: number, offset: number) {
     const values = [...steps];
-    [values[index], values[index + offset]] = [values[index + offset], values[index]];
+    const current = values[index];
+    const swapped = values[index + offset];
+    if (current === undefined || swapped === undefined) return;
+    values[index] = swapped;
+    values[index + offset] = current;
     setSteps(values);
   }
 

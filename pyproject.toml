@@ -6,7 +6,6 @@ requires = [
     # The server import chain reaches core.bwa_mem2, which reads RAM via psutil.
     "psutil",
     "pyliftover==0.4.1",
-    "tomli; python_version < '3.11'",
     "tomli-w",
 ]
 build-backend = "hatchling.build"
@@ -16,12 +15,9 @@ name = "wgsextract-cli"
 version = "0.16.1"
 description = "A modern, standalone Command-Line Interface for WGS Extract."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.13"
 classifiers = [
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
-    "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
 ]
 license = "GPL-3.0-or-later"
@@ -31,7 +27,6 @@ dependencies = [
     "pyliftover==0.4.1", # Keep coordinate mapping stable; see docs/developer_setup.md.
     "psutil",        # Detects system RAM/CPU for automatic resource tuning (e.g., samtools memory)
     "platformdirs",  # For cross-platform configuration directories
-    "tomli; python_version < '3.11'", # TOML parser for Python < 3.11
     "tomli-w",       # TOML writer
     "PyYAML>=6",    # Pixi lockfile package discovery for deps list/check
     "numpy>=1.24",   # ancestry admixture: projection onto the reference allele frequencies
@@ -93,7 +88,7 @@ skip-magic-trailing-comma = false
 line-ending = "auto"
 
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.13"
 strict = true
 warn_return_any = true
 warn_unused_configs = true
@@ -119,7 +114,7 @@ packages = ["src/wgsextract_cli"]
 
 [tool.hatch.build.hooks.custom]
 path = "scripts/build_package_artifacts.py"
-dependencies = ["platformdirs", "pyliftover==0.4.1", "tomli-w", "tomli; python_version < '3.11'"]
+dependencies = ["platformdirs", "pyliftover==0.4.1", "tomli-w"]
 
 [tool.pytest.ini_options]
 pythonpath = [".", "src", "tests"]

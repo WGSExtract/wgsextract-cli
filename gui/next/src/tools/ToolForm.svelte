@@ -42,6 +42,7 @@
   import MultiSources from "./MultiSources.svelte";
   import LibraryPedigree from "./LibraryPedigree.svelte";
   import { linkedSources, sourceRule, syncSourcesUrl, type PickedSource } from "./multi-sources.ts";
+  import { linkedFieldDrafts, type LinkedReviewReason } from "../tasks/multi-person.ts";
   import { libraryPedigree } from "./pedigree.ts";
   import ToolRunStrip from "./ToolRunStrip.svelte";
   import type { JobsApi } from "../jobs/api.ts";
@@ -122,6 +123,7 @@
   let multiInitialized = false;
   let multiSelected = $state<PickedSource[]>([]);
   let linkedMissing = $state(false);
+  let linkedReviewReason = $state<LinkedReviewReason>();
   let useLibraryPed = $state(false);
   let preflightPanel = $state<HTMLElement>();
   let preflightError = $state<ApiError>();
@@ -183,7 +185,7 @@
   );
   const trio = $derived(rows.filter(({ name }) => recipe?.sourceRoles && Object.hasOwn(recipe.sourceRoles, name)));
   const isSource = (name: string) => primary.some((f) => f.name === name) || (op === "reads/align" && name === "r2");
-  const sourceRows = $derived(op === "vcf/trio" ? [] : rows.filter(({ name }) => isSource(name)));
+  const sourceRows = $derived(trio.length ? [] : rows.filter(({ name }) => isSource(name)));
   const sourceFields = $derived(new Set([...sourceRows, ...trio].map(({ name }) => name)));
   const mate = $derived(op === "reads/align" ? sourceRows.find(({ name }) => name === "r2") : undefined);
   const choices = $derived(toolLibraryChoices(library, person, primary, op));
@@ -216,6 +218,13 @@
   const advanced = $derived(rows.filter((field) => field.advanced && !sourceFields.has(field.name)));
   const hasSourceError = $derived(sourceRows.some((field) => field !== mate && errors[field.name]));
   const showSource = $derived(hasSourceError || (sourceEditing ?? !source));
+  const linkedReviewNotice = $derived(
+    linkedReviewReason === "unavailable"
+      ? uiText("next.ui.tools.multiSources.a-linked-file-is-not-available")
+      : linkedReviewReason === "roles"
+        ? uiText("next.ui.tools.trioSources.review-roles")
+        : ""
+  );
   const compactActions = new MediaQuery("(max-width: 600px)");
   const outdir = $derived(drafts.outdir || drafts.output);
   const output = $derived(toolOutputPreview(op, recipe, drafts));
@@ -305,7 +314,17 @@
     };
   });
   $effect(() => {
-    if (initialized || !library || !operation || !primary.length) return;
+    if (initialized || !library || !operation) return;
+    if (!multi && linkedFiles?.length) {
+      initialized = true;
+      const resolved = linkedFieldDrafts(op, library, linkedFiles);
+      linkedReviewReason = resolved.reviewReason;
+      for (const [name, value] of Object.entries(resolved.drafts)) {
+        if (Object.hasOwn(operation.params.properties, name) && !drafts[name]) update(name, value, false);
+      }
+      return;
+    }
+    if (!primary.length) return;
     initialized = true;
     const entry = file
       ? choices.find(({ file: candidate }) => candidate.id === file)
@@ -356,6 +375,7 @@
   }
 
   function update(name: string, value: Draft, edited = true) {
+    if (edited && sourceFields.has(name)) linkedReviewReason = undefined;
     const notice = applyToolDraftUpdate({
       op,
       name,
@@ -760,6 +780,9 @@
         {#if file && !choices.some((item) => item.file.id === file) && !multiSelected.some((entry) => entry.file?.id === file)}
           <p class="source-note">{formText.theLinkedFileIsNotAvailable}</p>
         {/if}
+        {#if linkedReviewNotice}
+          <p class="source-note" role="status">{linkedReviewNotice}</p>
+        {/if}
         {#if mate}
           <AlignMate
             field={mate}
@@ -781,11 +804,13 @@
       </section>
     {:else if trio.length && recipe?.sourceRoles}
       <TrioSources
+        {op}
         {library}
         fields={trio}
         roles={recipe.sourceRoles}
         {drafts}
         {errors}
+        reviewNotice={linkedReviewNotice}
         disabled={inputsLocked}
         {update}
       />

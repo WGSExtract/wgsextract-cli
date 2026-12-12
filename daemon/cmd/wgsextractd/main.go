@@ -1,0 +1,260 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/hts"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/server"
+)
+
+func main() {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "probe-dataless":
+			os.Exit(runProbeDataless())
+		case "sniff":
+			os.Exit(runSniff(os.Args[2:]))
+		}
+	}
+	if err := runServe(os.Args[1:]); err != nil {
+		fmt.Fprintf(os.Stderr, "wgsextractd: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func runProbeDataless() int {
+	res, err := dataless.Probe()
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(res)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "probe-dataless error: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func runSniff(paths []string) int {
+	if len(paths) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: wgsextractd sniff <path> [path...]")
+		return 2
+	}
+	type sniffOut struct {
+		Path  string          `json:"path"`
+		Info  *hts.HeaderInfo `json:"info,omitempty"`
+		Error string          `json:"error,omitempty"`
+	}
+	results := make([]sniffOut, 0, len(paths))
+	exitCode := 0
+	for _, p := range paths {
+		info, err := hts.SniffFile(p)
+		if err != nil {
+			results = append(results, sniffOut{Path: p, Error: err.Error()})
+			exitCode = 1
+			continue
+		}
+		results = append(results, sniffOut{Path: p, Info: info})
+	}
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(results)
+	return exitCode
+}
+
+func takeAPITokenFromEnv() (token string, injectedByLauncher bool, err error) {
+	provided := strings.TrimSpace(os.Getenv("GFC_API_TOKEN"))
+	_ = os.Unsetenv("GFC_API_TOKEN")
+	if provided == "" {
+		tok, genErr := auth.GenerateAPIToken()
+		return tok, false, genErr
+	}
+	if err := auth.ValidateAPITokenFormat(provided); err != nil {
+		return "", false, err
+	}
+	return provided, true, nil
+}
+
+func takeUpstreamTokenFromEnv() string {
+	tok := strings.TrimSpace(os.Getenv("GFC_UPSTREAM_TOKEN"))
+	_ = os.Unsetenv("GFC_UPSTREAM_TOKEN")
+	return tok
+}
+
+func runServe(args []string) error {
+	fs := flag.NewFlagSet("wgsextractd", flag.ContinueOnError)
+	host := fs.String("host", "127.0.0.1", "desktop loopback listen host")
+	port := fs.Int("port", 0, "desktop listen port (0 for OS-assigned)")
+	nextDir := fs.String("next-dir", "", "directory containing built /next/ SPA assets")
+	classicWebDir := fs.String("classic-web-dir", "", "directory containing Classic UI index.html and styles.css")
+	classicDistDir := fs.String("classic-dist-dir", "", "directory containing Classic UI built client assets")
+	uiOverride := fs.String("ui", "", "UI preference override (next or classic)")
+	upstreamRaw := fs.String("upstream", "", "numeric-loopback upstream Python job-server base URL for /v1/* proxy")
+	configFile := fs.String("config-file", "", "path to config.toml for persistent remote access settings")
+	sessionsFile := fs.String("sessions-file", "", "path to remote-sessions.json for persistent sessions")
+	remoteBind := fs.String("remote-bind", "", "optional comma-separated bind addresses for the remote listener")
+	pickerPortFlag := fs.Int("picker-port", 0, "Tauri native picker loopback port (overrides GFC_NATIVE_PICKER_PORT)")
+	bundleRoot := fs.String("bundle", "", "bundle root directory (accepted for Tauri launch CLI compatibility)")
+	workspaceDir := fs.String("workspace-dir", "", "user WGS Extract workspace directory containing config.toml")
+	appSupportDir := fs.String("app-support-dir", "", "application support directory for storage summaries")
+	appSettingsFile := fs.String("app-settings-file", "", "JSON file storing UI preference and network settings")
+	viewerFiles := fs.Bool("viewer-files", false, "enable confined /v1/viewer-file byte-range serving")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	apiToken, injectedByLauncher, err := takeAPITokenFromEnv()
+	if err != nil {
+		return err
+	}
+	upstreamToken := takeUpstreamTokenFromEnv()
+
+	var upstreamURL *url.URL
+	if *upstreamRaw != "" {
+		u, err := url.Parse(*upstreamRaw)
+		if err != nil {
+			return fmt.Errorf("invalid --upstream URL: %w", err)
+		}
+		validated, err := server.ValidateLocalJobServerURL(u)
+		if err != nil {
+			return fmt.Errorf("invalid --upstream URL: %w", err)
+		}
+		upstreamURL = validated
+	}
+
+	pickerPort := *pickerPortFlag
+	if pickerPort == 0 {
+		if raw := os.Getenv("GFC_NATIVE_PICKER_PORT"); raw != "" {
+			if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+				pickerPort = parsed
+			}
+		}
+	}
+
+	var remoteBindHosts []string
+	if *remoteBind != "" {
+		for _, part := range strings.Split(*remoteBind, ",") {
+			if trimmed := strings.TrimSpace(part); trimmed != "" {
+				remoteBindHosts = append(remoteBindHosts, trimmed)
+			}
+		}
+	}
+
+	shutdownCh := make(chan struct{}, 1)
+	triggerShutdown := func() {
+		select {
+		case shutdownCh <- struct{}{}:
+		default:
+		}
+	}
+
+	srv, err := server.New(server.Config{
+		APIToken:                   apiToken,
+		APITokenInjectedByLauncher: injectedByLauncher,
+		NextDistDir:                *nextDir,
+		ClassicWebDir:              *classicWebDir,
+		ClassicDistDir:             *classicDistDir,
+		UIOverride:                 *uiOverride,
+		UpstreamURL:                upstreamURL,
+		UpstreamToken:              upstreamToken,
+		NativePickerPort:           pickerPort,
+		ConfigFilePath:             *configFile,
+		SessionsFilePath:           *sessionsFile,
+		WildcardHost:               *host == "0.0.0.0" || *host == "::",
+		RemoteBindHosts:            remoteBindHosts,
+		OnShutdown:                 triggerShutdown,
+		ViewerFilesEnabled:         *viewerFiles,
+		WorkspaceDir:               *workspaceDir,
+		BundleRoot:                 *bundleRoot,
+		AppSupportDir:              *appSupportDir,
+		AppSettingsFilePath:        *appSettingsFile,
+	})
+	if err != nil {
+		return err
+	}
+	defer srv.Close()
+
+	addr := net.JoinHostPort(*host, strconv.Itoa(*port))
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fmt.Errorf("listen %s: %w", addr, err)
+	}
+	defer ln.Close()
+
+	boundPort := ln.Addr().(*net.TCPAddr).Port
+	srv.SetListenPort(boundPort)
+
+	if *configFile != "" {
+		if _, err := srv.SyncRemoteListenerFromConfig(); err != nil {
+			fmt.Fprintf(os.Stderr, "wgsextractd: remote listener sync warning: %v\n", err)
+		}
+	}
+
+	if portFile := os.Getenv("GFC_PORT_FILE"); portFile != "" {
+		if err := writePortFileAtomic(portFile, boundPort); err != nil {
+			return fmt.Errorf("write GFC_PORT_FILE: %w", err)
+		}
+	}
+
+	httpSrv := &http.Server{
+		Handler:           srv.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		if err := httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+		close(errCh)
+	}()
+
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
+
+	select {
+	case err := <-errCh:
+		return err
+	case <-sigCh:
+	case <-shutdownCh:
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	return httpSrv.Shutdown(ctx)
+}
+
+func writePortFileAtomic(dest string, port int) error {
+	dir := filepath.Dir(dest)
+	tmp, err := os.CreateTemp(dir, ".wgsextractd-port-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	if _, err := fmt.Fprintf(tmp, "%d\n", port); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return os.Rename(tmpName, dest)
+}

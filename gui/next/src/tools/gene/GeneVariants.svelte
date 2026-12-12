@@ -34,7 +34,7 @@
     ["gnomad", "gnomad_af"],
     ["acmg", "acmg_class"],
     ["quality", "filter"],
-  ];
+  ] as const;
 </script>
 
 {#if variants.status === "ok"}

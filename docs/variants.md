@@ -462,7 +462,7 @@ The optional environment (Linux and macOS) pins Paraphase 3.3.1 under
 [BSD-3-Clause-Clear](https://github.com/PacificBiosciences/paraphase/blob/v3.3.1/LICENSE).
 The command never installs tools or fetches reference data. Omit `--genes`
 to run the engine's full catalog. Version 3.3.1 supports 162 loci on GRCh38,
-11 on GRCh37/hg19, and just `smn1` on T2T-CHM13. GRCh38 and CHM13 use
+11 on GRCh37, and just `smn1` on T2T-CHM13. GRCh38 and CHM13 use
 `chr`-prefixed chromosome names; GRCh37 also supports unprefixed names.
 Use Paraphase's [locus names](https://github.com/PacificBiosciences/paraphase/blob/v3.3.1/docs/regions.md)
 with `--genes` (case-insensitive).

@@ -16,7 +16,6 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.dev_download_cache import process_umask
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.online_only import reference_sha256
@@ -85,13 +84,19 @@ def _extract(archive: Path, root: Path, files: dict[str, Any]) -> None:
 
 
 def configured_tree_spec() -> str:
-    """``id@version`` of the tree a run without --tree uses: config.toml's
-    haplogrep_tree, else the default, at its pinned version."""
+    """``id@version`` of the tree(s) a run without --tree uses: config.toml's
+    haplogrep_tree, else the default, at each tree's pinned version."""
     from wgsextract_cli.core.config import settings
 
-    tree_id = str(settings.get("haplogrep_tree") or DEFAULT_TREE)
-    meta = MANIFEST["trees"].get(tree_id, {})
-    return f"{tree_id}@{meta.get('version', '')}"
+    raw = str(settings.get("haplogrep_tree") or DEFAULT_TREE)
+    tree_ids = list(
+        dict.fromkeys(part.strip() for part in raw.split(",") if part.strip())
+    ) or [DEFAULT_TREE]
+    if DEFAULT_TREE in tree_ids and tree_ids[0] != DEFAULT_TREE:
+        tree_ids = [DEFAULT_TREE, *[tid for tid in tree_ids if tid != DEFAULT_TREE]]
+    return ",".join(
+        f"{tid}@{MANIFEST['trees'].get(tid, {}).get('version', '')}" for tid in tree_ids
+    )
 
 
 def tree_location(tree_id: str, library: str | Path | None = None) -> HaplogrepTree:
@@ -108,10 +113,11 @@ def tree_location(tree_id: str, library: str | Path | None = None) -> HaplogrepT
 
 
 def reference_library_for(ref: Path | None) -> str:
-    """Reference library for ``lineage mt``: an explicit folder, else config."""
-    return resolve_reference_library(
-        ref if ref is not None and read_scope.may_follow(ref) and ref.is_dir() else None
-    )
+    """Reference library for ``lineage mt``: explicit folder or owning library, else config."""
+    from wgsextract_cli.core.ref_library.resolver import library_roots
+
+    roots = library_roots(ref)
+    return resolve_reference_library(roots.root)
 
 
 def tree_archive_path(tree: HaplogrepTree) -> Path:

@@ -17,6 +17,7 @@ export interface TaskLinkOptions {
   callers?: string | null;
   receipt?: string | null;
   repair?: string | null;
+  sources?: readonly FileRef[] | null;
 }
 
 function entitySegments(head: string[], options?: TaskLinkOptions) {
@@ -43,6 +44,7 @@ export function taskHref(id: string, options?: TaskLinkOptions) {
   if (options?.receipt) query.set("receipt", jobLinkSlug(options.receipt));
   if (options?.callers) query.set("callers", options.callers);
   if (options?.repair) query.set("repair", options.repair);
+  for (const source of options?.sources ?? []) query.append("source", fileLinkSlug(source));
   return routeHref(entitySegments(["task", id], options), query);
 }
 
@@ -57,9 +59,9 @@ export const geneHref = (options?: Pick<TaskLinkOptions, "person" | "file" | "pe
 export function defaultTool(task: TaskDefinition, options?: TaskLinkOptions) {
   const hasFile = options?.file || options?.fileSegment;
   const hasPerson = options?.person || options?.personSegment;
-  if (task.page === "yfull") return task.parts[0].tool;
+  if (task.page === "yfull") return task.parts[0]?.tool;
   if (task.page !== "tools" || hasFile || (hasPerson && task.parts.length > 1)) return;
-  return task.parts[0].tool;
+  return task.parts[0]?.tool;
 }
 
 /** The task page that wraps a tool form, with that tool chosen. */

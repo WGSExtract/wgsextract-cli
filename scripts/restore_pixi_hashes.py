@@ -9,10 +9,7 @@ import re
 from pathlib import Path, PureWindowsPath
 from urllib.parse import parse_qs, urlsplit
 
-try:
-    import tomllib
-except ModuleNotFoundError:
-    import tomli as tomllib
+import tomllib
 
 
 def declared_digests(value: object) -> dict[str, str]:

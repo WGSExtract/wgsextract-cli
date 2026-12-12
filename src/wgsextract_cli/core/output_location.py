@@ -4,8 +4,7 @@ A lab delivers primary files: a BAM or CRAM, FASTQs, VCFs or a raw microarray
 file, maybe with their indexes. The folder holding them is the lab's results
 and is treated as immutable: outputs go to a ``WGSEv6/`` folder inside it, so
 the original folder and its ``WGSEv6/`` together are the person's genome file
-set. An input that belongs to a My Genomes entry has its outputs written to
-the entry's folder instead (core/mygenomes/outputs.py). An input already in a
+set. An input already in a
 ``WGSEv6/`` folder (or the ``wgse/`` folder of
 releases up to v0.8.8) was made by this tool, and further outputs go beside it.
 
@@ -16,6 +15,7 @@ into a ``manifests/`` subfolder of the output directory: when a run writes an
 index into the lab's folder, its manifest goes to the output directory's
 ``manifests/``. (``sign create`` writes beside its inputs by design.)"""
 
+import os
 import stat
 from collections.abc import Iterable
 from os import PathLike, fspath
@@ -95,19 +95,31 @@ def primary_input(values: Iterable[object]) -> Path | None:
     return best[1] if best else None
 
 
+def writable_directory(folder: Path) -> bool:
+    """Whether ``folder`` (or its nearest existing ancestor) is a writable
+    directory, without creating directories or files."""
+    for ancestor in (folder, *folder.parents):
+        try:
+            mode = ancestor.stat().st_mode
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return False
+        return (
+            stat.S_ISDIR(mode)
+            and bool(mode & 0o222)
+            and os.access(ancestor, os.W_OK | os.X_OK)
+        )
+    return False
+
+
 def default_output_directory(values: Iterable[object]) -> Path | None:
-    """The folder of the My Genomes entry the primary input belongs to;
-    else ``WGSEv6/`` beside the primary input, or the input's own folder when
+    """``WGSEv6/`` beside the primary input, or the input's own folder when
     it already is an output folder (``WGSEv6/``, or an older ``wgse/``); None
     when the command reads no primary file (it then keeps its own default)."""
     source = primary_input(values)
     if source is None:
         return None
-    from wgsextract_cli.core.mygenomes.outputs import entry_output_folder
-
-    entry_folder = entry_output_folder(source)
-    if entry_folder is not None:
-        return entry_folder
     folder = source.parent
     return folder if folder.name.lower() in _OUTPUT_FOLDERS else folder / OUTPUT_FOLDER
 
@@ -139,9 +151,24 @@ def primary_overwrite_warning(
 
 def make_output_folder(folder: str | PathLike[str]) -> Path | None:
     """Create ``folder`` (and its parents); returns it when this created it."""
+    from wgsextract_cli.core.errors import CodedError
+
     path = Path(expand_path(fspath(folder)))
+    if not writable_directory(path):
+        raise CodedError(
+            "output_not_writable",
+            f"The output folder {path} isn't writable. "
+            "Choose another output folder with --outdir or output_directory in Settings.",
+        )
     existed = path.exists()
-    path.mkdir(parents=True, exist_ok=True)
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+    except PermissionError as error:
+        raise CodedError(
+            "output_not_writable",
+            f"The output folder {path} isn't writable. "
+            "Choose another output folder with --outdir or output_directory in Settings.",
+        ) from error
     return None if existed else path
 
 

@@ -339,7 +339,7 @@
     <div>
       <strong>{text.reviewCount(fixes.length)}</strong>
       <span>
-        {fixes.length === 1 ? `${fixes[0].name} · ${fileIssue(fixes[0])}` : text.reviewFixHelp}
+        {fixes.length === 1 && fixes[0] ? `${fixes[0].name} · ${fileIssue(fixes[0])}` : text.reviewFixHelp}
         {#if kinds.has("RAW") && sources.some((file) => file.tag === "RAW")}
           {message("next.ui.routes.personPage.the-dna-test-kit-can-still")}{/if}
       </span>

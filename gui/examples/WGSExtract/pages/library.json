@@ -563,6 +563,128 @@
               }
             },
             {
+              "id": "yleaf-tables-install",
+              "title": "actions.library.row.install",
+              "tooltip": "actions.library.yleaf-tables-install.tooltip",
+              "iconName": "download",
+              "textIcon": "⬇️",
+              "visibleWhen": [
+                {
+                  "placeholder": "row.id",
+                  "equals": "yleaf-tables"
+                },
+                {
+                  "placeholder": "row.status",
+                  "equals": "missing"
+                }
+              ],
+              "command": {
+                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+                "arguments": [
+                  "ref",
+                  "yleaf",
+                  "--install",
+                  "--ref",
+                  "{{ref_path}}"
+                ]
+              }
+            },
+            {
+              "id": "yleaf-tables-delete",
+              "title": "actions.library.row.delete",
+              "tooltip": "actions.library.yleaf-tables-delete.tooltip",
+              "role": "destructive",
+              "iconName": "delete",
+              "textIcon": "🗑️",
+              "confirm": {
+                "title": "actions.library.yleaf-tables-delete.confirm.title",
+                "message": "actions.library.yleaf-tables-delete.confirm.message",
+                "confirmButtonTitle": "actions.library.yleaf-tables-delete.confirm.confirmButtonTitle",
+                "cancelButtonTitle": "actions.library.yleaf-tables-delete.confirm.cancelButtonTitle"
+              },
+              "visibleWhen": [
+                {
+                  "placeholder": "row.id",
+                  "equals": "yleaf-tables"
+                },
+                {
+                  "placeholder": "row.status",
+                  "equals": "installed"
+                }
+              ],
+              "command": {
+                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+                "arguments": [
+                  "ref",
+                  "yleaf",
+                  "--delete",
+                  "--ref",
+                  "{{ref_path}}"
+                ]
+              }
+            },
+            {
+              "id": "haplogrep-trees-install",
+              "title": "actions.library.row.install",
+              "tooltip": "actions.library.haplogrep-trees-install.tooltip",
+              "iconName": "download",
+              "textIcon": "⬇️",
+              "visibleWhen": [
+                {
+                  "placeholder": "row.id",
+                  "equals": "haplogrep-trees"
+                },
+                {
+                  "placeholder": "row.status",
+                  "equals": "missing"
+                }
+              ],
+              "command": {
+                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+                "arguments": [
+                  "ref",
+                  "haplogrep",
+                  "--install",
+                  "--ref",
+                  "{{ref_path}}"
+                ]
+              }
+            },
+            {
+              "id": "haplogrep-trees-delete",
+              "title": "actions.library.row.delete",
+              "tooltip": "actions.library.haplogrep-trees-delete.tooltip",
+              "role": "destructive",
+              "iconName": "delete",
+              "textIcon": "🗑️",
+              "confirm": {
+                "title": "actions.library.haplogrep-trees-delete.confirm.title",
+                "message": "actions.library.haplogrep-trees-delete.confirm.message",
+                "confirmButtonTitle": "actions.library.haplogrep-trees-delete.confirm.confirmButtonTitle",
+                "cancelButtonTitle": "actions.library.haplogrep-trees-delete.confirm.cancelButtonTitle"
+              },
+              "visibleWhen": [
+                {
+                  "placeholder": "row.id",
+                  "equals": "haplogrep-trees"
+                },
+                {
+                  "placeholder": "row.status",
+                  "equals": "installed"
+                }
+              ],
+              "command": {
+                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+                "arguments": [
+                  "ref",
+                  "haplogrep",
+                  "--delete",
+                  "--ref",
+                  "{{ref_path}}"
+                ]
+              }
+            },
+            {
               "id": "ybrowse-install",
               "title": "actions.library.row.install",
               "tooltip": "actions.library.post-v063.ybrowse.tooltip",

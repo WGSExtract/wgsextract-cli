@@ -1,4 +1,4 @@
-import { ancestrySource, runFolder, supportsLineage } from "../guided/ancestry.ts";
+import { ancestrySource, supportsLineage } from "../guided/ancestry.ts";
 import { acceptsDna, dnaRequest, defaultDnaOptions } from "../guided/dna-test.ts";
 import { localPath } from "../guided/operations.ts";
 import { jobHref } from "../jobs/format.ts";
@@ -198,13 +198,6 @@ export function missingGenome(analysis: Analysis, { source }: AnalysisChoice, ch
   ) {
     return source.file.ref ?? undefined;
   }
-}
-
-export function analysisOutput(input: string, id: string, root?: string) {
-  const folder = root?.replace(/^%USERPROFILE%(?=$|[/\\])/i, "~");
-  if (!folder || !(localPath(folder) || /^~(?:[/\\]|$)/.test(folder))) return runFolder(input, id, "batch");
-  const slash = /^[a-z]:|^~\\/i.test(folder) ? "\\" : "/";
-  return `${folder.replace(/[/\\]+$/, "")}${slash}batch-${id}`;
 }
 
 // These fields affect transport, execution resources or where a result is saved, not the recipe.

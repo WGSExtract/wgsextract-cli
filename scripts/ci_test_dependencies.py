@@ -34,6 +34,7 @@ DOCS_TEST_TARGETS = (
     "tests/test_bump_version.py",
     "tests/test_update_site_release.py",
     "tests/test_release_notes.py",
+    "tests/test_resource_licences.py",
     "tests/test_build_mockup_previews.py",
     "tests/test_ci_changes.py",
     "tests/test_ci_landing.py",
@@ -55,6 +56,8 @@ GENERATED_DOCS = frozenset(
         "site_src/commands.md",
         "site_src/configuration.md",
         "site_src/reference.md",
+        # Source-of-truth licence register enforced offline by test_resource_licences.py.
+        "docs/standards/resource-licences.md",
     }
 )
 SITE_SOURCE_VALIDATORS = frozenset(
@@ -110,6 +113,7 @@ DOCS_TARGET_INPUTS = {
         "scripts/release_notes.py",
         "scripts/maintainer_git.py",
     ),
+    "tests/test_resource_licences.py": ("docs/standards/resource-licences.md",),
     "tests/test_build_mockup_previews.py": (
         "gui/mockups/**",
         "scripts/build_mockup_previews.py",

@@ -461,7 +461,7 @@
       <strong>{message("next.scan.imported", { count: String(total) })}</strong>
       <div class="scan-done-links">
         <a class="ui-button" data-kind="primary" data-size="small" href={routeHref("")}>{text.allPeople}</a>
-        {#if people.length === 1}
+        {#if people.length === 1 && people[0]}
           <a class="ui-button" data-size="small" href={personHref(people[0])}>{people[0].name}</a>
         {/if}
       </div>

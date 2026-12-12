@@ -555,5 +555,32 @@ def test_968_core_levels_keep_super_and_performance_workers(levels, big, total):
             ) == (3,) * 5
 
 
+def test_2642_split_pipeline_threads_respects_budget_and_caps():
+    from wgsextract_cli.core.resource_policy import (
+        bcftools_thread_args,
+        samtools_thread_args,
+        split_pipeline_threads,
+    )
+
+    assert split_pipeline_threads(1, (1, 3)) == (1, 1)
+    assert split_pipeline_threads(2, (1, 3)) == (1, 1)
+    assert split_pipeline_threads(4, (1, 3)) == (1, 3)
+    assert split_pipeline_threads(8, (1, 3)) == (2, 6)
+    assert split_pipeline_threads(16, (2, 1, 3), caps=(None, 2, None)) == (6, 2, 8)
+    assert split_pipeline_threads(12, (1, 2, 3), caps=(2, None, None)) == (2, 4, 6)
+    assert split_pipeline_threads(8, (2, 1, 1), caps=(None, 1, 1)) == (6, 1, 1)
+    assert split_pipeline_threads(16, (1, 1), caps=(2, 2)) == (2, 2)
+    # Upper-capped stages redistribute surplus before lower-bound stages drop.
+    assert split_pipeline_threads(8, (100, 1), caps=(2, None)) == (2, 6)
+    assert split_pipeline_threads(10, (100, 100, 1), caps=(2, 3, None)) == (2, 3, 5)
+    # Both bcftools --threads and samtools -@ request additional worker threads.
+    assert bcftools_thread_args(1) == []
+    assert bcftools_thread_args(2) == ["--threads", "1"]
+    assert bcftools_thread_args("4") == ["--threads", "3"]
+    assert samtools_thread_args(1) == []
+    assert samtools_thread_args(2) == ["-@", "1"]
+    assert samtools_thread_args("4") == ["-@", "3"]
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -7,7 +7,6 @@ import {
   ancestrySource,
   reportedPopulations,
   reportedYMarkerCount,
-  runFolder,
   supportsLineage,
 } from "../src/guided/ancestry.ts";
 import { ancestryColour } from "../src/guided/ancestry-colours.ts";
@@ -88,8 +87,8 @@ test("ancestry colours follow the reported region when two people's shares sort 
     7
   );
   const colours = (rows: typeof alex) => Object.fromEntries(rows.map(({ key }) => [key, ancestryColour(key)]));
-  assert.equal(alex[0].label, "european");
-  assert.equal(riley[0].label, "middle eastern");
+  assert.equal(alex[0]?.label, "european");
+  assert.equal(riley[0]?.label, "middle eastern");
   assert.deepEqual(colours(alex), colours(riley));
   assert.equal(new Set(Object.values(colours(alex))).size, 4);
   assert.equal(ancestryColour("ancestry_k7_new_component"), ancestryColour("ancestry_k12_new_component"));
@@ -144,7 +143,7 @@ test("#2349: the regional view lists named regions, not the reference file's ver
 test("#2355: every region of the reference panel has its own colour in both themes", () => {
   const tokens = readFileSync(fileURLToPath(new URL("../src/styles/v2-tokens.css", import.meta.url)), "utf8");
   const colours = readFileSync(fileURLToPath(new URL("../src/guided/ancestry-colours.ts", import.meta.url)), "utf8");
-  const keys = [...colours.matchAll(/"(ancestry_regions_[a-z0-9_]+)"/g)].map((m) => m[1]);
+  const keys = [...colours.matchAll(/"(ancestry_regions_[a-z0-9_]+)"/g)].flatMap((m) => (m[1] ? [m[1]] : []));
   assert.ok(keys.length >= 58, `expected the whole regions panel, got ${keys.length} regions`);
   assert.equal(new Set(keys).size, keys.length, "a region is listed twice");
 
@@ -191,7 +190,7 @@ test("#2355: the regional palette covers the reference panel's own table of regi
     const start = panel.indexOf(head);
     if (start < 0) continue;
     const body = panel.slice(start + head.length, panel.indexOf("\n)  # fmt: skip", start));
-    for (const row of body.matchAll(/\(\s*"([^"]+)",\s*"([A-Z]{3})",/g)) names.push(row[1]);
+    for (const row of body.matchAll(/\(\s*"([^"]+)",\s*"([A-Z]{3})",/g)) if (row[1]) names.push(row[1]);
   }
   assert.ok(names.length >= 37, `expected the panel table, got ${names.length} regions`);
   const missing = names.filter(
@@ -204,12 +203,6 @@ test("#2355: the regional palette covers the reference panel's own table of regi
       ) === "var(--v2-ancestry-unknown)"
   );
   assert.deepEqual(missing, [], `regions with no colour: ${missing.join(", ")}`);
-});
-
-test("guided results use distinct output directories even beside the same source", () => {
-  assert.equal(runFolder("/data/WGSEv6/reads.bam", "first"), "/data/WGSEv6/ancestry-first");
-  assert.equal(runFolder("/data/WGSEv6/reads.bam", "second"), "/data/WGSEv6/ancestry-second");
-  assert.equal(runFolder("C:\\genomes\\reads.bam", "first"), "C:\\genomes\\WGSEv6\\ancestry-first");
 });
 
 test("#1992: lineage only shows a valid marker count recorded for the displayed prediction", () => {

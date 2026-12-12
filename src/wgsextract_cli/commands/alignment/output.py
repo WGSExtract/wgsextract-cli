@@ -30,6 +30,10 @@ from wgsextract_cli.core.alignment.samtools_commands import (
 )
 from wgsextract_cli.core.atomic_output import atomic_output, atomic_outputs_enabled
 from wgsextract_cli.core.output_checks import record_alignment_output
+from wgsextract_cli.core.resource_policy import (
+    samtools_thread_args,
+    split_pipeline_threads,
+)
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.temp_directory import configured_temp_directory
 from wgsextract_cli.core.utils import (
@@ -68,15 +72,37 @@ def _sort_and_mark_stages(
     out_fmt = ["-O", "CRAM", "--reference", ref] if fmt == "CRAM" else ["-O", "BAM"]
     if fmt == "CRAM":
         out_fmt += output_profile_options(output_profile)
+    fixmate_t, raw_sort_t, markdup_t = split_pipeline_threads(
+        threads, (1, 2, 3), caps=(2, None, None)
+    )
     sort_threads, sort_mem = samtools_sort_resources(
-        threads, memory, input_bytes=input_bytes
+        str(raw_sort_t), memory, input_bytes=input_bytes
     )
     return [
-        ["samtools", "fixmate", "-m", "-u", "-", "-"],
-        ["samtools", "sort", "-@", sort_threads, "-m", sort_mem, "-u", "-T", tmp, "-"],
-        ["samtools", "markdup", "-@", threads, "-T", tmp, *out_fmt, "--write-index",
-         "-", indexed_output(out_path)],
-    ]  # fmt: skip
+        ["samtools", "fixmate", *samtools_thread_args(fixmate_t), "-m", "-u", "-", "-"],
+        [
+            "samtools",
+            "sort",
+            *samtools_thread_args(sort_threads),
+            "-m",
+            sort_mem,
+            "-u",
+            "-T",
+            tmp,
+            "-",
+        ],
+        [
+            "samtools",
+            "markdup",
+            *samtools_thread_args(markdup_t),
+            "-T",
+            tmp,
+            *out_fmt,
+            "--write-index",
+            "-",
+            indexed_output(out_path),
+        ],
+    ]
 
 
 def _index_output(path: str, threads: str = "1") -> None:
@@ -111,6 +137,7 @@ def run_streamed_alignment(
     discarded_fastq: Path | None = None,
     input_bytes: int | None = None,
     before_write: Callable[[], None] | None = None,
+    sort_total_threads: bool = False,
 ) -> None:
     """Run the aligner (after any upstream stages feeding it), mark duplicates
     (with duplicate_marker's choice, or not at all for long reads: None), sort,
@@ -194,6 +221,7 @@ def run_streamed_alignment(
                 sam_input=True,
                 write_index=True,
                 input_bytes=input_bytes,
+                total_threads=sort_total_threads,
             )
             if fmt == "CRAM":
                 sort += output_profile_options(output_profile)

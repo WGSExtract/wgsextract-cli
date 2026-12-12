@@ -67,7 +67,7 @@ export function chromosomeDepthScale(rows: readonly CoverageChromosome[]) {
     .sort((a, b) => a - b);
   const max = positive.at(-1) ?? 0;
   // Leave headroom above typical coverage, but don't let a few contigs set the scale.
-  const upperQuartile = positive.length >= 4 ? positive[Math.floor((positive.length - 1) * 0.75)] : max;
+  const upperQuartile = (positive.length >= 4 ? positive[Math.floor((positive.length - 1) * 0.75)] : undefined) ?? max;
   const ceiling = Math.min(max, 2 * upperQuartile);
   return {
     ceiling,

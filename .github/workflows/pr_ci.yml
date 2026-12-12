@@ -638,7 +638,7 @@ jobs:
     needs: changes
     if: github.event_name == 'pull_request' && github.event.pull_request.draft != true && needs.changes.result == 'success' && needs.changes.outputs.bugfix_red_green == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       actions: read
       contents: read

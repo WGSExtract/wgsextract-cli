@@ -160,18 +160,20 @@ test("summarizePerson tracks running progress, attention badges, quick fixes and
   };
 
   const rows = [ada, gordon, alex].map((person) => summarizePerson(person, context));
-  assert.equal(rows[0].statusTone, "needs_fix");
-  assert.equal(rows[0].statusLabel, "1 file needs a fix");
-  assert.equal(rows[0].quickFixCount, 1);
-  assert.equal(rows[0].needsAttention, true);
+  const [adaRow, gordonRow, alexRow] = rows;
+  assert.ok(adaRow && gordonRow && alexRow);
+  assert.equal(adaRow.statusTone, "needs_fix");
+  assert.equal(adaRow.statusLabel, "1 file needs a fix");
+  assert.equal(adaRow.quickFixCount, 1);
+  assert.equal(adaRow.needsAttention, true);
 
-  assert.equal(rows[1].running, true);
-  assert.equal(rows[1].statusTone, "being_made");
-  assert.equal(rows[1].work?.progress?.fraction, 0.42);
+  assert.equal(gordonRow.running, true);
+  assert.equal(gordonRow.statusTone, "being_made");
+  assert.equal(gordonRow.work?.progress?.fraction, 0.42);
 
-  assert.equal(rows[2].failedJob, true);
-  assert.equal(rows[2].needsAttention, true);
-  assert.equal(rows[2].statusTone, "failed");
+  assert.equal(alexRow.failedJob, true);
+  assert.equal(alexRow.needsAttention, true);
+  assert.equal(alexRow.statusTone, "failed");
 
   assert.deepEqual(
     filterPersonSummaries(rows, "attention", "").map(({ person }) => person.id),
@@ -644,9 +646,11 @@ test("explicit origin governs validation and stale indexes or uncompressed lab F
   assert.equal(fileIssue(staleIndexOriginal), "Index is older than file");
   const stalePlan = repairPlan([{ id: "p1", name: "Tester", files: [staleIndexOriginal] }], [], () => undefined);
   assert.equal(stalePlan.items.length, 1);
-  assert.equal(stalePlan.items[0].eligibility.kind, "eligible");
-  if (stalePlan.items[0].eligibility.kind === "eligible") {
-    assert.equal(stalePlan.items[0].eligibility.op, "reads/index");
+  const [staleItem] = stalePlan.items;
+  assert.ok(staleItem);
+  assert.equal(staleItem.eligibility.kind, "eligible");
+  if (staleItem.eligibility.kind === "eligible") {
+    assert.equal(staleItem.eligibility.op, "reads/index");
   }
 
   const plainFastqOriginal = makeFile({

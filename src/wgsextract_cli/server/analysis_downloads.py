@@ -27,6 +27,15 @@ REVIEWABLE_ANALYSIS_OPS = frozenset(
 )
 
 
+def _split_trees(raw: object, default: str) -> list[str]:
+    if raw is None:
+        return [default]
+    if not isinstance(raw, str):
+        return []
+    ids = list(dict.fromkeys(part.strip() for part in raw.split(",") if part.strip()))
+    return ids or [default]
+
+
 def can_review(op: str, values: dict[str, object]) -> bool:
     if op == "ancestry/admixture":
         return True
@@ -41,16 +50,18 @@ def can_review(op: str, values: dict[str, object]) -> bool:
     if op == "lineage/mt":
         from wgsextract_cli.core import haplogrep_trees
 
-        tree = values.get("tree")
-        return tree is None or (
-            isinstance(tree, str) and tree in haplogrep_trees.TREE_IDS
+        tree_ids = _split_trees(values.get("tree"), haplogrep_trees.DEFAULT_TREE)
+        return bool(tree_ids) and all(
+            tid in haplogrep_trees.TREE_IDS for tid in tree_ids
         )
     if op == "lineage/y":
         from wgsextract_cli.ydna.yleaf_native import trees
 
-        tree = values.get("tree")
-        return values.get("tree_file") is None and (
-            tree is None or (isinstance(tree, str) and tree in trees.MANIFEST["trees"])
+        tree_ids = _split_trees(values.get("tree"), trees.DEFAULT_TREE)
+        return (
+            values.get("tree_file") is None
+            and bool(tree_ids)
+            and all(tid in trees.MANIFEST["trees"] for tid in tree_ids)
         )
     return False
 
@@ -103,14 +114,20 @@ def _yleaf_assets(params: LineageYParams) -> list["TreeDownloadAsset"]:
         fasta_index_build,
         resolve_reference_library,
     )
+    from wgsextract_cli.core.ref_library.resolver import library_roots
     from wgsextract_cli.ydna.yleaf_native import trees
 
     params = with_config_defaults(params)
     if params.tree_file is not None:
         return []
-    tree = params.tree or trees.DEFAULT_TREE
-    if tree not in trees.MANIFEST["trees"]:
+    tree_ids = _split_trees(params.tree, trees.DEFAULT_TREE)
+    if not tree_ids or any(tid not in trees.MANIFEST["trees"] for tid in tree_ids):
         return []
+    if trees.DEFAULT_TREE in tree_ids and tree_ids[0] != trees.DEFAULT_TREE:
+        tree_ids = [
+            trees.DEFAULT_TREE,
+            *[tid for tid in tree_ids if tid != trees.DEFAULT_TREE],
+        ]
     build = canonical_build(params.build)
     if build not in trees.BUILDS and params.input is not None:
         build = canonical_build(input_header_build(Path(params.input)))
@@ -120,15 +137,20 @@ def _yleaf_assets(params: LineageYParams) -> list["TreeDownloadAsset"]:
             build = canonical_build(
                 fasta_index_build(ref_path) or build_from_path(ref_path.name)
             )
-    library = Path(resolve_reference_library())
+    roots = library_roots(params.ref)
+    library = Path(roots.root or resolve_reference_library())
     # An unknown build discloses every build's archive, as the runner may
     # fall back to the reference library's build.
-    return trees.tree_download_assets(
-        tree,
-        build if build in trees.BUILDS else None,
-        library,
-        use_panel=params.pos_file is None,
-    )
+    seen: dict[str, TreeDownloadAsset] = {}
+    for idx, tid in enumerate(tree_ids):
+        for asset in trees.tree_download_assets(
+            tid,
+            build if build in trees.BUILDS else None,
+            library,
+            use_panel=(idx > 0 or params.pos_file is None),
+        ):
+            seen.setdefault(asset.url, asset)
+    return list(seen.values())
 
 
 def _yleaf_files(params: LineageYParams) -> list[tuple[str, Path]]:
@@ -140,11 +162,12 @@ def _mt_files(params: LineageMtParams) -> list[tuple[str, Path]]:
 
     params = with_config_defaults(params)
     library = haplogrep_trees.reference_library_for(params.ref)
-    tree = haplogrep_trees.tree_location(
-        params.tree or haplogrep_trees.DEFAULT_TREE, library
-    )
-    meta = haplogrep_trees.MANIFEST["trees"][tree.id]
-    return [(meta["url"], haplogrep_trees.tree_archive_path(tree))]
+    files: list[tuple[str, Path]] = []
+    for tid in _split_trees(params.tree, haplogrep_trees.DEFAULT_TREE):
+        tree = haplogrep_trees.tree_location(tid, library)
+        meta = haplogrep_trees.MANIFEST["trees"][tree.id]
+        files.append((meta["url"], haplogrep_trees.tree_archive_path(tree)))
+    return files
 
 
 def _ancestry_reference_files(
@@ -240,9 +263,14 @@ def analysis_transfer_size(
         from wgsextract_cli.core import haplogrep_trees
 
         params = with_config_defaults(params)
-        tree_id = params.tree or haplogrep_trees.DEFAULT_TREE
-        size = haplogrep_trees.MANIFEST["trees"].get(tree_id, {}).get("size")
-        return size if type(size) is int and size > 0 else None
+        tree_ids = _split_trees(params.tree, haplogrep_trees.DEFAULT_TREE)
+        total = 0
+        for tree_id in tree_ids:
+            size = haplogrep_trees.MANIFEST["trees"].get(tree_id, {}).get("size")
+            if type(size) is not int or size <= 0:
+                return None
+            total += size
+        return total or None
     if isinstance(params, LineageYParams):
         known: dict[str, int] = {
             asset.url: asset.size
@@ -298,10 +326,12 @@ def analysis_licences(params: Params) -> list[str]:
         from wgsextract_cli.core import haplogrep_trees
 
         params = with_config_defaults(params)
-        tree_id = params.tree or haplogrep_trees.DEFAULT_TREE
-        entry = haplogrep_trees.MANIFEST["trees"].get(tree_id, {})
-        licence = entry.get("license")
-        return [str(licence)] if licence else ["licence: see source"]
+        licences: list[str] = []
+        for tree_id in _split_trees(params.tree, haplogrep_trees.DEFAULT_TREE):
+            entry = haplogrep_trees.MANIFEST["trees"].get(tree_id, {})
+            licence = entry.get("license")
+            licences.append(str(licence) if licence else "licence: see source")
+        return list(dict.fromkeys(licences)) or ["licence: see source"]
     if isinstance(params, LineageYParams):
         return list(
             dict.fromkeys(

@@ -130,6 +130,9 @@ def _call(
         return None
     n_alt = sum(a == str(k) for a in alleles) if k else 0
     depth = sum(c for c in map(_int, ad.split(",")) if c) or _int(dp) or typical
+    if 0 < n_alt < len(alleles):
+        # Keep both allele counts >= 1 so a DP=1 het is not emitted as 0/0:0,0.
+        depth = max(depth, len(alleles))
     return depth * (len(alleles) - n_alt) // len(alleles), depth * n_alt // len(alleles)
 
 

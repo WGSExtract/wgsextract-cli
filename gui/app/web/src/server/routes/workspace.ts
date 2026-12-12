@@ -1,9 +1,8 @@
 import type { IncomingMessage } from "node:http";
-import type { RunProcess } from "../../../../shared/types.js";
-import { HttpError } from "../errors.js";
+import { errorMessage, HttpError } from "../errors.js";
 import { streamNDJSON } from "../ndjson.js";
 import { optionalString, requestObject, requiredString } from "../request-bodies.js";
-import { systemOpener } from "../result-paths.js";
+import { launchExternalProcess, systemOpener, type LaunchExternalProcess } from "../system-browser.js";
 import { computeStorageSummary } from "../storage-usage.js";
 import { assertCurrentUsersWorkspace, workspaceMoveRevision } from "../users-workspace.js";
 import { withWorkspaceMove, withWorkspaceUse } from "../workspace-activity.js";
@@ -33,7 +32,7 @@ export function withCurrentWorkspace<T>(context: RequestHandlerContext, run: () 
 export function workspaceRoutes(context: RequestHandlerContext): PostRoutes {
     return {
         "/api/open-bundle-workspace": jsonRoute(context, async () => {
-            await openPath(context.bundleRoot, context.runProcess);
+            await openPath(context.bundleRoot, context.launchExternalProcess);
             return { ok: true };
         }),
         "/api/storage/summary": jsonRoute(context, async () => computeStorageSummary(context.manifest, context.bundleRoot)),
@@ -74,7 +73,18 @@ export function workspaceRoutes(context: RequestHandlerContext): PostRoutes {
     };
 }
 
-async function openPath(filePath: string, runProcess: RunProcess) {
-    const result = await runProcess(systemOpener(), [filePath], { cwd: filePath, env: process.env, showWindow: true });
-    if (result.exitCode !== 0 && process.platform !== "win32") throw new HttpError(500, "Could not open the bundle workspace.");
+async function openPath(filePath: string, launchExternal: LaunchExternalProcess = launchExternalProcess) {
+    try {
+        await launchExternal(systemOpener(), [filePath], {
+            cwd: filePath,
+            env: process.env,
+            explorer: process.platform === "win32",
+            showWindow: true,
+            failureMessage: () => "Could not open the bundle workspace.",
+        });
+    }
+    catch (error) {
+        if (error instanceof HttpError) throw error;
+        throw new HttpError(500, errorMessage(error) || "Could not open the bundle workspace.");
+    }
 }

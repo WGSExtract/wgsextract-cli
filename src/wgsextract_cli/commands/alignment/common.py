@@ -60,6 +60,8 @@ class AlignJob:
     input_ref: str | None = None
     outdir: str | None = None
     threads: int | None = None
+    alignment_threads: int | None = None
+    sort_threads: int | None = None
     memory: str | None = None
     memory_explicit: bool = False
     platform: str | None = None

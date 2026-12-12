@@ -4,19 +4,34 @@ import subprocess
 
 import pytest
 
+from tests.fakes.in_process_cli import install_spawn_hooks
 from tests.smoke_utils import (
     check_tool,
     ensure_fake_data,
-    run_cli,
     verify_bam,
     verify_vcf,
 )
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import run_cli_in_process
 
-pytestmark = pytest.mark.shared_fake_data
+pytestmark = [
+    pytest.mark.shared_fake_data,
+    pytest.mark.usefixtures("reuse_tool_versions"),
+]
 
 # Base directory for the CLI project
 CLI_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 FAKE_DIR = os.path.join(CLI_ROOT, "out/fake_30x")
+
+
+def run_cli(args: list[str], env: dict[str, str] | None = None) -> tuple[int, str, str]:
+    merged_env = {**os.environ, **env} if env else None
+    return run_cli_in_process(args, env=merged_env)
+
+
+@pytest.fixture(autouse=True)
+def _cache_bwa_index(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_spawn_hooks(monkeypatch, cache_bwa_index=True)
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -204,19 +219,16 @@ class TestMixedNamingSmoke:
     @pytest.mark.skipif(not check_tool("samtools"), reason="samtools missing")
     def test_mixed_chrom_naming_handling(self, tmp_path):
         outdir = str(tmp_path)
-        # Create a BAM with '1' instead of 'chr1'
+        # Create a BAM with '1' instead of 'chr1' covering the extracted region.
         alt_bam = os.path.join(outdir, "alt_naming.bam")
-        header = os.path.join(outdir, "header.sam")
-        with open(header, "w", encoding="utf-8") as f:
-            f.write("@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:1\tLN:1000000\n")
-
-        subprocess.run(
-            ["samtools", "view", "-H", os.path.join(FAKE_DIR, "fake.bam")],
-            stdout=open(os.path.join(outdir, "orig_h.sam"), "w", encoding="utf-8"),
-        )
-        # Replace chr1 with 1 in original BAM (this is a simplified mock of the scenario)
         sam = subprocess.run(
-            ["samtools", "view", "-h", os.path.join(FAKE_DIR, "fake.bam")],
+            [
+                "samtools",
+                "view",
+                "-h",
+                os.path.join(FAKE_DIR, "fake.bam"),
+                "chr1:1-10000",
+            ],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -229,7 +241,7 @@ class TestMixedNamingSmoke:
             encoding="utf-8",
             check=True,
         )
-        subprocess.run(["samtools", "index", alt_bam])
+        subprocess.run(["samtools", "index", alt_bam], check=True)
 
         # Test if extract handles the mismatch (it should normalize)
         rc, stdout, stderr = run_cli(

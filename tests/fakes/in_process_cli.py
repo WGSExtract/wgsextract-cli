@@ -10,12 +10,15 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import logging
 import os
 import shutil
 import signal
 import subprocess
 import sys
+import threading
+import traceback
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
@@ -527,10 +530,200 @@ def _try_cached_minimap2_index(
     return _empty_completed(command, stdout=stdout, stderr=stderr, text=text)
 
 
+def _try_in_process_chunk_groups(
+    command: list[str],
+    *,
+    stdin: Any,
+    stderr: Any,
+    env: Mapping[str, str] | None,
+    cwd: str | os.PathLike[str] | None,
+) -> Any | None:
+    """Run ``python -m wgsextract_cli.core.alignment._chunk_groups`` on a worker thread.
+
+    Duplicates ``stdin``'s OS file descriptor before returning so the caller
+    (``run_pipeline``) can safely close the upstream pipe handle immediately.
+    Falls back to a real subprocess if ``stdin`` has no real file descriptor or
+    ``cwd`` differs from the current working directory.
+    """
+    if (
+        len(command) != 9
+        or command[1:3] != ["-m", "wgsextract_cli.core.alignment._chunk_groups"]
+        or not _matches_executable(command[0], _REAL_PYTHON, env)
+    ):
+        return None
+    if cwd is not None and Path(cwd).resolve() != Path.cwd().resolve():
+        return None
+    if stdin is None or isinstance(stdin, int):
+        return None
+    fileno = getattr(stdin, "fileno", None)
+    if not callable(fileno):
+        return None
+    try:
+        duped_fd = os.dup(int(fileno()))
+    except (OSError, ValueError, io.UnsupportedOperation):
+        return None
+
+    manifest = Path(command[3])
+    reference = command[4]
+    fmt = command[5]
+    try:
+        format_options = json.loads(command[6])
+        threads = int(command[7])
+        number = int(command[8])
+    except (ValueError, TypeError):
+        os.close(duped_fd)
+        return None
+
+    err_fd: int | None = None
+    if stderr is not None and not isinstance(stderr, int):
+        err_fileno = getattr(stderr, "fileno", None)
+        if callable(err_fileno):
+            with suppress(OSError, ValueError, io.UnsupportedOperation):
+                err_fd = os.dup(int(err_fileno()))
+
+    return _ChunkGroupsThreadProcess(
+        command,
+        duped_fd,
+        err_fd,
+        manifest,
+        number,
+        reference,
+        fmt,
+        format_options,
+        threads,
+    )
+
+
+class _ChunkGroupsThreadProcess:
+    """Popen-compatible handle running ``split_groups`` in a background thread."""
+
+    def __init__(
+        self,
+        args: list[str],
+        in_fd: int,
+        err_fd: int | None,
+        manifest: Path,
+        number: int,
+        reference: str,
+        fmt: str,
+        format_options: list[str],
+        threads: int,
+    ) -> None:
+        self.args = args
+        # Non-existent positive 32-bit PID: psutil.Process raises NoSuchProcess
+        # (not ValueError) and os.getpgid raises ProcessLookupError (never pgid 0).
+        self.pid = 0x7FFFFFFF
+        self.returncode: int | None = None
+        self.stdin: Any = None
+        self.stdout: Any = None
+        self.stderr: Any = None
+        self._done = threading.Event()
+        self._cancel = threading.Event()
+        self._terminated_code: int | None = None
+        self._in_fd: int | None = in_fd
+        self._err_fd: int | None = err_fd
+        self._lock = threading.Lock()
+        self._thread = threading.Thread(
+            target=self._run,
+            args=(manifest, number, reference, fmt, format_options, threads),
+            name=f"in-process-chunk-groups-{number}",
+            daemon=True,
+        )
+        self._thread.start()
+
+    def _run(
+        self,
+        manifest: Path,
+        number: int,
+        reference: str,
+        fmt: str,
+        format_options: list[str],
+        threads: int,
+    ) -> None:
+        from wgsextract_cli.core.alignment._chunk_groups import (
+            SplitCancelled,
+            split_groups,
+        )
+
+        code = 0
+        err_text = ""
+        in_fd = self._in_fd
+        self._in_fd = None
+        try:
+            assert in_fd is not None
+            with os.fdopen(in_fd, "rb") as stream:
+                split_groups(
+                    manifest,
+                    number,
+                    reference,
+                    fmt,
+                    format_options,
+                    threads,
+                    source_stream=stream,
+                    cancel_event=self._cancel,
+                )
+        except SplitCancelled:
+            code = -signal.SIGTERM
+        except BaseException:
+            if not self._cancel.is_set():
+                code = 1
+                err_text = traceback.format_exc()
+        finally:
+            if err_text and self._err_fd is not None:
+                with suppress(OSError):
+                    os.write(self._err_fd, err_text.encode("utf-8", errors="replace"))
+            if self._err_fd is not None:
+                fd = self._err_fd
+                self._err_fd = None
+                with suppress(OSError):
+                    os.close(fd)
+            with self._lock:
+                if self.returncode is None:
+                    if self._cancel.is_set() and self._terminated_code is not None:
+                        self.returncode = self._terminated_code
+                    else:
+                        self.returncode = code
+            self._done.set()
+
+    def poll(self) -> int | None:
+        return self.returncode
+
+    def _internal_poll(self, *_args: Any, **_kwargs: Any) -> int | None:
+        return self.returncode
+
+    def wait(self, timeout: float | None = None) -> int:
+        if not self._done.wait(timeout=timeout):
+            raise subprocess.TimeoutExpired(self.args, timeout or 0.0)
+        self._thread.join()
+        assert self.returncode is not None
+        return self.returncode
+
+    def communicate(
+        self, input: Any = None, timeout: float | None = None
+    ) -> tuple[Any, Any]:
+        del input
+        self.wait(timeout=timeout)
+        return None, None
+
+    def terminate(self) -> None:
+        with self._lock:
+            if self.returncode is None and self._terminated_code is None:
+                self._terminated_code = -signal.SIGTERM
+        self._cancel.set()
+
+    def kill(self) -> None:
+        sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
+        with self._lock:
+            if self.returncode is None:
+                self._terminated_code = -sigkill
+        self._cancel.set()
+
+
 def install_spawn_hooks(
     monkeypatch: pytest.MonkeyPatch,
     *,
     in_process_cli: bool = False,
+    in_process_chunk_groups: bool = False,
     fail: Sequence[str] = (),
     noop: bool = False,
     cache_bwa_index: bool = False,
@@ -572,6 +765,17 @@ def install_spawn_hooks(
                 noop=noop,
             )
 
+        if in_process_chunk_groups:
+            thread_proc = _try_in_process_chunk_groups(
+                cmd,
+                stdin=kwargs.get("stdin"),
+                stderr=kwargs.get("stderr"),
+                env=env,
+                cwd=cwd,
+            )
+            if thread_proc is not None:
+                return thread_proc
+
         if real_bwa is not None and cmd and _matches_executable(cmd[0], real_bwa, env):
             cached = _try_cached_bwa_index(
                 cmd,
@@ -607,6 +811,7 @@ def install_spawn_hooks(
 def spawn_hooks_context(
     *,
     in_process_cli: bool = False,
+    in_process_chunk_groups: bool = False,
     fail: Sequence[str] = (),
     noop: bool = False,
     cache_bwa_index: bool = False,
@@ -618,6 +823,7 @@ def spawn_hooks_context(
         install_spawn_hooks(
             mp,
             in_process_cli=in_process_cli,
+            in_process_chunk_groups=in_process_chunk_groups,
             fail=fail,
             noop=noop,
             cache_bwa_index=cache_bwa_index,

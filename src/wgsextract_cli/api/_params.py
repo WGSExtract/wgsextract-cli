@@ -416,6 +416,45 @@ def param_fields(cls: type[Params]) -> tuple[ParamField, ...]:
     return result
 
 
+def output_directory_inputs(cls: type[Params], values: Mapping[str, Any]) -> list[Any]:
+    """Input path values that determine a command's default output folder."""
+    from wgsextract_cli.core.output_location import BESIDE_INPUT_COMMANDS
+
+    if cls.COMMAND == "vcf compare":
+        from .vcf_specs.compare import local_path
+
+        entries = values.get("callset") or ()
+        return (
+            [local_path(entries[0].partition("=")[2])]
+            if entries and "=" in entries[0]
+            else []
+        )
+    if (
+        cls.COMMAND in BESIDE_INPUT_COMMANDS
+        or cls.SAVES_IN_WORKING_FOLDER
+        or (cls.COMMAND == "analyze comprehensive" and values.get("batch"))
+    ):
+        return []
+    return [
+        values.get(item.name)
+        for item in param_fields(cls)
+        if item.name
+        in {"input", "inputs", "r1", "r2", "vcf_input", "vcf_inputs", "proband"}
+        and item.spec.path
+        and not item.spec.writes
+        and not (
+            cls.COMMAND == "vcf trio"
+            and bool(values.get("proband"))
+            and item.name in {"input", "vcf_input"}
+        )
+        and not (
+            item.name == "input"
+            and cls.VCF_INPUT_OVERRIDES_INPUT
+            and bool(values.get("vcf_input"))
+        )
+    ]
+
+
 def output_directory_default(
     cls: type[Params], values: Mapping[str, Any]
 ) -> str | None:
@@ -425,7 +464,6 @@ def output_directory_default(
     API fields exist, so output inference must not validate those fields.
     """
     from wgsextract_cli.core.config import output_directory
-    from wgsextract_cli.core.output_location import BESIDE_INPUT_COMMANDS
 
     if (
         cls.COMMAND == "info"
@@ -434,38 +472,7 @@ def output_directory_default(
         and not values.get("table_format")
     ):
         return None
-    if cls.COMMAND == "vcf compare":
-        from .vcf_specs.compare import local_path
-
-        entries = values.get("callset") or ()
-        return output_directory(
-            [local_path(entries[0].partition("=")[2])]
-            if entries and "=" in entries[0]
-            else []
-        )
-    inputs = (
-        []
-        if cls.COMMAND in BESIDE_INPUT_COMMANDS or cls.SAVES_IN_WORKING_FOLDER
-        else [
-            values.get(item.name)
-            for item in param_fields(cls)
-            if item.name
-            in {"input", "inputs", "r1", "r2", "vcf_input", "vcf_inputs", "proband"}
-            and item.spec.path
-            and not item.spec.writes
-            and not (
-                cls.COMMAND == "vcf trio"
-                and values.get("proband") is not None
-                and item.name in {"input", "vcf_input"}
-            )
-            and not (
-                item.name == "input"
-                and cls.VCF_INPUT_OVERRIDES_INPUT
-                and values.get("vcf_input") is not None
-            )
-        ]
-    )
-    return output_directory(inputs)
+    return output_directory(output_directory_inputs(cls, values))
 
 
 def with_config_defaults(

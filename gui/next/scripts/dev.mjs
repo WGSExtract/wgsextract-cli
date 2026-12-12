@@ -25,6 +25,7 @@ const { values } = parseArgs({
     "library-edits": { type: "boolean" },
     "cache-dir": { type: "string" },
     "warm-cache": { type: "boolean" },
+    "warm-app": { type: "boolean" },
   },
 });
 const cacheDir = values["cache-dir"] ? path.resolve(root, values["cache-dir"]) : undefined;
@@ -47,7 +48,7 @@ const guideOps = new Set([
 ]);
 if (!["mock", "real"].includes(values.api)) throw new Error("--api must be mock or real");
 if (values["warm-cache"] && values.api !== "mock") throw new Error("--warm-cache requires mock mode");
-for (const option of ["mock-guided", "mock-tool-jobs"]) {
+for (const option of ["mock-guided", "mock-tool-jobs", "warm-app"]) {
   if (values[option] && (values.api !== "mock" || values.host !== "127.0.0.1")) {
     throw new Error(`--${option} requires a loopback mock preview`);
   }
@@ -244,6 +245,12 @@ try {
     },
   });
   await vite.listen();
+  if (values["warm-app"]) {
+    // Finish the cold app crawl before the test starts its navigation deadline.
+    const client = vite.environments.client;
+    await client.transformRequest("/src/main.ts");
+    await client.waitForRequestsIdle();
+  }
   const address = vite.httpServer?.address();
   if (address && typeof address === "object") boundPort = address.port;
   if (!stopping) {

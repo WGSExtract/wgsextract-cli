@@ -20,6 +20,7 @@ import pytest
 
 from tests import htslib_helpers
 from tests.disk_volumes import GIB, Volumes
+from tests.fakes.fast_collate import install_fast_samtools_collate
 from tests.fat_volume import exfat_volume as exfat_volume
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from tests.prepared_data import cacheable_tool, copy_prepared, prepared_files
@@ -37,6 +38,11 @@ from wgsextract_cli.core.utils import WGSExtractError, popen, run_command
 from wgsextract_cli.main import main
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@pytest.fixture(autouse=True)
+def _fast_collate(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_fast_samtools_collate(monkeypatch)
 
 
 @cache

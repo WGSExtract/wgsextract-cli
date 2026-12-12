@@ -50,7 +50,7 @@ AADR research panels can also be exported as PLINK/EIGENSTRAT files. Their allel
 ### Exome sequencing
 Targets protein-coding regions. Useful for many clinical questions, but it skips most non-coding and structural context.
 
-An exome can be powerful when the question is mainly about protein-coding variants, but it is not a replacement for WGS. It often has uneven capture coverage, does not represent every exon equally, and usually provides much less information for ancestry, mitochondrial, Y-DNA, non-coding, and structural workflows.
+An exome works well when the question is mainly about protein-coding variants, though it does not replace WGS. It often has uneven capture coverage, does not represent every exon equally, and usually provides much less information for ancestry, mitochondrial, Y-DNA, non-coding, and structural workflows.
 
 {{ tag: coding focus }}
 :::
@@ -80,7 +80,7 @@ Keep the primary file and its sidecars together. A BAM without its `.bai` index 
 {{ node-text: VCF / BCF|Variant calls: positions where the sample differs from the reference. }}
 :::
 ::: node
-{{ node-text: Reports / kits|Microarray / SNP chip simulations, haplogroups, annotations, extracts, and filtered outputs. }}
+{{ node-text: Reports / microarrays|Microarray / SNP chip simulations, haplogroups, annotations, extracts, and filtered outputs. }}
 :::
 :::
 :::
@@ -96,7 +96,7 @@ Coverage has both depth and breadth. Depth asks how many reads cover positions t
 
 Quality also depends on mapping, duplicates, base quality, read length, platform, and reference build. Low-quality reads can create false positives; overly strict filtering can hide real variants. That is why region-limited tests and careful inspection matter before launching whole-genome jobs.
 
-Low-pass consumer genomes (often under 5x) are a special case: most heterozygous sites have too few reads to see both alleles, so providers impute genotypes from population panels. WGS Extract warns before genotyping such files, and when a microarray kit comes out far more homozygous than the 70-80% a directly sequenced genome gives.
+Low-pass consumer genomes (often under 5x) are a special case: most heterozygous sites have too few reads to see both alleles, so providers impute genotypes from population panels. WGS Extract warns before genotyping such files, and when a microarray file comes out far more homozygous than the 70-80% a directly sequenced genome gives.
 :::
 
 ::: guide-panel
@@ -148,17 +148,17 @@ If you receive a BAM, CRAM, or VCF from a lab, save any metadata that identifies
 
 ::: grid three
 ::: card
-### hg19 / GRCh37
-Older but still common in genealogy tools, legacy annotations, and many older consumer datasets.
+### Build 37 (GRCh37 and hg19)
+Older major build, still common in genealogy tools, legacy annotations, and consumer microarray coordinates.
 
-Some third-party tools and older SNP chip coordinates still expect hg19/GRCh37. That does not mean it is always better; it means you must match the expected coordinate system.
+GRCh37 and UCSC hg19 share autosomal coordinates but differ in chromosome naming and mitochondrial sequence (rCRS versus Yoruba). Some third-party tools and older SNP chip layouts still expect build 37 coordinates; match the exact reference model your downstream tool expects.
 :::
 
 ::: card
-### hg38 / GRCh38
-Modern mainstream reference for many current short-read WGS pipelines and annotation resources.
+### Build 38 (GRCh38 and hg38)
+Current mainstream major build for most short-read WGS pipelines and annotation resources.
 
-Many current callers, annotation datasets, and public resources support hg38 well. If you are starting a new short-read workflow, this is often the practical default unless a downstream service requires another build.
+GRCh38 and UCSC hg38 differ in naming and accessory contigs, so record the exact model (such as `hs38` or `hs38DH`). If you are starting a new short-read workflow, build 38 is usually the practical default unless a downstream service requires another build.
 :::
 
 ::: card
@@ -181,7 +181,7 @@ WGS Extract's microarray projection supports one exact CHM13v2 analysis referenc
 ::: wrap
 ::: section-head
 ## What WGS can be used for
-WGS is powerful, but it is not magic. Results depend on data quality, tool choice, reference build, ancestry representation in databases, and careful interpretation.
+WGS covers far more of the genome than a microarray, though it still has limits. Results depend on data quality, tool choice, reference build, ancestry representation in databases, and careful interpretation.
 :::
 
 The practical value of WGS is that one dataset can serve many goals. You can create microarray / SNP chip-style files for services that require them, extract smaller mitochondrial or Y-DNA datasets, call variants, annotate candidate genes, or convert storage formats. The same flexibility also creates responsibility: each derived output should keep enough metadata to explain where it came from.

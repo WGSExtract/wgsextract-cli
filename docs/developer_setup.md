@@ -670,6 +670,13 @@ original afterwards, so run it in a worktree where nothing else is running.
 
 `pixi run test-smells --check` fails on private-internal patches or whole-argv asserts on added or changed lines under `tests/`, compared with the merge base with `origin/main`. Without `--check` it only reports findings. PR lint runs in blocking mode on the PR's changes; it ignores untouched files and existing findings on untouched lines.
 
+### Local parser fuzzing and paired benchmarks
+
+Two standalone helpers live under `scripts/` for local, on-demand checks only (never collected by pytest or run in PR CI):
+
+- `python scripts/fuzz_parsers.py --iterations 1000 --seed 1` runs seeded random, bit-flip, truncation, and splice mutations against the custom dFASTA, microarray, BGZF/header, HTTP framing, and My Genomes catalog parsers, reporting unexpected crashes, timeouts, or memory spikes with a hex reproducer.
+- `python scripts/bench_pair.py --cmd-a "..." --cmd-b "..." --rounds 2` (or `--ref-a`/`--ref-b` or `--worktree-a`/`--worktree-b` with `--cmd`, plus optional `--lease` for `agent-coord run`) runs paired ABBA side-by-side timings and prints per-run times, paired ratios, medians, min/max, and speedup as a Markdown table.
+
 ## Make a change with an AI agent
 
 Coding agents follow [AGENTS.md](../AGENTS.md).

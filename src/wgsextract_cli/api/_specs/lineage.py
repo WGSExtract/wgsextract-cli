@@ -69,10 +69,9 @@ class LineageMtParams(DownloadParams):
     outdir: Path | None = outdir_param()
     tree: str | None = param(
         None,
-        help=f"Haplogrep 3 tree (default: config haplogrep_tree, else {DEFAULT_TREE}"
-        ", PhyloTree 17 Forensic Update). phylotree-rcrs is PhyloTree 17; "
+        help=f"Haplogrep 3 tree or comma-separated trees (default: config haplogrep_tree, "
+        f"else {DEFAULT_TREE}, PhyloTree 17 Forensic Update). Choices: {', '.join(TREE_IDS)}. "
         "mitotree-rcrs is FamilyTreeDNA Mitotree (non-commercial use only).",
-        choices=TREE_IDS,
         config_key="haplogrep_tree",
     )
     contamination: bool = param(
@@ -118,9 +117,9 @@ class LineageYParams(DownloadParams):
     build: str | None = _build_param()
     tree: str | None = param(
         None,
-        help="Haplogroup tree: yfull (the pinned YFull YTree release), yfull_v10 "
-        "(YFull 10.01), ftdna, isogg, or a config.toml [y_trees.<id>] tree "
-        "(default: config y_tree, else yfull).",
+        help="Haplogroup tree or comma-separated trees, called in one run: yfull "
+        "(the pinned YFull YTree release), ftdna, isogg, or a config.toml "
+        "[y_trees.<id>] tree (default: config y_tree, else yfull).",
         config_key="y_tree",
         exclusive="tree",
     )

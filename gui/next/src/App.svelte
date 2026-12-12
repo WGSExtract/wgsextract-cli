@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
-  import { resolveWorkspaceDisplayPath } from "../../app/shared/workspace-paths.ts";
   import BatchSheet from "./batch/BatchSheet.svelte";
   import { analyses, currentAnalysisSource } from "./batch/analyses.ts";
   import { eligibleItems } from "./batch/plan.ts";
@@ -177,6 +176,8 @@
   );
   // Props from the route alone, so library and job refreshes don't rerun the lesson's focus restoration (#2381).
   const learnRoute = $derived(learnLocation(route));
+  // Primitive job id barrier so unrelated resolveAppRoute object churn doesn't reset JobResult's fetch effect.
+  const activeJobId = $derived(resolved.jobId);
   const conversionWatchers = new SvelteMap<string, () => void>();
   const refreshedFor = new SvelteSet<string>();
 
@@ -694,10 +695,10 @@
         </StateEmpty>
       {:else if resolved.jobResolving}
         <StateLoading label={text.loading} />
-      {:else if resolved.jobId}
-        {#key resolved.jobId}
+      {:else if activeJobId}
+        {#key activeJobId}
           <JobResult
-            id={resolved.jobId}
+            id={activeJobId}
             api={jobsApi}
             store={jobs}
             {people}
@@ -859,11 +860,6 @@
               {batch}
               openViewer={installed && !remote ? openViewer : undefined}
               confirmAnalysis={installed && canEdit ? batchReview.open : undefined}
-              outputRoot={desktopSettings &&
-                resolveWorkspaceDisplayPath(desktopSettings.values?.output_directory || "", {
-                  users: desktopSettings.workspace,
-                  bundle: desktopSettings.bundleWorkspace,
-                })}
               unlist={canEdit ? unlist : undefined}
               restore={canEdit ? (file: GenomeFile) => openEditor({ kind: "file", file, listed: true }) : undefined}
               createPerson={canEdit ? () => openEditor({ kind: "new_person" }) : undefined}

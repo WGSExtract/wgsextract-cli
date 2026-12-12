@@ -46,10 +46,28 @@ export function diagnosticAdvice(diagnostic?: Partial<Diagnostic>, advice?: Fail
     return { title: message("next.jobs.failure.diskEstimate"), help: message("next.jobs.failure.diskHelp") };
   }
   if (code === "path_not_allowed" || code === "index_destination_unavailable") {
+    if (code === "path_not_allowed" && diagnostic?.field === "outdir" && diagnostic.path) {
+      return {
+        title: message("next.jobs.labFolderNotAllowed", { folder: diagnostic.path }),
+        help: message("next.jobs.failure.allowOrChooseOutputFolder"),
+        href: "/next/settings",
+        label: message("next.jobs.openSettings"),
+      };
+    }
     return {
       title: message("next.jobs.failure.destination"),
       href: "/next/settings",
       label: message("next.jobs.failure.allowedFolders"),
+    };
+  }
+  if (code === "output_not_writable") {
+    return {
+      title: diagnostic?.path
+        ? message("next.jobs.labFolderNotWritable", { folder: diagnostic.path })
+        : message("next.jobs.failure.outputNotWritable"),
+      help: message("next.jobs.failure.chooseOutputFolder"),
+      href: "/next/settings",
+      label: message("next.jobs.openSettings"),
     };
   }
   if (code === "workspace_busy") {

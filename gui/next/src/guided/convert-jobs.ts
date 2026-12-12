@@ -1,4 +1,4 @@
-import { acceptsFastq, childPath, outputParent, runFolder, type ConversionParameters } from "./convert.ts";
+import { acceptsFastq, runFolder, type ConversionParameters } from "./convert.ts";
 import { request, RequestError, startOperation, type Parameters } from "./operations.ts";
 
 export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "interrupted";
@@ -26,8 +26,8 @@ export const runKey = (input: string, op: string) => JSON.stringify([input, op])
 export function makeJobId() {
   if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
   const bytes = crypto.getRandomValues(new Uint8Array(16));
-  bytes[6] = (bytes[6] & 15) | 64;
-  bytes[8] = (bytes[8] & 63) | 128;
+  bytes[6] = ((bytes[6] ?? 0) & 15) | 64;
+  bytes[8] = ((bytes[8] ?? 0) & 63) | 128;
   const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
   return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
 }
@@ -37,13 +37,12 @@ export function submitConversion(op: string, params: ConversionParameters, id: s
 }
 
 export function conversionJobParams(op: string, params: ConversionParameters, id: string): Parameters {
-  const { input, ...options } = params;
-  const outdir = runFolder(params.outdir ?? outputParent(input), id);
+  const { input, outdir, ...options } = params;
   return {
     ...(op === "bam/to-ubam" && acceptsFastq(input) ? { r1: input } : { input }),
-    ...(op === "bam/unalign" ? { se: childPath(outdir, "unpaired.fastq.gz") } : {}),
+    ...(op === "bam/unalign" ? { se: "unpaired.fastq.gz" } : {}),
     ...options,
-    outdir,
+    ...(outdir ? { outdir: runFolder(outdir, id) } : {}),
   };
 }
 

@@ -45,7 +45,7 @@
           class="utility-button"
           onclick={() => {
             const match = /^(\d+)_(.+)$/.exec(entry);
-            if (match) {
+            if (match?.[1] && match[2]) {
               version = match[1];
               assembly = match[2];
             }

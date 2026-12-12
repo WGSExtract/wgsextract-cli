@@ -65,7 +65,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     ),
     ...forOps(["lineage/y", "lineage/y-str"], lineageBuild),
     ...forOps(["ref/gerp", "ref/phylop", "ref/cytobands"], downloadBuild),
-    ...forOps(["ref/dbsnp", "ref/gnomad-sv"], onlyThisBuild),
+    ...forOps(["ref/dbsnp", "ref/gnomad-sv", "ref/yleaf"], onlyThisBuild),
     "health/panel/bed": ["next.data.recipe.reference-build", "next.data.recipe.choose-the-build-used-by-your"],
     "health/pgs": ["next.data.recipe.reference-build", "next.data.recipe.the-build-of-the-variant-file"],
     "info/gene": ["next.data.field.gene-annotation-build", "next.data.field.gene-annotation-build-help"],

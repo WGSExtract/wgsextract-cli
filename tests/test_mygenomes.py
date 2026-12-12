@@ -340,13 +340,15 @@ def entry_with_lab_bam(tmp_path, library, monkeypatch):
     return bam, library / made["id"]
 
 
-def test_outputs_of_an_entry_file_go_to_the_entry_folder(tmp_path, entry_with_lab_bam):
+def test_outputs_of_an_entry_file_keep_wgse_beside_that_file(
+    tmp_path, entry_with_lab_bam
+):
     from wgsextract_cli.core.config import output_directory
 
     bam, folder = entry_with_lab_bam
-    assert Path(output_directory([bam])) == folder
+    assert Path(output_directory([bam])) == bam.parent / "WGSEv6"
     made_here = _data(folder / "PQ24680_chrY.bam")
-    assert Path(output_directory([made_here])) == folder
+    assert Path(output_directory([made_here])) == folder / "WGSEv6"
     other = _data(tmp_path / "elsewhere" / "XY99999.bam")
     assert Path(output_directory([other])) == other.parent / "WGSEv6"
 
@@ -648,6 +650,31 @@ def test_unreadable_catalog_refuses_generated_outputs_and_remove(
     with pytest.raises(WGSExtractError, match="Failed to read"):
         remove_entry(loaded, delete_outputs=True)
     assert lab_vcf.exists()
+
+    alice.config_path.write_bytes(b'[entry]\nname = "\xff"\n')
+    with pytest.raises(WGSExtractError, match="invalid UTF-8"):
+        entry_generated_outputs(loaded)
+    with pytest.raises(WGSExtractError, match="invalid UTF-8"):
+        remove_entry(loaded, delete_outputs=True)
+    assert lab_vcf.exists()
+
+
+def test_invalid_utf8_catalog_is_reported_as_unreadable(library: Path) -> None:
+    from wgsextract_cli.core.mygenomes.catalog import create_entry, load_entry
+    from wgsextract_cli.core.mygenomes.library import entries
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    good = create_entry("Good", "genome", library)
+    bad = create_entry("Bad", "genome", library)
+    bad.config_path.write_bytes(b"\xff\xfeinvalid")
+
+    with pytest.raises(WGSExtractError, match="invalid UTF-8 at byte 1"):
+        load_entry(bad.folder, bad.id)
+
+    unreadable: list[Path] = []
+    listed = entries(library, unreadable=unreadable)
+    assert [item.id for item in listed] == [good.id]
+    assert unreadable == [bad.folder]
 
 
 def test_catalog_save_refuses_to_overwrite_a_concurrent_edit(tmp_path: Path) -> None:

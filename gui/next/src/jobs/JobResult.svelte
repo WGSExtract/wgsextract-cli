@@ -147,8 +147,10 @@
       });
   }
 
+  const targetId = $derived(id);
+
   $effect(() => {
-    load(id);
+    load(targetId);
     return () => request?.abort();
   });
 

@@ -26,8 +26,10 @@ export function hasOperationLabel(op: string): boolean {
 }
 
 export function operationLabel(op: string): string {
-  if (Object.hasOwn(taskNames, op)) return taskNames[op]();
-  if (Object.hasOwn(opLabels, op)) return message(opLabels[op]);
+  const taskName = Object.hasOwn(taskNames, op) ? taskNames[op] : undefined;
+  if (taskName) return taskName();
+  const opLabel = Object.hasOwn(opLabels, op) ? opLabels[op] : undefined;
+  if (opLabel) return message(opLabel);
   return toolFor(op)?.label ?? message("next.jobs.task.unknown");
 }
 
@@ -71,9 +73,10 @@ export function jobOwners(people: readonly Person[], includeProvisional = true, 
   }
   for (const { id, job, status, source_ids, person_sources_complete } of outputs.values()) {
     if (!job || person_sources_complete === false) continue;
-    const source = source_ids?.length
+    const firstSource = source_ids?.[0];
+    const source = firstSource
       ? person_sources_complete
-        ? files.get(source_ids[0])
+        ? files.get(firstSource)
         : undefined
       : includeProvisional && status === "being_made"
         ? files.get(id)
@@ -107,7 +110,7 @@ export function rememberStep(
     .flatMap((entry) => (entry.sequence === undefined ? [] : [{ entry, sequence: entry.sequence }]))
     .sort((a, b) => a.sequence - b.sequence);
   let slot = 0;
-  return next.map((entry) => (entry.sequence === undefined ? entry : sequenced[slot++].entry)).slice(-50);
+  return next.map((entry) => (entry.sequence === undefined ? entry : (sequenced[slot++]?.entry ?? entry))).slice(-50);
 }
 
 export function numberReported(value?: number, minimum = 0): value is number {

@@ -388,7 +388,7 @@ def test_2641_reads_index_passes_threads_to_indexer(
         and cmd[0] == "samtools"
         and cmd[1] == "index"
         and "-@" in cmd
-        and cmd[cmd.index("-@") + 1] == "3"
+        and cmd[cmd.index("-@") + 1] == "2"
         for cmd in commands
     )
     assert Path(f"{bam}.bai").is_file()

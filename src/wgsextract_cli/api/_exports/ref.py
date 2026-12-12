@@ -56,6 +56,9 @@ from ..ref import (
     RefGtexParams as RefGtexParams,
 )
 from ..ref import (
+    RefHaplogrepParams as RefHaplogrepParams,
+)
+from ..ref import (
     RefImputationParams as RefImputationParams,
 )
 from ..ref import (
@@ -105,4 +108,7 @@ from ..ref import (
 )
 from ..ref import (
     RefYbrowseParams as RefYbrowseParams,
+)
+from ..ref import (
+    RefYleafParams as RefYleafParams,
 )

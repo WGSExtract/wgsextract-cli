@@ -303,7 +303,13 @@ def test_914_workflow_only_selects_ci_tests_and_only_changed_os_smoke() -> None:
     paths = [".github/workflows/macos_ci.yml"]
     selection = select_tests(paths)
     # The retired-command scan reads workflow files, so workflow edits run it too.
-    assert selection == sorted({*ci_policy_tests(), "tests/test_command_renames.py"})
+    assert selection == sorted(
+        {
+            *ci_policy_tests(),
+            "tests/test_command_renames.py",
+            *repository_guard_targets(paths),
+        }
+    )
     matrix = os_selection(paths, selection, cli=False)
     assert matrix["macos"]
     assert not any(matrix[os] for os in ("ubuntu", "windows", "arm64"))
@@ -655,6 +661,12 @@ def test_1906_help_changes_run_budget_guard_on_merged_tree(path: str) -> None:
     )
 
 
+def test_desktop_output_defaults_guard_is_selected_for_a_gui_source_edit() -> None:
+    path = "gui/next/src/guided/Convert.svelte"
+    assert "tests/test_desktop_output_defaults.py" in select_tests([path])
+    assert "tests/test_desktop_output_defaults.py" in queue_test_targets([path])
+
+
 def test_914_real_leaf_module_does_not_select_unrelated_ci_tests() -> None:
     paths = ["src/wgsextract_cli/commands/benchmark/chip.py"]
     selected = select_tests(paths)
@@ -704,6 +716,15 @@ def test_1132_config_guide_changes_run_generated_reference_freshness() -> None:
     assert routes(paths)["docs"]
     assert not routes(paths)["cli"]
     expected = ["tests/test_site_references.py", *repository_guard_targets(paths)]
+    assert docs_test_targets(paths) == expected
+    assert select_tests(paths) == sorted(expected)
+
+
+def test_2615_resource_licence_register_change_runs_enforcer() -> None:
+    paths = ["docs/standards/resource-licences.md"]
+    assert routes(paths)["docs"]
+    assert not routes(paths)["cli"]
+    expected = ["tests/test_resource_licences.py", *repository_guard_targets(paths)]
     assert docs_test_targets(paths) == expected
     assert select_tests(paths) == sorted(expected)
 

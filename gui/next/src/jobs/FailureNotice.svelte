@@ -3,6 +3,7 @@
   import StateNotice from "../components/StateNotice.svelte";
   import { message } from "../locale.ts";
   import { currentRoute } from "../router.ts";
+  import AllowFolderShortcut from "../settings/AllowFolderShortcut.svelte";
   import { desktopToken } from "../settings/api.ts";
   import { dependencyTarget } from "../settings/dependency-route.ts";
   import type { Diagnostic } from "../tools/api.ts";
@@ -19,6 +20,7 @@
     announce,
     kind = "failed",
     actions,
+    onFolderAllowed,
   }: {
     diagnostic?: Partial<Diagnostic>;
     advice?: FailureAdvice;
@@ -28,10 +30,16 @@
     announce?: "alert" | "status";
     kind?: "failed" | "interrupted" | "info";
     actions?: Snippet;
+    onFolderAllowed?: () => void;
   } = $props();
   const explanation = $derived(diagnosticAdvice(diagnostic, advice));
   const title = $derived(plainFailure(diagnostic, advice, fallback ?? jobsText.unknownDiagnostic));
   const repair = $derived(diagnostic && repairTarget(diagnostic, op));
+  const allowFolder = $derived(
+    diagnostic?.code === "path_not_allowed" && diagnostic.field === "outdir" && diagnostic.path
+      ? diagnostic.path
+      : undefined
+  );
   const dependency = $derived(
     diagnostic?.code && diagnostic.message && desktopToken()
       ? dependencyTarget({ ...diagnostic, code: diagnostic.code, message: diagnostic.message }, currentRoute())
@@ -52,7 +60,7 @@
   description={explanation?.help || (diagnostic?.message && diagnostic.message !== title) || diagnostic?.code
     ? details
     : undefined}
-  actions={link || actions ? fixes : undefined}
+  actions={link || allowFolder || actions ? fixes : undefined}
 />
 
 {#snippet details()}
@@ -66,6 +74,13 @@
 {/snippet}
 
 {#snippet fixes()}
+  {#if allowFolder}
+    <AllowFolderShortcut
+      defaultPath={allowFolder}
+      label={message("next.jobs.allowLabFolder")}
+      onAllowed={() => onFolderAllowed?.()}
+    />
+  {/if}
   {#if link}<a class="ui-button" data-size="small" href={link.href} onclick={repair?.remember}>{link.label}</a>{/if}
   {@render actions?.()}
 {/snippet}

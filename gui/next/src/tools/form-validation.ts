@@ -35,8 +35,10 @@ export function applyToolDraftUpdate(ctx: DraftUpdateContext): string | undefine
   let notice: string | undefined;
   if (ctx.sourceRoles && Object.hasOwn(ctx.sourceRoles, name) && drafts[name] !== value) {
     const sampleField = `${name}_sample`;
-    drafts[sampleField] = "";
-    delete errors[sampleField];
+    if (ctx.operation && Object.hasOwn(ctx.operation.params.properties, sampleField)) {
+      drafts[sampleField] = "";
+      delete errors[sampleField];
+    }
   }
   if (
     op === "annotate/chain" &&
@@ -191,7 +193,7 @@ export function prepareToolCheck(ctx: ToolValidationContext): ToolValidation {
       checkFailed: ctx.aadrCheckFailed,
     }),
     ...(ctx.regionChooser ? regionErrors(ctx.regionMode, values) : {}),
-    ...(ctx.trioCount === 3 ? trioErrors(values) : {}),
+    ...(ctx.op === "vcf/trio" && ctx.trioCount === 3 ? trioErrors(values) : {}),
   };
   if (ctx.modeValue && !values[ctx.modeValue]) problems[ctx.modeValue] = uiText("next.recipe.chooseScore");
   if (ctx.hasMate && ctx.paired && !values.r2) problems.r2 = uiText("next.recipe.chooseMate");
@@ -203,7 +205,8 @@ export function prepareToolCheck(ctx: ToolValidationContext): ToolValidation {
   ) {
     problems.output = formText.chooseANewOutputFileFor;
   }
-  const jointVcf = ctx.requirePair && ctx.multiSelected.length === 1 && isVariantInput(ctx.multiSelected[0].path);
+  const singleMulti = ctx.multiSelected.length === 1 ? ctx.multiSelected[0] : undefined;
+  const jointVcf = Boolean(ctx.requirePair && singleMulti && isVariantInput(singleMulti.path));
   if (ctx.multi && ctx.multiSelected.length < ctx.multi.minimum && !jointVcf) {
     if (ctx.multi.primary) delete problems[ctx.multi.primary];
     problems[ctx.multi.field] =

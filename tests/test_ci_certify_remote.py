@@ -16,7 +16,8 @@ from typing import Any
 
 import pytest
 
-from scripts.ci_certify import host_platform
+from scripts import ci_certify_remote_worker
+from scripts.ci_certify import HeadSelection, host_platform
 from scripts.ci_certify_remote import BOOTSTRAP, REPOSITORY, certify_remote
 from scripts.ci_certify_ssh import CANCEL, PROBE, RESULT, SUPERVISOR, program_line
 
@@ -89,6 +90,8 @@ def transport(
     transport_does_not_start: bool = False,
     lock_interrupted: bool = False,
     remote_environment: dict[str, str] | None = None,
+    result_extra: dict[str, Any] | None = None,
+    comments: list[str] | None = None,
 ) -> tuple[list[dict[str, str]], list[str]]:
     popen = subprocess.Popen
     statuses: list[dict[str, str]] = []
@@ -130,7 +133,7 @@ def transport(
                 if alias == "mac-fixture"
                 else "windows-x64"
             )
-            result = {
+            result: dict[str, Any] = {
                 "sha_before": before_binding
                 if before_binding is not None
                 else pr["head"]["sha"],
@@ -140,6 +143,8 @@ def transport(
                 "layer": layer,
                 "state": state,
             }
+            if result_extra:
+                result.update(result_extra)
             output = "live remote test output\n"
             if not disconnect:
                 output += RESULT + json.dumps(result) + "\n"
@@ -161,7 +166,10 @@ def transport(
                 **kwargs,
             )
         elif command[0] == "gh":
-            if "comment" not in command:
+            if "comment" in command:
+                if comments is not None and "--body" in command:
+                    comments.append(command[command.index("--body") + 1])
+            else:
                 fields = dict(part.split("=", 1) for part in command if "=" in part)
                 if "state" in fields:
                     statuses.append(fields)
@@ -677,3 +685,162 @@ def test_972_disconnect_reaps_remote_test_children(tmp_path: Path) -> None:
             check=False,
         )
         assert not status.stdout.strip() or status.stdout.strip().startswith("Z")
+
+
+def test_remote_worker_emits_pytest_count_and_duration(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    suite = tmp_path / "test_worker_timing.py"
+    suite.write_text(
+        "def test_one():\n    assert True\n\ndef test_two():\n    assert True\n",
+        encoding="utf-8",
+    )
+    sha = "a" * 40
+    base = "b" * 40
+    platform = host_platform()
+    monkeypatch.setattr(
+        ci_certify_remote_worker,
+        "verify_checkout",
+        lambda expected_sha, expected_platform: expected_sha,
+    )
+    monkeypatch.setattr(
+        ci_certify_remote_worker,
+        "head_selection",
+        lambda base_sha, head_sha, expected_platform: HeadSelection(
+            repository=tmp_path,
+            paths=[],
+            removed_ci_tests=frozenset(),
+            affected=[],
+            optional_tests=(),
+            cli=False,
+            platform_targets=[],
+        ),
+    )
+    monkeypatch.setattr(
+        ci_certify_remote_worker,
+        "validate_environments",
+        lambda environments: None,
+    )
+    monkeypatch.setattr(
+        ci_certify_remote_worker,
+        "generic_commands",
+        lambda head: [
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-q",
+                "-p",
+                "no:cacheprovider",
+                str(suite),
+            ]
+        ],
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["ci_certify_remote_worker.py", sha, base, "generic", platform, "1"],
+    )
+
+    code = ci_certify_remote_worker.main()
+    lines = capsys.readouterr().out.splitlines()
+    marker_lines = [line for line in lines if line.startswith(RESULT)]
+
+    assert code == 0
+    assert len(marker_lines) == 1
+    payload = json.loads(marker_lines[0].removeprefix(RESULT))
+    assert payload["state"] == "success"
+    assert type(payload["pytest_count"]) is int
+    assert payload["pytest_count"] == 2
+    assert type(payload["duration_s"]) is int
+    assert payload["duration_s"] >= 0
+
+
+@pytest.mark.parametrize(
+    ("alias", "platform", "pytest_count", "duration_s"),
+    [
+        ("mac-fixture", "macos-arm64", 123, 45),
+        ("mac-fixture", "macos-arm64", 0, 0),
+        ("long-remote-certification-host-alias-001", "windows-x64", 999999, 123456),
+    ],
+)
+def test_remote_layer_formats_pytest_count_and_duration(
+    remote_pr: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    alias: str,
+    platform: str,
+    pytest_count: int,
+    duration_s: int,
+) -> None:
+    config = tmp_path / "hosts.toml"
+    config.write_text(
+        f'[[certification.hosts]]\nalias = "{alias}"\nplatform = "{platform}"\n',
+        encoding="utf-8",
+    )
+    comments: list[str] = []
+    statuses, locks = transport(
+        monkeypatch,
+        remote_pr,
+        layer=platform,
+        result_platform=platform,
+        result_extra={"pytest_count": pytest_count, "duration_s": duration_s},
+        comments=comments,
+    )
+    certify(remote_pr, remote=alias, config=config)
+    sha = remote_pr["head"]["sha"]
+    log = Path("out/certify") / sha / f"remote-{alias}/{platform}/run.log"
+    digest = hashlib.sha256(log.read_bytes()).hexdigest()
+    expected = f"{alias[:25]} {pytest_count} pytest {duration_s}s sha256:{digest}"
+
+    assert [status["state"] for status in statuses] == ["pending", "success"]
+    assert statuses[-1]["description"] == expected
+    assert len(statuses[-1]["description"]) <= 140
+    assert len(comments) == 1
+    assert f"{platform}: {expected} (log `{log}`)" in comments[0]
+    assert locks == ["lock", "unlock"]
+
+
+@pytest.mark.parametrize(
+    "result_extra",
+    [
+        {},
+        {"pytest_count": 10},
+        {"duration_s": 5},
+        {"pytest_count": True, "duration_s": 5},
+        {"pytest_count": 10, "duration_s": False},
+        {"pytest_count": -1, "duration_s": 5},
+        {"pytest_count": 10, "duration_s": -2},
+        {"pytest_count": "10", "duration_s": 5},
+        {"pytest_count": 10, "duration_s": 1.5},
+        {"pytest_count": None, "duration_s": 5},
+        {"pytest_count": 10**50, "duration_s": 5},
+    ],
+)
+def test_remote_layer_falls_back_when_timing_fields_absent_or_invalid(
+    remote_pr: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    result_extra: dict[str, Any],
+) -> None:
+    comments: list[str] = []
+    statuses, locks = transport(
+        monkeypatch,
+        remote_pr,
+        result_extra=result_extra,
+        comments=comments,
+    )
+    certify(remote_pr)
+    sha = remote_pr["head"]["sha"]
+    log = Path("out/certify") / sha / "remote-mac-fixture/macos-arm64/run.log"
+    digest = hashlib.sha256(log.read_bytes()).hexdigest()
+    expected = f"mac-fixture sha256:{digest}"
+
+    assert [status["state"] for status in statuses] == ["pending", "success"]
+    assert statuses[-1]["description"] == expected
+    assert len(statuses[-1]["description"]) <= 140
+    assert len(comments) == 1
+    assert f"macos-arm64: {expected} (log `{log}`)" in comments[0]
+    assert locks == ["lock", "unlock"]

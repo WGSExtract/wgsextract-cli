@@ -48,18 +48,29 @@ SITES = [
 
 def _joint_vcf(tmp_path: Path) -> str:
     plain = tmp_path / "joint.vcf"
+    chr20_rows = []
+    chrx_rows = []
+    for i, (site, alt, p, m, f) in enumerate(SITES):
+        if site in {"hemizygous_denovo", "xlinked_recessive"}:
+            chrx_rows.append(
+                f"chrX\t{5_000_000 + 100 * (i + 1)}\t{site}\tA\t{alt}\t99\tPASS\t.\t"
+                f"GT:DP:AD\t{p}\t{m}\t{f}\n"
+            )
+        else:
+            chr20_rows.append(
+                f"chr20\t{100 * (i + 1)}\t{site}\tA\t{alt}\t99\tPASS\t.\t"
+                f"GT:DP:AD\t{p}\t{m}\t{f}\n"
+            )
+    rows = chr20_rows + chrx_rows
     plain.write_text(
-        "##fileformat=VCFv4.2\n##contig=<ID=chr20,length=1000000>\n"
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr20,length=64444167>\n"
+        "##contig=<ID=chrX,length=156040895>\n"
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="g">\n'
         '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="d">\n'
         '##FORMAT=<ID=AD,Number=R,Type=Integer,Description="a">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t"
-        "PROBAND\tMOTHER\tFATHER\n"
-        + "".join(
-            f"chr20\t{100 * (i + 1)}\t{site}\tA\t{alt}\t99\tPASS\t.\tGT:DP:AD\t"
-            f"{p}\t{m}\t{f}\n"
-            for i, (site, alt, p, m, f) in enumerate(SITES)
-        ),
+        "PROBAND\tMOTHER\tFATHER\n" + "".join(rows),
         encoding="utf-8",
     )
     return split_multiallelic(bgzip_index(plain), str(tmp_path / "split.vcf.gz"))
@@ -76,9 +87,10 @@ def _joint_vcf(tmp_path: Path) -> str:
     ],
 )
 def test_joint_filters_need_real_evidence(tmp_path, mode, expected):
+    split = _joint_vcf(tmp_path)
     kept = subprocess.run(
-        [get_tool_path("bcftools"), "query", "-i", joint_filter(mode, 15)]
-        + ["-f", "%ID\n", _joint_vcf(tmp_path)],
+        [get_tool_path("bcftools"), "query", "-i", joint_filter(mode, 15, vcf=split)]
+        + ["-f", "%ID\n", split],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -462,3 +474,72 @@ def test_trio_from_alignments_without_candidates_writes_empty_outputs(tmp_path):
         )  # fmt: skip
     assert _positions(out / "trio_denovo.vcf.gz") == []
     assert _positions(out / "trio_denovo_isolated.vcf.gz") == []
+
+
+@needs_htslib
+def test_2639_joint_filters_keep_paternal_hemizygous_x_linked_calls(tmp_path):
+    """#2639: joint alignment filters gate haploid X-linked calls to non-PAR X,
+    accept a son's maternal X-linked recessive regardless of father's genotype,
+    and reject haploid calls on PAR X, chr1, and chrM."""
+    sites = [
+        # Autosome negative controls (haploid father on chr1).
+        ("chr1", 100, "chr1_haploid_father_rec", "1/1:20:0,20", "0/1:20:10,10", "1:20:0,20"),
+        ("chr1", 200, "chr1_haploid_father_comphet", "0/1:20:10,10", "0/0:20:20,0", "1:20:0,20"),
+        # PAR1 negative controls on GRCh38 chrX.
+        ("chrX", 100_000, "par1_son_dn", "1:20:0,20", "0/0:20:20,0", "0:20:20,0"),
+        ("chrX", 100_100, "par1_daughter_rec", "1/1:20:0,20", "0/1:20:10,10", "1:20:0,20"),
+        ("chrX", 100_200, "par1_daughter_comphet", "0/1:20:10,10", "0/0:20:20,0", "1:20:0,20"),
+        # Non-PAR X positive controls and diploid hom-alt father negatives.
+        ("chrX", 5_000_100, "son_dn", "1:20:0,20", "0/0:20:20,0", "0:20:20,0"),
+        ("chrX", 5_000_200, "son_rec_ref_father", "1:20:0,20", "0/1:20:10,10", "0:20:20,0"),
+        ("chrX", 5_000_300, "son_rec_alt_father", "1:20:0,20", "0/1:20:10,10", "1:20:0,20"),
+        ("chrX", 5_000_400, "daughter_rec", "1/1:20:0,20", "0/1:20:10,10", "1:20:0,20"),
+        ("chrX", 5_000_500, "daughter_comphet_pat", "0/1:20:10,10", "0/0:20:20,0", "1:20:0,20"),
+        ("chrX", 5_000_600, "auto_hom_father_rec", "1/1:20:0,20", "0/1:20:10,10", "1/1:20:0,20"),
+        ("chrX", 5_000_700, "auto_hom_father_het", "0/1:20:10,10", "0/0:20:20,0", "1/1:20:0,20"),
+        # PAR2 negative control on GRCh38 chrX.
+        ("chrX", 155_800_000, "par2_son_rec", "1:20:0,20", "0/1:20:10,10", "0:20:20,0"),
+        # Mitochondrial haploid child negative controls.
+        ("chrM", 100, "chrm_hemi_dn", "1:20:0,20", "0/0:20:20,0", "0/0:20:20,0"),
+        ("chrM", 200, "chrm_hemi_rec", "1:20:0,20", "0/1:20:10,10", "0/0:20:20,0"),
+    ]  # fmt: skip
+    plain = tmp_path / "xlinked.vcf"
+    plain.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr1,length=248956422>\n"
+        "##contig=<ID=chrX,length=156040895>\n"
+        "##contig=<ID=chrM,length=16569>\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="g">\n'
+        '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="d">\n'
+        '##FORMAT=<ID=AD,Number=R,Type=Integer,Description="a">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t"
+        "PROBAND\tMOTHER\tFATHER\n"
+        + "".join(
+            f"{chrom}\t{pos}\t{site}\tA\tG\t99\tPASS\t.\tGT:DP:AD\t{p}\t{m}\t{f}\n"
+            for chrom, pos, site, p, m, f in sites
+        ),
+        encoding="utf-8",
+    )
+    split = split_multiallelic(bgzip_index(plain), str(tmp_path / "split.vcf.gz"))
+    bcftools = get_tool_path("bcftools")
+    for mode, expected in (
+        ("denovo", ["son_dn"]),
+        ("recessive", ["son_rec_ref_father", "son_rec_alt_father", "daughter_rec"]),
+        ("comphet", ["daughter_comphet_pat"]),
+    ):
+        kept = subprocess.run(
+            [
+                bcftools,
+                "query",
+                "-i",
+                joint_filter(mode, 15, vcf=split),
+                "-f",
+                "%ID\n",
+                split,
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        ).stdout.split()
+        assert kept == expected

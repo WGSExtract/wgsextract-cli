@@ -1,6 +1,7 @@
 import json
 import os
 import shutil
+import sys
 import unittest
 from pathlib import Path
 
@@ -29,6 +30,9 @@ from tests.vcf_pipeline_helpers import (
 from tests.vcf_pipeline_helpers import (
     in_process_cli_children as in_process_cli_children,
 )
+from wgsextract_cli.api._specs.analyze import AnalyzeComprehensiveParams
+from wgsextract_cli.api.analyze import comprehensive
+from wgsextract_cli.core.config import scoped_config
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import run_command
 
@@ -443,6 +447,40 @@ class TestAnalyzeComprehensive(unittest.TestCase):
                 os.path.join(self.outdir, "significant_snp-indel_fake.vcf.gz")
             )
         )
+
+
+@needs_htslib
+def test_config_only_vcf_on_readonly_storage_returns_output_not_writable(
+    tmp_path: Path,
+) -> None:
+    if sys.platform == "win32":
+        pytest.skip("Windows chmod does not revoke directory writes")
+    lab = tmp_path / "lab"
+    lab.mkdir()
+    vcf = _write_vcf(lab / "calls.vcf.gz", [(100, "call100", "50", ".")])
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(
+        f"vcf_input_paths = [{json.dumps(vcf)}]\n" + state_directory_setting(tmp_path),
+        encoding="utf-8",
+    )
+    lab.chmod(0o555)
+    try:
+        with scoped_config(cfg):
+            outcome = comprehensive(AnalyzeComprehensiveParams(), check=False)
+        assert outcome.status == "failed"
+        assert outcome.error is not None
+        assert outcome.error.code == "output_not_writable"
+        assert "isn't writable" in outcome.error.message
+        assert not (lab / "WGSEv6").exists()
+
+        code, _, stderr = run_cli_in_process(
+            ["--config", str(cfg), "analyze", "comprehensive"]
+        )
+        assert code != 0
+        assert "isn't writable" in stderr
+        assert not (lab / "WGSEv6").exists()
+    finally:
+        lab.chmod(0o755)
 
 
 if __name__ == "__main__":

@@ -4,13 +4,31 @@ import subprocess
 
 import pytest
 
-from tests.smoke_utils import check_tool, ensure_fake_data, run_cli, verify_vcf
+from tests.smoke_utils import check_tool, ensure_fake_data, verify_vcf
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import (
+    fast_bgzip,
+    fast_bgzip_index_text,
+    fast_tabix_tsv,
+    run_cli_in_process,
+)
+from tests.vcf_pipeline_helpers import (
+    in_process_cli_children as in_process_cli_children,
+)
 
-pytestmark = pytest.mark.shared_fake_data
+pytestmark = [
+    pytest.mark.shared_fake_data,
+    pytest.mark.usefixtures("reuse_tool_versions", "in_process_cli_children"),
+]
 
 # Base directory for the CLI project
 CLI_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 FAKE_DIR = os.path.join(CLI_ROOT, "out/fake_30x")
+
+
+def run_cli(args: list[str], env: dict[str, str] | None = None) -> tuple[int, str, str]:
+    merged_env = {**os.environ, **env} if env else None
+    return run_cli_in_process(args, env=merged_env)
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -31,8 +49,9 @@ class TestVcfAnnotationSmoke:
 
         # Create dummy hg38 ref
         self.fake_hg38 = os.path.join(self.refdir, "genomes", "hg38.fa")
+        ref_text = ">chr1\n" + "A" * 199 + "C" + "A" * 800 + "\n"
         with open(self.fake_hg38, "w", encoding="utf-8") as f:
-            f.write(">chr1\n" + "A" * 199 + "C" + "A" * 800 + "\n")
+            f.write(ref_text)
 
         # Create a dummy .dict file so ReferenceLibrary can find SN count
         self.fake_dict = self.fake_hg38.replace(".fa", ".dict")
@@ -44,11 +63,11 @@ class TestVcfAnnotationSmoke:
                 f.write(f"@SQ\tSN:chr{i}\tLN:1000\n")
 
         if check_tool("bgzip"):
-            subprocess.run(
-                f"bgzip -c {self.fake_hg38} > {self.fake_hg38}.gz", shell=True
-            )
+            fast_bgzip(f"{self.fake_hg38}.gz", ref_text)
             if check_tool("samtools"):
-                subprocess.run(["samtools", "faidx", f"{self.fake_hg38}.gz"])
+                subprocess.run(
+                    ["samtools", "faidx", f"{self.fake_hg38}.gz"], check=True
+                )
             # Set the reference path to the one we just created
             self.ref_to_use = self.fake_hg38 + ".gz"
         else:
@@ -56,32 +75,39 @@ class TestVcfAnnotationSmoke:
 
         # Create dummy input VCF
         self.input_vcf = os.path.join(self.outdir, "input.vcf.gz")
-        raw_vcf = os.path.join(self.outdir, "input.vcf")
-        with open(raw_vcf, "w", encoding="utf-8") as f:
-            f.write("##fileformat=VCFv4.2\n")
-            f.write('##FILTER=<ID=PASS,Description="All filters passed">\n')
-            f.write('##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n')
-            f.write("##contig=<ID=chr1,length=1000>\n")
-            f.write("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE\n")
-            f.write("chr1\t100\t.\tA\tG\t100\tPASS\t.\tGT\t0/1\n")
-            f.write("chr1\t200\t.\tC\tT\t100\tPASS\t.\tGT\t0/1\n")
-
-        if check_tool("bgzip"):
-            subprocess.run(["bgzip", "-f", raw_vcf])
-            if check_tool("tabix"):
-                subprocess.run(["tabix", "-p", "vcf", self.input_vcf])
+        vcf_text = (
+            "##fileformat=VCFv4.2\n"
+            '##FILTER=<ID=PASS,Description="All filters passed">\n'
+            '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+            "##contig=<ID=chr1,length=1000>\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE\n"
+            "chr1\t100\t.\tA\tG\t100\tPASS\t.\tGT\t0/1\n"
+            "chr1\t200\t.\tC\tT\t100\tPASS\t.\tGT\t0/1\n"
+        )
+        if check_tool("bgzip") and check_tool("tabix"):
+            fast_bgzip_index_text(self.input_vcf, vcf_text)
+        elif check_tool("bgzip"):
+            fast_bgzip(self.input_vcf, vcf_text)
 
     def _create_ann_file(self, filename, header, rows, tbx_args):
         path = os.path.join(self.refdir, "downloads", filename)
-        raw_path = path.replace(".gz", "")
-        with open(raw_path, "w", encoding="utf-8") as f:
-            f.write(header + "\n")
-            for r in rows:
-                f.write(r + "\n")
-        if check_tool("bgzip"):
-            subprocess.run(["bgzip", "-f", raw_path])
-            if check_tool("tabix"):
-                subprocess.run(["tabix", "-f"] + tbx_args + [path])
+        text = header + "\n" + "".join(r + "\n" for r in rows)
+        if check_tool("bgzip") and check_tool("tabix"):
+            if tbx_args == ["-p", "vcf"]:
+                fast_bgzip_index_text(path, text)
+            else:
+                seq_col = int(tbx_args[tbx_args.index("-s") + 1]) - 1
+                start_col = int(tbx_args[tbx_args.index("-b") + 1]) - 1
+                end_col = int(tbx_args[tbx_args.index("-e") + 1]) - 1
+                fast_tabix_tsv(
+                    path,
+                    text,
+                    seq_col=seq_col,
+                    start_col=start_col,
+                    end_col=end_col,
+                )
+        elif check_tool("bgzip"):
+            fast_bgzip(path, text)
         return path
 
     @pytest.mark.skipif(
@@ -243,30 +269,22 @@ class TestVcfChainAnnotateSmoke:
         # Reference (MUST have hg38 in name)
         # Place it in genomes/ so it matches ReferenceLibrary logic
         self.ref_to_use = os.path.join(self.refdir, "genomes", "hg38.fa")
-        with open(self.ref_to_use, "w", encoding="utf-8") as f:
-            f.write(">chr1\n" + "A" * 1000 + "\n")
-
+        ref_text = ">chr1\n" + "A" * 1000 + "\n"
         dict_path = self.ref_to_use.replace(".fa", ".dict")
         with open(dict_path, "w", encoding="utf-8") as f:
             f.write("@HD\tVN:1.6\tSO:coordinate\n")
             for i in range(1, 200):
                 f.write(f"@SQ\tSN:chr{i}\tLN:1000\n")
 
-        subprocess.run(
-            f"bgzip -f {self.ref_to_use} && samtools faidx {self.ref_to_use}.gz",
-            shell=True,
-        )
         self.ref_to_use += ".gz"
+        fast_bgzip(self.ref_to_use, ref_text)
+        subprocess.run(["samtools", "faidx", self.ref_to_use], check=True)
 
         # VCF
         self.input_vcf = os.path.join(self.outdir, "input.vcf.gz")
-        raw_vcf = os.path.join(self.outdir, "input.vcf")
-        with open(raw_vcf, "w", encoding="utf-8") as f:
-            f.write(
-                '##fileformat=VCFv4.2\n##contig=<ID=chr1,length=1000>\n##FORMAT=<ID=GT,Number=1,Type=String,Description="GT">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE\nchr1\t100\t.\tA\tG\t100\tPASS\t.\tGT\t0/1\n'
-            )
-        subprocess.run(
-            f"bgzip -f {raw_vcf} && tabix -f -p vcf {self.input_vcf}", shell=True
+        fast_bgzip_index_text(
+            self.input_vcf,
+            '##fileformat=VCFv4.2\n##contig=<ID=chr1,length=1000>\n##FORMAT=<ID=GT,Number=1,Type=String,Description="GT">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE\nchr1\t100\t.\tA\tG\t100\tPASS\t.\tGT\t0/1\n',
         )
 
     @pytest.mark.skipif(not check_tool("bcftools"), reason="bcftools missing")
@@ -278,26 +296,19 @@ class TestVcfChainAnnotateSmoke:
 
         # REVEL
         revel_chain = os.path.join(ref_subdir, "revel_hg38.tsv.gz")
-        with open(
-            os.path.join(ref_subdir, "revel_hg38.tsv"), "w", encoding="utf-8"
-        ) as f:
-            f.write("#Chr\tStart\tEnd\tRef\tAlt\tScore\nchr1\t100\t100\tA\tG\t0.9\n")
-        subprocess.run(
-            f"bgzip -f {os.path.join(ref_subdir, 'revel_hg38.tsv')} && tabix -f -s 1 -b 2 -e 3 {revel_chain}",
-            shell=True,
+        fast_tabix_tsv(
+            revel_chain,
+            "#Chr\tStart\tEnd\tRef\tAlt\tScore\nchr1\t100\t100\tA\tG\t0.9\n",
+            seq_col=0,
+            start_col=1,
+            end_col=2,
         )
 
         # ClinVar
         clinvar_chain = os.path.join(ref_subdir, "clinvar_hg38.vcf.gz")
-        with open(
-            os.path.join(ref_subdir, "clinvar_hg38.vcf"), "w", encoding="utf-8"
-        ) as f:
-            f.write(
-                '##fileformat=VCFv4.2\n##INFO=<ID=CLNSIG,Number=.,Type=String,Description="S">\n##INFO=<ID=CLNDN,Number=.,Type=String,Description="D">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t100\t.\tA\tG\t.\t.\tCLNSIG=Pathogenic;CLNDN=Disease\n'
-            )
-        subprocess.run(
-            f"bgzip -f {os.path.join(ref_subdir, 'clinvar_hg38.vcf')} && tabix -f -p vcf {clinvar_chain}",
-            shell=True,
+        fast_bgzip_index_text(
+            clinvar_chain,
+            '##fileformat=VCFv4.2\n##INFO=<ID=CLNSIG,Number=.,Type=String,Description="S">\n##INFO=<ID=CLNDN,Number=.,Type=String,Description="D">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t100\t.\tA\tG\t.\t.\tCLNSIG=Pathogenic;CLNDN=Disease\n',
         )
 
         args = [

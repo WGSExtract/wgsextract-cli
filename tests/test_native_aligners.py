@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 
 from tests.fake_tool_launchers import only_tools, python_tool
+from tests.fakes.fast_collate import install_fast_samtools_collate
 from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
 from tests.htslib_helpers import run_wgsextract, write_fasta
 from tests.prepared_data import (
@@ -46,6 +47,12 @@ from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.utils import UsageError
 
 GIB = 1024**3
+
+
+@pytest.fixture(autouse=True)
+def _fast_collate(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_fast_samtools_collate(monkeypatch)
+
 
 _FAKE_BUILD = """\
 import os, sys

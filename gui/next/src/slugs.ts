@@ -58,9 +58,13 @@ export function buildSuffixMap(keyMap: ReadonlyMap<string, string>): Map<string,
   const entries = [...keyMap.entries()].sort((a, b) => (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
   const suffixes = new Map<string, string>();
   for (let i = 0; i < entries.length; i += 1) {
-    const [id, key] = entries[i];
-    const prevLcp = i > 0 ? commonPrefixLength(key, entries[i - 1][1]) : 0;
-    const nextLcp = i + 1 < entries.length ? commonPrefixLength(key, entries[i + 1][1]) : 0;
+    const current = entries[i];
+    if (!current) continue;
+    const [id, key] = current;
+    const prev = entries[i - 1];
+    const next = entries[i + 1];
+    const prevLcp = prev ? commonPrefixLength(key, prev[1]) : 0;
+    const nextLcp = next ? commonPrefixLength(key, next[1]) : 0;
     const len = Math.min(key.length, Math.max(SUFFIX_WIDTH, Math.max(prevLcp, nextLcp) + 1));
     suffixes.set(id, key.slice(0, len));
   }
@@ -172,7 +176,8 @@ export function resolveBySlug<T extends { id: string; name?: string }>(
   const suffix = extractSuffix(segment);
   if (!VALID_SUFFIX.test(suffix)) return { status: "not_found" };
   const matches = items.filter((item) => (keys?.get(item.id) ?? idKey(item.id)).startsWith(suffix));
-  if (matches.length === 1) return { status: "matched", item: matches[0] };
+  const [only] = matches;
+  if (matches.length === 1 && only !== undefined) return { status: "matched", item: only };
   if (matches.length > 1) return { status: "ambiguous" };
   return { status: "not_found" };
 }
@@ -299,7 +304,8 @@ export function resolveJob(segment: string, jobs: Iterable<{ id: string }>): Job
     for (const id of unionIds) {
       if (compactJobHex(id)?.startsWith(key)) matches.push(id);
     }
-    if (matches.length === 1) return { status: "matched", id: matches[0] };
+    const [only] = matches;
+    if (matches.length === 1 && only !== undefined) return { status: "matched", id: only };
     if (matches.length > 1) return { status: "ambiguous" };
     return { status: "unresolved" };
   }

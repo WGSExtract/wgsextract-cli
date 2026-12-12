@@ -134,7 +134,8 @@ export const recipe = (action: string, output: string, lesson: string, ...rows: 
   action,
   output,
   get summary() {
-    return message(lesson).split(/(?<=\.)\s+(?=\p{Lu})/u, 1)[0];
+    const text = message(lesson);
+    return text.split(/(?<=\.)\s+(?=\p{Lu})/u, 1)[0] ?? text;
   },
   lesson,
   rows,

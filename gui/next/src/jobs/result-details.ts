@@ -30,8 +30,9 @@ export function resultPerson(job: Job, people: readonly Person[], inventory: rea
   const matches = people.filter(
     (person) => person.files.some((file) => file.id === sourceId) && derivedFiles(person, outputs).length > 0
   );
-  if (matches.length !== 1 || (owners.has(job.id) && owner?.id !== matches[0].id)) return;
-  return matches[0];
+  const [match] = matches;
+  if (matches.length !== 1 || !match || (owners.has(job.id) && owner?.id !== match.id)) return;
+  return match;
 }
 
 export function resultTitle(job: Job, person?: Person) {

@@ -23,7 +23,7 @@ second person.
 
 The panels are the 1000 Genomes phase 3 SVD resources that ship in
 VerifyBamID2's Bioconda package: 100,000 sites (default) or 10,000 sites
-(`--sites 10k`), for GRCh37/hg19 and GRCh38. Contig names (`chr1` or `1`)
+(`--sites 10k`), for GRCh37 and GRCh38. Contig names (`chr1` or `1`)
 are matched to the input. The Bioconda package is checksummed in `pixi.lock`;
 WGS Extract downloads or redistributes nothing itself. VerifyBamID2 is MIT
 licensed, and the 1000 Genomes data are freely usable.

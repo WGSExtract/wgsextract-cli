@@ -409,7 +409,7 @@ export const text = {
     plural({ one: "next.shell.addForPeople.one", other: "next.shell.addForPeople.other" }, count, { people }),
   personRepairFile: (name: string, kind: string) => message("next.shell.personRepairFile", { name, kind }),
   thenReviewFixes: (files: string[]) =>
-    files.length === 1
+    files.length === 1 && files[0] !== undefined
       ? message("next.shell.thenReviewFixes.with", { file: files[0] })
       : message("next.shell.thenReviewFixes.without", { count: files.length }),
   foundFiles: (count: number) =>
