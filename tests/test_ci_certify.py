@@ -1192,3 +1192,61 @@ def test_2607_generic_certification_requires_node_prerequisites_and_no_skips(
             post,
         )
     assert posted == ["pending", "error"]
+
+
+def test_2607_no_skips_guard_strips_pytest_addopts_and_requires_junit_xml(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    red_green_test = "/".join(("tests", "test_ci_bugfix_red_green.py"))
+    test_path = tmp_path / red_green_test
+    test_path.parent.mkdir(parents=True)
+    test_path.write_text(
+        "import pytest\n"
+        "def test_passing():\n"
+        "    assert True\n"
+        "def test_2607_skipped():\n"
+        "    pytest.skip('missing node')\n",
+        encoding="utf-8",
+    )
+
+    # Inherited PYTEST_ADDOPTS (--version or -k filter) cannot bypass execution
+    # or hide skips in tests/test_ci_bugfix_red_green.py.
+    for addopts in ("--version", "-k 'not 2607'"):
+        monkeypatch.setenv("PYTEST_ADDOPTS", addopts)
+        with pytest.raises(ValueError, match="no-skips"):
+            run_layer(
+                "generic",
+                [[sys.executable, "-m", "pytest", red_green_test]],
+                "addopts-sha",
+                1,
+            )
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+
+    # A command that exits 0 without producing a JUnit report must fail closed
+    # instead of silently passing the no-skips guard.
+    def exit_zero_without_xml(
+        command: list[str], **_kwargs: Any
+    ) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(subprocess, "run", exit_zero_without_xml)
+    posted: list[str] = []
+
+    def post(_repo: str, _sha: str, _name: str, state: str, _desc: str) -> None:
+        posted.append(state)
+
+    with pytest.raises(ValueError, match="no JUnit report"):
+        publish_certification(
+            "owner/repo",
+            "missing-xml-sha",
+            "generic",
+            lambda: run_layer(
+                "generic",
+                [["pixi", "run", "--no-install", "pytest", red_green_test]],
+                "missing-xml-sha",
+                1,
+            ),
+            post,
+        )
+    assert posted == ["pending", "error"]

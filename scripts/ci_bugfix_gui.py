@@ -8,9 +8,9 @@ import subprocess
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
-from typing import TypedDict
+from typing import Any, TypedDict
 
-from scripts.ci_bugfix_verdict import ReplayRunResult
+from scripts.ci_bugfix_verdict import CaseKey, ReplayRunResult
 
 GUI_ROOT = PurePosixPath("gui/next")
 GUI_TEST_ROOT = GUI_ROOT / "tests"
@@ -90,6 +90,26 @@ def changed_gui_cases(
     return cases
 
 
+def _record_keys(record: Mapping[str, Any]) -> tuple[tuple[str, str], CaseKey]:
+    file = str(record["file"])
+    ancestry = record.get("ancestry")
+    if isinstance(ancestry, list) and ancestry:
+        root = ancestry[0]
+        outer_loc = f"{file}.{root['line']}:{root['column']}"
+        outer_name = str(root["name"])
+        parts: list[str] = [outer_loc, outer_name]
+        for frame in ancestry[1:]:
+            parts.append(f"{frame['line']}:{frame['column']}")
+            parts.append(str(frame["name"]))
+        return (outer_loc, outer_name), tuple(parts)
+    name = str(record["name"])
+    outer_name = str(record.get("outer_name", name))
+    outer_line = record.get("outer_line", record["line"])
+    outer_column = record.get("outer_column", record["column"])
+    outer_loc = f"{file}.{outer_line}:{outer_column}"
+    return (outer_loc, outer_name), (outer_loc, name)
+
+
 def parse_node_report(
     stdout: str,
     stderr: str,
@@ -98,9 +118,11 @@ def parse_node_report(
     *,
     eligible: set[tuple[str, str]] | None = None,
 ) -> ReplayRunResult:
-    passed: set[tuple[str, str]] = set()
-    failed: set[tuple[str, str]] = set()
-    skipped: set[tuple[str, str]] = set()
+    passed: set[CaseKey] = set()
+    failed: set[CaseKey] = set()
+    skipped: set[CaseKey] = set()
+    seen: set[CaseKey] = set()
+    ambiguous: set[CaseKey] = set()
     errors: list[tuple[str, str, str]] = []
     for line in stdout.splitlines():
         try:
@@ -109,15 +131,15 @@ def parse_node_report(
             if timed_out:  # A killed reporter may leave a partial final line.
                 break
             raise
-        file, name, status = record["file"], record["name"], record["status"]
-        outer_name = record.get("outer_name", name)
-        outer_line = record.get("outer_line", record["line"])
-        outer_column = record.get("outer_column", record["column"])
-        outer_loc = f"{file}.{outer_line}:{outer_column}"
-        outer_key = (outer_loc, outer_name)
-        case_key = (outer_loc, name)
+        file, status = record["file"], record["status"]
+        outer_key, case_key = _record_keys(record)
         file_level = bool(record.get("file_level"))
         is_eligible = eligible is None or outer_key in eligible
+        if is_eligible and not file_level:
+            if case_key in seen:
+                ambiguous.add(case_key)
+            else:
+                seen.add(case_key)
         if status == "timeout":
             if is_eligible or file_level:
                 timed_out = True
@@ -141,6 +163,7 @@ def parse_node_report(
         timed_out=timed_out,
         stdout=stdout,
         stderr=stderr,
+        ambiguous=frozenset(ambiguous),
     )
 
 

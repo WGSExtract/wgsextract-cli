@@ -1,6 +1,6 @@
 // Keep file-level runner failures separate from failures inside a named test,
-// preserve outer + descendant subtest identity, and classify harness setup
-// errors and timeouts separately from assertion failures.
+// preserve structured outer + descendant subtest ancestry, and classify
+// harness setup errors and timeouts separately from assertion failures.
 import { relative } from "node:path";
 
 const MODULE_ERROR_CODES =
@@ -9,25 +9,65 @@ const HARNESS_ERROR_PREFIXES =
   /^(?:browserType\.launch:|Preview (?:exited|did not start|aborted|failed to bind)|Failed to warm Vite)/;
 const TIMEOUT_MESSAGE = /\bTimeout \d+(?:\.\d+)?\s*m?s exceeded\b/;
 
-function isTimeoutError(error, message) {
-  const cause = error?.cause;
-  return (
-    error?.failureType === "testTimeoutFailure" ||
-    cause?.name === "TimeoutError" ||
-    cause?.code === "ERR_TEST_TIMEOUT" ||
-    TIMEOUT_MESSAGE.test(message)
-  );
+function errorChain(root) {
+  const seen = new Set();
+  const chain = [];
+  let current = root;
+  while (current && typeof current === "object" && !seen.has(current)) {
+    seen.add(current);
+    chain.push(current);
+    current = current.cause;
+  }
+  return chain;
 }
 
-function isSetupOrLoadError(error, message) {
-  const cause = error?.cause;
-  return (
-    cause?.name === "PreviewSetupError" ||
-    cause?.code === "ERR_PREVIEW_SETUP" ||
-    MODULE_ERROR_CODES.test(cause?.code ?? "") ||
-    /does not provide an export named/.test(message) ||
-    HARNESS_ERROR_PREFIXES.test(message)
-  );
+function unwrappedCauses(error) {
+  if (
+    error?.code === "ERR_TEST_FAILURE" &&
+    error.cause &&
+    typeof error.cause === "object"
+  ) {
+    return errorChain(error.cause);
+  }
+  return errorChain(error);
+}
+
+function isAssertionError(error) {
+  return error?.code === "ERR_ASSERTION" || error?.name === "AssertionError";
+}
+
+function isTimeoutError(error) {
+  if (error?.failureType === "testTimeoutFailure") return true;
+  for (const entry of unwrappedCauses(error)) {
+    if (entry.name === "TimeoutError" || entry.code === "ERR_TEST_TIMEOUT") {
+      return true;
+    }
+    if (!isAssertionError(entry) && TIMEOUT_MESSAGE.test(entry.message ?? "")) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isSetupOrLoadError(error) {
+  for (const entry of unwrappedCauses(error)) {
+    if (
+      entry.name === "PreviewSetupError" ||
+      entry.code === "ERR_PREVIEW_SETUP" ||
+      MODULE_ERROR_CODES.test(entry.code ?? "")
+    ) {
+      return true;
+    }
+    if (isAssertionError(entry)) continue;
+    const msg = entry.message ?? "";
+    if (
+      /does not provide an export named/.test(msg) ||
+      HARNESS_ERROR_PREFIXES.test(msg)
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export default async function* (events) {
@@ -64,7 +104,6 @@ export default async function* (events) {
       }
     }
     const parentFrame = stack.length > 0 ? stack[stack.length - 1] : null;
-    const rootFrame = stack.length > 0 ? stack[0] : null;
     const fileResult =
       data.line === 1 && data.column === 1 && data.name === file;
     const error = data.details?.error;
@@ -74,24 +113,28 @@ export default async function* (events) {
       if (fileResult || data.details?.type === "suite") continue;
       status = data.skip || data.todo ? "skip" : "pass";
     } else if (error?.failureType === "subtestsFailed") {
-      // Descendant failures carry their own outer :: child identity so HEAD
-      // must pass the exact failing descendant rather than skipping or
-      // omitting it.
+      // Descendant failures carry their own structured ancestry so HEAD must
+      // pass the exact failing descendant. Still emit skip/todo on the outer
+      // test so skipped/todo ancestors invalidate descendant evidence.
       if (parentFrame && frame?.descendantHookFailed) {
         parentFrame.descendantHookFailed = true;
       }
-      continue;
-    } else if (isTimeoutError(error, message)) {
+      if (data.skip || data.todo) {
+        status = "skip";
+      } else {
+        continue;
+      }
+    } else if (isTimeoutError(error)) {
       status = "timeout";
     } else if (
       fileResult ||
       error?.failureType !== "testCodeFailure" ||
       frame?.descendantHookFailed ||
-      isSetupOrLoadError(error, message)
+      isSetupOrLoadError(error)
     ) {
       status = "error";
     } else {
-      status = data.todo ? "skip" : "fail";
+      status = data.skip || data.todo ? "skip" : "fail";
     }
 
     if (
@@ -101,15 +144,16 @@ export default async function* (events) {
       parentFrame.descendantHookFailed = true;
     }
 
-    const fullName =
-      stack.length > 0
-        ? [...stack.map((ancestor) => ancestor.name), data.name].join(" :: ")
-        : data.name;
-    const outer = rootFrame ?? {
-      name: data.name,
-      line: data.line,
-      column: data.column,
-    };
+    const ancestry = [
+      ...stack.map((ancestor) => ({
+        name: ancestor.name,
+        line: ancestor.line,
+        column: ancestor.column,
+      })),
+      { name: data.name, line: data.line, column: data.column },
+    ];
+    const fullName = ancestry.map((entry) => entry.name).join(" :: ");
+    const outer = ancestry[0];
 
     yield (
       JSON.stringify({
@@ -120,6 +164,7 @@ export default async function* (events) {
         outer_name: outer.name,
         outer_line: outer.line,
         outer_column: outer.column,
+        ancestry,
         file_level: fileResult,
         status,
         message,

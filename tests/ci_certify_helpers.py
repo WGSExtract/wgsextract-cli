@@ -100,14 +100,18 @@ class ReleaseCheckout:
         )
         (self.path / "release_suite.py").write_text(
             "from pathlib import Path\nimport subprocess\nimport sys\n"
-            "if 'tests/test_smoke_real_full.py' not in sys.argv:\n    sys.exit(0)\n"
+            "report = next((arg.split('=', 1)[1] for arg in sys.argv "
+            "if arg.startswith('--junitxml=')), None)\n"
+            "if 'tests/test_smoke_real_full.py' not in sys.argv:\n"
+            "    if report:\n"
+            "        Path(report).write_text('<testsuite><testcase/></testsuite>')\n"
+            "    sys.exit(0)\n"
             "Path('out/smoke-finished').touch()\n"
             f"outcome = {outcome!r}\n"
             "if outcome == 'tag moved':\n"
             "    subprocess.run(['git', '--git-dir=.git/upstream.git', 'update-ref', "
             f"'refs/tags/{self.tag}', 'HEAD^'], check=True)\n"
-            "report = next(arg.split('=', 1)[1] for arg in sys.argv "
-            "if arg.startswith('--junitxml='))\n"
+            "assert report is not None\n"
             "failure = '<failure/>' if outcome == 'command failed' else ''\n"
             "Path(report).write_text(f'<testsuite><testcase>{failure}</testcase></testsuite>')\n"
             "sys.exit(bool(failure))\n",

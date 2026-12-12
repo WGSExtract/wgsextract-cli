@@ -679,6 +679,66 @@ def test_2607_fixture_repo_ignores_moved_renamed_and_cosmetic_node_edits(
         ),
         pytest.param(
             'test("outer parity", async (t) => {\n'
+            '  await t.test("check", () => assert.ok(true));\n'
+            "  if (value === 0) {\n"
+            '    await t.test("check", () => assert.equal(value, 1));\n'
+            "  }\n"
+            "});\n",
+            "green-green",
+            id="same-named-sibling-second-omitted-on-head",
+        ),
+        pytest.param(
+            'test("outer parity", async (t) => {\n'
+            '  await t.test("a :: b", () => assert.ok(true));\n'
+            "  if (value === 0) {\n"
+            '    await t.test("a", async (st) => {\n'
+            '      await st.test("b", () => assert.equal(value, 1));\n'
+            "    });\n"
+            "  }\n"
+            "});\n",
+            "green-green",
+            id="literal-separator-title-no-collision",
+        ),
+        pytest.param(
+            'test("outer parity", async (t) => {\n'
+            "  const items = value === 0 ? [0, 1] : [0];\n"
+            "  for (const item of items) {\n"
+            '    await t.test("check", () => {\n'
+            "      if (item === 1) assert.equal(value, 1);\n"
+            "    });\n"
+            "  }\n"
+            "});\n",
+            "green-green",
+            id="duplicate-loop-invocations-ambiguous",
+        ),
+        pytest.param(
+            'test("outer parity", async (t) => {\n'
+            '  await t.test("de", () => assert.equal(value, 1));\n'
+            '  if (value === 1) t.skip("skipped outer after child");\n'
+            "});\n",
+            "no-head-passes",
+            id="outer-skipped-after-child-passes",
+        ),
+        pytest.param(
+            'test("outer parity", async (t) => {\n'
+            '  await t.test("mid", async (st) => {\n'
+            '    await st.test("leaf", () => assert.equal(value, 1));\n'
+            '    if (value === 1) st.skip("skipped mid after leaf");\n'
+            "  });\n"
+            "});\n",
+            "green-green-skipped",
+            id="mid-ancestor-skipped-after-leaf-passes",
+        ),
+        pytest.param(
+            'test("outer parity", async (t) => {\n'
+            '  await t.test("de", () => assert.equal(value, 1));\n'
+            '  if (value === 0) t.skip("skipped outer after parent child failed");\n'
+            "});\n",
+            "parent-skipped",
+            id="parent-outer-skipped-after-child-fails",
+        ),
+        pytest.param(
+            'test("outer parity", async (t) => {\n'
             '  for (const locale of ["en-US", "de"]) {\n'
             "    await t.test(locale, (st) => {\n"
             '      if (value === 0) { st.skip("missing on parent"); return; }\n'
@@ -863,10 +923,48 @@ def test_2607_preview_early_exit_with_nonempty_stderr_cannot_supply_red(
     assert _worktree_count(repo) == 1
 
 
+@pytest.mark.parametrize(
+    ("throw_body", "want"),
+    [
+        pytest.param(
+            "const error = new Error(\"locator.click: Timeout 30000ms exceeded.\\nCall log:\\n  - waiting for getByRole('link')\");\n"
+            'error.name = "TimeoutError";\n'
+            "throw error;\n",
+            "parent-timeout",
+            id="direct-playwright-timeout",
+        ),
+        pytest.param(
+            'const timeoutErr = new Error("locator.fill: Timeout 6000ms exceeded.");\n'
+            'timeoutErr.name = "TimeoutError";\n'
+            'throw new Error("snapshot", { cause: timeoutErr });\n',
+            "parent-timeout",
+            id="wrapped-playwright-timeout-cause-chain",
+        ),
+        pytest.param(
+            'const timeoutErr = new Error("locator.fill: Timeout 6000ms exceeded.");\n'
+            'timeoutErr.name = "TimeoutError";\n'
+            'const mid = new Error("mid", { cause: timeoutErr });\n'
+            "timeoutErr.cause = mid;\n"
+            'throw new Error("snapshot", { cause: mid });\n',
+            "parent-timeout",
+            id="cyclic-cause-chain-timeout",
+        ),
+        pytest.param(
+            'const previewErr = new Error("dev server exited");\n'
+            'previewErr.name = "PreviewSetupError";\n'
+            'previewErr.code = "ERR_PREVIEW_SETUP";\n'
+            'throw new Error("snapshot", { cause: previewErr });\n',
+            "red-green-collection",
+            id="wrapped-preview-setup-cause-chain",
+        ),
+    ],
+)
 def test_2607_browser_playwright_timeout_cannot_supply_red(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     typescript_entry: str,
+    throw_body: str,
+    want: str,
 ) -> None:
     gui = "/".join(("gui", "next"))
     repo, parent, head = _seed_gui_repo(
@@ -882,9 +980,7 @@ def test_2607_browser_playwright_timeout_cannot_supply_red(
                 'import { value } from "../src/value.mjs";\n'
                 'test("locator click times out on parent", () => {\n'
                 "  if (value === 0) {\n"
-                "    const error = new Error(\"locator.click: Timeout 30000ms exceeded.\\nCall log:\\n  - waiting for getByRole('link')\");\n"
-                '    error.name = "TimeoutError";\n'
-                "    throw error;\n"
+                f"    {throw_body}"
                 "  }\n"
                 "  assert.equal(value, 1);\n"
                 "});\n"
@@ -893,8 +989,40 @@ def test_2607_browser_playwright_timeout_cannot_supply_red(
     )
     verdict = verify_red_green(repo=repo, base=parent, head=head, bug_issues=[2592])
     assert not verdict.passed
-    assert verdict.classification == "parent-timeout"
+    assert verdict.classification == want
     assert verdict.red_tests == ()
+    assert _worktree_count(repo) == 1
+
+
+def test_2607_assertion_error_with_timeout_text_stays_assertion_red(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    typescript_entry: str,
+) -> None:
+    gui = "/".join(("gui", "next"))
+    repo, parent, head = _seed_gui_repo(
+        tmp_path,
+        monkeypatch,
+        typescript_entry,
+        {f"{gui}/src/value.mjs": 'export const actual = "wrong diagnostic";\n'},
+        {
+            f"{gui}/src/value.mjs": 'export const actual = "Timeout 30000ms exceeded";\n',
+            f"{gui}/tests/timeout-text.test.mjs": (
+                'import { test } from "node:test";\n'
+                'import assert from "node:assert/strict";\n'
+                'import { actual } from "../src/value.mjs";\n'
+                'test("preserves timeout diagnostic message", () => {\n'
+                '  assert.equal(actual, "Timeout 30000ms exceeded");\n'
+                "});\n"
+            ),
+        },
+    )
+    verdict = verify_red_green(repo=repo, base=parent, head=head, bug_issues=[2592])
+    assert verdict.passed, verdict.summary
+    assert verdict.classification == "red-green"
+    assert verdict.red_tests == (
+        "tests/timeout-text.test.mjs.4:1::preserves timeout diagnostic message",
+    )
     assert _worktree_count(repo) == 1
 
 

@@ -236,3 +236,98 @@ def test_2607_run_gui_tests_enforces_shared_per_side_deadline(
     combined = combine_test_runs(runs)
     assert combined.timed_out is True
     assert "c.browser.mjs" in combined.stderr
+
+
+def _node_record(
+    ancestry: list[dict[str, object]],
+    status: str,
+    *,
+    file: str = "tests/nested.browser.mjs",
+) -> str:
+    outer = ancestry[0]
+    leaf = ancestry[-1]
+    return json.dumps(
+        {
+            "file": file,
+            "name": " :: ".join(str(frame["name"]) for frame in ancestry),
+            "line": leaf["line"],
+            "column": leaf["column"],
+            "outer_name": outer["name"],
+            "outer_line": outer["line"],
+            "outer_column": outer["column"],
+            "ancestry": ancestry,
+            "file_level": False,
+            "status": status,
+            "message": "",
+        }
+    )
+
+
+def test_2607_parse_node_report_uses_structured_ancestry_and_rejects_ambiguity() -> (
+    None
+):
+    outer = {"name": "outer", "line": 4, "column": 1}
+    first_check = [outer, {"name": "check", "line": 5, "column": 11}]
+    second_check = [outer, {"name": "check", "line": 6, "column": 11}]
+    head = parse_node_report(
+        "\n".join([_node_record(first_check, "pass"), _node_record([outer], "pass")]),
+        "",
+        0,
+        False,
+    )
+    parent = parse_node_report(
+        "\n".join(
+            [_node_record(first_check, "pass"), _node_record(second_check, "fail")]
+        ),
+        "",
+        1,
+        False,
+    )
+    verdict = evaluate_red_green(
+        head,
+        parent,
+        targets=["/".join(("gui", "next", "tests", "nested.browser.mjs"))],
+        parent_sha=PARENT_SHA,
+    )
+    assert not verdict.passed
+    assert verdict.classification == "green-green"
+
+    # Duplicate invocations at identical structured ancestry fail closed.
+    dup_parent = parse_node_report(
+        "\n".join(
+            [_node_record(first_check, "pass"), _node_record(first_check, "fail")]
+        ),
+        "",
+        1,
+        False,
+    )
+    dup_verdict = evaluate_red_green(
+        head,
+        dup_parent,
+        targets=["/".join(("gui", "next", "tests", "nested.browser.mjs"))],
+        parent_sha=PARENT_SHA,
+    )
+    assert not dup_verdict.passed
+    assert dup_verdict.classification == "green-green"
+    assert "ambiguous" in dup_verdict.summary
+
+
+def test_2607_evaluate_red_green_invalidates_descendants_of_skipped_ancestor() -> None:
+    outer = {"name": "outer", "line": 4, "column": 1}
+    child = [outer, {"name": "child", "line": 5, "column": 11}]
+    head = parse_node_report(
+        "\n".join([_node_record(child, "pass"), _node_record([outer], "skip")]),
+        "",
+        0,
+        False,
+    )
+    parent = parse_node_report(_node_record(child, "fail"), "", 1, False)
+    assert not head.passed_cleanly
+    verdict = evaluate_red_green(
+        head,
+        parent,
+        targets=["/".join(("gui", "next", "tests", "nested.browser.mjs"))],
+        parent_sha=PARENT_SHA,
+    )
+    assert not verdict.passed
+    assert verdict.classification == "no-head-passes"

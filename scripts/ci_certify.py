@@ -143,6 +143,13 @@ ISOLATED_PYTHON_ENV_VARS = (
     "VIRTUAL_ENV",
 )
 
+NO_SKIPS_SUITES = (
+    "tests/test_ci_bugfix_red_green.py",
+    "tests/test_imputation.py",
+    "tests/test_ont_hg002.py",
+    "tests/test_vep_rs.py",
+)
+
 
 def layer_command_env(
     name: str,
@@ -226,6 +233,9 @@ def run_layer(
                     "scripts/ci_run_tests.py",
                 ]
             )
+            no_skips = pytest_command and any(
+                suite in command for suite in NO_SKIPS_SUITES
+            )
             if pytest_command:
                 xml.unlink(missing_ok=True)
                 command = [
@@ -251,7 +261,9 @@ def run_layer(
             stream.write(f"\n$ {json.dumps(command)} (cwd={cwd or '.'})\n")
             stream.flush()
             print(f"{name}: {' '.join(command[:7])}", flush=True)
-            env = layer_command_env(name, command, clean_pytest_env=clean_pytest_env)
+            env = layer_command_env(
+                name, command, clean_pytest_env=clean_pytest_env or no_skips
+            )
             try:
                 if stream_output:
                     with subprocess.Popen(
@@ -295,24 +307,25 @@ def run_layer(
                 raise
             for report in optional_reports:
                 count += sum(1 for _ in ET.parse(report).iter("testcase"))
-            if xml.exists():
-                cases = list(ET.parse(xml).iter("testcase"))
-                count += sum(case.find("skipped") is None for case in cases)
-                no_skips = "pytest" in command and any(
-                    name in command
-                    for name in (
-                        "tests/test_ci_bugfix_red_green.py",
-                        "tests/test_imputation.py",
-                        "tests/test_ont_hg002.py",
-                        "tests/test_vep_rs.py",
+            if no_skips:
+                if not xml.is_file() or xml.stat().st_size == 0:
+                    raise ValueError(
+                        f"CI's no-skips suite produced no JUnit report: {xml}"
                     )
-                )
-                if no_skips and (
-                    not cases or any(case.find("skipped") is not None for case in cases)
-                ):
+                try:
+                    cases = list(ET.parse(xml).iter("testcase"))
+                except ET.ParseError as error:
+                    raise ValueError(
+                        f"CI's no-skips suite produced invalid JUnit report: {xml}"
+                    ) from error
+                if not cases or any(case.find("skipped") is not None for case in cases):
                     raise ValueError(
                         f"CI's no-skips suite needs installed tools: {xml}"
                     )
+                count += len(cases)
+            elif xml.exists():
+                cases = list(ET.parse(xml).iter("testcase"))
+                count += sum(case.find("skipped") is None for case in cases)
         duration = round(time.monotonic() - started)
         stream.write(f"\nExecuted {count} pytest tests in {duration}s\n")
     digest = hashlib.sha256(log.read_bytes()).hexdigest()

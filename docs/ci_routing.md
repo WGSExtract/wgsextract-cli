@@ -320,11 +320,18 @@ it.
     qualifies, runtime matching uses the head title and call site, and
     `.browser.mjs` suites filter to those changed top-level titles with
     `--test-name-pattern`. A real test-code assertion failure inside a nested
-    `t.test(...)` subtest preserves both the eligible outer case and the
-    descendant `outer :: child` identity so that exact failing descendant must
-    pass on head; skipped or `todo` children, hook/setup/preview/import errors
-    and Node or Playwright timeouts do not count. Each replay tree installs its
-    own locked `gui/next` dependencies (plus locked `gui/app` dependencies when
+    `t.test(...)` subtest preserves structured ancestry (each enclosing title
+    and declaration `line:column`), failing closed on ambiguous duplicate
+    invocations, so that exact failing descendant must pass on head. Descendant
+    results under any skipped or `todo` ancestor are invalidated on that side;
+    hook, setup, preview and import errors as well as Node or Playwright
+    timeouts (including errors wrapped in a `cause` chain) do not count, while
+    typed `ERR_ASSERTION` failures remain assertion failures even if their diff
+    text mentions a timeout. Like the Python gate, New UI replay assumes a
+    non-adversarial threat model: it guards against accidental non-reproducing
+    tests and leaves adversarial code to review, without JavaScript alias or
+    reassignment dataflow analysis. Each replay tree installs its own locked
+    `gui/next` dependencies (plus locked `gui/app` dependencies when
     `web-path-picker.browser.mjs` changes).
   After running the selected tests on head, the job overlays head's `tests/`
   and `gui/next/tests/` changes on a detached parent worktree and reruns the
