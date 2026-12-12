@@ -133,7 +133,7 @@ FALLBACK_GENOMES: list[dict[str, Any]] = [
         "source": "GitHub",
         "final": "hs37d5.fa.gz",
         "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-genomes-1/hs37d5.fa.gz",
-        "label": "hs37d5 (Dante) (NIH) (Rec)",
+        "label": "hs37d5 (Dante) (Rec)",
         "description": "hs37d5 (1K Genome; @US NIH)",
         "md5": "92c90b84dac3d9d8402bf2f2dbe95961",
         "sha256": "97aaa5476c28aec58c4f0e1f561a76cb47fb2157c4e9d5848cdc9700e08f8159",

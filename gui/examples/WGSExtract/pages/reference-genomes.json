@@ -69,6 +69,15 @@
               "title": "columns.library.genome-management.reference_genomes.sn.title"
             }
           ],
+          "hideRows": {
+            "label": "controls.library.genome-management.reference_genomes.hideRows.label",
+            "tooltip": "controls.library.genome-management.reference_genomes.hideRows.tooltip",
+            "tags": [
+              "alt-site"
+            ],
+            "checked": true,
+            "advancedOnly": true
+          },
           "rowActions": [
             {
               "id": "ref-download",

@@ -587,6 +587,8 @@
 "actions.settings.settings-paths.save-settings.tooltip" = "Save the current default output, reference, Yleaf, and Haplogrep paths."
 "controls.library.genome-management.reference_genomes.label" = "Reference Genomes"
 "controls.library.genome-management.reference_genomes.tooltip" = "Manage each reference genome as a row: download, index, verify, count Ns, delete, or resume work for the selected row."
+"controls.library.genome-management.reference_genomes.hideRows.label" = "Hide alt-site versions"
+"controls.library.genome-management.reference_genomes.hideRows.tooltip" = "-alt versions are originals that we duplicated on GitHub for ease of access"
 "controls.microarray.microarray-formats.microarray_formats.tooltip" = "Select one or more consumer microarray target formats to generate from WGS data."
 "columns.library.genome-management.reference_genomes.name.title" = "Name"
 "columns.library.genome-management.reference_genomes.tag.title" = "Tag"
