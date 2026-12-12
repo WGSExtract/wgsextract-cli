@@ -76,8 +76,6 @@
   const selectedIds = new SvelteSet<string>();
 
   const multiSelectable = $derived(people.length >= 2);
-  const selectedPeople = $derived(multiSelectable ? people.filter((person) => selectedIds.has(person.id)) : []);
-  const multiActions = $derived(multiPersonActions(selectedPeople));
 
   const hasPersonFiles = $derived(people.some((person) => person.files.length > 0));
   const activeView = $derived<LibraryView>(hasPersonFiles ? view : "people");
@@ -110,6 +108,34 @@
   const visibleFileGroups = $derived(
     activeView === "files" ? filterLibraryFileGroups(summaries, filter, query, jobs, runningPaths) : []
   );
+  const displayedPeople = $derived(
+    activeView === "people"
+      ? sortedPeople.map((row) => row.person)
+      : visibleFileGroups.map(({ summary }) => summary.person)
+  );
+  const selectedPeople = $derived.by(() => {
+    if (!multiSelectable) return [];
+    const byId = new SvelteMap<string, Person>();
+    for (const person of displayedPeople) byId.set(person.id, person);
+    const ordered: Person[] = [];
+    for (const id of selectedIds) {
+      const person = byId.get(id);
+      if (person) ordered.push(person);
+    }
+    return ordered;
+  });
+  const multiActions = $derived(multiPersonActions(selectedPeople));
+
+  $effect(() => {
+    if (!multiSelectable) {
+      if (selectedIds.size) selectedIds.clear();
+      return;
+    }
+    const visibleIds = new SvelteSet(displayedPeople.map((person) => person.id));
+    for (const id of [...selectedIds]) {
+      if (!visibleIds.has(id)) selectedIds.delete(id);
+    }
+  });
   const progressOwners = $derived.by(() => {
     const peopleOwners = new SvelteMap<string, string>();
     const fileOwners = new SvelteMap<string, string>();

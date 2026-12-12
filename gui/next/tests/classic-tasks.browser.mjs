@@ -467,12 +467,30 @@ test(
     await allOptions.click();
     await t2tSwitch.waitFor();
 
-    // Toggling off T2T exposes y_scope, resolves the non-T2T filename, and stops sending t2t: true.
+    // Toggling off T2T exposes y_scope, updates both description and footer to the non-T2T filename, and stops sending t2t: true.
     await t2tSwitch.uncheck();
     await main.getByText("Also associated contigs", { exact: true }).waitFor();
     await main
       .getByRole("region", { name: "Generate YFull BAM" })
       .getByText("Y and mtDNA BAM (gordon_hg38_Y_MT.bam)", { exact: true }) // locator-guard: dynamic — resolved fixture output filename
+      .waitFor();
+    await main
+      .getByText(
+        "Extracts Y and mtDNA reads on the current genome build (gordon_hg38_Y_MT.bam) from any BAM or CRAM without realigning to T2T.",
+        { exact: true }
+      ) // locator-guard: dynamic — resolved fixture output filename
+      .waitFor();
+    assert.equal(await main.getByText(/realigned to T2T first/).count(), 0);
+    await main.getByText("Also associated contigs", { exact: true }).click();
+    await main
+      .getByRole("region", { name: "Generate YFull BAM" })
+      .getByText("Y and mtDNA BAM (gordon_hg38_Y_MT_associated.bam)", { exact: true }) // locator-guard: dynamic — resolved fixture output filename
+      .waitFor();
+    await main
+      .getByText(
+        "Extracts Y and mtDNA reads on the current genome build (gordon_hg38_Y_MT_associated.bam) from any BAM or CRAM without realigning to T2T.",
+        { exact: true }
+      ) // locator-guard: dynamic — resolved fixture output filename
       .waitFor();
     assert.equal(await main.getByRole("region", { name: "Local reference data" }).count(), 0);
     await t2tSwitch.check();

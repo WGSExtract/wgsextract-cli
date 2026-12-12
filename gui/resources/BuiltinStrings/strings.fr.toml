@@ -6325,6 +6325,8 @@
 "next.ui.tools.trioSources.choose-value1-s-file" = "Choisissez le fichier %{value1}-S"  # i18n-source-hash:13befd32
 "next.ui.tools.trioSources.family-members" = "Familles"  # i18n-source-hash:57528797
 "next.ui.tools.trioSources.file-chosen-by-path" = "Fichier choisi par chemin"  # i18n-source-hash:3c559450
+"next.ui.tools.trioSources.review-roles" = "Certains rôles familiaux liés n’ont pas pu être associés automatiquement. Vérifiez la sélection."  # i18n-source-hash:1bd71143
+"next.ui.tools.trioSources.role-file-path" = "Chemin du fichier pour %{role}"  # i18n-source-hash:ecf52431
 "next.ui.tools.trioSources.use-an-allowed-file-for" = "Utiliser un fichier autorisé pour"  # i18n-source-hash:4211355b
 "next.ui.tools.trioSources.use-child-s-vcf-for-all" = "Utiliser les enfants VCF pour les trois"  # i18n-source-hash:554ea02b
 "next.ui.tools.trioSources.use-three-variant-files-or-three" = "Utilisez trois fichiers de variante ou trois alignements. Pour un VCF joint, choisissez le même fichier pour les trois rôles et entrez chaque personne dans le nom d'échantillon distinct dans Plus d'options."  # i18n-source-hash:b0bf3948
@@ -6384,6 +6386,8 @@
 "next.yfull.outputCurrentNamed" = "BAM Y et ADNmt (%{file})"  # i18n-source-hash:dabb7245
 "next.yfull.outputNamed" = "BAM de téléversement YFull (%{file})"  # i18n-source-hash:fb2fefee
 "next.yfull.summary" = "Crée un BAM Y et ADNmt prêt à téléverser, aligné sur T2T CHM13 v2.0 (<nom>_Y_MT_T2T.bam), à partir de n’importe quel BAM ou CRAM. Les entrées sur une autre version voient leurs lectures Y et ADNmt réalignées sur T2T au préalable."  # i18n-source-hash:b1e686d4
+"next.yfull.summaryCurrent" = "Extrait les lectures Y et ADNmt sur la version de référence actuelle (<nom>%{suffix}) à partir de n’importe quel BAM ou CRAM sans réalignement sur T2T."  # i18n-source-hash:e5b9560e
+"next.yfull.summaryCurrentNamed" = "Extrait les lectures Y et ADNmt sur la version de référence actuelle (%{file}) à partir de n’importe quel BAM ou CRAM sans réalignement sur T2T."  # i18n-source-hash:a641be3d
 "next.yfull.summaryNamed" = "Crée un BAM Y et ADNmt prêt à téléverser, aligné sur T2T CHM13 v2.0 (%{file}), à partir de n’importe quel BAM ou CRAM. Les entrées sur une autre version voient leurs lectures Y et ADNmt réalignées sur T2T au préalable."  # i18n-source-hash:9db7b767
 "next.yfull.t2tHelp" = "Écrit <nom>_Y_MT_T2T.bam et son index pour le téléversement YFull. Nécessite T2T CHM13 v2.0 installé depuis Données de référence si l’entrée utilise une autre version."  # i18n-source-hash:30509f47
 "next.yfull.t2tHelpNamed" = "Écrit %{file} et son index pour le téléversement YFull. Nécessite T2T CHM13 v2.0 installé depuis Données de référence si l’entrée utilise une autre version."  # i18n-source-hash:7404ab64

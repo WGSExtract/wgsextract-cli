@@ -13,6 +13,7 @@
     roles,
     drafts,
     errors,
+    reviewNotice = "",
     disabled,
     update,
   }: {
@@ -22,6 +23,7 @@
     drafts: Record<string, Draft>;
     errors: Record<string, string>;
     roles: Readonly<Record<string, string>>;
+    reviewNotice?: string;
     disabled: boolean;
     update: (name: string, value: Draft) => void;
   } = $props();
@@ -70,7 +72,7 @@
       <details open={Boolean(errors[role.name]) || undefined}>
         <summary>{message("next.ui.tools.trioSources.use-an-allowed-file-for")} {role.label.toLowerCase()}</summary>
         <FieldControl
-          field={{ ...field, label: `${role.label}’s file path` }}
+          field={{ ...field, label: message("next.ui.tools.trioSources.role-file-path", { role: role.label }) }}
           {op}
           value={drafts[role.name]}
           error={errors[role.name]}
@@ -95,6 +97,9 @@
     >
       {message("next.ui.tools.trioSources.use-child-s-vcf-for-all")}
     </button>
+  {/if}
+  {#if reviewNotice}
+    <p class="review-notice" role="status">{reviewNotice}</p>
   {/if}
   {#if vcfTrio}
     <p>
@@ -131,6 +136,9 @@
     color: var(--c-text-3);
     font-size: 13px;
     margin: 8px 0 0;
+  }
+  .review-notice {
+    color: var(--c-text-2);
   }
   .joint {
     margin-top: 6px;

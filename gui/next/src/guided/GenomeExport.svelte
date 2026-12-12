@@ -95,10 +95,10 @@
     curated: () => genomeExportControls(op),
     visible: (name) => name !== "y_scope" || !t2t,
   });
+  const yfullDrafts = $derived({ ...drafts, t2t });
   const params = $derived(options.extend(path ? { input: path, ...(yfull ? { t2t } : {}) } : undefined));
-  const output = $derived(
-    yfull ? yfullOutputPreview({ ...drafts, t2t }, path) : message("next.data.run.raw-to-fasta.output")
-  );
+  const output = $derived(yfull ? yfullOutputPreview(yfullDrafts, path) : message("next.data.run.raw-to-fasta.output"));
+  const summary = $derived(yfull ? yfullSummary(yfullDrafts, path) : message("next.data.run.raw-to-fasta.lesson"));
   const history = useSavedResults(
     () => (path ? [path] : []),
     () => historyRevision,
@@ -109,7 +109,7 @@
 </script>
 
 <article class="guided guided-task genome-export">
-  {@render header(title, yfull ? yfullSummary(path) : message("next.data.run.raw-to-fasta.lesson"))}
+  {@render header(title, summary)}
 
   <SourceField
     regionLabel={sourceLabel}

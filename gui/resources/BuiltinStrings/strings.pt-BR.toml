@@ -6325,6 +6325,8 @@
 "next.ui.tools.trioSources.choose-value1-s-file" = "Escolha o arquivo do %{value1}"  # i18n-source-hash:13befd32
 "next.ui.tools.trioSources.family-members" = "Familiares"  # i18n-source-hash:57528797
 "next.ui.tools.trioSources.file-chosen-by-path" = "Arquivo escolhido pelo caminho"  # i18n-source-hash:3c559450
+"next.ui.tools.trioSources.review-roles" = "Algumas funções familiares vinculadas não puderam ser associadas automaticamente. Revise a seleção."  # i18n-source-hash:1bd71143
+"next.ui.tools.trioSources.role-file-path" = "Caminho do arquivo para %{role}"  # i18n-source-hash:ecf52431
 "next.ui.tools.trioSources.use-an-allowed-file-for" = "Usar um arquivo permitido para"  # i18n-source-hash:4211355b
 "next.ui.tools.trioSources.use-child-s-vcf-for-all" = "Usar VCF para crianças para todos os três"  # i18n-source-hash:554ea02b
 "next.ui.tools.trioSources.use-three-variant-files-or-three" = "Use três arquivos variantes ou três alinhamentos. Para um VCF conjunto, escolha o mesmo arquivo para todas as três funções e insira o nome de amostra distinto de cada pessoa em Mais opções."  # i18n-source-hash:b0bf3948
@@ -6384,6 +6386,8 @@
 "next.yfull.outputCurrentNamed" = "BAM de Y e mtDNA (%{file})"  # i18n-source-hash:dabb7245
 "next.yfull.outputNamed" = "BAM de envio para YFull (%{file})"  # i18n-source-hash:fb2fefee
 "next.yfull.summary" = "Cria um BAM de Y e mtDNA pronto para envio, alinhado ao T2T CHM13 v2.0 (<nome>_Y_MT_T2T.bam), a partir de qualquer BAM ou CRAM. Entradas em outro build têm suas leituras de Y e mtDNA realinhadas para T2T primeiro."  # i18n-source-hash:b1e686d4
+"next.yfull.summaryCurrent" = "Extrai leituras de Y e mtDNA no build atual do genoma (<nome>%{suffix}) a partir de qualquer BAM ou CRAM sem realinhar para T2T."  # i18n-source-hash:e5b9560e
+"next.yfull.summaryCurrentNamed" = "Extrai leituras de Y e mtDNA no build atual do genoma (%{file}) a partir de qualquer BAM ou CRAM sem realinhar para T2T."  # i18n-source-hash:a641be3d
 "next.yfull.summaryNamed" = "Cria um BAM de Y e mtDNA pronto para envio, alinhado ao T2T CHM13 v2.0 (%{file}), a partir de qualquer BAM ou CRAM. Entradas em outro build têm suas leituras de Y e mtDNA realinhadas para T2T primeiro."  # i18n-source-hash:9db7b767
 "next.yfull.t2tHelp" = "Grava <nome>_Y_MT_T2T.bam e seu índice para envio ao YFull. Requer o T2T CHM13 v2.0 instalado em Dados de referência quando a entrada usa outro build."  # i18n-source-hash:30509f47
 "next.yfull.t2tHelpNamed" = "Grava %{file} e seu índice para envio ao YFull. Requer o T2T CHM13 v2.0 instalado em Dados de referência quando a entrada usa outro build."  # i18n-source-hash:7404ab64

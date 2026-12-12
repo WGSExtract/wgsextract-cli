@@ -6325,6 +6325,8 @@
 "next.ui.tools.trioSources.choose-value1-s-file" = "Wählen Sie die Datei von %{value1}"  # i18n-source-hash:13befd32
 "next.ui.tools.trioSources.family-members" = "Familienmitglieder"  # i18n-source-hash:57528797
 "next.ui.tools.trioSources.file-chosen-by-path" = "Ausgewählte Datei nach Pfad"  # i18n-source-hash:3c559450
+"next.ui.tools.trioSources.review-roles" = "Einige verknüpfte Familienrollen konnten nicht automatisch zugeordnet werden. Überprüfen Sie die Auswahl."  # i18n-source-hash:1bd71143
+"next.ui.tools.trioSources.role-file-path" = "Dateipfad für %{role}"  # i18n-source-hash:ecf52431
 "next.ui.tools.trioSources.use-an-allowed-file-for" = "Verwenden Sie eine erlaubte Datei für"  # i18n-source-hash:4211355b
 "next.ui.tools.trioSources.use-child-s-vcf-for-all" = "Verwenden Sie VCF für alle drei Kinder"  # i18n-source-hash:554ea02b
 "next.ui.tools.trioSources.use-three-variant-files-or-three" = "Wählen Sie für ein gemeinsames VCF die gleiche Datei für alle drei Rollen aus und geben Sie den eindeutigen Beispielnamen jeder Person in Weitere Optionen ein."  # i18n-source-hash:b0bf3948
@@ -6384,6 +6386,8 @@
 "next.yfull.outputCurrentNamed" = "Y- und mtDNA-BAM (%{file})"  # i18n-source-hash:dabb7245
 "next.yfull.outputNamed" = "YFull-Upload-BAM (%{file})"  # i18n-source-hash:fb2fefee
 "next.yfull.summary" = "Erstellt eine uploadfertige Y- und mtDNA-BAM auf T2T CHM13 v2.0 (<Name>_Y_MT_T2T.bam) aus jeder BAM oder CRAM. Bei Eingaben auf einem anderen Build werden die Y- und mtDNA-Reads zuerst auf T2T neu ausgerichtet."  # i18n-source-hash:b1e686d4
+"next.yfull.summaryCurrent" = "Extrahiert Y- und mtDNA-Reads auf dem aktuellen Genom-Build (<Name>%{suffix}) aus jeder BAM oder CRAM ohne Neuausrichtung auf T2T."  # i18n-source-hash:e5b9560e
+"next.yfull.summaryCurrentNamed" = "Extrahiert Y- und mtDNA-Reads auf dem aktuellen Genom-Build (%{file}) aus jeder BAM oder CRAM ohne Neuausrichtung auf T2T."  # i18n-source-hash:a641be3d
 "next.yfull.summaryNamed" = "Erstellt eine uploadfertige Y- und mtDNA-BAM auf T2T CHM13 v2.0 (%{file}) aus jeder BAM oder CRAM. Bei Eingaben auf einem anderen Build werden die Y- und mtDNA-Reads zuerst auf T2T neu ausgerichtet."  # i18n-source-hash:9db7b767
 "next.yfull.t2tHelp" = "Schreibt <Name>_Y_MT_T2T.bam und den Index für den YFull-Upload. Erfordert T2T CHM13 v2.0 aus den Referenzdaten, wenn die Eingabe einen anderen Build nutzt."  # i18n-source-hash:30509f47
 "next.yfull.t2tHelpNamed" = "Schreibt %{file} und den Index für den YFull-Upload. Erfordert T2T CHM13 v2.0 aus den Referenzdaten, wenn die Eingabe einen anderen Build nutzt."  # i18n-source-hash:7404ab64

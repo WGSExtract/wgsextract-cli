@@ -23,18 +23,30 @@ const INPUT_STEM_EXTENSIONS = [
   ".dfna",
 ];
 
+const windowsDrivePath = /^[A-Za-z]:/;
+const windowsUncPath = /^\\\\/;
+
+function pathBasename(trimmed: string): string | undefined {
+  const name = windowsUncPath.test(trimmed)
+    ? trimmed.split(/[/\\]/).at(-1)
+    : windowsDrivePath.test(trimmed)
+      ? trimmed.slice(2).split(/[/\\]/).at(-1)
+      : trimmed.split("/").at(-1);
+  return name && name !== "." && name !== ".." ? name : undefined;
+}
+
 /** Matches CLI ``core/ref_library/assets.py`` (``input_stem``). */
 export function yfullInputStem(inputPath?: string): string | undefined {
   const trimmed = inputPath?.trim();
   if (!trimmed) return undefined;
-  const name = trimmed.split(/[/\\]/).at(-1);
+  const name = pathBasename(trimmed);
   if (!name) return undefined;
   const lower = name.toLowerCase();
   for (const ext of INPUT_STEM_EXTENSIONS) {
-    if (lower.endsWith(ext)) return name.slice(0, -ext.length) || undefined;
+    if (lower.endsWith(ext)) return name.slice(0, -ext.length);
   }
   const dot = name.lastIndexOf(".");
-  return (dot > 0 ? name.slice(0, dot) : name) || undefined;
+  return dot > 0 ? name.slice(0, dot) : name;
 }
 
 /** Matches CLI ``commands/_extract_yfull.py`` (``SUFFIX``) and ``commands/extract.py`` (``_scope_suffix``). */
@@ -46,7 +58,7 @@ export function yfullOutputSuffix(drafts: Record<string, Draft>): string {
 
 export function yfullOutputFilename(drafts: Record<string, Draft>, input?: string): string | undefined {
   const stem = yfullInputStem(input ?? (typeof drafts.input === "string" ? drafts.input : undefined));
-  return stem ? `${stem}${yfullOutputSuffix(drafts)}` : undefined;
+  return stem !== undefined ? `${stem}${yfullOutputSuffix(drafts)}` : undefined;
 }
 
 export function yfullOutputPreview(drafts: Record<string, Draft>, input?: string): string {
@@ -61,16 +73,21 @@ export function yfullOutputPreview(drafts: Record<string, Draft>, input?: string
     : message("next.yfull.output");
 }
 
-export function yfullSummary(input?: string): string {
-  const stem = yfullInputStem(input);
-  return stem
-    ? message("next.yfull.summaryNamed", { file: `${stem}${YFULL_T2T_SUFFIX}` })
+export function yfullSummary(drafts: Record<string, Draft>, input?: string): string {
+  const file = yfullOutputFilename(drafts, input);
+  if (file) {
+    return drafts.t2t === false
+      ? message("next.yfull.summaryCurrentNamed", { file })
+      : message("next.yfull.summaryNamed", { file });
+  }
+  return drafts.t2t === false
+    ? message("next.yfull.summaryCurrent", { suffix: yfullOutputSuffix(drafts) })
     : message("next.yfull.summary");
 }
 
 export function yfullT2tHelp(input?: string): string {
   const stem = yfullInputStem(input);
-  return stem
+  return stem !== undefined
     ? message("next.yfull.t2tHelpNamed", { file: `${stem}${YFULL_T2T_SUFFIX}` })
     : message("next.yfull.t2tHelp");
 }

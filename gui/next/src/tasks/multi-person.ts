@@ -69,10 +69,7 @@ function pickTrioFiles(selectedPeople: readonly Person[]): GenomeFile[] {
   });
   if (alignments.length === selectedPeople.length) return alignments;
 
-  return selectedPeople.flatMap((person) => {
-    const picked = bestFile(person, (file) => compatibleFile(file, "vcf/trio", "proband"), true);
-    return picked ? [picked] : [];
-  });
+  return [];
 }
 
 function pickDfastaCompareFiles(selectedPeople: readonly Person[]): GenomeFile[] | undefined {
@@ -100,7 +97,7 @@ export function multiPersonActions(selectedPeople: readonly Person[]): MultiPers
     const picked = bestFile(person, canRelate, true);
     return picked ? [picked] : [];
   });
-  if (relateFiles.length >= 2) {
+  if (relateFiles.length === selectedPeople.length) {
     actions.push({
       key: "relatives",
       label: taskById("relatives")?.name ?? message("next.tasks.relatives.name"),
@@ -110,7 +107,7 @@ export function multiPersonActions(selectedPeople: readonly Person[]): MultiPers
 
   if (selectedPeople.length <= 3) {
     const trioFiles = pickTrioFiles(selectedPeople);
-    if (trioFiles.length >= 2) {
+    if (trioFiles.length === selectedPeople.length) {
       actions.push({
         key: "trio",
         label: taskById("trio")?.name ?? message("next.tasks.trio.name"),
@@ -133,7 +130,7 @@ export function multiPersonActions(selectedPeople: readonly Person[]): MultiPers
       const picked = bestFile(person, (file) => compatibleFile(file, "raw/phase", "input"), false);
       return picked ? [picked] : [];
     });
-    if (phaseFiles.length >= 2) {
+    if (phaseFiles.length === selectedPeople.length) {
       actions.push({
         key: "dfasta-phase",
         label: message("next.data.catalog.trio-phase-dfasta"),
@@ -159,13 +156,29 @@ export function multiPersonActions(selectedPeople: readonly Person[]): MultiPers
   return actions;
 }
 
+export type LinkedReviewReason = "unavailable" | "roles";
+
+export interface LinkedFieldResolution {
+  drafts: Record<string, string>;
+  needsReview: boolean;
+  reviewReason?: LinkedReviewReason;
+}
+
 interface LinkedEntry {
   file: GenomeFile;
   path: string;
   person?: Person;
 }
 
-function resolveLinkedEntries(library: Library, linkedFiles: readonly string[]): LinkedEntry[] {
+type ParsedRole =
+  { kind: "mother"; target?: string } | { kind: "father"; target?: string } | { kind: "child" } | { kind: "none" };
+
+interface AnnotatedEntry {
+  entry: LinkedEntry;
+  role: ParsedRole;
+}
+
+function libraryEntryMap(library: Library): Map<string, LinkedEntry> {
   const byId = new Map<string, LinkedEntry>();
   for (const person of library.people) {
     for (const file of person.files) {
@@ -177,107 +190,229 @@ function resolveLinkedEntries(library: Library, linkedFiles: readonly string[]):
     const path = sourcePath(file);
     if (path) byId.set(file.id, { file, path });
   }
-  const seen = new Set<string>();
-  const resolved: LinkedEntry[] = [];
-  for (const id of linkedFiles) {
-    if (seen.has(id)) continue;
-    const entry = byId.get(id);
-    if (!entry) continue;
-    seen.add(id);
-    resolved.push(entry);
-  }
-  return resolved;
+  return byId;
+}
+
+function parseRelationship(person?: Person): ParsedRole {
+  const rel = person?.relationship?.trim() ?? "";
+  if (!rel) return { kind: "none" };
+  const motherMatch = motherRole.exec(rel);
+  if (motherMatch) return { kind: "mother", target: motherMatch[1]?.trim().toLowerCase() || undefined };
+  const fatherMatch = fatherRole.exec(rel);
+  if (fatherMatch) return { kind: "father", target: fatherMatch[1]?.trim().toLowerCase() || undefined };
+  if (childRole.test(rel)) return { kind: "child" };
+  return { kind: "none" };
+}
+
+function personNameKey(entry: LinkedEntry): string {
+  return entry.person?.name.trim().toLowerCase() ?? "";
 }
 
 function assignTrioFields(
   op: "vcf/trio" | "raw/phase",
   childField: "proband" | "input",
-  entries: readonly LinkedEntry[]
-): Record<string, string> {
-  const assigned: Record<string, string> = {};
-  const used = new Set<string>();
-  const targetNames = new Set<string>();
+  linkedFiles: readonly string[],
+  byId: ReadonlyMap<string, LinkedEntry>
+): LinkedFieldResolution {
+  const roleFields = [childField, "mother", "father"] as const;
+  let hasMissing = linkedFiles.length > roleFields.length;
+  const seen = new Set<string>();
+  const slots: Array<LinkedEntry | undefined> = [];
 
+  for (const id of linkedFiles.slice(0, roleFields.length)) {
+    const entry = byId.get(id);
+    if (!entry || seen.has(id) || !compatibleFile(entry.file, op, childField)) {
+      slots.push(undefined);
+      hasMissing = true;
+      continue;
+    }
+    seen.add(id);
+    slots.push(entry);
+  }
+
+  const annotated: AnnotatedEntry[] = slots.flatMap((entry) =>
+    entry ? [{ entry, role: parseRelationship(entry.person) }] : []
+  );
+  if (!annotated.length) {
+    return { drafts: {}, needsReview: hasMissing, reviewReason: hasMissing ? "unavailable" : undefined };
+  }
+
+  const drafts: Record<string, string> = {};
+  const used = new Set<string>();
   const claim = (field: string, entry: LinkedEntry | undefined) => {
-    if (!entry || assigned[field] || used.has(entry.file.id) || !compatibleFile(entry.file, op, field)) return false;
-    assigned[field] = entry.path;
+    if (!entry || drafts[field] || used.has(entry.file.id) || !compatibleFile(entry.file, op, field)) return false;
+    drafts[field] = entry.path;
     used.add(entry.file.id);
     return true;
   };
 
-  for (const entry of entries) {
-    const rel = entry.person?.relationship?.trim() ?? "";
-    const motherMatch = motherRole.exec(rel);
-    if (motherMatch && claim("mother", entry)) {
-      if (motherMatch[1]) targetNames.add(motherMatch[1].trim().toLowerCase());
-      continue;
+  // Without relationship labels, keep each link in its positional role so a stale slot never shifts later roles.
+  if (!annotated.some((item) => item.role.kind !== "none")) {
+    for (const [index, field] of roleFields.entries()) {
+      const entry = slots[index];
+      if (!entry) continue;
+      if (!claim(field, entry)) hasMissing = true;
     }
-    const fatherMatch = fatherRole.exec(rel);
-    if (fatherMatch && claim("father", entry)) {
-      if (fatherMatch[1]) targetNames.add(fatherMatch[1].trim().toLowerCase());
+    return { drafts, needsReview: hasMissing, reviewReason: hasMissing ? "unavailable" : undefined };
+  }
+
+  let hasConflict = false;
+  const mothers = annotated.filter((item) => item.role.kind === "mother");
+  const fathers = annotated.filter((item) => item.role.kind === "father");
+  const explicitChildren = annotated.filter((item) => item.role.kind === "child");
+  const nonParents = annotated.filter((item) => item.role.kind === "child" || item.role.kind === "none");
+
+  if (mothers.length > 1 || fathers.length > 1 || explicitChildren.length > 1) hasConflict = true;
+
+  const soleMother = mothers.length === 1 ? mothers[0] : undefined;
+  const soleFather = fathers.length === 1 ? fathers[0] : undefined;
+  const soleExplicitChild = explicitChildren.length === 1 ? explicitChildren[0] : undefined;
+
+  const targetOf = (item: AnnotatedEntry | undefined) =>
+    item && (item.role.kind === "mother" || item.role.kind === "father") ? item.role.target : undefined;
+
+  const motherTarget = targetOf(soleMother);
+  const fatherTarget = targetOf(soleFather);
+
+  const motherTargetMatches = motherTarget
+    ? nonParents.filter((item) => personNameKey(item.entry) === motherTarget)
+    : undefined;
+  const fatherTargetMatches = fatherTarget
+    ? nonParents.filter((item) => personNameKey(item.entry) === fatherTarget)
+    : undefined;
+
+  const motherTargetAmbiguous = Boolean(motherTargetMatches && motherTargetMatches.length > 1);
+  const fatherTargetAmbiguous = Boolean(fatherTargetMatches && fatherTargetMatches.length > 1);
+  if (motherTargetAmbiguous || fatherTargetAmbiguous) hasConflict = true;
+
+  const motherTargetChild = motherTargetMatches?.length === 1 ? motherTargetMatches[0] : undefined;
+  const fatherTargetChild = fatherTargetMatches?.length === 1 ? fatherTargetMatches[0] : undefined;
+
+  const childCandidates: AnnotatedEntry[] = [];
+  for (const candidate of [soleExplicitChild, motherTargetChild, fatherTargetChild]) {
+    if (candidate && !childCandidates.includes(candidate)) childCandidates.push(candidate);
+  }
+
+  let resolvedChild: AnnotatedEntry | undefined;
+  if (childCandidates.length > 1 || explicitChildren.length > 1) {
+    hasConflict = true;
+  } else if (childCandidates.length === 1) {
+    resolvedChild = childCandidates[0];
+  }
+
+  if (resolvedChild) {
+    const childName = personNameKey(resolvedChild.entry);
+    claim(childField, resolvedChild.entry);
+
+    if (soleMother) {
+      if (motherTargetAmbiguous || (motherTarget && motherTarget !== childName)) hasConflict = true;
+      else claim("mother", soleMother.entry);
+    }
+    if (soleFather) {
+      if (fatherTargetAmbiguous || (fatherTarget && fatherTarget !== childName)) hasConflict = true;
+      else claim("father", soleFather.entry);
+    }
+  } else {
+    const explicitTargets = new Set([motherTarget, fatherTarget].filter((target): target is string => Boolean(target)));
+    if (explicitTargets.size > 1) {
+      hasConflict = true;
+    } else if (explicitTargets.size === 1) {
+      hasConflict = true;
+      // Only assign parents when their shared target does not contradict an explicit child-role entry.
+      if (explicitChildren.length === 0) {
+        if (soleMother && !motherTargetAmbiguous) claim("mother", soleMother.entry);
+        if (soleFather && !fatherTargetAmbiguous) claim("father", soleFather.entry);
+      }
+    } else {
+      if (soleMother) claim("mother", soleMother.entry);
+      if (soleFather) claim("father", soleFather.entry);
     }
   }
 
-  if (targetNames.size) {
-    const targetMatches = entries.filter(
-      (entry) => !used.has(entry.file.id) && entry.person && targetNames.has(entry.person.name.trim().toLowerCase())
-    );
-    if (targetMatches.length === 1) claim(childField, targetMatches[0]);
-  }
-  if (!assigned[childField]) {
-    const byRole = entries.find(
-      (entry) => !used.has(entry.file.id) && childRole.test(entry.person?.relationship?.trim() ?? "")
-    );
-    claim(childField, byRole);
+  if (!hasMissing && !hasConflict) {
+    for (const field of roleFields) {
+      if (drafts[field]) continue;
+      const next = annotated.find(
+        (item) =>
+          item.role.kind === "none" && !used.has(item.entry.file.id) && compatibleFile(item.entry.file, op, field)
+      );
+      claim(field, next?.entry);
+    }
   }
 
-  for (const field of [childField, "mother", "father"]) {
-    if (assigned[field]) continue;
-    const next = entries.find((entry) => !used.has(entry.file.id) && compatibleFile(entry.file, op, field));
-    claim(field, next);
-  }
-
-  return assigned;
+  const needsReview = hasMissing || hasConflict;
+  return {
+    drafts,
+    needsReview,
+    reviewReason: hasMissing ? "unavailable" : hasConflict ? "roles" : undefined,
+  };
 }
 
 /** Prefills non-MultiSources multi-person tool fields from `?source=` query links. */
-export function linkedFieldDrafts(
-  op: string,
-  library: Library,
-  linkedFiles: readonly string[]
-): Record<string, string> {
-  const entries = resolveLinkedEntries(library, linkedFiles);
-  if (!entries.length) return {};
+export function linkedFieldDrafts(op: string, library: Library, linkedFiles: readonly string[]): LinkedFieldResolution {
+  if (!linkedFiles.length) return { drafts: {}, needsReview: false };
+  const byId = libraryEntryMap(library);
 
-  if (op === "vcf/trio") return assignTrioFields("vcf/trio", "proband", entries);
-  if (op === "raw/phase") return assignTrioFields("raw/phase", "input", entries);
+  if (op === "vcf/trio") return assignTrioFields("vcf/trio", "proband", linkedFiles, byId);
+  if (op === "raw/phase") return assignTrioFields("raw/phase", "input", linkedFiles, byId);
 
   if (op === "raw/compare") {
-    const eligible = entries.filter(
-      (entry) => compatibleFile(entry.file, op, "input") || compatibleFile(entry.file, op, "input2")
-    );
-    if (!eligible.length) return {};
-    const ordered = [...eligible];
-    if (
-      ordered.length >= 2 &&
-      !dfastaTags.has(ordered[0].file.tag.toUpperCase()) &&
-      dfastaTags.has(ordered[1].file.tag.toUpperCase())
-    ) {
-      [ordered[0], ordered[1]] = [ordered[1], ordered[0]];
+    let hasMissing = linkedFiles.length > 2;
+    const seen = new Set<string>();
+    const slots: Array<LinkedEntry | undefined> = [];
+    for (const id of linkedFiles.slice(0, 2)) {
+      const entry = byId.get(id);
+      if (
+        !entry ||
+        seen.has(id) ||
+        !(compatibleFile(entry.file, op, "input") || compatibleFile(entry.file, op, "input2"))
+      ) {
+        slots.push(undefined);
+        hasMissing = true;
+        continue;
+      }
+      seen.add(id);
+      slots.push(entry);
     }
-    const assigned: Record<string, string> = {};
-    if (ordered[0] && compatibleFile(ordered[0].file, op, "input")) assigned.input = ordered[0].path;
-    if (ordered[1] && compatibleFile(ordered[1].file, op, "input2")) assigned.input2 = ordered[1].path;
-    return assigned;
+    if (
+      !hasMissing &&
+      slots.length === 2 &&
+      slots[0] &&
+      slots[1] &&
+      !dfastaTags.has(slots[0].file.tag.toUpperCase()) &&
+      dfastaTags.has(slots[1].file.tag.toUpperCase())
+    ) {
+      [slots[0], slots[1]] = [slots[1], slots[0]];
+    }
+    const drafts: Record<string, string> = {};
+    if (slots[0]) {
+      if (compatibleFile(slots[0].file, op, "input")) drafts.input = slots[0].path;
+      else hasMissing = true;
+    }
+    if (slots[1]) {
+      if (compatibleFile(slots[1].file, op, "input2")) drafts.input2 = slots[1].path;
+      else hasMissing = true;
+    }
+    return { drafts, needsReview: hasMissing, reviewReason: hasMissing ? "unavailable" : undefined };
   }
 
   if (op === "microarray/compare") {
-    const eligible = entries.filter((entry) => compatibleFile(entry.file, op, "input"));
-    const assigned: Record<string, string> = {};
-    if (eligible[0]) assigned.input = eligible[0].path;
-    if (eligible[1] && compatibleFile(eligible[1].file, op, "input2")) assigned.input2 = eligible[1].path;
-    return assigned;
+    let hasMissing = linkedFiles.length > 2;
+    const seen = new Set<string>();
+    const fields = ["input", "input2"] as const;
+    const drafts: Record<string, string> = {};
+    for (const [index, id] of linkedFiles.slice(0, 2).entries()) {
+      const entry = byId.get(id);
+      const field = fields[index];
+      if (!entry || seen.has(id) || !compatibleFile(entry.file, op, field)) {
+        hasMissing = true;
+        continue;
+      }
+      seen.add(id);
+      drafts[field] = entry.path;
+    }
+    return { drafts, needsReview: hasMissing, reviewReason: hasMissing ? "unavailable" : undefined };
   }
 
-  return {};
+  return { drafts: {}, needsReview: false };
 }
