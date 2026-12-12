@@ -22,7 +22,6 @@ from pathlib import Path
 from wgsextract_cli.api._runtime import cancel_event
 from wgsextract_cli.api.vcf_specs.files import VcfRepairParams
 from wgsextract_cli.commands.vcf.basic import (
-    ftdna_pipe_mode,
     require_vcf_input,
     vcf_input_handler,
 )
@@ -59,6 +58,7 @@ from wgsextract_cli.core.variant_files import (
     verify_paths_exist,
 )
 from wgsextract_cli.core.vcf_output import uppercase_vcf
+from wgsextract_cli.core.vcf_repair import ftdna_pipe_mode
 
 # INFO tag holding a left-aligned record's original CHR|POS|REF|ALT.
 OLD_VARIANT_TAG = "OLD_VARIANT"

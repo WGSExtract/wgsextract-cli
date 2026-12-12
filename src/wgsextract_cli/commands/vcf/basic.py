@@ -72,6 +72,7 @@ from wgsextract_cli.core.variant_files import (
     verify_paths_exist,
 )
 from wgsextract_cli.core.vcf_input import select_vcf_input, vcf_input_option
+from wgsextract_cli.core.vcf_repair import ftdna_pipe_mode as ftdna_pipe_mode
 from wgsextract_cli.core.warnings import indexed_read_count, print_warning
 
 from .contig_calling import (
@@ -92,16 +93,6 @@ def require_vcf_input(params: _VcfFileParams) -> str:
     if not chosen:
         raise UsageError(SHARED_LOG_MESSAGES["input_required"])
     return os.fspath(chosen)
-
-
-def ftdna_pipe_mode(args: argparse.Namespace) -> bool:
-    return (
-        getattr(args, "vcf_cmd", None) == "repair"
-        and args.source == "ftdna"
-        and not {"input", "vcf_input"}.intersection(
-            getattr(args, "_explicit_dests", ())
-        )
-    )
 
 
 def resolve_vcf_input(args: argparse.Namespace) -> None:

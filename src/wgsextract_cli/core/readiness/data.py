@@ -88,7 +88,7 @@ def input_items(command: str, args: argparse.Namespace) -> list[Item]:
     if reads_vcf(command, args):
         ftdna = command == "vcf repair" and getattr(args, "source", None) == "ftdna"
         if ftdna:
-            from wgsextract_cli.commands.vcf.basic import ftdna_pipe_mode
+            from wgsextract_cli.core.vcf_repair import ftdna_pipe_mode
 
             if ftdna_pipe_mode(args):
                 return []

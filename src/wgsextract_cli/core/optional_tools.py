@@ -617,8 +617,8 @@ def _qc_vcf_tools(args: argparse.Namespace) -> list[str]:
 
 
 def _ftdna_repair_tools(args: argparse.Namespace) -> list[str]:
-    from wgsextract_cli.commands.vcf.basic import ftdna_pipe_mode
     from wgsextract_cli.core.vcf_input import select_vcf_input
+    from wgsextract_cli.core.vcf_repair import ftdna_pipe_mode
 
     if ftdna_pipe_mode(args):
         return []
