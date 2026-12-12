@@ -2,10 +2,20 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Set
 from pathlib import Path
 
-from scripts.ci_bugfix_verdict import PytestRunResult, evaluate_red_green, parse_junit
+import pytest
+
+from scripts import ci_bugfix_gui
+from scripts.ci_bugfix_gui import parse_node_report, run_gui_tests
+from scripts.ci_bugfix_verdict import (
+    ReplayRunResult,
+    combine_test_runs,
+    evaluate_red_green,
+    parse_junit,
+)
 
 CI_POLICY = True
 
@@ -32,8 +42,8 @@ def _run(
     passed: Set[tuple[str, str]] = frozenset(),
     skipped: Set[tuple[str, str]] = frozenset(),
     collection_errors: tuple[tuple[str, str, str], ...] = (),
-) -> PytestRunResult:
-    return PytestRunResult(
+) -> ReplayRunResult:
+    return ReplayRunResult(
         passed=frozenset(passed),
         failed=frozenset(),
         skipped=frozenset(skipped),
@@ -44,7 +54,7 @@ def _run(
 
 
 def test_2290_evaluate_red_green_parent_timeout_fails() -> None:
-    head = PytestRunResult(
+    head = ReplayRunResult(
         passed=frozenset({("tests.test_x", "test_a")}),
         failed=frozenset(),
         skipped=frozenset(),
@@ -52,7 +62,7 @@ def test_2290_evaluate_red_green_parent_timeout_fails() -> None:
         exit_code=0,
         timed_out=False,
     )
-    parent = PytestRunResult(
+    parent = ReplayRunResult(
         passed=frozenset(),
         failed=frozenset(),
         skipped=frozenset(),
@@ -114,7 +124,7 @@ def test_2290_evaluate_red_green_parent_skip_of_head_pass_fails() -> None:
 
 
 def test_2290_evaluate_red_green_head_timeout_fails() -> None:
-    head = PytestRunResult(
+    head = ReplayRunResult(
         passed=frozenset(),
         failed=frozenset(),
         skipped=frozenset(),
@@ -126,3 +136,327 @@ def test_2290_evaluate_red_green_head_timeout_fails() -> None:
         head, None, targets=["tests/test_x.py"], parent_sha=PARENT_SHA
     )
     assert (verdict.outcome, verdict.classification) == ("fail", "head-failed")
+
+
+@pytest.mark.parametrize(
+    ("parent_status", "parent_name", "classification"),
+    [
+        ("fail", "button works", "red-green"),
+        ("fail", "different button", "green-green"),
+        ("error", "load failure", "red-green-collection"),
+        ("timeout", "button works", "parent-timeout"),
+        ("skip", "button works", "parent-skipped"),
+    ],
+)
+def test_2607_evaluate_red_green_matches_named_browser_failure_not_runner_failure(
+    parent_status: str, parent_name: str, classification: str
+) -> None:
+    def run(status: str, name: str, exit_code: int) -> ReplayRunResult:
+        return parse_node_report(
+            json.dumps(
+                {
+                    "file": "tests/feature.browser.mjs",
+                    "name": name,
+                    "line": 8,
+                    "column": 1,
+                    "status": status,
+                    "message": "diagnostic",
+                }
+            ),
+            "",
+            exit_code,
+            False,
+        )
+
+    verdict = evaluate_red_green(
+        run("pass", "button works", 0),
+        run(parent_status, parent_name, 0 if parent_status == "skip" else 1),
+        targets=["/".join(("gui", "next", "tests", "feature.browser.mjs"))],
+        parent_sha=PARENT_SHA,
+    )
+    assert verdict.classification == classification
+
+
+def test_2607_combine_test_runs_does_not_hide_node_runner_failure() -> None:
+    head = combine_test_runs(
+        [
+            _run(passed={("tests.test_calc", "test_add")}),
+            parse_node_report("", "runner failed", 1, False),
+            parse_node_report("", "no tests", 5, False),
+        ]
+    )
+    verdict = evaluate_red_green(head, None, targets=[], parent_sha=PARENT_SHA)
+    assert verdict.classification == "head-failed"
+
+
+def test_2607_run_gui_tests_enforces_shared_per_side_deadline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = [100.0]
+    invoked: list[tuple[list[str], float]] = []
+
+    def fake_monotonic() -> float:
+        return now[0]
+
+    def fake_run_node(
+        _tree: Path,
+        _side: str,
+        targets: dict[str, list[ci_bugfix_gui.GuiTestCase]],
+        _options: tuple[str, ...],
+        timeout: float,
+    ) -> ReplayRunResult:
+        invoked.append((list(targets), timeout))
+        now[0] += 70.0
+        return ReplayRunResult(
+            passed=frozenset(),
+            failed=frozenset(),
+            skipped=frozenset(),
+            collection_errors=(),
+            exit_code=0,
+            timed_out=False,
+        )
+
+    monkeypatch.setattr(ci_bugfix_gui.time, "monotonic", fake_monotonic)
+    monkeypatch.setattr(ci_bugfix_gui, "_run_node", fake_run_node)
+    gui_tests = "/".join(("gui", "next", "tests"))
+    runs = run_gui_tests(
+        tmp_path,
+        "parent",
+        {
+            f"{gui_tests}/a.test.ts": [{"name": "unit", "line": 1, "column": 1}],
+            f"{gui_tests}/b.browser.mjs": [{"name": "b1", "line": 1, "column": 1}],
+            f"{gui_tests}/c.browser.mjs": [{"name": "c1", "line": 1, "column": 1}],
+        },
+        timeout=120.0,
+    )
+    assert invoked == [
+        ([f"{gui_tests}/a.test.ts"], 120.0),
+        ([f"{gui_tests}/b.browser.mjs"], 50.0),
+    ]
+    combined = combine_test_runs(runs)
+    assert combined.timed_out is True
+    assert "c.browser.mjs" in combined.stderr
+
+
+def _node_record(
+    ancestry: list[dict[str, object]],
+    status: str,
+    *,
+    file: str = "tests/nested.browser.mjs",
+) -> str:
+    outer = ancestry[0]
+    leaf = ancestry[-1]
+    return json.dumps(
+        {
+            "file": file,
+            "name": " :: ".join(str(frame["name"]) for frame in ancestry),
+            "line": leaf["line"],
+            "column": leaf["column"],
+            "outer_name": outer["name"],
+            "outer_line": outer["line"],
+            "outer_column": outer["column"],
+            "ancestry": ancestry,
+            "file_level": False,
+            "status": status,
+            "message": "",
+        }
+    )
+
+
+def test_2607_parse_node_report_uses_structured_ancestry_and_rejects_ambiguity() -> (
+    None
+):
+    outer = {"name": "outer", "line": 4, "column": 1}
+    first_check = [outer, {"name": "check", "line": 5, "column": 11}]
+    second_check = [outer, {"name": "check", "line": 6, "column": 11}]
+    head = parse_node_report(
+        "\n".join([_node_record(first_check, "pass"), _node_record([outer], "pass")]),
+        "",
+        0,
+        False,
+    )
+    parent = parse_node_report(
+        "\n".join(
+            [_node_record(first_check, "pass"), _node_record(second_check, "fail")]
+        ),
+        "",
+        1,
+        False,
+    )
+    verdict = evaluate_red_green(
+        head,
+        parent,
+        targets=["/".join(("gui", "next", "tests", "nested.browser.mjs"))],
+        parent_sha=PARENT_SHA,
+    )
+    assert not verdict.passed
+    assert verdict.classification == "green-green"
+
+    # Duplicate invocations at identical structured ancestry fail closed.
+    dup_parent = parse_node_report(
+        "\n".join(
+            [_node_record(first_check, "pass"), _node_record(first_check, "fail")]
+        ),
+        "",
+        1,
+        False,
+    )
+    dup_verdict = evaluate_red_green(
+        head,
+        dup_parent,
+        targets=["/".join(("gui", "next", "tests", "nested.browser.mjs"))],
+        parent_sha=PARENT_SHA,
+    )
+    assert not dup_verdict.passed
+    assert dup_verdict.classification == "green-green"
+    assert "ambiguous" in dup_verdict.summary
+
+
+def test_2607_evaluate_red_green_invalidates_descendants_of_skipped_ancestor() -> None:
+    outer = {"name": "outer", "line": 4, "column": 1}
+    child = [outer, {"name": "child", "line": 5, "column": 11}]
+    head = parse_node_report(
+        "\n".join([_node_record(child, "pass"), _node_record([outer], "skip")]),
+        "",
+        0,
+        False,
+    )
+    parent = parse_node_report(_node_record(child, "fail"), "", 1, False)
+    assert not head.passed_cleanly
+    verdict = evaluate_red_green(
+        head,
+        parent,
+        targets=["/".join(("gui", "next", "tests", "nested.browser.mjs"))],
+        parent_sha=PARENT_SHA,
+    )
+    assert not verdict.passed
+    assert verdict.classification == "no-head-passes"
+
+
+def test_2607_parse_node_report_marks_duplicate_container_ancestry_ambiguous() -> None:
+    outer = {
+        "file": "tests/nested.browser.mjs",
+        "name": "outer",
+        "line": 4,
+        "column": 1,
+    }
+    mid = [
+        outer,
+        {"file": "tests/nested.browser.mjs", "name": "mid", "line": 6, "column": 11},
+    ]
+    leaf = [
+        *mid,
+        {"file": "tests/nested.browser.mjs", "name": "leaf", "line": 8, "column": 15},
+    ]
+    other = [
+        *mid,
+        {"file": "tests/nested.browser.mjs", "name": "other", "line": 10, "column": 15},
+    ]
+    head = parse_node_report(
+        "\n".join(
+            [
+                _node_record(leaf, "pass"),
+                _node_record(mid, "pass"),
+                _node_record([outer], "pass"),
+            ]
+        ),
+        "",
+        0,
+        False,
+    )
+    # One container failure record + its leaf failure still verifies red->green.
+    single_parent = parse_node_report(
+        "\n".join(
+            [
+                _node_record(leaf, "fail"),
+                _node_record(mid, "container"),
+                _node_record([outer], "container"),
+            ]
+        ),
+        "",
+        1,
+        False,
+    )
+    single_verdict = evaluate_red_green(
+        head,
+        single_parent,
+        targets=["/".join(("gui", "next", "tests", "nested.browser.mjs"))],
+        parent_sha=PARENT_SHA,
+    )
+    assert single_verdict.passed
+    assert single_verdict.classification == "red-green"
+
+    # A repeated container (subtestsFailed + pass) invalidates descendants under mid.
+    dup_parent = parse_node_report(
+        "\n".join(
+            [
+                _node_record(leaf, "fail"),
+                _node_record(mid, "container"),
+                _node_record(other, "pass"),
+                _node_record(mid, "pass"),
+                _node_record([outer], "container"),
+            ]
+        ),
+        "",
+        1,
+        False,
+    )
+    dup_verdict = evaluate_red_green(
+        head,
+        dup_parent,
+        targets=["/".join(("gui", "next", "tests", "nested.browser.mjs"))],
+        parent_sha=PARENT_SHA,
+    )
+    assert not dup_verdict.passed
+    assert dup_verdict.classification == "green-green"
+    assert "ambiguous" in dup_verdict.summary
+
+
+def test_2607_parse_node_report_preserves_per_frame_file_identity() -> None:
+    outer = {
+        "file": "tests/nested.browser.mjs",
+        "name": "outer",
+        "line": 4,
+        "column": 1,
+    }
+    helper_a = [
+        outer,
+        {"file": "tests/helper-a.mjs", "name": "check", "line": 3, "column": 11},
+    ]
+    helper_b = [
+        outer,
+        {"file": "tests/helper-b.mjs", "name": "check", "line": 3, "column": 11},
+    ]
+    eligible = {("tests/nested.browser.mjs.4:1", "outer")}
+    head = parse_node_report(
+        "\n".join(
+            [
+                _node_record(helper_b, "pass"),
+                _node_record([outer], "pass"),
+            ]
+        ),
+        "",
+        0,
+        False,
+        eligible=eligible,
+    )
+    parent = parse_node_report(
+        "\n".join(
+            [
+                _node_record(helper_a, "fail"),
+                _node_record([outer], "container"),
+            ]
+        ),
+        "",
+        1,
+        False,
+        eligible=eligible,
+    )
+    verdict = evaluate_red_green(
+        head,
+        parent,
+        targets=["/".join(("gui", "next", "tests", "nested.browser.mjs"))],
+        parent_sha=PARENT_SHA,
+    )
+    assert not verdict.passed
+    assert verdict.classification == "green-green"

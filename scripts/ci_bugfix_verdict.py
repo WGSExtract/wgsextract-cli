@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import re
 import xml.etree.ElementTree as ET
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
 from scripts.ci_bugfix_policy import EXEMPT_LABEL, issues_phrase
+
+CaseKey = tuple[str, ...]
 
 # Path parts that mark a test directory in any language (tests/, gui/app/tests/,
 # packaging/windows/tests/).
@@ -47,21 +49,61 @@ RECOVERY_HINT = (
 )
 
 
+def _is_under_any(case: CaseKey, prefixes: Iterable[CaseKey]) -> bool:
+    return any(
+        len(prefix) <= len(case) and case[: len(prefix)] == prefix
+        for prefix in prefixes
+    )
+
+
 @dataclass(frozen=True)
-class PytestRunResult:
-    passed: frozenset[tuple[str, str]]
-    failed: frozenset[tuple[str, str]]
-    skipped: frozenset[tuple[str, str]]
+class ReplayRunResult:
+    passed: frozenset[CaseKey]
+    failed: frozenset[CaseKey]
+    skipped: frozenset[CaseKey]
     collection_errors: tuple[tuple[str, str, str], ...]
     exit_code: int
     timed_out: bool
     stdout: str = ""
     stderr: str = ""
+    ambiguous: frozenset[CaseKey] = frozenset()
+
+    @property
+    def clean_passed(self) -> frozenset[CaseKey]:
+        invalid = self.skipped | self.ambiguous
+        if not invalid:
+            return self.passed
+        return frozenset(
+            case for case in self.passed if not _is_under_any(case, invalid)
+        )
+
+    @property
+    def clean_failed(self) -> frozenset[CaseKey]:
+        invalid = self.skipped | self.ambiguous
+        if not invalid:
+            return self.failed
+        return frozenset(
+            case for case in self.failed if not _is_under_any(case, invalid)
+        )
+
+    @property
+    def passed_cleanly(self) -> bool:
+        return not (
+            self.timed_out
+            or self.collection_errors
+            or self.failed
+            or self.exit_code not in (0, 5)
+            or not self.clean_passed
+        )
 
     @property
     def has_testcases(self) -> bool:
         return bool(
-            self.passed or self.failed or self.skipped or self.collection_errors
+            self.passed
+            or self.failed
+            or self.skipped
+            or self.ambiguous
+            or self.collection_errors
         )
 
 
@@ -87,7 +129,28 @@ def is_test_path(path: str) -> bool:
     )
 
 
-def no_python_tests_verdict(
+def combine_test_runs(runs: Sequence[ReplayRunResult]) -> ReplayRunResult:
+    if len(runs) == 1:
+        return runs[0]
+    return ReplayRunResult(
+        passed=frozenset().union(*(run.passed for run in runs)),
+        failed=frozenset().union(*(run.failed for run in runs)),
+        skipped=frozenset().union(*(run.skipped for run in runs)),
+        collection_errors=tuple(
+            error for run in runs for error in run.collection_errors
+        ),
+        exit_code=next(
+            (run.exit_code for run in runs if run.exit_code not in (0, 5)),
+            max((run.exit_code for run in runs), default=0),
+        ),
+        timed_out=any(run.timed_out for run in runs),
+        stdout="\n".join(run.stdout for run in runs if run.stdout),
+        stderr="\n".join(run.stderr for run in runs if run.stderr),
+        ambiguous=frozenset().union(*(run.ambiguous for run in runs)),
+    )
+
+
+def no_supported_tests_verdict(
     paths: Sequence[str], bug_issues: Sequence[int]
 ) -> RedGreenVerdict:
     other_tests = [
@@ -95,13 +158,13 @@ def no_python_tests_verdict(
     ]
     if other_tests:
         detail = (
-            "only non-Python tests changed ("
+            "only unsupported test files changed ("
             + ", ".join(other_tests[:3])
             + (", ..." if len(other_tests) > 3 else "")
-            + "); this runner checks Python tests only"
+            + "); this runner checks Python and New UI tests"
         )
     else:
-        detail = "no test under tests/ changed"
+        detail = "no test under tests/ or gui/next/tests/ changed"
     return RedGreenVerdict(
         outcome="fail",
         classification="no-tests",
@@ -153,24 +216,26 @@ def parse_junit(
     )
 
 
-def _format_case(case: tuple[str, str]) -> str:
-    classname, name = case
+def _format_case(case: CaseKey) -> str:
+    if not case:
+        return ""
+    classname = case[0]
+    name = " :: ".join(case[1::2])
     return f"{classname}::{name}" if classname else name
 
 
-def _case_id(case: tuple[str, str]) -> str:
+def _case_id(case: CaseKey) -> str:
     return ".".join(part for part in case if part)
 
 
 def _correlated_collection_errors(
-    head_run: PytestRunResult, parent_run: PytestRunResult
+    head_run: ReplayRunResult, parent_run: ReplayRunResult
 ) -> tuple[tuple[tuple[str, str, str], ...], int]:
     """Return parent collection errors covering a HEAD pass, and those passes.
 
-    JUnit names a collection error by its dotted module or package
-    (`tests.test_calc`), the prefix of the `classname` of each test in it.
+    Collection errors use the module or file as the prefix of case IDs.
     """
-    head_ids = [_case_id(case) for case in head_run.passed]
+    head_ids = [_case_id(case) for case in head_run.clean_passed]
     correlated: list[tuple[str, str, str]] = []
     covered: set[str] = set()
     for error in parent_run.collection_errors:
@@ -186,15 +251,15 @@ def _correlated_collection_errors(
     return tuple(correlated), len(covered)
 
 
-def _stderr_tail(run: PytestRunResult) -> str:
+def _stderr_tail(run: ReplayRunResult) -> str:
     text = (run.stderr or run.stdout).strip()
     lines = [line for line in text.splitlines() if line.strip()]
     return " | ".join(lines[-STDERR_TAIL_LINES:]) or "no output"
 
 
 def evaluate_red_green(
-    head_run: PytestRunResult,
-    parent_run: PytestRunResult | None,
+    head_run: ReplayRunResult,
+    parent_run: ReplayRunResult | None,
     *,
     targets: Sequence[str],
     parent_sha: str,
@@ -225,20 +290,31 @@ def evaluate_red_green(
             ),
             targets=target_tuple,
         )
-    if not head_run.passed:
-        return RedGreenVerdict(
-            outcome="fail",
-            classification="no-head-passes",
-            summary=(
+    head_clean_passed = head_run.clean_passed
+    if not head_clean_passed:
+        if head_run.ambiguous and not head_run.skipped:
+            summary = (
+                f"all {len(head_run.ambiguous)} changed test(s) had ambiguous "
+                "duplicate invocations on HEAD and could not be matched uniquely."
+            )
+        else:
+            summary = (
                 f"all {len(head_run.skipped)} changed test(s) were "
                 "skipped or uncollected on this runner (for example "
                 "Windows-only tests or tests needing tools not installed here)."
-            ),
+            )
+        return RedGreenVerdict(
+            outcome="fail",
+            classification="no-head-passes",
+            summary=summary,
             targets=target_tuple,
         )
     if parent_run is None:
         raise ValueError("A passing HEAD run needs a parent run to compare")
-    red_cases = sorted(head_run.passed & parent_run.failed)
+    # A case (or descendant subtest) under a skipped/todo or ambiguous ancestor
+    # on either side cannot supply red or green evidence.
+    parent_clean_failed = parent_run.clean_failed
+    red_cases = sorted(head_clean_passed & parent_clean_failed)
     if red_cases:
         formatted = tuple(_format_case(case) for case in red_cases)
         return RedGreenVerdict(
@@ -282,19 +358,21 @@ def evaluate_red_green(
             ),
             targets=target_tuple,
         )
-    if parent_run.exit_code not in (0, 1) and not parent_run.has_testcases:
+    if parent_run.exit_code != 0 and not parent_run.has_testcases:
         return RedGreenVerdict(
             outcome="fail",
             classification="parent-error",
             summary=(
-                f"pytest stopped on the parent {parent} with exit "
+                f"The test runner stopped on the parent {parent} with exit "
                 f"{parent_run.exit_code} before running any test (for example "
                 "a conftest importing a name the fix adds): "
                 f"{_stderr_tail(parent_run)}"
             ),
             targets=target_tuple,
         )
-    parent_skips = head_run.passed & parent_run.skipped
+    parent_skips = frozenset(
+        case for case in head_clean_passed if _is_under_any(case, parent_run.skipped)
+    )
     if parent_skips:
         formatted = tuple(_format_case(case) for case in sorted(parent_skips))
         return RedGreenVerdict(
@@ -313,8 +391,33 @@ def evaluate_red_green(
             classification="green-green-skipped",
             summary=(
                 f"{len(head_run.skipped)} changed test(s) were skipped "
-                f"on this runner, and the {len(head_run.passed)} that ran also "
-                f"passed on the parent {parent}."
+                f"on this runner, and the {len(head_clean_passed)} that ran "
+                f"cleanly produced no matching failure on the parent {parent}."
+            ),
+            targets=target_tuple,
+        )
+    if parent_clean_failed:
+        unmatched = tuple(_format_case(case) for case in sorted(parent_clean_failed))
+        return RedGreenVerdict(
+            outcome="fail",
+            classification="green-green",
+            summary=(
+                f"PR closes {issues_phrase(bug_issues)} "
+                f"but no test that failed on the parent {parent} passed on "
+                f"HEAD (parent-only failure(s): {', '.join(unmatched[:5])})."
+            ),
+            targets=target_tuple,
+        )
+    ambiguous = sorted(head_run.ambiguous | parent_run.ambiguous)
+    if ambiguous:
+        formatted = tuple(_format_case(case) for case in ambiguous)
+        return RedGreenVerdict(
+            outcome="fail",
+            classification="green-green",
+            summary=(
+                f"PR closes {issues_phrase(bug_issues)} "
+                f"but repeated test invocations made child identity ambiguous "
+                f"({', '.join(formatted[:5])})."
             ),
             targets=target_tuple,
         )

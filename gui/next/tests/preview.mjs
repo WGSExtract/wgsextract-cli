@@ -56,10 +56,17 @@ async function waitForLogsFlush(closed) {
   }
 }
 
-function createStartupError(message, { portInUse = false } = {}) {
-  const error = new Error(message);
-  error.portInUse = portInUse;
-  return error;
+export class PreviewSetupError extends Error {
+  constructor(message, { portInUse = false, cause } = {}) {
+    super(message, cause !== undefined ? { cause } : undefined);
+    this.name = "PreviewSetupError";
+    this.code = "ERR_PREVIEW_SETUP";
+    this.portInUse = portInUse;
+  }
+}
+
+function createStartupError(message, options = {}) {
+  return new PreviewSetupError(message, options);
 }
 
 async function waitForPreviewListening(child, exited, closed, getLogs, signal, timeoutMs) {
@@ -98,7 +105,11 @@ async function waitForPreviewListening(child, exited, closed, getLogs, signal, t
         }
       };
       onError = (error) => {
-        reject(error);
+        reject(
+          error instanceof PreviewSetupError
+            ? error
+            : createStartupError(error instanceof Error ? error.message : String(error), { cause: error })
+        );
       };
       onAbort = () => {
         reject(createStartupError(`Preview aborted before readiness:\n${getLogs()}`));
@@ -125,20 +136,20 @@ async function waitForPreviewReady(url, headers, child, closed, getLogs, signal,
     if (signal.aborted) break;
     if (child.exitCode !== null || child.signalCode !== null) {
       await waitForLogsFlush(closed);
-      throw new Error(getLogs() || `Preview exited (${child.exitCode ?? child.signalCode})`);
+      throw createStartupError(getLogs() || `Preview exited (${child.exitCode ?? child.signalCode})`);
     }
     const ready = await fetch(`${url}/v1/library`, { headers, signal }).catch(() => null);
     if (ready?.ok) {
       if (signal.aborted) break;
       if (child.exitCode !== null || child.signalCode !== null) {
         await waitForLogsFlush(closed);
-        throw new Error(getLogs() || `Preview exited (${child.exitCode ?? child.signalCode})`);
+        throw createStartupError(getLogs() || `Preview exited (${child.exitCode ?? child.signalCode})`);
       }
       return;
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  throw new Error(
+  throw createStartupError(
     signal.aborted ? `Preview aborted before readiness:\n${getLogs()}` : `Preview did not start:\n${getLogs()}`
   );
 }
@@ -187,8 +198,15 @@ export async function startPreview(
   headers = {},
   { attempts = 100, startRetries = DEFAULT_START_RETRIES, pickPort } = {}
 ) {
-  if (t.signal.aborted) throw new Error("Preview aborted before start");
-  const cache = hasCacheDirArg(args) ? null : await preparePreviewCache(root, t.signal);
+  if (t.signal.aborted) throw createStartupError("Preview aborted before start");
+  let cache;
+  try {
+    cache = hasCacheDirArg(args) ? null : await preparePreviewCache(root, t.signal);
+  } catch (error) {
+    throw error instanceof PreviewSetupError
+      ? error
+      : createStartupError(error instanceof Error ? error.message : String(error), { cause: error });
+  }
   const explicitPort = args.some((arg) => arg === "--port" || arg.startsWith("--port="));
   const maxStartAttempts = hasFixedPortArg(args) && !pickPort ? 1 : Math.max(1, startRetries);
   let child;
@@ -244,13 +262,13 @@ export async function startPreview(
 
   try {
     for (let startAttempt = 0; startAttempt < maxStartAttempts; startAttempt++) {
-      if (t.signal.aborted) throw new Error("Preview aborted before start");
+      if (t.signal.aborted) throw createStartupError("Preview aborted before start");
       const portArgs = pickPort
         ? ["--port", String(await pickPort(startAttempt))]
         : explicitPort
           ? []
           : ["--port", "0"];
-      if (t.signal.aborted) throw new Error("Preview aborted before start");
+      if (t.signal.aborted) throw createStartupError("Preview aborted before start");
       const devArgs = ["scripts/dev.mjs", ...(cache ? ["--cache-dir", cache.dir] : []), ...args, ...portArgs];
       // Its own process group, so it can be killed whole; the IPC channel lets it exit when this runner dies.
       child = spawn(process.execPath, devArgs, {
@@ -309,7 +327,7 @@ export async function startPreview(
       await waitForPreviewReady(url, headers, child, closed, () => logs, t.signal, attempts);
       return url;
     }
-    throw new Error("Preview failed to bind a port after retries");
+    throw createStartupError("Preview failed to bind a port after retries");
   } catch (error) {
     // Clean up before rejecting so synthetic callers cannot leak a preview or hold the process open (#2133).
     await shutdown();

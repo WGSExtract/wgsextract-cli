@@ -6,15 +6,18 @@ import atexit
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
 
+from scripts import ci_bugfix_gui
 from scripts.ci_bugfix_red_green import (
     main as bugfix_main,
 )
@@ -248,9 +251,1256 @@ def test_2290_plan_changed_tests_maps_deleted_lines_to_surviving_targets(
     assert targets == [path + suffix for suffix in expected_suffixes]
 
 
+def test_2607_preflight_selects_only_changed_new_ui_test_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, _ = _make_fixture_repo(tmp_path)
+    # Sandbox paths, not inputs in the checkout used by test selection.
+    gui = "/".join(("gui", "next"))
+    tests = f"{gui}/tests/"
+    _write_files(repo, {tests + "removed.test.ts": "", tests + "unchanged.test.ts": ""})
+    parent = _commit(repo, "existing GUI tests")
+    _write_files(
+        repo,
+        {
+            tests + "added.test.mjs": "// new JavaScript test\n",
+            tests + "added.test.ts": "// new unit test\n",
+            tests + "new.browser.mjs": "// new browser test\n",
+            tests + "removed.test.ts": None,
+            tests + "browser.mjs": "// fixture helper\n",
+            tests + "nested/unregistered.test.ts": "// no matching runner\n",
+            f"{gui}/src/demo.test.ts": "// outside the test directory\n",
+        },
+    )
+    head = _commit(repo, "change New UI tests")
+
+    _, targets, failure = plan_changed_tests(repo, parent, head, repo, [2592])
+    assert failure is None
+    assert targets == [
+        tests + "added.test.mjs",
+        tests + "added.test.ts",
+        tests + "new.browser.mjs",
+    ]
+
+    output = tmp_path / "outputs"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    assert (
+        bugfix_main(
+            [
+                "preflight",
+                "--repo",
+                str(repo),
+                "--base",
+                parent,
+                "--head",
+                head,
+                "--bug-issues",
+                "[2592]",
+            ]
+        )
+        == 0
+    )
+    assert dict(line.split("=", 1) for line in output.read_text().splitlines()) == {
+        "python": "false",
+        "gui": "true",
+        "browser": "true",
+    }
+
+
+@pytest.fixture(scope="module")
+def typescript_entry() -> str:
+    if (
+        not shutil.which("node")
+        or int(
+            subprocess.check_output(["node", "--version"], text=True).split(".")[0][1:]
+        )
+        < 22
+    ):
+        pytest.skip("requires Node 22+ for native TypeScript tests")
+    entry = ROOT / ci_bugfix_gui.GUI_ROOT / "node_modules/typescript/lib/typescript.js"
+    if not entry.is_file():
+        pytest.skip("requires npm ci in gui/next for the TypeScript parser")
+    return f"module.exports = require({json.dumps(str(entry))});\n"
+
+
+@pytest.mark.parametrize(
+    ("suffix", "test_change", "want"),
+    [
+        pytest.param(
+            ".test.ts",
+            'test("regression", () => assert.equal(value + 1, 2));',
+            "red-green",
+            id="added-typescript",
+        ),
+        pytest.param(
+            ".test.mjs",
+            'test("context", () => assert.equal(value, 1, "edited"));',
+            "red-green",
+            id="edited-javascript",
+        ),
+        pytest.param(
+            ".test.ts",
+            'test("regression", async () => await import(`../src/${value}.ts`));',
+            "red-green-collection",
+            id="runtime-import",
+        ),
+        pytest.param(
+            ".test.ts",
+            'test("regression", () => assert.ok(value >= 0));',
+            "green-green",
+            id="green-on-parent",
+        ),
+        pytest.param(
+            ".test.ts",
+            'test.skip("context", () => assert.equal(value, 1));',
+            "no-head-passes",
+            id="unchanged-red-next-to-skipped",
+        ),
+        pytest.param(
+            ".browser.mjs",
+            'const name = "dynamic regression"; test(name, () => assert.equal(value, 1));',
+            "no-head-passes",
+            id="unresolved-browser-filter",
+        ),
+    ],
+)
+def test_2607_fixture_repo_replays_only_edited_or_added_node_cases(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    typescript_entry: str,
+    suffix: str,
+    test_change: str,
+    want: str,
+) -> None:
+    repo, _ = _make_fixture_repo(tmp_path)
+    gui = "/".join(("gui", "next"))
+    source = f"{gui}/src/value.ts"
+    test = f"{gui}/tests/value{suffix}"
+    imports = (
+        'import { test } from "node:test";\n'
+        'import assert from "node:assert/strict";\n'
+        'import { value } from "../src/value.ts";\n'
+    )
+    context = 'test("context", () => assert.equal(value, 1));\n'
+    _write_files(
+        repo,
+        {
+            source: "export const value = 0;\n",
+            f"{gui}/src/1.ts": "export {};\n",
+            f"{gui}/package.json": '{"type":"module"}',
+            f"{gui}/tests/use-catalogues.mjs": "",
+            f"{gui}/tests/unchanged.test.ts": "throw Error('must not run');\n",
+            test: imports + context,
+            ".gitignore": "node_modules/\n",
+        },
+    )
+    parent = _commit(repo, "GUI code with bug and existing test")
+    if want == "red-green" and suffix == ".test.mjs":
+        context = ""
+    _write_files(
+        repo,
+        {
+            source: "export const value = 1;\n",
+            test: imports + context + test_change + "\n",
+        },
+    )
+    head = _commit(repo, "fix GUI and change a test case")
+
+    def seed_parser(tree: Path, _targets: list[str]) -> None:
+        _write_files(
+            tree, {f"{gui}/node_modules/typescript/index.js": typescript_entry}
+        )
+
+    # Use the actual parser and Node reporter without installing GUI packages in mini repos.
+    monkeypatch.setattr("scripts.ci_bugfix_red_green.prepare_gui", seed_parser)
+    verdict = verify_red_green(repo=repo, base=parent, head=head, bug_issues=[2592])
+    assert verdict.targets == (test,)
+    assert verdict.classification == want
+    if want == "red-green":
+        name = "regression" if suffix == ".test.ts" else "context"
+        line = 5 if suffix == ".test.ts" else 4
+        assert verdict.red_tests == (f"tests/value{suffix}.{line}:1::{name}",)
+    else:
+        assert not verdict.passed
+    assert _worktree_count(repo) == 1
+
+
+def _seed_gui_repo(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    typescript_entry: str,
+    parent_files: dict[str, str],
+    head_files: dict[str, str | None],
+) -> tuple[Path, str, str]:
+    repo, _ = _make_fixture_repo(tmp_path)
+    gui = "/".join(("gui", "next"))
+    _write_files(
+        repo,
+        {
+            f"{gui}/package.json": '{"type":"module"}',
+            f"{gui}/tests/use-catalogues.mjs": "",
+            ".gitignore": "node_modules/\n",
+            **parent_files,
+        },
+    )
+    parent = _commit(repo, "GUI parent")
+    _write_files(repo, head_files)
+    head = _commit(repo, "GUI head")
+
+    def seed_parser(tree: Path, _targets: list[str]) -> None:
+        _write_files(
+            tree, {f"{gui}/node_modules/typescript/index.js": typescript_entry}
+        )
+
+    monkeypatch.setattr("scripts.ci_bugfix_red_green.prepare_gui", seed_parser)
+    return repo, parent, head
+
+
+@pytest.mark.parametrize(
+    ("parent_tests", "head_tests", "want", "want_red"),
+    [
+        pytest.param(
+            {"value.test.ts": 'test("context", () => assert.equal(value, 1));\n'},
+            {
+                "value.test.ts": None,
+                "renamed.test.ts": 'test("context", () => assert.equal(value, 1));\n',
+            },
+            "no-head-passes",
+            (),
+            id="file-rename",
+        ),
+        pytest.param(
+            {"value.test.ts": 'test("context", () => assert.equal(value, 1));\n'},
+            {
+                "value.test.ts": None,
+                "renamed.test.ts": (
+                    'test("context", () => assert.equal(value, 1));\n'
+                    'test("weak", () => assert.ok(value >= 0));\n'
+                ),
+            },
+            "green-green",
+            (),
+            id="file-rename-with-weak-test",
+        ),
+        pytest.param(
+            {
+                "value.test.ts": (
+                    'test("keep", () => assert.ok(value >= 0));\n'
+                    'test("context", () => assert.equal(value, 1));\n'
+                )
+            },
+            {
+                "value.test.ts": 'test("keep", () => assert.ok(value >= 0));\n',
+                "moved.test.ts": 'test("context", () => assert.equal(value, 1));\n',
+            },
+            "no-head-passes",
+            (),
+            id="cross-file-case-move",
+        ),
+        pytest.param(
+            {
+                "value.test.ts": (
+                    'test("old title", { timeout: 5000 }, () => {\n'
+                    '  assert.equal(value, 1, "msg");\n'
+                    "});\n"
+                )
+            },
+            {
+                "value.test.ts": (
+                    "/* comment */ test('new title', {\n"
+                    "  timeout: 5_000,\n"
+                    "}, () => {\n"
+                    "  // cosmetic edit only\n"
+                    "  assert.equal(value, 1, 'msg')\n"
+                    "});\n"
+                )
+            },
+            "no-head-passes",
+            (),
+            id="title-and-cosmetic-only",
+        ),
+        pytest.param(
+            {"value.test.ts": 'test("old title", () => assert.equal(value, 1));\n'},
+            {
+                "value.test.ts": (
+                    'test("new title", () => assert.equal(value, 1, "edited"));\n'
+                )
+            },
+            "red-green",
+            ("tests/value.test.ts.4:1::new title",),
+            id="title-plus-body-edit",
+        ),
+        pytest.param(
+            {
+                "value.test.ts": (
+                    'test("typed", () => {\n'
+                    "  const actual = value;\n"
+                    "  assert.equal(actual, 1);\n"
+                    "});\n"
+                )
+            },
+            {
+                "value.test.ts": (
+                    'test("typed", (): void => {\n'
+                    "  type Num = number;\n"
+                    "  const actual: Num = value as Num;\n"
+                    "  assert.equal<number>(actual!, 1 satisfies number);\n"
+                    "});\n"
+                )
+            },
+            "no-head-passes",
+            (),
+            id="return-type-and-type-only-edit",
+        ),
+        pytest.param(
+            {
+                "value.test.ts": (
+                    'test("outer", async (t) => {\n'
+                    '  await t.test("old child", async (st) => {\n'
+                    '    await st.test("old leaf", () => {\n'
+                    "      assert.equal(value, 1);\n"
+                    "    });\n"
+                    "  });\n"
+                    "});\n"
+                )
+            },
+            {
+                "value.test.ts": (
+                    'test("outer", async (t) => {\n'
+                    '  await t.test("renamed child", async (st) => {\n'
+                    "    await st.test(`renamed leaf`, (): void => {\n"
+                    "      assert.equal(value, 1);\n"
+                    "    });\n"
+                    "  });\n"
+                    "});\n"
+                )
+            },
+            "no-head-passes",
+            (),
+            id="nested-title-only-edit",
+        ),
+        pytest.param(
+            {
+                "value.test.ts": (
+                    'test("regex", async (t) => {\n'
+                    '  assert.equal(/1/.test("1"), true);\n'
+                    "});\n"
+                )
+            },
+            {
+                "value.test.ts": (
+                    'test("regex", async (t) => {\n'
+                    "  assert.equal(/1/.test(String(value)), true);\n"
+                    "});\n"
+                )
+            },
+            "red-green",
+            ("tests/value.test.ts.4:1::regex",),
+            id="regexp-test-argument-change-remains-eligible",
+        ),
+        pytest.param(
+            {
+                "value.test.ts": (
+                    'test("optional call strengthened", () => {\n'
+                    "  const subject = { check: value === 1 ? () => true : undefined };\n"
+                    "  subject.check?.();\n"
+                    "});\n"
+                )
+            },
+            {
+                "value.test.ts": (
+                    'test("optional call strengthened", () => {\n'
+                    "  const subject = { check: value === 1 ? () => true : undefined };\n"
+                    "  subject.check();\n"
+                    "});\n"
+                )
+            },
+            "red-green",
+            ("tests/value.test.ts.4:1::optional call strengthened",),
+            id="optional-call-strengthened-to-required-call",
+        ),
+        pytest.param(
+            {
+                "value.test.ts": (
+                    'test("optional call cosmetic", () => {\n'
+                    "  const subject = { check: (x: number) => x === 1 };\n"
+                    "  assert.equal(subject.check?.(value), true);\n"
+                    "});\n"
+                )
+            },
+            {
+                "value.test.ts": (
+                    'test("optional call cosmetic", () => {\n'
+                    "  const subject = { check: (x: number) => x === 1 };\n"
+                    "  assert.equal(subject.check?.(/* comment */ value,), true);\n"
+                    "});\n"
+                )
+            },
+            "no-head-passes",
+            (),
+            id="optional-call-cosmetic-only",
+        ),
+    ],
+)
+def test_2607_fixture_repo_ignores_moved_renamed_and_cosmetic_node_edits(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    typescript_entry: str,
+    parent_tests: dict[str, str],
+    head_tests: dict[str, str | None],
+    want: str,
+    want_red: tuple[str, ...],
+) -> None:
+    gui = "/".join(("gui", "next"))
+    imports = (
+        'import { test } from "node:test";\n'
+        'import assert from "node:assert/strict";\n'
+        'import { value } from "../src/value.ts";\n'
+    )
+    repo, parent, head = _seed_gui_repo(
+        tmp_path,
+        monkeypatch,
+        typescript_entry,
+        {
+            f"{gui}/src/value.ts": "export const value = 0;\n",
+            **{
+                f"{gui}/tests/{name}": imports + body
+                for name, body in parent_tests.items()
+            },
+        },
+        {
+            f"{gui}/src/value.ts": "export const value = 1;\n",
+            **{
+                f"{gui}/tests/{name}": None if body is None else imports + body
+                for name, body in head_tests.items()
+            },
+        },
+    )
+    verdict = verify_red_green(repo=repo, base=parent, head=head, bug_issues=[2592])
+    assert verdict.classification == want
+    if want == "red-green":
+        assert verdict.passed
+        assert verdict.red_tests == want_red
+    else:
+        assert not verdict.passed
+    assert _worktree_count(repo) == 1
+
+
+@pytest.mark.parametrize(
+    ("body", "want"),
+    [
+        pytest.param(
+            'test("outer parity", async (t) => {\n'
+            '  for (const locale of ["en-US", "de"]) {\n'
+            "    await t.test(locale, () => {\n"
+            '      if (locale === "de") assert.equal(value, 1);\n'
+            "    });\n"
+            "  }\n"
+            "});\n",
+            "red-green",
+            id="nested-assertion-red-green",
+        ),
+        pytest.param(
+            'test("outer parity", async (t) => {\n'
+            '  await t.test("en-US", () => assert.ok(true));\n'
+            '  await t.test("de", (st) => {\n'
+            '    if (value === 1) { st.skip("skipped on head"); return; }\n'
+            "    assert.equal(value, 1);\n"
+            "  });\n"
+            "});\n",
+            "green-green-skipped",
+            id="parent-red-child-skipped-on-head",
+        ),
+        pytest.param(
+            'test("outer parity", async (t) => {\n'
+            '  await t.test("en-US", () => assert.ok(true));\n'
+            "  if (value === 0) {\n"
+            '    await t.test("de", () => assert.equal(value, 1));\n'
+            "  }\n"
+            "});\n",
+            "green-green",
+            id="parent-red-child-omitted-on-head",
+        ),
+        pytest.param(
+            'test("outer parity", async (t) => {\n'
+            '  await t.test("check", () => assert.ok(true));\n'
+            "  if (value === 0) {\n"
+            '    await t.test("check", () => assert.equal(value, 1));\n'
+            "  }\n"
+            "});\n",
+            "green-green",
+            id="same-named-sibling-second-omitted-on-head",
+        ),
+        pytest.param(
+            'test("outer parity", async (t) => {\n'
+            '  await t.test("a :: b", () => assert.ok(true));\n'
+            "  if (value === 0) {\n"
+            '    await t.test("a", async (st) => {\n'
+            '      await st.test("b", () => assert.equal(value, 1));\n'
+            "    });\n"
+            "  }\n"
+            "});\n",
+            "green-green",
+            id="literal-separator-title-no-collision",
+        ),
+        pytest.param(
+            'test("outer parity", async (t) => {\n'
+            "  const items = value === 0 ? [0, 1] : [0];\n"
+            "  for (const item of items) {\n"
+            '    await t.test("check", () => {\n'
+            "      if (item === 1) assert.equal(value, 1);\n"
+            "    });\n"
+            "  }\n"
+            "});\n",
+            "green-green",
+            id="duplicate-loop-invocations-ambiguous",
+        ),
+        pytest.param(
+            'test("outer parity", async (t) => {\n'
+            '  const modes = value === 0 ? ["first", "second"] : ["second"];\n'
+            "  for (const mode of modes) {\n"
+            '    await t.test("mid", async (st) => {\n'
+            '      if (mode === "first" || value === 1) {\n'
+            '        await st.test("leaf", () => assert.equal(value, 1));\n'
+            "      } else {\n"
+            '        await st.test("other", () => assert.ok(true));\n'
+            "      }\n"
+            "    });\n"
+            "  }\n"
+            "});\n",
+            "green-green",
+            id="duplicate-container-subtests-failed-and-pass-ambiguous",
+        ),
+        pytest.param(
+            'test("outer parity", async (t) => {\n'
+            '  const modes = value === 0 ? ["first", "second"] : ["second"];\n'
+            "  for (const mode of modes) {\n"
+            '    await t.test("mid", async (st) => {\n'
+            '      if (mode === "first") {\n'
+            '        await st.test("leafA", () => assert.equal(value, 1));\n'
+            "      } else {\n"
+            '        await st.test("leafB", () => assert.equal(value, 1));\n'
+            "      }\n"
+            "    });\n"
+            "  }\n"
+            "});\n",
+            "green-green",
+            id="duplicate-container-both-subtests-failed-ambiguous",
+        ),
+        pytest.param(
+            'test("outer parity", async (t) => {\n'
+            '  await t.test("de", () => assert.equal(value, 1));\n'
+            '  if (value === 1) t.skip("skipped outer after child");\n'
+            "});\n",
+            "no-head-passes",
+            id="outer-skipped-after-child-passes",
+        ),
+        pytest.param(
+            'test("outer parity", async (t) => {\n'
+            '  await t.test("mid", async (st) => {\n'
+            '    await st.test("leaf", () => assert.equal(value, 1));\n'
+            '    if (value === 1) st.skip("skipped mid after leaf");\n'
+            "  });\n"
+            "});\n",
+            "green-green-skipped",
+            id="mid-ancestor-skipped-after-leaf-passes",
+        ),
+        pytest.param(
+            'test("outer parity", async (t) => {\n'
+            '  await t.test("de", () => assert.equal(value, 1));\n'
+            '  if (value === 0) t.skip("skipped outer after parent child failed");\n'
+            "});\n",
+            "parent-skipped",
+            id="parent-outer-skipped-after-child-fails",
+        ),
+        pytest.param(
+            'test("outer parity", async (t) => {\n'
+            '  for (const locale of ["en-US", "de"]) {\n'
+            "    await t.test(locale, (st) => {\n"
+            '      if (value === 0) { st.skip("missing on parent"); return; }\n'
+            "      assert.equal(value, 1);\n"
+            "    });\n"
+            "  }\n"
+            "});\n",
+            "parent-skipped",
+            id="nested-skipped-child",
+        ),
+        pytest.param(
+            'test("outer parity", async (t) => {\n'
+            '  await t.test("de", { todo: true }, () => assert.equal(value, 1));\n'
+            "});\n",
+            "green-green-skipped",
+            id="nested-todo-child",
+        ),
+        pytest.param(
+            'test("outer parity", async (t) => {\n'
+            '  await t.test("de", { timeout: 25 }, async () => {\n'
+            "    if (value === 0) await new Promise((r) => setTimeout(r, 200));\n"
+            "    assert.equal(value, 1);\n"
+            "  });\n"
+            "});\n",
+            "parent-timeout",
+            id="nested-timeout-child",
+        ),
+        pytest.param(
+            'test("outer parity", async (t) => {\n'
+            '  t.before(() => { if (value === 0) throw new Error("setup failed"); });\n'
+            '  await t.test("de", () => assert.equal(value, 1));\n'
+            "});\n",
+            "red-green-collection",
+            id="nested-before-hook-error",
+        ),
+        pytest.param(
+            'test("outer parity", async (t) => {\n'
+            '  await t.test("de", async () => { await import(`../src/${value}.mjs`); });\n'
+            "});\n",
+            "red-green-collection",
+            id="nested-import-error",
+        ),
+    ],
+)
+def test_2607_fixture_repo_attributes_nested_subtest_failures(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    typescript_entry: str,
+    body: str,
+    want: str,
+) -> None:
+    gui = "/".join(("gui", "next"))
+    test = f"{gui}/tests/nested.browser.mjs"
+    imports = (
+        'import { test } from "node:test";\n'
+        'import assert from "node:assert/strict";\n'
+        'import { value } from "../src/value.mjs";\n'
+    )
+    sibling = 'test("untouched sibling", () => { throw new Error("filtered out"); });\n'
+    repo, parent, head = _seed_gui_repo(
+        tmp_path,
+        monkeypatch,
+        typescript_entry,
+        {
+            f"{gui}/src/value.mjs": "export const value = 0;\n",
+            f"{gui}/src/1.mjs": "export const ok = true;\n",
+            test: imports + sibling,
+        },
+        {
+            f"{gui}/src/value.mjs": "export const value = 1;\n",
+            test: imports + sibling + body,
+        },
+    )
+    verdict = verify_red_green(repo=repo, base=parent, head=head, bug_issues=[2592])
+    assert verdict.targets == (test,)
+    assert verdict.classification == want
+    if want == "red-green":
+        assert verdict.passed
+        assert verdict.red_tests == (
+            "tests/nested.browser.mjs.5:1::outer parity :: de",
+        )
+    else:
+        assert not verdict.passed
+    assert _worktree_count(repo) == 1
+
+
+def test_2607_helper_declared_subtests_inherit_outer_ancestry_and_file_identity(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    typescript_entry: str,
+) -> None:
+    gui = "/".join(("gui", "next"))
+    test = f"{gui}/tests/helper-parent.browser.mjs"
+    helper_a = (
+        'import assert from "node:assert/strict";\n'
+        'import { value } from "../src/value.mjs";\n'
+        "export async function runHelperA(t) {\n"
+        '  await t.test("helper check", () => {\n'
+        "    assert.equal(value, 1);\n"
+        "  });\n"
+        "}\n"
+    )
+    helper_b = (
+        'import assert from "node:assert/strict";\n'
+        'import { value } from "../src/value.mjs";\n'
+        "export async function runHelperB(t) {\n"
+        '  await t.test("helper check", () => {\n'
+        "    assert.ok(value >= 0);\n"
+        "  });\n"
+        "}\n"
+    )
+    repo, parent, head = _seed_gui_repo(
+        tmp_path / "genuine",
+        monkeypatch,
+        typescript_entry,
+        {
+            f"{gui}/src/value.mjs": "export const value = 0;\n",
+            f"{gui}/tests/helper-a.mjs": helper_a,
+        },
+        {
+            f"{gui}/src/value.mjs": "export const value = 1;\n",
+            test: (
+                'import { test } from "node:test";\n'
+                'import { runHelperA } from "./helper-a.mjs";\n'
+                'test("outer parity", async (t) => {\n'
+                "  await runHelperA(t);\n"
+                "});\n"
+            ),
+        },
+    )
+    verdict = verify_red_green(repo=repo, base=parent, head=head, bug_issues=[2592])
+    assert verdict.passed, verdict.summary
+    assert verdict.classification == "red-green"
+    assert verdict.red_tests == (
+        "tests/helper-parent.browser.mjs.3:1::outer parity :: helper check",
+    )
+    assert _worktree_count(repo) == 1
+
+    # Two different helper files at the exact same line/column/name must not match.
+    repo_diff, parent_diff, head_diff = _seed_gui_repo(
+        tmp_path / "distinct-helpers",
+        monkeypatch,
+        typescript_entry,
+        {
+            f"{gui}/src/value.mjs": "export const value = 0;\n",
+            f"{gui}/tests/helper-a.mjs": helper_a,
+            f"{gui}/tests/helper-b.mjs": helper_b,
+        },
+        {
+            f"{gui}/src/value.mjs": "export const value = 1;\n",
+            test: (
+                'import { test } from "node:test";\n'
+                'import { value } from "../src/value.mjs";\n'
+                'import { runHelperA } from "./helper-a.mjs";\n'
+                'import { runHelperB } from "./helper-b.mjs";\n'
+                'test("outer parity", async (t) => {\n'
+                "  if (value === 0) await runHelperA(t);\n"
+                "  else await runHelperB(t);\n"
+                "});\n"
+            ),
+        },
+    )
+    diff_verdict = verify_red_green(
+        repo=repo_diff, base=parent_diff, head=head_diff, bug_issues=[2592]
+    )
+    assert not diff_verdict.passed
+    assert diff_verdict.classification == "green-green"
+    assert _worktree_count(repo_diff) == 1
+
+
+def test_2607_retained_case_in_file_a_does_not_suppress_new_same_body_case_in_file_b(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    typescript_entry: str,
+) -> None:
+    gui = "/".join(("gui", "next"))
+    body = (
+        'import { test } from "node:test";\nimport assert from "node:assert/strict";\n'
+    )
+    case = 'test("shared assertion", () => assert.equal(subject(), 1));\n'
+    repo, parent, head = _seed_gui_repo(
+        tmp_path,
+        monkeypatch,
+        typescript_entry,
+        {
+            f"{gui}/src/a.ts": "export const subject = () => 1;\n",
+            f"{gui}/src/b.ts": "export const subject = () => 0;\n",
+            f"{gui}/tests/a.test.ts": body
+            + 'import { subject } from "../src/a.ts";\n'
+            + case,
+        },
+        {
+            f"{gui}/src/b.ts": "export const subject = () => 1;\n",
+            # Touch file A cosmetically so both files are in the diff.
+            f"{gui}/tests/a.test.ts": body
+            + 'import { subject } from "../src/a.ts";\n'
+            + "// retained in file A\n"
+            + case,
+            f"{gui}/tests/b.test.ts": body
+            + 'import { subject } from "../src/b.ts";\n'
+            + case,
+        },
+    )
+    verdict = verify_red_green(repo=repo, base=parent, head=head, bug_issues=[2592])
+    assert verdict.passed, verdict.summary
+    assert verdict.classification == "red-green"
+    assert verdict.red_tests == ("tests/b.test.ts.4:1::shared assertion",)
+    assert _worktree_count(repo) == 1
+
+
+def test_2607_preview_early_exit_with_nonempty_stderr_cannot_supply_red(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    typescript_entry: str,
+) -> None:
+    gui = "/".join(("gui", "next"))
+    preview_src = (ROOT / ci_bugfix_gui.GUI_TEST_ROOT / "preview.mjs").read_text(
+        encoding="utf-8"
+    )
+    vite_cache_src = (ROOT / ci_bugfix_gui.GUI_TEST_ROOT / "vite-cache.mjs").read_text(
+        encoding="utf-8"
+    )
+    dev_broken = (
+        'process.stderr.write("ReferenceError: brokenDev is not defined\\n");\n'
+        "process.exit(1);\n"
+    )
+    dev_ready = (
+        'import { createServer } from "node:http";\n'
+        "const server = createServer((req, res) => {\n"
+        '  res.writeHead(req.url === "/v1/library" ? 200 : 404);\n'
+        '  res.end("ok");\n'
+        "});\n"
+        'server.listen(0, "127.0.0.1", () => {\n'
+        "  const { port } = server.address();\n"
+        '  process.send?.({ type: "ready", port });\n'
+        "});\n"
+    )
+    browser_test = (
+        'import { test } from "node:test";\n'
+        'import assert from "node:assert/strict";\n'
+        'import { startPreview } from "./preview.mjs";\n'
+        'test("preview startup", async (t) => {\n'
+        '  const url = await startPreview(t, ["--cache-dir", "."], {}, { attempts: 10, startRetries: 1 });\n'
+        "  const res = await fetch(`${url}/v1/library`);\n"
+        "  assert.equal(res.status, 200);\n"
+        "});\n"
+    )
+    repo, parent, head = _seed_gui_repo(
+        tmp_path,
+        monkeypatch,
+        typescript_entry,
+        {
+            f"{gui}/tests/preview.mjs": preview_src,
+            f"{gui}/tests/vite-cache.mjs": vite_cache_src,
+            f"{gui}/scripts/dev.mjs": dev_broken,
+        },
+        {
+            f"{gui}/scripts/dev.mjs": dev_ready,
+            f"{gui}/tests/preview-crash.browser.mjs": browser_test,
+        },
+    )
+    verdict = verify_red_green(repo=repo, base=parent, head=head, bug_issues=[2592])
+    assert not verdict.passed
+    assert verdict.classification == "red-green-collection"
+    assert verdict.red_tests == ()
+    assert _worktree_count(repo) == 1
+
+
+@pytest.mark.parametrize(
+    ("throw_body", "want"),
+    [
+        pytest.param(
+            "const error = new Error(\"locator.click: Timeout 30000ms exceeded.\\nCall log:\\n  - waiting for getByRole('link')\");\n"
+            'error.name = "TimeoutError";\n'
+            "throw error;\n",
+            "parent-timeout",
+            id="direct-playwright-timeout",
+        ),
+        pytest.param(
+            'const timeoutErr = new Error("locator.fill: Timeout 6000ms exceeded.");\n'
+            'timeoutErr.name = "TimeoutError";\n'
+            'throw new Error("snapshot", { cause: timeoutErr });\n',
+            "parent-timeout",
+            id="wrapped-playwright-timeout-cause-chain",
+        ),
+        pytest.param(
+            'const timeoutErr = new Error("locator.fill: Timeout 6000ms exceeded.");\n'
+            'timeoutErr.name = "TimeoutError";\n'
+            'const mid = new Error("mid", { cause: timeoutErr });\n'
+            "timeoutErr.cause = mid;\n"
+            'throw new Error("snapshot", { cause: mid });\n',
+            "parent-timeout",
+            id="cyclic-cause-chain-timeout",
+        ),
+        pytest.param(
+            'const previewErr = new Error("dev server exited");\n'
+            'previewErr.name = "PreviewSetupError";\n'
+            'previewErr.code = "ERR_PREVIEW_SETUP";\n'
+            'throw new Error("snapshot", { cause: previewErr });\n',
+            "red-green-collection",
+            id="wrapped-preview-setup-cause-chain",
+        ),
+    ],
+)
+def test_2607_browser_playwright_timeout_cannot_supply_red(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    typescript_entry: str,
+    throw_body: str,
+    want: str,
+) -> None:
+    gui = "/".join(("gui", "next"))
+    repo, parent, head = _seed_gui_repo(
+        tmp_path,
+        monkeypatch,
+        typescript_entry,
+        {f"{gui}/src/value.mjs": "export const value = 0;\n"},
+        {
+            f"{gui}/src/value.mjs": "export const value = 1;\n",
+            f"{gui}/tests/timeout.browser.mjs": (
+                'import { test } from "node:test";\n'
+                'import assert from "node:assert/strict";\n'
+                'import { value } from "../src/value.mjs";\n'
+                'test("locator click times out on parent", () => {\n'
+                "  if (value === 0) {\n"
+                f"    {throw_body}"
+                "  }\n"
+                "  assert.equal(value, 1);\n"
+                "});\n"
+            ),
+        },
+    )
+    verdict = verify_red_green(repo=repo, base=parent, head=head, bug_issues=[2592])
+    assert not verdict.passed
+    assert verdict.classification == want
+    assert verdict.red_tests == ()
+    assert _worktree_count(repo) == 1
+
+
+def test_2607_assertion_error_with_timeout_text_stays_assertion_red(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    typescript_entry: str,
+) -> None:
+    gui = "/".join(("gui", "next"))
+    repo, parent, head = _seed_gui_repo(
+        tmp_path,
+        monkeypatch,
+        typescript_entry,
+        {f"{gui}/src/value.mjs": 'export const actual = "wrong diagnostic";\n'},
+        {
+            f"{gui}/src/value.mjs": 'export const actual = "Timeout 30000ms exceeded";\n',
+            f"{gui}/tests/timeout-text.test.mjs": (
+                'import { test } from "node:test";\n'
+                'import assert from "node:assert/strict";\n'
+                'import { actual } from "../src/value.mjs";\n'
+                'test("preserves timeout diagnostic message", () => {\n'
+                '  assert.equal(actual, "Timeout 30000ms exceeded");\n'
+                "});\n"
+            ),
+        },
+    )
+    verdict = verify_red_green(repo=repo, base=parent, head=head, bug_issues=[2592])
+    assert verdict.passed, verdict.summary
+    assert verdict.classification == "red-green"
+    assert verdict.red_tests == (
+        "tests/timeout-text.test.mjs.4:1::preserves timeout diagnostic message",
+    )
+    assert _worktree_count(repo) == 1
+
+
+@pytest.mark.parametrize(
+    ("parent_files", "head_files", "want", "want_red"),
+    [
+        pytest.param(
+            {"src/broken.mjs": "export const = 1;\n"},
+            {
+                "src/broken.mjs": "export const value = 1;\n",
+                "tests/dyn-syntax.test.mjs": (
+                    'import { test } from "node:test";\n'
+                    'test("dynamically imports broken module", async () => {\n'
+                    '  await import("../src/broken.mjs");\n'
+                    "});\n"
+                ),
+            },
+            "red-green-collection",
+            (),
+            id="dynamic-import-esm-syntax-error",
+        ),
+        pytest.param(
+            {"src/broken.ts": "export const = 1;\n"},
+            {
+                "src/broken.ts": "export const value: number = 1;\n",
+                "tests/dyn-syntax.test.ts": (
+                    'import { test } from "node:test";\n'
+                    'test("dynamically imports broken ts module", async () => {\n'
+                    '  await import("../src/broken.ts");\n'
+                    "});\n"
+                ),
+            },
+            "red-green-collection",
+            (),
+            id="dynamic-import-ts-syntax-error",
+        ),
+        pytest.param(
+            {"src/data.json": "{bad\n"},
+            {
+                "src/data.json": '{"ok": true}\n',
+                "tests/dyn-json.test.mjs": (
+                    'import { test } from "node:test";\n'
+                    'test("dynamically imports broken json module", async () => {\n'
+                    '  await import("../src/data.json", { with: { type: "json" } });\n'
+                    "});\n"
+                ),
+            },
+            "red-green-collection",
+            (),
+            id="dynamic-import-json-module-syntax-error",
+        ),
+        pytest.param(
+            {"src/payload.mjs": 'export const raw = "{bad";\n'},
+            {
+                "src/payload.mjs": "export const raw = '{\"ok\":true}';\n",
+                "tests/json-parse.test.mjs": (
+                    'import { test } from "node:test";\n'
+                    'import assert from "node:assert/strict";\n'
+                    'import { raw } from "../src/payload.mjs";\n'
+                    'test("parses JSON payload", () => {\n'
+                    "  assert.deepEqual(JSON.parse(raw), { ok: true });\n"
+                    "});\n"
+                ),
+            },
+            "red-green",
+            ("tests/json-parse.test.mjs.4:1::parses JSON payload",),
+            id="genuine-json-parse-syntax-error-stays-red",
+        ),
+        pytest.param(
+            {"src/eval-json.mjs": 'export const parsed = JSON.parse("{bad");\n'},
+            {
+                "src/eval-json.mjs": (
+                    "export const parsed = JSON.parse('{\"ok\":true}');\n"
+                ),
+                "tests/eval-json.test.mjs": (
+                    'import { test } from "node:test";\n'
+                    'import assert from "node:assert/strict";\n'
+                    'test("evaluates valid module calling JSON.parse", async () => {\n'
+                    '  const { parsed } = await import("../src/eval-json.mjs");\n'
+                    "  assert.equal(parsed.ok, true);\n"
+                    "});\n"
+                ),
+            },
+            "red-green",
+            (
+                "tests/eval-json.test.mjs.3:1::"
+                "evaluates valid module calling JSON.parse",
+            ),
+            id="top-level-json-parse-in-imported-module-stays-red",
+        ),
+    ],
+)
+def test_2607_dynamic_import_syntax_error_is_load_error_while_json_parse_stays_fail(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    typescript_entry: str,
+    parent_files: dict[str, str],
+    head_files: dict[str, str],
+    want: str,
+    want_red: tuple[str, ...],
+) -> None:
+    gui = "/".join(("gui", "next"))
+    repo, parent, head = _seed_gui_repo(
+        tmp_path,
+        monkeypatch,
+        typescript_entry,
+        {f"{gui}/{rel}": content for rel, content in parent_files.items()},
+        {f"{gui}/{rel}": content for rel, content in head_files.items()},
+    )
+    verdict = verify_red_green(repo=repo, base=parent, head=head, bug_issues=[2592])
+    assert verdict.classification == want
+    if want == "red-green":
+        assert verdict.passed, verdict.summary
+        assert verdict.red_tests == want_red
+    else:
+        assert not verdict.passed
+        assert verdict.red_tests == ()
+    assert _worktree_count(repo) == 1
+
+
+def _pid_is_alive(pid: int) -> bool:
+    if sys.platform == "win32":
+        result = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        return f'"{pid}"' in result.stdout
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def test_2607_node_replay_timeout_terminates_spawned_child_processes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    typescript_entry: str,
+) -> None:
+    assert typescript_entry
+    gui = "/".join(("gui", "next"))
+    tree = tmp_path / "tree"
+    pid_file = tmp_path / "spawned-children.json"
+    _write_files(
+        tree,
+        {
+            f"{gui}/package.json": '{"type":"module"}',
+            f"{gui}/tests/use-catalogues.mjs": "",
+            f"{gui}/tests/hang.test.mjs": (
+                'import { spawn } from "node:child_process";\n'
+                'import { renameSync, writeFileSync } from "node:fs";\n'
+                'import { test } from "node:test";\n'
+                'test("hangs with children", async () => {\n'
+                "  const child = spawn(\n"
+                '    process.execPath, ["-e", \'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);\'],\n'
+                '    { stdio: "ignore" }\n'
+                "  );\n"
+                "  const detached = spawn(\n"
+                '    process.execPath, ["-e", "setInterval(() => {}, 1000);"],\n'
+                '    { detached: process.platform !== "win32", stdio: "ignore" }\n'
+                "  );\n"
+                f"  const target = {json.dumps(str(pid_file))};\n"
+                "  writeFileSync(`${target}.tmp`, JSON.stringify([child.pid, detached.pid]));\n"
+                "  renameSync(`${target}.tmp`, target);\n"
+                "  await new Promise(() => {});\n"
+                "});\n"
+            ),
+        },
+    )
+
+    observed: dict[str, Any] = {}
+
+    class TriggerTimeoutOnceChildrenStart(subprocess.Popen[str]):
+        def communicate(
+            self, input: str | None = None, timeout: float | None = None
+        ) -> tuple[str, str]:
+            if observed.get("triggered"):
+                return super().communicate(input=input, timeout=timeout)
+            observed["triggered"] = True
+            deadline = time.monotonic() + 30.0
+            while not pid_file.is_file():
+                if self.poll() is not None:
+                    break
+                if time.monotonic() >= deadline:
+                    raise AssertionError("spawned children did not record their pids")
+                time.sleep(0.02)
+            assert pid_file.is_file()
+            pids = [
+                int(pid) for pid in json.loads(pid_file.read_text(encoding="utf-8"))
+            ]
+            observed["pids"] = pids
+            observed["alive_before"] = [_pid_is_alive(pid) for pid in pids]
+            return super().communicate(input=input, timeout=0.05)
+
+    monkeypatch.setattr(subprocess, "Popen", TriggerTimeoutOnceChildrenStart)
+    try:
+        runs = ci_bugfix_gui.run_gui_tests(
+            tree,
+            "parent",
+            {
+                f"{gui}/tests/hang.test.mjs": [
+                    {"name": "hangs with children", "line": 4, "column": 1}
+                ]
+            },
+            timeout=30.0,
+        )
+        assert len(runs) == 1
+        assert runs[0].timed_out is True
+        assert runs[0].exit_code == -1
+        pids = observed["pids"]
+        assert len(pids) == 2
+        assert observed["alive_before"] == [True, True]
+        assert [_pid_is_alive(pid) for pid in pids] == [False, False]
+    finally:
+        for pid in observed.get("pids", ()):
+            if isinstance(pid, int) and _pid_is_alive(pid):
+                if sys.platform == "win32":
+                    subprocess.run(
+                        ["taskkill", "/F", "/T", "/PID", str(pid)],
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        check=False,
+                    )
+                else:
+                    try:
+                        os.kill(pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+
+
+def _locked_local_node_dependency(root: str, name: str, script: str) -> dict[str, str]:
+    dep = {"name": name, "version": "0.0.0"}
+    project = {"name": "fixture", "dependencies": {name: "file:./local"}}
+    lock = {
+        "name": "fixture",
+        "lockfileVersion": 3,
+        "packages": {
+            "": project,
+            "local": dep,
+            f"node_modules/{name}": {"resolved": "local", "link": True},
+        },
+    }
+    return {
+        f"{root}/package.json": json.dumps(project),
+        f"{root}/package-lock.json": json.dumps(lock),
+        f"{root}/local/package.json": json.dumps(dep),
+        f"{root}/local/index.js": script,
+    }
+
+
+def test_2607_browser_replay_installs_each_trees_locked_app_dependencies(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    typescript_entry: str,
+) -> None:
+    if not shutil.which("npm"):
+        pytest.skip("requires npm for locked dependency installation")
+    repo, _ = _make_fixture_repo(tmp_path)
+    app = "/".join(("gui", "app"))
+    picker = ci_bugfix_gui.PRODUCTION_PICKER
+    _write_files(
+        repo,
+        {
+            ".gitignore": "node_modules/\n",
+            **_locked_local_node_dependency(
+                str(ci_bugfix_gui.GUI_ROOT), "typescript", typescript_entry
+            ),
+            **_locked_local_node_dependency(app, "app-build", "module.exports = 0;\n"),
+        },
+    )
+    parent = _commit(repo, "lock local packages for the GUI and app")
+    _write_files(
+        repo,
+        {
+            f"{app}/local/index.js": "module.exports = 1;\n",
+            picker: (
+                'import { before, test } from "node:test";\n'
+                'import assert from "node:assert/strict";\n'
+                'import { createRequire } from "node:module";\n'
+                "let built;\n"
+                'before(() => { built = createRequire(new URL("../../app/package.json", import.meta.url))("app-build"); });\n'
+                'test("picker (production app)", () => assert.equal(built, 1));\n'
+            ),
+        },
+    )
+    head = _commit(repo, "fix the app and add a picker regression")
+    setup = ci_bugfix_gui._setup
+
+    def setup_without_chromium(command: list[str], cwd: Path, **kwargs: Any) -> str:
+        if command == ["node", "node_modules/playwright/cli.js", "install", "chromium"]:
+            return (
+                ""  # Test the real npm and replay paths without downloading Chromium.
+            )
+        return setup(command, cwd, **kwargs)
+
+    monkeypatch.setattr(ci_bugfix_gui, "_setup", setup_without_chromium)
+    verdict = verify_red_green(repo=repo, base=parent, head=head, bug_issues=[2592])
+    assert verdict.passed, verdict.summary
+    assert verdict.red_tests == (
+        "tests/web-path-picker.browser.mjs.6:1::picker (production app)",
+    )
+
+
 def test_2290_fixture_repo_detects_red_to_green_and_runs_only_changed_test(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    def unexpected_setup(*_args: object) -> None:
+        pytest.fail("Python-only replay must not set up GUI tools")
+
+    monkeypatch.setattr("scripts.ci_bugfix_red_green.prepare_gui", unexpected_setup)
     repo, base = _make_fixture_repo(tmp_path)
     _write_files(
         repo,
@@ -772,7 +2022,9 @@ def test_2290_cli_verify_and_classify_outputs(
     assert bugfix_main(preflight) == 0
     preflight[preflight.index("--head") + 1] = base
     assert bugfix_main(preflight + ["--summary", str(summary)]) == 1
-    assert "no test under tests/ changed" in summary.read_text(encoding="utf-8")
+    assert "no test under tests/ or gui/next/tests/ changed" in summary.read_text(
+        encoding="utf-8"
+    )
 
 
 @pytest.mark.parametrize("initial_body", ["Part of #99", "Fixes #99"])
@@ -873,6 +2125,19 @@ def test_2290_pr_ci_requires_bugfix_red_green_read_only() -> None:
     assert "needs.changes.outputs.bugfix_red_green == 'true'" in replay["if"]
     assert all("continue-on-error" not in step for step in replay["steps"])
     assert all("GH_TOKEN" not in step.get("env", {}) for step in replay["steps"])
+    setup = {step.get("uses"): step for step in replay["steps"]}
+    assert (
+        setup["./.github/actions/setup-gui"]["if"]
+        == "steps.bugfix-targets.outputs.gui == 'true'"
+    )
+    assert (
+        setup["./.github/actions/setup-pixi"]["if"]
+        == "steps.bugfix-targets.outputs.python != 'false'"
+    )
+    chromium = next(
+        step for step in replay["steps"] if step.get("name") == "Restore Chromium"
+    )
+    assert chromium["if"] == "steps.bugfix-targets.outputs.browser == 'true'"
     for name in ("changes", "bugfix-red-green", "required"):
         root = next(
             step for step in jobs[name]["steps"] if step.get("id") == "bugfix-root"
