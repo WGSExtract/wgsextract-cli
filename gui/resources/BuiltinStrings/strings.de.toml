@@ -4021,8 +4021,8 @@
 "next.references.meta.gerp.purpose" = "GERP++-RS-Werte für evolutionäre Konservierung (bigWig) für Annotation und Genom-Viewer-Spuren."  # i18n-source-hash:c94fcf78
 "next.references.meta.gnomad.license" = "CC0 (primäre Allelfrequenzdaten); gnomAD nennen und keine Re-Identifizierung versuchen."  # i18n-source-hash:4d48962b
 "next.references.meta.gnomad.purpose" = "Populations-Allelfrequenzen (v2.1.1 / v4.1) für Filterung seltener Varianten, Genseite und Genom-Viewer."  # i18n-source-hash:e6ac7c83
-"next.references.meta.microarray.license" = "Lokal aus Basis-Referenz-Chipvorlagen erstellt; unterliegt den jeweiligen Vorlagenbedingungen."  # i18n-source-hash:15dc7f5b
-"next.references.meta.microarray.purpose" = "Genomweite GRCh37- und GRCh38-SNP-Zieldateien, lokal aus Basis-Referenz-Chipvorlagen erstellt."  # i18n-source-hash:065cec14
+"next.references.meta.microarray.license" = "Vor der Veröffentlichung aus den Chipvorlagen erstellt und mit dem Referenz-Bootstrap ausgeliefert; unterliegt den jeweiligen Vorlagenbedingungen."  # i18n-source-hash:19cb9dc3
+"next.references.meta.microarray.purpose" = "Genomweite GRCh37-, GRCh38- und CHM13-v2.0-SNP-Zieldateien, vorab aus den Chipvorlagen erstellt und mit dem Referenz-Bootstrap ausgeliefert."  # i18n-source-hash:bf28b973
 "next.references.meta.pharmgkb.license" = "CC BY-SA 4.0 mit Forschungs-/Nichtverkaufsbeschränkungen; Quellenangabe erforderlich."  # i18n-source-hash:24b7e1a7
 "next.references.meta.pharmgkb.purpose" = "Klinische pharmakogenomische Variant-Arzneimittel-Annotationen von ClinPGx / PharmGKB (GRCh38)."  # i18n-source-hash:478a1575
 "next.references.meta.phylop.license" = "Frei für öffentliche Nutzung gemäß UCSC-Download-Bedingungen; UCSC, Pollard und Siepel angeben."  # i18n-source-hash:e4de5f77

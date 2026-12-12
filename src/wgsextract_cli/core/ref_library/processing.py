@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import json
 import logging
 import os
 import re
@@ -26,6 +27,7 @@ from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.download_progress import DownloadCancelled
 from wgsextract_cli.core.execution_context import current
 from wgsextract_cli.core.file_lock import exclusive_lock
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.ref_library.assets import (
     GENOME_SIDECARS,
     genome_restart_dir,
@@ -77,6 +79,7 @@ from wgsextract_cli.core.ref_library.layout import (
     downloads_dir,
 )
 from wgsextract_cli.core.utils import (
+    UsageError,
     WGSExtractError,
     popen,
     run_command,
@@ -500,8 +503,13 @@ def download_bootstrap(
 
     normalize_bootstrap_layout(reflib_dir)
     if bootstrap_is_current(reflib_dir):
-        logging.info("Reference bootstrap assets are already installed.")
-        return install_bootstrap_support_files(reflib_dir)
+        if not (missing := missing_shipped_resources(reflib_dir)):
+            logging.info("Reference bootstrap assets are already installed.")
+            return install_bootstrap_support_files(reflib_dir)
+        # The marker stays: only the missing files are restored (#2609).
+        logging.info(
+            "Reinstalling the reference bootstrap to restore: " + ", ".join(missing)
+        )
 
     dest_path = str(Path(reflib_dir, BOOTSTRAP_FILENAME))
     # An archive left by an interrupted run is re-extracted if it still verifies.
@@ -658,6 +666,33 @@ def _bootstrap_has_leftover_archive(root: Path) -> bool:
     return any(Path(f"{archive}{suffix}").exists() for suffix in leftovers)
 
 
+def missing_shipped_resources(reflib_dir: str) -> list[str]:
+    """The liftOver chains and all-sites microarray targets the installed
+    bootstrap's manifest lists that ``reflib_dir`` lacks (#2609)."""
+    root = Path(reflib_dir)
+    manifest = root / "bootstrap_manifest.json"
+    if not (read_scope.may_follow(manifest) and manifest.is_file()):
+        return []
+    try:
+        # An online-only manifest is refused, not recalled (#2609).
+        with reference_read(manifest):
+            shipped = json.loads(manifest.read_text(encoding="utf-8"))["files"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    missing = []
+    for name in shipped:
+        relative = name.removeprefix("reference/")
+        if not (
+            relative.startswith("microarray/all_sites/")
+            or ("/" not in relative and ".chain" in relative)
+        ):
+            continue
+        path = root / relative
+        if read_scope.may_follow(path) and not path.is_file():
+            missing.append(relative)
+    return missing
+
+
 def bootstrap_is_current(reflib_dir: str) -> bool:
     """Whether the current ``BOOTSTRAP_VERSION`` is completely installed."""
     from wgsextract_cli.core.constants import BOOTSTRAP_VERSION
@@ -676,6 +711,30 @@ def bootstrap_has_support_assets(reflib_dir: str) -> bool:
     if any(root.glob(BOOTSTRAP_MARKER_PREFIX + "*")):
         return True
     return all((root / name).is_file() for name in _LEGACY_BOOTSTRAP_SENTINELS)
+
+
+def require_bootstrap_major(reflib_dir: str | None, purpose: str) -> None:
+    """Refuse ``purpose`` unless ``reflib_dir`` has a bootstrap of this release's
+    major version: a different major is incompatible (#2609)."""
+    from wgsextract_cli.core.constants import BOOTSTRAP_MAJOR
+
+    installed = (
+        bootstrap_installed_version(reflib_dir)
+        if reflib_dir
+        and read_scope.may_follow(reflib_dir)
+        and Path(reflib_dir).is_dir()
+        else None
+    )
+    if installed and int(installed.split(".", 1)[0]) == BOOTSTRAP_MAJOR:
+        return
+    found = f"bootstrap v{installed}" if installed else "no reference bootstrap"
+    raise UsageError(
+        f"{purpose} needs reference bootstrap v{BOOTSTRAP_MAJOR}. The reference "
+        f"library {reflib_dir} has {found}. Run 'wgsextract ref bootstrap' (Reference page) to update it."
+        if reflib_dir
+        else f"{purpose} needs reference bootstrap v{BOOTSTRAP_MAJOR}. No reference "
+        "library is set; run 'wgsextract ref bootstrap' (Reference page)."
+    )
 
 
 def bootstrap_installed_version(reflib_dir: str) -> str | None:

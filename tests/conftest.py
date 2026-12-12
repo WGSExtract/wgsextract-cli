@@ -516,12 +516,11 @@ def open_stdin() -> Iterator[None]:
 
 @pytest.fixture
 def fake_aadr_download(monkeypatch: pytest.MonkeyPatch) -> bytes:
-    """Serve a stand-in AADR 2M panel (and the hg19ToHg38 chain installed with
-    it) instead of fetching them; returns the panel's bytes."""
+    """Serve a stand-in AADR 2M panel instead of fetching it; returns its bytes.
+    Its GRCh37_to_GRCh38 chain ships with the bootstrap (#2609)."""
     import hashlib
 
     from wgsextract_cli.core import aadr_resources
-    from wgsextract_cli.core.microarray import targets as microarray_targets
 
     data = b"rs1 1 0.001 100 A G\n"
     monkeypatch.setattr(
@@ -533,5 +532,4 @@ def fake_aadr_download(monkeypatch: pytest.MonkeyPatch) -> bytes:
         return True
 
     monkeypatch.setattr(aadr_resources, "download_file", fetch)
-    monkeypatch.setattr(microarray_targets, "download_file", fetch)
     return data

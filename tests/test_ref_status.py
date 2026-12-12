@@ -419,21 +419,23 @@ def test_ref_status_reports_a_bwa_mem2_index_without_its_0123_file(tmp_path, cap
 
 
 def _populate_verified_bootstrap(library: Path, monkeypatch) -> dict[str, Path]:
+    """A v1 bootstrap with stand-in copies of every pinned chain (#2609)."""
     import hashlib
     from dataclasses import replace
 
-    from wgsextract_cli.core.microarray import raw_liftover_chains
-    from wgsextract_cli.core.microarray import targets as microarray_targets
+    from wgsextract_cli.core import liftover_chains
 
     files = {
-        "chm13v2-grch38.chain": b"chain 100 chr1 100 + 0 100 chr1 100 + 0 100 1\n100\n",
-        "hg19-chm13v2.chain": b"chain 100 chr1 100 + 0 100 chr1 100 + 0 100 2\n100\n",
-        "hg19ToHg38.over.chain.gz": b"fake-hg19-to-hg38-chain\n",
         "microarray/raw_file_templates/head/MyHeritage_V2.csv": b"RSID,CHROM,POS,RESULT\n",
         "xgen_plus_spikein.GRCh38num.bed": b"1\t10\t20\n",
         "ploidy_hg19.txt": b"* * * M 2\n",
         "ploidy_hg38.txt": b"* * * M 2\n",
     }
+    chains = {}
+    for pair, chain in liftover_chains.CHAINS.items():
+        data = f"chain 100 chr1 100 + 0 100 chr1 100 + 0 100 {chain.name}\n100\n"
+        files[chain.name] = data.encode()
+        chains[pair] = replace(chain, sha256=hashlib.sha256(data.encode()).hexdigest())
     created: dict[str, Path] = {}
     for rel, content in files.items():
         path = library / rel
@@ -441,30 +443,7 @@ def _populate_verified_bootstrap(library: Path, monkeypatch) -> dict[str, Path]:
         path.write_bytes(content)
         created[rel] = path
     (library / f".bootstrap-{BOOTSTRAP_VERSION}").write_text("ok\n", encoding="utf-8")
-    monkeypatch.setattr(
-        raw_liftover_chains,
-        "CHM13_TO_GRCH38_CHAIN",
-        replace(
-            raw_liftover_chains.CHM13_TO_GRCH38_CHAIN,
-            sha256=hashlib.sha256(files["chm13v2-grch38.chain"]).hexdigest(),
-        ),
-    )
-    monkeypatch.setattr(
-        raw_liftover_chains,
-        "HG19_TO_CHM13_CHAIN",
-        replace(
-            raw_liftover_chains.HG19_TO_CHM13_CHAIN,
-            sha256=hashlib.sha256(files["hg19-chm13v2.chain"]).hexdigest(),
-        ),
-    )
-    monkeypatch.setattr(
-        microarray_targets,
-        "HG19_TO_HG38_CHAIN",
-        replace(
-            microarray_targets.HG19_TO_HG38_CHAIN,
-            sha256=hashlib.sha256(files["hg19ToHg38.over.chain.gz"]).hexdigest(),
-        ),
-    )
+    monkeypatch.setattr(liftover_chains, "CHAINS", chains)
     return created
 
 
@@ -652,6 +631,14 @@ def test_2194_verify_bootstrap_checks_support_files_and_recorded_integrity(
     with pytest.raises(api.CommandFailed, match="SHA-256"):
         _status(ref=library, verify_resource="bootstrap", resource_build="hg38")
     chain.write_bytes(original_chain)
+
+    # Bootstrap v1 requires every Ensembl chain too (#2609).
+    ensembl = created["NCBI36_to_GRCh37.chain.gz"]
+    original_ensembl = ensembl.read_bytes()
+    ensembl.unlink()
+    with pytest.raises(api.CommandFailed, match="NCBI36_to_GRCh37"):
+        _status(ref=library, verify_resource="bootstrap", resource_build="hg38")
+    ensembl.write_bytes(original_ensembl)
 
     # Missing ploidy file fails Verify even when marker is present.
     created["ploidy_hg38.txt"].unlink()

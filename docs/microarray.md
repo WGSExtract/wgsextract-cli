@@ -47,8 +47,9 @@ nothing); `--json` puts detection, detailed summary, or catalogue in manifest
 
 Nuclear exports use hg19 coordinates. The existing hg38 vendor route retains
 legacy Yoruba-to-hg19 mitochondrial chain shifts and gaps: those positions
-are **not rCRS**. CHM13v2 original-MT/masked-Y has a separate pinned hg19/rCRS
-projection; read [CHM13 reference requirements and limits](microarray-chm13.md).
+are **not rCRS**. CHM13v2 with its original MT (chrY PARs masked or not) has
+a separate pinned hg19/rCRS projection; read
+[CHM13 reference requirements and limits](microarray-chm13.md).
 
 hg38 input never chooses among multiple hg19 placements. Unmapped,
 alternate-contig, multiply placed sites, and sites colliding with any other
@@ -57,17 +58,19 @@ no-call (`--`). NCBI36 templates and the hg38 target also omit multiply
 placed markers. Inverted blocks complement once. Manifest counts are
 `liftover_lifted`, `liftover_unmapped`, `liftover_alt_contig`,
 `liftover_ambiguous` and `liftover_collision`; ambiguity or collision raises
-`liftover_ambiguous`. UCSC's pinned chains place each bundled chip marker at
-most once.
+`liftover_ambiguous`. The bootstrap's pinned chains place each bundled chip
+marker at most once.
 
 All chips' markers are genotyped together against one genome-wide target list.
-`ref bootstrap` supplies no such list; first use builds
-`microarray/All_SNPs_<build>_ref.tab.gz` from templates and later runs reuse it.
-The hg38 list uses UCSC's `hg19ToHg38.over.chain.gz` to place the targets.
-GRCh38 input also needs `hg38ToHg19.over.chain.gz` to export hg19 coordinates,
-even if you supply an existing target list. Use `microarray --download` to
-fetch missing chains into the reference library. The input stays local; see
-[network permissions](privacy.md). Reads below MAPQ 10 are ignored: ambiguous
+Reference bootstrap v1 ships these lists prebuilt, one per supported input
+build (GRCh37, GRCh38, CHM13 v2.0) in both chromosome spellings, as
+`microarray/all_sites/All_SNPs_<build>_<chr|num>.tab.gz`. Each places every
+chip template's markers from its native build (Build 36 for FTDNA v1 and
+23andMe v2, GRCh38 for SelfDecode and FTDNA's Y files, GRCh37 for the rest)
+with the bootstrap's Ensembl and T2T (CC0) liftOver chains. Nothing is built
+or downloaded at run time: `microarray` asks for `wgsextract ref bootstrap`
+when the library lacks bootstrap v1. Other input builds must be realigned.
+The input stays local; see [network permissions](privacy.md). Reads below MAPQ 10 are ignored: ambiguous
 mapping becomes a no-call, not a guessed homozygote.
 
 hg38 exports cache exact hg38-to-hg19 projections in the configured library's
@@ -273,14 +276,16 @@ folder beside the input. The input is never overwritten.
 - **Source build:** detected as `microarray compare` and `merge` detect it
   (the chip revision, then the file header, else GRCh37). Pass
   `--source-build` when that is wrong.
-- **Chains:** each step uses one pinned liftOver chain: UCSC's `hg18ToHg19`,
-  `hg19ToHg18`, `hg19ToHg38` and `hg38ToHg19`, and the T2T consortium's CHM13
-  v2.0 chains (`hg19-chm13v2`, `chm13v2-hg19`, `grch38-chm13v2`, `chm13v2-grch38`) that
-  `ref bootstrap` installs. A pair without a direct chain goes through GRCh37
-  or GRCh38 (Build 36 to or from GRCh38 or T2T goes through GRCh37). Chains are
-  never inverted: each direction has its own chain. A missing chain
-  is named in the error and downloaded only with `--download`; the genotypes
-  never leave the computer. `--targets` lists the builds the installed chains
+- **Chains:** each step uses one pinned liftOver chain that reference
+  bootstrap v1 ships: Ensembl's `NCBI36_to_GRCh37`, `GRCh37_to_NCBI36`,
+  `GRCh37_to_GRCh38`, `GRCh38_to_GRCh37`, `NCBI36_to_GRCh38` and
+  `GRCh38_to_NCBI36` (contigs renamed to `chrN`), and the T2T consortium's
+  CHM13 v2.0 chains (`hg19-chm13v2`, `chm13v2-hg19`, `grch38-chm13v2`,
+  `chm13v2-grch38`). A pair without a direct chain goes through GRCh37 or
+  GRCh38 (Build 36 to or from T2T goes through GRCh37). Chains are never
+  inverted: each direction has its own chain. A missing chain is named in the
+  error with a pointer to `wgsextract ref bootstrap`; nothing is downloaded,
+  and the genotypes never leave the computer. `--targets` lists the builds the installed chains
   reach from the input (`--targets --values` prints them for the desktop app).
 - **Dropped markers:** a marker is kept only when every chain places it
   exactly once on the same primary chromosome and no other marker lands on, or

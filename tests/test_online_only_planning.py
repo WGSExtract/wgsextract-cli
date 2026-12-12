@@ -97,26 +97,18 @@ def test_online_only_catalog_size_is_unknown_in_estimate_and_download_review(
         assert attempts == []
 
 
-def test_online_only_liftover_chain_is_missing_in_preflight_and_target_listing(
+def test_online_only_liftover_chain_is_missing_in_the_target_listing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # #2609: chains ship with the bootstrap; an online-only copy is listed as
+    # missing (update the bootstrap) without being read or downloaded.
     _library(tmp_path)
     chain = tmp_path / targets.HG38_TO_HG19_CHAIN.name
     chain.write_bytes(b"not a pinned chain")
-    vcf = _vcf(tmp_path / "calls.vcf")
     attempts = _online_only(monkeypatch, chain)
-    with _serve(tmp_path, [tmp_path], network="off") as client:
-        status, result = client.request(
-            "POST", "/estimate", {"op": "microarray", "params": {"input": str(vcf)}}
-        )
-        assert status == 200
-        missing = next(
-            d for d in result["diagnostics"] if d["code"] == "analysis_data_missing"
-        )
-        assert chain.name in missing["message"]
     listing = raw_liftover_chains.all_target_statuses("hg38", [str(tmp_path)])
     hg19 = next(target for target in listing if target.target == "hg19")
-    assert hg19.state == "download" and hg19.missing == (targets.HG38_TO_HG19_CHAIN,)
+    assert hg19.state == "missing" and hg19.missing == (targets.HG38_TO_HG19_CHAIN,)
     assert attempts == []
 
 
@@ -219,30 +211,6 @@ def test_online_only_template_and_delta_bases_are_not_usable(
             "base_body": [base_delta, base_body],
         }
         assert templates.delta_bases(delta) == expected_bases[placeholder]
-    assert attempts == []
-
-
-@pytest.mark.parametrize("placeholder", ["target", "index", "sidecar"])
-def test_online_only_target_or_sidecar_is_not_current(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, placeholder: str
-) -> None:
-    target = tmp_path / "target.tab.gz"
-    target.write_bytes(
-        gzip.compress(
-            f"##wgsextract_microarray_target_version={targets.TARGET_VERSION}\n".encode()
-        )
-    )
-    index = Path(f"{target}.tbi")
-    index.touch()
-    sidecar = Path(f"{target}.inputs.json")
-    sidecar.write_text("{}", encoding="utf-8")
-    with local_reads_only():
-        assert targets._is_current(str(target), {})
-    attempts = _online_only(
-        monkeypatch, {"target": target, "index": index, "sidecar": sidecar}[placeholder]
-    )
-    with local_reads_only():
-        assert not targets._is_current(str(target), {})
     assert attempts == []
 
 

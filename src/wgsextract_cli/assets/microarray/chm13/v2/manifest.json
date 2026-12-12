@@ -1,6 +1,6 @@
 {
-  "compressed_bytes": 7016828,
-  "file": "chm13-sites-v1-77952ecc76b219c8.bin.gz",
+  "compressed_bytes": 7017278,
+  "file": "chm13-sites-v1-2a5b4990a7088871.bin.gz",
   "format": "wgsextract-chm13-map",
   "provenance": {
     "bridge_sha256": "c1c35dc509d9394dd5c81c4eea895060256faf24a6615924aa1718f13d51d672",
@@ -16,14 +16,14 @@
     },
     "generator": "scripts/build_microarray_chm13_map.py",
     "generator_sha256": "1839a79149337fe7bccf0291e34f438369a9c8b091896a2af501cf9391a469f0",
-    "grch38_chain_sha256": "14a712e8e147d9fc8e9d87d51977b46f6f8ddb93efbe5d0843d86b6205f587b1",
+    "grch38_chain_sha256": "2e56b1b7812c4f0de03220735e4a4e5cfba5247c5c74aa8495ff2605983071c9",
     "mapping_counts": {
-      "mapped": 2983918,
+      "mapped": 2983997,
       "mt_gap": 4,
-      "ref_different": 675845,
-      "ref_equal": 2308072,
+      "ref_different": 675910,
+      "ref_equal": 2308086,
       "ref_unknown": 1,
-      "unmapped": 7186
+      "unmapped": 7180
     },
     "markers": {
       "aadr": {
@@ -34,8 +34,8 @@
         "release": "v66.p1",
         "sha256": "7ecbbc06a876c57236c36b4779f881648dbe7754851c42fd12d625ada8269b05"
       },
-      "complete_sites": 2991108,
-      "distinct_source_ids": 3459460,
+      "complete_sites": 2991181,
+      "distinct_source_ids": 3460068,
       "layouts": {
         "23andMe_SNPs_API": {
           "counts": {
@@ -51,13 +51,14 @@
         },
         "23andMe_V2": {
           "counts": {
-            "placed_rows": 574518,
-            "rows": 574518
+            "ncbi36_no_hit": 2239,
+            "placed_rows": 576831,
+            "rows": 579070
           },
           "parts": [
             {
               "part": 1,
-              "sha256": "82a2748db20df151c02a2a9d7251a6e463f834c8799efc8497df47c86813f992"
+              "sha256": "49f84dfcb977901a15bbacb84e9e8c79bb22da918853b32ade92e2bc50067f5f"
             }
           ]
         },
@@ -215,8 +216,8 @@
         },
         "FTDNA_V1_Affy": {
           "counts": {
-            "ncbi36_no_hit": 85,
-            "placed_rows": 547926,
+            "ncbi36_no_hit": 48,
+            "placed_rows": 547963,
             "rows": 548011
           },
           "parts": [
@@ -241,8 +242,7 @@
         },
         "FTDNA_V2Y": {
           "counts": {
-            "grch38_no_hit": 2,
-            "placed_rows": 15406,
+            "placed_rows": 15408,
             "rows": 15408
           },
           "parts": [
@@ -287,8 +287,7 @@
         },
         "FTDNA_V3Y": {
           "counts": {
-            "grch38_no_hit": 1,
-            "placed_rows": 10577,
+            "placed_rows": 10578,
             "rows": 10578
           },
           "parts": [
@@ -421,8 +420,8 @@
         },
         "SelfDecode_V1": {
           "counts": {
-            "grch38_no_hit": 3,
-            "placed_rows": 686776,
+            "grch38_no_hit": 911,
+            "placed_rows": 685868,
             "rows": 686779
           },
           "parts": [
@@ -470,7 +469,7 @@
           ]
         }
       },
-      "legacy_sites": 2529779,
+      "legacy_sites": 2531149,
       "source_alleles": {
         "bundled_manifest_defined_indels": 0,
         "known_marker_rows": 1233013,
@@ -512,6 +511,17 @@
     },
     "native_reference": {
       "chrY_PAR_masking": "masked",
+      "chrY_variants": [
+        {
+          "masking": "masked",
+          "md5": "dd7264df17e7e4a4dac5b0f1f19dcfe0"
+        },
+        {
+          "masking": "unmasked",
+          "md5": "775564f397e3690ae4e4f0372537ff49",
+          "upstream_url": "https://s3-us-west-2.amazonaws.com/human-pangenomics/T2T/CHM13/assemblies/chm13v2.0.fa.gz"
+        }
+      ],
       "contigs": [
         {
           "length": 248387328,
@@ -667,7 +677,7 @@
       "sha256": "36b83c984efe3db0ad05065e875e72fdcc56ade32b5c61cbffc14698453125a3",
       "upstream_url": "https://s3-us-west-2.amazonaws.com/human-pangenomics/T2T/CHM13/assemblies/analysis_set/chm13v2.0_maskedY.fa.gz"
     },
-    "ncbi36_chain_sha256": "f1e57673d8f306ea4ed1553ea5fc2001b3cc3d149eef501fc97305b3b3e2a9d6",
+    "ncbi36_chain_sha256": "2956905f8c4431bc241162021afde9424d9a61c95e1b4cae6789bc4e1248d4c4",
     "source_reference": {
       "contigs": [
         {
@@ -801,156 +811,154 @@
     },
     "validation": {
       "chains": {
+        "GRCh37_to_GRCh38.chain.gz": "9b1c468a144fa212c5c174ddf7044000c43c6087874fc84a7542a05895ff7edf",
+        "GRCh38_to_GRCh37.chain.gz": "2e56b1b7812c4f0de03220735e4a4e5cfba5247c5c74aa8495ff2605983071c9",
         "chm13v2-grch38.chain": "f5bd06d6d1ab4e44b22ee150bcd75ee8f1d6709ecb111a9029b64647e0cba8bf",
-        "grch38-chm13v2.chain": "2a4086a9fda2cbc035ac354b5034dd5fd89f45c1213e046b55ab1b9aaf7b5d2b",
-        "hg19ToHg38.over.chain.gz": "5c0598e500ceb5a78c73086929e8ef993aec309bcafb595139b53d440b125a1d",
-        "hg38ToHg19.over.chain.gz": "14a712e8e147d9fc8e9d87d51977b46f6f8ddb93efbe5d0843d86b6205f587b1"
+        "grch38-chm13v2.chain": "2a4086a9fda2cbc035ac354b5034dd5fd89f45c1213e046b55ab1b9aaf7b5d2b"
       },
       "counts": {
-        "GRCh38_nonprimary": 876,
-        "GRCh38_nonreciprocal": 677,
-        "GRCh38_static_collision_sites": 62,
-        "GRCh38_unmapped": 1279,
-        "MT_validated_separately": 4554,
-        "bridge_coordinate_disagreement": 585,
-        "eligible_sites": 2976070,
-        "nuclear_sites": 2986554,
-        "via38_reachable_but_direct_rejected": 394,
-        "via38_unmapped": 6653
+        "GRCh38_static_collision_sites": 0,
+        "GRCh38_unmapped": 5302,
+        "MT_validated_separately": 4481,
+        "bridge_coordinate_disagreement": 512,
+        "eligible_sites": 2974011,
+        "nuclear_sites": 2986700,
+        "via38_reachable_but_direct_rejected": 383,
+        "via38_unmapped": 6492
       },
       "eligibility_file": "validation-grch38-reciprocal.tsv.gz",
-      "eligibility_sha256": "c14ff375ad2c15b6f1789774120a35dfddf35a05f5bc6ef6fe98ec62faeeaf54",
+      "eligibility_sha256": "ebf2736423f3e4dc579927d78bd127a969aa718f4ed889ef3520c3b51c324553",
       "policy": "direct CHM13 authoritative; via38 is validation cross-check only",
       "shipped": false
     }
   },
-  "sha256": "77952ecc76b219c8d1bf473a2eed1fddb63debc7baca61ea324c1bb81f6fcae7",
+  "sha256": "2a5b4990a70888714d92c3f8f9412f13721e5d7bbff81170101b0c850f9898c9",
   "source_build": "GRCh37-rCRS",
   "source_contigs": [
     {
       "length": 249250621,
       "name": "chr1",
-      "rows": 231557
+      "rows": 231570
     },
     {
       "length": 243199373,
       "name": "chr2",
-      "rows": 241236
+      "rows": 241257
     },
     {
       "length": 198022430,
       "name": "chr3",
-      "rows": 196216
+      "rows": 196226
     },
     {
       "length": 191154276,
       "name": "chr4",
-      "rows": 177508
+      "rows": 177522
     },
     {
       "length": 180915260,
       "name": "chr5",
-      "rows": 174104
+      "rows": 174118
     },
     {
       "length": 171115067,
       "name": "chr6",
-      "rows": 189658
+      "rows": 189634
     },
     {
       "length": 159138663,
       "name": "chr7",
-      "rows": 157491
+      "rows": 157515
     },
     {
       "length": 146364022,
       "name": "chr8",
-      "rows": 147829
+      "rows": 147850
     },
     {
       "length": 141213431,
       "name": "chr9",
-      "rows": 124908
+      "rows": 124900
     },
     {
       "length": 135534747,
       "name": "chr10",
-      "rows": 143411
+      "rows": 143415
     },
     {
       "length": 135006516,
       "name": "chr11",
-      "rows": 143648
+      "rows": 143657
     },
     {
       "length": 133851895,
       "name": "chr12",
-      "rows": 137267
+      "rows": 137277
     },
     {
       "length": 115169878,
       "name": "chr13",
-      "rows": 104328
+      "rows": 104332
     },
     {
       "length": 107349540,
       "name": "chr14",
-      "rows": 92019
+      "rows": 92018
     },
     {
       "length": 102531392,
       "name": "chr15",
-      "rows": 89778
+      "rows": 89785
     },
     {
       "length": 90354753,
       "name": "chr16",
-      "rows": 95774
+      "rows": 95779
     },
     {
       "length": 81195210,
       "name": "chr17",
-      "rows": 89449
+      "rows": 89440
     },
     {
       "length": 78077248,
       "name": "chr18",
-      "rows": 81797
+      "rows": 81799
     },
     {
       "length": 59128983,
       "name": "chr19",
-      "rows": 65737
+      "rows": 65747
     },
     {
       "length": 63025520,
       "name": "chr20",
-      "rows": 69611
+      "rows": 69616
     },
     {
       "length": 48129895,
       "name": "chr21",
-      "rows": 40103
+      "rows": 40110
     },
     {
       "length": 51304566,
       "name": "chr22",
-      "rows": 42452
+      "rows": 42454
     },
     {
       "length": 155270560,
       "name": "chrX",
-      "rows": 88012
+      "rows": 88014
     },
     {
       "length": 59373566,
       "name": "chrY",
-      "rows": 62661
+      "rows": 62665
     },
     {
       "length": 16569,
       "name": "chrM",
-      "rows": 4554
+      "rows": 4481
     }
   ],
   "target_build": "CHM13v2.0",
@@ -1056,7 +1064,7 @@
       "name": "chrM"
     }
   ],
-  "uncompressed_bytes": 17295163,
-  "uncompressed_sha256": "a418d21a9671add368f272166dd86a10afac8c125ed4ce44bef2ea3b1b9c9f3c",
+  "uncompressed_bytes": 17295623,
+  "uncompressed_sha256": "39a69dbdffc0b48a4ac3e3ee2089b87ebbedcefe8ecd2b59b7e9fdaec66b61cf",
   "version": 1
 }

@@ -14,7 +14,7 @@ from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.builds import is_hg38_build, is_t2t_build
 from wgsextract_cli.core.command_messages.microarray import LOG_MESSAGES
 from wgsextract_cli.core.config import settings
-from wgsextract_cli.core.errors import PUBLIC_DATA_MISSING, CodedError
+from wgsextract_cli.core.liftover_chains import MISSING_CHAIN_HINT
 from wgsextract_cli.core.microarray.aadr import (
     aadr_panel,
     aadr_vcf_nocalls,
@@ -28,8 +28,6 @@ from wgsextract_cli.core.microarray.identity import identity_policy
 from wgsextract_cli.core.microarray.indels import IndelCalls
 from wgsextract_cli.core.microarray.quirks import quirks_mode
 from wgsextract_cli.core.microarray.targets import (
-    chain_to_grch37,
-    installed_lifted_chain,
     lifted_chain,
 )
 from wgsextract_cli.core.microarray.templates import (
@@ -42,7 +40,7 @@ from wgsextract_cli.core.ref_library.resolver import LibraryRoots
 from wgsextract_cli.core.reference_resolver import ReferenceLibrary
 from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.table_writer import Column, write_table
-from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 from .combined import record_aadr, record_kept, record_kit, record_liftover
 
@@ -94,8 +92,9 @@ def _template_search_roots(ref_fasta: str, lib: ReferenceLibrary) -> list[str]:
     return template_search_roots(ref_fasta, lib.root)
 
 
-def _liftover_chain_for(lib: ReferenceLibrary, *, download: bool = False) -> str | None:
-    """Return the hg38->hg19 chain when liftover is needed (vendor templates use hg19)."""
+def _liftover_chain_for(lib: ReferenceLibrary) -> str | None:
+    """Return the GRCh38->GRCh37 chain when GRCh38 calls are projected onto the
+    templates' GRCh37 markers."""
     if lib.build and is_t2t_build(lib.build):
         raise WGSExtractError(
             "Microarray formats use hg19 coordinates; T2T input is not supported."
@@ -104,15 +103,10 @@ def _liftover_chain_for(lib: ReferenceLibrary, *, download: bool = False) -> str
         return None
     if lib.liftover_chain:
         return lib.liftover_chain
-    if download and lib.root:
-        return chain_to_grch37(lib.root, "GRCh38", lib.resource_roots)
-    raise CodedError(
-        PUBLIC_DATA_MISSING,
-        "hg38 input needs the hg38ToHg19 liftover chain "
-        "(hg38ToHg19.over.chain.gz) for microarray formats, "
-        f"but it isn't in {lib.searched_description()} (or their downloads/, ref/ and "
-        "microarray/ subdirectories). Rerun with --download to fetch it, "
-        "or set reference_library in config.toml to a library that has it.",
+    raise UsageError(
+        "GRCh38 input needs the GRCh38_to_GRCh37.chain.gz liftOver chain for "
+        f"microarray formats, but it isn't in {lib.searched_description()} (or "
+        f"their downloads/, ref/ and microarray/ subdirectories). {MISSING_CHAIN_HINT}"
     )
 
 
@@ -238,11 +232,7 @@ def _convert_microarray_outputs(
         output_file = str(Path(outdir, f"{base_name}_{real_fmt}{suffix}"))
         try:
             if real_fmt == COMBINED_V3_FORMAT:
-                hg18_chain = (
-                    lifted_chain(lib.root, "NCBI36", lib.resource_roots)
-                    if lib.root
-                    else installed_lifted_chain(None, "NCBI36", lib.resource_roots)
-                )
+                hg18_chain = lifted_chain(lib.root, "NCBI36", lib.resource_roots)
                 tallies[real_fmt] = convert_to_combined_v3(
                     final_txt,
                     output_file,

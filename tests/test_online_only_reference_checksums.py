@@ -62,6 +62,7 @@ from wgsextract_cli.core import (
     gene_map,
     gnomad_sv,
     gtex_data,
+    liftover_chains,
     methylation_annotations,
     native_deepvariant,
     pharmcat_resources,
@@ -74,8 +75,9 @@ from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.constants import BOOTSTRAP_FILENAME
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.dependencies import get_tool_path
-from wgsextract_cli.core.microarray import chm13, coordinates, raw_liftover_chains
-from wgsextract_cli.core.microarray import targets as microarray_targets
+from wgsextract_cli.core.liftover_chains import GRCH37_TO_GRCH38_CHAIN
+from wgsextract_cli.core.microarray import chm13, coordinates
+from wgsextract_cli.core.microarray.targets import genome_wide_target_path
 from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.ref_library.assets import read_fai_lengths
 from wgsextract_cli.core.ref_library.download_manifest import (
@@ -1266,21 +1268,15 @@ def _status_bootstrap_files(
         path = library / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("synthetic support file\n", encoding="ascii")
-    for module, constant in (
-        (raw_liftover_chains, "HG19_TO_CHM13_CHAIN"),
-        (raw_liftover_chains, "CHM13_TO_GRCH38_CHAIN"),
-        (raw_liftover_chains, "CHM13_TO_HG19_CHAIN"),
-        (raw_liftover_chains, "GRCH38_TO_CHM13_CHAIN"),
-        (microarray_targets, "HG19_TO_HG38_CHAIN"),
-    ):
-        chain = getattr(module, constant)
+    # Bootstrap v1 ships every pinned chain (#2609); stand-ins with their SHAs.
+    pinned = {}
+    for pair, chain in liftover_chains.CHAINS.items():
         path = library / chain.name
-        path.write_bytes(constant.encode())
-        monkeypatch.setattr(
-            module,
-            constant,
-            replace(chain, sha256=hashlib.sha256(path.read_bytes()).hexdigest()),
+        path.write_bytes(chain.name.encode())
+        pinned[pair] = replace(
+            chain, sha256=hashlib.sha256(path.read_bytes()).hexdigest()
         )
+    monkeypatch.setattr(liftover_chains, "CHAINS", pinned)
     _retained_receipt(library / "ploidy_hg19.txt")
     asset = (asset_folder or library) / "bootstrap-asset.txt"
     asset.write_text("recorded fingerprint\n", encoding="ascii")
@@ -1402,8 +1398,8 @@ def _status_verification_files(
         return _retained_receipt(path)
 
     if kind == "microarray-targets":
-        names = [library / "microarray" / f"All_SNPs_{build}_ref.tab.gz"]
-        names[0].parent.mkdir()
+        names = [Path(genome_wide_target_path(str(library), build))]
+        names[0].parent.mkdir(parents=True)
     elif kind == "dbsnp":
         names = [folder / f"dbsnp_common_{build}.vcf.gz"]
     elif kind in {"clinvar", "spliceai"} or (kind == "gnomad" and variant == "2.1.1"):
@@ -1541,7 +1537,7 @@ def test_ref_status_verify_resource_discloses_observed_guarded_reads(
         clouds=clouds,
         # The pre-existing pinned-chain resolver deliberately skips unknown
         # candidate copies, rather than opening them or requiring approval.
-        check_refusal=clouds - {tmp_path / microarray_targets.HG19_TO_HG38_CHAIN.name},
+        check_refusal=clouds - {tmp_path / GRCH37_TO_GRCH38_CHAIN.name},
     )
     assert result.details["resource"] == kind
     assert guarded == clouds | locally_read

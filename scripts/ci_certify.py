@@ -172,7 +172,20 @@ def layer_command_env(
     return env
 
 
-def run_layer(
+@dataclass(frozen=True)
+class LayerResult:
+    summary: str
+    log: str
+    pytest_count: int
+    duration_s: int
+
+
+def format_layer_summary(host: str, count: int, duration: int, digest: str) -> str:
+    # GitHub status descriptions are limited to 140 characters.
+    return f"{host[:25]} {count} pytest {duration}s sha256:{digest}"
+
+
+def run_layer_result(
     name: str,
     commands: list[list[str]],
     sha: str,
@@ -180,7 +193,7 @@ def run_layer(
     *,
     stream_output: bool = False,
     clean_pytest_env: bool = False,
-) -> tuple[str, str]:
+) -> LayerResult:
     directory = Path("out/certify") / sha / name
     directory.mkdir(parents=True, exist_ok=True)
     log = directory / "run.log"
@@ -312,12 +325,33 @@ def run_layer(
                     raise ValueError(
                         f"CI's no-skips suite needs installed tools: {xml}"
                     )
-        duration = round(time.monotonic() - started)
+        duration = max(0, round(time.monotonic() - started))
         stream.write(f"\nExecuted {count} pytest tests in {duration}s\n")
     digest = hashlib.sha256(log.read_bytes()).hexdigest()
-    # GitHub status descriptions are limited to 140 characters.
-    summary = f"{platform.node()[:25]} {count} pytest {duration}s sha256:{digest}"
-    return summary, str(log)
+    summary = format_layer_summary(platform.node(), count, duration, digest)
+    return LayerResult(
+        summary=summary, log=str(log), pytest_count=count, duration_s=duration
+    )
+
+
+def run_layer(
+    name: str,
+    commands: list[list[str]],
+    sha: str,
+    workers: int,
+    *,
+    stream_output: bool = False,
+    clean_pytest_env: bool = False,
+) -> tuple[str, str]:
+    result = run_layer_result(
+        name,
+        commands,
+        sha,
+        workers,
+        stream_output=stream_output,
+        clean_pytest_env=clean_pytest_env,
+    )
+    return result.summary, result.log
 
 
 def platform_commands(

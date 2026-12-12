@@ -24,6 +24,7 @@ from wgsextract_cli.commands.benchmark.chip import (
     score_chip,
 )
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.liftover_chains import GRCH37_TO_GRCH38_CHAIN
 from wgsextract_cli.core.microarray.templates import get_template_format
 from wgsextract_cli.core.network_policy import network_options
 from wgsextract_cli.core.utils import run_command
@@ -150,7 +151,7 @@ def test_kit_from_hg00096_matches_its_omni_chip(tmp_path: Path) -> None:
     )
     outdir = tmp_path / "kit"
     _run(
-        [*cli, "--config", str(config), "microarray", "--download", "--formats"]
+        [*cli, "--config", str(config), "microarray", "--formats"]
         + [
             ",".join(
                 name.lower().replace("23andme_snps_api", "23andme_api")
@@ -171,7 +172,8 @@ def test_kit_from_hg00096_matches_its_omni_chip(tmp_path: Path) -> None:
     )
     truth_rows: list[str] = []
     control_rows: list[str] = []
-    lifter = LiftOver(str(library / "hg19ToHg38.over.chain.gz"))
+    # Reference bootstrap v1's Ensembl chain, contigs renamed chrN (#2609).
+    lifter = LiftOver(str(library / GRCH37_TO_GRCH38_CHAIN.name))
     for row in chip_rows.splitlines():
         rsid, chrom, pos, genotype, control = row.split("\t")
         # Determine eligibility from the independent chip coordinates/chain,
