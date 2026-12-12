@@ -6,9 +6,11 @@ import atexit
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -1182,6 +1184,240 @@ def test_2607_assertion_error_with_timeout_text_stays_assertion_red(
         "tests/timeout-text.test.mjs.4:1::preserves timeout diagnostic message",
     )
     assert _worktree_count(repo) == 1
+
+
+@pytest.mark.parametrize(
+    ("parent_files", "head_files", "want", "want_red"),
+    [
+        pytest.param(
+            {"src/broken.mjs": "export const = 1;\n"},
+            {
+                "src/broken.mjs": "export const value = 1;\n",
+                "tests/dyn-syntax.test.mjs": (
+                    'import { test } from "node:test";\n'
+                    'test("dynamically imports broken module", async () => {\n'
+                    '  await import("../src/broken.mjs");\n'
+                    "});\n"
+                ),
+            },
+            "red-green-collection",
+            (),
+            id="dynamic-import-esm-syntax-error",
+        ),
+        pytest.param(
+            {"src/broken.ts": "export const = 1;\n"},
+            {
+                "src/broken.ts": "export const value: number = 1;\n",
+                "tests/dyn-syntax.test.ts": (
+                    'import { test } from "node:test";\n'
+                    'test("dynamically imports broken ts module", async () => {\n'
+                    '  await import("../src/broken.ts");\n'
+                    "});\n"
+                ),
+            },
+            "red-green-collection",
+            (),
+            id="dynamic-import-ts-syntax-error",
+        ),
+        pytest.param(
+            {"src/data.json": "{bad\n"},
+            {
+                "src/data.json": '{"ok": true}\n',
+                "tests/dyn-json.test.mjs": (
+                    'import { test } from "node:test";\n'
+                    'test("dynamically imports broken json module", async () => {\n'
+                    '  await import("../src/data.json", { with: { type: "json" } });\n'
+                    "});\n"
+                ),
+            },
+            "red-green-collection",
+            (),
+            id="dynamic-import-json-module-syntax-error",
+        ),
+        pytest.param(
+            {"src/payload.mjs": 'export const raw = "{bad";\n'},
+            {
+                "src/payload.mjs": "export const raw = '{\"ok\":true}';\n",
+                "tests/json-parse.test.mjs": (
+                    'import { test } from "node:test";\n'
+                    'import assert from "node:assert/strict";\n'
+                    'import { raw } from "../src/payload.mjs";\n'
+                    'test("parses JSON payload", () => {\n'
+                    "  assert.deepEqual(JSON.parse(raw), { ok: true });\n"
+                    "});\n"
+                ),
+            },
+            "red-green",
+            ("tests/json-parse.test.mjs.4:1::parses JSON payload",),
+            id="genuine-json-parse-syntax-error-stays-red",
+        ),
+        pytest.param(
+            {"src/eval-json.mjs": 'export const parsed = JSON.parse("{bad");\n'},
+            {
+                "src/eval-json.mjs": (
+                    "export const parsed = JSON.parse('{\"ok\":true}');\n"
+                ),
+                "tests/eval-json.test.mjs": (
+                    'import { test } from "node:test";\n'
+                    'import assert from "node:assert/strict";\n'
+                    'test("evaluates valid module calling JSON.parse", async () => {\n'
+                    '  const { parsed } = await import("../src/eval-json.mjs");\n'
+                    "  assert.equal(parsed.ok, true);\n"
+                    "});\n"
+                ),
+            },
+            "red-green",
+            (
+                "tests/eval-json.test.mjs.3:1::"
+                "evaluates valid module calling JSON.parse",
+            ),
+            id="top-level-json-parse-in-imported-module-stays-red",
+        ),
+    ],
+)
+def test_2607_dynamic_import_syntax_error_is_load_error_while_json_parse_stays_fail(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    typescript_entry: str,
+    parent_files: dict[str, str],
+    head_files: dict[str, str],
+    want: str,
+    want_red: tuple[str, ...],
+) -> None:
+    gui = "/".join(("gui", "next"))
+    repo, parent, head = _seed_gui_repo(
+        tmp_path,
+        monkeypatch,
+        typescript_entry,
+        {f"{gui}/{rel}": content for rel, content in parent_files.items()},
+        {f"{gui}/{rel}": content for rel, content in head_files.items()},
+    )
+    verdict = verify_red_green(repo=repo, base=parent, head=head, bug_issues=[2592])
+    assert verdict.classification == want
+    if want == "red-green":
+        assert verdict.passed, verdict.summary
+        assert verdict.red_tests == want_red
+    else:
+        assert not verdict.passed
+        assert verdict.red_tests == ()
+    assert _worktree_count(repo) == 1
+
+
+def _pid_is_alive(pid: int) -> bool:
+    if sys.platform == "win32":
+        result = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        return f'"{pid}"' in result.stdout
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def test_2607_node_replay_timeout_terminates_spawned_child_processes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    typescript_entry: str,
+) -> None:
+    assert typescript_entry
+    gui = "/".join(("gui", "next"))
+    tree = tmp_path / "tree"
+    pid_file = tmp_path / "spawned-children.json"
+    _write_files(
+        tree,
+        {
+            f"{gui}/package.json": '{"type":"module"}',
+            f"{gui}/tests/use-catalogues.mjs": "",
+            f"{gui}/tests/hang.test.mjs": (
+                'import { spawn } from "node:child_process";\n'
+                'import { renameSync, writeFileSync } from "node:fs";\n'
+                'import { test } from "node:test";\n'
+                'test("hangs with children", async () => {\n'
+                "  const child = spawn(\n"
+                '    process.execPath, ["-e", \'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);\'],\n'
+                '    { stdio: "ignore" }\n'
+                "  );\n"
+                "  const detached = spawn(\n"
+                '    process.execPath, ["-e", "setInterval(() => {}, 1000);"],\n'
+                '    { detached: process.platform !== "win32", stdio: "ignore" }\n'
+                "  );\n"
+                f"  const target = {json.dumps(str(pid_file))};\n"
+                "  writeFileSync(`${target}.tmp`, JSON.stringify([child.pid, detached.pid]));\n"
+                "  renameSync(`${target}.tmp`, target);\n"
+                "  await new Promise(() => {});\n"
+                "});\n"
+            ),
+        },
+    )
+
+    observed: dict[str, Any] = {}
+
+    class TriggerTimeoutOnceChildrenStart(subprocess.Popen[str]):
+        def communicate(
+            self, input: str | None = None, timeout: float | None = None
+        ) -> tuple[str, str]:
+            if observed.get("triggered"):
+                return super().communicate(input=input, timeout=timeout)
+            observed["triggered"] = True
+            deadline = time.monotonic() + 30.0
+            while not pid_file.is_file():
+                if self.poll() is not None:
+                    break
+                if time.monotonic() >= deadline:
+                    raise AssertionError("spawned children did not record their pids")
+                time.sleep(0.02)
+            assert pid_file.is_file()
+            pids = [
+                int(pid) for pid in json.loads(pid_file.read_text(encoding="utf-8"))
+            ]
+            observed["pids"] = pids
+            observed["alive_before"] = [_pid_is_alive(pid) for pid in pids]
+            return super().communicate(input=input, timeout=0.05)
+
+    monkeypatch.setattr(subprocess, "Popen", TriggerTimeoutOnceChildrenStart)
+    try:
+        runs = ci_bugfix_gui.run_gui_tests(
+            tree,
+            "parent",
+            {
+                f"{gui}/tests/hang.test.mjs": [
+                    {"name": "hangs with children", "line": 4, "column": 1}
+                ]
+            },
+            timeout=30.0,
+        )
+        assert len(runs) == 1
+        assert runs[0].timed_out is True
+        assert runs[0].exit_code == -1
+        pids = observed["pids"]
+        assert len(pids) == 2
+        assert observed["alive_before"] == [True, True]
+        assert [_pid_is_alive(pid) for pid in pids] == [False, False]
+    finally:
+        for pid in observed.get("pids", ()):
+            if isinstance(pid, int) and _pid_is_alive(pid):
+                if sys.platform == "win32":
+                    subprocess.run(
+                        ["taskkill", "/F", "/T", "/PID", str(pid)],
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        check=False,
+                    )
+                else:
+                    try:
+                        os.kill(pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
 
 
 def _locked_local_node_dependency(root: str, name: str, script: str) -> dict[str, str]:

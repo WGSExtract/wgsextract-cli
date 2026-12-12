@@ -6,7 +6,11 @@
 import { relative } from "node:path";
 
 const MODULE_ERROR_CODES =
-  /^(?:(?:ERR_)?MODULE_NOT_FOUND|ERR_PACKAGE_(?:IMPORT_NOT_DEFINED|PATH_NOT_EXPORTED)|ERR_UNSUPPORTED_DIR_IMPORT)$/;
+  /^(?:(?:ERR_)?MODULE_NOT_FOUND|ERR_PACKAGE_(?:IMPORT_NOT_DEFINED|PATH_NOT_EXPORTED)|ERR_UNSUPPORTED_DIR_IMPORT|ERR_(?:INVALID|UNSUPPORTED)_TYPESCRIPT_SYNTAX)$/;
+const MODULE_LOADER_FRAME =
+  /(?:^(?:async\s+)?|\()(?:node:)?internal\/modules\/(?:esm|cjs|typescript)\b/;
+const STACK_FRAME_LINE = /^\s+at\s+(.+)$/;
+const ANONYMOUS_BUILTIN_FRAME = /\(<anonymous>\)$/;
 const HARNESS_ERROR_PREFIXES =
   /^(?:browserType\.launch:|Preview (?:exited|did not start|aborted|failed to bind)|Failed to warm Vite)/;
 const TIMEOUT_MESSAGE = /\bTimeout \d+(?:\.\d+)?\s*m?s exceeded\b/;
@@ -51,6 +55,33 @@ function isTimeoutError(error) {
   return false;
 }
 
+function firstNonAnonymousStackFrame(error) {
+  if (typeof error?.stack !== "string") return null;
+  let stack = error.stack;
+  const msg = typeof error.message === "string" ? error.message : "";
+  const header = error.code
+    ? `${error.name ?? ""} [${error.code}]: ${msg}`
+    : `${error.name ?? ""}: ${msg}`;
+  const headerIndex = stack.indexOf(header);
+  if (headerIndex !== -1) {
+    stack = stack.slice(headerIndex + header.length);
+  }
+  for (const line of stack.split("\n")) {
+    const match = STACK_FRAME_LINE.exec(line);
+    if (!match) continue;
+    const frame = match[1].trim();
+    if (ANONYMOUS_BUILTIN_FRAME.test(frame)) continue;
+    return frame;
+  }
+  return null;
+}
+
+function isModuleSyntaxError(error) {
+  if (error?.name !== "SyntaxError") return false;
+  const frame = firstNonAnonymousStackFrame(error);
+  return frame !== null && MODULE_LOADER_FRAME.test(frame);
+}
+
 function isSetupOrLoadError(error) {
   for (const entry of unwrappedCauses(error)) {
     if (
@@ -61,6 +92,9 @@ function isSetupOrLoadError(error) {
       return true;
     }
     if (isAssertionError(entry)) continue;
+    if (isModuleSyntaxError(entry)) {
+      return true;
+    }
     const msg = entry.message ?? "";
     if (
       /does not provide an export named/.test(msg) ||

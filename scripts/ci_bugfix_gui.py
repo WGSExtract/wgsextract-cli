@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import signal
 import subprocess
+import sys
 import time
 from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from pathlib import Path, PurePosixPath
 from typing import Any, TypedDict
 
@@ -172,6 +176,180 @@ def parse_node_report(
     )
 
 
+def _decode_partial(data: str | bytes | None) -> str:
+    if data is None:
+        return ""
+    if isinstance(data, bytes):
+        return data.decode("utf-8", errors="replace")
+    return data
+
+
+def _spawn_node(command: Sequence[str], cwd: Path) -> subprocess.Popen[str]:
+    if sys.platform == "win32":
+        return subprocess.Popen(
+            command,
+            cwd=cwd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
+        )
+    return subprocess.Popen(
+        command,
+        cwd=cwd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        encoding="utf-8",
+        errors="replace",
+        start_new_session=True,
+    )
+
+
+def _posix_tree_targets(root_pid: int) -> tuple[set[int], set[int]]:
+    """Snapshot owned PGIDs and descendant PIDs before signalling the leader."""
+    pgids = {root_pid}
+    if sys.platform == "win32":
+        return pgids, set()
+    children_by_ppid: dict[int, list[int]] = {}
+    pgid_by_pid: dict[int, int] = {}
+    try:
+        result = subprocess.run(
+            ["ps", "-eo", "pid=,ppid=,pgid="],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return pgids, set()
+    if result.returncode:
+        return pgids, set()
+    for line in result.stdout.splitlines():
+        parts = line.split()
+        if len(parts) != 3:
+            continue
+        try:
+            pid, ppid, pgid = int(parts[0]), int(parts[1]), int(parts[2])
+        except ValueError:
+            continue
+        children_by_ppid.setdefault(ppid, []).append(pid)
+        pgid_by_pid[pid] = pgid
+    owned_pids: set[int] = {root_pid}
+    owned_pids.update(pid for pid, pgid in pgid_by_pid.items() if pgid == root_pid)
+    queue = list(owned_pids)
+    while queue:
+        parent = queue.pop()
+        for child in children_by_ppid.get(parent, ()):
+            if child not in owned_pids:
+                owned_pids.add(child)
+                queue.append(child)
+    # Only signal a descendant's separate PGID if its group leader is itself an
+    # owned descendant (for example, a detached Vite preview server).
+    for pid in owned_pids:
+        member_pgid = pgid_by_pid.get(pid)
+        if member_pgid is not None and member_pgid in owned_pids:
+            pgids.add(member_pgid)
+    stragglers = {
+        pid
+        for pid in owned_pids
+        if pid != root_pid and pgid_by_pid.get(pid) not in pgids
+    }
+    return pgids, stragglers
+
+
+def _posix_group_alive(pgid: int) -> bool:
+    if sys.platform == "win32":
+        return False
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _posix_pid_alive(pid: int) -> bool:
+    if sys.platform == "win32":
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _terminate_process_group(
+    process: subprocess.Popen[str],
+    *,
+    grace_seconds: float = 0.5,
+    wait_seconds: float = 5.0,
+) -> None:
+    """Terminate the replay process group/tree and wait for cleanup."""
+    if sys.platform == "win32":
+        if process.poll() is None:
+            with suppress(OSError, subprocess.SubprocessError):
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=10,
+                    check=False,
+                )
+        if process.poll() is None:
+            with suppress(OSError):
+                process.kill()
+        with suppress(OSError, subprocess.TimeoutExpired):
+            process.wait(timeout=wait_seconds)
+        return
+
+    pgids, stragglers = _posix_tree_targets(process.pid)
+
+    def _signal_all(sig: int) -> None:
+        for pgid in pgids:
+            with suppress(ProcessLookupError, PermissionError):
+                os.killpg(pgid, sig)
+        for pid in stragglers:
+            with suppress(ProcessLookupError, PermissionError):
+                os.kill(pid, sig)
+
+    def _any_alive() -> bool:
+        return (
+            process.poll() is None
+            or any(_posix_group_alive(pgid) for pgid in pgids)
+            or any(_posix_pid_alive(pid) for pid in stragglers)
+        )
+
+    _signal_all(signal.SIGTERM)
+    grace_deadline = time.monotonic() + grace_seconds
+    while time.monotonic() < grace_deadline:
+        if not _any_alive():
+            return
+        time.sleep(0.02)
+
+    if process.poll() is None:
+        extra_pgids, extra_stragglers = _posix_tree_targets(process.pid)
+        pgids |= extra_pgids
+        stragglers |= extra_stragglers
+    _signal_all(signal.SIGKILL)
+    if process.poll() is None:
+        with suppress(OSError):
+            process.kill()
+    with suppress(OSError, subprocess.TimeoutExpired):
+        process.wait(timeout=wait_seconds)
+    kill_deadline = time.monotonic() + wait_seconds
+    while time.monotonic() < kill_deadline:
+        if not _any_alive():
+            break
+        time.sleep(0.02)
+
+
 def _run_node(
     tree: Path,
     side: str,
@@ -199,31 +377,41 @@ def _run_node(
         "--",
         *relative_targets,
     ]
+    process = _spawn_node(command, tree / GUI_ROOT)
     try:
-        completed = subprocess.run(
-            command,
-            cwd=tree / GUI_ROOT,
-            capture_output=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-            check=False,
-        )
-        run = parse_node_report(
-            completed.stdout,
-            completed.stderr,
-            completed.returncode,
-            False,
-            eligible=eligible,
-        )
-    except subprocess.TimeoutExpired as exc:
-        run = parse_node_report(
-            (exc.stdout or b"").decode("utf-8", errors="replace"),
-            (exc.stderr or b"").decode("utf-8", errors="replace"),
-            -1,
-            True,
-            eligible=eligible,
-        )
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+            returncode = process.returncode if process.returncode is not None else -1
+            run = parse_node_report(
+                stdout,
+                stderr,
+                returncode,
+                False,
+                eligible=eligible,
+            )
+        except subprocess.TimeoutExpired as exc:
+            _terminate_process_group(process)
+            try:
+                stdout, stderr = process.communicate(timeout=1.0)
+            except subprocess.TimeoutExpired as drain_exc:
+                stdout = _decode_partial(drain_exc.stdout or exc.stdout)
+                stderr = _decode_partial(drain_exc.stderr or exc.stderr)
+            run = parse_node_report(
+                stdout,
+                stderr,
+                -1,
+                True,
+                eligible=eligible,
+            )
+    except BaseException:
+        if process.poll() is None:
+            _terminate_process_group(process)
+        raise
+    finally:
+        for stream in (process.stdout, process.stderr):
+            if stream is not None:
+                with suppress(OSError):
+                    stream.close()
     print(
         f"New UI {side}: {', '.join(targets)}: {len(run.passed)} passed, "
         f"{len(run.failed)} failed, {len(run.skipped)} skipped, "
