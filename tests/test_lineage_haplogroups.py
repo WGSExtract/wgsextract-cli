@@ -1349,6 +1349,8 @@ def test_lineage_mt_multi_tree_reuses_vcf_and_fails_on_secondary_error(
 ):
     """Multi-tree ``lineage mt`` prepares one input VCF, classifies every
     selected tree, and fails if a secondary tree classification fails."""
+    import subprocess
+
     from wgsextract_cli.api._specs.lineage import LineageMtParams
     from wgsextract_cli.commands import lineage as lineage_cmd
     from wgsextract_cli.core import execution_context, haplogrep_trees
@@ -1379,15 +1381,11 @@ def test_lineage_mt_multi_tree_reuses_vcf_and_fails_on_secondary_error(
         "ensure_tree",
         lambda tid, library=None: tree_files[tid],
     )
+    fake_haplogrep = tmp_path / "haplogrep3"
+    fake_haplogrep.write_text("#!/bin/sh\n", encoding="utf-8")
+    fake_haplogrep.chmod(0o755)
     monkeypatch.setattr(lineage_cmd, "verify_dependencies", lambda tools: None)
     monkeypatch.setattr(lineage_cmd, "log_dependency_info", lambda tools: None)
-    monkeypatch.setattr(
-        lineage_cmd, "resolve_lineage_tool", lambda path, tool, flag: "haplogrep3"
-    )
-    monkeypatch.setattr(lineage_cmd, "_jar_command", lambda path, jar: ["haplogrep3"])
-    monkeypatch.setattr(
-        lineage_cmd, "_banner_version", lambda cmd, banner, cwd: "3.2.1"
-    )
 
     classify_inputs: list[str] = []
     classify_trees: list[str] = []
@@ -1395,7 +1393,11 @@ def test_lineage_mt_multi_tree_reuses_vcf_and_fails_on_secondary_error(
     real_run_command = lineage_cmd.run_command
 
     def fake_run_tool(cmd, *args, **kwargs):
-        if cmd and cmd[0] == "haplogrep3" and "classify" in cmd:
+        if cmd and Path(cmd[0]).name == "haplogrep3":
+            if "classify" not in cmd:
+                return subprocess.CompletedProcess(
+                    cmd, 0, stdout="Haplogrep 3 3.2.1\n", stderr=""
+                )
             inp = cmd[cmd.index("--in") + 1]
             out = Path(cmd[cmd.index("--out") + 1])
             tree_arg = cmd[cmd.index("--tree") + 1]
@@ -1421,6 +1423,7 @@ def test_lineage_mt_multi_tree_reuses_vcf_and_fails_on_secondary_error(
                 input=vcf,
                 outdir=tmp_path / "out_ok",
                 tree="phylotree-fu-rcrs,mitotree-rcrs",
+                haplogrep_path=fake_haplogrep,
             )
         )
     assert len(classify_inputs) == 2
@@ -1445,5 +1448,6 @@ def test_lineage_mt_multi_tree_reuses_vcf_and_fails_on_secondary_error(
                 input=vcf,
                 outdir=tmp_path / "out_fail",
                 tree="phylotree-fu-rcrs,mitotree-rcrs",
+                haplogrep_path=fake_haplogrep,
             )
         )

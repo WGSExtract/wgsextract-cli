@@ -734,14 +734,17 @@ def test_analyze_extra_trees_shares_extraction_and_handles_primary_na(
         encoding="utf-8",
     )
     extract_calls = 0
-    real_query_vcf = analysis._query_vcf
+    from wgsextract_cli.ydna.yleaf_native import vcf_calls as yleaf_vcf_calls
 
-    def counting_query_vcf(*args, **kwargs):
+    real_run_command = yleaf_vcf_calls.run_command
+
+    def counting_run_command(cmd, *args, **kwargs):
         nonlocal extract_calls
-        extract_calls += 1
-        return real_query_vcf(*args, **kwargs)
+        if cmd and list(cmd[:3]) == ["bcftools", "view", "-h"]:
+            extract_calls += 1
+        return real_run_command(cmd, *args, **kwargs)
 
-    monkeypatch.setattr(analysis, "_query_vcf", counting_query_vcf)
+    monkeypatch.setattr(yleaf_vcf_calls, "run_command", counting_run_command)
 
     # 1. Combined run vs standalone runs.
     analysis.analyze(
