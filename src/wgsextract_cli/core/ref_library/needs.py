@@ -731,7 +731,7 @@ def yleaf_need(command: str, args: argparse.Namespace) -> list[MissingReference]
         or getattr(args, "tree_file", None)
     ):
         return []
-    from wgsextract_cli.core.alignment.metadata import get_bam_header
+    from wgsextract_cli.core.alignment.metadata import get_bam_header, get_vcf_build
     from wgsextract_cli.core.builds import (
         build_from_chr1_length,
         build_from_path,
@@ -743,6 +743,7 @@ def yleaf_need(command: str, args: argparse.Namespace) -> list[MissingReference]
         resolve_reference_library,
     )
     from wgsextract_cli.core.ref_library.models import sequence_lengths
+    from wgsextract_cli.core.variant_files import is_vcf_path
     from wgsextract_cli.ydna.yleaf_native import trees
 
     tree_ids = _split_tree_ids(
@@ -764,6 +765,8 @@ def yleaf_need(command: str, args: argparse.Namespace) -> list[MissingReference]
             lengths = sequence_lengths(header) if header else {}
             if lengths:
                 build = canonical_build(build_from_chr1_length(lengths))
+            if build not in trees.BUILDS and is_vcf_path(input_path):
+                build = canonical_build(get_vcf_build(input_path))
     if build not in trees.BUILDS and ref and is_fasta_path(ref):
         ref_path = Path(ref)
         if ref_path.is_file():

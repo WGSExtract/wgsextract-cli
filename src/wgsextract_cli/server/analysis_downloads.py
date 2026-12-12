@@ -143,6 +143,7 @@ def _yleaf_assets(params: LineageYParams) -> list["TreeDownloadAsset"]:
         fasta_index_build,
         resolve_reference_library,
     )
+    from wgsextract_cli.core.ref_library.resolver import library_roots
     from wgsextract_cli.ydna.yleaf_native import trees
 
     params = with_config_defaults(params)
@@ -151,6 +152,11 @@ def _yleaf_assets(params: LineageYParams) -> list["TreeDownloadAsset"]:
     tree_ids = _split_trees(params.tree, trees.DEFAULT_TREE)
     if not tree_ids or any(tid not in trees.MANIFEST["trees"] for tid in tree_ids):
         return []
+    if trees.DEFAULT_TREE in tree_ids and tree_ids[0] != trees.DEFAULT_TREE:
+        tree_ids = [
+            trees.DEFAULT_TREE,
+            *[tid for tid in tree_ids if tid != trees.DEFAULT_TREE],
+        ]
     build = canonical_build(params.build)
     if build not in trees.BUILDS and params.input is not None:
         build = canonical_build(input_header_build(Path(params.input)))
@@ -160,16 +166,17 @@ def _yleaf_assets(params: LineageYParams) -> list["TreeDownloadAsset"]:
             build = canonical_build(
                 fasta_index_build(ref_path) or build_from_path(ref_path.name)
             )
-    library = Path(resolve_reference_library())
+    roots = library_roots(params.ref)
+    library = Path(roots.root or resolve_reference_library())
     # An unknown build discloses every build's archive, as the runner may
     # fall back to the reference library's build.
     seen: dict[str, TreeDownloadAsset] = {}
-    for tid in tree_ids:
+    for idx, tid in enumerate(tree_ids):
         for asset in trees.tree_download_assets(
             tid,
             build if build in trees.BUILDS else None,
             library,
-            use_panel=params.pos_file is None,
+            use_panel=(idx > 0 or params.pos_file is None),
         ):
             seen.setdefault(asset.url, asset)
     return list(seen.values())

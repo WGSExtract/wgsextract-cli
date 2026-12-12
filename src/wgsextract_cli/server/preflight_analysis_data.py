@@ -95,8 +95,8 @@ def _yleaf_missing(params: LineageYParams, build: str | None) -> list[Asset]:
     from wgsextract_cli.ydna.yleaf_native import custom_trees, data, trees
 
     params = with_config_defaults(params)
-    library = Path(resolve_reference_library())
-    tree = params.tree or trees.DEFAULT_TREE
+    roots = library_roots(params.ref)
+    library = Path(roots.root or resolve_reference_library())
     build = canonical_build(params.build or build)
     if build not in trees.BUILDS and params.ref is not None:
         ref_path = Path(params.ref)
@@ -106,7 +106,7 @@ def _yleaf_missing(params: LineageYParams, build: str | None) -> list[Asset]:
             )
     if build not in trees.BUILDS:
         build = "hg38"
-    use_panel = params.pos_file is None
+    primary_use_panel = params.pos_file is None
     assets = data.manifest()
     archives = assets["archives"]
     root = data.archive_root(assets, library)
@@ -119,8 +119,14 @@ def _yleaf_missing(params: LineageYParams, build: str | None) -> list[Asset]:
             if part.strip()
         )
     ) or [trees.DEFAULT_TREE]
+    if trees.DEFAULT_TREE in tree_ids and tree_ids[0] != trees.DEFAULT_TREE:
+        tree_ids = [
+            trees.DEFAULT_TREE,
+            *[tid for tid in tree_ids if tid != trees.DEFAULT_TREE],
+        ]
     missing: list[Asset] = []
-    for tree in tree_ids:
+    for idx, tree in enumerate(tree_ids):
+        use_panel = idx > 0 or primary_use_panel
         custom_trees.check_tree_id(tree)
         if tree not in trees.MANIFEST["trees"]:
             spec = custom_trees.parse_entry(tree, custom_trees.configured_trees()[tree])

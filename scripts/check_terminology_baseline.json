@@ -54,7 +54,7 @@
     "reference-build-conflation": 2
   },
   "gui/examples/WGSExtract/strings/strings.en.toml": {
-    "app-plumbing-terms": 29
+    "app-plumbing-terms": 28
   },
   "gui/resources/BuiltinStrings/strings.en.toml": {
     "app-plumbing-terms": 23
