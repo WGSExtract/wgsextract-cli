@@ -195,10 +195,13 @@ def _archive_licenses(
 
 
 def module_root(tree_id: str, module: str, library: Path | None = None) -> Path:
-    """Where a built-in tree's data ``module`` lives in the reference library."""
-    meta = tree_metadata(tree_id)
-    spec = meta["modules"][module]
-    key = spec["sha256"] if module == "polarity" else meta["version"]
+    """Where a built-in tree's data ``module`` lives in the reference library.
+
+    Keyed by the module's SHA-256, so a same-version repack installs beside
+    the earlier payload instead of replacing it under a running process.
+    """
+    spec = tree_metadata(tree_id)["modules"][module]
+    key = spec["sha256"]
     base = Path(library or resolve_reference_library())
     return base / "yleaf" / "modules" / str(spec["folder"]) / str(key)
 

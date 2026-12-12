@@ -148,10 +148,11 @@ def _call(kit, outdir, *argv) -> str:
 
 
 def _installed(server) -> set[str]:
-    modules = server.library / "yleaf/modules"
-    if not modules.exists():
-        return set()
-    return {p.name for p in modules.iterdir() if (p / "1.0").is_dir()}
+    return {
+        spec["folder"]
+        for module, spec in trees.MANIFEST["trees"]["yfull"]["modules"].items()
+        if trees.module_root("yfull", module, server.library).is_dir()
+    }
 
 
 def test_other_trees_never_fetch_either_yfull_module(served, kit, tmp_path):
@@ -214,7 +215,7 @@ def test_yfull_fetches_both_modules_once_with_a_licence_notice(
     caplog.set_level(logging.INFO)
     assert _call(kit, tmp_path / "first", "--download") == "R1b1"
     assert _installed(served) == {"yfull-tree", "yfull-ybrowse-positions"}
-    tree = served.library / "yleaf/modules/yfull-tree/1.0"
+    tree = trees.module_root("yfull", "tree", served.library)
     assert sorted(p.name for p in tree.iterdir()) == sorted(TREE_FILES)
     notices = [r.message for r in caplog.records if "licence" in r.message]
     assert notices == [
@@ -237,7 +238,7 @@ def test_each_module_is_verified_against_its_own_pin(served, kit, tmp_path):
     with pytest.raises(WGSExtractError, match="yfull-ybrowse-positions 1.0"):
         _call(kit, tmp_path / "bad", "--download")
     assert _installed(served) == {"yfull-tree"}
-    positions = served.library / "yleaf/modules/yfull-ybrowse-positions/1.0"
+    positions = trees.module_root("yfull", "positions", served.library)
     assert not positions.exists()
 
     # A corrupted installed table is replaced from its own module only.

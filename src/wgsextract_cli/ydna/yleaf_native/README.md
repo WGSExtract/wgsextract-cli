@@ -98,9 +98,10 @@ are not part of the GPL program:
 
 Each module has its own `build_info.json` and SHA-256 pin in `trees.json`, is
 hosted on the `yleaf-yfull-v<version>` release, and is verified into
-`<reference_library>/yleaf/modules/<module>/<version>/` the first time a run
-needs it, with a one-line licence notice. The positions module is fetched only
-when a run uses its marker tables: `--tree yfull` with `--pos-file` needs only
+`<reference_library>/yleaf/modules/<module>/<sha256>/` the first time a run
+needs it, with a one-line licence notice. Keying the folder by the pin lets a
+same-version repack install beside the earlier one. The positions module is
+fetched only when a run uses its marker tables: `--tree yfull` with `--pos-file` needs only
 the tree, and other trees need neither. The other trees and Yleaf's QC1
 backbone tables still come from the Yleaf data cache. Versions before #503
 used one combined pack in `<reference_library>/yleaf/trees/yfull/<version>/`

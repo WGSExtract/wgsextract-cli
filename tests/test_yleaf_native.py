@@ -512,6 +512,22 @@ def test_2609_chain_an_older_pack_installed_is_left_alone(tmp_path, monkeypatch)
     assert legacy.read_bytes() == b"legacy chain"
 
 
+@pytest.mark.parametrize("module", ["tree", "positions"])
+def test_2609_same_version_repacks_install_side_by_side(tmp_path, monkeypatch, module):
+    """PR #2676 review: a repack under the same tree version (as
+    yleaf-yfull-v14.06.0-2 is) gets its own folder, so a process still on the
+    earlier release never has its payload replaced under it."""
+    spec = trees.MANIFEST["trees"]["yfull"]["modules"][module]
+    current = trees.module_root("yfull", module, tmp_path)
+    assert current.name == spec["sha256"]
+    monkeypatch.setitem(spec, "sha256", "0" * 64)
+    earlier = trees.module_root("yfull", module, tmp_path)
+    assert earlier.parent == current.parent and earlier != current
+    assert trees.module_archive_path("yfull", module, tmp_path).name == (
+        f"{spec['folder']}-{'0' * 64}.tar.gz"
+    )
+
+
 @needs_tools("bcftools")
 def test_analysis_clears_previous_result_on_failed_run(native_tables, tmp_path):
     vcf = _y_vcf(tmp_path / "no-y.vcf", (), contig="X")
