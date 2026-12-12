@@ -206,6 +206,7 @@ class E2EBase:
         input_path: str | None = None,
         *,
         keep_region: bool = False,
+        declare_sex: str | None = None,
     ) -> None:
         """Run a CLI command in-process and fail unless it exits 0.
 
@@ -227,6 +228,12 @@ class E2EBase:
         for idx_ext in (".bai", ".crai", ".tbi", ".csi"):
             if os.path.exists(current_input + idx_ext):
                 Path(f"{isolated_input}{idx_ext}").symlink_to(current_input + idx_ext)
+        if declare_sex is not None:
+            from wgsextract_cli.core.sample_workspace import SampleWorkspace
+
+            SampleWorkspace(test_dir).set_overrides(
+                {"sex": declare_sex}, isolated_input
+            )
 
         args = [
             str(isolated_input)
@@ -430,6 +437,7 @@ class E2EBase:
             ],
             "ButtonSNPVCF",
             min_duration=3600 if self.REGION is None else 0,
+            declare_sex="Male" if self.fake and self.REGION is None else None,
         )
 
     def test_38_vcf_deepvariant_chrm(self) -> None:
@@ -454,6 +462,7 @@ class E2EBase:
             ],
             "ButtonSNPVCF",
             min_duration=3600 if self.REGION is None else 0,
+            declare_sex="Male" if self.fake and self.REGION is None else None,
         )
 
     def test_33_vcf_filter_gene(self) -> None:
