@@ -40,6 +40,7 @@ test("#2009: mitochondrial depth never sets the scale and extreme nuclear depths
     [["chrUn", 1]]
   );
   const [first, , x, y] = outliers.nuclear;
+  assert.ok(first && x && y);
   assert.ok(first.fraction >= 0.5);
   assert.equal(first.fraction, x.fraction * 2);
   assert.equal(y.fraction, 0);

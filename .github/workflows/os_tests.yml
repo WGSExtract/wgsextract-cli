@@ -254,6 +254,8 @@ jobs:
           fi
           if [ "$TRUSTED_FULL_MAIN" = true ]; then
             args+=(--cov-context=test --cov-config=.github/coverage-impact.ini)
+            # Nightly-only Python dev mode (faulthandler, allocator checks, ResourceWarnings); zero PR CI cost (#2657).
+            export PYTHONDEVMODE=1
           fi
           # A module earns the same hash whichever duration bin it lands in.
           cache=(--cache-job "os=$OS tier=all shard=all")

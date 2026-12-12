@@ -92,8 +92,10 @@ test("#2285: startPreflightRetry backs off on unavailable failures and stops on 
   const observedDelays: number[] = [];
   for (let step = 0; step < 5; step += 1) {
     const pending = timers.pending();
+    const [next] = pending;
     assert.equal(pending.length, 1);
-    observedDelays.push(pending[0].delayMs);
+    assert.ok(next);
+    observedDelays.push(next.delayMs);
     await timers.runNext();
   }
   assert.deepEqual(observedDelays, [2_000, 5_000, 15_000, 30_000, 30_000]);

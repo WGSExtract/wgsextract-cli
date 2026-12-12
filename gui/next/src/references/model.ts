@@ -114,7 +114,7 @@ export function referenceBuild(row?: CatalogGenome) {
 export function usedBy(uses: Use[], needed: boolean) {
   const people = [...new Set(uses.map(({ person, file }) => person ?? file.name))];
   const [one] = uses;
-  if (uses.length === 1 && one.person) {
+  if (uses.length === 1 && one?.person) {
     const { person, file } = one;
     return needed ? t.neededFile(person, file.name) : t.usedFile(person, file.name);
   }

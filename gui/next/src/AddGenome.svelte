@@ -441,18 +441,20 @@
         </div>
         <ol class="sheet sheet-rows review-list">
           {#each groups as group (key(group.files[0].choice.file))}
+            {@const lead = group.files[0].choice}
             {@const members = group.files.map(({ choice }) => choice)}
             {@const receipts = members.filter(({ receipt }) => receipt)}
-            {@const receipt = receipts[0]?.receipt}
+            {@const firstReceipt = receipts[0]}
+            {@const receipt = firstReceipt?.receipt}
             {@const owner = receipt && people.find(({ id }) => id === receipt.person_id)}
             {@const editable = members.filter(({ receipt, uncertain }) => !receipt && !uncertain)}
             {@const choice = editable[0]}
             {@const metadata = members.map(({ file }) => known.get(file.file_version ?? ""))}
             {@const file = metadata[0]}
-            {@const folder = relativeFolder(members[0].folder)}
+            {@const folder = relativeFolder(lead.folder)}
             <li>
               <div class="file-line">
-                <span class="tag">{members[0].file.kind === "RAW" ? "MICROARRAY" : members[0].file.kind}</span>
+                <span class="tag">{lead.file.kind === "RAW" ? "MICROARRAY" : lead.file.kind}</span>
                 <strong class="filename">{group.name}</strong>
                 <span class="file-path">
                   {[
@@ -468,12 +470,12 @@
               <dl class="file-facts">
                 <div>
                   <dt>{text.kind}</dt>
-                  <dd>{file?.kit ?? fileKind(members[0].file.kind)}</dd>
+                  <dd>{file?.kit ?? fileKind(lead.file.kind)}</dd>
                 </div>
                 <div>
                   <dt>{text.build} · {text.referenceTerm}</dt>
                   <dd>
-                    {members[0].file.kind === "FASTQ"
+                    {lead.file.kind === "FASTQ"
                       ? text.notAligned
                       : (file && buildReference(file)) || text.referenceUnknown}
                   </dd>
@@ -483,9 +485,9 @@
                   <dd>
                     {members.length === 2
                       ? text.pairDetected
-                      : members[0].file.kind === "FASTQ"
+                      : lead.file.kind === "FASTQ"
                         ? text.noMateSelected
-                        : members[0].file.kind === "BAM" || members[0].file.kind === "CRAM"
+                        : lead.file.kind === "BAM" || lead.file.kind === "CRAM"
                           ? text.notChecked
                           : text.notApplicable}
                   </dd>
@@ -500,11 +502,11 @@
                 </div>
               </dl>
               {#if members.length === 2}<p class="file-path">{text.pairedReads}</p>{/if}
-              {#if receipt}
+              {#if receipt && firstReceipt}
                 <p class="add-receipt">
                   {receipts.length === members.length
                     ? text.addSaved
-                    : message("next.intake.partialPair", { file: receipts[0].file.name })}
+                    : message("next.intake.partialPair", { file: firstReceipt.file.name })}
                   {#if savedPersonId !== receipt.person_id}
                     <a class="ui-button" data-size="small" href={personHref(owner ?? receipt.person_id)}>
                       {owner ? text.openNamedPerson(owner.name) : text.openPerson}

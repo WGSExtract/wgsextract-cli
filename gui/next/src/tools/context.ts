@@ -163,7 +163,7 @@ export async function opForFiles(ops: readonly string[], files: readonly GenomeF
   if (signal.aborted) return;
   return ops.find((op, index) => {
     const result = descriptions[index];
-    const params = result.status === "fulfilled" && result.value.op === op && result.value.params;
+    const params = result?.status === "fulfilled" && result.value.op === op && result.value.params;
     return params && primaryInputs(op, params).some(({ name }) => files.some((file) => compatibleFile(file, op, name)));
   });
 }

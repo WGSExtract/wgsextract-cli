@@ -297,10 +297,9 @@
     actionCode = undefined;
     message = "";
     try {
+      const singleId = request.mode === "single" ? request.ids[0] : undefined;
       const result =
-        request.mode === "single"
-          ? await api.removeHistoryEntry(request.ids[0])
-          : await api.removeHistoryEntries(request.ids);
+        singleId !== undefined ? await api.removeHistoryEntry(singleId) : await api.removeHistoryEntries(request.ids);
       for (const id of result.removed) {
         selectedHistory.delete(id);
         openedRecovery.delete(id);

@@ -15,7 +15,7 @@ const defaultTimers: TimerApi = {
 
 export function retryDelayMs(attempt: number, delays: readonly number[] = RETRY_DELAYS_MS): number {
   const index = Math.min(Math.max(0, attempt), delays.length - 1);
-  return delays[index];
+  return delays[index] ?? RETRY_DELAYS_MS[0];
 }
 
 export interface PreflightRetryOptions {

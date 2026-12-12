@@ -82,6 +82,7 @@ export function useSavedResults(
       async function worker() {
         while (!controller.signal.aborted && next < sources.length) {
           const source = sources[next++];
+          if (source === undefined) continue;
           try {
             update(source, { state: "ready", jobs: await readResults(source, signal, operations) });
           } catch {

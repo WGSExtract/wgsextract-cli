@@ -203,7 +203,7 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
     const pushMulti = (id: ResourceID, name: string, viewer: boolean, scopeNote?: string) => {
       const builds: DataBuildState[] = (["hg38", "hg19"] as const).map((buildKey) => ({
         buildKey,
-        buildLabel: t.buildLabel[buildKey],
+        buildLabel: t.buildLabel[buildKey] ?? buildKey,
         state: resourceState(id, buildKey),
       }));
       const activeJob = activeDataJob(jobs, `ref/${id}`);
@@ -228,7 +228,7 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
     const pushPerBuild = (id: ResourceID, name: string, viewer: boolean) => {
       const meta = datasetMetadata(id);
       for (const buildKey of ["hg38", "hg19"] as const) {
-        const buildLabel = t.buildLabel[buildKey];
+        const buildLabel = t.buildLabel[buildKey] ?? buildKey;
         const buildState = resourceState(id, buildKey);
         const rowId = `${id}-${buildKey}`;
         // Build-specific transfers (ref/dbsnp, ref/cytobands) lack explicit build metadata on Job,

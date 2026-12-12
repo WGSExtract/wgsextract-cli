@@ -44,3 +44,6 @@ windows-sys = { version = "0.101", features = [
 
 [features]
 bench-console = []
+
+[profile.release]
+overflow-checks = true

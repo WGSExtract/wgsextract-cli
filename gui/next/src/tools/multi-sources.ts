@@ -130,7 +130,7 @@ export interface PeopleSourceRow {
 
 const alignment = /\.(?:bam|cram)$/i;
 const rawKit = /\.(?:raw|txt|tsv|csv)(?:\.(?:gz|zip))?$|\.(?:zip|gz)$/i;
-const pathFormats: Record<string, RegExp> = {
+const pathFormats = {
   BAM: /\.bam$/i,
   CRAM: /\.cram$/i,
   VCF: /\.vcf(?:\.(?:gz|bgz))?$/i,
@@ -141,6 +141,7 @@ const pathFormats: Record<string, RegExp> = {
   RAW: rawKit,
   KIT: rawKit,
 };
+const formatMatchers: Readonly<Record<string, RegExp>> = pathFormats;
 
 export const isVariantInput = (path: string) => pathFormats.VCF.test(path) || pathFormats.BCF.test(path);
 
@@ -149,7 +150,7 @@ export function acceptsPath(rule: SourceRule, path: string) {
     localPath(path) &&
     !/[\r\n]/.test(path) &&
     (!rule.excludeGvcf || !pathFormats.GVCF.test(path)) &&
-    (rule.anyFile || rule.formats.some((format) => pathFormats[format]?.test(path)))
+    (rule.anyFile || rule.formats.some((format) => formatMatchers[format]?.test(path)))
   );
 }
 

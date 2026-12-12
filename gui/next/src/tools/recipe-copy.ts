@@ -203,10 +203,10 @@ const copy: Readonly<Record<string, FieldCopy>> = {
 function fieldCopy(name: string, op?: string): FieldCopy | undefined {
   if (Object.hasOwn(perOperationCopy, name)) {
     const byOp = perOperationCopy[name];
-    return op && Object.hasOwn(byOp, op) ? byOp[op] : undefined;
+    return op && byOp && Object.hasOwn(byOp, op) ? byOp[op] : undefined;
   }
-  if (op && Object.hasOwn(operationRefinements, op) && Object.hasOwn(operationRefinements[op], name))
-    return operationRefinements[op][name];
+  const refinement = op && Object.hasOwn(operationRefinements, op) ? operationRefinements[op] : undefined;
+  if (refinement && Object.hasOwn(refinement, name)) return refinement[name];
   return Object.hasOwn(copy, name) ? copy[name] : undefined;
 }
 
