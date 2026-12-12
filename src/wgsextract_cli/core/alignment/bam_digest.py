@@ -87,6 +87,7 @@ def samtools_checksum_supported(tool: str | None = None) -> bool:
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
+            errors="replace",
             check=False,
             timeout=15,
         )
