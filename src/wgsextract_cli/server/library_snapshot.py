@@ -16,7 +16,7 @@ from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE as REF_SIZES
 from wgsextract_cli.core.ref_library.resolver import library_roots
 
 from .catalog_sizes import catalog_sizes
-from .library import LibraryScan, _id, file_order, file_stamp
+from .library import LibraryScan, WatchedFiles, _id, file_order, file_stamp, watch_file
 from .library_active import SourceStamp
 from .library_browse import (
     GenomeSelection,
@@ -35,7 +35,12 @@ from .library_metadata import (
 )
 from .library_mygenomes import CatalogSnapshot, overlay_mygenomes
 from .library_readiness import add_readiness
-from .library_sex import LibrarySexScreen, LibrarySexSnapshot, summarize_person_sex
+from .library_sex import (
+    LibrarySexScreen,
+    LibrarySexSnapshot,
+    SexCacheKey,
+    summarize_person_sex,
+)
 from .library_variant_facts import VariantVerdicts
 from .library_variant_sources import VariantHeader, relate_variant_sources
 from .library_vcf_copies import relate_vcf_copies
@@ -178,8 +183,13 @@ def _attach_person_folders(
     guard: PathGuard,
     *,
     include_unlisted: bool,
-    watched_files: set[Path] | None = None,
+    watched_files: WatchedFiles | None = None,
 ) -> None:
+    on_candidate = (
+        (lambda candidate: watch_file(watched_files, candidate))
+        if watched_files is not None
+        else None
+    )
     for person in people:
         if found := scanned.person_folders.get(person["id"]):
             owner, root = found
@@ -187,11 +197,13 @@ def _attach_person_folders(
             if include_unlisted:
                 person["location"] = str(owner)
             if photo := detect_person_photo(
-                owner, person_name=person["name"], allowed=guard.allows
+                owner,
+                person_name=person["name"],
+                allowed=guard.allows,
+                on_candidate=on_candidate,
             ):
                 person["avatar"] = photo.to_wire()
-                if watched_files is not None:
-                    watched_files.add(photo.path)
+                watch_file(watched_files, photo.path)
 
 
 @without_dataless_materialization()
@@ -475,7 +487,8 @@ def enrich_static_snapshot(
     include_unlisted: bool,
     variant_verdicts: VariantVerdicts,
     sex: LibrarySexScreen,
-    watched_files: set[Path] | None = None,
+    watched_files: WatchedFiles | None = None,
+    sex_keys: set[SexCacheKey] | None = None,
     evicted_ids: Collection[str] = (),
 ) -> tuple[Library, dict[LibraryIdentity, str]]:
     """Run filesystem/readiness/sex/selection enrichment independent of live jobs."""
@@ -495,7 +508,7 @@ def enrich_static_snapshot(
     if watched_files is not None and ref_root:
         sizes_cache = Path(ref_root) / REF_SIZES_FILE
         if guard.allows(sizes_cache):
-            watched_files.add(sizes_cache)
+            watch_file(watched_files, sizes_cache)
     sizes = catalog_sizes(ref_root, guard)
     hidden = {file["id"] for file in library["unlisted"]}
     evicted_set = frozenset(evicted_ids)
@@ -554,7 +567,10 @@ def enrich_static_snapshot(
             variant_headers[file["id"]] = variant
     sex.finish(sex_snapshot)
     if watched_files is not None:
-        watched_files.update(sex_snapshot.watched_files)
+        for watched_path, watched_stamp in sex_snapshot.watched_files.items():
+            watched_files.setdefault(watched_path, watched_stamp)
+    if sex_keys is not None:
+        sex_keys.update(sex_snapshot.used_keys)
     if include_unlisted:
         relate_variant_sources(library["people"], variant_headers)
         roots = sorted(

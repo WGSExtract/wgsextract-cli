@@ -22,6 +22,7 @@ from wgsextract_cli.core.ref_library.catalog import (
     get_genome_status,
 )
 
+from .library import WatchedFiles, watch_file
 from .operations import PathGuard
 from .repair_hints import fasta_index_hint, reference_download_hint
 from .transport import LibraryReadiness, RepairHint
@@ -161,7 +162,7 @@ def catalog_readiness(
     root: str,
     sizes: Mapping[str, int] | None,
     *,
-    watched_files: set[Path] | None = None,
+    watched_files: WatchedFiles | None = None,
 ) -> tuple[str | None, LibraryReadiness]:
     model = match.named
     eligible = match.candidates
@@ -171,7 +172,7 @@ def catalog_readiness(
         for entry in match.candidates:
             dict_path = Path(reference_dict_path(genomes / entry.final))
             if watched_files is not None and read_scope.may_follow(dict_path):
-                watched_files.add(dict_path)
+                watch_file(watched_files, dict_path)
             checksums[entry] = _dictionary_checksums(dict_path)
         eligible = tuple(
             entry
@@ -196,7 +197,7 @@ def catalog_readiness(
                 candidates.append(Path(f"{fasta}.gzi"))
             for candidate in candidates:
                 if read_scope.may_follow(candidate):
-                    watched_files.add(candidate)
+                    watch_file(watched_files, candidate)
     statuses = {
         entry: get_genome_status(entry.final, root, require_gzi=True)
         for entry in eligible

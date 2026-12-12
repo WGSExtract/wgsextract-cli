@@ -315,6 +315,22 @@ def file_cache_stamp(info: os.stat_result) -> tuple[int, ...]:
     )
 
 
+WatchedFiles = dict[Path, tuple[int, ...] | None]
+
+
+def lstat_file_stamp(path: Path) -> tuple[int, ...] | None:
+    try:
+        return file_cache_stamp(path.lstat())
+    except OSError:
+        return None
+
+
+def watch_file(watched_files: WatchedFiles | None, path: Path) -> None:
+    """Capture ``path``'s current lstat stamp when first inspected."""
+    if watched_files is not None and path not in watched_files:
+        watched_files[path] = lstat_file_stamp(path)
+
+
 def _lstat_dir_stamp(path: Path) -> tuple[int, ...] | None:
     try:
         return dir_cache_stamp(path.lstat())

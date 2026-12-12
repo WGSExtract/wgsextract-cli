@@ -121,6 +121,8 @@ if sys.platform != "win32":
         folder: Path,
         person_keys: tuple[str, ...],
         allowed: Callable[[Path], bool] | None,
+        *,
+        on_candidate: Callable[[Path], None] | None = None,
     ) -> DetectedPhoto | None:
         candidates: list[tuple[tuple[int, int], int, str, str]] = []
         for name in _list_dir_fd(dir_fd):
@@ -131,9 +133,15 @@ if sys.platform != "win32":
                 info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
             except OSError:
                 continue
-            if not is_regular_photo_stat(info):
-                continue
             if allowed is not None and not allowed(folder / name):
+                continue
+            if (
+                on_candidate is not None
+                and not is_linked(info)
+                and stat.S_ISREG(info.st_mode)
+            ):
+                on_candidate(folder / name)
+            if not is_regular_photo_stat(info):
                 continue
             mtime_key = -info.st_mtime_ns if rank[0] == 0 else 0
             candidates.append((rank, mtime_key, name.casefold(), name))
@@ -151,10 +159,14 @@ if sys.platform != "win32":
         folder: Path,
         person_keys: tuple[str, ...],
         allowed: Callable[[Path], bool] | None,
+        *,
+        on_candidate: Callable[[Path], None] | None = None,
     ) -> DetectedPhoto | None:
         try:
             with _open_pinned_dir(folder, allowed) as (dir_fd, _real_folder):
-                return _detect_in_pinned_dir_posix(dir_fd, folder, person_keys, allowed)
+                return _detect_in_pinned_dir_posix(
+                    dir_fd, folder, person_keys, allowed, on_candidate=on_candidate
+                )
         except (OSError, PermissionError):
             return None
 

@@ -657,3 +657,108 @@ def test_2644_temporary_allowed_root_grant_is_rebuilt_on_restart(
             ).fetchone()[0]
             == 0
         )
+
+
+def test_2673_retargeting_allowed_symlink_between_restarts_triggers_reconciliation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.server import job_history as job_history_mod
+    from wgsextract_cli.server.job_history import JobHistory
+
+    root_a = tmp_path / "root_a"
+    root_b = tmp_path / "root_b"
+    root_a.mkdir()
+    root_b.mkdir()
+    allow_link = tmp_path / "allowed_link"
+    try:
+        allow_link.symlink_to(root_a, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks unavailable on this platform")
+
+    out_a = root_a / "derived_a.vcf"
+    out_a.write_text("##fileformat=VCFv4.2\n#CHROM\tPOS\n", encoding="utf-8")
+    id_a = LibraryIdentity.from_stamp(out_a.resolve(), file_stamp(out_a.stat()))
+    assert id_a is not None
+
+    out_b = root_b / "derived_b.vcf"
+    out_b.write_text("##fileformat=VCFv4.2\n#CHROM\tPOS\n", encoding="utf-8")
+    id_b = LibraryIdentity.from_stamp(out_b.resolve(), file_stamp(out_b.stat()))
+    assert id_b is not None
+
+    jobs_dir = tmp_path / "jobs"
+    jobs_dir.mkdir()
+    policy = JobHistoryPolicy(min_jobs=10, max_bytes=10**8)
+
+    _save_job(
+        jobs_dir,
+        "job-a",
+        1,
+        op="vcf/sort",
+        result={
+            "outputs": [
+                {
+                    "path": str(allow_link / "derived_a.vcf"),
+                    "canonical_path": str(out_a.resolve()),
+                    "size_bytes": id_a.size,
+                    "mtime": id_a.mtime,
+                    "exists": True,
+                    "kind": "vcf",
+                }
+            ],
+            "inputs": [],
+        },
+    )
+    _save_job(
+        jobs_dir,
+        "job-b",
+        2,
+        op="vcf/sort",
+        result={
+            "outputs": [
+                {
+                    "path": str(allow_link / "derived_b.vcf"),
+                    "canonical_path": str(out_b.resolve()),
+                    "size_bytes": id_b.size,
+                    "mtime": id_b.mtime,
+                    "exists": True,
+                    "kind": "vcf",
+                }
+            ],
+            "inputs": [],
+        },
+    )
+
+    first = JobHistory(jobs_dir, [str(allow_link)], policy)
+    assert [res.job_id for res in first.library_results([id_a, id_b])] == ["job-a"]
+    with sqlite3.connect(jobs_dir / "summaries.sqlite") as db:
+        fp_a = db.execute(
+            "SELECT value FROM meta WHERE key = 'allowed_roots'"
+        ).fetchone()[0]
+        assert db.execute(
+            "SELECT job_id FROM library_outputs ORDER BY job_id"
+        ).fetchall() == [("job-a",)]
+
+    # Retarget the --allow symlink from root_a to root_b before restarting.
+    allow_link.unlink()
+    allow_link.symlink_to(root_b, target_is_directory=True)
+
+    reads: list[str] = []
+    real_read = job_history_mod.read_record
+
+    def counting_read(path: Path) -> Any:
+        reads.append(path.stem)
+        return real_read(path)
+
+    monkeypatch.setattr(job_history_mod, "read_record", counting_read)
+
+    restarted = JobHistory(jobs_dir, [str(allow_link)], policy)
+    assert set(reads) == {"job-a", "job-b"}
+    assert [res.job_id for res in restarted.library_results([id_a, id_b])] == ["job-b"]
+    with sqlite3.connect(jobs_dir / "summaries.sqlite") as db:
+        fp_b = db.execute(
+            "SELECT value FROM meta WHERE key = 'allowed_roots'"
+        ).fetchone()[0]
+        assert fp_b != fp_a
+        assert db.execute(
+            "SELECT job_id FROM library_outputs ORDER BY job_id"
+        ).fetchall() == [("job-b",)]

@@ -355,21 +355,21 @@ def _is_root_recorded(
 ) -> bool:
     """Whether ``raw`` resolves to an already-migrated root.
 
-    Link-dependent roots are revalidated against their recorded real destination
-    so retargeting a symlink invalidates the lock-free fast path. Relative roots
-    are anchored to the current working directory.
+    Every checked root is resolved with ``os.path.realpath(..., strict=True)``
+    so retargeting a symlink or replacing an ordinary root (or its ancestor)
+    with a symlink invalidates the lock-free fast path. Relative roots are
+    anchored to the current working directory.
     """
     anchored = _anchor_root(raw)
     recorded_target = checked_root_targets.get(anchored)
-    if recorded_target is not None:
-        if recorded_target not in migrated_roots:
-            return False
-        try:
-            actual = os.path.realpath(anchored, strict=True)
-        except OSError:
-            return False
-        return actual == recorded_target
-    return anchored in migrated_roots
+    expected = recorded_target if recorded_target is not None else anchored
+    if expected not in migrated_roots:
+        return False
+    try:
+        actual = os.path.realpath(anchored, strict=True)
+    except OSError:
+        return False
+    return actual == expected
 
 
 def _updated_checked_root_targets(
@@ -722,8 +722,8 @@ def _is_migration_current_lock_free(
 ) -> bool:
     """Lock-free startup check: True when the marker is already at
     ``MIGRATION_VERSION``, no active rewrite pass, journal or previously
-    missing roots remain, and every configured root is already recorded without
-    statting/scanning non-link roots."""
+    missing roots remain, and every configured root still resolves to an
+    already-migrated destination without walking roots or acquiring the lock."""
     existing = _read_marker(marker)
     if existing is None:
         return False

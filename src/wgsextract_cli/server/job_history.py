@@ -82,7 +82,14 @@ def _allowed_fingerprint(raw: Iterable[str] | None) -> str:
     if raw is None:
         encoded = b"null"
     else:
-        normalized = [os.path.normcase(os.path.abspath(item)) for item in raw]
+        normalized = [
+            [
+                os.path.normcase(os.path.abspath(expanded)),
+                os.path.normcase(os.path.realpath(expanded)),
+            ]
+            for item in raw
+            for expanded in (os.path.expanduser(item),)
+        ]
         encoded = json.dumps(normalized, separators=(",", ":")).encode()
     return hashlib.sha256(encoded).hexdigest()
 
@@ -438,20 +445,35 @@ class JobHistory:
                     if jid in disk_json and jid not in changed_set:
                         if row[4] is not None:
                             self._rerun_origins.add(row[4])
+                meta_row = db.execute(
+                    "SELECT value FROM meta WHERE key = 'allowed_roots'"
+                ).fetchone()
+                meta_stale = meta_row != (allowed_fp,)
                 if not removed_ids and not changed_ids:
                     missing_pin = [
                         jid
                         for jid in self._rerun_origins
                         if (saved := existing.get(jid)) is not None and not saved[5]
                     ]
-                    if missing_pin:
+                    if missing_pin or meta_stale:
                         with db:
-                            db.executemany(
-                                "UPDATE jobs SET keep_record = 1 WHERE id = ?",
-                                ((jid,) for jid in missing_pin),
-                            )
+                            if missing_pin:
+                                db.executemany(
+                                    "UPDATE jobs SET keep_record = 1 WHERE id = ?",
+                                    ((jid,) for jid in missing_pin),
+                                )
+                            if meta_stale:
+                                db.execute(
+                                    "INSERT OR REPLACE INTO meta VALUES ('allowed_roots', ?)",
+                                    (allowed_fp,),
+                                )
                     return True
                 with db:
+                    if meta_stale:
+                        db.execute(
+                            "INSERT OR REPLACE INTO meta VALUES ('allowed_roots', ?)",
+                            (allowed_fp,),
+                        )
                     if removed_ids:
                         self._delete_index_rows_batch(db, removed_ids)
                     for jid in changed_ids:

@@ -1332,3 +1332,85 @@ def test_2650_lock_free_fast_path_waits_for_active_rewrite_pass_and_recovers(
     assert recovered.rewritten == 1
     assert 'command = "health hla"' in bob_ws.read_text(encoding="utf-8")
     assert not (state_dir / IN_PROGRESS_FILENAME).exists()
+
+
+def test_2673_lock_free_fast_path_invalidates_when_ordinary_root_or_ancestor_becomes_symlink(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Replacing a previously ordinary migrated root (or its ordinary ancestor)
+    with a symlink to an unmigrated directory invalidates the lock-free fast
+    path and migrates the new destination."""
+    state_dir = tmp_path / "state"
+    monkeypatch.setattr(
+        "wgsextract_cli.core.users_workspace.users_workspace",
+        lambda: tmp_path / "workspace",
+    )
+
+    # Case 1: ordinary migrated root replaced with a symlink to an unmigrated folder.
+    lib = tmp_path / "library"
+    lib_old = tmp_path / "library-old"
+    lib_new = tmp_path / "library-new"
+    lib.mkdir()
+    lib_new.mkdir()
+    (lib_new / "new.manifest.json").write_text(
+        json.dumps(_manifest(_retired_for("health hla"))), encoding="utf-8"
+    )
+
+    monkeypatch.setattr(
+        "wgsextract_cli.core.config.settings",
+        {"mygenomes_library": str(lib)},
+    )
+    first = ensure_migrated(state_dir=state_dir)
+    assert first is not None
+    assert ensure_migrated(state_dir=state_dir) is None
+
+    lib.rename(lib_old)
+    try:
+        lib.symlink_to(lib_new, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks unavailable on this platform")
+
+    second = ensure_migrated(state_dir=state_dir)
+    assert second is not None
+    assert second.rewritten == 1
+    assert (
+        json.loads((lib_new / "new.manifest.json").read_text(encoding="utf-8"))[
+            "command"
+        ]
+        == "health hla"
+    )
+    assert ensure_migrated(state_dir=state_dir) is None
+
+    # Case 2: ordinary ancestor of a migrated root replaced with a symlink.
+    parent = tmp_path / "parent"
+    parent_old = tmp_path / "parent-old"
+    parent_new = tmp_path / "parent-new"
+    out_dir = parent / "out"
+    out_dir.mkdir(parents=True)
+    (parent_new / "out").mkdir(parents=True)
+    (parent_new / "out" / "anc.manifest.json").write_text(
+        json.dumps(_manifest(_retired_for("health smn"))), encoding="utf-8"
+    )
+    state_anc = tmp_path / "state-anc"
+    monkeypatch.setattr(
+        "wgsextract_cli.core.config.settings",
+        {"output_directory": str(out_dir)},
+    )
+    anc_first = ensure_migrated(state_dir=state_anc)
+    assert anc_first is not None
+    assert ensure_migrated(state_dir=state_anc) is None
+
+    parent.rename(parent_old)
+    parent.symlink_to(parent_new, target_is_directory=True)
+
+    anc_second = ensure_migrated(state_dir=state_anc)
+    assert anc_second is not None
+    assert anc_second.rewritten == 1
+    assert (
+        json.loads(
+            (parent_new / "out" / "anc.manifest.json").read_text(encoding="utf-8")
+        )["command"]
+        == "health smn"
+    )
+    assert ensure_migrated(state_dir=state_anc) is None

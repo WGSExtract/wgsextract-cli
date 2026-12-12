@@ -1,7 +1,7 @@
 """Bounded background screening for the library; source folders stay untouched."""
 
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextvars import copy_context
 from dataclasses import dataclass, field
@@ -30,7 +30,7 @@ from wgsextract_cli.core.y_lineage_gate import (
     workspace_y_evidence,
 )
 
-from .library import MAX_FILES, _workspace, file_stamp
+from .library import MAX_FILES, WatchedFiles, _workspace, file_stamp, watch_file
 from .operations import PathGuard
 from .transport import LibraryFile, LibraryPerson, LibrarySex
 
@@ -38,7 +38,8 @@ _KINDS = {"BAM": "bam", "CRAM": "cram", "VCF": "vcf", "gVCF": "vcf", "RAW": "raw
 _PENDING_LIMIT = 8
 _CACHE_LIMIT = MAX_FILES * 2
 _RECHECK_AFTER = 300
-_Key = tuple[Path, tuple[int, ...], tuple[int, ...]]
+SexCacheKey = tuple[Path, tuple[int, ...], tuple[int, ...]]
+_Key = SexCacheKey
 _Workspace = tuple[SampleWorkspace, WorkspaceState]
 _Task = tuple[str, _Key, str, Callable[[str], bool]]
 
@@ -48,7 +49,8 @@ class LibrarySexSnapshot:
     workspaces: dict[Path, _Workspace | None] = field(default_factory=dict)
     peers: dict[Path, dict[str, SexEvidence]] = field(default_factory=dict)
     refreshes: list[_Task] = field(default_factory=list)
-    watched_files: set[Path] = field(default_factory=set)
+    watched_files: WatchedFiles = field(default_factory=dict)
+    used_keys: set[SexCacheKey] = field(default_factory=set)
 
 
 def _wire(evidence: SexEvidence) -> LibrarySex:
@@ -86,16 +88,25 @@ class LibrarySexScreen:
         self._pending: dict[_Key, Future[SexEvidence]] = {}
         self._cache: OrderedDict[_Key, tuple[float, SexEvidence]] = OrderedDict()
 
-    def state_token(self) -> tuple[int, bool, bool]:
+    def state_token(
+        self, keys: Collection[SexCacheKey] | None = None
+    ) -> tuple[int, bool, bool]:
         now = monotonic()
         with self._lock:
+            has_expired = (
+                any(
+                    (entry := self._cache.get(key)) is not None
+                    and not entry[1].supported
+                    and now - entry[0] >= _RECHECK_AFTER
+                    for key in keys
+                )
+                if keys is not None
+                else False
+            )
             return (
                 self._revision,
                 any(f.done() for f in self._pending.values()),
-                any(
-                    not evidence.supported and now - recorded >= _RECHECK_AFTER
-                    for recorded, evidence in self._cache.values()
-                ),
+                has_expired,
             )
 
     def close(self) -> None:
@@ -139,7 +150,7 @@ class LibrarySexScreen:
         if path.parent not in snapshot.workspaces:
             local_ws_path = path.parent / WORKSPACE_FILE
             if any(scope.allows(local_ws_path) for scope in scopes):
-                snapshot.watched_files.add(local_ws_path)
+                watch_file(snapshot.watched_files, local_ws_path)
             with read_scope.limited_to(allowed):
                 if scanned_workspace and scanned_workspace[0].folder == path.parent:
                     bounded = scanned_workspace
@@ -158,7 +169,7 @@ class LibrarySexScreen:
                         bounded = scanned_workspace or inherited_lineage_workspace(path)
                 snapshot.workspaces[path.parent] = bounded
             if bounded is not None and in_scope(str(bounded[0].path)):
-                snapshot.watched_files.add(bounded[0].path)
+                watch_file(snapshot.watched_files, bounded[0].path)
         bounded = snapshot.workspaces[path.parent]
         workspace, doc = bounded if bounded else (None, None)
         with read_scope.limited_to(allowed):
@@ -223,7 +234,7 @@ class LibrarySexScreen:
             if kind != "raw":
                 for candidate in candidate_index_paths(path, kind):
                     if in_scope(str(candidate)):
-                        snapshot.watched_files.add(candidate)
+                        watch_file(snapshot.watched_files, candidate)
             with read_scope.limited_to(in_scope):
                 indexes = index_paths(path, kind) if kind != "raw" else []
             if kind != "raw" and not indexes:
@@ -245,6 +256,7 @@ class LibrarySexScreen:
             publish(SexEvidence(method="the local index could not be read"))
             return
         key = (path, stamp, index_stamp)
+        snapshot.used_keys.add(key)
         with self._lock:
             if self._closed:
                 return
@@ -272,10 +284,11 @@ class LibrarySexScreen:
                 file["sex_refreshing"] = True
 
     def finish(self, snapshot: LibrarySexSnapshot) -> None:
-        """Only spend spare capacity refreshing files already seen."""
+        """Collect completed work and only spend spare capacity refreshing files already seen."""
         with self._lock:
             if self._closed:
                 return
+            self._collect()
             for task in snapshot.refreshes:
                 if len(self._pending) >= _PENDING_LIMIT:
                     break

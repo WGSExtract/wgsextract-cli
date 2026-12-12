@@ -29,10 +29,12 @@ from wgsextract_cli.core.utils import WGSExtractError
 from .library import (
     _RACY_MTIME_NS,
     LibraryScan,
+    WatchedFiles,
     _id,
     dir_cache_stamp,
     file_cache_stamp,
     file_stamp,
+    lstat_file_stamp,
     scan_library,
     stat_ctime_reliable,
 )
@@ -70,7 +72,7 @@ from .library_mygenomes_writes import (
     migrate_registry_to_mygenomes,
 )
 from .library_origin_edits import apply_origin_batch
-from .library_sex import LibrarySexScreen
+from .library_sex import LibrarySexScreen, SexCacheKey
 from .library_snapshot import (
     Location as Location,
 )
@@ -173,10 +175,7 @@ def _lstat_dir_optional(path: Path) -> tuple[int, ...] | None:
 
 
 def _lstat_file_optional(path: Path) -> tuple[int, ...] | None:
-    try:
-        return file_cache_stamp(path.lstat())
-    except OSError:
-        return None
+    return lstat_file_stamp(path)
 
 
 def _guard_cache_key(
@@ -197,6 +196,7 @@ class _SnapshotCacheEntry:
     include_unlisted: bool
     ref_roots: tuple[str | None, str | None]
     sex_revision: int
+    sex_keys: frozenset[SexCacheKey]
     scan_entry: _ScanCacheEntry
     root_ancestors: dict[Path, tuple[int, ...] | None]
     extra_dirs: dict[Path, tuple[int, ...] | None]
@@ -265,7 +265,7 @@ def _collect_snapshot_watches(
     browse_guard: PathGuard,
     scan_entry: _ScanCacheEntry,
     resolved: ResolvedScan,
-    enrichment_watched_files: Collection[Path],
+    enrichment_watched_files: Mapping[Path, tuple[int, ...] | None],
 ) -> tuple[
     dict[Path, tuple[int, ...] | None],
     dict[Path, tuple[int, ...] | None],
@@ -343,10 +343,22 @@ def _collect_snapshot_watches(
     for path in (
         *resolved.locations.values(),
         *resolved.watched_files,
-        *enrichment_watched_files,
     ):
         if path not in scan_entry.watched_files and path not in extra_files:
             extra_files[path] = _lstat_file_optional(path)
+    for path, observed_stamp in enrichment_watched_files.items():
+        if path in scan_entry.watched_files:
+            if scan_entry.watched_files[path] != observed_stamp:
+                cacheable = False
+            continue
+        if path in extra_files:
+            if extra_files[path] != observed_stamp:
+                cacheable = False
+            continue
+        if _lstat_file_optional(path) != observed_stamp:
+            cacheable = False
+            continue
+        extra_files[path] = observed_stamp
     return root_ancestors, extra_dirs, extra_racy_dir_names, extra_files, cacheable
 
 
@@ -808,7 +820,7 @@ class LibraryRegistry:
                 guard,
                 browse_guard,
                 include_unlisted=include_unlisted,
-                sex_state=self._sex.state_token(),
+                sex_state=self._sex.state_token(cached_snapshot.sex_keys),
             )
             if valid:
                 cloned = cast("Library", _clone_json(cached_snapshot.library))
@@ -843,7 +855,8 @@ class LibraryRegistry:
         ref_roots_before = _current_ref_roots()
         verdicts_stamp_before = _lstat_file_optional(self.variant_verdicts.path)
         sex_rev_before, _, _ = self._sex.state_token()
-        enrichment_watched_files: set[Path] = set()
+        enrichment_watched_files: WatchedFiles = {}
+        enrichment_sex_keys: set[SexCacheKey] = set()
         static_library, identity_ids = enrich_static_snapshot(
             library,
             scanned,
@@ -854,9 +867,12 @@ class LibraryRegistry:
             variant_verdicts=self.variant_verdicts,
             sex=self._sex,
             watched_files=enrichment_watched_files,
+            sex_keys=enrichment_sex_keys,
             evicted_ids=evicted_ids,
         )
-        sex_rev_after, sex_done_after, sex_expired_after = self._sex.state_token()
+        sex_rev_after, sex_done_after, sex_expired_after = self._sex.state_token(
+            enrichment_sex_keys
+        )
         all_overlays = resolved.all_overlays()
         if (
             stat_ctime_reliable()
@@ -903,6 +919,7 @@ class LibraryRegistry:
                     include_unlisted=include_unlisted,
                     ref_roots=ref_roots_before,
                     sex_revision=sex_rev_after,
+                    sex_keys=frozenset(enrichment_sex_keys),
                     scan_entry=scan_entry,
                     root_ancestors=root_ancestors,
                     extra_dirs=extra_dirs,

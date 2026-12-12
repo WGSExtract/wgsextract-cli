@@ -44,7 +44,7 @@ from wgsextract_cli.core.vcf_repair import (
 )
 
 from .index_access import index_access_problem
-from .library import file_stamp
+from .library import WatchedFiles, file_stamp, watch_file
 from .library_catalog import (
     CatalogMatch,
     catalog_readiness,
@@ -225,7 +225,7 @@ def _apply_vcf_sort_readiness(
     readiness: LibraryReadiness,
     path: Path,
     guard: PathGuard,
-    watched_files: set[Path] | None = None,
+    watched_files: WatchedFiles | None = None,
 ) -> bool:
     """Record unsorted VCF readiness; return True when only manual sort applies."""
     readiness["coordinate_sorted"] = False
@@ -242,7 +242,8 @@ def _apply_vcf_sort_readiness(
             )
         else:
             if watched_files is not None:
-                watched_files.update((destination, *copy_companions(destination)))
+                for item in (destination, *copy_companions(destination)):
+                    watch_file(watched_files, item)
             if conflict := sort_conflict(destination):
                 readiness["index_blocker"] = conflict
             elif not os.access(destination.parent, os.W_OK):
@@ -265,7 +266,7 @@ def add_readiness(
     variant_verdicts: VariantVerdicts,
     ref_root: str | None = None,
     sizes: Mapping[str, int] | None = None,
-    watched_files: set[Path] | None = None,
+    watched_files: WatchedFiles | None = None,
 ) -> VariantHeader | None:
     if file.get("status") == "online_only":
         return None
@@ -309,7 +310,7 @@ def add_readiness(
             if watched_files is not None:
                 for candidate in candidate_index_paths(path, kind):
                     if any(scope.allows(candidate) for scope in allowed):
-                        watched_files.add(candidate)
+                        watch_file(watched_files, candidate)
             with read_scope.limited_to(
                 lambda p: any(scope.allows(p) for scope in allowed)
             ):
@@ -409,9 +410,8 @@ def add_readiness(
                     )
                 else:
                     if watched_files is not None:
-                        watched_files.update(
-                            (destination, *copy_companions(destination))
-                        )
+                        for item in (destination, *copy_companions(destination)):
+                            watch_file(watched_files, item)
                     if problem := copy_conflict(destination):
                         readiness["index_blocker"] = problem
                     elif not os.access(destination.parent, os.W_OK):
