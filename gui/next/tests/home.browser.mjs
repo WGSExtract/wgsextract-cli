@@ -289,25 +289,23 @@ test(
     await analysis.and(page.locator(":focus")).waitFor();
     // The open form replaces the opener, and closing returns keyboard focus to it.
     await opener.waitFor({ state: "hidden" });
-    await page
-      .getByRole("region", { name: "Batch analysis" })
-      .getByRole("button", { name: "Close", exact: true })
-      .click();
+    const batchRegion = page.getByRole("region", { name: "Batch analysis" });
+    await batchRegion.getByRole("button", { name: "Close", exact: true }).click();
     await opener.and(page.locator(":focus")).waitFor();
     await opener.press("Enter");
     await analysis.selectOption("lineage/y");
-    assert.equal(await page.getByRole("checkbox", { name: "Helen" }).isDisabled(), true);
+    assert.equal(await batchRegion.getByRole("checkbox", { name: "Helen" }).isDisabled(), true);
     await page.getByText(/No Y chromosome detected \(female, declared\)/).waitFor();
     await page
       .getByText(/Sex is unknown/)
       .first()
       .waitFor();
     await page.getByLabel("Analysis", { exact: true }).selectOption(op);
-    const disabled = page.getByRole("checkbox", { name: "Helen" });
+    const disabled = batchRegion.getByRole("checkbox", { name: "Helen" });
     assert.equal(await disabled.isDisabled(), true);
     await page.getByText("No compatible file for this analysis.").waitFor();
     await page.getByRole("option", { name: "Quick coverage estimate", exact: true }).waitFor({ state: "attached" });
-    for (const name of ["Alex", "Gordon", "Reginald"]) await page.getByRole("checkbox", { name }).check();
+    for (const name of ["Alex", "Gordon", "Reginald"]) await batchRegion.getByRole("checkbox", { name }).check();
     await page.getByRole("button", { name: "Review batch" }).click();
     const confirm = page.getByRole("dialog", { name: /Review batch: Quick coverage/ });
     await confirm.getByText("gordon.cram").waitFor(); // locator-guard: dynamic — fixture filename

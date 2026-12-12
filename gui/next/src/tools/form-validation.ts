@@ -35,8 +35,10 @@ export function applyToolDraftUpdate(ctx: DraftUpdateContext): string | undefine
   let notice: string | undefined;
   if (ctx.sourceRoles && Object.hasOwn(ctx.sourceRoles, name) && drafts[name] !== value) {
     const sampleField = `${name}_sample`;
-    drafts[sampleField] = "";
-    delete errors[sampleField];
+    if (ctx.operation && Object.hasOwn(ctx.operation.params.properties, sampleField)) {
+      drafts[sampleField] = "";
+      delete errors[sampleField];
+    }
   }
   if (
     op === "annotate/chain" &&
@@ -174,7 +176,7 @@ export function prepareToolCheck(ctx: ToolValidationContext): ToolValidation {
       checkFailed: ctx.aadrCheckFailed,
     }),
     ...(ctx.regionChooser ? regionErrors(ctx.regionMode, values) : {}),
-    ...(ctx.trioCount === 3 ? trioErrors(values) : {}),
+    ...(ctx.op === "vcf/trio" && ctx.trioCount === 3 ? trioErrors(values) : {}),
   };
   if (ctx.modeValue && !values[ctx.modeValue]) problems[ctx.modeValue] = uiText("next.recipe.chooseScore");
   if (ctx.hasMate && ctx.paired && !values.r2) problems.r2 = uiText("next.recipe.chooseMate");

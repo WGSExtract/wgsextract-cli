@@ -38,24 +38,28 @@ export const rawRecipes = {
     region,
     html
   ),
-  "raw/phase": recipe(
-    "next.data.run.raw-phase.action",
-    "next.data.run.raw-phase.output",
-    "next.data.run.raw-phase.lesson",
-    "input",
-    "mother",
-    "father",
-    segments(
-      "unphased",
-      "next.data.recipe.raw-phase-unphased",
-      [
-        choice("iupac", "next.data.recipe.raw-phase-unphased-iupac"),
-        choice("n", "next.data.recipe.raw-phase-unphased-n"),
-      ],
-      "next.data.recipe.raw-phase-unphased-help"
+  "raw/phase": {
+    ...recipe(
+      "next.data.run.raw-phase.action",
+      "next.data.run.raw-phase.output",
+      "next.data.run.raw-phase.lesson",
+      segments(
+        "unphased",
+        "next.data.recipe.raw-phase-unphased",
+        [
+          choice("iupac", "next.data.recipe.raw-phase-unphased-iupac"),
+          choice("n", "next.data.recipe.raw-phase-unphased-n"),
+        ],
+        "next.data.recipe.raw-phase-unphased-help"
+      ),
+      region,
+      "compress",
+      html
     ),
-    region,
-    "compress",
-    html
-  ),
+    sourceRoles: {
+      input: "next.data.recipe.child",
+      mother: "next.data.recipe.mother",
+      father: "next.data.recipe.father",
+    },
+  },
 } satisfies Record<string, Recipe>;

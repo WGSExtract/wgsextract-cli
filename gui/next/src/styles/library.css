@@ -30,6 +30,53 @@
 .library-toolbar {
   margin-block-end: var(--sp-3);
 }
+.library-selection-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2) var(--sp-3);
+  padding: var(--sp-2) var(--sp-4);
+  margin-block-end: var(--sp-3);
+  background: color-mix(in srgb, var(--c-primary-soft) 55%, var(--c-surface));
+  border-color: color-mix(in srgb, var(--c-primary) 28%, var(--c-border));
+}
+.library-selection-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-1) var(--sp-2);
+  min-inline-size: 0;
+}
+.library-selection-hint {
+  color: var(--c-text-2);
+  font-size: var(--fs-sm);
+}
+.library-selection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.person-select {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  cursor: pointer;
+}
+.person-select input {
+  inline-size: 16px;
+  block-size: 16px;
+  margin: 0;
+  accent-color: var(--c-primary);
+  cursor: pointer;
+}
+.person-summary-row[data-selected] {
+  background: color-mix(in srgb, var(--c-primary-soft) 40%, var(--c-surface));
+}
+.person-summary-row[data-selected]:hover {
+  background: color-mix(in srgb, var(--c-primary-soft) 58%, var(--c-surface));
+}
 .genome-sheet table {
   table-layout: fixed;
 }
@@ -402,6 +449,14 @@
   }
 }
 @media (max-width: 800px), (pointer: coarse) {
+  .library-selection-bar {
+    padding: var(--sp-3);
+  }
+  .person-select {
+    min-inline-size: var(--touch-target);
+    min-block-size: var(--touch-target);
+    margin-inline-start: calc(-1 * var(--sp-2));
+  }
   .file-overflow summary {
     inline-size: var(--touch-target);
   }
