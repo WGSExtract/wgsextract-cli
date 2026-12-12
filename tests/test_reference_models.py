@@ -494,13 +494,32 @@ def test_2626_both_chm13_variants_installed_selects_matching_chrY_m5(
     )
     assert lib.fasta == str(masked)
 
-    # VCF/BCF inputs also read disambiguating headers outside probe mode.
-    vcf = tmp_path / "sample.vcf.gz"
-    vcf.write_bytes(b"VCF")
-    vcf_lib = ReferenceLibrary(
-        str(tmp_path), sig, skip_full_search=True, input_path=str(vcf)
+    # VCF/gVCF/BCF inputs also read disambiguating headers outside probe mode.
+    for ext in ("sample.vcf.gz", "sample.gvcf.gz", "sample.vcf.bgz"):
+        vcf = tmp_path / ext
+        vcf.write_bytes(b"VCF")
+        vcf_lib = ReferenceLibrary(
+            str(tmp_path), sig, skip_full_search=True, input_path=str(vcf)
+        )
+        assert vcf_lib.fasta == str(masked)
+
+    # Same-reference realignment without an explicit FASTA resolves CHM13 via input_path.
+    from wgsextract_cli.commands.realignment.preparation import (
+        RealignJob,
+        _long_read_reference,
     )
-    assert vcf_lib.fasta == str(masked)
+
+    monkeypatch.setattr(
+        "wgsextract_cli.commands.realignment.preparation.calculate_bam_md5",
+        lambda _path, _hdr=None: sig,
+    )
+    job = RealignJob(
+        input=str(cram),
+        ref=str(tmp_path),
+        outdir=str(tmp_path),
+        aligner="minimap2",
+    )
+    assert _long_read_reference(job, None) == str(masked)
 
     # resolve_reference forwards header without requiring input_path.
     from wgsextract_cli.core.variant_files import resolve_reference

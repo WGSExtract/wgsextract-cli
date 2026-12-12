@@ -348,7 +348,11 @@ def _prepare_alignment_target(
         job.ref and Path(job.ref).is_file()
     ):
         signature = calculate_bam_md5(job.input, None)
-    target = resolve_reference(job.ref, signature) if job.ref or signature else None
+    target = (
+        resolve_reference(job.ref, signature, job.input)
+        if job.ref or signature
+        else None
+    )
     if target and Path(target).is_file():
         # Admission discloses an explicit --ref, not a library's FASTA.
         refuse_unapproved_online_only_reference(target)

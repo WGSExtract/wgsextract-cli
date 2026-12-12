@@ -79,7 +79,7 @@ def _long_read_reference(job: RealignJob, target: str | None) -> str | None:
     before fingerprinting or aligning to an online-only one."""
     if target and Path(target).is_file():
         return target
-    resolved = resolve_reference(job.ref, calculate_bam_md5(job.input, None))
+    resolved = resolve_reference(job.ref, calculate_bam_md5(job.input, None), job.input)
     if not resolved or not Path(resolved).is_file():
         return None
     refuse_unapproved_online_only_reference(resolved)
