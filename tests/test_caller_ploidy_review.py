@@ -25,7 +25,6 @@ from tests.test_deepvariant import linux_x86 as linux_x86
 from tests.test_gatk_scatter import gatk as gatk
 from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli import api
-from wgsextract_cli.api import CallSmallParams
 from wgsextract_cli.commands.vcf.caller_ploidy import PloidyInterval, write_intervals
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
 from wgsextract_cli.core.utils import WGSExtractError, run_command
@@ -77,13 +76,13 @@ def test_sex_par_alias_y_exclusion_and_mitochondrial_calls(
     common = {"input": sample.bam, "ref": sample.ref, "outdir": out, "threads": 1}
     if caller == "gatk":
         request.getfixturevalue("gatk")
-        result = api.call.small(CallSmallParams(caller="gatk", **common))
+        result = api.call.small(api.CallSmallParams(caller="gatk", **common))
     elif caller == "clair3":
         request.getfixturevalue("linux_x86")
         request.getfixturevalue("fake_clair3")
         model = make_model(sex_par.root, "custom")
         result = api.call.small(
-            CallSmallParams(
+            api.CallSmallParams(
                 caller="clair3",
                 **common,
                 model=str(model),
@@ -93,7 +92,7 @@ def test_sex_par_alias_y_exclusion_and_mitochondrial_calls(
     else:
         request.getfixturevalue("dv")
         result = api.call.small(
-            CallSmallParams(caller="deepvariant", **common, model_type="WGS")
+            api.CallSmallParams(caller="deepvariant", **common, model_type="WGS")
         )
     assert result.status == "ok", result.error
     calls = {
@@ -119,7 +118,7 @@ def test_custom_open_bound_is_split_at_its_finite_end(sex_par, request):
     run_wgsextract("sample", "set", "--input", str(sex_par.bam), "--sex", "Male")
     out = sex_par.root / "open-bound"
     api.call.small(
-        CallSmallParams(
+        api.CallSmallParams(
             caller="gatk", input=sex_par.bam, ref=sex_par.ref, outdir=out, threads=1
         )
     )
@@ -136,7 +135,7 @@ def test_installed_neutral_autosomal_table_does_not_infer_sex(sex_par, request):
     )
     out = sex_par.root / "neutral"
     result = api.call.small(
-        CallSmallParams(
+        api.CallSmallParams(
             caller="gatk",
             input=sex_par.bam,
             ref=sex_par.ref,
@@ -225,7 +224,7 @@ def test_whole_reference_clair3_ploidy_does_not_add_alt_or_decoy_calls(
     model = make_model(sex_par.root, "custom")
     out = sex_par.root / "no-decoys"
     api.call.small(
-        CallSmallParams(
+        api.CallSmallParams(
             caller="clair3", input=bam, ref=ref, outdir=out, model=str(model), threads=1
         )
     )
@@ -254,7 +253,7 @@ def test_whole_genome_cram30_ploidy_preserves_direct_gatk_input(sex_par, request
     run_wgsextract("sample", "set", "--input", str(cram), "--sex", "Male")
     out = sex_par.root / "direct-cram"
     result = api.call.small(
-        CallSmallParams(
+        api.CallSmallParams(
             caller="gatk", input=cram, ref=sex_par.ref, outdir=out, threads=1
         )
     )

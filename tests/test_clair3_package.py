@@ -11,7 +11,6 @@ import pytest
 from tests.fake_tool_launchers import python_tool
 from tests.htslib_helpers import run_wgsextract, vcf_calls
 from wgsextract_cli import api
-from wgsextract_cli.api import CallSmallParams
 from wgsextract_cli.core.dependencies import clear_tool_caches
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -57,7 +56,7 @@ os.execve({str(LAUNCHER)!r}, [{str(LAUNCHER)!r}, *sys.argv[1:]],
     run_wgsextract("sample", "set", "--input", str(reads), "--sex", sex)
     output = tmp_path / "calls"
     result = api.call.small(
-        CallSmallParams(
+        api.CallSmallParams(
             caller="clair3",
             input=reads,
             ref=work / "hg38.fa",

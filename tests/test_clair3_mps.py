@@ -20,7 +20,6 @@ from tests.test_clair3 import clair3_gpu as clair3_gpu
 from tests.test_clair3 import fake_clair3 as fake_clair3
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
-from wgsextract_cli.api import CallSmallParams
 from wgsextract_cli.cli.parser import build_parser, parse_args
 from wgsextract_cli.commands.vcf import clair3
 from wgsextract_cli.core.dependencies import clear_tool_caches
@@ -143,7 +142,7 @@ def test_1101_mps_refuses_before_work_when_device_or_patch_missing(
         )
     out = tmp_path / "not-created"
     result = api.call.small(
-        CallSmallParams(
+        api.CallSmallParams(
             caller="clair3",
             input=reads.bam,
             ref=reads.ref,
@@ -179,7 +178,7 @@ def test_1877_mps_uses_bundled_model_from_its_own_environment(
     reads = snp_sample(tmp_path, DORADO_RG)
     out = tmp_path / "mps-calls"
     result = api.call.small(
-        CallSmallParams(
+        api.CallSmallParams(
             caller="clair3",
             input=reads.bam,
             ref=reads.ref,
@@ -243,7 +242,7 @@ def test_1106_mps_sex_partitions_handle_haploid_and_excluded_intervals(
     model = make_model(sex_par.root, "custom")
     out = sex_par.root / "mps-sex-calls"
     result = api.call.small(
-        CallSmallParams(
+        api.CallSmallParams(
             caller="clair3",
             input=sample.bam,
             ref=sample.ref,
@@ -275,7 +274,7 @@ def test_1106_mps_sex_partitions_handle_haploid_and_excluded_intervals(
 def test_1106_cuda_still_rejects_haploid_sex_partitions(sex_par, clair3_gpu):
     run_wgsextract("sample", "set", "--input", str(sex_par.bam), "--sex", "Male")
     result = api.call.small(
-        CallSmallParams(
+        api.CallSmallParams(
             caller="clair3",
             input=sex_par.bam,
             ref=sex_par.ref,
@@ -320,7 +319,7 @@ else:
     python_tool(mps_clair3.tool.parent, "run_clair3.sh", 'print("Clair3 v2.0.4")')
     clear_tool_caches()
     result = api.call.small(
-        CallSmallParams(
+        api.CallSmallParams(
             caller="clair3",
             input=reads.cram,
             ref=reads.ref,

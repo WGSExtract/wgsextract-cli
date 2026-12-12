@@ -34,7 +34,6 @@ from tests.test_parabricks import gpu as gpu
 from tests.test_parabricks import parabricks_x86 as parabricks_x86
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
-from wgsextract_cli.api import CallSmallParams
 from wgsextract_cli.commands.vcf.caller_ploidy import PloidyInterval
 from wgsextract_cli.commands.vcf.reference_evidence import clip_gvcf, publish_gvcf
 from wgsextract_cli.core.dependencies import clear_tool_caches
@@ -139,13 +138,13 @@ def call(sample, caller, request, sex, region=None, **extra):
         **extra,
     }
     if caller == "gatk":
-        return api.call.small(CallSmallParams(caller="gatk", **common), check=False)
+        return api.call.small(api.CallSmallParams(caller="gatk", **common), check=False)
     request.getfixturevalue("fake_clair3")
     model = sample.root / "custom"
     if not model.exists():
         make_model(sample.root, "custom")
     return api.call.small(
-        CallSmallParams(caller="clair3", **common, model=str(model)), check=False
+        api.CallSmallParams(caller="clair3", **common, model=str(model)), check=False
     )
 
 
@@ -389,7 +388,7 @@ def test_1125_failed_partition_pipeline_preserves_previous_indexed_calls(
 ):
     run_wgsextract("sample", "set", "--input", str(sample.bam), "--sex", "Male")
     out = sample.root / "calls"
-    params = CallSmallParams(caller="gatk",
+    params = api.CallSmallParams(caller="gatk",
         input=sample.bam, ref=sample.ref, outdir=out, threads=1,
         region="chr20:500-1500,chrX:9000-11000",
         reference_evidence="gvcf" if evidence else "none",

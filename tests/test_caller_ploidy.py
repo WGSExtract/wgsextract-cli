@@ -27,7 +27,6 @@ from tests.test_deepvariant import mac_native as mac_native
 from tests.test_gatk_scatter import gatk as gatk
 from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli import api
-from wgsextract_cli.api import CallSmallParams
 from wgsextract_cli.core.constants import REFERENCE_MODELS
 from wgsextract_cli.core.ref_library.assets import sequence_signature
 
@@ -112,7 +111,7 @@ def test_1346_clair3_uses_the_validated_build_of_unindexed_gzip(
     out = sex_par.root / "gzip-calls"
 
     api.call.small(
-        CallSmallParams(
+        api.CallSmallParams(
             caller="clair3",
             input=Path(bam),
             ref=ref,
@@ -151,20 +150,20 @@ def test_sex_par_850_caller_genotypes_preserve_par_and_autosomes(
     }
     if caller == "gatk":
         request.getfixturevalue("gatk")
-        result = api.call.small(CallSmallParams(caller="gatk", **common))
+        result = api.call.small(api.CallSmallParams(caller="gatk", **common))
     elif caller == "clair3":
         request.getfixturevalue("linux_x86")
         request.getfixturevalue("fake_clair3")
         model = make_model(sex_par.root, "custom")
         result = api.call.small(
-            CallSmallParams(caller="clair3", **common, model=str(model))
+            api.CallSmallParams(caller="clair3", **common, model=str(model))
         )
     else:
         fake = request.getfixturevalue("dv")
         if bounded:
             common["region"] = str(common["region"]).replace(",", " ")
         result = api.call.small(
-            CallSmallParams(caller="deepvariant", **common, model_type="WGS")
+            api.CallSmallParams(caller="deepvariant", **common, model_type="WGS")
         )
         plans = fake.deepvariant.runs("run_deepvariant")
         if sex == "Male":
@@ -198,7 +197,7 @@ def test_sex_par_850_gpu_gatk_refuses_unsupported_haploid_policy(
     monkeypatch.setattr(platform, "machine", lambda: architecture)
     run_wgsextract("sample", "set", "--input", str(sex_par.bam), "--sex", "Male")
     result = api.call.small(
-        CallSmallParams(
+        api.CallSmallParams(
             caller="gatk",
             input=sex_par.bam,
             ref=sex_par.ref,
@@ -222,7 +221,7 @@ def test_1136_native_deepvariant_refusal_explains_upgrade(sex_par, request, vers
     native.deepvariant.set_native_version(version)
     run_wgsextract("sample", "set", "--input", str(sex_par.bam), "--sex", "Male")
     result = api.call.small(
-        CallSmallParams(
+        api.CallSmallParams(
             caller="deepvariant",
             input=sex_par.bam,
             ref=sex_par.ref,
@@ -248,7 +247,7 @@ def test_1103_native_policy_reaches_reference_and_calling_stages(sex_par, reques
     native.deepvariant.set_native_version("0.4.0")
     run_wgsextract("sample", "set", "--input", str(sex_par.bam), "--sex", "Male")
     result = api.call.small(
-        CallSmallParams(
+        api.CallSmallParams(
             caller="deepvariant",
             input=sex_par.bam,
             ref=sex_par.ref,
@@ -299,15 +298,19 @@ def test_sex_par_850_single_sex_custom_table_is_not_silently_diploid(
         if architecture == "aarch64":
             monkeypatch.setattr(sys, "platform", "linux")
         monkeypatch.setattr(platform, "machine", lambda: architecture)
-        result = api.call.small(CallSmallParams(caller="gatk", **common), check=False)
+        result = api.call.small(
+            api.CallSmallParams(caller="gatk", **common), check=False
+        )
     elif caller == "clair3":
         request.getfixturevalue("linux_x86")
         request.getfixturevalue("fake_clair3")
-        result = api.call.small(CallSmallParams(caller="clair3", **common), check=False)
+        result = api.call.small(
+            api.CallSmallParams(caller="clair3", **common), check=False
+        )
     else:
         request.getfixturevalue("dv")
         result = api.call.small(
-            CallSmallParams(caller="deepvariant", **common, model_type="WGS"),
+            api.CallSmallParams(caller="deepvariant", **common, model_type="WGS"),
             check=False,
         )
     assert result.status == "failed"
@@ -323,7 +326,7 @@ def test_sex_par_850_dry_run_cannot_rewrite_an_interrupted_runs_policy(
     fake = request.getfixturevalue("dv")
     run_wgsextract("sample", "set", "--input", str(sex_par.bam), "--sex", "Male")
     fake.deepvariant.fail("call_variants")
-    params = CallSmallParams(
+    params = api.CallSmallParams(
         caller="deepvariant",
         input=sex_par.bam,
         ref=sex_par.ref,
@@ -369,18 +372,21 @@ def test_1334_t2t_chrx_is_refused_rather_than_given_grch38_pars(
     }
     if caller == "gatk":
         request.getfixturevalue("gatk")
-        result = api.call.small(CallSmallParams(caller="gatk", **common), check=False)
+        result = api.call.small(
+            api.CallSmallParams(caller="gatk", **common), check=False
+        )
     elif caller == "clair3":
         request.getfixturevalue("linux_x86")
         request.getfixturevalue("fake_clair3")
         model = make_model(tmp_path, "custom")
         result = api.call.small(
-            CallSmallParams(caller="clair3", **common, model=str(model)), check=False
+            api.CallSmallParams(caller="clair3", **common, model=str(model)),
+            check=False,
         )
     else:
         request.getfixturevalue("dv")
         result = api.call.small(
-            CallSmallParams(caller="deepvariant", **common, model_type="WGS"),
+            api.CallSmallParams(caller="deepvariant", **common, model_type="WGS"),
             check=False,
         )
     assert result.status == "failed"
