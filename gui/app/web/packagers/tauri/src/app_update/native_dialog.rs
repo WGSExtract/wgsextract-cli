@@ -1,4 +1,4 @@
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_updater::UpdaterExt;
 
@@ -6,7 +6,7 @@ use crate::{native_strings::NativeStrings, update_e2e_overlay};
 
 use super::{
     blocking, env_flag, install_and_stop_backend, require_update_network, update_before_exit_hook,
-    update_rights, write_update_status, UpdateRights, AUTO_ACCEPT_UPDATE_ENV,
+    update_rights, write_update_status, UpdateInFlight, UpdateRights, AUTO_ACCEPT_UPDATE_ENV,
 };
 
 /// Tells the web UI what File > Check for Updates found, so the app version turns red (or back) without a second check.
@@ -29,7 +29,11 @@ pub(crate) fn gfc_update_check_from_menu<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
 ) -> Result<(), String> {
     require_update_network(&app)?;
+    let Some(in_flight) = app.state::<UpdateInFlight>().try_acquire() else {
+        return Ok(());
+    };
     tauri::async_runtime::spawn(async move {
+        let _in_flight = in_flight;
         let strings = NativeStrings::for_app(&app);
         let current_version = app.package_info().version.to_string();
         write_update_status("checking");

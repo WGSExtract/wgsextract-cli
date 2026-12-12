@@ -1,21 +1,10 @@
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
-import { request } from "./operations.ts";
 import { conversions } from "./convert.ts";
 import { hirisplexOp } from "./hirisplex-s.ts";
-import type { YResultJob } from "../sample-sex.ts";
 import { isStringArray } from "../json.ts";
+import { readSavedResults, type SavedResult, type SavedResultSummary } from "./saved-results-fetch.ts";
 
-type Summary = { id: string; op: string; status: string };
-export type SavedResult = Summary &
-  YResultJob & {
-    finished?: string;
-    recipe_selector?: string;
-    result?: {
-      metrics?: Record<string, unknown>;
-      details?: Record<string, unknown>;
-      outputs?: { path: string; role?: string; label?: string; size_bytes?: number | null }[];
-    };
-  };
+export type { SavedResult };
 
 const ops = new Set([
   ...conversions.map(({ op }) => op),
@@ -26,29 +15,12 @@ const ops = new Set([
   "consensus/dfasta",
 ]);
 
-export function resultRevision(jobs: readonly Summary[]) {
+export function resultRevision(jobs: readonly SavedResultSummary[]) {
   return jobs
     .filter(({ op, status }) => (ops.has(op) || op === hirisplexOp) && status === "succeeded")
     .map(({ id }) => id)
     .sort()
     .join(",");
-}
-
-async function readResults(source: string, signal: AbortSignal, operations: ReadonlySet<string>) {
-  const listing = (await request(`/v1/jobs?${new URLSearchParams({ source })}`, { signal })) as
-    { jobs?: Summary[] } | undefined;
-  if (!Array.isArray(listing?.jobs)) throw new Error("Missing saved results");
-  return Promise.all(
-    listing.jobs
-      .filter(({ op, status }) => operations.has(op) && status === "succeeded")
-      .map(async ({ id, op }) => {
-        const saved = (await request(`/v1/jobs/${encodeURIComponent(id)}`, { signal })) as SavedResult | undefined;
-        if (saved?.id !== id || saved.op !== op || saved.status !== "succeeded" || !saved.result) {
-          throw new Error("Missing saved result");
-        }
-        return saved;
-      })
-  );
 }
 
 export type ResultLookup = { state: "checking" | "unavailable" } | { state: "ready"; jobs: SavedResult[] };
@@ -70,7 +42,6 @@ export function useSavedResults(
     if (!isStringArray(parsed) || !parsed.length || !enabled()) return;
     const sources = parsed;
     const controller = new AbortController();
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]);
     queries.clear();
     const update = (source: string, lookup: ResultLookup) => {
       if (!controller.signal.aborted) {
@@ -82,8 +53,9 @@ export function useSavedResults(
       async function worker() {
         while (!controller.signal.aborted && next < sources.length) {
           const source = sources[next++];
+          if (source === undefined) break;
           try {
-            update(source, { state: "ready", jobs: await readResults(source, signal, operations) });
+            update(source, { state: "ready", jobs: await readSavedResults(source, controller.signal, operations) });
           } catch {
             update(source, { state: "unavailable" });
           }

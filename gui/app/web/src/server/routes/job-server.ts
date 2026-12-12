@@ -10,6 +10,7 @@ import type { RequestHandlerContext } from "./context.js";
 import { guardedRerun, jobRerunRoute } from "./job-rerun.js";
 import { artifactRoute, browsePicker, savedArtifact } from "./tool-bridge.js";
 import { withCurrentWorkspace } from "./workspace.js";
+import { onWorkspaceMoveStart } from "../workspace-activity.js";
 
 const operation = /^\/v1\/ops\/[a-z0-9-]+(?:\/[a-z0-9-]+)*$/;
 const job = /^\/v1\/jobs\/[A-Za-z0-9-]+$/;
@@ -122,9 +123,10 @@ export async function serveJobServerBridge(
             body = JSON.stringify(offlineParameters(url.pathname, parameters));
         }
         if (controller.signal.aborted) return;
-        await withCurrentWorkspace(context, () => {
+        const isEventStream = method === "GET" && eventStream.test(url.pathname);
+        const openedEventStream = await withCurrentWorkspace<OpenedForward | undefined>(context, () => {
             const gated = usesJobAdmissionGate(method, url.pathname);
-            const run = async () => {
+            const run = async (): Promise<OpenedForward | undefined> => {
                 if (context.jobServer !== jobServer || context.setupContextChanging) throw unavailable();
                 const address = rerun ? jobServer.activeAddress() : await jobServer.address().catch(() => undefined);
                 if (controller.signal.aborted) return;
@@ -143,7 +145,7 @@ export async function serveJobServerBridge(
                         });
                     });
                 } else if (picker) {
-                    return json(response, await browsePicker(address, url.searchParams, signal));
+                    json(response, await browsePicker(address, url.searchParams, signal));
                 } else if (artifact) {
                     const target = await savedArtifact(address, url, signal);
                     await forward(request, response, method, url, target, address, undefined, signal, {
@@ -151,6 +153,13 @@ export async function serveJobServerBridge(
                     });
                 } else if (photoRead) {
                     await forwardPersonPhoto(request, response, method, `${url.pathname}${url.search}`, address, signal);
+                } else if (isEventStream) {
+                    // Validate workspace currency and open the upstream stream inside the workspace lease,
+                    // then stream events outside it so long-lived SSE connections never block workspace moves.
+                    return await openForward(request, method, url, `${url.pathname}${url.search}`, address, undefined, signal, {
+                        clientSignal: controller.signal,
+                        upstreamSignal: signal,
+                    });
                 } else {
                     const search = url.pathname === "/v1/estimate"
                         ? `?check_dependencies=1${url.searchParams.get("caller_checks") === "1" ? "&caller_checks=1" : ""}`
@@ -161,11 +170,28 @@ export async function serveJobServerBridge(
                         binaryUpload: photoUpload,
                     });
                 }
+                return undefined;
             };
             return gated
                 ? withJobSubmission(jobServer, run, { signal: controller.signal })
                 : run();
         }, request);
+        if (openedEventStream) {
+            let closingForWorkspaceMove = false;
+            const unsubscribe = onWorkspaceMoveStart(() => {
+                closingForWorkspaceMove = true;
+                openedEventStream.upstream.destroy();
+                controller.abort();
+            });
+            try {
+                await sendOpenedForward(openedEventStream, response);
+            } catch (error) {
+                if (!closingForWorkspaceMove) throw error;
+                if (response.headersSent && !response.writableEnded) response.end();
+            } finally {
+                unsubscribe();
+            }
+        }
     } finally {
         response.removeListener("close", disconnect);
     }
@@ -280,11 +306,19 @@ export async function forwardPersonPhoto(
     await sendOpenedPersonPhoto(photo, response, signal);
 }
 
-async function forward(
-    request: IncomingMessage, response: ServerResponse, method: string, url: URL, target: string,
+interface OpenedForward {
+    upstream: IncomingMessage;
+    status: number;
+    contentType: string;
+    signal: AbortSignal;
+    clientSignal: AbortSignal;
+}
+
+async function openForward(
+    request: IncomingMessage, method: string, url: URL, target: string,
     address: JobServerAddress, body: string | Buffer | undefined, signal: AbortSignal,
     delivery: { clientSignal: AbortSignal; upstreamSignal: AbortSignal | undefined; binaryUpload?: boolean },
-) {
+): Promise<OpenedForward | undefined> {
     const headers: Record<string, string> = {};
     const { clientSignal, upstreamSignal, binaryUpload = false } = delivery;
     if (binaryUpload) {
@@ -310,10 +344,10 @@ async function forward(
             if (clientSignal.aborted) return undefined;
             throw unavailable(502);
         });
-    if (!upstream) return;
+    if (!upstream) return undefined;
     if (clientSignal.aborted) {
         upstream.destroy();
-        return;
+        return undefined;
     }
     if (signal.aborted) {
         upstream.destroy();
@@ -325,10 +359,36 @@ async function forward(
         upstream.destroy();
         throw unavailable(502);
     }
-    // Never pass through headers such as Set-Cookie, Location, CORS or credentials.
-    response.writeHead(status, { "content-type": contentType, "cache-control": "no-store" });
-    response.flushHeaders();
-    await pipeline(upstream, response, { signal });
+    return { upstream, status, contentType, signal, clientSignal };
+}
+
+async function sendOpenedForward(opened: OpenedForward, response: ServerResponse) {
+    if (opened.clientSignal.aborted || response.destroyed) {
+        opened.upstream.destroy();
+        return;
+    }
+    if (opened.signal.aborted) {
+        opened.upstream.destroy();
+        throw unavailable(502);
+    }
+    try {
+        // Never pass through headers such as Set-Cookie, Location, CORS or credentials.
+        response.writeHead(opened.status, { "content-type": opened.contentType, "cache-control": "no-store" });
+        response.flushHeaders();
+        await pipeline(opened.upstream, response, { signal: opened.signal });
+    } catch (error) {
+        opened.upstream.destroy();
+        throw error;
+    }
+}
+
+async function forward(
+    request: IncomingMessage, response: ServerResponse, method: string, url: URL, target: string,
+    address: JobServerAddress, body: string | Buffer | undefined, signal: AbortSignal,
+    delivery: { clientSignal: AbortSignal; upstreamSignal: AbortSignal | undefined; binaryUpload?: boolean },
+) {
+    const opened = await openForward(request, method, url, target, address, body, signal, delivery);
+    if (opened) await sendOpenedForward(opened, response);
 }
 
 function unavailable(status = 503) {

@@ -152,3 +152,41 @@ test("#2603: pickPath offers scoped browser browsing or manual entry without a n
   assert.deepEqual(await pickPath({ kind: "file" }), { kind: "file", picker: "browse" });
   assert.deepEqual(await pickPath({ kind: "folder", manualOnly: true }), { kind: "directory", picker: "manual" });
 });
+
+test("#2648: native picker request uses node:http without undici fetch and aborts cleanly on signal", async () => {
+  let seenRequest;
+  let serverClosed;
+  const requestReceived = new Promise((resolve) => {
+    seenRequest = resolve;
+  });
+  const serverRequestClosed = new Promise((resolve) => {
+    serverClosed = resolve;
+  });
+  const server = createServer((request) => {
+    seenRequest();
+    request.once("close", serverClosed);
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = () => {
+    throw new Error("runTauriNativePicker must not use undici fetch() with its 5-minute headersTimeout");
+  };
+  try {
+    const controller = new AbortController();
+    const pending = pickPath({
+      kind: "file",
+      title: "Choose file",
+      nativePicker: { port: address.port, token: "picker-token" },
+      signal: controller.signal,
+    });
+    await requestReceived;
+    controller.abort(new Error("client disconnected"));
+    await assert.rejects(() => pending, /client disconnected|aborted/i);
+    await serverRequestClosed;
+  } finally {
+    globalThis.fetch = originalFetch;
+    server.closeAllConnections();
+    await new Promise((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+  }
+});

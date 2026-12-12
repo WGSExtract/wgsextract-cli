@@ -8,6 +8,15 @@ import { applicationSupportDirectory, defaultAppDataName } from "./paths.js";
 type Activity = "use" | "move";
 const lease = new AsyncLocalStorage<{ kind: Activity; active: boolean }>();
 const markerName = /^(use|move)-([1-9]\d*)-[a-f0-9-]+$/;
+const workspaceMoveStartListeners = new Set<() => void>();
+
+/** Runs `listener` when a workspace move acquires its exclusive move lock, so long-lived streams can close cleanly. */
+export function onWorkspaceMoveStart(listener: () => void): () => void {
+    workspaceMoveStartListeners.add(listener);
+    return () => {
+        workspaceMoveStartListeners.delete(listener);
+    };
+}
 
 // Shared with Python, independent of the bundle and outside everything it moves.
 export function workspaceActivityDirectory(): string {
@@ -84,6 +93,15 @@ async function withActivity<T>(kind: Activity, run: () => Promise<T>): Promise<T
                 if (errnoCode(error) !== "EPERM" && errnoCode(error) !== "EACCES") throw error;
             }
             if (kind === "move" || match[1] === "move") throw busy(kind);
+        }
+        if (kind === "move") {
+            for (const listener of [...workspaceMoveStartListeners]) {
+                try {
+                    listener();
+                } catch {
+                    // Best effort: closing an observer must not abort the workspace move.
+                }
+            }
         }
         return await lease.run(entry, run);
     } finally {

@@ -232,31 +232,109 @@ export function readProgress(data: string): JobUpdate {
   return Object.fromEntries(Object.entries(entries).filter(([, entry]) => entry !== undefined));
 }
 
+function terminalJobStatus(value: unknown): TerminalJobStatus | undefined {
+  return value === "succeeded" || value === "failed" || value === "cancelled" || value === "interrupted"
+    ? value
+    : undefined;
+}
+
+export interface WatchJobOptions {
+  onStopped?: () => void;
+  baseDelayMs?: number;
+  maxDelayMs?: number;
+  maxAttempts?: number;
+}
+
 export function watchJob(
   id: string,
   update: (progress: JobUpdate) => void,
-  finished: (status: TerminalJobStatus) => void
+  finished: (status: TerminalJobStatus) => void,
+  onStoppedOrOptions?: (() => void) | WatchJobOptions
 ) {
-  const stop = watchServerEvents(
-    `/v1/jobs/${encodeURIComponent(id)}/events`,
+  const options: WatchJobOptions =
+    typeof onStoppedOrOptions === "function" ? { onStopped: onStoppedOrOptions } : (onStoppedOrOptions ?? {});
+  const jobPath: `/v1/${string}` = `/v1/jobs/${encodeURIComponent(id)}`;
+  const reconcileScope = new AbortController();
+  let done = false;
+  let reconciling = false;
+  let pendingStopIfUnresolved = false;
+  let stopEvents: () => void = () => {};
+
+  const teardown = () => {
+    done = true;
+    reconcileScope.abort();
+    stopEvents();
+  };
+
+  const finish = (status: TerminalJobStatus) => {
+    if (done) return;
+    teardown();
+    finished(status);
+  };
+
+  const cleanup = () => {
+    if (done) return;
+    teardown();
+    options.onStopped?.();
+  };
+
+  async function reconcile(stopIfUnresolved: boolean) {
+    if (done) return;
+    if (stopIfUnresolved) pendingStopIfUnresolved = true;
+    if (reconciling) return;
+    reconciling = true;
+    try {
+      const response = await desktopFetch(jobPath, { signal: reconcileScope.signal });
+      if (done) return;
+      if (response.ok) {
+        const value: unknown = await response.json().catch(() => undefined);
+        const status = isRecord(value) ? terminalJobStatus(value.status) : undefined;
+        if (status) {
+          finish(status);
+          return;
+        }
+        if (pendingStopIfUnresolved) cleanup();
+      } else {
+        await response.body?.cancel();
+        if (response.status < 500 || pendingStopIfUnresolved) {
+          cleanup();
+        }
+      }
+    } catch {
+      if (!done && pendingStopIfUnresolved) cleanup();
+    } finally {
+      reconciling = false;
+    }
+  }
+
+  stopEvents = watchServerEvents(
+    `${jobPath}/events`,
     (event, data) => {
       try {
         if (event === "progress") update(readProgress(data));
         if (event === "status") {
           const value: unknown = JSON.parse(data);
-          const status = isRecord(value) ? value.status : undefined;
-          if (status === "succeeded" || status === "failed" || status === "cancelled" || status === "interrupted") {
-            stop();
-            finished(status);
-          }
+          const status = isRecord(value) ? terminalJobStatus(value.status) : undefined;
+          if (status) finish(status);
         }
       } catch (error) {
         if (!(error instanceof SyntaxError)) throw error;
       }
     },
-    () => update({})
+    () => {
+      update({});
+      void reconcile(false);
+    },
+    {
+      baseDelayMs: options.baseDelayMs,
+      maxDelayMs: options.maxDelayMs,
+      maxAttempts: options.maxAttempts,
+      onStop: () => {
+        void reconcile(true);
+      },
+    }
   );
-  return stop;
+  return teardown;
 }
 
 export function initials(name: string) {

@@ -14,7 +14,7 @@ import { canUseNextUI, savedAppUI } from "../ui-preference.js";
 import { usersWorkspaceFor, usersWorkspaceLocationInfo } from "../users-workspace.js";
 import { browserPathOptions, selectedBrowsePath, typedPickerPath } from "./browser-path-picker.js";
 import type { PostRoutes, RequestHandlerContext } from "./context.js";
-import { jsonRoute } from "./json.js";
+import { jsonRoute, readBody } from "./json.js";
 import { assertCurrentWorkspace, withCurrentWorkspace } from "./workspace.js";
 
 type ManifestResponse = Record<string, unknown> & { appVersion?: string; appVersionDev?: boolean; autoRunSetup?: boolean };
@@ -26,47 +26,64 @@ export function bundleRoutes(context: RequestHandlerContext): PostRoutes {
     // Record how the server accepted the pick, independently of any later load request.
     const pickedBundlePaths = new Map<string, BundlePick>();
     return {
-        "/api/path/pick": jsonRoute(context, async (body, request) => {
-            const kind = normalizePathPickerKind(body.kind);
-            const newRoot = body.newRoot === true && kind === "directory";
-            const options = browserPathOptions(context, request, newRoot);
-            const defaultPath = typeof body.defaultPath === "string" ? resolveNextLocalPath(body.defaultPath) : body.defaultPath;
-            let bundlePick: BundlePick = { mode: "native" };
-            const result = body.selection === undefined
-                ? await pickPath({ kind, title: body.title, defaultPath, multiple: body.multiple, bundleRoot: context.bundleRoot, ...options })
-                : await withCurrentWorkspace(context, async () => {
-                    const picker = browserPicker(options);
-                    if (!picker) throw new HttpError(400, "Use the native picker for this request.");
-                    const selections = Array.isArray(body.selection) ? body.selection : [body.selection];
-                    if (!selections.length || selections.length > 100 ||
-                        (selections.length > 1 && (kind !== "file" || body.multiple !== true))) {
-                        throw new HttpError(400, "Invalid number of picker selections.");
-                    }
-                    const paths: string[] = [];
-                    for (const selection of selections) {
-                        if (picker === "manual") {
-                            const typed = requiredString({ selection }, "selection");
-                            paths.push(await typedPickerPath(typed, kind));
-                            bundlePick = { mode: "manual", selection: typed };
-                        } else {
-                            paths.push(await selectedBrowsePath(context, selection, kind));
-                            bundlePick = { mode: "scoped", selection };
+        "/api/path/pick": async (request, response) => {
+            const body = await readBody(request, context);
+            const controller = new AbortController();
+            const abort = () => {
+                if (!response.writableFinished) controller.abort();
+            };
+            response.once("close", abort);
+            if (response.destroyed) abort();
+            try {
+                const kind = normalizePathPickerKind(body.kind);
+                const newRoot = body.newRoot === true && kind === "directory";
+                const options = browserPathOptions(context, request, newRoot);
+                const defaultPath = typeof body.defaultPath === "string" ? resolveNextLocalPath(body.defaultPath) : body.defaultPath;
+                let bundlePick: BundlePick = { mode: "native" };
+                const result = body.selection === undefined
+                    ? await pickPath({ kind, title: body.title, defaultPath, multiple: body.multiple, bundleRoot: context.bundleRoot, signal: controller.signal, ...options })
+                    : await withCurrentWorkspace(context, async () => {
+                        const picker = browserPicker(options);
+                        if (!picker) throw new HttpError(400, "Use the native picker for this request.");
+                        const selections = Array.isArray(body.selection) ? body.selection : [body.selection];
+                        if (!selections.length || selections.length > 100 ||
+                            (selections.length > 1 && (kind !== "file" || body.multiple !== true))) {
+                            throw new HttpError(400, "Invalid number of picker selections.");
                         }
-                    }
-                    const selected = paths.join("\n");
-                    if (kind === "bundle" && !isBundleFile(selected, bundlePick.mode)) throw new HttpError(400, "Choose a bundle manifest or archive.");
-                    return { kind, path: selected, cancelled: false as const, ...(body.multiple === true ? { paths } : {}) };
-                }, request);
-            if ("picker" in result || result.cancelled) return result;
-            if (newRoot) return { ...result, canonicalPath: await canonicalAllowedFolder(result.path) };
-            if ((bundlePick.mode === "native" && result.kind === "directory") || (result.kind === "bundle" && isBundleFile(result.path, bundlePick.mode))) {
-                pickedBundlePaths.set(result.path, bundlePick);
-                for (const stale of [...pickedBundlePaths.keys()].slice(0, -maxRememberedPicks)) {
-                    pickedBundlePaths.delete(stale);
+                        const paths: string[] = [];
+                        for (const selection of selections) {
+                            if (picker === "manual") {
+                                const typed = requiredString({ selection }, "selection");
+                                paths.push(await typedPickerPath(typed, kind));
+                                bundlePick = { mode: "manual", selection: typed };
+                            } else {
+                                paths.push(await selectedBrowsePath(context, selection, kind));
+                                bundlePick = { mode: "scoped", selection };
+                            }
+                        }
+                        const selected = paths.join("\n");
+                        if (kind === "bundle" && !isBundleFile(selected, bundlePick.mode)) throw new HttpError(400, "Choose a bundle manifest or archive.");
+                        return { kind, path: selected, cancelled: false as const, ...(body.multiple === true ? { paths } : {}) };
+                    }, request);
+                if ("picker" in result || result.cancelled) {
+                    json(response, result);
+                    return;
                 }
+                if (newRoot) {
+                    json(response, { ...result, canonicalPath: await canonicalAllowedFolder(result.path) });
+                    return;
+                }
+                if ((bundlePick.mode === "native" && result.kind === "directory") || (result.kind === "bundle" && isBundleFile(result.path, bundlePick.mode))) {
+                    pickedBundlePaths.set(result.path, bundlePick);
+                    for (const stale of [...pickedBundlePaths.keys()].slice(0, -maxRememberedPicks)) {
+                        pickedBundlePaths.delete(stale);
+                    }
+                }
+                json(response, result);
+            } finally {
+                response.off("close", abort);
             }
-            return result;
-        }),
+        },
         "/api/bundle/load": jsonRoute(context, async (body) => {
             const requested = requiredString(body, "path");
             const pick = pickedBundlePaths.get(requested);

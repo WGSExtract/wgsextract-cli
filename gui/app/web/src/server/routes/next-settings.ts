@@ -397,12 +397,40 @@ export function nextSettingsRoutes(
             const server = captured.jobServer;
             const config = await loadConfigAtPath(nextControl, target, settingTables);
             if (removalsChanged && server && usesWorkspaceConfig(path, captured.bundleRoot)) {
-                const active = server.activeAddress();
                 const desired = config.values.allow_removals === true;
-                if (active && (active.destructiveAllowed === true) === desired) {
-                    removalsNeedingRestart.delete(server);
-                } else {
+                const active = server.activeAddress();
+                if (active) {
+                    if ((active.destructiveAllowed === true) === desired) {
+                        removalsNeedingRestart.delete(server);
+                    } else {
+                        removalsNeedingRestart.add(server);
+                    }
+                } else if (rootsRestartFailed.has(server)) {
+                    // A prior stop/restart failed; preserve the restart warning until recovery succeeds.
                     removalsNeedingRestart.add(server);
+                } else {
+                    // No job server is running: stop any stale in-flight startup so the next launch
+                    // reads the updated config.toml directly without a false restart warning.
+                    await withJobServerRestart(server, async () => {
+                        const nowActive = server.activeAddress();
+                        if (nowActive) {
+                            if ((nowActive.destructiveAllowed === true) === desired) {
+                                removalsNeedingRestart.delete(server);
+                            } else {
+                                removalsNeedingRestart.add(server);
+                            }
+                            return;
+                        }
+                        if (typeof server.stop === "function") {
+                            try {
+                                await server.stop();
+                            } catch {
+                                removalsNeedingRestart.add(server);
+                                return;
+                            }
+                        }
+                        removalsNeedingRestart.delete(server);
+                    });
                 }
             }
             return {

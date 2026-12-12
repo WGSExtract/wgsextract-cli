@@ -343,17 +343,22 @@
 
   function watchLibraryJob(id: string) {
     if (scope.signal.aborted || refreshedFor.has(id) || libraryJobWatchers.has(id)) return;
-    libraryJobWatchers.set(
+    let stopped = false;
+    let handle: (() => void) | undefined;
+    const remove = () => {
+      stopped = true;
+      if (libraryJobWatchers.get(id) === handle) libraryJobWatchers.delete(id);
+    };
+    handle = watchJob(
       id,
-      watchJob(
-        id,
-        () => {},
-        (status) => {
-          libraryJobWatchers.delete(id);
-          if (status === "succeeded") refreshAfterConversion(id);
-        }
-      )
+      () => {},
+      (status) => {
+        remove();
+        if (status === "succeeded") refreshAfterConversion(id);
+      },
+      remove
     );
+    if (!stopped) libraryJobWatchers.set(id, handle);
   }
 
   function saveTheme(next: Theme) {
@@ -461,17 +466,32 @@
         }
       }
       for (const id of remote ? [] : jobs) {
-        if (!watchers.has(id))
-          watchers.set(
+        if (!watchers.has(id)) {
+          let stopped = false;
+          let handle: (() => void) | undefined;
+          const remove = () => {
+            stopped = true;
+            if (watchers.get(id) === handle) {
+              watchers.delete(id);
+              delete progress[id];
+            }
+          };
+          handle = watchJob(
             id,
-            watchJob(
-              id,
-              (update) => {
-                progress[id] = update;
-              },
-              () => void load(false)
-            )
+            (update) => {
+              progress[id] = update;
+            },
+            () => {
+              remove();
+              void load(false);
+            },
+            () => {
+              remove();
+              void load(false);
+            }
           );
+          if (!stopped) watchers.set(id, handle);
+        }
       }
       return library;
     } catch (reason) {
