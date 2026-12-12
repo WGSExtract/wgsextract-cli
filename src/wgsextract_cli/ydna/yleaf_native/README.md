@@ -8,7 +8,7 @@ Derived from [Yleaf](https://github.com/genid/Yleaf) v4.1.6 (GPL-3.0-or-later).
 ## Interface and behavior
 
 `analysis.analyze()` accepts single-sample VCF/BCF, indexed BAM or CRAM, a build
-(`hg19`, `hg38`, `t2t`), tree (`yfull`, `yfull_v10`, `ftdna`, `isogg`) and
+(`hg19`, `hg38`, `t2t`), tree (`yfull`, `ftdna`, `isogg`) and
 optional reference FASTA. The CLI exposes the same settings through
 `lineage y`. Align FASTQ with `wgsextract reads align` first; the old
 `--yleaf-path` and `--extra-args` are replaced by native typed flags.
@@ -83,7 +83,6 @@ SHA-256. The config.toml setting `y_tree` picks the default tree.
 | `--tree` | Tree | Version | Markers from |
 |---|---|---|---|
 | `yfull` (default) | YFull YTree, CC-BY-4.0; YBrowse positions, CC-BY-SA (version not stated) | see `trees.json` | data modules built by `scripts/build_yfull_tree.py` |
-| `yfull_v10` | YFull YTree, CC-BY-4.0 | 10.01.0 (2022-02-25) | Yleaf v4.1.6 data |
 | `ftdna` | FamilyTreeDNA Y-DNA tree; no licence published | 2026-03-26 | Yleaf v4.1.6 data |
 | `isogg` | ISOGG Y-DNA tree; "All Rights Reserved" | 2020-07 SNP table, 2023-08 index | Yleaf v4.1.6 data |
 
@@ -226,7 +225,7 @@ tree = "trees/mytree.json"    # relative to config.toml's folder
 positions.hg38 = "trees/mytree_hg38.txt"
 positions.hg19 = {url = "https://example.org/mytree_hg19.txt", sha256 = "<64 hex digits>"}
 positions_ancient.hg38 = "trees/mytree_hg38_ancient.txt"  # optional
-qc = "none"                   # or yfull, yfull_v10, ftdna, isogg
+qc = "none"                   # or yfull, ftdna, isogg
 ```
 
 A file is a local path, or `{url, sha256}` for a download; a local path can

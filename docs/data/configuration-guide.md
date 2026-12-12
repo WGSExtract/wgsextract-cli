@@ -55,7 +55,7 @@ memory = "auto"   # sort memory per thread; see hardware guide
 # Optional external-tool overrides (otherwise use PATH)
 haplogrep_path = "/path/to/haplogrep3"
 haplogrep_tree = "phylotree-fu-rcrs"  # or phylotree-rcrs, mitotree-rcrs
-y_tree = "yfull"                    # or yfull_v10, ftdna, isogg, [y_trees] id
+y_tree = "yfull"                    # or ftdna, isogg, [y_trees] id
 vep_cache = "~/.vep"
 ```
 

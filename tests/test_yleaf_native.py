@@ -517,7 +517,7 @@ def test_analysis_clears_previous_result_on_failed_run(native_tables, tmp_path):
     assert not (output / "hg_prediction.hg").exists()
 
 
-@pytest.mark.parametrize("tree", ("yfull", "yfull_v10", "ftdna", "isogg"))
+@pytest.mark.parametrize("tree", ("yfull", "ftdna", "isogg"))
 def test_upstream_v416_prediction_parity(native_tables, request, monkeypatch, tree):
     """Optional live parity; no upstream package or 447 MB download required in CI."""
     checkout = request.config.getoption("--yleaf-upstream")
@@ -646,3 +646,186 @@ def test_saved_marker_table_prediction_parity(request, tmp_path):
             assert rows(Path(folder) / sample / f"{sample}.{suffix}") == rows(
                 result.parent / sample / f"{sample}.{suffix}"
             ), suffix
+
+
+def test_analyze_extra_trees_shares_extraction_and_handles_primary_na(
+    tmp_path, monkeypatch
+):
+    """Multi-tree Yleaf runs extract evidence once, match standalone calls,
+    and report a successful secondary tree when the primary tree returns NA."""
+    from wgsextract_cli.api._specs.lineage import LineageYParams
+    from wgsextract_cli.commands._lineage.ydna import run_y_haplogroup
+    from wgsextract_cli.core import execution_context
+    from wgsextract_cli.core.results import CommandResult
+
+    tree_a_json = tmp_path / "tree_a.json"
+    tree_a_json.write_text(
+        json.dumps(
+            {
+                'ROOT (Y-Chromosome "Adam")': ["R"],
+                "R": ["R1"],
+                "R1": ["R1b"],
+                "R1b": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    pos_a = tmp_path / "pos_a.txt"
+    pos_a.write_text(
+        "chrY\tM1\tR\t100\tA->G\tA\tG\n"
+        "chrY\tM2\tR1\t110\tA->G\tA\tG\n"
+        "chrY\tM3\tR1b\t120\tA->G\tA\tG\n",
+        encoding="utf-8",
+    )
+    tree_b_json = tmp_path / "tree_b.json"
+    tree_b_json.write_text(
+        json.dumps(
+            {
+                'ROOT (Y-Chromosome "Adam")': ["J"],
+                "J": ["J2"],
+                "J2": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    pos_b = tmp_path / "pos_b.txt"
+    pos_b.write_text(
+        "chrY\tM10\tJ\t200\tC->T\tC\tT\nchrY\tM11\tJ2\t210\tC->T\tC\tT\n",
+        encoding="utf-8",
+    )
+    tree_a = trees.YleafTree(
+        id="yfull",
+        name="YFull Synthetic",
+        version="1.0",
+        date="2026-01-01",
+        license="MIT",
+        source=str(tmp_path),
+        tree_file=tree_a_json,
+        positions_files={"hg38": pos_a},
+        qc=trees.QcRules(),
+        origin="test",
+        root=tmp_path,
+    )
+    tree_b = trees.YleafTree(
+        id="ftdna",
+        name="FTDNA Synthetic",
+        version="2.0",
+        date="2026-02-01",
+        license="Non-commercial",
+        source=str(tmp_path),
+        tree_file=tree_b_json,
+        positions_files={"hg38": pos_b},
+        qc=trees.QcRules(),
+        origin="test",
+        root=tmp_path,
+    )
+    vcf = tmp_path / "sample.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
+        "##contig=<ID=chrY,length=57227415>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n"
+        "chrY\t100\t.\tA\tG\t99\tPASS\t.\tGT:DP\t1/1:20\n"
+        "chrY\t110\t.\tA\tG\t99\tPASS\t.\tGT:DP\t1/1:20\n"
+        "chrY\t120\t.\tA\tG\t99\tPASS\t.\tGT:DP\t1/1:20\n"
+        "chrY\t200\t.\tC\tT\t99\tPASS\t.\tGT:DP\t1/1:20\n"
+        "chrY\t210\t.\tC\tT\t99\tPASS\t.\tGT:DP\t1/1:20\n",
+        encoding="utf-8",
+    )
+    extract_calls = 0
+    from wgsextract_cli.ydna.yleaf_native import vcf_calls as yleaf_vcf_calls
+
+    real_run_command = yleaf_vcf_calls.run_command
+
+    def counting_run_command(cmd, *args, **kwargs):
+        nonlocal extract_calls
+        if cmd and list(cmd[:3]) == ["bcftools", "view", "-h"]:
+            extract_calls += 1
+        return real_run_command(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(yleaf_vcf_calls, "run_command", counting_run_command)
+
+    # 1. Combined run vs standalone runs.
+    analysis.analyze(
+        vcf,
+        tmp_path / "combined",
+        build="hg38",
+        tree=tree_a,
+        extra_trees=[tree_b],
+        no_ref_inference=True,
+    )
+    assert extract_calls == 1
+    combined_calls = json.loads(
+        (tmp_path / "combined" / "run.json").read_text(encoding="utf-8")
+    )["tree_calls"]
+    assert [c["id"] for c in combined_calls] == ["yfull", "ftdna"]
+
+    analysis.analyze(
+        vcf, tmp_path / "solo_a", build="hg38", tree=tree_a, no_ref_inference=True
+    )
+    analysis.analyze(
+        vcf, tmp_path / "solo_b", build="hg38", tree=tree_b, no_ref_inference=True
+    )
+    solo_a = json.loads((tmp_path / "solo_a" / "run.json").read_text(encoding="utf-8"))[
+        "tree_calls"
+    ][0]
+    solo_b = json.loads((tmp_path / "solo_b" / "run.json").read_text(encoding="utf-8"))[
+        "tree_calls"
+    ][0]
+    assert combined_calls[0]["haplogroup"] == solo_a["haplogroup"] == "R1b"
+    assert combined_calls[1]["haplogroup"] == solo_b["haplogroup"] == "J2"
+    assert combined_calls[0]["qc_score"] == solo_a["qc_score"]
+    assert combined_calls[1]["qc_score"] == solo_b["qc_score"]
+
+    # 2. Primary returns NA while secondary succeeds: runner reports secondary tree.
+    vcf_b_only = tmp_path / "b_only.vcf"
+    vcf_b_only.write_text(
+        "##fileformat=VCFv4.2\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
+        "##contig=<ID=chrY,length=57227415>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n"
+        "chrY\t200\t.\tC\tT\t99\tPASS\t.\tGT:DP\t1/1:20\n"
+        "chrY\t210\t.\tC\tT\t99\tPASS\t.\tGT:DP\t1/1:20\n",
+        encoding="utf-8",
+    )
+    real_analyze = analysis.analyze
+    monkeypatch.setattr(
+        analysis,
+        "analyze",
+        lambda path, outdir, **kw: real_analyze(
+            path,
+            outdir,
+            build="hg38",
+            tree=tree_a,
+            extra_trees=[tree_b],
+            no_ref_inference=True,
+        ),
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.commands._lineage.ydna.verify_dependencies", lambda tools: None
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.commands._lineage.ydna.log_dependency_info", lambda tools: None
+    )
+    result = CommandResult(command="lineage y")
+    with execution_context.bound(result=result, json_mode=True):
+        run_y_haplogroup(
+            LineageYParams(
+                input=vcf_b_only,
+                outdir=tmp_path / "na_out",
+                build="hg38",
+                tree="yfull,ftdna",
+                no_ref_inference=True,
+            )
+        )
+    assert result.metrics["haplogroup"] == "J2"
+    assert result.metrics["haplogroup_marker"] == "M11"
+    assert result.details["tree"]["id"] == "ftdna"
+    assert result.details["tree"]["name"] == "FTDNA Synthetic"
+    assert any(
+        out.role == "haplogroup_report" and out.path.endswith("out.ftdna.hg")
+        for out in result.outputs
+    )
+    assert [c["haplogroup"] for c in result.details["tree_calls"]] == ["NA", "J2"]

@@ -53,13 +53,16 @@ def link_target(
 ) -> str:
     """Preferred normalized identifier for public tree and frequency links.
 
-    For Y-DNA results, prefer a valid terminal branch marker (e.g. ``M-leaf``)
-    over the long-form Yleaf haplogroup name, falling back to ``haplogroup``.
-    Mitochondrial results always use ``haplogroup``.
+    For Y-DNA results, prefer the first valid terminal branch marker (e.g.
+    ``M269`` from ``M269;PF6517;etc.``) over the long-form Yleaf haplogroup
+    name, falling back to ``haplogroup``. Mitochondrial results always use
+    ``haplogroup``.
     """
-    if not mitochondrial:
-        if normalized_marker := normalize_haplogroup(marker):
-            return normalized_marker
+    if not mitochondrial and isinstance(marker, str):
+        for part in marker.split(";"):
+            cleaned = normalize_haplogroup(part)
+            if cleaned and cleaned.casefold() != "etc.":
+                return cleaned
     return normalize_haplogroup(haplogroup)
 
 
@@ -85,3 +88,39 @@ def tree_links(
         ("HRAS", f"https://hras.yseq.net/?dna_type=y&hg={value}"),
         ("FTDNA", f"https://discover.familytreedna.com/y-dna/{value}/tree"),
     ]
+
+
+def tree_links_for(
+    tree_id: str, haplogroup: str, *, mitochondrial: bool = False
+) -> list[tuple[str, str]]:
+    """Public tree links matched to the specific calling tree ``tree_id``."""
+    cleaned = normalize_haplogroup(haplogroup)
+    if not cleaned:
+        return []
+    value = quote(cleaned, safe="")
+    if mitochondrial:
+        if tree_id == "mitotree-rcrs":
+            return [
+                (
+                    "FTDNA mtDNA",
+                    f"https://discover.familytreedna.com/mtdna/{value}/tree",
+                ),
+            ]
+        return [
+            ("YFull mtDNA", f"https://www.yfull.com/mtree/{value}/"),
+            ("HRAS mtDNA", f"https://hras.yseq.net/?dna_type=mt&hg={value}"),
+        ]
+    if tree_id == "ftdna":
+        return [
+            ("FTDNA", f"https://discover.familytreedna.com/y-dna/{value}/tree"),
+        ]
+    if tree_id == "isogg":
+        return [
+            ("HRAS", f"https://hras.yseq.net/?dna_type=y&hg={value}"),
+        ]
+    if tree_id == "yfull":
+        return [
+            ("YFull", f"https://www.yfull.com/tree/{value}/"),
+            ("HRAS", f"https://hras.yseq.net/?dna_type=y&hg={value}"),
+        ]
+    return tree_links(cleaned, mitochondrial=False)

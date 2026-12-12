@@ -217,6 +217,21 @@ test("#1726: a coded failure and documented warning have external help links", (
   assert.doesNotMatch(summary, /(?:href|data-diagnostic-doc)="https:\/\/example\.org|href="[^"]*error-codes\.html/);
 });
 
+test("result card public tree links convert verified lineage anchors to buttons", async () => {
+  const { renderCardDocActions } = await import("../dist/shared/docs-links.js");
+  const card = renderCardDocActions(
+    '<p><a data-lineage-link href="https://www.yfull.com/tree/M269/" target="_blank" rel="noopener noreferrer">YFull</a>'
+      + ' · <a data-lineage-link href="https://hras.yseq.net/?dna_type=y&amp;hg=M269" target="_blank" rel="noopener noreferrer">HRAS</a>'
+      + ' · <a data-lineage-link href="https://discover.familytreedna.com/mtdna/H1a%2B152/tree" target="_blank" rel="noopener noreferrer">FTDNA mtDNA</a>'
+      + ' · <a data-lineage-link href="https://example.org/evil" target="_blank" rel="noopener noreferrer">Evil</a></p>',
+    "Troubleshooting guide",
+  );
+  assert.match(card, /<button type="button" class="doc-link" data-lineage-link="https:\/\/www\.yfull\.com\/tree\/M269\/">YFull<\/button>/);
+  assert.match(card, /<button type="button" class="doc-link" data-lineage-link="https:\/\/hras\.yseq\.net\/\?dna_type=y&amp;hg=M269">HRAS<\/button>/);
+  assert.match(card, /<button type="button" class="doc-link" data-lineage-link="https:\/\/discover\.familytreedna\.com\/mtdna\/H1a%2B152\/tree">FTDNA mtDNA<\/button>/);
+  assert.doesNotMatch(card, /data-lineage-link="https:\/\/example\.org/);
+});
+
 test("the result summary lists outputs to open, warnings and metrics; the notice offers setup", () => {
   Object.assign(state, createInitialState(), { labels: {} });
   const document = parseResultDocument({

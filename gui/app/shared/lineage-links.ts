@@ -126,6 +126,7 @@ export function resultLineageLinks(
 
 const yfullPathPattern = /^\/(tree|mtree)\/([^/]+)\/$/;
 const hrasSearchPattern = /^\?dna_type=(y|mt)&hg=([^&]+)$/;
+const ftdnaPathPattern = /^\/(y-dna|mtdna)\/([^/]+)\/tree$/;
 
 function canonicalHaplogroupSegment(encoded: string): string | undefined {
     let decoded: string;
@@ -140,7 +141,7 @@ function canonicalHaplogroupSegment(encoded: string): string | undefined {
     return canonical === encoded ? canonical : undefined;
 }
 
-/** Accept only canonical YFull YTree/MTree or HRAS haplogroup URLs with no extra parameters. */
+/** Accept only canonical YFull YTree/MTree, HRAS, or FamilyTreeDNA Discover haplogroup URLs with no extra parameters. */
 export function lineageLinkUrl(value: unknown): URL | undefined {
     if (typeof value !== "string") return undefined;
     let parsed: URL;
@@ -170,6 +171,12 @@ export function lineageLinkUrl(value: unknown): URL | undefined {
         if (!match?.[1] || !match[2]) return undefined;
         const canonical = canonicalHaplogroupSegment(match[2]);
         return canonical ? new URL(`https://hras.yseq.net/?dna_type=${match[1]}&hg=${canonical}`) : undefined;
+    }
+    if (parsed.hostname === "discover.familytreedna.com" && parsed.search === "") {
+        const match = ftdnaPathPattern.exec(parsed.pathname);
+        if (!match?.[1] || !match[2]) return undefined;
+        const canonical = canonicalHaplogroupSegment(match[2]);
+        return canonical ? new URL(`https://discover.familytreedna.com/${match[1]}/${canonical}/tree`) : undefined;
     }
     return undefined;
 }

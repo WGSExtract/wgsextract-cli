@@ -219,6 +219,18 @@ def match_markers(
     return passing, failed
 
 
+def order_markers(tree: Tree, passing: list[Observation]) -> list[Observation]:
+    """Order passing marker observations along ``tree``'s traversal order."""
+    grouped: dict[str, list[Observation]] = {}
+    for observation in passing:
+        grouped.setdefault(observation.marker.haplogroup, []).append(observation)
+    return [
+        observation
+        for name in tree.node_mapping
+        for observation in grouped.get(name, [])
+    ]
+
+
 def write_marker_tables(
     folder: Path,
     sample: str,

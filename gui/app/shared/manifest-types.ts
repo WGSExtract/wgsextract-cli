@@ -5,6 +5,7 @@ export interface ControlOption {
     id: string;
     title?: string;
     label?: string;
+    tooltip?: string;
     iconName?: string;
     textIcon?: string;
     selected?: boolean;
