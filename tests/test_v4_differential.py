@@ -359,7 +359,7 @@ def test_indel_export_keeps_the_indels_v44_2_skipped(tmp_path):
     out = tmp_path / "out"
 
     run_wgsextract(
-        "vcf", "indel", "--input", bam, "--ref", fasta, "--outdir", str(out),
+        "call", "small", "--variants", "indel", "--input", bam, "--ref", fasta, "--outdir", str(out),
         "--ploidy-file", str(ploidy),
     )  # fmt: skip
 

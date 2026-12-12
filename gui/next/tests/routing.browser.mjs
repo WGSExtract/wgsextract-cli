@@ -485,7 +485,7 @@ test(
     });
 
     const unassignedHash = "aaaa1111222233334444555566667777";
-    const recipes = ["call/all", "vcf/snp", "vcf/freebayes"].map((op) => ({
+    const recipes = ["call/all", "call/small"].map((op) => ({
       op,
       kind: "job",
       params: { properties: { input: { type: "string", format: "path" } } },
@@ -617,7 +617,7 @@ test(
       globalThis.__GFC_API_TOKEN__ = "routing-prelibrary-token";
     });
 
-    const recipes = ["call/all", "vcf/snp", "vcf/indel", "vcf/deepvariant"].map((op) => ({
+    const recipes = ["call/all", "call/small"].map((op) => ({
       op,
       kind: "job",
       params: { properties: { input: { type: "string", format: "path" } } },

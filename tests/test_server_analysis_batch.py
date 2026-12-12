@@ -59,18 +59,19 @@ def test_2009_mixed_caller_batch_admits_all_and_uses_the_analysis_lane(
     jobs = [
         {
             "id": str(uuid4()),
-            "op": op,
+            "op": "call/small",
             "params": {
                 **params,
+                "variants": variants,
                 "outdir": str(tmp_path / folder),
                 "network": "full",
                 "download": True,
             },
         }
-        for op, folder in [
-            ("vcf/snp", "hold-snp"),
-            ("vcf/indel", "hold-indel"),
-            ("vcf/snp", "third"),
+        for variants, folder in [
+            ("snp", "hold-snp"),
+            ("indel", "hold-indel"),
+            ("snp", "third"),
         ]
     ]
     ids = [job["id"] for job in jobs]
@@ -106,18 +107,18 @@ def test_2009_mixed_batch_refuses_every_member_when_a_caller_has_the_wrong_refer
     params = _caller_input(tmp_path)
     wrong = write_fasta(tmp_path / "wrong.fa", {"chr1": "A" * 900})
     jobs = [
-        {"id": str(uuid4()), "op": "vcf/snp", "params": params},
+        {"id": str(uuid4()), "op": "call/small", "params": params},
         {
             "id": str(uuid4()),
-            "op": "vcf/indel",
-            "params": {**params, "ref": str(wrong)},
+            "op": "call/small",
+            "params": {"variants": "indel", **params, "ref": str(wrong)},
         },
     ]
     with _serve(tmp_path, [tmp_path]) as client:
         body = {"jobs": jobs}
         status, error = client.request("POST", "/jobs/analysis-batch", body)
         assert (status, error["error"]["code"]) == (400, "reference_mismatch")
-        assert "vcf/indel" in error["error"]["message"]
+        assert "call/small" in error["error"]["message"]
         assert client.request("GET", "/jobs")[1]["jobs"] == []
         assert not list((tmp_path / "state" / "jobs").glob("*.json"))
 
@@ -137,7 +138,7 @@ def test_2009_caller_preflight_identifies_incompatible_reads_and_missing_tools(
     with _serve(tmp_path, [tmp_path]) as client:
         for op, extra, code in [
             ("call/sv", {"caller": "pbsv"}, "caller_input_incompatible"),
-            ("vcf/snp", {}, "tool_missing"),
+            ("call/small", {}, "tool_missing"),
         ]:
             status, estimate = client.request(
                 "POST",

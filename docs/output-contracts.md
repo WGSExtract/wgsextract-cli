@@ -22,7 +22,8 @@ value of the `metrics` map. Output roles, the `role` strings in manifests'
 `inputs` and `outputs`, are classified under `roles`; a role that is not listed
 is experimental. A stable role names its `producers`: a command that records
 it and, with `when`, the option that makes it do so (`vcf trio` records
-`proband` when given `--proband`). Adding a role, metric, warning code or
+`proband` when given `--proband`). A `params` map can require specific option
+values (for example, `region` must be `mt` for the `mt_bam` role). Adding a role, metric, warning code or
 `details` key is always compatible.
 
 ### Scientific meaning
@@ -72,7 +73,7 @@ documents (a manifest, `--json` output or an API `Result.to_dict()`) against
 the baseline: every stable field must be present with an allowed value (type,
 values, pattern, bounds, length and `date-time` format), and each stable role's
 producers must still record it. The test suite runs it on real outputs of
-every stable role's producers: `extract mt-bam` (with `--card`) through the
+every stable role's producers: `reads extract --region mt` (with `--card`) through the
 CLI, its manifest and the Python API, `vcf trio --proband` and
 `vcf filter --vcf-input`.
 

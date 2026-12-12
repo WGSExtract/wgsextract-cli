@@ -113,8 +113,8 @@ test("a missing mandatory or pre-installed tool isn't hidden with the installed 
 });
 
 test("Tools rows carry the commands that use each tool, and the page hides mandatory and pre-installed by default", async () => {
-    const rows = (await items({ details: { tools: [tool({ name: "discvrseq", used_by: ["vcf variantqc"] }), tool({ name: "tar" })] } })).items;
-    assert.deepEqual(rows.map((row) => row.values.usedBy), ["vcf variantqc", ""]);
+    const rows = (await items({ details: { tools: [tool({ name: "discvrseq", used_by: ["qc vcf"] }), tool({ name: "tar" })] } })).items;
+    assert.deepEqual(rows.map((row) => row.values.usedBy), ["qc vcf", ""]);
     assert.equal(control.rowCommandsValue, "usedBy");
     assert.equal(control.rowTemplate.values.usedBy, "{{usedBy}}");
     assert.deepEqual(control.hideRows.tags, ["mandatory", "pre-installed"]);

@@ -16,14 +16,39 @@ export const callers: Caller[] = [
   {
     name: "bcftools",
     cells: [
-      { id: "bcftools-snp", op: "vcf/snp", type: "snp", options: { reference_evidence: "none" } },
-      { id: "bcftools-indel", op: "vcf/indel", type: "indel", options: { reference_evidence: "none" } },
+      {
+        id: "bcftools-snp",
+        op: "call/small",
+        type: "snp",
+        options: { caller: "bcftools", variants: "snp", reference_evidence: "none" },
+      },
+      {
+        id: "bcftools-indel",
+        op: "call/small",
+        type: "indel",
+        options: { caller: "bcftools", variants: "indel", reference_evidence: "none" },
+      },
     ],
   },
-  { name: "DeepVariant", gpu: true, cells: [{ id: "deepvariant", op: "vcf/deepvariant", type: "small" }] },
-  { name: "GATK HaplotypeCaller", gpu: true, cells: [{ id: "gatk", op: "vcf/gatk", type: "small" }] },
-  { name: "Clair3", gpu: true, cells: [{ id: "clair3", op: "vcf/clair3", type: "small" }] },
-  { name: "FreeBayes", cells: [{ id: "freebayes", op: "vcf/freebayes", type: "small" }] },
+  {
+    name: "DeepVariant",
+    gpu: true,
+    cells: [{ id: "deepvariant", op: "call/small", type: "small", options: { caller: "deepvariant" } }],
+  },
+  {
+    name: "GATK HaplotypeCaller",
+    gpu: true,
+    cells: [{ id: "gatk", op: "call/small", type: "small", options: { caller: "gatk" } }],
+  },
+  {
+    name: "Clair3",
+    gpu: true,
+    cells: [{ id: "clair3", op: "call/small", type: "small", options: { caller: "clair3" } }],
+  },
+  {
+    name: "FreeBayes",
+    cells: [{ id: "freebayes", op: "call/small", type: "small", options: { caller: "freebayes" } }],
+  },
   {
     name: "Delly",
     cells: [

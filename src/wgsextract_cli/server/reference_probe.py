@@ -80,12 +80,9 @@ _BASE_ARGS_OPERATIONS = frozenset(
         "bam/unalign",
         "reads/sort",
         "reads/subset",
+        "reads/extract",
         "reads/unsort",
-        "extract/custom",
-        "extract/mt-bam",
         "extract/region",
-        "extract/unmapped",
-        "extract/ydna-bam",
         "call/mt",
         "call/y",
         "consensus/mt",
@@ -231,7 +228,7 @@ def t2t_diagnostics(
                 "field": "ref",
                 "severity": "error",
                 "message": (
-                    f"T2T CHM13 v2.0 ({T2T_FASTA}) cannot be indexed in place "
+                    f"T2T CHM13 v2.0 ({fasta.name}) cannot be indexed in place "
                     "(it may be ordinary gzip instead of BGZF, or unreadable). "
                     "Recompress it as BGZF or decompress it, or reinstall "
                     f"{T2T_CODE} from Reference data."
@@ -247,7 +244,7 @@ def t2t_diagnostics(
             "code": "reference_metadata_unavailable",
             "field": "ref",
             "severity": "error",
-            "message": f"T2T CHM13 v2.0 ({T2T_FASTA}) is missing local sidecars: {', '.join(missing)}.",
+            "message": f"T2T CHM13 v2.0 ({fasta.name}) is missing local sidecars: {', '.join(missing)}.",
             "path": str(fasta),
         }
         if index_repair := fasta_index_hint(fasta, guard):

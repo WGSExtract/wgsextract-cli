@@ -117,36 +117,6 @@ class CallMtParams(_ExtractParams):
 
 
 @dataclass(frozen=True, kw_only=True)
-class MtBamParams(_ExtractParams):
-    """The chrM reads as ``<input>_mtDNA.bam``."""
-
-    COMMAND = "extract mt-bam"
-
-
-@dataclass(frozen=True, kw_only=True)
-class YdnaBamParams(_ExtractParams):
-    """The chrY reads as ``<input>_Y.bam`` (``<input>_Y_poz.bam`` with ``poz``,
-    ``<input>_Y_associated.bam`` with ``y_scope="associated"``, which also reads
-    the reference's Y-associated contigs). Warns when the sample appears female,
-    whose chrY reads are mismapped."""
-
-    COMMAND = "extract ydna-bam"
-
-    poz: bool = param(
-        False,
-        help="Restrict Y reads to the bundled CombBED/McDonald/Poznik union "
-        "(GRCh37, GRCh38 or T2T).",
-        action="store_true",
-    )
-    y_scope: str = _y_scope_param()
-
-    def __post_init__(self) -> None:
-        super().__post_init__()
-        if self.poz and self.y_scope != "primary":
-            raise UsageError("--poz selects chrY regions; it takes no --y-scope.")
-
-
-@dataclass(frozen=True, kw_only=True)
 class CallYParams(_ExtractParams):
     """Y-chromosome variants as ``<input>_Y.vcf.gz``, called haploid.
     ``y_scope="associated"`` also calls the reference's Y-associated contigs,
@@ -173,18 +143,21 @@ class CallYParams(_ExtractParams):
 
 
 @dataclass(frozen=True, kw_only=True)
-class YMtExtractParams(_ExtractParams):
-    """The chrY and chrM reads in one ``<input>_Y_MT.bam``, or with
-    ``y_scope="associated"`` those and the reference's Y-associated contigs'
-    in ``<input>_Y_MT_associated.bam``. With ``t2t``, the chrY and chrM reads
-    on T2T CHM13 v2.0, as yFull asks for, in ``<input>_Y_MT_T2T.bam``: an
-    alignment to another build has its Y, Y-associated and mtDNA reads
-    realigned to the reference library's T2T CHM13 v2.0 (``ref library
-    --install T2Tv20``) first."""
+class ReadsExtractParams(_ExtractParams):
+    """Extract reads from an alignment, keeping each preset's BAM filename
+    and output role. With a coordinate region, BED or gene, write a sorted
+    BAM with each read once. The unmapped preset can also export FASTQ."""
 
-    COMMAND = "extract y-mt-extract"
+    COMMAND = "reads extract"
 
+    poz: bool = param(
+        False,
+        help="Restrict Y reads to the bundled CombBED/McDonald/Poznik union "
+        "(GRCh37, GRCh38 or T2T).",
+        action="store_true",
+    )
     y_scope: str = _y_scope_param()
+
     t2t: bool = param(
         False,
         help="Write the chrY and chrM reads on T2T CHM13 v2.0 (for yFull) as "
@@ -193,47 +166,44 @@ class YMtExtractParams(_ExtractParams):
         action="store_true",
     )
 
-    def __post_init__(self) -> None:
-        super().__post_init__()
-        if self.t2t and self.y_scope != "primary":
-            raise UsageError("--t2t writes T2T's chrY and chrM; it takes no --y-scope.")
-
-
-@dataclass(frozen=True, kw_only=True)
-class UnmappedParams(_ExtractParams):
-    """The unmapped reads as ``<input>_unmapped.bam``."""
-
-    COMMAND = "extract unmapped"
-
     fastq: bool = param(
         False,
         help="Also write paired, single-end and singleton unmapped FASTQs.",
         action="store_true",
     )
 
-
-@dataclass(frozen=True, kw_only=True)
-class CustomParams(_ExtractParams):
-    """The reads in a region, a comma-separated list of regions, a BED file or a
-    gene as ``<input>_<region>.bam``. ``region`` or ``gene`` is required.
-    Regions may come in any order and overlap: the BAM is coordinate-sorted
-    and holds each read once."""
-
-    COMMAND = "extract custom"
-
     region: str | None = param(
         None,
-        help=SHARED_CLI_HELP["arg_region"],
+        help="mt, y, ymt (Y and mtDNA), unmapped, a coordinate region, a comma-separated list or a BED file.",
         flags=("-r", "--region"),
-        doc="Region (chrY:10000-20000), comma-separated regions, or a BED file.",
+        doc="Preset: mt, y, ymt (Y and mtDNA), unmapped; or a region (chrY:10000-20000), comma-separated regions, or a BED file.",
+        may_name_file=True,
+    )
+    literal_region: str | None = param(
+        None,
+        help="Region or BED name, never a preset (use instead of --region).",
         may_name_file=True,
     )
     gene: str | None = param(None, help=_GENE_HELP, doc=_GENE_DOC)
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        if not (self.region or self.gene):
-            raise UsageError("--region or --gene is required for custom extraction.")
+        if self.region and self.literal_region:
+            raise UsageError("Use either --region or --literal-region, not both.")
+        if not (self.region or self.literal_region or self.gene):
+            raise UsageError("--region, --literal-region or --gene is required.")
+        if self.poz and self.region != "y":
+            raise UsageError("--poz requires --region y.")
+        if self.fastq and self.region != "unmapped":
+            raise UsageError("--fastq requires --region unmapped.")
+        if self.t2t and self.region != "ymt":
+            raise UsageError("--t2t requires --region ymt.")
+        if self.y_scope != "primary" and (
+            self.region not in ("y", "ymt") or self.poz or self.t2t
+        ):
+            raise UsageError(
+                "--y-scope associated requires --region y or ymt without --poz or --t2t."
+            )
 
 
 REGION_TARGETS = ("mt", "y", "ymt", "autox")
@@ -257,7 +227,7 @@ class ExtractRegionParams(_ExtractParams):
     ``<input>_Y_MT_associated.*``.
     chrM and chrY are called haploid with bcftools, indels included; autosomes
     and X are SNPs called contig by contig with the sex-aware ploidy of
-    ``vcf snp``. The FASTA is the region's reference with those calls applied,
+    ``call small``. The FASTA is the region's reference with those calls applied,
     a heterozygous SNP as its IUPAC code. VCF and FASTA need the matching
     reference. Warns when a Y target's sample appears female, whose chrY reads
     are mismapped."""

@@ -18,14 +18,9 @@ deps ready	Tested
 deps uninstall	Experimental
 example-genome download	Experimental
 example-genome list	Tested
-extract custom	Tested
 consensus mt	Tested
 call mt	Tested
-extract mt-bam	Tested
 extract region	Tested
-extract unmapped	Tested
-extract y-mt-extract	Tested
-extract ydna-bam	Tested
 call y	Tested
 health acmg	Experimental
 health callability	Tested
@@ -64,6 +59,7 @@ qc multiqc-metrics	Tested
 qc vcf	Tested
 reads align	Validated
 reads archive	Tested
+reads extract	Tested
 reads basecall	Experimental
 reads index	Tested
 reads merge	Tested
@@ -106,7 +102,6 @@ ref status	Tested
 ref test-genome	Tested
 ref verify	Tested
 ref ybrowse	Tested
-repair ftdna-vcf	Tested
 report	Tested
 report-delta	Tested
 report-issue	Tested
@@ -121,34 +116,27 @@ annotate custom	Tested
 annotate cadd	Tested
 call all	Tested
 annotate chain	Tested
-vcf clair3	Validated
 annotate clinvar	Tested
 call cnv	Experimental
 vcf compare	Validated
-vcf deepvariant	Validated
 vcf filter	Tested
-vcf freebayes	Tested
-vcf gatk	Tested
 annotate gerp	Tested
 annotate gnomad	Tested
-vcf granite-qc	Experimental
 annotate gtex	Tested
 call impute	Validated
-vcf indel	Validated
 vcf info	Tested
 annotate pharmgkb	Tested
 call phase	Validated
 annotate phylop	Tested
 vcf repair	Tested
 annotate revel	Tested
-vcf snp	Validated
 annotate spliceai	Tested
+call small	Tested
 call sv	Validated
 annotate gnomad-sv	Tested
 vcf export	Tested
 consensus apply	Tested
 vcf trio	Tested
-vcf variantqc	Validated
 vep delete	Tested
 vep download	Experimental
 annotate vep	Tested

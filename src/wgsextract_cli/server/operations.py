@@ -117,7 +117,7 @@ class RequestError(Exception):
 
 @dataclass(frozen=True)
 class Operation:
-    """One API function: ``name`` is its CLI command path ("vcf/snp")."""
+    """One API function: ``name`` is its CLI command path ("call/small")."""
 
     name: str
     params: type[Params]
@@ -144,7 +144,7 @@ class Operation:
 
     @property
     def tool_name(self) -> str:
-        """The MCP tool name: ``vcf_snp``."""
+        """The MCP tool name: ``call_small``."""
         return self.name.replace("/", "_").replace("-", "_")
 
     @property
@@ -291,7 +291,6 @@ _OPERATION_GROUPS: dict[str, Callable[[], ModuleType]] = {
     "raw": lambda: import_module("wgsextract_cli.api.raw"),
     "reads": lambda: import_module("wgsextract_cli.api.reads"),
     "ref": lambda: import_module("wgsextract_cli.api.ref"),
-    "repair": lambda: import_module("wgsextract_cli.api.repair"),
     "report": lambda: import_module("wgsextract_cli.api.report"),
     "sample": lambda: import_module("wgsextract_cli.api.sample"),
     "sign": lambda: import_module("wgsextract_cli.api.sign"),

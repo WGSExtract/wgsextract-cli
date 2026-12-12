@@ -98,9 +98,7 @@ _INDEX_IF_REGION = _CALLERS | {
 _ALIGNMENT_INDEX = frozenset(
     {
         "info/coverage-sample",
-        "extract/custom",
-        "extract/y-mt-extract",
-        "vcf/clair3",
+        "reads/extract",
         "call/impute",
     }
 )
@@ -347,7 +345,8 @@ def _check_one(
         )
     rows: list[Diagnostic] = []
     alignment = kind in {"bam", "cram"}
-    bam_sequences = name == "extract/y-mt-extract" and kind == "bam"
+    y_mt_extract = name == "reads/extract" and values.get("region") == "ymt"
+    bam_sequences = y_mt_extract and kind == "bam"
     probe = probe_vcf_header(path) if kind == "vcf" else None
     header_over_budget = False
     if bam_sequences:
@@ -484,7 +483,9 @@ def _check_one(
                     repair=sort_hint(path),
                 )
             )
-        elif name in _COORDINATE:
+        elif name in _COORDINATE and not (
+            name == "reads/extract" and values.get("region") == "unmapped"
+        ):
             sort = alignment_sort_order(header)
             if not lengths or sort in {"unsorted", "queryname"}:
                 rows.append(
@@ -551,7 +552,7 @@ def _check_one(
     )
     y_mt = (
         y_mt_reference(getattr(params, "ref", None), header, guard, cram=kind == "cram")
-        if name == "extract/y-mt-extract" and alignment
+        if y_mt_extract and alignment
         else None
     )
     cram_source = (
@@ -725,7 +726,9 @@ def _index_diagnostics(
     if name == "vcf/index":
         return []
     needed = alignment and (
-        name in _ALIGNMENT_INDEX
+        (name == "call/small" and values.get("caller") == "clair3")
+        or name in _ALIGNMENT_INDEX
+        and not (name == "reads/extract" and values.get("region") == "unmapped")
         or (
             name in _INDEX_IF_REGION
             and bool(values.get("region") or values.get("gene"))

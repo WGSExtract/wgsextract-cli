@@ -11,7 +11,7 @@ from wgsextract_cli.core.windows_arm64 import (
     unsupported_windows_arm64_tool,
 )
 
-_WINDOWS_VCF_TOOLS = {
+_WINDOWS_SMALL_CALLERS = {
     "freebayes": "FreeBayes",
     "deepvariant": "DeepVariant",
 }
@@ -62,8 +62,13 @@ def verify_platform_support(args: argparse.Namespace) -> None:
         require_native_tool("gatk")
     if command == "deps" and getattr(args, "tool", None):
         require_native_tool(args.tool)
-    if command == "vcf":
-        subcommand = getattr(args, "vcf_cmd", None)
+    small_caller = (
+        getattr(args, "caller", None)
+        if command == "call" and call_cmd == "small"
+        else None
+    )
+    if small_caller:
+        subcommand = small_caller
         if subcommand in {"gatk", "deepvariant"}:
             require_native_tool("gatk" if subcommand == "gatk" else "run_deepvariant")
             if getattr(args, "gpu", False) and subcommand == "deepvariant":
@@ -108,21 +113,15 @@ def verify_platform_support(args: argparse.Namespace) -> None:
     if (
         not sys.platform.startswith("linux")
         and getattr(args, "gpu", False)
-        and (
-            is_align_cmd
-            or (
-                command == "vcf"
-                and getattr(args, "vcf_cmd", None) in ("gatk", "deepvariant")
-            )
-        )
+        and (is_align_cmd or (small_caller in ("gatk", "deepvariant")))
     ):
         raise UsageError(
             "--gpu is not supported on this platform; use Linux with an NVIDIA GPU."
         )
     if sys.platform != "win32":
         return
-    if command == "vcf":
-        reason = unsupported_windows_arm64_tool(getattr(args, "vcf_cmd", "") or "")
+    if small_caller:
+        reason = unsupported_windows_arm64_tool(small_caller)
         if reason:
             raise WGSExtractError(reason)
     try:
@@ -142,9 +141,8 @@ def verify_platform_support(args: argparse.Namespace) -> None:
                 f"{engine.label} is not supported on Windows; use --engine vep-rs "
                 '(or set vep_engine = "vep-rs" in config.toml).'
             )
-    elif command == "vcf":
-        subcommand = getattr(args, "vcf_cmd", "") or ""
-        tool = _WINDOWS_VCF_TOOLS.get(subcommand)
+    elif small_caller:
+        tool = _WINDOWS_SMALL_CALLERS.get(small_caller)
     elif command == "annotate":
         if annotate_cmd == "gerp" or (
             annotate_cmd == "phylop" and _phylop_needs_bigwig(args)

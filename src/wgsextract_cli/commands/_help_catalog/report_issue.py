@@ -10,6 +10,6 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract report-issue",
         "wgsextract report-issue --last-failed --print",
         "wgsextract report-issue --run out/sample.vcf.gz.manifest.json --open",
-        "wgsextract report-issue --title 'vcf snp hangs' --description 'Stops at 40%.'",
+        "wgsextract report-issue --title 'call small hangs' --description 'Stops at 40%.'",
     ),
 }

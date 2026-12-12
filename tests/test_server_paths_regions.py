@@ -15,10 +15,12 @@ from wgsextract_cli.server.operations import (
 
 
 @pytest.mark.parametrize(
-    "op", ["vcf/freebayes", "vcf/clair3", "vcf/gatk", "call/sv", "call/cnv", "call/all"]
+    ("op", "extra"),
+    [("call/small", {"caller": caller}) for caller in ("freebayes", "clair3", "gatk")]
+    + [(op, {}) for op in ("call/sv", "call/cnv", "call/all")],
 )
 @pytest.mark.parametrize("filename", ["outside.bed", "outside with spaces, commas.bed"])
-def test_caller_region_beds_cannot_escape_serve_allow(tmp_path, op, filename):
+def test_caller_region_beds_cannot_escape_serve_allow(tmp_path, op, extra, filename):
     allowed = tmp_path / "allowed"
     allowed.mkdir()
     outside = tmp_path / filename
@@ -26,7 +28,8 @@ def test_caller_region_beds_cannot_escape_serve_allow(tmp_path, op, filename):
     with pytest.raises(RequestError) as refused:
         PathGuard([allowed]).check(
             params_from_json(
-                find(op), {"input": str(allowed / "s.bam"), "region": str(outside)}
+                find(op),
+                {"input": str(allowed / "s.bam"), "region": str(outside), **extra},
             )
         )
     assert refused.value.code == "path_not_allowed"
@@ -34,7 +37,7 @@ def test_caller_region_beds_cannot_escape_serve_allow(tmp_path, op, filename):
     inside.write_text("chr20\t0\t100\n", encoding="utf-8")
     PathGuard([allowed]).check(
         params_from_json(
-            find(op), {"input": str(allowed / "s.bam"), "region": str(inside)}
+            find(op), {"input": str(allowed / "s.bam"), "region": str(inside), **extra}
         )
     )
 
@@ -93,7 +96,9 @@ def test_path_guard_splits_a_region_list_as_its_backend_does(extra, name, tmp_pa
     bed.write_text("chr1\t0\t9\n", encoding="utf-8")
     body = {"input": str(tmp_path / "a.bam"), "outdir": str(tmp_path), **extra}
     PathGuard([tmp_path]).check(
-        params_from_json(find("vcf/deepvariant"), {**body, "region": str(bed)})
+        params_from_json(
+            find("call/small"), {"caller": "deepvariant", **body, "region": str(bed)}
+        )
     )
 
 
@@ -113,7 +118,9 @@ def test_path_guard_checks_every_windows_file_in_a_region_list(extra, region):
     body = {"input": r"C:\data\a.bam", "outdir": r"C:\data", **extra}
     with pytest.raises(RequestError) as refused:
         guard.check(
-            params_from_json(find("vcf/deepvariant"), {**body, "region": region})
+            params_from_json(
+                find("call/small"), {"caller": "deepvariant", **body, "region": region}
+            )
         )
     assert refused.value.code in ("usage", "path_not_allowed")
 
@@ -126,7 +133,11 @@ def test_path_guard_reads_a_windows_interval_as_a_region(region):
     # as a drive-relative path.
     guard = PathGuard([r"C:\data"], pathmod=_RecordingFlavour())
     body = {"input": r"C:\data\a.bam", "outdir": r"C:\data"}
-    guard.check(params_from_json(find("vcf/deepvariant"), {**body, "region": region}))
+    guard.check(
+        params_from_json(
+            find("call/small"), {"caller": "deepvariant", **body, "region": region}
+        )
+    )
 
 
 @pytest.mark.parametrize("op", ["call/sv", "call/cnv", "call/all"])
@@ -163,7 +174,12 @@ def test_region_items_are_split_as_the_backend_splits_them(
 ):
     # Review of #486: every region was split on commas and spaces, refusing
     # BED paths DeepVariant (spaces) or Parabricks (commas) reads as one item.
-    op = find("vcf/deepvariant")
-    assert op.params(input=work / "a.bam", region=accepted, gpu=gpu).region == accepted
+    op = find("call/small")
+    assert (
+        op.params(
+            caller="deepvariant", input=work / "a.bam", region=accepted, gpu=gpu
+        ).region
+        == accepted
+    )
     with pytest.raises(UsageError, match="isn't a region"):
-        op.params(input=work / "a.bam", region=refused, gpu=gpu)
+        op.params(caller="deepvariant", input=work / "a.bam", region=refused, gpu=gpu)

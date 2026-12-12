@@ -42,7 +42,7 @@ def poz_bed(contigs: dict[str, int], chromosome: str, outdir: str) -> Iterator[s
         raise WGSExtractError(
             "--poz supports only GRCh37/hg19, GRCh38 and T2T-CHM13v2.0 Y "
             "coordinates. Unknown or inconsistent Y assemblies need an "
-            "independently validated BED; use extract custom --region <bed>."
+            "independently validated BED; use reads extract --region <bed>."
         )
     with tempfile.TemporaryDirectory(
         dir=scratch_parent(outdir), prefix=".poz_"

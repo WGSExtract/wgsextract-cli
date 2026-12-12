@@ -249,10 +249,10 @@ MICROARRAY_COLUMNS = [
 
 # Variant-count columns of the commands that report them; others get a generic one.
 VARIANT_TITLES = {
-    "vcf snp": ("SNPs", "SNVs called by bcftools (vcf snp)"),
-    "vcf indel": ("InDels", "InDels called by bcftools (vcf indel)"),
-    "vcf freebayes": ("FreeBayes", "Variants called by FreeBayes"),
-    "vcf gatk": ("GATK", "Variants called by GATK HaplotypeCaller"),
+    "snp": ("SNPs", "SNVs called by bcftools"),
+    "indel": ("Indels", "Indels called by bcftools"),
+    "freebayes": ("FreeBayes", "Variants called by FreeBayes"),
+    "gatk": ("GATK", "Variants called by GATK HaplotypeCaller"),
     "annotate custom": ("Annotated", "Variants in the annotated VCF"),
     "call mt": ("mtDNA", "mtDNA variants (call mt)"),
     "call y": ("Y-DNA", "Y-DNA variants (call y)"),
@@ -371,6 +371,13 @@ def _extractor(command: str) -> tuple[str, _Extractor] | None:
     return None
 
 
+def _small_caller(document: Mapping[str, Any]) -> str:
+    provenance = document.get("provenance") or {}
+    params = provenance.get("params") or {}
+    caller = params.get("caller") or "bcftools"
+    return str(params.get("variants") or "snp" if caller == "bcftools" else caller)
+
+
 def _variant_column_id(command: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", command.lower()).strip("_")
 
@@ -420,7 +427,7 @@ def build_sections(documents: Iterable[Mapping[str, Any]]) -> list[Section]:
         (d for d in documents if d.get("status") == "ok"),
         key=lambda d: str((d.get("provenance") or {}).get("finished") or ""),
     )
-    latest: dict[tuple[str, str], Mapping[str, Any]] = {}
+    latest: dict[tuple[str, str, str], Mapping[str, Any]] = {}
     for document in ordered:
         sample = sample_name(document)
         command = str(document.get("command") or "")
@@ -435,17 +442,19 @@ def build_sections(documents: Iterable[Mapping[str, Any]]) -> list[Section]:
         ]
         counts[sample] = counts.get(sample, 0) + len(warnings)
         codes.setdefault(sample, set()).update(warnings)
-        latest[sample, command] = document
-    for (sample, command), document in latest.items():
+        caller = _small_caller(document) if command == "call small" else ""
+        latest[sample, command, caller] = document
+    for (sample, command, caller), document in latest.items():
         handled = _extractor(command)
         if handled:
             section_id, extract = handled
             sections[section_id].add(sample, extract(document))
         variants = (document.get("metrics") or {}).get("variants")
         if _number(variants) is not None:
-            column_id = _variant_column_id(command)
+            column_id = f"vcf_{caller}" if caller else _variant_column_id(command)
             title, description = VARIANT_TITLES.get(
-                command, (command, f"Variants reported by {command}")
+                caller or command,
+                (caller or command, f"Variants reported by {caller or command}"),
             )
             variant_columns.setdefault(
                 column_id,

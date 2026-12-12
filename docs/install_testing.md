@@ -92,10 +92,10 @@ of failed tests only (`tmp_path_retention_policy = "failed"`).
 2. Fetch the installer with bounded retries, then run `sh` with the script on stdin from the user's home directory, as a normal user. Only the download is retried; the installer runs once.
 3. The workload (`guest/workload.sh`) on the HG00096 mini genome: `--help`,
    `deps check`, `ref bootstrap` (a real GitHub release download with digest
-   verification), `info` on BAM and CRAM, `extract mt-bam` / `mito-vcf`,
-   `lineage mt` / `lineage y`, `vcf snp`, `sample set --sex Male`,
+   verification), `info` on BAM and CRAM, `reads extract --region mt` / `mito-vcf`,
+   `lineage mt` / `lineage y`, `call small`, `sample set --sex Male`,
    `microarray`, `reads align`
-   (bwa, from FASTQs), `vcf gatk` (after explicitly installing the optional
+   (bwa, from FASTQs), `call small --caller gatk` (after explicitly installing the optional
    `gatk` Pixi environment), and a command that must fail.
 4. Update by rerunning the installer; a marker in `app/reference/` must survive,
    and the CLI must still work. With `--update-from <tag>` the run instead

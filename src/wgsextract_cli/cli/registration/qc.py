@@ -48,7 +48,7 @@ CERTIFICATION = {
     "qc vcf": tested(
         _REVIEWED,
         "test_qc_commands.py",
-        "bcftools QC statistics checked on fixture VCFs.",
+        "bcftools statistics and alternate engine dispatch checked on fixtures; not all report metrics are qualified.",
     ),
     "qc contamination": tested(
         _REVIEWED,
@@ -67,7 +67,9 @@ NEEDS = {
     "qc fastqc": _n(HOURS, "fastqc", optional="bcftools multiqc"),
     "qc multiqc": _n(SECONDS, "multiqc", optional="bcftools fastqc", scale=""),
     "qc multiqc-metrics": _n(SECONDS, scale=""),
-    "qc vcf": _n(MINUTES, "bcftools"),
+    "qc vcf": _n(
+        MINUTES, "bcftools", optional="bgzip discvrseq granite java17 samtools tabix"
+    ),
     "qc contamination": _n(MINUTES, "samtools", "verifybamid2", optional="bcftools"),
     "qc fake-data": _n(
         SECONDS,

@@ -111,8 +111,6 @@ const slugIcons: Readonly<Record<string, WgseIconName>> = {
   "coverage-sample": "coverage",
   relatedness: "relatives",
   "vcf-quality": "vcf",
-  variantqc: "vcf",
-  "granite-qc": "vcf",
   "compare-raw": "microarray",
   "dfasta-compare": "dfasta",
   "reference-n-counts": "reference-genome",

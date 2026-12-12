@@ -110,7 +110,7 @@ def main() -> int:
     )
     assert document == record["index"]
     assert document["schema"] == "wgsextract.help-index/1"
-    assert any(item["path"] == "vcf snp" for item in document["commands"])
+    assert any(item["path"] == "call small" for item in document["commands"])
     return 0
 
 

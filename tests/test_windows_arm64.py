@@ -63,7 +63,9 @@ def test_arm64_callers_fail_before_input_or_tool_resolution(
     monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: 0xAA64)
     # Looking the tool up on a simulated Windows fails some other way.
     with pytest.raises(WGSExtractError, match="native Windows ARM64"):
-        verify_platform_support(argparse.Namespace(command="vcf", vcf_cmd=tool))
+        verify_platform_support(
+            argparse.Namespace(command="call", call_cmd="small", caller=tool)
+        )
     with pytest.raises(WGSExtractError, match="native Windows ARM64"):
         dependency_checks.verify_dependencies([tool])
     assert "native Windows ARM64" in str(dependency_checks.get_tool_version(tool))
@@ -109,7 +111,9 @@ def test_x64_windows_gatk_remains_available(
 ) -> None:
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: machine)
-    verify_platform_support(argparse.Namespace(command="vcf", vcf_cmd="gatk"))
+    verify_platform_support(
+        argparse.Namespace(command="call", call_cmd="small", caller="gatk")
+    )
     assert windows_arm64.unsupported_windows_arm64_tool("gatk") is None
 
 

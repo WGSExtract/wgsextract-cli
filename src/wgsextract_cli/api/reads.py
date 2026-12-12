@@ -28,6 +28,7 @@ from ._shared import outdir_param as outdir_param
 from ._shared import ref_param as ref_param
 from ._shared import restart_param as restart_param
 from ._shared import threads_param as threads_param
+from ._specs.extract import ReadsExtractParams as ReadsExtractParams
 from ._specs.reads import _FORMAT_DOC as _FORMAT_DOC
 from ._specs.reads import ALIGNERS as ALIGNERS
 from ._specs.reads import DORADO_MODELS as DORADO_MODELS
@@ -175,6 +176,21 @@ def split(
     from wgsextract_cli.commands.fastq_sets import run_split
 
     return execute(params, run_split, progress=progress, cancel=cancel, check=check)
+
+
+def extract(
+    params: ReadsExtractParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Extract a preset or custom region (see ``ReadsExtractParams``)."""
+    from wgsextract_cli.commands.extract import run_reads_extract
+
+    return execute(
+        params, run_reads_extract, progress=progress, cancel=cancel, check=check
+    )
 
 
 def subset(

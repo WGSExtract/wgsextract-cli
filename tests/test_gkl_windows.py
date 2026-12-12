@@ -18,7 +18,7 @@ def test_windows_gatk_loads_native_utils_omp_pairhmm_and_smithwaterman(
 ):
     output = tmp_path / "out"
     run_wgsextract(
-        "vcf", "gatk", "--input", genome.bam, "--ref", genome.ref,
+        "call", "small", "--caller", "gatk", "--input", genome.bam, "--ref", genome.ref,
         "--outdir", str(output), "-r", "chr1:900-1100",
     )  # fmt: skip
     captured = capfd.readouterr()

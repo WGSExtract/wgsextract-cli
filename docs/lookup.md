@@ -135,7 +135,7 @@ as inputs, with their fingerprints. Results stay on this computer.
 
 ## Measured
 
-HG002 (Oxford Nanopore, GRCh38), `vcf snp --reference-evidence gvcf` on
+HG002 (Oxford Nanopore, GRCh38), `call small --reference-evidence gvcf` on
 chr20:10.0-10.5 Mb, looking up each of the 618 chip rsIDs placed there
 against GIAB v4.2.1:
 

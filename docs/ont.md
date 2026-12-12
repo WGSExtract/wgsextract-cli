@@ -45,10 +45,10 @@ A BAM/CRAM whose read groups name several platforms (ONT and Illumina reads
 merged, say) is reported by `info` (the `Platforms` line, `platforms` in the
 manifest's metrics and details, warning `mixed_platforms`). Commands whose
 defaults depend on the platform refuse it unless an option chooses:
-`reads align`/`reads realign` (`--platform`), `vcf deepvariant` (`--model-type`, `--ont`
+`reads align`/`reads realign` (`--platform`), `call small --caller deepvariant` (`--model-type`, `--ont`
 or `--pacbio`), `call sv` (`--caller`, `--ont` or `--pacbio`) and `health repeats`
-(`--caller`); `vcf clair3` calls `PL:ONT` read groups only. Other callers
-(`vcf snp`, `vcf indel`, `call phase` and the like) and `methylation pileup`
+(`--caller`); `call small --caller clair3` calls `PL:ONT` read groups only. Other callers
+(`call small`, `call small --variants indel`, `call phase` and the like) and `methylation pileup`
 warn `mixed_platforms` and carry on. Or split the reads by read group with `samtools split` and process
 each platform separately.
 
@@ -67,7 +67,7 @@ alignments (`-Y`) so the modification coordinates still describe the full read.
 Sorting retains these tags. Long reads from a BAM/CRAM keep its read groups'
 descriptions (`DS`, where Dorado names its `basecall_model` and
 `modbase_models`, and PacBio its `READTYPE`) in the new read group, so
-`vcf clair3` can still choose its model from them.
+`call small --caller clair3` can still choose its model from them.
 FASTQ input first passes through `samtools import -T MM,ML,MN,pi`, so ordinary
 ONT `runid`/channel comments do not become invalid SAM fields with `-y`.
 Realignment streams single-end tagged FASTQ instead
@@ -176,7 +176,7 @@ mapping; WGS Extract does not install it.
 
 `info`, extraction and bcftools calling read all profiles. Older
 DeepVariant/Clair3 builds use the existing temporary compatible copy for
-CRAM 3.1 output. Non-native `vcf deepvariant` stages CRAM 3.1 as CRAM 3.0 by
+CRAM 3.1 output. Non-native `call small --caller deepvariant` stages CRAM 3.1 as CRAM 3.0 by
 default. Its experimental `--direct-cram31` flag skips that copy and uses the
 original indexed CRAM. Use it only with a caller build whose own decoder you
 have verified, including any auxiliary tags your input needs. A successful
@@ -188,7 +188,7 @@ CRAM 3.1 directly). Rerun without the flag to restore staging.
 
 GATK 4.7 and newer read CRAM 3.1 directly; whole-file
 calling with an identified older GATK is refused before making a .dict. Use
-calling output, convert to BAM (`bam to-bam`), or specify `vcf gatk
+calling output, convert to BAM (`bam to-bam`), or specify `call small --caller gatk
 --region` for the existing regional BAM conversion.
 
 ### Chunked realignment
@@ -363,12 +363,12 @@ wgsextract methylation pileup --input pod5.hac.5mCG_5hmCG_aligned.bam --ref hs38
 
 ## Small variants
 
-`vcf deepvariant` automatically selects `ONT_R104` for detected ONT input.
+`call small --caller deepvariant` automatically selects `ONT_R104` for detected ONT input.
 `--ont` is an alias for `--model-type ONT_R104`; explicit model selectors
 override detection. Contradictory ONT selectors are rejected.
 
 ```sh
-wgsextract vcf deepvariant -i hg002-ont.bam --ref chr20.fa \
+wgsextract call small --caller deepvariant -i hg002-ont.bam --ref chr20.fa \
   --region chr20:10000000-10010000 --threads 1 --outdir ont-variants
 ```
 
@@ -389,7 +389,7 @@ directory and are removed after the run.
 
 ### Clair3 (optional)
 
-`vcf clair3` runs [Clair3](https://github.com/HKU-BAL/Clair3) 2.x, an
+`call small --caller clair3` runs [Clair3](https://github.com/HKU-BAL/Clair3) 2.x, an
 ONT-trained small-variant caller. It is optional, and DeepVariant remains the
 default ONT caller. The CPU Pixi environment locks Clair3 2.0.6, which
 Bioconda builds for **Linux x86-64, Linux ARM64 and Apple Silicon macOS**.
@@ -405,7 +405,7 @@ Clair3 2.0.5 and newer read CRAM 3.1 directly. Older Clair3
 builds on `PATH` can't decode some CRAM 3.1 blocks (#604), so for them the
 command calls from a temporary CRAM 3.0 copy.
 
-Clair3 runs on the CPU by default. On **Apple Silicon**, `vcf clair3 --gpu`
+Clair3 runs on the CPU by default. On **Apple Silicon**, `call small --caller clair3 --gpu`
 selects MPS inference in the WGSE-built **code-only** `wgse-clair3` package.
 It preserves the CPU streaming pipeline and high-depth scaling, including
 gVCF; it does not select upstream's CUDA disk-tensor pipeline. Preflight
@@ -455,7 +455,7 @@ Some records with matching keys had different QUAL or annotations.
 MPS emitted one extra gVCF reference record; the other reference records
 matched in every column.
 
-On **x86-64 Linux**, `vcf clair3 --gpu` runs its neural networks on an NVIDIA
+On **x86-64 Linux**, `call small --caller clair3 --gpu` runs its neural networks on an NVIDIA
 GPU from HKU's CUDA image of Clair3
 2.0.6, pinned by digest (`docker pull
 hkubal/clair3:v2.0.6_gpu@sha256:d4aaf4462836d3a2a63e671b0a60a5dd7d8fc2bd20ff4a6acf647b0a2fa2f069`,
@@ -476,7 +476,7 @@ The CUDA GPU mode needs far more disk than CPU or MPS: in the Clair3 2.0.5
 benchmarks below, it wrote every full-alignment tensor into its work folder before the
 GPU predicts any, about 100 GiB for a 43x whole genome and two to four times
 that for 6-15x reads, which send it more low-quality candidates. Clair3 has
-no option to stream or batch them. `vcf clair3` samples the reads' depth,
+no option to stream or batch them. `call small --caller clair3` samples the reads' depth,
 estimates this peak for the bases it calls and refuses to start when the
 output directory's disk lacks it (`--no-preflight` overrides; see
 [Clair3's temporary space](resource_estimates.md#clair3s-temporary-space)).
@@ -520,7 +520,7 @@ FILTER values matched Linux x86-64**; only two QUAL values differed, by
 0.01. Both used Clair3 2.0.5 and CPU PyTorch 2.14.1.
 
 ```sh
-wgsextract vcf clair3 -i hg002-ont.bam --ref chr20.fa \
+wgsextract call small --caller clair3 -i hg002-ont.bam --ref chr20.fa \
   --region chr20:10000000-11000000 --threads 2 --outdir ont-clair3 \
   --model r1041_e82_400bps_sup_v500
 ```
@@ -622,10 +622,10 @@ dna_r10.4.1_e8.2_400bps_sup@v4.0.0`), realigned with `reads realign` and scored 
 
 | Caller | SNV F1 | Indel F1 | Overall F1 |
 | --- | --- | --- | --- |
-| `vcf deepvariant` (`ONT_R104`) | 0.999 | 0.875 | 0.982 |
-| `vcf clair3 --model r1041_e82_400bps_sup_v400` (matching model) | 0.997 | 0.862 | 0.979 |
-| `vcf clair3 --model r1041_e82_400bps_sup_v410` (bundled) | 0.998 | 0.891 | 0.984 |
-| `vcf clair3 --model r1041_e82_400bps_sup_v420` | 0.998 | 0.839 | 0.977 |
+| `call small --caller deepvariant` (`ONT_R104`) | 0.999 | 0.875 | 0.982 |
+| `call small --caller clair3 --model r1041_e82_400bps_sup_v400` (matching model) | 0.997 | 0.862 | 0.979 |
+| `call small --caller clair3 --model r1041_e82_400bps_sup_v410` (bundled) | 0.998 | 0.891 | 0.984 |
+| `call small --caller clair3 --model r1041_e82_400bps_sup_v420` | 0.998 | 0.839 | 0.977 |
 
 The callers are within a few indels of each other on this slice, so
 DeepVariant stays the default. Results on all of chr20 are under
@@ -633,10 +633,10 @@ DeepVariant stays the default. Results on all of chr20 are under
 
 #### Clair3 intermediate phasing
 
-`vcf clair3` keeps WhatsHap for the intermediate phasing that feeds
+`call small --caller clair3` keeps WhatsHap for the intermediate phasing that feeds
 full-alignment calling. To try LongPhase, pass
 `--use_longphase_for_intermediate_phasing=True` to the **native Clair3
-launcher**, not to `wgsextract vcf clair3`. On Apple Silicon, the native
+launcher**, not to `wgsextract call small --caller clair3`. On Apple Silicon, the native
 `wgse-clair3` launcher also accepts `--device=mps --use_gpu=False` to keep
 the streaming pipeline. Native invocations bypass WGS Extract's preflight.
 This setting is separate from the phaser selection in [`call phase`](#phasing).
@@ -1119,7 +1119,7 @@ permission. The steps were:
 
 - `extract` a region from ONT's alignment;
 - `reads realign` it to hs38 with the ONT preset;
-- call variants with `vcf deepvariant`, `vcf clair3` and `call sv`;
+- call variants with `call small --caller deepvariant`, `call small --caller clair3` and `call sv`;
 - score the calls against GIAB.
 
 Small variants were scored with hap.py (vcfeval engine) against v4.2.1 inside
@@ -1131,10 +1131,10 @@ regions exceeded 16 GB). The machine was a shared
 
 | Region | Caller | SNV recall / precision / F1 | Indel recall / precision / F1 |
 | --- | --- | --- | --- |
-| chr20:10-15 Mb | `vcf deepvariant` | 0.9995 / 0.9996 / 0.9995 | 0.895 / 0.884 / 0.889 |
-| chr20:10-15 Mb | `vcf clair3` (v410) | 0.9960 / 0.9991 / 0.9975 | 0.861 / 0.935 / 0.896 |
-| chr20 (64 Mb) | `vcf deepvariant` | 0.9991 / 0.9994 / 0.9992 | 0.868 / 0.850 / 0.859 |
-| chr20 (64 Mb) | `vcf clair3` (v410) | 0.9981 / 0.9991 / 0.9986 | 0.818 / 0.926 / 0.868 |
+| chr20:10-15 Mb | `call small --caller deepvariant` | 0.9995 / 0.9996 / 0.9995 | 0.895 / 0.884 / 0.889 |
+| chr20:10-15 Mb | `call small --caller clair3` (v410) | 0.9960 / 0.9991 / 0.9975 | 0.861 / 0.935 / 0.896 |
+| chr20 (64 Mb) | `call small --caller deepvariant` | 0.9991 / 0.9994 / 0.9992 | 0.868 / 0.850 / 0.859 |
+| chr20 (64 Mb) | `call small --caller clair3` (v410) | 0.9981 / 0.9991 / 0.9986 | 0.818 / 0.926 / 0.868 |
 
 The 5 Mb slice has 6,037 truth SNVs and 1,018 truth indels; all of chr20 has
 71,333 SNVs and 11,256 indels. Indel accuracy is limited by ONT homopolymer
@@ -1157,8 +1157,8 @@ Time and peak memory on chr20 (278,216 reads), 4 threads:
 | --- | --- | --- |
 | `extract --region chr20`, streamed over HTTPS from ONT's 100 GB CRAM | 3.7 min | 1.7 GB |
 | `reads realign` to full hs38 (`--memory 512M`) | 40 min | 14.8 GB |
-| `vcf deepvariant` (CPU container) | 31 min | 9.8 GB |
-| `vcf clair3` | 10.5 min | 4.7 GB |
+| `call small --caller deepvariant` (CPU container) | 31 min | 9.8 GB |
+| `call small --caller clair3` | 10.5 min | 4.7 GB |
 | `call sv` | 70 s | 0.7 GB |
 
 `reads realign`'s peak is mostly minimap2's hs38 `map-ont` index. With the default
@@ -1206,10 +1206,10 @@ whole-genome ONT run from these numbers:
 | Step | Host, threads | Wall time | Peak RAM | Disk |
 | --- | --- | ---: | ---: | --- |
 | `reads realign --format CRAM --memory 512M`, streamed from the URL, [chunked](#chunked-realignment) (26 chunks) | Apple M1, 16 GB; 7 | 21.4 h (457,208 CPU s) | 10.5 GB (minimap2; its index build alone 9.8 GB) | output 185.5 GB CRAM 3.1 (1.79x the input); preflight asked for about 211 GiB in the output directory with the index and the largest chunk |
-| `vcf deepvariant --ont` (Google's 1.10.0 CPU image) | Ryzen 5 5600X; 10 | 11.3 h: make_examples 4.9 h, call_variants 6.2 h, postprocess_variants 12 min | not recorded | work directory not recorded (fitted in 150 GB); VCF 231 MB |
-| `vcf clair3 --gpu` (Clair3 2.0.5 GPU image) | Ryzen 5 5600X, RTX 3090; 6 | 2.5 h: pileup 76 min, WhatsHap phasing 42 min, full-alignment 29 min | 15.2 GiB; GPU 6.1 GiB | **about 100 GiB** of temporary files in the output directory (below); VCF 79 MB |
+| `call small --caller deepvariant --ont` (Google's 1.10.0 CPU image) | Ryzen 5 5600X; 10 | 11.3 h: make_examples 4.9 h, call_variants 6.2 h, postprocess_variants 12 min | not recorded | work directory not recorded (fitted in 150 GB); VCF 231 MB |
+| `call small --caller clair3 --gpu` (Clair3 2.0.5 GPU image) | Ryzen 5 5600X, RTX 3090; 6 | 2.5 h: pileup 76 min, WhatsHap phasing 42 min, full-alignment 29 min | 15.2 GiB; GPU 6.1 GiB | **about 100 GiB** of temporary files in the output directory (below); VCF 79 MB |
 
-- **Before you start.** `reads realign`, `vcf deepvariant` and `vcf clair3` print
+- **Before you start.** `reads realign`, `call small --caller deepvariant` and `call small --caller clair3` print
   this computer's requirement in one line, and refuse to start without the
   disk, or the least RAM, it needs (`--no-preflight` overrides): for this CRAM
   on 7 threads, realign asks for about 221 GiB, 26 GiB of RAM and 21 h
@@ -1229,7 +1229,7 @@ whole-genome ONT run from these numbers:
 - **Clair3's GPU temporary files.** Clair3 2.0.5's GPU mode writes every
   full-alignment tensor (here 460 files of about 230 MB) before the GPU predicts
   any, then deletes them: about 1 GiB per 1% of the genome at 51x, and more
-  for shallower reads. The CPU mode streams them. `vcf clair3` now estimates
+  for shallower reads. The CPU mode streams them. `call small --caller clair3` now estimates
   this space and refuses to start without it
   ([#811](https://github.com/WGSExtract/wgsextract-cli/issues/811); see
   [Clair3's temporary space](resource_estimates.md#clair3s-temporary-space)).
@@ -1244,8 +1244,8 @@ else):
 
 | Caller | SNV recall / precision / F1 | Indel recall / precision / F1 |
 | --- | --- | --- |
-| `vcf deepvariant --ont` | 0.9986 / 0.9988 / 0.9987 | 0.880 / 0.863 / 0.871 |
-| `vcf clair3 --gpu` (`r1041_e82_400bps_sup_v400`) | 0.9952 / 0.9977 / 0.9965 | 0.837 / 0.903 / 0.869 |
+| `call small --caller deepvariant --ont` | 0.9986 / 0.9988 / 0.9987 | 0.880 / 0.863 / 0.871 |
+| `call small --caller clair3 --gpu` (`r1041_e82_400bps_sup_v400`) | 0.9952 / 0.9977 / 0.9965 | 0.837 / 0.903 / 0.869 |
 
 Clair3's lower SNV recall on the whole genome may come partly from its GPU
 mode's handling of pileups deeper than 127x ([Clair3](#clair3-optional)).
@@ -1337,7 +1337,7 @@ GUI integrations should allow automatic platform selection and surface the
 tag-preservation limitations above.
 Expose `ONT_R104` and `--ont` for DeepVariant, preserve an unset model for
 automatic selection, and show its chemistry and architecture restrictions.
-For `vcf clair3`, expose `--model` (leave it unset for config or metadata
+For `call small --caller clair3`, expose `--model` (leave it unset for config or metadata
 selection) and hide the command on Windows. For `call sv`, expose `--ont`/`--long-read`, leave `--caller` unset for
 automatic Sniffles (ONT) or pbsv/Sniffles (PacBio) selection, and do not offer
 pbsv for ONT input.

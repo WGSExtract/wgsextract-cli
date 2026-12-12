@@ -66,7 +66,7 @@ _ARM64_SETUP = (
     "Google's x86 image, emulation and unaudited PATH launchers are not supported."
 )
 _ARM64_ALTERNATIVES = (
-    "Otherwise call variants with vcf clair3 (ONT reads), vcf snp and vcf indel "
+    "Otherwise call variants with call small --caller clair3 (ONT reads), call small and call small --variants indel "
     "(bcftools, short reads), or run DeepVariant on an x86-64 host."
 )
 
@@ -181,7 +181,7 @@ def _require_ont_x86(model_type: str) -> None:
     }:
         raise WGSExtractError(
             "DeepVariant ONT_R104 requires x86-64; it is not qualified on ARM64, "
-            "including Apple Silicon. Use vcf clair3, or an x86-64 host."
+            "including Apple Silicon. Use call small --caller clair3, or an x86-64 host."
         )
 
 

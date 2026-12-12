@@ -123,7 +123,7 @@
         { created: at(7, 2), started: at(7, 2), finished: at(7, 2, 14), status: "interrupted", stopWork: Math.round(0.62 * downloadGB * 1e9),
           note: "This Mac went to sleep during the download.",
           mock: { label: "Download reference hs37d5 indexes", person: "gordon", gb: downloadGB, steps: [["bwa index", 5.4], ["bwa-mem2 index", 17]] } }),
-      make("vcf/snp", { input: files.alex.path, ref: "hs38d1" },
+      make("call/small", { input: files.alex.path, ref: "hs38d1" },
         { created: at(7, 40), started: at(7, 40), finished: at(7, 40, 12), status: "failed", stopWork: 0,
           error: { kind: "failure", message: files.alex.name + " has no index (.bai), so it can’t be read by region." },
           mock: { label: "Call SNPs for Alex" } }),

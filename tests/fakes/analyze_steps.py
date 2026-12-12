@@ -101,13 +101,15 @@ with open(home / "calls.jsonl", "a") as log:
     log.write(json.dumps(argv) + "\\n")
 while argv[0].startswith("--"):
     argv = argv[2:] if argv[0] in ("--config", "--tmp-dir") else argv[1:]
-name = " ".join(argv[:2]) if argv[0] in ("annotate", "lineage", "vcf") else argv[0]
+name = " ".join(argv[:2]) if argv[0] in ("annotate", "call", "lineage", "vcf") else argv[0]
 opt = dict(zip(argv, argv[1:]))
+if name == "call small" and opt.get("--variants") == "indel":
+    name += " --variants indel"
 outdir = Path(opt["--outdir"])
 stem = Path(opt["--input"]).stem if "--input" in opt else ""
 output = {{
-    "vcf snp": outdir / f"{{stem}}_snp.vcf.gz",
-    "vcf indel": outdir / f"{{stem}}_indel.vcf.gz",
+    "call small": outdir / f"{{stem}}_snp.vcf.gz",
+    "call small --variants indel": outdir / f"{{stem}}_indel.vcf.gz",
     "annotate chain": outdir / "chain_annotated.vcf.gz",
 }}.get(name)
 document = {{"command": name}}
@@ -133,11 +135,11 @@ elif output and not (name in state["skip_existing"] and output.exists()):
     if source:
         shutil.copy(source, output)
         shutil.copy(source + ".tbi", str(output) + ".tbi")
-if name == "vcf snp" and opt.get("--reference-evidence") == "gvcf":
+if name == "call small" and opt.get("--reference-evidence") == "gvcf":
     gvcf = outdir / f"{{stem}}_snp.indel.g.vcf.gz"
     shutil.copy(state["outputs"][name], gvcf)
     shutil.copy(state["outputs"][name] + ".tbi", str(gvcf) + ".tbi")
-if name == "vcf snp" and state["reference"]:
+if name == "call small" and state["reference"]:
     # Callers name the FASTA they used only in their provenance.
     document["provenance"] = {{"reference": {{"path": state["reference"]}}}}
 Path(opt["--result-file"]).write_text(json.dumps(document))
@@ -176,8 +178,10 @@ def _shared_fake_assets() -> _FakeStepAssets:
     outputs: dict[str, str] = {}
     if all(get_tool_path(t) for t in ("bgzip", "tabix", "bcftools")):
         outputs = {
-            "vcf snp": write_vcf(root / "snps.vcf.gz", [(100, "s", "50", ".")]),
-            "vcf indel": write_vcf(root / "indels.vcf.gz", [(100, "i", "50", ".")]),
+            "call small": write_vcf(root / "snps.vcf.gz", [(100, "s", "50", ".")]),
+            "call small --variants indel": write_vcf(
+                root / "indels.vcf.gz", [(100, "i", "50", ".")]
+            ),
             "annotate chain": write_vcf(
                 root / "annotated.vcf.gz", _ANNOTATED, ["GNOMAD_AF", "CLNSIG"]
             ),
@@ -193,10 +197,13 @@ def _step_name_and_options(argv: list[str]) -> tuple[str, dict[str, str]]:
         tokens = tokens[2:] if tokens[0] in ("--config", "--tmp-dir") else tokens[1:]
     name = (
         " ".join(tokens[:2])
-        if tokens[0] in ("annotate", "lineage", "vcf")
+        if tokens[0] in ("annotate", "call", "lineage", "vcf")
         else tokens[0]
     )
-    return name, dict(zip(tokens, tokens[1:], strict=False))
+    options = dict(zip(tokens, tokens[1:], strict=False))
+    if name == "call small" and options.get("--variants") == "indel":
+        name += " --variants indel"
+    return name, options
 
 
 class FakeSteps:
@@ -273,8 +280,8 @@ class FakeSteps:
         outdir = Path(opt["--outdir"])
         stem = Path(opt["--input"]).stem if "--input" in opt else ""
         output = {
-            "vcf snp": outdir / f"{stem}_snp.vcf.gz",
-            "vcf indel": outdir / f"{stem}_indel.vcf.gz",
+            "call small": outdir / f"{stem}_snp.vcf.gz",
+            "call small --variants indel": outdir / f"{stem}_indel.vcf.gz",
             "annotate chain": outdir / "chain_annotated.vcf.gz",
         }.get(name)
         document: dict[str, Any] = {"command": name}
@@ -290,11 +297,11 @@ class FakeSteps:
             if source:
                 shutil.copy(source, output)
                 shutil.copy(source + ".tbi", str(output) + ".tbi")
-        if name == "vcf snp" and opt.get("--reference-evidence") == "gvcf":
+        if name == "call small" and opt.get("--reference-evidence") == "gvcf":
             gvcf = outdir / f"{stem}_snp.indel.g.vcf.gz"
             shutil.copy(self.outputs[name], gvcf)
             shutil.copy(self.outputs[name] + ".tbi", str(gvcf) + ".tbi")
-        if name == "vcf snp" and self.reference:
+        if name == "call small" and self.reference:
             document["provenance"] = {"reference": {"path": str(self.reference)}}
         Path(opt["--result-file"]).write_text(json.dumps(document), encoding="utf-8")
         return subprocess.CompletedProcess(command, 0, "", "")

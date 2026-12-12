@@ -10,6 +10,7 @@ from typing import Any
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api.vcf_specs.calling import (
     CallAllParams,
+    CallSmallParams,
     VcfClair3Params,
     VcfDeepvariantParams,
     VcfGatkParams,
@@ -76,17 +77,19 @@ _STEPS = {
     "vcf/sort": ["Sort variants", "Index variants"],
     "annotate/custom": ["Annotate variants"],
     "annotate/chain": ["Annotate variants"],
-    "vcf/snp": ["Call SNPs", "Index variants"],
-    "vcf/indel": ["Call indels", "Index variants"],
-    "vcf/gatk": ["Call variants with GATK", "Index variants"],
-    "vcf/deepvariant": ["Prepare examples", "Run inference", "Write variants"],
-    "vcf/clair3": ["Call variants with Clair3", "Index variants"],
-    "vcf/freebayes": ["Call variants with FreeBayes", "Index variants"],
     "call/sv": ["Call structural variants", "Index variants"],
     "call/cnv": ["Call copy-number variants", "Index variants"],
     "microarray": ["Extract genotypes at target sites", "Export microarray files"],
     "annotate/vep": ["Annotate variants with VEP"],
     "call/impute": ["Impute genotypes", "Write and index variants"],
+}
+_SMALL_STEPS = {
+    "snp": ["Call SNPs", "Index variants"],
+    "indel": ["Call indels", "Index variants"],
+    "gatk": ["Call variants with GATK", "Index variants"],
+    "deepvariant": ["Prepare examples", "Run inference", "Write variants"],
+    "clair3": ["Call variants with Clair3", "Index variants"],
+    "freebayes": ["Call variants with FreeBayes", "Index variants"],
 }
 _MODELED: dict[str, Operation] = {
     "reads/align": "align",
@@ -94,10 +97,6 @@ _MODELED: dict[str, Operation] = {
     "reads/sort": "sort",
     "bam/to-bam": "to-bam",
     "bam/to-cram": "to-cram",
-    "vcf/snp": "snp",
-    "vcf/indel": "indel",
-    "vcf/gatk": "gatk",
-    "vcf/deepvariant": "deepvariant",
 }
 _DURATIONS = {
     "reads/align": "ButtonAlignBAM",
@@ -106,8 +105,6 @@ _DURATIONS = {
     "bam/to-cram": "BAMtoCRAM",
     "reads/index": "GenBAMIndex",
     "microarray": "ButtonMicroarrayDNA",
-    "vcf/snp": "ButtonSNPVCF",
-    "vcf/indel": "ButtonInDelVCF",
 }
 _MAX_FAI_BYTES = 8 << 20
 _NO_DOWNLOADS = frozenset(
@@ -119,8 +116,6 @@ _NO_DOWNLOADS = frozenset(
         "vcf/index",
         "vcf/compress",
         "vcf/sort",
-        "vcf/snp",
-        "vcf/indel",
         "annotate/custom",
         "call/impute",
         "annotate/vep",
@@ -137,11 +132,17 @@ def plan_resources(
     outdir: str,
     guard: PathGuard,
 ) -> None:
-    if name not in _STEPS and name != "call/all":
+    small_kind = None
+    if isinstance(params, CallSmallParams):
+        small_kind = params.caller_kind
+        params = params.backend_params()
+    if small_kind is None and name not in _STEPS and name != "call/all":
         return
-    if name in _NO_DOWNLOADS:
+    if name in _NO_DOWNLOADS or small_kind in {"snp", "indel"}:
         result["download_bytes"] = 0
-    result["steps"] = list(_STEPS.get(name, ()))
+    result["steps"] = list(
+        _SMALL_STEPS[small_kind] if small_kind else _STEPS.get(name, ())
+    )
     thread_plan = stage_thread_plan(getattr(params, "threads", None))
     paths = checked.get("input") or checked.get("vcf_input") or []
     path = paths[0] if paths else None
@@ -177,7 +178,14 @@ def plan_resources(
         thread_plan.calling
         if name.startswith("vcf/")
         or name
-        in {"call/all", "call/cnv", "call/sv", "annotate/custom", "annotate/chain"}
+        in {
+            "call/all",
+            "call/small",
+            "call/cnv",
+            "call/sv",
+            "annotate/custom",
+            "annotate/chain",
+        }
         else thread_plan.compression
         if name in {"bam/to-bam", "bam/to-cram"}
         else thread_plan.sort
@@ -191,8 +199,8 @@ def plan_resources(
         result["threads"] = getattr(params, "threads", None)
     else:
         result["threads"] = threads
-    if name in {"vcf/snp", "vcf/indel"}:
-        _duration(result, _small_call_hours(name, params, threads), legacy=True)
+    if small_kind in {"snp", "indel"}:
+        _duration(result, _small_call_hours(small_kind, params, threads), legacy=True)
     elif (action := _DURATIONS.get(name)) and (
         name != "microarray" or _is_alignment(path)
     ):
@@ -224,7 +232,7 @@ def plan_resources(
             result["uncertainty"].append(
                 "VEP's effective engine and any upstream variant calling are not sized."
             )
-    elif (operation := _MODELED.get(name)) and (
+    elif (operation := _modeled_operation(name, small_kind)) and (
         _is_alignment(path) or name in {"reads/align", "reads/realign"}
     ):
         plan = _single(
@@ -346,13 +354,25 @@ def _legacy_hours(action: str, threads: int) -> float | None:
     return seconds / 3600 if seconds is not None else None
 
 
-def _small_call_hours(name: str, params: Params, threads: int) -> float | None:
+def _modeled_operation(name: str, small_kind: str | None) -> Operation | None:
+    if small_kind == "snp":
+        return "snp"
+    if small_kind == "indel":
+        return "indel"
+    if small_kind == "gatk":
+        return "gatk"
+    if small_kind == "deepvariant":
+        return "deepvariant"
+    return _MODELED.get(name)
+
+
+def _small_call_hours(kind: str, params: Params, threads: int) -> float | None:
     if (
         threads == 1
         or getattr(params, "parallel", None) is False
         or getattr(params, "region", None)
     ):
-        return _legacy_hours(_DURATIONS[name], 1)
+        return _legacy_hours("ButtonSNPVCF" if kind == "snp" else "ButtonInDelVCF", 1)
     # Actual parallel workers depend on indexed contigs and the sample count.
     return None
 
@@ -642,7 +662,9 @@ def _multi_call(
     result["steps"] = [
         "Call SNPs and indels as a gVCF"
         if gvcf and planned and kind == planned[0]
-        else _STEPS[f"{'vcf' if kind in small else 'call'}/{kind}"][0]
+        else _SMALL_STEPS[kind][0]
+        if kind in small
+        else _STEPS[f"call/{kind}"][0]
         for kind in types
         if not (gvcf and kind in small and kind not in planned)
     ]
@@ -658,7 +680,7 @@ def _multi_call(
         )
         if plan:
             plans.append(plan)
-        durations.append(_small_call_hours(f"vcf/{kind}", step, threads))
+        durations.append(_small_call_hours(kind, step, threads))
     _publish(result, plans, guard)
     if gvcf and planned:
         result["uncertainty"].append(

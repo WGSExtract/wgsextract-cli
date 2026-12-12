@@ -8,6 +8,7 @@
   import type { TaskHeading } from "../tasks/guided-state.ts";
   import { taskHref, toolTaskHref } from "../tasks/routes.ts";
   import { sourcePath } from "../tools/context.ts";
+  import { inactiveFields } from "../tools/recipe-modes.ts";
   import ReferenceReadiness from "../tools/ReferenceReadiness.svelte";
   import type { Draft } from "../tools/schema.ts";
   import { YFULL_UPLOAD_URL, yfullOutputPreview } from "../tools/yfull-recipe.ts";
@@ -43,7 +44,7 @@
   const id = $props.id();
   const yfull = $derived(kind === "yfull");
   // The route keys this component by task and file, so an option controller always has a fixed operation.
-  const op = untrack(() => (kind === "yfull" ? "extract/y-mt-extract" : "consensus/dfasta"));
+  const op = untrack(() => (kind === "yfull" ? "reads/extract" : "consensus/dfasta"));
   const title = $derived(yfull ? message("next.tasks.yfull.name") : message("next.tasks.dfasta.name"));
   const hint = $derived(
     yfull
@@ -87,15 +88,17 @@
   let optionsOpen = $state(false);
   let t2t = $state(true);
   let drafts = $state<Record<string, Draft>>({});
+  const yfullFixedOptions = new Set(["region", "literal_region", "gene"]);
   const options = useGuidedOptions({
     op,
     slug: untrack(() => (kind === "yfull" ? "yfull" : "diploid-consensus")),
     enabled: () => optionsOpen,
     drafts: () => drafts,
     curated: () => genomeExportControls(op),
-    visible: (name) => name !== "y_scope" || !t2t,
+    visible: (name) =>
+      !yfull || (!yfullFixedOptions.has(name) && !inactiveFields(op, { region: "ymt", t2t }).includes(name)),
   });
-  const params = $derived(options.extend(path ? { input: path, ...(yfull ? { t2t } : {}) } : undefined));
+  const params = $derived(options.extend(path ? { input: path, ...(yfull ? { region: "ymt", t2t } : {}) } : undefined));
   const output = $derived(
     yfull ? yfullOutputPreview({ ...drafts, t2t }) : message("next.data.run.raw-to-fasta.output")
   );
@@ -105,7 +108,7 @@
     () => installed
   );
   const lookup = $derived(history.forSource(path));
-  const saved = $derived(resultFor(lookup, op));
+  const saved = $derived(resultFor(lookup, op, yfull ? "ymt" : undefined));
 </script>
 
 <article class="guided guided-task genome-export">

@@ -46,7 +46,7 @@ def test_an_input_limits_the_report_to_that_samples_runs(tmp_path):
     _manifest(
         folder,
         "Alice_snps",
-        "vcf snp",
+        "call small",
         inputs=((alice, "input"),),
         outputs=((vcf, "vcf"),),
     )

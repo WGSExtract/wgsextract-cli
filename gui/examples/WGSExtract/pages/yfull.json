@@ -82,8 +82,10 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
+              "reads",
               "extract",
-              "y-mt-extract",
+              "--region",
+              "ymt",
               "--input",
               "{{selectedPath.yfull_input_source}}",
               "--t2t"

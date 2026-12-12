@@ -388,8 +388,6 @@ export const tasks: readonly TaskDefinition[] = [
         { tool: "multiqc", ops: ["qc/multiqc"] },
         { tool: "contamination" },
         { tool: "vcf-quality" },
-        { tool: "variantqc" },
-        { tool: "granite-qc" },
         { tool: "callability" },
         { tool: "vcf-compare" },
         { tool: "sort-index", ops: ["reads/sort", "reads/index", "vcf/sort", "vcf/index"] },

@@ -90,16 +90,16 @@ INSTALL_HINTS = {
     "PATH; set deepvariant_weights in config.toml (native/deepvariant/README.md).",
     "java17": "Install Java 17 with 'wgsextract deps install java17' (or "
     "install OpenJDK 17 yourself and put it on PATH or set java17_executable "
-    "in config.toml). Required by vcf variantqc (DISCVRSeq).",
+    "in config.toml). Required by DISCVRSeq VariantQC.",
     "discvrseq": "Install with 'wgsextract deps install discvrseq' (or download "
     "DISCVRSeq.jar from https://github.com/BimberLab/DISCVRSeq/releases into "
-    "jartools, set discvrseq_jar in config.toml, or pass vcf variantqc "
-    "--discvrseq-jar). Requires Java 17 (java17); optional, used by vcf variantqc.",
+    "jartools, set discvrseq_jar in config.toml, or pass qc vcf --engine variantqc "
+    "--discvrseq-jar). Requires Java 17 (java17); optional, used by qc vcf --engine variantqc.",
     "granite": "Install with 'wgsextract deps install granite' (or install "
     "granite-suite from https://github.com/dbmi-bgm/granite with "
     "'pip install granite-suite' and put granite on PATH, or set "
-    "granite_executable in config.toml / pass vcf granite-qc --granite-path). "
-    "Optional, used by vcf granite-qc.",
+    "granite_executable in config.toml / pass qc vcf --engine granite --granite-path). "
+    "Optional, used by qc vcf --engine granite.",
 }
 # What a tool still needs after its Pixi environment is installed.
 PIXI_SETUP_HINTS = {
@@ -236,7 +236,7 @@ CLAIR3_HOSTS = {("linux", "x86_64"), ("linux", "aarch64"), ("darwin", "arm64")}
 
 
 def clair3_host_supported() -> bool:
-    """Whether this OS and CPU can run Clair3 (`vcf clair3`, `deps check`)."""
+    """Whether this OS and CPU can run Clair3 (`call small --caller clair3`, `deps check`)."""
     system = "linux" if sys.platform.startswith("linux") else sys.platform
     machine = platform.machine().lower()
     machine = {"amd64": "x86_64"}.get(machine, machine)
@@ -256,7 +256,7 @@ def imputation_host_supported() -> bool:
 
 def _x86_deepvariant_host() -> bool:
     """Whether Google's run_deepvariant (x86-64) can be used: ARM64 hosts
-    run the native image instead (`vcf deepvariant`, `deps check`)."""
+    run the native image instead (`call small --caller deepvariant`, `deps check`)."""
     from wgsextract_cli.core.native_support import is_arm64_docker_host
 
     return not is_arm64_docker_host()

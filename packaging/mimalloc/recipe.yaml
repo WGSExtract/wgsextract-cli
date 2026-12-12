@@ -33,7 +33,7 @@ tests:
         - python >=3.10
     script:
       - python check_override.py "$PREFIX/lib/wgse-mimalloc/libmimalloc.dylib"
-  # bioconda's bcftools, the process `vcf snp`/`vcf indel` inject it into.
+  # bioconda's bcftools, the process `call small`/`call small --variants indel` inject it into.
   - requirements:
       run:
         - bcftools 1.25.*

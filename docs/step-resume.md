@@ -1,6 +1,6 @@
 # Resuming long workflows
 
-A whole-genome `reads realign`, `vcf deepvariant` or `analyze comprehensive` runs
+A whole-genome `reads realign`, `call small --caller deepvariant` or `analyze comprehensive` runs
 for hours as a series of steps. Each records its completion, so a run stopped
 by a crash, Ctrl-C, an out-of-memory kill or a reboot resumes when you rerun
 the same command. Steps that finished are skipped, and the run restarts at
@@ -9,7 +9,7 @@ the first step that didn't.
 | Command | Steps | Journal |
 |---|---|---|
 | `reads realign` | `extract` (BAM/CRAM to FASTQ), `align` (map, mark duplicates, sort), `index` | `<output>.steps.json`, e.g. `sample_aligned.bam.steps.json` |
-| `vcf deepvariant` | `stage_reads` (compatibility mode only), `make_examples`, `call_variants`, `postprocess_variants` | `deepvariant.vcf.gz.steps.json` |
+| `call small --caller deepvariant` | `stage_reads` (compatibility mode only), `make_examples`, `call_variants`, `postprocess_variants` | `deepvariant.vcf.gz.steps.json` |
 | `analyze comprehensive` | `info`, `mt-haplogroup`, `y-haplogroup`, `snp`, `indel`, then `annotate:<vcf>` and `discovery:<vcf>` for each VCF | `analyze.steps.json` in the output folder (each batch sample's own folder) |
 | `annotate chain` | Optional `select`, each annotation in order (e.g. `clinvar:1`), and `trim` if needed | `chain_annotate.steps.json` in the output folder |
 
@@ -59,7 +59,7 @@ journal records each file's `digest` (`algorithm` and `strength`).
 Settings that don't change a step's output, such as threads and memory, are
 left out of its key. You can therefore resume with a different `--threads`.
 
-Switching `vcf deepvariant` between staged CRAM 3.0 and `--direct-cram31`
+Switching `call small --caller deepvariant` between staged CRAM 3.0 and `--direct-cram31`
 invalidates `make_examples` and all later steps. A compatibility copy left
 by an interrupted run can still be reused when switching back to staged
 mode. In direct mode, `--force-step make_examples` rereads the original

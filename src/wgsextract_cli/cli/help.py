@@ -246,7 +246,7 @@ def command_map(color: bool) -> str:
     lines += _wrap(f"{TIER_TITLES[ADVANCED]}: {advanced}", color, TIER_TITLES[ADVANCED])
     lines += _wrap(
         "More: 'wgsextract help --all' lists every command; 'wgsextract help "
-        "vcf snp' (or 'wgsextract vcf snp --help') explains one; 'wgsextract "
+        "call small' (or 'wgsextract call small --help') explains one; 'wgsextract "
         "help topics' lists concepts such as references and exit codes. For "
         "scripts and AI agents: 'wgsextract help --all --json' indexes commands; "
         "'wgsextract help <command> --json' gives the full schema.",
@@ -320,7 +320,7 @@ def contract_text(
 def resolve_command(
     parser: argparse.ArgumentParser, tokens: Iterable[str]
 ) -> argparse.ArgumentParser:
-    """The parser for a command path such as ['vcf', 'snp'].
+    """The parser for a command path such as ['call', 'small'].
 
     Raises ValueError with a "did you mean" hint for an unknown name."""
     path: list[str] = []
@@ -554,7 +554,7 @@ def command_contract(path: str, deprecation: Deprecation | None) -> str:
 
 def dump_json(document: dict[str, Any]) -> str:
     """Compact JSON with each item of a top-level list on its own line: few
-    tokens for an agent, and still greppable ('grep "path":"vcf snp"')."""
+    tokens for an agent, and still greppable ('grep "path":"call small"')."""
     import json
 
     def compact(value: Any) -> str:

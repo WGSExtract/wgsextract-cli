@@ -27,7 +27,7 @@ from wgsextract_cli.core.working_copies import working_copy_options, working_cop
 
 from .download_jobs import is_download
 from .job_origin import ORIGIN_HEADER
-from .job_paths import Submission
+from .job_paths import Submission, skips_reference_input
 from .jobs import JobManager
 from .library_variant_facts import VariantVerdicts
 from .online_only_approval import reference_names, reference_unconfirmed_message
@@ -170,7 +170,7 @@ def inspect_submission(
         and submission.diagnostic["field"] == "input"
     ):
         skipped.add("input")
-    if name == "annotate/custom" and values.get("ann_vcf"):
+    if skips_reference_input(name, params, values):
         skipped.add("ref")
     if params.VCF_INPUT_OVERRIDES_INPUT:
         if values.get("proband"):
@@ -321,7 +321,7 @@ def inspect_submission(
         and not any(item["severity"] == "error" for item in diagnostics)
     ):
         options = Namespace(**params.to_dict(), _command=params.COMMAND)
-        if name == "extract/y-mt-extract":
+        if name == "reads/extract" and values.get("region") == "ymt":
             # yfull_diagnostics already checked the T2T realignment mapper
             # inside check_inputs; skip re-sampling the BAM/CRAM here.
             options.t2t = False

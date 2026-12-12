@@ -134,7 +134,7 @@ all-sites VCF input. `--assume-reference` opts into the unsafe upstream
 missing-site assumption for parity checks, emits `y_reference_assumed`, and
 is mutually exclusive with `--no-ref-inference`.
 
-`vcf snp` and other raw bcftools caller outputs may have `FILTER=.`, meaning
+`call small` and other raw bcftools caller outputs may have `FILTER=.`, meaning
 no site-filter assessment was performed. They are deliberately not treated
 as PASS. Assess caller output explicitly before Y analysis, choosing a
 threshold suitable for your data, for example:

@@ -149,7 +149,7 @@ def _find_gvcf(vcf: str, header: str) -> str:
         raise UsageError(
             f"{vcf} has no reference evidence: exon callability reads a gVCF. "
             "Give the gVCF, or rerun the caller with --reference-evidence gvcf "
-            "(for example 'wgsextract vcf snp --reference-evidence gvcf'); see "
+            "(for example 'wgsextract call small --reference-evidence gvcf'); see "
             "docs/reference-evidence.md."
         )
     return gvcf

@@ -1,5 +1,5 @@
 """Clair3's ONT models: choosing one for the reads' basecaller, finding it,
-and checking it against its pinned SHA-256 digests (``vcf clair3`` and
+and checking it against its pinned SHA-256 digests (``call small --caller clair3`` and
 ``deps ready``)."""
 
 import json
@@ -246,7 +246,7 @@ def check_model_matches(model_name: str, detected: set[Chemistry]) -> None:
     """Refuse a model for another chemistry; warn on another basecaller."""
     if model_name.startswith(("hifi", "ilmn")):
         raise UsageError(
-            f"Clair3 model {model_name} is not an ONT model; `vcf clair3` calls "
+            f"Clair3 model {model_name} is not an ONT model; `call small --caller clair3` calls "
             "Nanopore reads."
         )
     if "with_mv" in model_name:

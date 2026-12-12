@@ -9,7 +9,7 @@ import pytest
 
 from tests.fake_tool_launchers import expose_tool_fakes, python_tool
 from tests.htslib_helpers import require_runnable, sam_to_bam, write_fasta
-from wgsextract_cli.api.vcf import VcfGatkParams
+from wgsextract_cli.api.vcf_specs.calling import VcfGatkParams
 from wgsextract_cli.core import native_pairhmm, native_support
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.native_pairhmm import cuda_pairhmm_java_options
@@ -154,7 +154,9 @@ def test_1131_flow_aware_ultima_rejects_cuda_without_running_caller(
     with pytest.raises(SystemExit) as done:
         main(
             [
-                "vcf",
+                "call",
+                "small",
+                "--caller",
                 "gatk",
                 "--input",
                 str(bam),

@@ -987,6 +987,7 @@
 "next.data.choice.archive" = "Archive"  # i18n-ignore
 "next.data.choice.aspera" = "Aspera"  # i18n-ignore
 "next.data.choice.autoimmune" = "Auto-immun"  # i18n-source-hash:6b2ba8e0
+"next.data.choice.bcftools-stats" = "BCFtools Stats"  # i18n-ignore
 "next.data.choice.bonefish" = "Bonefish"  # i18n-ignore
 "next.data.choice.bwa" = "BWA-MEM"  # i18n-ignore
 "next.data.choice.bwa-mem2" = "BWA-MEM2"  # i18n-ignore
@@ -1252,6 +1253,8 @@
 "next.data.field.limit" = "Résultats par page"  # i18n-source-hash:e08b0f0c
 "next.data.field.list-files" = "Lister les fichiers d’index"  # i18n-source-hash:10a741bc
 "next.data.field.list-presets" = "Lister les préréglages de panneaux de gènes"  # i18n-source-hash:9f41d30f
+"next.data.field.literal-region" = "Région littérale"  # i18n-source-hash:dcac495c
+"next.data.field.literal-region-help" = "Saisissez une région ou un nom de fichier BED, pas un préréglage. Laissez le champ Région vide."  # i18n-source-hash:b6e13529
 "next.data.field.locus" = "Locus génomique"  # i18n-source-hash:6b3a9f08
 "next.data.field.long-read" = "Alignement de lectures longues"  # i18n-source-hash:9b88a1e2
 "next.data.field.long-read-data" = "Données de lectures longues"  # i18n-source-hash:12146f6b
@@ -1441,7 +1444,6 @@
 "next.data.recipe.a-prediction-of-changes-to-rna" = "Une prédiction des changements à l'épissage ARN."  # i18n-source-hash:7486ff1b
 "next.data.recipe.a-run-of-n-bases-describes" = "Une série de bases N décrit une séquence inconnue dans cette référence, et non des variantes dans un échantillon."  # i18n-source-hash:bf8df70e
 "next.data.recipe.a-t-and-c-g-markers" = "Marqueurs A/T et C/G"  # i18n-source-hash:302655b0
-"next.data.recipe.a-trio-check-needs-a-pedigree" = "Un trio check nécessite un pedigree avec les parents. Les erreurs d'héritage peuvent refléter la qualité des appels ou des problèmes d'échantillon."  # i18n-source-hash:9101b99f
 "next.data.recipe.acmg-pathogenic-or-likely-pathogenic" = "ACMG pathogène ou probablement pathogène"  # i18n-source-hash:5a70c3dc
 "next.data.recipe.acmg-sf-v3" = "ACMG SF v3.3"  # i18n-ignore
 "next.data.recipe.acmg-sf-v3-2" = "ACMG SF v3.2"  # i18n-ignore
@@ -1451,7 +1453,6 @@
 "next.data.recipe.add-genes-from-one-or-more" = "Ajoutez des gènes à partir d’une ou plusieurs listes intégrées."  # i18n-source-hash:62c8d47c
 "next.data.recipe.add-population-frequencies-and-prediction-scores" = "Ajoutez des fréquences de population et des scores de prédiction à une copie de votre VCF."  # i18n-source-hash:0e61cb83
 "next.data.recipe.add-reported-clinvar-classifications-and-supporting" = "Ajouter les classifications ClinVar déclarées et les preuves à l'appui à une copie de votre VCF."  # i18n-source-hash:d39fc321
-"next.data.recipe.additional-vcf-files" = "Fichiers VCF supplémentaires"  # i18n-source-hash:3acb8ca1
 "next.data.recipe.additional-vendor-formats" = "Formats de fournisseurs supplémentaires"  # i18n-source-hash:fa11adea
 "next.data.recipe.aligned-bam-or-cram" = "Aligné BAM ou CRAM"  # i18n-source-hash:5e3bdbe1
 "next.data.recipe.aligned-reads" = "L'aligné lit."  # i18n-source-hash:d8b64d73
@@ -1498,6 +1499,7 @@
 "next.data.recipe.bam" = "BAM"  # i18n-ignore
 "next.data.recipe.basecalling-model" = "Modèle d'appel de base"  # i18n-source-hash:c7ee0b42
 "next.data.recipe.baseline-copies" = "Copies de référence"  # i18n-source-hash:928ad968
+"next.data.recipe.bcftools-variant-type-help" = "Choisissez les SNP ou les indels pour le VCF de bcftools."  # i18n-source-hash:524ad5a5
 "next.data.recipe.bed-panel" = "Panneau BED"  # i18n-source-hash:cfb74bf8
 "next.data.recipe.both-intervals-must-meet-this-overlap" = "Les deux intervalles doivent satisfaire à cette fraction de chevauchement lorsqu'ils correspondent à des suppressions, des duplications ou des inversions du même type."  # i18n-source-hash:ef8f4391
 "next.data.recipe.cadd" = "CADD"  # i18n-ignore
@@ -1722,7 +1724,6 @@
 "next.data.recipe.include-detailed-file-facts" = "Inclure les faits détaillés du dossier"  # i18n-source-hash:8cb1e9c8
 "next.data.recipe.include-expression" = "Inclure l'expression"  # i18n-source-hash:98c05d71
 "next.data.recipe.include-hydroxymethylation" = "Inclure l'hydroxyméthylation"  # i18n-source-hash:90b7ae93
-"next.data.recipe.include-other-variant-files-in-the" = "Inclure d'autres fichiers de variantes dans le même rapport."  # i18n-source-hash:1d28197c
 "next.data.recipe.indels" = "Fils de coton"  # i18n-source-hash:b03ceb51
 "next.data.recipe.index-removed-variant-file-unchanged" = "Index supprimé; fichier de variante inchangé"  # i18n-source-hash:704153e2
 "next.data.recipe.inheritance-pattern" = "Modèle d'héritage"  # i18n-source-hash:28028f44
@@ -1730,7 +1731,6 @@
 "next.data.recipe.input-files" = "Fichiers d'entrée"  # i18n-source-hash:318bc097
 "next.data.recipe.inspect-file-contents-and-indexes-rather" = "Inspecter le contenu et les index des fichiers plutôt que de ne faire rapport que des faits de base."  # i18n-source-hash:c3e195df
 "next.data.recipe.installed-library" = "Bibliothèque installée"  # i18n-source-hash:274d1e1c
-"next.data.recipe.interactive-html-variant-quality-report" = "Rapport de qualité de la variante interactive HTML"  # i18n-source-hash:9571d371
 "next.data.recipe.interleave-read-pairs" = "Couples de lecture entre les feuilles"  # i18n-source-hash:5292941f
 "next.data.recipe.iupac" = "IUPAC"  # i18n-ignore
 "next.data.recipe.join-sequencing-lanes" = "Fusionner les lignes de séquençage"  # i18n-source-hash:826e4770
@@ -1822,8 +1822,6 @@
 "next.data.recipe.one-merged-vcf" = "Un VCF fusionné"  # i18n-source-hash:de8c2c58
 "next.data.recipe.only-the-table" = "Seulement le tableau"  # i18n-source-hash:82343c4e
 "next.data.recipe.opt-in-to-parallel-intervals-for" = "Optez pour des intervalles parallèles pour le mode Ultima. Cela peut changer les génotypes et les annotations même loin des limites de l'intervalle."  # i18n-source-hash:0a2ea1e6
-"next.data.recipe.optional-for-basic-metrics-for-trio" = "Facultatif pour les mesures de base. Pour le nombre d'erreurs de trio, inclure les deux parents."  # i18n-source-hash:3445ba75
-"next.data.recipe.optionally-choose-a-ped-file-for" = "Choisissez en option un fichier PED pour les métriques de sexe et de famille."  # i18n-source-hash:ccc40f19
 "next.data.recipe.optionally-compare-the-estimates-with-known" = "Comparaison facultative des estimations avec les rôles familiaux connus."  # i18n-source-hash:aff5686b
 "next.data.recipe.optionally-enter-comma-separated-styles-such" = "En option, entrez des styles séparés par des virgules tels que 23andme, ascendance, ftdna ou mon héritage."  # i18n-source-hash:e01cba58
 "next.data.recipe.other-format-ids" = "Autres identifiants de format"  # i18n-source-hash:a72efe5f
@@ -1842,7 +1840,6 @@
 "next.data.recipe.parquet" = "Parquet"  # i18n-ignore
 "next.data.recipe.parquet-also-saves-the-individual-sites" = "Parquet enregistre également les sites individuels dans un fichier Parquet séparé."  # i18n-source-hash:25b61fbd
 "next.data.recipe.pedigree-file" = "Fichier Pedigree"  # i18n-source-hash:15d6b240
-"next.data.recipe.pedigree-json" = "Pédigree JSON"  # i18n-source-hash:51345892
 "next.data.recipe.per-run-lookups-are-unavailable-in" = "Automatique utilise les données locales installées sans accès réseau. Les recherches en ligne par exécution ne sont pas disponibles ici ; elles enverraient les positions de variants de cet échantillon à Google Cloud Storage et Ensembl."  # i18n-source-hash:61bca33b
 "next.data.recipe.per-run-remote-lookups" = "Recherches à distance par piste"  # i18n-source-hash:1515be3d
 "next.data.recipe.personal-report-and-evidence-tables" = "Tableau des rapports personnels et des éléments de preuve"  # i18n-source-hash:d58e2fdb
@@ -1854,6 +1851,7 @@
 "next.data.recipe.population-frequency-describes-observations-prediction-and" = "La fréquence des populations décrit les observations, mais les résultats de prédiction et de conservation ne permettent pas de déterminer si une variante cause une maladie."  # i18n-source-hash:e216c985
 "next.data.recipe.primary-chromosome" = "chromosome primaire"  # i18n-source-hash:ac956257
 "next.data.recipe.published-drug-response-annotations" = "Annotations publiées concernant les réponses aux médicaments."  # i18n-source-hash:620494d9
+"next.data.recipe.qc-pedigree-help" = "Facultatif : choisissez un fichier PED pour VariantQC ou un fichier JSON pour Granite."  # i18n-source-hash:ba31c92c
 "next.data.recipe.rare-predicted-damaging-variants" = "Rares variantes nuisibles prévues"  # i18n-source-hash:317b9ced
 "next.data.recipe.raw-compare-input" = "Premier fichier dFASTA ou puce ADN"  # i18n-source-hash:04c7885e
 "next.data.recipe.raw-compare-input-help" = "Choisissez un fichier FASTA consensus diploïde (.dfna/.dfna.gz), ou un fichier brut de puce ADN si le second fichier est un dFASTA."  # i18n-source-hash:422dd991
@@ -1912,8 +1910,6 @@
 "next.data.recipe.revel" = "REVEL"  # i18n-ignore
 "next.data.recipe.run-annotations-in-order-on-one" = "Exécutez les annotations dans l'ordre d'un VCF, en transportant des colonnes ajoutées d'une étape à l'autre."  # i18n-source-hash:74b7524c
 "next.data.recipe.run-chain" = "Lancer la chaîne"  # i18n-source-hash:d588b2ed
-"next.data.recipe.run-discvrseq-variantqc" = "Exécuter DISCVRSeq VariantQC"  # i18n-source-hash:02accd96
-"next.data.recipe.run-granite-qc" = "Exécuter Granite QC"  # i18n-source-hash:84cf32d4
 "next.data.recipe.sample-analysis-recipe" = "Flux d’analyse d’échantillon"  # i18n-source-hash:c2c27aa4
 "next.data.recipe.sample-folder" = "Dossier de l’échantillon"  # i18n-source-hash:eb7c584e
 "next.data.recipe.sample-name" = "Nom de l’échantillon"  # i18n-source-hash:475107fb
@@ -1983,7 +1979,6 @@
 "next.data.recipe.the-files-need-a-shared-build" = "Les fichiers ont besoin d'une compilation partagée et suffisamment d'appels pour les comparer. Pour un VCF joint, utilisez le même fichier pour les trois rôles et nommez les échantillons dans les options More."  # i18n-source-hash:23a1664c
 "next.data.recipe.the-fraction-of-spanning-reads-that" = "La fraction de la portée lit qui doit être d'accord sur un nombre de répétitions marqueurs."  # i18n-source-hash:d8ebd2c4
 "next.data.recipe.the-matching-local-cache-must-use" = "Le cache local correspondant doit utiliser ce moteur et la construction de référence."  # i18n-source-hash:8f6447af
-"next.data.recipe.the-report-helps-compare-variant-sets" = "Le rapport aide à comparer des ensembles de variantes et à repérer des paramètres inhabituels. Il ne modifie pas les fichiers d'entrée."  # i18n-source-hash:ca3679ed
 "next.data.recipe.the-smaller-panel-is-faster-but" = "Le plus petit panneau est plus rapide mais a des estimations plus bruyantes."  # i18n-source-hash:3a1a9cec
 "next.data.recipe.the-strand-of-these-markers-cannot" = "Le brin de ces marqueurs ne peut pas être déterminé à partir des seuls allèles. Conserver, par défaut, les écrit tels qu’appelés ; Sans appel les laisse vides."  # i18n-source-hash:4fb9c70c
 "next.data.recipe.the-table-has-one-row-per" = "La table a une ligne par allèle alterné. Le lecteur in-app a besoin de l'index SQLite sauvegardé. La table reflète les appels d'entrée, pas un diagnostic."  # i18n-source-hash:fb5cf228
@@ -2014,8 +2009,6 @@
 "next.data.recipe.use-the-detected-build-unless-you" = "Utilisez le build détecté à moins que vous ne sachiez que c'est mal."  # i18n-source-hash:eb61fca0
 "next.data.recipe.use-the-engine-that-matches-your" = "Utilisez le moteur qui correspond à votre cache d'annotation installé."  # i18n-source-hash:4d5a68e1
 "next.data.recipe.use-the-gpu" = "Utiliser le GPU"  # i18n-source-hash:82d847d3
-"next.data.recipe.use-the-installed-discvrseq-variantqc-tool" = "Utilisez l'outil DISCVRSeq VariantQC installé pour résumer les mesures de qualité pour un ou plusieurs VCF."  # i18n-source-hash:7a4e1bb4
-"next.data.recipe.use-the-installed-granite-tool-to" = "Utilisez l'outil Granite installé pour résumer les appels de variantes pour des échantillons ou des familles individuels."  # i18n-source-hash:913c72cb
 "next.data.recipe.use-the-installed-ybrowse-snp-targets" = "Utilisez les cibles YBrowse SNP installées et les annotations allèles au lieu d'appeler sur toute la portée Y."  # i18n-source-hash:fb55d898
 "next.data.recipe.use-the-whole-alignment-or-enter" = "Utilisez l'alignement complet ou entrez une région qui contient toutes vos cibles BED."  # i18n-source-hash:8a35d3c5
 "next.data.recipe.use-this-sample-name-for-every" = "Utilisez ce nom d'exemple pour chaque groupe de lecture de sortie. Définissez-le si les fichiers d'entrée utilisent des noms différents pour la même personne."  # i18n-source-hash:e3706791
@@ -2023,13 +2016,14 @@
 "next.data.recipe.used-to-estimate-intervals-enter-zero" = "Utilisé pour estimer les intervalles de 95 %."  # i18n-source-hash:90f6a4d5
 "next.data.recipe.variant-calls-vcf" = "Variante des appels (VCF)"  # i18n-source-hash:08222661
 "next.data.recipe.variant-file" = "Dossier de la variante"  # i18n-source-hash:e831d97a
-"next.data.recipe.variant-quality-metrics" = "Variante des paramètres de qualité"  # i18n-source-hash:03887946
 "next.data.recipe.variant-table-and-optional-sqlite-index" = "Tableau de variation et index SQLite optionnel"  # i18n-source-hash:8941ac40
 "next.data.recipe.variant-vcf-to-save" = "Variante VCF à enregistrer"  # i18n-source-hash:6e8e112b
 "next.data.recipe.variant-vcfs" = "Variantes des FCR"  # i18n-source-hash:5f091873
 "next.data.recipe.variants-only" = "Variantes seulement"  # i18n-source-hash:535225e4
 "next.data.recipe.vcf" = "VCF"  # i18n-ignore
+"next.data.recipe.vcf-ftdna-repair" = "FamilyTreeDNA"  # i18n-ignore i18n-source-hash:e754b9d6
 "next.data.recipe.vcf-sample" = "Échantillon du VCF"  # i18n-source-hash:6e3c1189
+"next.data.recipe.vcf-standard-repair" = "VCF standard"  # i18n-source-hash:1e118ad1
 "next.data.recipe.vep" = "VEP"  # i18n-ignore
 "next.data.recipe.vep-rs" = "Vep-rs"  # i18n-source-hash:3b8ca11d
 "next.data.recipe.version-is-the-compatibility-default" = "La version 3.0 est la compatibilité par défaut."  # i18n-source-hash:c4f08751
@@ -2119,9 +2113,6 @@
 "next.data.run.extract-unmapped.action" = "Extraire les lectures non mapées"  # i18n-source-hash:9151e310
 "next.data.run.extract-unmapped.lesson" = "Les lectures peuvent rester non maquillées pour de nombreuses raisons, y compris la qualité et les lacunes dans une référence. Cette opération ne les extrait."  # i18n-source-hash:52c7f024
 "next.data.run.extract-unmapped.output" = "Fichiers de lecture non saisis"  # i18n-source-hash:b73def84
-"next.data.run.extract-y-mt-extract.action" = "Extrait Y et ADNmt"  # i18n-source-hash:a91352af
-"next.data.run.extract-y-mt-extract.lesson" = "Extraire des données de Y et de mitochondrial du même alignement."  # i18n-source-hash:fecb235f
-"next.data.run.extract-y-mt-extract.output" = "Fichiers Y et mitochondriaux"  # i18n-source-hash:4f200a1a
 "next.data.run.extract-ydna-bam.action" = "Extrait Y lit"  # i18n-source-hash:bac421c8
 "next.data.run.extract-ydna-bam.lesson" = "La couverture du chromosome Y et le choix de référence influent sur l'utilité de l'extrait."  # i18n-source-hash:f85a3270
 "next.data.run.extract-ydna-bam.output" = "Alignement des chromosomes Y"  # i18n-source-hash:80480666
@@ -2213,7 +2204,7 @@
 "next.data.run.repair-ftdna-bam.lesson" = "Réparer le problème connu de fichier FamilyTreeDNA dans une nouvelle copie. Gardez l'original pour comparaison."  # i18n-source-hash:0dc8e29a
 "next.data.run.repair-ftdna-bam.output" = "Alignement réparé"  # i18n-source-hash:e98e0403
 "next.data.run.repair-ftdna-vcf.action" = "Réparer une copie"  # i18n-source-hash:d00d1e56
-"next.data.run.repair-ftdna-vcf.lesson" = "Réparer le problème connu de fichier FamilyTreeDNA sans remplacer l'entrée."  # i18n-source-hash:877cf4f6
+"next.data.run.repair-ftdna-vcf.lesson" = "Écrire une copie réparée. Sélectionner FamilyTreeDNA pour corriger les anciennes valeurs FILTER."  # i18n-source-hash:b97b21b9
 "next.data.run.repair-ftdna-vcf.output" = "VCF réparé"  # i18n-source-hash:b84ef55b
 "next.data.run.sample-set.action" = "Enregistrer des exemples de faits"  # i18n-source-hash:6bdaf1cd
 "next.data.run.sample-set.lesson" = "Définir un fait explicite seulement lorsque vous avez de meilleures preuves que la valeur inférée."  # i18n-source-hash:06e7b96f
@@ -2677,10 +2668,8 @@
 "next.jobs.task.unknown" = "Analyse"  # i18n-source-hash:62c7fcf4
 "next.jobs.task.vcfCompare" = "Comparer les fichiers de variants"  # i18n-source-hash:d01e5123
 "next.jobs.task.vcfGtex" = "Chevauchement d’expression GTEx"  # i18n-source-hash:b80b13ed
-"next.jobs.task.vcfIndel" = "Appeler les indels"  # i18n-source-hash:8a8bf903
 "next.jobs.task.vcfPrepare" = "Préparer le fichier de variants"  # i18n-source-hash:42fb68d5
 "next.jobs.task.vcfRegulatory" = "Chevauchement de régions régulatrices"  # i18n-source-hash:3488eeee
-"next.jobs.task.vcfSnp" = "Appeler les SNP"  # i18n-source-hash:6104aaba
 "next.jobs.task.vepDelete" = "Supprimer le cache VEP"  # i18n-source-hash:4f0f8d05
 "next.jobs.task.vepDownload" = "Télécharger le cache VEP"  # i18n-source-hash:3f0176f2
 "next.jobs.task.vepVerify" = "Vérifier le cache VEP"  # i18n-source-hash:b0d16dc9
@@ -4065,8 +4054,10 @@
 "next.references.referenceNames.GRCh37-" = "GRCh37 assemblage primaire"  # i18n-source-hash:348dd2f4
 "next.references.referenceNames.GRCh38-" = "GRCh38 assemblage primaire"  # i18n-source-hash:7b95b6da
 "next.references.referenceNames.T2Tv20" = "T2T-CHM13 v2.0"  # i18n-ignore
+"next.references.referenceNames.T2Tv20u" = "T2T-CHM13 v2.0 (Y non masqué)"  # i18n-source-hash:65242641
 "next.references.referenceNames.hs37-" = "_g1k_v37"  # i18n-source-hash:72466a60
 "next.references.referenceUses.T2Tv20" = "Référence complète y compris Y, utilisée pour l'alignement à lecture longue."  # i18n-source-hash:e4a8c3c3
+"next.references.referenceUses.T2Tv20u" = "Référence complète y compris Y sans masquage PAR du chromosome Y."  # i18n-source-hash:5e08a573
 "next.references.referenceUses.hg19" = "UCSC GRCh37 avec les mitochondries Yoruba; utilisé par les fichiers Dante précoce."  # i18n-source-hash:e44c561e
 "next.references.referenceUses.hg37" = "GRCh37 avec les mitochondries rCRS; utilisé par YSEQ."  # i18n-source-hash:b429ad4c
 "next.references.referenceUses.hg38" = "UCSC GRCh38, y compris les fichiers de YSEQ."  # i18n-source-hash:a93e8f6c
@@ -4144,6 +4135,8 @@
 "next.references.viewerDataIntro" = "Les plages de gènes locaux vous permettent de sauter vers un gène, et les cytobandes étiquettent les régions sur le chromosome. Les chemins ci-dessous sont relatifs à votre bibliothèque de référence configurée."  # i18n-source-hash:20044799
 "next.references.viewerDataPrivacy" = "Les données d’annotation ACMG sont distinctes. Les requêtes gnomAD et SpliceAI nécessitent un consentement séparé pour chaque exécution, car elles envoient des positions de variants à Google Cloud Storage et à Ensembl."  # i18n-source-hash:0c9964f6
 "next.references.viewerTag" = "Visualiseur"  # i18n-source-hash:dbad9f12
+"next.references.yParMasked" = "PAR Y masqué"  # i18n-source-hash:41b36fe6
+"next.references.yParUnmasked" = "PAR Y non masqué"  # i18n-source-hash:772c0d9a
 "next.references.ybrowse" = "Instantané YBrowse"  # i18n-source-hash:926e16aa
 "next.references.ybrowseScope" = "L’installation télécharge GRCh38. La suppression efface tous les instantanés locaux, y compris ceux convertis en GRCh37."  # i18n-source-hash:cc386a7b
 "next.relatedness.ancestry" = "Ascendance estimée"  # i18n-source-hash:87a8327f

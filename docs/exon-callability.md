@@ -24,7 +24,7 @@ section.
 > variant class (below) remains unassessed.
 
 ```sh
-wgsextract vcf snp --input sample.cram --reference-evidence gvcf
+wgsextract call small --input sample.cram --reference-evidence gvcf
 wgsextract health callability --vcf-input snps.vcf.gz
 wgsextract annotate clinvar --vcf-input bcftools.g.vcf.gz --ref reference.fa
 wgsextract report --input sample.cram
@@ -33,8 +33,8 @@ wgsextract report --input sample.cram
 ## Inputs
 
 - **A single-sample gVCF.** `--vcf-input` is a gVCF, or a VCF whose caller also wrote one
-  (`--reference-evidence gvcf` with `vcf snp`, `vcf indel`, `vcf gatk`,
-  `vcf deepvariant` or `vcf clair3`), found through its result manifest. A VCF
+  (`--reference-evidence gvcf` with `call small`, `call small --variants indel`, `call small --caller gatk`,
+  `call small --caller deepvariant` or `call small --caller clair3`), found through its result manifest. A VCF
   without one stops with the command that makes it: a variant-only VCF can't
   tell a confident reference base from one nobody read. Both files must name
   exactly one sample and agree on its name. The caller's
@@ -196,7 +196,7 @@ Each gene's rows must be one transcript's exons, numbered
 
 ## Measured on HG002
 
-HG002 (35x Illumina NovaSeq PCR-free, GRCh38 no-alt), `vcf snp
+HG002 (35x Illumina NovaSeq PCR-free, GRCh38 no-alt), `call small
 --reference-evidence gvcf` over the ACMG SF v3.3 coding exons (±50 bp, 532 kb,
 20 s on 3 threads), then `health callability` (under a second), defaults:
 

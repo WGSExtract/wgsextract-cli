@@ -5,12 +5,13 @@ import json
 import os
 import shutil
 import subprocess
-import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import wait as wait_futures
 from functools import partial
 from pathlib import Path
-from threading import Event
-from typing import Any, NoReturn
+from threading import Event, Lock
+from typing import Any, NoReturn, ParamSpec, TypeVar
 from urllib.parse import urlencode
 from uuid import uuid4
 
@@ -29,6 +30,42 @@ from wgsextract_cli.core.sample_workspace import SampleWorkspace
 from wgsextract_cli.server import library_browse, library_sex
 from wgsextract_cli.server.library_suggest_http import ComparisonSlot
 
+_P = ParamSpec("_P")
+_T = TypeVar("_T")
+
+
+class _TrackingSexPool(ThreadPoolExecutor):
+    """ThreadPoolExecutor that lets tests wait deterministically for sex screens."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._futures_lock = Lock()
+        self._futures: list[Future[Any]] = []
+
+    def submit(
+        self, fn: Callable[_P, _T], /, *args: _P.args, **kwargs: _P.kwargs
+    ) -> Future[_T]:
+        future = super().submit(fn, *args, **kwargs)
+        with self._futures_lock:
+            self._futures.append(future)
+        return future
+
+    def submitted(self) -> list[Future[Any]]:
+        with self._futures_lock:
+            return list(self._futures)
+
+    def wait_pending(self, *, timeout: float = 60.0) -> None:
+        while True:
+            with self._futures_lock:
+                pending = list(self._futures)
+                self._futures.clear()
+            if not pending:
+                return
+            done, not_done = wait_futures(pending, timeout=timeout)
+            assert not not_done, "Library did not finish its local screening"
+            for future in done:
+                future.result()
+
 
 @pytest.fixture
 def client(tmp_path: Path, work: Path) -> Iterator[Client]:
@@ -36,21 +73,36 @@ def client(tmp_path: Path, work: Path) -> Iterator[Client]:
         yield http
 
 
+@pytest.fixture
+def sex_client(
+    tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[Client, _TrackingSexPool]]:
+    pools: list[_TrackingSexPool] = []
+
+    def make_pool(*args: Any, **kwargs: Any) -> _TrackingSexPool:
+        pool = _TrackingSexPool(*args, **kwargs)
+        pools.append(pool)
+        return pool
+
+    monkeypatch.setattr(library_sex, "ThreadPoolExecutor", make_pool)
+    with _serve(tmp_path, [work], browse_roots=[work]) as http:
+        [pool] = pools
+        yield http, pool
+
+
 @needs_tools("samtools")
 def test_2102_library_preserves_conflicting_evidence_and_honors_declaration(
-    client: Client,
+    sex_client: tuple[Client, _TrackingSexPool],
     work: Path,
 ) -> None:
+    client, pool = sex_client
     female = Path(distributed_alignment(work / "a.bam", x_depth=4, y_depth=0))
     distributed_alignment(work / "b.bam")
     before = set(work.iterdir())
-    deadline = time.monotonic() + 8
-    while True:
-        person = _inventory(client)["people"][0]
-        if not any(file.get("sex_pending") for file in person["files"]):
-            break
-        assert time.monotonic() < deadline, "Library did not finish its local screening"
-        time.sleep(0.05)
+    _inventory(client)
+    pool.wait_pending()
+    person = _inventory(client)["people"][0]
+    assert not any(file.get("sex_pending") for file in person["files"])
     assert person["sex_evidence"]["value"] == "Unknown"
     assert "files disagree" in person["sex_evidence"]["method"]
     assert {file["observed_sex"]["value"] for file in person["files"]} == {
@@ -91,21 +143,19 @@ def test_2102_library_preserves_conflicting_evidence_and_honors_declaration(
 
 @needs_tools("samtools")
 def test_2102_rechecking_unknown_file_does_not_remove_supported_person_sex(
-    client: Client,
+    sex_client: tuple[Client, _TrackingSexPool],
     work: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    client, pool = sex_client
     now = 100.0
     monkeypatch.setattr(library_sex, "monotonic", lambda: now)
     distributed_alignment(work / "female.bam", x_depth=4, y_depth=0)
     distributed_alignment(work / "thin.bam", narrow_x=True)
-    deadline = time.monotonic() + 8
-    while True:
-        person = _inventory(client)["people"][0]
-        if not any(file.get("sex_pending") for file in person["files"]):
-            break
-        assert time.monotonic() < deadline
-        time.sleep(0.05)
+    _inventory(client)
+    pool.wait_pending()
+    person = _inventory(client)["people"][0]
+    assert not any(file.get("sex_pending") for file in person["files"])
     old = next(file for file in person["files"] if file["name"] == "thin.bam")
     assert old["sex_evidence"]["value"] == "Unknown"
     assert person["sex_evidence"]["value"] == "Female"
@@ -116,6 +166,7 @@ def test_2102_rechecking_unknown_file_does_not_remove_supported_person_sex(
     assert thin["sex_refreshing"] and not thin.get("sex_pending")
     assert thin["sex_evidence"] == old["sex_evidence"]
     assert refreshed["sex_evidence"] == person["sex_evidence"]
+    pool.wait_pending()
 
 
 @needs_tools("samtools")
@@ -143,50 +194,60 @@ def test_2102_nested_file_keeps_inherited_y_eligibility_without_index(
     assert any(row["code"] == "no_y_chromosome" for row in estimate["diagnostics"])
 
 
-@needs_tools("samtools")
 def test_2102_first_screen_runs_before_expired_unknown_refreshes(
-    client: Client,
+    sex_client: tuple[Client, _TrackingSexPool],
     work: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    client, pool = sex_client
     now = 100.0
     monkeypatch.setattr(library_sex, "monotonic", lambda: now)
-    sample = Path(distributed_alignment(work / "a0.bam", narrow_x=True))
-    for i in range(1, 8):
-        copies = work / f"a{i}.bam"
-        shutil.copyfile(sample, copies)
-        shutil.copyfile(f"{sample}.bai", f"{copies}.bai")
-    release = Event()
-    real_detect = library_sex.detect_sex
+    for i in range(8):
+        (work / f"a{i}.bam").write_bytes(b"BAM")
+        (work / f"a{i}.bam.bai").write_bytes(b"BAI")
+
+    phase2_order: list[str] = []
+    refresh_started = Event()
+    release_refreshes = Event()
 
     def screen(path: Path, *, raw: bool = False) -> library_sex.SexEvidence:
-        if now > 400 and path.name.startswith("a"):
-            release.wait(timeout=10)
-        return real_detect(path, raw=raw)
+        if now > 400:
+            phase2_order.append(path.name)
+            if path.name.startswith("a"):
+                refresh_started.set()
+                release_refreshes.wait(timeout=60)
+        if path.name == "new.bam":
+            return library_sex.SexEvidence("Female", "chrX/chrY depth", "high")
+        return library_sex.SexEvidence()
 
     monkeypatch.setattr(library_sex, "detect_sex", screen)
-    deadline = time.monotonic() + 8
-    while any(
-        file.get("sex_pending") for file in _inventory(client)["people"][0]["files"]
-    ):
-        assert time.monotonic() < deadline
-        time.sleep(0.05)
 
-    distributed_alignment(work / "new.bam", x_depth=4, y_depth=0)
+    first = _inventory(client)["people"][0]["files"]
+    assert all(file.get("sex_pending") for file in first)
+    pool.wait_pending()
+    seeded = _inventory(client)["people"][0]["files"]
+    assert not any(file.get("sex_pending") for file in seeded)
+
+    (work / "new.bam").write_bytes(b"BAM")
+    (work / "new.bam.bai").write_bytes(b"BAI")
     now += 301
-    deadline = time.monotonic() + 5
     try:
-        while True:
-            files = _inventory(client)["people"][0]["files"]
-            new = next(file for file in files if file["name"] == "new.bam")
-            if new.get("y_sex_evidence", {}).get("value") == "Female":
-                break
-            assert time.monotonic() < deadline, (
-                "Refreshes starved the first-time screen"
-            )
-            time.sleep(0.05)
+        _inventory(client)
+        submitted = pool.submitted()
+        assert len(submitted) > 1, "Expected both first-screen and refresh tasks"
+        # On the 1-worker pool, entering the first blocked refresh proves every
+        # task queued ahead of it has already completed its future.
+        assert refresh_started.wait(timeout=60), "Expired refresh never started"
+        assert phase2_order[0] == "new.bam", (
+            f"Refreshes ran before the first-time screen: {phase2_order}"
+        )
+        assert submitted[0].done()
+        files = _inventory(client)["people"][0]["files"]
+        new = next(file for file in files if file["name"] == "new.bam")
+        assert new["y_sex_evidence"]["value"] == "Female"
     finally:
-        release.set()
+        release_refreshes.set()
+        pool.wait_pending()
 
 
 def test_1994_library_groups_workspace_files_and_ignores_stale_facts(

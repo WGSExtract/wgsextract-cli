@@ -2,10 +2,12 @@
 
 import json
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
+from tests.server_fast_runtime import install_fast_server_workers
 from tests.server_helpers import Client, _serve
 from tests.server_helpers import client as client
 from tests.server_helpers import work as work
@@ -17,6 +19,12 @@ from wgsextract_cli.core.ref_library.removal import genome_removal_token, remove
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.main import main
 from wgsextract_cli.server.operations import RequestError, find, params_from_json
+
+
+@pytest.fixture(autouse=True)
+def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    install_fast_server_workers(monkeypatch)
+    yield
 
 
 def test_ref_library_list_is_a_query_with_the_listing_as_details(client, work):

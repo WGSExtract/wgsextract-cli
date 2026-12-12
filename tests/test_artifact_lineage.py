@@ -53,7 +53,7 @@ def _output(document: dict[str, Any], role: str) -> dict[str, Any]:
 
 def _call_snps(sample: Any, outdir: Path, *extra: str) -> tuple[int, str]:
     code, _, stderr = run_cli_in_process([
-        "vcf", "snp", "--input", sample.bam, "--ref", sample.ref,
+        "call", "small", "--input", sample.bam, "--ref", sample.ref,
         "--outdir", str(outdir), "--ploidy", "2", "--threads", "1", *extra,
     ])  # fmt: skip
     return code, stderr
@@ -264,7 +264,7 @@ def test_1182_caller_refuses_another_assembly_or_reference_before_calling(
         f"chr1\t{fai_chr1}\t6\t3000\t3001\n", encoding="utf-8"
     )
     exit_code, stdout, _ = run_cli_in_process([
-        "--json", "vcf", "snp", "--input", bam, "--ref", str(ref), "--ploidy", "2",
+        "--json", "call", "small", "--input", bam, "--ref", str(ref), "--ploidy", "2",
         "--outdir", str(tmp_path / "out"),
     ])  # fmt: skip
     assert exit_code == 1
@@ -296,7 +296,7 @@ def test_1182_caller_refuses_an_unusable_bam_index_before_calling(
         index.unlink()
         extra = ["--region", "chr1:500-2500"]  # a region is read through it
     code, stdout, _ = run_cli_in_process([
-        "--json", "vcf", "snp", "--input", str(bam), "--ref", sample.ref,
+        "--json", "call", "small", "--input", str(bam), "--ref", sample.ref,
         "--ploidy", "2", "--outdir", str(tmp_path / "out"), *extra,
     ])  # fmt: skip
     assert code == 1
@@ -375,12 +375,12 @@ def test_1182_api_result_carries_the_run_and_artifacts_of_its_manifest(
     tmp_path: Path,
 ) -> None:
     from wgsextract_cli import api
-    from wgsextract_cli.api.vcf import VcfSnpParams
+    from wgsextract_cli.api import CallSmallParams
 
     sample = snp_bam_sample(tmp_path / "in")
     out = tmp_path / "out"
-    result = api.vcf.snp(
-        VcfSnpParams(
+    result = api.call.small(
+        CallSmallParams(
             input=Path(sample.bam), ref=Path(sample.ref), outdir=out,
             ploidy="2", threads=1,
         )
@@ -673,7 +673,7 @@ def test_1182_a_cram_with_a_plain_text_crai_is_still_called(tmp_path: Path) -> N
     crai = Path(f"{sample.cram}.crai")
     crai.write_bytes(gzip.decompress(crai.read_bytes()))
     code, _, stderr = run_cli_in_process([
-        "vcf", "snp", "--input", sample.cram, "--ref", sample.ref, "--ploidy", "2",
+        "call", "small", "--input", sample.cram, "--ref", sample.ref, "--ploidy", "2",
         "--threads", "1", "--region", "chr1:500-2500", "--outdir", str(tmp_path / "out"),
     ])  # fmt: skip
     assert code == 0, stderr

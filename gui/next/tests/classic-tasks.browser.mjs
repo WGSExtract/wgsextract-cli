@@ -9,7 +9,7 @@ const toggle = { type: "boolean", default: false };
 const enumField = (...values) => ({ type: "string", enum: values });
 
 const yfullOp = {
-  op: "extract/y-mt-extract",
+  op: "reads/extract",
   kind: "job",
   params: {
     required: ["input"],
@@ -17,6 +17,11 @@ const yfullOp = {
       input: path,
       ref: path,
       outdir: path,
+      region: text,
+      literal_region: text,
+      gene: text,
+      fastq: toggle,
+      poz: toggle,
       t2t: toggle,
       y_scope: { ...enumField("primary", "associated"), default: "primary" },
       network: text,
@@ -296,7 +301,7 @@ test(
     await page.route("**/v1/estimate", (route) => {
       const body = route.request().postDataJSON();
       estimateBodies.push(body);
-      if (body.op === "extract/y-mt-extract" && body.params?.t2t && t2tState === "missing") {
+      if (body.op === "reads/extract" && body.params?.t2t && t2tState === "missing") {
         return route.fulfill({
           json: {
             ready: false,
@@ -321,7 +326,7 @@ test(
           },
         });
       }
-      if (body.op === "extract/y-mt-extract" && body.params?.t2t && t2tState === "missing-dict") {
+      if (body.op === "reads/extract" && body.params?.t2t && t2tState === "missing-dict") {
         return route.fulfill({
           json: {
             ready: false,
@@ -341,9 +346,17 @@ test(
       }
       return route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } });
     });
+    const unrelatedExtract = {
+      id: "mt-job-1",
+      op: "reads/extract",
+      recipe_selector: "mt",
+      status: "succeeded",
+      result: { outputs: [{ path: "/fixture/gordon_hg38_mtDNA.bam" }] },
+    };
     const savedYfull = {
       id: "yfull-job-1",
-      op: "extract/y-mt-extract",
+      op: "reads/extract",
+      recipe_selector: "ymt",
       status: "succeeded",
       result: { outputs: [{ path: "/fixture/gordon_hg38_Y_MT_T2T.bam" }] },
     };
@@ -351,13 +364,15 @@ test(
       route.fulfill({
         json: {
           jobs:
-            startedJobs.length &&
             new URL(route.request().url()).searchParams.get("source") === "/fixture/gordon_hg38.cram"
-              ? [savedYfull]
+              ? startedJobs.length
+                ? [unrelatedExtract, savedYfull]
+                : [unrelatedExtract]
               : [],
         },
       })
     );
+    await page.route("**/v1/jobs/mt-job-1", (route) => route.fulfill({ json: unrelatedExtract }));
     await page.route("**/v1/jobs/yfull-job-1", (route) => route.fulfill({ json: savedYfull }));
     await page.route("**/api/next/jobs*", (route) => route.fulfill({ json: { jobs: [] } }));
 
@@ -414,6 +429,9 @@ test(
     await t2tSwitch.waitFor();
     assert.equal(await t2tSwitch.isChecked(), true);
     assert.equal(await main.getByText("Also associated contigs").count(), 0);
+    assert.equal(await main.getByRole("textbox", { name: "Region", exact: true }).count(), 0);
+    assert.equal(await main.getByRole("textbox", { name: "Gene", exact: true }).count(), 0);
+    assert.equal(await main.getByRole("link", { name: "View saved result", exact: true }).count(), 0);
     await main
       .getByText(/<name>_Y_MT_T2T\.bam/)
       .first()
@@ -433,7 +451,8 @@ test(
     assert.equal(await downloadRepair.getAttribute("href"), "/next/references/genomes?genome=T2Tv20");
     assert.equal(await startButton.isDisabled(), true);
     const lastEstimate = estimateBodies.at(-1);
-    assert.equal(lastEstimate?.op, "extract/y-mt-extract");
+    assert.equal(lastEstimate?.op, "reads/extract");
+    assert.equal(lastEstimate?.params?.region, "ymt");
     assert.equal(lastEstimate?.params?.t2t, true);
     assert.equal(lastEstimate?.params?.network, "off");
 
@@ -477,24 +496,28 @@ test(
     assert.equal(await startButton.isDisabled(), true);
 
     // 5. When T2T IS installed with .fai, .gzi, and .dict, preflight passes and Start submits
-    //    extract/y-mt-extract with t2t: true.
+    //    reads/extract with t2t: true.
     t2tState = "installed";
     await page.reload();
     await readiness.getByText("Installed locally — ready for realignment.", { exact: true }).waitFor();
     const submission = page.waitForRequest(
-      (request) => request.method() === "POST" && request.url().includes("/v1/ops/extract/y-mt-extract")
+      (request) => request.method() === "POST" && request.url().includes("/v1/ops/reads/extract")
     );
     await startButton.click();
     await submission;
     assert.equal(startedJobs.length, 1);
-    assert.equal(startedJobs[0].op, "extract/y-mt-extract");
+    assert.equal(startedJobs[0].op, "reads/extract");
+    assert.equal(startedJobs[0].params.region, "ymt");
     assert.equal(startedJobs[0].params.input, "/fixture/gordon_hg38.cram");
     assert.equal(startedJobs[0].params.t2t, true);
     assert.equal(startedJobs[0].params.network, "off");
     assert.equal(Object.hasOwn(startedJobs[0].params, "outdir"), false);
     assert.deepEqual(startedJobs[0].params, estimateBodies.at(-1)?.params);
     await page.reload();
-    await main.getByRole("link", { name: "View saved result", exact: true }).waitFor();
+    const savedLink = main.getByRole("link", { name: "View saved result", exact: true });
+    await savedLink.waitFor();
+    assert.equal(await savedLink.getAttribute("href"), "/next/jobs/yfull-job-1");
+    await main.getByText("gordon_hg38_Y_MT_T2T.bam", { exact: true }).waitFor(); // locator-guard: dynamic — fixture output name
   }
 );
 

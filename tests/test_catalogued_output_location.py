@@ -408,12 +408,15 @@ else:
 
 
 @pytest.mark.parametrize(
-    ("op", "prefix"),
-    [("extract/y-mt-extract", "yfull"), ("consensus/dfasta", "dfasta")],
+    ("op", "extra_params", "prefix"),
+    [
+        ("reads/extract", {"region": "ymt"}, "yfull"),
+        ("consensus/dfasta", {}, "dfasta"),
+    ],
 )
 @pytest.mark.parametrize("choice", ["default", "settings"])
 def test_guided_yfull_and_dfasta_isolate_per_run_directories(
-    tmp_path, op, prefix, choice
+    tmp_path, op, extra_params, prefix, choice
 ):
     lab = tmp_path / "lab"
     lab.mkdir()
@@ -436,7 +439,7 @@ def test_guided_yfull_and_dfasta_isolate_per_run_directories(
             status, check = client.request(
                 "POST",
                 "/estimate",
-                {"op": op, "params": {"input": str(source)}},
+                {"op": op, "params": {"input": str(source), **extra_params}},
                 headers={
                     "X-WGSE-Origin": '{"surface":"guided"}',
                     "X-WGSE-Job-ID": job_id,

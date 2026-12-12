@@ -4,6 +4,7 @@ import contextlib
 import json
 import sys
 import threading
+from collections.abc import Iterator
 from pathlib import Path
 from uuid import uuid4
 
@@ -11,9 +12,12 @@ import pytest
 
 from tests.ancestry_helpers import build, painting_file, raw_23andme, regions_file
 from tests.consent_downloads import assert_reviewed_download
-from tests.consent_worker import recorded_worker
 from tests.htslib_helpers import needs_htslib, write_build_vcf
 from tests.http_server import serving
+from tests.server_fast_runtime import (
+    install_fast_server_workers,
+    recorded_worker_command,
+)
 from tests.server_helpers import _serve
 from wgsextract_cli.core import (
     ancestry_reference,
@@ -27,6 +31,12 @@ from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.operations import RequestError
 from wgsextract_cli.ydna.yleaf_native import data as yleaf_data
 from wgsextract_cli.ydna.yleaf_native import trees as yleaf_trees
+
+
+@pytest.fixture(autouse=True)
+def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    install_fast_server_workers(monkeypatch)
+    yield
 
 
 def _populate_files(root: Path, files: dict[str, dict[str, object]]) -> None:
@@ -579,7 +589,7 @@ def test_2224_launch_reserves_job_id_before_plan_and_releases_on_error(
             monkeypatch.setattr(ancestry_reference, f"{prefix}URL", url)
             setup.append(f"ancestry_reference.{prefix}URL = {url!r}")
             setup.append(f"ancestry_reference.{prefix}SHA256 = {pin!r}")
-        worker = recorded_worker(trace, "\n".join(setup), online_only=decoys)
+        worker = recorded_worker_command(trace, "\n".join(setup), online_only=decoys)
         client = stack.enter_context(
             _serve(tmp_path, [tmp_path], worker_command=worker)
         )

@@ -115,7 +115,7 @@ def test_1183_a_clair3_model_that_fails_its_digest_blocks_the_run(
     model = make_model(tmp_path / "models", PINNED_MODEL, b"not the published weights")
 
     code, details = ready(
-        capsys, "vcf", "clair3", "--input", ont.bam, "--ref", ont.ref,
+        capsys, "call", "small", "--caller", "clair3", "--input", ont.bam, "--ref", ont.ref,
         "--model", str(model),
     )  # fmt: skip
 
@@ -139,7 +139,7 @@ def test_1183_an_unpinned_clair3_model_is_ready_but_unverified(
     model = make_model(tmp_path / "models", "my_r1041_model")
 
     code, details = ready(
-        capsys, "vcf", "clair3", "--input", ont.bam, "--ref", ont.ref,
+        capsys, "call", "small", "--caller", "clair3", "--input", ont.bam, "--ref", ont.ref,
         "--model", str(model),
     )  # fmt: skip
 
@@ -157,7 +157,7 @@ def test_1183_clair3_gpu_records_image_version_driver_and_devices_without_pullin
     model = make_model(tmp_path / "models", "my_r1041_model")
 
     code, details = ready(
-        capsys, "vcf", "clair3", "--input", reads.bam, "--ref", reads.ref,
+        capsys, "call", "small", "--caller", "clair3", "--input", reads.bam, "--ref", reads.ref,
         "--gpu", "--model", str(model),
     )  # fmt: skip
 
@@ -204,7 +204,7 @@ def test_1183_clair3_gpu_names_what_the_host_lacks_and_pulls_nothing(
     reads = cuda_readiness.reads
 
     code, details = ready(
-        capsys, "vcf", "clair3", "--input", reads.bam, "--ref", reads.ref,
+        capsys, "call", "small", "--caller", "clair3", "--input", reads.bam, "--ref", reads.ref,
         "--gpu", "--model", str(make_model(tmp_path / "models", "my_r1041_model")),
     )  # fmt: skip
 
@@ -223,7 +223,7 @@ def test_1183_a_missing_local_image_names_the_explicit_pull(
     reads = cuda_readiness.reads
 
     _, details = ready(
-        capsys, "vcf", "clair3", "--input", reads.bam, "--ref", reads.ref, "--gpu",
+        capsys, "call", "small", "--caller", "clair3", "--input", reads.bam, "--ref", reads.ref, "--gpu",
     )  # fmt: skip
 
     image = item(details, "image")
@@ -246,7 +246,7 @@ def test_1183_wgse_deepvariant_weights_are_checked_against_their_digests(
     )
     command = (
         "--config", str(config),
-        "vcf", "deepvariant", "--input", sample.bam, "--ref", sample.ref,
+        "call", "small", "--caller", "deepvariant", "--input", sample.bam, "--ref", sample.ref,
     )  # fmt: skip
 
     code, details = ready(capsys, *command)
@@ -279,7 +279,15 @@ def test_1183_googles_image_is_identified_in_the_local_engine(offline, dv, capsy
     )
 
     code, details = ready(
-        capsys, "vcf", "deepvariant", "--input", dv.sample.bam, "--ref", dv.sample.ref
+        capsys,
+        "call",
+        "small",
+        "--caller",
+        "deepvariant",
+        "--input",
+        dv.sample.bam,
+        "--ref",
+        dv.sample.ref,
     )
 
     assert (code, item(details, "backend")["status"]) == (0, "runnable")
@@ -299,7 +307,7 @@ def test_1183_apple_silicon_without_the_native_image_names_its_local_build(
     offline, apple, capsys
 ):
     code, details = ready(
-        capsys, "vcf", "deepvariant", "--input", apple.sample.bam,
+        capsys, "call", "small", "--caller", "deepvariant", "--input", apple.sample.bam,
         "--ref", apple.sample.ref,
     )  # fmt: skip
 
@@ -312,7 +320,7 @@ def test_1183_apple_silicon_without_the_native_image_names_its_local_build(
 @needs_tools("samtools", "bcftools", "tabix")
 def test_1183_deepvariant_gpu_is_unsupported_on_a_mac(offline, apple, capsys):
     code, details = ready(
-        capsys, "vcf", "deepvariant", "--input", apple.sample.bam,
+        capsys, "call", "small", "--caller", "deepvariant", "--input", apple.sample.bam,
         "--ref", apple.sample.ref, "--gpu",
     )  # fmt: skip
 
@@ -340,7 +348,9 @@ def test_1183_a_remote_clair3_input_is_not_probed_and_leaks_no_credentials(
                 "deps",
                 "ready",
                 "--",
-                "vcf",
+                "call",
+                "small",
+                "--caller",
                 "clair3",
                 "--input",
                 url,
@@ -364,7 +374,7 @@ def test_1183_a_deepvariant_checkpoint_prefix_is_a_model_not_a_missing_file(
         Path(f"{checkpoint}{suffix}").write_bytes(b"weights")
 
     code, details = ready(
-        capsys, "vcf", "deepvariant", "--input", dv.sample.bam,
+        capsys, "call", "small", "--caller", "deepvariant", "--input", dv.sample.bam,
         "--ref", dv.sample.ref, "--checkpoint", str(checkpoint),
     )  # fmt: skip
 
