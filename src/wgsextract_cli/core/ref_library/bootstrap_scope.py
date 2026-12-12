@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import contextlib
 import filecmp
-import hashlib
 import logging
 import os
 import shutil
@@ -13,7 +12,7 @@ from pathlib import Path
 
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.constants import BOOTSTRAP_FILENAME, BOOTSTRAP_VERSION
-from wgsextract_cli.core.microarray.targets import HG19_TO_HG38_CHAIN
+from wgsextract_cli.core.liftover_chains import CHAINS
 from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 from wgsextract_cli.core.ref_library.layout import DOWNLOAD_DIRS, LEGACY_DOWNLOADS_DIR
 from wgsextract_cli.core.results import manifest_path_for
@@ -33,10 +32,15 @@ PLOIDY_FILENAMES = ("ploidy_hg19.txt", "ploidy_hg38.txt")
 _ARCHIVE_LEFTOVERS = ("", ".partial", ".partial.segments", ".partial.source")
 
 # Bootstrap files and subtrees whose content legitimately updates between
-# bootstrap releases (e.g. v0.2.0/v0.3.0 -> v0.4.0) and should replace the
-# older copy on flatten.
-_BOOTSTRAP_REPLACE_FILES = frozenset({"00README.txt"})
-_BOOTSTRAP_REPLACE_PREFIXES = ("microarray/raw_file_templates/",)
+# bootstrap releases (e.g. v0.4.0 -> v1.0.0) and should replace the older copy
+# on flatten: the README, manifest, liftOver chains, templates and all-sites VCFs.
+_BOOTSTRAP_REPLACE_FILES = frozenset(
+    {"00README.txt", "bootstrap_manifest.json", *(c.name for c in CHAINS.values())}
+)
+_BOOTSTRAP_REPLACE_PREFIXES = (
+    "microarray/raw_file_templates/",
+    "microarray/all_sites/",
+)
 
 
 def bootstrap_guarded_paths(library: Path) -> Iterator[Path]:
@@ -49,18 +53,12 @@ def bootstrap_guarded_paths(library: Path) -> Iterator[Path]:
     for name in PLOIDY_FILENAMES:
         yield library / name
 
-    chain = library / HG19_TO_HG38_CHAIN.name
-    yield chain
-    yield Path(f"{chain}.lock")
-    yield Path(f"{chain}.lock.guard")
-    yield Path(f"{chain}.UCSC-liftOver-README.txt")
-    for url in HG19_TO_HG38_CHAIN.urls:
-        staged = f"{chain}.{hashlib.sha256(url.encode()).hexdigest()[:12]}"
-        for suffix in _ARCHIVE_LEFTOVERS:
-            yield Path(f"{staged}{suffix}")
+    for chain in CHAINS.values():
+        yield library / chain.name
+    yield library / "bootstrap_manifest.json"
     for sub in (*DOWNLOAD_DIRS, "microarray"):
         yield library / sub
-        yield library / sub / HG19_TO_HG38_CHAIN.name
+    yield library / "microarray" / "all_sites"
 
     yield library / "reference"
     yield library / LEGACY_DOWNLOADS_DIR

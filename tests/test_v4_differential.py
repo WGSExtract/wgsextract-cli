@@ -136,12 +136,13 @@ def _rows(path: Path) -> dict[str, tuple[str, ...]]:
 
 @pytest.fixture(autouse=True)
 def _offline_synthetic_library(monkeypatch):
-    from wgsextract_cli.core.microarray import targets as microarray_targets
 
     def unexpected_download(url, _destination):
         pytest.fail(f"The differential corpus attempted a download: {url}")
 
-    monkeypatch.setattr(microarray_targets, "download_file", unexpected_download)
+    from wgsextract_cli.core.ref_library import downloads
+
+    monkeypatch.setattr(downloads, "download_file", unexpected_download)
 
 
 # --- v44.2 rules ------------------------------------------------------------
@@ -219,7 +220,7 @@ def test_liftover_block_edges_strand_and_ambiguous_hits(tmp_path, monkeypatch):
     seqs = _genome(LIFT_MARKERS, ("chr1",))
     (root / "genomes").mkdir(parents=True)
     fasta = str(write_fasta(root / "genomes" / "hg38.fa", seqs, assembly="GRCh38"))
-    chain = root / "hg38ToHg19.over.chain.gz"
+    chain = root / "GRCh38_to_GRCh37.chain.gz"
     with gzip.open(chain, "wt", encoding="utf-8") as handle:
         handle.write(CHAINS)
     _templates(root, {"liftover-interior": ("chr1", 901)})

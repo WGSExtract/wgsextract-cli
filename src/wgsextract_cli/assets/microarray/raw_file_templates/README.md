@@ -88,14 +88,19 @@ export's position).
 
 ## 23andMe_V2 (`--formats 23andme_v2`, also `23andme_v1`)
 
-- Source: openSNP data dump 2017-12-08, CC0 1.0
-  (https://archive.org/details/opensnp_data_dumps), a 23andMe
-  export of 2017-05 on build 37 (574,518 markers). Only marker IDs and
-  positions are kept, no genotypes.
-- Every build-37 v1/v2-era export in the dump with this marker count has the
-  identical list, and the files don't name their chip; within an export period
-  v1 and v2 files share one list, so `23andme_v1` is an alias.
-- Rebuild: `python scripts/microarray_template_from_raw.py <raw file> 23andMe_V2 --overwrite`.
+- Build 36 (NCBI36), as 23andMe delivered v1/v2 exports (#2609): 579,070
+  markers, IDs and positions only, no genotypes.
+- Marker list: the earlier GRCh37 re-export template (574,518 markers, from
+  the openSNP data dump 2017-12-08, CC0 1.0,
+  https://archive.org/details/opensnp_data_dumps), plus the markers a later v2
+  revision added that at least 5 openSNP Build 36 v2-chip files report.
+- Positions: the one most openSNP (CC0) Build 36 v2-chip files report, else
+  the GRCh37 position lifted with Ensembl's GRCh37_to_NCBI36 chain (Y markers
+  missing from female files, for instance). Markers that do not lift are
+  dropped.
+- The openSNP files don't name their chip, and v1 and v2 files of one export
+  period share one list, so `23andme_v1` is an alias.
+- Rebuild: `python scripts/build_23andme_b36_template.py` (see its docstring).
 
 ## Nucleus_V1 (`--formats nucleus`)
 

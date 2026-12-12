@@ -56,8 +56,8 @@ explicit `--download` to fetch missing UCSC `cytoBand` data, even if the
 persistent setting is enabled. The request contains only the hg19/hg38 public
 assembly path on `hgdownload.soe.ucsc.edu`; no sample-derived data is sent.
 The genome viewer uses installed tables only and never requests UCSC data.
-`ref microarray-targets` also requires its own `--download` if a liftOver
-chain needed to build the targets is missing.
+LiftOver chains and microarray targets ship with the reference bootstrap;
+no microarray or liftover command downloads them.
 
 `analyze comprehensive` runs these same guarded subcommands. Provision missing
 data first with the download command named in the error, or explicitly opt in
@@ -174,9 +174,6 @@ queries. The separate `vep download` command fetches public data only.
 | Opt-in | Destination | Request data |
 | --- | --- | --- |
 | `ancestry admixture --download` | GitHub WGSExtract releases/CDN | Pinned HGDP+1KG reference filename, not sample ancestry or positions |
-| `microarray --download` | `hgdownload.soe.ucsc.edu`; GitHub WGSExtract releases/CDN as mirror | Whole hg18→hg19 / hg19→hg38 chain filenames; sample coordinates are lifted locally and never sent |
-| `ref microarray-targets --download` | Same UCSC hosts and mirrors as `microarray` | Whole liftOver chains for building public chip targets; the command never reads sample data |
-| `microarray liftover --download` | `hgdownload.soe.ucsc.edu` (GitHub WGSExtract releases as mirror for hg18→hg19 and hg19→hg38); `s3-us-west-2.amazonaws.com/human-pangenomics` for the T2T CHM13 v2.0 chains | Whole pinned liftOver chain filenames; the RAW file's markers are lifted locally and never sent |
 | `health pgx --download` | `zenodo.org` (record 7288118) | Public GRCh38 reference archive/index filenames, not pharmacogenetic variants or sample files |
 | `ref index --aligner bwa-mem2 --download` | Published hs38DH index on Amazon S3 | Reference index filenames, not read/sample information; without permission the index is built locally if RAM permits |
 | `health hla --download` | IPD-IMGT/HLA's public distribution, via T1K (GitHub ANHIG/IMGTHLA) | Allele-database identifiers, not reads or HLA calls |
@@ -230,7 +227,7 @@ behavior. Classification describes the baseline, before this change.
 | `help`, version, `config`, `sample`, `report-issue`, `info`, coverage, chip inspection | No | Local; no install/update/size probe; support builds a redacted report but does not upload it |
 | `extract` and `bam` families, `repair`, `reads align`, local-input `reads realign`, `health panel`, `sign`, `analyze batch-gen`, VCF conversion/calling/filtering/comparison/phasing/imputation, QC fake-data/fastp/FastQC/MultiQC/VCF/somalier/contamination, non-HLA typing, Y-STR, PET, methylation | No | Local; absent references, annotation data, panels and tools give guidance |
 | CRAM decoding by htslib/Java tools | No remote fallback intended | Local-only `REF_PATH` retained; no Java reference-download property; missing references fail |
-| Liftover/chip coordinates | Coordinate conversion is local; missing microarray chains were fetched | **Default-violation** found in review: missing whole-chain downloads now require `microarray --download`; pyliftover receives only local chain files |
+| Liftover/chip coordinates | Coordinate conversion is local; missing microarray chains were fetched | Resolved: chains ship with the reference bootstrap (v1) and are never downloaded at run time; pyliftover receives only local chain files |
 | VEP run/verify, chain-annotate, ClinVar/REVEL/gnomAD/SpliceAI/etc. annotation | Ensembl VEP could fall back to online annotation if its cache directory was missing | Local caches/indexes only; a missing cache now stops `annotate vep` and names `vep download` |
 | DeepVariant/Clair3/Parabricks containers and native callers | No registry pull | Installed images/models required. Local compute containers use `--network=none` and `--pull=never` in every mode; no runtime dependency installation. |
 | `ref download`, genome-library install, bootstrap, annotation resources, gene maps, microarray targets, ancestry/AADR/somalier/imputation/yBrowse/gnomAD-SV install, ACMG data preparation | Yes | Explicit network operations; retain downloads and mirrors |

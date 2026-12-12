@@ -11,6 +11,7 @@ from wgsextract_cli.core.builds import (
     is_hg38_build,
 )
 from wgsextract_cli.core.folder_scope import is_network_path
+from wgsextract_cli.core.liftover_chains import GRCH38_TO_GRCH37_CHAIN
 from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.paths import absolute_path, expand_path
 from wgsextract_cli.core.ref_library.layout import DOWNLOAD_DIRS
@@ -128,7 +129,8 @@ def find_liftover_chain(
     *,
     exists: Callable[[Path], bool] = Path.exists,
 ) -> str | None:
-    """Find the hg38->hg19 liftOver chain across resource roots in runtime order."""
+    """Find the bootstrap's GRCh38->GRCh37 liftOver chain across resource roots
+    in runtime order."""
     if not (build and is_hg38_build(build)):
         return None
     dirs = [
@@ -136,7 +138,7 @@ def find_liftover_chain(
         for root in resource_roots
         for sub in ("", *DOWNLOAD_DIRS, "microarray")
     ]
-    return _first_existing(dirs, ["hg38ToHg19.over.chain.gz"], exists=exists)
+    return _first_existing(dirs, [GRCH38_TO_GRCH37_CHAIN.name], exists=exists)
 
 
 def annotation_index_paths(table: Path) -> Iterator[Path]:

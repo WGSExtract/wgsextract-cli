@@ -822,7 +822,6 @@ def test_2066_sample_selected_kit_does_not_inherit_the_joint_vcf_person(
                 "ref": fasta,
                 "ref_vcf_tab": str(targets),
                 "outdir": str(alice),
-                "download": False,
             },
         )
         assert status == 202
@@ -836,7 +835,6 @@ def test_2066_sample_selected_kit_does_not_inherit_the_joint_vcf_person(
                 "ref": fasta,
                 "ref_vcf_tab": str(targets),
                 "outdir": str(bob),
-                "download": False,
                 "aadr_sample_id": "sample",
             },
         )

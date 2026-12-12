@@ -169,12 +169,11 @@ and known gaps. In installed Python distributions the register is under
 wgsextract_cli/assets/resource_terms/. A source URL or prior mirror does not
 establish that a file may be redistributed.
 
-The pinned UCSC chains fetched for microarray liftover come from the UCSC
-Genome Browser (The Regents of the University of California) and retain
-UCSC's directory README beside each new downloaded chain. Do not copy the
-chain without its README; see https://genome.ucsc.edu/license/EULA.pdf for
-use restrictions. The T2T consortium's own CHM13 v2.0 chains are separate
-CC0 1.0 data, https://github.com/marbl/CHM13#data-reuse-and-license.
+The liftOver chains in reference bootstrap v1 are Ensembl's assembly-mapping
+chains between NCBI36, GRCh37 and GRCh38 (Ensembl data, no restrictions on
+access or use, https://www.ensembl.org/info/about/legal/disclaimer.html; their
+contig names are changed to chr1..chrM) and the T2T consortium's CHM13 v2.0
+chains (CC0 1.0, https://github.com/marbl/CHM13#data-reuse-and-license).
 
 Bundled RefSeq genes, exon coordinates, promoter and assembly metadata, and
 dbSNP identifier relationships draw on NCBI molecular data

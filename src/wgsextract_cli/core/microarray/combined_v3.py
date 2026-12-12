@@ -44,9 +44,10 @@ def convert_to_combined_v3(
         )
     if not lift_chain:
         raise WGSExtractError(
-            "CombinedKit v3 needs hg18ToHg19.over.chain.gz to include "
-            "FTDNA_V1_Affy's markers. Install the chain locally or rerun "
-            "'wgsextract microarray' with --download."
+            "CombinedKit v3 needs the NCBI36_to_GRCh37.chain.gz liftOver chain "
+            "to include FTDNA_V1_Affy's markers. It ships with the reference "
+            "bootstrap: run 'wgsextract ref bootstrap' (Reference page) to "
+            "install or update it."
         )
     chains = {"NCBI36": lift_chain}
     v3_markers = collect_template_markers(

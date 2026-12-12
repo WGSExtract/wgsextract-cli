@@ -172,9 +172,10 @@ def test_bootstrap_skips_aadr_and_its_install_and_delete_toggle(
     )
     api.ref.bootstrap(api.RefBootstrapParams(ref=reflib))
     # The AADR 2M server is slow: the panel is an optional Reference Data
-    # download, not part of the bootstrap. The small forward chain is.
+    # download, not part of the bootstrap. Its chain is in the archive (#2609),
+    # never fetched on its own.
     assert not (reflib / AADR).exists()
-    assert (reflib / "hg19ToHg38.over.chain.gz").is_file()
+    assert not list(reflib.glob("*.chain*"))
     values = _values(reflib)
     assert values["library.aadrInstalled"] == "false"
     assert values["library.isBootstrapped"] == "true"

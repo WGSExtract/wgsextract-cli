@@ -37,7 +37,6 @@ _OPT_IN_INSTALLERS = frozenset(
         "ref/cytobands",
         "ref/gnomad",
         "ref/gtex",
-        "ref/microarray-targets",
         "ref/regulatory",
     }
 )

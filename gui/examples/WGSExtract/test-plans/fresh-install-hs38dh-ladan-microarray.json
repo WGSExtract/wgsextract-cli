@@ -8,7 +8,6 @@
       "ref_path": "{{usersWorkspace}}/reference"
     },
     "checkedOptions": {
-      "microarray_download": ["--download"],
       "microarray_formats": [
         "all"
       ]

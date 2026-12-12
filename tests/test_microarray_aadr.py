@@ -10,11 +10,10 @@ from pyliftover import LiftOver
 
 from scripts.microarray_aadr_markers import build_markers
 from tests.htslib_helpers import needs_tools, run_wgsextract
-from tests.microarray_helpers import microarray_params
+from tests.microarray_helpers import install_all_sites, microarray_params
 from wgsextract_cli.commands import microarray
 from wgsextract_cli.core import aadr_resources
 from wgsextract_cli.core.microarray import aadr
-from wgsextract_cli.core.microarray import targets as microarray_targets
 from wgsextract_cli.core.results import CommandResult, collecting
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
@@ -27,7 +26,7 @@ def test_issue_1043_aadr_forward_chain_edit_recomputes_genotypes(tmp_path, marke
     library = tmp_path / "library"
     library.mkdir()
     ref = write_fasta(library / "hs38.fa", {"chr1": "A" * 1000})
-    chain = library / "hg19ToHg38.over.chain.gz"
+    chain = library / "GRCh37_to_GRCh38.chain.gz"
     chain.write_bytes(
         gzip.compress(b"chain 1 chr1 1000 + 0 900 chr1 1000 + 0 900 1\n900\n\n")
     )
@@ -58,85 +57,24 @@ def test_issue_1043_aadr_forward_chain_edit_recomputes_genotypes(tmp_path, marke
     assert all(not output.metrics.get("reused") for output in result.outputs)
 
 
-@needs_tools("bcftools", "samtools", "bgzip", "tabix")
-@pytest.mark.parametrize("manifest_indels", [False, True], ids=["aadr", "mixed"])
-def test_issue_1249_missing_aadr_chain_is_fetched_once(
-    tmp_path, markers, monkeypatch, manifest_indels
-):
-    from tests.htslib_helpers import bgzip_index, write_fasta
-    from tests.http_server import RangeServer
-    from tests.test_microarray_indels import CONTEXT, LEFT, RIGHT, _manifest
-    from tests.test_microarray_vcf_indels import _targets
-    from wgsextract_cli import api
+def test_2609_missing_aadr_chain_is_refused_never_fetched(tmp_path, monkeypatch):
+    """#2609: the GRCh37_to_GRCh38 chain ships with reference bootstrap v1;
+    a missing one is refused with the bootstrap hint, never downloaded, and a
+    copy beside the outputs (older releases fetched one there) is not read."""
+    from wgsextract_cli.core.ref_library import downloads
 
-    name = microarray_targets.HG19_TO_HG38_CHAIN.name
-    # GRCh37 chr1:100 (rs1) is GRCh38 chr1:200.
-    data = gzip.compress(b"chain 1 chr1 1000 + 0 900 chr1 1000 + 100 1000 1\n900\n\n")
-    library = tmp_path / "library"
-    library.mkdir()
-    seq = "A" * (800 - len(LEFT)) + LEFT + "GT" + RIGHT
-    ref = write_fasta(library / "hs38.fa", {"chr1": seq.ljust(1000, "A")})
-    formats = "aadr_ho"
-    bindings = []
-    targets = None
-    if manifest_indels:
-        (library / "hg38ToHg19.over.chain.gz").write_bytes(
-            gzip.compress(b"chain 1 chr1 1000 + 100 1000 chr1 1000 + 0 900 1\n900\n\n")
-        )
-        body = library / "raw_file_templates" / "body"
-        body.mkdir(parents=True)
-        (body / "23andMe_V4.txt").write_text(
-            "rs1\t1\t100\nrsProbe\t1\t700\n", encoding="utf-8"
-        )
-        manifest = _manifest(
-            tmp_path / "manifest.csv",
-            [["rsProbe", "[I/D]", "37", "1", "700", CONTEXT]],
-        )
-        targets = Path(_targets(tmp_path / "targets.tab", [("chr1", 200, "rs1")]))
-        formats += ",23andme_v4"
-        bindings.append(f"23andme_v4={manifest}")
-    plain = tmp_path / "sample.vcf"
-    plain.write_text(
-        "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=1000>\n"
-        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
-        '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
-        '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Quality">\n'
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
-        "chr1\t200\t.\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t1/1:30:60\n"
-        f"chr1\t800\t.\t{LEFT[-1]}GT\t{LEFT[-1]}\t.\tPASS\t.\tGT:DP:GQ\t0/1:30:60\n",
-        encoding="utf-8",
+    monkeypatch.setattr(
+        downloads, "download_file", lambda *a, **kw: pytest.fail("download")
     )
-    out = tmp_path / "out"
-    server = RangeServer(None, {name: data})
-    try:
-        monkeypatch.setattr(
-            microarray_targets,
-            "HG19_TO_HG38_CHAIN",
-            microarray_targets.ChainSource(
-                name, (server.url_for(name),), hashlib.sha256(data).hexdigest()
-            ),
-        )
-        api.microarray.generate(
-            api.MicroarrayParams(
-                input=Path(bgzip_index(plain)),
-                ref=ref,
-                outdir=out,
-                formats=formats,
-                ref_vcf_tab=targets,
-                indel_manifest=bindings,
-                download=True,
-            )
-        )
-        gets = server.gets()
-    finally:
-        server.close()
-    assert (out / "sample_AADR_ho.geno").read_text(encoding="utf-8").splitlines()[
-        0
-    ] == "0"
-    if manifest_indels:
-        kit = (out / "sample_23andMe_V4.txt").read_text(encoding="utf-8")
-        assert "rsProbe\t1\t700\tDI" in kit.splitlines()
-    assert len(gets) == 1
+    library, outdir = tmp_path / "library", tmp_path / "out"
+    library.mkdir()
+    outdir.mkdir()
+    (outdir / "GRCh37_to_GRCh38.chain.gz").write_bytes(
+        gzip.compress(b"chain 1 chr1 1000 + 0 900 chr1 1000 + 0 900 1\n900\n\n")
+    )
+    with pytest.raises(WGSExtractError, match="GRCh37_to_GRCh38.*ref bootstrap"):
+        aadr.aadr_lifter("hg38", str(outdir), str(library))
+    assert aadr.aadr_lifter("hg19", str(outdir), str(library)) is None
 
 
 @pytest.fixture
@@ -282,19 +220,15 @@ def test_explicit_install_uses_verified_shared_fetch_and_is_idempotent(
     assert fetched[0][1]["expected_sha256"] == hashlib.sha256(data).hexdigest()
 
 
-def test_2m_grch38_requires_an_installed_chain_without_auto_fetch(
-    tmp_path, monkeypatch
-):
-    (tmp_path / "hg19ToHg38.over.chain.gz").write_bytes(
+def test_2m_grch38_reads_the_library_chain(tmp_path):
+    library = tmp_path / "library"
+    library.mkdir()
+    (library / "GRCh37_to_GRCh38.chain.gz").write_bytes(
         gzip.compress(b"chain 1000 chr1 1000 + 0 500 chr1 1100 + 100 600 1\n500\n\n")
     )
-    monkeypatch.setattr(
-        microarray_targets,
-        "download_file",
-        lambda *a, **kw: pytest.fail("runtime chain download"),
-    )
-    with pytest.raises(WGSExtractError, match="installed hg19ToHg38"):
-        aadr.aadr_lifter("hg38", str(tmp_path), allow_download=False)
+    lifter = aadr.aadr_lifter("hg38", str(tmp_path / "out"), str(library))
+    assert lifter is not None
+    assert lifter.convert_coordinate("chr1", 10)[0][:2] == ("chr1", 110)
 
 
 def _fasta(path: Path, chroms=("chr1",), length=600) -> Path:
@@ -323,13 +257,13 @@ def test_mixed_2m_vendor_preflights_chain_before_consumer_target_build(
 ):
     fasta = _fasta(installed_2m / "genomes" / "hg38.fa")
     vcf = _plain_vcf(tmp_path / "input.vcf")
+    from wgsextract_cli.core.ref_library import downloads
+
     monkeypatch.setattr(
-        microarray_targets,
-        "download_file",
-        lambda *a, **kw: pytest.fail("runtime chain download"),
+        downloads, "download_file", lambda *a, **kw: pytest.fail("download")
     )
     output = tmp_path / "not_created"
-    with pytest.raises(WGSExtractError, match="installed hg19ToHg38"):
+    with pytest.raises(WGSExtractError, match="GRCh37_to_GRCh38.*ref bootstrap"):
         run_wgsextract(
             "microarray", "--input", str(vcf), "--ref", str(fasta),
             "--formats", "aadr_2m,23andme_v5", "--outdir", str(output),
@@ -554,12 +488,14 @@ def test_installed_chain_is_reused_read_only_without_a_download(
 ):
     library = tmp_path / "library"
     library.mkdir()
-    chain = library / "hg19ToHg38.over.chain.gz"
+    chain = library / "GRCh37_to_GRCh38.chain.gz"
     chain.write_bytes(
         gzip.compress(b"chain 1000 chr1 1000 + 0 500 chr1 1100 + 100 600 1\n500\n\n")
     )
+    from wgsextract_cli.core.ref_library import downloads
+
     monkeypatch.setattr(
-        microarray_targets, "download_file", lambda *_: pytest.fail("must not download")
+        downloads, "download_file", lambda *_: pytest.fail("must not download")
     )
     out = tmp_path / "not_created"
     lifter = aadr.aadr_lifter("hg38", str(out), str(library))
@@ -624,7 +560,7 @@ def test_aadr_dispatch_uses_input_build_calls_without_reverse_chain(tmp_path, ma
     calls.write_text("rs1\t1\t100\tAA\n", encoding="utf-8")
     library = tmp_path / "library"
     library.mkdir()
-    chain = library / "hg19ToHg38.over.chain.gz"
+    chain = library / "GRCh37_to_GRCh38.chain.gz"
     chain.write_bytes(
         gzip.compress(b"chain 1000 chr1 1000 + 0 1000 chr1 1000 + 0 1000 1\n1000\n\n")
     )
@@ -761,16 +697,14 @@ def test_issue_853_changing_aadr_panels_regenerates_vendor_kits(tmp_path, marker
     other panels must not be reused."""
     library = tmp_path / "library"
     fasta = _fasta(library / "genomes" / "hg19.fa")
-    (library / "hg18ToHg19.over.chain.gz").write_bytes(
+    (library / "NCBI36_to_GRCh37.chain.gz").write_bytes(
         gzip.compress(b"chain 1 chr1 600 + 0 600 chr1 600 + 0 600 1\n600\n\n")
     )
     templates = library / "microarray" / "raw_file_templates"
     for part, text in (("head", "# h\n"), ("body", "rs1\t1\t100\n")):
         (templates / part).mkdir(parents=True)
         (templates / part / "23andMe_V3.txt").write_text(text, encoding="utf-8")
-    target = microarray_targets.build_genome_wide_target(
-        str(library), "hg19", [str(library)]
-    )
+    target = install_all_sites(str(library), "hg19", [str(library)])
     vcf = _plain_vcf(tmp_path / "input.vcf")
     outdir = tmp_path / "out"
 

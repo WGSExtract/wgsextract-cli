@@ -33,8 +33,19 @@
  ],
  "revisions": [
   {
-   "id": "23andme_v2",
+   "id": "23andme_v2_b36",
    "template": "23andMe_V2",
+   "vendor": "23andMe",
+   "chip": "v1/v2",
+   "variant": "v2",
+   "revision": "Build 36 layout (union of openSNP v2 exports)",
+   "build": "NCBI36",
+   "kind": "reference-library",
+   "declares_vendor": true,
+   "source": "raw_file_templates/23andMe_V2 (see its README)"
+  },
+  {
+   "id": "23andme_v2",
    "vendor": "23andMe",
    "chip": "v1/v2",
    "variant": "v2",
