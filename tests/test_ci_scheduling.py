@@ -123,12 +123,14 @@ def test_worker(request):
     )
 
 
-def test_explicit_config_override_does_not_leak_between_tests(
+def test_1218_user_config_and_home_do_not_leak_between_tests(
     pytester: pytest.Pytester,
 ) -> None:
     pytester.makeconftest("from tests.conftest import _isolate_user_config")
     pytester.makepyfile(
         """
+import os
+from pathlib import Path
 from wgsextract_cli.core import config
 
 def test_first(tmp_path):
@@ -137,29 +139,10 @@ def test_first(tmp_path):
     config.set_config_path(own)
     config.reload_settings()
     assert config.settings["reference_fasta"] == "/cfg/ref.fa"
-
-def test_second():
-    assert config.settings.get("reference_fasta") is None
-"""
-    )
-    (pytester.path / "out").mkdir()
-    result = pytester.runpytest_subprocess(
-        "--basetemp", str(pytester.path / "out" / "pytest")
-    )
-    result.assert_outcomes(passed=2)
-
-
-def test_1218_each_test_gets_its_own_empty_home(pytester: pytest.Pytester) -> None:
-    pytester.makeconftest("from tests.conftest import _isolate_user_config")
-    pytester.makepyfile(
-        """
-import os
-from pathlib import Path
-
-def test_first():
     (Path(os.environ["HOME"]) / "left-behind").write_text("x")
 
 def test_second():
+    assert config.settings.get("reference_fasta") is None
     assert not (Path(os.environ["HOME"]) / "left-behind").exists()
 """
     )
