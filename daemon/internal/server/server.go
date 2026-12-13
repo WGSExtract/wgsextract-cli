@@ -175,6 +175,9 @@ type Config struct {
 	SSEKeepalive time.Duration
 	// SSEWriteTimeout optionally overrides individual SSE frame write deadlines (defaults to 5s).
 	SSEWriteTimeout time.Duration
+	// CommandCertifications optionally overrides the command -> certification level map
+	// used by POST /api/certification/open (defaults to reading shared/generated/command-certifications.js from ClassicDistDir).
+	CommandCertifications map[string]string
 }
 
 // NewJobServerLifecycle adapts a managed jobserver.Manager directly into Slice 2's
@@ -302,11 +305,16 @@ type Server struct {
 	appSettingsMu       sync.RWMutex
 	inMemoryAppSettings map[string]any
 
-	resultPaths       *opener.ResultPaths
-	rerunApprovals    *rerunApprovalStore
-	downloadApprovals *downloadApprovalStore
-	pinnedViewerRoots []pinnedRoot
-	viewerRootsPinned bool
+	resultPaths          *opener.ResultPaths
+	rerunApprovals       *rerunApprovalStore
+	downloadApprovals    *downloadApprovalStore
+	refDownloadApprovals *downloadApprovalStore
+	problemReportDrafts  *problemReportDraftStore
+	liveJobCards         *liveJobCardStore
+	certificationsOnce   sync.Once
+	certificationsMap    map[string]string
+	pinnedViewerRoots    []pinnedRoot
+	viewerRootsPinned    bool
 
 	pm          *runner.ProcessManager
 	jobMgrMu    sync.RWMutex
@@ -510,26 +518,29 @@ func New(cfg Config) (*Server, error) {
 			PasswordHash: cfg.RemotePasswordHash,
 			RemotePort:   cfg.RemotePort,
 		},
-		inMemoryAppSettings: make(map[string]any),
-		resultPaths:         opener.NewResultPaths(),
-		rerunApprovals:      newRerunApprovalStore(nil),
-		downloadApprovals:   newDownloadApprovalStore(nil),
-		pinnedViewerRoots:   pinAllowedRoots(cfg.ViewerAllowedRoots),
-		viewerRootsPinned:   cfg.ViewerAllowedRoots != nil || cfg.CLIOnly,
-		pm:                  pm,
-		jobMgr:              cfg.JobServerManager,
-		setupLocker:         runner.NewSetupLocker(),
-		bundleRoot:          cfg.BundleRoot,
-		workspaceDir:        cfg.WorkspaceDir,
-		configFilePath:      cfg.ConfigFilePath,
-		dynamicActions:      make(map[string][]runner.ActionSpec),
-		admittedRuns:        make(map[uint64]*admittedBundleRun),
-		bundleStateWarnings: make(map[string]string),
-		pickedBundles:       make(map[string]struct{}),
-		activeRuns:          make(map[string]*activeActionRun),
-		resultReaders:       make(map[uint64]int),
-		libraryScans:        newLibraryScanStore(),
-		comparisonSlot:      newComparisonSlot(),
+		inMemoryAppSettings:  make(map[string]any),
+		resultPaths:          opener.NewResultPaths(),
+		rerunApprovals:       newRerunApprovalStore(nil),
+		downloadApprovals:    newDownloadApprovalStore(nil),
+		refDownloadApprovals: newDownloadApprovalStore(nil),
+		problemReportDrafts:  newProblemReportDraftStore(nil),
+		liveJobCards:         newLiveJobCardStore(),
+		pinnedViewerRoots:    pinAllowedRoots(cfg.ViewerAllowedRoots),
+		viewerRootsPinned:    cfg.ViewerAllowedRoots != nil || cfg.CLIOnly,
+		pm:                   pm,
+		jobMgr:               cfg.JobServerManager,
+		setupLocker:          runner.NewSetupLocker(),
+		bundleRoot:           cfg.BundleRoot,
+		workspaceDir:         cfg.WorkspaceDir,
+		configFilePath:       cfg.ConfigFilePath,
+		dynamicActions:       make(map[string][]runner.ActionSpec),
+		admittedRuns:         make(map[uint64]*admittedBundleRun),
+		bundleStateWarnings:  make(map[string]string),
+		pickedBundles:        make(map[string]struct{}),
+		activeRuns:           make(map[string]*activeActionRun),
+		resultReaders:        make(map[uint64]int),
+		libraryScans:         newLibraryScanStore(),
+		comparisonSlot:       newComparisonSlot(),
 		workspace: workspaceSnapshot{
 			upstream:      validatedUpstream,
 			upstreamToken: upstreamToken,
@@ -1284,6 +1295,44 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		s.handleResultOpen(w, req, authInfo)
 	case method == http.MethodPost && pathname == "/api/result/card":
 		s.handleResultCard(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/jobs/result-card":
+		s.handleJobsResultCard(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/docs/open":
+		s.handleDocsOpen(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/next/docs/link":
+		s.handleNextDocsLink(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/certification/open":
+		s.handleCertificationOpen(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/gene/iobio/open":
+		s.handleGeneIobioOpen(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/gene/open":
+		s.handleGeneOpen(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/gene/prerequisites":
+		s.handleGenePrerequisites(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/gene/prerequisites/install/stream":
+		s.handleGenePrerequisitesInstallStream(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/prerequisites":
+		s.handlePrerequisites(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/prerequisites/install/stream":
+		s.handlePrerequisitesInstallStream(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/next/problem-report/preview":
+		s.handleNextProblemReportPreview(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/next/problem-report/open":
+		s.handleNextProblemReportOpen(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/next/references":
+		s.handleNextReferences(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/next/references/folders/create":
+		s.handleNextReferencesFoldersCreate(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/next/references/examples":
+		s.handleNextReferencesExamples(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/next/references/download":
+		s.handleNextReferencesDownload(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/next/references/resource":
+		s.handleNextReferencesResource(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/next/references/check":
+		s.handleNextReferencesCheck(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/next/references/remove":
+		s.handleNextReferencesRemove(w, req, authInfo)
 	case method == http.MethodPost && pathname == "/api/open-bundle-workspace":
 		s.handleOpenBundleWorkspace(w, req, authInfo)
 	case method == http.MethodPost && pathname == "/api/workspace-location/move":
@@ -1376,6 +1425,25 @@ func isKnownPostRoute(pathname string) bool {
 		"/api/shutdown",
 		"/api/result/open",
 		"/api/result/card",
+		"/api/jobs/result-card",
+		"/api/docs/open",
+		"/api/next/docs/link",
+		"/api/certification/open",
+		"/api/gene/iobio/open",
+		"/api/gene/open",
+		"/api/gene/prerequisites",
+		"/api/gene/prerequisites/install/stream",
+		"/api/prerequisites",
+		"/api/prerequisites/install/stream",
+		"/api/next/problem-report/preview",
+		"/api/next/problem-report/open",
+		"/api/next/references",
+		"/api/next/references/folders/create",
+		"/api/next/references/examples",
+		"/api/next/references/download",
+		"/api/next/references/resource",
+		"/api/next/references/check",
+		"/api/next/references/remove",
 		"/api/open-bundle-workspace",
 		"/api/workspace-location/move",
 		"/api/datasource",

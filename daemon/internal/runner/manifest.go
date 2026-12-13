@@ -20,15 +20,42 @@ type BundleManifest struct {
 	DefaultUsersWorkspace   string              `json:"defaultUsersWorkspace,omitempty"`
 	DisplayName             string              `json:"displayName,omitempty"`
 	Summary                 string              `json:"summary,omitempty"`
+	IconPath                string              `json:"iconPath,omitempty"`
+	TextIcon                string              `json:"textIcon,omitempty"`
 	DefaultLocalizationCode string              `json:"defaultLocalizationCode,omitempty"`
 	HideBundleLoader        bool                `json:"hideBundleLoader,omitempty"`
 	Setup                   *SetupSection       `json:"setup,omitempty"`
 	Uninstall               *UninstallSection   `json:"uninstall,omitempty"`
 	ResultDocument          *ResultDocumentSpec `json:"resultDocument,omitempty"`
 	JobServer               *JobServerSpec      `json:"jobServer,omitempty"`
+	Prerequisites           *PrerequisitesSpec  `json:"prerequisites,omitempty"`
+	Selection               *SelectionSpec      `json:"selection,omitempty"`
+	ExitCodeReference       []ExitCodeReference `json:"exitCodeReference,omitempty"`
 	Pages                   []BundlePage        `json:"pages,omitempty"`
 	PageFiles               []string            `json:"pageFiles,omitempty"`
 	Raw                     map[string]any      `json:"-"`
+}
+
+// PrerequisitesSpec describes manifest.prerequisites.
+type PrerequisitesSpec struct {
+	Command     CommandSpec         `json:"command"`
+	Executables map[string][]string `json:"executables"`
+	KindLabels  map[string]string   `json:"kindLabels,omitempty"`
+}
+
+// SelectionSpec describes manifest.selection.
+type SelectionSpec struct {
+	Field       string   `json:"field"`
+	Page        string   `json:"page,omitempty"`
+	ClearFields []string `json:"clearFields,omitempty"`
+}
+
+// ExitCodeReference describes an entry in manifest.exitCodeReference.
+type ExitCodeReference struct {
+	Code     int    `json:"code"`
+	Title    string `json:"title"`
+	Summary  string `json:"summary"`
+	Severity string `json:"severity,omitempty"`
 }
 
 // SetupSection describes manifest.setup.
@@ -298,6 +325,11 @@ func ValidateManifestCommands(manifest *BundleManifest) error {
 	if manifest.JobServer != nil && strings.TrimSpace(manifest.JobServer.Command.Executable) != "" {
 		if err := ValidateCommandExecutable(manifest.JobServer.Command.Executable); err != nil {
 			return fmt.Errorf("jobServer command: %w", err)
+		}
+	}
+	if manifest.Prerequisites != nil && strings.TrimSpace(manifest.Prerequisites.Command.Executable) != "" {
+		if err := ValidateCommandExecutable(manifest.Prerequisites.Command.Executable); err != nil {
+			return fmt.Errorf("prerequisites command: %w", err)
 		}
 	}
 	for _, page := range manifest.Pages {

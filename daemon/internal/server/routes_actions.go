@@ -374,8 +374,10 @@ func (s *Server) handleRunStream(w http.ResponseWriter, r *http.Request, info re
 	startedAt := time.Now().UTC().Format(time.RFC3339Nano)
 	if !action.Quiet {
 		historyJobID = newUUIDv4()
+		s.liveJobCards.Start(snap.bundleRoot, historyJobID)
 	}
 
+	var savedCard *SavedResultCard
 	completed := false
 	res, runErr := s.runActionPreferringServer(
 		stopCtx,
@@ -403,6 +405,26 @@ func (s *Server) handleRunStream(w http.ResponseWriter, r *http.Request, info re
 			}
 			if evType == "complete" {
 				completed = true
+				if historyJobID != "" {
+					switch resObj := ev["result"].(type) {
+					case *runner.ActionRunResult:
+						if resObj != nil && resObj.ResultDocument != nil {
+							if card := s.computeSavedResultCard(r.Context(), resObj.ResultDocument, snap.bundleRoot); card != nil {
+								savedCard = card
+								s.liveJobCards.Remember(snap.bundleRoot, historyJobID, *card)
+								resObj.HistoryCardID = historyJobID
+							}
+						}
+					case map[string]any:
+						if docObj, ok := resObj["resultDocument"].(*runner.ResultDocument); ok && docObj != nil {
+							if card := s.computeSavedResultCard(r.Context(), docObj, snap.bundleRoot); card != nil {
+								savedCard = card
+								s.liveJobCards.Remember(snap.bundleRoot, historyJobID, *card)
+								resObj["historyCardID"] = historyJobID
+							}
+						}
+					}
+				}
 				_ = sw.EmitTerminal(ev)
 				return
 			}
@@ -412,6 +434,12 @@ func (s *Server) handleRunStream(w http.ResponseWriter, r *http.Request, info re
 
 	// Persist non-quiet run history in bundleRoot/state.json.
 	if historyJobID != "" {
+		if savedCard == nil && completed && res.ResultDocument != nil {
+			if card := s.computeSavedResultCard(r.Context(), res.ResultDocument, snap.bundleRoot); card != nil {
+				savedCard = card
+				s.liveJobCards.Remember(snap.bundleRoot, historyJobID, *card)
+			}
+		}
 		outcome := "succeeded"
 		var exitCode any
 		if completed {
@@ -447,6 +475,12 @@ func (s *Server) handleRunStream(w http.ResponseWriter, r *http.Request, info re
 		}
 		if exitCode != nil {
 			entry["exitCode"] = exitCode
+		}
+		if savedCard != nil {
+			entry["resultCard"] = map[string]any{
+				"path":   savedCard.Path,
+				"sha256": savedCard.SHA256,
+			}
 		}
 		s.recordRunHistoryEntry(snap.bundleRoot, snap.generation, entry)
 	}

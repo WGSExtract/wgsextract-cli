@@ -285,6 +285,21 @@ type preflightUnwrapper interface {
 	unwrapPreflight() (*limitedPreflightEvaluator, PreflightEvaluator)
 }
 
+// SupportsPublicDownload reports whether eval (unwrapping any LimitPreflightEvaluator)
+// implements PublicDownloadEvaluator.
+func SupportsPublicDownload(eval PreflightEvaluator) bool {
+	if eval == nil {
+		return false
+	}
+	if u, ok := eval.(preflightUnwrapper); ok {
+		_, inner := u.unwrapPreflight()
+		_, ok = inner.(PublicDownloadEvaluator)
+		return ok
+	}
+	_, ok := eval.(PublicDownloadEvaluator)
+	return ok
+}
+
 // PreparePublicDownload invokes PreparePublicDownload on eval (honoring any LimitPreflightEvaluator semaphore).
 // Returns (nil, nil) if eval does not implement PublicDownloadEvaluator.
 func PreparePublicDownload(

@@ -88,12 +88,69 @@ func main() {
 			os.Exit(runProbeDataless())
 		case "sniff":
 			os.Exit(runSniff(os.Args[2:]))
+		case "validate-bundle":
+			os.Exit(runValidateBundle(os.Args[2:]))
+		case "uninstall-bundle":
+			os.Exit(runUninstallBundle(os.Args[2:]))
 		}
 	}
 	if err := runServe(os.Args[1:]); err != nil {
 		fmt.Fprintf(os.Stderr, "wgsextractd: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+func runValidateBundle(args []string) int {
+	const usage = "Usage: wgsextractd validate-bundle [--quiet] <bundle>..."
+	quiet := false
+	var bundles []string
+	for _, arg := range args {
+		if arg == "--quiet" {
+			quiet = true
+			continue
+		}
+		if strings.HasPrefix(arg, "--") {
+			fmt.Fprintln(os.Stderr, usage)
+			return 2
+		}
+		bundles = append(bundles, arg)
+	}
+	if len(bundles) == 0 {
+		fmt.Fprintln(os.Stderr, usage)
+		return 2
+	}
+	failures := 0
+	for _, b := range bundles {
+		manifest, err := runner.ValidateBundle(context.Background(), b)
+		if err != nil {
+			failures++
+			fmt.Fprintf(os.Stderr, "FAIL %s: %v\n", b, err)
+			continue
+		}
+		if !quiet {
+			fmt.Printf("OK   %s (%s)\n", b, manifest.ID)
+		}
+	}
+	if failures > 0 {
+		return 1
+	}
+	return 0
+}
+
+func runUninstallBundle(args []string) int {
+	opts, err := runner.ParseUninstallArgs(args)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Uninstall failed: %v\n", err)
+		return 1
+	}
+	opts.Stdout = os.Stdout
+	opts.Stderr = os.Stderr
+	code, err := runner.RunBundleUninstall(context.Background(), opts)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Uninstall failed: %v\n", err)
+		return 1
+	}
+	return code
 }
 
 func runProbeDataless() int {
