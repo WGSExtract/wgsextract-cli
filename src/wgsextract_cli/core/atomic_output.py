@@ -83,6 +83,7 @@ def atomic_output(
     retire_indexes: bool = True,
     staging_directory: Path | None = None,
     preserve_permissions: bool = False,
+    before_replace: Callable[[], None] | None = None,
 ) -> Iterator[str]:
     final = Path(path)
     suffix = "".join(final.suffixes)
@@ -148,6 +149,8 @@ def atomic_output(
             # An index the writer made as it wrote (samtools --write-index) is
             # published after the data, so a crash can leave the new data
             # unindexed but never an index beside data it does not describe.
+            if before_replace is not None:
+                before_replace()
             os.replace(staged, final)
             replaced = True
             for ext in written:
@@ -202,17 +205,26 @@ def recover_atomic_output(final: Path, attempt: Path) -> None:
                 os.replace(backup, index)
 
 
-def atomic_write(path: PathInput, data: bytes, *, new_mode: int = 0o600) -> None:
+def atomic_write(
+    path: PathInput,
+    data: bytes,
+    *,
+    new_mode: int = 0o600,
+    before_replace: Callable[[], None] | None = None,
+) -> None:
     """Replace ``path`` with ``data`` atomically. An existing file keeps its
     permissions; a new one gets ``new_mode`` (private by default; 0o666 gives
-    the umask's ordinary permissions)."""
+    the umask's ordinary permissions). If ``before_replace`` is supplied, it
+    runs after staging and fsync immediately before ``os.replace``."""
     final = Path(path)
     try:
         existing_mode = stat.S_IMODE(final.stat().st_mode)
     except FileNotFoundError:
         existing_mode = None
     mode = new_mode if existing_mode is None else existing_mode
-    with atomic_output(final, retire_indexes=False) as staged:
+    with atomic_output(
+        final, retire_indexes=False, before_replace=before_replace
+    ) as staged:
         fd = os.open(staged, os.O_CREAT | os.O_EXCL | os.O_WRONLY, mode)
         with os.fdopen(fd, "wb") as stream:
             stream.write(data)

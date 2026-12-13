@@ -7,6 +7,8 @@ import io
 import json
 import os
 import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -14,9 +16,15 @@ import pytest
 
 from tests.server_helpers import Client, _serve
 from tests.server_helpers import work as work
+from wgsextract_cli.core.config import get_config_path
 from wgsextract_cli.core.step_identity import file_fingerprint
+from wgsextract_cli.server import job_history as job_history_module
 from wgsextract_cli.server import job_logs
-from wgsextract_cli.server.job_history import JobHistoryPolicy
+from wgsextract_cli.server.job_history import (
+    JobHistory,
+    JobHistoryPolicy,
+    remove_job_history,
+)
 from wgsextract_cli.server.job_record import Job, save_record
 from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.library import file_stamp
@@ -762,3 +770,381 @@ def test_2673_retargeting_allowed_symlink_between_restarts_triggers_reconciliati
         assert db.execute(
             "SELECT job_id FROM library_outputs ORDER BY job_id"
         ).fetchall() == [("job-b",)]
+
+
+@pytest.mark.parametrize("winner", ["admit", "prune"])
+def test_2294_prune_racing_rerun_admission_preserves_origin_or_rejects_child(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, winner: str
+) -> None:
+    """Pruning an older job and admitting a rerun of it serialize on the rerun
+    lock: if admission wins after prune picked candidates, the origin record is
+    pinned and kept; if prune retires the origin first, admission fails 404."""
+    jobs_dir = tmp_path / "jobs"
+    jobs_dir.mkdir()
+    _save_job(jobs_dir, "origin-job", 1, result=None)
+    _save_job(jobs_dir, "newer-job", 2, result=None)
+    history = JobHistory(jobs_dir, [], JobHistoryPolicy(min_jobs=1, max_bytes=0))
+
+    child = Job(
+        id="child-job",
+        op="example-genome/list",
+        kind="query",
+        params={},
+        status="queued",
+        created="2026-01-01T00:00:03+00:00",
+        rerun_of="origin-job",
+    )
+
+    if winner == "admit":
+        prune_tid: list[int] = []
+        stat_calls = 0
+        candidate_selected = threading.Event()
+        admitted = threading.Event()
+        real_stat = Path.stat
+
+        def pause_before_rerun_lock(
+            self: Path, *, follow_symlinks: bool = True
+        ) -> os.stat_result:
+            nonlocal stat_calls
+            info = real_stat(self, follow_symlinks=follow_symlinks)
+            if (
+                self == history.path
+                and prune_tid
+                and threading.get_ident() == prune_tid[0]
+            ):
+                stat_calls += 1
+                # Second stat on summaries.sqlite occurs after candidate query
+                # and immediately before acquiring the rerun lock.
+                if stat_calls == 2:
+                    candidate_selected.set()
+                    assert admitted.wait(5)
+            return info
+
+        monkeypatch.setattr(Path, "stat", pause_before_rerun_lock)
+        errors: list[BaseException] = []
+
+        def run_prune() -> None:
+            prune_tid.append(threading.get_ident())
+            try:
+                history.prune(lambda _job_id, _remove_record: True)
+            except BaseException as error:  # noqa: BLE001 - asserted below
+                errors.append(error)
+
+        thread = threading.Thread(target=run_prune)
+        try:
+            thread.start()
+            assert candidate_selected.wait(5)
+            history.save_admitted(child)
+            admitted.set()
+            thread.join(5)
+        finally:
+            admitted.set()
+            if thread.is_alive():
+                thread.join(5)
+
+        assert not errors
+        assert (jobs_dir / "origin-job.json").is_file()
+        assert not (jobs_dir / "origin-job.log").exists()
+        assert (jobs_dir / "child-job.json").is_file()
+        with contextlib.closing(sqlite3.connect(history.path)) as db:
+            row = db.execute(
+                "SELECT keep_record, log_bytes FROM jobs WHERE id = 'origin-job'"
+            ).fetchone()
+            assert row == (1, 0)
+        return
+
+    # winner == "prune": prune holds the rerun lock inside release() while
+    # child admission reaches save_admitted() and blocks until origin is retired.
+    in_release = threading.Event()
+    child_entering = threading.Event()
+    real_prepare = Job.prepare_reference_identity
+
+    def notice_child_admit(self: Job, resolve: Any) -> None:
+        real_prepare(self, resolve)
+        if self.id == "child-job":
+            child_entering.set()
+
+    monkeypatch.setattr(Job, "prepare_reference_identity", notice_child_admit)
+
+    def gated_release(job_id: str, remove_record: bool) -> bool:
+        if job_id == "origin-job":
+            assert remove_record is True
+            in_release.set()
+            assert child_entering.wait(5)
+        return True
+
+    admit_error: list[BaseException] = []
+
+    def run_admit() -> None:
+        try:
+            history.save_admitted(child)
+        except BaseException as error:  # noqa: BLE001 - asserted below
+            admit_error.append(error)
+
+    prune_errors: list[BaseException] = []
+
+    def run_prune() -> None:
+        try:
+            history.prune(gated_release)
+        except BaseException as error:  # noqa: BLE001 - asserted below
+            prune_errors.append(error)
+
+    prune_thread = threading.Thread(target=run_prune)
+    admit_thread = threading.Thread(target=run_admit)
+    try:
+        prune_thread.start()
+        assert in_release.wait(5)
+        admit_thread.start()
+        prune_thread.join(5)
+        admit_thread.join(5)
+    finally:
+        child_entering.set()
+        if prune_thread.is_alive():
+            prune_thread.join(5)
+        if admit_thread.is_alive():
+            admit_thread.join(5)
+
+    assert not prune_errors
+    assert len(admit_error) == 1
+    assert isinstance(admit_error[0], RequestError)
+    assert (admit_error[0].status, admit_error[0].code) == (404, "unknown_job")
+    assert not (jobs_dir / "origin-job.json").exists()
+    assert not (jobs_dir / "child-job.json").exists()
+
+
+def test_2294_concurrent_pending_save_and_library_reads_never_drop_result(
+    tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Across the pending-to-SQLite handoff in JobHistory.save(), concurrent
+    library_results, library_coverage, and guided_candidates never drop a
+    newly finished job."""
+    bam = work / "sample.bam"
+    bam.write_bytes(b"synthetic bam content for handoff test")
+    out_vcf = work / "derived.vcf"
+    out_vcf.write_bytes(b"##fileformat=VCFv4.2\n")
+    bam_id = LibraryIdentity.from_stamp(bam.resolve(), file_stamp(bam.stat()))
+    vcf_id = LibraryIdentity.from_stamp(out_vcf.resolve(), file_stamp(out_vcf.stat()))
+    assert bam_id is not None and vcf_id is not None
+
+    jobs_dir = tmp_path / "jobs"
+    jobs_dir.mkdir()
+    history = JobHistory(
+        jobs_dir, [str(work)], JobHistoryPolicy(min_jobs=10, max_bytes=10_000_000)
+    )
+
+    def make_finished_job(
+        job_id: str, *, op: str, depth: float | None, order: int
+    ) -> Job:
+        ts = f"2026-01-01T00:00:{order:02}+00:00"
+        result: dict[str, Any] = (
+            _coverage_result(bam, depth=depth)
+            if depth is not None
+            else {"status": "ok", "inputs": []}
+        )
+        result["outputs"] = [
+            {
+                "path": str(out_vcf),
+                "canonical_path": str(out_vcf.resolve()),
+                "size_bytes": vcf_id.size,
+                "mtime": vcf_id.mtime,
+                "exists": True,
+                "kind": "vcf",
+            }
+        ]
+        return Job(
+            id=job_id,
+            op=op,
+            kind="command",
+            params={"input": str(bam)},
+            status="succeeded",
+            created=ts,
+            finished=ts,
+            result=result,
+        )
+
+    # Schedule A: reader snapshots pending and computes pending results before
+    # acquiring self._lock; saver commits to SQLite and pops pending before
+    # reader queries SQLite.
+    job_a = make_finished_job(
+        "job-handoff-a", op="info/calculate-coverage", depth=31.5, order=1
+    )
+    history.note_finished(job_a)
+
+    reader_tid: list[int] = []
+    reader_paused = threading.Event()
+    save_finished = threading.Event()
+    real_library_results = job_history_module.library_results
+
+    def pause_reader_between_pending_and_sqlite(*args: Any, **kwargs: Any) -> Any:
+        rows = real_library_results(*args, **kwargs)
+        if reader_tid and threading.get_ident() == reader_tid[0]:
+            reader_paused.set()
+            assert save_finished.wait(5)
+        return rows
+
+    monkeypatch.setattr(
+        job_history_module, "library_results", pause_reader_between_pending_and_sqlite
+    )
+
+    read_results: list[str] = []
+    read_errors: list[BaseException] = []
+
+    def run_reader() -> None:
+        reader_tid.append(threading.get_ident())
+        try:
+            read_results.extend(
+                item.job_id for item in history.library_results([vcf_id])
+            )
+        except BaseException as error:  # noqa: BLE001 - asserted below
+            read_errors.append(error)
+
+    reader = threading.Thread(target=run_reader)
+    try:
+        reader.start()
+        assert reader_paused.wait(5)
+        assert history.save(job_a) is True
+        save_finished.set()
+        reader.join(5)
+    finally:
+        save_finished.set()
+        if reader.is_alive():
+            reader.join(5)
+
+    assert not read_errors
+    assert "job-handoff-a" in read_results
+
+    # Schedule B: saver pauses after save_record and before acquiring self._lock
+    # for SQLite commit while coverage and guided readers inspect pending.
+    monkeypatch.undo()
+    job_b = make_finished_job(
+        "job-handoff-b", op="info/calculate-coverage", depth=42.25, order=2
+    )
+    job_c = make_finished_job("job-handoff-c", op="lineage/y", depth=None, order=3)
+    history.note_finished(job_b)
+    history.note_finished(job_c)
+
+    saver_tid: list[int] = []
+    saver_paused = threading.Event()
+    reads_done = threading.Event()
+    real_save_record = job_history_module.save_record
+
+    def pause_saver_after_json_write(*args: Any, **kwargs: Any) -> Any:
+        written = real_save_record(*args, **kwargs)
+        if saver_tid and threading.get_ident() == saver_tid[0]:
+            saver_paused.set()
+            assert reads_done.wait(5)
+        return written
+
+    monkeypatch.setattr(job_history_module, "save_record", pause_saver_after_json_write)
+    saved_ok: list[bool] = []
+
+    def run_saver() -> None:
+        saver_tid.append(threading.get_ident())
+        saved_ok.append(history.save(job_b))
+
+    saver = threading.Thread(target=run_saver)
+    try:
+        saver.start()
+        assert saver_paused.wait(5)
+        cov_during = history.library_coverage([bam_id])
+        assert cov_during[bam_id]["job_id"] == "job-handoff-b"
+        assert cov_during[bam_id]["mean_depth"] == 42.25
+        assert "job-handoff-c" in history.guided_candidates(str(bam.resolve()))
+        reads_done.set()
+        saver.join(5)
+    finally:
+        reads_done.set()
+        if saver.is_alive():
+            saver.join(5)
+
+    assert saved_ok == [True]
+    assert history.save(job_c) is True
+    cov_after = history.library_coverage([bam_id])
+    assert cov_after[bam_id]["job_id"] == "job-handoff-b"
+    assert "job-handoff-c" in history.guided_candidates(str(bam.resolve()))
+
+
+def test_2294_concurrent_remove_job_history_on_same_id_serializes_cleanly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two threads racing to remove the same finished job ID serialize via
+    in-flight removal reservation: strictly one removes it and the other sees
+    404 unknown_job with no file collision or leftover sidecars."""
+    jobs_dir = tmp_path / "jobs"
+    jobs_dir.mkdir()
+    _save_job(jobs_dir, "job-dup", 1, result=None)
+    manager = JobManager(jobs_dir, config_path=get_config_path())
+    try:
+        barrier = threading.Barrier(2, timeout=5)
+        barrier_done = threading.Event()
+        first_at_replace = threading.Event()
+        second_waiting = threading.Event()
+        first_tid: list[int] = []
+        caller_tids: set[int] = set()
+        real_validate = job_history_module.validate_job_id
+        real_replace = os.replace
+        real_cond_wait = threading.Condition.wait
+
+        def sync_validate(job_id: object) -> str:
+            validated = real_validate(job_id)
+            if validated == "job-dup":
+                barrier.wait()
+                barrier_done.set()
+            return validated
+
+        def hold_first_retire(src: Any, dst: Any) -> None:
+            if (
+                Path(src).name == "job-dup.json"
+                and Path(dst).name == "job-dup.json.retired"
+                and not first_at_replace.is_set()
+            ):
+                first_tid.append(threading.get_ident())
+                first_at_replace.set()
+                assert second_waiting.wait(5)
+            real_replace(src, dst)
+
+        def notice_second_wait(
+            self: threading.Condition, timeout: float | None = None
+        ) -> bool:
+            tid = threading.get_ident()
+            if (
+                barrier_done.is_set()
+                and tid in caller_tids
+                and (not first_tid or tid != first_tid[0])
+                and not second_waiting.is_set()
+            ):
+                second_waiting.set()
+            return real_cond_wait(self, timeout)
+
+        monkeypatch.setattr(job_history_module, "validate_job_id", sync_validate)
+        monkeypatch.setattr(os, "replace", hold_first_retire)
+        monkeypatch.setattr(threading.Condition, "wait", notice_second_wait)
+
+        def call_remove() -> list[str] | BaseException:
+            caller_tids.add(threading.get_ident())
+            try:
+                return remove_job_history(manager, ["job-dup"], strict=True)
+            except BaseException as error:  # noqa: BLE001 - asserted below
+                return error
+
+        try:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                outcomes = [
+                    fut.result(timeout=10)
+                    for fut in (pool.submit(call_remove), pool.submit(call_remove))
+                ]
+        finally:
+            second_waiting.set()
+
+        removed = [item for item in outcomes if isinstance(item, list)]
+        errors = [item for item in outcomes if isinstance(item, BaseException)]
+        assert removed == [["job-dup"]]
+        assert len(errors) == 1
+        assert isinstance(errors[0], RequestError)
+        assert (errors[0].status, errors[0].code) == (404, "unknown_job")
+        assert second_waiting.is_set()
+        assert not (jobs_dir / "job-dup.json").exists()
+        assert not (jobs_dir / "job-dup.json.retired").exists()
+        assert not (jobs_dir / "job-dup.log").exists()
+    finally:
+        manager.shutdown()

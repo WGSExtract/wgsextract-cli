@@ -11,6 +11,9 @@ import errno
 import json
 import os
 import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -26,14 +29,16 @@ from tests.test_server_library_deletion_safety_edges import (
     _refused_deletion,
     _vcf,
 )
+from wgsextract_cli.core import genome_library
 from wgsextract_cli.core.config import settings
-from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
+from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME, GenomeConfigChanged
 from wgsextract_cli.core.mygenomes.catalog import create_entry, load_entry
 from wgsextract_cli.core.mygenomes.files import Origin
 from wgsextract_cli.core.mygenomes.plan import add_files, catalog_file, set_origin
 from wgsextract_cli.server import library_catalog_io
 from wgsextract_cli.server import library_registry as server_registry
-from wgsextract_cli.server.library_catalog_io import save_catalog
+from wgsextract_cli.server.library import file_stamp
+from wgsextract_cli.server.library_catalog_io import prepare_catalog_save, save_catalog
 from wgsextract_cli.server.library_catalog_sync import prepare_mygenomes_origins
 from wgsextract_cli.server.operations import PathGuard, RequestError
 
@@ -433,3 +438,159 @@ def test_2333_origin_change_reports_a_shared_file_a_saved_catalog_changed(
     assert alice_record is not None and alice_record.origin == origin
     bob_record = load_entry(bob.folder, bob.id).find(varqc)
     assert bob_record is not None and bob_record.origin == "generated"
+
+
+@pytest.mark.parametrize("winner", ["cli", "server"])
+def test_2294_concurrent_cli_and_server_catalog_saves_serialize_and_reject_stale(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, winner: str
+) -> None:
+    """CLI Entry.save() and server save_catalog() share .genome-config.toml.lock
+    and load-time stamp checks: whichever acquires the lock first commits, and
+    the contending writer fails with its conflict error without clobbering."""
+    mg_root = tmp_path / "mygenomes"
+    monkeypatch.setitem(settings, "mygenomes_library", str(mg_root))
+    alice = create_entry("Alice", "genome", mg_root)
+    guard = PathGuard([mg_root])
+
+    cli_entry = load_entry(alice.folder, alice.id)
+    server_entry = load_entry(alice.folder, alice.id)
+    server_stamp = file_stamp(alice.config_path.lstat())
+    cli_entry.note = "cli-win"
+    server_entry.note = "server-win"
+    prepared = prepare_catalog_save(
+        server_entry,
+        guard,
+        allow_missing=False,
+        expected_stamp=server_stamp,
+        check_stamp=True,
+    )
+
+    winner_at_replace = threading.Event()
+    loser_contended = threading.Event()
+    release_winner = threading.Event()
+    loser_tid: list[int] = []
+    real_replace = os.replace
+    real_sleep = time.sleep
+
+    def hold_first_catalog_replace(src: Any, dst: Any, **kwargs: Any) -> None:
+        if Path(dst).name == GENOME_CONFIG_NAME and not winner_at_replace.is_set():
+            winner_at_replace.set()
+            assert release_winner.wait(5)
+        real_replace(src, dst, **kwargs)
+
+    def watch_lock_wait(seconds: float) -> None:
+        if (
+            loser_tid
+            and threading.get_ident() == loser_tid[0]
+            and winner_at_replace.is_set()
+        ):
+            loser_contended.set()
+            assert release_winner.wait(5)
+            return
+        real_sleep(seconds)
+
+    monkeypatch.setattr(os, "replace", hold_first_catalog_replace)
+    monkeypatch.setattr(time, "sleep", watch_lock_wait)
+
+    errors: dict[str, BaseException] = {}
+
+    def run_cli() -> None:
+        if winner != "cli":
+            loser_tid.append(threading.get_ident())
+        try:
+            cli_entry.save()
+        except BaseException as error:  # noqa: BLE001 - asserted below
+            errors["cli"] = error
+
+    def run_server() -> None:
+        if winner != "server":
+            loser_tid.append(threading.get_ident())
+        try:
+            save_catalog(prepared)
+        except BaseException as error:  # noqa: BLE001 - asserted below
+            errors["server"] = error
+
+    first_fn, second_fn = (
+        (run_cli, run_server) if winner == "cli" else (run_server, run_cli)
+    )
+    first_thread = threading.Thread(target=first_fn)
+    second_thread = threading.Thread(target=second_fn)
+    try:
+        first_thread.start()
+        assert winner_at_replace.wait(5)
+        second_thread.start()
+        assert loser_contended.wait(5)
+        assert second_thread.is_alive()
+        release_winner.set()
+        first_thread.join(5)
+        second_thread.join(5)
+    finally:
+        release_winner.set()
+        if first_thread.is_alive():
+            first_thread.join(5)
+        if second_thread.is_alive():
+            second_thread.join(5)
+
+    assert winner not in errors
+    if winner == "cli":
+        loser_error = errors.get("server")
+        assert isinstance(loser_error, RequestError)
+        assert (loser_error.status, loser_error.code) == (409, "library_changed")
+        assert load_entry(alice.folder, alice.id).note == "cli-win"
+    else:
+        assert isinstance(errors.get("cli"), GenomeConfigChanged)
+        assert load_entry(alice.folder, alice.id).note == "server-win"
+    assert [p.name for p in alice.folder.iterdir()] == [GENOME_CONFIG_NAME]
+
+
+def test_2294_two_concurrent_server_catalog_saves_serialize_at_lock_barrier(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two server catalog saves prepared from the same stamp race at lock
+    creation via a barrier: exactly one commits and the other fails with 409."""
+    mg_root = tmp_path / "mygenomes"
+    monkeypatch.setitem(settings, "mygenomes_library", str(mg_root))
+    alice = create_entry("Alice", "genome", mg_root)
+    guard = PathGuard([mg_root])
+    stamp = file_stamp(alice.config_path.lstat())
+
+    entry_a = load_entry(alice.folder, alice.id)
+    entry_b = load_entry(alice.folder, alice.id)
+    entry_a.note = "alpha"
+    entry_b.note = "beta"
+    prep_a = prepare_catalog_save(
+        entry_a, guard, allow_missing=False, expected_stamp=stamp, check_stamp=True
+    )
+    prep_b = prepare_catalog_save(
+        entry_b, guard, allow_missing=False, expected_stamp=stamp, check_stamp=True
+    )
+
+    barrier = threading.Barrier(2, timeout=5)
+    real_lock_at = genome_library.shared_file_lock_at
+
+    def sync_lock_entry(*args: Any, **kwargs: Any) -> Any:
+        barrier.wait()
+        return real_lock_at(*args, **kwargs)
+
+    monkeypatch.setattr(genome_library, "shared_file_lock_at", sync_lock_entry)
+
+    def attempt(prep: Any) -> BaseException | None:
+        try:
+            save_catalog(prep)
+        except BaseException as error:  # noqa: BLE001 - inspected below
+            return error
+        return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fut_a = pool.submit(attempt, prep_a)
+        fut_b = pool.submit(attempt, prep_b)
+        outcomes = {"alpha": fut_a.result(timeout=10), "beta": fut_b.result(timeout=10)}
+
+    winners = [name for name, err in outcomes.items() if err is None]
+    losers = [err for err in outcomes.values() if err is not None]
+    assert len(winners) == 1
+    assert len(losers) == 1
+    assert isinstance(losers[0], RequestError)
+    assert (losers[0].status, losers[0].code) == (409, "library_changed")
+    assert load_entry(alice.folder, alice.id).note == winners[0]
+    assert [p.name for p in alice.folder.iterdir()] == [GENOME_CONFIG_NAME]
