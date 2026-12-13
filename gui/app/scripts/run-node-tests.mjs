@@ -64,6 +64,7 @@ const child = spawn(process.execPath, [
     ...process.env,
     LOCALAPPDATA: path.join(isolatedRoot, "LocalAppData"),
     XDG_DATA_HOME: path.join(isolatedRoot, "data"),
+    WGSE_TEST_HANDLE_DUMP: path.join(isolatedRoot, "handle-dump.log"),
   },
 });
 
@@ -223,6 +224,15 @@ function watchdogDiagnostic(now = Date.now()) {
         `Unfinished file: ${state.displayFile} (running ${elapsed}ms): 0 tests started — file hung during top-level import or setup!`,
       );
     }
+  }
+  try {
+    const dump = readFileSync(path.join(isolatedRoot, "handle-dump.log"), "utf8").trim();
+    if (dump) {
+      lines.push("Active handle dump captured after test completion:");
+      lines.push(dump);
+    }
+  } catch {
+    // No handle dump file was written.
   }
   return `${lines.join("\n")}\n`;
 }

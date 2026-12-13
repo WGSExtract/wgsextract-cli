@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter, once } from "node:events";
+import { appendFileSync } from "node:fs";
 import { chmod, cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, truncate, unlink, utimes, writeFile } from "node:fs/promises";
 import { createServer, globalAgent, request as httpRequest } from "node:http";
 import { connect } from "node:net";
@@ -4745,9 +4746,11 @@ test("#2647: open-bundle-workspace and result/open launch detached without proce
   const mockSpawn = t.mock.method(childProcess.default, "spawn", (program, args, options) => {
     if (program === systemOpener()) {
       openerCalls.push({ program, args, options });
-      // Simulate an opener/file manager that stays alive after launching (bounded safety lifetime).
+      // Simulate an opener/file manager that stays alive after launching (bounded safety lifetime;
+      // openerCalls still asserts the production call passed detached: true and windowsHide: false).
       const child = realSpawn(process.execPath, ["-e", "setTimeout(() => {}, 10_000)"], {
         ...options,
+        detached: false,
         windowsHide: true,
       });
       spawned.push(child);
@@ -4839,7 +4842,7 @@ test("#2647: open-bundle-workspace and result/open launch detached without proce
   }
 });
 
-after(() => {
+after(async () => {
   assert.deepEqual(
     Object.keys(globalAgent.sockets),
     [],
@@ -4853,7 +4856,14 @@ after(() => {
     [],
     `routes.test.mjs left active server/process handles behind: ${leaked.join(", ")}`,
   );
-  // If any handle still keeps the worker alive after all tests finish, dump exact libuv handles for CI diagnostics.
+  // Close Node's global undici fetch() client keep-alive pool after all tests finish; on Windows Node v24
+  // unconsumed keep-alive client sockets can otherwise hold the test worker open past test completion.
+  const globalDispatcher = globalThis[Symbol.for("undici.globalDispatcher.1")];
+  if (globalDispatcher && typeof globalDispatcher.close === "function") {
+    await globalDispatcher.close().catch(() => {});
+  }
+  // If any handle still keeps the worker alive after all tests finish, write exact libuv handles to the
+  // runner's unbuffered dump file so CI prints them even when node --test buffers worker stderr.
   const dumpHandles = setTimeout(() => {
     const handles = typeof process._getActiveHandles === "function"
       ? process._getActiveHandles().map((handle) => {
@@ -4870,9 +4880,15 @@ after(() => {
     const requests = typeof process._getActiveRequests === "function"
       ? process._getActiveRequests().map((req) => req?.constructor?.name ?? typeof req)
       : [];
-    console.error(
-      `ROUTES_POST_AFTER_HANDLES: ${JSON.stringify({ resources: process.getActiveResourcesInfo(), handles, requests })}`,
-    );
+    const line = `ROUTES_POST_AFTER_HANDLES: ${JSON.stringify({ resources: process.getActiveResourcesInfo(), handles, requests })}\n`;
+    if (process.env.WGSE_TEST_HANDLE_DUMP) {
+      try {
+        appendFileSync(process.env.WGSE_TEST_HANDLE_DUMP, line, "utf8");
+      } catch {
+        // Best-effort diagnostic file.
+      }
+    }
+    console.error(line.trimEnd());
   }, 5_000);
   dumpHandles.unref();
 });
