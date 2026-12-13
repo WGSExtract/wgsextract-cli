@@ -92,6 +92,11 @@ def opt(name):
 def fake_tools(monkeypatch, tmp_path, scripts):
     """Run each tool of ``scripts`` (name -> Python source) in place of its
     Pixi environment's; returns a function listing the logged command lines."""
+    from types import SimpleNamespace
+
+    from wgsextract_cli.api import _platform_support
+
+    monkeypatch.setattr(_platform_support, "sys", SimpleNamespace(platform="linux"))
     log = tmp_path / "tool_calls.jsonl"
     commands = {}
     script_sources: dict[str, str] = {}

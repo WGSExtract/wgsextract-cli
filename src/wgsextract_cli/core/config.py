@@ -625,6 +625,18 @@ def _update_table(
         config.pop(table_name, None)
 
 
+def _normalize_config_updates(updates: Mapping[str, Any]) -> dict[str, Any]:
+    """Resolve legacy aliases in an update batch so an explicitly supplied
+    canonical key always wins over a stale alias regardless of dict order."""
+    normalized: dict[str, Any] = {
+        key: value for key, value in updates.items() if key not in CONFIG_ALIASES
+    }
+    for alias, canonical in CONFIG_ALIASES.items():
+        if alias in updates and canonical not in normalized:
+            normalized[canonical] = updates[alias]
+    return normalized
+
+
 def _apply_config_updates(config: dict[str, Any], updates: dict[str, Any]) -> None:
     """Merge save_config's ``updates`` into the settings read from config.toml."""
     from wgsextract_cli.core.settings_schema import (
@@ -638,7 +650,7 @@ def _apply_config_updates(config: dict[str, Any], updates: dict[str, Any]) -> No
 
     for legacy_key in LEGACY_SETTINGS:
         config.pop(legacy_key, None)
-    for key, value in updates.items():
+    for key, value in _normalize_config_updates(updates).items():
         if key in (DEV_TABLE, "server", "storage", "remote_access"):
             _update_table(
                 config,
@@ -655,19 +667,31 @@ def _apply_config_updates(config: dict[str, Any], updates: dict[str, Any]) -> No
             else:
                 config[key] = value  # rejected below, naming its [dev] key
             continue
-        if key not in SETTINGS:
+        if key in LEGACY_SETTINGS:
+            config.pop(key, None)
             continue
-        # Aliases are mapped onto the canonical key on load, so a stale alias
-        # would resurrect a cleared value or shadow nothing but confuse users.
-        for alias, canonical in CONFIG_ALIASES.items():
-            if canonical == key:
-                config.pop(alias, None)
+        canonical_key = _canonical(key)
+        if canonical_key in SETTINGS:
+            key = canonical_key
+            # Aliases are mapped onto the canonical key on load, so a stale alias
+            # would resurrect a cleared value or shadow nothing but confuse users.
+            for alias, canonical in CONFIG_ALIASES.items():
+                if canonical == key:
+                    config.pop(alias, None)
+            if value is None or value == "":
+                config.pop(key, None)
+            elif key in PATH_SETTINGS:
+                config[key] = _normalize_path_setting(value)
+            elif isinstance(value, Path):
+                # A caller can disambiguate a name-or-path setting with a Path.
+                config[key] = str(value.expanduser())
+            else:
+                config[key] = value
+            continue
+        # Preserve unknown keys cleanly instead of silently dropping them.
         if value is None or value == "":
             config.pop(key, None)
-        elif key in PATH_SETTINGS:
-            config[key] = _normalize_path_setting(value)
         elif isinstance(value, Path):
-            # A caller can disambiguate a name-or-path setting with a Path.
             config[key] = str(value.expanduser())
         else:
             config[key] = value

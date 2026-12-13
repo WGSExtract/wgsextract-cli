@@ -2,7 +2,7 @@ import { constants } from "node:fs";
 import { access, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { writeFileAtomically } from "./atomic-file.js";
-import { readOptionalFlatToml, serializeConfigToml } from "./config-toml.js";
+import { readOptionalFlatToml, readOptionalRawFlatToml, serializeConfigToml } from "./config-toml.js";
 import { HttpError } from "./errors.js";
 import { hasUnsafeLocalPathComponents } from "./next-local-path.js";
 import { withSettingsFileLock } from "./settings-lock.js";
@@ -31,7 +31,7 @@ export async function changeAllowedRoots(
     }
     return withSettingsFileLock(config, async (target) => {
         await checkTarget(target);
-        const values = await readOptionalFlatToml(target) ?? {};
+        const values = await readOptionalRawFlatToml(target) ?? {};
         const roots = configured(values);
         if (expected.length !== roots.length || roots.some((root, index) => root !== expected[index])) {
             throw new HttpError(409, "allowedRootsChanged");

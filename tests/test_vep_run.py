@@ -85,10 +85,14 @@ def fake_vep(tmp_path, monkeypatch):
     ``fake_vep.install(exit_code=..., dirname=..., sleep=..., tool=...)``
     reinstalls it (or installs it as ``tool``, such as ``vep-rs``);
     with ``sleep`` it waits that many seconds after writing its outputs."""
+    from types import SimpleNamespace
+
+    from wgsextract_cli.api import _platform_support
     from wgsextract_cli.core.config import settings
 
     # These are Ensembl VEP's command lines; vep-rs has its own tests.
     monkeypatch.setitem(settings, "vep_engine", "ensembl")
+    monkeypatch.setattr(_platform_support, "sys", SimpleNamespace(platform="linux"))
     ensembl_test_cache(tmp_path)
     ensembl_test_cache(tmp_path, "GRCh37")
     log = tmp_path / "vep_calls.jsonl"

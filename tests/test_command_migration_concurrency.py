@@ -14,6 +14,8 @@ from typing import Any
 import pytest
 
 from wgsextract_cli.core.command_migration import (
+    DIGEST_JOURNAL_FILENAME,
+    IN_PROGRESS_FILENAME,
     MARKER_FILENAME,
     RENAMED_COMMANDS,
     ensure_migrated,
@@ -164,6 +166,43 @@ def _worker_slow_library_migration(
                     state_dir=Path(state_dir_str), lock_timeout=15.0
                 )
         results.put(("ok", None if summary is None else summary.rewritten))
+    except BaseException as exc:  # pragma: no cover - surfaced in parent assertion
+        results.put(("error", f"{type(exc).__name__}: {exc}"))
+
+
+def _worker_paused_workspace_rewrite(
+    config_path_str: str,
+    workspace_str: str,
+    state_dir_str: str,
+    lib_str: str,
+    paused_event: Any,
+    release_event: Any,
+    results: Any,
+) -> None:
+    """Spawned explicit migration that pauses right before rewriting a sample workspace."""
+    from wgsextract_cli.core import command_migration as cm
+    from wgsextract_cli.core.config import scoped_config
+
+    _configure_worker(Path(workspace_str))
+    real_replace = os.replace
+
+    def _pausing_replace(src: Any, dst: Any, *args: Any, **kwargs: Any) -> None:
+        if Path(dst).name == "wgsextract.sample.toml":
+            paused_event.set()
+            release_event.wait(timeout=20.0)
+        real_replace(src, dst, *args, **kwargs)
+
+    try:
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(os, "replace", _pausing_replace)
+            with scoped_config(Path(config_path_str)):
+                summary = cm.migrate_workspace(
+                    [Path(lib_str)],
+                    library=Path(lib_str),
+                    state_dir=Path(state_dir_str),
+                    lock_timeout=15.0,
+                )
+        results.put(("ok", summary.rewritten))
     except BaseException as exc:  # pragma: no cover - surfaced in parent assertion
         results.put(("error", f"{type(exc).__name__}: {exc}"))
 
@@ -928,3 +967,450 @@ def test_reverse_order_cohort_repair_rescans_already_migrated_roots(
     assert repaired["participants"][0]["ancestry"]["sha256"] == new_ancestry_sha
     assert repaired["participants"][1]["ancestry"]["sha256"] == "0" * 64
     assert repaired["relatedness"]["result"]["sha256"] == new_relate_sha
+
+
+def test_2650_lock_free_fast_path_skips_lock_and_root_stat_when_current(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """When command-migration.json is already at MIGRATION_VERSION and
+    configured roots are recorded, ensure_migrated() skips the exclusive lock
+    and skips statting/scanning migrated roots, while still locking on absent,
+    older, corrupt, or newly added roots."""
+    lib = tmp_path / "mygenomes"
+    outdir = tmp_path / "out"
+    lib.mkdir()
+    outdir.mkdir()
+    state_dir = tmp_path / "state"
+
+    monkeypatch.setattr(
+        "wgsextract_cli.core.users_workspace.users_workspace",
+        lambda: tmp_path / "workspace",
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.config.settings",
+        {"mygenomes_library": str(lib), "output_directory": str(outdir)},
+    )
+
+    # First run migrates and writes the current marker.
+    first = ensure_migrated(state_dir=state_dir)
+    assert first is not None
+    marker = state_dir / MARKER_FILENAME
+    assert marker.is_file()
+
+    # Hold the exclusive migration lock from another process.
+    ctx = multiprocessing.get_context("spawn")
+    acquired = ctx.Event()
+    release = ctx.Event()
+    holder = ctx.Process(
+        target=_worker_hold_lock, args=(str(state_dir), acquired, release)
+    )
+    holder.start()
+    try:
+        assert acquired.wait(timeout=10), "lock holder did not acquire migration lock"
+
+        # Fast path: must return None immediately without waiting on the lock or
+        # statting/walking the already-migrated roots.
+        real_stat = Path.stat
+
+        def _forbid_root_stat(self: Path, *args: Any, **kwargs: Any) -> Any:
+            if self in (lib, outdir):
+                raise AssertionError(f"fast path unexpectedly statted {self}")
+            return real_stat(self, *args, **kwargs)
+
+        def _forbid_walk(*args: Any, **kwargs: Any) -> Any:
+            raise AssertionError("fast path unexpectedly walked roots")
+
+        with monkeypatch.context() as mp:
+            mp.setattr(Path, "stat", _forbid_root_stat)
+            mp.setattr(os, "walk", _forbid_walk)
+            caplog.clear()
+            with caplog.at_level(logging.WARNING):
+                assert ensure_migrated(state_dir=state_dir, lock_timeout=0.1) is None
+        assert caplog.records == []
+
+        # New unmigrated root must bypass the fast path and try to acquire the lock.
+        new_root = tmp_path / "new_allowed"
+        new_root.mkdir()
+        (new_root / "old.manifest.json").write_text(
+            json.dumps(_manifest(_retired_for("health hla"))), encoding="utf-8"
+        )
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            assert (
+                ensure_migrated(
+                    extra_roots=[new_root], state_dir=state_dir, lock_timeout=0.15
+                )
+                is None
+            )
+        assert any(
+            "another migration is still running" in r.message for r in caplog.records
+        )
+
+        # Older marker version must also acquire the lock.
+        marker_doc = json.loads(marker.read_text(encoding="utf-8"))
+        saved_doc = dict(marker_doc)
+        marker_doc["version"] = 1
+        marker.write_text(json.dumps(marker_doc), encoding="utf-8")
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            assert ensure_migrated(state_dir=state_dir, lock_timeout=0.15) is None
+        assert any(
+            "another migration is still running" in r.message for r in caplog.records
+        )
+
+        # Corrupt marker must also acquire the lock.
+        marker.write_text("{corrupt", encoding="utf-8")
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            assert ensure_migrated(state_dir=state_dir, lock_timeout=0.15) is None
+        assert any(
+            "another migration is still running" in r.message for r in caplog.records
+        )
+
+        # Restore valid marker before releasing lock so new_root migrates next.
+        marker.write_text(json.dumps(saved_doc), encoding="utf-8")
+    finally:
+        release.set()
+        holder.join(timeout=10)
+        if holder.is_alive():
+            holder.terminate()
+            holder.join(timeout=5)
+    assert holder.exitcode == 0
+
+    # Once unlocked, the new root migrates atomically.
+    migrated = ensure_migrated(extra_roots=[new_root], state_dir=state_dir)
+    assert migrated is not None
+    assert migrated.rewritten == 1
+    assert (
+        json.loads((new_root / "old.manifest.json").read_text(encoding="utf-8"))[
+            "command"
+        ]
+        == "health hla"
+    )
+
+
+def test_2650_lock_free_fast_path_invalidates_on_retargeted_symlink_and_cwd_change(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Retargeting a symlinked root or changing cwd for a relative root
+    invalidates the lock-free fast path so retired records in the new target
+    are migrated cleanly."""
+    state_dir = tmp_path / "state"
+    monkeypatch.setattr(
+        "wgsextract_cli.core.users_workspace.users_workspace",
+        lambda: tmp_path / "workspace",
+    )
+
+    # Case 1: retargeting a symlinked root (current -> library-A to library-B).
+    lib_a = tmp_path / "library-A"
+    lib_b = tmp_path / "library-B"
+    lib_a.mkdir()
+    lib_b.mkdir()
+    (lib_a / "a.manifest.json").write_text(
+        json.dumps(_manifest(_retired_for("health hla"))), encoding="utf-8"
+    )
+    (lib_b / "b.manifest.json").write_text(
+        json.dumps(_manifest(_retired_for("health smn"))), encoding="utf-8"
+    )
+    current_link = tmp_path / "current"
+    try:
+        current_link.symlink_to(lib_a, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks unavailable on this platform")
+
+    monkeypatch.setattr(
+        "wgsextract_cli.core.config.settings",
+        {"mygenomes_library": str(current_link)},
+    )
+
+    first = ensure_migrated(state_dir=state_dir)
+    assert first is not None
+    assert first.rewritten == 1
+    assert (
+        json.loads((lib_a / "a.manifest.json").read_text(encoding="utf-8"))["command"]
+        == "health hla"
+    )
+    # Still pointing at library-A -> fast path succeeds without re-migrating.
+    assert ensure_migrated(state_dir=state_dir) is None
+
+    # Retarget current -> library-B -> must invalidate fast path and migrate B.
+    current_link.unlink()
+    current_link.symlink_to(lib_b, target_is_directory=True)
+    second = ensure_migrated(state_dir=state_dir)
+    assert second is not None
+    assert second.rewritten == 1
+    assert (
+        json.loads((lib_b / "b.manifest.json").read_text(encoding="utf-8"))["command"]
+        == "health smn"
+    )
+    assert ensure_migrated(state_dir=state_dir) is None
+
+    # Case 2: relative root ("out") across working-directory changes.
+    dir_a = tmp_path / "cwd-a"
+    dir_b = tmp_path / "cwd-b"
+    (dir_a / "out").mkdir(parents=True)
+    (dir_b / "out").mkdir(parents=True)
+    (dir_a / "out" / "first.manifest.json").write_text(
+        json.dumps(_manifest(_retired_for("health hla"))), encoding="utf-8"
+    )
+    (dir_b / "out" / "second.manifest.json").write_text(
+        json.dumps(_manifest(_retired_for("health smn"))), encoding="utf-8"
+    )
+    state_rel = tmp_path / "state-rel"
+    monkeypatch.setattr(
+        "wgsextract_cli.core.config.settings",
+        {"output_directory": "out"},
+    )
+
+    monkeypatch.chdir(dir_a)
+    rel_first = ensure_migrated(state_dir=state_rel)
+    assert rel_first is not None
+    assert rel_first.rewritten == 1
+    assert ensure_migrated(state_dir=state_rel) is None
+
+    monkeypatch.chdir(dir_b)
+    rel_second = ensure_migrated(state_dir=state_rel)
+    assert rel_second is not None
+    assert rel_second.rewritten == 1
+    assert (
+        json.loads(
+            (dir_b / "out" / "second.manifest.json").read_text(encoding="utf-8")
+        )["command"]
+        == "health smn"
+    )
+    assert ensure_migrated(state_dir=state_rel) is None
+
+
+def test_2650_lock_free_fast_path_waits_for_active_rewrite_pass_and_recovers(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An active rewrite pass (even rewriting a previously recorded root's
+    sample workspace, which creates no digest journal) publishes a recoverable
+    in-progress marker so concurrent startups cannot bypass it."""
+    import threading
+
+    lib = tmp_path / "mygenomes"
+    entry = lib / "alice"
+    entry.mkdir(parents=True)
+    state_dir = tmp_path / "state"
+    workspace_dir = tmp_path / "workspace"
+    config_path = tmp_path / "config.toml"
+    _write_config(config_path, lib)
+
+    monkeypatch.setattr(
+        "wgsextract_cli.core.users_workspace.users_workspace",
+        lambda: workspace_dir,
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.config.settings",
+        {"mygenomes_library": str(lib)},
+    )
+
+    # First run marks lib as already migrated.
+    initial = ensure_migrated(state_dir=state_dir)
+    assert initial is not None
+    assert ensure_migrated(state_dir=state_dir) is None
+
+    # Place a retired sample workspace inside the already-recorded root.
+    retired_cmd = _retired_for("health hla")
+    sample_ws = entry / "wgsextract.sample.toml"
+    sample_ws.write_text(
+        'schema = "wgsextract.sample/1"\n\n'
+        '[outputs."alice.manifest.json"]\n'
+        f'command = "{retired_cmd}"\n'
+        'status = "ok"\n'
+        'at = "2026-12-01T00:00:00+00:00"\n',
+        encoding="utf-8",
+    )
+
+    ctx = multiprocessing.get_context("spawn")
+    paused = ctx.Event()
+    release = ctx.Event()
+    results: Any = ctx.Queue()
+
+    writer = ctx.Process(
+        target=_worker_paused_workspace_rewrite,
+        args=(
+            str(config_path),
+            str(workspace_dir),
+            str(state_dir),
+            str(lib),
+            paused,
+            release,
+            results,
+        ),
+    )
+    writer.start()
+    try:
+        assert paused.wait(timeout=15), "writer did not pause inside workspace rewrite"
+        assert (state_dir / IN_PROGRESS_FILENAME).is_file()
+        assert not (state_dir / DIGEST_JOURNAL_FILENAME).exists()
+
+        # Concurrent startup with a short timeout must NOT bypass via fast path.
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            assert ensure_migrated(state_dir=state_dir, lock_timeout=0.15) is None
+        assert any(
+            "another migration is still running" in r.message for r in caplog.records
+        )
+
+        # A concurrent startup that waits until the writer finishes enters the
+        # migration lock and sees the rewritten sample workspace when it returns.
+        import contextlib
+
+        from wgsextract_cli.core import file_lock
+
+        waiter_entered_lock = threading.Event()
+        real_exclusive_lock = file_lock.exclusive_lock
+        marker_lock_target = state_dir.resolve() / MARKER_FILENAME
+
+        @contextlib.contextmanager
+        def _tracking_lock(path: Any, *args: Any, **kwargs: Any) -> Any:
+            if Path(path) == marker_lock_target:
+                waiter_entered_lock.set()
+            with real_exclusive_lock(path, *args, **kwargs):
+                yield
+
+        observed_after_wait: list[str] = []
+
+        def _waiter() -> None:
+            ensure_migrated(state_dir=state_dir, lock_timeout=15.0)
+            observed_after_wait.append(sample_ws.read_text(encoding="utf-8"))
+
+        with monkeypatch.context() as mp:
+            mp.setattr(file_lock, "exclusive_lock", _tracking_lock)
+            thread = threading.Thread(target=_waiter)
+            thread.start()
+            assert waiter_entered_lock.wait(timeout=10), (
+                "waiter bypassed migration lock"
+            )
+            release.set()
+            thread.join(timeout=15)
+            assert not thread.is_alive()
+    finally:
+        release.set()
+        writer.join(timeout=15)
+        if writer.is_alive():
+            writer.terminate()
+            writer.join(timeout=5)
+
+    assert writer.exitcode == 0
+    assert results.get(timeout=5) == ("ok", 1)
+    assert len(observed_after_wait) == 1
+    assert 'command = "health hla"' in observed_after_wait[0]
+    assert not (state_dir / IN_PROGRESS_FILENAME).exists()
+
+    # Recovery: a leftover in-progress marker from a crashed pass forces the
+    # next automatic startup to re-scan the interrupted root and clear it.
+    bob_ws = lib / "bob" / "wgsextract.sample.toml"
+    bob_ws.parent.mkdir(parents=True)
+    bob_ws.write_text(
+        'schema = "wgsextract.sample/1"\n\n'
+        '[outputs."bob.manifest.json"]\n'
+        f'command = "{retired_cmd}"\n'
+        'status = "ok"\n'
+        'at = "2026-12-01T00:00:00+00:00"\n',
+        encoding="utf-8",
+    )
+    (state_dir / IN_PROGRESS_FILENAME).write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.command-migration/1",
+                "version": 9,
+                "roots": [str(lib.resolve())],
+            }
+        ),
+        encoding="utf-8",
+    )
+    recovered = ensure_migrated(state_dir=state_dir)
+    assert recovered is not None
+    assert recovered.rewritten == 1
+    assert 'command = "health hla"' in bob_ws.read_text(encoding="utf-8")
+    assert not (state_dir / IN_PROGRESS_FILENAME).exists()
+
+
+def test_2673_lock_free_fast_path_invalidates_when_ordinary_root_or_ancestor_becomes_symlink(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Replacing a previously ordinary migrated root (or its ordinary ancestor)
+    with a symlink to an unmigrated directory invalidates the lock-free fast
+    path and migrates the new destination."""
+    state_dir = tmp_path / "state"
+    monkeypatch.setattr(
+        "wgsextract_cli.core.users_workspace.users_workspace",
+        lambda: tmp_path / "workspace",
+    )
+
+    # Case 1: ordinary migrated root replaced with a symlink to an unmigrated folder.
+    lib = tmp_path / "library"
+    lib_old = tmp_path / "library-old"
+    lib_new = tmp_path / "library-new"
+    lib.mkdir()
+    lib_new.mkdir()
+    (lib_new / "new.manifest.json").write_text(
+        json.dumps(_manifest(_retired_for("health hla"))), encoding="utf-8"
+    )
+
+    monkeypatch.setattr(
+        "wgsextract_cli.core.config.settings",
+        {"mygenomes_library": str(lib)},
+    )
+    first = ensure_migrated(state_dir=state_dir)
+    assert first is not None
+    assert ensure_migrated(state_dir=state_dir) is None
+
+    lib.rename(lib_old)
+    try:
+        lib.symlink_to(lib_new, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks unavailable on this platform")
+
+    second = ensure_migrated(state_dir=state_dir)
+    assert second is not None
+    assert second.rewritten == 1
+    assert (
+        json.loads((lib_new / "new.manifest.json").read_text(encoding="utf-8"))[
+            "command"
+        ]
+        == "health hla"
+    )
+    assert ensure_migrated(state_dir=state_dir) is None
+
+    # Case 2: ordinary ancestor of a migrated root replaced with a symlink.
+    parent = tmp_path / "parent"
+    parent_old = tmp_path / "parent-old"
+    parent_new = tmp_path / "parent-new"
+    out_dir = parent / "out"
+    out_dir.mkdir(parents=True)
+    (parent_new / "out").mkdir(parents=True)
+    (parent_new / "out" / "anc.manifest.json").write_text(
+        json.dumps(_manifest(_retired_for("health smn"))), encoding="utf-8"
+    )
+    state_anc = tmp_path / "state-anc"
+    monkeypatch.setattr(
+        "wgsextract_cli.core.config.settings",
+        {"output_directory": str(out_dir)},
+    )
+    anc_first = ensure_migrated(state_dir=state_anc)
+    assert anc_first is not None
+    assert ensure_migrated(state_dir=state_anc) is None
+
+    parent.rename(parent_old)
+    parent.symlink_to(parent_new, target_is_directory=True)
+
+    anc_second = ensure_migrated(state_dir=state_anc)
+    assert anc_second is not None
+    assert anc_second.rewritten == 1
+    assert (
+        json.loads(
+            (parent_new / "out" / "anc.manifest.json").read_text(encoding="utf-8")
+        )["command"]
+        == "health smn"
+    )
+    assert ensure_migrated(state_dir=state_anc) is None

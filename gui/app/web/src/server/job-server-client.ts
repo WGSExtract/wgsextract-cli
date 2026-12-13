@@ -136,6 +136,7 @@ export async function followJob(address: JobServerAddress, id: string, onEvent: 
         }
     }
     if (!response.ok || !response.body) {
+        await response.body?.cancel().catch(() => undefined);
         throw new Error(`Job events for ${id}: HTTP ${response.status}`);
     }
     let buffer = "";
@@ -200,6 +201,7 @@ function pauseJobRequest(ms: number, signal?: AbortSignal) {
 
 export async function cancelJob(address: JobServerAddress, id: string, signal?: AbortSignal): Promise<void> {
     const response = await retryJobRequest(() => request(address, "DELETE", `/jobs/${encodeURIComponent(id)}`, undefined, signal), signal);
+    await response.body?.cancel().catch(() => undefined);
     // 409: it had already finished.
     if (!response.ok && response.status !== 409) {
         throw new Error(`Cancelling job ${id}: HTTP ${response.status}`);
@@ -220,13 +222,20 @@ export async function getJob(address: JobServerAddress, id: string, signal?: Abo
 export async function jobLog(address: JobServerAddress, id: string, signal?: AbortSignal): Promise<string> {
     const response = await retryJobRequest(() =>
         request(address, "GET", `/jobs/${encodeURIComponent(id)}/log?tail=0`, undefined, signal), signal);
-    return response.ok ? response.text() : "";
+    if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined);
+        return "";
+    }
+    return response.text();
 }
 
 /** The running local CLI server's version from its loopback health endpoint, or undefined when unavailable. */
 export async function jobServerVersion(address: JobServerAddress, signal?: AbortSignal): Promise<string | undefined> {
     const response = await request(address, "GET", "/health", undefined, signal);
-    if (!response.ok) return undefined;
+    if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined);
+        return undefined;
+    }
     const body = await response.json().catch(() => undefined) as LooseRecord | undefined;
     const version = typeof body?.version === "string" ? body.version.trim() : "";
     return version || undefined;
@@ -236,6 +245,7 @@ export async function jobServerVersion(address: JobServerAddress, signal?: Abort
 export async function hasActiveJobs(address: JobServerAddress, signal?: AbortSignal): Promise<boolean> {
     const response = await request(address, "GET", "/jobs", undefined, signal);
     if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined);
         throw new Error(`Listing jobs: HTTP ${response.status}`);
     }
     const body = await response.json() as unknown;

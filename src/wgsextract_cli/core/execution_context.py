@@ -63,6 +63,7 @@ class ExecutionContext:
     result_card: bool | None = None  # None: config.toml's result_card
     compression_threads: int | str | None = None  # None inherits config
     server_job: bool = False
+    read_only: bool = False
     cli_run: bool = False
     # Exact file approvals from server admission or the CLI's per-run flag.
     approved_online_only: frozenset[str] = frozenset()

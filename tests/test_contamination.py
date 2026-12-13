@@ -89,7 +89,12 @@ def test_genotype_qc_warns_about_a_contaminated_alignment(tmp_path):
 
 
 @needs_htslib
-def test_t2t_input_needs_its_own_panel(tmp_path, caplog):
+def test_t2t_input_needs_its_own_panel(tmp_path, caplog, monkeypatch):
+    from types import SimpleNamespace
+
+    from wgsextract_cli.api import _platform_support
+
+    monkeypatch.setattr(_platform_support, "sys", SimpleNamespace(platform="linux"))
     bam = sam_to_bam(["@SQ\tSN:chr1\tLN:248387328"], tmp_path / "t2t.bam")
     result = api.qc.contamination(
         api.QcContaminationParams(input=Path(bam)), check=False

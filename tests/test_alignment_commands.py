@@ -368,7 +368,14 @@ def test_691_realign_checks_encoder_before_extracting_fastqs(tmp_path, monkeypat
     assert not list(out.rglob("*_aligned.*"))
 
 
-def test_691_explicit_pbmm2_has_a_profile_specific_error(tmp_path):
+def test_691_explicit_pbmm2_has_a_profile_specific_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from wgsextract_cli.api import _platform_support
+
+    monkeypatch.setattr(_platform_support, "sys", SimpleNamespace(platform="linux"))
     result = api.reads.align(
         api.ReadsAlignParams(
             r1=tmp_path / "reads.fq",

@@ -21,6 +21,17 @@ from wgsextract_cli.core.pixi_tools import pixi_env_tool
 from wgsextract_cli.core.utils import UsageError
 
 pytestmark = needs_tools("samtools", "bcftools")
+
+
+@pytest.fixture(autouse=True)
+def _simulate_posix_platform(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from wgsextract_cli.api import _platform_support
+
+    monkeypatch.setattr(_platform_support, "sys", SimpleNamespace(platform="linux"))
+
+
 needs_longtr = pytest.mark.skipif(
     not pixi_env_tool("LongTR"), reason="pixi install -e longtr"
 )

@@ -516,6 +516,8 @@ def check_all_dependencies(
 
 def log_dependency_info(tool_list: list[str]) -> None:
     """Logs the path and version for a list of tools for diagnostic purposes."""
+    if not logging.getLogger().isEnabledFor(logging.DEBUG):
+        return
     for tool in tool_list:
         path = get_tool_path(tool)
         if path:

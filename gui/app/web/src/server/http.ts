@@ -92,6 +92,11 @@ export async function fileInfo(filePath: string): Promise<Stats | undefined> {
 
 export function streamFile(filePath: string, response: ServerResponse) {
     const stream = createReadStream(filePath);
+    response.once("close", () => {
+        if (!stream.destroyed) {
+            stream.destroy();
+        }
+    });
     stream.on("error", (error) => {
         if (!response.headersSent) {
             response.writeHead(500, { "content-type": "text/plain; charset=utf-8" });

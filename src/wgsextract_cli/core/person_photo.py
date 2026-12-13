@@ -118,6 +118,7 @@ def detect_person_photo(
     *,
     person_name: str | None = None,
     allowed: Callable[[Path], bool] | None = None,
+    on_candidate: Callable[[Path], None] | None = None,
 ) -> DetectedPhoto | None:
     """Detect the highest-precedence valid image in the root of ``folder``.
 
@@ -129,8 +130,12 @@ def detect_person_photo(
     """
     person_keys = _person_name_keys(folder, person_name)
     if sys.platform != "win32" and _SUPPORTS_POSIX_DIR_FD:
-        return _detect_person_photo_posix(folder, person_keys, allowed)
-    return _detect_person_photo_windows(folder, person_keys, allowed)
+        return _detect_person_photo_posix(
+            folder, person_keys, allowed, on_candidate=on_candidate
+        )
+    return _detect_person_photo_windows(
+        folder, person_keys, allowed, on_candidate=on_candidate
+    )
 
 
 @contextmanager

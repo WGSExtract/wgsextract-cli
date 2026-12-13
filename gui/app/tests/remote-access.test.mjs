@@ -3983,3 +3983,165 @@ test("#2647: POST /api/remote-access/logout on the desktop port revokes the remo
     const desktopStatusB = await env.desktop("/api/remote-access/status", { method: "GET" });
     assert.deepEqual(desktopStatusB.json().sessions, []);
 });
+
+test("#2663: remote listener skips ports already bound on 127.0.0.1 even when wildcard :: bind succeeds", async (t) => {
+    let imposterHits = 0;
+    const imposter = createServer((_req, res) => {
+        imposterHits += 1;
+        res.writeHead(400, { "content-type": "application/json" }).end("{}");
+    }).listen(0, "127.0.0.1");
+    await once(imposter, "listening");
+    t.after(() => {
+        imposter.closeAllConnections();
+        return new Promise((resolve) => imposter.close(resolve));
+    });
+    const occupiedPort = imposter.address().port;
+
+    let env;
+    // Simulate Windows/BSD wildcard shadowing: binding "::" on occupiedPort succeeds alongside 127.0.0.1:occupiedPort
+    // (using ipv6Only: true on Linux reproduces the same kernel routing where 127.0.0.1 traffic hits the imposter).
+    const remoteListener = createRemoteListener({
+        getDesktopPort: () => occupiedPort - 1,
+        handleRequest: (req, res) => env.handler(req, res),
+        discoverAddresses: async () => ({
+            hostnames: ["remote-host.example", "192.168.1.42"],
+            targets: [{ host: "remote-host.example", kind: "tailscale" }],
+        }),
+        createHttpServer(requestListener) {
+            const server = createServer(requestListener);
+            const origListen = server.listen.bind(server);
+            server.listen = (opts, ...rest) => {
+                if (opts && typeof opts === "object" && opts.host === "::" && opts.port === occupiedPort) {
+                    return origListen({ ...opts, ipv6Only: true }, ...rest);
+                }
+                return origListen(opts, ...rest);
+            };
+            return server;
+        },
+    });
+    t.after(() => remoteListener.stop());
+    env = await setupServer(t, { remoteListener });
+
+    // Auto-selected port must skip occupiedPort rather than binding a shadowed wildcard listener.
+    const enableRes = await env.desktop("/api/remote-access/config", {
+        body: { action: "enable", password: "shadow-port-password" },
+    });
+    assert.equal(enableRes.status, 200);
+    const remotePort = enableRes.json().remotePort;
+    assert.ok(Number.isInteger(remotePort) && remotePort > 0);
+    assert.notEqual(remotePort, occupiedPort, "Remote listener must skip a port already occupied on 127.0.0.1");
+
+    const nextRes = await rawRequest(`http://127.0.0.1:${remotePort}`, "/next/", {
+        headers: { host: `remote-host.example:${remotePort}` },
+    });
+    assert.equal(nextRes.status, 200, `Remote listener must accept Host: remote-host.example:${remotePort}`);
+    assert.equal(imposterHits, 0, "Imposter on 127.0.0.1:occupiedPort must never receive remote-listener traffic");
+
+    // Explicit server.remote_port pointing at a port occupied on 127.0.0.1 must fail cleanly instead of binding shadowed.
+    const disableRes = await env.desktop("/api/remote-access/config", { body: { action: "disable" } });
+    assert.equal(disableRes.status, 200);
+    await writeFile(env.configFile, `[server]\nremote_port = ${occupiedPort}\n`);
+    const explicitRes = await env.desktop("/api/remote-access/config", {
+        body: { action: "enable", password: "shadow-port-password" },
+    });
+    assert.equal(explicitRes.status, 409);
+    assert.equal(explicitRes.json().code, "remote_listener_failed");
+    assert.equal(imposterHits, 0);
+});
+
+test("#2663: remote listener verifies loopback ownership after wildcard bind to catch TOCTOU shadowing and IPv6-only fallback", async (t) => {
+    // Part 1: TOCTOU race — another listener binds 127.0.0.1:racedPort after any pre-bind probe,
+    // while wildcard "::" bind still succeeds (Windows/BSD behavior). Post-bind verification must reject it.
+    const probe = createServer().listen(0, "127.0.0.1");
+    await once(probe, "listening");
+    const racedPort = probe.address().port;
+    await new Promise((resolve) => probe.close(resolve));
+
+    let imposterHits = 0;
+    const imposter = createServer((_req, res) => {
+        imposterHits += 1;
+        res.writeHead(400, { "content-type": "application/json" }).end("{}");
+    });
+    t.after(() => {
+        imposter.closeAllConnections();
+        return new Promise((resolve) => (imposter.listening ? imposter.close(resolve) : resolve()));
+    });
+
+    let racedOnce = false;
+    const remoteListener = createRemoteListener({
+        getDesktopPort: () => racedPort - 1,
+        handleRequest: (_req, res) => {
+            res.writeHead(200, { "content-type": "text/plain" }).end("toctou-ok");
+        },
+        discoverAddresses: async () => ({
+            hostnames: ["remote-host.example"],
+            targets: [{ host: "remote-host.example", kind: "tailscale" }],
+        }),
+        createHttpServer(requestListener) {
+            const server = createServer(requestListener);
+            const origListen = server.listen.bind(server);
+            server.listen = (opts, ...rest) => {
+                if (opts && typeof opts === "object" && opts.host === "::" && opts.port === racedPort && !racedOnce) {
+                    racedOnce = true;
+                    imposter.listen(racedPort, "127.0.0.1", () => {
+                        origListen({ ...opts, ipv6Only: true }, ...rest);
+                    });
+                    return server;
+                }
+                return origListen(opts, ...rest);
+            };
+            return server;
+        },
+    });
+    t.after(() => remoteListener.stop());
+
+    const toctouStatus = await remoteListener.sync({ enabled: true });
+    assert.equal(toctouStatus.listening, true);
+    const remotePort = toctouStatus.port;
+    assert.ok(Number.isInteger(remotePort) && remotePort > 0);
+    assert.notEqual(remotePort, racedPort, "Post-bind verification must reject a TOCTOU-shadowed wildcard port");
+
+    const nextRes = await rawRequest(`http://127.0.0.1:${remotePort}`, "/next/", {
+        headers: { host: `remote-host.example:${remotePort}` },
+    });
+    assert.equal(nextRes.status, 200);
+    assert.equal(nextRes.text, "toctou-ok");
+    assert.equal(imposterHits, 0);
+
+    // Part 2: When "::" silently binds IPv6-only (e.g. OS-enforced IPV6_V6ONLY=1), fallback to 0.0.0.0 serves IPv4.
+    const attemptedHosts = [];
+    const ipv6OnlyListener = createRemoteListener({
+        getDesktopPort: () => remotePort,
+        handleRequest: (_req, res) => {
+            res.writeHead(200, { "content-type": "text/plain" }).end("ipv4-fallback-ok");
+        },
+        discoverAddresses: async () => ({
+            hostnames: ["remote-host.example"],
+            targets: [{ host: "remote-host.example", kind: "tailscale" }],
+        }),
+        createHttpServer(requestListener) {
+            const server = createServer(requestListener);
+            const origListen = server.listen.bind(server);
+            server.listen = (opts, ...rest) => {
+                if (opts && typeof opts === "object") {
+                    attemptedHosts.push(opts.host);
+                    if (opts.host === "::") {
+                        return origListen({ ...opts, ipv6Only: true }, ...rest);
+                    }
+                }
+                return origListen(opts, ...rest);
+            };
+            return server;
+        },
+    });
+    t.after(() => ipv6OnlyListener.stop());
+    const status = await ipv6OnlyListener.sync({ enabled: true });
+    assert.equal(status.listening, true);
+    assert.ok(Number.isInteger(status.port) && status.port > 0);
+    assert.ok(attemptedHosts.includes("0.0.0.0"), "Listener must fall back to 0.0.0.0 when :: refuses IPv4 loopback");
+    const v4Res = await rawRequest(`http://127.0.0.1:${status.port}`, "/next/", {
+        headers: { host: `remote-host.example:${status.port}` },
+    });
+    assert.equal(v4Res.status, 200);
+    assert.equal(v4Res.text, "ipv4-fallback-ok");
+});

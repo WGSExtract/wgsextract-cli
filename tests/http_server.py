@@ -4,6 +4,7 @@ the network."""
 import hashlib
 import secrets
 import select
+import socket
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -29,6 +30,43 @@ class DownloadHTTPServer(ThreadingHTTPServer):
     """Leave listen-queue room for parallel segmented-download connections."""
 
     request_queue_size = 64
+
+    def __init__(self, *args, **kwargs):
+        self._inflight_lock = threading.Lock()
+        self._inflight = 0
+        self._idle = threading.Condition(self._inflight_lock)
+        super().__init__(*args, **kwargs)
+
+    def process_request(self, request, client_address):
+        with self._inflight_lock:
+            self._inflight += 1
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            with self._inflight_lock:
+                self._inflight -= 1
+                if self._inflight == 0:
+                    self._idle.notify_all()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            with self._inflight_lock:
+                self._inflight -= 1
+                if self._inflight == 0:
+                    self._idle.notify_all()
+
+    def wait_idle(self, timeout: float = 5.0) -> bool:
+        deadline = time.monotonic() + timeout
+        with self._idle:
+            while self._inflight:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                self._idle.wait(remaining)
+            return True
 
 
 class RangeServer:
@@ -318,9 +356,27 @@ class RangeServer:
             use_mirrors=False,
         )
         Path(f"{dest}.partial").write_bytes(kept)
+        self.drain()
         self.requests.clear()
         self.get_paths.clear()
         self.paths.clear()
+
+    def drain(self, timeout: float = 5.0) -> None:
+        """Wait until connections queued or running before this call finish."""
+        deadline = time.monotonic() + timeout
+        remaining = max(0.05, deadline - time.monotonic())
+        # A probe outside self.prefix gets an unrecorded 404; once it is
+        # answered, serve_forever has already accepted every earlier queued
+        # connection and counted its handler in _inflight.
+        with socket.create_connection(
+            ("127.0.0.1", self.httpd.server_port), timeout=remaining
+        ) as probe:
+            probe.settimeout(remaining)
+            probe.sendall(b"HEAD / HTTP/1.0\r\nConnection: close\r\n\r\n")
+            while probe.recv(1024):
+                pass
+        if not self.httpd.wait_idle(max(0.0, deadline - time.monotonic())):
+            raise TimeoutError("RangeServer handlers did not drain in time")
 
     def gets(self) -> list[str | None]:
         return [spec for method, spec in self.requests if method == "GET"]

@@ -140,3 +140,8 @@ def test_1786_core_does_not_import_execution_layers() -> None:
         (PACKAGE / "core").rglob("*.py"), {f"wgsextract_cli.{layer}" for layer in upper}
     )
     assert not violations, "\n".join(violations)
+
+
+def test_2650_api_does_not_import_cli() -> None:
+    violations = _forbidden(API.rglob("*.py"), {"wgsextract_cli.cli"})
+    assert not violations, "\n".join(violations)

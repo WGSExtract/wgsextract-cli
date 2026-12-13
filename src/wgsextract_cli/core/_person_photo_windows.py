@@ -349,6 +349,7 @@ def _detect_in_pinned_dir_windows(
     allowed: Callable[[Path], bool] | None,
     *,
     revalidate: bool = False,
+    on_candidate: Callable[[Path], None] | None = None,
 ) -> DetectedPhoto | None:
     if revalidate:
         _revalidate_windows_dir(folder, real_folder, expected_stat, allowed)
@@ -363,11 +364,17 @@ def _detect_in_pinned_dir_windows(
                 info = (real_folder / name).lstat()
             except OSError:
                 continue
-            if not is_regular_photo_stat(info):
-                continue
             if allowed is not None and (
                 not allowed(folder / name) or not allowed(real_folder / name)
             ):
+                continue
+            if (
+                on_candidate is not None
+                and not is_linked(info)
+                and stat.S_ISREG(info.st_mode)
+            ):
+                on_candidate(folder / name)
+            if not is_regular_photo_stat(info):
                 continue
             mtime_key = -info.st_mtime_ns if rank[0] == 0 else 0
             candidates.append((rank, mtime_key, name.casefold(), name))
@@ -404,6 +411,8 @@ def detect_person_photo_windows(
     folder: Path,
     person_keys: tuple[str, ...],
     allowed: Callable[[Path], bool] | None,
+    *,
+    on_candidate: Callable[[Path], None] | None = None,
 ) -> DetectedPhoto | None:
     try:
         with _pinned_windows_dir(folder, allowed) as (
@@ -412,7 +421,13 @@ def detect_person_photo_windows(
             folder_handle,
         ):
             return _detect_in_pinned_dir_windows(
-                folder, real_folder, expected_stat, folder_handle, person_keys, allowed
+                folder,
+                real_folder,
+                expected_stat,
+                folder_handle,
+                person_keys,
+                allowed,
+                on_candidate=on_candidate,
             )
     except (OSError, PermissionError):
         return None

@@ -544,6 +544,22 @@ def test_log_dependency_info(host, caplog):
     assert "bwa -> NOT FOUND" in caplog.text
 
 
+def test_2644_log_dependency_info_skips_probes_when_debug_disabled(
+    host, caplog, monkeypatch
+):
+    _tool(host, "samtools", 'print("samtools 1.21")')
+    caplog.set_level(logging.INFO)
+    monkeypatch.setattr(
+        dependency_checks,
+        "get_tool_version",
+        lambda tool: pytest.fail(f"Unexpected version probe for {tool}"),
+    )
+
+    dependency_checks.log_dependency_info(["samtools", "bwa"])
+
+    assert caplog.text == ""
+
+
 # `deps check`
 
 

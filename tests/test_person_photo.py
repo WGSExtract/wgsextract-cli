@@ -1194,3 +1194,75 @@ def test_2191_windows_write_readonly_target_cleans_up_temp_file(
             assert [p.name for p in person_dir.iterdir()] == ["person_photo.png"]
     finally:
         os.chmod(existing, 0o644)
+
+
+def test_2673_rewriting_invalid_header_photo_in_place_invalidates_warm_snapshot(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli.server.library import stat_ctime_reliable
+
+    root = tmp_path / "lib"
+    alice = root / "Alice"
+    bob = root / "Bob"
+    alice.mkdir(parents=True)
+    bob.mkdir(parents=True)
+    (tmp_path / "state").mkdir()
+
+    vcf_body = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+    alice_vcf = alice / "alice.vcf"
+    alice_vcf.write_text(vcf_body, encoding="utf-8")
+    alice_photo = alice / "person_photo.jpg"
+    alice_photo.write_bytes(b"not a valid jpeg header")
+
+    bob_vcf = bob / "bob.vcf"
+    bob_vcf.write_text(vcf_body, encoding="utf-8")
+    bob_fallback = bob / "avatar.png"
+    bob_fallback.write_bytes(PNG_BYTES)
+    bob_photo = bob / "person_photo.jpg"
+    bob_photo.write_bytes(b"corrupt higher-priority header")
+
+    old_ns = time.time_ns() - 5_000_000_000
+    for item in (
+        alice_vcf,
+        alice_photo,
+        alice,
+        bob_vcf,
+        bob_fallback,
+        bob_photo,
+        bob,
+        root,
+    ):
+        os.utime(item, ns=(old_ns, old_ns))
+
+    guard = PathGuard([root])
+    reg = LibraryRegistry(tmp_path / "state" / "library.json")
+    try:
+        snap1 = reg.snapshot(guard, guard, include_unlisted=False, results=lambda _: ())
+        by_name1 = {p["name"]: p for p in snap1["people"]}
+        assert "avatar" not in by_name1["Alice"]
+        assert by_name1["Bob"]["avatar"]["path"] == "avatar.png"
+        if stat_ctime_reliable():
+            assert False in reg._snapshot_cache
+
+        # Rewrite Alice's invalid-header photo in place without changing folder listing.
+        alice_photo.write_bytes(JPEG_BYTES)
+        os.utime(alice, ns=(old_ns, old_ns))
+
+        snap2 = reg.snapshot(guard, guard, include_unlisted=False, results=lambda _: ())
+        by_name2 = {p["name"]: p for p in snap2["people"]}
+        assert by_name2["Alice"]["avatar"]["path"] == "person_photo.jpg"
+        assert by_name2["Alice"]["avatar"]["media_type"] == "image/jpeg"
+        assert by_name2["Bob"]["avatar"]["path"] == "avatar.png"
+        if stat_ctime_reliable():
+            assert False in reg._snapshot_cache
+
+        # Rewrite Bob's higher-priority invalid candidate in place to supersede avatar.png.
+        bob_photo.write_bytes(JPEG_BYTES)
+        os.utime(bob, ns=(old_ns, old_ns))
+
+        snap3 = reg.snapshot(guard, guard, include_unlisted=False, results=lambda _: ())
+        by_name3 = {p["name"]: p for p in snap3["people"]}
+        assert by_name3["Bob"]["avatar"]["path"] == "person_photo.jpg"
+        assert by_name3["Bob"]["avatar"]["media_type"] == "image/jpeg"
+    finally:
+        reg.close()

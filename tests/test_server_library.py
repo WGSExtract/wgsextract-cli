@@ -1197,3 +1197,937 @@ def test_2603_browse_all_files_is_metadata_only_and_explicitly_scoped(
         assert http.request("GET", f"/browse?root={outside_id}&files=all")[0] == 403
         assert http.request("GET", f"{url}&path=..&files=all")[0] == 403
         assert http.request("GET", f"{url}&files=all&files=all")[0] == 400
+
+
+def test_2644_library_snapshot_cache_invalidation_and_fingerprint_reuse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+
+    from wgsextract_cli.server import library_registry as library_registry_mod
+    from wgsextract_cli.server.library import _id as path_id
+    from wgsextract_cli.server.library import scan_library as real_scan
+    from wgsextract_cli.server.library_browse import (
+        clear_selection_cache,
+        genome_selection,
+    )
+    from wgsextract_cli.server.library_registry import LibraryRegistry
+    from wgsextract_cli.server.operations import PathGuard
+
+    root_a = tmp_path / "root-a"
+    root_b = tmp_path / "root-b"
+    alice_dir = root_a / "Alice"
+    alice_dir.mkdir(parents=True)
+    root_b.mkdir()
+    mg_root = tmp_path / "mygenomes"
+    mg_root.mkdir()
+    (tmp_path / "state").mkdir()
+    bam = alice_dir / "alice.bam"
+    bam.write_bytes(b"A" * 20_000)
+
+    old_ns = time.time_ns() - 5_000_000_000
+    for item in (bam, alice_dir, root_a, root_b, mg_root):
+        os.utime(item, ns=(old_ns, old_ns))
+
+    scan_calls = 0
+
+    def counting_scan(scope: PathGuard) -> Any:
+        nonlocal scan_calls
+        scan_calls += 1
+        return real_scan(scope)
+
+    open_calls = 0
+    real_fdopen = os.fdopen
+
+    def counting_fdopen(fd: int, *args: Any, **kwargs: Any) -> Any:
+        nonlocal open_calls
+        open_calls += 1
+        return real_fdopen(fd, *args, **kwargs)
+
+    clear_selection_cache()
+    monkeypatch.setattr(library_registry_mod, "scan_library", counting_scan)
+    if os.name != "nt":
+        monkeypatch.setattr(os, "fdopen", counting_fdopen)
+
+    guard_a = PathGuard([root_a])
+    reg = LibraryRegistry(tmp_path / "state" / "library.json", mygenomes_root=mg_root)
+    try:
+        snap1 = reg.snapshot(
+            guard_a, guard_a, include_unlisted=True, results=lambda _: ()
+        )
+        assert scan_calls == 1
+        if os.name != "nt":
+            assert open_calls == 1
+
+        # Second identical snapshot hits both snapshot cache and fingerprint cache on POSIX.
+        snap2 = reg.snapshot(
+            guard_a, guard_a, include_unlisted=True, results=lambda _: ()
+        )
+        if os.name != "nt":
+            assert scan_calls == 1
+            assert open_calls == 1
+        assert snap2["version"] == snap1["version"]
+
+        # Mutating the returned dict must not leak into subsequent cached responses.
+        snap2["people"][0]["name"] = "Corrupted"
+        snap3 = reg.snapshot(
+            guard_a, guard_a, include_unlisted=True, results=lambda _: ()
+        )
+        assert snap3["people"][0]["name"] == "Alice"
+        if os.name != "nt":
+            assert scan_calls == 1
+
+        # Adding a file invalidates via directory mtime; existing file keeps cached fingerprint.
+        extra = alice_dir / "alice_extra.vcf.gz"
+        extra.write_bytes(b"B" * 20_000)
+        os.utime(extra, ns=(old_ns + 1_000_000_000, old_ns + 1_000_000_000))
+        os.utime(alice_dir, ns=(old_ns + 1_000_000_000, old_ns + 1_000_000_000))
+        snap4 = reg.snapshot(
+            guard_a, guard_a, include_unlisted=True, results=lambda _: ()
+        )
+        if os.name != "nt":
+            assert scan_calls == 2
+            # macOS intentionally disables the selection cache to re-check dataless eviction.
+            expected_opens = 2 if library_browse._selection_cache_supported() else 3
+            assert open_calls == expected_opens
+        assert len(snap4["people"][0]["files"]) == 2
+
+        # Allowed-roots change invalidates immediately.
+        guard_ab = PathGuard([root_a, root_b])
+        reg.snapshot(guard_ab, guard_ab, include_unlisted=True, results=lambda _: ())
+        if os.name != "nt":
+            assert scan_calls == 3
+
+        # create_person reuses the warm scan on POSIX and does not run 2x-3x full walks.
+        snap_before_mut = reg.snapshot(
+            guard_a, guard_a, include_unlisted=True, results=lambda _: ()
+        )
+        scans_before_mut = scan_calls
+        created = reg.create_person(
+            snap_before_mut["version"], {"name": "Bob"}, guard_a, guard_a
+        )
+        if os.name != "nt":
+            assert scan_calls == scans_before_mut
+        # Cache is invalidated after mutation so the next snapshot sees Bob.
+        snap_after_mut = reg.snapshot(
+            guard_a, guard_a, include_unlisted=True, results=lambda _: ()
+        )
+        if os.name != "nt":
+            assert scan_calls == scans_before_mut + 1
+        assert snap_after_mut["version"] == created["version"]
+        assert {person["name"] for person in snap_after_mut["people"]} == {
+            "Alice",
+            "Bob",
+        }
+
+        # use_cache=True reuses cached fingerprint; default use_cache=False re-reads bytes.
+        root_id = path_id(root_a.resolve())
+        before_sel = open_calls
+        cached_sel = genome_selection(
+            guard_a, root_id, "Alice/alice.bam", use_cache=True
+        )
+        fresh_sel = genome_selection(guard_a, root_id, "Alice/alice.bam")
+        assert cached_sel.file_version == fresh_sel.file_version
+        if os.name != "nt":
+            expected_delta = 1 if library_browse._selection_cache_supported() else 2
+            assert open_calls == before_sel + expected_delta
+    finally:
+        reg.close()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Uses POSIX symlink ancestor replacement")
+def test_2644_warm_snapshot_revalidates_browse_only_ancestor_links(
+    tmp_path: Path,
+) -> None:
+    import time
+
+    from wgsextract_cli.server.library import _id as path_id
+    from wgsextract_cli.server.library_browse import genome_selection
+    from wgsextract_cli.server.library_registry import LibraryRegistry
+    from wgsextract_cli.server.operations import PathGuard
+
+    scan_root = tmp_path / "scan"
+    browse_root = tmp_path / "browse"
+    deep = browse_root / "sub" / "deep"
+    scan_root.mkdir()
+    deep.mkdir(parents=True)
+    (tmp_path / "state").mkdir()
+    sample = deep / "sample.vcf"
+    sample.write_text("##fileformat=VCFv4.2\n#CHROM\tPOS\n", encoding="utf-8")
+
+    old_ns = time.time_ns() - 5_000_000_000
+    for item in (sample, deep, browse_root / "sub", browse_root, scan_root):
+        os.utime(item, ns=(old_ns, old_ns))
+
+    guard = PathGuard([scan_root])
+    browse_guard = PathGuard([browse_root])
+    reg = LibraryRegistry(tmp_path / "state" / "library.json")
+    try:
+        initial = reg.snapshot(
+            guard, browse_guard, include_unlisted=True, results=lambda _: ()
+        )
+        root_id = path_id(browse_root.resolve())
+        sel = genome_selection(browse_guard, root_id, "sub/deep/sample.vcf")
+        reg.register(
+            {
+                "version": initial["version"],
+                "file_version": sel.file_version,
+                "root": root_id,
+                "path": "sub/deep/sample.vcf",
+                "name": "External",
+            },
+            guard,
+            browse_guard,
+        )
+        before = reg.snapshot(
+            guard, browse_guard, include_unlisted=True, results=lambda _: ()
+        )
+        assert [p["name"] for p in before["people"]] == ["External"]
+        assert [f["name"] for f in before["people"][0]["files"]] == ["sample.vcf"]
+
+        # Relocate ancestor 'sub' and replace it with a symlink; deep and sample keep inodes.
+        relocated = tmp_path / "relocated_sub"
+        (browse_root / "sub").rename(relocated)
+        (browse_root / "sub").symlink_to(relocated)
+
+        after = reg.snapshot(
+            guard, browse_guard, include_unlisted=True, results=lambda _: ()
+        )
+        all_files = [f["name"] for p in after["people"] for f in p["files"]] + [
+            f["name"] for f in after["unassigned"]
+        ]
+        assert "sample.vcf" not in all_files
+    finally:
+        reg.close()
+
+
+def test_2644_snapshot_watch_collector_never_probes_outside_catalog_grant(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+
+    from wgsextract_cli.core.mygenomes.catalog import create_entry
+    from wgsextract_cli.core.mygenomes.plan import add_files, catalog_file
+    from wgsextract_cli.server.library_registry import LibraryRegistry
+    from wgsextract_cli.server.operations import PathGuard
+
+    managed = tmp_path / "managed"
+    managed.mkdir()
+    external = tmp_path / "external"
+    external.mkdir()
+    sample = external / "sample.vcf"
+    sample.write_text("##fileformat=VCFv4.2\n#CHROM\tPOS\n", encoding="utf-8")
+    sibling = external / "secret_sibling.txt"
+    sibling.write_text("do not inspect\n", encoding="utf-8")
+
+    entry = create_entry("Alice", "genome", managed)
+    add_files(entry, [catalog_file(sample, managed)])
+    entry.save()
+
+    old_ns = time.time_ns() - 5_000_000_000
+    for item in (sample, sibling, external, managed, entry.folder):
+        os.utime(item, ns=(old_ns, old_ns))
+
+    scandir_paths: list[Path] = []
+    real_scandir = os.scandir
+
+    def spying_scandir(path: Any = ".") -> Any:
+        if isinstance(path, (str, os.PathLike)):
+            scandir_paths.append(Path(path).resolve())
+        return real_scandir(path)
+
+    lstat_paths: list[Path] = []
+    real_lstat = Path.lstat
+
+    def spying_lstat(self: Path, *args: Any, **kwargs: Any) -> Any:
+        lstat_paths.append(self)
+        return real_lstat(self, *args, **kwargs)
+
+    monkeypatch.setattr(os, "scandir", spying_scandir)
+    monkeypatch.setattr(Path, "lstat", spying_lstat)
+
+    guard = PathGuard([managed], catalog_root=managed)
+    reg = LibraryRegistry(tmp_path / "state" / "library.json", mygenomes_root=managed)
+    try:
+        snap = reg.snapshot(
+            guard, PathGuard(()), include_unlisted=True, results=lambda _: ()
+        )
+        assert [f["name"] for f in snap["people"][0]["files"]] == ["sample.vcf"]
+    finally:
+        reg.close()
+
+    assert external.resolve() not in scandir_paths
+    forbidden_lstats = {
+        sibling,
+        external / "wgsextract.sample.toml",
+        Path(f"{sample}.fai"),
+        Path(f"{sample}.bai"),
+        Path(f"{sample}.crai"),
+        Path(f"{sample}.gzi"),
+    }
+    assert not (forbidden_lstats & set(lstat_paths))
+
+
+def test_2644_directory_genome_selections_rejects_separators_and_absolute_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.server.library import _id as path_id
+    from wgsextract_cli.server.library_browse import directory_genome_selections
+    from wgsextract_cli.server.operations import PathGuard
+
+    root = tmp_path / "browse"
+    nested_dir = root / "sub"
+    nested_dir.mkdir(parents=True)
+    valid = root / "valid.vcf"
+    valid.write_text("##fileformat=VCFv4.2\n#CHROM\tPOS\n", encoding="utf-8")
+    nested = nested_dir / "nested.vcf"
+    nested.write_text("##fileformat=VCFv4.2\n#CHROM\tPOS\n", encoding="utf-8")
+    outside = tmp_path / "outside.vcf"
+    outside.write_text("##fileformat=VCFv4.2\n#CHROM\tPOS\n", encoding="utf-8")
+
+    stat_targets: list[str] = []
+    real_stat = os.stat
+    real_lstat = os.lstat
+
+    def spying_stat(path: Any, *args: Any, **kwargs: Any) -> Any:
+        if isinstance(path, (str, os.PathLike)):
+            stat_targets.append(os.fspath(path))
+        return real_stat(path, *args, **kwargs)
+
+    def spying_lstat(path: Any, *args: Any, **kwargs: Any) -> Any:
+        if isinstance(path, (str, os.PathLike)):
+            stat_targets.append(os.fspath(path))
+        return real_lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", spying_stat)
+    monkeypatch.setattr(os, "lstat", spying_lstat)
+    guard = PathGuard([root])
+    root_id = path_id(root.resolve())
+
+    result = directory_genome_selections(
+        guard,
+        root_id,
+        "",
+        [
+            str(outside),
+            "/etc/passwd",
+            "sub/nested.vcf",
+            "../outside.vcf",
+            "sub\\nested.vcf",
+            "valid.vcf",
+        ],
+    )
+    assert list(result) == ["valid.vcf"]
+    assert any(Path(target).name == "valid.vcf" for target in stat_targets)
+    assert not any(
+        bad in target
+        for target in stat_targets
+        for bad in ("outside.vcf", "passwd", "nested.vcf")
+    )
+
+
+def test_2644_windows_same_size_preserved_mtime_edit_does_not_retain_assignment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+
+    from wgsextract_cli.core import paths as core_paths
+    from wgsextract_cli.server import library as library_mod
+    from wgsextract_cli.server import library_registry as library_registry_mod
+    from wgsextract_cli.server.library import _id as path_id
+    from wgsextract_cli.server.library_browse import (
+        clear_selection_cache,
+        genome_selection,
+    )
+    from wgsextract_cli.server.library_registry import LibraryRegistry
+    from wgsextract_cli.server.operations import PathGuard
+
+    # Verify Windows platform disables pathname-ctime-based caches.
+    monkeypatch.setattr(library_mod.sys, "platform", "win32")
+    assert library_mod.stat_ctime_reliable() is False
+    assert library_browse._selection_cache_supported() is False
+    monkeypatch.undo()
+
+    # Simulate Windows creation-time-only stat on POSIX and verify same-size preserved-mtime edits.
+    root = tmp_path / "lib"
+    root.mkdir()
+    (tmp_path / "state").mkdir()
+    sample = root / "sample.vcf"
+    content_a = b"##fileformat=VCFv4.2\n#CHROM\tPOS\n1\t100\t.\tA\tT\n"
+    content_b = b"##fileformat=VCFv4.2\n#CHROM\tPOS\n1\t999\t.\tG\tC\n"
+    assert len(content_a) == len(content_b)
+    sample.write_bytes(content_a)
+    orig_stat = sample.stat()
+
+    clear_selection_cache()
+    monkeypatch.setattr(library_mod, "stat_ctime_reliable", lambda: False)
+    monkeypatch.setattr(library_browse, "stat_ctime_reliable", lambda: False)
+    monkeypatch.setattr(library_registry_mod, "stat_ctime_reliable", lambda: False)
+    # Simulate Windows st_ctime_ns staying pinned to creation time.
+    monkeypatch.setattr(
+        core_paths, "stat_identity_time_ns", lambda _info: orig_stat.st_ctime_ns
+    )
+    monkeypatch.setattr(
+        library_mod, "stat_identity_time_ns", lambda _info: orig_stat.st_ctime_ns
+    )
+
+    guard = PathGuard([root])
+    reg = LibraryRegistry(tmp_path / "state" / "library.json")
+    try:
+        root_id = path_id(root.resolve())
+        before = reg.snapshot(guard, guard, include_unlisted=True, results=lambda _: ())
+        sel = genome_selection(guard, root_id, "sample.vcf")
+        reg.register(
+            {
+                "version": before["version"],
+                "file_version": sel.file_version,
+                "root": root_id,
+                "path": "sample.vcf",
+                "name": "Alice",
+            },
+            guard,
+            guard,
+        )
+        assigned = reg.snapshot(
+            guard, guard, include_unlisted=True, results=lambda _: ()
+        )
+        assert [p["name"] for p in assigned["people"]] == ["Alice"]
+
+        # Overwrite in place with same size and preserved mtime.
+        sample.write_bytes(content_b)
+        os.utime(sample, ns=(orig_stat.st_atime_ns, orig_stat.st_mtime_ns))
+
+        after = reg.snapshot(guard, guard, include_unlisted=True, results=lambda _: ())
+        # Changed content must not keep Alice's registered assignment via a stale fingerprint.
+        assert not any(
+            p["name"] == "Alice" and any(f["name"] == "sample.vcf" for f in p["files"])
+            for p in after["people"]
+        )
+    finally:
+        reg.close()
+
+
+def test_2644_concurrent_edit_prevents_stale_snapshot_republication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+    import time
+
+    from wgsextract_cli.server import library_registry as library_registry_mod
+    from wgsextract_cli.server.library_registry import LibraryRegistry
+    from wgsextract_cli.server.operations import PathGuard
+
+    root = tmp_path / "lib"
+    alice = root / "Alice"
+    alice.mkdir(parents=True)
+    (tmp_path / "state").mkdir()
+    bam = alice / "alice.bam"
+    bam.write_bytes(b"A" * 8192)
+    old_ns = time.time_ns() - 5_000_000_000
+    for item in (bam, alice, root):
+        os.utime(item, ns=(old_ns, old_ns))
+
+    guard = PathGuard([root])
+    reg = LibraryRegistry(tmp_path / "state" / "library.json")
+    try:
+        initial = reg.snapshot(
+            guard, guard, include_unlisted=True, results=lambda _: ()
+        )
+        person_id = initial["people"][0]["id"]
+        reg.invalidate_cache()
+
+        entered = threading.Event()
+        release = threading.Event()
+        real_enrich = library_registry_mod.enrich_static_snapshot
+        paused_once = False
+
+        def pausing_enrich(*args: Any, **kwargs: Any) -> Any:
+            nonlocal paused_once
+            if not paused_once:
+                paused_once = True
+                entered.set()
+                assert release.wait(timeout=10.0)
+            return real_enrich(*args, **kwargs)
+
+        monkeypatch.setattr(
+            library_registry_mod, "enrich_static_snapshot", pausing_enrich
+        )
+
+        in_flight: list[dict[str, Any]] = []
+        worker = threading.Thread(
+            target=lambda: in_flight.append(
+                reg.snapshot(guard, guard, include_unlisted=True, results=lambda _: ())
+            )
+        )
+        worker.start()
+        assert entered.wait(timeout=10.0)
+
+        receipt = reg.edit_person(
+            person_id, initial["version"], {"name": "Alicia"}, guard, guard
+        )
+        release.set()
+        worker.join(timeout=10.0)
+        assert not worker.is_alive()
+        assert len(in_flight) == 1
+
+        # Next GET must return the edit receipt's version and updated name, not stale Alice.
+        latest = reg.snapshot(guard, guard, include_unlisted=True, results=lambda _: ())
+        assert latest["version"] == receipt["version"]
+        assert latest["people"][0]["name"] == "Alicia"
+    finally:
+        release.set()
+        reg.close()
+
+
+def test_2644_raw_scan_does_not_cache_after_non_genome_watch_cap(
+    tmp_path: Path,
+) -> None:
+    import time
+
+    from wgsextract_cli.server.library_registry import LibraryRegistry
+    from wgsextract_cli.server.operations import PathGuard
+
+    root = tmp_path / "lib"
+    alice = root / "Alice"
+    alice.mkdir(parents=True)
+    old_ns = time.time_ns() - 5_000_000_000
+    last_txt = alice / "note_259.txt"
+    for i in range(260):
+        item = alice / f"note_{i:03d}.txt"
+        item.write_text("ordinary text notes\n", encoding="utf-8")
+        os.utime(item, ns=(old_ns, old_ns))
+    os.utime(alice, ns=(old_ns, old_ns))
+    os.utime(root, ns=(old_ns, old_ns))
+
+    guard = PathGuard([root])
+    reg = LibraryRegistry(tmp_path / "state" / "library.json")
+    try:
+        before = reg.snapshot(
+            guard, guard, include_unlisted=False, results=lambda _: ()
+        )
+        assert before["people"] == []
+        assert reg._scan_cache is None
+
+        # Edit the 260th file in place without changing directory listing.
+        last_txt.write_text(
+            "# This data file generated by 23andMe\n"
+            "# rsid\tchromosome\tposition\tgenotype\n"
+            "rs1\t1\t100\tAA\n",
+            encoding="utf-8",
+        )
+        os.utime(alice, ns=(old_ns, old_ns))
+
+        after = reg.snapshot(guard, guard, include_unlisted=False, results=lambda _: ())
+        assert [f["name"] for f in after["people"][0]["files"]] == ["note_259.txt"]
+    finally:
+        reg.close()
+
+
+@needs_tools("samtools")
+def test_2644_snapshot_invalidates_on_workspace_ext_index_missing_catalog_and_ref_dict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+
+    from wgsextract_cli.core.mygenomes.catalog import create_entry
+    from wgsextract_cli.core.mygenomes.plan import add_files, catalog_file
+    from wgsextract_cli.core.ref_library.assets import (
+        reference_dict_path,
+        reference_genomes_dir,
+    )
+    from wgsextract_cli.server import library_catalog
+    from wgsextract_cli.server.library_catalog import CatalogGenome, CatalogMatch
+    from wgsextract_cli.server.library_registry import LibraryRegistry
+    from wgsextract_cli.server.operations import PathGuard
+
+    root = tmp_path / "lib"
+    alice = root / "Alice"
+    alice.mkdir(parents=True)
+    bam = Path(distributed_alignment(alice / "sample.bam", x_depth=4, y_depth=4))
+    # Replace sample.bam.bai with extension-replaced sample.bai older than sample.bam.
+    ext_bai = bam.with_suffix(".bai")
+    Path(f"{bam}.bai").rename(ext_bai)
+    ws = SampleWorkspace(alice)
+    ws.set_overrides({"sex": "Female"}, bam)
+
+    old_ns = time.time_ns() - 5_000_000_000
+    os.utime(ext_bai, ns=(old_ns - 2_000_000_000, old_ns - 2_000_000_000))
+    os.utime(bam, ns=(old_ns, old_ns))
+    os.utime(ws.path, ns=(old_ns, old_ns))
+    os.utime(alice, ns=(old_ns, old_ns))
+    os.utime(root, ns=(old_ns, old_ns))
+
+    # Also configure a MyGenomes catalog with an external file that is initially missing.
+    managed = tmp_path / "managed"
+    managed.mkdir()
+    ext_dir = tmp_path / "ext_restore"
+    ext_dir.mkdir()
+    restored = ext_dir / "restored.vcf"
+    restored.write_text("##fileformat=VCFv4.2\n#CHROM\tPOS\n", encoding="utf-8")
+    mg_entry = create_entry("Bob", "genome", managed)
+    add_files(mg_entry, [catalog_file(restored, managed)])
+    mg_entry.save()
+    restored.unlink()
+    os.utime(managed, ns=(old_ns, old_ns))
+    os.utime(mg_entry.folder, ns=(old_ns, old_ns))
+    os.utime(mg_entry.folder / "genome-config.toml", ns=(old_ns, old_ns))
+
+    # Also configure a reference directory with a .dict file whose M5 checksums distinguish models.
+    ref_root = tmp_path / "refs"
+    genomes_dir = Path(reference_genomes_dir(str(ref_root)))
+    genomes_dir.mkdir(parents=True)
+    m5_a = "a" * 32
+    m5_b = "b" * 32
+    fasta_a = genomes_dir / "refA.fa"
+    fasta_a.write_text(">chr1\nACGT\n", encoding="utf-8")
+    Path(f"{fasta_a}.fai").write_text("chr1\t4\t6\t4\t5\n", encoding="utf-8")
+    dict_a = Path(reference_dict_path(fasta_a))
+    dict_a.write_text(f"@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:4\tM5:{m5_b}\n", encoding="utf-8")
+    for item in (fasta_a, Path(f"{fasta_a}.fai"), dict_a, genomes_dir, ref_root):
+        os.utime(item, ns=(old_ns, old_ns))
+
+    checksum_a = library_catalog._checksum_digest(
+        [{"SN": "chr1", "LN": "4", "M5": m5_a}]
+    )
+    assert checksum_a is not None
+    fake_match = CatalogMatch(
+        candidates=(CatalogGenome("REFA", "refA.fa", ()),),
+        named=CatalogGenome("REFA", "refA.fa", ()),
+        checksums=checksum_a,
+    )
+    monkeypatch.setattr(library_catalog, "match_catalog", lambda _sig, _hdr: fake_match)
+    from wgsextract_cli.server import library_readiness
+
+    monkeypatch.setattr(
+        library_readiness, "match_catalog", lambda _sig, _hdr: fake_match
+    )
+    library_readiness._header_facts.cache_clear()
+    library_catalog._read_checksums.cache_clear()
+    monkeypatch.setitem(settings, "reference_library", str(ref_root))
+
+    guard = PathGuard([root, managed, ref_root], catalog_root=managed)
+    reg = LibraryRegistry(tmp_path / "state" / "library.json", mygenomes_root=managed)
+    try:
+        snap1 = reg.snapshot(guard, guard, include_unlisted=True, results=lambda _: ())
+        alice1 = next(p for p in snap1["people"] if p["name"] == "Alice")
+        bam1 = alice1["files"][0]
+        assert bam1["sex"] == "Female"
+        assert bam1["readiness"]["index"] == "stale"
+        assert "ref" not in bam1
+        bob1 = next(p for p in snap1["people"] if p["name"] == "Bob")
+        assert bob1["files"] == []
+
+        # 1) Edit wgsextract.sample.toml in place -> declared sex updates.
+        ws.set_overrides({"sex": "Male"}, bam)
+        os.utime(ws.path, ns=(old_ns + 1_000_000_000, old_ns + 1_000_000_000))
+        snap2 = reg.snapshot(guard, guard, include_unlisted=True, results=lambda _: ())
+        alice2 = next(p for p in snap2["people"] if p["name"] == "Alice")
+        assert alice2["files"][0]["sex"] == "Male"
+
+        # 2) Update extension-replaced sample.bai mtime in place -> readiness flips stale -> present.
+        os.utime(ext_bai, ns=(old_ns + 2_000_000_000, old_ns + 2_000_000_000))
+        snap3 = reg.snapshot(guard, guard, include_unlisted=True, results=lambda _: ())
+        alice3 = next(p for p in snap3["people"] if p["name"] == "Alice")
+        assert alice3["files"][0]["readiness"]["index"] == "present"
+
+        # 3) Restore the missing catalogued external file -> appears under Bob.
+        restored.write_text("##fileformat=VCFv4.2\n#CHROM\tPOS\n", encoding="utf-8")
+        snap4 = reg.snapshot(guard, guard, include_unlisted=True, results=lambda _: ())
+        bob4 = next(p for p in snap4["people"] if p["name"] == "Bob")
+        assert [f["name"] for f in bob4["files"]] == ["restored.vcf"]
+
+        # 4) Edit reference .dict in place so M5 matches -> ref & catalog_reference update.
+        dict_a.write_text(
+            f"@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:4\tM5:{m5_a}\n", encoding="utf-8"
+        )
+        os.utime(dict_a, ns=(old_ns + 3_000_000_000, old_ns + 3_000_000_000))
+        snap5 = reg.snapshot(guard, guard, include_unlisted=True, results=lambda _: ())
+        alice5 = next(p for p in snap5["people"] if p["name"] == "Alice")
+        assert alice5["files"][0].get("ref") == "REFA"
+        assert alice5["files"][0]["readiness"].get("catalog_reference") == "installed"
+    finally:
+        library_readiness._header_facts.cache_clear()
+        library_catalog._read_checksums.cache_clear()
+        reg.close()
+
+
+def test_2644_completed_sex_screen_mid_pass_is_not_cached_as_pending(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+
+    from wgsextract_cli.core.quick_sex import SexEvidence
+    from wgsextract_cli.server.library_registry import LibraryRegistry
+    from wgsextract_cli.server.operations import PathGuard
+
+    root = tmp_path / "lib"
+    alice = root / "Alice"
+    alice.mkdir(parents=True)
+    a_raw = alice / "a.txt"
+    b_raw = alice / "b.txt"
+    header = "# This data file generated by 23andMe\n# rsid\tchromosome\tposition\tgenotype\nrs1\t1\t100\tAA\n"
+    a_raw.write_text(header, encoding="utf-8")
+    b_raw.write_text(header, encoding="utf-8")
+    old_ns = time.time_ns() - 5_000_000_000
+    for item in (a_raw, b_raw, alice, root):
+        os.utime(item, ns=(old_ns, old_ns))
+
+    a_started = Event()
+    release_a = Event()
+    a_future_holder: list[Future[SexEvidence]] = []
+
+    class _ControlledPool(ThreadPoolExecutor):
+        def submit(
+            self, fn: Callable[_P, _T], /, *args: _P.args, **kwargs: _P.kwargs
+        ) -> Future[_T]:
+            future = super().submit(fn, *args, **kwargs)
+            a_future_holder.append(future)  # type: ignore[arg-type]
+            return future
+
+    def controlled_detect_sex(path: Path, *, raw: bool = False) -> SexEvidence:
+        if path.name == "a.txt":
+            a_started.set()
+            assert release_a.wait(timeout=10.0)
+            return SexEvidence("Female", "fixture", "high", False)
+        return SexEvidence("Female", "fixture", "high", False)
+
+    monkeypatch.setattr(library_sex, "ThreadPoolExecutor", _ControlledPool)
+    monkeypatch.setattr(library_sex, "detect_sex", controlled_detect_sex)
+
+    guard = PathGuard([root])
+    reg = LibraryRegistry(tmp_path / "state" / "library.json")
+    try:
+        real_add = reg._sex.add
+        released = False
+
+        def intercept_add(file: Any, path: Path, *args: Any, **kwargs: Any) -> None:
+            nonlocal released
+            # On the second file (b.txt), let a.txt's background screen complete so
+            # b.txt's _collect() collects a.txt mid-pass and bumps _revision.
+            if path.name == "b.txt" and not released:
+                released = True
+                assert a_started.wait(timeout=10.0)
+                release_a.set()
+                a_future_holder[0].result(timeout=10.0)
+            real_add(file, path, *args, **kwargs)
+
+        monkeypatch.setattr(reg._sex, "add", intercept_add)
+
+        first = reg.snapshot(guard, guard, include_unlisted=False, results=lambda _: ())
+        first_by_name = {f["name"]: f for f in first["people"][0]["files"]}
+        assert first_by_name["a.txt"].get("sex_pending") is True
+        # The pending snapshot must not have been cached.
+        assert False not in reg._snapshot_cache
+
+        # Wait for b.txt's background future too, then verify next GET returns completed sex.
+        for fut in a_future_holder:
+            fut.result(timeout=10.0)
+        second = reg.snapshot(
+            guard, guard, include_unlisted=False, results=lambda _: ()
+        )
+        second_by_name = {f["name"]: f for f in second["people"][0]["files"]}
+        assert not second_by_name["a.txt"].get("sex_pending")
+        assert second_by_name["a.txt"]["observed_sex"]["value"] == "Female"
+    finally:
+        release_a.set()
+        reg.close()
+
+
+@needs_tools("samtools")
+def test_2673_index_refresh_mid_snapshot_skips_stale_cache_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+
+    from wgsextract_cli.server.library import stat_ctime_reliable
+    from wgsextract_cli.server.library_registry import LibraryRegistry
+    from wgsextract_cli.server.operations import PathGuard
+
+    root = tmp_path / "lib"
+    alice = root / "Alice"
+    alice.mkdir(parents=True)
+    bam = Path(distributed_alignment(alice / "sample.bam", x_depth=4, y_depth=4))
+    bai = Path(f"{bam}.bai")
+    old_ns = time.time_ns() - 5_000_000_000
+    os.utime(bai, ns=(old_ns - 2_000_000_000, old_ns - 2_000_000_000))
+    os.utime(bam, ns=(old_ns, old_ns))
+    ws = SampleWorkspace(alice)
+    ws.record("sex", bam, "Female", method="fixture", confidence="high")
+    os.utime(ws.path, ns=(old_ns, old_ns))
+    os.utime(alice, ns=(old_ns, old_ns))
+    os.utime(root, ns=(old_ns, old_ns))
+
+    guard = PathGuard([root])
+    reg = LibraryRegistry(tmp_path / "state" / "library.json")
+    try:
+        real_sex_add = reg._sex.add
+        refreshed = False
+
+        def refresh_index_mid_snapshot(
+            file: Any, path: Path, *args: Any, **kwargs: Any
+        ) -> None:
+            nonlocal refreshed
+            if not refreshed and path == bam:
+                refreshed = True
+                # Refresh the existing index in place after add_readiness has
+                # already read it as stale, without changing directory mtime.
+                os.utime(bai, ns=(old_ns + 2_000_000_000, old_ns + 2_000_000_000))
+            real_sex_add(file, path, *args, **kwargs)
+
+        monkeypatch.setattr(reg._sex, "add", refresh_index_mid_snapshot)
+
+        first = reg.snapshot(guard, guard, include_unlisted=True, results=lambda _: ())
+        first_bam = first["people"][0]["files"][0]
+        assert first_bam["readiness"]["index"] == "stale"
+        assert not first_bam.get("sex_pending")
+        assert not first_bam.get("sex_refreshing")
+        # Cache publication must be skipped because the index changed mid-enrichment.
+        assert True not in reg._snapshot_cache
+
+        second = reg.snapshot(guard, guard, include_unlisted=True, results=lambda _: ())
+        assert second["people"][0]["files"][0]["readiness"]["index"] == "present"
+        if stat_ctime_reliable():
+            assert True in reg._snapshot_cache
+    finally:
+        reg.close()
+
+
+def test_2673_obsolete_unsupported_sex_entry_does_not_disable_snapshot_cache_after_300s(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+
+    from wgsextract_cli.core.quick_sex import SexEvidence
+    from wgsextract_cli.server import library_registry as library_registry_mod
+    from wgsextract_cli.server.library import stat_ctime_reliable
+    from wgsextract_cli.server.library_registry import LibraryRegistry
+    from wgsextract_cli.server.operations import PathGuard
+
+    root = tmp_path / "lib"
+    alice = root / "Alice"
+    alice.mkdir(parents=True)
+    header = (
+        "# This data file generated by 23andMe\n"
+        "# rsid\tchromosome\tposition\tgenotype\n"
+    )
+    keep = alice / "keep.txt"
+    removed = alice / "removed.txt"
+    replaced = alice / "replaced.txt"
+    keep.write_text(f"{header}rs1\t1\t100\tAA\n", encoding="utf-8")
+    removed.write_text(f"{header}rs1\t1\t100\tAA\n", encoding="utf-8")
+    replaced.write_text(f"{header}# UNSUPPORTED\nrs1\t1\t100\tAA\n", encoding="utf-8")
+    old_ns = time.time_ns() - 5_000_000_000
+    for item in (keep, removed, replaced, alice, root):
+        os.utime(item, ns=(old_ns, old_ns))
+
+    clock = [1000.0]
+    futures: list[Future[SexEvidence]] = []
+
+    class _TrackingPool(ThreadPoolExecutor):
+        def submit(
+            self, fn: Callable[_P, _T], /, *args: _P.args, **kwargs: _P.kwargs
+        ) -> Future[_T]:
+            fut = super().submit(fn, *args, **kwargs)
+            futures.append(fut)  # type: ignore[arg-type]
+            return fut
+
+    def fake_detect_sex(path: Path, *, raw: bool = False) -> SexEvidence:
+        if path.name == "removed.txt" or path.name == "active_unknown.txt":
+            return SexEvidence(method="no sex chromosome data")
+        if path.name == "replaced.txt" and "UNSUPPORTED" in path.read_text(
+            encoding="utf-8"
+        ):
+            return SexEvidence(method="no sex chromosome data")
+        return SexEvidence("Female", "fixture", "high", False)
+
+    monkeypatch.setattr(library_sex, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(library_sex, "ThreadPoolExecutor", _TrackingPool)
+    monkeypatch.setattr(library_sex, "detect_sex", fake_detect_sex)
+
+    guard = PathGuard([root])
+    reg = LibraryRegistry(tmp_path / "state" / "library.json")
+    try:
+        # Initial snapshot submits background sex checks for all 3 files.
+        reg.snapshot(guard, guard, include_unlisted=False, results=lambda _: ())
+        for fut in futures:
+            fut.result(timeout=10.0)
+        futures.clear()
+
+        # Collect completed sex results (unsupported for removed.txt and replaced.txt).
+        reg.snapshot(guard, guard, include_unlisted=False, results=lambda _: ())
+        reg.snapshot(guard, guard, include_unlisted=False, results=lambda _: ())
+        if stat_ctime_reliable():
+            assert False in reg._snapshot_cache
+
+        # Remove removed.txt and replace replaced.txt with a new supported generation.
+        removed.unlink()
+        replaced.write_text(
+            f"{header}# SUPPORTED\nrs1\t1\t100\tAA\nrs2\t1\t200\tGG\n",
+            encoding="utf-8",
+        )
+        new_old_ns = old_ns + 1_000_000_000
+        for item in (replaced, alice):
+            os.utime(item, ns=(new_old_ns, new_old_ns))
+
+        # Trigger and finish screening for the new generation of replaced.txt.
+        reg.snapshot(guard, guard, include_unlisted=False, results=lambda _: ())
+        for fut in futures:
+            fut.result(timeout=10.0)
+        futures.clear()
+        reg.snapshot(guard, guard, include_unlisted=False, results=lambda _: ())
+
+        # Advance past the 300s recheck window so the obsolete unsupported entries expire.
+        clock[0] += 301.0
+
+        enrich_calls = 0
+        real_enrich = library_registry_mod.enrich_static_snapshot
+
+        def counting_enrich(*args: Any, **kwargs: Any) -> Any:
+            nonlocal enrich_calls
+            enrich_calls += 1
+            return real_enrich(*args, **kwargs)
+
+        monkeypatch.setattr(
+            library_registry_mod, "enrich_static_snapshot", counting_enrich
+        )
+
+        # Snapshot must publish and reuse cache despite expired obsolete entries.
+        reg.invalidate_cache()
+        snap_pub = reg.snapshot(
+            guard, guard, include_unlisted=False, results=lambda _: ()
+        )
+        assert {f["name"] for f in snap_pub["people"][0]["files"]} == {
+            "keep.txt",
+            "replaced.txt",
+        }
+        assert enrich_calls == 1
+        if stat_ctime_reliable():
+            assert False in reg._snapshot_cache
+            reg.snapshot(guard, guard, include_unlisted=False, results=lambda _: ())
+            assert enrich_calls == 1
+
+        # Sanity check: an active unsupported file still invalidates the cache after 300s.
+        active = alice / "active_unknown.txt"
+        active.write_text(f"{header}rs1\t1\t100\tAA\n", encoding="utf-8")
+        newer_old_ns = old_ns + 2_000_000_000
+        for item in (active, alice):
+            os.utime(item, ns=(newer_old_ns, newer_old_ns))
+
+        reg.snapshot(guard, guard, include_unlisted=False, results=lambda _: ())
+        for fut in futures:
+            fut.result(timeout=10.0)
+        futures.clear()
+        reg.snapshot(guard, guard, include_unlisted=False, results=lambda _: ())
+        reg.snapshot(guard, guard, include_unlisted=False, results=lambda _: ())
+        if stat_ctime_reliable():
+            assert False in reg._snapshot_cache
+
+        clock[0] += 301.0
+        before_expire_calls = enrich_calls
+        refreshed = reg.snapshot(
+            guard, guard, include_unlisted=False, results=lambda _: ()
+        )
+        assert enrich_calls > before_expire_calls
+        by_name = {f["name"]: f for f in refreshed["people"][0]["files"]}
+        assert by_name["active_unknown.txt"].get("sex_refreshing") is True
+    finally:
+        reg.close()

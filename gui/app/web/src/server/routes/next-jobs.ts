@@ -36,12 +36,13 @@ async function forwardResponse(
     response: ServerResponse,
     attachment?: string,
     suppressed = false,
+    signal?: AbortSignal,
 ) {
     if (suppressed) {
         await upstream.body?.cancel().catch(() => undefined);
         throw remoteAccessSuppressedError();
     }
-    if (response.destroyed) {
+    if (response.destroyed || signal?.aborted) {
         await upstream.body?.cancel().catch(() => undefined);
         return;
     }
@@ -52,7 +53,14 @@ async function forwardResponse(
         ...(truncated !== null ? { "x-wgse-log-truncated": truncated } : {}),
         ...(attachment && upstream.ok ? { "content-disposition": `attachment; filename="${attachment}"` } : {}),
     });
-    if (upstream.body) await pipeline(Readable.from(upstream.body), response);
+    if (upstream.body) {
+        try {
+            await pipeline(Readable.from(upstream.body), response, ...(signal ? [{ signal }] : []));
+        } catch (error) {
+            await upstream.body.cancel().catch(() => undefined);
+            throw error;
+        }
+    }
     else response.end();
 }
 
@@ -140,6 +148,7 @@ export async function serveNextJobs(
                         response,
                         undefined,
                         isSuppressed(),
+                        signal,
                     );
                 };
                 if (address.concurrentJobEvents) await serve();
@@ -157,12 +166,12 @@ export async function serveNextJobs(
             };
             if (!address.concurrentJobEvents) {
                 // A server with one socket must finish each snapshot before Stop can use it.
-                await oneAtATime(jobServer, async () => forwardResponse(await send(), response, attachment, isSuppressed()));
+                await oneAtATime(jobServer, async () => forwardResponse(await send(), response, attachment, isSuppressed(), controller.signal));
                 return undefined;
             }
             return send();
         }, request);
-        if (upstream) await forwardResponse(upstream, response, attachment, isSuppressed());
+        if (upstream) await forwardResponse(upstream, response, attachment, isSuppressed(), controller.signal);
     } finally {
         response.off("close", abort);
     }

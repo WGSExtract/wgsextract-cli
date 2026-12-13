@@ -24,13 +24,16 @@ gzip, or ZIP). Coordinates are supported on GRCh37, GRCh38 and T2T CHM13 v2.0
 primary autosomes, with or without the `chr` prefix. Use `--build` if the input
 has no assembly metadata or its build could only be guessed. Microarray files
 must match the marker's rsID and position; use files with forward-strand
-genotypes or a recognised vendor-strand correction. The strand-quirks
-catalogue cannot resolve the palindromic markers `rs1805009`, `rs16891982`,
-`rs6119471` and `rs1545397`. The export reports them as `NA` with an
-unknown-strand warning unless the file has a `# strand: forward` header
-line. Add this line only to a copy whose genotypes you have independently
-verified are on the forward strand for that build. A vendor name, its
-standard header, or matching positions do not establish probe orientation.
+genotypes or a recognised vendor-strand correction. Recognised forward-strand
+commercial exports (such as 23andMe, AncestryDNA, FamilyTreeDNA, MyHeritage,
+Living DNA and SelfDecode, identified from the file header, a forward/plus
+strand declaration, or a matched chip revision) keep the palindromic markers
+`rs1805009`, `rs16891982`, `rs6119471` and `rs1545397`. Generic files whose
+strand cannot be identified, or files marked non-forward (for example
+`# strand: reverse`), report those four markers as `NA` with an unknown-strand
+warning unless a `# strand: forward` (or forward/plus strand) header line is
+present. Add `# strand: forward` only to a copy whose genotypes you have
+verified are on the forward strand for that build.
 
 The file `<input>_hirisplex-s.csv` follows the [calculator's upload
 template](https://hirisplex.erasmusmc.nl/examples/hirisplexs.csv): the header

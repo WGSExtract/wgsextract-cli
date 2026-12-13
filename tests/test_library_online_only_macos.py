@@ -1301,3 +1301,136 @@ def test_catalog_file_refuses_a_dataless_read_after_open_succeeds(
     with pytest.raises(UsageError, match="available on this device"):
         catalog_file(sample, tmp_path / "managed")
     assert mac_thread_io_policy.current() == 2
+
+
+def test_2644_snapshot_keeps_no_materialization_policy_during_live_enrichment_cold_and_warm(
+    tmp_path: Path, mac_thread_io_policy: Any
+) -> None:
+    import time
+
+    from wgsextract_cli.server.library_registry import LibraryRegistry
+
+    root = tmp_path.resolve() / "library"
+    alice = root / "Alice"
+    sample = _vcf(alice / "LAB1234.vcf", "LAB1234")
+    bam = alice / "LAB1234.bam"
+    bam.write_bytes(b"B" * 8192)
+    old_ns = time.time_ns() - 5_000_000_000
+    for item in (sample, bam, alice, root):
+        os.utime(item, ns=(old_ns, old_ns))
+
+    observed_policies: list[int] = []
+
+    def coverage_probe(identities: Any) -> dict[Any, Any]:
+        for identity in identities:
+            observed_policies.append(mac_thread_io_policy.current())
+            with Path(identity.path).open("rb") as stream:
+                stream.read(16)
+        return {}
+
+    guard = PathGuard([root])
+    reg = LibraryRegistry(tmp_path / "state" / "library.json")
+    try:
+        assert mac_thread_io_policy.current() == 2
+        # Cold GET: snapshot builds and caches, live enrichment sees OFF policy (1).
+        cold = reg.snapshot(
+            guard,
+            guard,
+            include_unlisted=True,
+            results=lambda _: (),
+            coverage=coverage_probe,
+        )
+        assert mac_thread_io_policy.current() == 2
+        assert True in reg._snapshot_cache
+        assert observed_policies == [1]
+
+        # Warm GET: snapshot hits cache, live enrichment STILL sees OFF policy (1).
+        warm = reg.snapshot(
+            guard,
+            guard,
+            include_unlisted=True,
+            results=lambda _: (),
+            coverage=coverage_probe,
+        )
+        assert mac_thread_io_policy.current() == 2
+        assert warm["version"] == cold["version"]
+        assert observed_policies == [1, 1]
+    finally:
+        reg.close()
+
+
+def test_2644_transient_dataless_refusal_does_not_poison_raw_scan_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mac_thread_io_policy: Any
+) -> None:
+    import time
+
+    root = tmp_path.resolve() / "library"
+    sample = _raw(root / "Alice" / "genome_Alice.txt")
+    old_ns = time.time_ns() - 5_000_000_000
+    for item in (sample, sample.parent, root):
+        os.utime(item, ns=(old_ns, old_ns))
+
+    with _serve(tmp_path, [root], browse_roots=[root]) as client:
+        with monkeypatch.context() as patches:
+            attempts = _refuse_open_after_stat(patches, sample, mac_thread_io_policy)
+            [person] = _inventory(client)["people"]
+            [file] = person["files"]
+            assert file["status"] == "online_only"
+        assert attempts == [sample]
+
+        # Next GET on the same server must not reuse a raw scan poisoned by the refusal.
+        [person] = _inventory(client)["people"]
+        [file] = person["files"]
+        assert file["status"] == "ready"
+
+
+@pytest.mark.parametrize("refusal_kind", ["path_open", "os_open"])
+def test_2644_warm_cached_snapshot_detects_macos_eviction_without_stat_change(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mac_thread_io_policy: Any,
+    refusal_kind: str,
+) -> None:
+    import time
+
+    from wgsextract_cli.server.library_registry import LibraryRegistry
+
+    root = tmp_path.resolve() / "library"
+    sample = _vcf(root / "Alice" / "LAB1234.vcf", "LAB1234")
+    local = _vcf(sample.with_name("LAB5678.vcf"), "LAB5678")
+    old_ns = time.time_ns() - 5_000_000_000
+    for item in (sample, local, sample.parent, root):
+        os.utime(item, ns=(old_ns, old_ns))
+
+    guard = PathGuard([root])
+    reg = LibraryRegistry(tmp_path / "state" / "library.json")
+    try:
+        before_snap = reg.snapshot(
+            guard, guard, include_unlisted=True, results=lambda _: ()
+        )
+        assert True in reg._snapshot_cache
+        before = {item["name"]: item for item in before_snap["people"][0]["files"]}
+        assert before[sample.name]["status"] == "ready"
+        assert "selection" in before[sample.name]
+
+        if refusal_kind == "path_open":
+            attempts = _refuse_open_after_stat(
+                monkeypatch, sample, mac_thread_io_policy
+            )
+        else:
+            attempts = _refuse_os_open_after_stat(
+                monkeypatch, sample, mac_thread_io_policy
+            )
+
+        after_snap = reg.snapshot(
+            guard, guard, include_unlisted=True, results=lambda _: ()
+        )
+        after = {item["name"]: item for item in after_snap["people"][0]["files"]}
+        assert after[sample.name]["status"] == "online_only"
+        assert after[sample.name]["generation"] == before[sample.name]["generation"]
+        assert "selection" not in after[sample.name]
+        assert after[local.name]["status"] == "ready"
+        assert after[local.name]["selection"] == before[local.name]["selection"]
+        assert attempts == [sample]
+    finally:
+        reg.close()
