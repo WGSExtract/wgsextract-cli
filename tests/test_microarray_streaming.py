@@ -16,6 +16,7 @@ from tests.fake_tool_launchers import (
     require_bare_name_fakes,
 )
 from tests.htslib_helpers import needs_htslib
+from tests.microarray_helpers import kit_text
 from tests.test_microarray_simulation import _deep_bam, _records
 from tests.test_microarray_simulation import (
     _synthetic_templates_only as _synthetic_templates_only,
@@ -69,12 +70,12 @@ def test_1125_streamed_deep_calls_keep_text_quality_and_outputs(
     assert indexed.strip() == _records(serial)[1]
     for suffix in (
         "CombinedKit.txt",
-        "23andMe_V3.txt",
-        "FTDNA_V2.csv",
+        "23andMe_V3.zip",
+        "FTDNA_V2.zip",
         "CombinedKit_reasons.tsv",
     ):
         name = f"deep_{suffix}"
-        assert (parallel / name).read_bytes() == (serial / name).read_bytes()
+        assert kit_text(parallel / name) == kit_text(serial / name)
     receipt = parallel / "deep_CombinedKit.txt.inputs.json"
     assert receipt.is_file()
     before = combined.stat().st_mtime_ns

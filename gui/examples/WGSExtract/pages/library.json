@@ -50,6 +50,7 @@
                 "{{mygenomes_library}}"
               ]
             ],
+            "timeoutSeconds": 120,
             "transform": {
               "module": "transforms/reference-data.mjs",
               "export": "items"

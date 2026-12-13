@@ -38,6 +38,26 @@ def test_export_comparison_ignores_variable_intermediates(tmp_path: Path) -> Non
     assert export_hashes(tmp_path) != hashes
 
 
+def test_zipped_vendor_exports_compare_by_content_not_archive_time(
+    tmp_path: Path,
+) -> None:
+    import zipfile
+
+    def kit(folder: Path, when: tuple[int, ...], text: str) -> Path:
+        folder.mkdir()
+        member = zipfile.ZipInfo("kit_23andMe_V5.txt", date_time=when)
+        with zipfile.ZipFile(folder / "kit_23andMe_V5.zip", "w") as archive:
+            archive.writestr(member, text)
+        return folder
+
+    serial = export_hashes(kit(tmp_path / "a", (2026, 1, 1, 0, 0, 0), "rs1\tAA\n"))
+    parallel = export_hashes(kit(tmp_path / "b", (2026, 6, 1, 9, 30, 0), "rs1\tAA\n"))
+    changed = export_hashes(kit(tmp_path / "c", (2026, 1, 1, 0, 0, 0), "rs1\tAG\n"))
+    assert set(serial) == {"kit_23andMe_V5.zip"}
+    assert serial == parallel
+    assert changed != serial
+
+
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux wait4 resource accounting")
 def test_failed_measurement_does_not_report_success(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match="failed"):

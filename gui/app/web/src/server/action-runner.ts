@@ -13,7 +13,14 @@ import { isDatalessReadRefused, openNoRecallRead, OnlineOnlyFileError, type Clou
 import { isIndexedVariantFile, variantFileKind, variantStateFromHandle } from "./variant-state.js";
 import { dataSourceTransform, transformedPayload, type DataSourceTransform } from "./data-source-transform.js";
 
-const dataSourceTimeoutMs = 15_000;
+/**
+ * How long a data source may run when its manifest gives no `timeoutSeconds`. Windows starts a
+ * bundle script through PowerShell, and Defender scans each new process and the files it opens,
+ * so the same command takes a few seconds longer there, more while other pages' sources run.
+ */
+export function defaultDataSourceTimeoutMs(os: NodeJS.Platform = platform()): number {
+    return os === "win32" ? 60_000 : 15_000;
+}
 
 export type ActionRunResult = ProcessResult & {
     startedAt: string;
@@ -39,7 +46,7 @@ interface DataSourceSpec {
     optionalArguments: string[][];
     environment: StringMap;
     workingDirectory?: string;
-    /** How long the script may run; 15 seconds unless the manifest says otherwise. */
+    /** How long the script may run; defaultDataSourceTimeoutMs() unless the manifest says otherwise. */
     timeoutMs?: number;
     transform?: DataSourceTransform;
 }
@@ -223,7 +230,7 @@ export async function runDataSourceScript(
     for (const [key, value] of Object.entries(dataSource.environment)) {
         env[key] = interpolate(value, resolvedContext);
     }
-    const result = await runProcess(executable, args, { cwd: workingDirectory, env, timeoutMs: timeoutMs ?? dataSource.timeoutMs ?? dataSourceTimeoutMs });
+    const result = await runProcess(executable, args, { cwd: workingDirectory, env, timeoutMs: timeoutMs ?? dataSource.timeoutMs ?? defaultDataSourceTimeoutMs() });
     if (result.exitCode !== 0) {
         throw new DataSourceProcessError(dataSource.path, result.exitCode, result.stderr);
     }

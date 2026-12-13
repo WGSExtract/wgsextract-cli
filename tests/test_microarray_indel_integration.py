@@ -3,7 +3,7 @@ import pytest
 from tests import test_microarray_indels as indel_fixtures
 from tests.cli_helpers import run_wgsextract
 from tests.htslib_helpers import needs_tools
-from tests.microarray_helpers import microarray_params
+from tests.microarray_helpers import kit_text, microarray_params
 from tests.test_microarray_vendor_formats import _kit, _templates
 from wgsextract_cli.commands import microarray
 from wgsextract_cli.core.microarray import identity
@@ -151,6 +151,6 @@ def test_cli_indel_opt_in_preserves_combinedkit_and_honors_masks(
     combined = next(before.glob("*CombinedKit.txt"))
     assert (after / combined.name).read_bytes() == combined.read_bytes()
     assert not list(before.glob("Indels_*"))
-    exported = next(after.glob("*23andMe_V4.txt")).read_text(encoding="utf-8")
+    exported = kit_text(next(after.glob("*23andMe_V4.zip")))
     assert exported.rstrip().endswith("rsProbe\t1\t700\t" + expected)
     assert list(after.glob("Indels_*/summary.json"))

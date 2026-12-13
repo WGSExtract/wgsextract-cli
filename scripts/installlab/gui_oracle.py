@@ -17,7 +17,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from scripts.installlab.oracle import Check, Oracle
+from scripts.installlab.oracle import Check, Oracle, kit_lines
 
 PLAN = Path(__file__).resolve().parent / "gui" / "wgsextract-plan.json"
 
@@ -482,8 +482,8 @@ class GuiOracle(Oracle):
     def _microarray_format(self) -> None:
         # The app has no --ref-vcf-tab, so on the rebased mini genome only the
         # kit's format is checkable; genotype concordance is the CLI lab's job.
-        kit = self.output("microarray", "HG00096.hg19-mini_23andMe_V5.txt")
-        rows = sum(1 for line in kit.open(encoding="utf-8") if not line.startswith("#"))
+        kit = self.output("microarray", "HG00096.hg19-mini_23andMe_V5.zip")
+        rows = sum(1 for line in kit_lines(kit) if not line.startswith("#"))
         self.record(
             "output.microarray",
             rows > 600_000,

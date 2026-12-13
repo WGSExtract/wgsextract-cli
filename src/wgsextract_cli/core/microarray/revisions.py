@@ -218,13 +218,23 @@ def read_raw_bytes(path: Path, *, limit: int | None = None) -> bytes:
     """A raw-data file's bytes; a ZIP must hold one data file."""
     if zipfile.is_zipfile(path):
         with zipfile.ZipFile(path) as archive:
-            members = [
+            files = [
                 info
                 for info in archive.infolist()
-                if not info.is_dir()
-                and not Path(info.filename).name.startswith(".")
-                and "__MACOSX" not in info.filename
+                if not info.is_dir() and "__MACOSX" not in info.filename
             ]
+            members = [
+                info for info in files if not Path(info.filename).name.startswith(".")
+            ]
+            if not members:
+                # A kit made from a dot-named input (.sample.bam) holds
+                # .sample_23andMe_V5.txt; macOS metadata stays skipped.
+                members = [
+                    info
+                    for info in files
+                    if not Path(info.filename).name.startswith("._")
+                    and Path(info.filename).name != ".DS_Store"
+                ]
             if len(members) != 1:
                 raise WGSExtractError(
                     "A zipped microarray file must contain exactly one data file."
