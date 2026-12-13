@@ -8,7 +8,7 @@ import os
 import secrets
 import subprocess
 import sys
-from contextlib import suppress
+from contextlib import AbstractContextManager, nullcontext, suppress
 from pathlib import Path
 from struct import error as StructError
 from typing import cast
@@ -367,6 +367,11 @@ def _check_index(output: Path, index: Path, *, threads: str = "1") -> None:
         )
 
 
+def _source_move_guard() -> AbstractContextManager[None]:
+    guard = execution_context.current().source_move_guard
+    return guard() if guard is not None else nullcontext()
+
+
 def remove(verification_job_id: str, *, confirmed: bool) -> None:
     evidence = cast(_VerifiedConversion, _evidence())
     if not confirmed:
@@ -390,18 +395,19 @@ def remove(verification_job_id: str, *, confirmed: bool) -> None:
             "source_removal_failed", "The recovery location is not allowed."
         )
     try:
-        recovery.mkdir(mode=0o700)
-        try:
+        with _source_move_guard():
             require_current(files)
-            report("commit_removal", f"Moving the source to {target}.")
-            checkpoint()
-            if token := cancel_event():
-                token.commit()
-            src.rename(target)
-        except BaseException:
-            with suppress(OSError):
-                recovery.rmdir()
-            raise
+            recovery.mkdir(mode=0o700)
+            try:
+                report("commit_removal", f"Moving the source to {target}.")
+                checkpoint()
+                if token := cancel_event():
+                    token.commit()
+                src.rename(target)
+            except BaseException:
+                with suppress(OSError):
+                    recovery.rmdir()
+                raise
     except OSError as exc:
         raise CodedError(
             "source_removal_failed", f"Could not move the source: {exc}"

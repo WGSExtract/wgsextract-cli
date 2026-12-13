@@ -49,6 +49,7 @@ from wgsextract_cli.core.paths import (
 from wgsextract_cli.core.pinned_folder import StagedPathError
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
+from .conversion_jobs import library_provenance_lock
 from .library import _id
 from .library_mygenomes import (
     _GENOME_ROLES,
@@ -668,11 +669,12 @@ def import_folder_route(http: Handler, data: object) -> dict[str, Any]:
         # scan that proposed it did.
         marks = _registry_origin_marks_locked(http)
         try:
-            imported = apply_plan(
-                normalized,
-                mygenomes_root,
-                marked=_registry_origin(marks) if marks else None,
-            )
+            with library_provenance_lock(http.server.library_registry.path):
+                imported = apply_plan(
+                    normalized,
+                    mygenomes_root,
+                    marked=_registry_origin(marks) if marks else None,
+                )
         except PlanFileChanged as exc:
             raise RequestError(403, "path_not_allowed", str(exc)) from None
         except OnlineOnlyError as exc:
@@ -693,7 +695,10 @@ def set_file_origin_route(http: Handler, file_id: str, data: object) -> dict[str
     origin = data.get("origin")
     if origin not in ("lab", "generated"):
         raise RequestError(400, "usage", "Choose lab or generated origin.")
-    with http.server.library_registry.lock:
+    with (
+        http.server.library_registry.lock,
+        library_provenance_lock(http.server.library_registry.path),
+    ):
         _check_version_locked(http, data.get("version"))
         try:
             found = set_mygenomes_file_origin(mygenomes_root, file_id, origin)

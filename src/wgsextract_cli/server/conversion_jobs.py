@@ -1,17 +1,32 @@
 """Accept conversion evidence only from this server's completed workers."""
 
+import contextlib
 import hmac
 import json
 import secrets
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.api._specs._server_bam import REMOVE, VERIFY
 from wgsextract_cli.core.conversion_evidence import CONVERSION_OPS
+from wgsextract_cli.core.file_lock import exclusive_lock
 
 from .job_record import Job
 from .operations import REFERENCE_REMOVAL, PathGuard, RequestError
+
+
+@contextlib.contextmanager
+def library_provenance_lock(
+    registry_path: Path,
+    *,
+    timeout: float = 30,
+    checkpoint: Callable[[], None] | None = None,
+) -> Iterator[None]:
+    """Serialize library provenance edits and guarded conversion source moves."""
+    registry_path.parent.mkdir(parents=True, exist_ok=True)
+    with exclusive_lock(registry_path, timeout=timeout, checkpoint=checkpoint):
+        yield
 
 
 def _lab_protected(path: Path) -> RequestError:

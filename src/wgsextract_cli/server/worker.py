@@ -13,7 +13,8 @@ import json
 import os
 import sys
 import threading
-from contextlib import nullcontext
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, TextIO
@@ -178,6 +179,49 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
         origins = frozenset(plan["origins"])
     scope = nullcontext() if allowed is None else read_scope.limited_to_folders(allowed)
     read_only = bool(request.get("read_only"))
+    refusal: list[RequestError] = []
+    source_move_guard: Callable[[], AbstractContextManager[None]] | None = None
+    from wgsextract_cli.api._specs._server_bam import REMOVE
+
+    if (
+        op.name == REMOVE
+        and isinstance(conversion_evidence := request.get("conversion_evidence"), dict)
+        and isinstance(raw_registry_path := request.get("library_registry_path"), str)
+        and raw_registry_path
+    ):
+        from wgsextract_cli.core.errors import WGSExtractError
+
+        from .conversion_jobs import (
+            library_provenance_lock,
+            require_conversion_source_unprotected,
+        )
+
+        registry_path = Path(raw_registry_path)
+        raw_catalog_root = request.get("catalog_root")
+        catalog_root = (
+            Path(raw_catalog_root)
+            if isinstance(raw_catalog_root, str) and raw_catalog_root
+            else None
+        )
+
+        @contextmanager
+        def _guard_source_move() -> Iterator[None]:
+            with library_provenance_lock(
+                registry_path, checkpoint=token.raise_if_cancelled
+            ):
+                try:
+                    require_conversion_source_unprotected(
+                        conversion_evidence,
+                        registry_path=registry_path,
+                        allowed=allowed,
+                        catalog_root=catalog_root,
+                    )
+                except RequestError as error:
+                    refusal.append(error)
+                    raise WGSExtractError(str(error)) from error
+                yield
+
+        source_move_guard = _guard_source_move
     with (
         scope,
         working_copy_options(**request.get("working_copy_overrides", {})),
@@ -188,6 +232,7 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
             read_only=read_only,
             approved_online_only=frozenset(request.get("approved_online_only") or ()),
             conversion_evidence=request.get("conversion_evidence"),
+            source_move_guard=source_move_guard,
             public_http_origins=origins,
         ),
     ):
@@ -214,6 +259,8 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
         except (OSError, RequestError) as error:
             return refuse_destination(error)
         outcome = op.run(params, progress=progress, cancel=token, check=False)
+        if refusal:
+            outcome.fail("failure", str(refusal[0]), 1, code=refusal[0].code)
         result = outcome.to_dict()
         if outcome.error and outcome.failure_artifact and allowed is not None:
             repair = failed_job_hint(

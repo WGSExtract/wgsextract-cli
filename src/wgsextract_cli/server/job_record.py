@@ -151,12 +151,18 @@ class Job:
         card: bool | None,
         *,
         working_copy_overrides: WorkingCopyOverrides,
+        library_registry_path: Path | None = None,
+        catalog_root: Path | None = None,
     ) -> dict[str, Any]:
         return {
             "op": self.op,
             "workspace_lease": workspace,
             "params": self.params,
             "conversion_evidence": self.conversion_evidence,
+            "library_registry_path": str(library_registry_path)
+            if library_registry_path is not None
+            else None,
+            "catalog_root": str(catalog_root) if catalog_root is not None else None,
             "approved_download_plan": self.approved_download_plan,
             "approved_online_only": list(self.approved_online_only),
             "config": str(config) if config else None,

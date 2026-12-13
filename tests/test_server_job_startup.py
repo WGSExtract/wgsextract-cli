@@ -482,6 +482,54 @@ def test_2646_windows_real_discovery_file_and_jobs_dir_have_owner_only_protected
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
 
+    kernel32.GetCurrentProcess.argtypes = ()
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.LocalFree.argtypes = (ctypes.c_void_p,)
+    kernel32.LocalFree.restype = ctypes.c_void_p
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    kernel32.CloseHandle.restype = wintypes.BOOL
+
+    advapi32.OpenProcessToken.argtypes = (
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.HANDLE),
+    )
+    advapi32.OpenProcessToken.restype = wintypes.BOOL
+    advapi32.GetTokenInformation.argtypes = (
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    )
+    advapi32.GetTokenInformation.restype = wintypes.BOOL
+    advapi32.ConvertSidToStringSidW.argtypes = (
+        ctypes.c_void_p,
+        ctypes.POINTER(ctypes.c_void_p),
+    )
+    advapi32.ConvertSidToStringSidW.restype = wintypes.BOOL
+    advapi32.GetNamedSecurityInfoW.argtypes = (
+        wintypes.LPWSTR,
+        ctypes.c_int,
+        wintypes.DWORD,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.POINTER(ctypes.c_void_p),
+    )
+    advapi32.GetNamedSecurityInfoW.restype = wintypes.DWORD
+    advapi32.ConvertSecurityDescriptorToStringSecurityDescriptorW.argtypes = (
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.POINTER(ctypes.c_void_p),
+        ctypes.POINTER(wintypes.ULONG),
+    )
+    advapi32.ConvertSecurityDescriptorToStringSecurityDescriptorW.restype = (
+        wintypes.BOOL
+    )
+
     def current_user_sid() -> str:
         class _SidAttr(ctypes.Structure):
             _fields_ = [("sid", ctypes.c_void_p), ("attributes", wintypes.DWORD)]
@@ -498,6 +546,7 @@ def test_2646_windows_real_discovery_file_and_jobs_dir_have_owner_only_protected
             assert advapi32.GetTokenInformation(token, 1, buf, size, ctypes.byref(size))
             user = _SidAttr.from_buffer(buf)
             assert advapi32.ConvertSidToStringSidW(user.sid, ctypes.byref(sid_ptr))
+            assert sid_ptr.value is not None
             return ctypes.wstring_at(sid_ptr.value)
         finally:
             if sid_ptr.value is not None:
@@ -507,27 +556,6 @@ def test_2646_windows_real_discovery_file_and_jobs_dir_have_owner_only_protected
     def read_dacl_sddl(target: Path) -> str:
         sd = ctypes.c_void_p()
         sddl_ptr = ctypes.c_void_p()
-        advapi32.GetNamedSecurityInfoW.argtypes = (
-            wintypes.LPWSTR,
-            ctypes.c_int,
-            wintypes.DWORD,
-            ctypes.c_void_p,
-            ctypes.c_void_p,
-            ctypes.c_void_p,
-            ctypes.c_void_p,
-            ctypes.POINTER(ctypes.c_void_p),
-        )
-        advapi32.GetNamedSecurityInfoW.restype = wintypes.DWORD
-        advapi32.ConvertSecurityDescriptorToStringSecurityDescriptorW.argtypes = (
-            ctypes.c_void_p,
-            wintypes.DWORD,
-            wintypes.DWORD,
-            ctypes.POINTER(ctypes.c_void_p),
-            ctypes.POINTER(wintypes.ULONG),
-        )
-        advapi32.ConvertSecurityDescriptorToStringSecurityDescriptorW.restype = (
-            wintypes.BOOL
-        )
         result = advapi32.GetNamedSecurityInfoW(
             str(target), 1, 0x00000004, None, None, None, None, ctypes.byref(sd)
         )
@@ -536,6 +564,7 @@ def test_2646_windows_real_discovery_file_and_jobs_dir_have_owner_only_protected
             assert advapi32.ConvertSecurityDescriptorToStringSecurityDescriptorW(
                 sd, 1, 0x00000004, ctypes.byref(sddl_ptr), None
             )
+            assert sddl_ptr.value is not None
             return ctypes.wstring_at(sddl_ptr.value)
         finally:
             if sddl_ptr.value is not None:

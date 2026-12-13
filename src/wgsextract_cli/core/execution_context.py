@@ -68,6 +68,9 @@ class ExecutionContext:
     # Exact file approvals from server admission or the CLI's per-run flag.
     approved_online_only: frozenset[str] = frozenset()
     conversion_evidence: Mapping[str, Any] | None = None
+    source_move_guard: Callable[[], contextlib.AbstractContextManager[None]] | None = (
+        None
+    )
 
 
 _EMPTY = ExecutionContext()  # frozen, so a safe shared default

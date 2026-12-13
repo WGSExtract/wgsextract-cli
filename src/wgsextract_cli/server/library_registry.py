@@ -27,6 +27,7 @@ from wgsextract_cli.core.ref_library.assets import reference_genomes_dir
 from wgsextract_cli.core.ref_library.resolver import library_roots
 from wgsextract_cli.core.utils import WGSExtractError
 
+from .conversion_jobs import library_provenance_lock
 from .library import (
     _RACY_MTIME_NS,
     LibraryScan,
@@ -1321,7 +1322,7 @@ class LibraryRegistry:
         guard: PathGuard,
         browse_guard: PathGuard,
     ) -> LibraryRevision:
-        with self.lock:
+        with self.lock, library_provenance_lock(self.path):
             registry = self._read()
             raw, scanned = self._inventory_with_scan(registry, guard, browse_guard)
             library = self._checked(version, scanned, registry)
