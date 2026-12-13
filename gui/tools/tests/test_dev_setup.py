@@ -760,6 +760,35 @@ class NpmCiRetryTests(unittest.TestCase):
                     ],
                 )
 
+    def test_ensure_daemon_runtime_requires_go_or_prebuilt_binary(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_bin = Path(tmp) / "wgsextractd"
+            fake_bin.write_bytes(b"bin")
+            # Missing both go and prebuilt daemon fails fast with actionable message.
+            with (
+                patch.object(setup.shutil, "which", return_value=None),
+                patch.object(setup, "prebuilt_daemon_path", return_value=None),
+                self.assertRaisesRegex(
+                    RuntimeError, "Go is required to build wgsextractd"
+                ),
+            ):
+                setup.ensure_daemon_runtime()
+
+            # Prebuilt WGSEXTRACTD_BIN satisfies preflight without Go.
+            with (
+                patch.object(setup.shutil, "which", return_value=None),
+                patch.dict(os.environ, {"WGSEXTRACTD_BIN": str(fake_bin)}, clear=False),
+            ):
+                setup.ensure_daemon_runtime()
+
+            # Available Go runs `go version`.
+            with (
+                patch.object(setup.shutil, "which", return_value="/usr/bin/go"),
+                patch.object(setup, "run") as mock_run,
+            ):
+                setup.ensure_daemon_runtime()
+                mock_run.assert_called_once_with("go", "version")
+
 
 if __name__ == "__main__":
     unittest.main()
