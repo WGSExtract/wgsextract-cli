@@ -360,7 +360,7 @@ def test_2105_reference_dependent_cram_is_screened_with_the_library_fasta(
     with read_scope.limited_to_folders([inputs, library]):
         outside_uri = detect_sex(cram)
         assert outside_uri.value == "Unknown"
-        assert outside_uri.method == "no sex-chromosome evidence"
+        assert outside_uri.method == "the CRAM reference is outside the allowed folders"
         assert detect_sex(cram, ref=incomplete).value == "Unknown"
         diagnostic = y_lineage_diagnostic(cram, ref=library, force=False)
         assert diagnostic and diagnostic.blocked
