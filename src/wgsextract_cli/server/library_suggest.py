@@ -260,7 +260,7 @@ def _compare(
             result["reason"] = "size_limit"
             return None
         reference = Path(
-            request["reference"] or default_reference_library()
+            request.get("reference") or default_reference_library()
         ).expanduser()
         if not local(reference):
             result["reason"] = "panel_unavailable"

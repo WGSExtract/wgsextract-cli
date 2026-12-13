@@ -446,7 +446,15 @@ func (s *Server) handleNativeV1RunOp(
 	}
 
 	var checkRemoveSource func(paths []string) error
-	if sub.Op == jobs.RemoveSourceOp && ws.nativeLibrary != nil {
+	if sub.Op == jobs.RemoveSourceOp {
+		if ws.nativeLibrary == nil {
+			writeHTTPError(w, &auth.HTTPError{
+				Status:  http.StatusServiceUnavailable,
+				Code:    "library_unavailable",
+				Message: "Could not verify library protection for source removal.",
+			}, true)
+			return
+		}
 		lib := ws.nativeLibrary
 		reqCtx := r.Context()
 		checkRemoveSource = func(paths []string) error {

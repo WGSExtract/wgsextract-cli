@@ -98,10 +98,10 @@ func (s *Server) handleNativeV1Library(w http.ResponseWriter, r *http.Request, i
 		scanID := strings.TrimPrefix(pathname, "/v1/library/scan/")
 		switch method {
 		case http.MethodGet:
-			s.handleNativeLibraryScanStatus(w, r, scanID)
+			s.handleNativeLibraryScanStatus(w, r, ws, scanID)
 			return true
 		case http.MethodDelete:
-			s.handleNativeLibraryScanCancel(w, r, scanID)
+			s.handleNativeLibraryScanCancel(w, r, ws, scanID)
 			return true
 		}
 	}

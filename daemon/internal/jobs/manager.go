@@ -172,10 +172,10 @@ type Manager struct {
 	submitting  map[string]struct{}
 	conversions *conversionGuard
 	removing    map[string]struct{}
-	finishing  map[string]struct{}
-	saving     map[string]struct{}
-	unsaved    map[string]*JobRecord
-	finished   []string
+	finishing   map[string]struct{}
+	saving      map[string]struct{}
+	unsaved     map[string]*JobRecord
+	finished    []string
 
 	allowedMu      sync.RWMutex
 	allowed        []string
@@ -524,10 +524,15 @@ func (m *Manager) Submit(req SubmitRequest) (*JobSnapshot, error) {
 				}
 			}
 		}
-		if req.CheckRemoveSource != nil {
-			if err := req.CheckRemoveSource(sourcePaths); err != nil {
-				return nil, err
+		if req.CheckRemoveSource == nil {
+			return nil, &RequestError{
+				Status:  http.StatusServiceUnavailable,
+				Code:    "library_unavailable",
+				Message: "Could not verify library protection for source removal.",
 			}
+		}
+		if err := req.CheckRemoveSource(sourcePaths); err != nil {
+			return nil, err
 		}
 	}
 

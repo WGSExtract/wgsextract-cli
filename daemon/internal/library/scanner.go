@@ -254,10 +254,75 @@ func (s *Service) snapshotConfigWithGen() (Options, uint64) {
 	s.cfgMu.RLock()
 	cp := s.opts
 	cp.AllowedRoots = append([]string(nil), s.opts.AllowedRoots...)
+	if s.opts.BrowseRoots != nil {
+		cp.BrowseRoots = append([]string(nil), s.opts.BrowseRoots...)
+	}
 	cp.ReferenceRoots = append([]string(nil), s.opts.ReferenceRoots...)
 	gen := s.cache.currentGen()
 	s.cfgMu.RUnlock()
 	return cp, gen
+}
+
+// ExternalMutationContext captures the library's version and configured roots while
+// policyMu.RLock and scanMu.Lock are held.
+type ExternalMutationContext struct {
+	Version       string
+	AllowedRoots  []string
+	BrowseRoots   []string
+	MyGenomesRoot string
+	RegistryPath  string
+}
+
+// RunExternalMutation serializes an external library mutation (such as scan-plan import)
+// with all native library mutations, snapshots, and root-policy revocations.
+func (s *Service) RunExternalMutation(
+	ctx context.Context,
+	snapOpts SnapshotOptions,
+	fn func(mctx ExternalMutationContext) error,
+) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	s.policyMu.RLock()
+	defer s.policyMu.RUnlock()
+	s.scanMu.Lock()
+	defer s.scanMu.Unlock()
+
+	if s.StateDirInAllowedRoots() {
+		return "", &APIError{
+			Status:  403,
+			Code:    "library_read_only",
+			Message: "Library edits need state outside the genome folders.",
+		}
+	}
+
+	full, _, _, _, opts, _, _, err := s.loadFullSnapshotLocked(ctx, snapOpts)
+	if err != nil {
+		return "", err
+	}
+	browse := opts.BrowseRoots
+	if browse == nil {
+		browse = opts.AllowedRoots
+	}
+	mctx := ExternalMutationContext{
+		Version:       full.Version,
+		AllowedRoots:  append([]string(nil), opts.AllowedRoots...),
+		BrowseRoots:   append([]string(nil), browse...),
+		MyGenomesRoot: opts.MyGenomesRoot,
+		RegistryPath:  opts.RegistryPath,
+	}
+	if err := fn(mctx); err != nil {
+		return "", err
+	}
+	s.cache.invalidate()
+	fresh, _, _, _, _, _, _, ferr := s.loadFullSnapshotLocked(ctx, snapOpts)
+	if ferr != nil {
+		return "", ferr
+	}
+	return fresh.Version, nil
 }
 
 // ResolvedFile describes a library file's private host location and metadata after
@@ -2480,7 +2545,7 @@ func (s *Service) assembleLibrary(
 	lib.Version = computePythonLibraryVersion(registryPath, regRev, lib, pythonStampsByID)
 
 	// Enrich snapshot AFTER computing lib.Version (matching enrich_snapshot() in library_snapshot.py).
-	verdicts := readVariantVerdictsFile(variantVerdictsPathForRegistry(registryPath))
+	verdicts := readVariantVerdictsFile(ctx, variantVerdictsPathForRegistry(registryPath), isOnlineOnly)
 	variantHeaders := make(map[string]*VariantHeader)
 	enrichFile := func(lf *LibraryFile, listed bool) {
 		em, ok := enrichMetaByID[lf.ID]
@@ -2546,6 +2611,22 @@ func (s *Service) assembleLibrary(
 
 	for i := range lib.Unlisted {
 		enrichFile(&lib.Unlisted[i], false)
+	}
+
+	if reg != nil && len(reg.Origins) > 0 {
+		for fid, orig := range reg.Origins {
+			if orig != OriginLab {
+				continue
+			}
+			if p, ok := locationsByID[fid]; ok && p != "" {
+				prot.labPathKeys[PathKey(p)] = struct{}{}
+			}
+			if st, ok := fullStampsByID[fid]; ok {
+				if id := fileIdentityFromStamp(st); id.Valid() {
+					prot.registryLabIdentities[id] = struct{}{}
+				}
+			}
+		}
 	}
 
 	visOnlyIDs := make(map[string]struct{}, len(visExtras))
@@ -2675,17 +2756,22 @@ func statOptionalRegularFile(path string) *FileStamp {
 	if path == "" {
 		return nil
 	}
-	dirFD, err := confined.OpenDirNoFollow(filepath.Dir(path))
-	if err != nil {
+	var out *FileStamp
+	_ = dataless.WithoutMaterialization(func() error {
+		dirFD, err := confined.OpenDirNoFollow(filepath.Dir(path))
+		if err != nil {
+			return nil
+		}
+		defer dirFD.Close()
+		meta, err := confined.StatChildNoFollow(dirFD, filepath.Base(path))
+		if err != nil || meta.IsSymlink || !meta.IsRegular || meta.IsOnlineOnly {
+			return nil
+		}
+		st := stampFromMeta(meta)
+		out = &st
 		return nil
-	}
-	defer dirFD.Close()
-	meta, err := confined.StatChildNoFollow(dirFD, filepath.Base(path))
-	if err != nil || meta.IsSymlink || !meta.IsRegular {
-		return nil
-	}
-	st := stampFromMeta(meta)
-	return &st
+	})
+	return out
 }
 
 func (s *Service) applyHeaderFactsAndReadiness(

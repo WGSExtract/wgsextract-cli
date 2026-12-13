@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -111,58 +112,84 @@ func variantVerdictsPathForRegistry(registryPath string) string {
 	return filepath.Join(filepath.Dir(registryPath), "library-variant-facts.json")
 }
 
-func readVariantVerdictsFile(path string) VariantVerdictsSnapshot {
+func readVariantVerdictsFile(ctx context.Context, path string, isOnlineOnly func(context.Context, string) (bool, error)) VariantVerdictsSnapshot {
 	if path == "" {
 		return VariantVerdictsSnapshot{}
 	}
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		return VariantVerdictsSnapshot{}
-	}
-	dirFD, err := confined.OpenDirNoFollow(filepath.Dir(path))
-	if err != nil {
-		return VariantVerdictsSnapshot{}
-	}
-	defer dirFD.Close()
+	var snap VariantVerdictsSnapshot
+	_ = dataless.WithoutMaterialization(func() error {
+		dirFD, err := confined.OpenDirNoFollow(filepath.Dir(path))
+		if err != nil {
+			return nil
+		}
+		defer dirFD.Close()
 
-	f, err := confined.OpenChildFileNoFollow(dirFD, filepath.Base(path), false)
-	if err != nil {
-		return VariantVerdictsSnapshot{}
-	}
-	defer f.Close()
+		base := filepath.Base(path)
+		preMeta, err := confined.StatChildNoFollow(dirFD, base)
+		if err != nil || preMeta.IsSymlink || !preMeta.IsRegular || preMeta.IsOnlineOnly {
+			return nil
+		}
+		if isOnlineOnly != nil {
+			if online, oerr := isOnlineOnly(ctx, path); oerr != nil || online {
+				return nil
+			}
+		}
+		preStamp := stampFromMeta(preMeta)
+		if preMeta.Size <= 0 || preMeta.Size > maxVerdictFileBytes {
+			snap = VariantVerdictsSnapshot{Stamp: &preStamp}
+			return nil
+		}
 
-	meta, err := confined.FileHandleMeta(f)
-	if err != nil || !meta.IsRegular || meta.IsOnlineOnly {
-		return VariantVerdictsSnapshot{}
-	}
-	stamp := stampFromMeta(meta)
-	if meta.Size <= 0 || meta.Size > maxVerdictFileBytes {
-		return VariantVerdictsSnapshot{Stamp: &stamp}
-	}
-	raw, err := io.ReadAll(io.LimitReader(f, maxVerdictFileBytes+1))
-	if err != nil || int64(len(raw)) > maxVerdictFileBytes {
-		return VariantVerdictsSnapshot{Stamp: &stamp}
-	}
-	var saved map[string][]any
-	if err := json.Unmarshal(raw, &saved); err != nil || saved == nil {
-		return VariantVerdictsSnapshot{Stamp: &stamp}
-	}
-	out := make(map[string]VariantVerdict, len(saved))
-	for k, v := range saved {
-		if len(out) >= maxVerdictEntries {
-			break
+		f, err := confined.OpenChildFileNoFollow(dirFD, base, false)
+		if err != nil {
+			return nil
 		}
-		if len(v) != 2 {
-			continue
+		defer f.Close()
+
+		meta, err := confined.FileHandleMeta(f)
+		if err != nil || meta.IsSymlink || !meta.IsRegular || meta.IsOnlineOnly {
+			return nil
 		}
-		code, ok1 := v[0].(string)
-		msg, ok2 := v[1].(string)
-		if !ok1 || !ok2 || (code != "variant_eof_missing" && code != "variant_truncated") {
-			continue
+		stamp := stampFromMeta(meta)
+		if stamp != preStamp {
+			return nil
 		}
-		out[k] = VariantVerdict{Code: code, Message: msg}
-	}
-	return VariantVerdictsSnapshot{Stamp: &stamp, Verdicts: out}
+		if meta.Size <= 0 || meta.Size > maxVerdictFileBytes {
+			snap = VariantVerdictsSnapshot{Stamp: &stamp}
+			return nil
+		}
+		raw, err := io.ReadAll(io.LimitReader(f, maxVerdictFileBytes+1))
+		if err != nil || int64(len(raw)) > maxVerdictFileBytes {
+			if isDatalessReadRefused(err) {
+				return nil
+			}
+			snap = VariantVerdictsSnapshot{Stamp: &stamp}
+			return nil
+		}
+		var saved map[string][]any
+		if err := json.Unmarshal(raw, &saved); err != nil || saved == nil {
+			snap = VariantVerdictsSnapshot{Stamp: &stamp}
+			return nil
+		}
+		out := make(map[string]VariantVerdict, len(saved))
+		for k, v := range saved {
+			if len(out) >= maxVerdictEntries {
+				break
+			}
+			if len(v) != 2 {
+				continue
+			}
+			code, ok1 := v[0].(string)
+			msg, ok2 := v[1].(string)
+			if !ok1 || !ok2 || (code != "variant_eof_missing" && code != "variant_truncated") {
+				continue
+			}
+			out[k] = VariantVerdict{Code: code, Message: msg}
+		}
+		snap = VariantVerdictsSnapshot{Stamp: &stamp, Verdicts: out}
+		return nil
+	})
+	return snap
 }
 
 // variantVerdictKey matches library_variant_facts.py:_key(path, stamp):
@@ -239,7 +266,7 @@ func probeVCFHeaderHandle(f *os.File, size int64) vcfProbeResult {
 	)
 	if isGzip {
 		var gerr error
-		gz, gerr = gzip.NewReader(f)
+		gz, gerr = gzip.NewReader(io.LimitReader(f, vcfProbeHeaderLimit+1))
 		if gerr != nil {
 			if isDatalessReadRefused(gerr) {
 				return vcfProbeResult{OnlineOnly: true}
@@ -298,15 +325,23 @@ func probeVCFHeaderHandle(f *os.File, size int64) vcfProbeResult {
 }
 
 func readVCFHeaderLines(r io.Reader, limit int64) (string, bool, error) {
-	br := bufio.NewReaderSize(r, 32<<10)
+	lr := io.LimitReader(r, limit+1)
+	br := bufio.NewReaderSize(lr, 32<<10)
 	var out bytes.Buffer
 	var total int64
 	for {
-		line, err := br.ReadBytes('\n')
-		if len(line) > 0 {
-			if line[0] != '#' {
+		peek, perr := br.Peek(1)
+		if len(peek) > 0 && peek[0] != '#' {
+			break
+		}
+		if perr != nil && len(peek) == 0 {
+			if errors.Is(perr, io.EOF) {
 				break
 			}
+			return "", false, perr
+		}
+		line, err := br.ReadBytes('\n')
+		if len(line) > 0 {
 			total += int64(len(line))
 			if total > limit {
 				return "", true, nil
@@ -460,7 +495,7 @@ func checkVCFOrderHandle(f *os.File, size int64, compressed bool) (string, bool)
 		defer gz.Close()
 		reader = gz
 	}
-	br := bufio.NewReaderSize(reader, 64<<10)
+	br := bufio.NewReaderSize(io.LimitReader(reader, vcfCopyCheckBytes+1), 64<<10)
 	seen := make(map[string]struct{})
 	var current string
 	var previous int64

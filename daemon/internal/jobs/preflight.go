@@ -34,7 +34,9 @@ const (
 	DefaultPreflightTimeout = 30 * time.Second
 	// DefaultMaxConcurrentPreflight bounds simultaneous preflight/catalog/estimate/lookup evaluations.
 	DefaultMaxConcurrentPreflight = 8
-	maxPreflightStdoutBytes       = 16 << 20 // 16 MiB
+	maxPreflightStdoutBytes       = 16 << 20  // 16 MiB
+	maxLibraryImportStdoutBytes   = 128 << 20 // 128 MiB (up to 50,000 imported paths)
+	defaultLibraryImportTimeout   = 5 * time.Minute
 	maxPreflightStderrBytes       = 64 << 10 // 64 KiB
 )
 
@@ -1462,41 +1464,41 @@ func (e *PythonPreflightEvaluator) acquireSlot() (func(), error) {
 }
 
 type preflightBridgeRequest struct {
-	Action             string            `json:"action"`
-	ID                 string            `json:"id,omitempty"`
-	Op                 string            `json:"op,omitempty"`
+	Action             string              `json:"action"`
+	ID                 string              `json:"id,omitempty"`
+	Op                 string              `json:"op,omitempty"`
 	Name               string              `json:"name,omitempty"`
 	Params             map[string]any      `json:"params,omitempty"`
 	Args               map[string]any      `json:"args,omitempty"`
 	Query              map[string][]string `json:"query,omitempty"`
-	Body               map[string]any    `json:"body,omitempty"`
-	Job                map[string]any    `json:"job,omitempty"`
-	BinsIdentity       *ArtifactIdentity `json:"bins_identity,omitempty"`
-	Outdir             string            `json:"outdir,omitempty"`
-	Check              bool              `json:"check,omitempty"`
-	Review             bool              `json:"review,omitempty"`
-	Resume             bool              `json:"resume,omitempty"`
-	Offline            bool              `json:"offline,omitempty"`
-	Download           bool              `json:"download,omitempty"`
-	Network            string            `json:"network,omitempty"`
-	Plan               string            `json:"plan,omitempty"`
-	AllowLargeDownload bool              `json:"allow_large_download,omitempty"`
-	ReadOnly           bool              `json:"read_only,omitempty"`
-	Rerun              bool              `json:"rerun,omitempty"`
-	CheckDependencies  bool              `json:"check_dependencies,omitempty"`
-	CallerChecks       bool              `json:"caller_checks,omitempty"`
-	AllowOnlineOnly    bool              `json:"allow_online_only,omitempty"`
-	OnlineOnlyDigest   string            `json:"online_only_digest,omitempty"`
-	Path               string            `json:"path,omitempty"`
-	Layout             string            `json:"layout,omitempty"`
-	OriginMode         string            `json:"origin_mode,omitempty"`
-	Depth              string            `json:"depth,omitempty"`
-	MyGenomesRoot      string            `json:"mygenomes_root,omitempty"`
-	ScanRoots          []string          `json:"scan_roots,omitempty"`
-	RegistryOrigins    map[string]string `json:"registry_origins,omitempty"`
-	ImportPlan         map[string]any    `json:"-"`
-	Retained           bool              `json:"retained,omitempty"`
-	Context            PreflightContext  `json:"context"`
+	Body               map[string]any      `json:"body,omitempty"`
+	Job                map[string]any      `json:"job,omitempty"`
+	BinsIdentity       *ArtifactIdentity   `json:"bins_identity,omitempty"`
+	Outdir             string              `json:"outdir,omitempty"`
+	Check              bool                `json:"check,omitempty"`
+	Review             bool                `json:"review,omitempty"`
+	Resume             bool                `json:"resume,omitempty"`
+	Offline            bool                `json:"offline,omitempty"`
+	Download           bool                `json:"download,omitempty"`
+	Network            string              `json:"network,omitempty"`
+	Plan               string              `json:"plan,omitempty"`
+	AllowLargeDownload bool                `json:"allow_large_download,omitempty"`
+	ReadOnly           bool                `json:"read_only,omitempty"`
+	Rerun              bool                `json:"rerun,omitempty"`
+	CheckDependencies  bool                `json:"check_dependencies,omitempty"`
+	CallerChecks       bool                `json:"caller_checks,omitempty"`
+	AllowOnlineOnly    bool                `json:"allow_online_only,omitempty"`
+	OnlineOnlyDigest   string              `json:"online_only_digest,omitempty"`
+	Path               string              `json:"path,omitempty"`
+	Layout             string              `json:"layout,omitempty"`
+	OriginMode         string              `json:"origin_mode,omitempty"`
+	Depth              string              `json:"depth,omitempty"`
+	MyGenomesRoot      string              `json:"mygenomes_root,omitempty"`
+	ScanRoots          []string            `json:"scan_roots,omitempty"`
+	RegistryOrigins    map[string]string   `json:"registry_origins,omitempty"`
+	ImportPlan         map[string]any      `json:"-"`
+	Retained           bool                `json:"retained,omitempty"`
+	Context            PreflightContext    `json:"context"`
 }
 
 type preflightBridgeError struct {
@@ -1907,6 +1909,8 @@ func (e *PythonPreflightEvaluator) LibraryScanValidate(ctx context.Context, req 
 }
 
 // LibraryImport delegates validated scan-plan import to plan_helper.py.
+// Uses --library-import so retained imports up to 50,000 files are not blocked by
+// the 4 MiB default preflight stdin cap.
 func (e *PythonPreflightEvaluator) LibraryImport(ctx context.Context, req LibraryImportRequest) (map[string]any, error) {
 	payload := map[string]any{
 		"action":           "library_import",
@@ -1917,7 +1921,11 @@ func (e *PythonPreflightEvaluator) LibraryImport(ctx context.Context, req Librar
 		"registry_origins": req.RegistryOrigins,
 		"context":          req.Context,
 	}
-	raw, err := e.invokeAny(ctx, payload, req.Context)
+	raw, err := e.invokeAnyWithOptions(ctx, payload, req.Context, invokeOptions{
+		extraArgs:  []string{"--library-import"},
+		maxStdout:  maxLibraryImportStdoutBytes,
+		minTimeout: defaultLibraryImportTimeout,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -1928,11 +1936,17 @@ func (e *PythonPreflightEvaluator) LibraryImport(ctx context.Context, req Librar
 	return out, nil
 }
 
-func (e *PythonPreflightEvaluator) invoke(ctx context.Context, req preflightBridgeRequest) (json.RawMessage, error) {
-	return e.invokeAny(ctx, req, req.Context)
+type invokeOptions struct {
+	extraArgs  []string
+	maxStdout  int
+	minTimeout time.Duration
 }
 
-func (e *PythonPreflightEvaluator) invokeAny(ctx context.Context, req any, pctx PreflightContext) (json.RawMessage, error) {
+func (e *PythonPreflightEvaluator) invoke(ctx context.Context, req preflightBridgeRequest) (json.RawMessage, error) {
+	return e.invokeAnyWithOptions(ctx, req, req.Context, invokeOptions{})
+}
+
+func (e *PythonPreflightEvaluator) invokeAnyWithOptions(ctx context.Context, req any, pctx PreflightContext, iopts invokeOptions) (json.RawMessage, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -1950,12 +1964,19 @@ func (e *PythonPreflightEvaluator) invokeAny(ctx context.Context, req any, pctx 
 	timeout := e.Timeout
 	if timeout <= 0 {
 		timeout = DefaultPreflightTimeout
+		if iopts.minTimeout > timeout {
+			timeout = iopts.minTimeout
+		}
+	}
+	maxStdout := iopts.maxStdout
+	if maxStdout <= 0 {
+		maxStdout = maxPreflightStdoutBytes
 	}
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	executable := e.Executable
-	args := e.Args
+	args := append([]string(nil), e.Args...)
 	if executable == "" {
 		executable = "python3"
 		if len(args) == 0 {
@@ -1963,6 +1984,9 @@ func (e *PythonPreflightEvaluator) invokeAny(ctx context.Context, req any, pctx 
 		}
 	} else if len(args) == 0 {
 		args = []string{"-m", PlanHelperModule}
+	}
+	if len(iopts.extraArgs) > 0 && len(e.Args) == 0 {
+		args = append(args, iopts.extraArgs...)
 	}
 
 	resolved, err := runner.PlatformCommand(executable, args)
@@ -2029,11 +2053,19 @@ func (e *PythonPreflightEvaluator) invokeAny(ctx context.Context, req any, pctx 
 		defer close(errCh)
 		stderrBuf, _ = io.ReadAll(io.LimitReader(stderrPipe, maxPreflightStderrBytes))
 	}()
-	stdoutBuf, outErr = io.ReadAll(io.LimitReader(stdoutPipe, maxPreflightStdoutBytes+1))
+	stdoutBuf, outErr = io.ReadAll(io.LimitReader(stdoutPipe, int64(maxStdout)+1))
+	oversizedStdout := len(stdoutBuf) > maxStdout
+	if oversizedStdout {
+		cancel()
+		_ = stdoutPipe.Close()
+	}
 	<-errCh
 	waitErr := cmd.Wait()
 	close(watchDone)
 
+	if oversizedStdout {
+		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Preflight response exceeded size limit."}
+	}
 	if runCtx.Err() != nil {
 		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
 			return nil, &RequestError{Status: http.StatusGatewayTimeout, Code: "preflight_timeout", Message: "Operation preflight timed out."}
@@ -2042,9 +2074,6 @@ func (e *PythonPreflightEvaluator) invokeAny(ctx context.Context, req any, pctx 
 	}
 	if outErr != nil {
 		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Could not read preflight response."}
-	}
-	if len(stdoutBuf) > maxPreflightStdoutBytes {
-		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Preflight response exceeded size limit."}
 	}
 
 	var resp preflightBridgeResponse

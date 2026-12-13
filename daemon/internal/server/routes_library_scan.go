@@ -47,15 +47,17 @@ var (
 )
 
 type retainedQuickScan struct {
-	id        string
-	version   string
-	plan      map[string]any
-	progress  map[string]any
-	expiresAt time.Time
+	id         string
+	generation uint64
+	version    string
+	plan       map[string]any
+	progress   map[string]any
+	expiresAt  time.Time
 }
 
 type activeDeepScan struct {
 	id         string
+	generation uint64
 	version    string
 	state      string // running | done | cancelled | failed
 	plan       map[string]any
@@ -85,7 +87,7 @@ func (d *activeDeepScan) isCancelled() bool {
 func (d *activeDeepScan) viewLocked() map[string]any {
 	prog := d.progress
 	if prog == nil {
-		prog = map[string]any{"dirs": 0, "files": 0, "matched": 0}
+		prog = map[string]any{"folders": 0, "entries": 0, "files": 0}
 	}
 	shown := map[string]any{
 		"scan_id":  d.id,
@@ -142,7 +144,7 @@ func (st *libraryScanStore) expireLocked() {
 	}
 }
 
-func (st *libraryScanStore) RetainQuick(plan, progress map[string]any, version string) (map[string]any, *auth.HTTPError) {
+func (st *libraryScanStore) RetainQuick(generation uint64, plan, progress map[string]any, version string) (map[string]any, *auth.HTTPError) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if st.closing {
@@ -150,11 +152,12 @@ func (st *libraryScanStore) RetainQuick(plan, progress map[string]any, version s
 	}
 	st.expireLocked()
 	q := &retainedQuickScan{
-		id:        newScanHexID(),
-		version:   version,
-		plan:      plan,
-		progress:  progress,
-		expiresAt: st.now().Add(libraryScanPlanTTL),
+		id:         newScanHexID(),
+		generation: generation,
+		version:    version,
+		plan:       plan,
+		progress:   progress,
+		expiresAt:  st.now().Add(libraryScanPlanTTL),
 	}
 	st.quick = q
 	res := publicScanPlan(plan)
@@ -164,7 +167,7 @@ func (st *libraryScanStore) RetainQuick(plan, progress map[string]any, version s
 
 type deepScanRunner func(cancelCh <-chan struct{}, onProgress func(map[string]any)) (plan map[string]any, progress map[string]any, cancelled bool, errPayload map[string]string)
 
-func (st *libraryScanStore) StartDeep(version string, run deepScanRunner) (map[string]any, *auth.HTTPError) {
+func (st *libraryScanStore) StartDeep(generation uint64, version string, run deepScanRunner) (map[string]any, *auth.HTTPError) {
 	st.mu.Lock()
 	if st.closing {
 		st.mu.Unlock()
@@ -177,12 +180,13 @@ func (st *libraryScanStore) StartDeep(version string, run deepScanRunner) (map[s
 		prevDone = st.deep.doneCh
 	}
 	scan := &activeDeepScan{
-		id:       newScanHexID(),
-		version:  version,
-		state:    "running",
-		progress: map[string]any{"dirs": 0, "files": 0, "matched": 0},
-		cancelCh: make(chan struct{}),
-		doneCh:   make(chan struct{}),
+		id:         newScanHexID(),
+		generation: generation,
+		version:    version,
+		state:      "running",
+		progress:   map[string]any{"folders": 0, "entries": 0, "files": 0},
+		cancelCh:   make(chan struct{}),
+		doneCh:     make(chan struct{}),
 	}
 	st.deep = scan
 	view := scan.viewLocked()
@@ -228,26 +232,26 @@ func (st *libraryScanStore) StartDeep(version string, run deepScanRunner) (map[s
 	return view, nil
 }
 
-func (st *libraryScanStore) Status(scanID string) (map[string]any, *auth.HTTPError) {
+func (st *libraryScanStore) Status(generation uint64, scanID string) (map[string]any, *auth.HTTPError) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	st.expireLocked()
-	if st.deep == nil || st.deep.id != scanID {
+	if st.deep == nil || st.deep.id != scanID || st.deep.generation != generation {
 		return nil, &auth.HTTPError{Status: http.StatusNotFound, Code: "not_found", Message: "That folder scan is no longer available."}
 	}
 	return st.deep.viewLocked(), nil
 }
 
-func (st *libraryScanStore) Cancel(scanID string) (map[string]any, *auth.HTTPError) {
+func (st *libraryScanStore) Cancel(generation uint64, scanID string) (map[string]any, *auth.HTTPError) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	st.expireLocked()
-	if st.quick != nil && st.quick.id == scanID {
+	if st.quick != nil && st.quick.id == scanID && st.quick.generation == generation {
 		prog := st.quick.progress
 		st.quick = nil
 		return map[string]any{"scan_id": scanID, "state": "cancelled", "progress": prog}, nil
 	}
-	if st.deep == nil || st.deep.id != scanID {
+	if st.deep == nil || st.deep.id != scanID || st.deep.generation != generation {
 		return nil, &auth.HTTPError{Status: http.StatusNotFound, Code: "not_found", Message: "That folder scan is no longer available."}
 	}
 	st.deep.triggerCancel()
@@ -258,14 +262,14 @@ func (st *libraryScanStore) Cancel(scanID string) (map[string]any, *auth.HTTPErr
 	return st.deep.viewLocked(), nil
 }
 
-func (st *libraryScanStore) Plan(scanID string) (string, map[string]any, *auth.HTTPError) {
+func (st *libraryScanStore) Plan(generation uint64, scanID string) (string, map[string]any, *auth.HTTPError) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	st.expireLocked()
-	if st.quick != nil && st.quick.id == scanID {
+	if st.quick != nil && st.quick.id == scanID && st.quick.generation == generation {
 		return st.quick.version, st.quick.plan, nil
 	}
-	if st.deep == nil || st.deep.id != scanID {
+	if st.deep == nil || st.deep.id != scanID || st.deep.generation != generation {
 		return "", nil, &auth.HTTPError{Status: http.StatusNotFound, Code: "not_found", Message: "That folder scan is no longer available."}
 	}
 	if st.deep.state != "done" || st.deep.plan == nil {
@@ -274,15 +278,25 @@ func (st *libraryScanStore) Plan(scanID string) (string, map[string]any, *auth.H
 	return st.deep.version, st.deep.plan, nil
 }
 
-func (st *libraryScanStore) Release(scanID string) {
+func (st *libraryScanStore) Release(generation uint64, scanID string) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	st.expireLocked()
-	if st.quick != nil && st.quick.id == scanID {
+	if st.quick != nil && st.quick.id == scanID && st.quick.generation == generation {
 		st.quick = nil
-	} else if st.deep != nil && st.deep.id == scanID {
+	} else if st.deep != nil && st.deep.id == scanID && st.deep.generation == generation {
 		st.deep = nil
 	}
+}
+
+func (st *libraryScanStore) InvalidateWorkspace() {
+	st.mu.Lock()
+	st.quick = nil
+	if st.deep != nil {
+		st.deep.triggerCancel()
+		st.deep = nil
+	}
+	st.mu.Unlock()
 }
 
 func (st *libraryScanStore) Close() {
@@ -624,7 +638,12 @@ func (s *Server) handleNativeLibraryScan(w http.ResponseWriter, r *http.Request,
 		return
 	}
 
-	marks, mherr := s.readRegistryOriginsForScan(r.Context(), lib)
+	callCtx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	stopWatch := context.AfterFunc(ws.ctx, cancel)
+	defer stopWatch()
+
+	marks, mherr := s.readRegistryOriginsForScan(callCtx, lib)
 	if mherr != nil {
 		writeHTTPError(w, mherr, true)
 		return
@@ -633,7 +652,7 @@ func (s *Server) handleNativeLibraryScan(w http.ResponseWriter, r *http.Request,
 	if ws.nativeJobs != nil {
 		jobEpoch = ws.nativeJobs.FinishedGeneration()
 	}
-	snap, serr := lib.Snapshot(r.Context(), library.SnapshotOptions{JobEpoch: jobEpoch})
+	snap, serr := lib.Snapshot(callCtx, library.SnapshotOptions{JobEpoch: jobEpoch})
 	if serr != nil || snap == nil {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusInternalServerError, Code: "internal", Message: "Could not read current library version."}, true)
 		return
@@ -653,16 +672,20 @@ func (s *Server) handleNativeLibraryScan(w http.ResponseWriter, r *http.Request,
 	}
 
 	if depth == "quick" {
-		res, supported, err := jobs.RunLibraryScanQuick(r.Context(), s.preflight, scanReq)
+		res, supported, err := jobs.RunLibraryScanQuick(callCtx, s.preflight, scanReq)
 		if !supported {
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Code: "upstream_unavailable", Message: "Library scan helper is unavailable."}, true)
+			return
+		}
+		if !s.isCurrentWorkspace(ws.generation) {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Code: "workspace_changed", Message: "The job server changed. Refresh and try again."}, true)
 			return
 		}
 		if err != nil {
 			writeJobsError(w, err, true)
 			return
 		}
-		out, rherr := s.libraryScans.RetainQuick(res.Plan, res.Progress, version)
+		out, rherr := s.libraryScans.RetainQuick(ws.generation, res.Plan, res.Progress, version)
 		if rherr != nil {
 			writeHTTPError(w, rherr, true)
 			return
@@ -673,9 +696,13 @@ func (s *Server) handleNativeLibraryScan(w http.ResponseWriter, r *http.Request,
 	}
 
 	// Deep scan: validate path/roots/catalog synchronously before returning 202.
-	supported, verr := jobs.RunLibraryScanValidate(r.Context(), s.preflight, scanReq)
+	supported, verr := jobs.RunLibraryScanValidate(callCtx, s.preflight, scanReq)
 	if !supported {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Code: "upstream_unavailable", Message: "Library scan helper is unavailable."}, true)
+		return
+	}
+	if !s.isCurrentWorkspace(ws.generation) {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Code: "workspace_changed", Message: "The job server changed. Refresh and try again."}, true)
 		return
 	}
 	if verr != nil {
@@ -686,7 +713,7 @@ func (s *Server) handleNativeLibraryScan(w http.ResponseWriter, r *http.Request,
 	pyEval := jobs.UnwrapPythonPreflight(s.preflight)
 	if pyEval == nil {
 		// In unit tests with a fake LibraryScanEvaluator (no real Python), run synchronously in background via LibraryScanQuick.
-		view, sherr := s.libraryScans.StartDeep(version, func(cancelCh <-chan struct{}, _ func(map[string]any)) (map[string]any, map[string]any, bool, map[string]string) {
+		view, sherr := s.libraryScans.StartDeep(ws.generation, version, func(cancelCh <-chan struct{}, _ func(map[string]any)) (map[string]any, map[string]any, bool, map[string]string) {
 			runCtx, cancel := context.WithCancel(ws.ctx)
 			defer cancel()
 			go func() {
@@ -719,7 +746,7 @@ func (s *Server) handleNativeLibraryScan(w http.ResponseWriter, r *http.Request,
 	}
 
 	pyExec := pyEval.PythonExecutable()
-	view, sherr := s.libraryScans.StartDeep(version, func(cancelCh <-chan struct{}, onProgress func(map[string]any)) (map[string]any, map[string]any, bool, map[string]string) {
+	view, sherr := s.libraryScans.StartDeep(ws.generation, version, func(cancelCh <-chan struct{}, onProgress func(map[string]any)) (map[string]any, map[string]any, bool, map[string]string) {
 		return runDeepScanSubprocess(ws.ctx, pyExec, scanReq, cancelCh, onProgress)
 	})
 	if sherr != nil {
@@ -804,6 +831,7 @@ func runDeepScanSubprocess(
 
 	var (
 		finalPlan     map[string]any
+		streamedPlan  map[string]any
 		finalProgress map[string]any
 		wasCancelled  bool
 		errPayload    map[string]string
@@ -828,9 +856,55 @@ func runDeepScanSubprocess(
 			}
 		}
 		switch ev, _ := msg["event"].(string); ev {
+		case "plan_meta":
+			if meta, ok := msg["meta"].(map[string]any); ok && meta != nil {
+				streamedPlan = make(map[string]any, len(meta)+3)
+				for k, v := range meta {
+					streamedPlan[k] = v
+				}
+				streamedPlan["entries"] = []any{}
+				streamedPlan["singlets"] = []any{}
+				streamedPlan["fingerprints"] = map[string]any{}
+			}
+		case "plan_proposal":
+			section, _ := msg["section"].(string)
+			prop, okProp := msg["proposal"].(map[string]any)
+			if streamedPlan != nil && (section == "entries" || section == "singlets") && okProp && prop != nil {
+				if _, hasFiles := prop["files"]; !hasFiles {
+					prop["files"] = []any{}
+				}
+				list, _ := streamedPlan[section].([]any)
+				streamedPlan[section] = append(list, prop)
+			}
+		case "plan_files":
+			section, _ := msg["section"].(string)
+			idx, okIdx := jsonIntValue(msg["index"])
+			filesChunk, _ := msg["files"].([]any)
+			if streamedPlan != nil && (section == "entries" || section == "singlets") && okIdx {
+				list, _ := streamedPlan[section].([]any)
+				if idx >= 0 && idx < len(list) {
+					if prop, ok := list[idx].(map[string]any); ok && prop != nil {
+						cur, _ := prop["files"].([]any)
+						prop["files"] = append(cur, filesChunk...)
+					}
+				}
+				if fpChunk, ok := msg["fingerprints"].(map[string]any); ok && len(fpChunk) > 0 {
+					fps, _ := streamedPlan["fingerprints"].(map[string]any)
+					if fps == nil {
+						fps = map[string]any{}
+						streamedPlan["fingerprints"] = fps
+					}
+					for k, v := range fpChunk {
+						fps[k] = v
+					}
+				}
+			}
 		case "done":
-			if plan, ok := msg["plan"].(map[string]any); ok {
+			if plan, ok := msg["plan"].(map[string]any); ok && plan != nil {
 				finalPlan = plan
+				gotTerminal = true
+			} else if streamedPlan != nil {
+				finalPlan = streamedPlan
 				gotTerminal = true
 			}
 		case "cancelled":
@@ -854,6 +928,15 @@ func runDeepScanSubprocess(
 		}
 	}
 
+	scanErr := scanner.Err()
+	if scanErr != nil || !gotTerminal {
+		// Unblock and terminate child immediately on framing/oversized-line errors so
+		// cmd.Wait() can never hang with the child blocked writing to stdout.
+		sendCancel()
+		cancel()
+		_ = stdout.Close()
+	}
+
 	stdinMu.Lock()
 	if !stdinClosed {
 		_ = stdin.Close()
@@ -863,7 +946,7 @@ func runDeepScanSubprocess(
 	_ = cmd.Wait()
 	close(stopCancelWatch)
 
-	if !gotTerminal {
+	if scanErr != nil || !gotTerminal {
 		select {
 		case <-cancelCh:
 			return nil, finalProgress, true, nil
@@ -874,7 +957,7 @@ func runDeepScanSubprocess(
 	return finalPlan, finalProgress, wasCancelled, errPayload
 }
 
-func (s *Server) handleNativeLibraryScanStatus(w http.ResponseWriter, r *http.Request, scanID string) {
+func (s *Server) handleNativeLibraryScanStatus(w http.ResponseWriter, r *http.Request, ws workspaceSnapshot, scanID string) {
 	if hasRequestBody(r) {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Code: "bad_length", Message: "This route does not accept a request body."}, true)
 		return
@@ -883,7 +966,7 @@ func (s *Server) handleNativeLibraryScanStatus(w http.ResponseWriter, r *http.Re
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Code: "usage", Message: "Folder scans do not accept query parameters."}, true)
 		return
 	}
-	view, herr := s.libraryScans.Status(scanID)
+	view, herr := s.libraryScans.Status(ws.generation, scanID)
 	if herr != nil {
 		writeHTTPError(w, herr, true)
 		return
@@ -892,7 +975,7 @@ func (s *Server) handleNativeLibraryScanStatus(w http.ResponseWriter, r *http.Re
 	writeJSON(w, http.StatusOK, view)
 }
 
-func (s *Server) handleNativeLibraryScanCancel(w http.ResponseWriter, r *http.Request, scanID string) {
+func (s *Server) handleNativeLibraryScanCancel(w http.ResponseWriter, r *http.Request, ws workspaceSnapshot, scanID string) {
 	if hasRequestBody(r) {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Code: "bad_length", Message: "This route does not accept a request body."}, true)
 		return
@@ -901,7 +984,7 @@ func (s *Server) handleNativeLibraryScanCancel(w http.ResponseWriter, r *http.Re
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Code: "usage", Message: "Folder scans do not accept query parameters."}, true)
 		return
 	}
-	view, herr := s.libraryScans.Cancel(scanID)
+	view, herr := s.libraryScans.Cancel(ws.generation, scanID)
 	if herr != nil {
 		writeHTTPError(w, herr, true)
 		return
@@ -1140,77 +1223,123 @@ func (s *Server) handleNativeLibraryImport(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	s.libraryImportMu.Lock()
-	defer s.libraryImportMu.Unlock()
+	callCtx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	stopWatch := context.AfterFunc(ws.ctx, cancel)
+	defer stopWatch()
 
 	var jobEpoch uint64
 	if ws.nativeJobs != nil {
 		jobEpoch = ws.nativeJobs.FinishedGeneration()
 	}
-	snap, serr := lib.Snapshot(r.Context(), library.SnapshotOptions{JobEpoch: jobEpoch})
-	if serr != nil || snap == nil {
-		writeHTTPError(w, &auth.HTTPError{Status: http.StatusInternalServerError, Code: "internal", Message: "Could not read current library version."}, true)
-		return
-	}
-	if snap.Version != version {
-		writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Code: "library_changed", Message: "The library changed; refresh and try again."}, true)
-		return
-	}
 
-	if retained {
-		scanVersion, retainedPlan, pherr := s.libraryScans.Plan(scanID)
-		if pherr != nil {
-			writeHTTPError(w, pherr, true)
-			return
+	var (
+		importRes  map[string]any
+		importHerr *auth.HTTPError
+		importJerr error
+	)
+	freshVersion, mutErr := lib.RunExternalMutation(callCtx, library.SnapshotOptions{JobEpoch: jobEpoch}, func(mctx library.ExternalMutationContext) error {
+		if !s.isCurrentWorkspace(ws.generation) {
+			importHerr = &auth.HTTPError{Status: http.StatusConflict, Code: "workspace_changed", Message: "The job server changed. Refresh and try again."}
+			return errors.New("workspace_changed")
 		}
-		if scanVersion != version {
-			writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Code: "library_changed", Message: "The library changed since this scan."}, true)
-			return
+		if strings.TrimSpace(mctx.MyGenomesRoot) == "" {
+			importHerr = &auth.HTTPError{Status: http.StatusBadRequest, Code: "usage", Message: "My Genomes library is not configured on this server."}
+			return errors.New("missing_mygenomes_root")
 		}
-		var dherr *auth.HTTPError
-		plan, dherr = buildDecidedImportPlan(retainedPlan, body["decisions"])
-		if dherr != nil {
-			writeHTTPError(w, dherr, true)
-			return
+		if mctx.Version != version {
+			importHerr = &auth.HTTPError{Status: http.StatusConflict, Code: "library_changed", Message: "The library changed; refresh and try again."}
+			return errors.New("library_changed")
 		}
-	}
 
-	marks, mherr := s.readRegistryOriginsForScan(r.Context(), lib)
-	if mherr != nil {
-		writeHTTPError(w, mherr, true)
-		return
-	}
+		importPlan := plan
+		if retained {
+			scanVersion, retainedPlan, pherr := s.libraryScans.Plan(ws.generation, scanID)
+			if pherr != nil {
+				importHerr = pherr
+				return errors.New("scan_unavailable")
+			}
+			if scanVersion != version {
+				importHerr = &auth.HTTPError{Status: http.StatusConflict, Code: "library_changed", Message: "The library changed since this scan."}
+				return errors.New("library_changed")
+			}
+			var dherr *auth.HTTPError
+			importPlan, dherr = buildDecidedImportPlan(retainedPlan, body["decisions"])
+			if dherr != nil {
+				importHerr = dherr
+				return errors.New("invalid_decisions")
+			}
+		}
 
-	pctx := s.buildPreflightContextForWorkspace(ws, true)
-	res, supported, err := jobs.RunLibraryImport(r.Context(), s.preflight, jobs.LibraryImportRequest{
-		Plan:            plan,
-		Retained:        retained,
-		MyGenomesRoot:   mgRoot,
-		ScanRoots:       combinedLibraryScanRoots(lib),
-		RegistryOrigins: marks,
-		Context:         pctx,
+		marks, mherr := s.readRegistryOriginsForScan(callCtx, lib)
+		if mherr != nil {
+			importHerr = mherr
+			return errors.New("registry_unreadable")
+		}
+
+		seenRoots := make(map[string]struct{}, len(mctx.AllowedRoots)+len(mctx.BrowseRoots))
+		scanRoots := make([]string, 0, len(mctx.AllowedRoots)+len(mctx.BrowseRoots))
+		for _, list := range [][]string{mctx.AllowedRoots, mctx.BrowseRoots} {
+			for _, rt := range list {
+				if rt == "" {
+					continue
+				}
+				if _, dup := seenRoots[rt]; dup {
+					continue
+				}
+				seenRoots[rt] = struct{}{}
+				scanRoots = append(scanRoots, rt)
+			}
+		}
+
+		pctx := s.buildPreflightContextForWorkspace(ws, true)
+		pctx.Allowed = append([]string(nil), mctx.AllowedRoots...)
+		res, supported, err := jobs.RunLibraryImport(callCtx, s.preflight, jobs.LibraryImportRequest{
+			Plan:            importPlan,
+			Retained:        retained,
+			MyGenomesRoot:   mctx.MyGenomesRoot,
+			ScanRoots:       scanRoots,
+			RegistryOrigins: marks,
+			Context:         pctx,
+		})
+		if !supported {
+			importHerr = &auth.HTTPError{Status: http.StatusServiceUnavailable, Code: "upstream_unavailable", Message: "Library import helper is unavailable."}
+			return errors.New("unsupported")
+		}
+		if err != nil {
+			importJerr = err
+			return err
+		}
+		importRes = res
+		if retained {
+			s.libraryScans.Release(ws.generation, scanID)
+		}
+		return nil
 	})
-	if !supported {
-		writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Code: "upstream_unavailable", Message: "Library import helper is unavailable."}, true)
-		return
-	}
-	if err != nil {
-		writeJobsError(w, err, true)
-		return
-	}
-	if retained {
-		s.libraryScans.Release(scanID)
-	}
-	lib.Invalidate()
-	fresh, ferr := lib.Snapshot(r.Context(), library.SnapshotOptions{JobEpoch: jobEpoch})
-	if ferr != nil || fresh == nil {
-		writeHTTPError(w, &auth.HTTPError{Status: http.StatusInternalServerError, Code: "internal", Message: "Could not refresh library after import."}, true)
+	if mutErr != nil {
+		if importHerr != nil {
+			writeHTTPError(w, importHerr, true)
+			return
+		}
+		if importJerr != nil {
+			writeJobsError(w, importJerr, true)
+			return
+		}
+		if ae, ok := library.AsAPIError(mutErr); ok {
+			writeHTTPError(w, &auth.HTTPError{Status: ae.Status, Code: ae.Code, Message: ae.Message}, true)
+			return
+		}
+		if !s.isCurrentWorkspace(ws.generation) {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Code: "workspace_changed", Message: "The job server changed. Refresh and try again."}, true)
+			return
+		}
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusInternalServerError, Code: "internal", Message: "Could not complete library import."}, true)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{
-		"version":  fresh.Version,
-		"imported": res["imported"],
+		"version":  freshVersion,
+		"imported": importRes["imported"],
 	})
 }
 
@@ -1277,6 +1406,7 @@ func (s *Server) handleNativeLibrarySuggest(w http.ResponseWriter, r *http.Reque
 		"browse_roots":  lib.BrowseRoots(),
 		"registry_path": lib.RegistryPath(),
 		"config_path":   s.activeConfigFilePath(),
+		"reference":     nil,
 	})
 	if err != nil {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusInternalServerError, Code: "internal", Message: "Could not encode comparison request."}, true)

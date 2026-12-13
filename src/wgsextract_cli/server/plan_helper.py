@@ -1418,6 +1418,7 @@ def run_stream(
     stdout: TextIO | None = None,
     *,
     max_request_bytes: int = MAX_REQUEST_BYTES,
+    allowed_actions: frozenset[str] | None = None,
 ) -> int:
     """Read one bounded JSON request from ``stdin`` and write one JSON line to ``stdout``."""
     in_stream = sys.stdin if stdin is None else stdin
@@ -1448,6 +1449,17 @@ def run_stream(
         _write_response(
             out_stream,
             _error_response(400, "usage", "Preflight request must be a JSON object."),
+        )
+        return 0
+
+    if allowed_actions is not None and decoded.get("action") not in allowed_actions:
+        _write_response(
+            out_stream,
+            _error_response(
+                400,
+                "usage",
+                f"Action {decoded.get('action')!r} is not permitted in this mode.",
+            ),
         )
         return 0
 
@@ -1527,9 +1539,17 @@ def run_scan_stream(
     return 0
 
 
+MAX_LIBRARY_IMPORT_REQUEST_BYTES = 128 << 20
+
+
 def main() -> int:
     if len(sys.argv) > 1 and sys.argv[1] == "--stream-scan":
         return run_scan_stream()
+    if len(sys.argv) > 1 and sys.argv[1] == "--library-import":
+        return run_stream(
+            max_request_bytes=MAX_LIBRARY_IMPORT_REQUEST_BYTES,
+            allowed_actions=frozenset({"library_import"}),
+        )
     return run_stream()
 
 

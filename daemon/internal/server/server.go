@@ -304,6 +304,7 @@ type Server struct {
 
 	resultPaths       *opener.ResultPaths
 	rerunApprovals    *rerunApprovalStore
+	downloadApprovals *downloadApprovalStore
 	pinnedViewerRoots []pinnedRoot
 	viewerRootsPinned bool
 
@@ -351,13 +352,12 @@ type Server struct {
 	capabilitiesMu     sync.Mutex
 	cachedCapabilities map[string]any
 	libraryScans       *libraryScanStore
-	libraryImportMu    sync.Mutex
 	comparisonSlot     *comparisonSlot
 	mcpHandler         *mcp.Handler
-	mcpToken        string
-	mcpManager      *jobs.Manager
-	mcpOwnedManager *jobs.Manager
-	mcpTempDir      string
+	mcpToken           string
+	mcpManager         *jobs.Manager
+	mcpOwnedManager    *jobs.Manager
+	mcpTempDir         string
 
 	workspaceMu sync.RWMutex
 	workspace   workspaceSnapshot
@@ -513,6 +513,7 @@ func New(cfg Config) (*Server, error) {
 		inMemoryAppSettings: make(map[string]any),
 		resultPaths:         opener.NewResultPaths(),
 		rerunApprovals:      newRerunApprovalStore(nil),
+		downloadApprovals:   newDownloadApprovalStore(nil),
 		pinnedViewerRoots:   pinAllowedRoots(cfg.ViewerAllowedRoots),
 		viewerRootsPinned:   cfg.ViewerAllowedRoots != nil || cfg.CLIOnly,
 		pm:                  pm,
@@ -783,6 +784,9 @@ func (s *Server) onManagedJobServerExit(exitedAddr *jobserver.Address) {
 	if prevCancel != nil {
 		prevCancel()
 	}
+	if s.libraryScans != nil {
+		s.libraryScans.InvalidateWorkspace()
+	}
 }
 
 func (s *Server) newManagedJobServerForBundle(bundleRoot string, manifest *runner.BundleManifest) *jobserver.Manager {
@@ -886,6 +890,9 @@ func (s *Server) updateWorkspaceManaged(newUpstream *url.URL, newUpstreamToken s
 	if cancelExistingStreams && prevCancel != nil {
 		prevCancel()
 	}
+	if s.libraryScans != nil {
+		s.libraryScans.InvalidateWorkspace()
+	}
 	return gen, nil
 }
 
@@ -920,6 +927,9 @@ func (s *Server) UpdateNativeJobManager(newManager *jobs.Manager, cancelExisting
 	if cancelExistingStreams && prevCancel != nil {
 		prevCancel()
 	}
+	if s.libraryScans != nil {
+		s.libraryScans.InvalidateWorkspace()
+	}
 	return gen
 }
 
@@ -927,12 +937,22 @@ func (s *Server) UpdateNativeJobManager(newManager *jobs.Manager, cancelExisting
 // invalidates its cache immediately.
 func (s *Server) UpdateNativeLibrary(newLib *library.Service) uint64 {
 	s.workspaceMu.Lock()
+	prevCancel := s.workspace.cancel
+	wsCtx, wsCancel := context.WithCancel(s.serverCtx)
 	s.workspace.nativeLibrary = newLib
 	s.workspace.generation++
+	s.workspace.ctx = wsCtx
+	s.workspace.cancel = wsCancel
 	gen := s.workspace.generation
 	s.workspaceMu.Unlock()
 	if newLib != nil {
 		newLib.Invalidate()
+	}
+	if prevCancel != nil {
+		prevCancel()
+	}
+	if s.libraryScans != nil {
+		s.libraryScans.InvalidateWorkspace()
 	}
 	return gen
 }
@@ -959,6 +979,9 @@ func (s *Server) detachWorkspaceForMove() uint64 {
 
 	if prevCancel != nil {
 		prevCancel()
+	}
+	if s.libraryScans != nil {
+		s.libraryScans.InvalidateWorkspace()
 	}
 	return gen
 }

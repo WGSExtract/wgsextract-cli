@@ -133,11 +133,12 @@ func fileIdentityFromStamp(s FileStamp) FileIdentity {
 }
 
 type catalogProtectionIndex struct {
-	originByIdentity     map[FileIdentity]Origin
-	excludedIdentities   map[FileIdentity]struct{}
-	labPathKeys          map[string]struct{}
-	excludedPathKeys     map[string]struct{}
-	ambiguousLabFoldKeys map[string]struct{}
+	originByIdentity      map[FileIdentity]Origin
+	registryLabIdentities map[FileIdentity]struct{}
+	excludedIdentities    map[FileIdentity]struct{}
+	labPathKeys           map[string]struct{}
+	excludedPathKeys      map[string]struct{}
+	ambiguousLabFoldKeys  map[string]struct{}
 }
 
 func (p *catalogProtectionIndex) isProtectedLab(filePath string, id FileIdentity) bool {
@@ -153,6 +154,9 @@ func (p *catalogProtectionIndex) isProtectedLab(filePath string, id FileIdentity
 	}
 	if id.Valid() {
 		if o, ok := p.originByIdentity[id]; ok && o == OriginLab {
+			return true
+		}
+		if _, ok := p.registryLabIdentities[id]; ok {
 			return true
 		}
 		if _, ok := p.excludedIdentities[id]; ok {
@@ -214,11 +218,12 @@ func statLocalPathNoFollow(absPath string) (confined.FileMeta, error) {
 // and records case-fold ambiguous aliases when a lab/excluded path cannot be stat'd.
 func buildCatalogProtectionIndex(overlays []*MyGenomesEntry, scanRoots []string) *catalogProtectionIndex {
 	idx := &catalogProtectionIndex{
-		originByIdentity:     make(map[FileIdentity]Origin),
-		excludedIdentities:   make(map[FileIdentity]struct{}),
-		labPathKeys:          make(map[string]struct{}),
-		excludedPathKeys:     make(map[string]struct{}),
-		ambiguousLabFoldKeys: make(map[string]struct{}),
+		originByIdentity:      make(map[FileIdentity]Origin),
+		registryLabIdentities: make(map[FileIdentity]struct{}),
+		excludedIdentities:    make(map[FileIdentity]struct{}),
+		labPathKeys:           make(map[string]struct{}),
+		excludedPathKeys:      make(map[string]struct{}),
+		ambiguousLabFoldKeys:  make(map[string]struct{}),
 	}
 	for _, ov := range overlays {
 		if ov == nil {

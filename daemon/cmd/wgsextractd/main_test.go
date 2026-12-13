@@ -754,3 +754,22 @@ func TestRunServeNativeLibraryRequiresRegistryPath(t *testing.T) {
 		t.Fatalf("expected startup validation error when --native-library has no registry path, got: %v", err)
 	}
 }
+
+func TestReadServerBoolFromConfigRefusesFlatKeyFallback(t *testing.T) {
+	dir := t.TempDir()
+	flatCfg := filepath.Join(dir, "flat.toml")
+	if err := os.WriteFile(flatCfg, []byte("server_allow_reference_removal = true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if readServerBoolFromConfig(flatCfg, "allow_reference_removal") {
+		t.Fatalf("top-level server_allow_reference_removal must NOT enable reference removal")
+	}
+
+	tableCfg := filepath.Join(dir, "table.toml")
+	if err := os.WriteFile(tableCfg, []byte("[server]\nallow_reference_removal = true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !readServerBoolFromConfig(tableCfg, "allow_reference_removal") {
+		t.Fatalf("[server].allow_reference_removal = true must enable reference removal")
+	}
+}

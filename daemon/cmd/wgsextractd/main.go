@@ -715,9 +715,6 @@ func readServerBoolFromConfig(configPath, key string) bool {
 			return v
 		}
 	}
-	if v, ok := doc["server_"+key].(bool); ok {
-		return v
-	}
 	return false
 }
 

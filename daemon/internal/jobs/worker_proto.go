@@ -109,8 +109,10 @@ func ParseWorkerLine(line []byte) (WorkerEvent, bool) {
 		if !ok || bytes.Equal(bytes.TrimSpace(rawRes), []byte("null")) {
 			return WorkerEvent{Event: "result"}, true
 		}
+		dec := json.NewDecoder(bytes.NewReader(rawRes))
+		dec.UseNumber()
 		var res map[string]any
-		if err := json.Unmarshal(rawRes, &res); err != nil {
+		if err := dec.Decode(&res); err != nil {
 			return WorkerEvent{}, false
 		}
 		return WorkerEvent{
