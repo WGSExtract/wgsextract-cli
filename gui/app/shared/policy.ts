@@ -1272,3 +1272,109 @@ export async function resolveDefaultPolicyWithDigest(
 ): Promise<ResolvedPolicy> {
     return resolvePolicyWithDigest(BUNDLED_POLICY_SOURCES, options);
 }
+
+/** Return the canonical HealthGate policy section. */
+export function healthGatePolicy(policy: ResolvedPolicyPayload = defaultPolicy()): HealthGatePolicy {
+    return policy.clinical.health_gate;
+}
+
+/** Return the required HealthGate consent_version from clinical policy. */
+export function healthGateConsentVersion(policy: ResolvedPolicyPayload = defaultPolicy()): number {
+    return policy.clinical.health_gate.consent_version;
+}
+
+/** Return the localStorage key used to persist HealthGate acknowledgement. */
+export function healthGateStorageKey(policy: ResolvedPolicyPayload = defaultPolicy()): string {
+    return policy.clinical.health_gate.storage_key;
+}
+
+/** Return true when taskId requires HealthGate acknowledgement in central policy. */
+export function isHealthGatedTask(
+    taskId: string,
+    policy: ResolvedPolicyPayload = defaultPolicy(),
+): boolean {
+    return policy.clinical.health_gate.gated_tasks.includes(taskId);
+}
+
+/** Return true when taskId is explicitly kept ungated in the advanced group. */
+export function isUngatedAdvancedTask(
+    taskId: string,
+    policy: ResolvedPolicyPayload = defaultPolicy(),
+): boolean {
+    return policy.clinical.health_gate.ungated_advanced_tasks.includes(taskId);
+}
+
+/**
+ * Parse a persisted localStorage HealthGate value into an integer consent version.
+ * Legacy unversioned `"true"` maps to version `1` so existing acknowledgements stay
+ * valid for v1 while any consent_version bump (>= 2) re-prompts automatically.
+ */
+export function parseStoredHealthGateVersion(raw: string | null | undefined): number {
+    if (raw === "true") return 1;
+    if (typeof raw !== "string") return 0;
+    const trimmed = raw.trim();
+    if (!/^[1-9]\d*$/.test(trimmed)) return 0;
+    const parsed = Number(trimmed);
+    return Number.isSafeInteger(parsed) ? parsed : 0;
+}
+
+/** Normalize persisted desktop bundle-state HealthGate consent version (migrating legacy boolean true -> 1). */
+export function normalizeHealthGateConsentVersion(
+    version: unknown,
+    legacyAcknowledged?: unknown,
+): number {
+    if (typeof version === "number" && Number.isSafeInteger(version) && version >= 0) {
+        return version;
+    }
+    if (version === true || legacyAcknowledged === true) {
+        return 1;
+    }
+    return 0;
+}
+
+/** Whether a stored HealthGate version (or legacy boolean) satisfies the required consent_version. */
+export function isHealthGateAcknowledged(
+    stored: number | boolean | null | undefined,
+    requiredVersion: number = healthGateConsentVersion(),
+): boolean {
+    const version = normalizeHealthGateConsentVersion(stored);
+    return version >= requiredVersion;
+}
+
+/** Resolve a clinical disclaimer through the offline (region, locale) policy cascade. */
+export function clinicalDisclaimer(
+    disclaimerId: string,
+    options: PolicyResolveOptions = {},
+): string {
+    const resolved =
+        options.osLocale === undefined && options.policyRegion === undefined && options.locale === undefined
+            ? defaultPolicy()
+            : resolveDefaultPolicy(options);
+    const text = getOwn(resolved.resolved_disclaimers, disclaimerId);
+    if (text === undefined) {
+        throw new Error(`Unknown clinical disclaimer: ${disclaimerId}`);
+    }
+    return text;
+}
+
+export interface HealthGateResolvedTexts {
+    readonly title: string;
+    readonly body: string;
+    readonly once: string;
+    readonly acknowledge: string;
+}
+
+/** Resolve localized HealthGate copy from central policy locale bundles. */
+export function healthGateTexts(options: PolicyResolveOptions = {}): HealthGateResolvedTexts {
+    const resolved =
+        options.osLocale === undefined && options.policyRegion === undefined && options.locale === undefined
+            ? defaultPolicy()
+            : resolveDefaultPolicy(options);
+    const hg = resolved.clinical.health_gate;
+    return {
+        title: getOwn(resolved.resolved_texts, hg.title_text_key) ?? "",
+        body: getOwn(resolved.resolved_texts, hg.body_text_key) ?? "",
+        once: getOwn(resolved.resolved_texts, hg.once_text_key) ?? "",
+        acknowledge: getOwn(resolved.resolved_texts, hg.acknowledge_text_key) ?? "",
+    };
+}

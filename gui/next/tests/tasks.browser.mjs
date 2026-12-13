@@ -125,7 +125,13 @@ const helenSlug = `helen-mcdonald-${slugFor(helen.id)}`;
 /** A desktop session with Gordon (a CRAM) and Helen (a VCF) by default. */
 async function openDesktop(
   browser,
-  { people = [gordon, helen], savedAcknowledgement, useNamesInLinks, viewport = { width: 1440, height: 900 } } = {}
+  {
+    people = [gordon, helen],
+    savedAcknowledgement,
+    savedConsentVersion,
+    useNamesInLinks,
+    viewport = { width: 1440, height: 900 },
+  } = {}
 ) {
   const page = await browser.newPage({ viewport });
   page.setDefaultTimeout(12_000);
@@ -147,6 +153,7 @@ async function openDesktop(
         network: { consent: "deferred" },
         values: {},
         ...(savedAcknowledgement === undefined ? {} : { healthTasksAcknowledged: savedAcknowledgement }),
+        ...(savedConsentVersion === undefined ? {} : { healthTasksConsentVersion: savedConsentVersion }),
       },
     })
   );
@@ -769,26 +776,39 @@ test(
     await page.goto(`${url}/next/task/personal-report`);
     const heading = main.getByRole("heading", { level: 1, name: "Personal report", exact: true });
     await main.getByRole("heading", { level: 2, name: "Health tasks are for research, not diagnosis" }).waitFor();
+    assert.equal(await main.locator("section.health-gate").getAttribute("data-consent-version"), "1");
     assert.equal(await main.getByRole("region", { name: "Tool actions" }).count(), 0);
     const saved = page.waitForRequest("**/api/state/save");
     await main.getByRole("button", { name: "I understand, show health tasks", exact: true }).click();
     await heading.and(page.locator(":focus")).waitFor();
     settings.resolve();
     await main.getByRole("region", { name: "Tool actions" }).waitFor();
-    assert.equal((await saved).postDataJSON()?.state?.healthTasksAcknowledged, true);
+    const savedState = (await saved).postDataJSON()?.state;
+    assert.equal(savedState?.healthTasksAcknowledged, true);
+    assert.equal(savedState?.healthTasksConsentVersion, 1);
+    assert.equal(await page.evaluate(() => globalThis.localStorage.getItem("wgse-next-health-acknowledged")), "1");
 
     await page.goto(`${url}/next/tasks`);
     await health.getByRole("link", { name: /^Personal report/ }).waitFor();
     await page.goto(`${url}/next/people/${helenSlug}`);
     await main.getByRole("link", { name: "Annotate variants", exact: true }).waitFor();
 
-    // A new launch has a new origin and empty localStorage; the desktop's saved choice still applies.
-    const relaunch = await openDesktop(browser, { savedAcknowledgement: true });
+    // A new launch has a new origin and empty localStorage; the desktop's saved consent_version still applies.
+    const relaunch = await openDesktop(browser, { savedAcknowledgement: true, savedConsentVersion: 1 });
     await relaunch.goto(`${url}/next/tasks`);
     await relaunch
       .getByRole("main")
       .getByRole("region", { name: "Health and medicines (research use)" })
       .getByRole("link", { name: /^Personal report/ })
+      .waitFor();
+
+    // A launch with consent_version 0 (unacknowledged) still shows the gate.
+    const unacknowledged = await openDesktop(browser, { savedAcknowledgement: false, savedConsentVersion: 0 });
+    await unacknowledged.goto(`${url}/next/tasks`);
+    await unacknowledged
+      .getByRole("main")
+      .getByRole("region", { name: "Health and medicines (research use)" })
+      .getByRole("heading", { name: "Health tasks are for research, not diagnosis" })
       .waitFor();
   }
 );

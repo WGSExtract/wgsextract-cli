@@ -18,6 +18,7 @@ export interface BundleStatePatch {
     colorTheme?: string;
     useNamesInLinks?: boolean;
     healthTasksAcknowledged?: boolean;
+    healthTasksConsentVersion?: number;
     webUIFont?: string;
     uiMode?: string;
     /** Saved Run history entries to remove (the Jobs list's Delete). */
@@ -128,6 +129,13 @@ export function parseBundleStatePatch(value: unknown): BundleStatePatch {
             throw invalid("healthTasksAcknowledged must be a boolean");
         }
         patch.healthTasksAcknowledged = record.healthTasksAcknowledged;
+    }
+    if (Object.hasOwn(record, "healthTasksConsentVersion")) {
+        const version = record.healthTasksConsentVersion;
+        if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 0) {
+            throw invalid("healthTasksConsentVersion must be a non-negative integer");
+        }
+        patch.healthTasksConsentVersion = version;
     }
     if (record.configFilePaths != null) {
         patch.configFilePaths = stringMap(record.configFilePaths, "configFilePaths");

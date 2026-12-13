@@ -22,11 +22,14 @@ from wgsextract_cli.core.network_options import NETWORK_MODES
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.storage_options import WORKING_COPY_MODES
 from wgsextract_cli.core.thread_count import parse_thread_count
-from wgsextract_cli.policy import load_default_policy
+from wgsextract_cli.policy import SUPPORTED_REGIONS, load_default_policy
 
 _POLICY = load_default_policy()
 _POLICY_LIMITS = _POLICY.limits
 _POLICY_NETWORK_MODES = _POLICY.network_links.network_modes
+POLICY_REGION_CHOICES: tuple[str, ...] = tuple(
+    code.lower() for code in SUPPORTED_REGIONS
+)
 
 Kind = Literal["bool", "int", "float", "str", "paths", "table", "threads"]
 
@@ -200,6 +203,14 @@ class Settings:
         "Outbound network mode: full keeps existing opt-ins, low also requires "
         "--allow-large-download for bulk transfers, off refuses network access",
         choices=NETWORK_MODES,
+    )
+    policy_region: str | None = setting(
+        None,
+        "Optional offline regional policy overlay for clinical-laboratory wording "
+        "(default, US, EU, GB); unset derives offline from the OS locale tag "
+        "(never GeoIP)",
+        choices=POLICY_REGION_CHOICES,
+        fold_case=True,
     )
     cohort_min_samples: int = setting(
         21,

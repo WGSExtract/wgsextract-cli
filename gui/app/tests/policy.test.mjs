@@ -9,13 +9,23 @@ import { pathToFileURL } from "node:url";
 import {
   BUNDLED_POLICY_SOURCES,
   canonicalPolicyJson,
+  clinicalDisclaimer,
   defaultPolicy,
   detectPolicyRegion,
+  healthGateConsentVersion,
+  healthGateStorageKey,
+  healthGateTexts,
+  isHealthGateAcknowledged,
+  isHealthGatedTask,
+  isUngatedAdvancedTask,
+  normalizeHealthGateConsentVersion,
   normalizePolicyLocale,
+  parseStoredHealthGateVersion,
   resolveDefaultPolicy,
   resolveDefaultPolicyWithDigest,
   resolvePolicy,
 } from "../dist/shared/policy.js";
+import { loadBundleState, saveBundleState } from "../dist/web/src/server/bundle-state.js";
 import { inlineType, systemOpenable } from "../dist/shared/artifact-type.js";
 import { certificationEvidenceUrl } from "../dist/shared/command-certification.js";
 import {
@@ -319,4 +329,80 @@ test("Slice 2 GUI modules read network links, lineage parity, and allowlists fro
     const source = await readFile(path.resolve(rel), "utf8");
     assert.match(source, /import\s*\{[^}]*\bdefaultPolicy\b[^}]*\}\s*from\s*"[^"]*policy\.js"/, `${rel} must import defaultPolicy`);
   }
+});
+
+test("Slice 3 clinical disclaimers resolve across (default, US, EU, GB) and HealthGate consent_version migrates cleanly", async (t) => {
+  const { clinical } = defaultPolicy();
+
+  // Regional confidence disclaimer cascade (Owner-approved #3 & #10).
+  const neutral = clinicalDisclaimer("confidence", { policyRegion: "default", locale: "en" });
+  assert.doesNotMatch(neutral, /CLIA\/CAP/);
+  assert.match(neutral, /accredited clinical laboratory before acting on it\./);
+
+  const us = clinicalDisclaimer("confidence", { policyRegion: "US", locale: "en" });
+  assert.match(us, /CLIA\/CAP-certified/);
+
+  const euEn = clinicalDisclaimer("confidence", { policyRegion: "EU", locale: "en" });
+  assert.match(euEn, /ISO 15189-accredited/);
+  assert.doesNotMatch(euEn, /CLIA\/CAP/);
+
+  const euDe = clinicalDisclaimer("confidence", { osLocale: "de_DE.UTF-8" });
+  assert.match(euDe, /akkreditierten klinischen Labor/);
+  assert.match(euDe, /ISO 15189-accredited/);
+
+  const gb = clinicalDisclaimer("confidence", { policyRegion: "GB", locale: "en" });
+  assert.match(gb, /UKAS \/ ISO 15189-accredited/);
+  assert.doesNotMatch(gb, /CLIA\/CAP/);
+
+  assert.throws(() => clinicalDisclaimer("unknown_disclaimer_id"), /Unknown clinical disclaimer/);
+
+  // HealthGate metadata, task scoping (Owner-approved #2), and localized copy.
+  assert.equal(healthGateConsentVersion(), clinical.health_gate.consent_version);
+  assert.equal(healthGateStorageKey(), clinical.health_gate.storage_key);
+  for (const taskId of ["personal-report", "report-changes", "medicines", "pgs"]) {
+    assert.equal(isHealthGatedTask(taskId), true, `${taskId} must be gated`);
+  }
+  for (const taskId of ["panel-audit", "roh"]) {
+    assert.equal(isHealthGatedTask(taskId), false, `${taskId} must remain ungated`);
+    assert.equal(isUngatedAdvancedTask(taskId), true, `${taskId} must be listed in ungated_advanced_tasks`);
+  }
+  assert.match(healthGateTexts({ locale: "de" }).title, /Gesundheitsaufgaben/);
+
+  // HealthGate consent_version parsing and re-prompt on version bump.
+  assert.equal(parseStoredHealthGateVersion(null), 0);
+  assert.equal(parseStoredHealthGateVersion("false"), 0);
+  assert.equal(parseStoredHealthGateVersion("0"), 0);
+  assert.equal(parseStoredHealthGateVersion("true"), 1);
+  assert.equal(parseStoredHealthGateVersion("1"), 1);
+  assert.equal(parseStoredHealthGateVersion("2"), 2);
+  assert.equal(parseStoredHealthGateVersion("invalid"), 0);
+
+  assert.equal(normalizeHealthGateConsentVersion(undefined, true), 1);
+  assert.equal(normalizeHealthGateConsentVersion(undefined, false), 0);
+  assert.equal(normalizeHealthGateConsentVersion(2, false), 2);
+
+  assert.equal(isHealthGateAcknowledged(0, 1), false);
+  assert.equal(isHealthGateAcknowledged(true, 1), true);
+  assert.equal(isHealthGateAcknowledged(1, 1), true);
+  // Bumping consent_version to 2 invalidates v1 / legacy acknowledgements so users re-confirm.
+  assert.equal(isHealthGateAcknowledged(true, 2), false);
+  assert.equal(isHealthGateAcknowledged(1, 2), false);
+  assert.equal(isHealthGateAcknowledged(2, 2), true);
+
+  // Desktop bundle-state migration & monotonic consent_version persistence.
+  const dir = await mkdtemp(path.join(os.tmpdir(), "wgse-health-gate-state-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(path.join(dir, "state.json"), JSON.stringify({ healthTasksAcknowledged: true }), "utf8");
+  const migrated = await loadBundleState(dir);
+  assert.equal(migrated.healthTasksConsentVersion, 1);
+  assert.equal(migrated.healthTasksAcknowledged, true);
+
+  const upgraded = await saveBundleState({ healthTasksConsentVersion: 2 }, dir);
+  assert.equal(upgraded.healthTasksConsentVersion, 2);
+  assert.equal(upgraded.healthTasksAcknowledged, true);
+
+  // Lower version or false cannot withdraw or downgrade a recorded consent_version.
+  const preserved = await saveBundleState({ healthTasksAcknowledged: false, healthTasksConsentVersion: 0 }, dir);
+  assert.equal(preserved.healthTasksConsentVersion, 2);
+  assert.equal(preserved.healthTasksAcknowledged, true);
 });

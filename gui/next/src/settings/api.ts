@@ -59,6 +59,7 @@ export type DesktopSettings = {
   colorTheme?: Theme;
   useNamesInLinks?: boolean;
   healthTasksAcknowledged?: boolean;
+  healthTasksConsentVersion?: number;
   dismissedJobIDs?: string[];
   network: Network;
 };

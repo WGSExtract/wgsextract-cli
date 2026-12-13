@@ -396,9 +396,12 @@
     try {
       desktopSettings = await desktop<DesktopSettings>("next/settings", {}, scope.signal);
       setSetupLabels(desktopSettings.setupLabels);
-      healthTasks.connect(desktopSettings.healthTasksAcknowledged, () => {
-        if (!remote) persistState({ healthTasksAcknowledged: true });
-      });
+      healthTasks.connect(
+        desktopSettings.healthTasksConsentVersion ?? desktopSettings.healthTasksAcknowledged,
+        (version) => {
+          if (!remote) persistState({ healthTasksAcknowledged: true, healthTasksConsentVersion: version });
+        }
+      );
       jobs.restoreDismissals(desktopSettings.dismissedJobIDs, desktopSettings.bundleGeneration);
       if (initial && !themeChosen && desktopSettings.colorTheme) theme = desktopSettings.colorTheme;
       if (initial && !linkNamesChosen && typeof desktopSettings.useNamesInLinks === "boolean") {
