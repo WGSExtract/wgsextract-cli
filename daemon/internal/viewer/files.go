@@ -1,6 +1,7 @@
 package viewer
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
@@ -112,22 +113,39 @@ func ParseByteRange(header string, size int64, bodyless bool, maxImplicitBytes i
 }
 
 type grantedFile struct {
-	path      string
-	dev       uint64
-	ino       uint64
-	size      int64
-	mtimeNs   int64
-	reference bool
+	path               string
+	dev                uint64
+	ino                uint64
+	size               int64
+	mtimeNs            int64
+	ctimeNs            int64
+	reference          bool
+	rootID             dirIdentity
+	hasRootID          bool
+	approvedOnlineOnly bool
 }
 
 type fileGrant struct {
-	id        string
-	token     string
-	rootKey   string
-	touched   time.Time
-	files     map[string]grantedFile
-	trackPath PathAuthorizer
-	rsidIndex *RsidIndex
+	id              string
+	token           string
+	rootKey         string
+	touched         time.Time
+	files           map[string]grantedFile
+	trackPath       PathAuthorizer
+	rsidIndex       *RsidIndex
+	checkOnlineOnly OnlineOnlyFunc
+}
+
+// GrantOptions configures FileStore.GrantWithOptions.
+type GrantOptions struct {
+	ReferenceFiles     []string
+	Roots              []string
+	RootKey            string
+	TrackFiles         []string
+	RsidIndex          *RsidIndex
+	TrackPath          PathAuthorizer
+	ApprovedOnlineOnly []string
+	CheckOnlineOnly    OnlineOnlyFunc
 }
 
 // GrantResult holds the newly created session ID, viewer header credential, and opaque file URLs.
@@ -164,6 +182,78 @@ func randomBase64URL(numBytes int) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
+func buildExactApprovedSet(paths []string) map[string]struct{} {
+	if len(paths) == 0 {
+		return nil
+	}
+	approved := make(map[string]struct{}, len(paths)*2)
+	for _, p := range paths {
+		if p == "" {
+			continue
+		}
+		approved[p] = struct{}{}
+		cleaned := filepath.Clean(p)
+		approved[cleaned] = struct{}{}
+		if canonical, err := canonicalPathNoRecall(cleaned); err == nil && canonical != "" {
+			approved[canonical] = struct{}{}
+		}
+	}
+	return approved
+}
+
+func isPathApprovedOnlineOnly(approved map[string]struct{}, file string) bool {
+	if len(approved) == 0 {
+		return false
+	}
+	if _, ok := approved[file]; ok {
+		return true
+	}
+	cleaned := filepath.Clean(file)
+	if _, ok := approved[cleaned]; ok {
+		return true
+	}
+	if canonical, err := canonicalPathNoRecall(cleaned); err == nil && canonical != "" {
+		_, ok := approved[canonical]
+		return ok
+	}
+	return false
+}
+
+func mapViewerOpenError(err error, filePath string) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, confined.ErrOnlineOnly) {
+		return &auth.HTTPError{
+			Status:  http.StatusConflict,
+			Message: fmt.Sprintf("Make %s available on this device first.", filepath.Base(filePath)),
+			Code:    "file_online_only",
+		}
+	}
+	if errors.Is(err, confined.ErrFileBusy) {
+		return &auth.HTTPError{
+			Status:  http.StatusConflict,
+			Message: "Viewer file is busy; close writers and retry.",
+			Code:    "file_changed",
+		}
+	}
+	var herr *auth.HTTPError
+	if errors.As(err, &herr) && herr != nil {
+		return herr
+	}
+	var mp *MissingPathError
+	if errors.As(err, &mp) && mp != nil {
+		return mp
+	}
+	if IsMissingViewerPath(err) {
+		return &MissingPathError{Status: http.StatusNotFound, Message: "Viewer file not found."}
+	}
+	if errors.Is(err, confined.ErrNotRegular) {
+		return &auth.HTTPError{Status: http.StatusForbidden, Message: "Viewer paths must be regular files."}
+	}
+	return &auth.HTTPError{Status: http.StatusForbidden, Message: outsideLibrariesMessage}
+}
+
 // Grant validates and pins all reference files (against roots) and track files (against trackPath)
 // and returns opaque /viewer-data/{sessionID}/{fileID} URLs with a session-scoped viewer token.
 func (fs *FileStore) Grant(
@@ -174,24 +264,46 @@ func (fs *FileStore) Grant(
 	rsidIndex *RsidIndex,
 	trackPath PathAuthorizer,
 ) (*GrantResult, error) {
+	return fs.GrantWithOptions(context.Background(), GrantOptions{
+		ReferenceFiles: referenceFiles,
+		Roots:          roots,
+		RootKey:        rootKey,
+		TrackFiles:     trackFiles,
+		RsidIndex:      rsidIndex,
+		TrackPath:      trackPath,
+	})
+}
+
+// GrantWithOptions validates and pins reference and track files with exact-file online-only
+// approvals, pinned reference-directory identity, and strict share mode on Windows.
+func (fs *FileStore) GrantWithOptions(ctx context.Context, opts GrantOptions) (*GrantResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	trackPath := opts.TrackPath
 	if trackPath == nil {
 		trackPath = LocalViewerPath
 	}
+	checkOnlineOnly := opts.CheckOnlineOnly
+	if checkOnlineOnly == nil {
+		checkOnlineOnly = dataless.IsOnlineOnlyPath
+	}
+	approvedSet := buildExactApprovedSet(opts.ApprovedOnlineOnly)
 
 	type pendingFile struct {
 		path      string
 		reference bool
 	}
-	seen := make(map[string]struct{}, len(referenceFiles)+len(trackFiles))
+	seen := make(map[string]struct{}, len(opts.ReferenceFiles)+len(opts.TrackFiles))
 	var grantList []pendingFile
-	for _, f := range referenceFiles {
+	for _, f := range opts.ReferenceFiles {
 		if _, dup := seen[f]; dup {
 			continue
 		}
 		seen[f] = struct{}{}
 		grantList = append(grantList, pendingFile{path: f, reference: true})
 	}
-	for _, f := range trackFiles {
+	for _, f := range opts.TrackFiles {
 		if _, dup := seen[f]; dup {
 			continue
 		}
@@ -211,42 +323,33 @@ func (fs *FileStore) Grant(
 	entries := make(map[string]grantedFile, len(grantList))
 	urls := make(map[string]string, len(grantList))
 	for _, item := range grantList {
-		var canonical string
+		approved := isPathApprovedOnlineOnly(approvedSet, item.path)
+		var vf *verifiedFile
 		if item.reference {
-			canonical, err = GuardedViewerPath(item.path, roots)
+			vf, err = openGuardedViewerFile(ctx, item.path, opts.Roots, true, approved, checkOnlineOnly, nil)
 		} else {
-			canonical, err = trackPath(item.path)
+			vf, err = openLocalViewerFile(ctx, item.path, trackPath, true, approved, checkOnlineOnly)
 		}
 		if err != nil {
-			return nil, err
+			return nil, mapViewerOpenError(err, item.path)
 		}
-		var meta confined.FileMeta
-		err = dataless.WithoutRecall(func() error {
-			f, m, oerr := confined.OpenRegularInDirNoFollow(filepath.Dir(canonical), filepath.Base(canonical), false)
-			if oerr != nil {
-				return oerr
-			}
-			_ = f.Close()
-			meta = m
-			return nil
-		})
-		if err != nil {
-			if IsMissingViewerPath(err) {
-				return nil, &MissingPathError{Status: http.StatusNotFound, Message: "Viewer file not found."}
-			}
-			return nil, &auth.HTTPError{Status: http.StatusForbidden, Message: outsideLibrariesMessage}
-		}
+		_ = vf.Close()
+
 		fileID, rerr := randomBase64URL(24)
 		if rerr != nil {
 			return nil, rerr
 		}
 		entries[fileID] = grantedFile{
-			path:      item.path,
-			dev:       meta.Dev,
-			ino:       meta.Ino,
-			size:      meta.Size,
-			mtimeNs:   meta.MtimeNs,
-			reference: item.reference,
+			path:               item.path,
+			dev:                vf.meta.Dev,
+			ino:                vf.meta.Ino,
+			size:               vf.meta.Size,
+			mtimeNs:            vf.meta.MtimeNs,
+			ctimeNs:            vf.meta.CtimeNs,
+			reference:          item.reference,
+			rootID:             vf.rootID,
+			hasRootID:          vf.hasRootID,
+			approvedOnlineOnly: approved,
 		}
 		urls[item.path] = "/viewer-data/" + id + "/" + fileID
 	}
@@ -260,13 +363,14 @@ func (fs *FileStore) Grant(
 		delete(fs.sessions, oldest)
 	}
 	fs.sessions[id] = &fileGrant{
-		id:        id,
-		token:     token,
-		rootKey:   rootKey,
-		touched:   fs.now(),
-		files:     entries,
-		trackPath: trackPath,
-		rsidIndex: rsidIndex,
+		id:              id,
+		token:           token,
+		rootKey:         opts.RootKey,
+		touched:         fs.now(),
+		files:           entries,
+		trackPath:       trackPath,
+		rsidIndex:       opts.RsidIndex,
+		checkOnlineOnly: checkOnlineOnly,
 	}
 	fs.order = append(fs.order, id)
 
@@ -275,6 +379,35 @@ func (fs *FileStore) Grant(
 		Headers: map[string]string{strings.ToLower(TokenHeader): token},
 		URLs:    urls,
 	}, nil
+}
+
+// PrecheckRequest validates the viewer session path, viewer token, and HTTP method purely in memory
+// so unauthenticated requests never trigger settings file reads on disk.
+func (fs *FileStore) PrecheckRequest(r *http.Request, pathname string) *auth.HTTPError {
+	m := localDataPathRe.FindStringSubmatch(pathname)
+	if m == nil {
+		return &auth.HTTPError{Status: http.StatusUnauthorized, Message: "Missing or expired viewer file grant."}
+	}
+	sessionID, fileID := m[1], m[2]
+	supplied := singleHeaderValue(r.Header, TokenHeader)
+
+	fs.mu.Lock()
+	fs.expireLocked()
+	grant := fs.sessions[sessionID]
+	valid := false
+	if grant != nil {
+		_, fileOK := grant.files[fileID]
+		valid = fileOK && auth.ValidAPIToken(supplied, grant.token)
+	}
+	fs.mu.Unlock()
+
+	if !valid {
+		return &auth.HTTPError{Status: http.StatusUnauthorized, Message: "Missing or expired viewer file grant."}
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return &auth.HTTPError{Status: http.StatusMethodNotAllowed, Message: "Viewer files are read-only."}
+	}
+	return nil
 }
 
 // RsidIndexFor returns the active session's verified rsID index if rootKey matches.
@@ -338,15 +471,17 @@ func (fs *FileStore) Serve(w http.ResponseWriter, r *http.Request, pathname stri
 	fs.expireLocked()
 	grant := fs.sessions[sessionID]
 	var (
-		file      grantedFile
-		fileOK    bool
-		trackPath PathAuthorizer
-		tokenOK   bool
-		keyOK     bool
+		file            grantedFile
+		fileOK          bool
+		trackPath       PathAuthorizer
+		checkOnlineOnly OnlineOnlyFunc
+		tokenOK         bool
+		keyOK           bool
 	)
 	if grant != nil {
 		file, fileOK = grant.files[fileID]
 		trackPath = grant.trackPath
+		checkOnlineOnly = grant.checkOnlineOnly
 		tokenOK = auth.ValidAPIToken(supplied, grant.token)
 		keyOK = grant.rootKey == rootKey
 		if fileOK && tokenOK && keyOK {
@@ -363,28 +498,28 @@ func (fs *FileStore) Serve(w http.ResponseWriter, r *http.Request, pathname stri
 	}
 
 	var (
-		canonical string
-		err       error
+		vf  *verifiedFile
+		err error
 	)
 	if file.reference {
-		canonical, err = GuardedViewerPath(file.path, roots)
+		var expectedRoot *dirIdentity
+		if file.hasRootID {
+			idCopy := file.rootID
+			expectedRoot = &idCopy
+		}
+		vf, err = openGuardedViewerFile(r.Context(), file.path, roots, true, file.approvedOnlineOnly, checkOnlineOnly, expectedRoot)
 	} else {
-		canonical, err = trackPath(file.path)
+		vf, err = openLocalViewerFile(r.Context(), file.path, trackPath, true, file.approvedOnlineOnly, checkOnlineOnly)
 	}
 	if err != nil {
-		return toHTTPError(err)
+		return toHTTPError(mapViewerOpenError(err, file.path))
 	}
+	defer vf.Close()
 
-	handle, meta, oerr := confined.OpenRegularInDirNoFollow(filepath.Dir(canonical), filepath.Base(canonical), false)
-	if oerr != nil {
-		if IsMissingViewerPath(oerr) {
-			return &auth.HTTPError{Status: http.StatusNotFound, Message: "Viewer file not found."}
-		}
-		return &auth.HTTPError{Status: http.StatusForbidden, Message: outsideLibrariesMessage}
-	}
-	defer handle.Close()
-
-	if !meta.IsRegular || meta.Dev != file.dev || meta.Ino != file.ino || meta.Size != file.size || meta.MtimeNs != file.mtimeNs {
+	handle := vf.file
+	meta := vf.meta
+	if !meta.IsRegular || meta.Dev != file.dev || meta.Ino != file.ino ||
+		meta.Size != file.size || meta.MtimeNs != file.mtimeNs || meta.CtimeNs != file.ctimeNs {
 		return &auth.HTTPError{Status: http.StatusConflict, Message: "Viewer file changed. Open it again."}
 	}
 
@@ -443,7 +578,36 @@ func (fs *FileStore) Serve(w http.ResponseWriter, r *http.Request, pathname stri
 		if remaining < chunkLen {
 			chunkLen = remaining
 		}
-		n, rerr := handle.Read(buf[:chunkLen])
+		var (
+			n       int
+			rerr    error
+			changed bool
+			online  bool
+		)
+		readWork := func() error {
+			n, rerr = handle.Read(buf[:chunkLen])
+			if n > 0 {
+				curMeta, merr := confined.FileHandleMeta(handle)
+				if merr != nil || !curMeta.IsRegular ||
+					curMeta.Dev != file.dev || curMeta.Ino != file.ino ||
+					curMeta.Size != file.size || curMeta.MtimeNs != file.mtimeNs ||
+					curMeta.CtimeNs != file.ctimeNs {
+					changed = true
+				} else if !file.approvedOnlineOnly && curMeta.IsOnlineOnly {
+					online = true
+				}
+			}
+			return nil
+		}
+		var policyErr error
+		if file.approvedOnlineOnly {
+			policyErr = dataless.WithMaterialization(readWork)
+		} else {
+			policyErr = dataless.WithoutRecall(readWork)
+		}
+		if policyErr != nil || changed || online {
+			panic(http.ErrAbortHandler)
+		}
 		if n > 0 {
 			totalRead += int64(n)
 			remaining -= int64(n)

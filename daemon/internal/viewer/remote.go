@@ -185,6 +185,27 @@ func (rc *RemoteConnection) Import(file string, generation uint64) (RemoteStatus
 	if err != nil {
 		return RemoteStatus{}, &auth.HTTPError{Status: http.StatusBadRequest, Message: "remoteConfigurationInvalid"}
 	}
+	return rc.persistImportedAddressLocked(addr, generation)
+}
+
+// ImportFromRoot reads relSlash relative to a verified browse root directory without following
+// any symlinks or reparse points along rootDir or relSlash, then validates and persists the
+// remote viewer configuration if generation is still current.
+func (rc *RemoteConnection) ImportFromRoot(rootDir, relSlash string, generation uint64) (RemoteStatus, *auth.HTTPError) {
+	rc.opMu.Lock()
+	defer rc.opMu.Unlock()
+
+	if !rc.isGenerationCurrent(generation) {
+		return RemoteStatus{}, &auth.HTTPError{Status: http.StatusConflict, Message: "remoteConnectionChanged"}
+	}
+	addr, herr := readRemoteConnectionFileInRoot(rootDir, relSlash)
+	if herr != nil {
+		return RemoteStatus{}, herr
+	}
+	return rc.persistImportedAddressLocked(addr, generation)
+}
+
+func (rc *RemoteConnection) persistImportedAddressLocked(addr remoteConfigTOML, generation uint64) (RemoteStatus, *auth.HTTPError) {
 	if !rc.isGenerationCurrent(generation) {
 		return RemoteStatus{}, &auth.HTTPError{Status: http.StatusConflict, Message: "remoteConnectionChanged"}
 	}
@@ -238,8 +259,9 @@ func (rc *RemoteConnection) Import(file string, generation uint64) (RemoteStatus
 	return RemoteStatus{ID: id, Destination: addr.URL}, nil
 }
 
-// Forget immediately invalidates the active connection and removes the persisted config file.
-func (rc *RemoteConnection) Forget() {
+// Forget immediately invalidates the active connection in memory and removes the persisted
+// config file. Returns an error if removing the file fails for any reason other than ENOENT.
+func (rc *RemoteConnection) Forget() *auth.HTTPError {
 	rc.stateMu.Lock()
 	rc.generation++
 	clear(rc.imports)
@@ -248,8 +270,12 @@ func (rc *RemoteConnection) Forget() {
 	rc.stateMu.Unlock()
 
 	rc.opMu.Lock()
-	_ = os.Remove(rc.configFile)
+	err := os.Remove(rc.configFile)
 	rc.opMu.Unlock()
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not remove remote viewer configuration."}
+	}
+	return nil
 }
 
 // Require verifies that id matches the active connection and returns its URL and bearer token.
@@ -273,6 +299,81 @@ func (rc *RemoteConnection) isGenerationCurrent(gen uint64) bool {
 	return rc.generation == gen
 }
 
+func readRemoteConnectionFileInRoot(rootDir, relSlash string) (remoteConfigTOML, *auth.HTTPError) {
+	var raw []byte
+	var openErr error
+	scopeErr := dataless.WithoutRecall(func() error {
+		preMeta, serr := confined.StatInDirNoFollow(rootDir, relSlash)
+		if serr != nil {
+			openErr = serr
+			return nil
+		}
+		if preMeta.IsSymlink {
+			openErr = confined.ErrSymlink
+			return nil
+		}
+		if !preMeta.IsRegular {
+			openErr = confined.ErrNotRegular
+			return nil
+		}
+		if preMeta.IsOnlineOnly {
+			openErr = confined.ErrOnlineOnly
+			return nil
+		}
+		if preMeta.Size > maxRemoteConfigSize {
+			openErr = confined.ErrTooLarge
+			return nil
+		}
+		f, meta, oerr := confined.OpenRegularInDirNoFollow(rootDir, relSlash, false)
+		if oerr != nil {
+			openErr = oerr
+			return nil
+		}
+		defer f.Close()
+		if !meta.IsRegular {
+			openErr = confined.ErrNotRegular
+			return nil
+		}
+		if meta.IsOnlineOnly {
+			openErr = confined.ErrOnlineOnly
+			return nil
+		}
+		if meta.Size > maxRemoteConfigSize {
+			openErr = confined.ErrTooLarge
+			return nil
+		}
+		buf, rerr := io.ReadAll(io.LimitReader(f, maxRemoteConfigSize+1))
+		if rerr != nil {
+			openErr = rerr
+			return nil
+		}
+		if int64(len(buf)) > maxRemoteConfigSize {
+			openErr = confined.ErrTooLarge
+			return nil
+		}
+		raw = buf
+		return nil
+	})
+	if scopeErr != nil {
+		return remoteConfigTOML{}, &auth.HTTPError{Status: http.StatusForbidden, Message: "This selection is not available in the allowed folders."}
+	}
+	if openErr != nil {
+		switch {
+		case errors.Is(openErr, confined.ErrSymlink), errors.Is(openErr, confined.ErrOutsideRoot),
+			errors.Is(openErr, confined.ErrNotRegular), errors.Is(openErr, confined.ErrOnlineOnly),
+			IsMissingViewerPath(openErr):
+			return remoteConfigTOML{}, &auth.HTTPError{Status: http.StatusForbidden, Message: "This selection is not available in the allowed folders."}
+		default:
+			return remoteConfigTOML{}, &auth.HTTPError{Status: http.StatusBadRequest, Message: "remoteConfigurationInvalid"}
+		}
+	}
+	parsed, err := parseRemoteConnectionTOML(raw)
+	if err != nil {
+		return remoteConfigTOML{}, &auth.HTTPError{Status: http.StatusBadRequest, Message: "remoteConfigurationInvalid"}
+	}
+	return parsed, nil
+}
+
 func readRemoteConnectionFile(file string) (remoteConfigTOML, error) {
 	var raw []byte
 	err := dataless.WithoutRecall(func() error {
@@ -291,6 +392,13 @@ func readRemoteConnectionFile(file string) (remoteConfigTOML, error) {
 			return derr
 		}
 		defer dirFD.Close()
+		preMeta, serr := confined.StatChildNoFollow(dirFD, base)
+		if serr != nil {
+			return serr
+		}
+		if preMeta.IsSymlink || !preMeta.IsRegular || preMeta.IsOnlineOnly || preMeta.Size > maxRemoteConfigSize {
+			return errors.New("remoteConfigurationInvalid")
+		}
 		f, oerr := confined.OpenChildFileNoFollow(dirFD, base, false)
 		if oerr != nil {
 			return oerr
@@ -300,7 +408,7 @@ func readRemoteConnectionFile(file string) (remoteConfigTOML, error) {
 		if merr != nil {
 			return merr
 		}
-		if !meta.IsRegular || meta.Size > maxRemoteConfigSize {
+		if !meta.IsRegular || meta.IsOnlineOnly || meta.Size > maxRemoteConfigSize {
 			return errors.New("remoteConfigurationInvalid")
 		}
 		buf, rerr := io.ReadAll(io.LimitReader(f, maxRemoteConfigSize+1))
@@ -316,7 +424,10 @@ func readRemoteConnectionFile(file string) (remoteConfigTOML, error) {
 	if err != nil {
 		return remoteConfigTOML{}, err
 	}
+	return parseRemoteConnectionTOML(raw)
+}
 
+func parseRemoteConnectionTOML(raw []byte) (remoteConfigTOML, error) {
 	var parsed remoteConfigTOML
 	if err := toml.Unmarshal(raw, &parsed); err != nil {
 		return remoteConfigTOML{}, errors.New("remoteConfigurationInvalid")
@@ -360,19 +471,25 @@ type remoteGrant struct {
 	cancel       context.CancelFunc
 }
 
+type pendingRemoteOpen struct {
+	cancel      context.CancelFunc
+	invalidated bool
+}
+
 // RemoteViewer proxies loopback-only, revocable byte-range capabilities to one operator-selected CLI server.
 // Matches RemoteViewer in gui/app/web/src/server/remote-viewer.ts.
 type RemoteViewer struct {
 	Connection *RemoteConnection
 
-	client    *http.Client
-	transport *http.Transport
-	now       func() time.Time
+	client            *http.Client
+	transport         *http.Transport
+	now               func() time.Time
+	beforePublishHook func()
 
 	mu           sync.Mutex
 	grantOrder   []string
 	grants       map[string]*remoteGrant
-	pending      map[string]context.CancelFunc
+	pending      map[string]*pendingRemoteOpen
 	revokedOrder []string
 	revoked      map[string]struct{}
 }
@@ -402,7 +519,7 @@ func NewRemoteViewer(connection *RemoteConnection) *RemoteViewer {
 		transport:  transport,
 		now:        time.Now,
 		grants:     make(map[string]*remoteGrant),
-		pending:    make(map[string]context.CancelFunc),
+		pending:    make(map[string]*pendingRemoteOpen),
 		revoked:    make(map[string]struct{}),
 	}
 }
@@ -433,8 +550,9 @@ func (rv *RemoteViewer) Revoke(id string) {
 			delete(rv.revoked, oldest)
 		}
 	}
-	if c, ok := rv.pending[id]; ok {
-		cancels = append(cancels, c)
+	if p, ok := rv.pending[id]; ok {
+		p.invalidated = true
+		cancels = append(cancels, p.cancel)
 	}
 	kept := rv.grantOrder[:0]
 	for _, gid := range rv.grantOrder {
@@ -463,8 +581,9 @@ func (rv *RemoteViewer) RevokeAll() {
 
 	rv.mu.Lock()
 	var cancels []context.CancelFunc
-	for _, c := range rv.pending {
-		cancels = append(cancels, c)
+	for _, p := range rv.pending {
+		p.invalidated = true
+		cancels = append(cancels, p.cancel)
 	}
 	for _, gid := range rv.grantOrder {
 		if g, ok := rv.grants[gid]; ok {
@@ -514,21 +633,25 @@ func (rv *RemoteViewer) Open(
 		return nil, &auth.HTTPError{Status: http.StatusBadRequest, Message: "remoteUnavailable"}
 	}
 	openCtx, openCancel := context.WithCancel(ctx)
-	rv.pending[owner] = openCancel
+	pendingEntry := &pendingRemoteOpen{cancel: openCancel}
+	rv.pending[owner] = pendingEntry
 	rv.mu.Unlock()
 
 	defer func() {
 		openCancel()
 		rv.mu.Lock()
-		delete(rv.pending, owner)
+		if rv.pending[owner] == pendingEntry {
+			delete(rv.pending, owner)
+		}
 		rv.mu.Unlock()
 	}()
 
-	return rv.createSession(openCtx, owner, connectionID, input, index, fasta, locus)
+	return rv.createSession(openCtx, pendingEntry, owner, connectionID, input, index, fasta, locus)
 }
 
 func (rv *RemoteViewer) createSession(
 	ctx context.Context,
+	pendingEntry *pendingRemoteOpen,
 	owner, connectionID, input, index, fasta, locus string,
 ) (*Session, *auth.HTTPError) {
 	position, err := LocalViewerLocus(locus)
@@ -655,10 +778,14 @@ func (rv *RemoteViewer) createSession(
 	if ctx.Err() != nil {
 		return nil, &auth.HTTPError{Status: http.StatusUnauthorized, Message: "remoteGrantExpired"}
 	}
+	if rv.beforePublishHook != nil {
+		rv.beforePublishHook()
+	}
 
 	grantCtx, grantCancel := context.WithCancel(context.Background())
 	rv.mu.Lock()
-	if _, isRevoked := rv.revoked[owner]; isRevoked {
+	_, isRevoked := rv.revoked[owner]
+	if isRevoked || pendingEntry == nil || pendingEntry.invalidated || rv.pending[owner] != pendingEntry || ctx.Err() != nil {
 		rv.mu.Unlock()
 		grantCancel()
 		return nil, &auth.HTTPError{Status: http.StatusUnauthorized, Message: "remoteGrantExpired"}

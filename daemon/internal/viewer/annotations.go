@@ -77,17 +77,19 @@ func listDirNames(dir string) ([]string, error) {
 	return names, nil
 }
 
-func existingTabixIndex(file string) (string, error) {
+func openGuardedTabixIndex(ctx context.Context, file, referenceRoot string, checkOnlineOnly OnlineOnlyFunc) (*verifiedFile, error) {
 	for _, candidate := range []string{file + ".tbi", file + ".csi"} {
-		st, err := os.Stat(candidate)
-		if err == nil && st.Mode().IsRegular() {
-			return candidate, nil
+		vf, err := openGuardedViewerFile(ctx, candidate, []string{referenceRoot}, false, false, checkOnlineOnly, nil)
+		if err == nil {
+			return vf, nil
 		}
-		if err != nil && !IsMissingViewerPath(err) {
-			return "", err
+		if IsMissingViewerPath(err) {
+			continue
 		}
+		// Non-missing refusal (e.g. online-only, symlink outside root) skips this candidate.
+		return nil, nil
 	}
-	return "", nil
+	return nil, nil
 }
 
 // InstalledAnnotations auto-discovers installed, indexed, build-matched annotation tracks
@@ -97,6 +99,13 @@ func InstalledAnnotations(ctx context.Context, fasta, referenceRoot string, chec
 	metadata, err := ReferenceMetadata(fasta)
 	if err != nil || metadata == nil {
 		return nil, err
+	}
+	return installedAnnotationsWithMetadata(ctx, metadata, referenceRoot, checkOnlineOnly)
+}
+
+func installedAnnotationsWithMetadata(ctx context.Context, metadata *RefMetadata, referenceRoot string, checkOnlineOnly OnlineOnlyFunc) ([]Track, error) {
+	if metadata == nil {
+		return nil, nil
 	}
 	build := annotationBuild(metadata.Reference, metadata.Build)
 	tokens := annotationBuildTokens[build]
@@ -141,43 +150,41 @@ func InstalledAnnotations(ctx context.Context, fasta, referenceRoot string, chec
 					continue
 				}
 				file := filepath.Join(listing.dir, entry)
-				canonical, gerr := GuardedViewerPath(file, []string{referenceRoot})
+				dataVF, gerr := openGuardedViewerFile(ctx, file, []string{referenceRoot}, false, false, checkOnlineOnly, nil)
 				if gerr != nil {
 					continue
 				}
-				if checkOnlineOnly != nil {
-					online, oerr := checkOnlineOnly(ctx, canonical)
-					if oerr != nil || online {
-						continue
-					}
-				}
-				var index string
+				var indexVF *verifiedFile
 				if spec.format != "bigwig" {
-					idx, ierr := existingTabixIndex(file)
-					if ierr != nil || idx == "" {
+					ivf, ierr := openGuardedTabixIndex(ctx, file, referenceRoot, checkOnlineOnly)
+					if ierr != nil || ivf == nil {
+						_ = dataVF.Close()
 						continue
 					}
-					canonicalIdx, gierr := GuardedViewerPath(idx, []string{referenceRoot})
-					if gierr != nil {
-						continue
-					}
-					if checkOnlineOnly != nil {
-						online, oerr := checkOnlineOnly(ctx, canonicalIdx)
-						if oerr != nil || online {
-							continue
-						}
-					}
-					index = idx
+					indexVF = ivf
 				}
-				if !ValidateReferenceAnnotation(file, spec.format, index, metadata.Reference) {
+				var idxFile *os.File
+				var idxSize int64
+				var idxCanonical string
+				if indexVF != nil {
+					idxFile = indexVF.file
+					idxSize = indexVF.meta.Size
+					idxCanonical = indexVF.canonical
+				}
+				valid := ValidateReferenceAnnotationHandles(dataVF.file, dataVF.meta.Size, spec.format, idxFile, idxSize, metadata.Reference)
+				_ = dataVF.Close()
+				if indexVF != nil {
+					_ = indexVF.Close()
+				}
+				if !valid {
 					continue
 				}
 				found = &Track{
 					Name:     spec.name,
 					Type:     spec.trkType,
 					Format:   spec.format,
-					URL:      file,
-					IndexURL: index,
+					URL:      dataVF.canonical,
+					IndexURL: idxCanonical,
 					Indexed:  true,
 				}
 				break

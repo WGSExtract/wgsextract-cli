@@ -3,13 +3,14 @@ package viewer
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
-	"strings"
+	"os"
 
-	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 )
 
 const tabixMetadataLimit int64 = 32 << 20 // 32 MiB
@@ -44,22 +45,47 @@ func matchesTabixPreset(aux []byte, preset TabixPreset) bool {
 // TabixContigs walks and fully validates a bounded TBI or CSI index against dataSize and preset,
 // returning the indexed sequence names. Matches tabixContigs in viewer-tabix-metadata.ts.
 func TabixContigs(file string, dataSize int64, preset TabixPreset) ([]string, error) {
-	if preset == "" {
-		preset = TabixPresetBed
-	}
-	handle, info, err := confined.OpenRegularReadOnlyNonBlocking(file)
+	vf, err := openLocalViewerFile(context.Background(), file, nil, false, false, nil)
 	if err != nil {
 		return nil, err
 	}
-	defer handle.Close()
+	defer vf.Close()
+	return TabixContigsFromFile(vf.file, vf.meta.Size, dataSize, preset)
+}
 
-	size := info.Size()
-	if size > tabixMetadataLimit {
+// TabixContigsFromFile validates a TBI or CSI index directly from an already-verified regular file handle.
+func TabixContigsFromFile(handle *os.File, size, dataSize int64, preset TabixPreset) ([]string, error) {
+	if preset == "" {
+		preset = TabixPresetBed
+	}
+	if handle == nil || size < 0 || size > tabixMetadataLimit {
 		return nil, errors.New("oversized tabix metadata")
 	}
-	data := make([]byte, size)
-	if _, err := io.ReadFull(handle, data); err != nil {
-		return nil, errors.New("truncated tabix metadata")
+
+	var data []byte
+	var readErr error
+	scopeErr := dataless.WithoutRecall(func() error {
+		if _, err := handle.Seek(0, io.SeekStart); err != nil {
+			readErr = err
+			return nil
+		}
+		buf, rerr := io.ReadAll(io.LimitReader(handle, tabixMetadataLimit+1))
+		if rerr != nil {
+			readErr = errors.New("truncated tabix metadata")
+			return nil
+		}
+		if int64(len(buf)) > tabixMetadataLimit {
+			readErr = errors.New("oversized tabix metadata")
+			return nil
+		}
+		data = buf
+		return nil
+	})
+	if scopeErr != nil {
+		return nil, scopeErr
+	}
+	if readErr != nil {
+		return nil, readErr
 	}
 	if len(data) >= 2 && data[0] == 0x1f && data[1] == 0x8b {
 		gz, err := gzip.NewReader(bytes.NewReader(data))
@@ -172,7 +198,6 @@ func TabixContigs(file string, dataSize int64, preset TabixPreset) ([]string, er
 	if namesLen < 1 || 28+namesLen != len(aux) || aux[len(aux)-1] != 0 {
 		return nil, errors.New("invalid tabix names")
 	}
-	names := strings.Split(string(aux[28:len(aux)-1]), "\x00")
 	if csi {
 		references, err = readInt32()
 		if err != nil {
@@ -183,14 +208,47 @@ func TabixContigs(file string, dataSize int64, preset TabixPreset) ([]string, er
 	if csi {
 		minRefBytes = 4
 	}
-	nameSet := make(map[string]struct{}, len(names))
-	for _, n := range names {
-		if n == "" {
+	// Validate the declared reference count against both the remaining index structure
+	// and the minimum 2 bytes per non-empty NUL-terminated name before allocating.
+	if references <= 0 || references > (len(data)-offset)/minRefBytes || references > namesLen/2 {
+		return nil, errors.New("invalid tabix references")
+	}
+
+	initCap := references
+	if initCap > 4096 {
+		initCap = 4096
+	}
+	names := make([]string, 0, initCap)
+	nameSet := make(map[string]struct{}, initCap)
+	rem := aux[28 : len(aux)-1]
+	for {
+		if len(names) >= references {
 			return nil, errors.New("invalid tabix references")
 		}
-		nameSet[n] = struct{}{}
+		idx := bytes.IndexByte(rem, 0)
+		var rawName []byte
+		var last bool
+		if idx < 0 {
+			rawName = rem
+			last = true
+		} else {
+			rawName = rem[:idx]
+			rem = rem[idx+1:]
+		}
+		if len(rawName) == 0 {
+			return nil, errors.New("invalid tabix references")
+		}
+		name := string(rawName)
+		if _, dup := nameSet[name]; dup {
+			return nil, errors.New("invalid tabix references")
+		}
+		nameSet[name] = struct{}{}
+		names = append(names, name)
+		if last {
+			break
+		}
 	}
-	if references != len(names) || references == 0 || len(nameSet) != len(names) || references > (len(data)-offset)/minRefBytes {
+	if len(names) != references {
 		return nil, errors.New("invalid tabix references")
 	}
 
@@ -204,7 +262,11 @@ func TabixContigs(file string, dataSize int64, preset TabixPreset) ([]string, er
 		if err != nil {
 			return nil, err
 		}
-		seen := make(map[uint64]struct{}, bins)
+		binCap := bins
+		if binCap > 4096 {
+			binCap = 4096
+		}
+		seen := make(map[uint64]struct{}, binCap)
 		for i := 0; i < bins; i++ {
 			binBytes, err := take(4)
 			if err != nil {

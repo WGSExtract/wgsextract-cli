@@ -2,11 +2,13 @@ package viewer
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 )
 
 var (
@@ -28,18 +30,29 @@ func SupplementalTracks(
 	if len(paths) == 0 {
 		return nil, nil
 	}
-	rawFAI, err := os.ReadFile(fasta + ".fai")
+	metadata, err := ReferenceMetadata(fasta)
 	if err != nil {
 		return nil, err
 	}
-	reference := make(map[string]int64)
-	for _, line := range strings.Split(strings.ReplaceAll(strings.TrimSpace(string(rawFAI)), "\r\n", "\n"), "\n") {
-		cols := strings.Split(line, "\t")
-		if len(cols) >= 2 {
-			if n, perr := strconv.ParseInt(cols[1], 10, 64); perr == nil {
-				reference[cols[0]] = n
-			}
-		}
+	var reference map[string]int64
+	if metadata != nil {
+		reference = metadata.Reference
+	}
+	return supplementalTracksWithReference(ctx, paths, reference, expandPath, checkOnlineOnly)
+}
+
+func supplementalTracksWithReference(
+	ctx context.Context,
+	paths []string,
+	reference map[string]int64,
+	expandPath func(string) string,
+	checkOnlineOnly OnlineOnlyFunc,
+) ([]Track, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	if reference == nil {
+		reference = map[string]int64{}
 	}
 
 	tracks := make([]Track, 0, len(paths))
@@ -49,19 +62,17 @@ func SupplementalTracks(
 			file = expandPath(requested)
 		}
 		name := filepath.Base(file)
-		canonical, err := LocalViewerPath(file)
+		dataVF, err := openLocalViewerFile(ctx, file, nil, false, false, checkOnlineOnly)
 		if err != nil {
+			if errors.Is(err, confined.ErrOnlineOnly) {
+				return nil, &FileError{Code: "trackOnlineOnly", FileName: name}
+			}
 			if IsMissingViewerPath(err) {
 				return nil, &FileError{Code: "trackMissing", FileName: name}
 			}
 			return nil, err
 		}
-		if checkOnlineOnly != nil {
-			online, oerr := checkOnlineOnly(ctx, canonical)
-			if oerr != nil || online {
-				return nil, &FileError{Code: "trackOnlineOnly", FileName: name}
-			}
-		}
+
 		lower := strings.ToLower(name)
 		var format string
 		switch {
@@ -72,44 +83,56 @@ func SupplementalTracks(
 		case bedGraphExtRe.MatchString(lower):
 			format = "bedgraph"
 		default:
+			_ = dataVF.Close()
 			if compressedExtRe.MatchString(lower) {
 				return nil, &FileError{Code: "trackCompression", FileName: name}
 			}
 			return nil, &FileError{Code: "trackUnsupported", FileName: name}
 		}
 
-		var index string
+		var indexVF *verifiedFile
 		if strings.HasSuffix(lower, ".gz") {
 			for _, candidate := range []string{file + ".tbi", file + ".csi"} {
-				st, serr := os.Stat(candidate)
-				if serr == nil && st.Mode().IsRegular() {
-					index = candidate
+				ivf, ierr := openLocalViewerFile(ctx, candidate, nil, false, false, checkOnlineOnly)
+				if ierr == nil {
+					indexVF = ivf
 					break
 				}
-				if serr != nil && !IsMissingViewerPath(serr) {
-					return nil, serr
+				if errors.Is(ierr, confined.ErrOnlineOnly) {
+					_ = dataVF.Close()
+					return nil, &FileError{Code: "trackOnlineOnly", FileName: filepath.Base(candidate)}
 				}
-			}
-			if index == "" {
-				return nil, &FileError{Code: "trackIndexMissing", FileName: name}
-			}
-			canonicalIndex, ierr := LocalViewerPath(index)
-			if ierr != nil {
+				if IsMissingViewerPath(ierr) {
+					continue
+				}
+				_ = dataVF.Close()
 				return nil, ierr
 			}
-			if checkOnlineOnly != nil {
-				online, oerr := checkOnlineOnly(ctx, canonicalIndex)
-				if oerr != nil || online {
-					return nil, &FileError{Code: "trackOnlineOnly", FileName: filepath.Base(index)}
-				}
+			if indexVF == nil {
+				_ = dataVF.Close()
+				return nil, &FileError{Code: "trackIndexMissing", FileName: name}
 			}
 		}
 
-		if err := ValidateViewerTrack(file, format, index, reference); err != nil {
-			if fe, ok := err.(*FileError); ok {
+		var idxFile *os.File
+		var idxSize int64
+		var idxCanonical string
+		if indexVF != nil {
+			idxFile = indexVF.file
+			idxSize = indexVF.meta.Size
+			idxCanonical = indexVF.canonical
+		}
+		verr := ValidateViewerTrackHandles(dataVF.file, dataVF.meta.Size, format, idxFile, idxSize, reference)
+		_ = dataVF.Close()
+		if indexVF != nil {
+			_ = indexVF.Close()
+		}
+		if verr != nil {
+			var fe *FileError
+			if errors.As(verr, &fe) {
 				return nil, &FileError{Code: fe.Code, FileName: name}
 			}
-			return nil, err
+			return nil, verr
 		}
 
 		trackType := "wig"
@@ -120,11 +143,11 @@ func SupplementalTracks(
 			Name:     EscapeTrackName(name),
 			Type:     trackType,
 			Format:   format,
-			URL:      file,
-			IndexURL: index,
-			Indexed:  index != "" || format == "bigwig",
+			URL:      dataVF.canonical,
+			IndexURL: idxCanonical,
+			Indexed:  idxCanonical != "" || format == "bigwig",
 		}
-		if format == "bedgraph" && index != "" {
+		if format == "bedgraph" && idxCanonical != "" {
 			refCopy := make(map[string]int64, len(reference))
 			for k, v := range reference {
 				refCopy[k] = v

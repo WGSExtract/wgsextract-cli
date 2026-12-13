@@ -2,6 +2,7 @@ package viewer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 )
 
 const (
@@ -76,6 +78,14 @@ func CytobandChromosomeLengths(build string) map[string]int64 {
 // InstalledCytobands reads and validates the installed offline cytoband ideogram TSV.
 // Matches installedViewerCytobands in gui/app/web/src/server/viewer-cytobands.ts.
 func InstalledCytobands(ctx context.Context, fasta, referenceRoot string, checkOnlineOnly OnlineOnlyFunc) (*Cytobands, error) {
+	metadata, err := ReferenceMetadata(fasta)
+	if err != nil {
+		return nil, err
+	}
+	return installedCytobandsWithMetadata(ctx, metadata, referenceRoot, checkOnlineOnly)
+}
+
+func installedCytobandsWithMetadata(ctx context.Context, metadata *RefMetadata, referenceRoot string, checkOnlineOnly OnlineOnlyFunc) (*Cytobands, error) {
 	fileName := "cytobands"
 	installCmd := func(build string) string {
 		return fmt.Sprintf("wgsextract ref cytobands --build %s --ref %s --download", build, ShellQuote(referenceRoot))
@@ -88,10 +98,6 @@ func InstalledCytobands(ctx context.Context, fasta, referenceRoot string, checkO
 		}
 	}
 
-	metadata, err := ReferenceMetadata(fasta)
-	if err != nil {
-		return nil, err
-	}
 	if metadata == nil {
 		return notice("cytobandReferenceInvalid"), nil
 	}
@@ -107,33 +113,25 @@ func InstalledCytobands(ctx context.Context, fasta, referenceRoot string, checkO
 	)
 	for _, dir := range []string{"downloads", "ref"} {
 		candidate := filepath.Join(referenceRoot, dir, fileName)
-		canonical, gerr := GuardedViewerPath(candidate, []string{referenceRoot})
+		vf, gerr := openGuardedViewerFile(ctx, candidate, []string{referenceRoot}, false, false, checkOnlineOnly, nil)
 		if gerr != nil {
-			if IsMissingViewerPath(gerr) {
+			if errors.Is(gerr, confined.ErrOnlineOnly) || IsMissingViewerPath(gerr) {
 				continue
 			}
 			return notice("cytobandInvalid"), nil
 		}
-		if checkOnlineOnly != nil {
-			online, oerr := checkOnlineOnly(ctx, canonical)
-			if oerr != nil || online {
-				continue
-			}
-		}
-		f, meta, oerr := confined.OpenRegularInDirNoFollow(filepath.Dir(canonical), filepath.Base(canonical), false)
-		if oerr != nil {
-			if IsMissingViewerPath(oerr) {
-				continue
-			}
+		if !vf.meta.IsRegular || vf.meta.Size > maxCytobandTableBytes {
+			_ = vf.Close()
 			return notice("cytobandInvalid"), nil
 		}
-		if !meta.IsRegular {
-			_ = f.Close()
-			return notice("cytobandInvalid"), nil
-		}
-		raw, rerr := io.ReadAll(io.LimitReader(f, maxCytobandTableBytes+1))
-		_ = f.Close()
-		if rerr != nil || int64(len(raw)) > maxCytobandTableBytes || !utf8.Valid(raw) {
+		var raw []byte
+		var rerr error
+		scopeErr := dataless.WithoutRecall(func() error {
+			raw, rerr = io.ReadAll(io.LimitReader(vf.file, maxCytobandTableBytes+1))
+			return nil
+		})
+		_ = vf.Close()
+		if scopeErr != nil || rerr != nil || int64(len(raw)) > maxCytobandTableBytes || !utf8.Valid(raw) {
 			return notice("cytobandInvalid"), nil
 		}
 		text = string(raw)

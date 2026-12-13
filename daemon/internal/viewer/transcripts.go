@@ -2,14 +2,24 @@ package viewer
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 )
 
 // InstalledTranscripts discovers and validates the installed RefSeq BED12 transcript model track.
 // Matches installedViewerTranscripts in gui/app/web/src/server/viewer-transcripts.ts.
 func InstalledTranscripts(ctx context.Context, fasta, referenceRoot string, checkOnlineOnly OnlineOnlyFunc) (*Transcripts, error) {
+	metadata, err := ReferenceMetadata(fasta)
+	if err != nil {
+		return nil, err
+	}
+	return installedTranscriptsWithMetadata(ctx, metadata, referenceRoot, checkOnlineOnly)
+}
+
+func installedTranscriptsWithMetadata(ctx context.Context, metadata *RefMetadata, referenceRoot string, checkOnlineOnly OnlineOnlyFunc) (*Transcripts, error) {
 	command := fmt.Sprintf("wgsextract ref gene-map --ref %s", ShellQuote(referenceRoot))
 	fileName := "transcripts"
 	notice := func(code string) *Transcripts {
@@ -18,52 +28,43 @@ func InstalledTranscripts(ctx context.Context, fasta, referenceRoot string, chec
 		}
 	}
 
-	metadata, err := ReferenceMetadata(fasta)
-	if err != nil {
-		return nil, err
-	}
 	if metadata == nil || metadata.Build == "" {
 		return notice("transcriptsBuildUnsupported"), nil
 	}
 	fileName = "transcripts_" + metadata.Build + ".bed.gz"
 
-	var file string
+	var (
+		dataVF  *verifiedFile
+		indexVF *verifiedFile
+	)
 	for _, folder := range []string{"downloads", "ref"} {
 		candidate := filepath.Join(referenceRoot, folder, fileName)
-		canonical, cerr := GuardedViewerPath(candidate, []string{referenceRoot})
+		dvf, cerr := openGuardedViewerFile(ctx, candidate, []string{referenceRoot}, false, false, checkOnlineOnly, nil)
 		if cerr != nil {
-			if !IsMissingViewerPath(cerr) {
-				return notice("transcriptsInvalid"), nil
-			}
-			continue
-		}
-		canonicalIndex, ierr := GuardedViewerPath(candidate+".tbi", []string{referenceRoot})
-		if ierr != nil {
-			if !IsMissingViewerPath(ierr) {
-				return notice("transcriptsInvalid"), nil
-			}
-			continue
-		}
-		if checkOnlineOnly != nil {
-			onlineData, err1 := checkOnlineOnly(ctx, canonical)
-			onlineIdx, err2 := checkOnlineOnly(ctx, canonicalIndex)
-			if err1 != nil || onlineData || err2 != nil || onlineIdx {
+			if errors.Is(cerr, confined.ErrOnlineOnly) || IsMissingViewerPath(cerr) {
 				continue
 			}
+			return notice("transcriptsInvalid"), nil
 		}
-		file = candidate
+		ivf, ierr := openGuardedViewerFile(ctx, candidate+".tbi", []string{referenceRoot}, false, false, checkOnlineOnly, nil)
+		if ierr != nil {
+			_ = dvf.Close()
+			if errors.Is(ierr, confined.ErrOnlineOnly) || IsMissingViewerPath(ierr) {
+				continue
+			}
+			return notice("transcriptsInvalid"), nil
+		}
+		dataVF = dvf
+		indexVF = ivf
 		break
 	}
-	if file == "" {
+	if dataVF == nil || indexVF == nil {
 		return notice("transcriptsMissing"), nil
 	}
+	defer dataVF.Close()
+	defer indexVF.Close()
 
-	index := file + ".tbi"
-	st, err := os.Stat(file)
-	if err != nil {
-		return notice("transcriptsInvalid"), nil
-	}
-	contigs, err := TabixContigs(index, st.Size(), TabixPresetBed)
+	contigs, err := TabixContigsFromFile(indexVF.file, indexVF.meta.Size, dataVF.meta.Size, TabixPresetBed)
 	if err != nil {
 		return notice("transcriptsInvalid"), nil
 	}
@@ -83,8 +84,8 @@ func InstalledTranscripts(ctx context.Context, fasta, referenceRoot string, chec
 		return notice("transcriptsMismatch"), nil
 	}
 	return &Transcripts{
-		URL:      file,
-		IndexURL: index,
+		URL:      dataVF.canonical,
+		IndexURL: indexVF.canonical,
 		Notices:  []TranscriptNotice{},
 	}, nil
 }

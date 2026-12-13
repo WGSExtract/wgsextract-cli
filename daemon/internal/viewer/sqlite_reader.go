@@ -15,12 +15,61 @@ import (
 )
 
 const (
-	sqliteHeaderMagic  = "SQLite format 3\x00"
-	maxSQLiteDepth     = 32
-	maxSQLiteScanPages = 10_000
-	maxSQLiteOverflow  = 256
-	maxSQLitePayload   = 1 << 20 // 1 MiB cap per record
+	sqliteHeaderMagic     = "SQLite format 3\x00"
+	maxSQLiteDepth        = 32
+	maxSQLiteBudgetPages  = 10_000
+	maxSQLiteBudgetBytes  = 16 << 20 // 16 MiB aggregate decoded payload cap across a scan
+	maxSQLiteOverflow     = 256
+	maxSQLitePayload      = 1 << 20 // 1 MiB cap per record
+	maxSQLiteRecordCols   = 64      // hard upper bound on record header column count
+	maxSQLiteChromEntries = 65_536
+	maxSQLiteChromNameLen = 256
+	maxSQLiteMetaValLen   = 64
 )
+
+type sqliteBudget struct {
+	pages    int
+	bytes    int64
+	maxPages int
+	maxBytes int64
+}
+
+func newSQLiteBudget() *sqliteBudget {
+	return &sqliteBudget{
+		maxPages: maxSQLiteBudgetPages,
+		maxBytes: maxSQLiteBudgetBytes,
+	}
+}
+
+func (b *sqliteBudget) chargePage() error {
+	if b == nil {
+		return nil
+	}
+	limit := b.maxPages
+	if limit <= 0 {
+		limit = maxSQLiteBudgetPages
+	}
+	b.pages++
+	if b.pages > limit {
+		return errors.New("sqlite page budget exceeded")
+	}
+	return nil
+}
+
+func (b *sqliteBudget) chargeBytes(n int64) error {
+	if b == nil {
+		return nil
+	}
+	limit := b.maxBytes
+	if limit <= 0 {
+		limit = maxSQLiteBudgetBytes
+	}
+	if n < 0 || b.bytes+n > limit {
+		return errors.New("sqlite decoded byte budget exceeded")
+	}
+	b.bytes += n
+	return nil
+}
 
 type sqliteValueKind int
 
@@ -69,18 +118,34 @@ func openSQLiteReadOnly(canonicalPath string) (*sqliteDB, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !meta.IsRegular || meta.Size < 100 {
+	db, err := openSQLiteFromHandle(f, meta)
+	if err != nil {
 		_ = f.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+// openSQLiteFromHandle parses the SQLite3 header from an already-verified regular file handle.
+// On success, sqliteDB takes ownership of f (caller closes db). On error, caller owns f.
+func openSQLiteFromHandle(f *os.File, meta confined.FileMeta) (*sqliteDB, error) {
+	if f == nil || !meta.IsRegular || meta.Size < 100 {
 		return nil, errors.New("invalid sqlite file")
 	}
 
 	var hdr [100]byte
-	if _, err := f.ReadAt(hdr[:], 0); err != nil {
-		_ = f.Close()
-		return nil, err
+	var hdrErr error
+	scopeErr := dataless.WithoutRecall(func() error {
+		_, hdrErr = f.ReadAt(hdr[:], 0)
+		return nil
+	})
+	if scopeErr != nil {
+		return nil, scopeErr
+	}
+	if hdrErr != nil {
+		return nil, hdrErr
 	}
 	if !bytes.Equal(hdr[:16], []byte(sqliteHeaderMagic)) {
-		_ = f.Close()
 		return nil, errors.New("not a sqlite3 database")
 	}
 	rawPageSize := binary.BigEndian.Uint16(hdr[16:18])
@@ -91,13 +156,11 @@ func openSQLiteReadOnly(canonicalPath string) (*sqliteDB, error) {
 		pageSize = int64(rawPageSize)
 	}
 	if pageSize < 512 || pageSize > 65536 || (pageSize&(pageSize-1)) != 0 {
-		_ = f.Close()
 		return nil, errors.New("invalid sqlite page size")
 	}
 	reserved := int64(hdr[20])
 	usableSize := pageSize - reserved
 	if usableSize < 480 {
-		_ = f.Close()
 		return nil, errors.New("invalid sqlite usable page size")
 	}
 	pageCount := binary.BigEndian.Uint32(hdr[28:32])
@@ -107,7 +170,6 @@ func openSQLiteReadOnly(canonicalPath string) (*sqliteDB, error) {
 	if pageCount == 0 || int64(pageCount)*pageSize > meta.Size {
 		// Some SQLite files have a header count matching file size; cap safely to file size.
 		if uint32(meta.Size/pageSize) == 0 {
-			_ = f.Close()
 			return nil, errors.New("truncated sqlite database")
 		}
 		pageCount = uint32(meta.Size / pageSize)
@@ -129,7 +191,10 @@ func (db *sqliteDB) Close() error {
 	return db.file.Close()
 }
 
-func (db *sqliteDB) readPage(pageNum uint32) ([]byte, error) {
+func (db *sqliteDB) readPage(pageNum uint32, budget *sqliteBudget) ([]byte, error) {
+	if err := budget.chargePage(); err != nil {
+		return nil, err
+	}
 	if pageNum == 0 || pageNum > db.pageCount {
 		return nil, fmt.Errorf("sqlite page %d out of range (1..%d)", pageNum, db.pageCount)
 	}
@@ -138,7 +203,15 @@ func (db *sqliteDB) readPage(pageNum uint32) ([]byte, error) {
 		return nil, errors.New("sqlite page exceeds file size")
 	}
 	buf := make([]byte, db.pageSize)
-	n, err := db.file.ReadAt(buf, offset)
+	var n int
+	var err error
+	scopeErr := dataless.WithoutRecall(func() error {
+		n, err = db.file.ReadAt(buf, offset)
+		return nil
+	})
+	if scopeErr != nil {
+		return nil, scopeErr
+	}
 	if err != nil && (!errors.Is(err, io.EOF) || int64(n) != db.pageSize) {
 		return nil, err
 	}
@@ -148,16 +221,18 @@ func (db *sqliteDB) readPage(pageNum uint32) ([]byte, error) {
 	return buf, nil
 }
 
-func (db *sqliteDB) tableRootPages() (map[string]uint32, error) {
+func (db *sqliteDB) tableRootPages(budget *sqliteBudget) (map[string]uint32, error) {
 	roots := make(map[string]uint32)
-	visited := 0
-	err := db.scanBTree(1, 0, &visited, func(row sqliteRow) (bool, error) {
+	err := db.scanBTree(1, 0, budget, 4, func(row sqliteRow) (bool, error) {
 		if len(row.cols) < 4 {
 			return true, nil
 		}
 		if row.cols[0].kind == sqliteText && row.cols[0].s == "table" &&
 			row.cols[1].kind == sqliteText && row.cols[3].kind == sqliteInt && row.cols[3].i > 0 {
-			roots[row.cols[1].s] = uint32(row.cols[3].i)
+			switch row.cols[1].s {
+			case "meta", "chroms", "rsids":
+				roots[row.cols[1].s] = uint32(row.cols[3].i)
+			}
 		}
 		return true, nil
 	})
@@ -167,17 +242,14 @@ func (db *sqliteDB) tableRootPages() (map[string]uint32, error) {
 	return roots, nil
 }
 
-// scanBTree visits rows in a table or index (WITHOUT ROWID) B-tree in key order.
-// Returning false from visit stops the scan cleanly.
-func (db *sqliteDB) scanBTree(pageNum uint32, depth int, visited *int, visit func(sqliteRow) (bool, error)) error {
+// scanBTree visits rows in a table or index (WITHOUT ROWID) B-tree in key order,
+// charging all B-tree and overflow page reads and decoded payload bytes against budget,
+// and decoding at most maxCols columns per record. Returning false from visit stops cleanly.
+func (db *sqliteDB) scanBTree(pageNum uint32, depth int, budget *sqliteBudget, maxCols int, visit func(sqliteRow) (bool, error)) error {
 	if depth > maxSQLiteDepth {
 		return errors.New("sqlite btree depth limit exceeded")
 	}
-	*visited++
-	if *visited > maxSQLiteScanPages {
-		return errors.New("sqlite btree scan page limit exceeded")
-	}
-	page, err := db.readPage(pageNum)
+	page, err := db.readPage(pageNum, budget)
 	if err != nil {
 		return err
 	}
@@ -219,7 +291,7 @@ func (db *sqliteDB) scanBTree(pageNum uint32, depth int, visited *int, visit fun
 				return errors.New("truncated sqlite interior table cell")
 			}
 			leftChild := binary.BigEndian.Uint32(page[cellOff : cellOff+4])
-			if err := db.scanBTree(leftChild, depth+1, visited, visit); err != nil {
+			if err := db.scanBTree(leftChild, depth+1, budget, maxCols, visit); err != nil {
 				return err
 			}
 		case 0x02: // interior index (WITHOUT ROWID)
@@ -227,14 +299,14 @@ func (db *sqliteDB) scanBTree(pageNum uint32, depth int, visited *int, visit fun
 				return errors.New("truncated sqlite interior index cell")
 			}
 			leftChild := binary.BigEndian.Uint32(page[cellOff : cellOff+4])
-			if err := db.scanBTree(leftChild, depth+1, visited, visit); err != nil {
+			if err := db.scanBTree(leftChild, depth+1, budget, maxCols, visit); err != nil {
 				return err
 			}
-			payload, err := db.readCellPayload(page, cellOff+4, false)
+			payload, err := db.readCellPayload(page, cellOff+4, false, budget)
 			if err != nil {
 				return err
 			}
-			cols, err := decodeSQLiteRecord(payload)
+			cols, err := decodeSQLiteRecord(payload, maxCols)
 			if err != nil {
 				return err
 			}
@@ -254,11 +326,11 @@ func (db *sqliteDB) scanBTree(pageNum uint32, depth int, visited *int, visit fun
 			if !ok {
 				return errors.New("invalid sqlite table leaf rowid")
 			}
-			payload, err := db.extractPayload(page, cellOff+n1+n2, payloadSize, true)
+			payload, err := db.extractPayload(page, cellOff+n1+n2, payloadSize, true, budget)
 			if err != nil {
 				return err
 			}
-			cols, err := decodeSQLiteRecord(payload)
+			cols, err := decodeSQLiteRecord(payload, maxCols)
 			if err != nil {
 				return err
 			}
@@ -270,11 +342,11 @@ func (db *sqliteDB) scanBTree(pageNum uint32, depth int, visited *int, visit fun
 				return errStopScan
 			}
 		case 0x0a: // leaf index (WITHOUT ROWID)
-			payload, err := db.readCellPayload(page, cellOff, false)
+			payload, err := db.readCellPayload(page, cellOff, false, budget)
 			if err != nil {
 				return err
 			}
-			cols, err := decodeSQLiteRecord(payload)
+			cols, err := decodeSQLiteRecord(payload, maxCols)
 			if err != nil {
 				return err
 			}
@@ -288,7 +360,7 @@ func (db *sqliteDB) scanBTree(pageNum uint32, depth int, visited *int, visit fun
 		}
 	}
 	if isInterior {
-		if err := db.scanBTree(rightChild, depth+1, visited, visit); err != nil {
+		if err := db.scanBTree(rightChild, depth+1, budget, maxCols, visit); err != nil {
 			return err
 		}
 	}
@@ -298,10 +370,10 @@ func (db *sqliteDB) scanBTree(pageNum uint32, depth int, visited *int, visit fun
 var errStopScan = errors.New("stop scan")
 
 // lookupRowID performs an O(log N) B-tree descent on a rowid table B-tree for targetRowID.
-func (db *sqliteDB) lookupRowID(rootPage uint32, targetRowID int64) (*sqliteRow, error) {
+func (db *sqliteDB) lookupRowID(rootPage uint32, targetRowID int64, budget *sqliteBudget, maxCols int) (*sqliteRow, error) {
 	pageNum := rootPage
 	for depth := 0; depth <= maxSQLiteDepth; depth++ {
-		page, err := db.readPage(pageNum)
+		page, err := db.readPage(pageNum, budget)
 		if err != nil {
 			return nil, err
 		}
@@ -370,11 +442,11 @@ func (db *sqliteDB) lookupRowID(rootPage uint32, targetRowID int64) (*sqliteRow,
 					return nil, errors.New("invalid sqlite leaf rowid")
 				}
 				if targetRowID == rowID {
-					payload, err := db.extractPayload(page, cellOff+n1+n2, payloadSize, true)
+					payload, err := db.extractPayload(page, cellOff+n1+n2, payloadSize, true, budget)
 					if err != nil {
 						return nil, err
 					}
-					cols, err := decodeSQLiteRecord(payload)
+					cols, err := decodeSQLiteRecord(payload, maxCols)
 					if err != nil {
 						return nil, err
 					}
@@ -395,17 +467,20 @@ func (db *sqliteDB) lookupRowID(rootPage uint32, targetRowID int64) (*sqliteRow,
 	return nil, errors.New("sqlite lookup depth limit exceeded")
 }
 
-func (db *sqliteDB) readCellPayload(page []byte, offset int, isTableLeaf bool) ([]byte, error) {
+func (db *sqliteDB) readCellPayload(page []byte, offset int, isTableLeaf bool, budget *sqliteBudget) ([]byte, error) {
 	payloadSize, n, ok := readSQLiteVarint(page[offset:db.usableSize])
 	if !ok || payloadSize < 0 {
 		return nil, errors.New("invalid sqlite payload size")
 	}
-	return db.extractPayload(page, offset+n, payloadSize, isTableLeaf)
+	return db.extractPayload(page, offset+n, payloadSize, isTableLeaf, budget)
 }
 
-func (db *sqliteDB) extractPayload(page []byte, start int, payloadSize int64, isTableLeaf bool) ([]byte, error) {
+func (db *sqliteDB) extractPayload(page []byte, start int, payloadSize int64, isTableLeaf bool, budget *sqliteBudget) ([]byte, error) {
 	if payloadSize < 0 || payloadSize > maxSQLitePayload {
 		return nil, errors.New("sqlite payload size out of bounds")
+	}
+	if err := budget.chargeBytes(payloadSize); err != nil {
+		return nil, err
 	}
 	u := db.usableSize
 	var maxLocal int64
@@ -444,7 +519,7 @@ func (db *sqliteDB) extractPayload(page []byte, start int, payloadSize int64, is
 		if hops >= maxSQLiteOverflow || nextPage == 0 {
 			return nil, errors.New("corrupt sqlite overflow chain")
 		}
-		ovPage, err := db.readPage(nextPage)
+		ovPage, err := db.readPage(nextPage, budget)
 		if err != nil {
 			return nil, err
 		}
@@ -477,19 +552,29 @@ func readSQLiteVarint(b []byte) (int64, int, bool) {
 	return int64(v), 9, true
 }
 
-func decodeSQLiteRecord(payload []byte) ([]sqliteValue, error) {
+func decodeSQLiteRecord(payload []byte, maxCols int) ([]sqliteValue, error) {
+	if maxCols <= 0 || maxCols > maxSQLiteRecordCols {
+		maxCols = maxSQLiteRecordCols
+	}
 	hdrSize, n, ok := readSQLiteVarint(payload)
 	if !ok || hdrSize < int64(n) || hdrSize > int64(len(payload)) {
 		return nil, errors.New("invalid sqlite record header")
 	}
-	var serialTypes []int64
+	serialTypes := make([]int64, 0, maxCols)
 	pos := n
+	totalCols := 0
 	for int64(pos) < hdrSize {
+		totalCols++
+		if totalCols > maxSQLiteRecordCols {
+			return nil, errors.New("sqlite record column limit exceeded")
+		}
 		st, sn, sok := readSQLiteVarint(payload[pos:hdrSize])
 		if !sok || st < 0 {
 			return nil, errors.New("invalid sqlite serial type")
 		}
-		serialTypes = append(serialTypes, st)
+		if len(serialTypes) < maxCols {
+			serialTypes = append(serialTypes, st)
+		}
 		pos += sn
 	}
 	if int64(pos) != hdrSize {

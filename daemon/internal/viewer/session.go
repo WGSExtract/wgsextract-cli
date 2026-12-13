@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 )
 
 // LibraryConfig holds the resolved library directories and cache/invalidation key for the active bundle.
@@ -139,16 +140,26 @@ func memoizeOnlineOnlyChecker(fn OnlineOnlyFunc) OnlineOnlyFunc {
 }
 
 func firstExistingFile(candidates []string) (string, error) {
-	for _, candidate := range candidates {
-		st, err := os.Stat(candidate)
-		if err == nil && st.Mode().IsRegular() {
-			return candidate, nil
+	var found string
+	var statErr error
+	scopeErr := dataless.WithoutRecall(func() error {
+		for _, candidate := range candidates {
+			st, err := os.Stat(candidate)
+			if err == nil && st.Mode().IsRegular() {
+				found = candidate
+				return nil
+			}
+			if err != nil && !IsMissingViewerPath(err) {
+				statErr = err
+				return nil
+			}
 		}
-		if err != nil && !IsMissingViewerPath(err) {
-			return "", err
-		}
+		return nil
+	})
+	if scopeErr != nil {
+		return "", scopeErr
 	}
-	return "", nil
+	return found, statErr
 }
 
 func resolveLibraryTrack(
@@ -331,33 +342,77 @@ func OpenLibraryViewer(ctx context.Context, opts OpenLibraryOptions) (OpenResult
 		}
 	}
 
+	// Exact-file online-only approvals apply ONLY to the primary track/index and named reference files;
+	// approving them never approves auto-discovered optional tables, annotation tracks, or added tracks.
+	eligibleApproved := make([]string, 0, len(opts.ApprovedOnlineOnly))
+	if len(opts.ApprovedOnlineOnly) > 0 {
+		primaryAllowed := make(map[string]struct{}, 10)
+		for _, p := range []string{track.input, track.index, fasta, fai, gzi} {
+			if p == "" {
+				continue
+			}
+			primaryAllowed[p] = struct{}{}
+			cleaned := filepath.Clean(p)
+			primaryAllowed[cleaned] = struct{}{}
+			if canon, cerr := canonicalPathNoRecall(cleaned); cerr == nil && canon != "" {
+				primaryAllowed[canon] = struct{}{}
+			}
+		}
+		seenApproved := make(map[string]struct{}, len(opts.ApprovedOnlineOnly))
+		for _, raw := range opts.ApprovedOnlineOnly {
+			cleaned := filepath.Clean(raw)
+			matched := false
+			if _, ok := primaryAllowed[raw]; ok {
+				matched = true
+			} else if _, ok := primaryAllowed[cleaned]; ok {
+				matched = true
+			} else if canon, cerr := canonicalPathNoRecall(cleaned); cerr == nil && canon != "" {
+				_, matched = primaryAllowed[canon]
+			}
+			if matched {
+				if _, dup := seenApproved[cleaned]; !dup {
+					seenApproved[cleaned] = struct{}{}
+					eligibleApproved = append(eligibleApproved, cleaned)
+				}
+			}
+		}
+	}
+	eligibleApprovedSet := buildExactApprovedSet(eligibleApproved)
+
 	if _, err := GuardedViewerPath(fasta, opts.Library.ReferenceRoots); err != nil {
 		return OpenResult{}, err
 	}
-	if _, err := GuardedViewerPath(fai, opts.Library.ReferenceRoots); err != nil {
+	faiApproved := isPathApprovedOnlineOnly(eligibleApprovedSet, fai)
+	faiVF, err := openGuardedViewerFile(ctx, fai, opts.Library.ReferenceRoots, false, faiApproved, opts.CheckOnlineOnly, nil)
+	if err != nil {
+		return OpenResult{}, mapViewerOpenError(err, fai)
+	}
+	metadata, err := parseReferenceMetadataFromFile(faiVF.file, faiVF.meta.Size, faiApproved)
+	_ = faiVF.Close()
+	if err != nil {
 		return OpenResult{}, err
 	}
 
 	// Approving the track or named reference files never approves auto-discovered optional
 	// tables, annotation tracks, or added tracks.
 	optionalOnlineCheck := memoizeOnlineOnlyChecker(opts.CheckOnlineOnly)
-	genes, err := InstalledGenes(ctx, fasta, opts.Library.ReferenceRoot, optionalOnlineCheck)
+	genes, err := installedGenesWithMetadata(ctx, metadata, opts.Library.ReferenceRoot, optionalOnlineCheck)
 	if err != nil {
 		return OpenResult{}, err
 	}
-	cytobands, err := InstalledCytobands(ctx, fasta, opts.Library.ReferenceRoot, optionalOnlineCheck)
+	cytobands, err := installedCytobandsWithMetadata(ctx, metadata, opts.Library.ReferenceRoot, optionalOnlineCheck)
 	if err != nil {
 		return OpenResult{}, err
 	}
-	transcripts, err := InstalledTranscripts(ctx, fasta, opts.Library.ReferenceRoot, optionalOnlineCheck)
+	transcripts, err := installedTranscriptsWithMetadata(ctx, metadata, opts.Library.ReferenceRoot, optionalOnlineCheck)
 	if err != nil {
 		return OpenResult{}, err
 	}
-	annotations, err := InstalledAnnotations(ctx, fasta, opts.Library.ReferenceRoot, optionalOnlineCheck)
+	annotations, err := installedAnnotationsWithMetadata(ctx, metadata, opts.Library.ReferenceRoot, optionalOnlineCheck)
 	if err != nil {
 		return OpenResult{}, err
 	}
-	rsidStatus, rsidIndex, err := InstalledRsidIndex(ctx, fasta, opts.Library.ReferenceRoot, optionalOnlineCheck)
+	rsidStatus, rsidIndex, err := installedRsidIndexWithMetadata(ctx, metadata, opts.Library.ReferenceRoot, optionalOnlineCheck)
 	if err != nil {
 		return OpenResult{}, err
 	}
@@ -372,10 +427,6 @@ func OpenLibraryViewer(ctx context.Context, opts OpenLibraryOptions) (OpenResult
 		}
 		position = found.Locus
 	} else if position != "" {
-		metadata, merr := ReferenceMetadata(fasta)
-		if merr != nil {
-			return OpenResult{}, merr
-		}
 		if opts.Build != "" && (metadata == nil || metadata.Build != opts.Build) {
 			return OpenResult{Problem: &ProblemResult{Problem: "buildMismatch"}}, nil
 		}
@@ -399,7 +450,11 @@ func OpenLibraryViewer(ctx context.Context, opts OpenLibraryOptions) (OpenResult
 		position = loc
 	}
 
-	supplemental, err := SupplementalTracks(ctx, opts.TrackPaths, fasta, opts.ExpandPath, optionalOnlineCheck)
+	var refMap map[string]int64
+	if metadata != nil {
+		refMap = metadata.Reference
+	}
+	supplemental, err := supplementalTracksWithReference(ctx, opts.TrackPaths, refMap, opts.ExpandPath, optionalOnlineCheck)
 	if err != nil {
 		var fe *FileError
 		if errors.As(err, &fe) {
@@ -434,7 +489,16 @@ func OpenLibraryViewer(ctx context.Context, opts OpenLibraryOptions) (OpenResult
 		}
 	}
 
-	grant, err := opts.Files.Grant(guardedFiles, opts.Library.ReferenceRoots, opts.Library.Key, localFiles, rsidIndex, scope)
+	grant, err := opts.Files.GrantWithOptions(ctx, GrantOptions{
+		ReferenceFiles:     guardedFiles,
+		Roots:              opts.Library.ReferenceRoots,
+		RootKey:            opts.Library.Key,
+		TrackFiles:         localFiles,
+		RsidIndex:          rsidIndex,
+		TrackPath:          scope,
+		ApprovedOnlineOnly: eligibleApproved,
+		CheckOnlineOnly:    opts.CheckOnlineOnly,
+	})
 	if err != nil {
 		return OpenResult{}, err
 	}

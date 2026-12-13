@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +21,7 @@ import (
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/viewer"
 )
@@ -27,6 +30,7 @@ const (
 	viewerMaxFallbackBytes    int64 = 32 << 20 // 32 MiB whole-file / open-ended / suffix limit
 	viewerMaxClosedRangeBytes int64 = 64 << 20 // 64 MiB closed range limit
 	viewerChunkBytes          int64 = 64 << 10 // 64 KiB streaming chunk size
+	maxViewerSettingsBytes    int64 = 1 << 20  // 1 MiB cap for viewer settings TOML
 
 	viewerReferenceTimeout      = 30 * time.Second
 	viewerReferenceMaxStdout    = 65_536
@@ -346,6 +350,145 @@ func (s *Server) requireRemoteViewerBundle(ctx context.Context, r *http.Request)
 	return snap, nil
 }
 
+func (s *Server) readViewerSettingsFile(ctx context.Context, configFile string) ([]byte, bool, error) {
+	if configFile == "" {
+		return nil, false, nil
+	}
+	var canonical string
+	var missing bool
+	var evalErr error
+	scopeErr := dataless.WithoutRecall(func() error {
+		c, err := filepath.EvalSymlinks(filepath.Clean(configFile))
+		if err != nil {
+			if viewer.IsMissingViewerPath(err) {
+				missing = true
+				return nil
+			}
+			evalErr = err
+			return nil
+		}
+		canonical = filepath.Clean(c)
+		return nil
+	})
+	if scopeErr != nil {
+		return nil, false, scopeErr
+	}
+	if missing {
+		return nil, false, nil
+	}
+	if evalErr != nil {
+		return nil, false, evalErr
+	}
+
+	var parentFD *os.File
+	var openErr error
+	scopeErr = dataless.WithoutRecall(func() error {
+		d, err := confined.OpenDirNoFollow(filepath.Dir(canonical))
+		if err != nil {
+			openErr = err
+			return nil
+		}
+		parentFD = d
+		return nil
+	})
+	if scopeErr != nil {
+		return nil, false, scopeErr
+	}
+	if openErr != nil {
+		if viewer.IsMissingViewerPath(openErr) {
+			return nil, false, nil
+		}
+		return nil, false, openErr
+	}
+	defer parentFD.Close()
+
+	base := filepath.Base(canonical)
+	var preMeta confined.FileMeta
+	var preErr error
+	scopeErr = dataless.WithoutRecall(func() error {
+		m, err := confined.StatChildNoFollow(parentFD, base)
+		if err != nil {
+			preErr = err
+			return nil
+		}
+		preMeta = m
+		return nil
+	})
+	if scopeErr != nil {
+		return nil, false, scopeErr
+	}
+	if preErr != nil {
+		if viewer.IsMissingViewerPath(preErr) {
+			return nil, false, nil
+		}
+		return nil, false, preErr
+	}
+	if preMeta.IsSymlink {
+		return nil, false, confined.ErrSymlink
+	}
+	if !preMeta.IsRegular {
+		return nil, false, confined.ErrNotRegular
+	}
+	if preMeta.IsOnlineOnly {
+		return nil, false, confined.ErrOnlineOnly
+	}
+	if preMeta.Size > maxViewerSettingsBytes {
+		return nil, false, confined.ErrTooLarge
+	}
+	if online, oerr := s.checkPlatformOnlineOnly(ctx, canonical); oerr != nil || online {
+		return nil, false, confined.ErrOnlineOnly
+	}
+
+	var raw []byte
+	var readErr error
+	scopeErr = dataless.WithoutRecall(func() error {
+		f, err := confined.OpenChildFileNoFollow(parentFD, base, false)
+		if err != nil {
+			readErr = err
+			return nil
+		}
+		defer f.Close()
+		meta, merr := confined.FileHandleMeta(f)
+		if merr != nil {
+			readErr = merr
+			return nil
+		}
+		if !meta.IsRegular {
+			readErr = confined.ErrNotRegular
+			return nil
+		}
+		if meta.IsOnlineOnly {
+			readErr = confined.ErrOnlineOnly
+			return nil
+		}
+		if meta.Size > maxViewerSettingsBytes {
+			readErr = confined.ErrTooLarge
+			return nil
+		}
+		buf, rerr := io.ReadAll(io.LimitReader(f, maxViewerSettingsBytes+1))
+		if rerr != nil {
+			readErr = rerr
+			return nil
+		}
+		if int64(len(buf)) > maxViewerSettingsBytes {
+			readErr = confined.ErrTooLarge
+			return nil
+		}
+		raw = buf
+		return nil
+	})
+	if scopeErr != nil {
+		return nil, false, scopeErr
+	}
+	if readErr != nil {
+		if viewer.IsMissingViewerPath(readErr) {
+			return nil, false, nil
+		}
+		return nil, false, readErr
+	}
+	return raw, true, nil
+}
+
 func (s *Server) resolveViewerLibraries(ctx context.Context, r *http.Request) (viewer.LibraryConfig, bundleSnapshot, *auth.HTTPError) {
 	snap, herr := s.snapshotBundleForRequest(ctx, r)
 	if herr != nil {
@@ -387,13 +530,14 @@ func (s *Server) resolveViewerLibraries(ctx context.Context, r *http.Request) (v
 
 	var settings viewerSettingsTOML
 	if configFile != "" {
-		raw, rerr := os.ReadFile(configFile)
+		raw, exists, rerr := s.readViewerSettingsFile(ctx, configFile)
 		if rerr != nil {
-			if !viewer.IsMissingViewerPath(rerr) {
+			return viewer.LibraryConfig{}, bundleSnapshot{}, &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not read viewer settings."}
+		}
+		if exists && len(raw) > 0 {
+			if uerr := toml.Unmarshal(raw, &settings); uerr != nil {
 				return viewer.LibraryConfig{}, bundleSnapshot{}, &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not read viewer settings."}
 			}
-		} else if len(raw) > 0 {
-			_ = toml.Unmarshal(raw, &settings)
 		}
 	}
 
@@ -878,11 +1022,26 @@ func (s *Server) handleViewerOpenContext(w http.ResponseWriter, r *http.Request,
 			return "", aerr
 		}
 		if file == requested && output != nil {
-			f, meta, oerr := confined.OpenRegularInDirNoFollow(filepath.Dir(canonical), filepath.Base(canonical), false)
-			if oerr != nil {
-				return "", oerr
+			var meta confined.FileMeta
+			var statErr error
+			scopeErr := dataless.WithoutRecall(func() error {
+				m, serr := confined.StatInDirNoFollow(filepath.Dir(canonical), filepath.Base(canonical))
+				if serr != nil {
+					statErr = serr
+					return nil
+				}
+				meta = m
+				return nil
+			})
+			if scopeErr != nil {
+				return "", scopeErr
 			}
-			_ = f.Close()
+			if statErr != nil {
+				return "", statErr
+			}
+			if meta.IsSymlink || !meta.IsRegular {
+				return "", &auth.HTTPError{Status: http.StatusForbidden, Message: "trackDenied"}
+			}
 			expectedPath := output.Path
 			if output.CanonicalPath != nil && *output.CanonicalPath != "" {
 				expectedPath = *output.CanonicalPath
@@ -1174,6 +1333,101 @@ func (s *Server) pickViewerFile(ctx context.Context, title string) (file string,
 	return payload.Path, false, nil
 }
 
+func findBrowseRootByID(allowedRoots []string, rootID string) (string, bool) {
+	for _, root := range allowedRoots {
+		sum := sha256.Sum256([]byte(root))
+		if hex.EncodeToString(sum[:]) == rootID {
+			return root, true
+		}
+	}
+	return "", false
+}
+
+func (s *Server) resolveBrowseViewerImportSelection(ctx context.Context, ws workspaceSnapshot, rawSelection json.RawMessage) (rootDir string, relPath string, herr *auth.HTTPError) {
+	var sel viewerBrowseSelection
+	if err := json.Unmarshal(rawSelection, &sel); err != nil || !sha256LowerHexRe.MatchString(sel.Root) || sel.Path == "" {
+		return "", "", &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid picker selection."}
+	}
+	parts := strings.Split(sel.Path, "/")
+	for _, part := range parts {
+		if part == "" || part == "." || part == ".." || strings.ContainsAny(part, "\\:\x00") {
+			return "", "", &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid picker selection."}
+		}
+	}
+	parentRel := ""
+	if len(parts) > 1 {
+		parentRel = strings.Join(parts[:len(parts)-1], "/")
+	}
+
+	var (
+		entries      []browseEntry
+		allowedRoots []string
+	)
+	if ws.nativeLibrary != nil {
+		nativeListing, err := ws.nativeLibrary.Browse(ctx, sel.Root, parentRel, true)
+		if err != nil {
+			return "", "", &auth.HTTPError{Status: http.StatusForbidden, Message: "This selection is not available in the allowed folders."}
+		}
+		entries = make([]browseEntry, len(nativeListing.Entries))
+		for i, e := range nativeListing.Entries {
+			entries[i] = browseEntry{
+				Root: e.Root,
+				Path: e.Path,
+				Name: e.Name,
+				Kind: e.Kind,
+			}
+		}
+		for _, raw := range ws.nativeLibrary.BrowseRoots() {
+			if raw == "" {
+				continue
+			}
+			if abs, aerr := filepath.Abs(raw); aerr == nil && isLocalAbsolutePath(abs) {
+				allowedRoots = append(allowedRoots, filepath.Clean(abs))
+			}
+		}
+	} else if ws.upstream != nil {
+		browseQ := url.Values{
+			"root":  {sel.Root},
+			"path":  {parentRel},
+			"files": {"all"},
+		}
+		var listing struct {
+			Entries   []browseEntry `json:"entries"`
+			Truncated bool          `json:"truncated"`
+		}
+		if uerr := s.readUpstreamJSONWithSnapshot(ctx, ws, "/v1/browse", browseQ.Encode(), &listing); uerr != nil {
+			return "", "", uerr
+		}
+		roots, rerr := s.fetchUpstreamAllowedPathsWithSnapshot(ctx, ws)
+		if rerr != nil {
+			return "", "", rerr
+		}
+		entries = listing.Entries
+		allowedRoots = roots
+	} else {
+		return "", "", &auth.HTTPError{Status: http.StatusForbidden, Message: "This selection is not available in the allowed folders."}
+	}
+
+	listed := false
+	for _, entry := range entries {
+		if entry.Root == sel.Root && entry.Path == sel.Path && entry.Kind == "file" {
+			listed = true
+			break
+		}
+	}
+	if !listed {
+		return "", "", &auth.HTTPError{Status: http.StatusForbidden, Message: "This selection is not available in the allowed folders."}
+	}
+	if _, ok := resolveBrowsePathFromRoots(allowedRoots, sel.Root, sel.Path); !ok {
+		return "", "", &auth.HTTPError{Status: http.StatusForbidden, Message: "This selection is not available in the allowed folders."}
+	}
+	matchedRoot, ok := findBrowseRootByID(allowedRoots, sel.Root)
+	if !ok {
+		return "", "", &auth.HTTPError{Status: http.StatusForbidden, Message: "This selection is not available in the allowed folders."}
+	}
+	return matchedRoot, sel.Path, nil
+}
+
 func (s *Server) handleViewerRemoteImport(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
 	if !s.requireDesktopRoute(w, r, info) {
 		return
@@ -1201,7 +1455,8 @@ func (s *Server) handleViewerRemoteImport(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	hasSelection := len(strings.TrimSpace(string(body.Selection))) > 0 && strings.TrimSpace(string(body.Selection)) != "null"
+	trimmedSelection := strings.TrimSpace(string(body.Selection))
+	hasSelection := len(trimmedSelection) > 0 && trimmedSelection != "null"
 	ws := s.snapshotWorkspace()
 	hasJobServer := ws.upstream != nil || ws.nativeLibrary != nil || ws.nativeJobs != nil
 	var pickerMode string
@@ -1215,6 +1470,11 @@ func (s *Server) handleViewerRemoteImport(w http.ResponseWriter, r *http.Request
 
 	if !hasSelection && pickerMode != "" {
 		writeJSON(w, http.StatusOK, viewerPickerResponse{Picker: pickerMode})
+		return
+	}
+	// When a native picker is configured, never accept caller-supplied selection paths.
+	if hasSelection && pickerMode == "" {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid picker selection."}, false)
 		return
 	}
 
@@ -1243,10 +1503,13 @@ func (s *Server) handleViewerRemoteImport(w http.ResponseWriter, r *http.Request
 
 	var (
 		file         string
+		browseRoot   string
+		browseRel    string
 		usedNative   bool
 		pickCanceled bool
 	)
-	if !hasSelection {
+	switch {
+	case !hasSelection:
 		usedNative = true
 		picked, cancelled, perr := s.pickViewerFile(r.Context(), body.Title)
 		if perr != nil {
@@ -1255,28 +1518,19 @@ func (s *Server) handleViewerRemoteImport(w http.ResponseWriter, r *http.Request
 		}
 		file = picked
 		pickCanceled = cancelled
-	} else if pickerMode == "browse" {
-		var sel viewerBrowseSelection
-		if err := json.Unmarshal(body.Selection, &sel); err != nil || sel.Root == "" {
-			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid picker selection."}, false)
-			return
-		}
-		roots, rerr := s.allowedPathsWithSnapshot(r.Context(), ws)
-		if rerr != nil {
-			writeHTTPError(w, rerr, false)
-			return
-		}
-		resolved, ok := resolveBrowsePathFromRoots(roots, sel.Root, sel.Path)
-		if !ok {
-			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid picker selection."}, false)
+	case pickerMode == "browse":
+		rootDir, relPath, berr := s.resolveBrowseViewerImportSelection(r.Context(), ws, body.Selection)
+		if berr != nil {
+			writeHTTPError(w, berr, false)
 			return
 		}
 		if !s.isCurrentWorkspace(ws.generation) {
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "The job server changed. Refresh and try again."}, false)
 			return
 		}
-		file = resolved
-	} else {
+		browseRoot = rootDir
+		browseRel = relPath
+	case pickerMode == "manual":
 		var typed string
 		if err := json.Unmarshal(body.Selection, &typed); err != nil || strings.TrimSpace(typed) == "" {
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Enter an absolute local path."}, false)
@@ -1286,15 +1540,24 @@ func (s *Server) handleViewerRemoteImport(w http.ResponseWriter, r *http.Request
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Enter an absolute local path."}, false)
 			return
 		}
-		st, serr := os.Stat(typed)
-		if serr != nil || !st.Mode().IsRegular() {
+		var isReg bool
+		_ = dataless.WithoutRecall(func() error {
+			if st, serr := os.Stat(typed); serr == nil && st.Mode().IsRegular() {
+				isReg = true
+			}
+			return nil
+		})
+		if !isReg {
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "The typed path does not match the requested file or folder."}, false)
 			return
 		}
 		file = filepath.Clean(typed)
+	default:
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid picker selection."}, false)
+		return
 	}
 
-	if pickCanceled || file == "" {
+	if pickCanceled || (file == "" && browseRoot == "") {
 		status, serr := s.remoteViewer.Connection.Status()
 		if serr != nil {
 			writeHTTPError(w, serr, false)
@@ -1303,6 +1566,25 @@ func (s *Server) handleViewerRemoteImport(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusOK, status)
 		return
 	}
+
+	if browseRoot != "" {
+		if !strings.EqualFold(filepath.Ext(browseRel), ".toml") {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "remoteConfigurationInvalid"}, false)
+			return
+		}
+		if online, oerr := s.checkPlatformOnlineOnly(r.Context(), filepath.Join(browseRoot, filepath.FromSlash(browseRel))); oerr != nil || online {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: "This selection is not available in the allowed folders."}, false)
+			return
+		}
+		status, ierr := s.remoteViewer.Connection.ImportFromRoot(browseRoot, browseRel, generation)
+		if ierr != nil {
+			writeHTTPError(w, ierr, false)
+			return
+		}
+		writeJSON(w, http.StatusOK, status)
+		return
+	}
+
 	if !usedNative && !strings.EqualFold(filepath.Ext(file), ".toml") {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "remoteConfigurationInvalid"}, false)
 		return
@@ -1334,7 +1616,10 @@ func (s *Server) handleViewerRemoteForget(w http.ResponseWriter, r *http.Request
 		return
 	}
 	s.remoteViewer.RevokeAll()
-	s.remoteViewer.Connection.Forget()
+	if herr := s.remoteViewer.Connection.Forget(); herr != nil {
+		writeHTTPError(w, herr, false)
+		return
+	}
 	writeJSON(w, http.StatusOK, viewer.RemoteStatus{})
 }
 
@@ -1393,6 +1678,11 @@ func (s *Server) handleViewerRemoteOpen(w http.ResponseWriter, r *http.Request, 
 
 func (s *Server) handleViewerLocalData(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
 	if herr := requireViewerLoopback(r, info.listenPort); herr != nil {
+		writeHTTPError(w, herr, false)
+		return
+	}
+	// Validate the viewer session token purely in memory before touching settings on disk.
+	if herr := s.viewerFiles.PrecheckRequest(r, r.URL.Path); herr != nil {
 		writeHTTPError(w, herr, false)
 		return
 	}

@@ -3,6 +3,7 @@ package viewer
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -12,7 +13,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 )
 
 const metadataReadLimit int64 = 32 << 20 // 32 MiB
@@ -35,7 +36,15 @@ func (mr *metadataReader) read(offset, length int64) ([]byte, error) {
 	if length == 0 {
 		return buf, nil
 	}
-	n, err := mr.file.ReadAt(buf, offset)
+	var n int
+	var err error
+	scopeErr := dataless.WithoutRecall(func() error {
+		n, err = mr.file.ReadAt(buf, offset)
+		return nil
+	})
+	if scopeErr != nil {
+		return nil, scopeErr
+	}
 	if err != nil && (!errors.Is(err, io.EOF) || int64(n) != length) {
 		return nil, errors.New("truncated metadata")
 	}
@@ -125,23 +134,41 @@ func ValidateTrackRecord(columns []string, format string, reference map[string]i
 // ValidateViewerTrack performs bounded metadata validation for a user-supplied BED, bedGraph, or bigWig track.
 // Matches validateViewerTrack in gui/app/web/src/server/viewer-track-metadata.ts.
 func ValidateViewerTrack(file, format, index string, reference map[string]int64) error {
-	handle, info, err := confined.OpenRegularReadOnlyNonBlocking(file)
+	vf, err := openLocalViewerFile(context.Background(), file, nil, false, false, nil)
 	if err != nil {
 		return &FileError{Code: "trackInvalid"}
 	}
-	defer handle.Close()
+	defer vf.Close()
 
-	size := info.Size()
+	var idxFile *os.File
+	var idxSize int64
+	if index != "" {
+		ivf, ierr := openLocalViewerFile(context.Background(), index, nil, false, false, nil)
+		if ierr != nil {
+			return &FileError{Code: "trackInvalid"}
+		}
+		defer ivf.Close()
+		idxFile = ivf.file
+		idxSize = ivf.meta.Size
+	}
+	return ValidateViewerTrackHandles(vf.file, vf.meta.Size, format, idxFile, idxSize, reference)
+}
+
+// ValidateViewerTrackHandles validates a user-supplied track directly from already-verified open handles.
+func ValidateViewerTrackHandles(handle *os.File, size int64, format string, indexHandle *os.File, indexSize int64, reference map[string]int64) error {
+	if handle == nil {
+		return &FileError{Code: "trackInvalid"}
+	}
 	reader := &metadataReader{file: handle, size: size}
 
 	var verr error
 	switch {
 	case format == "bigwig":
 		verr = validateBigWig(reader, reference, false)
-	case index != "":
+	case indexHandle != nil:
 		verr = validateBGZF(reader)
 		if verr == nil {
-			indexed, terr := TabixContigs(index, size, TabixPresetBed)
+			indexed, terr := TabixContigsFromFile(indexHandle, indexSize, size, TabixPresetBed)
 			if terr != nil {
 				verr = terr
 			} else {
@@ -174,18 +201,36 @@ func ValidateViewerTrack(file, format, index string, reference map[string]int64)
 // ValidateReferenceAnnotation performs bounded validation for auto-discovered reference library
 // annotations (allowing chr/no-chr contig aliases). Matches validateReferenceAnnotation in viewer-track-metadata.ts.
 func ValidateReferenceAnnotation(file, format, index string, reference map[string]int64) bool {
-	handle, info, err := confined.OpenRegularReadOnlyNonBlocking(file)
+	vf, err := openLocalViewerFile(context.Background(), file, nil, false, false, nil)
 	if err != nil {
 		return false
 	}
-	defer handle.Close()
+	defer vf.Close()
 
-	size := info.Size()
+	var idxFile *os.File
+	var idxSize int64
+	if index != "" {
+		ivf, ierr := openLocalViewerFile(context.Background(), index, nil, false, false, nil)
+		if ierr != nil {
+			return false
+		}
+		defer ivf.Close()
+		idxFile = ivf.file
+		idxSize = ivf.meta.Size
+	}
+	return ValidateReferenceAnnotationHandles(vf.file, vf.meta.Size, format, idxFile, idxSize, reference)
+}
+
+// ValidateReferenceAnnotationHandles validates a reference annotation directly from already-verified open handles.
+func ValidateReferenceAnnotationHandles(handle *os.File, size int64, format string, indexHandle *os.File, indexSize int64, reference map[string]int64) bool {
+	if handle == nil {
+		return false
+	}
 	reader := &metadataReader{file: handle, size: size}
 	if format == "bigwig" {
 		return validateBigWig(reader, reference, true) == nil
 	}
-	if index == "" {
+	if indexHandle == nil {
 		return false
 	}
 	if err := validateBGZF(reader); err != nil {
@@ -195,7 +240,7 @@ func ValidateReferenceAnnotation(file, format, index string, reference map[strin
 	if format == "vcf" {
 		preset = TabixPresetVCF
 	}
-	indexed, err := TabixContigs(index, size, preset)
+	indexed, err := TabixContigsFromFile(indexHandle, indexSize, size, preset)
 	if err != nil {
 		return false
 	}

@@ -1,6 +1,7 @@
 package viewer
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"os"
@@ -226,6 +227,399 @@ type dirIdentity struct {
 
 func sameDirIdentity(a, b dirIdentity) bool {
 	return a.dev == b.dev && a.ino == b.ino
+}
+
+type verifiedFile struct {
+	file          *os.File
+	meta          confined.FileMeta
+	canonical     string
+	canonicalRoot string
+	rootID        dirIdentity
+	hasRootID     bool
+}
+
+func (vf *verifiedFile) Close() error {
+	if vf == nil || vf.file == nil {
+		return nil
+	}
+	return vf.file.Close()
+}
+
+func canonicalPathNoRecall(p string) (string, error) {
+	if p == "" || !filepath.IsAbs(p) || strings.ContainsRune(p, 0) || pathHasDotDot(p) {
+		return "", &auth.HTTPError{Status: http.StatusForbidden, Message: outsideLibrariesMessage}
+	}
+	var canonical string
+	err := dataless.WithoutRecall(func() error {
+		c, rerr := filepath.EvalSymlinks(filepath.Clean(p))
+		if rerr != nil {
+			return rerr
+		}
+		canonical = c
+		return nil
+	})
+	return canonical, err
+}
+
+func openChildRegularChecked(
+	ctx context.Context,
+	parentFD *os.File,
+	base string,
+	canonicalPath string,
+	strictShare bool,
+	approvedOnlineOnly bool,
+	checkOnlineOnly OnlineOnlyFunc,
+) (*os.File, confined.FileMeta, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if checkOnlineOnly == nil {
+		checkOnlineOnly = dataless.IsOnlineOnlyPath
+	}
+
+	var preMeta confined.FileMeta
+	var preErr error
+	scopeErr := dataless.WithoutRecall(func() error {
+		m, serr := confined.StatChildNoFollow(parentFD, base)
+		if serr != nil {
+			preErr = serr
+			return nil
+		}
+		preMeta = m
+		return nil
+	})
+	if scopeErr != nil {
+		return nil, confined.FileMeta{}, scopeErr
+	}
+	if preErr != nil {
+		return nil, confined.FileMeta{}, preErr
+	}
+	if preMeta.IsSymlink {
+		return nil, confined.FileMeta{}, confined.ErrSymlink
+	}
+	if !preMeta.IsRegular {
+		return nil, confined.FileMeta{}, confined.ErrNotRegular
+	}
+	if !approvedOnlineOnly {
+		if preMeta.IsOnlineOnly {
+			return nil, confined.FileMeta{}, confined.ErrOnlineOnly
+		}
+		if online, oerr := checkOnlineOnly(ctx, canonicalPath); oerr != nil || online {
+			return nil, confined.FileMeta{}, confined.ErrOnlineOnly
+		}
+	}
+
+	var opened *os.File
+	var meta confined.FileMeta
+	var openErr error
+	openWork := func() error {
+		f, ferr := confined.OpenChildFileNoFollow(parentFD, base, strictShare)
+		if ferr != nil {
+			openErr = ferr
+			return nil
+		}
+		m, merr := confined.FileHandleMeta(f)
+		if merr != nil {
+			_ = f.Close()
+			openErr = merr
+			return nil
+		}
+		if !m.IsRegular {
+			_ = f.Close()
+			openErr = confined.ErrNotRegular
+			return nil
+		}
+		if !approvedOnlineOnly && m.IsOnlineOnly {
+			_ = f.Close()
+			openErr = confined.ErrOnlineOnly
+			return nil
+		}
+		opened = f
+		meta = m
+		return nil
+	}
+	if approvedOnlineOnly {
+		scopeErr = dataless.WithMaterialization(openWork)
+	} else {
+		scopeErr = dataless.WithoutRecall(openWork)
+	}
+	if scopeErr != nil {
+		if opened != nil {
+			_ = opened.Close()
+		}
+		return nil, confined.FileMeta{}, scopeErr
+	}
+	if openErr != nil {
+		if opened != nil {
+			_ = opened.Close()
+		}
+		return nil, confined.FileMeta{}, openErr
+	}
+	return opened, meta, nil
+}
+
+// openGuardedViewerFile resolves any supported in-root alias once, verifies the target stays inside
+// the same configured library root directory, and opens the regular file through verified directory
+// and leaf handles without following replacement symlinks. When expectedRoot is non-nil, the
+// opened root directory handle must match that pinned (dev, ino) identity.
+func openGuardedViewerFile(
+	ctx context.Context,
+	file string,
+	roots []string,
+	strictShare bool,
+	approvedOnlineOnly bool,
+	checkOnlineOnly OnlineOnlyFunc,
+	expectedRoot *dirIdentity,
+) (*verifiedFile, error) {
+	if !filepath.IsAbs(file) || strings.ContainsRune(file, 0) || pathHasDotDot(file) {
+		return nil, &auth.HTTPError{Status: http.StatusForbidden, Message: outsideLibrariesMessage}
+	}
+	absolute := filepath.Clean(file)
+	var canonical string
+	var canonicalResolved bool
+	hasUnavailableRoot := false
+
+	for _, root := range roots {
+		cleanRoot := filepath.Clean(root)
+		if !pathInside(absolute, cleanRoot) {
+			continue
+		}
+
+		var canonicalRoot string
+		var rootFD *os.File
+		var rootMeta confined.FileMeta
+		var rootErr error
+		scopeErr := dataless.WithoutRecall(func() error {
+			cr, rerr := filepath.EvalSymlinks(cleanRoot)
+			if rerr != nil {
+				if IsMissingViewerPath(rerr) {
+					return nil
+				}
+				rootErr = rerr
+				return nil
+			}
+			d, derr := confined.OpenDirNoFollow(cr)
+			if derr != nil {
+				if IsMissingViewerPath(derr) || errors.Is(derr, confined.ErrSymlink) || errors.Is(derr, confined.ErrNotRegular) {
+					return nil
+				}
+				rootErr = derr
+				return nil
+			}
+			m, merr := confined.FileHandleMeta(d)
+			if merr != nil || !m.IsDir {
+				_ = d.Close()
+				if merr != nil && !IsMissingViewerPath(merr) {
+					rootErr = merr
+				}
+				return nil
+			}
+			canonicalRoot = filepath.Clean(cr)
+			rootFD = d
+			rootMeta = m
+			return nil
+		})
+		if scopeErr != nil {
+			if rootFD != nil {
+				_ = rootFD.Close()
+			}
+			return nil, scopeErr
+		}
+		if rootErr != nil {
+			if rootFD != nil {
+				_ = rootFD.Close()
+			}
+			return nil, rootErr
+		}
+		if rootFD == nil {
+			hasUnavailableRoot = true
+			continue
+		}
+
+		if expectedRoot != nil {
+			curRootID := dirIdentity{dev: rootMeta.Dev, ino: rootMeta.Ino}
+			if !sameDirIdentity(curRootID, *expectedRoot) {
+				_ = rootFD.Close()
+				continue
+			}
+		}
+
+		if !canonicalResolved {
+			var evalErr error
+			scopeErr := dataless.WithoutRecall(func() error {
+				c, rerr := filepath.EvalSymlinks(absolute)
+				if rerr != nil {
+					evalErr = rerr
+					return nil
+				}
+				canonical = filepath.Clean(c)
+				canonicalResolved = true
+				return nil
+			})
+			if scopeErr != nil {
+				_ = rootFD.Close()
+				return nil, scopeErr
+			}
+			if evalErr != nil {
+				_ = rootFD.Close()
+				if IsMissingViewerPath(evalErr) {
+					return nil, &MissingPathError{Status: http.StatusNotFound, Message: "Viewer file not found."}
+				}
+				return nil, evalErr
+			}
+		}
+
+		if !pathInside(canonical, canonicalRoot) {
+			_ = rootFD.Close()
+			continue
+		}
+		rel, rerr := filepath.Rel(canonicalRoot, canonical)
+		if rerr != nil {
+			_ = rootFD.Close()
+			continue
+		}
+		relSlash := filepath.ToSlash(rel)
+		if relSlash == "" || relSlash == "." || strings.HasPrefix(relSlash, "/") || strings.Contains(relSlash, "\\") {
+			_ = rootFD.Close()
+			continue
+		}
+		parts := strings.Split(relSlash, "/")
+
+		// Walk every directory segment beneath canonicalRoot from the verified rootFD without following symlinks.
+		cur := rootFD
+		ownsCur := false
+		var walkErr error
+		scopeErr = dataless.WithoutRecall(func() error {
+			for _, seg := range parts[:len(parts)-1] {
+				next, oerr := confined.OpenChildDirNoFollow(cur, seg)
+				if ownsCur {
+					_ = cur.Close()
+				}
+				if oerr != nil {
+					walkErr = oerr
+					cur = nil
+					ownsCur = false
+					return nil
+				}
+				cur = next
+				ownsCur = true
+			}
+			return nil
+		})
+		if scopeErr != nil {
+			if ownsCur && cur != nil {
+				_ = cur.Close()
+			}
+			_ = rootFD.Close()
+			return nil, scopeErr
+		}
+		if walkErr != nil {
+			if ownsCur && cur != nil {
+				_ = cur.Close()
+			}
+			_ = rootFD.Close()
+			if IsMissingViewerPath(walkErr) {
+				return nil, &MissingPathError{Status: http.StatusNotFound, Message: "Viewer file not found."}
+			}
+			return nil, &auth.HTTPError{Status: http.StatusForbidden, Message: outsideLibrariesMessage}
+		}
+
+		base := parts[len(parts)-1]
+		f, meta, oerr := openChildRegularChecked(ctx, cur, base, canonical, strictShare, approvedOnlineOnly, checkOnlineOnly)
+		if ownsCur && cur != nil {
+			_ = cur.Close()
+		}
+		_ = rootFD.Close()
+		if oerr != nil {
+			if errors.Is(oerr, confined.ErrOnlineOnly) || errors.Is(oerr, confined.ErrFileBusy) {
+				return nil, oerr
+			}
+			if errors.Is(oerr, confined.ErrNotRegular) {
+				return nil, &auth.HTTPError{Status: http.StatusForbidden, Message: "Viewer paths must be regular files."}
+			}
+			if IsMissingViewerPath(oerr) {
+				return nil, &MissingPathError{Status: http.StatusNotFound, Message: "Viewer file not found."}
+			}
+			return nil, &auth.HTTPError{Status: http.StatusForbidden, Message: outsideLibrariesMessage}
+		}
+
+		return &verifiedFile{
+			file:          f,
+			meta:          meta,
+			canonical:     canonical,
+			canonicalRoot: canonicalRoot,
+			rootID:        dirIdentity{dev: rootMeta.Dev, ino: rootMeta.Ino},
+			hasRootID:     true,
+		}, nil
+	}
+
+	if !canonicalResolved && hasUnavailableRoot {
+		return nil, &MissingPathError{Status: http.StatusForbidden, Message: outsideLibrariesMessage}
+	}
+	return nil, &auth.HTTPError{Status: http.StatusForbidden, Message: outsideLibrariesMessage}
+}
+
+// openLocalViewerFile authorizes file through authorizer (defaulting to LocalViewerPath) and opens
+// the canonical regular file via a verified no-follow parent directory handle without recalling
+// unapproved cloud placeholders or blocking on FIFOs.
+func openLocalViewerFile(
+	ctx context.Context,
+	file string,
+	authorizer PathAuthorizer,
+	strictShare bool,
+	approvedOnlineOnly bool,
+	checkOnlineOnly OnlineOnlyFunc,
+) (*verifiedFile, error) {
+	if authorizer == nil {
+		authorizer = LocalViewerPath
+	}
+	canonical, err := authorizer(file)
+	if err != nil {
+		return nil, err
+	}
+	canonical = filepath.Clean(canonical)
+
+	var parentFD *os.File
+	var dirErr error
+	scopeErr := dataless.WithoutRecall(func() error {
+		d, derr := confined.OpenDirNoFollow(filepath.Dir(canonical))
+		if derr != nil {
+			dirErr = derr
+			return nil
+		}
+		parentFD = d
+		return nil
+	})
+	if scopeErr != nil {
+		return nil, scopeErr
+	}
+	if dirErr != nil {
+		if IsMissingViewerPath(dirErr) {
+			return nil, &MissingPathError{Status: http.StatusNotFound, Message: "Viewer file not found."}
+		}
+		return nil, &auth.HTTPError{Status: http.StatusForbidden, Message: outsideLibrariesMessage}
+	}
+	defer parentFD.Close()
+
+	f, meta, oerr := openChildRegularChecked(ctx, parentFD, filepath.Base(canonical), canonical, strictShare, approvedOnlineOnly, checkOnlineOnly)
+	if oerr != nil {
+		if errors.Is(oerr, confined.ErrOnlineOnly) || errors.Is(oerr, confined.ErrFileBusy) {
+			return nil, oerr
+		}
+		if errors.Is(oerr, confined.ErrNotRegular) {
+			return nil, &auth.HTTPError{Status: http.StatusForbidden, Message: "Viewer paths must be regular files."}
+		}
+		if IsMissingViewerPath(oerr) {
+			return nil, &MissingPathError{Status: http.StatusNotFound, Message: "Viewer file not found."}
+		}
+		return nil, &auth.HTTPError{Status: http.StatusForbidden, Message: outsideLibrariesMessage}
+	}
+
+	return &verifiedFile{
+		file:      f,
+		meta:      meta,
+		canonical: canonical,
+	}, nil
 }
 
 func dirChain(dir string) []string {

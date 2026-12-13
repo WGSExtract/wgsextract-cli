@@ -2,6 +2,7 @@ package viewer
 
 import (
 	"context"
+	"errors"
 	"io"
 	"path/filepath"
 	"regexp"
@@ -10,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 )
 
 const (
@@ -23,6 +25,14 @@ var geneContigRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 // InstalledGenes reads and validates the installed offline gene-map TSV for the reference build.
 // Matches installedViewerGenes in gui/app/web/src/server/viewer-genes.ts.
 func InstalledGenes(ctx context.Context, fasta, referenceRoot string, checkOnlineOnly OnlineOnlyFunc) (*Genes, error) {
+	metadata, err := ReferenceMetadata(fasta)
+	if err != nil {
+		return nil, err
+	}
+	return installedGenesWithMetadata(ctx, metadata, referenceRoot, checkOnlineOnly)
+}
+
+func installedGenesWithMetadata(ctx context.Context, metadata *RefMetadata, referenceRoot string, checkOnlineOnly OnlineOnlyFunc) (*Genes, error) {
 	fileName := "gene-map"
 	notice := func(code string) *Genes {
 		return &Genes{
@@ -31,10 +41,6 @@ func InstalledGenes(ctx context.Context, fasta, referenceRoot string, checkOnlin
 		}
 	}
 
-	metadata, err := ReferenceMetadata(fasta)
-	if err != nil {
-		return nil, err
-	}
 	if metadata == nil {
 		return notice("geneReferenceInvalid"), nil
 	}
@@ -49,33 +55,25 @@ func InstalledGenes(ctx context.Context, fasta, referenceRoot string, checkOnlin
 	)
 	for _, dir := range []string{"downloads", "ref", "microarray"} {
 		candidate := filepath.Join(referenceRoot, dir, fileName)
-		canonical, gerr := GuardedViewerPath(candidate, []string{referenceRoot})
+		vf, gerr := openGuardedViewerFile(ctx, candidate, []string{referenceRoot}, false, false, checkOnlineOnly, nil)
 		if gerr != nil {
-			if IsMissingViewerPath(gerr) {
+			if errors.Is(gerr, confined.ErrOnlineOnly) || IsMissingViewerPath(gerr) {
 				continue
 			}
 			return notice("geneMapInvalid"), nil
 		}
-		if checkOnlineOnly != nil {
-			online, oerr := checkOnlineOnly(ctx, canonical)
-			if oerr != nil || online {
-				continue
-			}
-		}
-		f, meta, oerr := confined.OpenRegularInDirNoFollow(filepath.Dir(canonical), filepath.Base(canonical), false)
-		if oerr != nil {
-			if IsMissingViewerPath(oerr) {
-				continue
-			}
+		if !vf.meta.IsRegular || vf.meta.Size > maxGeneTableBytes {
+			_ = vf.Close()
 			return notice("geneMapInvalid"), nil
 		}
-		if !meta.IsRegular || meta.Size > maxGeneTableBytes {
-			_ = f.Close()
-			return notice("geneMapInvalid"), nil
-		}
-		raw, rerr := io.ReadAll(io.LimitReader(f, maxGeneTableBytes+1))
-		_ = f.Close()
-		if rerr != nil || int64(len(raw)) > maxGeneTableBytes || !utf8.Valid(raw) {
+		var raw []byte
+		var rerr error
+		scopeErr := dataless.WithoutRecall(func() error {
+			raw, rerr = io.ReadAll(io.LimitReader(vf.file, maxGeneTableBytes+1))
+			return nil
+		})
+		_ = vf.Close()
+		if scopeErr != nil || rerr != nil || int64(len(raw)) > maxGeneTableBytes || !utf8.Valid(raw) {
 			return notice("geneMapInvalid"), nil
 		}
 		text = string(raw)

@@ -1,14 +1,25 @@
 package viewer
 
 import (
+	"bufio"
+	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 )
 
-const rcrsLength int64 = 16569
+const (
+	rcrsLength      int64 = 16569
+	maxFAISizeBytes int64 = 32 << 20 // 32 MiB bounded FASTA index read cap
+	maxFAIContigs         = 500_000
+	maxFAILineBytes       = 64 << 10 // 64 KiB max single .fai line
+)
 
 var (
 	digitsOnlyRe     = regexp.MustCompile(`^\d+$`)
@@ -26,55 +37,160 @@ type RefMetadata struct {
 	Build     string
 }
 
-// ReferenceMetadata reads <fasta>.fai and identifies the reference contig dictionary and build
-// strictly by sequence lengths (never filenames), matching viewer-reference-metadata.ts.
+// ReferenceMetadata reads <fasta>.fai through a verified nonblocking regular-file handle
+// and identifies the reference contig dictionary and build strictly by sequence lengths
+// (never filenames), matching viewer-reference-metadata.ts.
 func ReferenceMetadata(fasta string) (*RefMetadata, error) {
-	raw, err := os.ReadFile(fasta + ".fai")
+	vf, err := openLocalViewerFile(context.Background(), fasta+".fai", nil, false, false, nil)
 	if err != nil {
 		return nil, err
 	}
-	trimmed := strings.TrimSpace(string(raw))
-	if trimmed == "" {
-		return nil, nil
+	defer vf.Close()
+	return parseReferenceMetadataFromFile(vf.file, vf.meta.Size, false)
+}
+
+func readBoundedLine(br *bufio.Reader, maxLen int, totalBytes *int64, maxTotal int64) (string, bool, error) {
+	var buf []byte
+	for {
+		chunk, err := br.ReadSlice('\n')
+		*totalBytes += int64(len(chunk))
+		if *totalBytes > maxTotal {
+			return "", false, errors.New("oversized fasta index")
+		}
+		if len(buf)+len(chunk) > maxLen {
+			return "", false, errors.New("oversized fasta index line")
+		}
+		if err == nil {
+			if len(buf) == 0 {
+				return string(chunk), false, nil
+			}
+			buf = append(buf, chunk...)
+			return string(buf), false, nil
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			buf = append(buf, chunk...)
+			continue
+		}
+		if errors.Is(err, io.EOF) {
+			if len(buf) == 0 && len(chunk) == 0 {
+				return "", true, nil
+			}
+			buf = append(buf, chunk...)
+			return string(buf), true, nil
+		}
+		return "", false, err
 	}
-	lines := strings.Split(strings.ReplaceAll(trimmed, "\r\n", "\n"), "\n")
-	ref := make(map[string]int64, len(lines))
-	for _, line := range lines {
-		cols := strings.Split(line, "\t")
-		var name, rawLen string
-		if len(cols) >= 1 {
-			name = cols[0]
+}
+
+func parseReferenceMetadataFromFile(f *os.File, size int64, allowRecall bool) (*RefMetadata, error) {
+	if size < 0 || size > maxFAISizeBytes {
+		return nil, errors.New("oversized fasta index")
+	}
+	var result *RefMetadata
+	var parseErr error
+	work := func() error {
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			parseErr = err
+			return nil
 		}
-		if len(cols) >= 2 {
-			rawLen = cols[1]
+		br := bufio.NewReaderSize(io.LimitReader(f, maxFAISizeBytes+1), 32<<10)
+		ref := make(map[string]int64)
+		var totalBytes int64
+		started := false
+		sawBlankAfterContent := false
+
+		for {
+			line, eof, rerr := readBoundedLine(br, maxFAILineBytes, &totalBytes, maxFAISizeBytes)
+			if rerr != nil {
+				parseErr = rerr
+				return nil
+			}
+			if line != "" {
+				line = strings.TrimSuffix(line, "\n")
+				line = strings.TrimSuffix(line, "\r")
+				if strings.TrimSpace(line) == "" {
+					if started {
+						sawBlankAfterContent = true
+					}
+				} else {
+					if sawBlankAfterContent {
+						result = nil
+						return nil
+					}
+					if !started {
+						started = true
+						line = strings.TrimLeft(line, " \t")
+					}
+					tab1 := strings.IndexByte(line, '\t')
+					if tab1 <= 0 {
+						result = nil
+						return nil
+					}
+					name := line[:tab1]
+					rest := line[tab1+1:]
+					rawLen := rest
+					if tab2 := strings.IndexByte(rest, '\t'); tab2 >= 0 {
+						rawLen = rest[:tab2]
+					}
+					if name == "" || !digitsOnlyRe.MatchString(rawLen) {
+						result = nil
+						return nil
+					}
+					length, perr := strconv.ParseInt(rawLen, 10, 64)
+					if perr != nil || length < 1 || length > MaxSafeJSInteger {
+						result = nil
+						return nil
+					}
+					if _, dup := ref[name]; dup {
+						result = nil
+						return nil
+					}
+					if len(ref) >= maxFAIContigs {
+						parseErr = errors.New("too many contigs in fasta index")
+						return nil
+					}
+					ref[name] = length
+				}
+			}
+			if eof {
+				break
+			}
 		}
-		if name == "" || !digitsOnlyRe.MatchString(rawLen) {
-			return nil, nil
+
+		if len(ref) == 0 {
+			result = nil
+			return nil
 		}
-		length, perr := strconv.ParseInt(rawLen, 10, 64)
-		if perr != nil || length < 1 || length > MaxSafeJSInteger {
-			return nil, nil
+		var chr1Matches []int64
+		for name, length := range ref {
+			if name == "chr1" || name == "1" {
+				chr1Matches = append(chr1Matches, length)
+			}
 		}
-		if _, dup := ref[name]; dup {
-			return nil, nil
+		build := ""
+		if len(chr1Matches) == 1 {
+			build = chr1BuildLengths[chr1Matches[0]]
 		}
-		ref[name] = length
+		result = &RefMetadata{
+			Reference: ref,
+			Build:     build,
+		}
+		return nil
 	}
 
-	var chr1Matches []int64
-	for name, length := range ref {
-		if name == "chr1" || name == "1" {
-			chr1Matches = append(chr1Matches, length)
-		}
+	var scopeErr error
+	if allowRecall {
+		scopeErr = dataless.WithMaterialization(work)
+	} else {
+		scopeErr = dataless.WithoutRecall(work)
 	}
-	build := ""
-	if len(chr1Matches) == 1 {
-		build = chr1BuildLengths[chr1Matches[0]]
+	if scopeErr != nil {
+		return nil, scopeErr
 	}
-	return &RefMetadata{
-		Reference: ref,
-		Build:     build,
-	}, nil
+	if parseErr != nil {
+		return nil, parseErr
+	}
+	return result, nil
 }
 
 // ContigAliases returns all equivalent chr/no-chr and mitochondrial spellings for contig.

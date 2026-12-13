@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 )
 
 const (
@@ -22,6 +25,8 @@ type RsidIndex struct {
 	Path      string
 	Build     string
 	Reference map[string]int64
+	rootID    dirIdentity
+	hasRootID bool
 }
 
 func isValidRsidDatabase(canonicalPath, expectedBuild string) bool {
@@ -30,8 +35,20 @@ func isValidRsidDatabase(canonicalPath, expectedBuild string) bool {
 		return false
 	}
 	defer db.Close()
+	return validateRsidDB(db, expectedBuild, newSQLiteBudget())
+}
 
-	roots, err := db.tableRootPages()
+func isValidRsidDatabaseFromHandle(f *os.File, meta confined.FileMeta, expectedBuild string) bool {
+	db, err := openSQLiteFromHandle(f, meta)
+	if err != nil {
+		return false
+	}
+	// Do not close f via db.Close() because the caller owns vf.Close().
+	return validateRsidDB(db, expectedBuild, newSQLiteBudget())
+}
+
+func validateRsidDB(db *sqliteDB, expectedBuild string, budget *sqliteBudget) bool {
+	roots, err := db.tableRootPages(budget)
 	if err != nil {
 		return false
 	}
@@ -42,48 +59,77 @@ func isValidRsidDatabase(canonicalPath, expectedBuild string) bool {
 		return false
 	}
 
-	meta := make(map[string]string)
-	visited := 0
-	if err := db.scanBTree(metaRoot, 0, &visited, func(row sqliteRow) (bool, error) {
+	var (
+		schemaVersion string
+		buildVal      string
+		countVal      string
+		invalidMeta   bool
+	)
+	if err := db.scanBTree(metaRoot, 0, budget, 2, func(row sqliteRow) (bool, error) {
 		if len(row.cols) >= 2 && row.cols[0].kind == sqliteText && row.cols[1].kind == sqliteText {
-			meta[row.cols[0].s] = row.cols[1].s
+			switch row.cols[0].s {
+			case "schema_version":
+				if len(row.cols[1].s) > maxSQLiteMetaValLen {
+					invalidMeta = true
+					return false, nil
+				}
+				schemaVersion = row.cols[1].s
+			case "build":
+				if len(row.cols[1].s) > maxSQLiteMetaValLen {
+					invalidMeta = true
+					return false, nil
+				}
+				buildVal = row.cols[1].s
+			case "count":
+				if len(row.cols[1].s) > maxSQLiteMetaValLen {
+					invalidMeta = true
+					return false, nil
+				}
+				countVal = row.cols[1].s
+			}
 		}
 		return true, nil
 	}); err != nil && !errors.Is(err, errStopScan) {
 		return false
 	}
-	if meta["schema_version"] != "1" || meta["build"] != expectedBuild {
+	if invalidMeta || schemaVersion != "1" || buildVal != expectedBuild {
 		return false
 	}
-	count, err := strconv.ParseInt(meta["count"], 10, 64)
+	count, err := strconv.ParseInt(countVal, 10, 64)
 	if err != nil || count < 1 || count > MaxSafeJSInteger {
 		return false
 	}
 
-	chroms := make(map[int64]string)
-	visited = 0
-	if err := db.scanBTree(chromsRoot, 0, &visited, func(row sqliteRow) (bool, error) {
+	chromIDs := make(map[int64]struct{})
+	if err := db.scanBTree(chromsRoot, 0, budget, 2, func(row sqliteRow) (bool, error) {
 		if len(row.cols) >= 2 && row.cols[1].kind == sqliteText {
+			if len(row.cols[1].s) == 0 || len(row.cols[1].s) > maxSQLiteChromNameLen {
+				return false, errors.New("invalid sqlite chrom name")
+			}
 			cid := row.rowID
 			if row.cols[0].kind == sqliteInt {
 				cid = row.cols[0].i
 			}
-			chroms[cid] = row.cols[1].s
+			if _, exists := chromIDs[cid]; !exists {
+				if len(chromIDs) >= maxSQLiteChromEntries {
+					return false, errors.New("too many sqlite chroms")
+				}
+				chromIDs[cid] = struct{}{}
+			}
 		}
 		return true, nil
 	}); err != nil && !errors.Is(err, errStopScan) {
 		return false
 	}
-	if len(chroms) == 0 {
+	if len(chromIDs) == 0 {
 		return false
 	}
 
 	// Verify at least one rsids row joins to chroms (matches SELECT c.name, r.pos ... LIMIT 1).
 	foundSample := false
-	visited = 0
-	err = db.scanBTree(rsidsRoot, 0, &visited, func(row sqliteRow) (bool, error) {
+	err = db.scanBTree(rsidsRoot, 0, budget, 3, func(row sqliteRow) (bool, error) {
 		if len(row.cols) >= 3 && row.cols[1].kind == sqliteInt && row.cols[2].kind == sqliteInt {
-			if _, ok := chroms[row.cols[1].i]; ok {
+			if _, ok := chromIDs[row.cols[1].i]; ok {
 				foundSample = true
 				return false, nil
 			}
@@ -107,6 +153,15 @@ func InstalledRsidIndex(
 	if err != nil {
 		return RsidStatus{}, nil, err
 	}
+	return installedRsidIndexWithMetadata(ctx, metadata, referenceRoot, checkOnlineOnly)
+}
+
+func installedRsidIndexWithMetadata(
+	ctx context.Context,
+	metadata *RefMetadata,
+	referenceRoot string,
+	checkOnlineOnly OnlineOnlyFunc,
+) (RsidStatus, *RsidIndex, error) {
 	if metadata == nil || metadata.Build == "" {
 		return RsidStatus{
 			Available: false,
@@ -120,21 +175,20 @@ func InstalledRsidIndex(
 
 	for _, dir := range []string{"downloads", "ref", "."} {
 		candidate := filepath.Join(referenceRoot, dir, fileName)
-		canonical, gerr := GuardedViewerPath(candidate, []string{referenceRoot})
+		vf, gerr := openGuardedViewerFile(ctx, candidate, []string{referenceRoot}, false, false, checkOnlineOnly, nil)
 		if gerr != nil {
-			if IsMissingViewerPath(gerr) {
+			if errors.Is(gerr, confined.ErrOnlineOnly) || IsMissingViewerPath(gerr) {
 				continue
 			}
 			sawInvalid = true
 			continue
 		}
-		if checkOnlineOnly != nil {
-			online, oerr := checkOnlineOnly(ctx, canonical)
-			if oerr != nil || online {
-				continue
-			}
-		}
-		if !isValidRsidDatabase(canonical, build) {
+		valid := isValidRsidDatabaseFromHandle(vf.file, vf.meta, build)
+		canonical := vf.canonical
+		rootID := vf.rootID
+		hasRootID := vf.hasRootID
+		_ = vf.Close()
+		if !valid {
 			sawInvalid = true
 			continue
 		}
@@ -147,6 +201,8 @@ func InstalledRsidIndex(
 			Path:      canonical,
 			Build:     build,
 			Reference: metadata.Reference,
+			rootID:    rootID,
+			hasRootID: hasRootID,
 		}, nil
 	}
 
@@ -184,18 +240,24 @@ func LookupRsid(index *RsidIndex, query string, referenceRoots []string) RsidLoo
 	if index == nil {
 		return RsidLookupResult{Problem: "rsidIndexInvalid"}
 	}
-	canonical, err := GuardedViewerPath(index.Path, referenceRoots)
+	var expectedRoot *dirIdentity
+	if index.hasRootID {
+		idCopy := index.rootID
+		expectedRoot = &idCopy
+	}
+	vf, err := openGuardedViewerFile(context.Background(), index.Path, referenceRoots, false, false, nil, expectedRoot)
+	if err != nil {
+		return RsidLookupResult{Problem: "rsidIndexInvalid"}
+	}
+	defer vf.Close()
+
+	db, err := openSQLiteFromHandle(vf.file, vf.meta)
 	if err != nil {
 		return RsidLookupResult{Problem: "rsidIndexInvalid"}
 	}
 
-	db, err := openSQLiteReadOnly(canonical)
-	if err != nil {
-		return RsidLookupResult{Problem: "rsidIndexInvalid"}
-	}
-	defer db.Close()
-
-	roots, err := db.tableRootPages()
+	budget := newSQLiteBudget()
+	roots, err := db.tableRootPages(budget)
 	if err != nil {
 		return RsidLookupResult{Problem: "rsidIndexInvalid"}
 	}
@@ -205,7 +267,7 @@ func LookupRsid(index *RsidIndex, query string, referenceRoots []string) RsidLoo
 		return RsidLookupResult{Problem: "rsidIndexInvalid"}
 	}
 
-	row, err := db.lookupRowID(rsidsRoot, numericID)
+	row, err := db.lookupRowID(rsidsRoot, numericID, budget, 3)
 	if err != nil {
 		return RsidLookupResult{Problem: "rsidIndexInvalid"}
 	}
@@ -215,7 +277,7 @@ func LookupRsid(index *RsidIndex, query string, referenceRoots []string) RsidLoo
 	cid := row.cols[1].i
 	pos := row.cols[2].i
 
-	chromRow, err := db.lookupRowID(chromsRoot, cid)
+	chromRow, err := db.lookupRowID(chromsRoot, cid, budget, 2)
 	if err != nil {
 		return RsidLookupResult{Problem: "rsidIndexInvalid"}
 	}
