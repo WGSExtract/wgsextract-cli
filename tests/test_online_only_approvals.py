@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 
 from tests.consent_disclosure import record_consent_access
-from tests.consent_worker import read_worker_access
+from tests.consent_worker import read_worker_access, recorded_worker
 from tests.fake_tool_launchers import python_tool
 from tests.htslib_helpers import bgzip_index, needs_tools, sam_to_bam, write_fasta
 from tests.server_fast_runtime import (
