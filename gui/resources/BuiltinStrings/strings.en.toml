@@ -4006,7 +4006,7 @@
 "next.references.meta.alphamissense.purpose" = "AlphaMissense missense pathogenicity scores (GRCh37 & GRCh38); research-only, not validated for clinical use."
 "next.references.meta.ancestry.license" = "CC0 1.0 (Public Domain Dedication); free for any use."
 "next.references.meta.ancestry.purpose" = "HGDP + 1000 Genomes reference (187,417 SNPs, K=7/K=12, PCA) for Ancestral Roots and polygenic scores."
-"next.references.meta.bootstrap.license" = "Mixed terms: UCSC liftOver chains are free for academic, non-profit and personal use; vendor chip templates remain under their original terms."
+"next.references.meta.bootstrap.license" = "Ensembl chains: no restrictions on use; T2T chains: CC0; vendor chip templates remain under their original terms."
 "next.references.meta.bootstrap.purpose" = "Core liftover chains, microarray chip templates, and N-count tables."
 "next.references.meta.cadd.license" = "Free for academic and non-commercial use; commercial use requires a license from the University of Washington."
 "next.references.meta.cadd.purpose" = "CADD v1.7 whole-genome deleteriousness scores for SNVs and indels (GRCh37 & GRCh38)."

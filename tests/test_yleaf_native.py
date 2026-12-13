@@ -461,49 +461,71 @@ def test_864_run_records_where_a_trees_rights_were_checked(
     assert site in recorded["terms"] and "checked 20" in recorded["terms"]
 
 
-def test_864_installed_ucsc_chain_has_its_licence_readme_beside_it(
-    tmp_path, monkeypatch
-):
-    """Issue #864: Yleaf's packs carry UCSC chain files, whose licence must stay
-    in the same directory, without UCSC's README."""
-    chain = "t2t/hg38ToHs1.over.chain.gz"
-    assets, blobs = {}, {}
-    for folder, name in (("t2t", chain), ("hg38", "hg38/table.txt"),
-                         ("hg_prediction_tables", "hg_prediction_tables/t.txt")):  # fmt: skip
-        blob = _archive(name, b"x")
-        blobs[f"https://example.invalid/{folder}.tar.gz"] = blob
-        assets[folder] = {
-            "url": f"https://example.invalid/{folder}.tar.gz",
-            "sha256": hashlib.sha256(blob).hexdigest(),
-            "files": {name: {"size": 1, "sha256": hashlib.sha256(b"x").hexdigest()}},
-        }
+def test_2609_yleaf_packs_ship_no_liftover_chains() -> None:
+    """Native Yleaf never reads liftOver chains, so the packs carry none and no
+    chain licence is recorded (#2609)."""
+    assets = data.manifest()
+    assert "third_party" not in assets
+    assert not [
+        name
+        for archive in assets["archives"].values()
+        for name in archive["files"]
+        if "chain" in name.lower() or "README" in name
+    ]
+    assert "-" in assets["release_tag"].removeprefix("yleaf-data-")
+
+
+def test_2609_chain_an_older_pack_installed_is_left_alone(tmp_path, monkeypatch):
+    """A chain an older pack installed beside the tables stays as it is: the
+    tables still verify, so nothing is downloaded, removed or replaced."""
+    payload = b"x"
+    files = {
+        "t2t/table.txt": {"size": 1, "sha256": hashlib.sha256(payload).hexdigest()}
+    }
+    pred = {"hg_prediction_tables/t.txt": files["t2t/table.txt"]}
     monkeypatch.setattr(
         data,
         "manifest",
         lambda: {
             "upstream": {"tag": "v4.1.6"},
-            "archives": assets,
-            "third_party": {chain: data.ucsc_chain_terms(chain)},
+            "archives": {
+                "t2t": {"url": "https://example.invalid/t2t.tar.gz", "files": files},
+                "hg_prediction_tables": {
+                    "url": "https://example.invalid/p.tar.gz",
+                    "files": pred,
+                },
+            },
         },
     )
-    monkeypatch.setattr(
-        data,
-        "download_file",
-        lambda url, dest, **_: Path(dest).write_bytes(blobs[url]) or True,
+
+    def no_download(*_args, **_kwargs):
+        raise AssertionError("verified tables must not be downloaded")
+
+    monkeypatch.setattr(data, "download_file", no_download)
+    root = tmp_path / "yleaf" / "v4.1.6"
+    for name in (*files, *pred):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_bytes(payload)
+    legacy = root / "t2t" / "hg38ToHs1.over.chain.gz"
+    legacy.write_bytes(b"legacy chain")
+    assert data.ensure_data("t2t", tmp_path) == root
+    assert legacy.read_bytes() == b"legacy chain"
+
+
+@pytest.mark.parametrize("module", ["tree", "positions"])
+def test_2609_same_version_repacks_install_side_by_side(tmp_path, monkeypatch, module):
+    """PR #2676 review: a repack under the same tree version (as
+    yleaf-yfull-v14.06.0-2 is) gets its own folder, so a process still on the
+    earlier release never has its payload replaced under it."""
+    spec = trees.MANIFEST["trees"]["yfull"]["modules"][module]
+    current = trees.module_root("yfull", module, tmp_path)
+    assert current.name == spec["sha256"]
+    monkeypatch.setitem(spec, "sha256", "0" * 64)
+    earlier = trees.module_root("yfull", module, tmp_path)
+    assert earlier.parent == current.parent and earlier != current
+    assert trees.module_archive_path("yfull", module, tmp_path).name == (
+        f"{spec['folder']}-{'0' * 64}.tar.gz"
     )
-    root = data.ensure_data("hg38", tmp_path)
-    assert not list(root.rglob("*README*"))  # no chain installed, no notice
-    # PR #902 review: an existing symlink at the notice path must be replaced,
-    # never written through.
-    victim = tmp_path / "victim.txt"
-    victim.write_text("keep", encoding="utf-8")
-    (root / "t2t").mkdir()
-    (root / "t2t" / data.UCSC_README).symlink_to(victim)
-    root = data.ensure_data("t2t", tmp_path)
-    assert victim.read_text(encoding="utf-8") == "keep"
-    assert not (root / "t2t" / data.UCSC_README).is_symlink()
-    readme = (root / "t2t" / data.UCSC_README).read_text(encoding="utf-8")
-    assert "redistribution of UCSC Chain Files" in " ".join(readme.split())
 
 
 @needs_tools("bcftools")

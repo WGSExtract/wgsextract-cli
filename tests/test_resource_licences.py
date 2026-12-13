@@ -577,7 +577,6 @@ def test_2615_known_use_type_restrictions_and_rights_json_alignment() -> None:
         "spliceai",
         "pharmgkb",
         "haplogrep:mitotree-rcrs",
-        "chain:ucsc-liftover",
         "web:gene-iobio",
         "tool:dorado",
         "tool:cyrius",

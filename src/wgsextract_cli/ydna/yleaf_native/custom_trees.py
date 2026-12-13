@@ -112,8 +112,9 @@ def _single_tree_step(
     if tree_id in MANIFEST["trees"]:
         meta = MANIFEST["trees"][tree_id]
         identity = {"id": tree_id, "version": meta["version"]}
-        if polarity := meta.get("modules", {}).get("polarity"):
-            identity["polarity_sha256"] = polarity["sha256"]
+        # Every module pin, so a same-version repack of any payload reruns.
+        for module, spec in meta.get("modules", {}).items():
+            identity[f"{module}_sha256"] = spec["sha256"]
         return identity, {}
     try:
         spec = parse_entry(tree_id, configured_trees()[tree_id])

@@ -4006,7 +4006,7 @@
 "next.references.meta.alphamissense.purpose" = "AlphaMissense-Pathogenitätswerte für Missense-Varianten (GRCh37 & GRCh38); nur für Forschung, nicht klinisch validiert."  # i18n-source-hash:fc0c6aea
 "next.references.meta.ancestry.license" = "CC0 1.0 (Gemeinfrei); frei für jede Verwendung."  # i18n-source-hash:11391804
 "next.references.meta.ancestry.purpose" = "HGDP- + 1000-Genomes-Referenz (187.417 SNPs, K=7/K=12, PCA) für Ancestral Roots und polygene Scores."  # i18n-source-hash:3a3f6bd8
-"next.references.meta.bootstrap.license" = "Gemischte Bedingungen: UCSC-liftOver-Ketten sind für akademische, gemeinnützige und private Nutzung frei; Chip-Vorlagen unterliegen den Bedingungen der Anbieter."  # i18n-source-hash:691a1e53
+"next.references.meta.bootstrap.license" = "Ensembl-Ketten: keine Nutzungsbeschränkungen; T2T-Ketten: CC0; Chip-Vorlagen unterliegen den Bedingungen der Anbieter."  # i18n-source-hash:54cd14e9
 "next.references.meta.bootstrap.purpose" = "Wesentliche Liftover-Ketten, Microarray-Chip-Vorlagen und N-Zähltabellen."  # i18n-source-hash:105375fd
 "next.references.meta.cadd.license" = "Frei für akademische und nicht-kommerzielle Nutzung; kommerzielle Nutzung erfordert eine Lizenz der University of Washington."  # i18n-source-hash:833d4e52
 "next.references.meta.cadd.purpose" = "CADD-v1.7-Schädlichkeitswerte für das gesamte Genom für SNVs und Indels (GRCh37 & GRCh38)."  # i18n-source-hash:71f3ee39

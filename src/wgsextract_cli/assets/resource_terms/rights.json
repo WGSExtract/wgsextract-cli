@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "checked_on": "2026-11-28",
-  "updated_on": "2026-12-01",
+  "updated_on": "2026-12-11",
   "records": [
     {
       "catalog": "clair3",
@@ -65,7 +65,7 @@
       "license": "UCSC Genome Browser Data terms (unversioned)",
       "license_url": "https://genome.ucsc.edu/license/",
       "attribution": "UCSC Genome Browser and Genome Reference Consortium; see the assembly-specific bigZips README and credit its listed contributors.",
-      "restrictions": "Public assembly data; preserve provider-specific conditions. This does not cover UCSC liftOver chains."
+      "restrictions": "Public assembly data; preserve provider-specific conditions."
     },
     {
       "catalog": "reference",
@@ -140,9 +140,9 @@
       "source_url": "https://github.com/genid/Yleaf/tree/c167c4e8951623a53c370e7c300a0cfc7f411b62",
       "license": "unspecified",
       "license_url": "https://github.com/genid/Yleaf/blob/v4.1.6/LICENSE.txt",
-      "attribution": "Yleaf v4.1.6 and the original YFull, YBrowse/YSEQ, FamilyTreeDNA, ISOGG and UCSC contributors where their files occur.",
+      "attribution": "Yleaf v4.1.6 and the original YFull, YBrowse/YSEQ, FamilyTreeDNA and ISOGG contributors where their files occur.",
       "restrictions": "Mixed rights; the Yleaf software licence is not a grant for the entire archive.",
-      "reason": "Legacy YFull, FamilyTreeDNA and ISOGG exact payload grants are not established. UCSC chains in the hg19/T2T archives have separate terms."
+      "reason": "Legacy YFull, FamilyTreeDNA and ISOGG exact payload grants are not established."
     },
     {
       "catalog": "yleaf-tree",
@@ -195,31 +195,12 @@
     },
     {
       "catalog": "release",
-      "entries": ["hg38ToHg19.over.chain.gz", "hg38ToHs1.over.chain.gz"],
-      "source_url": "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/liftOver/",
-      "license": "UCSC Chain Files EULA (no version stated in README)",
-      "license_url": "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/liftOver/README.txt",
-      "attribution": "The Regents of the University of California, UCSC Genome Browser. Retain the source README.",
-      "restrictions": "Free for noncommercial independent researchers and nonprofits only; other use requires a commercial licence. Redistribution must include the README in the same archive or directory."
-    },
-    {
-      "catalog": "release",
       "entries": ["Ensembl-assembly-mapping-chains"],
       "source_url": "https://ftp.ensembl.org/pub/assembly_mapping/homo_sapiens/",
       "license": "Ensembl project data terms (unversioned)",
       "license_url": "https://www.ensembl.org/info/about/legal/disclaimer.html",
       "attribution": "Ensembl assembly-mapping chains between NCBI36, GRCh37 and GRCh38, shipped in reference bootstrap v1 with contigs renamed chr1..chrM.",
       "restrictions": "No access/use restrictions on Ensembl-produced data."
-    },
-    {
-      "catalog": "release",
-      "entries": ["reference-bootstrap-v0.4.0/legacy-hg38ToHg19"],
-      "source_url": "https://github.com/WGSExtract/wgsextract-cli/releases/tag/reference-bootstrap-v0.4.0",
-      "license": "unspecified for the exact bootstrap derivative",
-      "license_url": "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/liftOver/README.txt",
-      "attribution": "Bootstrap README credits UCSC Genome Browser, The Regents of the University of California.",
-      "restrictions": "The UCSC source terms restrict use and require its README in the same archive or directory for redistribution. The v0.4.0 archive does not carry that README.",
-      "reason": "The bootstrap chain differs after decompression from the currently pinned UCSC chain. Exact upstream revision, changes and derivative grant remain unverified."
     },
     {
       "catalog": "release",

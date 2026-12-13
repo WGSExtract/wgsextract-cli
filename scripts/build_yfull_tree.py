@@ -7,7 +7,7 @@ Usage (from the repository root):
     pixi run -e dev python scripts/build_yfull_tree.py \
         --ytree scratch/YTree --version 14.06.0 \
         --ybrowse scratch/ybrowse/snps_hg38.csv \
-        --chain-hg19 hg38ToHg19.over.chain.gz --chain-t2t hg38ToHs1.over.chain.gz \
+        --chains <reference library> --release 2 \
         --ref-hg38 hs38DH.fa.gz --ref-hg19 hg19.fa.gz --ref-t2t chm13v2.0.fa.gz \
         --major-tables <yleaf data>/hg_prediction_tables/major_tables \
         --output out/yleaf-yfull/14.06.0 [--write-manifest]
@@ -23,9 +23,11 @@ For every YTree branch (``*`` paragroups are not branches) each SNP of the
 branch, given as aliases ``A/B/C``, becomes one marker row when its aliases name
 exactly one GRCh38 chrY single-base substitution in YBrowse. Rows are
 - dropped when the aliases disagree on position or alleles;
-- lifted to GRCh37 and T2T-CHM13 with the UCSC chains, complementing the
-  alleles on a reverse-strand chain block, and dropped unless they lift to
-  exactly one chrY position;
+- lifted to GRCh37 with Ensembl's GRCh38_to_GRCh37 chain and to T2T-CHM13
+  with the T2T consortium's grch38-chm13v2 chain (both as reference bootstrap
+  v1 ships them; --chains is a folder holding them, such as a reference
+  library), complementing the alleles on a reverse-strand chain block, and
+  dropped unless they lift to exactly one chrY position;
 - dropped in each build unless that build's reference base is the ancestral or
   the derived allele;
 - also written to ``new_positions_ancient.txt`` unless the mutation is C->T or
@@ -42,7 +44,8 @@ with the tree or with WGS Extract's code:
 
 Both archives, their build_info.json files, the YTree license, the YBrowse
 notice, the gzipped YBrowse snapshot and their SHA256SUMS are the assets of
-the GitHub release ``yleaf-yfull-v<version>``. --write-manifest pins both
+the GitHub release ``yleaf-yfull-v<version>``, or ``yleaf-yfull-v<version>-<N>``
+for a rebuild of the same tree passed ``--release N``. --write-manifest pins both
 modules in trees.json.
 """
 
@@ -63,12 +66,19 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from wgsextract_cli.core.liftover_chains import (
+    GRCH38_TO_CHM13_CHAIN,
+    GRCH38_TO_GRCH37_CHAIN,
+    ChainSource,
+)
 from wgsextract_cli.core.y_liftover import YLiftOver, YPlacement, complement
 
 if TYPE_CHECKING or __package__:
+    from scripts.maintainer_files import bootstrap_chain
     from scripts.maintainer_files import sha256_file as sha256_file
     from scripts.maintainer_git import git_bytes, git_text
 else:
+    from maintainer_files import bootstrap_chain
     from maintainer_files import sha256_file as sha256_file
     from maintainer_git import git_bytes, git_text
 
@@ -86,6 +96,11 @@ MODULES = {"tree": "yfull-tree", "positions": "yfull-ybrowse-positions"}
 RELEASE_URL = "https://github.com/WGSExtract/wgsextract-cli/releases/download"
 ROOT_KEY = 'ROOT (Y-Chromosome "Adam")'
 BASES = frozenset("ACGT")
+# GRCh38 -> build chains, from reference bootstrap v1.
+CHAINS: dict[str, ChainSource] = {
+    "hg19": GRCH38_TO_GRCH37_CHAIN,
+    "t2t": GRCH38_TO_CHM13_CHAIN,
+}
 DEAMINATION = frozenset({"C->T", "G->A"})
 
 Marker = tuple[str, str, int, str, str]  # name, haplogroup, pos, anc, der
@@ -364,8 +379,18 @@ def main() -> None:
         "--ybrowse-date",
         help="Date the YBrowse snapshot was downloaded (default: its mtime).",
     )
-    parser.add_argument("--chain-hg19", type=Path, required=True)
-    parser.add_argument("--chain-t2t", type=Path, required=True)
+    parser.add_argument(
+        "--chains",
+        type=Path,
+        required=True,
+        help="Folder holding reference bootstrap v1's chains (a reference library)",
+    )
+    parser.add_argument(
+        "--release",
+        type=int,
+        default=1,
+        help="Release of this tree version; past 1 the tag is yleaf-yfull-v<version>-<N>",
+    )
     parser.add_argument("--ref-hg38", type=Path, required=True)
     parser.add_argument("--ref-hg19", type=Path, required=True)
     parser.add_argument("--ref-t2t", type=Path, required=True)
@@ -401,7 +426,8 @@ def main() -> None:
     hg38, stats = resolve(snps, sites)
     by_build: dict[str, list[Marker]] = {"hg38": hg38}
     build_stats: dict[str, dict[str, Any]] = {}
-    for build, chain in (("hg19", args.chain_hg19), ("t2t", args.chain_t2t)):
+    chains = {build: bootstrap_chain(args.chains, s) for build, s in CHAINS.items()}
+    for build, chain in chains.items():
         by_build[build], build_stats[build] = lift(hg38, chain)
     build_stats["hg38"] = Counter()
     references = {"hg38": args.ref_hg38, "hg19": args.ref_hg19, "t2t": args.ref_t2t}
@@ -438,7 +464,7 @@ def main() -> None:
         .isoformat()
     )
     version = args.version
-    tag = f"yleaf-yfull-v{version}"
+    tag = f"yleaf-yfull-v{version}" + (f"-{args.release}" if args.release > 1 else "")
     snapshot = f"ybrowse-snps_hg38-{ybrowse_date}.csv.gz"
     args.output.mkdir(parents=True, exist_ok=True)
     gzip_snapshot(args.ybrowse, args.output / snapshot)
@@ -484,10 +510,7 @@ def main() -> None:
             "references": identities,
             "liftover": {
                 build: {"chain": chain.name, "sha256": sha256_file(chain)}
-                for build, chain in (
-                    ("hg19", args.chain_hg19),
-                    ("t2t", args.chain_t2t),
-                )
+                for build, chain in chains.items()
             },
             "builds": build_stats,
             "script": "scripts/build_yfull_tree.py",

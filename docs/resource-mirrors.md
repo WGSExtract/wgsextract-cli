@@ -44,7 +44,7 @@ Public access alone is not permission to redistribute.
 | AlphaMissense hg19/hg38 predictions | Mirror, retaining the licence conflict explanation | ~600 MB each | The original 2023-08-03 files still embed **CC BY-NC-SA 4.0**. DeepMind subsequently relicensed the predictions database to **CC BY 4.0 on 2024-03-13**, in [commit fe2dc845](https://github.com/google-deepmind/alphamissense/commit/fe2dc845f93310abd6c1b0e8955d7a96c2144d66) and its [README grant](https://github.com/google-deepmind/alphamissense/blob/fe2dc845f93310abd6c1b0e8955d7a96c2144d66/README.md#alphamissense-predictions-license). Redistribution relies on that explicit later grant, not the stale embedded header or the code's Apache licence. The manifest and release NOTICE explain both; copied headers remain unmodified. Copyright 2023 DeepMind Technologies Limited; Cheng et al., Science 2023, doi:10.1126/science.adg7492; not validated for clinical use. |
 | GERP GRCh38, Ensembl 114 / 91 mammals | Mirror | ~9.6 GB | [Ensembl data disclaimer](https://raw.githubusercontent.com/Ensembl/ensembl-webcode/release/116/htdocs/info/about/legal/disclaimer.html): project-generated data available without restriction; retain Ensembl Compara attribution. This does not redistribute the GERP program. |
 | GERP hg19 `All_hg19_RS.bw` | Upstream only | ~7.6 GB | [Third-party UCSC track](https://genome.ucsc.edu/cgi-bin/hgTrackUi?db=hg19&g=All_hg19_RS): an unrestricted grant for this Stanford/Cooper score file was not independently established. |
-| RefSeq gene maps hg19/hg38 | Mirror snapshots | ~8 MB each | [UCSC database README](https://hgdownload.soe.ucsc.edu/goldenPath/hg38/database/README.txt), [NCBI molecular-data terms](https://www.ncbi.nlm.nih.gov/home/about/policies/). RefGene annotations are not the licensed UCSC software or liftOver chains. |
+| RefSeq gene maps hg19/hg38 | Mirror snapshots | ~8 MB each | [UCSC database README](https://hgdownload.soe.ucsc.edu/goldenPath/hg38/database/README.txt), [NCBI molecular-data terms](https://www.ncbi.nlm.nih.gov/home/about/policies/). RefGene annotations are not the licensed UCSC software. |
 | CADD v1.7 SNVs, indels, indexes, MD5 files | Upstream only | SNVs ~85 GB/build | [CADD downloads](https://cadd.gs.washington.edu/download): non-commercial applications; commercial use requires a licence. Do not copy even the ancillary files into the new release. |
 | PharmGKB / ClinPGx clinical annotations and variants | Upstream only | ZIP snapshots | [ClinPGx policy](https://www.clinpgx.org/page/dataUsagePolicy): CC BY-SA 4.0 **plus research/no-sale restrictions**, not an unrestricted CC grant. Preserve existing download provenance handling. |
 | ACMG SF 3.2 / 3.3 gene lists | No new copying; existing release only | Small TSVs | [Lee et al. source](https://pmc.ncbi.nlm.nih.gov/articles/PMC12318660/); underlying Elsevier/table-expression review remains in #864 (licence and provenance review). Existing GitHub URLs and explicit pins are unchanged, not re-cleared by this audit. |
@@ -160,15 +160,8 @@ not mean unrestricted. The project's software licence does not clear
 third-party data. The register does not change current acquisition or
 distribution.
 
-The published `reference-bootstrap-v0.4.0` archive (SHA-256
-`32d7fc08ec4b727a27d2f4bf5f2129451873afeae44c116535c696639018130c`) contains
-the legacy UCSC-derived `hg38ToHg19.over.chain.gz` and does not contain UCSC's
-liftOver README. The chain differs from the currently pinned UCSC download
-even after decompression.
-UCSC requires that README in the same archive or directory when redistributing
-the chain; its free-use terms apply only to independent researchers and
-nonprofits for noncommercial use. The T2T project chains have separate terms.
-This finding records the existing archive; it does not change the archive.
+Reference bootstrap v1 ships only Ensembl's assembly-mapping chains (no
+restrictions on use) and the T2T consortium's CHM13 v2.0 chains (CC0).
 
 Clair3's HKU checkpoint catalog and the native DeepVariant releases identify
 model versions and sources. The code licence alone does not establish a grant

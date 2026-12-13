@@ -128,9 +128,9 @@ if ($LASTEXITCODE) { throw "Installed interpreter is not qualified native Python
 
 # Schannel securely triggers Windows' normal automatic trusted-root distribution.
 & "$prefix\Library\bin\curl.exe" --fail --silent --show-error --head --max-time 30 `
-    https://hgdownload.soe.ucsc.edu/goldenPath/hg19/liftOver/hg19ToHg38.over.chain.gz
+    https://ftp.ensembl.org/pub/assembly_mapping/homo_sapiens/GRCh37_to_GRCh38.chain.gz
 if ($LASTEXITCODE) { throw "Windows certificate trust/HTTPS preflight failed" }
-& $pixi run --manifest-path $manifestPath --locked python -c "from urllib.request import urlopen; r=urlopen('https://hgdownload.soe.ucsc.edu/goldenPath/hg19/liftOver/hg19ToHg38.over.chain.gz', timeout=30); assert r.status == 200; r.close()"
+& $pixi run --manifest-path $manifestPath --locked python -c "from urllib.request import urlopen; r=urlopen('https://ftp.ensembl.org/pub/assembly_mapping/homo_sapiens/GRCh37_to_GRCh38.chain.gz', timeout=30); assert r.status == 200; r.close()"
 if ($LASTEXITCODE) { throw "Installed Python certificate verification failed" }
 & $pixi run --manifest-path $manifestPath --locked wgsextract deps check
 if ($LASTEXITCODE) { throw "Native default tool dependency check failed" }
