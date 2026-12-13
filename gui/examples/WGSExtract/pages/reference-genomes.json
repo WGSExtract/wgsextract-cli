@@ -42,6 +42,7 @@
                 "{{ref_path}}"
               ]
             ],
+            "timeoutSeconds": 120,
             "transform": {
               "module": "transforms/reference-genomes.mjs",
               "export": "items"

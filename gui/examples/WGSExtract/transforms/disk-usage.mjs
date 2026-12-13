@@ -51,31 +51,65 @@ export async function recursiveDirectoryBytes(rootPath, { excludePaths = [], see
     if (rootStat.isFile()) return countInodeSize(rootStat, seenInodes);
     if (!rootStat.isDirectory()) return 0;
     let total = 0;
-    const stack = [resolvedRoot];
-    while (stack.length > 0) {
-        const dir = stack.pop();
+    // A Pixi environment holds thousands of files, and Windows takes about half a millisecond to
+    // stat each one: keep several stats in flight instead of waiting for each in turn. Each file
+    // is still counted once, so the total (and which hardlink counts) doesn't depend on the order.
+    const run = limiter(scanConcurrency);
+    async function walk(dir) {
         let entries;
         try {
-            entries = await readdir(dir, { withFileTypes: true });
+            entries = await run(() => readdir(dir, { withFileTypes: true }));
         } catch {
-            continue;
+            return;
         }
+        const pending = [];
         for (const entry of entries) {
             if (entry.isSymbolicLink()) continue;
             const child = path.join(dir, entry.name);
             if (excluded.some((skip) => pathContains(skip, child))) continue;
             if (entry.isDirectory()) {
-                stack.push(child);
+                pending.push(walk(child));
             } else if (entry.isFile()) {
-                try {
-                    total += countInodeSize(await lstat(child, { bigint: true }), seenInodes);
-                } catch {
+                pending.push(run(() => lstat(child, { bigint: true })).then(
+                    (info) => { total += countInodeSize(info, seenInodes); },
                     // Ignore files removed mid-scan.
-                }
+                    () => { },
+                ));
             }
         }
+        await Promise.all(pending);
     }
+    await walk(resolvedRoot);
     return total;
+}
+
+const scanConcurrency = 32;
+
+/** Runs at most `limit` of the given tasks at once, in the order they were queued. */
+function limiter(limit) {
+    let active = 0;
+    // A cursor, not shift(): the queue can hold tens of thousands of stats, and shift() moves them all each time.
+    let queue = [];
+    let head = 0;
+    const next = () => {
+        if (active >= limit || head === queue.length) return;
+        active += 1;
+        const { task, resolve, reject } = queue[head];
+        queue[head] = undefined;
+        head += 1;
+        if (head === queue.length) {
+            queue = [];
+            head = 0;
+        }
+        task().then(resolve, reject).finally(() => {
+            active -= 1;
+            next();
+        });
+    };
+    return (task) => new Promise((resolve, reject) => {
+        queue.push({ task, resolve, reject });
+        next();
+    });
 }
 
 /** Human-readable binary byte size (e.g. "0 B", "412.3 MB", "2.5 GB"). */

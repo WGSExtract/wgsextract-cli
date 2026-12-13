@@ -9,6 +9,7 @@
 // version, so the page gives its data source 300 seconds (half a minute on
 // Windows, more on a first start).
 
+import { stat } from "node:fs/promises";
 import path from "node:path";
 
 import { canonicalPath, formatDiskBytes, pathContains, pathKey, recursiveDirectoryBytes } from "./disk-usage.mjs";
@@ -469,19 +470,16 @@ async function installedToolsStorage(tools) {
     const topJarTargets = jarList.filter(
         (target) => !jarList.some((other) => other !== target && pathContains(other, target)),
     );
-    const seenInodes = new Set();
-    let defaultBytes = 0;
-    let optionalBytes = 0;
+    const defaultTargets = [];
+    const optionalTargets = [];
     for (const envsRoot of envRoots.values()) {
-        defaultBytes += await recursiveDirectoryBytes(path.join(envsRoot, "default"), { seenInodes });
+        defaultTargets.push(path.join(envsRoot, "default"));
         for (const env of toolEnvs) {
-            if (env === "default") continue;
-            optionalBytes += await recursiveDirectoryBytes(path.join(envsRoot, env), { seenInodes });
+            if (env !== "default") optionalTargets.push(path.join(envsRoot, env));
         }
     }
-    for (const target of topJarTargets) {
-        optionalBytes += await recursiveDirectoryBytes(target, { seenInodes });
-    }
+    optionalTargets.push(...topJarTargets);
+    const { defaultBytes, optionalBytes } = await storageBytes(defaultTargets, optionalTargets);
     const total = defaultBytes + optionalBytes;
     if (total <= 0) return "";
     const formattedTotal = formatDiskBytes(total);
@@ -489,6 +487,45 @@ async function installedToolsStorage(tools) {
         return `${formattedTotal} (default: ${formatDiskBytes(defaultBytes)}, optional: ${formatDiskBytes(optionalBytes)})`;
     }
     return formattedTotal;
+}
+
+// The last storage scan, kept while the server runs: walking the Pixi environments
+// takes seconds on Windows, and the Tools page loads deps list on every visit.
+let storageCache = { key: "", value: { defaultBytes: 0, optionalBytes: 0 } };
+
+/**
+ * Bytes under the default and optional targets, hardlinks counted once. Reuses the
+ * last scan while every target's folder, and its conda-meta folder (Pixi adds or
+ * removes a record there for each package it installs or uninstalls), keeps its
+ * modification time.
+ */
+async function storageBytes(defaultTargets, optionalTargets) {
+    const key = JSON.stringify(await Promise.all([...defaultTargets, ...optionalTargets].map(async (target) => [
+        target,
+        await modifiedMs(target),
+        await modifiedMs(path.join(target, "conda-meta")),
+    ])));
+    if (key === storageCache.key) return storageCache.value;
+    const seenInodes = new Set();
+    let defaultBytes = 0;
+    let optionalBytes = 0;
+    // One target at a time, so a file hardlinked into both counts as the default environment's.
+    for (const target of defaultTargets) {
+        defaultBytes += await recursiveDirectoryBytes(target, { seenInodes });
+    }
+    for (const target of optionalTargets) {
+        optionalBytes += await recursiveDirectoryBytes(target, { seenInodes });
+    }
+    storageCache = { key, value: { defaultBytes, optionalBytes } };
+    return storageCache.value;
+}
+
+async function modifiedMs(target) {
+    try {
+        return (await stat(target)).mtimeMs;
+    } catch {
+        return null;
+    }
 }
 
 /** The computer the CLI runs on, shown above the table: what deps list's `host` reports. */
