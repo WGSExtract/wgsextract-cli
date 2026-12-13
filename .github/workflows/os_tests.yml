@@ -119,6 +119,7 @@ jobs:
           fi
           (cd daemon && CGO_ENABLED=0 go build -o "$bin" ./cmd/wgsextractd)
           echo "WGSE_DAEMON_BIN=$bin" >> "$GITHUB_ENV"
+          echo "WGSEXTRACTD_BIN=$bin" >> "$GITHUB_ENV"
       - name: Test installer
         if: inputs.os != 'windows' && strategy.job-index == 0 && inputs.setup-checks
         run: scripts/test_install_sh.sh

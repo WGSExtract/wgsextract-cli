@@ -205,6 +205,7 @@ func takeAPITokenFromEnv() (token string, injectedByLauncher bool, err error) {
 }
 
 func runServe(args []string) error {
+	runner.LeaveAppImageEnvironment()
 	fs := flag.NewFlagSet("wgsextractd", flag.ContinueOnError)
 	host := fs.String("host", "127.0.0.1", "desktop loopback listen host")
 	port := fs.Int("port", 0, "desktop listen port (0 for OS-assigned)")
