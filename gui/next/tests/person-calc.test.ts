@@ -1,0 +1,176 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { Job } from "../src/jobs/api.ts";
+import type { GenomeFile, Person } from "../src/library.ts";
+import { ApiError, type Estimate } from "../src/tools/api.ts";
+import {
+  bestAdmixtureSource,
+  bestLineageSource,
+  canCalculateCoverage,
+  classifyCalcPreflight,
+  classifyCalcStartError,
+  findActiveCalcJob,
+  personCalcParams,
+} from "../src/routes/library/person-calc.ts";
+
+function makeFile(overrides: Partial<GenomeFile> = {}): GenomeFile {
+  return {
+    id: "file-1",
+    name: "sample.cram",
+    tag: "CRAM",
+    size_gb: 12,
+    status: "ready",
+    path: "/data/ada/sample.cram",
+    ...overrides,
+  };
+}
+
+function makeJob(overrides: Partial<Job> = {}): Job {
+  return {
+    id: "job-1",
+    op: "info/calculate-coverage",
+    status: "running",
+    created: "2026-12-13T10:00:00Z",
+    inputs: { paths: ["/data/ada/sample.cram"] },
+    ...overrides,
+  };
+}
+
+test("personCalcParams builds exact default params for coverage, lineage, and admixture", () => {
+  assert.deepEqual(personCalcParams("info/calculate-coverage", " /data/ada/sample.cram "), {
+    input: "/data/ada/sample.cram",
+  });
+  for (const op of ["lineage/y", "lineage/mt", "ancestry/admixture"] as const) {
+    assert.deepEqual(personCalcParams(op, "/data/ada/sample.cram"), {
+      input: "/data/ada/sample.cram",
+      download: false,
+      network: "off",
+    });
+  }
+});
+
+test("canCalculateCoverage enforces ready local alignment in installed local sessions", () => {
+  const ready = makeFile();
+  assert.equal(canCalculateCoverage(ready, true, false), true);
+  assert.equal(canCalculateCoverage(ready, false, false), false);
+  assert.equal(canCalculateCoverage(ready, true, true), false);
+  assert.equal(canCalculateCoverage(makeFile({ status: "online_only" }), true, false), false);
+  assert.equal(canCalculateCoverage(makeFile({ status: "being_made" }), true, false), false);
+  assert.equal(canCalculateCoverage(makeFile({ status: "needs_fix" }), true, false), false);
+  assert.equal(canCalculateCoverage(makeFile({ readiness: { index: "missing" } }), true, false), false);
+  assert.equal(canCalculateCoverage(makeFile({ path: "relative/sample.cram" }), true, false), false);
+  assert.equal(canCalculateCoverage(makeFile({ path: undefined }), true, false), false);
+});
+
+test("bestLineageSource prefers primary alignment, then alignments, and respects mtDNA BCF exclusion", () => {
+  const vcf = makeFile({ id: "vcf", name: "calls.vcf.gz", tag: "VCF", path: "/data/ada/calls.vcf.gz" });
+  const bcf = makeFile({ id: "bcf", name: "calls.bcf", tag: "BCF", path: "/data/ada/calls.bcf" });
+  const bam = makeFile({ id: "bam", name: "orig.bam", tag: "BAM", path: "/data/ada/orig.bam" });
+  const cram = makeFile({ id: "cram", name: "realigned.cram", tag: "CRAM", path: "/data/ada/realigned.cram" });
+  const kit = makeFile({ id: "kit", name: "chip.txt", tag: "RAW", path: "/data/ada/chip.txt" });
+  const broken = makeFile({
+    id: "broken",
+    name: "broken.bam",
+    tag: "BAM",
+    path: "/data/ada/broken.bam",
+    readiness: { index: "missing" },
+  });
+
+  assert.equal(bestLineageSource([kit, vcf, bam, cram], "y", cram)?.id, "cram");
+  assert.equal(bestLineageSource([kit, vcf, bam], "y")?.id, "bam");
+  assert.equal(bestLineageSource([broken, vcf], "y")?.id, "vcf");
+  assert.equal(bestLineageSource([bcf], "y")?.id, "bcf");
+  assert.equal(bestLineageSource([bcf], "mt"), undefined);
+  assert.equal(bestLineageSource([bcf, vcf], "mt")?.id, "vcf");
+  assert.equal(bestLineageSource([kit], "y"), undefined);
+});
+
+test("bestAdmixtureSource prefers preferred alignment, then genome files, then microarray files", () => {
+  const kit = makeFile({ id: "kit", name: "chip.txt", tag: "RAW", path: "/data/ada/chip.txt" });
+  const vcf = makeFile({ id: "vcf", name: "calls.vcf.gz", tag: "VCF", path: "/data/ada/calls.vcf.gz" });
+  const bam = makeFile({ id: "bam", name: "orig.bam", tag: "BAM", path: "/data/ada/orig.bam" });
+  const cram = makeFile({ id: "cram", name: "realigned.cram", tag: "CRAM", path: "/data/ada/realigned.cram" });
+
+  assert.equal(bestAdmixtureSource([kit, vcf, bam, cram], cram)?.id, "cram");
+  assert.equal(bestAdmixtureSource([kit, vcf, bam])?.id, "bam");
+  assert.equal(bestAdmixtureSource([kit, vcf])?.id, "vcf");
+  assert.equal(bestAdmixtureSource([kit])?.id, "kit");
+  assert.equal(bestAdmixtureSource([]), undefined);
+});
+
+test("findActiveCalcJob scopes coverage by file path and lineage/admixture by person", () => {
+  const fileA = makeFile({ id: "a", path: "/data/ada/a.cram" });
+  const fileB = makeFile({ id: "b", path: "/data/ada/b.cram" });
+  const person: Person = { id: "ada", name: "Ada", files: [fileA, fileB] };
+
+  const covA = makeJob({ id: "cov-a", op: "info/calculate-coverage", inputs: { paths: ["/data/ada/a.cram"] } });
+  const covDone = makeJob({
+    id: "cov-done",
+    op: "info/calculate-coverage",
+    status: "succeeded",
+    inputs: { paths: ["/data/ada/b.cram"] },
+  });
+  const mixB = makeJob({
+    id: "mix-b",
+    op: "ancestry/admixture",
+    status: "queued",
+    inputs: { paths: ["/data/ada/b.cram"] },
+  });
+  const tracked = makeJob({ id: "tracked-y", op: "lineage/y", status: "running", inputs: undefined });
+
+  assert.equal(
+    findActiveCalcJob([covA, covDone], "info/calculate-coverage", { filePath: "/data/ada/a.cram" })?.id,
+    "cov-a"
+  );
+  assert.equal(
+    findActiveCalcJob([covA, covDone], "info/calculate-coverage", { filePath: "/data/ada/b.cram" }),
+    undefined
+  );
+  assert.equal(findActiveCalcJob([mixB], "ancestry/admixture", { filePath: "/data/ada/a.cram", person })?.id, "mix-b");
+  assert.equal(
+    findActiveCalcJob([tracked], "lineage/y", { filePath: "/data/ada/a.cram", person, trackedJobId: "tracked-y" })?.id,
+    "tracked-y"
+  );
+});
+
+test("classifyCalcPreflight and classifyCalcStartError flag missing reference data and uncertain errors", () => {
+  const missingPlan: Estimate = {
+    ready: false,
+    diagnostics: [
+      {
+        code: "analysis_data_missing",
+        severity: "error",
+        message: "Missing local analysis data: HGDP+1KG ancestry reference.",
+        download: { kind: "analysis", id: "ancestry/admixture", label: "HGDP+1KG ancestry reference" },
+      },
+    ],
+    steps: [],
+    output_bytes: null,
+    temp_bytes: null,
+    memory_bytes: null,
+    download_bytes: null,
+    uncertainty: [],
+  };
+  const preflightErr = classifyCalcPreflight(missingPlan, "blocked");
+  assert.equal(preflightErr.needsReferenceData, true);
+  assert.equal(preflightErr.diagnostic?.code, "analysis_data_missing");
+
+  const rejected = classifyCalcStartError(new ApiError(400, "usage", "Bad input"), "failed", "uncertain");
+  assert.equal(rejected.uncertain, undefined);
+  assert.equal(rejected.needsReferenceData, false);
+  assert.equal(rejected.diagnostic?.code, "usage");
+
+  const blockedOffline = classifyCalcStartError(
+    new ApiError(403, "download_network_blocked", "Offline"),
+    "failed",
+    "uncertain"
+  );
+  assert.equal(blockedOffline.needsReferenceData, true);
+
+  const serverErr = classifyCalcStartError(new ApiError(503, "busy", "Busy"), "failed", "uncertain");
+  assert.equal(serverErr.uncertain, true);
+  assert.equal(serverErr.fallback, "uncertain");
+
+  const duplicateId = classifyCalcStartError(new ApiError(409, "job_id_in_use", "Duplicate"), "failed", "uncertain");
+  assert.equal(duplicateId.uncertain, true);
+});

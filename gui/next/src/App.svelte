@@ -365,7 +365,10 @@
       () => {},
       (status) => {
         remove();
-        if (status === "succeeded") refreshAfterConversion(id);
+        if (status === "succeeded") {
+          refreshAfterConversion(id);
+          void jobs.refresh();
+        }
       },
       remove
     );
@@ -828,6 +831,7 @@
               {review}
               libraryEdit={canEdit ? { version, open: openEditor, changed: edited } : undefined}
               refreshLibrary={canEdit ? () => void load(false) : undefined}
+              onSubmitted={watchLibraryJob}
               {installed}
               {historyRevision}
               {quickFix}

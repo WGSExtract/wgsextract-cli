@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { desktopLocation } from "../../desktop-location.ts";
   import { message } from "../../locale.ts";
   import { ancestryRows, lineageOptions, percent, reportedTree, supportsLineage } from "../../guided/ancestry.ts";
   import { ancestryColour } from "../../guided/ancestry-colours.ts";
@@ -12,34 +13,48 @@
   import { jobHref } from "../../jobs/format.ts";
   import { taskHref } from "../../tasks/routes.ts";
   import { lineageEvidence } from "./model.ts";
+  import { bestAdmixtureSource, bestLineageSource } from "./person-calc.ts";
+  import type { PersonCalcRunner } from "./person-calc.svelte.ts";
+  import PersonCalcStatus from "./PersonCalcStatus.svelte";
 
   let {
     person,
     sources,
+    preferred,
     results,
     loading,
     unavailable,
     retry,
+    calc,
   }: {
     person: Person;
     sources: GenomeFile[];
+    preferred?: GenomeFile;
     results: { file: GenomeFile; job: SavedResult }[];
     loading: boolean;
     unavailable: boolean;
     retry: () => void;
+    calc?: PersonCalcRunner;
   } = $props();
+  const { remote } = desktopLocation();
   const proportions = $derived(results.find(({ job }) => job.op === "ancestry/admixture"));
   const rows = $derived(ancestryRows(proportions?.job.result?.metrics ?? {}, 7));
-  const lineageSource = $derived(sources.find((file) => file.path && supportsLineage(file.path, "y")));
-  const yBlocked = $derived(yDnaEligibility("lineage/y", lineageSource).blocked);
+  const ySource = $derived(bestLineageSource(sources, "y", preferred));
+  const mtSource = $derived(bestLineageSource(sources, "mt", preferred));
+  const lineageSource = $derived(ySource ?? mtSource);
+  const yBlocked = $derived(yDnaEligibility("lineage/y", ySource).blocked);
+  const admixtureSource = $derived(bestAdmixtureSource(sources, preferred));
   const savedOnly = $derived(proportions && !sources.includes(proportions.file));
-  const proportionsHref = $derived(
-    savedOnly && proportions
-      ? jobHref(proportions.job.id)
-      : sources.length
-        ? taskHref("haplogroups", { person, file: proportions?.file ?? sources[0] })
-        : undefined
+  const admixtureOptionsHref = $derived(
+    admixtureSource ? taskHref("haplogroups", { person, file: proportions?.file ?? admixtureSource }) : undefined
   );
+  const proportionsHref = $derived(savedOnly && proportions ? jobHref(proportions.job.id) : admixtureOptionsHref);
+  const yState = $derived(calc ? calc.stateFor("lineage/y", person.id, ySource?.path) : undefined);
+  const mtState = $derived(calc ? calc.stateFor("lineage/mt", person.id, mtSource?.path) : undefined);
+  const admixtureState = $derived(
+    calc ? calc.stateFor("ancestry/admixture", person.id, admixtureSource?.path) : undefined
+  );
+  const canRunAdmixture = $derived(Boolean(calc && !remote() && admixtureSource?.path));
 </script>
 
 <section class="summary" aria-label={message("next.ui.routes.personAncestry.ancestry-and-lineage-results")}>
@@ -65,6 +80,10 @@
           person,
           loading
         )}
+        {@const lineSource = line.key === "y" ? ySource : mtSource}
+        {@const lineState = line.key === "y" ? yState : mtState}
+        {@const lineOptionsHref = lineSource ? taskHref("haplogroups", { person, file: lineSource }) : undefined}
+        {@const canRunLine = Boolean(calc && !remote() && lineSource?.path && !(line.key === "y" && yBlocked))}
         {@const haplogroup = entry?.job.result?.metrics?.haplogroup}
         {@const historic = entry && historicYResultNotice(entry.job, person, entry.file)}
         <div>
@@ -104,12 +123,52 @@
               </small>
               {#if evidence}<small>{evidence}</small>{/if}
               <LineageExternalLinks op={line.op} {metrics} />
+              {#if lineState && (lineState.starting || lineState.jobId || lineState.error)}
+                <PersonCalcStatus
+                  op={line.op}
+                  starting={lineState.starting}
+                  job={lineState.job}
+                  jobId={lineState.jobId}
+                  progress={lineState.progress}
+                  error={lineState.error}
+                  optionsHref={lineOptionsHref}
+                  compact
+                />
+              {/if}
             </dd>
           {:else if line.key === "y" && yBlocked}
             <dd>{message("next.ui.routes.personAncestry.y-dna-analysis-is-unavailable")}</dd>
-          {:else if sources.some((file) => file.path && supportsLineage(file.path, line.key))}
+          {:else if lineState && (lineState.starting || lineState.jobId)}
+            <dd>
+              <PersonCalcStatus
+                op={line.op}
+                starting={lineState.starting}
+                job={lineState.job}
+                jobId={lineState.jobId}
+                progress={lineState.progress}
+                optionsHref={lineOptionsHref}
+                compact
+              />
+            </dd>
+          {:else if lineSource}
             <dd>
               {loading ? "Looking for saved results…" : unavailable ? "No result confirmed." : "No saved result."}
+              {#if !loading && canRunLine && lineSource.path}
+                <div class="lineage-action">
+                  <button
+                    type="button"
+                    class="ui-button"
+                    data-size="small"
+                    disabled={lineState?.busy}
+                    onclick={() => lineSource.path && void calc?.launch(line.op, person.id, lineSource.path)}
+                  >
+                    {line.key === "y" ? message("next.personCalc.findY") : message("next.personCalc.findMt")}
+                  </button>
+                </div>
+              {/if}
+              {#if lineState?.error}
+                <PersonCalcStatus op={line.op} error={lineState.error} optionsHref={lineOptionsHref} compact />
+              {/if}
             </dd>
           {:else}
             <dd>{message("next.ui.routes.personAncestry.needs-a-bam-cram-or-vcf")}</dd>
@@ -117,7 +176,11 @@
           {#if line.key === "y" && yBlocked}
             <dd>
               {#if !historic}{yBlocked}
-              {/if}{#if lineageSource}<a class="ui-button" data-size="small" href={maternalTool(person, lineageSource)}>
+              {/if}{#if mtSource ?? lineageSource}<a
+                  class="ui-button"
+                  data-size="small"
+                  href={maternalTool(person, mtSource ?? lineageSource)}
+                >
                   {message("next.ui.routes.personAncestry.use-mtdna-instead")}
                 </a>{/if}
             </dd>
@@ -128,11 +191,43 @@
   {/if}
   <div class="summary-head">
     <h2>{message("next.ui.routes.personAncestry.ancestry-proportions")}</h2>
-    {#if proportionsHref}<a class="ui-button" data-size="small" href={proportionsHref}>
+    {#if savedOnly && proportions}
+      <a class="ui-button" data-size="small" href={jobHref(proportions.job.id)}>View result</a>
+    {:else if canRunAdmixture && admixtureSource?.path}
+      <div class="summary-actions">
+        <button
+          type="button"
+          class="ui-button"
+          data-size="small"
+          data-kind={rows.length ? undefined : "primary"}
+          disabled={admixtureState?.busy}
+          onclick={() =>
+            admixtureSource.path && void calc?.launch("ancestry/admixture", person.id, admixtureSource.path)}
+        >
+          {admixtureState?.starting
+            ? message("next.ui.guided.guidedRun.starting")
+            : rows.length
+              ? message("next.personCalc.recalculate")
+              : message("next.files.estimateProportions")}
+        </button>
+        {#if admixtureOptionsHref}
+          <a
+            class="ui-button"
+            data-size="small"
+            data-kind={rows.length ? "primary" : undefined}
+            href={admixtureOptionsHref}
+          >
+            {rows.length ? "Intervals and regions" : message("next.personCalc.options")}
+          </a>
+        {/if}
+      </div>
+    {:else if proportionsHref}
+      <a class="ui-button" data-size="small" href={proportionsHref}>
         {savedOnly ? "View result" : rows.length ? "Intervals and regions" : message("next.files.estimateProportions")}
-      </a>{/if}
+      </a>
+    {/if}
   </div>
-  <div class={proportions && rows.length ? "sheet sheet-pad" : "empty"}>
+  <div class={proportions && rows.length ? "sheet sheet-pad ancestry-body" : "empty ancestry-body"}>
     {#if proportions && rows.length}
       <AncestryBar {rows} />
       <ul class="shares" aria-label={message("next.ui.routes.personAncestry.largest-reported-components")}>
@@ -145,10 +240,21 @@
         {message("next.ui.routes.personAncestry.these-are-shares-of-reference-populations")}
         {proportions.file.name}.
       </small>
-    {:else}
+    {:else if !(admixtureState && (admixtureState.starting || admixtureState.jobId))}
       <p>
         {loading ? "Looking for saved results…" : unavailable ? "No result confirmed." : "No saved ancestry result."}
       </p>
+    {/if}
+    {#if admixtureState && (admixtureState.starting || admixtureState.jobId || admixtureState.error)}
+      <PersonCalcStatus
+        op="ancestry/admixture"
+        starting={admixtureState.starting}
+        job={admixtureState.job}
+        jobId={admixtureState.jobId}
+        progress={admixtureState.progress}
+        error={admixtureState.error}
+        optionsHref={admixtureOptionsHref}
+      />
     {/if}
     {#if unavailable}<button type="button" class="quiet" onclick={retry}>
         {message("next.ui.routes.personAncestry.check-saved-results-again")}
@@ -164,6 +270,19 @@
     align-items: center;
     gap: 8px;
     margin: var(--section-gap) 0 var(--section-heading-gap);
+  }
+  .summary-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sp-2);
+  }
+  .lineage-action {
+    margin-block-start: var(--sp-2);
+  }
+  .ancestry-body {
+    display: grid;
+    gap: var(--sp-2);
   }
   h2 {
     margin: 0;
