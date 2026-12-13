@@ -278,6 +278,15 @@ func createMyGenomesEntryConfined(
 	name, kind, note, relationship, firstTested string,
 	isOnlineOnly func(context.Context, string) (bool, error),
 ) (*MyGenomesEntry, error) {
+	return createMyGenomesEntryWithLegacyIDConfined(ctx, myGenomesRoot, name, kind, note, relationship, firstTested, "", isOnlineOnly)
+}
+
+func createMyGenomesEntryWithLegacyIDConfined(
+	ctx context.Context,
+	myGenomesRoot string,
+	name, kind, note, relationship, firstTested, legacyPersonID string,
+	isOnlineOnly func(context.Context, string) (bool, error),
+) (*MyGenomesEntry, error) {
 	if kind != "genome" && kind != "microarray" {
 		kind = "genome"
 	}
@@ -328,6 +337,10 @@ func createMyGenomesEntryConfined(
 		return nil, errConflict("Could not allocate a unique folder name for this person.")
 	}
 
+	rawDoc := map[string]any{}
+	if legacyPersonID != "" {
+		rawDoc["entry"] = map[string]any{"legacy_person_id": legacyPersonID}
+	}
 	entry := &MyGenomesEntry{
 		Folder:           createdFolder,
 		Name:             strings.TrimSpace(name),
@@ -340,7 +353,7 @@ func createMyGenomesEntryConfined(
 		PrimaryByPathKey: map[string]string{},
 		OriginByPathKey:  map[string]Origin{},
 		ExcludedPathKeys: map[string]struct{}{},
-		Raw:              map[string]any{},
+		Raw:              rawDoc,
 	}
 	if err := WriteGenomeConfigConfined(ctx, entry, isOnlineOnly); err != nil {
 		_ = confined.RemoveDirChildNoFollow(parentFD, folderName)

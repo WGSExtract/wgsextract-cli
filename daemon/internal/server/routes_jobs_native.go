@@ -11,6 +11,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -705,6 +706,10 @@ func (s *Server) handleNativeV1SourceJobs(w http.ResponseWriter, r *http.Request
 		writeHTTPError(w, herr, true)
 		return
 	}
+	if len(roots) == 0 {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Code: "path_not_allowed", Message: "Source is outside allowed folders."}, true)
+		return
+	}
 	var exactAllowed map[string]struct{}
 	if ws.nativeLibrary != nil && ws.nativeLibrary.MyGenomesRoot() != "" {
 		exactAllowed = library.CatalogAllowedInputPaths(r.Context(), ws.nativeLibrary.MyGenomesRoot())
@@ -857,6 +862,7 @@ func verifyGuidedSingleSampleAlignment(
 	resolvedPath string,
 	expectedID FileIdentity,
 	roots []string,
+	exactAllowed map[string]struct{},
 ) bool {
 	kind := strings.ToLower(rec.Kind)
 	if kind != "bam" && kind != "cram" {
@@ -874,7 +880,22 @@ func verifyGuidedSingleSampleAlignment(
 		return false
 	}
 
-	f, openID, _, err := openConfinedRegularFile(ctx, resolvedPath, roots, true, nil)
+	openRoots := roots
+	if len(roots) > 0 && len(exactAllowed) > 0 {
+		inRoot := false
+		for _, r := range roots {
+			if pathInsideRoot(r, resolvedPath) {
+				inRoot = true
+				break
+			}
+		}
+		if !inRoot {
+			if _, ok := exactAllowed[library.PathKey(resolvedPath)]; ok {
+				openRoots = []string{filepath.Dir(resolvedPath)}
+			}
+		}
+	}
+	f, openID, _, err := openConfinedRegularFile(ctx, resolvedPath, openRoots, true, nil)
 	if err != nil {
 		return false
 	}
@@ -981,15 +1002,15 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 	for _, inpPath := range resolvedInputs {
 		matchedRec := false
 		for _, rec := range job.Result.Inputs {
-			chk := checkJobFileRecord(rec, roots, true)
+			chk := checkJobFileRecordWithExact(rec, roots, exactAllowed, true)
 			if chk.state != "available" || chk.onlineOnly || !sameCanonicalPath(chk.resolved, inpPath) {
 				continue
 			}
-			if !matchesWGSEFP1(ctx, rec, roots, finishedTime, false) {
+			if !matchesWGSEFP1WithExact(ctx, rec, roots, exactAllowed, finishedTime, false) {
 				continue
 			}
 			if isReportOp && (isGuidedAlignmentPath(inpPath) || isGuidedAlignmentKind(rec.Kind)) {
-				if !verifyGuidedSingleSampleAlignment(ctx, rec, chk.resolved, chk.identity, roots) {
+				if !verifyGuidedSingleSampleAlignment(ctx, rec, chk.resolved, chk.identity, roots, exactAllowed) {
 					continue
 				}
 			}

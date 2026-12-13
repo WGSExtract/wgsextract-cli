@@ -179,6 +179,9 @@ func checkJobFileRecordWithExact(output jobFileRecord, roots []string, exactAllo
 	cleanedFile := filepath.Clean(file)
 	cleanedExpected := filepath.Clean(expected)
 
+	if len(roots) == 0 {
+		return checkedFileResult{state: "denied"}
+	}
 	inRoot := false
 	for _, root := range roots {
 		if pathInsideRoot(root, cleanedExpected) {
@@ -1279,21 +1282,40 @@ func (s *Server) isCurrentJobResult(ctx context.Context, job *jobSnapshot, roots
 }
 
 func matchesWGSEFP1(ctx context.Context, record jobFileRecord, roots []string, finished time.Time, isRef bool) bool {
+	return matchesWGSEFP1WithExact(ctx, record, roots, nil, finished, isRef)
+}
+
+func matchesWGSEFP1WithExact(ctx context.Context, record jobFileRecord, roots []string, exactAllowed map[string]struct{}, finished time.Time, isRef bool) bool {
 	if !wgseFP1Re.MatchString(record.Fingerprint) {
 		return false
 	}
-	checked := checkJobFileRecord(record, roots, !isRef)
+	checked := checkJobFileRecordWithExact(record, roots, exactAllowed, !isRef)
 	if checked.state != "available" || checked.onlineOnly {
 		return false
 	}
 	if record.Index != "" {
-		idxChecked := checkJobFileRecord(jobFileRecord{Path: record.Index}, roots, false)
+		idxChecked := checkJobFileRecordWithExact(jobFileRecord{Path: record.Index}, roots, exactAllowed, false)
 		if idxChecked.state != "available" || idxChecked.identity.MtimeNs > finished.UnixNano() {
 			return false
 		}
 	}
 
-	f, before, _, err := openConfinedRegularFile(ctx, checked.resolved, roots, false, nil)
+	openRoots := roots
+	if len(roots) > 0 && len(exactAllowed) > 0 {
+		inRoot := false
+		for _, r := range roots {
+			if pathInsideRoot(r, checked.resolved) {
+				inRoot = true
+				break
+			}
+		}
+		if !inRoot {
+			if _, ok := exactAllowed[library.PathKey(checked.resolved)]; ok {
+				openRoots = []string{filepath.Dir(checked.resolved)}
+			}
+		}
+	}
+	f, before, _, err := openConfinedRegularFile(ctx, checked.resolved, openRoots, false, nil)
 	if err != nil {
 		return false
 	}

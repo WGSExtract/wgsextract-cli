@@ -7,8 +7,9 @@ import (
 	"syscall"
 )
 
-// dirEffectiveWritable checks basic directory presence and write bit on Windows
-// without creating probe files outside allowed folders.
+// dirEffectiveWritable verifies via the Windows kernel ACL check that the current process
+// token holds FILE_ADD_SUBDIRECTORY and FILE_LIST_DIRECTORY on existingDir without
+// creating any probe files inside it.
 func dirEffectiveWritable(existingDir string) bool {
 	info, err := os.Stat(existingDir)
 	if err != nil || !info.IsDir() {
@@ -18,9 +19,23 @@ func dirEffectiveWritable(existingDir string) bool {
 	if err != nil {
 		return false
 	}
-	attrs, err := syscall.GetFileAttributes(p)
-	if err != nil || attrs&syscall.FILE_ATTRIBUTE_DIRECTORY == 0 {
+	const (
+		fileListDirectory       = 0x0001
+		fileAddSubdirectory     = 0x0004
+		fileFlagBackupSemantics = 0x02000000
+	)
+	h, err := syscall.CreateFile(
+		p,
+		fileListDirectory|fileAddSubdirectory,
+		syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE|syscall.FILE_SHARE_DELETE,
+		nil,
+		syscall.OPEN_EXISTING,
+		fileFlagBackupSemantics,
+		0,
+	)
+	if err != nil {
 		return false
 	}
+	_ = syscall.CloseHandle(h)
 	return true
 }

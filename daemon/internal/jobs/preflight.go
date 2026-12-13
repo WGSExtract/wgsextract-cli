@@ -1152,6 +1152,9 @@ func validateSubmissionPathsAllowed(sub *PreparedSubmission, allowed []string, c
 			continue
 		}
 		_, isReadInput := knownReadInputParamFields[key]
+		if key == "paths" && sub.Op == "sign/create" {
+			isReadInput = true
+		}
 		checkFn := func(field, raw string) error {
 			return checkPathAllowed(field, raw, allowed)
 		}

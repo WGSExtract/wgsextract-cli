@@ -294,22 +294,26 @@ class _WorkerHarnessClient:
                     text=True,
                     encoding="utf-8",
                 )
-                assert proc.stdin is not None and proc.stdout is not None
-                with contextlib.suppress(OSError):
-                    proc.stdin.write(worker_req + "\n")
-                    proc.stdin.flush()
                 self._procs[job_id] = proc
-            assert proc.stdout is not None
+            assert proc.stdin is not None and proc.stdout is not None
+            # Perform potentially blocking pipe I/O outside self._lock so DELETE / close() can never deadlock.
+            with contextlib.suppress(OSError, ValueError):
+                proc.stdin.write(worker_req + "\n")
+                proc.stdin.flush()
             for line in proc.stdout:
                 with contextlib.suppress(ValueError):
                     msg = json.loads(line)
                     if isinstance(msg, dict):
                         events.append(msg)
-                        if msg.get("event") == "result":
-                            result_doc = msg.get("result")
-                        elif msg.get("event") == "error":
-                            error_doc = msg.get("error")
-            with contextlib.suppress(OSError):
+                        if msg.get("event") == "result" and isinstance(
+                            msg.get("result"), dict
+                        ):
+                            result_doc = msg["result"]
+                        elif msg.get("event") == "error" and isinstance(
+                            msg.get("error"), dict
+                        ):
+                            error_doc = msg["error"]
+            with contextlib.suppress(OSError, ValueError):
                 if proc.stdin is not None:
                     proc.stdin.close()
             proc.wait(timeout=120)
@@ -317,51 +321,61 @@ class _WorkerHarnessClient:
         except Exception as exc:
             launch_error = exc
         finally:
-            if proc is not None:
-                with contextlib.suppress(OSError):
-                    if proc.poll() is None:
-                        proc.kill()
-                        proc.wait(timeout=5)
-                if returncode is None:
-                    returncode = proc.returncode
-                for stream in (proc.stdin, proc.stdout, proc.stderr):
-                    if stream is not None:
-                        with contextlib.suppress(OSError):
-                            stream.close()
-            with self._lock:
-                self._procs.pop(job_id, None)
-                cancelled = job_id in self._cancelled or self._closed
-                job = self._jobs[job_id]
-                result_ok = result_doc is None or result_doc.get("status") == "ok"
-                succeeded = (
-                    not cancelled
-                    and launch_error is None
-                    and returncode == 0
-                    and error_doc is None
-                    and result_ok
-                )
-                job["status"] = (
-                    "cancelled"
-                    if cancelled
-                    else ("succeeded" if succeeded else "failed")
-                )
-                if returncode is not None:
-                    job["exit_code"] = returncode
-                if result_doc is not None:
-                    job["result"] = result_doc
-                if error_doc is not None:
-                    job["error"] = error_doc
-                    if result_doc is None:
-                        job["result"] = {"status": "error", "error": error_doc}
-                elif launch_error is not None and not cancelled:
-                    err_obj = {"code": "internal", "message": str(launch_error)}
-                    job["error"] = err_obj
-                    job["result"] = {"status": "error", "error": err_obj}
-                elif (
-                    not succeeded and result_doc is not None and result_doc.get("error")
-                ):
-                    job["error"] = result_doc["error"]
-                self._events[job_id] = events
+            try:
+                if proc is not None:
+                    with contextlib.suppress(OSError):
+                        if proc.poll() is None:
+                            proc.kill()
+                            proc.wait(timeout=5)
+                    if returncode is None:
+                        returncode = proc.returncode
+                    for stream in (proc.stdin, proc.stdout, proc.stderr):
+                        if stream is not None:
+                            with contextlib.suppress(OSError):
+                                stream.close()
+                with self._lock:
+                    self._procs.pop(job_id, None)
+                    cancelled = job_id in self._cancelled or self._closed
+                    job = self._jobs[job_id]
+                    result_ok = not isinstance(result_doc, dict) or (
+                        result_doc.get("status") == "ok"
+                    )
+                    succeeded = (
+                        not cancelled
+                        and launch_error is None
+                        and returncode == 0
+                        and error_doc is None
+                        and result_ok
+                    )
+                    job["status"] = (
+                        "cancelled"
+                        if cancelled
+                        else ("succeeded" if succeeded else "failed")
+                    )
+                    if returncode is not None:
+                        job["exit_code"] = returncode
+                    if isinstance(result_doc, dict):
+                        job["result"] = result_doc
+                    if isinstance(error_doc, dict):
+                        job["error"] = error_doc
+                        if not isinstance(result_doc, dict):
+                            job["result"] = {"status": "error", "error": error_doc}
+                    elif launch_error is not None and not cancelled:
+                        err_obj = {"code": "internal", "message": str(launch_error)}
+                        job["error"] = err_obj
+                        job["result"] = {"status": "error", "error": err_obj}
+                    elif (
+                        not succeeded
+                        and isinstance(result_doc, dict)
+                        and result_doc.get("error")
+                    ):
+                        job["error"] = result_doc["error"]
+                    self._events[job_id] = events
+            finally:
+                with self._lock:
+                    self._procs.pop(job_id, None)
+                    if self._jobs[job_id].get("status") in {"queued", "running"}:
+                        self._jobs[job_id]["status"] = "failed"
                 self._done[job_id].set()
 
     def _ctx(self) -> dict[str, Any]:

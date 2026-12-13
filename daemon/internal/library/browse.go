@@ -272,6 +272,19 @@ func walkHopsInRootFD(
 			return ownedFDs, append(append([]string(nil), curParts...), part), meta, nil
 		}
 	}
+	if len(curParts) > 0 && len(ownedFDs) > 0 {
+		// Trailing ".." popped back to a non-root directory whose FD sits at the top of ownedFDs.
+		// Extract its metadata and pop it so ownedFDs contains only the parent chain above curParts[len-1].
+		terminalFD := ownedFDs[len(ownedFDs)-1]
+		ownedFDs = ownedFDs[:len(ownedFDs)-1]
+		termMeta, terr := confined.FileHandleMeta(terminalFD)
+		_ = terminalFD.Close()
+		if terr != nil {
+			closeOwned()
+			return nil, nil, confined.FileMeta{}, terr
+		}
+		return ownedFDs, curParts, termMeta, nil
+	}
 	rootMeta, rerr := confined.FileHandleMeta(rootFD)
 	if rerr != nil {
 		closeOwned()

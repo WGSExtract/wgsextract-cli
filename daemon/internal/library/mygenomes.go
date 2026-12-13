@@ -408,33 +408,36 @@ func IsNetworkPath(p string) bool {
 // readConfinedChildBytes reads a bounded regular child file inside parentFD without
 // following symlinks, without blocking on FIFOs, and without hydrating cloud placeholders.
 // companionIndexNamesForFile returns the finite set of supported adjacent index sidecar
-// filenames for a genomic file basename (matching core/mygenomes & vcf_readiness).
-func companionIndexNamesForFile(base string) []string {
+// filenames for a verified genomic FileKind (matching evaluateIndexReadiness in hts_inspect.go).
+func companionIndexNamesForFile(base string, kind FileKind) []string {
 	lower := strings.ToLower(base)
-	out := []string{base + ".csi", base + ".idx"}
-	switch {
-	case strings.HasSuffix(lower, ".bam"):
-		stem := base[:len(base)-4]
-		out = append(out, base+".bai", stem+".bai")
-	case strings.HasSuffix(lower, ".cram"):
-		stem := base[:len(base)-5]
-		out = append(out, base+".crai", stem+".crai")
-	case strings.HasSuffix(lower, ".vcf.gz"), strings.HasSuffix(lower, ".vcf.bgz"),
-		strings.HasSuffix(lower, ".gvcf.gz"), strings.HasSuffix(lower, ".g.vcf.gz"):
-		out = append(out, base+".tbi")
-	case strings.HasSuffix(lower, ".fa"), strings.HasSuffix(lower, ".fasta"),
-		strings.HasSuffix(lower, ".fna"), strings.HasSuffix(lower, ".fa.gz"),
-		strings.HasSuffix(lower, ".fasta.gz"), strings.HasSuffix(lower, ".fna.gz"):
-		out = append(out, base+".fai", base+".gzi")
+	switch kind {
+	case KindBAM:
+		stem := base
+		if strings.HasSuffix(lower, ".bam") {
+			stem = base[:len(base)-4]
+		}
+		return []string{base + ".bai", stem + ".bai", base + ".csi", stem + ".csi"}
+	case KindCRAM:
+		stem := base
+		if strings.HasSuffix(lower, ".cram") {
+			stem = base[:len(base)-5]
+		}
+		return []string{base + ".crai", stem + ".crai", base + ".csi", stem + ".csi"}
+	case KindVCF, KindGVCF:
+		return []string{base + ".tbi", base + ".csi", base + ".idx"}
+	case KindDFASTA:
+		return []string{base + ".fai", base + ".gzi"}
+	default:
+		return nil
 	}
-	return out
 }
 
 // CatalogAllowedInputPaths returns exact canonicalized PathKey entries for visible,
 // verified regular local genomic files (and their existing adjacent index sidecars)
 // catalogued in non-removed My Genomes entries under myGenomesRoot (up to depth 2,
 // covering both <root>/<entry> and <root>/Microarray Singlets/<tester>).
-// Never follows symlinks and never grants parent directories.
+// Never follows symlinks, never hydrates cloud files, and never grants parent directories.
 func CatalogAllowedInputPaths(ctx context.Context, myGenomesRoot string) map[string]struct{} {
 	if strings.TrimSpace(myGenomesRoot) == "" {
 		return nil
@@ -489,10 +492,42 @@ func CatalogAllowedInputPaths(ctx context.Context, myGenomesRoot string) map[str
 					}
 					meta, serr := confined.StatChildNoFollow(parentFD, base)
 					if serr == nil && !meta.IsSymlink && meta.IsRegular {
-						allowed[key] = struct{}{}
-						for _, idxName := range companionIndexNamesForFile(base) {
-							if im, iserr := confined.StatChildNoFollow(parentFD, idxName); iserr == nil && !im.IsSymlink && im.IsRegular {
-								allowed[PathKey(filepath.Join(parentDir, idxName))] = struct{}{}
+						verifiedKind := suffixKind
+						grantOK := true
+						if needsContent {
+							if meta.IsOnlineOnly {
+								verifiedKind = onlineOnlyKind(suffixKind, needsContent)
+								grantOK = verifiedKind != ""
+							} else {
+								var insp inspectedFile
+								var ierr error
+								_ = dataless.WithoutMaterialization(func() error {
+									insp, ierr = inspectChildFile(parentFD, filepath.Base(parentDir), base, meta, suffixKind, needsContent)
+									return nil
+								})
+								if ierr != nil {
+									if errors.Is(ierr, confined.ErrOnlineOnly) || isDatalessReadRefused(ierr) {
+										verifiedKind = onlineOnlyKind(suffixKind, needsContent)
+										grantOK = verifiedKind != ""
+									} else {
+										grantOK = false
+									}
+								} else if insp.OnlineOnly {
+									verifiedKind = onlineOnlyKind(suffixKind, needsContent)
+									grantOK = verifiedKind != ""
+								} else if insp.HeaderOnlySkipped || insp.Kind == "" {
+									grantOK = false
+								} else {
+									verifiedKind = insp.Kind
+								}
+							}
+						}
+						if grantOK && verifiedKind != "" {
+							allowed[key] = struct{}{}
+							for _, idxName := range companionIndexNamesForFile(base, verifiedKind) {
+								if im, iserr := confined.StatChildNoFollow(parentFD, idxName); iserr == nil && !im.IsSymlink && im.IsRegular {
+									allowed[PathKey(filepath.Join(parentDir, idxName))] = struct{}{}
+								}
 							}
 						}
 					}
@@ -2538,7 +2573,7 @@ func migrateLegacyRegistryToMyGenomes(
 					}
 				}
 			} else {
-				created, cerr := createMyGenomesEntryConfined(ctx, normMG, name, "genome", edit.Note, edit.Relationship, edit.FirstTested, isOnlineOnly)
+				created, cerr := createMyGenomesEntryWithLegacyIDConfined(ctx, normMG, name, "genome", edit.Note, edit.Relationship, edit.FirstTested, personID, isOnlineOnly)
 				if cerr != nil {
 					continue
 				}

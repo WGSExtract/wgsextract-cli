@@ -14,9 +14,34 @@ func dirEffectiveWritable(existingDir string) bool {
 	if err != nil || !info.IsDir() {
 		return false
 	}
-	if info.Mode().Perm()&0o222 == 0 {
+	mode := info.Mode().Perm()
+	if mode&0o222 == 0 {
 		return false
 	}
-	const wOK, xOK = 0x2, 0x1
-	return syscall.Access(existingDir, wOK|xOK) == nil
+	euid := os.Geteuid()
+	if euid == 0 {
+		return true
+	}
+	if os.Getuid() == euid && os.Getgid() == os.Getegid() {
+		const wOK, xOK = 0x2, 0x1
+		return syscall.Access(existingDir, wOK|xOK) == nil
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return false
+	}
+	if int(st.Uid) == euid {
+		return mode&0o300 == 0o300
+	}
+	if int(st.Gid) == os.Getegid() {
+		return mode&0o030 == 0o030
+	}
+	if groups, gerr := os.Getgroups(); gerr == nil {
+		for _, g := range groups {
+			if g == int(st.Gid) {
+				return mode&0o030 == 0o030
+			}
+		}
+	}
+	return mode&0o003 == 0o003
 }
