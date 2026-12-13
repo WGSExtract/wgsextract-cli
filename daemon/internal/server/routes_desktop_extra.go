@@ -1396,6 +1396,8 @@ func (s *Server) streamPrerequisiteInstall(
 	sw.Start()
 	unbind := sw.BindCancel(r.Context())
 	defer func() {
+		s.invalidateToolsCache()
+		s.invalidateReferencesCache()
 		unbind()
 		sw.Close()
 	}()

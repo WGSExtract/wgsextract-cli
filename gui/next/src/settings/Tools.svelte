@@ -1,13 +1,22 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import SortableHeader from "../components/SortableHeader.svelte";
+  import StateLoading from "../components/StateLoading.svelte";
+  import StateSpinner from "../components/StateSpinner.svelte";
   import Status from "../components/Status.svelte";
   import TableControls from "../components/TableControls.svelte";
   import { nextTableSort, type SortOption, type TableSort } from "../components/table-sort.ts";
   import { activeLocale } from "../locale.ts";
   import ExternalLink from "../routes/learn/ExternalLink.svelte";
   import { text } from "../strings.ts";
-  import { desktop, type DesktopSettings, type Inventory, type Tool } from "./api.ts";
+  import {
+    cachedToolsInventory,
+    desktop,
+    rememberToolsInventory,
+    type DesktopSettings,
+    type Inventory,
+    type Tool,
+  } from "./api.ts";
   import SetupLog from "./SetupLog.svelte";
   import ToolAction from "./ToolAction.svelte";
   import ToolHealth from "./ToolHealth.svelte";
@@ -38,7 +47,7 @@
     returnTo?: string;
     changed: () => void;
   } = $props();
-  let inventory = $state<Inventory>();
+  let inventory = $state<Inventory | undefined>(untrack(() => (demo ? undefined : cachedToolsInventory())));
   let checking = $state(false);
   let active = $state<AbortController>();
   let running = $state<{ tool: Tool; action: "install" | "remove" }>();
@@ -90,23 +99,27 @@
     query = "";
   }
 
-  async function check() {
+  async function check(force = false) {
     checking = true;
+    error = "";
     try {
-      inventory = await desktop<Inventory>(
+      const result = await desktop<Inventory>(
         "next/tools",
-        { diagnostics: true },
+        force ? { diagnostics: true, force: true } : { diagnostics: true },
         controller.signal,
         settings?.workspaceRevision
       );
+      rememberToolsInventory(result);
+      inventory = result;
     } catch {
-      if (!controller.signal.aborted) inventory = { status: "check_failed" };
+      if (!controller.signal.aborted && !inventory) inventory = { status: "check_failed" };
+      else if (!controller.signal.aborted) error = t.checkFailures.check_failed;
     } finally {
       checking = false;
     }
   }
   onMount(() => {
-    if (!demo) void check();
+    if (!demo) void check(false);
     return () => {
       controller.abort();
       active?.abort();
@@ -148,7 +161,7 @@
       if (!request.signal.aborted) error = cause instanceof Error ? cause.message : t.toolFailed;
     } finally {
       running = undefined;
-      if (!controller.signal.aborted) await check();
+      if (!controller.signal.aborted) await check(true);
       active = undefined;
     }
   }
@@ -162,20 +175,29 @@
       <p>{t.toolsHelp}</p>
     </div>
     {#if !demo}
-      <div class="utility-actions">
-        <a class="ui-button" data-kind="quiet" href="/next/setup">{t.setupLink}</a>
-        <button type="button" class="ui-button" disabled={checking || !!active} onclick={check}>
-          {t.check}
-        </button>
+      <div class="refresh-slot">
+        <div class="utility-actions">
+          <a class="ui-button" data-kind="quiet" href="/next/setup">{t.setupLink}</a>
+          <button type="button" class="ui-button" disabled={checking || !!active} onclick={() => void check(true)}>
+            {t.check}
+          </button>
+        </div>
+        <div class="refresh-status" role="status" aria-live="polite">
+          {#if checking && inventory}
+            <StateSpinner />
+            <span>{t.checking}</span>
+          {/if}
+        </div>
       </div>
     {/if}
   </div>
   {#if demo}<p>{t.demo}</p>{/if}
-  {#if checking}<p role="status">{t.checking}</p>{/if}
   {#if status}<p role="status">{status}</p>{/if}
   {#if error}<p role="alert">{error}</p>{/if}
   <SetupLog {log} />
-  {#if inventory?.status === "ok"}
+  {#if !inventory && checking}
+    <StateLoading label={t.checking} />
+  {:else if inventory?.status === "ok"}
     {#snippet action(tool: Tool, kind: "install" | "remove", focused = false, members?: string[])}
       <ToolAction
         {tool}
@@ -240,7 +262,7 @@
                 type="button"
                 disabled={checking || !!active}
                 aria-label={`${t.check}: ${tool.name}`}
-                onclick={check}
+                onclick={() => void check(true)}
               >
                 {t.check}
               </button>

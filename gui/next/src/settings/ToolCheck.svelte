@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, untrack, type Snippet } from "svelte";
-  import { desktop, type DesktopSettings, type Inventory } from "./api.ts";
+  import { desktop, rememberToolsInventory, type DesktopSettings, type Inventory } from "./api.ts";
   import { settingsText as t } from "./strings.ts";
   import ToolHealth from "./ToolHealth.svelte";
 
@@ -25,13 +25,21 @@
     if (auto && !untrack(() => inventory)) untrack(() => void check());
   });
 
-  export async function check() {
+  export async function check(force = false) {
     probe?.abort();
     const request = (probe = new AbortController());
     checking = true;
     try {
-      const result = await desktop<Inventory>("next/tools", { diagnostics: true }, request.signal, revision);
-      if (!request.signal.aborted) inventory = result;
+      const result = await desktop<Inventory>(
+        "next/tools",
+        force ? { diagnostics: true, force: true } : { diagnostics: true },
+        request.signal,
+        revision
+      );
+      if (!request.signal.aborted) {
+        rememberToolsInventory(result);
+        inventory = result;
+      }
     } catch {
       if (!request.signal.aborted) inventory = { status: "check_failed" };
     } finally {
@@ -60,7 +68,7 @@
       disabled={checking}
       onclick={() => {
         retryPlan?.();
-        void check();
+        void check(Boolean(inventory));
       }}
     >
       {inventory ? t.check : t.checkTools}

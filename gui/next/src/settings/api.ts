@@ -288,3 +288,16 @@ export type Tool = {
 export type Inventory =
   | { status: "ok"; cliVersion?: string; tools: Tool[] }
   | { status: "runtime_unavailable" | "check_rejected" | "check_failed" | "check_timed_out" };
+
+let lastToolsCache: { token: string; inventory: Extract<Inventory, { status: "ok" }> } | undefined;
+
+export function cachedToolsInventory(): Extract<Inventory, { status: "ok" }> | undefined {
+  const token = desktopToken();
+  return lastToolsCache?.token === token ? lastToolsCache.inventory : undefined;
+}
+
+export function rememberToolsInventory(inventory: Inventory) {
+  if (inventory.status === "ok") {
+    lastToolsCache = { token: desktopToken(), inventory };
+  }
+}

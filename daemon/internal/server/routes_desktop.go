@@ -838,6 +838,8 @@ func (s *Server) handleNextSettingsSave(w http.ResponseWriter, r *http.Request, 
 		s.restartStateMu.Unlock()
 	}
 
+	s.invalidateReferencesCache()
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"values":                  updatedValues,
 		"removalsRestartRequired": s.removalsRestartNeeded(updatedValues["allow_removals"]),
@@ -990,6 +992,9 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 	} else {
 		s.publishNativeAllowedRootsIfGen(capturedGen, updatedRoots)
 	}
+	if changed {
+		s.invalidateReferencesCache()
+	}
 	writeJSON(w, http.StatusOK, s.folderPermissionsPayload(updatedRoots, allowRemovals, outcome == "failed"))
 }
 
@@ -1027,30 +1032,17 @@ func (s *Server) handleNextTools(w http.ResponseWriter, r *http.Request, info re
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: "This action is only available on this computer.", Code: "desktop_only"}, false)
 		return
 	}
-	var body struct {
-		Diagnostics bool `json:"diagnostics"`
-	}
+	var body nextToolsRequest
 	if herr := decodeJSONBody(r, s.cfg.MaxBodyBytes, &body); herr != nil {
 		writeHTTPError(w, herr, false)
 		return
 	}
-	var inv map[string]any
-	if s.cfg.ToolsInventoryProvider != nil {
-		var err error
-		inv, err = s.cfg.ToolsInventoryProvider(r.Context(), body.Diagnostics)
-		if err != nil {
-			writeHTTPError(w, err, false)
-			return
-		}
-	} else {
-		// Production implementation: run `deps/list` job on the local CLI job server,
-		// matching next-tool-check.ts (never falling back to /v1/system).
-		inv = s.checkNextTools(r.Context(), body.Diagnostics)
+	raw, err := s.cachedNextTools(r.Context(), body.Diagnostics, body.Force)
+	if err != nil {
+		writeHTTPError(w, err, false)
+		return
 	}
-	if body.Diagnostics && inv["status"] == "ok" {
-		enrichToolsWithProvenance(inv)
-	}
-	writeJSON(w, http.StatusOK, inv)
+	writeJSON(w, http.StatusOK, raw)
 }
 
 func enrichToolsWithProvenance(inventory map[string]any) {

@@ -541,7 +541,7 @@ func referenceDiskName(folderPath string) string {
 	return ""
 }
 
-func (s *Server) buildReferenceFoldersPayload(status map[string]any) map[string]any {
+func (s *Server) buildReferenceFoldersPayload(status map[string]any) referenceFoldersPayload {
 	genomes := parseRefFolder(status["referenceGenomeLibrary"])
 	missing := missingRefFolders(status)
 	var targets []string
@@ -571,15 +571,15 @@ func (s *Server) buildReferenceFoldersPayload(status map[string]any) map[string]
 			labels = append(labels, displayWorkspacePath(item.path, bundleRoot, usersWS))
 		}
 	}
-	out := map[string]any{
-		"state":         state,
-		"canCreate":     canCreate,
-		"missing":       paths,
-		"missingLabels": labels,
+	out := referenceFoldersPayload{
+		State:         state,
+		CanCreate:     canCreate,
+		Missing:       paths,
+		MissingLabels: labels,
 	}
 	if genomes.ready {
 		if disk := referenceDiskName(genomes.path); disk != "" {
-			out["disk"] = disk
+			out.Disk = disk
 		}
 	}
 	return out
@@ -592,8 +592,8 @@ func (s *Server) handleNextReferences(w http.ResponseWriter, r *http.Request, in
 		writeHTTPError(w, herr, false)
 		return
 	}
-	var ignored map[string]any
-	if herr := decodeJSONBody(r, s.cfg.MaxBodyBytes, &ignored); herr != nil {
+	var body nextReferencesRequest
+	if herr := decodeJSONBody(r, s.cfg.MaxBodyBytes, &body); herr != nil {
 		writeHTTPError(w, herr, false)
 		return
 	}
@@ -603,32 +603,52 @@ func (s *Server) handleNextReferences(w http.ResponseWriter, r *http.Request, in
 		return
 	}
 	local := auth.IsLocalDesktopRequest(r, info.listenPort) && info.desktopAuthenticated
-	status, herr := s.runReferenceJob(r.Context(), ws, caps, "ref/status", map[string]any{"inventory_only": true})
+	cfgPath := s.activeConfigFilePath()
+
+	snap, herr := s.refProbeCache.getOrProbe(r.Context(), ws, cfgPath, body.Force, func(probeCtx context.Context) (referenceProbeSnapshot, *auth.HTTPError) {
+		status, serr := s.runReferenceJob(probeCtx, ws, caps, "ref/status", map[string]any{"inventory_only": true})
+		if serr != nil {
+			return referenceProbeSnapshot{}, serr
+		}
+		libPath, libAvail, lerr := extractReferenceLibrary(status)
+		if lerr != nil {
+			return referenceProbeSnapshot{}, lerr
+		}
+		listParams := map[string]any{"catalog_only": true}
+		if libAvail {
+			listParams = map[string]any{"ref": libPath}
+		}
+		listing, rerr := s.runReferenceJob(probeCtx, ws, caps, "ref/library-list", listParams)
+		if rerr != nil {
+			return referenceProbeSnapshot{}, rerr
+		}
+		statusJSON, err := json.Marshal(status)
+		if err != nil {
+			return referenceProbeSnapshot{}, &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not encode reference status."}
+		}
+		listingJSON, err := json.Marshal(listing)
+		if err != nil {
+			return referenceProbeSnapshot{}, &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not encode reference listing."}
+		}
+		return referenceProbeSnapshot{
+			StatusJSON:  statusJSON,
+			ListingJSON: listingJSON,
+			LibAvail:    libAvail,
+			Folders:     s.buildReferenceFoldersPayload(status),
+			Paths:       extractReferenceWatchedPaths(cfgPath, statusJSON),
+		}, nil
+	})
 	if herr != nil {
 		writeHTTPError(w, herr, false)
 		return
 	}
-	libPath, libAvail, herr := extractReferenceLibrary(status)
-	if herr != nil {
-		writeHTTPError(w, herr, false)
-		return
-	}
-	listParams := map[string]any{"catalog_only": true}
-	if libAvail {
-		listParams = map[string]any{"ref": libPath}
-	}
-	listing, herr := s.runReferenceJob(r.Context(), ws, caps, "ref/library-list", listParams)
-	if herr != nil {
-		writeHTTPError(w, herr, false)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"status":                 status,
-		"listing":                listing,
-		"removalAllowed":         local && libAvail && caps.referenceRemoval,
-		"resourceRemovalAllowed": local && caps.destructiveAllowed,
-		"downloadsAvailable":     caps.guardedPublicDownload,
-		"folders":                s.buildReferenceFoldersPayload(status),
+	writeJSON(w, http.StatusOK, nextReferencesResponse{
+		Status:                 snap.StatusJSON,
+		Listing:                snap.ListingJSON,
+		RemovalAllowed:         local && snap.LibAvail && caps.referenceRemoval,
+		ResourceRemovalAllowed: local && caps.destructiveAllowed,
+		DownloadsAvailable:     caps.guardedPublicDownload,
+		Folders:                snap.Folders,
 	})
 }
 
@@ -688,6 +708,7 @@ func (s *Server) handleNextReferencesFoldersCreate(w http.ResponseWriter, r *htt
 			}
 		}
 	}
+	s.invalidateReferencesCache()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -994,6 +1015,9 @@ func (s *Server) handleNextReferencesDownload(w http.ResponseWriter, r *http.Req
 		writeHTTPError(w, respErr, false)
 		return
 	}
+	if respPayload["job"] != nil || respPayload["uncertain"] != nil {
+		s.invalidateReferencesCache()
+	}
 	writeJSON(w, http.StatusOK, respPayload)
 }
 
@@ -1297,6 +1321,7 @@ func (s *Server) handleNextReferencesResource(w http.ResponseWriter, r *http.Req
 				writeHTTPError(w, cerr, false)
 				return
 			}
+			s.invalidateReferencesCache()
 			writeJSON(w, http.StatusOK, map[string]any{"checked": checked})
 			return
 		}
@@ -1357,6 +1382,7 @@ func (s *Server) handleNextReferencesResource(w http.ResponseWriter, r *http.Req
 		writeHTTPError(w, serr, false)
 		return
 	}
+	s.invalidateReferencesCache()
 	writeJSON(w, http.StatusOK, map[string]any{"job": map[string]any{"id": jid}})
 }
 
@@ -1433,6 +1459,7 @@ func (s *Server) handleNextReferencesCheck(w http.ResponseWriter, r *http.Reques
 		writeHTTPError(w, serr, false)
 		return
 	}
+	s.invalidateReferencesCache()
 	writeJSON(w, http.StatusOK, map[string]any{"job": map[string]any{"id": jid}})
 }
 
@@ -1490,6 +1517,7 @@ func (s *Server) handleNextReferencesRemove(w http.ResponseWriter, r *http.Reque
 		writeHTTPError(w, derr, false)
 		return
 	}
+	s.invalidateReferencesCache()
 	writeJSON(w, http.StatusOK, details)
 }
 

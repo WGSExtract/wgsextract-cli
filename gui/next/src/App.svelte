@@ -665,7 +665,7 @@
       </div>
     {/if}
     {#if dependency?.from}
-      <div class="page" data-width="standard">{@render programToolsPage()}</div>
+      <div class="page" data-width="inventory">{@render programToolsPage()}</div>
     {/if}
     <div class="page" data-width={resolved.pageWidth} hidden={!!viewerEntry || !!dependency?.from}>
       {#if updates.failed}<p role="alert">{text.updateFailed}</p>{/if}

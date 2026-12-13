@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -187,6 +188,10 @@ func (s *Server) handleStepStream(w http.ResponseWriter, r *http.Request, info r
 		summary runner.SetupSummary
 		err     error
 	)
+	defer func() {
+		s.invalidateToolsCache()
+		s.invalidateReferencesCache()
+	}()
 	if isSetup {
 		summary, err = runner.RunSetup(runCtx, snap.manifest, snap.bundleRoot, s.pm, func(ev runner.SetupEvent) {
 			if ev.Type == "complete" {
@@ -421,30 +426,21 @@ func (s *Server) handleNextSetupToolStream(w http.ResponseWriter, r *http.Reques
 	}
 
 	// Probe tool inventory to confirm eligibility and license requirement.
-	var inv map[string]any
-	if s.cfg.ToolsInventoryProvider != nil {
-		var err error
-		inv, err = s.cfg.ToolsInventoryProvider(r.Context(), true)
-		if err != nil {
-			writeHTTPError(w, err, false)
-			return
-		}
-	} else {
-		inv = s.checkNextTools(r.Context(), true)
+	rawInv, err := s.cachedNextTools(r.Context(), true, false)
+	if err != nil {
+		writeHTTPError(w, err, false)
+		return
 	}
 
-	var matchedTool map[string]any
-	if inv["status"] == "ok" {
-		if rawTools, ok := inv["tools"].([]any); ok {
-			for _, item := range rawTools {
-				m, ok := item.(map[string]any)
-				if !ok {
-					continue
-				}
-				if m["name"] == body.Tool && m["group"] == "optional" {
-					matchedTool = m
-					break
-				}
+	var parsedInv toolInventorySummary
+	_ = json.Unmarshal(rawInv, &parsedInv)
+	var matchedTool *toolEligibilityEntry
+	if parsedInv.Status == "ok" {
+		for i := range parsedInv.Tools {
+			item := &parsedInv.Tools[i]
+			if item.Name == body.Tool && item.Group == "optional" {
+				matchedTool = item
+				break
 			}
 		}
 	}
@@ -452,20 +448,20 @@ func (s *Server) handleNextSetupToolStream(w http.ResponseWriter, r *http.Reques
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "This tool action is no longer available. Check installed tools again.", Code: "conflict"}, false)
 		return
 	}
-	canAct := false
+	canAct := matchedTool.CanUninstall
 	if install {
-		canAct, _ = matchedTool["canInstall"].(bool)
-	} else {
-		canAct, _ = matchedTool["canUninstall"].(bool)
+		canAct = matchedTool.CanInstall
 	}
 	if !canAct {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "This tool action is no longer available. Check installed tools again.", Code: "conflict"}, false)
 		return
 	}
-	licenseReq, _ := matchedTool["licenseAcceptanceRequired"].(bool)
+	licenseReq := matchedTool.LicenseAcceptanceRequired
 	if install && licenseReq {
-		licMap, _ := matchedTool["license"].(map[string]any)
-		licURL, _ := licMap["url"].(string)
+		licURL := ""
+		if matchedTool.License != nil {
+			licURL = matchedTool.License.URL
+		}
 		if !body.AcceptLicense || licURL == "" || body.LicenseURL != licURL {
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: "Review and accept the current tool license before installing.", Code: "license_required"}, false)
 			return
@@ -516,6 +512,7 @@ func (s *Server) handleNextSetupToolStream(w http.ResponseWriter, r *http.Reques
 		sw.Close()
 	}()
 
+	defer s.invalidateToolsCache()
 	runErr := s.setupLocker.WithLock(snap.bundleRoot, func() error {
 		if install {
 			if herr := s.checkDownloadPolicy(false, body.AllowDownload, true); herr != nil {

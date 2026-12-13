@@ -23,6 +23,42 @@ var (
 	toolEnvNameRe = regexp.MustCompile(`^[\w-]+$`)
 )
 
+// cachedNextTools returns the JSON-encoded tool inventory using the stat-keyed
+// singleflight cache (bypassed when force is true). Only "ok" inventories are cached.
+func (s *Server) cachedNextTools(ctx context.Context, diagnostics, force bool) (json.RawMessage, error) {
+	ws := s.snapshotWorkspace()
+	return s.toolsProbeCache.getOrProbe(
+		ctx,
+		ws,
+		diagnostics,
+		force,
+		func(epoch uint64) toolsCacheKey {
+			return computeToolsCacheKey(ws.generation, epoch, diagnostics, s.currentToolsWatchedPaths())
+		},
+		func(probeCtx context.Context) (json.RawMessage, bool, error) {
+			var inv map[string]any
+			if s.cfg.ToolsInventoryProvider != nil {
+				var err error
+				inv, err = s.cfg.ToolsInventoryProvider(probeCtx, diagnostics)
+				if err != nil {
+					return nil, false, err
+				}
+			} else {
+				inv = s.checkNextTools(probeCtx, diagnostics)
+			}
+			isOK := inv["status"] == "ok"
+			if diagnostics && isOK {
+				enrichToolsWithProvenance(inv)
+			}
+			raw, err := json.Marshal(inv)
+			if err != nil {
+				return nil, false, err
+			}
+			return raw, isOK, nil
+		},
+	)
+}
+
 // checkNextTools runs the production `deps/list` job on the local upstream job server,
 // matching gui/app/web/src/server/next-tool-check.ts.
 func (s *Server) checkNextTools(ctx context.Context, diagnostics bool) map[string]any {

@@ -143,8 +143,22 @@ async function request(path: string, body: Record<string, unknown>, signal?: Abo
   return response;
 }
 
-export async function readReferences(signal: AbortSignal): Promise<Inventory> {
-  return (await request("", {}, signal)).json() as Promise<Inventory>;
+let lastReferencesCache: { token: string; inventory: Inventory } | undefined;
+
+export function cachedReferences(): Inventory | undefined {
+  const token = desktopToken();
+  return lastReferencesCache?.token === token ? lastReferencesCache.inventory : undefined;
+}
+
+export function clearReferencesCache() {
+  lastReferencesCache = undefined;
+}
+
+export async function readReferences(signal: AbortSignal, options?: { force?: boolean }): Promise<Inventory> {
+  const body = options?.force ? { force: true } : {};
+  const inventory = (await (await request("", body, signal)).json()) as Inventory;
+  lastReferencesCache = { token: desktopToken(), inventory };
+  return inventory;
 }
 
 export async function removeReference(library: string, genome: string, expected: string, signal: AbortSignal) {

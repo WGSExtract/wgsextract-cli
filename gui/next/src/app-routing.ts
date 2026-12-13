@@ -38,7 +38,7 @@ export interface ResolvedAppRoute {
   jobAmbiguous: boolean;
   learn: ReturnType<typeof learnLocation>;
   refSection: ReferenceSection | null;
-  pageWidth: "wide" | "narrow" | "standard";
+  pageWidth: "wide" | "inventory" | "narrow" | "standard";
   back?: { label: string; href: string };
   canonicalHref?: string;
   canonicalDependencyFrom?: string;
@@ -129,13 +129,15 @@ export function resolveAppRoute(input: {
   const pageWidth =
     viewerEntry || parsed.access === "viewer"
       ? "wide"
-      : parsed.settings ||
-          parsed.jobsRoute ||
-          adding ||
-          (parsed.task && narrowTasks.has(parsed.task.id)) ||
-          parsed.access === "phone"
-        ? "narrow"
-        : "standard";
+      : refSection === "genomes" || refSection === "data" || toolSettings
+        ? "inventory"
+        : parsed.settings ||
+            parsed.jobsRoute ||
+            adding ||
+            (parsed.task && narrowTasks.has(parsed.task.id)) ||
+            parsed.access === "phone"
+          ? "narrow"
+          : "standard";
   let back: { label: string; href: string } | undefined;
   if (viewerEntry) {
     const t = accessText.viewer;

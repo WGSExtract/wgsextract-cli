@@ -374,6 +374,8 @@ type Server struct {
 	capabilitiesMu     sync.Mutex
 	cachedCapabilities map[string]any
 	libraryScans       *libraryScanStore
+	refProbeCache      *referenceProbeCache
+	toolsProbeCache    *toolsProbeCache
 	comparisonSlot     *comparisonSlot
 	mcpHandler         *mcp.Handler
 	mcpToken           string
@@ -565,6 +567,8 @@ func New(cfg Config) (*Server, error) {
 		activeRuns:           make(map[string]*activeActionRun),
 		resultReaders:        make(map[uint64]int),
 		libraryScans:         newLibraryScanStore(),
+		refProbeCache:        newReferenceProbeCache(),
+		toolsProbeCache:      newToolsProbeCache(),
 		comparisonSlot:       newComparisonSlot(),
 		workspace: workspaceSnapshot{
 			upstream:      validatedUpstream,
@@ -826,6 +830,8 @@ func (s *Server) onManagedJobServerExit(exitedAddr *jobserver.Address) {
 	if s.libraryScans != nil {
 		s.libraryScans.InvalidateWorkspace()
 	}
+	s.invalidateReferencesCache()
+	s.invalidateToolsCache()
 }
 
 func (s *Server) newManagedJobServerForBundle(bundleRoot string, manifest *runner.BundleManifest) *jobserver.Manager {
@@ -932,6 +938,8 @@ func (s *Server) updateWorkspaceManaged(newUpstream *url.URL, newUpstreamToken s
 	if s.libraryScans != nil {
 		s.libraryScans.InvalidateWorkspace()
 	}
+	s.invalidateReferencesCache()
+	s.invalidateToolsCache()
 	return gen, nil
 }
 
@@ -969,6 +977,8 @@ func (s *Server) UpdateNativeJobManager(newManager *jobs.Manager, cancelExisting
 	if s.libraryScans != nil {
 		s.libraryScans.InvalidateWorkspace()
 	}
+	s.invalidateReferencesCache()
+	s.invalidateToolsCache()
 	return gen
 }
 
@@ -993,6 +1003,8 @@ func (s *Server) UpdateNativeLibrary(newLib *library.Service) uint64 {
 	if s.libraryScans != nil {
 		s.libraryScans.InvalidateWorkspace()
 	}
+	s.invalidateReferencesCache()
+	s.invalidateToolsCache()
 	return gen
 }
 
@@ -1022,6 +1034,8 @@ func (s *Server) detachWorkspaceForMove() uint64 {
 	if s.libraryScans != nil {
 		s.libraryScans.InvalidateWorkspace()
 	}
+	s.invalidateReferencesCache()
+	s.invalidateToolsCache()
 	return gen
 }
 
@@ -1116,6 +1130,8 @@ func (s *Server) swapWorkspaceIfGeneration(expectedGen uint64, newUpstream *url.
 	if cancelExistingStreams && prevCancel != nil {
 		prevCancel()
 	}
+	s.invalidateReferencesCache()
+	s.invalidateToolsCache()
 	return gen, true, nil
 }
 
