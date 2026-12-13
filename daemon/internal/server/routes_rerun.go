@@ -428,9 +428,9 @@ func (s *Server) readUpstreamRerunPlan(ctx context.Context, ws workspaceSnapshot
 		if resp.StatusCode == http.StatusNotFound {
 			return rerunPlan{}, &auth.HTTPError{Status: http.StatusNotFound, Message: "Job not found.", Code: "unknown_job"}
 		}
-		if resp.StatusCode == http.StatusConflict {
+		if resp.StatusCode == defaultDesktopPolicy.OnlineOnlyRefusalHTTPStatus() {
 			if errObj, ok := parsed["error"].(map[string]any); ok {
-				if code, _ := errObj["code"].(string); code == "file_online_only" || code == "reference_unconfirmed" {
+				if code, _ := errObj["code"].(string); defaultDesktopPolicy.IsOnlineOnlyRefusalCode(code) {
 					return rerunPlan{kind: "online-only", disclosure: parsed}, nil
 				}
 			}

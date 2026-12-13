@@ -1513,3 +1513,163 @@ export function readinessTermsNotice(options: PolicyResolveOptions = {}): string
     const resolved = cachedDefaultPolicyFor(options);
     return getOwn(resolved.resolved_texts, resolved.licenses.readiness_terms_notice_key) ?? "";
 }
+
+export type YDnaSexGateMode = "block_unless_forced" | "warn_only" | "none";
+
+export interface EffectiveCohortMinimums {
+    readonly min_samples: number;
+    readonly min_allele_count: number;
+    readonly min_carriers: number;
+    readonly min_relatedness: number;
+}
+
+/** Return the canonical default protection policy section. */
+export function protectionPolicy(policy: ResolvedPolicyPayload = defaultPolicy()): ProtectionPolicy {
+    return policy.protection;
+}
+
+/** Return the canonical destructive-action and lab-original protection rules. */
+export function destructivePolicy(policy: ResolvedPolicyPayload = defaultPolicy()): DestructivePolicy {
+    return policy.protection.destructive;
+}
+
+/** Return the canonical online-only cloud-placeholder refusal rules. */
+export function onlineOnlyPolicy(policy: ResolvedPolicyPayload = defaultPolicy()): OnlineOnlyPolicy {
+    return policy.protection.online_only;
+}
+
+/** Return the canonical filesystem containment rules (UNC/symlink refusal). */
+export function filesystemProtectionPolicy(
+    policy: ResolvedPolicyPayload = defaultPolicy(),
+): FilesystemProtectionPolicy {
+    return policy.protection.filesystem;
+}
+
+/** Return the canonical Y-DNA sex-gate rules (block_unless_forced vs warn_only). */
+export function yDnaSexGatePolicy(policy: ResolvedPolicyPayload = defaultPolicy()): YDnaSexGatePolicy {
+    return policy.protection.y_dna_sex_gate;
+}
+
+/** Whether a library file's origin is eligible for confirmed output removal. */
+export function isDeletableOrigin(
+    origin: string | null | undefined,
+    policy: ResolvedPolicyPayload = defaultPolicy(),
+): boolean {
+    return origin === policy.protection.destructive.deletable_origin;
+}
+
+/** Return the canonical error code refusing deletion of lab/original files. */
+export function labFileProtectedCode(policy: ResolvedPolicyPayload = defaultPolicy()): string {
+    return policy.protection.destructive.lab_file_protected_code;
+}
+
+/** Resolve the localized lab-original protection notice from central policy. */
+export function labFileProtectedText(options: PolicyResolveOptions = {}): string {
+    const resolved = cachedDefaultPolicyFor(options);
+    return getOwn(resolved.resolved_texts, resolved.protection.destructive.lab_file_protected_text_key) ?? "";
+}
+
+/** Return the canonical error code refusing destructive actions when disabled. */
+export function destructiveDisabledCode(policy: ResolvedPolicyPayload = defaultPolicy()): string {
+    return policy.protection.destructive.destructive_disabled_code;
+}
+
+/** Return the canonical error code refusing source removal without conversion evidence. */
+export function conversionRequiredCode(policy: ResolvedPolicyPayload = defaultPolicy()): string {
+    return policy.protection.destructive.conversion_required_code;
+}
+
+/** Return the required lossless verification status before source removal. */
+export function conversionRequiredStatus(policy: ResolvedPolicyPayload = defaultPolicy()): string {
+    return policy.protection.destructive.conversion_required_status;
+}
+
+/** Whether CLI command uses block-unless-forced Y-DNA sex gating. */
+export function isYLineageCommand(
+    command: string,
+    policy: ResolvedPolicyPayload = defaultPolicy(),
+): boolean {
+    return policy.protection.y_dna_sex_gate.block_unless_forced_commands.includes(command.trim());
+}
+
+/** Whether API operation uses block-unless-forced Y-DNA sex gating. */
+export function isYLineageOperation(
+    op: string,
+    policy: ResolvedPolicyPayload = defaultPolicy(),
+): boolean {
+    return policy.protection.y_dna_sex_gate.block_unless_forced_operations.includes(op.trim());
+}
+
+/** Whether sex evidence with (confidence, declared) is strong enough to gate Y-DNA. */
+export function isYSexBlockingConfidence(
+    confidence: string | undefined,
+    declared = false,
+    policy: ResolvedPolicyPayload = defaultPolicy(),
+): boolean {
+    const blocking = policy.protection.y_dna_sex_gate.blocking_confidences;
+    if (declared && blocking.includes("declared")) return true;
+    return typeof confidence === "string" && blocking.includes(confidence.trim());
+}
+
+/**
+ * Classify a CLI command into its owner-approved Y-DNA sex-gate mode.
+ * Owner-approved call #7 preserves the asymmetry between block_unless_forced
+ * (`lineage y*`) and warn_only (`extract` targeting `y`/`ymt`).
+ */
+export function yDnaGateModeForCommand(
+    command: string,
+    target?: string | null,
+    policy: ResolvedPolicyPayload = defaultPolicy(),
+): YDnaSexGateMode {
+    const gate = policy.protection.y_dna_sex_gate;
+    const normalized = command.trim();
+    if (gate.block_unless_forced_commands.includes(normalized)) {
+        return "block_unless_forced";
+    }
+    if (gate.warn_only_commands.includes(normalized)) {
+        if (target === undefined || target === null || gate.warn_only_targets.includes(target.trim().toLowerCase())) {
+            return "warn_only";
+        }
+    }
+    return "none";
+}
+
+/** Return the resolved cohort disclosure policy including any regional floor. */
+export function cohortDisclosurePolicy(options: PolicyResolveOptions = {}): CohortDisclosurePolicy {
+    return cachedDefaultPolicyFor(options).protection.cohort_disclosure;
+}
+
+/**
+ * Resolve effective cohort disclosure minimums with optional stricter regional floors.
+ * Owner-approved call #8 keeps `21 / 10 / 10 / 0.09` as global defaults while clamping
+ * explicit overrides up to any non-null regional floor in `policy/regions/*.json`.
+ */
+export function effectiveCohortMinimums(
+    requested: Partial<EffectiveCohortMinimums> = {},
+    policy: ResolvedPolicyPayload = defaultPolicy(),
+): EffectiveCohortMinimums {
+    const defaults = policy.protection.cohort_disclosure;
+    const floor = policy.region.cohort_disclosure_floor;
+    let minSamples = requested.min_samples ?? defaults.min_samples;
+    let minAlleleCount = requested.min_allele_count ?? defaults.min_allele_count;
+    let minCarriers = requested.min_carriers ?? defaults.min_carriers;
+    let minRelatedness = requested.min_relatedness ?? defaults.min_relatedness;
+    if (floor !== null) {
+        if (floor.min_samples !== null) minSamples = Math.max(minSamples, floor.min_samples);
+        if (floor.min_allele_count !== null) minAlleleCount = Math.max(minAlleleCount, floor.min_allele_count);
+        if (floor.min_carriers !== null) minCarriers = Math.max(minCarriers, floor.min_carriers);
+        if (floor.min_relatedness !== null) minRelatedness = Math.max(minRelatedness, floor.min_relatedness);
+    }
+    return {
+        min_samples: minSamples,
+        min_allele_count: minAlleleCount,
+        min_carriers: minCarriers,
+        min_relatedness: minRelatedness,
+    };
+}
+
+/** Resolve the localized Beacon aggregate sensitivity warning from central policy. */
+export function beaconSensitiveWarning(options: PolicyResolveOptions = {}): string {
+    const resolved = cachedDefaultPolicyFor(options);
+    return getOwn(resolved.resolved_texts, resolved.protection.cohort_disclosure.beacon_warning_key) ?? "";
+}

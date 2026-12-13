@@ -8,9 +8,12 @@ from typing import Any
 
 from wgsextract_cli.api._specs._server_bam import REMOVE, VERIFY
 from wgsextract_cli.core.conversion_evidence import CONVERSION_OPS
+from wgsextract_cli.policy import destructive_policy
 
 from .job_record import Job
 from .operations import REFERENCE_REMOVAL, RequestError
+
+_DESTRUCTIVE_POLICY = destructive_policy()
 
 
 class ConversionJobs:
@@ -21,7 +24,9 @@ class ConversionJobs:
     def reserve(self, job: Job, *, busy: bool) -> None:
         """Called under the job manager lock, including for queries."""
         removal = job.op in (REMOVE, REFERENCE_REMOVAL)
-        if self._removal or (removal and busy):
+        if self._removal or (
+            removal and busy and _DESTRUCTIVE_POLICY.conversion_requires_idle_server
+        ):
             raise RequestError(
                 409, "in_use", "Guarded removal requires an idle job server."
             )
@@ -56,13 +61,18 @@ class ConversionJobs:
         if job.op == VERIFY:
             previous = get(job.params["conversion_job_id"])
             name, operations = "conversion", CONVERSION_OPS
+            required_code = _DESTRUCTIVE_POLICY.conversion_required_code
         elif job.op == REMOVE:
-            if job.params.get("confirmed") is not True:
+            if (
+                _DESTRUCTIVE_POLICY.conversion_requires_confirmed
+                and job.params.get("confirmed") is not True
+            ):
                 raise RequestError(
                     400, "confirmation_required", "Confirm source removal explicitly."
                 )
             previous = get(job.params["verification_job_id"])
             name, operations = "verification", frozenset({VERIFY})
+            required_code = "verification_required"
         else:
             return
         evidence = (
@@ -82,14 +92,15 @@ class ConversionJobs:
             or (
                 job.op == REMOVE
                 and (
-                    evidence.get("status") != "equivalent"
+                    evidence.get("status")
+                    != _DESTRUCTIVE_POLICY.conversion_required_status
                     or evidence.get("removable") is not True
                 )
             )
         ):
             raise RequestError(
                 409,
-                f"{name}_required",
+                required_code,
                 f"Use a successful, eligible {name} job from this server session.",
             )
         job.conversion_evidence = evidence

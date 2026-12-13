@@ -680,9 +680,9 @@ func (s *Server) handleNextJobResult(w http.ResponseWriter, r *http.Request, job
 		}
 		if checked.onlineOnly || s.isOnlineOnlyArtifact(r.Context(), ws, checked.resolved, true) {
 			writeHTTPError(w, &auth.HTTPError{
-				Status:  http.StatusConflict,
+				Status:  defaultDesktopPolicy.OnlineOnlyRefusalHTTPStatus(),
 				Message: fmt.Sprintf("Make %s available on this device first.", baseFileName(checked.resolved)),
-				Code:    "file_online_only",
+				Code:    defaultDesktopPolicy.OnlineOnlyRefusalCode(),
 			}, false)
 			return
 		}

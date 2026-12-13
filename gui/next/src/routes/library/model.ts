@@ -1,3 +1,4 @@
+import { isDeletableOrigin } from "../../../../app/shared/policy.ts";
 import type { Job } from "../../jobs/api.ts";
 import { formatDepth } from "../../coverage/model.ts";
 import { acceptsDna } from "../../guided/dna-test.ts";
@@ -30,7 +31,7 @@ export const isDfasta = ({ tag }: GenomeFile) => {
 };
 export const isGeneratedSubfolder = (file: GenomeFile) => Boolean(relativeFolder(file.folder));
 export const isGeneratedFile = (file: GenomeFile) =>
-  file.origin === "generated" || (file.origin === undefined && isGeneratedSubfolder(file));
+  isDeletableOrigin(file.origin) || (file.origin === undefined && isGeneratedSubfolder(file));
 export const fileUnverified = (file: GenomeFile) =>
   file.status !== "online_only" &&
   !isGeneratedFile(file) &&

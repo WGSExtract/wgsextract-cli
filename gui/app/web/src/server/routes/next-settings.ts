@@ -42,7 +42,7 @@ const storageSettings = [
     { id: "working_copy_idle_hours", value: policySnapshot.limits.storage.working_copy_idle_hours },
 ] as const;
 const serverSettings = [
-    { id: "allow_removals", value: false, kind: "toggle" },
+    { id: "allow_removals", value: policySnapshot.protection.destructive.default_allow_removals, kind: "toggle" },
 ] as const;
 const settingTables = {
     ...Object.fromEntries(storageSettings.map(({ id }) => [id, "storage"])),

@@ -18,6 +18,12 @@ from wgsextract_cli.core.file_lock import try_local_lock
 from wgsextract_cli.core.folder_scope import is_network_path
 from wgsextract_cli.core.mygenomes.catalog import path_key
 from wgsextract_cli.core.paths import retry_windows_file_in_use
+from wgsextract_cli.policy import (
+    destructive_disabled_code,
+    is_deletable_origin,
+    lab_file_protected_code,
+    lab_file_protected_text,
+)
 
 from .library import _linked, file_stamp
 from .library_browse import _directory, _entry_info, canonical_library_scope
@@ -652,7 +658,7 @@ def removable_outputs_plan(
     retained_paths: Iterable[Path] = (),
 ) -> tuple[list[LibraryRemovableFile], dict[str, list[SidecarStamp]]]:
     """List verified generated outputs and exact sidecar stamps for preview/validation."""
-    gen_ids = {file["id"] for file in files if file.get("origin") == "generated"}
+    gen_ids = {file["id"] for file in files if is_deletable_origin(file.get("origin"))}
     all_retained = list(retained_paths) + [
         path for fid, path in locations.items() if fid not in gen_ids
     ]
@@ -662,7 +668,7 @@ def removable_outputs_plan(
     items: list[LibraryRemovableFile] = []
     sidecar_stamps: dict[str, list[SidecarStamp]] = {}
     for file in files:
-        if file.get("origin") != "generated":
+        if not is_deletable_origin(file.get("origin")):
             continue
         path = locations.get(file["id"])
         if path is None:
@@ -740,7 +746,7 @@ def delete_verified_outputs(
     if not guard.allow_destructive:
         raise RequestError(
             403,
-            "destructive",
+            destructive_disabled_code(),
             "Deleting generated outputs requires enabling confirmed removals "
             "(serve --allow-destructive).",
         )
@@ -760,11 +766,17 @@ def delete_verified_outputs(
             raise RequestError(
                 404, "not_found", "This generated output is no longer available."
             )
-        if file.get("origin") != "generated":
+        if not is_deletable_origin(file.get("origin")):
+            protected_notice = lab_file_protected_text()
+            lower_notice = (
+                protected_notice[0].lower() + protected_notice[1:]
+                if protected_notice
+                else "lab and original files are never deleted."
+            )
             raise RequestError(
                 403,
-                "lab_file_protected",
-                f"Cannot delete {file['name']}: lab and original files are never deleted.",
+                lab_file_protected_code(),
+                f"Cannot delete {file['name']}: {lower_notice}",
             )
         path = locations.get(file_id)
         if path is None:

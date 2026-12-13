@@ -506,9 +506,9 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 			if hex.EncodeToString(sum[:]) == libraryID {
 				if found.Status == "online_only" {
 					writeHTTPError(w, &auth.HTTPError{
-						Status:  http.StatusConflict,
+						Status:  defaultDesktopPolicy.OnlineOnlyRefusalHTTPStatus(),
 						Message: fmt.Sprintf("Make %s available on this device first.", baseFileName(found.Location)),
-						Code:    "file_online_only",
+						Code:    defaultDesktopPolicy.OnlineOnlyRefusalCode(),
 					}, false)
 					return
 				}
@@ -564,9 +564,9 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 	// save, or streaming (never opening or recalling file data).
 	if checked.onlineOnly || s.isOnlineOnlyArtifact(r.Context(), ws, checked.resolved, libraryID == "") {
 		writeHTTPError(w, &auth.HTTPError{
-			Status:  http.StatusConflict,
+			Status:  defaultDesktopPolicy.OnlineOnlyRefusalHTTPStatus(),
 			Message: fmt.Sprintf("Make %s available on this device first.", baseFileName(checked.resolved)),
-			Code:    "file_online_only",
+			Code:    defaultDesktopPolicy.OnlineOnlyRefusalCode(),
 		}, false)
 		return
 	}
@@ -592,9 +592,9 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 		// Picker may have stayed open long enough for another cloud eviction.
 		if rechecked.onlineOnly || s.isOnlineOnlyArtifact(r.Context(), ws, rechecked.resolved, true) {
 			writeHTTPError(w, &auth.HTTPError{
-				Status:  http.StatusConflict,
+				Status:  defaultDesktopPolicy.OnlineOnlyRefusalHTTPStatus(),
 				Message: fmt.Sprintf("Make %s available on this device first.", baseFileName(rechecked.resolved)),
-				Code:    "file_online_only",
+				Code:    defaultDesktopPolicy.OnlineOnlyRefusalCode(),
 			}, false)
 			return
 		}
@@ -605,9 +605,9 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 			}
 			if errors.Is(err, errFileOnlineOnly) {
 				writeHTTPError(w, &auth.HTTPError{
-					Status:  http.StatusConflict,
+					Status:  defaultDesktopPolicy.OnlineOnlyRefusalHTTPStatus(),
 					Message: fmt.Sprintf("Make %s available on this device first.", baseFileName(rechecked.resolved)),
-					Code:    "file_online_only",
+					Code:    defaultDesktopPolicy.OnlineOnlyRefusalCode(),
 				}, false)
 				return
 			}
@@ -668,9 +668,9 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 		}
 		if errors.Is(err, errFileOnlineOnly) {
 			writeHTTPError(w, &auth.HTTPError{
-				Status:  http.StatusConflict,
+				Status:  defaultDesktopPolicy.OnlineOnlyRefusalHTTPStatus(),
 				Message: fmt.Sprintf("Make %s available on this device first.", baseFileName(checked.resolved)),
-				Code:    "file_online_only",
+				Code:    defaultDesktopPolicy.OnlineOnlyRefusalCode(),
 			}, false)
 			return
 		}

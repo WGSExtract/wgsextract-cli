@@ -1,3 +1,8 @@
+import {
+  conversionRequiredCode,
+  conversionRequiredStatus,
+  destructiveDisabledCode,
+} from "../../../app/shared/policy.ts";
 import { validPath } from "./convert.ts";
 import { readJob, type JobStatus } from "./convert-jobs.ts";
 import { request, RequestError, startOperation } from "./operations.ts";
@@ -68,7 +73,7 @@ export function readEvidence(job: FollowUpJob | undefined, conversionId: string)
   const evidence = object(job.details?.verification);
   if (
     evidence?.conversion_job_id !== conversionId ||
-    evidence.status !== "equivalent" ||
+    evidence.status !== conversionRequiredStatus() ||
     evidence.removable !== true ||
     evidence.ineligible !== null
   )
@@ -156,16 +161,16 @@ export async function permission(op: FollowUpOp, signal: AbortSignal) {
     return schema.destructive_allowed === false ? "disabled" : "unavailable";
   } catch (error) {
     if (error instanceof RequestError && error.status === 404) return "unavailable";
-    if (error instanceof RequestError && error.code === "destructive") return "disabled";
+    if (error instanceof RequestError && error.code === destructiveDisabledCode()) return "disabled";
     return "error";
   }
 }
 
 const refusals = new Map([
   [400, ["usage", "confirmation_required"]],
-  [403, ["destructive", "path_not_allowed", "bad_host", "bad_origin"]],
+  [403, [destructiveDisabledCode(), "path_not_allowed", "bad_host", "bad_origin"]],
   [404, ["unknown_op", "not_found"]],
-  [409, ["conversion_required", "verification_required", "in_use", "workspace_busy"]],
+  [409, [conversionRequiredCode(), "verification_required", "in_use", "workspace_busy"]],
   [503, ["busy", "stopping", "job_server_unavailable", "job_server_restarting"]],
 ]);
 

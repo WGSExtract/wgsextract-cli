@@ -25,7 +25,7 @@ from wgsextract_cli.core.paths import (
 from wgsextract_cli.core.ref_library.assets import reference_genomes_dir
 from wgsextract_cli.core.ref_library.resolver import library_roots
 from wgsextract_cli.core.utils import WGSExtractError
-from wgsextract_cli.policy import load_default_policy
+from wgsextract_cli.policy import destructive_disabled_code, load_default_policy
 
 from .library import (
     _RACY_MTIME_NS,
@@ -1187,7 +1187,7 @@ class LibraryRegistry:
         if delete_outputs and not guard.allow_destructive:
             raise RequestError(
                 403,
-                "destructive",
+                destructive_disabled_code(),
                 "Deleting generated outputs requires enabling confirmed removals "
                 "(serve --allow-destructive).",
             )

@@ -1,3 +1,4 @@
+import { yDnaSexGatePolicy } from "../../../app/shared/policy.ts";
 import { desktopFetch } from "../desktop-api.ts";
 import type { Job } from "../jobs/api.ts";
 import { bytes, duration } from "../jobs/format.ts";
@@ -211,7 +212,7 @@ export async function reviewAnalyses(
         item: {
           ...item,
           warning: yDnaOperations.has(analysis.op)
-            ? check.diagnostics.find(({ code }) => code === "y_sex_unknown")?.message
+            ? check.diagnostics.find(({ code }) => code === yDnaSexGatePolicy().unknown_warning_code)?.message
             : item.warning,
           eligibility: {
             ...eligibility,
