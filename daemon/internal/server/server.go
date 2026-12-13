@@ -372,18 +372,22 @@ type Server struct {
 	resultReadersCond *sync.Cond
 	resultReaders     map[uint64]int
 
-	preflight          jobs.PreflightEvaluator
-	capabilitiesMu     sync.Mutex
-	cachedCapabilities map[string]any
-	libraryScans       *libraryScanStore
-	refProbeCache      *referenceProbeCache
-	toolsProbeCache    *toolsProbeCache
-	comparisonSlot     *comparisonSlot
-	mcpHandler         *mcp.Handler
-	mcpToken           string
-	mcpManager         *jobs.Manager
-	mcpOwnedManager    *jobs.Manager
-	mcpTempDir         string
+	preflight           jobs.PreflightEvaluator
+	capabilitiesMu      sync.Mutex
+	cachedCapabilities  map[string]any
+	cliRuntimeProbeMu   sync.Mutex
+	cliRuntimeProbePath string
+	cliRuntimeProbeOK   bool
+	cliRuntimeProbeDone bool
+	libraryScans        *libraryScanStore
+	refProbeCache       *referenceProbeCache
+	toolsProbeCache     *toolsProbeCache
+	comparisonSlot      *comparisonSlot
+	mcpHandler          *mcp.Handler
+	mcpToken            string
+	mcpManager          *jobs.Manager
+	mcpOwnedManager     *jobs.Manager
+	mcpTempDir          string
 
 	workspaceMu sync.RWMutex
 	workspace   workspaceSnapshot

@@ -18,7 +18,8 @@ import { renderSettingFolderMoveDialog, renderWorkspaceLocationRows } from "./wo
 
 export function renderPage(page: BundlePage, invocations: ActionInvocations = new Map()) {
     const setupErrors = pageSetupErrors();
-    const sections = renderSections(page, invocations, setupErrors.report);
+    const shownMissingStatuses = new Set<string>();
+    const sections = renderSections(page, invocations, setupErrors.report, shownMissingStatuses);
     const certification = state.manifest?.id === "wgs-extract"
         ? renderCertificationDirectory(page.id, [...invocations.values()].filter(({ reference }) => reference.pageID === page.id).map(({ action }) => action))
         : "";
@@ -50,7 +51,7 @@ export function renderPagePreview(page: BundlePage) {
         `<section class="card"><header class="section-header"><h3>${renderIconTitle(section.title, section.iconName, section.textIcon, "▦")}</h3></header></section>`
     ).join("")}</div></article>`;
 }
-function renderSections(page: BundlePage, invocations: ActionInvocations, reportSetupRequired: ReportSetupRequired | undefined): string {
+function renderSections(page: BundlePage, invocations: ActionInvocations, reportSetupRequired: ReportSetupRequired | undefined, shownMissingStatuses: Set<string>): string {
     const sections = visibleSections(page, state.uiMode);
     const rendered: string[] = [];
     for (let index = 0; index < sections.length; index += 1) {
@@ -64,10 +65,10 @@ function renderSections(page: BundlePage, invocations: ActionInvocations, report
                 index += 1;
             }
         }
-        rendered.push(renderSection(section, page, invocations, children, reportSetupRequired));
+        rendered.push(renderSection(section, page, invocations, children, reportSetupRequired, shownMissingStatuses));
         const expanded = isSectionExpanded(page, section);
         for (const child of children) {
-            const html = expanded ? renderSection(child, page, invocations, [], reportSetupRequired) : "";
+            const html = expanded ? renderSection(child, page, invocations, [], reportSetupRequired, shownMissingStatuses) : "";
             rendered.push(html || (isSectionCollapsible(section) ? hiddenSectionBody(child) : ""));
         }
     }
@@ -84,7 +85,7 @@ function hiddenSectionBody(section: PageSection): string {
 }
 /** Each section data source's last values, shown while it reloads. */
 const lastSectionValues = new Map<string, ValueMap>();
-export function renderSection(section: PageSection, page: BundlePage, invocations: ActionInvocations = new Map(), subsections: PageSection[] = [], reportSetupRequired?: ReportSetupRequired) {
+export function renderSection(section: PageSection, page: BundlePage, invocations: ActionInvocations = new Map(), subsections: PageSection[] = [], reportSetupRequired?: ReportSetupRequired, shownMissingStatuses?: Set<string>) {
     const key = `section:${section.id}`;
     const location: ManifestLocation = { pageID: page.id, sectionID: String(section.id ?? "") };
     if (section.dataSource) {
@@ -147,7 +148,7 @@ export function renderSection(section: PageSection, page: BundlePage, invocation
     const placedAt = (action: ActionSpec) => typeof action.afterControl === "string" && shownIDs.has(action.afterControl) ? action.afterControl : undefined;
     const afterControlHtml = new Map<string, string>();
     for (const id of new Set(sectionActions.map(placedAt).filter((id): id is string => id !== undefined))) {
-        afterControlHtml.set(id, renderActionRows(sectionActions.filter((action) => placedAt(action) === id), context, location, invocations));
+        afterControlHtml.set(id, renderActionRows(sectionActions.filter((action) => placedAt(action) === id), context, location, invocations, shownMissingStatuses));
     }
     const remainingActions = inlineCheckButtons ? [] : sectionActions.filter((action) => placedAt(action) === undefined);
     // The users workspace heads the section that edits its settings file.
@@ -163,7 +164,7 @@ export function renderSection(section: PageSection, page: BundlePage, invocation
         : ""}
       ${state.loadingDataSources.has(key) ? renderLoadingBox(state.labels.loadingTitle) : ""}
       ${section.dataSource && !setupErrorReported ? renderDataSourceError(key) : ""}
-      ${remainingActions.length ? renderActionRows(remainingActions, context, location, invocations) : ""}
+      ${remainingActions.length ? renderActionRows(remainingActions, context, location, invocations, shownMissingStatuses) : ""}
     `;
     return `
     <section class="${sectionClass}"${labelledBy}${collapsible ? "" : ` id="${escapeAttribute(bodyID)}"`}>

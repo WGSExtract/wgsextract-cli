@@ -17,8 +17,8 @@ export function dismissSetupPrompt() {
 }
 
 export function bindSetupPromptFocus(app: HTMLElement, opener: FocusSnapshot | null) {
-    // At startup there is no initiating control; the banner offers Setup again.
-    bindFocus(app, dismissSetupPrompt, opener ?? { selector: "[data-setup-global-start]" });
+    // At startup there is no initiating control; the banner or page setup card offers Setup again.
+    bindFocus(app, dismissSetupPrompt, opener ?? { selector: "[data-setup-global-start], [data-open-setup-review], [data-run-setup]" });
 }
 
 export function setupNeedsAttention() {
@@ -95,8 +95,8 @@ function setupSteps() {
     return setupStepsForPlatform(state.manifest?.setup?.steps ?? []);
 }
 
-export function renderSetupGlobalStatusBar() {
-    if (!setupNeedsAttention()) {
+export function renderSetupGlobalStatusBar(pageAlreadyPromptsSetup = false) {
+    if (pageAlreadyPromptsSetup || !setupNeedsAttention()) {
         return "";
     }
     const isRunning = state.setupRun?.status === "running";

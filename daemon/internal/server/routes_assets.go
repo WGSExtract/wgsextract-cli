@@ -15,7 +15,8 @@ import (
 
 const (
 	apiTokenMetaPlaceholder = `<meta name="gfc-api-token" content="">`
-	maxIndexHTMLBytes       = 2 << 20 // 2 MiB
+	maxIndexHTMLBytes       = 2 << 20  // 2 MiB
+	maxBundleAssetBytes     = 16 << 20 // 16 MiB
 
 	// viewerContentSecurityPolicy matches gui/app/web/src/server/routes/assets.ts:
 	// CRAM's bundled decoder uses WASM; network access stays same-origin only.
@@ -33,8 +34,9 @@ const (
 )
 
 var (
-	nextAssetFileRe = regexp.MustCompile(`^/next/assets/([A-Za-z0-9._-]+\.(?:js|css|svg))$`)
-	distModuleRe    = regexp.MustCompile(`^/(client|shared)/([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*\.js)$`)
+	nextAssetFileRe         = regexp.MustCompile(`^/next/assets/([A-Za-z0-9._-]+\.(?:js|css|svg))$`)
+	distModuleRe            = regexp.MustCompile(`^/(client|shared)/([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*\.js)$`)
+	bundleFaviconCandidates = []string{"Assets/favicon.ico", "favicon.ico", "Assets/icon.png"}
 )
 
 func (s *Server) indexToken() string {
@@ -228,6 +230,16 @@ func (s *Server) handleAssets(w http.ResponseWriter, r *http.Request, info reque
 		return false
 	}
 
+	// 3b. /favicon.ico (allowed for trusted desktop and remote sessions when remote access is enabled).
+	if pathname == "/favicon.ico" {
+		if !trustedDesktop && !remoteEnabled {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: "Remote access is turned off.", Code: "remote_access_disabled"}, false)
+			return true
+		}
+		s.serveBundleFavicon(w, r, headOnly)
+		return true
+	}
+
 	// 4. Non-desktop clients are refused Classic UI and desktop-only assets.
 	if !trustedDesktop {
 		if pathname == "/" {
@@ -282,6 +294,9 @@ func (s *Server) handleAssets(w http.ResponseWriter, r *http.Request, info reque
 		if err := s.classicDist.ServeFileWithHeaders(w, r, "web/src/client/app.js", "text/javascript; charset=utf-8", "no-cache"); err != nil {
 			writeNotFound(w)
 		}
+		return true
+	case "/bundle-file":
+		s.serveBundleFile(w, r, headOnly)
 		return true
 	case "/viewer":
 		return s.serveViewerIndex(w, s.indexToken(), headOnly)
@@ -386,9 +401,62 @@ func resolveDistModuleRelPath(pathname string) (string, bool) {
 	return "shared/" + m[2], true
 }
 
+func writeConfinedAssetBytes(w http.ResponseWriter, rel string, data []byte, headOnly bool) {
+	w.Header().Set("Content-Type", staticContentType(rel))
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	if !headOnly {
+		_, _ = w.Write(data)
+	}
+}
+
+func (s *Server) serveBundleFile(w http.ResponseWriter, r *http.Request, headOnly bool) {
+	rel := r.URL.Query().Get("path")
+	bundleRoot := s.activeBundleRoot()
+	if bundleRoot == "" || rel == "" {
+		writeNotFound(w)
+		return
+	}
+	data, err := confined.ReadRegularInRootNoFollow(r.Context(), bundleRoot, rel, maxBundleAssetBytes, s.cfg.IsOnlineOnlyPath)
+	if err != nil {
+		switch {
+		case errors.Is(err, os.ErrNotExist),
+			errors.Is(err, confined.ErrOutsideRoot),
+			errors.Is(err, confined.ErrSymlink),
+			errors.Is(err, confined.ErrNotRegular):
+			writeNotFound(w)
+		case errors.Is(err, confined.ErrOnlineOnly):
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "Bundle file is online-only and has not been downloaded locally.", Code: "online_only"}, false)
+		case errors.Is(err, confined.ErrTooLarge):
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusRequestEntityTooLarge, Message: "Bundle file is too large."}, false)
+		default:
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not read bundle file."}, false)
+		}
+		return
+	}
+	writeConfinedAssetBytes(w, rel, data, headOnly)
+}
+
+func (s *Server) serveBundleFavicon(w http.ResponseWriter, r *http.Request, headOnly bool) {
+	bundleRoot := s.activeBundleRoot()
+	if bundleRoot == "" {
+		writeNotFound(w)
+		return
+	}
+	for _, rel := range bundleFaviconCandidates {
+		data, err := confined.ReadRegularInRootNoFollow(r.Context(), bundleRoot, rel, maxBundleAssetBytes, s.cfg.IsOnlineOnlyPath)
+		if err == nil {
+			writeConfinedAssetBytes(w, rel, data, headOnly)
+			return
+		}
+	}
+	writeNotFound(w)
+}
+
 func isClassicDesktopRoute(pathname string) bool {
 	switch pathname {
-	case "/classic/", "/index.html", "/styles.css", "/client/app.js", "/viewer", "/viewer/context", "/viewer.css":
+	case "/classic/", "/index.html", "/styles.css", "/client/app.js", "/bundle-file", "/viewer", "/viewer/context", "/viewer.css":
 		return true
 	default:
 		if strings.HasPrefix(pathname, "/vendor/igv/") || strings.HasPrefix(pathname, "/vendor/bootstrap-icons/") {
