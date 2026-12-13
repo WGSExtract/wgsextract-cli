@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import sys
+import zipfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -78,10 +79,14 @@ def export(
     (output / f"{STEM}_CombinedKit_reasons.tsv").write_text(
         "# RSID\tCHROM\tPOS\tRESULT\tCALL_REASON\n" + "".join(reasons), encoding="utf-8"
     )
-    (output / f"{STEM}_23andMe_V5.txt").write_text(
-        "# rsid\tchromosome\tposition\tgenotype\n" + "rs0\t20\t0\t--\n" * 600_001,
-        encoding="utf-8",
-    )
+    # `microarray` zips each vendor file: <stem>_23andMe_V5.zip holds the .txt.
+    with zipfile.ZipFile(
+        output / f"{STEM}_23andMe_V5.zip", "w", zipfile.ZIP_DEFLATED
+    ) as kit:
+        kit.writestr(
+            f"{STEM}_23andMe_V5.txt",
+            "# rsid\tchromosome\tposition\tgenotype\n" + "rs0\t20\t0\t--\n" * 600_001,
+        )
     return current, dataset, output
 
 

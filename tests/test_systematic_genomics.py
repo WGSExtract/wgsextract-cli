@@ -6,6 +6,7 @@ import pytest
 
 from tests.htslib_helpers import bgzip_index
 from tests.lineage_test_helpers import run_cli_in_process
+from tests.microarray_helpers import kit_text
 from tests.server_helpers import _serve
 from tests.smoke_utils import verify_vcf
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
@@ -338,7 +339,7 @@ def test_1992_guided_dna_export_receives_a_real_job_and_kit(
         vendor = next(
             item for item in job["result"]["outputs"] if item["role"] == "vendor_kit"
         )
-        assert "rs123" in Path(vendor["path"]).read_text(encoding="utf-8")
+        assert "rs123" in kit_text(vendor["path"])
 
 
 def test_qc_vcf(fake_data_dir):

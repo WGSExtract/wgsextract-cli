@@ -16,7 +16,7 @@ from pathlib import Path
 
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import bgzip_index, needs_htslib, sam_to_bam, write_fasta
-from tests.microarray_helpers import install_all_sites
+from tests.microarray_helpers import install_all_sites, kit_text
 
 pytestmark = needs_htslib
 
@@ -108,7 +108,7 @@ def _config(tmp_path: Path, library: Path) -> Path:
 def _kit(path: Path) -> dict[str, str]:
     return {
         line.split("\t")[0]: line.split("\t")[3].strip()
-        for line in path.read_text(encoding="utf-8").splitlines()
+        for line in kit_text(path).splitlines()
         if not line.startswith("#")
     }
 
@@ -128,7 +128,7 @@ def test_microarray_calls_the_chip_markers_on_the_bootstrap_target(
     run = _run(_config(tmp_path, library), bam, fasta, outdir)
 
     assert run.returncode == 0, run.stderr
-    assert _kit(outdir / "sample_23andMe_V3.txt") == EXPECTED
+    assert _kit(outdir / "sample_23andMe_V3.zip") == EXPECTED
     # A GRCh37 run reads no chain, and builds no target of its own (#2609).
     assert not list(library.rglob("*_ref.tab.gz"))
 
@@ -185,7 +185,7 @@ def test_ref_outside_the_library_still_finds_the_library_liftover_chain(
     run = _run(_config(tmp_path, library), bam, fasta, outdir)
 
     assert run.returncode == 0, run.stderr
-    assert _kit(outdir / "sample_23andMe_V3.txt") == EXPECTED
+    assert _kit(outdir / "sample_23andMe_V3.zip") == EXPECTED
 
 
 def test_a_missing_liftover_chain_names_the_directories_searched(
@@ -231,6 +231,6 @@ def test_files_beside_an_outside_fasta_come_before_the_library(
     run = _run(_config(tmp_path, library), bam, fasta, outdir)
 
     assert run.returncode == 0, run.stderr
-    assert _kit(outdir / "sample_23andMe_V3.txt") == EXPECTED
+    assert _kit(outdir / "sample_23andMe_V3.zip") == EXPECTED
     assert not list(tmp_path.rglob("*_ref.tab.gz"))
     assert not list(library.rglob("*.chain.gz"))

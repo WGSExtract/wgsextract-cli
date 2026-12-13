@@ -38,7 +38,7 @@ from wgsextract_cli.core.genotype_qc import (
     region_targets,
     target_depths,
 )
-from wgsextract_cli.core.microarray.templates import get_template_format, is_autosome
+from wgsextract_cli.core.microarray.templates import is_autosome
 from wgsextract_cli.core.ref_library.assets import input_stem
 
 DEFAULT_DEPTHS = "30,20,15,10,8,6,5,4,3,2,1"
@@ -231,8 +231,8 @@ def fraction_digits(fraction: float) -> str:
 def kit_paths(outdir: Path, stem: str, names: list[str]) -> dict[str, Path]:
     paths = {}
     for name in names:
-        info = get_template_format(name)
-        suffix = info["suffix"] if info else ".txt"
+        # Vendor files are zipped (<stem>_<format>.zip); the CombinedKit stays plain.
+        suffix = ".txt" if name == "CombinedKit" else ".zip"
         found = list(outdir.rglob(f"{stem}_{name}{suffix}"))
         if len(found) != 1:
             raise RuntimeError(f"Expected one {name} export in {outdir}: {found}")

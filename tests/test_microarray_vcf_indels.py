@@ -48,7 +48,7 @@ def test_issue_1249_indel_only_marker_is_a_no_call_not_assumed_reference(
     assert report["rsRef"][-2:] == ["--", "unsupported_allele"]
     assert report["rsNoReads"][-2:] == ["--", "unsupported_allele"]
     assert report["rsLowMapq"][-2:] == ["--", "missing_gt"]
-    kit = _genotypes(tmp_path / "out" / "female_23andMe_V3.txt")
+    kit = _genotypes(tmp_path / "out" / "female_23andMe_V3.zip")
     assert (kit["rsRef"], kit["rsNoReads"]) == ("--", "--")
     assert (kit["rsHet"], kit["rsAlt"]) == ("AC", "CC")
 
@@ -102,7 +102,7 @@ def test_1903_vcf_n_alleles_and_ambiguous_reference_fill_are_no_calls(
     assert report["rsAlt"][-2:] == ["--", "missing_gt"]
     assert report["rsRef"][-2:] == ["--", "ambiguous_reference"]
     assert report["rsNoReads"][-2:] == ["AA", "assumed_hom_ref"]
-    kit = _genotypes(tmp_path / "out/ambiguous_23andMe_V3.txt")
+    kit = _genotypes(tmp_path / "out/ambiguous_23andMe_V3.zip")
     assert (kit["rsHet"], kit["rsAlt"], kit["rsRef"], kit["rsLowMapq"]) == (
         "--",
         "--",
