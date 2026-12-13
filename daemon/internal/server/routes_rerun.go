@@ -586,7 +586,7 @@ func (s *Server) readNativeRerunPlan(
 			if reqErr.Status == http.StatusNotFound {
 				return rerunPlan{}, &auth.HTTPError{Status: http.StatusNotFound, Message: "Job not found.", Code: "unknown_job"}
 			}
-			if reqErr.Status == http.StatusConflict && (reqErr.Code == "file_online_only" || reqErr.Code == "reference_unconfirmed") {
+			if reqErr.Status == defaultDesktopPolicy.OnlineOnlyRefusalHTTPStatus() && defaultDesktopPolicy.IsOnlineOnlyRefusalCode(reqErr.Code) {
 				return rerunPlan{kind: "online-only", disclosure: reqErr.ToPayload()}, nil
 			}
 			if reqErr.Status == http.StatusForbidden || reqErr.Status == http.StatusConflict {
@@ -785,9 +785,9 @@ func (s *Server) readUpstreamRerunPlan(ctx context.Context, ws workspaceSnapshot
 		if resp.StatusCode == http.StatusNotFound {
 			return rerunPlan{}, &auth.HTTPError{Status: http.StatusNotFound, Message: "Job not found.", Code: "unknown_job"}
 		}
-		if resp.StatusCode == http.StatusConflict {
+		if resp.StatusCode == defaultDesktopPolicy.OnlineOnlyRefusalHTTPStatus() {
 			if errObj, ok := parsed["error"].(map[string]any); ok {
-				if code, _ := errObj["code"].(string); code == "file_online_only" || code == "reference_unconfirmed" {
+				if code, _ := errObj["code"].(string); defaultDesktopPolicy.IsOnlineOnlyRefusalCode(code) {
 					return rerunPlan{kind: "online-only", disclosure: parsed}, nil
 				}
 			}

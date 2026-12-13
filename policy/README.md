@@ -76,4 +76,40 @@ When editing anything under `policy/`, `src/wgsextract_cli/policy/`,
 1. Keep every JSON file valid against `policy/schemas/policy.1.schema.json`.
 2. Bump the relevant `consent_version` in `policy/defaults/clinical.json` when
    a substantive disclaimer or consent disclosure changes.
-3. Run the cross-layer parity and schema tests in Python, Go, and TypeScript.
+3. Keep all three embedded/bundled copies byte-for-byte synced:
+   - Canonical source: `policy/`
+   - Go embed mirror: `daemon/internal/policy/embedded/`
+   - GUI offline bundle: `gui/app/shared/generated/policy-bundle.ts`
+     (regenerate with `node gui/app/scripts/build-policy-bundle.mjs`, verify
+     with `node gui/app/scripts/build-policy-bundle.mjs --check`)
+4. Expose typed helpers in all three central policy modules
+   (`src/wgsextract_cli/policy/`, `daemon/internal/policy/` with **0**
+   `map[string]any`, and `gui/app/shared/policy.ts`) rather than reading raw
+   JSON ad hoc in feature code.
+5. Run the cross-layer parity, schema, and scatter-prevention checks:
+   - `pixi run -e dev pytest -q tests/test_policy_*.py`
+   - `python scripts/check_policy_scatter.py`
+   - `(cd daemon && CGO_ENABLED=0 go test -count=1 ./internal/policy/...)`
+   - `(cd gui/app && NODE_OPTIONS=--no-experimental-webstorage npm test)`
+
+## Scatter-prevention lint check
+
+`scripts/check_policy_scatter.py` (enforced by `tests/test_policy_scatter.py`)
+scans runtime source files under `src/`, `gui/`, and `daemon/` to catch newly
+scattered policy, safety, clinical, legal, or security patterns outside the
+central policy module group (`policy/`, `src/wgsextract_cli/policy/`,
+`daemon/internal/policy/`, `gui/app/shared/policy.ts`):
+
+- Regional clinical-laboratory accreditation wording (e.g. `CLIA/CAP`)
+- Hardcoded `"not a diagnosis"` clinical prose outside ratcheted metadata
+- Hardcoded string-literal `DISCLAIMER`, `ADVISORY`, `LICENSE_NOTE`,
+  `TERMS_NOTICE`, or `DISCLOSURE` constants
+- Stale `wgsextract.github.io` hosts and hardcoded external-tool URLs
+  (`hirisplex.erasmusmc.nl`, `gene.iobio.io`)
+- Hardcoded protection / Y-DNA sex-gate error codes (`lab_file_protected`,
+  `no_y_chromosome`, `y_sex_forced`, `y_sex_unknown`)
+- `Content-Security-Policy` definitions outside the central HTTP/auth header
+  emitters and standalone offline HTML report templates
+
+The script also verifies that every allowlisted file still exists and still
+needs its entry so ratcheted legacy sites shrink over time and never go stale.

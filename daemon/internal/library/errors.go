@@ -4,7 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
+
+var defaultLibraryPolicy = policy.Default()
 
 // APIError maps native library errors directly to the Python server's RequestError
 // HTTP status codes and wire error codes.
@@ -45,17 +50,22 @@ func errPathNotAllowed(msg string) *APIError {
 }
 
 func errLabFileProtected(name string) *APIError {
+	notice := defaultLibraryPolicy.LabFileProtectedText()
+	lowerNotice := "lab and original files are never deleted."
+	if notice != "" {
+		lowerNotice = strings.ToLower(notice[:1]) + notice[1:]
+	}
 	return &APIError{
 		Status:  http.StatusForbidden,
-		Code:    "lab_file_protected",
-		Message: fmt.Sprintf("Cannot delete %s: lab and original files are never deleted.", name),
+		Code:    defaultLibraryPolicy.LabFileProtectedCode(),
+		Message: fmt.Sprintf("Cannot delete %s: %s", name, lowerNotice),
 	}
 }
 
 func errDestructiveDisabled() *APIError {
 	return &APIError{
 		Status:  http.StatusForbidden,
-		Code:    "destructive",
+		Code:    defaultLibraryPolicy.DestructiveDisabledCode(),
 		Message: "Deleting generated outputs requires enabling confirmed removals (serve --allow-destructive).",
 	}
 }
@@ -93,8 +103,8 @@ func errFileUnlisted() *APIError {
 
 func errFileOnlineOnly(name string) *APIError {
 	return &APIError{
-		Status:  http.StatusConflict,
-		Code:    "file_online_only",
+		Status:  defaultLibraryPolicy.OnlineOnlyRefusalHTTPStatus(),
+		Code:    defaultLibraryPolicy.OnlineOnlyRefusalCode(),
 		Message: fmt.Sprintf("%s is stored online-only; make it available offline first.", name),
 	}
 }

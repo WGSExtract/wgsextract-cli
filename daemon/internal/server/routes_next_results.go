@@ -605,8 +605,8 @@ func (s *Server) handleJobCoverage(w http.ResponseWriter, r *http.Request, jobID
 			msg = "Make this file available on the host device first."
 		}
 		writeHTTPError(w, &auth.HTTPError{
-			Status:  http.StatusConflict,
-			Code:    "file_online_only",
+			Status:  defaultDesktopPolicy.OnlineOnlyRefusalHTTPStatus(),
+			Code:    defaultDesktopPolicy.OnlineOnlyRefusalCode(),
 			Message: msg,
 		}, jobServerErrorShape)
 		return
@@ -793,9 +793,9 @@ func (s *Server) handleSavedArtifactRoute(w http.ResponseWriter, r *http.Request
 			msg = "Make this file available on the host device first."
 		}
 		writeHTTPError(w, &auth.HTTPError{
-			Status:  http.StatusConflict,
+			Status:  defaultDesktopPolicy.OnlineOnlyRefusalHTTPStatus(),
 			Message: msg,
-			Code:    "file_online_only",
+			Code:    defaultDesktopPolicy.OnlineOnlyRefusalCode(),
 		}, jobServerErrorShape)
 		return
 	}
@@ -1021,9 +1021,9 @@ func (s *Server) handleNextJobResult(w http.ResponseWriter, r *http.Request, job
 		}
 		if checked.onlineOnly || s.isOnlineOnlyArtifact(r.Context(), ws, checked.resolved, true) {
 			writeHTTPError(w, &auth.HTTPError{
-				Status:  http.StatusConflict,
+				Status:  defaultDesktopPolicy.OnlineOnlyRefusalHTTPStatus(),
 				Message: fmt.Sprintf("Make %s available on this device first.", baseFileName(checked.resolved)),
-				Code:    "file_online_only",
+				Code:    defaultDesktopPolicy.OnlineOnlyRefusalCode(),
 			}, false)
 			return
 		}
@@ -1384,8 +1384,12 @@ func writeRemoteSavedArtifactError(w http.ResponseWriter, err error, jobServerEr
 	var reqErr *jobs.RequestError
 	if errors.As(err, &reqErr) && reqErr != nil {
 		switch reqErr.Code {
-		case "online_only", "file_online_only":
-			writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Code: "file_online_only", Message: "Make this file available on the host device first."}, jobServerErrorShape)
+		case "online_only", defaultDesktopPolicy.OnlineOnlyRefusalCode():
+			writeHTTPError(w, &auth.HTTPError{
+				Status:  defaultDesktopPolicy.OnlineOnlyRefusalHTTPStatus(),
+				Code:    defaultDesktopPolicy.OnlineOnlyRefusalCode(),
+				Message: "Make this file available on the host device first.",
+			}, jobServerErrorShape)
 			return
 		case "file_changed":
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Code: "file_changed", Message: "The saved file changed after this job finished."}, jobServerErrorShape)

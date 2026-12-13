@@ -8,22 +8,53 @@ import { pathToFileURL } from "node:url";
 
 import {
   BUNDLED_POLICY_SOURCES,
+  beaconSensitiveWarning,
   canonicalPolicyJson,
+  canonicalResourceLicenseId,
   clinicalDisclaimer,
+  cohortDisclosurePolicy,
+  conversionRequiredCode,
+  conversionRequiredStatus,
+  cyriusLicensePolicy,
   defaultPolicy,
+  destructiveDisabledCode,
+  destructivePolicy,
   detectPolicyRegion,
+  doradoLicensePolicy,
+  effectiveCohortMinimums,
+  filesystemProtectionPolicy,
+  geneIobioLicensePolicy,
   healthGateConsentVersion,
   healthGateStorageKey,
   healthGateTexts,
+  isDeletableOrigin,
   isHealthGateAcknowledged,
   isHealthGatedTask,
+  isPgsAuthorLicense,
   isUngatedAdvancedTask,
+  isYLineageCommand,
+  isYLineageOperation,
+  isYSexBlockingConfidence,
+  labFileProtectedCode,
+  labFileProtectedText,
+  licensesPolicy,
   normalizeHealthGateConsentVersion,
   normalizePolicyLocale,
+  onlineOnlyPolicy,
+  paraphaseLicensePolicy,
   parseStoredHealthGateVersion,
+  pgsCatalogPolicy,
+  protectionPolicy,
+  readinessTermsNotice,
+  requireResourceLicense,
   resolveDefaultPolicy,
   resolveDefaultPolicyWithDigest,
   resolvePolicy,
+  resourceLicense,
+  resourceLicenseSummary,
+  toolLicensesPolicy,
+  yDnaGateModeForCommand,
+  yDnaSexGatePolicy,
 } from "../dist/shared/policy.js";
 import { inlineType, systemOpenable } from "../dist/shared/artifact-type.js";
 import { certificationEvidenceUrl } from "../dist/shared/command-certification.js";
@@ -318,4 +349,147 @@ test("Slice 3 clinical disclaimers resolve across (default, US, EU, GB) and Heal
   assert.equal(isHealthGateAcknowledged(true, 2), false);
   assert.equal(isHealthGateAcknowledged(1, 2), false);
   assert.equal(isHealthGateAcknowledged(2, 2), true);
+});
+
+test("Slice 4 licence helpers expose tool gates, PGS rules, and localized audited resource summaries", () => {
+  const policy = defaultPolicy();
+  assert.equal(licensesPolicy(), policy.licenses);
+  assert.equal(toolLicensesPolicy(), policy.licenses.tool_licenses);
+
+  // Tool licence gates and consent version alignment.
+  const dorado = doradoLicensePolicy();
+  assert.equal(dorado.requires_acceptance, true);
+  assert.equal(dorado.consent_version, policy.clinical.consent_versions.dorado_license);
+
+  const para = paraphaseLicensePolicy();
+  assert.equal(para.bsd_license, "BSD-3-Clause-Clear");
+  assert.equal(para.pacbio_license, "PacBio Software License Agreement");
+  assert.equal(para.pacbio_required_platform_tag, "PACBIO");
+  assert.equal(para.pinned_bsd_version, "3.3.1");
+
+  const cyrius = cyriusLicensePolicy();
+  assert.equal(cyrius.bundle_allowed, false);
+  assert.equal(cyrius.noncommercial_only, true);
+
+  const iobio = geneIobioLicensePolicy();
+  assert.equal(iobio.consent_version, geneIobioConsentVersion);
+  assert.equal(iobio.not_for_clinical_use, true);
+
+  // PGS Catalog curated scores and author-licence detection.
+  assert.equal(pgsCatalogPolicy().curated_scores.bmi, "PGS005198");
+  assert.equal(isPgsAuthorLicense(null), false);
+  assert.equal(isPgsAuthorLicense("CC-BY-4.0"), false);
+  assert.equal(isPgsAuthorLicense("Creative Commons Attribution 4.0 International (CC BY 4.0)."), false);
+  assert.equal(
+    isPgsAuthorLicense(
+      "PGS obtained from the Catalog should be cited appropriately, and used in accordance with any licensing restrictions set by the authors.",
+    ),
+    false,
+  );
+  assert.equal(isPgsAuthorLicense("Creative Commons Attribution-NonCommercial 4.0 (CC BY-NC 4.0)."), true);
+  assert.equal(isPgsAuthorLicense("Freely available to the academic community for research use."), true);
+
+  // Resource aliases and unknown fail-closed behavior.
+  assert.equal(canonicalResourceLicenseId("gene-map"), "gene_map");
+  assert.equal(canonicalResourceLicenseId("microarray-targets"), "microarray");
+  assert.deepEqual(resourceLicense("gene-map"), requireResourceLicense("gene_map"));
+  assert.equal(resourceLicense("does-not-exist"), undefined);
+  assert.throws(() => requireResourceLicense("does-not-exist"), /Unknown resource license/);
+  assert.throws(() => resourceLicenseSummary("does-not-exist"), /Unknown resource license/);
+
+  // Owner-approved #5: ancestry summary preserves derived-component caveat across all 4 locales.
+  const ancestryChecks = [
+    ["en", /terms for all derived components unspecified/i, /free for any use/i],
+    ["de", /abgeleiteten Komponenten nicht angegeben/i, /frei für jede Verwendung/i],
+    ["fr", /composants dérivés/i, /libre pour tout usage/i],
+    ["pt-BR", /componentes derivados/i, /livre para qualquer uso/i],
+  ];
+  for (const [locale, expectedRe, forbiddenRe] of ancestryChecks) {
+    const summary = resourceLicenseSummary("ancestry", { locale });
+    assert.match(summary, expectedRe, `ancestry (${locale})`);
+    assert.doesNotMatch(summary, forbiddenRe, `ancestry (${locale})`);
+    assert.ok(readinessTermsNotice({ locale }).length > 0, `readiness notice (${locale})`);
+  }
+});
+
+test("Slice 5 protection helpers expose destructive, Y-DNA sex-gate, and cohort disclosure rules", () => {
+  const policy = defaultPolicy();
+  assert.equal(protectionPolicy(), policy.protection);
+  assert.equal(destructivePolicy(), policy.protection.destructive);
+  assert.equal(onlineOnlyPolicy(), policy.protection.online_only);
+  assert.equal(filesystemProtectionPolicy(), policy.protection.filesystem);
+  assert.equal(yDnaSexGatePolicy(), policy.protection.y_dna_sex_gate);
+
+  // Destructive & lab-original protection.
+  assert.equal(destructivePolicy().default_allow_destructive, false);
+  assert.equal(destructivePolicy().default_allow_removals, false);
+  assert.equal(destructivePolicy().forbid_destructive_one_click_rerun, true);
+  assert.equal(destructiveDisabledCode(), "destructive");
+  assert.equal(labFileProtectedCode(), "lab_file_protected");
+  assert.equal(conversionRequiredCode(), "conversion_required");
+  assert.equal(conversionRequiredStatus(), "equivalent");
+  assert.equal(isDeletableOrigin("generated"), true);
+  for (const protectedOrigin of ["lab", "original", "", null, undefined]) {
+    assert.equal(isDeletableOrigin(protectedOrigin), false);
+  }
+  for (const locale of ["en", "de", "fr", "pt-BR"]) {
+    assert.ok(labFileProtectedText({ locale }).length > 0, `lab_file_protected (${locale})`);
+    assert.ok(beaconSensitiveWarning({ locale }).length > 0, `beacon warning (${locale})`);
+  }
+
+  // Owner-approved #7: Y-DNA sex-gate asymmetry (block_unless_forced vs warn_only).
+  for (const cmd of ["lineage y", "lineage y-str", "lineage y-private"]) {
+    assert.equal(isYLineageCommand(cmd), true);
+    assert.equal(yDnaGateModeForCommand(cmd), "block_unless_forced");
+  }
+  for (const op of ["lineage/y", "lineage/y-str", "lineage/y-private"]) {
+    assert.equal(isYLineageOperation(op), true);
+  }
+  assert.equal(isYLineageOperation("lineage/mt"), false);
+  for (const target of ["y", "ymt", "Y", "YMT", undefined]) {
+    assert.equal(yDnaGateModeForCommand("extract", target), "warn_only");
+  }
+  assert.equal(yDnaGateModeForCommand("extract", "mt"), "none");
+  assert.equal(isYSexBlockingConfidence("high", false), true);
+  assert.equal(isYSexBlockingConfidence("medium", false), true);
+  assert.equal(isYSexBlockingConfidence("low", true), true);
+  assert.equal(isYSexBlockingConfidence("low", false), false);
+
+  // Owner-approved #8: cohort disclosure defaults + regional floor clamping.
+  const cd = cohortDisclosurePolicy();
+  assert.deepEqual(
+    {
+      min_samples: cd.min_samples,
+      min_allele_count: cd.min_allele_count,
+      min_carriers: cd.min_carriers,
+      min_relatedness: cd.min_relatedness,
+    },
+    { min_samples: 21, min_allele_count: 10, min_carriers: 10, min_relatedness: 0.09 },
+  );
+  assert.deepEqual(
+    effectiveCohortMinimums({ min_samples: 4, min_allele_count: 2, min_carriers: 2, min_relatedness: 0.05 }),
+    { min_samples: 4, min_allele_count: 2, min_carriers: 2, min_relatedness: 0.05 },
+  );
+
+  // Custom regional overlay with stricter floor clamps defaults and lower overrides.
+  const customSources = structuredClone(BUNDLED_POLICY_SOURCES);
+  customSources.regions.EU = {
+    ...customSources.regions.EU,
+    cohort_disclosure_floor: {
+      min_samples: 30,
+      min_allele_count: 15,
+      min_carriers: 12,
+      min_relatedness: 0.12,
+    },
+  };
+  const euPolicy = resolvePolicy(customSources, { osLocale: "de-DE", policyRegion: "EU", locale: "en" });
+  assert.equal(euPolicy.protection.cohort_disclosure.min_samples, 30);
+  assert.deepEqual(
+    effectiveCohortMinimums(
+      { min_samples: 5, min_allele_count: 3, min_carriers: 4, min_relatedness: 0.05 },
+      euPolicy,
+    ),
+    { min_samples: 30, min_allele_count: 15, min_carriers: 12, min_relatedness: 0.12 },
+  );
+  assert.equal(effectiveCohortMinimums({ min_samples: 50 }, euPolicy).min_samples, 50);
 });

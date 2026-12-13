@@ -688,9 +688,9 @@ func ValidateSubmissionAdmission(
 	refs := make([]string, len(sub.UnconfirmedReferences))
 	copy(refs, sub.UnconfirmedReferences)
 
-	code := "reference_unconfirmed"
+	code := defaultJobsPolicy.ReferenceUnconfirmedCode()
 	if len(files) > 0 {
-		code = "file_online_only"
+		code = defaultJobsPolicy.OnlineOnlyRefusalCode()
 	}
 	var msgParts []string
 	if len(files) > 0 {
@@ -718,7 +718,7 @@ func ValidateSubmissionAdmission(
 	}
 
 	return nil, &RequestError{
-		Status:  http.StatusConflict,
+		Status:  defaultJobsPolicy.OnlineOnlyRefusalHTTPStatus(),
 		Code:    code,
 		Message: msg,
 		OnlineOnly: &OnlineOnlyDisclosure{
@@ -880,8 +880,8 @@ func ValidateBatchAdmission(
 				return nil, err
 			}
 			return nil, &RequestError{
-				Status:  http.StatusConflict,
-				Code:    "file_online_only",
+				Status:  defaultJobsPolicy.OnlineOnlyRefusalHTTPStatus(),
+				Code:    defaultJobsPolicy.OnlineOnlyRefusalCode(),
 				Message: "Approve online-only inputs before running this job.",
 			}
 		}

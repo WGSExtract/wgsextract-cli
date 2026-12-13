@@ -37,8 +37,11 @@ from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.remote_input import is_url
 from wgsextract_cli.core.results import CommandResult
 from wgsextract_cli.core.utils import UsageError
+from wgsextract_cli.policy import destructive_policy
 
 from .transport import Error, Kind, OperationDescription, OperationSummary
+
+_DESTRUCTIVE_POLICY = destructive_policy()
 
 # Quick reads that describe a sample or the reference library; everything else
 # makes new files, takes longer or changes what is recorded about a sample, so
@@ -542,8 +545,8 @@ class PathGuard(FolderScope):
         roots: Iterable[str | os.PathLike[str]],
         *,
         files: Iterable[str | os.PathLike[str]] = (),
-        allow_destructive: bool = False,
-        allow_reference_removal: bool = False,
+        allow_destructive: bool = _DESTRUCTIVE_POLICY.default_allow_destructive,
+        allow_reference_removal: bool = _DESTRUCTIVE_POLICY.default_allow_reference_removal,
         catalog_root: Path | None = None,
         allow_adjacent_index_repair: bool = False,
         pathmod: Any = os.path,
@@ -675,7 +678,7 @@ class PathGuard(FolderScope):
         ):
             raise RequestError(
                 403,
-                "destructive",
+                _DESTRUCTIVE_POLICY.destructive_disabled_code,
                 f"{params.COMMAND} would delete data; the server does that only "
                 "when started with serve --allow-destructive.",
             )

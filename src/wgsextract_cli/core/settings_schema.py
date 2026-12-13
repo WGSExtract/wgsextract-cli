@@ -27,6 +27,7 @@ from wgsextract_cli.policy import SUPPORTED_REGIONS, load_default_policy
 _POLICY = load_default_policy()
 _POLICY_LIMITS = _POLICY.limits
 _POLICY_NETWORK_MODES = _POLICY.network_links.network_modes
+_POLICY_PROTECTION = _POLICY.protection
 POLICY_REGION_CHOICES: tuple[str, ...] = tuple(
     code.lower() for code in SUPPORTED_REGIONS
 )
@@ -111,10 +112,11 @@ class ServerSettings:
         False, "Enable authenticated, guarded viewer byte ranges"
     )
     allow_reference_removal: bool = setting(
-        False, "Allow authenticated catalog reference removal on loopback HTTP only"
+        _POLICY_PROTECTION.destructive.default_allow_reference_removal,
+        "Allow authenticated catalog reference removal on loopback HTTP only",
     )
     allow_removals: bool = setting(
-        False,
+        _POLICY_PROTECTION.destructive.default_allow_removals,
         "Desktop opt-in to launch the local loopback job server with --allow-destructive "
         "for confirmed removals (indexes, sample overrides, reference genomes and data, "
         "VEP caches, test genome); standalone CLI serve still requires --allow-destructive",
@@ -213,20 +215,22 @@ class Settings:
         fold_case=True,
     )
     cohort_min_samples: int = setting(
-        21,
+        _POLICY_PROTECTION.cohort_disclosure.min_samples,
         "Cohort disclosure minimum for cohort size and callable participants",
         minimum=1,
     )
     cohort_min_allele_count: int = setting(
-        10, "Cohort disclosure minimum for called ALT copies", minimum=1
+        _POLICY_PROTECTION.cohort_disclosure.min_allele_count,
+        "Cohort disclosure minimum for called ALT copies",
+        minimum=1,
     )
     cohort_min_carriers: int = setting(
-        10,
+        _POLICY_PROTECTION.cohort_disclosure.min_carriers,
         "Cohort disclosure minimum for both carriers and callable non-carriers",
         minimum=1,
     )
     cohort_min_relatedness: float = setting(
-        0.09,
+        _POLICY_PROTECTION.cohort_disclosure.min_relatedness,
         "Cohort warning cutoff on the ancestry relate scale (twice kinship)",
         minimum=0.0,
         maximum=1.0,

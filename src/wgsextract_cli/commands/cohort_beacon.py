@@ -19,6 +19,7 @@ from wgsextract_cli.core.builds import display_build
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.utils import UsageError
+from wgsextract_cli.policy import beacon_sensitive_warning, cohort_disclosure_policy
 
 _VERSION = "v2.2.0"
 _MODEL = (
@@ -131,7 +132,11 @@ def _write_header(stream: TextIO, build: str) -> None:
 def run_export_beacon(params: CohortExportBeaconParams) -> None:
     analysis = CohortAnalysis.load(params)
     disclosure = Disclosure.from_params(params, analysis.cohort)
-    if disclosure.samples < disclosure.min_samples:
+    disclosure_policy = cohort_disclosure_policy()
+    if (
+        disclosure_policy.beacon_refuse_below_minimums
+        and disclosure.samples < disclosure.min_samples
+    ):
         raise UsageError(
             "Beacon export refused: cohort size is below the disclosure minimum."
         )
@@ -191,8 +196,5 @@ def run_export_beacon(params: CohortExportBeaconParams) -> None:
         min_depth=params.min_depth,
         min_gq=params.min_gq,
     )
-    warn(
-        "cohort_sensitive_export",
-        "Beacon aggregates are sensitive; meeting minimums does not make them anonymous or approve sharing.",
-    )
+    warn("cohort_sensitive_export", beacon_sensitive_warning())
     human_output(f"{count:,} released Beacon allele rows: {output}")

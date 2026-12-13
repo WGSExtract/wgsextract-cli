@@ -44,7 +44,7 @@ func newConversionGuard() (*conversionGuard, error) {
 
 func (g *conversionGuard) reserveLocked(jobID, op string, busy bool) error {
 	removal := isExclusiveRemovalOp(op)
-	if g.removalJobID != "" || (removal && busy) {
+	if g.removalJobID != "" || (removal && busy && defaultJobsPolicy.DestructivePolicy().ConversionRequiresIdleServer) {
 		return &RequestError{
 			Status:  http.StatusConflict,
 			Code:    "in_use",
@@ -112,17 +112,20 @@ func (g *conversionGuard) sealLocked(mj *managedJob) {
 }
 
 func (g *conversionGuard) prepareLocked(op string, params map[string]any, jobsByID map[string]*managedJob) (map[string]any, error) {
+	destructive := defaultJobsPolicy.DestructivePolicy()
 	var (
-		prevID string
-		field  string
+		prevID       string
+		field        string
+		requiredCode string
 	)
 	switch op {
 	case VerifyConversionOp:
 		prevID, _ = params["conversion_job_id"].(string)
 		field = "conversion"
+		requiredCode = defaultJobsPolicy.ConversionRequiredCode()
 	case RemoveSourceOp:
 		confirmed, ok := params["confirmed"].(bool)
-		if !ok || !confirmed {
+		if destructive.ConversionRequiresConfirmed && (!ok || !confirmed) {
 			return nil, &RequestError{
 				Status:  http.StatusBadRequest,
 				Code:    "confirmation_required",
@@ -131,6 +134,7 @@ func (g *conversionGuard) prepareLocked(op string, params map[string]any, jobsBy
 		}
 		prevID, _ = params["verification_job_id"].(string)
 		field = "verification"
+		requiredCode = "verification_required"
 	default:
 		return nil, nil
 	}
@@ -153,14 +157,14 @@ func (g *conversionGuard) prepareLocked(op string, params map[string]any, jobsBy
 			} else {
 				statusStr, _ := evidence["status"].(string)
 				removable, _ := evidence["removable"].(bool)
-				valid = statusStr == "equivalent" && removable
+				valid = statusStr == defaultJobsPolicy.ConversionRequiredStatus() && removable
 			}
 		}
 	}
 	if !valid {
 		return nil, &RequestError{
 			Status:  http.StatusConflict,
-			Code:    field + "_required",
+			Code:    requiredCode,
 			Message: "Use a successful, eligible " + field + " job from this server session.",
 		}
 	}

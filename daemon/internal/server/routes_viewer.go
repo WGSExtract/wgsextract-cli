@@ -173,9 +173,9 @@ func (s *Server) handleViewerFile(w http.ResponseWriter, r *http.Request, info r
 	// Metadata-only cloud-offline check before opening file data.
 	if onlineOnly, _ := s.checkPlatformOnlineOnly(r.Context(), reqPath); onlineOnly {
 		writeHTTPError(w, &auth.HTTPError{
-			Status:  http.StatusConflict,
+			Status:  defaultDesktopPolicy.OnlineOnlyRefusalHTTPStatus(),
 			Message: fmt.Sprintf("Make %s available on this device first.", baseFileName(reqPath)),
-			Code:    "file_online_only",
+			Code:    defaultDesktopPolicy.OnlineOnlyRefusalCode(),
 		}, true)
 		return
 	}
@@ -187,9 +187,9 @@ func (s *Server) handleViewerFile(w http.ResponseWriter, r *http.Request, info r
 		switch {
 		case errors.Is(err, errFileOnlineOnly):
 			writeHTTPError(w, &auth.HTTPError{
-				Status:  http.StatusConflict,
+				Status:  defaultDesktopPolicy.OnlineOnlyRefusalHTTPStatus(),
 				Message: fmt.Sprintf("Make %s available on this device first.", baseFileName(reqPath)),
-				Code:    "file_online_only",
+				Code:    defaultDesktopPolicy.OnlineOnlyRefusalCode(),
 			}, true)
 		case errors.Is(err, errFileBusy):
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "Viewer file is busy; close writers and retry.", Code: "file_changed"}, true)

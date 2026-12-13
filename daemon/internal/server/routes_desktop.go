@@ -82,7 +82,7 @@ var (
 		"working_copy_dir":             "",
 		"working_copy_max_size":        int64(defaultDesktopPolicy.Limits.Storage.WorkingCopyMaxSizeGiB),
 		"working_copy_idle_hours":      int64(defaultDesktopPolicy.Limits.Storage.WorkingCopyIdleHours),
-		"allow_removals":               false,
+		"allow_removals":               defaultDesktopPolicy.Protection.Destructive.DefaultAllowRemovals,
 	}
 
 	movableFolderKeys = []string{
