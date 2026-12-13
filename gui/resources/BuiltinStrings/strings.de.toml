@@ -3732,6 +3732,9 @@
 "next.libraryMeta.setPrimary" = "Als Standard festlegen"  # i18n-source-hash:5b6f7391
 "next.libraryMeta.unlistSelected.one" = "%{count} Datei ausblenden…"  # i18n-source-hash:5510e5df
 "next.libraryMeta.unlistSelected.other" = "%{count} Dateien ausblenden…"  # i18n-source-hash:ad50ef78
+"next.lineage.links.ftdna" = "Auf FTDNA öffnen"  # i18n-source-hash:6404c00e
+"next.lineage.links.ftdnaMtTitle" = "Öffnet discover.familytreedna.com (mtDNA) mit Haplogruppe %{haplogroup}"  # i18n-source-hash:652bad56
+"next.lineage.links.ftdnaYTitle" = "Öffnet discover.familytreedna.com (Y-DNA) mit Haplogruppe %{haplogroup}"  # i18n-source-hash:2c3ee8c6
 "next.lineage.links.group" = "Externe Links für %{haplogroup}"  # i18n-source-hash:c1cb6776
 "next.lineage.links.hras" = "Verbreitungskarte (HRAS)"  # i18n-source-hash:8ced17de
 "next.lineage.links.hrasTitle" = "Öffnet hras.yseq.net mit Haplogruppe %{haplogroup}"  # i18n-source-hash:60068a82

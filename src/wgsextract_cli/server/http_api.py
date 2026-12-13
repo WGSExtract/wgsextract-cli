@@ -984,7 +984,7 @@ def openapi_document(
             "title": "WGS Extract",
             "version": __version__,
             "description": "The [typed WGS Extract API]"
-            "(https://wgsextract.github.io/wgsextract-cli/api.html) over local "
+            f"({load_default_policy().network_links.docs.site_base_url}/api.html) over local "
             "HTTP: operations run as jobs. See docs/server.md.",
         },
         "servers": [{"url": server_url}],

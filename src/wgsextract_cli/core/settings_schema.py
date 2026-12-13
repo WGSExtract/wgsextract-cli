@@ -24,7 +24,9 @@ from wgsextract_cli.core.storage_options import WORKING_COPY_MODES
 from wgsextract_cli.core.thread_count import parse_thread_count
 from wgsextract_cli.policy import load_default_policy
 
-_POLICY_LIMITS = load_default_policy().limits
+_POLICY = load_default_policy()
+_POLICY_LIMITS = _POLICY.limits
+_POLICY_NETWORK_MODES = _POLICY.network_links.network_modes
 
 Kind = Literal["bool", "int", "float", "str", "paths", "table", "threads"]
 
@@ -194,7 +196,7 @@ class Settings:
         "--download (hosts and request data: docs/privacy.md); no sample uploads",
     )
     network_mode: str = setting(
-        "full",
+        _POLICY_NETWORK_MODES.default_cli_mode,
         "Outbound network mode: full keeps existing opt-ins, low also requires "
         "--allow-large-download for bulk transfers, off refuses network access",
         choices=NETWORK_MODES,

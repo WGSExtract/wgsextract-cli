@@ -895,7 +895,7 @@ test("installation help asks the desktop again before opening a public URL", { t
   await page.route("**/api/next/tools", (route) => route.fulfill({ status: 503 }));
   await page.route("**/api/docs/open", (route) => {
     assert.deepEqual(route.request().postDataJSON(), {
-      url: "https://wgsextract.github.io/wgsextract-cli/installation.html",
+      url: "https://wgse.bio/wgsextract-cli/installation.html",
     });
     return route.fulfill({ status: 403 });
   });

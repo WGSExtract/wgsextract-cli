@@ -13,6 +13,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from wgsextract_cli.core.tool_catalog import MANDATORY_TOOLS, OPTIONAL_TOOLS
+from wgsextract_cli.policy import load_default_policy
+
+_PROBLEM_REPORT_POLICY = load_default_policy().privacy_redaction.problem_report
+_MIN_USERNAME_LENGTH = _PROBLEM_REPORT_POLICY.min_username_length
+_REDACT_HOME_DIR = _PROBLEM_REPORT_POLICY.redact_home_dir
+_REDACT_USERNAME = _PROBLEM_REPORT_POLICY.redact_username
 
 # Extensions of files whose names are usually a sample or person's name.
 _DATA_EXTENSIONS = tuple(
@@ -216,9 +222,13 @@ class Redactor:
             return [_word(v) for v in sorted(unique, key=len, reverse=True)]
 
         self._sensitive = words(self.sensitive, 3)
-        self._users = words(self.users, 3)
+        self._users = (
+            words(self.users, _MIN_USERNAME_LENGTH) if _REDACT_USERNAME else []
+        )
         self._hosts = words(self.hosts, 3)
-        self._all_users = {u.lower() for u in self.users if u}
+        self._all_users = (
+            {u.lower() for u in self.users if u} if _REDACT_USERNAME else set()
+        )
         self._safe = {s.lower() for s in self.safe_names if s}
 
     @classmethod
@@ -364,7 +374,7 @@ class Redactor:
     def _local(self, text: str) -> str:
         """Text outside URLs: emails, the home folder and paths."""
         text = self._sub(_EMAIL, "<email>", text, "email address")
-        if self.home:
+        if _REDACT_HOME_DIR and self.home:
             home = re.compile(re.escape(self.home), re.I if os.name == "nt" else 0)
             text = self._sub(home, "~", text, "home folder")
         return self._paths(text)

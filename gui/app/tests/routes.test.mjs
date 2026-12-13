@@ -2756,15 +2756,29 @@ test("Next Learn opens only exact public links after consent", async (t) => {
   assert.deepEqual(opened, [url]);
 });
 
-test("Next checks current Network mode before opening installation help", async (t) => {
+test("Next checks current Network mode before opening installation help and rejects stale github.io host", async (t) => {
   const opened = [];
   const { baseURL } = await withTestServer(t, { openBrowser: async (url) => { opened.push(url.href); } });
-  const url = "https://wgsextract.github.io/wgsextract-cli/installation.html";
+  const staleUrl = "https://wgsextract.github.io/wgsextract-cli/installation.html";
+  assert.equal((await apiFetch(baseURL, "/api/docs/open", { body: { url: staleUrl } })).status, 400);
+  assert.equal((await apiFetch(baseURL, "/api/next/docs/link", { body: { url: staleUrl } })).status, 400);
+  const url = "https://wgse.bio/wgsextract-cli/installation.html";
   const open = () => apiFetch(baseURL, "/api/docs/open", { body: { url } });
   assert.equal((await open()).status, 200);
   assert.equal((await apiFetch(baseURL, "/api/network-settings", { body: { mode: "off" } })).status, 200);
   assert.equal((await open()).status, 403);
   assert.deepEqual(opened, [url]);
+});
+
+test("#2679: /api/setup/report-problem enforces external network consent before opening GitHub issues", async (t) => {
+  const opened = [];
+  const { baseURL } = await withTestServer(t, { openBrowser: async (url) => { opened.push(url.href); } }, { fresh: true });
+  const body = { title: "Setup failed", details: "Details" };
+  assert.equal((await apiFetch(baseURL, "/api/setup/report-problem", { body })).status, 403);
+  assert.equal((await apiFetch(baseURL, "/api/network-settings", { body: { consent: "accepted" } })).status, 200);
+  assert.equal((await apiFetch(baseURL, "/api/network-settings", { body: { mode: "off" } })).status, 200);
+  assert.equal((await apiFetch(baseURL, "/api/setup/report-problem", { body })).status, 403);
+  assert.deepEqual(opened, []);
 });
 
 test("#2204: About project repository link opens only after network consent and rejects altered URLs", async (t) => {

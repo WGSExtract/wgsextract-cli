@@ -58,16 +58,16 @@ from wgsextract_cli.core.variant_index_paths import variant_index_candidates
 from wgsextract_cli.core.variant_sample import subset_vcf_sample
 from wgsextract_cli.core.vcf_headers import AssemblyEvidence
 from wgsextract_cli.core.vcf_samples import header_samples, vcf_sample_index
+from wgsextract_cli.policy import load_default_policy
 
 from ._microarray.vcf import targeted_genotype_pipeline
 from .health.common import require_index
 
-CALCULATOR_URL = "https://hirisplex.erasmusmc.nl/"
-DISCLOSURE = (
-    "This CSV is for Erasmus MC's third-party HIrisPlex-S calculator. "
-    "WGS Extract makes no prediction and sends nothing. "
-    "If you upload the CSV, you send these genotypes to Erasmus MC."
-)
+_POLICY = load_default_policy()
+CALCULATOR_URL = _POLICY.network_links.external_tools.hirisplex_calculator_url
+DISCLOSURE = _POLICY.resolved_texts[
+    _POLICY.network_links.external_tools.hirisplex_disclosure_key
+]
 _ALIGNMENT_DEPTH_CAP = 250
 _ALIGNMENT_MIN_GQ = 20
 _ALIGNMENT_MIN_MAPQ = 10

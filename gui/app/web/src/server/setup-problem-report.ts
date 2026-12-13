@@ -64,7 +64,13 @@ function issueFormURL(value: unknown) {
     if (typeof value !== "string") return undefined;
     try {
         const url = new URL(value);
-        return url.protocol === ALLOWED_URL_PROTOCOL && url.hostname === ALLOWED_URL_HOST && ALLOWED_URL_PATH_RE.test(url.pathname)
+        return url.protocol === ALLOWED_URL_PROTOCOL
+            && url.hostname === ALLOWED_URL_HOST
+            && !url.username
+            && !url.password
+            && !url.port
+            && !url.hash
+            && ALLOWED_URL_PATH_RE.test(url.pathname)
             ? url
             : undefined;
     } catch {

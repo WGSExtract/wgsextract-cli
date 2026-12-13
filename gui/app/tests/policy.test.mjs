@@ -17,7 +17,30 @@ import {
   resolvePolicy,
 } from "../dist/shared/policy.js";
 import { inlineType, systemOpenable } from "../dist/shared/artifact-type.js";
+import { certificationEvidenceUrl } from "../dist/shared/command-certification.js";
+import {
+  APP_DEVDOCS_BASE_URL,
+  APP_DOCS_BASE_URL,
+  CLI_DOCS_BASE_URL,
+  DIAGNOSTIC_DOC,
+  DOCUMENTED_WARNINGS,
+  SITE_BASE_URL,
+} from "../dist/shared/docs-links.js";
+import { geneIobioBuild, geneIobioConsentVersion, geneIobioUrl } from "../dist/shared/gene-iobio.js";
 import { maxClassicRecentActions, maxClassicSessionEntries } from "../dist/shared/job-history.js";
+import {
+  HIRISPLEX_CALCULATOR_URL,
+  learnDocUrl,
+  PROJECT_REPOSITORY_URL,
+} from "../dist/shared/learn-doc-links.js";
+import { lineageExternalLinks, lineageLinkUrl } from "../dist/shared/lineage-links.js";
+import {
+  defaultDesktopConsent,
+  moreRestrictiveNetworkMode,
+  networkModeRank,
+  orderedNetworkModes,
+  pendingEffectiveNetworkMode,
+} from "../dist/shared/network-settings.js";
 import { artifactFilename, artifactPolicy } from "../dist/web/src/server/artifact-stream.js";
 import { MAX_REMOTE_PASSWORD_LENGTH, MIN_REMOTE_PASSWORD_LENGTH } from "../dist/web/src/server/remote-access-config.js";
 import {
@@ -31,6 +54,8 @@ import {
   contentSecurityPolicy,
   remoteAccessSuppressedError,
 } from "../dist/web/src/server/request-guard.js";
+import { allowedExternalUrl } from "../dist/web/src/server/routes/docs.js";
+import { setupProblemReportURL } from "../dist/web/src/server/setup-problem-report.js";
 
 test("bundled desktop policy resolves offline from staged Tauri resources outside the checkout", async (t) => {
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), "wgse-tauri-policy-"));
@@ -209,6 +234,88 @@ test("Slice 1 GUI modules read limits and privacy-redaction rules from central p
     "web/src/server/routes/tool-bridge.ts",
   ];
   for (const rel of migratedTsModules) {
+    const source = await readFile(path.resolve(rel), "utf8");
+    assert.match(source, /import\s*\{[^}]*\bdefaultPolicy\b[^}]*\}\s*from\s*"[^"]*policy\.js"/, `${rel} must import defaultPolicy`);
+  }
+});
+
+test("Slice 2 GUI modules read network links, lineage parity, and allowlists from central policy", async () => {
+  const { network_links: networkLinks } = defaultPolicy();
+
+  // Docs & Learn links (Owner-approved #6: wgse.bio only, zero wgsextract.github.io).
+  assert.equal(SITE_BASE_URL, networkLinks.docs.site_base_url);
+  assert.equal(CLI_DOCS_BASE_URL, networkLinks.docs.cli_docs_base_url);
+  assert.equal(APP_DOCS_BASE_URL, networkLinks.docs.app_docs_base_url);
+  assert.equal(APP_DEVDOCS_BASE_URL, networkLinks.docs.app_devdocs_base_url);
+  assert.equal(DIAGNOSTIC_DOC, networkLinks.docs.diagnostic_doc);
+  assert.deepEqual([...DOCUMENTED_WARNINGS].sort(), [...networkLinks.docs.documented_warnings].sort());
+
+  assert.equal(PROJECT_REPOSITORY_URL, networkLinks.external_tools.project_repository_url);
+  assert.equal(HIRISPLEX_CALCULATOR_URL, networkLinks.external_tools.hirisplex_calculator_url);
+  assert.equal(
+    learnDocUrl("https://wgse.bio/wgsextract-cli/installation.html")?.href,
+    "https://wgse.bio/wgsextract-cli/installation.html",
+  );
+  assert.equal(learnDocUrl("https://wgsextract.github.io/wgsextract-cli/installation.html"), undefined);
+  assert.equal(allowedExternalUrl("https://wgsextract.github.io/wgsextract-cli/installation.html"), undefined);
+
+  // Command certification & gene.iobio.
+  assert.equal(
+    certificationEvidenceUrl("bam identify")?.href,
+    `${networkLinks.external_tools.certification_base_url}#command-bam-identify`,
+  );
+  assert.equal(geneIobioConsentVersion, networkLinks.external_tools.gene_iobio_consent_version);
+  assert.equal(geneIobioUrl, networkLinks.external_tools.gene_iobio_url);
+  for (const [key, value] of Object.entries(networkLinks.external_tools.gene_iobio_builds)) {
+    assert.equal(geneIobioBuild(key), value);
+  }
+  assert.equal(geneIobioBuild("t2t"), undefined);
+
+  // Lineage links parity (Owner-approved #4: YFull + HRAS + FTDNA).
+  assert.deepEqual(lineageExternalLinks("y", "R-M269"), [
+    { id: "yfull", href: "https://www.yfull.com/tree/R-M269/" },
+    { id: "hras", href: "https://hras.yseq.net/?dna_type=y&hg=R-M269" },
+    { id: "ftdna", href: "https://discover.familytreedna.com/y-dna/R-M269/tree" },
+  ]);
+  assert.deepEqual(lineageExternalLinks("mt", "H1a+152"), [
+    { id: "yfull", href: "https://www.yfull.com/mtree/H1a%2B152/" },
+    { id: "hras", href: "https://hras.yseq.net/?dna_type=mt&hg=H1a%2B152" },
+    { id: "ftdna", href: "https://discover.familytreedna.com/mtdna/H1a%2B152/tree" },
+  ]);
+  assert.equal(
+    lineageLinkUrl("https://discover.familytreedna.com/y-dna/R-M269/tree")?.href,
+    "https://discover.familytreedna.com/y-dna/R-M269/tree",
+  );
+  assert.equal(lineageLinkUrl("https://discover.familytreedna.com/y-dna/R-M269/tree?extra=1"), undefined);
+
+  // Network modes & ranking.
+  assert.deepEqual(orderedNetworkModes, networkLinks.network_modes.ordered_modes);
+  assert.equal(defaultDesktopConsent, networkLinks.network_modes.default_desktop_consent);
+  assert.equal(pendingEffectiveNetworkMode, networkLinks.network_modes.pending_effective_mode);
+  assert.equal(networkModeRank("off"), 0);
+  assert.equal(networkModeRank("low"), 1);
+  assert.equal(networkModeRank("full"), 2);
+  assert.equal(moreRestrictiveNetworkMode("full", "low"), "low");
+  assert.equal(moreRestrictiveNetworkMode("low", "off"), "off");
+
+  // Setup problem report rejects credentials/port/fragment URLs in addition to non-GitHub/http.
+  for (const bad of [
+    "https://user@github.com/WGSExtract/wgsextract-cli/issues/new",
+    "https://github.com:8443/WGSExtract/wgsextract-cli/issues/new",
+    "https://github.com/WGSExtract/wgsextract-cli/issues/new#frag",
+  ]) {
+    assert.equal(setupProblemReportURL({ url: bad }, { title: "t", details: "d" }), undefined, bad);
+  }
+
+  const slice2PolicyModules = [
+    "shared/learn-doc-links.ts",
+    "shared/lineage-links.ts",
+    "shared/docs-links.ts",
+    "shared/command-certification.ts",
+    "shared/gene-iobio.ts",
+    "shared/network-settings.ts",
+  ];
+  for (const rel of slice2PolicyModules) {
     const source = await readFile(path.resolve(rel), "utf8");
     assert.match(source, /import\s*\{[^}]*\bdefaultPolicy\b[^}]*\}\s*from\s*"[^"]*policy\.js"/, `${rel} must import defaultPolicy`);
   }

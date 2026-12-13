@@ -1,4 +1,4 @@
-import { geneIobioBuild, geneIobioConsentVersion } from "../../../shared/gene-iobio.js";
+import { geneIobioBuild, geneIobioConsentVersion, geneIobioUrl } from "../../../shared/gene-iobio.js";
 import type { LooseRecord } from "../../../shared/types.js";
 import { isViewerGeneSymbol } from "../../../shared/viewer-genes.js";
 import { HttpError } from "./errors.js";
@@ -14,7 +14,7 @@ export async function openGeneIobio(body: LooseRecord, openBrowser = openSystemB
     if (typeof gene !== "string" || !isViewerGeneSymbol(gene) || !build) {
         throw new HttpError(400, "gene.iobio needs a gene symbol and supported reference build.");
     }
-    const url = new URL("https://gene.iobio.io/");
+    const url = new URL(geneIobioUrl);
     url.search = new URLSearchParams({ gene, build }).toString();
     await updateAppSettings((settings) => ({
         ...settings,

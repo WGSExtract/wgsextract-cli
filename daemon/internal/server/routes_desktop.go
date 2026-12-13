@@ -575,12 +575,16 @@ func (s *Server) handleNextSettings(w http.ResponseWriter, r *http.Request, info
 	}
 
 	consent, _ := appSettings["networkConsent"].(string)
-	if consent != "accepted" && consent != "deferred" {
-		consent = "pending"
+	if consent != string(policy.DesktopConsentAccepted) && consent != string(policy.DesktopConsentDeferred) {
+		consent = string(defaultDesktopPolicy.NetworkLinks.NetworkModes.DefaultDesktopConsent)
 	}
 	netMode, _ := appSettings["networkMode"].(string)
-	if netMode != "off" && netMode != "low" && netMode != "full" && netMode != "automatic" {
-		netMode = "automatic"
+	if netMode != string(policy.NetworkPreferenceAutomatic) {
+		if parsed, ok := defaultDesktopPolicy.ParseNetworkMode(netMode); ok {
+			netMode = string(parsed)
+		} else {
+			netMode = string(policy.NetworkPreferenceAutomatic)
+		}
 	}
 	allowUpdates := true
 	if pm, ok := appSettings["privacyMode"].(bool); ok && pm {
