@@ -460,6 +460,104 @@ def test_2606_api_facade_selects_consumers_of_eager_star_imports(
     assert select_tests([f"{app}/blue.py"], repository=root) == ["tests/test_red.py"]
 
 
+def test_2606_lazy_exports_narrow_imports_and_fail_open_on_escape(
+    tmp_path: Path,
+) -> None:
+    app = "src/wgsextract_cli/api"
+    lazy_init = (
+        "from importlib import import_module\n"
+        "from typing import TYPE_CHECKING, Any\n"
+        "if TYPE_CHECKING:\n"
+        "    from .blue import Blue\n"
+        "_LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {\n"
+        '    "Red": (".red", "Red"),\n'
+        '    "Blue": (".blue", "Blue"),\n'
+        "}\n"
+        "def __getattr__(name: str) -> Any:\n"
+        "    target = _LAZY_EXPORTS.get(name)\n"
+        "    if target is not None:\n"
+        "        module_name, attr_name = target\n"
+        "        module = import_module(module_name, __package__)\n"
+        "        return module if attr_name is None else getattr(module, attr_name)\n"
+        "    raise AttributeError(name)\n"
+    )
+    root = repository(
+        tmp_path,
+        {
+            f"{app}/__init__.py": lazy_init,
+            f"{app}/red.py": "class Red: pass\n",
+            f"{app}/blue.py": "class Blue: pass\n",
+            "tests/test_from_red.py": "from wgsextract_cli.api import Red\n",
+            "tests/test_bound_red.py": (
+                "from wgsextract_cli import api\ndef test_r(): return api.Red\n"
+            ),
+            "tests/test_escape.py": (
+                "from wgsextract_cli import api\n"
+                "def test_e(k): return getattr(api, k)\n"
+            ),
+            "tests/test_star.py": "from wgsextract_cli.api import *\n",
+            "tests/test_patch_blue.py": ('TARGET = "wgsextract_cli.api.Blue"\n'),
+            "tests/test_unrelated.py": "import json\n",
+        },
+    )
+    assert select_tests([f"{app}/blue.py"], repository=root) == [
+        "tests/test_escape.py",
+        "tests/test_patch_blue.py",
+        "tests/test_star.py",
+    ]
+    assert select_tests([f"{app}/red.py"], repository=root) == [
+        "tests/test_bound_red.py",
+        "tests/test_escape.py",
+        "tests/test_from_red.py",
+        "tests/test_star.py",
+    ]
+
+
+def test_2606_mutated_lazy_exports_fails_open(tmp_path: Path) -> None:
+    app = "src/wgsextract_cli/api"
+    root = repository(
+        tmp_path,
+        {
+            f"{app}/__init__.py": (
+                "from importlib import import_module\n"
+                '_LAZY_EXPORTS = {"Red": (".red", "Red")}\n'
+                '_LAZY_EXPORTS["Blue"] = (".blue", "Blue")\n'
+                "def __getattr__(name):\n"
+                "    target = _LAZY_EXPORTS.get(name)\n"
+                "    mod_name, attr = target\n"
+                "    return getattr(import_module(mod_name, __package__), attr)\n"
+            ),
+            f"{app}/red.py": "class Red: pass\n",
+            f"{app}/blue.py": "class Blue: pass\n",
+            "tests/test_from_red.py": "from wgsextract_cli.api import Red\n",
+            "tests/test_unrelated.py": "import json\n",
+        },
+    )
+    assert "wgsextract_cli.api" in import_graph(root).unsafe
+    assert select_tests([f"{app}/blue.py"], repository=root) == [
+        "tests/test_from_red.py"
+    ]
+
+
+def test_2606_shadowed_type_checking_keeps_body_edges(tmp_path: Path) -> None:
+    app = "src/wgsextract_cli"
+    root = repository(
+        tmp_path,
+        {
+            f"{app}/a.py": (
+                "from typing import TYPE_CHECKING\n"
+                "TYPE_CHECKING = True\n"
+                "if TYPE_CHECKING:\n"
+                "    from . import b\n"
+            ),
+            f"{app}/b.py": "VALUE = 1\n",
+            "tests/test_a.py": "from wgsextract_cli import a\n",
+            "tests/test_other.py": "import json\n",
+        },
+    )
+    assert select_tests([f"{app}/b.py"], repository=root) == ["tests/test_a.py"]
+
+
 def test_2606_selector_keeps_subprocess_dependencies_for_mutated_argv(
     tmp_path: Path,
 ) -> None:
