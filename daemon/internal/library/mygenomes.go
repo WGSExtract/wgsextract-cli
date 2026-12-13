@@ -407,30 +407,51 @@ func IsNetworkPath(p string) bool {
 
 // readConfinedChildBytes reads a bounded regular child file inside parentFD without
 // following symlinks, without blocking on FIFOs, and without hydrating cloud placeholders.
+func withExtensionReplaced(base, newSuffix string) string {
+	ext := filepath.Ext(base)
+	if ext == "" {
+		return base + newSuffix
+	}
+	return base[:len(base)-len(ext)] + newSuffix
+}
+
 // companionIndexNamesForFile returns the finite set of supported adjacent index sidecar
-// filenames for a verified genomic FileKind (matching evaluateIndexReadiness in hts_inspect.go).
+// filenames for a verified genomic FileKind (matching library_mygenomes.py:520-533).
 func companionIndexNamesForFile(base string, kind FileKind) []string {
 	lower := strings.ToLower(base)
+	if kind == KindDFASTA {
+		out := []string{base + ".fai"}
+		if strings.HasSuffix(lower, ".gz") || strings.HasSuffix(lower, ".bgz") {
+			out = append(out, base+".gzi")
+		}
+		return out
+	}
+	var suffixes []string
 	switch kind {
 	case KindBAM:
-		stem := base
-		if strings.HasSuffix(lower, ".bam") {
-			stem = base[:len(base)-4]
-		}
-		return []string{base + ".bai", stem + ".bai", base + ".csi", stem + ".csi"}
+		suffixes = []string{".bai", ".csi"}
 	case KindCRAM:
-		stem := base
-		if strings.HasSuffix(lower, ".cram") {
-			stem = base[:len(base)-5]
-		}
-		return []string{base + ".crai", stem + ".crai", base + ".csi", stem + ".csi"}
+		suffixes = []string{".crai", ".csi"}
 	case KindVCF, KindGVCF:
-		return []string{base + ".tbi", base + ".csi", base + ".idx"}
-	case KindDFASTA:
-		return []string{base + ".fai", base + ".gzi"}
+		suffixes = []string{".tbi", ".csi", ".idx"}
 	default:
 		return nil
 	}
+	seen := make(map[string]struct{}, len(suffixes)*2)
+	out := make([]string, 0, len(suffixes)*2)
+	for _, suf := range suffixes {
+		for _, cand := range []string{base + suf, withExtensionReplaced(base, suf)} {
+			if cand == base {
+				continue
+			}
+			if _, dup := seen[cand]; dup {
+				continue
+			}
+			seen[cand] = struct{}{}
+			out = append(out, cand)
+		}
+	}
+	return out
 }
 
 // CatalogAllowedInputPaths returns exact canonicalized PathKey entries for visible,

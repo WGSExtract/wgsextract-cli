@@ -229,9 +229,8 @@ class _WorkerHarnessClient:
             procs = list(self._procs.values())
             self._cond.notify_all()
         for proc in procs:
-            with contextlib.suppress(OSError):
-                if proc.stdin is not None:
-                    proc.stdin.close()
+            # Terminate the child BEFORE touching stdin so a blocked writer on a full pipe
+            # unblocks cleanly instead of hanging in proc.stdin.close().
             with contextlib.suppress(OSError):
                 if proc.poll() is None:
                     proc.terminate()
@@ -279,6 +278,7 @@ class _WorkerHarnessClient:
         proc: subprocess.Popen[str] | None = None
         result_doc: dict[str, Any] | None = None
         error_doc: dict[str, Any] | None = None
+        malformed_terminal = False
         events: list[dict[str, Any]] = []
         returncode: int | None = None
         launch_error: Exception | None = None
@@ -305,14 +305,18 @@ class _WorkerHarnessClient:
                     msg = json.loads(line)
                     if isinstance(msg, dict):
                         events.append(msg)
-                        if msg.get("event") == "result" and isinstance(
-                            msg.get("result"), dict
-                        ):
-                            result_doc = msg["result"]
-                        elif msg.get("event") == "error" and isinstance(
-                            msg.get("error"), dict
-                        ):
-                            error_doc = msg["error"]
+                        if msg.get("event") == "result":
+                            raw_res = msg.get("result")
+                            if isinstance(raw_res, dict):
+                                result_doc = raw_res
+                            else:
+                                malformed_terminal = True
+                        elif msg.get("event") == "error":
+                            raw_err = msg.get("error")
+                            if isinstance(raw_err, dict):
+                                error_doc = raw_err
+                            else:
+                                malformed_terminal = True
             with contextlib.suppress(OSError, ValueError):
                 if proc.stdin is not None:
                     proc.stdin.close()
@@ -337,11 +341,13 @@ class _WorkerHarnessClient:
                     self._procs.pop(job_id, None)
                     cancelled = job_id in self._cancelled or self._closed
                     job = self._jobs[job_id]
-                    result_ok = not isinstance(result_doc, dict) or (
-                        result_doc.get("status") == "ok"
+                    result_ok = not malformed_terminal and (
+                        not isinstance(result_doc, dict)
+                        or result_doc.get("status") == "ok"
                     )
                     succeeded = (
                         not cancelled
+                        and not malformed_terminal
                         and launch_error is None
                         and returncode == 0
                         and error_doc is None
@@ -360,6 +366,13 @@ class _WorkerHarnessClient:
                         job["error"] = error_doc
                         if not isinstance(result_doc, dict):
                             job["result"] = {"status": "error", "error": error_doc}
+                    elif malformed_terminal and not cancelled:
+                        err_obj = {
+                            "code": "internal",
+                            "message": "Worker emitted malformed terminal payload.",
+                        }
+                        job["error"] = err_obj
+                        job["result"] = {"status": "error", "error": err_obj}
                     elif launch_error is not None and not cancelled:
                         err_obj = {"code": "internal", "message": str(launch_error)}
                         job["error"] = err_obj
@@ -753,12 +766,16 @@ class _WorkerHarnessClient:
                 proc = self._procs.get(job_id)
                 self._cond.notify_all()
             if proc is not None:
-                with contextlib.suppress(OSError):
-                    if proc.stdin is not None:
-                        proc.stdin.close()
+                # Terminate child first (with bounded kill escalation) without closing stdin
+                # from the cancelling thread so a blocked stdin.write unblocks immediately.
                 with contextlib.suppress(OSError):
                     if proc.poll() is None:
                         proc.terminate()
+                        try:
+                            proc.wait(timeout=3)
+                        except subprocess.TimeoutExpired:
+                            proc.kill()
+                            proc.wait(timeout=3)
             self._done[job_id].wait(timeout=10)
             with self._lock:
                 return 200, dict(self._jobs[job_id])
