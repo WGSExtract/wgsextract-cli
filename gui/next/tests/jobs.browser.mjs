@@ -2505,3 +2505,93 @@ async function verifyJobsWorkflow(page, url, mutations) {
   assert.deepEqual(mutations, []);
   assert.equal((await fetch(`${url}/v1/jobs/missing`, { method: "DELETE" })).status, 404);
 }
+
+test(
+  "#2684: internal background query probes are hidden by default on Jobs and revealed on toggle",
+  { timeout: 45_000 },
+  async (t) => {
+    const { page, url } = await openBrowser(t);
+    page.setDefaultTimeout(15_000);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell";
+    });
+    const created = "2026-12-13T00:00:00Z";
+    const jobs = [
+      { id: "user-running", op: "lineage/y", kind: "job", status: "running", created },
+      {
+        id: "user-failed",
+        op: "ancestry/admixture",
+        kind: "job",
+        status: "failed",
+        created,
+        output_count: 0,
+        error: { message: "Reference data missing." },
+      },
+      {
+        id: "user-finished",
+        op: "lineage/mt",
+        kind: "job",
+        status: "succeeded",
+        created,
+        finished: "2026-12-13T00:01:00Z",
+        output_count: 1,
+      },
+      {
+        id: "user-query",
+        op: "info/coverage-sample",
+        kind: "query",
+        status: "succeeded",
+        created,
+        finished: "2026-12-13T00:02:00Z",
+        inputs: { paths: ["/genomes/byron.cram"] },
+        origin: { surface: "person", people: ["Byron"] },
+      },
+      { id: "probe-ref-status", op: "ref/status", kind: "query", status: "succeeded", created },
+      { id: "probe-ref-lib", op: "ref/library-list", kind: "query", status: "succeeded", created },
+      { id: "probe-examples", op: "example-genome/list", kind: "query", status: "succeeded", created },
+      { id: "probe-deps-list", op: "deps/list", kind: "query", status: "succeeded", created },
+      { id: "probe-deps-check", op: "deps/check", kind: "query", status: "succeeded", created },
+      {
+        id: "probe-auto-query",
+        op: "mygenomes/scan",
+        kind: "query",
+        status: "succeeded",
+        created,
+        origin: { surface: "automatic" },
+      },
+      { id: "probe-internal-query", op: "report-delta", kind: "query", status: "succeeded", created },
+    ];
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({ json: { remote: false, network: { consent: "deferred" } } })
+    );
+    await page.route("**/v1/library?include_unlisted=1", (route) =>
+      route.fulfill({ json: { people: [], unassigned: [] } })
+    );
+    await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs } }));
+
+    await page.goto(`${url}/next/jobs`);
+    const running = page.getByRole("region", { name: "Running", exact: true });
+    await running.getByRole("article", { name: /Y haplogroup/ }).waitFor();
+    const attention = page.getByRole("region", { name: "Needs you", exact: true });
+    await attention.getByText("Reference data missing.").waitFor();
+    const history = page.getByRole("region", { name: "History", exact: true });
+    await history.getByText(/mtDNA haplogroup/).waitFor();
+    await history.getByText(/Quick coverage/).waitFor();
+    assert.equal(await history.getByRole("listitem").count(), 2);
+
+    // None of the 7 internal background probes appear in History by default.
+    assert.equal(await page.getByRole("region", { name: "Background checks" }).count(), 0);
+    const toggle = page.getByRole("button", { name: "Show background checks (7)" });
+    await toggle.waitFor();
+    await toggle.click();
+
+    const probes = page.getByRole("region", { name: "Background checks" });
+    await probes.waitFor();
+    assert.equal(await probes.getByRole("listitem").count(), 7);
+    // History remains focused on user jobs even when background checks are expanded.
+    assert.equal(await history.getByRole("listitem").count(), 2);
+
+    await page.getByRole("button", { name: "Hide background checks" }).click();
+    assert.equal(await probes.count(), 0);
+  }
+);

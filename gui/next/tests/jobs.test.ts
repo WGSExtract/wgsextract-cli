@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  backgroundJobs,
   createJobsApi,
   decodeEvent,
   fraction,
   groupJobs,
+  isBackgroundProbe,
   jobMayHaveStarted,
   JobRequestError,
   onlineOnlyName,
   readOnlineOnlyDisclosure,
+  userJobs,
   type Job,
 } from "../src/jobs/api.ts";
 import {
@@ -499,4 +502,56 @@ test("#2644: event stream enforces header timeout, heartbeat stall deadline, and
     if (event.type === "status") statuses.push(event.status);
   });
   assert.deepEqual(statuses, ["succeeded"]);
+});
+
+test("#2684: isBackgroundProbe separates internal query probes from user jobs and user queries", () => {
+  const created = "2026-12-13T00:00:00Z";
+  const all: Job[] = [
+    { id: "run-1", op: "lineage/y", kind: "job", status: "running", created },
+    {
+      id: "user-query-with-input",
+      op: "info/coverage-sample",
+      kind: "query",
+      status: "succeeded",
+      created,
+      inputs: { paths: ["/genomes/byron.cram"] },
+    },
+    {
+      id: "user-query-with-surface",
+      op: "lookup",
+      kind: "query",
+      status: "succeeded",
+      created,
+      origin: { surface: "tools" },
+    },
+    { id: "probe-ref", op: "ref/status", kind: "query", status: "succeeded", created },
+    { id: "probe-lib", op: "ref/library-list", status: "succeeded", created },
+    { id: "probe-deps-list", op: "deps/list", status: "running", created },
+    { id: "probe-deps-check", op: "deps/check", kind: "query", status: "succeeded", created },
+    {
+      id: "probe-automatic",
+      op: "mygenomes/scan",
+      kind: "query",
+      status: "succeeded",
+      created,
+      origin: { surface: "automatic" },
+    },
+    { id: "probe-unattached-query", op: "report-delta", kind: "query", status: "succeeded", created },
+  ];
+  assert.deepEqual(
+    userJobs(all).map((j) => j.id),
+    ["run-1", "user-query-with-input", "user-query-with-surface"]
+  );
+  assert.deepEqual(
+    backgroundJobs(all)
+      .map((j) => j.id)
+      .sort(),
+    ["probe-automatic", "probe-deps-check", "probe-deps-list", "probe-lib", "probe-ref", "probe-unattached-query"]
+  );
+  const [runJob, inputQuery, surfaceQuery, probeRef] = all;
+  assert.ok(runJob && inputQuery && surfaceQuery && probeRef);
+  assert.equal(isBackgroundProbe(runJob), false);
+  assert.equal(isBackgroundProbe(inputQuery), false);
+  assert.equal(isBackgroundProbe(surfaceQuery), false);
+  assert.equal(isBackgroundProbe(probeRef), true);
 });

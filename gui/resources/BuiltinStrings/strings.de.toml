@@ -2402,6 +2402,7 @@
 "next.jobs.alternate" = "Wählen Sie einen anderen Ausgabeordner"  # i18n-source-hash:f9a0e81d
 "next.jobs.analysisDownloadDisclosure" = "Dieser Lauf kann die aufgeführten öffentlichen Dateien über den konfigurierten Netzwerkproxy abrufen. Proben oder Ergebnisse werden nicht gesendet."  # i18n-source-hash:0d0846e7
 "next.jobs.attention" = "Eingriff erforderlich"  # i18n-source-hash:0d9d0df1
+"next.jobs.backgroundChecks" = "Hintergrundprüfungen"  # i18n-source-hash:1b8f86fd
 "next.jobs.batchMember" = "Stapelauftrag"  # i18n-source-hash:d27e7be9
 "next.jobs.cancel" = "Abbrechen"  # i18n-source-hash:77dfd213
 "next.jobs.cancelQueued" = "Abbrechen"  # i18n-source-hash:77dfd213
@@ -2498,6 +2499,7 @@
 "next.jobs.headline.samples.one" = "%{count} Probe"  # i18n-source-hash:44cb5f10
 "next.jobs.headline.samples.other" = "%{count} Proben"  # i18n-source-hash:e3c7f2ac
 "next.jobs.headline.y" = "Y-Haplogruppe: %{haplogroup}"  # i18n-source-hash:f96a8f53
+"next.jobs.hideBackgroundChecks" = "Hintergrundprüfungen ausblenden"  # i18n-source-hash:169e0c25
 "next.jobs.history" = "Verlauf"  # i18n-source-hash:90ccd649
 "next.jobs.historyHelp" = "Bis zu 50 gespeicherte Läufe mit Warnungen und Links zu Ergebnissen."  # i18n-source-hash:44adfcb2
 "next.jobs.historyRemoved.one" = "%{count} Eintrag aus dem Verlauf entfernt. Gespeicherte Ausgabedateien wurden behalten."  # i18n-source-hash:7887716c
@@ -2594,6 +2596,7 @@
 "next.jobs.runningTool" = "%{tool} läuft"  # i18n-source-hash:b22a5ceb
 "next.jobs.selectAllHistory" = "Alle auswählen"  # i18n-source-hash:913afff1
 "next.jobs.selectHistoryJob" = "%{job} auswählen"  # i18n-source-hash:8772afcd
+"next.jobs.showBackgroundChecks" = "Hintergrundprüfungen anzeigen (%{count})"  # i18n-source-hash:99ea12e0
 "next.jobs.staleAt" = "Der Auftragsstatus ist bis zur Wiederverbindung unbekannt. Letzte Aktualisierung: %{time}."  # i18n-source-hash:c0b45429
 "next.jobs.startOver" = "Erneut ausführen"  # i18n-source-hash:ee1d36fe
 "next.jobs.started" = "Gestartet %{time}"  # i18n-source-hash:a23fc255
@@ -4299,6 +4302,7 @@
 "next.settings.diagnostics" = "Diagnose"  # i18n-source-hash:3af2279f
 "next.settings.dismissRecovery" = "Rückforderungsbekanntmachung"  # i18n-source-hash:a99bd503
 "next.settings.display" = "Anzeige"  # i18n-source-hash:574ff9b0
+"next.settings.folderPathPlaceholder" = "Ordnerpfad eingeben…"  # i18n-source-hash:cfe0fb25
 "next.settings.folders" = "Ordner"  # i18n-source-hash:19adc47b
 "next.settings.installEnvironment" = "Umgebung installieren"  # i18n-source-hash:90107f21
 "next.settings.installHelp" = "Installationsanleitung für Programme"  # i18n-source-hash:f9fcee3c

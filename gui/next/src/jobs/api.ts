@@ -131,10 +131,33 @@ export function active(job: Job) {
   return job.status === "running" || job.status === "queued";
 }
 
-const backgroundProbes = new Set(["ref/status", "ref/library-list", "example-genome/list", "deps/list"]);
+const backgroundProbeOps = new Set([
+  "ref/status",
+  "ref/library-list",
+  "ref/recheck",
+  "example-genome/list",
+  "deps/list",
+  "deps/check",
+  "mygenomes/list",
+  "mygenomes/show",
+  "mygenomes/scan",
+]);
+const userSurfaces = new Set(["tools", "person", "library", "guided", "references", "batch"]);
+
+export function isBackgroundProbe(job: Job) {
+  if (backgroundProbeOps.has(job.op)) return true;
+  if (job.origin?.surface === "automatic") return true;
+  return job.kind === "query" && !job.inputs?.paths?.length && (!job.origin || !userSurfaces.has(job.origin.surface));
+}
 
 export function userJobs(jobs: Iterable<Job>) {
-  return [...jobs].filter(({ op }) => !backgroundProbes.has(op));
+  return [...jobs].filter((job) => !isBackgroundProbe(job));
+}
+
+export function backgroundJobs(jobs: Iterable<Job>) {
+  return [...jobs]
+    .filter(isBackgroundProbe)
+    .sort((a, b) => (b.finished ?? b.created).localeCompare(a.finished ?? a.created));
 }
 
 export function fraction(progress: Progress | undefined) {
