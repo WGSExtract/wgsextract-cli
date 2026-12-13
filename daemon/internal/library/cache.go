@@ -74,6 +74,7 @@ type scanCache struct {
 	fingerprints       map[headerCacheKey]string
 	browseFPs          map[headerCacheKey]string
 	vcfCopies          map[vcfCopyCacheKey]bool
+	vcfOrders          map[headerCacheKey]string
 	lastSnapshot       *Library
 	lastLocations      map[string]string
 	lastStamps         map[string]FileStamp
@@ -82,6 +83,7 @@ type scanCache struct {
 	lastRegistryPath   string
 	lastRegistryStatus RegistryReadStatus
 	lastRegistryStamp  *FileStamp
+	lastVerdictsStamp  *FileStamp
 	lastJobEpoch       uint64
 	invalidationGen    uint64
 	lastBuiltGen       uint64
@@ -95,6 +97,7 @@ func newScanCache() *scanCache {
 		fingerprints: make(map[headerCacheKey]string),
 		browseFPs:    make(map[headerCacheKey]string),
 		vcfCopies:    make(map[vcfCopyCacheKey]bool),
+		vcfOrders:    make(map[headerCacheKey]string),
 	}
 }
 
@@ -183,6 +186,22 @@ func (c *scanCache) putVCFCopy(key vcfCopyCacheKey, same bool) {
 		clear(c.vcfCopies)
 	}
 	c.vcfCopies[key] = same
+}
+
+func (c *scanCache) getVCFOrder(path string, stamp FileStamp) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	v, ok := c.vcfOrders[headerCacheKey{Path: path, Stamp: stamp}]
+	return v, ok
+}
+
+func (c *scanCache) putVCFOrder(path string, stamp FileStamp, problem string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.vcfOrders) >= maxVCFCopyCacheEntries {
+		clear(c.vcfOrders)
+	}
+	c.vcfOrders[headerCacheKey{Path: path, Stamp: stamp}] = problem
 }
 
 func (c *scanCache) snapshotStats() CacheStats {

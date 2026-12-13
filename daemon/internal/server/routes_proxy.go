@@ -237,9 +237,18 @@ func (s *Server) handleV1Proxy(w http.ResponseWriter, r *http.Request, info requ
 		s.handleViewerFile(w, r, info)
 		return
 	}
-	if method == http.MethodPost && v1JobRerunRe.MatchString(pathname) {
-		s.handleV1JobRerun(w, r, info)
-		return
+	if v1JobRerunRe.MatchString(pathname) {
+		if method == http.MethodPost {
+			s.handleV1JobRerun(w, r, info)
+			return
+		}
+		if method == http.MethodGet {
+			ws := s.snapshotWorkspace()
+			if ws.upstream == nil && ws.nativeJobs != nil && s.preflight != nil {
+				s.handleV1JobRerunGet(w, r, info, ws)
+				return
+			}
+		}
 	}
 	if !s.cfg.CLIOnly && method == http.MethodGet && pathname == "/v1/browse" && r.URL.Query().Has("picker") {
 		s.handleV1BrowsePicker(w, r, info)

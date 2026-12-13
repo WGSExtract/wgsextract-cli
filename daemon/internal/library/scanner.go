@@ -405,6 +405,7 @@ func (s *Service) loadFullSnapshotLocked(
 		if snapOpts.RedactRemote && (regRes.Status == RegistryOnlineOnly || regRes.Status == RegistryUnreadable) {
 			return nil, nil, nil, nil, Options{}, 0, nil, ErrVisibilityPolicyUnavailable
 		}
+		verdictsStamp := statOptionalRegularFile(variantVerdictsPathForRegistry(opts.RegistryPath))
 
 		s.cache.mu.Lock()
 		canFastCheck := s.cache.lastSnapshot != nil &&
@@ -415,7 +416,8 @@ func (s *Service) loadFullSnapshotLocked(
 			s.cache.lastMyGenomesRoot == normMG &&
 			s.cache.lastRegistryPath == opts.RegistryPath &&
 			s.cache.lastRegistryStatus == regRes.Status &&
-			sameOptionalStamp(s.cache.lastRegistryStamp, regRes.Stamp)
+			sameOptionalStamp(s.cache.lastRegistryStamp, regRes.Stamp) &&
+			sameOptionalStamp(s.cache.lastVerdictsStamp, verdictsStamp)
 		s.cache.mu.Unlock()
 
 		if canFastCheck {
@@ -461,6 +463,7 @@ func (s *Service) loadFullSnapshotLocked(
 		s.cache.lastRegistryPath = opts.RegistryPath
 		s.cache.lastRegistryStatus = regRes.Status
 		s.cache.lastRegistryStamp = regRes.Stamp
+		s.cache.lastVerdictsStamp = verdictsStamp
 		s.cache.lastJobEpoch = snapOpts.JobEpoch
 		s.cache.lastBuiltGen = startGen
 		s.cache.mu.Unlock()
@@ -2477,7 +2480,9 @@ func (s *Service) assembleLibrary(
 	lib.Version = computePythonLibraryVersion(registryPath, regRev, lib, pythonStampsByID)
 
 	// Enrich snapshot AFTER computing lib.Version (matching enrich_snapshot() in library_snapshot.py).
-	enrichFile := func(lf *LibraryFile) {
+	verdicts := readVariantVerdictsFile(variantVerdictsPathForRegistry(registryPath))
+	variantHeaders := make(map[string]*VariantHeader)
+	enrichFile := func(lf *LibraryFile, listed bool) {
 		em, ok := enrichMetaByID[lf.ID]
 		if !ok {
 			return
@@ -2486,8 +2491,15 @@ func (s *Service) assembleLibrary(
 		if !em.hidden {
 			lf.Generation = FileGeneration(lf.ID, em.entry.Stamp)
 		}
-		if !em.entry.OnlineOnly {
-			applyHeaderFactsAndReadiness(lf, em.entry, em.siblingIndexes)
+		if em.entry.OnlineOnly || lf.Status == StatusOnlineOnly {
+			return
+		}
+		if !listed && (lf.Kind == KindVCF || lf.Kind == KindGVCF) {
+			return
+		}
+		s.applyHeaderFactsAndReadiness(lf, em.entry, em.siblingIndexes, normRoots, verdicts)
+		if listed && em.entry.Inspected.VariantHeader != nil {
+			variantHeaders[lf.ID] = em.entry.Inspected.VariantHeader
 		}
 	}
 
@@ -2519,20 +2531,21 @@ func (s *Service) assembleLibrary(
 			}
 		}
 		for j := range p.Files {
-			enrichFile(&p.Files[j])
+			enrichFile(&p.Files[j], true)
 		}
 		s.relateVCFCopies(ctx, p.Files, locationsByID, fullStampsByID, customOnlineHook, isOnlineOnly)
 		relateFASTQCompanions(p.Files, locationsByID)
 		SummarizePersonSex(p)
 	}
+	relateVariantSources(lib.People, variantHeaders)
 	for i := range lib.Unassigned {
-		enrichFile(&lib.Unassigned[i])
+		enrichFile(&lib.Unassigned[i], true)
 	}
 	s.relateVCFCopies(ctx, lib.Unassigned, locationsByID, fullStampsByID, customOnlineHook, isOnlineOnly)
 	relateFASTQCompanions(lib.Unassigned, locationsByID)
 
 	for i := range lib.Unlisted {
-		enrichFile(&lib.Unlisted[i])
+		enrichFile(&lib.Unlisted[i], false)
 	}
 
 	visOnlyIDs := make(map[string]struct{}, len(visExtras))
@@ -2658,7 +2671,30 @@ func computePythonLibraryVersion(registryPath, registryRevision string, lib *Lib
 	return hex.EncodeToString(sum[:])
 }
 
-func applyHeaderFactsAndReadiness(lf *LibraryFile, f cachedFileEntry, siblingIndexes map[string]FileStamp) {
+func statOptionalRegularFile(path string) *FileStamp {
+	if path == "" {
+		return nil
+	}
+	dirFD, err := confined.OpenDirNoFollow(filepath.Dir(path))
+	if err != nil {
+		return nil
+	}
+	defer dirFD.Close()
+	meta, err := confined.StatChildNoFollow(dirFD, filepath.Base(path))
+	if err != nil || meta.IsSymlink || !meta.IsRegular {
+		return nil
+	}
+	st := stampFromMeta(meta)
+	return &st
+}
+
+func (s *Service) applyHeaderFactsAndReadiness(
+	lf *LibraryFile,
+	f cachedFileEntry,
+	siblingIndexes map[string]FileStamp,
+	normAllowedRoots []string,
+	verdicts VariantVerdictsSnapshot,
+) {
 	info := f.Inspected
 	if lf.Build == "" && info.Build != "" {
 		lf.Build = info.Build
@@ -2686,33 +2722,152 @@ func applyHeaderFactsAndReadiness(lf *LibraryFile, f cachedFileEntry, siblingInd
 		return
 	}
 
+	isVCF := lf.Kind == KindVCF || lf.Kind == KindGVCF
 	var readiness LibraryReadiness
-	hasReadiness := false
+	bgzfCopy := false
+	vcfSortCopy := false
 
 	if info.Indexable && !info.Unaligned {
 		if idxState := evaluateIndexReadiness(f.Name, lf.Kind, f.Stamp.MtimeNs, siblingIndexes); idxState != "" {
 			readiness.Index = idxState
-			hasReadiness = true
+		}
+		if !isGenerated && (readiness.Index == "missing" || readiness.Index == "stale") {
+			if blocker := indexAccessProblem(f.Path, lf.Kind, normAllowedRoots); blocker != "" {
+				readiness.IndexBlocker = blocker
+			}
 		}
 	}
+
 	if !isGenerated && !info.Unaligned {
-		if info.VariantProblem != "" {
+		switch {
+		case info.VariantProblem != "":
 			readiness.VariantProblem = info.VariantProblem
 			lf.Status = StatusNeedsFix
-			hasReadiness = true
-		}
-		if info.PlainVCF {
-			readiness.PlainVCF = true
-			hasReadiness = true
+
+		case isVCF && info.Indexable && info.BGZFEOFMissing:
+			if cached, ok := verdicts.Lookup(f.Path, f.Stamp); ok {
+				readiness.VariantProblem = cached.Message
+			} else {
+				readiness.VariantProblem = unverifiedEOFMsg
+				readiness.VariantCheckPending = true
+			}
+			lf.Status = StatusNeedsFix
+
+		case isVCF && info.Indexable && (readiness.Index == "missing" || readiness.Index == "stale"):
+			orderProblem, ok := s.cache.getVCFOrder(f.Path, f.Stamp)
+			if !ok {
+				orderProblem = checkVCFOrderOnDisk(f.Path, f.Stamp, true)
+				s.cache.putVCFOrder(f.Path, f.Stamp, orderProblem)
+			}
+			if orderProblem == unsortedVCFMessage {
+				vcfSortCopy = applyVCFSortReadiness(&readiness, f.Path, normAllowedRoots)
+			} else if orderProblem != "" {
+				readiness.IndexBlocker = orderProblem
+			}
+
+		case isVCF && !info.Indexable:
+			if info.PlainVCF {
+				readiness.PlainVCF = true
+			}
+			namedCopy := hasVCFCopySuffix(f.Name)
+			orderProblem := ""
+			if info.PlainVCFHeader || info.GzipCopyState == gzipCopyOK {
+				orderProblem = info.VCFOrderProblem
+			}
+			switch {
+			case orderProblem == unsortedVCFMessage:
+				vcfSortCopy = applyVCFSortReadiness(&readiness, f.Path, normAllowedRoots)
+			case orderProblem != "":
+				readiness.IndexBlocker = orderProblem
+			case namedCopy && (info.PlainVCFHeader || info.GzipCopyState == gzipCopyOK || info.GzipCopyState == gzipCopyDeferred):
+				dest := vcfCopyDestination(f.Path)
+				if !pathAllowedInRoots(filepath.Dir(f.Path), normAllowedRoots) {
+					bgzfCopy = true
+					readiness.IndexBlocker = notBGZFMessage
+				} else {
+					allAllowed := pathAllowedInRoots(dest, normAllowedRoots)
+					if allAllowed {
+						for _, comp := range vcfCopyCompanions(dest) {
+							if !pathAllowedInRoots(comp, normAllowedRoots) {
+								allAllowed = false
+								break
+							}
+						}
+					}
+					if !allAllowed {
+						readiness.IndexBlocker = "The compressed copy's location isn't allowed for writes by this app."
+					} else if conflict := vcfCopyConflict(dest); conflict != "" {
+						readiness.IndexBlocker = conflict
+					} else if !isDirWritable(filepath.Dir(dest)) {
+						readiness.IndexBlocker = "The file's folder isn't writable."
+					} else {
+						readiness.QuickCompress = true
+					}
+				}
+			case info.PlainVCFHeader || info.GzipCopyState == gzipCopyOK:
+				bgzfCopy = true
+				readiness.IndexBlocker = notBGZFMessage
+			case info.GzipCopyState == gzipCopyTruncated:
+				readiness.VariantProblem = gzipTruncatedMsg
+				lf.Status = StatusNeedsFix
+			case info.GzipCopyState == gzipCopyDeferred:
+				readiness.IndexBlocker = "This gzip VCF can be checked and converted to BGZF in a job."
+			default:
+				readiness.IndexBlocker = "The gzip stream's integrity could not be verified by the bounded repair check."
+			}
 		}
 	}
+
 	if info.CoordinateSorted != nil && !info.Unaligned {
 		v := *info.CoordinateSorted
 		readiness.CoordinateSorted = &v
-		hasReadiness = true
 	}
 
-	if hasReadiness {
+	// Build offline repair hints for desktop detailed reads (stripped by RedactForSummary / RedactForRemote).
+	if lf.Location != "" && !isGenerated && !info.Unaligned && pathAllowedInRoots(f.Path, normAllowedRoots) {
+		var repairs []any
+		if readiness.VariantProblem == "" {
+			switch {
+			case (lf.Kind == KindBAM || lf.Kind == KindCRAM) &&
+				info.CoordinateSorted != nil && !*info.CoordinateSorted &&
+				info.HasContigs && info.AlignmentTrailerOK:
+				repairs = append(repairs, makeRepairHint("reads/sort", f.Path, map[string]any{"input": f.Path}))
+			case readiness.QuickSort:
+				repairs = append(repairs, makeRepairHint("vcf/sort", f.Path, map[string]any{"input": f.Path, "new_copy": true}))
+			case vcfSortCopy:
+				repairs = append(repairs, makeRepairHint("vcf/sort", f.Path, map[string]any{"input": f.Path, "new_copy": false}))
+			case readiness.QuickCompress:
+				repairs = append(repairs, makeRepairHint("vcf/compress", f.Path, map[string]any{"input": f.Path, "new_copy": true}))
+			case bgzfCopy:
+				repairs = append(repairs, makeRepairHint("vcf/compress", f.Path, map[string]any{"input": f.Path, "new_copy": false}))
+			case (readiness.Index == "missing" || readiness.Index == "stale") &&
+				(isVCF || (info.CoordinateSorted != nil && *info.CoordinateSorted)) &&
+				(readiness.CoordinateSorted == nil || *readiness.CoordinateSorted):
+				if readiness.IndexBlocker == "" {
+					if isVCF && info.Indexable && !info.BGZFEOFMissing {
+						repairs = append(repairs, makeRepairHint("vcf/index", f.Path, map[string]any{"input": f.Path}))
+					} else if (lf.Kind == KindBAM || lf.Kind == KindCRAM) && info.AlignmentTrailerOK {
+						repairs = append(repairs, makeRepairHint("reads/index", f.Path, map[string]any{"input": f.Path}))
+					}
+				}
+			}
+		}
+		if len(repairs) > 0 {
+			readiness.Repairs = repairs
+		}
+	}
+
+	if readiness.Index != "" ||
+		readiness.IndexBlocker != "" ||
+		readiness.VariantProblem != "" ||
+		readiness.VariantCheckPending ||
+		readiness.PlainVCF ||
+		readiness.QuickCompress ||
+		readiness.QuickSort ||
+		readiness.FastqUncompressed ||
+		readiness.CoordinateSorted != nil ||
+		len(readiness.Repairs) > 0 ||
+		len(readiness.PossibleSources) > 0 {
 		lf.Readiness = &readiness
 	}
 }
@@ -2834,6 +2989,7 @@ func (s *Service) relateVCFCopies(
 		if same {
 			source.CompressedCopyID = copyFile.ID
 			source.Readiness.IndexBlocker = ""
+			source.Readiness.QuickCompress = false
 		}
 	}
 }

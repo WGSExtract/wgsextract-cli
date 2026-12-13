@@ -580,14 +580,14 @@ def test_unchanged_bearer_cli_client_works_against_default_serve(
                 )
                 assert st == 404, f"{method} {path} returned {st}, want 404"
 
-        # Capabilities advertised only for operations actually supported standalone.
+        # Capabilities advertised for standalone operations supported by wgsextractd.
         assert info.get("client_job_ids") is True
         assert info.get("concurrent_job_events") is True
         assert info.get("destructive_allowed") is True
-        assert "offline_job_rerun" not in info
-        assert "guarded_job_rerun" not in info
-        assert "guarded_public_download" not in info
-        assert "reference_removal" not in info
+        assert info.get("offline_job_rerun") is True
+        assert info.get("guarded_job_rerun") is True
+        assert info.get("guarded_public_download") is True
+        assert info.get("reference_removal") is True
 
         assert _stop_serve_gracefully(proc) == 0
         assert not discovery.exists()
@@ -956,3 +956,129 @@ def test_serve_engine_go_forced_parent_death_stops_daemon(
             with contextlib.suppress(psutil.NoSuchProcess):
                 if child.is_running():
                     child.kill()
+
+
+def test_serve_engine_go_library_scan_import_and_suggest_e2e(
+    tmp_path: Path, wgsextractd_binary: Path
+) -> None:
+    mygenomes = tmp_path / "mygenomes"
+    intake = tmp_path / "intake"
+    outside = tmp_path / "outside"
+    for folder in (mygenomes, intake / "Alice", outside):
+        folder.mkdir(parents=True)
+    vcf = intake / "Alice" / "alice.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=1,length=1000>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tALICE\n"
+        "1\t10\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\n",
+        encoding="utf-8",
+    )
+    config = tmp_path / "config.toml"
+    config.write_text(
+        state_directory_setting(tmp_path)
+        + f"mygenomes_library = {json.dumps(str(mygenomes))}\n",
+        encoding="utf-8",
+    )
+
+    proc = _spawn_serve(
+        config,
+        [
+            "--allow",
+            str(mygenomes),
+            "--allow",
+            str(intake),
+            "--port",
+            "0",
+            "--ready-json",
+        ],
+        tmp_path=tmp_path,
+        binary=wgsextractd_binary,
+    )
+    try:
+        info = _read_ready_json(proc)
+        base_url = info["url"].removesuffix("/v1")
+        hdr = {"Authorization": f"Bearer {info['token']}"}
+
+        # 1. Scanning an unallowed folder is refused with 403 path_not_allowed.
+        st, err = _http_request(
+            base_url,
+            "POST",
+            "/v1/library/scan",
+            headers=hdr,
+            body={"path": str(outside)},
+        )
+        assert (st, err["error"]["code"]) == (403, "path_not_allowed")
+
+        # 2. Quick scan returns 200 with scan_id and proposals, without leaking fingerprints.
+        st, quick = _http_request(
+            base_url,
+            "POST",
+            "/v1/library/scan",
+            headers=hdr,
+            body={"path": str(intake)},
+        )
+        assert st == 200, quick
+        assert "scan_id" in quick and "fingerprints" not in quick
+        [proposal] = quick["entries"]
+        assert proposal["files"][0]["name"] == "alice.vcf"
+
+        # 3. Deep scan returns 202, polls to done, and imports into mygenomes_library.
+        st, started = _http_request(
+            base_url,
+            "POST",
+            "/v1/library/scan",
+            headers=hdr,
+            body={"path": str(intake), "depth": "deep"},
+        )
+        assert st == 202, started
+        scan_id = started["scan_id"]
+        deadline = time.monotonic() + 15.0
+        deep_view: dict[str, Any] = {}
+        while time.monotonic() < deadline:
+            st, deep_view = _http_request(
+                base_url, "GET", f"/v1/library/scan/{scan_id}", headers=hdr
+            )
+            assert st == 200, deep_view
+            if deep_view["state"] != "running":
+                break
+            time.sleep(0.03)
+        assert deep_view["state"] == "done", deep_view
+        [deep_prop] = deep_view["plan"]["entries"]
+
+        st, lib_before = _http_request(base_url, "GET", "/v1/library", headers=hdr)
+        assert st == 200
+        st, imported = _http_request(
+            base_url,
+            "POST",
+            "/v1/library/import",
+            headers=hdr,
+            body={
+                "version": lib_before["version"],
+                "scan_id": scan_id,
+                "decisions": [
+                    {
+                        "key": deep_prop["key"],
+                        "name": "Alice",
+                        "lab": [f["id"] for f in deep_prop["files"]],
+                    }
+                ],
+            },
+        )
+        assert st == 200, imported
+        assert imported["imported"]
+        assert any(mygenomes.rglob("genome-config.toml"))
+
+        # 4. Library suggest cancel route succeeds cleanly on native wgsextractd.
+        st, cancelled = _http_request(
+            base_url,
+            "DELETE",
+            "/v1/library/suggest?id=11111111-1111-4111-8111-111111111111",
+            headers=hdr,
+        )
+        assert st == 200 and cancelled == {"ok": True}
+
+        assert _stop_serve_gracefully(proc) == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)

@@ -159,6 +159,9 @@ type Config struct {
 	PreflightAllowed []string
 	// AllowDestructive permits destructive operations in native ops and MCP modes.
 	AllowDestructive bool
+	// AllowReferenceRemoval permits authenticated catalog reference removal (ref/library-delete
+	// with confirmation token) on loopback HTTP even when AllowDestructive is false.
+	AllowReferenceRemoval bool
 	// MCPEnabled enables the native Go Streamable HTTP JSON-RPC 2.0 endpoint at /mcp.
 	MCPEnabled bool
 	// MCPAllowJobs enables mutating job tools and cancel_job on /mcp (read-only queries only when false).
@@ -347,6 +350,9 @@ type Server struct {
 	preflight          jobs.PreflightEvaluator
 	capabilitiesMu     sync.Mutex
 	cachedCapabilities map[string]any
+	libraryScans       *libraryScanStore
+	libraryImportMu    sync.Mutex
+	comparisonSlot     *comparisonSlot
 	mcpHandler         *mcp.Handler
 	mcpToken        string
 	mcpManager      *jobs.Manager
@@ -521,6 +527,8 @@ func New(cfg Config) (*Server, error) {
 		pickedBundles:       make(map[string]struct{}),
 		activeRuns:          make(map[string]*activeActionRun),
 		resultReaders:       make(map[uint64]int),
+		libraryScans:        newLibraryScanStore(),
+		comparisonSlot:      newComparisonSlot(),
 		workspace: workspaceSnapshot{
 			upstream:      validatedUpstream,
 			upstreamToken: upstreamToken,
@@ -664,6 +672,12 @@ func (s *Server) Close() error {
 	}
 	if s.mcpHandler != nil {
 		s.mcpHandler.Close()
+	}
+	if s.libraryScans != nil {
+		s.libraryScans.Close()
+	}
+	if s.comparisonSlot != nil {
+		s.comparisonSlot.Close()
 	}
 	s.sessions.DestroyActiveStreams()
 	s.serverCancel()

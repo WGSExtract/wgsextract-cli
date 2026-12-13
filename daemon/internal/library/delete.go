@@ -807,6 +807,43 @@ func deleteVerifiedOutputsLocked(
 	return deleted, nil
 }
 
+// CheckPathsNotLabProtected verifies that none of the given source paths are catalogued
+// lab originals (origin == "lab" in genome-config.toml or library.json, including (dev, ino)
+// hardlink/case aliases) and that all paths reside within allowed roots, matching #2652.
+// Fails closed if the library scan is truncated or catalog provenance is unreadable/online-only.
+func (s *Service) CheckPathsNotLabProtected(ctx context.Context, paths []string) error {
+	if len(paths) == 0 {
+		return nil
+	}
+	s.policyMu.RLock()
+	defer s.policyMu.RUnlock()
+	s.scanMu.Lock()
+	defer s.scanMu.Unlock()
+
+	inv, err := s.scanForMutationLocked(ctx)
+	if err != nil {
+		return err
+	}
+	if blocker := destructiveRemovalBlocker(inv.lib.Truncated, inv.provenanceIncomplete, inv.provenanceOnlineOnly); blocker != nil {
+		return blocker
+	}
+
+	for _, rawPath := range paths {
+		vf, verr := VerifyRegularFileInRoots(rawPath, inv.normRoots)
+		if verr != nil {
+			return verr
+		}
+		vfID := fileIdentityFromStamp(vf.Stamp)
+		if inv.prot.isProtectedLab(vf.Path, vfID) {
+			return errLabFileProtected(filepath.Base(vf.Path))
+		}
+		if inv.reg != nil && inv.reg.Origins[PathID(vf.Path)] == OriginLab {
+			return errLabFileProtected(filepath.Base(vf.Path))
+		}
+	}
+	return nil
+}
+
 func syncDeletedOutputCatalogs(ctx context.Context, personID string, deletedPaths []string, inv *mutationInventory) {
 	if len(deletedPaths) == 0 {
 		return

@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -20,10 +21,13 @@ from typing import Any, BinaryIO, TextIO, TypedDict, cast
 from wgsextract_cli.api._network import DownloadParams
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api._runtime import use_config
+from wgsextract_cli.core.config import scoped_config, settings
 from wgsextract_cli.core.dataless_io import without_dataless_materialization
 from wgsextract_cli.core.folder_scope import is_network_path
+from wgsextract_cli.core.network_options import NETWORK_MODES
 from wgsextract_cli.core.online_only import local_reads_only
 from wgsextract_cli.core.paths import is_cloud_offline_path
+from wgsextract_cli.core.ref_library.assets import configured_reference_library
 from wgsextract_cli.core.result_files import (
     _FINGERPRINT_BLOCK,
     FINGERPRINT_PREFIX,
@@ -32,15 +36,19 @@ from wgsextract_cli.core.result_files import (
 from wgsextract_cli.core.working_copies import WorkingCopyOverrides
 
 from . import (
+    analysis_downloads,
     coverage_results,
     download_jobs,
     job_paths,
     job_record,
     job_rerun_plan,
     library_lineage,
+    library_scan_helper,
+    library_variant_facts,
     online_only_approval,
     preflight,
     queries,
+    reference_resources,
     working_copies,
 )
 from .lookup_inputs import ManifestInputs, ReportInputs, VariantInputs
@@ -162,6 +170,7 @@ class PreflightContext:
     working_copy_overrides: dict[str, Any] | None = None
     local: bool = False
     expected_identity: queries.ArtifactIdentity | None = None
+    variant_verdicts_path: str | None = None
 
 
 class _EstimateAdapter:
@@ -296,6 +305,7 @@ def parse_context(raw: object) -> PreflightContext:
         working_copy_overrides=overrides,
         local=bool(raw.get("local")),
         expected_identity=expected_identity,
+        variant_verdicts_path=_optional_str(raw, "variant_verdicts_path"),
     )
 
 
@@ -404,6 +414,11 @@ def _handle_estimate(
     est_guard = guard if guard is not None else _fail_closed_guard(ctx)
     payload = {"op": req.get("op"), "params": _object_field(req, "params")}
     adapter = _EstimateAdapter(ctx)
+    verdicts = (
+        library_variant_facts.VariantVerdicts(Path(ctx.variant_verdicts_path))
+        if ctx.variant_verdicts_path
+        else None
+    )
     result = preflight.estimate(
         payload,
         est_guard,
@@ -411,6 +426,7 @@ def _handle_estimate(
         rerun=bool(req.get("rerun")),
         check_dependencies=bool(req.get("check_dependencies")),
         caller_checks=bool(req.get("caller_checks")),
+        variant_verdicts=verdicts,
     )
     return dict(result)
 
@@ -991,6 +1007,209 @@ def _handle_prepare_alternate_output(
     }
 
 
+_PUBLIC_DOWNLOAD_SELECTORS = {
+    "reference": ("ref/library", "install"),
+    "example": ("example-genome/download", "example_ids"),
+    "example-tag": ("example-genome/download", "tag"),
+    "example-all": ("example-genome/download", "all"),
+}
+_PUBLIC_DOWNLOAD_EXAMPLE_OPTIONS = {"method", "aspera_key", "force"}
+_PUBLIC_DOWNLOAD_ANALYSIS_NETWORK_KEYS = {
+    "network",
+    "download",
+    "allow_large_download",
+}
+_PUBLIC_DOWNLOAD_KEYS = {"kind", "id"}
+_PUBLIC_DOWNLOAD_APPROVAL = {"plan", "network", "allow_large_download"}
+_PUBLIC_DOWNLOAD_OP_PATTERN = re.compile(r"[a-z0-9-]+(?:/[a-z0-9-]+)*")
+_PUBLIC_DOWNLOAD_ID_PATTERN = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}")
+_PUBLIC_DOWNLOAD_PLAN_PATTERN = re.compile(r"[0-9a-f]{64}")
+
+
+def _public_download_usage() -> RequestError:
+    return RequestError(
+        400, "usage", "Select a catalog reference, public resource or example."
+    )
+
+
+def _analysis_download_unavailable() -> RequestError:
+    return RequestError(
+        409,
+        "analysis_download_unavailable",
+        "Could not prepare a public download for these inputs. "
+        "Check the selected options and try again.",
+    )
+
+
+def _public_download_selection(
+    kind: str, identifier: str, options: object
+) -> tuple[str, dict[str, Any]]:
+    if not isinstance(options, Mapping):
+        raise _public_download_usage()
+    opts = dict(options)
+    if kind == "analysis":
+        cleaned = {
+            key: value
+            for key, value in opts.items()
+            if key not in _PUBLIC_DOWNLOAD_ANALYSIS_NETWORK_KEYS
+        }
+        if identifier not in analysis_downloads.REVIEWABLE_ANALYSIS_OPS:
+            raise RequestError(
+                409,
+                "analysis_download_unavailable",
+                "This operation does not support reviewed public data downloads.",
+            )
+        return identifier, cleaned
+    if kind == "resource":
+        resource = reference_resources.RESOURCE_INSTALLS.get(identifier)
+        if not resource:
+            raise _public_download_usage()
+        op_name, values, allowed_opts = resource
+        if set(opts) - allowed_opts:
+            raise _public_download_usage()
+        return op_name, {**values, **opts}
+    op_name, field = _PUBLIC_DOWNLOAD_SELECTORS[kind]
+    if set(opts) - (_PUBLIC_DOWNLOAD_EXAMPLE_OPTIONS if kind != "reference" else set()):
+        raise _public_download_usage()
+    if "aspera_key" in opts and opts.get("method") != "aspera":
+        raise _public_download_usage()
+    if kind == "example-all":
+        if identifier != "all":
+            raise _public_download_usage()
+        return op_name, {**opts, field: True}
+    return op_name, {
+        **opts,
+        field: identifier if kind == "reference" else [identifier],
+    }
+
+
+def _set_public_download_library_ref(
+    selection: dict[str, Any], kind: str, guard: PathGuard
+) -> None:
+    if kind == "resource" and "ref" in selection:
+        ref_value = selection["ref"]
+        if not isinstance(ref_value, str) or not ref_value:
+            raise _public_download_usage()
+        ref_path = Path(ref_value)
+        guard.check_path("ref", ref_path)
+        if ref_path.exists() and not ref_path.is_dir():
+            raise _public_download_usage()
+        return
+    selection["ref"] = configured_reference_library(settings)
+
+
+def _handle_prepare_public_download(
+    req: Mapping[str, Any], ctx: PreflightContext, guard: PathGuard | None
+) -> dict[str, Any]:
+    body = req.get("body")
+    if not isinstance(body, Mapping) or set(body) - {"options"} not in (
+        _PUBLIC_DOWNLOAD_KEYS,
+        _PUBLIC_DOWNLOAD_KEYS | _PUBLIC_DOWNLOAD_APPROVAL,
+    ):
+        raise _public_download_usage()
+    kind, identifier = body["kind"], body["id"]
+    if not isinstance(kind, str) or not isinstance(identifier, str):
+        raise _public_download_usage()
+    if kind == "analysis":
+        if not _PUBLIC_DOWNLOAD_OP_PATTERN.fullmatch(identifier):
+            raise _public_download_usage()
+    elif (
+        kind not in {*_PUBLIC_DOWNLOAD_SELECTORS, "resource"}
+        or not _PUBLIC_DOWNLOAD_ID_PATTERN.fullmatch(identifier)
+        or identifier.isdigit()
+    ):
+        raise _public_download_usage()
+
+    op_name, selection = _public_download_selection(
+        kind, identifier, body.get("options", {})
+    )
+    op = find(op_name)
+    review = "plan" not in body
+    mode = "off" if review else body["network"]
+    if not review:
+        if (
+            not isinstance(mode, str)
+            or mode not in ("low", "full")
+            or not isinstance(body["plan"], str)
+            or not _PUBLIC_DOWNLOAD_PLAN_PATTERN.fullmatch(body["plan"])
+            or type(body["allow_large_download"]) is not bool
+        ):
+            raise _public_download_usage()
+        listener_net = ctx.network if ctx.network in NETWORK_MODES else None
+        effective = max(listener_net or mode, mode, key=NETWORK_MODES.index)
+        if effective == "off" or (
+            effective == "low" and not body["allow_large_download"]
+        ):
+            raise RequestError(
+                403,
+                "download_network_blocked",
+                "Network policy blocks this download.",
+            )
+
+    dl_guard = guard if guard is not None else _fail_closed_guard(ctx)
+    config_path = Path(ctx.config_path) if ctx.config_path else None
+    with scoped_config(config_path):
+        if kind == "reference" or (
+            kind == "resource"
+            and op_name.startswith("ref/")
+            and identifier != "test-genome"
+        ):
+            _set_public_download_library_ref(selection, kind, dl_guard)
+        allow_large = False if review else bool(body["allow_large_download"])
+        extra: dict[str, Any] = {
+            "network": mode,
+            "allow_large_download": allow_large,
+        }
+        if kind == "analysis":
+            extra["download"] = not review
+        raw_values = {**selection, **extra}
+        with local_reads_only():
+            original = params_from_json(op, raw_values)
+            if guard is None:
+                _check_destructive_independent(original, ctx)
+            sub = job_paths.prepare_submission(
+                op,
+                raw_values,
+                dl_guard,
+                allowed=ctx.allowed,
+                network=mode,
+                allow_large_download=allow_large,
+                rerun=False,
+                default_outdir=ctx.default_outdir,
+                allow_online_only=False,
+            )
+            if guard is None:
+                _check_destructive_independent(sub.params, ctx)
+            # Consent for public downloads never approves online-only inputs.
+            sub.require_approved(frozenset())
+        if kind == "analysis" and not analysis_downloads.can_review(
+            identifier, selection
+        ):
+            raise RequestError(
+                409,
+                "analysis_download_unavailable",
+                "This operation does not support reviewed public data downloads.",
+            )
+        plan = job_rerun_plan.public_download_plan(
+            sub.params,
+            dl_guard,
+            unavailable=_analysis_download_unavailable if kind == "analysis" else None,
+        )
+        if review:
+            return {"review": True, "plan": dict(plan)}
+        if plan["plan"] != body["plan"]:
+            raise RequestError(
+                409, "download_plan_changed", "Review the download again."
+            )
+        return {
+            "review": False,
+            "plan": dict(plan),
+            "submission": _serialize_submission(
+                op, original, sub, ctx, approved_download_plan=plan["plan"]
+            ),
+        }
+
+
 def _handle_list_lookups() -> list[dict[str, Any]]:
     return [
         {
@@ -1155,6 +1374,26 @@ def handle_request(req: Mapping[str, Any]) -> HelperResponse:
                 "ok": True,
                 "data": _handle_prepare_alternate_output(req, ctx, guard),
             }
+        if action == "prepare_public_download":
+            return {
+                "ok": True,
+                "data": _handle_prepare_public_download(req, ctx, guard),
+            }
+        if action == "library_scan":
+            return {
+                "ok": True,
+                "data": library_scan_helper.handle_library_scan_quick(req),
+            }
+        if action == "library_scan_validate":
+            return {
+                "ok": True,
+                "data": library_scan_helper.handle_library_scan_validate(req),
+            }
+        if action == "library_import":
+            return {
+                "ok": True,
+                "data": library_scan_helper.handle_library_import(req),
+            }
         raise RequestError(400, "usage", f"Unknown preflight action {action!r}.")
     except RequestError as err:
         online_only: OnlineOnlyErrorPayload | None = None
@@ -1216,7 +1455,81 @@ def run_stream(
     return 0
 
 
+def run_scan_stream(
+    stdin: TextIO | None = None,
+    stdout: TextIO | None = None,
+    *,
+    max_request_bytes: int = MAX_REQUEST_BYTES,
+) -> int:
+    """Read one JSON line from ``stdin`` and stream deep-scan progress until EOF/cancel."""
+    in_stream = sys.stdin if stdin is None else stdin
+    out_stream = sys.stdout if stdout is None else stdout
+
+    raw = in_stream.readline(max_request_bytes + 1)
+    if len(raw) > max_request_bytes or len(raw.encode("utf-8")) > max_request_bytes:
+        out_stream.write(
+            json.dumps(
+                {
+                    "event": "error",
+                    "error": {
+                        "status": 413,
+                        "code": "too_large",
+                        "message": f"Scan request exceeded {max_request_bytes} bytes.",
+                    },
+                },
+                separators=(",", ":"),
+            )
+            + "\n"
+        )
+        out_stream.flush()
+        return 0
+    try:
+        decoded: object = json.loads(raw or "{}")
+    except json.JSONDecodeError as exc:
+        out_stream.write(
+            json.dumps(
+                {
+                    "event": "error",
+                    "error": {
+                        "status": 400,
+                        "code": "usage",
+                        "message": f"Invalid scan JSON request: {exc}",
+                    },
+                },
+                separators=(",", ":"),
+            )
+            + "\n"
+        )
+        out_stream.flush()
+        return 0
+    if not isinstance(decoded, Mapping):
+        out_stream.write(
+            json.dumps(
+                {
+                    "event": "error",
+                    "error": {
+                        "status": 400,
+                        "code": "usage",
+                        "message": "Scan request must be a JSON object.",
+                    },
+                },
+                separators=(",", ":"),
+            )
+            + "\n"
+        )
+        out_stream.flush()
+        return 0
+
+    ctx = parse_context(decoded.get("context"))
+    if ctx.config_path:
+        use_config(ctx.config_path)
+    library_scan_helper.run_library_scan_stream(decoded, in_stream, out_stream)
+    return 0
+
+
 def main() -> int:
+    if len(sys.argv) > 1 and sys.argv[1] == "--stream-scan":
+        return run_scan_stream()
     return run_stream()
 
 

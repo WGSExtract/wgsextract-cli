@@ -289,7 +289,7 @@ def test_1999_offline_annotations_do_not_hide_the_local_genome_library(
     assert [row["name"] for row in details["genomes"]] == [fasta.name]
 
 
-def test_1999_guarded_reference_removal_is_explicitly_refused_in_native_mode(
+def test_1999_guarded_reference_removal_requires_destructive_opt_in_and_deletes_when_allowed(
     tmp_path: Path, work: Path
 ) -> None:
     folder = work / "genomes"
@@ -297,10 +297,14 @@ def test_1999_guarded_reference_removal_is_explicitly_refused_in_native_mode(
     fasta = folder / "hs38.fa.gz"
     fasta.write_bytes(b"catalog reference")
     params = {"ref": str(work), "genome": "hs38"}
-    with _serve(tmp_path, [work], max_jobs=2, allow_destructive=True) as server:
+    with _serve(tmp_path, [work], max_jobs=2, allow_destructive=False) as server:
         status, body = server.request("POST", "/ops/ref/library-delete", params)
-        assert (status, body["error"]["code"]) == (501, "not_supported"), body
+        assert (status, body["error"]["code"]) == (403, "destructive"), body
         assert fasta.is_file()
+    with _serve(tmp_path, [work], max_jobs=2, allow_destructive=True) as server:
+        status, body = server.request("POST", "/ops/ref/library-delete?wait=30", params)
+        assert (status, body["status"]) == (200, "succeeded"), body
+        assert not fasta.exists()
 
 
 def test_ref_library_requests_must_name_a_genome():

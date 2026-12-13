@@ -62,6 +62,7 @@ type PreflightContext struct {
 	WorkingCopyOverrides  map[string]any    `json:"working_copy_overrides,omitempty"`
 	Local                 bool              `json:"local,omitempty"`
 	ExpectedIdentity      *ArtifactIdentity `json:"expected_identity,omitempty"`
+	VariantVerdictsPath   string            `json:"variant_verdicts_path,omitempty"`
 }
 
 // Clone returns a defensive copy of pctx preserving nil vs non-nil empty Allowed.
@@ -265,6 +266,187 @@ type AlternateOutputResult struct {
 	Submission *PreparedSubmission `json:"submission,omitempty"`
 }
 
+// PublicDownloadResult is the typed response from prepare_public_download.
+type PublicDownloadResult struct {
+	Review     bool                `json:"review"`
+	Plan       map[string]any      `json:"plan,omitempty"`
+	Submission *PreparedSubmission `json:"submission,omitempty"`
+}
+
+// PublicDownloadEvaluator is an optional interface implemented alongside PreflightEvaluator
+// for guarded public download review and consented launch (POST /v1/downloads).
+type PublicDownloadEvaluator interface {
+	PreparePublicDownload(ctx context.Context, body map[string]any, pctx PreflightContext) (*PublicDownloadResult, error)
+}
+
+type preflightUnwrapper interface {
+	unwrapPreflight() (*limitedPreflightEvaluator, PreflightEvaluator)
+}
+
+// PreparePublicDownload invokes PreparePublicDownload on eval (honoring any LimitPreflightEvaluator semaphore).
+// Returns (nil, nil) if eval does not implement PublicDownloadEvaluator.
+func PreparePublicDownload(
+	ctx context.Context,
+	eval PreflightEvaluator,
+	body map[string]any,
+	pctx PreflightContext,
+) (*PublicDownloadResult, bool, error) {
+	if eval == nil {
+		return nil, false, nil
+	}
+	if u, ok := eval.(preflightUnwrapper); ok {
+		lim, inner := u.unwrapPreflight()
+		dl, ok := inner.(PublicDownloadEvaluator)
+		if !ok {
+			return nil, false, nil
+		}
+		release, err := lim.acquire()
+		if err != nil {
+			return nil, true, err
+		}
+		defer release()
+		res, err := dl.PreparePublicDownload(ctx, body, pctx)
+		return res, true, err
+	}
+	dl, ok := eval.(PublicDownloadEvaluator)
+	if !ok {
+		return nil, false, nil
+	}
+	res, err := dl.PreparePublicDownload(ctx, body, pctx)
+	return res, true, err
+}
+
+// UnwrapPythonPreflight returns the underlying *PythonPreflightEvaluator when present.
+func UnwrapPythonPreflight(eval PreflightEvaluator) *PythonPreflightEvaluator {
+	if eval == nil {
+		return nil
+	}
+	if u, ok := eval.(preflightUnwrapper); ok {
+		_, inner := u.unwrapPreflight()
+		if py, ok := inner.(*PythonPreflightEvaluator); ok {
+			return py
+		}
+	}
+	if py, ok := eval.(*PythonPreflightEvaluator); ok {
+		return py
+	}
+	return nil
+}
+
+// LibraryScanRequest carries inputs for quick/deep folder scanning via plan_helper.py.
+type LibraryScanRequest struct {
+	Path            string            `json:"path"`
+	Layout          string            `json:"layout"`
+	OriginMode      string            `json:"origin_mode"`
+	Depth           string            `json:"depth"`
+	MyGenomesRoot   string            `json:"mygenomes_root"`
+	ScanRoots       []string          `json:"scan_roots"`
+	RegistryOrigins map[string]string `json:"registry_origins,omitempty"`
+	Context         PreflightContext  `json:"context"`
+}
+
+// LibraryScanQuickResult is returned by RunLibraryScanQuick.
+type LibraryScanQuickResult struct {
+	Plan     map[string]any `json:"plan"`
+	Progress map[string]any `json:"progress"`
+}
+
+// LibraryImportRequest carries inputs for applying a reviewed scan plan via plan_helper.py.
+type LibraryImportRequest struct {
+	Plan            map[string]any    `json:"plan"`
+	Retained        bool              `json:"retained"`
+	MyGenomesRoot   string            `json:"mygenomes_root"`
+	ScanRoots       []string          `json:"scan_roots"`
+	RegistryOrigins map[string]string `json:"registry_origins,omitempty"`
+	Context         PreflightContext  `json:"context"`
+}
+
+// LibraryScanEvaluator is an optional interface for native /v1/library/scan and /v1/library/import.
+type LibraryScanEvaluator interface {
+	LibraryScanQuick(ctx context.Context, req LibraryScanRequest) (*LibraryScanQuickResult, error)
+	LibraryScanValidate(ctx context.Context, req LibraryScanRequest) error
+	LibraryImport(ctx context.Context, req LibraryImportRequest) (map[string]any, error)
+}
+
+// RunLibraryScanQuick invokes LibraryScanQuick on eval (honoring LimitPreflightEvaluator).
+func RunLibraryScanQuick(ctx context.Context, eval PreflightEvaluator, req LibraryScanRequest) (*LibraryScanQuickResult, bool, error) {
+	if eval == nil {
+		return nil, false, nil
+	}
+	if u, ok := eval.(preflightUnwrapper); ok {
+		lim, inner := u.unwrapPreflight()
+		se, ok := inner.(LibraryScanEvaluator)
+		if !ok {
+			return nil, false, nil
+		}
+		release, err := lim.acquire()
+		if err != nil {
+			return nil, true, err
+		}
+		defer release()
+		res, err := se.LibraryScanQuick(ctx, req)
+		return res, true, err
+	}
+	se, ok := eval.(LibraryScanEvaluator)
+	if !ok {
+		return nil, false, nil
+	}
+	res, err := se.LibraryScanQuick(ctx, req)
+	return res, true, err
+}
+
+// RunLibraryScanValidate invokes LibraryScanValidate on eval (honoring LimitPreflightEvaluator).
+func RunLibraryScanValidate(ctx context.Context, eval PreflightEvaluator, req LibraryScanRequest) (bool, error) {
+	if eval == nil {
+		return false, nil
+	}
+	if u, ok := eval.(preflightUnwrapper); ok {
+		lim, inner := u.unwrapPreflight()
+		se, ok := inner.(LibraryScanEvaluator)
+		if !ok {
+			return false, nil
+		}
+		release, err := lim.acquire()
+		if err != nil {
+			return true, err
+		}
+		defer release()
+		return true, se.LibraryScanValidate(ctx, req)
+	}
+	se, ok := eval.(LibraryScanEvaluator)
+	if !ok {
+		return false, nil
+	}
+	return true, se.LibraryScanValidate(ctx, req)
+}
+
+// RunLibraryImport invokes LibraryImport on eval (honoring LimitPreflightEvaluator).
+func RunLibraryImport(ctx context.Context, eval PreflightEvaluator, req LibraryImportRequest) (map[string]any, bool, error) {
+	if eval == nil {
+		return nil, false, nil
+	}
+	if u, ok := eval.(preflightUnwrapper); ok {
+		lim, inner := u.unwrapPreflight()
+		se, ok := inner.(LibraryScanEvaluator)
+		if !ok {
+			return nil, false, nil
+		}
+		release, err := lim.acquire()
+		if err != nil {
+			return nil, true, err
+		}
+		defer release()
+		res, err := se.LibraryImport(ctx, req)
+		return res, true, err
+	}
+	se, ok := eval.(LibraryScanEvaluator)
+	if !ok {
+		return nil, false, nil
+	}
+	res, err := se.LibraryImport(ctx, req)
+	return res, true, err
+}
+
 // JobWorkflowEvaluator is an optional interface implemented alongside PreflightEvaluator
 // for native job coverage, analysis-batch preflight, guarded rerun, and alternate-output routes.
 type JobWorkflowEvaluator interface {
@@ -393,13 +575,6 @@ func ValidateSubmissionAdmission(
 			Message: "Preflight returned an empty submission.",
 		}
 	}
-	if IsGuardedRemovalOrReceiptOp(sub.Op) {
-		return nil, &RequestError{
-			Status:  http.StatusNotImplemented,
-			Code:    "not_supported",
-			Message: fmt.Sprintf("Guarded operation %q is not yet available in native job-manager mode.", sub.Op),
-		}
-	}
 	// Keep destructive authorization completely independent of path scope (pctx.Allowed == nil
 	// must NEVER bypass AllowDestructive).
 	if sub.Deletes && !pctx.AllowDestructive {
@@ -408,6 +583,16 @@ func ValidateSubmissionAdmission(
 				Status:  http.StatusForbidden,
 				Code:    "destructive",
 				Message: fmt.Sprintf("%s would delete data; the server does that only when started with --allow-destructive.", sub.Op),
+			}
+		}
+	}
+	if sub.Op == ReferenceRemovalOp && !pctx.AllowDestructive {
+		expected, _ := sub.Params["expected"].(string)
+		if strings.TrimSpace(expected) == "" {
+			return nil, &RequestError{
+				Status:  http.StatusBadRequest,
+				Code:    "usage",
+				Message: "Confirm the current catalog entry with its removal token.",
 			}
 		}
 	}
@@ -1196,6 +1381,10 @@ func LimitPreflightEvaluator(inner PreflightEvaluator, maxConcurrent int) Prefli
 	}
 }
 
+func (l *limitedPreflightEvaluator) unwrapPreflight() (*limitedPreflightEvaluator, PreflightEvaluator) {
+	return l, l.inner
+}
+
 func (l *limitedPreflightEvaluator) acquire() (func(), error) {
 	select {
 	case l.sem <- struct{}{}:
@@ -1298,6 +1487,15 @@ type preflightBridgeRequest struct {
 	CallerChecks       bool              `json:"caller_checks,omitempty"`
 	AllowOnlineOnly    bool              `json:"allow_online_only,omitempty"`
 	OnlineOnlyDigest   string            `json:"online_only_digest,omitempty"`
+	Path               string            `json:"path,omitempty"`
+	Layout             string            `json:"layout,omitempty"`
+	OriginMode         string            `json:"origin_mode,omitempty"`
+	Depth              string            `json:"depth,omitempty"`
+	MyGenomesRoot      string            `json:"mygenomes_root,omitempty"`
+	ScanRoots          []string          `json:"scan_roots,omitempty"`
+	RegistryOrigins    map[string]string `json:"registry_origins,omitempty"`
+	ImportPlan         map[string]any    `json:"-"`
+	Retained           bool              `json:"retained,omitempty"`
 	Context            PreflightContext  `json:"context"`
 }
 
@@ -1634,12 +1832,112 @@ func (e *PythonPreflightEvaluator) PrepareAlternateOutput(ctx context.Context, r
 	return &out, nil
 }
 
+// PreparePublicDownload delegates POST /v1/downloads review and consented submission prep to Python.
+func (e *PythonPreflightEvaluator) PreparePublicDownload(
+	ctx context.Context,
+	body map[string]any,
+	pctx PreflightContext,
+) (*PublicDownloadResult, error) {
+	raw, err := e.invoke(ctx, preflightBridgeRequest{
+		Action:  "prepare_public_download",
+		Body:    body,
+		Context: pctx,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out PublicDownloadResult
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid public download response from preflight."}
+	}
+	if out.Submission != nil && out.Submission.Params == nil {
+		out.Submission.Params = map[string]any{}
+	}
+	return &out, nil
+}
+
+// PythonExecutable returns the configured Python executable path (defaulting to python3/python).
+func (e *PythonPreflightEvaluator) PythonExecutable() string {
+	if e != nil && strings.TrimSpace(e.Executable) != "" {
+		return e.Executable
+	}
+	if runtime.GOOS == "windows" {
+		return "python"
+	}
+	return "python3"
+}
+
+// LibraryScanQuick delegates a synchronous bounded quick folder scan to plan_helper.py.
+func (e *PythonPreflightEvaluator) LibraryScanQuick(ctx context.Context, req LibraryScanRequest) (*LibraryScanQuickResult, error) {
+	raw, err := e.invoke(ctx, preflightBridgeRequest{
+		Action:          "library_scan",
+		Path:            req.Path,
+		Layout:          req.Layout,
+		OriginMode:      req.OriginMode,
+		Depth:           req.Depth,
+		MyGenomesRoot:   req.MyGenomesRoot,
+		ScanRoots:       req.ScanRoots,
+		RegistryOrigins: req.RegistryOrigins,
+		Context:         req.Context,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out LibraryScanQuickResult
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid library scan response from preflight."}
+	}
+	return &out, nil
+}
+
+// LibraryScanValidate synchronously validates a deep scan's path and options before starting background work.
+func (e *PythonPreflightEvaluator) LibraryScanValidate(ctx context.Context, req LibraryScanRequest) error {
+	_, err := e.invoke(ctx, preflightBridgeRequest{
+		Action:          "library_scan_validate",
+		Path:            req.Path,
+		Layout:          req.Layout,
+		OriginMode:      req.OriginMode,
+		Depth:           req.Depth,
+		MyGenomesRoot:   req.MyGenomesRoot,
+		ScanRoots:       req.ScanRoots,
+		RegistryOrigins: req.RegistryOrigins,
+		Context:         req.Context,
+	})
+	return err
+}
+
+// LibraryImport delegates validated scan-plan import to plan_helper.py.
+func (e *PythonPreflightEvaluator) LibraryImport(ctx context.Context, req LibraryImportRequest) (map[string]any, error) {
+	payload := map[string]any{
+		"action":           "library_import",
+		"plan":             req.Plan,
+		"retained":         req.Retained,
+		"mygenomes_root":   req.MyGenomesRoot,
+		"scan_roots":       req.ScanRoots,
+		"registry_origins": req.RegistryOrigins,
+		"context":          req.Context,
+	}
+	raw, err := e.invokeAny(ctx, payload, req.Context)
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil || out == nil {
+		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid library import response from preflight."}
+	}
+	return out, nil
+}
+
 func (e *PythonPreflightEvaluator) invoke(ctx context.Context, req preflightBridgeRequest) (json.RawMessage, error) {
+	return e.invokeAny(ctx, req, req.Context)
+}
+
+func (e *PythonPreflightEvaluator) invokeAny(ctx context.Context, req any, pctx PreflightContext) (json.RawMessage, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if req.Context.Allowed != nil {
-		if err := ValidateAllowedRoots(req.Context.Allowed); err != nil {
+	if pctx.Allowed != nil {
+		if err := ValidateAllowedRoots(pctx.Allowed); err != nil {
 			return nil, err
 		}
 	}

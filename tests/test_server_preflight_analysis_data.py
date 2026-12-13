@@ -17,7 +17,7 @@ from tests.htslib_helpers import (
     write_build_vcf,
     write_fasta,
 )
-from tests.server_helpers import _serve, review_download_plan
+from tests.server_helpers import _serve
 from wgsextract_cli.core import (
     ancestry_reference,
     haplogrep_trees,
@@ -29,7 +29,6 @@ from wgsextract_cli.core.ref_library.assets import reference_dict_path
 from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.server.job_record import Job, save_record
-from wgsextract_cli.server.operations import PathGuard, RequestError
 
 
 @needs_tools("samtools")
@@ -229,7 +228,6 @@ def test_2177_first_run_pgs_preflight_review_and_consented_launch(
         "build": "GRCh37",
         "trait": "height",
     }
-    guard = PathGuard([tmp_path])
     with _serve(tmp_path, [tmp_path], worker_command=worker) as client:
         status, preflight = client.request(
             "POST", "/estimate", {"op": "health/pgs", "params": params}
@@ -244,8 +242,12 @@ def test_2177_first_run_pgs_preflight_review_and_consented_launch(
             "label": "Polygenic score data",
         }
 
-        plan = review_download_plan("analysis", "health/pgs", params, guard)
-        assert plan["kind"] == "public-download"
+        status, plan = client.request(
+            "POST",
+            "/downloads",
+            {"kind": "analysis", "id": "health/pgs", "options": params},
+        )
+        assert status == 200 and plan["kind"] == "public-download"
         assert set(plan["origins"]) == {
             "https://www.pgscatalog.org",
             "https://ftp.ebi.ac.uk",
@@ -254,17 +256,41 @@ def test_2177_first_run_pgs_preflight_review_and_consented_launch(
         assert plan["licences"]
         assert not (outdir / "pgs_catalog").exists()
 
+        # Wrong plan is rejected.
+        assert (
+            client.request(
+                "POST",
+                "/downloads",
+                {
+                    "kind": "analysis",
+                    "id": "health/pgs",
+                    "options": params,
+                    "plan": "0" * 64,
+                    "network": "full",
+                    "allow_large_download": False,
+                },
+                headers={"X-WGSE-Job-ID": str(uuid4())},
+            )[0]
+            == 409
+        )
+
         # Approved launch runs directly without a failed job first.
         job_id = str(uuid4())
         origin = {"surface": "tools", "people": ["Fixture"]}
         status, launched = client.request(
             "POST",
-            "/ops/health/pgs",
-            {**params, "download": True, "network": "full"},
+            "/downloads",
+            {
+                "kind": "analysis",
+                "id": "health/pgs",
+                "options": params,
+                "plan": plan["plan"],
+                "network": "full",
+                "allow_large_download": False,
+            },
             headers={
                 "X-WGSE-Job-ID": job_id,
                 "X-WGSE-Origin": quote(json.dumps(origin)),
-                "X-WGSE-Download-Plan": plan["plan"],
             },
         )
         assert status == 202 and launched["id"] == job_id
@@ -272,16 +298,30 @@ def test_2177_first_run_pgs_preflight_review_and_consented_launch(
         assert full["status"] == "succeeded"
         assert full["params"]["download"] is True
         assert full["params"]["network"] == "full"
+        assert full["origin"] == {"surface": "tools", "people": ["Fixture"]}
 
-    # Offline listener policy pins network="off" even when the request asks for full.
-    with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
-        status, launched = client.request(
+    # Offline listener policy refuses consented download launch (both real wgsextractd and harness).
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        status, plan = client.request(
             "POST",
-            "/ops/health/pgs",
-            {**params, "download": True, "network": "full"},
+            "/downloads",
+            {"kind": "analysis", "id": "health/pgs", "options": params},
         )
-        assert status == 202
-        assert launched["params"]["network"] == "off"
+        assert status == 200
+        status, refused = client.request(
+            "POST",
+            "/downloads",
+            {
+                "kind": "analysis",
+                "id": "health/pgs",
+                "options": params,
+                "plan": plan["plan"],
+                "network": "full",
+                "allow_large_download": False,
+            },
+            headers={"X-WGSE-Job-ID": str(uuid4())},
+        )
+        assert (status, refused["error"]["code"]) == (403, "download_network_blocked")
 
 
 @needs_htslib
@@ -318,8 +358,7 @@ def test_2202_preflight_and_review_cover_lineage_microarray_and_annotations(
     )
     save_record(jobs_dir, failed_y.record())
 
-    guard = PathGuard([tmp_path])
-    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
+    with _serve(tmp_path, [tmp_path], network="off") as client:
         # Lineage and ancestry (including RAW kit) report analysis download
         # targets; microarray chains ship with the reference bootstrap (#2609).
         for op, req_params, expected_id in (
@@ -337,8 +376,12 @@ def test_2202_preflight_and_review_cover_lineage_microarray_and_annotations(
             assert missing["download"]["kind"] == "analysis"
             assert missing["download"]["id"] == expected_id
 
-            plan = review_download_plan("analysis", expected_id, req_params, guard)
-            assert plan["kind"] == "public-download", (op, plan)
+            status, plan = client.request(
+                "POST",
+                "/downloads",
+                {"kind": "analysis", "id": expected_id, "options": req_params},
+            )
+            assert status == 200 and plan["kind"] == "public-download", (op, plan)
             assert plan["origins"] and plan["files"] and plan["folders"]
             assert plan["licences"]
 
@@ -349,7 +392,7 @@ def test_2202_preflight_and_review_cover_lineage_microarray_and_annotations(
         assert status == 200 and rerun_plan["kind"] == "public-download"
         assert rerun_plan["download_bytes"] and rerun_plan["licences"]
 
-        # Annotation tools report scoped resource download targets and review via public_download_plan.
+        # Annotation tools report scoped resource download targets and review via POST /downloads.
         for op, extra, expected_resource, expected_options in (
             ("annotate/clinvar", {}, "clinvar", None),
             ("annotate/revel", {}, "revel", None),
@@ -371,10 +414,14 @@ def test_2202_preflight_and_review_cover_lineage_microarray_and_annotations(
             assert missing["download"]["id"] == expected_resource
             assert missing["download"].get("options") == expected_options
 
-            plan = review_download_plan(
-                "resource", expected_resource, expected_options, guard
-            )
-            assert plan["kind"] == "public-download", (op, plan)
+            review_body: dict[str, object] = {
+                "kind": "resource",
+                "id": expected_resource,
+            }
+            if expected_options:
+                review_body["options"] = expected_options
+            status, plan = client.request("POST", "/downloads", review_body)
+            assert status == 200 and plan["kind"] == "public-download", (op, plan)
             assert plan["origins"] and plan["files"] and plan["folders"]
             assert plan["licences"]
 
@@ -395,11 +442,18 @@ def test_2202_preflight_and_review_cover_lineage_microarray_and_annotations(
         )
 
         # Unapproved analysis ops (or custom Y tree files) are refused.
-        with pytest.raises(RequestError) as unapproved:
-            review_download_plan(
-                "analysis", "annotate/clinvar", {"vcf_input": str(calls)}, guard
-            )
-        assert unapproved.value.status == 409
+        assert (
+            client.request(
+                "POST",
+                "/downloads",
+                {
+                    "kind": "analysis",
+                    "id": "annotate/clinvar",
+                    "options": {"vcf_input": str(calls)},
+                },
+            )[0]
+            == 409
+        )
         assert not list(library.iterdir())
 
 
@@ -423,7 +477,6 @@ def test_2224_pgs_calibration_prerequisites_follow_checksum_eligibility(
         encoding="utf-8",
     )
 
-    guard = PathGuard([tmp_path])
     with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         # Custom GRCh38 scoring file (not in pgs_reference.SCORES) stays runnable offline.
         status, body = client.request(
@@ -460,7 +513,12 @@ def test_2224_pgs_calibration_prerequisites_follow_checksum_eligibility(
         )
         assert "PGS calibration reference" not in missing["message"]
         assert "HGDP+1KG ancestry reference" not in missing["message"]
-        plan = review_download_plan("analysis", "health/pgs", uncalibrated, guard)
+        status, plan = client.request(
+            "POST",
+            "/downloads",
+            {"kind": "analysis", "id": "health/pgs", "options": uncalibrated},
+        )
+        assert status == 200
         assert set(plan["files"]) == {"PGS000001.json", "PGS000001_GRCh38.txt.gz"}
 
         # Calibrated curated score on GRCh38 requires Catalog + calibration + ancestry refs.
@@ -479,7 +537,12 @@ def test_2224_pgs_calibration_prerequisites_follow_checksum_eligibility(
         )
         assert "PGS calibration reference" in missing["message"]
         assert "HGDP+1KG ancestry reference" in missing["message"]
-        plan = review_download_plan("analysis", "health/pgs", calibrated, guard)
+        status, plan = client.request(
+            "POST",
+            "/downloads",
+            {"kind": "analysis", "id": "health/pgs", "options": calibrated},
+        )
+        assert status == 200
         assert {
             "PGS000297.json",
             "PGS000297_GRCh38.txt.gz",
@@ -524,7 +587,6 @@ def test_2224_mtdna_licence_disclosure_and_config_default_tree(
     reload_settings()
     calls = write_build_vcf(tmp_path / "calls.vcf", "GRCh38")
 
-    guard = PathGuard([tmp_path])
     with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         # Preflight honors haplogrep_tree from config.toml.
         status, body = client.request(
@@ -544,12 +606,16 @@ def test_2224_mtdna_licence_disclosure_and_config_default_tree(
             ("phylotree-rcrs", "see source"),
             ("mitotree-rcrs", "CC-BY-NC-ND-4.0"),
         ):
-            plan = review_download_plan(
-                "analysis",
-                "lineage/mt",
-                {"input": str(calls), "tree": tree_id},
-                guard,
+            status, plan = client.request(
+                "POST",
+                "/downloads",
+                {
+                    "kind": "analysis",
+                    "id": "lineage/mt",
+                    "options": {"input": str(calls), "tree": tree_id},
+                },
             )
+            assert status == 200
             tree_name = haplogrep_trees.MANIFEST["trees"][tree_id]["name"]
             assert plan["licences"] != [tree_name]
             assert expected_substring in plan["licences"][0]
@@ -558,13 +624,16 @@ def test_2224_mtdna_licence_disclosure_and_config_default_tree(
         copy = {k: {**v} for k, v in haplogrep_trees.MANIFEST["trees"].items()}
         copy["phylotree-rcrs"].pop("license", None)
         monkeypatch.setitem(haplogrep_trees.MANIFEST, "trees", copy)
-        plan = review_download_plan(
-            "analysis",
-            "lineage/mt",
-            {"input": str(calls), "tree": "phylotree-rcrs"},
-            guard,
+        status, plan = client.request(
+            "POST",
+            "/downloads",
+            {
+                "kind": "analysis",
+                "id": "lineage/mt",
+                "options": {"input": str(calls), "tree": "phylotree-rcrs"},
+            },
         )
-        assert plan["licences"] == ["licence: see source"]
+        assert status == 200 and plan["licences"] == ["licence: see source"]
 
 
 def _buildless_y_vcf_estimate(tmp_path: Path, chr_y: int) -> list[dict[str, str]]:

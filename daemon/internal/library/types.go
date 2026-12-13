@@ -105,14 +105,17 @@ func (s *LibrarySex) Clone() *LibrarySex {
 
 // LibraryReadiness matches LibraryReadiness in src/wgsextract_cli/server/transport.py.
 type LibraryReadiness struct {
-	Index             string   `json:"index,omitempty"`
-	IndexBlocker      string   `json:"index_blocker,omitempty"`
-	VariantProblem    string   `json:"variant_problem,omitempty"`
-	PlainVCF          bool     `json:"plain_vcf,omitempty"`
-	FastqUncompressed bool     `json:"fastq_uncompressed,omitempty"`
-	CoordinateSorted  *bool    `json:"coordinate_sorted,omitempty"`
-	Repairs           []any    `json:"repairs,omitempty"`
-	PossibleSources   []string `json:"possible_source_names,omitempty"`
+	Index               string   `json:"index,omitempty"`
+	IndexBlocker        string   `json:"index_blocker,omitempty"`
+	VariantProblem      string   `json:"variant_problem,omitempty"`
+	VariantCheckPending bool     `json:"variant_check_pending,omitempty"`
+	PlainVCF            bool     `json:"plain_vcf,omitempty"`
+	QuickCompress       bool     `json:"quick_compress,omitempty"`
+	QuickSort           bool     `json:"quick_sort,omitempty"`
+	FastqUncompressed   bool     `json:"fastq_uncompressed,omitempty"`
+	CoordinateSorted    *bool    `json:"coordinate_sorted,omitempty"`
+	Repairs             []any    `json:"repairs,omitempty"`
+	PossibleSources     []string `json:"possible_source_names,omitempty"`
 }
 
 // Clone returns a deep copy of LibraryReadiness.
@@ -464,10 +467,16 @@ func stripFileDesktopDetails(f *LibraryFile, remote bool) {
 				f.Readiness.PossibleSources = kept
 			}
 		}
+		if !remote {
+			f.Readiness.PossibleSources = nil
+		}
 		if f.Readiness.Index == "" &&
 			f.Readiness.IndexBlocker == "" &&
 			f.Readiness.VariantProblem == "" &&
+			!f.Readiness.VariantCheckPending &&
 			!f.Readiness.PlainVCF &&
+			!f.Readiness.QuickCompress &&
+			!f.Readiness.QuickSort &&
 			!f.Readiness.FastqUncompressed &&
 			f.Readiness.CoordinateSorted == nil &&
 			len(f.Readiness.PossibleSources) == 0 {

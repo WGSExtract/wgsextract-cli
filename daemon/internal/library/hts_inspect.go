@@ -116,20 +116,27 @@ var (
 
 // inspectedFile holds the header-sniffed metadata for a single file (safe to cache by path+stamp).
 type inspectedFile struct {
-	Kind              FileKind
-	Build             string
-	Ref               string
-	RefSignature      string
-	Caller            string
-	Kit               string
-	CoordinateSorted  *bool
-	Indexable         bool
-	PlainVCF          bool
-	Unaligned         bool
-	FastqUncompressed bool
-	VariantProblem    string
-	HeaderOnlySkipped bool
-	OnlineOnly        bool
+	Kind               FileKind
+	Build              string
+	Ref                string
+	RefSignature       string
+	Caller             string
+	Kit                string
+	CoordinateSorted   *bool
+	Indexable          bool
+	PlainVCF           bool
+	PlainVCFHeader     bool
+	BGZFEOFMissing     bool
+	GzipCopyState      gzipCopyState
+	VCFOrderProblem    string
+	VariantHeader      *VariantHeader
+	HasContigs         bool
+	AlignmentTrailerOK bool
+	Unaligned          bool
+	FastqUncompressed  bool
+	VariantProblem     string
+	HeaderOnlySkipped  bool
+	OnlineOnly         bool
 }
 
 // ClassifyBySuffix determines the FileKind from filename alone without opening the file.
@@ -202,9 +209,9 @@ func inspectChildFile(parentFD *os.File, parentName, name string, meta confined.
 
 		switch suffixKind {
 		case KindBAM, KindCRAM:
-			result = inspectAlignment(f, suffixKind)
+			result = inspectAlignment(f, suffixKind, fmeta.Size)
 		case KindVCF, KindGVCF:
-			result = inspectVCF(f, suffixKind, lower)
+			result = inspectVCF(f, suffixKind, lower, fmeta.Size)
 		case KindFASTQ:
 			result = inspectFASTQ(f)
 		case KindDFASTA:
@@ -235,7 +242,7 @@ func onlineOnlyKind(suffixKind FileKind, needsContent bool) FileKind {
 	return suffixKind
 }
 
-func inspectAlignment(f *os.File, kind FileKind) inspectedFile {
+func inspectAlignment(f *os.File, kind FileKind, size int64) inspectedFile {
 	res := inspectedFile{Kind: kind, Indexable: true}
 	info, err := hts.SniffReader(f, alignmentHeaderLimit)
 	if err != nil {
@@ -252,40 +259,102 @@ func inspectAlignment(f *os.File, kind FileKind) inspectedFile {
 	if sorted, ok := alignmentSortOrder(info.HeaderText); ok {
 		res.CoordinateSorted = &sorted
 	}
+	res.AlignmentTrailerOK = checkAlignmentTrailerOK(f, res.Kind, size)
 	if len(info.Contigs) == 0 {
 		res.Unaligned = true
 		return res
 	}
+	res.HasContigs = true
 	res.Build = BuildFromChr1Length(info.Contigs)
 	res.RefSignature = SequenceSignature(info.Contigs, info.HeaderText)
 	return res
 }
 
-func inspectVCF(f *os.File, kind FileKind, lowerName string) inspectedFile {
+func inspectVCF(f *os.File, kind FileKind, lowerName string, size int64) inspectedFile {
 	res := inspectedFile{Kind: kind}
-	info, err := hts.SniffReader(f, vcfHeaderLimit)
-	if err != nil {
-		if isDatalessReadRefused(err) {
+	probe := probeVCFHeaderHandle(f, size)
+	if probe.OnlineOnly {
+		res.OnlineOnly = true
+		return res
+	}
+	if probe.Problem != "" || probe.HeaderText == "" {
+		res.Indexable = false
+		res.VariantProblem = probe.Problem
+		return res
+	}
+	res.Indexable = probe.BGZF
+	res.PlainVCFHeader = probe.Plain
+	res.PlainVCF = probe.Plain && strings.HasSuffix(lowerName, ".vcf")
+	contigs := parseVCFContigLengths(probe.HeaderText)
+	if len(contigs) > 0 {
+		res.HasContigs = true
+		res.Build = BuildFromChr1Length(contigs)
+		res.RefSignature = SequenceSignature(contigs, probe.HeaderText)
+	}
+	if res.Build == "" {
+		res.Build = buildFromVCFHeader(probe.HeaderText)
+	}
+	res.Caller = detectVCFCaller(probe.HeaderText)
+	res.VariantHeader = parseVariantHeader(probe.HeaderText)
+
+	if res.Indexable {
+		missing, online := checkBGZFEOFMissing(f, size)
+		if online {
 			res.OnlineOnly = true
 			return res
 		}
-		res.Indexable = false
-		if errors.Is(err, hts.ErrUnrecognizedFormat) {
-			res.VariantProblem = "The VCF header could not be read."
+		res.BGZFEOFMissing = missing
+	} else {
+		if !res.PlainVCFHeader {
+			state, online := checkGzipCopyHandle(f, size)
+			if online {
+				res.OnlineOnly = true
+				return res
+			}
+			res.GzipCopyState = state
 		}
-		return res
+		if res.PlainVCFHeader || res.GzipCopyState == gzipCopyOK {
+			orderProb, online := checkVCFOrderHandle(f, size, !res.PlainVCFHeader)
+			if online {
+				res.OnlineOnly = true
+				return res
+			}
+			res.VCFOrderProblem = orderProb
+		}
 	}
-	res.Indexable = info.BGZF
-	res.PlainVCF = !info.Compressed && strings.HasSuffix(lowerName, ".vcf")
-	res.Build = BuildFromChr1Length(info.Contigs)
-	if res.Build == "" {
-		res.Build = buildFromVCFHeader(info.HeaderText)
-	}
-	if len(info.Contigs) > 0 {
-		res.RefSignature = SequenceSignature(info.Contigs, info.HeaderText)
-	}
-	res.Caller = detectVCFCaller(info.HeaderText)
 	return res
+}
+
+var vcfContigLineRe = regexp.MustCompile(`^##contig=<([^>]+)>`)
+
+func parseVCFContigLengths(headerText string) map[string]int64 {
+	contigs := make(map[string]int64)
+	for _, line := range splitLinesCompat(headerText) {
+		m := vcfContigLineRe.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		var id string
+		var length int64
+		for _, part := range strings.Split(m[1], ",") {
+			k, v, ok := strings.Cut(part, "=")
+			if !ok {
+				continue
+			}
+			switch strings.TrimSpace(k) {
+			case "ID":
+				id = strings.TrimSpace(v)
+			case "length":
+				if n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil && n > 0 {
+					length = n
+				}
+			}
+		}
+		if id != "" && length > 0 {
+			contigs[id] = length
+		}
+	}
+	return contigs
 }
 
 func inspectFASTQ(f *os.File) inspectedFile {

@@ -876,3 +876,128 @@ def test_prepare_analysis_batch_rerun_and_alternate_output(tmp_path: Path) -> No
     assert alt_sub["data"]["check"] is False
     assert alt_sub["data"]["submission"]["outdir"] == str(alt_out)
     assert alt_sub["data"]["submission"]["params"]["network"] == "off"
+
+
+def test_prepare_public_download_review_and_offline_refusal(tmp_path: Path) -> None:
+    ref_lib = tmp_path / "reference"
+    ref_lib.mkdir()
+    config = tmp_path / "config.toml"
+    config.write_text(
+        f"reference_library = {json.dumps(str(ref_lib))}\n", encoding="utf-8"
+    )
+    calls = tmp_path / "calls.vcf"
+    calls.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=1,length=248956422,assembly=GRCh38>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "1\t2\t.\tA\tG\t.\tPASS\t.\n",
+        encoding="utf-8",
+    )
+    ctx = {
+        "allowed": [str(tmp_path)],
+        "config_path": str(config),
+        "network": "off",
+    }
+    review = plan_helper.handle_request(
+        {
+            "action": "prepare_public_download",
+            "body": {
+                "kind": "analysis",
+                "id": "lineage/mt",
+                "options": {"input": str(calls)},
+            },
+            "context": ctx,
+        }
+    )
+    assert review["ok"] is True, review
+    assert review["data"]["review"] is True
+    plan_digest = review["data"]["plan"]["plan"]
+    assert len(plan_digest) == 64
+
+    blocked = plan_helper.handle_request(
+        {
+            "action": "prepare_public_download",
+            "body": {
+                "kind": "analysis",
+                "id": "lineage/mt",
+                "options": {"input": str(calls)},
+                "plan": plan_digest,
+                "network": "full",
+                "allow_large_download": False,
+            },
+            "context": ctx,
+        }
+    )
+    assert blocked["ok"] is False
+    assert blocked["error"]["status"] == 403
+    assert blocked["error"]["code"] == "download_network_blocked"
+
+
+def test_library_scan_stream_and_import_helpers(tmp_path: Path) -> None:
+    mygenomes = tmp_path / "mygenomes"
+    intake = tmp_path / "intake" / "Bob"
+    mygenomes.mkdir()
+    intake.mkdir(parents=True)
+    vcf = intake / "bob.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=1,length=1000>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tBOB\n"
+        "1\t10\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\n",
+        encoding="utf-8",
+    )
+    scan_req = {
+        "action": "library_scan",
+        "path": str(tmp_path / "intake"),
+        "layout": "auto",
+        "origin_mode": "auto",
+        "depth": "quick",
+        "mygenomes_root": str(mygenomes),
+        "scan_roots": [str(mygenomes), str(tmp_path / "intake")],
+        "context": {"allowed": [str(tmp_path)]},
+    }
+    quick = plan_helper.handle_request(scan_req)
+    assert quick["ok"] is True, quick
+    plan = quick["data"]["plan"]
+    assert len(plan["entries"]) == 1
+    fp = plan["fingerprints"]["0"]
+    assert isinstance(fp, str) and fp
+
+    read_fd, write_fd = os.pipe()
+    with (
+        os.fdopen(read_fd, "r", encoding="utf-8") as stream_in,
+        os.fdopen(write_fd, "w", encoding="utf-8") as writer,
+    ):
+        writer.write(json.dumps({**scan_req, "depth": "deep"}) + "\n")
+        writer.flush()
+        stream_out = io.StringIO()
+        assert plan_helper.run_scan_stream(stream_in, stream_out) == 0
+    events = [json.loads(line) for line in stream_out.getvalue().splitlines() if line]
+    assert events[-1]["event"] == "done"
+
+    imported = plan_helper.handle_request(
+        {
+            "action": "library_import",
+            "retained": True,
+            "mygenomes_root": str(mygenomes),
+            "scan_roots": [str(mygenomes), str(tmp_path / "intake")],
+            "plan": {
+                "schema": plan["schema"],
+                "entries": [
+                    {
+                        "name": "Bob",
+                        "sample_id": "BOB",
+                        "files": [
+                            {
+                                "path": str(vcf),
+                                "origin": "lab",
+                                "fingerprint": fp,
+                            }
+                        ],
+                    }
+                ],
+                "singlets": [],
+            },
+            "context": {"allowed": [str(tmp_path)]},
+        }
+    )
+    assert imported["ok"] is True, imported
+    assert any(mygenomes.rglob("genome-config.toml"))

@@ -112,6 +112,16 @@ def test_1993_library_explains_empty_fragments_and_large_valid_vcf_headers(
     )
     run_command(["bgzip", source])
     with _serve(tmp_path, [folder]) as client:
+        _, library = client.request("GET", "/library?include_unlisted=1")
+        files = {
+            file["name"]: file["readiness"]
+            for person in library["people"]
+            for file in person["files"]
+        }
+        assert "empty (0 bytes)" in files["empty.vcf.gz"]["variant_problem"]
+        assert "##fileformat / #CHROM" in files["fragment.vcf"]["variant_problem"]
+        for name in ("empty.vcf.gz", "fragment.vcf"):
+            assert "repairs" not in files[name]
         for name, expected in (
             ("empty.vcf.gz", "empty (0 bytes)"),
             ("fragment.vcf", "##fileformat / #CHROM"),
@@ -127,6 +137,9 @@ def test_1993_library_explains_empty_fragments_and_large_valid_vcf_headers(
             assert problem["path"] == str(folder / name)
             assert expected in problem["message"]
             assert "repair" not in problem
+        assert "16 MiB" in files["oversized.vcf"]["variant_problem"]
+        assert files["many-contigs.vcf.gz"]["index"] == "missing"
+        assert "variant_problem" not in files["many-contigs.vcf.gz"]
         status, estimate = client.request(
             "POST",
             "/estimate",
@@ -146,6 +159,8 @@ def test_1993_library_quick_copy_publishes_an_index_without_replacing_existing_f
     folder.mkdir()
     source = folder / "calls.vcf"
     source.write_text(_SIMPLE_VCF, encoding="utf-8")
+    zipped = folder / "ordinary.vcf.gz"
+    zipped.write_bytes(gzip.compress(_SIMPLE_VCF.encode()))
     existing = folder / "existing.vcf"
     existing.write_text(_SIMPLE_VCF, encoding="utf-8")
     with (folder / "existing.vcf.gz").open("wb") as stream:
@@ -155,6 +170,30 @@ def test_1993_library_quick_copy_publishes_an_index_without_replacing_existing_f
     occupied = folder / "different.vcf.gz"
     occupied.write_bytes((folder / "existing.vcf.gz").read_bytes())
     with _serve(tmp_path, [folder]) as client:
+        status, library = client.request("GET", "/library?include_unlisted=1")
+        assert status == 200
+        files = {file["name"]: file for p in library["people"] for file in p["files"]}
+        assert files["calls.vcf"]["readiness"]["quick_compress"]
+        assert files["calls.vcf"]["readiness"]["repairs"] == [
+            {
+                "op": "vcf/compress",
+                "path": str(source),
+                "params": {"input": str(source), "new_copy": True},
+            }
+        ]
+        assert files["ordinary.vcf.gz"]["readiness"]["repairs"] == [
+            {
+                "op": "vcf/compress",
+                "path": str(zipped),
+                "params": {"input": str(zipped), "new_copy": True},
+            }
+        ]
+        assert (
+            files["existing.vcf"]["compressed_copy_id"]
+            == files["existing.vcf.gz"]["id"]
+        )
+        assert "already exists" in files["different.vcf"]["readiness"]["index_blocker"]
+
         params = {"input": str(source), "new_copy": True}
         status, estimate = client.request(
             "POST", "/estimate", {"op": "vcf/compress", "params": params}
@@ -170,6 +209,9 @@ def test_1993_library_quick_copy_publishes_an_index_without_replacing_existing_f
             == "1"
         )
         assert source.read_text(encoding="utf-8") == _SIMPLE_VCF
+        _, library = client.request("GET", "/library?include_unlisted=1")
+        files = {file["name"]: file for p in library["people"] for file in p["files"]}
+        assert files["calls.vcf"]["compressed_copy_id"] == files["calls.vcf.gz"]["id"]
         before = occupied.read_bytes()
         status, result = client.request(
             "POST",
@@ -196,7 +238,19 @@ def test_2109_unsorted_plain_vcfs_are_not_offered_for_quick_indexing(
     source = folder / "calls.vcf"
     header = _SIMPLE_VCF.replace("#CHROM", "##contig=<ID=2,length=1000>\n#CHROM")
     source.write_text(header + tail, encoding="utf-8")
+    endpoint = "/library?include_unlisted=1"
     with _serve(tmp_path, [folder]) as client:
+        _, library = client.request("GET", endpoint)
+        readiness = library["people"][0]["files"][0]["readiness"]
+        assert "quick_compress" not in readiness
+        assert readiness["coordinate_sorted"] is False and readiness["quick_sort"]
+        assert readiness["repairs"] == [
+            {
+                "op": "vcf/sort",
+                "path": str(source),
+                "params": {"input": str(source), "new_copy": True},
+            }
+        ]
         bgzf_req = {
             "op": "vcf/compress",
             "params": {"input": str(source), "new_copy": True},
@@ -207,6 +261,9 @@ def test_2109_unsorted_plain_vcfs_are_not_offered_for_quick_indexing(
         assert not source.with_suffix(".vcf.gz").exists()
 
         source.write_text(_SIMPLE_VCF, encoding="utf-8")
+        _, library = client.request("GET", endpoint)
+        readiness = library["people"][0]["files"][0]["readiness"]
+        assert readiness["quick_compress"] and "quick_sort" not in readiness
         status, ready = client.request("POST", "/estimate", bgzf_req)
         assert status == 200 and ready["ready"]
 
@@ -939,33 +996,64 @@ def test_2104_library_diagnoses_only_on_demand_and_remembers_the_file_stamp(
     with combined.open("wb") as stream:
         run_command(["bgzip", "-c", cut], stdout=stream)
     combined.write_bytes(combined.read_bytes()[:-28])
-    from wgsextract_cli.core.variant_integrity import variant_end_stamp
-    from wgsextract_cli.server.library_variant_facts import VariantVerdicts
-
-    verdicts_path = tmp_path / "verdicts.json"
-    verdicts = VariantVerdicts(verdicts_path)
-    stamp = variant_end_stamp(combined)
-    assert stamp is not None
-    assert verdicts.get(combined, stamp) is None
-    diagnosed = verdicts.check(combined)
-    assert diagnosed is not None
-    assert diagnosed.code == "variant_truncated"
-    assert "5:3" in diagnosed.message
-    reloaded = VariantVerdicts(verdicts_path)
-    cached = reloaded.get(combined, stamp)
-    assert cached is not None and "5:3" in cached.message
-
+    endpoint = "/library?include_unlisted=1"
     with _serve(tmp_path, [folder]) as client:
+        _, inventory = client.request("GET", endpoint)
+        [person] = inventory["people"]
+        files = {file["name"]: file for file in person["files"]}
+        suspect = files[combined.name]
+        assert suspect["status"] == "needs_fix"
+        assert suspect["readiness"]["variant_check_pending"]
+        assert "5:3" not in suspect["readiness"]["variant_problem"]
+        assert suspect["readiness"]["possible_source_names"] == [
+            file.name for file in inputs
+        ]
         _, preflight = client.request(
             "POST", "/estimate", {"op": "vcf/index", "params": {"input": str(combined)}}
         )
         assert preflight["diagnostics"][0]["code"] == "variant_truncated"
 
-    # Rewriting the file invalidates the remembered stamp verdict.
-    combined.write_bytes(combined.read_bytes() + b"\x00")
-    new_stamp = variant_end_stamp(combined)
-    assert new_stamp is not None and new_stamp != stamp
-    assert reloaded.get(combined, new_stamp) is None
+    with _serve(tmp_path, [folder]) as client:
+        _, inventory = client.request("GET", endpoint)
+        [person] = inventory["people"]
+        files = {file["name"]: file for file in person["files"]}
+        suspect = files[combined.name]
+        assert "5:3" in suspect["readiness"]["variant_problem"]
+        assert "variant_check_pending" not in suspect["readiness"]
+        route = f"/library/files/{files[inputs[0].name]['id']}/visibility"
+        assert (
+            client.request(
+                "POST",
+                route,
+                {"version": inventory["version"], "confirmed": True, "listed": False},
+            )[0]
+            == 200
+        )
+        _, inventory = client.request("GET", endpoint)
+        [person] = inventory["people"]
+        [suspect] = [file for file in person["files"] if file["name"] == combined.name]
+        assert "possible_source_names" not in suspect["readiness"]
+        combined.write_bytes(combined.read_bytes())
+        _, inventory = client.request("GET", endpoint)
+        [person] = inventory["people"]
+        [replacement] = [
+            file for file in person["files"] if file["name"] == combined.name
+        ]
+        assert replacement["generation"] != suspect["generation"]
+        assert replacement["readiness"]["variant_check_pending"]
+        assert (
+            client.request(
+                "POST",
+                f"/library/files/{replacement['id']}/visibility",
+                {"version": inventory["version"], "confirmed": True, "listed": False},
+            )[0]
+            == 200
+        )
+        _, inventory = client.request("GET", endpoint)
+        [hidden] = [
+            file for file in inventory["unlisted"] if file["name"] == combined.name
+        ]
+        assert "readiness" not in hidden
 
 
 @needs_tools("samtools")
@@ -985,6 +1073,7 @@ def test_1993_library_does_not_offer_index_writes_in_a_read_only_folder(
             _, library = client.request("GET", "/library?include_unlisted=1")
             [file] = [file for person in library["people"] for file in person["files"]]
             assert file["readiness"]["index"] == "missing"
+            assert "isn't writable" in file["readiness"]["index_blocker"]
             status, body = client.request(
                 "POST",
                 "/estimate",

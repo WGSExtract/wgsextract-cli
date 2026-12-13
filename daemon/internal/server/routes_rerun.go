@@ -119,6 +119,52 @@ type rerunPlan struct {
 	licences      []string
 }
 
+func (s *Server) handleV1JobRerunGet(w http.ResponseWriter, r *http.Request, info requestAuthInfo, ws workspaceSnapshot) {
+	if !auth.IsLocalDesktopRequest(r, info.listenPort) || !info.desktopAuthenticated {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: "The desktop job bridge is only available on loopback.", Code: "bad_host"}, true)
+		return
+	}
+	if hasRequestBody(r) {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "This route does not accept a request body.", Code: "bad_length"}, true)
+		return
+	}
+	m := v1JobRerunRe.FindStringSubmatch(r.URL.Path)
+	if m == nil {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "No matching desktop job route.", Code: "not_found"}, true)
+		return
+	}
+	wf, ok := s.preflight.(jobs.JobWorkflowEvaluator)
+	if !ok || wf == nil {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Rerun preflight is unavailable.", Code: "upstream_unavailable"}, true)
+		return
+	}
+	origSnap, err := ws.nativeJobs.Get(m[1])
+	if err != nil {
+		writeJobsError(w, err, true)
+		return
+	}
+	allowOnlineOnly := queryFlag(r, "allow_online_only")
+	onlineOnlyDigest := r.URL.Query().Get("online_only_digest")
+	if r.URL.Query().Has("online_only_digest") && (!allowOnlineOnly || !sha256LowerHexRe.MatchString(onlineOnlyDigest)) {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid job rerun request.", Code: "usage"}, true)
+		return
+	}
+	review := queryFlag(r, "download") || queryFlag(r, "review")
+	pctx := s.buildPreflightContextForWorkspace(ws, true)
+	plan, err := wf.DescribeRerun(r.Context(), jobs.RerunPlanRequest{
+		Job:              snapshotToPreflightJobMap(origSnap),
+		Review:           review,
+		AllowOnlineOnly:  allowOnlineOnly,
+		OnlineOnlyDigest: onlineOnlyDigest,
+		Context:          pctx,
+	})
+	if err != nil {
+		writeJobsError(w, err, true)
+		return
+	}
+	writeJSON(w, http.StatusOK, plan)
+}
+
 func (s *Server) handleV1JobRerun(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
 	m := v1JobRerunRe.FindStringSubmatch(r.URL.Path)
 	if m == nil {

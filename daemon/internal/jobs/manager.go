@@ -88,6 +88,7 @@ type SubmitRequest struct {
 	ApprovedDownloadPlan *string
 	ApprovedOnlineOnly   []string
 	ConversionEvidence   map[string]any
+	CheckRemoveSource    func(paths []string) error
 	Origin               *JobOrigin
 	WorkspaceLease       string
 	HeldWorkspaceLease   *WorkspaceLease
@@ -99,6 +100,7 @@ type managedJob struct {
 	approvedDownloadPlan *string
 	approvedOnlineOnly   []string
 	conversionEvidence   map[string]any
+	conversionSignature  string
 	workspaceLease       string
 	heldWorkspace        *WorkspaceLease
 	heldAdmission        *AdmissionLease
@@ -160,15 +162,16 @@ type Manager struct {
 	history   *HistoryStore
 	hub       *EventHub
 
-	mu         sync.Mutex
-	cond       *sync.Cond
-	closing    bool
-	jobs       map[string]*managedJob
-	queue      []string
-	active     map[string]*activeWorker
-	cancelling map[string]struct{}
-	submitting map[string]struct{}
-	removing   map[string]struct{}
+	mu          sync.Mutex
+	cond        *sync.Cond
+	closing     bool
+	jobs        map[string]*managedJob
+	queue       []string
+	active      map[string]*activeWorker
+	cancelling  map[string]struct{}
+	submitting  map[string]struct{}
+	conversions *conversionGuard
+	removing    map[string]struct{}
 	finishing  map[string]struct{}
 	saving     map[string]struct{}
 	unsaved    map[string]*JobRecord
@@ -249,23 +252,30 @@ func NewManager(opts ManagerOptions) (*Manager, error) {
 		SubscriberBuffer: opts.SubscriberBuffer,
 	})
 
+	convGuard, cerr := newConversionGuard()
+	if cerr != nil {
+		lock.Release()
+		return nil, cerr
+	}
+
 	m := &Manager{
-		opts:       opts,
-		jobsDir:    jobsDir,
-		now:        opts.Now,
-		spawner:    opts.Spawner,
-		ownerLock:  lock,
-		history:    history,
-		hub:        hub,
-		allowed:    opts.Allowed,
-		jobs:       make(map[string]*managedJob),
-		active:     make(map[string]*activeWorker),
-		cancelling: make(map[string]struct{}),
-		submitting: make(map[string]struct{}),
-		removing:   make(map[string]struct{}),
-		finishing:  make(map[string]struct{}),
-		saving:     make(map[string]struct{}),
-		unsaved:    make(map[string]*JobRecord),
+		opts:        opts,
+		jobsDir:     jobsDir,
+		now:         opts.Now,
+		spawner:     opts.Spawner,
+		ownerLock:   lock,
+		history:     history,
+		hub:         hub,
+		allowed:     opts.Allowed,
+		jobs:        make(map[string]*managedJob),
+		active:      make(map[string]*activeWorker),
+		cancelling:  make(map[string]struct{}),
+		submitting:  make(map[string]struct{}),
+		conversions: convGuard,
+		removing:    make(map[string]struct{}),
+		finishing:   make(map[string]struct{}),
+		saving:      make(map[string]struct{}),
+		unsaved:     make(map[string]*JobRecord),
 	}
 	m.cond = sync.NewCond(&m.mu)
 	// Run an initial retention pass on startup just like jobs.py.
@@ -327,6 +337,26 @@ func (m *Manager) HasDynamicAllowed() bool {
 
 // ConfigPath returns the configured config.toml path forwarded to workers and preflight.
 func (m *Manager) ConfigPath() string { return m.opts.ConfigPath }
+
+// CheckJobIDAvailable validates that id is a valid UUIDv4 not currently in use in memory or disk history.
+func (m *Manager) CheckJobIDAvailable(id string) error {
+	if err := RequireUUIDv4(id); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	if m.closing {
+		m.mu.Unlock()
+		return &RequestError{Status: http.StatusServiceUnavailable, Code: "stopping", Message: "The server is stopping."}
+	}
+	_, inJobs := m.jobs[id]
+	_, inSub := m.submitting[id]
+	_, inRem := m.removing[id]
+	m.mu.Unlock()
+	if inJobs || inSub || inRem {
+		return &RequestError{Status: http.StatusConflict, Code: "job_id_in_use", Message: "Job ID is already in use."}
+	}
+	return m.history.CheckSavedID(id)
+}
 
 // DefaultOutdir returns the configured default output directory.
 func (m *Manager) DefaultOutdir() string { return m.opts.DefaultOutdir }
@@ -400,6 +430,9 @@ func (m *Manager) Submit(req SubmitRequest) (*JobSnapshot, error) {
 		if reserved {
 			m.mu.Lock()
 			delete(m.submitting, jobID)
+			if !admitted {
+				m.conversions.releaseLocked(jobID)
+			}
 			m.cond.Broadcast()
 			m.mu.Unlock()
 			m.wg.Done()
@@ -408,13 +441,6 @@ func (m *Manager) Submit(req SubmitRequest) (*JobSnapshot, error) {
 
 	if strings.TrimSpace(req.Op) == "" {
 		return nil, &RequestError{Status: http.StatusBadRequest, Code: "usage", Message: "Operation name is required."}
-	}
-	if IsGuardedRemovalOrReceiptOp(req.Op) {
-		return nil, &RequestError{
-			Status:  http.StatusNotImplemented,
-			Code:    "not_supported",
-			Message: fmt.Sprintf("Guarded operation %q is not yet available in native job-manager mode.", req.Op),
-		}
 	}
 	kind := req.Kind
 	if kind == "" {
@@ -462,13 +488,51 @@ func (m *Manager) Submit(req SubmitRequest) (*JobSnapshot, error) {
 		m.mu.Unlock()
 		return nil, &RequestError{Status: http.StatusConflict, Code: "job_id_in_use", Message: "Job ID is already in use."}
 	}
+	busy := len(m.submitting) > 0 || len(m.active) > 0 || len(m.queue) > 0
+	if err := m.conversions.reserveLocked(jobID, req.Op, busy); err != nil {
+		m.mu.Unlock()
+		return nil, err
+	}
 	m.submitting[jobID] = struct{}{}
 	m.wg.Add(1)
 	reserved = true
+
+	conversionEvidence := cloneMap(req.ConversionEvidence)
+	if req.Op == VerifyConversionOp || req.Op == RemoveSourceOp {
+		ev, cerr := m.conversions.prepareLocked(req.Op, req.Params, m.jobs)
+		if cerr != nil {
+			m.mu.Unlock()
+			return nil, cerr
+		}
+		conversionEvidence = ev
+	}
 	m.mu.Unlock()
 
+	if req.Op == RemoveSourceOp {
+		sourcePaths := extractConversionSourcePaths(conversionEvidence)
+		if len(sourcePaths) == 0 {
+			return nil, &RequestError{
+				Status:  http.StatusConflict,
+				Code:    "verification_required",
+				Message: "Use a successful, eligible verification job from this server session.",
+			}
+		}
+		if allowed := m.Allowed(); allowed != nil {
+			for _, sp := range sourcePaths {
+				if err := checkPathAllowed("source", sp, allowed); err != nil {
+					return nil, err
+				}
+			}
+		}
+		if req.CheckRemoveSource != nil {
+			if err := req.CheckRemoveSource(sourcePaths); err != nil {
+				return nil, err
+			}
+		}
+	}
+
 	var admErr error
-	admLease, admErr = m.acquireJobAdmission(false)
+	admLease, admErr = m.acquireJobAdmission(isExclusiveRemovalOp(req.Op))
 	if admErr != nil {
 		return nil, admErr
 	}
@@ -515,7 +579,7 @@ func (m *Manager) Submit(req SubmitRequest) (*JobSnapshot, error) {
 		writeFolders:         normalizeWriteFolders(kind, req.WriteFolders, params, m.opts.DefaultOutdir),
 		approvedDownloadPlan: cloneStringPtr(req.ApprovedDownloadPlan),
 		approvedOnlineOnly:   append([]string(nil), req.ApprovedOnlineOnly...),
-		conversionEvidence:   cloneMap(req.ConversionEvidence),
+		conversionEvidence:   conversionEvidence,
 		workspaceLease:       leaseName,
 		heldWorkspace:        wsLease,
 		heldAdmission:        admLease,
@@ -638,6 +702,10 @@ func (m *Manager) SubmitBatch(reqs []SubmitRequest) ([]string, error) {
 	if m.closing {
 		m.mu.Unlock()
 		return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "stopping", Message: "The server is stopping."}
+	}
+	if m.conversions.removalJobID != "" {
+		m.mu.Unlock()
+		return nil, &RequestError{Status: http.StatusConflict, Code: "in_use", Message: "Guarded removal requires an idle job server."}
 	}
 	for _, id := range ids {
 		if _, exists := m.jobs[id]; exists {
@@ -2054,6 +2122,8 @@ func (m *Manager) finishLocked(mj *managedJob, status Status, jobErr *JobError) 
 	if jobErr != nil {
 		mj.rec.Error = jobErr.Clone()
 	}
+	m.conversions.sealLocked(mj)
+	m.conversions.releaseLocked(mj.rec.ID)
 	m.finishing[mj.rec.ID] = struct{}{}
 	m.unsaved[mj.rec.ID] = mj.rec.Clone()
 	m.publishLocked(mj.rec, JobEvent{

@@ -167,6 +167,8 @@ def build_go_daemon_command(
     history_min_jobs: int | None = None,
     history_max_bytes: int | None = None,
     allow_destructive: bool = False,
+    allow_reference_removal: bool = False,
+    network: str | None = None,
     viewer_files: bool = False,
     card: bool | None = None,
     working_copy_overrides: Mapping[str, Any] | None = None,
@@ -202,6 +204,10 @@ def build_go_daemon_command(
             cmd.extend(["--allow", root_str])
     if allow_destructive:
         cmd.append("--allow-destructive")
+    if allow_reference_removal:
+        cmd.append("--allow-reference-removal")
+    if network:
+        cmd.extend(["--network", network])
     if card is not None:
         cmd.extend(["--card", "true" if card else "false"])
     if working_copy_overrides:
@@ -476,6 +482,8 @@ def _run(args: argparse.Namespace) -> None:
         transport=transport,
         allow_jobs=args.allow_jobs,
         allow_destructive=args.allow_destructive,
+        allow_reference_removal=configured.server.allow_reference_removal,
+        network=getattr(args, "network", None),
         viewer_files=configured.server.viewer_files,
         card=False
         if transport and not args.allow_jobs
@@ -719,6 +727,8 @@ def _serve_go(
     transport: str | None,
     allow_jobs: bool,
     allow_destructive: bool,
+    allow_reference_removal: bool = False,
+    network: str | None = None,
     viewer_files: bool,
     card: bool | None,
     working_copy_overrides: WorkingCopyOverrides,
@@ -753,6 +763,8 @@ def _serve_go(
             history_min_jobs=None if is_mcp else history_min_jobs,
             history_max_bytes=None if is_mcp else history_max_bytes,
             allow_destructive=allow_destructive,
+            allow_reference_removal=False if is_mcp else allow_reference_removal,
+            network=network,
             viewer_files=False if is_mcp else viewer_files,
             card=card,
             working_copy_overrides=working_copy_overrides,
@@ -820,10 +832,10 @@ def _serve_go(
                     f"Try: curl -H 'Authorization: Bearer {token}' {url}/ops",
                     ready_json=ready_json,
                     client_job_ids=True,
-                    offline_job_rerun=False,
-                    guarded_job_rerun=False,
-                    guarded_public_download=False,
-                    reference_removal=False,
+                    offline_job_rerun=True,
+                    guarded_job_rerun=True,
+                    guarded_public_download=True,
+                    reference_removal=allow_destructive or allow_reference_removal,
                     destructive_allowed=allow_destructive,
                     concurrent_job_events=True,
                 )

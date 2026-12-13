@@ -183,6 +183,8 @@ func runServe(args []string) error {
 	mcpAllowJobs := fs.Bool("mcp-allow-jobs", false, "allow mutating job tools and cancel_job over /mcp")
 	mcpDiscoveryFile := fs.String("mcp-discovery-file", "", "optional path to write per-launch MCP URL and bearer token JSON (mode 0600)")
 	allowDestructive := fs.Bool("allow-destructive", false, "allow destructive operations in native ops and MCP modes")
+	allowReferenceRemoval := fs.Bool("allow-reference-removal", false, "allow authenticated catalog reference removal (ref/library-delete with token) on loopback HTTP")
+	networkFlag := fs.String("network", "", "optional listener network policy cap ('off', 'low', or 'full')")
 	pythonBin := fs.String("python", "", "Python executable path for worker.py and preflight delegation (defaults to python3)")
 	cliOnly := fs.Bool("cli-only", false, "restrict listener to CLI /v1 and/or /mcp protocol with Bearer auth, disabling desktop /api/* and remote listener")
 	watchParentStdin := fs.Bool("watch-parent-stdin", false, "shut down cleanly when stdin reaches EOF (parent launcher exit)")
@@ -211,6 +213,10 @@ func runServe(args []string) error {
 	}
 	if *historyMaxBytesFlag < -1 {
 		return fmt.Errorf("--job-history-max-bytes must be >= 0, got %d", *historyMaxBytesFlag)
+	}
+	normalizedNetwork := strings.ToLower(strings.TrimSpace(*networkFlag))
+	if normalizedNetwork != "" && normalizedNetwork != "off" && normalizedNetwork != "low" && normalizedNetwork != "full" {
+		return fmt.Errorf("invalid --network value %q (expected off, low, or full)", *networkFlag)
 	}
 	if *cliOnly {
 		if *manageJobServer {
@@ -536,6 +542,11 @@ func runServe(args []string) error {
 		}
 	}
 
+	effectiveRefRemoval := *allowReferenceRemoval
+	if !effectiveRefRemoval && !*cliOnly && effectiveCfgPath != "" {
+		effectiveRefRemoval = readServerBoolFromConfig(effectiveCfgPath, "allow_reference_removal")
+	}
+
 	serverCfg := server.Config{
 		APIToken:                   apiToken,
 		CLIOnly:                    *cliOnly,
@@ -554,9 +565,14 @@ func runServe(args []string) error {
 		PreflightEvaluator:         preflightEvaluator,
 		PreflightAllowed:           nativeAllowed,
 		AllowDestructive:           *allowDestructive,
+		AllowReferenceRemoval:      effectiveRefRemoval,
 		MCPEnabled:                 *mcpEnabled,
 		MCPAllowJobs:               *mcpAllowJobs,
 		MCPToken:                   mcpToken,
+	}
+	if normalizedNetwork != "" {
+		mode := normalizedNetwork
+		serverCfg.EffectiveNetworkMode = func() string { return mode }
 	}
 	if !*cliOnly {
 		serverCfg.NextDistDir = *nextDir
@@ -680,6 +696,29 @@ func readStringFromConfig(configPath, key string) string {
 		return v
 	}
 	return ""
+}
+
+func readServerBoolFromConfig(configPath, key string) bool {
+	if configPath == "" || key == "" {
+		return false
+	}
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		return false
+	}
+	var doc map[string]any
+	if err := toml.Unmarshal(raw, &doc); err != nil || doc == nil {
+		return false
+	}
+	if srvTbl, ok := doc["server"].(map[string]any); ok {
+		if v, ok := srvTbl[key].(bool); ok {
+			return v
+		}
+	}
+	if v, ok := doc["server_"+key].(bool); ok {
+		return v
+	}
+	return false
 }
 
 func resolveConfiguredDefaultOutdir(configPath string) string {

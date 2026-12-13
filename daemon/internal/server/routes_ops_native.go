@@ -7,12 +7,14 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
 )
 
 var automaticOriginOps = map[string]struct{}{
@@ -65,11 +67,14 @@ func (s *Server) buildPreflightContext(mgr *jobs.Manager, local bool) jobs.Prefl
 func (s *Server) buildPreflightContextForWorkspace(ws workspaceSnapshot, local bool) jobs.PreflightContext {
 	var pctx jobs.PreflightContext
 	if ws.nativeJobs != nil {
-		pctx = ws.nativeJobs.PreflightContext(s.cfg.AllowDestructive, false)
+		pctx = ws.nativeJobs.PreflightContext(s.cfg.AllowDestructive, s.cfg.AllowReferenceRemoval)
 	}
 	pctx.Allowed = s.effectiveNativeAllowedRoots(ws)
 	if pctx.ConfigPath == "" {
 		pctx.ConfigPath = s.activeConfigFilePath()
+	}
+	if ws.nativeLibrary != nil && ws.nativeLibrary.RegistryPath() != "" {
+		pctx.VariantVerdictsPath = filepath.Join(filepath.Dir(ws.nativeLibrary.RegistryPath()), "library-variant-facts.json")
 	}
 	pctx.Local = local
 	if s.cfg.EffectiveNetworkMode != nil {
@@ -209,6 +214,13 @@ func (s *Server) handleNativeV1Ops(w http.ResponseWriter, r *http.Request, info 
 			return true
 		}
 		writeJSON(w, http.StatusOK, res)
+		return true
+
+	case pathname == "/v1/downloads" && method == http.MethodPost:
+		if ws.upstream != nil {
+			return false
+		}
+		s.handleNativeV1Downloads(w, r, ws, mgr, preflight)
 		return true
 
 	case pathname == "/v1/jobs/analysis-batch" && method == http.MethodPost:
@@ -433,6 +445,30 @@ func (s *Server) handleNativeV1RunOp(
 		return
 	}
 
+	var checkRemoveSource func(paths []string) error
+	if sub.Op == jobs.RemoveSourceOp && ws.nativeLibrary != nil {
+		lib := ws.nativeLibrary
+		reqCtx := r.Context()
+		checkRemoveSource = func(paths []string) error {
+			err := lib.CheckPathsNotLabProtected(reqCtx, paths)
+			if err == nil {
+				return nil
+			}
+			if ae, ok := library.AsAPIError(err); ok {
+				return &jobs.RequestError{
+					Status:  ae.Status,
+					Code:    ae.Code,
+					Message: ae.Message,
+				}
+			}
+			return &jobs.RequestError{
+				Status:  http.StatusInternalServerError,
+				Code:    "internal",
+				Message: "Could not verify library protection for source removal.",
+			}
+		}
+	}
+
 	leaseTransferred = true
 	snap, err := mgr.Submit(jobs.SubmitRequest{
 		ID:                   jobID,
@@ -444,6 +480,7 @@ func (s *Server) handleNativeV1RunOp(
 		ApprovedDownloadPlan: sub.ApprovedDownloadPlan,
 		ApprovedOnlineOnly:   approvedOnlineOnly,
 		ConversionEvidence:   sub.ConversionEvidence,
+		CheckRemoveSource:    checkRemoveSource,
 		Origin:               origin,
 		HeldWorkspaceLease:   wsLease,
 	})

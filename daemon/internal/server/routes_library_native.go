@@ -76,6 +76,34 @@ func (s *Server) handleNativeV1Library(w http.ResponseWriter, r *http.Request, i
 	case pathname == "/v1/library/outputs/delete" && method == http.MethodPost:
 		s.handleNativeLibraryDeleteOutputs(w, r, lib, true)
 		return true
+
+	case pathname == "/v1/library/scan" && method == http.MethodPost && ws.upstream == nil:
+		s.handleNativeLibraryScan(w, r, ws, lib)
+		return true
+
+	case pathname == "/v1/library/import" && method == http.MethodPost && ws.upstream == nil:
+		s.handleNativeLibraryImport(w, r, ws, lib)
+		return true
+
+	case pathname == "/v1/library/suggest" && method == http.MethodPost && ws.upstream == nil:
+		s.handleNativeLibrarySuggest(w, r, ws, lib)
+		return true
+
+	case pathname == "/v1/library/suggest" && method == http.MethodDelete && ws.upstream == nil:
+		s.handleNativeLibrarySuggestCancel(w, r)
+		return true
+	}
+
+	if v1LibraryDeepScanRe.MatchString(pathname) && ws.upstream == nil {
+		scanID := strings.TrimPrefix(pathname, "/v1/library/scan/")
+		switch method {
+		case http.MethodGet:
+			s.handleNativeLibraryScanStatus(w, r, scanID)
+			return true
+		case http.MethodDelete:
+			s.handleNativeLibraryScanCancel(w, r, scanID)
+			return true
+		}
 	}
 
 	if m := nativePersonIDPathRe.FindStringSubmatch(pathname); m != nil {

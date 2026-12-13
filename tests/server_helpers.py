@@ -27,6 +27,7 @@ from wgsextract_cli.commands import serve as serve_cmd
 from wgsextract_cli.core.config import get_config_path
 from wgsextract_cli.server import (
     analysis_downloads,
+    job_origin,
     job_paths,
     job_rerun_plan,
     online_only_approval,
@@ -307,6 +308,78 @@ class _WorkerHarnessClient:
                 approved_download_plan=req_headers.get("x-wgse-download-plan"),
             )
 
+        if method == "POST" and route == "/downloads":
+            if parsed.query:
+                return 400, {
+                    "error": {
+                        "code": "usage",
+                        "message": "Select a catalog reference, public resource or example.",
+                    }
+                }
+            is_launch = isinstance(body, dict) and "plan" in body
+            job_id = req_headers.get("x-wgse-job-id")
+            if is_launch:
+                if not job_id:
+                    return 400, {
+                        "error": {
+                            "code": "usage",
+                            "message": "Select a catalog reference, public resource or example.",
+                        }
+                    }
+                try:
+                    job_paths.require_uuid4(job_id)
+                except operations.RequestError as err:
+                    return err.status, {
+                        "error": {"code": err.code, "message": str(err)}
+                    }
+                if job_id in self._jobs:
+                    return 409, {
+                        "error": {
+                            "code": "job_id_in_use",
+                            "message": "Job ID is already in use.",
+                        }
+                    }
+            origin_obj = None
+            if (
+                isinstance(body, dict)
+                and body.get("kind") == "analysis"
+                and isinstance(body.get("id"), str)
+            ):
+                try:
+                    origin_obj = job_origin.submitted_origin(
+                        req_headers.get("x-wgse-origin"),
+                        local=True,
+                        op=body["id"],
+                    )
+                except operations.RequestError as err:
+                    return err.status, {
+                        "error": {"code": err.code, "message": str(err)}
+                    }
+            reply = plan_helper.handle_request(
+                {
+                    "action": "prepare_public_download",
+                    "body": body,
+                    "context": {**self._ctx(), "config_path": str(get_config_path())},
+                }
+            )
+            if not reply["ok"]:
+                return self._error_reply(reply["error"])
+            data = reply["data"]
+            if data.get("review"):
+                return 200, data["plan"]
+            sub = data["submission"]
+            st, job = self._admit_and_run(
+                sub["op"],
+                sub,
+                allow_online=False,
+                digest=None,
+                wait=False,
+                job_id=job_id,
+                approved_download_plan=sub.get("approved_download_plan"),
+                origin=origin_obj,
+            )
+            return st, job
+
         if method == "POST" and route == "/jobs/analysis-batch":
             allow_online = self._qflag(query, "allow_online_only")
             digest = query.get(online_only_approval.QUERY, [None])[-1]
@@ -480,6 +553,7 @@ class _WorkerHarnessClient:
         rerun_of: str | None = None,
         job_id: str | None = None,
         approved_download_plan: str | None = None,
+        origin: Any = None,
     ) -> tuple[int, Any]:
         diag = sub.get("diagnostic")
         if isinstance(diag, dict) and diag.get("severity") == "error":
@@ -557,6 +631,8 @@ class _WorkerHarnessClient:
         }
         if rerun_of is not None:
             job["rerun_of"] = rerun_of
+        if origin is not None:
+            job["origin"] = origin
         if result_doc is not None:
             job["result"] = result_doc
         if error_doc is not None:
@@ -583,6 +659,7 @@ def _serve(
     network: str | None = None,
     allow_large_download: bool = False,
     allow_destructive: bool = False,
+    allow_reference_removal: bool = False,
     browse_roots: Sequence[Path] | None = None,
     mygenomes_root: Path | None = None,
     viewer_files: bool = False,
@@ -599,7 +676,7 @@ def _serve(
             mygenomes_root=mygenomes_root,
         )
         return
-    del network, allow_large_download
+    del allow_large_download
     binary = ensure_wgsextractd_binary()
     state = tmp_path / "state"
     state.mkdir(parents=True, exist_ok=True)
@@ -623,6 +700,8 @@ def _serve(
         history_min_jobs=history_min_jobs,
         history_max_bytes=history_max_bytes,
         allow_destructive=allow_destructive,
+        allow_reference_removal=allow_reference_removal,
+        network=network,
         viewer_files=viewer_files,
         card=card,
     )

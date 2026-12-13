@@ -13,7 +13,7 @@ from tests.consent_downloads import assert_reviewed_download
 from tests.consent_worker import recorded_worker
 from tests.htslib_helpers import needs_htslib, write_build_vcf, write_fasta
 from tests.http_server import serving
-from tests.server_helpers import _serve, review_download_plan
+from tests.server_helpers import _serve
 from wgsextract_cli.api.vcf_specs.annotations import AnnotateCaddParams
 from wgsextract_cli.core import (
     aadr_resources,
@@ -24,7 +24,6 @@ from wgsextract_cli.core import (
 )
 from wgsextract_cli.core.config import get_config_path, reload_settings
 from wgsextract_cli.core.microarray.targets import HG19_TO_HG38_CHAIN
-from wgsextract_cli.server.operations import PathGuard, RequestError
 from wgsextract_cli.server.preflight_analysis_data import missing_analysis_data
 
 
@@ -218,47 +217,60 @@ def test_2224_resource_download_carries_guarded_explicit_library_destination(
             "options": {"ref": str(custom_lib)},
         }
 
-        guard = PathGuard([allowed])
-        plan = review_download_plan(
-            "resource", "clinvar", {"ref": str(custom_lib)}, guard
-        )
-        assert plan["folders"] == [str(custom_lib / "downloads")]
+        selector = {
+            "kind": "resource",
+            "id": "clinvar",
+            "options": {"ref": str(custom_lib)},
+        }
+        status, plan = client.request("POST", "/downloads", selector)
+        assert status == 200 and plan["folders"] == [str(custom_lib / "downloads")]
         with monkeypatch.context() as changed_url:
             changed_url.setitem(
                 annotation_resources.CLINVAR_URLS,
                 "hg38",
                 source.url_for("other/clinvar38.vcf.gz"),
             )
-            changed_plan = review_download_plan(
-                "resource", "clinvar", {"ref": str(custom_lib)}, guard
-            )
-        assert changed_plan["plan"] != plan["plan"]
+            status, changed_plan = client.request("POST", "/downloads", selector)
+        assert status == 200 and changed_plan["plan"] != plan["plan"]
         assert {**changed_plan, "plan": plan["plan"]} == plan
 
         # Unguarded destination is refused with 403.
-        with pytest.raises(RequestError) as refused:
-            review_download_plan(
-                "resource", "clinvar", {"ref": str(outside_lib)}, guard
-            )
-        assert (refused.value.status, refused.value.code) == (403, "path_not_allowed")
-
-        # Switching destination after review produces a different plan digest.
-        other_plan = review_download_plan(
-            "resource", "clinvar", {"ref": str(default_lib)}, guard
+        status, refused = client.request(
+            "POST",
+            "/downloads",
+            {"kind": "resource", "id": "clinvar", "options": {"ref": str(outside_lib)}},
         )
-        assert other_plan["plan"] != plan["plan"]
+        assert (status, refused["error"]["code"]) == (403, "path_not_allowed")
 
-        # Approved launch targets custom_lib; review was offline.
+        # Switching destination after review invalidates the plan.
+        status, changed = client.request(
+            "POST",
+            "/downloads",
+            {
+                "kind": "resource",
+                "id": "clinvar",
+                "options": {"ref": str(default_lib)},
+                "plan": plan["plan"],
+                "network": "full",
+                "allow_large_download": False,
+            },
+            headers={"X-WGSE-Job-ID": str(uuid4())},
+        )
+        assert (status, changed["error"]["code"]) == (409, "download_plan_changed")
+
+        # Approved launch targets custom_lib; review and the refused launch were offline.
         assert not source.raw_requests
         job_id = str(uuid4())
         status, launched = client.request(
             "POST",
-            "/ops/ref/clinvar",
-            {"ref": str(custom_lib), "network": "full"},
-            headers={
-                "X-WGSE-Job-ID": job_id,
-                "X-WGSE-Download-Plan": plan["plan"],
+            "/downloads",
+            {
+                **selector,
+                "plan": plan["plan"],
+                "network": "full",
+                "allow_large_download": False,
             },
+            headers={"X-WGSE-Job-ID": job_id},
         )
         assert status == 202
         _, full = client.request("GET", f"/jobs/{job_id}?wait=10&full=1")
@@ -399,44 +411,56 @@ def test_2224_gnomad_v41_and_pharmgkb_download_sizes_and_files(
     )
     reload_settings()
 
-    guard = PathGuard([tmp_path])
-    # gnomAD 4.1 sums all 24 per-contig part transfers.
-    plan = review_download_plan("resource", "gnomad", {"release": "4.1"}, guard)
-    assert plan["files"] == sorted(
-        f"{contig}.tsv.gz" for contig in gnomad_af.GNOMAD_V4_CONTIGS
-    )
-    catalog = resource_mirrors.resources()
-    contig_sizes = [
-        catalog[gnomad_af.GNOMAD_V4_URL.format(contig=c)]["size"]
-        for c in gnomad_af.GNOMAD_V4_CONTIGS
-    ]
-    assert plan["download_bytes"] == sum(contig_sizes)
-    assert plan["download_bytes"] > max(contig_sizes)
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
+        # gnomAD 4.1 sums all 24 per-contig part transfers.
+        status, plan = client.request(
+            "POST",
+            "/downloads",
+            {"kind": "resource", "id": "gnomad", "options": {"release": "4.1"}},
+        )
+        assert status == 200
+        assert plan["files"] == sorted(
+            f"{contig}.tsv.gz" for contig in gnomad_af.GNOMAD_V4_CONTIGS
+        )
+        catalog = resource_mirrors.resources()
+        contig_sizes = [
+            catalog[gnomad_af.GNOMAD_V4_URL.format(contig=c)]["size"]
+            for c in gnomad_af.GNOMAD_V4_CONTIGS
+        ]
+        assert plan["download_bytes"] == sum(contig_sizes)
+        assert plan["download_bytes"] > max(contig_sizes)
 
-    # Missing any gnomAD 4.1 contig size reports unknown (None).
-    partial_catalog = dict(catalog)
-    partial_catalog.pop(gnomad_af.GNOMAD_V4_URL.format(contig="chrY"))
-    monkeypatch.setattr(
-        "wgsextract_cli.server.catalog_sizes.resources", lambda: partial_catalog
-    )
-    unknown_plan = review_download_plan("resource", "gnomad", {"release": "4.1"}, guard)
-    assert unknown_plan["download_bytes"] is None
+        # Missing any gnomAD 4.1 contig size reports unknown (None).
+        partial_catalog = dict(catalog)
+        partial_catalog.pop(gnomad_af.GNOMAD_V4_URL.format(contig="chrY"))
+        monkeypatch.setattr(
+            "wgsextract_cli.server.catalog_sizes.resources", lambda: partial_catalog
+        )
+        status, unknown_plan = client.request(
+            "POST",
+            "/downloads",
+            {"kind": "resource", "id": "gnomad", "options": {"release": "4.1"}},
+        )
+        assert status == 200 and unknown_plan["download_bytes"] is None
 
-    # PharmGKB maps each archive to its source_manifest_keys filename and sums both sizes.
-    pharm_catalog = {
-        pharmgkb.CLINICAL_URL: {"size": 1_200_000},
-        pharmgkb.VARIANTS_URL: {"size": 3_400_000},
-    }
-    monkeypatch.setattr(
-        "wgsextract_cli.server.catalog_sizes.resources", lambda: pharm_catalog
-    )
-    pharm_plan = review_download_plan("resource", "pharmgkb", {}, guard)
-    expected_keys = pharmgkb.source_manifest_keys(library / "downloads")
-    assert set(pharm_plan["files"]) == {
-        expected_keys["clinical"].name,
-        expected_keys["variants"].name,
-    }
-    assert pharm_plan["download_bytes"] == 4_600_000
+        # PharmGKB maps each archive to its source_manifest_keys filename and sums both sizes.
+        pharm_catalog = {
+            pharmgkb.CLINICAL_URL: {"size": 1_200_000},
+            pharmgkb.VARIANTS_URL: {"size": 3_400_000},
+        }
+        monkeypatch.setattr(
+            "wgsextract_cli.server.catalog_sizes.resources", lambda: pharm_catalog
+        )
+        status, pharm_plan = client.request(
+            "POST", "/downloads", {"kind": "resource", "id": "pharmgkb"}
+        )
+        assert status == 200
+        expected_keys = pharmgkb.source_manifest_keys(library / "downloads")
+        assert set(pharm_plan["files"]) == {
+            expected_keys["clinical"].name,
+            expected_keys["variants"].name,
+        }
+        assert pharm_plan["download_bytes"] == 4_600_000
 
 
 def test_2609_vendor_kits_and_raw_liftover_are_blocked_until_bootstrap_v1(
