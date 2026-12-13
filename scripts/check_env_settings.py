@@ -18,6 +18,7 @@ from typing import cast
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWLIST = Path("scripts/check_env_settings_allowlist.json")
 _ENV_APIS = {"environ", "environb", "getenv", "getenvb", "putenv", "unsetenv"}
+_ENV_PREFILTER_TOKENS = ("environ", "getenv", "putenv", "unsetenv", "expandvars")
 _KEY_METHODS = {"get", "pop", "setdefault", "__getitem__", "__setitem__", "__delitem__"}
 _FUNCTION_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 _DEFINITION_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
@@ -239,7 +240,10 @@ def source_sites(root: Path) -> Iterator[tuple[str, int, str]]:
     for path in sorted((root / "src").rglob("*.py")):
         relative = path.relative_to(root).as_posix()
         with tokenize.open(path) as stream:
-            tree = ast.parse(stream.read(), filename=relative)
+            source = stream.read()
+        if not any(token in source for token in _ENV_PREFILTER_TOKENS):
+            continue
+        tree = ast.parse(source, filename=relative)
         for line, site in sorted(environment_sites(tree)):
             yield relative, line, site
 

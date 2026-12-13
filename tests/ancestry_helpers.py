@@ -14,16 +14,24 @@ import random
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
 from tests.htslib_helpers import sam_to_bam
+
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
 
 CONTIGS = ("chr1", "chr2", "chr3")
 LENGTH = 400_000
 SITES_PER_CONTIG = 1_000  # over 300 bp apart: a read covers one site
 READ = 100
 NAME = "wgsextract-ancestry-hgdp1kg-v1.npz"
+_ACGT_BYTES = np.frombuffer(b"ACGT", dtype=np.uint8)
 
 
 def _components(k: int) -> dict:
@@ -46,15 +54,22 @@ def build(
     """The reference genome, the ancestry reference (in ``folder/ancestry``, a library beside the FASTA) and
     the person's genotypes (0-2 alt copies per site)."""
     rng = random.Random(seed)
+    seq_rng = np.random.default_rng(seed)
     nrng = np.random.default_rng(seed)
     folder.mkdir(parents=True, exist_ok=True)
-    seqs = {c: "".join(rng.choice("ACGT") for _ in range(length)) for c in contigs}
+    seqs = {
+        c: bytes(_ACGT_BYTES[seq_rng.integers(0, 4, size=length)]).decode("ascii")
+        for c in contigs
+    }
     fasta = folder / "ref.fa"
     with fasta.open("w", encoding="utf-8") as f:
         for contig, seq in seqs.items():
             f.write(f">{contig}\n")
             f.writelines(seq[i : i + 60] + "\n" for i in range(0, length, 60))
-    subprocess.run(["samtools", "faidx", str(fasta)], check=True)
+    if _pysam is not None:
+        _pysam.faidx(str(fasta))
+    else:
+        subprocess.run(["samtools", "faidx", str(fasta)], check=True)
 
     chrom, pos, ref, alt = [], [], [], []
     step = (length - 2 * READ) // sites_per_contig
@@ -120,28 +135,64 @@ def build(
 def reads_bam(sample: dict, path: Path, depth: int, sites: int | None = None) -> Path:
     """An indexed BAM of single-end reads over the first ``sites`` sites."""
     rng = random.Random(5)
-    records = []
+    contigs = sample.get("contigs", CONTIGS)
+    length = sample.get("length", LENGTH)
+    qual = "I" * READ
+    cigar = f"{READ}M"
+    rows: list[tuple[int, int, str]] = []
     n = 0
     for (c, pos, _ref, alt), g in list(
         zip(sample["sites"], sample["genotypes"], strict=True)
     )[:sites]:
-        contig = CONTIGS[c - 1]
+        ref_id = c - 1
+        contig = contigs[ref_id]
         seq = sample["seqs"][contig]
+        half_g = g / 2
         for _ in range(depth):
-            carries = rng.random() < g / 2
+            carries = rng.random() < half_g
             start = pos - rng.randrange(1, READ)
-            read = list(seq[start - 1 : start - 1 + READ])
+            read_seq = seq[start - 1 : start - 1 + READ]
             if carries:
-                read[pos - start] = alt
+                offset = pos - start
+                read_seq = read_seq[:offset] + alt + read_seq[offset + 1 :]
             n += 1
-            records.append(
-                f"r{n}\t0\t{contig}\t{start}\t60\t{READ}M\t*\t0\t0\t"
-                f"{''.join(read)}\t{'I' * READ}\tRG:Z:rg"
+            rows.append(
+                (
+                    ref_id,
+                    start,
+                    f"r{n}\t0\t{contig}\t{start}\t60\t{cigar}\t*\t0\t0\t"
+                    f"{read_seq}\t{qual}\tRG:Z:rg\n",
+                )
             )
-    header = ["@HD\tVN:1.6\tSO:unsorted"]
-    header += [f"@SQ\tSN:{c}\tLN:{LENGTH}" for c in CONTIGS]
-    header.append("@RG\tID:rg\tSM:S")
-    return Path(sam_to_bam(header + records, path))
+    rows.sort(key=lambda item: (item[0], item[1]))
+    header = ["@HD\tVN:1.6\tSO:coordinate\n"]
+    header += [f"@SQ\tSN:{c}\tLN:{length}\n" for c in contigs]
+    header.append("@RG\tID:rg\tSM:S\n")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    sam_bytes = ("".join(header) + "".join(row[2] for row in rows)).encode("ascii")
+    res = subprocess.run(
+        [
+            "samtools",
+            "view",
+            "-b",
+            "-1",
+            "--write-index",
+            "-o",
+            f"{path}##idx##{path}.bai",
+            "-",
+        ],
+        input=sam_bytes,
+        check=False,
+    )
+    if res.returncode == 0:
+        return path
+    return Path(
+        sam_to_bam(
+            [line.rstrip("\n") for line in header]
+            + [row[2].rstrip("\n") for row in rows],
+            path,
+        )
+    )
 
 
 def calls_vcf(

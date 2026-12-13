@@ -183,6 +183,41 @@ def documentation_targets(
     return targets
 
 
+_GLOB_META = ("*", "?", "[")
+_TEST_INPUT_INDEX: dict[
+    int,
+    tuple[
+        dict[str, frozenset[str]],
+        dict[str, frozenset[str]],
+        tuple[tuple[str, frozenset[str]], ...],
+    ],
+] = {}
+
+
+def _test_input_readers(path: str, repository: Path) -> set[str]:
+    inputs = test_inputs(repository)
+    key = id(inputs)
+    cached = _TEST_INPUT_INDEX.get(key)
+    if cached is None or cached[0] is not inputs:
+        exact: dict[str, frozenset[str]] = {}
+        globs: list[tuple[str, frozenset[str]]] = []
+        for pattern, modules in inputs.items():
+            if any(char in pattern for char in _GLOB_META):
+                globs.append((pattern, modules))
+            else:
+                exact[pattern] = modules
+        cached = (inputs, exact, tuple(globs))
+        _TEST_INPUT_INDEX[key] = cached
+    _, exact, glob_patterns = cached
+    readers: set[str] = set()
+    if direct := exact.get(path):
+        readers.update(direct)
+    for pattern, modules in glob_patterns:
+        if path == pattern or fnmatch.fnmatchcase(path, pattern):
+            readers.update(modules)
+    return readers
+
+
 def routes(
     paths: list[str],
     *,
@@ -207,13 +242,7 @@ def routes(
             or (path.startswith("scripts/ci_") and path.endswith(".py"))
             or path in DOCS_TEST_MODULES
         )
-        readers = set().union(
-            *(
-                modules
-                for pattern, modules in test_inputs(repository).items()
-                if path == pattern or fnmatch.fnmatchcase(path, pattern)
-            )
-        )
+        readers = _test_input_readers(path, repository)
         # Non-Markdown test inputs still take precedence over area exclusions.
         uncovered = readers - DOCS_TEST_MODULES - policy_tests - guards
         if uncovered or (path.endswith(".py") and not docs_python):
