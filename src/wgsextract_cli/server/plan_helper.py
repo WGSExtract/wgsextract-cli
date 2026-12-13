@@ -8,6 +8,7 @@ instantiating ``JobManager`` or touching ``owner.guard``.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -1593,7 +1594,67 @@ def run_scan_stream(
 MAX_LIBRARY_IMPORT_REQUEST_BYTES = 128 << 20
 
 
+def run_serve_loop(
+    stdin: TextIO | None = None,
+    stdout: TextIO | None = None,
+    *,
+    max_request_bytes: int = MAX_REQUEST_BYTES,
+) -> int:
+    """Serve newline-delimited JSON preflight requests until EOF on ``stdin``."""
+    in_stream = sys.stdin if stdin is None else stdin
+    out_stream = sys.stdout if stdout is None else stdout
+
+    while True:
+        raw = in_stream.readline(max_request_bytes + 1)
+        if not raw:
+            return 0
+        if len(raw) > max_request_bytes or len(raw.encode("utf-8")) > max_request_bytes:
+            _write_response(
+                out_stream,
+                _error_response(
+                    413,
+                    "too_large",
+                    f"Preflight request exceeded {max_request_bytes} bytes.",
+                ),
+            )
+            return 0
+        try:
+            decoded: object = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            _write_response(
+                out_stream,
+                _error_response(400, "usage", f"Invalid preflight JSON request: {exc}"),
+            )
+            continue
+        if not isinstance(decoded, Mapping):
+            _write_response(
+                out_stream,
+                _error_response(
+                    400, "usage", "Preflight request must be a JSON object."
+                ),
+            )
+            continue
+        ctx_raw = decoded.get("context")
+        cfg_path = (
+            str(ctx_raw["config_path"])
+            if isinstance(ctx_raw, Mapping)
+            and isinstance(ctx_raw.get("config_path"), str)
+            and ctx_raw["config_path"].strip()
+            else None
+        )
+        # Keep stdout exclusively for NDJSON responses and reload config fresh per turn.
+        with contextlib.redirect_stdout(sys.stderr):
+            try:
+                with scoped_config(cfg_path):
+                    response = handle_request(decoded)
+            except Exception as exc:
+                response = _error_response(500, "internal", f"Preflight failed: {exc}")
+        _write_response(out_stream, response)
+
+
 def main() -> int:
+    if len(sys.argv) > 1 and sys.argv[1] == "--serve":
+        return run_serve_loop()
     if len(sys.argv) > 1 and sys.argv[1] == "--stream-scan":
         return run_scan_stream()
     if len(sys.argv) > 1 and sys.argv[1] == "--library-import":

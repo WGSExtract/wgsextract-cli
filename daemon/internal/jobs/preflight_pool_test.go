@@ -1,0 +1,75 @@
+package jobs
+
+import (
+	"context"
+	"os"
+	"testing"
+	"time"
+)
+
+func TestWarmPreflightPoolReusesWorkerAndRecoversAfterDeath(t *testing.T) {
+	pyExec := findRepoPython(t)
+	if pyExec == "" {
+		t.Skip("repo Python environment unavailable")
+	}
+
+	eval := &PythonPreflightEvaluator{
+		Executable: pyExec,
+		Timeout:    15 * time.Second,
+	}
+	defer eval.Close()
+	pctx := PreflightContext{Allowed: []string{}}
+
+	// 1. Cold call spawns a persistent worker.
+	ops1, err := eval.ListOperations(context.Background(), pctx)
+	if err != nil || len(ops1) == 0 {
+		t.Fatalf("cold ListOperations failed: ops=%d err=%v", len(ops1), err)
+	}
+
+	eval.pool.mu.Lock()
+	if len(eval.pool.idle) != 1 {
+		eval.pool.mu.Unlock()
+		t.Fatalf("expected 1 idle warm worker after cold call, got %d", len(eval.pool.idle))
+	}
+	firstPID := eval.pool.idle[0].cmd.Process.Pid
+	eval.pool.mu.Unlock()
+
+	// 2. Warm call reuses the exact same worker PID.
+	t0 := time.Now()
+	ops2, err := eval.ListOperations(context.Background(), pctx)
+	warmDur := time.Since(t0)
+	if err != nil || len(ops2) != len(ops1) {
+		t.Fatalf("warm ListOperations failed: ops=%d err=%v", len(ops2), err)
+	}
+	eval.pool.mu.Lock()
+	if len(eval.pool.idle) != 1 || eval.pool.idle[0].cmd.Process.Pid != firstPID {
+		eval.pool.mu.Unlock()
+		t.Fatalf("expected warm worker PID %d to be reused", firstPID)
+	}
+	workerToKill := eval.pool.idle[0]
+	eval.pool.mu.Unlock()
+	t.Logf("warm ListOperations completed in %v (same PID %d)", warmDur, firstPID)
+
+	// 3. Kill the idle worker externally; next call must recover transparently with a fresh PID.
+	_ = workerToKill.cmd.Process.Signal(os.Kill)
+	<-workerToKill.done
+	ops3, err := eval.ListOperations(context.Background(), pctx)
+	if err != nil || len(ops3) != len(ops1) {
+		t.Fatalf("recovery ListOperations after idle worker death failed: ops=%d err=%v", len(ops3), err)
+	}
+	eval.pool.mu.Lock()
+	if len(eval.pool.idle) != 1 || eval.pool.idle[0].cmd.Process.Pid == firstPID {
+		eval.pool.mu.Unlock()
+		t.Fatalf("expected fresh worker PID after recovery")
+	}
+	eval.pool.mu.Unlock()
+
+	// 4. Close() tears down all idle workers cleanly.
+	eval.Close()
+	eval.pool.mu.Lock()
+	remaining := len(eval.pool.idle)
+	eval.pool.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("expected 0 idle workers after Close(), got %d", remaining)
+	}
+}
