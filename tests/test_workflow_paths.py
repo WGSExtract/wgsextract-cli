@@ -264,7 +264,7 @@ def test_docs_fast_path_909_pr_code_still_runs_external_workflows() -> None:
     "path",
     [
         "scripts/gen_server_openapi.py",
-        "src/wgsextract_cli/server/http_api.py",
+        "src/wgsextract_cli/server/openapi.py",
         "src/wgsextract_cli/server/transport.py",
     ],
 )

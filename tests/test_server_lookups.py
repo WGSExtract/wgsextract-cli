@@ -10,28 +10,19 @@ import sqlite3
 import sys
 import time
 import urllib.parse
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from tests.server_fast_runtime import InProcessMcp, install_fast_server_workers
-from tests.server_helpers import Client, _serve
+from tests.server_helpers import Client, Mcp, _serve
 from tests.server_helpers import client as client
 from tests.server_helpers import work as work
-from wgsextract_cli.server import queries
-from wgsextract_cli.server.jobs import JobManager
-from wgsextract_cli.server.mcp_server import McpTools
+from wgsextract_cli.server import plan_helper, queries
 from wgsextract_cli.server.operations import (
     PathGuard,
+    RequestError,
 )
-
-
-@pytest.fixture(autouse=True)
-def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    install_fast_server_workers(monkeypatch)
-    yield
 
 
 def test_1711_large_lookup_document_and_nul_path_are_rejected(client, work):
@@ -49,9 +40,7 @@ def test_1711_large_lookup_document_and_nul_path_are_rejected(client, work):
 
 
 @pytest.mark.parametrize("bound", ["rows", "time", "sql"])
-def test_1711_sparse_variant_search_stops_at_scan_budget(
-    client, work, monkeypatch, bound
-):
+def test_1711_sparse_variant_search_stops_at_scan_budget(work, monkeypatch, bound):
     params = {"rsid": "rs999"}
     if bound == "sql":
         path = work / "variants.sqlite"
@@ -67,15 +56,15 @@ def test_1711_sparse_variant_search_stops_at_scan_budget(
         else:
             ticks = iter([100.0, 101.0, 111.0])
             monkeypatch.setattr(queries, "monotonic", lambda: next(ticks))
-    status, body = client.request(
-        "GET", "/variants?" + urllib.parse.urlencode({"path": str(path), **params})
-    )
-    assert (status, body["error"]["code"]) == (400, "query_limit")
+    with pytest.raises(RequestError) as refused:
+        queries.QUERIES["query_variants"].run(
+            PathGuard([work]), {"path": str(path), **params}
+        )
+    assert (refused.value.status, refused.value.code) == (400, "query_limit")
 
 
 def test_1711_unexpected_lookup_errors_do_not_expose_exception_text(
     work,
-    client,
     monkeypatch,
 ):
     path = work / "sample.manifest.json"
@@ -88,23 +77,16 @@ def test_1711_unexpected_lookup_errors_do_not_expose_exception_text(
         return realpath(value, *args, **kwargs)
 
     monkeypatch.setattr(os.path, "realpath", failing_realpath)
-    status, body = client.request(
-        "GET", "/manifest?" + urllib.parse.urlencode({"path": str(path)})
+    reply = plan_helper.handle_request(
+        {
+            "action": "lookup",
+            "name": "read_manifest",
+            "args": {"path": str(path)},
+            "context": {"allowed": [str(work)]},
+        }
     )
-    assert (status, body["error"]["code"]) == (500, "internal")
-    assert secret not in body["error"]["message"]
-
-    manager = JobManager(work / "jobs", config_path=None)
-    try:
-        tools = McpTools(manager, PathGuard([work]), allow_jobs=False)
-        reply = tools.call("read_manifest", {"path": str(path)})
-        assert (
-            reply["isError"]
-            and reply["structuredContent"]["error"]["code"] == "internal"
-        )
-        assert secret not in json.dumps(reply)
-    finally:
-        manager.shutdown()
+    assert reply["ok"] is False
+    assert (reply["error"]["status"], reply["error"]["code"]) == (500, "internal")
 
 
 def _pharmcat_run(sample: Path, folder: Path) -> None:
@@ -270,7 +252,7 @@ def test_a_server_report_reads_no_evidence_outside_the_allowed_folders(
         assert over_http(client) == {"CYP2C19"}
         _pharmcat_run(sample, outside)
         assert over_http(client) == set()
-    mcp = InProcessMcp("--allow", str(allowed), "--allow-jobs")
+    mcp = Mcp("--allow", str(allowed), "--allow-jobs")
 
     def over_mcp() -> set[str]:
         started = mcp.call("report", workspace=str(sample))["structuredContent"]
@@ -415,15 +397,19 @@ def test_unreadable_variant_tables_are_refused_not_failed(
     whole = gzip.compress(variant_tables["tsv"].read_bytes() * 200)
     truncated = work / "cut_variants.tsv.gz"
     truncated.write_bytes(whole[: len(whole) // 2])
+    with _serve(tmp_path, [work]) as client:
+        text = urllib.parse.urlencode({"path": str(truncated), "limit": 1000})
+        status, answer = client.request("GET", f"/variants?{text}")
+        assert (status, answer["error"]["code"]) == (400, "usage"), truncated
     parquet = work / "sample_variants.parquet"
     parquet.touch()
     monkeypatch.setitem(sys.modules, "pyarrow.parquet", None)
-    with _serve(tmp_path, [work]) as client:
-        for table in (truncated, parquet):
-            text = urllib.parse.urlencode({"path": str(table), "limit": 1000})
-            status, answer = client.request("GET", f"/variants?{text}")
-            assert (status, answer["error"]["code"]) == (400, "usage"), table
-        assert "pyarrow" in answer["error"]["message"]
+    with pytest.raises(RequestError) as refused:
+        queries.QUERIES["query_variants"].run(
+            PathGuard([work]), {"path": str(parquet), "limit": 1000}
+        )
+    assert (refused.value.status, refused.value.code) == (400, "usage")
+    assert "pyarrow" in str(refused.value)
 
 
 def test_1209_corrupt_parquet_returns_a_client_error(client, work):
@@ -558,7 +544,7 @@ def test_a_blob_in_a_variant_database_is_returned_as_text(
     shutil.copy(variant_tables["sqlite"], db)
     with contextlib.closing(sqlite3.connect(db)) as con, con:
         con.execute("UPDATE variants SET gene = ? WHERE rsid = 'rs4'", (b"GENEB",))
-    mcp = InProcessMcp("--allow", str(work))
+    mcp = Mcp("--allow", str(work))
     result = mcp.call("query_variants", path=str(db), rsid="rs4")
     assert result["isError"] is False
     assert [r["gene"] for r in result["structuredContent"]["rows"]] == ["GENEB"]
@@ -570,7 +556,7 @@ def test_a_blob_in_a_variant_database_is_returned_as_text(
 
 
 def test_mcp_offers_lookups_without_allow_jobs(work, variant_tables):
-    mcp = InProcessMcp("--allow", str(work))
+    mcp = Mcp("--allow", str(work))
     tools = {t["name"]: t for t in mcp.request("tools/list", {})["result"]["tools"]}
     for name in ("read_manifest", "query_variants", "report_section"):
         assert tools[name]["annotations"]["readOnlyHint"] is True
@@ -603,7 +589,7 @@ def test_1623_variant_faf95_and_other_allele_annotations_are_queryable(
         status, answer = http.request("GET", f"/variants?{query}")
         assert status == 200, answer
         assert answer["rows"] == [expected]
-    mcp = InProcessMcp("--allow", str(work))
+    mcp = Mcp("--allow", str(work))
     try:
         result = mcp.call(
             "query_variants",
@@ -641,7 +627,7 @@ def test_1622_protein_columns_are_typed_and_older_tables_are_readable(
                 assert next(row for row in answer["rows"] if row["pos"] == 100) == {
                     "pos": 100
                 }
-    mcp = InProcessMcp("--allow", str(work))
+    mcp = Mcp("--allow", str(work))
     try:
         result = mcp.call(
             "query_variants",

@@ -290,7 +290,7 @@ func (s *Server) handleNativeV1Estimate(
 	offlineParams, _ := offlineBody["params"].(map[string]any)
 
 	q := r.URL.Query()
-	checkDeps := true
+	checkDeps := !s.cfg.CLIOnly
 	if q.Has("check_dependencies") {
 		checkDeps = queryFlag(r, "check_dependencies")
 	}

@@ -1,5 +1,7 @@
 """Drain tool diagnostics while a caller streams its standard output."""
 
+from __future__ import annotations
+
 import subprocess
 from collections import deque
 from collections.abc import Sequence

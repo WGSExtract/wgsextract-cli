@@ -3,6 +3,7 @@
 import gzip
 import hashlib
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -18,7 +19,7 @@ from wgsextract_cli.core.ref_library import downloads
 from wgsextract_cli.core.ref_library.processing import download_and_process_genome
 from wgsextract_cli.core.ref_library.removal import remove_genome
 from wgsextract_cli.main import main
-from wgsextract_cli.server.jobs import JobManager
+from wgsextract_cli.server import plan_helper
 from wgsextract_cli.server.operations import find, params_from_json
 
 
@@ -166,11 +167,31 @@ def test_1591_server_worker_cannot_relax_operator_mode(tmp_path: Path) -> None:
                 "url": http.url_for("test.fa"),
             }
         ]
-        manager = JobManager(
-            tmp_path / "jobs",
-            config_path=None,
-            network="off",
-            worker_command=[
+        prepared = plan_helper.handle_request(
+            {
+                "action": "prepare",
+                "op": "ref/library-list",
+                "params": {
+                    "ref": str(tmp_path),
+                    "remote_sizes": True,
+                    "network": "full",
+                },
+                "context": {"allowed": [str(tmp_path)], "network": "off"},
+            }
+        )
+        assert prepared["ok"] is True, prepared
+        assert prepared["data"]["params"]["network"] == "off"
+        worker_req = json.dumps(
+            {
+                "op": "ref/library-list",
+                "params": prepared["data"]["params"],
+                "config": None,
+                "allowed": [str(tmp_path)],
+                "network": "off",
+            }
+        )
+        proc = subprocess.Popen(
+            [
                 sys.executable,
                 "-c",
                 "from wgsextract_cli.commands.ref import core_commands\n"
@@ -178,18 +199,32 @@ def test_1591_server_worker_cannot_relax_operator_mode(tmp_path: Path) -> None:
                 f"core_commands.get_available_genomes = lambda: {catalog!r}\n"
                 "raise SystemExit(main())",
             ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
         )
         try:
-            job = manager.submit(
-                find("ref/library-list"),
-                {"ref": str(tmp_path), "remote_sizes": True, "network": "full"},
-            )
-            done = manager.wait(job.id, 15)
-            assert done is not None and done.exit_code == 2
-            assert done.error and "--network off" in done.error["message"]
-            assert not http.requests
+            assert proc.stdin is not None and proc.stdout is not None
+            proc.stdin.write(worker_req + "\n")
+            proc.stdin.flush()
+            out_lines = list(proc.stdout)
+            proc.stdin.close()
+            rc = proc.wait(timeout=15)
         finally:
-            manager.shutdown()
+            if proc.stdin is not None:
+                proc.stdin.close()
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
+        assert rc == 0
+        messages = [json.loads(line) for line in out_lines if line.strip()]
+        result_msg = next(msg for msg in messages if msg.get("event") == "result")
+        assert result_msg["result"]["status"] == "failed"
+        assert result_msg["result"]["exit_code"] == 2
+        assert "--network off" in result_msg["result"]["error"]["message"]
+        assert not http.requests
 
 
 @needs_tools("samtools", "bwa-mem2")

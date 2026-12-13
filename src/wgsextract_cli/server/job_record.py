@@ -47,7 +47,6 @@ from .transport import (
 if TYPE_CHECKING:
     from wgsextract_cli.core.working_copies import WorkingCopyOverrides
 
-    from .job_queue import AnalysisBatch
     from .library_lineage import PathResolver
 
 FINISHED = frozenset({"succeeded", "failed", "cancelled", "interrupted"})
@@ -107,7 +106,6 @@ class Job:
     # The disclosed online-only files the user approved: the worker's
     # execution_context.approved_online_only.
     approved_online_only: tuple[str, ...] = field(default=(), repr=False)
-    batch: AnalysisBatch | None = field(default=None, repr=False)
     batch_member: bool = False
     invocation: JobInvocation | None = field(default=None, repr=False)
     origin: JobOrigin | None = None
@@ -180,7 +178,6 @@ class Job:
                 "conversion_evidence",
                 "approved_download_plan",
                 "approved_online_only",
-                "batch",
                 "_reference_identity",
             }
         }

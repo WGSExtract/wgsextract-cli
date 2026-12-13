@@ -3,12 +3,10 @@
 import json as json
 import os as os
 import typing as typing
-from collections.abc import Iterator
 from pathlib import Path as Path
 
 import pytest as pytest
 
-from tests.server_fast_runtime import install_fast_server_workers
 from tests.server_helpers import Mcp, _serve
 from tests.server_helpers import client as client
 from tests.server_helpers import work as work
@@ -27,12 +25,6 @@ from wgsextract_cli.server.operations import RequestError as RequestError
 from wgsextract_cli.server.operations import find as find
 from wgsextract_cli.server.operations import operations as operations
 from wgsextract_cli.server.operations import params_from_json as params_from_json
-
-
-@pytest.fixture(autouse=True)
-def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    install_fast_server_workers(monkeypatch)
-    yield
 
 
 def test_1711_sign_create_rejects_walk_and_implied_output_symlink_escapes(
@@ -64,14 +56,15 @@ def test_1711_sign_create_rejects_walk_and_implied_output_symlink_escapes(
     assert outside.read_text(encoding="utf-8") == "unchanged"
 
 
-def test_1711_sign_checks_implied_output_after_configured_outdir(tmp_path, monkeypatch):
+def test_1711_sign_checks_implied_output_after_configured_outdir(tmp_path):
     left, right, outdir = [tmp_path / name for name in ("left", "right", "out")]
     for folder in (left, right, outdir):
         folder.mkdir()
     files = [folder / "test.txt" for folder in (left, right)]
     for path in files:
         path.write_text("test", encoding="utf-8")
-    monkeypatch.setitem(settings, "output_directory", str(outdir))
+    with get_config_path().open("a", encoding="utf-8") as config:
+        config.write(f"\noutput_directory = {json.dumps(str(outdir))}\n")
     with _serve(tmp_path, [left, right, outdir]) as client:
         status, job = client.request(
             "POST", "/ops/sign/create?wait=30", {"paths": [str(path) for path in files]}

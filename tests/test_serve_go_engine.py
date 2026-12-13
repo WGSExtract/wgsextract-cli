@@ -1,8 +1,9 @@
-"""Unit and integration tests for ``wgsextract serve --engine go``."""
+"""Unit and integration tests for ``wgsextract serve`` backed by ``wgsextractd``."""
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import http.client
 import json
 import os
@@ -197,16 +198,51 @@ def wgsextractd_binary(tmp_path_factory: pytest.TempPathFactory) -> Path:
     )
 
 
-def test_serve_engine_flag_defaults_to_python_and_accepts_go() -> None:
+def test_serve_rejects_removed_engine_and_stdio_mcp_flags() -> None:
     default_args = _parse_serve([])
-    assert default_args.engine == "python"
-
-    go_args = _parse_serve(["--engine", "go"])
-    assert go_args.engine == "go"
+    assert not hasattr(default_args, "engine")
 
     with pytest.raises(SystemExit) as exc:
-        _parse_serve(["--engine", "invalid"])
+        _parse_serve(["--engine", "go"])
     assert exc.value.code == 2
+
+    with pytest.raises(SystemExit) as exc:
+        _parse_serve(["--engine", "python"])
+    assert exc.value.code == 2
+
+    with pytest.raises(SystemExit) as exc:
+        _parse_serve(["--mcp-transport", "stdio"])
+    assert exc.value.code == 2
+
+    http_mcp = _parse_serve(["--mcp"])
+    assert http_mcp.mcp is True
+    assert serve_cmd._mcp_transport(http_mcp) == "http"
+
+
+def test_find_wgsextractd_supports_env_override_and_dev_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_python = tmp_path / "venv" / "bin" / "python"
+    fake_python.parent.mkdir(parents=True)
+    fake_python.write_text("", encoding="utf-8")
+    binary_name = "wgsextractd.exe" if sys.platform == "win32" else "wgsextractd"
+
+    monkeypatch.setattr(os, "get_exec_path", lambda: [])
+    dev_dir = tmp_path / "checkout" / "daemon"
+    assert serve_cmd.find_wgsextractd(fake_python, checkout_dirs=(dev_dir,)) is None
+
+    # Dev checkout binary is discovered automatically when present.
+    dev_bin = _make_executable(dev_dir / binary_name)
+    assert serve_cmd.find_wgsextractd(fake_python, checkout_dirs=(dev_dir,)) == dev_bin
+
+    # Explicit PATH takes precedence over the dev checkout fallback.
+    override_dir = tmp_path / "override"
+    override_bin = _make_executable(override_dir / binary_name)
+    monkeypatch.setattr(os, "get_exec_path", lambda: [str(override_dir)])
+    assert (
+        serve_cmd.find_wgsextractd(fake_python, checkout_dirs=(dev_dir,))
+        == override_bin
+    )
 
 
 def test_find_wgsextractd_prefers_python_env_and_avoids_windows_cwd_and_scripts(
@@ -220,14 +256,14 @@ def test_find_wgsextractd_prefers_python_env_and_avoids_windows_cwd_and_scripts(
     binary_name = "wgsextractd.exe" if sys.platform == "win32" else "wgsextractd"
     on_path = _make_executable(path_dir / binary_name)
     monkeypatch.setattr(os, "get_exec_path", lambda: [str(path_dir)])
-    assert serve_cmd.find_wgsextractd(fake_python) == on_path
+    assert serve_cmd.find_wgsextractd(fake_python, checkout_dirs=()) == on_path
 
     # Installed Python environment binary takes precedence over PATH.
     sibling = _make_executable(tmp_path / "venv" / "scripts" / binary_name)
-    assert serve_cmd.find_wgsextractd(fake_python) == sibling
+    assert serve_cmd.find_wgsextractd(fake_python, checkout_dirs=()) == sibling
 
     bin_sibling = _make_executable(tmp_path / "venv" / "bin" / binary_name)
-    assert serve_cmd.find_wgsextractd(fake_python) == bin_sibling
+    assert serve_cmd.find_wgsextractd(fake_python, checkout_dirs=()) == bin_sibling
 
     # Simulated Windows lookup: never picks CWD files, relative PATH dirs, or .bat/.cmd scripts.
     win_cwd = tmp_path / "cwd"
@@ -248,7 +284,7 @@ def test_find_wgsextractd_prefers_python_env_and_avoids_windows_cwd_and_scripts(
     monkeypatch.setattr(
         os, "get_exec_path", lambda: ["", ".", "relative-dir", str(script_only_path)]
     )
-    assert serve_cmd.find_wgsextractd(win_python) is None
+    assert serve_cmd.find_wgsextractd(win_python, checkout_dirs=()) is None
 
     # Exact wgsextractd.exe in an explicit absolute PATH dir is found.
     win_path = tmp_path / "winpath"
@@ -256,13 +292,13 @@ def test_find_wgsextractd_prefers_python_env_and_avoids_windows_cwd_and_scripts(
     win_exe = win_path / "wgsextractd.exe"
     win_exe.write_bytes(b"MZ")
     monkeypatch.setattr(os, "get_exec_path", lambda: [".", f'"{win_path}"'])
-    assert serve_cmd.find_wgsextractd(win_python) == win_exe
+    assert serve_cmd.find_wgsextractd(win_python, checkout_dirs=()) == win_exe
 
     # Installed Python Scripts/wgsextractd.exe wins over PATH.
     installed_win_exe = tmp_path / "winvenv" / "Scripts" / "wgsextractd.exe"
     installed_win_exe.parent.mkdir(parents=True)
     installed_win_exe.write_bytes(b"MZ")
-    assert serve_cmd.find_wgsextractd(win_python) == installed_win_exe
+    assert serve_cmd.find_wgsextractd(win_python, checkout_dirs=()) == installed_win_exe
 
 
 def test_build_go_daemon_command_http_and_mcp_modes(tmp_path: Path) -> None:
@@ -359,7 +395,7 @@ def test_build_go_daemon_command_http_and_mcp_modes(tmp_path: Path) -> None:
         assert forbidden not in mcp_cmd
 
 
-def test_serve_engine_go_missing_binary_raises_usage_error_with_build_hint(
+def test_serve_missing_binary_raises_usage_error_with_build_hint(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -367,7 +403,7 @@ def test_serve_engine_go_missing_binary_raises_usage_error_with_build_hint(
     work = tmp_path / "work"
     work.mkdir()
     monkeypatch.setattr(serve_cmd, "find_wgsextractd", lambda *a, **kw: None)
-    args = _parse_serve(["--engine", "go", "--allow", str(work), "--ready-json"])
+    args = _parse_serve(["--allow", str(work), "--ready-json"])
 
     with pytest.raises(UsageError) as exc:
         serve_cmd.run(args)
@@ -377,18 +413,7 @@ def test_serve_engine_go_missing_binary_raises_usage_error_with_build_hint(
     assert "scripts/build_daemon_wheels.py" in ready_error["error"]["message"]
 
 
-def test_serve_engine_go_rejects_mcp_stdio_clearly(tmp_path: Path) -> None:
-    work = tmp_path / "work"
-    work.mkdir()
-    args = _parse_serve(["--engine", "go", "--mcp", "--allow", str(work)])
-
-    with pytest.raises(UsageError) as exc:
-        serve_cmd.run(args)
-
-    assert "--mcp-transport http" in str(exc.value)
-
-
-def test_serve_engine_go_rejects_non_loopback_and_public_url_before_spawn(
+def test_serve_rejects_non_loopback_and_saved_public_url_before_spawn(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     work = tmp_path / "work"
@@ -405,26 +430,18 @@ def test_serve_engine_go_rejects_non_loopback_and_public_url_before_spawn(
     monkeypatch.setattr(subprocess, "Popen", _fail_spawn)
 
     with pytest.raises(UsageError, match="loopback"):
-        serve_cmd.run(
-            _parse_serve(
-                ["--engine", "go", "--listen", "0.0.0.0:0", "--allow", str(work)]
-            )
-        )
+        serve_cmd.run(_parse_serve(["--listen", "0.0.0.0:0", "--allow", str(work)]))
     assert not spawned
 
-    with pytest.raises(UsageError, match="public-url"):
-        serve_cmd.run(
-            _parse_serve(
-                [
-                    "--engine",
-                    "go",
-                    "--public-url",
-                    "https://genomes.example",
-                    "--allow",
-                    str(work),
-                ]
-            )
-        )
+    from wgsextract_cli.core import config as cli_config
+
+    monkeypatch.setitem(
+        cli_config.settings,
+        "server",
+        {"public_url": "https://genomes.example"},
+    )
+    with pytest.raises(UsageError, match="public_url"):
+        serve_cmd.run(_parse_serve(["--allow", str(work)]))
     assert not spawned
 
 
@@ -473,23 +490,20 @@ def test_serve_go_cleans_discovery_if_ready_json_stdout_flush_fails(
 
     with pytest.raises(BrokenPipeError):
         serve_cmd.run(
-            _parse_serve(
-                ["--engine", "go", "--allow", str(work), "--port", "0", "--ready-json"]
-            )
+            _parse_serve(["--allow", str(work), "--port", "0", "--ready-json"])
         )
 
     assert not discovery.exists()
 
 
-@pytest.mark.parametrize("engine", ["python", "go"])
-def test_unchanged_bearer_cli_client_works_against_both_engines(
-    engine: str, tmp_path: Path, wgsextractd_binary: Path
+def test_unchanged_bearer_cli_client_works_against_default_serve(
+    tmp_path: Path, wgsextractd_binary: Path
 ) -> None:
     work = tmp_path / "allowed"
     work.mkdir()
     state_dir = tmp_path / "state"
     config = tmp_path / "config.toml"
-    # Even with desktop remote_access enabled in config.toml, --engine go CLI mode
+    # Even with desktop remote_access enabled in config.toml, CLI serve mode
     # must never start a desktop remote listener or expose desktop admin routes.
     config.write_text(
         state_directory_setting(tmp_path)
@@ -500,8 +514,6 @@ def test_unchanged_bearer_cli_client_works_against_both_engines(
     proc = _spawn_serve(
         config,
         [
-            "--engine",
-            engine,
             "--allow",
             str(work),
             "--allow-destructive",
@@ -510,7 +522,7 @@ def test_unchanged_bearer_cli_client_works_against_both_engines(
             "--ready-json",
         ],
         tmp_path=tmp_path,
-        binary=wgsextractd_binary if engine == "go" else None,
+        binary=wgsextractd_binary,
     )
     discovery = state_dir / "server" / "server.json"
     try:
@@ -548,37 +560,34 @@ def test_unchanged_bearer_cli_client_works_against_both_engines(
         )
         assert lib_status == 200 and "people" in lib_doc
 
-        if engine == "go":
-            # Go CLI-only profile rejects desktop X-GFC-Token header and returns 404 on
-            # all desktop settings, remote-access, config, and shutdown routes.
-            desktop_hdr = {"X-GFC-Token": info["token"]}
-            gfc_status, _ = _http_request(
-                base_url, "GET", "/v1/jobs", headers=desktop_hdr
-            )
-            assert gfc_status == 401
+        # Go CLI-only profile rejects desktop X-GFC-Token header and returns 404 on
+        # all desktop settings, remote-access, config, and shutdown routes.
+        desktop_hdr = {"X-GFC-Token": info["token"]}
+        gfc_status, _ = _http_request(base_url, "GET", "/v1/jobs", headers=desktop_hdr)
+        assert gfc_status == 401
 
-            for method, path, body in (
-                ("POST", "/api/next/settings/allowed-roots", {"add": [str(tmp_path)]}),
-                ("POST", "/api/remote-access/config", {"enabled": True}),
-                ("GET", "/api/remote-access/status", None),
-                ("POST", "/api/config/save", {}),
-                ("POST", "/api/shutdown", {}),
-                ("GET", "/", None),
-            ):
-                for hdr in (bearer_headers, desktop_hdr):
-                    st, _, _ = _http_request_raw(
-                        base_url, method, path, headers=hdr, body=body
-                    )
-                    assert st == 404, f"{method} {path} returned {st}, want 404"
+        for method, path, body in (
+            ("POST", "/api/next/settings/allowed-roots", {"add": [str(tmp_path)]}),
+            ("POST", "/api/remote-access/config", {"enabled": True}),
+            ("GET", "/api/remote-access/status", None),
+            ("POST", "/api/config/save", {}),
+            ("POST", "/api/shutdown", {}),
+            ("GET", "/", None),
+        ):
+            for hdr in (bearer_headers, desktop_hdr):
+                st, _, _ = _http_request_raw(
+                    base_url, method, path, headers=hdr, body=body
+                )
+                assert st == 404, f"{method} {path} returned {st}, want 404"
 
-            # Capabilities advertised only for operations actually supported standalone.
-            assert info.get("client_job_ids") is True
-            assert info.get("concurrent_job_events") is True
-            assert info.get("destructive_allowed") is True
-            assert "offline_job_rerun" not in info
-            assert "guarded_job_rerun" not in info
-            assert "guarded_public_download" not in info
-            assert "reference_removal" not in info
+        # Capabilities advertised only for operations actually supported standalone.
+        assert info.get("client_job_ids") is True
+        assert info.get("concurrent_job_events") is True
+        assert info.get("destructive_allowed") is True
+        assert "offline_job_rerun" not in info
+        assert "guarded_job_rerun" not in info
+        assert "guarded_public_download" not in info
+        assert "reference_removal" not in info
 
         assert _stop_serve_gracefully(proc) == 0
         assert not discovery.exists()
@@ -620,7 +629,7 @@ def test_serve_engine_go_separates_browse_roots_preserves_trailing_space_and_vie
 
     proc = _spawn_serve(
         config,
-        ["--engine", "go", "--allow", str(explicit_dir), "--port", "0", "--ready-json"],
+        ["--allow", str(explicit_dir), "--port", "0", "--ready-json"],
         tmp_path=tmp_path,
         binary=wgsextractd_binary,
     )
@@ -703,8 +712,6 @@ def test_serve_engine_go_honors_job_history_retention_flags(
     proc_keep = _spawn_serve(
         config,
         [
-            "--engine",
-            "go",
             "--allow",
             str(work),
             "--job-history-min-jobs",
@@ -739,8 +746,6 @@ def test_serve_engine_go_honors_job_history_retention_flags(
     proc_prune = _spawn_serve(
         config,
         [
-            "--engine",
-            "go",
             "--allow",
             str(work),
             "--job-history-min-jobs",
@@ -801,7 +806,7 @@ def test_serve_engine_go_mcp_coexists_with_http_and_preserves_newer_discovery(
 
     http_proc = _spawn_serve(
         config,
-        ["--engine", "go", "--allow", str(work), "--port", "0", "--ready-json"],
+        ["--allow", str(work), "--port", "0", "--ready-json"],
         tmp_path=tmp_path,
         binary=wgsextractd_binary,
     )
@@ -811,13 +816,11 @@ def test_serve_engine_go_mcp_coexists_with_http_and_preserves_newer_discovery(
         _read_ready_json(http_proc)
 
         # Read-only MCP starts cleanly alongside an active HTTP server holding owner.guard.
+        # Plain --mcp defaults to streamable HTTP without needing --mcp-transport.
         mcp1 = _spawn_serve(
             config,
             [
-                "--engine",
-                "go",
-                "--mcp-transport",
-                "http",
+                "--mcp",
                 "--allow",
                 str(work),
                 "--port",
@@ -870,8 +873,6 @@ def test_serve_engine_go_mcp_coexists_with_http_and_preserves_newer_discovery(
         mcp2 = _spawn_serve(
             config,
             [
-                "--engine",
-                "go",
                 "--mcp-transport",
                 "http",
                 "--allow",
@@ -914,7 +915,7 @@ def test_serve_engine_go_forced_parent_death_stops_daemon(
 
     proc = _spawn_serve(
         config,
-        ["--engine", "go", "--allow", str(work), "--port", "0", "--ready-json"],
+        ["--allow", str(work), "--port", "0", "--ready-json"],
         tmp_path=tmp_path,
         binary=wgsextractd_binary,
     )
@@ -952,5 +953,6 @@ def test_serve_engine_go_forced_parent_death_stops_daemon(
             proc.kill()
             proc.wait(timeout=5)
         for child in daemon_children:
-            if child.is_running():
-                child.kill()
+            with contextlib.suppress(psutil.NoSuchProcess):
+                if child.is_running():
+                    child.kill()

@@ -154,9 +154,6 @@
     "c:/users/lab user": 1,
     "c:/users/test": 2
   },
-  "tests/test_person_photo.py": {
-    "c:/users/alice": 1
-  },
   "tests/test_personal_report_evidence.py": {
     "/Users/secret-mac": 1,
     "/home/alice": 6,
@@ -172,9 +169,6 @@
     "mirror": 2,
     "outage": 1,
     "upstream": 4
-  },
-  "tests/test_server_library.py": {
-    "other": 1
   },
   "tests/test_server_paths.py": {
     "attacker": 3

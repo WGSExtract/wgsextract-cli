@@ -20,7 +20,7 @@ from tests.consent_disclosure import record_consent_access
 from tests.consent_worker import read_worker_access, recorded_worker
 from tests.fake_tool_launchers import python_tool
 from tests.htslib_helpers import needs_tools, write_fasta
-from tests.server_helpers import _serve
+from tests.server_helpers import _serve, estimate_adapter
 from tests.test_online_only_files import (
     _CLOUD_REPARSE_TAG,
     _cloud_stat_key,
@@ -56,7 +56,6 @@ from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.utils import UsageError, run_command
 from wgsextract_cli.server import worker as server_worker
 from wgsextract_cli.server.job_record import Job, save_record
-from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.operations import PathGuard, RequestError, find
 from wgsextract_cli.server.preflight import estimate
 from wgsextract_cli.server.reference_probe import y_mt_reference
@@ -141,29 +140,28 @@ def run_approved_job(
     result."""
     with record_consent_access() as admission_access:
         guard = PathGuard([tmp_path])
-        manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-        try:
-            op = find(op_name)
-            submission = manager.prepare_submission(op, params, guard)
-            monkeypatch.setattr(manager, "_pump", lambda: None)
-            snapshot = manager.submit_prepared(
-                op,
-                submission,
-                approved_online_only=submission.require_admissible(
-                    allow_online_only=True,
-                    online_only_digest=submission.online_only_digest,
-                ),
-            )
-            request = manager._jobs[snapshot.id].worker_request(
-                "lease",
-                tmp_path / "config.toml",
-                False,
-                [str(tmp_path)],
-                None,
-                working_copy_overrides={},
-            )
-        finally:
-            manager.shutdown()
+        manager = estimate_adapter(config_path=tmp_path / "config.toml")
+        op = find(op_name)
+        submission = manager.prepare_submission(op, params, guard)
+        approved = submission.require_admissible(
+            allow_online_only=True,
+            online_only_digest=submission.online_only_digest,
+        )
+        job = Job(
+            id="approved-job",
+            op=op.name,
+            kind=op.kind,
+            params=submission.values,
+            approved_online_only=tuple(sorted(approved)),
+        )
+        request = job.worker_request(
+            "lease",
+            tmp_path / "config.toml",
+            False,
+            [str(tmp_path)],
+            None,
+            working_copy_overrides={},
+        )
     admission_access.assert_disclosed(paths=submission.online_only)
     observed: list[object] = []
 
@@ -406,7 +404,7 @@ def test_2516_offline_pgs_rerun_discloses_only_possible_calibration_inputs(
         },
     )
     save_record(records, job.record())
-    with _serve(tmp_path, [tmp_path]) as client:
+    with _serve(tmp_path, [tmp_path], in_process=True) as client:
         route = f"/jobs/{job.id}/rerun"
         with monkeypatch.context() as patch:
             _offline(patch, reference)
@@ -701,14 +699,11 @@ def test_2351_y_mt_extract_t2t_discloses_the_online_only_t2t_reference(
         "outdir": str(tmp_path / "out"),
     }
     guard = PathGuard([tmp_path])
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        submission = manager.prepare_submission(find("reads/extract"), params, guard)
-        rows = estimate({"op": "reads/extract", "params": params}, guard, manager)[
-            "diagnostics"
-        ]
-    finally:
-        manager.shutdown()
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    submission = manager.prepare_submission(find("reads/extract"), params, guard)
+    rows = estimate({"op": "reads/extract", "params": params}, guard, manager)[
+        "diagnostics"
+    ]
 
     assert set(submission.online_only_fields) == {("ref", t2t), ("ref", bwt)}
     warned = {row["path"] for row in rows if row["code"] == "input_online_only"}
@@ -929,13 +924,10 @@ def test_2351_online_only_bam_discloses_every_online_only_library_fasta(
     _offline(monkeypatch, bam, fasta)
     attempts = _forbid_reads(monkeypatch, {bam, fasta})
     params = {"input": str(bam), "outdir": str(tmp_path / "out")}
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        submission = manager.prepare_submission(
-            find("bam/to-cram"), params, PathGuard([tmp_path])
-        )
-    finally:
-        manager.shutdown()
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    submission = manager.prepare_submission(
+        find("bam/to-cram"), params, PathGuard([tmp_path])
+    )
 
     assert submission.online_only == (bam, fasta)
     with pytest.raises(RequestError) as refused:
@@ -959,13 +951,10 @@ def test_2351_alignment_discloses_and_refuses_an_online_only_dense_suffix_array(
     reads.write_text("@r1\nACGT\n+\nIIII\n", encoding="utf-8")
     _offline(monkeypatch, dense)
     params = {"r1": str(reads), "ref": str(fasta), "outdir": str(tmp_path / "out")}
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        submission = manager.prepare_submission(
-            find("reads/align"), params, PathGuard([tmp_path])
-        )
-    finally:
-        manager.shutdown()
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    submission = manager.prepare_submission(
+        find("reads/align"), params, PathGuard([tmp_path])
+    )
 
     assert submission.online_only == (dense,)
     with (
@@ -988,13 +977,10 @@ def test_2351_alignment_ignores_an_online_only_partial_download(
     reads.write_text("@r1\nACGT\n+\nIIII\n", encoding="utf-8")
     _offline(monkeypatch, *partials)
     params = {"r1": str(reads), "ref": str(fasta), "outdir": str(tmp_path / "out")}
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        submission = manager.prepare_submission(
-            find("reads/align"), params, PathGuard([tmp_path])
-        )
-    finally:
-        manager.shutdown()
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    submission = manager.prepare_submission(
+        find("reads/align"), params, PathGuard([tmp_path])
+    )
 
     assert submission.online_only == ()
     with execution_context.bound(server_job=True):
@@ -1066,13 +1052,10 @@ def test_2351_vep_run_discloses_the_library_fasta_it_passes_for_a_vcf(
     _use_library(tmp_path, monkeypatch, tmp_path / "reflib")
     _offline(monkeypatch, fasta)
     params = {"input": str(vcf), "outdir": str(tmp_path / "out")}
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        submission = manager.prepare_submission(
-            find("annotate/vep"), params, PathGuard([tmp_path])
-        )
-    finally:
-        manager.shutdown()
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    submission = manager.prepare_submission(
+        find("annotate/vep"), params, PathGuard([tmp_path])
+    )
 
     assert submission.online_only == (fasta,)
 

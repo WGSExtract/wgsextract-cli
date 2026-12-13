@@ -32,23 +32,18 @@ from tests.htslib_helpers import (
     snp_sample,
     write_fasta,
 )
-from tests.server_fast_runtime import (
-    InProcessMcp,
-    install_fast_server_workers,
-    install_pixi_lock_cache,
-    run_cli_process,
-)
-from tests.server_helpers import Client, _serve
+from tests.server_helpers import Client, Mcp, _serve
+from tests.smoke_utils import get_cli_command
 from tests.tool_version_cache import install_tool_version_cache
 from tests.yleaf_helpers import make_data
 from wgsextract_cli.core.config import get_config_path, reload_settings
 from wgsextract_cli.core.constants import BOOTSTRAP_VERSION
 from wgsextract_cli.core.output_schema import Constraints
 from wgsextract_cli.core.utils import run_command
-from wgsextract_cli.server.http_api import openapi_document
 from wgsextract_cli.server.job_failure import advice_line
 from wgsextract_cli.server.job_origin import origin_label
 from wgsextract_cli.server.job_record import Job, save_record
+from wgsextract_cli.server.openapi import openapi_document
 from wgsextract_cli.server.operations import find, operations
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -57,8 +52,6 @@ SCHEMAS = ROOT / "src/wgsextract_cli/assets/schemas"
 
 @pytest.fixture(autouse=True)
 def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    install_fast_server_workers(monkeypatch)
-    install_pixi_lock_cache(monkeypatch)
     install_tool_version_cache(monkeypatch)
     yield
 
@@ -162,7 +155,8 @@ def test_2009_job_command_uses_worker_arguments_and_survives_restart(
         invocation = recorded["invocation"]
         log = client.request("GET", f"{path}/log?tail=0")[1]
         assert log.startswith(f"Job: {job['id']}\nOperation:")
-        assert "Origin: From Élodie Example's page" in log
+        assert "Origin: person" in log
+        assert "Library context: Élodie Example" in log
         assert f"Input: {reads}" in log
         assert f"Command: {invocation['command']}" in log
         assert str(reads.resolve()) in invocation["argv"]
@@ -171,7 +165,13 @@ def test_2009_job_command_uses_worker_arguments_and_survives_restart(
             assert "O''Brien $sample.fastq" in invocation["command"]
         else:
             assert shlex.split(invocation["command"]) == invocation["argv"]
-        replay = run_cli_process(["--json", *invocation["argv"][1:]])
+        replay = subprocess.run(
+            [*get_cli_command(), "--json", *invocation["argv"][1:]],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
         assert replay.returncode == 0, replay.stderr
         assert json.loads(replay.stdout)["metrics"] == job["result"]["metrics"]
     with _serve(tmp_path, [tmp_path]) as client:
@@ -778,7 +778,23 @@ def test_2526_microarray_estimates_saved_combinedkit_with_aadr(
 def test_2526_library_source_and_explicit_ref_use_the_workers_dispatch_build(
     tmp_path: Path,
 ) -> None:
-    from tests.test_server_library import _choice, _inventory
+    def _inventory(
+        client: Client, *, including_unlisted: bool = False
+    ) -> dict[str, Any]:
+        suffix = "?include_unlisted=1" if including_unlisted else ""
+        status, body = client.request("GET", f"/library{suffix}")
+        assert status == 200, body
+        return body
+
+    def _choice(client: Client, root: str, name: str) -> dict[str, str]:
+        status, listing = client.request("GET", f"/browse?root={quote(root, safe='')}")
+        assert status == 200, listing
+        entry = next(item for item in listing["entries"] if item["name"] == name)
+        return {
+            "root": root,
+            "path": entry["path"],
+            "file_version": entry["file_version"],
+        }
 
     allowed = tmp_path / "allowed"
     references = allowed / "references"
@@ -933,7 +949,7 @@ def test_1998_estimate_and_job_admission_use_the_same_params(
         validate(estimate, "Estimate")
         assert estimate["params"][destination_field] == str(destination)
         assert estimate["params"]["network"] == "off"
-        assert estimate["params"]["allow_large_download"] is True
+        assert estimate["params"]["allow_large_download"] is False
         assert estimate["working_copy_mode"] == "never"
         assert client.request("GET", "/jobs")[1]["jobs"] == []
         assert not destination.exists()
@@ -1271,7 +1287,7 @@ def test_1284_variant_pages_return_in_silico_score_columns(tmp_path: Path) -> No
     ]
     assert body["rows"] == expected
 
-    mcp = InProcessMcp("--allow", str(tmp_path))
+    mcp = Mcp("--allow", str(tmp_path))
     try:
         result = mcp.call("query_variants", path=str(table), columns=columns)
         assert result["structuredContent"]["rows"] == expected

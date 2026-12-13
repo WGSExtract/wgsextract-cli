@@ -1458,7 +1458,7 @@ func (s *Server) serveCLIOnlyHTTP(w http.ResponseWriter, r *http.Request, listen
 				}, true)
 				return
 			}
-		} else if mt != "application/json" {
+		} else if (hasRequestBody(r) || mt != "") && mt != "application/json" {
 			writeHTTPError(w, &auth.HTTPError{
 				Status:  http.StatusUnsupportedMediaType,
 				Message: "API requests must use Content-Type: application/json.",
@@ -1468,7 +1468,7 @@ func (s *Server) serveCLIOnlyHTTP(w http.ResponseWriter, r *http.Request, listen
 		}
 	}
 
-	if pathname == "/v1" {
+	if pathname == "/v1" || pathname == "/v1/" {
 		if method != http.MethodGet {
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusMethodNotAllowed, Message: "Method not allowed.", Code: "method_not_allowed"}, true)
 			return
@@ -1484,9 +1484,40 @@ func (s *Server) serveCLIOnlyHTTP(w http.ResponseWriter, r *http.Request, listen
 			"version":       s.cfg.CLIVersion,
 			"ops":           "/v1/ops",
 			"jobs":          "/v1/jobs",
+			"openapi":       "/v1/openapi.json",
+			"lookups":       []string{"/v1/manifest", "/v1/variants", "/v1/report"},
 			"allowed_paths": allowedPaths,
 		})
 		return
+	}
+
+	if method == http.MethodGet {
+		var lookupName string
+		switch pathname {
+		case "/v1/manifest":
+			lookupName = "read_manifest"
+		case "/v1/variants":
+			lookupName = "query_variants"
+		case "/v1/report":
+			lookupName = "report_section"
+		}
+		if lookupName != "" {
+			if hasRequestBody(r) {
+				writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "This route does not accept a request body.", Code: "bad_length"}, true)
+				return
+			}
+			ws := s.snapshotWorkspace()
+			if qe, ok := s.cfg.PreflightEvaluator.(jobs.QueryLookupEvaluator); ok {
+				pctx := s.buildPreflightContextForWorkspace(ws, true)
+				res, err := qe.RunLookupQuery(r.Context(), lookupName, r.URL.Query(), pctx)
+				if err != nil {
+					writeJobsError(w, err, true)
+					return
+				}
+				writeJSON(w, http.StatusOK, res)
+				return
+			}
+		}
 	}
 
 	s.handleV1Proxy(w, r, requestAuthInfo{

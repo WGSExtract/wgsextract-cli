@@ -15,7 +15,7 @@ import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, BinaryIO, TextIO, TypedDict, cast
+from typing import Any, BinaryIO, TextIO, TypedDict, cast
 
 from wgsextract_cli.api._network import DownloadParams
 from wgsextract_cli.api._params import Params
@@ -34,10 +34,8 @@ from wgsextract_cli.core.working_copies import WorkingCopyOverrides
 from . import (
     coverage_results,
     download_jobs,
-    job_batch,
     job_paths,
     job_record,
-    job_recovery,
     job_rerun_plan,
     library_lineage,
     online_only_approval,
@@ -60,11 +58,66 @@ from .queries import QUERIES
 from .transport import CoverageOutcome, Status
 from .transport import Job as JobView
 
-if TYPE_CHECKING:
-    from .jobs import JobManager
-
 # Bounds a single preflight request read from stdin (characters and UTF-8 bytes).
 MAX_REQUEST_BYTES = 4 * 1024 * 1024
+
+_BATCH_OPERATIONS = ("lineage/mt", "lineage/y", "microarray")
+_BATCH_MAX_JOBS = 128
+_REDIRECTABLE = frozenset({"reads/align", "reads/realign", "reads/sort", "microarray"})
+_RESET = frozenset(
+    {
+        "network",
+        "download",
+        "allow_large_download",
+        "force",
+        "restart",
+        "force_steps",
+        "force_extract",
+        "no_preflight",
+        "no_gpu_memory_check",
+    }
+)
+
+
+def _batch_usage() -> RequestError:
+    return RequestError(400, "usage", "Choose an analysis and 1–128 distinct jobs.")
+
+
+def _check_alternate_destination(
+    guard: PathGuard, original: str, requested: str
+) -> str:
+    original = os.path.expanduser(original)
+    guard.check_path("original outdir", original)
+    guard.check_path("outdir", requested)
+    destination = os.path.realpath(os.path.expanduser(requested))
+    guard.check_path("outdir", destination)
+    same = job_paths.folder_key(original) == os.path.normcase(destination)
+    if not same:
+        try:
+            same = os.path.samefile(original, destination)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            raise RequestError(
+                409, "output_folder_unavailable", "Couldn’t compare the output folders."
+            ) from None
+    if same:
+        raise RequestError(
+            409, "same_output_folder", "Choose a different output folder."
+        )
+    try:
+        occupied = next(Path(destination).iterdir(), None) is not None
+    except FileNotFoundError:
+        occupied = False
+    except OSError:
+        raise RequestError(
+            409, "output_folder_unavailable", "Couldn’t open the output folder."
+        ) from None
+    if occupied:
+        raise RequestError(
+            409, "output_folder_not_empty", "Choose an empty or new output folder."
+        )
+    return destination
 
 
 class OnlineOnlyErrorPayload(TypedDict):
@@ -354,7 +407,7 @@ def _handle_estimate(
     result = preflight.estimate(
         payload,
         est_guard,
-        cast("JobManager", adapter),
+        adapter,
         rerun=bool(req.get("rerun")),
         check_dependencies=bool(req.get("check_dependencies")),
         caller_checks=bool(req.get("caller_checks")),
@@ -630,17 +683,17 @@ def _handle_prepare_analysis_batch(
 ) -> dict[str, Any]:
     body = req.get("body")
     if not isinstance(body, Mapping) or set(body) not in ({"op", "jobs"}, {"jobs"}):
-        raise job_batch._usage()
+        raise _batch_usage()
     allow_online_only = bool(req.get("allow_online_only"))
     mixed = "op" not in body
     shared = body.get("op")
     requested = body["jobs"]
     if (
-        (not mixed and shared not in job_batch.OPERATIONS)
+        (not mixed and shared not in _BATCH_OPERATIONS)
         or not isinstance(requested, list)
-        or not 1 <= len(requested) <= job_batch.MAX_JOBS
+        or not 1 <= len(requested) <= _BATCH_MAX_JOBS
     ):
-        raise job_batch._usage()
+        raise _batch_usage()
 
     batch_guard = guard if guard is not None else _fail_closed_guard(ctx)
     fields = {"id", "op", "params"} if mixed else {"id", "params"}
@@ -648,7 +701,7 @@ def _handle_prepare_analysis_batch(
 
     for entry in requested:
         if not isinstance(entry, Mapping) or set(entry) != fields:
-            raise job_batch._usage()
+            raise _batch_usage()
         job_id = entry["id"]
         params = entry["params"]
         name = entry["op"] if mixed else shared
@@ -660,10 +713,10 @@ def _handle_prepare_analysis_batch(
             or (
                 mixed
                 and name not in CALLER_OPERATIONS
-                and name not in job_batch.OPERATIONS
+                and name not in _BATCH_OPERATIONS
             )
         ):
-            raise job_batch._usage()
+            raise _batch_usage()
         op = find(name)
         job_paths.require_uuid4(job_id)
         offline_in: dict[str, Any] = {
@@ -880,7 +933,7 @@ def _handle_prepare_alternate_output(
     if (
         snap.status not in {"failed", "interrupted"}
         or snap.is_download
-        or snap.op not in job_recovery._REDIRECTABLE
+        or snap.op not in _REDIRECTABLE
     ):
         raise RequestError(
             409,
@@ -897,9 +950,9 @@ def _handle_prepare_alternate_output(
         raise RequestError(
             409, "original_output_unknown", "The original output folder is unknown."
         )
-    destination = job_recovery._check_destination(alt_guard, original_dir, outdir)
+    destination = _check_alternate_destination(alt_guard, original_dir, outdir)
     values = op.without_retired(
-        {key: value for key, value in saved.items() if key not in job_recovery._RESET}
+        {key: value for key, value in saved.items() if key not in _RESET}
     )
     values.update(outdir=destination, network="off", allow_large_download=False)
     if issubclass(op.params, DownloadParams):
@@ -911,7 +964,7 @@ def _handle_prepare_alternate_output(
         est = preflight.estimate(
             {"op": snap.op, "params": values},
             alt_guard,
-            cast("JobManager", adapter),
+            adapter,
             rerun=True,
         )
         return {"check": True, "estimate": dict(est)}
@@ -958,7 +1011,24 @@ def _handle_lookup(
         raise RequestError(404, "unknown_op", f"Unknown lookup {name!r}.")
     lookup_guard = guard if guard is not None else _fail_closed_guard(ctx)
     query = QUERIES[name]
-    args = _object_field(req, "args")
+    raw_query = req.get("query")
+    if raw_query is not None:
+        if not isinstance(raw_query, Mapping):
+            raise RequestError(400, "usage", "'query' must be a JSON object.")
+        query_map: dict[str, list[str]] = {}
+        for key, vals in raw_query.items():
+            if (
+                not isinstance(key, str)
+                or not isinstance(vals, list)
+                or not all(isinstance(v, str) for v in vals)
+            ):
+                raise RequestError(
+                    400, "usage", "'query' values must be lists of strings."
+                )
+            query_map[key] = vals
+        args = query.from_query_string(query_map)
+    else:
+        args = _object_field(req, "args")
     parsed = query.inputs.parse(args)
 
     expected = ctx.expected_identity

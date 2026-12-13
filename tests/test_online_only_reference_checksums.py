@@ -17,7 +17,7 @@ import pytest
 from tests.htslib_helpers import bgzip_index, needs_tools, write_build_vcf
 from tests.http_server import serving
 from tests.microarray_template_cache import chm13_site_map_cache_dir
-from tests.server_helpers import _serve
+from tests.server_helpers import _serve, estimate_adapter, review_download_plan
 from tests.test_online_only_approvals import _offline
 from tests.test_online_only_files import _forbid_reads
 from tests.test_pharmcat_resources import reference_archive
@@ -97,7 +97,6 @@ from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.main import main
 from wgsextract_cli.server.job_record import Job, job_timestamp, save_record
 from wgsextract_cli.server.job_rerun_plan import describe_rerun
-from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.online_only_approval import online_only_digest
 from wgsextract_cli.server.operations import (
     PathGuard,
@@ -952,29 +951,26 @@ def _assert_estimate_approval(
 ) -> tuple[frozenset[str], str]:
     _offline(monkeypatch, *clouds)
     guard = PathGuard([tmp_path])
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
     with monkeypatch.context() as patch:
         attempts = _forbid_reads(patch, clouds)
-        try:
-            report = estimate({"op": op, "params": params}, guard, manager)
-            assert report["online_only_digest"]
-            assert {
-                Path(row["path"])
-                for row in report["diagnostics"]
-                if row["code"] == "input_online_only"
-            } == clouds
-            submission = manager.prepare_submission(find(op), params, guard)
-            with pytest.raises(RequestError) as error:
-                submission.require_admissible()
-            assert error.value.code == "file_online_only"
-            approved = submission.require_admissible(
-                allow_online_only=True, online_only_digest=report["online_only_digest"]
-            )
-            assert approved == frozenset(
-                execution_context.online_only_key(cloud) for cloud in clouds
-            )
-        finally:
-            manager.shutdown()
+        report = estimate({"op": op, "params": params}, guard, manager)
+        assert report["online_only_digest"]
+        assert {
+            Path(row["path"])
+            for row in report["diagnostics"]
+            if row["code"] == "input_online_only"
+        } == clouds
+        submission = manager.prepare_submission(find(op), params, guard)
+        with pytest.raises(RequestError) as error:
+            submission.require_admissible()
+        assert error.value.code == "file_online_only"
+        approved = submission.require_admissible(
+            allow_online_only=True, online_only_digest=report["online_only_digest"]
+        )
+        assert approved == frozenset(
+            execution_context.online_only_key(cloud) for cloud in clouds
+        )
         assert attempts == []
     return approved, report["online_only_digest"]
 
@@ -1681,17 +1677,12 @@ def test_ref_status_inventory_accepts_online_only_sqlite_and_ybrowse_without_rea
     attempts = _forbid_reads(monkeypatch, clouds | expected_unread)
     _forbid_status_native_reads(monkeypatch, database)
     guard = PathGuard([tmp_path])
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
     raw = {"ref": str(library), "inventory_only": True}
-    try:
-        report = estimate({"op": "ref/status", "params": raw}, guard, manager)
-        assert not any(
-            row["code"] == "input_online_only" for row in report["diagnostics"]
-        )
-        submission = manager.prepare_submission(find("ref/status"), raw, guard)
-        assert submission.require_admissible() == frozenset()
-    finally:
-        manager.shutdown()
+    report = estimate({"op": "ref/status", "params": raw}, guard, manager)
+    assert not any(row["code"] == "input_online_only" for row in report["diagnostics"])
+    submission = manager.prepare_submission(find("ref/status"), raw, guard)
+    assert submission.require_admissible() == frozenset()
 
     guarded: set[Path] = set()
     _observe_status_guarded_reads(monkeypatch, guarded)
@@ -1813,7 +1804,7 @@ def test_vep_rerun_review_keeps_cloud_and_public_download_approval_separate(
     save_record(records, job.record())
     _offline(monkeypatch, cloud)
     attempts = _forbid_reads(monkeypatch, {cloud})
-    with _serve(tmp_path, [tmp_path], network="full") as client:
+    with _serve(tmp_path, [tmp_path], network="full", in_process=True) as client:
         route = f"/jobs/{job.id}/rerun"
         status, refusal = client.request("GET", route)
         assert status == 409
@@ -1843,19 +1834,13 @@ def test_reviewed_bigwig_public_download_cannot_authorize_a_cloud_track(
     cloud.write_bytes(b"synthetic cached track")
     _offline(monkeypatch, cloud)
     attempts = _forbid_reads(monkeypatch, {cloud})
-    with _serve(tmp_path, [tmp_path]) as client:
-        status, result = client.request(
-            "POST",
-            "/downloads",
-            {
-                "kind": "resource",
-                "id": "phylop",
-                "options": {"ref": str(tmp_path)},
-            },
+    with pytest.raises(RequestError) as refused:
+        review_download_plan(
+            "resource", "phylop", {"ref": str(tmp_path)}, PathGuard([tmp_path])
         )
-        assert status == 409
-        assert result["error"]["code"] == "file_online_only"
-        assert result["online_only"]["files"] == [cloud.name]
+    assert refused.value.status == 409
+    assert refused.value.code == "file_online_only"
+    assert refused.value.to_dict()["online_only"]["files"] == [cloud.name]
     assert attempts == []
 
 
@@ -1977,13 +1962,10 @@ def test_ref_gtex_late_online_only_refusal_never_downloads_or_replaces_track(
     params = RefGtexParams(ref=tmp_path, download=True)
     raw = {"ref": str(tmp_path), "download": True}
     guard = PathGuard([tmp_path])
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        admitted = manager.prepare_submission(find("ref/gtex"), raw, guard)
-        approved = admitted.require_admissible()
-        assert not approved
-    finally:
-        manager.shutdown()
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    admitted = manager.prepare_submission(find("ref/gtex"), raw, guard)
+    approved = admitted.require_admissible()
+    assert not approved
     cloud = receipt if cloud_file == "receipt" else table
     _offline(monkeypatch, cloud)
 

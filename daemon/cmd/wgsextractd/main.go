@@ -190,6 +190,8 @@ func runServe(args []string) error {
 	maxDownloadsFlag := fs.Int("max-downloads", 0, "maximum concurrent download jobs for native job manager (0 for default)")
 	historyMinJobsFlag := fs.Int("job-history-min-jobs", -1, "minimum finished jobs protected from startup/runtime history pruning (-1 for default)")
 	historyMaxBytesFlag := fs.Int64("job-history-max-bytes", -1, "maximum total bytes for persistent job history (-1 for default)")
+	cardFlag := fs.String("card", "", "default result-card setting for jobs ('true', 'false', or empty for config default)")
+	workingCopyOverridesFlag := fs.String("working-copy-overrides", "", "optional JSON object of working-copy policy overrides forwarded to preflight and workers")
 	var allowedFlags multiStringFlag
 	fs.Var(&allowedFlags, "allow", "allowed path root for native jobs, preflight, and MCP (repeatable)")
 	var browseAllowedFlags multiStringFlag
@@ -445,15 +447,40 @@ func runServe(args []string) error {
 			}
 		}
 
+		defaultOutdir := resolveConfiguredDefaultOutdir(effectiveCfgPath)
+
+		var cardDefault *bool
+		switch strings.ToLower(strings.TrimSpace(*cardFlag)) {
+		case "":
+		case "true", "1", "yes":
+			t := true
+			cardDefault = &t
+		case "false", "0", "no":
+			f := false
+			cardDefault = &f
+		default:
+			return fmt.Errorf("invalid --card value %q (expected true or false)", *cardFlag)
+		}
+
+		var workingCopyOverrides map[string]any
+		if rawWC := strings.TrimSpace(*workingCopyOverridesFlag); rawWC != "" {
+			if err := json.Unmarshal([]byte(rawWC), &workingCopyOverrides); err != nil || workingCopyOverrides == nil {
+				return fmt.Errorf("invalid --working-copy-overrides JSON object: %w", err)
+			}
+		}
+
 		if *nativeJobs {
 			mgr, merr := jobs.NewManager(jobs.ManagerOptions{
-				JobsDir:       resolvedJobsDir,
-				ConfigPath:    effectiveCfgPath,
-				Allowed:       nativeAllowed,
-				MaxJobs:       *maxJobsFlag,
-				MaxDownloads:  *maxDownloadsFlag,
-				HistoryPolicy: historyPolicy,
-				Spawner:       spawner,
+				JobsDir:              resolvedJobsDir,
+				ConfigPath:           effectiveCfgPath,
+				DefaultOutdir:        defaultOutdir,
+				Allowed:              nativeAllowed,
+				MaxJobs:              *maxJobsFlag,
+				MaxDownloads:         *maxDownloadsFlag,
+				Card:                 cardDefault,
+				WorkingCopyOverrides: workingCopyOverrides,
+				HistoryPolicy:        historyPolicy,
+				Spawner:              spawner,
 			})
 			if merr != nil {
 				return fmt.Errorf("init native job manager: %w", merr)
@@ -481,15 +508,19 @@ func runServe(args []string) error {
 			if !*mcpAllowJobs {
 				f := false
 				mcpCard = &f
+			} else {
+				mcpCard = cardDefault
 			}
 			mgr, merr := jobs.NewManager(jobs.ManagerOptions{
-				JobsDir:      mcpTempDir,
-				ConfigPath:   effectiveCfgPath,
-				Allowed:      nativeAllowed,
-				MaxJobs:      *maxJobsFlag,
-				MaxDownloads: *maxDownloadsFlag,
-				Card:         mcpCard,
-				Spawner:      spawner,
+				JobsDir:              mcpTempDir,
+				ConfigPath:           effectiveCfgPath,
+				DefaultOutdir:        defaultOutdir,
+				Allowed:              nativeAllowed,
+				MaxJobs:              *maxJobsFlag,
+				MaxDownloads:         *maxDownloadsFlag,
+				Card:                 mcpCard,
+				WorkingCopyOverrides: workingCopyOverrides,
+				Spawner:              spawner,
 			})
 			if merr != nil {
 				_ = os.RemoveAll(mcpTempDir)
@@ -649,6 +680,30 @@ func readStringFromConfig(configPath, key string) string {
 		return v
 	}
 	return ""
+}
+
+func resolveConfiguredDefaultOutdir(configPath string) string {
+	raw := readStringFromConfig(configPath, "output_directory")
+	if raw == "" || jobs.ValidateAllowedRoots([]string{raw}) != nil {
+		return ""
+	}
+	if strings.HasPrefix(raw, "~") {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			if raw == "~" {
+				raw = home
+			} else if raw[1] == '/' || raw[1] == '\\' {
+				raw = filepath.Join(home, raw[2:])
+			}
+		}
+	}
+	if !filepath.IsAbs(raw) || jobs.ValidateAllowedRoots([]string{raw}) != nil {
+		return ""
+	}
+	cleaned := filepath.Clean(raw)
+	if resolved, err := filepath.EvalSymlinks(cleaned); err == nil && resolved != "" {
+		return resolved
+	}
+	return cleaned
 }
 
 func writePortFileAtomic(dest string, port int) error {

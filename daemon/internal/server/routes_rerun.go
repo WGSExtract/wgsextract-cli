@@ -171,6 +171,21 @@ func (s *Server) handleJobRerun(w http.ResponseWriter, r *http.Request, info req
 	}
 	resumeVal, okResume := params["resume"].(bool)
 	reviewVal := false
+	allowOnlineOnly := false
+	var onlineOnlyDigest string
+	if s.cfg.CLIOnly && len(params) == 0 {
+		resumeVal = queryFlag(r, "resume")
+		okResume = true
+		reviewVal = queryFlag(r, "review")
+		allowOnlineOnly = queryFlag(r, "allow_online_only")
+		if rawDigest := r.URL.Query().Get("online_only_digest"); rawDigest != "" {
+			if !allowOnlineOnly || !sha256LowerHexRe.MatchString(rawDigest) {
+				writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid job rerun request.", Code: "usage"}, jobServerErrorShape)
+				return
+			}
+			onlineOnlyDigest = rawDigest
+		}
+	}
 	if rawReview, hasReview := params["review"]; hasReview {
 		b, ok := rawReview.(bool)
 		if !ok {
@@ -179,7 +194,6 @@ func (s *Server) handleJobRerun(w http.ResponseWriter, r *http.Request, info req
 		}
 		reviewVal = b
 	}
-	allowOnlineOnly := false
 	if rawOnline, hasOnline := params["allowOnlineOnly"]; hasOnline {
 		b, ok := rawOnline.(bool)
 		if !ok {
@@ -188,7 +202,6 @@ func (s *Server) handleJobRerun(w http.ResponseWriter, r *http.Request, info req
 		}
 		allowOnlineOnly = b
 	}
-	var onlineOnlyDigest string
 	if rawDigest, hasDigest := params["onlineOnlyDigest"]; hasDigest {
 		d, ok := rawDigest.(string)
 		if !ok || !allowOnlineOnly || !sha256LowerHexRe.MatchString(d) {

@@ -187,6 +187,12 @@ type LookupEvaluator interface {
 	RunLookup(ctx context.Context, name string, args map[string]any, pctx PreflightContext) (map[string]any, error)
 }
 
+// QueryLookupEvaluator is an optional interface for HTTP query-string lookups
+// (/v1/manifest, /v1/variants, /v1/report) delegating query parsing to Python.
+type QueryLookupEvaluator interface {
+	RunLookupQuery(ctx context.Context, name string, query map[string][]string, pctx PreflightContext) (map[string]any, error)
+}
+
 // ServerQueryEvaluator is an optional interface implemented alongside PreflightEvaluator
 // for host capability and working-copy cache routes (/v1/system, /v1/working-copies).
 type ServerQueryEvaluator interface {
@@ -1270,9 +1276,10 @@ type preflightBridgeRequest struct {
 	Action             string            `json:"action"`
 	ID                 string            `json:"id,omitempty"`
 	Op                 string            `json:"op,omitempty"`
-	Name               string            `json:"name,omitempty"`
-	Params             map[string]any    `json:"params,omitempty"`
-	Args               map[string]any    `json:"args,omitempty"`
+	Name               string              `json:"name,omitempty"`
+	Params             map[string]any      `json:"params,omitempty"`
+	Args               map[string]any      `json:"args,omitempty"`
+	Query              map[string][]string `json:"query,omitempty"`
 	Body               map[string]any    `json:"body,omitempty"`
 	Job                map[string]any    `json:"job,omitempty"`
 	BinsIdentity       *ArtifactIdentity `json:"bins_identity,omitempty"`
@@ -1425,6 +1432,27 @@ func (e *PythonPreflightEvaluator) RunLookup(ctx context.Context, name string, a
 		Action:  "lookup",
 		Name:    name,
 		Args:    args,
+		Context: pctx,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil || out == nil {
+		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid lookup result from preflight."}
+	}
+	return out, nil
+}
+
+// RunLookupQuery delegates an HTTP query-string read-only lookup to Python's from_query_string().
+func (e *PythonPreflightEvaluator) RunLookupQuery(ctx context.Context, name string, query map[string][]string, pctx PreflightContext) (map[string]any, error) {
+	if query == nil {
+		query = map[string][]string{}
+	}
+	raw, err := e.invoke(ctx, preflightBridgeRequest{
+		Action:  "lookup",
+		Name:    name,
+		Query:   query,
 		Context: pctx,
 	})
 	if err != nil {

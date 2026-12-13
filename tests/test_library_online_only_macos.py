@@ -10,6 +10,7 @@ import io
 import json
 import os
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 from threading import local
@@ -19,7 +20,6 @@ from unittest.mock import Mock
 
 import pytest
 
-from tests.library_scan_helpers import _files, _scan, _scan_server, _until_done
 from tests.server_helpers import _serve
 from tests.test_mygenomes import _mg
 from tests.test_online_only_files import _DecoratedScandir, _forbid_reads
@@ -34,7 +34,6 @@ from wgsextract_cli.core.mygenomes.facts import file_facts_from_stream
 from wgsextract_cli.core.mygenomes.plan import add_files, catalog_file
 from wgsextract_cli.core.mygenomes.scan import PLAN_SCHEMA
 from wgsextract_cli.core.online_only import local_reads_only, reference_read
-from wgsextract_cli.core.pinned_folder import PinnedFolder
 from wgsextract_cli.core.raw.dfasta_info import analyze_dfasta_file
 from wgsextract_cli.core.raw.reader import DiploidFastaReader
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
@@ -45,6 +44,18 @@ from wgsextract_cli.server.library import _id
 from wgsextract_cli.server.operations import PathGuard
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="Simulates macOS on POSIX")
+
+
+def _until_done(client: Any, scan_id: str, timeout: float = 15.0) -> dict[str, Any]:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        status, view = client.request("GET", f"/library/scan/{scan_id}")
+        assert status == 200, view
+        if view["state"] != "running":
+            return view
+        time.sleep(0.05)
+    raise TimeoutError(f"deep scan {scan_id} did not finish")
+
 
 _SF_DATALESS = 0x40000000
 _UF_COMPRESSED = 0x00000020
@@ -1197,83 +1208,6 @@ def test_mygenomes_import_refuses_a_plan_evicted_after_stat(
         )
     assert attempts == [plan]
     assert mac_thread_io_policy.current() == 2
-
-
-@pytest.mark.parametrize("depth", ["quick", "deep"])
-def test_folder_scan_keeps_a_refused_file_unticked_and_the_local_file_selected(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    mac_thread_io_policy: Any,
-    depth: str,
-) -> None:
-    intake = tmp_path / "intake"
-    offline = _vcf(intake / "LAB1234.vcf", "LAB1234").resolve()
-    ready = _vcf(intake / "BO2345.vcf", "BO2345")
-    attempts: list[Path] = []
-    real_open = PinnedFolder.open
-
-    def evicted(folder: PinnedFolder, name: str, flags: int, mode: int = 0o666) -> int:
-        if folder.path / name == offline:
-            attempts.append(offline)
-            assert mac_thread_io_policy.current() == 1
-            raise OSError(errno.EDEADLK, os.strerror(errno.EDEADLK), str(offline))
-        return real_open(folder, name, flags, mode)
-
-    monkeypatch.setattr(PinnedFolder, "open", evicted)
-    with _scan_server(tmp_path, intake) as client:
-        status, result = _scan(client, intake, depth=depth)
-        if depth == "deep":
-            assert status == 202, result
-            done = _until_done(client, result["scan_id"])
-            assert done["state"] == "done", done
-            result = done["plan"]
-        else:
-            assert status == 200, result
-        files = _files(result)
-        assert files[offline.name]["online_only"] is True
-        assert files[offline.name]["include"] is False
-        assert files[offline.name]["role"] == "vcf"
-        assert "file_version" not in files[offline.name]
-        assert "stats" not in files[offline.name]
-        assert files[ready.name]["include"] is True
-        assert "online_only" not in files[ready.name]
-    assert attempts == [offline]
-
-
-def test_library_import_returns_online_only_when_header_open_is_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mac_thread_io_policy: Any
-) -> None:
-    managed = tmp_path / "managed"
-    managed.mkdir()
-    intake = tmp_path / "intake"
-    sample = _vcf(intake / "LAB1234.vcf", "LAB1234").resolve()
-
-    with _serve(
-        tmp_path, [managed], browse_roots=[intake], mygenomes_root=managed
-    ) as client:
-        status, plan = client.request("POST", "/library/scan", {"path": str(intake)})
-        assert status == 200, plan
-        version = _inventory(client)["version"]
-        attempts: list[Path] = []
-        real_open = PinnedFolder.open
-
-        def evicted(
-            folder: PinnedFolder, name: str, flags: int, mode: int = 0o666
-        ) -> int:
-            target = folder.path / name
-            if target == sample:
-                attempts.append(target)
-                assert mac_thread_io_policy.current() == 1
-                raise OSError(errno.EDEADLK, os.strerror(errno.EDEADLK), str(target))
-            return real_open(folder, name, flags, mode)
-
-        monkeypatch.setattr(PinnedFolder, "open", evicted)
-        status, refused = client.request(
-            "POST", "/library/import", {"version": version, "plan": plan}
-        )
-        assert (status, refused["error"]["code"]) == (409, "online_only")
-        assert _inventory(client)["people"] == []
-    assert attempts == [sample]
 
 
 @pytest.mark.parametrize("suffix", ["vcf", "cram", "txt", "zip"])
