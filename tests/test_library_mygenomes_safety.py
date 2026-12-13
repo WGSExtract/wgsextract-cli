@@ -590,3 +590,60 @@ def test_a_shared_catalog_save_never_drops_tables_it_cannot_read(
 
     assert (refused.value.status, refused.value.code) == (409, "conflict")
     assert (mygenomes / "Jane" / GENOME_CONFIG_NAME).read_text() == body
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX symlink")
+def test_2654_catalog_writes_and_reads_fail_closed_when_mygenomes_root_is_replaced(
+    tmp_path: Path, shared: tuple[Path, Path]
+) -> None:
+    mygenomes, browse = shared
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    sample = browse / "wgse" / "sample.bam"
+
+    with _serve(
+        tmp_path, [mygenomes, browse], browse_roots=[browse], mygenomes_root=mygenomes
+    ) as client:
+        root = client.request("GET", "/browse")[1]["entries"][0]["root"]
+        choice = _choice(client, root, "wgse/sample.bam")
+        version = _inventory(client)["version"]
+
+        # Replace the approved My Genomes root with a symlink to outside after startup.
+        mygenomes.rmdir()
+        os.symlink(outside, mygenomes, target_is_directory=True)
+
+        status, reply = client.request(
+            "POST",
+            "/library/register",
+            {**choice, "name": "Jane", "version": version},
+        )
+        assert (status, reply["error"]["code"]) == (403, "path_not_allowed")
+        assert list(outside.iterdir()) == []
+        assert library_mygenomes.catalogued_allowed_paths(mygenomes) == frozenset()
+
+    # Direct write helpers also refuse a replaced root and any UNC write root.
+    with pytest.raises(RequestError) as refused_replaced:
+        library_mygenomes_writes.register_in_mygenomes(
+            mygenomes, sample, person_id=None, name="Jane"
+        )
+    assert (refused_replaced.value.status, refused_replaced.value.code) == (
+        403,
+        "path_not_allowed",
+    )
+    assert list(outside.iterdir()) == []
+
+    unc_root = Path(r"\\server\share\mygenomes")
+    with pytest.raises(RequestError) as refused_unc:
+        library_mygenomes_writes.register_in_mygenomes(
+            unc_root, sample, person_id=None, name="Jane"
+        )
+    assert (refused_unc.value.status, refused_unc.value.code) == (
+        403,
+        "path_not_allowed",
+    )
+    with pytest.raises(RequestError) as refused_create:
+        library_mygenomes_writes.create_person_in_mygenomes(unc_root, {"name": "Jane"})
+    assert (refused_create.value.status, refused_create.value.code) == (
+        403,
+        "path_not_allowed",
+    )

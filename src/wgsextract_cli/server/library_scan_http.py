@@ -17,7 +17,11 @@ from wgsextract_cli.core.dataless_io import (
     OnlineOnlyError,
     without_dataless_materialization,
 )
-from wgsextract_cli.core.folder_scope import is_network_path
+from wgsextract_cli.core.folder_scope import (
+    is_disallowed_root_path,
+    is_network_path,
+    is_unc_share_path,
+)
 from wgsextract_cli.core.mygenomes.catalog import Entry
 from wgsextract_cli.core.mygenomes.files import (
     LAYOUT_MODES,
@@ -46,7 +50,12 @@ from wgsextract_cli.core.pinned_folder import StagedPathError
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 from .library import _id
-from .library_mygenomes import _GENOME_ROLES, canonical_dir, canonical_file
+from .library_mygenomes import (
+    _GENOME_ROLES,
+    anchored_mygenomes_dir,
+    canonical_dir,
+    canonical_file,
+)
 from .library_mygenomes_writes import (
     catalog_error,
     check_entry_writable,
@@ -80,7 +89,7 @@ def _require_mygenomes(http: Handler) -> Path:
         raise RequestError(
             400, "usage", "My Genomes library is not configured on this server."
         )
-    return canonical_dir(root)
+    return anchored_mygenomes_dir(root, allow_missing=True, for_write=True)
 
 
 def _current_version_locked(http: Handler) -> str:
@@ -167,12 +176,12 @@ def _allowed_root_pairs(http: Handler) -> tuple[tuple[str, Path], ...]:
         root
         for guard in guards
         for root in guard.roots
-        if not is_network_path(os.fspath(root))
+        if not is_disallowed_root_path(os.fspath(root))
     }
     pairs = {str(root): root for root in roots}
     for guard in guards:
         for lex in guard._lexical_roots:
-            if lex in pairs or is_network_path(lex):
+            if lex in pairs or is_disallowed_root_path(lex):
                 continue
             real_target = Path(os.path.realpath(lex))
             if real_target in roots:
@@ -186,7 +195,15 @@ def _relative_parts_under_root(
 ) -> tuple[Path, tuple[str, ...]]:
     """Parse ``raw_path`` lexically and return ``(trusted_root, relative_parts)``."""
     cleaned = raw_path.strip()
-    if not cleaned or "\0" in cleaned or is_network_path(cleaned):
+    if (
+        not cleaned
+        or "\0" in cleaned
+        or is_disallowed_root_path(cleaned)
+        or (
+            is_network_path(cleaned)
+            and not any(is_unc_share_path(lex_root) for lex_root, _ in root_pairs)
+        )
+    ):
         raise RequestError(403, "path_not_allowed", "Choose an allowed local path.")
     expanded = os.path.expanduser(cleaned)
     if not os.path.isabs(expanded):

@@ -11,6 +11,7 @@ from typing import Literal, TypedDict, cast
 from uuid import uuid4
 
 from wgsextract_cli.core.atomic_output import atomic_write
+from wgsextract_cli.core.folder_scope import is_disallowed_root_path, is_network_path
 from wgsextract_cli.core.mygenomes.files import Origin
 from wgsextract_cli.core.utils import WGSExtractError
 
@@ -35,7 +36,7 @@ from .library_metadata import (
     removable_outputs_version,
     sync_deleted_output_catalogs,
 )
-from .library_mygenomes import add_catalog_person_folders
+from .library_mygenomes import add_catalog_person_folders, canonical_dir
 from .library_mygenomes_writes import (
     apply_mygenomes_edit,
     apply_mygenomes_registration,
@@ -166,7 +167,14 @@ def _registration_values(value: object) -> dict[str, str]:
 class LibraryRegistry:
     def __init__(self, path: Path, *, mygenomes_root: Path | None = None) -> None:
         self.path = path
-        self.mygenomes_root = mygenomes_root
+        if (
+            mygenomes_root is not None
+            and not is_disallowed_root_path(str(mygenomes_root))
+            and not is_network_path(str(mygenomes_root))
+        ):
+            self.mygenomes_root: Path | None = canonical_dir(mygenomes_root)
+        else:
+            self.mygenomes_root = mygenomes_root
         self.lock = threading.Lock()
         self._folder_index = PersonFolderIndex()
         self.variant_verdicts = VariantVerdicts(
@@ -792,17 +800,16 @@ class LibraryRegistry:
                 refresh_mygenomes_overlays(scanned, [person_id], guard)
             else:
                 assert person_id is not None
-                self._set_assignment(
-                    registry,
-                    scanned,
-                    file_id,
-                    {
-                        "person": person_id,
-                        "name": name,
-                        "fingerprint": selection.fingerprint,
-                        "location": str(selection.path),
-                    },
-                )
+                assignment: Assignment = {
+                    "person": person_id,
+                    "name": name,
+                    "fingerprint": selection.fingerprint,
+                    "location": str(selection.path),
+                }
+                if selection.root.joinpath(*data["path"].split("/")) != selection.path:
+                    assignment["root"] = data["root"]
+                    assignment["path"] = data["path"]
+                self._set_assignment(registry, scanned, file_id, assignment)
             # Derive the new version from the checked scan, not from a fresh scan
             # that could silently accept an unrelated filesystem change.
             stamp = file_stamp(selection.info)

@@ -100,6 +100,11 @@ _REPARSE_TAG_NAME_SURROGATE_BIT: int = 0x20000000
 _SF_DATALESS: int = stat.SF_DATALESS
 
 
+def is_cloud_offline_attributes(attributes: int) -> bool:
+    """Whether Windows file attributes indicate an offline or recall placeholder."""
+    return bool(attributes & _CLOUD_OFFLINE_ATTRIBUTES)
+
+
 def is_cloud_offline(info: os.stat_result) -> bool:
     """Detect a regular file marked dataless on macOS or offline on Windows.
 
@@ -110,7 +115,7 @@ def is_cloud_offline(info: os.stat_result) -> bool:
     if sys.platform == "darwin" and (getattr(info, "st_flags", 0) or 0) & _SF_DATALESS:
         return True
     attributes = getattr(info, "st_file_attributes", 0) or 0
-    return bool(attributes & _CLOUD_OFFLINE_ATTRIBUTES)
+    return is_cloud_offline_attributes(attributes)
 
 
 def cloud_placeholders_supported() -> bool:
