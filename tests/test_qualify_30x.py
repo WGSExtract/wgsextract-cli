@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
 import random
 import shutil
 import subprocess
 import sys
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -19,42 +21,67 @@ PWSH = shutil.which("pwsh")
 pytestmark = pytest.mark.skipif(PWSH is None, reason="PowerShell 7 required")
 
 
-@pytest.mark.parametrize("phase", ["all", "prepare", "slice", "full"])
-def test_1024_desktop_dry_run_never_creates_workspace(
-    tmp_path: Path, phase: str
-) -> None:
-    workspace = tmp_path / "space & apostrophe's"
-    result = subprocess.run(
-        [
-            str(PWSH),
-            "-NoProfile",
-            "-File",
-            str(SCRIPT),
-            "-Root",
-            str(workspace),
-            "-Phase",
-            phase,
-            "-Threads",
-            "2",
-            "-DryRun",
-        ],
+@pytest.fixture(scope="module")
+def _pwsh_env(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
+    cache = tmp_path_factory.mktemp("pwsh_xdg_cache")
+    return {**os.environ, "XDG_CACHE_HOME": str(cache)}
+
+
+@pytest.fixture(scope="module")
+def _dry_run_results(
+    tmp_path_factory: pytest.TempPathFactory, _pwsh_env: dict[str, str]
+) -> dict[str, tuple[Path, str]]:
+    root = tmp_path_factory.mktemp("dry_run_batch")
+    phases = ("all", "prepare", "slice", "full")
+    driver = root / "driver.ps1"
+    driver.write_text(
+        "param([string]$Script, [string]$OutRoot)\n"
+        "$ErrorActionPreference = 'Stop'\n"
+        "foreach ($Phase in @('all', 'prepare', 'slice', 'full')) {\n"
+        "    $PhaseRoot = Join-Path $OutRoot $Phase\n"
+        "    New-Item -ItemType Directory -Force $PhaseRoot | Out-Null\n"
+        '    $Workspace = Join-Path $PhaseRoot "space & apostrophe\'s"\n'
+        "    $Lines = & $Script -Root $Workspace -Phase $Phase -Threads 2 -DryRun *>&1 | Out-String\n"
+        '    [IO.File]::WriteAllText((Join-Path $OutRoot "$Phase.out"), $Lines)\n'
+        "}\n",
+        encoding="utf-8",
+    )
+    subprocess.run(
+        [str(PWSH), "-NoProfile", "-File", str(driver), str(SCRIPT), str(root)],
         capture_output=True,
         text=True,
         encoding="utf-8",
         check=True,
+        env=_pwsh_env,
     )
+    return {
+        phase: (
+            root / phase / "space & apostrophe's",
+            (root / f"{phase}.out").read_text(encoding="utf-8"),
+        )
+        for phase in phases
+    }
+
+
+@pytest.mark.parametrize("phase", ["all", "prepare", "slice", "full"])
+def test_1024_desktop_dry_run_never_creates_workspace(
+    _dry_run_results: dict[str, tuple[Path, str]], phase: str
+) -> None:
+    workspace, stdout = _dry_run_results[phase]
     assert not workspace.exists()
-    assert "No sample data is uploaded" in result.stdout
+    assert "No sample data is uploaded" in stdout
     expected = {
         "prepare": "download_bam",
         "slice": "forced_missing_input",
         "full": "full_realign",
     }
     for selected, step in expected.items():
-        assert (step in result.stdout) == (phase in ("all", selected))
+        assert (step in stdout) == (phase in ("all", selected))
 
 
-def test_1024_desktop_evidence_survives_failure_and_resumes(tmp_path: Path) -> None:
+def test_1024_desktop_evidence_survives_failure_and_resumes(
+    tmp_path: Path, _pwsh_env: dict[str, str]
+) -> None:
     runner = ROOT / "tests" / "powershell" / "qualify_30x.ps1"
     result = subprocess.run(
         [
@@ -73,6 +100,7 @@ def test_1024_desktop_evidence_survives_failure_and_resumes(tmp_path: Path) -> N
         text=True,
         encoding="utf-8",
         check=False,
+        env=_pwsh_env,
     )
     assert result.returncode == 0, result.stdout + result.stderr
     summary = json.loads(
@@ -110,7 +138,9 @@ def test_1024_desktop_evidence_survives_failure_and_resumes(tmp_path: Path) -> N
         assert b"first failure" in archive.read(failure_log)
 
 
-def test_1114_relative_roots_follow_powershell_location(tmp_path: Path) -> None:
+def test_1114_relative_roots_follow_powershell_location(
+    tmp_path: Path, _pwsh_env: dict[str, str]
+) -> None:
     target = tmp_path / "space & apostrophe's"
     target.mkdir()
     runner = tmp_path / "paths.ps1"
@@ -127,41 +157,89 @@ def test_1114_relative_roots_follow_powershell_location(tmp_path: Path) -> None:
         encoding="utf-8",
         check=True,
         cwd=ROOT,
+        env=_pwsh_env,
     )
     assert str(target / "run") in result.stdout
     assert str(target / "install") in result.stdout
     assert not (target / "run").exists()
 
 
+@pytest.fixture(scope="module")
+def _missing_metadata_runs(
+    tmp_path_factory: pytest.TempPathFactory, _pwsh_env: dict[str, str]
+) -> dict[str, tuple[Path, int, str]]:
+    root = tmp_path_factory.mktemp("missing_metadata_batch")
+    runner = ROOT / "tests/powershell/qualify_30x.ps1"
+    driver = root / "driver.ps1"
+    driver.write_text(
+        "param([string]$Runner, [string]$Helpers, [string]$OutRoot, [string]$ChildPython, [string]$ModeA, [string]$ModeB)\n"
+        "$ErrorActionPreference = 'Stop'\n"
+        "foreach ($Mode in @($ModeA, $ModeB)) {\n"
+        "    $CaseRoot = Join-Path $OutRoot $Mode\n"
+        "    New-Item -ItemType Directory -Force $CaseRoot | Out-Null\n"
+        "    $Code = 0\n"
+        "    $Out = ''\n"
+        "    try {\n"
+        "        $Out = & $Runner -Helpers $Helpers -Root $CaseRoot -UnavailableStartTime $Mode -ChildPython $ChildPython *>&1 | Out-String\n"
+        "    } catch {\n"
+        "        $Code = 1\n"
+        "        $Out = ($_ | Out-String)\n"
+        "    }\n"
+        '    [IO.File]::WriteAllText((Join-Path $OutRoot "$Mode.code"), [string]$Code)\n'
+        '    [IO.File]::WriteAllText((Join-Path $OutRoot "$Mode.log"), $Out)\n'
+        "}\n",
+        encoding="utf-8",
+    )
+
+    def _run_pair(modes: tuple[str, str]) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [
+                str(PWSH),
+                "-NoProfile",
+                "-File",
+                str(driver),
+                str(runner),
+                str(HELPERS),
+                str(root),
+                sys.executable,
+                *modes,
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+            timeout=60,
+            env=_pwsh_env,
+        )
+
+    pairs = (("throw-exited", "throw-live"), ("null-exited", "null-live"))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        procs = list(pool.map(_run_pair, pairs))
+    results: dict[str, tuple[Path, int, str]] = {}
+    for pair, proc in zip(pairs, procs, strict=True):
+        for mode in pair:
+            code_file = root / f"{mode}.code"
+            log_file = root / f"{mode}.log"
+            if code_file.is_file():
+                code = int(code_file.read_text(encoding="utf-8").strip())
+                log = log_file.read_text(encoding="utf-8")
+            else:
+                code = proc.returncode or 1
+                log = proc.stdout + proc.stderr
+            results[mode] = (root / mode, code, log)
+    return results
+
+
 @pytest.mark.parametrize(
     "unavailable_start_time", ["throw-exited", "null-exited", "throw-live", "null-live"]
 )
 def test_798_missing_process_metadata_keeps_logs_exit_status_and_evidence(
-    tmp_path: Path, unavailable_start_time: str
+    _missing_metadata_runs: dict[str, tuple[Path, int, str]],
+    unavailable_start_time: str,
 ) -> None:
-    result = subprocess.run(
-        [
-            str(PWSH),
-            "-NoProfile",
-            "-File",
-            str(ROOT / "tests/powershell/qualify_30x.ps1"),
-            "-Helpers",
-            str(HELPERS),
-            "-Root",
-            str(tmp_path),
-            "-UnavailableStartTime",
-            unavailable_start_time,
-            "-ChildPython",
-            sys.executable,
-        ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-        timeout=60,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    evidence = tmp_path / "evidence"
+    case_root, returncode, output = _missing_metadata_runs[unavailable_start_time]
+    assert returncode == 0, output
+    evidence = case_root / "evidence"
     summary = json.loads((evidence / "summary.json").read_text(encoding="utf-8"))
     steps = {step["step"]: step for step in summary["steps"]}
     assert steps["fast_stdout"]["status"] == "complete"
