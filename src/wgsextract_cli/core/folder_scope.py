@@ -656,7 +656,7 @@ def resolve_path_in_root(
             _close_all()
 
     # Windows / fallback: never call realpath on an untrusted symlink.
-    if sys.platform == "win32":
+    if sys.platform == "win32" and os.name == "nt":
         if is_unc_share_path(str(root)):
             if not _verify_unc_prefixes_no_links(root, allow_missing=allow_missing):
                 return None
