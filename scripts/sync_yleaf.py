@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Compare upstream revisions and reproducibly package Yleaf's data release."""
+"""Compare upstream revisions and reproducibly package Yleaf's data release.
+
+Upstream's liftOver chain files (``*.over.chain.gz``) are left out: native
+Yleaf never reads them, and every tool that lifts coordinates uses the chains
+reference bootstrap v1 ships."""
 
 import argparse
 import gzip
@@ -10,8 +14,6 @@ import json
 import tarfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-
-from wgsextract_cli.ydna.yleaf_native.data import UCSC_README, ucsc_chain_terms
 
 if TYPE_CHECKING or __package__:
     from scripts.maintainer_git import git_bytes
@@ -30,8 +32,23 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def release_tag(tag: str, release: int) -> str:
+    """``yleaf-data-<tag>``, or ``yleaf-data-<tag>-<N>`` for a repack."""
+    return f"yleaf-data-{tag}" + (f"-{release}" if release > 1 else "")
+
+
+def packed(path: str) -> bool:
+    """Whether an upstream ``yleaf/data`` file goes into the packs."""
+    return not path.endswith(".over.chain.gz")
+
+
 def sync(
-    checkout: Path, tag: str, output: Path, *, write_manifest: bool = False
+    checkout: Path,
+    tag: str,
+    output: Path,
+    *,
+    release: int = 1,
+    write_manifest: bool = False,
 ) -> None:
     base = json.loads((PACKAGE / "provenance.json").read_text(encoding="utf-8"))
     commit = git(checkout, "rev-parse", f"{tag}^{{commit}}").decode().strip()
@@ -42,10 +59,11 @@ def sync(
         ).decode()
     )
     output.mkdir(parents=True, exist_ok=True)
+    release_name = release_tag(tag, release)
     manifest: dict[str, object] = {
         "schema_version": 1,
         "upstream": {**base, "tag": tag, "commit": commit},
-        "release_tag": f"yleaf-data-{tag}",
+        "release_tag": release_name,
     }
     archives: dict[str, dict[str, Any]] = {}
     for folder in ("hg19", "hg38", "t2t", "hg_prediction_tables"):
@@ -59,10 +77,8 @@ def sync(
         members = {
             path.removeprefix("yleaf/data/"): git(checkout, "show", f"{commit}:{path}")
             for path in paths
+            if packed(path)
         }
-        # UCSC's chain licence must travel in the same archive as its chains.
-        if any(member.endswith(".over.chain.gz") for member in members):
-            members[f"{folder}/{UCSC_README}"] = (PACKAGE / UCSC_README).read_bytes()
         files = {}
         with (output / name).open("wb") as stream:
             with gzip.GzipFile(filename="", fileobj=stream, mode="wb", mtime=0) as gz:
@@ -76,20 +92,12 @@ def sync(
         asset = output / name
         archives[folder] = {
             "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/"
-            f"yleaf-data-{tag}/{name}",
+            f"{release_name}/{name}",
             "sha256": sha256(asset.read_bytes()),
             "size": asset.stat().st_size,
             "files": files,
         }
     manifest["archives"] = archives
-    # Recorded so the CLI also installs the README beside chains from packs
-    # published before it was packed with them.
-    manifest["third_party"] = {
-        name: ucsc_chain_terms(name)
-        for archive in archives.values()
-        for name in archive["files"]
-        if name.endswith(".over.chain.gz")
-    }
     content = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
     (output / "manifest.json").write_text(content, encoding="utf-8", newline="\n")
     (output / "SHA256SUMS").write_text(
@@ -124,12 +132,24 @@ def main() -> None:
         "--output", type=Path, required=True, help="out/ data release directory"
     )
     parser.add_argument(
+        "--release",
+        type=int,
+        default=1,
+        help="Pack release of this tag; past 1 the release is yleaf-data-<tag>-<N>",
+    )
+    parser.add_argument(
         "--write-manifest",
         action="store_true",
         help="After reviewing/porting the diff, update packaged pins and provenance",
     )
     args = parser.parse_args()
-    sync(args.upstream, args.tag, args.output, write_manifest=args.write_manifest)
+    sync(
+        args.upstream,
+        args.tag,
+        args.output,
+        release=args.release,
+        write_manifest=args.write_manifest,
+    )
 
 
 if __name__ == "__main__":

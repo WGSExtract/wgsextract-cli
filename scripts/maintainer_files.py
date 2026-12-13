@@ -5,6 +5,10 @@ from __future__ import annotations
 import hashlib
 import urllib.request
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from wgsextract_cli.core.liftover_chains import ChainSource
 
 
 def sha256_file(path: Path) -> str:
@@ -30,4 +34,19 @@ def fetch_pinned(url: str, sha256: str, cache: Path, *, download: bool = True) -
     digest = sha256_file(path)
     if digest != sha256:
         raise SystemExit(f"{path}: sha256 {digest}, expected {sha256}")
+    return path
+
+
+def bootstrap_chain(folder: Path, source: ChainSource) -> Path:
+    """``source``, a liftOver chain reference bootstrap v1 ships, from
+    ``folder`` (a reference library, or any folder holding its chains),
+    checked against the SHA-256 in ``core/liftover_chains.py``."""
+    path = folder / source.name
+    if not path.is_file():
+        raise SystemExit(
+            f"{path} is missing; install reference bootstrap v1 there "
+            "('wgsextract ref bootstrap') or pass a folder holding its chains."
+        )
+    if (digest := sha256_file(path)) != source.sha256:
+        raise SystemExit(f"{path}: sha256 {digest}, expected {source.sha256}")
     return path

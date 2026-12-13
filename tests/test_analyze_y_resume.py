@@ -25,24 +25,34 @@ def test_1215_stale_info_cache_does_not_skip_y_lineage(
     assert json.loads(cache.read_text(encoding="utf-8"))["gender"] == "Female"
 
 
-@pytest.mark.parametrize("tree_id", ["ftdna", "isogg"])
-def test_issue1168_updated_polarity_pin_reruns_y_lineage_on_resume(
+@pytest.mark.parametrize(
+    ("tree_id", "module"),
+    [
+        ("ftdna", "polarity"),
+        ("isogg", "polarity"),
+        # PR #2676 review: yleaf-yfull-v14.06.0-2 repacks positions, same version.
+        ("yfull", "positions"),
+        ("yfull", "tree"),
+    ],
+)
+def test_issue1168_updated_module_pin_reruns_y_lineage_on_resume(
     fake: FakeSteps,
     bam: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     tree_id: str,
+    module: str,
 ) -> None:
     fake.settings["y_tree"] = tree_id
     args = ("--input", bam, "--outdir", str(tmp_path / "out"), "--skip-calling")
-    polarity = tree_metadata(tree_id)["modules"]["polarity"]
+    spec = tree_metadata(tree_id)["modules"][module]
     first = fake.run(*args)
     assert first.code == 0
     assert first.ran == ["info", "mt-haplogroup", "y-haplogroup"]
     assert fake.run(*args).ran == []
 
     # Simulate upgrading only the bundled module pin, not the underlying tree.
-    monkeypatch.setitem(polarity, "sha256", "0" * 64)
+    monkeypatch.setitem(spec, "sha256", "0" * 64)
     resumed = fake.run(*args)
     assert resumed.code == 0
     assert resumed.ran == ["y-haplogroup"]

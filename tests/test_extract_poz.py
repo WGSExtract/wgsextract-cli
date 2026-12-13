@@ -81,7 +81,8 @@ def test_poz_rejects_unknown_and_inconsistent_coordinates(tmp_path, contigs):
 
 
 def test_t2t_poz_mask_keeps_most_of_the_lifted_hg38_regions():
-    """#1170: the hg38ToHs1 lift keeps ~11 Mb of sorted, disjoint chrY regions."""
+    """#1170: the grch38-chm13v2 lift keeps ~11 Mb of sorted, disjoint chrY
+    regions."""
     rows = [
         line.split("\t")
         for line in files("wgsextract_cli")
@@ -98,7 +99,7 @@ def test_t2t_poz_mask_keeps_most_of_the_lifted_hg38_regions():
 
 @needs_htslib
 def test_t2t_poz_keeps_independently_lifted_sites_not_t2t_only_sequence(tmp_path):
-    """#1170: pyliftover's hg38ToHs1 lift of hg38 Poz sites, 0-based, across
+    """#1170: pyliftover's grch38-chm13v2 lift of hg38 Poz sites, 0-based, across
     regions and reverse-strand chains, must be kept; the T2T-only TSPY array
     insertion and the X-transposed region must not."""
     kept = {
@@ -106,9 +107,9 @@ def test_t2t_poz_keeps_independently_lifted_sites_not_t2t_only_sequence(tmp_path
         8_105_125: 7_761_126,
         12_866_956: 13_775_229,
         20_941_141: 21_816_375,
-        21_030_000: 21_920_942,  # reverse-strand chain
+        22_241_853: 23_180_083,  # reverse-strand chain
         22_233_000: 23_189_043,  # reverse-strand chain
-        22_288_352: 23_083_897,
+        22_288_352: 23_133_597,  # reverse-strand chain
         26_538_352: 27_350_292,
     }
     dropped = {"tspy_insertion": 9_300_000, "x_transposed": 4_000_000}
