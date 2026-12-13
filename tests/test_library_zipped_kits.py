@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 
 from wgsextract_cli.commands._microarray.combined import zip_kit
-from wgsextract_cli.server.library import _kind
+from wgsextract_cli.server.library import _kind, scan_library, stat_ctime_reliable
+from wgsextract_cli.server.operations import PathGuard
 
 KIT = "# 23andMe\n# rsid\tchromosome\tposition\tgenotype\nrs1\t1\t1000\tAA\n"
 
@@ -36,6 +37,37 @@ def test_a_zipped_generated_kit_is_raw_data(tmp_path: Path, method: int) -> None
     with zipfile.ZipFile(kit, "w", method) as archive:
         archive.writestr("sample_23andMe_V3.txt", KIT)
     assert _kind(kit) == "RAW"
+
+
+_HEADS = Path(__file__).resolve().parents[1] / (
+    "src/wgsextract_cli/assets/microarray/raw_file_templates/head"
+)
+
+
+@pytest.mark.parametrize("head", sorted(_HEADS.iterdir()), ids=lambda head: head.stem)
+def test_every_shipped_vendor_header_zipped_is_raw_data(
+    tmp_path: Path, head: Path
+) -> None:
+    # FTDNA, Genera and meuDNA headers name no vendor and label the genotype RESULT.
+    row = b'"rs1","1","1000","AA"\n' if head.suffix == ".csv" else b"rs1\t1\t1000\tAA\n"
+    kit = tmp_path / f"sample_{head.stem}.zip"
+    with zipfile.ZipFile(kit, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(f"sample_{head.stem}{head.suffix}", head.read_bytes() + row)
+    assert _kind(kit) == "RAW"
+
+
+@pytest.mark.skipif(
+    not stat_ctime_reliable(), reason="the scan cache is off without kernel ctime"
+)
+def test_a_rejected_zip_is_watched_so_rewriting_it_rescans(tmp_path: Path) -> None:
+    folder = tmp_path / "lib" / "Alice"
+    folder.mkdir(parents=True)
+    archive_path = folder / "Alice_23andMe_V3.zip"
+    with zipfile.ZipFile(archive_path, "w") as archive:
+        archive.writestr("notes.txt", "not a kit\n")
+    scan = scan_library(PathGuard([tmp_path / "lib"]))
+    assert scan.unassigned == [] and scan.people == []
+    assert archive_path in scan.watched_files
 
 
 @pytest.mark.parametrize(

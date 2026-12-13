@@ -70,7 +70,7 @@ MAX_FILES = 2_000
 MAX_WORKSPACE_BYTES = 1 << 20
 _RACY_MTIME_NS = 50_000_000 if os.name == "nt" else 10_000_000
 _MAX_WATCHED_NON_GENOME = 256
-_SNIFFED_SUFFIXES = (".txt", ".csv", ".tsv", ".txt.gz", ".csv.gz", ".tsv.gz")
+_SNIFFED_SUFFIXES = (".txt", ".csv", ".tsv", ".txt.gz", ".csv.gz", ".tsv.gz", ".zip")
 _SUFFIXES: tuple[tuple[FileKind, tuple[str, ...]], ...] = (
     ("BAM", (".bam",)),
     ("CRAM", (".cram",)),
@@ -167,8 +167,11 @@ def _kind(
         return "RAW"
     for line in head.splitlines():
         columns = line.replace(b'"', b"").lstrip(b"# ").replace(b",", b"\t").split()
+        # FTDNA, MyHeritage, Genera and meuDNA label the genotype RESULT.
         if {b"rsid", b"chromosome", b"position"}.issubset(columns) and (
-            b"genotype" in columns or {b"allele1", b"allele2"}.issubset(columns)
+            b"genotype" in columns
+            or b"result" in columns
+            or {b"allele1", b"allele2"}.issubset(columns)
         ):
             return "RAW"
     return None

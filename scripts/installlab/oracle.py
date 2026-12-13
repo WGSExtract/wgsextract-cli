@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -69,6 +70,14 @@ EXPECTED_FAILURES = {
 WRONG_FAILURE_REASONS = {
     "y_haplo": ("Failed command execution", "is not recognized as an internal"),
 }
+
+
+def kit_lines(path: Path) -> list[str]:
+    """A microarray vendor file's lines: `microarray` writes <base>_<format>.zip
+    holding the one .txt or .csv, as WGS Extract v4 did."""
+    with zipfile.ZipFile(path) as archive:
+        (member,) = archive.namelist()
+        return archive.read(member).decode("utf-8").splitlines()
 
 
 @dataclass
@@ -360,9 +369,9 @@ class Oracle:
         # The 23andMe file uses real hg19 positions, which the rebased mini genome
         # doesn't cover, so it is all no-calls; the CombinedKit uses the dataset's
         # own targets. At 5x, weak sites must be no-calls, not wrong genotypes.
-        kit_23andme = self.output("microarray", "HG00096.hg19-mini_23andMe_V5.txt")
+        kit_23andme = self.output("microarray", "HG00096.hg19-mini_23andMe_V5.zip")
         rows_23andme = sum(
-            1 for line in kit_23andme.open(encoding="utf-8") if not line.startswith("#")
+            1 for line in kit_lines(kit_23andme) if not line.startswith("#")
         )
         truth: dict[tuple[str, str], str] = {}
         query = self.run_tool(
