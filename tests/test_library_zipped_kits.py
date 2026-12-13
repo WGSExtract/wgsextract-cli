@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from wgsextract_cli.commands._microarray.combined import zip_kit
+from wgsextract_cli.core.microarray.revisions import read_raw_bytes
 from wgsextract_cli.server.library import _kind, scan_library, stat_ctime_reliable
 from wgsextract_cli.server.operations import PathGuard
 
@@ -29,6 +30,18 @@ def test_zip_kit_replaces_the_plain_kit_and_its_old_sidecar(tmp_path: Path) -> N
     with zipfile.ZipFile(zipped) as archive:
         assert archive.namelist() == [plain.name]
         assert archive.read(plain.name) == plain_bytes
+
+
+def test_a_kit_from_a_dot_named_input_reads_back(tmp_path: Path) -> None:
+    # `microarray --input .sample.bam` writes .sample_23andMe_V5.zip.
+    plain = tmp_path / ".sample_23andMe_V5.txt"
+    plain.write_bytes(KIT.encode())
+    zipped = Path(zip_kit(str(plain)))
+    with zipfile.ZipFile(zipped, "a") as archive:  # as macOS Finder re-zips it
+        archive.writestr("__MACOSX/._.sample_23andMe_V5.txt", "")
+        archive.writestr(".DS_Store", "")
+        archive.writestr("._.sample_23andMe_V5.txt", "")
+    assert read_raw_bytes(zipped) == KIT.encode()
 
 
 @pytest.mark.parametrize("method", [zipfile.ZIP_DEFLATED, zipfile.ZIP_STORED])
