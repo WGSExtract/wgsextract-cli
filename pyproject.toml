@@ -112,6 +112,9 @@ exclude = ["/src/wgsextract_cli/assets/cli/help-index.json", "/src/wgsextract_cl
 [tool.hatch.build.targets.wheel]
 packages = ["src/wgsextract_cli"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"policy" = "wgsextract_cli/assets/policy"
+
 [tool.hatch.build.hooks.custom]
 path = "scripts/build_package_artifacts.py"
 dependencies = ["platformdirs", "pyliftover==0.4.1", "tomli-w"]

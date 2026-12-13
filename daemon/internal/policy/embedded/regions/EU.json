@@ -1,0 +1,9 @@
+{
+  "$schema": "../schemas/policy.1.schema.json",
+  "schema_version": 1,
+  "kind": "region",
+  "region_code": "EU",
+  "clinical_lab_accreditation": "ISO 15189-accredited",
+  "clinical_lab_example": "ISO 15189-accredited",
+  "cohort_disclosure_floor": null
+}

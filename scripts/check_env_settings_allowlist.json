@@ -109,5 +109,10 @@
   },
   "src/wgsextract_cli/main.py": {
     "getenv() 'WGSEXTRACT_GUI_APP_DATA'": 1
+  },
+  "src/wgsextract_cli/policy/loader.py": {
+    "environ.get() 'LANG'": 1,
+    "environ.get() 'LC_ALL'": 1,
+    "environ.get() 'LC_MESSAGES'": 1
   }
 }

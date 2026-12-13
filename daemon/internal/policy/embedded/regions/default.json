@@ -1,0 +1,9 @@
+{
+  "$schema": "../schemas/policy.1.schema.json",
+  "schema_version": 1,
+  "kind": "region",
+  "region_code": "default",
+  "clinical_lab_accreditation": "accredited clinical laboratory",
+  "clinical_lab_example": "",
+  "cohort_disclosure_floor": null
+}
