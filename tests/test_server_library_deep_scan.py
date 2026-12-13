@@ -164,12 +164,14 @@ def test_a_new_deep_scan_cancels_a_running_one_and_waits_for_it(
     for index in range(3):
         _write_fastq(intake / f"level{index}" / f"S{index}_R1.fastq")
     held: list[FolderWalk] = []
+    first_entered = threading.Event()
     release = threading.Event()
     real_keep = FolderWalk.keep
 
     def held_keep(self: FolderWalk) -> bool:
         if self not in held:
             held.append(self)
+            first_entered.set()
         assert release.wait(30)
         return real_keep(self)
 
@@ -177,9 +179,7 @@ def test_a_new_deep_scan_cancels_a_running_one_and_waits_for_it(
     with _scan_server(tmp_path, intake) as client:
         status, first = _scan(client, intake, depth="deep")
         assert status == 202, first
-        deadline = time.monotonic() + 30
-        while not held and time.monotonic() < deadline:
-            time.sleep(0.01)
+        assert first_entered.wait(30)
         [first_walk] = held
 
         status, second = _scan(client, intake, depth="deep")
@@ -187,12 +187,12 @@ def test_a_new_deep_scan_cancels_a_running_one_and_waits_for_it(
         assert first_walk.cancel is not None and first_walk.cancel.is_set()
         status, gone = client.request("GET", f"/library/scan/{first['scan_id']}")
         assert (status, gone["error"]["code"]) == (404, "not_found")
-        # The second waits for the cancelled first to stop before walking
-        time.sleep(0.2)
-        assert held == [first_walk]
+        # While the cancelled first scan is still held, the replacement waits
+        # before starting its own walk.
         status, waiting = client.request("GET", f"/library/scan/{second['scan_id']}")
         assert waiting["state"] == "running"
         assert waiting["progress"]["folders"] == 0
+        assert held == [first_walk]
 
         release.set()
         done = _until_done(client, second["scan_id"])
@@ -788,3 +788,120 @@ def test_server_close_cancels_the_deep_scan_and_refuses_new_ones(
     finally:
         server.server_close()
         manager.shutdown()
+
+
+def test_2294_deep_scan_cancel_racing_completion_never_publishes_plan() -> None:
+    """If cancel() arrives after run(walk) has computed its plan but before
+    LibraryScans publishes it, the scan ends cancelled and exposes no plan."""
+    slot = LibraryScans()
+    plan_computed = threading.Event()
+    allow_return = threading.Event()
+    worker_threads: list[threading.Thread] = []
+
+    def run(walk: FolderWalk) -> dict[str, Any]:
+        worker_threads.append(threading.current_thread())
+        plan_computed.set()
+        assert allow_return.wait(5)
+        # Deliberately return a completed plan without re-checking walk.cancel
+        # to hit the post-run lock race in LibraryScans._run.
+        return {"entries": [], "singlets": [], "depth": "deep"}
+
+    try:
+        started = slot.start(run, version="v1")
+        scan_id = started["scan_id"]
+        assert plan_computed.wait(5)
+
+        cancelling = slot.cancel(scan_id)
+        assert cancelling["state"] == "running"
+
+        allow_return.set()
+        assert len(worker_threads) == 1
+        worker_threads[0].join(5)
+        assert not worker_threads[0].is_alive()
+
+        view = slot.status(scan_id)
+        assert view["state"] == "cancelled"
+        assert "plan" not in view
+        with pytest.raises(RequestError) as refused:
+            slot.plan(scan_id)
+        assert (refused.value.status, refused.value.code) == (409, "conflict")
+    finally:
+        allow_return.set()
+        slot.close()
+        for thread in worker_threads:
+            if thread.is_alive():
+                thread.join(5)
+
+
+def test_2294_chained_deep_scan_replacements_never_overlap_walks() -> None:
+    """Starting scan 2 and then scan 3 while scan 1 is still active cancels
+    both earlier scans, skips scan 2's walk completely, and runs scan 3 only
+    after scan 1 has exited."""
+    slot = LibraryScans()
+    run1_entered = threading.Event()
+    release_run1 = threading.Event()
+    run3_entered = threading.Event()
+    worker_threads: list[threading.Thread] = []
+    events: list[tuple[str, int]] = []
+    active = 0
+    max_active = 0
+    state_lock = threading.Lock()
+
+    def run1(walk: FolderWalk) -> dict[str, Any]:
+        nonlocal active, max_active
+        worker_threads.append(threading.current_thread())
+        with state_lock:
+            active += 1
+            max_active = max(max_active, active)
+            events.append(("enter", 1))
+        run1_entered.set()
+        assert release_run1.wait(5)
+        with state_lock:
+            events.append(("exit", 1))
+            active -= 1
+        raise ScanCancelled
+
+    def run2(walk: FolderWalk) -> dict[str, Any]:
+        with state_lock:
+            events.append(("enter", 2))
+        return {"entries": [], "singlets": [], "depth": "deep"}
+
+    def run3(walk: FolderWalk) -> dict[str, Any]:
+        nonlocal active, max_active
+        worker_threads.append(threading.current_thread())
+        with state_lock:
+            active += 1
+            max_active = max(max_active, active)
+            events.append(("enter", 3))
+        run3_entered.set()
+        with state_lock:
+            events.append(("exit", 3))
+            active -= 1
+        return {"entries": [], "singlets": [], "depth": "deep"}
+
+    try:
+        first = slot.start(run1, version="v1")
+        assert run1_entered.wait(5)
+
+        second = slot.start(run2, version="v2")
+        third = slot.start(run3, version="v3")
+        assert first["scan_id"] != second["scan_id"] != third["scan_id"]
+        assert events == [("enter", 1)]
+
+        release_run1.set()
+        assert run3_entered.wait(5)
+        for thread in list(worker_threads):
+            thread.join(5)
+            assert not thread.is_alive()
+
+        assert max_active == 1
+        assert events == [("enter", 1), ("exit", 1), ("enter", 3), ("exit", 3)]
+        final = slot.status(third["scan_id"])
+        assert final["state"] == "done"
+        assert slot.plan(third["scan_id"])[0] == "v3"
+    finally:
+        release_run1.set()
+        slot.close()
+        for thread in list(worker_threads):
+            if thread.is_alive():
+                thread.join(5)

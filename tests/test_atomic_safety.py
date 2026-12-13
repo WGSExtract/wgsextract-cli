@@ -625,10 +625,13 @@ def test_1065_shared_guard_in_sticky_directory_keeps_locking(
     assert guard.stat().st_ino == inode
 
 
-def test_concurrent_stale_lock_reclaimers_never_evict_a_new_owner(tmp_path):
+def test_concurrent_stale_lock_reclaimers_never_evict_a_new_owner(
+    tmp_path, monkeypatch
+):
     from wgsextract_cli.core.file_lock import exclusive_lock
 
     lock = tmp_path / "index.lock"
+    guard = tmp_path / "index.lock.guard"
     lock.write_text(
         json.dumps({"pid": 2147483647, "created": 0, "host": socket.gethostname()}),
         encoding="utf-8",
@@ -641,10 +644,26 @@ def test_concurrent_stale_lock_reclaimers_never_evict_a_new_owner(tmp_path):
         }
     )
     errors = []
+    second_waiting = threading.Event()
+    second_tid: list[int] = []
+    real_open = os.open
+
+    def notice_second_guard_open(path, flags, mode=0o777, **kwargs):
+        fd = real_open(path, flags, mode, **kwargs)
+        if (
+            second_tid
+            and threading.get_ident() == second_tid[0]
+            and Path(path) == guard
+        ):
+            second_waiting.set()
+        return fd
+
+    monkeypatch.setattr(os, "open", notice_second_guard_open)
 
     def second_reclaimer():
+        second_tid.append(threading.get_ident())
         try:
-            with build_lock(str(lock), timeout=1):
+            with build_lock(str(lock), timeout=0.2):
                 pass
         except WGSExtractError as error:
             errors.append(error)
@@ -654,7 +673,7 @@ def test_concurrent_stale_lock_reclaimers_never_evict_a_new_owner(tmp_path):
     with exclusive_lock(lock):
         second = threading.Thread(target=second_reclaimer)
         second.start()
-        time.sleep(0.2)
+        assert second_waiting.wait(5)
         lock.write_text(owner, encoding="utf-8")
     second.join(5)
     assert not second.is_alive()
