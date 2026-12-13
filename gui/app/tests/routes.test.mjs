@@ -4843,6 +4843,17 @@ test("#2647: open-bundle-workspace and result/open launch detached without proce
 });
 
 after(async () => {
+  const dumpPath = process.env.WGSE_TEST_HANDLE_DUMP;
+  const writeDiag = (msg) => {
+    if (dumpPath) {
+      try {
+        appendFileSync(dumpPath, `${msg}\n`, "utf8");
+      } catch {
+        // Best-effort diagnostic file.
+      }
+    }
+  };
+  writeDiag(`AFTER_ENTERED resources=${JSON.stringify(process.getActiveResourcesInfo())}`);
   assert.deepEqual(
     Object.keys(globalAgent.sockets),
     [],
@@ -4856,12 +4867,13 @@ after(async () => {
     [],
     `routes.test.mjs left active server/process handles behind: ${leaked.join(", ")}`,
   );
-  // Close Node's global undici fetch() client keep-alive pool after all tests finish; on Windows Node v24
-  // unconsumed keep-alive client sockets can otherwise hold the test worker open past test completion.
+  // Destroy Node's global undici fetch() client keep-alive pool after all tests finish;
+  // .close() waits indefinitely on unconsumed bodies, while .destroy() tears down pooled client sockets.
   const globalDispatcher = globalThis[Symbol.for("undici.globalDispatcher.1")];
-  if (globalDispatcher && typeof globalDispatcher.close === "function") {
-    await globalDispatcher.close().catch(() => {});
+  if (globalDispatcher && typeof globalDispatcher.destroy === "function") {
+    await globalDispatcher.destroy().catch(() => {});
   }
+  writeDiag(`AFTER_DONE resources=${JSON.stringify(process.getActiveResourcesInfo())}`);
   // If any handle still keeps the worker alive after all tests finish, write exact libuv handles to the
   // runner's unbuffered dump file so CI prints them even when node --test buffers worker stderr.
   const dumpHandles = setTimeout(() => {
@@ -4880,15 +4892,9 @@ after(async () => {
     const requests = typeof process._getActiveRequests === "function"
       ? process._getActiveRequests().map((req) => req?.constructor?.name ?? typeof req)
       : [];
-    const line = `ROUTES_POST_AFTER_HANDLES: ${JSON.stringify({ resources: process.getActiveResourcesInfo(), handles, requests })}\n`;
-    if (process.env.WGSE_TEST_HANDLE_DUMP) {
-      try {
-        appendFileSync(process.env.WGSE_TEST_HANDLE_DUMP, line, "utf8");
-      } catch {
-        // Best-effort diagnostic file.
-      }
-    }
-    console.error(line.trimEnd());
+    const line = `ROUTES_POST_AFTER_HANDLES: ${JSON.stringify({ resources: process.getActiveResourcesInfo(), handles, requests })}`;
+    writeDiag(line);
+    console.error(line);
   }, 5_000);
   dumpHandles.unref();
 });
