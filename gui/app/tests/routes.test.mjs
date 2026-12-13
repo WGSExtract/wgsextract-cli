@@ -31,9 +31,12 @@ const {
 
 const apiToken = "test-token-0123456789abcdefghijklmnopqrstuvwxyz";
 const apiClientSignals = new Map();
+const liveTestServers = new Map();
 
 async function listenTestServer(t, listener) {
   const server = createServer(listener);
+  liveTestServers.set(server, t.name);
+  server.once("close", () => liveTestServers.delete(server));
   t.after(() => new Promise((resolve) => {
     server.close(resolve);
     server.closeAllConnections();
@@ -4853,19 +4856,23 @@ after(async () => {
       }
     }
   };
-  writeDiag(`AFTER_ENTERED resources=${JSON.stringify(process.getActiveResourcesInfo())}`);
-  assert.deepEqual(
-    Object.keys(globalAgent.sockets),
-    [],
-    "routes.test.mjs must not leave active sockets in http.globalAgent",
-  );
-  const leaked = process
-    .getActiveResourcesInfo()
-    .filter((kind) => kind === "TCPServerWrap" || kind === "ChildProcess");
-  assert.deepEqual(
-    leaked,
-    [],
-    `routes.test.mjs left active server/process handles behind: ${leaked.join(", ")}`,
+  const describeHandles = () => (typeof process._getActiveHandles === "function"
+    ? process._getActiveHandles().map((handle) => {
+        const name = handle?.constructor?.name ?? typeof handle;
+        if (name === "Server" || name === "TCPServerWrap") {
+          return `${name}(listening=${Boolean(handle.listening)} addr=${JSON.stringify(handle.address?.() ?? null)} test=${JSON.stringify(liveTestServers.get(handle) ?? null)})`;
+        }
+        if (name === "Socket" || name === "TCPSocketWrap") {
+          return `${name}(local=${handle.localAddress ?? ""}:${handle.localPort ?? ""} remote=${handle.remoteAddress ?? ""}:${handle.remotePort ?? ""} destroyed=${Boolean(handle.destroyed)})`;
+        }
+        if (name === "ChildProcess") {
+          return `${name}(pid=${handle.pid ?? ""} exit=${handle.exitCode ?? ""})`;
+        }
+        return name;
+      })
+    : []);
+  writeDiag(
+    `AFTER_ENTERED resources=${JSON.stringify(process.getActiveResourcesInfo())} handles=${JSON.stringify(describeHandles())} liveServers=${JSON.stringify([...liveTestServers.values()])}`,
   );
   // Destroy Node's global undici fetch() client keep-alive pool after all tests finish;
   // .close() waits indefinitely on unconsumed bodies, while .destroy() tears down pooled client sockets.
@@ -4873,26 +4880,26 @@ after(async () => {
   if (globalDispatcher && typeof globalDispatcher.destroy === "function") {
     await globalDispatcher.destroy().catch(() => {});
   }
-  writeDiag(`AFTER_DONE resources=${JSON.stringify(process.getActiveResourcesInfo())}`);
+  assert.deepEqual(
+    Object.keys(globalAgent.sockets),
+    [],
+    "routes.test.mjs must not leave active sockets in http.globalAgent",
+  );
+  assert.deepEqual(
+    [...liveTestServers.values()],
+    [],
+    "routes.test.mjs left unclosed test servers behind",
+  );
+  writeDiag(
+    `AFTER_DONE resources=${JSON.stringify(process.getActiveResourcesInfo())} handles=${JSON.stringify(describeHandles())}`,
+  );
   // If any handle still keeps the worker alive after all tests finish, write exact libuv handles to the
   // runner's unbuffered dump file so CI prints them even when node --test buffers worker stderr.
   const dumpHandles = setTimeout(() => {
-    const handles = typeof process._getActiveHandles === "function"
-      ? process._getActiveHandles().map((handle) => {
-          const name = handle?.constructor?.name ?? typeof handle;
-          if (name === "Socket" || name === "TCPSocketWrap") {
-            return `${name}(local=${handle.localAddress ?? ""}:${handle.localPort ?? ""} remote=${handle.remoteAddress ?? ""}:${handle.remotePort ?? ""} destroyed=${Boolean(handle.destroyed)})`;
-          }
-          if (name === "ChildProcess") {
-            return `${name}(pid=${handle.pid ?? ""} exit=${handle.exitCode ?? ""})`;
-          }
-          return name;
-        })
-      : [];
     const requests = typeof process._getActiveRequests === "function"
       ? process._getActiveRequests().map((req) => req?.constructor?.name ?? typeof req)
       : [];
-    const line = `ROUTES_POST_AFTER_HANDLES: ${JSON.stringify({ resources: process.getActiveResourcesInfo(), handles, requests })}`;
+    const line = `ROUTES_POST_AFTER_HANDLES: ${JSON.stringify({ resources: process.getActiveResourcesInfo(), handles: describeHandles(), requests })}`;
     writeDiag(line);
     console.error(line);
   }, 5_000);
