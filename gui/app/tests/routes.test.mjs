@@ -96,17 +96,31 @@ async function withTestServer(t, overrides = {}, { fresh = false, onRequestSettl
   t.mock.method(systemNetworkCost, "detect", async () => detectedCost);
   const client = new AbortController();
   const tempRoot = await mkdtemp(path.join(tmpdir(), "wgsextract-gui-routes-"));
+  const savedEnv = [];
   for (const [key, value] of Object.entries(dataEnvironment(tempRoot))) {
-      const original = process.env[key];
+      savedEnv.push([key, process.env[key]]);
       process.env[key] = value;
-      t.after(() => {
-          if (original === undefined) delete process.env[key];
-          else process.env[key] = original;
-      });
   }
-  t.after(async () => {
-    await rm(tempRoot, { force: true, recursive: true, maxRetries: 5, retryDelay: 50 });
+  // Register client abort FIRST (node:test t.after() runs FIFO), then server.close() in listenTestServer,
+  // then env restore + rm(tempRoot) LAST so open requests/servers never fail rm(tempRoot) with EBUSY on Windows.
+  let boundBaseURL;
+  t.after(() => {
+      if (boundBaseURL) apiClientSignals.delete(boundBaseURL);
+      client.abort();
   });
+  let serverRegistered = false;
+  const registerTempCleanup = () => {
+      t.after(() => {
+          for (const [key, original] of savedEnv) {
+              if (original === undefined) delete process.env[key];
+              else process.env[key] = original;
+          }
+      });
+      t.after(async () => {
+          await rm(tempRoot, { force: true, recursive: true, maxRetries: 10, retryDelay: 50 });
+      });
+  };
+  try {
   await writeFile(path.join(tempRoot, "index.html"), '<!doctype html><head><meta name="gfc-api-token" content=""></head>\n');
   if (!fresh) {
     await mkdir(path.dirname(appSettingsPath()), { recursive: true });
@@ -163,15 +177,17 @@ async function withTestServer(t, overrides = {}, { fresh = false, onRequestSettl
       onRequestSettled?.(request.url);
     }
   } : handle);
+  serverRegistered = true;
+  registerTempCleanup();
   const { port } = server.address();
   const baseURL = `http://127.0.0.1:${port}`;
+  boundBaseURL = baseURL;
   apiClientSignals.set(baseURL, client.signal);
-  // Register after listenTestServer so LIFO teardown aborts client fetches before closing the server and deleting tempRoot.
-  t.after(() => {
-    apiClientSignals.delete(baseURL);
-    client.abort();
-  });
   return { baseURL, server, port, calls, context, tempRoot };
+  } catch (error) {
+    if (!serverRegistered) registerTempCleanup();
+    throw error;
+  }
 }
 
 function apiFetch(baseURL, route, { body, headers = {}, method } = {}) {
@@ -4750,9 +4766,11 @@ test("#2647: open-bundle-workspace and result/open launch detached without proce
     if (program === systemOpener()) {
       openerCalls.push({ program, args, options });
       // Simulate an opener/file manager that stays alive after launching (bounded safety lifetime;
-      // openerCalls still asserts the production call passed detached: true and windowsHide: false).
+      // use tmpdir() as cwd so the mock child never locks tempRoot on Windows, while openerCalls still
+      // asserts the production call passed detached: true, stdio: "ignore", and windowsHide: false).
       const child = realSpawn(process.execPath, ["-e", "setTimeout(() => {}, 10_000)"], {
         ...options,
+        cwd: tmpdir(),
         detached: false,
         windowsHide: true,
       });
@@ -4770,22 +4788,10 @@ test("#2647: open-bundle-workspace and result/open launch detached without proce
       return error.code === "EPERM";
     }
   };
-  t.after(() => {
+  // Register BEFORE withTestServer because node:test t.after() runs FIFO — terminate mock children before closing/cleaning up.
+  t.after(async () => {
     mockSpawn.mock.restore();
     syncBuiltinESMExports();
-  });
-
-  const manager = createProcessManager({ maxOutputBytes: 1_048_576, maxErrorBytes: 65_536 });
-  let runProcessCalls = 0;
-  const { baseURL, context, tempRoot } = await withTestServer(t, {
-    launchExternalProcess: undefined,
-    runProcess(executable, args, options) {
-      runProcessCalls += 1;
-      return manager.runProcess(executable, args, options);
-    },
-  });
-  // Register after withTestServer so LIFO teardown terminates detached children before rm(tempRoot) on Windows.
-  t.after(async () => {
     for (const child of spawned) {
       if (child.pid != null && isAlive(child.pid)) {
         try {
@@ -4799,6 +4805,16 @@ test("#2647: open-bundle-workspace and result/open launch detached without proce
     while (Date.now() < deadline && spawned.some((child) => child.pid != null && isAlive(child.pid))) {
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
+  });
+
+  const manager = createProcessManager({ maxOutputBytes: 1_048_576, maxErrorBytes: 65_536 });
+  let runProcessCalls = 0;
+  const { baseURL, context, tempRoot } = await withTestServer(t, {
+    launchExternalProcess: undefined,
+    runProcess(executable, args, options) {
+      runProcessCalls += 1;
+      return manager.runProcess(executable, args, options);
+    },
   });
   context.manifest.resultDocument = { format: "wgsextract.result/1", executables: ["tool"], arguments: ["--json"] };
   const report = path.join(tempRoot, "report.html");
