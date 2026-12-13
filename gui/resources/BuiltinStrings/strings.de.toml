@@ -3744,6 +3744,16 @@
 "next.lineage.links.yfull" = "Auf YFull öffnen"  # i18n-source-hash:6988f1b7
 "next.lineage.links.yfullMtTitle" = "Öffnet www.yfull.com (MTree) mit Haplogruppe %{haplogroup}"  # i18n-source-hash:fd5b20bb
 "next.lineage.links.yfullYTitle" = "Öffnet www.yfull.com (YTree) mit Haplogruppe %{haplogroup}"  # i18n-source-hash:f5fc5488
+"next.personCalc.calculating" = "Wird berechnet…"  # i18n-source-hash:c5737794
+"next.personCalc.calculatingProgress" = "Wird berechnet… %{percent}"  # i18n-source-hash:934920d5
+"next.personCalc.findMt" = "mtDNA bestimmen"  # i18n-source-hash:36a77691
+"next.personCalc.findY" = "Y-DNA bestimmen"  # i18n-source-hash:5f716f96
+"next.personCalc.options" = "Optionen…"  # i18n-source-hash:6f695d54
+"next.personCalc.preflightBlocked" = "Diese Analyse kann noch nicht gestartet werden. Öffnen Sie Optionen…, um zu prüfen, was benötigt wird."  # i18n-source-hash:75ac994e
+"next.personCalc.preflightUnavailable" = "Die Eingaben konnten vor dem Start nicht geprüft werden. Versuchen Sie es erneut oder öffnen Sie Optionen…."  # i18n-source-hash:ee633ff3
+"next.personCalc.queued" = "In der Warteschlange…"  # i18n-source-hash:1b26e5db
+"next.personCalc.recalculate" = "Neu berechnen"  # i18n-source-hash:3298e1d3
+"next.personCalc.startFailed" = "Diese Berechnung konnte nicht gestartet werden. Öffnen Sie Optionen…, um Eingaben und Einstellungen zu prüfen."  # i18n-source-hash:2549ff67
 "next.personPhoto.choose" = "Foto auswählen…"  # i18n-source-hash:e6271cb5
 "next.personPhoto.heicUnsupported" = "Dieser Browser kann keine HEIC/HEIF-Fotos anzeigen, daher werden stattdessen Initialen angezeigt. Wählen Sie ein JPEG-, PNG- oder WebP-Foto, um hier ein Bild anzuzeigen."  # i18n-source-hash:be8d55e8
 "next.personPhoto.noFolder" = "Diese Person hat noch keinen Bibliotheksordner, daher kann hier kein Foto gespeichert werden."  # i18n-source-hash:0246cc48

@@ -38,6 +38,7 @@
   import PersonSources from "./PersonSources.svelte";
   import PersonTasks from "./PersonTasks.svelte";
   import { metaText, personSummaryLine, preferredAlignment, type LibraryManage } from "./metadata-text.ts";
+  import { createPersonCalcRunner } from "./person-calc.svelte.ts";
   import type { QuickFix } from "./repair-plan.ts";
 
   let {
@@ -49,6 +50,7 @@
     libraryEdit,
     review,
     refreshLibrary,
+    onSubmitted,
     installed,
     historyRevision,
     openViewer,
@@ -63,6 +65,7 @@
     libraryEdit?: { version?: string; open: (action: LibraryAction) => void; changed: (feedback: string) => void };
     review: (files: GenomeFile[]) => void;
     refreshLibrary?: () => void;
+    onSubmitted?: (id: string) => void;
     openViewer?: OpenViewer;
     installed: boolean;
     historyRevision: string;
@@ -141,6 +144,15 @@
     () => historyRevision,
     () => installed
   );
+  const calc = createPersonCalcRunner({
+    person: () => person,
+    jobs: () => store,
+    onSubmitted: (id) => onSubmitted?.(id),
+    onSucceeded: (op) => {
+      if (op === "info/calculate-coverage") refreshLibrary?.();
+      else history.retry();
+    },
+  });
   const lookups = $derived(
     savedSources.flatMap((file) => (file.path ? [{ file, lookup: history.forSource(file.path) }] : []))
   );
@@ -368,10 +380,12 @@
       <PersonAncestry
         {person}
         {sources}
+        preferred={alignment}
         results={saved}
         loading={lookups.some(({ lookup }) => lookup.state === "checking")}
         unavailable={lookups.some(({ lookup }) => lookup.state === "unavailable")}
         retry={() => history.retry()}
+        {calc}
       />
     {/if}
     {#if coverageFile}
@@ -380,6 +394,8 @@
         files={coverageFiles}
         file={coverageFile}
         select={selectCoverage}
+        {installed}
+        {calc}
         bind:heading={coverageHeading}
       />
     {/if}
