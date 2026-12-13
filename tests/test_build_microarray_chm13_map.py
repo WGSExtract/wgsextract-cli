@@ -329,13 +329,13 @@ def test_grch38_crosscheck_never_overrides_direct_mapping(
                 ("chr1", 11): [("chr1", 1, "+", 1)],
             }
         ),
-        "grch38-chm13v2.chain": _Lifter(
+        "grch38-chm13v2.chain.gz": _Lifter(
             {
                 ("chr1", 10): [("chr1", 100, "+", 1)],
                 ("chr1", 11): [("chr1", 998, "+", 1)],
             }
         ),
-        "chm13v2-grch38.chain": _Lifter(
+        "chm13v2-grch38.chain.gz": _Lifter(
             {
                 ("chr1", 100): [("chr1", 10, "+", 1)],
                 ("chr1", 998): [("chr1", 11, "+", 1)],

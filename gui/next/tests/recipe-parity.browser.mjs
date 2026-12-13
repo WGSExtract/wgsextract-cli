@@ -157,8 +157,17 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
   assert.equal(await formats.getByRole("checkbox").count(), 34);
   assert.equal(await formats.getByRole("checkbox", { checked: true }).count(), 3);
   await formats.getByRole("button", { name: "Select all" }).click();
-  assert.equal(await formats.getByRole("checkbox", { checked: true }).count(), 33);
+  assert.equal(await formats.getByRole("checkbox", { checked: true }).count(), 31);
+  assert.equal(await formats.getByRole("checkbox", { name: "AADR · HOv1", exact: true }).isDisabled(), true); // locator-guard: dynamic — runtime DNA-test format label
+  assert.equal(await formats.getByRole("checkbox", { name: "AADR · 1240K", exact: true }).isDisabled(), true); // locator-guard: dynamic — runtime DNA-test format label
   assert.equal(await formats.getByRole("checkbox", { name: "AADR · 2M", exact: true }).isDisabled(), true); // locator-guard: dynamic — runtime DNA-test format label
+  await page.route("**/api/next/references", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.status.managedResources.shared = { ...(body.status.managedResources.shared ?? {}), aadr: "installed" };
+    await route.fulfill({ response, json: body });
+  });
+  await go("microarray");
   await formats.getByRole("button", { name: "Select recommended" }).click();
   assert.equal(await formats.getByRole("checkbox", { checked: true }).count(), 3);
   await formats.getByRole("button", { name: "Select none" }).click();

@@ -697,11 +697,11 @@ def _bootstrap_verification_paths(
         bootstrap_raw_verification_chains,
     )
     from wgsextract_cli.core.ref_library.bootstrap_scope import (
-        LEGACY_BOOTSTRAP_SENTINELS,
+        BOOTSTRAP_SUPPORT_SENTINELS,
         PLOIDY_FILENAMES,
     )
 
-    for name in LEGACY_BOOTSTRAP_SENTINELS:
+    for name in BOOTSTRAP_SUPPORT_SENTINELS:
         yield from _recorded_verification_paths(root / name)
     for name in PLOIDY_FILENAMES:
         path = root / name

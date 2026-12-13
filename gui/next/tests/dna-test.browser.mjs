@@ -160,12 +160,14 @@ test(
     const combinedV5 = page.getByRole("checkbox", { name: "CombinedKit v5", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     const t23v5 = page.getByRole("checkbox", { name: "23andMe · v5", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     const t23v35 = page.getByRole("checkbox", { name: "23andMe · v3+v5", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
+    const aadrHo = page.getByRole("checkbox", { name: "AADR · HOv1", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     const aadr1240k = page.getByRole("checkbox", { name: "AADR · 1240K", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     assert.equal(await combinedV5.isChecked(), true);
     assert.equal(await t23v5.isChecked(), true);
     assert.equal(await t23v35.isChecked(), true);
-    assert.equal(await aadr1240k.isChecked(), false);
+    assert.equal(await aadrHo.isDisabled(), true);
+    assert.equal(await aadr1240k.isDisabled(), true);
     assert.equal(await aadr2m.isDisabled(), true);
 
     const matrix = page.getByRole("group", { name: "Which formats do you need?" });
@@ -206,17 +208,32 @@ test(
     });
     assert.equal(await omittedNote.count(), 0);
 
-    // Select all checks all 33 enabled formats and leaves uninstalled AADR 2M unchecked/disabled.
+    // Select all checks all 31 enabled formats and leaves uninstalled AADR panels unchecked/disabled.
     await page.getByRole("button", { name: "Select all" }).click();
-    assert.equal(await matrix.getByRole("checkbox", { checked: true }).count(), 33);
-    await omittedNote.waitFor();
+    assert.equal(await matrix.getByRole("checkbox", { checked: true }).count(), 31);
+    assert.equal(await aadrHo.isChecked(), false);
+    assert.equal(await aadr1240k.isChecked(), false);
     assert.equal(await aadr2m.isChecked(), false);
     assert.equal(await aadr2m.isDisabled(), true);
     const preview = page.getByRole("region", { name: "Output preview" });
     await preview
-      .getByText("30 microarray files · 2 AADR panels (12 PLINK/EIGENSTRAT files)", { exact: true }) // locator-guard: dynamic — composed fixture counts
+      .getByText("31 microarray files", { exact: true }) // locator-guard: dynamic — composed fixture counts
       .waitFor();
     await assertMainFits(page);
+
+    // Once the unified AADR package is installed, HO, 1240K, and 2M all unlock together.
+    await page.route("**/api/next/references", async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      body.status.managedResources.shared = { ...(body.status.managedResources.shared ?? {}), aadr: "installed" };
+      await route.fulfill({ response, json: body });
+    });
+    await page.reload();
+    await page.getByRole("textbox", { name: "Made from" }).fill("/data/matrix.vcf.gz");
+    await aadr1240k.waitFor();
+    assert.equal(await aadrHo.isDisabled(), false);
+    assert.equal(await aadr1240k.isDisabled(), false);
+    assert.equal(await aadr2m.isDisabled(), false);
 
     // Select none clears everything and disables Make the files.
     await page.getByRole("button", { name: "Select none" }).click();
@@ -229,7 +246,7 @@ test(
     await preview.getByText("1 AADR panel (6 PLINK/EIGENSTRAT files)", { exact: true }).waitFor();
     assert.equal(await preview.getByText(/CombinedKit/).count(), 0);
     assert.equal(await omittedNote.count(), 0);
-    await page.getByRole("checkbox", { name: "AADR · HOv1", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
+    await aadrHo.check();
     await preview.getByText("2 AADR panels (12 PLINK/EIGENSTRAT files)", { exact: true }).waitFor();
     assert.equal(await preview.getByText(/CombinedKit/).count(), 0);
 

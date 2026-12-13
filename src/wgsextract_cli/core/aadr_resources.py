@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import TextIO
 
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
+from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.online_only import reference_sha256
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.ref_library.downloads import download_file
@@ -76,6 +77,24 @@ def aadr_readme_path(reflib_dir: str | None = None) -> Path:
 
 def aadr_panel_paths(reflib_dir: str | None = None) -> tuple[Path, Path]:
     return (aadr_ho_1240k_path(reflib_dir), aadr_2m_path(reflib_dir))
+
+
+def resolve_aadr_resource_root(lib: object, panel: str) -> str | None:
+    """Resolve the library root holding ``panel``, supporting external FASTA
+    libraries and legacy uncompressed 2M files."""
+    resolver = getattr(lib, "resource_root", None)
+    if callable(resolver):
+        if panel == "2m":
+            for filename in (AADR_2M_GZ_FILENAME, AADR_2M_LEGACY_FILENAME):
+                root = resolver("aadr/" + filename)
+                if root is not None and (Path(str(root)) / "aadr" / filename).is_file():
+                    return str(root)
+            fallback = resolver("aadr/" + AADR_2M_GZ_FILENAME)
+            return str(fallback) if fallback is not None else None
+        resolved = resolver("aadr/" + AADR_HO_1240K_FILENAME)
+        return str(resolved) if resolved is not None else None
+    root = getattr(lib, "root", None)
+    return str(root) if root is not None else None
 
 
 def aadr_installed(reflib_dir: str | None = None) -> bool:
@@ -170,38 +189,39 @@ def _extract_bundle(archive_path: Path, dest_dir: Path) -> None:
 
 def install_aadr_panels(reflib_dir: str | None = None) -> tuple[Path, Path]:
     """Install the unified CC0 AADR v66.p1 package (HO, 1240K, 2M)."""
-    ho_1240k, two_m = aadr_panel_paths(reflib_dir)
-    if ho_1240k.is_file() and two_m.is_file():
-        try:
-            return (
-                require_aadr_ho_1240k(reflib_dir),
-                _require_verified(
-                    two_m, AADR_2M_GZ_SHA256, "AADR v66.p1 2M SNP metadata"
-                ),
-            )
-        except OnlineOnlyError:
-            raise
-        except WGSExtractError:
-            pass
     target_dir = aadr_dir(reflib_dir)
     target_dir.mkdir(parents=True, exist_ok=True)
-    archive = aadr_archive_path(reflib_dir)
-    try:
-        if not download_file(
-            AADR_ARCHIVE_URL,
-            str(archive),
-            expected_sha256=AADR_ARCHIVE_SHA256,
-            resolve_release_digest=False,
-        ):
-            raise WGSExtractError(
-                "Could not fetch the pinned AADR v66.p1 SNP panel package."
-            )
-        _extract_bundle(archive, target_dir)
-    finally:
-        archive.unlink(missing_ok=True)
-    # Remove superseded uncompressed 2M file if present.
-    aadr_legacy_2m_path(reflib_dir).unlink(missing_ok=True)
-    return require_aadr_panels(reflib_dir)
+    with exclusive_lock(target_dir / ".install.lock"):
+        ho_1240k, two_m = aadr_panel_paths(reflib_dir)
+        if ho_1240k.is_file() and two_m.is_file():
+            try:
+                return (
+                    require_aadr_ho_1240k(reflib_dir),
+                    _require_verified(
+                        two_m, AADR_2M_GZ_SHA256, "AADR v66.p1 2M SNP metadata"
+                    ),
+                )
+            except OnlineOnlyError:
+                raise
+            except WGSExtractError:
+                pass
+        archive = aadr_archive_path(reflib_dir)
+        try:
+            if not download_file(
+                AADR_ARCHIVE_URL,
+                str(archive),
+                expected_sha256=AADR_ARCHIVE_SHA256,
+                resolve_release_digest=False,
+            ):
+                raise WGSExtractError(
+                    "Could not fetch the pinned AADR v66.p1 SNP panel package."
+                )
+            _extract_bundle(archive, target_dir)
+        finally:
+            archive.unlink(missing_ok=True)
+        # Remove superseded uncompressed 2M file if present.
+        aadr_legacy_2m_path(reflib_dir).unlink(missing_ok=True)
+        return require_aadr_panels(reflib_dir)
 
 
 def install_aadr_2m(reflib_dir: str | None = None) -> Path:

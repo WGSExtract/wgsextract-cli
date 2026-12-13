@@ -360,7 +360,13 @@ test("#2201: microarray tool recipe defaults to Classic recommended formats and 
     /1–39 ASCII letters/
   );
   assert.deepEqual(
-    recipeErrors("microarray", "microarray", aadrSchema, { formats: "aadr_1240k", aadr_sample_id: " research_01 " }),
+    recipeErrors(
+      "microarray",
+      "microarray",
+      aadrSchema,
+      { formats: "aadr_1240k", aadr_sample_id: " research_01 " },
+      { aadr2mInstalled: true }
+    ),
     {}
   );
   assert.deepEqual(

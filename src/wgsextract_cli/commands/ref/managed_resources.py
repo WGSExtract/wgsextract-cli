@@ -34,7 +34,7 @@ from wgsextract_cli.core.microarray.targets import genome_wide_target_path
 from wgsextract_cli.core.online_only import local_reads_only, reference_read
 from wgsextract_cli.core.ref_library.assets import first_existing_file
 from wgsextract_cli.core.ref_library.bootstrap_scope import (
-    LEGACY_BOOTSTRAP_SENTINELS,
+    BOOTSTRAP_SUPPORT_SENTINELS,
     PLOIDY_FILENAMES,
 )
 from wgsextract_cli.core.ref_library.download_manifest import (
@@ -398,7 +398,7 @@ def _verify_bootstrap(library: str) -> None:
             raise WGSExtractError(
                 "The reference library bootstrap is incomplete (interrupted archive remains)."
             )
-    for name in LEGACY_BOOTSTRAP_SENTINELS:
+    for name in BOOTSTRAP_SUPPORT_SENTINELS:
         path = root / name
         if not read_scope.may_follow(path):
             raise WGSExtractError(

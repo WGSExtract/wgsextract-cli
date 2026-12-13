@@ -23,6 +23,12 @@ BOOTSTRAP_MARKER_PREFIX = ".bootstrap-"
 # archive, so an interrupted extraction is not taken for a finished one, and
 # that no command deletes (unlike genomes/*_ncnt.csv, removed with a genome).
 LEGACY_BOOTSTRAP_SENTINELS = (
+    "chm13v2-grch38.chain",
+    "hg19-chm13v2.chain",
+    "microarray/raw_file_templates/head/MyHeritage_V2.csv",
+    "xgen_plus_spikein.GRCh38num.bed",
+)
+BOOTSTRAP_SUPPORT_SENTINELS = (
     "chm13v2-grch38.chain.gz",
     "hg19-chm13v2.chain.gz",
     "microarray/raw_file_templates/head/MyHeritage_V2.csv",
@@ -74,7 +80,7 @@ def bootstrap_guarded_paths(library: Path) -> Iterator[Path]:
     yield library / "genomes"
     yield library / "manifests"
     yield manifest_path_for(library / "bootstrap")
-    for name in LEGACY_BOOTSTRAP_SENTINELS:
+    for name in (*LEGACY_BOOTSTRAP_SENTINELS, *BOOTSTRAP_SUPPORT_SENTINELS):
         yield library / name
     for name in _OBSOLETE_T2T_CHAINS:
         yield library / name
