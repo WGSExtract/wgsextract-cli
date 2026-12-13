@@ -282,10 +282,11 @@
   :root[data-theme] {
     --v2-h: var(--touch-target);
   }
-  :is(.ui-button[data-size="small"], .next-action, .job-button, .utility-button, .segmented label > span) {
+  :root[data-theme]
+    :is(.ui-button[data-size="small"], .next-action, .job-button, .utility-button, .segmented label > span) {
     min-block-size: var(--touch-target);
   }
-  :is(.ui-button, .primary, .quiet, .utility-button, .job-button, .guided-button) {
+  :root[data-theme] :is(.ui-button, .primary, .quiet, .utility-button, .job-button, .guided-button) {
     min-inline-size: var(--touch-target);
     max-inline-size: 100%;
     padding-block: var(--sp-1);
@@ -299,7 +300,7 @@
   .learn-external {
     min-block-size: var(--touch-target);
   }
-  :is(input:not([type="radio"], [type="checkbox"], [type="range"]), select, textarea) {
+  :root[data-theme] :is(input:not([type="radio"], [type="checkbox"], [type="range"]), select, textarea) {
     font-size: max(1rem, 16px);
     min-block-size: var(--touch-target);
   }
@@ -317,7 +318,8 @@
   .heading {
     row-gap: var(--sp-3);
   }
-  .heading .library-actions {
+  .heading .library-actions,
+  .page > .library-actions {
     justify-content: flex-start;
   }
   .page :where(p, dd, a, summary) {

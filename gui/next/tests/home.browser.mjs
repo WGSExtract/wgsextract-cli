@@ -3988,9 +3988,32 @@ test(
     await page.getByText("People", { exact: true }).click();
     assert.equal(await library.locator("tbody tr").count(), 6);
 
-    // Narrow viewport (390px): person cards fit without horizontal overflow and keep 44px tap targets.
-    await page.setViewportSize({ width: 390, height: 844 });
-    await assertMainFits(page);
+    // Narrow viewports (320px, 390px, 402px): repair notice keeps readable text width and wraps actions cleanly below.
+    for (const width of [320, 402, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await assertMainFits(page);
+      const notice = page.locator(".library-notice").filter({ hasText: "Review fix" }).first();
+      const noticeText = await notice.locator(":scope > div:not(.library-notice-actions)").first().boundingBox();
+      const noticeTitle = await notice.locator("strong").boundingBox();
+      const noticeBody = await notice.locator("span").first().boundingBox();
+      const noticeActions = await notice.locator(".library-notice-actions").boundingBox();
+      assert.ok(
+        noticeText && noticeText.width >= 200,
+        `Notice text column squished at ${width}px: ${noticeText?.width}`
+      );
+      assert.ok(
+        noticeTitle && noticeTitle.height <= 48,
+        `Notice heading wrapped vertically at ${width}px: ${noticeTitle?.height}`
+      );
+      assert.ok(
+        noticeBody && noticeBody.height <= 96,
+        `Notice body wrapped too tall at ${width}px: ${noticeBody?.height}`
+      );
+      assert.ok(
+        noticeActions && noticeActions.y >= noticeText.y + noticeText.height - 2,
+        `Notice actions should wrap cleanly below text at ${width}px`
+      );
+    }
     const adaCardLink = library.getByRole("link", { name: "Ada Lovelace", exact: true }); // locator-guard: dynamic — fixture person name
     assert.ok((await adaCardLink.boundingBox()).height >= 44, "Person card link needs a 44px tap target");
     await page.locator(".library-toolbar").scrollIntoViewIfNeeded();

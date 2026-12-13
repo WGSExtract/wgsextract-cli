@@ -4,7 +4,7 @@ import {
   type ViewerPresentation,
 } from "../../../../app/shared/genome-viewer.js";
 import type { ViewerBuild } from "../../../../app/shared/viewer-rows.js";
-import { desktopFetch } from "../../desktop-api.ts";
+import { desktopFetch, readDesktopManifest } from "../../desktop-api.ts";
 import type { GenomeFile } from "../../library.ts";
 import { accessText } from "./text.ts";
 
@@ -96,12 +96,10 @@ export function viewerFileProblem(error: unknown, strings: Record<string, string
 }
 
 export async function viewerLabels(signal?: AbortSignal) {
-  const response = await desktopFetch("/api/manifest", { signal });
-  if (!response.ok) throw new Error("Viewer labels unavailable");
-  const bundle = (await response.json()) as {
+  const bundle = await readDesktopManifest<{
     localizationCode?: string;
     labels: { layoutDirection?: string; viewerStrings?: Record<string, string> };
-  };
+  }>(signal);
   return {
     locale: bundle.localizationCode || "en",
     direction: bundle.labels.layoutDirection || "ltr",

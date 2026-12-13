@@ -15,20 +15,16 @@ export type SavedResult = SavedResultSummary &
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 
-export async function readSavedResults(
-  source: string,
+export async function readSavedResultsByIds(
+  candidates: readonly SavedResultSummary[],
   parentSignal: AbortSignal,
   operations: ReadonlySet<string>,
   timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS
 ): Promise<SavedResult[]> {
-  const listSignal = AbortSignal.any([parentSignal, AbortSignal.timeout(timeoutMs)]);
-  const listing = (await requestJson(`/v1/jobs?${new URLSearchParams({ source })}`, { signal: listSignal })) as
-    { jobs?: SavedResultSummary[] } | undefined;
-  if (!Array.isArray(listing?.jobs)) throw new Error("Missing saved results");
-  const candidates = listing.jobs.filter(({ op, status }) => operations.has(op) && status === "succeeded");
-  if (!candidates.length) return [];
+  const matching = candidates.filter(({ op, status }) => operations.has(op) && status === "succeeded");
+  if (!matching.length) return [];
   const settled = await Promise.allSettled(
-    candidates.map(async ({ id, op }) => {
+    matching.map(async ({ id, op }) => {
       const jobSignal = AbortSignal.any([parentSignal, AbortSignal.timeout(timeoutMs)]);
       let saved: SavedResult | undefined;
       try {
@@ -59,4 +55,17 @@ export async function readSavedResults(
     throw firstRejection instanceof Error ? firstRejection : new Error("Missing saved results");
   }
   return results;
+}
+
+export async function readSavedResults(
+  source: string,
+  parentSignal: AbortSignal,
+  operations: ReadonlySet<string>,
+  timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS
+): Promise<SavedResult[]> {
+  const listSignal = AbortSignal.any([parentSignal, AbortSignal.timeout(timeoutMs)]);
+  const listing = (await requestJson(`/v1/jobs?${new URLSearchParams({ source })}`, { signal: listSignal })) as
+    { jobs?: SavedResultSummary[] } | undefined;
+  if (!Array.isArray(listing?.jobs)) throw new Error("Missing saved results");
+  return readSavedResultsByIds(listing.jobs, parentSignal, operations, timeoutMs);
 }

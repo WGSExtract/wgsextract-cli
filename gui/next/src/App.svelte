@@ -8,14 +8,9 @@
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { Plus } from "@lucide/svelte";
   import Sidebar from "./Sidebar.svelte";
-  import AddGenome from "./AddGenome.svelte";
   import { createConversionTracker } from "./guided/convert-jobs.ts";
   import { resultRevision } from "./guided/saved-results.svelte.ts";
-  import References from "./references/References.svelte";
   import { referenceRevisionFromJobs } from "./references/routes.ts";
-  import JobResult from "./jobs/JobResult.svelte";
-  import JobsPage from "./jobs/JobsPage.svelte";
-  import StatesPage from "./jobs/StatesPage.svelte";
   import { active, createJobsApi, type Job } from "./jobs/api.ts";
   import { createJobsStore, provideJobsStore } from "./jobs/store.svelte.ts";
   import { provideProgressClaims } from "./jobs/progress-claims.svelte.ts";
@@ -44,7 +39,6 @@
     syncRouteJobs,
     writeLinkNamesPreference,
   } from "./router.ts";
-  import TaskRoute from "./tasks/TaskRoute.svelte";
   import { createGuidedState } from "./tasks/guided-state.ts";
   import { healthTasks } from "./tasks/health.svelte.ts";
   import { acceptsDna, dnaSourcePath } from "./guided/dna-test.ts";
@@ -63,15 +57,11 @@
     type Person,
   } from "./library.ts";
   import { text } from "./strings.ts";
-  import DesktopAccess from "./routes/access/DesktopAccess.svelte";
-  import ViewerView from "./routes/access/ViewerView.svelte";
   import type { OpenViewer, ViewerEntry } from "./routes/access/viewer.ts";
   import { learnLocation } from "./routes/learn/routes.ts";
   import { learnHistory } from "./routes/learn/history.ts";
   import { text as learnText } from "./routes/learn/text.ts";
   import AboutDialog from "./AboutDialog.svelte";
-  import SettingsPage from "./settings/SettingsPage.svelte";
-  import Tools from "./settings/Tools.svelte";
   import { useLanguage } from "./settings/language.svelte.ts";
   import ServerRecovery from "./settings/ServerRecovery.svelte";
   import * as toolSettingsRoutes from "./settings/dependency-route.ts";
@@ -82,6 +72,32 @@
   import { setDesktopLocation, startDesktopReads } from "./desktop-location.ts";
   import { setSetupLabels } from "./settings/setup-labels.ts";
   import "./settings/utility.css";
+
+  // Cached route-chunk loaders so secondary views stay out of the initial Library bundle
+  // without remounting on reactive prop updates (#2381).
+  let addGenomeChunk: Promise<typeof import("./AddGenome.svelte")> | undefined;
+  let referencesChunk: Promise<typeof import("./references/References.svelte")> | undefined;
+  let jobsPageChunk: Promise<typeof import("./jobs/JobsPage.svelte")> | undefined;
+  let jobResultChunk: Promise<typeof import("./jobs/JobResult.svelte")> | undefined;
+  let statesPageChunk: Promise<typeof import("./jobs/StatesPage.svelte")> | undefined;
+  let taskRouteChunk: Promise<typeof import("./tasks/TaskRoute.svelte")> | undefined;
+  let desktopAccessChunk: Promise<typeof import("./routes/access/DesktopAccess.svelte")> | undefined;
+  let viewerViewChunk: Promise<typeof import("./routes/access/ViewerView.svelte")> | undefined;
+  let settingsPageChunk: Promise<typeof import("./settings/SettingsPage.svelte")> | undefined;
+  let toolsChunk: Promise<typeof import("./settings/Tools.svelte")> | undefined;
+  let learnPageChunk: Promise<typeof import("./routes/learn/LearnPage.svelte")> | undefined;
+
+  const loadAddGenome = () => (addGenomeChunk ??= import("./AddGenome.svelte"));
+  const loadReferences = () => (referencesChunk ??= import("./references/References.svelte"));
+  const loadJobsPage = () => (jobsPageChunk ??= import("./jobs/JobsPage.svelte"));
+  const loadJobResult = () => (jobResultChunk ??= import("./jobs/JobResult.svelte"));
+  const loadStatesPage = () => (statesPageChunk ??= import("./jobs/StatesPage.svelte"));
+  const loadTaskRoute = () => (taskRouteChunk ??= import("./tasks/TaskRoute.svelte"));
+  const loadDesktopAccess = () => (desktopAccessChunk ??= import("./routes/access/DesktopAccess.svelte"));
+  const loadViewerView = () => (viewerViewChunk ??= import("./routes/access/ViewerView.svelte"));
+  const loadSettingsPage = () => (settingsPageChunk ??= import("./settings/SettingsPage.svelte"));
+  const loadTools = () => (toolsChunk ??= import("./settings/Tools.svelte"));
+  const loadLearnPage = () => (learnPageChunk ??= import("./routes/learn/LearnPage.svelte"));
   let { remoteSession, remoteSignOut }: { remoteSession?: RemoteSessionInfo; remoteSignOut?: RemoteSignOutControl } =
     $props();
   const hasDesktopToken = Boolean(desktopToken());
@@ -586,35 +602,43 @@
 
 {#snippet programToolsPage()}
   {#key dependency?.tool}
-    <Tools
-      {demo}
-      settings={desktopSettings}
-      docsAllowed={installAllowed(desktopSettings?.network)}
-      requested={dependency?.tool}
-      returnTo={resolved.canonicalDependencyFrom && routeHref(resolved.canonicalDependencyFrom)}
-      changed={() => afterSetup(false)}
-    />
+    {#await loadTools()}
+      <StateLoading label={text.loading} />
+    {:then { default: Tools }}
+      <Tools
+        {demo}
+        settings={desktopSettings}
+        docsAllowed={installAllowed(desktopSettings?.network)}
+        requested={dependency?.tool}
+        returnTo={resolved.canonicalDependencyFrom && routeHref(resolved.canonicalDependencyFrom)}
+        changed={() => afterSetup(false)}
+      />
+    {/await}
   {/key}
 {/snippet}
 
 {#snippet settingsPage(path: string)}
-  <SettingsPage
-    route={path}
-    {demo}
-    state={desktopSettings}
-    failed={desktopError}
-    retry={() => void loadDesktop()}
-    patch={patchDesktop}
-    {theme}
-    {saveTheme}
-    {linkNames}
-    {saveLinkNames}
-    {showAbout}
-    recovered={afterSetup}
-    canAdd={canEdit}
-    hasAlignment={files.some((file) => ["BAM", "CRAM"].includes(file.tag.toUpperCase()))}
-    {remoteSignOut}
-  />
+  {#await loadSettingsPage()}
+    <StateLoading label={text.loading} />
+  {:then { default: SettingsPage }}
+    <SettingsPage
+      route={path}
+      {demo}
+      state={desktopSettings}
+      failed={desktopError}
+      retry={() => void loadDesktop()}
+      patch={patchDesktop}
+      {theme}
+      {saveTheme}
+      {linkNames}
+      {saveLinkNames}
+      {showAbout}
+      recovered={afterSetup}
+      canAdd={canEdit}
+      hasAlignment={files.some((file) => ["BAM", "CRAM"].includes(file.tag.toUpperCase()))}
+      {remoteSignOut}
+    />
+  {/await}
 {/snippet}
 
 <Shell
@@ -661,11 +685,15 @@
     {#if viewerEntry}
       {@const file = viewerEntry.file}
       <div class="page" data-width="wide">
-        <ViewerView
-          entry={viewerEntry}
-          theme={theme === "system" ? (systemDark ? "dark" : "light") : theme}
-          repair={file?.location && canEdit ? () => repairViewerIndex(file) : undefined}
-        />
+        {#await loadViewerView()}
+          <StateLoading label={text.loading} />
+        {:then { default: ViewerView }}
+          <ViewerView
+            entry={viewerEntry}
+            theme={theme === "system" ? (systemDark ? "dark" : "light") : theme}
+            repair={file?.location && canEdit ? () => repairViewerIndex(file) : undefined}
+          />
+        {/await}
       </div>
     {/if}
     {#if dependency?.from}
@@ -678,17 +706,21 @@
       {/if}
       {#if resolved.refSection}
         {#key resolved.refSection}
-          <References
-            {demo}
-            section={resolved.refSection}
-            {people}
-            {unassigned}
-            downloadsActive={referenceDownloadsActive}
-            requested={parsed.query.get("genome")}
-            revision={referenceRevision}
-            store={jobs}
-            {jobsApi}
-          />
+          {#await loadReferences()}
+            <StateLoading label={text.loading} />
+          {:then { default: References }}
+            <References
+              {demo}
+              section={resolved.refSection}
+              {people}
+              {unassigned}
+              downloadsActive={referenceDownloadsActive}
+              requested={parsed.query.get("genome")}
+              revision={referenceRevision}
+              store={jobs}
+              {jobsApi}
+            />
+          {/await}
         {/key}
       {:else if toolSettings && !dependency?.from}
         {@render programToolsPage()}
@@ -700,51 +732,71 @@
         <StateLoading label={text.loading} />
       {:else if activeJobId}
         {#key activeJobId}
-          <JobResult
-            id={activeJobId}
-            api={jobsApi}
-            store={jobs}
-            {people}
-            inventory={files}
-            {demo}
-            workingCopyLabels={desktopSettings?.workingCopyLabels}
-            onConversionChanged={refreshAfterConversion}
-            onNewExport={prepareNewExport}
-            openViewer={installed && !remote ? openViewer : undefined}
-          />
+          {#await loadJobResult()}
+            <StateLoading label={text.loading} />
+          {:then { default: JobResult }}
+            <JobResult
+              id={activeJobId}
+              api={jobsApi}
+              store={jobs}
+              {people}
+              inventory={files}
+              {demo}
+              workingCopyLabels={desktopSettings?.workingCopyLabels}
+              onConversionChanged={refreshAfterConversion}
+              onNewExport={prepareNewExport}
+              openViewer={installed && !remote ? openViewer : undefined}
+            />
+          {/await}
         {/key}
       {:else if parsed.statesRoute}
-        <StatesPage canAdd={canEdit} />
+        {#await loadStatesPage()}
+          <StateLoading label={text.loading} />
+        {:then { default: StatesPage }}
+          <StatesPage canAdd={canEdit} />
+        {/await}
       {:else if parsed.jobsRoute}
-        <JobsPage store={jobs} api={jobsApi} {people} inventory={files} {demo} />
+        {#await loadJobsPage()}
+          <StateLoading label={text.loading} />
+        {:then { default: JobsPage }}
+          <JobsPage store={jobs} api={jobsApi} {people} inventory={files} {demo} />
+        {/await}
       {:else if parsed.tasks || parsed.task || parsed.gene}
-        <TaskRoute
-          {route}
-          {parsed}
-          {resolved}
-          loading={loadState === "loading"}
-          tools={{
-            jobsApi,
-            jobs: jobs.jobs,
-            jobsReady: jobs.updated !== undefined,
-            library: loadState === "ready" ? { people, unassigned, unlisted, version } : undefined,
-            onSubmitted: watchLibraryJob,
-            openViewer: installed && !remote ? openViewer : undefined,
-            batch: callerBatch,
-            confirmBatch: batchReview.open,
-          }}
-          guided={{ ...guided, trackConversion, api: jobsApi, demo, installed, historyRevision }}
-        />
+        {#await loadTaskRoute()}
+          <StateLoading label={text.loading} />
+        {:then { default: TaskRoute }}
+          <TaskRoute
+            {route}
+            {parsed}
+            {resolved}
+            loading={loadState === "loading"}
+            tools={{
+              jobsApi,
+              jobs: jobs.jobs,
+              jobsReady: jobs.updated !== undefined,
+              library: loadState === "ready" ? { people, unassigned, unlisted, version } : undefined,
+              onSubmitted: watchLibraryJob,
+              openViewer: installed && !remote ? openViewer : undefined,
+              batch: callerBatch,
+              confirmBatch: batchReview.open,
+            }}
+            guided={{ ...guided, trackConversion, api: jobsApi, demo, installed, historyRevision }}
+          />
+        {/await}
       {:else if parsed.access}
-        <DesktopAccess
-          page={parsed.access}
-          {people}
-          {unassigned}
-          open={installed && !remote ? openViewer : undefined}
-        />
+        {#await loadDesktopAccess()}
+          <StateLoading label={text.loading} />
+        {:then { default: DesktopAccess }}
+          <DesktopAccess
+            page={parsed.access}
+            {people}
+            {unassigned}
+            open={installed && !remote ? openViewer : undefined}
+          />
+        {/await}
       {:else if learnRoute}
         <!-- An import with no reactive input: an {#await} that reruns remounts the lesson and moves focus (#2381). -->
-        {#await import("./routes/learn/LearnPage.svelte")}
+        {#await loadLearnPage()}
           <p role="status">{learnText.loading}</p>
         {:then { default: LearnPage }}
           <LearnPage {...learnRoute} restoreScroll={learnTraversal} scroller={() => main} backLink={() => parentLink} />
@@ -758,16 +810,20 @@
         <a class="back" href="/next/add">{text.add}</a>
       {:else if adding && version}
         {#key parsed.path}
-          <AddGenome
-            people={orderedPeople}
-            initialPerson={resolved.initialPerson}
-            initialFiles={resolved.initialFiles}
-            inventory={files}
-            assignment={Boolean(parsed.assignFileSlug)}
-            {version}
-            {installed}
-            refresh={() => load(false)}
-          />
+          {#await loadAddGenome()}
+            <StateLoading label={text.loading} />
+          {:then { default: AddGenome }}
+            <AddGenome
+              people={orderedPeople}
+              initialPerson={resolved.initialPerson}
+              initialFiles={resolved.initialFiles}
+              inventory={files}
+              assignment={Boolean(parsed.assignFileSlug)}
+              {version}
+              {installed}
+              refresh={() => load(false)}
+            />
+          {/await}
         {/key}
       {:else}
         {#if !resolved.selection || loadState !== "ready"}

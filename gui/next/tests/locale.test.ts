@@ -206,3 +206,41 @@ test("#2283: action labels omit offline across locales while Library privacy and
   assert.match(message("next.shell.libraryHelp"), /nothing is copied or uploaded/i);
   assert.match(message("next.data.recipe.per-run-lookups-are-unavailable-in"), /without network access/i);
 });
+
+test("lazy locale loader loads non-English catalogues once and falls back cleanly on error", async (t) => {
+  const {
+    activeLocale,
+    ensureLocaleLoaded,
+    installCatalogues,
+    message,
+    registerCatalogueLoaders,
+    setLocale,
+    snapshotCatalogues,
+  } = await import("../src/locale.ts");
+  const full = snapshotCatalogues();
+  const previous = activeLocale();
+  t.after(() => {
+    registerCatalogueLoaders({});
+    if (full) installCatalogues(full);
+    setLocale(previous);
+  });
+
+  installCatalogues({ en: { "test.hello": "Hello" } });
+  let deLoads = 0;
+  registerCatalogueLoaders({
+    de: () => {
+      deLoads += 1;
+      return Promise.resolve({ default: { "test.hello": "Hallo" } });
+    },
+    fr: () => Promise.reject(new Error("chunk unavailable")),
+  });
+
+  setLocale("de");
+  await Promise.all([ensureLocaleLoaded("de"), ensureLocaleLoaded("de")]);
+  assert.equal(deLoads, 1, "concurrent locale loads must be deduplicated");
+  assert.equal(message("test.hello"), "Hallo");
+
+  setLocale("fr");
+  await ensureLocaleLoaded("fr");
+  assert.equal(message("test.hello"), "Hello", "failed chunk load falls back to English");
+});

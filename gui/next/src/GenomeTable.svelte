@@ -370,7 +370,7 @@
 
 {#if hasVisibleResults || !filtering}
   {#if activeView === "people" && sortedPeople.length}
-    <div class="sheet genome-sheet library-people-sheet">
+    <div class="sheet table-scroll genome-sheet library-people-sheet">
       <table class="data-table library-people-table" aria-label={text.library}>
         <thead>
           <tr>

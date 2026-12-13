@@ -359,18 +359,20 @@
           {message("next.ui.routes.personPage.the-dna-test-kit-can-still")}{/if}
       </span>
     </div>
-    {#if quickFix && !quickFix.busy && quickFix.count(person.id)}
-      <button
-        class="ui-button"
-        type="button"
-        data-kind="primary"
-        data-size="small"
-        onclick={(event) => quickFix?.open(event.currentTarget, person.id)}
-      >
-        {text.quickFix(quickFix.count(person.id))}
-      </button>
-    {/if}
-    <button class="ui-button" type="button" data-size="small" onclick={() => review(fixes)}>{text.reviewFix}</button>
+    <div class="library-notice-actions">
+      {#if quickFix && !quickFix.busy && quickFix.count(person.id)}
+        <button
+          class="ui-button"
+          type="button"
+          data-kind="primary"
+          data-size="small"
+          onclick={(event) => quickFix?.open(event.currentTarget, person.id)}
+        >
+          {text.quickFix(quickFix.count(person.id))}
+        </button>
+      {/if}
+      <button class="ui-button" type="button" data-size="small" onclick={() => review(fixes)}>{text.reviewFix}</button>
+    </div>
   </aside>
 {/if}
 
@@ -502,9 +504,32 @@
     flex: none;
   }
   .person-summary {
-    flex: 1;
-    min-inline-size: 14ch;
+    flex: 1 1 16rem;
+    min-inline-size: 0;
     overflow-wrap: anywhere;
+  }
+  @container main (max-width: 520px) {
+    .person-heading {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 10px 12px;
+    }
+    .person-avatar-block {
+      flex-direction: row;
+      align-items: center;
+      gap: 10px;
+    }
+    .person-photo-actions {
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px;
+    }
+    .person-summary {
+      grid-column: 1 / -1;
+      order: 3;
+    }
   }
   .person-avatar-block :global(.person-avatar) {
     inline-size: 56px;

@@ -68,6 +68,7 @@
   } = $props();
   const needsFix = $derived(files.filter(fileIssue));
   const singleFix = $derived(needsFix.length === 1 ? needsFix[0] : undefined);
+  const lineageOps = new Set(["lineage/y", "lineage/mt"]);
   const history = useSavedResults(
     () =>
       people.flatMap(({ files }) =>
@@ -78,7 +79,8 @@
         )
       ),
     () => historyRevision,
-    () => installed
+    () => installed,
+    lineageOps
   );
   let details = $state(false);
 
@@ -121,7 +123,9 @@
   <aside class="notice library-notice">
     <ListTodo size={18} aria-hidden="true" />
     <div><strong>{message("next.intake.attentionCount", { count: rail.attention })}</strong></div>
-    <a class="ui-button" data-size="small" href="/next/jobs">{message("next.intake.reviewJobs")}</a>
+    <div class="library-notice-actions">
+      <a class="ui-button" data-size="small" href="/next/jobs">{message("next.intake.reviewJobs")}</a>
+    </div>
   </aside>
 {/if}
 {#if !people.length && !files.length}
@@ -141,46 +145,52 @@
           <span>{singleFix ? `${singleFix.name} · ${fileIssue(singleFix)}` : text.reviewFixHelp}</span>
         {/if}
       </div>
-      {#if batch.progress}
-        <button
-          type="button"
-          class="ui-button"
-          data-size="small"
-          disabled={batch.stopping && !batch.cancelError}
-          onclick={batch.cancel}
-        >
-          {batchCopy.cancelRemaining}
-        </button>
-      {/if}
-      {#if quickFix && quickFix.count() && !batch.busy}
-        <button
-          type="button"
-          class="ui-button"
-          data-kind="primary"
-          data-size="small"
-          onclick={(event) => quickFix?.open(event.currentTarget)}
-        >
-          {text.quickFix(quickFix.count())}
-        </button>
+      {#if batch.progress || (quickFix && quickFix.count() && !batch.busy) || needsFix.length}
+        <div class="library-notice-actions">
+          {#if batch.progress}
+            <button
+              type="button"
+              class="ui-button"
+              data-size="small"
+              disabled={batch.stopping && !batch.cancelError}
+              onclick={batch.cancel}
+            >
+              {batchCopy.cancelRemaining}
+            </button>
+          {/if}
+          {#if quickFix && quickFix.count() && !batch.busy}
+            <button
+              type="button"
+              class="ui-button"
+              data-kind="primary"
+              data-size="small"
+              onclick={(event) => quickFix?.open(event.currentTarget)}
+            >
+              {text.quickFix(quickFix.count())}
+            </button>
+          {/if}
+          {#if needsFix.length}
+            <button type="button" class="ui-button" data-size="small" onclick={() => review(needsFix)}>
+              {text.reviewFix}
+            </button>
+            <button
+              type="button"
+              class="ui-button"
+              data-kind="quiet"
+              data-size="small"
+              aria-expanded={details}
+              aria-controls="library-repair-details"
+              onclick={() => {
+                details = !details;
+              }}
+            >
+              {text.details}
+            </button>
+          {/if}
+        </div>
       {/if}
       {#if batch.cancelError}<p role="alert">{batch.cancelError}</p>{/if}
       {#if needsFix.length}
-        <button type="button" class="ui-button" data-size="small" onclick={() => review(needsFix)}>
-          {text.reviewFix}
-        </button>
-        <button
-          type="button"
-          class="ui-button"
-          data-kind="quiet"
-          data-size="small"
-          aria-expanded={details}
-          aria-controls="library-repair-details"
-          onclick={() => {
-            details = !details;
-          }}
-        >
-          {text.details}
-        </button>
         <p id="library-repair-details" hidden={!details}>{text.repairDetails}</p>
       {/if}
     </aside>
