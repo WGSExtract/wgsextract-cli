@@ -220,13 +220,17 @@ def _windows_process_creation_time(pid: int) -> str | None:
     import ctypes
     from ctypes import wintypes
 
+    loader = getattr(ctypes, "WinDLL", None)
+    if loader is None:
+        return None
+
     class _FileTime(ctypes.Structure):
         _fields_ = [
             ("dwLowDateTime", wintypes.DWORD),
             ("dwHighDateTime", wintypes.DWORD),
         ]
 
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32 = loader("kernel32", use_last_error=True)
     get_current_process = kernel32.GetCurrentProcess
     get_current_process.argtypes = ()
     get_current_process.restype = wintypes.HANDLE

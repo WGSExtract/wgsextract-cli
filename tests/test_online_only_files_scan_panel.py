@@ -24,10 +24,12 @@ from tests.test_online_only_files import (
 )
 from wgsextract_cli.core import windows_no_reparse
 from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.mygenomes import walk as mygenomes_walk
 from wgsextract_cli.core.paths import (
     FILE_ATTRIBUTE_OFFLINE,
     FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
 )
+from wgsextract_cli.core.pinned_folder import PinnedFolder
 from wgsextract_cli.server import job_paths
 from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.library import _id
@@ -261,7 +263,13 @@ def test_2253_library_scan_lists_online_only_genomic_files_without_opening(
         online_names = {path.name for path in online_files}
         monkeypatch.setattr(windows_no_reparse, "open_file", guard_open_file)
     elif path_based:
-        monkeypatch.setattr(os, "supports_dir_fd", os.supports_dir_fd - {os.open})
+        monkeypatch.setattr(
+            mygenomes_walk,
+            "pin_folder",
+            lambda folder, *, resolve=True: PinnedFolder(
+                Path(os.path.realpath(folder) if resolve else os.fspath(folder)), None
+            ),
+        )
 
     with _serve(
         tmp_path, [mygenomes], browse_roots=[intake], mygenomes_root=mygenomes

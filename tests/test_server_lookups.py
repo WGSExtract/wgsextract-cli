@@ -79,15 +79,16 @@ def test_1711_unexpected_lookup_errors_do_not_expose_exception_text(
     monkeypatch,
 ):
     path = work / "sample.manifest.json"
+    path.write_text("{}", encoding="utf-8")
     secret = "private operating system detail"
-    realpath = os.path.realpath
+    real_open = Path.open
 
-    def failing_realpath(value, *args, **kwargs):
-        if os.fspath(value) == str(path):
+    def failing_open(self, *args, **kwargs):
+        if self == path:
             raise RuntimeError(secret)
-        return realpath(value, *args, **kwargs)
+        return real_open(self, *args, **kwargs)
 
-    monkeypatch.setattr(os.path, "realpath", failing_realpath)
+    monkeypatch.setattr(Path, "open", failing_open)
     status, body = client.request(
         "GET", "/manifest?" + urllib.parse.urlencode({"path": str(path)})
     )

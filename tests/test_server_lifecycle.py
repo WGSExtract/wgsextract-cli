@@ -739,6 +739,12 @@ def test_799_interrupted_private_json_never_publishes_partial_data(
         with fdopen(fd, *args, **kwargs) as stream:
 
             class InterruptedWriter:
+                def fileno(self) -> int:
+                    return int(stream.fileno())
+
+                def flush(self) -> None:
+                    stream.flush()
+
                 def write(self, text: str) -> int:
                     stream.write(text)
                     stream.flush()

@@ -124,6 +124,7 @@ class _HandleTracker:
         self._roots = tuple(root.resolve() for root in roots)
         self._lock = threading.Lock()
         self._open: dict[int, Path] = {}
+        self._dirs: dict[int, Path] = {}
 
     def _matches(self, path: Path) -> bool:
         try:
@@ -142,6 +143,7 @@ class _HandleTracker:
     def track(self) -> Iterator[_HandleTracker]:
         real_open = os.open
         real_close = os.close
+        real_dup = os.dup
         real_fdopen = os.fdopen
 
         def tracked_open(
@@ -153,19 +155,28 @@ class _HandleTracker:
                 else real_open(path, flags, mode, dir_fd=dir_fd)
             )
             raw = os.fsdecode(path)
-            resolved: Path | None = None
+            candidate: Path | None = None
             with self._lock:
-                if dir_fd is not None and dir_fd in self._open:
-                    resolved = (
-                        self._open[dir_fd] if raw == "." else self._open[dir_fd] / raw
+                if dir_fd is not None and dir_fd in self._dirs:
+                    candidate = (
+                        self._dirs[dir_fd] if raw == "." else self._dirs[dir_fd] / raw
                     )
                 elif dir_fd is None:
                     candidate = Path(raw)
+                if candidate is not None:
+                    self._dirs[fd] = candidate
                     if self._matches(candidate):
-                        resolved = candidate
-                if resolved is not None:
-                    self._open[fd] = resolved
+                        self._open[fd] = candidate
             return fd
+
+        def tracked_dup(fd: int) -> int:
+            new_fd = real_dup(fd)
+            with self._lock:
+                if fd in self._dirs:
+                    self._dirs[new_fd] = self._dirs[fd]
+                if fd in self._open:
+                    self._open[new_fd] = self._open[fd]
+            return new_fd
 
         def tracked_close(fd: int) -> None:
             try:
@@ -173,6 +184,7 @@ class _HandleTracker:
             finally:
                 with self._lock:
                     self._open.pop(fd, None)
+                    self._dirs.pop(fd, None)
 
         def tracked_fdopen(fd: int, *args: Any, **kwargs: Any) -> Any:
             file_obj = real_fdopen(fd, *args, **kwargs)
@@ -180,19 +192,29 @@ class _HandleTracker:
                 return file_obj
             with self._lock:
                 is_tracked = fd in self._open
+                if not is_tracked:
+                    self._dirs.pop(fd, None)
             if not is_tracked:
                 return file_obj
 
             def release() -> None:
                 with self._lock:
                     self._open.pop(fd, None)
+                    self._dirs.pop(fd, None)
 
             return _TrackedFile(file_obj, release)
 
+        supports_dir_fd = (
+            (os.supports_dir_fd - {real_open}) | {tracked_open}
+            if real_open in os.supports_dir_fd
+            else os.supports_dir_fd
+        )
         with (
             patch.object(os, "open", tracked_open),
             patch.object(os, "close", tracked_close),
+            patch.object(os, "dup", tracked_dup),
             patch.object(os, "fdopen", tracked_fdopen),
+            patch.object(os, "supports_dir_fd", supports_dir_fd),
         ):
             yield self
 
