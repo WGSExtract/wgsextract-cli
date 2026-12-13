@@ -73,12 +73,14 @@ def _inputs(tmp_path: Path) -> list[str]:
         encoding="utf-8",
     )
     # hg19 is GRCh38 shifted by 10; T2T is GRCh38 reverse-complemented.
-    hg19_chain = tmp_path / "hg38ToHg19.over.chain"
+    chains = tmp_path / "chains"
+    chains.mkdir()
+    hg19_chain = chains / "to-hg19.chain"
     hg19_chain.write_text(
         f"chain 1 chrY {SIZE} + 0 {SIZE} chrY {SIZE + 10} + 10 {SIZE + 10} 1\n{SIZE}\n\n",
         encoding="utf-8",
     )
-    t2t_chain = tmp_path / "hg38ToHs1.over.chain"
+    t2t_chain = chains / "to-t2t.chain"
     t2t_chain.write_text(
         f"chain 1 chrY {SIZE} + 0 {SIZE} chrY {SIZE} - 0 {SIZE} 2\n{SIZE}\n\n",
         encoding="utf-8",
@@ -92,8 +94,8 @@ def _inputs(tmp_path: Path) -> list[str]:
     (tables / "Intermediates.txt").write_text("R\nR~\n", encoding="utf-8")
     return [
         "--ytree", str(ytree), "--version", "1.0.0", "--ybrowse", str(ybrowse),
-        "--ybrowse-date", "2026-11-05", "--chain-hg19", str(hg19_chain),
-        "--chain-t2t", str(t2t_chain), "--ref-hg38", str(hg38),
+        "--ybrowse-date", "2026-11-05", "--chains", str(chains),
+        "--ref-hg38", str(hg38),
         "--ref-hg19", str(hg19), "--ref-t2t", str(t2t), "--major-tables", str(tables),
     ]  # fmt: skip
 
@@ -101,18 +103,35 @@ def _inputs(tmp_path: Path) -> list[str]:
 MODULES = {"tree": "yfull-tree", "positions": "yfull-ybrowse-positions"}
 
 
-def _build(args: list[str], output: Path) -> dict[str, dict[str, bytes]]:
-    subprocess.run(
-        [
-            sys.executable,
-            ROOT / "scripts/build_yfull_tree.py",
-            *args,
-            "--output",
-            output,
-        ],
-        check=True,
+# Runs the builder with its pinned bootstrap chains swapped for the toy chains
+# in --chains, pinned by their own SHA-256.
+RUN_WITH_TOY_CHAINS = """
+import hashlib, sys
+from pathlib import Path
+import scripts.build_yfull_tree as builder
+from wgsextract_cli.core.liftover_chains import ChainSource
+folder = Path(sys.argv[sys.argv.index("--chains") + 1])
+builder.CHAINS = {
+    build: ChainSource(name, (), hashlib.sha256((folder / name).read_bytes()).hexdigest())
+    for build, name in (("hg19", "to-hg19.chain"), ("t2t", "to-t2t.chain"))
+}
+builder.main()
+"""
+
+
+def _run(args: list[object]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-c", RUN_WITH_TOY_CHAINS, *map(str, args)],
+        cwd=ROOT,
         capture_output=True,
+        text=True,
+        encoding="utf-8",
     )
+
+
+def _build(args: list[str], output: Path) -> dict[str, dict[str, bytes]]:
+    result = _run([*args, "--output", output])
+    assert result.returncode == 0, result.stderr
     modules = {}
     for module, folder in MODULES.items():
         with tarfile.open(output / f"{folder}-1.0.0.tar.gz") as pack:
@@ -274,12 +293,38 @@ def test_unverifiable_inputs_are_rejected(
 ) -> None:
     args = _inputs(tmp_path)
     breakage(tmp_path)
-    result = subprocess.run(
-        [sys.executable, ROOT / "scripts/build_yfull_tree.py", *args,
-         "--output", tmp_path / "out"],
-        capture_output=True, text=True, encoding="utf-8",
-    )  # fmt: skip
+    result = _run([*args, "--output", tmp_path / "out"])
     assert result.returncode != 0 and message in result.stderr
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.skipif(not shutil.which("samtools"), reason="samtools required")
+def test_2609_a_chain_other_than_the_bootstrap_pin_is_refused(tmp_path: Path) -> None:
+    """Only the chains reference bootstrap v1 ships (by SHA-256) lift markers."""
+    from wgsextract_cli.core.liftover_chains import GRCH38_TO_GRCH37_CHAIN
+
+    args = _inputs(tmp_path)
+
+    def run() -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, ROOT / "scripts/build_yfull_tree.py", *args,
+             "--output", tmp_path / "out"],
+            capture_output=True, text=True, encoding="utf-8",
+        )  # fmt: skip
+
+    result = run()
+    assert result.returncode != 0
+    assert "GRCh38_to_GRCh37.chain.gz is missing" in result.stderr
+    assert not (tmp_path / "out").exists()
+
+    # PR #2676 review: a file under the canonical name is still refused unless
+    # its bytes match the bootstrap pin.
+    chains = tmp_path / "chains"
+    impostor = chains / GRCH38_TO_GRCH37_CHAIN.name
+    impostor.write_bytes((chains / "to-hg19.chain").read_bytes())
+    result = run()
+    assert result.returncode != 0
+    assert f"expected {GRCH38_TO_GRCH37_CHAIN.sha256}" in result.stderr
     assert not (tmp_path / "out").exists()
 
 

@@ -232,10 +232,16 @@ class McpTools:
     ) -> tuple[Mapping[str, object], bool]:
         op = find_tool(name)
         if op is not None and self._offered(op):
-            params = params_from_json(op, arguments, read_only=not self.allow_jobs)
-            if not self.allow_jobs:
+            read_only = not self.allow_jobs
+            params = params_from_json(op, arguments, read_only=read_only)
+            if read_only:
                 params = replace(params, **op.read_only_values())
-            job = self.manager.submit(op, op.request_values(params), guard=self.guard)
+            job = self.manager.submit(
+                op,
+                op.request_values(params),
+                guard=self.guard,
+                read_only=read_only,
+            )
             if op.kind != "query":
                 return job.view(), False
             if started is not None:

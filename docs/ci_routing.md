@@ -1662,11 +1662,6 @@ No prefix fallback restores an incompatible environment. npm and Cargo retain
 only downloads, using their respective lockfile hashes. PRs never save these
 caches, even on a cold miss.
 
-The liftOver data cache retains a checksum-verified read fallback to old run-id
-keys, so UCSC outages cannot break the migration. Main seeds the canonical
-checksum-only key from either a verified fallback or a verified download;
-no new run-id keys are written.
-
 Every workflow installs Pixi through `.github/actions/setup-pixi`, which pins
 the release executable by version, platform and SHA-256. Main seeds the
 executable cache separately from the project environment; every consumer
@@ -1696,7 +1691,7 @@ CI Ubuntu, CI macOS, CI Windows and CI Linux ARM64 keep their own triggers,
 concurrency groups and workflow names, but run the CLI suite through one
 reusable workflow, `os_tests.yml`. Its `os` input selects the installer checks,
 Windows imputation and vep-rs, and ARM64 checks; `reference: true` (Ubuntu and
-macOS) adds the hg19ToHg38 chain and hs38 reference library. Each regular
+macOS) adds the reference bootstrap and hs38 reference library. Each regular
 matrix collects both tiers. Its lead job reports as `test-ubuntu / all`
 on main and `ubuntu / test-ubuntu / all` in PR area checks (likewise macOS and
 Windows); ARM64's single job is

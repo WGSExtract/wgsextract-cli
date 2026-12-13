@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter, once } from "node:events";
+import { appendFileSync } from "node:fs";
 import { chmod, cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, truncate, unlink, utimes, writeFile } from "node:fs/promises";
-import { createServer, request as httpRequest } from "node:http";
+import { createServer, globalAgent, request as httpRequest } from "node:http";
 import { connect } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { parse as parseToml } from "smol-toml";
 import { exploreSchedules } from "./support/schedule.mjs";
 import { dataEnvironment } from "./workspace-fixture.mjs";
@@ -31,12 +32,16 @@ const {
 
 const apiToken = "test-token-0123456789abcdefghijklmnopqrstuvwxyz";
 const apiClientSignals = new Map();
+const liveTestServers = new Map();
 
 async function listenTestServer(t, listener) {
   const server = createServer(listener);
+  liveTestServers.set(server, t.name);
+  server.once("close", () => liveTestServers.delete(server));
   t.after(() => new Promise((resolve) => {
     server.close(resolve);
     server.closeAllConnections();
+    server.unref();
   }));
   await once(server.listen(0, "127.0.0.1"), "listening");
   return server;
@@ -192,6 +197,7 @@ function apiFetch(baseURL, route, { body, headers = {}, method } = {}) {
     signal: apiClientSignals.get(baseURL),
     method: method ?? (body === undefined ? "GET" : "POST"),
     headers: {
+      connection: "close",
       "x-gfc-token": apiToken,
       ...(body === undefined ? {} : { "content-type": "application/json" }),
       ...headers,
@@ -539,6 +545,7 @@ test("#2009: browser file actions only serve current opaque receipts, with range
   const remoteHeaders = { host: `review.test:${new URL(baseURL).port}` };
   const rawRequest = (target, options = {}) => new Promise((resolve, reject) => {
     const req = httpRequest(baseURL, {
+      agent: false,
       path: target, method: options.method, headers: { "x-gfc-token": apiToken, ...options.headers },
     }, async (response) => {
       try {
@@ -549,6 +556,7 @@ test("#2009: browser file actions only serve current opaque receipts, with range
         reject(error);
       }
     });
+    t.after(() => req.destroy());
     req.on("error", reject);
     req.end();
   });
@@ -1333,27 +1341,77 @@ test("#2218: person photo bridge enforces 20 MiB size limits and forwards thumbn
 
   // Helper for raw HTTP requests with explicit Content-Length or chunked streaming.
   const sendUpload = (headers, writeBody) => new Promise((resolve, reject) => {
+    let settled = false;
+    const settle = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      fn(value);
+    };
+    let responseStatus;
+    const chunks = [];
+    const finishResponse = () => {
+      req.destroy();
+      const raw = Buffer.concat(chunks).toString("utf8");
+      let parsed = null;
+      if (raw) {
+        try {
+          parsed = JSON.parse(raw);
+        } catch (error) {
+          settle(reject, error);
+          return;
+        }
+      }
+      settle(resolve, { status: responseStatus, json: parsed });
+    };
     const req = httpRequest(`${baseURL}${photoRoute}`, {
+      agent: false,
       method: "POST",
       headers: { "x-gfc-token": apiToken, "content-type": "image/png", ...headers },
     }, (res) => {
-      const chunks = [];
+      responseStatus = res.statusCode;
       res.on("data", (c) => chunks.push(c));
-      res.on("end", () => {
-        const raw = Buffer.concat(chunks).toString("utf8");
-        resolve({ status: res.statusCode, json: raw ? JSON.parse(raw) : null });
+      res.on("end", finishResponse);
+      res.on("close", () => {
+        if (!settled) {
+          if (responseStatus !== undefined && chunks.length > 0) finishResponse();
+          else settle(reject, new Error(`Upload response closed before completing (status ${responseStatus ?? "none"})`));
+        }
+      });
+      res.on("error", (err) => {
+        if (responseStatus !== undefined && chunks.length > 0 && (err.code === "ECONNRESET" || err.code === "EPIPE")) {
+          finishResponse();
+        } else {
+          settle(reject, err);
+        }
       });
     });
+    t.after(() => req.destroy());
+    req.setTimeout(15_000, () => req.destroy(new Error("Upload request timed out")));
     req.on("error", (err) => {
-      // Server closing early after sending 413 may raise ECONNRESET/EPIPE on the writer.
-      if (err.code !== "ECONNRESET" && err.code !== "EPIPE") reject(err);
+      // Server closing early after sending 413 may raise ECONNRESET/EPIPE on the writer;
+      // resolve if the response already arrived, otherwise settle on close so Windows TCP RST cannot hang.
+      if (err.code === "ECONNRESET" || err.code === "EPIPE") {
+        if (responseStatus !== undefined && chunks.length > 0) {
+          finishResponse();
+          return;
+        }
+        if (req.closed || req.destroyed) {
+          settle(reject, err);
+          return;
+        }
+        req.once("close", () => {
+          if (!settled) settle(reject, err);
+        });
+        return;
+      }
+      settle(reject, err);
     });
     writeBody(req);
   });
 
   // 1. Oversized Content-Length is rejected immediately with 413/too_large and zero upstream uploads.
   const overHeader = await sendUpload({ "content-length": String(maxBytes + 1) }, (req) => {
-    req.write(pngHeader);
+    req.flushHeaders();
   });
   assert.equal(overHeader.status, 413);
   assert.equal(overHeader.json?.error?.code, "too_large");
@@ -1364,7 +1422,7 @@ test("#2218: person photo bridge enforces 20 MiB size limits and forwards thumbn
   const overChunked = await sendUpload({ "transfer-encoding": "chunked" }, (req) => {
     let sent = 0;
     const pump = () => {
-      while (!req.destroyed && sent <= maxBytes) {
+      while (!req.destroyed && !req.res && sent <= maxBytes) {
         const chunk = sent === 0 ? pngHeader : oneMiB;
         sent += chunk.length;
         if (!req.write(chunk)) {
@@ -1372,7 +1430,7 @@ test("#2218: person photo bridge enforces 20 MiB size limits and forwards thumbn
           return;
         }
       }
-      if (!req.destroyed) req.end();
+      if (!req.destroyed && !req.res) req.end();
     };
     pump();
   });
@@ -2063,6 +2121,7 @@ test("#2197: remote/non-loopback requests cannot change allowed roots or invoke 
   const remotePost = (pathname, payload) => new Promise((resolve, reject) => {
     const body = JSON.stringify(payload);
     const req = httpRequest(baseURL, {
+      agent: false,
       path: pathname,
       method: "POST",
       headers: {
@@ -2080,6 +2139,7 @@ test("#2197: remote/non-loopback requests cannot change allowed roots or invoke 
         reject(error);
       }
     });
+    t.after(() => req.destroy());
     req.on("error", reject);
     req.end(body);
   });
@@ -2215,13 +2275,15 @@ test("#2197: job admission gate serializes submissions against allowed-roots res
   const rootsA = apiFetch(baseURL, "/api/next/settings/allowed-roots", {
     body: { action: "add", folder, confirmedCanonicalPath: await realpath(folder), expected: initial.allowedRoots, path: initial.path, target: initial.target },
   });
-  // A zero-wait probe submission is refused exactly while a restart is queued or running. Wait, in
-  // event-loop turns, until the restart is queued or has started its idle check.
+  // A zero-wait probe submission is refused exactly while a restart is queued or running. Wait
+  // until the restart is queued or has started its idle check without starving Windows NTFS I/O.
   const restartPending = async () => withJobSubmission(jobServer, async () => false, { waitMs: 0 }).catch(() => true);
+  const gateDeadline = Date.now() + 15_000;
   for (let turns = 0; ; turns += 1) {
     if (jobsChecks.length > 0 || activeAddressReads > readsBefore || await restartPending()) break;
-    assert.ok(turns < 1_000_000, "the allowed-roots request never reached the admission gate");
-    await new Promise(setImmediate);
+    assert.ok(Date.now() < gateDeadline, "the allowed-roots request never reached the admission gate");
+    if (turns < 10) await new Promise(setImmediate);
+    else await new Promise((resolve) => setTimeout(resolve, 5));
   }
   assert.equal(activeAddressReads, readsBefore, "the restart must not start while a submission is in flight");
   assert.deepEqual(jobsChecks, []);
@@ -2870,7 +2932,7 @@ test("#1090: opening viewer files uses API authentication and rejects traversal 
 /** fetch() cannot spoof Host, so attacks that rely on it go through http.request. */
 function rawRequest(port, route, { method = "POST", headers = {}, body = "" } = {}) {
   return new Promise((resolve, reject) => {
-    const request = httpRequest({ host: "127.0.0.1", port, path: route, method, headers }, (response) => {
+    const request = httpRequest({ agent: false, host: "127.0.0.1", port, path: route, method, headers }, (response) => {
       let text = "";
       response.setEncoding("utf8");
       response.on("data", (chunk) => {
@@ -3888,6 +3950,7 @@ async function startPartialStateSave(t, server, payload) {
   server.on("request", observe);
   const body = JSON.stringify(payload);
   const request = httpRequest({
+    agent: false,
     hostname: "127.0.0.1",
     port: server.address().port,
     path: "/api/state/save",
@@ -4189,7 +4252,7 @@ test("#2187: /api/next/settings and /api/manifest reject with 409 if a bundle sw
 });
 
 test("#2187: server rejects bundle-bound requests carrying a stale x-wgse-bundle-generation header", async (t) => {
-  const { baseURL, port, calls, context, tempRoot } = await withTestServer(t, {
+  const { baseURL, port, server, calls, context, tempRoot } = await withTestServer(t, {
     bundleGeneration: 1,
     setupRevision: 1,
     nativePicker: {
@@ -4247,9 +4310,22 @@ test("#2187: server rejects bundle-bound requests carrying a stale x-wgse-bundle
 
   // Unfinished HTTP body arriving after bundleGeneration advances is rejected in readBody() before writing.
   const delayedPayload = JSON.stringify({ controlID: "settings", values: { threads: "99" } });
+  const delayedRequestID = randomUUID();
+  const delayedObserved = Promise.withResolvers();
+  const observeDelayed = (request) => {
+    if (request.headers["x-test-request-id"] === delayedRequestID) delayedObserved.resolve(request);
+  };
+  server.on("request", observeDelayed);
   let finishDelayedBody;
   const delayedResponse = new Promise((resolve, reject) => {
+    let settled = false;
+    const settle = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      fn(value);
+    };
     const req = httpRequest({
+      agent: false,
       hostname: "127.0.0.1",
       port,
       path: "/api/config/save",
@@ -4257,21 +4333,39 @@ test("#2187: server rejects bundle-bound requests carrying a stale x-wgse-bundle
       headers: {
         "x-gfc-token": apiToken,
         "x-wgse-bundle-generation": "1",
+        "x-test-request-id": delayedRequestID,
         "content-type": "application/json",
         "content-length": Buffer.byteLength(delayedPayload),
       },
     }, (res) => {
       const chunks = [];
       res.on("data", (chunk) => chunks.push(chunk));
-      res.on("end", () => resolve({ status: res.statusCode, body: JSON.parse(Buffer.concat(chunks).toString("utf8")) }));
+      res.on("end", () => {
+        try {
+          settle(resolve, { status: res.statusCode, body: JSON.parse(Buffer.concat(chunks).toString("utf8")) });
+        } catch (error) {
+          settle(reject, error);
+        }
+      });
+      res.on("error", (error) => settle(reject, error));
+      res.on("close", () => {
+        if (!settled) settle(reject, new Error(`Delayed save response closed early (status ${res.statusCode ?? "none"})`));
+      });
     });
-    req.on("error", reject);
+    req.on("error", (error) => settle(reject, error));
     req.write(delayedPayload.slice(0, 12));
     req.flushHeaders();
     t.after(() => req.destroy());
     finishDelayedBody = () => req.end(delayedPayload.slice(12));
   });
-  await new Promise((resolve) => setTimeout(resolve, 25));
+  try {
+    await Promise.race([
+      delayedObserved.promise,
+      delayedResponse.then(() => assert.fail("Delayed config save answered before its partial request was observed")),
+    ]);
+  } finally {
+    server.off("request", observeDelayed);
+  }
   context.bundleGeneration = 2;
   finishDelayedBody();
   const delayedResult = await delayedResponse;
@@ -4437,13 +4531,15 @@ test("#2190: Next UI serves index.html for any /next/* deep path while keeping /
   // Phone / remote-host deep link is refused while remote access is off, then serves index.html without desktop token once enabled.
   const fetchRemoteDeepLink = () => new Promise((resolve, reject) => {
     const req = httpRequest(
-      { host: "127.0.0.1", port, path: "/next/people/minoo-bassari-8dsaf2", headers: { host: `phone.local:${port}` } },
+      { agent: false, host: "127.0.0.1", port, path: "/next/people/minoo-bassari-8dsaf2", headers: { host: `phone.local:${port}` } },
       (res) => {
         const chunks = [];
         res.on("data", (chunk) => chunks.push(chunk));
         res.on("end", () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString("utf8") }));
+        res.on("error", reject);
       },
     );
+    t.after(() => req.destroy());
     req.on("error", reject);
     req.end();
   });
@@ -4778,14 +4874,15 @@ test("#2647: open-bundle-workspace and result/open launch detached without proce
   const mockSpawn = t.mock.method(childProcess.default, "spawn", (program, args, options) => {
     if (program === systemOpener()) {
       openerCalls.push({ program, args, options });
-      // Simulate an opener/file manager that stays alive past terminateAllProcesses,
-      // using tmpdir() as cwd so the mock child never locks tempRoot on Windows (openerCalls still
+      // Simulate an opener/file manager that stays alive after launching (bounded safety lifetime;
+      // use tmpdir() as cwd so the mock child never locks tempRoot on Windows, while openerCalls still
       // asserts the production call passed detached: true, stdio: "ignore", and windowsHide: false).
-      const child = realSpawn(
-        process.execPath,
-        ["-e", "setTimeout(() => {}, 10_000)"],
-        { ...options, cwd: tmpdir(), detached: false, windowsHide: true },
-      );
+      const child = realSpawn(process.execPath, ["-e", "setTimeout(() => {}, 10_000)"], {
+        ...options,
+        cwd: tmpdir(),
+        detached: false,
+        windowsHide: true,
+      });
       spawned.push(child);
       return child;
     }
@@ -4819,6 +4916,10 @@ test("#2647: open-bundle-workspace and result/open launch detached without proce
         ]).catch(() => {});
       }
     }
+    const deadline = Date.now() + 2_000;
+    while (Date.now() < deadline && spawned.some((child) => child.pid != null && isAlive(child.pid))) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
   });
 
   const manager = createProcessManager({ maxOutputBytes: 1_048_576, maxErrorBytes: 65_536 });
@@ -4849,7 +4950,7 @@ test("#2647: open-bundle-workspace and result/open launch detached without proce
   const workspaceOpen = await fetch(`${baseURL}/api/open-bundle-workspace`, {
     method: "POST",
     signal: AbortSignal.timeout(3000),
-    headers: { "x-gfc-token": apiToken, "content-type": "application/json" },
+    headers: { connection: "close", "x-gfc-token": apiToken, "content-type": "application/json" },
     body: JSON.stringify({}),
   });
   assert.equal(workspaceOpen.status, 200);
@@ -4857,7 +4958,7 @@ test("#2647: open-bundle-workspace and result/open launch detached without proce
   const resultOpen = await fetch(`${baseURL}/api/result/open`, {
     method: "POST",
     signal: AbortSignal.timeout(3000),
-    headers: { "x-gfc-token": apiToken, "content-type": "application/json" },
+    headers: { connection: "close", "x-gfc-token": apiToken, "content-type": "application/json" },
     body: JSON.stringify({ path: report, reveal: false }),
   });
   assert.equal(resultOpen.status, 200);
@@ -4873,4 +4974,65 @@ test("#2647: open-bundle-workspace and result/open launch detached without proce
   for (const child of spawned) {
     assert.ok(child.pid != null && isAlive(child.pid), "terminateAllProcesses must not kill externally opened apps");
   }
+});
+
+after(async () => {
+  const dumpPath = process.env.WGSE_TEST_HANDLE_DUMP;
+  const writeDiag = (msg) => {
+    if (dumpPath) {
+      try {
+        appendFileSync(dumpPath, `${msg}\n`, "utf8");
+      } catch {
+        // Best-effort diagnostic file.
+      }
+    }
+  };
+  const describeHandles = () => (typeof process._getActiveHandles === "function"
+    ? process._getActiveHandles().map((handle) => {
+        const name = handle?.constructor?.name ?? typeof handle;
+        if (name === "Server" || name === "TCPServerWrap") {
+          return `${name}(listening=${Boolean(handle.listening)} addr=${JSON.stringify(handle.address?.() ?? null)} test=${JSON.stringify(liveTestServers.get(handle) ?? null)})`;
+        }
+        if (name === "Socket" || name === "TCPSocketWrap") {
+          return `${name}(local=${handle.localAddress ?? ""}:${handle.localPort ?? ""} remote=${handle.remoteAddress ?? ""}:${handle.remotePort ?? ""} destroyed=${Boolean(handle.destroyed)})`;
+        }
+        if (name === "ChildProcess") {
+          return `${name}(pid=${handle.pid ?? ""} exit=${handle.exitCode ?? ""})`;
+        }
+        return name;
+      })
+    : []);
+  writeDiag(
+    `AFTER_ENTERED resources=${JSON.stringify(process.getActiveResourcesInfo())} handles=${JSON.stringify(describeHandles())} liveServers=${JSON.stringify([...liveTestServers.values()])}`,
+  );
+  // Destroy Node's global undici fetch() client keep-alive pool after all tests finish;
+  // .close() waits indefinitely on unconsumed bodies, while .destroy() tears down pooled client sockets.
+  const globalDispatcher = globalThis[Symbol.for("undici.globalDispatcher.1")];
+  if (globalDispatcher && typeof globalDispatcher.destroy === "function") {
+    await globalDispatcher.destroy().catch(() => {});
+  }
+  assert.deepEqual(
+    Object.keys(globalAgent.sockets),
+    [],
+    "routes.test.mjs must not leave active sockets in http.globalAgent",
+  );
+  assert.deepEqual(
+    [...liveTestServers.values()],
+    [],
+    "routes.test.mjs left unclosed test servers behind",
+  );
+  writeDiag(
+    `AFTER_DONE resources=${JSON.stringify(process.getActiveResourcesInfo())} handles=${JSON.stringify(describeHandles())}`,
+  );
+  // If any handle still keeps the worker alive after all tests finish, write exact libuv handles to the
+  // runner's unbuffered dump file so CI prints them even when node --test buffers worker stderr.
+  const dumpHandles = setTimeout(() => {
+    const requests = typeof process._getActiveRequests === "function"
+      ? process._getActiveRequests().map((req) => req?.constructor?.name ?? typeof req)
+      : [];
+    const line = `ROUTES_POST_AFTER_HANDLES: ${JSON.stringify({ resources: process.getActiveResourcesInfo(), handles: describeHandles(), requests })}`;
+    writeDiag(line);
+    console.error(line);
+  }, 5_000);
+  dumpHandles.unref();
 });

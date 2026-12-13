@@ -1,17 +1,16 @@
 """Regenerate src/wgsextract_cli/assets/reference/poz/t2t.bed.
 
 Lifts the bundled GRCh38 Poz chrY regions (poz/hg38.bed) to T2T-CHM13v2.0
-(UCSC hs1) with the UCSC hg38ToHs1 liftOver chain. Each region is cut to the
+with the T2T consortium's grch38-chm13v2 chain (CC0). Each region is cut to the
 chain's aligned blocks, so T2T sequence absent from GRCh38 (for example the
 larger TSPY array) is not added. Blocks landing outside T2T chrY are dropped,
 and lifted pieces closer than --merge-gap bases (small indels, shorter than a
 read) are joined.
 
-The chain is a development-time input, never fetched at runtime. Download it
-once and pass it in; its SHA-256 is checked:
+The chain ships with reference bootstrap v1; pass a folder holding it, such as
+a reference library. Its SHA-256 is checked against core/liftover_chains.py:
 
-    curl -LO https://hgdownload.soe.ucsc.edu/goldenPath/hg38/liftOver/hg38ToHs1.over.chain.gz
-    pixi run python scripts/build_poz_t2t.py --chain hg38ToHs1.over.chain.gz
+    pixi run python scripts/build_poz_t2t.py --chains <reference library>
 
 Record the printed SHA-256 in poz/NOTICE.txt.
 """
@@ -25,16 +24,16 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from wgsextract_cli.core.liftover_chains import GRCH38_TO_CHM13_CHAIN
+
 if TYPE_CHECKING or __package__:
+    from scripts.maintainer_files import bootstrap_chain
     from scripts.maintainer_files import sha256_file as sha256
 else:
+    from maintainer_files import bootstrap_chain
     from maintainer_files import sha256_file as sha256
 
 POZ = Path(__file__).resolve().parents[1] / "src/wgsextract_cli/assets/reference/poz"
-CHAIN_URL = (
-    "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/liftOver/hg38ToHs1.over.chain.gz"
-)
-CHAIN_SHA256 = "926d4583eda8f90c88434293859b06906573f2469630e898b8b475ac8751327a"
 CHRY_LENGTHS = {"hg38": 57_227_415, "t2t": 62_460_029}
 
 Interval = tuple[int, int]
@@ -43,7 +42,8 @@ Block = tuple[int, int, int, bool]
 
 def chain_blocks(path: Path) -> Iterator[Block]:
     """Aligned chrY->chrY blocks: hg38 start, hg38 end, T2T start, T2T strand."""
-    with gzip.open(path, "rt", encoding="ascii") as lines:
+    opener = gzip.open if path.suffix == ".gz" else open
+    with opener(path, "rt", encoding="ascii") as lines:
         keep = reverse = False
         source = target = 0
         for line in lines:
@@ -96,13 +96,17 @@ def lift(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--chain", type=Path, required=True, help=CHAIN_URL)
+    parser.add_argument(
+        "--chains",
+        type=Path,
+        required=True,
+        help="Folder holding reference bootstrap v1's chains (a reference library)",
+    )
     parser.add_argument("--output", type=Path, default=POZ / "t2t.bed")
     parser.add_argument("--merge-gap", type=int, default=100)
     args = parser.parse_args()
 
-    if (digest := sha256(args.chain)) != CHAIN_SHA256:
-        sys.exit(f"{args.chain}: SHA-256 {digest}, expected {CHAIN_SHA256}")
+    chain = bootstrap_chain(args.chains, GRCH38_TO_CHM13_CHAIN)
     source = POZ / "hg38.bed"
     regions = [
         (int(start), int(end))
@@ -110,7 +114,7 @@ def main() -> None:
             line.split("\t") for line in source.read_text("utf-8").splitlines()
         )
     ]
-    lifted = lift(regions, list(chain_blocks(args.chain)), args.merge_gap)
+    lifted = lift(regions, list(chain_blocks(chain)), args.merge_gap)
     args.output.write_text(
         "".join(f"chrY\t{start}\t{end}\n" for start, end in lifted),
         encoding="utf-8",

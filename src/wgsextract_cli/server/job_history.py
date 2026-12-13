@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
 import re
 import sqlite3
 import stat
+import sys
 import threading
 import time
 from collections.abc import Callable, Collection, Iterable, Mapping
 from contextlib import closing, suppress
 from dataclasses import dataclass
 from pathlib import Path
+from time import time_ns as _time_ns
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 from wgsextract_cli.api._specs._server_bam import REMOVE
@@ -65,12 +68,119 @@ def merge_listings(
 
 
 _PRUNE_BATCH = 64
+_SCHEMA_VERSION = 3
+_RACY_CTIME_NS = 100_000_000
 _NEWEST = "finished DESC, record_mtime DESC, id DESC"
 _OLDEST = "finished, record_mtime, id"
 _JOB_ID = re.compile(r"[A-Za-z0-9-]+")
 MAX_JOB_ID_LENGTH = 128
 MAX_HISTORY_REMOVE_IDS = 10_000
 REMOVE_BUSY_TIMEOUT_SECONDS = 10.0
+
+
+def _normalize_scope_paths(items: Iterable[str]) -> list[list[str]]:
+    return [
+        [
+            os.path.normcase(os.path.abspath(expanded)),
+            os.path.normcase(os.path.realpath(expanded)),
+        ]
+        for item in items
+        for expanded in (os.path.expanduser(item),)
+    ]
+
+
+def _allowed_fingerprint(
+    raw: Iterable[str] | None,
+    files: Iterable[str] = (),
+) -> str:
+    payload: dict[str, object] = {
+        "roots": None if raw is None else _normalize_scope_paths(raw),
+        "files": _normalize_scope_paths(files),
+    }
+    encoded = json.dumps(payload, separators=(",", ":")).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _record_stat_token(info: os.stat_result) -> str:
+    return (
+        f"{info.st_dev}:{info.st_ino}:{info.st_size}:"
+        f"{info.st_mtime_ns}:{info.st_ctime_ns}"
+    )
+
+
+def _file_sha256(path: Path) -> str | None:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def _rerun_content_token(path: Path) -> str:
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return ""
+    except OSError:
+        return "err"
+    if not stat.S_ISREG(info.st_mode):
+        return ""
+    digest = _file_sha256(path)
+    return digest if digest is not None else "err"
+
+
+def _needs_content_check(info: os.stat_result, indexed_ns: int, now_ns: int) -> bool:
+    return (
+        os.name == "nt"
+        or sys.platform == "win32"
+        or info.st_ino == 0
+        or (now_ns - info.st_ctime_ns) < _RACY_CTIME_NS
+        or (indexed_ns - info.st_ctime_ns) < _RACY_CTIME_NS
+    )
+
+
+def _scan_job_files(
+    directory: Path,
+) -> tuple[dict[str, os.stat_result], dict[str, os.stat_result], dict[str, int]]:
+    """Collect regular ``.json``, ``.rerun`` and ``.log`` stats in one scandir pass."""
+    records: dict[str, os.stat_result] = {}
+    reruns: dict[str, os.stat_result] = {}
+    logs: dict[str, int] = {}
+    try:
+        with os.scandir(directory) as listing:
+            for entry in listing:
+                name = entry.name
+                if name.endswith(".json"):
+                    job_id = name[:-5]
+                    target = "json"
+                elif name.endswith(".rerun"):
+                    job_id = name[:-6]
+                    target = "rerun"
+                elif name.endswith(".log"):
+                    job_id = name[:-4]
+                    target = "log"
+                else:
+                    continue
+                if not _JOB_ID.fullmatch(job_id):
+                    continue
+                try:
+                    info = (
+                        Path(entry.path).lstat()
+                        if sys.platform == "win32"
+                        else entry.stat(follow_symlinks=False)
+                    )
+                except OSError:
+                    continue
+                if not stat.S_ISREG(info.st_mode):
+                    continue
+                if target == "json":
+                    records[job_id] = info
+                elif target == "rerun":
+                    reruns[job_id] = info
+                else:
+                    logs[job_id] = info.st_size
+    except FileNotFoundError:
+        pass
+    return records, reruns, logs
 
 
 def validate_job_id(job_id: object) -> str:
@@ -139,21 +249,23 @@ class JobHistory:
         self.policy = policy
         self.path = directory / "summaries.sqlite"
         self._lock = threading.Lock()
+        self._scope_lock = threading.Lock()
         self._pending_lock = threading.Lock()
         self._pending: dict[str, Job] = {}
         if callable(allowed) or callable(allowed_files):
-            cache: (
+            scope_cache: (
                 tuple[
                     tuple[tuple[str, ...] | None, tuple[str, ...]],
-                    Callable[[str, str | None], str | None],
+                    str,
+                    PathResolver,
                 ]
                 | None
             ) = None
             static_roots = None if callable(allowed) else tuple(allowed)
             static_files = None if callable(allowed_files) else tuple(allowed_files)
 
-            def resolve(value: str, root: str | None = None) -> str | None:
-                nonlocal cache
+            def current_scope() -> tuple[str, PathResolver]:
+                nonlocal scope_cache
                 raw_roots = allowed() if callable(allowed) else static_roots
                 current_roots = None if raw_roots is None else tuple(raw_roots)
                 current_files = (
@@ -162,18 +274,34 @@ class JobHistory:
                     else (static_files or ())
                 )
                 key = (current_roots, current_files)
-                cached = cache
-                if cached is None or cached[0] != key:
-                    cached = (
-                        key,
-                        lineage_path_resolver(current_roots or (), files=current_files),
-                    )
-                    cache = cached
-                return cached[1](value, root)
+                with self._scope_lock:
+                    cached = scope_cache
+                    if cached is None or cached[0] != key:
+                        cached = (
+                            key,
+                            _allowed_fingerprint(current_roots, current_files),
+                            lineage_path_resolver(
+                                current_roots or (), files=current_files
+                            ),
+                        )
+                        scope_cache = cached
+                    return cached[1], cached[2]
 
-            self._resolve: Callable[[str, str | None], str | None] = resolve
+            def resolve(value: str, root: str | None = None) -> str | None:
+                return self._current_scope()[1](value, root)
+
+            self._current_scope: Callable[[], tuple[str, PathResolver]] = current_scope
+            self._resolve: PathResolver = resolve
         else:
-            self._resolve = lineage_path_resolver(allowed, files=allowed_files)
+            allowed_tuple = tuple(allowed)
+            allowed_files_tuple = tuple(allowed_files)
+            fixed_fp = _allowed_fingerprint(allowed_tuple, allowed_files_tuple)
+            fixed_resolver = lineage_path_resolver(
+                allowed_tuple, files=allowed_files_tuple
+            )
+            self._current_scope = lambda: (fixed_fp, fixed_resolver)
+            self._resolve = fixed_resolver
+        allowed_fp, resolver = self._current_scope()
         self._alignment_verification = AlignmentVerificationCache()
         self._rerun_lock = threading.Lock()
         self._rerun_origins: set[str] = set()
@@ -183,91 +311,307 @@ class JobHistory:
             job_id = path.name.removesuffix(".json.retired")
             if _JOB_ID.fullmatch(job_id):
                 self._cleanup_retired_job(job_id)
+        disk_json, disk_rerun, disk_log = _scan_job_files(directory)
+        if not self._try_reconcile(
+            allowed_fp, resolver, disk_json, disk_rerun, disk_log
+        ):
+            self._rerun_origins.clear()
+            self._rebuild(allowed_fp, resolver, disk_json)
+
+    def _recover_and_index(
+        self,
+        db: sqlite3.Connection,
+        job_id: str,
+        *,
+        resolver: PathResolver,
+        allowed_fp: str,
+    ) -> None:
+        path = self.directory / f"{job_id}.json"
+        job = read_record(path)
+        if job is None or job.id != job_id:
+            self._delete_index_rows(db, job_id)
+            return
+        if job.rerun_of is not None:
+            self._rerun_origins.add(job.rerun_of)
+        if not job.done:
+            job.status = "interrupted"
+            job.finished = job.finished or job_timestamp()
+            job.error = {
+                "kind": "cancelled",
+                "message": (
+                    "Source removal was interrupted. Check the original path and the recovery folder before trying again."
+                    if job.op == REMOVE
+                    else "The server stopped before the job finished; "
+                    "rerun it to resume from its completed steps."
+                ),
+            }
+            append_completion_notes(self.directory / f"{job.id}.log", job)
+            save_record(self.directory, job.record())
+        job.prepare_reference_identity(resolver)
+        self._index(
+            db,
+            job,
+            library_results(job, resolver),
+            resolver=resolver,
+            allowed_fp=allowed_fp,
+        )
+
+    def _try_reconcile(
+        self,
+        allowed_fp: str,
+        resolver: PathResolver,
+        disk_json: dict[str, os.stat_result],
+        disk_rerun: dict[str, os.stat_result],
+        disk_log: dict[str, int],
+    ) -> bool:
+        try:
+            info = self.path.lstat()
+        except OSError:
+            return False
+        if not stat.S_ISREG(info.st_mode):
+            return False
+        try:
+            with closing(sqlite3.connect(self.path)) as db:
+                version_row = db.execute("PRAGMA user_version").fetchone()
+                if version_row is None or int(version_row[0]) != _SCHEMA_VERSION:
+                    return False
+                check_row = db.execute("PRAGMA quick_check(1)").fetchone()
+                if check_row != ("ok",):
+                    return False
+                usage_row = db.execute("SELECT jobs FROM usage").fetchone()
+                count_row = db.execute("SELECT COUNT(*) FROM jobs").fetchone()
+                if (
+                    usage_row is None
+                    or count_row is None
+                    or int(usage_row[0]) != int(count_row[0])
+                ):
+                    return False
+                rows = db.execute(
+                    "SELECT id, status, record_mtime, record_bytes, log_bytes, "
+                    "rerun_of, keep_record, record_token, record_sha256, "
+                    "rerun_token, indexed_ns, allowed_fp FROM jobs"
+                ).fetchall()
+                existing: dict[
+                    str,
+                    tuple[
+                        str,
+                        int,
+                        int,
+                        int,
+                        str | None,
+                        int,
+                        str,
+                        str,
+                        str,
+                        int,
+                        str,
+                    ],
+                ] = {
+                    row[0]: (
+                        row[1],
+                        row[2],
+                        row[3],
+                        row[4],
+                        row[5],
+                        row[6],
+                        row[7],
+                        row[8],
+                        row[9],
+                        row[10],
+                        row[11],
+                    )
+                    for row in rows
+                }
+                now_ns = _time_ns()
+                removed_ids = [jid for jid in existing if jid not in disk_json]
+                changed_ids: list[str] = []
+                changed_set: set[str] = set()
+                for jid, json_info in disk_json.items():
+                    rerun_info = disk_rerun.get(jid)
+                    expected_record_bytes = json_info.st_size + (
+                        rerun_info.st_size if rerun_info is not None else 0
+                    )
+                    expected_log_bytes = disk_log.get(jid, 0)
+                    row = existing.get(jid)
+                    stale = (
+                        row is None
+                        or row[0] not in FINISHED
+                        or row[10] != allowed_fp
+                        or row[1] != json_info.st_mtime_ns
+                        or row[2] != expected_record_bytes
+                        or row[3] != expected_log_bytes
+                        or row[6] != _record_stat_token(json_info)
+                        or ((rerun_info is None) != (row[8] == ""))
+                    )
+                    if not stale and row is not None and rerun_info is not None:
+                        if (
+                            _rerun_content_token(self.directory / f"{jid}.rerun")
+                            != row[8]
+                        ):
+                            stale = True
+                    if (
+                        not stale
+                        and row is not None
+                        and _needs_content_check(json_info, row[9], now_ns)
+                    ):
+                        if _file_sha256(self.directory / f"{jid}.json") != row[7]:
+                            stale = True
+                    if stale:
+                        changed_ids.append(jid)
+                        changed_set.add(jid)
+                # Any removed or changed child may have dropped or switched its
+                # rerun origin, so re-evaluate its old parent's keep_record pin.
+                recheck_origins: set[str] = set()
+                for jid in removed_ids:
+                    if (origin := existing[jid][4]) is not None:
+                        recheck_origins.add(origin)
+                for jid in changed_ids:
+                    if (saved := existing.get(jid)) is not None and (
+                        origin := saved[4]
+                    ) is not None:
+                        recheck_origins.add(origin)
+                for jid, row in existing.items():
+                    if jid in disk_json and jid not in changed_set:
+                        if row[4] is not None:
+                            self._rerun_origins.add(row[4])
+                meta_row = db.execute(
+                    "SELECT value FROM meta WHERE key = 'allowed_roots'"
+                ).fetchone()
+                meta_stale = meta_row != (allowed_fp,)
+                if not removed_ids and not changed_ids:
+                    missing_pin = [
+                        jid
+                        for jid in self._rerun_origins
+                        if (saved := existing.get(jid)) is not None and not saved[5]
+                    ]
+                    if missing_pin or meta_stale:
+                        with db:
+                            if missing_pin:
+                                db.executemany(
+                                    "UPDATE jobs SET keep_record = 1 WHERE id = ?",
+                                    ((jid,) for jid in missing_pin),
+                                )
+                            if meta_stale:
+                                db.execute(
+                                    "INSERT OR REPLACE INTO meta VALUES ('allowed_roots', ?)",
+                                    (allowed_fp,),
+                                )
+                    return True
+                with db:
+                    if meta_stale:
+                        db.execute(
+                            "INSERT OR REPLACE INTO meta VALUES ('allowed_roots', ?)",
+                            (allowed_fp,),
+                        )
+                    if removed_ids:
+                        self._delete_index_rows_batch(db, removed_ids)
+                    for jid in changed_ids:
+                        if jid in existing:
+                            self._delete_secondary_rows(db, jid)
+                        self._recover_and_index(
+                            db, jid, resolver=resolver, allowed_fp=allowed_fp
+                        )
+                    for origin in recheck_origins:
+                        if (
+                            origin in disk_json
+                            and origin not in changed_set
+                            and origin not in self._rerun_origins
+                        ):
+                            if origin in existing:
+                                self._delete_secondary_rows(db, origin)
+                            self._recover_and_index(
+                                db, origin, resolver=resolver, allowed_fp=allowed_fp
+                            )
+                    if self._rerun_origins:
+                        db.executemany(
+                            "UPDATE jobs SET keep_record = 1 WHERE id = ?",
+                            ((job_id,) for job_id in self._rerun_origins),
+                        )
+                return True
+        except (OSError, sqlite3.Error):
+            return False
+
+    def _rebuild(
+        self,
+        allowed_fp: str,
+        resolver: PathResolver,
+        disk_json: dict[str, os.stat_result],
+    ) -> None:
         self.path.unlink(missing_ok=True)
-        self.path.with_suffix(".sqlite-journal").unlink(missing_ok=True)
-        with closing(sqlite3.connect(self.path)) as db, db:
+        for suffix in (".sqlite-journal", ".sqlite-wal", ".sqlite-shm"):
+            self.path.with_suffix(suffix).unlink(missing_ok=True)
+        with closing(sqlite3.connect(self.path)) as db:
             db.execute("PRAGMA auto_vacuum = FULL")
-            db.execute(
-                "CREATE TABLE jobs (id TEXT PRIMARY KEY, status TEXT, summary TEXT, "
-                "detail TEXT, finished TEXT, record_mtime INTEGER, record_bytes INTEGER, "
-                "log_bytes INTEGER, keep_record INTEGER)"
-            )
-            db.execute("CREATE INDEX jobs_status ON jobs (status)")
-            db.execute(
-                "CREATE INDEX jobs_finished ON jobs (finished, record_mtime, id)"
-            )
-            db.execute(
-                f"CREATE INDEX jobs_prunable ON jobs ({_OLDEST}) WHERE "
-                "status != 'interrupted' AND (NOT keep_record OR log_bytes > 0)"
-            )
-            db.execute("CREATE TABLE usage (jobs INTEGER, bytes INTEGER)")
-            db.execute("INSERT INTO usage VALUES (0, 0)")
-            db.executescript(
-                """
-                CREATE TRIGGER job_insert AFTER INSERT ON jobs BEGIN
-                    UPDATE usage SET jobs = jobs + 1,
-                      bytes = bytes + new.record_bytes + new.log_bytes;
-                END;
-                CREATE TRIGGER job_update AFTER UPDATE ON jobs BEGIN
-                    UPDATE usage SET bytes = bytes + new.record_bytes + new.log_bytes
-                      - old.record_bytes - old.log_bytes;
-                END;
-                CREATE TRIGGER job_delete AFTER DELETE ON jobs BEGIN
-                    UPDATE usage SET jobs = jobs - 1,
-                      bytes = bytes - old.record_bytes - old.log_bytes;
-                END;
-                """
-            )
-            db.execute(
-                "CREATE TABLE library_outputs (path BLOB, size INTEGER, mtime TEXT, "
-                "finished TEXT, job_id TEXT, sources TEXT, complete_sources INTEGER, "
-                "person_safe INTEGER, alignments TEXT, exact_copy INTEGER, "
-                "PRIMARY KEY (path, size, mtime, finished, job_id))"
-            )
-            db.execute(
-                "CREATE INDEX library_outputs_job_id ON library_outputs (job_id)"
-            )
-            db.execute(
-                "CREATE TABLE guided_sources (path BLOB, finished TEXT, job_id TEXT, "
-                "PRIMARY KEY (path, finished, job_id))"
-            )
-            db.execute("CREATE INDEX guided_sources_job_id ON guided_sources (job_id)")
-            db.execute(
-                "CREATE TABLE coverage_sources (path BLOB, size INTEGER, mtime TEXT, "
-                "digest TEXT, finished TEXT, record_mtime INTEGER, job_id TEXT, "
-                "coverage TEXT, PRIMARY KEY (path, size, mtime, digest, job_id))"
-            )
-            db.execute(
-                "CREATE INDEX coverage_sources_job_id ON coverage_sources (job_id)"
-            )
-            for path in directory.glob("*.json"):
-                if not _JOB_ID.fullmatch(path.stem) or _file_stat(path) is None:
-                    continue
-                job = read_record(path)
-                if job is None or job.id != path.stem:
-                    continue
-                if job.rerun_of is not None:
-                    self._rerun_origins.add(job.rerun_of)
-                if not job.done:
-                    job.status = "interrupted"
-                    job.finished = job.finished or job_timestamp()
-                    job.error = {
-                        "kind": "cancelled",
-                        "message": (
-                            "Source removal was interrupted. Check the original path and the recovery folder before trying again."
-                            if job.op == REMOVE
-                            else "The server stopped before the job finished; "
-                            "rerun it to resume from its completed steps."
-                        ),
-                    }
-                    append_completion_notes(directory / f"{job.id}.log", job)
-                    save_record(directory, job.record())
-                job.prepare_reference_identity(self._resolve)
-                self._index(db, job, library_results(job, self._resolve))
-            db.executemany(
-                "UPDATE jobs SET keep_record = 1 WHERE id = ?",
-                ((job_id,) for job_id in self._rerun_origins),
-            )
+            with db:
+                db.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+                db.execute(
+                    "INSERT INTO meta VALUES ('allowed_roots', ?)", (allowed_fp,)
+                )
+                db.execute(
+                    "CREATE TABLE jobs (id TEXT PRIMARY KEY, status TEXT, summary TEXT, "
+                    "detail TEXT, finished TEXT, record_mtime INTEGER, record_bytes INTEGER, "
+                    "log_bytes INTEGER, keep_record INTEGER, rerun_of TEXT, "
+                    "record_token TEXT, record_sha256 TEXT, rerun_token TEXT, "
+                    "indexed_ns INTEGER, allowed_fp TEXT)"
+                )
+                db.execute("CREATE INDEX jobs_status ON jobs (status)")
+                db.execute(
+                    "CREATE INDEX jobs_finished ON jobs (finished, record_mtime, id)"
+                )
+                db.execute(
+                    f"CREATE INDEX jobs_prunable ON jobs ({_OLDEST}) WHERE "
+                    "status != 'interrupted' AND (NOT keep_record OR log_bytes > 0)"
+                )
+                db.execute("CREATE TABLE usage (jobs INTEGER, bytes INTEGER)")
+                db.execute("INSERT INTO usage VALUES (0, 0)")
+                db.execute(
+                    "CREATE TRIGGER job_insert AFTER INSERT ON jobs BEGIN "
+                    "UPDATE usage SET jobs = jobs + 1, "
+                    "bytes = bytes + new.record_bytes + new.log_bytes; END"
+                )
+                db.execute(
+                    "CREATE TRIGGER job_update AFTER UPDATE ON jobs BEGIN "
+                    "UPDATE usage SET bytes = bytes + new.record_bytes + new.log_bytes "
+                    "- old.record_bytes - old.log_bytes; END"
+                )
+                db.execute(
+                    "CREATE TRIGGER job_delete AFTER DELETE ON jobs BEGIN "
+                    "UPDATE usage SET jobs = jobs - 1, "
+                    "bytes = bytes - old.record_bytes - old.log_bytes; END"
+                )
+                db.execute(
+                    "CREATE TABLE library_outputs (path BLOB, size INTEGER, mtime TEXT, "
+                    "finished TEXT, job_id TEXT, sources TEXT, complete_sources INTEGER, "
+                    "person_safe INTEGER, alignments TEXT, exact_copy INTEGER, "
+                    "PRIMARY KEY (path, size, mtime, finished, job_id))"
+                )
+                db.execute(
+                    "CREATE INDEX library_outputs_job_id ON library_outputs (job_id)"
+                )
+                db.execute(
+                    "CREATE TABLE guided_sources (path BLOB, finished TEXT, job_id TEXT, "
+                    "PRIMARY KEY (path, finished, job_id))"
+                )
+                db.execute(
+                    "CREATE INDEX guided_sources_job_id ON guided_sources (job_id)"
+                )
+                db.execute(
+                    "CREATE TABLE coverage_sources (path BLOB, size INTEGER, mtime TEXT, "
+                    "digest TEXT, finished TEXT, record_mtime INTEGER, job_id TEXT, "
+                    "coverage TEXT, PRIMARY KEY (path, size, mtime, digest, job_id))"
+                )
+                db.execute(
+                    "CREATE INDEX coverage_sources_job_id ON coverage_sources (job_id)"
+                )
+                for job_id in disk_json:
+                    self._recover_and_index(
+                        db, job_id, resolver=resolver, allowed_fp=allowed_fp
+                    )
+                db.executemany(
+                    "UPDATE jobs SET keep_record = 1 WHERE id = ?",
+                    ((job_id,) for job_id in self._rerun_origins),
+                )
+                db.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
 
     def save_admitted(self, job: Job) -> None:
         """Prepare display metadata and persist a new job before publishing it."""
@@ -287,15 +631,25 @@ class JobHistory:
             self._rerun_origins.add(origin)
 
     def _index(
-        self, db: sqlite3.Connection, job: Job, results: list[LibraryResult]
+        self,
+        db: sqlite3.Connection,
+        job: Job,
+        results: list[LibraryResult],
+        *,
+        resolver: PathResolver,
+        allowed_fp: str,
     ) -> None:
         path = self.directory / f"{job.id}.json"
-        record = path.stat()
+        record = path.lstat()
+        record_sha256 = _file_sha256(path) or ""
+        indexed_ns = _time_ns()
         log = _file_stat(self.directory / f"{job.id}.log")
-        rerun = _file_stat(path.with_suffix(".rerun"))
+        rerun_path = path.with_suffix(".rerun")
+        rerun = _file_stat(rerun_path)
+        rerun_token = _rerun_content_token(rerun_path) if rerun is not None else ""
         keep_result = _keep_result(job)
-        guided_paths = source_paths(job, self._resolve) if keep_result else ()
-        coverage = coverage_receipt(job.view(full=True), self._resolve)
+        guided_paths = source_paths(job, resolver) if keep_result else ()
+        coverage = coverage_receipt(job.view(full=True), resolver)
         if coverage is not None and (
             coverage[1]["scope"] != "whole_file" or "mean_depth" not in coverage[1]
         ):
@@ -308,11 +662,14 @@ class JobHistory:
             or coverage is not None
         )
         db.execute(
-            "INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT(id) DO UPDATE SET status = excluded.status, "
             "summary = excluded.summary, detail = excluded.detail, finished = excluded.finished, "
             "record_mtime = excluded.record_mtime, record_bytes = excluded.record_bytes, "
-            "log_bytes = excluded.log_bytes, keep_record = excluded.keep_record",
+            "log_bytes = excluded.log_bytes, keep_record = excluded.keep_record, "
+            "rerun_of = excluded.rerun_of, record_token = excluded.record_token, "
+            "record_sha256 = excluded.record_sha256, rerun_token = excluded.rerun_token, "
+            "indexed_ns = excluded.indexed_ns, allowed_fp = excluded.allowed_fp",
             (
                 job.id,
                 job.status,
@@ -323,6 +680,12 @@ class JobHistory:
                 record.st_size + (rerun.st_size if rerun is not None else 0),
                 log.st_size if log is not None else 0,
                 keep,
+                job.rerun_of,
+                _record_stat_token(record),
+                record_sha256,
+                rerun_token,
+                indexed_ns,
+                allowed_fp,
             ),
         )
         db.executemany(
@@ -700,11 +1063,15 @@ class JobHistory:
         self._cleanup_retired_job(job_id)
 
     @staticmethod
-    def _delete_index_rows(db: sqlite3.Connection, job_id: str) -> None:
-        db.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+    def _delete_secondary_rows(db: sqlite3.Connection, job_id: str) -> None:
         db.execute("DELETE FROM library_outputs WHERE job_id = ?", (job_id,))
         db.execute("DELETE FROM guided_sources WHERE job_id = ?", (job_id,))
         db.execute("DELETE FROM coverage_sources WHERE job_id = ?", (job_id,))
+
+    @staticmethod
+    def _delete_index_rows(db: sqlite3.Connection, job_id: str) -> None:
+        db.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+        JobHistory._delete_secondary_rows(db, job_id)
 
     @staticmethod
     def _delete_index_rows_batch(
@@ -844,10 +1211,14 @@ class JobHistory:
             logging.warning(f"Could not save job {job.id}'s record: {e}")
             return False
         try:
-            results = library_results(job, self._resolve)
+            allowed_fp, resolver = self._current_scope()
+            results = library_results(job, resolver)
             with self._lock:
                 with closing(sqlite3.connect(self.path, timeout=0)) as db, db:
-                    self._index(db, job, results)
+                    self._delete_secondary_rows(db, job.id)
+                    self._index(
+                        db, job, results, resolver=resolver, allowed_fp=allowed_fp
+                    )
                 self._retry_pending_cleanups()
         except (OSError, sqlite3.Error) as e:
             logging.warning(f"Could not list job {job.id}: {e}")

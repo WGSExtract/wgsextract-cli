@@ -11,8 +11,8 @@ const PROVENANCE = {
     bootstrap: {
         summary: "Core reference support files: liftover chains, microarray chip templates, and N-count tables.",
         source: "https://github.com/WGSExtract/wgsextract-cli",
-        organization: "WGS Extract (compiling UCSC liftOver chains and vendor chip templates)",
-        license: "Mixed component terms: UCSC liftOver chains are free for academic/non-profit/personal use (commercial use requires a UCSC license); vendor templates remain subject to their original sources.",
+        organization: "WGS Extract (compiling Ensembl and T2T liftOver chains and vendor chip templates)",
+        license: "Mixed component terms: Ensembl chains have no restrictions on use and the T2T chains are CC0; vendor templates remain subject to their original sources.",
     },
     "gene-map": {
         summary: "RefSeq gene-to-coordinate maps (GRCh37 & GRCh38) for VCF/BAM gene filtering and Genome Viewer gene search.",

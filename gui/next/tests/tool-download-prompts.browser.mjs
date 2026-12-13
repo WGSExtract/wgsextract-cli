@@ -352,15 +352,14 @@ test(
             approval: `ticket-${body.id}`,
             origins:
               body.id === "microarray"
-                ? ["https://hgdownload.soe.ucsc.edu"]
+                ? ["https://ftp.ncbi.nlm.nih.gov"]
                 : ["https://github.com", "https://release-assets.githubusercontent.com"],
             folders: ["/fixtures/references"],
-            files: body.id === "microarray" ? ["hg38ToHg19.over.chain.gz"] : ["yfull-tree-14.06.0.tar.gz"],
+            files:
+              body.id === "microarray" ? ["GCF_000001405.40_GRCh38.p14_genomic.fna.gz"] : ["yfull-tree-14.06.0.tar.gz"],
             downloadBytes: 25_000_000,
             licences:
-              body.id === "microarray"
-                ? ["UCSC Chain Files: free for non-commercial use"]
-                : ["CC-BY-4.0 tree; CC-BY-SA YBrowse positions"],
+              body.id === "microarray" ? ["NCBI: public domain"] : ["CC-BY-4.0 tree; CC-BY-SA YBrowse positions"],
           },
         },
       });
@@ -373,7 +372,7 @@ test(
 
     for (const [slug, opId, host, licence] of [
       ["y-haplogroup", "lineage/y", "https://github.com", "CC-BY-4.0 tree; CC-BY-SA YBrowse positions"],
-      ["microarray", "microarray", "https://hgdownload.soe.ucsc.edu", "UCSC Chain Files: free for non-commercial use"],
+      ["microarray", "microarray", "https://ftp.ncbi.nlm.nih.gov", "NCBI: public domain"],
     ]) {
       await page.goto(`${url}${fixtureToolHref(slug)}`);
       const actions = page.getByRole("region", { name: "Tool actions" });

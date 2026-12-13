@@ -279,7 +279,7 @@ def test_1230_config_bootstrap_keeps_a_config_saved_while_it_prompted(
 
 def test_every_default_config_entry_is_a_setting_once_uncommented():
     """The bootstrapped file is all comments; uncommenting an example line must
-    set a real setting, not a key the loader silently ignores."""
+    set a canonical setting from settings_schema, never a short alias."""
     assert tomllib.loads(parser.DEFAULT_CONFIG) == {}
     examples = [
         line.lstrip("# ").split("#")[0]
@@ -292,7 +292,32 @@ def test_every_default_config_entry_is_a_setting_once_uncommented():
         for key in uncommented.pop(table):
             assert key in schema, key
     for key in uncommented:
-        assert config.CONFIG_ALIASES.get(key, key) in SETTINGS, key
+        assert key in SETTINGS, key
+        assert key not in config.CONFIG_ALIASES, key
+
+
+def test_2650_desktop_config_aliases_match_python_config_aliases():
+    """Desktop config-toml.ts must mirror every alias in core/config.py."""
+    ts_path = (
+        Path(__file__).resolve().parents[1]
+        / "gui"
+        / "app"
+        / "web"
+        / "src"
+        / "server"
+        / "config-toml.ts"
+    )
+    source = ts_path.read_text(encoding="utf-8")
+    start = source.index("export const CONFIG_ALIASES")
+    body = source[source.index("{", start) + 1 : source.index("};", start)]
+    ts_aliases: dict[str, str] = {}
+    for line in body.splitlines():
+        line = line.strip().rstrip(",")
+        if not line or line.startswith("//"):
+            continue
+        alias, canonical = (part.strip().strip('"') for part in line.split(":", 1))
+        ts_aliases[alias] = canonical
+    assert ts_aliases == config.CONFIG_ALIASES
 
 
 # --genome replaces the inputs the user didn't give with the genome folder's.

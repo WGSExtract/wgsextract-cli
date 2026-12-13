@@ -241,9 +241,24 @@ export function jobMayHaveStarted(error: unknown) {
   return error.status >= 500 && !["job_rerun_unsupported", "job_rerun_unavailable"].includes(error.code ?? "");
 }
 
-export function createJobsApi(demo: boolean, getToken: () => string, onUnauthorized?: () => void) {
+export const STREAM_HEADER_TIMEOUT_MS = 20_000;
+export const STREAM_HEARTBEAT_TIMEOUT_MS = 45_000;
+
+export interface StreamTimeouts {
+  headerMs?: number;
+  heartbeatMs?: number;
+}
+
+export function createJobsApi(
+  demo: boolean,
+  getToken: () => string,
+  onUnauthorized?: () => void,
+  streamTimeouts?: StreamTimeouts
+) {
   const root = demo ? "/v1/jobs" : "/api/next/jobs";
   const path = (id: string) => `/${encodeURIComponent(id)}`;
+  const headerTimeoutMs = streamTimeouts?.headerMs ?? STREAM_HEADER_TIMEOUT_MS;
+  const heartbeatTimeoutMs = streamTimeouts?.heartbeatMs ?? STREAM_HEARTBEAT_TIMEOUT_MS;
 
   async function alternate(id: string, outdir: string, signal: AbortSignal, jobId?: string) {
     const response = await desktopFetch(`/v1/jobs${path(id)}/alternate-output${jobId ? "" : "?check=1"}`, {
@@ -369,27 +384,73 @@ export function createJobsApi(demo: boolean, getToken: () => string, onUnauthori
       });
       return desktopJson<Job>(await checked(response));
     },
-    async follow(id: string, signal: AbortSignal, update: (event: StreamUpdate) => void, after?: number) {
-      const response = await send(`${path(id)}/events`, "GET", signal, after);
-      if (!response.body) return;
-      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-      let buffer = "";
+    async follow(
+      id: string,
+      signal: AbortSignal,
+      update: (event: StreamUpdate) => void,
+      after?: number,
+      onOpen?: () => void
+    ) {
+      const streamController = new AbortController();
+      const onCallerAbort = () => streamController.abort(signal.reason);
+      if (signal.aborted) {
+        streamController.abort(signal.reason);
+      } else {
+        signal.addEventListener("abort", onCallerAbort, { once: true });
+      }
+      let headerTimer: ReturnType<typeof setTimeout> | undefined;
+      let heartbeatTimer: ReturnType<typeof setTimeout> | undefined;
       try {
-        for (;;) {
-          const { value, done } = await reader.read();
-          if (done) return;
-          buffer += value;
-          const blocks = buffer.split(/\r?\n\r?\n/);
-          buffer = blocks.pop() ?? "";
-          if (buffer.length > 256_000) throw new Error("Job event exceeded the stream limit");
-          for (const block of blocks) {
-            const event = decodeEvent(block);
-            if (event) update(event);
+        headerTimer = setTimeout(() => {
+          streamController.abort(new Error("Job event stream timed out waiting for headers"));
+        }, headerTimeoutMs);
+        let response: Response;
+        try {
+          response = await send(`${path(id)}/events`, "GET", streamController.signal, after);
+        } finally {
+          clearTimeout(headerTimer);
+          headerTimer = undefined;
+        }
+        if (!response.body) return;
+        onOpen?.();
+        const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+        let buffer = "";
+        let stalledError: Error | undefined;
+        const armHeartbeat = () => {
+          clearTimeout(heartbeatTimer);
+          heartbeatTimer = setTimeout(() => {
+            stalledError = new Error("Job event stream stalled");
+            streamController.abort(stalledError);
+            void reader.cancel(stalledError).catch(() => undefined);
+          }, heartbeatTimeoutMs);
+        };
+        try {
+          for (;;) {
+            armHeartbeat();
+            const { value, done } = await reader.read();
+            clearTimeout(heartbeatTimer);
+            heartbeatTimer = undefined;
+            if (stalledError) throw stalledError;
+            if (done) return;
+            buffer += value;
+            const blocks = buffer.split(/\r?\n\r?\n/);
+            buffer = blocks.pop() ?? "";
+            if (buffer.length > 256_000) throw new Error("Job event exceeded the stream limit");
+            for (const block of blocks) {
+              const event = decodeEvent(block);
+              if (event) update(event);
+            }
           }
+        } finally {
+          clearTimeout(heartbeatTimer);
+          heartbeatTimer = undefined;
+          await reader.cancel().catch(() => undefined);
+          reader.releaseLock();
         }
       } finally {
-        await reader.cancel().catch(() => undefined);
-        reader.releaseLock();
+        clearTimeout(headerTimer);
+        clearTimeout(heartbeatTimer);
+        signal.removeEventListener("abort", onCallerAbort);
       }
     },
   };

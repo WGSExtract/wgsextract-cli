@@ -67,10 +67,13 @@ posix_only = pytest.mark.skipif(
 @pytest.fixture
 def parabricks_x86(monkeypatch):
     """Simulate a qualified GPU host without changing the OS of local I/O."""
+    from wgsextract_cli.api import _platform_support
+
     monkeypatch.setattr(deepvariant, "require_gpu_host", lambda: None)
     monkeypatch.setattr(models, "platform", SimpleNamespace(machine=lambda: "x86_64"))
     monkeypatch.setattr(native_support, "is_linux_arm64", lambda: False)
     monkeypatch.setattr(parabricks, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(_platform_support, "sys", SimpleNamespace(platform="linux"))
 
 
 @pytest.fixture

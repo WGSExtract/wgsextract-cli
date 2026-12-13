@@ -413,9 +413,10 @@ def test_issue_1042_hg38_mt_keeps_rcrs_coordinates_and_gap_sites(tmp_path, chrom
 
 
 def test_issue_1042_public_mt_markers_survive_real_chain_cold_and_warm(tmp_path):
-    # UCSC hg38ToHg19.over.chain.gz chrM entry (downloaded 2026-11-16),
-    # SHA256 of full download: 14a712e8e147d9fc8e9d87d51977b46f6f8ddb93efbe5d0843d86b6205f587b1.
-    chain = str(Path(__file__).parent / "fixtures" / "hg38ToHg19.chrM.chain")
+    # The chrM entry of reference bootstrap v1's GRCh38_to_GRCh37.chain.gz
+    # (Ensembl, contigs renamed chrN), SHA256 of the whole chain:
+    # 2e56b1b7812c4f0de03220735e4a4e5cfba5247c5c74aa8495ff2605983071c9.
+    chain = str(Path(__file__).parent / "fixtures" / "GRCh38_to_GRCh37.chrM.chain")
     rows = [("rs2853515", "MT", "73", "GG"), ("rs3937033", "MT", "16519", "CC")]
     root = _templates(
         tmp_path / "lib",

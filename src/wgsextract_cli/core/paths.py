@@ -118,6 +118,11 @@ def is_cloud_offline(info: os.stat_result) -> bool:
     return bool(attributes & _CLOUD_OFFLINE_ATTRIBUTES)
 
 
+def is_darwin_platform() -> bool:
+    """Whether the active platform (including test overrides) is macOS."""
+    return sys.platform == "darwin"
+
+
 def cloud_placeholders_supported() -> bool:
     return sys.platform in ("darwin", "win32")
 

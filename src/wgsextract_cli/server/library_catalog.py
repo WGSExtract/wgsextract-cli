@@ -22,6 +22,7 @@ from wgsextract_cli.core.ref_library.catalog import (
     get_genome_status,
 )
 
+from .library import WatchedFiles, watch_file
 from .operations import PathGuard
 from .repair_hints import fasta_index_hint, reference_download_hint
 from .transport import LibraryReadiness, RepairHint
@@ -157,18 +158,22 @@ def _dictionary_checksums(path: Path) -> str | None:
 
 
 def catalog_readiness(
-    match: CatalogMatch, root: str, sizes: Mapping[str, int] | None
+    match: CatalogMatch,
+    root: str,
+    sizes: Mapping[str, int] | None,
+    *,
+    watched_files: WatchedFiles | None = None,
 ) -> tuple[str | None, LibraryReadiness]:
     model = match.named
     eligible = match.candidates
+    genomes = Path(reference_genomes_dir(root))
     if match.checksums:
-        genomes = Path(reference_genomes_dir(root))
-        checksums = {
-            entry: _dictionary_checksums(
-                Path(reference_dict_path(genomes / entry.final))
-            )
-            for entry in match.candidates
-        }
+        checksums: dict[CatalogGenome, str | None] = {}
+        for entry in match.candidates:
+            dict_path = Path(reference_dict_path(genomes / entry.final))
+            if watched_files is not None and read_scope.may_follow(dict_path):
+                watch_file(watched_files, dict_path)
+            checksums[entry] = _dictionary_checksums(dict_path)
         eligible = tuple(
             entry
             for entry in match.candidates
@@ -184,6 +189,15 @@ def catalog_readiness(
             ]
             if len(matches) == 1:
                 model = matches[0]
+    if watched_files is not None:
+        for entry in eligible:
+            fasta = genomes / entry.final
+            candidates = [fasta, Path(f"{fasta}.fai"), Path(f"{fasta}.partial")]
+            if fasta.suffix.lower() in {".gz", ".bgz"}:
+                candidates.append(Path(f"{fasta}.gzi"))
+            for candidate in candidates:
+                if read_scope.may_follow(candidate):
+                    watch_file(watched_files, candidate)
     statuses = {
         entry: get_genome_status(entry.final, root, require_gzi=True)
         for entry in eligible

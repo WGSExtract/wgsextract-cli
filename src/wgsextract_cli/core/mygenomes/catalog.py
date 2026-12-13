@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
+from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.config import mygenomes_library
 from wgsextract_cli.core.genome_library import (
     GENOME_CONFIG_KEYS,
@@ -179,6 +180,12 @@ class Entry:
         return document
 
     def save(self) -> None:
+        if not read_scope.may_follow(self.folder) or not read_scope.may_follow(
+            self.config_path
+        ):
+            raise WGSExtractError(
+                f"Refusing to write {self.config_path} outside allowed folders."
+            )
         if (
             self.config_online_only
             or is_cloud_offline_path(self.config_path, follow_symlinks=False)
@@ -208,6 +215,12 @@ class Entry:
     def require_readable_catalog(self, action: str) -> None:
         """Fail closed before destructive or output-eligibility checks when
         the entry's catalog is online-only or unreadable."""
+        if not read_scope.may_follow(self.folder) or not read_scope.may_follow(
+            self.config_path
+        ):
+            raise WGSExtractError(
+                f"Refusing to read {self.config_path} outside allowed folders."
+            )
         if (
             self.config_online_only
             or is_cloud_offline_path(self.config_path, follow_symlinks=False)
@@ -300,6 +313,10 @@ def load_entry(folder: Path, entry_id: str) -> Entry:
     """The entry in ``folder``; a folder without a catalog yet (an older
     --genome folder) is an entry named after the folder."""
     config_path = folder / GENOME_CONFIG_NAME
+    if not read_scope.may_follow(folder) or not read_scope.may_follow(config_path):
+        raise WGSExtractError(
+            f"Refusing to read {config_path} outside allowed folders."
+        )
     config_online_only = is_cloud_offline_path(
         config_path, follow_symlinks=False
     ) or is_cloud_offline_path(config_path)

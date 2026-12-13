@@ -29,7 +29,6 @@ from wgsextract_cli.api._specs.ref import (
     RefCytobandsParams,
     RefGeneMapParams,
     RefHaplogrepParams,
-    RefMicroarrayTargetsParams,
     RefRegulatoryParams,
     RefYleafParams,
 )
@@ -288,13 +287,6 @@ def resource_licences(params: Params, files: list[tuple[str, Path]]) -> list[str
         from wgsextract_cli.core.regulatory_data import TERMS
 
         found.append(f"ENCODE data use policy ({TERMS})")
-    elif isinstance(
-        params, (RefAadrParams, RefBootstrapParams, RefMicroarrayTargetsParams)
-    ):
-        found.append(
-            "UCSC Chain Files: free for non-commercial use by independent researchers "
-            "and nonprofit organizations; any other use needs a commercial licence from UCSC"
-        )
     elif isinstance(params, RefYleafParams):
         found.extend(
             licence for asset in _ref_yleaf_assets(params) for licence in asset.licenses

@@ -8,21 +8,24 @@ import os
 import re
 import stat
 import sys
-from collections.abc import Callable, Iterator
+import threading
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
-from typing import TYPE_CHECKING, BinaryIO, Protocol
+from typing import TYPE_CHECKING, BinaryIO, Literal, Protocol
 
+from wgsextract_cli.core import dataless_io
 from wgsextract_cli.core.dataless_io import without_dataless_materialization
 from wgsextract_cli.core.folder_scope import is_network_path
 from wgsextract_cli.core.paths import (
     dataless_read_refused,
     is_cloud_offline,
+    is_darwin_platform,
     online_only_message,
 )
 
-from .library import _id, _kind, _linked, _visible, file_stamp
+from .library import _id, _kind, _linked, _visible, file_stamp, stat_ctime_reliable
 from .operations import PathGuard, RequestError
 from .transport import BrowseEntry, GenomeKind, LibraryBrowse
 
@@ -55,9 +58,77 @@ def _apple_path(descriptor: int) -> Path:
 MAX_BROWSE_ENTRIES = 2_000
 MAX_PATH_DEPTH = 24
 MAX_PATH_LENGTH = 4096
-_INVALID_PART = re.compile(r"[:\\\x00-\x1f\ud800-\udfff]")
+_INVALID_PART = re.compile(r"[:/\\\x00-\x1f\ud800-\udfff]")
 _WINDOWS_SPECIAL = re.compile(r'[<>"/|?*]')
 _SAMPLE = 4096
+_SELECTION_CACHE_MAX = 8_192
+_selection_cache_lock = threading.Lock()
+_selection_cache: dict[tuple[object, ...], tuple[Path, GenomeKind, str, str]] = {}
+
+
+def _selection_cache_supported() -> bool:
+    """Selection cache requires reliable lstat change time and non-Darwin open checks."""
+    return (
+        stat_ctime_reliable() and not dataless_io.IS_DARWIN and not is_darwin_platform()
+    )
+
+
+def _selection_cache_key(
+    root: Path,
+    parts: tuple[str, ...],
+    info: os.stat_result,
+    *,
+    cloud_reparse: bool,
+) -> tuple[object, ...]:
+    return (
+        root,
+        parts,
+        file_stamp(info),
+        info.st_mode,
+        cloud_reparse,
+        int(getattr(info, "st_flags", 0)),
+        int(getattr(info, "st_file_attributes", 0)),
+    )
+
+
+def _cached_selection_get(
+    root: Path,
+    parts: tuple[str, ...],
+    info: os.stat_result,
+    *,
+    cloud_reparse: bool,
+) -> tuple[Path, GenomeKind, str, str] | None:
+    if not _selection_cache_supported():
+        return None
+    key = _selection_cache_key(root, parts, info, cloud_reparse=cloud_reparse)
+    with _selection_cache_lock:
+        return _selection_cache.get(key)
+
+
+def _cached_selection_put(
+    root: Path,
+    parts: tuple[str, ...],
+    info: os.stat_result,
+    *,
+    cloud_reparse: bool,
+    selected: GenomeSelection,
+) -> None:
+    if selected.online_only or not _selection_cache_supported():
+        return
+    key = _selection_cache_key(root, parts, info, cloud_reparse=cloud_reparse)
+    entry = (selected.path, selected.kind, selected.fingerprint, selected.file_version)
+    with _selection_cache_lock:
+        if (
+            len(_selection_cache) >= _SELECTION_CACHE_MAX
+            and key not in _selection_cache
+        ):
+            _selection_cache.pop(next(iter(_selection_cache)))
+        _selection_cache[key] = entry
+
+
+def clear_selection_cache() -> None:
+    with _selection_cache_lock:
+        _selection_cache.clear()
 
 
 @dataclass(frozen=True)
@@ -404,9 +475,73 @@ def opened_genome(
                     fingerprint,
                     _file_version(root, parts, info, fingerprint),
                 )
+                _cached_selection_put(
+                    root, parts, info, cloud_reparse=cloud_reparse, selected=selected
+                )
                 yield selected, stream
             return
     raise RequestError(400, "usage", "Choose a supported genome file.")
+
+
+def _selection_in_directory(
+    guard: PathGuard,
+    directory: int | Path,
+    root: Path,
+    parts: tuple[str, ...],
+    *,
+    use_cache: bool,
+) -> GenomeSelection:
+    info = _entry_info(directory, parts[-1])
+    if stat.S_ISLNK(info.st_mode):
+        raise _denied()
+    if is_cloud_offline(info):
+        raise _online_only(parts[-1])
+    cloud_reparse = _verified_cloud_reparse(directory, parts[-1], info)
+    if _disallowed_link(info, cloud_reparse=cloud_reparse):
+        raise _denied()
+    if not stat.S_ISREG(info.st_mode):
+        raise RequestError(400, "usage", "Choose a supported genome file.")
+    if use_cache:
+        cached = _cached_selection_get(root, parts, info, cloud_reparse=cloud_reparse)
+        if cached is not None:
+            cached_path, cached_kind, cached_fp, cached_fv = cached
+            if sys.platform != "win32" or guard.allows(cached_path):
+                return GenomeSelection(
+                    root, cached_path, cached_kind, info, cached_fp, cached_fv
+                )
+    kind = _file_kind(directory, root, parts, info, cloud_reparse=cloud_reparse)
+    if kind is None:
+        raise RequestError(400, "usage", "Choose a supported genome file.")
+    with _open_file(
+        directory, root, parts, info, cloud_reparse=cloud_reparse
+    ) as stream:
+        fingerprint = _fingerprint(stream, info)
+        path = root.joinpath(*parts)
+        if sys.platform == "win32":
+            path = path.resolve(strict=True)
+            if not guard.allows(path) or not _same_file(
+                info, path.lstat(), cloud_reparse=cloud_reparse
+            ):
+                raise _changed()
+        elif sys.platform == "darwin":
+            supplied = path
+            path = _apple_path(stream.fileno())
+            if not _same_file(
+                info, path.lstat(), cloud_reparse=cloud_reparse
+            ) or not _same_file(info, supplied.lstat(), cloud_reparse=cloud_reparse):
+                raise _changed()
+        selected = GenomeSelection(
+            root,
+            path,
+            kind,
+            info,
+            fingerprint,
+            _file_version(root, parts, info, fingerprint),
+        )
+        _cached_selection_put(
+            root, parts, info, cloud_reparse=cloud_reparse, selected=selected
+        )
+        return selected
 
 
 def _resolve_online_only(
@@ -455,12 +590,24 @@ def genome_selection(
     *,
     durable: bool = False,
     allow_online_only: bool = False,
+    use_cache: bool = False,
 ) -> GenomeSelection:
     if allow_online_only:
         offline = _resolve_online_only(guard, root_id, relative, durable=durable)
         if offline is not None:
             return offline
     try:
+        if use_cache:
+            root, parts = _selection(guard, root_id, relative, durable=durable)
+            if not parts:
+                raise RequestError(400, "usage", "Choose a supported genome file.")
+            with (
+                _directory(root, parts[:-1]) as directory,
+                _report_dataless_read_refusal(parts[-1]),
+            ):
+                return _selection_in_directory(
+                    guard, directory, root, parts, use_cache=True
+                )
         with opened_genome(guard, root_id, relative, durable=durable) as (selection, _):
             return selection
     except RequestError as error:
@@ -470,6 +617,54 @@ def genome_selection(
             if offline is not None:
                 return offline
         raise
+
+
+@without_dataless_materialization()
+def directory_genome_selections(
+    guard: PathGuard,
+    root_id: str,
+    parent_relative: str,
+    names: Iterable[str],
+) -> dict[str, GenomeSelection | Literal["online_only"]]:
+    """Resolve cached genome selections for sibling files under one pinned folder."""
+    try:
+        root, parent_parts = _selection(guard, root_id, parent_relative)
+    except RequestError:
+        return {}
+    results: dict[str, GenomeSelection | Literal["online_only"]] = {}
+    valid_names: list[str] = []
+    for name in names:
+        if (
+            not isinstance(name, str)
+            or "/" in name
+            or "\\" in name
+            or Path(name).is_absolute()
+            or not _valid_part(name)
+        ):
+            continue
+        parts = (*parent_parts, name)
+        if len(parts) > MAX_PATH_DEPTH or len("/".join(parts)) > MAX_PATH_LENGTH:
+            continue
+        valid_names.append(name)
+    if not valid_names:
+        return results
+    try:
+        with _directory(root, parent_parts) as directory:
+            for name in valid_names:
+                parts = (*parent_parts, name)
+                try:
+                    with _report_dataless_read_refusal(name):
+                        results[name] = _selection_in_directory(
+                            guard, directory, root, parts, use_cache=True
+                        )
+                except RequestError as error:
+                    if error.code == "file_online_only":
+                        results[name] = "online_only"
+                except OSError:
+                    continue
+    except RequestError:
+        return {}
+    return results
 
 
 @contextmanager

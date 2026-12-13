@@ -120,6 +120,7 @@ export async function serveJobServerBridge(
         moveController.abort();
     };
     response.once("close", disconnect);
+    if (response.destroyed) disconnect();
     try {
         let parameters: Record<string, unknown> | undefined;
         let body: string | Buffer | undefined;
@@ -284,7 +285,7 @@ export async function sendOpenedPersonPhoto(
 ) {
     try {
         if (photo.bodyless) {
-            photo.upstream.resume();
+            photo.upstream.destroy();
             response.writeHead(photo.status, photo.headers);
             response.end();
             return;
@@ -292,9 +293,8 @@ export async function sendOpenedPersonPhoto(
         response.writeHead(photo.status, photo.headers);
         response.flushHeaders();
         await pipeline(photo.upstream, response, { signal });
-    } catch (error) {
+    } finally {
         photo.upstream.destroy();
-        throw error;
     }
 }
 
@@ -442,6 +442,10 @@ export async function sendOpenedEventStream(
             if (settled) return;
             settled = true;
             cleanup();
+            if (!opened.upstream.destroyed) {
+                opened.upstream.on("error", noopError);
+                opened.upstream.destroy();
+            }
             if (error) reject(error);
             else resolve();
         };
@@ -577,10 +581,9 @@ async function sendOpenedForward(opened: OpenedForward, response: ServerResponse
         response.writeHead(opened.status, { "content-type": opened.contentType, "cache-control": "no-store" });
         response.flushHeaders();
         await pipeline(opened.upstream, response, { signal: opened.signal });
-    } catch (error) {
+    } finally {
         opened.upstream.on("error", noopError);
         opened.upstream.destroy();
-        throw error;
     }
 }
 

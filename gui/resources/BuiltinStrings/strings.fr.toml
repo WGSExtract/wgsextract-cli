@@ -4007,7 +4007,7 @@
 "next.references.meta.alphamissense.purpose" = "Scores de pathogénicité faux-sens AlphaMissense (GRCh37 et GRCh38) ; recherche uniquement, non validés pour un usage clinique."  # i18n-source-hash:fc0c6aea
 "next.references.meta.ancestry.license" = "CC0 1.0 (domaine public) ; libre pour tout usage."  # i18n-source-hash:11391804
 "next.references.meta.ancestry.purpose" = "Référence HGDP + 1000 Genomes (187 417 SNP, K=7/K=12, ACP) pour Ancestral Roots et les scores polygéniques."  # i18n-source-hash:3a3f6bd8
-"next.references.meta.bootstrap.license" = "Conditions mixtes : les chaînes UCSC liftOver sont gratuites pour un usage académique, associatif et personnel ; les modèles de puces restent soumis aux conditions d’origine."  # i18n-source-hash:691a1e53
+"next.references.meta.bootstrap.license" = "Chaînes Ensembl : aucune restriction d’usage ; chaînes T2T : CC0 ; les modèles de puces restent soumis aux conditions d’origine."  # i18n-source-hash:54cd14e9
 "next.references.meta.bootstrap.purpose" = "Chaînes de liftover, modèles de puces microarray et tables de comptage des N."  # i18n-source-hash:105375fd
 "next.references.meta.cadd.license" = "Gratuit pour un usage académique et non commercial ; l’usage commercial nécessite une licence de l’University of Washington."  # i18n-source-hash:833d4e52
 "next.references.meta.cadd.purpose" = "Scores CADD v1.7 de nocivité sur tout le génome pour les SNV et indels (GRCh37 et GRCh38)."  # i18n-source-hash:71f3ee39

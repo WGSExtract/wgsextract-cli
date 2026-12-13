@@ -430,7 +430,7 @@ function localizeControl(control: ControlSpec, table: StringMap): ControlSpec {
         })),
         rowActions: (control.rowActions ?? []).map((action) => localizeAction(action, table)),
         ...(control.hideRows && typeof control.hideRows === "object"
-            ? { hideRows: localizeFields(control.hideRows as Record<string, unknown>, table, ["label"]) }
+            ? { hideRows: localizeFields(control.hideRows as Record<string, unknown>, table, ["label", "tooltip"]) }
             : {}),
         settings: (control.settings ?? []).map((setting) => localizeSetting(setting, table)),
         ...(Array.isArray(control.footnotes)

@@ -1,7 +1,7 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { chmod, stat } from "node:fs/promises";
 import { writeFileAtomically } from "./atomic-file.js";
-import { readOptionalFlatToml, serializeConfigToml } from "./config-toml.js";
+import { readOptionalFlatToml, readOptionalRawFlatToml, serializeConfigToml } from "./config-toml.js";
 import { HttpError } from "./errors.js";
 import { withSettingsFileLock } from "./settings-lock.js";
 
@@ -140,7 +140,7 @@ export async function writeRemoteAccessConfig(
 ): Promise<void> {
     await withSettingsFileLock(configFilePath, async (target) => {
         await checkTarget?.(target);
-        const existing = await readOptionalFlatToml(target) ?? {};
+        const existing = await readOptionalRawFlatToml(target) ?? {};
         const updatedTable = next.enabled
             ? { enabled: true, password_hash: next.passwordHash }
             : { enabled: false };

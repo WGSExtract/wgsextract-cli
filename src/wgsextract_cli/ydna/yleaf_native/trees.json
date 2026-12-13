@@ -45,7 +45,7 @@
           "license": "CC-BY-4.0",
           "source": "https://github.com/YFullTeam/YTree/blob/bdc9bb4d8db72abc7658362f258dbc2a63e34789/ytree/tree_14.06.0.zip",
           "notice": "Licence: the YFull YTree 14.06.0 data module is CC-BY-4.0, YFull (LICENSE-YTree.md); it is not part of WGS Extract.",
-          "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/yleaf-yfull-v14.06.0/yfull-tree-14.06.0.tar.gz",
+          "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/yleaf-yfull-v14.06.0-2/yfull-tree-14.06.0.tar.gz",
           "sha256": "ed01831d72564864ad4c64d068937d44fc52f73c762dd22324749e34e45becaa",
           "size": 328251,
           "files": {
@@ -68,25 +68,25 @@
           "license": "CC-BY-SA (version not stated)",
           "source": "YBrowse snps_hg38.csv retrieved 2026-11-05, CC-BY-SA Thomas Krahn YSEQ (2022).",
           "notice": "Licence: the YBrowse-derived Y marker positions for YFull YTree 14.06.0 are CC-BY-SA, Thomas Krahn YSEQ (2022); a separate data module, not part of WGS Extract (NOTICE-YBrowse.md).",
-          "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/yleaf-yfull-v14.06.0/yfull-ybrowse-positions-14.06.0.tar.gz",
-          "sha256": "a48aeb3aa0040739e3f9870656dca910d494defdb3ff27af0c50a98235f751cf",
-          "size": 25564901,
+          "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/yleaf-yfull-v14.06.0-2/yfull-ybrowse-positions-14.06.0.tar.gz",
+          "sha256": "34ca73f2136744219ca6991d4d16f89d7be25f5b61018db823f9c76404101407",
+          "size": 25588707,
           "files": {
             "NOTICE-YBrowse.md": {
               "sha256": "b524f5aa980727bc544f9e0129d30c05c05fc69185b2c47139f7ff5ca5928055",
               "size": 720
             },
             "build_info.json": {
-              "sha256": "e76abca05ce5b8ce531225a0cb0744cff882149c69083ad40ae896b4da0ec80b",
-              "size": 2279
+              "sha256": "bd728166ecdfe8f1f6cf21c42ba5a6844b4685ac2cf1bdb125d13ef23b558b0a",
+              "size": 3251
             },
             "hg19/new_positions.txt": {
-              "sha256": "1945cb11991d3fa26fffbf159a30365f35a0b65d01ad77a6651cc6e2cc83acab",
-              "size": 16970664
+              "sha256": "6bc87dae7aec45f344197d33b4e2247c9164df2ccf1b8e20d661c660ce2ee3c6",
+              "size": 16968618
             },
             "hg19/new_positions_ancient.txt": {
-              "sha256": "c8a84407096f24cdca74f6a2f5125da04010ea11c52339b440a5dc3416cab6f4",
-              "size": 10774071
+              "sha256": "10ab0fa32ba984d1d313eea9d1c13bd2f1efd23374a118b6e5256f039cac1d06",
+              "size": 10772637
             },
             "hg38/new_positions.txt": {
               "sha256": "9f003e50f5128a7b55c719ef6447601c8f7c72ed9df11eaa9130a4ad5c776b4b",
@@ -97,12 +97,12 @@
               "size": 10926646
             },
             "t2t/new_positions.txt": {
-              "sha256": "16a6575860e3ed7851278251bf5f1591426884ee43ae3c137622d042a651ebf1",
-              "size": 16959473
+              "sha256": "13bbdf81fe0119e9bb951064295200f9faf7d994f746ccab1a96718d92380837",
+              "size": 17007468
             },
             "t2t/new_positions_ancient.txt": {
-              "sha256": "99b13e02ff718446254c3fbd9ac91c4e1f6e7df1b047471ab7dcccdd77419050",
-              "size": 10736285
+              "sha256": "7982d9d88043086ce2e0497fba7bb6dfb0257d752d71b9eadee736b206900e6b",
+              "size": 10774946
             }
           }
         }
@@ -131,21 +131,21 @@
           "license": "CC-BY-SA (version not stated)",
           "source": "YBrowse snapshot ybrowse-snps_hg38-2026-11-05.csv.gz",
           "notice": "Licence: Y marker polarity corrections are a separate CC-BY-SA YBrowse data module (NOTICE-YBrowse.md).",
-          "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/yleaf-polarity-v2/y-polarity-2.tar.gz",
-          "sha256": "b1390df008e40b03024ec251b5a689190aaad7ae1e148e61260bff8547585f1f",
-          "size": 11448,
+          "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/yleaf-polarity-v3/y-polarity-3.tar.gz",
+          "sha256": "44b6763b9b07286f93c58f602216a97fd2626eced907a3e7c6faa21d902c307d",
+          "size": 8333,
           "files": {
             "NOTICE-YBrowse.md": {
               "sha256": "15a3becfdc7515dd602da80ecc01ad9c26fe73935f188f8e5149722dedd5f24d",
               "size": 588
             },
             "build_info.json": {
-              "sha256": "af3e164bbc8a8d58bd8d8dd798eb18d8860741f5b4f5383322bbd322340b7716",
-              "size": 4894
+              "sha256": "7e4d1c9a2483e32dd3b5eaa7842ffe160ec5dad2ccc64dec6b57c38ad1bdc487",
+              "size": 4856
             },
             "polarity.json": {
-              "sha256": "b62293650e901f7b924cc4d5c2f1c2086c446df62c8acc2120f5b4aa862c8771",
-              "size": 91574
+              "sha256": "cbd371c8c8edede2f41946fa4ccc51697673914c3e05b5db9a4eafb54c79f8c6",
+              "size": 61823
             }
           }
         }
@@ -174,21 +174,21 @@
           "license": "CC-BY-SA (version not stated)",
           "source": "YBrowse snapshot ybrowse-snps_hg38-2026-11-05.csv.gz",
           "notice": "Licence: Y marker polarity corrections are a separate CC-BY-SA YBrowse data module (NOTICE-YBrowse.md).",
-          "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/yleaf-polarity-v2/y-polarity-2.tar.gz",
-          "sha256": "b1390df008e40b03024ec251b5a689190aaad7ae1e148e61260bff8547585f1f",
-          "size": 11448,
+          "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/yleaf-polarity-v3/y-polarity-3.tar.gz",
+          "sha256": "44b6763b9b07286f93c58f602216a97fd2626eced907a3e7c6faa21d902c307d",
+          "size": 8333,
           "files": {
             "NOTICE-YBrowse.md": {
               "sha256": "15a3becfdc7515dd602da80ecc01ad9c26fe73935f188f8e5149722dedd5f24d",
               "size": 588
             },
             "build_info.json": {
-              "sha256": "af3e164bbc8a8d58bd8d8dd798eb18d8860741f5b4f5383322bbd322340b7716",
-              "size": 4894
+              "sha256": "7e4d1c9a2483e32dd3b5eaa7842ffe160ec5dad2ccc64dec6b57c38ad1bdc487",
+              "size": 4856
             },
             "polarity.json": {
-              "sha256": "b62293650e901f7b924cc4d5c2f1c2086c446df62c8acc2120f5b4aa862c8771",
-              "size": 91574
+              "sha256": "cbd371c8c8edede2f41946fa4ccc51697673914c3e05b5db9a4eafb54c79f8c6",
+              "size": 61823
             }
           }
         }

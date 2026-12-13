@@ -495,6 +495,8 @@ def test_gatk_gvcf_refuses_gpu_and_scatter_before_calling_863(
 ):
     """Issue #863: GATK's gVCF comes from one CPU HaplotypeCaller run, so
     --gpu and --scatter are refused before anything runs."""
+    if option == "gpu":
+        request.getfixturevalue("parabricks_x86")
     result = call(sample, "gatk", request, "Male", "chr20:500-1500", **{option: True})
 
     assert result.status == "failed"

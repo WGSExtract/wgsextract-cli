@@ -1202,6 +1202,11 @@ def test_installed_resources_are_found_for_the_requested_build_or_release(
 ):
     """These are already in the library; anything else would be fetched, and
     fail, from the empty server."""
+    from types import SimpleNamespace
+
+    from wgsextract_cli.api import _platform_support
+
+    monkeypatch.setattr(_platform_support, "sys", SimpleNamespace(platform="linux"))
     for urls in (PHYLOP_URLS, GERP_URLS, GNOMAD_URLS):
         for build in urls:
             monkeypatch.setitem(urls, build, server.url_for(build))

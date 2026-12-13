@@ -108,7 +108,7 @@ advertised depth usually describes the autosomes.
 Predictions, marker/QC tables and version provenance go to `<outdir>/yleaf/`;
 the user's directory is never deleted. Missing build tables require explicit
 `--download` consent for SHA-256-verified downloads from this repository's
-`yleaf-data-v4.1.6` release into the configured reference library. Cached tables
+`yleaf-data-v4.1.6-2` release into the configured reference library. Cached tables
 work offline; see [network consent](privacy.md).
 CRAM decoding and gVCF block expansion require a matching `--ref`;
 use `--no-ref-inference` for targeted VCF panels. Align FASTQ first.
@@ -213,7 +213,7 @@ wgsextract lineage y-private --input sample.vcf.gz --build t2t
   this can be `chrY`, `Y`, or the primary Y's RefSeq/GenBank accession.
 - **Callable mask:** calls are made, or read from a VCF, only inside the
   bundled Poz regions (the CombBED/McDonald/Poznik union, ~11.65 Mb on GRCh38,
-  ~11.6 Mb on T2T). It leaves out both PARs and the Yq12 heterochromatin, and
+  ~11.5 Mb on T2T). It leaves out both PARs and the Yq12 heterochromatin, and
   most ampliconic, palindromic and other low-mappability sequence; per-site
   structural classes are not labelled.
 - **Filters**, in order: FILTER PASS or missing, QUAL ≥ `--min-qual` (30),
@@ -239,7 +239,8 @@ The result manifest's `details` records the `definition`, `marker_sets`,
 WGS Extract CombBED/McDonald/Poznik union (~12 Mb), **not** all stable SNPs
 or a BigY/exome capture. Exact GRCh37/hg19, GRCh38 or T2T-CHM13v2.0 Y lengths
 are required, with `chrY` or `Y`, including Y-only inputs. The T2T regions are
-the GRCh38 BED lifted with the UCSC `hg38ToHs1` chain (~11.6 Mb). Original BED
+the GRCh38 BED lifted with the T2T consortium's `grch38-chm13v2` chain
+(~11.5 Mb). Original BED
 mitochondrial regions are excluded; boundary-overlapping reads remain whole.
 Unknown and inconsistent assemblies are rejected.
 Bundled BED [provenance and licence](../src/wgsextract_cli/assets/reference/poz/NOTICE.txt) require

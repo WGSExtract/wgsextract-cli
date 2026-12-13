@@ -32,6 +32,7 @@ from wgsextract_cli.core.mygenomes.library import entries as mygenomes_entries
 from wgsextract_cli.core.paths import dataless_read_refused, is_cloud_offline
 from wgsextract_cli.core.sample_state import WorkspaceState
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
+from wgsextract_cli.core.sample_workspace_format import WORKSPACE_FILE
 
 from .library import (
     _add_facts,
@@ -198,6 +199,8 @@ class CatalogSnapshot:
     folder_entries: list[
         tuple[Path, str, Entry, tuple[SampleWorkspace, WorkspaceState] | None]
     ] = field(default_factory=list)
+    checked_files: set[Path] = field(default_factory=set)
+    dynamic_online_only: bool = False
 
 
 @without_dataless_materialization()
@@ -224,6 +227,10 @@ def load_mygenomes_catalog(mygenomes_root: Path, guard: PathGuard) -> CatalogSna
             snapshot.removed.add(person_id)
             continue
         snapshot.active_people.add(person_id)
+        snapshot.checked_files.add(folder / "genome-config.toml")
+        ws_path = folder / WORKSPACE_FILE
+        if guard.allows(ws_path):
+            snapshot.checked_files.add(ws_path)
         workspace = _workspace(folder, guard, read_facts=True)
         snapshot.folder_entries.append((folder, person_id, entry, workspace))
         resolved_files: list[
@@ -232,10 +239,12 @@ def load_mygenomes_catalog(mygenomes_root: Path, guard: PathGuard) -> CatalogSna
         for catalog_entry in entry.files:
             if catalog_entry.role not in _GENOME_ROLES:
                 continue
+            snapshot.checked_files.add(catalog_entry.path)
             resolved = canonical_file(catalog_entry.path)
             if resolved is None:
                 continue
             canon_path, info = resolved
+            snapshot.checked_files.add(canon_path)
             online_only = is_cloud_offline(info)
             try:
                 kind = _kind(canon_path, allow_read=not online_only)
@@ -256,6 +265,7 @@ def load_mygenomes_catalog(mygenomes_root: Path, guard: PathGuard) -> CatalogSna
                 if not dataless_read_refused(error):
                     continue
                 online_only = True
+                snapshot.dynamic_online_only = True
                 kind = _kind(canon_path, allow_read=False)
             if kind is not None:
                 resolved_files.append(

@@ -274,7 +274,7 @@ export async function serveNextFiles(
                 }
                 const { log, status } = await openRawLog(logId, address, request, controller.signal);
                 if (prepare) {
-                    log.resume();
+                    log.destroy();
                     return grantNavigation(request, response, url.pathname, context);
                 }
                 return { kind: "log" as const, log, status, logId };
@@ -350,7 +350,11 @@ export async function serveNextFiles(
                 "content-disposition": artifactDisposition("attachment", `${logId}.log`),
                 "cache-control": "no-store",
             });
-            await pipeline(log, response);
+            try {
+                await pipeline(log, response, { signal: controller.signal });
+            } finally {
+                log.destroy();
+            }
         } else if (checked?.kind === "file") {
             if (response.destroyed) return;
             if (remoteSession && isRemoteAccessSuppressed(context)) throw remoteAccessSuppressedError();
