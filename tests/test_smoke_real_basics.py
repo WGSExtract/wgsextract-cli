@@ -7,6 +7,7 @@ import subprocess
 import pytest
 
 from tests.fakes.in_process_cli import install_spawn_hooks, run_cli_in_process
+from tests.microarray_helpers import kit_text
 from tests.smoke_utils import (
     assert_file_contains,
     check_tool,
@@ -573,18 +574,15 @@ class TestMicroarraySmoke:
         ]
         rc, stdout, stderr = run_cli(args)
         assert rc == 0, stderr
-        output_file = os.path.join(self.outdir, "input_23andMe_V5.txt")
-        assert os.path.exists(output_file)
-        assert assert_file_contains(output_file, "rs1")
-        assert assert_file_contains(output_file, "rs2")
+        output_file = os.path.join(self.outdir, "input_23andMe_V5.zip")
+        kit = kit_text(output_file)
+        assert "rs1" in kit
+        assert "rs2" in kit
 
         # The library has no 23andMe v2 template; the one the CLI ships is used.
         rc, stdout, stderr = run_cli([*args[:-1], "23andme_v1"])
         assert rc == 0, stderr
-        with open(
-            os.path.join(self.outdir, "input_23andMe_V2.txt"), encoding="utf-8"
-        ) as f:
-            lines = f.read().splitlines()
+        lines = kit_text(os.path.join(self.outdir, "input_23andMe_V2.zip")).splitlines()
         assert any("build 36" in line for line in lines[:20])
         body = [line for line in lines if not line.startswith("#")]
         assert len(body) == 579070

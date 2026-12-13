@@ -154,9 +154,11 @@ wgsextract call small --variants indel --input sample.cram --outdir new_outputs
   projected onto hg19's Yoruba chrM.
 - **File names.** Outputs are named after the input file, for example
   `sample_CombinedKit.txt`, `sample_CombinedKit_hg19.txt` and
-  `sample_23andMe_V3.txt`, with a result manifest beside them
-  ([Result manifest](result-manifest.md)); v4 also zipped the CombinedKit.
-  Compare files by content, not by name.
+  `sample_23andMe_V3.zip`, with a result manifest beside them
+  ([Result manifest](result-manifest.md)). As in v4, each vendor file is
+  zipped (`sample_23andMe_V3.zip` holds `sample_23andMe_V3.txt`); the
+  CombinedKit stays plain text because the vendor conversions read it, and v4
+  also kept a zipped copy of it. Compare files by content, not by name.
 
 ## Not yet equivalent
 

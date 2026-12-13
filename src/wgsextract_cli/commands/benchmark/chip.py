@@ -2,10 +2,13 @@
 
 import csv
 import gzip
+import io
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import TextIO
 
 from wgsextract_cli.core.chromosomes import strip_chr_prefix
+from wgsextract_cli.core.microarray.revisions import decode_text, read_raw_bytes
 from wgsextract_cli.core.microarray.templates import (
     get_template_format,
     vendor_chrom,
@@ -81,8 +84,14 @@ def read_chip_export(path: Path, format_name: str) -> dict[str, ChipCall]:
     delimiter = "," if profile.layout in {"csv", "quoted_csv"} else "\t"
     columns = 5 if profile.layout == "split_alleles" else 4
     calls: dict[str, ChipCall] = {}
-    opener = gzip.open if path.suffix == ".gz" else open
-    with opener(path, "rt", encoding="utf-8-sig", newline="") as stream:
+    if path.suffix.lower() == ".zip":
+        # A kit `microarray` zipped, or a vendor's ZIP download.
+        source: TextIO = io.StringIO(decode_text(read_raw_bytes(path)), newline="")
+    elif path.suffix == ".gz":
+        source = gzip.open(path, "rt", encoding="utf-8-sig", newline="")
+    else:
+        source = open(path, encoding="utf-8-sig", newline="")
+    with source as stream:
         for number, row in enumerate(csv.reader(stream, delimiter=delimiter), 1):
             if not row or row[0].startswith("#"):
                 continue

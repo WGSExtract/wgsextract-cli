@@ -122,6 +122,28 @@ function Remove-AppEnvironmentLink {
     }
 }
 
+# Whether Pixi's recorded manifest_path is this pixi.toml. An app that Windows
+# runs packaged (MSIX, such as one started from a store app) sees
+# %LOCALAPPDATA%\X, but Windows keeps it in
+# %LOCALAPPDATA%\Packages\<package>\LocalCache\Local\X, and Pixi records that path.
+function Test-PixiManifestPath {
+    param([string]$Recorded, [string]$Manifest)
+
+    $ignoreCase = [StringComparison]::OrdinalIgnoreCase
+    $Recorded = [IO.Path]::GetFullPath($Recorded)
+    $Manifest = [IO.Path]::GetFullPath($Manifest)
+    if ([string]::Equals($Recorded, $Manifest, $ignoreCase)) { return $true }
+    if (-not $env:LOCALAPPDATA) { return $false }
+    $local = [IO.Path]::GetFullPath($env:LOCALAPPDATA).TrimEnd('\') + '\'
+    $packages = $local + 'Packages\'
+    if (-not $Manifest.StartsWith($local, $ignoreCase) -or -not $Recorded.StartsWith($packages, $ignoreCase)) {
+        return $false
+    }
+    $parts = $Recorded.Substring($packages.Length).Split([char[]]@('\'), 4)
+    return $parts.Count -eq 4 -and $parts[1] -eq 'LocalCache' -and $parts[2] -eq 'Local' -and
+        [string]::Equals($parts[3], $Manifest.Substring($local.Length), $ignoreCase)
+}
+
 function Get-AppPixiProjects {
     param([string]$EnvsDir, [string]$AppDir)
 
@@ -131,7 +153,7 @@ function Get-AppPixiProjects {
         if (-not (Test-Path -LiteralPath $record -PathType Leaf)) { continue }
         try {
             $installedFor = (Get-Content -LiteralPath $record -Raw -Encoding UTF8 | ConvertFrom-Json).manifest_path
-            if ($installedFor -and [string]::Equals([IO.Path]::GetFullPath($installedFor), $manifest, [StringComparison]::OrdinalIgnoreCase)) {
+            if ($installedFor -and (Test-PixiManifestPath $installedFor $manifest)) {
                 $project
             }
         } catch {

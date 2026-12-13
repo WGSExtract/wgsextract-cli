@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,7 +19,24 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 )
 
-const defaultDataSourceTimeout = 15 * time.Second
+const (
+	defaultDataSourceTimeoutUnix    = 15 * time.Second
+	defaultDataSourceTimeoutWindows = 60 * time.Second
+)
+
+// DefaultDataSourceTimeoutForOS returns the platform default timeout for bundle
+// data sources (60s on Windows where bundle scripts start through PowerShell, 15s elsewhere).
+func DefaultDataSourceTimeoutForOS(goos string) time.Duration {
+	if goos == "windows" {
+		return defaultDataSourceTimeoutWindows
+	}
+	return defaultDataSourceTimeoutUnix
+}
+
+// DefaultDataSourceTimeout returns the default data-source timeout for the current OS.
+func DefaultDataSourceTimeout() time.Duration {
+	return DefaultDataSourceTimeoutForOS(runtime.GOOS)
+}
 
 var (
 	missingRuntimePattern = regexp.MustCompile(`(?m)^(?:Error: )?(?:WGS Extract (?:bundle )?runtime is not installed at |WGS Extract CLI setup has not finished[: (]|WGS Extract's tools are missing from |Cannot activate WGS Extract's runtime: .*\. Run Setup again\.)`)
@@ -608,7 +626,7 @@ func RunDataSourceScript(
 		if spec.TimeoutSeconds > 0 {
 			timeout = time.Duration(spec.TimeoutSeconds * float64(time.Second))
 		} else {
-			timeout = defaultDataSourceTimeout
+			timeout = DefaultDataSourceTimeout()
 		}
 	}
 

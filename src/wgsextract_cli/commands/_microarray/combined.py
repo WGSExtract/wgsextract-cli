@@ -9,6 +9,7 @@ import re
 import subprocess
 import tempfile
 import time
+import zipfile
 from collections.abc import Iterator, Mapping
 from dataclasses import replace
 from pathlib import Path
@@ -607,6 +608,26 @@ def _write_microarray_combined_kit(
 
     logging.info(f"Extraction took {time.time() - start_ext:.2f}s")
     return combined_kit_txt
+
+
+def zip_kit(path: str) -> str:
+    """Move a written vendor kit into ``<name>.zip`` beside it, as WGS Extract
+    v4 did, and return the zip's path. The plain file is deleted; the
+    CombinedKit, which later steps read, is never zipped."""
+    plain = Path(path)
+    target = plain.with_suffix(".zip")
+    staged = target.with_name(target.name + ".tmp")
+    try:
+        with zipfile.ZipFile(staged, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.write(plain, arcname=plain.name)
+        os.replace(staged, target)
+    except OSError:
+        staged.unlink(missing_ok=True)
+        raise
+    plain.unlink()
+    # A sidecar from before kits were zipped would describe the deleted file.
+    Path(str(plain) + SIDECAR_SUFFIX).unlink(missing_ok=True)
+    return str(target)
 
 
 def record_kit(

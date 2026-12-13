@@ -36,7 +36,7 @@ test("#2201: format matrix and Recommended preset match Classic dna-test-files.j
     readFileSync(new URL("../../examples/WGSExtract/pages/dna-test-files.json", import.meta.url), "utf8")
   ) as {
     sections: Array<{
-      controls?: Array<{ id: string; options?: Array<{ id: string; selected?: boolean }> }>;
+      controls?: Array<{ id: string; options?: Array<{ id: string; selected?: boolean; footnote?: string }> }>;
     }>;
   };
   const control = classic.sections
@@ -48,11 +48,55 @@ test("#2201: format matrix and Recommended preset match Classic dna-test-files.j
     control.options.map((option) => option.id)
   );
   assert.deepEqual(
+    Object.fromEntries(
+      microarrayFormatSpecs.flatMap((spec) => ("footnote" in spec && spec.footnote ? [[spec.id, spec.footnote]] : []))
+    ),
+    Object.fromEntries(
+      control.options.filter((option) => option.footnote).map((option) => [option.id, option.footnote])
+    )
+  );
+  assert.deepEqual(
     recommendedMicroarrayFormats,
     control.options.filter((option) => option.selected).map((option) => option.id)
   );
   assert.deepEqual(recommendedMicroarrayFormats, ["all", "23andme_v5", "23andme_v35"]);
   assert.deepEqual(defaultDnaOptions.selected, ["all", "23andme_v5", "23andme_v35"]);
+});
+
+test("#2692: 23andMe v2 is labeled v2 (Build 36) and non-GRCh37 footnotes match CLI formats.py", () => {
+  const byId = new Map(microarrayFormatSpecs.map((spec) => [spec.id, spec]));
+  assert.equal(byId.get("23andme_v2")?.version, "v2");
+
+  const cliSource = readFileSync(
+    new URL("../../../src/wgsextract_cli/core/microarray/formats.py", import.meta.url),
+    "utf8"
+  );
+  const buildToFootnote: Record<string, string> = { NCBI36: "build36", GRCh38: "build38" };
+  const templateBuildByName = new Map<string, string>();
+  for (const [, templateName, build] of cliSource.matchAll(/"([^"]+)":\s*\{[^}]*"build":\s*"(NCBI36|GRCh38)"/g)) {
+    const mapped = build ? buildToFootnote[build] : undefined;
+    if (templateName && mapped) templateBuildByName.set(templateName, mapped);
+  }
+  const aliasBlock = cliSource.match(/FORMAT_ALIASES\s*=\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
+  const templateByCliId = new Map<string, string>();
+  for (const [, cliId, templateName] of aliasBlock.matchAll(/"([^"]+)":\s*"([^"]+)"/g)) {
+    if (cliId && templateName) templateByCliId.set(cliId, templateName);
+  }
+  assert.ok(templateBuildByName.size > 0 && templateByCliId.size > 0);
+
+  const expectedFromCli = Object.fromEntries(
+    microarrayFormatSpecs.flatMap((spec) => {
+      const target = templateByCliId.get(spec.id);
+      const footnote = target ? templateBuildByName.get(target) : undefined;
+      return footnote ? [[spec.id, footnote]] : [];
+    })
+  );
+  const actualFootnotes = Object.fromEntries(
+    microarrayFormatSpecs.flatMap((spec) => ("footnote" in spec && spec.footnote ? [[spec.id, spec.footnote]] : []))
+  );
+  assert.deepEqual(actualFootnotes, expectedFromCli);
+  assert.equal(actualFootnotes["23andme_v2"], "build36");
+  assert.equal(actualFootnotes.selfdecode, "build38");
 });
 
 test("recommendedMicroarraySummary names the recommended formats in preset order", () => {

@@ -3,6 +3,7 @@ package library
 import (
 	"bufio"
 	"bytes"
+	"compress/flate"
 	"compress/gzip"
 	"crypto/md5"
 	"encoding/binary"
@@ -169,7 +170,9 @@ func inspectChildFile(parentFD *os.File, parentName, name string, meta confined.
 	var result inspectedFile
 	var openErr error
 
-	// Fast path for .zip microarray candidates: name-only check matches library.py.
+	// Fast path for vendor-named .zip microarray downloads: name-only check matches library.py.
+	// Other .zip files (such as WGS Extract's zipped vendor kits) fall through to bounded
+	// local-header inspection without materializing dataless files or reading the central directory.
 	lower := strings.ToLower(name)
 	if needsContent && strings.HasSuffix(lower, ".zip") {
 		for _, prefix := range rawZipPrefixes {
@@ -177,7 +180,6 @@ func inspectChildFile(parentFD *os.File, parentName, name string, meta confined.
 				return inspectedFile{Kind: KindRAW, Indexable: false}, nil
 			}
 		}
-		return inspectedFile{}, nil
 	}
 
 	err := dataless.WithoutMaterialization(func() error {
@@ -431,18 +433,74 @@ func inspectDFASTA(f *os.File, lowerName string) inspectedFile {
 	return res
 }
 
-func inspectMicroarrayCandidate(f *os.File, parentName, name string, size int64) (inspectedFile, error) {
-	head, err := readPossiblyGzippedHead(f, strings.ToLower(name), rawHeaderLimit)
-	if err != nil {
-		if isDatalessReadRefused(err) {
-			return inspectedFile{Kind: KindUnknown, OnlineOnly: true}, nil
+func zipTextHead(raw []byte, limit int64) ([]byte, bool) {
+	// Match src/wgsextract_cli/server/library.py:_zip_text_head: inspect only the first
+	// local file header and compressed payload from the bounded head read (never the
+	// central directory at EOF).
+	if len(raw) < 30 || !bytes.Equal(raw[:4], []byte{'P', 'K', 0x03, 0x04}) {
+		return nil, false
+	}
+	method := binary.LittleEndian.Uint16(raw[8:10])
+	nameLen := int(binary.LittleEndian.Uint16(raw[26:28]))
+	extraLen := int(binary.LittleEndian.Uint16(raw[28:30]))
+	if 30+nameLen > len(raw) {
+		return nil, false
+	}
+	member := strings.ToLower(string(raw[30 : 30+nameLen]))
+	if !strings.HasSuffix(member, ".txt") && !strings.HasSuffix(member, ".csv") && !strings.HasSuffix(member, ".tsv") {
+		return nil, false
+	}
+	dataStart := 30 + nameLen + extraLen
+	if dataStart > len(raw) {
+		return nil, false
+	}
+	data := raw[dataStart:]
+	switch method {
+	case 0:
+		return data, true
+	case 8:
+		fr := flate.NewReader(bytes.NewReader(data))
+		defer fr.Close()
+		out, err := io.ReadAll(io.LimitReader(fr, limit))
+		if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) && len(out) == 0 {
+			return nil, false
 		}
-		return inspectedFile{}, nil
+		return out, len(out) > 0
+	default:
+		return nil, false
+	}
+}
+
+func inspectMicroarrayCandidate(f *os.File, parentName, name string, size int64) (inspectedFile, error) {
+	lower := strings.ToLower(name)
+	var head []byte
+	var err error
+	if strings.HasSuffix(lower, ".zip") {
+		raw, rerr := io.ReadAll(io.LimitReader(f, rawHeaderLimit))
+		if rerr != nil {
+			if isDatalessReadRefused(rerr) {
+				return inspectedFile{Kind: KindUnknown, OnlineOnly: true}, nil
+			}
+			return inspectedFile{}, nil
+		}
+		memberHead, ok := zipTextHead(raw, rawHeaderLimit)
+		if !ok {
+			return inspectedFile{}, nil
+		}
+		head = memberHead
+	} else {
+		head, err = readPossiblyGzippedHead(f, lower, rawHeaderLimit)
+		if err != nil {
+			if isDatalessReadRefused(err) {
+				return inspectedFile{Kind: KindUnknown, OnlineOnly: true}, nil
+			}
+			return inspectedFile{}, nil
+		}
 	}
 	if !looksLikeMicroarrayHead(head) {
 		return inspectedFile{}, nil
 	}
-	if MayBeHeaderTemplate(parentName, name) && size > 0 && size < headerTemplateMaxBytes && IsHeaderOnlyMicroarray(head) {
+	if !strings.HasSuffix(lower, ".zip") && MayBeHeaderTemplate(parentName, name) && size > 0 && size < headerTemplateMaxBytes && IsHeaderOnlyMicroarray(head) {
 		return inspectedFile{HeaderOnlySkipped: true}, nil
 	}
 	vendor, chip, build := rawHeaderIdentity(string(head))
@@ -522,7 +580,7 @@ func looksLikeMicroarrayHead(head []byte) bool {
 				hasChrom = true
 			case "position":
 				hasPos = true
-			case "genotype":
+			case "genotype", "result":
 				hasGeno = true
 			case "allele1":
 				hasA1 = true

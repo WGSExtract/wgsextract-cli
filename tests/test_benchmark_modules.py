@@ -610,8 +610,8 @@ def test_cli_step_child_inherits_config_flags_threads_memory_and_source(
     log = tmp_path / "child.json"
     _fake_python(monkeypatch, tmp_path / "bin", f"""
 import json, os, sys
-json.dump({{"argv": sys.argv[1:], "pythonpath": os.environ["PYTHONPATH"]}},
-          open({str(log)!r}, "w"))
+with open({str(log)!r}, "w", encoding="utf-8") as handle:
+    json.dump({{"argv": sys.argv[1:], "pythonpath": os.environ["PYTHONPATH"]}}, handle)
 """)  # fmt: skip
     args = BenchmarkJob(
         debug=True, quiet=True, memory="2G", threads=3, keep_awake=keep_awake
@@ -659,7 +659,7 @@ def test_cli_step_passes_logs_output_and_label(tmp_path, monkeypatch):
     _fake_python(
         monkeypatch,
         tmp_path / "bin",
-        f"import sys; open({str(out)!r}, 'w').write('x'); print('hi'); print('warn', file=sys.stderr)",
+        f"import pathlib, sys; pathlib.Path({str(out)!r}).write_text('x', encoding='utf-8'); print('hi'); print('warn', file=sys.stderr)",
     )
     result = execution._run_cli_step(
         BenchmarkJob(),

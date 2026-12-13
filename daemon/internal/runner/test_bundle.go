@@ -24,10 +24,9 @@ import (
 )
 
 const (
-	defaultDataSourceTestTimeout = 15 * time.Second
-	defaultBootstrapTimeout      = 30 * time.Second
-	defaultBundleTestMaxOutput   = 1_048_576
-	defaultBundleTestMaxError    = 65_536
+	defaultBootstrapTimeout    = 30 * time.Second
+	defaultBundleTestMaxOutput = 1_048_576
+	defaultBundleTestMaxError  = 65_536
 )
 
 // BundleTestStringMap decodes a JSON object whose scalar values (strings, numbers, booleans)
@@ -1951,7 +1950,7 @@ func runDataSourceTestStep(
 		return makeStepReport(step, index, started, "skipped", stepReportValues{Command: cmdPath})
 	}
 
-	timeout := defaultDataSourceTestTimeout
+	timeout := DefaultDataSourceTimeout()
 	if step.TimeoutSeconds > 0 {
 		timeout = time.Duration(step.TimeoutSeconds * float64(time.Second))
 	}

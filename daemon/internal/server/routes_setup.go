@@ -355,7 +355,7 @@ func (s *Server) runDataSourceWithConfiguredPython(
 		envOverrides[k] = runner.Interpolate(v, resolvedCtx)
 	}
 
-	timeout := 15 * time.Second
+	timeout := runner.DefaultDataSourceTimeout()
 	if spec.TimeoutSeconds > 0 {
 		timeout = time.Duration(spec.TimeoutSeconds * float64(time.Second))
 	}
