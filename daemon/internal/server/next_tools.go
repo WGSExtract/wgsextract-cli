@@ -1,14 +1,17 @@
 package server
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -16,14 +19,65 @@ import (
 const nextToolsCheckTimeout = 45 * time.Second
 
 var (
-	toolNameRe    = regexp.MustCompile(`^\w[\w .+()-]{0,47}$`)
-	toolVersionRe = regexp.MustCompile(`(?i)(?:^|[\s(v"'])(\d{1,4}(?:\.\d{1,8}){1,3})(?:$|[\s+()_"'-])`)
-	toolEnvNameRe = regexp.MustCompile(`^[\w-]+$`)
+	toolNameRe          = regexp.MustCompile(`^\w[\w .+()-]{0,47}$`)
+	toolVersionRe       = regexp.MustCompile(`(?i)(?:^|[\s(v"'])(\d{1,4}(?:\.\d{1,8}){1,3})(?:$|[\s+()_"'-])`)
+	toolEnvNameRe       = regexp.MustCompile(`^[\w-]+$`)
+	toolProgressCountRe = regexp.MustCompile(`\((\d+)/(\d+)\)`)
 )
+
+type toolCheckProgress struct {
+	Checked  int     `json:"checked"`
+	Total    int     `json:"total"`
+	Group    string  `json:"group,omitempty"`
+	Fraction float64 `json:"fraction,omitempty"`
+}
+
+func parseToolProbeProgress(raw []byte) (toolCheckProgress, bool) {
+	var event struct {
+		Type     string  `json:"type"`
+		Stage    string  `json:"stage"`
+		Step     string  `json:"step"`
+		Message  string  `json:"message"`
+		Fraction float64 `json:"fraction"`
+	}
+	if err := json.Unmarshal(raw, &event); err != nil {
+		return toolCheckProgress{}, false
+	}
+	if event.Type != "progress" || event.Stage != "probe" {
+		return toolCheckProgress{}, false
+	}
+	matches := toolProgressCountRe.FindStringSubmatch(event.Message)
+	if len(matches) != 3 {
+		return toolCheckProgress{}, false
+	}
+	checked, err1 := strconv.Atoi(matches[1])
+	total, err2 := strconv.Atoi(matches[2])
+	if err1 != nil || err2 != nil || total <= 0 || checked < 0 || checked > total {
+		return toolCheckProgress{}, false
+	}
+	group := ""
+	if event.Step == "mandatory" || event.Step == "optional" {
+		group = event.Step
+	}
+	fraction := float64(checked) / float64(total)
+	if !math.IsNaN(event.Fraction) && !math.IsInf(event.Fraction, 0) && event.Fraction >= 0 && event.Fraction <= 1 {
+		fraction = event.Fraction
+	}
+	return toolCheckProgress{
+		Checked:  checked,
+		Total:    total,
+		Group:    group,
+		Fraction: fraction,
+	}, true
+}
 
 // checkNextTools runs the production `deps/list` job on the local upstream job server,
 // matching gui/app/web/src/server/next-tool-check.ts.
 func (s *Server) checkNextTools(ctx context.Context, diagnostics bool) map[string]any {
+	return s.checkNextToolsWithProgress(ctx, diagnostics, nil)
+}
+
+func (s *Server) checkNextToolsWithProgress(ctx context.Context, diagnostics bool, onProgress func(toolCheckProgress)) map[string]any {
 	ws := s.snapshotWorkspace()
 	if ws.upstream == nil || ws.upstreamToken == "" {
 		return map[string]any{"status": "runtime_unavailable"}
@@ -44,7 +98,7 @@ func (s *Server) checkNextTools(ctx context.Context, diagnostics bool) map[strin
 	releaseReader := s.acquireResultReader(ws.generation)
 	defer releaseReader()
 
-	if err := s.followUpstreamJobEvents(checkCtx, ws, jobID); err != nil {
+	if err := s.followUpstreamJobEvents(checkCtx, ws, jobID, onProgress); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || checkCtx.Err() == context.DeadlineExceeded {
 			return map[string]any{"status": "check_timed_out"}
 		}
@@ -150,7 +204,7 @@ func (s *Server) submitDepsListJob(ctx context.Context, ws workspaceSnapshot) (s
 	return id, ""
 }
 
-func (s *Server) followUpstreamJobEvents(ctx context.Context, ws workspaceSnapshot, jobID string) error {
+func (s *Server) followUpstreamJobEvents(ctx context.Context, ws workspaceSnapshot, jobID string, onProgress func(toolCheckProgress)) error {
 	targetURL := url.URL{
 		Scheme: ws.upstream.Scheme,
 		Host:   ws.upstream.Host,
@@ -170,9 +224,24 @@ func (s *Server) followUpstreamJobEvents(ctx context.Context, ws workspaceSnapsh
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
 		return nil
 	}
-	// Drain the SSE stream until the job reaches a terminal event and the server closes it.
-	_, err = io.Copy(io.Discard, resp.Body)
-	return err
+	if onProgress == nil {
+		// Drain the SSE stream until the job reaches a terminal event and the server closes it.
+		_, err = io.Copy(io.Discard, resp.Body)
+		return err
+	}
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 4096), 64*1024)
+	for scanner.Scan() {
+		line := scanner.Text()
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if progress, ok := parseToolProbeProgress([]byte(payload)); ok {
+			onProgress(progress)
+		}
+	}
+	return scanner.Err()
 }
 
 func normalizeToolInventoryDetails(details map[string]any, diagnostics bool) []any {

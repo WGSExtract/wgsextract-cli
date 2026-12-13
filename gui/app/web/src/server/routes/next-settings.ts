@@ -24,7 +24,8 @@ import { savedAppUI } from "../ui-preference.js";
 import { usersWorkspaceFor, usersWorkspaceLocationInfo } from "../users-workspace.js";
 import { captureBundleSnapshot, preferredLocales } from "./bundle.js";
 import type { PostRoutes, RequestHandlerContext, RequestRoute } from "./context.js";
-import { jsonRoute } from "./json.js";
+import { jsonRoute, readBody } from "./json.js";
+import { streamNDJSON } from "../ndjson.js";
 import { nextToolInventory } from "./next-setup.js";
 import { isRemoteAccessSuppressed } from "./remote-access.js";
 import { withCurrentWorkspace } from "./workspace.js";
@@ -455,10 +456,31 @@ export function nextSettingsRoutes(
             const outcome = changed || rootsNeedingRestart.has(server) ? await applyAllowedRoots(server, captured, target) : "applied";
             return folderPermissions(roots, await readAllowRemovals(target), server, captured.bundleRoot, outcome === "failed");
         })),
-        "/api/next/tools": jsonRoute(context, async (body) => {
+        "/api/next/tools": async (request, response) => {
             settingsControl();
-            return nextToolInventory(context, body.diagnostics === true);
-        }),
+            const body = await readBody(request, context);
+            const diagnostics = body.diagnostics === true;
+            const accept = String(request.headers.accept ?? "").toLowerCase();
+            if (!accept.includes("application/x-ndjson")) {
+                const payload = await nextToolInventory(context, diagnostics);
+                response.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+                response.end(JSON.stringify(payload));
+                return;
+            }
+            await streamNDJSON(
+                response,
+                async (emit, signal) => {
+                    const inventory = await nextToolInventory(
+                        context,
+                        diagnostics,
+                        (progress) => { void emit({ type: "progress", ...progress }); },
+                        signal,
+                    );
+                    await emit({ type: "complete", inventory });
+                },
+                () => ({ type: "complete", inventory: { status: "check_failed" } }),
+            );
+        },
     };
 }
 

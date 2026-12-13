@@ -4278,6 +4278,7 @@
 "next.settings.checkFailures.runtime_unavailable" = "WGS Extract’s bundled programs couldn’t start. Open Setup to check the installation, then check again."
 "next.settings.checkTools" = "Check installed programs"
 "next.settings.checking" = "Checking installed programs…"
+"next.settings.checkingProgress" = "Checking installed programs (%{checked} of %{total})…"
 "next.settings.classic" = "Classic"
 "next.settings.cliVersion" = "WGS Extract %{version}"
 "next.settings.closePreview" = "Close preview"

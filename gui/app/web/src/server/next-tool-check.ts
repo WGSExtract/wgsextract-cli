@@ -7,12 +7,37 @@ import { nextLocalPath } from "./next-local-path.js";
 
 type ToolStatus = "installed" | "missing" | "blocked" | "unavailable";
 type ToolLicense = { name: string; terms: string; url: string };
+export type ToolCheckProgress = {
+    checked: number;
+    total: number;
+    group?: "mandatory" | "optional";
+    fraction?: number;
+};
 type Tool = {
     name: string; group: "mandatory" | "optional"; status: ToolStatus; version?: string;
     location?: string; note?: string; environment?: string; canInstall?: boolean; canUninstall?: boolean;
     licenseAcceptanceRequired?: boolean; license?: ToolLicense;
     environmentTools?: string[]; downloadSize?: string;
 };
+
+const probeCountPattern = /\((\d+)\/(\d+)\)/;
+
+function parseProbeProgress(data: Record<string, unknown>): ToolCheckProgress | undefined {
+    if (data.stage !== "probe") return undefined;
+    const message = typeof data.message === "string" ? data.message : "";
+    const match = probeCountPattern.exec(message);
+    if (!match?.[1] || !match[2]) return undefined;
+    const checked = Number.parseInt(match[1], 10);
+    const total = Number.parseInt(match[2], 10);
+    if (!Number.isSafeInteger(checked) || !Number.isSafeInteger(total) || total <= 0 || checked < 0 || checked > total) {
+        return undefined;
+    }
+    const group = data.step === "mandatory" || data.step === "optional" ? data.step : undefined;
+    const fraction = typeof data.fraction === "number" && Number.isFinite(data.fraction) && data.fraction >= 0 && data.fraction <= 1
+        ? data.fraction
+        : checked / total;
+    return { checked, total, ...(group && { group }), fraction };
+}
 
 function record(value: unknown): Record<string, unknown> {
     return value !== null && typeof value === "object" ? value as Record<string, unknown> : {};
@@ -61,9 +86,15 @@ function tool(value: unknown, diagnostics: boolean, fallback?: Tool["group"]): T
     }];
 }
 
-export async function checkNextTools(server: JobServer | undefined, diagnostics = false) {
+export async function checkNextTools(
+    server: JobServer | undefined,
+    diagnostics = false,
+    onProgress?: (progress: ToolCheckProgress) => void,
+    callerSignal?: AbortSignal,
+) {
     if (!server) return { status: "runtime_unavailable" } as const;
-    const signal = AbortSignal.timeout(45_000);
+    const timeoutSignal = AbortSignal.timeout(45_000);
+    const signal = callerSignal ? AbortSignal.any([timeoutSignal, callerSignal]) : timeoutSignal;
     let releaseReader: (() => void) | undefined;
     try {
         const submitted = await withJobSubmission(server, async () => {
@@ -77,7 +108,11 @@ export async function checkNextTools(server: JobServer | undefined, diagnostics 
         releaseReader = submitted.releaseReader;
         const { address, started } = submitted;
         if (started.kind !== "accepted") return { status: "check_rejected" } as const;
-        await followJob(address, started.job.id, () => {}, signal);
+        await followJob(address, started.job.id, (event) => {
+            if (!onProgress || event.type !== "progress") return;
+            const progress = parseProbeProgress(record(event.data));
+            if (progress) onProgress(progress);
+        }, signal);
         const job = await getJob(address, started.job.id, signal);
         const result = record(job.result);
         const details = record(result.details);
@@ -88,7 +123,7 @@ export async function checkNextTools(server: JobServer | undefined, diagnostics 
         const cliVersion = tools.find((entry) => entry.name === "WGSExtract-cli")?.version;
         return { status: "ok", cliVersion, tools } as const;
     } catch {
-        return { status: signal.aborted ? "check_timed_out" : "check_failed" } as const;
+        return { status: timeoutSignal.aborted ? "check_timed_out" : "check_failed" } as const;
     } finally {
         releaseReader?.();
     }

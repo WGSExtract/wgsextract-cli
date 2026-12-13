@@ -269,6 +269,72 @@ export function rememberMoveReceipt(remainingSource?: string) {
   }
 }
 
+export type ToolCheckProgress = {
+  checked: number;
+  total: number;
+  group?: "mandatory" | "optional";
+  fraction?: number;
+};
+
+type ToolCheckEvent = ({ type: "progress" } & ToolCheckProgress) | { type: "complete"; inventory: Inventory };
+
+export async function checkToolInventory(
+  diagnostics: boolean,
+  signal?: AbortSignal,
+  revision?: string,
+  onProgress?: (progress: ToolCheckProgress) => void
+): Promise<Inventory> {
+  const response = await fetch("/api/next/tools", {
+    method: "POST",
+    redirect: "error",
+    headers: {
+      ...headers(revision),
+      accept: "application/x-ndjson, application/json",
+    },
+    body: JSON.stringify({ diagnostics }),
+    signal,
+  });
+  if (!response.ok) {
+    const body = (await response.json().catch(() => undefined)) as { error?: unknown } | undefined;
+    if (typeof body?.error === "string" && body.error.trim())
+      throw new DesktopResponseError(body.error, response.status);
+    throw new HttpStatusError(response.status);
+  }
+  const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+  if (!contentType.includes("application/x-ndjson") || !response.body) {
+    return (await response.json()) as Inventory;
+  }
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  let inventory: Inventory | undefined;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      const lines = (buffer + (value ?? "")).split("\n");
+      buffer = done ? "" : (lines.pop() ?? "");
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const event = JSON.parse(line) as ToolCheckEvent;
+        if (event.type === "progress") {
+          onProgress?.({
+            checked: event.checked,
+            total: event.total,
+            group: event.group,
+            fraction: event.fraction,
+          });
+        } else if (event.type === "complete") {
+          inventory = event.inventory;
+        }
+      }
+      if (done) break;
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+  return inventory ?? { status: "check_failed" };
+}
+
 export type Tool = {
   name: string;
   group: "mandatory" | "optional";

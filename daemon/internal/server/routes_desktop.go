@@ -916,21 +916,50 @@ func (s *Server) handleNextTools(w http.ResponseWriter, r *http.Request, info re
 		writeHTTPError(w, herr, false)
 		return
 	}
+	wantsStream := strings.Contains(strings.ToLower(r.Header.Get("Accept")), "application/x-ndjson")
+	var sw *eventStreamWriter
+	var onProgress func(toolCheckProgress)
+	if wantsStream {
+		sw = newEventStreamWriter(w, r)
+		unbind := sw.BindCancel(r.Context())
+		defer unbind()
+		sw.Start()
+		onProgress = func(progress toolCheckProgress) {
+			event := map[string]any{
+				"type":     "progress",
+				"checked":  progress.Checked,
+				"total":    progress.Total,
+				"fraction": progress.Fraction,
+			}
+			if progress.Group != "" {
+				event["group"] = progress.Group
+			}
+			_ = sw.Emit(event)
+		}
+	}
 	var inv map[string]any
 	if s.cfg.ToolsInventoryProvider != nil {
 		var err error
 		inv, err = s.cfg.ToolsInventoryProvider(r.Context(), body.Diagnostics)
 		if err != nil {
+			if sw != nil {
+				_ = sw.EmitTerminal(map[string]any{"type": "complete", "inventory": map[string]any{"status": "check_failed"}})
+				return
+			}
 			writeHTTPError(w, err, false)
 			return
 		}
 	} else {
 		// Production implementation: run `deps/list` job on the local CLI job server,
 		// matching next-tool-check.ts (never falling back to /v1/system).
-		inv = s.checkNextTools(r.Context(), body.Diagnostics)
+		inv = s.checkNextToolsWithProgress(r.Context(), body.Diagnostics, onProgress)
 	}
 	if body.Diagnostics && inv["status"] == "ok" {
 		enrichToolsWithProvenance(inv)
+	}
+	if sw != nil {
+		_ = sw.EmitTerminal(map[string]any{"type": "complete", "inventory": inv})
+		return
 	}
 	writeJSON(w, http.StatusOK, inv)
 }

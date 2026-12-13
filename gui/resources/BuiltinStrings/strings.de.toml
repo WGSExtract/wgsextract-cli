@@ -4278,6 +4278,7 @@
 "next.settings.checkFailures.runtime_unavailable" = "Die mitgelieferten Programme von WGS Extract konnten nicht gestartet werden. Öffnen Sie die Einrichtung, um die Installation zu prüfen, und versuchen Sie es erneut."  # i18n-source-hash:086e6aef
 "next.settings.checkTools" = "Installierte Programme prüfen"  # i18n-source-hash:87eb27df
 "next.settings.checking" = "Installierte Programme werden geprüft…"  # i18n-source-hash:f90dac36
+"next.settings.checkingProgress" = "Installierte Programme werden geprüft (%{checked} von %{total})…"  # i18n-source-hash:3b7888dc
 "next.settings.classic" = "Klassisch"  # i18n-source-hash:130cd7fe
 "next.settings.cliVersion" = "WGS Extract %{version}"  # i18n-ignore
 "next.settings.closePreview" = "Close Preview"  # i18n-source-hash:baa55035
