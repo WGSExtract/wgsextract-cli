@@ -29,7 +29,8 @@
       "resources/node": "node",
       "resources/EmbeddedBundle": "examples/EmbeddedBundle",
       "resources/branding.json": "branding.json",
-      "../../../../resources": "resources"
+      "../../../../resources": "resources",
+      "../../../../../policy": "policy"
     },
     "windows": {
       "nsis": {

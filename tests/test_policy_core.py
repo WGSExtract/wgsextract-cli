@@ -6,6 +6,8 @@ import json
 import os
 import shutil
 import subprocess
+import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import jsonschema
@@ -24,6 +26,10 @@ from wgsextract_cli.policy import (
 REPO_ROOT = Path(__file__).resolve().parents[1]
 POLICY_ROOT = REPO_ROOT / "policy"
 SCHEMA_PATH = POLICY_ROOT / "schemas" / "policy.1.schema.json"
+GO_EMBEDDED_POLICY_ROOT = REPO_ROOT / "daemon" / "internal" / "policy" / "embedded"
+GUI_APP_ROOT = REPO_ROOT / "gui" / "app"
+TS_POLICY_BUNDLE = GUI_APP_ROOT / "shared" / "generated" / "policy-bundle.ts"
+TAURI_CONFIG_PATH = GUI_APP_ROOT / "web" / "packagers" / "tauri" / "tauri.conf.json"
 PARITY_PAIRS = (
     ("default", "en"),
     ("US", "en"),
@@ -32,14 +38,220 @@ PARITY_PAIRS = (
 )
 
 
-def _policy_json_files() -> list[Path]:
-    files = sorted(
-        path
-        for folder in ("defaults", "regions", "locales")
-        for path in (POLICY_ROOT / folder).glob("*.json")
+def _policy_json_files(
+    root: Path = POLICY_ROOT, *, include_schemas: bool = False
+) -> list[Path]:
+    folders = (
+        ("defaults", "regions", "locales", "schemas")
+        if include_schemas
+        else ("defaults", "regions", "locales")
     )
-    assert files, "No policy JSON files found under policy/"
+    files = sorted(
+        path for folder in folders for path in (root / folder).glob("*.json")
+    )
+    assert files, f"No policy JSON files found under {root}"
     return files
+
+
+@pytest.fixture(scope="module")
+def fresh_ts_policy_module(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Compile gui/app/shared/policy.ts fresh into a temp dir (never uses stale dist/)."""
+    if shutil.which("node") is None:
+        pytest.skip("node runtime not installed on PATH")
+    tsc_bin = (
+        GUI_APP_ROOT
+        / "node_modules"
+        / ".bin"
+        / ("tsc.cmd" if sys.platform.startswith("win") else "tsc")
+    )
+    if not tsc_bin.is_file():
+        pytest.skip("gui/app TypeScript compiler not installed")
+
+    out_dir = tmp_path_factory.mktemp("ts_policy_fresh")
+    tsconfig_path = out_dir / "tsconfig.json"
+    tsconfig_path.write_text(
+        json.dumps(
+            {
+                "extends": str(GUI_APP_ROOT / "tsconfig.json"),
+                "compilerOptions": {
+                    "rootDir": str(GUI_APP_ROOT),
+                    "outDir": str(out_dir / "dist"),
+                    "typeRoots": [str(GUI_APP_ROOT / "node_modules" / "@types")],
+                    "noEmit": False,
+                },
+                "include": [
+                    str(GUI_APP_ROOT / "shared" / "policy.ts"),
+                    str(TS_POLICY_BUNDLE),
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    proc = subprocess.run(
+        [str(tsc_bin), "-p", str(tsconfig_path)],
+        cwd=GUI_APP_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"tsc failed:\n{proc.stdout}\n{proc.stderr}"
+    compiled = out_dir / "dist" / "shared" / "policy.js"
+    assert compiled.is_file(), f"Expected freshly compiled TS module at {compiled}"
+    return compiled
+
+
+@pytest.fixture(scope="module")
+def go_policy_test_binary(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Compile the Go policy test binary once per module with CGO_ENABLED=0."""
+    if shutil.which("go") is None:
+        pytest.skip("go toolchain not installed on PATH")
+    out_dir = tmp_path_factory.mktemp("go_policy_bin")
+    bin_path = out_dir / (
+        "policy_test.exe" if sys.platform.startswith("win") else "policy_test"
+    )
+    subprocess.run(
+        ["go", "test", "-c", "-o", str(bin_path), "./internal/policy"],
+        cwd=REPO_ROOT / "daemon",
+        env={**os.environ, "CGO_ENABLED": "0"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return bin_path
+
+
+def _run_go_parity_dump(
+    go_binary: Path,
+    *,
+    policy_dir: Path | None = None,
+    pairs: tuple[tuple[str, str], ...] = PARITY_PAIRS,
+    cwd: Path | None = None,
+    extra_env: dict[str, str] | None = None,
+    check: bool = True,
+) -> subprocess.CompletedProcess[str]:
+    env = {
+        **os.environ,
+        "WGSE_POLICY_PARITY_DUMP": "1",
+        "WGSE_POLICY_PAIRS": ",".join(
+            f"{region_code}:{locale_code}" for region_code, locale_code in pairs
+        ),
+    }
+    if policy_dir is not None:
+        env["WGSE_POLICY_DIR"] = str(policy_dir)
+    else:
+        env.pop("WGSE_POLICY_DIR", None)
+    if extra_env:
+        env.update(extra_env)
+    return subprocess.run(
+        [str(go_binary), "-test.v", "-test.run=^TestCrossLayerParityDump$"],
+        cwd=cwd or (REPO_ROOT / "daemon"),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=check,
+    )
+
+
+def _extract_go_snapshots(
+    proc: subprocess.CompletedProcess[str],
+) -> list[dict[str, object]]:
+    marker = "POLICY_PARITY_JSON="
+    json_lines = [
+        line.split(marker, 1)[1] for line in proc.stdout.splitlines() if marker in line
+    ]
+    assert len(json_lines) == 1, (
+        f"Expected parity output from Go test:\n{proc.stdout}\n{proc.stderr}"
+    )
+    return json.loads(json_lines[0])
+
+
+def _run_ts_policy_script(
+    ts_module: Path,
+    *,
+    policy_dir: Path | None = None,
+    pairs: tuple[tuple[str, str], ...] = PARITY_PAIRS,
+    use_bundled_default: bool = False,
+    cwd: Path | None = None,
+    extra_env: dict[str, str] | None = None,
+    check: bool = True,
+) -> subprocess.CompletedProcess[str]:
+    script = r"""
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+const [modulePath, mode, policyRoot, pairsJson] = process.argv.slice(1);
+const mod = await import(pathToFileURL(modulePath).href);
+const pairs = JSON.parse(pairsJson);
+
+let sources = null;
+if (mode === "dir") {
+    const readJson = (rel) => JSON.parse(readFileSync(path.join(policyRoot, rel), "utf8"));
+    sources = {
+        defaults: {
+            clinical: readJson("defaults/clinical.json"),
+            licenses: readJson("defaults/licenses.json"),
+            network_links: readJson("defaults/network_links.json"),
+            protection: readJson("defaults/protection.json"),
+            privacy_redaction: readJson("defaults/privacy_redaction.json"),
+            limits: readJson("defaults/limits.json"),
+        },
+        regions: {
+            default: readJson("regions/default.json"),
+            US: readJson("regions/US.json"),
+            EU: readJson("regions/EU.json"),
+            GB: readJson("regions/GB.json"),
+        },
+        locales: {
+            en: readJson("locales/en.json"),
+            de: readJson("locales/de.json"),
+            fr: readJson("locales/fr.json"),
+            "pt-BR": readJson("locales/pt-BR.json"),
+        },
+    };
+}
+
+const out = [];
+for (const [policyRegion, locale] of pairs) {
+    const opts = {};
+    if (policyRegion !== "") opts.policyRegion = policyRegion;
+    if (locale !== "") opts.locale = locale;
+    const resolved = mode === "default"
+        ? await mod.resolveDefaultPolicyWithDigest(opts)
+        : await mod.resolvePolicyWithDigest(sources, opts);
+    out.push({
+        region: resolved.region.region_code,
+        locale: resolved.locale,
+        digest: resolved.digest,
+        canonical_json: mod.canonicalPolicyJson(resolved),
+        confidence_disclaimer: resolved.resolved_disclaimers.confidence,
+        redact_username: resolved.privacy_redaction.problem_report.redact_username,
+        min_samples: resolved.protection.cohort_disclosure.min_samples,
+    });
+}
+process.stdout.write(JSON.stringify(out));
+"""
+    env = dict(os.environ)
+    if extra_env:
+        env.update(extra_env)
+    mode = "default" if use_bundled_default else "dir"
+    return subprocess.run(
+        [
+            "node",
+            "--input-type=module",
+            "-e",
+            script,
+            str(ts_module),
+            mode,
+            str(policy_dir or POLICY_ROOT),
+            json.dumps([list(pair) for pair in pairs]),
+        ],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=check,
+    )
 
 
 def test_policy_schema_validates_every_policy_json_file() -> None:
@@ -67,6 +279,46 @@ def test_policy_schema_validates_every_policy_json_file() -> None:
         document = json.loads(path.read_text(encoding="utf-8"))
         errors = sorted(validator.iter_errors(document), key=lambda err: list(err.path))
         assert not errors, f"{path} failed schema validation: {errors[0].message}"
+
+
+def test_embedded_go_and_generated_ts_bundles_match_canonical_policy() -> None:
+    # Go embedded bundle must be byte-for-byte identical to policy/.
+    canonical_rel = {
+        p.relative_to(POLICY_ROOT).as_posix()
+        for p in _policy_json_files(POLICY_ROOT, include_schemas=True)
+    }
+    embedded_rel = {
+        p.relative_to(GO_EMBEDDED_POLICY_ROOT).as_posix()
+        for p in _policy_json_files(GO_EMBEDDED_POLICY_ROOT, include_schemas=True)
+    }
+    assert embedded_rel == canonical_rel, (
+        f"Go embedded policy files drifted from policy/: "
+        f"extra={embedded_rel - canonical_rel}, missing={canonical_rel - embedded_rel}"
+    )
+    for rel in sorted(canonical_rel):
+        assert (GO_EMBEDDED_POLICY_ROOT / rel).read_bytes() == (
+            POLICY_ROOT / rel
+        ).read_bytes(), f"Go embedded file {rel} drifted from policy/{rel}"
+
+    # Tauri desktop packaging must include both compiled app/dist and canonical policy/.
+    tauri_config = json.loads(TAURI_CONFIG_PATH.read_text(encoding="utf-8"))
+    resources = tauri_config["bundle"]["resources"]
+    assert resources.get("../../../dist") == "app/dist"
+    assert resources.get("../../../../../policy") == "policy"
+
+    # TS generated offline bundle must match fresh generation from policy/ byte-for-byte.
+    if shutil.which("node") is not None:
+        proc = subprocess.run(
+            [
+                "node",
+                str(GUI_APP_ROOT / "scripts" / "build-policy-bundle.mjs"),
+                "--check",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0, proc.stderr or proc.stdout
 
 
 def test_owner_approved_canonical_defaults_and_cascade() -> None:
@@ -188,9 +440,59 @@ def test_offline_region_detection_and_locale_normalization(
     assert detect_policy_region(os_locale, policy_region=override) == expected_region
 
 
-def test_invalid_policy_region_override_rejected() -> None:
+def test_invalid_policy_region_override_and_malformed_locale_rejected(
+    fresh_ts_policy_module: Path,
+) -> None:
     with pytest.raises(ValueError, match="Unsupported policy_region"):
         detect_policy_region("en_US.UTF-8", policy_region="MARS")
+
+    malformed_tags = (
+        "../../etc/passwd",
+        r"..\..\windows\system32",
+        "en/US",
+        "en.",
+        ".en",
+        "en..UTF-8",
+        "constructor",
+    )
+    for bad in malformed_tags:
+        with pytest.raises(ValueError, match="Malformed locale tag"):
+            normalize_policy_locale(bad)
+        with pytest.raises(ValueError, match="Malformed locale tag"):
+            detect_policy_region(bad)
+        with pytest.raises(ValueError, match="Malformed locale tag"):
+            load_policy(locale=bad)
+
+    # Verify TS also rejects every malformed tag and accepts well-formed unsupported tags safely.
+    ts_check = r"""
+import { pathToFileURL } from "node:url";
+const [modPath, badJson] = process.argv.slice(1);
+const mod = await import(pathToFileURL(modPath).href);
+for (const bad of JSON.parse(badJson)) {
+    let threw = false;
+    try { mod.normalizePolicyLocale(bad); } catch { threw = true; }
+    if (!threw) throw new Error(`TS normalizePolicyLocale accepted ${bad}`);
+    threw = false;
+    try { mod.detectPolicyRegion(bad); } catch { threw = true; }
+    if (!threw) throw new Error(`TS detectPolicyRegion accepted ${bad}`);
+}
+if (mod.normalizePolicyLocale("ja_JP.UTF-8") !== "en") throw new Error("ja_JP fallback failed");
+if (mod.normalizePolicyLocale("toString") !== "en") throw new Error("toString prototype lookup leaked");
+"""
+    proc = subprocess.run(
+        [
+            "node",
+            "--input-type=module",
+            "-e",
+            ts_check,
+            str(fresh_ts_policy_module),
+            json.dumps(list(malformed_tags)),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr or proc.stdout
 
 
 @pytest.mark.parametrize(
@@ -198,10 +500,13 @@ def test_invalid_policy_region_override_rejected() -> None:
     [
         ("en_US.UTF-8", "en"),
         ("de_AT.UTF-8", "de"),
+        ("de_DE@euro", "de"),
         ("fr-CA", "fr"),
         ("pt_BR.UTF-8", "pt-BR"),
         ("pt-PT", "pt-BR"),
         ("ja_JP.UTF-8", "en"),
+        ("zh-Hans-CN", "en"),
+        ("es-419", "en"),
         ("POSIX", "en"),
     ],
 )
@@ -209,61 +514,9 @@ def test_locale_normalization(raw_locale: str, expected: str) -> None:
     assert normalize_policy_locale(raw_locale) == expected
 
 
-def test_regional_cohort_floor_raises_defaults(tmp_path: Path) -> None:
-    policy_copy = tmp_path / "policy"
-    shutil.copytree(POLICY_ROOT, policy_copy)
-    eu_path = policy_copy / "regions" / "EU.json"
-    eu_doc = json.loads(eu_path.read_text(encoding="utf-8"))
-    eu_doc["cohort_disclosure_floor"] = {
-        "min_samples": 30,
-        "min_allele_count": 15,
-        "min_carriers": None,
-        "min_relatedness": 0.12,
-    }
-    eu_path.write_text(json.dumps(eu_doc), encoding="utf-8")
-
-    resolved = load_policy(region="EU", locale="de", policy_root=policy_copy)
-    cd = resolved.protection.cohort_disclosure
-    assert (
-        cd.min_samples,
-        cd.min_allele_count,
-        cd.min_carriers,
-        cd.min_relatedness,
-    ) == (
-        30,
-        15,
-        10,
-        0.12,
-    )
-
-
-def test_python_and_go_policy_parity() -> None:
-    if shutil.which("go") is None:
-        pytest.skip("go toolchain not installed on PATH")
-
-    env = {**os.environ, "CGO_ENABLED": "0", "WGSE_POLICY_PARITY_DUMP": "1"}
-    proc = subprocess.run(
-        [
-            "go",
-            "test",
-            "-v",
-            "-count=1",
-            "-run",
-            "^TestCrossLayerParityDump$",
-            "./internal/policy",
-        ],
-        cwd=REPO_ROOT / "daemon",
-        env=env,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    marker = "POLICY_PARITY_JSON="
-    json_lines = [
-        line.split(marker, 1)[1] for line in proc.stdout.splitlines() if marker in line
-    ]
-    assert len(json_lines) == 1, f"Expected parity output from Go test:\n{proc.stdout}"
-    go_snapshots = json.loads(json_lines[0])
+def test_python_and_go_policy_parity(go_policy_test_binary: Path) -> None:
+    proc = _run_go_parity_dump(go_policy_test_binary)
+    go_snapshots = _extract_go_snapshots(proc)
     assert len(go_snapshots) == len(PARITY_PAIRS)
 
     for (region, locale), go_snap in zip(PARITY_PAIRS, go_snapshots, strict=True):
@@ -304,78 +557,316 @@ def test_python_and_go_policy_parity() -> None:
         )
 
 
-def test_python_and_typescript_policy_parity() -> None:
-    if shutil.which("node") is None:
-        pytest.skip("node runtime not installed on PATH")
-    dist_module = REPO_ROOT / "gui" / "app" / "dist" / "shared" / "policy.js"
-    ts_module = (
-        dist_module
-        if dist_module.is_file()
-        else REPO_ROOT / "gui" / "app" / "shared" / "policy.ts"
-    )
-
-    script = r"""
-import { readFileSync } from "node:fs";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
-
-const [policyRoot, modulePath] = process.argv.slice(1);
-const mod = await import(pathToFileURL(modulePath).href);
-const readJson = (rel) => JSON.parse(readFileSync(path.join(policyRoot, rel), "utf8"));
-
-const sources = {
-    defaults: {
-        clinical: readJson("defaults/clinical.json"),
-        licenses: readJson("defaults/licenses.json"),
-        network_links: readJson("defaults/network_links.json"),
-        protection: readJson("defaults/protection.json"),
-        privacy_redaction: readJson("defaults/privacy_redaction.json"),
-        limits: readJson("defaults/limits.json"),
-    },
-    regions: {
-        default: readJson("regions/default.json"),
-        US: readJson("regions/US.json"),
-        EU: readJson("regions/EU.json"),
-        GB: readJson("regions/GB.json"),
-    },
-    locales: {
-        en: readJson("locales/en.json"),
-        de: readJson("locales/de.json"),
-        fr: readJson("locales/fr.json"),
-        "pt-BR": readJson("locales/pt-BR.json"),
-    },
-};
-
-const pairs = [["default", "en"], ["US", "en"], ["EU", "de"], ["GB", "en"]];
-const out = [];
-for (const [policyRegion, locale] of pairs) {
-    const resolved = await mod.resolvePolicyWithDigest(sources, { policyRegion, locale });
-    out.push({
-        region: resolved.region.region_code,
-        locale: resolved.locale,
-        digest: resolved.digest,
-        canonical_json: mod.canonicalPolicyJson(resolved),
-        confidence_disclaimer: resolved.resolved_disclaimers.confidence,
-    });
-}
-process.stdout.write(JSON.stringify(out));
-"""
-    proc = subprocess.run(
-        ["node", "--input-type=module", "-e", script, str(POLICY_ROOT), str(ts_module)],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    ts_snapshots = json.loads(proc.stdout)
-    assert len(ts_snapshots) == len(PARITY_PAIRS)
-
-    for (region, locale), ts_snap in zip(PARITY_PAIRS, ts_snapshots, strict=True):
-        py_policy = load_policy(region=region, locale=locale)
-        assert ts_snap["region"] == py_policy.region.region_code
-        assert ts_snap["locale"] == py_policy.locale
-        assert ts_snap["canonical_json"] == canonical_policy_json(py_policy)
-        assert ts_snap["digest"] == py_policy.digest
-        assert (
-            ts_snap["confidence_disclaimer"]
-            == py_policy.resolved_disclaimers["confidence"]
+def test_python_and_typescript_policy_parity(fresh_ts_policy_module: Path) -> None:
+    # Verify BOTH bundled offline default resolution and explicit source resolution
+    # using the freshly compiled TS source (never a stale dist/ artifact).
+    for use_bundled in (True, False):
+        proc = _run_ts_policy_script(
+            fresh_ts_policy_module,
+            use_bundled_default=use_bundled,
         )
+        ts_snapshots = json.loads(proc.stdout)
+        assert len(ts_snapshots) == len(PARITY_PAIRS)
+
+        for (region, locale), ts_snap in zip(PARITY_PAIRS, ts_snapshots, strict=True):
+            py_policy = load_policy(region=region, locale=locale)
+            assert ts_snap["region"] == py_policy.region.region_code
+            assert ts_snap["locale"] == py_policy.locale
+            assert ts_snap["canonical_json"] == canonical_policy_json(py_policy)
+            assert ts_snap["digest"] == py_policy.digest
+            assert (
+                ts_snap["confidence_disclaimer"]
+                == py_policy.resolved_disclaimers["confidence"]
+            )
+
+
+def test_consistent_implicit_os_locale_across_python_go_and_ts(
+    go_policy_test_binary: Path,
+    fresh_ts_policy_module: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LC_ALL", "de_DE.UTF-8")
+    monkeypatch.setenv("LC_MESSAGES", "fr_FR.UTF-8")
+    monkeypatch.setenv("LANG", "en_US.UTF-8")
+
+    py_policy = load_policy()
+    assert (py_policy.region.region_code, py_policy.locale) == ("EU", "de")
+
+    go_proc = _run_go_parity_dump(
+        go_policy_test_binary,
+        pairs=(("", ""),),
+        extra_env={
+            "LC_ALL": "de_DE.UTF-8",
+            "LC_MESSAGES": "fr_FR.UTF-8",
+            "LANG": "en_US.UTF-8",
+        },
+    )
+    go_snap = _extract_go_snapshots(go_proc)[0]
+    assert (go_snap["region"], go_snap["locale"]) == ("EU", "de")
+    assert go_snap["digest"] == py_policy.digest
+
+    ts_proc = _run_ts_policy_script(
+        fresh_ts_policy_module,
+        pairs=(("", ""),),
+        use_bundled_default=True,
+        extra_env={
+            "LC_ALL": "de_DE.UTF-8",
+            "LC_MESSAGES": "fr_FR.UTF-8",
+            "LANG": "en_US.UTF-8",
+        },
+    )
+    ts_snap = json.loads(ts_proc.stdout)[0]
+    assert (ts_snap["region"], ts_snap["locale"]) == ("EU", "de")
+    assert ts_snap["digest"] == py_policy.digest
+
+
+def test_canonical_digest_vectors_sparse_floor_small_numbers_and_unicode(
+    tmp_path: Path,
+    go_policy_test_binary: Path,
+    fresh_ts_policy_module: Path,
+) -> None:
+    """Shared byte-level canonicalization vectors across Python, Go, and TS."""
+    policy_copy = tmp_path / "policy"
+    shutil.copytree(POLICY_ROOT, policy_copy)
+
+    # 1. Sparse floor containing ONLY min_samples (other 3 optional fields omitted).
+    eu_path = policy_copy / "regions" / "EU.json"
+    eu_doc = json.loads(eu_path.read_text(encoding="utf-8"))
+    eu_doc["cohort_disclosure_floor"] = {"min_samples": 30}
+    eu_path.write_text(json.dumps(eu_doc), encoding="utf-8")
+
+    # 2. Small numbers (0.00001, 0.000001, 1e-7) + zero/one edge fractions.
+    limits_path = policy_copy / "defaults" / "limits.json"
+    limits_doc = json.loads(limits_path.read_text(encoding="utf-8"))
+    limits_doc["quality_thresholds"]["ancestry_min_shown_fraction"] = 0.00001
+    limits_doc["quality_thresholds"]["qc_max_contamination"] = 1e-7
+    limits_doc["quality_thresholds"]["pgs_min_match"] = 0.000001
+    limits_path.write_text(json.dumps(limits_doc), encoding="utf-8")
+
+    # 3. Rich Unicode text + HTML-sensitive chars (<, >, &) in locale string.
+    de_path = policy_copy / "locales" / "de.json"
+    de_doc = json.loads(de_path.read_text(encoding="utf-8"))
+    de_doc["strings"]["clinical.report_research_only"] = (
+        "Nur für Forschung — äöüß éèêçœ ãõç “Quotation” <0.00001 & >0 🧬"
+    )
+    de_path.write_text(json.dumps(de_doc, ensure_ascii=False), encoding="utf-8")
+
+    py_policy = load_policy(region="EU", locale="de", policy_root=policy_copy)
+    py_canonical = canonical_policy_json(py_policy)
+
+    assert (
+        '"cohort_disclosure_floor":{"min_allele_count":null,"min_carriers":null,"min_relatedness":null,"min_samples":30}'
+        in py_canonical
+    )
+    assert '"ancestry_min_shown_fraction":0.00001' in py_canonical
+    assert '"pgs_min_match":0.000001' in py_canonical
+    assert '"qc_max_contamination":1e-7' in py_canonical
+    assert (
+        "Nur für Forschung — äöüß éèêçœ ãõç “Quotation” <0.00001 & >0 🧬"
+        in py_canonical
+    )
+
+    go_proc = _run_go_parity_dump(
+        go_policy_test_binary, policy_dir=policy_copy, pairs=(("EU", "de"),)
+    )
+    go_snap = _extract_go_snapshots(go_proc)[0]
+    assert go_snap["canonical_json"] == py_canonical
+    assert go_snap["digest"] == py_policy.digest
+
+    ts_proc = _run_ts_policy_script(
+        fresh_ts_policy_module,
+        policy_dir=policy_copy,
+        pairs=(("EU", "de"),),
+        use_bundled_default=False,
+    )
+    ts_snap = json.loads(ts_proc.stdout)[0]
+    assert ts_snap["canonical_json"] == py_canonical
+    assert ts_snap["digest"] == py_policy.digest
+
+
+def _mutate_omitted_redact_username(root: Path) -> tuple[str, str]:
+    path = root / "defaults" / "privacy_redaction.json"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    del doc["problem_report"]["redact_username"]
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    return ("default", "en")
+
+
+def _mutate_unknown_nested_field(root: Path) -> tuple[str, str]:
+    path = root / "defaults" / "privacy_redaction.json"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    doc["problem_report"]["unexpected_nested_flag"] = True
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    return ("default", "en")
+
+
+def _mutate_wrong_schema_version(root: Path) -> tuple[str, str]:
+    path = root / "defaults" / "clinical.json"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    doc["schema_version"] = 2
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    return ("default", "en")
+
+
+def _mutate_out_of_range_floor_min_samples(root: Path) -> tuple[str, str]:
+    path = root / "regions" / "EU.json"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    doc["cohort_disclosure_floor"] = {"min_samples": 0}
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    return ("EU", "de")
+
+
+def _mutate_out_of_range_floor_min_relatedness(root: Path) -> tuple[str, str]:
+    path = root / "regions" / "EU.json"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    doc["cohort_disclosure_floor"] = {"min_relatedness": 1.5}
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    return ("EU", "de")
+
+
+def _mutate_omitted_required_floor_key(root: Path) -> tuple[str, str]:
+    path = root / "regions" / "EU.json"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    del doc["cohort_disclosure_floor"]
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    return ("EU", "de")
+
+
+def _mutate_wrong_region_identity(root: Path) -> tuple[str, str]:
+    shutil.copyfile(root / "regions" / "US.json", root / "regions" / "EU.json")
+    return ("EU", "en")
+
+
+def _mutate_wrong_base_locale_identity(root: Path) -> tuple[str, str]:
+    shutil.copyfile(root / "locales" / "de.json", root / "locales" / "en.json")
+    return ("default", "en")
+
+
+def _mutate_wrong_target_locale_identity(root: Path) -> tuple[str, str]:
+    shutil.copyfile(root / "locales" / "fr.json", root / "locales" / "de.json")
+    return ("EU", "de")
+
+
+def _mutate_missing_health_gate_body_key(root: Path) -> tuple[str, str]:
+    path = root / "locales" / "en.json"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    del doc["strings"]["clinical.health_gate_body"]
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    return ("default", "en")
+
+
+def _mutate_missing_lab_protected_key(root: Path) -> tuple[str, str]:
+    path = root / "locales" / "en.json"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    del doc["strings"]["protection.lab_file_protected"]
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    return ("default", "en")
+
+
+NEGATIVE_FIXTURES: list[tuple[str, Callable[[Path], tuple[str, str]]]] = [
+    ("omitted_redact_username", _mutate_omitted_redact_username),
+    ("unknown_nested_field", _mutate_unknown_nested_field),
+    ("wrong_schema_version", _mutate_wrong_schema_version),
+    ("out_of_range_floor_min_samples", _mutate_out_of_range_floor_min_samples),
+    ("out_of_range_floor_min_relatedness", _mutate_out_of_range_floor_min_relatedness),
+    ("omitted_required_floor_key", _mutate_omitted_required_floor_key),
+    ("wrong_region_identity", _mutate_wrong_region_identity),
+    ("wrong_base_locale_identity", _mutate_wrong_base_locale_identity),
+    ("wrong_target_locale_identity", _mutate_wrong_target_locale_identity),
+    ("missing_health_gate_body_key", _mutate_missing_health_gate_body_key),
+    ("missing_lab_protected_key", _mutate_missing_lab_protected_key),
+]
+
+
+@pytest.mark.parametrize(
+    ("fixture_name", "mutator"),
+    NEGATIVE_FIXTURES,
+    ids=[name for name, _ in NEGATIVE_FIXTURES],
+)
+def test_negative_fixtures_rejected_across_python_go_and_ts(
+    fixture_name: str,
+    mutator: Callable[[Path], tuple[str, str]],
+    tmp_path: Path,
+    go_policy_test_binary: Path,
+    fresh_ts_policy_module: Path,
+) -> None:
+    policy_copy = tmp_path / fixture_name
+    shutil.copytree(POLICY_ROOT, policy_copy)
+    region, locale = mutator(policy_copy)
+
+    # 1. Python must fail closed.
+    with pytest.raises(ValueError):
+        load_policy(region=region, locale=locale, policy_root=policy_copy)
+
+    # 2. Go must fail closed.
+    go_proc = _run_go_parity_dump(
+        go_policy_test_binary,
+        policy_dir=policy_copy,
+        pairs=((region, locale),),
+        check=False,
+    )
+    assert go_proc.returncode != 0, (
+        f"Go loader unexpectedly accepted negative fixture {fixture_name}:\n{go_proc.stdout}"
+    )
+
+    # 3. TypeScript must fail closed.
+    ts_proc = _run_ts_policy_script(
+        fresh_ts_policy_module,
+        policy_dir=policy_copy,
+        pairs=((region, locale),),
+        use_bundled_default=False,
+        check=False,
+    )
+    assert ts_proc.returncode != 0, (
+        f"TS loader unexpectedly accepted negative fixture {fixture_name}:\n{ts_proc.stdout}"
+    )
+
+
+def test_installed_go_binary_and_desktop_artifact_ignore_conflicting_cwd_policy(
+    tmp_path: Path,
+    go_policy_test_binary: Path,
+    fresh_ts_policy_module: Path,
+) -> None:
+    """Verify both built Go binary and staged desktop TS artifact outside the checkout."""
+    expected = load_policy(region="default", locale="en")
+
+    # Prepare an outside-checkout working directory containing a valid conflicting ./policy.
+    outside_cwd = tmp_path / "outside_launch"
+    conflicting = outside_cwd / "policy"
+    shutil.copytree(POLICY_ROOT, conflicting)
+    priv_path = conflicting / "defaults" / "privacy_redaction.json"
+    priv_doc = json.loads(priv_path.read_text(encoding="utf-8"))
+    priv_doc["problem_report"]["redact_username"] = False
+    priv_path.write_text(json.dumps(priv_doc), encoding="utf-8")
+
+    # Confirm explicit load sees the conflicting file, so the test proves isolation.
+    explicit_conflict = load_policy(
+        region="default", locale="en", policy_root=conflicting
+    )
+    assert explicit_conflict.privacy_redaction.problem_report.redact_username is False
+    assert explicit_conflict.digest != expected.digest
+
+    # 1. Staged desktop TS artifact copied to an installed-style app/dist layout outside repo.
+    staged_desktop = tmp_path / "installed_desktop"
+    shutil.copytree(fresh_ts_policy_module.parents[1], staged_desktop / "app" / "dist")
+    shutil.copytree(POLICY_ROOT, staged_desktop / "policy")
+    staged_ts_module = staged_desktop / "app" / "dist" / "shared" / "policy.js"
+    ts_proc = _run_ts_policy_script(
+        staged_ts_module,
+        pairs=(("default", "en"),),
+        use_bundled_default=True,
+        cwd=outside_cwd,
+    )
+    ts_snap = json.loads(ts_proc.stdout)[0]
+    assert ts_snap["digest"] == expected.digest
+    assert ts_snap["redact_username"] is True
+
+    # 2. Compiled Go binary executed from outside_cwd with conflicting ./policy.
+    run_proc = _run_go_parity_dump(
+        go_policy_test_binary,
+        pairs=(("default", "en"),),
+        cwd=outside_cwd,
+    )
+    go_snap = _extract_go_snapshots(run_proc)[0]
+    assert go_snap["digest"] == expected.digest
+    assert go_snap["canonical_json"] == canonical_policy_json(expected)

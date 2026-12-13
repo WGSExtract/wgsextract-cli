@@ -10,6 +10,7 @@ from .loader import (
     detect_policy_region,
     load_policy,
     normalize_policy_locale,
+    system_locale_tag,
 )
 from .models import (
     ArtifactsLimitsPolicy,
@@ -122,4 +123,5 @@ __all__ = [
     "detect_policy_region",
     "load_policy",
     "normalize_policy_locale",
+    "system_locale_tag",
 ]

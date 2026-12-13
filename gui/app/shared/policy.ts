@@ -1,8 +1,15 @@
 /**
- * Strict TypeScript policy schema types and deterministic resolver matching
+ * Strict TypeScript policy schema types and deterministic offline resolver matching
  * policy/schemas/policy.1.schema.json, src/wgsextract_cli/policy/, and
  * daemon/internal/policy/.
  */
+
+import {
+    BUNDLED_POLICY_SOURCES,
+    BUNDLED_POLICY_V1_SCHEMA,
+} from "./generated/policy-bundle.js";
+
+export { BUNDLED_POLICY_SOURCES, BUNDLED_POLICY_V1_SCHEMA };
 
 export const SUPPORTED_POLICY_REGIONS = ["default", "US", "EU", "GB"] as const;
 export type PolicyRegionCode = (typeof SUPPORTED_POLICY_REGIONS)[number];
@@ -19,19 +26,50 @@ export const EU_COUNTRY_CODES: ReadonlySet<string> = new Set([
     "LV", "MT", "NL", "PL", "PT", "RO", "SE", "SI", "SK",
 ]);
 
-const LOCALE_EXACT: Readonly<Record<string, PolicyLocaleCode>> = {
-    en: "en",
-    de: "de",
-    fr: "fr",
-    "pt-br": "pt-BR",
-};
+const LOCALE_EXACT: ReadonlyMap<string, PolicyLocaleCode> = new Map([
+    ["en", "en"],
+    ["de", "de"],
+    ["fr", "fr"],
+    ["pt-br", "pt-BR"],
+]);
 
-const LOCALE_PRIMARY: Readonly<Record<string, PolicyLocaleCode>> = {
-    en: "en",
-    de: "de",
-    fr: "fr",
-    pt: "pt-BR",
-};
+const LOCALE_PRIMARY: ReadonlyMap<string, PolicyLocaleCode> = new Map([
+    ["en", "en"],
+    ["de", "de"],
+    ["fr", "fr"],
+    ["pt", "pt-BR"],
+]);
+
+// Validates well-formed BCP-47 / POSIX locale tags before stripping encoding (.)
+// or modifier (@) suffixes so path syntax like "../../etc/passwd" is rejected fail-closed.
+const VALID_LOCALE_TAG_RE =
+    /^(?:[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{1,8})*|[Cc]|[Pp][Oo][Ss][Ii][Xx])(?:\.[A-Za-z0-9][A-Za-z0-9_-]*)?(?:@[A-Za-z0-9][A-Za-z0-9_-]*)?$/;
+
+const SUPPORTED_SCHEMA_KEYWORDS: ReadonlySet<string> = new Set([
+    "$schema",
+    "$id",
+    "title",
+    "description",
+    "$defs",
+    "$ref",
+    "oneOf",
+    "type",
+    "const",
+    "enum",
+    "required",
+    "properties",
+    "additionalProperties",
+    "minProperties",
+    "items",
+    "minItems",
+    "maxItems",
+    "uniqueItems",
+    "minLength",
+    "pattern",
+    "minimum",
+    "maximum",
+    "exclusiveMinimum",
+]);
 
 export interface ConsentVersions {
     readonly dorado_license: number;
@@ -474,19 +512,27 @@ export interface LocaleBundle {
     readonly strings: Readonly<Record<string, string>>;
 }
 
+export interface PolicyDocumentEnvelope {
+    readonly $schema?: string | undefined;
+    readonly schema_version: 1;
+    readonly kind: string;
+}
+
+export type PolicyDocument<T> = T & PolicyDocumentEnvelope;
+
 export interface PolicyDefaultsBundle {
-    readonly clinical: ClinicalPolicy;
-    readonly licenses: LicensesPolicy;
-    readonly network_links: NetworkLinksPolicy;
-    readonly protection: ProtectionPolicy;
-    readonly privacy_redaction: PrivacyRedactionPolicy;
-    readonly limits: LimitsPolicy;
+    readonly clinical: PolicyDocument<ClinicalPolicy>;
+    readonly licenses: PolicyDocument<LicensesPolicy>;
+    readonly network_links: PolicyDocument<NetworkLinksPolicy>;
+    readonly protection: PolicyDocument<ProtectionPolicy>;
+    readonly privacy_redaction: PolicyDocument<PrivacyRedactionPolicy>;
+    readonly limits: PolicyDocument<LimitsPolicy>;
 }
 
 export interface PolicySources {
     readonly defaults: PolicyDefaultsBundle;
-    readonly regions: Readonly<Record<PolicyRegionCode, RegionOverlay>>;
-    readonly locales: Readonly<Record<PolicyLocaleCode, LocaleBundle>>;
+    readonly regions: Readonly<Record<PolicyRegionCode, PolicyDocument<RegionOverlay>>>;
+    readonly locales: Readonly<Record<PolicyLocaleCode, PolicyDocument<LocaleBundle>>>;
 }
 
 export interface PolicyResolveOptions {
@@ -513,8 +559,70 @@ export interface ResolvedPolicy extends ResolvedPolicyPayload {
     readonly digest: string;
 }
 
-function stripLocaleModifiers(tag: string): string {
-    let clean = tag.trim();
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function getOwn<T>(obj: Readonly<Record<string, T>>, key: string): T | undefined {
+    return Object.hasOwn(obj, key) ? obj[key] : undefined;
+}
+
+function validateLocaleTag(tag: string): string {
+    const trimmed = tag.trim();
+    if (trimmed.length === 0) return "";
+    if (
+        trimmed.includes("/") ||
+        trimmed.includes("\\") ||
+        trimmed.includes("\0") ||
+        trimmed.includes("..") ||
+        !VALID_LOCALE_TAG_RE.test(trimmed)
+    ) {
+        throw new Error(`Malformed locale tag: ${JSON.stringify(tag)}`);
+    }
+    return trimmed;
+}
+
+/**
+ * Read the offline OS / runtime locale tag using consistent priority:
+ * POSIX env (LC_ALL, LC_MESSAGES, LANG) when available, then browser/runtime
+ * navigator.language / Intl locale. Never uses network requests or GeoIP.
+ */
+export function systemLocaleTag(): string {
+    const procEnv = (globalThis as { process?: { env?: Readonly<Record<string, string | undefined>> } })
+        .process?.env;
+    if (procEnv !== undefined) {
+        for (const key of ["LC_ALL", "LC_MESSAGES", "LANG"] as const) {
+            const raw = getOwn(procEnv, key);
+            if (typeof raw === "string" && raw.trim().length > 0) {
+                try {
+                    return validateLocaleTag(raw);
+                } catch {
+                    return "";
+                }
+            }
+        }
+    }
+    const navLang = (globalThis as { navigator?: { language?: unknown } }).navigator?.language;
+    if (typeof navLang === "string" && navLang.trim().length > 0) {
+        try {
+            return validateLocaleTag(navLang);
+        } catch {
+            // Fall through to Intl fallback.
+        }
+    }
+    try {
+        const intlLocale = new Intl.DateTimeFormat().resolvedOptions().locale;
+        if (intlLocale && intlLocale.toLowerCase() !== "und") {
+            return validateLocaleTag(intlLocale);
+        }
+    } catch {
+        // Ignore unavailable Intl environments.
+    }
+    return "";
+}
+
+function stripLocaleModifiers(validTag: string): string {
+    let clean = validTag;
     const atIndex = clean.indexOf("@");
     if (atIndex >= 0) clean = clean.slice(0, atIndex);
     const dotIndex = clean.indexOf(".");
@@ -526,8 +634,8 @@ function isAsciiAlpha(value: string): boolean {
     return /^[A-Za-z]+$/.test(value);
 }
 
-function extractRegionSubtag(localeTag: string): string {
-    const clean = stripLocaleModifiers(localeTag);
+function extractRegionSubtag(validTag: string): string {
+    const clean = stripLocaleModifiers(validTag);
     const upper = clean.toUpperCase();
     if (!clean || upper === "C" || upper === "POSIX") return "";
     const parts = clean.split("-").filter((part) => part.length > 0);
@@ -554,12 +662,14 @@ function mapCountryToRegion(countryCode: string): PolicyRegionCode {
 
 /**
  * Resolve policy region strictly offline from explicit override or OS locale tag.
- * Never performs network requests or GeoIP lookups.
+ * Never performs network requests or GeoIP lookups. Rejects malformed locale tags
+ * and unsupported overrides fail-closed.
  */
 export function detectPolicyRegion(
-    localeTag = "",
+    localeTag?: string,
     policyRegionOverride?: string,
 ): PolicyRegionCode {
+    const validLocale = localeTag === undefined ? systemLocaleTag() : validateLocaleTag(localeTag);
     const trimmed = policyRegionOverride?.trim() ?? "";
     if (trimmed.length > 0) {
         const upper = trimmed.toUpperCase();
@@ -569,18 +679,339 @@ export function detectPolicyRegion(
         if (upper === "EU" || EU_COUNTRY_CODES.has(upper)) return "EU";
         throw new Error(`Unsupported policy_region override: ${trimmed}`);
     }
-    const country = extractRegionSubtag(localeTag);
+    const country = extractRegionSubtag(validLocale);
     return country ? mapCountryToRegion(country) : "default";
 }
 
-/** Normalize a BCP-47 / POSIX locale tag to a supported policy locale. */
-export function normalizePolicyLocale(localeTag = ""): PolicyLocaleCode {
-    const clean = stripLocaleModifiers(localeTag).toLowerCase();
+/**
+ * Validate and normalize a BCP-47 / POSIX locale tag to a supported policy locale.
+ * Rejects malformed tags and path syntax fail-closed; well-formed unsupported tags
+ * fall back to English.
+ */
+export function normalizePolicyLocale(localeTag?: string): PolicyLocaleCode {
+    const validLocale = localeTag === undefined ? systemLocaleTag() : validateLocaleTag(localeTag);
+    const clean = stripLocaleModifiers(validLocale).toLowerCase();
     if (!clean || clean === "c" || clean === "posix") return "en";
-    const exact = LOCALE_EXACT[clean];
+    const exact = LOCALE_EXACT.get(clean);
     if (exact !== undefined) return exact;
     const primary = clean.split("-")[0] ?? "";
-    return LOCALE_PRIMARY[primary] ?? "en";
+    return LOCALE_PRIMARY.get(primary) ?? "en";
+}
+
+const compiledSchemaPatterns = new Map<string, RegExp>();
+let schemaKeywordsChecked = false;
+
+function getCompiledPattern(pattern: string): RegExp {
+    let re = compiledSchemaPatterns.get(pattern);
+    if (re === undefined) {
+        re = new RegExp(pattern);
+        compiledSchemaPatterns.set(pattern, re);
+    }
+    return re;
+}
+
+function checkSchemaKeywords(node: Record<string, unknown>): void {
+    for (const key of Object.keys(node)) {
+        if (!SUPPORTED_SCHEMA_KEYWORDS.has(key)) {
+            throw new Error(`Unsupported policy schema keyword: ${key}`);
+        }
+    }
+    const defs = getOwn(node, "$defs");
+    if (isPlainRecord(defs)) {
+        for (const sub of Object.values(defs)) {
+            if (isPlainRecord(sub)) checkSchemaKeywords(sub);
+        }
+    }
+    const oneOf = getOwn(node, "oneOf");
+    if (Array.isArray(oneOf)) {
+        for (const sub of oneOf) {
+            if (isPlainRecord(sub)) checkSchemaKeywords(sub);
+        }
+    }
+    const props = getOwn(node, "properties");
+    if (isPlainRecord(props)) {
+        for (const sub of Object.values(props)) {
+            if (isPlainRecord(sub)) checkSchemaKeywords(sub);
+        }
+    }
+    const addl = getOwn(node, "additionalProperties");
+    if (isPlainRecord(addl)) checkSchemaKeywords(addl);
+    const items = getOwn(node, "items");
+    if (isPlainRecord(items)) checkSchemaKeywords(items);
+}
+
+function jsonTypeOf(value: unknown): string {
+    if (value === null) return "null";
+    if (Array.isArray(value)) return "array";
+    switch (typeof value) {
+        case "boolean":
+            return "boolean";
+        case "string":
+            return "string";
+        case "number":
+            if (!Number.isFinite(value)) {
+                throw new Error(`Non-finite number ${String(value)} is not permitted`);
+            }
+            return Number.isInteger(value) ? "integer" : "number";
+        case "object":
+            return "object";
+        default:
+            throw new Error(`Unsupported JSON value type ${typeof value}`);
+    }
+}
+
+function jsonEqual(a: unknown, b: unknown): boolean {
+    if (typeof a === "boolean" || typeof b === "boolean") {
+        return a === b;
+    }
+    if (typeof a === "number" && typeof b === "number") {
+        return a === b;
+    }
+    if (a === null || b === null || typeof a !== typeof b) {
+        return a === b;
+    }
+    if (Array.isArray(a) || Array.isArray(b)) {
+        if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+        return a.every((item, idx) => jsonEqual(item, b[idx]));
+    }
+    if (isPlainRecord(a) && isPlainRecord(b)) {
+        const keysA = Object.keys(a);
+        const keysB = Object.keys(b);
+        if (keysA.length !== keysB.length) return false;
+        return keysA.every((key) => Object.hasOwn(b, key) && jsonEqual(a[key], b[key]));
+    }
+    return a === b;
+}
+
+function resolveSchemaRef(root: Record<string, unknown>, ref: string): Record<string, unknown> {
+    const prefix = "#/$defs/";
+    if (!ref.startsWith(prefix)) {
+        throw new Error(`Unsupported schema $ref ${ref}`);
+    }
+    const name = ref.slice(prefix.length);
+    const defs = getOwn(root, "$defs");
+    if (!isPlainRecord(defs)) {
+        throw new Error(`Missing schema $defs for ${ref}`);
+    }
+    const target = getOwn(defs, name);
+    if (!isPlainRecord(target)) {
+        throw new Error(`Missing schema definition ${name}`);
+    }
+    return target;
+}
+
+function validateSchemaNode(
+    root: Record<string, unknown>,
+    node: Record<string, unknown>,
+    value: unknown,
+    path: string,
+): void {
+    const ref = getOwn(node, "$ref");
+    if (typeof ref === "string") {
+        validateSchemaNode(root, resolveSchemaRef(root, ref), value, path);
+    }
+
+    const actualType = jsonTypeOf(value);
+
+    const declaredType = getOwn(node, "type");
+    if (declaredType !== undefined) {
+        const allowed = typeof declaredType === "string"
+            ? [declaredType]
+            : (declaredType as readonly string[]);
+        const matched =
+            allowed.includes(actualType) || (actualType === "integer" && allowed.includes("number"));
+        if (!matched) {
+            throw new Error(`${path}: expected type ${JSON.stringify(allowed)}, got ${actualType}`);
+        }
+    }
+
+    if (Object.hasOwn(node, "const")) {
+        const expected = getOwn(node, "const");
+        if (!jsonEqual(value, expected)) {
+            throw new Error(`${path}: expected const ${JSON.stringify(expected)}, got ${JSON.stringify(value)}`);
+        }
+    }
+
+    const enumValues = getOwn(node, "enum");
+    if (Array.isArray(enumValues)) {
+        if (!enumValues.some((candidate) => jsonEqual(value, candidate))) {
+            throw new Error(`${path}: value ${JSON.stringify(value)} is not in allowed enum`);
+        }
+    }
+
+    if (actualType === "string") {
+        const text = value as string;
+        const minLength = getOwn(node, "minLength");
+        if (typeof minLength === "number" && Array.from(text).length < minLength) {
+            throw new Error(`${path}: string length is below minimum ${minLength}`);
+        }
+        const pattern = getOwn(node, "pattern");
+        if (typeof pattern === "string" && !getCompiledPattern(pattern).test(text)) {
+            throw new Error(`${path}: string ${JSON.stringify(text)} does not match ${pattern}`);
+        }
+    } else if (actualType === "integer" || actualType === "number") {
+        const num = value as number;
+        const minimum = getOwn(node, "minimum");
+        if (typeof minimum === "number" && num < minimum) {
+            throw new Error(`${path}: value ${num} is below minimum ${minimum}`);
+        }
+        const maximum = getOwn(node, "maximum");
+        if (typeof maximum === "number" && num > maximum) {
+            throw new Error(`${path}: value ${num} exceeds maximum ${maximum}`);
+        }
+        const exclusiveMin = getOwn(node, "exclusiveMinimum");
+        if (typeof exclusiveMin === "number" && num <= exclusiveMin) {
+            throw new Error(`${path}: value ${num} must be > ${exclusiveMin}`);
+        }
+    } else if (actualType === "array") {
+        const arr = value as readonly unknown[];
+        const minItems = getOwn(node, "minItems");
+        if (typeof minItems === "number" && arr.length < minItems) {
+            throw new Error(`${path}: array length ${arr.length} is below minItems ${minItems}`);
+        }
+        const maxItems = getOwn(node, "maxItems");
+        if (typeof maxItems === "number" && arr.length > maxItems) {
+            throw new Error(`${path}: array length ${arr.length} exceeds maxItems ${maxItems}`);
+        }
+        if (getOwn(node, "uniqueItems") === true) {
+            for (let i = 0; i < arr.length; i += 1) {
+                for (let j = 0; j < i; j += 1) {
+                    if (jsonEqual(arr[j], arr[i])) {
+                        throw new Error(`${path}[${i}]: duplicate array item ${JSON.stringify(arr[i])}`);
+                    }
+                }
+            }
+        }
+        const itemSchema = getOwn(node, "items");
+        if (isPlainRecord(itemSchema)) {
+            for (let i = 0; i < arr.length; i += 1) {
+                validateSchemaNode(root, itemSchema, arr[i], `${path}[${i}]`);
+            }
+        }
+    } else if (actualType === "object") {
+        const obj = value as Record<string, unknown>;
+        const keys = Object.keys(obj).sort();
+        const minProps = getOwn(node, "minProperties");
+        if (typeof minProps === "number" && keys.length < minProps) {
+            throw new Error(`${path}: object has ${keys.length} properties, below minProperties ${minProps}`);
+        }
+        const required = getOwn(node, "required");
+        if (Array.isArray(required)) {
+            for (const reqKey of required as readonly string[]) {
+                if (!Object.hasOwn(obj, reqKey)) {
+                    throw new Error(`${path}: missing required property ${JSON.stringify(reqKey)}`);
+                }
+            }
+        }
+        const propsRaw = getOwn(node, "properties");
+        const props = isPlainRecord(propsRaw) ? propsRaw : {};
+        const addl = Object.hasOwn(node, "additionalProperties") ? node.additionalProperties : true;
+        for (const key of keys) {
+            const val = obj[key];
+            const propPath = `${path}.${key}`;
+            const propSchema = getOwn(props, key);
+            if (isPlainRecord(propSchema)) {
+                validateSchemaNode(root, propSchema, val, propPath);
+            } else if (addl === false) {
+                throw new Error(`${path}: unknown property ${JSON.stringify(key)}`);
+            } else if (isPlainRecord(addl)) {
+                validateSchemaNode(root, addl, val, propPath);
+            }
+        }
+    }
+
+    const oneOf = getOwn(node, "oneOf");
+    if (Array.isArray(oneOf)) {
+        let matches = 0;
+        let firstError: Error | null = null;
+        let matchedKindError: Error | null = null;
+        const docKind = isPlainRecord(value) ? getOwn(value, "kind") : undefined;
+        for (const branchRaw of oneOf) {
+            if (!isPlainRecord(branchRaw)) continue;
+            try {
+                validateSchemaNode(root, branchRaw, value, path);
+                matches += 1;
+            } catch (err) {
+                const errObj = err instanceof Error ? err : new Error(String(err));
+                if (firstError === null) firstError = errObj;
+                if (docKind !== undefined && matchedKindError === null) {
+                    const branchRef = getOwn(branchRaw, "$ref");
+                    const target = typeof branchRef === "string"
+                        ? resolveSchemaRef(root, branchRef)
+                        : branchRaw;
+                    const targetProps = getOwn(target, "properties");
+                    if (isPlainRecord(targetProps)) {
+                        const kindProp = getOwn(targetProps, "kind");
+                        if (isPlainRecord(kindProp) && jsonEqual(docKind, getOwn(kindProp, "const"))) {
+                            matchedKindError = errObj;
+                        }
+                    }
+                }
+            }
+        }
+        if (matches !== 1) {
+            if (matches === 0) {
+                if (matchedKindError !== null) throw matchedKindError;
+                if (firstError !== null) throw firstError;
+            }
+            throw new Error(`${path}: document matched ${matches} oneOf branches (expected 1)`);
+        }
+    }
+}
+
+function validatePolicyDocument<T>(
+    doc: unknown,
+    expectedKind: string,
+    sourceLabel: string,
+): T {
+    if (!schemaKeywordsChecked) {
+        checkSchemaKeywords(BUNDLED_POLICY_V1_SCHEMA as Record<string, unknown>);
+        schemaKeywordsChecked = true;
+    }
+    if (!isPlainRecord(doc)) {
+        throw new Error(`${sourceLabel}: policy document must be a JSON object`);
+    }
+    try {
+        validateSchemaNode(
+            BUNDLED_POLICY_V1_SCHEMA as Record<string, unknown>,
+            BUNDLED_POLICY_V1_SCHEMA as Record<string, unknown>,
+            doc,
+            "$",
+        );
+    } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        throw new Error(`${sourceLabel}: ${message}`);
+    }
+    if (getOwn(doc, "schema_version") !== 1) {
+        throw new Error(`${sourceLabel}: unsupported schema_version ${String(getOwn(doc, "schema_version"))}`);
+    }
+    if (getOwn(doc, "kind") !== expectedKind) {
+        throw new Error(`${sourceLabel}: expected kind ${JSON.stringify(expectedKind)}, got ${JSON.stringify(getOwn(doc, "kind"))}`);
+    }
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(doc)) {
+        if (key === "$schema" || key === "schema_version" || key === "kind") continue;
+        out[key] = doc[key];
+    }
+    return out as T;
+}
+
+function normalizeRegionOverlay(rawRegion: RegionOverlay): RegionOverlay {
+    const rawFloor = rawRegion.cohort_disclosure_floor;
+    const normalizedFloor: CohortDisclosureFloor | null = rawFloor === null
+        ? null
+        : {
+            min_allele_count: rawFloor.min_allele_count ?? null,
+            min_carriers: rawFloor.min_carriers ?? null,
+            min_relatedness: rawFloor.min_relatedness ?? null,
+            min_samples: rawFloor.min_samples ?? null,
+        };
+    return {
+        clinical_lab_accreditation: rawRegion.clinical_lab_accreditation,
+        clinical_lab_example: rawRegion.clinical_lab_example,
+        cohort_disclosure_floor: normalizedFloor,
+        region_code: rawRegion.region_code,
+    };
 }
 
 function applyRegionFloor(
@@ -602,13 +1033,31 @@ function applyRegionFloor(
     };
 }
 
-function stripDocumentEnvelope<T extends object>(doc: T): T {
-    const out: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(doc)) {
-        if (key === "$schema" || key === "schema_version" || key === "kind") continue;
-        out[key] = value;
+function validateAllTextReferences(
+    clinical: ClinicalPolicy,
+    licenses: LicensesPolicy,
+    networkLinks: NetworkLinksPolicy,
+    privacyRedaction: PrivacyRedactionPolicy,
+    protection: ProtectionPolicy,
+    resolvedTexts: Readonly<Record<string, string>>,
+): void {
+    const refs: ReadonlyArray<readonly [string, string]> = [
+        ["clinical.health_gate.acknowledge_text_key", clinical.health_gate.acknowledge_text_key],
+        ["clinical.health_gate.body_text_key", clinical.health_gate.body_text_key],
+        ["clinical.health_gate.once_text_key", clinical.health_gate.once_text_key],
+        ["clinical.health_gate.title_text_key", clinical.health_gate.title_text_key],
+        ["clinical.lab_example_suffix", "clinical.lab_example_suffix"],
+        ["licenses.readiness_terms_notice_key", licenses.readiness_terms_notice_key],
+        ["network_links.external_tools.hirisplex_disclosure_key", networkLinks.external_tools.hirisplex_disclosure_key],
+        ["privacy_redaction.remote_session.suppressed_text_key", privacyRedaction.remote_session.suppressed_text_key],
+        ["protection.cohort_disclosure.beacon_warning_key", protection.cohort_disclosure.beacon_warning_key],
+        ["protection.destructive.lab_file_protected_text_key", protection.destructive.lab_file_protected_text_key],
+    ];
+    for (const [owner, key] of refs) {
+        if (!Object.hasOwn(resolvedTexts, key)) {
+            throw new Error(`${owner} references missing locale key ${key}`);
+        }
     }
-    return out as T;
 }
 
 /** Resolve policy deterministically using defaults -> regions -> locales. */
@@ -616,24 +1065,83 @@ export function resolvePolicy(
     sources: PolicySources,
     options: PolicyResolveOptions = {},
 ): ResolvedPolicyPayload {
-    const osLocale = options.osLocale ?? "";
+    if (!isPlainRecord(sources) || !isPlainRecord(sources.defaults) || !isPlainRecord(sources.regions) || !isPlainRecord(sources.locales)) {
+        throw new Error("PolicySources must provide defaults, regions, and locales objects");
+    }
+    const osLocale = options.osLocale === undefined ? systemLocaleTag() : validateLocaleTag(options.osLocale);
     const regionCode = detectPolicyRegion(osLocale, options.policyRegion);
-    const localeCode = normalizePolicyLocale(options.locale ?? osLocale);
+    const localeCode = normalizePolicyLocale(options.locale === undefined ? osLocale : options.locale);
 
-    const clinical = stripDocumentEnvelope(sources.defaults.clinical);
-    const licenses = stripDocumentEnvelope(sources.defaults.licenses);
-    const networkLinks = stripDocumentEnvelope(sources.defaults.network_links);
-    const privacyRedaction = stripDocumentEnvelope(sources.defaults.privacy_redaction);
-    const limits = stripDocumentEnvelope(sources.defaults.limits);
-    const region = stripDocumentEnvelope(sources.regions[regionCode]);
+    const clinical = validatePolicyDocument<ClinicalPolicy>(
+        getOwn(sources.defaults as unknown as Record<string, unknown>, "clinical"),
+        "clinical",
+        "defaults/clinical.json",
+    );
+    const licenses = validatePolicyDocument<LicensesPolicy>(
+        getOwn(sources.defaults as unknown as Record<string, unknown>, "licenses"),
+        "licenses",
+        "defaults/licenses.json",
+    );
+    const networkLinks = validatePolicyDocument<NetworkLinksPolicy>(
+        getOwn(sources.defaults as unknown as Record<string, unknown>, "network_links"),
+        "network_links",
+        "defaults/network_links.json",
+    );
+    const baseProtection = validatePolicyDocument<ProtectionPolicy>(
+        getOwn(sources.defaults as unknown as Record<string, unknown>, "protection"),
+        "protection",
+        "defaults/protection.json",
+    );
+    const privacyRedaction = validatePolicyDocument<PrivacyRedactionPolicy>(
+        getOwn(sources.defaults as unknown as Record<string, unknown>, "privacy_redaction"),
+        "privacy_redaction",
+        "defaults/privacy_redaction.json",
+    );
+    const limits = validatePolicyDocument<LimitsPolicy>(
+        getOwn(sources.defaults as unknown as Record<string, unknown>, "limits"),
+        "limits",
+        "defaults/limits.json",
+    );
 
-    const baseLocale = stripDocumentEnvelope(sources.locales.en);
-    const mergedStrings: Record<string, string> = { ...baseLocale.strings };
-    if (localeCode !== "en") {
-        const targetLocale = stripDocumentEnvelope(sources.locales[localeCode]);
-        Object.assign(mergedStrings, targetLocale.strings);
+    const rawRegionDoc = getOwn(sources.regions as unknown as Record<string, unknown>, regionCode);
+    const region = normalizeRegionOverlay(
+        validatePolicyDocument<RegionOverlay>(rawRegionDoc, "region", `regions/${regionCode}.json`),
+    );
+    if (region.region_code !== regionCode) {
+        throw new Error(`regions/${regionCode}.json: region_code ${JSON.stringify(region.region_code)} does not match ${JSON.stringify(regionCode)}`);
     }
 
+    const baseLocale = validatePolicyDocument<LocaleBundle>(
+        getOwn(sources.locales as unknown as Record<string, unknown>, "en"),
+        "locale",
+        "locales/en.json",
+    );
+    if (baseLocale.locale !== "en") {
+        throw new Error(`locales/en.json: locale ${JSON.stringify(baseLocale.locale)} does not match "en"`);
+    }
+    const mergedStrings: Record<string, string> = Object.create(null) as Record<string, string>;
+    for (const key of Object.keys(baseLocale.strings)) {
+        const value = getOwn(baseLocale.strings, key);
+        if (value !== undefined) mergedStrings[key] = value;
+    }
+    if (localeCode !== "en") {
+        const targetLocale = validatePolicyDocument<LocaleBundle>(
+            getOwn(sources.locales as unknown as Record<string, unknown>, localeCode),
+            "locale",
+            `locales/${localeCode}.json`,
+        );
+        if (targetLocale.locale !== localeCode) {
+            throw new Error(`locales/${localeCode}.json: locale ${JSON.stringify(targetLocale.locale)} does not match ${JSON.stringify(localeCode)}`);
+        }
+        for (const key of Object.keys(targetLocale.strings)) {
+            const value = getOwn(targetLocale.strings, key);
+            if (value !== undefined) mergedStrings[key] = value;
+        }
+    }
+
+    if (!Object.hasOwn(mergedStrings, "clinical.lab_example_suffix")) {
+        throw new Error("clinical.lab_example_suffix references missing locale key clinical.lab_example_suffix");
+    }
     const suffixTemplate = mergedStrings["clinical.lab_example_suffix"] ?? "";
     const clinicalLabSuffix = region.clinical_lab_example
         ? suffixTemplate.replaceAll("{example}", region.clinical_lab_example)
@@ -649,16 +1157,24 @@ export function resolvePolicy(
 
     const resolvedDisclaimers: Record<string, string> = {};
     for (const discId of Object.keys(clinical.disclaimers).sort()) {
-        const rule = clinical.disclaimers[discId];
+        const rule = getOwn(clinical.disclaimers, discId);
         if (rule === undefined) continue;
-        const text = resolvedTexts[rule.text_key];
+        const text = getOwn(resolvedTexts, rule.text_key);
         if (text === undefined) {
             throw new Error(`Disclaimer ${discId} references missing locale key ${rule.text_key}`);
         }
         resolvedDisclaimers[discId] = text;
     }
 
-    const protection = applyRegionFloor(stripDocumentEnvelope(sources.defaults.protection), region);
+    const protection = applyRegionFloor(baseProtection, region);
+    validateAllTextReferences(
+        clinical,
+        licenses,
+        networkLinks,
+        privacyRedaction,
+        protection,
+        resolvedTexts,
+    );
 
     return {
         clinical,
@@ -675,14 +1191,27 @@ export function resolvePolicy(
     };
 }
 
+/** Resolve the bundled canonical policy offline without caller-supplied sources. */
+export function resolveDefaultPolicy(
+    options: PolicyResolveOptions = {},
+): ResolvedPolicyPayload {
+    return resolvePolicy(BUNDLED_POLICY_SOURCES, options);
+}
+
 function canonicalizeValue(value: unknown): unknown {
+    if (typeof value === "number") {
+        if (!Number.isFinite(value)) {
+            throw new Error(`Non-finite number ${String(value)} cannot be canonicalized`);
+        }
+        return Object.is(value, -0) ? 0 : value;
+    }
     if (Array.isArray(value)) {
         return value.map((item) => canonicalizeValue(item));
     }
     if (value !== null && typeof value === "object") {
         const record = value as Record<string, unknown>;
         const sorted: Record<string, unknown> = {};
-        for (const key of Object.keys(record).sort()) {
+        for (const key of Object.keys(record).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
             sorted[key] = canonicalizeValue(record[key]);
         }
         return sorted;
@@ -690,7 +1219,7 @@ function canonicalizeValue(value: unknown): unknown {
     return value;
 }
 
-/** Serialize a resolved policy payload (excluding digest) to canonical UTF-8 JSON. */
+/** Serialize a resolved policy payload (excluding digest) to RFC 8785 canonical UTF-8 JSON. */
 export function canonicalPolicyJson(policy: ResolvedPolicyPayload): string {
     const payload: ResolvedPolicyPayload = {
         clinical: policy.clinical,
@@ -723,4 +1252,11 @@ export async function resolvePolicyWithDigest(
     const payload = resolvePolicy(sources, options);
     const digest = await computePolicyDigest(payload);
     return { ...payload, digest };
+}
+
+/** Resolve the bundled canonical policy offline and attach its SHA-256 digest. */
+export async function resolveDefaultPolicyWithDigest(
+    options: PolicyResolveOptions = {},
+): Promise<ResolvedPolicy> {
+    return resolvePolicyWithDigest(BUNDLED_POLICY_SOURCES, options);
 }

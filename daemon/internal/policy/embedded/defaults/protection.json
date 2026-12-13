@@ -1,0 +1,58 @@
+{
+  "$schema": "../schemas/policy.1.schema.json",
+  "schema_version": 1,
+  "kind": "protection",
+  "cohort_disclosure": {
+    "beacon_refuse_below_minimums": true,
+    "beacon_warning_key": "protection.beacon_sensitive_warning",
+    "min_allele_count": 10,
+    "min_carriers": 10,
+    "min_relatedness": 0.09,
+    "min_samples": 21
+  },
+  "destructive": {
+    "conversion_required_code": "conversion_required",
+    "conversion_required_status": "equivalent",
+    "conversion_requires_confirmed": true,
+    "conversion_requires_idle_server": true,
+    "default_allow_destructive": false,
+    "default_allow_reference_removal": false,
+    "default_allow_removals": false,
+    "deletable_origin": "generated",
+    "destructive_disabled_code": "destructive",
+    "forbid_destructive_one_click_rerun": true,
+    "lab_file_protected_code": "lab_file_protected",
+    "lab_file_protected_text_key": "protection.lab_file_protected"
+  },
+  "filesystem": {
+    "refuse_symlink_escape": true,
+    "refuse_unc_network_paths": true
+  },
+  "online_only": {
+    "default_allow_online_only": false,
+    "reference_unconfirmed_code": "reference_unconfirmed",
+    "refusal_code": "file_online_only",
+    "refusal_http_status": 409,
+    "require_sha256_digest_binding": true
+  },
+  "y_dna_sex_gate": {
+    "block_code": "no_y_chromosome",
+    "block_unless_forced_commands": [
+      "lineage y",
+      "lineage y-private",
+      "lineage y-str"
+    ],
+    "block_unless_forced_operations": [
+      "lineage/y",
+      "lineage/y-private",
+      "lineage/y-str"
+    ],
+    "blocking_confidences": ["declared", "high", "medium"],
+    "extract_female_warning_code": "sample_female",
+    "extract_skipped_warning_code": "sex_check_skipped",
+    "forced_warning_code": "y_sex_forced",
+    "unknown_warning_code": "y_sex_unknown",
+    "warn_only_commands": ["extract"],
+    "warn_only_targets": ["y", "ymt"]
+  }
+}

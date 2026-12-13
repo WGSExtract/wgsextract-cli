@@ -1,0 +1,31 @@
+{
+  "$schema": "../schemas/policy.1.schema.json",
+  "schema_version": 1,
+  "kind": "locale",
+  "locale": "fr",
+  "strings": {
+    "clinical.acmg_disclaimer": "Usage de recherche uniquement ; pas un diagnostic. Ces classes ACMG/AMP sont calculées automatiquement par fastVEP à partir de bases publiques, sans les preuves cliniques, familiales et fonctionnelles (PS3/BS3, PS4, PP1, PP4) nécessaires à une classification, et un VUS peut signifier que rien n'a été vérifié. N'agissez pas sans un professionnel de la génétique clinique.",
+    "clinical.admixture_populations": "Il s'agit de parts de populations de référence (HGDP et 1000 Genomes), et non d'une origine ethnique.",
+    "clinical.confidence_disclaimer": "Les niveaux de confiance décrivent le support technique de chaque appel dans ce séquençage, pas si un variant provoque une maladie. Traitez tout résultat comme un résultat de recherche : confirmez-le auprès d'un laboratoire clinique accrédité{clinical_lab_suffix} avant d'agir.",
+    "clinical.health_gate_acknowledge": "Je comprends, afficher les tâches de santé",
+    "clinical.health_gate_body": "Ces tâches recherchent des résultats liés à la santé et la façon dont les gènes peuvent influencer les médicaments. Les résultats peuvent être inexacts ou incomplets, et certains peuvent être perturbants. Consultez un médecin ou un conseiller en génétique avant d'agir.",
+    "clinical.health_gate_once": "Vous n'avez besoin de confirmer cela qu'une seule fois.",
+    "clinical.health_gate_title": "Les tâches de santé sont destinées à la recherche, pas au diagnostic",
+    "clinical.lab_example_suffix": " (p. ex. un test {example} sur un nouvel échantillon)",
+    "clinical.medication_not_prescription": "Pas une ordonnance ; à revoir avec un clinicien.",
+    "clinical.medication_review_disclaimer": "Recommandations CPIC pour les médicaments indiqués, rapprochées des appels pharmacogénomiques de ce séquençage, à discuter avec un prescripteur ou un pharmacien. Il ne s'agit ni d'une ordonnance ni d'un avis médical : ne commencez, n'arrêtez et ne modifiez jamais un médicament sans avis professionnel. Seuls les effets décrits par CPIC sont appliqués ; d'autres interactions et facteurs de santé ne sont pas évalués. Les guides CPIC aident les cliniciens et sont mis à jour régulièrement.",
+    "clinical.mitochondrial_advisory": "À titre éducatif, à revoir avec un clinicien ; pas une instruction de prescription. Confirmez tout variant détecté dans un laboratoire clinique accrédité{clinical_lab_suffix} avant d'agir. Les taux d'hétéroplasmie sont mesurés dans l'échantillon séquencé (généralement du sang) et peuvent différer dans d'autres tissus et au fil du temps. 'Non détecté' exclut uniquement une hétéroplasmie d'au moins 10 % ; 'non évalué' signifie inconnu, pas un résultat négatif.",
+    "clinical.mitochondrial_aminoglycoside": "CPIC ne connaît aucun niveau d'hétéroplasmie où les aminosides sont sûrs et traite un variant MT-RNR1 à risque accru détecté à tout niveau comme homoplasmique. Informez un clinicien avant d'envisager des antibiotiques aminosides.",
+    "clinical.mitochondrial_disease": "Le fait qu'un variant pathogène de l'ADNmt cause une maladie et sa manifestation dépendent du niveau d'hétéroplasmie et du tissu ; le niveau sanguin ne correspond pas nécessairement aux tissus atteints.",
+    "clinical.panel_disclaimer": "Usage de recherche uniquement ; pas un diagnostic. Un panel de recherche contient les gènes, sites et combinaisons d'allèles choisis par son auteur ; un variant retenu passe seulement les filtres du panel et rien n'indique ici qu'il cause ou prédit une maladie. N'agissez pas sur des résultats de panel sans un professionnel de la génétique clinique.",
+    "clinical.pgs_disclaimer": "Usage de recherche uniquement ; pas un diagnostic. Un score polygénique n'est pas un risque absolu de maladie et ne doit pas guider un traitement ni un dépistage.",
+    "clinical.report_not_diagnosis": "Résultat technique, pas un diagnostic.",
+    "clinical.report_research_only": "Usage de recherche uniquement ; pas un diagnostic.",
+    "clinical.target_cnv_screening": "Le nombre de copies ciblé est un dépistage basé sur la profondeur, pas un diagnostic.",
+    "licenses.readiness_terms_notice": "Enregistrer ou signer un composant n'accorde aucun droit de redistribution.",
+    "network.hirisplex_disclosure": "Ce fichier CSV est destiné au calculateur tiers HIrisPlex-S d'Erasmus MC. WGS Extract n'effectue aucune prédiction et n'envoie rien. Si vous téléversez ce CSV, vous transmettez ces génotypes à Erasmus MC.",
+    "privacy.remote_access_suppressed": "L'accès à distance est en pause jusqu'à sa réactivation dans les Paramètres sur l'ordinateur exécutant WGS Extract.",
+    "protection.beacon_sensitive_warning": "Les agrégats Beacon sont sensibles ; atteindre les seuils minimaux ne les rend ni anonymes ni autorisés au partage.",
+    "protection.lab_file_protected": "Les fichiers de laboratoire et d'origine ne sont jamais supprimés."
+  }
+}

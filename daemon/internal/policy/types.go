@@ -41,7 +41,7 @@ const (
 
 // NOTE: Every struct below declares its fields in strict alphabetical order of
 // its json tags so encoding/json emits canonical key-sorted JSON with zero
-// map[string]any conversions.
+// untyped map conversions.
 
 // ConsentVersions holds the integer consent version for each versioned gate.
 type ConsentVersions struct {

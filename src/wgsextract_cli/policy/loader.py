@@ -5,6 +5,9 @@ from __future__ import annotations
 import hashlib
 import json
 import locale as _locale
+import math
+import os
+import re
 from collections.abc import Mapping
 from dataclasses import fields, is_dataclass, replace
 from importlib import resources
@@ -63,6 +66,7 @@ from .models import (
     ViewerLimitsPolicy,
     YDnaSexGatePolicy,
 )
+from .schema import load_strict_json_object, validate_policy_document
 
 SUPPORTED_REGIONS: tuple[PolicyRegionCode, ...] = ("default", "US", "EU", "GB")
 SUPPORTED_LOCALES: tuple[PolicyLocaleCode, ...] = ("en", "de", "fr", "pt-BR")
@@ -120,14 +124,58 @@ _LOCALE_PRIMARY: Mapping[str, PolicyLocaleCode] = MappingProxyType(
 _NETWORK_MODES: frozenset[str] = frozenset({"off", "low", "full"})
 _DESKTOP_CONSENTS: frozenset[str] = frozenset({"pending", "accepted", "deferred"})
 
+# Validates well-formed BCP-47 / POSIX locale tags before stripping encoding (.)
+# or modifier (@) suffixes so path syntax like "../../etc/passwd" is rejected fail-closed.
+_VALID_LOCALE_TAG_RE = re.compile(
+    r"^(?:[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{1,8})*|[Cc]|[Pp][Oo][Ss][Ii][Xx])"
+    r"(?:\.[A-Za-z0-9][A-Za-z0-9_-]*)?"
+    r"(?:@[A-Za-z0-9][A-Za-z0-9_-]*)?$"
+)
 
-def _system_locale_tag() -> str:
-    tag = _locale.getlocale()[0]
-    return tag or ""
+
+def _validate_locale_tag(tag: str) -> str:
+    trimmed = tag.strip()
+    if not trimmed:
+        return ""
+    if (
+        "/" in trimmed
+        or "\\" in trimmed
+        or "\x00" in trimmed
+        or ".." in trimmed
+        or _VALID_LOCALE_TAG_RE.fullmatch(trimmed) is None
+    ):
+        raise ValueError(f"Malformed locale tag {tag!r}")
+    return trimmed
 
 
-def _strip_locale_modifiers(tag: str) -> str:
-    clean = tag.strip()
+def system_locale_tag() -> str:
+    """Read the offline OS locale tag using consistent POSIX env priority.
+
+    Checks LC_ALL, LC_MESSAGES, LANG (matching Go and Node TS), then falls back
+    to the active Python locale. Unrecognized non-BCP-47 implicit host values
+    degrade safely to "" (default/en); never uses network or GeoIP.
+    """
+    for raw in (
+        os.environ.get("LC_ALL"),
+        os.environ.get("LC_MESSAGES"),
+        os.environ.get("LANG"),
+    ):
+        if raw and raw.strip():
+            try:
+                return _validate_locale_tag(raw)
+            except ValueError:
+                return ""
+    active = _locale.getlocale()[0]
+    if active and active.strip():
+        try:
+            return _validate_locale_tag(active)
+        except ValueError:
+            return ""
+    return ""
+
+
+def _strip_locale_modifiers(valid_tag: str) -> str:
+    clean = valid_tag
     if "@" in clean:
         clean = clean.split("@", 1)[0]
     if "." in clean:
@@ -135,17 +183,22 @@ def _strip_locale_modifiers(tag: str) -> str:
     return clean.replace("_", "-").strip("-")
 
 
-def _extract_region_subtag(locale_tag: str) -> str:
-    clean = _strip_locale_modifiers(locale_tag)
+def _extract_region_subtag(valid_tag: str) -> str:
+    clean = _strip_locale_modifiers(valid_tag)
     if not clean or clean.upper() in {"C", "POSIX"}:
         return ""
     parts = [part for part in clean.split("-") if part]
     if len(parts) < 2:
         return ""
     idx = 1
-    if len(parts[idx]) == 4 and parts[idx].isalpha():
+    if len(parts[idx]) == 4 and parts[idx].isascii() and parts[idx].isalpha():
         idx += 1
-    if idx < len(parts) and len(parts[idx]) == 2 and parts[idx].isalpha():
+    if (
+        idx < len(parts)
+        and len(parts[idx]) == 2
+        and parts[idx].isascii()
+        and parts[idx].isalpha()
+    ):
         return parts[idx].upper()
     return ""
 
@@ -168,8 +221,12 @@ def detect_policy_region(
 ) -> PolicyRegionCode:
     """Resolve the policy region strictly offline from override or OS locale tag.
 
-    Never uses network calls or GeoIP.
+    Never uses network calls or GeoIP. Rejects malformed locale tags and
+    unsupported policy_region overrides fail-closed.
     """
+    valid_locale = (
+        system_locale_tag() if locale_tag is None else _validate_locale_tag(locale_tag)
+    )
     if policy_region is not None and policy_region.strip():
         raw = policy_region.strip()
         upper = raw.upper()
@@ -185,15 +242,20 @@ def detect_policy_region(
             f"Unsupported policy_region override {raw!r}; expected one of "
             f"{', '.join(SUPPORTED_REGIONS)} or an ISO-3166 EU member state code."
         )
-    source = _system_locale_tag() if locale_tag is None else locale_tag
-    country = _extract_region_subtag(source)
+    country = _extract_region_subtag(valid_locale)
     return _map_country_to_region(country) if country else "default"
 
 
 def normalize_policy_locale(locale_tag: str | None = None) -> PolicyLocaleCode:
-    """Normalize a BCP-47 / POSIX locale tag to a supported policy locale."""
-    source = _system_locale_tag() if locale_tag is None else locale_tag
-    clean = _strip_locale_modifiers(source).lower()
+    """Validate and normalize a BCP-47 / POSIX locale tag to a supported policy locale.
+
+    Malformed tags and path syntax are rejected fail-closed; well-formed
+    unsupported tags fall back to English.
+    """
+    valid_locale = (
+        system_locale_tag() if locale_tag is None else _validate_locale_tag(locale_tag)
+    )
+    clean = _strip_locale_modifiers(valid_locale).lower()
     if not clean or clean in {"c", "posix"}:
         return "en"
     if exact := _LOCALE_EXACT.get(clean):
@@ -218,19 +280,21 @@ def default_policy_root() -> Path:
     )
 
 
+def _bundled_schema_path() -> Path:
+    schema_path = default_policy_root() / "schemas" / "policy.1.schema.json"
+    if not schema_path.is_file():
+        raise FileNotFoundError(f"Bundled policy schema not found at {schema_path}")
+    return schema_path
+
+
 def _read_json_object(path: Path, expected_kind: str) -> Mapping[str, object]:
-    raw: object = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(raw, dict):
-        raise ValueError(f"{path}: policy document must be a JSON object")
-    if raw.get("schema_version") != 1:
-        raise ValueError(
-            f"{path}: unsupported schema_version {raw.get('schema_version')!r}"
-        )
-    if raw.get("kind") != expected_kind:
-        raise ValueError(
-            f"{path}: expected kind {expected_kind!r}, got {raw.get('kind')!r}"
-        )
-    return cast(Mapping[str, object], raw)
+    raw = load_strict_json_object(path)
+    return validate_policy_document(
+        raw,
+        schema_path=_bundled_schema_path(),
+        expected_kind=expected_kind,
+        source_label=str(path),
+    )
 
 
 def _req_obj(obj: Mapping[str, object], key: str) -> Mapping[str, object]:
@@ -870,51 +934,133 @@ def _apply_region_floor(
     return replace(protection, cohort_disclosure=updated)
 
 
-def _to_json_value(value: object) -> object:
+def _format_canonical_float(value: float) -> str:
+    """Format an IEEE-754 float64 per RFC 8785 Section 3.2.2.3 (ECMAScript)."""
+    if not math.isfinite(value):
+        raise ValueError(f"Non-finite float {value!r} cannot be canonicalized")
+    if value == 0.0:
+        return "0"
+    sign = "-" if value < 0 else ""
+    raw = repr(abs(value))
+    if "e" in raw or "E" in raw:
+        mant, exp_str = raw.lower().split("e", 1)
+        exp = int(exp_str)
+    else:
+        mant, exp = raw, 0
+    if "." in mant:
+        int_part, frac_part = mant.split(".", 1)
+        digits_raw = int_part + frac_part
+        scale = exp - len(frac_part)
+    else:
+        digits_raw = mant
+        scale = exp
+    digits_raw = digits_raw.lstrip("0")
+    digits = digits_raw.rstrip("0")
+    scale += len(digits_raw) - len(digits)
+    k = len(digits)
+    n = scale + k
+    if k <= n <= 21:
+        return sign + digits + ("0" * (n - k))
+    if 0 < n <= 21:
+        return f"{sign}{digits[:n]}.{digits[n:]}"
+    if -6 < n <= 0:
+        return f"{sign}0.{'0' * (-n)}{digits}"
+    mantissa = digits if k == 1 else f"{digits[0]}.{digits[1:]}"
+    exp_val = n - 1
+    exp_sign = "+" if exp_val >= 0 else "-"
+    return f"{sign}{mantissa}e{exp_sign}{abs(exp_val)}"
+
+
+def _encode_canonical_json(value: object) -> str:
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        return _format_canonical_float(value)
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False, allow_nan=False)
     if is_dataclass(value) and not isinstance(value, type):
-        return {
-            f.name: _to_json_value(getattr(value, f.name))
+        parts = [
+            f"{json.dumps(f.name, ensure_ascii=False)}:{_encode_canonical_json(getattr(value, f.name))}"
             for f in sorted(fields(value), key=lambda item: item.name)
-        }
+        ]
+        return "{" + ",".join(parts) + "}"
     if isinstance(value, Mapping):
-        return {
-            str(k): _to_json_value(v)
-            for k, v in sorted(value.items(), key=lambda i: i[0])
-        }
-    if isinstance(value, tuple):
-        return [_to_json_value(item) for item in value]
-    if isinstance(value, float) and value.is_integer():
-        return int(value)
-    return value
+        parts = [
+            f"{json.dumps(str(k), ensure_ascii=False)}:{_encode_canonical_json(v)}"
+            for k, v in sorted(value.items(), key=lambda item: str(item[0]))
+        ]
+        return "{" + ",".join(parts) + "}"
+    if isinstance(value, (tuple, list)):
+        return "[" + ",".join(_encode_canonical_json(item) for item in value) + "]"
+    raise TypeError(f"Unsupported canonical JSON value type {type(value).__name__}")
 
 
 def canonical_policy_json(policy: ResolvedPolicy) -> str:
-    """Serialize a resolved policy (excluding digest) to canonical UTF-8 JSON."""
-    payload = {
-        "clinical": _to_json_value(policy.clinical),
-        "limits": _to_json_value(policy.limits),
-        "licenses": _to_json_value(policy.licenses),
+    """Serialize a resolved policy (excluding digest) to RFC 8785 canonical UTF-8 JSON."""
+    payload: dict[str, object] = {
+        "clinical": policy.clinical,
+        "limits": policy.limits,
+        "licenses": policy.licenses,
         "locale": policy.locale,
-        "network_links": _to_json_value(policy.network_links),
-        "privacy_redaction": _to_json_value(policy.privacy_redaction),
-        "protection": _to_json_value(policy.protection),
-        "region": _to_json_value(policy.region),
-        "resolved_disclaimers": _to_json_value(policy.resolved_disclaimers),
-        "resolved_texts": _to_json_value(policy.resolved_texts),
+        "network_links": policy.network_links,
+        "privacy_redaction": policy.privacy_redaction,
+        "protection": policy.protection,
+        "region": policy.region,
+        "resolved_disclaimers": policy.resolved_disclaimers,
+        "resolved_texts": policy.resolved_texts,
         "schema_version": policy.schema_version,
     }
-    return json.dumps(
-        payload,
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-        allow_nan=False,
-    )
+    return _encode_canonical_json(payload)
 
 
 def compute_policy_digest(policy: ResolvedPolicy) -> str:
     """Compute the canonical SHA-256 hex digest of a resolved policy."""
     return hashlib.sha256(canonical_policy_json(policy).encode("utf-8")).hexdigest()
+
+
+def _validate_all_text_references(
+    *,
+    clinical: ClinicalPolicy,
+    licenses: LicensesPolicy,
+    network_links: NetworkLinksPolicy,
+    privacy_redaction: PrivacyRedactionPolicy,
+    protection: ProtectionPolicy,
+    resolved_texts: Mapping[str, str],
+) -> None:
+    required_refs = (
+        (
+            "clinical.health_gate.acknowledge_text_key",
+            clinical.health_gate.acknowledge_text_key,
+        ),
+        ("clinical.health_gate.body_text_key", clinical.health_gate.body_text_key),
+        ("clinical.health_gate.once_text_key", clinical.health_gate.once_text_key),
+        ("clinical.health_gate.title_text_key", clinical.health_gate.title_text_key),
+        ("clinical.lab_example_suffix", "clinical.lab_example_suffix"),
+        ("licenses.readiness_terms_notice_key", licenses.readiness_terms_notice_key),
+        (
+            "network_links.external_tools.hirisplex_disclosure_key",
+            network_links.external_tools.hirisplex_disclosure_key,
+        ),
+        (
+            "privacy_redaction.remote_session.suppressed_text_key",
+            privacy_redaction.remote_session.suppressed_text_key,
+        ),
+        (
+            "protection.cohort_disclosure.beacon_warning_key",
+            protection.cohort_disclosure.beacon_warning_key,
+        ),
+        (
+            "protection.destructive.lab_file_protected_text_key",
+            protection.destructive.lab_file_protected_text_key,
+        ),
+    )
+    for owner, key in required_refs:
+        if key not in resolved_texts:
+            raise ValueError(f"{owner} references missing locale key {key!r}")
 
 
 def load_policy(
@@ -926,7 +1072,9 @@ def load_policy(
 ) -> ResolvedPolicy:
     """Load and resolve the central policy using defaults -> regions -> locales."""
     root = policy_root if policy_root is not None else default_policy_root()
-    effective_os_locale = _system_locale_tag() if os_locale is None else os_locale
+    effective_os_locale = (
+        system_locale_tag() if os_locale is None else _validate_locale_tag(os_locale)
+    )
     resolved_region_code = detect_policy_region(
         effective_os_locale, policy_region=region
     )
@@ -952,24 +1100,38 @@ def load_policy(
     )
     limits = _parse_limits(_read_json_object(defaults_dir / "limits.json", "limits"))
 
-    region_overlay = _parse_region(
-        _read_json_object(root / "regions" / f"{resolved_region_code}.json", "region")
-    )
+    region_path = root / "regions" / f"{resolved_region_code}.json"
+    region_overlay = _parse_region(_read_json_object(region_path, "region"))
+    if region_overlay.region_code != resolved_region_code:
+        raise ValueError(
+            f"{region_path}: region_code {region_overlay.region_code!r} "
+            f"does not match {resolved_region_code!r}"
+        )
     protection = _apply_region_floor(protection, region_overlay)
 
-    base_locale = _parse_locale(
-        _read_json_object(root / "locales" / "en.json", "locale")
-    )
+    base_locale_path = root / "locales" / "en.json"
+    base_locale = _parse_locale(_read_json_object(base_locale_path, "locale"))
+    if base_locale.locale != "en":
+        raise ValueError(
+            f"{base_locale_path}: locale {base_locale.locale!r} does not match 'en'"
+        )
     merged_strings: dict[str, str] = dict(base_locale.strings)
     if resolved_locale_code != "en":
-        target_locale = _parse_locale(
-            _read_json_object(
-                root / "locales" / f"{resolved_locale_code}.json", "locale"
+        target_locale_path = root / "locales" / f"{resolved_locale_code}.json"
+        target_locale = _parse_locale(_read_json_object(target_locale_path, "locale"))
+        if target_locale.locale != resolved_locale_code:
+            raise ValueError(
+                f"{target_locale_path}: locale {target_locale.locale!r} "
+                f"does not match {resolved_locale_code!r}"
             )
-        )
         merged_strings.update(target_locale.strings)
 
-    suffix_template = merged_strings.get("clinical.lab_example_suffix", "")
+    if "clinical.lab_example_suffix" not in merged_strings:
+        raise ValueError(
+            "clinical.lab_example_suffix references missing locale key "
+            "'clinical.lab_example_suffix'"
+        )
+    suffix_template = merged_strings["clinical.lab_example_suffix"]
     clinical_lab_suffix = (
         suffix_template.replace("{example}", region_overlay.clinical_lab_example)
         if region_overlay.clinical_lab_example
@@ -992,6 +1154,14 @@ def load_policy(
                 f"Disclaimer {disc_id!r} references missing locale key {rule.text_key!r}"
             )
         resolved_disclaimers[disc_id] = resolved_texts[rule.text_key]
+    _validate_all_text_references(
+        clinical=clinical,
+        licenses=licenses,
+        network_links=network_links,
+        privacy_redaction=privacy_redaction,
+        protection=protection,
+        resolved_texts=resolved_texts,
+    )
 
     unresolved_digest = ResolvedPolicy(
         clinical=clinical,

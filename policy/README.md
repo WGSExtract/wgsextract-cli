@@ -4,9 +4,9 @@ This directory is the single source of truth for WGS Extract safety, clinical,
 legal, licence, consent, network, data-protection, privacy-redaction, and
 resource-limit rules across all three runtime layers:
 
-- **Python CLI and server:** `src/wgsextract_cli/policy/`
-- **Go daemon:** `daemon/internal/policy/`
-- **Desktop GUI (shared TypeScript):** `gui/app/shared/policy.ts`
+- **Python CLI and server:** `src/wgsextract_cli/policy/` (bundled in wheels as `wgsextract_cli/assets/policy/`)
+- **Go daemon:** `daemon/internal/policy/` (embedded at build time from `daemon/internal/policy/embedded/`)
+- **Desktop GUI (shared TypeScript):** `gui/app/shared/policy.ts` (bundled offline via `gui/app/shared/generated/policy-bundle.ts` and Tauri `policy/` resource)
 
 ## Directory layout
 
@@ -53,8 +53,16 @@ deterministic cascade:
    (`{clinical_lab_suffix}`, `{clinical_lab_accreditation}`).
 
 Each resolved policy carries a canonical SHA-256 `digest` computed over the
-compact, key-sorted UTF-8 JSON of the resolved snapshot so Python, Go, and
-TypeScript verify byte-for-byte parity.
+RFC 8785 / JCS compact, key-sorted UTF-8 JSON (no HTML escaping, normalized
+4-key `cohort_disclosure_floor` objects with explicit `null` defaults, and
+ECMAScript shortest-decimal number serialization) of the resolved snapshot so
+Python, Go, and TypeScript verify byte-for-byte parity.
+
+All three loaders validate every raw document against the bundled, offline
+`policy/schemas/policy.1.schema.json` schema before constructing typed
+snapshots, verify region/locale document identity at selection, validate all
+policy locale text references after English fallback, and reject malformed or
+path-syntax locale inputs fail-closed.
 
 ## Owner-approval gate
 

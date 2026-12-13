@@ -9,8 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path/filepath"
-	"runtime"
+	"regexp"
 	"strings"
 )
 
@@ -40,20 +39,42 @@ var (
 		"fr": LocaleFR,
 		"pt": LocalePtBR,
 	}
+
+	// validLocaleTagRe validates well-formed BCP-47 / POSIX locale tags before
+	// stripping encoding (.) or modifier (@) suffixes so path syntax such as
+	// "../../etc/passwd" is always rejected fail-closed.
+	validLocaleTagRe = regexp.MustCompile(
+		`^(?:[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{1,8})*|[Cc]|[Pp][Oo][Ss][Ii][Xx])(?:\.[A-Za-z0-9][A-Za-z0-9_-]*)?(?:@[A-Za-z0-9][A-Za-z0-9_-]*)?$`,
+	)
 )
 
+func validateLocaleTag(tag string) (string, error) {
+	trimmed := strings.TrimSpace(tag)
+	if trimmed == "" {
+		return "", nil
+	}
+	if strings.ContainsAny(trimmed, "/\\\x00") || strings.Contains(trimmed, "..") || !validLocaleTagRe.MatchString(trimmed) {
+		return "", fmt.Errorf("malformed locale tag %q", tag)
+	}
+	return trimmed, nil
+}
+
 // SystemLocaleTag reads the local POSIX locale tag strictly offline (never GeoIP).
+// Unrecognized or non-BCP-47 implicit host values degrade to "" (default/en).
 func SystemLocaleTag() string {
 	for _, key := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
 		if value := strings.TrimSpace(os.Getenv(key)); value != "" {
-			return value
+			if valid, err := validateLocaleTag(value); err == nil {
+				return valid
+			}
+			return ""
 		}
 	}
 	return ""
 }
 
-func stripLocaleModifiers(tag string) string {
-	clean := strings.TrimSpace(tag)
+func stripLocaleModifiers(validTag string) string {
+	clean := validTag
 	if idx := strings.IndexByte(clean, '@'); idx >= 0 {
 		clean = clean[:idx]
 	}
@@ -77,8 +98,8 @@ func isASCIIAlpha(s string) bool {
 	return true
 }
 
-func extractRegionSubtag(localeTag string) string {
-	clean := stripLocaleModifiers(localeTag)
+func extractRegionSubtag(validTag string) string {
+	clean := stripLocaleModifiers(validTag)
 	upper := strings.ToUpper(clean)
 	if clean == "" || upper == "C" || upper == "POSIX" {
 		return ""
@@ -120,8 +141,12 @@ func mapCountryToRegion(countryCode string) RegionCode {
 }
 
 // DetectRegion resolves the policy region strictly offline from an explicit override or OS locale tag.
-// It never uses network requests or GeoIP.
+// It never uses network requests or GeoIP, and rejects malformed locale tags or unsupported overrides.
 func DetectRegion(localeTag, policyRegionOverride string) (RegionCode, error) {
+	validLocale, err := validateLocaleTag(localeTag)
+	if err != nil {
+		return "", err
+	}
 	if trimmed := strings.TrimSpace(policyRegionOverride); trimmed != "" {
 		upper := strings.ToUpper(trimmed)
 		switch upper {
@@ -139,62 +164,49 @@ func DetectRegion(localeTag, policyRegionOverride string) (RegionCode, error) {
 		}
 		return "", fmt.Errorf("unsupported policy_region override %q", trimmed)
 	}
-	country := extractRegionSubtag(localeTag)
+	country := extractRegionSubtag(validLocale)
 	if country == "" {
 		return RegionDefault, nil
 	}
 	return mapCountryToRegion(country), nil
 }
 
-// NormalizeLocale maps a BCP-47 / POSIX locale tag to a supported policy locale.
-func NormalizeLocale(localeTag string) LocaleCode {
-	clean := strings.ToLower(stripLocaleModifiers(localeTag))
+// NormalizeLocale validates and maps a well-formed BCP-47 / POSIX locale tag to a
+// supported policy locale (falling back to English for well-formed unsupported tags).
+// Malformed tags and path syntax are rejected fail-closed.
+func NormalizeLocale(localeTag string) (LocaleCode, error) {
+	validLocale, err := validateLocaleTag(localeTag)
+	if err != nil {
+		return "", err
+	}
+	clean := strings.ToLower(stripLocaleModifiers(validLocale))
 	if clean == "" || clean == "c" || clean == "posix" {
-		return LocaleEN
+		return LocaleEN, nil
 	}
 	if exact, ok := localeExact[clean]; ok {
-		return exact
+		return exact, nil
 	}
 	primary, _, _ := strings.Cut(clean, "-")
 	if mapped, ok := localePrimary[primary]; ok {
-		return mapped
+		return mapped, nil
 	}
-	return LocaleEN
+	return LocaleEN, nil
 }
 
-// DefaultPolicyDir locates the canonical policy/ directory relative to the working tree or source root.
-func DefaultPolicyDir() (string, error) {
-	candidates := make([]string, 0, 4)
-	if wd, err := os.Getwd(); err == nil {
-		candidates = append(candidates,
-			filepath.Join(wd, "policy"),
-			filepath.Join(wd, "..", "policy"),
-		)
+func normalizeCanonicalZero(v float64) float64 {
+	if v == 0 {
+		return 0
 	}
-	if exe, err := os.Executable(); err == nil {
-		exeDir := filepath.Dir(exe)
-		candidates = append(candidates,
-			filepath.Join(exeDir, "policy"),
-			filepath.Join(exeDir, "..", "policy"),
-		)
-	}
-	if _, file, _, ok := runtime.Caller(0); ok {
-		repoRoot := filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", ".."))
-		candidates = append(candidates, filepath.Join(repoRoot, "policy"))
-	}
-	for _, candidate := range candidates {
-		probe := filepath.Join(candidate, "defaults", "clinical.json")
-		if info, err := os.Stat(probe); err == nil && !info.IsDir() {
-			return filepath.Clean(candidate), nil
-		}
-	}
-	return "", fmt.Errorf("canonical policy directory not found")
+	return v
 }
 
 func decodeStrictJSON[T any](fsys fs.FS, relPath, expectedKind string, dst *T, header *documentHeader) error {
 	data, err := fs.ReadFile(fsys, relPath)
 	if err != nil {
 		return fmt.Errorf("read %s: %w", relPath, err)
+	}
+	if err := validateDocumentAgainstBundledSchema(data, relPath, expectedKind); err != nil {
+		return err
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
@@ -226,7 +238,7 @@ func applyRegionFloor(protection ProtectionPolicy, region RegionOverlay) Protect
 		cd.MinCarriers = *floor.MinCarriers
 	}
 	if floor.MinRelatedness != nil && *floor.MinRelatedness > cd.MinRelatedness {
-		cd.MinRelatedness = *floor.MinRelatedness
+		cd.MinRelatedness = normalizeCanonicalZero(*floor.MinRelatedness)
 	}
 	if floor.MinSamples != nil && *floor.MinSamples > cd.MinSamples {
 		cd.MinSamples = *floor.MinSamples
@@ -235,20 +247,35 @@ func applyRegionFloor(protection ProtectionPolicy, region RegionOverlay) Protect
 	return protection
 }
 
-// CanonicalJSON serializes a resolved policy (excluding Digest) to canonical compact UTF-8 JSON.
+func normalizePolicyFloats(p *ResolvedPolicy) {
+	p.Protection.CohortDisclosure.MinRelatedness = normalizeCanonicalZero(p.Protection.CohortDisclosure.MinRelatedness)
+	if p.Region.CohortDisclosureFloor != nil && p.Region.CohortDisclosureFloor.MinRelatedness != nil {
+		v := normalizeCanonicalZero(*p.Region.CohortDisclosureFloor.MinRelatedness)
+		p.Region.CohortDisclosureFloor.MinRelatedness = &v
+	}
+	p.Limits.HTTP.HeaderTimeoutMinSeconds = normalizeCanonicalZero(p.Limits.HTTP.HeaderTimeoutMinSeconds)
+	p.Limits.QualityThresholds.AncestryMinShownFraction = normalizeCanonicalZero(p.Limits.QualityThresholds.AncestryMinShownFraction)
+	p.Limits.QualityThresholds.PgsMinMatch = normalizeCanonicalZero(p.Limits.QualityThresholds.PgsMinMatch)
+	p.Limits.QualityThresholds.QcMaxContamination = normalizeCanonicalZero(p.Limits.QualityThresholds.QcMaxContamination)
+}
+
+// CanonicalJSON serializes a resolved policy (excluding Digest) to RFC 8785 / JCS
+// canonical compact UTF-8 JSON (sorted keys, no HTML escaping, ECMAScript float formatting).
 func CanonicalJSON(p *ResolvedPolicy) ([]byte, error) {
+	copyVal := *p
+	normalizePolicyFloats(&copyVal)
 	payload := canonicalPolicyPayload{
-		Clinical:            p.Clinical,
-		Limits:              p.Limits,
-		Licenses:            p.Licenses,
-		Locale:              p.Locale,
-		NetworkLinks:        p.NetworkLinks,
-		PrivacyRedaction:    p.PrivacyRedaction,
-		Protection:          p.Protection,
-		Region:              p.Region,
-		ResolvedDisclaimers: p.ResolvedDisclaimers,
-		ResolvedTexts:       p.ResolvedTexts,
-		SchemaVersion:       p.SchemaVersion,
+		Clinical:            copyVal.Clinical,
+		Limits:              copyVal.Limits,
+		Licenses:            copyVal.Licenses,
+		Locale:              copyVal.Locale,
+		NetworkLinks:        copyVal.NetworkLinks,
+		PrivacyRedaction:    copyVal.PrivacyRedaction,
+		Protection:          copyVal.Protection,
+		Region:              copyVal.Region,
+		ResolvedDisclaimers: copyVal.ResolvedDisclaimers,
+		ResolvedTexts:       copyVal.ResolvedTexts,
+		SchemaVersion:       copyVal.SchemaVersion,
 	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -269,18 +296,48 @@ func ComputeDigest(p *ResolvedPolicy) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-// LoadFromDir loads and resolves policy files from a filesystem directory.
+// LoadFromDir loads and resolves policy files from an explicit filesystem directory.
 func LoadFromDir(dir string, opts Options) (*ResolvedPolicy, error) {
 	return LoadFromFS(os.DirFS(dir), opts)
 }
 
-// LoadDefault locates policy/ automatically and resolves it with opts.
+// LoadDefault resolves the canonical embedded release policy assets with opts.
+// It never searches or trusts the working directory.
 func LoadDefault(opts Options) (*ResolvedPolicy, error) {
-	dir, err := DefaultPolicyDir()
-	if err != nil {
-		return nil, err
+	return LoadFromFS(EmbeddedFS(), opts)
+}
+
+type requiredTextRef struct {
+	owner string
+	key   string
+}
+
+func validateAllTextReferences(
+	clinical ClinicalPolicy,
+	licenses LicensesPolicy,
+	networkLinks NetworkLinksPolicy,
+	privacyRedaction PrivacyRedactionPolicy,
+	protection ProtectionPolicy,
+	resolvedTexts map[string]string,
+) error {
+	refs := []requiredTextRef{
+		{"clinical.health_gate.acknowledge_text_key", clinical.HealthGate.AcknowledgeTextKey},
+		{"clinical.health_gate.body_text_key", clinical.HealthGate.BodyTextKey},
+		{"clinical.health_gate.once_text_key", clinical.HealthGate.OnceTextKey},
+		{"clinical.health_gate.title_text_key", clinical.HealthGate.TitleTextKey},
+		{"clinical.lab_example_suffix", "clinical.lab_example_suffix"},
+		{"licenses.readiness_terms_notice_key", licenses.ReadinessTermsNoticeKey},
+		{"network_links.external_tools.hirisplex_disclosure_key", networkLinks.ExternalTools.HirisplexDisclosureKey},
+		{"privacy_redaction.remote_session.suppressed_text_key", privacyRedaction.RemoteSession.SuppressedTextKey},
+		{"protection.cohort_disclosure.beacon_warning_key", protection.CohortDisclosure.BeaconWarningKey},
+		{"protection.destructive.lab_file_protected_text_key", protection.Destructive.LabFileProtectedTextKey},
 	}
-	return LoadFromDir(dir, opts)
+	for _, ref := range refs {
+		if _, ok := resolvedTexts[ref.key]; !ok {
+			return fmt.Errorf("%s references missing locale key %q", ref.owner, ref.key)
+		}
+	}
+	return nil
 }
 
 // LoadFromFS loads and resolves policy files from any fs.FS (os.DirFS or embed.FS)
@@ -298,7 +355,10 @@ func LoadFromFS(fsys fs.FS, opts Options) (*ResolvedPolicy, error) {
 	if localeSource == "" {
 		localeSource = effectiveOSLocale
 	}
-	localeCode := NormalizeLocale(localeSource)
+	localeCode, err := NormalizeLocale(localeSource)
+	if err != nil {
+		return nil, err
+	}
 
 	var clinicalDoc clinicalDocument
 	if err := decodeStrictJSON(fsys, "defaults/clinical.json", "clinical", &clinicalDoc, &clinicalDoc.documentHeader); err != nil {
@@ -339,6 +399,9 @@ func LoadFromFS(fsys fs.FS, opts Options) (*ResolvedPolicy, error) {
 	if err := decodeStrictJSON(fsys, "locales/en.json", "locale", &baseLocaleDoc, &baseLocaleDoc.documentHeader); err != nil {
 		return nil, err
 	}
+	if baseLocaleDoc.Locale != LocaleEN {
+		return nil, fmt.Errorf("locales/en.json: locale %q does not match %q", baseLocaleDoc.Locale, LocaleEN)
+	}
 	mergedStrings := make(map[string]string, len(baseLocaleDoc.Strings))
 	for k, v := range baseLocaleDoc.Strings {
 		mergedStrings[k] = v
@@ -357,9 +420,12 @@ func LoadFromFS(fsys fs.FS, opts Options) (*ResolvedPolicy, error) {
 		}
 	}
 
+	suffixTemplate, hasSuffix := mergedStrings["clinical.lab_example_suffix"]
+	if !hasSuffix {
+		return nil, fmt.Errorf("clinical.lab_example_suffix references missing locale key %q", "clinical.lab_example_suffix")
+	}
 	clinicalLabSuffix := ""
 	if regionDoc.ClinicalLabExample != "" {
-		suffixTemplate := mergedStrings["clinical.lab_example_suffix"]
 		clinicalLabSuffix = strings.ReplaceAll(suffixTemplate, "{example}", regionDoc.ClinicalLabExample)
 	}
 
@@ -378,6 +444,16 @@ func LoadFromFS(fsys fs.FS, opts Options) (*ResolvedPolicy, error) {
 		}
 		resolvedDisclaimers[discID] = text
 	}
+	if err := validateAllTextReferences(
+		clinicalDoc.ClinicalPolicy,
+		licensesDoc.LicensesPolicy,
+		networkDoc.NetworkLinksPolicy,
+		privacyDoc.PrivacyRedactionPolicy,
+		protection,
+		resolvedTexts,
+	); err != nil {
+		return nil, err
+	}
 
 	resolved := &ResolvedPolicy{
 		Clinical:            clinicalDoc.ClinicalPolicy,
@@ -392,6 +468,7 @@ func LoadFromFS(fsys fs.FS, opts Options) (*ResolvedPolicy, error) {
 		ResolvedTexts:       resolvedTexts,
 		SchemaVersion:       1,
 	}
+	normalizePolicyFloats(resolved)
 	digest, err := ComputeDigest(resolved)
 	if err != nil {
 		return nil, err

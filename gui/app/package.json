@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node scripts/build-server-contracts.mjs && tsc -p tsconfig.json && node scripts/build-web-assets.mjs && node scripts/build-wgse-icons.mjs",
+    "build": "node scripts/build-server-contracts.mjs && node scripts/build-policy-bundle.mjs && tsc -p tsconfig.json && node scripts/build-web-assets.mjs && node scripts/build-wgse-icons.mjs",
     "build:next": "npm --prefix ../next run build -- --outDir ../app/dist/next --emptyOutDir",
     "check": "npm run build",
     "test": "npm run build && node scripts/run-node-tests.mjs",
