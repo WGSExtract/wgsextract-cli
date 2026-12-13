@@ -8,7 +8,7 @@ import json
 import os
 import sqlite3
 import struct
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
@@ -1616,327 +1616,388 @@ def test_ref_status_bootstrap_discloses_assets_through_symlinked_child_directori
     assert result.details["resource"] == "bootstrap"
 
 
-class _SyntheticEntry:
-    def __init__(self, name: str) -> None:
-        self.name = name
+class Test2585BootstrapFallbackBudget:
+    class _SyntheticEntry:
+        def __init__(self, name: str) -> None:
+            self.name = name
 
-    def is_dir(self) -> bool:
-        return False
+        def is_dir(self, *, follow_symlinks: bool = True) -> bool:
+            return False
 
+        def is_symlink(self) -> bool:
+            return False
 
-def _pad_scandir(
-    monkeypatch: pytest.MonkeyPatch, target: Path, *, total_entries: int
-) -> None:
-    """Pad ``os.scandir(target)`` with synthetic files up to ``total_entries``."""
-    real_scandir = os.scandir
+    @classmethod
+    def _pad_scandir(
+        cls,
+        monkeypatch: pytest.MonkeyPatch,
+        target: Path,
+        *,
+        overflow: int,
+        entry_limit: int = 25,
+    ) -> None:
+        """Pad ``os.scandir(target)`` past the fallback entry budget."""
+        from wgsextract_cli.server import reference_checksum_paths
 
-    class _PaddedScandir:
-        def __init__(self, path: os.PathLike[str] | str | int) -> None:
-            self._inner = real_scandir(path)
+        if hasattr(reference_checksum_paths, "BOOTSTRAP_FALLBACK_ENTRY_LIMIT"):
+            assert reference_checksum_paths.BOOTSTRAP_FALLBACK_ENTRY_LIMIT == 20_000
+            monkeypatch.setattr(
+                reference_checksum_paths, "BOOTSTRAP_FALLBACK_ENTRY_LIMIT", entry_limit
+            )
+            total_entries = entry_limit + overflow
+        else:
+            total_entries = 20_000 + overflow
+        real_scandir = os.scandir
+        entry_cls = cls._SyntheticEntry
 
-        def __enter__(self) -> list[Any]:
-            real_entries = list(self._inner.__enter__())
-            extra = max(0, total_entries - len(real_entries))
-            return [
-                *real_entries,
-                *(_SyntheticEntry(f"vep_chunk_{index}.bin") for index in range(extra)),
-            ]
+        class _PaddedScandir:
+            def __init__(self, path: os.PathLike[str] | str | int) -> None:
+                self._inner = real_scandir(path)
+                self._it: Iterator[Any] | None = None
 
-        def __exit__(self, *exc_info: Any) -> Any:
-            return self._inner.__exit__(*exc_info)
+            def _ensure_iter(self) -> Iterator[Any]:
+                if self._it is None:
+                    real_entries = list(self._inner)
+                    extra = max(0, total_entries - len(real_entries))
+                    self._it = iter(
+                        [
+                            *real_entries,
+                            *(
+                                entry_cls(f"vep_chunk_{index}.bin")
+                                for index in range(extra)
+                            ),
+                        ]
+                    )
+                return self._it
 
-    def scandir(path: os.PathLike[str] | str | int = ".") -> Any:
-        if not isinstance(path, int) and Path(os.fsdecode(path)) == target:
-            return _PaddedScandir(path)
-        return real_scandir(path)
+            def __enter__(self) -> Any:
+                self._inner.__enter__()
+                self._ensure_iter()
+                return self
 
-    monkeypatch.setattr(os, "scandir", scandir)
+            def __exit__(self, *exc_info: Any) -> Any:
+                return self._inner.__exit__(*exc_info)
 
+            def __iter__(self) -> Any:
+                return self
 
-def test_2585_ref_status_bootstrap_reports_unconfirmed_when_fallback_budget_exhausts(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    library = tmp_path / "library"
-    deep = library / "deep"
-    deep.mkdir(parents=True)
-    asset = _status_bootstrap_files(library, monkeypatch, "default", asset_folder=deep)
-    manifest = manifest_path_for(library / "bootstrap")
-    unrelated_cloud = library / "unrelated_cache.bin"
-    unrelated_cloud.write_bytes(b"cache")
+            def __next__(self) -> Any:
+                return next(self._ensure_iter())
 
-    params = {"ref": str(library), "verify_resource": "bootstrap"}
-    guard = PathGuard([tmp_path])
-    expected_digest = online_only_digest([manifest], [library])
-    manifest_only_digest = online_only_digest([manifest])
+            def close(self) -> None:
+                self._inner.close()
 
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        with monkeypatch.context() as cloud_patch:
-            _offline(cloud_patch, manifest, unrelated_cloud, asset)
-            _pad_scandir(cloud_patch, library, total_entries=20_005)
-            with monkeypatch.context() as patch:
-                attempts = _forbid_reads(patch, {manifest, unrelated_cloud, asset})
-                plan = estimate({"op": "ref/status", "params": params}, guard, manager)
-                assert plan["online_only_digest"] == expected_digest
-                assert plan["online_only_references"] == [library.name]
-                diagnostics = {
-                    (row["code"], row["field"], row["severity"], row.get("path"))
-                    for row in plan["diagnostics"]
-                }
-                assert ("reference_unconfirmed", "ref", "warning", str(library)) in (
-                    diagnostics
+        def scandir(path: os.PathLike[str] | str | int = ".") -> Any:
+            if not isinstance(path, int) and Path(os.fsdecode(path)) == target:
+                return _PaddedScandir(path)
+            return real_scandir(path)
+
+        monkeypatch.setattr(os, "scandir", scandir)
+
+    def test_2585_ref_status_bootstrap_reports_unconfirmed_when_fallback_budget_exhausts(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        library = tmp_path / "library"
+        deep = library / "deep"
+        deep.mkdir(parents=True)
+        asset = _status_bootstrap_files(
+            library, monkeypatch, "default", asset_folder=deep
+        )
+        manifest = manifest_path_for(library / "bootstrap")
+        unrelated_cloud = library / "unrelated_cache.bin"
+        unrelated_cloud.write_bytes(b"cache")
+
+        params = {"ref": str(library), "verify_resource": "bootstrap"}
+        guard = PathGuard([tmp_path])
+        expected_digest = online_only_digest([manifest], [library])
+        manifest_only_digest = online_only_digest([manifest])
+
+        manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
+        try:
+            with monkeypatch.context() as cloud_patch:
+                _offline(cloud_patch, manifest, unrelated_cloud, asset)
+                self._pad_scandir(cloud_patch, library, overflow=5)
+                with monkeypatch.context() as patch:
+                    attempts = _forbid_reads(patch, {manifest, unrelated_cloud, asset})
+                    plan = estimate(
+                        {"op": "ref/status", "params": params}, guard, manager
+                    )
+                    assert plan["online_only_digest"] == expected_digest
+                    assert plan["online_only_references"] == [library.name]
+                    diagnostics = {
+                        (row["code"], row["field"], row["severity"], row.get("path"))
+                        for row in plan["diagnostics"]
+                    }
+                    assert (
+                        "reference_unconfirmed",
+                        "ref",
+                        "warning",
+                        str(library),
+                    ) in (diagnostics)
+                    assert (
+                        "input_online_only",
+                        "ref",
+                        "warning",
+                        str(manifest),
+                    ) in diagnostics
+                    assert not any(
+                        row.get("path") == str(unrelated_cloud)
+                        for row in plan["diagnostics"]
+                    )
+                    unconfirmed_row = next(
+                        row
+                        for row in plan["diagnostics"]
+                        if row["code"] == "reference_unconfirmed"
+                    )
+                    assert "ann_vcf" not in unconfirmed_row["message"]
+
+                    submission = manager.prepare_submission(
+                        find("ref/status"), params, guard
+                    )
+                    assert submission.online_only == (manifest,)
+                    assert submission.unconfirmed_references == (library,)
+                    assert submission.unconfirmed_annotations == ()
+                    with pytest.raises(RequestError) as refused:
+                        submission.require_admissible()
+                    assert (refused.value.status, refused.value.code) == (
+                        409,
+                        "file_online_only",
+                    )
+                    body = refused.value.to_dict()
+                    assert body["online_only"] == {
+                        "files": [manifest.name],
+                        "references": [library.name],
+                        "digest": expected_digest,
+                    }
+                    assert library.name in body["error"]["message"]
+                    assert manifest.name in body["error"]["message"]
+                    with pytest.raises(RequestError) as stale:
+                        submission.require_admissible(
+                            allow_online_only=True,
+                            online_only_digest=manifest_only_digest,
+                        )
+                    assert stale.value.status == 409
+                    approved = submission.require_admissible(
+                        allow_online_only=True, online_only_digest=expected_digest
+                    )
+
+                    job = Job(
+                        id="interrupted-bootstrap",
+                        op="ref/status",
+                        kind="job",
+                        status="interrupted",
+                        started=job_timestamp(),
+                        params=params,
+                    )
+                    with pytest.raises(RequestError) as rerun_refused:
+                        describe_rerun(job.snapshot(), guard)
+                    assert rerun_refused.value.to_dict()["online_only"] == {
+                        "files": [manifest.name],
+                        "references": [library.name],
+                        "digest": expected_digest,
+                    }
+                    with pytest.raises(RequestError):
+                        describe_rerun(
+                            job.snapshot(),
+                            guard,
+                            allow_online_only=True,
+                            online_only_digest=manifest_only_digest,
+                        )
+                    assert describe_rerun(
+                        job.snapshot(),
+                        guard,
+                        allow_online_only=True,
+                        online_only_digest=expected_digest,
+                    ) == {"kind": "offline"}
+                    assert attempts == []
+
+                # Approving an unconfirmed library never authorizes unnamed online-only assets.
+                with (
+                    read_scope.limited_to(guard.allows),
+                    execution_context.bound(
+                        server_job=True, approved_online_only=approved
+                    ),
+                ):
+                    with monkeypatch.context() as patch:
+                        attempts = _forbid_reads(patch, {asset})
+                        with pytest.raises(
+                            api.CommandFailed, match=f"Make {asset.name} available"
+                        ) as failed:
+                            api.ref.status(
+                                RefStatusParams(
+                                    ref=library, verify_resource="bootstrap"
+                                )
+                            )
+                        assert isinstance(failed.value.__cause__, OnlineOnlyError)
+                        assert attempts == []
+
+            # When unvisited assets are already local, approving the unconfirmed 409 succeeds.
+            with monkeypatch.context() as cloud_patch:
+                _offline(cloud_patch, manifest, unrelated_cloud)
+                with (
+                    read_scope.limited_to(guard.allows),
+                    execution_context.bound(
+                        server_job=True, approved_online_only=approved
+                    ),
+                ):
+                    result = api.ref.status(
+                        RefStatusParams(ref=library, verify_resource="bootstrap")
+                    )
+                assert result.status == "ok"
+                assert result.details["resource"] == "bootstrap"
+
+            # Making the manifest local resolves exact assets without the fallback scan.
+            with monkeypatch.context() as cloud_patch:
+                _offline(cloud_patch, asset)
+                self._pad_scandir(cloud_patch, library, overflow=5)
+                local_plan = estimate(
+                    {"op": "ref/status", "params": params}, guard, manager
                 )
-                assert (
-                    "input_online_only",
-                    "ref",
-                    "warning",
-                    str(manifest),
-                ) in diagnostics
+                assert local_plan["online_only_references"] == []
+                assert local_plan["online_only_digest"] == online_only_digest([asset])
                 assert not any(
-                    row.get("path") == str(unrelated_cloud)
-                    for row in plan["diagnostics"]
+                    row["code"] == "reference_unconfirmed"
+                    for row in local_plan["diagnostics"]
                 )
-                unconfirmed_row = next(
-                    row
-                    for row in plan["diagnostics"]
-                    if row["code"] == "reference_unconfirmed"
+                local_submission = manager.prepare_submission(
+                    find("ref/status"), params, guard
                 )
-                assert "ann_vcf" not in unconfirmed_row["message"]
+                local_approved = local_submission.require_admissible(
+                    allow_online_only=True,
+                    online_only_digest=online_only_digest([asset]),
+                )
+                with (
+                    read_scope.limited_to(guard.allows),
+                    execution_context.bound(
+                        server_job=True, approved_online_only=local_approved
+                    ),
+                ):
+                    result = api.ref.status(
+                        RefStatusParams(ref=library, verify_resource="bootstrap")
+                    )
+                assert result.status == "ok"
+                assert result.details["resource"] == "bootstrap"
+        finally:
+            manager.shutdown()
 
+    def test_2585_ref_status_bootstrap_reports_unconfirmed_when_pending_dir_remains_at_budget(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        library = tmp_path / "library"
+        deep = library / "deep"
+        deep.mkdir(parents=True)
+        asset = _status_bootstrap_files(
+            library, monkeypatch, "default", asset_folder=deep
+        )
+        manifest = manifest_path_for(library / "bootstrap")
+
+        # Exhaust the entry budget on the root listing while subdirectories stay queued.
+        guard = PathGuard([tmp_path])
+        manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
+        try:
+            with monkeypatch.context() as scan_patch:
+                _offline(scan_patch, manifest, asset)
+                self._pad_scandir(scan_patch, library, overflow=0)
+                submission = manager.prepare_submission(
+                    find("ref/status"),
+                    {"ref": str(library), "verify_resource": "bootstrap"},
+                    guard,
+                )
+            assert submission.online_only == (manifest,)
+            assert submission.unconfirmed_references == (library,)
+        finally:
+            manager.shutdown()
+
+    @pytest.mark.parametrize(
+        "error_code", [errno.EACCES, errno.EDEADLK], ids=["eacces", "edeadlk"]
+    )
+    def test_2585_ref_status_bootstrap_reports_unconfirmed_when_fallback_folder_is_unlistable(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error_code: int
+    ) -> None:
+        library = tmp_path / "library"
+        nested = library / "nested"
+        nested.mkdir(parents=True)
+        asset = _status_bootstrap_files(
+            library, monkeypatch, "default", asset_folder=nested
+        )
+        manifest = manifest_path_for(library / "bootstrap")
+        unrelated = library / "unrelated.txt"
+        unrelated.write_text("placeholder\n", encoding="ascii")
+
+        real_scandir = os.scandir
+
+        def blocked_scandir(path: os.PathLike[str] | str | int = "."):
+            if not isinstance(path, int) and Path(os.fsdecode(path)) == nested:
+                raise OSError(error_code, os.strerror(error_code), os.fspath(path))
+            return real_scandir(path)
+
+        guard = PathGuard([tmp_path])
+        params = {"ref": str(library), "verify_resource": "bootstrap"}
+        manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
+        try:
+            with monkeypatch.context() as scan_patch:
+                _offline(scan_patch, manifest, asset, unrelated)
+                scan_patch.setattr(os, "scandir", blocked_scandir)
                 submission = manager.prepare_submission(
                     find("ref/status"), params, guard
                 )
                 assert submission.online_only == (manifest,)
-                assert submission.unconfirmed_references == (library,)
-                assert submission.unconfirmed_annotations == ()
-                with pytest.raises(RequestError) as refused:
-                    submission.require_admissible()
-                assert (refused.value.status, refused.value.code) == (
-                    409,
-                    "file_online_only",
-                )
-                body = refused.value.to_dict()
-                assert body["online_only"] == {
-                    "files": [manifest.name],
-                    "references": [library.name],
-                    "digest": expected_digest,
-                }
-                assert library.name in body["error"]["message"]
-                assert manifest.name in body["error"]["message"]
-                with pytest.raises(RequestError) as stale:
-                    submission.require_admissible(
-                        allow_online_only=True,
-                        online_only_digest=manifest_only_digest,
-                    )
-                assert stale.value.status == 409
-                approved = submission.require_admissible(
-                    allow_online_only=True, online_only_digest=expected_digest
-                )
+                assert submission.unconfirmed_references == (nested,)
+                plan = estimate({"op": "ref/status", "params": params}, guard, manager)
+            assert plan["online_only_references"] == [nested.name]
+            assert ("reference_unconfirmed", "ref", "warning", str(nested)) in {
+                (row["code"], row["field"], row["severity"], row.get("path"))
+                for row in plan["diagnostics"]
+            }
+        finally:
+            manager.shutdown()
 
-                job = Job(
-                    id="interrupted-bootstrap",
-                    op="ref/status",
-                    kind="job",
-                    status="interrupted",
-                    started=job_timestamp(),
-                    params=params,
+    def test_2585_ref_status_bootstrap_returns_409_reference_unconfirmed_without_flagged_files(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        library = tmp_path / "library"
+        deep = library / "deep"
+        deep.mkdir(parents=True)
+        _status_bootstrap_files(library, monkeypatch, "default", asset_folder=deep)
+        manifest = manifest_path_for(library / "bootstrap")
+
+        def dataless_manifest_read(_root: Path, _manifest: Path):
+            raise OnlineOnlyError(manifest)
+
+        guard = PathGuard([tmp_path])
+        manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
+        try:
+            with monkeypatch.context() as scan_patch:
+                scan_patch.setattr(
+                    managed_resources,
+                    "bootstrap_manifest_records",
+                    dataless_manifest_read,
                 )
-                with pytest.raises(RequestError) as rerun_refused:
-                    describe_rerun(job.snapshot(), guard)
-                assert rerun_refused.value.to_dict()["online_only"] == {
-                    "files": [manifest.name],
-                    "references": [library.name],
-                    "digest": expected_digest,
-                }
-                with pytest.raises(RequestError):
-                    describe_rerun(
-                        job.snapshot(),
-                        guard,
-                        allow_online_only=True,
-                        online_only_digest=manifest_only_digest,
-                    )
-                assert describe_rerun(
-                    job.snapshot(),
+                self._pad_scandir(scan_patch, library, overflow=5)
+                submission = manager.prepare_submission(
+                    find("ref/status"),
+                    {"ref": str(library), "verify_resource": "bootstrap"},
                     guard,
-                    allow_online_only=True,
-                    online_only_digest=expected_digest,
-                ) == {"kind": "offline"}
-                assert attempts == []
-
-            # Approving an unconfirmed library never authorizes unnamed online-only assets.
-            with (
-                read_scope.limited_to(guard.allows),
-                execution_context.bound(server_job=True, approved_online_only=approved),
-            ):
-                with monkeypatch.context() as patch:
-                    attempts = _forbid_reads(patch, {asset})
-                    with pytest.raises(
-                        api.CommandFailed, match=f"Make {asset.name} available"
-                    ) as failed:
-                        api.ref.status(
-                            RefStatusParams(ref=library, verify_resource="bootstrap")
-                        )
-                    assert isinstance(failed.value.__cause__, OnlineOnlyError)
-                    assert attempts == []
-
-        # When unvisited assets are already local, approving the unconfirmed 409 succeeds.
-        with monkeypatch.context() as cloud_patch:
-            _offline(cloud_patch, manifest, unrelated_cloud)
-            with (
-                read_scope.limited_to(guard.allows),
-                execution_context.bound(server_job=True, approved_online_only=approved),
-            ):
-                result = api.ref.status(
-                    RefStatusParams(ref=library, verify_resource="bootstrap")
                 )
-            assert result.status == "ok"
-            assert result.details["resource"] == "bootstrap"
-
-        # Making the manifest local resolves exact assets without the fallback scan.
-        with monkeypatch.context() as cloud_patch:
-            _offline(cloud_patch, asset)
-            _pad_scandir(cloud_patch, library, total_entries=20_005)
-            local_plan = estimate(
-                {"op": "ref/status", "params": params}, guard, manager
+            assert submission.online_only == ()
+            assert submission.unconfirmed_references == (library,)
+            with pytest.raises(RequestError) as refused:
+                submission.require_admissible()
+            assert (refused.value.status, refused.value.code) == (
+                409,
+                "reference_unconfirmed",
             )
-            assert local_plan["online_only_references"] == []
-            assert local_plan["online_only_digest"] == online_only_digest([asset])
-            assert not any(
-                row["code"] == "reference_unconfirmed"
-                for row in local_plan["diagnostics"]
+            assert refused.value.to_dict()["online_only"] == {
+                "files": [],
+                "references": [library.name],
+                "digest": online_only_digest([], [library]),
+            }
+            submission.require_admissible(
+                allow_online_only=True,
+                online_only_digest=online_only_digest([], [library]),
             )
-            local_submission = manager.prepare_submission(
-                find("ref/status"), params, guard
-            )
-            local_approved = local_submission.require_admissible(
-                allow_online_only=True, online_only_digest=online_only_digest([asset])
-            )
-            with (
-                read_scope.limited_to(guard.allows),
-                execution_context.bound(
-                    server_job=True, approved_online_only=local_approved
-                ),
-            ):
-                result = api.ref.status(
-                    RefStatusParams(ref=library, verify_resource="bootstrap")
-                )
-            assert result.status == "ok"
-            assert result.details["resource"] == "bootstrap"
-    finally:
-        manager.shutdown()
-
-
-def test_2585_ref_status_bootstrap_reports_unconfirmed_when_pending_dir_remains_at_budget(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    library = tmp_path / "library"
-    deep = library / "deep"
-    deep.mkdir(parents=True)
-    asset = _status_bootstrap_files(library, monkeypatch, "default", asset_folder=deep)
-    manifest = manifest_path_for(library / "bootstrap")
-
-    # Exhaust the 20,000-entry budget on the root listing while subdirectories stay queued.
-    _offline(monkeypatch, manifest, asset)
-    _pad_scandir(monkeypatch, library, total_entries=20_000)
-    guard = PathGuard([tmp_path])
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        submission = manager.prepare_submission(
-            find("ref/status"),
-            {"ref": str(library), "verify_resource": "bootstrap"},
-            guard,
-        )
-        assert submission.online_only == (manifest,)
-        assert submission.unconfirmed_references == (library,)
-    finally:
-        manager.shutdown()
-
-
-@pytest.mark.parametrize(
-    "error_code", [errno.EACCES, errno.EDEADLK], ids=["eacces", "edeadlk"]
-)
-def test_2585_ref_status_bootstrap_reports_unconfirmed_when_fallback_folder_is_unlistable(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error_code: int
-) -> None:
-    library = tmp_path / "library"
-    nested = library / "nested"
-    nested.mkdir(parents=True)
-    asset = _status_bootstrap_files(
-        library, monkeypatch, "default", asset_folder=nested
-    )
-    manifest = manifest_path_for(library / "bootstrap")
-    unrelated = library / "unrelated.txt"
-    unrelated.write_text("placeholder\n", encoding="ascii")
-    _offline(monkeypatch, manifest, asset, unrelated)
-
-    real_scandir = os.scandir
-
-    def blocked_scandir(path: os.PathLike[str] | str | int = "."):
-        if not isinstance(path, int) and Path(os.fsdecode(path)) == nested:
-            raise OSError(error_code, os.strerror(error_code), os.fspath(path))
-        return real_scandir(path)
-
-    monkeypatch.setattr(os, "scandir", blocked_scandir)
-    guard = PathGuard([tmp_path])
-    params = {"ref": str(library), "verify_resource": "bootstrap"}
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        submission = manager.prepare_submission(find("ref/status"), params, guard)
-        assert submission.online_only == (manifest,)
-        assert submission.unconfirmed_references == (nested,)
-        plan = estimate({"op": "ref/status", "params": params}, guard, manager)
-        assert plan["online_only_references"] == [nested.name]
-        assert ("reference_unconfirmed", "ref", "warning", str(nested)) in {
-            (row["code"], row["field"], row["severity"], row.get("path"))
-            for row in plan["diagnostics"]
-        }
-    finally:
-        manager.shutdown()
-
-
-def test_2585_ref_status_bootstrap_returns_409_reference_unconfirmed_without_flagged_files(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    library = tmp_path / "library"
-    deep = library / "deep"
-    deep.mkdir(parents=True)
-    _status_bootstrap_files(library, monkeypatch, "default", asset_folder=deep)
-    manifest = manifest_path_for(library / "bootstrap")
-
-    def dataless_manifest_read(_root: Path, _manifest: Path):
-        raise OnlineOnlyError(manifest)
-
-    monkeypatch.setattr(
-        managed_resources, "bootstrap_manifest_records", dataless_manifest_read
-    )
-    _pad_scandir(monkeypatch, library, total_entries=20_005)
-    guard = PathGuard([tmp_path])
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        submission = manager.prepare_submission(
-            find("ref/status"),
-            {"ref": str(library), "verify_resource": "bootstrap"},
-            guard,
-        )
-        assert submission.online_only == ()
-        assert submission.unconfirmed_references == (library,)
-        with pytest.raises(RequestError) as refused:
-            submission.require_admissible()
-        assert (refused.value.status, refused.value.code) == (
-            409,
-            "reference_unconfirmed",
-        )
-        assert refused.value.to_dict()["online_only"] == {
-            "files": [],
-            "references": [library.name],
-            "digest": online_only_digest([], [library]),
-        }
-        submission.require_admissible(
-            allow_online_only=True,
-            online_only_digest=online_only_digest([], [library]),
-        )
-    finally:
-        manager.shutdown()
+        finally:
+            manager.shutdown()
 
 
 def _status_inventory_files(library: Path) -> tuple[Path, set[Path]]:

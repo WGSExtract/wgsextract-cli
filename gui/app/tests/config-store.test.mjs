@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync, readlinkSync } from "node:fs";
-import { chmod, cp, lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
+import { chmod, cp, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -846,7 +846,7 @@ test("#2646 withSettingsFileLock detects same-boot PID reuse via proc_start_tick
 });
 
 test("#2646 withSettingsFileLock write failure does not unlink a replacement holder's lock", async (t) => {
-  const bundleRoot = await tempDirectory(t);
+  const bundleRoot = await realpath(await tempDirectory(t));
   const file = path.join(bundleRoot, "config.toml");
   const lock = path.join(bundleRoot, ".config.toml.lock");
   const lockModuleURL = new URL("../dist/web/src/server/settings-lock.js", import.meta.url).href;
@@ -861,6 +861,8 @@ test("#2646 withSettingsFileLock write failure does not unlink a replacement hol
       const handle = await realOpen(targetPath, flags, mode);
       if (String(targetPath) === ${JSON.stringify(lock)} && flags === "wx") {
         handle.writeFile = async () => {
+          // Close the handle first so Windows permits the simulated unlink+swap.
+          await handle.close();
           await fsPromises.unlink(${JSON.stringify(lock)});
           await fsPromises.writeFile(${JSON.stringify(lock)}, ${JSON.stringify(replacement)}, "utf8");
           throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
@@ -912,7 +914,7 @@ test("#2646 writeFileAtomically does not remove pre-existing temp path when open
 });
 
 test("#2646 withSettingsFileLock two concurrent waiters with stale lock and stale guard fail closed without overlap", async (t) => {
-  const bundleRoot = await tempDirectory(t);
+  const bundleRoot = await realpath(await tempDirectory(t));
   const file = path.join(bundleRoot, "config.toml");
   const lock = path.join(bundleRoot, ".config.toml.lock");
   const guard = `${lock}.reclaim`;
@@ -943,8 +945,8 @@ test("#2646 withSettingsFileLock two concurrent waiters with stale lock and stal
     const { withSettingsFileLock } = await import(${JSON.stringify(lockModuleURL)});
     let entered = 0;
     const results = await Promise.allSettled([
-      withSettingsFileLock(${JSON.stringify(file)}, async () => { entered += 1; }, 500),
-      withSettingsFileLock(${JSON.stringify(file)}, async () => { entered += 1; }, 500),
+      withSettingsFileLock(${JSON.stringify(file)}, async () => { entered += 1; }, 1_000),
+      withSettingsFileLock(${JSON.stringify(file)}, async () => { entered += 1; }, 1_000),
     ]);
     assert.equal(atBarrier, 2, "both waiters must synchronize at the reclaim guard barrier");
     assert.equal(entered, 0, "neither waiter may enter when the reclaim guard is abandoned");

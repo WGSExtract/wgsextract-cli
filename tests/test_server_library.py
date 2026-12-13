@@ -84,9 +84,6 @@ def sex_client(
         pools.append(pool)
         return pool
 
-    # Keep library sex-screen integration tests immune to CPU starvation under
-    # -n 4; timeout behaviour is tested deterministically in test_sex_inference.py.
-    monkeypatch.setattr(quick_sex, "TIME_LIMIT", 60.0)
     monkeypatch.setattr(library_sex, "ThreadPoolExecutor", make_pool)
     with _serve(tmp_path, [work], browse_roots=[work]) as http:
         [pool] = pools
@@ -97,7 +94,9 @@ def sex_client(
 def test_2102_library_preserves_conflicting_evidence_and_honors_declaration(
     sex_client: tuple[Client, _TrackingSexPool],
     work: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(quick_sex, "TIME_LIMIT", 60.0)
     client, pool = sex_client
     female = Path(distributed_alignment(work / "a.bam", x_depth=4, y_depth=0))
     distributed_alignment(work / "b.bam")
@@ -150,6 +149,7 @@ def test_2102_rechecking_unknown_file_does_not_remove_supported_person_sex(
     work: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(quick_sex, "TIME_LIMIT", 60.0)
     client, pool = sex_client
     now = 100.0
     monkeypatch.setattr(library_sex, "monotonic", lambda: now)
@@ -204,6 +204,7 @@ def test_2102_first_screen_runs_before_expired_unknown_refreshes(
     work: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(quick_sex, "TIME_LIMIT", 60.0)
     client, pool = sex_client
     now = 100.0
     monkeypatch.setattr(library_sex, "monotonic", lambda: now)

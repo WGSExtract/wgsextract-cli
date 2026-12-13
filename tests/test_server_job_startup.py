@@ -258,349 +258,371 @@ def test_2646_write_private_json_fsyncs_before_replace(
         assert target.parent.stat().st_mode & 0o777 == 0o700
 
 
-def _install_fake_windows_acl(
-    monkeypatch: pytest.MonkeyPatch,
-    *,
-    fail_step: str | None = None,
-) -> tuple[list[tuple[str, int, int, int | None]], list[str]]:
-    import ctypes
-    from types import SimpleNamespace
-    from unittest.mock import Mock
+class Test2646WindowsPrivateAcls:
+    @staticmethod
+    def _install_fake_windows_acl(
+        monkeypatch: pytest.MonkeyPatch,
+        *,
+        fail_step: str | None = None,
+    ) -> tuple[list[tuple[str, int, int, int | None]], list[str]]:
+        import ctypes
+        from types import SimpleNamespace
+        from unittest.mock import Mock
 
-    sid_text = ctypes.create_unicode_buffer("S-1-5-21-1000")
-    applied: list[tuple[str, int, int, int | None]] = []
-    sddls: list[str] = []
+        sid_text = ctypes.create_unicode_buffer("S-1-5-21-1000")
+        applied: list[tuple[str, int, int, int | None]] = []
+        sddls: list[str] = []
 
-    def open_token(proc: object, access: int, out_token: Any) -> int:
-        if fail_step == "open_token":
-            return 0
-        out_token._obj.value = 42
-        return 1
-
-    def token_info(
-        token: object, info_class: int, buf: Any, length: int, out_len: Any
-    ) -> int:
-        if fail_step == "token_size":
-            out_len._obj.value = 0
-            return 0
-        out_len._obj.value = 32
-        if buf is None:
-            return 0
-        if fail_step == "token_info":
-            return 0
-        return 1
-
-    def sid_to_string(sid: object, out_ptr: Any) -> int:
-        if fail_step == "sid_to_string":
-            return 0
-        # Keep sid_text alive for the duration of the mock so wstring_at reads valid memory.
-        out_ptr._obj.value = ctypes.addressof(sid_text)
-        return 1
-
-    def string_to_sd(sddl: str, rev: int, out_sd: Any, out_size: object) -> int:
-        sddls.append(sddl)
-        if fail_step == "string_to_sd":
-            return 0
-        out_sd._obj.value = 99
-        return 1
-
-    def get_dacl(sd: object, present: Any, out_dacl: Any, defaulted: Any) -> int:
-        if fail_step == "get_dacl":
-            present._obj.value = 0
+        def open_token(proc: object, access: int, out_token: Any) -> int:
+            if fail_step == "open_token":
+                return 0
+            out_token._obj.value = 42
             return 1
-        present._obj.value = 1
-        out_dacl._obj.value = 123
-        defaulted._obj.value = 0
-        return 1
 
-    def set_security(
-        name: str,
-        obj_type: int,
-        sec_info: int,
-        owner: object,
-        group: object,
-        dacl: Any,
-        sacl: object,
-    ) -> int:
-        target = Path(name)
-        size = target.stat().st_size if target.is_file() else None
-        applied.append((name, obj_type, sec_info, size))
-        return 5 if fail_step == "set_security" else 0
+        def token_info(
+            token: object, info_class: int, buf: Any, length: int, out_len: Any
+        ) -> int:
+            if fail_step == "token_size":
+                out_len._obj.value = 0
+                return 0
+            out_len._obj.value = 32
+            if buf is None:
+                return 0
+            if fail_step == "token_info":
+                return 0
+            return 1
 
-    kernel32 = SimpleNamespace(
-        LocalFree=Mock(return_value=None),
-        CloseHandle=Mock(return_value=1),
-        GetCurrentProcess=Mock(return_value=1),
+        def sid_to_string(sid: object, out_ptr: Any) -> int:
+            if fail_step == "sid_to_string":
+                return 0
+            # Keep sid_text alive for the duration of the mock so wstring_at reads valid memory.
+            out_ptr._obj.value = ctypes.addressof(sid_text)
+            return 1
+
+        def string_to_sd(sddl: str, rev: int, out_sd: Any, out_size: object) -> int:
+            sddls.append(sddl)
+            if fail_step == "string_to_sd":
+                return 0
+            out_sd._obj.value = 99
+            return 1
+
+        def get_dacl(sd: object, present: Any, out_dacl: Any, defaulted: Any) -> int:
+            if fail_step == "get_dacl":
+                present._obj.value = 0
+                return 1
+            present._obj.value = 1
+            out_dacl._obj.value = 123
+            defaulted._obj.value = 0
+            return 1
+
+        def set_security(
+            name: str,
+            obj_type: int,
+            sec_info: int,
+            owner: object,
+            group: object,
+            dacl: Any,
+            sacl: object,
+        ) -> int:
+            target = Path(name)
+            size = target.stat().st_size if target.is_file() else None
+            applied.append((name, obj_type, sec_info, size))
+            return 5 if fail_step == "set_security" else 0
+
+        kernel32 = SimpleNamespace(
+            LocalFree=Mock(return_value=None),
+            CloseHandle=Mock(return_value=1),
+            GetCurrentProcess=Mock(return_value=1),
+        )
+        advapi32 = SimpleNamespace(
+            OpenProcessToken=Mock(side_effect=open_token),
+            GetTokenInformation=Mock(side_effect=token_info),
+            ConvertSidToStringSidW=Mock(side_effect=sid_to_string),
+            ConvertStringSecurityDescriptorToSecurityDescriptorW=Mock(
+                side_effect=string_to_sd
+            ),
+            GetSecurityDescriptorDacl=Mock(side_effect=get_dacl),
+            SetNamedSecurityInfoW=Mock(side_effect=set_security),
+        )
+        libraries = {"kernel32": kernel32, "advapi32": advapi32}
+        monkeypatch.setattr(job_record.sys, "platform", "win32")
+        monkeypatch.setattr(
+            ctypes, "WinDLL", lambda name, **kw: libraries[name], raising=False
+        )
+        monkeypatch.setattr(ctypes, "get_last_error", lambda: 5, raising=False)
+        return applied, sddls
+
+    def test_2646_job_manager_enforces_private_state_dir_permissions(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        jobs_dir = tmp_path / "jobs"
+        if sys.platform != "win32":
+            jobs_dir.mkdir(mode=0o755)
+            jobs_dir.chmod(0o755)
+            manager = JobManager(jobs_dir, config_path=None)
+            try:
+                assert jobs_dir.stat().st_mode & 0o777 == 0o700
+            finally:
+                manager.shutdown()
+
+        # On Windows, ensure_private_directory builds a protected owner-only DACL
+        # via advapi32 SetNamedSecurityInfoW.
+        win_dir = tmp_path / "win-jobs"
+        applied, sddls = self._install_fake_windows_acl(monkeypatch)
+        jobs.ensure_private_directory(win_dir)
+        assert win_dir.is_dir()
+        assert sddls == ["D:P(A;OICI;FA;;;S-1-5-21-1000)"]
+        assert [(name, obj, info) for name, obj, info, _ in applied] == [
+            (str(win_dir), 1, 0x80000004)
+        ]
+
+    def test_2646_write_private_json_secures_existing_parent_and_file_before_writing_bearer(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        server_dir = tmp_path / "server"
+        server_dir.mkdir()
+        discovery = server_dir / "server.json"
+        if sys.platform != "win32":
+            server_dir.chmod(0o755)
+
+        applied, sddls = self._install_fake_windows_acl(monkeypatch)
+        job_record.write_private_json(
+            discovery, {"url": "http://127.0.0.1:8000/v1", "token": "live-bearer"}
+        )
+
+        assert (
+            json.loads(discovery.read_text(encoding="utf-8"))["token"] == "live-bearer"
+        )
+        # First secures the existing server/ parent dir (OICI), then secures the temp file
+        # BEFORE any bearer bytes are written (size == 0 at ACL call time).
+        assert sddls == [
+            "D:P(A;OICI;FA;;;S-1-5-21-1000)",
+            "D:P(A;;FA;;;S-1-5-21-1000)",
+        ]
+        assert len(applied) == 2
+        assert applied[0][:3] == (str(server_dir), 1, 0x80000004)
+        assert Path(applied[1][0]).parent == server_dir
+        assert Path(applied[1][0]).name.startswith(".server.json.")
+        assert applied[1][1:3] == (1, 0x80000004)
+        assert applied[1][3] == 0
+
+    @pytest.mark.parametrize(
+        "fail_step",
+        [
+            "open_token",
+            "token_size",
+            "token_info",
+            "sid_to_string",
+            "string_to_sd",
+            "get_dacl",
+            "set_security",
+        ],
     )
-    advapi32 = SimpleNamespace(
-        OpenProcessToken=Mock(side_effect=open_token),
-        GetTokenInformation=Mock(side_effect=token_info),
-        ConvertSidToStringSidW=Mock(side_effect=sid_to_string),
-        ConvertStringSecurityDescriptorToSecurityDescriptorW=Mock(
-            side_effect=string_to_sd
-        ),
-        GetSecurityDescriptorDacl=Mock(side_effect=get_dacl),
-        SetNamedSecurityInfoW=Mock(side_effect=set_security),
-    )
-    libraries = {"kernel32": kernel32, "advapi32": advapi32}
-    monkeypatch.setattr(job_record.sys, "platform", "win32")
-    monkeypatch.setattr(
-        ctypes, "WinDLL", lambda name, **kw: libraries[name], raising=False
-    )
-    monkeypatch.setattr(ctypes, "get_last_error", lambda: 5, raising=False)
-    return applied, sddls
+    def test_2646_windows_acl_failure_refuses_job_manager_and_discovery_writes(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fail_step: str
+    ) -> None:
+        from wgsextract_cli.core.utils import WGSExtractError
 
+        self._install_fake_windows_acl(monkeypatch, fail_step=fail_step)
 
-def test_2646_job_manager_enforces_private_state_dir_permissions(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    jobs_dir = tmp_path / "jobs"
-    if sys.platform != "win32":
-        jobs_dir.mkdir(mode=0o755)
-        jobs_dir.chmod(0o755)
+        with pytest.raises(WGSExtractError, match="Cannot enforce owner-only Windows"):
+            JobManager(tmp_path / "jobs", config_path=None)
+
+        discovery = tmp_path / "server" / "server.json"
+        with pytest.raises(WGSExtractError, match="Cannot enforce owner-only Windows"):
+            job_record.write_private_json(discovery, {"token": "never-written"})
+        assert not discovery.exists()
+        if discovery.parent.exists():
+            assert list(discovery.parent.iterdir()) == []
+
+    def test_2646_serve_startup_secures_server_state_dir_and_refuses_on_acl_failure(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import argparse
+
+        from wgsextract_cli.commands import serve as serve_cmd
+        from wgsextract_cli.core import last_run
+        from wgsextract_cli.core.utils import WGSExtractError
+
+        state_root = tmp_path / "state"
+        monkeypatch.setattr(last_run, "state_directory", lambda: state_root)
+        self._install_fake_windows_acl(monkeypatch, fail_step="set_security")
+
+        args = argparse.Namespace(
+            openapi=False,
+            port=0,
+            listen="127.0.0.1",
+            public_url=None,
+            allow=[],
+            allow_destructive=False,
+            max_jobs=1,
+            max_downloads=1,
+            job_history_min_jobs=None,
+            job_history_max_bytes=None,
+            mcp=False,
+            mcp_transport=None,
+            allow_jobs=False,
+            ready_json=False,
+            debug=False,
+            card=None,
+        )
+        with pytest.raises(WGSExtractError, match="Cannot enforce owner-only Windows"):
+            serve_cmd.run(args)
+        assert not (state_root / "server" / "server.json").exists()
+
+    @pytest.mark.skipif(sys.platform != "win32", reason="Windows NTFS ACL")
+    def test_2646_windows_real_discovery_file_and_jobs_dir_have_owner_only_protected_dacl(
+        self, tmp_path: Path
+    ) -> None:
+        import ctypes
+        import re
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+
+        kernel32.GetCurrentProcess.argtypes = ()
+        kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+        kernel32.LocalFree.argtypes = (ctypes.c_void_p,)
+        kernel32.LocalFree.restype = ctypes.c_void_p
+        kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        kernel32.CloseHandle.restype = wintypes.BOOL
+
+        advapi32.OpenProcessToken.argtypes = (
+            wintypes.HANDLE,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.HANDLE),
+        )
+        advapi32.OpenProcessToken.restype = wintypes.BOOL
+        advapi32.GetTokenInformation.argtypes = (
+            wintypes.HANDLE,
+            ctypes.c_int,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+        )
+        advapi32.GetTokenInformation.restype = wintypes.BOOL
+        advapi32.ConvertSidToStringSidW.argtypes = (
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_void_p),
+        )
+        advapi32.ConvertSidToStringSidW.restype = wintypes.BOOL
+        advapi32.ConvertStringSidToSidW.argtypes = (
+            wintypes.LPCWSTR,
+            ctypes.POINTER(ctypes.c_void_p),
+        )
+        advapi32.ConvertStringSidToSidW.restype = wintypes.BOOL
+        advapi32.GetNamedSecurityInfoW.argtypes = (
+            wintypes.LPWSTR,
+            ctypes.c_int,
+            wintypes.DWORD,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_void_p),
+        )
+        advapi32.GetNamedSecurityInfoW.restype = wintypes.DWORD
+        advapi32.ConvertSecurityDescriptorToStringSecurityDescriptorW.argtypes = (
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(wintypes.ULONG),
+        )
+        advapi32.ConvertSecurityDescriptorToStringSecurityDescriptorW.restype = (
+            wintypes.BOOL
+        )
+
+        def current_user_sid() -> str:
+            class _SidAttr(ctypes.Structure):
+                _fields_ = [("sid", ctypes.c_void_p), ("attributes", wintypes.DWORD)]
+
+            token = wintypes.HANDLE()
+            assert advapi32.OpenProcessToken(
+                kernel32.GetCurrentProcess(), 0x0008, ctypes.byref(token)
+            )
+            sid_ptr = ctypes.c_void_p()
+            try:
+                size = wintypes.DWORD()
+                advapi32.GetTokenInformation(token, 1, None, 0, ctypes.byref(size))
+                buf = ctypes.create_string_buffer(size.value)
+                assert advapi32.GetTokenInformation(
+                    token, 1, buf, size, ctypes.byref(size)
+                )
+                user = _SidAttr.from_buffer(buf)
+                assert advapi32.ConvertSidToStringSidW(user.sid, ctypes.byref(sid_ptr))
+                assert sid_ptr.value is not None
+                return ctypes.wstring_at(sid_ptr.value)
+            finally:
+                if sid_ptr.value is not None:
+                    kernel32.LocalFree(sid_ptr)
+                kernel32.CloseHandle(token)
+
+        def canonical_sid(trustee: str) -> str:
+            # SDDL abbreviates well-known SIDs such as Local Administrator (RID 500 -> "LA").
+            sid_ptr = ctypes.c_void_p()
+            str_ptr = ctypes.c_void_p()
+            if not advapi32.ConvertStringSidToSidW(trustee, ctypes.byref(sid_ptr)):
+                return trustee
+            try:
+                assert advapi32.ConvertSidToStringSidW(sid_ptr, ctypes.byref(str_ptr))
+                assert str_ptr.value is not None
+                return ctypes.wstring_at(str_ptr.value)
+            finally:
+                if str_ptr.value is not None:
+                    kernel32.LocalFree(str_ptr)
+                if sid_ptr.value is not None:
+                    kernel32.LocalFree(sid_ptr)
+
+        def read_dacl_sddl(target: Path) -> str:
+            sd = ctypes.c_void_p()
+            sddl_ptr = ctypes.c_void_p()
+            result = advapi32.GetNamedSecurityInfoW(
+                str(target), 1, 0x00000004, None, None, None, None, ctypes.byref(sd)
+            )
+            assert result == 0, f"GetNamedSecurityInfoW failed: {result}"
+            try:
+                assert advapi32.ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                    sd, 1, 0x00000004, ctypes.byref(sddl_ptr), None
+                )
+                assert sddl_ptr.value is not None
+                return ctypes.wstring_at(sddl_ptr.value)
+            finally:
+                if sddl_ptr.value is not None:
+                    kernel32.LocalFree(sddl_ptr)
+                if sd.value is not None:
+                    kernel32.LocalFree(sd)
+
+        user_sid = current_user_sid()
+        server_dir = tmp_path / "server"
+        discovery = server_dir / "server.json"
+        jobs_dir = server_dir / "jobs"
+
+        job_record.write_private_json(
+            discovery,
+            {
+                "url": "http://127.0.0.1:8000/v1",
+                "token": "real-win-bearer",
+                "pid": os.getpid(),
+            },
+        )
         manager = JobManager(jobs_dir, config_path=None)
         try:
-            assert jobs_dir.stat().st_mode & 0o777 == 0o700
+            for path_to_check in (server_dir, discovery, jobs_dir):
+                sddl = read_dacl_sddl(path_to_check)
+                match = re.match(r"^D:([A-Z]*)\((.*)\)$", sddl)
+                assert match is not None, f"Unexpected SDDL on {path_to_check}: {sddl}"
+                flags, aces_body = match.groups()
+                assert "P" in flags, f"DACL is not protected on {path_to_check}: {sddl}"
+                aces = re.findall(r"\(([^)]+)\)", f"({aces_body})")
+                assert aces, f"Empty DACL on {path_to_check}: {sddl}"
+                trustees = {canonical_sid(ace.split(";")[-1]) for ace in aces}
+                assert trustees == {user_sid}, (
+                    f"Non-owner ACE trustee on {path_to_check}: {sddl}"
+                )
         finally:
             manager.shutdown()
-
-    # On Windows, ensure_private_directory builds a protected owner-only DACL
-    # via advapi32 SetNamedSecurityInfoW.
-    win_dir = tmp_path / "win-jobs"
-    applied, sddls = _install_fake_windows_acl(monkeypatch)
-    jobs.ensure_private_directory(win_dir)
-    assert win_dir.is_dir()
-    assert sddls == ["D:P(A;OICI;FA;;;S-1-5-21-1000)"]
-    assert [(name, obj, info) for name, obj, info, _ in applied] == [
-        (str(win_dir), 1, 0x80000004)
-    ]
-
-
-def test_2646_write_private_json_secures_existing_parent_and_file_before_writing_bearer(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    server_dir = tmp_path / "server"
-    server_dir.mkdir()
-    discovery = server_dir / "server.json"
-    if sys.platform != "win32":
-        server_dir.chmod(0o755)
-
-    applied, sddls = _install_fake_windows_acl(monkeypatch)
-    job_record.write_private_json(
-        discovery, {"url": "http://127.0.0.1:8000/v1", "token": "live-bearer"}
-    )
-
-    assert json.loads(discovery.read_text(encoding="utf-8"))["token"] == "live-bearer"
-    # First secures the existing server/ parent dir (OICI), then secures the temp file
-    # BEFORE any bearer bytes are written (size == 0 at ACL call time).
-    assert sddls == [
-        "D:P(A;OICI;FA;;;S-1-5-21-1000)",
-        "D:P(A;;FA;;;S-1-5-21-1000)",
-    ]
-    assert len(applied) == 2
-    assert applied[0][:3] == (str(server_dir), 1, 0x80000004)
-    assert Path(applied[1][0]).parent == server_dir
-    assert Path(applied[1][0]).name.startswith(".server.json.")
-    assert applied[1][1:3] == (1, 0x80000004)
-    assert applied[1][3] == 0
-
-
-@pytest.mark.parametrize(
-    "fail_step",
-    [
-        "open_token",
-        "token_size",
-        "token_info",
-        "sid_to_string",
-        "string_to_sd",
-        "get_dacl",
-        "set_security",
-    ],
-)
-def test_2646_windows_acl_failure_refuses_job_manager_and_discovery_writes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fail_step: str
-) -> None:
-    from wgsextract_cli.core.utils import WGSExtractError
-
-    _install_fake_windows_acl(monkeypatch, fail_step=fail_step)
-
-    with pytest.raises(WGSExtractError, match="Cannot enforce owner-only Windows"):
-        JobManager(tmp_path / "jobs", config_path=None)
-
-    discovery = tmp_path / "server" / "server.json"
-    with pytest.raises(WGSExtractError, match="Cannot enforce owner-only Windows"):
-        job_record.write_private_json(discovery, {"token": "never-written"})
-    assert not discovery.exists()
-    if discovery.parent.exists():
-        assert list(discovery.parent.iterdir()) == []
-
-
-def test_2646_serve_startup_secures_server_state_dir_and_refuses_on_acl_failure(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import argparse
-
-    from wgsextract_cli.commands import serve as serve_cmd
-    from wgsextract_cli.core import last_run
-    from wgsextract_cli.core.utils import WGSExtractError
-
-    state_root = tmp_path / "state"
-    monkeypatch.setattr(last_run, "state_directory", lambda: state_root)
-    _install_fake_windows_acl(monkeypatch, fail_step="set_security")
-
-    args = argparse.Namespace(
-        openapi=False,
-        port=0,
-        listen="127.0.0.1",
-        public_url=None,
-        allow=[],
-        allow_destructive=False,
-        max_jobs=1,
-        max_downloads=1,
-        job_history_min_jobs=None,
-        job_history_max_bytes=None,
-        mcp=False,
-        mcp_transport=None,
-        allow_jobs=False,
-        ready_json=False,
-        debug=False,
-        card=None,
-    )
-    with pytest.raises(WGSExtractError, match="Cannot enforce owner-only Windows"):
-        serve_cmd.run(args)
-    assert not (state_root / "server" / "server.json").exists()
-
-
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows NTFS ACL")
-def test_2646_windows_real_discovery_file_and_jobs_dir_have_owner_only_protected_dacl(
-    tmp_path: Path,
-) -> None:
-    import ctypes
-    import re
-    from ctypes import wintypes
-
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
-
-    kernel32.GetCurrentProcess.argtypes = ()
-    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
-    kernel32.LocalFree.argtypes = (ctypes.c_void_p,)
-    kernel32.LocalFree.restype = ctypes.c_void_p
-    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
-    kernel32.CloseHandle.restype = wintypes.BOOL
-
-    advapi32.OpenProcessToken.argtypes = (
-        wintypes.HANDLE,
-        wintypes.DWORD,
-        ctypes.POINTER(wintypes.HANDLE),
-    )
-    advapi32.OpenProcessToken.restype = wintypes.BOOL
-    advapi32.GetTokenInformation.argtypes = (
-        wintypes.HANDLE,
-        ctypes.c_int,
-        ctypes.c_void_p,
-        wintypes.DWORD,
-        ctypes.POINTER(wintypes.DWORD),
-    )
-    advapi32.GetTokenInformation.restype = wintypes.BOOL
-    advapi32.ConvertSidToStringSidW.argtypes = (
-        ctypes.c_void_p,
-        ctypes.POINTER(ctypes.c_void_p),
-    )
-    advapi32.ConvertSidToStringSidW.restype = wintypes.BOOL
-    advapi32.GetNamedSecurityInfoW.argtypes = (
-        wintypes.LPWSTR,
-        ctypes.c_int,
-        wintypes.DWORD,
-        ctypes.c_void_p,
-        ctypes.c_void_p,
-        ctypes.c_void_p,
-        ctypes.c_void_p,
-        ctypes.POINTER(ctypes.c_void_p),
-    )
-    advapi32.GetNamedSecurityInfoW.restype = wintypes.DWORD
-    advapi32.ConvertSecurityDescriptorToStringSecurityDescriptorW.argtypes = (
-        ctypes.c_void_p,
-        wintypes.DWORD,
-        wintypes.DWORD,
-        ctypes.POINTER(ctypes.c_void_p),
-        ctypes.POINTER(wintypes.ULONG),
-    )
-    advapi32.ConvertSecurityDescriptorToStringSecurityDescriptorW.restype = (
-        wintypes.BOOL
-    )
-
-    def current_user_sid() -> str:
-        class _SidAttr(ctypes.Structure):
-            _fields_ = [("sid", ctypes.c_void_p), ("attributes", wintypes.DWORD)]
-
-        token = wintypes.HANDLE()
-        assert advapi32.OpenProcessToken(
-            kernel32.GetCurrentProcess(), 0x0008, ctypes.byref(token)
-        )
-        sid_ptr = ctypes.c_void_p()
-        try:
-            size = wintypes.DWORD()
-            advapi32.GetTokenInformation(token, 1, None, 0, ctypes.byref(size))
-            buf = ctypes.create_string_buffer(size.value)
-            assert advapi32.GetTokenInformation(token, 1, buf, size, ctypes.byref(size))
-            user = _SidAttr.from_buffer(buf)
-            assert advapi32.ConvertSidToStringSidW(user.sid, ctypes.byref(sid_ptr))
-            assert sid_ptr.value is not None
-            return ctypes.wstring_at(sid_ptr.value)
-        finally:
-            if sid_ptr.value is not None:
-                kernel32.LocalFree(sid_ptr)
-            kernel32.CloseHandle(token)
-
-    def read_dacl_sddl(target: Path) -> str:
-        sd = ctypes.c_void_p()
-        sddl_ptr = ctypes.c_void_p()
-        result = advapi32.GetNamedSecurityInfoW(
-            str(target), 1, 0x00000004, None, None, None, None, ctypes.byref(sd)
-        )
-        assert result == 0, f"GetNamedSecurityInfoW failed: {result}"
-        try:
-            assert advapi32.ConvertSecurityDescriptorToStringSecurityDescriptorW(
-                sd, 1, 0x00000004, ctypes.byref(sddl_ptr), None
-            )
-            assert sddl_ptr.value is not None
-            return ctypes.wstring_at(sddl_ptr.value)
-        finally:
-            if sddl_ptr.value is not None:
-                kernel32.LocalFree(sddl_ptr)
-            if sd.value is not None:
-                kernel32.LocalFree(sd)
-
-    user_sid = current_user_sid()
-    server_dir = tmp_path / "server"
-    discovery = server_dir / "server.json"
-    jobs_dir = server_dir / "jobs"
-
-    job_record.write_private_json(
-        discovery,
-        {
-            "url": "http://127.0.0.1:8000/v1",
-            "token": "real-win-bearer",
-            "pid": os.getpid(),
-        },
-    )
-    manager = JobManager(jobs_dir, config_path=None)
-    try:
-        for path_to_check in (server_dir, discovery, jobs_dir):
-            sddl = read_dacl_sddl(path_to_check)
-            match = re.match(r"^D:([A-Z]*)\((.*)\)$", sddl)
-            assert match is not None, f"Unexpected SDDL on {path_to_check}: {sddl}"
-            flags, aces_body = match.groups()
-            assert "P" in flags, f"DACL is not protected on {path_to_check}: {sddl}"
-            aces = re.findall(r"\(([^)]+)\)", f"({aces_body})")
-            assert aces, f"Empty DACL on {path_to_check}: {sddl}"
-            trustees = {ace.split(";")[-1] for ace in aces}
-            assert trustees == {user_sid}, (
-                f"Non-owner ACE trustee on {path_to_check}: {sddl}"
-            )
-    finally:
-        manager.shutdown()
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows Job Object")

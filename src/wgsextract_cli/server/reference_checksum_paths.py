@@ -608,7 +608,8 @@ def _recorded_verification_paths(path: Path) -> Iterator[Path]:
 
 
 # Distinct aliases can multiply the scan even without a directory cycle.
-_BOOTSTRAP_FALLBACK_ENTRY_LIMIT = 20_000
+BOOTSTRAP_FALLBACK_ENTRY_LIMIT = 20_000
+_BOOTSTRAP_FALLBACK_ENTRY_LIMIT = BOOTSTRAP_FALLBACK_ENTRY_LIMIT
 
 
 def _unconfirmed_directory(path: Path, fallback: Path) -> Path:
@@ -633,7 +634,7 @@ def _bootstrap_manifest_asset_candidates(
             report_unconfirmed(root)
             return
         pending: list[tuple[Path, frozenset[Path]]] = [(root, frozenset())]
-        remaining = _BOOTSTRAP_FALLBACK_ENTRY_LIMIT
+        remaining = BOOTSTRAP_FALLBACK_ENTRY_LIMIT
         candidates: list[Path] = []
         unconfirmed: set[Path] = set()
         while pending:

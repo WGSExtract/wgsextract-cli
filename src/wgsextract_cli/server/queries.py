@@ -590,12 +590,12 @@ def _report_file(guard: PathGuard, path: Path) -> Path:
                         # skip in-scope or in-scope dangling symlinks rather than following them.
                         if not guard.allows(candidate):
                             in_scope_dangling = False
-                            if isinstance(directory, int) and stat.S_ISLNK(
-                                info.st_mode
-                            ):
+                            if stat.S_ISLNK(info.st_mode):
                                 try:
-                                    raw_target = os.readlink(
-                                        entry.name, dir_fd=directory
+                                    raw_target = (
+                                        os.readlink(entry.name, dir_fd=directory)
+                                        if isinstance(directory, int)
+                                        else os.readlink(candidate)
                                     )
                                 except OSError:
                                     raw_target = ""

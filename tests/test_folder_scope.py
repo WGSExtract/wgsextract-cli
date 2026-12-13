@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import ntpath
 import os
+import stat
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from tests.server_path_cases import _RecordingFlavour
 from wgsextract_cli.commands import serve as serve_cmd
+from wgsextract_cli.core import folder_scope
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.folder_scope import (
     FolderScope,
@@ -19,7 +22,6 @@ from wgsextract_cli.core.folder_scope import (
     is_network_path,
     is_unc_share_path,
     path_in_root,
-    supports_safe_dir_fd_links,
 )
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.server.operations import PathGuard, RequestError
@@ -239,17 +241,13 @@ def test_2654_folder_scope_admits_intra_root_symlinks_and_refuses_escapes_loops_
     scope = FolderScope([root])
     guard = PathGuard([root])
 
-    # Nonexistent regular output paths are admitted; intra-root symlinks are
-    # admitted where safe dir_fd no-follow hop authorization is available.
+    # Nonexistent regular output paths and intra-root symlinks are admitted
+    # across both POSIX dir_fd and Windows readlink hop authorization.
     assert scope.allows(root / "future_output.bam")
-    if supports_safe_dir_fd_links():
-        assert scope.allows(intra_file)
-        assert scope.allows(intra_dir)
-        assert scope.allows(intra_dir / "v2.bam")
-        assert scope.allows(intra_dir / "future_output.bam")
-    else:
-        assert not scope.allows(intra_file)
-        assert not scope.allows(intra_dir)
+    assert scope.allows(intra_file)
+    assert scope.allows(intra_dir)
+    assert scope.allows(intra_dir / "v2.bam")
+    assert scope.allows(intra_dir / "future_output.bam")
 
     # Escaping, broken, and looping symlinks are strictly refused.
     for bad in (
@@ -408,3 +406,113 @@ def test_2654_configured_mygenomes_root_refuses_unc_write_root(
         serve_cmd, "mygenomes_library", lambda: r"\\server\share\mygenomes"
     )
     assert serve_cmd._configured_mygenomes_root() is None
+
+
+def test_2654_readlink_fallback_handles_intra_root_links_and_cloud_zero_reparse_tag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Exercise the Windows/fallback branch directly: intra-root and cross-root
+    symlinks work without probing unconfigured UNC targets, and verified zero-tag
+    Windows cloud placeholders stay admitted while unverified ones fail closed."""
+    monkeypatch.setattr(folder_scope, "supports_safe_dir_fd_links", lambda: False)
+
+    root = tmp_path / "root"
+    real_dir = root / "real"
+    real_dir.mkdir(parents=True)
+    real_file = real_dir / "v2.bam"
+    real_file.write_bytes(b"synthetic")
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    outside_fa = outside / "hg38.fa"
+    outside_fa.write_text(">chr1\nA\n", encoding="utf-8")
+
+    intra_file = root / "latest.bam"
+    intra_dir = root / "alias"
+    cross_file = root / "hg38.fa"
+    evil_unc = root / "evil_unc.bam"
+    broken_inside = root / "broken.bam"
+    loop_a = root / "loop_a"
+    loop_b = root / "loop_b"
+    try:
+        intra_file.symlink_to(real_file)
+        intra_dir.symlink_to(real_dir, target_is_directory=True)
+        cross_file.symlink_to(outside_fa)
+        evil_unc.symlink_to(r"\\host\share\secret.bam")
+        broken_inside.symlink_to(root / "missing.bam")
+        loop_a.symlink_to(loop_b)
+        loop_b.symlink_to(loop_a)
+    except OSError:
+        pytest.skip("Symlinks are unavailable")
+
+    scope = FolderScope([root])
+    assert scope.allows(intra_file)
+    assert scope.allows(intra_dir)
+    assert scope.allows(intra_dir / "v2.bam")
+    assert scope.allows(intra_dir / "future_output.bam")
+    assert not scope.allows(cross_file)
+    assert not scope.allows(evil_unc)
+    assert not scope.allows(broken_inside)
+    assert not scope.allows(loop_a)
+
+    # Cross-allowed-root symlink to an explicitly allowed single-file root is admitted.
+    two_roots = FolderScope([root, outside_fa])
+    assert two_roots.allows(cross_file)
+
+    # Verified zero-tag cloud reparse point stays admitted; unverified fails closed.
+    cloud_bam = root / "hydrated.bam"
+    unknown_bam = root / "unknown.bam"
+    cloud_bam.write_bytes(b"bam")
+    unknown_bam.write_bytes(b"bam")
+    reparse_attr = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+    monkeypatch.setattr(
+        stat, "FILE_ATTRIBUTE_REPARSE_POINT", reparse_attr, raising=False
+    )
+    cloud_tag = 0x9000001A
+    real_lstat = Path.lstat
+    real_scandir = os.scandir
+
+    def fake_stat_obj(info: os.stat_result, *, attrs: int, tag: int) -> SimpleNamespace:
+        return SimpleNamespace(
+            st_mode=info.st_mode,
+            st_ino=info.st_ino,
+            st_dev=info.st_dev,
+            st_size=info.st_size,
+            st_file_attributes=attrs,
+            st_reparse_tag=tag,
+        )
+
+    def zero_tag_lstat(self: Path) -> object:
+        info = real_lstat(self)
+        if self in {cloud_bam, unknown_bam}:
+            return fake_stat_obj(info, attrs=reparse_attr, tag=0)
+        return info
+
+    class _FakeEntry:
+        def __init__(self, inner: os.DirEntry[str]) -> None:
+            self._inner = inner
+            self.name = inner.name
+
+        def stat(self, *, follow_symlinks: bool = True) -> object:
+            info = self._inner.stat(follow_symlinks=follow_symlinks)
+            if self.name == cloud_bam.name:
+                return fake_stat_obj(info, attrs=reparse_attr, tag=cloud_tag)
+            if self.name == unknown_bam.name:
+                return fake_stat_obj(info, attrs=reparse_attr, tag=0)
+            return info
+
+    class _FakeScandir:
+        def __init__(self, path: os.PathLike[str] | str | int) -> None:
+            self._inner = real_scandir(path)
+
+        def __enter__(self) -> list[_FakeEntry]:
+            return [_FakeEntry(item) for item in self._inner.__enter__()]
+
+        def __exit__(self, *exc_info: object) -> object:
+            return self._inner.__exit__(*exc_info)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "lstat", zero_tag_lstat)
+        patch.setattr(os, "scandir", _FakeScandir)
+        assert scope.allows(cloud_bam)
+        assert not scope.allows(unknown_bam)

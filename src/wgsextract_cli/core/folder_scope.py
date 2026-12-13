@@ -544,6 +544,77 @@ def _verify_anchored_entry_posix(root: Path, *, allow_missing: bool = False) -> 
     return True
 
 
+def _verified_cloud_reparse_in_dir(
+    parent_dir: str, name: str, info: os.stat_result
+) -> bool:
+    """Confirm a zero-tag Windows reparse point via DirEntry.stat when lstat zeroes it."""
+    if stat.S_ISLNK(info.st_mode) or not (
+        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        and getattr(info, "st_reparse_tag", 0) == 0
+    ):
+        return False
+    target = name.casefold() if os.name == "nt" else name
+    try:
+        with os.scandir(parent_dir) as listing:
+            for item in listing:
+                entry_name = item.name.casefold() if os.name == "nt" else item.name
+                if entry_name == target:
+                    entry_info = item.stat(follow_symlinks=False)
+                    return bool(
+                        getattr(entry_info, "st_file_attributes", 0)
+                        & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                    ) and not is_reparse_link(entry_info)
+    except OSError:
+        return False
+    return False
+
+
+def _verify_anchored_entry_windows(
+    root: Path, *, allow_missing: bool = False, allow_file: bool = False
+) -> bool:
+    """Verify ``root`` (dir or single regular file) has no link on it or any ancestor."""
+    if sys.platform != "win32":
+        return True
+    if os.name != "nt":
+        return True
+    if is_unc_share_path(str(root)):
+        if _verify_unc_prefixes_no_links(root, allow_missing=allow_missing):
+            return True
+        if not allow_file or not root.parts[1:]:
+            return False
+        if not _verify_unc_prefixes_no_links(root.parent, allow_missing=False):
+            return False
+        try:
+            info = root.lstat()
+        except FileNotFoundError:
+            return allow_missing
+        except OSError:
+            return False
+        return not is_reparse_link(info) or _verified_cloud_reparse_in_dir(
+            str(root.parent), root.name, info
+        )
+    if sys.platform == "win32":
+        if not on_local_drive(root):
+            return False
+        try:
+            verify_windows_anchored_dir(root, allow_missing=allow_missing)
+            return True
+        except OSError:
+            if not allow_file:
+                return False
+            try:
+                verify_windows_anchored_dir(root.parent, allow_missing=False)
+                info = root.lstat()
+            except (OSError, ValueError):
+                return False
+            return not is_reparse_link(info) or _verified_cloud_reparse_in_dir(
+                str(root.parent), root.name, info
+            )
+        except ValueError:
+            return False
+    return True
+
+
 def resolve_path_in_root(
     root: Path,
     parts: tuple[str, ...],
@@ -553,11 +624,11 @@ def resolve_path_in_root(
 ) -> Path | None:
     """Safely resolve ``parts`` under anchored ``root`` without probing outside links.
 
-    On POSIX (with ``dir_fd`` ``O_NOFOLLOW`` + ``readlink``), follows intra-root
-    symlinks hop-by-hop with lexical authorization before any target I/O, and
-    fails closed if ``root`` or any ancestor has been replaced by a link.
-    On Windows/backends without ``dir_fd`` ``readlink``, skips untrusted links
-    rather than calling ``realpath`` on them.
+    On POSIX (with ``dir_fd`` ``O_NOFOLLOW`` + ``readlink``) and Windows (via
+    anchored ``verify_windows_anchored_dir`` + ``os.readlink``), follows
+    intra-root symlinks hop-by-hop with lexical authorization before any target
+    I/O, never calls ``realpath`` on untrusted links, and fails closed if
+    ``root`` or any ancestor has been replaced by a link.
     """
     roots = allowed_roots if allowed_roots is not None else (root,)
     if sys.platform != "win32" and supports_safe_dir_fd_links():
@@ -568,6 +639,10 @@ def resolve_path_in_root(
                 else None
             )
         current_root = root
+        root_prefix = os.path.normpath(str(current_root))
+        sep_prefix = (
+            root_prefix if root_prefix.endswith(os.sep) else root_prefix + os.sep
+        )
         remaining: list[tuple[str, bool]] = [(part, False) for part in parts]
         hops = 0
         flags = os.O_DIRECTORY | os.O_NOFOLLOW
@@ -600,14 +675,24 @@ def resolve_path_in_root(
                     cur_parts.pop()
                     os.close(owned_fds.pop())
                     continue
+                if os.sep in part or (os.altsep is not None and os.altsep in part):
+                    return None
+                candidate = os.path.normpath(
+                    os.path.join(root_prefix, *cur_parts, part)
+                )
+                if not candidate.startswith(sep_prefix):
+                    return None
+                safe_part = os.path.basename(candidate)
+                if not safe_part or safe_part in {".", ".."}:
+                    return None
                 parent_fd = owned_fds[-1] if owned_fds else root_fd
                 try:
-                    info = os.stat(part, dir_fd=parent_fd, follow_symlinks=False)
+                    info = os.stat(safe_part, dir_fd=parent_fd, follow_symlinks=False)
                 except FileNotFoundError:
                     if via_link or not allow_missing:
                         return None
                     tail = authorize_link_hop(
-                        "/".join([part, *(p for p, _ in remaining)]),
+                        "/".join([safe_part, *(p for p, _ in remaining)]),
                         current_root,
                         tuple(cur_parts),
                     )
@@ -616,7 +701,7 @@ def resolve_path_in_root(
                     hops += 1
                     if hops > MAX_SYMLINK_HOPS:
                         return None
-                    raw_target = os.readlink(part, dir_fd=parent_fd)
+                    raw_target = os.readlink(safe_part, dir_fd=parent_fd)
                     hop = _authorize_hop_across_roots(
                         raw_target, current_root, tuple(cur_parts), roots
                     )
@@ -636,6 +721,12 @@ def resolve_path_in_root(
                         os.close(root_fd)
                         root_fd = None
                         current_root = next_root
+                        root_prefix = os.path.normpath(str(current_root))
+                        sep_prefix = (
+                            root_prefix
+                            if root_prefix.endswith(os.sep)
+                            else root_prefix + os.sep
+                        )
                         root_fd = open_anchored_root_fd(
                             current_root, allow_missing=False
                         )
@@ -645,62 +736,123 @@ def resolve_path_in_root(
                 if remaining:
                     if not stat.S_ISDIR(info.st_mode):
                         return None
-                    child = os.open(part, flags | search, dir_fd=parent_fd)
+                    child = os.open(safe_part, flags | search, dir_fd=parent_fd)
                     owned_fds.append(child)
-                    cur_parts.append(part)
+                    cur_parts.append(safe_part)
                 else:
-                    return current_root.joinpath(*cur_parts, part)
+                    return current_root.joinpath(*cur_parts, safe_part)
             return current_root.joinpath(*cur_parts)
         except OSError:
             return None
         finally:
             _close_all()
 
-    # Windows / fallback: never call realpath on an untrusted symlink.
-    if sys.platform == "win32" and os.name == "nt":
-        if is_unc_share_path(str(root)):
-            if not _verify_unc_prefixes_no_links(root, allow_missing=allow_missing):
-                return None
-        elif on_local_drive(root):
-            try:
-                verify_windows_anchored_dir(root, allow_missing=allow_missing)
-            except OSError:
-                if parts:
-                    return None
-                try:
-                    verify_windows_anchored_dir(root.parent, allow_missing=False)
-                    info = root.lstat()
-                    if is_reparse_link(info):
-                        return None
-                except (OSError, ValueError):
-                    return None
-            except ValueError:
-                return None
-        else:
-            return None
-    current = root
-    for index, part in enumerate(parts):
+    # Windows / fallback: anchor-verify root and authorize every symlink hop
+    # lexically via os.readlink() before touching any target (never call realpath).
+    if not parts:
+        return (
+            root
+            if _verify_anchored_entry_windows(
+                root, allow_missing=allow_missing, allow_file=True
+            )
+            else None
+        )
+    current_root = root
+    if not _verify_anchored_entry_windows(
+        current_root, allow_missing=allow_missing, allow_file=False
+    ):
+        return None
+    remaining_win: list[tuple[str, bool]] = [(part, False) for part in parts]
+    cur_parts_win: list[str] = []
+    hops_win = 0
+    root_prefix = os.path.normpath(str(current_root))
+    sep_prefix = root_prefix if root_prefix.endswith(os.sep) else root_prefix + os.sep
+    while remaining_win:
+        part, via_link = remaining_win.pop(0)
         if not part or part == ".":
             continue
         if part == "..":
+            if not cur_parts_win:
+                return None
+            cur_parts_win.pop()
+            continue
+        if (
+            os.sep in part
+            or (os.altsep is not None and os.altsep in part)
+            or (os.name == "nt" and ":" in part)
+        ):
             return None
-        current = current / part
+        candidate = os.path.normpath(os.path.join(root_prefix, *cur_parts_win, part))
+        if not candidate.startswith(sep_prefix):
+            return None
+        safe_part = os.path.basename(candidate)
+        if not safe_part or safe_part in {".", ".."}:
+            return None
+        candidate_path = Path(candidate)
         try:
-            info = current.lstat()
+            info = candidate_path.lstat()
         except FileNotFoundError:
-            if not allow_missing:
+            if via_link or not allow_missing:
                 return None
-            remaining_parts = parts[index + 1 :]
-            if any(p == ".." for p in remaining_parts):
-                return None
-            return root.joinpath(*parts)
+            tail = authorize_link_hop(
+                os.sep.join([safe_part, *(p for p, _ in remaining_win)]),
+                current_root,
+                tuple(cur_parts_win),
+            )
+            return current_root.joinpath(*tail) if tail is not None else None
         except OSError:
             return None
         if is_reparse_link(info):
-            return None
-        if index < len(parts) - 1 and not stat.S_ISDIR(info.st_mode):
-            return None
-    return current
+            if _verified_cloud_reparse_in_dir(
+                os.path.dirname(candidate), safe_part, info
+            ):
+                if remaining_win:
+                    if not stat.S_ISDIR(info.st_mode):
+                        return None
+                    cur_parts_win.append(safe_part)
+                    continue
+                return candidate_path
+            hops_win += 1
+            if hops_win > MAX_SYMLINK_HOPS:
+                return None
+            try:
+                raw_target = os.readlink(candidate)
+            except OSError:
+                return None
+            hop = _authorize_hop_across_roots(
+                raw_target, current_root, tuple(cur_parts_win), roots
+            )
+            if hop is None:
+                return None
+            next_root, next_parts = hop
+            if not next_parts and not remaining_win:
+                if not _verify_anchored_entry_windows(
+                    next_root, allow_missing=False, allow_file=True
+                ):
+                    return None
+                return next_root
+            cur_parts_win.clear()
+            if next_root != current_root:
+                if not _verify_anchored_entry_windows(
+                    next_root, allow_missing=False, allow_file=False
+                ):
+                    return None
+                current_root = next_root
+                root_prefix = os.path.normpath(str(current_root))
+                sep_prefix = (
+                    root_prefix
+                    if root_prefix.endswith(os.sep)
+                    else root_prefix + os.sep
+                )
+            remaining_win = [(p, True) for p in next_parts] + remaining_win
+            continue
+        if remaining_win:
+            if not stat.S_ISDIR(info.st_mode):
+                return None
+            cur_parts_win.append(safe_part)
+        else:
+            return candidate_path
+    return current_root.joinpath(*cur_parts_win)
 
 
 class FolderScope:
@@ -938,16 +1090,19 @@ class FolderScope:
             return False
         if self._has_parent_component(text) or self._has_trailing_sep(text):
             return False
-        normalized = self._lexical(text)
-        # Require exact lexical membership before touching the filesystem.
+        normalized = os.path.normpath(os.path.abspath(text))
+        # Require exact lexical membership and bind to the allowlisted entry before I/O.
         if normalized not in exact_files:
+            return False
+        trusted = next((entry for entry in exact_files if entry == normalized), None)
+        if trusted is None:
             return False
 
         try:
-            info = os.lstat(normalized)
+            info = os.lstat(trusted)
         except FileNotFoundError:
-            parent = os.path.dirname(normalized)
-            name = os.path.basename(normalized)
+            parent = os.path.dirname(trusted)
+            name = os.path.basename(trusted)
             if not name or name in (".", ".."):
                 return False
             try:
@@ -964,7 +1119,7 @@ class FolderScope:
             return False
         if is_reparse_link(info) or not stat.S_ISREG(info.st_mode):
             return False
-        return os.path.realpath(normalized) == normalized
+        return os.path.realpath(trusted) == trusted
 
     def refusal(self, path: str | os.PathLike[str]) -> PathRefusal | None:
         """Check lexical containment before resolving or touching the path."""

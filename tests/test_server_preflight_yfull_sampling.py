@@ -9,7 +9,6 @@ import sys
 import time
 from argparse import Namespace
 from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -66,46 +65,6 @@ def _pid_alive(pid: int) -> bool:
         return False
     except psutil.AccessDenied:
         return True
-
-
-@contextmanager
-def _stalled_pipe_process(script: str) -> Iterator[subprocess.Popen[bytes]]:
-    """Pre-start a stalling child and wait until its stdout prefix is flushed.
-
-    Synchronizing on stderr before ``plan_yfull_realign()`` starts its deadline
-    keeps Windows Python child startup out of the timeout window so the test
-    exercises pipe interruption rather than interpreter launch latency.
-    """
-    stall = "time.sleep(30)"
-    assert stall in script
-    ready_script = "import sys; " + script.replace(
-        stall,
-        f"sys.stderr.write('READY\\n'); sys.stderr.flush(); {stall}",
-        1,
-    )
-    proc = subprocess.Popen(
-        [sys.executable, "-S", "-c", ready_script],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        **process_group_kwargs(),
-    )
-    try:
-        assert proc.stderr is not None
-        ready = proc.stderr.readline()
-        if ready.strip() != b"READY":
-            rest = proc.stderr.read()
-            proc.stderr.close()
-            raise AssertionError(
-                "stalled-pipe child failed before signalling ready "
-                f"(rc={proc.poll()}): {(ready + rest).decode('utf-8', 'replace')!r}"
-            )
-        proc.stderr.close()
-        yield proc
-    finally:
-        if proc.poll() is None:
-            terminate_trees([proc])
-        close_pipes(proc)
 
 
 @needs_tools("samtools", "bgzip", "bwa", "minimap2")
@@ -599,8 +558,29 @@ def test_2188_yfull_sample_reads_interrupts_stalled_pipe_at_deadline(
         pytest.skip("POSIX PollSelector path is not used on Windows")
     spawned: list[subprocess.Popen[Any]] = []
     real_popen = subprocess.Popen
-
-    with _stalled_pipe_process(script) as ready_proc:
+    stall = "time.sleep(30)"
+    assert stall in script
+    ready_script = "import sys; " + script.replace(
+        stall, f"sys.stderr.write('READY\\n'); sys.stderr.flush(); {stall}", 1
+    )
+    ready_proc = real_popen(
+        [sys.executable, "-S", "-c", ready_script],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        **process_group_kwargs(),
+    )
+    try:
+        assert ready_proc.stderr is not None
+        ready = ready_proc.stderr.readline()
+        if ready.strip() != b"READY":
+            rest = ready_proc.stderr.read()
+            ready_proc.stderr.close()
+            raise AssertionError(
+                "stalled-pipe child failed before signalling ready "
+                f"(rc={ready_proc.poll()}): {(ready + rest).decode('utf-8', 'replace')!r}"
+            )
+        ready_proc.stderr.close()
 
         def fake_popen(cmd: Any, *args: Any, **kwargs: Any) -> subprocess.Popen[Any]:
             if not spawned:
@@ -645,6 +625,10 @@ def test_2188_yfull_sample_reads_interrupts_stalled_pipe_at_deadline(
             assert plan.sampled_reads == expected.records
             assert plan.unpaired_count == expected.unpaired
             assert plan.unpaired_example == expected.first_unpaired
+    finally:
+        if ready_proc.poll() is None:
+            terminate_trees([ready_proc])
+        close_pipes(ready_proc)
 
 
 @needs_tools("samtools", "bgzip", "bwa")
@@ -988,13 +972,30 @@ def test_2228_yfull_pacbio_byte_and_deadline_truncation_policy(
 
     # Deadline-capped after 1 single-end record stays inconclusive -> requires both mappers.
     real_popen = subprocess.Popen
-    script = (
+    ready_script = (
         "import sys, time; "
         "sys.stdout.write('m64001_1/1/ccs\\t0\\tchrY\\t10\\t60\\t50M\\t*\\t0\\t0\\tA\\tI\\n'); "
-        "sys.stdout.flush(); time.sleep(30)"
+        "sys.stdout.flush(); sys.stderr.write('READY\\n'); sys.stderr.flush(); time.sleep(30)"
     )
     spawned: list[subprocess.Popen[Any]] = []
-    with _stalled_pipe_process(script) as ready_proc:
+    ready_proc = real_popen(
+        [sys.executable, "-S", "-c", ready_script],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        **process_group_kwargs(),
+    )
+    try:
+        assert ready_proc.stderr is not None
+        ready = ready_proc.stderr.readline()
+        if ready.strip() != b"READY":
+            rest = ready_proc.stderr.read()
+            ready_proc.stderr.close()
+            raise AssertionError(
+                "stalled-pipe child failed before signalling ready "
+                f"(rc={ready_proc.poll()}): {(ready + rest).decode('utf-8', 'replace')!r}"
+            )
+        ready_proc.stderr.close()
 
         def fake_popen(cmd: Any, *args: Any, **kwargs: Any) -> subprocess.Popen[Any]:
             if not spawned:
@@ -1017,6 +1018,10 @@ def test_2228_yfull_pacbio_byte_and_deadline_truncation_policy(
                 sample_timeout=0.5,
             )
         assert len(spawned) == 1 and spawned[0].poll() is not None
+    finally:
+        if ready_proc.poll() is None:
+            terminate_trees([ready_proc])
+        close_pipes(ready_proc)
     assert plan.pairing == "inconclusive"
     assert plan.sampled_reads == 1
     assert yfull_realign.resolve_yfull_mappers(plan) == ("minimap2", "bwa")

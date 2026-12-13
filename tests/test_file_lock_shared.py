@@ -512,6 +512,9 @@ def test_2646_publish_write_failure_does_not_unlink_replacement_lock(
 
     def fail_after_swap(fd: int, data: bytes) -> int:
         # Simulate a stall where another saver reclaimed and replaced the empty lock.
+        # Release our handle first on Windows so unlink succeeds; cleanup suppresses EBADF.
+        if sys.platform == "win32":
+            os.close(fd)
         lock_path.unlink()
         lock_path.write_bytes(replacement)
         raise OSError(errno.ENOSPC, "disk full")
