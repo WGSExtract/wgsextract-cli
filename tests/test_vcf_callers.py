@@ -15,13 +15,13 @@ from pathlib import Path
 
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.fake_tool_launchers import require_bare_name_fakes
 from tests.fakes.gatk import FakeGatk
 from tests.htslib_helpers import (
     caller_output_names,
     needs_tools,
     require_runnable,
-    run_wgsextract,
     snp_sample,
     soft_mask_reference,
     vcf_body,

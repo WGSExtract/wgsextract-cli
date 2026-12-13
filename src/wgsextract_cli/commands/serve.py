@@ -14,7 +14,6 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from wgsextract_cli.cli.registration.serve import register as register
 from wgsextract_cli.core.config import (
     get_config_path,
     mygenomes_library,

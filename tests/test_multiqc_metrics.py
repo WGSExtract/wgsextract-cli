@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import needs_tools, run_wgsextract
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import needs_tools
 from wgsextract_cli.core import multiqc
 from wgsextract_cli.core.results import CommandResult
 from wgsextract_cli.core.utils import WGSExtractError

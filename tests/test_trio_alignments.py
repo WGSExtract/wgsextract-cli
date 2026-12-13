@@ -8,10 +8,10 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.htslib_helpers import (
     bgzip_index,
     needs_htslib,
-    run_wgsextract,
     sam_to_bam,
     t2t_stand_in,
     write_fasta,

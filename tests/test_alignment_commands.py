@@ -11,12 +11,12 @@ from pathlib import Path
 
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.fake_tool_launchers import only_tools, python_tool, require_bare_name_fakes
 from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
 from tests.htslib_helpers import (
     needs_htslib,
     needs_tools,
-    run_wgsextract,
     sam_to_bam,
     snp_sample,
     vcf_calls,

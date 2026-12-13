@@ -6,7 +6,8 @@ import sqlite3
 
 import pytest
 
-from tests.htslib_helpers import bgzip_index, needs_htslib, run_wgsextract
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import bgzip_index, needs_htslib
 from wgsextract_cli.core import variant_confidence
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.core.variant_table import COLUMN_NAMES, parse_header, variant_rows

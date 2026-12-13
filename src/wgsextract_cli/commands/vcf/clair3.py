@@ -10,6 +10,10 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
+from wgsextract_cli.api._platform_support import (
+    CLAIR3_WINDOWS_UNSUPPORTED,
+    require_clair3_platform,
+)
 from wgsextract_cli.api.vcf_specs.calling import VcfClair3Params
 from wgsextract_cli.core.alignment.cram_staging import (
     needs_cram30,
@@ -69,7 +73,6 @@ from wgsextract_cli.core.space_free_paths import (
     space_free_paths,
 )
 from wgsextract_cli.core.temp_directory import move_file, scratch_directory
-from wgsextract_cli.core.tool_catalog import clair3_host_supported
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 from wgsextract_cli.core.vcf_output import publish_called_vcf
 
@@ -131,10 +134,8 @@ _GPU_SETUP = (
     "call small --caller clair3 --gpu needs x86-64 Linux (or WSL2) with an NVIDIA GPU, Docker, "
     "the NVIDIA Container Toolkit and HKU's Clair3 GPU image: docker pull {image}"
 )
-WINDOWS_UNSUPPORTED = (
-    "Clair3 is not available on Windows (Bioconda builds it for Linux and macOS "
-    "only). Run `call small --caller clair3` on Linux, for example under WSL2."
-)
+WINDOWS_UNSUPPORTED = CLAIR3_WINDOWS_UNSUPPORTED
+require_supported_platform = require_clair3_platform
 # Before 2.0.5, libclair3 linked its own htslib, whose CRAM 3.1 decoder fails
 # on valid blocks (#604) that the host samtools reads; 2.0.5 bundles htslib
 # 1.24, which reads them.
@@ -147,17 +148,6 @@ _MAJOR_CONTIGS = frozenset(
     for prefix in ("chr", "")
     for name in (*map(str, range(1, 23)), "X", "Y")
 )
-
-
-def require_supported_platform() -> None:
-    if sys.platform == "win32":
-        raise WGSExtractError(WINDOWS_UNSUPPORTED)
-    if not clair3_host_supported():
-        raise WGSExtractError(
-            "Clair3 runs on Linux (x86-64, ARM64) and Apple Silicon macOS only; "
-            "Bioconda has no Clair3 2.x build for this host. Use `call small --caller deepvariant` "
-            "(the ONT default) here."
-        )
 
 
 def clair3_gpu_image() -> str:

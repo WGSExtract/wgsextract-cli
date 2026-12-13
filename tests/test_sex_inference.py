@@ -10,11 +10,11 @@ from typing import Any
 import jsonschema
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.htslib_helpers import (
     bgzip_index,
     needs_htslib,
     reference_for_vcf,
-    run_wgsextract,
     vcf_calls,
     write_fasta,
 )

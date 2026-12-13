@@ -14,9 +14,9 @@ from typing import Any
 
 from wgsextract_cli.api._runtime import checkpoint
 from wgsextract_cli.api._specs.vep import AnnotateVepParams
-from wgsextract_cli.cli.hints import quote
 from wgsextract_cli.commands._analyze_workflows import detect_vcf_type
 from wgsextract_cli.commands._messages.vep import LOG_MESSAGES
+from wgsextract_cli.commands._next_steps import quote
 from wgsextract_cli.commands._vep_resources import preprocess_vcf_chr_prefix
 from wgsextract_cli.commands.vcf.call_cleanup import indel_cleanup_pipeline
 from wgsextract_cli.core import read_scope

@@ -11,7 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import needs_htslib, run_wgsextract
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import needs_htslib
 from wgsextract_cli.commands import qc as qc_entry
 from wgsextract_cli.commands.qc import bam_writer, fake_data
 from wgsextract_cli.core.dependencies import get_tool_path

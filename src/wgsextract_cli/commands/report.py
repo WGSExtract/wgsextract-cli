@@ -4,7 +4,6 @@ import json
 from pathlib import Path
 
 from wgsextract_cli.api._specs.report import ReportParams
-from wgsextract_cli.cli.registration.report import register as register
 from wgsextract_cli.core import cpic_data, pgx_context, resource_releases
 from wgsextract_cli.core import personal_report as pr
 from wgsextract_cli.core.atomic_output import safe_output
@@ -127,4 +126,4 @@ def run_report(params: ReportParams) -> None:
     human_output(f"Also: {md_path.name}, {json_path.name}, {table.name}")
 
 
-__all__ = ["register", "run_report"]
+__all__ = ["run_report"]

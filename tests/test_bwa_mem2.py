@@ -10,15 +10,10 @@ from pathlib import Path
 
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.fake_tool_launchers import python_tool
 from tests.fakes.fast_collate import install_fast_samtools_collate
-from tests.htslib_helpers import (
-    needs_tools,
-    run_wgsextract,
-    sam_to_bam,
-    write_fasta,
-    write_read_pairs,
-)
+from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta, write_read_pairs
 from tests.http_server import serving
 from tests.prepared_data import (
     cacheable_tool,

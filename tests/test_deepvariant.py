@@ -20,6 +20,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.disk_volumes import GIB, Volumes
 from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
 from tests.fakes.deepvariant import FakeDeepVariant
@@ -29,7 +30,6 @@ from tests.fakes.in_process_dv import enable_in_process_dv, uses_in_process_dv
 from tests.fakes.pixi import fake_pixi as fake_pixi
 from tests.htslib_helpers import (
     require_runnable,
-    run_wgsextract,
     sam_to_bam,
     snp_sample,
     vcf_calls,

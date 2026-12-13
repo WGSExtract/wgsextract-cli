@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import needs_tools, run_wgsextract, write_fasta
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import needs_tools, write_fasta
 from tests.test_genotyping_commands import EH_RESULT, HG38, SEQ, bam, fake_tools, pair
 from wgsextract_cli.cli import dispatch
 from wgsextract_cli.core.utils import UsageError

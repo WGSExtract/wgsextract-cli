@@ -7,14 +7,9 @@ from pathlib import Path
 
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.home_isolation import state_directory_setting
-from tests.htslib_helpers import (
-    bgzip_index,
-    needs_htslib,
-    run_wgsextract,
-    sam_to_bam,
-    write_fasta,
-)
+from tests.htslib_helpers import bgzip_index, needs_htslib, sam_to_bam, write_fasta
 from tests.test_pharmcat import FAKE_PIPELINE
 from tests.test_pharmcat_resources import update_positions
 from wgsextract_cli import api

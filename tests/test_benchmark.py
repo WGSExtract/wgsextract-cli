@@ -71,9 +71,11 @@ benchmark = _ModuleGroup(
 
 
 def test_benchmark_suite_defaults_to_heavy() -> None:
+    from wgsextract_cli.cli.registration import benchmark as benchmark_registration
+
     parser = argparse.ArgumentParser()
     subparsers = parser.add_subparsers(dest="command")
-    benchmark.register(subparsers, argparse.ArgumentParser(add_help=False))
+    benchmark_registration.register(subparsers, argparse.ArgumentParser(add_help=False))
 
     args = parser.parse_args(["benchmark"])
 
@@ -81,18 +83,22 @@ def test_benchmark_suite_defaults_to_heavy() -> None:
 
 
 def test_benchmark_accepts_build_aliases() -> None:
+    from wgsextract_cli.cli.registration import benchmark as benchmark_registration
+
     parser = argparse.ArgumentParser()
     subparsers = parser.add_subparsers(dest="command")
-    benchmark.register(subparsers, argparse.ArgumentParser(add_help=False))
+    benchmark_registration.register(subparsers, argparse.ArgumentParser(add_help=False))
 
     assert parser.parse_args(["benchmark", "--build", "GRCh37"]).build == "GRCh37"
     assert parser.parse_args(["benchmark", "--build", "hs38d1"]).build == "hs38d1"
 
 
 def test_benchmark_accepts_real_coverage_dataset_tags() -> None:
+    from wgsextract_cli.cli.registration import benchmark as benchmark_registration
+
     parser = argparse.ArgumentParser()
     subparsers = parser.add_subparsers(dest="command")
-    benchmark.register(subparsers, argparse.ArgumentParser(add_help=False))
+    benchmark_registration.register(subparsers, argparse.ArgumentParser(add_help=False))
 
     assert parser.parse_args(["benchmark", "--dataset", "real-1x"]).dataset == "real-1x"
     assert (

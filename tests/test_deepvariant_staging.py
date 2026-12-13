@@ -8,10 +8,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.disk_volumes import GIB, Volumes
 from tests.htslib_helpers import (
     needs_tools,
-    run_wgsextract,
     sam_to_bam,
     vcf_body,
     vcf_calls,

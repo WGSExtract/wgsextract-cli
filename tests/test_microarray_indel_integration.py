@@ -1,7 +1,8 @@
 import pytest
 
 from tests import test_microarray_indels as indel_fixtures
-from tests.htslib_helpers import needs_tools, run_wgsextract
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import needs_tools
 from tests.microarray_helpers import microarray_params
 from tests.test_microarray_vendor_formats import _kit, _templates
 from wgsextract_cli.commands import microarray

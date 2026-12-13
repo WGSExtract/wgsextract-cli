@@ -19,7 +19,6 @@ from wgsextract_cli.api.vcf_specs.files import (
 )
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.cli.registration._vcf_input import add_vcf_command
-from wgsextract_cli.commands._certification import REPO, experimental, tested, validated
 from wgsextract_cli.commands._command_needs import (
     _CALL,
     _VCF,
@@ -28,74 +27,6 @@ from wgsextract_cli.commands._command_needs import (
     _n,
 )
 from wgsextract_cli.core.command_messages.vcf import CLI_HELP
-
-_REVIEWED = "2026-11-25"
-_TESTS = f"{REPO}/blob/main/tests"
-_WINDOWS_30X = f"{REPO}/issues/1024#issuecomment-7046241211"
-_ONT = f"{REPO}/blob/main/docs/ont.md"
-CERTIFICATION = {
-    "vcf clair3-onnx": experimental(
-        "2026-12-01",
-        "Checks inference only; not a native Windows BAM-to-VCF pipeline.",
-        f"{REPO}/issues/1120",
-    ),
-    "vcf filter": tested(
-        _REVIEWED,
-        "test_vcf_commands.py",
-        "Filtering of fixture variants checked with bcftools.",
-    ),
-    "vcf export": tested(
-        _REVIEWED,
-        "test_vcf_table.py",
-        "Tabular exports checked against fixture variant calls.",
-    ),
-    "vcf repair": tested(
-        _REVIEWED,
-        "test_vcf_prepare.py",
-        "Normalization, indexing and legacy FTDNA FILTER repair checked on fixture VCFs.",
-    ),
-    "vcf compare": validated(
-        _REVIEWED,
-        "Normalized allele and gVCF comparison checked on a 12 kb HG002 slice; no whole-genome or inheritance claim.",
-        ("Linux",),
-        f"{REPO}/issues/1295#issuecomment-7160979567",
-        f"{_TESTS}/test_vcf_compare.py",
-    ),
-    "vcf info": tested(
-        _REVIEWED, "test_vcf_info.py", "VCF statistics and build checks on fixtures."
-    ),
-    "vcf index": tested(
-        _REVIEWED, "test_vcf_info.py", "Tabix and CSI indexes of fixture VCFs."
-    ),
-    "vcf unindex": tested(
-        _REVIEWED, "test_vcf_info.py", "Index removal on fixture VCFs."
-    ),
-    "vcf compress": tested(
-        _REVIEWED,
-        "test_vcf_info.py",
-        "Gzip and plain fixture VCFs recompressed as BGZF, content unchanged.",
-    ),
-    "vcf sort": tested(
-        _REVIEWED,
-        "test_vcf_info.py",
-        "Unsorted and sorted fixture VCFs coordinate-sorted into indexed BGZF VCFs.",
-    ),
-    "vcf gvcf-to-vcf": tested(
-        _REVIEWED,
-        "test_vcf_info.py",
-        "Variant calls of fixture GATK and bcftools gVCFs checked with bcftools.",
-    ),
-    "vcf merge": tested(
-        _REVIEWED,
-        "test_vcf_call.py",
-        "Fixture SNP, indel and SV VCFs merged and checked with bcftools.",
-    ),
-    "vcf trio": tested(
-        _REVIEWED,
-        "test_trio_vcfs.py",
-        "Trio sample and inheritance states checked on fixture variants.",
-    ),
-}
 
 NEEDS = {
     "vcf info": _n(SECONDS, "bcftools", optional="htsfile samtools tabix"),

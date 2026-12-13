@@ -15,8 +15,9 @@ from pathlib import Path
 
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.fakes.in_process_cli import install_spawn_hooks
-from tests.htslib_helpers import needs_tools, run_wgsextract, sam_to_bam, write_fasta
+from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from tests.test_chunked_realign import (
     GROUP_SORT,
     MAPPING,

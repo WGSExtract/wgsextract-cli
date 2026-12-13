@@ -5,13 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import (
-    needs_htslib,
-    run_wgsextract,
-    sam_to_bam,
-    vcf_calls,
-    write_fasta,
-)
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import needs_htslib, sam_to_bam, vcf_calls, write_fasta
 from tests.test_microarray_vendor_formats import _templates
 from wgsextract_cli.api._specs.lineage import YPrivateParams
 from wgsextract_cli.commands import lineage

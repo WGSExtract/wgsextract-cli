@@ -9,29 +9,10 @@ from wgsextract_cli.api._specs.cohort import (
     CohortSummarizeParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
-from wgsextract_cli.commands._certification import tested
 from wgsextract_cli.commands._command_needs import (
     MINUTES,
     _n,
 )
-
-CERTIFICATION = {
-    "cohort export-burden": tested(
-        "2026-12-01",
-        "test_cohort_burden.py",
-        "Private burden genotype, set and covariate files checked on fixture VCFs.",
-    ),
-    "cohort export-beacon": tested(
-        "2026-12-01",
-        "test_cohort.py",
-        "Aggregate disclosure and Beacon v2 schemas checked on fixture VCFs.",
-    ),
-    "cohort summarize": tested(
-        "2026-11-25",
-        "test_cohort.py",
-        "Disclosure thresholds and summaries checked on fixture VCFs.",
-    ),
-}
 
 NEEDS = {
     "cohort export-beacon": _n(MINUTES, "bcftools"),

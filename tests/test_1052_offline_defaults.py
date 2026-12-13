@@ -10,14 +10,9 @@ from pathlib import Path
 
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.home_isolation import isolated_home_env, state_directory_setting
-from tests.htslib_helpers import (
-    needs_htslib,
-    needs_tools,
-    run_wgsextract,
-    sam_to_bam,
-    write_fasta,
-)
+from tests.htslib_helpers import needs_htslib, needs_tools, sam_to_bam, write_fasta
 from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli import __file__ as cli_package_file
 from wgsextract_cli import api

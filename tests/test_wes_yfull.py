@@ -12,13 +12,8 @@ from typing import Any
 
 import pytest
 
-from tests.htslib_helpers import (
-    T2T_CONTIGS,
-    needs_tools,
-    run_wgsextract,
-    sam_to_bam,
-    write_fasta,
-)
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import T2T_CONTIGS, needs_tools, sam_to_bam, write_fasta
 from wgsextract_cli import api
 from wgsextract_cli.commands import _extract_yfull
 from wgsextract_cli.commands.info.sequencing import screen_sequencing

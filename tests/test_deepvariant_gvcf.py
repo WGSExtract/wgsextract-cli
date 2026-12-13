@@ -5,13 +5,9 @@ from pathlib import Path
 
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.disk_volumes import GIB
-from tests.htslib_helpers import (
-    run_wgsextract,
-    soft_mask_reference,
-    vcf_body,
-    vcf_calls,
-)
+from tests.htslib_helpers import soft_mask_reference, vcf_body, vcf_calls
 from tests.test_caller_ploidy import sex_par as sex_par
 from tests.test_deepvariant import (
     STAGES,
