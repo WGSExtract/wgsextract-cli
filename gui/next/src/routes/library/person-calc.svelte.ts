@@ -9,6 +9,7 @@ import {
   classifyCalcPreflight,
   classifyCalcStartError,
   derivePersonCalcState,
+  nextCalcJobId,
   personCalcParams,
   reconcileCalcEntry,
   type PersonCalcLaunchEntry,
@@ -54,6 +55,9 @@ export function createPersonCalcRunner(options: {
           // Never unlock on absence while the post-start refresh is still in flight;
           // only promote if the exact jobId appears, or reconcile once reconnected.
           applyReconcile(key, entry, store, !entry.awaitingRefresh && !disconnected);
+        } else if (entry.state === "error" && entry.retryJobId) {
+          // Reconcile late visibility of an uncertain attempt even after an empty refresh.
+          applyReconcile(key, entry, store, false);
         }
       }
     });
@@ -74,13 +78,15 @@ export function createPersonCalcRunner(options: {
     const current = stateFor(op, scopeKey, inputPath);
     if (current.busy) return;
 
+    const existing = entries.get(key);
+    const preservedRetryId = existing?.state === "error" ? existing.retryJobId : undefined;
     const personName = options.person().name;
     const origin = { surface: "person" as const, people: [personName] };
-    const jobId = newJobId();
+    const jobId = nextCalcJobId(existing, newJobId);
     const params = personCalcParams(op, inputPath);
     const store = options.jobs();
 
-    entries.set(key, { state: "starting", op });
+    entries.set(key, { state: "starting", op, jobId });
 
     try {
       const plan = await estimate(op, params, AbortSignal.timeout(15_000), { id: jobId, origin });
@@ -89,6 +95,7 @@ export function createPersonCalcRunner(options: {
           state: "error",
           op,
           error: classifyCalcPreflight(plan, message("next.personCalc.preflightBlocked")),
+          ...(preservedRetryId ? { retryJobId: preservedRetryId } : {}),
         });
         return;
       }
@@ -103,6 +110,7 @@ export function createPersonCalcRunner(options: {
               message("next.personCalc.startFailed"),
               message("next.ui.guided.guidedRun.couldn-t-confirm-the-submission-check")
             ),
+            ...(preservedRetryId ? { retryJobId: preservedRetryId } : {}),
           });
         } else {
           entries.set(key, {
@@ -112,6 +120,7 @@ export function createPersonCalcRunner(options: {
               fallback: message("next.personCalc.preflightUnavailable"),
               needsReferenceData: false,
             },
+            ...(preservedRetryId ? { retryJobId: preservedRetryId } : {}),
           });
         }
         return;

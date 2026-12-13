@@ -172,10 +172,12 @@ type Manager struct {
 	submitting  map[string]struct{}
 	conversions *conversionGuard
 	removing    map[string]struct{}
-	finishing   map[string]struct{}
-	saving      map[string]struct{}
-	unsaved     map[string]*JobRecord
-	finished    []string
+	finishing            map[string]struct{}
+	saving               map[string]struct{}
+	unsaved              map[string]*JobRecord
+	unsavedCoverage      map[string]*CoverageReceipt
+	unsavedCoverageIndex map[coverageIndexKey]map[string]*CoverageReceipt
+	finished             []string
 
 	allowedMu      sync.RWMutex
 	allowed        []string
@@ -186,8 +188,9 @@ type Manager struct {
 	finishedGen atomic.Uint64
 
 	// Optional white-box test hooks (nil in production).
-	onBatchRecordSaved    func(index int, jobID string)
-	onBeforeBatchRollback func()
+	onBatchRecordSaved             func(index int, jobID string)
+	onBeforeBatchRollback          func()
+	onAfterPendingCoverageSnapshot func()
 }
 
 // NewManager creates a JobManager, claims exclusive kernel ownership of <stateDir>/jobs/
@@ -273,9 +276,11 @@ func NewManager(opts ManagerOptions) (*Manager, error) {
 		submitting:  make(map[string]struct{}),
 		conversions: convGuard,
 		removing:    make(map[string]struct{}),
-		finishing:   make(map[string]struct{}),
-		saving:      make(map[string]struct{}),
-		unsaved:     make(map[string]*JobRecord),
+		finishing:            make(map[string]struct{}),
+		saving:               make(map[string]struct{}),
+		unsaved:              make(map[string]*JobRecord),
+		unsavedCoverage:      make(map[string]*CoverageReceipt),
+		unsavedCoverageIndex: make(map[coverageIndexKey]map[string]*CoverageReceipt),
 	}
 	m.cond = sync.NewCond(&m.mu)
 	// Run an initial retention pass on startup just like jobs.py.
@@ -303,9 +308,54 @@ func (m *Manager) HistoryUsage() JobHistoryUsage { return m.history.Usage() }
 // (used for immediate library cache invalidation).
 func (m *Manager) FinishedGeneration() uint64 { return m.finishedGen.Load() }
 
-// MatchWholeFileCoverageCandidates queries indexed durable history and pending
-// in-memory records for only the requested visible targets, retaining at most
-// maxDigests newest distinct digest candidates per target without cloning summaries.
+func (m *Manager) setUnsavedLocked(rec *JobRecord) {
+	if rec == nil {
+		return
+	}
+	m.deleteUnsavedLocked(rec.ID)
+	m.unsaved[rec.ID] = rec
+	if rec.Status != StatusSucceeded || (rec.Op != CoverageExactOp && rec.Op != CoverageSampleOp) {
+		return
+	}
+	receipt := ExtractCoverageReceipt(rec, 0, true)
+	if receipt == nil || receipt.Summary.Scope != "whole_file" || receipt.Summary.MeanDepth == nil {
+		return
+	}
+	key, ok := coverageReceiptIndexKey(receipt)
+	if !ok {
+		return
+	}
+	m.unsavedCoverage[rec.ID] = receipt
+	bucket := m.unsavedCoverageIndex[key]
+	if bucket == nil {
+		bucket = make(map[string]*CoverageReceipt)
+		m.unsavedCoverageIndex[key] = bucket
+	}
+	bucket[rec.ID] = receipt
+}
+
+func (m *Manager) deleteUnsavedLocked(id string) {
+	delete(m.unsaved, id)
+	receipt, ok := m.unsavedCoverage[id]
+	if !ok {
+		return
+	}
+	delete(m.unsavedCoverage, id)
+	key, ok := coverageReceiptIndexKey(receipt)
+	if !ok {
+		return
+	}
+	if bucket := m.unsavedCoverageIndex[key]; bucket != nil {
+		delete(bucket, id)
+		if len(bucket) == 0 {
+			delete(m.unsavedCoverageIndex, key)
+		}
+	}
+}
+
+// MatchWholeFileCoverageCandidates queries indexed pending in-memory records FIRST,
+// then durable history, deduplicating candidates per target without losing receipts
+// across the pending-to-durable handoff and without cloning JobRecord or CoverageSummary.
 func (m *Manager) MatchWholeFileCoverageCandidates(
 	targets []CoverageQueryTarget,
 	mtimeMatches func(fileMtimeNs, receiptMtimeNs int64) bool,
@@ -314,52 +364,62 @@ func (m *Manager) MatchWholeFileCoverageCandidates(
 	if m == nil || len(targets) == 0 || maxDigests <= 0 {
 		return nil
 	}
-	out := m.history.MatchWholeFileCoverageCandidates(targets, mtimeMatches, maxDigests)
+	authByTarget := make([]map[string]struct{}, len(targets))
+	for i, t := range targets {
+		authByTarget[i] = targetAuthorizedPaths(t)
+	}
 
+	var pendingOut map[string][]CoverageCandidate
 	m.mu.Lock()
-	var pending []*JobRecord
-	for _, rec := range m.unsaved {
-		if rec != nil && rec.Status == StatusSucceeded &&
-			(rec.Op == CoverageExactOp || rec.Op == CoverageSampleOp) {
-			pending = append(pending, rec.Clone())
+	if len(m.unsavedCoverageIndex) > 0 {
+		for i, t := range targets {
+			authPaths := authByTarget[i]
+			if len(authPaths) == 0 {
+				continue
+			}
+			sel := coverageTopDigests{limit: maxDigests}
+			for p := range authPaths {
+				bucket := m.unsavedCoverageIndex[coverageIndexKey{path: p, sizeBytes: t.SizeBytes}]
+				for _, receipt := range bucket {
+					if coverageReceiptMatchesTarget(receipt, t, authPaths, mtimeMatches) {
+						sel.consider(receipt.candidate())
+					}
+				}
+			}
+			if len(sel.items) > 0 {
+				if pendingOut == nil {
+					pendingOut = make(map[string][]CoverageCandidate)
+				}
+				pendingOut[t.Key] = sel.items
+			}
 		}
 	}
+	hook := m.onAfterPendingCoverageSnapshot
 	m.mu.Unlock()
 
-	if len(pending) == 0 {
-		return out
+	if hook != nil {
+		hook()
 	}
-	var receipts []*CoverageReceipt
-	for _, rec := range pending {
-		if receipt := ExtractCoverageReceipt(rec, 0, true); receipt != nil &&
-			receipt.Summary.Scope == "whole_file" && receipt.Summary.MeanDepth != nil {
-			receipts = append(receipts, receipt)
-		}
+
+	durableOut := m.history.MatchWholeFileCoverageCandidates(targets, mtimeMatches, maxDigests)
+	if len(pendingOut) == 0 {
+		return durableOut
 	}
-	if len(receipts) == 0 {
-		return out
+	if len(durableOut) == 0 {
+		return pendingOut
 	}
-	for _, t := range targets {
-		authPaths := targetAuthorizedPaths(t)
-		if len(authPaths) == 0 {
-			continue
-		}
+
+	out := durableOut
+	for key, pItems := range pendingOut {
 		sel := coverageTopDigests{limit: maxDigests}
-		if out != nil {
-			for _, existing := range out[t.Key] {
-				sel.consider(existing)
-			}
+		for _, existing := range out[key] {
+			sel.consider(existing)
 		}
-		for _, receipt := range receipts {
-			if coverageReceiptMatchesTarget(receipt, t, authPaths, mtimeMatches) {
-				sel.consider(receipt.candidate())
-			}
+		for _, cand := range pItems {
+			sel.consider(cand)
 		}
 		if len(sel.items) > 0 {
-			if out == nil {
-				out = make(map[string][]CoverageCandidate)
-			}
-			out[t.Key] = sel.items
+			out[key] = sel.items
 		}
 	}
 	return out
@@ -378,13 +438,10 @@ func (m *Manager) WholeFileCoverageSummaries(jobIDs []string) map[string]Coverag
 		if _, dup := out[id]; dup {
 			continue
 		}
-		if rec := m.unsaved[id]; rec != nil && rec.Status == StatusSucceeded &&
-			(rec.Op == CoverageExactOp || rec.Op == CoverageSampleOp) {
-			if receipt := ExtractCoverageReceipt(rec.Clone(), 0, true); receipt != nil &&
-				receipt.Summary.Scope == "whole_file" && receipt.Summary.MeanDepth != nil {
-				out[id] = receipt.Summary
-				continue
-			}
+		if receipt := m.unsavedCoverage[id]; receipt != nil &&
+			receipt.Summary.Scope == "whole_file" && receipt.Summary.MeanDepth != nil {
+			out[id] = receipt.Summary.Clone()
+			continue
 		}
 		missing = append(missing, id)
 	}
@@ -1384,7 +1441,7 @@ func (m *Manager) RemoveHistory(jobIDs []string, allFinished bool, strict bool) 
 				m.mu.Lock()
 				delete(m.saving, retryID)
 				if saveErr == nil {
-					delete(m.unsaved, retryID)
+					m.deleteUnsavedLocked(retryID)
 					m.cond.Broadcast()
 					continue
 				}
@@ -2229,7 +2286,7 @@ func (m *Manager) finishLocked(mj *managedJob, status Status, jobErr *JobError) 
 	m.conversions.sealLocked(mj)
 	m.conversions.releaseLocked(mj.rec.ID)
 	m.finishing[mj.rec.ID] = struct{}{}
-	m.unsaved[mj.rec.ID] = mj.rec.Clone()
+	m.setUnsavedLocked(mj.rec.Clone())
 	m.publishLocked(mj.rec, JobEvent{
 		Type:   "status",
 		Time:   ts,
@@ -2280,7 +2337,7 @@ func (m *Manager) persistFinished(rec *JobRecord) {
 		delete(m.finishing, item.ID)
 		if saveErr == nil {
 			anySaved = true
-			delete(m.unsaved, item.ID)
+			m.deleteUnsavedLocked(item.ID)
 			if _, exists := m.jobs[item.ID]; exists {
 				if indexOfString(m.finished, item.ID) < 0 {
 					m.finished = append(m.finished, item.ID)

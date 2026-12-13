@@ -145,10 +145,19 @@ export function classifyCalcStartError(
 }
 
 export type PersonCalcLaunchEntry =
-  | { state: "starting"; op: PersonCalcOp }
+  | { state: "starting"; op: PersonCalcOp; jobId?: string }
   | { state: "submitted"; op: PersonCalcOp; jobId: string; seenInStore: boolean }
   | { state: "uncertain"; op: PersonCalcOp; jobId: string; error: PersonCalcLaunchError; awaitingRefresh?: boolean }
-  | { state: "error"; op: PersonCalcOp; error: PersonCalcLaunchError };
+  | { state: "error"; op: PersonCalcOp; error: PersonCalcLaunchError; retryJobId?: string };
+
+/** Reuse an uncertain attempt's exact job ID on retry so daemon duplicate-ID
+ *  handling protects against double-submitting a whole-genome calculation. */
+export function nextCalcJobId(entry: PersonCalcLaunchEntry | undefined, allocate: () => string): string {
+  if (entry?.state === "error" && entry.retryJobId) return entry.retryJobId;
+  if (entry?.state === "uncertain") return entry.jobId;
+  if (entry?.state === "starting" && entry.jobId) return entry.jobId;
+  return allocate();
+}
 
 export interface PersonCalcState {
   starting: boolean;
@@ -169,7 +178,14 @@ export function derivePersonCalcState(
     progress?: (job: Job) => Progress | undefined;
   }
 ): PersonCalcState {
-  const trackedJobId = entry?.state === "submitted" || entry?.state === "uncertain" ? entry.jobId : undefined;
+  const trackedJobId =
+    entry?.state === "submitted" || entry?.state === "uncertain"
+      ? entry.jobId
+      : entry?.state === "error"
+        ? entry.retryJobId
+        : entry?.state === "starting"
+          ? entry.jobId
+          : undefined;
   const job = findActiveCalcJob(jobs, op, {
     filePath: options.filePath,
     person: options.person,
@@ -196,9 +212,10 @@ export interface ReconcileCalcResult {
   succeededId?: string;
 }
 
-/** Reconcile a submitted or uncertain launch entry against the live jobs map.
- *  An uncertain entry stays locked (preserving its exact jobId) until either
- *  that exact jobId appears in jobs, or a connected refresh confirms its absence. */
+/** Reconcile a submitted, uncertain, or retry-tracked launch entry against the
+ *  live jobs map. An uncertain attempt ID is never discarded after a single
+ *  empty list refresh: if retry is offered, retryJobId retains the exact ID so
+ *  both late visibility and retries stay bound to the original attempt. */
 export function reconcileCalcEntry(
   entry: PersonCalcLaunchEntry,
   jobs: ReadonlyMap<string, Job>,
@@ -208,25 +225,34 @@ export function reconcileCalcEntry(
     startFailedFallback: string;
   }
 ): ReconcileCalcResult {
-  if (entry.state === "starting" || entry.state === "error") {
+  if (entry.state === "starting") {
     return { next: entry };
   }
-  const job = jobs.get(entry.jobId);
+  const trackedId = entry.state === "error" ? entry.retryJobId : entry.jobId;
+  if (!trackedId) {
+    return { next: entry };
+  }
+  const job = jobs.get(trackedId);
   if (!job) {
     if (entry.state === "submitted") {
       return { next: entry.seenInStore ? undefined : entry };
     }
+    if (entry.state === "error") {
+      return { next: entry };
+    }
     // entry.state === "uncertain": stay locked while disconnected or before refresh completes.
+    // Even after a connected empty refresh, preserve retryJobId so late visibility reconciles
+    // and any retry resends the exact same ID to daemon duplicate-ID protection.
     if (options.refreshed && !options.disconnected) {
-      return { next: { state: "error", op: entry.op, error: entry.error } };
+      return { next: { state: "error", op: entry.op, error: entry.error, retryJobId: entry.jobId } };
     }
     return { next: entry };
   }
   if (active(job)) {
-    if (entry.state === "uncertain") {
+    if (entry.state === "uncertain" || entry.state === "error") {
       return {
-        next: { state: "submitted", op: entry.op, jobId: entry.jobId, seenInStore: true },
-        submittedId: entry.jobId,
+        next: { state: "submitted", op: entry.op, jobId: trackedId, seenInStore: true },
+        submittedId: trackedId,
       };
     }
     return { next: entry.seenInStore ? entry : { ...entry, seenInStore: true } };

@@ -2,7 +2,7 @@ import functools
 import logging
 import os
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import nullcontext
 from pathlib import Path
 from typing import NamedTuple
@@ -54,7 +54,11 @@ from wgsextract_cli.core.ref_library.assets import (
     sequence_signature,
 )
 from wgsextract_cli.core.ref_library.layout import DOWNLOAD_DIRS
-from wgsextract_cli.core.ref_library.models import identify_reference, sequence_lengths
+from wgsextract_cli.core.ref_library.models import (
+    declared_contig_names,
+    identify_reference,
+    sequence_lengths,
+)
 from wgsextract_cli.core.sample_context import WorkspaceBeyondBounds, known_within
 
 _UNKNOWN_SIGNATURE = "0" * 32
@@ -185,18 +189,18 @@ _CANONICAL_BARE_CONTIGS = frozenset(
 _COMPAT_RANK_ORDER = {2: 3, 1: 2, -1: 1, 0: 0}
 
 
-def _contig_chr_prefix(lengths: dict[str, int]) -> bool | None:
+def _contig_chr_prefix(contigs: Collection[str]) -> bool | None:
     """Whether contig names use a UCSC ``chr`` prefix (True), Ensembl numeric
     names (False), or neither can be determined (None)."""
-    if "chr1" in lengths or "CHR1" in lengths:
+    if "chr1" in contigs or "CHR1" in contigs:
         return True
-    if "1" in lengths:
+    if "1" in contigs:
         return False
     has_chr = any(
         name.lower().startswith("chr") and name[3:].upper() in _CANONICAL_BARE_CONTIGS
-        for name in lengths
+        for name in contigs
     )
-    has_bare = any(name.upper() in _CANONICAL_BARE_CONTIGS for name in lengths)
+    has_bare = any(name.upper() in _CANONICAL_BARE_CONTIGS for name in contigs)
     if has_chr and not has_bare:
         return True
     if has_bare and not has_chr:
@@ -207,6 +211,7 @@ def _contig_chr_prefix(lengths: dict[str, int]) -> bool | None:
 def _candidate_compatibility(
     candidate: str,
     input_sequences: list[dict[str, str]],
+    input_contigs: frozenset[str],
     input_lengths: dict[str, int],
     want_chr: bool | None,
     probe: ReferenceProbe | None,
@@ -250,13 +255,13 @@ def _candidate_compatibility(
             return 0
         return 1
 
-    if input_lengths:
-        overlap = input_lengths.keys() & cand_lengths.keys()
+    declared = input_contigs | input_lengths.keys()
+    if declared:
+        overlap = declared & cand_lengths.keys()
         if not overlap:
             return 0
-        if all(
-            name in cand_lengths and cand_lengths[name] == length
-            for name, length in input_lengths.items()
+        if all(name in cand_lengths for name in declared) and all(
+            cand_lengths[name] == length for name, length in input_lengths.items()
         ):
             return 2
         return 1
@@ -295,20 +300,22 @@ def reresolve_reference_for_build(
         return guessed
 
     input_sequences = header_sequences(header) if header else []
+    input_contigs = frozenset(declared_contig_names(header)) if header else frozenset()
     input_lengths = sequence_lengths(header) if header else {}
+    all_contigs = input_contigs | input_lengths.keys()
     want_chr = (
         chr_prefix
         if chr_prefix is not None
-        else (_contig_chr_prefix(input_lengths) if input_lengths else None)
+        else (_contig_chr_prefix(all_contigs) if all_contigs else None)
     )
-    check_contigs = want_chr is not None or bool(input_sequences) or bool(input_lengths)
+    check_contigs = want_chr is not None or bool(input_sequences) or bool(all_contigs)
 
     guessed_rank = -1
     if not build_mismatch:
         if not check_contigs:
             return guessed
         guessed_rank = _candidate_compatibility(
-            guessed, input_sequences, input_lengths, want_chr, probe
+            guessed, input_sequences, input_contigs, input_lengths, want_chr, probe
         )
         if guessed_rank == 2:
             return guessed
@@ -337,7 +344,12 @@ def reresolve_reference_for_build(
             if not check_contigs:
                 return potential
             rank = _candidate_compatibility(
-                potential, input_sequences, input_lengths, want_chr, probe
+                potential,
+                input_sequences,
+                input_contigs,
+                input_lengths,
+                want_chr,
+                probe,
             )
             if rank == 2:
                 return potential

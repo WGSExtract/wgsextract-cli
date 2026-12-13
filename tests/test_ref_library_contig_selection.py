@@ -10,13 +10,15 @@ from pathlib import Path
 import pytest
 
 from tests.htslib_helpers import needs_tools, sam_to_bam
-from wgsextract_cli.core import read_scope
+from wgsextract_cli.core import execution_context, online_only, read_scope
 from wgsextract_cli.core.alignment import metadata as alignment_metadata
+from wgsextract_cli.core.ref_library import assets as ref_assets
 from wgsextract_cli.core.ref_library import resolver as ref_resolver
 from wgsextract_cli.core.ref_library.assets import (
     ReferenceProbe,
     ReferenceProbeLimit,
     read_dict_sequences,
+    read_fai_lengths,
     reference_dict_path,
 )
 from wgsextract_cli.core.ref_library.resolver import (
@@ -247,6 +249,18 @@ def test_2686_vcf_partial_contig_overlap_loses_to_full_match(tmp_path: Path) -> 
         root, str(partial), "hg38", header=vcf_header
     ) == str(complete)
 
+    # Mixed VCF header: length on chr1, lengthless ##contig=<ID=chr2>.
+    # A FASTA missing chr2 must NOT get full rank (2), so complete wins.
+    mixed_vcf_header = (
+        "##fileformat=VCFv4.2\n"
+        f"##contig=<ID=chr1,length={_HG38_CHR1_LEN}>\n"
+        "##contig=<ID=chr2>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+    )
+    assert reresolve_reference_for_build(
+        root, str(partial), "hg38", header=mixed_vcf_header
+    ) == str(complete)
+
 
 def test_2686_metadata_less_first_guess_does_not_block_indexed_compatible_alternative(
     tmp_path: Path,
@@ -282,7 +296,7 @@ def test_2686_metadata_less_first_guess_does_not_block_indexed_compatible_altern
 
 
 def test_2686_read_dict_sequences_streams_and_enforces_probe_and_scope(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     allowed = tmp_path / "allowed"
     allowed.mkdir()
@@ -317,3 +331,85 @@ def test_2686_read_dict_sequences_streams_and_enforces_probe_and_scope(
             dict_path.unlink()
             os.mkfifo(dict_path)
             assert read_dict_sequences(fasta) == []
+
+            # Out-of-scope path must be refused without calling os.path.realpath.
+            outside_fasta = tmp_path / "outside.fa.gz"
+            outside_fasta.write_text(">chr1\nACGT\n", encoding="utf-8")
+            outside_fai = Path(f"{outside_fasta}.fai")
+            outside_fai.write_text(
+                f"chr1\t{_HG38_CHR1_LEN}\t7\t60\t61\n", encoding="utf-8"
+            )
+            assert read_fai_lengths(outside_fasta) == {}
+            real_realpath = os.path.realpath
+
+            def _forbid_outside_realpath(
+                p: str | os.PathLike[str], *, strict: bool = False
+            ) -> str:
+                if os.fspath(p) == str(outside_fai):
+                    raise AssertionError("realpath called on out-of-scope path")
+                return real_realpath(p, strict=strict)
+
+            monkeypatch.setattr(os.path, "realpath", _forbid_outside_realpath)
+            with pytest.raises(OSError):
+                with ref_assets._open_reference_metadata(outside_fai, None):
+                    pass
+
+
+def test_read_fai_lengths_honors_allow_online_only_without_relaxing_preflight(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Caller's explicit allow_online_only=True must reach the pinned opener for
+    approved reads, while local_reads_only() preflight stays strictly fail-closed."""
+    fasta = _write_indexed_fasta(
+        tmp_path / "hs38DH.fa.gz",
+        {"chr1": _HG38_CHR1_LEN},
+        m5_fill="2",
+    )
+    fai = Path(f"{fasta}.fai")
+    fai_stat = fai.stat()
+
+    def _is_fai_offline(info: os.stat_result) -> bool:
+        return info.st_dev == fai_stat.st_dev and info.st_ino == fai_stat.st_ino
+
+    def _is_fai_offline_path(candidate: object) -> bool:
+        return Path(str(candidate)).resolve() == fai.resolve()
+
+    monkeypatch.setattr(ref_assets, "is_cloud_offline", _is_fai_offline)
+    monkeypatch.setattr(online_only, "is_cloud_offline_path", _is_fai_offline_path)
+    monkeypatch.setattr(
+        execution_context, "is_unapproved_online_only", _is_fai_offline_path
+    )
+
+    # Unapproved read refuses the online-only .fai.
+    assert read_fai_lengths(fasta) == {}
+    # Explicit caller approval succeeds through the pinned opener.
+    assert read_fai_lengths(fasta, allow_online_only=True) == {"chr1": _HG38_CHR1_LEN}
+    # Preflight (local_reads_only) is NEVER relaxed even with allow_online_only=True.
+    with online_only.local_reads_only():
+        assert read_fai_lengths(fasta, allow_online_only=True) == {}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX 0o111 search-only dir")
+def test_read_fai_and_dict_succeed_beneath_search_only_ancestor_dir(
+    tmp_path: Path,
+) -> None:
+    """A readable .fai/.dict beneath a 0o111 (execute/search-only, no read bit)
+    POSIX ancestor directory must still open via search-only ancestor handles."""
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        pytest.skip("root bypasses 0o111 directory mode")
+    allowed = tmp_path / "allowed"
+    search_only = allowed / "search_only"
+    fasta = _write_indexed_fasta(
+        search_only / "hs38DH.fa.gz",
+        {"chr1": _HG38_CHR1_LEN},
+        m5_fill="2",
+    )
+    os.chmod(search_only, 0o111)
+    try:
+        assert read_fai_lengths(fasta) == {"chr1": _HG38_CHR1_LEN}
+        assert [row["SN"] for row in read_dict_sequences(fasta)] == ["chr1"]
+        with read_scope.limited_to_folders([allowed]):
+            assert read_fai_lengths(fasta) == {"chr1": _HG38_CHR1_LEN}
+            assert [row["SN"] for row in read_dict_sequences(fasta)] == ["chr1"]
+    finally:
+        os.chmod(search_only, 0o755)

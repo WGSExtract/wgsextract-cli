@@ -11,6 +11,7 @@ import {
   classifyCalcStartError,
   derivePersonCalcState,
   findActiveCalcJob,
+  nextCalcJobId,
   personCalcParams,
   reconcileCalcEntry,
   type PersonCalcLaunchEntry,
@@ -221,7 +222,8 @@ test("uncertain start retains submitted jobId in locked state and reconciles tha
   });
   assert.equal(promoted.submittedId, "attempt-uuid-1");
 
-  // 4. When a connected refresh confirms that exact jobId was never admitted, unlock to error so retry is allowed.
+  // 4. After a connected empty refresh, retry is offered while PRESERVING retryJobId
+  //    (absence during daemon admission does not guarantee refusal).
   const unlocked = reconcileCalcEntry(uncertainEntry, new Map(), {
     refreshed: true,
     disconnected: false,
@@ -231,6 +233,7 @@ test("uncertain start retains submitted jobId in locked state and reconciles tha
     state: "error",
     op: "info/calculate-coverage",
     error: uncertainError,
+    retryJobId: "attempt-uuid-1",
   });
   const retryState = derivePersonCalcState(unlocked.next, "info/calculate-coverage", [], {
     filePath: file.path,
@@ -238,4 +241,99 @@ test("uncertain start retains submitted jobId in locked state and reconciles tha
   });
   assert.equal(retryState.busy, false);
   assert.equal(retryState.error?.uncertain, true);
+});
+
+test("empty connected refresh retains uncertain attempt ID for retry and late visibility", () => {
+  const file = makeFile({ id: "f1", path: "/data/ada/sample.cram" });
+  const person: Person = { id: "ada", name: "Ada", files: [file] };
+  const uncertainError = classifyCalcStartError(new Error("timeout"), "failed", "check jobs");
+  const uncertainEntry: PersonCalcLaunchEntry = {
+    state: "uncertain",
+    op: "info/calculate-coverage",
+    jobId: "attempt-uuid-42",
+    error: uncertainError,
+  };
+
+  // 1. Connected empty refresh (e.g. daemon reserved ID before publishing in m.jobs).
+  const afterEmpty = reconcileCalcEntry(uncertainEntry, new Map(), {
+    refreshed: true,
+    disconnected: false,
+    startFailedFallback: "failed",
+  });
+  assert.deepEqual(afterEmpty.next, {
+    state: "error",
+    op: "info/calculate-coverage",
+    error: uncertainError,
+    retryJobId: "attempt-uuid-42",
+  });
+  const afterEmptyEntry = afterEmpty.next;
+  assert.ok(afterEmptyEntry);
+
+  // 2. Retrying MUST resend the exact same attempt ID (never allocating a fresh UUID).
+  let allocated = 0;
+  const retryId = nextCalcJobId(afterEmptyEntry, () => {
+    allocated += 1;
+    return "fresh-uuid-should-not-be-used";
+  });
+  assert.equal(retryId, "attempt-uuid-42");
+  assert.equal(allocated, 0);
+
+  // 3. Subsequent empty refreshes keep retryJobId intact.
+  const stillPreserved = reconcileCalcEntry(afterEmptyEntry, new Map(), {
+    refreshed: true,
+    disconnected: false,
+    startFailedFallback: "failed",
+  });
+  assert.deepEqual(stillPreserved.next, afterEmptyEntry);
+
+  // 4. Late visibility of the original job (active) promotes back to submitted without duplicating.
+  const lateRunning = makeJob({ id: "attempt-uuid-42", status: "running", inputs: undefined });
+  const derivedLate = derivePersonCalcState(afterEmptyEntry, "info/calculate-coverage", [lateRunning], {
+    filePath: file.path,
+    person,
+  });
+  assert.equal(derivedLate.busy, true);
+  assert.equal(derivedLate.jobId, "attempt-uuid-42");
+
+  const latePromoted = reconcileCalcEntry(afterEmptyEntry, new Map([[lateRunning.id, lateRunning]]), {
+    refreshed: false,
+    disconnected: false,
+    startFailedFallback: "failed",
+  });
+  assert.deepEqual(latePromoted.next, {
+    state: "submitted",
+    op: "info/calculate-coverage",
+    jobId: "attempt-uuid-42",
+    seenInStore: true,
+  });
+  assert.equal(latePromoted.submittedId, "attempt-uuid-42");
+
+  // 5. Late visibility of a succeeded original job fires succeededId and clears the entry.
+  const lateSucceeded = makeJob({ id: "attempt-uuid-42", status: "succeeded", inputs: undefined });
+  const lateDone = reconcileCalcEntry(afterEmptyEntry, new Map([[lateSucceeded.id, lateSucceeded]]), {
+    refreshed: false,
+    disconnected: false,
+    startFailedFallback: "failed",
+  });
+  assert.equal(lateDone.next, undefined);
+  assert.equal(lateDone.succeededId, "attempt-uuid-42");
+
+  // 6. Late visibility of a failed original job clears retryJobId so a new retry allocates fresh.
+  const lateFailed = makeJob({
+    id: "attempt-uuid-42",
+    status: "failed",
+    error: { code: "tool_failed", message: "boom" },
+    inputs: undefined,
+  });
+  const lateErrored = reconcileCalcEntry(afterEmptyEntry, new Map([[lateFailed.id, lateFailed]]), {
+    refreshed: false,
+    disconnected: false,
+    startFailedFallback: "failed",
+  });
+  assert.equal(lateErrored.next?.state, "error");
+  assert.equal(lateErrored.next?.state === "error" ? lateErrored.next.retryJobId : undefined, undefined);
+  assert.equal(
+    nextCalcJobId(lateErrored.next, () => "fresh-uuid-after-terminal-failure"),
+    "fresh-uuid-after-terminal-failure"
+  );
 });

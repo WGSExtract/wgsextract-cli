@@ -161,3 +161,101 @@ def test_scatter_scanner_refuses_symlinks_and_nonregular_files(tmp_path: Path) -
     stale = find_stale_allowlist_entries(checkout, rules=(rule,))
     assert len(stale) == 1
     assert "not a regular file" in stale[0]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX dir_fd O_NOFOLLOW semantics")
+def test_scatter_scanner_refuses_replacement_between_validation_and_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Replacing a validated regular file or directory with a symlink between
+    stat/scandir and open must be refused and never read outside checkout."""
+    checkout = tmp_path / "checkout"
+    pkg_dir = checkout / "src" / "pkg"
+    sub_dir = pkg_dir / "sub"
+    sub_dir.mkdir(parents=True)
+    target_file = pkg_dir / "race.py"
+    target_file.write_text('OK = "clean"\n', encoding="utf-8")
+    (sub_dir / "inner.py").write_text('OK = "clean"\n', encoding="utf-8")
+
+    outside_dir = tmp_path / "outside"
+    outside_dir.mkdir()
+    outside_file = outside_dir / "leak.py"
+    outside_file.write_text('ERR = "lab_file_protected"\n', encoding="utf-8")
+
+    real_open = os.open
+    replaced_file = False
+    replaced_dir = False
+
+    def racing_open(path: object, flags: int, *args: object, **kwargs: object) -> int:
+        nonlocal replaced_file, replaced_dir
+        if path == "race.py" and "dir_fd" in kwargs and not replaced_file:
+            replaced_file = True
+            target_file.unlink()
+            target_file.symlink_to(outside_file)
+        elif path == "sub" and "dir_fd" in kwargs and not replaced_dir:
+            replaced_dir = True
+            moved = tmp_path / "moved_sub"
+            sub_dir.rename(moved)
+            sub_dir.symlink_to(outside_dir)
+        return real_open(path, flags, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "open", racing_open)
+
+    assert scan_repository(checkout) == []
+    assert replaced_file is True
+    assert replaced_dir is True
+
+    # Also test ancestor replacement after parent dir_fd is opened: because reads
+    # stay relative to the held dir_fd, replacing pkg_dir with a symlink to
+    # outside_dir cannot redirect the read to outside_dir/still_clean.py.
+    clean_file = pkg_dir / "still_clean.py"
+    clean_file.write_text('OK = "clean"\n', encoding="utf-8")
+    (outside_dir / "still_clean.py").write_text(
+        'ERR = "lab_file_protected"\n', encoding="utf-8"
+    )
+    replaced_ancestor = False
+    moved_pkg = tmp_path / "moved_pkg"
+
+    def racing_ancestor_open(
+        path: object, flags: int, *args: object, **kwargs: object
+    ) -> int:
+        nonlocal replaced_ancestor
+        if path == "still_clean.py" and "dir_fd" in kwargs and not replaced_ancestor:
+            replaced_ancestor = True
+            pkg_dir.rename(moved_pkg)
+            pkg_dir.symlink_to(outside_dir)
+        return real_open(path, flags, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "open", racing_ancestor_open)
+    assert scan_repository(checkout) == []
+    assert replaced_ancestor is True
+    # Restore pkg_dir for the stale-allowlist sub-check.
+    pkg_dir.unlink()
+    moved_pkg.rename(pkg_dir)
+
+    # Also test replacement between stat and open in stale-allowlist validation.
+    allowlist_file = pkg_dir / "allow.py"
+    allowlist_file.write_text('ERR = "lab_file_protected"\n', encoding="utf-8")
+    replaced_allow = False
+
+    def racing_allow_open(
+        path: object, flags: int, *args: object, **kwargs: object
+    ) -> int:
+        nonlocal replaced_allow
+        if path == "allow.py" and "dir_fd" in kwargs and not replaced_allow:
+            replaced_allow = True
+            allowlist_file.unlink()
+            allowlist_file.symlink_to(outside_file)
+        return real_open(path, flags, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "open", racing_allow_open)
+    rule = ScatterRule(
+        rule_id="hardcoded_lab_file_protected",
+        pattern=re.compile(r"""["'`]lab_file_protected["'`]""", re.ASCII),
+        guidance="Use central policy.",
+        allowlisted_counts=MappingProxyType({"src/pkg/allow.py": 1}),
+    )
+    stale = find_stale_allowlist_entries(checkout, rules=(rule,))
+    assert replaced_allow is True
+    assert len(stale) == 1
+    assert "not a regular file" in stale[0]

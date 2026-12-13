@@ -671,6 +671,143 @@ func TestOnlineOnlyConfigPathRefusedInConfiguredPythonFallback(t *testing.T) {
 	}
 }
 
+func TestRelativeConfigOverrideAdmitsAndExecutesSamePathWithWorkingDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell stub test")
+	}
+	t.Setenv("WGSEXTRACT_APP_DIR", "")
+
+	bundleDir := t.TempDir()
+	wsDir := t.TempDir()
+	workSubDir := filepath.Join(bundleDir, "subwork")
+	if err := os.MkdirAll(workSubDir, 0o755); err != nil {
+		t.Fatalf("mkdir subwork: %v", err)
+	}
+	// Put a local config.toml at bundleRoot and a distinct one inside workingDirectory.
+	bundleConfig := filepath.Join(bundleDir, "custom.toml")
+	workConfig := filepath.Join(workSubDir, "custom.toml")
+	if err := os.WriteFile(bundleConfig, []byte("# bundle root\n"), 0o600); err != nil {
+		t.Fatalf("write bundleConfig: %v", err)
+	}
+	if err := os.WriteFile(workConfig, []byte("# work dir\n"), 0o600); err != nil {
+		t.Fatalf("write workConfig: %v", err)
+	}
+	t.Setenv("WGSEXTRACT_GUI_CONFIG_PATH", "custom.toml")
+
+	// Write bundle with a non-root workingDirectory on the dataSource.
+	wrapperBody := "#!/bin/sh\nprintf 'Error: WGS Extract bundle runtime is not installed at /missing/app.\\nRun the WGS Extract setup action before running commands.\\n' >&2\nexit 127\n"
+	writeTestWGSExtractBundle(t, bundleDir, wrapperBody)
+	manifestPath := filepath.Join(bundleDir, "manifest.json")
+	rawManifest, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatalf("read manifest: %v", err)
+	}
+	updatedManifest := strings.Replace(
+		string(rawManifest),
+		`"path": "scripts/run-wgsextract.sh",`,
+		`"path": "scripts/run-wgsextract.sh", "workingDirectory": "subwork",`,
+		1,
+	)
+	if err := os.WriteFile(manifestPath, []byte(updatedManifest), 0o644); err != nil {
+		t.Fatalf("rewrite manifest: %v", err)
+	}
+
+	capturedArgFile := filepath.Join(t.TempDir(), "captured-config.txt")
+	venvBin := filepath.Join(t.TempDir(), "bin")
+	if err := os.MkdirAll(venvBin, 0o755); err != nil {
+		t.Fatalf("mkdir venv bin: %v", err)
+	}
+	fakePy := filepath.Join(venvBin, "python")
+	// Import probe calls python -c "import wgsextract_cli"; datasource fallback calls
+	// python -m wgsextract_cli --config <path> ...
+	fakePyBody := "#!/bin/sh\n" +
+		"if [ \"$1\" = \"-c\" ]; then exit 0; fi\n" +
+		"while [ $# -gt 0 ]; do\n" +
+		"  if [ \"$1\" = \"--config\" ]; then\n" +
+		"    printf '%s' \"$2\" > " + capturedArgFile + "\n" +
+		"    break\n" +
+		"  fi\n" +
+		"  shift\n" +
+		"done\n" +
+		"printf '{\"ok\":true}\\n'\n"
+	if err := os.WriteFile(fakePy, []byte(fakePyBody), 0o755); err != nil {
+		t.Fatalf("write fake python: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(venvBin, "wgsextract"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatalf("write sibling wgsextract: %v", err)
+	}
+
+	blockWorkConfig := true
+	var checkedPaths []string
+	srv := newBundleAssetTestServer(t, Config{
+		BundleRoot:       bundleDir,
+		WorkspaceDir:     wsDir,
+		PythonExecutable: fakePy,
+		ListenPort:       48201,
+		APIToken:         "tok-rel-cfg",
+		IsOnlineOnlyPath: func(_ context.Context, p string) (bool, error) {
+			checkedPaths = append(checkedPaths, filepath.Clean(p))
+			return blockWorkConfig && filepath.Clean(p) == filepath.Clean(workConfig), nil
+		},
+	})
+
+	postDS := func() *httptest.ResponseRecorder {
+		var dsPayload dataSourceProbeRequest
+		dsPayload.Source.PageID = "tools"
+		dsPayload.Source.SectionID = "tool-management"
+		dsPayload.Source.ControlID = "tools"
+		rawDS, _ := json.Marshal(dsPayload)
+		dsReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:48201/api/datasource", bytes.NewReader(rawDS))
+		dsReq.Host = "127.0.0.1:48201"
+		dsReq.RemoteAddr = "127.0.0.1:54321"
+		dsReq.Header.Set("X-GFC-Token", "tok-rel-cfg")
+		dsReq.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, dsReq)
+		return rec
+	}
+
+	// 1. When subwork/custom.toml is online-only (even though bundleRoot/custom.toml is local),
+	// admission MUST check subwork/custom.toml and refuse with 409 without running Python.
+	rec := postDS()
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("POST /api/datasource with online-only workingDir config status = %d, want 409 (body=%s)", rec.Code, rec.Body.String())
+	}
+	if _, err := os.Stat(capturedArgFile); !os.IsNotExist(err) {
+		t.Fatalf("Python executed despite online-only workingDir config!")
+	}
+
+	// 2. When local, the admitted path MUST equal the exact absolute --config path executed.
+	blockWorkConfig = false
+	checkedPaths = nil
+	rec = postDS()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/datasource with local workingDir config status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+	}
+	gotArgBytes, err := os.ReadFile(capturedArgFile)
+	if err != nil {
+		t.Fatalf("read captured --config arg: %v", err)
+	}
+	gotArg := string(gotArgBytes)
+	wantAbsConfig, err := filepath.Abs(workConfig)
+	if err != nil {
+		t.Fatalf("abs workConfig: %v", err)
+	}
+	if gotArg != wantAbsConfig {
+		t.Fatalf("executed --config = %q, want %q", gotArg, wantAbsConfig)
+	}
+	admittedExact := false
+	for _, p := range checkedPaths {
+		if p == wantAbsConfig {
+			admittedExact = true
+			break
+		}
+	}
+	if !admittedExact {
+		t.Fatalf("expected %q to be admitted by IsOnlineOnlyPath, checked=%v", wantAbsConfig, checkedPaths)
+	}
+}
+
 func TestImportProbeDoesNotPermanentlyCacheCancellation(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell stub test")

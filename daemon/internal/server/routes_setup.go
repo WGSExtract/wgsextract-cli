@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -304,12 +305,36 @@ func (s *Server) runDataSourceWithConfiguredPython(
 		}
 	}
 
+	absWorkingDir, err := filepath.Abs(workingDir)
+	if err != nil {
+		return nil, true, err
+	}
+	if configPath == "~" || strings.HasPrefix(configPath, "~/") || (runtime.GOOS == "windows" && strings.HasPrefix(configPath, `~\`)) {
+		if home, herr := os.UserHomeDir(); herr == nil && home != "" {
+			if configPath == "~" {
+				configPath = home
+			} else {
+				configPath = filepath.Join(home, configPath[2:])
+			}
+		}
+	}
+	if !filepath.IsAbs(configPath) {
+		configPath = filepath.Join(absWorkingDir, configPath)
+	}
+	configPath, err = filepath.Abs(configPath)
+	if err != nil {
+		return nil, true, err
+	}
+
 	pyArgs := make([]string, 0, len(rendered.Arguments)+4)
 	pyArgs = append(pyArgs, "-m", "wgsextract_cli", "--config", configPath)
 	pyArgs = append(pyArgs, rendered.Arguments...)
 
 	// Admit the FINAL invocation, including both the resolved Python interpreter
-	// and the resolved --config path.
+	// and the exact resolved --config path.
+	if err := runner.CheckOnlineOnlyPath(ctx, configPath, absWorkingDir, s.cfg.IsOnlineOnlyPath); err != nil {
+		return nil, true, err
+	}
 	if err := runner.CheckCommandInputsOnlineOnly(ctx, &dsCmd, resolvedCtx, rt.PythonPath, pyArgs, bundleRoot, s.cfg.IsOnlineOnlyPath); err != nil {
 		return nil, true, err
 	}

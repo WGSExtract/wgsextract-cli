@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -239,5 +240,154 @@ func TestCoverageIndexBoundsCandidatesAndIgnoresUnrelatedReceipts(t *testing.T) 
 	win := summaries[newestWinnerID]
 	if win.MeanDepth == nil || math.Abs(*win.MeanDepth-42.5) > 1e-6 || len(win.Chromosomes) != 1 {
 		t.Fatalf("unexpected winning summary: %+v", win)
+	}
+}
+
+func TestPendingToDurableCoverageHandoffDoesNotLoseReceiptOrCloneUnrelated(t *testing.T) {
+	mgr, err := NewManager(ManagerOptions{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() { _ = mgr.Close(context.Background()) }()
+
+	targetPath := filepath.Join(t.TempDir(), "visible.cram")
+	const targetSize int64 = 555666777
+	const targetMtime = "2026-04-12T10:00:00+00:00"
+	const targetJobID = "30000000-0000-4000-8000-000000000001"
+	const targetFP = "wgse-fp1:0000000000000000000000000000000000000000000000000000000000000abc"
+
+	makeCovRecord := func(id, path, fp string, depth float64) *JobRecord {
+		t.Helper()
+		raw := fmt.Sprintf(`{
+			"schema": "wgsextract.job/1",
+			"id": %q,
+			"op": "info/calculate-coverage",
+			"kind": "job",
+			"status": "succeeded",
+			"created": "2026-04-12T10:00:00+00:00",
+			"finished": "2026-04-12T10:05:00+00:00",
+			"params": {"input": %q},
+			"result": {
+				"status": "ok",
+				"inputs": [{
+					"role": "input",
+					"kind": "cram",
+					"path": %q,
+					"exists": true,
+					"size_bytes": %d,
+					"mtime": %q,
+					"fingerprint": %q
+				}],
+				"metrics": {"ard_mapped": %.1f, "reads_mapped_pct": 99.1},
+				"details": {
+					"refined_ns": true,
+					"depth_method": "mapped reads x mean read length / effective genome length",
+					"chromosomes": [{"Seq Name": "chr1", "Map ARD": "%.1f", "# Segs Map": 1000}]
+				}
+			}
+		}`, id, path, path, targetSize, targetMtime, fp, depth, depth)
+		return decodeJobRecordFromJSON(t, raw)
+	}
+
+	targetRec := makeCovRecord(targetJobID, targetPath, targetFP, 33.4)
+	unrelatedDir := t.TempDir()
+
+	// Seed 40 unrelated pending coverage records alongside the single target pending record.
+	mgr.mu.Lock()
+	for i := 0; i < 40; i++ {
+		uid := fmt.Sprintf("40000000-0000-4000-8000-%012d", i)
+		upath := filepath.Join(unrelatedDir, fmt.Sprintf("other-%02d.cram", i))
+		ufp := fmt.Sprintf("wgse-fp1:%064x", i+1)
+		mgr.setUnsavedLocked(makeCovRecord(uid, upath, ufp, 19.0))
+	}
+	mgr.setUnsavedLocked(targetRec)
+	// Simulate an unrelated non-coverage pending record whose nil Result would prove
+	// no full-map JobRecord.Clone/Extract scan runs during indexed lookup.
+	if len(mgr.unsavedCoverage) != 41 {
+		mgr.mu.Unlock()
+		t.Fatalf("expected 41 indexed pending coverage receipts, got %d", len(mgr.unsavedCoverage))
+	}
+	mgr.mu.Unlock()
+
+	// 1. Indexed lookup for an unrelated missing target touches ZERO pending receipts
+	// (mtimeMatches is never invoked for any of the 41 pending records).
+	missChecks := 0
+	missingCands := mgr.MatchWholeFileCoverageCandidates(
+		[]CoverageQueryTarget{{
+			Key:       "other-missing",
+			Path:      filepath.Join(t.TempDir(), "absent.cram"),
+			SizeBytes: targetSize,
+		}},
+		func(_, _ int64) bool {
+			missChecks++
+			return true
+		},
+		8,
+	)
+	if len(missingCands) != 0 {
+		t.Fatalf("expected 0 candidates for absent target, got %+v", missingCands)
+	}
+	if missChecks != 0 {
+		t.Fatalf("indexed pending lookup visited %d unrelated receipts, want 0", missChecks)
+	}
+
+	// 2. Simulate the pending-to-durable handoff occurring right between the pending
+	// snapshot and the durable history query at an UNCHANGED finishedGen epoch.
+	genBefore := mgr.FinishedGeneration()
+	handoffRan := false
+	mgr.mu.Lock()
+	mgr.onAfterPendingCoverageSnapshot = func() {
+		handoffRan = true
+		mgr.persistFinished(targetRec)
+	}
+	mgr.mu.Unlock()
+
+	matchChecks := 0
+	candsByKey := mgr.MatchWholeFileCoverageCandidates(
+		[]CoverageQueryTarget{{
+			Key:       "file-visible",
+			Path:      targetPath,
+			SizeBytes: targetSize,
+		}},
+		func(_, _ int64) bool {
+			matchChecks++
+			return true
+		},
+		8,
+	)
+	mgr.mu.Lock()
+	mgr.onAfterPendingCoverageSnapshot = nil
+	_, stillUnsaved := mgr.unsaved[targetJobID]
+	_, stillIndexed := mgr.unsavedCoverage[targetJobID]
+	mgr.mu.Unlock()
+
+	if !handoffRan {
+		t.Fatalf("expected pending-to-durable handoff hook to execute")
+	}
+	if stillUnsaved || stillIndexed {
+		t.Fatalf("expected %s to be removed from pending state after save (unsaved=%v indexed=%v)", targetJobID, stillUnsaved, stillIndexed)
+	}
+	if genAfter := mgr.FinishedGeneration(); genAfter != genBefore {
+		t.Fatalf("expected finishedGen unchanged on ordinary save without pruning (%d -> %d)", genBefore, genAfter)
+	}
+	// mtimeMatches should run at most twice (once on pending bucket, once on durable bucket),
+	// never across the 40 unrelated receipts.
+	if matchChecks < 1 || matchChecks > 2 {
+		t.Fatalf("expected 1..2 targeted mtime checks across handoff, got %d", matchChecks)
+	}
+	cands := candsByKey["file-visible"]
+	if len(cands) != 1 {
+		t.Fatalf("expected 1 deduplicated candidate across handoff, got %d (%+v)", len(cands), cands)
+	}
+	if cands[0].JobID != targetJobID || cands[0].Fingerprint != targetFP {
+		t.Fatalf("unexpected candidate after handoff: %+v", cands[0])
+	}
+
+	// 3. WholeFileCoverageSummaries still resolves the winning summary from durable history
+	// after the pending entry was removed.
+	summaries := mgr.WholeFileCoverageSummaries([]string{targetJobID})
+	win, ok := summaries[targetJobID]
+	if !ok || win.MeanDepth == nil || math.Abs(*win.MeanDepth-33.4) > 1e-6 {
+		t.Fatalf("expected winning summary after handoff, got %+v", summaries)
 	}
 }

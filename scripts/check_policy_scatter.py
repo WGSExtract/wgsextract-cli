@@ -29,6 +29,8 @@ from types import MappingProxyType
 ROOT = Path(__file__).resolve().parents[1]
 
 _REPARSE_TAG_NAME_SURROGATE_BIT = 0x20000000
+_SUPPORTS_DIR_FD = os.open in os.supports_dir_fd
+_SUPPORTS_SCANDIR_FD = os.scandir in os.supports_fd
 
 SCAN_ROOTS: tuple[str, ...] = ("src", "gui", "daemon")
 
@@ -262,14 +264,37 @@ def _is_reparse_link(info: os.stat_result) -> bool:
     return tag == 0 or bool(tag & _REPARSE_TAG_NAME_SURROGATE_BIT)
 
 
-def _lstat_no_link(path: Path) -> os.stat_result | None:
+def _read_regular_file_from_dir_fd(dir_fd: int, leaf: str) -> str | None:
+    """Read ``leaf`` relative to held ``dir_fd`` without following symlinks."""
+    if not leaf or leaf in (".", "..") or "/" in leaf or "\\" in leaf:
+        return None
+    cloexec = getattr(os, "O_CLOEXEC", 0)
+    o_nofollow = getattr(os, "O_NOFOLLOW", 0)
+    o_nonblock = getattr(os, "O_NONBLOCK", 0)
+    file_fd = -1
     try:
-        info = os.lstat(path)
+        pre = os.stat(leaf, dir_fd=dir_fd, follow_symlinks=False)
+        if _is_reparse_link(pre) or not stat.S_ISREG(pre.st_mode):
+            return None
+        file_fd = os.open(
+            leaf, os.O_RDONLY | o_nofollow | o_nonblock | cloexec, dir_fd=dir_fd
+        )
+        st = os.fstat(file_fd)
+        if (
+            _is_reparse_link(st)
+            or not stat.S_ISREG(st.st_mode)
+            or st.st_dev != pre.st_dev
+            or st.st_ino != pre.st_ino
+        ):
+            return None
+        with os.fdopen(file_fd, "rb") as stream:
+            file_fd = -1
+            return stream.read().decode("utf-8", errors="replace")
     except OSError:
         return None
-    if _is_reparse_link(info):
-        return None
-    return info
+    finally:
+        if file_fd >= 0:
+            os.close(file_fd)
 
 
 def _read_regular_file_in_root(root: Path, rel_posix: str) -> str | None:
@@ -283,10 +308,8 @@ def _read_regular_file_in_root(root: Path, rel_posix: str) -> str | None:
     cloexec = getattr(os, "O_CLOEXEC", 0)
     o_directory = getattr(os, "O_DIRECTORY", 0)
     o_nofollow = getattr(os, "O_NOFOLLOW", 0)
-    o_nonblock = getattr(os, "O_NONBLOCK", 0)
-    if os.open in os.supports_dir_fd and o_directory and o_nofollow:
+    if _SUPPORTS_DIR_FD and o_directory and o_nofollow:
         dir_fd = -1
-        file_fd = -1
         try:
             dir_fd = os.open(root, os.O_RDONLY | o_directory | cloexec)
             for seg in parts[:-1]:
@@ -295,52 +318,211 @@ def _read_regular_file_in_root(root: Path, rel_posix: str) -> str | None:
                 )
                 os.close(dir_fd)
                 dir_fd = next_fd
-            leaf = parts[-1]
-            pre = os.stat(leaf, dir_fd=dir_fd, follow_symlinks=False)
-            if _is_reparse_link(pre) or not stat.S_ISREG(pre.st_mode):
-                return None
-            file_fd = os.open(
-                leaf, os.O_RDONLY | o_nofollow | o_nonblock | cloexec, dir_fd=dir_fd
-            )
-            st = os.fstat(file_fd)
-            if not stat.S_ISREG(st.st_mode):
-                return None
-            with os.fdopen(file_fd, "rb") as stream:
-                file_fd = -1
-                return stream.read().decode("utf-8", errors="replace")
+            return _read_regular_file_from_dir_fd(dir_fd, parts[-1])
         except OSError:
             return None
         finally:
-            if file_fd >= 0:
-                os.close(file_fd)
             if dir_fd >= 0:
                 os.close(dir_fd)
 
-    # Windows / non-dir_fd fallback: validate every path component via lstat + reparse check.
-    cur = root
-    for seg in parts[:-1]:
-        cur = cur / seg
-        info = _lstat_no_link(cur)
-        if info is None or not stat.S_ISDIR(info.st_mode):
+    if sys.platform == "win32":
+        src_dir = str(ROOT / "src")
+        if src_dir not in sys.path:
+            sys.path.insert(0, src_dir)
+        from wgsextract_cli.core import windows_no_reparse
+
+        try:
+            real_root = Path(os.path.realpath(root))
+            if not windows_no_reparse.on_local_drive(real_root):
+                return None
+            with windows_no_reparse.open_windows_viewer(
+                real_root,
+                tuple(parts),
+                share_write=True,
+                share_delete=False,
+            ) as stream:
+                st = os.fstat(stream.fileno())
+                if _is_reparse_link(st) or not stat.S_ISREG(st.st_mode):
+                    return None
+                return stream.read().decode("utf-8", errors="replace")
+        except (OSError, ValueError):
             return None
-    cur = cur / parts[-1]
-    leaf_info = _lstat_no_link(cur)
-    if leaf_info is None or not stat.S_ISREG(leaf_info.st_mode):
-        return None
-    file_fd = -1
-    try:
-        file_fd = os.open(cur, os.O_RDONLY | getattr(os, "O_BINARY", 0))
-        st = os.fstat(file_fd)
-        if _is_reparse_link(st) or not stat.S_ISREG(st.st_mode):
-            return None
-        with os.fdopen(file_fd, "rb") as stream:
-            file_fd = -1
-            return stream.read().decode("utf-8", errors="replace")
-    except OSError:
-        return None
-    finally:
-        if file_fd >= 0:
-            os.close(file_fd)
+
+    return None
+
+
+def _should_skip_dir(rel_dir_posix: str, name: str) -> bool:
+    if name in SKIP_DIR_NAMES:
+        return True
+    rel_dir = f"{rel_dir_posix}/"
+    return rel_dir.startswith(SKIP_PATH_PREFIXES) or rel_dir.startswith(
+        CENTRAL_POLICY_PREFIXES
+    )
+
+
+def _should_include_file(rel_posix: str, name: str) -> bool:
+    if Path(name).suffix not in CODE_SUFFIXES:
+        return False
+    return not (
+        is_central_policy_path(rel_posix)
+        or rel_posix.startswith(SKIP_PATH_PREFIXES)
+        or _is_test_file(rel_posix, name)
+    )
+
+
+def _iter_runtime_source_entries(
+    root: Path,
+    scan_roots: Sequence[str],
+    *,
+    read_text: bool,
+) -> Iterable[tuple[str, Path, str | None]]:
+    """Enumerate (and optionally read) regular runtime source files strictly
+    relative to held, no-follow directory handles."""
+    cloexec = getattr(os, "O_CLOEXEC", 0)
+    o_directory = getattr(os, "O_DIRECTORY", 0)
+    o_nofollow = getattr(os, "O_NOFOLLOW", 0)
+    if _SUPPORTS_DIR_FD and _SUPPORTS_SCANDIR_FD and o_directory and o_nofollow:
+        dir_flags = os.O_RDONLY | o_directory | o_nofollow | cloexec
+
+        def _walk_dir_fd(
+            dir_fd: int, rel_parts: tuple[str, ...], cur_path: Path
+        ) -> Iterable[tuple[str, Path, str | None]]:
+            try:
+                try:
+                    with os.scandir(dir_fd) as listing:
+                        names = sorted(item.name for item in listing)
+                except OSError:
+                    return
+                for name in names:
+                    if not name or name in (".", "..") or "/" in name or "\\" in name:
+                        continue
+                    try:
+                        info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if _is_reparse_link(info):
+                        continue
+                    child_parts = (*rel_parts, name)
+                    rel_posix = "/".join(child_parts)
+                    child_path = cur_path / name
+                    if stat.S_ISDIR(info.st_mode):
+                        if _should_skip_dir(rel_posix, name):
+                            continue
+                        try:
+                            child_fd = os.open(name, dir_flags, dir_fd=dir_fd)
+                        except OSError:
+                            continue
+                        yield from _walk_dir_fd(child_fd, child_parts, child_path)
+                        continue
+                    if not stat.S_ISREG(info.st_mode):
+                        continue
+                    if not _should_include_file(rel_posix, name):
+                        continue
+                    if read_text:
+                        text = _read_regular_file_from_dir_fd(dir_fd, name)
+                        if text is None:
+                            continue
+                        yield rel_posix, child_path, text
+                    else:
+                        yield rel_posix, child_path, None
+            finally:
+                os.close(dir_fd)
+
+        try:
+            root_fd = os.open(root, os.O_RDONLY | o_directory | cloexec)
+        except OSError:
+            return
+        try:
+            for base_name in scan_roots:
+                base_parts = tuple(p for p in base_name.split("/") if p)
+                if not base_parts or any(
+                    p in (".", "..") or "\\" in p for p in base_parts
+                ):
+                    continue
+                cur_fd = -1
+                try:
+                    parent_fd = root_fd
+                    for seg in base_parts:
+                        next_fd = os.open(seg, dir_flags, dir_fd=parent_fd)
+                        if cur_fd >= 0:
+                            os.close(cur_fd)
+                        cur_fd = next_fd
+                        parent_fd = cur_fd
+                except OSError:
+                    if cur_fd >= 0:
+                        os.close(cur_fd)
+                    continue
+                yield from _walk_dir_fd(cur_fd, base_parts, root.joinpath(*base_parts))
+        finally:
+            os.close(root_fd)
+        return
+
+    if sys.platform == "win32":
+        src_dir = str(ROOT / "src")
+        if src_dir not in sys.path:
+            sys.path.insert(0, src_dir)
+        from wgsextract_cli.core import windows_no_reparse
+
+        try:
+            real_root = Path(os.path.realpath(root))
+        except OSError:
+            return
+        if not windows_no_reparse.on_local_drive(real_root):
+            return
+
+        def _walk_win_dir(
+            rel_parts: tuple[str, ...],
+        ) -> Iterable[tuple[str, Path, str | None]]:
+            try:
+                with windows_no_reparse.windows_directory(real_root, rel_parts):
+                    current = real_root.joinpath(*rel_parts)
+                    try:
+                        with os.scandir(current) as listing:
+                            entries = sorted(listing, key=lambda item: item.name)
+                    except OSError:
+                        return
+                    for entry in entries:
+                        name = entry.name
+                        if (
+                            not name
+                            or name in (".", "..")
+                            or "/" in name
+                            or "\\" in name
+                        ):
+                            continue
+                        try:
+                            info = entry.stat(follow_symlinks=False)
+                        except OSError:
+                            continue
+                        if _is_reparse_link(info):
+                            continue
+                        child_parts = (*rel_parts, name)
+                        rel_posix = "/".join(child_parts)
+                        child_path = root.joinpath(*child_parts)
+                        if stat.S_ISDIR(info.st_mode):
+                            if _should_skip_dir(rel_posix, name):
+                                continue
+                            yield from _walk_win_dir(child_parts)
+                            continue
+                        if not stat.S_ISREG(info.st_mode):
+                            continue
+                        if not _should_include_file(rel_posix, name):
+                            continue
+                        if read_text:
+                            text = _read_regular_file_in_root(real_root, rel_posix)
+                            if text is None:
+                                continue
+                            yield rel_posix, child_path, text
+                        else:
+                            yield rel_posix, child_path, None
+            except (OSError, ValueError):
+                return
+
+        for base_name in scan_roots:
+            base_parts = tuple(p for p in base_name.split("/") if p)
+            if not base_parts or any(p in (".", "..") or "\\" in p for p in base_parts):
+                continue
+            yield from _walk_win_dir(base_parts)
 
 
 def iter_runtime_source_files(
@@ -350,49 +532,10 @@ def iter_runtime_source_files(
 
     Never follows directory or file symlinks or Windows junctions/reparse links.
     """
-    for base_name in scan_roots:
-        base_dir = root / base_name
-        base_info = _lstat_no_link(base_dir)
-        if base_info is None or not stat.S_ISDIR(base_info.st_mode):
-            continue
-        stack = [base_dir]
-        while stack:
-            current = stack.pop()
-            try:
-                with os.scandir(current) as listing:
-                    entries = sorted(listing, key=lambda item: item.name)
-            except OSError:
-                continue
-            for entry in entries:
-                try:
-                    info = entry.stat(follow_symlinks=False)
-                except OSError:
-                    continue
-                if _is_reparse_link(info):
-                    continue
-                entry_path = Path(entry.path)
-                if stat.S_ISDIR(info.st_mode):
-                    if entry.name in SKIP_DIR_NAMES:
-                        continue
-                    rel_dir = entry_path.relative_to(root).as_posix() + "/"
-                    if rel_dir.startswith(SKIP_PATH_PREFIXES) or rel_dir.startswith(
-                        CENTRAL_POLICY_PREFIXES
-                    ):
-                        continue
-                    stack.append(entry_path)
-                    continue
-                if not stat.S_ISREG(info.st_mode):
-                    continue
-                if entry_path.suffix not in CODE_SUFFIXES:
-                    continue
-                rel_posix = entry_path.relative_to(root).as_posix()
-                if (
-                    is_central_policy_path(rel_posix)
-                    or rel_posix.startswith(SKIP_PATH_PREFIXES)
-                    or _is_test_file(rel_posix, entry.name)
-                ):
-                    continue
-                yield rel_posix, entry_path
+    for rel_posix, path, _text in _iter_runtime_source_entries(
+        root, scan_roots, read_text=False
+    ):
+        yield rel_posix, path
 
 
 def scan_text(
@@ -464,8 +607,9 @@ def scan_repository(
 ) -> list[ScatterViolation]:
     """Scan ``root`` under ``scan_roots`` and return all policy-scatter violations."""
     violations: list[ScatterViolation] = []
-    for rel_posix, _path in iter_runtime_source_files(root, scan_roots):
-        text = _read_regular_file_in_root(root, rel_posix)
+    for rel_posix, _path, text in _iter_runtime_source_entries(
+        root, scan_roots, read_text=True
+    ):
         if text is None:
             continue
         violations.extend(scan_text(rel_posix, text, rules=rules))
