@@ -512,11 +512,11 @@
   .person-body {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 0 32px;
+    gap: 0 28px;
   }
   @container main (min-width: 950px) {
     .person-body.with-tasks {
-      grid-template-columns: minmax(0, 1fr) 320px;
+      grid-template-columns: minmax(0, 1fr) 300px;
     }
   }
   .person-empty {

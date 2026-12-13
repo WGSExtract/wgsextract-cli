@@ -86,6 +86,12 @@
 .genome-sheet th {
   padding: var(--sp-2) var(--sp-4);
 }
+.genome-sheet .genome-row {
+  transition: background var(--dur-fast) var(--ease);
+}
+.genome-sheet .genome-row:hover {
+  background: color-mix(in srgb, var(--c-surface-2) 45%, var(--c-surface));
+}
 .genome-sheet .genome-row td {
   padding: 0;
 }
@@ -281,7 +287,9 @@
   place-items: center;
   inline-size: calc(var(--v2-h) - 6px);
   min-block-size: calc(var(--v2-h) - 6px);
-  border-radius: var(--r-sm);
+  border: 1px solid transparent;
+  border-radius: var(--v2-r);
+  color: var(--c-text-2);
   cursor: pointer;
   list-style: none;
 }
@@ -289,10 +297,14 @@
   display: none;
 }
 .file-overflow summary:hover {
-  background: var(--c-surface-3);
+  background: var(--c-surface-2);
+  border-color: var(--c-border);
+  color: var(--c-text);
 }
 .file-overflow[open] summary {
   background: var(--c-surface-3);
+  border-color: var(--c-border-strong);
+  color: var(--c-text);
 }
 /* A floating menu, so opening it never reflows the file row around it. */
 .file-overflow-menu {
@@ -303,8 +315,8 @@
   display: flex;
   flex-direction: column;
   inline-size: max-content;
-  min-inline-size: 11rem;
-  max-inline-size: 16rem;
+  min-inline-size: 12rem;
+  max-inline-size: 17rem;
   padding: 4px;
   border: 1px solid var(--c-border);
   border-radius: var(--r-md);
@@ -319,13 +331,26 @@
   background: none;
   color: var(--c-text);
   font: inherit;
+  font-size: var(--fs-sm);
   text-align: start;
   text-decoration: none;
   overflow-wrap: anywhere;
   cursor: pointer;
 }
 .file-overflow-menu button:is(:hover, :focus-visible) {
-  background: var(--c-surface-3);
+  background: var(--c-surface-2);
+}
+.file-overflow-menu button.file-overflow-danger {
+  color: var(--c-danger);
+}
+.file-overflow-menu button.file-overflow-danger:is(:hover, :focus-visible) {
+  background: var(--c-danger-soft);
+}
+.file-overflow-sep {
+  inline-size: 100%;
+  margin: 4px 0;
+  border: 0;
+  border-block-start: 1px solid var(--c-border);
 }
 .library-storage {
   display: flex;
