@@ -9,21 +9,34 @@ import { pathToFileURL } from "node:url";
 import {
   BUNDLED_POLICY_SOURCES,
   canonicalPolicyJson,
+  canonicalResourceLicenseId,
   clinicalDisclaimer,
+  cyriusLicensePolicy,
   defaultPolicy,
   detectPolicyRegion,
+  doradoLicensePolicy,
+  geneIobioLicensePolicy,
   healthGateConsentVersion,
   healthGateStorageKey,
   healthGateTexts,
   isHealthGateAcknowledged,
   isHealthGatedTask,
+  isPgsAuthorLicense,
   isUngatedAdvancedTask,
+  licensesPolicy,
   normalizeHealthGateConsentVersion,
   normalizePolicyLocale,
+  paraphaseLicensePolicy,
   parseStoredHealthGateVersion,
+  pgsCatalogPolicy,
+  readinessTermsNotice,
+  requireResourceLicense,
   resolveDefaultPolicy,
   resolveDefaultPolicyWithDigest,
   resolvePolicy,
+  resourceLicense,
+  resourceLicenseSummary,
+  toolLicensesPolicy,
 } from "../dist/shared/policy.js";
 import { loadBundleState, saveBundleState } from "../dist/web/src/server/bundle-state.js";
 import { inlineType, systemOpenable } from "../dist/shared/artifact-type.js";
@@ -405,4 +418,65 @@ test("Slice 3 clinical disclaimers resolve across (default, US, EU, GB) and Heal
   const preserved = await saveBundleState({ healthTasksAcknowledged: false, healthTasksConsentVersion: 0 }, dir);
   assert.equal(preserved.healthTasksConsentVersion, 2);
   assert.equal(preserved.healthTasksAcknowledged, true);
+});
+
+test("Slice 4 licence helpers expose tool gates, PGS rules, and localized audited resource summaries", () => {
+  const policy = defaultPolicy();
+  assert.equal(licensesPolicy(), policy.licenses);
+  assert.equal(toolLicensesPolicy(), policy.licenses.tool_licenses);
+
+  // Tool licence gates and consent version alignment.
+  const dorado = doradoLicensePolicy();
+  assert.equal(dorado.requires_acceptance, true);
+  assert.equal(dorado.consent_version, policy.clinical.consent_versions.dorado_license);
+
+  const para = paraphaseLicensePolicy();
+  assert.equal(para.bsd_license, "BSD-3-Clause-Clear");
+  assert.equal(para.pacbio_license, "PacBio Software License Agreement");
+  assert.equal(para.pacbio_required_platform_tag, "PACBIO");
+  assert.equal(para.pinned_bsd_version, "3.3.1");
+
+  const cyrius = cyriusLicensePolicy();
+  assert.equal(cyrius.bundle_allowed, false);
+  assert.equal(cyrius.noncommercial_only, true);
+
+  const iobio = geneIobioLicensePolicy();
+  assert.equal(iobio.consent_version, geneIobioConsentVersion);
+  assert.equal(iobio.not_for_clinical_use, true);
+
+  // PGS Catalog curated scores and author-licence detection.
+  assert.equal(pgsCatalogPolicy().curated_scores.bmi, "PGS005198");
+  assert.equal(isPgsAuthorLicense(null), false);
+  assert.equal(isPgsAuthorLicense("CC-BY-4.0"), false);
+  assert.equal(isPgsAuthorLicense("Creative Commons Attribution 4.0 International (CC BY 4.0)."), false);
+  assert.equal(
+    isPgsAuthorLicense(
+      "PGS obtained from the Catalog should be cited appropriately, and used in accordance with any licensing restrictions set by the authors.",
+    ),
+    false,
+  );
+  assert.equal(isPgsAuthorLicense("Creative Commons Attribution-NonCommercial 4.0 (CC BY-NC 4.0)."), true);
+  assert.equal(isPgsAuthorLicense("Freely available to the academic community for research use."), true);
+
+  // Resource aliases and unknown fail-closed behavior.
+  assert.equal(canonicalResourceLicenseId("gene-map"), "gene_map");
+  assert.equal(canonicalResourceLicenseId("microarray-targets"), "microarray");
+  assert.deepEqual(resourceLicense("gene-map"), requireResourceLicense("gene_map"));
+  assert.equal(resourceLicense("does-not-exist"), undefined);
+  assert.throws(() => requireResourceLicense("does-not-exist"), /Unknown resource license/);
+  assert.throws(() => resourceLicenseSummary("does-not-exist"), /Unknown resource license/);
+
+  // Owner-approved #5: ancestry summary preserves derived-component caveat across all 4 locales.
+  const ancestryChecks = [
+    ["en", /terms for all derived components unspecified/i, /free for any use/i],
+    ["de", /abgeleiteten Komponenten nicht angegeben/i, /frei für jede Verwendung/i],
+    ["fr", /composants dérivés/i, /libre pour tout usage/i],
+    ["pt-BR", /componentes derivados/i, /livre para qualquer uso/i],
+  ];
+  for (const [locale, expectedRe, forbiddenRe] of ancestryChecks) {
+    const summary = resourceLicenseSummary("ancestry", { locale });
+    assert.match(summary, expectedRe, `ancestry (${locale})`);
+    assert.doesNotMatch(summary, forbiddenRe, `ancestry (${locale})`);
+    assert.ok(readinessTermsNotice({ locale }).length > 0, `readiness notice (${locale})`);
+  }
 });

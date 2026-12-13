@@ -27,9 +27,24 @@ from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.policy import resource_license
 
 from .data import ensure_data, extract_archive, verified
 from .predict import QcRules
+
+_MODULE_POLICY_LICENSES: dict[str, str] = {
+    "tree": "yleaf_yfull_tree",
+    "positions": "yleaf_ybrowse_positions",
+    "polarity": "yleaf_ybrowse_positions",
+}
+
+
+def _module_license(module: str, spec: dict[str, Any]) -> str:
+    policy_id = _MODULE_POLICY_LICENSES.get(module)
+    if policy_id is not None:
+        return resource_license(policy_id).license
+    return str(spec["license"]) if spec.get("license") else ""
+
 
 Panel = Literal["regular", "ancient"]
 
@@ -279,6 +294,7 @@ def tree_download_assets(
             )
     for module in required_modules(tree_id, use_panel=use_panel):
         spec = meta["modules"][module]
+        licence = _module_license(module, spec)
         found.append(
             TreeDownloadAsset(
                 label=f"{tree_id} {module}",
@@ -287,7 +303,7 @@ def tree_download_assets(
                 extract_root=module_root(tree_id, module, base),
                 files=spec["files"],
                 size=spec["size"] if isinstance(spec.get("size"), int) else None,
-                licenses=(str(spec["license"]),) if spec.get("license") else (),
+                licenses=(licence,) if licence else (),
             )
         )
     return found

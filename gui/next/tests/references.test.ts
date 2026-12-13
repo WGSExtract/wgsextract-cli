@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { resourceLicenseSummary } from "../../app/shared/policy.ts";
 import type { Job } from "../src/jobs/api.ts";
+import { activeLocale, setLocale, type Locale } from "../src/locale.ts";
 import type { Inventory } from "../src/references/api.ts";
+import { datasetMetadata } from "../src/references/data-metadata.ts";
 import { buildDataRows, filterDataRows } from "../src/references/data-rows.ts";
 import { buildGenomeRows, filterGenomeRows } from "../src/references/genome-rows.ts";
 import { referenceUsage } from "../src/references/model.ts";
@@ -320,4 +323,47 @@ test("#2247: buildDataRows reports gnomAD state for each release and build", () 
     ["hg19", "missing"],
   ]);
   assert.deepEqual(states("4.1"), [["hg38", "missing"]]);
+});
+
+test("#2679: datasetMetadata drives all GUI reference licence summaries from central policy across all 4 locales", () => {
+  const originalLocale = activeLocale();
+  const datasetIds = [
+    "bootstrap",
+    "gene-map",
+    "dbsnp",
+    "cytobands",
+    "microarray-targets",
+    "aadr",
+    "ancestry",
+    "ybrowse",
+    "vep",
+    "clinvar",
+    "revel",
+    "gnomad",
+    "cadd",
+    "gerp",
+    "phylop",
+    "spliceai",
+    "alphamissense",
+    "pharmgkb",
+  ] as const;
+  const locales: readonly Locale[] = ["en", "de", "fr", "pt-BR"];
+  try {
+    for (const locale of locales) {
+      setLocale(locale);
+      for (const id of datasetIds) {
+        const meta = datasetMetadata(id);
+        assert.equal(meta.license, resourceLicenseSummary(id, { locale }), `${id} (${locale})`);
+        assert.ok(meta.license.length > 0, `${id} (${locale}) has empty license`);
+      }
+    }
+
+    // Owner-approved #5: ancestry states derived-component caveat instead of "free for any use".
+    setLocale("en");
+    const ancestry = datasetMetadata("ancestry");
+    assert.match(ancestry.license, /terms for all derived components unspecified/i);
+    assert.doesNotMatch(ancestry.license, /free for any use/i);
+  } finally {
+    setLocale(originalLocale);
+  }
 });

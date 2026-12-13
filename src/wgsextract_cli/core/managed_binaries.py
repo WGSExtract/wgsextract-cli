@@ -33,6 +33,7 @@ from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
 )
+from wgsextract_cli.policy import dorado_license_policy
 
 ENVIRONMENT = "jartools"  # deps list's label for CLI-managed downloads
 
@@ -68,10 +69,11 @@ class ManagedBinary:
         return "release" if self.unpack.endswith("/") else self.unpack
 
 
+_DORADO_POLICY = dorado_license_policy()
 DORADO_LICENSE = License(
-    name="Oxford Nanopore Technologies PLC. Public License Version 2.0",
-    terms="use for research purposes only, with data from Oxford Nanopore devices",
-    url="https://github.com/nanoporetech/dorado/blob/v2.2.0/LICENCE.txt",
+    name=_DORADO_POLICY.name,
+    terms=_DORADO_POLICY.terms,
+    url=_DORADO_POLICY.url,
 )
 _DORADO_CDN = "https://cdn.oxfordnanoportal.com/software/analysis/"
 
@@ -85,7 +87,7 @@ def _dorado(platform_name: str, archive: str, sha256: str, size: str) -> Managed
         size_label=size,
         unpack=f"dorado-2.2.0-{platform_name}/",
         executable=f"release/bin/{exe}",
-        license=DORADO_LICENSE,
+        license=DORADO_LICENSE if _DORADO_POLICY.requires_acceptance else None,
     )
 
 
