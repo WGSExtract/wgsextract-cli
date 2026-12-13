@@ -1,4 +1,11 @@
-import { effectiveNetworkMode, networkAllowed, networkPreferences, type NetworkPreference, type NetworkSettings } from "../../../shared/network-settings.js";
+import {
+    defaultDesktopConsent,
+    effectiveNetworkMode,
+    networkAllowed,
+    networkPreferences,
+    type NetworkPreference,
+    type NetworkSettings,
+} from "../../../shared/network-settings.js";
 import { HttpError } from "./errors.js";
 import { systemNetworkCost } from "./network-cost/detector.js";
 import { withSettingsFileLock } from "./settings-lock.js";
@@ -25,7 +32,7 @@ function currentFormat(saved: Record<string, unknown>, checkForUpdatesAtLaunch =
 function settingsFrom(saved: Record<string, unknown>): Omit<NetworkSettings, "detectedCost"> {
     const consent = saved.networkConsent;
     return {
-        consent: consent === "accepted" || consent === "deferred" ? consent : "pending",
+        consent: consent === "accepted" || consent === "deferred" ? consent : defaultDesktopConsent,
         allowUpdateChecks: allowUpdateChecks(saved),
         mode: isPreference(saved.networkMode) ? saved.networkMode : "automatic",
     };
@@ -38,7 +45,7 @@ export async function readNetworkSettings(): Promise<NetworkSettings> {
 
 export async function readEffectiveNetworkMode() {
     const saved = settingsFrom(await readAppSettings());
-    const detectedCost = saved.consent !== "pending" && saved.mode === "automatic"
+    const detectedCost = saved.consent !== defaultDesktopConsent && saved.mode === "automatic"
         ? await systemNetworkCost.detect() : "unknown";
     return effectiveNetworkMode({ ...saved, detectedCost });
 }
@@ -46,7 +53,7 @@ export async function readEffectiveNetworkMode() {
 /** Dispatch against the saved choice after any OS probe, serialized with settings writes. */
 export async function withCurrentNetworkMode<T>(dispatch: (mode: Awaited<ReturnType<typeof readEffectiveNetworkMode>>) => Promise<T>) {
     const saved = settingsFrom(await readAppSettings());
-    const detectedCost = saved.consent !== "pending" && saved.mode === "automatic"
+    const detectedCost = saved.consent !== defaultDesktopConsent && saved.mode === "automatic"
         ? await systemNetworkCost.detect() : "unknown";
     return withSettingsFileLock(appSettingsPath(), async () => {
         const latest = settingsFrom(await readAppSettings());
@@ -55,7 +62,7 @@ export async function withCurrentNetworkMode<T>(dispatch: (mode: Awaited<ReturnT
 }
 
 export async function migrateNetworkSettingsAfterCompletedSetup() {
-    await updateAppSettings((saved) => settingsFrom(saved).consent === "pending" ? {
+    await updateAppSettings((saved) => settingsFrom(saved).consent === defaultDesktopConsent ? {
         // Installations set up before the first-launch question keep Privacy mode's choice for the update check.
         ...currentFormat(saved),
         networkConsent: "accepted",
@@ -72,7 +79,7 @@ export async function saveNetworkSettings(body: Record<string, unknown>) {
     let recordedChoice = false;
     const saved = await updateAppSettings((previous) => {
         const current = settingsFrom(previous);
-        if (current.consent === "pending") {
+        if (current.consent === defaultDesktopConsent) {
             if (!consent) throw new HttpError(409, "Choose your network preferences first.");
             recordedChoice = true;
             // OK allows update checks; Not now turns them off.

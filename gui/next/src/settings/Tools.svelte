@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { SITE_BASE_URL } from "../../../app/shared/docs-links.ts";
   import SortableHeader from "../components/SortableHeader.svelte";
   import Status from "../components/Status.svelte";
   import TableControls from "../components/TableControls.svelte";
@@ -355,7 +356,7 @@
   {/if}
   {#if docsAllowed}
     <p class="tools-docs-link">
-      <ExternalLink href="https://wgsextract.github.io/wgsextract-cli/installation.html">{t.installHelp}</ExternalLink>
+      <ExternalLink href={`${SITE_BASE_URL}/installation.html`}>{t.installHelp}</ExternalLink>
     </p>
   {/if}
 </div>

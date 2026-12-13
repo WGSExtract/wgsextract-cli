@@ -8,7 +8,7 @@ import { requireViewerLoopback } from "../viewer-files.js";
 import type { PostRoutes, RequestHandlerContext } from "./context.js";
 import { readBody } from "./json.js";
 
-function allowedExternalUrl(href: unknown): URL | undefined {
+export function allowedExternalUrl(href: unknown): URL | undefined {
     return diagnosticDocUrl(href) ?? learnDocUrl(href) ?? lineageLinkUrl(href);
 }
 

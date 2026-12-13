@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"strings"
 	"sync"
 	"time"
 
@@ -19,7 +18,8 @@ import (
 )
 
 var (
-	defaultRerunLimits    = policy.Default().Limits.Jobs
+	defaultRerunPolicy    = policy.Default()
+	defaultRerunLimits    = defaultRerunPolicy.Limits.Jobs
 	rerunApprovalLifetime = time.Duration(defaultRerunLimits.RerunApprovalLifetimeSeconds) * time.Second
 	maxRerunApprovals     = defaultRerunLimits.MaxRerunApprovals
 	maxRerunPlanBytes     = defaultRerunLimits.MaxRerunPlanBytes
@@ -489,28 +489,21 @@ func nonEmptyStringList(v any) ([]string, bool) {
 
 func (s *Server) effectiveNetworkModeFromSettings(settings map[string]any) string {
 	if s.cfg.EffectiveNetworkMode != nil {
-		mode := strings.ToLower(strings.TrimSpace(s.cfg.EffectiveNetworkMode()))
-		if mode == "off" || mode == "low" || mode == "full" {
-			return mode
+		if mode, ok := defaultRerunPolicy.ParseNetworkMode(s.cfg.EffectiveNetworkMode()); ok {
+			return string(mode)
 		}
 	}
 	// Default offline per AGENTS.md and network-settings.ts when consent is pending/deferred or unconfigured.
 	consent, _ := settings["networkConsent"].(string)
-	if consent != "accepted" {
-		return "off"
+	if consent != string(policy.DesktopConsentAccepted) {
+		return string(defaultRerunPolicy.NetworkLinks.NetworkModes.PendingEffectiveMode)
 	}
 	pref, _ := settings["networkMode"].(string)
-	switch pref {
-	case "off":
-		return "off"
-	case "low":
-		return "low"
-	case "full":
-		return "full"
-	default:
-		// Automatic mode defaults to "low" unless cost detection reports free.
-		return "low"
-	}
+	return string(defaultRerunPolicy.EffectiveNetworkMode(policy.NetworkSettings{
+		Consent:      policy.DesktopConsentAccepted,
+		Mode:         policy.NetworkPreference(pref),
+		DetectedCost: policy.NetworkCostUnknown,
+	}))
 }
 
 // withCurrentNetworkMode holds the shared app-settings lock across the final mode
