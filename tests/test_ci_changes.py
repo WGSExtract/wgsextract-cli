@@ -232,6 +232,7 @@ def test_queue_routes_runtime_to_smoke_without_full_or_optional_suites(
         "from wgsextract_cli.core import contamination\n", encoding="utf-8"
     )
     (tmp_path / "tests" / "test_server_paths.py").write_text("", encoding="utf-8")
+    (tmp_path / "tests" / "test_cli_help.py").write_text("", encoding="utf-8")
     guards = ("tests/test_check_test_locators.py", "tests/test_command_renames.py")
     for guard in guards:
         (tmp_path / guard).write_text("REPOSITORY_GUARD = True\n", encoding="utf-8")
@@ -254,6 +255,11 @@ def test_queue_routes_runtime_to_smoke_without_full_or_optional_suites(
         assert json.loads(lanes[f"{lane}_tests"]) == []
     assert lanes["test_certified"] == "false"
     assert ("tests/test_server_paths.py" in json.loads(lanes["queue_tests"])) is runtime
+    # Merged-tree queue runs also guard the compact CLI help budget (#1906).
+    assert (
+        "tests/test_cli_help.py::test_help_stays_token_efficient"
+        in json.loads(lanes["queue_tests"])
+    ) is runtime
     # The merged tree's repository scan runs in the queue suite or the docs job.
     guard_suite = "queue_tests" if runtime else "docs_tests"
     assert set(guards) <= set(json.loads(lanes[guard_suite]))
