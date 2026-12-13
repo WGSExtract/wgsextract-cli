@@ -187,6 +187,14 @@ export function useMicroarrayResources(options: MicroarrayResourcesOptions = {})
         }
         void refresh(outcome.kind === "succeeded");
         void store?.refresh();
+      },
+      () => {
+        if (controller.signal.aborted || jobId !== id) return;
+        stopWatch = undefined;
+        jobId = undefined;
+        status = "";
+        void refresh(false);
+        void store?.refresh();
       }
     );
   }

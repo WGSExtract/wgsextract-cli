@@ -1,6 +1,7 @@
-import { open, type FileHandle } from "node:fs/promises";
+import { type FileHandle } from "node:fs/promises";
 import { constants, gunzipSync } from "node:zlib";
 import { bgzfBlockSize, isRegularFile } from "./alignment-state.js";
+import { isDatalessReadRefused, openNoRecallRead, OnlineOnlyFileError, type CloudOfflineChecker } from "./cloud-offline.js";
 
 // Enough decompressed text for the header and the first records, where a
 // gVCF's reference blocks start.
@@ -36,24 +37,39 @@ export async function isIndexedVariantFile(resolvedPath: string): Promise<boolea
     return (await Promise.all(candidates.map((candidate) => isRegularFile(candidate)))).some(Boolean);
 }
 
-/**
- * Whether a VCF.gz or BCF is BGZF compressed: its first gzip member carries
- * the BC extra field. A plain-gzip VCF (as lab vendors often deliver) or an
- * uncompressed one is not, and most tools refuse it until it is.
- */
-export async function isBgzfVariantFile(resolvedPath: string): Promise<boolean> {
-    if (!variantFileKind(resolvedPath)) {
-        return false;
-    }
-    let handle: FileHandle | undefined;
+/** Inspect BGZF header magic from an already-opened guarded handle. */
+export async function isBgzfVariantHandle(handle: FileHandle): Promise<boolean> {
     try {
-        handle = await open(resolvedPath, "r");
         const fixed = await readAt(handle, 0, 12);
         if (!fixed || fixed[0] !== 0x1f || fixed[1] !== 0x8b || (fixed[3]! & 4) === 0) {
             return false;
         }
         const extra = await readAt(handle, 12, fixed.readUInt16LE(10));
         return extra !== null && bgzfBlockSize(extra) !== null;
+    } catch (error) {
+        if (error instanceof OnlineOnlyFileError || isDatalessReadRefused(error)) {
+            throw error;
+        }
+        return false;
+    }
+}
+
+/**
+ * Whether a VCF.gz or BCF is BGZF compressed: its first gzip member carries
+ * the BC extra field. A plain-gzip VCF (as lab vendors often deliver) or an
+ * uncompressed one is not, and most tools refuse it until it is.
+ */
+export async function isBgzfVariantFile(
+    resolvedPath: string,
+    checkOnlineOnly?: CloudOfflineChecker,
+): Promise<boolean> {
+    if (!variantFileKind(resolvedPath)) {
+        return false;
+    }
+    let handle: FileHandle | undefined;
+    try {
+        ({ handle } = await openNoRecallRead(resolvedPath, { checkOnlineOnly }));
+        return await isBgzfVariantHandle(handle);
     } catch {
         return false;
     } finally {
@@ -61,25 +77,57 @@ export async function isBgzfVariantFile(resolvedPath: string): Promise<boolean> 
     }
 }
 
-/**
- * Whether a VCF is a gVCF, decided as the CLI's `is_gvcf` does: header lines
- * declaring reference evidence, else reference blocks among its first records
- * (a symbolic reference ALT, or ALT "." with an END). A BCF's binary records
- * are decoded for the same test. Unreadable says no.
- */
-export async function isGvcfFile(resolvedPath: string): Promise<boolean> {
-    const kind = variantFileKind(resolvedPath);
-    if (!kind) {
-        return false;
-    }
+/** Inspect whether an already-opened guarded variant file handle is a gVCF. */
+export async function isGvcfHandle(
+    handle: FileHandle,
+    kind: "vcf" | "bgzf" | "bcf",
+): Promise<boolean> {
     try {
-        const data = await readVariantData(resolvedPath, kind);
+        const data = await readVariantDataFromHandle(handle, kind);
         if (kind !== "bcf") {
             return isGvcfText(data.toString("utf8"));
         }
         return isGvcfText(bcfHeaderText(data), false) || bcfHasReferenceBlock(data);
+    } catch (error) {
+        if (error instanceof OnlineOnlyFileError || isDatalessReadRefused(error)) {
+            throw error;
+        }
+        return false;
+    }
+}
+
+/** Inspect both BGZF and gVCF state through one already-opened guarded handle. */
+export async function variantStateFromHandle(
+    handle: FileHandle,
+    kind: "vcf" | "bgzf" | "bcf",
+): Promise<{ isGvcf: boolean; isBgzf: boolean }> {
+    const isGvcf = await isGvcfHandle(handle, kind);
+    const isBgzf = await isBgzfVariantHandle(handle);
+    return { isGvcf, isBgzf };
+}
+
+/**
+ * Whether a VCF is a gVCF, decided as the CLI's `is_gvcf` does: header lines
+ * declaring reference evidence, else reference blocks among its first records
+ * (a symbolic reference ALT, or ALT "." with an END). A BCF's binary records
+ * are decoded for the same test. Unreadable or online-only says no.
+ */
+export async function isGvcfFile(
+    resolvedPath: string,
+    checkOnlineOnly?: CloudOfflineChecker,
+): Promise<boolean> {
+    const kind = variantFileKind(resolvedPath);
+    if (!kind) {
+        return false;
+    }
+    let handle: FileHandle | undefined;
+    try {
+        ({ handle } = await openNoRecallRead(resolvedPath, { checkOnlineOnly }));
+        return await isGvcfHandle(handle, kind);
     } catch {
         return false;
+    } finally {
+        await handle?.close();
     }
 }
 
@@ -179,24 +227,19 @@ export function isGvcfText(text: string, withRecords = true): boolean {
 }
 
 /** The start of a variant file's content: text for a VCF, decompressed bytes for a BCF. */
-async function readVariantData(filePath: string, kind: "vcf" | "bgzf" | "bcf"): Promise<Buffer> {
-    const handle = await open(filePath, "r");
-    try {
-        const info = await handle.stat();
-        if (!info.isFile()) {
-            return Buffer.alloc(0);
-        }
-        if (kind === "vcf") {
-            const length = Math.min(info.size, maxTextBytes);
-            const buffer = Buffer.alloc(length);
-            const { bytesRead } = await handle.read(buffer, 0, length, 0);
-            return buffer.subarray(0, bytesRead);
-        }
-        const data = await readBgzfPrefix(handle, info.size);
-        return data.length === 0 && kind === "bgzf" ? await readGzipPrefix(handle, info.size) : data;
-    } finally {
-        await handle.close();
+async function readVariantDataFromHandle(handle: FileHandle, kind: "vcf" | "bgzf" | "bcf"): Promise<Buffer> {
+    const info = await handle.stat();
+    if (!info.isFile()) {
+        return Buffer.alloc(0);
     }
+    if (kind === "vcf") {
+        const length = Math.min(info.size, maxTextBytes);
+        const buffer = Buffer.alloc(length);
+        const { bytesRead } = await handle.read(buffer, 0, length, 0);
+        return buffer.subarray(0, bytesRead);
+    }
+    const data = await readBgzfPrefix(handle, info.size);
+    return data.length === 0 && kind === "bgzf" ? await readGzipPrefix(handle, info.size) : data;
 }
 
 /** Up to maxTextBytes of a BGZF file's decompressed content, block by block. */

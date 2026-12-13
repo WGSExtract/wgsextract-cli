@@ -16,8 +16,12 @@ PathInput: TypeAlias = str | PathLike[str]
 _Result = TypeVar("_Result")
 
 
-def sqlite_readonly_uri(path: PurePath, *, immutable: bool = False) -> str:
-    """Make a SQLite URI from an absolute path, with no remote authority."""
+def sqlite_readonly_uri(path: PurePath, *, immutable: bool = True) -> str:
+    """Make a SQLite URI from an absolute path, with no remote authority.
+
+    Defaults to ``immutable=True`` so read-only opens never follow unchecked
+    ``-wal``/``-shm`` sidecars or create ``-shm`` files on disk.
+    """
     if isinstance(path, PureWindowsPath) and path.drive.startswith("\\\\"):
         # SQLite needs the two UNC slashes in the path, not in the authority.
         uri = "file://" + quote(path.as_posix(), safe="/")

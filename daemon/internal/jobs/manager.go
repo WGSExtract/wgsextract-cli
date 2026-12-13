@@ -1,0 +1,2155 @@
+package jobs
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	// MaxFinishedJobs matches MAX_FINISHED_JOBS in src/wgsextract_cli/server/jobs.py.
+	MaxFinishedJobs = 128
+	// DefaultCancelGrace matches CANCEL_GRACE_SECONDS in src/wgsextract_cli/server/jobs.py.
+	DefaultCancelGrace = 30 * time.Second
+	// DefaultKillGrace bounds SIGTERM -> SIGKILL escalation during process-tree termination.
+	DefaultKillGrace = 3 * time.Second
+	// removeBusyTimeout bounds waiting for an in-flight finish save before history removal.
+	removeBusyTimeout = 5 * time.Second
+	// stdoutDrainGraceAfterExit bounds waiting for stdout EOF after worker process exits.
+	stdoutDrainGraceAfterExit = 2 * time.Second
+)
+
+// ManagerOptions configures a native Go JobManager.
+type ManagerOptions struct {
+	// StateDir is the base daemon state directory; jobs are stored in <StateDir>/jobs/.
+	StateDir string
+	// JobsDir directly specifies the jobs storage directory (takes precedence over StateDir).
+	JobsDir string
+	// ConfigPath is passed to worker.py as "config".
+	ConfigPath string
+	// DefaultOutdir is used to derive write-conflict folders when params omit outdir.
+	DefaultOutdir string
+	// Allowed restricts paths visible to workers (nil means unrestricted).
+	Allowed []string
+	// MaxJobs bounds concurrent analysis jobs (default 1).
+	MaxJobs int
+	// MaxDownloads bounds concurrent download jobs (default 3).
+	MaxDownloads int
+	// HistoryPolicy configures history retention (defaults to 100 jobs / 64 MiB).
+	HistoryPolicy HistoryPolicy
+	// MaxLogBytes caps each job's <id>.log file (default 16 MiB).
+	MaxLogBytes int64
+	// MaxProtocolLineBytes caps a single stdout JSONL line from a worker (default 4 MiB).
+	MaxProtocolLineBytes int
+	// CancelGrace bounds how long a cancelled worker gets before process-tree kill (default 30s).
+	CancelGrace time.Duration
+	// KillGrace bounds SIGTERM -> SIGKILL escalation during process-tree kill (default 3s).
+	KillGrace time.Duration
+	// SubscriberBuffer sets per-SSE-subscriber channel capacity (default 64).
+	SubscriberBuffer int
+	// Debug enables worker debug logging.
+	Debug bool
+	// Card sets the default result-card preference for workers.
+	Card *bool
+	// WorkingCopyOverrides is forwarded verbatim to worker.py.
+	WorkingCopyOverrides map[string]any
+	// Spawner launches worker processes; defaults to ExecWorkerSpawner.
+	Spawner WorkerSpawner
+	// DesktopDataDir optionally overrides StandardDesktopDataDir() for workspace-activity leases (mainly for tests).
+	DesktopDataDir string
+	// ServerActivityDir optionally overrides DefaultServerActivityDir() for cross-server job admission leases (mainly for tests).
+	ServerActivityDir string
+	// Now injects the clock for deterministic tests.
+	Now func() time.Time
+}
+
+// SubmitRequest defines a new job submission to Manager.Submit.
+type SubmitRequest struct {
+	ID                   string
+	Op                   string
+	Kind                 Kind
+	Params               map[string]any
+	WriteFolders         []string
+	Card                 *bool
+	RerunOf              string
+	ApprovedDownloadPlan *string
+	ApprovedOnlineOnly   []string
+	ConversionEvidence   map[string]any
+	Origin               *JobOrigin
+	WorkspaceLease       string
+	HeldWorkspaceLease   *WorkspaceLease
+}
+
+type managedJob struct {
+	rec                  *JobRecord
+	writeFolders         []string
+	approvedDownloadPlan *string
+	approvedOnlineOnly   []string
+	conversionEvidence   map[string]any
+	workspaceLease       string
+	heldWorkspace        *WorkspaceLease
+	heldAdmission        *AdmissionLease
+	doneCh               chan struct{}
+	doneOnce             sync.Once
+}
+
+func (mj *managedJob) releaseLeases() {
+	if mj == nil {
+		return
+	}
+	if mj.heldAdmission != nil {
+		mj.heldAdmission.Release()
+	}
+	if mj.heldWorkspace != nil {
+		mj.heldWorkspace.Release()
+	}
+}
+
+func (mj *managedJob) markDone() {
+	mj.doneOnce.Do(func() {
+		close(mj.doneCh)
+	})
+}
+
+type activeWorker struct {
+	stdinLock  chan struct{}
+	worker     WorkerProcess
+	stdinGone  bool
+	doneCh     chan struct{}
+	doneOnce   sync.Once
+	stopOnce   sync.Once
+	cancelSent bool
+}
+
+func newActiveWorker() *activeWorker {
+	lock := make(chan struct{}, 1)
+	lock <- struct{}{}
+	return &activeWorker{
+		stdinLock: lock,
+		doneCh:    make(chan struct{}),
+	}
+}
+
+func (aw *activeWorker) markDone() {
+	aw.doneOnce.Do(func() {
+		close(aw.doneCh)
+	})
+}
+
+// Manager schedules, runs, tracks, persists, and cancels jobs with native Go concurrency
+// and real-time SSE fan-out via EventHub.
+type Manager struct {
+	opts      ManagerOptions
+	jobsDir   string
+	now       func() time.Time
+	spawner   WorkerSpawner
+	ownerLock *ownerLock
+	history   *HistoryStore
+	hub       *EventHub
+
+	mu         sync.Mutex
+	cond       *sync.Cond
+	closing    bool
+	jobs       map[string]*managedJob
+	queue      []string
+	active     map[string]*activeWorker
+	cancelling map[string]struct{}
+	submitting map[string]struct{}
+	removing   map[string]struct{}
+	finishing  map[string]struct{}
+	saving     map[string]struct{}
+	unsaved    map[string]*JobRecord
+	finished   []string
+
+	wg        sync.WaitGroup
+	closeOnce sync.Once
+}
+
+// NewManager creates a JobManager, claims exclusive kernel ownership of <stateDir>/jobs/
+// via owner.guard, recovers any orphaned queued/running records as interrupted, and initializes EventHub.
+func NewManager(opts ManagerOptions) (*Manager, error) {
+	jobsDir := opts.JobsDir
+	if jobsDir == "" {
+		if opts.StateDir == "" {
+			return nil, errors.New("jobs manager requires StateDir or JobsDir")
+		}
+		jobsDir = filepath.Join(opts.StateDir, "jobs")
+	}
+	if opts.MaxJobs <= 0 {
+		opts.MaxJobs = 1
+	}
+	if opts.MaxDownloads <= 0 {
+		opts.MaxDownloads = 3
+	}
+	if opts.MaxLogBytes <= 0 {
+		opts.MaxLogBytes = DefaultMaxLogBytes
+	}
+	if opts.MaxProtocolLineBytes <= 0 {
+		opts.MaxProtocolLineBytes = DefaultMaxProtocolLineBytes
+	}
+	if opts.CancelGrace <= 0 {
+		opts.CancelGrace = DefaultCancelGrace
+	}
+	if opts.KillGrace <= 0 {
+		opts.KillGrace = DefaultKillGrace
+	}
+	if opts.SubscriberBuffer <= 0 {
+		opts.SubscriberBuffer = DefaultSubscriberBuffer
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	if opts.Spawner == nil {
+		opts.Spawner = &ExecWorkerSpawner{}
+	}
+	if opts.Allowed != nil {
+		if err := ValidateAllowedRoots(opts.Allowed); err != nil {
+			return nil, err
+		}
+		cp := make([]string, len(opts.Allowed))
+		copy(cp, opts.Allowed)
+		opts.Allowed = cp
+	}
+
+	lock, err := acquireOwnerLock(jobsDir)
+	if err != nil {
+		return nil, err
+	}
+
+	history, err := newHistoryStore(jobsDir, opts.HistoryPolicy, opts.Allowed, opts.MaxLogBytes, opts.Now)
+	if err != nil {
+		lock.Release()
+		return nil, err
+	}
+
+	hub := NewEventHub(EventHubOptions{
+		MaxHistoryPerJob: MaxJobEvents,
+		SubscriberBuffer: opts.SubscriberBuffer,
+	})
+
+	m := &Manager{
+		opts:       opts,
+		jobsDir:    jobsDir,
+		now:        opts.Now,
+		spawner:    opts.Spawner,
+		ownerLock:  lock,
+		history:    history,
+		hub:        hub,
+		jobs:       make(map[string]*managedJob),
+		active:     make(map[string]*activeWorker),
+		cancelling: make(map[string]struct{}),
+		submitting: make(map[string]struct{}),
+		removing:   make(map[string]struct{}),
+		finishing:  make(map[string]struct{}),
+		saving:     make(map[string]struct{}),
+		unsaved:    make(map[string]*JobRecord),
+	}
+	m.cond = sync.NewCond(&m.mu)
+	// Run an initial retention pass on startup just like jobs.py.
+	m.history.Prune(m.canReleaseHistory)
+	return m, nil
+}
+
+// JobsDir returns the directory storing durable job records and logs.
+func (m *Manager) JobsDir() string { return m.jobsDir }
+
+// Events returns the underlying SSE EventHub.
+func (m *Manager) Events() *EventHub { return m.hub }
+
+// History returns the persistent HistoryStore.
+func (m *Manager) History() *HistoryStore { return m.history }
+
+// RecoveredIDs returns the IDs of orphaned jobs recovered as failed at startup.
+func (m *Manager) RecoveredIDs() []string { return m.history.RecoveredIDs() }
+
+// HistoryUsage reports saved history count, byte footprint, and retention policy.
+func (m *Manager) HistoryUsage() JobHistoryUsage { return m.history.Usage() }
+
+// Allowed returns a defensive copy of the configured allowed roots, preserving nil (unrestricted)
+// vs non-nil empty []string{} (deny all).
+func (m *Manager) Allowed() []string {
+	if m.opts.Allowed == nil {
+		return nil
+	}
+	cp := make([]string, len(m.opts.Allowed))
+	copy(cp, m.opts.Allowed)
+	return cp
+}
+
+// ConfigPath returns the configured config.toml path forwarded to workers and preflight.
+func (m *Manager) ConfigPath() string { return m.opts.ConfigPath }
+
+// DefaultOutdir returns the configured default output directory.
+func (m *Manager) DefaultOutdir() string { return m.opts.DefaultOutdir }
+
+// HoldWorkspace acquires a workspace-activity lease in this manager's configured desktop data directory.
+func (m *Manager) HoldWorkspace() (*WorkspaceLease, error) {
+	if m != nil && m.opts.DesktopDataDir != "" {
+		return HoldWorkspaceInDir(m.opts.DesktopDataDir)
+	}
+	return HoldWorkspace()
+}
+
+func (m *Manager) acquireJobAdmission(exclusive bool) (*AdmissionLease, error) {
+	if m != nil && m.opts.ServerActivityDir != "" {
+		return AcquireJobAdmissionInDir(m.opts.ServerActivityDir, exclusive)
+	}
+	return AcquireJobAdmission(exclusive)
+}
+
+// CloneEphemeralOptions builds ManagerOptions for an isolated ephemeral Manager
+// (such as an MCP session manager) that inherits spawner, path scope, config, and lease
+// directories from m while using a separate temporary JobsDir and optional Card override.
+func (m *Manager) CloneEphemeralOptions(tempJobsDir string, cardOverride *bool) ManagerOptions {
+	opts := m.opts
+	opts.StateDir = ""
+	opts.JobsDir = tempJobsDir
+	if m.opts.Allowed != nil {
+		opts.Allowed = append([]string(nil), m.opts.Allowed...)
+	}
+	opts.WorkingCopyOverrides = cloneMap(m.opts.WorkingCopyOverrides)
+	if cardOverride != nil {
+		opts.Card = cloneBoolPtr(cardOverride)
+	} else {
+		opts.Card = cloneBoolPtr(m.opts.Card)
+	}
+	return opts
+}
+
+// PreflightContext constructs a PreflightContext reflecting this manager's settings,
+// preserving nil vs non-nil empty Allowed semantics.
+func (m *Manager) PreflightContext(allowDestructive, allowRefRemoval bool) PreflightContext {
+	return PreflightContext{
+		Allowed:               m.Allowed(),
+		AllowDestructive:      allowDestructive,
+		AllowReferenceRemoval: allowRefRemoval,
+		ConfigPath:            m.opts.ConfigPath,
+		DefaultOutdir:         m.opts.DefaultOutdir,
+		JobsDir:               m.jobsDir,
+		WorkingCopyOverrides:  cloneMap(m.opts.WorkingCopyOverrides),
+	}
+}
+
+// Submit validates, persists, queues (or immediately starts for queries), and returns the job snapshot.
+func (m *Manager) Submit(req SubmitRequest) (*JobSnapshot, error) {
+	wsLease := req.HeldWorkspaceLease
+	var admLease *AdmissionLease
+	admitted := false
+	defer func() {
+		if !admitted {
+			if admLease != nil {
+				admLease.Release()
+			}
+			if wsLease != nil {
+				wsLease.Release()
+			}
+		}
+	}()
+
+	if strings.TrimSpace(req.Op) == "" {
+		return nil, &RequestError{Status: http.StatusBadRequest, Code: "usage", Message: "Operation name is required."}
+	}
+	if IsGuardedRemovalOrReceiptOp(req.Op) {
+		return nil, &RequestError{
+			Status:  http.StatusNotImplemented,
+			Code:    "not_supported",
+			Message: fmt.Sprintf("Guarded operation %q is not yet available in native job-manager mode.", req.Op),
+		}
+	}
+	kind := req.Kind
+	if kind == "" {
+		kind = KindJob
+	}
+	if kind != KindJob && kind != KindQuery {
+		return nil, &RequestError{Status: http.StatusBadRequest, Code: "usage", Message: "Invalid job kind."}
+	}
+
+	jobID := req.ID
+	if jobID != "" {
+		if err := RequireUUIDv4(jobID); err != nil {
+			return nil, err
+		}
+	} else {
+		var err error
+		jobID, err = m.generateJobID()
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	if wsLease == nil && req.WorkspaceLease == "" {
+		var err error
+		wsLease, err = m.HoldWorkspace()
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	m.mu.Lock()
+	if m.closing {
+		m.mu.Unlock()
+		return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "stopping", Message: "The server is stopping."}
+	}
+	if _, exists := m.jobs[jobID]; exists {
+		m.mu.Unlock()
+		return nil, &RequestError{Status: http.StatusConflict, Code: "job_id_in_use", Message: "Job ID is already in use."}
+	}
+	if _, sub := m.submitting[jobID]; sub {
+		m.mu.Unlock()
+		return nil, &RequestError{Status: http.StatusConflict, Code: "job_id_in_use", Message: "Job ID is already in use."}
+	}
+	if _, rem := m.removing[jobID]; rem {
+		m.mu.Unlock()
+		return nil, &RequestError{Status: http.StatusConflict, Code: "job_id_in_use", Message: "Job ID is already in use."}
+	}
+	m.submitting[jobID] = struct{}{}
+	m.wg.Add(1)
+	m.mu.Unlock()
+
+	defer func() {
+		m.mu.Lock()
+		delete(m.submitting, jobID)
+		m.cond.Broadcast()
+		m.mu.Unlock()
+		m.wg.Done()
+	}()
+
+	var admErr error
+	admLease, admErr = m.acquireJobAdmission(false)
+	if admErr != nil {
+		return nil, admErr
+	}
+
+	if err := m.history.CheckSavedID(jobID); err != nil {
+		return nil, err
+	}
+
+	params := cloneMap(req.Params)
+	if params == nil {
+		params = map[string]any{}
+	}
+	var rerunOf *string
+	if req.RerunOf != "" {
+		r := req.RerunOf
+		rerunOf = &r
+	}
+	rec := &JobRecord{
+		Schema:    RecordSchema,
+		ID:        jobID,
+		Op:        req.Op,
+		Kind:      kind,
+		Params:    params,
+		Status:    StatusQueued,
+		Created:   JobTimestamp(m.now()),
+		Card:      cloneBoolPtr(req.Card),
+		ServerPID: os.Getpid(),
+		Origin:    req.Origin.Clone(),
+		RerunOf:   rerunOf,
+	}
+
+	if err := m.history.SaveAdmitted(rec); err != nil {
+		return nil, err
+	}
+
+	leaseName := req.WorkspaceLease
+	if wsLease != nil && wsLease.Name() != "" {
+		leaseName = wsLease.Name()
+	}
+	mj := &managedJob{
+		rec:                  rec,
+		writeFolders:         normalizeWriteFolders(kind, req.WriteFolders, params, m.opts.DefaultOutdir),
+		approvedDownloadPlan: cloneStringPtr(req.ApprovedDownloadPlan),
+		approvedOnlineOnly:   append([]string(nil), req.ApprovedOnlineOnly...),
+		conversionEvidence:   cloneMap(req.ConversionEvidence),
+		workspaceLease:       leaseName,
+		heldWorkspace:        wsLease,
+		heldAdmission:        admLease,
+		doneCh:               make(chan struct{}),
+	}
+
+	m.mu.Lock()
+	if m.closing {
+		m.mu.Unlock()
+		m.history.RemoveUnadmittedRecord(jobID)
+		return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "stopping", Message: "The server is stopping."}
+	}
+	admitted = true
+	m.jobs[jobID] = mj
+	m.publishLocked(mj.rec, JobEvent{
+		Type:   "status",
+		Time:   rec.Created,
+		Status: StatusQueued,
+	}, nil)
+
+	if kind == KindQuery {
+		m.startLocked(mj)
+	} else {
+		m.queue = append(m.queue, jobID)
+		m.pumpLocked()
+	}
+	snap := m.snapshotLocked(mj)
+	m.mu.Unlock()
+
+	return snap, nil
+}
+
+// Get returns a point-in-time snapshot of jobID from memory or persisted disk history.
+func (m *Manager) Get(jobID string) (*JobSnapshot, error) {
+	validID, err := ValidateJobID(jobID)
+	if err != nil {
+		return nil, err
+	}
+
+	m.mu.Lock()
+	if _, sub := m.submitting[validID]; sub {
+		m.mu.Unlock()
+		return nil, &RequestError{Status: http.StatusConflict, Code: "job_submitting", Message: "Job submission is still in progress."}
+	}
+	if _, rem := m.removing[validID]; rem {
+		m.mu.Unlock()
+		return nil, &RequestError{Status: http.StatusNotFound, Code: "unknown_job", Message: fmt.Sprintf("No job %q.", jobID)}
+	}
+	if mj, ok := m.jobs[validID]; ok {
+		snap := m.snapshotLocked(mj)
+		m.mu.Unlock()
+		return snap, nil
+	}
+	m.mu.Unlock()
+
+	rec, err := m.history.Get(validID)
+	if err != nil {
+		return nil, err
+	}
+	if rec == nil || !rec.Done() {
+		return nil, &RequestError{Status: http.StatusNotFound, Code: "unknown_job", Message: fmt.Sprintf("No job %q.", jobID)}
+	}
+	return NewJobSnapshot(rec, nil), nil
+}
+
+// Wait blocks until jobID finishes, timeout elapses, or ctx is cancelled, returning the latest snapshot.
+func (m *Manager) Wait(ctx context.Context, jobID string, timeout time.Duration) (*JobSnapshot, error) {
+	validID, err := ValidateJobID(jobID)
+	if err != nil {
+		return nil, err
+	}
+
+	m.mu.Lock()
+	mj, ok := m.jobs[validID]
+	if ok && mj.rec.Done() {
+		snap := m.snapshotLocked(mj)
+		m.mu.Unlock()
+		return snap, nil
+	}
+	var doneCh chan struct{}
+	if ok {
+		doneCh = mj.doneCh
+	}
+	m.mu.Unlock()
+
+	if !ok {
+		return m.Get(validID)
+	}
+
+	if timeout <= 0 {
+		return m.Get(validID)
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+
+	select {
+	case <-doneCh:
+	case <-timer.C:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return m.Get(validID)
+}
+
+// Summaries merges live and persisted job summaries filtered by optional status.
+func (m *Manager) Summaries(status string) []JobSummary {
+	m.mu.Lock()
+	live := make([]JobSummary, 0, len(m.jobs))
+	for _, mj := range m.jobs {
+		live = append(live, mj.rec.Summary())
+	}
+	m.mu.Unlock()
+
+	var saved []JobSummary
+	if status == "" || Status(status).IsFinished() {
+		saved = m.history.Summaries(status)
+	}
+	return MergeSummaries(live, saved, status)
+}
+
+// Details merges live and persisted job details filtered by optional status.
+func (m *Manager) Details(status string, includeInputs bool) []JobDetail {
+	m.mu.Lock()
+	queueInfo := m.describeQueueLocked()
+	live := make([]JobDetail, 0, len(m.jobs))
+	for _, mj := range m.jobs {
+		live = append(live, mj.rec.Detail(queueInfo[mj.rec.ID], includeInputs))
+	}
+	m.mu.Unlock()
+
+	var saved []JobDetail
+	if status == "" || Status(status).IsFinished() {
+		saved = m.history.Details(status, includeInputs)
+	}
+	return MergeDetails(live, saved, status)
+}
+
+// RemoteDetails merges live and persisted strictly allowlisted remote job details filtered by optional status.
+func (m *Manager) RemoteDetails(status string) []JobDetail {
+	m.mu.Lock()
+	queueInfo := m.describeQueueLocked()
+	live := make([]JobDetail, 0, len(m.jobs))
+	for _, mj := range m.jobs {
+		live = append(live, mj.rec.RemoteDetail(queueInfo[mj.rec.ID]))
+	}
+	m.mu.Unlock()
+
+	var saved []JobDetail
+	if status == "" || Status(status).IsFinished() {
+		saved = m.history.RemoteDetails(status)
+	}
+	return MergeDetails(live, saved, status)
+}
+
+// SubscribeJob subscribes to SSE events for jobID after afterSeq (Last-Event-ID).
+// Registers live jobs atomically while holding m.mu (preserving m.mu -> hub.mu lock order).
+func (m *Manager) SubscribeJob(jobID string, afterSeq int64) (*JobSubscription, error) {
+	validID, err := ValidateJobID(jobID)
+	if err != nil {
+		return nil, err
+	}
+
+	m.mu.Lock()
+	if _, sub := m.submitting[validID]; sub {
+		m.mu.Unlock()
+		return nil, &RequestError{Status: http.StatusConflict, Code: "job_submitting", Message: "Job submission is still in progress."}
+	}
+	if _, rem := m.removing[validID]; rem {
+		m.mu.Unlock()
+		return nil, &RequestError{Status: http.StatusNotFound, Code: "unknown_job", Message: fmt.Sprintf("No job %q.", jobID)}
+	}
+	if mj, ok := m.jobs[validID]; ok {
+		rec := mj.rec
+		ts := rec.Created
+		if rec.Finished != nil && *rec.Finished != "" {
+			ts = *rec.Finished
+		} else if rec.Started != nil && *rec.Started != "" {
+			ts = *rec.Started
+		}
+		current := &JobEvent{
+			Type:   "status",
+			Time:   ts,
+			Status: rec.Status,
+		}
+		sub := m.hub.SubscribeJob(rec.ID, afterSeq, current)
+		m.mu.Unlock()
+		return sub, nil
+	}
+	m.mu.Unlock()
+
+	rec, err := m.history.Get(validID)
+	if err != nil {
+		return nil, err
+	}
+	if rec == nil || !rec.Done() {
+		return nil, &RequestError{Status: http.StatusNotFound, Code: "unknown_job", Message: fmt.Sprintf("No job %q.", jobID)}
+	}
+	ts := rec.Created
+	if rec.Finished != nil && *rec.Finished != "" {
+		ts = *rec.Finished
+	}
+	current := &JobEvent{
+		Type:   "status",
+		Time:   ts,
+		Status: rec.Status,
+	}
+	return m.hub.SubscribeJob(rec.ID, afterSeq, current), nil
+}
+
+// SubscribeGlobal subscribes to global job updates, optionally replaying current in-memory jobs.
+// Holds m.mu across snapshotting and hub registration so no transition can be missed in between.
+func (m *Manager) SubscribeGlobal(replayCurrent bool) *GlobalSubscription {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	var replay []GlobalJobEvent
+	if replayCurrent {
+		replay = make([]GlobalJobEvent, 0, len(m.jobs))
+		for _, mj := range m.jobs {
+			rec := mj.rec
+			ts := rec.Created
+			if rec.Finished != nil && *rec.Finished != "" {
+				ts = *rec.Finished
+			} else if rec.Started != nil && *rec.Started != "" {
+				ts = *rec.Started
+			}
+			replay = append(replay, GlobalJobEvent{
+				JobID:    rec.ID,
+				Op:       rec.Op,
+				Type:     "status",
+				Time:     ts,
+				Status:   rec.Status,
+				Progress: rec.Progress.Clone(),
+				Error:    rec.Error.Clone(),
+			})
+		}
+	}
+	return m.hub.SubscribeGlobal(replay)
+}
+
+// Cancel cancels a queued job immediately or signals a running worker to stop cleanly
+// (escalating to process-group termination after CancelGrace).
+func (m *Manager) Cancel(jobID string, strict bool) (*JobSnapshot, error) {
+	validID, err := ValidateJobID(jobID)
+	if err != nil {
+		return nil, err
+	}
+
+	var (
+		persistRec *JobRecord
+		stopTarget *activeWorker
+	)
+
+	m.mu.Lock()
+	mj, ok := m.jobs[validID]
+	if !ok {
+		m.mu.Unlock()
+		// Check persisted disk history for finished jobs in strict mode.
+		rec, rerr := m.history.Get(validID)
+		if rerr != nil {
+			return nil, rerr
+		}
+		if rec == nil {
+			if strict {
+				return nil, &RequestError{Status: http.StatusNotFound, Code: "unknown_job", Message: fmt.Sprintf("No job %q.", jobID)}
+			}
+			return nil, nil
+		}
+		if strict {
+			return nil, &RequestError{Status: http.StatusConflict, Code: "finished", Message: fmt.Sprintf("Job %s already finished (%s).", rec.ID, rec.Status)}
+		}
+		return NewJobSnapshot(rec, nil), nil
+	}
+
+	if mj.rec.Done() {
+		snap := m.snapshotLocked(mj)
+		m.mu.Unlock()
+		if strict {
+			return nil, &RequestError{Status: http.StatusConflict, Code: "finished", Message: fmt.Sprintf("Job %s already finished (%s).", mj.rec.ID, mj.rec.Status)}
+		}
+		return snap, nil
+	}
+
+	if idx := indexOfString(m.queue, validID); idx >= 0 {
+		m.queue = append(m.queue[:idx], m.queue[idx+1:]...)
+		m.finishLocked(mj, StatusCancelled, &JobError{
+			Kind:    "cancelled",
+			Message: "Cancelled before it started.",
+		})
+		persistRec = mj.rec.Clone()
+		snap := m.snapshotLocked(mj)
+		m.pumpLocked()
+		m.wg.Add(1)
+		m.mu.Unlock()
+
+		defer m.wg.Done()
+		m.persistFinished(persistRec)
+		mj.releaseLeases()
+		return snap, nil
+	}
+
+	var stopWorker WorkerProcess
+	if _, already := m.cancelling[validID]; !already {
+		m.cancelling[validID] = struct{}{}
+		ts := JobTimestamp(m.now())
+		mj.rec.CancelRequested = &ts
+		m.publishLocked(mj.rec, JobEvent{
+			Type:   "status",
+			Time:   ts,
+			Status: StatusCancelling,
+		}, nil)
+		if aw := m.active[validID]; aw != nil && aw.worker != nil {
+			stopTarget = aw
+			stopWorker = aw.worker
+		}
+	}
+	snap := m.snapshotLocked(mj)
+	if stopTarget != nil {
+		m.wg.Add(1)
+	}
+	m.mu.Unlock()
+
+	if stopTarget != nil {
+		go func(id string, aw *activeWorker, w WorkerProcess) {
+			defer m.wg.Done()
+			m.stopWorkerProcess(context.Background(), id, aw, w, m.opts.CancelGrace)
+		}(validID, stopTarget, stopWorker)
+	}
+	return snap, nil
+}
+
+// LogPath validates jobID and returns its <jobsDir>/<id>.log path.
+func (m *Manager) LogPath(jobID string) (string, error) {
+	validID, err := ValidateJobID(jobID)
+	if err != nil {
+		return "", err
+	}
+	if _, err := m.Get(validID); err != nil {
+		return "", err
+	}
+	return filepath.Join(m.jobsDir, validID+".log"), nil
+}
+
+// OpenLogFile validates jobID, verifies the job exists, and opens its regular log file
+// confined inside the jobs directory (returns nil, nil, nil if no log file exists yet).
+func (m *Manager) OpenLogFile(jobID string) (*os.File, os.FileInfo, error) {
+	validID, err := ValidateJobID(jobID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if _, err := m.Get(validID); err != nil {
+		return nil, nil, err
+	}
+	return OpenJobLogInRoot(m.history.Root(), validID+".log")
+}
+
+// StreamLog streams a bounded UTF-8 normalized snapshot of jobID's log directly to dst
+// in fixed 64 KiB chunks without buffering the selected range in memory.
+func (m *Manager) StreamLog(jobID string, tail int, maxBytes int64, onHeader func(truncated bool), dst io.Writer) error {
+	validID, err := ValidateJobID(jobID)
+	if err != nil {
+		return err
+	}
+	if _, err := m.Get(validID); err != nil {
+		return err
+	}
+	return StreamJobLogInRoot(m.history.Root(), validID+".log", tail, maxBytes, onHeader, dst)
+}
+
+// ReadLog returns a bounded UTF-8 snapshot of jobID's log file.
+func (m *Manager) ReadLog(jobID string, tail int, maxBytes int64) ([]byte, bool, error) {
+	var buf bytes.Buffer
+	var truncated bool
+	err := m.StreamLog(jobID, tail, maxBytes, func(t bool) {
+		truncated = t
+	}, &buf)
+	if err != nil {
+		return nil, false, err
+	}
+	if buf.Len() == 0 {
+		return nil, truncated, nil
+	}
+	return buf.Bytes(), truncated, nil
+}
+
+// RemoveHistory deletes finished job records and logs from memory and disk without touching output files.
+// Coordinates with in-flight terminal saves and Close so removed records can never be resurrected
+// and Close never releases ownership before removal finishes.
+func (m *Manager) RemoveHistory(jobIDs []string, allFinished bool, strict bool) ([]string, error) {
+	var requested []string
+	if !allFinished {
+		if len(jobIDs) == 0 || len(jobIDs) > MaxHistoryRemoveIDs {
+			return nil, &RequestError{
+				Status:  http.StatusBadRequest,
+				Code:    "usage",
+				Message: fmt.Sprintf("Expected between 1 and %d job IDs.", MaxHistoryRemoveIDs),
+			}
+		}
+		seen := make(map[string]struct{}, len(jobIDs))
+		for _, raw := range jobIDs {
+			id, err := ValidateJobID(raw)
+			if err != nil {
+				return nil, err
+			}
+			if _, dup := seen[id]; dup {
+				continue
+			}
+			seen[id] = struct{}{}
+			requested = append(requested, id)
+		}
+	}
+
+	var savedIDs []string
+	if allFinished {
+		savedIDs = m.history.FinishedIDs()
+	}
+
+	m.mu.Lock()
+	if m.closing {
+		m.mu.Unlock()
+		return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "stopping", Message: "The server is stopping."}
+	}
+	m.wg.Add(1)
+	defer m.wg.Done()
+
+	var targets []string
+	if allFinished {
+		seen := make(map[string]struct{}, len(savedIDs)+len(m.jobs))
+		for _, id := range savedIDs {
+			if !m.isActiveLocked(id) && !m.isRemovingOrUnsavedBusyLocked(id) {
+				seen[id] = struct{}{}
+				targets = append(targets, id)
+			}
+		}
+		for id, mj := range m.jobs {
+			if mj.rec.Done() && !m.isActiveLocked(id) && !m.isRemovingOrUnsavedBusyLocked(id) {
+				if _, dup := seen[id]; !dup {
+					seen[id] = struct{}{}
+					targets = append(targets, id)
+				}
+			}
+		}
+	} else {
+		targets = requested
+	}
+
+	if len(targets) == 0 {
+		m.mu.Unlock()
+		return []string{}, nil
+	}
+
+	// Wait briefly if any target has a terminal save currently in flight so removal cannot race
+	// with persistFinished and later resurrect the record/log.
+	if !allFinished {
+		var timedOut bool
+		timer := time.AfterFunc(removeBusyTimeout, func() {
+			m.mu.Lock()
+			timedOut = true
+			m.cond.Broadcast()
+			m.mu.Unlock()
+		})
+		for !m.closing && !timedOut {
+			retryID := ""
+			busy := false
+			for _, id := range targets {
+				if m.isActiveLocked(id) {
+					timer.Stop()
+					m.mu.Unlock()
+					return nil, &RequestError{
+						Status:  http.StatusConflict,
+						Code:    "job_active",
+						Message: fmt.Sprintf("Active job %s cannot be removed from history; cancel it first.", id),
+					}
+				}
+				if _, rem := m.removing[id]; rem {
+					busy = true
+					break
+				}
+				if _, fin := m.finishing[id]; fin {
+					busy = true
+					break
+				}
+				if _, sav := m.saving[id]; sav {
+					busy = true
+					break
+				}
+				if _, uns := m.unsaved[id]; uns {
+					retryID = id
+					break
+				}
+			}
+			if retryID != "" {
+				// Retry once synchronously if a previous terminal save had failed.
+				rec := m.unsaved[retryID].Clone()
+				m.saving[retryID] = struct{}{}
+				m.mu.Unlock()
+				saveErr := m.saveOneRecord(rec)
+				m.mu.Lock()
+				delete(m.saving, retryID)
+				if saveErr == nil {
+					delete(m.unsaved, retryID)
+					m.cond.Broadcast()
+					continue
+				}
+				timer.Stop()
+				m.mu.Unlock()
+				return nil, &RequestError{
+					Status:  http.StatusConflict,
+					Code:    "job_busy",
+					Message: "Job record is temporarily busy; try again.",
+				}
+			}
+			if !busy {
+				break
+			}
+			m.cond.Wait()
+		}
+		timer.Stop()
+
+		if m.closing {
+			m.mu.Unlock()
+			return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "stopping", Message: "The server is stopping."}
+		}
+		for _, id := range targets {
+			if m.isActiveLocked(id) {
+				m.mu.Unlock()
+				return nil, &RequestError{
+					Status:  http.StatusConflict,
+					Code:    "job_active",
+					Message: fmt.Sprintf("Active job %s cannot be removed from history; cancel it first.", id),
+				}
+			}
+			if m.isRemovingOrUnsavedBusyLocked(id) {
+				m.mu.Unlock()
+				return nil, &RequestError{
+					Status:  http.StatusConflict,
+					Code:    "job_busy",
+					Message: "Job record is temporarily busy; try again.",
+				}
+			}
+		}
+	}
+
+	for _, id := range targets {
+		m.removing[id] = struct{}{}
+	}
+	inMemory := make(map[string]struct{})
+	for _, id := range targets {
+		if _, exists := m.jobs[id]; exists {
+			inMemory[id] = struct{}{}
+			delete(m.jobs, id)
+		}
+		if idx := indexOfString(m.finished, id); idx >= 0 {
+			m.finished = append(m.finished[:idx], m.finished[idx+1:]...)
+		}
+	}
+	m.mu.Unlock()
+
+	defer func() {
+		m.mu.Lock()
+		for _, id := range targets {
+			delete(m.removing, id)
+		}
+		m.cond.Broadcast()
+		m.mu.Unlock()
+	}()
+
+	diskRemoved, err := m.history.Remove(targets)
+	if err != nil {
+		return nil, err
+	}
+	removedSet := make(map[string]struct{}, len(diskRemoved)+len(inMemory))
+	for _, id := range diskRemoved {
+		removedSet[id] = struct{}{}
+	}
+	for id := range inMemory {
+		removedSet[id] = struct{}{}
+	}
+	removed := make([]string, 0, len(targets))
+	for _, id := range targets {
+		if _, ok := removedSet[id]; ok {
+			removed = append(removed, id)
+			m.hub.ForgetJob(id)
+		}
+	}
+	if strict && len(removed) == 0 {
+		return nil, &RequestError{Status: http.StatusNotFound, Code: "unknown_job", Message: fmt.Sprintf("No job %q.", targets[0])}
+	}
+	return removed, nil
+}
+
+// Close gracefully shuts down the JobManager: stops admitting new jobs or removals,
+// interrupts queued jobs, requests clean stop then process-tree termination on running workers,
+// waits for every admitted mutator and rollback to finish, flushes durable records,
+// closes all SSE subscribers and store handles, and finally releases owner.guard.
+func (m *Manager) Close(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var closeErr error
+	m.closeOnce.Do(func() {
+		var (
+			queuedPersist []*JobRecord
+			queuedJobs    []*managedJob
+			activeStops   []struct {
+				id string
+				aw *activeWorker
+				w  WorkerProcess
+			}
+		)
+
+		m.mu.Lock()
+		m.closing = true
+		m.cond.Broadcast()
+		code := "server_stopped"
+		for _, id := range m.queue {
+			if mj, ok := m.jobs[id]; ok && !mj.rec.Done() {
+				m.finishLocked(mj, StatusInterrupted, &JobError{
+					Kind:    "cancelled",
+					Code:    &code,
+					Message: ServerStoppedMessage,
+				})
+				queuedPersist = append(queuedPersist, mj.rec.Clone())
+				queuedJobs = append(queuedJobs, mj)
+			}
+		}
+		m.queue = nil
+
+		for id, aw := range m.active {
+			mj := m.jobs[id]
+			if _, already := m.cancelling[id]; !already {
+				m.cancelling[id] = struct{}{}
+				if mj != nil && !mj.rec.Done() {
+					ts := JobTimestamp(m.now())
+					mj.rec.CancelRequested = &ts
+					m.publishLocked(mj.rec, JobEvent{
+						Type:   "status",
+						Time:   ts,
+						Status: StatusCancelling,
+					}, nil)
+				}
+			}
+			if aw != nil && aw.worker != nil {
+				activeStops = append(activeStops, struct {
+					id string
+					aw *activeWorker
+					w  WorkerProcess
+				}{id: id, aw: aw, w: aw.worker})
+			}
+		}
+		m.mu.Unlock()
+
+		for i, rec := range queuedPersist {
+			m.persistFinished(rec)
+			queuedJobs[i].releaseLeases()
+		}
+
+		grace := m.opts.CancelGrace
+		if deadline, ok := ctx.Deadline(); ok {
+			if rem := time.Until(deadline); rem < grace {
+				if rem < 0 {
+					rem = 0
+				}
+				grace = rem
+			}
+		}
+
+		for _, item := range activeStops {
+			m.wg.Add(1)
+			go func(id string, aw *activeWorker, w WorkerProcess) {
+				defer m.wg.Done()
+				m.stopWorkerProcess(ctx, id, aw, w, grace)
+			}(item.id, item.aw, item.w)
+		}
+
+		waitDone := make(chan struct{})
+		go func() {
+			m.wg.Wait()
+			close(waitDone)
+		}()
+
+		select {
+		case <-waitDone:
+		case <-ctx.Done():
+			closeErr = ctx.Err()
+			// Force-terminate any stubborn remaining workers and wait for all mutators/reapers to unwind
+			// before releasing owner.guard.
+			m.mu.Lock()
+			var stubborn []WorkerProcess
+			for _, aw := range m.active {
+				if aw != nil && aw.worker != nil {
+					stubborn = append(stubborn, aw.worker)
+				}
+			}
+			m.mu.Unlock()
+			killCtx, killCancel := context.WithTimeout(context.Background(), m.opts.KillGrace+time.Second)
+			for _, w := range stubborn {
+				_ = w.Terminate(killCtx, 0)
+			}
+			killCancel()
+			<-waitDone
+		}
+
+		m.mu.Lock()
+		for _, mj := range m.jobs {
+			mj.releaseLeases()
+		}
+		m.mu.Unlock()
+
+		m.hub.Close()
+		_ = m.history.Close()
+		m.ownerLock.Release()
+	})
+	return closeErr
+}
+
+// Internals ------------------------------------------------------------------
+
+func (m *Manager) isActiveLocked(jobID string) bool {
+	if _, ok := m.submitting[jobID]; ok {
+		return true
+	}
+	if _, ok := m.active[jobID]; ok {
+		return true
+	}
+	if indexOfString(m.queue, jobID) >= 0 {
+		return true
+	}
+	if mj, ok := m.jobs[jobID]; ok && !mj.rec.Done() {
+		return true
+	}
+	return false
+}
+
+func (m *Manager) isRemovingOrUnsavedBusyLocked(jobID string) bool {
+	if _, ok := m.removing[jobID]; ok {
+		return true
+	}
+	if _, ok := m.finishing[jobID]; ok {
+		return true
+	}
+	if _, ok := m.saving[jobID]; ok {
+		return true
+	}
+	if _, ok := m.unsaved[jobID]; ok {
+		return true
+	}
+	return false
+}
+
+func (m *Manager) snapshotLocked(mj *managedJob) *JobSnapshot {
+	var q *JobQueue
+	if mj.rec.Status == StatusQueued {
+		q = m.describeQueueLocked()[mj.rec.ID]
+	}
+	return NewJobSnapshot(mj.rec, q)
+}
+
+func (m *Manager) describeQueueLocked() map[string]*JobQueue {
+	var analysisActive, downloadActive []*managedJob
+	var allActive []*managedJob
+	for id := range m.active {
+		mj, ok := m.jobs[id]
+		if !ok || mj.rec.Kind == KindQuery {
+			continue
+		}
+		allActive = append(allActive, mj)
+		if mj.rec.IsDownload() {
+			downloadActive = append(downloadActive, mj)
+		} else {
+			analysisActive = append(analysisActive, mj)
+		}
+	}
+
+	var analysisPos, downloadPos int
+	waiting := make(map[string]*JobQueue, len(m.queue))
+	for _, id := range m.queue {
+		mj, ok := m.jobs[id]
+		if !ok {
+			continue
+		}
+		isDL := mj.rec.IsDownload()
+		var pos int
+		if isDL {
+			downloadPos++
+			pos = downloadPos
+		} else {
+			analysisPos++
+			pos = analysisPos
+		}
+		if m.closing {
+			waiting[id] = &JobQueue{Position: pos, Reason: "stopping"}
+			continue
+		}
+		blocker := ""
+		for _, other := range allActive {
+			if foldersOverlap(mj.writeFolders, other.writeFolders) {
+				blocker = other.rec.ID
+				break
+			}
+		}
+		if blocker != "" {
+			waiting[id] = &JobQueue{
+				Position:    pos,
+				Reason:      "output_folder",
+				BlockingJob: blocker,
+			}
+			continue
+		}
+		peers := analysisActive
+		limit := m.opts.MaxJobs
+		reason := "analysis_slot"
+		if isDL {
+			peers = downloadActive
+			limit = m.opts.MaxDownloads
+			reason = "download_slot"
+		}
+		if len(peers) >= limit {
+			q := &JobQueue{Position: pos, Reason: reason}
+			if len(peers) == 1 {
+				q.BlockingJob = peers[0].rec.ID
+			}
+			waiting[id] = q
+		}
+	}
+	return waiting
+}
+
+func (m *Manager) pumpLocked() {
+	if m.closing {
+		return
+	}
+	var analysisCount, downloadCount int
+	var busyFolders []string
+	for id := range m.active {
+		mj, ok := m.jobs[id]
+		if !ok || mj.rec.Kind == KindQuery {
+			continue
+		}
+		if mj.rec.IsDownload() {
+			downloadCount++
+		} else {
+			analysisCount++
+		}
+		busyFolders = append(busyFolders, mj.writeFolders...)
+	}
+
+	remaining := m.queue[:0]
+	for _, id := range m.queue {
+		mj, ok := m.jobs[id]
+		if !ok {
+			continue
+		}
+		isDL := mj.rec.IsDownload()
+		slotFull := (isDL && downloadCount >= m.opts.MaxDownloads) ||
+			(!isDL && analysisCount >= m.opts.MaxJobs)
+		if slotFull || foldersOverlap(mj.writeFolders, busyFolders) {
+			remaining = append(remaining, id)
+			continue
+		}
+		m.startLocked(mj)
+		if isDL {
+			downloadCount++
+		} else {
+			analysisCount++
+		}
+		busyFolders = append(busyFolders, mj.writeFolders...)
+	}
+	m.queue = remaining
+}
+
+func (m *Manager) startLocked(mj *managedJob) {
+	ts := JobTimestamp(m.now())
+	mj.rec.Status = StatusRunning
+	mj.rec.Started = &ts
+	aw := newActiveWorker()
+	m.active[mj.rec.ID] = aw
+	m.publishLocked(mj.rec, JobEvent{
+		Type:   "status",
+		Time:   ts,
+		Status: StatusRunning,
+	}, nil)
+
+	req := m.buildWorkerRequest(mj)
+	recCopy := mj.rec.Clone()
+
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		m.launchWorker(mj, aw, recCopy, req)
+	}()
+}
+
+func (m *Manager) buildWorkerRequest(mj *managedJob) WorkerRequest {
+	var cfgPtr *string
+	if m.opts.ConfigPath != "" {
+		c := m.opts.ConfigPath
+		cfgPtr = &c
+	}
+	// Preserve nil (unrestricted) versus non-nil empty []string{} (deny-all read scope in worker.py).
+	var allowed []string
+	if m.opts.Allowed != nil {
+		allowed = make([]string, len(m.opts.Allowed))
+		copy(allowed, m.opts.Allowed)
+	}
+	var card *bool
+	if m.opts.Card != nil && !*m.opts.Card {
+		f := false
+		card = &f
+	} else if mj.rec.Card != nil {
+		card = cloneBoolPtr(mj.rec.Card)
+	} else {
+		card = cloneBoolPtr(m.opts.Card)
+	}
+
+	overrides := cloneMap(m.opts.WorkingCopyOverrides)
+	if overrides == nil {
+		overrides = map[string]any{}
+	}
+	approvedOnline := make([]string, len(mj.approvedOnlineOnly))
+	copy(approvedOnline, mj.approvedOnlineOnly)
+
+	var wsLeasePtr *string
+	if mj.workspaceLease != "" {
+		s := mj.workspaceLease
+		wsLeasePtr = &s
+	}
+
+	return WorkerRequest{
+		Op:                   mj.rec.Op,
+		WorkspaceLease:       wsLeasePtr,
+		Params:               cloneMap(mj.rec.Params),
+		ConversionEvidence:   cloneMap(mj.conversionEvidence),
+		ApprovedDownloadPlan: cloneStringPtr(mj.approvedDownloadPlan),
+		ApprovedOnlineOnly:   approvedOnline,
+		Config:               cfgPtr,
+		WorkingCopyOverrides: overrides,
+		Debug:                m.opts.Debug,
+		Allowed:              allowed,
+		LogInvocation:        mj.rec.Origin != nil,
+		Card:                 card,
+	}
+}
+
+type workerReapResult struct {
+	exitCode   int
+	signalName string
+	err        error
+}
+
+func (m *Manager) terminateWorkerBounded(w WorkerProcess, grace time.Duration) {
+	if w == nil {
+		return
+	}
+	killCtx, killCancel := context.WithTimeout(context.Background(), grace+2*time.Second)
+	defer killCancel()
+	_ = w.Terminate(killCtx, grace)
+}
+
+func (m *Manager) launchWorker(mj *managedJob, aw *activeWorker, recSnapshot *JobRecord, req WorkerRequest) {
+	jobID := mj.rec.ID
+
+	var (
+		logWriter  *BoundedLogWriter
+		worker     WorkerProcess
+		started    bool
+		exitCode   *int
+		signalName string
+		resultMu   sync.Mutex
+		result     map[string]any
+		launchErr  error
+	)
+
+	defer func() {
+		aw.markDone()
+		if worker != nil {
+			// Best-effort non-blocking close of stdin if not already closed.
+			select {
+			case <-aw.stdinLock:
+				if !aw.stdinGone && worker.Stdin() != nil {
+					aw.stdinGone = true
+					_ = worker.Stdin().Close()
+				}
+				aw.stdinLock <- struct{}{}
+			default:
+			}
+			if worker.Stdout() != nil {
+				_ = worker.Stdout().Close()
+			}
+		}
+		if logWriter != nil {
+			_ = logWriter.Close()
+		}
+		resultMu.Lock()
+		finalResult := result
+		resultMu.Unlock()
+		m.completeWorker(mj, started, exitCode, signalName, finalResult, launchErr)
+	}()
+
+	// Fast-abort if cancelled or closing before opening resources.
+	m.mu.Lock()
+	abortedEarly := m.closing || m.isCancellingLocked(jobID)
+	m.mu.Unlock()
+	if abortedEarly {
+		return
+	}
+
+	var err error
+	logWriter, err = OpenBoundedLogInRoot(m.history.Root(), jobID+".log", m.opts.MaxLogBytes)
+	if err != nil {
+		launchErr = fmt.Errorf("Could not open the job log: %w", err)
+		return
+	}
+	writeJobLogHeader(logWriter, recSnapshot)
+
+	worker, err = m.spawner.Spawn(context.Background(), WorkerLaunchSpec{
+		JobID:   jobID,
+		Request: req,
+		Stderr:  logWriter,
+	})
+	if err != nil {
+		launchErr = fmt.Errorf("Could not start a worker: %w", err)
+		return
+	}
+
+	// Start ONE reaper immediately after spawn so the leader is always reaped concurrently
+	// and never lingers as a zombie blocking process-group termination.
+	reapCh := make(chan workerReapResult, 1)
+	go func(w WorkerProcess) {
+		code, sig, werr := w.Wait()
+		reapCh <- workerReapResult{exitCode: code, signalName: sig, err: werr}
+	}(worker)
+
+	// Drain stdout concurrently before writing the request so a worker emitting output
+	// before draining a large request cannot deadlock on full pipes.
+	stdoutDone := make(chan struct{})
+	if worker.Stdout() != nil {
+		go func(stdout io.ReadCloser) {
+			defer close(stdoutDone)
+			_ = ReadWorkerStream(
+				stdout,
+				m.opts.MaxProtocolLineBytes,
+				func(ev WorkerEvent) {
+					switch ev.Event {
+					case "progress":
+						if ev.Progress == nil {
+							return
+						}
+						m.mu.Lock()
+						if !ev.Progress.Equal(mj.rec.Progress) {
+							mj.rec.Progress = ev.Progress.Clone()
+							if ev.Progress.WorkingCopy != nil {
+								mj.rec.WorkingCopy = ev.Progress.WorkingCopy.Clone()
+							}
+							m.publishLocked(mj.rec, ProgressEvent(0, JobTimestamp(m.now()), ev.Progress), nil)
+						}
+						m.mu.Unlock()
+					case "invocation":
+						if ev.Invocation != nil {
+							m.mu.Lock()
+							mj.rec.Invocation = ev.Invocation.Clone()
+							m.mu.Unlock()
+						}
+					case "result":
+						resultMu.Lock()
+						result = ev.Result
+						resultMu.Unlock()
+					case "log":
+						if ev.LogMessage != "" {
+							logWriter.WriteLine(ev.LogMessage)
+						}
+					}
+				},
+				func(rawLine string) {
+					_, _ = logWriter.Write([]byte(rawLine))
+				},
+			)
+		}(worker.Stdout())
+	} else {
+		close(stdoutDone)
+	}
+
+	drainStdoutBounded := func() {
+		timer := time.NewTimer(stdoutDrainGraceAfterExit)
+		defer timer.Stop()
+		select {
+		case <-stdoutDone:
+			return
+		case <-timer.C:
+		}
+		if worker.Stdout() != nil {
+			_ = worker.Stdout().Close()
+		}
+		select {
+		case <-stdoutDone:
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+
+	reqLine, err := req.MarshalLine()
+	if err != nil {
+		launchErr = fmt.Errorf("Could not encode worker request: %w", err)
+		m.terminateWorkerBounded(worker, m.opts.KillGrace)
+		<-reapCh
+		drainStdoutBounded()
+		return
+	}
+
+	// Publish aw.worker before any pipe I/O so Cancel/Close can always locate and kill it.
+	m.mu.Lock()
+	aw.worker = worker
+	aborted := m.closing || m.isCancellingLocked(jobID)
+	m.mu.Unlock()
+	if aborted {
+		<-aw.stdinLock
+		aw.stdinGone = true
+		if worker.Stdin() != nil {
+			_ = worker.Stdin().Close()
+		}
+		aw.stdinLock <- struct{}{}
+		m.terminateWorkerBounded(worker, m.opts.KillGrace)
+		<-reapCh
+		drainStdoutBounded()
+		return
+	}
+
+	// Persist running record before delivering request (matching jobs.py).
+	_ = saveRecordInRoot(m.history.Root(), recSnapshot)
+
+	<-aw.stdinLock
+	if aw.stdinGone || worker.Stdin() == nil {
+		aw.stdinLock <- struct{}{}
+		if worker.Stdin() == nil {
+			launchErr = errors.New("Could not start the job: worker stdin is nil")
+		}
+		m.terminateWorkerBounded(worker, m.opts.KillGrace)
+		rr := <-reapCh
+		exitCode = &rr.exitCode
+		signalName = rr.signalName
+		drainStdoutBounded()
+		return
+	}
+	if _, err := worker.Stdin().Write(reqLine); err != nil {
+		aw.stdinLock <- struct{}{}
+		launchErr = fmt.Errorf("Could not start the job: %w", err)
+		m.terminateWorkerBounded(worker, m.opts.KillGrace)
+		rr := <-reapCh
+		exitCode = &rr.exitCode
+		signalName = rr.signalName
+		drainStdoutBounded()
+		return
+	}
+	started = true
+	aw.stdinLock <- struct{}{}
+
+	rr := <-reapCh
+	exitCode = &rr.exitCode
+	signalName = rr.signalName
+	drainStdoutBounded()
+}
+
+func (m *Manager) stopWorkerProcess(ctx context.Context, _ string, aw *activeWorker, w WorkerProcess, grace time.Duration) {
+	aw.stopOnce.Do(func() {
+		if w == nil {
+			return
+		}
+
+		// Start the grace deadline immediately and independently of pipe I/O so a stalled
+		// request write or full stdin pipe can never delay cancellation or process-tree kill.
+		attemptStop := make(chan struct{})
+		go func() {
+			select {
+			case <-aw.stdinLock:
+				defer func() { aw.stdinLock <- struct{}{} }()
+			case <-aw.doneCh:
+				return
+			case <-attemptStop:
+				return
+			}
+			if !aw.stdinGone && w.Stdin() != nil {
+				aw.cancelSent = true
+				_, _ = w.Stdin().Write([]byte("cancel\n"))
+				aw.stdinGone = true
+				_ = w.Stdin().Close()
+			}
+		}()
+
+		if grace > 0 {
+			timer := time.NewTimer(grace)
+			select {
+			case <-aw.doneCh:
+				timer.Stop()
+				close(attemptStop)
+				return
+			case <-timer.C:
+			case <-ctx.Done():
+				timer.Stop()
+			}
+		} else {
+			select {
+			case <-aw.doneCh:
+				close(attemptStop)
+				return
+			default:
+			}
+		}
+		close(attemptStop)
+
+		// Worker did not exit within grace: terminate its entire process tree + descendants
+		// without ever waiting for the stdin writer goroutine.
+		m.terminateWorkerBounded(w, m.opts.KillGrace)
+	})
+}
+
+func (m *Manager) completeWorker(
+	mj *managedJob,
+	started bool,
+	exitCode *int,
+	signalName string,
+	result map[string]any,
+	launchErr error,
+) {
+	var persistRec *JobRecord
+
+	m.mu.Lock()
+	jobID := mj.rec.ID
+	if _, active := m.active[jobID]; !active {
+		m.mu.Unlock()
+		return
+	}
+
+	if !started {
+		mj.rec.Started = nil
+	}
+
+	_, cancelled := m.cancelling[jobID]
+
+	if result != nil && launchErr == nil {
+		statusStr, _ := result["status"].(string)
+		var status Status
+		switch statusStr {
+		case "ok":
+			status = StatusSucceeded
+		case "cancelled":
+			if m.closing {
+				status = StatusInterrupted
+			} else {
+				status = StatusCancelled
+			}
+		default:
+			status = StatusFailed
+		}
+
+		var repair *RepairHint
+		if rawRepair, hasRepair := result["job_repair"]; hasRepair {
+			delete(result, "job_repair")
+			repair = parseRepairHint(rawRepair)
+		}
+		mj.rec.Result = cloneMap(result)
+		if rawCode, ok := result["exit_code"].(float64); ok {
+			c := int(rawCode)
+			mj.rec.ExitCode = &c
+		} else {
+			mj.rec.ExitCode = cloneIntPtr(exitCode)
+		}
+
+		workerErr := parseJobError(result["error"])
+		if status == StatusInterrupted && m.closing {
+			code := "server_stopped"
+			if workerErr == nil {
+				workerErr = &JobError{}
+			}
+			workerErr.Kind = "cancelled"
+			workerErr.Code = &code
+			workerErr.Message = ServerStoppedMessage
+		}
+		if status == StatusFailed && workerErr != nil && repair != nil {
+			workerErr.RepairOp = repair.Op
+			workerErr.Repair = repair
+		}
+		m.finishLocked(mj, status, workerErr)
+	} else {
+		mj.rec.ExitCode = cloneIntPtr(exitCode)
+		switch {
+		case m.closing:
+			code := "server_stopped"
+			m.finishLocked(mj, StatusInterrupted, &JobError{
+				Kind:    "cancelled",
+				Code:    &code,
+				Message: ServerStoppedMessage,
+			})
+		case cancelled:
+			m.finishLocked(mj, StatusCancelled, &JobError{
+				Kind:    "cancelled",
+				Message: "Stopped on request before writing a result.",
+			})
+		case launchErr != nil:
+			m.finishLocked(mj, StatusFailed, &JobError{
+				Kind:    "failure",
+				Message: launchErr.Error(),
+			})
+		default:
+			code := 0
+			if exitCode != nil {
+				code = *exitCode
+			}
+			signalled, msg := UnexpectedExitMessage(code, signalName)
+			if signalled {
+				m.finishLocked(mj, StatusInterrupted, &JobError{
+					Kind:    "cancelled",
+					Message: msg,
+				})
+			} else {
+				m.finishLocked(mj, StatusFailed, &JobError{
+					Kind:    "failure",
+					Message: msg,
+				})
+			}
+		}
+	}
+
+	persistRec = mj.rec.Clone()
+	delete(m.active, jobID)
+	delete(m.cancelling, jobID)
+	m.pumpLocked()
+	m.mu.Unlock()
+
+	m.persistFinished(persistRec)
+	mj.releaseLeases()
+}
+
+func (m *Manager) finishLocked(mj *managedJob, status Status, jobErr *JobError) {
+	now := m.now()
+	ts := JobTimestamp(now)
+	mj.rec.Status = status
+	mj.rec.Finished = &ts
+	if status == StatusCancelled {
+		c := CancelledExitCode
+		mj.rec.ExitCode = &c
+	}
+	if jobErr != nil {
+		mj.rec.Error = jobErr.Clone()
+	}
+	m.finishing[mj.rec.ID] = struct{}{}
+	m.unsaved[mj.rec.ID] = mj.rec.Clone()
+	m.publishLocked(mj.rec, JobEvent{
+		Type:   "status",
+		Time:   ts,
+		Status: status,
+	}, mj.rec.Error)
+	mj.markDone()
+	m.cond.Broadcast()
+}
+
+func (m *Manager) saveOneRecord(rec *JobRecord) error {
+	if rec == nil {
+		return nil
+	}
+	AppendCompletionNotesInRoot(m.history.Root(), rec, m.now(), m.opts.MaxLogBytes)
+	return m.history.Save(rec)
+}
+
+func (m *Manager) persistFinished(rec *JobRecord) {
+	if rec == nil {
+		return
+	}
+
+	// Collect this record plus any previously unsaved records not currently being saved.
+	m.mu.Lock()
+	batch := make([]*JobRecord, 0, len(m.unsaved)+1)
+	if _, alreadySaving := m.saving[rec.ID]; !alreadySaving {
+		m.saving[rec.ID] = struct{}{}
+		batch = append(batch, rec)
+	}
+	for id, pending := range m.unsaved {
+		if id == rec.ID {
+			continue
+		}
+		if _, alreadySaving := m.saving[id]; alreadySaving {
+			continue
+		}
+		m.saving[id] = struct{}{}
+		batch = append(batch, pending.Clone())
+	}
+	m.mu.Unlock()
+
+	anySaved := false
+	for _, item := range batch {
+		saveErr := m.saveOneRecord(item)
+		m.mu.Lock()
+		delete(m.saving, item.ID)
+		delete(m.finishing, item.ID)
+		if saveErr == nil {
+			anySaved = true
+			delete(m.unsaved, item.ID)
+			if _, exists := m.jobs[item.ID]; exists {
+				if indexOfString(m.finished, item.ID) < 0 {
+					m.finished = append(m.finished, item.ID)
+				}
+				for len(m.finished) > MaxFinishedJobs {
+					evictID := m.finished[0]
+					m.finished = m.finished[1:]
+					if !m.isActiveLocked(evictID) && !m.isRemovingOrUnsavedBusyLocked(evictID) {
+						delete(m.jobs, evictID)
+						m.hub.ForgetJob(evictID)
+					}
+				}
+			}
+		}
+		m.cond.Broadcast()
+		m.mu.Unlock()
+	}
+
+	if anySaved {
+		m.history.Prune(m.canReleaseHistory)
+	}
+}
+
+func (m *Manager) canReleaseHistory(jobID string, removeRecord bool) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.isActiveLocked(jobID) || m.isRemovingOrUnsavedBusyLocked(jobID) {
+		return false
+	}
+	if removeRecord {
+		if idx := indexOfString(m.finished, jobID); idx >= 0 {
+			m.finished = append(m.finished[:idx], m.finished[idx+1:]...)
+		}
+		delete(m.jobs, jobID)
+		m.hub.ForgetJob(jobID)
+	}
+	return true
+}
+
+func (m *Manager) publishLocked(rec *JobRecord, ev JobEvent, errRec *JobError) {
+	m.hub.Publish(rec.ID, rec.Op, ev, errRec)
+}
+
+func (m *Manager) isCancellingLocked(jobID string) bool {
+	_, ok := m.cancelling[jobID]
+	return ok
+}
+
+func (m *Manager) generateJobID() (string, error) {
+	var b [3]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return m.now().UTC().Format("20060102-150405-") + hex.EncodeToString(b[:]), nil
+}
+
+func writeJobLogHeader(w *BoundedLogWriter, rec *JobRecord) {
+	if w == nil || rec == nil {
+		return
+	}
+	w.WriteLine("Job: " + SanitizeLogLine(rec.ID))
+	w.WriteLine("Operation: " + SanitizeLogLine(rec.Op))
+	if rec.Origin != nil {
+		w.WriteLine("Origin: " + SanitizeLogLine(rec.Origin.Surface))
+		if len(rec.Origin.People) > 0 {
+			w.WriteLine("Library context: " + SanitizeLogLine(strings.Join(rec.Origin.People, ", ")))
+		}
+		if inputs := DisplayInputs(rec.Op, rec.Params); inputs != nil {
+			for _, p := range inputs.Paths {
+				w.WriteLine("Input: " + SanitizeLogLine(p))
+			}
+		}
+	}
+}
+
+// unknownWriteFolderSentinel matches Python's frozenset({""}) in job_paths.py:write_folders(),
+// ensuring two jobs with unspecified write destinations never overlap concurrently.
+const unknownWriteFolderSentinel = ""
+
+var (
+	outputFileParamNames = []string{
+		"output", "out", "outfile", "out_file", "dest", "destination",
+		"target", "report", "html", "tsv", "vcf", "bam", "cram", "fastq", "fasta",
+	}
+	outputDirParamNames = []string{
+		"outdir", "dir", "folder", "directory", "cache_dir", "vep_dir", "tempdir",
+	}
+	referenceDirParamNames = []string{
+		"ref", "reference", "reference_library", "library",
+	}
+)
+
+func canonicalFolderKey(p string) string {
+	trimmed := strings.TrimSpace(p)
+	if trimmed == "" {
+		return ""
+	}
+	resolved, err := resolvePathAllowingMissing(trimmed)
+	if err != nil {
+		resolved = filepath.Clean(trimmed)
+	}
+	if runtime.GOOS == "windows" {
+		resolved = strings.ToLower(resolved)
+	}
+	return resolved
+}
+
+func isExistingLocalDir(p string) bool {
+	if p == "" || strings.HasPrefix(strings.ToLower(p), "http://") || strings.HasPrefix(strings.ToLower(p), "https://") {
+		return false
+	}
+	info, err := os.Stat(p)
+	return err == nil && info.IsDir()
+}
+
+func normalizeWriteFolders(kind Kind, explicit []string, params map[string]any, defaultOutdir string) []string {
+	if kind == KindQuery {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	var out []string
+	add := func(p string) {
+		key := canonicalFolderKey(p)
+		if key == "" {
+			return
+		}
+		if _, dup := seen[key]; !dup {
+			seen[key] = struct{}{}
+			out = append(out, key)
+		}
+	}
+	if len(explicit) > 0 {
+		for _, f := range explicit {
+			add(f)
+		}
+		if len(out) == 0 {
+			return []string{unknownWriteFolderSentinel}
+		}
+		return out
+	}
+
+	hasExplicitOutdir := false
+	if params != nil {
+		if outdir := strings.TrimSpace(strParam(params, "outdir")); outdir != "" {
+			hasExplicitOutdir = true
+			add(outdir)
+		}
+		for _, name := range outputDirParamNames {
+			if name == "outdir" {
+				continue
+			}
+			if val := strings.TrimSpace(strParam(params, name)); val != "" {
+				add(val)
+			}
+		}
+		for _, name := range outputFileParamNames {
+			if val := strings.TrimSpace(strParam(params, name)); val != "" {
+				if isExistingLocalDir(val) {
+					add(val)
+				} else if dir := filepath.Dir(val); dir != "" && dir != "." {
+					add(dir)
+				}
+			}
+		}
+		for _, name := range referenceDirParamNames {
+			if val := strings.TrimSpace(strParam(params, name)); val != "" {
+				if isExistingLocalDir(val) {
+					add(val)
+					add(filepath.Join(val, "genomes"))
+				} else if dir := filepath.Dir(val); dir != "" && dir != "." {
+					add(dir)
+				}
+			}
+		}
+		// Include beside-input folders when outdir is omitted, and any input that is itself a directory,
+		// matching job_paths.py:write_folders().
+		addInputPath := func(val string) {
+			trimmed := strings.TrimSpace(val)
+			if trimmed == "" || strings.HasPrefix(strings.ToLower(trimmed), "http://") || strings.HasPrefix(strings.ToLower(trimmed), "https://") {
+				return
+			}
+			if isExistingLocalDir(trimmed) {
+				add(trimmed)
+			} else if !hasExplicitOutdir {
+				if dir := filepath.Dir(trimmed); dir != "" && dir != "." {
+					add(dir)
+				}
+			}
+		}
+		for _, name := range displayInputFieldNames {
+			raw, ok := params[name]
+			if !ok || raw == nil {
+				continue
+			}
+			switch v := raw.(type) {
+			case string:
+				addInputPath(v)
+			case []string:
+				for _, s := range v {
+					addInputPath(s)
+				}
+			case []any:
+				for _, item := range v {
+					if s, ok := item.(string); ok {
+						addInputPath(s)
+					}
+				}
+			}
+		}
+	}
+	if !hasExplicitOutdir && strings.TrimSpace(defaultOutdir) != "" {
+		add(defaultOutdir)
+	}
+	if len(out) == 0 {
+		return []string{unknownWriteFolderSentinel}
+	}
+	return out
+}
+
+func foldersOverlap(left, right []string) bool {
+	sep := string(os.PathSeparator)
+	for _, a := range left {
+		for _, b := range right {
+			if a == b {
+				return true
+			}
+			if a == "" || b == "" {
+				continue
+			}
+			aPrefix := strings.TrimRight(a, sep) + sep
+			bPrefix := strings.TrimRight(b, sep) + sep
+			if strings.HasPrefix(a, bPrefix) || strings.HasPrefix(b, aPrefix) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func parseJobError(raw any) *JobError {
+	m, ok := raw.(map[string]any)
+	if !ok || len(m) == 0 {
+		return nil
+	}
+	je := &JobError{
+		Kind:     strParam(m, "kind"),
+		Message:  strParam(m, "message"),
+		RepairOp: strParam(m, "repair_op"),
+	}
+	if c, ok := m["code"].(string); ok && c != "" {
+		je.Code = &c
+	}
+	if r, ok := m["repair"]; ok {
+		je.Repair = parseRepairHint(r)
+	}
+	return je
+}
+
+func parseRepairHint(raw any) *RepairHint {
+	m, ok := raw.(map[string]any)
+	if !ok || len(m) == 0 {
+		return nil
+	}
+	op := strParam(m, "op")
+	if op == "" {
+		return nil
+	}
+	h := &RepairHint{
+		Op:              op,
+		Path:            strParam(m, "path"),
+		RequiresConsent: boolParam(m, "requires_consent"),
+	}
+	if p, ok := m["params"].(map[string]any); ok {
+		h.Params = cloneMap(p)
+	}
+	return h
+}
+
+func indexOfString(slice []string, target string) int {
+	for i, s := range slice {
+		if s == target {
+			return i
+		}
+	}
+	return -1
+}

@@ -80,6 +80,9 @@
   const { remote } = desktopLocation();
   let job = $state<Job>();
   let error = $state<"missing" | "other">();
+  let pollError = $state(false);
+  let pollFailures = $state(0);
+  let pollTick = $state(0);
   let request: AbortController | undefined;
   let source = $state<SavedSource>();
   const sourceFile = $derived(inventory.find((file) => file.id === source?.id));
@@ -132,18 +135,37 @@
 
   function load(target: string, reset = true) {
     request?.abort();
-    const active = (request = new AbortController());
-    error = undefined;
-    if (reset) job = undefined;
+    const activeRequest = (request = new AbortController());
+    if (reset) {
+      error = undefined;
+      pollError = false;
+      pollFailures = 0;
+      job = undefined;
+    }
     void api
-      .get(target, active.signal)
+      .get(target, activeRequest.signal)
       .then((value) => {
-        if (!active.signal.aborted) job = value;
+        if (!activeRequest.signal.aborted) {
+          job = value;
+          error = undefined;
+          pollError = false;
+          pollFailures = 0;
+          pollTick += 1;
+        }
       })
       .catch((failure: unknown) => {
-        if (!active.signal.aborted) {
-          error = failure instanceof JobRequestError && failure.status === 404 ? "missing" : "other";
+        if (activeRequest.signal.aborted) return;
+        const missing = failure instanceof JobRequestError && failure.status === 404;
+        if (!missing && !reset && job) {
+          // Keep the last known running job snapshot and <JobLog> mounted across transient poll failures.
+          pollError = true;
+          pollFailures += 1;
+          pollTick += 1;
+          return;
         }
+        pollError = false;
+        pollFailures = 0;
+        error = missing ? "missing" : "other";
       });
   }
 
@@ -155,8 +177,10 @@
   });
 
   $effect(() => {
+    void pollTick;
     if (!job || !active(job) || error) return;
-    const timer = setTimeout(() => load(id, false), 3000);
+    const delay = pollFailures > 0 ? Math.min(30_000, 5_000 * 2 ** (pollFailures - 1)) : 3_000;
+    const timer = setTimeout(() => load(targetId, false), delay);
     return () => clearTimeout(timer);
   });
 
@@ -325,14 +349,23 @@
       {/if}
       {#if active(job)}
         <StateNotice
-          kind={store.disconnected ? "delayed" : "info"}
+          kind={store.disconnected || pollError ? "delayed" : "info"}
           title={store.disconnected
             ? text.disconnected
-            : message("next.ui.jobs.jobResult.results-appear-here-when-the-job")}
+            : pollError
+              ? text.resultError
+              : message("next.ui.jobs.jobResult.results-appear-here-when-the-job")}
         >
-          {#snippet actions()}<a class="job-button" href="/next/jobs">
+          {#snippet actions()}
+            {#if pollError}
+              <button type="button" class="job-button" onclick={() => load(id, false)}>
+                {text.retry}
+              </button>
+            {/if}
+            <a class="job-button" href="/next/jobs">
               {message("next.ui.jobs.jobResult.open-jobs")}
-            </a>{/snippet}
+            </a>
+          {/snippet}
         </StateNotice>
       {:else if job.result}
         {#if relatedness && job.status === "succeeded"}

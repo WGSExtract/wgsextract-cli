@@ -50,6 +50,10 @@ async function fetchResponse(path: string, init?: RequestInit): Promise<Response
   return response;
 }
 
+export async function requestJson(path: string, init?: RequestInit): Promise<unknown> {
+  return (await fetchResponse(path, init)).json();
+}
+
 export async function request(path: string, init?: RequestInit): Promise<unknown> {
   return (await fetchResponse(path, init)).json().catch(() => undefined);
 }

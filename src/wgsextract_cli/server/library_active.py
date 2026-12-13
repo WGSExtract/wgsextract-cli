@@ -1,7 +1,7 @@
 """Transient links from a live realignment to its unchanged input file."""
 
 import stat
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from .job_record import Job
@@ -23,13 +23,15 @@ def preferred_active_sources(
     }
 
 
-def realign_source(job: Job, roots: list[str] | None) -> SourceStamp | None:
+def realign_source(
+    job: Job, roots: list[str] | None, *, allowed_files: Iterable[str] = ()
+) -> SourceStamp | None:
     if job.op != "reads/realign" or not roots:
         return None
     requested = job.params.get("input")
     if not isinstance(requested, str):
         return None
-    canonical = lineage_path_resolver(roots)(requested, None)
+    canonical = lineage_path_resolver(roots, files=allowed_files)(requested, None)
     if canonical is None:
         return None
     path = Path(canonical)

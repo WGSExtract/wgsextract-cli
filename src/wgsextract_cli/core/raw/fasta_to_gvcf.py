@@ -5,7 +5,8 @@ from __future__ import annotations
 import hashlib
 import logging
 from dataclasses import dataclass, field
-from typing import IO
+from functools import cache
+from typing import IO, TYPE_CHECKING
 
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.results import warn
@@ -36,7 +37,21 @@ from .diploid_codes import (
     encode_insertion_pair,
 )
 
+if TYPE_CHECKING:
+    import numpy as np
+
 _MAX_SPAN_HET_SEARCH = 10
+_GVCF_CHUNK_BASES = 4_194_304
+_N_ORD = ord("N")
+
+
+@cache
+def _canonical_lut() -> np.ndarray:
+    import numpy as np
+
+    lut = np.zeros(256, dtype=np.bool_)
+    lut[list(b"ACGT")] = True
+    return lut
 
 
 class _UnrepresentableSpanError(WGSExtractError):
@@ -441,6 +456,39 @@ def _reconstruct_span_records(
     return records
 
 
+def _classify_gvcf_chunk(
+    ref_chunk: str, cons_chunk: str
+) -> tuple[list[int], list[int]] | None:
+    """Run-length encode hom-ref (1) and unread ``N`` (2) spans; variants stay 0.
+
+    Returns ``(run_starts, run_states)`` as Python ``int`` lists, or ``None`` when
+    non-ASCII characters require the scalar fallback path.
+    """
+    chunk_len = len(cons_chunk)
+    if chunk_len == 0:
+        return [], []
+    try:
+        c_bytes = cons_chunk.encode("ascii")
+        r_bytes = ref_chunk.encode("ascii")
+    except UnicodeEncodeError:
+        return None
+    import numpy as np
+
+    c_arr = np.frombuffer(c_bytes, dtype=np.uint8)
+    r_arr = np.frombuffer(r_bytes, dtype=np.uint8)
+    state = np.zeros(chunk_len, dtype=np.uint8)
+    state[(c_arr == r_arr) & _canonical_lut()[r_arr]] = 1
+    state[c_arr == _N_ORD] = 2
+    stops = np.empty(chunk_len, dtype=np.bool_)
+    stops[0] = True
+    if chunk_len > 1:
+        stops[1:] = (state[1:] == 0) | (state[1:] != state[:-1])
+    idx_arr = np.flatnonzero(stops)
+    starts: list[int] = idx_arr.tolist()
+    states: list[int] = state[idx_arr].tolist()
+    return starts, states
+
+
 def _emit_contig_gvcf(
     chrom: str,
     ref_seq: str,
@@ -572,7 +620,86 @@ def _emit_contig_gvcf(
                 out_stream.write(rec)
 
     i = 0
+    chunk_start = 0
+    chunk_end = 0
+    run_starts: list[int] = []
+    run_states: list[int] = []
+    run_idx = 0
+    n_runs = 0
+    chunk_scalar_fallback = False
+
     while i < length:
+        if i >= chunk_end:
+            chunk_start = i
+            chunk_end = min(length, i + _GVCF_CHUNK_BASES)
+            classified = _classify_gvcf_chunk(
+                ref_seq[chunk_start:chunk_end], cons_seq[chunk_start:chunk_end]
+            )
+            if classified is None:
+                chunk_scalar_fallback = True
+                run_starts = []
+                run_states = []
+                run_idx = 0
+                n_runs = 0
+            else:
+                chunk_scalar_fallback = False
+                run_starts, run_states = classified
+                run_idx = 0
+                n_runs = len(run_starts)
+
+        if not chunk_scalar_fallback:
+            while run_idx < n_runs:
+                seg_end = (
+                    chunk_start + run_starts[run_idx + 1]
+                    if run_idx + 1 < n_runs
+                    else chunk_end
+                )
+                if seg_end > i:
+                    break
+                run_idx += 1
+
+            if run_idx < n_runs:
+                st = run_states[run_idx]
+                seg_end = (
+                    chunk_start + run_starts[run_idx + 1]
+                    if run_idx + 1 < n_runs
+                    else chunk_end
+                )
+                if st == 2:
+                    # Entire unread 'N' run [i, seg_end) handled in O(1).
+                    flush_ref_block(i - 1)
+                    if emit_nocall_blocks:
+                        if nocall_start is None:
+                            nocall_start = i
+                    else:
+                        flush_nocall_block(i - 1)
+                    i = seg_end
+                    run_idx += 1
+                    continue
+                if st == 1:
+                    # Contiguous hom-ref run [i, seg_end); interior bases cannot
+                    # anchor a deletion because the next base is also hom-ref.
+                    run_end = seg_end - 1
+                    if (
+                        run_end + 1 == length
+                        or is_uncalled_at(run_end + 1)
+                        or is_hom_ref_at(run_end + 1)
+                    ):
+                        flush_nocall_block(i - 1)
+                        if ref_block_start is None:
+                            ref_block_start = i
+                        i = seg_end
+                        run_idx += 1
+                        continue
+                    if i < run_end:
+                        flush_nocall_block(i - 1)
+                        if ref_block_start is None:
+                            ref_block_start = i
+                        i = run_end
+                    run_idx += 1
+                else:
+                    run_idx += 1
+
         ch = cons_seq[i]
         ch_u = ch.upper()
         ref_b = ref_seq[i]

@@ -815,3 +815,64 @@ test(
     assert.deepEqual(revokeCalls, [{ all: true }]);
   }
 );
+
+test(
+  "#2648: Remote Access marks status unknown and offers Retry when recovery status read fails after an uncertain mutation",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: "light" });
+    await routeDesktopSettingsPage(page);
+
+    let enabled = false;
+    let failStatusReads = 0;
+    await page.route("**/api/remote-access/status", (route) => {
+      if (failStatusReads > 0) {
+        failStatusReads -= 1;
+        return route.fulfill({ status: 503, json: { error: "temporarily unavailable" } });
+      }
+      return route.fulfill({
+        json: {
+          enabled,
+          hasPassword: enabled,
+          remote: false,
+          hostName: "studio-mac",
+          sessions: [],
+          remoteListening: enabled,
+          ...(enabled ? { remotePort: 8788 } : {}),
+          remoteUrls: enabled ? [{ url: "http://192.168.1.42:8788/", kind: "lan" }] : [],
+        },
+      });
+    });
+    await page.route("**/api/remote-access/config", (route) => {
+      // Server actually enables remote access, but the reply is lost and the next status read fails too.
+      enabled = true;
+      failStatusReads = 1;
+      return route.fulfill({ status: 503, json: { error: "response lost" } });
+    });
+
+    await page.goto(`${url}/next/settings`);
+    const section = page.getByRole("region", { name: "Remote access" });
+    const toggle = section.getByLabel(/Allow signing in from other devices/);
+    await toggle.waitFor();
+    assert.equal(await toggle.isChecked(), false);
+
+    await toggle.check();
+    await section.getByLabel("Password", { exact: true }).fill("valid-password-1");
+    await section.getByLabel("Confirm password", { exact: true }).fill("valid-password-1");
+    await section.getByRole("button", { name: "Enable remote access" }).click();
+
+    // Must not leave the stale unchecked switch visible; show unknown-status error and Retry.
+    await section.getByRole("alert").getByText("Could not load remote access status.").waitFor();
+    assert.equal(await toggle.count(), 0);
+    const retryButton = section.getByRole("button", { name: "Try again" });
+    await retryButton.waitFor();
+
+    // Clicking Retry recovers the true server state (enabled = true).
+    await retryButton.click();
+    await toggle.waitFor();
+    assert.equal(await toggle.isChecked(), true);
+    await section.getByText("No other devices are signed in.").waitFor();
+  }
+);

@@ -46,6 +46,12 @@ def test_1682_sqlite_unc_uri_puts_the_share_in_the_path() -> None:
     )
 
 
+def test_2645_sqlite_readonly_uri_defaults_to_immutable(tmp_path: Path) -> None:
+    database = tmp_path / "variants.sqlite"
+    assert sqlite_readonly_uri(database).endswith("?mode=ro&immutable=1")
+    assert sqlite_readonly_uri(database, immutable=False).endswith("?mode=ro")
+
+
 @pytest.mark.parametrize(
     ("platform", "path", "expected"),
     [

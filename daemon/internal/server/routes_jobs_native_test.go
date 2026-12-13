@@ -1,0 +1,547 @@
+package server
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
+)
+
+type serverFakeWorker struct {
+	mu       sync.Mutex
+	inR      *io.PipeReader
+	inW      *io.PipeWriter
+	outR     *io.PipeReader
+	outW     *io.PipeWriter
+	doneCh   chan struct{}
+	termCh   chan struct{}
+	exitCode int
+	run      func(req jobs.WorkerRequest, stdin io.Reader, stdout io.Writer, termCh <-chan struct{}) int
+}
+
+func newServerFakeWorker(run func(req jobs.WorkerRequest, stdin io.Reader, stdout io.Writer, termCh <-chan struct{}) int) *serverFakeWorker {
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	w := &serverFakeWorker{
+		inR:    inR,
+		inW:    inW,
+		outR:   outR,
+		outW:   outW,
+		doneCh: make(chan struct{}),
+		termCh: make(chan struct{}),
+		run:    run,
+	}
+	go func() {
+		defer close(w.doneCh)
+		defer w.outW.Close()
+		defer w.inR.Close()
+		br := bufio.NewReader(w.inR)
+		line, err := br.ReadBytes('\n')
+		if err != nil {
+			w.mu.Lock()
+			w.exitCode = 130
+			w.mu.Unlock()
+			return
+		}
+		var req jobs.WorkerRequest
+		if err := json.Unmarshal(line, &req); err != nil {
+			w.mu.Lock()
+			w.exitCode = 2
+			w.mu.Unlock()
+			return
+		}
+		code := w.run(req, br, w.outW, w.termCh)
+		w.mu.Lock()
+		w.exitCode = code
+		w.mu.Unlock()
+	}()
+	return w
+}
+
+func (w *serverFakeWorker) PID() int              { return 42424 }
+func (w *serverFakeWorker) Stdin() io.WriteCloser { return w.inW }
+func (w *serverFakeWorker) Stdout() io.ReadCloser { return w.outR }
+func (w *serverFakeWorker) Wait() (int, string, error) {
+	<-w.doneCh
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.exitCode, "", nil
+}
+func (w *serverFakeWorker) Terminate(_ context.Context, _ time.Duration) error {
+	w.mu.Lock()
+	select {
+	case <-w.termCh:
+	default:
+		close(w.termCh)
+	}
+	w.mu.Unlock()
+	_ = w.inW.Close()
+	<-w.doneCh
+	return nil
+}
+
+type serverFakeSpawner struct {
+	handler func(spec jobs.WorkerLaunchSpec) jobs.WorkerProcess
+}
+
+func (s *serverFakeSpawner) Spawn(_ context.Context, spec jobs.WorkerLaunchSpec) (jobs.WorkerProcess, error) {
+	return s.handler(spec), nil
+}
+
+func TestNativeV1JobsRoutesCancelSSEAndNoWorkspaceLock(t *testing.T) {
+	releaseCh := make(chan struct{})
+	startedCh := make(chan string, 8)
+
+	spawner := &serverFakeSpawner{
+		handler: func(spec jobs.WorkerLaunchSpec) jobs.WorkerProcess {
+			return newServerFakeWorker(func(req jobs.WorkerRequest, stdin io.Reader, stdout io.Writer, termCh <-chan struct{}) int {
+				fmt.Fprintln(stdout, `{"event":"invocation","invocation":{"argv":["wgse","call","small"],"shell":"posix","command":"wgse call small"}}`)
+				fmt.Fprintln(stdout, `{"event":"progress","stage":"running","step":"call","message":"working","fraction":0.25,"working_copy":{"bytes":2048,"idle_hours":24}}`)
+				fmt.Fprintln(stdout, "non-json diagnostic line")
+				startedCh <- spec.JobID
+
+				cancelCh := make(chan struct{})
+				go func() {
+					_, _ = io.Copy(io.Discard, stdin)
+					close(cancelCh)
+				}()
+
+				select {
+				case <-releaseCh:
+					fmt.Fprintln(stdout, `{"event":"result","result":{"status":"ok","exit_code":0,"outputs":[{"path":"/data/sample.vcf.gz","exists":true}],"provenance":{"host":"local"},"schema":"wgsextract.result/1"}}`)
+					return 0
+				case <-cancelCh:
+					fmt.Fprintln(stdout, `{"event":"result","result":{"status":"cancelled","exit_code":130,"error":{"kind":"cancelled","message":"Cancelled by user"}}}`)
+					return 130
+				case <-termCh:
+					return 137
+				}
+			})
+		},
+	}
+
+	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+		StateDir:    t.TempDir(),
+		MaxJobs:     2,
+		CancelGrace: 2 * time.Second,
+		Spawner:     spawner,
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer mgr.Close(context.Background())
+
+	srv, err := New(Config{
+		APIToken:         testDesktopToken,
+		NativeJobManager: mgr,
+		SSEKeepalive:     40 * time.Millisecond,
+		SSEWriteTimeout:  2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("server.New: %v", err)
+	}
+	defer srv.Close()
+
+	ts, _ := startDesktopTestServer(t, srv)
+	client := ts.Client()
+	desktopHeaders := map[string]string{
+		auth.APITokenHeader:     testDesktopToken,
+		"X-WGSE-Job-Inputs":     "1",
+		"X-WGSE-Job-Invocation": "1",
+	}
+
+	// Submit two running jobs directly through the native manager.
+	j1, err := mgr.Submit(jobs.SubmitRequest{
+		Op:     "call/small",
+		Kind:   jobs.KindJob,
+		Params: map[string]any{"input": filepath.Join(t.TempDir(), "s1.bam"), "caller": "deepvariant"},
+		Origin: &jobs.JobOrigin{Surface: "person", People: []string{"Bob"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-startedCh
+
+	j2, err := mgr.Submit(jobs.SubmitRequest{
+		Op:     "call/small",
+		Kind:   jobs.KindJob,
+		Params: map[string]any{"input": filepath.Join(t.TempDir(), "s2.bam")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-startedCh
+
+	// Open BOTH per-job SSE (/v1/jobs/{id}/events) and global SSE (/v1/jobs/events) streams concurrently.
+	sseCtx, sseCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer sseCancel()
+
+	perJobReq, _ := http.NewRequestWithContext(sseCtx, http.MethodGet, ts.URL+"/v1/jobs/"+j1.ID()+"/events", nil)
+	perJobReq.Header.Set(auth.APITokenHeader, testDesktopToken)
+	perJobResp, err := client.Do(perJobReq)
+	if err != nil {
+		t.Fatalf("GET /v1/jobs/{id}/events: %v", err)
+	}
+	defer perJobResp.Body.Close()
+	if perJobResp.StatusCode != http.StatusOK || !strings.HasPrefix(perJobResp.Header.Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("unexpected SSE response: status=%d ct=%q", perJobResp.StatusCode, perJobResp.Header.Get("Content-Type"))
+	}
+
+	globalReq, _ := http.NewRequestWithContext(sseCtx, http.MethodGet, ts.URL+"/v1/jobs/events", nil)
+	globalReq.Header.Set(auth.APITokenHeader, testDesktopToken)
+	globalResp, err := client.Do(globalReq)
+	if err != nil {
+		t.Fatalf("GET /v1/jobs/events: %v", err)
+	}
+	defer globalResp.Body.Close()
+	if globalResp.StatusCode != http.StatusOK {
+		t.Fatalf("global SSE status = %d, want 200", globalResp.StatusCode)
+	}
+
+	// Read the first SSE event from both streams so we know both handlers are actively streaming.
+	perJobReader := bufio.NewReader(perJobResp.Body)
+	globalReader := bufio.NewReader(globalResp.Body)
+	if line, err := perJobReader.ReadString('\n'); err != nil || !strings.HasPrefix(line, "id:") {
+		t.Fatalf("expected initial per-job SSE id line, got %q err=%v", line, err)
+	}
+	if line, err := globalReader.ReadString('\n'); err != nil || !strings.HasPrefix(line, "event:") {
+		t.Fatalf("expected initial global SSE replay frame, got %q err=%v", line, err)
+	}
+
+	// #2648 verification: UpdateWorkspace MUST complete immediately while SSE streams are open!
+	newUp, _ := url.Parse("http://127.0.0.1:19999")
+	swapStart := time.Now()
+	if _, err := srv.UpdateWorkspace(newUp, testUpstreamToken, false); err != nil {
+		t.Fatalf("UpdateWorkspace while SSE open: %v", err)
+	}
+	if elapsed := time.Since(swapStart); elapsed > 200*time.Millisecond {
+		t.Fatalf("UpdateWorkspace took %v while SSE open; SSE must NOT hold workspace lock (#2648)", elapsed)
+	}
+
+	// Cancel j1 via POST /v1/jobs/{id}/cancel!
+	cancelResp, cancelBody := doJSON(t, client, http.MethodPost, ts.URL+"/v1/jobs/"+j1.ID()+"/cancel", map[string]any{}, desktopHeaders)
+	if cancelResp.StatusCode != http.StatusAccepted && cancelResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /v1/jobs/{id}/cancel status=%d body=%v", cancelResp.StatusCode, cancelBody)
+	}
+
+	// Per-job SSE stream must emit terminal cancelled event and close automatically!
+	allPerJob, err := io.ReadAll(perJobResp.Body)
+	if err != nil {
+		t.Fatalf("reading per-job SSE to completion: %v", err)
+	}
+	if !strings.Contains(string(allPerJob), `"status":"cancelled"`) {
+		t.Fatalf("per-job SSE missing terminal cancelled status:\n%s", string(allPerJob))
+	}
+
+	// Let j2 finish cleanly.
+	close(releaseCh)
+	if _, err := mgr.Wait(context.Background(), j2.ID(), 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify GET /v1/jobs?detail=1 and GET /v1/jobs/{id}?full=1 return full desktop fields.
+	listResp, listBody := doJSON(t, client, http.MethodGet, ts.URL+"/v1/jobs?detail=1", nil, desktopHeaders)
+	if listResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /v1/jobs?detail=1 status=%d", listResp.StatusCode)
+	}
+	jobList, _ := listBody["jobs"].([]any)
+	if len(jobList) != 2 {
+		t.Fatalf("expected 2 jobs in detail listing, got %d", len(jobList))
+	}
+
+	fullResp, fullBody := doJSON(t, client, http.MethodGet, ts.URL+"/v1/jobs/"+j2.ID()+"?full=1", nil, desktopHeaders)
+	if fullResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /v1/jobs/{id}?full=1 status=%d", fullResp.StatusCode)
+	}
+	if _, hasParams := fullBody["params"]; !hasParams {
+		t.Fatalf("desktop full view missing params: %+v", fullBody)
+	}
+	if _, hasInv := fullBody["invocation"]; !hasInv {
+		t.Fatalf("desktop full view missing invocation: %+v", fullBody)
+	}
+
+	// Verify GET /v1/jobs/{id}/log returns captured output and X-WGSE-Log-Truncated header.
+	logReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/v1/jobs/"+j2.ID()+"/log?tail=50", nil)
+	logReq.Header.Set(auth.APITokenHeader, testDesktopToken)
+	logResp, err := client.Do(logReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logBytes, _ := io.ReadAll(logResp.Body)
+	logResp.Body.Close()
+	if logResp.StatusCode != http.StatusOK || logResp.Header.Get("X-WGSE-Log-Truncated") == "" {
+		t.Fatalf("GET /v1/jobs/{id}/log status=%d hdr=%q", logResp.StatusCode, logResp.Header.Get("X-WGSE-Log-Truncated"))
+	}
+	if !strings.Contains(string(logBytes), "non-json diagnostic line") {
+		t.Fatalf("log missing expected stdout line: %q", string(logBytes))
+	}
+
+	// Verify DELETE /v1/job-history/{id} removes finished j1.
+	delResp, delBody := doJSON(t, client, http.MethodDelete, ts.URL+"/v1/job-history/"+j1.ID(), nil, desktopHeaders)
+	if delResp.StatusCode != http.StatusOK {
+		t.Fatalf("DELETE /v1/job-history/{id} status=%d body=%v", delResp.StatusCode, delBody)
+	}
+	removedList, _ := delBody["removed"].([]any)
+	if len(removedList) != 1 || removedList[0] != j1.ID() {
+		t.Fatalf("unexpected removed list: %v", removedList)
+	}
+
+	sseCancel()
+}
+
+func TestRemoteSessionRedactionAndRevocationDisconnectsNativeSSE(t *testing.T) {
+	startedCh := make(chan string, 4)
+	releaseCh := make(chan struct{})
+	defer close(releaseCh)
+
+	spawner := &serverFakeSpawner{
+		handler: func(spec jobs.WorkerLaunchSpec) jobs.WorkerProcess {
+			return newServerFakeWorker(func(_ jobs.WorkerRequest, stdin io.Reader, stdout io.Writer, termCh <-chan struct{}) int {
+				fmt.Fprintln(stdout, `{"event":"invocation","invocation":{"argv":["wgse","secret"],"shell":"posix","command":"wgse secret"}}`)
+				fmt.Fprintln(stdout, `{"event":"progress","stage":"running","step":"work","message":"busy","fraction":0.5}`)
+				startedCh <- spec.JobID
+				cancelCh := make(chan struct{})
+				go func() {
+					_, _ = io.Copy(io.Discard, stdin)
+					close(cancelCh)
+				}()
+				select {
+				case <-releaseCh:
+					fmt.Fprintln(stdout, `{"event":"result","result":{"status":"ok","exit_code":0}}`)
+					return 0
+				case <-cancelCh:
+					fmt.Fprintln(stdout, `{"event":"result","result":{"status":"cancelled","exit_code":130}}`)
+					return 130
+				case <-termCh:
+					return 137
+				}
+			})
+		},
+	}
+
+	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+		StateDir:    t.TempDir(),
+		MaxJobs:     1,
+		CancelGrace: time.Second,
+		Spawner:     spawner,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close(context.Background())
+
+	crypto := fastTestPasswordCrypto()
+	passHash, err := crypto.Hash("StrongPass123!")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionsFile := filepath.Join(t.TempDir(), "remote-sessions.json")
+	srv, err := New(Config{
+		APIToken:           testDesktopToken,
+		RemotePasswordHash: passHash,
+		SessionsFilePath:   sessionsFile,
+		PasswordCrypto:     &crypto,
+		NativeJobManager:   mgr,
+		SSEKeepalive:       50 * time.Millisecond,
+		SSEWriteTimeout:    2 * time.Second,
+		ExtraHostnames:     []string{"127.0.0.1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	// Start desktop server AND a tagged remote-listener server (just like dual-listener production mode).
+	desktopTS, _ := startDesktopTestServer(t, srv)
+	remoteTS := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv.Handler().ServeHTTP(w, auth.WithRemoteListener(r))
+	}))
+	defer remoteTS.Close()
+
+	// Seed a finished job with sensitive local paths & a running job for SSE.
+	finishedPath := filepath.Join(t.TempDir(), "private_sample.bam")
+	if err := os.WriteFile(finishedPath, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	secretRec := &jobs.JobRecord{
+		Schema:   jobs.RecordSchema,
+		ID:       "20260102-120000-secret",
+		Op:       "call/small",
+		Kind:     jobs.KindJob,
+		Params:   map[string]any{"input": finishedPath, "caller": "deepvariant"},
+		Status:   jobs.StatusSucceeded,
+		Created:  "2026-01-02T12:00:00+00:00",
+		Finished: func() *string { s := "2026-01-02T12:01:00+00:00"; return &s }(),
+		Result: map[string]any{
+			"status":     "ok",
+			"manifest":   "/secret/local/manifest.json",
+			"provenance": map[string]any{"user": "localuser"},
+			"outputs": []any{
+				map[string]any{"path": "/secret/local/out.vcf.gz", "exists": true},
+			},
+		},
+		Invocation: &jobs.JobInvocation{Argv: []string{"wgse"}, Shell: "posix", Command: "wgse --secret"},
+		Origin:     &jobs.JobOrigin{Surface: "person", People: []string{"Private Person"}},
+	}
+	if err := mgr.History().Save(secretRec); err != nil {
+		t.Fatal(err)
+	}
+
+	runningSnap, err := mgr.Submit(jobs.SubmitRequest{
+		Op:     "call/small",
+		Kind:   jobs.KindJob,
+		Params: map[string]any{"input": finishedPath},
+		Origin: &jobs.JobOrigin{Surface: "person", People: []string{"Private Person"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-startedCh
+
+	// Log in on the remote listener to obtain a real wgse_session cookie.
+	remoteClient := remoteTS.Client()
+	loginResp, loginBody := doJSON(t, remoteClient, http.MethodPost, remoteTS.URL+"/api/remote-access/login", map[string]any{
+		"password": "StrongPass123!",
+	}, nil)
+	if loginResp.StatusCode != http.StatusOK {
+		t.Fatalf("remote login status=%d body=%v", loginResp.StatusCode, loginBody)
+	}
+	var sessionCookie string
+	for _, c := range loginResp.Cookies() {
+		if c.Name == auth.RemoteSessionCookie {
+			sessionCookie = c.Name + "=" + c.Value
+		}
+	}
+	if sessionCookie == "" {
+		t.Fatalf("remote login did not return %s cookie", auth.RemoteSessionCookie)
+	}
+	sessionObj, _ := loginBody["session"].(map[string]any)
+	sessionID, _ := sessionObj["id"].(string)
+	if sessionID == "" {
+		t.Fatalf("remote login missing session.id: %v", loginBody)
+	}
+
+	remoteHeaders := map[string]string{"Cookie": sessionCookie}
+
+	// Remote GET /api/next/jobs/{id}?full=1 MUST stay redacted!
+	getResp, getBody := doJSON(t, remoteClient, http.MethodGet, remoteTS.URL+"/api/next/jobs/"+secretRec.ID+"?full=1", nil, remoteHeaders)
+	if getResp.StatusCode != http.StatusOK {
+		t.Fatalf("remote GET job status=%d body=%v", getResp.StatusCode, getBody)
+	}
+	if _, has := getBody["params"]; has {
+		t.Fatalf("remote GET job leaked params: %v", getBody)
+	}
+	if _, has := getBody["invocation"]; has {
+		t.Fatalf("remote GET job leaked invocation: %v", getBody)
+	}
+	if _, has := getBody["inputs"]; has {
+		t.Fatalf("remote GET job leaked inputs: %v", getBody)
+	}
+	if origin, ok := getBody["origin"].(map[string]any); ok {
+		if _, hasPeople := origin["people"]; hasPeople {
+			t.Fatalf("remote GET job leaked origin.people: %v", origin)
+		}
+	}
+	if res, ok := getBody["result"].(map[string]any); ok {
+		if _, hasProv := res["provenance"]; hasProv {
+			t.Fatalf("remote GET job leaked provenance: %v", res)
+		}
+		if _, hasManifest := res["manifest"]; hasManifest {
+			t.Fatalf("remote GET job leaked manifest: %v", res)
+		}
+		if outs, ok := res["outputs"].([]any); ok && len(outs) == 1 {
+			o := outs[0].(map[string]any)
+			if _, hasPath := o["path"]; hasPath {
+				t.Fatalf("remote GET job leaked output path: %v", o)
+			}
+			if o["name"] != "out.vcf.gz" {
+				t.Fatalf("remote GET job expected output basename out.vcf.gz, got %v", o["name"])
+			}
+		}
+	}
+
+	// Remote DELETE /api/next/jobs/{id} and GET /api/next/jobs/{id}/log MUST be rejected with 403.
+	delResp, _ := doJSON(t, remoteClient, http.MethodDelete, remoteTS.URL+"/api/next/jobs/"+runningSnap.ID(), nil, remoteHeaders)
+	if delResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("remote DELETE job status=%d, want 403", delResp.StatusCode)
+	}
+	logResp, _ := doJSON(t, remoteClient, http.MethodGet, remoteTS.URL+"/api/next/jobs/"+runningSnap.ID()+"/log", nil, remoteHeaders)
+	if logResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("remote GET job log status=%d, want 403", logResp.StatusCode)
+	}
+
+	// Open live per-job AND global SSE streams using the remote session cookie.
+	sseReq1, _ := http.NewRequest(http.MethodGet, remoteTS.URL+"/api/next/jobs/"+runningSnap.ID()+"/events", nil)
+	sseReq1.Header.Set("Cookie", sessionCookie)
+	sseResp1, err := remoteClient.Do(sseReq1)
+	if err != nil {
+		t.Fatalf("remote per-job SSE connect: %v", err)
+	}
+	defer sseResp1.Body.Close()
+	if sseResp1.StatusCode != http.StatusOK {
+		t.Fatalf("remote per-job SSE status=%d, want 200", sseResp1.StatusCode)
+	}
+
+	sseReq2, _ := http.NewRequest(http.MethodGet, remoteTS.URL+"/api/next/jobs/events", nil)
+	sseReq2.Header.Set("Cookie", sessionCookie)
+	sseResp2, err := remoteClient.Do(sseReq2)
+	if err != nil {
+		t.Fatalf("remote global SSE connect: %v", err)
+	}
+	defer sseResp2.Body.Close()
+	if sseResp2.StatusCode != http.StatusOK {
+		t.Fatalf("remote global SSE status=%d, want 200", sseResp2.StatusCode)
+	}
+
+	// Read first line from each stream to ensure both are actively registered in SessionStore.TrackStream.
+	r1 := bufio.NewReader(sseResp1.Body)
+	r2 := bufio.NewReader(sseResp2.Body)
+	if _, err := r1.ReadString('\n'); err != nil {
+		t.Fatalf("read initial per-job SSE line: %v", err)
+	}
+	if _, err := r2.ReadString('\n'); err != nil {
+		t.Fatalf("read initial global SSE line: %v", err)
+	}
+
+	// Drain both streams in background and measure disconnect after session revocation.
+	closed1 := make(chan struct{})
+	closed2 := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(io.Discard, r1)
+		close(closed1)
+	}()
+	go func() {
+		_, _ = io.Copy(io.Discard, r2)
+		close(closed2)
+	}()
+
+	// Revoke the remote session from the desktop loopback server!
+	revResp, revBody := doJSON(t, desktopTS.Client(), http.MethodPost, desktopTS.URL+"/api/remote-access/sessions/revoke", map[string]any{
+		"id": sessionID,
+	}, map[string]string{auth.APITokenHeader: testDesktopToken})
+	if revResp.StatusCode != http.StatusOK {
+		t.Fatalf("revoke session status=%d body=%v", revResp.StatusCode, revBody)
+	}
+
+	// BOTH remote SSE streams MUST disconnect immediately while the job is still running!
+	for name, ch := range map[string]chan struct{}{"per-job SSE": closed1, "global SSE": closed2} {
+		select {
+		case <-ch:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("%s did not disconnect after remote session revocation", name)
+		}
+	}
+}

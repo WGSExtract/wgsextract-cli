@@ -12,6 +12,7 @@ from typing import Any
 from wgsextract_cli.core.acmg_regions import REGION_FLAGS, region_name
 from wgsextract_cli.core.acmg_sites import SiteDatabase, contig_key
 from wgsextract_cli.core.chromosomes import strip_chr_prefix
+from wgsextract_cli.core.online_only import reference_read
 
 REGION_INFO = "ACMG_GNOMAD_REGION"
 REGION_HEADER = (
@@ -77,7 +78,11 @@ class RegionNotes:
             if not wanted:
                 continue
             track = {c: (array("I"), array("I")) for c in wanted}
-            with gzip.open(folder / region_name(flag), "rt", encoding="ascii") as bed:
+            bed_path = folder / region_name(flag)
+            with (
+                reference_read(bed_path),
+                gzip.open(bed_path, "rt", encoding="ascii") as bed,
+            ):
                 for line in bed:
                     chrom, lo, hi = line.split()
                     if (intervals := track.get(strip_chr_prefix(chrom))) is None:

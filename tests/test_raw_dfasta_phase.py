@@ -506,3 +506,236 @@ def test_raw_phase_review_regressions(tmp_path: Path):
     dn_n_pat = _read_hfna(tmp_path / "dn_n/dn_kid_paternal.hfna")
     assert dn_n_mat["chr1"][0] == "N" and "chr1_1" not in dn_n_mat
     assert dn_n_pat["chr1"][0] == "N" and "chr1_1" not in dn_n_pat
+
+
+def test_2643_vectorized_phase_lut_and_window_sweep_equivalence(
+    tmp_path: Path,
+) -> None:
+    """#2643: vectorized phasing LUTs, male_x_par spans, and linear window sweeps match scalar semantics."""
+    from wgsextract_cli.core.raw import dfasta_phase
+    from wgsextract_cli.core.raw._dfasta_phase_alleles import (
+        BASE_CLASS_LUT,
+        ContigPhaseStats,
+        HaploidFastaWriter,
+        diploid_phase_tables,
+        phase_single_base_ord,
+        phase_uniparental_site,
+        uniparental_phase_tables,
+    )
+
+    # 1. Exhaustive equivalence across all diploid/IUPAC/lowercase/U/unknown ASCII codes.
+    alphabet = b"ACGTURYSWKMBDHV-NacgturyswkmbdhvnX\x00"
+    for iupac in (True, False):
+        mat_lut, pat_lut, cat_lut = diploid_phase_tables(iupac)
+        for k_b in alphabet:
+            k_cls = int(BASE_CLASS_LUT[k_b])
+            for m_b in b"ACGTURYB-Na\x00":
+                m_cls = int(BASE_CLASS_LUT[m_b])
+                for f_b in b"ACGTURYS-Nt\x00":
+                    f_cls = int(BASE_CLASS_LUT[f_b])
+                    idx = (k_cls << 8) | (m_cls << 4) | f_cls
+                    exp = phase_single_base_ord(k_b, m_b, f_b, iupac_unphased=iupac)
+                    assert int(mat_lut[idx]) == exp[0]
+                    assert int(pat_lut[idx]) == exp[1]
+                    cat = int(cat_lut[idx])
+                    assert (cat == 0) == bool(exp[3])
+                    assert (cat in (1, 2)) == bool(exp[4])
+                    assert (cat == 3) == bool(exp[6])
+                    assert (cat in (4, 5)) == bool(exp[7])
+                    assert (cat in (2, 5)) == bool(exp[8])
+
+    for u_mode in ("iupac", "n"):
+        act_lut, ucat_lut = uniparental_phase_tables(u_mode)
+        for k_b in alphabet:
+            k_cls = int(BASE_CLASS_LUT[k_b])
+            for p_b in b"ACGTURYB-Na\x00":
+                p_cls = int(BASE_CLASS_LUT[p_b])
+                idx = (k_cls << 4) | p_cls
+                exp_u = phase_uniparental_site(
+                    chr(k_b),
+                    None,
+                    chr(p_b) if p_b else None,
+                    None,
+                    unphased_mode=u_mode,
+                )
+                assert int(act_lut[idx]) == ord(exp_u.active_base)
+                ucat = int(ucat_lut[idx])
+                assert (ucat == 0) == bool(exp_u.unread)
+                assert (ucat in (1, 2)) == bool(exp_u.homozygous)
+                assert (ucat in (3, 4)) == bool(exp_u.het_total)
+                assert (ucat in (2, 4)) == bool(exp_u.violations)
+
+    # 2. Multi-window linear sweep across 3 real 262,144 bp windows (530,000 bp):
+    # window 1 has insertions at pos 3 and boundary pos 262,144; window 2 has insertion
+    # at adjacent pos 262,145; window 3 has insertion at pos 524,300; chr2 has empty insertions.
+    win = 262_144
+    total_len = win * 2 + 5_000
+    k_chars = ["A"] * total_len
+    m_chars = ["A"] * total_len
+    f_chars = ["A"] * total_len
+    # Het SNVs spanning window boundaries
+    for pos1 in (2, win - 1, win + 2, total_len - 1):
+        k_chars[pos1 - 1], m_chars[pos1 - 1], f_chars[pos1 - 1] = "R", "A", "G"
+    # Insertions at start, exact window boundary (win & win+1), and window 3
+    for pos1 in (3, win, win + 1, win * 2 + 100):
+        k_chars[pos1 - 1] = "a"
+    m_chars[2] = "a"
+    m_chars[win - 1] = "a"
+    f_chars[win] = "a"
+    f_chars[win * 2 + 99] = "a"
+
+    kid_seq = "".join(k_chars)
+    mom_seq = "".join(m_chars)
+    dad_seq = "".join(f_chars)
+    mom = _write_dfna(
+        tmp_path / "m.dfna",
+        {"chr1": mom_seq, "chr2": "C" * 100},
+        sample="M",
+        insertions=[("chr1", 3, "VV"), ("chr1", win, "VV")],
+        compress=False,
+    )
+    dad = _write_dfna(
+        tmp_path / "f.dfna",
+        {"chr1": dad_seq, "chr2": "C" * 100},
+        sample="F",
+        insertions=[("chr1", win + 1, "VV"), ("chr1", win * 2 + 100, "VV")],
+        compress=False,
+    )
+    kid = _write_dfna(
+        tmp_path / "k.dfna",
+        {"chr1": kid_seq, "chr2": "C" * 100},
+        sample="K",
+        insertions=[
+            ("chr1", 3, "VV"),
+            ("chr1", win, "VV"),
+            ("chr1", win + 1, "VV"),
+            ("chr1", win * 2 + 100, "VV"),
+        ],
+        compress=False,
+    )
+
+    mat_p = tmp_path / "mat_idx.hfna"
+    pat_p = tmp_path / "pat_idx.hfna"
+    res = dfasta_phase.phase_dfasta_trio(
+        kid,
+        mother_path=mom,
+        father_path=dad,
+        maternal_out=mat_p,
+        paternal_out=pat_p,
+        compress=False,
+    )
+    mat_seqs = _read_hfna(mat_p)
+    pat_seqs = _read_hfna(pat_p)
+    assert res.totals.het_phased == 4 and res.totals.ins_phased == 4
+    assert mat_seqs["chr1_3"] == "TT" and mat_seqs[f"chr1_{win}"] == "TT"
+    assert f"chr1_{win + 1}" not in mat_seqs and pat_seqs[f"chr1_{win + 1}"] == "TT"
+    assert pat_seqs[f"chr1_{win * 2 + 100}"] == "TT"
+    assert mat_seqs["chr2"] == "C" * 100 and pat_seqs["chr2"] == "C" * 100
+
+    # Verify unindexed path matches indexed path identically.
+    Path(f"{kid}.fai").unlink()
+    mat_u = tmp_path / "mat_unidx.hfna"
+    pat_u = tmp_path / "pat_unidx.hfna"
+    res_u = dfasta_phase.phase_dfasta_trio(
+        kid,
+        mother_path=mom,
+        father_path=dad,
+        maternal_out=mat_u,
+        paternal_out=pat_u,
+        compress=False,
+    )
+    assert _read_hfna(mat_u) == mat_seqs and _read_hfna(pat_u) == pat_seqs
+    assert res_u.totals.to_dict() == res.totals.to_dict()
+
+    # 3. Direct male_x_par span check across PAR1 (1..3), non-PAR (4..7), PAR2 (8..10).
+    mat_x = tmp_path / "x_mat.hfna"
+    pat_x = tmp_path / "x_pat.hfna"
+    mw = HaploidFastaWriter(mat_x, compress=False)
+    pw = HaploidFastaWriter(pat_x, compress=False)
+    st_x = ContigPhaseStats(contig="chrX", length=10, mode="male_x_par")
+    mw.write_raw(">chrX [LN=10]\n")
+    pw.write_raw(">chrX [LN=10]\n")
+    dfasta_phase._phase_chunk(
+        "chrX",
+        1,
+        b"ARARARARAR",
+        b"AAAAAAAAAA",
+        b"GGGGGGGGGG",
+        k_ins={},
+        m_ins={},
+        f_ins={},
+        mode="male_x_par",
+        x_nonpar=(4, 7),
+        unphased_mode="iupac",
+        has_mom=True,
+        has_dad=True,
+        stats=st_x,
+        mat_writer=mw,
+        pat_writer=pw,
+    )
+    mw.finish_contig()
+    pw.finish_contig()
+    mw.close(publish=True)
+    pw.close(publish=True)
+    # pos 1..3 diploid (A, A/G, A), pos 4..7 maternal_only (R, A, R, A -> pat NNNN), pos 8..10 diploid (A/G, A, A/G)
+    assert _read_hfna(mat_x)["chrX"] == "AAARARAAAA"
+    assert _read_hfna(pat_x)["chrX"] == "AGANNNNGAG"
+    assert st_x.het_phased == 3 and st_x.het_unphased == 2
+
+
+def test_haploid_fasta_writer_non_ascii_str_wrap_state_and_invalid_bytes(
+    tmp_path: Path,
+) -> None:
+    """HaploidFastaWriter wraps non-ASCII str chunks by character and rejects invalid bytes atomically."""
+    from wgsextract_cli.core.raw._dfasta_phase_alleles import HaploidFastaWriter
+
+    out_path = tmp_path / "wrap_check.hfna"
+    writer = HaploidFastaWriter(out_path, compress=False)
+    try:
+        # Invalid bytes on an empty writer must leave output empty and wrap column at 0.
+        with pytest.raises(UnicodeDecodeError):
+            writer.write_sequence_chunk(b"A" * 160 + b"\xff")
+        writer._handle.flush()
+        assert writer._plain_path.read_text(encoding="utf-8") == ""
+
+        writer.write_raw(">chr1\n")
+        writer.write_sequence_chunk(b"A" * 50)
+        writer.write_sequence_chunk("é" * 40)
+        writer.write_sequence_chunk(b"C" * 155)
+        writer.write_sequence_chunk("ü" * 160)
+        writer.write_sequence_chunk("")
+        writer.write_sequence_chunk(b"")
+
+        # Invalid non-ASCII byte buffers mid-line must raise without writing partial output or altering wrap column.
+        for bad in (
+            b"G" * 160 + b"\xff",
+            bytearray(b"G" * 160 + b"\xff"),
+            memoryview(b"G" * 160 + b"\xff"),
+        ):
+            with pytest.raises(UnicodeDecodeError):
+                writer.write_sequence_chunk(bad)
+
+        writer.write_sequence_chunk(memoryview(b"T" * 75))
+        writer.write_sequence_chunk("G" * 3)
+        writer.finish_contig()
+        writer._handle.flush()
+        raw_text = writer._plain_path.read_text(encoding="utf-8")
+    finally:
+        writer.close(publish=False)
+
+    assert raw_text == (
+        ">chr1\n"
+        + ("A" * 50 + "é" * 30)
+        + "\n"
+        + ("é" * 10 + "C" * 70)
+        + "\n"
+        + ("C" * 80)
+        + "\n"
+        + ("C" * 5 + "ü" * 75)
+        + "\n"
+        + ("ü" * 80)
+        + "\n"
+        + ("ü" * 5 + "T" * 75)
+        + "\n"
+        + "GGG\n"
+    )

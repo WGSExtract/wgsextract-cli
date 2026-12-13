@@ -1,8 +1,10 @@
 """Opt-in GATK scattering; process state and assembly can change genotypes."""
 
+import json
 import logging
 import math
 import subprocess
+import sys
 from collections import deque
 from pathlib import Path
 from threading import Event
@@ -22,6 +24,7 @@ from wgsextract_cli.core.utils import WGSExtractError, popen
 from wgsextract_cli.core.vcf_output import publish_called_vcf
 
 Interval = tuple[str, int, int]
+_GATHER_SHARDS = [sys.executable, str(Path(__file__).with_name("_gatk_gather.py"))]
 
 
 def scatter_intervals(
@@ -198,10 +201,19 @@ def call_scattered(
             for future in futures:
                 future.cancel()
             raise
-    file_list = work / "parts.txt"
-    file_list.write_text(
-        "".join(f"{part}\n" for part in parts), encoding="utf-8", newline="\n"
+    # GATK emits any variant overlapping -L; stream only records whose POS
+    # belongs to each shard directly into publication so mid-contig boundary
+    # indels are neither duplicated nor materialized as a second shard copy.
+    gather_plan = work / "gather.json"
+    gather_plan.write_text(
+        json.dumps(
+            [
+                {"part": str(part), "intervals": intervals}
+                for part, intervals in zip(parts, shards, strict=True)
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+        newline="\n",
     )
-    publish_called_vcf(
-        output, stages=(["bcftools", "concat", "-f", str(file_list), "-Ov"],)
-    )
+    publish_called_vcf(output, stages=([*_GATHER_SHARDS, str(gather_plan)],))
