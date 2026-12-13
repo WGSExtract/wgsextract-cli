@@ -13,9 +13,18 @@ import (
 	"strings"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
 
-const photoMaxBodyBytes = 20 << 20 // 20 MiB
+var photoMaxBodyBytes = policy.Default().Limits.PersonPhoto.MaxBytes
+
+func makePhotoTypeSet(items []string) map[string]struct{} {
+	out := make(map[string]struct{}, len(items))
+	for _, item := range items {
+		out[item] = struct{}{}
+	}
+	return out
+}
 
 var (
 	// Strict /api/next/* subset directly backed by shipped Python /v1 routes.
@@ -68,15 +77,7 @@ var (
 		"text/event-stream": {},
 		"text/plain":        {},
 	}
-	allowedProxyPhotoTypes = map[string]struct{}{
-		"image/jpeg": {},
-		"image/png":  {},
-		"image/webp": {},
-		"image/gif":  {},
-		"image/avif": {},
-		"image/heic": {},
-		"image/heif": {},
-	}
+	allowedProxyPhotoTypes = makePhotoTypeSet(policy.Default().Limits.PersonPhoto.AllowedMediaTypes)
 )
 
 func isNextProxyPath(pathname string) bool {

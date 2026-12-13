@@ -10,6 +10,7 @@ import os
 import re
 from collections.abc import Mapping
 from dataclasses import fields, is_dataclass, replace
+from functools import lru_cache
 from importlib import resources
 from pathlib import Path
 from types import MappingProxyType
@@ -1178,3 +1179,9 @@ def load_policy(
         schema_version=1,
     )
     return replace(unresolved_digest, digest=compute_policy_digest(unresolved_digest))
+
+
+@lru_cache(maxsize=1)
+def load_default_policy() -> ResolvedPolicy:
+    """Return the cached canonical default policy snapshot (region='default', locale='en')."""
+    return load_policy(region="default", locale="en", os_locale="en")

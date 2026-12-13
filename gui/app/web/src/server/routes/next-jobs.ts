@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { defaultPolicy } from "../../../../shared/policy.js";
 import { HttpError } from "../errors.js";
 import type { JobServer } from "../job-server.js";
 import { localJobServerURL } from "../local-job-server-url.js";
@@ -13,6 +14,10 @@ import { isRemoteAccessSuppressed } from "./remote-access.js";
 import { savedArtifact } from "./tool-bridge.js";
 import { withCurrentWorkspace } from "./workspace.js";
 
+const policyLimits = defaultPolicy().limits;
+const logPreviewTailLines = String(policyLimits.jobs.log_preview_tail_lines);
+const logPreviewMaxBytes = String(policyLimits.jobs.log_preview_max_bytes);
+const upstreamHeaderTimeoutMs = policyLimits.http.upstream_response_header_timeout_seconds * 1000;
 const snapshotRequests = new WeakMap<JobServer, Promise<void>>();
 export const nextFullLog = /^\/next-job-log\/([A-Za-z0-9-]+)\/([A-Za-z0-9_-]{43})$/;
 
@@ -118,9 +123,9 @@ export async function serveNextJobs(
             if (action === "log" && id) {
                 const ticket = logTicket(id, context.apiToken, address.token);
                 if (download && !tokenMatches(download[2], ticket)) throw new HttpError(404, "Not found");
-                query.set("tail", download ? "0" : "200");
+                query.set("tail", download ? "0" : logPreviewTailLines);
                 if (!download && local) {
-                    query.set("max_bytes", "262144");
+                    query.set("max_bytes", logPreviewMaxBytes);
                     response.setHeader("x-wgse-full-log", `/next-job-log/${id}/${ticket}`);
                 }
             }
@@ -132,7 +137,7 @@ export async function serveNextJobs(
                 headers["x-wgse-job-invocation"] = "1";
             }
             if (result) {
-                const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
+                const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(upstreamHeaderTimeoutMs)]);
                 const read = (suffix: string) => fetch(`${base}${suffix}`, { headers, signal, redirect: "error" });
                 const serve = () => serveNextJobResult(result, response, context, read, signal, local);
                 if (address.concurrentJobEvents) await serve();

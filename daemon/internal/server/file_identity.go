@@ -21,14 +21,34 @@ import (
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
 
-const (
-	// artifactSandboxCSP matches gui/app/web/src/server/artifact-stream.ts for inline HTML/SVG previews.
-	artifactSandboxCSP = "sandbox; default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+var (
+	defaultArtifactPolicy = policy.Default().Limits.Artifacts
 
-	maxInlineArtifactBytes = 16 << 20 // 16 MiB
+	// artifactSandboxCSP matches policy/defaults/limits.json for inline HTML/SVG previews.
+	artifactSandboxCSP = policy.Default().Limits.CSP.ArtifactSandbox
+
+	maxInlineArtifactBytes   = defaultArtifactPolicy.MaxInlineBytes
+	maxArtifactFilenameChars = defaultArtifactPolicy.MaxFilenameChars
 )
+
+func copyStringMap(src map[string]string) map[string]string {
+	out := make(map[string]string, len(src))
+	for k, v := range src {
+		out[k] = v
+	}
+	return out
+}
+
+func makeLowerExtSet(exts []string) map[string]struct{} {
+	out := make(map[string]struct{}, len(exts))
+	for _, ext := range exts {
+		out[strings.ToLower(ext)] = struct{}{}
+	}
+	return out
+}
 
 var (
 	errPathOutsideRoots = errors.New("path is outside allowed roots")
@@ -37,28 +57,10 @@ var (
 	errFileBusy         = errors.New("file is busy")
 	errFileOnlineOnly   = errors.New("file is online-only")
 
-	winDriveAbsRe      = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
-	inlineExtRe        = regexp.MustCompile(`(?i)\.[a-z0-9]+$`)
-	systemOpenableRe   = regexp.MustCompile(`(?i)\.(?:bam|cram|vcf|bed|gz|zip|parquet)$`)
-	inlineContentTypes = map[string]string{
-		".html": "text/html; charset=utf-8",
-		".htm":  "text/html; charset=utf-8",
-		".svg":  "image/svg+xml",
-		".png":  "image/png",
-		".jpg":  "image/jpeg",
-		".jpeg": "image/jpeg",
-		".gif":  "image/gif",
-		".webp": "image/webp",
-		".pdf":  "application/pdf",
-		".txt":  "text/plain; charset=utf-8",
-		".log":  "text/plain; charset=utf-8",
-		".json": "text/plain; charset=utf-8",
-		".tsv":  "text/plain; charset=utf-8",
-		".csv":  "text/plain; charset=utf-8",
-		".vcf":  "text/plain; charset=utf-8",
-		".bed":  "text/plain; charset=utf-8",
-		".md":   "text/plain; charset=utf-8",
-	}
+	winDriveAbsRe           = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
+	inlineExtRe             = regexp.MustCompile(`(?i)\.[a-z0-9]+$`)
+	systemOpenableExtraExts = makeLowerExtSet(defaultArtifactPolicy.SystemOpenableExtraExtensions)
+	inlineContentTypes      = copyStringMap(defaultArtifactPolicy.InlineContentTypes)
 )
 
 // FileIdentity captures kernel stat metadata to detect concurrent file replacement or edits.
@@ -554,7 +556,15 @@ func inlineArtifactType(name string, size int64) string {
 }
 
 func systemOpenableArtifact(name string) bool {
-	return inlineArtifactType(name, 0) != "" || systemOpenableRe.MatchString(name)
+	if inlineArtifactType(name, 0) != "" {
+		return true
+	}
+	ext := strings.ToLower(inlineExtRe.FindString(name))
+	if ext == "" {
+		return false
+	}
+	_, ok := systemOpenableExtraExts[ext]
+	return ok
 }
 
 func artifactFilename(name string) string {
@@ -568,8 +578,8 @@ func artifactFilename(name string) string {
 		}
 	}
 	runes := []rune(b.String())
-	if len(runes) > 150 {
-		runes = runes[len(runes)-150:]
+	if len(runes) > maxArtifactFilenameChars {
+		runes = runes[len(runes)-maxArtifactFilenameChars:]
 	}
 	return string(runes)
 }

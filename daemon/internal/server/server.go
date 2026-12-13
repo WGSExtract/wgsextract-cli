@@ -17,12 +17,14 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/opener"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
 
-const (
-	defaultMaxJSONBodyBytes              = 1 << 20 // 1 MiB
-	defaultLoginBodyReadTimeout          = 5 * time.Second
-	defaultUpstreamResponseHeaderTimeout = 15 * time.Second
+var (
+	defaultServerPolicy                  = policy.Default()
+	defaultMaxJSONBodyBytes              = defaultServerPolicy.Limits.HTTP.MaxBodyBytes
+	defaultLoginBodyReadTimeout          = time.Duration(defaultServerPolicy.Limits.HTTP.LoginBodyReadTimeoutSeconds) * time.Second
+	defaultUpstreamResponseHeaderTimeout = time.Duration(defaultServerPolicy.Limits.HTTP.UpstreamResponseHeaderTimeoutSeconds) * time.Second
 )
 
 // Config configures the Phase 1 wgsextractd HTTP bridge server.

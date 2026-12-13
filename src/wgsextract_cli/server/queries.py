@@ -26,6 +26,7 @@ from wgsextract_cli.core.results import MANIFEST_SUFFIX
 from wgsextract_cli.core.results import SCHEMA_ID as RESULT_SCHEMA
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_table import COLUMN_NAMES, COLUMNS, INTEGER, REAL
+from wgsextract_cli.policy import load_default_policy
 
 from .lookup_inputs import (
     CONFIDENCE_RANK,
@@ -44,12 +45,14 @@ _TRUE = ("1", "true", "yes")
 _FALSE = ("0", "false", "no")
 _SIGNIFICANCE_SPLIT = re.compile(r"[/|,]")
 _ACMG_COLUMNS = tuple(name for name in COLUMN_NAMES if name.startswith("acmg_"))
-MAX_JSON_BYTES = 16 * 1024 * 1024
-MAX_SCAN_ROWS = 1_000_000
-MAX_SCAN_SECONDS = 10.0
-MAX_SQL_STEPS = 20_000_000
+_QUERY_LIMITS = load_default_policy().limits.queries
+DEFAULT_ROWS = _QUERY_LIMITS.default_rows
+MAX_JSON_BYTES = _QUERY_LIMITS.max_json_bytes
+MAX_SCAN_ROWS = _QUERY_LIMITS.max_scan_rows
+MAX_SCAN_SECONDS = float(_QUERY_LIMITS.max_scan_seconds)
+MAX_SQL_STEPS = _QUERY_LIMITS.max_sql_steps
 _SQL_PROGRESS_INTERVAL = 1000
-_MAX_TSV_LINE = 1024 * 1024
+_MAX_TSV_LINE = _QUERY_LIMITS.max_tsv_line_bytes
 InputT = TypeVar("InputT", bound=LookupInputs)
 
 
@@ -291,7 +294,7 @@ def query_variants(guard: PathGuard, arguments: VariantInputs) -> VariantPage:
     region = _region(arguments.region) if arguments.region else None
     clinvar = (arguments.clinvar or "").lower()
     least = CONFIDENCE_RANK.get(arguments.min_confidence or "", -1)
-    limit = arguments.limit or 50
+    limit = arguments.limit or DEFAULT_ROWS
     cursor = arguments.cursor or "0"
     # ASCII digits only (str.isdigit accepts "²"), within SQLite's integers.
     if not re.fullmatch(r"[0-9]{1,19}", cursor) or int(cursor) > _FAR:

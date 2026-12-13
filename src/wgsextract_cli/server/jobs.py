@@ -31,6 +31,7 @@ from wgsextract_cli.api._specs._server_bam import REMOVE
 from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.workspace_activity import WorkspaceLease, hold_workspace
+from wgsextract_cli.policy import load_default_policy
 
 from . import job_paths
 from .conversion_jobs import ConversionJobs
@@ -103,7 +104,7 @@ _SINGLE_BATCH_ANALYSES = frozenset(
     {"ancestry/admixture", "info/coverage-sample", "info"}
 )
 
-MAX_FINISHED_JOBS = 128
+MAX_FINISHED_JOBS = load_default_policy().limits.jobs.max_finished_jobs
 
 # How long a cancelled worker may take to stop its tools and write its
 # manifest before it is killed.

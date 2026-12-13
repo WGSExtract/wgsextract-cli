@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
 
 func TestPlatformCommandsAndValidation(t *testing.T) {
@@ -166,5 +168,12 @@ func TestResultPathsRelativeBaseDirAndWindowsUNCRejection(t *testing.T) {
 		if _, err := RevealCommand(badWin, "windows"); !errors.Is(err, ErrInvalidPath) {
 			t.Fatalf("RevealCommand should reject %q on windows, got %v", badWin, err)
 		}
+	}
+}
+
+func TestMaxRememberedPathsMatchesCentralPolicy(t *testing.T) {
+	want := policy.Default().Limits.Library.MaxRememberedPaths
+	if maxRememberedPaths != want {
+		t.Fatalf("maxRememberedPaths = %d, want %d", maxRememberedPaths, want)
 	}
 }

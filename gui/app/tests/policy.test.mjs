@@ -9,11 +9,28 @@ import { pathToFileURL } from "node:url";
 import {
   BUNDLED_POLICY_SOURCES,
   canonicalPolicyJson,
+  defaultPolicy,
   detectPolicyRegion,
   normalizePolicyLocale,
+  resolveDefaultPolicy,
   resolveDefaultPolicyWithDigest,
   resolvePolicy,
 } from "../dist/shared/policy.js";
+import { inlineType, systemOpenable } from "../dist/shared/artifact-type.js";
+import { maxClassicRecentActions, maxClassicSessionEntries } from "../dist/shared/job-history.js";
+import { artifactFilename, artifactPolicy } from "../dist/web/src/server/artifact-stream.js";
+import { MAX_REMOTE_PASSWORD_LENGTH, MIN_REMOTE_PASSWORD_LENGTH } from "../dist/web/src/server/remote-access-config.js";
+import {
+  isRemoteSessionAllowedRoute,
+  REMOTE_SESSION_COOKIE,
+  SESSION_LIFETIME_SECONDS,
+} from "../dist/web/src/server/remote-access.js";
+import {
+  allowedPhotoMediaTypes,
+  apiTokenHeader,
+  contentSecurityPolicy,
+  remoteAccessSuppressedError,
+} from "../dist/web/src/server/request-guard.js";
 
 test("bundled desktop policy resolves offline from staged Tauri resources outside the checkout", async (t) => {
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), "wgse-tauri-policy-"));
@@ -122,4 +139,77 @@ test("strict runtime validation enforces schema and sparse floor canonicalizatio
   const missingText = clone();
   delete missingText.locales.en.strings["clinical.health_gate_body"];
   assert.throws(() => resolvePolicy(missingText, { policyRegion: "default", locale: "en" }));
+});
+
+test("Slice 1 GUI modules read limits and privacy-redaction rules from central policy", async () => {
+  const first = defaultPolicy();
+  const second = defaultPolicy();
+  assert.equal(first, second);
+  assert.equal(
+    canonicalPolicyJson(first),
+    canonicalPolicyJson(resolveDefaultPolicy({ osLocale: "en", policyRegion: "default", locale: "en" })),
+  );
+
+  const { limits, privacy_redaction: privacy, resolved_texts: texts } = first;
+  assert.equal(MIN_REMOTE_PASSWORD_LENGTH, limits.auth.min_remote_password_length);
+  assert.equal(MAX_REMOTE_PASSWORD_LENGTH, limits.auth.max_remote_password_length);
+  assert.equal(REMOTE_SESSION_COOKIE, limits.auth.remote_session_cookie);
+  assert.equal(SESSION_LIFETIME_SECONDS, limits.auth.session_lifetime_seconds);
+  assert.equal(apiTokenHeader, limits.auth.api_token_header.toLowerCase());
+  assert.equal(contentSecurityPolicy, limits.csp.app);
+  assert.equal(artifactPolicy, limits.csp.artifact_sandbox);
+  assert.deepEqual([...allowedPhotoMediaTypes].sort(), [...limits.person_photo.allowed_media_types].sort());
+  assert.equal(maxClassicRecentActions, limits.jobs.classic_max_recent_actions);
+  assert.equal(maxClassicSessionEntries, limits.jobs.classic_max_session_entries);
+
+  assert.equal(
+    artifactFilename("a".repeat(limits.artifacts.max_filename_chars + 25)).length,
+    limits.artifacts.max_filename_chars,
+  );
+  assert.equal(inlineType("report.html", limits.artifacts.max_inline_bytes), "text/html; charset=utf-8");
+  assert.equal(inlineType("report.html", limits.artifacts.max_inline_bytes + 1), undefined);
+  for (const ext of limits.artifacts.system_openable_extra_extensions) {
+    assert.equal(systemOpenable(`sample${ext}`), true);
+  }
+
+  for (const exact of privacy.remote_session.allowed_get_exact) {
+    assert.equal(isRemoteSessionAllowedRoute("GET", exact), true);
+  }
+  for (const exact of privacy.remote_session.allowed_post_exact) {
+    assert.equal(isRemoteSessionAllowedRoute("POST", exact), true);
+  }
+  assert.equal(isRemoteSessionAllowedRoute("DELETE", "/api/next/jobs/job-1"), false);
+  const suppressed = remoteAccessSuppressedError();
+  assert.equal(suppressed.code, privacy.remote_session.suppressed_code);
+  assert.equal(suppressed.message, texts[privacy.remote_session.suppressed_text_key]);
+
+  const migratedTsModules = [
+    "shared/artifact-type.ts",
+    "shared/job-history.ts",
+    "web/src/server/artifact-stream.ts",
+    "web/src/server/main.ts",
+    "web/src/server/remote-access-config.ts",
+    "web/src/server/remote-access.ts",
+    "web/src/server/remote-viewer.ts",
+    "web/src/server/request-guard.ts",
+    "web/src/server/result-card.ts",
+    "web/src/server/result-paths.ts",
+    "web/src/server/setup-problem-report.ts",
+    "web/src/server/viewer-files.ts",
+    "web/src/server/viewer-genes.ts",
+    "web/src/server/viewer-tabix-metadata.ts",
+    "web/src/server/viewer-track-metadata.ts",
+    "web/src/server/routes/job-rerun.ts",
+    "web/src/server/routes/job-server.ts",
+    "web/src/server/routes/next-files.ts",
+    "web/src/server/routes/next-job-results.ts",
+    "web/src/server/routes/next-jobs.ts",
+    "web/src/server/routes/next-problem-report.ts",
+    "web/src/server/routes/next-settings.ts",
+    "web/src/server/routes/tool-bridge.ts",
+  ];
+  for (const rel of migratedTsModules) {
+    const source = await readFile(path.resolve(rel), "utf8");
+    assert.match(source, /import\s*\{[^}]*\bdefaultPolicy\b[^}]*\}\s*from\s*"[^"]*policy\.js"/, `${rel} must import defaultPolicy`);
+  }
 });

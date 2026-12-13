@@ -7,6 +7,8 @@ import re
 from email.message import Message
 from typing import TYPE_CHECKING
 
+from wgsextract_cli.policy import load_default_policy
+
 from .listener import check_headers, check_singletons
 from .operations import RequestError
 
@@ -14,10 +16,11 @@ if TYPE_CHECKING:
     from .http_api import Handler
     from .http_limits import LimitedHandler
 
-MAX_BODY_BYTES = 1 << 20
-BODY_TIMEOUT_SECONDS = 10.0
-ERROR_DRAIN_MAX_BYTES = 64 * 1024
-ERROR_DRAIN_TIMEOUT_SECONDS = 1.0
+_HTTP_LIMITS = load_default_policy().limits.http
+MAX_BODY_BYTES = _HTTP_LIMITS.max_body_bytes
+BODY_TIMEOUT_SECONDS = float(_HTTP_LIMITS.body_timeout_seconds)
+ERROR_DRAIN_MAX_BYTES = _HTTP_LIMITS.error_drain_max_bytes
+ERROR_DRAIN_TIMEOUT_SECONDS = float(_HTTP_LIMITS.error_drain_timeout_seconds)
 
 
 def check_http_singletons(headers: Message[str, str]) -> None:

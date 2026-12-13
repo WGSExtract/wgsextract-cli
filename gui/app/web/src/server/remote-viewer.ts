@@ -4,12 +4,16 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { localViewerLocus, ViewerFileError, type LibraryViewerSession } from "../../../shared/genome-viewer.js";
+import { defaultPolicy } from "../../../shared/policy.js";
 import { HttpError } from "./errors.js";
 import { RemoteViewerConnection } from "./remote-viewer-connection.js";
 import { tokenMatches } from "./token-comparison.js";
 import { byteRange, requireViewerLoopback, viewerTokenHeader } from "./viewer-files.js";
 
-const UPSTREAM_RANGE_BYTES = 64 * 1024 * 1024; // CLI viewer-file GET limit.
+const viewerLimits = defaultPolicy().limits.viewer;
+const UPSTREAM_RANGE_BYTES = viewerLimits.max_closed_range_bytes; // CLI viewer-file GET limit.
+const REMOTE_HEAD_TIMEOUT_MS = viewerLimits.remote_head_timeout_seconds * 1000;
+const REMOTE_MAX_GRANTS = viewerLimits.remote_max_grants;
 
 interface Grant {
     connectionID: string;
@@ -94,7 +98,7 @@ export class RemoteViewer {
             await this.connection.require(id);
             const response = await fetch(remoteURL(address.url, file), {
                 method: "HEAD", headers: { authorization: `Bearer ${address.token}`, range: "bytes=0-0" },
-                redirect: "error", signal: AbortSignal.any([cancelled, AbortSignal.timeout(30_000)]),
+                redirect: "error", signal: AbortSignal.any([cancelled, AbortSignal.timeout(REMOTE_HEAD_TIMEOUT_MS)]),
             }).catch(() => { throw new HttpError(502, "remoteUnavailable"); });
             const match = /^(?:bytes 0-0\/|bytes \*\/)(\d+)$/.exec(response.headers.get("content-range") ?? "");
             const size = Number(match?.[1]);
@@ -109,7 +113,7 @@ export class RemoteViewer {
         await this.connection.require(id);
         cancelled.throwIfAborted();
         this.expire();
-        while (this.grants.size >= 8) {
+        while (this.grants.size >= REMOTE_MAX_GRANTS) {
             const oldest = this.grants.keys().next().value;
             if (oldest) this.revoke(oldest);
         }

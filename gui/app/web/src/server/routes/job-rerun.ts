@@ -1,15 +1,19 @@
 import { randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
 import type { NetworkMode } from "../../../../shared/network-settings.js";
+import { defaultPolicy } from "../../../../shared/policy.js";
 import { HttpError } from "../errors.js";
 import { json } from "../http.js";
 import { openJobServerResponse, type JobServerAddress } from "../job-server-client.js";
 import { withCurrentNetworkMode } from "../network-settings.js";
 
+const rerunLimits = defaultPolicy().limits.jobs;
 export const jobRerunRoute = /^\/v1\/jobs\/[A-Za-z0-9-]+\/rerun$/;
 type Approval = { path: string; plan: string; mode: NetworkMode; expires: number; review: boolean };
 const approvals = new WeakMap<JobServerAddress, Map<string, Approval>>();
-const approvalLifetimeMs = 5 * 60_000;
+const approvalLifetimeMs = rerunLimits.rerun_approval_lifetime_seconds * 1000;
+const maxRerunApprovals = rerunLimits.max_rerun_approvals;
+const maxRerunPlanBytes = rerunLimits.max_rerun_plan_bytes;
 
 export async function guardedRerun(
     address: JobServerAddress, path: string, input: Record<string, unknown>, response: ServerResponse, signal: AbortSignal,
@@ -63,7 +67,7 @@ export async function guardedRerun(
             return dispatch(`${path}?${query}`);
         }
         const ticket = randomUUID();
-        if (pending.size >= 64) {
+        if (pending.size >= maxRerunApprovals) {
             const oldest = pending.keys().next().value;
             if (oldest) pending.delete(oldest);
         }
@@ -101,7 +105,7 @@ async function readPlan(address: JobServerAddress, path: string, signal: AbortSi
         const chunks: Buffer[] = [];
         let length = 0;
         for await (const chunk of upstream) {
-            if (!Buffer.isBuffer(chunk) || (length += chunk.length) > 256_000) throw badPlan();
+            if (!Buffer.isBuffer(chunk) || (length += chunk.length) > maxRerunPlanBytes) throw badPlan();
             chunks.push(chunk);
         }
         const plan: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));

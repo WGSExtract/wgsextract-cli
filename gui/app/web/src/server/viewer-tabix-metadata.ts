@@ -1,7 +1,8 @@
 import { open } from "node:fs/promises";
 import { gunzipSync } from "node:zlib";
+import { defaultPolicy } from "../../../shared/policy.js";
 
-const limit = 32 * 1024 * 1024;
+const limit = defaultPolicy().limits.viewer.max_fallback_bytes;
 
 export type TabixPreset = "bed" | "vcf" | "rsid-tab";
 

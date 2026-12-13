@@ -3,6 +3,7 @@ import { statfs } from "node:fs/promises";
 import { hostname } from "node:os";
 import path from "node:path";
 import { displayWorkspacePath, type WorkspaceRoots } from "../../../../shared/workspace-paths.js";
+import { defaultPolicy } from "../../../../shared/policy.js";
 import { readAllowRemovals } from "../allow-removals.js";
 import { loadBundleState } from "../bundle-state.js";
 import { bootstrapConfigFiles } from "../config-bootstrap.js";
@@ -29,15 +30,16 @@ import { nextToolInventory } from "./next-setup.js";
 import { isRemoteAccessSuppressed } from "./remote-access.js";
 import { withCurrentWorkspace } from "./workspace.js";
 
+const policySnapshot = defaultPolicy();
 const retentionSettings = [
-    { id: "server_job_history_min_jobs", value: 100 },
-    { id: "server_job_history_max_bytes", value: 64 * 1024 ** 2 },
+    { id: "server_job_history_min_jobs", value: policySnapshot.limits.jobs.history_min_jobs },
+    { id: "server_job_history_max_bytes", value: policySnapshot.limits.jobs.history_max_bytes },
 ] as const;
 const storageSettings = [
     { id: "working_copies", value: "auto" },
     { id: "working_copy_dir", value: "", kind: "path" },
-    { id: "working_copy_max_size", value: 250 },
-    { id: "working_copy_idle_hours", value: 24 },
+    { id: "working_copy_max_size", value: policySnapshot.limits.storage.working_copy_max_size_gib },
+    { id: "working_copy_idle_hours", value: policySnapshot.limits.storage.working_copy_idle_hours },
 ] as const;
 const serverSettings = [
     { id: "allow_removals", value: false, kind: "toggle" },
@@ -298,7 +300,7 @@ export function nextSettingsRoutes(
                     ui: "next" as const,
                     network: {
                         consent: "deferred" as const,
-                        mode: "off" as const,
+                        mode: policySnapshot.privacy_redaction.remote_session.redacted_settings_network_mode,
                         detectedCost: "unknown" as const,
                         allowUpdateChecks: false,
                     },

@@ -27,6 +27,7 @@ from wgsextract_cli.core.mygenomes.catalog import (
 from wgsextract_cli.core.paths import is_cloud_offline, retry_windows_file_in_use
 from wgsextract_cli.core.sample_workspace import WORKSPACE_FILE
 from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.policy import load_default_policy
 
 from .library import _linked, file_stamp
 from .library_browse import (
@@ -46,7 +47,7 @@ if sys.version_info >= (3, 11):
 else:
     import tomli as tomllib
 
-_MAX_CONFIG_BYTES = 1 << 20
+_MAX_CONFIG_BYTES = load_default_policy().limits.library.max_catalog_bytes
 
 
 @dataclass(frozen=True)

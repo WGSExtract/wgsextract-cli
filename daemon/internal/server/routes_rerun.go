@@ -15,12 +15,14 @@ import (
 	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
 
-const (
-	rerunApprovalLifetime = 5 * time.Minute
-	maxRerunApprovals     = 64
-	maxRerunPlanBytes     = 256_000
+var (
+	defaultRerunLimits    = policy.Default().Limits.Jobs
+	rerunApprovalLifetime = time.Duration(defaultRerunLimits.RerunApprovalLifetimeSeconds) * time.Second
+	maxRerunApprovals     = defaultRerunLimits.MaxRerunApprovals
+	maxRerunPlanBytes     = defaultRerunLimits.MaxRerunPlanBytes
 )
 
 var (
@@ -410,7 +412,7 @@ func (s *Server) readUpstreamRerunPlan(ctx context.Context, ws workspaceSnapshot
 	defer resp.Body.Close()
 
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxRerunPlanBytes+1))
-	if err != nil || len(data) > maxRerunPlanBytes {
+	if err != nil || int64(len(data)) > maxRerunPlanBytes {
 		return rerunPlan{}, badPlan
 	}
 

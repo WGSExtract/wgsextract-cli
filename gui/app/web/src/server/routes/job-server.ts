@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { pipeline } from "node:stream/promises";
+import { defaultPolicy } from "../../../../shared/policy.js";
 import { HttpError } from "../errors.js";
 import { json, readJSONBody } from "../http.js";
 import { withJobSubmission } from "../job-admission-gate.js";
@@ -27,7 +28,7 @@ const libraryFilesVisibility = "/v1/library/files/visibility";
 const libraryFilesOrigin = "/v1/library/files/origin";
 const librarySuggest = "/v1/library/suggest";
 const libraryDeepScan = /^\/v1\/library\/scan\/[a-f0-9]{32}$/;
-const photoMaxBodyBytes = 20 * 1024 * 1024;
+const photoMaxBodyBytes = defaultPolicy().limits.person_photo.max_bytes;
 const reads = new Set([
     "/v1/ops", "/v1/system", "/v1/library", "/v1/disks", "/v1/browse", "/v1/jobs", "/v1/manifest", "/v1/job-history",
     workingCopies,

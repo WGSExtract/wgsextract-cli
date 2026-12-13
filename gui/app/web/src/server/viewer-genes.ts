@@ -1,12 +1,14 @@
 import { open } from "node:fs/promises";
 import path from "node:path";
 import { isViewerGeneSymbol, type ViewerGene, type ViewerGenes } from "../../../shared/viewer-genes.js";
+import { defaultPolicy } from "../../../shared/policy.js";
 import { isOnlineOnlyPath, type ViewerOnlineOnlyOptions } from "./cloud-offline.js";
 import { guardedViewerPath, isMissingViewerPath } from "./viewer-files.js";
 import { viewerContigAliases, viewerReferenceMetadata } from "./viewer-reference-metadata.js";
 
-const maxTableBytes = 8 * 1024 * 1024;
-const maxGenes = 100_000;
+const viewerLimits = defaultPolicy().limits.viewer;
+const maxTableBytes = viewerLimits.max_gene_table_bytes;
+const maxGenes = viewerLimits.max_genes;
 
 /** Installed gene-map tables are read once, bounded, never downloaded or searched on each keystroke. */
 export async function installedViewerGenes(

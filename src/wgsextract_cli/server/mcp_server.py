@@ -22,6 +22,7 @@ from dataclasses import replace
 from typing import Any, BinaryIO, TextIO
 
 from wgsextract_cli import __version__
+from wgsextract_cli.policy import load_default_policy
 
 from .http_api import INTERNAL_ERROR, MAX_WAIT_SECONDS
 from .http_request import MAX_BODY_BYTES
@@ -47,7 +48,7 @@ METHOD_NOT_FOUND = -32601
 INVALID_PARAMS = -32602
 INTERNAL_ERROR_CODE = -32603
 SERVER_BUSY = -32000
-MAX_TOOL_THREADS = 16
+MAX_TOOL_THREADS = load_default_policy().limits.mcp.max_concurrent_calls
 
 INSTRUCTIONS = (
     "WGS Extract analyses a person's whole-genome BAM/CRAM/VCF on this "

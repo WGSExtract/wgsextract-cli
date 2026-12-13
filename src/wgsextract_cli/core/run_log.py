@@ -21,15 +21,17 @@ from uuid import uuid4
 from wgsextract_cli import __version__
 from wgsextract_cli.core import execution_context
 from wgsextract_cli.core.results import redact_argv
+from wgsextract_cli.policy import load_default_policy
 
+_STORAGE_LIMITS = load_default_policy().limits.storage
 # A log_dir keeps the newest runs' logs; only names it generated are ever removed.
-LOG_DIR_KEPT_RUNS = 100
+LOG_DIR_KEPT_RUNS = _STORAGE_LIMITS.run_log_kept_runs
 # Commands that never get a log_dir log (an explicit --log-file still writes).
 UNLOGGED_COMMANDS = frozenset({"ref needs"})
 _GENERATED_LOG_NAME = re.compile(r"run-\d{8}T\d{6}-[0-9a-f]{32}\.log")
 # A run whose provenance still says "running" counts as going on while its log changed this recently;
 # after that it counts as a run that was killed before it could finish.
-_RUNNING_LOG_IDLE_SECONDS = 7 * 24 * 60 * 60
+_RUNNING_LOG_IDLE_SECONDS = _STORAGE_LIMITS.running_log_idle_seconds
 
 _active: "RunLog | None" = None
 

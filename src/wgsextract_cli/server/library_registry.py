@@ -25,6 +25,7 @@ from wgsextract_cli.core.paths import (
 from wgsextract_cli.core.ref_library.assets import reference_genomes_dir
 from wgsextract_cli.core.ref_library.resolver import library_roots
 from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.policy import load_default_policy
 
 from .library import (
     _RACY_MTIME_NS,
@@ -102,8 +103,9 @@ from .transport import (
     LibraryRevision,
 )
 
-MAX_RECORDS = 2_000
-_PREVIEW_REGISTRY_LIMIT = 4 << 20
+_LIBRARY_LIMITS = load_default_policy().limits.library
+MAX_RECORDS = _LIBRARY_LIMITS.max_registry_records
+_PREVIEW_REGISTRY_LIMIT = _LIBRARY_LIMITS.max_registry_bytes
 _MAX_RACY_DIR_NAMES = 2_048
 
 

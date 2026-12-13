@@ -12,12 +12,17 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO
 
+from wgsextract_cli.policy import load_default_policy
+
 from .operations import PathGuard, RequestError
 from .viewer_files import byte_range, open_viewer_file
 
 if TYPE_CHECKING:
     from .http_api import Handler
 
+DEFAULT_LOG_PREVIEW_TAIL_LINES = (
+    load_default_policy().limits.jobs.log_preview_tail_lines
+)
 _BLOCK_BYTES = 64 * 1024
 _NEWLINES = re.compile(rb"\r\n?|\n")
 
@@ -165,7 +170,11 @@ def job_log_openapi(job_id: dict[str, Any], errors: dict[str, Any]) -> dict[str,
                 "name": "tail",
                 "in": "query",
                 "description": "Number of lines to return; 0 returns the full log.",
-                "schema": {"type": "integer", "minimum": 0, "default": 200},
+                "schema": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "default": DEFAULT_LOG_PREVIEW_TAIL_LINES,
+                },
             },
             {
                 "name": "max_bytes",

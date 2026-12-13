@@ -11,6 +11,8 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import BinaryIO
 
+from wgsextract_cli.policy import load_default_policy
+
 from .operations import PathGuard, RequestError
 
 if sys.platform == "win32":
@@ -18,8 +20,9 @@ if sys.platform == "win32":
 
     from .operations import is_network_path
 
-MAX_FALLBACK_BYTES = 32 * 1024 * 1024
-MAX_CLOSED_RANGE_BYTES = 64 * 1024 * 1024
+_VIEWER_LIMITS = load_default_policy().limits.viewer
+MAX_FALLBACK_BYTES = _VIEWER_LIMITS.max_fallback_bytes
+MAX_CLOSED_RANGE_BYTES = _VIEWER_LIMITS.max_closed_range_bytes
 CHUNK_BYTES = 64 * 1024
 
 

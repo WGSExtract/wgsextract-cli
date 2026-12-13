@@ -24,6 +24,7 @@ from wgsextract_cli.core.settings_schema import (
     DEFAULT_JOB_HISTORY_MAX_BYTES,
     DEFAULT_JOB_HISTORY_MIN_JOBS,
 )
+from wgsextract_cli.policy import load_default_policy
 
 from .coverage_results import Source, coverage_receipt, current_digest
 from .download_jobs import is_download
@@ -72,9 +73,10 @@ _SCHEMA_VERSION = 3
 _RACY_CTIME_NS = 100_000_000
 _NEWEST = "finished DESC, record_mtime DESC, id DESC"
 _OLDEST = "finished, record_mtime, id"
+_JOB_LIMITS = load_default_policy().limits.jobs
 _JOB_ID = re.compile(r"[A-Za-z0-9-]+")
-MAX_JOB_ID_LENGTH = 128
-MAX_HISTORY_REMOVE_IDS = 10_000
+MAX_JOB_ID_LENGTH = _JOB_LIMITS.max_job_id_length
+MAX_HISTORY_REMOVE_IDS = _JOB_LIMITS.max_history_remove_ids
 REMOVE_BUSY_TIMEOUT_SECONDS = 10.0
 
 

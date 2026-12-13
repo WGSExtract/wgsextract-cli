@@ -20,6 +20,7 @@ from typing import Any
 from urllib.parse import SplitResult, parse_qs, urlsplit
 
 from wgsextract_cli import __version__
+from wgsextract_cli.policy import load_default_policy
 
 from . import job_api, job_batch, preflight, public_downloads, working_copies
 from .http_limits import LimitedHandler, LimitedHTTPServer
@@ -62,7 +63,7 @@ from .queries import QUERIES
 from .transport import Health, Index, Operations
 from .transport import Job as JobView
 
-SSE_KEEPALIVE_SECONDS = 15.0
+SSE_KEEPALIVE_SECONDS = float(load_default_policy().limits.jobs.sse_keepalive_seconds)
 INTERNAL_ERROR = "Internal server error."
 
 

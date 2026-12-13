@@ -1,6 +1,7 @@
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import { resultDocumentPaths, type ResultDocument } from "../../../shared/result-document.js";
+import { defaultPolicy } from "../../../shared/policy.js";
 import { errnoCode, errorMessage, HttpError } from "./errors.js";
 import { launchExternalProcess, systemOpener, type LaunchExternalProcess } from "./system-browser.js";
 
@@ -12,7 +13,7 @@ export interface OpenerCommand {
     windowsVerbatimArguments?: boolean;
 }
 
-const maxRememberedPaths = 1000;
+const maxRememberedPaths = defaultPolicy().limits.library.max_remembered_paths;
 
 /**
  * Paths listed by result documents this server read. Only these can be opened or revealed

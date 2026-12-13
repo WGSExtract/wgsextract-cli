@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO
 
 from wgsextract_cli.core.person_photo import (
-    ALLOWED_EXTENSIONS,
     MAX_PHOTO_BYTES,
     SNIFF_BYTES,
     PhotoChangedError,
@@ -33,6 +32,7 @@ from wgsextract_cli.core.photo_thumbnails import (
     thumbnail_decode_failed,
     write_cached_thumbnail,
 )
+from wgsextract_cli.policy import load_default_policy
 
 from .http_request import body_length, read_request_body
 from .library_browse import (
@@ -46,8 +46,11 @@ from .viewer_files import CHUNK_BYTES
 if TYPE_CHECKING:
     from .http_api import Handler
 
+_ALLOWED_PHOTO_MEDIA_TYPES = (
+    load_default_policy().limits.person_photo.allowed_media_types
+)
 ALLOWED_UPLOAD_CONTENT_TYPES = frozenset(
-    {"application/octet-stream", *ALLOWED_EXTENSIONS.values()}
+    {"application/octet-stream", *_ALLOWED_PHOTO_MEDIA_TYPES}
 )
 PHOTO_UPLOAD_TIMEOUT_SECONDS = 30.0
 _CACHE_CONTROL = "private, no-cache"
@@ -455,7 +458,7 @@ def person_photo_openapi(
     }
     image_content = {
         media_type: {"schema": {"type": "string", "format": "binary"}}
-        for media_type in sorted(set(ALLOWED_EXTENSIONS.values()))
+        for media_type in sorted(_ALLOWED_PHOTO_MEDIA_TYPES)
     }
     upload_content = {
         media_type: {"schema": {"type": "string", "format": "binary"}}
