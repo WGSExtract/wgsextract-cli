@@ -992,7 +992,10 @@ def test_1710_http_cancel_conflicts_if_job_finishes_before_cancellation(
 
     def hold_worker_result(command, *args, **kwargs):
         worker = spawn(command, *args, **kwargs)
-        if "wgsextract_cli.server.worker" in command:
+        if any(
+            "wgsextract_cli.server.worker" in part or "run_audited_worker" in part
+            for part in command
+        ):
             worker.stdout = HoldResult(worker.stdout)
         return worker
 

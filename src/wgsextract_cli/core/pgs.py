@@ -20,17 +20,19 @@ import time
 import zlib
 from collections import Counter
 from collections.abc import Iterable, Iterator
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from http.client import HTTPException
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TextIO
 
-from wgsextract_cli.core import pgs_sites
+from wgsextract_cli.core import execution_context, pgs_sites
 from wgsextract_cli.core import reference_evidence as evidence
 from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.cancellable_http import http_response
 from wgsextract_cli.core.chromosomes import strip_chr_prefix
 from wgsextract_cli.core.download_progress import redact_urls
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.operation_signals import checkpoint
 from wgsextract_cli.core.pgs_inputs import Reference as Reference
 from wgsextract_cli.core.pgs_inputs import check_build
@@ -113,7 +115,8 @@ def catalog_file(pgs_id: str, build: str, folder: Path) -> Path:
         require_download(f"PGS Catalog metadata for {pgs_id}")
         _download(f"{CATALOG_ORIGIN}/rest/score/{pgs_id}/", metadata, large=False)
     try:
-        info = json.loads(metadata.read_text(encoding="utf-8"))
+        with reference_read(metadata):
+            info = json.loads(metadata.read_text(encoding="utf-8"))
         url = info["ftp_harmonized_scoring_files"][build]["positions"]
         expected = f"{WEIGHTS_ROOT}/{pgs_id}/"
         if not isinstance(url, str) or not url.startswith(expected):
@@ -195,7 +198,7 @@ class ScoringFile:
         self.path = path
         self.catalog_metadata = catalog_metadata
         self.metadata: dict[str, str] = {}
-        with text_file(path) as source:
+        with self._scoring_read(), text_file(path) as source:
             for line in source:
                 if not line.startswith("#"):
                     self.columns = line.rstrip("\n").split("\t")
@@ -245,8 +248,13 @@ class ScoringFile:
                 "Only additive, single-variant scoring files are supported."
             )
 
+    def _scoring_read(self) -> AbstractContextManager[None]:
+        if self.catalog_metadata is not None or execution_context.current().server_job:
+            return reference_read(self.path)
+        return nullcontext()
+
     def variants(self) -> Iterator[Variant]:
-        with text_file(self.path) as source:
+        with self._scoring_read(), text_file(self.path) as source:
             reader = csv.DictReader(
                 (line for line in source if not line.startswith("#")), delimiter="\t"
             )
@@ -280,15 +288,15 @@ class ScoringFile:
                 yield Variant(chrom, pos, effect, other, weight, supported)
 
     def provenance(self) -> dict[str, Any]:
-        with self.path.open("rb") as stream:
+        with self._scoring_read(), self.path.open("rb") as stream:
             sha = hashlib.sha256()
             for data in iter(lambda: stream.read(1024 * 1024), b""):
                 sha.update(data)
-        info = (
-            json.loads(self.catalog_metadata.read_text(encoding="utf-8"))
-            if self.catalog_metadata is not None
-            else {}
-        )
+        if self.catalog_metadata is not None:
+            with reference_read(self.catalog_metadata):
+                info = json.loads(self.catalog_metadata.read_text(encoding="utf-8"))
+        else:
+            info = {}
         return {
             "pgs_id": self.metadata.get("pgs_id", "custom"),
             "trait": self.metadata.get("trait_reported", "custom"),

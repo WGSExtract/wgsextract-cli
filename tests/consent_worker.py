@@ -4,10 +4,78 @@ import json
 import sys
 from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 
 from tests.consent_disclosure import ConsentAccess, record_consent_access
+
+
+def audited_worker() -> list[str]:
+    """Run the real worker while asserting consent disclosure on every job."""
+    return [
+        sys.executable,
+        "-c",
+        "from tests.consent_worker import run_audited_worker\n"
+        "raise SystemExit(run_audited_worker())",
+    ]
+
+
+def _assert_worker_request_disclosed(
+    request: dict[str, Any], access: ConsentAccess
+) -> None:
+    from wgsextract_cli.server.online_only_approval import approval_path_key
+
+    approved_keys = set(request.get("approved_online_only") or ())
+    extra_paths = sorted(
+        str(path)
+        for path in access.opened_paths
+        if approval_path_key(path) not in approved_keys
+    )
+    extra_urls: list[str] = []
+    if request.get("approved_download_plan") and access.fetched_urls:
+        from wgsextract_cli.server.job_rerun_plan import public_download_plan
+        from wgsextract_cli.server.operations import (
+            PathGuard,
+            find,
+            params_from_json,
+        )
+
+        op = find(request["op"])
+        params = params_from_json(op, request["params"])
+        allowed = request.get("allowed") or ()
+        allowed_files = tuple(request.get("allowed_files") or ())
+        plan = public_download_plan(params, PathGuard(allowed, files=allowed_files))
+        allowed_origins = set(plan["origins"])
+        for url in sorted(access.fetched_urls):
+            parts = urlsplit(url)
+            if f"{parts.scheme}://{parts.netloc}" not in allowed_origins:
+                extra_urls.append(url)
+    assert not (extra_paths or extra_urls), (
+        f"Undisclosed worker access in {request.get('op')!r}: "
+        f"paths={extra_paths}, urls={extra_urls}"
+    )
+
+
+def run_audited_worker() -> int:
+    """Execute ``server.worker.main()`` enforcing consent disclosure."""
+    from wgsextract_cli.server import worker as server_worker
+
+    orig_run = server_worker._run
+
+    def _audited_run(request: dict[str, Any], control_in: Any, out: Any) -> int:
+        with record_consent_access() as access:
+            try:
+                return orig_run(request, control_in, out)
+            finally:
+                _assert_worker_request_disclosed(request, access)
+
+    server_worker._run = _audited_run
+    try:
+        return int(server_worker.main())
+    finally:
+        server_worker._run = orig_run
 
 
 def recorded_worker(

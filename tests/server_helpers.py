@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from tests.consent_worker import audited_worker
 from tests.smoke_utils import get_cli_command
 from wgsextract_cli.core.config import get_config_path, settings
 from wgsextract_cli.server.http_api import Server
@@ -111,7 +112,9 @@ def _serve(
         max_jobs=max_jobs,
         max_downloads=max_downloads,
         history_policy=history_policy,
-        worker_command=worker_command,
+        worker_command=worker_command
+        if worker_command is not None
+        else audited_worker(),
         default_outdir=settings.get("output_directory"),
         network=network,
         allow_large_download=allow_large_download,
