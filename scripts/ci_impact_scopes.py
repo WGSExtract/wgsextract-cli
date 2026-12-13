@@ -1,4 +1,4 @@
-"""Identify Python execution scopes for advisory test-impact reports."""
+"""Identify Python execution scopes for Linux symbol test selection."""
 
 from __future__ import annotations
 
@@ -185,50 +185,3 @@ def symbol_candidates(
         if path.startswith("src/") and changed.functions and not changed.initialization:
             selected.update(module_contract_tests(path, universe, declarations))
     return sorted(selected & universe)
-
-
-def shadow_candidates(
-    shared: Iterable[str],
-    module_users: Mapping[str, Iterable[str]],
-    scopes: Mapping[str, ChangedScopes],
-    tests: Iterable[str],
-    declarations: Mapping[str, Iterable[str]],
-    *,
-    symbol_module_users: Mapping[str, Iterable[str]] | None = None,
-    widely_called_shared: Iterable[str] | None = None,
-) -> dict[str, list[str]]:
-    """Compare variants without changing the authoritative selection.
-
-    ``shared`` includes the function, caller, fixture, resource and universal
-    rules. Missing AST evidence retains that path's original module rule.
-    """
-    shared = set(shared)
-    decisive = set(shared)
-    tight = set(decisive)
-    universe = set(tests)
-    for path, users in module_users.items():
-        candidates = set(users)
-        decisive.update(candidates)
-        if path not in scopes or scopes[path].initialization:
-            tight.update(candidates)
-    for path, changed in scopes.items():
-        if path.startswith("src/") and changed.functions and not changed.initialization:
-            tight.update(module_contract_tests(path, universe, declarations))
-    variants = {
-        "decisive": sorted(decisive & universe),
-        "tight": sorted(tight & universe),
-    }
-    if symbol_module_users is not None:
-        variants["symbol"] = symbol_candidates(
-            shared, module_users, scopes, universe, declarations, symbol_module_users
-        )
-        if widely_called_shared is not None:
-            variants["widely_called"] = symbol_candidates(
-                widely_called_shared,
-                module_users,
-                scopes,
-                universe,
-                declarations,
-                symbol_module_users,
-            )
-    return variants

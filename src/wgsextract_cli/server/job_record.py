@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import stat
+import sys
 import tempfile
 from collections import deque
 from collections.abc import Iterable, Mapping
@@ -14,7 +15,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.assets import reference_library_of
@@ -150,12 +151,18 @@ class Job:
         *,
         allowed_files: Iterable[str] = (),
         working_copy_overrides: WorkingCopyOverrides,
+        library_registry_path: Path | None = None,
+        catalog_root: Path | None = None,
     ) -> dict[str, Any]:
         return {
             "op": self.op,
             "workspace_lease": workspace,
             "params": self.params,
             "conversion_evidence": self.conversion_evidence,
+            "library_registry_path": str(library_registry_path)
+            if library_registry_path is not None
+            else None,
+            "catalog_root": str(catalog_root) if catalog_root is not None else None,
             "approved_download_plan": self.approved_download_plan,
             "approved_online_only": list(self.approved_online_only),
             "config": str(config) if config else None,
@@ -518,6 +525,22 @@ def _rerun_origin(path: Path) -> str | None:
     return None
 
 
+def _sync_directory(directory: Path) -> None:
+    """Best-effort POSIX directory fsync after an atomic rename."""
+    if sys.platform == "win32":
+        return
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    try:
+        dir_fd = os.open(directory, flags)
+    except OSError:
+        return
+    try:
+        with contextlib.suppress(OSError):
+            os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
+
+
 def save_record(directory: Path, record: Mapping[str, Any]) -> None:
     path = directory / f"{record['id']}.json"
     data = dict(record)
@@ -525,19 +548,183 @@ def save_record(directory: Path, record: Mapping[str, Any]) -> None:
         write_private_json(path.with_suffix(".rerun"), {"id": origin})
     else:
         path.with_suffix(".rerun").unlink(missing_ok=True)
-    staged = path.with_suffix(".json.tmp")
-    staged.write_text(json.dumps(data, indent=1), encoding="utf-8", newline="\n")
-    os.replace(staged, path)
+    write_private_json(path, data)
+
+
+def _restrict_windows_acl(target: Path, *, is_directory: bool) -> None:
+    """Apply a protected owner-only DACL on Windows; fail closed on any error."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    class _SidAndAttributes(ctypes.Structure):
+        _fields_ = [("sid", ctypes.c_void_p), ("attributes", wintypes.DWORD)]
+
+    def fail(step: str, code: int | str) -> NoReturn:
+        raise WGSExtractError(
+            f"Cannot enforce owner-only Windows permissions on {target} "
+            f"({step} failed: {code}). Move the WGS Extract state directory "
+            "to an NTFS or ReFS volume where your account can manage ACLs."
+        )
+
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    except OSError as error:
+        fail("WinDLL", str(error))
+
+    local_free = kernel32.LocalFree
+    local_free.argtypes = (ctypes.c_void_p,)
+    local_free.restype = ctypes.c_void_p
+    close_handle = kernel32.CloseHandle
+    close_handle.argtypes = (wintypes.HANDLE,)
+    close_handle.restype = wintypes.BOOL
+    current_process = kernel32.GetCurrentProcess
+    current_process.argtypes = ()
+    current_process.restype = wintypes.HANDLE
+
+    open_token = advapi32.OpenProcessToken
+    open_token.argtypes = (
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.HANDLE),
+    )
+    open_token.restype = wintypes.BOOL
+    token_info = advapi32.GetTokenInformation
+    token_info.argtypes = (
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    )
+    token_info.restype = wintypes.BOOL
+    sid_to_string = advapi32.ConvertSidToStringSidW
+    sid_to_string.argtypes = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))
+    sid_to_string.restype = wintypes.BOOL
+    string_to_sd = advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW
+    string_to_sd.argtypes = (
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        ctypes.POINTER(ctypes.c_void_p),
+        ctypes.POINTER(wintypes.ULONG),
+    )
+    string_to_sd.restype = wintypes.BOOL
+    get_sd_dacl = advapi32.GetSecurityDescriptorDacl
+    get_sd_dacl.argtypes = (
+        ctypes.c_void_p,
+        ctypes.POINTER(wintypes.BOOL),
+        ctypes.POINTER(ctypes.c_void_p),
+        ctypes.POINTER(wintypes.BOOL),
+    )
+    get_sd_dacl.restype = wintypes.BOOL
+    set_named_security = advapi32.SetNamedSecurityInfoW
+    set_named_security.argtypes = (
+        wintypes.LPWSTR,
+        ctypes.c_int,
+        wintypes.DWORD,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+    )
+    set_named_security.restype = wintypes.DWORD
+
+    token_query = 0x0008
+    token_user = 1
+    sddl_revision_1 = 1
+    se_file_object = 1
+    dacl_security_information = 0x00000004
+    protected_dacl_security_information = 0x80000000
+
+    token = wintypes.HANDLE()
+    if not open_token(current_process(), token_query, ctypes.byref(token)):
+        fail("OpenProcessToken", ctypes.get_last_error())
+    sd = ctypes.c_void_p()
+    sid_text_ptr = ctypes.c_void_p()
+    try:
+        size = wintypes.DWORD()
+        token_info(token, token_user, None, 0, ctypes.byref(size))
+        if not size.value:
+            fail("GetTokenInformation(size)", ctypes.get_last_error())
+        buf = ctypes.create_string_buffer(size.value)
+        if not token_info(token, token_user, buf, size, ctypes.byref(size)):
+            fail("GetTokenInformation", ctypes.get_last_error())
+        user = _SidAndAttributes.from_buffer(buf)
+        if not sid_to_string(user.sid, ctypes.byref(sid_text_ptr)):
+            fail("ConvertSidToStringSidW", ctypes.get_last_error())
+        if sid_text_ptr.value is None:
+            fail("ConvertSidToStringSidW", "null SID string")
+        user_sid = ctypes.wstring_at(sid_text_ptr.value)
+        ace_flags = "OICI" if is_directory else ""
+        sddl = f"D:P(A;{ace_flags};FA;;;{user_sid})"
+        if not string_to_sd(sddl, sddl_revision_1, ctypes.byref(sd), None):
+            fail(
+                "ConvertStringSecurityDescriptorToSecurityDescriptorW",
+                ctypes.get_last_error(),
+            )
+        dacl_present = wintypes.BOOL()
+        dacl_defaulted = wintypes.BOOL()
+        dacl = ctypes.c_void_p()
+        if (
+            not get_sd_dacl(
+                sd,
+                ctypes.byref(dacl_present),
+                ctypes.byref(dacl),
+                ctypes.byref(dacl_defaulted),
+            )
+            or not dacl_present.value
+            or dacl.value is None
+        ):
+            fail("GetSecurityDescriptorDacl", ctypes.get_last_error())
+        result = set_named_security(
+            str(target),
+            se_file_object,
+            dacl_security_information | protected_dacl_security_information,
+            None,
+            None,
+            dacl,
+            None,
+        )
+        if result != 0:
+            fail("SetNamedSecurityInfoW", int(result))
+    except OSError as error:
+        fail("Windows ACL", str(error))
+    finally:
+        if sd.value is not None:
+            local_free(sd)
+        if sid_text_ptr.value is not None:
+            local_free(sid_text_ptr)
+        close_handle(token)
+
+
+def ensure_private_directory(directory: Path) -> Path:
+    """Create ``directory`` and enforce owner-only permissions (fail closed)."""
+    if sys.platform != "win32":
+        directory.mkdir(parents=True, mode=0o700, exist_ok=True)
+        directory.chmod(0o700)
+        return directory
+    directory.mkdir(parents=True, exist_ok=True)
+    _restrict_windows_acl(directory, is_directory=True)
+    return directory
 
 
 def write_private_json(path: Path, data: Mapping[str, Any]) -> None:
     """Atomically publish ``data`` readable by this user only."""
-    path.parent.mkdir(parents=True, exist_ok=True)
+    ensure_private_directory(path.parent)
     fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            if sys.platform != "win32":
+                os.fchmod(f.fileno(), 0o600)
+            else:
+                _restrict_windows_acl(Path(temporary), is_directory=False)
             json.dump(data, f, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(temporary, path)
+        _sync_directory(path.parent)
     finally:
         with contextlib.suppress(FileNotFoundError):
             os.unlink(temporary)

@@ -40,13 +40,13 @@
 {#each taskGroups as group (group)}
   {@const list = tasksInGroup(group, shown)}
   {#if list.length}
+    {@const visible = healthTasks.acknowledged ? list : list.filter((entry) => !entry.health)}
+    {@const gated = !healthTasks.acknowledged && list.some((entry) => entry.health)}
     <section class="task-group" aria-labelledby={`task-group-${group}`}>
       <h2 id={`task-group-${group}`} tabindex="-1">{taskGroupName(group)}</h2>
-      {#if group === "health" && !healthTasks.acknowledged}
-        <HealthGate focusAfter="task-group-health" />
-      {:else}
+      {#if visible.length}
         <ul class="sheet sheet-rows task-list">
-          {#each list as entry (entry.id)}
+          {#each visible as entry (entry.id)}
             <li>
               <a class="sheet-row task-row" href={href(entry)}>
                 <span class="task-copy">
@@ -64,6 +64,9 @@
             </li>
           {/each}
         </ul>
+      {/if}
+      {#if gated}
+        <HealthGate focusAfter={`task-group-${group}`} />
       {/if}
     </section>
   {/if}

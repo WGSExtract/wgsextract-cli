@@ -317,41 +317,6 @@ export const tasks: readonly TaskDefinition[] = [
   ),
   task(
     {
-      id: "gene",
-      group: "health",
-      kinds: [...genomes, "DFASTA"],
-      page: "tools",
-      parts: [{ tool: "gene" }, { tool: "lookup" }],
-      aliases: "Gene page lookup rsid locus",
-    },
-    "next.tasks.gene.name",
-    "next.tasks.gene.about"
-  ),
-  task(
-    {
-      id: "annotate",
-      group: "health",
-      kinds: variants,
-      page: "tools",
-      parts: [
-        { tool: "clinvar" },
-        { tool: "vep" },
-        { tool: "scores" },
-        { tool: "variant-table" },
-        { tool: "filter-vcf" },
-        { tool: "research-acmg" },
-        { tool: "sv-frequency" },
-        { tool: "gtex" },
-        { tool: "regulatory" },
-      ],
-      top: 9,
-      aliases: "VCF Annotation & Filtering clinvar vep frequencies",
-    },
-    "next.tasks.annotate.name",
-    "next.tasks.annotate.about"
-  ),
-  task(
-    {
       id: "pgs",
       group: "health",
       kinds: [...variants, "DFASTA"],
@@ -361,18 +326,6 @@ export const tasks: readonly TaskDefinition[] = [
     },
     "next.tasks.pgs.name",
     "next.tasks.pgs.about"
-  ),
-  task(
-    {
-      id: "gene-typing",
-      group: "health",
-      kinds: alignments,
-      page: "tools",
-      parts: [{ tool: "typing" }, { tool: "paralogs" }, { tool: "target-cnv" }],
-      aliases: "Genotyping hla cyp2d6 smn repeat",
-    },
-    "next.tasks.geneTyping.name",
-    "next.tasks.geneTyping.about"
   ),
   task(
     {
@@ -398,6 +351,18 @@ export const tasks: readonly TaskDefinition[] = [
     },
     "next.tasks.check.name",
     "next.tasks.check.about"
+  ),
+  task(
+    {
+      id: "gene",
+      group: "check",
+      kinds: [...genomes, "DFASTA"],
+      page: "tools",
+      parts: [{ tool: "gene" }, { tool: "lookup" }],
+      aliases: "Gene page lookup rsid locus",
+    },
+    "next.tasks.gene.name",
+    "next.tasks.gene.about"
   ),
   task(
     {
@@ -443,6 +408,29 @@ export const tasks: readonly TaskDefinition[] = [
     },
     "next.tasks.variants.name",
     "next.tasks.variants.about"
+  ),
+  task(
+    {
+      id: "annotate",
+      group: "make",
+      kinds: variants,
+      page: "tools",
+      parts: [
+        { tool: "clinvar" },
+        { tool: "vep" },
+        { tool: "scores" },
+        { tool: "variant-table" },
+        { tool: "filter-vcf" },
+        { tool: "research-acmg" },
+        { tool: "sv-frequency" },
+        { tool: "gtex" },
+        { tool: "regulatory" },
+      ],
+      top: 9,
+      aliases: "VCF Annotation & Filtering clinvar vep frequencies",
+    },
+    "next.tasks.annotate.name",
+    "next.tasks.annotate.about"
   ),
   task(
     {
@@ -536,6 +524,18 @@ export const tasks: readonly TaskDefinition[] = [
     },
     "next.tasks.longReads.name",
     "next.tasks.longReads.about"
+  ),
+  task(
+    {
+      id: "gene-typing",
+      group: "specialist",
+      kinds: alignments,
+      page: "tools",
+      parts: [{ tool: "typing" }, { tool: "paralogs" }, { tool: "target-cnv" }],
+      aliases: "Genotyping hla cyp2d6 smn repeat",
+    },
+    "next.tasks.geneTyping.name",
+    "next.tasks.geneTyping.about"
   ),
   task(
     {

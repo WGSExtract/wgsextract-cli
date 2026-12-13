@@ -96,9 +96,6 @@
     "body_text_key": "clinical.health_gate_body",
     "consent_version": 1,
     "gated_tasks": [
-      "annotate",
-      "gene",
-      "gene-typing",
       "medicines",
       "personal-report",
       "pgs",

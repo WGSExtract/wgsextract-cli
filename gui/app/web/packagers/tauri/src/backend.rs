@@ -304,7 +304,15 @@ fn build_backend_command(
         .arg(child_process_path(&launch.paths.bundle_root))
         .arg("--picker-port")
         .arg(launch.picker_port.to_string())
-        .args(["--native-jobs", "--native-library", "--viewer-files"]);
+        // Local desktop launches allow confirmed removals of generated outputs directly;
+        // lab originals remain hard-protected (403 lab_file_protected) and remote
+        // sessions stay read-only (#2652).
+        .args([
+            "--native-jobs",
+            "--native-library",
+            "--viewer-files",
+            "--allow-destructive",
+        ]);
     if let Some(workspace_dir) = launch.workspace_dir {
         command
             .arg("--workspace-dir")
@@ -664,6 +672,7 @@ mod command_tests {
         assert!(args.iter().any(|arg| arg == "--native-jobs"));
         assert!(args.iter().any(|arg| arg == "--native-library"));
         assert!(args.iter().any(|arg| arg == "--viewer-files"));
+        assert!(args.iter().any(|arg| arg == "--allow-destructive"));
         assert!(!args.iter().any(|arg| arg == "--manage-job-server"));
         assert!(args
             .windows(2)

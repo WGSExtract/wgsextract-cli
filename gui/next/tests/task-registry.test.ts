@@ -259,6 +259,13 @@ test("#2301: the registry is consistent: unique ids, known groups, known tools a
     "hirisplex-s": "hirisplex-s",
   });
   assert.deepEqual(
+    tasks.filter(({ health }) => health).map(({ id }) => id),
+    ["personal-report", "report-changes", "medicines", "pgs"]
+  );
+  for (const id of ["gene", "annotate", "gene-typing"]) {
+    assert.equal(Boolean(taskById(id)?.health), false, `${id} should not be behind HealthGate`);
+  }
+  assert.deepEqual(
     tasks.filter(({ multiPerson }) => multiPerson).map(({ id }) => id),
     ["relatives", "trio", "several-people"]
   );
@@ -348,7 +355,7 @@ test("#2301: the person page's short list is the top tasks that fit, with health
   );
   assert.deepEqual(
     topTasks([vcf], { health: false }).map(({ id }) => id),
-    ["microarray", "haplogroups", "check", "dfasta", "relatives"]
+    ["microarray", "haplogroups", "check", "dfasta", "annotate", "relatives"]
   );
   assert.deepEqual(
     topTasks([vcf], { health: true }).map(({ id }) => id),

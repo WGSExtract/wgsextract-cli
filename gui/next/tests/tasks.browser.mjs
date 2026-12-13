@@ -746,7 +746,7 @@ for (const edited of [true, false]) {
 }
 
 test(
-  "#2301: health tasks appear after a one-time acknowledgement that the desktop keeps",
+  "#2301/#2652: clinical health reports appear after a one-time acknowledgement while general bioinformatics tools stay visible",
   { timeout: 60_000 },
   async (t) => {
     const url = await startPreview(t);
@@ -754,16 +754,34 @@ test(
     const page = await openDesktop(browser);
     const main = page.getByRole("main");
 
-    // Before the acknowledgement, health tasks are neither listed nor on the person page.
+    // Before acknowledgement: clinical reports are behind HealthGate, while general tools
+    // (gene/rsID lookup, VCF annotation, gene typing) are visible and directly navigable.
     await page.goto(`${url}/next/tasks`);
     const health = main.getByRole("region", { name: "Health and medicines (research use)" });
-    await health.getByRole("heading", { name: "Health tasks are for research, not diagnosis" }).waitFor();
+    await health.getByRole("heading", { name: "Research reports, not clinical diagnosis" }).waitFor();
     assert.equal(await health.getByRole("link").count(), 0);
+    await main.getByRole("link", { name: /^Look up a gene or variant/ }).waitFor();
+    await main.getByRole("link", { name: /^Annotate variants/ }).waitFor();
+    await main.getByRole("link", { name: /^Gene typing/ }).waitFor();
+
+    // Person page shows Annotate variants directly without requiring HealthGate acknowledgement.
     await page.goto(`${url}/next/people/${helenSlug}`);
     await main.getByRole("link", { name: "More tasks for Helen McDonald", exact: true }).waitFor();
-    assert.equal(await main.getByRole("link", { name: "Annotate variants", exact: true }).count(), 0);
+    await main.getByRole("link", { name: "Annotate variants", exact: true }).waitFor();
+    assert.equal(await main.getByRole("link", { name: "Medicines and genes", exact: true }).count(), 0);
 
-    // A direct link asks first. An acknowledgement made before settings load is still saved.
+    // Direct navigation to unhidden bioinformatics tools works without a clinical disclaimer wall.
+    for (const [taskId, taskHeading] of [
+      ["gene", "Look up a gene or variant"],
+      ["annotate", "Annotate variants"],
+      ["gene-typing", "Gene typing"],
+    ]) {
+      await page.goto(`${url}/next/task/${taskId}`);
+      await main.getByRole("heading", { level: 1, name: taskHeading, exact: true }).waitFor();
+      assert.equal(await main.getByRole("heading", { name: "Research reports, not clinical diagnosis" }).count(), 0);
+    }
+
+    // A direct link to a clinical report asks first. An acknowledgement made before settings load is still saved.
     const settings = Promise.withResolvers();
     await page.route(
       "**/api/next/settings",
@@ -775,11 +793,11 @@ test(
     );
     await page.goto(`${url}/next/task/personal-report`);
     const heading = main.getByRole("heading", { level: 1, name: "Personal report", exact: true });
-    await main.getByRole("heading", { level: 2, name: "Health tasks are for research, not diagnosis" }).waitFor();
+    await main.getByRole("heading", { level: 2, name: "Research reports, not clinical diagnosis" }).waitFor();
     assert.equal(await main.locator("section.health-gate").getAttribute("data-consent-version"), "1");
     assert.equal(await main.getByRole("region", { name: "Tool actions" }).count(), 0);
     const saved = page.waitForRequest("**/api/state/save");
-    await main.getByRole("button", { name: "I understand, show health tasks", exact: true }).click();
+    await main.getByRole("button", { name: "Show health reports", exact: true }).click();
     await heading.and(page.locator(":focus")).waitFor();
     settings.resolve();
     await main.getByRole("region", { name: "Tool actions" }).waitFor();
@@ -790,8 +808,10 @@ test(
 
     await page.goto(`${url}/next/tasks`);
     await health.getByRole("link", { name: /^Personal report/ }).waitFor();
+    await health.getByRole("link", { name: /^Medicines and genes/ }).waitFor();
+    await health.getByRole("link", { name: /^Polygenic scores/ }).waitFor();
     await page.goto(`${url}/next/people/${helenSlug}`);
-    await main.getByRole("link", { name: "Annotate variants", exact: true }).waitFor();
+    await main.getByRole("link", { name: "Medicines and genes", exact: true }).waitFor();
 
     // A new launch has a new origin and empty localStorage; the desktop's saved consent_version still applies.
     const relaunch = await openDesktop(browser, { savedAcknowledgement: true, savedConsentVersion: 1 });
@@ -808,7 +828,7 @@ test(
     await unacknowledged
       .getByRole("main")
       .getByRole("region", { name: "Health and medicines (research use)" })
-      .getByRole("heading", { name: "Health tasks are for research, not diagnosis" })
+      .getByRole("heading", { name: "Research reports, not clinical diagnosis" })
       .waitFor();
   }
 );

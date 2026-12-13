@@ -2,6 +2,7 @@ import {
   conversionRequiredCode,
   conversionRequiredStatus,
   destructiveDisabledCode,
+  labFileProtectedCode,
 } from "../../../app/shared/policy.ts";
 import { validPath } from "./convert.ts";
 import { readJob, type JobStatus } from "./convert-jobs.ts";
@@ -168,7 +169,7 @@ export async function permission(op: FollowUpOp, signal: AbortSignal) {
 
 const refusals = new Map([
   [400, ["usage", "confirmation_required"]],
-  [403, [destructiveDisabledCode(), "path_not_allowed", "bad_host", "bad_origin"]],
+  [403, [destructiveDisabledCode(), labFileProtectedCode(), "path_not_allowed", "bad_host", "bad_origin"]],
   [404, ["unknown_op", "not_found"]],
   [409, [conversionRequiredCode(), "verification_required", "in_use", "workspace_busy"]],
   [503, ["busy", "stopping", "job_server_unavailable", "job_server_restarting"]],

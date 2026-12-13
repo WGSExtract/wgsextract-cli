@@ -18,10 +18,16 @@ from wgsextract_cli.core import pinned_folder, windows_no_reparse
 _REPARSE_ENCOUNTERED = 0xC000050B - (1 << 32)  # Signed NTSTATUS.
 _OBJ_DONT_REPARSE = 0x1000
 _FILE_OPEN_REPARSE_POINT = 0x00200000
+_FILE_ATTRIBUTE_DIRECTORY = 0x10
 _FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+_FILE_ATTRIBUTE_OFFLINE = 0x1000
+_FILE_ATTRIBUTE_RECALL_ON_OPEN = 0x40000
+_FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS = 0x400000
 _CLOUD_TAG = 0x9000001A
+_DEDUP_TAG = 0x80000013
 _MOUNT_POINT_TAG = 0xA0000003
 _SYMLINK_TAG = 0xA000000C
+_FILE_ID_INFO = 18
 
 
 def _load(module):
@@ -114,33 +120,61 @@ def _native_creates(windows, outcomes):
     return opens
 
 
-def _reparse_tag(windows, tag):
+def _reparse_tag(
+    windows,
+    tag,
+    *,
+    attributes=_FILE_ATTRIBUTE_REPARSE_POINT,
+    file_ids=None,
+):
+    default_id = (1, bytes(range(16)))
+
     def query(handle, info_class, result, size):
-        assert info_class == 9  # FileAttributeTagInfo
-        result._obj.attributes = _FILE_ATTRIBUTE_REPARSE_POINT
-        result._obj.tag = tag
-        return True
+        if info_class == 9:  # FileAttributeTagInfo
+            result._obj.attributes = attributes
+            result._obj.tag = tag
+            return True
+        if info_class == _FILE_ID_INFO:
+            vol, fid = (file_ids or {}).get(handle, default_id)
+            result._obj.volume_serial_number = vol
+            for idx, byte in enumerate(fid):
+                result._obj.file_id[idx] = byte
+            return True
+        raise AssertionError(f"Unexpected info class {info_class}")
 
     windows.kernel.GetFileInformationByHandleEx.side_effect = query
 
 
-def test_open_folders_retries_only_the_cloud_component_and_keeps_its_handle(windows):
-    opens = _native_creates(windows, [10, _REPARSE_ENCOUNTERED, 20, 30])
-    _reparse_tag(windows, _CLOUD_TAG)
+def test_open_folders_retries_only_the_cloud_component_and_reopens_without_reparse_flag(
+    windows,
+):
+    opens = _native_creates(windows, [10, _REPARSE_ENCOUNTERED, 20, 25, 30])
+    _reparse_tag(
+        windows,
+        _CLOUD_TAG,
+        attributes=_FILE_ATTRIBUTE_DIRECTORY | _FILE_ATTRIBUTE_REPARSE_POINT,
+    )
 
     handles = windows.native.open_folders(PureWindowsPath(r"C:\cloud\cache"))
     try:
-        assert handles == [10, 20, 30]
+        assert handles == [10, 25, 30]
         assert [(name, parent) for name, parent, _, _ in opens] == [
             ("\\??\\C:\\", None),
             ("cloud", 10),
             ("cloud", 10),
-            ("cache", 20),
+            ("cloud", 10),
+            ("cache", 25),
         ]
         assert opens[1][2] & _OBJ_DONT_REPARSE
+        # Probe handle opens with FILE_OPEN_REPARSE_POINT to verify tag & FileIdInfo.
         assert not opens[2][2] & _OBJ_DONT_REPARSE
         assert opens[2][3] & _FILE_OPEN_REPARSE_POINT
-        assert opens[3][2] & _OBJ_DONT_REPARSE
+        # Reopened handle omits both OBJ_DONT_REPARSE and FILE_OPEN_REPARSE_POINT.
+        assert not opens[3][2] & _OBJ_DONT_REPARSE
+        assert not opens[3][3] & _FILE_OPEN_REPARSE_POINT
+        assert opens[4][2] & _OBJ_DONT_REPARSE
+        # Probe handle was closed after confirming FileIdInfo on the reopened handle.
+        assert [c.args[0] for c in windows.kernel.CloseHandle.call_args_list] == [20]
     finally:
         windows.native.close_handles(handles)
 
@@ -171,26 +205,28 @@ def test_open_folders_does_not_retry_the_absolute_volume_open(windows):
     assert len(opens) == 1
 
 
-def test_open_file_checks_tag_before_truncating_and_uses_the_checked_handle(
+def test_open_file_checks_tag_and_reopens_without_reparse_flag_before_truncating(
     windows, tmp_path
 ):
-    _native_creates(windows, [_REPARSE_ENCOUNTERED, 20])
+    opens = _native_creates(windows, [_REPARSE_ENCOUNTERED, 20, 25])
     _reparse_tag(windows, _CLOUD_TAG)
     path = tmp_path / "staged"
     path.write_bytes(b"unmodified until tag check")
     with path.open("r+b") as staged:
 
         def as_descriptor(handle, flags):
-            assert handle == 20
+            assert handle == 25
             assert path.read_bytes() == b"unmodified until tag check"
             return os.dup(staged.fileno())
 
         windows.msvcrt.open_osfhandle.side_effect = as_descriptor
         os.close(windows.native.open_file(10, "staged", os.O_WRONLY | os.O_TRUNC))
     assert path.read_bytes() == b""
-    # Neither native create, including the retry, may overwrite the object.
+    # Neither native create (initial, probe, or reopen) may overwrite the object.
     assert all(call.args[7] == 1 for call in windows.ntdll.NtCreateFile.call_args_list)
-    assert windows.kernel.GetFileInformationByHandleEx.call_args.args[0] == 20
+    assert opens[1][3] & _FILE_OPEN_REPARSE_POINT
+    assert not (opens[2][3] & _FILE_OPEN_REPARSE_POINT)
+    assert [c.args[0] for c in windows.kernel.CloseHandle.call_args_list] == [20]
 
 
 def test_open_folders_fails_closed_when_the_tag_query_fails(windows):
@@ -327,6 +363,40 @@ def test_2654_open_windows_viewer_opens_readonly_and_rejects_bad_parts(
                 pass
 
 
+@pytest.mark.parametrize("offline_flag", [0x1000, 0x40000, 0x400000])
+def test_2654_open_windows_viewer_refuses_offline_placeholder_before_data_open(
+    windows, offline_flag
+):
+    from wgsextract_cli.core.dataless_io import OnlineOnlyError
+
+    # Only 3 handles are supplied: volume, Genomes, and the attributes-only check.
+    # A 4th NtCreateFile (data open) would exhaust the mock and fail immediately.
+    _native_creates(windows, [10, 20, 30])
+
+    def query_offline(handle, info_class, result, size):
+        assert info_class == 0  # FileBasicInfo
+        result._obj.attributes = offline_flag
+        return True
+
+    windows.kernel.GetFileInformationByHandleEx.side_effect = query_offline
+    with pytest.raises(OnlineOnlyError):
+        with windows.native.open_windows_viewer(
+            PureWindowsPath(r"C:\Genomes"),
+            ("placeholder.bam",),
+            check_offline=True,
+        ):
+            pass
+
+    assert len(windows.ntdll.NtCreateFile.call_args_list) == 3
+    meta_access = windows.ntdll.NtCreateFile.call_args_list[-1].args[1]
+    assert meta_access & 0x01 == 0  # FILE_READ_DATA was never requested
+    assert [c.args[0] for c in windows.kernel.CloseHandle.call_args_list] == [
+        30,
+        20,
+        10,
+    ]
+
+
 def test_2654_windows_change_time_reads_file_basic_info(windows, tmp_path):
     sample = tmp_path / "sample.bam"
     sample.write_bytes(b"x")
@@ -351,3 +421,178 @@ def test_2654_open_file_and_folders_reject_invalid_components(windows, bad_name)
         with pytest.raises(OSError) as folder_err:
             windows.native.open_folders(PureWindowsPath("C:\\") / bad_name)
         assert folder_err.value.errno == errno.EINVAL
+
+
+@pytest.mark.parametrize(
+    "tag",
+    [_CLOUD_TAG, _DEDUP_TAG],
+    ids=["onedrive-hydrated", "ntfs-dedup"],
+)
+def test_2646_non_surrogate_reparse_file_reopens_for_normal_minifilter_io(
+    windows, tmp_path, tag
+):
+    opens = _native_creates(windows, [_REPARSE_ENCOUNTERED, 20, 25])
+    _reparse_tag(windows, tag)
+    sample = tmp_path / "hydrated.bam"
+    sample.write_bytes(b"real content")
+    with sample.open("rb") as backing:
+        windows.msvcrt.open_osfhandle.side_effect = lambda handle, flags: (
+            os.dup(backing.fileno())
+            if handle == 25
+            else pytest.fail("raw probe handle returned")
+        )
+        fd = windows.native.open_file(10, "hydrated.bam", os.O_RDONLY)
+        try:
+            assert os.read(fd, 32) == b"real content"
+        finally:
+            os.close(fd)
+
+    assert len(opens) == 3
+    assert opens[0][2] & _OBJ_DONT_REPARSE
+    assert opens[1][3] & _FILE_OPEN_REPARSE_POINT
+    assert not (opens[2][2] & _OBJ_DONT_REPARSE)
+    assert not (opens[2][3] & _FILE_OPEN_REPARSE_POINT)
+    # Probe handle denied FILE_SHARE_DELETE (0x04) so the entry could not be swapped.
+    probe_call = windows.ntdll.NtCreateFile.call_args_list[1]
+    assert not (probe_call.args[6] & 0x04)
+    assert [c.args[0] for c in windows.kernel.CloseHandle.call_args_list] == [20]
+
+
+@pytest.mark.parametrize(
+    "offline_attr",
+    [
+        _FILE_ATTRIBUTE_OFFLINE,
+        _FILE_ATTRIBUTE_RECALL_ON_OPEN,
+        _FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+    ],
+    ids=["offline", "recall-on-open", "recall-on-data-access"],
+)
+def test_2646_online_only_cloud_placeholder_file_is_refused_without_hydration(
+    windows, offline_attr
+):
+    opens = _native_creates(windows, [_REPARSE_ENCOUNTERED, 20, 25])
+    _reparse_tag(
+        windows,
+        _CLOUD_TAG,
+        attributes=_FILE_ATTRIBUTE_REPARSE_POINT | offline_attr,
+    )
+
+    with pytest.raises(OSError) as refused:
+        windows.native.open_file(10, "placeholder.bam", os.O_RDONLY)
+
+    assert refused.value.errno == errno.EDEADLK
+    # Stopped after the probe handle — never reopened without FILE_OPEN_REPARSE_POINT.
+    assert len(opens) == 2
+    assert [c.args[0] for c in windows.kernel.CloseHandle.call_args_list] == [20]
+
+
+def test_2646_reparse_reopen_refuses_file_id_mismatch_and_closes_both_handles(
+    windows, tmp_path
+):
+    _native_creates(windows, [_REPARSE_ENCOUNTERED, 20, 25])
+    _reparse_tag(
+        windows,
+        _CLOUD_TAG,
+        file_ids={
+            20: (1, b"\x01" * 16),
+            25: (1, b"\x02" * 16),
+        },
+    )
+    target = tmp_path / "swapped"
+    target.write_bytes(b"untouched")
+
+    with pytest.raises(OSError) as refused:
+        windows.native.open_file(10, "swapped", os.O_WRONLY | os.O_TRUNC)
+
+    assert refused.value.errno == errno.ELOOP
+    assert target.read_bytes() == b"untouched"
+    assert [c.args[0] for c in windows.kernel.CloseHandle.call_args_list] == [25, 20]
+
+
+def test_2646_exclusive_create_does_not_reopen_existing_reparse_point(windows):
+    opens = _native_creates(windows, [_REPARSE_ENCOUNTERED, 20])
+    _reparse_tag(windows, _CLOUD_TAG)
+
+    with pytest.raises(OSError) as refused:
+        windows.native.open_file(10, "existing", os.O_WRONLY | os.O_CREAT | os.O_EXCL)
+
+    assert refused.value.errno == errno.ELOOP
+    assert len(opens) == 1
+
+
+@pytest.mark.parametrize("bad_name", ["", ".", "..", "a/b", r"a\b", "file.txt:ads"])
+def test_2646_pinned_folder_rejects_dot_and_ads_components_on_windows(
+    windows, bad_name
+):
+    folder = windows.pinned.PinnedFolder(PureWindowsPath(r"C:\Genomes"), None, [10])
+    with pytest.raises(windows.pinned.StagedPathError) as child_err:
+        folder.child(bad_name)
+    assert child_err.value.errno == errno.EINVAL
+
+    with pytest.raises(windows.pinned.StagedPathError) as open_err:
+        folder.open(bad_name, os.O_RDONLY)
+    assert open_err.value.errno == errno.EINVAL
+
+
+@pytest.mark.parametrize(
+    "bad_folder",
+    [r"C:\Genomes\.\sub", r"C:\Genomes\..\other", r"C:\Genomes\sub:stream"],
+)
+def test_2646_pin_folder_unresolved_rejects_dot_parent_and_ads(windows, bad_folder):
+    with pytest.raises(windows.pinned.StagedPathError) as err:
+        windows.pinned.pin_folder(bad_folder, resolve=False)
+    assert err.value.errno == errno.EINVAL
+
+
+@pytest.mark.parametrize("bad_root", [r"C:\Genomes\..", r"C:\Genomes\sub:ads"])
+def test_2646_windows_directory_rejects_invalid_root_components(windows, bad_root):
+    with pytest.raises(ValueError, match="Invalid directory path component"):
+        with windows.native.windows_directory(PureWindowsPath(bad_root), ()):
+            pass
+
+
+@pytest.mark.parametrize(
+    "winerror", [1, 50, 87], ids=["invalid-fn", "not-supported", "invalid-param"]
+)
+@pytest.mark.parametrize("fail_on", ["probe", "reopened"])
+def test_2646_reparse_reopen_unsupported_file_id_info_fails_closed_with_diagnostic(
+    windows, monkeypatch, winerror, fail_on
+):
+    import ctypes
+
+    opens = _native_creates(windows, [_REPARSE_ENCOUNTERED, 20, 25])
+    target_handle = 20 if fail_on == "probe" else 25
+
+    def query(handle, info_class, result, size):
+        if info_class == 9:  # FileAttributeTagInfo
+            result._obj.attributes = _FILE_ATTRIBUTE_REPARSE_POINT
+            result._obj.tag = _CLOUD_TAG
+            return True
+        if info_class == _FILE_ID_INFO:
+            if handle == target_handle:
+                return False
+            result._obj.volume_serial_number = 1
+            for idx in range(16):
+                result._obj.file_id[idx] = idx
+            return True
+        raise AssertionError(f"Unexpected info class {info_class}")
+
+    windows.kernel.GetFileInformationByHandleEx.side_effect = query
+    monkeypatch.setattr(ctypes, "get_last_error", lambda: winerror)
+
+    with pytest.raises(OSError) as refused:
+        windows.native.open_file(10, "cloud.bam", os.O_RDONLY)
+
+    assert refused.value.errno == errno.ENOTSUP
+    assert "FileIdInfo" in str(refused.value)
+    assert "refusing unverified reopen" in str(refused.value)
+    if fail_on == "probe":
+        # Never proceeded to reopen without FILE_OPEN_REPARSE_POINT.
+        assert len(opens) == 2
+        assert [c.args[0] for c in windows.kernel.CloseHandle.call_args_list] == [20]
+    else:
+        assert len(opens) == 3
+        assert [c.args[0] for c in windows.kernel.CloseHandle.call_args_list] == [
+            25,
+            20,
+        ]

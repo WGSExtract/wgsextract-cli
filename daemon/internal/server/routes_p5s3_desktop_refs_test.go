@@ -81,11 +81,40 @@ func TestP5S3_DocsCertificationAndGeneIobioRoutes(t *testing.T) {
 	}
 	remoteHdr := map[string]string{"Cookie": loginResp.Cookies()[0].Name + "=" + loginResp.Cookies()[0].Value}
 
-	// 1. Network consent pending -> 403 on all external routes.
-	for _, route := range []string{"/api/next/docs/link", "/api/docs/open", "/api/certification/open", "/api/gene/iobio/open"} {
-		resp, _ := doJSON(t, ts.Client(), http.MethodPost, ts.URL+route, map[string]any{"url": "https://www.ncbi.nlm.nih.gov/clinvar/"}, desktopHdr)
+	type docsURLReq struct {
+		URL string `json:"url"`
+	}
+	// 1. Network consent pending -> 403 on certification, iobio, and sample-derived lineage links (#2652),
+	// while exact shipped static docs URLs remain directly openable on local desktop.
+	for _, route := range []string{"/api/certification/open", "/api/gene/iobio/open"} {
+		resp, _ := doJSON(t, ts.Client(), http.MethodPost, ts.URL+route, docsURLReq{URL: "https://www.ncbi.nlm.nih.gov/clinvar/"}, desktopHdr)
 		if resp.StatusCode != http.StatusForbidden {
 			t.Fatalf("%s with pending consent: got %d, want 403", route, resp.StatusCode)
+		}
+	}
+	for _, lineageURL := range []string{
+		"https://www.yfull.com/tree/R-M269/",
+		"https://hras.yseq.net/?dna_type=y&hg=R-M269",
+		"https://discover.familytreedna.com/y-dna/R-M269/tree",
+	} {
+		for _, route := range []string{"/api/next/docs/link", "/api/docs/open"} {
+			resp, _ := doJSON(t, ts.Client(), http.MethodPost, ts.URL+route, docsURLReq{URL: lineageURL}, desktopHdr)
+			if resp.StatusCode != http.StatusForbidden {
+				t.Fatalf("%s(%q) with pending consent: got %d, want 403", route, lineageURL, resp.StatusCode)
+			}
+		}
+	}
+	for _, staticURL := range []string{
+		"https://www.ncbi.nlm.nih.gov/clinvar/",
+		"https://wgse.bio/wgsextract-cli/installation.html",
+		"https://wgse.bio/wgsextract-cli/docs/error-codes.html#missing_reference",
+	} {
+		r, body := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/next/docs/link", docsURLReq{URL: staticURL}, desktopHdr)
+		if r.StatusCode != http.StatusOK || body["href"] != staticURL {
+			t.Fatalf("/api/next/docs/link(%q) with pending consent: status=%d body=%v", staticURL, r.StatusCode, body)
+		}
+		if r2, _ := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/docs/open", docsURLReq{URL: staticURL}, desktopHdr); r2.StatusCode != http.StatusOK {
+			t.Fatalf("/api/docs/open(%q) with pending consent: got %d, want 200", staticURL, r2.StatusCode)
 		}
 	}
 
@@ -96,13 +125,14 @@ func TestP5S3_DocsCertificationAndGeneIobioRoutes(t *testing.T) {
 		t.Fatalf("save network settings failed: %d", resp.StatusCode)
 	}
 
-	// 2. /api/next/docs/link accepts diagnostic, learn, YFull, and HRAS URLs on desktop; remote sessions are forbidden.
+	// 2. /api/next/docs/link accepts diagnostic, learn, YFull, HRAS, and FTDNA URLs on desktop; remote sessions are forbidden.
 	validURLs := []string{
 		"https://wgse.bio/wgsextract-cli/docs/error-codes.html#missing_reference",
 		"https://www.ncbi.nlm.nih.gov/clinvar/",
 		"https://www.yfull.com/tree/R-M269/",
 		"https://www.yfull.com/mtree/H1a1/",
 		"https://hras.yseq.net/?dna_type=y&hg=R-M269",
+		"https://discover.familytreedna.com/y-dna/R-M269/tree",
 	}
 	for _, u := range validURLs {
 		r, body := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/next/docs/link", map[string]any{"url": u}, desktopHdr)
@@ -177,14 +207,14 @@ func TestP5S3_DocsCertificationAndGeneIobioRoutes(t *testing.T) {
 
 	openedMu.Lock()
 	defer openedMu.Unlock()
-	if len(openedURLs) != 3 {
-		t.Fatalf("expected 3 opened URLs, got %v", openedURLs)
+	if len(openedURLs) != 6 {
+		t.Fatalf("expected 6 opened URLs, got %v", openedURLs)
 	}
-	if openedURLs[1] != "https://wgse.bio/wgsextract-cli/certification.html#command-bam-to-cram" {
-		t.Fatalf("unexpected certification URL: %s", openedURLs[1])
+	if openedURLs[4] != "https://wgse.bio/wgsextract-cli/certification.html#command-bam-to-cram" {
+		t.Fatalf("unexpected certification URL: %s", openedURLs[4])
 	}
-	if openedURLs[2] != "https://gene.iobio.io/?build=GRCh38&gene=BRCA1" {
-		t.Fatalf("unexpected gene.iobio URL: %s", openedURLs[2])
+	if openedURLs[5] != "https://gene.iobio.io/?build=GRCh38&gene=BRCA1" {
+		t.Fatalf("unexpected gene.iobio URL: %s", openedURLs[5])
 	}
 }
 

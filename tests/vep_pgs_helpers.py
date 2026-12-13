@@ -12,7 +12,6 @@ import struct
 import subprocess
 import zlib
 from collections.abc import Callable, Mapping, Sequence
-from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -20,11 +19,15 @@ from typing import Any
 
 import pytest
 
+from tests.fakes.in_process_cli import (
+    _CompletedProcess,
+)
+from tests.fakes.in_process_cli import (
+    run_cli_in_process as run_cli_in_process,
+)
 from tests.htslib_helpers import bgzip_index as _subprocess_bgzip_index
 from wgsextract_cli.core import process_registry
-from wgsextract_cli.core.config import snapshot_config
 from wgsextract_cli.core.dependencies import clear_tool_caches
-from wgsextract_cli.core.execution_context import bound
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.pixi_tools import pixi_env_prefix
 
@@ -94,31 +97,6 @@ def put_vep_rs_on_path(monkeypatch: pytest.MonkeyPatch) -> None:
     if bin_dir:
         monkeypatch.setenv("PATH", bin_dir, prepend=os.pathsep)
         clear_tool_caches()
-
-
-def run_cli_in_process(args: Sequence[str]) -> tuple[int, str, str]:
-    """Run ``wgsextract_cli.main.main`` in-process without fd-level hiding."""
-    from wgsextract_cli.main import main
-
-    stdout, stderr = io.StringIO(), io.StringIO()
-    code = 0
-    with (
-        bound(config=snapshot_config()),
-        redirect_stdout(stdout),
-        redirect_stderr(stderr),
-    ):
-        try:
-            main(list(args))
-        except SystemExit as exc:
-            raw_code = exc.code
-            if raw_code is None:
-                code = 0
-            elif isinstance(raw_code, int):
-                code = raw_code
-            else:
-                stderr.write(f"{raw_code}\n")
-                code = 1
-    return code, stdout.getvalue(), stderr.getvalue()
 
 
 # --- Atomic cross-worker fixture cache ----------------------------------------
@@ -240,52 +218,6 @@ def atomic_fixture_cache(
 
 
 # --- In-process fake VEP dispatcher (exact resolved-path matching only) -------
-
-
-class _CompletedProcess:
-    """Minimal Popen-compatible result for synchronous in-process fake runs."""
-
-    def __init__(
-        self,
-        args: list[str],
-        returncode: int,
-        stdout: Any,
-        stderr: Any,
-        *,
-        stdout_data: str | bytes | None = None,
-        stderr_data: str | bytes | None = None,
-    ) -> None:
-        self.args = args
-        self.pid = 0
-        self.returncode: int | None = returncode
-        self.stdin: Any = None
-        self.stdout = stdout
-        self.stderr = stderr
-        self._stdout_data = stdout_data
-        self._stderr_data = stderr_data
-
-    def poll(self) -> int | None:
-        return self.returncode
-
-    def _internal_poll(self, *_args: Any, **_kwargs: Any) -> int | None:
-        return self.returncode
-
-    def wait(self, timeout: float | None = None) -> int:
-        del timeout
-        assert self.returncode is not None
-        return self.returncode
-
-    def communicate(
-        self, input: Any = None, timeout: float | None = None
-    ) -> tuple[Any, Any]:
-        del input, timeout
-        return self._stdout_data, self._stderr_data
-
-    def terminate(self) -> None:
-        pass
-
-    def kill(self) -> None:
-        pass
 
 
 def _stream_result(

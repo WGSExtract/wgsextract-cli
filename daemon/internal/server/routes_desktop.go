@@ -50,7 +50,6 @@ var (
 		"working_copy_dir":        "storage",
 		"working_copy_max_size":   "storage",
 		"working_copy_idle_hours": "storage",
-		"allow_removals":          "server",
 	}
 
 	nextEditableSettings = map[string]struct{}{
@@ -69,7 +68,6 @@ var (
 		"working_copy_dir":             {},
 		"working_copy_max_size":        {},
 		"working_copy_idle_hours":      {},
-		"allow_removals":               {},
 	}
 
 	nextDefaultSettings = map[string]any{
@@ -82,7 +80,6 @@ var (
 		"working_copy_dir":             "",
 		"working_copy_max_size":        int64(defaultDesktopPolicy.Limits.Storage.WorkingCopyMaxSizeGiB),
 		"working_copy_idle_hours":      int64(defaultDesktopPolicy.Limits.Storage.WorkingCopyIdleHours),
-		"allow_removals":               defaultDesktopPolicy.Protection.Destructive.DefaultAllowRemovals,
 	}
 
 	movableFolderKeys = []string{
@@ -318,34 +315,24 @@ func (s *Server) handleOpenBundleWorkspace(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-func (s *Server) removalsRestartNeeded(allowRemovals any) bool {
-	desired := allowRemovals == true
-	s.restartStateMu.RLock()
-	activeDest := s.activeDestructiveAllowed
-	pendingFlag := s.removalsRestartRequired
-	s.restartStateMu.RUnlock()
-	ws := s.snapshotWorkspace()
-	if ws.upstream != nil && activeDest != nil {
-		return *activeDest != desired
-	}
-	return pendingFlag
+type folderPermissionsResponse struct {
+	AllowedRoots         []string `json:"allowedRoots"`
+	AllowedRootLabels    []string `json:"allowedRootLabels"`
+	RootsRestartRequired bool     `json:"rootsRestartRequired"`
+	RootsRestartFailed   bool     `json:"rootsRestartFailed,omitempty"`
 }
 
-func (s *Server) folderPermissionsPayload(roots []string, allowRemovals any, restartFailed bool) map[string]any {
+func (s *Server) folderPermissionsPayload(roots []string, restartFailed bool) folderPermissionsResponse {
 	s.restartStateMu.RLock()
 	rootsReq := s.rootsRestartRequired
 	s.restartStateMu.RUnlock()
 
-	payload := map[string]any{
-		"allowedRoots":            roots,
-		"allowedRootLabels":       roots,
-		"rootsRestartRequired":    rootsReq,
-		"removalsRestartRequired": s.removalsRestartNeeded(allowRemovals),
+	return folderPermissionsResponse{
+		AllowedRoots:         roots,
+		AllowedRootLabels:    roots,
+		RootsRestartRequired: rootsReq,
+		RootsRestartFailed:   restartFailed,
 	}
-	if restartFailed {
-		payload["rootsRestartFailed"] = true
-	}
-	return payload
 }
 
 func (s *Server) upstreamHasActiveJobs(ctx context.Context, ws workspaceSnapshot) (bool, error) {
@@ -416,14 +403,9 @@ func (s *Server) applyAllowedRoots(ctx context.Context, capturedGen uint64, targ
 			effectiveDestructive = &v
 		}
 		doc, rerr := readConfigTOMLDoc(target)
-		if rerr == nil && effectiveDestructive == nil {
-			desired := extractEditableSettings(doc)["allow_removals"] == true
-			effectiveDestructive = &desired
-		}
 		s.restartStateMu.Lock()
 		s.rootsRestartRequired = false
 		s.rootsRestartFailed = false
-		s.removalsRestartRequired = false
 		if effectiveDestructive != nil {
 			v := *effectiveDestructive
 			s.activeDestructiveAllowed = &v
@@ -505,19 +487,6 @@ func (s *Server) applyAllowedRoots(ctx context.Context, capturedGen uint64, targ
 		return markDeferred()
 	}
 
-	keepPendingRemovals := func() {
-		doc, rerr := readConfigTOMLDoc(target)
-		if rerr != nil {
-			return
-		}
-		desired := extractEditableSettings(doc)["allow_removals"] == true
-		s.restartStateMu.Lock()
-		if s.activeDestructiveAllowed != nil && *s.activeDestructiveAllowed != desired {
-			s.removalsRestartRequired = true
-		}
-		s.restartStateMu.Unlock()
-	}
-	keepPendingRemovals()
 	if !isCurrent() {
 		return markDeferred()
 	}
@@ -526,30 +495,24 @@ func (s *Server) applyAllowedRoots(ctx context.Context, capturedGen uint64, targ
 	// server and the managed exit callback does not double-bump workspace generation.
 	stoppedGen, swapped, _ := s.swapWorkspaceIfGeneration(capturedGen, nil, "", true)
 	if !swapped {
-		keepPendingRemovals()
 		return markDeferred()
 	}
 	capturedGen = stoppedGen
 
 	if err := lifecycle.Stop(ctx); err != nil {
-		keepPendingRemovals()
 		return markFailed()
 	}
 
 	if lifecycle.Start == nil {
-		keepPendingRemovals()
 		return markFailed()
 	}
 	newURL, newToken, destructive, err := lifecycle.Start(ctx)
 	if err != nil || newURL == nil {
-		keepPendingRemovals()
 		return markFailed()
 	}
 	if newGen, swapped, err := s.swapWorkspaceIfGeneration(capturedGen, newURL, newToken, true); err != nil {
-		keepPendingRemovals()
 		return markFailed()
 	} else if !swapped {
-		keepPendingRemovals()
 		return markDeferred()
 	} else {
 		capturedGen = newGen
@@ -704,29 +667,28 @@ func (s *Server) handleNextSettings(w http.ResponseWriter, r *http.Request, info
 		allowUpdates = cu
 	}
 
-	perms := s.folderPermissionsPayload(allowedRoots, values["allow_removals"], false)
+	perms := s.folderPermissionsPayload(allowedRoots, false)
 	payload := map[string]any{
-		"path":                    cfgPath,
-		"target":                  target,
-		"displayPath":             cfgPath,
-		"values":                  values,
-		"workspace":               workspace,
-		"workspaceLabel":          workspace,
-		"bundleWorkspace":         bundleRoot,
-		"workingCopyLabels":       labels["workingCopyStrings"],
-		"jobHistoryLabels":        labels["jobHistoryStrings"],
-		"setupLabels":             labels["nextSetupStrings"],
-		"parityLabels":            labels["nextSettingsStrings"],
-		"allowedRoots":            perms["allowedRoots"],
-		"allowedRootLabels":       perms["allowedRootLabels"],
-		"rootsRestartRequired":    perms["rootsRestartRequired"],
-		"removalsRestartRequired": perms["removalsRestartRequired"],
-		"workspaceRevision":       wsMoveRev,
-		"setupRevision":           setupRev,
-		"bundleGeneration":        bundleGen,
-		"hostName":                hostName,
-		"remote":                  false,
-		"ui":                      uiVal,
+		"path":                 cfgPath,
+		"target":               target,
+		"displayPath":          cfgPath,
+		"values":               values,
+		"workspace":            workspace,
+		"workspaceLabel":       workspace,
+		"bundleWorkspace":      bundleRoot,
+		"workingCopyLabels":    labels["workingCopyStrings"],
+		"jobHistoryLabels":     labels["jobHistoryStrings"],
+		"setupLabels":          labels["nextSetupStrings"],
+		"parityLabels":         labels["nextSettingsStrings"],
+		"allowedRoots":         perms.AllowedRoots,
+		"allowedRootLabels":    perms.AllowedRootLabels,
+		"rootsRestartRequired": perms.RootsRestartRequired,
+		"workspaceRevision":    wsMoveRev,
+		"setupRevision":        setupRev,
+		"bundleGeneration":     bundleGen,
+		"hostName":             hostName,
+		"remote":               false,
+		"ui":                   uiVal,
 		"network": map[string]any{
 			"consent":           consent,
 			"mode":              netMode,
@@ -800,7 +762,6 @@ func (s *Server) handleNextSettingsSave(w http.ResponseWriter, r *http.Request, 
 	}
 
 	var updatedValues map[string]any
-	var removalsChanged bool
 	err = auth.WithSettingsFileLock(cfgPath, func(lockedTarget string) error {
 		if lockedTarget != expectedTarget {
 			return &auth.HTTPError{Status: http.StatusConflict, Message: "The active settings file has changed", Code: "stale_settings"}
@@ -816,9 +777,6 @@ func (s *Server) handleNextSettingsSave(w http.ResponseWriter, r *http.Request, 
 					return &auth.HTTPError{Status: http.StatusConflict, Message: "workspaceMoveStale", Code: "workspaceMoveStale"}
 				}
 			}
-		}
-		if newRem, hasRem := body.Values["allow_removals"]; hasRem {
-			removalsChanged = (current["allow_removals"] == true) != (newRem == true)
 		}
 		for k, v := range body.Values {
 			normalized := normalizeSettingValueForTOML(k, v)
@@ -846,22 +804,13 @@ func (s *Server) handleNextSettingsSave(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
-	if removalsChanged {
-		desired := updatedValues["allow_removals"] == true
-		s.restartStateMu.Lock()
-		if s.activeDestructiveAllowed != nil && *s.activeDestructiveAllowed == desired {
-			s.removalsRestartRequired = false
-		} else {
-			s.removalsRestartRequired = true
-		}
-		s.restartStateMu.Unlock()
-	}
-
 	s.invalidateReferencesCache()
 
-	writeJSON(w, http.StatusOK, map[string]any{
-		"values":                  updatedValues,
-		"removalsRestartRequired": s.removalsRestartNeeded(updatedValues["allow_removals"]),
+	type nextSettingsSaveResponse struct {
+		Values any `json:"values"`
+	}
+	writeJSON(w, http.StatusOK, nextSettingsSaveResponse{
+		Values: updatedValues,
 	})
 }
 
@@ -906,10 +855,9 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 			return
 		}
 		roots := extractAllowedRoots(doc)
-		allowRemovals := extractEditableSettings(doc)["allow_removals"]
 
 		s.restartStateMu.RLock()
-		needsRestart := s.rootsRestartRequired || s.removalsRestartRequired
+		needsRestart := s.rootsRestartRequired
 		activeDest := s.activeDestructiveAllowed
 		s.restartStateMu.RUnlock()
 		outcome := "applied"
@@ -921,7 +869,7 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 				s.publishNativeDestructiveIfGen(capturedGen, *activeDest)
 			}
 		}
-		writeJSON(w, http.StatusOK, s.folderPermissionsPayload(roots, allowRemovals, outcome == "failed"))
+		writeJSON(w, http.StatusOK, s.folderPermissionsPayload(roots, outcome == "failed"))
 		return
 	}
 
@@ -932,7 +880,6 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 	}
 
 	var updatedRoots []string
-	var allowRemovals any
 	var changed bool
 	err = auth.WithSettingsFileLock(cfgPath, func(lockedTarget string) error {
 		if lockedTarget != expectedTarget {
@@ -942,7 +889,6 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 		if rerr != nil {
 			return &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Refusing to update malformed config.toml."}
 		}
-		allowRemovals = extractEditableSettings(doc)["allow_removals"]
 		current := extractAllowedRoots(doc)
 		if len(current) != len(body.Expected) {
 			return &auth.HTTPError{Status: http.StatusConflict, Message: "allowedRootsChanged", Code: "allowedRootsChanged"}
@@ -1014,7 +960,7 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 	if changed {
 		s.invalidateReferencesCache()
 	}
-	writeJSON(w, http.StatusOK, s.folderPermissionsPayload(updatedRoots, allowRemovals, outcome == "failed"))
+	writeJSON(w, http.StatusOK, s.folderPermissionsPayload(updatedRoots, outcome == "failed"))
 }
 
 func canonicalAllowedFolder(folder string) (string, error) {
@@ -1539,7 +1485,7 @@ func extractAllowedRoots(doc map[string]any) []string {
 
 func validSettingValue(key string, value any) bool {
 	switch key {
-	case "keep_awake", "atomic_outputs", "allow_removals":
+	case "keep_awake", "atomic_outputs":
 		_, ok := value.(bool)
 		return ok
 	case "server_max_jobs":

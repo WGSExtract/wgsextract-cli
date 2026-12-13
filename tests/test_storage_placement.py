@@ -109,6 +109,27 @@ def test_1727_windows_detects_unc_and_mapped_drives(monkeypatch, path, expected)
     assert StorageInspector().classify(path) == expected
 
 
+def test_2656_windows_remote_drive_binds_win32_signature_and_drive_remote(monkeypatch):
+    import ctypes
+    from ctypes import wintypes
+    from types import SimpleNamespace
+
+    seen: list[str] = []
+
+    def get_drive_type(root: str) -> int:
+        seen.append(root)
+        return 4 if root == "Z:\\" else 3
+
+    kernel32 = SimpleNamespace(GetDriveTypeW=get_drive_type)
+    monkeypatch.setattr(storage_placement.sys, "platform", "win32")
+    monkeypatch.setattr(ctypes, "WinDLL", lambda _name: kernel32, raising=False)
+    assert storage_placement.windows_remote_drive("Z:\\") is True
+    assert storage_placement.windows_remote_drive("C:\\") is False
+    assert seen == ["Z:\\", "C:\\"]
+    assert get_drive_type.argtypes == (wintypes.LPCWSTR,)  # type: ignore[attr-defined]
+    assert get_drive_type.restype is wintypes.UINT  # type: ignore[attr-defined]
+
+
 @needs_tools("samtools")
 @pytest.mark.parametrize(
     ("storage", "scratch_dir", "expected"),

@@ -19,6 +19,7 @@ from tests.lineage_test_helpers import (
     prepared_clinvar_vcf,
     run_cli_in_process,
 )
+from wgsextract_cli import main as cli_main
 from wgsextract_cli.core.config import get_config_path, scoped_config, settings
 
 if TYPE_CHECKING:
@@ -155,6 +156,12 @@ def test_run_cli_in_process_restores_stdio_fds_objects_environ_and_closes_buffer
         os.environ["WGSE_TEST_KEEP"] = "mutated"
         os.environ.pop("WGSE_TEST_DELETE", None)
 
+        if argv != ["boom"]:
+            out_buf.write("captured-out")
+            err_buf.write("captured-err")
+            out_buf.flush()
+            err_buf.flush()
+
         devnull = os.open(os.devnull, os.O_WRONLY)
         try:
             os.dup2(devnull, 1)
@@ -168,11 +175,9 @@ def test_run_cli_in_process_restores_stdio_fds_objects_environ_and_closes_buffer
 
         if argv == ["boom"]:
             raise RuntimeError("boom")
-        out_buf.write("captured-out")
-        err_buf.write("captured-err")
         raise SystemExit(0)
 
-    monkeypatch.setattr(lineage_test_helpers, "main", fake_main)
+    monkeypatch.setattr(cli_main, "main", fake_main)
 
     fd1_file = tmp_path / "fd1.bin"
     fd2_file = tmp_path / "fd2.bin"

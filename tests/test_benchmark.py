@@ -1,7 +1,6 @@
 import argparse
 import hashlib
 import json
-import subprocess
 import sys
 import threading
 import time
@@ -277,17 +276,10 @@ def _benchmark(outdir: Path, *argv: str, packaged_templates: Context) -> Benchma
         spawn_hooks_context(in_process_cli=True, cache_bwa_index=True),
     ):
         install_tool_version_cache(mp)
-        completed = packaged_templates.run(
-            lambda: run_cli_in_process(
-                cli_argv,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-            )
+        returncode, stdout, stderr = packaged_templates.run(
+            run_cli_in_process, cli_argv
         )
-    stdout = str(completed._stdout_data or "")
-    stderr = str(completed._stderr_data or "")
-    assert completed.returncode == 0, stdout + stderr
+    assert returncode == 0, stdout + stderr
     (run_dir,) = (outdir / "runs").iterdir()
     return BenchmarkRun(stdout, run_dir)
 

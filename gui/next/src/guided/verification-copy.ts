@@ -1,4 +1,4 @@
-import { conversionRequiredCode, destructiveDisabledCode } from "../../../app/shared/policy.ts";
+import { conversionRequiredCode, destructiveDisabledCode, labFileProtectedCode } from "../../../app/shared/policy.ts";
 import { message } from "../locale.ts";
 import type { Conversion } from "./convert.ts";
 import { moveOp, type FollowUpOp } from "./verification.ts";
@@ -114,6 +114,8 @@ export function followUpError(op: FollowUpOp, code?: string) {
       return message("next.verify.errors.this-verification-receipt-is-no-longer-current-verify");
     case destructiveDisabledCode():
       return verificationText.optIn;
+    case labFileProtectedCode():
+      return message("next.libraryMeta.deleteOutputsLabBlocked");
     case "busy":
       return message("next.verify.errors.the-server-could-not-check-job-activity-and");
     case "in_use":

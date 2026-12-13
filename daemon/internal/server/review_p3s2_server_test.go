@@ -17,15 +17,20 @@ import (
 )
 
 // TestP3S2DisablingDestructiveModeAfterStartupUpdatesNativeDeleteGate verifies P1-6:
-// applying allow_removals=false via desktop settings restart publishes the disabled
-// destructive policy to NativeLibrary so BOTH delete routes and remove-person refuse with 403 destructive.
+// when a managed job-server restart returns destructive=false, the disabled destructive
+// policy is published to NativeLibrary so BOTH delete routes and remove-person refuse
+// with 403 destructive.
 func TestP3S2DisablingDestructiveModeAfterStartupUpdatesNativeDeleteGate(t *testing.T) {
 	base := realServerTempDir(t)
 	libRoot := filepath.Join(base, "genomes")
+	extraRoot := filepath.Join(base, "extra")
 	wsDir := filepath.Join(base, "workspace")
 	aliceDir := filepath.Join(libRoot, "Alice")
 	wgseDir := filepath.Join(aliceDir, "wgse")
 	if err := os.MkdirAll(wgseDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(extraRoot, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(wsDir, "server"), 0o700); err != nil {
@@ -41,7 +46,7 @@ func TestP3S2DisablingDestructiveModeAfterStartupUpdatesNativeDeleteGate(t *test
 	}
 
 	cfgPath := filepath.Join(wsDir, "config.toml")
-	cfgContent := fmt.Sprintf("server_allowed_paths = [%q]\n\n[server]\nallow_removals = true\n", libRoot)
+	cfgContent := fmt.Sprintf("server_allowed_paths = [%q]\n", libRoot)
 	if err := os.WriteFile(cfgPath, []byte(cfgContent), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -97,16 +102,11 @@ func TestP3S2DisablingDestructiveModeAfterStartupUpdatesNativeDeleteGate(t *test
 			ActiveDestructiveAllowed: &initialDestructive,
 			Stop:                     func(_ context.Context) error { return nil },
 			Start: func(_ context.Context) (*url.URL, string, bool, error) {
-				doc, rerr := readConfigTOMLDoc(cfgTarget)
-				if rerr != nil {
-					return nil, "", false, rerr
-				}
-				allowRem := extractEditableSettings(doc)["allow_removals"] == true
 				tok := fmt.Sprintf("tok-restart-%d", restartSeq.Add(1))
 				up := makeUpstream(tok)
 				spawned = append(spawned, up)
 				u, _ := url.Parse(up.URL)
-				return u, tok, allowRem, nil
+				return u, tok, false, nil
 			},
 		},
 	})
@@ -137,36 +137,28 @@ func TestP3S2DisablingDestructiveModeAfterStartupUpdatesNativeDeleteGate(t *test
 		t.Fatalf("expected destructive_allowed=true and 1 file before disable, got %+v", preview)
 	}
 
-	// 2. Save allow_removals=false via POST /api/next/settings/save.
-	resp, raw = doJSONString(t, client, http.MethodPost, ts.URL+"/api/next/settings/save", map[string]any{
-		"path":   cfgPath,
-		"target": cfgTarget,
-		"values": map[string]any{"allow_removals": false},
+	// 2. Trigger a managed job-server restart via allowed-roots add -> lifecycle Start reports destructive=false.
+	type addRootReq struct {
+		Path                   string   `json:"path"`
+		Target                 string   `json:"target"`
+		Action                 string   `json:"action"`
+		Expected               []string `json:"expected"`
+		Folder                 string   `json:"folder"`
+		ConfirmedCanonicalPath string   `json:"confirmedCanonicalPath"`
+	}
+	resp, raw = doJSONString(t, client, http.MethodPost, ts.URL+"/api/next/settings/allowed-roots", addRootReq{
+		Path:                   cfgPath,
+		Target:                 cfgTarget,
+		Action:                 "add",
+		Expected:               []string{libRoot},
+		Folder:                 extraRoot,
+		ConfirmedCanonicalPath: extraRoot,
 	}, desktopHdr)
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("POST /api/next/settings/save: %d %s", resp.StatusCode, raw)
-	}
-
-	// 3. Apply via POST /api/next/settings/allowed-roots (action: apply) -> restarts managed server with destructive=false.
-	resp, raw = doJSONString(t, client, http.MethodPost, ts.URL+"/api/next/settings/allowed-roots", map[string]any{
-		"path":   cfgPath,
-		"target": cfgTarget,
-		"action": "apply",
-	}, desktopHdr)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("POST /api/next/settings/allowed-roots apply: %d %s", resp.StatusCode, raw)
-	}
-	var permResp struct {
-		RemovalsRestartRequired bool `json:"removalsRestartRequired"`
-	}
-	if err := json.Unmarshal([]byte(raw), &permResp); err != nil {
-		t.Fatal(err)
-	}
-	if permResp.RemovalsRestartRequired {
-		t.Fatalf("expected removalsRestartRequired=false after apply, got %s", raw)
+		t.Fatalf("POST /api/next/settings/allowed-roots add: %d %s", resp.StatusCode, raw)
 	}
 	if restartSeq.Load() != 1 {
-		t.Fatalf("expected managed server restart on removals apply, got %d", restartSeq.Load())
+		t.Fatalf("expected managed server restart on allowed-roots add, got %d", restartSeq.Load())
 	}
 
 	// 4. Preview now reports destructive_allowed=false.

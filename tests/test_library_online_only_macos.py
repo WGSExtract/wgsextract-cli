@@ -490,6 +490,11 @@ def test_dataless_io_restores_the_previous_thread_policy_even_on_error(
             raise ValueError("scan failed")
     assert mac_thread_io_policy.current() == 2
     mac_thread_io_policy.loader.assert_called_with(None, use_errno=True)
+    libc = mac_thread_io_policy.loader.return_value
+    assert libc.getiopolicy_np.argtypes == [ctypes.c_int, ctypes.c_int]
+    assert libc.getiopolicy_np.restype is ctypes.c_int
+    assert libc.setiopolicy_np.argtypes == [ctypes.c_int, ctypes.c_int, ctypes.c_int]
+    assert libc.setiopolicy_np.restype is ctypes.c_int
 
 
 def test_approved_reference_read_can_materialize_inside_unapproved_guard(

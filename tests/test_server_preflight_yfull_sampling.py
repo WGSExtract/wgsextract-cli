@@ -35,6 +35,11 @@ from wgsextract_cli.core import (
 )
 from wgsextract_cli.core.alignment import read_counts, sequencing
 from wgsextract_cli.core.optional_tools import missing_tools
+from wgsextract_cli.core.process_registry import (
+    close_pipes,
+    process_group_kwargs,
+    terminate_trees,
+)
 from wgsextract_cli.core.ref_library.assets import reference_dict_path
 from wgsextract_cli.core.utils import (
     MissingDependencyError,
@@ -553,51 +558,77 @@ def test_2188_yfull_sample_reads_interrupts_stalled_pipe_at_deadline(
         pytest.skip("POSIX PollSelector path is not used on Windows")
     spawned: list[subprocess.Popen[Any]] = []
     real_popen = subprocess.Popen
+    stall = "time.sleep(30)"
+    assert stall in script
+    ready_script = "import sys; " + script.replace(
+        stall, f"sys.stderr.write('READY\\n'); sys.stderr.flush(); {stall}", 1
+    )
+    ready_proc = real_popen(
+        [sys.executable, "-S", "-c", ready_script],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        **process_group_kwargs(),
+    )
+    try:
+        assert ready_proc.stderr is not None
+        ready = ready_proc.stderr.readline()
+        if ready.strip() != b"READY":
+            rest = ready_proc.stderr.read()
+            ready_proc.stderr.close()
+            raise AssertionError(
+                "stalled-pipe child failed before signalling ready "
+                f"(rc={ready_proc.poll()}): {(ready + rest).decode('utf-8', 'replace')!r}"
+            )
+        ready_proc.stderr.close()
 
-    def fake_popen(_cmd: object, *args: Any, **kwargs: Any) -> subprocess.Popen[Any]:
-        proc: subprocess.Popen[Any] = real_popen(
-            [sys.executable, "-c", script],
-            *args,
-            **kwargs,
+        def fake_popen(cmd: Any, *args: Any, **kwargs: Any) -> subprocess.Popen[Any]:
+            if not spawned:
+                spawned.append(ready_proc)
+                return ready_proc
+            proc: subprocess.Popen[Any] = real_popen(cmd, *args, **kwargs)
+            spawned.append(proc)
+            return proc
+
+        monkeypatch.setattr(sys, "platform", platform_mode)
+        monkeypatch.setattr(subprocess, "Popen", fake_popen)
+        monkeypatch.setattr(
+            dependencies, "get_tool_path", lambda name, fresh=False: "samtools"
         )
-        spawned.append(proc)
-        return proc
+        head_calls = 0
+        real_run_captured = yfull_realign.run_captured
 
-    monkeypatch.setattr(sys, "platform", platform_mode)
-    monkeypatch.setattr(subprocess, "Popen", fake_popen)
-    monkeypatch.setattr(
-        dependencies, "get_tool_path", lambda name, fresh=False: "samtools"
-    )
-    head_calls = 0
-    real_run_captured = yfull_realign.run_captured
+        def spy_run_captured(cmd: Any, *args: Any, **kwargs: Any) -> object:
+            nonlocal head_calls
+            if isinstance(cmd, (list, tuple)) and "head" in cmd:
+                head_calls += 1
+            return real_run_captured(cmd, *args, **kwargs)
 
-    def spy_run_captured(cmd: Any, *args: Any, **kwargs: Any) -> object:
-        nonlocal head_calls
-        if isinstance(cmd, (list, tuple)) and "head" in cmd:
-            head_calls += 1
-        return real_run_captured(cmd, *args, **kwargs)
+        monkeypatch.setattr(yfull_realign, "run_captured", spy_run_captured)
 
-    monkeypatch.setattr(yfull_realign, "run_captured", spy_run_captured)
+        start = time.monotonic()
+        plan = yfull_realign.plan_yfull_realign(
+            tmp_path / "stalled.bam",
+            "\n".join(_HG38_HEADER),
+            contigs=["chrY"],
+            can_sample=True,
+            sample_timeout=0.5,
+        )
+        elapsed = time.monotonic() - start
 
-    start = time.monotonic()
-    plan = yfull_realign.plan_yfull_realign(
-        tmp_path / "stalled.bam",
-        "\n".join(_HG38_HEADER),
-        contigs=["chrY"],
-        can_sample=True,
-        sample_timeout=0.2,
-    )
-    elapsed = time.monotonic() - start
-
-    assert elapsed < 2.0, f"stalled sample blocked for {elapsed:.2f}s"
-    assert len(spawned) == 1 and spawned[0].poll() is not None
-    assert head_calls == 0
-    if expected is None:
-        assert plan.sampled_reads == 0 and plan.unpaired_count == 0
-    else:
-        assert plan.sampled_reads == expected.records
-        assert plan.unpaired_count == expected.unpaired
-        assert plan.unpaired_example == expected.first_unpaired
+        assert elapsed < 5.0, f"stalled sample blocked for {elapsed:.2f}s"
+        assert len(spawned) == 1 and spawned[0].poll() is not None
+        assert head_calls == 0
+        if expected is None:
+            assert plan.sampled_reads == 0 and plan.unpaired_count == 0
+        else:
+            assert plan.sampled_reads == expected.records
+            assert plan.unpaired_count == expected.unpaired
+            assert plan.unpaired_example == expected.first_unpaired
+    finally:
+        if ready_proc.poll() is None:
+            terminate_trees([ready_proc])
+        close_pipes(ready_proc)
 
 
 @needs_tools("samtools", "bgzip", "bwa")
@@ -941,25 +972,56 @@ def test_2228_yfull_pacbio_byte_and_deadline_truncation_policy(
 
     # Deadline-capped after 1 single-end record stays inconclusive -> requires both mappers.
     real_popen = subprocess.Popen
-    script = (
+    ready_script = (
         "import sys, time; "
         "sys.stdout.write('m64001_1/1/ccs\\t0\\tchrY\\t10\\t60\\t50M\\t*\\t0\\t0\\tA\\tI\\n'); "
-        "sys.stdout.flush(); time.sleep(30)"
+        "sys.stdout.flush(); sys.stderr.write('READY\\n'); sys.stderr.flush(); time.sleep(30)"
     )
+    spawned: list[subprocess.Popen[Any]] = []
+    ready_proc = real_popen(
+        [sys.executable, "-S", "-c", ready_script],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        **process_group_kwargs(),
+    )
+    try:
+        assert ready_proc.stderr is not None
+        ready = ready_proc.stderr.readline()
+        if ready.strip() != b"READY":
+            rest = ready_proc.stderr.read()
+            ready_proc.stderr.close()
+            raise AssertionError(
+                "stalled-pipe child failed before signalling ready "
+                f"(rc={ready_proc.poll()}): {(ready + rest).decode('utf-8', 'replace')!r}"
+            )
+        ready_proc.stderr.close()
 
-    def fake_popen(_cmd: object, *args: Any, **kwargs: Any) -> subprocess.Popen[Any]:
-        return real_popen([sys.executable, "-c", script], *args, **kwargs)
+        def fake_popen(cmd: Any, *args: Any, **kwargs: Any) -> subprocess.Popen[Any]:
+            if not spawned:
+                spawned.append(ready_proc)
+                return ready_proc
+            proc: subprocess.Popen[Any] = real_popen(cmd, *args, **kwargs)
+            spawned.append(proc)
+            return proc
 
-    with monkeypatch.context() as mp:
-        mp.setattr(subprocess, "Popen", fake_popen)
-        mp.setattr(dependencies, "get_tool_path", lambda name, fresh=False: "samtools")
-        plan = yfull_realign.plan_yfull_realign(
-            tmp_path / "stalled_pb.bam",
-            header,
-            contigs=["chrY"],
-            can_sample=True,
-            sample_timeout=0.2,
-        )
+        with monkeypatch.context() as mp:
+            mp.setattr(subprocess, "Popen", fake_popen)
+            mp.setattr(
+                dependencies, "get_tool_path", lambda name, fresh=False: "samtools"
+            )
+            plan = yfull_realign.plan_yfull_realign(
+                tmp_path / "stalled_pb.bam",
+                header,
+                contigs=["chrY"],
+                can_sample=True,
+                sample_timeout=0.5,
+            )
+        assert len(spawned) == 1 and spawned[0].poll() is not None
+    finally:
+        if ready_proc.poll() is None:
+            terminate_trees([ready_proc])
+        close_pipes(ready_proc)
     assert plan.pairing == "inconclusive"
     assert plan.sampled_reads == 1
     assert yfull_realign.resolve_yfull_mappers(plan) == ("minimap2", "bwa")

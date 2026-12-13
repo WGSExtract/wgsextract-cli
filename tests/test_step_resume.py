@@ -75,6 +75,42 @@ def test_1248_item_4_step_and_journal_restore_inherited_run_tag(
     assert os.environ.get(RUN_TAG) == previous
 
 
+def test_2656_windows_empty_run_tag_restore_types_set_environment_variable(
+    tmp_path, monkeypatch
+):
+    import ctypes
+    from ctypes import wintypes
+    from types import SimpleNamespace
+
+    from wgsextract_cli.core import steps as steps_module
+
+    calls: list[tuple[str, str]] = []
+
+    def set_env(name: str, value: str) -> int:
+        calls.append((name, value))
+        return 1
+
+    kernel32 = SimpleNamespace(SetEnvironmentVariableW=set_env)
+    loaded: list[tuple[str, bool]] = []
+
+    def fake_windll(name: str, *, use_last_error: bool = False) -> SimpleNamespace:
+        loaded.append((name, use_last_error))
+        return kernel32
+
+    monkeypatch.setenv(RUN_TAG, "")
+    monkeypatch.setattr(steps_module.sys, "platform", "win32")
+    monkeypatch.setattr(ctypes, "WinDLL", fake_windll, raising=False)
+
+    with StepJournal(tmp_path / "steps.json", "synthetic", ResumePolicy()) as journal:
+        with journal.running(journal.decide(Step("call"))):
+            pass
+
+    assert loaded == [("kernel32", True)]
+    assert set_env.argtypes == (wintypes.LPCWSTR, wintypes.LPCWSTR)  # type: ignore[attr-defined]
+    assert set_env.restype is wintypes.BOOL  # type: ignore[attr-defined]
+    assert calls == [(RUN_TAG, "")]
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows CRT drops empty values")
 def test_1248_item_4_windows_children_inherit_an_empty_tag_after_the_step(tmp_path):
     code = """

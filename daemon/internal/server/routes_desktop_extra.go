@@ -204,23 +204,38 @@ func (s *Server) requireNetworkChoice(activity string) *auth.HTTPError {
 	return nil
 }
 
-// allowedExternalDocURL validates public diagnostic, Learn doc, and lineage URLs
-// against the central policy allowlist.
-func allowedExternalDocURL(href string) (string, bool) {
-	u, ok := defaultDesktopExtraPolicy.AllowedExternalURL(href)
-	if !ok {
-		return "", false
+// resolveExternalDocURL validates public diagnostic, Learn doc, and lineage URLs
+// against the central policy allowlist. Sample-derived lineage links (YFull, HRAS,
+// FamilyTreeDNA Discover) are classified before static docs so they always require
+// network consent and respect Network mode (#2652). Exact shipped static docs URLs
+// are allowed on the local desktop without requiring network consent.
+func (s *Server) resolveExternalDocURL(href string) (string, *auth.HTTPError) {
+	if u, ok := defaultDesktopExtraPolicy.LineageLinkURL(href); ok {
+		if herr := s.requireNetworkChoice("external"); herr != nil {
+			return "", herr
+		}
+		return u.String(), nil
 	}
-	return u.String(), true
+	if u, ok := defaultDesktopExtraPolicy.DiagnosticDocURL(href); ok {
+		return u.String(), nil
+	}
+	if u, ok := defaultDesktopExtraPolicy.LearnDocURL(href); ok {
+		return u.String(), nil
+	}
+	return "", &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid documentation URL.", Code: "usage"}
+}
+
+type nextDocsLinkResponse struct {
+	Href string `json:"href"`
+}
+
+type okResponse struct {
+	OK bool `json:"ok"`
 }
 
 // --- Docs routes (/api/next/docs/link, /api/docs/open) ---
 
 func (s *Server) handleNextDocsLink(w http.ResponseWriter, r *http.Request, _ requestAuthInfo) {
-	if herr := s.requireNetworkChoice("external"); herr != nil {
-		writeHTTPError(w, herr, false)
-		return
-	}
 	var body struct {
 		URL any `json:"url"`
 	}
@@ -233,22 +248,18 @@ func (s *Server) handleNextDocsLink(w http.ResponseWriter, r *http.Request, _ re
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid documentation URL.", Code: "usage"}, false)
 		return
 	}
-	resolved, ok := allowedExternalDocURL(rawURL)
-	if !ok {
-		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid documentation URL.", Code: "usage"}, false)
+	resolved, herr := s.resolveExternalDocURL(rawURL)
+	if herr != nil {
+		writeHTTPError(w, herr, false)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"href": resolved})
+	writeJSON(w, http.StatusOK, nextDocsLinkResponse{Href: resolved})
 }
 
 func (s *Server) handleDocsOpen(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
 	if !s.requireDesktopRoute(w, r, info) {
 		return
 	}
-	if herr := s.requireNetworkChoice("external"); herr != nil {
-		writeHTTPError(w, herr, false)
-		return
-	}
 	var body struct {
 		URL any `json:"url"`
 	}
@@ -261,16 +272,16 @@ func (s *Server) handleDocsOpen(w http.ResponseWriter, r *http.Request, info req
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid documentation URL.", Code: "usage"}, false)
 		return
 	}
-	resolved, ok := allowedExternalDocURL(rawURL)
-	if !ok {
-		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid documentation URL.", Code: "usage"}, false)
+	resolved, herr := s.resolveExternalDocURL(rawURL)
+	if herr != nil {
+		writeHTTPError(w, herr, false)
 		return
 	}
 	if err := opener.OpenURL(r.Context(), resolved, s.openerOptions()); err != nil {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not open documentation in the system browser."}, false)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	writeJSON(w, http.StatusOK, okResponse{OK: true})
 }
 
 // --- Certification route (/api/certification/open) ---

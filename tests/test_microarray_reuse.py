@@ -9,7 +9,6 @@ regenerates exactly what is affected.
 import csv
 import gzip
 import json
-import logging
 import os
 import shutil
 from pathlib import Path
@@ -17,6 +16,7 @@ from typing import Any
 
 import pytest
 
+from tests.fakes.in_process_cli import run_cli_in_process
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_htslib, write_fasta
 from tests.microarray_helpers import install_all_sites
@@ -24,9 +24,7 @@ from tests.test_microarray_library import MARKERS, _library, _sample_bam
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.api.microarray import MicroarrayParams
 from wgsextract_cli.commands._microarray import reuse
-from wgsextract_cli.core.config import get_config_path, reload_settings, set_config_path
 from wgsextract_cli.core.results import CommandResult, collecting
-from wgsextract_cli.main import main
 
 pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 
@@ -36,25 +34,10 @@ KIT = "sample_CombinedKit.txt"
 CALLS = "sample_combined.vcf.gz"
 
 
-def _run_in_process_cli(args: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
-    """Invoke the CLI entrypoint in-process while isolating config and logging."""
-    root = logging.getLogger()
-    level = root.level
-    saved_config = get_config_path()
-    with monkeypatch.context() as scoped:
-        scoped.setattr(root, "handlers", [])
-        try:
-            main(args)
-            code = 0
-        except SystemExit as exc:
-            if not isinstance(exc.code, int):
-                raise
-            code = exc.code
-        finally:
-            root.setLevel(level)
-            set_config_path(saved_config)
-            reload_settings()
-    assert code == 0, f"CLI exited with {code} for {args}"
+def _run_in_process_cli(args: list[str]) -> None:
+    """Invoke the CLI entrypoint in-process and require exit code 0."""
+    code, stdout, stderr = run_cli_in_process(args)
+    assert code == 0, f"CLI exited with {code} for {args}:\n{stdout}{stderr}"
 
 
 def _rebase_sidecar(data: Any, src_root: Path, dst_root: Path) -> Any:
@@ -106,25 +89,23 @@ def _base_reuse_workspace(tmp_path_factory: pytest.TempPathFactory) -> tuple[Pat
         encoding="utf-8",
     )
     outdir = base / "out"
-    with pytest.MonkeyPatch.context() as mp:
-        _run_in_process_cli(
-            [
-                "--config",
-                str(config),
-                "microarray",
-                "--formats",
-                "23andme_v3",
-                "--input",
-                bam,
-                "--ref",
-                str(fasta),
-                "--ref-vcf-tab",
-                target,
-                "--outdir",
-                str(outdir),
-            ],
-            mp,
-        )
+    _run_in_process_cli(
+        [
+            "--config",
+            str(config),
+            "microarray",
+            "--formats",
+            "23andme_v3",
+            "--input",
+            bam,
+            "--ref",
+            str(fasta),
+            "--ref-vcf-tab",
+            target,
+            "--outdir",
+            str(outdir),
+        ]
+    )
     return base, seq
 
 
@@ -132,7 +113,6 @@ def _base_reuse_workspace(tmp_path_factory: pytest.TempPathFactory) -> tuple[Pat
 def run(
     tmp_path: Path,
     _base_reuse_workspace: tuple[Path, str],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> Any:
     """``run(*args)`` runs microarray on a small library's sample BAM and
     returns the output directory."""
@@ -154,7 +134,7 @@ def run(
     outdir = tmp_path / "out"
 
     def cli(*args: str) -> None:
-        _run_in_process_cli(["--config", str(config), *args], monkeypatch)
+        _run_in_process_cli(["--config", str(config), *args])
 
     def seed() -> Path:
         shutil.copytree(base / "out", outdir)
@@ -499,8 +479,7 @@ def test_issue_853_reused_hg38_outputs_keep_the_liftover_counts(
                 str(outdir),
                 "--ref-vcf-tab",
                 target,
-            ],
-            monkeypatch,
+            ]
         )
         manifests.append(
             json.loads(

@@ -25,8 +25,16 @@ from time import monotonic
 from typing import IO, Any, BinaryIO, Generic, TypeGuard, TypeVar, cast
 
 from wgsextract_cli.core import acmg, personal_report
-from wgsextract_cli.core.folder_scope import is_network_path
-from wgsextract_cli.core.paths import is_cloud_offline, sqlite_readonly_uri
+from wgsextract_cli.core import paths as core_paths
+from wgsextract_cli.core.folder_scope import (
+    is_network_path,
+    normalize_windows_readlink_target,
+)
+from wgsextract_cli.core.paths import (
+    dataless_read_refused,
+    is_reparse_link,
+    online_only_message,
+)
 from wgsextract_cli.core.region_selection import region_coordinates
 from wgsextract_cli.core.results import MANIFEST_SUFFIX
 from wgsextract_cli.core.results import SCHEMA_ID as RESULT_SCHEMA
@@ -58,7 +66,10 @@ _ACMG_COLUMNS = tuple(name for name in COLUMN_NAMES if name.startswith("acmg_"))
 _QUERY_LIMITS = load_default_policy().limits.queries
 DEFAULT_ROWS = _QUERY_LIMITS.default_rows
 MAX_JSON_BYTES = _QUERY_LIMITS.max_json_bytes
+MAX_SQLITE_BYTES = 256 * 1024 * 1024
 MAX_PINNED_SQLITE_BYTES = 64 * 1024 * 1024
+_SQLITE_MAGIC = b"SQLite format 3\x00"
+_SQLITE_HEADER_BYTES = 100
 MAX_SCAN_ROWS = _QUERY_LIMITS.max_scan_rows
 MAX_SCAN_SECONDS = float(_QUERY_LIMITS.max_scan_seconds)
 MAX_SQL_STEPS = _QUERY_LIMITS.max_sql_steps
@@ -139,7 +150,7 @@ def _verify_opened_identity(
         ) from None
     if not stat.S_ISREG(finfo.st_mode):
         raise RequestError(403, "not_regular", "Saved artifacts must be regular files.")
-    if is_cloud_offline(finfo):
+    if core_paths.is_cloud_offline(finfo):
         raise online_only_approval.OnlineOnlyRefused([path], changed=False)
     if not expected.matches(finfo):
         raise RequestError(
@@ -244,7 +255,7 @@ def open_pinned_artifact(
                 raise RequestError(
                     403, "not_regular", "Saved artifacts must be regular files."
                 )
-            if is_cloud_offline(pre_info):
+            if core_paths.is_cloud_offline(pre_info):
                 raise online_only_approval.OnlineOnlyRefused([norm_path], changed=False)
             file_fd = os.open(leaf, file_flags, dir_fd=dir_fd)
         except RequestError:
@@ -352,15 +363,168 @@ def _read_json_stream(
         raise RequestError(404, "unreadable", f"Can't read {path}: {e}") from None
 
 
+@contextmanager
+def open_lookup_dir(path: Path) -> Iterator[int | Path]:
+    dir_fd: int | None = None
+    if (
+        sys.platform != "win32"
+        and os.open in os.supports_dir_fd
+        and hasattr(os, "O_DIRECTORY")
+    ):
+        try:
+            dir_fd = os.open(
+                path,
+                os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_CLOEXEC", 0),
+            )
+        except OSError:
+            dir_fd = None
+    try:
+        yield dir_fd if dir_fd is not None else path
+    finally:
+        if dir_fd is not None:
+            os.close(dir_fd)
+
+
+@contextmanager
+def open_lookup_file(
+    path: Path,
+    *,
+    permission_error: tuple[int, str] = (404, "unreadable"),
+) -> Iterator[BinaryIO]:
+    """Open a regular lookup file without materializing cloud-offline files or following FIFOs."""
+    if sys.platform != "win32" and os.open in os.supports_dir_fd:
+        cloexec = getattr(os, "O_CLOEXEC", 0)
+        file_flags = (
+            os.O_RDONLY
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_NONBLOCK", 0)
+            | cloexec
+        )
+        with open_lookup_dir(path.parent) as directory:
+            try:
+                if isinstance(directory, int):
+                    pre = os.stat(path.name, dir_fd=directory, follow_symlinks=False)
+                else:
+                    pre = os.lstat(path)
+            except FileNotFoundError:
+                raise RequestError(404, "not_found", f"No such file: {path}.") from None
+            except OSError as exc:
+                if dataless_read_refused(exc):
+                    raise RequestError(
+                        409, "file_online_only", online_only_message(path)
+                    ) from None
+                if exc.errno in (errno.EACCES, errno.EPERM):
+                    raise RequestError(
+                        permission_error[0],
+                        permission_error[1],
+                        f"Can't read {path}: {exc}",
+                    ) from None
+                raise RequestError(
+                    404, "unreadable", f"Can't read {path}: {exc}"
+                ) from None
+            if core_paths.is_cloud_offline(pre):
+                raise RequestError(409, "file_online_only", online_only_message(path))
+            if not stat.S_ISREG(pre.st_mode):
+                raise RequestError(403, "not_regular", f"{path} is not a regular file.")
+            try:
+                if isinstance(directory, int):
+                    fd = os.open(path.name, file_flags, dir_fd=directory)
+                else:
+                    fd = os.open(path, file_flags)
+            except FileNotFoundError:
+                raise RequestError(404, "not_found", f"No such file: {path}.") from None
+            except OSError as exc:
+                if dataless_read_refused(exc):
+                    raise RequestError(
+                        409, "file_online_only", online_only_message(path)
+                    ) from None
+                if exc.errno == errno.ELOOP:
+                    raise RequestError(
+                        403, "path_not_allowed", f"{path} is not a regular file."
+                    ) from None
+                if exc.errno in (errno.EACCES, errno.EPERM):
+                    raise RequestError(
+                        permission_error[0],
+                        permission_error[1],
+                        f"Can't read {path}: {exc}",
+                    ) from None
+                raise RequestError(
+                    404, "unreadable", f"Can't read {path}: {exc}"
+                ) from None
+            try:
+                finfo = os.fstat(fd)
+            except OSError as exc:
+                os.close(fd)
+                raise RequestError(
+                    404, "unreadable", f"Can't read {path}: {exc}"
+                ) from None
+            if core_paths.is_cloud_offline(finfo):
+                os.close(fd)
+                raise RequestError(409, "file_online_only", online_only_message(path))
+            if not stat.S_ISREG(finfo.st_mode):
+                os.close(fd)
+                raise RequestError(403, "not_regular", f"{path} is not a regular file.")
+            stream = os.fdopen(fd, "rb")
+            try:
+                yield stream
+            finally:
+                stream.close()
+        return
+
+    try:
+        pre = os.lstat(path)
+    except FileNotFoundError:
+        raise RequestError(404, "not_found", f"No such file: {path}.") from None
+    except OSError as exc:
+        if dataless_read_refused(exc):
+            raise RequestError(
+                409, "file_online_only", online_only_message(path)
+            ) from None
+        if exc.errno in (errno.EACCES, errno.EPERM):
+            raise RequestError(
+                permission_error[0],
+                permission_error[1],
+                f"Can't read {path}: {exc}",
+            ) from None
+        raise RequestError(404, "unreadable", f"Can't read {path}: {exc}") from None
+    if core_paths.is_cloud_offline(pre):
+        raise RequestError(409, "file_online_only", online_only_message(path))
+    if not stat.S_ISREG(pre.st_mode):
+        raise RequestError(403, "not_regular", f"{path} is not a regular file.")
+    try:
+        with path.open("rb") as stream:
+            yield stream
+    except FileNotFoundError:
+        raise RequestError(404, "not_found", f"No such file: {path}.") from None
+    except OSError as exc:
+        if dataless_read_refused(exc):
+            raise RequestError(
+                409, "file_online_only", online_only_message(path)
+            ) from None
+        if getattr(exc, "winerror", None) == 32:
+            raise RequestError(
+                409, "file_changed", f"{path} is busy; close writers and retry."
+            ) from None
+        if exc.errno in (errno.EACCES, errno.EPERM):
+            raise RequestError(
+                permission_error[0],
+                permission_error[1],
+                f"Can't read {path}: {exc}",
+            ) from None
+        raise RequestError(404, "unreadable", f"Can't read {path}: {exc}") from None
+
+
 def _read_json(path: Path) -> object:
     try:
-        if not path.is_file():
-            raise OSError("Not a regular file.")
-        with path.open("rb") as stream:
+        with open_lookup_file(path) as stream:
             return _read_json_stream(stream, path)
     except RequestError:
         raise
     except (OSError, ValueError, RecursionError) as e:
+        if isinstance(e, OSError) and dataless_read_refused(e):
+            raise RequestError(
+                409, "file_online_only", online_only_message(path)
+            ) from None
         raise RequestError(404, "unreadable", f"Can't read {path}: {e}") from None
 
 
@@ -455,13 +619,10 @@ def _iter_tsv_text(text_stream: io.TextIOBase) -> Iterator[tuple[int, dict[str, 
 
 
 def _tsv_rows(path: Path) -> Iterator[tuple[int, dict[str, Any]]]:
-    stream = (
-        gzip.open(path, "rt", encoding="utf-8", newline="")
-        if path.name.lower().endswith(".gz")
-        else open(path, encoding="utf-8", newline="")  # noqa: SIM115
-    )
-    with stream:
-        yield from _iter_tsv_text(stream)
+    with open_lookup_file(path) as stream:
+        yield from _tsv_rows_from_stream(
+            stream, gzipped=path.name.lower().endswith(".gz")
+        )
 
 
 def _tsv_rows_from_stream(
@@ -511,7 +672,8 @@ def _parquet_rows_from_source(
 def _parquet_rows(
     path: Path, columns: set[str]
 ) -> Iterator[tuple[int, dict[str, Any]]]:
-    yield from _parquet_rows_from_source(path, path, columns)
+    with open_lookup_file(path) as stream:
+        yield from _parquet_rows_from_source(stream, path, columns)
 
 
 def _json_value(value: Any) -> Any:
@@ -561,13 +723,136 @@ def _iter_sqlite_connection(
         db.close()
 
 
+def _refuse_live_wal(canonical: Path, pinned: os.stat_result | None) -> None:
+    """Refuse a SQLite database that has a non-empty regular -wal sidecar."""
+    wal_name = f"{canonical.name}-wal"
+    with open_lookup_dir(canonical.parent) as directory:
+        if isinstance(directory, int):
+            if pinned is not None:
+                try:
+                    current = os.stat(
+                        canonical.name, dir_fd=directory, follow_symlinks=False
+                    )
+                except OSError:
+                    raise RequestError(
+                        409, "file_changed", f"{canonical} changed while opening."
+                    ) from None
+                if is_reparse_link(current) or not os.path.samestat(pinned, current):
+                    raise RequestError(
+                        409, "file_changed", f"{canonical} changed while opening."
+                    )
+            try:
+                wal_info = os.stat(wal_name, dir_fd=directory, follow_symlinks=False)
+            except FileNotFoundError:
+                return
+            except OSError:
+                raise RequestError(
+                    409,
+                    "sqlite_wal_active",
+                    f"{canonical} has an unreadable WAL sidecar ({wal_name}); "
+                    "checkpoint or export it before querying.",
+                ) from None
+        else:
+            try:
+                wal_info = (directory / wal_name).lstat()
+            except FileNotFoundError:
+                return
+            except OSError:
+                raise RequestError(
+                    409,
+                    "sqlite_wal_active",
+                    f"{canonical} has an unreadable WAL sidecar ({wal_name}); "
+                    "checkpoint or export it before querying.",
+                ) from None
+    if is_reparse_link(wal_info):
+        return
+    if stat.S_ISREG(wal_info.st_mode) and wal_info.st_size > 0:
+        raise RequestError(
+            409,
+            "sqlite_wal_active",
+            f"{canonical} has an uncheckpointed WAL file ({wal_name}); "
+            "checkpoint or export it before querying.",
+        )
+
+
+def _sqlite_snapshot(path: Path) -> bytes:
+    """Read a bounded snapshot directly from the pinned SQLite file descriptor."""
+    try:
+        cm = open_lookup_file(path, permission_error=(400, "usage"))
+        raw = cm.__enter__()
+    except RequestError as exc:
+        if exc.code == "file_changed":
+            try:
+                canonical = path.resolve(strict=True)
+            except OSError:
+                raise exc from None
+            try:
+                _refuse_live_wal(canonical, pinned=None)
+            except RequestError as wal_exc:
+                if wal_exc.code == "sqlite_wal_active":
+                    raise wal_exc from None
+        raise
+    try:
+        pinned = os.fstat(raw.fileno())
+        if pinned.st_size > MAX_SQLITE_BYTES:
+            limit_mib = MAX_SQLITE_BYTES // (1024 * 1024)
+            raise RequestError(
+                413,
+                "too_large",
+                f"SQLite variant tables are limited to {limit_mib} MiB.",
+            )
+        try:
+            canonical = path.resolve(strict=True)
+        except OSError:
+            raise RequestError(404, "not_found", f"No variant table {path}.") from None
+        _refuse_live_wal(canonical, pinned)
+        data = bytearray(raw.read(MAX_SQLITE_BYTES + 1))
+        if len(data) > MAX_SQLITE_BYTES:
+            limit_mib = MAX_SQLITE_BYTES // (1024 * 1024)
+            raise RequestError(
+                413,
+                "too_large",
+                f"SQLite variant tables are limited to {limit_mib} MiB.",
+            )
+        after = os.fstat(raw.fileno())
+        if (
+            after.st_size != len(data)
+            or after.st_size != pinned.st_size
+            or after.st_mtime_ns != pinned.st_mtime_ns
+        ):
+            raise RequestError(409, "file_changed", f"{path} changed while reading.")
+        if len(data) < _SQLITE_HEADER_BYTES or data[:16] != _SQLITE_MAGIC:
+            raise RequestError(400, "usage", f"{path} isn't a variant database.")
+        if data[18] == 2 or data[19] == 2:
+            _refuse_live_wal(canonical, pinned)
+            data[18] = 1
+            data[19] = 1
+        return bytes(data)
+    finally:
+        cm.__exit__(None, None, None)
+
+
 def _sqlite_rows(
     path: Path, after: int, where: list[str], values: list[Any], deadline: float
 ) -> Iterator[tuple[int, dict[str, Any]]]:
+    snapshot = _sqlite_snapshot(path)
+    db = sqlite3.connect(":memory:")
+    deserialize = getattr(db, "deserialize", None)
+    if not callable(deserialize):
+        db.close()
+        raise RequestError(
+            501,
+            "unsupported_format",
+            "SQLite variant database cannot be read safely through a pinned handle.",
+        )
     try:
-        db = sqlite3.connect(sqlite_readonly_uri(path.resolve()), uri=True, timeout=1)
-    except sqlite3.Error as e:
-        raise RequestError(400, "usage", f"Can't open {path}: {e}") from None
+        deserialize(snapshot)
+        db.execute("PRAGMA query_only = ON")
+    except (sqlite3.Error, ValueError) as e:
+        db.close()
+        raise RequestError(
+            400, "usage", f"{path} isn't a variant database: {e}"
+        ) from None
     yield from _iter_sqlite_connection(db, path, after, where, values, deadline)
 
 
@@ -766,24 +1051,75 @@ _REPORT_SUFFIX = "_personal_report.json"
 
 
 def _report_file(guard: PathGuard, path: Path) -> Path:
-    if path.is_dir():
-        # A dangling link, or a report deleted since the glob, is skipped.
-        dated = []
-        for candidate in path.glob(f"*{_REPORT_SUFFIX}"):
-            try:
-                dated.append((candidate.stat().st_mtime, candidate))
-            except OSError:
-                continue
-        found = [p for _, p in sorted(dated)]
-        if not found:
-            raise RequestError(
-                404,
-                "no_report",
-                f"{path} has no report; run the report operation on it first.",
-            )
-        path = found[-1]
-        guard.check_path("path", path)
-    return path
+    try:
+        is_dir = stat.S_ISDIR(os.stat(path).st_mode)
+    except OSError:
+        is_dir = False
+    if not is_dir:
+        return path
+    newest: tuple[tuple[float, str], Path] | None = None
+    with open_lookup_dir(path) as directory:
+        try:
+            with os.scandir(directory) as listing:
+                for entry in listing:
+                    if not entry.name.endswith(_REPORT_SUFFIX):
+                        continue
+                    candidate = path / entry.name
+                    try:
+                        if isinstance(directory, int):
+                            info = os.stat(
+                                entry.name, dir_fd=directory, follow_symlinks=False
+                            )
+                        else:
+                            info = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if is_reparse_link(info):
+                        # Refuse out-of-scope symlinks without calling stat() on their target;
+                        # skip in-scope or in-scope dangling symlinks rather than following them.
+                        if not guard.allows(candidate):
+                            in_scope_dangling = False
+                            if stat.S_ISLNK(info.st_mode):
+                                try:
+                                    raw_target = normalize_windows_readlink_target(
+                                        os.readlink(entry.name, dir_fd=directory)
+                                        if isinstance(directory, int)
+                                        else os.readlink(candidate)
+                                    )
+                                except OSError:
+                                    raw_target = ""
+                                if (
+                                    raw_target
+                                    and "\0" not in raw_target
+                                    and not is_network_path(raw_target)
+                                ):
+                                    lexical_target = (
+                                        raw_target
+                                        if os.path.isabs(raw_target)
+                                        else os.path.normpath(
+                                            os.path.join(str(path), raw_target)
+                                        )
+                                    )
+                                    in_scope_dangling = guard.allows(lexical_target)
+                            if not in_scope_dangling:
+                                guard.check_path("path", candidate)
+                        continue
+                    if not stat.S_ISREG(info.st_mode):
+                        continue
+                    key = (info.st_mtime, str(candidate))
+                    if newest is None or key > newest[0]:
+                        newest = (key, candidate)
+        except OSError:
+            newest = None
+    if newest is None:
+        raise RequestError(
+            404,
+            "no_report",
+            f"{path} has no report; run the report operation on it first.",
+        )
+    chosen = newest[1]
+    guard.check_path("path", chosen)
+    return chosen
 
 
 def _format_report_section(

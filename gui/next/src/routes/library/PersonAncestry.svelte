@@ -11,6 +11,7 @@
   import LineageExternalLinks from "../../components/LineageExternalLinks.svelte";
   import YHaplogroup from "../../components/YHaplogroup.svelte";
   import { jobHref } from "../../jobs/format.ts";
+  import { text } from "../../strings.ts";
   import { taskHref } from "../../tasks/routes.ts";
   import { lineageEvidence } from "./model.ts";
   import { bestAdmixtureSource, bestLineageSource } from "./person-calc.ts";
@@ -91,11 +92,7 @@
             <span class="line-dot" class:paternal={line.key === "y"}></span><strong>{line.title}</strong>
             {line.description}
           </dt>
-          {#if entry && historic}
-            <dd>
-              {historic} <a href={jobHref(entry.job.id)}>{message("next.ui.routes.personAncestry.view-anyway")}</a>
-            </dd>
-          {:else if entry && typeof haplogroup === "string" && haplogroup}
+          {#if entry && typeof haplogroup === "string" && haplogroup}
             {@const metrics = entry.job.result?.metrics}
             {@const evidence = [
               reportedTree(entry.job.result?.details),
@@ -111,6 +108,11 @@
                   mode="compact"
                 />
               {:else}<strong class="lineage-mt">{haplogroup}</strong>{/if}
+              {#if historic}
+                <small>
+                  {historic} <a href={jobHref(entry.job.id)}>{text.viewResult}</a>
+                </small>
+              {/if}
               <small>
                 {message("next.ui.routes.personAncestry.from")}
                 <a

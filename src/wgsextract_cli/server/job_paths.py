@@ -462,6 +462,10 @@ def online_only_input_entries(
             seen.add(key)
             found.append((field_name, candidate))
 
+    def record_unconfirmed_reference(path: Path) -> None:
+        path_key(path)
+        unconfirmed_references.setdefault(path)
+
     def record_unconfirmed_annotation(path: Path) -> None:
         path_key(path)
         unconfirmed_annotations.setdefault(path)
@@ -673,7 +677,9 @@ def online_only_input_entries(
 
             with online_only.local_reads_only():
                 for field_name, candidate in reference_checksum_paths(
-                    params, report_unconfirmed=record_unconfirmed_annotation
+                    params,
+                    report_unconfirmed=record_unconfirmed_reference,
+                    report_unconfirmed_annotation=record_unconfirmed_annotation,
                 ):
                     record(field_name, candidate)
 

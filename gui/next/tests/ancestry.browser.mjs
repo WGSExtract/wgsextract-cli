@@ -579,9 +579,13 @@ test("#2102: prefer attributable Y results and keep a forced call visible", { ti
   await page.goto(`${url}/next/people/${slugFor("alice")}`, { waitUntil: "domcontentloaded" });
   await page.getByText("Female (from chrX/chrY depth)", { exact: false }).first().waitFor(); // locator-guard: dynamic — fixture result value
   const history = page.getByRole("region", { name: "Ancestry and lineage results" });
+  // Saved Y-DNA result is always shown alongside its sex-mismatch context notice (#2652).
+  await history.getByText(`BT* (excluding ${excluded.length} subclades)`, { exact: true }).waitFor();
   await history.getByText(/Not meaningful: no Y chromosome detected/).waitFor();
-  assert.equal(await history.getByRole("link", { name: "View anyway" }).getAttribute("href"), "/next/jobs/old-y");
-  assert.equal(await page.getByText(longCall, { exact: true }).count(), 0);
+  assert.equal(
+    await history.getByRole("link", { name: "View result", exact: true }).getAttribute("href"),
+    "/next/jobs/old-y"
+  );
   await page.getByText("Sex evidence by file", { exact: true }).click();
   await page.getByText(/sample\.bam: Female.*medium confidence/).waitFor();
   const correction = page.getByRole("link", { name: "Correct sample sex" });
@@ -591,8 +595,9 @@ test("#2102: prefer attributable Y results and keep a forced call visible", { ti
 
   await page.goto(`${url}/next/task/haplogroups/${slugFor("alice")}/${slugFor("sample")}`);
   const lineage = page.getByRole("region", { name: "Lineage", exact: true });
+  await lineage.getByText(`BT* (excluding ${excluded.length} subclades)`, { exact: true }).waitFor();
   await lineage.getByText(/not meaningful: no Y chromosome detected.*chrX\/chrY depth/i).waitFor();
-  await lineage.getByRole("link", { name: "View anyway" }).waitFor();
+  await lineage.getByRole("link", { name: "View saved lineage result", exact: true }).waitFor();
   assert.equal(await lineage.getByRole("button", { name: "Find Y-DNA haplogroup" }).count(), 0);
   await lineage.getByRole("button", { name: "Use mtDNA instead" }).click();
   assert.equal(

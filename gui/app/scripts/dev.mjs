@@ -170,6 +170,7 @@ async function runClassic(appRoot, argv) {
       "--native-jobs",
       "--native-library",
       "--viewer-files",
+      "--allow-destructive",
       ...defaultDesktopAssetArgs(),
       ...serverArgs,
     ];

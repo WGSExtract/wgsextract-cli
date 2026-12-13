@@ -13,6 +13,7 @@ const finalArgs = isSubcommand
       "--native-jobs",
       "--native-library",
       "--viewer-files",
+      "--allow-destructive",
       ...defaultDesktopAssetArgs(),
       ...argv,
     ];

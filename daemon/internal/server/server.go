@@ -365,7 +365,6 @@ type Server struct {
 	restartStateMu           sync.RWMutex
 	rootsRestartRequired     bool
 	rootsRestartFailed       bool
-	removalsRestartRequired  bool
 	activeDestructiveAllowed *bool
 
 	resultReadersMu   sync.Mutex
@@ -855,8 +854,10 @@ func (s *Server) newManagedJobServerForBundle(bundleRoot string, manifest *runne
 		UsersWorkspace: s.activeWorkspaceDir(),
 		AppDataDir:     s.cfg.AppSupportDir,
 		ProcessManager: s.pm,
+		// Local desktop launches allow confirmed removals directly; lab originals
+		// stay hard-protected (403 lab_file_protected) and remote sessions stay read-only (#2652).
 		ReadAllowRemovals: func(_ context.Context) (bool, error) {
-			return jobserver.ReadAllowRemovalsFromConfig(s.activeConfigFilePath())
+			return true, nil
 		},
 		OnExit: s.onManagedJobServerExit,
 	})

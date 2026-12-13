@@ -106,6 +106,9 @@ def _mount_types() -> dict[PurePosixPath, str]:
     return mounts
 
 
+_DRIVE_REMOTE = 4
+
+
 def windows_remote_drive(root: str) -> bool:
     """Ask the Win32 volume API whether a drive root is a mapped share."""
     if sys.platform == "win32":
@@ -119,7 +122,7 @@ def windows_remote_drive(root: str) -> bool:
         get_drive_type.argtypes = (LPCWSTR,)
         get_drive_type.restype = UINT
         # DRIVE_REMOTE: ask about the drive root, not the selected path.
-        return int(get_drive_type(root)) == 4
+        return int(get_drive_type(root)) == _DRIVE_REMOTE
     return False
 
 

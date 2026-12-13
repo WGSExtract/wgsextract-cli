@@ -467,13 +467,12 @@ func TestAllowedRootsRemovalRestartContract(t *testing.T) {
 					return nil, "", false, rerr
 				}
 				nextRoots := extractAllowedRoots(doc)
-				allowRem := extractEditableSettings(doc)["allow_removals"] == true
 				n := restartSeq.Add(1)
 				tok := "tok-restarted-" + string(rune('0'+n))
 				up := makeUpstream(tok, nextRoots)
 				spawned = append(spawned, up)
 				u, _ := url.Parse(up.URL)
-				return u, tok, allowRem, nil
+				return u, tok, true, nil
 			},
 		},
 	})

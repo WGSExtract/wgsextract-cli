@@ -138,13 +138,17 @@ export function resolveRows(schema: InputSchema, recipe?: Recipe, op?: string) {
 
 export type PresentedField = ReturnType<typeof resolveRows>[number];
 
-export function offeredChoices(field: Field, presentation?: RecipeField) {
+export function offeredChoices(field: Field, presentation?: RecipeField, op?: string) {
   const raw = field.schema.enum?.filter((value): value is string => typeof value === "string");
   if (!raw) return presentation?.choices ?? [];
   return raw
     .flatMap((value) => {
       const option = presentation?.choices?.find((item) => item.value === value);
-      return option ? [option] : presentation?.choices ? [] : [{ value, label: choiceLabel(value) }];
+      return option
+        ? [option]
+        : presentation?.choices
+          ? []
+          : [{ value, label: choiceLabel(value, { op, field: field.name }) }];
     })
     .sort((a, b) =>
       presentation?.choices

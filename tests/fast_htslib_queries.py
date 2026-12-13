@@ -18,8 +18,8 @@ from typing import Any
 
 import pytest
 
+from tests.fakes.in_process_cli import _CompletedProcess, _deliver_stream
 from tests.prepared_data import cacheable_tool
-from tests.vcf_pipeline_helpers import _CompletedProcess, _deliver_stream
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.pixi_lock import file_stamp

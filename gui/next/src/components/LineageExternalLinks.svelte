@@ -38,7 +38,7 @@
   <div class="lineage-external-links" role="group" aria-label={message("next.lineage.links.group", { haplogroup })}>
     {#each links as link (link.id)}
       {@const disclosure = linkDescription(link.id, haplogroup)}
-      <ExternalLink href={link.href} button title={disclosure} description={disclosure}>
+      <ExternalLink href={link.href} button sampleDerived title={disclosure} description={disclosure}>
         {linkLabel(link.id)}
         <ExternalIcon size={16} aria-hidden="true" />
       </ExternalLink>
