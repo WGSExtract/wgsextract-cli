@@ -641,12 +641,13 @@ test("WGSExtract DNA-test files links to RAW tools and owns the #1107 consumer f
     assert.ok(byId.has(id), `missing CombinedKit v5 format option: ${id}`);
     assert.notEqual(byId.get(id)?.advancedOnly, true, `${id} should be visible in Basic mode`);
   }
-  // 23andMe v1/v2 sits first on the 23andMe row; FTDNA v1 (Affy) sits first on
+  // 23andMe v2 sits first on the 23andMe row; FTDNA v1 (Affy) sits first on
   // the FamilyTreeDNA row; FTDNA Y files sit on their own Build 38 row.
   const idsInGroup = (group) => formats.options.filter((o) => o.group === group).map((o) => o.id);
   assert.deepEqual(idsInGroup("23andMe"), [
     "23andme_v2", "23andme_v3", "23andme_v4", "23andme_v5", "23andme_v35", "23andme_api",
   ]);
+  assert.equal(byId.get("23andme_v2")?.title, "v2");
   assert.deepEqual(idsInGroup("AncestryDNA"), [
     "ancestry_v1", "ancestry_v2ab", "ancestry_v2cd", "ancestry_v2e",
   ]);
@@ -658,7 +659,14 @@ test("WGSExtract DNA-test files links to RAW tools and owns the #1107 consumer f
   ]);
   // Formats not in Build 37 carry their build's footnote.
   const footnoted = Object.fromEntries(formats.options.filter((option) => option.footnote).map((option) => [option.id, option.footnote]));
-  assert.deepEqual(footnoted, { ftdna_v1_affy: "build36", ftdna_v2y: "build38", ftdna_v3y: "build38", ftdna_v4y: "build38" });
+  assert.deepEqual(footnoted, {
+    "23andme_v2": "build36",
+    ftdna_v1_affy: "build36",
+    ftdna_v2y: "build38",
+    ftdna_v3y: "build38",
+    ftdna_v4y: "build38",
+    selfdecode: "build38",
+  });
   assert.deepEqual(idsInGroup("MyHeritage"), [
     "myheritage_v1", "myheritage_v2", "myheritage_v3",
   ]);

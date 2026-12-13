@@ -817,7 +817,6 @@
 "options.microarray.formats.group.aadr.tooltip" = "Each later file is a superset of the one before it."
 "options.microarray.formats.group.nucleus.tooltip" = "Nucleus Genomics' chip-style microarray RAW file: the one they extract from their 30x WGS lab test and deliver to you."
 "options.microarray.formats.v1.title" = "v1"
-"options.microarray.formats.v1-v2.title" = "v1/v2"
 "options.microarray.formats.v2.title" = "v2"
 "options.microarray.formats.v2ab.title" = "v2ab"
 "options.microarray.formats.v2cd.title" = "v2cd"

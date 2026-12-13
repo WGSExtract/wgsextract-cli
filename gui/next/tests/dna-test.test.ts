@@ -36,7 +36,7 @@ test("#2201: format matrix and Recommended preset match Classic dna-test-files.j
     readFileSync(new URL("../../examples/WGSExtract/pages/dna-test-files.json", import.meta.url), "utf8")
   ) as {
     sections: Array<{
-      controls?: Array<{ id: string; options?: Array<{ id: string; selected?: boolean }> }>;
+      controls?: Array<{ id: string; options?: Array<{ id: string; selected?: boolean; footnote?: string }> }>;
     }>;
   };
   const control = classic.sections
@@ -48,11 +48,35 @@ test("#2201: format matrix and Recommended preset match Classic dna-test-files.j
     control.options.map((option) => option.id)
   );
   assert.deepEqual(
+    Object.fromEntries(
+      microarrayFormatSpecs.flatMap((spec) => ("footnote" in spec && spec.footnote ? [[spec.id, spec.footnote]] : []))
+    ),
+    Object.fromEntries(
+      control.options.filter((option) => option.footnote).map((option) => [option.id, option.footnote])
+    )
+  );
+  assert.deepEqual(
     recommendedMicroarrayFormats,
     control.options.filter((option) => option.selected).map((option) => option.id)
   );
   assert.deepEqual(recommendedMicroarrayFormats, ["all", "23andme_v5", "23andme_v35"]);
   assert.deepEqual(defaultDnaOptions.selected, ["all", "23andme_v5", "23andme_v35"]);
+});
+
+test("#2692: 23andMe v2 is labeled v2 (Build 36) and non-GRCh37 footnotes match CLI formats", () => {
+  const byId = new Map(microarrayFormatSpecs.map((spec) => [spec.id, spec]));
+  assert.equal(byId.get("23andme_v2")?.version, "v2");
+  const footnotes = Object.fromEntries(
+    microarrayFormatSpecs.flatMap((spec) => ("footnote" in spec && spec.footnote ? [[spec.id, spec.footnote]] : []))
+  );
+  assert.deepEqual(footnotes, {
+    "23andme_v2": "build36",
+    ftdna_v1_affy: "build36",
+    ftdna_v2y: "build38",
+    ftdna_v3y: "build38",
+    ftdna_v4y: "build38",
+    selfdecode: "build38",
+  });
 });
 
 test("recommendedMicroarraySummary names the recommended formats in preset order", () => {

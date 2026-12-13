@@ -821,7 +821,6 @@
 "options.microarray.formats.group.aadr.tooltip" = "Cada arquivo seguinte é um superconjunto do anterior."  # i18n-source-hash:06c8fd9e
 "options.microarray.formats.group.nucleus.tooltip" = "O arquivo RAW de microarray no formato de chip da Nucleus Genomics: o que a Nucleus extrai do seu teste laboratorial de WGS 30x e entrega a você."  # i18n-source-hash:d6861c71
 "options.microarray.formats.v1.title" = "v1"  # i18n-ignore i18n-source-hash:5a6df720
-"options.microarray.formats.v1-v2.title" = "v1/v2"  # i18n-ignore
 "options.microarray.formats.v2.title" = "v2"  # i18n-ignore i18n-source-hash:a1047eab
 "options.microarray.formats.v2ab.title" = "v2ab"  # i18n-ignore
 "options.microarray.formats.v2cd.title" = "v2cd"  # i18n-ignore
