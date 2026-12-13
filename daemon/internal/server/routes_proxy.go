@@ -255,6 +255,14 @@ func (s *Server) handleV1Proxy(w http.ResponseWriter, r *http.Request, info requ
 		}
 	}
 
+	// Phase 2 native Go job manager, SSE hub, and operations/preflight routes (when configured).
+	if s.handleNativeV1Jobs(w, r, info) {
+		return
+	}
+	if s.handleNativeV1Ops(w, r, info) {
+		return
+	}
+
 	if !isAllowedV1Route(method, pathname) {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "No matching desktop job route.", Code: "not_found"}, true)
 		return
@@ -730,6 +738,17 @@ func (s *Server) handlePathPick(w http.ResponseWriter, r *http.Request, info req
 	if err != nil {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadGateway, Message: "Failed to read picker response."}, false)
 		return
+	}
+	if resp.StatusCode == http.StatusOK && (kind == "directory" || kind == "folder" || kind == "bundle") {
+		var picked struct {
+			Cancelled bool   `json:"cancelled"`
+			Path      string `json:"path"`
+		}
+		if json.Unmarshal(body, &picked) == nil && !picked.Cancelled && picked.Path != "" {
+			if kind == "directory" || kind == "folder" || isBundleFileOrDir(picked.Path) {
+				s.RememberPickedBundle(picked.Path)
+			}
+		}
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store, max-age=0")

@@ -1,4 +1,4 @@
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_updater::UpdaterExt;
 
@@ -6,7 +6,8 @@ use crate::{native_strings::NativeStrings, update_e2e_overlay};
 
 use super::{
     blocking, env_flag, install_and_stop_backend, require_update_network, update_before_exit_hook,
-    update_rights, write_update_status, UpdateRights, AUTO_ACCEPT_UPDATE_ENV,
+    update_rights, write_update_status, UpdateInFlight, UpdateInFlightGuard, UpdateRights,
+    AUTO_ACCEPT_UPDATE_ENV,
 };
 
 /// Tells the web UI what File > Check for Updates found, so the app version turns red (or back) without a second check.
@@ -29,6 +30,9 @@ pub(crate) fn gfc_update_check_from_menu<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
 ) -> Result<(), String> {
     require_update_network(&app)?;
+    let Some(in_flight) = app.state::<UpdateInFlight>().try_acquire() else {
+        return Ok(());
+    };
     tauri::async_runtime::spawn(async move {
         let strings = NativeStrings::for_app(&app);
         let current_version = app.package_info().version.to_string();
@@ -52,6 +56,7 @@ pub(crate) fn gfc_update_check_from_menu<R: tauri::Runtime>(
                     "app.update.notConfiguredTitle",
                     &strings.format("app.update.notConfigured", &[("error", &error.to_string())]),
                     MessageDialogKind::Warning,
+                    in_flight,
                 );
                 return;
             }
@@ -70,6 +75,7 @@ pub(crate) fn gfc_update_check_from_menu<R: tauri::Runtime>(
                     "app.update.checkFailed",
                     &strings.format("app.update.checkError", &[("error", &error.to_string())]),
                     MessageDialogKind::Error,
+                    in_flight,
                 );
                 return;
             }
@@ -89,6 +95,7 @@ pub(crate) fn gfc_update_check_from_menu<R: tauri::Runtime>(
                 "app.update.noneTitle",
                 strings.text("app.update.noneMessage"),
                 MessageDialogKind::Info,
+                in_flight,
             );
             return;
         };
@@ -112,6 +119,7 @@ pub(crate) fn gfc_update_check_from_menu<R: tauri::Runtime>(
                 "app.update.needsAdministratorTitle",
                 &strings.format("app.update.needsAdministrator", &[("version", &update.version)]),
                 MessageDialogKind::Info,
+                in_flight,
             );
             return;
         }
@@ -184,6 +192,7 @@ pub(crate) fn gfc_update_check_from_menu<R: tauri::Runtime>(
                         "app.update.checkFailed",
                         &strings.format("app.update.promptError", &[("error", &error.to_string())]),
                         MessageDialogKind::Error,
+                        in_flight,
                     );
                     return;
                 }
@@ -261,12 +270,14 @@ pub(crate) fn gfc_update_check_from_menu<R: tauri::Runtime>(
                     "app.update.downloadFailed.title",
                     &strings.format("app.update.downloadError", &[("error", &error.to_string())]),
                     MessageDialogKind::Error,
+                    in_flight,
                 );
                 return;
             }
         };
         match outcome {
             Ok(()) => {
+                drop(in_flight);
                 app.request_restart();
             }
             Err(error) => {
@@ -277,11 +288,18 @@ pub(crate) fn gfc_update_check_from_menu<R: tauri::Runtime>(
                     "app.update.installFailed",
                     &strings.format("app.update.installError", &[("error", &error)]),
                     MessageDialogKind::Error,
+                    in_flight,
                 );
             }
         }
     });
     Ok(())
+}
+
+fn dismiss_with_guard(in_flight: UpdateInFlightGuard) -> impl FnOnce(bool) + Send + 'static {
+    move |_| {
+        drop(in_flight);
+    }
 }
 
 fn show_update_message<R: tauri::Runtime>(
@@ -290,6 +308,7 @@ fn show_update_message<R: tauri::Runtime>(
     title_key: &str,
     message: &str,
     kind: MessageDialogKind,
+    in_flight: UpdateInFlightGuard,
 ) {
     app.dialog()
         .message(message)
@@ -298,7 +317,7 @@ fn show_update_message<R: tauri::Runtime>(
         .buttons(MessageDialogButtons::OkCustom(
             strings.text("app.desktop.ok").into(),
         ))
-        .show(|_| {});
+        .show(dismiss_with_guard(in_flight));
 }
 
 fn human_bytes(bytes: u64) -> String {
@@ -310,5 +329,32 @@ fn human_bytes(bytes: u64) -> String {
         format!("{:.1} KiB", bytes as f64 / KIB as f64)
     } else {
         format!("{bytes} B")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn issue_2648_update_message_dismissal_holds_guard_until_dialog_closes() {
+        let state = UpdateInFlight::default();
+
+        // While the dialog callback is alive, a second update check cannot acquire the guard.
+        let guard = state.try_acquire().expect("first acquire succeeds");
+        let on_dismiss = dismiss_with_guard(guard);
+        assert!(state.is_active());
+        assert!(state.try_acquire().is_none());
+
+        // Dismissing the dialog invokes the callback and releases the guard.
+        on_dismiss(true);
+        assert!(!state.is_active());
+
+        // Dropping the callback without invocation also releases the guard.
+        let second_guard = state.try_acquire().expect("re-acquire after dismissal");
+        let unused_callback = dismiss_with_guard(second_guard);
+        assert!(state.is_active());
+        drop(unused_callback);
+        assert!(!state.is_active());
     }
 }

@@ -102,8 +102,8 @@ func (s *Server) openerOptions() opener.Options {
 	opts := opener.Options{
 		Launcher: s.cfg.OpenerLauncher,
 	}
-	if s.cfg.BundleRoot != "" {
-		opts.Dir = s.cfg.BundleRoot
+	if root := s.activeBundleRoot(); root != "" {
+		opts.Dir = root
 	}
 	return opts
 }
@@ -150,7 +150,7 @@ func (s *Server) rememberJobSnapshotPaths(job *jobSnapshot) {
 	if job == nil || job.Result == nil {
 		return
 	}
-	baseDir := s.cfg.BundleRoot
+	baseDir := s.activeBundleRoot()
 	if baseDir == "" {
 		baseDir = s.activeWorkspaceDir()
 	}
@@ -192,7 +192,7 @@ func (s *Server) rememberTrustedJobResultJSON(raw []byte) {
 // refreshLastResultDocuments reads trusted saved result documents from BundleRoot/.last-results/
 // via a confined os.Root handle (never accepting client-supplied document paths).
 func (s *Server) refreshLastResultDocuments() {
-	bundleRoot := s.cfg.BundleRoot
+	bundleRoot := s.activeBundleRoot()
 	if bundleRoot == "" {
 		return
 	}
@@ -210,22 +210,40 @@ func (s *Server) refreshLastResultDocuments() {
 	}
 }
 
+// ActiveConfigFilePath returns the currently active config.toml path (following workspace relocation).
+func (s *Server) ActiveConfigFilePath() string {
+	return s.activeConfigFilePath()
+}
+
+// ActiveWorkspaceDir returns the currently active users workspace directory (following workspace relocation).
+func (s *Server) ActiveWorkspaceDir() string {
+	return s.activeWorkspaceDir()
+}
+
 func (s *Server) activeConfigFilePath() string {
-	if s.cfg.ConfigFilePath != "" {
-		return s.cfg.ConfigFilePath
+	s.bundleMu.RLock()
+	cfgPath := s.configFilePath
+	wsDir := s.workspaceDir
+	s.bundleMu.RUnlock()
+	if cfgPath != "" {
+		return cfgPath
 	}
-	if s.cfg.WorkspaceDir != "" {
-		return filepath.Join(s.cfg.WorkspaceDir, "config.toml")
+	if wsDir != "" {
+		return filepath.Join(wsDir, "config.toml")
 	}
 	return ""
 }
 
 func (s *Server) activeWorkspaceDir() string {
-	if s.cfg.WorkspaceDir != "" {
-		return s.cfg.WorkspaceDir
+	s.bundleMu.RLock()
+	wsDir := s.workspaceDir
+	cfgPath := s.configFilePath
+	s.bundleMu.RUnlock()
+	if wsDir != "" {
+		return wsDir
 	}
-	if s.cfg.ConfigFilePath != "" {
-		return filepath.Dir(s.cfg.ConfigFilePath)
+	if cfgPath != "" {
+		return filepath.Dir(cfgPath)
 	}
 	return ""
 }
@@ -249,7 +267,7 @@ func (s *Server) handleResultOpen(w http.ResponseWriter, r *http.Request, info r
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Expected a non-empty path.", Code: "usage"}, false)
 		return
 	}
-	baseDir := s.cfg.BundleRoot
+	baseDir := s.activeBundleRoot()
 	if baseDir == "" {
 		baseDir = s.activeWorkspaceDir()
 	}
@@ -281,7 +299,7 @@ func (s *Server) handleOpenBundleWorkspace(w http.ResponseWriter, r *http.Reques
 		writeHTTPError(w, herr, false)
 		return
 	}
-	target := s.cfg.BundleRoot
+	target := s.activeBundleRoot()
 	if target == "" {
 		target = s.activeWorkspaceDir()
 	}
@@ -472,18 +490,19 @@ func (s *Server) applyAllowedRoots(ctx context.Context, capturedGen uint64, targ
 		return markDeferred()
 	}
 
-	if err := lifecycle.Stop(ctx); err != nil {
-		keepPendingRemovals()
-		return markFailed()
-	}
-	// Clear the stopped upstream atomically so no request targets the stopped server and
-	// a failed Start can be recovered cleanly on the next action:"apply".
+	// Clear the active upstream BEFORE stopping so no new requests target the stopping
+	// server and the managed exit callback does not double-bump workspace generation.
 	stoppedGen, swapped, _ := s.swapWorkspaceIfGeneration(capturedGen, nil, "", true)
 	if !swapped {
 		keepPendingRemovals()
 		return markDeferred()
 	}
 	capturedGen = stoppedGen
+
+	if err := lifecycle.Stop(ctx); err != nil {
+		keepPendingRemovals()
+		return markFailed()
+	}
 
 	if lifecycle.Start == nil {
 		keepPendingRemovals()
@@ -915,21 +934,50 @@ func (s *Server) handleNextTools(w http.ResponseWriter, r *http.Request, info re
 		writeHTTPError(w, herr, false)
 		return
 	}
+	wantsStream := strings.Contains(strings.ToLower(r.Header.Get("Accept")), "application/x-ndjson")
+	var sw *eventStreamWriter
+	var onProgress func(toolCheckProgress)
+	if wantsStream {
+		sw = newEventStreamWriter(w, r)
+		unbind := sw.BindCancel(r.Context())
+		defer unbind()
+		sw.Start()
+		onProgress = func(progress toolCheckProgress) {
+			event := map[string]any{
+				"type":     "progress",
+				"checked":  progress.Checked,
+				"total":    progress.Total,
+				"fraction": progress.Fraction,
+			}
+			if progress.Group != "" {
+				event["group"] = progress.Group
+			}
+			_ = sw.Emit(event)
+		}
+	}
 	var inv map[string]any
 	if s.cfg.ToolsInventoryProvider != nil {
 		var err error
 		inv, err = s.cfg.ToolsInventoryProvider(r.Context(), body.Diagnostics)
 		if err != nil {
+			if sw != nil {
+				_ = sw.EmitTerminal(map[string]any{"type": "complete", "inventory": map[string]any{"status": "check_failed"}})
+				return
+			}
 			writeHTTPError(w, err, false)
 			return
 		}
 	} else {
 		// Production implementation: run `deps/list` job on the local CLI job server,
 		// matching next-tool-check.ts (never falling back to /v1/system).
-		inv = s.checkNextTools(r.Context(), body.Diagnostics)
+		inv = s.checkNextToolsWithProgress(r.Context(), body.Diagnostics, onProgress)
 	}
 	if body.Diagnostics && inv["status"] == "ok" {
 		enrichToolsWithProvenance(inv)
+	}
+	if sw != nil {
+		_ = sw.EmitTerminal(map[string]any{"type": "complete", "inventory": inv})
+		return
 	}
 	writeJSON(w, http.StatusOK, inv)
 }

@@ -212,9 +212,7 @@ function optionalString(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-export function readProgress(data: string): JobUpdate {
-  const value: unknown = JSON.parse(data);
-  if (!isRecord(value)) return {};
+function parseProgressRecord(value: Record<string, unknown>): JobUpdate {
   const fraction = nonNegativeNumber(value.fraction);
   const scope = value.fraction_scope;
   const entries: Progress = {
@@ -232,31 +230,160 @@ export function readProgress(data: string): JobUpdate {
   return Object.fromEntries(Object.entries(entries).filter(([, entry]) => entry !== undefined));
 }
 
+export function readProgress(data: string): JobUpdate {
+  const value: unknown = JSON.parse(data);
+  if (!isRecord(value)) return {};
+  return parseProgressRecord(value);
+}
+
+function terminalJobStatus(value: unknown): TerminalJobStatus | undefined {
+  return value === "succeeded" || value === "failed" || value === "cancelled" || value === "interrupted"
+    ? value
+    : undefined;
+}
+
+function activeJobStatus(value: unknown): value is "running" | "queued" {
+  return value === "running" || value === "queued";
+}
+
+const DEFAULT_STATUS_POLL_MS = 5_000;
+const DEFAULT_MAX_POLL_FAILURES = 3;
+
+export interface WatchJobOptions {
+  onStopped?: () => void;
+  baseDelayMs?: number;
+  maxDelayMs?: number;
+  maxAttempts?: number;
+  pollIntervalMs?: number;
+}
+
 export function watchJob(
   id: string,
   update: (progress: JobUpdate) => void,
-  finished: (status: TerminalJobStatus) => void
+  finished: (status: TerminalJobStatus) => void,
+  onStoppedOrOptions?: (() => void) | WatchJobOptions
 ) {
-  const stop = watchServerEvents(
-    `/v1/jobs/${encodeURIComponent(id)}/events`,
+  const options: WatchJobOptions =
+    typeof onStoppedOrOptions === "function" ? { onStopped: onStoppedOrOptions } : (onStoppedOrOptions ?? {});
+  const pollIntervalMs = Math.max(0, options.pollIntervalMs ?? DEFAULT_STATUS_POLL_MS);
+  const jobPath: `/v1/${string}` = `/v1/jobs/${encodeURIComponent(id)}`;
+  const reconcileScope = new AbortController();
+  let done = false;
+  let reconciling = false;
+  let pendingStopIfUnresolved = false;
+  let confirmedActiveAfterStop = false;
+  let pollFailures = 0;
+  let pollTimer: ReturnType<typeof setTimeout> | undefined;
+  let stopEvents: () => void = () => {};
+
+  const teardown = () => {
+    done = true;
+    clearTimeout(pollTimer);
+    reconcileScope.abort();
+    stopEvents();
+  };
+
+  const finish = (status: TerminalJobStatus) => {
+    if (done) return;
+    teardown();
+    finished(status);
+  };
+
+  const cleanup = () => {
+    if (done) return;
+    teardown();
+    options.onStopped?.();
+  };
+
+  const scheduleStatusPoll = () => {
+    if (done) return;
+    clearTimeout(pollTimer);
+    pollTimer = setTimeout(() => {
+      if (!done) void reconcile(true);
+    }, pollIntervalMs);
+  };
+
+  async function reconcile(stopIfUnresolved: boolean) {
+    if (done) return;
+    if (stopIfUnresolved) pendingStopIfUnresolved = true;
+    if (reconciling) return;
+    reconciling = true;
+    clearTimeout(pollTimer);
+    try {
+      const response = await desktopFetch(jobPath, { signal: reconcileScope.signal });
+      if (done) return;
+      if (response.ok) {
+        const value: unknown = await response.json().catch(() => undefined);
+        const status = isRecord(value) ? terminalJobStatus(value.status) : undefined;
+        if (status) {
+          finish(status);
+          return;
+        }
+        if (isRecord(value) && activeJobStatus(value.status)) {
+          if (isRecord(value.progress)) update(parseProgressRecord(value.progress));
+          if (pendingStopIfUnresolved) {
+            confirmedActiveAfterStop = true;
+            pollFailures = 0;
+            scheduleStatusPoll();
+          }
+          return;
+        }
+        if (pendingStopIfUnresolved) cleanup();
+      } else {
+        await response.body?.cancel();
+        if (response.status < 500) {
+          cleanup();
+        } else if (pendingStopIfUnresolved) {
+          if (confirmedActiveAfterStop && pollFailures < DEFAULT_MAX_POLL_FAILURES) {
+            pollFailures += 1;
+            scheduleStatusPoll();
+          } else {
+            cleanup();
+          }
+        }
+      }
+    } catch {
+      if (!done && pendingStopIfUnresolved) {
+        if (confirmedActiveAfterStop && pollFailures < DEFAULT_MAX_POLL_FAILURES) {
+          pollFailures += 1;
+          scheduleStatusPoll();
+        } else {
+          cleanup();
+        }
+      }
+    } finally {
+      reconciling = false;
+    }
+  }
+
+  stopEvents = watchServerEvents(
+    `${jobPath}/events`,
     (event, data) => {
       try {
         if (event === "progress") update(readProgress(data));
         if (event === "status") {
           const value: unknown = JSON.parse(data);
-          const status = isRecord(value) ? value.status : undefined;
-          if (status === "succeeded" || status === "failed" || status === "cancelled" || status === "interrupted") {
-            stop();
-            finished(status);
-          }
+          const status = isRecord(value) ? terminalJobStatus(value.status) : undefined;
+          if (status) finish(status);
         }
       } catch (error) {
         if (!(error instanceof SyntaxError)) throw error;
       }
     },
-    () => update({})
+    () => {
+      update({});
+      void reconcile(false);
+    },
+    {
+      baseDelayMs: options.baseDelayMs,
+      maxDelayMs: options.maxDelayMs,
+      maxAttempts: options.maxAttempts,
+      onStop: () => {
+        void reconcile(true);
+      },
+    }
   );
-  return stop;
+  return teardown;
 }
 
 export function initials(name: string) {

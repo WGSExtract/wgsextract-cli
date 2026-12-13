@@ -80,19 +80,26 @@ MAX_HISTORY_REMOVE_IDS = _JOB_LIMITS.max_history_remove_ids
 REMOVE_BUSY_TIMEOUT_SECONDS = 10.0
 
 
-def _allowed_fingerprint(raw: Iterable[str] | None) -> str:
-    if raw is None:
-        encoded = b"null"
-    else:
-        normalized = [
-            [
-                os.path.normcase(os.path.abspath(expanded)),
-                os.path.normcase(os.path.realpath(expanded)),
-            ]
-            for item in raw
-            for expanded in (os.path.expanduser(item),)
+def _normalize_scope_paths(items: Iterable[str]) -> list[list[str]]:
+    return [
+        [
+            os.path.normcase(os.path.abspath(expanded)),
+            os.path.normcase(os.path.realpath(expanded)),
         ]
-        encoded = json.dumps(normalized, separators=(",", ":")).encode()
+        for item in items
+        for expanded in (os.path.expanduser(item),)
+    ]
+
+
+def _allowed_fingerprint(
+    raw: Iterable[str] | None,
+    files: Iterable[str] = (),
+) -> str:
+    payload: dict[str, object] = {
+        "roots": None if raw is None else _normalize_scope_paths(raw),
+        "files": _normalize_scope_paths(files),
+    }
+    encoded = json.dumps(payload, separators=(",", ":")).encode()
     return hashlib.sha256(encoded).hexdigest()
 
 
@@ -237,6 +244,8 @@ class JobHistory:
         directory: Path,
         allowed: Iterable[str] | Callable[[], Iterable[str] | None],
         policy: JobHistoryPolicy,
+        *,
+        allowed_files: Iterable[str] | Callable[[], Iterable[str]] = (),
     ) -> None:
         self.directory = directory
         self.policy = policy
@@ -245,20 +254,37 @@ class JobHistory:
         self._scope_lock = threading.Lock()
         self._pending_lock = threading.Lock()
         self._pending: dict[str, Job] = {}
-        if callable(allowed):
-            scope_cache: tuple[tuple[str, ...] | None, str, PathResolver] | None = None
+        if callable(allowed) or callable(allowed_files):
+            scope_cache: (
+                tuple[
+                    tuple[tuple[str, ...] | None, tuple[str, ...]],
+                    str,
+                    PathResolver,
+                ]
+                | None
+            ) = None
+            static_roots = None if callable(allowed) else tuple(allowed)
+            static_files = None if callable(allowed_files) else tuple(allowed_files)
 
             def current_scope() -> tuple[str, PathResolver]:
                 nonlocal scope_cache
-                raw = allowed()
-                current = None if raw is None else tuple(raw)
+                raw_roots = allowed() if callable(allowed) else static_roots
+                current_roots = None if raw_roots is None else tuple(raw_roots)
+                current_files = (
+                    tuple(allowed_files())
+                    if callable(allowed_files)
+                    else (static_files or ())
+                )
+                key = (current_roots, current_files)
                 with self._scope_lock:
                     cached = scope_cache
-                    if cached is None or cached[0] != current:
+                    if cached is None or cached[0] != key:
                         cached = (
-                            current,
-                            _allowed_fingerprint(current),
-                            lineage_path_resolver(current or ()),
+                            key,
+                            _allowed_fingerprint(current_roots, current_files),
+                            lineage_path_resolver(
+                                current_roots or (), files=current_files
+                            ),
                         )
                         scope_cache = cached
                     return cached[1], cached[2]
@@ -270,8 +296,11 @@ class JobHistory:
             self._resolve: PathResolver = resolve
         else:
             allowed_tuple = tuple(allowed)
-            fixed_fp = _allowed_fingerprint(allowed_tuple)
-            fixed_resolver = lineage_path_resolver(allowed_tuple)
+            allowed_files_tuple = tuple(allowed_files)
+            fixed_fp = _allowed_fingerprint(allowed_tuple, allowed_files_tuple)
+            fixed_resolver = lineage_path_resolver(
+                allowed_tuple, files=allowed_files_tuple
+            )
             self._current_scope = lambda: (fixed_fp, fixed_resolver)
             self._resolve = fixed_resolver
         allowed_fp, resolver = self._current_scope()

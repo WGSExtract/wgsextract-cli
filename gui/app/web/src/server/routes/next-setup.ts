@@ -7,7 +7,7 @@ import { HttpError } from "../errors.js";
 import { isNumericLoopback } from "../local-job-server-url.js";
 import { resolveActionReference, resolveDataSource } from "../manifest-lookup.js";
 import { readNetworkSettings } from "../network-settings.js";
-import { checkNextTools } from "../next-tool-check.js";
+import { checkNextTools, type ToolCheckProgress } from "../next-tool-check.js";
 import { streamNDJSON } from "../ndjson.js";
 import { normalizeContext } from "../paths.js";
 import { hasLoopbackRequestHost } from "../request-guard.js";
@@ -28,8 +28,13 @@ function localSetup(context: RequestHandlerContext, route: RequestRoute): Reques
     };
 }
 
-export async function nextToolInventory(context: RequestHandlerContext, diagnostics: boolean) {
-    const inventory = await checkNextTools(context.jobServer, diagnostics);
+export async function nextToolInventory(
+    context: RequestHandlerContext,
+    diagnostics: boolean,
+    onProgress?: (progress: ToolCheckProgress) => void,
+    signal?: AbortSignal,
+) {
+    const inventory = await checkNextTools(context.jobServer, diagnostics, onProgress, signal);
     if (!diagnostics || inventory.status !== "ok" || !context.manifest.pages?.some((page) => page.id === tools.pageID)) return inventory;
     const source = resolveDataSource(context.manifest, tools);
     const transform = dataSourceTransform(source.transform, "tools");

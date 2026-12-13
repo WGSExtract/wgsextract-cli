@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import bisect
 import hashlib
 import json
 import tempfile
 from collections import Counter, defaultdict
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -35,7 +36,9 @@ from wgsextract_cli.core.microarray.templates import (
     vendor_output_profile,
 )
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
+from wgsextract_cli.core.reference_evidence_records import reference_depth
 from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
+from wgsextract_cli.core.variant_confidence import SYMBOLIC_REFERENCE_ALTS
 from wgsextract_cli.core.variant_files import (
     is_vcf_path,
     match_chromosome_name,
@@ -48,6 +51,7 @@ if TYPE_CHECKING:
 
 
 IndelCalls = dict[str, dict[tuple[str, str, str], str]]
+_HOM_REF_ALTS = frozenset({".", *SYMBOLIC_REFERENCE_ALTS})
 
 
 def prepare_indel_vcf(source: str, outdir: str) -> str:
@@ -225,6 +229,167 @@ def _normalize_sites(
     }
 
 
+@dataclass(frozen=True)
+class _VcfRow:
+    chrom: str
+    pos: int
+    end: int
+    has_info_end: bool
+    info_min_dp: str
+    source_id: str
+    ref_u: str
+    alt_list: tuple[str, ...]
+    filtered: str
+    tokens: tuple[str, ...]
+    dp: str
+    fmt_min_dp: str
+    gq: str
+
+
+_Haplotype = tuple[str, _VcfRow | None, str]
+
+
+def _unique_info_tag(base: str, used_tags: set[str]) -> str:
+    tag = base
+    suffix = 1
+    while tag in used_tags:
+        tag = f"{base}_{suffix}"
+        suffix += 1
+    used_tags.add(tag)
+    return tag
+
+
+def _tag_source_records(source_vcf: Path, dest_vcf: Path) -> tuple[str, str]:
+    """Attach per-record origin metadata before bcftools norm splits/trims rows."""
+    header_lines: list[str] = []
+    used_tags: set[str] = set()
+    with source_vcf.open(encoding="utf-8") as src:
+        columns_line = ""
+        for line in src:
+            if line.startswith("##"):
+                header_lines.append(line)
+                if line.startswith("##INFO=<ID="):
+                    used_tags.add(line[len("##INFO=<ID=") :].split(",", 1)[0])
+            elif line.startswith("#"):
+                columns_line = line
+                break
+        rec_tag = _unique_info_tag("WGSE_INDEL_REC", used_tags)
+        ref_tag = _unique_info_tag("WGSE_INDEL_REF", used_tags)
+        with dest_vcf.open("w", encoding="utf-8", newline="\n") as dst:
+            for line in header_lines:
+                dst.write(line)
+            if columns_line:
+                dst.write(
+                    f"##INFO=<ID={rec_tag},Number=1,Type=Integer,"
+                    'Description="Source VCF record index">\n'
+                )
+                dst.write(
+                    f"##INFO=<ID={ref_tag},Number=1,Type=String,"
+                    'Description="Pre-normalization hom-ref REF span">\n'
+                )
+                dst.write(columns_line)
+            for index, line in enumerate(src, start=1):
+                if not line.strip():
+                    continue
+                fields = line.rstrip("\r\n").split("\t")
+                if len(fields) >= 8:
+                    ref_u = fields[3].upper()
+                    alts = {a.upper() for a in fields[4].split(",")}
+                    info = fields[7]
+                    additions = [f"{rec_tag}={index}"]
+                    # bcftools norm trims multi-base REF down to 1 base when ALT is '.'.
+                    # Preserve the original REF so full-span hom-ref calls stay distinguishable
+                    # from 1-base anchor-only records without turning them into END blocks.
+                    has_end = any(item.startswith("END=") for item in info.split(";"))
+                    if alts <= _HOM_REF_ALTS and len(ref_u) > 1 and not has_end:
+                        additions.append(f"{ref_tag}={ref_u}")
+                    extra = ";".join(additions)
+                    fields[7] = (
+                        extra if info in {"", "."} else f"{info.rstrip(';')};{extra}"
+                    )
+                dst.write("\t".join(fields) + "\n")
+    return rec_tag, ref_tag
+
+
+def _hom_ref_covers_site(
+    site: IndelSite, pos: int, end: int, has_info_end: bool, ref_upper: str
+) -> bool:
+    site_end = site.position + len(site.ref) - 1
+    if pos > site.position or end < site_end:
+        return False
+    if pos < site.position:
+        if has_info_end:
+            return True
+        offset = site.position - pos
+        return ref_upper[offset : offset + len(site.ref)] == site.ref
+    if ref_upper.startswith(site.ref):
+        return True
+    return has_info_end and len(ref_upper) == 1 and site.ref.startswith(ref_upper)
+
+
+def _reconstruct_haplotypes(rows: list[_VcfRow]) -> tuple[bool, list[_Haplotype]]:
+    ploidy = len(rows[0].tokens)
+    if not (1 <= ploidy <= 2) or any(len(row.tokens) != ploidy for row in rows):
+        return False, []
+    haplotypes: list[_Haplotype] = []
+    for index in range(ploidy):
+        carried: list[tuple[_VcfRow, str]] = []
+        all_ref = True
+        invalid = False
+        for row in rows:
+            token = row.tokens[index]
+            if token == "0":
+                continue
+            all_ref = False
+            if token.isdigit():
+                allele_index = int(token)
+                if 1 <= allele_index <= len(row.alt_list):
+                    carried.append((row, row.alt_list[allele_index - 1]))
+                else:
+                    invalid = True
+            elif token != ".":
+                invalid = True
+        if invalid or len(carried) > 1:
+            haplotypes.append(("invalid", None, ""))
+        elif len(carried) == 1:
+            haplotypes.append(("alt", carried[0][0], carried[0][1]))
+        elif all_ref:
+            haplotypes.append(("ref", None, "0"))
+        else:
+            haplotypes.append(("missing", None, "."))
+    return True, haplotypes
+
+
+def _spanning_star_counts(
+    site: IndelSite, valid_gt: bool, haplotypes: list[_Haplotype]
+) -> tuple[int, int] | None:
+    """Return (ref_count, star_count) when a downstream record only carries
+    literal `*` alleles strictly inside `site`'s deleted bases."""
+    if (
+        not valid_gt
+        or len(site.ref) <= len(site.alt)
+        or not site.ref.startswith(site.alt)
+    ):
+        return None
+    del_start = site.position + len(site.alt)
+    del_end = site.position + len(site.ref) - 1
+    ref_count = 0
+    star_count = 0
+    for kind, row, allele in haplotypes:
+        if kind == "ref":
+            ref_count += 1
+        elif (
+            kind == "alt"
+            and allele == "*"
+            and row is not None
+            and del_start <= row.pos <= del_end
+        ):
+            star_count += 1
+        else:
+            return None
+    return (ref_count, star_count) if star_count > 0 else None
+
+
 def _calls_from_vcf(
     vcf: str,
     sites: dict[str, IndelSite],
@@ -234,58 +399,266 @@ def _calls_from_vcf(
     *,
     quality: MicroarrayQuality | None = None,
     reference_qual: bool = False,
+    record_id_tag: str | None = None,
+    source_ref_tag: str | None = None,
 ) -> dict[str, str]:
     samples = _query_lines(["bcftools", "query", "-l", vcf], workdir)
     if len(samples) != 1:
         raise WGSExtractError("Indel calling requires a single-sample VCF.")
     policy = quality if quality is not None else quality_policy(params)
     identity = identity_policy(params)
-    by_position: dict[tuple[str, int], list[str]] = defaultdict(list)
+    by_chrom: dict[str, list[tuple[int, str]]] = defaultdict(list)
+    max_ref_len: dict[str, int] = defaultdict(int)
     for key, site in sites.items():
-        by_position[site.chrom, site.position].append(key)
-    calls: dict[str, str] = {}
-    rejected: set[str] = set()
-    query = "%CHROM\t%POS\t%ID\t%REF\t%ALT\t%FILTER[\t%GT\t%DP\t%GQ]"
+        by_chrom[site.chrom].append((site.position, key))
+        max_ref_len[site.chrom] = max(max_ref_len[site.chrom], len(site.ref))
+    chrom_positions: dict[str, list[int]] = {}
+    chrom_keys: dict[str, list[str]] = {}
+    for chrom, entries in by_chrom.items():
+        entries.sort(key=lambda item: item[0])
+        chrom_positions[chrom] = [item[0] for item in entries]
+        chrom_keys[chrom] = [item[1] for item in entries]
+
+    prefix_tags = ""
+    if record_id_tag:
+        prefix_tags += f"%INFO/{record_id_tag}\t"
+    if source_ref_tag:
+        prefix_tags += f"%INFO/{source_ref_tag}\t"
+    query = (
+        f"{prefix_tags}%CHROM\t%POS\t%INFO/END\t%INFO/MIN_DP\t%ID\t%REF\t%ALT\t%FILTER"
+        "[\t%GT\t%DP\t%MIN_DP\t%GQ]"
+    )
     query += "\t%QUAL\n" if reference_qual else "\n"
-    for line in _query_lines(["bcftools", "query", "-u", "-f", query, vcf], workdir):
+
+    grouped_records: dict[tuple[str, str], list[_VcfRow]] = defaultdict(list)
+    for row_index, line in enumerate(
+        _query_lines(["bcftools", "query", "-u", "-f", query, vcf], workdir)
+    ):
         fields = line.split("\t")
         qual = fields.pop() if reference_qual else "."
-        chrom, pos, source_id, ref, alt, filtered, gt, dp, gq = fields
+        src_rec = fields.pop(0) if record_id_tag else "."
+        src_ref = fields.pop(0) if source_ref_tag else "."
+        (
+            chrom,
+            pos,
+            info_end,
+            info_min_dp,
+            source_id,
+            ref,
+            alt,
+            filtered,
+            gt,
+            dp,
+            fmt_min_dp,
+            gq,
+        ) = fields
         # bcftools omits GQ at confident hom-ref calls, even with forced
         # alleles. Only its internally generated single-sample QUAL is used.
         if reference_qual and gq == "." and gt in {"0", "0/0", "0|0"}:
             gq = qual
-        keys = by_position.get((chrom, int(pos)), [])
-        for key in keys:
+        pos_i = int(pos)
+        ref_u = ref.upper()
+        alt_list = tuple(a.upper() for a in alt.split(","))
+        if (
+            src_ref != "."
+            and set(alt_list) <= _HOM_REF_ALTS
+            and len(src_ref) > len(ref_u)
+        ):
+            ref_u = src_ref.upper()
+        has_info_end = info_end.isdigit()
+        end_i = int(info_end) if has_info_end else pos_i + len(ref_u) - 1
+        group_key = ("rec", src_rec) if src_rec != "." else ("row", str(row_index))
+        grouped_records[group_key].append(
+            _VcfRow(
+                chrom=chrom,
+                pos=pos_i,
+                end=end_i,
+                has_info_end=has_info_end,
+                info_min_dp=info_min_dp,
+                source_id=source_id,
+                ref_u=ref_u,
+                alt_list=alt_list,
+                filtered=filtered,
+                tokens=tuple(gt.replace("|", "/").split("/")),
+                dp=dp,
+                fmt_min_dp=fmt_min_dp,
+                gq=gq,
+            )
+        )
+
+    seen: set[str] = set()
+    exact_calls: dict[str, str] = {}
+    exact_allele_counts: dict[str, tuple[int, int]] = {}
+    explicit_hom_ref_calls: dict[str, str] = {}
+    explicit_overlap: set[str] = set()
+    block_calls: dict[str, str] = {}
+    block_rejected: set[str] = set()
+    spanning_star_records: dict[str, list[tuple[int, int]]] = defaultdict(list)
+    rejected: set[str] = set()
+
+    for rows in grouped_records.values():
+        chrom = rows[0].chrom
+        positions = chrom_positions.get(chrom)
+        if not positions:
+            continue
+        rec_start = min(row.pos for row in rows)
+        rec_end = max(row.end for row in rows)
+        left = bisect.bisect_left(positions, rec_start - max_ref_len[chrom] + 1)
+        right = bisect.bisect_right(positions, rec_end)
+        candidate_keys = chrom_keys[chrom][left:right]
+        if not candidate_keys:
+            continue
+        valid_gt, haplotypes = _reconstruct_haplotypes(rows)
+        is_block = all(
+            row.has_info_end and set(row.alt_list) <= _HOM_REF_ALTS for row in rows
+        )
+        for key in candidate_keys:
             site = sites[key]
-            alleles = [ref, *alt.split(",")]
-            tokens = gt.replace("|", "/").split("/")
-            codes = {site.ref: site.ref_code, site.alt: site.alt_code}
-            result = "--"
+            site_end = site.position + len(site.ref) - 1
+            if not any(
+                row.pos <= site_end and row.end >= site.position for row in rows
+            ):
+                continue
             identity_rejected = identity.rejection(
                 (marker_ids or {}).get(key, "."), site.ref, site.alt
             ) or any(
-                identity.rejection(rsid, ref, alt) for rsid in source_id.split(";")
+                row.pos == site.position
+                and any(
+                    identity.rejection(rsid, row.ref_u, ",".join(row.alt_list))
+                    for rsid in row.source_id.split(";")
+                )
+                for row in rows
             )
-            if (
-                ref.upper() == site.ref
-                and site.alt in {a.upper() for a in alt.split(",")}
-                and dp != "0"
-                and not policy.rejection(dp, gq, filtered)
-                and not identity_rejected
-                and 1 <= len(tokens) <= 2
-            ):
-                if all(t.isdigit() and int(t) < len(alleles) for t in tokens):
-                    genotype = [alleles[int(t)].upper() for t in tokens]
-                    if all(a in codes for a in genotype):
-                        result = "".join(sorted(codes[a] for a in genotype))
-            if key in rejected:
+            seen.add(key)
+            if is_block:
+                r0 = rows[0]
+                block_depth = reference_depth(
+                    {"MIN_DP": r0.info_min_dp},
+                    {"DP": r0.dp, "MIN_DP": r0.fmt_min_dp},
+                    block=True,
+                )
+                depth_str = str(block_depth) if block_depth is not None else "."
+                all_ref = valid_gt and all(kind == "ref" for kind, _, _ in haplotypes)
+                if (
+                    all_ref
+                    and depth_str != "0"
+                    and not policy.rejection(depth_str, r0.gq, r0.filtered)
+                    and not identity_rejected
+                ):
+                    if _hom_ref_covers_site(site, r0.pos, r0.end, True, r0.ref_u):
+                        hom_ref_result = site.ref_code * len(haplotypes)
+                        if key in block_calls and block_calls[key] != hom_ref_result:
+                            block_rejected.add(key)
+                        else:
+                            block_calls[key] = hom_ref_result
+                else:
+                    block_rejected.add(key)
                 continue
-            if result == "--" or (key in calls and calls[key] != result):
-                rejected.add(key)
+
+            explicit_overlap.add(key)
+            exact_rows = [
+                row
+                for row in rows
+                if row.pos == site.position
+                and row.ref_u == site.ref
+                and site.alt in row.alt_list
+            ]
+            if exact_rows:
+                r0 = exact_rows[0]
+                codes: list[str] = []
+                ref_count = 0
+                alt_count = 0
+                valid_exact = (
+                    valid_gt
+                    and r0.dp != "0"
+                    and not policy.rejection(r0.dp, r0.gq, r0.filtered)
+                    and not identity_rejected
+                )
+                if valid_exact:
+                    for kind, row, allele in haplotypes:
+                        if kind == "ref":
+                            codes.append(site.ref_code)
+                            ref_count += 1
+                        elif (
+                            kind == "alt"
+                            and row is not None
+                            and row.pos == site.position
+                            and row.ref_u == site.ref
+                            and allele == site.alt
+                        ):
+                            codes.append(site.alt_code)
+                            alt_count += 1
+                        else:
+                            valid_exact = False
+                            break
+                if not valid_exact:
+                    rejected.add(key)
+                else:
+                    result = "".join(sorted(codes))
+                    if key in exact_calls and exact_calls[key] != result:
+                        rejected.add(key)
+                    else:
+                        exact_calls[key] = result
+                        exact_allele_counts[key] = (ref_count, alt_count)
+            elif all(set(row.alt_list) <= _HOM_REF_ALTS for row in rows):
+                r0 = rows[0]
+                point_depth = reference_depth(
+                    {"MIN_DP": r0.info_min_dp},
+                    {"DP": r0.dp, "MIN_DP": r0.fmt_min_dp},
+                    block=False,
+                )
+                depth_str = str(point_depth) if point_depth is not None else "."
+                all_ref = valid_gt and all(kind == "ref" for kind, _, _ in haplotypes)
+                if not (
+                    all_ref
+                    and depth_str != "0"
+                    and not policy.rejection(depth_str, r0.gq, r0.filtered)
+                    and not identity_rejected
+                ):
+                    rejected.add(key)
+                elif _hom_ref_covers_site(site, r0.pos, r0.end, False, r0.ref_u):
+                    hom_ref_result = site.ref_code * len(haplotypes)
+                    if (
+                        key in explicit_hom_ref_calls
+                        and explicit_hom_ref_calls[key] != hom_ref_result
+                    ):
+                        rejected.add(key)
+                    else:
+                        explicit_hom_ref_calls[key] = hom_ref_result
+            else:
+                star_counts = _spanning_star_counts(site, valid_gt, haplotypes)
+                if star_counts is not None:
+                    spanning_star_records[key].append(star_counts)
+                elif not valid_gt or any(kind != "ref" for kind, _, _ in haplotypes):
+                    rejected.add(key)
+
+    for key, star_counts_list in spanning_star_records.items():
+        expected = exact_allele_counts.get(key)
+        if expected is None or any(counts != expected for counts in star_counts_list):
+            rejected.add(key)
+
+    calls: dict[str, str] = {}
+    for key in seen:
+        if key in rejected:
+            calls[key] = "--"
+        elif key in exact_calls:
+            if (
+                key in explicit_hom_ref_calls
+                and explicit_hom_ref_calls[key] != exact_calls[key]
+            ):
                 calls[key] = "--"
             else:
-                calls[key] = result
+                calls[key] = exact_calls[key]
+        elif key in explicit_hom_ref_calls:
+            calls[key] = explicit_hom_ref_calls[key]
+        elif (
+            key not in explicit_overlap
+            and key in block_calls
+            and key not in block_rejected
+        ):
+            calls[key] = block_calls[key]
+        else:
+            calls[key] = "--"
     return calls
 
 
@@ -412,6 +785,8 @@ def call_manifest_indels(
     run_command(["tabix", "-s", "1", "-b", "2", "-e", "2", target_gz])
     vcf = str(Path(workdir, "indels.vcf.gz"))
     is_vcf = is_vcf_path(params.input)
+    record_id_tag: str | None = None
+    source_ref_tag: str | None = None
     if is_vcf:
         source = prepare_indel_vcf(str(params.input), workdir)
         chroms = vcf_index_chromosomes(source)
@@ -442,14 +817,40 @@ def call_manifest_indels(
             if (source_chrom := match_chromosome_name(site.chrom, set(chroms)))
         }
         _calling_regions(source_sites, regions, padding=200)
+        extracted = Path(workdir, "extracted.vcf")
+        tagged = Path(workdir, "tagged.vcf")
         run_pipeline(
             [
                 ["bcftools", "view", "-R", str(regions), "-Ou", source],
-                ["bcftools", "annotate", "--rename-chrs", str(rename), "-Ou"],
-                ["bcftools", "norm", "-f", lib.fasta, "-Oz", "-o", vcf],
+                [
+                    "bcftools",
+                    "annotate",
+                    "--rename-chrs",
+                    str(rename),
+                    "-Ov",
+                    "-o",
+                    str(extracted),
+                ],
             ],
             stdout=None,
-            description="Normalize manifest-defined input indels",
+            description="Extract manifest-defined input indels",
+        )
+        record_id_tag, source_ref_tag = _tag_source_records(extracted, tagged)
+        run_command(
+            [
+                "bcftools",
+                "norm",
+                "-m",
+                "-any",
+                "--multi-overlaps",
+                ".",
+                "-f",
+                lib.fasta,
+                "-Oz",
+                "-o",
+                vcf,
+                str(tagged),
+            ]
         )
     else:
         from wgsextract_cli.core import ultima
@@ -507,6 +908,8 @@ def call_manifest_indels(
         workdir,
         {key: data[1] for key, data in metadata.items()},
         reference_qual=not is_vcf,
+        record_id_tag=record_id_tag,
+        source_ref_tag=source_ref_tag,
     )
     with open(
         Path(workdir, "indel-calls.tsv"), "w", encoding="utf-8", newline="\n"

@@ -82,9 +82,25 @@ def coalesced_package_query(
 
 
 @lru_cache(maxsize=8)
+def _cached_lockfile_summary(
+    path: Path, stamp: FileStamp
+) -> tuple[dict[tuple[str, str], frozenset[str]], dict[tuple[str, str], int]]:
+    loaded = _load_lockfile_v7(path)
+    if loaded is None:
+        return {}, {}
+    environments, records = loaded
+    return (
+        _extract_locked_packages(environments, records),
+        _extract_locked_environment_sizes(environments, records),
+    )
+
+
+@lru_cache(maxsize=8)
 def cached_locked_packages(
     path: Path, stamp: FileStamp
 ) -> dict[tuple[str, str], frozenset[str]]:
+    if read_locked_packages is _DEFAULT_READ_LOCKED_PACKAGES:
+        return _cached_lockfile_summary(path, stamp)[0]
     return read_locked_packages(path)
 
 
@@ -92,11 +108,14 @@ def cached_locked_packages(
 def cached_locked_environment_sizes(
     path: Path, stamp: FileStamp
 ) -> dict[tuple[str, str], int]:
+    if read_locked_environment_sizes is _DEFAULT_READ_LOCKED_ENVIRONMENT_SIZES:
+        return _cached_lockfile_summary(path, stamp)[1]
     return read_locked_environment_sizes(path)
 
 
 def clear_lock_caches() -> None:
     """Clear all in-process Pixi lockfile caches."""
+    _cached_lockfile_summary.cache_clear()
     cached_locked_packages.cache_clear()
     cached_locked_environment_sizes.cache_clear()
 
@@ -124,12 +143,9 @@ def _load_lockfile_v7(
     return environments, records
 
 
-def read_locked_environment_sizes(path: Path) -> dict[tuple[str, str], int]:
-    """Total compressed package download bytes per (environment, platform) in a Pixi v7 lockfile."""
-    loaded = _load_lockfile_v7(path)
-    if loaded is None:
-        return {}
-    environments, records = loaded
+def _extract_locked_environment_sizes(
+    environments: dict[object, object], records: list[object]
+) -> dict[tuple[str, str], int]:
     pkg_sizes: dict[tuple[str, str], int] = {}
     for record in records:
         if not isinstance(record, dict):
@@ -159,6 +175,15 @@ def read_locked_environment_sizes(path: Path) -> dict[tuple[str, str], int]:
             if total > 0:
                 result[(env, platform)] = total
     return result
+
+
+def read_locked_environment_sizes(path: Path) -> dict[tuple[str, str], int]:
+    """Total compressed package download bytes per (environment, platform) in a Pixi v7 lockfile."""
+    loaded = _load_lockfile_v7(path)
+    if loaded is None:
+        return {}
+    environments, records = loaded
+    return _extract_locked_environment_sizes(environments, records)
 
 
 def locked_environment_download_bytes(env: str, platform: str | None) -> int | None:
@@ -204,12 +229,9 @@ def _conda_name(location: str) -> str | None:
     return None
 
 
-def read_locked_packages(path: Path) -> dict[tuple[str, str], frozenset[str]]:
-    """Package names by (environment, platform); omit entries Pixi must handle."""
-    loaded = _load_lockfile_v7(path)
-    if loaded is None:
-        return {}
-    environments, records = loaded
+def _extract_locked_packages(
+    environments: dict[object, object], records: list[object]
+) -> dict[tuple[str, str], frozenset[str]]:
     names = {
         (kind, record[kind]): record["name"]
         for record in records
@@ -246,3 +268,16 @@ def read_locked_packages(path: Path) -> dict[tuple[str, str], frozenset[str]]:
             if None not in packages:
                 result[env, platform] = frozenset(p for p in packages if p is not None)
     return result
+
+
+def read_locked_packages(path: Path) -> dict[tuple[str, str], frozenset[str]]:
+    """Package names by (environment, platform); omit entries Pixi must handle."""
+    loaded = _load_lockfile_v7(path)
+    if loaded is None:
+        return {}
+    environments, records = loaded
+    return _extract_locked_packages(environments, records)
+
+
+_DEFAULT_READ_LOCKED_PACKAGES = read_locked_packages
+_DEFAULT_READ_LOCKED_ENVIRONMENT_SIZES = read_locked_environment_sizes

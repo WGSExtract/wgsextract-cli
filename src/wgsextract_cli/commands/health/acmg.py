@@ -12,6 +12,7 @@ as VUS), so a run whose databases lack one of the required sources is refused.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -21,7 +22,7 @@ import subprocess
 import tempfile
 import zipfile
 from collections import Counter
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -42,6 +43,7 @@ from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
 )
+from wgsextract_cli.core.online_only import indexed_fasta_read, reference_read
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import (
@@ -177,7 +179,7 @@ def _read_database(path: Path) -> _Database:
     a file it can't read."""
     if path.suffix == ".osa2":
         try:
-            with zipfile.ZipFile(path) as archive:
+            with reference_read(path), zipfile.ZipFile(path) as archive:
                 meta = json.loads(archive.read("fastsa/metadata.json"))
                 names = archive.namelist()
             source, assembly = str(meta["json_key"]), str(meta["assembly"])
@@ -186,7 +188,7 @@ def _read_database(path: Path) -> _Database:
         chromosomes = {m.group(1) for n in names if (m := _V2_CHUNK.match(n))}
         return _Database(path, source, assembly, frozenset(chromosomes))
     header = Path(f"{path}.idx") if path.suffix == ".osa" else path
-    with open(header, "rb") as f:
+    with reference_read(header), open(header, "rb") as f:
         # An index is read whole for its chromosomes; the others' strings
         # are in their first bytes.
         data = f.read() if path.suffix == ".osa" else f.read(65536)
@@ -206,13 +208,15 @@ def _read_database(path: Path) -> _Database:
     return _Database(path, strings[0], strings[layout[1]], listed)
 
 
-def _databases(sa_dir: str) -> list[_Database]:
+def _databases(sa_dir: str, *, only: Collection[str] | None = None) -> list[_Database]:
     """Every database fastVEP loads from ``sa_dir``, refusing any of another
     assembly or one whose assembly can't be read: fastVEP itself only warns
     when they disagree with each other, so a GRCh37 set would be looked up
     at GRCh38 coordinates."""
     found, problems = [], []
     for path in sorted(Path(sa_dir).iterdir()):
+        if only is not None and path.name not in only:
+            continue
         if path.suffix not in _DB_SUFFIXES or not path.is_file():
             continue
         try:
@@ -535,12 +539,24 @@ def run_acmg(params: HealthAcmgParams) -> None:
     ):
         run_sa, site_dbs = sa_dir, []
         if any(wanted.values()):
+            library_by_name = {
+                db.path.name: db for db in databases if db.path not in left_out
+            }
             site_dbs = acmg_sites.build_for_run(
                 wanted, vcf, lib, sa_dir, work, threads, cancel_event()
             )
             run_sa = str(Path(work, "sa"))
             acmg_sites.link_folder(Path(sa_dir), left_out, site_dbs, Path(run_sa))
-            databases = _databases(run_sa)
+            site_names = {p.name for db in site_dbs for p in db.paths}
+            retained = [
+                db
+                for name, db in sorted(library_by_name.items())
+                if name not in site_names
+            ]
+            databases = sorted(
+                [*retained, *_databases(run_sa, only=site_names)],
+                key=lambda db: db.path.name,
+            )
         inventory = _inventory(databases)
         skipped = _unclassifiable(databases, contigs)
         classified = [c for c in contigs if c not in skipped]
@@ -598,66 +614,77 @@ def run_acmg(params: HealthAcmgParams) -> None:
         env = {**os.environ, "RAYON_NUM_THREADS": str(threads)}
         logging.info("Classifying %s with fastVEP %s (research only)...", vcf, version)
         partial = Path(stage, ACMG_ANNOTATED)
-        run = _FastVep(command, strip, env)
-        try:
-            run.require_ready()
-            unused = _check_setup(run.setup, contigs)
-            if "repeatmasker" in unused:
-                warn(
-                    "acmg_bp3_not_evaluated",
-                    "BP3 was not evaluated: RepeatMasker is missing. Build it "
-                    "with `wgsextract ref acmg-data --download`.",
-                    criterion="BP3",
-                    source="repeatmasker",
+        with contextlib.ExitStack() as read_guard:
+            read_guard.enter_context(indexed_fasta_read(lib.fasta))
+            read_guard.enter_context(reference_read(gff3))
+            for db in databases:
+                read_guard.enter_context(reference_read(db.path))
+                if db.path.suffix == ".osa":
+                    read_guard.enter_context(reference_read(Path(f"{db.path}.idx")))
+            run = _FastVep(command, strip, env)
+            try:
+                run.require_ready()
+                unused = _check_setup(run.setup, contigs)
+                if "repeatmasker" in unused:
+                    warn(
+                        "acmg_bp3_not_evaluated",
+                        "BP3 was not evaluated: RepeatMasker is missing. Build it "
+                        "with `wgsextract ref acmg-data --download`.",
+                        criterion="BP3",
+                        source="repeatmasker",
+                    )
+                criteria_not_evaluated = [
+                    *NOT_EVALUATED,
+                    *(
+                        c
+                        for source in sorted(unused)
+                        for c in OPTIONAL_CRITERIA[source]
+                    ),
+                ]
+                absent_flags = ";".join(
+                    f"{flag}:{','.join(chroms)}"
+                    for flag, chroms in region_flags_missing.items()
                 )
-            criteria_not_evaluated = [
-                *NOT_EVALUATED,
-                *(c for source in sorted(unused) for c in OPTIONAL_CRITERIA[source]),
-            ]
-            absent_flags = ";".join(
-                f"{flag}:{','.join(chroms)}"
-                for flag, chroms in region_flags_missing.items()
-            )
-            meta = [
-                orientation
-                + f',CriteriaNotEvaluated="{",".join(criteria_not_evaluated)}"'
-                + f',GnomadRegionFlagsScope="{_REGION_SCOPE}"'
-                + (
-                    f',GnomadRegionFlagsNotEvaluated="{absent_flags}"'
-                    if absent_flags
-                    else ""
-                )
-                + ">"
-            ]
-            view = popen(
-                ["bcftools", "view", "--no-version", vcf],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                text=True,
-            )
-            run.others.append(view)
-            with open(partial, "wb") as raw:
-                bgzip = popen(
-                    ["bgzip", "-@", str(threads), "-c"],
-                    stdin=subprocess.PIPE,
-                    stdout=raw,
+                meta = [
+                    orientation
+                    + f',CriteriaNotEvaluated="{",".join(criteria_not_evaluated)}"'
+                    + f',GnomadRegionFlagsScope="{_REGION_SCOPE}"'
+                    + (
+                        f',GnomadRegionFlagsNotEvaluated="{absent_flags}"'
+                        if absent_flags
+                        else ""
+                    )
+                    + ">"
+                ]
+                view = popen(
+                    ["bcftools", "view", "--no-version", vcf],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
                     text=True,
                 )
-                run.others.append(bgzip)
-                assert view.stdout is not None and bgzip.stdin is not None
-                try:
-                    tally = _merge(
-                        view.stdout, run.stdout, bgzip.stdin, meta, region_notes
+                run.others.append(view)
+                with open(partial, "wb") as raw:
+                    bgzip = popen(
+                        ["bgzip", "-@", str(threads), "-c"],
+                        stdin=subprocess.PIPE,
+                        stdout=raw,
+                        text=True,
                     )
-                except Exception:
-                    run.check_exited()
-                    raise
-                bgzip.stdin.close()
-                if bgzip.wait() != 0 or view.wait() != 0:
-                    raise WGSExtractError("Writing the classified VCF failed.")
-            run.check()
-        finally:
-            run.close()
+                    run.others.append(bgzip)
+                    assert view.stdout is not None and bgzip.stdin is not None
+                    try:
+                        tally = _merge(
+                            view.stdout, run.stdout, bgzip.stdin, meta, region_notes
+                        )
+                    except Exception:
+                        run.check_exited()
+                        raise
+                    bgzip.stdin.close()
+                    if bgzip.wait() != 0 or view.wait() != 0:
+                        raise WGSExtractError("Writing the classified VCF failed.")
+                run.check()
+            finally:
+                run.close()
         publish_indexed_vcf(partial, Path(out_vcf))
 
     summary_path = Path(outdir, ACMG_SUMMARY)

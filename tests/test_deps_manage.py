@@ -853,3 +853,116 @@ def test_a_release_that_writes_outside_its_folder_is_refused(
     assert code != 0 and "unsafe path" in document["error"]["message"]
     assert not (tmp_path / "escaped.txt").exists()
     assert not (jar_dir / "escaped.txt").exists()
+
+
+def test_2682_parallel_check_all_dependencies_preserves_order_and_emits_progress(
+    host, tmp_path
+):
+    """Parallel tool probes preserve exact deterministic order even when later
+    tools complete first, and emit structured progress updates."""
+    from wgsextract_cli.core import dependency_checks, execution_context
+    from wgsextract_cli.core.operation_signals import ProgressEvent
+
+    mandatory = ["samtools", "bcftools", "bwa"]
+    optional = ["minimap2", "fastp", "fastqc", "delly"]
+    all_probed = [*mandatory, *optional]
+    samtools_started = tmp_path / "samtools.started"
+    delly_done = tmp_path / "delly.done"
+
+    # Real child processes prove concurrent execution across workers: samtools
+    # announces its start and waits for delly to finish, so delly completes
+    # before samtools yet output order remains deterministic.
+    python_tool(
+        host,
+        "samtools",
+        "import pathlib, time\n"
+        f"pathlib.Path({str(samtools_started)!r}).write_text('1', encoding='utf-8')\n"
+        f"marker = pathlib.Path({str(delly_done)!r})\n"
+        "deadline = time.monotonic() + 10\n"
+        "while not marker.exists() and time.monotonic() < deadline:\n"
+        "    time.sleep(0.02)\n"
+        "assert marker.exists(), 'delly did not run concurrently with samtools'\n"
+        "print('samtools 1.24')\n",
+    )
+    python_tool(
+        host,
+        "delly",
+        "import pathlib, time\n"
+        f"started = pathlib.Path({str(samtools_started)!r})\n"
+        "deadline = time.monotonic() + 10\n"
+        "while not started.exists() and time.monotonic() < deadline:\n"
+        "    time.sleep(0.02)\n"
+        f"pathlib.Path({str(delly_done)!r}).write_text('1', encoding='utf-8')\n"
+        "print('Delly version: v2.8.2')\n",
+    )
+    for tool in ("bcftools", "bwa", "minimap2", "fastp", "fastqc"):
+        python_tool(host, tool, f"print({f'{tool} 1.0'!r})")
+    clear_tool_caches()
+
+    events: list[ProgressEvent] = []
+    with execution_context.bound(progress=events.append):
+        results = dependency_checks.check_all_dependencies(mandatory, optional)
+
+    assert [row["name"] for row in results["mandatory"]] == [
+        "WGSExtract-cli",
+        "Python Runtime",
+        *mandatory,
+    ]
+    assert [row["name"] for row in results["optional"]] == optional
+    assert results["mandatory"][2]["version"] == "samtools 1.24"
+    assert results["optional"][-1]["version"] == "Delly version: v2.8.2"
+    assert events
+    assert all(event.stage == "probe" for event in events)
+    assert all(event.step in {"mandatory", "optional"} for event in events)
+    fractions = [event.fraction for event in events if event.fraction is not None]
+    assert fractions == sorted(fractions)
+    assert fractions[-1] == pytest.approx(1.0)
+    assert f"({len(all_probed)}/{len(all_probed)})" in events[-1].message
+
+
+def test_2682_parallel_check_all_dependencies_isolates_timeouts_and_errors(
+    host, monkeypatch
+):
+    """A single tool probe timeout or OSError marks only that tool as an error
+    without failing or reordering the remaining probes."""
+    from wgsextract_cli.core import dependency_checks, process_registry
+
+    for tool in ("samtools", "bcftools", "bwa", "minimap2"):
+        python_tool(host, tool, f"print({f'{tool} 1.24'!r})")
+    clear_tool_caches()
+
+    real_run = process_registry.run_captured_pipes
+
+    def flaky_probe(cmd, **kwargs):
+        exe = Path(cmd[0]).stem.lower()
+        if exe == "bcftools":
+            raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout", 60))
+        if exe == "bwa":
+            raise OSError("permission denied")
+        return real_run(cmd, **kwargs)
+
+    monkeypatch.setattr(process_registry, "run_captured_pipes", flaky_probe)
+
+    results = dependency_checks.check_all_dependencies(
+        ["samtools", "bcftools", "bwa"], ["minimap2"]
+    )
+
+    by_name = {row["name"]: row for row in results["mandatory"] + results["optional"]}
+    assert list(by_name) == [
+        "WGSExtract-cli",
+        "Python Runtime",
+        "samtools",
+        "bcftools",
+        "bwa",
+        "minimap2",
+    ]
+    assert by_name["samtools"]["path"] is not None
+    assert by_name["samtools"]["version"] == "samtools 1.24"
+    assert by_name["bcftools"]["path"] is None
+    assert by_name["bcftools"]["runtime"] == "missing"
+    assert by_name["bcftools"]["version"].startswith("Error: bcftools")
+    assert by_name["bwa"]["path"] is None
+    assert by_name["bwa"]["runtime"] == "missing"
+    assert by_name["bwa"]["version"] == "Error: permission denied"
+    assert by_name["minimap2"]["path"] is not None
+    assert by_name["minimap2"]["version"] == "minimap2 1.24"

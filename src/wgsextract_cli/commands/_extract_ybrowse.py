@@ -10,6 +10,7 @@ from typing import cast
 
 from wgsextract_cli.core import ybrowse_grch37
 from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.ref_library.assets import (
     read_fai_lengths,
     resolve_reference_library,
@@ -154,6 +155,7 @@ def call_ybrowse(input_path: str, base: BaseArgs) -> None:
         targets = work / "targets.tsv"
         excluded = kept = 0
         with (
+            reference_read(directory / "targets.tsv.gz"),
             gzip.open(directory / "targets.tsv.gz", "rt", encoding="utf-8") as source,
             targets.open("w", encoding="utf-8", newline="\n") as target_out,
             bed.open("w", encoding="utf-8", newline="\n") as bed_out,
@@ -183,36 +185,40 @@ def call_ybrowse(input_path: str, base: BaseArgs) -> None:
                 f"use a {build} FASTA whose chrY is not masked."
             )
         # Fail on REF disagreement before decoding/calling the user's alignment.
-        run_pipeline(
-            [
+        with (
+            reference_read(directory / "sites.vcf.gz"),
+            reference_read(directory / "sites.vcf.gz.tbi"),
+        ):
+            run_pipeline(
                 [
-                    "bcftools",
-                    "annotate",
-                    "--rename-chrs",
-                    str(rename),
-                    "-Ou",
-                    str(directory / "sites.vcf.gz"),
+                    [
+                        "bcftools",
+                        "annotate",
+                        "--rename-chrs",
+                        str(rename),
+                        "-Ou",
+                        str(directory / "sites.vcf.gz"),
+                    ],
+                    *(
+                        [["bcftools", "view", "-T", f"^{masked_bed}", "-Ou"]]
+                        if masked
+                        else []
+                    ),
+                    [
+                        "bcftools",
+                        "norm",
+                        "-c",
+                        "e",
+                        "-f",
+                        ref,
+                        "-Oz",
+                        "-o",
+                        str(normalized),
+                    ],
                 ],
-                *(
-                    [["bcftools", "view", "-T", f"^{masked_bed}", "-Ou"]]
-                    if masked
-                    else []
-                ),
-                [
-                    "bcftools",
-                    "norm",
-                    "-c",
-                    "e",
-                    "-f",
-                    ref,
-                    "-Oz",
-                    "-o",
-                    str(normalized),
-                ],
-            ],
-            description=f"Verify yBrowse REF alleles against {build}",
-            stderr_dir=work,
-        )
+                description=f"Verify yBrowse REF alleles against {build}",
+                stderr_dir=work,
+            )
         ensure_vcf_indexed(str(normalized))
         compressed_targets = work / "targets.tsv.gz"
         with compressed_targets.open("wb") as stream:

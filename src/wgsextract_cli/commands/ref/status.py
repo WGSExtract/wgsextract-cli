@@ -27,6 +27,7 @@ from wgsextract_cli.core.aadr_resources import aadr_2m_path
 from wgsextract_cli.core.builds import display_build
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.constants import BOOTSTRAP_URL, BOOTSTRAP_VERSION
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.file_lock import held
 from wgsextract_cli.core.gene_map import are_gene_maps_installed
 from wgsextract_cli.core.mini_genome import status as test_genome_status
@@ -576,6 +577,8 @@ def _acmg_status(reflib: str) -> dict[str, Any]:
     )
     try:
         return acmg_data.installed(sa_dir)
+    except OnlineOnlyError:
+        raise
     except (
         WGSExtractError,
         OSError,

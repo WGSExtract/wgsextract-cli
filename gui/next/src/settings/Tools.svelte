@@ -2,13 +2,20 @@
   import { onMount } from "svelte";
   import { SITE_BASE_URL } from "../../../app/shared/docs-links.ts";
   import SortableHeader from "../components/SortableHeader.svelte";
+  import StateSpinner from "../components/StateSpinner.svelte";
   import Status from "../components/Status.svelte";
   import TableControls from "../components/TableControls.svelte";
   import { nextTableSort, type SortOption, type TableSort } from "../components/table-sort.ts";
-  import { activeLocale } from "../locale.ts";
+  import { activeLocale, formatNumber } from "../locale.ts";
   import ExternalLink from "../routes/learn/ExternalLink.svelte";
   import { text } from "../strings.ts";
-  import { desktop, type DesktopSettings, type Inventory, type Tool } from "./api.ts";
+  import {
+    checkToolInventory,
+    type DesktopSettings,
+    type Inventory,
+    type Tool,
+    type ToolCheckProgress,
+  } from "./api.ts";
   import SetupLog from "./SetupLog.svelte";
   import ToolAction from "./ToolAction.svelte";
   import ToolHealth from "./ToolHealth.svelte";
@@ -41,6 +48,7 @@
   } = $props();
   let inventory = $state<Inventory>();
   let checking = $state(false);
+  let checkProgress = $state<ToolCheckProgress>();
   let active = $state<AbortController>();
   let running = $state<{ tool: Tool; action: "install" | "remove" }>();
   let status = $state("");
@@ -93,17 +101,16 @@
 
   async function check() {
     checking = true;
+    checkProgress = undefined;
     try {
-      inventory = await desktop<Inventory>(
-        "next/tools",
-        { diagnostics: true },
-        controller.signal,
-        settings?.workspaceRevision
-      );
+      inventory = await checkToolInventory(true, controller.signal, settings?.workspaceRevision, (progress) => {
+        if (!controller.signal.aborted) checkProgress = progress;
+      });
     } catch {
       if (!controller.signal.aborted) inventory = { status: "check_failed" };
     } finally {
       checking = false;
+      checkProgress = undefined;
     }
   }
   onMount(() => {
@@ -172,7 +179,34 @@
     {/if}
   </div>
   {#if demo}<p>{t.demo}</p>{/if}
-  {#if checking}<p role="status">{t.checking}</p>{/if}
+  {#if checking}
+    {@const checkingLabel = checkProgress ? t.checkingProgress(checkProgress.checked, checkProgress.total) : t.checking}
+    <div class="sheet sheet-pad checking-panel" role="status">
+      <div class="checking-header">
+        <span class="checking-label">
+          <StateSpinner />
+          <span>{checkingLabel}</span>
+        </span>
+        {#if checkProgress}
+          <span class="checking-percent">
+            {formatNumber(checkProgress.checked / checkProgress.total, { style: "percent" })}
+          </span>
+        {/if}
+      </div>
+      {#if checkProgress}
+        <progress aria-label={t.checking} max={checkProgress.total} value={checkProgress.checked}></progress>
+      {:else}
+        <progress aria-label={t.checking}></progress>
+      {/if}
+      {#if !inventory}
+        <div class="checking-skeleton" aria-hidden="true">
+          <span></span>
+          <span></span>
+          <span></span>
+        </div>
+      {/if}
+    </div>
+  {/if}
   {#if status}<p role="status">{status}</p>{/if}
   {#if error}<p role="alert">{error}</p>{/if}
   <SetupLog {log} />
@@ -253,7 +287,7 @@
     {/snippet}
     {#if requested && !target}<p role="status">{t.toolNotListed(requested)}</p>{/if}
     <div class="program-inventory-summary"><ToolHealth tools={listed} /></div>
-    <section class="utility-section" aria-labelledby="tool-inventory-title">
+    <section class="utility-section" aria-labelledby="tool-inventory-title" aria-busy={checking || undefined}>
       <TableControls
         bind:query
         searchLabel={t.searchTools}
@@ -364,6 +398,47 @@
 <style>
   .return-link {
     margin-block-end: var(--sp-2);
+  }
+  .checking-panel {
+    display: grid;
+    gap: 10px;
+    margin-block-end: var(--sp-3);
+  }
+  .checking-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+    font-size: var(--fs-sm);
+    color: var(--c-text-2);
+  }
+  .checking-label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .checking-percent {
+    font-variant-numeric: tabular-nums;
+    color: var(--c-text-3);
+  }
+  .checking-skeleton {
+    display: grid;
+    gap: 8px;
+    margin-top: 2px;
+  }
+  .checking-skeleton span {
+    display: block;
+    height: 10px;
+    width: 52%;
+    border-radius: 4px;
+    background: var(--c-surface-3);
+  }
+  .checking-skeleton span:nth-child(1) {
+    width: 60%;
+    height: 12px;
+  }
+  .checking-skeleton span:nth-child(3) {
+    width: 40%;
   }
   .tool-version {
     font-variant-numeric: tabular-nums;

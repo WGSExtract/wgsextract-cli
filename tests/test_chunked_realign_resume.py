@@ -3,6 +3,7 @@
 import json
 import os
 import platform
+import random
 import shlex
 import shutil
 import signal
@@ -15,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from tests.fakes.in_process_cli import install_spawn_hooks
-from tests.htslib_helpers import needs_tools, run_wgsextract
+from tests.htslib_helpers import needs_tools, run_wgsextract, sam_to_bam, write_fasta
 from tests.test_chunked_realign import (
     GROUP_SORT,
     MAPPING,
@@ -29,7 +30,7 @@ from tests.test_chunked_realign import ont as ont
 from tests.test_chunked_realign import whole_realign as whole_realign
 from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli.api import Cancelled, CancelToken
-from wgsextract_cli.core import execution_context
+from wgsextract_cli.core import execution_context, paths, step_identity
 from wgsextract_cli.core.alignment._chunk_groups import binary_group_splitter_available
 from wgsextract_cli.core.chunked_alignment import ChunkedAlignment, Region
 from wgsextract_cli.core.dependencies import get_tool_path
@@ -345,3 +346,237 @@ def test_in_process_chunk_groups_terminate_stops_and_joins_worker(
     assert rc == -signal.SIGTERM
     assert not proc._thread.is_alive()
     assert not (tmp_path / "group-001/chunk-00001.bam").exists()
+
+
+def _fail_second_chunk_mapper(tmp_path: Path) -> str:
+    """Wrap minimap2 so the second chunk alignment fails once after chunk 0 commits."""
+    minimap2 = get_tool_path("minimap2")
+    assert minimap2 is not None
+    counter = tmp_path / "chunk-map-calls"
+    arm = tmp_path / "fail-second-chunk"
+    arm.write_text("1", encoding="utf-8")
+    wrapper = tmp_path / "fail_second_chunk_mapper.py"
+    wrapper.write_text(
+        "import subprocess, sys\n"
+        "from pathlib import Path\n"
+        "args = sys.argv[1:]\n"
+        "if args != ['--version'] and '-d' not in args:\n"
+        f"    counter = Path({str(counter)!r})\n"
+        f"    arm = Path({str(arm)!r})\n"
+        "    calls = int(counter.read_text(encoding='utf-8')) + 1 if counter.exists() else 1\n"
+        "    counter.write_text(str(calls), encoding='utf-8')\n"
+        "    if calls == 2 and arm.exists():\n"
+        "        arm.unlink()\n"
+        "        sys.exit(1)\n"
+        f"sys.exit(subprocess.call({_tool_command_parts(minimap2)!r} + args))\n",
+        encoding="utf-8",
+    )
+    quote = subprocess.list2cmdline if os.name == "nt" else shlex.join
+    return quote([sys.executable, str(wrapper)])
+
+
+def _two_contig_genome(seed: int = 2637, length: int = 20_000) -> dict[str, str]:
+    rng = random.Random(seed)
+    return {
+        "chr1": "".join(rng.choices("ACGT", k=length)),
+        "chr2": "".join(rng.choices("ACGT", k=length)),
+    }
+
+
+def _two_chunk_bam(
+    path: Path, genome: dict[str, str], reads: list[tuple[str, str, int, int]]
+) -> str:
+    header = [
+        "@HD\tVN:1.6\tSO:coordinate",
+        *(f"@SQ\tSN:{name}\tLN:{len(seq)}" for name, seq in genome.items()),
+        "@RG\tID:r\tPL:ONT\tSM:S1",
+    ]
+    records = []
+    for qname, contig, pos, length in reads:
+        seq = genome[contig][pos - 1 : pos - 1 + length]
+        records.append(
+            f"{qname}\t0\t{contig}\t{pos}\t60\t{length}M\t*\t0\t0\t{seq}\t{'I' * length}\tRG:Z:r"
+        )
+    return sam_to_bam([*header, *records], path)
+
+
+@needs_tools("samtools", "minimap2")
+def test_2637_resume_invalidates_stale_chunks_when_input_replaced_at_same_path(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    genome = _two_contig_genome()
+    ref = write_fasta(tmp_path / "ref.fa", genome)
+    input_a = _two_chunk_bam(
+        tmp_path / "input_a.bam",
+        genome,
+        [("readA_chr1", "chr1", 1001, 1500), ("readA_chr2", "chr2", 1001, 1500)],
+    )
+    input_b = _two_chunk_bam(
+        tmp_path / "input_b.bam",
+        genome,
+        [("readB_chr1", "chr1", 2001, 1500), ("readB_chr2", "chr2", 2001, 1500)],
+    )
+    active_input = tmp_path / "sample.bam"
+    shutil.copyfile(input_a, active_input)
+    shutil.copyfile(f"{input_a}.bai", f"{active_input}.bai")
+
+    mapper = _fail_second_chunk_mapper(tmp_path)
+    job = ChunkedAlignment(
+        input=str(active_input),
+        output=str(tmp_path / "realigned.bam"),
+        chunks=[(Region("chr1", 1, 20_000),), (Region("chr2", 1, 20_000),)],
+        reference=str(ref),
+        format="BAM",
+        threads="1",
+        memory="256M",
+        mapper=[mapper, "-ax", "map-ont", "-t", "1", "-y"],
+        indexer=["minimap2", "-x", "map-ont", "-t", "1"],
+        reads=["samtools", "fastq", "-n", "-"],
+        decode=[],
+        resume=True,
+    )
+    with pytest.raises(WGSExtractError, match="Alignment of chunk 2 of 2"):
+        job.run()
+    state = json.loads((job.workdir / "state.json").read_text(encoding="utf-8"))
+    assert set(state["chunks"]) == {"0"}
+
+    # Replace the input BAM and its index at the exact same path before resuming.
+    shutil.copyfile(input_b, active_input)
+    shutil.copyfile(f"{input_b}.bai", f"{active_input}.bai")
+
+    with caplog.at_level("INFO"):
+        job.run()
+
+    assert "Resuming the chunked alignment" not in caplog.text
+    assert "Aligning chunk 1 of 2" in caplog.text
+    assert "Aligning chunk 2 of 2" in caplog.text
+    qnames = {
+        line.split("\t")[0] for line in _view("view", job.output).splitlines() if line
+    }
+    assert qnames == {"readB_chr1", "readB_chr2"}
+
+
+@needs_tools("samtools", "minimap2")
+def test_2637_resume_invalidates_stale_chunks_when_reference_replaced_at_same_path(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    genome_a = _two_contig_genome()
+    # Keep identical contig names and lengths while shifting chr1 sequence by 5 kb.
+    genome_b = {
+        "chr1": genome_a["chr1"][5000:] + genome_a["chr1"][:5000],
+        "chr2": genome_a["chr2"],
+    }
+    ref_path = tmp_path / "ref.fa"
+    write_fasta(ref_path, genome_a)
+    sample_bam = _two_chunk_bam(
+        tmp_path / "sample.bam",
+        genome_a,
+        [("read_chr1", "chr1", 1001, 1500), ("read_chr2", "chr2", 1001, 1500)],
+    )
+
+    mapper = _fail_second_chunk_mapper(tmp_path)
+    job = ChunkedAlignment(
+        input=sample_bam,
+        output=str(tmp_path / "realigned.bam"),
+        chunks=[(Region("chr1", 1, 20_000),), (Region("chr2", 1, 20_000),)],
+        reference=str(ref_path),
+        format="BAM",
+        threads="1",
+        memory="256M",
+        mapper=[mapper, "-ax", "map-ont", "-t", "1", "-y"],
+        indexer=["minimap2", "-x", "map-ont", "-t", "1"],
+        reads=["samtools", "fastq", "-n", "-"],
+        decode=[],
+        resume=True,
+    )
+    with pytest.raises(WGSExtractError, match="Alignment of chunk 2 of 2"):
+        job.run()
+    state = json.loads((job.workdir / "state.json").read_text(encoding="utf-8"))
+    assert set(state["chunks"]) == {"0"}
+
+    # Replace the reference FASTA in place with same-length contigs before resuming.
+    write_fasta(ref_path, genome_b)
+
+    with caplog.at_level("INFO"):
+        job.run()
+
+    assert "Resuming the chunked alignment" not in caplog.text
+    assert "Aligning chunk 1 of 2" in caplog.text
+    assert "Aligning chunk 2 of 2" in caplog.text
+    positions = {
+        fields[0]: (fields[2], int(fields[3]))
+        for line in _view("view", job.output).splitlines()
+        if (fields := line.split("\t")) and not (int(fields[1]) & 0x900)
+    }
+    assert positions["read_chr1"] == ("chr1", 16001)
+    assert positions["read_chr2"] == ("chr2", 1001)
+
+
+def test_2637_key_uses_fast_file_identity_and_guards_online_only_and_remote(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sample = tmp_path / "sample.bam"
+    index = tmp_path / "sample.bam.bai"
+    reference = tmp_path / "ref.fa"
+    decode_ref = tmp_path / "decode.fa"
+    sample.write_bytes(b"A" * 64)
+    index.write_bytes(b"I" * 32)
+    reference.write_bytes(b"R" * 64)
+    decode_ref.write_bytes(b"D" * 32)
+
+    groups: list[tuple[Region, ...]] = [(Region("chr1", 1, 1000),), (Region("*"),)]
+    job = ChunkedAlignment(
+        input=str(sample),
+        output=str(tmp_path / "out.bam"),
+        chunks=[(Region("chr1", 1, 1000),)],
+        reference=str(reference),
+        format="BAM",
+        threads="1",
+        memory="256M",
+        mapper=["nonexistent-aligner", "-ax", "map-ont", "-t", "1"],
+        indexer=["nonexistent-aligner", "-x", "map-ont", "-t", "1"],
+        reads=["samtools", "fastq", "-n", "-"],
+        decode=["--reference", str(decode_ref)],
+        resume=True,
+    )
+
+    # Exercise the sampled (> FULL_DIGEST_LIMIT) path without creating a >64 MiB file.
+    monkeypatch.setattr(step_identity, "FULL_DIGEST_LIMIT", 16)
+    baseline = job._key(groups)
+    assert baseline == job._key(groups)
+
+    # Replacing the input at the same path (even preserving size & mtime) changes the key.
+    old_stat = sample.stat()
+    sample.write_bytes(b"B" * 64)
+    os.utime(sample, ns=(old_stat.st_atime_ns, old_stat.st_mtime_ns))
+    after_input = job._key(groups)
+    assert after_input != baseline
+
+    # Replacing the companion index or CRAM decode reference changes the key too.
+    index.write_bytes(b"J" * 32)
+    after_index = job._key(groups)
+    assert after_index != after_input
+
+    decode_ref.write_bytes(b"E" * 32)
+    after_decode = job._key(groups)
+    assert after_decode != after_index
+
+    # Non-local URLs and missing files are handled cleanly without raising.
+    remote_job = replace(
+        job,
+        input="https://example.invalid/sample.cram",
+        reference=str(tmp_path / "missing.fa"),
+        decode=[],
+    )
+    remote_key = remote_job._key(groups)
+    assert len(remote_key) == 64
+
+    # Online-only placeholders must not be opened or passed to file_identity().
+    def _must_not_read(path: Path) -> dict[str, object]:
+        raise AssertionError(f"triggered cloud recall by reading {path}")
+
+    monkeypatch.setattr(paths, "is_cloud_offline", lambda _info: True)
+    monkeypatch.setattr(step_identity, "file_identity", _must_not_read)
+    offline_key = job._key(groups)
+    assert len(offline_key) == 64
+    assert offline_key != after_decode

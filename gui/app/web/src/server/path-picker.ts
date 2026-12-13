@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
+import { request as httpRequest } from "node:http";
 import { userInfo } from "node:os";
 import path from "node:path";
 import { BUNDLE_FILE_EXTENSIONS } from "./bundle-archive.js";
@@ -25,6 +26,7 @@ export interface PathPickerOptions {
     localDesktop?: boolean;
     macPickerAvailable?: boolean | undefined;
     manualOnly?: boolean;
+    signal?: AbortSignal;
 }
 
 export type PathPickResult =
@@ -114,13 +116,13 @@ export async function pickPath(options: PathPickerOptions = {}): Promise<PathPic
     const title = String(options.title || "");
     const defaultLocation = defaultLocationForPath(options.defaultPath, options.bundleRoot);
     if (options.nativePicker) {
-        const result = await runTauriNativePicker(options.nativePicker, kind, title, defaultLocation, multiple);
+        const result = await runTauriNativePicker(options.nativePicker, kind, title, defaultLocation, multiple, undefined, options.signal);
         if (!result) {
             return { kind, cancelled: true };
         }
         return multiple ? { path: result.paths.join("\n"), paths: result.paths, kind, cancelled: false } : { path: result.path, kind, cancelled: false };
     }
-    const result = await runMacOSPicker(kind, title || (kind === "directory" ? "Choose directory" : multiple ? "Choose files" : "Choose file"), defaultLocation, multiple);
+    const result = await runMacOSPicker(kind, title || (kind === "directory" ? "Choose directory" : multiple ? "Choose files" : "Choose file"), defaultLocation, multiple, options.signal);
     if (!result) {
         return { kind, cancelled: true };
     }
@@ -141,10 +143,10 @@ export function normalizePathPickerKind(value: unknown): PathPickerKind {
     throw new Error("Path picker kind must be file, directory, or bundle.");
 }
 
-async function runMacOSPicker(kind: PathPickerKind, title: string, defaultLocation: string, multiple: boolean): Promise<string | null> {
+async function runMacOSPicker(kind: PathPickerKind, title: string, defaultLocation: string, multiple: boolean, signal?: AbortSignal): Promise<string | null> {
     return new Promise((resolve, reject) => {
         const fileTypes = kind === "bundle" ? BUNDLE_FILE_EXTENSIONS : [];
-        execFile("/usr/bin/osascript", ["-e", macOSPickerScript, kind, title, defaultLocation, multiple ? "true" : "false", ...fileTypes], { encoding: "utf8" }, (error, stdout, stderr) => {
+        execFile("/usr/bin/osascript", ["-e", macOSPickerScript, kind, title, defaultLocation, multiple ? "true" : "false", ...fileTypes], { encoding: "utf8", ...(signal ? { signal } : {}) }, (error, stdout, stderr) => {
             if (!error) {
                 resolve(stdout.trim());
                 return;
@@ -172,6 +174,62 @@ export function takeNativePickerEndpoint(token: string, environment: NodeJS.Proc
     return { port, token };
 }
 
+function requestTauriNativePicker(
+    endpoint: NativePickerEndpoint,
+    params: URLSearchParams,
+    signal?: AbortSignal,
+): Promise<{ status: number; body: string }> {
+    // Use node:http with timeout disabled rather than undici fetch(), whose 5-minute
+    // default headersTimeout aborts open OS dialogs while a user is still browsing.
+    return new Promise((resolve, reject) => {
+        if (signal?.aborted) {
+            reject(signal.reason instanceof Error ? signal.reason : new Error("Native picker request aborted."));
+            return;
+        }
+        let settled = false;
+        const finish = (error?: unknown, result?: { status: number; body: string }) => {
+            if (settled) return;
+            settled = true;
+            if (error !== undefined) reject(error);
+            else if (result) resolve(result);
+        };
+        const request = httpRequest({
+            agent: false,
+            hostname: "127.0.0.1",
+            port: endpoint.port,
+            path: `/pick?${params}`,
+            method: "GET",
+            headers: { [apiTokenHeader]: endpoint.token },
+            timeout: 0,
+            ...(signal ? { signal } : {}),
+        }, (response) => {
+            const chunks: Buffer[] = [];
+            let ended = false;
+            response.on("data", (chunk: Buffer | string) => {
+                chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+            });
+            response.once("end", () => {
+                ended = true;
+                finish(undefined, {
+                    status: response.statusCode ?? 500,
+                    body: Buffer.concat(chunks).toString("utf8"),
+                });
+            });
+            response.once("close", () => {
+                if (!ended) {
+                    finish(signal?.aborted
+                        ? (signal.reason instanceof Error ? signal.reason : new Error("Native picker request aborted."))
+                        : new Error("Native picker connection closed before completing."));
+                }
+            });
+            response.once("error", (error) => finish(error));
+        });
+        request.setTimeout(0);
+        request.once("error", (error) => finish(error));
+        request.end();
+    });
+}
+
 async function runTauriNativePicker(endpoint: NativePickerEndpoint, kind: PathPickerKind | "save", title: string, defaultLocation: string, multiple: boolean, filename?: string, signal?: AbortSignal): Promise<{ path: string; paths: string[] } | null> {
     const params = new URLSearchParams({
         kind,
@@ -180,12 +238,16 @@ async function runTauriNativePicker(endpoint: NativePickerEndpoint, kind: PathPi
         ...(multiple ? { multiple: "true" } : {}),
         ...(filename ? { filename } : {}),
     });
-    const response = await fetch(`http://127.0.0.1:${endpoint.port}/pick?${params}`, {
-        headers: { [apiTokenHeader]: endpoint.token },
-        ...(signal ? { signal } : {}),
-    });
-    const payload = await response.json() as { cancelled?: boolean; path?: unknown; paths?: unknown; error?: unknown };
-    if (!response.ok) {
+    const response = await requestTauriNativePicker(endpoint, params, signal);
+    let payload: { cancelled?: boolean; path?: unknown; paths?: unknown; error?: unknown } = {};
+    try {
+        payload = JSON.parse(response.body) as typeof payload;
+    } catch {
+        if (response.status >= 200 && response.status < 300) {
+            throw new Error("Native picker returned an invalid response.");
+        }
+    }
+    if (response.status < 200 || response.status >= 300) {
         throw new Error(String(payload?.error || `Native picker failed with HTTP ${response.status}`));
     }
     if (payload.cancelled) {

@@ -103,6 +103,7 @@ def _serve(
         roots,
         allow_destructive=allow_destructive,
         catalog_root=mygenomes_root,
+        allow_adjacent_index_repair=mygenomes_root is not None,
     )
     manager = JobManager(
         tmp_path / "state" / "jobs",

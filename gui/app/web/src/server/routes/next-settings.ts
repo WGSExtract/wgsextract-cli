@@ -25,7 +25,8 @@ import { savedAppUI } from "../ui-preference.js";
 import { usersWorkspaceFor, usersWorkspaceLocationInfo } from "../users-workspace.js";
 import { captureBundleSnapshot, preferredLocales } from "./bundle.js";
 import type { PostRoutes, RequestHandlerContext, RequestRoute } from "./context.js";
-import { jsonRoute } from "./json.js";
+import { jsonRoute, readBody } from "./json.js";
+import { streamNDJSON } from "../ndjson.js";
 import { nextToolInventory } from "./next-setup.js";
 import { isRemoteAccessSuppressed } from "./remote-access.js";
 import { withCurrentWorkspace } from "./workspace.js";
@@ -400,12 +401,40 @@ export function nextSettingsRoutes(
             const server = captured.jobServer;
             const config = await loadConfigAtPath(nextControl, target, settingTables);
             if (removalsChanged && server && usesWorkspaceConfig(path, captured.bundleRoot)) {
-                const active = server.activeAddress();
                 const desired = config.values.allow_removals === true;
-                if (active && (active.destructiveAllowed === true) === desired) {
-                    removalsNeedingRestart.delete(server);
-                } else {
+                const active = server.activeAddress();
+                if (active) {
+                    if ((active.destructiveAllowed === true) === desired) {
+                        removalsNeedingRestart.delete(server);
+                    } else {
+                        removalsNeedingRestart.add(server);
+                    }
+                } else if (rootsRestartFailed.has(server)) {
+                    // A prior stop/restart failed; preserve the restart warning until recovery succeeds.
                     removalsNeedingRestart.add(server);
+                } else {
+                    // No job server is running: stop any stale in-flight startup so the next launch
+                    // reads the updated config.toml directly without a false restart warning.
+                    await withJobServerRestart(server, async () => {
+                        const nowActive = server.activeAddress();
+                        if (nowActive) {
+                            if ((nowActive.destructiveAllowed === true) === desired) {
+                                removalsNeedingRestart.delete(server);
+                            } else {
+                                removalsNeedingRestart.add(server);
+                            }
+                            return;
+                        }
+                        if (typeof server.stop === "function") {
+                            try {
+                                await server.stop();
+                            } catch {
+                                removalsNeedingRestart.add(server);
+                                return;
+                            }
+                        }
+                        removalsNeedingRestart.delete(server);
+                    });
                 }
             }
             return {
@@ -430,10 +459,31 @@ export function nextSettingsRoutes(
             const outcome = changed || rootsNeedingRestart.has(server) ? await applyAllowedRoots(server, captured, target) : "applied";
             return folderPermissions(roots, await readAllowRemovals(target), server, captured.bundleRoot, outcome === "failed");
         })),
-        "/api/next/tools": jsonRoute(context, async (body) => {
+        "/api/next/tools": async (request, response) => {
             settingsControl();
-            return nextToolInventory(context, body.diagnostics === true);
-        }),
+            const body = await readBody(request, context);
+            const diagnostics = body.diagnostics === true;
+            const accept = String(request.headers.accept ?? "").toLowerCase();
+            if (!accept.includes("application/x-ndjson")) {
+                const payload = await nextToolInventory(context, diagnostics);
+                response.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+                response.end(JSON.stringify(payload));
+                return;
+            }
+            await streamNDJSON(
+                response,
+                async (emit, signal) => {
+                    const inventory = await nextToolInventory(
+                        context,
+                        diagnostics,
+                        (progress) => { void emit({ type: "progress", ...progress }); },
+                        signal,
+                    );
+                    await emit({ type: "complete", inventory });
+                },
+                () => ({ type: "complete", inventory: { status: "check_failed" } }),
+            );
+        },
     };
 }
 

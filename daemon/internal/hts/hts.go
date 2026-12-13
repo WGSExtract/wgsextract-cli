@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 )
 
@@ -49,7 +50,10 @@ var (
 
 	sniffHooksMu    sync.RWMutex
 	checkOnlineOnly = dataless.IsOnlineOnlyPath
-	openFileForRead = os.Open
+	openFileForRead = func(path string) (*os.File, error) {
+		f, _, err := confined.OpenRegularReadOnlyNonBlocking(path)
+		return f, err
+	}
 )
 
 func setSniffHooksForTest(
@@ -87,10 +91,10 @@ type HeaderInfo struct {
 	FASTQReadLength int              `json:"fastqReadLength,omitempty"`
 }
 
-// SniffFile checks platform cloud-offline metadata before opening path and sniffs
-// its HTS format and header facts inside dataless.WithoutMaterialization so
-// inspecting an online-only placeholder on Windows or macOS cannot trigger an
-// unintended download.
+// SniffFile checks platform cloud-offline metadata before opening path without
+// blocking on non-regular files (e.g. FIFOs), and sniffs its HTS format and header
+// facts inside dataless.WithoutMaterialization so inspecting an online-only
+// placeholder on Windows or macOS cannot trigger an unintended download.
 func SniffFile(path string) (*HeaderInfo, error) {
 	sniffHooksMu.RLock()
 	checkFn := checkOnlineOnly

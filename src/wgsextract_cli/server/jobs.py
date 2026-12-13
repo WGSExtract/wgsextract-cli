@@ -224,8 +224,9 @@ class JobManager:
         try:
             self.history = JobHistory(
                 directory,
-                self._effective_allowed if self.catalog_root else (self.allowed or ()),
+                self.allowed or (),
                 history_policy or JobHistoryPolicy(),
+                allowed_files=self._catalogued_files if self.catalog_root else (),
             )
             self._prune_requested = not ephemeral and self.history.prune(
                 self._release_history
@@ -396,13 +397,12 @@ class JobManager:
                 read_only=read_only,
             )
 
-    def _effective_allowed(self) -> list[str] | None:
+    def _catalogued_files(self) -> list[str]:
         if self.allowed is None or self.catalog_root is None:
-            return self.allowed
+            return []
         from .library_mygenomes import catalogued_allowed_paths
 
-        extra = catalogued_allowed_paths(self.catalog_root)
-        return [*self.allowed, *sorted(extra)] if extra else self.allowed
+        return sorted(catalogued_allowed_paths(self.catalog_root))
 
     def prepare_submission(
         self,
@@ -420,7 +420,8 @@ class JobManager:
             op,
             raw,
             guard,
-            allowed=self._effective_allowed(),
+            allowed=self.allowed,
+            allowed_files=self._catalogued_files(),
             network=self.network,
             allow_large_download=self.allow_large_download,
             rerun=rerun,
@@ -500,7 +501,9 @@ class JobManager:
                 if self._shutdown.requested.is_set():
                     raise RequestError(503, "stopping", "The server is stopping.")
             self.history.save_admitted(job)
-            source = realign_source(job, self._effective_allowed())
+            source = realign_source(
+                job, self.allowed, allowed_files=self._catalogued_files()
+            )
             with self._lock:
                 self._jobs[job.id] = job
                 if source is not None:
@@ -702,8 +705,9 @@ class JobManager:
             workspace,
             self.config_path,
             self.debug,
-            self._effective_allowed(),
+            self.allowed,
             self.card,
+            allowed_files=self._catalogued_files(),
             working_copy_overrides=self.working_copy_overrides,
         )
         log: TextIO | None = None
