@@ -21,6 +21,7 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobserver"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
@@ -570,6 +571,23 @@ var knownPathParamFields = map[string]struct{}{
 	"paths":        {},
 }
 
+var knownReadInputParamFields = map[string]struct{}{
+	"input":      {},
+	"input2":     {},
+	"inputs":     {},
+	"r1":         {},
+	"r2":         {},
+	"vcf_input":  {},
+	"vcf_inputs": {},
+	"proband":    {},
+	"mother":     {},
+	"father":     {},
+	"ann_vcf":    {},
+	"extra_vcf":  {},
+	"alignment":  {},
+	"gvcf":       {},
+}
+
 var refLikeParamFields = map[string]struct{}{
 	"ref":       {},
 	"input_ref": {},
@@ -1085,8 +1103,18 @@ func validateSubmissionPathsAllowed(sub *PreparedSubmission, allowed []string, c
 	var catalogFiles map[string]struct{}
 	catalogLoaded := false
 	isCatalogAllowed := func(raw string) bool {
-		if strings.TrimSpace(catalogRoot) == "" {
+		// Never override non-nil empty deny-all allowed roots, lexical rejections,
+		// network/UNC paths, non-absolute paths, or ".." traversal components.
+		if len(allowed) == 0 || strings.TrimSpace(catalogRoot) == "" {
 			return false
+		}
+		if raw == "" || strings.ContainsRune(raw, 0) || isNetworkOrUNCPath(raw) || !filepath.IsAbs(raw) {
+			return false
+		}
+		for _, seg := range strings.FieldsFunc(raw, func(r rune) bool { return r == '/' || r == '\\' }) {
+			if seg == ".." {
+				return false
+			}
 		}
 		if !catalogLoaded {
 			catalogFiles = library.CatalogAllowedInputPaths(context.Background(), catalogRoot)
@@ -1095,15 +1123,18 @@ func validateSubmissionPathsAllowed(sub *PreparedSubmission, allowed []string, c
 		if len(catalogFiles) == 0 {
 			return false
 		}
-		if _, ok := catalogFiles[library.PathKey(raw)]; ok {
-			return true
+		cleaned := filepath.Clean(raw)
+		if _, ok := catalogFiles[library.PathKey(cleaned)]; !ok {
+			return false
 		}
-		if resolved, err := filepath.EvalSymlinks(raw); err == nil {
-			if _, ok := catalogFiles[library.PathKey(resolved)]; ok {
-				return true
-			}
+		// Verify the exact path is a non-symlink regular file under a non-symlink parent chain.
+		parentFD, err := confined.OpenDirNoFollow(filepath.Dir(cleaned))
+		if err != nil {
+			return false
 		}
-		return false
+		defer parentFD.Close()
+		meta, merr := confined.StatChildNoFollow(parentFD, filepath.Base(cleaned))
+		return merr == nil && !meta.IsSymlink && meta.IsRegular
 	}
 	checkInputPath := func(field, raw string) error {
 		if err := checkPathAllowed(field, raw, allowed); err != nil {
@@ -1120,18 +1151,12 @@ func validateSubmissionPathsAllowed(sub *PreparedSubmission, allowed []string, c
 		if !isPathField && !isRefField {
 			continue
 		}
-		isOutputField := false
-		for _, outKey := range outputDirParamNames {
-			if key == outKey {
-				isOutputField = true
-				break
-			}
+		_, isReadInput := knownReadInputParamFields[key]
+		checkFn := func(field, raw string) error {
+			return checkPathAllowed(field, raw, allowed)
 		}
-		checkFn := checkInputPath
-		if isOutputField {
-			checkFn = func(field, raw string) error {
-				return checkPathAllowed(field, raw, allowed)
-			}
+		if isReadInput {
+			checkFn = checkInputPath
 		}
 		switch typed := val.(type) {
 		case string:
@@ -1217,18 +1242,16 @@ func checkDirectoryWritable(target string, allowed []string) error {
 		resolvedExisting, eerr := filepath.EvalSymlinks(existingDir)
 		existingWithinAllowed = eerr == nil && isPathWithinAllowed(filepath.Clean(resolvedExisting), allowed)
 	}
-	if runtime.GOOS != "windows" {
-		if info, serr := os.Stat(existingDir); serr != nil || info.Mode().Perm()&0o222 == 0 {
-			return &RequestError{
-				Status:  http.StatusForbidden,
-				Code:    "output_not_writable",
-				Message: fmt.Sprintf("Output folder is not writable: %s", target),
-			}
+	if !dirEffectiveWritable(existingDir) {
+		return &RequestError{
+			Status:  http.StatusForbidden,
+			Code:    "output_not_writable",
+			Message: fmt.Sprintf("Output folder is not writable: %s", target),
 		}
 	}
 	if !existingWithinAllowed {
 		// Target is a not-yet-created allowed root whose parent lies outside allowed;
-		// avoid writing probe files outside allowed folders.
+		// effective write/search access was verified without creating probe files outside allowed.
 		return nil
 	}
 	probe, err := os.CreateTemp(existingDir, ".wgse-write-probe-*")

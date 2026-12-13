@@ -11,7 +11,6 @@ import (
 	"io"
 	"math"
 	"net/http"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -706,22 +705,11 @@ func (s *Server) handleNativeV1SourceJobs(w http.ResponseWriter, r *http.Request
 		writeHTTPError(w, herr, true)
 		return
 	}
-	sourceCheck := checkJobFileRecord(jobFileRecord{Path: sources[0]}, roots, false)
-	if sourceCheck.state == "denied" && ws.nativeLibrary != nil && ws.nativeLibrary.MyGenomesRoot() != "" {
-		if catAllowed := library.CatalogAllowedInputPaths(r.Context(), ws.nativeLibrary.MyGenomesRoot()); len(catAllowed) > 0 {
-			_, directOK := catAllowed[library.PathKey(sources[0])]
-			resolvedOK := false
-			if !directOK {
-				if res, rerr := filepath.EvalSymlinks(sources[0]); rerr == nil {
-					_, resolvedOK = catAllowed[library.PathKey(res)]
-				}
-			}
-			if directOK || resolvedOK {
-				checkRoots := append(append([]string(nil), roots...), filepath.Dir(sources[0]))
-				sourceCheck = checkJobFileRecord(jobFileRecord{Path: sources[0]}, checkRoots, false)
-			}
-		}
+	var exactAllowed map[string]struct{}
+	if ws.nativeLibrary != nil && ws.nativeLibrary.MyGenomesRoot() != "" {
+		exactAllowed = library.CatalogAllowedInputPaths(r.Context(), ws.nativeLibrary.MyGenomesRoot())
 	}
+	sourceCheck := checkJobFileRecordWithExact(jobFileRecord{Path: sources[0]}, roots, exactAllowed, false)
 	if sourceCheck.state == "denied" {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Code: "path_not_allowed", Message: "Source is outside allowed folders."}, true)
 		return
@@ -754,7 +742,7 @@ func (s *Server) handleNativeV1SourceJobs(w http.ResponseWriter, r *http.Request
 		if jerr != nil || jobSnap == nil || jobSnap.Status != "succeeded" || jobSnap.Result == nil {
 			continue
 		}
-		if !isGuidedSourceMatch(r.Context(), jobSnap, sourceCheck.resolved, roots) {
+		if !isGuidedSourceMatch(r.Context(), jobSnap, sourceCheck.resolved, roots, exactAllowed) {
 			continue
 		}
 		seen[summary.Op] = struct{}{}
@@ -911,7 +899,7 @@ func verifyGuidedSingleSampleAlignment(
 	return true
 }
 
-func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource string, roots []string) bool {
+func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource string, roots []string, exactAllowed map[string]struct{}) bool {
 	if job.Params == nil || job.Result == nil {
 		return false
 	}
@@ -960,7 +948,7 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 			return false
 		}
 		rawInputs = append(rawInputs, p)
-		chk := checkJobFileRecord(jobFileRecord{Path: p}, roots, false)
+		chk := checkJobFileRecordWithExact(jobFileRecord{Path: p}, roots, exactAllowed, false)
 		if chk.state != "available" || chk.onlineOnly {
 			return false
 		}

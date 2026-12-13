@@ -138,17 +138,12 @@ func NewService(opts Options) *Service {
 		opts:  opts,
 		cache: newScanCache(),
 	}
-	if opts.MyGenomesRoot != "" && opts.RegistryPath != "" {
-		normRoots := normalizeConfiguredRoots(opts.AllowedRoots)
-		normMG := normalizeConfiguredPath(opts.MyGenomesRoot)
-		scanRoots := effectiveScanRoots(normRoots, normMG)
-		if !stateDirInRoots(opts.RegistryPath, scanRoots) {
-			isOnlineOnly := opts.IsOnlineOnlyPath
-			if isOnlineOnly == nil {
-				isOnlineOnly = dataless.IsOnlineOnlyPath
-			}
-			migrateLegacyRegistryToMyGenomes(context.Background(), opts.MyGenomesRoot, opts.RegistryPath, isOnlineOnly)
+	if opts.MyGenomesRoot != "" && opts.RegistryPath != "" && !svc.StateDirInAllowedRoots() {
+		isOnlineOnly := opts.IsOnlineOnlyPath
+		if isOnlineOnly == nil {
+			isOnlineOnly = dataless.IsOnlineOnlyPath
 		}
+		migrateLegacyRegistryToMyGenomes(context.Background(), opts.MyGenomesRoot, opts.RegistryPath, isOnlineOnly)
 	}
 	return svc
 }
@@ -550,7 +545,7 @@ func (s *Service) loadFullSnapshotLocked(
 		s.cache.stats.SnapshotMisses++
 		s.cache.mu.Unlock()
 
-		full, locs, stamps, err := s.scanAndBuild(ctx, opts, startGen, normRoots, scanRoots, normRefRoots, normMG, regRes.File, isOnlineOnly)
+		full, locs, stamps, extDeps, err := s.scanAndBuild(ctx, opts, startGen, normRoots, scanRoots, normRefRoots, normMG, regRes.File, isOnlineOnly)
 		if err != nil {
 			return nil, nil, nil, nil, Options{}, 0, nil, err
 		}
@@ -585,6 +580,7 @@ func (s *Service) loadFullSnapshotLocked(
 		s.cache.lastSnapshot = full
 		s.cache.lastLocations = locs
 		s.cache.lastStamps = stamps
+		s.cache.lastExternalDeps = extDeps
 		s.cache.lastRoots = normRoots
 		s.cache.lastMyGenomesRoot = normMG
 		s.cache.lastRegistryPath = opts.RegistryPath
@@ -1006,6 +1002,7 @@ func (s *Service) validateCachedTree(
 	for k, v := range s.cache.dirs {
 		dirsCopy[k] = v
 	}
+	extDeps := append([]externalDepCheck(nil), s.cache.lastExternalDeps...)
 	s.cache.mu.Unlock()
 
 	var validateDir func(dirFD *os.File, dirPath string, allowParallel bool) bool
@@ -1129,9 +1126,90 @@ func (s *Service) validateCachedTree(
 				return nil
 			}
 		}
+		if !valid {
+			return nil
+		}
+		for _, dep := range extDeps {
+			if ctx.Err() != nil {
+				valid = false
+				return nil
+			}
+			if dep.IsAlias {
+				parts := strings.Split(dep.AliasRel, "/")
+				rootFD, parentFD, resParts, vis, oerr := openBrowseDirResolved(dep.AliasRoot, parts[:len(parts)-1])
+				if oerr != nil {
+					if dep.Exists {
+						valid = false
+						return nil
+					}
+					continue
+				}
+				_, closeFDs, _, targetFull, meta, serr := resolveBrowseChild(dep.AliasRoot, rootFD, parentFD, resParts, parts[len(parts)-1], vis)
+				for i := len(closeFDs) - 1; i >= 0; i-- {
+					_ = closeFDs[i].Close()
+				}
+				if parentFD != rootFD {
+					_ = parentFD.Close()
+				}
+				_ = rootFD.Close()
+				if serr != nil || meta.IsSymlink || !meta.IsRegular {
+					if dep.Exists {
+						valid = false
+						return nil
+					}
+					continue
+				}
+				if !dep.Exists || PathKey(targetFull) != PathKey(dep.AliasTarget) {
+					valid = false
+					return nil
+				}
+				online := meta.IsOnlineOnly
+				if !online && (customOnlineHook || runtime.GOOS == "windows") {
+					if o, oerr := isOnlineOnly(ctx, targetFull); oerr != nil || o {
+						online = true
+					}
+				}
+				if online != dep.OnlineOnly || stampFromMeta(meta) != dep.Stamp {
+					valid = false
+					return nil
+				}
+				continue
+			}
+			parentFD, oerr := confined.OpenDirNoFollow(filepath.Dir(dep.Path))
+			if oerr != nil {
+				if dep.Exists {
+					valid = false
+					return nil
+				}
+				continue
+			}
+			meta, serr := confined.StatChildNoFollow(parentFD, filepath.Base(dep.Path))
+			_ = parentFD.Close()
+			if serr != nil || meta.IsSymlink || !meta.IsRegular {
+				if dep.Exists {
+					valid = false
+					return nil
+				}
+				continue
+			}
+			if !dep.Exists {
+				valid = false
+				return nil
+			}
+			online := meta.IsOnlineOnly
+			if !online && (customOnlineHook || runtime.GOOS == "windows") {
+				if o, oerr := isOnlineOnly(ctx, dep.Path); oerr != nil || o {
+					online = true
+				}
+			}
+			if online != dep.OnlineOnly || stampFromMeta(meta) != dep.Stamp {
+				valid = false
+				return nil
+			}
+		}
 		return nil
 	})
-	return valid
+	return valid && ctx.Err() == nil
 }
 
 type scannedDirResult struct {
@@ -1150,7 +1228,7 @@ func (s *Service) scanAndBuild(
 	normMG string,
 	reg *RegistryFile,
 	isOnlineOnly func(context.Context, string) (bool, error),
-) (*Library, map[string]string, map[string]FileStamp, error) {
+) (*Library, map[string]string, map[string]FileStamp, []externalDepCheck, error) {
 	seenDirs := make(map[string]struct{})
 	var scannedDirs []scannedDirResult
 	totalEntries := 0
@@ -1363,14 +1441,15 @@ func (s *Service) scanAndBuild(
 	})
 
 	if walkErr != nil {
-		return nil, nil, nil, walkErr
+		return nil, nil, nil, nil, walkErr
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 
-	lib, locs, stamps, _ := s.assembleLibrary(ctx, scannedDirs, normRoots, scanRoots, opts.RegistryPath, reg, truncated, opts.IsOnlineOnlyPath != nil, isOnlineOnly)
-	return lib, locs, stamps, nil
+	normBrowseRoots := normalizeConfiguredRoots(effectiveBrowseRoots(opts))
+	lib, locs, stamps, meta := s.assembleLibrary(ctx, scannedDirs, normRoots, normBrowseRoots, scanRoots, normMG, opts, totalEntries, totalFiles, opts.RegistryPath, reg, truncated, opts.IsOnlineOnlyPath != nil, isOnlineOnly)
+	return lib, locs, stamps, meta.externalDeps, nil
 }
 
 type assembledMeta struct {
@@ -1383,6 +1462,7 @@ type assembledMeta struct {
 	prot                 *catalogProtectionIndex
 	provenanceIncomplete bool
 	provenanceOnlineOnly bool
+	externalDeps         []externalDepCheck
 }
 
 type mutationInventory struct {
@@ -1462,7 +1542,15 @@ func (s *Service) scanForMutationLocked(ctx context.Context) (*mutationInventory
 	if err != nil {
 		return nil, err
 	}
-	lib, locs, stamps, meta := s.assembleLibrary(ctx, scannedDirs, normRoots, scanRoots, opts.RegistryPath, reg, truncated, opts.IsOnlineOnlyPath != nil, isOnlineOnly)
+	mutEntries, mutFiles := 0, 0
+	for _, sd := range scannedDirs {
+		if sd.entry != nil {
+			mutEntries += sd.entry.EntryCount
+			mutFiles += len(sd.entry.Files)
+		}
+	}
+	normBrowseRoots := normalizeConfiguredRoots(effectiveBrowseRoots(opts))
+	lib, locs, stamps, meta := s.assembleLibrary(ctx, scannedDirs, normRoots, normBrowseRoots, scanRoots, normMG, opts, mutEntries, mutFiles, opts.RegistryPath, reg, truncated, opts.IsOnlineOnlyPath != nil, isOnlineOnly)
 	return &mutationInventory{
 		opts:                 opts,
 		normRoots:            normRoots,
@@ -2079,17 +2167,19 @@ type resolvedAssignment struct {
 func (s *Service) resolveRegistryExtras(
 	ctx context.Context,
 	normRoots []string,
+	normBrowseRoots []string,
 	reg *RegistryFile,
 	scannedByID map[string]cachedFileEntry,
 	customOnlineHook bool,
 	isOnlineOnly func(context.Context, string) (bool, error),
-) (map[string]resolvedAssignment, map[string]cachedFileEntry) {
+) (map[string]resolvedAssignment, map[string]cachedFileEntry, []externalDepCheck) {
 	if reg == nil || (len(reg.Assignments) == 0 && len(reg.Visibility) == 0) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	assignments := make(map[string]resolvedAssignment)
 	visExtras := make(map[string]cachedFileEntry)
 	assignedIDs := make(map[string]struct{})
+	var extDeps []externalDepCheck
 
 	// Sort keys for deterministic resolution when legacy root/path aliases collide.
 	assignKeys := make([]string, 0, len(reg.Assignments))
@@ -2108,7 +2198,10 @@ func (s *Service) resolveRegistryExtras(
 				continue
 			}
 			if assign.Root != "" && assign.Path != "" {
-				resolved, rok := s.verifyAliasAssignment(ctx, normRoots, storedID, assign, scannedByID, customOnlineHook, isOnlineOnly)
+				resolved, dep, rok := s.verifyAliasAssignment(ctx, normBrowseRoots, normRoots, storedID, assign, scannedByID, customOnlineHook, isOnlineOnly)
+				if dep != nil {
+					extDeps = append(extDeps, *dep)
+				}
 				if !rok {
 					continue
 				}
@@ -2194,7 +2287,7 @@ func (s *Service) resolveRegistryExtras(
 		return nil
 	})
 
-	return assignments, visExtras
+	return assignments, visExtras, extDeps
 }
 
 func matchAssignmentTarget(normRoots []string, assign RegistryAssignment) (rootPath, relSlash, fullPath string, ok bool) {
@@ -2263,20 +2356,30 @@ func cleanBrowseRelPath(relSlash string, durable bool) (string, bool) {
 
 func (s *Service) verifyAliasAssignment(
 	ctx context.Context,
-	normRoots []string,
+	normBrowseRoots []string,
+	normScanRoots []string,
 	storedID string,
 	assign RegistryAssignment,
 	scannedByID map[string]cachedFileEntry,
 	customOnlineHook bool,
 	isOnlineOnly func(context.Context, string) (bool, error),
-) (cachedFileEntry, bool) {
-	root, parts, err := selectBrowseRootAndParts(normRoots, assign.Root, assign.Path, true)
+) (cachedFileEntry, *externalDepCheck, bool) {
+	root, parts, err := selectBrowseRootAndParts(normBrowseRoots, assign.Root, assign.Path, true)
 	if err != nil || len(parts) == 0 {
-		return cachedFileEntry{}, false
+		root, parts, err = selectBrowseRootAndParts(normScanRoots, assign.Root, assign.Path, true)
+		if err != nil || len(parts) == 0 {
+			return cachedFileEntry{}, nil, false
+		}
 	}
+	relClean := strings.Join(parts, "/")
 	rootFD, parentFD, resolvedParentParts, visited, err := openBrowseDirResolved(root, parts[:len(parts)-1])
 	if err != nil {
-		return cachedFileEntry{}, false
+		return cachedFileEntry{}, &externalDepCheck{
+			IsAlias:   true,
+			AliasRoot: root,
+			AliasRel:  relClean,
+			Exists:    false,
+		}, false
 	}
 	defer func() {
 		if parentFD != rootFD {
@@ -2295,14 +2398,33 @@ func (s *Service) verifyAliasAssignment(
 		}
 	}()
 	if serr != nil || meta.IsSymlink || !meta.IsRegular {
-		return cachedFileEntry{}, false
+		return cachedFileEntry{}, &externalDepCheck{
+			IsAlias:   true,
+			AliasRoot: root,
+			AliasRel:  relClean,
+			Exists:    false,
+		}, false
 	}
 	// If the symlink was retargeted to a different target path, invalidate the durable assignment.
 	if PathID(targetFullPath) != storedID {
-		return cachedFileEntry{}, false
+		return cachedFileEntry{}, &externalDepCheck{
+			IsAlias:     true,
+			AliasRoot:   root,
+			AliasRel:    relClean,
+			AliasTarget: targetFullPath,
+			Exists:      true,
+			Stamp:       stampFromMeta(meta),
+		}, false
 	}
 	if assign.Location != "" && PathKey(targetFullPath) != PathKey(assign.Location) {
-		return cachedFileEntry{}, false
+		return cachedFileEntry{}, &externalDepCheck{
+			IsAlias:     true,
+			AliasRoot:   root,
+			AliasRel:    relClean,
+			AliasTarget: targetFullPath,
+			Exists:      true,
+			Stamp:       stampFromMeta(meta),
+		}, false
 	}
 	onlineOnly := meta.IsOnlineOnly
 	if !onlineOnly && (customOnlineHook || runtime.GOOS == "windows") {
@@ -2311,40 +2433,64 @@ func (s *Service) verifyAliasAssignment(
 		}
 	}
 	stamp := stampFromMeta(meta)
+	dep := &externalDepCheck{
+		IsAlias:     true,
+		AliasRoot:   root,
+		AliasRel:    relClean,
+		AliasTarget: targetFullPath,
+		Exists:      true,
+		OnlineOnly:  onlineOnly,
+		Stamp:       stamp,
+	}
 	if !onlineOnly && assign.Fingerprint != "" {
 		fp, ferr := s.getOrComputeBrowseFP(targetParentFD, targetBase, targetFullPath, stamp)
 		if ferr != nil {
 			if errors.Is(ferr, confined.ErrOnlineOnly) {
 				onlineOnly = true
+				dep.OnlineOnly = true
 			} else {
-				return cachedFileEntry{}, false
+				return cachedFileEntry{}, dep, false
 			}
 		} else if fp != assign.Fingerprint {
-			return cachedFileEntry{}, false
+			return cachedFileEntry{}, dep, false
 		}
 	}
 	if prev, exists := scannedByID[storedID]; exists && prev.Stamp == stamp && (!onlineOnly || prev.OnlineOnly) {
-		return prev, true
+		return prev, dep, true
 	}
 	suffixKind, needsContent := ClassifyBySuffix(aliasBase)
 	if suffixKind == "" && !needsContent {
-		return cachedFileEntry{}, false
+		return cachedFileEntry{}, dep, false
 	}
+	useHeaderCache := aliasBase == targetBase
 	var info inspectedFile
 	if onlineOnly {
 		info = inspectedFile{Kind: onlineOnlyKind(suffixKind, needsContent), OnlineOnly: true}
-	} else if cached, ok := s.cache.getHeader(targetFullPath, stamp); ok {
+	} else if cached, ok := s.cache.getHeader(targetFullPath, stamp); useHeaderCache && ok {
 		info = cached
 	} else {
 		insp, ierr := inspectChildFile(targetParentFD, filepath.Base(filepath.Dir(targetFullPath)), targetBase, meta, suffixKind, needsContent)
 		if ierr != nil {
-			return cachedFileEntry{}, false
+			if errors.Is(ierr, confined.ErrOnlineOnly) || isDatalessReadRefused(ierr) {
+				onlineOnly = true
+				dep.OnlineOnly = true
+				info = inspectedFile{Kind: onlineOnlyKind(suffixKind, needsContent), OnlineOnly: true}
+			} else {
+				return cachedFileEntry{}, dep, false
+			}
+		} else if insp.OnlineOnly {
+			onlineOnly = true
+			dep.OnlineOnly = true
+			info = insp
+		} else {
+			if useHeaderCache {
+				s.cache.putHeader(targetFullPath, stamp, insp)
+			}
+			info = insp
 		}
-		s.cache.putHeader(targetFullPath, stamp, insp)
-		info = insp
 	}
 	if info.Kind == "" || info.HeaderOnlySkipped {
-		return cachedFileEntry{}, false
+		return cachedFileEntry{}, dep, false
 	}
 	return cachedFileEntry{
 		Name:       aliasBase,
@@ -2352,7 +2498,7 @@ func (s *Service) verifyAliasAssignment(
 		Stamp:      stamp,
 		OnlineOnly: onlineOnly || info.OnlineOnly,
 		Inspected:  info,
-	}, true
+	}, dep, true
 }
 
 func (s *Service) verifyRegistryFile(
@@ -2572,7 +2718,12 @@ func (s *Service) assembleLibrary(
 	ctx context.Context,
 	scannedDirs []scannedDirResult,
 	normRoots []string,
+	normBrowseRoots []string,
 	scanRoots []string,
+	normMG string,
+	opts Options,
+	totalEntries int,
+	totalFiles int,
 	registryPath string,
 	reg *RegistryFile,
 	truncated bool,
@@ -2640,7 +2791,7 @@ func (s *Service) assembleLibrary(
 	prot := buildCatalogProtectionIndex(allOverlays, scanRoots)
 
 	// Resolve persisted library.json assignments and visibility-only entries.
-	regAssignments, visExtras := s.resolveRegistryExtras(ctx, scanRoots, reg, scannedByID, customOnlineHook, isOnlineOnly)
+	regAssignments, visExtras, extDeps := s.resolveRegistryExtras(ctx, scanRoots, normBrowseRoots, reg, scannedByID, customOnlineHook, isOnlineOnly)
 
 	peopleMap := make(map[string]*LibraryPerson)
 	personOverlay := make(map[string]*MyGenomesEntry)
@@ -2920,9 +3071,16 @@ func (s *Service) assembleLibrary(
 		}
 	}
 
-	// Include external catalogued [[files]] from My Genomes entries whose paths lie outside scanRoots.
+	// Include external catalogued [[files]] ONLY from readable, active My Genomes entries
+	// discovered under the explicitly configured MyGenomesRoot (never arbitrary scan roots).
 	for _, ov := range allOverlays {
+		if ctx.Err() != nil {
+			break
+		}
 		if ov == nil || ov.Removed || len(ov.Files) == 0 {
+			continue
+		}
+		if normMG == "" || !isPathWithinRoot(ov.Folder, normMG) || ov.Folder == normMG || unreadableByFolder[ov.Folder] {
 			continue
 		}
 		pid := PathID(ov.Folder)
@@ -2954,7 +3112,10 @@ func (s *Service) assembleLibrary(
 		}
 
 		for _, cf := range ov.Files {
-			if _, ok := genomeRoles[cf.Role]; !ok || cf.Path == "" || IsNetworkPath(cf.Path) {
+			if ctx.Err() != nil {
+				break
+			}
+			if _, ok := genomeRoles[cf.Role]; !ok || cf.Path == "" || IsNetworkPath(cf.Path) || !filepath.IsAbs(cf.Path) {
 				continue
 			}
 			pk := PathKey(cf.Path)
@@ -2968,6 +3129,11 @@ func (s *Service) assembleLibrary(
 			if _, already := locationsByID[fileID]; already {
 				continue
 			}
+			if totalEntries >= opts.MaxEntries || totalFiles >= opts.MaxFiles {
+				truncated = true
+				break
+			}
+			totalEntries++
 			parentDir := filepath.Dir(cf.Path)
 			base := filepath.Base(cf.Path)
 			if !IsVisibleName(base) {
@@ -2975,11 +3141,13 @@ func (s *Service) assembleLibrary(
 			}
 			parentFD, oerr := confined.OpenDirNoFollow(parentDir)
 			if oerr != nil {
+				extDeps = append(extDeps, externalDepCheck{Path: cf.Path, Exists: false})
 				continue
 			}
 			meta, serr := confined.StatChildNoFollow(parentFD, base)
 			if serr != nil || meta.IsSymlink || !meta.IsRegular {
 				_ = parentFD.Close()
+				extDeps = append(extDeps, externalDepCheck{Path: cf.Path, Exists: false})
 				continue
 			}
 			onlineOnly := meta.IsOnlineOnly
@@ -3017,6 +3185,8 @@ func (s *Service) assembleLibrary(
 						_ = parentFD.Close()
 						continue
 					}
+				} else if info.OnlineOnly {
+					onlineOnly = true
 				}
 				if info.HeaderOnlySkipped || info.Kind == "" {
 					_ = parentFD.Close()
@@ -3024,19 +3194,26 @@ func (s *Service) assembleLibrary(
 				}
 			}
 			siblingIndexes := make(map[string]FileStamp)
-			if dirNames, rerr := parentFD.Readdirnames(readDirBatchSize); rerr == nil || len(dirNames) > 0 {
-				for _, dn := range dirNames {
-					if !isIndexSidecarName(dn) {
-						continue
-					}
-					if im, iserr := confined.StatChildNoFollow(parentFD, dn); iserr == nil && !im.IsSymlink && im.IsRegular {
-						siblingIndexes[dn] = stampFromMeta(im)
-					}
+			for _, idxName := range companionIndexNamesForFile(base) {
+				idxPath := filepath.Join(parentDir, idxName)
+				if im, iserr := confined.StatChildNoFollow(parentFD, idxName); iserr == nil && !im.IsSymlink && im.IsRegular {
+					istamp := stampFromMeta(im)
+					siblingIndexes[idxName] = istamp
+					extDeps = append(extDeps, externalDepCheck{Path: idxPath, Exists: true, OnlineOnly: im.IsOnlineOnly, Stamp: istamp})
+				} else {
+					extDeps = append(extDeps, externalDepCheck{Path: idxPath, Exists: false})
 				}
 			}
 			_ = parentFD.Close()
 
+			totalFiles++
 			stamp := stampFromMeta(meta)
+			extDeps = append(extDeps, externalDepCheck{
+				Path:       cf.Path,
+				Exists:     true,
+				OnlineOnly: onlineOnly,
+				Stamp:      stamp,
+			})
 			fe := cachedFileEntry{
 				Name:       base,
 				Path:       cf.Path,
@@ -3048,10 +3225,8 @@ func (s *Service) assembleLibrary(
 			fullStampsByID[fileID] = stamp
 			locationsByID[fileID] = cf.Path
 
-			origin := cf.Origin
-			if origin == "" {
-				origin = EffectiveOriginWithIdentity(fileID, cf.Path, fileIdentityFromStamp(stamp), regOrigins, allOverlays, prot)
-			}
+			// Apply aggregate effective origin across all catalogs & lab protection index.
+			origin := EffectiveOriginWithIdentity(fileID, cf.Path, fileIdentityFromStamp(stamp), regOrigins, allOverlays, prot)
 			status := StatusReady
 			if onlineOnly {
 				status = StatusOnlineOnly
@@ -3075,7 +3250,7 @@ func (s *Service) assembleLibrary(
 					ws.ApplyFacts(&lf, cf.Path, func() string { return "" })
 				}
 			}
-			hidden := cf.Hidden
+			hidden := cf.Hidden || catalogFileHidden[pk]
 			if reg != nil {
 				if vis, ok := reg.Visibility[fileID]; ok && vis.Hidden {
 					hidden = true
@@ -3247,11 +3422,7 @@ func (s *Service) assembleLibrary(
 		if !listed && (lf.Kind == KindVCF || lf.Kind == KindGVCF) {
 			return
 		}
-		rootsForReadiness := normRoots
-		if em.catalogIndexable {
-			rootsForReadiness = append(append([]string(nil), normRoots...), filepath.Dir(em.entry.Path))
-		}
-		s.applyHeaderFactsAndReadiness(lf, em.entry, em.siblingIndexes, rootsForReadiness, verdicts)
+		s.applyHeaderFactsAndReadiness(lf, em.entry, em.siblingIndexes, normRoots, em.catalogIndexable, verdicts)
 		if listed && em.entry.Inspected.VariantHeader != nil {
 			variantHeaders[lf.ID] = em.entry.Inspected.VariantHeader
 		}
@@ -3332,6 +3503,7 @@ func (s *Service) assembleLibrary(
 		prot:                 prot,
 		provenanceIncomplete: provenanceIncomplete,
 		provenanceOnlineOnly: provenanceOnlineOnly,
+		externalDeps:         extDeps,
 	}
 }
 
@@ -3468,6 +3640,7 @@ func (s *Service) applyHeaderFactsAndReadiness(
 	f cachedFileEntry,
 	siblingIndexes map[string]FileStamp,
 	normAllowedRoots []string,
+	catalogIndexAllowed bool,
 	verdicts VariantVerdictsSnapshot,
 ) {
 	info := f.Inspected
@@ -3507,7 +3680,11 @@ func (s *Service) applyHeaderFactsAndReadiness(
 			readiness.Index = idxState
 		}
 		if !isGenerated && (readiness.Index == "missing" || readiness.Index == "stale") {
-			if blocker := indexAccessProblem(f.Path, lf.Kind, normAllowedRoots); blocker != "" {
+			indexRoots := normAllowedRoots
+			if catalogIndexAllowed {
+				indexRoots = append(append([]string(nil), normAllowedRoots...), filepath.Dir(f.Path))
+			}
+			if blocker := indexAccessProblem(f.Path, lf.Kind, indexRoots); blocker != "" {
 				readiness.IndexBlocker = blocker
 			}
 		}

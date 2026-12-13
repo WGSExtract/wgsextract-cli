@@ -288,11 +288,8 @@ def default_policy_root() -> Path:
     )
 
 
-def _bundled_schema_path(
-    policy_root: Path | resources.abc.Traversable | None = None,
-) -> Path | resources.abc.Traversable:
-    root = policy_root if policy_root is not None else _policy_resource_root()
-    schema_path = root.joinpath("schemas", "policy.1.schema.json")
+def _bundled_schema_path() -> Path | resources.abc.Traversable:
+    schema_path = _policy_resource_root().joinpath("schemas", "policy.1.schema.json")
     if not schema_path.is_file():
         raise FileNotFoundError(f"Bundled policy schema not found at {schema_path}")
     return schema_path
@@ -301,13 +298,11 @@ def _bundled_schema_path(
 def _read_json_object(
     path: Path | resources.abc.Traversable,
     expected_kind: str,
-    *,
-    schema_path: Path | resources.abc.Traversable | None = None,
 ) -> Mapping[str, object]:
     raw = load_strict_json_object(path)
     return validate_policy_document(
         raw,
-        schema_path=schema_path if schema_path is not None else _bundled_schema_path(),
+        schema_path=_bundled_schema_path(),
         expected_kind=expected_kind,
         source_label=str(path),
     )
@@ -1090,7 +1085,6 @@ def load_policy(
     root: Path | resources.abc.Traversable = (
         policy_root if policy_root is not None else _policy_resource_root()
     )
-    schema_path = _bundled_schema_path(root)
     effective_os_locale = (
         system_locale_tag() if os_locale is None else _validate_locale_tag(os_locale)
     )
@@ -1103,46 +1097,28 @@ def load_policy(
 
     defaults_dir = root.joinpath("defaults")
     clinical = _parse_clinical(
-        _read_json_object(
-            defaults_dir.joinpath("clinical.json"), "clinical", schema_path=schema_path
-        )
+        _read_json_object(defaults_dir.joinpath("clinical.json"), "clinical")
     )
     licenses = _parse_licenses(
-        _read_json_object(
-            defaults_dir.joinpath("licenses.json"), "licenses", schema_path=schema_path
-        )
+        _read_json_object(defaults_dir.joinpath("licenses.json"), "licenses")
     )
     network_links = _parse_network_links(
-        _read_json_object(
-            defaults_dir.joinpath("network_links.json"),
-            "network_links",
-            schema_path=schema_path,
-        )
+        _read_json_object(defaults_dir.joinpath("network_links.json"), "network_links")
     )
     protection = _parse_protection(
-        _read_json_object(
-            defaults_dir.joinpath("protection.json"),
-            "protection",
-            schema_path=schema_path,
-        )
+        _read_json_object(defaults_dir.joinpath("protection.json"), "protection")
     )
     privacy_redaction = _parse_privacy_redaction(
         _read_json_object(
-            defaults_dir.joinpath("privacy_redaction.json"),
-            "privacy_redaction",
-            schema_path=schema_path,
+            defaults_dir.joinpath("privacy_redaction.json"), "privacy_redaction"
         )
     )
     limits = _parse_limits(
-        _read_json_object(
-            defaults_dir.joinpath("limits.json"), "limits", schema_path=schema_path
-        )
+        _read_json_object(defaults_dir.joinpath("limits.json"), "limits")
     )
 
     region_path = root.joinpath("regions", f"{resolved_region_code}.json")
-    region_overlay = _parse_region(
-        _read_json_object(region_path, "region", schema_path=schema_path)
-    )
+    region_overlay = _parse_region(_read_json_object(region_path, "region"))
     if region_overlay.region_code != resolved_region_code:
         raise ValueError(
             f"{region_path}: region_code {region_overlay.region_code!r} "
@@ -1151,9 +1127,7 @@ def load_policy(
     protection = _apply_region_floor(protection, region_overlay)
 
     base_locale_path = root.joinpath("locales", "en.json")
-    base_locale = _parse_locale(
-        _read_json_object(base_locale_path, "locale", schema_path=schema_path)
-    )
+    base_locale = _parse_locale(_read_json_object(base_locale_path, "locale"))
     if base_locale.locale != "en":
         raise ValueError(
             f"{base_locale_path}: locale {base_locale.locale!r} does not match 'en'"
@@ -1161,9 +1135,7 @@ def load_policy(
     merged_strings: dict[str, str] = dict(base_locale.strings)
     if resolved_locale_code != "en":
         target_locale_path = root.joinpath("locales", f"{resolved_locale_code}.json")
-        target_locale = _parse_locale(
-            _read_json_object(target_locale_path, "locale", schema_path=schema_path)
-        )
+        target_locale = _parse_locale(_read_json_object(target_locale_path, "locale"))
         if target_locale.locale != resolved_locale_code:
             raise ValueError(
                 f"{target_locale_path}: locale {target_locale.locale!r} "

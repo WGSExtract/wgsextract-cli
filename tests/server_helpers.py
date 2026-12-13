@@ -221,6 +221,11 @@ class _WorkerHarnessClient:
     def close(self) -> None:
         with self._cond:
             self._closed = True
+            while self._queue:
+                qid, _ = self._queue.popleft()
+                self._cancelled.add(qid)
+                self._jobs[qid]["status"] = "cancelled"
+                self._done[qid].set()
             procs = list(self._procs.values())
             self._cond.notify_all()
         for proc in procs:
@@ -235,7 +240,7 @@ class _WorkerHarnessClient:
                     except subprocess.TimeoutExpired:
                         proc.kill()
                         proc.wait(timeout=3)
-        self._dispatcher.join(timeout=5)
+        self._dispatcher.join(timeout=10)
 
     def events(self, job_id: str) -> list[dict[str, Any]]:
         done = self._done.get(job_id)
@@ -249,7 +254,12 @@ class _WorkerHarnessClient:
             with self._cond:
                 while not self._queue and not self._closed:
                     self._cond.wait()
-                if self._closed and not self._queue:
+                if self._closed:
+                    while self._queue:
+                        qid, _ = self._queue.popleft()
+                        self._cancelled.add(qid)
+                        self._jobs[qid]["status"] = "cancelled"
+                        self._done[qid].set()
                     return
                 job_id, worker_req = self._queue.popleft()
                 if job_id in self._cancelled:
@@ -258,34 +268,38 @@ class _WorkerHarnessClient:
                     continue
                 self._running_id = job_id
                 self._jobs[job_id]["status"] = "running"
-            self._run_worker(job_id, worker_req)
-            with self._cond:
-                self._running_id = None
-                self._cond.notify_all()
+            try:
+                self._run_worker(job_id, worker_req)
+            finally:
+                with self._cond:
+                    self._running_id = None
+                    self._cond.notify_all()
 
     def _run_worker(self, job_id: str, worker_req: str) -> None:
-        proc = subprocess.Popen(
-            self._worker_command,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            text=True,
-            encoding="utf-8",
-        )
-        with self._lock:
-            self._procs[job_id] = proc
-            already_cancelled = job_id in self._cancelled
+        proc: subprocess.Popen[str] | None = None
         result_doc: dict[str, Any] | None = None
         error_doc: dict[str, Any] | None = None
         events: list[dict[str, Any]] = []
+        returncode: int | None = None
+        launch_error: Exception | None = None
         try:
-            assert proc.stdin is not None and proc.stdout is not None
-            if already_cancelled:
-                proc.stdin.close()
-                proc.terminate()
-            else:
-                proc.stdin.write(worker_req + "\n")
-                proc.stdin.flush()
+            with self._lock:
+                if self._closed or job_id in self._cancelled:
+                    return
+                proc = subprocess.Popen(
+                    self._worker_command,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                    encoding="utf-8",
+                )
+                assert proc.stdin is not None and proc.stdout is not None
+                with contextlib.suppress(OSError):
+                    proc.stdin.write(worker_req + "\n")
+                    proc.stdin.flush()
+                self._procs[job_id] = proc
+            assert proc.stdout is not None
             for line in proc.stdout:
                 with contextlib.suppress(ValueError):
                     msg = json.loads(line)
@@ -296,42 +310,59 @@ class _WorkerHarnessClient:
                         elif msg.get("event") == "error":
                             error_doc = msg.get("error")
             with contextlib.suppress(OSError):
-                proc.stdin.close()
+                if proc.stdin is not None:
+                    proc.stdin.close()
             proc.wait(timeout=120)
+            returncode = proc.returncode
+        except Exception as exc:
+            launch_error = exc
         finally:
-            if proc.poll() is None:
-                proc.kill()
-                proc.wait(timeout=5)
-            for stream in (proc.stdin, proc.stdout, proc.stderr):
-                if stream is not None:
-                    with contextlib.suppress(OSError):
-                        stream.close()
+            if proc is not None:
+                with contextlib.suppress(OSError):
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=5)
+                if returncode is None:
+                    returncode = proc.returncode
+                for stream in (proc.stdin, proc.stdout, proc.stderr):
+                    if stream is not None:
+                        with contextlib.suppress(OSError):
+                            stream.close()
             with self._lock:
                 self._procs.pop(job_id, None)
-        with self._lock:
-            cancelled = job_id in self._cancelled
-            job = self._jobs[job_id]
-            result_ok = result_doc is None or result_doc.get("status") == "ok"
-            succeeded = (
-                not cancelled
-                and proc.returncode == 0
-                and error_doc is None
-                and result_ok
-            )
-            job["status"] = (
-                "cancelled" if cancelled else ("succeeded" if succeeded else "failed")
-            )
-            job["exit_code"] = proc.returncode
-            if result_doc is not None:
-                job["result"] = result_doc
-            if error_doc is not None:
-                job["error"] = error_doc
-                if result_doc is None:
-                    job["result"] = {"status": "error", "error": error_doc}
-            elif not succeeded and result_doc is not None and result_doc.get("error"):
-                job["error"] = result_doc["error"]
-            self._events[job_id] = events
-            self._done[job_id].set()
+                cancelled = job_id in self._cancelled or self._closed
+                job = self._jobs[job_id]
+                result_ok = result_doc is None or result_doc.get("status") == "ok"
+                succeeded = (
+                    not cancelled
+                    and launch_error is None
+                    and returncode == 0
+                    and error_doc is None
+                    and result_ok
+                )
+                job["status"] = (
+                    "cancelled"
+                    if cancelled
+                    else ("succeeded" if succeeded else "failed")
+                )
+                if returncode is not None:
+                    job["exit_code"] = returncode
+                if result_doc is not None:
+                    job["result"] = result_doc
+                if error_doc is not None:
+                    job["error"] = error_doc
+                    if result_doc is None:
+                        job["result"] = {"status": "error", "error": error_doc}
+                elif launch_error is not None and not cancelled:
+                    err_obj = {"code": "internal", "message": str(launch_error)}
+                    job["error"] = err_obj
+                    job["result"] = {"status": "error", "error": err_obj}
+                elif (
+                    not succeeded and result_doc is not None and result_doc.get("error")
+                ):
+                    job["error"] = result_doc["error"]
+                self._events[job_id] = events
+                self._done[job_id].set()
 
     def _ctx(self) -> dict[str, Any]:
         return {
@@ -694,6 +725,17 @@ class _WorkerHarnessClient:
                         "error": {"code": "not_found", "message": "Unknown job."}
                     }
                 self._cancelled.add(job_id)
+                remaining_queue: deque[tuple[str, str]] = deque()
+                removed_from_queue = False
+                for qid, qreq in self._queue:
+                    if qid == job_id:
+                        removed_from_queue = True
+                    else:
+                        remaining_queue.append((qid, qreq))
+                if removed_from_queue:
+                    self._queue = remaining_queue
+                    self._jobs[job_id]["status"] = "cancelled"
+                    self._done[job_id].set()
                 proc = self._procs.get(job_id)
                 self._cond.notify_all()
             if proc is not None:

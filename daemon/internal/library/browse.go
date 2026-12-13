@@ -106,8 +106,10 @@ func isDeviceLinkTarget(raw string) bool {
 	return strings.HasPrefix(raw, `\\.\`) || strings.HasPrefix(raw, `\\?\`)
 }
 
-// authorizeLinkHop lexically authorizes rawTarget against approved root before any I/O.
-// Matches folder_scope.py:authorize_link_hop.
+// authorizeLinkHop checks rawTarget for forbidden forms (NUL, device, network/UNC,
+// Windows drive, or absolute paths outside root) BEFORE any I/O, and returns the
+// ordered segment sequence WITHOUT pre-folding ".." across symlink components so
+// walkHopsInRootFD resolves each component against pinned directory handles in POSIX order.
 func authorizeLinkHop(rawTarget, root string, parentParts []string) ([]string, bool) {
 	if rawTarget == "" || strings.ContainsRune(rawTarget, 0) || isDeviceLinkTarget(rawTarget) {
 		return nil, false
@@ -115,52 +117,57 @@ func authorizeLinkHop(rawTarget, root string, parentParts []string) ([]string, b
 	if IsNetworkPath(rawTarget) {
 		return nil, false
 	}
-	// Reject Windows drive-prefixed targets on POSIX too.
 	if len(rawTarget) >= 2 && ((rawTarget[0] >= 'a' && rawTarget[0] <= 'z') || (rawTarget[0] >= 'A' && rawTarget[0] <= 'Z')) && rawTarget[1] == ':' {
 		return nil, false
 	}
 	if filepath.IsAbs(rawTarget) || strings.HasPrefix(rawTarget, "/") || strings.HasPrefix(rawTarget, `\`) {
 		cleanRoot := filepath.Clean(root)
-		cleanTarget := filepath.Clean(rawTarget)
-		if cleanTarget == cleanRoot {
+		// Normalize only redundant slashes and "." without collapsing ".." across symlinks.
+		rawNorm := strings.ReplaceAll(rawTarget, `\`, "/")
+		rootSlash := filepath.ToSlash(cleanRoot)
+		if rawNorm == rootSlash || strings.TrimRight(rawNorm, "/") == strings.TrimRight(rootSlash, "/") {
 			return []string{}, true
 		}
-		prefix := strings.TrimRight(cleanRoot, string(filepath.Separator)) + string(filepath.Separator)
-		if !strings.HasPrefix(cleanTarget, prefix) {
+		prefix := strings.TrimRight(rootSlash, "/") + "/"
+		if !strings.HasPrefix(rawNorm, prefix) {
 			return nil, false
 		}
-		rel := strings.TrimPrefix(cleanTarget, prefix)
-		if rel == "" {
-			return []string{}, true
-		}
-		segs := strings.Split(rel, string(filepath.Separator))
-		out := make([]string, 0, len(segs))
-		for _, seg := range segs {
+		rel := strings.TrimPrefix(rawNorm, prefix)
+		var out []string
+		depth := 0
+		for _, seg := range strings.Split(rel, "/") {
 			if seg == "" || seg == "." {
 				continue
 			}
 			if seg == ".." {
-				return nil, false
+				depth--
+				if depth < 0 {
+					return nil, false
+				}
+			} else {
+				depth++
 			}
 			out = append(out, seg)
 		}
 		return out, true
 	}
-	stack := append([]string(nil), parentParts...)
+	out := append([]string(nil), parentParts...)
+	depth := len(parentParts)
 	for _, seg := range strings.Split(rawTarget, "/") {
 		if seg == "" || seg == "." {
 			continue
 		}
 		if seg == ".." {
-			if len(stack) == 0 {
+			depth--
+			if depth < 0 {
 				return nil, false
 			}
-			stack = stack[:len(stack)-1]
-			continue
+		} else {
+			depth++
 		}
-		stack = append(stack, seg)
+		out = append(out, seg)
 	}
-	return stack, true
+	return out, true
 }
 
 type walkStep struct {
@@ -619,7 +626,8 @@ func (s *Service) Browse(ctx context.Context, rootID, relative string, allFiles 
 				if !onlineOnly {
 					stamp := stampFromMeta(meta)
 					var kind FileKind
-					if cached, ok := s.cache.getHeader(fullPath, stamp); ok {
+					useHeaderCache := name == targetBase
+					if cached, ok := s.cache.getHeader(fullPath, stamp); useHeaderCache && ok {
 						if !cached.HeaderOnlySkipped {
 							kind = cached.Kind
 						}
@@ -632,8 +640,12 @@ func (s *Service) Browse(ctx context.Context, rootID, relative string, allFiles 
 								closeChild()
 								continue
 							}
+						} else if insp.OnlineOnly {
+							onlineOnly = true
 						} else {
-							s.cache.putHeader(fullPath, stamp, insp)
+							if useHeaderCache {
+								s.cache.putHeader(fullPath, stamp, insp)
+							}
 							if !insp.HeaderOnlySkipped {
 								kind = insp.Kind
 							}

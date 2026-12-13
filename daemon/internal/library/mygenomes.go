@@ -407,9 +407,34 @@ func IsNetworkPath(p string) bool {
 
 // readConfinedChildBytes reads a bounded regular child file inside parentFD without
 // following symlinks, without blocking on FIFOs, and without hydrating cloud placeholders.
-// CatalogAllowedInputPaths returns canonicalized PathKey entries for files explicitly
-// catalogued in non-removed My Genomes entries under myGenomesRoot.
-// Mirrors Python PathGuard's catalogued-file input authorization (never for write targets).
+// companionIndexNamesForFile returns the finite set of supported adjacent index sidecar
+// filenames for a genomic file basename (matching core/mygenomes & vcf_readiness).
+func companionIndexNamesForFile(base string) []string {
+	lower := strings.ToLower(base)
+	out := []string{base + ".csi", base + ".idx"}
+	switch {
+	case strings.HasSuffix(lower, ".bam"):
+		stem := base[:len(base)-4]
+		out = append(out, base+".bai", stem+".bai")
+	case strings.HasSuffix(lower, ".cram"):
+		stem := base[:len(base)-5]
+		out = append(out, base+".crai", stem+".crai")
+	case strings.HasSuffix(lower, ".vcf.gz"), strings.HasSuffix(lower, ".vcf.bgz"),
+		strings.HasSuffix(lower, ".gvcf.gz"), strings.HasSuffix(lower, ".g.vcf.gz"):
+		out = append(out, base+".tbi")
+	case strings.HasSuffix(lower, ".fa"), strings.HasSuffix(lower, ".fasta"),
+		strings.HasSuffix(lower, ".fna"), strings.HasSuffix(lower, ".fa.gz"),
+		strings.HasSuffix(lower, ".fasta.gz"), strings.HasSuffix(lower, ".fna.gz"):
+		out = append(out, base+".fai", base+".gzi")
+	}
+	return out
+}
+
+// CatalogAllowedInputPaths returns exact canonicalized PathKey entries for visible,
+// verified regular local genomic files (and their existing adjacent index sidecars)
+// catalogued in non-removed My Genomes entries under myGenomesRoot (up to depth 2,
+// covering both <root>/<entry> and <root>/Microarray Singlets/<tester>).
+// Never follows symlinks and never grants parent directories.
 func CatalogAllowedInputPaths(ctx context.Context, myGenomesRoot string) map[string]struct{} {
 	if strings.TrimSpace(myGenomesRoot) == "" {
 		return nil
@@ -424,47 +449,81 @@ func CatalogAllowedInputPaths(ctx context.Context, myGenomesRoot string) map[str
 	}
 	defer rootFD.Close()
 
-	names, err := rootFD.Readdirnames(-1)
-	if err != nil && len(names) == 0 {
-		return nil
-	}
 	allowed := make(map[string]struct{})
-	for _, name := range names {
-		if !IsVisibleName(name) {
-			continue
+	var walkCatalogDirs func(dirFD *os.File, dirPath string, depth int)
+	walkCatalogDirs = func(dirFD *os.File, dirPath string, depth int) {
+		if ctx != nil && ctx.Err() != nil {
+			return
 		}
-		meta, serr := confined.StatChildNoFollow(rootFD, name)
-		if serr != nil || meta.IsSymlink || !meta.IsDir {
-			continue
+		if depth > 0 {
+			res, _ := ReadGenomeConfigConfined(ctx, dirFD, dirPath, nil)
+			entry := res.Entry
+			if entry != nil && !entry.Malformed && !entry.ConfigOnlineOnly && !entry.Removed {
+				for _, rec := range entry.Files {
+					if rec.Hidden {
+						continue
+					}
+					if _, ok := genomeRoles[rec.Role]; !ok {
+						continue
+					}
+					if rec.Path == "" || IsNetworkPath(rec.Path) || !filepath.IsAbs(rec.Path) {
+						continue
+					}
+					cleaned := filepath.Clean(rec.Path)
+					key := PathKey(cleaned)
+					if _, excl := entry.ExcludedPathKeys[key]; excl {
+						continue
+					}
+					parentDir := filepath.Dir(cleaned)
+					base := filepath.Base(cleaned)
+					if !IsVisibleName(base) {
+						continue
+					}
+					suffixKind, needsContent := ClassifyBySuffix(base)
+					if suffixKind == "" && !needsContent {
+						continue
+					}
+					parentFD, oerr := confined.OpenDirNoFollow(parentDir)
+					if oerr != nil {
+						continue
+					}
+					meta, serr := confined.StatChildNoFollow(parentFD, base)
+					if serr == nil && !meta.IsSymlink && meta.IsRegular {
+						allowed[key] = struct{}{}
+						for _, idxName := range companionIndexNamesForFile(base) {
+							if im, iserr := confined.StatChildNoFollow(parentFD, idxName); iserr == nil && !im.IsSymlink && im.IsRegular {
+								allowed[PathKey(filepath.Join(parentDir, idxName))] = struct{}{}
+							}
+						}
+					}
+					_ = parentFD.Close()
+				}
+			}
 		}
-		entryFD, oerr := confined.OpenChildDirNoFollow(rootFD, name)
-		if oerr != nil {
-			continue
+		if depth >= 2 {
+			return
 		}
-		folderPath := filepath.Join(normRoot, name)
-		res, _ := ReadGenomeConfigConfined(ctx, entryFD, folderPath, nil)
-		_ = entryFD.Close()
-		entry := res.Entry
-		if entry == nil || entry.Malformed || entry.ConfigOnlineOnly || entry.Removed {
-			continue
+		names, rerr := dirFD.Readdirnames(-1)
+		if rerr != nil && len(names) == 0 {
+			return
 		}
-		for _, rec := range entry.Files {
-			if _, ok := genomeRoles[rec.Role]; !ok {
+		for _, name := range names {
+			if !IsVisibleName(name) {
 				continue
 			}
-			if rec.Path == "" || IsNetworkPath(rec.Path) {
+			meta, serr := confined.StatChildNoFollow(dirFD, name)
+			if serr != nil || meta.IsSymlink || !meta.IsDir {
 				continue
 			}
-			key := PathKey(rec.Path)
-			if _, excl := entry.ExcludedPathKeys[key]; excl {
+			childFD, oerr := confined.OpenChildDirNoFollow(dirFD, name)
+			if oerr != nil {
 				continue
 			}
-			allowed[key] = struct{}{}
-			if resolved, rerr := filepath.EvalSymlinks(rec.Path); rerr == nil {
-				allowed[PathKey(resolved)] = struct{}{}
-			}
+			walkCatalogDirs(childFD, filepath.Join(dirPath, name), depth+1)
+			_ = childFD.Close()
 		}
 	}
+	walkCatalogDirs(rootFD, normRoot, 0)
 	return allowed
 }
 
@@ -1552,6 +1611,13 @@ func (e *MyGenomesEntry) ToDocument() map[string]any {
 	if e.Removed {
 		entryTbl["removed"] = true
 	}
+	if e.Raw != nil {
+		if rawEntry, ok := e.Raw["entry"].(map[string]any); ok {
+			if lid, ok := rawEntry["legacy_person_id"].(string); ok && lid != "" {
+				entryTbl["legacy_person_id"] = lid
+			}
+		}
+	}
 	if len(e.Excluded) > 0 {
 		seen := make(map[string]struct{}, len(e.Excluded))
 		sorted := make([]string, 0, len(e.Excluded))
@@ -2202,8 +2268,10 @@ func migrateLegacyRegistryToMyGenomes(
 		return
 	}
 
-	// Discover existing direct child folders in normMG keyed by PathID(folder).
+	// Discover existing direct child folders in normMG keyed by PathID(folder) and by
+	// any persisted legacy_person_id marker for crash/restart idempotency.
 	folderByPersonID := make(map[string]string)
+	folderByLegacyID := make(map[string]string)
 	if rootFD, err := confined.OpenDirNoFollow(normMG); err == nil {
 		names, _ := rootFD.Readdirnames(-1)
 		for _, name := range names {
@@ -2216,6 +2284,17 @@ func migrateLegacyRegistryToMyGenomes(
 			}
 			folder := filepath.Join(normMG, name)
 			folderByPersonID[PathID(folder)] = folder
+			if childFD, oerr := confined.OpenChildDirNoFollow(rootFD, name); oerr == nil {
+				res, _ := ReadGenomeConfigConfined(ctx, childFD, folder, isOnlineOnly)
+				_ = childFD.Close()
+				if res.Entry != nil && res.Entry.Raw != nil {
+					if entTbl, ok := res.Entry.Raw["entry"].(map[string]any); ok {
+						if lid, ok := entTbl["legacy_person_id"].(string); ok && lid != "" {
+							folderByLegacyID[lid] = folder
+						}
+					}
+				}
+			}
 		}
 		_ = rootFD.Close()
 	}
@@ -2232,38 +2311,68 @@ func migrateLegacyRegistryToMyGenomes(
 
 	for fileID, assign := range reg.Assignments {
 		loc := strings.TrimSpace(assign.Location)
-		if loc == "" || IsNetworkPath(loc) {
+		if loc == "" || IsNetworkPath(loc) || !filepath.IsAbs(loc) {
+			deferred[assign.Person] = true
 			continue
 		}
 		cleaned := filepath.Clean(loc)
 		parentDir := filepath.Dir(cleaned)
 		base := filepath.Base(cleaned)
 		if !IsVisibleName(base) {
+			deferred[assign.Person] = true
 			continue
 		}
 		parentFD, oerr := confined.OpenDirNoFollow(parentDir)
 		if oerr != nil {
+			deferred[assign.Person] = true
 			continue
 		}
 		meta, serr := confined.StatChildNoFollow(parentFD, base)
-		_ = parentFD.Close()
 		if serr != nil || meta.IsSymlink || !meta.IsRegular {
+			_ = parentFD.Close()
+			deferred[assign.Person] = true
 			continue
 		}
 		if meta.IsOnlineOnly {
+			_ = parentFD.Close()
 			deferred[assign.Person] = true
 			continue
 		}
 		if isOnlineOnly != nil {
 			if off, err := isOnlineOnly(ctx, cleaned); err != nil || off {
+				_ = parentFD.Close()
 				deferred[assign.Person] = true
 				continue
 			}
 		}
-		kind, _ := ClassifyBySuffix(base)
-		role := roleForFileKind(kind)
+		suffixKind, needsContent := ClassifyBySuffix(base)
+		var detectedKind FileKind
+		if suffixKind == "" && !needsContent {
+			_ = parentFD.Close()
+			deferred[assign.Person] = true
+			continue
+		}
+		if needsContent {
+			var insp inspectedFile
+			var ierr error
+			_ = dataless.WithoutMaterialization(func() error {
+				insp, ierr = inspectChildFile(parentFD, filepath.Base(parentDir), base, meta, suffixKind, needsContent)
+				return nil
+			})
+			_ = parentFD.Close()
+			if ierr != nil || insp.OnlineOnly || insp.HeaderOnlySkipped || insp.Kind == "" {
+				deferred[assign.Person] = true
+				continue
+			}
+			detectedKind = insp.Kind
+		} else {
+			_ = parentFD.Close()
+			detectedKind = suffixKind
+		}
+		role := roleForFileKind(detectedKind)
 		if role == "" {
-			role = "other"
+			deferred[assign.Person] = true
+			continue
 		}
 		grouped[assign.Person] = append(grouped[assign.Person], migratedItem{
 			fileID:   fileID,
@@ -2274,6 +2383,58 @@ func migrateLegacyRegistryToMyGenomes(
 		})
 	}
 
+	// Helper: migrate RegistryPerson.Primary file-ID selections into entry.PrimaryBySlot.
+	// Returns any unresolved primary slot mappings that must be preserved in library.json.
+	migratePrimaries := func(entry *MyGenomesEntry, edit RegistryPerson, items []migratedItem) map[string]string {
+		if len(edit.Primary) == 0 {
+			return nil
+		}
+		pathByFileID := make(map[string]string)
+		for _, it := range items {
+			pathByFileID[it.fileID] = it.filePath
+			pathByFileID[PathID(it.filePath)] = it.filePath
+		}
+		for _, cf := range entry.Files {
+			if cf.Path != "" {
+				pathByFileID[PathID(cf.Path)] = cf.Path
+			}
+		}
+		if dirFD, err := confined.OpenDirNoFollow(entry.Folder); err == nil {
+			if names, rerr := dirFD.Readdirnames(-1); rerr == nil || len(names) > 0 {
+				for _, n := range names {
+					if !IsVisibleName(n) {
+						continue
+					}
+					if m, serr := confined.StatChildNoFollow(dirFD, n); serr == nil && !m.IsSymlink && m.IsRegular {
+						fp := filepath.Join(entry.Folder, n)
+						pathByFileID[PathID(fp)] = fp
+					}
+				}
+			}
+			_ = dirFD.Close()
+		}
+		unresolved := make(map[string]string)
+		for slot, fid := range edit.Primary {
+			if _, validSlot := primarySlotSet[slot]; !validSlot {
+				unresolved[slot] = fid
+				continue
+			}
+			if targetPath, ok := pathByFileID[fid]; ok && targetPath != "" {
+				if entry.PrimaryBySlot == nil {
+					entry.PrimaryBySlot = make(map[string]string)
+				}
+				if entry.PrimaryByPathKey == nil {
+					entry.PrimaryByPathKey = make(map[string]string)
+				}
+				entry.PrimaryBySlot[slot] = targetPath
+				entry.PrimaryByPathKey[PathKey(targetPath)] = slot
+			} else {
+				unresolved[slot] = fid
+			}
+		}
+		return unresolved
+	}
+
 	modified := false
 	// 1. Migrate person metadata edits for existing MyGenomes folders without assignments.
 	for personID, edit := range reg.People {
@@ -2281,6 +2442,9 @@ func migrateLegacyRegistryToMyGenomes(
 			continue
 		}
 		folder, ok := folderByPersonID[personID]
+		if !ok {
+			folder, ok = folderByLegacyID[personID]
+		}
 		if !ok {
 			continue
 		}
@@ -2304,6 +2468,7 @@ func migrateLegacyRegistryToMyGenomes(
 				ExcludedPathKeys: map[string]struct{}{},
 			}
 		}
+		var unresolvedPrimary map[string]string
 		if edit.Removed {
 			entry.Removed = true
 		} else {
@@ -2319,11 +2484,16 @@ func migrateLegacyRegistryToMyGenomes(
 			if edit.FirstTested != "" {
 				entry.FirstTested = edit.FirstTested
 			}
+			unresolvedPrimary = migratePrimaries(entry, edit, nil)
 		}
 		if err := WriteGenomeConfigConfined(ctx, entry, isOnlineOnly); err != nil {
 			continue
 		}
-		delete(reg.People, personID)
+		if len(unresolvedPrimary) > 0 {
+			reg.People[personID] = RegistryPerson{Primary: unresolvedPrimary}
+		} else {
+			delete(reg.People, personID)
+		}
 		modified = true
 	}
 
@@ -2333,6 +2503,7 @@ func migrateLegacyRegistryToMyGenomes(
 			continue
 		}
 		edit := reg.People[personID]
+		var unresolvedPrimary map[string]string
 		if !edit.Removed {
 			name := strings.TrimSpace(edit.Name)
 			if name == "" {
@@ -2342,13 +2513,18 @@ func migrateLegacyRegistryToMyGenomes(
 				name = "Genome"
 			}
 			var entry *MyGenomesEntry
-			if folder, ok := folderByPersonID[personID]; ok {
+			folder, hasFolder := folderByPersonID[personID]
+			if !hasFolder {
+				folder, hasFolder = folderByLegacyID[personID]
+			}
+			if hasFolder {
 				if dirFD, err := confined.OpenDirNoFollow(folder); err == nil {
 					res, _ := ReadGenomeConfigConfined(ctx, dirFD, folder, isOnlineOnly)
 					_ = dirFD.Close()
-					if !res.Unreadable {
-						entry = res.Entry
+					if res.Unreadable {
+						continue
 					}
+					entry = res.Entry
 				}
 				if entry == nil {
 					entry = &MyGenomesEntry{
@@ -2367,7 +2543,17 @@ func migrateLegacyRegistryToMyGenomes(
 					continue
 				}
 				entry = created
+				folderByLegacyID[personID] = entry.Folder
 			}
+			if entry.Raw == nil {
+				entry.Raw = make(map[string]any)
+			}
+			entRaw, _ := entry.Raw["entry"].(map[string]any)
+			if entRaw == nil {
+				entRaw = make(map[string]any)
+			}
+			entRaw["legacy_person_id"] = personID
+			entry.Raw["entry"] = entRaw
 			if strings.TrimSpace(edit.Name) != "" {
 				entry.Name = strings.TrimSpace(edit.Name)
 			}
@@ -2409,6 +2595,7 @@ func migrateLegacyRegistryToMyGenomes(
 					User:   true,
 				})
 			}
+			unresolvedPrimary = migratePrimaries(entry, edit, items)
 			if err := WriteGenomeConfigConfined(ctx, entry, isOnlineOnly); err != nil {
 				continue
 			}
@@ -2416,13 +2603,20 @@ func migrateLegacyRegistryToMyGenomes(
 		for _, it := range items {
 			delete(reg.Assignments, it.fileID)
 		}
-		delete(reg.People, personID)
+		if len(unresolvedPrimary) > 0 {
+			reg.People[personID] = RegistryPerson{Primary: unresolvedPrimary}
+		} else {
+			delete(reg.People, personID)
+		}
 		modified = true
 	}
 
 	if modified {
 		reg.Revision = newHexToken16()
-		_, _ = WriteRegistryFileConfined(ctx, registryPath, reg, regRes.Stamp, loadedRev, isOnlineOnly)
+		if _, werr := WriteRegistryFileConfined(ctx, registryPath, reg, regRes.Stamp, loadedRev, isOnlineOnly); werr != nil {
+			// Leave catalogs intact with legacy_person_id markers so a retry after conflict is idempotent.
+			return
+		}
 	}
 }
 

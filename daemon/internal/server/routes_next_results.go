@@ -21,6 +21,7 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/opener"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
@@ -163,6 +164,10 @@ func (s *Server) logTicketScope(ws workspaceSnapshot) string {
 }
 
 func checkJobFileRecord(output jobFileRecord, roots []string, requireIdentity bool) checkedFileResult {
+	return checkJobFileRecordWithExact(output, roots, nil, requireIdentity)
+}
+
+func checkJobFileRecordWithExact(output jobFileRecord, roots []string, exactAllowed map[string]struct{}, requireIdentity bool) checkedFileResult {
 	file := output.Path
 	expected := file
 	if output.CanonicalPath != nil && *output.CanonicalPath != "" {
@@ -179,6 +184,25 @@ func checkJobFileRecord(output jobFileRecord, roots []string, requireIdentity bo
 		if pathInsideRoot(root, cleanedExpected) {
 			inRoot = true
 			break
+		}
+	}
+	exactMatched := false
+	if !inRoot && len(exactAllowed) > 0 {
+		noDotDot := func(raw string) bool {
+			for _, seg := range strings.FieldsFunc(raw, func(r rune) bool { return r == '/' || r == '\\' }) {
+				if seg == ".." {
+					return false
+				}
+			}
+			return true
+		}
+		if noDotDot(file) && noDotDot(expected) {
+			_, expOK := exactAllowed[library.PathKey(cleanedExpected)]
+			_, fileOK := exactAllowed[library.PathKey(cleanedFile)]
+			if expOK && fileOK {
+				inRoot = true
+				exactMatched = true
+			}
 		}
 	}
 	if !inRoot {
@@ -230,7 +254,11 @@ func checkJobFileRecord(output jobFileRecord, roots []string, requireIdentity bo
 	//   - refuses replaced root symlinks (P0)
 	//   - never opens file data / never recalls online-only cloud files (P1)
 	//   - never blocks on POSIX FIFOs (P1)
-	id, resolved, onlineOnly, err := statConfinedRegularFile(cleanedExpected, roots, nil)
+	statRoots := roots
+	if exactMatched {
+		statRoots = []string{filepath.Dir(cleanedExpected)}
+	}
+	id, resolved, onlineOnly, err := statConfinedRegularFile(cleanedExpected, statRoots, nil)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return checkedFileResult{state: "missing"}

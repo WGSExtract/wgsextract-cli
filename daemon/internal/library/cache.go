@@ -67,6 +67,17 @@ type cachedDirEntry struct {
 	IsRefFolder        bool
 }
 
+type externalDepCheck struct {
+	Path        string
+	Exists      bool
+	OnlineOnly  bool
+	Stamp       FileStamp
+	IsAlias     bool
+	AliasRoot   string
+	AliasRel    string
+	AliasTarget string
+}
+
 type scanCache struct {
 	mu                 sync.Mutex
 	dirs               map[string]*cachedDirEntry
@@ -78,6 +89,7 @@ type scanCache struct {
 	lastSnapshot       *Library
 	lastLocations      map[string]string
 	lastStamps         map[string]FileStamp
+	lastExternalDeps   []externalDepCheck
 	lastRoots          []string
 	lastMyGenomesRoot  string
 	lastRegistryPath   string
