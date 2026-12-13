@@ -1,4 +1,5 @@
-import { safePublicHttpsUrl } from "../../../../shared/learn-doc-links.js";
+import { diagnosticDocUrl } from "../../../../shared/docs-links.js";
+import { learnDocUrl } from "../../../../shared/learn-doc-links.js";
 import { lineageLinkUrl } from "../../../../shared/lineage-links.js";
 import { HttpError } from "../errors.js";
 import { json } from "../http.js";
@@ -8,26 +9,17 @@ import { requireViewerLoopback } from "../viewer-files.js";
 import type { PostRoutes, RequestHandlerContext } from "./context.js";
 import { readBody } from "./json.js";
 
-function isSampleDerivedLineageUrl(url: URL): boolean {
-    const host = url.hostname.toLowerCase();
-    return (
-        host === "hras.yseq.net" ||
-        ((host === "www.yfull.com" || host === "yfull.com") && /^\/m?tree\//.test(url.pathname))
-    );
-}
-
 async function resolveExternalUrl(href: unknown): Promise<URL> {
-    const parsed = safePublicHttpsUrl(href);
-    if (!parsed) throw new HttpError(400, "Invalid documentation URL.");
-    if (isSampleDerivedLineageUrl(parsed)) {
-        // Sample-derived lineage URLs carry the sample's haplogroup: require network consent first,
-        // then strictly validate the canonical YFull/HRAS shape.
+    // Classify canonical sample-derived lineage links (YFull, HRAS, FamilyTreeDNA Discover)
+    // before static links so they always require network consent and respect Network mode.
+    const lineage = lineageLinkUrl(href);
+    if (lineage) {
         await requireNetworkChoice("external");
-        const validated = lineageLinkUrl(href);
-        if (!validated) throw new HttpError(400, "Invalid documentation URL.");
-        return validated;
+        return lineage;
     }
-    return parsed;
+    const staticDoc = diagnosticDocUrl(href) ?? learnDocUrl(href);
+    if (staticDoc) return staticDoc;
+    throw new HttpError(400, "Invalid documentation URL.");
 }
 
 export function docsRoutes(context: RequestHandlerContext): PostRoutes {

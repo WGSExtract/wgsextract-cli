@@ -2636,23 +2636,31 @@ test("#1596: desktop evidence opens only a known command on the published certif
   assert.deepEqual(launched, ["https://wgse.bio/wgsextract-cli/certification.html#command-qc-fastqc"]);
 });
 
-test("#2652: static documentation, Learn, installation, repository, and calculator links open without allowlist or CLI network-mode blocking", async (t) => {
+test("#2652: exact shipped documentation, Learn, installation, repository, and calculator links open without CLI network-mode blocking while rejecting unknown destinations", async (t) => {
   const opened = [];
   const { baseURL } = await withTestServer(t, { openBrowser: async (url) => { opened.push(url.href); } }, { fresh: true });
   const route = "/api/docs/open";
   const staticUrls = [
     "https://wgse.bio/wgsextract-cli/docs/error-codes.html#fastq_input_missing",
+    "https://wgse.bio/wgsextract-cli/docs/variant-confidence.html#inspect-the-reads",
     "https://h600.org/wiki/HomePage",
     "https://wgsextract.github.io/wgsextract-cli/installation.html",
     "https://github.com/WGSExtract/wgsextract-cli",
-    "https://github.com/WGSExtract/wgsextract-cli/issues",
     "https://hirisplex.erasmusmc.nl/",
-    "https://example.org/docs/guide",
+    "https://www.yfull.com/faq/",
   ];
   // Missing token is still rejected (401).
   assert.equal((await apiFetch(baseURL, route, { body: { url: staticUrls[0] }, headers: { "x-gfc-token": "" } })).status, 401);
-  // Non-HTTPS, credentials-in-URL, and loopback hosts are still rejected (400).
+  // Unknown hosts, unshipped paths, added query parameters, unpermitted fragments, and malformed URLs are rejected (400) without calling the opener.
   for (const invalid of [
+    "https://example.org/docs/guide",
+    "https://github.com/WGSExtract/wgsextract-cli/issues",
+    "https://github.com/WGSExtract/wgsextract-cli?sample=private",
+    "https://github.com/WGSExtract/wgsextract-cli#unexpected",
+    "https://h600.org/wiki/HomePage?leak=1",
+    "https://wgse.bio/wgsextract-cli/docs/error-codes.html?x=1#fastq_input_missing",
+    "https://wgse.bio/wgsextract-cli/docs/error-codes.html#BAD_FRAGMENT",
+    "https://wgse.bio/wgsextract-cli/app/docs/privacy.html?foo=bar",
     "http://example.org/",
     "javascript:alert(1)",
     "file:///etc/passwd",
@@ -2667,31 +2675,44 @@ test("#2652: static documentation, Learn, installation, repository, and calculat
   }
   assert.deepEqual(opened, []);
 
-  // Even before network consent and with CLI network mode off, explicit user clicks on static docs/repo links succeed.
+  // Even before network consent and with CLI network mode off, explicit user clicks on exact shipped static links succeed.
   assert.equal((await apiFetch(baseURL, "/api/network-settings", { body: { consent: "deferred", mode: "off" } })).status, 200);
   for (const url of staticUrls) {
     assert.equal((await apiFetch(baseURL, route, { body: { url } })).status, 200);
+    const linkResp = await apiFetch(baseURL, "/api/next/docs/link", { body: { url } });
+    assert.equal(linkResp.status, 200);
+    assert.deepEqual(await linkResp.json(), { href: url });
   }
   assert.deepEqual(opened, staticUrls);
 });
 
-test("#2171: lineage YFull and HRAS links open only after consent and reject tampered URLs", async (t) => {
+test("#2171: lineage YFull, HRAS, and FamilyTreeDNA Discover links open only after consent and respect Network mode", async (t) => {
   const opened = [];
   const { baseURL } = await withTestServer(t, { openBrowser: async (url) => { opened.push(url.href); } }, { fresh: true });
+  const ftdnaPaternal = "https://discover.familytreedna.com/y-dna/J-ZS241/tree";
+  const ftdnaMaternal = "https://discover.familytreedna.com/mtdna/H1a%2B152/tree";
   const validUrls = [
     "https://www.yfull.com/tree/J-ZS241/",
     "https://hras.yseq.net/?dna_type=y&hg=J-ZS241",
+    ftdnaPaternal,
     "https://www.yfull.com/mtree/H1a%2B152/",
     "https://hras.yseq.net/?dna_type=mt&hg=H1a%2B152",
+    ftdnaMaternal,
   ];
-  assert.equal((await apiFetch(baseURL, "/api/docs/open", { body: { url: validUrls[0] } })).status, 403);
-  assert.equal((await apiFetch(baseURL, "/api/next/docs/link", { body: { url: validUrls[1] } })).status, 403);
+  for (const url of [validUrls[0], validUrls[1], ftdnaPaternal, ftdnaMaternal]) {
+    assert.equal((await apiFetch(baseURL, "/api/docs/open", { body: { url } })).status, 403);
+    assert.equal((await apiFetch(baseURL, "/api/next/docs/link", { body: { url } })).status, 403);
+  }
+  assert.deepEqual(opened, []);
   assert.equal((await apiFetch(baseURL, "/api/network-settings", { body: { consent: "accepted" } })).status, 200);
   for (const invalid of [
     "https://www.yfull.com/tree/J-ZS241/?sample=private",
     "https://hras.yseq.net/?dna_type=y&hg=J-ZS241&sample=private",
     "https://hras.yseq.net/?dna_type=y&hg=NA",
     "https://hras.yseq.net/?dna_type=other&hg=J-ZS241",
+    "https://discover.familytreedna.com/y-dna/J-ZS241/tree?sample=private",
+    "https://discover.familytreedna.com/mtdna/NA/tree",
+    "https://discover.familytreedna.com/other/J-ZS241/tree",
   ]) {
     assert.equal((await apiFetch(baseURL, "/api/docs/open", { body: { url: invalid } })).status, 400);
     assert.equal((await apiFetch(baseURL, "/api/next/docs/link", { body: { url: invalid } })).status, 400);
@@ -2705,8 +2726,10 @@ test("#2171: lineage YFull and HRAS links open only after consent and reject tam
   }
   assert.deepEqual(opened, validUrls);
   assert.equal((await apiFetch(baseURL, "/api/network-settings", { body: { mode: "off" } })).status, 200);
-  assert.equal((await apiFetch(baseURL, "/api/docs/open", { body: { url: validUrls[0] } })).status, 403);
-  assert.equal((await apiFetch(baseURL, "/api/next/docs/link", { body: { url: validUrls[1] } })).status, 403);
+  for (const url of [validUrls[0], validUrls[1], ftdnaPaternal, ftdnaMaternal]) {
+    assert.equal((await apiFetch(baseURL, "/api/docs/open", { body: { url } })).status, 403);
+    assert.equal((await apiFetch(baseURL, "/api/next/docs/link", { body: { url } })).status, 403);
+  }
   assert.deepEqual(opened, validUrls);
 });
 

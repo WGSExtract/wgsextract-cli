@@ -1,6 +1,8 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { safePublicHttpsUrl } from "../../../../app/shared/learn-doc-links.ts";
+  import { diagnosticDocUrl } from "../../../../app/shared/docs-links.ts";
+  import { learnDocUrl } from "../../../../app/shared/learn-doc-links.ts";
+  import { lineageLinkUrl } from "../../../../app/shared/lineage-links.ts";
   import { desktopLocation } from "../../desktop-location.ts";
   import { desktopToken } from "../../settings/api.ts";
   import { text } from "./text.ts";
@@ -25,27 +27,33 @@
   } = $props();
   const descriptionId = $props.id();
   const { remote } = desktopLocation();
-  const safeHref = $derived(safePublicHttpsUrl(href)?.href);
   let failure = $state<"blocked" | "open" | "preview" | undefined>();
   let pending = $state(false);
 
-  async function openDesktopLink(event: MouseEvent) {
-    if (!safeHref) {
-      event.preventDefault();
+  function validatedUrl(): URL | undefined {
+    if (sampleDerived) return lineageLinkUrl(href);
+    return diagnosticDocUrl(href) ?? learnDocUrl(href);
+  }
+
+  async function open(event: MouseEvent) {
+    if (!event.isTrusted || pending) return;
+    const target = validatedUrl();
+    if (!target) {
       failure = "open";
       return;
     }
     const token = desktopToken();
     const isRemote = remote();
-    // Static docs/repo links in browser preview or remote sessions open natively via the <a> tag.
-    if (!sampleDerived && (!token || isRemote)) return;
-    event.preventDefault();
-    if (!event.isTrusted || pending) return;
+    failure = undefined;
+    // Static docs/repo links in browser preview or remote sessions open synchronously on trusted activation.
+    if (!sampleDerived && (!token || isRemote)) {
+      window.open(target.href, "_blank", "noopener,noreferrer");
+      return;
+    }
     if (sampleDerived && !token && !isRemote) {
       failure = "preview";
       return;
     }
-    failure = undefined;
     pending = true;
     const tab = isRemote ? window.open("about:blank", "_blank") : null;
     if (isRemote && !tab) {
@@ -62,14 +70,14 @@
           "content-type": "application/json",
           ...(token ? { "x-gfc-token": token } : {}),
         },
-        body: JSON.stringify({ url: safeHref }),
+        body: JSON.stringify({ url: target.href }),
       });
       if (!response.ok) {
         tab?.close();
         failure = response.status === 403 ? "blocked" : "open";
       } else if (tab) {
-        const target = (await response.json()) as { href: string };
-        tab.location.replace(target.href);
+        const resolved = (await response.json()) as { href: string };
+        tab.location.replace(resolved.href);
       }
     } catch {
       tab?.close();
@@ -80,35 +88,18 @@
   }
 </script>
 
-{#if sampleDerived}
-  <button
-    class={button ? "ui-button" : "v2-link learn-external"}
-    data-kind={button ? "quiet" : undefined}
-    data-size={button ? "small" : undefined}
-    type="button"
-    {title}
-    aria-describedby={description ? descriptionId : undefined}
-    aria-busy={pending}
-    onclick={openDesktopLink}
-  >
-    {@render children()}
-  </button>
-{:else}
-  <a
-    class={button ? "ui-button" : "v2-link learn-external"}
-    data-kind={button ? "quiet" : undefined}
-    data-size={button ? "small" : undefined}
-    href={safeHref}
-    target="_blank"
-    rel="noopener noreferrer"
-    {title}
-    aria-describedby={description ? descriptionId : undefined}
-    aria-busy={pending}
-    onclick={openDesktopLink}
-  >
-    {@render children()}
-  </a>
-{/if}{#if description}<span id={descriptionId} class="visually-hidden">{description}</span>{/if}{#if failure}
+<button
+  class={button ? "ui-button" : "v2-link learn-external"}
+  data-kind={button ? "quiet" : undefined}
+  data-size={button ? "small" : undefined}
+  type="button"
+  {title}
+  aria-describedby={description ? descriptionId : undefined}
+  aria-busy={pending}
+  onclick={open}
+>
+  {@render children()}
+</button>{#if description}<span id={descriptionId} class="visually-hidden">{description}</span>{/if}{#if failure}
   <small class="learn-link-error" role="status">
     {#if failure === "blocked"}
       {text.linkBlocked} <a class="v2-link" href="/next/settings" onclick={onOpenSettings}>{text.openSettings}</a>

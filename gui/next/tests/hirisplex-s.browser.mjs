@@ -131,7 +131,7 @@ test(
       globalThis.__GFC_API_TOKEN__ = "fixture-loopback-token";
     });
     const opened = page.waitForResponse(`${url}/api/docs/open`);
-    await page.getByRole("link", { name: "Open Erasmus MC calculator" }).click();
+    await page.getByRole("button", { name: "Open Erasmus MC calculator" }).click();
     await opened;
     assert.deepEqual(external, [{ url: "https://hirisplex.erasmusmc.nl/" }]);
     assert.deepEqual(outbound, []);

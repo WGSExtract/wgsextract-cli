@@ -900,9 +900,11 @@ test("installation help asks the desktop again before opening a public URL", { t
   });
   await page.goto(`${url}/next/programs`);
   await page.getByRole("heading", { name: "Installed programs", exact: true }).waitFor();
-  const helpLink = page.getByRole("link", { name: "Program installation instructions" });
-  assert.equal(await helpLink.getAttribute("href"), "https://wgsextract.github.io/wgsextract-cli/installation.html");
-  await helpLink.click();
+  const helpButton = page.getByRole("button", { name: "Program installation instructions" });
+  assert.equal(await helpButton.getAttribute("href"), null);
+  await helpButton.evaluate((element) => element.click());
+  assert.deepEqual(opened, []);
+  await helpButton.click();
   assert.deepEqual(opened, [{ url: "https://wgsextract.github.io/wgsextract-cli/installation.html" }]);
 });
 

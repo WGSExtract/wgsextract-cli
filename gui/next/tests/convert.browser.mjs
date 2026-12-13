@@ -767,7 +767,7 @@ test(
   { timeout: 45_000 },
   async (t) => {
     const disabled = await conversionFollowUps(t, { allowed: false });
-    await disabled.page.getByText(/Allow confirmed removals/).waitFor();
+    await disabled.page.getByText(/Moving the original is not available in this session\./).waitFor();
     assert.equal(await disabled.moveButton.count(), 0);
     const race = await conversionFollowUps(t);
     race.setRefusal("busy");
@@ -776,7 +776,7 @@ test(
     assert.equal(await race.moveButton.count(), 1);
     race.setRefusal("destructive");
     await race.confirm();
-    await race.page.getByText(/Allow confirmed removals/).waitFor();
+    await race.page.getByText(/Moving the original is not available in this session\./).waitFor();
     assert.equal(await race.moveButton.count(), 0);
   }
 );

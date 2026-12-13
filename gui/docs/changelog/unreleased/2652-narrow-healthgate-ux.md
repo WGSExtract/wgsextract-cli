@@ -11,6 +11,7 @@
   and remote sessions remain read-only.
 - Always display already-saved Y-DNA haplogroup results alongside sample-sex
   context instead of hiding them when inferred sample sex does not match.
-- Allowed static documentation and repository links to open directly on user
-  click without being blocked by the offline network mode or a fixed URL
-  allowlist, while keeping consent checks for sample-derived lineage links.
+- Allowed shipped static documentation and repository links to open directly on
+  trusted user click without being blocked by the offline network mode, while
+  keeping exact URL validation and consent checks for sample-derived lineage
+  links.

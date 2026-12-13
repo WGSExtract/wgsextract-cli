@@ -33,7 +33,7 @@ from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.workspace_activity import WorkspaceLease, hold_workspace
 
 from . import job_paths
-from .conversion_jobs import ConversionJobs
+from .conversion_jobs import ConversionJobs, require_conversion_source_unprotected
 from .disk_reservations import ReservationLedger, estimate_job_disk
 from .job_admission import job_admission
 from .job_history import (
@@ -477,6 +477,13 @@ class JobManager:
             self._submitting.add(job.id)
         try:
             self._conversions.prepare(job, self._get)
+            if job.op == REMOVE and job.conversion_evidence is not None:
+                require_conversion_source_unprotected(
+                    job.conversion_evidence,
+                    registry_path=self.directory.parent / "library.json",
+                    allowed=self._effective_allowed(),
+                    catalog_root=self.catalog_root,
+                )
             workspace.cleanup.enter_context(
                 job_admission(exclusive=job.op in (REMOVE, REFERENCE_REMOVAL))
             )

@@ -108,11 +108,13 @@ test("#2204/#2652: About dialog shows local app, bundle and CLI versions, copies
   await dialog.getByRole("button", { name: "Copy versions" }).click();
   await dialog.getByRole("alert").filter({ hasText: "Could not copy versions." }).waitFor();
 
-  // Clicking the static repository link in desktop mode calls /api/docs/open directly without CLI network blocking.
-  const repoLink = dialog.getByRole("link", { name: repoURL });
-  assert.equal(await repoLink.getAttribute("href"), repoURL);
-  assert.equal(await repoLink.getAttribute("target"), "_blank");
-  await repoLink.click();
+  // Static repository button renders without an eager external href, ignores synthetic clicks,
+  // and calls /api/docs/open on a trusted user click without CLI network blocking.
+  const repoButton = dialog.getByRole("button", { name: repoURL });
+  assert.equal(await repoButton.getAttribute("href"), null);
+  await repoButton.evaluate((element) => element.click());
+  assert.deepEqual(openedLinks, [], "Synthetic click must not open external links");
+  await repoButton.click();
   assert.deepEqual(openedLinks, [{ url: repoURL }]);
   assert.equal(
     await dialog
