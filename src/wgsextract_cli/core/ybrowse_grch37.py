@@ -24,6 +24,11 @@ from wgsextract_cli.core.liftover_chains import (
     GRCH38_TO_GRCH37_CHAIN,
     MISSING_CHAIN_HINT,
 )
+from wgsextract_cli.core.online_only import (
+    indexed_fasta_read,
+    local_reads_only,
+    reference_read,
+)
 from wgsextract_cli.core.paths import append_suffix
 from wgsextract_cli.core.ref_library.assets import (
     read_fai_lengths,
@@ -169,8 +174,9 @@ def _fasta_candidates(library: Path) -> Iterator[Path]:
 def guarded_fasta_paths(library: Path, fasta: Path | None) -> Iterator[Path]:
     if fasta is not None:
         yield from fasta_paths(fasta)
-        if is_grch37(fasta):
-            return
+        with local_reads_only():
+            if is_grch37(fasta):
+                return
     for directory in dict.fromkeys((library, Path(reference_genomes_dir(library)))):
         yield directory
         for candidate in reference_fasta_candidates(directory):
@@ -209,7 +215,8 @@ def grch37_fasta(library: Path, fasta: Path | None) -> Path:
 
 def _y_sequence(fasta: Path, contig: str, work: Path) -> str:
     extracted = work / "Y.fa"
-    run_command(["samtools", "faidx", "-o", str(extracted), str(fasta), contig])
+    with indexed_fasta_read(fasta):
+        run_command(["samtools", "faidx", "-o", str(extracted), str(fasta), contig])
     with extracted.open(encoding="ascii") as stream:
         stream.readline()
         sequence = "".join(line.strip() for line in stream).upper()
@@ -233,7 +240,7 @@ def _lift(sites38: Path, lifter: YLiftOver, sequence: str, out: TextIO) -> Count
     GRCh38 position as INFO/SRC38 and its reference check as INFO/LIFT, so a
     position another GRCh38 site lands on is dropped whatever its check."""
     counts: Counter[str] = Counter()
-    with gzip.open(sites38, "rt", encoding="utf-8") as source:
+    with reference_read(sites38), gzip.open(sites38, "rt", encoding="utf-8") as source:
         for line in source:
             if line.startswith("#"):
                 continue
@@ -342,7 +349,8 @@ def derive(
     contig = _y_contig(fasta)
     if contig is None:
         raise WGSExtractError(f"{fasta} is not an indexed GRCh37 FASTA.")
-    lifter = YLiftOver(chain, (GRCH38_Y_LENGTH, Y_LENGTH))
+    with reference_read(chain):
+        lifter = YLiftOver(chain, (GRCH38_Y_LENGTH, Y_LENGTH))
     root = library / "ybrowse" / "hg19"
     require_allowed_paths((root, root / "current.json"))
     root.mkdir(parents=True, exist_ok=True)
@@ -422,7 +430,7 @@ def derive(
         return publish(root, stage, resource, version, keep=_valid)
 
 
-def _validate(directory: Path, *, guard_reads: bool = False) -> dict[str, object]:
+def _validate(directory: Path, *, guard_reads: bool = True) -> dict[str, object]:
     manifest = read_snapshot_manifest(directory, guard_reads=guard_reads)
     counts = manifest["counts"]
     if (
@@ -458,7 +466,7 @@ def _valid(directory: Path) -> bool:
 
 
 def installed_grch37(
-    library: Path, *, guard_reads: bool = False
+    library: Path, *, guard_reads: bool = True
 ) -> tuple[Path, dict[str, object]]:
     """The derived GRCh37 resource, verified and still matching the installed
     GRCh38 snapshot it was lifted from."""

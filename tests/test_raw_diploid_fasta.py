@@ -994,3 +994,145 @@ def test_2618_cached_gvcf_checks_sex_and_delly_runtime_errors_propagate(
         lambda *a, **kw: ("Male", None, "Male"),
     )
     assert dfasta_cmd._cached_gvcf_valid(gvcf, params, str(ref), str(tmp_path)) is False
+
+
+def test_2643_vectorized_gvcf_conversion_and_tally_edge_equivalence() -> None:
+    """#2643: vectorized chunk boundaries, tally stats, and FASTA wrapping match reference semantics."""
+    import io
+
+    from wgsextract_cli.core.raw import _io as raw_io
+    from wgsextract_cli.core.raw import fasta_to_gvcf, gvcf_to_fasta
+    from wgsextract_cli.core.raw._io import InsertionContig
+
+    # Exercise hom-ref runs, N-runs, IUPAC hets, hom-alt, ref-N, right-anchored
+    # and reused-anchor deletions, and insertions right across a real 4 MiB chunk boundary.
+    boundary = 4_194_304
+    tail_ref = "ACGTACGTACNNNACGTACGTACGTACGTA"
+    tail_cons = "ACGTa-GTACNNNR--CGTACGT-C-CGTA"
+    ref_seq = ("ACGT" * ((boundary // 4) + 2)) + tail_ref
+    cons_chars = list(ref_seq)
+    cons_chars[100:250] = ["N"] * 150
+    # Deletion anchored at boundary - 1 crossing directly into chunk 1 at boundary.
+    cons_chars[boundary] = "-"
+    tail_offset = boundary + 8
+    cons_chars[tail_offset : tail_offset + len(tail_cons)] = list(tail_cons)
+    cons_seq = "".join(cons_chars)
+    ins_pos1 = tail_offset + 5
+    insertions = {("chr1", ins_pos1): InsertionContig(seq="GG")}
+
+    buf_io = io.StringIO()
+    st = fasta_to_gvcf.FastaToGvcfStats()
+    fasta_to_gvcf._emit_contig_gvcf(
+        "chr1",
+        ref_seq,
+        cons_seq,
+        region_start1=1,
+        insertions=insertions,
+        consumed=set(),
+        haploid=False,
+        emit_nocall_blocks=True,
+        out_stream=buf_io,
+        stats=st,
+    )
+    lines = buf_io.getvalue().splitlines()
+    # First ref block runs 1..100, nocall block 101..250, ref block 251..(boundary-1),
+    # and boundary deletion anchored at 1-based position `boundary` (0-based `boundary - 1`).
+    assert lines[0] == "chr1\t1\t.\tA\t<NON_REF>\t.\tPASS\tEND=100\tGT\t0/0"
+    assert lines[1] == "chr1\t101\t.\tA\t<NON_REF>\t.\t.\tEND=250\tGT\t./."
+    assert (
+        lines[2] == f"chr1\t251\t.\tG\t<NON_REF>\t.\tPASS\tEND={boundary - 1}\tGT\t0/0"
+    )
+    assert lines[3] == f"chr1\t{boundary}\t.\tTA\tT,<NON_REF>\t.\tPASS\t.\tGT\t1/1"
+    assert st.insertions_consumed == 1
+    assert st.nocall_blocks_written == 2
+    assert st.deletion_records >= 4
+
+    # Verify _tally_contig_stats across a real 4 MiB boundary (sanitized, unsanitized, empty).
+    raw_ref_tail = b"ACGTACGTNRacgt"
+    cons_tail = b"AaCTRY-BNAaCGT"
+    raw_ref = (b"ACGT" * (boundary // 4)) + raw_ref_tail
+    cons_buf = bytearray(raw_ref)
+    cons_buf[50:120] = b"N" * 70
+    cons_buf[boundary - 2] = ord("R")
+    cons_buf[boundary:] = cons_tail
+    for sanitized in (True, False):
+        ref_in = (
+            gvcf_to_fasta._sanitize_ref_for_consensus(raw_ref) if sanitized else raw_ref
+        )
+        st_vec = gvcf_to_fasta.GvcfToFastaStats()
+        gvcf_to_fasta._tally_contig_stats(
+            cons_buf, ref_in, 2, st_vec, ref_sanitized=sanitized
+        )
+        # Check exact tallies against known edits:
+        # 70 N's in prefix + 1 N in cons_tail = 71 unread
+        # 1 R at boundary-2 + 2 het SNVs (R, Y) in cons_tail = 3 het SNVs
+        # 1 '-' hom del, 1 'B' het del in cons_tail
+        assert st_vec.unread_bases == 71
+        assert st_vec.called_hom_del_bases == 1
+        assert st_vec.called_het_del_bases == 1
+        assert st_vec.called_het_snvs == 3
+        exp_tail_hom_alt = sum(
+            1
+            for c, r in zip(cons_tail.upper(), ref_in[boundary:], strict=True)
+            if c != r and c in b"ACGT"
+        )
+        assert st_vec.called_hom_alt_snvs == exp_tail_hom_alt
+        assert st_vec.called_ref_bases == (
+            len(cons_buf) - 71 - 1 - 1 - 3 - exp_tail_hom_alt
+        )
+        assert st_vec.insertion_contigs == 2
+
+    empty_st = gvcf_to_fasta.GvcfToFastaStats()
+    gvcf_to_fasta._tally_contig_stats(bytearray(), b"", 0, empty_st, ref_sanitized=True)
+    assert empty_st.total_ref_bases == 0 and empty_st.contigs_written == 1
+
+    # Verify vectorized write_wrapped_sequence matches exact 80-col wrapping on small and >1600 bp inputs.
+    for seq_len in (0, 1, 80, 81, 1600, 1601, 2000):
+        payload = bytearray((b"ACGT" * ((seq_len // 4) + 1))[:seq_len])
+        out_io = io.StringIO()
+        raw_io.write_wrapped_sequence(out_io, payload)
+        expected = "".join(
+            payload[off : off + 80].decode("ascii") + "\n"
+            for off in range(0, seq_len, 80)
+        )
+        assert out_io.getvalue() == expected
+
+
+def test_write_wrapped_sequence_non_ascii_preflight_and_str_fallback() -> None:
+    """Invalid non-ASCII byte buffers must fail before writing any FASTA lines."""
+    import io
+
+    from wgsextract_cli.core.raw import _io as raw_io
+
+    invalid_payloads: list[bytes | bytearray | memoryview] = [
+        b"A" * 1600 + b"\xff",
+        bytearray(b"A" * 1600 + b"\xff"),
+        memoryview(b"A" * 1600 + b"\xff"),
+        b"A" * 10 + b"\xff",
+        memoryview(b"A" * 10 + b"\xff"),
+    ]
+    for bad in invalid_payloads:
+        stream = io.StringIO()
+        with pytest.raises(UnicodeDecodeError):
+            raw_io.write_wrapped_sequence(stream, bad)
+        assert stream.getvalue() == ""
+
+    # Valid memoryview inputs (both below and above the 1600-byte vectorization threshold).
+    for seq_len in (20, 1620):
+        raw_bytes = (b"ACGT" * ((seq_len // 4) + 1))[:seq_len]
+        stream = io.StringIO()
+        raw_io.write_wrapped_sequence(stream, memoryview(raw_bytes))
+        expected = "".join(
+            raw_bytes[off : off + 80].decode("ascii") + "\n"
+            for off in range(0, seq_len, 80)
+        )
+        assert stream.getvalue() == expected
+
+    # Non-ASCII str inputs wrap by character for both short and long payloads.
+    for text in ("A" * 79 + "é" + "C" * 5, "A" * 1600 + "é" + "C" * 5):
+        stream = io.StringIO()
+        raw_io.write_wrapped_sequence(stream, text)
+        expected = "".join(
+            text[off : off + 80] + "\n" for off in range(0, len(text), 80)
+        )
+        assert stream.getvalue() == expected

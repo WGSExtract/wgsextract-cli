@@ -132,10 +132,20 @@ func (s *Server) receiptFor(jobID string, output jobFileRecord, kind string) str
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
-func (s *Server) logTicket(jobID, upstreamToken string) string {
+func (s *Server) logTicket(jobID, scope string) string {
 	mac := hmac.New(sha256.New, []byte(s.cfg.APIToken))
-	mac.Write([]byte("next-job-log:" + jobID + ":" + upstreamToken))
+	mac.Write([]byte("next-job-log:" + jobID + ":" + scope))
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+func (s *Server) logTicketScope(ws workspaceSnapshot) string {
+	if ws.upstreamToken != "" {
+		return ws.upstreamToken
+	}
+	if ws.nativeJobs != nil {
+		return fmt.Sprintf("native:%d", ws.generation)
+	}
+	return ""
 }
 
 func checkJobFileRecord(output jobFileRecord, roots []string, requireIdentity bool) checkedFileResult {
@@ -256,11 +266,20 @@ func (s *Server) handleNextJobs(w http.ResponseWriter, r *http.Request, info req
 			return
 		}
 		ws := s.snapshotWorkspace()
+		jobID, providedTicket := fullLogMatch[1], fullLogMatch[2]
+		if ws.nativeJobs != nil {
+			expectedTicket := s.logTicket(jobID, s.logTicketScope(ws))
+			if !auth.ValidAPIToken(providedTicket, expectedTicket) {
+				writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "Not found.", Code: "not_found"}, false)
+				return
+			}
+			s.streamNativeFullLogDownload(w, ws.nativeJobs, jobID)
+			return
+		}
 		if ws.upstream == nil || ws.upstreamToken == "" {
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Job server unavailable.", Code: "upstream_unavailable"}, false)
 			return
 		}
-		jobID, providedTicket := fullLogMatch[1], fullLogMatch[2]
 		expectedTicket := s.logTicket(jobID, ws.upstreamToken)
 		if !auth.ValidAPIToken(providedTicket, expectedTicket) {
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "Not found.", Code: "not_found"}, false)
@@ -311,7 +330,12 @@ func (s *Server) handleNextJobs(w http.ResponseWriter, r *http.Request, info req
 		return
 	}
 
-	// 2. Job list, single job, DELETE job, events, log, coverage, report, variants
+	// 2. Native Go job manager & SSE hub routes (when configured).
+	if s.handleNativeNextJobs(w, r, info) {
+		return
+	}
+
+	// 3. Job list, single job, DELETE job, events, log, coverage, report, variants
 	if pathname == "/api/next/jobs" {
 		if method != http.MethodGet {
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "Not found.", Code: "not_found"}, false)

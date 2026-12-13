@@ -174,9 +174,17 @@ test("HIrisPlex-S retries the original submission only after unknown_job", { tim
     if (lookups.length === 2) return route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } });
     return route.fulfill({ json: { id, op, status: "running" } });
   });
-  await page.route(`${url}/v1/jobs/*/events`, (route) =>
-    route.fulfill({ contentType: "text/event-stream", body: 'event: status\ndata: {"status":"running"}\n\n' })
-  );
+  let releaseEvents;
+  const holdEvents = new Promise((resolve) => {
+    releaseEvents = resolve;
+  });
+  t.after(() => releaseEvents());
+  await page.route(`${url}/v1/jobs/*/events`, async (route) => {
+    await holdEvents;
+    await route
+      .fulfill({ contentType: "text/event-stream", body: 'event: status\ndata: {"status":"running"}\n\n' })
+      .catch(() => {});
+  });
 
   await page.goto(`${url}/next/task/hirisplex-s`);
   const input = page.getByRole("textbox", { name: "Input file", exact: true });

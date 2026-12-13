@@ -10,6 +10,7 @@ import type { RequestHandlerContext } from "./context.js";
 import { guardedRerun, jobRerunRoute } from "./job-rerun.js";
 import { artifactRoute, browsePicker, savedArtifact } from "./tool-bridge.js";
 import { withCurrentWorkspace } from "./workspace.js";
+import { onWorkspaceMoveStart } from "../workspace-activity.js";
 
 const operation = /^\/v1\/ops\/[a-z0-9-]+(?:\/[a-z0-9-]+)*$/;
 const job = /^\/v1\/jobs\/[A-Za-z0-9-]+$/;
@@ -110,7 +111,14 @@ export async function serveJobServerBridge(
     const jobServer = context.jobServer;
     if (!jobServer || context.setupContextChanging) throw unavailable();
     const controller = new AbortController();
+    const moveController = new AbortController();
     const disconnect = () => controller.abort();
+    let unsubscribeWorkspaceMove: (() => void) | undefined;
+    let activeEventStream: OpenedForward | undefined;
+    const closeForWorkspaceMove = () => {
+        activeEventStream?.upstream.destroy();
+        moveController.abort();
+    };
     response.once("close", disconnect);
     if (response.destroyed) disconnect();
     try {
@@ -123,9 +131,10 @@ export async function serveJobServerBridge(
             body = JSON.stringify(offlineParameters(url.pathname, parameters));
         }
         if (controller.signal.aborted) return;
-        await withCurrentWorkspace(context, () => {
+        const isEventStream = method === "GET" && eventStream.test(url.pathname);
+        const openedEventStream = await withCurrentWorkspace<OpenedForward | undefined>(context, () => {
             const gated = usesJobAdmissionGate(method, url.pathname);
-            const run = async () => {
+            const run = async (): Promise<OpenedForward | undefined> => {
                 if (context.jobServer !== jobServer || context.setupContextChanging) throw unavailable();
                 const address = rerun ? jobServer.activeAddress() : await jobServer.address().catch(() => undefined);
                 if (controller.signal.aborted) return;
@@ -144,7 +153,7 @@ export async function serveJobServerBridge(
                         });
                     });
                 } else if (picker) {
-                    return json(response, await browsePicker(address, url.searchParams, signal));
+                    json(response, await browsePicker(address, url.searchParams, signal));
                 } else if (artifact) {
                     const target = await savedArtifact(address, url, signal);
                     await forward(request, response, method, url, target, address, undefined, signal, {
@@ -152,6 +161,19 @@ export async function serveJobServerBridge(
                     });
                 } else if (photoRead) {
                     await forwardPersonPhoto(request, response, method, `${url.pathname}${url.search}`, address, signal);
+                } else if (isEventStream) {
+                    // Validate workspace currency and open the upstream stream inside the workspace lease,
+                    // registering the move-start listener before releasing the lease so a concurrent
+                    // workspace move cannot slip between lease release and stream setup.
+                    const opened = await openForward(request, method, url, `${url.pathname}${url.search}`, address, undefined, signal, {
+                        clientSignal: controller.signal,
+                        upstreamSignal: signal,
+                    });
+                    if (opened) {
+                        activeEventStream = opened;
+                        unsubscribeWorkspaceMove = onWorkspaceMoveStart(closeForWorkspaceMove);
+                    }
+                    return opened;
                 } else {
                     const search = url.pathname === "/v1/estimate"
                         ? `?check_dependencies=1${url.searchParams.get("caller_checks") === "1" ? "&caller_checks=1" : ""}`
@@ -162,12 +184,17 @@ export async function serveJobServerBridge(
                         binaryUpload: photoUpload,
                     });
                 }
+                return undefined;
             };
             return gated
                 ? withJobSubmission(jobServer, run, { signal: controller.signal })
                 : run();
         }, request);
+        if (openedEventStream) {
+            await sendOpenedEventStream(openedEventStream, response, moveController.signal);
+        }
     } finally {
+        unsubscribeWorkspaceMove?.();
         response.removeListener("close", disconnect);
     }
 }
@@ -280,11 +307,20 @@ export async function forwardPersonPhoto(
     await sendOpenedPersonPhoto(photo, response, signal);
 }
 
-async function forward(
-    request: IncomingMessage, response: ServerResponse, method: string, url: URL, target: string,
+export interface OpenedForward {
+    upstream: IncomingMessage;
+    status: number;
+    contentType: string;
+    signal: AbortSignal;
+    clientSignal: AbortSignal;
+    takeEarlyError?: () => { occurred: boolean; error: unknown };
+}
+
+async function openForward(
+    request: IncomingMessage, method: string, url: URL, target: string,
     address: JobServerAddress, body: string | Buffer | undefined, signal: AbortSignal,
     delivery: { clientSignal: AbortSignal; upstreamSignal: AbortSignal | undefined; binaryUpload?: boolean },
-) {
+): Promise<OpenedForward | undefined> {
     const headers: Record<string, string> = {};
     const { clientSignal, upstreamSignal, binaryUpload = false } = delivery;
     if (binaryUpload) {
@@ -310,10 +346,10 @@ async function forward(
             if (clientSignal.aborted) return undefined;
             throw unavailable(502);
         });
-    if (!upstream) return;
+    if (!upstream) return undefined;
     if (clientSignal.aborted) {
         upstream.destroy();
-        return;
+        return undefined;
     }
     if (signal.aborted) {
         upstream.destroy();
@@ -325,14 +361,239 @@ async function forward(
         upstream.destroy();
         throw unavailable(502);
     }
-    // Never pass through headers such as Set-Cookie, Location, CORS or credentials.
-    response.writeHead(status, { "content-type": contentType, "cache-control": "no-store" });
-    response.flushHeaders();
-    try {
-        await pipeline(upstream, response, { signal });
-    } finally {
-        upstream.destroy();
+    // Pause and capture errors until the caller attaches stream listeners (for
+    // example while the event-stream route releases its workspace activity lease).
+    let earlyError: unknown;
+    let hasEarlyError = false;
+    const onEarlyError = (error: unknown) => {
+        hasEarlyError = true;
+        earlyError = error;
+    };
+    upstream.pause();
+    upstream.on("error", onEarlyError);
+    const takeEarlyError = () => {
+        upstream.removeListener("error", onEarlyError);
+        return { occurred: hasEarlyError, error: earlyError };
+    };
+    return { upstream, status, contentType, signal, clientSignal, takeEarlyError };
+}
+
+export async function sendOpenedEventStream(
+    opened: OpenedForward, response: ServerResponse, moveSignal: AbortSignal,
+) {
+    const noopError = () => {};
+    if (opened.clientSignal.aborted || response.destroyed) {
+        opened.upstream.on("error", noopError);
+        opened.takeEarlyError?.();
+        opened.upstream.destroy();
+        return;
     }
+    if (moveSignal.aborted) {
+        opened.upstream.on("error", noopError);
+        opened.takeEarlyError?.();
+        opened.upstream.destroy();
+        if (!response.headersSent) {
+            response.writeHead(opened.status, { "content-type": opened.contentType, "cache-control": "no-store" });
+        }
+        if (!response.writableEnded && !response.destroyed) {
+            await new Promise<void>((resolve) => {
+                const finish = () => {
+                    response.removeListener("close", finish);
+                    response.removeListener("error", finish);
+                    resolve();
+                };
+                response.once("close", finish);
+                response.once("error", finish);
+                response.end(finish);
+            });
+        }
+        return;
+    }
+    if (opened.signal.aborted) {
+        opened.upstream.on("error", noopError);
+        opened.takeEarlyError?.();
+        opened.upstream.destroy();
+        throw unavailable(502);
+    }
+    const early = opened.takeEarlyError?.();
+    if (early?.occurred) {
+        opened.upstream.on("error", noopError);
+        opened.upstream.destroy();
+        throw early.error;
+    }
+    // Never pass through headers such as Set-Cookie, Location, CORS or credentials.
+    response.writeHead(opened.status, { "content-type": opened.contentType, "cache-control": "no-store" });
+    response.flushHeaders();
+    await new Promise<void>((resolve, reject) => {
+        let settled = false;
+        let endingGracefully = false;
+        const cleanup = () => {
+            moveSignal.removeEventListener("abort", onMove);
+            opened.clientSignal.removeEventListener("abort", onClientAbort);
+            opened.upstream.removeListener("data", onData);
+            opened.upstream.removeListener("end", onUpstreamEnd);
+            opened.upstream.removeListener("error", onUpstreamError);
+            opened.upstream.removeListener("close", onUpstreamClose);
+            response.removeListener("drain", onDrain);
+            response.removeListener("error", onResponseError);
+            response.removeListener("close", onResponseClose);
+        };
+        const finish = (error?: unknown) => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            if (!opened.upstream.destroyed) {
+                opened.upstream.on("error", noopError);
+                opened.upstream.destroy();
+            }
+            if (error) reject(error);
+            else resolve();
+        };
+        const endGracefully = () => {
+            if (settled || endingGracefully) return;
+            endingGracefully = true;
+            opened.upstream.removeListener("data", onData);
+            opened.upstream.removeListener("end", onUpstreamEnd);
+            opened.upstream.removeListener("error", onUpstreamError);
+            opened.upstream.removeListener("close", onUpstreamClose);
+            opened.upstream.on("error", noopError);
+            opened.upstream.destroy();
+            if (!response.writableEnded && !response.destroyed) {
+                response.end(() => finish());
+            } else {
+                finish();
+            }
+        };
+        const onMove = () => {
+            endGracefully();
+        };
+        const onClientAbort = () => {
+            opened.upstream.on("error", noopError);
+            opened.upstream.destroy();
+            finish();
+        };
+        const onDrain = () => {
+            if (!settled && !endingGracefully) opened.upstream.resume();
+        };
+        const onData = (chunk: Buffer | string) => {
+            if (settled || endingGracefully || response.writableEnded || response.destroyed) return;
+            if (!response.write(chunk)) {
+                opened.upstream.pause();
+                response.once("drain", onDrain);
+            }
+        };
+        const onUpstreamEnd = () => {
+            if (settled || endingGracefully) return;
+            endingGracefully = true;
+            if (!response.writableEnded && !response.destroyed) {
+                response.end(() => finish());
+            } else {
+                finish();
+            }
+        };
+        const onUpstreamError = (error: unknown) => {
+            if (moveSignal.aborted || endingGracefully) {
+                endGracefully();
+                return;
+            }
+            if (opened.clientSignal.aborted) {
+                finish();
+                return;
+            }
+            opened.upstream.on("error", noopError);
+            opened.upstream.destroy();
+            finish(error);
+        };
+        const onUpstreamClose = () => {
+            if (settled || endingGracefully) return;
+            if (moveSignal.aborted) {
+                endGracefully();
+            } else if (opened.clientSignal.aborted) {
+                finish();
+            } else if (opened.upstream.complete) {
+                onUpstreamEnd();
+            } else {
+                if (!response.writableEnded && !response.destroyed) response.destroy();
+                finish();
+            }
+        };
+        const onResponseError = (error: unknown) => {
+            opened.upstream.on("error", noopError);
+            opened.upstream.destroy();
+            finish(opened.clientSignal.aborted ? undefined : error);
+        };
+        const onResponseClose = () => {
+            if (!settled) {
+                opened.upstream.on("error", noopError);
+                opened.upstream.destroy();
+                finish();
+            }
+        };
+
+        moveSignal.addEventListener("abort", onMove, { once: true });
+        opened.clientSignal.addEventListener("abort", onClientAbort, { once: true });
+        opened.upstream.on("data", onData);
+        opened.upstream.once("end", onUpstreamEnd);
+        opened.upstream.once("error", onUpstreamError);
+        opened.upstream.once("close", onUpstreamClose);
+        response.once("error", onResponseError);
+        response.once("close", onResponseClose);
+
+        if (moveSignal.aborted) {
+            onMove();
+        } else if (opened.clientSignal.aborted || response.destroyed) {
+            onClientAbort();
+        } else if (
+            opened.upstream.readableEnded ||
+            (opened.upstream.destroyed && opened.upstream.complete && opened.upstream.readableLength === 0)
+        ) {
+            onUpstreamEnd();
+        } else if (opened.upstream.destroyed) {
+            onUpstreamClose();
+        } else {
+            opened.upstream.resume();
+        }
+    });
+}
+
+async function sendOpenedForward(opened: OpenedForward, response: ServerResponse) {
+    const noopError = () => {};
+    if (opened.clientSignal.aborted || response.destroyed) {
+        opened.upstream.on("error", noopError);
+        opened.takeEarlyError?.();
+        opened.upstream.destroy();
+        return;
+    }
+    if (opened.signal.aborted) {
+        opened.upstream.on("error", noopError);
+        opened.takeEarlyError?.();
+        opened.upstream.destroy();
+        throw unavailable(502);
+    }
+    const early = opened.takeEarlyError?.();
+    if (early?.occurred) {
+        opened.upstream.on("error", noopError);
+        opened.upstream.destroy();
+        throw early.error;
+    }
+    try {
+        // Never pass through headers such as Set-Cookie, Location, CORS or credentials.
+        response.writeHead(opened.status, { "content-type": opened.contentType, "cache-control": "no-store" });
+        response.flushHeaders();
+        await pipeline(opened.upstream, response, { signal: opened.signal });
+    } finally {
+        opened.upstream.on("error", noopError);
+        opened.upstream.destroy();
+    }
+}
+
+async function forward(
+    request: IncomingMessage, response: ServerResponse, method: string, url: URL, target: string,
+    address: JobServerAddress, body: string | Buffer | undefined, signal: AbortSignal,
+    delivery: { clientSignal: AbortSignal; upstreamSignal: AbortSignal | undefined; binaryUpload?: boolean },
+) {
+    const opened = await openForward(request, method, url, target, address, body, signal, delivery);
+    if (opened) await sendOpenedForward(opened, response);
 }
 
 function unavailable(status = 503) {

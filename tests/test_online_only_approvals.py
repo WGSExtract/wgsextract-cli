@@ -10,6 +10,7 @@ import os
 import struct
 import subprocess
 import sys
+import zipfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -19,7 +20,7 @@ import pytest
 from tests.consent_disclosure import record_consent_access
 from tests.consent_worker import read_worker_access, recorded_worker
 from tests.fake_tool_launchers import python_tool
-from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
+from tests.htslib_helpers import bgzip_index, needs_tools, sam_to_bam, write_fasta
 from tests.server_helpers import _serve
 from tests.test_online_only_files import (
     _CLOUD_REPARSE_TAG,
@@ -29,9 +30,40 @@ from tests.test_online_only_files import (
 )
 from tests.test_online_only_files_jobs import _write_bam_with_m5
 from tests.test_online_only_files_remaining import _write_download_manifest
+from tests.test_y_private import (
+    NOVEL as _YPRIVATE_NOVEL,
+)
+from tests.test_y_private import (
+    YBROWSE_KNOWN as _YPRIVATE_KNOWN,
+)
+from tests.test_y_private import (
+    YFULL_KNOWN as _YPRIVATE_YFULL_KNOWN,
+)
+from tests.test_y_private import _install_yfull
+from tests.test_ybrowse import mini_snapshot, y_reference
+from tests.test_ybrowse_grch37 import CHAIN as _GRCH37_CHAIN
+from tests.test_ybrowse_grch37 import ROWS as _GRCH37_ROWS
+from tests.test_ybrowse_grch37 import grch37_y
 from wgsextract_cli import api
-from wgsextract_cli.api import QcVcfParams
+from wgsextract_cli.api import (
+    AncestryRelateParams,
+    CallYParams,
+    HealthAcmgParams,
+    QcVcfParams,
+    RefAcmgDataParams,
+    RefSomalierParams,
+    RefStatusParams,
+    RefYbrowseParams,
+    YPrivateParams,
+)
+from wgsextract_cli.cli.online_only import check_reference_inputs
+from wgsextract_cli.commands._lineage.yprivate import run_y_private
+from wgsextract_cli.commands.ancestry import relate as ancestry_relate
+from wgsextract_cli.commands.health import _acmg_region_note
+from wgsextract_cli.commands.health import acmg as health_acmg
 from wgsextract_cli.core import (
+    acmg_data,
+    acmg_manifest,
     ancestry_reference,
     execution_context,
     gene_map,
@@ -39,7 +71,10 @@ from wgsextract_cli.core import (
     haplogrep_trees,
     online_only,
     pgs_reference,
+    somalier_resources,
     vcf_reference,
+    ybrowse,
+    ybrowse_grch37,
 )
 from wgsextract_cli.core.config import scoped_config, settings
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
@@ -58,6 +93,7 @@ from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.utils import UsageError, run_command
 from wgsextract_cli.server import worker as server_worker
 from wgsextract_cli.server.job_record import Job, save_record
+from wgsextract_cli.server.job_rerun_plan import describe_rerun
 from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.operations import PathGuard, RequestError, find
 from wgsextract_cli.server.preflight import estimate
@@ -1176,6 +1212,784 @@ def test_reference_library_verify_fasta_refuses_unapproved_cli_manifest(
         cli_library = ReferenceLibrary(tmp_path / "reflib", None)
         assert cli_library.fasta == str(fasta)
     assert hashed == [fasta]
+
+
+def _ybrowse_snapshot_files(root: Path, directory: Path) -> tuple[Path, ...]:
+    return (
+        root / "current.json",
+        directory / "manifest.json",
+        *(directory / name for name in ybrowse.RESOURCE_FILES),
+    )
+
+
+def _assert_online_only_409(
+    status: int, body: dict[str, Any], expected: tuple[Path, ...]
+) -> str:
+    assert status == 409, body
+    error = body["error"]
+    assert error["code"] == "file_online_only", body
+    disclosure = body["online_only"]
+    digest = disclosure["digest"]
+    assert isinstance(digest, str) and digest
+    assert set(disclosure["files"]) == {path.name for path in expected}
+    for path in expected:
+        assert path.name in error["message"], (path, error["message"])
+    return digest
+
+
+@needs_tools("bcftools", "bgzip", "tabix")
+def test_2630_lineage_y_private_discloses_and_guards_online_only_ybrowse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """lineage/y-private discloses online-only yBrowse metadata/data across
+    estimate, admission, reruns, and CLI; guards reads in the worker; and
+    succeeds cleanly once approved (#2630)."""
+    reflib = tmp_path / "reflib"
+    installed = ybrowse.install_snapshot(
+        reflib,
+        mini_snapshot(
+            tmp_path / "ybrowse.vcf",
+            [
+                f"chrY\t{_YPRIVATE_KNOWN}\tSYN_KNOWN\tA\tC\t.\t.\tHG=R-K;AA=A\tGT\t0",
+            ],
+        ),
+    )
+    _install_yfull(
+        reflib, monkeypatch, f"Y\tYF1\tR-YF1\t{_YPRIVATE_YFULL_KNOWN}\tA->G\tA\tG\n"
+    )
+    vcf = tmp_path / "sample.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        f"##contig=<ID=chrY,length={ybrowse.Y_LENGTH}>\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="gt">\n'
+        '##FORMAT=<ID=AD,Number=R,Type=Integer,Description="ad">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample\n"
+        f"chrY\t{_YPRIVATE_NOVEL}\t.\tA\tT\t60\tPASS\t.\tGT:AD\t1:0,20\n"
+        f"chrY\t{_YPRIVATE_KNOWN}\t.\tA\tC\t60\tPASS\t.\tGT:AD\t1:0,20\n",
+        encoding="utf-8",
+    )
+    vcf_gz = Path(bgzip_index(vcf))
+    outdir = tmp_path / "out"
+    ybrowse_files = _ybrowse_snapshot_files(reflib / "ybrowse" / "hg38", installed)
+    _use_library(tmp_path, monkeypatch, reflib)
+    _offline(monkeypatch, *ybrowse_files)
+
+    params: dict[str, Any] = {
+        "input": str(vcf_gz),
+        "outdir": str(outdir),
+        "force": True,
+    }
+    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
+    try:
+        with record_consent_access() as estimate_access:
+            est = estimate(
+                {"op": "lineage/y-private", "params": params},
+                PathGuard([tmp_path]),
+                manager,
+            )
+    finally:
+        manager.shutdown()
+    estimate_access.assert_disclosed()
+    disclosed_est = {
+        Path(item["path"]).resolve()
+        for item in est["diagnostics"]
+        if item["code"] == "input_online_only"
+    }
+    assert disclosed_est == {path.resolve() for path in ybrowse_files}
+    assert isinstance(est.get("online_only_digest"), str)
+
+    with monkeypatch.context() as patch:
+        attempts = _forbid_reads(patch, set(ybrowse_files))
+        with pytest.raises(OnlineOnlyError, match="--allow-online-only PATH") as denied:
+            check_reference_inputs(
+                YPrivateParams(input=vcf_gz, outdir=outdir, force=True)
+            )
+        for path in ybrowse_files:
+            assert str(path) in str(denied.value)
+        assert attempts == []
+
+    with monkeypatch.context() as patch, execution_context.bound(server_job=True):
+        attempts = _forbid_reads(patch, set(ybrowse_files))
+        with pytest.raises(OnlineOnlyError, match="Make .* available on this device"):
+            run_y_private(YPrivateParams(input=vcf_gz, outdir=outdir, force=True))
+        assert attempts == []
+
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, online_only=list(ybrowse_files))
+    with (
+        scoped_config(tmp_path / "config.toml"),
+        _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
+        record_consent_access() as admission_access,
+    ):
+        status, refused = client.request("POST", "/ops/lineage/y-private", params)
+    admission_access.assert_disclosed(urls=[client.url + "/ops/lineage/y-private"])
+    _assert_online_only_409(status, refused, ybrowse_files)
+
+    saved = Job(
+        id="rerun-yprivate",
+        op="lineage/y-private",
+        kind="job",
+        status="failed",
+        params=params,
+    )
+    with pytest.raises(RequestError) as rerun_refused:
+        describe_rerun(saved.snapshot(), PathGuard([tmp_path]))
+    assert (rerun_refused.value.status, rerun_refused.value.code) == (
+        409,
+        "file_online_only",
+    )
+
+    disclosed, _ = run_approved_job(
+        tmp_path,
+        monkeypatch,
+        "lineage/y-private",
+        params,
+        lambda: run_y_private(YPrivateParams(input=vcf_gz, outdir=outdir, force=True)),
+    )
+    assert {path.resolve() for path in disclosed} == {
+        path.resolve() for path in ybrowse_files
+    }
+    report = outdir / "y_private" / "sample.y_private.tsv"
+    assert report.is_file()
+    assert str(_YPRIVATE_NOVEL) in report.read_text(encoding="utf-8")
+
+
+@needs_tools("bcftools", "bgzip", "samtools", "tabix")
+def test_2630_call_y_and_extract_region_ybrowse_disclose_and_guard_online_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """call/y --ybrowse and extract/region --ybrowse disclose online-only
+    yBrowse files with 409, guard worker reads, and succeed once approved (#2630)."""
+    reflib = tmp_path / "reflib"
+    installed = ybrowse.install_snapshot(
+        reflib, mini_snapshot(tmp_path / "ybrowse.vcf")
+    )
+    fasta = y_reference(tmp_path / "chrY.fa")
+    bam = Path(
+        sam_to_bam(
+            [
+                f"@SQ\tSN:chrY\tLN:{ybrowse.Y_LENGTH}",
+                f"r1\t0\tchrY\t1\t60\t40M\t*\t0\t0\t{'A' * 10}G{'A' * 9}T{'A' * 19}\t{'I' * 40}",
+            ],
+            tmp_path / "sample.bam",
+        )
+    )
+    outdir = tmp_path / "out"
+    ybrowse_files = _ybrowse_snapshot_files(reflib / "ybrowse" / "hg38", installed)
+    _use_library(tmp_path, monkeypatch, reflib)
+    _offline(monkeypatch, *ybrowse_files)
+
+    call_params: dict[str, Any] = {
+        "input": str(bam),
+        "ref": str(fasta),
+        "outdir": str(outdir),
+        "ybrowse": True,
+    }
+    region_params: dict[str, Any] = {
+        **call_params,
+        "target": "y",
+        "formats": "vcf",
+    }
+
+    with monkeypatch.context() as patch:
+        attempts = _forbid_reads(patch, set(ybrowse_files))
+        with pytest.raises(OnlineOnlyError, match="--allow-online-only PATH") as denied:
+            check_reference_inputs(
+                CallYParams(input=bam, ref=fasta, outdir=outdir, ybrowse=True)
+            )
+        for path in ybrowse_files:
+            assert str(path) in str(denied.value)
+        assert attempts == []
+
+    with monkeypatch.context() as patch, execution_context.bound(server_job=True):
+        attempts = _forbid_reads(patch, set(ybrowse_files))
+        with pytest.raises(OnlineOnlyError, match="Make .* available on this device"):
+            ybrowse.installed_snapshot(reflib)
+        assert attempts == []
+
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, online_only=list(ybrowse_files))
+    with (
+        scoped_config(tmp_path / "config.toml"),
+        _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
+    ):
+        with record_consent_access() as admission_access:
+            status, refused = client.request("POST", "/ops/call/y", call_params)
+        admission_access.assert_disclosed(urls=[client.url + "/ops/call/y"])
+        digest = _assert_online_only_409(status, refused, ybrowse_files)
+
+        with record_consent_access() as region_access:
+            r_status, r_refused = client.request(
+                "POST", "/ops/extract/region", region_params
+            )
+        region_access.assert_disclosed(urls=[client.url + "/ops/extract/region"])
+        _assert_online_only_409(r_status, r_refused, ybrowse_files)
+
+        approved_path = (
+            f"/ops/call/y?wait=30&allow_online_only=1&online_only_digest={digest}"
+        )
+        with record_consent_access() as approved_access:
+            ok_status, job = client.request("POST", approved_path, call_params)
+        approved_access.assert_disclosed(urls=[client.url + approved_path])
+
+    assert ok_status == 200 and job["status"] == "succeeded", job
+    read_worker_access(trace).assert_disclosed(paths=ybrowse_files)
+    assert (outdir / "sample_Y_ybrowse.vcf.gz").is_file()
+
+
+@needs_tools("bcftools", "bgzip", "samtools", "tabix")
+def test_2630_ref_ybrowse_grch37_discloses_and_guards_online_only_ybrowse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ref/ybrowse --grch37 discloses online-only GRCh38 yBrowse files with 409,
+    guards worker reads, and derives GRCh37 cleanly once approved (#2630)."""
+    reflib = tmp_path / "reflib"
+    installed = ybrowse.install_snapshot(
+        reflib, mini_snapshot(tmp_path / "ybrowse.vcf", _GRCH37_ROWS)
+    )
+    fasta = grch37_y(reflib / "genomes" / "b37.fa", "Y")
+    chain = tmp_path / "test.chain"
+    chain.write_text(_GRCH37_CHAIN, encoding="utf-8")
+    ybrowse_files = _ybrowse_snapshot_files(reflib / "ybrowse" / "hg38", installed)
+    _use_library(tmp_path, monkeypatch, reflib)
+    _offline(monkeypatch, *ybrowse_files)
+
+    params: dict[str, Any] = {
+        "grch37": True,
+        "chain": str(chain),
+        "ref": str(reflib),
+    }
+
+    with monkeypatch.context() as patch:
+        attempts = _forbid_reads(patch, set(ybrowse_files))
+        with pytest.raises(OnlineOnlyError, match="--allow-online-only PATH") as denied:
+            check_reference_inputs(
+                RefYbrowseParams(grch37=True, chain=chain, ref=reflib)
+            )
+        for path in ybrowse_files:
+            assert str(path) in str(denied.value)
+        assert attempts == []
+
+    _, provenance = ybrowse_grch37.lift_chain(reflib, chain)
+    with monkeypatch.context() as patch, execution_context.bound(server_job=True):
+        attempts = _forbid_reads(patch, set(ybrowse_files))
+        with pytest.raises(OnlineOnlyError, match="Make .* available on this device"):
+            ybrowse_grch37.derive(reflib, fasta, chain, provenance)
+        assert attempts == []
+
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, online_only=list(ybrowse_files))
+    with (
+        scoped_config(tmp_path / "config.toml"),
+        _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
+    ):
+        with record_consent_access() as admission_access:
+            status, refused = client.request("POST", "/ops/ref/ybrowse", params)
+        admission_access.assert_disclosed(urls=[client.url + "/ops/ref/ybrowse"])
+        digest = _assert_online_only_409(status, refused, ybrowse_files)
+
+        approved_path = (
+            f"/ops/ref/ybrowse?wait=30&allow_online_only=1&online_only_digest={digest}"
+        )
+        with record_consent_access() as approved_access:
+            ok_status, job = client.request("POST", approved_path, params)
+        approved_access.assert_disclosed(urls=[client.url + approved_path])
+
+    assert ok_status == 200 and job["status"] == "succeeded", job
+    read_worker_access(trace).assert_disclosed(paths=ybrowse_files)
+    derived_dir, manifest = ybrowse_grch37.installed_grch37(reflib)
+    assert (derived_dir / "sites.vcf.gz").is_file()
+    assert manifest["assembly"] == "GRCh37"
+
+
+@needs_tools("bcftools", "bgzip", "samtools", "tabix")
+def test_2630_call_y_ybrowse_grch37_discloses_hg19_and_hg38_pointer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GRCh37 call/y --ybrowse discloses hg19 snapshot files plus hg38/current.json
+    (without disclosing unrelated hg38 payload files) and guards reads (#2630)."""
+    reflib = tmp_path / "reflib"
+    installed_hg38 = ybrowse.install_snapshot(
+        reflib, mini_snapshot(tmp_path / "ybrowse.vcf", _GRCH37_ROWS)
+    )
+    fasta = grch37_y(reflib / "genomes" / "b37.fa", "Y")
+    chain = tmp_path / "test.chain"
+    chain.write_text(_GRCH37_CHAIN, encoding="utf-8")
+    _, provenance = ybrowse_grch37.lift_chain(reflib, chain)
+    installed_hg19 = ybrowse_grch37.derive(reflib, fasta, chain, provenance)
+    bam = Path(
+        sam_to_bam(
+            [
+                f"@SQ\tSN:Y\tLN:{ybrowse_grch37.Y_LENGTH}",
+                f"r1\t0\tY\t101\t60\t40M\t*\t0\t0\t{'A' * 10}C{'A' * 9}T{'A' * 19}\t{'I' * 40}",
+            ],
+            tmp_path / "sample37.bam",
+        )
+    )
+    hg19_files = _ybrowse_snapshot_files(reflib / "ybrowse" / "hg19", installed_hg19)
+    hg38_pointer = reflib / "ybrowse" / "hg38" / "current.json"
+    hg38_manifest = installed_hg38 / "manifest.json"
+    expected = (*hg19_files, hg38_pointer)
+    _use_library(tmp_path, monkeypatch, reflib)
+    _offline(monkeypatch, *expected, hg38_manifest)
+
+    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
+    try:
+        with record_consent_access() as admission_access:
+            submission = manager.prepare_submission(
+                find("call/y"),
+                {
+                    "input": str(bam),
+                    "ref": str(fasta),
+                    "outdir": str(tmp_path / "out"),
+                    "ybrowse": True,
+                },
+                PathGuard([tmp_path]),
+            )
+    finally:
+        manager.shutdown()
+    admission_access.assert_disclosed()
+    assert {path.resolve() for path in submission.online_only} == {
+        path.resolve() for path in expected
+    }
+    assert hg38_manifest.resolve() not in {
+        path.resolve() for path in submission.online_only
+    }
+
+    with monkeypatch.context() as patch, execution_context.bound(server_job=True):
+        attempts = _forbid_reads(patch, {*expected, hg38_manifest})
+        with pytest.raises(OnlineOnlyError, match="Make .* available on this device"):
+            ybrowse_grch37.installed_grch37(reflib)
+        assert attempts == []
+
+    approved = frozenset(execution_context.online_only_key(path) for path in expected)
+    with (
+        monkeypatch.context() as patch,
+        execution_context.bound(server_job=True, approved_online_only=approved),
+    ):
+        attempts = _forbid_reads(patch, {hg38_manifest})
+        derived_dir, _ = ybrowse_grch37.installed_grch37(reflib)
+        assert derived_dir == installed_hg19
+        assert attempts == []
+
+
+def _write_osa2(path: Path, source: str, assembly: str, chrom: str) -> None:
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr(
+            "fastsa/metadata.json",
+            json.dumps({"json_key": source, "assembly": assembly}),
+        )
+        archive.writestr(f"fastsa/{chrom}/0/chunk.bin", b"synthetic")
+
+
+def _write_somalier_sketch(path: Path, sample: str) -> None:
+    encoded = sample.encode("utf-8")
+    path.write_bytes(bytes([2, len(encoded)]) + encoded + b"\x00" * 16)
+
+
+def test_2631_health_acmg_discloses_and_guards_online_only_manifest_and_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """health/acmg discloses online-only acmg_data.json and companion data
+    across estimate, HTTP admission, reruns, and CLI; guards reads in the
+    worker; and succeeds cleanly once approved (#2631)."""
+    reflib = tmp_path / "reflib"
+    genomes = reflib / "genomes"
+    genomes.mkdir(parents=True)
+    _fasta(genomes, "hg38.fa", _HG38_CHR1)
+
+    acmg_root = reflib / "downloads" / "acmg"
+    sa_dir = acmg_root / "sa"
+    sa_dir.mkdir(parents=True)
+    gff3 = acmg_root / "Homo_sapiens.GRCh38.116.gff3.gz"
+    gff3.write_bytes(gzip.compress(b"##gff-version 3\n"))
+    gnomad_db = sa_dir / "gnomad.osa2"
+    _write_osa2(gnomad_db, "gnomad", "GRCh38", "chr1")
+    lcr_bed = sa_dir / "gnomad_lcr.bed.gz"
+    lcr_bed.write_bytes(gzip.compress(b"chr1\t5\t25\n"))
+    manifest = sa_dir / "acmg_data.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "format": 1,
+                "assembly": "GRCh38",
+                "site_data": "library",
+                "gff3": {"file": str(gff3), "bytes": gff3.stat().st_size},
+                "databases": {
+                    "gnomad": {
+                        "source": "gnomad",
+                        "file": gnomad_db.name,
+                        "bytes": gnomad_db.stat().st_size,
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    sample = tmp_path / "sample.vcf"
+    sample.write_text(
+        "##fileformat=VCFv4.2\n"
+        f"##contig=<ID=chr1,length={_HG38_CHR1}>\n"
+        '##INFO=<ID=CSQ,Number=.,Type=String,Description="Consequence annotations. Format: Allele|Consequence|Feature">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr1\t10\t.\tA\tG\t50\tPASS\tCSQ=G|missense_variant|ENST000001\n",
+        encoding="utf-8",
+    )
+    outdir = tmp_path / "out"
+    clouds = (manifest, gnomad_db, lcr_bed, gff3)
+    _use_library(tmp_path, monkeypatch, reflib)
+    _offline(monkeypatch, *clouds)
+
+    raw_params: dict[str, Any] = {
+        "input": str(sample),
+        "outdir": str(outdir),
+        "research_acmg": True,
+    }
+    guard = PathGuard([tmp_path])
+
+    # 1. /v1/estimate discloses all online-only ACMG files without opening any.
+    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
+    try:
+        with record_consent_access() as est_access:
+            report = estimate(
+                {"op": "health/acmg", "params": raw_params}, guard, manager
+            )
+    finally:
+        manager.shutdown()
+    est_access.assert_disclosed()
+    disclosed_est = {
+        Path(item["path"]).resolve()
+        for item in report["diagnostics"]
+        if item["code"] == "input_online_only"
+    }
+    assert disclosed_est == {path.resolve() for path in clouds}
+    assert isinstance(report.get("online_only_digest"), str)
+
+    # 2. CLI admission names every online-only file without opening any, and
+    #    HealthAcmgParams metadata helpers never materialize online-only acmg_data.json.
+    cli_params = HealthAcmgParams(input=sample, outdir=outdir, research_acmg=True)
+    per_run_params = HealthAcmgParams(
+        input=sample, outdir=outdir, research_acmg=True, site_data="per-run"
+    )
+    with monkeypatch.context() as patch, execution_context.bound(cli_run=True):
+        attempts = _forbid_reads(patch, set(clouds))
+        with pytest.raises(OnlineOnlyError, match="--allow-online-only PATH") as denied:
+            check_reference_inputs(cli_params)
+        denied_lines = {line.strip() for line in str(denied.value).splitlines()}
+        assert {str(path) for path in clouds} <= denied_lines
+        list(cli_params.implied_paths())
+        list(cli_params.write_folders())
+        list(per_run_params.implied_paths())
+        list(per_run_params.write_folders())
+        assert attempts == []
+
+    # 3. Offline rerun refuses with 409 and accepts once approved with matching digest.
+    failed_job = Job(
+        id="20261212-120000-acmg01",
+        op="health/acmg",
+        kind="job",
+        params=raw_params,
+        status="failed",
+        started="2026-12-12T12:00:00Z",
+    ).snapshot()
+    with monkeypatch.context() as patch:
+        attempts = _forbid_reads(patch, set(clouds))
+        with pytest.raises(RequestError) as rerun_denied:
+            describe_rerun(failed_job, guard)
+        assert rerun_denied.value.status == 409
+        assert rerun_denied.value.code == "file_online_only"
+        rerun_payload = rerun_denied.value.to_dict()["online_only"]
+        assert set(rerun_payload["files"]) == {path.name for path in clouds}
+        rerun_digest = rerun_payload["digest"]
+        assert (
+            describe_rerun(
+                failed_job,
+                guard,
+                allow_online_only=True,
+                online_only_digest=rerun_digest,
+            )["kind"]
+            == "offline"
+        )
+        assert attempts == []
+
+    # 4. HTTP /ops/health/acmg refuses with 409 without approval and reads nothing.
+    with (
+        scoped_config(tmp_path / "config.toml"),
+        _serve(tmp_path, [tmp_path], network="off") as client,
+        monkeypatch.context() as patch,
+    ):
+        attempts = _forbid_reads(patch, set(clouds))
+        status, body = client.request("POST", "/ops/health/acmg", raw_params)
+        assert status == 409, body
+        assert body["error"]["code"] == "file_online_only", body
+        assert set(body["online_only"]["files"]) == {path.name for path in clouds}
+        assert body["online_only"]["digest"] == rerun_digest
+        assert attempts == []
+
+    # 5. Worker read guards refuse unapproved reads (including parent-dir approval).
+    for scope in ("server_job", "cli_run"):
+        for approved in (
+            frozenset(),
+            frozenset({execution_context.online_only_key(sa_dir)}),
+        ):
+            with (
+                monkeypatch.context() as patch,
+                execution_context.bound(approved_online_only=approved, **{scope: True}),
+            ):
+                attempts = _forbid_reads(patch, set(clouds))
+                with pytest.raises(OnlineOnlyError, match="acmg_data.json"):
+                    acmg_manifest.load_manifest(sa_dir)
+                with pytest.raises(OnlineOnlyError, match="acmg_data.json"):
+                    acmg_data.recorded_gff3(sa_dir)
+                with pytest.raises(OnlineOnlyError, match="gnomad.osa2"):
+                    health_acmg._databases(str(sa_dir))
+                with pytest.raises(OnlineOnlyError, match="gnomad_lcr.bed.gz"):
+                    _acmg_region_note.RegionNotes(sa_dir, {"1": {"lcr"}})
+                assert attempts == []
+
+    # 6. Approved admission-to-worker execution reads only disclosed files and succeeds.
+    def _worker_reads() -> tuple[dict[str, Any], Path | None, list[str], str]:
+        loaded = acmg_manifest.load_manifest(sa_dir)
+        recorded = acmg_data.recorded_gff3(sa_dir)
+        dbs = [db.source for db in health_acmg._databases(str(sa_dir))]
+        note = _acmg_region_note.RegionNotes(sa_dir, {"1": {"lcr"}}).at("chr1", "10")
+        return loaded, recorded, dbs, note
+
+    disclosed, raw_result = run_approved_job(
+        tmp_path, monkeypatch, "health/acmg", raw_params, _worker_reads
+    )
+    loaded_manifest, recorded, dbs, note = raw_result  # type: ignore[misc]
+    assert {path.resolve() for path in disclosed} == {path.resolve() for path in clouds}
+    assert loaded_manifest["site_data"] == "library"
+    assert recorded == gff3
+    assert dbs == ["gnomad"]
+    assert note == "lcr"
+
+    # 7. ref/status and ref/acmg-data (dry_run) also disclose online-only acmg_data.json.
+    with monkeypatch.context() as patch, execution_context.bound(cli_run=True):
+        attempts = _forbid_reads(patch, {manifest})
+        with pytest.raises(OnlineOnlyError, match="acmg_data.json"):
+            check_reference_inputs(RefAcmgDataParams(ref=reflib, dry_run=True))
+        with pytest.raises(OnlineOnlyError, match="acmg_data.json"):
+            check_reference_inputs(RefStatusParams(ref=reflib))
+        assert attempts == []
+
+    with monkeypatch.context() as patch, execution_context.bound(server_job=True):
+        attempts = _forbid_reads(patch, {manifest})
+        with pytest.raises(api.CommandFailed, match="acmg_data.json") as status_failed:
+            api.ref.status(RefStatusParams(ref=reflib))
+        assert isinstance(status_failed.value.__cause__, OnlineOnlyError)
+        assert attempts == []
+
+    with execution_context.bound(
+        server_job=True,
+        approved_online_only=frozenset({execution_context.online_only_key(manifest)}),
+    ):
+        status_result = api.ref.status(RefStatusParams(ref=reflib))
+        assert status_result.status == "ok"
+        assert isinstance(status_result.details, dict)
+        acmg_status = status_result.details["acmgData"]
+        assert isinstance(acmg_status, dict)
+        assert acmg_status["siteData"] == "library"
+
+
+def test_2631_ancestry_relate_discloses_and_guards_online_only_somalier_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ancestry/relate discloses online-only somalier 1kg-somalier/.installed.json
+    and companion resources across estimate, HTTP admission, reruns, and CLI;
+    guards reads in the worker; and succeeds cleanly once approved (#2631)."""
+    reflib = tmp_path / "reflib"
+    somalier_dir = reflib / "somalier"
+    sketches_dir = somalier_dir / "1kg-somalier"
+    sketches_dir.mkdir(parents=True)
+
+    def _pin(
+        resource: somalier_resources.Resource, data: bytes
+    ) -> somalier_resources.Resource:
+        return somalier_resources.Resource(
+            resource.name, resource.url, hashlib.sha256(data).hexdigest()
+        )
+
+    patched_sites: dict[tuple[str, bool], somalier_resources.Resource] = {}
+    for key, resource in somalier_resources.SITES.items():
+        data = f"##fileformat=VCFv4.2\n# {resource.name}\n".encode()
+        (somalier_dir / resource.name).write_bytes(data)
+        patched_sites[key] = _pin(resource, data)
+    labels_data = b"sample_id\tsuperpop\nsample1\tEUR\nsample2\tAFR\n"
+    labels_path = somalier_dir / somalier_resources.LABELS.name
+    labels_path.write_bytes(labels_data)
+    patched_labels = _pin(somalier_resources.LABELS, labels_data)
+
+    sketch_digests: dict[str, str] = {}
+    for name in ("sample1.somalier", "sample2.somalier"):
+        sketch_path = sketches_dir / name
+        _write_somalier_sketch(sketch_path, name.removesuffix(".somalier"))
+        sketch_digests[name] = hashlib.sha256(sketch_path.read_bytes()).hexdigest()
+    archive_sha = somalier_resources.SKETCHES.sha256
+    marker_path = sketches_dir / ".installed.json"
+    marker_path.write_text(
+        json.dumps({"archive_sha256": archive_sha, "files": sketch_digests}),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(somalier_resources, "SITES", patched_sites)
+    monkeypatch.setattr(somalier_resources, "LABELS", patched_labels)
+    monkeypatch.setattr(somalier_resources, "SKETCH_COUNT", len(sketch_digests))
+    monkeypatch.setattr(
+        somalier_resources,
+        "SKETCHES_CONTENT_SHA256",
+        somalier_resources.content_digest(sketch_digests),
+    )
+
+    input_a = tmp_path / "a.somalier"
+    input_b = tmp_path / "b.somalier"
+    _write_somalier_sketch(input_a, "sampleA")
+    _write_somalier_sketch(input_b, "sampleB")
+    outdir = tmp_path / "out"
+
+    hg38_sites = somalier_dir / patched_sites["hg38", True].name
+    sketch1 = sketches_dir / "sample1.somalier"
+    clouds = (marker_path, labels_path, sketch1, hg38_sites)
+    _use_library(tmp_path, monkeypatch, reflib)
+    _offline(monkeypatch, *clouds)
+
+    raw_params: dict[str, Any] = {
+        "inputs": [str(input_a), str(input_b)],
+        "outdir": str(outdir),
+    }
+    guard = PathGuard([tmp_path])
+
+    # 1. /v1/estimate discloses .installed.json and companion online-only resources.
+    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
+    try:
+        with record_consent_access() as est_access:
+            report = estimate(
+                {"op": "ancestry/relate", "params": raw_params}, guard, manager
+            )
+            no_ancestry_report = estimate(
+                {
+                    "op": "ancestry/relate",
+                    "params": {**raw_params, "ancestry": False},
+                },
+                guard,
+                manager,
+            )
+    finally:
+        manager.shutdown()
+    est_access.assert_disclosed()
+    disclosed_est = {
+        Path(item["path"]).resolve()
+        for item in report["diagnostics"]
+        if item["code"] == "input_online_only"
+    }
+    assert disclosed_est == {path.resolve() for path in clouds}
+    assert isinstance(report.get("online_only_digest"), str)
+    # With ancestry=False, only the sites file is disclosed (not 1kg ancestry assets).
+    disclosed_no_ancestry = {
+        Path(item["path"]).resolve()
+        for item in no_ancestry_report["diagnostics"]
+        if item["code"] == "input_online_only"
+    }
+    assert disclosed_no_ancestry == {hg38_sites.resolve()}
+
+    # 2. CLI admission names .installed.json and companions without opening any.
+    cli_params = AncestryRelateParams(inputs=(input_a, input_b), outdir=outdir)
+    with monkeypatch.context() as patch, execution_context.bound(cli_run=True):
+        attempts = _forbid_reads(patch, set(clouds))
+        with pytest.raises(OnlineOnlyError, match="--allow-online-only PATH") as denied:
+            check_reference_inputs(cli_params)
+        denied_lines = {line.strip() for line in str(denied.value).splitlines()}
+        assert {str(path) for path in clouds} <= denied_lines
+        with pytest.raises(OnlineOnlyError, match=r"\.installed\.json"):
+            check_reference_inputs(RefSomalierParams(ref=reflib))
+        assert attempts == []
+
+    # 3. Offline rerun refuses with 409 and accepts once approved with matching digest.
+    failed_job = Job(
+        id="20261212-120001-soma01",
+        op="ancestry/relate",
+        kind="job",
+        params=raw_params,
+        status="failed",
+        started="2026-12-12T12:00:01Z",
+    ).snapshot()
+    with monkeypatch.context() as patch:
+        attempts = _forbid_reads(patch, set(clouds))
+        with pytest.raises(RequestError) as rerun_denied:
+            describe_rerun(failed_job, guard)
+        assert rerun_denied.value.status == 409
+        assert rerun_denied.value.code == "file_online_only"
+        rerun_payload = rerun_denied.value.to_dict()["online_only"]
+        assert set(rerun_payload["files"]) == {path.name for path in clouds}
+        rerun_digest = rerun_payload["digest"]
+        assert (
+            describe_rerun(
+                failed_job,
+                guard,
+                allow_online_only=True,
+                online_only_digest=rerun_digest,
+            )["kind"]
+            == "offline"
+        )
+        assert attempts == []
+
+    # 4. HTTP /ops/ancestry/relate refuses with 409 without approval and reads nothing.
+    with (
+        scoped_config(tmp_path / "config.toml"),
+        _serve(tmp_path, [tmp_path], network="off") as client,
+        monkeypatch.context() as patch,
+    ):
+        attempts = _forbid_reads(patch, set(clouds))
+        status, body = client.request("POST", "/ops/ancestry/relate", raw_params)
+        assert status == 409, body
+        assert body["error"]["code"] == "file_online_only", body
+        assert set(body["online_only"]["files"]) == {path.name for path in clouds}
+        assert body["online_only"]["digest"] == rerun_digest
+        assert attempts == []
+
+    # 5. Worker read guards refuse unapproved reads (including parent-dir approval).
+    for scope in ("server_job", "cli_run"):
+        for approved in (
+            frozenset(),
+            frozenset({execution_context.online_only_key(sketches_dir)}),
+        ):
+            with (
+                monkeypatch.context() as patch,
+                execution_context.bound(approved_online_only=approved, **{scope: True}),
+            ):
+                attempts = _forbid_reads(patch, set(clouds))
+                with pytest.raises(OnlineOnlyError, match=r"\.installed\.json"):
+                    somalier_resources._sketch_problem(sketches_dir)
+                with pytest.raises(OnlineOnlyError):
+                    somalier_resources.require_ancestry(str(reflib))
+                with pytest.raises(OnlineOnlyError):
+                    somalier_resources.install(str(reflib))
+                assert attempts == []
+
+    # Server jobs also guard online-only input sketches in sketch_sample().
+    with monkeypatch.context() as patch, execution_context.bound(server_job=True):
+        _offline(patch, input_a)
+        attempts = _forbid_reads(patch, {input_a})
+        with pytest.raises(OnlineOnlyError, match="a.somalier"):
+            ancestry_relate.sketch_sample(input_a)
+        assert attempts == []
+
+    # 6. Approved admission-to-worker execution reads only disclosed files and succeeds.
+    def _worker_reads() -> tuple[Path, list[Path], Path]:
+        labels, sketches = somalier_resources.require_ancestry(str(reflib))
+        sites = somalier_resources.require(str(reflib), patched_sites["hg38", True])
+        return labels, sketches, sites
+
+    disclosed, raw_result = run_approved_job(
+        tmp_path, monkeypatch, "ancestry/relate", raw_params, _worker_reads
+    )
+    labels, sketches, sites = raw_result  # type: ignore[misc]
+    assert {path.resolve() for path in disclosed} == {path.resolve() for path in clouds}
+    assert labels == labels_path
+    assert [path.name for path in sketches] == ["sample1.somalier", "sample2.somalier"]
+    assert sites == hg38_sites
 
 
 def _gene_test_bam(path: Path) -> Path:

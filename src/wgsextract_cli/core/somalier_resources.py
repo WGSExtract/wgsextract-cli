@@ -20,8 +20,9 @@ import tarfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.download_progress import CancelEvent, ProgressCallback
-from wgsextract_cli.core.online_only import reference_sha256
+from wgsextract_cli.core.online_only import reference_read, reference_sha256
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.utils import WGSExtractError
@@ -85,7 +86,8 @@ SKETCH_DIR = "1kg-somalier"
 SKETCH_COUNT = 2504
 # Written once the sketches are unpacked from the verified archive: its digest
 # and each sketch's, checked before every use (~2.5 s for the 519 MB).
-_SKETCH_MARKER = ".installed.json"
+SKETCH_MARKER = ".installed.json"
+_SKETCH_MARKER = SKETCH_MARKER
 _SKETCH_NAME = re.compile(r"[A-Za-z0-9_.-]+\.somalier")
 
 
@@ -146,8 +148,10 @@ def content_digest(digests: dict[str, str]) -> str:
 
 def _sketch_problem(sketches: Path) -> str | None:
     """Why the unpacked sketches can't be used, if they can't."""
+    marker_path = sketches / SKETCH_MARKER
     try:
-        marker = json.loads((sketches / _SKETCH_MARKER).read_text(encoding="utf-8"))
+        with reference_read(marker_path):
+            marker = json.loads(marker_path.read_text(encoding="utf-8"))
         digests: dict[str, str] = marker["files"]
         if marker["archive_sha256"] != SKETCHES.sha256:
             return "are from another archive"
@@ -198,7 +202,7 @@ def _unpack_sketches(archive: Path, target: Path) -> None:
     staging.mkdir(parents=True)
     digests: dict[str, str] = {}
     try:
-        with tarfile.open(archive, "r:gz") as tar:
+        with reference_read(archive), tarfile.open(archive, "r:gz") as tar:
             for member in tar:
                 parent, _, name = member.name.rpartition("/")
                 if not member.isfile():
@@ -243,6 +247,8 @@ def install(
     sketches = base / SKETCH_DIR
     try:
         require_ancestry(str(base.parent))
+    except OnlineOnlyError:
+        raise
     except WGSExtractError:
         archive = base / SKETCHES.name
         _fetch(SKETCHES, archive, progress, cancel)

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { formatDate } from "../locale.ts";
+  import { text as shellText } from "../strings.ts";
   import { settingsText } from "./strings.ts";
   import {
     MAX_REMOTE_PASSWORD_LENGTH,
@@ -15,6 +16,7 @@
   import { remoteAccessText as t } from "./remote-access-strings.ts";
 
   let loading = $state(true);
+  let loaded = $state(false);
   let loadFailed = $state(false);
   let enabled = $state(false);
   let sessions = $state<RemoteSessionInfo[]>([]);
@@ -46,6 +48,7 @@
     remoteUrls?: RemoteAccessUrl[];
     remoteError?: string;
   }) {
+    loaded = true;
     enabled = data.enabled;
     sessions = data.sessions;
     pendingRevocations = data.pendingRevocations ?? false;
@@ -55,27 +58,51 @@
     remoteError = data.remoteError ?? "";
   }
 
-  async function refresh(signal?: AbortSignal) {
-    loadFailed = false;
+  let mountController: AbortController | undefined;
+  let loadController: AbortController | undefined;
+
+  async function refresh(signal?: AbortSignal, options?: { showLoading?: boolean }) {
+    if (options?.showLoading) {
+      loading = true;
+    }
     try {
       const data = await readDesktopRemoteAccessStatus(signal);
-      applyStatus(data);
+      if (!signal?.aborted) {
+        applyStatus(data);
+        loadFailed = false;
+        if (options?.showLoading) errorMessage = "";
+      }
     } catch {
-      if (!signal?.aborted) loadFailed = true;
+      if (!signal?.aborted) {
+        loaded = false;
+        loadFailed = true;
+        formMode = "none";
+        password = "";
+        confirm = "";
+      }
     } finally {
       if (!signal?.aborted) loading = false;
     }
   }
 
+  function retryLoad() {
+    loadController?.abort();
+    const controller = (loadController = new AbortController());
+    void refresh(controller.signal, { showLoading: true });
+  }
+
   onMount(() => {
-    const controller = new AbortController();
-    void refresh(controller.signal);
-    return () => controller.abort();
+    mountController = new AbortController();
+    retryLoad();
+    return () => {
+      mountController?.abort();
+      loadController?.abort();
+    };
   });
 
   // Other devices sign in while this page is open; keep the list current so they can be signed out.
   $effect(() => {
-    if (!enabled) return;
+    if (!enabled || !loaded || loadFailed) return;
     const controller = new AbortController();
     const timer = setInterval(() => {
       if (busy || document.visibilityState === "hidden") return;
@@ -94,6 +121,7 @@
   });
 
   function beginChange() {
+    loadController?.abort();
     busy = true;
     statusChanges += 1;
   }
@@ -140,7 +168,7 @@
     } catch {
       input.checked = enabled;
       errorMessage = t.saveError;
-      await refresh();
+      await refresh(mountController?.signal);
     } finally {
       busy = false;
     }
@@ -174,7 +202,7 @@
     } catch (error) {
       errorMessage = configErrorMessage(error);
       // A failed change may have rolled remote access back or off; show what is saved now.
-      await refresh();
+      await refresh(mountController?.signal);
     } finally {
       busy = false;
     }
@@ -209,7 +237,7 @@
     } catch {
       errorMessage = t.saveError;
       // The device may be signed out here without the sign-out saved; show the pending state to retry.
-      await refresh();
+      await refresh(mountController?.signal);
     } finally {
       busy = false;
     }
@@ -228,7 +256,7 @@
       statusNotice = t.signedOutAllNotice;
     } catch {
       errorMessage = t.saveError;
-      await refresh();
+      await refresh(mountController?.signal);
     } finally {
       busy = false;
     }
@@ -245,7 +273,13 @@
   <h2 id="remote-access-title">{t.title}</h2>
   <div class="settings-rows">
     {#if loadFailed}
+      {#if errorMessage}<p role="alert">{errorMessage}</p>{/if}
       <p role="alert">{t.loadError}</p>
+      <div class="utility-actions">
+        <button class="utility-button" type="button" disabled={loading} onclick={retryLoad}>
+          {shellText.retry}
+        </button>
+      </div>
     {:else}
       <label class="utility-field" for="remote-access-allow">
         <span>{t.allow}<small>{t.allowHelp}</small></span>

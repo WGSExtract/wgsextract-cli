@@ -24,6 +24,7 @@ from dataclasses import dataclass
 class _Scope:
     allows: Callable[[str], bool]
     folders: tuple[str, ...] | None  # None: not expressible as folders
+    files: tuple[str, ...] = ()
 
 
 _SCOPE: ContextVar[_Scope | None] = ContextVar("read_scope", default=None)
@@ -33,12 +34,15 @@ _SCOPE: ContextVar[_Scope | None] = ContextVar("read_scope", default=None)
 def limited_to(
     allows: Callable[[str], bool],
     folders: Iterable[str | os.PathLike[str]] | None = None,
+    *,
+    files: Iterable[str | os.PathLike[str]] = (),
 ) -> Iterator[None]:
     """Follow only the recorded paths ``allows`` accepts, until the end.
     ``folders`` are the folders it accepts, for subprocesses; without them a
     subprocess may follow nothing."""
     listed = None if folders is None else tuple(os.fspath(f) for f in folders)
-    scope = _Scope(allows, listed)
+    exact_files = tuple(os.fspath(f) for f in files)
+    scope = _Scope(allows, listed, exact_files)
     token = _SCOPE.set(scope)
     try:
         yield
@@ -48,12 +52,20 @@ def limited_to(
 
 def limited_to_folders(
     folders: Iterable[str | os.PathLike[str]],
+    *,
+    files: Iterable[str | os.PathLike[str]] = (),
 ) -> contextlib.AbstractContextManager[None]:
-    """Follow only paths in ``folders``, as a server checks request paths."""
+    """Follow only paths in ``folders`` (and exact canonical ``files``), as a
+    server checks request paths."""
     from wgsextract_cli.core.folder_scope import FolderScope
 
-    folders = [os.fspath(f) for f in folders]
-    return limited_to(FolderScope(folders).allows, folders)
+    folder_list = [os.fspath(f) for f in folders]
+    file_list = [os.fspath(f) for f in files]
+    return limited_to(
+        FolderScope(folder_list, files=file_list).allows,
+        folder_list,
+        files=file_list,
+    )
 
 
 def may_follow(path: str | os.PathLike[str]) -> bool:
@@ -67,18 +79,35 @@ def child_args() -> list[str]:
     scope = _SCOPE.get()
     if scope is None:
         return []
-    return ["--read-scope", json.dumps(list(scope.folders or ()))]
+    if scope.files:
+        payload: object = {
+            "folders": list(scope.folders or ()),
+            "files": list(scope.files),
+        }
+    else:
+        payload = list(scope.folders or ())
+    return ["--read-scope", json.dumps(payload)]
 
 
 def from_argument(text: str | None) -> contextlib.AbstractContextManager[None]:
-    """The scope ``--read-scope`` (a JSON list of folders) names; a value
-    that isn't one allows nothing rather than everything."""
+    """The scope ``--read-scope`` names (a JSON list of folders, or an object
+    with ``folders`` and exact ``files`` lists); any other value allows nothing."""
     if text is None:
         return contextlib.nullcontext()
     try:
-        folders = json.loads(text)
+        parsed = json.loads(text)
     except ValueError:
-        folders = []
-    if not isinstance(folders, list) or not all(isinstance(f, str) for f in folders):
-        folders = []
-    return limited_to_folders(folders)
+        return limited_to_folders(())
+    if isinstance(parsed, list) and all(isinstance(f, str) for f in parsed):
+        return limited_to_folders(parsed)
+    if isinstance(parsed, dict):
+        folders = parsed.get("folders")
+        files = parsed.get("files", [])
+        if (
+            isinstance(folders, list)
+            and all(isinstance(f, str) for f in folders)
+            and isinstance(files, list)
+            and all(isinstance(f, str) for f in files)
+        ):
+            return limited_to_folders(folders, files=files)
+    return limited_to_folders(())

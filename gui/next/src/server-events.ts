@@ -2,12 +2,34 @@ import { desktopFetch } from "./desktop-api.ts";
 
 type EventHandler = (event: string, data: string) => void;
 
+export type ServerEventStopReason = "client_error" | "exhausted";
+
+export interface ServerEventOptions {
+  baseDelayMs?: number;
+  maxDelayMs?: number;
+  maxAttempts?: number;
+  onStop?: (reason: ServerEventStopReason) => void;
+}
+
+const DEFAULT_BASE_DELAY_MS = 1_000;
+const DEFAULT_MAX_DELAY_MS = 30_000;
+const DEFAULT_MAX_ATTEMPTS = 8;
+
 /** EventSource cannot carry the existing shell token. Keep the resume cursor in a header, never the URL. */
-export function watchServerEvents(path: `/v1/${string}`, onEvent: EventHandler, onDisconnect: () => void) {
+export function watchServerEvents(
+  path: `/v1/${string}`,
+  onEvent: EventHandler,
+  onDisconnect: () => void,
+  options: ServerEventOptions = {}
+) {
+  const baseDelayMs = Math.max(0, options.baseDelayMs ?? DEFAULT_BASE_DELAY_MS);
+  const maxDelayMs = Math.max(baseDelayMs, options.maxDelayMs ?? DEFAULT_MAX_DELAY_MS);
+  const maxAttempts = Math.max(0, options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS);
   const scope = new AbortController();
   const { signal } = scope;
   let cursor = "";
-  let wake: ReturnType<typeof setTimeout>;
+  let wake: ReturnType<typeof setTimeout> | undefined;
+  let failures = 0;
 
   async function connect() {
     try {
@@ -22,23 +44,40 @@ export function watchServerEvents(path: `/v1/${string}`, onEvent: EventHandler, 
       ) {
         await response.body?.cancel();
         if (response.status < 500) {
-          if (!signal.aborted) onDisconnect();
+          if (!signal.aborted) {
+            onDisconnect();
+            if (!signal.aborted) options.onStop?.("client_error");
+          }
           return;
         }
       } else {
-        await readEvents(response.body, signal, onEvent, (id) => {
-          cursor = id;
-        });
+        await readEvents(
+          response.body,
+          signal,
+          onEvent,
+          (id) => {
+            cursor = id;
+          },
+          () => {
+            failures = 0;
+          }
+        );
       }
     } catch {
       /* Reconcile after disconnect; abort just stops the stream. */
     }
-    if (!signal.aborted) {
-      onDisconnect();
-      wake = setTimeout(() => {
-        void connect();
-      }, 1_000);
+    if (signal.aborted) return;
+    onDisconnect();
+    if (signal.aborted) return;
+    failures += 1;
+    if (failures > maxAttempts) {
+      options.onStop?.("exhausted");
+      return;
     }
+    const delay = Math.min(maxDelayMs, baseDelayMs * 2 ** (failures - 1));
+    wake = setTimeout(() => {
+      if (!signal.aborted) void connect();
+    }, delay);
   }
 
   void connect();
@@ -52,8 +91,9 @@ async function readEvents(
   body: ReadableStream<Uint8Array>,
   signal: AbortSignal,
   onEvent: EventHandler,
-  onID: (id: string) => void
-) {
+  onID: (id: string) => void,
+  onHealthy: () => void
+): Promise<void> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let pending = "";
@@ -72,9 +112,16 @@ async function readEvents(
         pending = pending.slice(end.index + end[0].length);
         if (!line) {
           if (id !== undefined) onID(id);
-          if (data.length) onEvent(event || "message", data.join("\n"));
+          if (data.length) {
+            onHealthy();
+            onEvent(event || "message", data.join("\n"));
+          }
           event = "";
           data = [];
+        } else if (line.startsWith(":")) {
+          if (line.slice(1).trim() === "keepalive") {
+            onHealthy();
+          }
         } else {
           const colon = line.indexOf(":");
           const field = colon < 0 ? line : line.slice(0, colon);

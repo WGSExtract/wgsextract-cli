@@ -130,6 +130,8 @@ fn main() {
         })
         .manage(BackendProcess::new())
         .manage(NativeLocale::default())
+        .manage(app_update::UpdateInFlight::default())
+        .manage(app_uninstall::UninstallInFlight::default())
         .manage(StartupClock {
             started_at,
             rendered: AtomicBool::new(false),

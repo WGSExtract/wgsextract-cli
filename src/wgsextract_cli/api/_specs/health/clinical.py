@@ -86,10 +86,13 @@ class HealthAcmgParams(_AnnotatorParams):
         if filled.gff3 is not None:
             yield "gff3", Path(expand_path(filled.gff3))
         elif sa_dir is not None:
+            from wgsextract_cli.core import online_only
+
             try:
-                gff3 = acmg_data.recorded_gff3(sa_dir)
+                with online_only.local_reads_only():
+                    gff3 = acmg_data.recorded_gff3(sa_dir)
             except WGSExtractError:
-                gff3 = None  # the run reports the unreadable manifest
+                gff3 = None  # the run reports the unreadable or online-only manifest
             if gff3 is not None:
                 yield "gff3", gff3
 
@@ -98,17 +101,23 @@ class HealthAcmgParams(_AnnotatorParams):
         sites/ cache, which the run writes, and the library's SpliceAI VCF,
         which it reads."""
         from wgsextract_cli.api._params import with_config_defaults
-        from wgsextract_cli.core import acmg_data
+        from wgsextract_cli.core import acmg_data, online_only
         from wgsextract_cli.core.reference_resolver import library_roots
+        from wgsextract_cli.core.utils import WGSExtractError
 
         if self.site_data != "per-run":
             return None, None
         filled = with_config_defaults(self)
         root = library_roots(filled.ref).root
         sa_dir = acmg_data.acmg_sa_dir(root, filled.sa_dir)
-        chosen = (
-            acmg_data.load_manifest(sa_dir).get("spliceai_file") if sa_dir else None
-        )
+        chosen: str | None = None
+        if sa_dir:
+            try:
+                with online_only.local_reads_only():
+                    raw = acmg_data.load_manifest(sa_dir).get("spliceai_file")
+                chosen = raw if isinstance(raw, str) and raw else None
+            except WGSExtractError:
+                chosen = None
         return (
             sa_dir / acmg_data.SITES_CACHE if sa_dir is not None else None,
             Path(chosen)

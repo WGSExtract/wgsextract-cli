@@ -9,6 +9,10 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     thread,
 };
 
@@ -24,9 +28,40 @@ pub(crate) const UNINSTALL_MENU_ID: &str = "uninstall-app";
 /// Runs the uninstall at launch without asking, then quits (for automated lifecycle tests).
 pub(crate) const AUTO_RUN_UNINSTALL_ENV: &str = "WGSEXTRACT_GUI_AUTO_RUN_UNINSTALL";
 
+/// Serializes uninstall menu commands so repeated clicks cannot open duplicate dialogs
+/// or race app trashing and bundle cleanup.
+#[derive(Default)]
+pub(crate) struct UninstallInFlight(Arc<AtomicBool>);
+
+pub(crate) struct UninstallInFlightGuard(Arc<AtomicBool>);
+
+impl Drop for UninstallInFlightGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+impl UninstallInFlight {
+    pub(crate) fn try_acquire(&self) -> Option<UninstallInFlightGuard> {
+        self.0
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .ok()
+            .map(|_| UninstallInFlightGuard(Arc::clone(&self.0)))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_active(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
 pub(crate) fn request_uninstall<R: Runtime>(app: &AppHandle<R>) {
+    let Some(in_flight) = app.state::<UninstallInFlight>().try_acquire() else {
+        return;
+    };
     let app = app.clone();
     thread::spawn(move || {
+        let _in_flight = in_flight;
         let name = app_name(&app);
         let strings = NativeStrings::for_app(&app);
         let Some(buttons) =
@@ -53,8 +88,14 @@ pub(crate) fn request_uninstall<R: Runtime>(app: &AppHandle<R>) {
 }
 
 pub(crate) fn auto_run_uninstall<R: Runtime>(app: &AppHandle<R>) {
+    let Some(in_flight) = app.state::<UninstallInFlight>().try_acquire() else {
+        return;
+    };
     let app = app.clone();
-    thread::spawn(move || run_uninstall(&app, None, true));
+    thread::spawn(move || {
+        let _in_flight = in_flight;
+        run_uninstall(&app, None, true);
+    });
 }
 
 /// The users workspace holds the user's settings, libraries and outputs, wherever they moved it, so it goes only if they say so.
@@ -215,5 +256,52 @@ fn platform_removal_key(removed: bool) -> &'static str {
         (true, true) => "app.desktop.uninstall.macAfter",
         (false, false) => "app.desktop.uninstall.linuxBefore",
         (false, true) => "app.desktop.uninstall.linuxAfter",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tauri::Manager;
+
+    use super::{auto_run_uninstall, request_uninstall, UninstallInFlight};
+
+    #[test]
+    fn issue_2648_uninstall_in_flight_guard_blocks_concurrent_requests_and_resets_on_drop_and_panic(
+    ) {
+        let flag = UninstallInFlight::default();
+        assert!(!flag.is_active());
+        {
+            let guard = flag.try_acquire().expect("first acquire succeeds");
+            assert!(flag.is_active());
+            assert!(flag.try_acquire().is_none());
+            drop(guard);
+        }
+        assert!(!flag.is_active());
+
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = flag.try_acquire().expect("acquire before panic");
+            assert!(flag.is_active());
+            panic!("simulated panic while holding uninstall guard");
+        }));
+        assert!(panicked.is_err());
+        assert!(!flag.is_active(), "Drop must reset guard even on panic");
+
+        let app = tauri::test::mock_builder()
+            .manage(UninstallInFlight::default())
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+
+        let held = app
+            .state::<UninstallInFlight>()
+            .try_acquire()
+            .expect("hold uninstall guard");
+        // While held, concurrent menu/auto uninstall triggers are immediate no-ops.
+        request_uninstall(app.handle());
+        auto_run_uninstall(app.handle());
+        assert!(app.state::<UninstallInFlight>().is_active());
+
+        drop(held);
+        assert!(!app.state::<UninstallInFlight>().is_active());
+        assert!(app.state::<UninstallInFlight>().try_acquire().is_some());
     }
 }

@@ -109,13 +109,17 @@ export function viewerRoutes(context: RequestHandlerContext) {
             }
             const owner = requiredString(body, "requestID");
             const generation = remoteViewer.beginImport(owner);
+            const controller = new AbortController();
             const close = () => {
-                if (!response.writableFinished) remoteViewer.connection.cancelImport(owner);
+                if (!response.writableFinished) {
+                    controller.abort();
+                    remoteViewer.connection.cancelImport(owner);
+                }
             };
             response.once("close", close);
             try {
                 if (response.destroyed) throw new HttpError(409, "remoteConnectionChanged");
-                const picked = body.selection === undefined ? await pickPath({ kind: "file", title, ...options }) : undefined;
+                const picked = body.selection === undefined ? await pickPath({ kind: "file", title, signal: controller.signal, ...options }) : undefined;
                 if (picked && "picker" in picked) {
                     json(response, picked);
                     return;

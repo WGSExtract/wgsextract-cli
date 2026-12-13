@@ -1,4 +1,13 @@
-use std::{env, fs, io::Write, path::PathBuf, time::Duration};
+use std::{
+    env, fs,
+    io::Write,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 
 use serde::Serialize;
 use tauri::{Emitter, Manager, ResourceId, Webview};
@@ -22,6 +31,33 @@ pub(crate) const AUTO_UPDATE_ACTION_DELAY_SECONDS_ENV: &str =
     "GFC_TAURI_AUTO_UPDATE_ACTION_DELAY_SECONDS";
 pub(crate) const E2E_STEP_DELAY_SECONDS_ENV: &str = "GFC_TAURI_E2E_STEP_DELAY_SECONDS";
 const UPDATE_STATUS_FILE_ENV: &str = "GFC_TAURI_UPDATE_STATUS_FILE";
+
+/// Serializes native menu update workflows and interactive download/install commands so
+/// repeated clicks cannot open duplicate dialogs or race two installers.
+#[derive(Default)]
+pub(crate) struct UpdateInFlight(Arc<AtomicBool>);
+
+pub(crate) struct UpdateInFlightGuard(Arc<AtomicBool>);
+
+impl Drop for UpdateInFlightGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+impl UpdateInFlight {
+    pub(crate) fn try_acquire(&self) -> Option<UpdateInFlightGuard> {
+        self.0
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .ok()
+            .map(|_| UpdateInFlightGuard(Arc::clone(&self.0)))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_active(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -155,6 +191,10 @@ pub(crate) async fn gfc_update_download<R: tauri::Runtime>(
 ) -> Result<UpdateDownloadResponse, String> {
     let app = webview.app_handle().clone();
     require_update_network(&app)?;
+    let _in_flight = app
+        .state::<UpdateInFlight>()
+        .try_acquire()
+        .ok_or_else(|| "An update is already in progress.".to_string())?;
     let update = webview
         .resources_table()
         .get::<tauri_plugin_updater::Update>(update_rid)
@@ -253,6 +293,10 @@ pub(crate) async fn gfc_update_install<R: tauri::Runtime>(
     bytes_rid: ResourceId,
 ) -> Result<(), String> {
     let app = webview.app_handle().clone();
+    let _in_flight = app
+        .state::<UpdateInFlight>()
+        .try_acquire()
+        .ok_or_else(|| "An update is already in progress.".to_string())?;
     let update = webview
         .resources_table()
         .get::<tauri_plugin_updater::Update>(update_rid)
@@ -384,9 +428,12 @@ fn write_update_status(event: &str) {
 
 #[cfg(test)]
 mod tests {
+    use tauri::Manager;
+
     use super::{
-        gfc_update_check, gfc_update_download, native_dialog::gfc_update_check_from_menu,
-        parse_flag, UpdateNetworkSettingsFile,
+        gfc_update_check, gfc_update_download, gfc_update_install,
+        native_dialog::gfc_update_check_from_menu, parse_flag, UpdateInFlight,
+        UpdateNetworkSettingsFile,
     };
 
     #[test]
@@ -395,6 +442,7 @@ mod tests {
         let settings_path = directory.path().join("settings.json");
         let app = tauri::test::mock_builder()
             .manage(UpdateNetworkSettingsFile(settings_path.clone()))
+            .manage(UpdateInFlight::default())
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .unwrap();
         let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
@@ -449,5 +497,71 @@ mod tests {
         for on in ["1", "true", "Yes", "on"] {
             assert_eq!(parse_flag(on), Some(true), "{on}");
         }
+    }
+
+    #[test]
+    fn issue_2648_update_in_flight_guard_blocks_concurrent_commands_and_resets_on_drop_and_panic() {
+        let flag = UpdateInFlight::default();
+        assert!(!flag.is_active());
+        {
+            let guard = flag.try_acquire().expect("first acquire succeeds");
+            assert!(flag.is_active());
+            assert!(flag.try_acquire().is_none());
+            drop(guard);
+        }
+        assert!(!flag.is_active());
+
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = flag.try_acquire().expect("acquire before panic");
+            assert!(flag.is_active());
+            panic!("simulated panic while holding update guard");
+        }));
+        assert!(panicked.is_err());
+        assert!(!flag.is_active(), "Drop must reset guard even on panic");
+
+        let directory = tempfile::tempdir().unwrap();
+        let settings_path = directory.path().join("settings.json");
+        std::fs::write(
+            &settings_path,
+            r#"{"networkConsent":"accepted","networkMode":"full"}"#,
+        )
+        .unwrap();
+        let app = tauri::test::mock_builder()
+            .manage(UpdateNetworkSettingsFile(settings_path))
+            .manage(UpdateInFlight::default())
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        let webview = AsRef::<tauri::Webview<_>>::as_ref(&window);
+
+        let held = app
+            .state::<UpdateInFlight>()
+            .try_acquire()
+            .expect("hold update guard");
+        assert!(gfc_update_check_from_menu(app.handle().clone()).is_ok());
+        assert!(app.state::<UpdateInFlight>().is_active());
+
+        let download =
+            tauri::async_runtime::block_on(gfc_update_download(webview.clone(), 0, None));
+        assert!(matches!(download, Err(detail) if detail.contains("already in progress")));
+
+        let install = tauri::async_runtime::block_on(gfc_update_install(webview.clone(), 0, 1));
+        assert!(matches!(install, Err(detail) if detail.contains("already in progress")));
+
+        drop(held);
+        assert!(!app.state::<UpdateInFlight>().is_active());
+
+        // Early error returns must drop the guard cleanly so subsequent invocations are not wedged.
+        let download_after =
+            tauri::async_runtime::block_on(gfc_update_download(webview.clone(), 0, None));
+        assert!(matches!(download_after, Err(detail) if detail.contains("resource")));
+        assert!(!app.state::<UpdateInFlight>().is_active());
+
+        let install_after =
+            tauri::async_runtime::block_on(gfc_update_install(webview.clone(), 0, 1));
+        assert!(matches!(install_after, Err(detail) if detail.contains("resource")));
+        assert!(!app.state::<UpdateInFlight>().is_active());
     }
 }

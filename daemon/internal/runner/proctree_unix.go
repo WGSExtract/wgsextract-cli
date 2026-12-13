@@ -1,0 +1,236 @@
+//go:build !windows
+
+package runner
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"syscall"
+	"time"
+)
+
+type procEntry struct {
+	pid    int
+	ppid   int
+	pgid   int
+	zombie bool
+}
+
+const groupPollInterval = 50 * time.Millisecond
+
+const canConfirmTreeByLivenessPlatform = true
+
+// ConfigureProcessGroup puts cmd in its own OS process group so TerminateProcessTree
+// can cleanly signal and kill the worker and every descendant it spawns.
+func ConfigureProcessGroup(cmd *exec.Cmd, showWindow bool) {
+	configureProcessGroup(cmd, showWindow)
+}
+
+// ExitSignalName returns the terminating signal name for an ExitError, if signaled.
+func ExitSignalName(ps *exec.ExitError) string {
+	return exitSignalName(ps)
+}
+
+func configureProcessGroup(cmd *exec.Cmd, _ bool) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		Setpgid: true,
+	}
+}
+
+// IsProcessGroupAlive reports whether the POSIX process group headed by pid still has
+// at least one live member. Spawned children are process-group leaders (Setpgid: true),
+// so the kernel keeps PGID == pid allocated until every member in the group exits.
+func IsProcessGroupAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	err := syscall.Kill(-pid, 0)
+	if err == nil {
+		return true
+	}
+	return errors.Is(err, syscall.EPERM)
+}
+
+func signalProcessGroup(pid int, sig syscall.Signal) {
+	if pid <= 0 {
+		return
+	}
+	err := syscall.Kill(-pid, sig)
+	if err == nil || errors.Is(err, syscall.ESRCH) {
+		return
+	}
+	// If part of the group cannot be signaled (for example a setuid helper), still signal the direct child.
+	_ = syscall.Kill(pid, sig)
+}
+
+// TerminateProcessTree terminates the spawned process, all of its recursive descendants
+// (including tools started in separate sessions/process groups), and its process group with
+// SIGTERM, waits up to grace for all non-zombie members to exit, and escalates to SIGKILL.
+func TerminateProcessTree(ctx context.Context, pid int, grace time.Duration) error {
+	if pid <= 0 {
+		return nil
+	}
+	if grace < 0 {
+		grace = 0
+	}
+	ownPID := os.Getpid()
+	ownPGID, _ := syscall.Getpgid(ownPID)
+
+	trackedPIDs := map[int]struct{}{}
+	trackedPGIDs := map[int]struct{}{}
+	if pid != ownPID {
+		trackedPIDs[pid] = struct{}{}
+	}
+	if pid > 1 && pid != ownPGID {
+		trackedPGIDs[pid] = struct{}{}
+	}
+
+	collectAndCheckAlive := func() bool {
+		procs, ok := listProcesses()
+		if !ok {
+			return IsProcessGroupAlive(pid)
+		}
+		byPID := make(map[int]procEntry, len(procs))
+		children := make(map[int][]int, len(procs))
+		byPGID := make(map[int][]int, len(procs))
+		for _, p := range procs {
+			byPID[p.pid] = p
+			if p.ppid > 0 {
+				children[p.ppid] = append(children[p.ppid], p.pid)
+			}
+			if p.pgid > 0 {
+				byPGID[p.pgid] = append(byPGID[p.pgid], p.pid)
+			}
+		}
+
+		// Expand tracked set recursively across PPID links and tracked PGIDs so
+		// descendants spawned in separate sessions (e.g. setsid / start_new_session)
+		// are captured before the parent exits and reparents them.
+		queue := make([]int, 0, len(trackedPIDs))
+		for p := range trackedPIDs {
+			queue = append(queue, p)
+		}
+		for pg := range trackedPGIDs {
+			for _, member := range byPGID[pg] {
+				if member == ownPID {
+					continue
+				}
+				if _, seen := trackedPIDs[member]; !seen {
+					trackedPIDs[member] = struct{}{}
+					queue = append(queue, member)
+				}
+			}
+		}
+		for len(queue) > 0 {
+			cur := queue[0]
+			queue = queue[1:]
+			if pe, exists := byPID[cur]; exists {
+				if pe.pgid > 1 && pe.pgid == pe.pid && pe.pgid != ownPGID {
+					if _, seen := trackedPGIDs[pe.pgid]; !seen {
+						trackedPGIDs[pe.pgid] = struct{}{}
+						for _, member := range byPGID[pe.pgid] {
+							if member == ownPID {
+								continue
+							}
+							if _, mseen := trackedPIDs[member]; !mseen {
+								trackedPIDs[member] = struct{}{}
+								queue = append(queue, member)
+							}
+						}
+					}
+				}
+			}
+			for _, child := range children[cur] {
+				if child == ownPID {
+					continue
+				}
+				if _, seen := trackedPIDs[child]; !seen {
+					trackedPIDs[child] = struct{}{}
+					queue = append(queue, child)
+				}
+			}
+		}
+
+		for p := range trackedPIDs {
+			if pe, exists := byPID[p]; exists && !pe.zombie {
+				return true
+			}
+		}
+		for pg := range trackedPGIDs {
+			for _, member := range byPGID[pg] {
+				if member == ownPID {
+					continue
+				}
+				if pe, exists := byPID[member]; exists && !pe.zombie {
+					return true
+				}
+			}
+		}
+		return false
+	}
+
+	signalTracked := func(sig syscall.Signal) {
+		for pg := range trackedPGIDs {
+			if pg > 1 && pg != ownPGID {
+				signalProcessGroup(pg, sig)
+			}
+		}
+		for p := range trackedPIDs {
+			if p > 0 && p != ownPID {
+				_ = syscall.Kill(p, sig)
+			}
+		}
+	}
+
+	if !collectAndCheckAlive() {
+		return nil
+	}
+	signalTracked(syscall.SIGTERM)
+
+	deadline := time.Now().Add(grace)
+	for time.Now().Before(deadline) {
+		if !collectAndCheckAlive() {
+			return nil
+		}
+		if err := sleepContext(ctx, groupPollInterval); err != nil {
+			return err
+		}
+	}
+
+	for {
+		alive := collectAndCheckAlive()
+		if !alive {
+			return nil
+		}
+		signalTracked(syscall.SIGKILL)
+		if !collectAndCheckAlive() {
+			return nil
+		}
+		if err := sleepContext(ctx, groupPollInterval); err != nil {
+			return err
+		}
+	}
+}
+
+func exitSignalName(ps *exec.ExitError) string {
+	if ps == nil || ps.ProcessState == nil {
+		return ""
+	}
+	if ws, ok := ps.ProcessState.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+		return ws.Signal().String()
+	}
+	return ""
+}
+
+func sleepContext(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,7 +17,11 @@ import (
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobserver"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/mcp"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/opener"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
 
 const (
@@ -97,6 +102,13 @@ type Config struct {
 	OpenerLauncher opener.LaunchFunc
 	// EffectiveNetworkMode optionally overrides the effective network mode ("off", "low", "full") for guarded reruns.
 	EffectiveNetworkMode func() string
+	// DetectNetworkCost optionally probes OS connection cost ("unconstrained", "constrained", "unknown").
+	// When nil and EffectiveNetworkMode is nil, unknown cost is assumed (mapping automatic -> low).
+	DetectNetworkCost func() string
+	// StreamWriteTimeout bounds individual HTTP stream writes so slow/stalled readers cannot block cancellation.
+	StreamWriteTimeout time.Duration
+	// ManageJobServer enables daemon supervision and bundle-switch/post-setup lifecycle for manifest.jobServer.
+	ManageJobServer bool
 	// ToolsInventoryProvider optionally supplies tool inventory data for POST /api/next/tools.
 	ToolsInventoryProvider func(ctx context.Context, diagnostics bool) (map[string]any, error)
 	// StorageClassifier optionally classifies storage paths ("", "cloud", "network") for POST /api/next/settings/storage.
@@ -104,8 +116,73 @@ type Config struct {
 	// JobServerLifecycle optionally controls restarting the running local job server when
 	// Settings adds/removes allowed folders or applies pending restarts.
 	JobServerLifecycle *JobServerLifecycle
+	// JobServerManager optionally supplies a managed Python job server supervised by the daemon.
+	// When set and JobServerLifecycle is nil, it is wired automatically into JobServerLifecycle.
+	JobServerManager *jobserver.Manager
+	// ProcessManager optionally supplies the tracked child-process manager for Classic actions/setup.
+	ProcessManager *runner.ProcessManager
+	// RepoResourcesDir optionally points to the directory containing BuiltinStrings/strings.<code>.toml.
+	RepoResourcesDir string
+	// DefaultLocale optionally sets the default locale code for /api/manifest.
+	DefaultLocale string
+	// WorkspaceMoveFunc optionally performs workspace relocation for POST /api/workspace-location/move.
+	WorkspaceMoveFunc func(ctx context.Context, target WorkspaceMoveTarget, emit func(map[string]any)) (string, error)
+	// BundleLoaderFunc optionally overrides loading a bundle path for POST /api/bundle/load.
+	BundleLoaderFunc func(ctx context.Context, bundlePath string) (string, *runner.BundleManifest, error)
 	// IsOnlineOnlyPath optionally overrides platform cloud-offline metadata inspection (useful in tests).
 	IsOnlineOnlyPath func(ctx context.Context, filePath string) (bool, error)
+	// NativeJobManager optionally supplies the Phase 2 native Go job manager + SSE EventHub.
+	// When non-nil, job listing/detail/cancel/log/history/SSE routes are served natively in Go.
+	NativeJobManager *jobs.Manager
+	// MCPJobManager optionally supplies an isolated ephemeral JobManager dedicated to /mcp.
+	// When nil and MCPEnabled is true, Server provisions and cleans up its own ephemeral temp-dir manager
+	// so MCP never exposes or mutates persistent desktop job history.
+	MCPJobManager *jobs.Manager
+	// PreflightEvaluator optionally supplies Phase 2 operation catalog, estimation, and preflight delegation.
+	// When set alongside NativeJobManager, /v1/ops, /v1/operations, /v1/ops/{op}, and /v1/estimate are served natively.
+	PreflightEvaluator jobs.PreflightEvaluator
+	// MaxConcurrentPreflight optionally bounds simultaneous preflight/catalog/estimate/lookup calls
+	// shared across native HTTP and MCP (defaults to jobs.DefaultMaxConcurrentPreflight).
+	MaxConcurrentPreflight int
+	// PreflightAllowed optionally overrides allowed roots passed to PreflightEvaluator and Go admission checks.
+	// Preserves nil (inherit from NativeJobManager) vs non-nil empty []string{} (deny all).
+	PreflightAllowed []string
+	// AllowDestructive permits destructive operations in native ops and MCP modes.
+	AllowDestructive bool
+	// MCPEnabled enables the native Go Streamable HTTP JSON-RPC 2.0 endpoint at /mcp.
+	MCPEnabled bool
+	// MCPAllowJobs enables mutating job tools and cancel_job on /mcp (read-only queries only when false).
+	MCPAllowJobs bool
+	// MCPToken optionally sets the dedicated bearer token for /mcp. Must be distinct from APIToken;
+	// when empty and MCPEnabled is true, a fresh per-launch credential is generated automatically.
+	MCPToken string
+	// MCPInputTimeout optionally bounds MCP POST request body reads (defaults to mcp.DefaultInputTimeout).
+	MCPInputTimeout time.Duration
+	// SSEKeepalive optionally overrides the SSE heartbeat keepalive interval (defaults to 15s).
+	SSEKeepalive time.Duration
+	// SSEWriteTimeout optionally overrides individual SSE frame write deadlines (defaults to 5s).
+	SSEWriteTimeout time.Duration
+}
+
+// NewJobServerLifecycle adapts a managed jobserver.Manager directly into Slice 2's
+// JobServerLifecycle restart contract (used by applyAllowedRoots).
+func NewJobServerLifecycle(mgr *jobserver.Manager) *JobServerLifecycle {
+	if mgr == nil {
+		return nil
+	}
+	lc := &JobServerLifecycle{
+		Stop: func(ctx context.Context) error {
+			return mgr.Stop(ctx, nil)
+		},
+		Start: func(ctx context.Context) (*url.URL, string, bool, error) {
+			return mgr.StartForServer(ctx)
+		},
+	}
+	if addr := mgr.ActiveAddress(); addr != nil {
+		v := addr.DestructiveAllowed
+		lc.ActiveDestructiveAllowed = &v
+	}
+	return lc
 }
 
 // JobServerLifecycle controls stopping and restarting the local upstream job server
@@ -123,10 +200,18 @@ type JobServerLifecycle struct {
 type workspaceSnapshot struct {
 	upstream      *url.URL
 	upstreamToken string
+	managed       bool
+	nativeJobs    *jobs.Manager
 	generation    uint64
 	ctx           context.Context
 	cancel        context.CancelFunc
 	admissionGate chan struct{}
+}
+
+type admittedBundleRun struct {
+	gen    int64
+	cancel context.CancelFunc
+	done   chan struct{}
 }
 
 type requestAuthInfo struct {
@@ -207,6 +292,35 @@ type Server struct {
 	rerunApprovals    *rerunApprovalStore
 	pinnedViewerRoots []pinnedRoot
 
+	pm          *runner.ProcessManager
+	jobMgrMu    sync.RWMutex
+	jobMgr      *jobserver.Manager
+	setupLocker *runner.SetupLocker
+
+	bundleTransitionMu    sync.Mutex
+	bundleMu              sync.RWMutex
+	bundleRoot            string
+	workspaceDir          string
+	configFilePath        string
+	manifest              *runner.BundleManifest
+	bundleGeneration      int64
+	setupRevision         int64
+	setupContextChanging  bool
+	workspaceMoveRevision string
+	dynamicActions        map[string][]runner.ActionSpec
+	nextAdmittedRunID     uint64
+	admittedRuns          map[uint64]*admittedBundleRun
+	bundleStateWarnings   map[string]string
+	admittedStateWritesWg sync.WaitGroup
+
+	pickedBundlesMu sync.Mutex
+	pickedBundles   map[string]struct{}
+	pickedOrder     []string
+
+	activeRunsMu    sync.Mutex
+	activeRuns      map[string]*activeActionRun
+	workspaceMoveMu sync.Mutex
+
 	jobRestartMu             sync.Mutex
 	restartStateMu           sync.RWMutex
 	rootsRestartRequired     bool
@@ -217,6 +331,13 @@ type Server struct {
 	resultReadersMu   sync.Mutex
 	resultReadersCond *sync.Cond
 	resultReaders     map[uint64]int
+
+	preflight       jobs.PreflightEvaluator
+	mcpHandler      *mcp.Handler
+	mcpToken        string
+	mcpManager      *jobs.Manager
+	mcpOwnedManager *jobs.Manager
+	mcpTempDir      string
 
 	workspaceMu sync.RWMutex
 	workspace   workspaceSnapshot
@@ -236,8 +357,15 @@ func New(cfg Config) (*Server, error) {
 		cfg.UpstreamResponseHeaderTimeout = defaultUpstreamResponseHeaderTimeout
 	}
 
+	if cfg.PreflightAllowed != nil {
+		if err := jobs.ValidateAllowedRoots(cfg.PreflightAllowed); err != nil {
+			return nil, fmt.Errorf("invalid PreflightAllowed: %w", err)
+		}
+	}
+
 	var validatedUpstream *url.URL
 	upstreamToken := strings.TrimSpace(cfg.UpstreamToken)
+	upstreamManaged := false
 	if cfg.UpstreamURL != nil {
 		u, err := ValidateLocalJobServerURL(cfg.UpstreamURL)
 		if err != nil {
@@ -247,6 +375,25 @@ func New(cfg Config) (*Server, error) {
 			return nil, errors.New("upstream bearer token is required when upstream URL is configured")
 		}
 		validatedUpstream = u
+		if cfg.JobServerManager != nil {
+			if addr := cfg.JobServerManager.ActiveAddress(); addr != nil && addr.BaseURL != nil &&
+				addr.BaseURL.String() == u.String() && addr.Token == upstreamToken {
+				upstreamManaged = true
+			}
+		}
+	} else if cfg.JobServerManager != nil {
+		if addr := cfg.JobServerManager.ActiveAddress(); addr != nil && addr.BaseURL != nil && addr.Token != "" {
+			u, err := ValidateLocalJobServerURL(addr.BaseURL)
+			if err == nil {
+				validatedUpstream = u
+				upstreamToken = addr.Token
+				upstreamManaged = true
+			}
+		}
+	}
+	pm := cfg.ProcessManager
+	if pm == nil {
+		pm = runner.NewProcessManager(runner.ProcessManagerOptions{})
 	}
 
 	var nextRoot, classicWebRoot, classicDist *confined.Reader
@@ -347,10 +494,23 @@ func New(cfg Config) (*Server, error) {
 		resultPaths:         opener.NewResultPaths(),
 		rerunApprovals:      newRerunApprovalStore(nil),
 		pinnedViewerRoots:   pinAllowedRoots(cfg.ViewerAllowedRoots),
+		pm:                  pm,
+		jobMgr:              cfg.JobServerManager,
+		setupLocker:         runner.NewSetupLocker(),
+		bundleRoot:          cfg.BundleRoot,
+		workspaceDir:        cfg.WorkspaceDir,
+		configFilePath:      cfg.ConfigFilePath,
+		dynamicActions:      make(map[string][]runner.ActionSpec),
+		admittedRuns:        make(map[uint64]*admittedBundleRun),
+		bundleStateWarnings: make(map[string]string),
+		pickedBundles:       make(map[string]struct{}),
+		activeRuns:          make(map[string]*activeActionRun),
 		resultReaders:       make(map[uint64]int),
 		workspace: workspaceSnapshot{
 			upstream:      validatedUpstream,
 			upstreamToken: upstreamToken,
+			managed:       upstreamManaged,
+			nativeJobs:    cfg.NativeJobManager,
 			generation:    1,
 			ctx:           wsCtx,
 			cancel:        wsCancel,
@@ -358,11 +518,109 @@ func New(cfg Config) (*Server, error) {
 		},
 	}
 	s.resultReadersCond = sync.NewCond(&s.resultReadersMu)
-	if cfg.JobServerLifecycle != nil && cfg.JobServerLifecycle.ActiveDestructiveAllowed != nil {
-		v := *cfg.JobServerLifecycle.ActiveDestructiveAllowed
+	if cfg.JobServerManager != nil {
+		cfg.JobServerManager.SetOnExit(s.onManagedJobServerExit)
+	}
+	if s.cfg.JobServerLifecycle == nil && (cfg.JobServerManager != nil || cfg.ManageJobServer) {
+		lc := &JobServerLifecycle{
+			Stop: func(ctx context.Context) error {
+				if jm := s.currentJobManager(); jm != nil {
+					return jm.Stop(ctx, nil)
+				}
+				return nil
+			},
+			Start: func(ctx context.Context) (*url.URL, string, bool, error) {
+				jm := s.currentJobManager()
+				if jm == nil {
+					return nil, "", false, jobserver.ErrJobServerUnavailable
+				}
+				return jm.StartForServer(ctx)
+			},
+		}
+		if cfg.JobServerManager != nil {
+			if addr := cfg.JobServerManager.ActiveAddress(); addr != nil {
+				v := addr.DestructiveAllowed
+				lc.ActiveDestructiveAllowed = &v
+			}
+		}
+		s.cfg.JobServerLifecycle = lc
+	}
+	if s.cfg.JobServerLifecycle != nil && s.cfg.JobServerLifecycle.ActiveDestructiveAllowed != nil {
+		v := *s.cfg.JobServerLifecycle.ActiveDestructiveAllowed
 		s.activeDestructiveAllowed = &v
 	}
 	s.listenPort.Store(int64(cfg.ListenPort))
+	if cfg.PreflightEvaluator != nil {
+		s.preflight = jobs.LimitPreflightEvaluator(cfg.PreflightEvaluator, cfg.MaxConcurrentPreflight)
+	}
+	if cfg.MCPEnabled {
+		mcpToken := strings.TrimSpace(cfg.MCPToken)
+		if mcpToken == "" {
+			var genErr error
+			mcpToken, genErr = auth.GenerateAPIToken()
+			if genErr != nil {
+				_ = s.Close()
+				return nil, fmt.Errorf("generate MCP token: %w", genErr)
+			}
+		} else if auth.ValidAPIToken(mcpToken, cfg.APIToken) {
+			_ = s.Close()
+			return nil, errors.New("MCP token must be distinct from the desktop API token")
+		}
+		s.mcpToken = mcpToken
+
+		mcpMgr := cfg.MCPJobManager
+		if mcpMgr == nil {
+			tmpDir, derr := os.MkdirTemp("", "wgsextract-mcp-*")
+			if derr != nil {
+				_ = s.Close()
+				return nil, fmt.Errorf("create ephemeral MCP jobs dir: %w", derr)
+			}
+			_ = os.Chmod(tmpDir, 0o700)
+			var cardOverride *bool
+			if !cfg.MCPAllowJobs {
+				f := false
+				cardOverride = &f
+			}
+			var mcpOpts jobs.ManagerOptions
+			if cfg.NativeJobManager != nil {
+				mcpOpts = cfg.NativeJobManager.CloneEphemeralOptions(tmpDir, cardOverride)
+			} else {
+				allowed := []string{}
+				if cfg.PreflightAllowed != nil {
+					allowed = append([]string(nil), cfg.PreflightAllowed...)
+				}
+				mcpOpts = jobs.ManagerOptions{
+					JobsDir:    tmpDir,
+					ConfigPath: cfg.ConfigFilePath,
+					Allowed:    allowed,
+					Card:       cardOverride,
+				}
+			}
+			var merr error
+			mcpMgr, merr = jobs.NewManager(mcpOpts)
+			if merr != nil {
+				_ = os.RemoveAll(tmpDir)
+				_ = s.Close()
+				return nil, fmt.Errorf("init ephemeral MCP job manager: %w", merr)
+			}
+			s.mcpOwnedManager = mcpMgr
+			s.mcpTempDir = tmpDir
+		}
+		s.mcpManager = mcpMgr
+		s.mcpHandler = mcp.NewHandler(mcp.Config{
+			Manager:         mcpMgr,
+			Preflight:       s.preflight,
+			OnlineOnlyCheck: cfg.IsOnlineOnlyPath,
+			ContextProvider: func() jobs.PreflightContext {
+				return s.buildPreflightContext(mcpMgr, true)
+			},
+			AllowJobs:        cfg.MCPAllowJobs,
+			AllowDestructive: cfg.AllowDestructive,
+			Version:          cfg.CLIVersion,
+			MaxBodyBytes:     cfg.MaxBodyBytes,
+			InputTimeout:     cfg.MCPInputTimeout,
+		})
+	}
 	s.remoteListener = NewRemoteListener(RemoteListenerOptions{
 		GetDesktopPort:    s.ListenPort,
 		Handler:           s.Handler(),
@@ -372,14 +630,34 @@ func New(cfg Config) (*Server, error) {
 	return s, nil
 }
 
-// Close releases the remote listener, active streams, confined file handles, all workspace
+// Close releases the remote listener, active streams, managed job server, tracked child processes
+// (strictly leaving detached opener launches alone), confined file handles, all workspace
 // contexts (including retained streams across workspace switches), and idle connections.
 func (s *Server) Close() error {
 	if s.remoteListener != nil {
 		s.remoteListener.Stop()
 	}
+	if s.mcpHandler != nil {
+		s.mcpHandler.Close()
+	}
 	s.sessions.DestroyActiveStreams()
 	s.serverCancel()
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if s.mcpOwnedManager != nil {
+		_ = s.mcpOwnedManager.Close(shutdownCtx)
+	}
+	if s.mcpTempDir != "" {
+		_ = os.RemoveAll(s.mcpTempDir)
+	}
+	if jm := s.currentJobManager(); jm != nil {
+		_ = jm.Close(shutdownCtx)
+	}
+	if s.pm != nil {
+		_ = s.pm.TerminateAll(shutdownCtx)
+	}
+
 	s.transport.CloseIdleConnections()
 	if tr, ok := s.pickerClient.Transport.(*http.Transport); ok {
 		tr.CloseIdleConnections()
@@ -404,11 +682,124 @@ func (s *Server) ListenPort() int {
 	return int(s.listenPort.Load())
 }
 
+// MCPToken returns the dedicated per-launch bearer token for /mcp (empty when MCP is disabled).
+func (s *Server) MCPToken() string {
+	return s.mcpToken
+}
+
+// MCPJobManager returns the isolated ephemeral JobManager backing /mcp (nil when MCP is disabled).
+func (s *Server) MCPJobManager() *jobs.Manager {
+	return s.mcpManager
+}
+
 // UpdateWorkspace atomically validates and swaps the active upstream target and backend bearer token,
 // bumping the workspace generation. Because /v1/* SSE streams NEVER hold workspaceMu across their
 // lifetime (fixing #2648), this write lock is always uncontended and completes immediately.
 // All workspace contexts derive from s.serverCtx so Server.Close cancels even retained streams.
-func (s *Server) UpdateWorkspace(newUpstream *url.URL, newUpstreamToken string, cancelExistingStreams bool) (uint64, error) {
+func (s *Server) currentJobManager() *jobserver.Manager {
+	s.jobMgrMu.RLock()
+	defer s.jobMgrMu.RUnlock()
+	return s.jobMgr
+}
+
+func (s *Server) setJobManager(mgr *jobserver.Manager) {
+	if mgr != nil {
+		mgr.SetOnExit(s.onManagedJobServerExit)
+	}
+	s.jobMgrMu.Lock()
+	s.jobMgr = mgr
+	s.jobMgrMu.Unlock()
+}
+
+// onManagedJobServerExit invalidates the matching workspace generation immediately when
+// a managed job server exits so no subsequent or in-flight request can send the dead bearer
+// token to a reused loopback port.
+func (s *Server) onManagedJobServerExit(exitedAddr *jobserver.Address) {
+	s.workspaceMu.Lock()
+	shouldClear := false
+	if exitedAddr != nil && exitedAddr.BaseURL != nil && s.workspace.upstream != nil {
+		if s.workspace.upstream.String() == exitedAddr.BaseURL.String() && s.workspace.upstreamToken == exitedAddr.Token {
+			shouldClear = true
+		}
+	} else if exitedAddr == nil && s.workspace.managed && s.workspace.upstream != nil {
+		shouldClear = true
+	}
+	var prevCancel context.CancelFunc
+	if shouldClear {
+		prevCancel = s.workspace.cancel
+		wsCtx, wsCancel := context.WithCancel(s.serverCtx)
+		s.workspace = workspaceSnapshot{
+			upstream:      nil,
+			upstreamToken: "",
+			managed:       false,
+			nativeJobs:    s.workspace.nativeJobs,
+			generation:    s.workspace.generation + 1,
+			ctx:           wsCtx,
+			cancel:        wsCancel,
+			admissionGate: make(chan struct{}, 1),
+		}
+	}
+	s.workspaceMu.Unlock()
+	if prevCancel != nil {
+		prevCancel()
+	}
+}
+
+func (s *Server) newManagedJobServerForBundle(bundleRoot string, manifest *runner.BundleManifest) *jobserver.Manager {
+	if bundleRoot == "" || manifest == nil || manifest.JobServer == nil || strings.TrimSpace(manifest.JobServer.Command.Executable) == "" {
+		return nil
+	}
+	startupTimeout := time.Duration(manifest.JobServer.StartupTimeoutSeconds * float64(time.Second))
+	mgr := jobserver.NewManager(jobserver.Options{
+		Spec: jobserver.Spec{
+			Command:        manifest.JobServer.Command,
+			StartupTimeout: startupTimeout,
+		},
+		BundleRoot:     bundleRoot,
+		UsersWorkspace: s.activeWorkspaceDir(),
+		AppDataDir:     s.cfg.AppSupportDir,
+		ProcessManager: s.pm,
+		ReadAllowRemovals: func(_ context.Context) (bool, error) {
+			return jobserver.ReadAllowRemovalsFromConfig(s.activeConfigFilePath())
+		},
+		OnExit: s.onManagedJobServerExit,
+	})
+	return mgr
+}
+
+// ensureManagedJobServerForGen ensures the active bundle's managed job server is started
+// and installs its fresh address & token ONLY if expectedBundleGen still matches.
+func (s *Server) ensureManagedJobServerForGen(ctx context.Context, expectedBundleGen int64) (*jobserver.Address, error) {
+	jm := s.currentJobManager()
+	if jm == nil {
+		return nil, jobserver.ErrJobServerUnavailable
+	}
+	addr, err := jm.EnsureStarted(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if addr == nil || addr.BaseURL == nil || addr.Token == "" {
+		return nil, jobserver.ErrJobServerUnavailable
+	}
+	// Verify bundle generation and manager identity before installing into workspace snapshot.
+	s.bundleMu.RLock()
+	stale := s.setupContextChanging || s.bundleGeneration != expectedBundleGen
+	s.bundleMu.RUnlock()
+	if stale || s.currentJobManager() != jm {
+		_ = jm.Stop(context.Background(), addr)
+		return nil, jobserver.ErrJobServerStopping
+	}
+	if _, err := s.updateWorkspaceManaged(addr.BaseURL, addr.Token, true, false); err != nil {
+		return nil, err
+	}
+	v := addr.DestructiveAllowed
+	s.restartStateMu.Lock()
+	s.activeDestructiveAllowed = &v
+	s.restartStateMu.Unlock()
+	return addr, nil
+}
+
+func (s *Server) updateWorkspaceManaged(newUpstream *url.URL, newUpstreamToken string, managed, cancelExistingStreams bool) (uint64, error) {
 	var validated *url.URL
 	token := strings.TrimSpace(newUpstreamToken)
 	if newUpstream != nil {
@@ -428,6 +819,8 @@ func (s *Server) UpdateWorkspace(newUpstream *url.URL, newUpstreamToken string, 
 	s.workspace = workspaceSnapshot{
 		upstream:      validated,
 		upstreamToken: token,
+		managed:       managed && validated != nil,
+		nativeJobs:    s.workspace.nativeJobs,
 		generation:    s.workspace.generation + 1,
 		ctx:           wsCtx,
 		cancel:        wsCancel,
@@ -440,6 +833,35 @@ func (s *Server) UpdateWorkspace(newUpstream *url.URL, newUpstreamToken string, 
 		prevCancel()
 	}
 	return gen, nil
+}
+
+func (s *Server) UpdateWorkspace(newUpstream *url.URL, newUpstreamToken string, cancelExistingStreams bool) (uint64, error) {
+	return s.updateWorkspaceManaged(newUpstream, newUpstreamToken, false, cancelExistingStreams)
+}
+
+// UpdateNativeJobManager atomically updates the workspace's native Go JobManager and advances
+// workspace generation, cancelling existing workspace-bound streams when cancelExistingStreams is true.
+func (s *Server) UpdateNativeJobManager(newManager *jobs.Manager, cancelExistingStreams bool) uint64 {
+	s.workspaceMu.Lock()
+	prevCancel := s.workspace.cancel
+	wsCtx, wsCancel := context.WithCancel(s.serverCtx)
+	s.workspace = workspaceSnapshot{
+		upstream:      s.workspace.upstream,
+		upstreamToken: s.workspace.upstreamToken,
+		managed:       s.workspace.managed,
+		nativeJobs:    newManager,
+		generation:    s.workspace.generation + 1,
+		ctx:           wsCtx,
+		cancel:        wsCancel,
+		admissionGate: make(chan struct{}, 1),
+	}
+	gen := s.workspace.generation
+	s.workspaceMu.Unlock()
+
+	if cancelExistingStreams && prevCancel != nil {
+		prevCancel()
+	}
+	return gen
 }
 
 func (s *Server) snapshotWorkspace() workspaceSnapshot {
@@ -485,6 +907,8 @@ func (s *Server) swapWorkspaceIfGeneration(expectedGen uint64, newUpstream *url.
 	s.workspace = workspaceSnapshot{
 		upstream:      validated,
 		upstreamToken: token,
+		managed:       s.currentJobManager() != nil && validated != nil,
+		nativeJobs:    s.workspace.nativeJobs,
 		generation:    s.workspace.generation + 1,
 		ctx:           wsCtx,
 		cancel:        wsCancel,
@@ -575,6 +999,12 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
+
+	// Native MCP Streamable HTTP JSON-RPC endpoint (strictly loopback-only, Bearer token auth).
+	if pathname == "/mcp" {
+		s.handleMCP(w, r, listenPort, remoteListenerReq)
 		return
 	}
 
@@ -671,6 +1101,12 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case method == http.MethodGet && pathname == "/api/remote-access/status":
 		s.handleRemoteStatus(w, req, authInfo)
+	case method == http.MethodGet && pathname == "/api/locales":
+		s.handleLocales(w, req, authInfo)
+	case method == http.MethodGet && pathname == "/api/manifest":
+		s.handleManifest(w, req, authInfo)
+	case method == http.MethodGet && pathname == "/api/network-settings":
+		s.handleNetworkSettingsGet(w, req, authInfo)
 	case method == http.MethodPost && pathname == "/api/remote-access/login":
 		s.handleRemoteLogin(w, req, authInfo)
 	case method == http.MethodPost && pathname == "/api/remote-access/logout":
@@ -685,8 +1121,48 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		s.handleShutdown(w, req, authInfo)
 	case method == http.MethodPost && pathname == "/api/result/open":
 		s.handleResultOpen(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/result/card":
+		s.handleResultCard(w, req, authInfo)
 	case method == http.MethodPost && pathname == "/api/open-bundle-workspace":
 		s.handleOpenBundleWorkspace(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/workspace-location/move":
+		s.handleWorkspaceMove(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/datasource":
+		s.handleDataSource(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/existing-output":
+		s.handleExistingOutput(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/run/stream":
+		s.handleRunStream(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/run/stop":
+		s.handleRunStop(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/run/detach":
+		s.handleRunDetach(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/precheck":
+		s.handlePrecheck(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/file-state":
+		s.handleFileState(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/bundle/load":
+		s.handleBundleLoad(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/network-settings":
+		s.handleNetworkSettingsSave(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/state/save":
+		s.handleStateSave(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/config/load":
+		s.handleConfigLoad(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/config/save":
+		s.handleConfigSave(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/setup/stream":
+		s.handleSetupStream(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/uninstall/stream":
+		s.handleUninstallStream(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/setup/report-problem":
+		s.handleSetupReportProblem(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/next/setup":
+		s.handleNextSetup(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/next/setup/tool/stream":
+		s.handleNextSetupToolStream(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/next/setup/job-server":
+		s.handleNextSetupJobServer(w, req, authInfo)
 	case method == http.MethodPost && pathname == "/api/next/settings":
 		s.handleNextSettings(w, req, authInfo)
 	case method == http.MethodPost && pathname == "/api/next/settings/save":
@@ -736,7 +1212,27 @@ func isKnownPostRoute(pathname string) bool {
 		"/api/path/pick",
 		"/api/shutdown",
 		"/api/result/open",
+		"/api/result/card",
 		"/api/open-bundle-workspace",
+		"/api/workspace-location/move",
+		"/api/datasource",
+		"/api/existing-output",
+		"/api/run/stream",
+		"/api/run/stop",
+		"/api/run/detach",
+		"/api/precheck",
+		"/api/file-state",
+		"/api/bundle/load",
+		"/api/network-settings",
+		"/api/state/save",
+		"/api/config/load",
+		"/api/config/save",
+		"/api/setup/stream",
+		"/api/uninstall/stream",
+		"/api/setup/report-problem",
+		"/api/next/setup",
+		"/api/next/setup/tool/stream",
+		"/api/next/setup/job-server",
 		"/api/next/settings",
 		"/api/next/settings/save",
 		"/api/next/settings/allowed-roots",
