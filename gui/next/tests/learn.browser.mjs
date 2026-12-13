@@ -100,7 +100,7 @@ test(
     const focusedReadLesson = readLesson.and(page.locator(":focus"));
     await readLesson.click();
     await page.waitForFunction(() => document.activeElement?.id === "bam");
-    const reading = page.getByRole("button", { name: "Microarray Test Companies" }).locator("..");
+    const reading = page.getByRole("link", { name: "Microarray Test Companies" }).locator("..");
     assert.match(await reading.innerText(), /Microarray Test Companies\.$/);
     const filesTop = await scrollFurther(page);
     await page.goBack();
@@ -244,11 +244,10 @@ test(
     );
 
     await page.goto(`${url}/next/learn`);
-    await page.getByRole("button", { name: "H600 Project wiki" }).click();
-    await page
-      .getByRole("status")
-      .filter({ hasText: /installed desktop app/ })
-      .waitFor();
+    const wikiLink = page.getByRole("link", { name: "H600 Project wiki" });
+    assert.equal(await wikiLink.getAttribute("href"), "https://h600.org/wiki/HomePage");
+    assert.equal(await wikiLink.getAttribute("target"), "_blank");
+    assert.equal(await wikiLink.getAttribute("rel"), "noopener noreferrer");
     assert.deepEqual(helpRequests, []);
   }
 );

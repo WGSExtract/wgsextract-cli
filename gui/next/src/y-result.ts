@@ -2,9 +2,13 @@ import type { GenomeFile, Person } from "./library.ts";
 import { historicYResultNotice, type YResultJob } from "./sample-sex.ts";
 import { text } from "./strings.ts";
 
-export type LineageSummary =
-  | { value: string; note?: string; metrics?: Record<string, unknown>; notice?: never }
-  | { notice: string; href: string; value?: never };
+export type LineageSummary = {
+  value: string;
+  note?: string;
+  metrics?: Record<string, unknown>;
+  notice?: string;
+  href?: string;
+};
 
 export function preferredLineage<T extends { job: YResultJob; file?: GenomeFile }>(
   entries: Iterable<T>,

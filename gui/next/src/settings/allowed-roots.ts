@@ -1,10 +1,7 @@
 import { desktop, type AllowedFolderPick, type DesktopSettings } from "./api.ts";
 import { settingsText as t } from "./strings.ts";
 
-export type AllowedRootsPatch = Pick<
-  DesktopSettings,
-  "allowedRoots" | "allowedRootLabels" | "rootsRestartRequired" | "removalsRestartRequired"
-> & {
+export type AllowedRootsPatch = Pick<DesktopSettings, "allowedRoots" | "allowedRootLabels" | "rootsRestartRequired"> & {
   rootsRestartFailed?: boolean;
 };
 

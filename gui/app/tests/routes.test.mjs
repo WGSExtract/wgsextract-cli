@@ -2636,87 +2636,43 @@ test("#1596: desktop evidence opens only a known command on the published certif
   assert.deepEqual(launched, ["https://wgse.bio/wgsextract-cli/certification.html#command-qc-fastqc"]);
 });
 
-test("#1726: troubleshooting opens only a public guide in the system browser after network consent", async (t) => {
+test("#2652: static documentation, Learn, installation, repository, and calculator links open without allowlist or CLI network-mode blocking", async (t) => {
   const opened = [];
   const { baseURL } = await withTestServer(t, { openBrowser: async (url) => { opened.push(url.href); } }, { fresh: true });
   const route = "/api/docs/open";
-  const page = "https://wgse.bio/wgsextract-cli/docs/error-codes.html";
-  const url = `${page}#fastq_input_missing`;
-  assert.equal((await apiFetch(baseURL, route, { body: { url } })).status, 403);
-  assert.equal((await apiFetch(baseURL, "/api/network-settings", { body: { consent: "accepted" } })).status, 200);
-  assert.equal((await apiFetch(baseURL, route, { body: { url }, headers: { "x-gfc-token": "" } })).status, 401);
-  for (const invalid of ["https://example.org/", `${page}?sample=private#usage`, `${page}#usage%20sample`]) {
+  const staticUrls = [
+    "https://wgse.bio/wgsextract-cli/docs/error-codes.html#fastq_input_missing",
+    "https://h600.org/wiki/HomePage",
+    "https://wgsextract.github.io/wgsextract-cli/installation.html",
+    "https://github.com/WGSExtract/wgsextract-cli",
+    "https://github.com/WGSExtract/wgsextract-cli/issues",
+    "https://hirisplex.erasmusmc.nl/",
+    "https://example.org/docs/guide",
+  ];
+  // Missing token is still rejected (401).
+  assert.equal((await apiFetch(baseURL, route, { body: { url: staticUrls[0] }, headers: { "x-gfc-token": "" } })).status, 401);
+  // Non-HTTPS, credentials-in-URL, and loopback hosts are still rejected (400).
+  for (const invalid of [
+    "http://example.org/",
+    "javascript:alert(1)",
+    "file:///etc/passwd",
+    "https://user:pass@example.org/",
+    "https://localhost/docs",
+    "https://127.0.0.1/docs",
+    "https://[::1]/docs",
+    "not-a-url",
+  ]) {
     assert.equal((await apiFetch(baseURL, route, { body: { url: invalid } })).status, 400);
+    assert.equal((await apiFetch(baseURL, "/api/next/docs/link", { body: { url: invalid } })).status, 400);
   }
   assert.deepEqual(opened, []);
 
-  const result = await apiFetch(baseURL, route, { body: { url } });
-  assert.equal(result.status, 200);
-  assert.deepEqual(opened, [url]);
-  assert.equal((await apiFetch(baseURL, "/api/network-settings", { body: { mode: "off" } })).status, 200);
-  assert.equal((await apiFetch(baseURL, route, { body: { url } })).status, 403);
-  assert.deepEqual(opened, [url]);
-});
-
-test("Next Learn opens only exact public links after consent", async (t) => {
-  const opened = [];
-  const { baseURL } = await withTestServer(t, { openBrowser: async (url) => { opened.push(url.href); } }, { fresh: true });
-  const route = "/api/docs/open";
-  const url = "https://h600.org/wiki/HomePage";
-  assert.equal((await apiFetch(baseURL, route, { body: { url } })).status, 403);
-  assert.equal((await apiFetch(baseURL, "/api/network-settings", { body: { consent: "accepted" } })).status, 200);
-  for (const invalid of [`${url}?sample=private`, `${url}#unexpected`, "https://h600.org/wiki/NotInLearn"]) {
-    assert.equal((await apiFetch(baseURL, route, { body: { url: invalid } })).status, 400);
+  // Even before network consent and with CLI network mode off, explicit user clicks on static docs/repo links succeed.
+  assert.equal((await apiFetch(baseURL, "/api/network-settings", { body: { consent: "deferred", mode: "off" } })).status, 200);
+  for (const url of staticUrls) {
+    assert.equal((await apiFetch(baseURL, route, { body: { url } })).status, 200);
   }
-  assert.equal((await apiFetch(baseURL, route, { body: { url }, headers: { "x-gfc-token": "" } })).status, 401);
-  assert.deepEqual(opened, []);
-  assert.equal((await apiFetch(baseURL, route, { body: { url } })).status, 200);
-  assert.deepEqual(opened, [url]);
-});
-
-test("Next checks current Network mode before opening installation help", async (t) => {
-  const opened = [];
-  const { baseURL } = await withTestServer(t, { openBrowser: async (url) => { opened.push(url.href); } });
-  const url = "https://wgsextract.github.io/wgsextract-cli/installation.html";
-  const open = () => apiFetch(baseURL, "/api/docs/open", { body: { url } });
-  assert.equal((await open()).status, 200);
-  assert.equal((await apiFetch(baseURL, "/api/network-settings", { body: { mode: "off" } })).status, 200);
-  assert.equal((await open()).status, 403);
-  assert.deepEqual(opened, [url]);
-});
-
-test("#2204: About project repository link opens only after network consent and rejects altered URLs", async (t) => {
-  const opened = [];
-  const { baseURL } = await withTestServer(t, { openBrowser: async (url) => { opened.push(url.href); } }, { fresh: true });
-  const route = "/api/docs/open";
-  const url = "https://github.com/WGSExtract/wgsextract-cli";
-  assert.equal((await apiFetch(baseURL, route, { body: { url } })).status, 403);
-  assert.equal((await apiFetch(baseURL, "/api/network-settings", { body: { consent: "accepted" } })).status, 200);
-  for (const invalid of [`${url}?sample=private`, `${url}#frag`, `${url}/issues`]) {
-    assert.equal((await apiFetch(baseURL, route, { body: { url: invalid } })).status, 400);
-  }
-  assert.equal((await apiFetch(baseURL, route, { body: { url }, headers: { "x-gfc-token": "" } })).status, 401);
-  assert.deepEqual(opened, []);
-  assert.equal((await apiFetch(baseURL, route, { body: { url } })).status, 200);
-  assert.deepEqual(opened, [url]);
-  assert.equal((await apiFetch(baseURL, "/api/network-settings", { body: { mode: "off" } })).status, 200);
-  assert.equal((await apiFetch(baseURL, route, { body: { url } })).status, 403);
-  assert.deepEqual(opened, [url]);
-});
-
-test("#2169: only the exact calculator URL can open in the system browser after consent", async (t) => {
-  const opened = [];
-  const { baseURL } = await withTestServer(t, { openBrowser: async (url) => { opened.push(url.href); } }, { fresh: true });
-  const url = "https://hirisplex.erasmusmc.nl/";
-  const open = (target) => apiFetch(baseURL, "/api/docs/open", { body: { url: target } });
-  assert.equal((await open(url)).status, 403);
-  assert.equal((await apiFetch(baseURL, "/api/network-settings", { body: { consent: "accepted" } })).status, 200);
-  for (const invalid of [`${url}?sample=private`, `${url}#private`, `${url}upload`]) {
-    assert.equal((await open(invalid)).status, 400);
-  }
-  assert.deepEqual(opened, []);
-  assert.equal((await open(url)).status, 200);
-  assert.deepEqual(opened, [url]);
+  assert.deepEqual(opened, staticUrls);
 });
 
 test("#2171: lineage YFull and HRAS links open only after consent and reject tampered URLs", async (t) => {

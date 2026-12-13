@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import { safePublicHttpsUrl } from "../../../../app/shared/learn-doc-links.ts";
   import { desktopLocation } from "../../desktop-location.ts";
   import { desktopToken } from "../../settings/api.ts";
   import { text } from "./text.ts";
@@ -8,6 +9,7 @@
     href,
     onOpenSettings,
     button = false,
+    sampleDerived = false,
     title,
     description,
     children,
@@ -15,25 +17,38 @@
     href: string;
     onOpenSettings?: () => void;
     button?: boolean;
+    /** True when the URL carries sample-derived data (e.g. a haplogroup) that requires server consent. */
+    sampleDerived?: boolean;
     title?: string;
     description?: string;
     children: Snippet;
   } = $props();
   const descriptionId = $props.id();
   const { remote } = desktopLocation();
+  const safeHref = $derived(safePublicHttpsUrl(href)?.href);
   let failure = $state<"blocked" | "open" | "preview" | undefined>();
   let pending = $state(false);
-  async function open(event: MouseEvent) {
-    if (!event.isTrusted || pending) return;
+
+  async function openDesktopLink(event: MouseEvent) {
+    if (!safeHref) {
+      event.preventDefault();
+      failure = "open";
+      return;
+    }
     const token = desktopToken();
-    if (!token) {
+    const isRemote = remote();
+    // Static docs/repo links in browser preview or remote sessions open natively via the <a> tag.
+    if (!sampleDerived && (!token || isRemote)) return;
+    event.preventDefault();
+    if (!event.isTrusted || pending) return;
+    if (sampleDerived && !token && !isRemote) {
       failure = "preview";
       return;
     }
     failure = undefined;
     pending = true;
-    const tab = remote() ? window.open("about:blank", "_blank") : null;
-    if (remote() && !tab) {
+    const tab = isRemote ? window.open("about:blank", "_blank") : null;
+    if (isRemote && !tab) {
       pending = false;
       failure = "open";
       return;
@@ -43,8 +58,11 @@
       const response = await fetch(tab ? "/api/next/docs/link" : "/api/docs/open", {
         method: "POST",
         redirect: "error",
-        headers: { "content-type": "application/json", "x-gfc-token": token },
-        body: JSON.stringify({ url: href }),
+        headers: {
+          "content-type": "application/json",
+          ...(token ? { "x-gfc-token": token } : {}),
+        },
+        body: JSON.stringify({ url: safeHref }),
       });
       if (!response.ok) {
         tab?.close();
@@ -62,18 +80,35 @@
   }
 </script>
 
-<button
-  class={button ? "ui-button" : "v2-link learn-external"}
-  data-kind={button ? "quiet" : undefined}
-  data-size={button ? "small" : undefined}
-  type="button"
-  {title}
-  aria-describedby={description ? descriptionId : undefined}
-  aria-busy={pending}
-  onclick={open}
->
-  {@render children()}
-</button>{#if description}<span id={descriptionId} class="visually-hidden">{description}</span>{/if}{#if failure}
+{#if sampleDerived}
+  <button
+    class={button ? "ui-button" : "v2-link learn-external"}
+    data-kind={button ? "quiet" : undefined}
+    data-size={button ? "small" : undefined}
+    type="button"
+    {title}
+    aria-describedby={description ? descriptionId : undefined}
+    aria-busy={pending}
+    onclick={openDesktopLink}
+  >
+    {@render children()}
+  </button>
+{:else}
+  <a
+    class={button ? "ui-button" : "v2-link learn-external"}
+    data-kind={button ? "quiet" : undefined}
+    data-size={button ? "small" : undefined}
+    href={safeHref}
+    target="_blank"
+    rel="noopener noreferrer"
+    {title}
+    aria-describedby={description ? descriptionId : undefined}
+    aria-busy={pending}
+    onclick={openDesktopLink}
+  >
+    {@render children()}
+  </a>
+{/if}{#if description}<span id={descriptionId} class="visually-hidden">{description}</span>{/if}{#if failure}
   <small class="learn-link-error" role="status">
     {#if failure === "blocked"}
       {text.linkBlocked} <a class="v2-link" href="/next/settings" onclick={onOpenSettings}>{text.openSettings}</a>

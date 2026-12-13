@@ -77,8 +77,8 @@ async function aboutPage(t, { settings = {}, docsStatus = 200, locale = "en-US" 
   };
 }
 
-test("#2204: About dialog shows local app, bundle and CLI versions, copies them and consent-gates the project link", async (t) => {
-  const { page, url, outbound, openedLinks, setDocsStatus } = await aboutPage(t, { docsStatus: 403 });
+test("#2204/#2652: About dialog shows local app, bundle and CLI versions, copies them and opens the static project link on click", async (t) => {
+  const { page, url, outbound, openedLinks } = await aboutPage(t, { docsStatus: 200 });
   await page.goto(`${url}/next/settings`);
   const aboutSection = page.getByRole("region", { name: "About" });
   await aboutSection.getByRole("button", { name: "Open About" }).click();
@@ -108,23 +108,12 @@ test("#2204: About dialog shows local app, bundle and CLI versions, copies them 
   await dialog.getByRole("button", { name: "Copy versions" }).click();
   await dialog.getByRole("alert").filter({ hasText: "Could not copy versions." }).waitFor();
 
-  // Clicking the project link while external links are blocked shows Settings guidance and never opens externally.
-  const repoButton = dialog.getByRole("button", { name: repoURL });
-  await repoButton.click();
+  // Clicking the static repository link in desktop mode calls /api/docs/open directly without CLI network blocking.
+  const repoLink = dialog.getByRole("link", { name: repoURL });
+  assert.equal(await repoLink.getAttribute("href"), repoURL);
+  assert.equal(await repoLink.getAttribute("target"), "_blank");
+  await repoLink.click();
   assert.deepEqual(openedLinks, [{ url: repoURL }]);
-  const blockedStatus = dialog
-    .getByRole("status")
-    .filter({ hasText: /Public links are blocked by your network preferences/ });
-  await blockedStatus.waitFor();
-  await blockedStatus.getByRole("link", { name: "Open Settings" }).click();
-  await page.locator("dialog.about-dialog").waitFor({ state: "detached" });
-
-  // Once network consent allows external links, clicking the project link calls /api/docs/open.
-  setDocsStatus(200);
-  await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("wgsextract-gui-show-about")));
-  await dialog.waitFor();
-  await dialog.getByRole("button", { name: repoURL }).click();
-  assert.deepEqual(openedLinks, [{ url: repoURL }, { url: repoURL }]);
   assert.equal(
     await dialog
       .getByRole("status")

@@ -253,14 +253,16 @@
   {@const maternal = lineage?.(person, "mt")}
   {#if paternal || maternal}
     <div class="person-lineage">
-      {#if paternal?.notice}
-        <span>
-          {paternal.notice} <a href={paternal.href}>{message("next.ui.shell.genomeTable.view-anyway")}</a>
-        </span>
-      {:else if paternal?.value}
+      {#if paternal?.value}
         <div class="lineage-y">
           {text.paternal}
           <YHaplogroup value={paternal.value} note={paternal.note} metrics={paternal.metrics} mode="compact" />
+          {#if paternal.notice}
+            <small>
+              {paternal.notice}
+              {#if paternal.href}<a href={paternal.href}>{text.viewResult}</a>{/if}
+            </small>
+          {/if}
         </div>
       {/if}
       {#if maternal?.value}

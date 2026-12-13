@@ -333,15 +333,13 @@ test(
     assert.equal(await deleteToggle.isChecked(), false);
     await deleteToggle.check();
 
-    // Exact file list and index sidecar must be shown before confirming.
+    // Exact file list and index sidecar must be shown before confirming, with one clear confirmation button (no double checkbox).
     await removeDialog.getByText("Files that will be permanently deleted:").waitFor();
     await removeDialog.getByText("/data/Alice/wgse/alice_VarQC.vcf.gz", { exact: true }).waitFor(); // locator-guard: dynamic — fixture path
     await removeDialog.getByText("Including index: /data/Alice/wgse/alice_VarQC.vcf.gz.tbi", { exact: true }).waitFor();
+    await removeDialog.getByText("Lab and original files are never deleted.", { exact: true }).waitFor();
 
-    // Submit button must remain disabled until the separate permanent-deletion checkbox is checked.
     const submitBtn = removeDialog.getByRole("button", { name: "Remove person and delete outputs" });
-    assert.equal(await submitBtn.isDisabled(), true);
-    await removeDialog.getByLabel("I confirm permanently deleting this 1 generated file").check();
     assert.equal(await submitBtn.isDisabled(), false);
 
     await submitBtn.click();
@@ -395,7 +393,7 @@ test(
     const toggle = dialog.getByLabel("Also delete 1 generated output file");
     assert.equal(await toggle.isDisabled(), true);
     assert.equal(await toggle.isChecked(), false);
-    await dialog.getByText("Deleting generated outputs is turned off.", { exact: false }).waitFor();
+    await dialog.getByText("Deleting generated outputs is not available in this session", { exact: false }).waitFor();
     await dialog.getByRole("button", { name: "Remove person", exact: true }).click();
     await page.getByRole("heading", { name: "Library", exact: true }).waitFor();
     const unassignedRegion = page.getByRole("region", { name: "Not assigned", exact: true });

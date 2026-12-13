@@ -16,8 +16,6 @@ const defaultStopTimeoutMs = 5_000;
 export interface JobServerOptions {
     /** How long `stop()` waits for the running process to exit before rejecting. */
     stopTimeoutMs?: number;
-    /** Reads whether `[server].allow_removals` is opted in for launching the bundled WGS Extract CLI. */
-    readAllowRemovals?: () => Promise<boolean>;
 }
 
 export interface JobServer {
@@ -57,7 +55,6 @@ export function createJobServer(
 ): JobServer {
     const isWgsCli = isWgsExtractCli(spec.command.executable, spec.command.arguments);
     const networkMode = isWgsCli ? readMode : undefined;
-    const allowRemovalsReader = isWgsCli ? options?.readAllowRemovals : undefined;
     const stopTimeoutMs = options?.stopTimeoutMs ?? defaultStopTimeoutMs;
     let starting: Promise<JobServerAddress | undefined> | undefined;
     let currentAddress: JobServerAddress | undefined;
@@ -102,14 +99,12 @@ export function createJobServer(
         };
         let rendered: ReturnType<typeof renderedCommand>;
         let executable: string;
-        let allowRemovals = false;
         try {
             // {{appPid}} lets the server exit when the app dies, even when it is killed.
             rendered = renderedCommand(spec.command, { bundleRootPath: bundleRoot, homePath: homedir(), fieldValues: { appPid: String(process.pid) } });
             executable = isPlatformScriptReference(rendered.executable, bundleRoot)
                 ? await resolvePlatformScriptPath(rendered.executable, bundleRoot)
                 : rendered.executable;
-            allowRemovals = allowRemovalsReader ? await allowRemovalsReader().catch(() => false) : false;
         } catch (error) {
             if (activeRun === run && !run.stopping) record("failed");
             confirmExit();
@@ -167,7 +162,9 @@ export function createJobServer(
             const baseArgs = rendered.arguments ?? [];
             // The listener never transfers data. Its floor must allow all modes so
             // new jobs can tighten or relax their own policy without restarting it.
-            const launchArgs = cliRemovalArguments(networkMode ? cliNetworkArguments(baseArgs, "full") : baseArgs, allowRemovals);
+            // Local desktop launches allow confirmed removals directly (lab originals stay
+            // hard-protected in the CLI and remote sessions stay read-only in this bridge).
+            const launchArgs = cliRemovalArguments(networkMode ? cliNetworkArguments(baseArgs, "full") : baseArgs, isWgsCli);
             const proc = runProcess(executable, launchArgs, {
                 cwd: bundleRoot,
                 env,

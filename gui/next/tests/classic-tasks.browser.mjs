@@ -469,7 +469,7 @@ test(
 
     // External link only fires on click.
     assert.deepEqual(openedUrls, []);
-    await main.getByRole("button", { name: "YFull upload instructions", exact: true }).click();
+    await main.getByRole("link", { name: "YFull upload instructions", exact: true }).click();
     assert.deepEqual(openedUrls, ["https://www.yfull.com/faq/"]);
 
     // Following the T2T download link lands on Reference genomes and focuses/highlights the T2Tv20 row.

@@ -727,7 +727,6 @@ test("#2101: Settings shows job history usage and saves a count and byte limit",
     output_directory: "",
     temp_directory: "",
     keep_awake: false,
-    allow_removals: false,
     server_job_history_min_jobs: 100,
     server_job_history_max_bytes: 64 * 1024 ** 2,
   };
@@ -893,16 +892,18 @@ test("installation help asks the desktop again before opening a public URL", { t
     })
   );
   await page.route("**/api/next/tools", (route) => route.fulfill({ status: 503 }));
+  const opened = [];
   await page.route("**/api/docs/open", (route) => {
-    assert.deepEqual(route.request().postDataJSON(), {
-      url: "https://wgsextract.github.io/wgsextract-cli/installation.html",
-    });
-    return route.fulfill({ status: 403 });
+    const body = route.request().postDataJSON();
+    opened.push(body);
+    return route.fulfill({ json: { ok: true } });
   });
   await page.goto(`${url}/next/programs`);
   await page.getByRole("heading", { name: "Installed programs", exact: true }).waitFor();
-  await page.getByRole("button", { name: "Program installation instructions" }).click();
-  await page.getByRole("status").filter({ hasText: "Public links are blocked" }).waitFor();
+  const helpLink = page.getByRole("link", { name: "Program installation instructions" });
+  assert.equal(await helpLink.getAttribute("href"), "https://wgsextract.github.io/wgsextract-cli/installation.html");
+  await helpLink.click();
+  assert.deepEqual(opened, [{ url: "https://wgsextract.github.io/wgsextract-cli/installation.html" }]);
 });
 
 test("first-run Next setup stays offline and job settings require Save", { timeout: 45_000 }, async (t) => {
