@@ -6,7 +6,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { launchBrowser, slugFor } from "./browser.mjs";
+import { assertMainFits, launchBrowser, slugFor, waitForLayoutSettled } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const personId = "a".repeat(32);
@@ -552,5 +552,141 @@ test(
     await copyVcfRow.getByLabel("Actions for plain_calls.vcf").click();
     await copyVcfRow.getByRole("button", { name: "Mark as generated" }).waitFor();
     assert.equal(await copyVcfRow.getByRole("button", { name: "Set as default" }).count(), 0);
+  }
+);
+
+test(
+  "#2681: Person page FileRow keeps long filenames readable with unified actions across desktop and narrow viewports",
+  { timeout: 60_000 },
+  async (t) => {
+    const rawId = "d".repeat(64);
+    const longCramId = "e".repeat(64);
+    const rawName = "genome_byron_mcdonald_v5_Full_20241005.zip";
+    const cramName = "byron_mcdonald_wgs_30x_hs38DH_realigned_20241010.cram";
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+    });
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({
+        json: {
+          ui: "next",
+          appVersion: "1.0.0",
+          setupRevision: 1,
+          workspace: "/fixture",
+          bundleWorkspace: "/fixture/app",
+          path: "/fixture/config.toml",
+          target: "/fixture/config.toml",
+          remote: false,
+          network: { mode: "off", consent: "accepted", allowUpdateChecks: false },
+          values: { output_directory: "", temp_directory: "", keep_awake: false },
+        },
+      })
+    );
+    await page.route("**/v1/library*", (route) =>
+      route.fulfill({
+        json: {
+          version: "1".padStart(64, "0"),
+          truncated: false,
+          people: [
+            {
+              id: personId,
+              name: "Alice Sample",
+              relationship: "Self",
+              files: [
+                {
+                  id: rawId,
+                  name: rawName,
+                  kind: "RAW",
+                  size_bytes: 5_500_000,
+                  status: "ready",
+                  location: `/data/byron/microarray/${rawName}`,
+                  origin: "lab",
+                  build: "GRCh37",
+                  kit: "23andMe v5",
+                },
+                {
+                  id: longCramId,
+                  name: cramName,
+                  kind: "CRAM",
+                  size_bytes: 21_400_000_000,
+                  status: "ready",
+                  location: `/data/byron/wgs/${cramName}`,
+                  origin: "lab",
+                  primary: true,
+                  build: "GRCh38",
+                  ref: "hs38DH",
+                  depth: 32.4,
+                },
+              ],
+            },
+          ],
+          unassigned: [],
+          unlisted: [],
+        },
+      })
+    );
+    await page.route("**/api/next/jobs*", (route) => route.fulfill({ json: { jobs: [] } }));
+    await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
+
+    await page.goto(`${url}${personRoute}`);
+    await page.getByRole("heading", { name: "Alice Sample" }).waitFor();
+
+    const rawRow = page.locator(".source-files > li").filter({ hasText: rawName });
+    const cramRow = page.locator(".source-files > li").filter({ hasText: cramName });
+    await rawRow.getByText("MICROARRAY", { exact: true }).waitFor();
+    await rawRow.getByText("Lab original", { exact: true }).waitFor();
+    await rawRow.getByText("Ready", { exact: true }).waitFor();
+    await rawRow.getByRole("button", { name: `Open: ${rawName}`, exact: true }).waitFor();
+    await rawRow.getByRole("link", { name: "Estimate Mixture", exact: true }).waitFor();
+
+    for (const viewport of [
+      { width: 1280, height: 800 },
+      { width: 1440, height: 900 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize(viewport);
+      await waitForLayoutSettled(page);
+      const rawFnBox = await rawRow.locator("bdi.filename").evaluate((el) => {
+        const { width, height } = el.getBoundingClientRect();
+        return { width, height };
+      });
+      const cramFnBox = await cramRow.locator("bdi.filename").evaluate((el) => {
+        const { width, height } = el.getBoundingClientRect();
+        return { width, height };
+      });
+      assert.ok(
+        rawFnBox.width >= 200,
+        `Expected ${rawName} width >= 200px at ${viewport.width}x${viewport.height}, got ${rawFnBox.width}px`
+      );
+      assert.ok(
+        rawFnBox.height <= 56,
+        `Expected ${rawName} height <= 56px at ${viewport.width}x${viewport.height}, got ${rawFnBox.height}px`
+      );
+      assert.ok(
+        cramFnBox.width >= 200,
+        `Expected ${cramName} width >= 200px at ${viewport.width}x${viewport.height}, got ${cramFnBox.width}px`
+      );
+      assert.ok(
+        cramFnBox.height <= 56,
+        `Expected ${cramName} height <= 56px at ${viewport.width}x${viewport.height}, got ${cramFnBox.height}px`
+      );
+      await assertMainFits(page);
+    }
+
+    // Every desktop FileRow uses one unified overflow menu rather than duplicate "..." triggers.
+    assert.equal(await rawRow.getByLabel(`Actions for ${rawName}`, { exact: true }).count(), 1);
+    assert.equal(await cramRow.getByLabel(`Actions for ${cramName}`, { exact: true }).count(), 1);
+
+    // Unified overflow menu exposes both transfer actions and library management actions.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await rawRow.getByLabel(`Actions for ${rawName}`, { exact: true }).click();
+    await rawRow.getByRole("button", { name: "Download", exact: true }).waitFor();
+    await rawRow.getByRole("button", { name: "Show in folder", exact: true }).waitFor();
+    await rawRow.getByRole("button", { name: "Mark as generated", exact: true }).waitFor();
+    await rawRow.getByRole("button", { name: /^Unlist/ }).waitFor();
+    await page.keyboard.press("Escape");
   }
 );

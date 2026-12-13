@@ -301,8 +301,14 @@
     overflow-wrap: anywhere;
   }
   .results tbody th {
+    min-inline-size: 8.5rem;
+    width: 26%;
     color: var(--c-text);
     font-weight: 650;
+  }
+  .results :is(thead th, tbody td):last-child {
+    white-space: nowrap;
+    color: var(--c-text-2);
   }
   .results td small,
   .relatedness-cards small {
