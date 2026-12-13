@@ -163,7 +163,7 @@ export async function permission(op: FollowUpOp, signal: AbortSignal) {
 
 const refusals = new Map([
   [400, ["usage", "confirmation_required"]],
-  [403, ["destructive", "path_not_allowed", "bad_host", "bad_origin"]],
+  [403, ["destructive", "lab_file_protected", "path_not_allowed", "bad_host", "bad_origin"]],
   [404, ["unknown_op", "not_found"]],
   [409, ["conversion_required", "verification_required", "in_use", "workspace_busy"]],
   [503, ["busy", "stopping", "job_server_unavailable", "job_server_restarting"]],

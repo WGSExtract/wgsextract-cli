@@ -4,7 +4,6 @@
   import { bytesPerMiB, desktop, saveUIPreference, type DesktopSettings, type Theme } from "./api.ts";
   import ThemeControl from "../components/ThemeControl.svelte";
   import { text } from "../strings.ts";
-  import AllowRemovals from "./AllowRemovals.svelte";
   import JobHistory from "./JobHistory.svelte";
   import LanguageControl from "./LanguageControl.svelte";
   import LinkNamesControl from "./LinkNamesControl.svelte";
@@ -55,7 +54,6 @@
   const configDisplayPath = $derived(resolveWorkspaceDisplayPath(settings.displayPath ?? "", roots));
   const savedAtomic = $derived(settings.values.atomic_outputs);
   const savedAwake = $derived(settings.values.keep_awake);
-  const savedAllowRemovals = $derived(settings.values.allow_removals);
   const savedMaximum = $derived(settings.values.server_max_jobs);
   const savedHistoryJobs = $derived(settings.values.server_job_history_min_jobs);
   const savedHistoryBytes = $derived(settings.values.server_job_history_max_bytes);
@@ -74,7 +72,6 @@
   });
   let atomic = $derived(savedAtomic);
   let awake = $derived(savedAwake);
-  let allowRemovals = $derived(savedAllowRemovals ?? false);
   let maximum = $derived(savedMaximum);
   let historyJobs = $derived(savedHistoryJobs);
   let historyMib = $derived(savedHistoryBytes === undefined ? undefined : savedHistoryBytes / bytesPerMiB);
@@ -82,9 +79,6 @@
   const patch = $derived({
     ...(atomic !== savedAtomic && { atomic_outputs: atomic }),
     ...(awake !== savedAwake && { keep_awake: awake }),
-    ...(savedAllowRemovals !== undefined &&
-      !settings.remote &&
-      allowRemovals !== savedAllowRemovals && { allow_removals: allowRemovals }),
     ...(maximum !== undefined && maximum !== savedMaximum && { server_max_jobs: maximum }),
     ...(historyJobs !== undefined && historyJobs !== savedHistoryJobs && { server_job_history_min_jobs: historyJobs }),
     ...(historyBytes !== undefined &&
@@ -100,21 +94,15 @@
     saved = error = false;
     const requiresRestart = Object.keys(patch).some((key) => !Object.hasOwn(storagePatch, key));
     try {
-      const { values: persisted, removalsRestartRequired } = await desktop<
-        Pick<DesktopSettings, "values" | "removalsRestartRequired">
-      >(
+      const { values: persisted } = await desktop<Pick<DesktopSettings, "values">>(
         "next/settings/save",
         { path: settings.path, target: settings.target, values: patch },
         undefined,
         settings.workspaceRevision
       );
-      changed({
-        values: persisted,
-        ...(removalsRestartRequired !== undefined ? { removalsRestartRequired } : {}),
-      });
+      changed({ values: persisted });
       atomic = persisted.atomic_outputs;
       awake = persisted.keep_awake;
-      allowRemovals = persisted.allow_removals ?? false;
       maximum = persisted.server_max_jobs;
       historyJobs = persisted.server_job_history_min_jobs;
       historyMib =
@@ -237,9 +225,6 @@
             maxMib={Number.MAX_SAFE_INTEGER / bytesPerMiB}
             disabled={saving || movePending}
           />
-        {/if}
-        {#if savedAllowRemovals !== undefined}
-          <AllowRemovals {settings} bind:checked={allowRemovals} disabled={saving || movePending} />
         {/if}
       </div>
     </section>

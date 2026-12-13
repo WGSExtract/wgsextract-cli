@@ -73,15 +73,14 @@
           <h3 id={line.key === "mt" ? "guided-maternal-line" : undefined} tabindex="-1">
             {line.title} <small>{line.description}</small>
           </h3>
-          {#if historic}
-            <p>{historic}</p>
-          {:else if typeof haplogroup === "string" && haplogroup}
+          {#if typeof haplogroup === "string" && haplogroup}
             {#if line.key === "y"}<YHaplogroup
                 value={haplogroup}
                 note={yResultForceNote(saved)}
                 metrics={result?.metrics}
               />
             {:else}<p class="guided-haplogroup"><bdi>{haplogroup}</bdi></p>{/if}
+            {#if historic}<p>{historic}</p>{/if}
             {#if result?.metrics?.synthetic_preview === true}<p>
                 {message("next.ui.guided.ancestryLineage.synthetic-preview-result")}
               </p>{/if}
@@ -119,9 +118,7 @@
           {#if line.key === "y" && yWarning}<p class="notice">{yWarning}</p>{/if}
           {#if saved}
             <a href={jobLink(saved.id)}>
-              {historic
-                ? message("next.ui.guided.ancestryLineage.view-anyway")
-                : message("next.ui.guided.ancestryLineage.view-saved-lineage-result")}
+              {message("next.ui.guided.ancestryLineage.view-saved-lineage-result")}
             </a>
           {/if}
           {#if saved && !blocked}

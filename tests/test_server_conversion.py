@@ -1106,3 +1106,115 @@ def test_2005_removal_refuses_an_overlapping_job(
         assert status == 409
         assert error["error"]["code"] == "in_use"
         assert bam.is_file()
+
+
+def test_2652_remove_source_refuses_catalogued_lab_original_and_allows_generated_source(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli.core.mygenomes.catalog import create_entry
+    from wgsextract_cli.core.mygenomes.plan import add_files, catalog_file
+
+    mg_root = tmp_path / "mygenomes"
+    mg_root.mkdir()
+    alice = create_entry("Alice", "genome", mg_root)
+    lab_bam, ref = _alignment(alice.folder.resolve())
+    original_bytes = lab_bam.read_bytes()
+    add_files(alice, [catalog_file(lab_bam, mg_root)])
+    rec = alice.find(lab_bam)
+    assert rec is not None
+    rec.origin = "lab"
+    alice.save()
+
+    with _serve(
+        tmp_path,
+        [mg_root],
+        browse_roots=[mg_root],
+        mygenomes_root=mg_root,
+        allow_destructive=True,
+    ) as client:
+        # Verified conversion of a catalogued lab original must never move the lab file.
+        conversion = _job(
+            client,
+            "bam/to-cram",
+            input=str(lab_bam),
+            ref=str(ref),
+            outdir=str(alice.folder / "WGSEv6" / "convert-run"),
+            threads=1,
+        )
+        assert conversion["status"] == "succeeded", conversion
+        verification = _verify(client, conversion)
+        assert verification["status"] == "succeeded", verification
+        status, refused = client.request(
+            "POST",
+            "/ops/bam/remove-source",
+            {"verification_job_id": verification["id"], "confirmed": True},
+        )
+        assert (status, refused["error"]["code"]) == (403, "lab_file_protected")
+        assert lab_bam.is_file()
+        assert lab_bam.read_bytes() == original_bytes
+        assert not list(lab_bam.parent.glob(".wgse-removed-*"))
+
+        # Verified conversion of a generated CRAM (inside WGSEv6/) is still removable.
+        cram = Path(
+            verification["result"]["details"]["verification"]["outputs"][0]["path"]
+        )
+        back_to_bam = _job(
+            client,
+            "bam/to-bam",
+            input=str(cram),
+            ref=str(ref),
+            outdir=str(alice.folder / "WGSEv6" / "roundtrip-run"),
+            threads=1,
+        )
+        assert back_to_bam["status"] == "succeeded", back_to_bam
+        back_verification = _verify(client, back_to_bam)
+        assert back_verification["status"] == "succeeded", back_verification
+        removed = _job(
+            client,
+            "bam/remove-source",
+            verification_job_id=back_verification["id"],
+            confirmed=True,
+        )
+        assert removed["status"] == "succeeded", removed
+        assert not cram.exists()
+        assert Path(removed["result"]["details"]["removal"]["recovery_path"]).is_file()
+        assert lab_bam.is_file()
+        assert lab_bam.read_bytes() == original_bytes
+
+
+def test_2652_remove_source_refuses_registry_lab_mark(tmp_path: Path) -> None:
+    root = tmp_path / "genomes"
+    root.mkdir()
+    bam, ref = _alignment(root.resolve())
+    original_bytes = bam.read_bytes()
+
+    with _serve(
+        tmp_path, [root], browse_roots=[root], allow_destructive=True
+    ) as client:
+        status, library = client.request("GET", "/library?include_unlisted=1")
+        assert status == 200
+        files = {f["name"]: f for p in library["people"] for f in p["files"]} | {
+            f["name"]: f for f in library["unassigned"]
+        }
+        status, _ = client.request(
+            "POST",
+            "/library/files/origin",
+            {
+                "version": library["version"],
+                "file_ids": [files[bam.name]["id"]],
+                "origin": "lab",
+            },
+        )
+        assert status == 200
+
+        verification = _verify(client, _convert(client, bam, ref))
+        assert verification["status"] == "succeeded", verification
+        status, refused = client.request(
+            "POST",
+            "/ops/bam/remove-source",
+            {"verification_job_id": verification["id"], "confirmed": True},
+        )
+        assert (status, refused["error"]["code"]) == (403, "lab_file_protected")
+        assert bam.is_file()
+        assert bam.read_bytes() == original_bytes
+        assert not list(bam.parent.glob(".wgse-removed-*"))

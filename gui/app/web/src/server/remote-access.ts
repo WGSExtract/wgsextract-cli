@@ -133,6 +133,7 @@ export function isRemoteSessionAllowedRoute(method: string, pathname: string): b
     if (method === "POST") {
         return pathname === "/api/remote-access/logout"
             || pathname === "/api/next/settings"
+            || pathname === "/api/next/docs/link"
             || remoteFileRoutePattern.test(pathname);
     }
     return false;

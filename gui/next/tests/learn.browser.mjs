@@ -244,11 +244,26 @@ test(
     );
 
     await page.goto(`${url}/next/learn`);
-    await page.getByRole("button", { name: "H600 Project wiki" }).click();
-    await page
-      .getByRole("status")
-      .filter({ hasText: /installed desktop app/ })
-      .waitFor();
+    const wikiButton = page.getByRole("button", { name: "H600 Project wiki" });
+    assert.equal(await wikiButton.getAttribute("href"), null);
+    assert.equal(await page.locator('a[href^="https://"]').count(), 0);
+    assert.deepEqual(helpRequests, []);
+    await page.evaluate(() => {
+      globalThis.__openedExternal = [];
+      globalThis.open = (...args) => {
+        globalThis.__openedExternal.push(args);
+        return null;
+      };
+    });
+    // Synthetic click must never open the destination.
+    await wikiButton.evaluate((element) => element.click());
+    assert.deepEqual(await page.evaluate(() => globalThis.__openedExternal), []);
+    assert.deepEqual(helpRequests, []);
+    // Trusted user click opens the validated shipped URL synchronously in preview mode.
+    await wikiButton.click();
+    assert.deepEqual(await page.evaluate(() => globalThis.__openedExternal), [
+      ["https://h600.org/wiki/HomePage", "_blank", "noopener,noreferrer"],
+    ]);
     assert.deepEqual(helpRequests, []);
   }
 );

@@ -12,7 +12,6 @@ export interface LibraryManage {
 
 export interface RemoveOutputsState {
   deleteOutputs: boolean;
-  confirmedDelete: boolean;
   fileIds: string[];
   version?: string;
   loading: boolean;
@@ -174,14 +173,6 @@ export const metaText = {
     return message("next.libraryMeta.deleteOutputsListHeading");
   },
   deleteOutputsIndexes: (indexes: string) => message("next.libraryMeta.deleteOutputsIndexes", { indexes }),
-  deleteOutputsConfirmCheck: (count: number) =>
-    plural(
-      {
-        one: "next.libraryMeta.deleteOutputsConfirmCheck.one",
-        other: "next.libraryMeta.deleteOutputsConfirmCheck.other",
-      },
-      count
-    ),
   get removeAndDeleteOutputs() {
     return message("next.libraryMeta.removeAndDeleteOutputs");
   },
