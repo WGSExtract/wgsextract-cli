@@ -764,3 +764,65 @@ test(
       .waitFor();
   }
 );
+
+test(
+  "#2684: wide desktop layouts widen Library, Person, and Tasks with multi-column cards and integrated person photo action",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await openDesktop(browser, { viewport: { width: 1920, height: 1080 } });
+    const main = page.getByRole("main");
+
+    // 1. Library widens beyond the old 1080px cap on 1920px displays.
+    await page.goto(`${url}/next/`);
+    await main.getByRole("heading", { level: 1, name: "Library", exact: true }).waitFor();
+    const libraryWidth = await page.locator(".page").evaluate((el) => el.getBoundingClientRect().width);
+    assert.ok(libraryWidth > 1200, `Expected Library .page width > 1200px at 1920px viewport, got ${libraryWidth}`);
+
+    // 2. Person page widens and integrates Choose photo… with the avatar instead of below Sample sex.
+    await page.goto(`${url}/next/people/${gordonSlug}`);
+    await main.getByRole("heading", { level: 1, name: "Gordon McDonald", exact: true }).waitFor();
+    const personWidth = await page.locator(".page").evaluate((el) => el.getBoundingClientRect().width);
+    assert.ok(personWidth > 1200, `Expected Person .page width > 1200px at 1920px viewport, got ${personWidth}`);
+    const choosePhoto = main.getByRole("button", { name: "Choose photo…" });
+    await choosePhoto.waitFor();
+    const photoInAvatarBlock = await main
+      .locator(".person-avatar-block")
+      .getByRole("button", { name: "Choose photo…" })
+      .count();
+    assert.equal(photoInAvatarBlock, 1, "Choose photo… must be grouped inside .person-avatar-block with the avatar");
+    const avatarBox = await main.locator(".person-avatar-block .avatar").boundingBox();
+    const photoBox = await choosePhoto.boundingBox();
+    const headingBox = await main
+      .getByRole("heading", { level: 1, name: "Gordon McDonald", exact: true })
+      .boundingBox();
+    assert.ok(avatarBox && photoBox && headingBox);
+    assert.ok(
+      photoBox.x < headingBox.x,
+      `Choose photo… (x=${photoBox.x}) should align with the avatar column, left of the summary heading (x=${headingBox.x})`
+    );
+
+    // 3. Tasks widens and renders a 2-column card grid on wide screens.
+    await page.goto(`${url}/next/tasks`);
+    await main.getByRole("heading", { level: 1, name: "Tasks", exact: true }).waitFor();
+    const tasksWidth = await page.locator(".page").evaluate((el) => el.getBoundingClientRect().width);
+    assert.ok(tasksWidth > 1200, `Expected Tasks .page width > 1200px at 1920px viewport, got ${tasksWidth}`);
+    const firstListCards = main.locator(".task-list").first().locator("a.task-row");
+    const card0 = await firstListCards.nth(0).boundingBox();
+    const card1 = await firstListCards.nth(1).boundingBox();
+    assert.ok(card0 && card1);
+    assert.ok(
+      Math.abs(card0.y - card1.y) < 4 && card1.x > card0.x + card0.width * 0.5,
+      `Expected multi-column Tasks card grid at 1920px, got card0=${JSON.stringify(card0)} card1=${JSON.stringify(card1)}`
+    );
+
+    // 4. All three pages keep zero horizontal overflow at 390px mobile width.
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const path of ["/next/", `/next/people/${gordonSlug}`, "/next/tasks"]) {
+      await page.goto(`${url}${path}`);
+      await settledBoundingBoxes(page, [main]);
+      await assertMainFits(page);
+    }
+  }
+);

@@ -140,6 +140,11 @@
   color: var(--c-text-2);
   font-variant-numeric: tabular-nums;
 }
+@media (min-width: 721px) {
+  .person-build-cell {
+    white-space: nowrap;
+  }
+}
 .person-coverage-cell {
   color: var(--c-text);
 }

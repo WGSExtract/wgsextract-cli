@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  backgroundJobs,
   decodeEvent,
   fraction,
   groupJobs,
+  isBackgroundProbe,
   jobMayHaveStarted,
   JobRequestError,
   onlineOnlyName,
   readOnlineOnlyDisclosure,
+  userJobs,
   type Job,
 } from "../src/jobs/api.ts";
 import { diagnosticAdvice } from "../src/jobs/failure-advice.ts";
@@ -293,4 +296,54 @@ test("#2375: a changed online-only list names its files and only a well-formed d
   ]) {
     assert.equal(readOnlineOnlyDisclosure(invalid), undefined);
   }
+});
+
+test("#2684: isBackgroundProbe separates internal query probes from user jobs and user queries", () => {
+  const created = "2026-12-13T00:00:00Z";
+  const all: Job[] = [
+    { id: "run-1", op: "lineage/y", kind: "job", status: "running", created },
+    {
+      id: "user-query-with-input",
+      op: "info/coverage-sample",
+      kind: "query",
+      status: "succeeded",
+      created,
+      inputs: { paths: ["/genomes/byron.cram"] },
+    },
+    {
+      id: "user-query-with-surface",
+      op: "lookup",
+      kind: "query",
+      status: "succeeded",
+      created,
+      origin: { surface: "tools" },
+    },
+    { id: "probe-ref", op: "ref/status", kind: "query", status: "succeeded", created },
+    { id: "probe-lib", op: "ref/library-list", status: "succeeded", created },
+    { id: "probe-deps-list", op: "deps/list", status: "running", created },
+    { id: "probe-deps-check", op: "deps/check", kind: "query", status: "succeeded", created },
+    {
+      id: "probe-automatic",
+      op: "mygenomes/scan",
+      kind: "query",
+      status: "succeeded",
+      created,
+      origin: { surface: "automatic" },
+    },
+    { id: "probe-unattached-query", op: "report-delta", kind: "query", status: "succeeded", created },
+  ];
+  assert.deepEqual(
+    userJobs(all).map((j) => j.id),
+    ["run-1", "user-query-with-input", "user-query-with-surface"]
+  );
+  assert.deepEqual(
+    backgroundJobs(all)
+      .map((j) => j.id)
+      .sort(),
+    ["probe-automatic", "probe-deps-check", "probe-deps-list", "probe-lib", "probe-ref", "probe-unattached-query"]
+  );
+  assert.equal(isBackgroundProbe(all[0]), false);
+  assert.equal(isBackgroundProbe(all[1]), false);
+  assert.equal(isBackgroundProbe(all[2]), false);
+  assert.equal(isBackgroundProbe(all[3]), true);
 });

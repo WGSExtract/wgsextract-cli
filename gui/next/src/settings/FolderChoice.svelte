@@ -154,7 +154,7 @@
       {#if editable}<div class="utility-actions">
           {#if settings.remote}
             <form
-              class="utility-actions"
+              class="utility-actions folder-path-form"
               onsubmit={(event) => {
                 event.preventDefault();
                 const selected = typed.trim();
@@ -167,13 +167,15 @@
               }}
             >
               <input
-                class="tool-input"
+                class="tool-input folder-path-input"
+                type="text"
                 aria-label={message("next.settings.serverFolderPath")}
+                placeholder={message("next.settings.folderPathPlaceholder")}
                 bind:value={typed}
                 disabled={disabled || !!working || destination !== undefined}
               />
               <button
-                class="ui-button"
+                class="utility-button"
                 type="submit"
                 disabled={disabled || !!working || !typed.trim() || destination !== undefined}
               >
@@ -257,3 +259,14 @@
     {/if}
   </div>
 </div>
+
+<style>
+  .folder-path-form {
+    flex: 1 1 16rem;
+    gap: 8px;
+  }
+  .folder-path-input {
+    flex: 1 1 12rem;
+    min-width: 0;
+  }
+</style>

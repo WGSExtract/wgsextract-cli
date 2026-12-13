@@ -246,7 +246,11 @@
             {t.toolStatuses[tool.status]}
           </Status>
         </td>
-        <td class="tool-version" data-label={t.toolVersion}>
+        <td
+          class="tool-version"
+          class:tool-version-unknown={tool.version == null && tool.status === "installed"}
+          data-label={t.toolVersion}
+        >
           {tool.version ?? (tool.status === "installed" ? t.toolVersionUnknown : "—")}
         </td>
         <td data-actions data-empty={!hasAction || undefined}>
@@ -389,6 +393,9 @@
   .tool-version {
     font-variant-numeric: tabular-nums;
   }
+  .tool-version-unknown {
+    color: var(--c-text-3);
+  }
   .action-empty {
     color: var(--c-text-3);
     font-size: var(--fs-xs);
@@ -402,13 +409,26 @@
       table-layout: fixed;
     }
     thead :global(th:nth-child(1)) {
-      width: 28%;
+      width: 30%;
     }
     thead :global(th:nth-child(2)) {
-      width: 20%;
+      width: 16%;
     }
     thead :global(th:nth-child(3)) {
-      width: 14%;
+      width: 22%;
+    }
+    thead :global(th:nth-child(4)) {
+      width: 32%;
+    }
+    .tool-version {
+      white-space: nowrap;
+      overflow-wrap: normal;
+    }
+    .inventory-row-actions {
+      gap: var(--sp-2);
+    }
+    .inventory-row-actions :global(:is(.utility-button, button, a)) {
+      white-space: nowrap;
     }
     .shared-group th[scope="row"] {
       padding-inline-start: var(--sp-6);
@@ -419,6 +439,11 @@
   }
   .tool-group {
     background: var(--c-surface-2);
+  }
+  .tool-group th[scope="rowgroup"] {
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    color: var(--c-text);
   }
   [data-requested] {
     background: var(--c-surface-2);

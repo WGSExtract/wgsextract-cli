@@ -2397,6 +2397,7 @@
 "next.jobs.alternate" = "Choisissez un autre dossier de sortie"  # i18n-source-hash:f9a0e81d
 "next.jobs.analysisDownloadDisclosure" = "Cette exécution peut demander les fichiers publics indiqués via votre proxy réseau s’il est configuré. Aucun échantillon ni résultat ne sera envoyé."  # i18n-source-hash:0d0846e7
 "next.jobs.attention" = "Intervention requise"  # i18n-source-hash:0d9d0df1
+"next.jobs.backgroundChecks" = "Vérifications en arrière-plan"  # i18n-source-hash:1b8f86fd
 "next.jobs.batchMember" = "Tâche du lot"  # i18n-source-hash:d27e7be9
 "next.jobs.cancel" = "Annuler"  # i18n-source-hash:77dfd213
 "next.jobs.cancelQueued" = "Annuler"  # i18n-source-hash:77dfd213
@@ -2490,6 +2491,7 @@
 "next.jobs.headline.samples.one" = "%{count} échantillon"  # i18n-source-hash:44cb5f10
 "next.jobs.headline.samples.other" = "%{count} échantillons"  # i18n-source-hash:e3c7f2ac
 "next.jobs.headline.y" = "Haplogroupe Y : %{haplogroup}"  # i18n-source-hash:f96a8f53
+"next.jobs.hideBackgroundChecks" = "Masquer les vérifications en arrière-plan"  # i18n-source-hash:169e0c25
 "next.jobs.history" = "Historique"  # i18n-source-hash:90ccd649
 "next.jobs.historyHelp" = "Jusqu'à 50 sorties enregistrées, avec avertissements et liens vers les résultats."  # i18n-source-hash:44adfcb2
 "next.jobs.historyRemoved.one" = "%{count} entrée retirée de l’historique. Les fichiers de sortie enregistrés ont été conservés."  # i18n-source-hash:7887716c
@@ -2583,6 +2585,7 @@
 "next.jobs.runningTool" = "Exécution de %{tool}"  # i18n-source-hash:b22a5ceb
 "next.jobs.selectAllHistory" = "Tout sélectionner"  # i18n-source-hash:913afff1
 "next.jobs.selectHistoryJob" = "Sélectionner %{job}"  # i18n-source-hash:8772afcd
+"next.jobs.showBackgroundChecks" = "Afficher les vérifications en arrière-plan (%{count})"  # i18n-source-hash:99ea12e0
 "next.jobs.staleAt" = "L’état de la tâche est inconnu pendant la reconnexion. Dernière mise à jour : %{time}."  # i18n-source-hash:c0b45429
 "next.jobs.startOver" = "Relancer"  # i18n-source-hash:ee1d36fe
 "next.jobs.started" = "%{time} démarré"  # i18n-source-hash:a23fc255
@@ -4275,6 +4278,7 @@
 "next.settings.diagnostics" = "Diagnostic"  # i18n-source-hash:3af2279f
 "next.settings.dismissRecovery" = "Avis de rejet de la récupération"  # i18n-source-hash:a99bd503
 "next.settings.display" = "Affichage"  # i18n-source-hash:574ff9b0
+"next.settings.folderPathPlaceholder" = "Saisir un chemin de dossier…"  # i18n-source-hash:cfe0fb25
 "next.settings.folders" = "Dossiers"  # i18n-source-hash:19adc47b
 "next.settings.installEnvironment" = "Installer l’environnement"  # i18n-source-hash:90107f21
 "next.settings.installHelp" = "Instructions d’installation des programmes"  # i18n-source-hash:f9fcee3c

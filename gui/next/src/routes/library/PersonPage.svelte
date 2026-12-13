@@ -261,26 +261,22 @@
 </script>
 
 <header class="person-heading">
-  <Avatar
-    {person}
-    size={256}
-    class="person-avatar"
-    onDecodeError={(failed: boolean) => {
-      photoDecodeFailed = failed;
-    }}
-  />
-  <div class="person-summary">
-    <h1>{person.name}</h1>
-    <p>{personSummaryLine(person, text.fileCount(files.length), sourceTypes)}</p>
-    {#if person.catalog_unreadable}<p class="person-warning" role="status">{metaText.catalogUnreadable}</p>{/if}
-    {#if person.note}<p>{person.note}</p>{/if}
-    <PersonSex {person} editable={Boolean(edit)} />
+  <div class="person-avatar-block">
+    <Avatar
+      {person}
+      size={256}
+      class="person-avatar"
+      onDecodeError={(failed: boolean) => {
+        photoDecodeFailed = failed;
+      }}
+    />
     {#if edit}
       <div class="person-photo-actions">
         <input bind:this={photoInput} hidden type="file" accept={PHOTO_ACCEPT} onchange={onPhotoChosen} />
         <button
           type="button"
-          class="ui-button"
+          class="ui-button person-photo-trigger"
+          data-kind="quiet"
           data-size="small"
           disabled={photoBusy !== null}
           onclick={() => photoInput?.click()}
@@ -290,7 +286,7 @@
         {#if person.avatar?.removable}
           <button
             type="button"
-            class="ui-button"
+            class="ui-button person-photo-trigger"
             data-kind="quiet"
             data-size="small"
             disabled={photoBusy !== null}
@@ -301,6 +297,13 @@
         {/if}
       </div>
     {/if}
+  </div>
+  <div class="person-summary">
+    <h1>{person.name}</h1>
+    <p>{personSummaryLine(person, text.fileCount(files.length), sourceTypes)}</p>
+    {#if person.catalog_unreadable}<p class="person-warning" role="status">{metaText.catalogUnreadable}</p>{/if}
+    {#if person.note}<p>{person.note}</p>{/if}
+    <PersonSex {person} editable={Boolean(edit)} />
     {#if heicUndisplayable}
       <p class="person-photo-note" role="status">{message("next.personPhoto.heicUnsupported")}</p>
     {/if}
@@ -473,26 +476,38 @@
     display: flex;
     flex-wrap: wrap;
     align-items: flex-start;
-    gap: 14px;
+    gap: 14px 18px;
+  }
+  .person-avatar-block {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    flex: none;
   }
   .person-summary {
     flex: 1;
     min-inline-size: 14ch;
     overflow-wrap: anywhere;
   }
-  .person-summary :global(.person-avatar),
-  .person-heading > :global(.person-avatar) {
-    inline-size: 44px;
-    block-size: 44px;
-    font-size: 15px;
-    margin-block-start: 5px;
+  .person-avatar-block :global(.person-avatar) {
+    inline-size: 56px;
+    block-size: 56px;
+    font-size: 18px;
+    margin-block-start: 2px;
   }
   .person-photo-actions {
     display: flex;
-    flex-wrap: wrap;
+    flex-direction: column;
     align-items: center;
-    gap: 8px;
-    margin-block-start: 8px;
+    gap: 2px;
+  }
+  @media (min-width: 801px) and (pointer: fine) {
+    .person-photo-trigger {
+      min-height: 24px;
+      padding: 2px 8px;
+      font-size: var(--fs-xs);
+    }
   }
   .person-photo-note {
     color: var(--c-text-2);
@@ -517,6 +532,11 @@
   @container main (min-width: 950px) {
     .person-body.with-tasks {
       grid-template-columns: minmax(0, 1fr) 320px;
+    }
+  }
+  @container main (min-width: 1200px) {
+    .person-body.with-tasks {
+      grid-template-columns: minmax(0, 1fr) 352px;
     }
   }
   .person-empty {
