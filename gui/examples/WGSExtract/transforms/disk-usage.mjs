@@ -88,11 +88,19 @@ const scanConcurrency = 32;
 /** Runs at most `limit` of the given tasks at once, in the order they were queued. */
 function limiter(limit) {
     let active = 0;
-    const queue = [];
+    // A cursor, not shift(): the queue can hold tens of thousands of stats, and shift() moves them all each time.
+    let queue = [];
+    let head = 0;
     const next = () => {
-        if (active >= limit || queue.length === 0) return;
+        if (active >= limit || head === queue.length) return;
         active += 1;
-        const { task, resolve, reject } = queue.shift();
+        const { task, resolve, reject } = queue[head];
+        queue[head] = undefined;
+        head += 1;
+        if (head === queue.length) {
+            queue = [];
+            head = 0;
+        }
         task().then(resolve, reject).finally(() => {
             active -= 1;
             next();
