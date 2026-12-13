@@ -534,6 +534,7 @@ test("#2009: browser file actions only serve current opaque receipts, with range
         reject(error);
       }
     });
+    t.after(() => req.destroy());
     req.on("error", reject);
     req.end();
   });
@@ -1363,12 +1364,17 @@ test("#2218: person photo bridge enforces 20 MiB size limits and forwards thumbn
       });
     });
     t.after(() => req.destroy());
+    req.setTimeout(15_000, () => req.destroy(new Error("Upload request timed out")));
     req.on("error", (err) => {
       // Server closing early after sending 413 may raise ECONNRESET/EPIPE on the writer;
       // resolve if the response already arrived, otherwise settle on close so Windows TCP RST cannot hang.
       if (err.code === "ECONNRESET" || err.code === "EPIPE") {
         if (responseStatus !== undefined && chunks.length > 0) {
           finishResponse();
+          return;
+        }
+        if (req.closed || req.destroyed) {
+          settle(reject, err);
           return;
         }
         req.once("close", () => {
@@ -1383,7 +1389,7 @@ test("#2218: person photo bridge enforces 20 MiB size limits and forwards thumbn
 
   // 1. Oversized Content-Length is rejected immediately with 413/too_large and zero upstream uploads.
   const overHeader = await sendUpload({ "content-length": String(maxBytes + 1) }, (req) => {
-    req.write(pngHeader);
+    req.flushHeaders();
   });
   assert.equal(overHeader.status, 413);
   assert.equal(overHeader.json?.error?.code, "too_large");
@@ -2111,6 +2117,7 @@ test("#2197: remote/non-loopback requests cannot change allowed roots or invoke 
         reject(error);
       }
     });
+    t.after(() => req.destroy());
     req.on("error", reject);
     req.end(body);
   });
@@ -2246,13 +2253,15 @@ test("#2197: job admission gate serializes submissions against allowed-roots res
   const rootsA = apiFetch(baseURL, "/api/next/settings/allowed-roots", {
     body: { action: "add", folder, confirmedCanonicalPath: await realpath(folder), expected: initial.allowedRoots, path: initial.path, target: initial.target },
   });
-  // A zero-wait probe submission is refused exactly while a restart is queued or running. Wait, in
-  // event-loop turns, until the restart is queued or has started its idle check.
+  // A zero-wait probe submission is refused exactly while a restart is queued or running. Wait
+  // until the restart is queued or has started its idle check without starving Windows NTFS I/O.
   const restartPending = async () => withJobSubmission(jobServer, async () => false, { waitMs: 0 }).catch(() => true);
+  const gateDeadline = Date.now() + 15_000;
   for (let turns = 0; ; turns += 1) {
     if (jobsChecks.length > 0 || activeAddressReads > readsBefore || await restartPending()) break;
-    assert.ok(turns < 1_000_000, "the allowed-roots request never reached the admission gate");
-    await new Promise(setImmediate);
+    assert.ok(Date.now() < gateDeadline, "the allowed-roots request never reached the admission gate");
+    if (turns < 10) await new Promise(setImmediate);
+    else await new Promise((resolve) => setTimeout(resolve, 5));
   }
   assert.equal(activeAddressReads, readsBefore, "the restart must not start while a submission is in flight");
   assert.deepEqual(jobsChecks, []);
@@ -4221,7 +4230,7 @@ test("#2187: /api/next/settings and /api/manifest reject with 409 if a bundle sw
 });
 
 test("#2187: server rejects bundle-bound requests carrying a stale x-wgse-bundle-generation header", async (t) => {
-  const { baseURL, port, calls, context, tempRoot } = await withTestServer(t, {
+  const { baseURL, port, server, calls, context, tempRoot } = await withTestServer(t, {
     bundleGeneration: 1,
     setupRevision: 1,
     nativePicker: {
@@ -4279,8 +4288,20 @@ test("#2187: server rejects bundle-bound requests carrying a stale x-wgse-bundle
 
   // Unfinished HTTP body arriving after bundleGeneration advances is rejected in readBody() before writing.
   const delayedPayload = JSON.stringify({ controlID: "settings", values: { threads: "99" } });
+  const delayedRequestID = randomUUID();
+  const delayedObserved = Promise.withResolvers();
+  const observeDelayed = (request) => {
+    if (request.headers["x-test-request-id"] === delayedRequestID) delayedObserved.resolve(request);
+  };
+  server.on("request", observeDelayed);
   let finishDelayedBody;
   const delayedResponse = new Promise((resolve, reject) => {
+    let settled = false;
+    const settle = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      fn(value);
+    };
     const req = httpRequest({
       agent: false,
       hostname: "127.0.0.1",
@@ -4290,21 +4311,39 @@ test("#2187: server rejects bundle-bound requests carrying a stale x-wgse-bundle
       headers: {
         "x-gfc-token": apiToken,
         "x-wgse-bundle-generation": "1",
+        "x-test-request-id": delayedRequestID,
         "content-type": "application/json",
         "content-length": Buffer.byteLength(delayedPayload),
       },
     }, (res) => {
       const chunks = [];
       res.on("data", (chunk) => chunks.push(chunk));
-      res.on("end", () => resolve({ status: res.statusCode, body: JSON.parse(Buffer.concat(chunks).toString("utf8")) }));
+      res.on("end", () => {
+        try {
+          settle(resolve, { status: res.statusCode, body: JSON.parse(Buffer.concat(chunks).toString("utf8")) });
+        } catch (error) {
+          settle(reject, error);
+        }
+      });
+      res.on("error", (error) => settle(reject, error));
+      res.on("close", () => {
+        if (!settled) settle(reject, new Error(`Delayed save response closed early (status ${res.statusCode ?? "none"})`));
+      });
     });
-    req.on("error", reject);
+    req.on("error", (error) => settle(reject, error));
     req.write(delayedPayload.slice(0, 12));
     req.flushHeaders();
     t.after(() => req.destroy());
     finishDelayedBody = () => req.end(delayedPayload.slice(12));
   });
-  await new Promise((resolve) => setTimeout(resolve, 25));
+  try {
+    await Promise.race([
+      delayedObserved.promise,
+      delayedResponse.then(() => assert.fail("Delayed config save answered before its partial request was observed")),
+    ]);
+  } finally {
+    server.off("request", observeDelayed);
+  }
   context.bundleGeneration = 2;
   finishDelayedBody();
   const delayedResult = await delayedResponse;
@@ -4475,8 +4514,10 @@ test("#2190: Next UI serves index.html for any /next/* deep path while keeping /
         const chunks = [];
         res.on("data", (chunk) => chunks.push(chunk));
         res.on("end", () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString("utf8") }));
+        res.on("error", reject);
       },
     );
+    t.after(() => req.destroy());
     req.on("error", reject);
     req.end();
   });

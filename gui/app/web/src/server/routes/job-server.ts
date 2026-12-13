@@ -112,6 +112,7 @@ export async function serveJobServerBridge(
     const controller = new AbortController();
     const disconnect = () => controller.abort();
     response.once("close", disconnect);
+    if (response.destroyed) disconnect();
     try {
         let parameters: Record<string, unknown> | undefined;
         let body: string | Buffer | undefined;
@@ -257,7 +258,7 @@ export async function sendOpenedPersonPhoto(
 ) {
     try {
         if (photo.bodyless) {
-            photo.upstream.resume();
+            photo.upstream.destroy();
             response.writeHead(photo.status, photo.headers);
             response.end();
             return;
@@ -265,9 +266,8 @@ export async function sendOpenedPersonPhoto(
         response.writeHead(photo.status, photo.headers);
         response.flushHeaders();
         await pipeline(photo.upstream, response, { signal });
-    } catch (error) {
+    } finally {
         photo.upstream.destroy();
-        throw error;
     }
 }
 
@@ -328,7 +328,11 @@ async function forward(
     // Never pass through headers such as Set-Cookie, Location, CORS or credentials.
     response.writeHead(status, { "content-type": contentType, "cache-control": "no-store" });
     response.flushHeaders();
-    await pipeline(upstream, response, { signal });
+    try {
+        await pipeline(upstream, response, { signal });
+    } finally {
+        upstream.destroy();
+    }
 }
 
 function unavailable(status = 503) {

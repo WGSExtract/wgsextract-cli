@@ -745,7 +745,13 @@ test("#1591 maps local OS cost signals, not connectivity, to constrained", async
     ];
     for (const [platform, signals] of cases) {
         for (const [output, expected] of signals) {
-            const detect = createNetworkCostDetector(platform, async () => output, "/native");
+            const detect = createNetworkCostDetector(platform, async (executable, args) => {
+                if (platform === "win32") {
+                    assert.equal(executable, "powershell.exe");
+                    assert.deepEqual(args.slice(0, 6), ["-NoLogo", "-NoProfile", "-NonInteractive", "-InputFormat", "None", "-Command"]);
+                }
+                return output;
+            }, "/native");
             assert.equal(await detect(), expected, `${platform}: ${output}`);
         }
     }
