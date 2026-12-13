@@ -102,6 +102,29 @@ def _read_head(path: Path) -> bytes:
         return stream.read(4096)
 
 
+def _zip_text_head(head: bytes) -> bytes | None:
+    """The start of a ZIP's first member when it is a .txt, .csv or .tsv,
+    from the archive's first bytes alone (its local header and the data after
+    it; the central directory at the end is never read)."""
+    if len(head) < 30 or head[:4] != b"PK\x03\x04":
+        return None
+    method = int.from_bytes(head[8:10], "little")
+    name_len = int.from_bytes(head[26:28], "little")
+    extra_len = int.from_bytes(head[28:30], "little")
+    member = head[30 : 30 + name_len].decode("utf-8", "replace").lower()
+    if not member.endswith((".txt", ".csv", ".tsv")):
+        return None
+    data = head[30 + name_len + extra_len :]
+    if method == 0:
+        return data
+    if method != 8:
+        return None
+    try:
+        return zlib.decompressobj(-zlib.MAX_WBITS).decompress(data, 4096)
+    except zlib.error:
+        return None
+
+
 def _kind(
     path: Path,
     read_head: Callable[[Path], bytes] = _read_head,
@@ -118,21 +141,17 @@ def _kind(
     if not allow_read:
         return "unknown"
     if name.endswith(".zip"):
-        return (
-            "RAW"
-            if name.startswith(
-                (
-                    "genome_",
-                    "23andme",
-                    "ancestrydna",
-                    "myheritage",
-                    "ftdna",
-                    "livingdna",
-                )
-            )
-            else None
-        )
-    raw_head = read_head(path)
+        if name.startswith(
+            ("genome_", "23andme", "ancestrydna", "myheritage", "ftdna", "livingdna")
+        ):
+            return "RAW"
+        # A kit WGS Extract zipped: <base>_23andMe_V3.zip holds <base>_23andMe_V3.txt.
+        member_head = _zip_text_head(read_head(path))
+        if member_head is None:
+            return None
+        raw_head = member_head
+    else:
+        raw_head = read_head(path)
     if gz_raw and raw_head[:2] == b"\x1f\x8b":
         try:
             raw_head = zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(

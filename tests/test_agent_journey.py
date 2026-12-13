@@ -17,7 +17,7 @@ from pathlib import Path
 
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_htslib
-from tests.microarray_helpers import install_all_sites
+from tests.microarray_helpers import install_all_sites, kit_text
 from tests.test_microarray_library import MARKERS, _library, _sample_bam
 from wgsextract_cli.core.dependencies import get_tool_path
 
@@ -118,7 +118,7 @@ def test_an_agent_gets_from_top_level_help_to_a_23andme_file(tmp_path: Path):
     )
     genotypes = {
         line.split("\t")[0]: line.split("\t")[3].strip()
-        for line in kit.read_text(encoding="utf-8").splitlines()
+        for line in kit_text(kit).splitlines()
         if not line.startswith("#")
     }
     assert genotypes == {rsid: genotype for rsid, _, genotype in MARKERS}

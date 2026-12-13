@@ -11,7 +11,7 @@ import pytest
 
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import bgzip_index, needs_htslib
-from tests.microarray_helpers import install_all_sites, microarray_params
+from tests.microarray_helpers import install_all_sites, kit_text, microarray_params
 from tests.test_microarray_library import _library
 
 pytestmark = needs_htslib
@@ -79,7 +79,7 @@ def _microarray(
 def _kit(path: Path) -> dict[str, str]:
     return {
         line.split("\t")[0]: line.split("\t")[3].strip()
-        for line in path.read_text(encoding="utf-8").splitlines()
+        for line in kit_text(path).splitlines()
         if not line.startswith("#")
     }
 
@@ -126,7 +126,7 @@ def test_joint_vcf_needs_a_sample_and_exports_only_that_sample(tmp_path, library
 
     done = _microarray(config, joint, fasta, target, outdir, "--sample", "P2_N")
     assert done.returncode == 0, done.stderr
-    assert _kit(outdir / "joint_germline_P2_N_23andMe_V3.txt") == {
+    assert _kit(outdir / "joint_germline_P2_N_23andMe_V3.zip") == {
         "rs101": "AC",
         "rs102": "CC",
         "rs103": "AA",
@@ -169,7 +169,7 @@ def test_issue_1243_bgz_and_upper_case_vcf_inputs_are_vcfs(tmp_path, library, na
     outdir = tmp_path / "out"
     done = _microarray(config, vcf, fasta, target, outdir)
     assert done.returncode == 0, done.stderr
-    assert _kit(outdir / f"{stem}_23andMe_V3.txt") == {
+    assert _kit(outdir / f"{stem}_23andMe_V3.zip") == {
         "rs101": "CC",
         "rs102": "AG",
         "rs103": "AA",
@@ -207,7 +207,7 @@ def test_issue_1044_reference_blocks_need_minimum_and_gaps_are_no_calls(
     done = _microarray(config, gvcf, fasta, target, outdir)
     assert done.returncode == 0, done.stderr
     # Named like the input, so the gVCF's kit can't replace its VCF's.
-    assert _kit(outdir / "P1_N.deepvariant.g_23andMe_V3.txt") == {
+    assert _kit(outdir / "P1_N.deepvariant.g_23andMe_V3.zip") == {
         "rs101": "AA" if with_minimum else "--",
         "rs102": "CC",
         "rs103": "--",

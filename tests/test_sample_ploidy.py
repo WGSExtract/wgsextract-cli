@@ -12,6 +12,7 @@ from tests.htslib_helpers import (
     vcf_calls,
     write_fasta,
 )
+from tests.microarray_helpers import kit_text
 from tests.test_microarray_vendor_formats import _templates
 from wgsextract_cli.api._specs.lineage import YPrivateParams
 from wgsextract_cli.commands import lineage
@@ -216,7 +217,7 @@ def test_microarray_normalizes_region_before_custom_sex_ploidy(
     assert _scanned_sex(bam) == "Unknown"
     assert vcf_calls(out / "man_combined.vcf.gz")[0][-1] == "1"
     assert not list(out.glob("*.samples.txt"))
-    export = next(out.glob("*23andMe_V4.txt")).read_text(encoding="utf-8")
+    export = kit_text(next(out.glob("*23andMe_V4.zip")))
     assert export == "rs1000\t20\t1000\tAA\n"
 
 

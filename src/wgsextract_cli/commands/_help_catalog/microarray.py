@@ -4,8 +4,8 @@ from . import CommandHelp, _h
 
 ENTRIES: dict[str, CommandHelp] = {
     "microarray": _h(
-        "<input stem>_<format>.txt (or the vendor's extension) per format, "
-        "such as sample_23andMe_V5.txt, and <input stem>_CombinedKit.txt; with "
+        "<input stem>_<format>.zip per format, holding the vendor's .txt or .csv "
+        "(such as sample_23andMe_V5.zip), and a plain <input stem>_CombinedKit.txt; with "
         "--format also <input stem>_genotypes.tsv or .parquet. Each output "
         "gets an <output>.inputs.json of the inputs and options that made it; "
         "a rerun reuses outputs whose inputs are unchanged.",

@@ -10,6 +10,7 @@ import pytest
 
 from tests import test_microarray_simulation as sim
 from tests.htslib_helpers import needs_htslib
+from tests.microarray_helpers import kit_text
 from wgsextract_cli import api
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import run_command
@@ -53,15 +54,13 @@ def test_issue_1242_unindexed_vcf_forms_get_the_bgzipped_kit(tmp_path, library, 
     kits, regional = {}, {}
     for form, source in sources.items():
         sim._microarray(source, fasta, tmp_path / f"out-{form}")
-        kits[form] = (tmp_path / f"out-{form}/female_23andMe_V3.txt").read_text(
-            encoding="utf-8"
-        )
+        kits[form] = kit_text(tmp_path / f"out-{form}/female_23andMe_V3.zip")
         sim._microarray(source, fasta, tmp_path / f"region-{form}", "--region", region)
         regional[form] = sim._genotypes(
             tmp_path / f"region-{form}/female_CombinedKit.txt"
         )
 
-    called = sim._genotypes(tmp_path / "out-vcf.gz/female_23andMe_V3.txt")
+    called = sim._genotypes(tmp_path / "out-vcf.gz/female_23andMe_V3.zip")
     assert {k: v for k, v in called.items() if v != "--"} == {
         "rsHet": "AC",
         "rsAlt": "CC",
@@ -135,10 +134,8 @@ def test_issue_1242_plain_vcf_layouts_get_the_bgzipped_kit(
     sim._microarray(vcf_gz, fasta, tmp_path / "out-indexed")
     sim._microarray(plain, fasta, tmp_path / "out-plain")
 
-    kit = (tmp_path / "out-plain/female_23andMe_V3.txt").read_text(encoding="utf-8")
-    assert kit == (tmp_path / "out-indexed/female_23andMe_V3.txt").read_text(
-        encoding="utf-8"
-    )
+    kit = kit_text(tmp_path / "out-plain/female_23andMe_V3.zip")
+    assert kit == kit_text(tmp_path / "out-indexed/female_23andMe_V3.zip")
     assert "rsAlt\t1\t2000\tCC" in kit  # the later of two calls at one position
 
 
@@ -169,10 +166,8 @@ def test_issue_1242_bgzipped_vcf_that_cannot_be_indexed_uses_a_copy(
         folder.chmod(0o755)
 
     sim._microarray(vcf_gz, fasta, tmp_path / "out-indexed")
-    kit = (tmp_path / "out/female_23andMe_V3.txt").read_text(encoding="utf-8")
-    assert kit == (tmp_path / "out-indexed/female_23andMe_V3.txt").read_text(
-        encoding="utf-8"
-    )
+    kit = kit_text(tmp_path / "out/female_23andMe_V3.zip")
+    assert kit == kit_text(tmp_path / "out-indexed/female_23andMe_V3.zip")
     assert not list((tmp_path / "out").rglob("input.vcf.gz"))
 
 
@@ -187,7 +182,7 @@ def test_issue_1242_plain_multi_sample_vcf_exports_the_chosen_sample(tmp_path, l
         plain, fasta, tmp_path / "region", "--sample", "S2", "--region", "chrX"
     )
 
-    called = sim._genotypes(tmp_path / "out/joint_S2_23andMe_V3.txt")
+    called = sim._genotypes(tmp_path / "out/joint_S2_23andMe_V3.zip")
     assert {k: v for k, v in called.items() if v != "--"} == {
         "rsHet": "AC",
         "rsAlt": "CC",
@@ -218,5 +213,5 @@ def test_issue_1242_kits_made_before_the_fix_are_regenerated(tmp_path, library):
     rerun = api.microarray.generate(params)
 
     reused = {Path(o.path).name: o.metrics.get("reused") for o in rerun.outputs}
-    assert not reused["female_23andMe_V3.txt"]
+    assert not reused["female_23andMe_V3.zip"]
     assert not reused["female_CombinedKit.txt"]
