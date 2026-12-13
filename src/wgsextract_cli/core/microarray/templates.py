@@ -171,10 +171,11 @@ DELTA_SUFFIX = ".delta.gz"
 DELTA_EXTENSIONS = (".gz", DELTA_SUFFIX)
 
 
-# When True, template bodies and delta bases are decoded line-by-line rather
-# than read whole into memory (used on low-memory paths).
+# Stream template bodies and delta bases line-by-line by default so callers
+# outside the memory-budgeted template_id_cache scope (such as vendor export
+# and target collection) never materialize whole decompressed templates.
 _STREAM_TEMPLATE_BODIES: ContextVar[bool] = ContextVar(
-    "stream_template_bodies", default=False
+    "stream_template_bodies", default=True
 )
 
 

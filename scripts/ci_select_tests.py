@@ -321,28 +321,53 @@ def _lazy_export_table(
         and arg1.id == "__package__"
     ):
         return None
-    # Reject any top-level/other dynamic mutation of _LAZY_EXPORTS.
+    # Allow only the verified top-level definition and direct read-only accesses;
+    # reject any alias/escape (e.g. `exports = _LAZY_EXPORTS`) or mutation so
+    # runtime mutations can never cause a selector miss.
+    _SAFE_READ_CALLS = frozenset(
+        {"list", "sorted", "set", "tuple", "frozenset", "len", "iter"}
+    )
     for node in nodes:
         if isinstance(node, ast.Name) and node.id == "_LAZY_EXPORTS":
             parent = parents.get(node)
-            if isinstance(node.ctx, (ast.Store, ast.Del)):
+            if isinstance(node.ctx, ast.Store):
                 if not (
                     isinstance(parent, (ast.Assign, ast.AnnAssign))
                     and parent in tree.body
                 ):
                     return None
-            elif (
+                continue
+            if not isinstance(node.ctx, ast.Load):
+                return None
+            if (
                 isinstance(parent, ast.Subscript)
                 and parent.value is node
-                and not isinstance(parent.ctx, ast.Load)
+                and isinstance(parent.ctx, ast.Load)
             ):
-                return None
-            elif (
+                continue
+            if (
                 isinstance(parent, ast.Attribute)
                 and parent.value is node
-                and parent.attr not in {"get", "keys", "items", "values"}
+                and parent.attr in {"get", "keys", "items", "values"}
             ):
-                return None
+                continue
+            if (
+                isinstance(parent, ast.Compare)
+                and node in parent.comparators
+                and all(isinstance(op, (ast.In, ast.NotIn)) for op in parent.ops)
+            ):
+                continue
+            if (
+                isinstance(parent, ast.Call)
+                and isinstance(parent.func, ast.Name)
+                and parent.func.id in _SAFE_READ_CALLS
+                and parent.args == [node]
+                and not parent.keywords
+            ):
+                continue
+            if isinstance(parent, ast.Starred) and parent.value is node:
+                continue
+            return None
     return table, call
 
 

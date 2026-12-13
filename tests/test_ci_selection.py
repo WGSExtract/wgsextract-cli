@@ -1484,3 +1484,34 @@ def test_2417_declared_test_lists_filter_to_head_modules(tmp_path: Path) -> None
     assert select_tests(["scripts/maintainer_files.py"], repository=root) == [
         "tests/test_ystr.py"
     ]
+
+
+def test_2606_aliased_lazy_exports_table_fails_open(tmp_path: Path) -> None:
+    """Aliasing _LAZY_EXPORTS (`exports = _LAZY_EXPORTS`) can mutate targets at runtime
+    and must fail open so downstream changes are never missed by test selection."""
+    root = repository(
+        tmp_path,
+        {
+            "src/wgsextract_cli/pkg/__init__.py": (
+                "from importlib import import_module\n"
+                "_LAZY_EXPORTS = {'Red': ('.red', 'Red'), 'Blue': ('.blue', 'Blue')}\n"
+                "exports = _LAZY_EXPORTS\n"
+                "exports['Red'] = ('.blue', 'Blue')\n"
+                "def __getattr__(name: str):\n"
+                "    target = _LAZY_EXPORTS.get(name)\n"
+                "    if target is None:\n"
+                "        raise AttributeError(name)\n"
+                "    module_name, attr = target\n"
+                "    mod = import_module(module_name, __package__)\n"
+                "    return mod if attr is None else getattr(mod, attr)\n"
+            ),
+            "src/wgsextract_cli/pkg/red.py": "Red = 1\n",
+            "src/wgsextract_cli/pkg/blue.py": "Blue = 2\n",
+            "tests/test_red.py": (
+                "from wgsextract_cli.pkg import Red\ndef test_red(): assert Red == 2\n"
+            ),
+        },
+    )
+    assert select_tests(["src/wgsextract_cli/pkg/blue.py"], repository=root) == [
+        "tests/test_red.py"
+    ]
