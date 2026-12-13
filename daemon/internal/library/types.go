@@ -137,6 +137,84 @@ func (r *LibraryReadiness) Clone() *LibraryReadiness {
 	return &cp
 }
 
+// CoverageChromosome matches CoverageChromosome in src/wgsextract_cli/server/transport.py.
+type CoverageChromosome struct {
+	Name       string   `json:"name"`
+	Depth      *float64 `json:"depth,omitempty"`
+	BreadthPct *float64 `json:"breadth_pct,omitempty"`
+}
+
+// Clone returns a deep copy of CoverageChromosome.
+func (c CoverageChromosome) Clone() CoverageChromosome {
+	cp := c
+	if c.Depth != nil {
+		v := *c.Depth
+		cp.Depth = &v
+	}
+	if c.BreadthPct != nil {
+		v := *c.BreadthPct
+		cp.BreadthPct = &v
+	}
+	return cp
+}
+
+// CoverageSummary matches CoverageSummary in src/wgsextract_cli/server/transport.py.
+type CoverageSummary struct {
+	JobID         string               `json:"job_id"`
+	Scope         string               `json:"scope"`
+	Region        string               `json:"region,omitempty"`
+	Sampled       bool                 `json:"sampled"`
+	DepthMethod   string               `json:"depth_method,omitempty"`
+	BreadthMethod string               `json:"breadth_method,omitempty"`
+	NGapsExcluded *bool                `json:"n_gaps_excluded,omitempty"`
+	MeanDepth     *float64             `json:"mean_depth,omitempty"`
+	MappedPct     *float64             `json:"mapped_pct,omitempty"`
+	ReadLength    *float64             `json:"read_length,omitempty"`
+	Paired        *bool                `json:"paired,omitempty"`
+	Chromosomes   []CoverageChromosome `json:"chromosomes"`
+}
+
+// Clone returns a deep copy of CoverageSummary.
+func (s *CoverageSummary) Clone() *CoverageSummary {
+	if s == nil {
+		return nil
+	}
+	cp := *s
+	if s.NGapsExcluded != nil {
+		v := *s.NGapsExcluded
+		cp.NGapsExcluded = &v
+	}
+	if s.MeanDepth != nil {
+		v := *s.MeanDepth
+		cp.MeanDepth = &v
+	}
+	if s.MappedPct != nil {
+		v := *s.MappedPct
+		cp.MappedPct = &v
+	}
+	if s.ReadLength != nil {
+		v := *s.ReadLength
+		cp.ReadLength = &v
+	}
+	if s.Paired != nil {
+		v := *s.Paired
+		cp.Paired = &v
+	}
+	cp.Chromosomes = make([]CoverageChromosome, len(s.Chromosomes))
+	for i, row := range s.Chromosomes {
+		cp.Chromosomes[i] = row.Clone()
+	}
+	return &cp
+}
+
+// CoverageFileTarget identifies a visible local BAM/CRAM file eligible for saved
+// coverage job enrichment.
+type CoverageFileTarget struct {
+	FileID string
+	Path   string
+	Stamp  FileStamp
+}
+
 // LibrarySelection matches LibrarySelection in src/wgsextract_cli/server/transport.py.
 type LibrarySelection struct {
 	Root        string `json:"root"`
@@ -160,6 +238,7 @@ type LibraryFile struct {
 	RefSignature     string            `json:"-"`
 	Depth            *float64          `json:"depth,omitempty"`
 	DepthEstimated   bool              `json:"depth_estimated,omitempty"`
+	Coverage         *CoverageSummary  `json:"coverage,omitempty"`
 	Sex              string            `json:"sex,omitempty"`
 	SexEvidence      *LibrarySex       `json:"sex_evidence,omitempty"`
 	ObservedSex      *LibrarySex       `json:"observed_sex,omitempty"`
@@ -186,6 +265,7 @@ func (f LibraryFile) Clone() LibraryFile {
 		v := *f.Depth
 		cp.Depth = &v
 	}
+	cp.Coverage = f.Coverage.Clone()
 	cp.SexEvidence = f.SexEvidence.Clone()
 	cp.ObservedSex = f.ObservedSex.Clone()
 	cp.Readiness = f.Readiness.Clone()
@@ -434,6 +514,25 @@ func (l *Library) RedactForRemote() *Library {
 	return cp
 }
 
+func sanitizeRemoteCoverage(c *CoverageSummary) *CoverageSummary {
+	if c == nil {
+		return nil
+	}
+	cp := c.Clone()
+	if cp.Region != "" && containsPathLikeText(cp.Region) {
+		cp.Region = ""
+	}
+	kept := make([]CoverageChromosome, 0, len(cp.Chromosomes))
+	for _, row := range cp.Chromosomes {
+		if row.Name == "" || strings.ContainsAny(row.Name, `/\:~`) || containsPathLikeText(row.Name) {
+			continue
+		}
+		kept = append(kept, row)
+	}
+	cp.Chromosomes = kept
+	return cp
+}
+
 func stripFileDesktopDetails(f *LibraryFile, remote bool) {
 	f.Location = ""
 	f.Generation = ""
@@ -447,6 +546,7 @@ func stripFileDesktopDetails(f *LibraryFile, remote bool) {
 		f.Sex = sanitizeRemoteSexValue(f.Sex)
 		f.SexEvidence = sanitizeRemoteSex(f.SexEvidence)
 		f.ObservedSex = sanitizeRemoteSex(f.ObservedSex)
+		f.Coverage = sanitizeRemoteCoverage(f.Coverage)
 	}
 	if f.Readiness != nil {
 		f.Readiness.Repairs = nil

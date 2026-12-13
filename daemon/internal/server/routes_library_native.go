@@ -213,6 +213,7 @@ func (s *Server) handleNativeV1LibraryGet(w http.ResponseWriter, r *http.Request
 		IncludeUnlisted: includeUnlisted,
 		RedactRemote:    false,
 		JobEpoch:        jobEpoch,
+		CoverageLookup:  s.libraryCoverageLookup(ws),
 	})
 	if err != nil {
 		if errors.Is(err, context.Canceled) || r.Context().Err() != nil {
@@ -945,6 +946,7 @@ func (s *Server) handleNativeNextLibrary(w http.ResponseWriter, r *http.Request,
 		IncludeUnlisted: false,
 		RedactRemote:    redactRemote,
 		JobEpoch:        jobEpoch,
+		CoverageLookup:  s.libraryCoverageLookup(ws),
 	})
 	if err != nil {
 		if errors.Is(err, context.Canceled) || r.Context().Err() != nil {

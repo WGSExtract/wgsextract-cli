@@ -167,8 +167,12 @@ def caller_setup(
     Path(outdir).mkdir(parents=True, exist_ok=True)
     logging.debug(f"Output directory: {str(absolute_path(outdir))}")
 
+    header = get_bam_header(input_file)
     lib = ReferenceLibrary(
-        ref, calculate_bam_md5(input_file, None), input_path=input_file
+        ref,
+        calculate_bam_md5(input_file, header=header),
+        input_path=input_file,
+        header=header,
     )
     resolved_ref = lib.fasta
     logging.debug(f"Resolved reference: {resolved_ref}")

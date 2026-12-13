@@ -299,8 +299,40 @@ func (m *Manager) RecoveredIDs() []string { return m.history.RecoveredIDs() }
 func (m *Manager) HistoryUsage() JobHistoryUsage { return m.history.Usage() }
 
 // FinishedGeneration returns a monotonically increasing counter bumped whenever
-// any job transitions to a terminal status (used for immediate library cache invalidation).
+// any job transitions to a terminal status or finished history records are removed/pruned
+// (used for immediate library cache invalidation).
 func (m *Manager) FinishedGeneration() uint64 { return m.finishedGen.Load() }
+
+// WholeFileCoverageReceipts returns whole-file coverage receipts from both
+// durable history and newly finished in-memory records not yet flushed to disk.
+func (m *Manager) WholeFileCoverageReceipts() []CoverageReceipt {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	pending := make([]*JobRecord, 0, len(m.unsaved))
+	for _, rec := range m.unsaved {
+		if rec != nil && rec.Status == StatusSucceeded &&
+			(rec.Op == CoverageExactOp || rec.Op == CoverageSampleOp) {
+			pending = append(pending, rec.Clone())
+		}
+	}
+	m.mu.Unlock()
+
+	saved := m.history.WholeFileCoverageReceipts()
+	if len(pending) == 0 {
+		return saved
+	}
+	out := make([]CoverageReceipt, 0, len(saved)+len(pending))
+	out = append(out, saved...)
+	for _, rec := range pending {
+		receipt := ExtractCoverageReceipt(rec, 0, true)
+		if receipt != nil && receipt.Summary.Scope == "whole_file" && receipt.Summary.MeanDepth != nil {
+			out = append(out, *receipt)
+		}
+	}
+	return out
+}
 
 // Allowed returns a defensive copy of the configured allowed roots, preserving nil (unrestricted)
 // vs non-nil empty []string{} (deny all).
@@ -1376,6 +1408,9 @@ func (m *Manager) RemoveHistory(jobIDs []string, allFinished bool, strict bool) 
 	if strict && len(removed) == 0 {
 		return nil, &RequestError{Status: http.StatusNotFound, Code: "unknown_job", Message: fmt.Sprintf("No job %q.", targets[0])}
 	}
+	if len(removed) > 0 {
+		m.finishedGen.Add(1)
+	}
 	return removed, nil
 }
 
@@ -2201,7 +2236,9 @@ func (m *Manager) persistFinished(rec *JobRecord) {
 	}
 
 	if anySaved {
-		m.history.Prune(m.canReleaseHistory)
+		if m.history.Prune(m.canReleaseHistory) > 0 {
+			m.finishedGen.Add(1)
+		}
 	}
 }
 

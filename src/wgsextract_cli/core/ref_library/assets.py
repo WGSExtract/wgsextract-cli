@@ -477,6 +477,29 @@ def fasta_build(fasta: PathInput, *, probe: ReferenceProbe | None = None) -> str
     )
 
 
+def read_dict_sequences(
+    fasta: PathInput, *, probe: ReferenceProbe | None = None
+) -> list[dict[str, str]]:
+    """@SQ tag rows from a FASTA's local .dict, respecting probe/online-only bounds."""
+    dict_path = Path(reference_dict_path(fasta))
+    try:
+        readable = (
+            read_scope.may_follow(dict_path)
+            and online_only.may_read(dict_path)
+            and not execution_context.is_unapproved_online_only(dict_path)
+            and dict_path.is_file()
+        )
+        if not readable:
+            return []
+        with _open_reference_metadata(dict_path, probe) as stream:
+            return header_sequences(stream.read())
+    except OSError as error:
+        _raise_if_metadata_refused(error, dict_path, probe)
+        return []
+    except UnicodeDecodeError:
+        return []
+
+
 def fasta_index_build(
     fasta: PathInput,
     *,
@@ -488,23 +511,7 @@ def fasta_index_build(
     lengths = lengths or read_fai_lengths(fasta, probe=probe)
     if build := build_from_chr1_length(lengths):
         return build
-    dict_path = Path(reference_dict_path(fasta))
-    try:
-        readable = (
-            read_scope.may_follow(dict_path)
-            and online_only.may_read(dict_path)
-            and not execution_context.is_unapproved_online_only(dict_path)
-            and dict_path.is_file()
-        )
-        dictionary = []
-        if readable:
-            with _open_reference_metadata(dict_path, probe) as stream:
-                dictionary = header_sequences(stream.read())
-    except OSError as error:
-        _raise_if_metadata_refused(error, dict_path, probe)
-        dictionary = []
-    except UnicodeDecodeError:
-        dictionary = []
+    dictionary = read_dict_sequences(fasta, probe=probe)
     lengths = lengths or {
         row["SN"]: int(row["LN"])
         for row in dictionary

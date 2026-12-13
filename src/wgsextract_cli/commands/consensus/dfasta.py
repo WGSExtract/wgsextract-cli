@@ -18,6 +18,7 @@ from wgsextract_cli.api._specs.raw import ConsensusDfastaParams, ConsensusToGvcf
 from wgsextract_cli.commands.consensus.apply import (
     _reference_lengths,
 )
+from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.command_messages.raw import LOG_MESSAGES as RAW_LOG
 from wgsextract_cli.core.dependency_checks import (
@@ -44,6 +45,7 @@ from wgsextract_cli.core.utils import (
 )
 from wgsextract_cli.core.variant_confidence_header import detect_caller
 from wgsextract_cli.core.variant_files import (
+    calculate_bam_md5,
     check_vcf_build,
     ensure_vcf_prepared,
     indexed_vcf_publication,
@@ -576,7 +578,16 @@ def run_to_fasta(params: ConsensusDfastaParams) -> None:
     outdir = os.fspath(params.outdir or absolute_path(input_vcf).parent)
     Path(outdir).mkdir(parents=True, exist_ok=True)
 
-    ref = ReferenceLibrary(params.ref, None, input_path=input_vcf).fasta
+    called_from_alignment = input_kind(input_vcf) == "alignment"
+    input_header = get_bam_header(input_vcf) if called_from_alignment else None
+    input_md5 = (
+        calculate_bam_md5(input_vcf, header=input_header)
+        if input_header is not None
+        else None
+    )
+    ref = ReferenceLibrary(
+        params.ref, input_md5, input_path=input_vcf, header=input_header
+    ).fasta
     if not ref or not Path(ref).is_file():
         raise WGSExtractError(
             LOG_MESSAGES["ref_required_for"].format(
@@ -587,7 +598,6 @@ def run_to_fasta(params: ConsensusDfastaParams) -> None:
 
     # A BAM/CRAM: call its gVCF first, then convert that, in one run.
     stem = _strip_raw_suffixes(input_vcf)
-    called_from_alignment = input_kind(input_vcf) == "alignment"
     if called_from_alignment:
         if params.output is not None:
             # Checked against the alignment itself: the check below sees
