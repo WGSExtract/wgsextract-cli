@@ -39,6 +39,7 @@ from wgsextract_cli.core.raw.reader import is_dfasta_path
 from wgsextract_cli.core.reference_resolver import header_contig_lengths
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, popen, run_command
 from wgsextract_cli.core.variant_confidence import SYMBOLIC_REFERENCE_ALTS, Thresholds
+from wgsextract_cli.policy import default_clinical_disclaimer
 
 if TYPE_CHECKING:
     from wgsextract_cli.core.pgs_reference import Accumulator
@@ -47,10 +48,7 @@ if TYPE_CHECKING:
 MATCHED = ("called", "confident_reference", "callable_reference")
 REFERENCE_ALTS = {".", *SYMBOLIC_REFERENCE_ALTS}
 AUTOSOMES = frozenset(str(n) for n in range(1, 23))
-DISCLAIMER = (
-    "Research use only; not a diagnosis. A polygenic score is not absolute "
-    "disease risk, and must not guide treatment or screening."
-)
+DISCLAIMER = default_clinical_disclaimer("pgs")
 # The PGS Catalog's licence for a score whose authors set no terms of their own.
 CATALOG_DEFAULT_LICENSE = "PGS obtained from the Catalog should be cited appropriately"
 CATALOG_ORIGIN = "https://www.pgscatalog.org"

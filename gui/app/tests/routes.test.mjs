@@ -4639,22 +4639,33 @@ test("#2301: the health task acknowledgement defaults to false, persists once vi
 
   const initial = await (await apiFetch(baseURL, "/api/next/settings", { body: {} })).json();
   assert.equal(initial.healthTasksAcknowledged, false);
+  assert.equal(initial.healthTasksConsentVersion, 0);
 
   const badSave = await apiFetch(baseURL, "/api/state/save", {
     body: { bundleGeneration: 0, state: { healthTasksAcknowledged: "yes" } },
   });
   assert.equal(badSave.status, 400);
 
+  const badVersion = await apiFetch(baseURL, "/api/state/save", {
+    body: { bundleGeneration: 0, state: { healthTasksConsentVersion: -1 } },
+  });
+  assert.equal(badVersion.status, 400);
+
   const saved = await apiFetch(baseURL, "/api/state/save", {
-    body: { bundleGeneration: 0, state: { healthTasksAcknowledged: true } },
+    body: { bundleGeneration: 0, state: { healthTasksAcknowledged: true, healthTasksConsentVersion: 1 } },
   });
   assert.equal(saved.status, 200);
-  assert.equal((await saved.json()).healthTasksAcknowledged, true);
+  const savedJson = await saved.json();
+  assert.equal(savedJson.healthTasksAcknowledged, true);
+  assert.equal(savedJson.healthTasksConsentVersion, 1);
 
-  // A later save can't withdraw the one-time acknowledgement.
-  await apiFetch(baseURL, "/api/state/save", { body: { bundleGeneration: 0, state: { healthTasksAcknowledged: false } } });
+  // A later save can't withdraw or downgrade the one-time acknowledgement.
+  await apiFetch(baseURL, "/api/state/save", {
+    body: { bundleGeneration: 0, state: { healthTasksAcknowledged: false, healthTasksConsentVersion: 0 } },
+  });
   const after = await (await apiFetch(baseURL, "/api/next/settings", { body: {} })).json();
   assert.equal(after.healthTasksAcknowledged, true);
+  assert.equal(after.healthTasksConsentVersion, 1);
 });
 
 test("#2603: manual bundle picking validates raw paths and takes explicit local input", async (t) => {

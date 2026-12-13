@@ -1,6 +1,11 @@
 import { access, readFile, rename } from "node:fs/promises";
 import path from "node:path";
 import { maxClassicRecentActions, type JobSummary } from "../../../shared/job-history.js";
+import {
+    healthGateConsentVersion,
+    isHealthGateAcknowledged,
+    normalizeHealthGateConsentVersion,
+} from "../../../shared/policy.js";
 import type { LooseRecord, SetupRun, StringMap, ValueMap } from "../../../shared/types.js";
 import { normalizeUIMode, type UIMode } from "../../../shared/ui-mode.js";
 import { writeFileAtomically } from "./atomic-file.js";
@@ -25,13 +30,15 @@ export type BundleState = {
     useNamesInLinks: boolean;
     /** The New UI shows health and medicine tasks once this is acknowledged. */
     healthTasksAcknowledged: boolean;
+    /** Policy consent_version acknowledged for HealthGate (0 = not acknowledged). */
+    healthTasksConsentVersion: number;
     webUIFont: "sfPro" | "system";
     uiMode: UIMode;
 };
 
 /** A partial state update; appearance values are normalized and setup runs are stored as given. */
 export type BundleStateUpdate = {
-    [Key in Exclude<keyof BundleState, "iconSet" | "colorTheme" | "useNamesInLinks" | "healthTasksAcknowledged" | "webUIFont" | "uiMode" | "setupRun" | "jobHistory" | "dismissedJobIDs">]?: BundleState[Key];
+    [Key in Exclude<keyof BundleState, "iconSet" | "colorTheme" | "useNamesInLinks" | "healthTasksAcknowledged" | "healthTasksConsentVersion" | "webUIFont" | "uiMode" | "setupRun" | "jobHistory" | "dismissedJobIDs">]?: BundleState[Key];
 } & {
     finishedJob?: JobSummary;
     /** Saved Run history entries to remove (the Jobs list's Delete). */
@@ -42,6 +49,7 @@ export type BundleStateUpdate = {
     colorTheme?: unknown;
     useNamesInLinks?: unknown;
     healthTasksAcknowledged?: unknown;
+    healthTasksConsentVersion?: unknown;
     webUIFont?: unknown;
     uiMode?: unknown;
 };
@@ -79,6 +87,7 @@ export function emptyBundleState(): BundleState {
         colorTheme: "system",
         useNamesInLinks: true,
         healthTasksAcknowledged: false,
+        healthTasksConsentVersion: 0,
         webUIFont: "system",
         uiMode: "basic",
     };
@@ -222,7 +231,16 @@ async function loadBundleStateFile(statePath: string, bundleRoot: string): Promi
         iconSet: normalizeIconSet(state.iconSet),
         colorTheme: normalizeColorTheme(state.colorTheme),
         useNamesInLinks: normalizeUseNamesInLinks(state.useNamesInLinks),
-        healthTasksAcknowledged: state.healthTasksAcknowledged === true,
+        ...(() => {
+            const consentVersion = normalizeHealthGateConsentVersion(
+                state.healthTasksConsentVersion,
+                state.healthTasksAcknowledged,
+            );
+            return {
+                healthTasksAcknowledged: isHealthGateAcknowledged(consentVersion),
+                healthTasksConsentVersion: consentVersion,
+            };
+        })(),
         webUIFont: normalizeWebUIFont(state.webUIFont),
         uiMode: normalizeUIMode(state.uiMode),
     };
@@ -304,7 +322,23 @@ export async function saveBundleState(
                     useNamesInLinks: Object.hasOwn(partialState, "useNamesInLinks")
                         ? normalizeUseNamesInLinks(partialState.useNamesInLinks)
                         : current.useNamesInLinks,
-                    healthTasksAcknowledged: partialState.healthTasksAcknowledged === true || current.healthTasksAcknowledged,
+                    ...(() => {
+                        const explicitVersion = normalizeHealthGateConsentVersion(
+                            partialState.healthTasksConsentVersion,
+                        );
+                        const legacyVersion = partialState.healthTasksAcknowledged === true
+                            ? healthGateConsentVersion()
+                            : 0;
+                        const nextConsentVersion = Math.max(
+                            current.healthTasksConsentVersion,
+                            explicitVersion,
+                            legacyVersion,
+                        );
+                        return {
+                            healthTasksAcknowledged: isHealthGateAcknowledged(nextConsentVersion),
+                            healthTasksConsentVersion: nextConsentVersion,
+                        };
+                    })(),
                     webUIFont: Object.hasOwn(partialState, "webUIFont") ? normalizeWebUIFont(partialState.webUIFont) : current.webUIFont,
                     uiMode: Object.hasOwn(partialState, "uiMode") ? normalizeUIMode(partialState.uiMode) : current.uiMode,
                 };

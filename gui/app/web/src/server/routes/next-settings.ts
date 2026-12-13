@@ -361,6 +361,7 @@ export function nextSettingsRoutes(
                 colorTheme: state.colorTheme,
                 useNamesInLinks: state.useNamesInLinks,
                 healthTasksAcknowledged: state.healthTasksAcknowledged,
+                healthTasksConsentVersion: state.healthTasksConsentVersion,
                 dismissedJobIDs: state.dismissedJobIDs,
                 network,
             };

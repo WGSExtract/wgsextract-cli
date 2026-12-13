@@ -37,20 +37,14 @@ from wgsextract_cli.core.report_documents import (
     ReportMissingDocument,
     ReportPgxContextDocument,
 )
+from wgsextract_cli.policy import default_clinical_disclaimer
 
 from .context import NOT_ASSESSED, SECTIONS, _Context, _finding, _worst
 from .pgx_state import PgxGene
 
 RULES_RESOURCE = "assets/report/pgx_context_rules.json"
-NOT_PRESCRIPTION = "Not a prescription; review with a clinician."
-DISCLAIMER = (
-    "CPIC guidance for the medications you listed, matched to this sequencing "
-    "run's pharmacogenomic calls, to discuss with a prescriber or pharmacist. "
-    "It is not a prescription or medical advice: never start, stop or change a "
-    "medication without professional review. Only drug effects CPIC states are "
-    "applied; other interactions and health factors are not assessed. CPIC "
-    "guidelines assist clinicians and are updated over time."
-)
+NOT_PRESCRIPTION = default_clinical_disclaimer("medication_not_prescription")
+DISCLAIMER = default_clinical_disclaimer("medication_review")
 # CPIC wording that advises against the drug itself, sentence by sentence:
 # not "No reason to avoid", "Avoid moderate and strong CYP2D6 inhibitors" or
 # "If aromatase inhibitor use is contraindicated".

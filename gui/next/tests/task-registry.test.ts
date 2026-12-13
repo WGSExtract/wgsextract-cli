@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
+import { defaultPolicy, isHealthGatedTask, isUngatedAdvancedTask } from "../../app/shared/policy.ts";
 import type { GenomeFile, Person } from "../src/library.ts";
 import { activeLocale, setLocale, type Locale } from "../src/locale.ts";
 import { setUseNamesInLinks, syncRouteEntities } from "../src/router.ts";
@@ -236,6 +237,11 @@ test("#2301: the registry is consistent: unique ids, known groups, known tools a
   for (const task of tasks) {
     assert.ok(taskGroups.includes(task.group), task.id);
     assert.equal(Boolean(task.health), task.group === "health", `${task.id}: health tasks are the health group`);
+    assert.equal(
+      Boolean(task.health),
+      isHealthGatedTask(task.id),
+      `${task.id}: health flag must come from policy clinical.health_gate.gated_tasks`
+    );
     assert.ok(task.parts.length, task.id);
     for (const part of task.parts) {
       const tool = wrappedTool(part.tool);
@@ -256,6 +262,13 @@ test("#2301: the registry is consistent: unique ids, known groups, known tools a
     tasks.filter(({ multiPerson }) => multiPerson).map(({ id }) => id),
     ["relatives", "trio", "several-people"]
   );
+  // Owner-approved #2: panel-audit & roh remain ungated in advanced group.
+  const policyHealthGate = defaultPolicy().clinical.health_gate;
+  assert.ok(policyHealthGate.consent_version >= 1);
+  for (const ungatedId of ["panel-audit", "roh"]) {
+    assert.equal(Boolean(taskById(ungatedId)?.health), false, `${ungatedId} must stay ungated`);
+    assert.equal(isUngatedAdvancedTask(ungatedId), true);
+  }
 });
 
 test("#2301: task names, descriptions and groups resolve in every locale, with Classic names in search", (t) => {

@@ -1,5 +1,14 @@
 """Central file-configured safety, legal, consent, privacy, and limits policy."""
 
+from .clinical import (
+    clinical_disclaimer,
+    configured_policy_region,
+    default_clinical_disclaimer,
+    disclaimer_rule,
+    health_gate_policy,
+    is_health_gated_task,
+    resolve_clinical_policy,
+)
 from .loader import (
     EU_COUNTRY_CODES,
     SUPPORTED_LOCALES,
@@ -119,11 +128,18 @@ __all__ = [
     "ViewerLimitsPolicy",
     "YDnaSexGatePolicy",
     "canonical_policy_json",
+    "clinical_disclaimer",
     "compute_policy_digest",
+    "configured_policy_region",
+    "default_clinical_disclaimer",
     "default_policy_root",
     "detect_policy_region",
+    "disclaimer_rule",
+    "health_gate_policy",
+    "is_health_gated_task",
     "load_default_policy",
     "load_policy",
     "normalize_policy_locale",
+    "resolve_clinical_policy",
     "system_locale_tag",
 ]
