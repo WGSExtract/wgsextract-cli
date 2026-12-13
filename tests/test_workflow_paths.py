@@ -219,35 +219,21 @@ def test_docs_fast_path_909_pr_generated_docs_keep_freshness_checks(
     assert routes([reference])["docs"]
 
 
-@pytest.mark.parametrize(
-    "path",
-    [
+def test_1531_generated_inputs_and_helpers_trigger_pages_deployment() -> None:
+    paths = (
+        # Generated reference inputs (#1531)
         "src/wgsextract_cli/api/_params.py",
         "src/wgsextract_cli/commands/registry.py",
         "src/wgsextract_cli/core/settings_schema.py",
         "docs/data/configuration-guide.md",
-    ],
-)
-def test_1531_generated_reference_inputs_trigger_pages_deployment(path: str) -> None:
-    assert "pages.yml" in triggered_workflows([path])
-
-
-def test_1778_mockup_git_helper_edits_trigger_pages_deployment() -> None:
-    assert "pages.yml" in triggered_workflows(["scripts/maintainer_git.py"])
-
-
-def test_1781_shared_site_validator_changes_trigger_pages() -> None:
-    assert "pages.yml" in triggered_workflows(["scripts/site_source_validation.py"])
-
-
-def test_docs_screenshot_capture_changes_trigger_pages() -> None:
-    assert "pages.yml" in triggered_workflows(
-        ["gui/app/scripts/capture-docs-screenshot.mjs"]
+        # Mockup git helper (#1778), shared site validator (#1781), screenshot & release helpers
+        "scripts/maintainer_git.py",
+        "scripts/site_source_validation.py",
+        "gui/app/scripts/capture-docs-screenshot.mjs",
+        "scripts/update_site_release.py",
     )
-
-
-def test_site_release_updater_changes_trigger_pages() -> None:
-    assert "pages.yml" in triggered_workflows(["scripts/update_site_release.py"])
+    for path in paths:
+        assert "pages.yml" in triggered_workflows([path]), path
 
 
 def test_docs_fast_path_909_pr_code_still_runs_external_workflows() -> None:
