@@ -290,35 +290,12 @@ def test_2105_reference_dependent_cram_is_screened_with_the_library_fasta(
     library.mkdir()
     samtools = get_tool_path("samtools")
     if samtools and cacheable_tool(samtools):
-        key = (
-            b"test_2105_ref_dependent_cram_v1\0"
-            + cram_fmt.encode("ascii")
-            + b"\0"
-            + header_vcf_text.encode("utf-8")
-            + b"\0"
-            + bam.read_bytes()
-        )
+        key = b"test_2105_ref_dependent_cram_ref_v1\0" + header_vcf_text.encode("utf-8")
 
         def build(root: Path) -> None:
             vcf = root / "reference.vcf"
             vcf.write_text(header_vcf_text, encoding="utf-8")
-            ref_path = Path(reference_for_vcf(root / "original.fa.gz", vcf))
-            out_cram = root / "female.cram"
-            run_command(
-                [
-                    samtools,
-                    "view",
-                    "-C",
-                    "-O",
-                    cram_fmt,
-                    "-T",
-                    ref_path,
-                    "-o",
-                    out_cram,
-                    bam,
-                ]
-            )
-            run_command([samtools, "index", out_cram])
+            reference_for_vcf(root / "original.fa.gz", vcf)
 
         cached = prepared_files(
             key,
@@ -327,13 +304,27 @@ def test_2105_reference_dependent_cram_is_screened_with_the_library_fasta(
                 "original.fa.gz",
                 "original.fa.gz.fai",
                 "original.fa.gz.gzi",
-                "female.cram",
-                "female.cram.crai",
             ),
             build,
         )
-        copy_prepared(cached / "female.cram", cram)
-        copy_prepared(cached / "female.cram.crai", Path(f"{cram}.crai"))
+        original = cached / "original.fa.gz"
+        # Encode against the live cached reference path (outside [inputs, library])
+        # so the CRAM header's UR points to an existing out-of-scope file.
+        run_command(
+            [
+                samtools,
+                "view",
+                "-C",
+                "-O",
+                cram_fmt,
+                "-T",
+                original,
+                "-o",
+                cram,
+                bam,
+            ]
+        )
+        run_command([samtools, "index", cram])
         for suffix in ("", ".fai", ".gzi"):
             copy_prepared(
                 cached / f"original.fa.gz{suffix}",
@@ -362,10 +353,14 @@ def test_2105_reference_dependent_cram_is_screened_with_the_library_fasta(
             (library / f"GRCh38.fa.gz{suffix}").write_bytes(
                 Path(f"{original}{suffix}").read_bytes()
             )
+    # Without read_scope, the CRAM's embedded UR resolves to the live external reference.
+    assert detect_sex(cram).value == "Female"
     incomplete = write_fasta(library / "incomplete.fa", {"chr1": "A"})
     # The CRAM's historical UR points outside these folders after import.
     with read_scope.limited_to_folders([inputs, library]):
-        assert detect_sex(cram).value == "Unknown"
+        outside_uri = detect_sex(cram)
+        assert outside_uri.value == "Unknown"
+        assert outside_uri.method == "no sex-chromosome evidence"
         assert detect_sex(cram, ref=incomplete).value == "Unknown"
         diagnostic = y_lineage_diagnostic(cram, ref=library, force=False)
         assert diagnostic and diagnostic.blocked
