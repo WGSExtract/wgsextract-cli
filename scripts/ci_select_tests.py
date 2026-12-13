@@ -423,12 +423,26 @@ def _dotted_chain_attrs(
     return tuple(sorted(attrs))
 
 
+def _is_module_level(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> bool:
+    """Return True when ``node`` is not nested inside a function or class body."""
+    current = parents.get(node)
+    while current is not None:
+        if isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            return False
+        current = parents.get(current)
+    return True
+
+
 def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
     package = name if is_package else name.rpartition(".")[0]
     ops: dict[tuple[str, Any], None] = {}
+    module_exports: dict[tuple[str, ...], None] = {}
 
     def add(kind: str, value: Any = "") -> None:
         ops[(kind, value)] = None
+
+    def add_export(*parts: str) -> None:
+        module_exports[parts] = None
 
     strings: set[str] = set()
     nodes = _runtime_nodes(tree)
@@ -464,6 +478,7 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
             )
     for node in nodes:
         if isinstance(node, ast.Import):
+            top_level = _is_module_level(node, parents)
             for alias in node.names:
                 add("statement", alias.name)
                 if alias.asname is not None:
@@ -471,13 +486,19 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
                         alias.asname, shadowed_names, names_by_id, parents
                     )
                     add("bound_module", (alias.name, attrs))
+                    if top_level:
+                        add_export("module", alias.asname, alias.name)
                 elif "." not in alias.name:
                     attrs = _bound_literal_attrs(
                         alias.name, shadowed_names, names_by_id, parents
                     )
                     add("bound_module", (alias.name, attrs))
+                    if top_level:
+                        add_export("module", alias.name, alias.name)
                 else:
                     parts = alias.name.split(".")
+                    if top_level:
+                        add_export("module", parts[0], parts[0])
                     # Track chained attribute accesses on every prefix package
                     # reachable through the bound root (e.g. wgsextract_cli.api).
                     for length in range(2, len(parts) + 1):
@@ -492,6 +513,7 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
                         if attrs is None or attrs:
                             add("bound_module", (prefix_mod, attrs))
         elif isinstance(node, ast.ImportFrom):
+            top_level = _is_module_level(node, parents)
             prefix = node.module or ""
             if node.level:
                 parts = package.split(".")
@@ -510,6 +532,10 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
                         local, shadowed_names, names_by_id, parents
                     )
                     add("bound_module", (full, attrs))
+                    if top_level:
+                        add_export("from", local, prefix, alias.name, full)
+                elif top_level and prefix:
+                    add_export("star", prefix)
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
             strings.add(node.value)
             # Patch targets and subprocess -m are useful, but not proof of an import.
@@ -618,6 +644,7 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
         ],
         "strings": sorted(strings),
         "lazy_exports": lazy_table,
+        "module_exports": [list(entry) for entry in module_exports],
     }
 
 
@@ -718,6 +745,7 @@ class ImportGraph:
         self.unsafe: set[str] = set()
         self.scans: dict[str, FileScan | None] = {}
         self.lazy_exports: dict[str, dict[str, str]] = {}
+        self.lazy_bindings: dict[str, dict[str, set[str]]] = {}
         if parse is None:
             self.scans = _scan_files(self.files)
         else:
@@ -731,6 +759,7 @@ class ImportGraph:
         for name, scan in self.scans.items():
             if scan is not None and (table := scan.get("lazy_exports")):
                 self.lazy_exports[name] = table
+        self._resolve_lazy_bindings()
         for name, file in self.files.items():
             scan = self.scans[name]
             if scan is None:
@@ -757,18 +786,132 @@ class ImportGraph:
                     files[name] = file
         return files
 
-    def module(self, name: str) -> set[str]:
+    def _canonical_name(self, name: str) -> str:
         # pytest's pythonpath includes tests/, so `import smoke_utils` loads
         # tests/smoke_utils.py just as `import test_reader` loads a test module.
         first = name.split(".", 1)[0]
         if first not in self.files and f"tests.{first}" in self.files:
-            name = f"tests.{name}"
+            return f"tests.{name}"
+        return name
+
+    def module(self, name: str) -> set[str]:
+        name = self._canonical_name(name)
         parts = name.split(".")
         return {
             ".".join(parts[:length])
             for length in range(1, len(parts) + 1)
             if ".".join(parts[:length]) in self.files
         }
+
+    def _resolve_lazy_bindings(self) -> None:
+        """Propagate module-level re-exports of lazy packages (and their parents)."""
+        if not self.lazy_exports:
+            return
+        relevant: set[str] = set(self.lazy_exports)
+        for pkg in self.lazy_exports:
+            parts = pkg.split(".")
+            for length in range(1, len(parts)):
+                relevant.add(".".join(parts[:length]))
+        bindings = self.lazy_bindings
+        for mod, scan in self.scans.items():
+            if scan is None:
+                continue
+            for entry in scan.get("module_exports", ()):
+                kind = entry[0]
+                if kind == "module":
+                    _, local, target = entry
+                    canonical = self._canonical_name(target)
+                    if canonical in relevant:
+                        bindings.setdefault(mod, {}).setdefault(local, set()).add(
+                            canonical
+                        )
+                elif kind == "from":
+                    _, local, _prefix, _attr, full = entry
+                    canonical = self._canonical_name(full)
+                    if canonical in relevant:
+                        bindings.setdefault(mod, {}).setdefault(local, set()).add(
+                            canonical
+                        )
+        changed = True
+        while changed:
+            changed = False
+            for mod, scan in self.scans.items():
+                if scan is None:
+                    continue
+                for entry in scan.get("module_exports", ()):
+                    kind = entry[0]
+                    if kind == "from":
+                        _, local, prefix, attr, _full = entry
+                        if not prefix:
+                            continue
+                        forwarded = bindings.get(self._canonical_name(prefix), {}).get(
+                            attr
+                        )
+                        if not forwarded:
+                            continue
+                        dest = bindings.setdefault(mod, {}).setdefault(local, set())
+                        before = len(dest)
+                        dest.update(forwarded)
+                        if len(dest) > before:
+                            changed = True
+                    elif kind == "star":
+                        _, prefix = entry
+                        source = bindings.get(self._canonical_name(prefix))
+                        if not source:
+                            continue
+                        for attr, forwarded in source.items():
+                            dest = bindings.setdefault(mod, {}).setdefault(attr, set())
+                            before = len(dest)
+                            dest.update(forwarded)
+                            if len(dest) > before:
+                                changed = True
+
+    def _lazy_targets_under(self, target: str) -> set[str]:
+        """Fail open to all lazy exports for ``target`` or any lazy package under it."""
+        result: set[str] = set()
+        if target in self.lazy_exports:
+            result.update(self._lazy_targets(target, None, fail_open_all=True))
+        prefix = target + "."
+        for pkg in self.lazy_exports:
+            if pkg.startswith(prefix):
+                result.update(self._lazy_targets(pkg, None, fail_open_all=True))
+        return result
+
+    def _bound_lazy_targets(self, target_mod: str, attrs: list[str] | None) -> set[str]:
+        """Resolve lazy targets for a bound module or a re-exported lazy binding."""
+        result: set[str] = set()
+        canonical = self._canonical_name(target_mod)
+        direct_targets: set[str] = set()
+        if canonical in self.lazy_exports or any(
+            pkg.startswith(canonical + ".") for pkg in self.lazy_exports
+        ):
+            direct_targets.add(canonical)
+        prefix, sep, attr_name = canonical.rpartition(".")
+        if sep and (forwarded := self.lazy_bindings.get(prefix, {}).get(attr_name)):
+            direct_targets.update(forwarded)
+        for target in direct_targets:
+            if target in self.lazy_exports:
+                if attrs is None:
+                    result.update(self._lazy_targets(target, None, fail_open_all=True))
+                else:
+                    for attr in attrs:
+                        result.update(self._lazy_targets(target, attr))
+            elif attrs is None:
+                result.update(self._lazy_targets_under(target))
+            else:
+                for attr in attrs:
+                    result.update(self._lazy_targets_under(f"{target}.{attr}"))
+        if mod_bindings := self.lazy_bindings.get(canonical):
+            if attrs is None:
+                for targets in mod_bindings.values():
+                    for target in targets:
+                        result.update(self._lazy_targets_under(target))
+            else:
+                for attr in attrs:
+                    if attr in mod_bindings:
+                        for target in mod_bindings[attr]:
+                            result.update(self._lazy_targets_under(target))
+        return result
 
     def _lazy_targets(
         self, pkg: str, attr: str | None, *, fail_open_all: bool = False
@@ -802,22 +945,20 @@ class ImportGraph:
                 result.update(self.module(value))
             elif kind == "import":
                 result.update(self.module(value))
-                if value in self.lazy_exports:
-                    result.update(self._lazy_targets(value, None, fail_open_all=True))
+                result.update(self._bound_lazy_targets(value, None))
             elif kind == "from_attr":
                 prefix, attr = value
                 if prefix in self.lazy_exports:
                     result.update(self._lazy_targets(prefix, attr))
+                elif attr == "*" and (
+                    mod_bindings := self.lazy_bindings.get(self._canonical_name(prefix))
+                ):
+                    for targets in mod_bindings.values():
+                        for target in targets:
+                            result.update(self._lazy_targets_under(target))
             elif kind == "bound_module":
                 target_mod, attrs = value
-                if target_mod in self.lazy_exports:
-                    if attrs is None:
-                        result.update(
-                            self._lazy_targets(target_mod, None, fail_open_all=True)
-                        )
-                    else:
-                        for attr in attrs:
-                            result.update(self._lazy_targets(target_mod, attr))
+                result.update(self._bound_lazy_targets(target_mod, attrs))
             elif kind == "reference":
                 references.update(self.module(value))
                 for pkg in self.lazy_exports:
@@ -828,6 +969,20 @@ class ImportGraph:
                     elif value.startswith(pkg + "."):
                         attr = value[len(pkg) + 1 :].split(".", 1)[0]
                         references.update(self._lazy_targets(pkg, attr))
+                for mod, mod_bindings in self.lazy_bindings.items():
+                    if not value.startswith(mod + "."):
+                        continue
+                    rest = value[len(mod) + 1 :]
+                    attr, _, tail = rest.partition(".")
+                    if attr not in mod_bindings:
+                        continue
+                    for target in mod_bindings[attr]:
+                        if target in self.lazy_exports and tail:
+                            references.update(
+                                self._lazy_targets(target, tail.split(".", 1)[0])
+                            )
+                        else:
+                            references.update(self._lazy_targets_under(target))
             elif kind == "registry" and all(target in self.files for target in value):
                 for target in value:
                     result.update(self.module(target))

@@ -1299,7 +1299,6 @@ def reference_checksum_paths(
             target = download_path(params.library(), GNOMAD_AF_TABLE)
             if _candidate(target):
                 yield "ref", target
-                yield "ref", Path(f"{target}.tbi")
     elif isinstance(params, RefTestGenomeParams) and not params.delete:
         from wgsextract_cli.core import mini_genome
 

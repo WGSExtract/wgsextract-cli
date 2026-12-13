@@ -2479,10 +2479,7 @@ def test_2293_ref_gnomad_v4_discloses_and_guards_installed_table(
             op_status, refusal = client.request("POST", "/ops/ref/gnomad", params)
         admission_access.assert_disclosed(urls=[client.url + "/ops/ref/gnomad"])
         assert op_status == 409 and refusal["error"]["code"] == "file_online_only"
-        assert refusal["online_only"]["files"] == [
-            "gnomad_hg38.tsv.gz",
-            "gnomad_hg38.tsv.gz.tbi",
-        ]
+        assert refusal["online_only"]["files"] == ["gnomad_hg38.tsv.gz"]
         digest = refusal["online_only"]["digest"]
 
         ok_status, job = client.request(
@@ -2492,4 +2489,34 @@ def test_2293_ref_gnomad_v4_discloses_and_guards_installed_table(
         )
 
     read_worker_access(trace).assert_disclosed(paths=[table])
+    assert ok_status == 200 and job["status"] == "succeeded", job
+
+
+def test_2293_ref_gnomad_v4_no_download_skips_consent_for_online_only_tbi(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2293: ref/gnomad --release 4.1 without --download only stats .tbi, so
+    an online-only .tbi beside a local table succeeds without consent."""
+    reflib = tmp_path / "reflib"
+    downloads = reflib / "downloads"
+    downloads.mkdir(parents=True)
+    table = downloads / gnomad_af.GNOMAD_AF_TABLE
+    with gzip.open(table, "wt", encoding="utf-8") as fh:
+        fh.write(gnomad_af._GNOMAD_V4_HEADER)
+    tbi = Path(f"{table}.tbi")
+    tbi.write_bytes(b"idx")
+
+    _offline(monkeypatch, tbi)
+    params = {"ref": str(reflib), "release": "4.1", "network": "off"}
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, online_only=[tbi])
+    with (
+        scoped_config(tmp_path / "config.toml"),
+        _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
+    ):
+        with record_consent_access() as admission_access:
+            ok_status, job = client.request("POST", "/ops/ref/gnomad?wait=30", params)
+        admission_access.assert_disclosed(urls=[client.url + "/ops/ref/gnomad?wait=30"])
+
+    read_worker_access(trace).assert_disclosed(paths=[])
     assert ok_status == 200 and job["status"] == "succeeded", job

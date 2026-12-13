@@ -513,6 +513,73 @@ def test_2606_lazy_exports_narrow_imports_and_fail_open_on_escape(
     ]
 
 
+def test_2606_reexported_lazy_package_tracks_consumer_reads(
+    tmp_path: Path,
+) -> None:
+    app = "src/wgsextract_cli/api"
+    lazy_init = (
+        "from importlib import import_module\n"
+        "from typing import Any\n"
+        "_LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {\n"
+        '    "Red": (".red", "Red"),\n'
+        '    "Blue": (".blue", "Blue"),\n'
+        "}\n"
+        "def __getattr__(name: str) -> Any:\n"
+        "    target = _LAZY_EXPORTS.get(name)\n"
+        "    if target is not None:\n"
+        "        module_name, attr_name = target\n"
+        "        module = import_module(module_name, __package__)\n"
+        "        return module if attr_name is None else getattr(module, attr_name)\n"
+        "    raise AttributeError(name)\n"
+    )
+    root = repository(
+        tmp_path,
+        {
+            f"{app}/__init__.py": lazy_init,
+            f"{app}/red.py": "class Red: pass\n",
+            f"{app}/blue.py": "class Blue: pass\n",
+            "tests/helper.py": "from wgsextract_cli import api\n",
+            "tests/helper_chain.py": "from tests.helper import api as reapi\n",
+            "tests/helper_red.py": (
+                "from wgsextract_cli import api\ndef make_red(): return api.Red\n"
+            ),
+            "tests/test_reexported_blue.py": (
+                "from tests.helper import api\ndef test_b(): assert api.Blue\n"
+            ),
+            "tests/test_reexported_red.py": (
+                "from tests.helper import api\ndef test_r(): assert api.Red\n"
+            ),
+            "tests/test_chained_blue.py": (
+                "from tests.helper_chain import reapi\n"
+                "def test_c(): assert reapi.Blue\n"
+            ),
+            "tests/test_attr_blue.py": (
+                "from tests import helper\ndef test_a(): assert helper.api.Blue\n"
+            ),
+            "tests/test_star_helper.py": (
+                "from tests.helper import *\ndef test_s(): assert api.Blue\n"
+            ),
+            "tests/test_helper_red_only.py": (
+                "from tests.helper_red import make_red\n"
+                "def test_hr(): return make_red()\n"
+            ),
+            "tests/test_unrelated.py": "import json\n",
+        },
+    )
+    assert select_tests([f"{app}/blue.py"], repository=root) == [
+        "tests/test_attr_blue.py",
+        "tests/test_chained_blue.py",
+        "tests/test_reexported_blue.py",
+        "tests/test_star_helper.py",
+    ]
+    assert select_tests([f"{app}/red.py"], repository=root) == [
+        "tests/test_attr_blue.py",
+        "tests/test_helper_red_only.py",
+        "tests/test_reexported_red.py",
+        "tests/test_star_helper.py",
+    ]
+
+
 def test_2606_mutated_lazy_exports_fails_open(tmp_path: Path) -> None:
     app = "src/wgsextract_cli/api"
     root = repository(

@@ -36,6 +36,7 @@ from wgsextract_cli.core.microarray.templates import (
     _resolve_templates_for_format,
     delta_bases,
     get_template_format,
+    stream_template_bodies,
     template_rows,
     vendor_chrom,
 )
@@ -672,11 +673,13 @@ def template_id_cache(
         yield False
         return
     if not _should_enable_template_cache(rows):
-        yield False
+        with stream_template_bodies(True):
+            yield False
         return
     token = _TEMPLATE_ID_CACHE.set({})
     try:
-        yield True
+        with stream_template_bodies(False):
+            yield True
     finally:
         _TEMPLATE_ID_CACHE.reset(token)
 
