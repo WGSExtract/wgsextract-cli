@@ -953,6 +953,7 @@ def test_2645_report_dir_enumerates_pinned_fd(
     monkeypatch.setattr(os, "scandir", spy_scandir)
     monkeypatch.setattr(os, "supports_fd", os.supports_fd | {spy_scandir})
     with _serve(tmp_path, [work]) as http:
+        scandir_args.clear()
         status, body = http.request(
             "GET", "/report?" + urllib.parse.urlencode({"path": str(sample)})
         )
