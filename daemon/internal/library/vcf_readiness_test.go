@@ -308,3 +308,40 @@ origin = "generated"
 		t.Fatalf("expected 403 path_not_allowed for outside file, got %v", err)
 	}
 }
+
+func TestVariantVerdictsLookupMatches64BitAnd32BitWindowsDevAndBirthTime(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "combined.vcf.gz")
+	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	full := FileStamp{
+		Dev:         0x123456789abcdef0,
+		Ino:         0x0001000000004242,
+		Size:        1234,
+		MtimeNs:     1700000000000000100,
+		CtimeNs:     1700000000000000200,
+		BirthTimeNs: 1700000000000000050,
+	}
+	lowDev := full
+	lowDev.Dev = uint64(uint32(full.Dev))
+
+	want := VariantVerdict{Code: "variant_truncated", Message: "last record 5:3"}
+	// Verdict written with 64-bit FileIdInfo Dev + BirthTimeNs matches directly.
+	snap64 := VariantVerdictsSnapshot{
+		Verdicts: map[string]VariantVerdict{
+			variantVerdictKeyWithTime(path, full, full.BirthTimeNs): want,
+		},
+	}
+	if got, ok := snap64.Lookup(path, full); !ok || got != want {
+		t.Fatalf("64-bit Dev + BirthTimeNs lookup failed: got=%+v ok=%v", got, ok)
+	}
+	// Verdict written with 32-bit ByHandleFileInformation Dev + BirthTimeNs also matches.
+	snap32 := VariantVerdictsSnapshot{
+		Verdicts: map[string]VariantVerdict{
+			variantVerdictKeyWithTime(path, lowDev, full.BirthTimeNs): want,
+		},
+	}
+	if got, ok := snap32.Lookup(path, full); !ok || got != want {
+		t.Fatalf("32-bit Dev fallback lookup failed: got=%+v ok=%v", got, ok)
+	}
+}

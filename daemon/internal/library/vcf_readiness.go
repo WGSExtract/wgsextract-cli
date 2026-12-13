@@ -221,15 +221,31 @@ func variantVerdictKey(path string, stamp FileStamp) string {
 	return variantVerdictKeyWithTime(path, stamp, timeNs)
 }
 
-func (s VariantVerdictsSnapshot) Lookup(path string, stamp FileStamp) (VariantVerdict, bool) {
-	if len(s.Verdicts) == 0 {
-		return VariantVerdict{}, false
-	}
+func (s VariantVerdictsSnapshot) lookupForStamp(path string, stamp FileStamp) (VariantVerdict, bool) {
 	if v, ok := s.Verdicts[variantVerdictKey(path, stamp)]; ok {
 		return v, true
 	}
 	if stamp.BirthTimeNs != 0 && stamp.BirthTimeNs != stamp.CtimeNs {
 		if v, ok := s.Verdicts[variantVerdictKeyWithTime(path, stamp, stamp.BirthTimeNs)]; ok {
+			return v, true
+		}
+	}
+	return VariantVerdict{}, false
+}
+
+func (s VariantVerdictsSnapshot) Lookup(path string, stamp FileStamp) (VariantVerdict, bool) {
+	if len(s.Verdicts) == 0 {
+		return VariantVerdict{}, false
+	}
+	if v, ok := s.lookupForStamp(path, stamp); ok {
+		return v, true
+	}
+	// On Windows, pathname stat uses 64-bit FileIdInfo.VolumeSerialNumber while handle
+	// queries may use 32-bit ByHandleFileInformation.VolumeSerialNumber.
+	if stamp.Dev > 0xFFFFFFFF {
+		lowDev := stamp
+		lowDev.Dev = uint64(uint32(stamp.Dev))
+		if v, ok := s.lookupForStamp(path, lowDev); ok {
 			return v, true
 		}
 	}
