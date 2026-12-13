@@ -1,0 +1,64 @@
+{
+  "$schema": "../schemas/policy.1.schema.json",
+  "schema_version": 1,
+  "kind": "privacy_redaction",
+  "problem_report": {
+    "allowed_url_host": "github.com",
+    "allowed_url_path_regex": "^/[^/]+/[^/]+/issues/new/?$",
+    "allowed_url_scheme": "https",
+    "default_log_lines": 40,
+    "description_field": "what-happened",
+    "diagnostics_field": "diagnostics",
+    "draft_ttl_seconds": 1800,
+    "issues_url": "https://github.com/WGSExtract/wgsextract-cli/issues/new",
+    "labels": ["bug"],
+    "max_drafts": 8,
+    "max_title_length": 200,
+    "max_url_length": 8000,
+    "min_url_length": 1000,
+    "min_username_length": 3,
+    "redact_home_dir": true,
+    "redact_username": true,
+    "require_network_activity": "external",
+    "shareable_metrics_regex": "^(reference_model|sequencer|avg_read_len|is_paired|avg_insert_size|size_gb|sorted|indexed|duplicates_marked|duplicate_pct|alt_aware)$|coverage|depth|read_len",
+    "template": "bug_report.yml"
+  },
+  "remote_session": {
+    "allowed_get_exact": [
+      "/api/locales",
+      "/api/next/jobs",
+      "/api/next/library",
+      "/api/remote-access/status"
+    ],
+    "allowed_get_patterns": [
+      "^/api/next/files/(?:jobs/[A-Za-z0-9-]+/[A-Za-z0-9_-]{43}|library/[a-f0-9]{64})/(?:view|download)$",
+      "^/api/next/jobs/[A-Za-z0-9-]+(?:/(?:events|outputs|relatedness|report|variants))?$",
+      "^/api/next/people/(?:[a-f0-9]{32}|[a-f0-9]{64})/photo$"
+    ],
+    "allowed_head_patterns": [
+      "^/api/next/files/(?:jobs/[A-Za-z0-9-]+/[A-Za-z0-9_-]{43}|library/[a-f0-9]{64})/(?:view|download)$",
+      "^/api/next/people/(?:[a-f0-9]{32}|[a-f0-9]{64})/photo$"
+    ],
+    "allowed_post_exact": [
+      "/api/next/settings",
+      "/api/remote-access/logout"
+    ],
+    "allowed_post_patterns": [
+      "^/api/next/files/(?:jobs/[A-Za-z0-9-]+/[A-Za-z0-9_-]{43}|library/[a-f0-9]{64})/(?:view|download)$"
+    ],
+    "redacted_headers": [
+      "x-wgse-job-inputs",
+      "x-wgse-job-invocation"
+    ],
+    "redacted_job_fields": [
+      "cli_invocation",
+      "inputs",
+      "origin.people",
+      "params"
+    ],
+    "redacted_settings_network_mode": "off",
+    "strip_filesystem_paths_to_basename": true,
+    "suppressed_code": "remote_access_suppressed",
+    "suppressed_text_key": "privacy.remote_access_suppressed"
+  }
+}
