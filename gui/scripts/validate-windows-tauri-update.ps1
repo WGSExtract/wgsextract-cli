@@ -447,6 +447,7 @@ function Wait-InstalledRuntimeReady {
     param([Parameter(Mandatory = $true)][string]$InstallDirectory)
 
     $daemon = Join-Path $InstallDirectory "daemon\wgsextractd.exe"
+    $node = Join-Path $InstallDirectory "node\node.exe"
     $deadline = (Get-Date).AddSeconds($UpdateTimeoutSeconds)
     do {
         if (Test-Path -LiteralPath $daemon -PathType Leaf) {
@@ -464,10 +465,27 @@ function Wait-InstalledRuntimeReady {
                 }
             }
         }
+        elseif (Test-Path -LiteralPath $node -PathType Leaf) {
+            # Pre-cutover target releases selected via -LatestTag still package Node.
+            $nodeItem = Get-Item -LiteralPath $node
+            if ($nodeItem.Length -gt 10MB) {
+                try {
+                    $nodeVersion = (& $node --version 2>$null | Out-String).Trim()
+                    if ($LASTEXITCODE -eq 0 -and $nodeVersion) {
+                        return "node $nodeVersion bytes=$($nodeItem.Length)"
+                    }
+                }
+                catch {
+                    Start-Sleep -Seconds 1
+                    continue
+                }
+            }
+        }
         Start-Sleep -Seconds 1
     } while ((Get-Date) -lt $deadline)
-    $lastSize = if (Test-Path -LiteralPath $daemon -PathType Leaf) { (Get-Item -LiteralPath $daemon).Length } else { "missing" }
-    throw "Installed Node runtime was not usable within $UpdateTimeoutSeconds seconds: $node size=$lastSize"
+    $daemonSize = if (Test-Path -LiteralPath $daemon -PathType Leaf) { (Get-Item -LiteralPath $daemon).Length } else { "missing" }
+    $nodeSize = if (Test-Path -LiteralPath $node -PathType Leaf) { (Get-Item -LiteralPath $node).Length } else { "missing" }
+    throw "Installed runtime was not usable within $UpdateTimeoutSeconds seconds: $daemon size=$daemonSize; $node size=$nodeSize"
 }
 
 function Start-InstalledApp {
