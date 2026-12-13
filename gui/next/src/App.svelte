@@ -550,8 +550,14 @@
       fragment = next;
       if (!learnLocation(next))
         void tick().then(() => {
-          main.focus({ preventScroll: true });
-          main.scrollTop = parseRoute(next).isLibrary ? libraryScroll : 0;
+          const requestedTarget =
+            document.activeElement instanceof HTMLElement &&
+            main.contains(document.activeElement) &&
+            document.activeElement.hasAttribute("data-requested");
+          if (!requestedTarget) {
+            main.focus({ preventScroll: true });
+            main.scrollTop = parseRoute(next).isLibrary ? libraryScroll : 0;
+          }
           if (returning) window.dispatchEvent(new Event(toolSettingsRoutes.dependencyRecheck));
         });
     });

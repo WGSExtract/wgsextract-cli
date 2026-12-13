@@ -722,15 +722,50 @@ def test_2649_subprocess_and_zygote_coverage_reach_symbol_gate(
     compute_tests = ["tests/test_inproc.py", "tests/test_subprocess_cli.py"]
     run_tests = [*compute_tests, "tests/test_subprocess_os_exit.py"]
     if sys.platform != "win32":
+        (tmp_path / "child_cov_helper.py").write_text(
+            "import contextlib, multiprocessing.forkserver as mp_fs, os\n"
+            "import coverage\n\n"
+            "_STRIP = ('COVERAGE_PROCESS_START', 'COVERAGE_PROCESS_CONFIG', 'PYTEST_CURRENT_TEST')\n"
+            "_PASS = (*_STRIP, 'COVERAGE_FILE')\n\n"
+            "def start_child_coverage():\n"
+            "    cfg = os.environ.get('COVERAGE_PROCESS_START')\n"
+            "    if not cfg or coverage.Coverage.current() is not None:\n"
+            "        return None\n"
+            "    cov = coverage.Coverage(config_file=cfg)\n"
+            "    cov._warn_no_data = False\n"
+            "    cov._warn_unimported_source = False\n"
+            "    cov._warn_preimported_source = False\n"
+            "    cov.start()\n"
+            "    return cov\n\n"
+            "def child_coverage_env():\n"
+            "    return {k: os.environ[k] for k in _PASS if k in os.environ}\n\n"
+            "def ensure_untraced_forkserver():\n"
+            "    saved = {k: os.environ.pop(k) for k in _STRIP if k in os.environ}\n"
+            "    try:\n"
+            "        mp_fs.ensure_running()\n"
+            "    finally:\n"
+            "        os.environ.update(saved)\n\n"
+            "@contextlib.contextmanager\n"
+            "def child_coverage(env):\n"
+            "    os.environ.update(env)\n"
+            "    cov = start_child_coverage()\n"
+            "    try:\n"
+            "        yield\n"
+            "    finally:\n"
+            "        if cov is not None:\n"
+            "            cov.stop()\n"
+            "            cov.save()\n",
+            encoding="utf-8",
+        )
         (tests_dir / "test_zygote_child.py").write_text(
             "import os\n"
             "import sample_target as preloaded\n"
-            "from tests.server_fast_runtime import _start_child_coverage\n\n"
+            "from child_cov_helper import start_child_coverage\n\n"
             "def test_forked_worker(tmp_path):\n"
             "    pid = os.fork()\n"
             "    if pid == 0:\n"
             "        os.chdir(tmp_path)\n"
-            "        cov = _start_child_coverage()\n"
+            "        cov = start_child_coverage()\n"
             "        try:\n"
             "            assert preloaded.compute() == 'before'\n"
             "        finally:\n"
@@ -744,7 +779,7 @@ def test_2649_subprocess_and_zygote_coverage_reach_symbol_gate(
         )
         (tmp_path / "forkserver_target.py").write_text(
             "import sample_target\n"
-            "from tests.job_server_model_runner import child_coverage\n\n"
+            "from child_cov_helper import child_coverage\n\n"
             "def run_target(func_name, env):\n"
             "    with child_coverage(env):\n"
             "        getattr(sample_target, func_name)()\n",
@@ -753,7 +788,7 @@ def test_2649_subprocess_and_zygote_coverage_reach_symbol_gate(
         (tests_dir / "test_forkserver_first.py").write_text(
             "import multiprocessing\n"
             "import forkserver_target\n"
-            "from tests.job_server_model_runner import (\n"
+            "from child_cov_helper import (\n"
             "    child_coverage_env,\n"
             "    ensure_untraced_forkserver,\n"
             ")\n\n"
@@ -773,7 +808,7 @@ def test_2649_subprocess_and_zygote_coverage_reach_symbol_gate(
         (tests_dir / "test_forkserver_second.py").write_text(
             "import multiprocessing\n"
             "import forkserver_target\n"
-            "from tests.job_server_model_runner import (\n"
+            "from child_cov_helper import (\n"
             "    child_coverage_env,\n"
             "    ensure_untraced_forkserver,\n"
             ")\n\n"

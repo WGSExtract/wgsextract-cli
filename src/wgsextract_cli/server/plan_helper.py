@@ -500,6 +500,11 @@ def _handle_prepare(
     original = params_from_json(op, raw_params)
     if guard is None:
         _check_destructive_independent(original, ctx)
+    job_id = _optional_str(req, "job_id")
+    raw_origin = req.get("origin")
+    origin_surface = (
+        raw_origin.get("surface") if isinstance(raw_origin, Mapping) else None
+    )
     sub = job_paths.prepare_submission(
         op,
         raw_params,
@@ -510,6 +515,17 @@ def _handle_prepare(
         rerun=bool(req.get("rerun")),
         default_outdir=ctx.default_outdir,
         allow_online_only=bool(req.get("allow_online_only")),
+        guided_job_id=job_id if origin_surface == "guided" else None,
+        batch_job_id=(
+            job_id
+            if origin_surface == "batch"
+            and (
+                op.name in _SINGLE_BATCH_ANALYSES
+                or op.name in job_paths.DURABLE_BATCH_ANALYSES
+                or op.name in CALLER_OPERATIONS
+            )
+            else None
+        ),
     )
     if guard is None:
         _check_destructive_independent(sub.params, ctx)

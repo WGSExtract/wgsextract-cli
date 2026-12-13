@@ -407,25 +407,18 @@ func TestNextReferencesCacheSingleflightForceAndInvalidation(t *testing.T) {
 	}
 
 	// /api/next/references/remove invalidates cache.
-	// Wait briefly if the stub spawner's just-finished ref/status query is still flushing its lease under -race.
 	type removeReq struct {
 		Confirmed bool   `json:"confirmed"`
 		Genome    string `json:"genome"`
 		Library   string `json:"library"`
 		Expected  string `json:"expected"`
 	}
-	for range 20 {
-		r, raw = postTypedJSON(t, ts.Client(), ts.URL+"/api/next/references/remove", removeReq{
-			Confirmed: true,
-			Genome:    "hs38",
-			Library:   refLib,
-			Expected:  deleteExpected,
-		}, hdr)
-		if r.StatusCode != http.StatusConflict {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	r, raw = postTypedJSON(t, ts.Client(), ts.URL+"/api/next/references/remove", removeReq{
+		Confirmed: true,
+		Genome:    "hs38",
+		Library:   refLib,
+		Expected:  deleteExpected,
+	}, hdr)
 	if r.StatusCode != http.StatusOK {
 		t.Fatalf("/remove: %d %s", r.StatusCode, string(raw))
 	}

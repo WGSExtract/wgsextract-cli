@@ -38,6 +38,11 @@ from wgsextract_cli.core.paths import (
 )
 from wgsextract_cli.core.ref_library.layout import download_dirs
 
+if sys.platform == "win32":
+    from wgsextract_cli.core import windows_no_reparse as _windows_no_reparse
+else:
+    _windows_no_reparse = None
+
 FASTA_EXTENSIONS = (
     ".fa", ".fasta", ".fna", ".fa.gz", ".fasta.gz", ".fna.gz",
     ".fa.bgz", ".fasta.bgz", ".fna.bgz",
@@ -148,10 +153,8 @@ def _open_pinned_regular_binary(
 
         read_guard = with_dataless_materialization() if approved else nullcontext()
         with read_guard:
-            if sys.platform == "win32":
-                from wgsextract_cli.core import windows_no_reparse
-
-                if not windows_no_reparse.on_local_drive(resolved):
+            if _windows_no_reparse is not None:
+                if not _windows_no_reparse.on_local_drive(resolved):
                     raise OSError(
                         errno.EACCES,
                         "non-local reference metadata path refused",
@@ -159,7 +162,7 @@ def _open_pinned_regular_binary(
                     )
                 anchor = Path(f"{resolved.drive}\\")
                 parts = tuple(resolved.parts[1:])
-                with windows_no_reparse.open_windows_viewer(
+                with _windows_no_reparse.open_windows_viewer(
                     anchor,
                     parts,
                     share_write=True,

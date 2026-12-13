@@ -467,10 +467,21 @@ func (s *Server) handleNativeV1RunOp(
 		}
 	}()
 
+	if jobID == "" && origin != nil && (origin.Surface == "guided" || origin.Surface == "batch") {
+		genID, gerr := mgr.GenerateJobID()
+		if gerr != nil {
+			writeJobsError(w, gerr, true)
+			return
+		}
+		jobID = genID
+	}
+
 	pctx := s.buildPreflightContextForWorkspace(ws, true)
 	sub, err := preflight.PrepareSubmission(r.Context(), jobs.PrepareRequest{
 		Op:               opName,
 		Params:           params,
+		JobID:            jobID,
+		Origin:           origin,
 		AllowOnlineOnly:  allowOnlineOnly,
 		OnlineOnlyDigest: onlineOnlyDigest,
 		Context:          pctx,

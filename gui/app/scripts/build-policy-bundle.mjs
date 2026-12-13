@@ -56,7 +56,7 @@ if (isMainModule()) {
   const checkMode = process.argv.includes("--check");
   const rendered = renderPolicyBundle(defaultPolicyRoot);
   if (checkMode) {
-    const existing = readFileSync(defaultOutPath, "utf8");
+    const existing = readFileSync(defaultOutPath, "utf8").replace(/\r\n/g, "\n");
     if (existing !== rendered) {
       console.error("gui/app/shared/generated/policy-bundle.ts is out of sync with policy/. Run: node gui/app/scripts/build-policy-bundle.mjs");
       process.exit(1);

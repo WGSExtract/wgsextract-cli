@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { resourceLicenseSummary } from "../../app/shared/policy.ts";
 import type { Job } from "../src/jobs/api.ts";
@@ -425,11 +426,18 @@ test("#2679: datasetMetadata drives all GUI reference licence summaries from cen
       }
     }
 
-    // Owner-approved #5: ancestry states derived-component caveat instead of "free for any use".
+    // Owner-approved #5: ancestry states derived-component caveat instead of "free for any use",
+    // and no parallel next.references.meta.*.license entries remain in BuiltinStrings.
     setLocale("en");
     const ancestry = datasetMetadata("ancestry");
     assert.match(ancestry.license, /terms for all derived components unspecified/i);
     assert.doesNotMatch(ancestry.license, /free for any use/i);
+    for (const locale of locales) {
+      const tomlPath = new URL(`../../resources/BuiltinStrings/strings.${locale}.toml`, import.meta.url);
+      const source = readFileSync(tomlPath, "utf8");
+      const stale = source.match(/^"next\.references\.meta\.[^"]+\.license"\s*=/gm) ?? [];
+      assert.deepEqual(stale, [], `strings.${locale}.toml still carries parallel licence keys: ${stale.join(", ")}`);
+    }
   } finally {
     setLocale(originalLocale);
   }

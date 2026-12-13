@@ -240,7 +240,7 @@ test("Tauri hands test harnesses the token only next to the port file they asked
   assert.ok(harness.indexOf('push(".token")') < harness.indexOf("fs::write(path"), "token file is written before the port file");
   assert.match(main, /OpenOptionsExt::mode\(&mut options, 0o600\)/);
   assert.match(lifecycle, /\$TokenFile = "\$PortFile\.token"/);
-  assert.match(lifecycle, /'x-gfc-token': token/);
+  assert.match(lifecycle, /TryAddWithoutValidation\("x-gfc-token",\s*\$Token\)/);
 });
 
 test("Tauri updater menu follows platform menu conventions", async () => {

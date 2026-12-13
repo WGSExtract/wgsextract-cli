@@ -139,6 +139,8 @@ type EstimateRequest struct {
 type PrepareRequest struct {
 	Op               string           `json:"op"`
 	Params           map[string]any   `json:"params"`
+	JobID            string           `json:"job_id,omitempty"`
+	Origin           *JobOrigin       `json:"origin,omitempty"`
 	ReadOnly         bool             `json:"read_only,omitempty"`
 	Rerun            bool             `json:"rerun,omitempty"`
 	AllowOnlineOnly  bool             `json:"allow_online_only,omitempty"`
@@ -1482,6 +1484,8 @@ func (e *PythonPreflightEvaluator) acquireSlot() (func(), error) {
 type preflightBridgeRequest struct {
 	Action             string              `json:"action"`
 	ID                 string              `json:"id,omitempty"`
+	JobID              string              `json:"job_id,omitempty"`
+	Origin             *JobOrigin          `json:"origin,omitempty"`
 	Op                 string              `json:"op,omitempty"`
 	Name               string              `json:"name,omitempty"`
 	Params             map[string]any      `json:"params,omitempty"`
@@ -1601,6 +1605,8 @@ func (e *PythonPreflightEvaluator) PrepareSubmission(ctx context.Context, req Pr
 		Action:           "prepare",
 		Op:               req.Op,
 		Params:           params,
+		JobID:            req.JobID,
+		Origin:           req.Origin,
 		ReadOnly:         req.ReadOnly,
 		Rerun:            req.Rerun,
 		AllowOnlineOnly:  req.AllowOnlineOnly,

@@ -27,9 +27,17 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 POLICY_ROOT = REPO_ROOT / "policy"
 SCHEMA_PATH = POLICY_ROOT / "schemas" / "policy.1.schema.json"
 GO_EMBEDDED_POLICY_ROOT = REPO_ROOT / "daemon" / "internal" / "policy" / "embedded"
-GUI_APP_ROOT = REPO_ROOT / "gui" / "app"
-TS_POLICY_BUNDLE = GUI_APP_ROOT / "shared" / "generated" / "policy-bundle.ts"
-TAURI_CONFIG_PATH = GUI_APP_ROOT / "web" / "packagers" / "tauri" / "tauri.conf.json"
+TS_POLICY_SOURCE = REPO_ROOT / "gui" / "app" / "shared" / "policy.ts"
+TS_POLICY_BUNDLE = (
+    REPO_ROOT / "gui" / "app" / "shared" / "generated" / "policy-bundle.ts"
+)
+TS_POLICY_BUILD_SCRIPT = (
+    REPO_ROOT / "gui" / "app" / "scripts" / "build-policy-bundle.mjs"
+)
+TS_APP_CONFIG = REPO_ROOT / "gui" / "app" / "tsconfig.json"
+TAURI_CONFIG_PATH = (
+    REPO_ROOT / "gui" / "app" / "web" / "packagers" / "tauri" / "tauri.conf.json"
+)
 PARITY_PAIRS = (
     ("default", "en"),
     ("US", "en"),
@@ -58,29 +66,30 @@ def fresh_ts_policy_module(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Compile gui/app/shared/policy.ts fresh into a temp dir (never uses stale dist/)."""
     if shutil.which("node") is None:
         pytest.skip("node runtime not installed on PATH")
+    app_root = TS_POLICY_SOURCE.parents[1]
     tsc_bin = (
-        GUI_APP_ROOT
+        app_root
         / "node_modules"
         / ".bin"
         / ("tsc.cmd" if sys.platform.startswith("win") else "tsc")
     )
     if not tsc_bin.is_file():
-        pytest.skip("gui/app TypeScript compiler not installed")
+        pytest.skip("TypeScript compiler not installed")
 
     out_dir = tmp_path_factory.mktemp("ts_policy_fresh")
     tsconfig_path = out_dir / "tsconfig.json"
     tsconfig_path.write_text(
         json.dumps(
             {
-                "extends": str(GUI_APP_ROOT / "tsconfig.json"),
+                "extends": str(TS_APP_CONFIG),
                 "compilerOptions": {
-                    "rootDir": str(GUI_APP_ROOT),
+                    "rootDir": str(app_root),
                     "outDir": str(out_dir / "dist"),
-                    "typeRoots": [str(GUI_APP_ROOT / "node_modules" / "@types")],
+                    "typeRoots": [str(app_root / "node_modules" / "@types")],
                     "noEmit": False,
                 },
                 "include": [
-                    str(GUI_APP_ROOT / "shared" / "policy.ts"),
+                    str(TS_POLICY_SOURCE),
                     str(TS_POLICY_BUNDLE),
                 ],
             }
@@ -89,7 +98,7 @@ def fresh_ts_policy_module(tmp_path_factory: pytest.TempPathFactory) -> Path:
     )
     proc = subprocess.run(
         [str(tsc_bin), "-p", str(tsconfig_path)],
-        cwd=GUI_APP_ROOT,
+        cwd=app_root,
         capture_output=True,
         text=True,
         check=False,
@@ -311,7 +320,7 @@ def test_embedded_go_and_generated_ts_bundles_match_canonical_policy() -> None:
         proc = subprocess.run(
             [
                 "node",
-                str(GUI_APP_ROOT / "scripts" / "build-policy-bundle.mjs"),
+                str(TS_POLICY_BUILD_SCRIPT),
                 "--check",
             ],
             capture_output=True,

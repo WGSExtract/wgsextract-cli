@@ -103,6 +103,22 @@ jobs:
         with:
           environments: ${{ inputs.environments }}
           writer: ${{ strategy.job-index == 0 }}
+      - name: Set up Go for wgsextractd
+        uses: ./.github/actions/setup-gui
+        with:
+          npm-install: none
+          go: "true"
+      - name: Build wgsextractd
+        shell: bash
+        run: |
+          mkdir -p out
+          if [ "${{ inputs.os }}" = windows ]; then
+            bin="$(pwd -W)/out/wgsextractd.exe"
+          else
+            bin="$PWD/out/wgsextractd"
+          fi
+          (cd daemon && CGO_ENABLED=0 go build -o "$bin" ./cmd/wgsextractd)
+          echo "WGSE_DAEMON_BIN=$bin" >> "$GITHUB_ENV"
       - name: Test installer
         if: inputs.os != 'windows' && strategy.job-index == 0 && inputs.setup-checks
         run: scripts/test_install_sh.sh

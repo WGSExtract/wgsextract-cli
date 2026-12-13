@@ -34,6 +34,7 @@ READY_MAC = {
     "gui-ci.yml": (
         1,
         (
+            "daemon/**",
             "gui/**",
             "scripts/gen_server_openapi.py",
             "scripts/installlab/gui/wgsextract-plan.json",

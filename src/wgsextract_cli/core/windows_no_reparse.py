@@ -619,8 +619,10 @@ if sys.platform == "win32":
         if share_delete:
             sharing |= _FILE_SHARE_DELETE
         with windows_directory(root, parts[:-1]) as parent:
+            target = root.joinpath(*parts)
             if check_offline:
-                _check_not_offline(parent, parts[-1], root.joinpath(*parts))
+                _check_not_offline(parent, parts[-1], target)
+            sys.audit("open", str(target), "rb", os.O_RDONLY)
             handle = _create(
                 parts[-1],
                 parent,

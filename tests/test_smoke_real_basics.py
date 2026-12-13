@@ -2,15 +2,16 @@ import glob
 import gzip
 import os
 import shutil
+import subprocess
 
 import pytest
 
 from tests.fakes.in_process_cli import install_spawn_hooks, run_cli_in_process
-from tests.server_fast_runtime import run_cli_process
 from tests.smoke_utils import (
     assert_file_contains,
     check_tool,
     ensure_fake_data,
+    get_cli_command,
     vep_cache_dir,
     verify_bam,
     verify_fastq,
@@ -41,31 +42,20 @@ def run_cli(
     stdin_str: str | None = None,
     timeout: float | None = None,
 ) -> tuple[int, str, str]:
-    """Run CLI in-process (or via the warm POSIX zygote when stdin is piped)."""
-    if stdin_str is not None:
-        if env is not None:
-            saved = {k: os.environ.get(k) for k in env}
-            os.environ.update(env)
-            try:
-                proc = run_cli_process(
-                    args,
-                    input_data=stdin_str,
-                    timeout=30.0 if timeout is None else timeout,
-                )
-            finally:
-                for k, v in saved.items():
-                    if v is None:
-                        os.environ.pop(k, None)
-                    else:
-                        os.environ[k] = v
-        else:
-            proc = run_cli_process(
-                args,
-                input_data=stdin_str,
-                timeout=30.0 if timeout is None else timeout,
-            )
-        return proc.returncode, str(proc.stdout or ""), str(proc.stderr or "")
+    """Run CLI in-process (or as a subprocess when stdin is piped)."""
     merged_env = {**os.environ, **env} if env else None
+    if stdin_str is not None:
+        proc = subprocess.run(
+            [*get_cli_command(), *args],
+            input=stdin_str,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env=merged_env,
+            timeout=30.0 if timeout is None else timeout,
+            check=False,
+        )
+        return proc.returncode, str(proc.stdout or ""), str(proc.stderr or "")
     return run_cli_in_process(args, env=merged_env)
 
 

@@ -1391,7 +1391,7 @@ test(
 
     // 2. Person page widens and integrates Choose photo… with the avatar instead of below Sample sex.
     await page.goto(`${url}/next/people/${gordonSlug}`);
-    await main.getByRole("heading", { level: 1, name: "Gordon McDonald", exact: true }).waitFor();
+    await main.getByRole("heading", { level: 1, name: "Gordon McDonald", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
     const personWidth = await page.locator(".page").evaluate((el) => el.getBoundingClientRect().width);
     assert.ok(personWidth > 1200, `Expected Person .page width > 1200px at 1920px viewport, got ${personWidth}`);
     const choosePhoto = main.getByRole("button", { name: "Choose photo…" });
@@ -1404,7 +1404,7 @@ test(
     const avatarBox = await main.locator(".person-avatar-block .avatar").boundingBox();
     const photoBox = await choosePhoto.boundingBox();
     const headingBox = await main
-      .getByRole("heading", { level: 1, name: "Gordon McDonald", exact: true })
+      .getByRole("heading", { level: 1, name: "Gordon McDonald", exact: true }) // locator-guard: dynamic — fixture person name
       .boundingBox();
     assert.ok(avatarBox && photoBox && headingBox);
     assert.ok(

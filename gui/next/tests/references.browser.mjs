@@ -1161,7 +1161,7 @@ test(
     await bootstrapRow.getByText("Installed", { exact: true }).first().waitFor();
     assert.equal(await bootstrapRow.getByText("Not installed", { exact: true }).count(), 0);
     assert.equal(await bootstrapRow.getByRole("button", { name: /Install Starter reference files/ }).count(), 0);
-    await bootstrapRow.getByRole("button", { name: "Verify Starter reference files" }).waitFor();
+    await bootstrapRow.getByRole("button", { name: "Verify Starter reference files" }).waitFor(); // locator-guard: dynamic — interpolated aria-label for Starter reference files
 
     // 3. Build pills and gnomAD multi-build statuses stay crisp without mid-token wrapping.
     const gnomadRow = dataTable.getByRole("row", { name: /gnomAD allele frequencies/ });

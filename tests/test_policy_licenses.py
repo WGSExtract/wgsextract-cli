@@ -6,7 +6,6 @@ import json
 from pathlib import Path
 
 import pytest
-import tomllib
 
 from wgsextract_cli.commands.health import cyp2d6, paraphase
 from wgsextract_cli.core import managed_binaries, pgs, pharmgkb
@@ -38,7 +37,6 @@ RIGHTS_JSON = (
 YLEAF_TREES_JSON = (
     REPO_ROOT / "src" / "wgsextract_cli" / "ydna" / "yleaf_native" / "trees.json"
 )
-BUILTIN_STRINGS_DIR = REPO_ROOT / "gui" / "resources" / "BuiltinStrings"
 
 
 def _rights_record_by_entry() -> dict[str, dict[str, object]]:
@@ -244,8 +242,9 @@ def test_resource_license_aliases_localized_summaries_and_no_builtin_strings_dri
             resolved = resource_license_summary(res_id, locale=locale)
             assert resolved.strip(), f"empty summary for {res_id} in {locale}"
 
-    # Owner-approved #5: ancestry never claims "free for any use" in any locale,
-    # and no parallel next.references.meta.*.license entries remain in BuiltinStrings.
+    # Owner-approved #5: ancestry never claims "free for any use" in any locale.
+    # Stale next.references.meta.*.license keys in BuiltinStrings are checked by
+    # gui/next/tests/references.test.ts inside gui-ci.yml.
     forbidden_ancestry = {
         "en": "free for any use",
         "de": "frei für jede Verwendung",
@@ -255,15 +254,3 @@ def test_resource_license_aliases_localized_summaries_and_no_builtin_strings_dri
     for locale, forbidden in forbidden_ancestry.items():
         summary = resource_license_summary("ancestry", locale=locale)
         assert forbidden not in summary
-
-        toml_path = BUILTIN_STRINGS_DIR / f"strings.{locale}.toml"
-        with toml_path.open("rb") as handle:
-            table = tomllib.load(handle)
-        stale_keys = [
-            key
-            for key in table
-            if key.startswith("next.references.meta.") and key.endswith(".license")
-        ]
-        assert stale_keys == [], (
-            f"{toml_path.name} still carries parallel licence keys: {stale_keys}"
-        )

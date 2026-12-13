@@ -105,8 +105,8 @@ def ensure_wgsextractd_binary() -> Path:
         _CACHED_DAEMON = dest
         return dest
     stderr = result.stderr.strip()
-    if "disabled by GOPROXY=off" in stderr:
-        pytest.skip(f"Go module cache is not prepared offline: {stderr}")
+    if "disabled by GOPROXY=off" in stderr or "toolchain not available" in stderr:
+        pytest.skip(f"Go toolchain or module cache is not prepared offline: {stderr}")
     pytest.fail(
         f"go build ./cmd/wgsextractd failed (exit {result.returncode}):\n{stderr}"
     )

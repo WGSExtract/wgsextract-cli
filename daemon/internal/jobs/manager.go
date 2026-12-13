@@ -1015,11 +1015,6 @@ func (m *Manager) Wait(ctx context.Context, jobID string, timeout time.Duration)
 
 	m.mu.Lock()
 	mj, ok := m.jobs[validID]
-	if ok && mj.rec.Done() {
-		snap := m.snapshotLocked(mj)
-		m.mu.Unlock()
-		return snap, nil
-	}
 	var doneCh chan struct{}
 	if ok {
 		doneCh = mj.doneCh
@@ -1028,6 +1023,11 @@ func (m *Manager) Wait(ctx context.Context, jobID string, timeout time.Duration)
 
 	if !ok {
 		return m.Get(validID)
+	}
+	select {
+	case <-doneCh:
+		return m.Get(validID)
+	default:
 	}
 
 	if timeout <= 0 {
@@ -1239,6 +1239,7 @@ func (m *Manager) Cancel(jobID string, strict bool) (*JobSnapshot, error) {
 		defer m.wg.Done()
 		m.persistFinished(persistRec)
 		mj.releaseLeases()
+		mj.markDone()
 		return snap, nil
 	}
 
@@ -1599,6 +1600,7 @@ func (m *Manager) Close(ctx context.Context) error {
 		for i, rec := range queuedPersist {
 			m.persistFinished(rec)
 			queuedJobs[i].releaseLeases()
+			queuedJobs[i].markDone()
 		}
 
 		grace := m.opts.CancelGrace
@@ -1650,6 +1652,7 @@ func (m *Manager) Close(ctx context.Context) error {
 		m.mu.Lock()
 		for _, mj := range m.jobs {
 			mj.releaseLeases()
+			mj.markDone()
 		}
 		m.mu.Unlock()
 
@@ -2269,6 +2272,7 @@ func (m *Manager) completeWorker(
 
 	m.persistFinished(persistRec)
 	mj.releaseLeases()
+	mj.markDone()
 }
 
 func (m *Manager) finishLocked(mj *managedJob, status Status, jobErr *JobError) {
@@ -2293,7 +2297,6 @@ func (m *Manager) finishLocked(mj *managedJob, status Status, jobErr *JobError) 
 		Status: status,
 	}, mj.rec.Error)
 	m.finishedGen.Add(1)
-	mj.markDone()
 	m.cond.Broadcast()
 }
 
@@ -2386,6 +2389,11 @@ func (m *Manager) publishLocked(rec *JobRecord, ev JobEvent, errRec *JobError) {
 func (m *Manager) isCancellingLocked(jobID string) bool {
 	_, ok := m.cancelling[jobID]
 	return ok
+}
+
+// GenerateJobID returns a fresh timestamp-prefixed job identifier.
+func (m *Manager) GenerateJobID() (string, error) {
+	return m.generateJobID()
 }
 
 func (m *Manager) generateJobID() (string, error) {

@@ -634,7 +634,7 @@ test(
 
     const rawRow = page.locator(".source-files > li").filter({ hasText: rawName });
     const cramRow = page.locator(".source-files > li").filter({ hasText: cramName });
-    await rawRow.getByText("MICROARRAY", { exact: true }).waitFor();
+    await rawRow.getByText("MICROARRAY", { exact: true }).waitFor(); // locator-guard: dynamic — fixture file format tag
     await rawRow.getByText("Lab original", { exact: true }).waitFor();
     await rawRow.getByText("Ready", { exact: true }).waitFor();
     await rawRow.getByRole("button", { name: `Open: ${rawName}`, exact: true }).waitFor();

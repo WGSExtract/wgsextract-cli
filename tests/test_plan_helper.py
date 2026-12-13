@@ -534,7 +534,7 @@ def test_pinned_lookup_verifies_identity_and_refuses_symlinks(
     assert changed["error"]["code"] == "file_changed"
 
     # 3. Cloud-offline pre-check refuses pinned lookup before opening file data.
-    monkeypatch.setattr(queries, "is_cloud_offline", lambda _info: True)
+    monkeypatch.setattr(queries.core_paths, "is_cloud_offline", lambda _info: True)
     offline = plan_helper.handle_request(
         {
             "action": "lookup",
@@ -546,7 +546,7 @@ def test_pinned_lookup_verifies_identity_and_refuses_symlinks(
     assert offline["ok"] is False
     assert offline["error"]["status"] == 409
     assert offline["error"]["code"] == "file_online_only"
-    monkeypatch.setattr(queries, "is_cloud_offline", lambda _info: False)
+    monkeypatch.setattr(queries.core_paths, "is_cloud_offline", lambda _info: False)
 
     # 4. Oversized SQLite fails closed instead of falling back to by-path open.
     monkeypatch.setattr(queries, "MAX_PINNED_SQLITE_BYTES", 16)
