@@ -176,6 +176,7 @@ function apiFetch(baseURL, route, { body, headers = {}, method } = {}) {
     signal: apiClientSignals.get(baseURL),
     method: method ?? (body === undefined ? "GET" : "POST"),
     headers: {
+      connection: "close",
       "x-gfc-token": apiToken,
       ...(body === undefined ? {} : { "content-type": "application/json" }),
       ...headers,
@@ -4812,7 +4813,7 @@ test("#2647: open-bundle-workspace and result/open launch detached without proce
   const workspaceOpen = await fetch(`${baseURL}/api/open-bundle-workspace`, {
     method: "POST",
     signal: AbortSignal.timeout(3000),
-    headers: { "x-gfc-token": apiToken, "content-type": "application/json" },
+    headers: { connection: "close", "x-gfc-token": apiToken, "content-type": "application/json" },
     body: JSON.stringify({}),
   });
   assert.equal(workspaceOpen.status, 200);
@@ -4820,7 +4821,7 @@ test("#2647: open-bundle-workspace and result/open launch detached without proce
   const resultOpen = await fetch(`${baseURL}/api/result/open`, {
     method: "POST",
     signal: AbortSignal.timeout(3000),
-    headers: { "x-gfc-token": apiToken, "content-type": "application/json" },
+    headers: { connection: "close", "x-gfc-token": apiToken, "content-type": "application/json" },
     body: JSON.stringify({ path: report, reveal: false }),
   });
   assert.equal(resultOpen.status, 200);
@@ -4852,4 +4853,26 @@ after(() => {
     [],
     `routes.test.mjs left active server/process handles behind: ${leaked.join(", ")}`,
   );
+  // If any handle still keeps the worker alive after all tests finish, dump exact libuv handles for CI diagnostics.
+  const dumpHandles = setTimeout(() => {
+    const handles = typeof process._getActiveHandles === "function"
+      ? process._getActiveHandles().map((handle) => {
+          const name = handle?.constructor?.name ?? typeof handle;
+          if (name === "Socket" || name === "TCPSocketWrap") {
+            return `${name}(local=${handle.localAddress ?? ""}:${handle.localPort ?? ""} remote=${handle.remoteAddress ?? ""}:${handle.remotePort ?? ""} destroyed=${Boolean(handle.destroyed)})`;
+          }
+          if (name === "ChildProcess") {
+            return `${name}(pid=${handle.pid ?? ""} exit=${handle.exitCode ?? ""})`;
+          }
+          return name;
+        })
+      : [];
+    const requests = typeof process._getActiveRequests === "function"
+      ? process._getActiveRequests().map((req) => req?.constructor?.name ?? typeof req)
+      : [];
+    console.error(
+      `ROUTES_POST_AFTER_HANDLES: ${JSON.stringify({ resources: process.getActiveResourcesInfo(), handles, requests })}`,
+    );
+  }, 5_000);
+  dumpHandles.unref();
 });
