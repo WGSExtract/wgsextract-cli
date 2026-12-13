@@ -69,6 +69,30 @@ _PASS_THROUGH = getattr(os, "O_PATH", os.O_RDONLY) | getattr(os, "O_DIRECTORY", 
 _LINKED = (errno.ELOOP, errno.EMLINK, errno.ENOTDIR)
 
 
+def _invalid_component(name: str) -> bool:
+    """Reject empty names, dot segments, path separators, and Windows ADS names."""
+    if not name or name in {".", ".."} or "/" in name or "\\" in name:
+        return True
+    return sys.platform == "win32" and ":" in name
+
+
+def _check_unresolved_folder_components(raw: str) -> None:
+    """Validate raw folder segments before Path() strips '.' components."""
+    remainder = raw
+    if sys.platform == "win32":
+        stripped = remainder.removeprefix("\\\\?\\")
+        if len(stripped) >= 2 and stripped[0].isalpha() and stripped[1] == ":":
+            remainder = stripped[2:]
+        else:
+            remainder = stripped
+    segments = remainder.replace("\\", "/").split("/")
+    for segment in segments:
+        if not segment:
+            continue
+        if segment in {".", ".."} or (sys.platform == "win32" and ":" in segment):
+            raise StagedPathError(errno.EINVAL, "Invalid folder path component", raw)
+
+
 class StagedPathError(OSError):
     """A staged path is unsafe or could not be verified."""
 
@@ -108,6 +132,8 @@ class PinnedFolder:
 
     def child(self, name: str, *, create: bool = False) -> PinnedFolder:
         """The folder ``name`` inside this one, refused if it is a link."""
+        if _invalid_component(name):
+            raise StagedPathError(errno.EINVAL, "Invalid folder name", name)
         path = self.path / name
         if sys.platform == "win32" and self.handles:
             return _walk_windows(path, create=create)
@@ -131,6 +157,8 @@ class PinnedFolder:
         Opened by path on Windows, the file must still be the unlinked file at
         its path, and its final path must be that path.
         """
+        if _invalid_component(name):
+            raise StagedPathError(errno.EINVAL, "Invalid file name", name)
         flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
         path = self.path / name
         try:
@@ -333,6 +361,8 @@ def _walk(real: str, *, readable: bool) -> PinnedFolder:
 def pin_folder(folder: str | os.PathLike[str], *, resolve: bool = True) -> PinnedFolder:
     """Open ``folder`` using a handle walk when supported. With ``resolve``
     false the absolute folder path is already known and must not redirect."""
+    if not resolve:
+        _check_unresolved_folder_components(os.fspath(folder))
     real = os.path.realpath(folder) if resolve else os.fspath(folder)
     return _walk(real, readable=True)
 

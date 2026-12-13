@@ -15,6 +15,7 @@ from uuid import uuid4
 from wgsextract_cli.core import dataless_io
 from wgsextract_cli.core.atomic_output import atomic_write
 from wgsextract_cli.core.dataless_io import without_dataless_materialization
+from wgsextract_cli.core.folder_scope import is_disallowed_root_path, is_network_path
 from wgsextract_cli.core.mygenomes.files import Origin
 from wgsextract_cli.core.mygenomes.not_genomes import reference_roots
 from wgsextract_cli.core.paths import (
@@ -26,6 +27,7 @@ from wgsextract_cli.core.ref_library.assets import reference_genomes_dir
 from wgsextract_cli.core.ref_library.resolver import library_roots
 from wgsextract_cli.core.utils import WGSExtractError
 
+from .conversion_jobs import library_provenance_lock
 from .library import (
     _RACY_MTIME_NS,
     LibraryScan,
@@ -621,7 +623,14 @@ def _registration_values(value: object) -> dict[str, str]:
 class LibraryRegistry:
     def __init__(self, path: Path, *, mygenomes_root: Path | None = None) -> None:
         self.path = path
-        self.mygenomes_root = mygenomes_root
+        if (
+            mygenomes_root is not None
+            and not is_disallowed_root_path(str(mygenomes_root))
+            and not is_network_path(str(mygenomes_root))
+        ):
+            self.mygenomes_root: Path | None = canonical_dir(mygenomes_root)
+        else:
+            self.mygenomes_root = mygenomes_root
         self.lock = threading.Lock()
         self._scan_cache_lock = threading.Lock()
         self._cache_generation = 0
@@ -846,7 +855,9 @@ class LibraryRegistry:
         mg_canon = (
             canonical_dir(self.mygenomes_root)
             if self.mygenomes_root is not None
-            else None
+            and not is_disallowed_root_path(str(self.mygenomes_root))
+            and not is_network_path(str(self.mygenomes_root))
+            else self.mygenomes_root
         )
         mg_stamp_before = _catalog_stamp(mg_canon) if mg_canon is not None else None
         resolved = self._resolve(scanned, registry, guard, browse_guard)
@@ -866,6 +877,7 @@ class LibraryRegistry:
             include_unlisted=include_unlisted,
             variant_verdicts=self.variant_verdicts,
             sex=self._sex,
+            assignments=registry.assignments,
             watched_files=enrichment_watched_files,
             sex_keys=enrichment_sex_keys,
             evicted_ids=evicted_ids,
@@ -1310,7 +1322,7 @@ class LibraryRegistry:
         guard: PathGuard,
         browse_guard: PathGuard,
     ) -> LibraryRevision:
-        with self.lock:
+        with self.lock, library_provenance_lock(self.path):
             registry = self._read()
             raw, scanned = self._inventory_with_scan(registry, guard, browse_guard)
             library = self._checked(version, scanned, registry)
@@ -1449,17 +1461,16 @@ class LibraryRegistry:
                 refresh_mygenomes_overlays(scanned, [person_id], guard)
             else:
                 assert person_id is not None
-                self._set_assignment(
-                    registry,
-                    scanned,
-                    file_id,
-                    {
-                        "person": person_id,
-                        "name": name,
-                        "fingerprint": selection.fingerprint,
-                        "location": str(selection.path),
-                    },
-                )
+                assignment: Assignment = {
+                    "person": person_id,
+                    "name": name,
+                    "fingerprint": selection.fingerprint,
+                    "location": str(selection.path),
+                }
+                if selection.root.joinpath(*data["path"].split("/")) != selection.path:
+                    assignment["root"] = data["root"]
+                    assignment["path"] = data["path"]
+                self._set_assignment(registry, scanned, file_id, assignment)
             # Derive the new version from the checked scan, not from a fresh scan
             # that could silently accept an unrelated filesystem change.
             stamp = file_stamp(selection.info)

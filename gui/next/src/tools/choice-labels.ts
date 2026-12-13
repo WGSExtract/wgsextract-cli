@@ -91,7 +91,7 @@ export const choiceLabels: Readonly<Record<string, string>> = {
   gatk: "next.data.catalog.gatk-haplotypecaller",
   clair3: "next.data.catalog.clair3",
   freebayes: "next.data.catalog.freebayes",
-  bcftools: "next.data.choice.bcftools-stats",
+  bcftools: "next.data.choice.bcftools",
   variantqc: "next.data.file-catalog.discvrseq-variantqc",
   granite: "next.data.file-catalog.granite-qc",
 
@@ -247,14 +247,42 @@ export const choiceLabels: Readonly<Record<string, string>> = {
   ybrowse: "next.data.choice.resource-ybrowse",
 };
 
-const numericVersion = /^\d+(?:\.\d+)*$/;
-
-export function hasChoiceLabel(value: string): boolean {
-  return Object.hasOwn(choiceLabels, value) || numericVersion.test(value);
+export interface ChoiceLabelContext {
+  op?: string;
+  field?: string;
 }
 
-export function choiceLabel(value: string): string {
-  const key = Object.hasOwn(choiceLabels, value) ? choiceLabels[value] : undefined;
+// Operation- and field-specific overrides for enum tokens whose meaning narrows
+// in one operation (for example, qc/vcf --engine bcftools runs bcftools stats,
+// whereas call/small --caller bcftools runs mpileup/call).
+const contextualChoiceLabels: Readonly<Record<string, Readonly<Record<string, Readonly<Record<string, string>>>>>> = {
+  "qc/vcf": {
+    engine: {
+      bcftools: "next.data.choice.bcftools-stats",
+    },
+  },
+};
+
+const numericVersion = /^\d+(?:\.\d+)*$/;
+
+function choiceLabelKey(value: string, context?: ChoiceLabelContext): string | undefined {
+  const { op, field } = context ?? {};
+  if (op && field && Object.hasOwn(contextualChoiceLabels, op)) {
+    const byField = contextualChoiceLabels[op];
+    if (byField && Object.hasOwn(byField, field)) {
+      const byValue = byField[field];
+      if (byValue && Object.hasOwn(byValue, value)) return byValue[value];
+    }
+  }
+  return Object.hasOwn(choiceLabels, value) ? choiceLabels[value] : undefined;
+}
+
+export function hasChoiceLabel(value: string, context?: ChoiceLabelContext): boolean {
+  return choiceLabelKey(value, context) !== undefined || numericVersion.test(value);
+}
+
+export function choiceLabel(value: string, context?: ChoiceLabelContext): string {
+  const key = choiceLabelKey(value, context);
   if (key !== undefined) return localizedCopy(key);
   if (numericVersion.test(value)) return value;
   return message("next.tools.unknownOption");

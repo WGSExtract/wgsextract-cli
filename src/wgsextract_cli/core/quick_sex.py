@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import re
 import subprocess
+import sys
 import zipfile
 import zlib
 from collections.abc import Callable, Iterable
@@ -44,7 +45,9 @@ from wgsextract_cli.core.sex_inference import (
 from wgsextract_cli.core.tool_commands import _tool_command_parts
 from wgsextract_cli.core.variant_files import is_vcf_path
 
-_TIME_LIMIT = 3.0
+DEFAULT_TIME_LIMIT = 3.0
+WINDOWS_TIME_LIMIT = 10.0
+TIME_LIMIT: float | None = None
 _REFERENCED_CRAM_TIME_LIMIT = 30.0
 _VARIANTS_PER_WINDOW = 128
 _ALIGNMENT_METHOD = "chrX/chrY depth"
@@ -112,14 +115,23 @@ def combine_sex(evidence: Iterable[SexEvidence]) -> SexEvidence:
     return SexEvidence(method="no conclusive sex evidence across files")
 
 
-def _output(command: list[str], deadline: float) -> str:
+def _time_limit() -> float:
+    """Default quick-screen budget; Windows needs headroom for multi-window spawns."""
+    if TIME_LIMIT is not None:
+        return TIME_LIMIT
+    return WINDOWS_TIME_LIMIT if sys.platform == "win32" else DEFAULT_TIME_LIMIT
+
+
+def _output(command: list[str], deadline: float, budget: float | None = None) -> str:
     checkpoint()
     tool = get_tool_path(command[0])
     if not tool:
         raise FileNotFoundError(command[0])
     timeout = deadline - monotonic()
     if timeout <= 0:
-        raise subprocess.TimeoutExpired(command[0], _TIME_LIMIT)
+        raise subprocess.TimeoutExpired(
+            command[0], _time_limit() if budget is None else budget
+        )
     env = restricted_hts_env(command, None)
     return run_captured(
         [*_tool_command_parts(tool), *command[1:]],
@@ -441,10 +453,11 @@ def screen_vcf_sex(path: str | Path) -> SexEvidence:
     if not indexes:
         return SexEvidence(method="no local index; sex was not checked")
     indexed = f"{target}##idx##{indexes[0]}"
-    deadline = monotonic() + _TIME_LIMIT
+    budget = _time_limit()
+    deadline = monotonic() + budget
 
     def output(command: list[str]) -> str:
-        return _output(command, deadline)
+        return _output(command, deadline, budget)
 
     try:
         return _variants(indexed, output)
@@ -489,12 +502,12 @@ def detect_sex(
         budget = (
             _REFERENCED_CRAM_TIME_LIMIT
             if kind == "cram" and ref is not None and full_alignment
-            else _TIME_LIMIT
+            else _time_limit()
         )
         deadline = monotonic() + budget
 
         def output(command: list[str]) -> str:
-            return _output(command, deadline)
+            return _output(command, deadline, budget)
 
         if kind in {"bam", "cram"}:
             return _alignment(

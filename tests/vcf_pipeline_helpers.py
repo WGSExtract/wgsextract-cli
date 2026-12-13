@@ -15,45 +15,46 @@ All helpers preserve exact production semantics:
 
 from __future__ import annotations
 
-import contextlib
-import contextvars
-import copy
 import functools
 import gzip
 import hashlib
-import io
-import logging
 import math
-import os
-import stat
 import struct
 import subprocess
 import sys
-import tempfile
-import threading
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-import pytest
-
+from tests.fakes.in_process_cli import (
+    _CompletedProcess as _CompletedProcess,
+)
+from tests.fakes.in_process_cli import (
+    _deliver_stream as _deliver_stream,
+)
+from tests.fakes.in_process_cli import (
+    _is_wgsextract_cli_command as _is_wgsextract_cli_command,
+)
+from tests.fakes.in_process_cli import (
+    in_process_cli_children as in_process_cli_children,
+)
+from tests.fakes.in_process_cli import (
+    install_in_process_cli_children as install_in_process_cli_children,
+)
+from tests.fakes.in_process_cli import (
+    run_cli_in_process as run_cli_in_process,
+)
 from tests.prepared_data import cacheable_tool, prepared_files
-from wgsextract_cli.core import config as config_module
-from wgsextract_cli.core import process_registry, stop
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import run_command
-from wgsextract_cli.core.workspace_activity import WORKSPACE_LEASE_ARGUMENT
 
 try:
     import pysam as _pysam
 except ImportError:  # pragma: no cover - Windows/minimal fallback
     _pysam = None
 
-_PYTHON_EXECUTABLE = Path(sys.executable).resolve()
 _HELPER_SOURCE = Path(__file__).read_bytes()
-_CLI_MODULES = frozenset({"wgsextract_cli", "wgsextract_cli.main"})
-_REAL_BUILD_PARSER: Callable[..., tuple[Any, Any]] | None = None
 
 
 @functools.cache
@@ -93,8 +94,7 @@ def _cached_parser_for(
     del snapshot, command_names
     from wgsextract_cli.cli import parser as cli_parser
 
-    builder = _REAL_BUILD_PARSER or cli_parser.build_parser
-    return builder(lazy=lazy)
+    return cli_parser.build_parser(lazy=lazy)
 
 
 def cached_lazy_parser() -> tuple[Any, Any]:
@@ -565,413 +565,3 @@ def prepared_multi_tool_files(
     for tool in tools[1:]:
         parts.extend((b"\0", _file_digest(tool)))
     return prepared_files(b"".join(parts), tools[0], names, build)
-
-
-class _CompletedProcess:
-    """Minimal Popen-compatible result for synchronous in-process CLI runs."""
-
-    def __init__(
-        self,
-        args: list[str],
-        returncode: int,
-        stdout: Any,
-        stderr: Any,
-        *,
-        stdout_data: str | bytes | None = None,
-        stderr_data: str | bytes | None = None,
-    ) -> None:
-        self.args = args
-        self.pid = 0
-        self.returncode: int | None = returncode
-        self.stdin: Any = None
-        self.stdout = stdout
-        self.stderr = stderr
-        self._stdout_data = stdout_data
-        self._stderr_data = stderr_data
-
-    def poll(self) -> int | None:
-        return self.returncode
-
-    def _internal_poll(self, *_args: Any, **_kwargs: Any) -> int | None:
-        return self.returncode
-
-    def wait(self, timeout: float | None = None) -> int:
-        del timeout
-        assert self.returncode is not None
-        return self.returncode
-
-    def communicate(
-        self, input: Any = None, timeout: float | None = None
-    ) -> tuple[Any, Any]:
-        del input, timeout
-        return self._stdout_data, self._stderr_data
-
-    def terminate(self) -> None:
-        pass
-
-    def kill(self) -> None:
-        pass
-
-
-def _write_all_fd(fd: int, data: bytes) -> None:
-    view = memoryview(data)
-    offset = 0
-    while offset < len(view):
-        offset += os.write(fd, view[offset:])
-
-
-def _is_regular_file_fd(fd: int) -> bool:
-    try:
-        return stat.S_ISREG(os.fstat(fd).st_mode)
-    except OSError:
-        return False
-
-
-def _file_object_fd(target: Any) -> int | None:
-    fileno = getattr(target, "fileno", None)
-    if not callable(fileno):
-        return None
-    try:
-        fd = fileno()
-    except (OSError, ValueError, io.UnsupportedOperation):
-        return None
-    return fd if isinstance(fd, int) else None
-
-
-def _start_fd_drain(fd: int, raw: bytes) -> None:
-    try:
-        duped = os.dup(fd)
-    except OSError:
-        return
-
-    def _drain() -> None:
-        try:
-            _write_all_fd(duped, raw)
-        except OSError:
-            pass
-        finally:
-            with contextlib.suppress(OSError):
-                os.close(duped)
-
-    from wgsextract_cli.core.execution_context import context_thread
-
-    try:
-        context_thread(_drain, name="in-process-cli-drain", daemon=True).start()
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.close(duped)
-        raise
-
-
-def _deliver_stream(
-    target: Any, content: str, *, text: bool, fallback_stream: Any
-) -> tuple[Any, str | bytes | None]:
-    if target == subprocess.PIPE:
-        data: str | bytes = content if text else content.encode("utf-8")
-        stream: Any = (
-            io.StringIO(content) if text else io.BytesIO(content.encode("utf-8"))
-        )
-        return stream, data
-    if target == subprocess.DEVNULL:
-        return None, None
-    if target is None:
-        if content and fallback_stream is not None:
-            with contextlib.suppress(OSError, ValueError):
-                fallback_stream.write(content)
-                fallback_stream.flush()
-        return None, None
-    raw = content.encode("utf-8")
-    if isinstance(target, int):
-        if not raw:
-            return None, None
-        if _is_regular_file_fd(target):
-            with contextlib.suppress(OSError):
-                _write_all_fd(target, raw)
-            return None, None
-        _start_fd_drain(target, raw)
-        return None, None
-    if hasattr(target, "write"):
-        if not content:
-            return None, None
-        fd = _file_object_fd(target)
-        if fd is not None and not _is_regular_file_fd(fd):
-            with contextlib.suppress(OSError):
-                if hasattr(target, "flush"):
-                    target.flush()
-            encoding = (
-                getattr(target, "encoding", None)
-                if isinstance(target, io.TextIOBase)
-                else None
-            )
-            payload = content.encode(encoding or "utf-8") if encoding else raw
-            _start_fd_drain(fd, payload)
-            return None, None
-        is_text = isinstance(target, io.TextIOBase) or (
-            text and "b" not in getattr(target, "mode", "")
-        )
-        with contextlib.suppress(OSError):
-            target.write(content if is_text else raw)
-            if hasattr(target, "flush"):
-                target.flush()
-    return None, None
-
-
-def _is_wgsextract_cli_command(cmd: Sequence[str]) -> bool:
-    """Match only the exact running Python interpreter invoking ``wgsextract_cli``."""
-    if len(cmd) < 3 or cmd[1] != "-m" or cmd[2] not in _CLI_MODULES:
-        return False
-    try:
-        return Path(cmd[0]).resolve() == _PYTHON_EXECUTABLE
-    except OSError:
-        return False
-
-
-def _split_lease_arg(argv: Sequence[str]) -> tuple[list[str], str | None]:
-    tokens = list(argv)
-    if tokens and tokens[0].startswith(WORKSPACE_LEASE_ARGUMENT):
-        return tokens[1:], tokens[0][len(WORKSPACE_LEASE_ARGUMENT) :]
-    return tokens, None
-
-
-@contextlib.contextmanager
-def _capture_stdio_fds() -> Iterator[list[str]]:
-    """Redirect OS fds 1/2 and ``sys.stdout``/``sys.stderr`` to temp files.
-
-    Captures Python writes, direct fd 1/2 writes, and output from native child
-    processes inheriting stdout/stderr, while keeping real file descriptors on
-    ``sys.stdout`` and ``sys.stderr`` so ``stdout_reserved()`` exercises its
-    production fd-redirection path.
-    """
-    captured = ["", ""]
-    saved_py_stdout = sys.stdout
-    saved_py_stderr = sys.stderr
-    for stream in (saved_py_stdout, saved_py_stderr, sys.__stdout__, sys.__stderr__):
-        if stream is not None:
-            with contextlib.suppress(OSError, ValueError):
-                stream.flush()
-
-    with (
-        tempfile.TemporaryFile(mode="w+b") as out_tmp,
-        tempfile.TemporaryFile(mode="w+b") as err_tmp,
-    ):
-        saved_fd1 = os.dup(1)
-        try:
-            saved_fd2 = os.dup(2)
-        except BaseException:
-            os.close(saved_fd1)
-            raise
-        py_out: Any = None
-        py_err: Any = None
-        try:
-            os.dup2(out_tmp.fileno(), 1)
-            os.dup2(err_tmp.fileno(), 2)
-            py_out = open(  # noqa: SIM115
-                1, "w", encoding="utf-8", errors="replace", closefd=False
-            )
-            py_err = open(  # noqa: SIM115
-                2, "w", encoding="utf-8", errors="replace", closefd=False
-            )
-            sys.stdout = py_out
-            sys.stderr = py_err
-            yield captured
-        finally:
-            for stream in (
-                sys.stdout,
-                sys.stderr,
-                py_out,
-                py_err,
-                sys.__stdout__,
-                sys.__stderr__,
-            ):
-                if stream is not None:
-                    with contextlib.suppress(OSError, ValueError):
-                        stream.flush()
-            sys.stdout = saved_py_stdout
-            sys.stderr = saved_py_stderr
-            for stream in (py_out, py_err):
-                if stream is not None:
-                    with contextlib.suppress(OSError, ValueError):
-                        stream.close()
-            try:
-                os.dup2(saved_fd1, 1)
-            finally:
-                try:
-                    os.dup2(saved_fd2, 2)
-                finally:
-                    os.close(saved_fd1)
-                    os.close(saved_fd2)
-            out_tmp.seek(0)
-            err_tmp.seek(0)
-            out_reader = io.TextIOWrapper(
-                out_tmp, encoding="utf-8", errors="replace", newline=None
-            )
-            try:
-                captured[0] = out_reader.read()
-            finally:
-                out_reader.detach()
-            err_reader = io.TextIOWrapper(
-                err_tmp, encoding="utf-8", errors="replace", newline=None
-            )
-            try:
-                captured[1] = err_reader.read()
-            finally:
-                err_reader.detach()
-
-
-def run_cli_in_process(
-    args: Sequence[str],
-    *,
-    env: Mapping[str, str] | None = None,
-    admitted_by: str | None = None,
-) -> tuple[int, str, str]:
-    """Run ``wgsextract_cli.main.main`` in-process, returning ``(code, stdout, stderr)``.
-
-    Isolates config path, settings, root logging handlers, stop state, and
-    ContextVars identically to a fresh subprocess while capturing OS file
-    descriptors 1 and 2 (including direct fd writes and inherited native
-    subprocess output) and keeping real fds on ``sys.stdout``/``sys.stderr``.
-    """
-    global _REAL_BUILD_PARSER
-    from wgsextract_cli.cli import parser as cli_parser
-    from wgsextract_cli.main import main
-
-    tokens, parsed_lease = _split_lease_arg(args)
-    lease = admitted_by if admitted_by is not None else parsed_lease
-
-    saved_config_path = config_module._PROCESS_CONFIG.path
-    saved_config_values = copy.deepcopy(config_module._PROCESS_CONFIG.values)
-    saved_config_loaded = config_module._PROCESS_CONFIG.loaded
-    saved_stop_state = (stop.signum, stop._delivered, stop._installed)
-    root_logger = logging.getLogger()
-    saved_handlers = root_logger.handlers[:]
-    saved_level = root_logger.level
-    saved_env: dict[str, str | None] | None = None
-    if env is not None:
-        saved_env = {}
-        all_keys = set(os.environ) | set(env)
-        for key in all_keys:
-            old_val = os.environ.get(key)
-            new_val = env.get(key)
-            if old_val != new_val:
-                saved_env[key] = old_val
-                if new_val is None:
-                    os.environ.pop(key, None)
-                else:
-                    os.environ[key] = new_val
-
-    prev_build_parser = cli_parser.build_parser
-    if _REAL_BUILD_PARSER is None:
-        _REAL_BUILD_PARSER = prev_build_parser
-
-    def _cached_build_parser(*p_args: Any, **p_kwargs: Any) -> tuple[Any, Any]:
-        if p_kwargs.get("lazy") and not p_args and len(p_kwargs) == 1:
-            return cached_lazy_parser()
-        assert _REAL_BUILD_PARSER is not None
-        return _REAL_BUILD_PARSER(*p_args, **p_kwargs)
-
-    captured = ["", ""]
-    code = 0
-    # Detach existing handlers before basicConfig(force=True) so pytest's caplog
-    # handler is never closed by configure_logging().
-    root_logger.handlers.clear()
-    cli_parser.build_parser = _cached_build_parser  # type: ignore[assignment]
-    try:
-        ctx = contextvars.Context()
-        with _capture_stdio_fds() as captured:
-            try:
-                ctx.run(main, tokens, admitted_by=lease)
-            except SystemExit as exc:
-                if exc.code is None:
-                    code = 0
-                elif isinstance(exc.code, int):
-                    code = exc.code
-                else:
-                    if sys.stderr is not None:
-                        sys.stderr.write(f"{exc.code}\n")
-                    code = 1
-    finally:
-        cli_parser.build_parser = prev_build_parser
-        for handler in root_logger.handlers[:]:
-            root_logger.removeHandler(handler)
-            with contextlib.suppress(Exception):
-                handler.close()
-        root_logger.handlers[:] = saved_handlers
-        root_logger.setLevel(saved_level)
-        if saved_env is not None:
-            for key, old_val in saved_env.items():
-                if old_val is None:
-                    os.environ.pop(key, None)
-                else:
-                    os.environ[key] = old_val
-        config_module._PROCESS_CONFIG.path = saved_config_path
-        config_module._PROCESS_CONFIG.values = saved_config_values
-        config_module._PROCESS_CONFIG.loaded = saved_config_loaded
-        stop.signum, stop._delivered, stop._installed = saved_stop_state
-
-    return code, captured[0], captured[1]
-
-
-def install_in_process_cli_children(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Intercept child ``[sys.executable, '-m', 'wgsextract_cli...']`` launches
-    at ``ProcessRegistry.spawn`` and run them in-process on the main thread.
-    """
-    prev_spawn = process_registry.ProcessRegistry.spawn
-
-    def _spawn(
-        self: process_registry.ProcessRegistry,
-        name: str,
-        cmd: Sequence[str],
-        *,
-        factory: Any = None,
-        **kwargs: Any,
-    ) -> Any:
-        cmd_list = [str(part) for part in cmd]
-        cwd = kwargs.get("cwd")
-        stdin = kwargs.get("stdin")
-        same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
-        compatible_stdin = stdin in (None, subprocess.DEVNULL)
-        if (
-            threading.current_thread() is threading.main_thread()
-            and same_cwd
-            and compatible_stdin
-            and _is_wgsextract_cli_command(cmd_list)
-        ):
-            code, stdout_text, stderr_text = run_cli_in_process(
-                cmd_list[3:], env=kwargs.get("env")
-            )
-            text = bool(kwargs.get("text") or kwargs.get("encoding"))
-            stdout_target = kwargs.get("stdout")
-            stderr_target = kwargs.get("stderr")
-            if stderr_target == subprocess.STDOUT:
-                stdout_text += stderr_text
-                stderr_text = ""
-                stderr_target = None
-            out_stream, out_data = _deliver_stream(
-                stdout_target,
-                stdout_text,
-                text=text,
-                fallback_stream=sys.stdout,
-            )
-            err_stream, err_data = _deliver_stream(
-                stderr_target,
-                stderr_text,
-                text=text,
-                fallback_stream=sys.stderr,
-            )
-            return _CompletedProcess(
-                cmd_list,
-                code,
-                out_stream,
-                err_stream,
-                stdout_data=out_data,
-                stderr_data=err_data,
-            )
-        return prev_spawn(self, name, cmd, factory=factory, **kwargs)
-
-    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
-
-
-@pytest.fixture
-def in_process_cli_children(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Run child ``wgsextract_cli`` CLI subcommands in-process."""
-    install_in_process_cli_children(monkeypatch)

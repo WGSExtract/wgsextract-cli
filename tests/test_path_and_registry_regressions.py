@@ -747,5 +747,28 @@ subprocess.Popen(
             child.wait(timeout=5)
 
 
+def test_2656_windows_job_struct_layouts_match_win64_abi() -> None:
+    import ctypes
+
+    from wgsextract_cli.core import _windows_job as job
+
+    assert job._JOB_OBJECT_BASIC_ACCOUNTING_INFORMATION == 1
+    assert job._JOB_OBJECT_EXTENDED_LIMIT_INFORMATION == 9
+    assert job._JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE == 0x2000
+    assert ctypes.sizeof(job._BasicLimits) == 64
+    assert job._BasicLimits.LimitFlags.offset == 16
+    assert job._BasicLimits.MinimumWorkingSetSize.offset == 24
+    assert job._BasicLimits.ActiveProcessLimit.offset == 40
+    assert job._BasicLimits.Affinity.offset == 48
+    assert job._BasicLimits.PriorityClass.offset == 56
+    assert job._BasicLimits.SchedulingClass.offset == 60
+    assert ctypes.sizeof(job._ExtendedLimits) == 144
+    assert job._ExtendedLimits.IoInfo.offset == 64
+    assert job._ExtendedLimits.ProcessMemoryLimit.offset == 112
+    assert ctypes.sizeof(job._BasicAccounting) == 48
+    assert job._BasicAccounting.TotalPageFaultCount.offset == 32
+    assert job._BasicAccounting.ActiveProcesses.offset == 40
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import logging
+import os
 import shutil
 import signal
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -15,11 +17,13 @@ from tests.fake_tool_launchers import python_tool
 from tests.fakes.in_process_cli import (
     _matches_executable,
     install_spawn_hooks,
+    run_cli_in_process,
 )
 from tests.htslib_helpers import needs_tools
 from tests.prepared_data import cacheable_tool
 from wgsextract_cli import api
-from wgsextract_cli.core import config, stop
+from wgsextract_cli import main as cli_main
+from wgsextract_cli.core import config, execution_context, stop
 from wgsextract_cli.core.alignment import bwa_index
 from wgsextract_cli.core.process_registry import proc_registry
 from wgsextract_cli.core.utils import run_command
@@ -281,3 +285,93 @@ def test_cached_minimap2_index_produces_identical_mmi(
     )
     assert mmi1.read_bytes() == mmi2.read_bytes()
     assert mmi1.stat().st_size > 0
+
+
+def test_run_cli_in_process_resets_full_execution_context_including_cli_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    observed: list[execution_context.ExecutionContext] = []
+
+    def fake_main(argv: Sequence[str] | None = None) -> None:
+        del argv
+        observed.append(execution_context.current())
+
+    monkeypatch.setattr(cli_main, "main", fake_main)
+
+    with execution_context.bound(
+        cli_run=True,
+        server_job=True,
+        json_mode=True,
+        allow_large_download=True,
+        network_mode="off",
+    ):
+        rc, _, _ = run_cli_in_process(["--version"])
+        assert rc == 0
+        assert execution_context.current().cli_run is True
+        assert execution_context.current().server_job is True
+        assert execution_context.current().json_mode is True
+        assert execution_context.current().network_mode == "off"
+
+    assert len(observed) == 1
+    child_ctx = observed[0]
+    fresh = execution_context.ExecutionContext(config=child_ctx.config)
+    assert child_ctx == fresh
+    assert child_ctx.cli_run is False
+    assert child_ctx.config is not None
+
+
+def test_run_cli_in_process_isolates_argv_cwd_env_stdin_and_system_exit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[tuple[list[str], Path, str | None, str]] = []
+
+    def fake_main(argv: Sequence[str] | None = None) -> None:
+        seen.append(
+            (
+                list(sys.argv),
+                Path.cwd().resolve(),
+                os.environ.get("WGSE_IN_PROCESS_TEST"),
+                sys.stdin.read(),
+            )
+        )
+        sys.argv.append("--mutated")
+        os.chdir(tmp_path)
+        os.environ["WGSE_IN_PROCESS_LEAK"] = "leaked"
+        if argv == ["exit-none"]:
+            raise SystemExit(None)
+        if argv == ["exit-code"]:
+            raise SystemExit(3)
+        if argv == ["exit-str"]:
+            raise SystemExit("fatal message")
+
+    monkeypatch.setattr(cli_main, "main", fake_main)
+    before_argv = list(sys.argv)
+    before_cwd = Path.cwd().resolve()
+    child_dir = tmp_path / "child"
+    child_dir.mkdir()
+
+    rc_none, _, err_none = run_cli_in_process(
+        ["--parent-pid", "12345", "exit-none"],
+        cwd=child_dir,
+        env={**os.environ, "WGSE_IN_PROCESS_TEST": "child-val"},
+        stdin_str="hello-stdin",
+    )
+    assert rc_none == 0
+    assert err_none == ""
+    assert seen[0][0][1:] == ["exit-none"]
+    assert seen[0][1] == child_dir.resolve()
+    assert seen[0][2] == "child-val"
+    assert seen[0][3] == "hello-stdin"
+    assert sys.argv == before_argv
+    assert Path.cwd().resolve() == before_cwd
+    assert "WGSE_IN_PROCESS_TEST" not in os.environ
+    assert "WGSE_IN_PROCESS_LEAK" not in os.environ
+
+    rc_code, _, _ = run_cli_in_process(["exit-code"], stdin_str="")
+    assert rc_code == 3
+
+    rc_str, _, err_str = run_cli_in_process(["exit-str"], stdin_str="")
+    assert rc_str == 1
+    assert "fatal message\n" in err_str
+    assert sys.argv == before_argv
+    assert Path.cwd().resolve() == before_cwd

@@ -21,7 +21,7 @@ from wgsextract_cli.core.config import (
     settings,
     typed_settings,
 )
-from wgsextract_cli.core.folder_scope import is_network_path
+from wgsextract_cli.core.folder_scope import is_disallowed_root_path, is_network_path
 from wgsextract_cli.core.results import json_mode
 from wgsextract_cli.core.users_workspace import users_workspace
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
@@ -43,9 +43,9 @@ def _explicit_roots(extra: Iterable[str]) -> list[Path]:
         configured = [configured]
     roots = [Path(os.path.expanduser(root)) for root in (*extra, *configured)]
     for root in roots:
-        if is_network_path(str(root)):
+        if is_disallowed_root_path(str(root)):
             raise UsageError(
-                "Allowed folders must be local paths, not network or device paths."
+                "Allowed folders must be local or UNC share paths, not device or server-only paths."
             )
         if not root.is_dir():
             raise UsageError(f"Allowed folder {root} doesn't exist.")
@@ -79,7 +79,7 @@ def _configured_roots() -> list[Path]:
         if not value:
             continue
         root = Path(os.path.expanduser(str(value)))
-        if is_network_path(str(root)):
+        if is_disallowed_root_path(str(root)):
             continue
         workspace = None
         if key == "mygenomes_library":
@@ -214,12 +214,14 @@ def _run(args: argparse.Namespace) -> None:
             "No folders are allowed, so requests can't name any file. Pass "
             "--allow DIR or set server_allowed_paths in config.toml."
         )
-    state = state_directory() / "server"
+    from wgsextract_cli.server.jobs import ensure_private_directory
+
+    state = ensure_private_directory(state_directory() / "server")
     # The HTTP server keeps its jobs across restarts. Each MCP session (one per
     # agent conversation, several may run at once) has its own, removed when
     # it ends: the outputs and their manifests stay where the jobs saved them.
     jobs = (
-        Path(tempfile.mkdtemp(prefix="mcp-", dir=_made(state)))
+        Path(tempfile.mkdtemp(prefix="mcp-", dir=state))
         if transport
         else state / "jobs"
     )
@@ -244,7 +246,7 @@ def _run(args: argparse.Namespace) -> None:
     if (
         default_outdir
         and "\0" not in default_outdir
-        and not is_network_path(default_outdir)
+        and not is_disallowed_root_path(default_outdir)
         and os.path.isabs(default_outdir)
     ):
         default_outdir = os.path.realpath(default_outdir)
@@ -311,11 +313,6 @@ def _mcp_transport(args: argparse.Namespace) -> str | None:
     if not (args.mcp or args.mcp_transport):
         return None
     return str(args.mcp_transport or typed_settings().server_mcp_transport)
-
-
-def _made(folder: Path) -> Path:
-    folder.mkdir(parents=True, exist_ok=True)
-    return folder
 
 
 def _serve_mcp(manager: JobManager, guard: PathGuard, *, allow_jobs: bool) -> None:

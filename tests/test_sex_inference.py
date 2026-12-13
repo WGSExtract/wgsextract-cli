@@ -2,8 +2,10 @@
 
 import json
 import subprocess
+import sys
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import jsonschema
 import pytest
@@ -37,7 +39,7 @@ from wgsextract_cli.commands.info.metrics import (
     sample_sex,
     sample_sex_evidence,
 )
-from wgsextract_cli.core import read_scope
+from wgsextract_cli.core import quick_sex, read_scope
 from wgsextract_cli.core.alignment.info_cache import info_cache_path
 from wgsextract_cli.core.artifact_facts import header_lengths
 from wgsextract_cli.core.quick_sex import detect_sex, file_sex
@@ -651,3 +653,72 @@ def test_low_pass_cram_sex_below_3x_regressed_by_891(
     effective, observed, _ = sample_sex_evidence(cram)
     assert effective == observed.sex == sex
     assert observed.confidence == ("low" if sex == "Unknown" else "medium")
+
+
+@pytest.mark.parametrize(
+    ("platform", "elapsed_after_header", "expected"),
+    [
+        ("win32", 4.0, "Male"),
+        ("win32", 10.5, "Unknown"),
+        ("linux", 4.0, "Unknown"),
+        ("linux", 2.0, "Male"),
+    ],
+)
+def test_2671_windows_quick_sex_uses_larger_default_budget(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    platform: str,
+    elapsed_after_header: float,
+    expected: str,
+) -> None:
+    """#2671: Windows spawns 21 samtools processes per BAM screen and needs >3s headroom."""
+    bam = tmp_path / "sample.bam"
+    bam.write_bytes(b"BAM")
+    (tmp_path / "sample.bam.bai").write_bytes(b"BAI")
+    now = 0.0
+    calls = 0
+
+    def fake_monotonic() -> float:
+        return now
+
+    def fake_run_captured(
+        command: list[str], **_kwargs: Any
+    ) -> subprocess.CompletedProcess[str]:
+        nonlocal calls, now
+        calls += 1
+        if calls == 1:
+            now += elapsed_after_header
+        if command[:2] == ["samtools", "view"]:
+            return subprocess.CompletedProcess(
+                command,
+                0,
+                stdout=(
+                    "@HD\tVN:1.6\tSO:coordinate\n"
+                    "@SQ\tSN:chr7\tLN:159345973\n"
+                    "@SQ\tSN:chr19\tLN:58617616\n"
+                    "@SQ\tSN:chrX\tLN:156040895\n"
+                    "@SQ\tSN:chrY\tLN:57227415\n"
+                    "@RG\tID:r\tSM:S\n"
+                ),
+                stderr="",
+            )
+        if command[:2] == ["samtools", "coverage"]:
+            region = command[command.index("-r") + 1]
+            contig, span = region.split(":")
+            start, end = span.split("-")
+            depth = "4" if contig in {"chr7", "chr19"} else "2"
+            return subprocess.CompletedProcess(
+                command,
+                0,
+                stdout=f"{contig}\t{start}\t{end}\t400\t10000\t100\t{depth}\t40\t60\n",
+                stderr="",
+            )
+        raise AssertionError(f"Unexpected samtools command: {command}")
+
+    monkeypatch.setattr(sys, "platform", platform)
+    monkeypatch.setattr(quick_sex, "monotonic", fake_monotonic)
+    monkeypatch.setattr(quick_sex, "get_tool_path", lambda name: name)
+    monkeypatch.setattr(quick_sex, "run_captured", fake_run_captured)
+
+    evidence = detect_sex(bam)
+    assert evidence.value == expected

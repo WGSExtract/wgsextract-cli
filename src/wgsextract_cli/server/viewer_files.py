@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import re
 import stat
@@ -11,11 +12,24 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import BinaryIO
 
-from wgsextract_cli.core.dataless_io import without_dataless_materialization
+from wgsextract_cli.core.dataless_io import (
+    OnlineOnlyError,
+    without_dataless_materialization,
+)
+from wgsextract_cli.core.folder_scope import (
+    is_device_path,
+    is_disallowed_root_path,
+    is_network_path,
+    open_resolved_dir_in_root,
+    open_resolved_leaf_in_root,
+    path_in_root,
+    supports_safe_dir_fd_links,
+)
 from wgsextract_cli.core.paths import (
     dataless_read_refused,
     is_cloud_offline,
     is_cloud_offline_path,
+    is_reparse_link,
     online_only_message,
 )
 
@@ -27,8 +41,6 @@ if sys.platform == "win32":
         windows_directory,
     )
 
-    from .operations import is_network_path
-
 MAX_FALLBACK_BYTES = 32 * 1024 * 1024
 MAX_CLOSED_RANGE_BYTES = 64 * 1024 * 1024
 CHUNK_BYTES = 64 * 1024
@@ -36,10 +48,7 @@ CHUNK_BYTES = 64 * 1024
 
 def safe_viewer_reads() -> bool:
     return sys.platform == "win32" or (
-        os.open in os.supports_dir_fd
-        and hasattr(os, "O_DIRECTORY")
-        and hasattr(os, "O_NOFOLLOW")
-        and hasattr(os, "O_NONBLOCK")
+        supports_safe_dir_fd_links() and hasattr(os, "O_NONBLOCK")
     )
 
 
@@ -125,8 +134,28 @@ def _windows_open_error(
 
 if sys.platform == "win32":
 
+    def _same_windows_root(path: Path, candidate_root: Path) -> bool:
+        """Verify ``path``'s root prefix names the same real directory as ``candidate_root``."""
+        supplied = Path(*path.parts[: len(candidate_root.parts)])
+        try:
+            info = supplied.lstat()
+            if is_reparse_link(info) or not stat.S_ISDIR(info.st_mode):
+                return False
+            if not os.path.samefile(supplied, candidate_root):
+                return False
+            resolved = os.path.realpath(supplied, strict=True)
+        except OSError:
+            return False
+        return path_in_root(resolved, candidate_root, pathmod=os.path)
+
     def _match_windows_root(value: str, guard: PathGuard) -> tuple[Path, Path]:
         expanded = os.path.expanduser(value)
+        if is_device_path(value) or is_device_path(expanded):
+            raise RequestError(
+                403, "path_not_allowed", "Viewer device paths are refused."
+            )
+        # Windows lacks handle-pinned no-reparse opens with viewer sharing
+        # restrictions on SMB/UNC shares, so viewer network paths fail closed.
         if is_network_path(value) or is_network_path(expanded):
             raise RequestError(
                 403, "path_not_allowed", "Viewer network paths are refused."
@@ -137,14 +166,20 @@ if sys.platform == "win32":
         matches = [
             r
             for r in guard.roots
-            if not is_network_path(str(r)) and path.is_relative_to(r)
+            if not is_disallowed_root_path(str(r))
+            and not is_network_path(str(r))
+            and path.is_relative_to(r)
         ]
-        # Case-sensitive NTFS folders can hold roots that differ only by case.
+        # Case-sensitive NTFS folders can hold siblings that differ only by case.
         exact = [r for r in matches if path.parts[: len(r.parts)] == r.parts]
         folded = {str(r).casefold() for r in matches}
         if exact:
             root = exact[0]
-        elif matches and len(folded) == len(matches):
+        elif (
+            matches
+            and len(folded) == len(matches)
+            and _same_windows_root(path, matches[0])
+        ):
             root = matches[0]
         else:
             raise RequestError(
@@ -202,12 +237,17 @@ if sys.platform == "win32":
                         path.relative_to(root).parts,
                         share_write=share_write,
                         share_delete=share_delete,
+                        check_offline=True,
                     )
                 )
                 if is_cloud_offline(os.fstat(file.fileno())):
                     raise RequestError(
                         409, "file_online_only", online_only_message(path)
                     )
+            except OnlineOnlyError:
+                raise RequestError(
+                    409, "file_online_only", online_only_message(path)
+                ) from None
             except RequestError:
                 raise
             except FileNotFoundError:
@@ -224,55 +264,48 @@ def _open_posix_directory(value: str, guard: PathGuard) -> Iterator[int]:
     if sys.platform == "win32":
         raise NotImplementedError("POSIX directory-relative opens are unavailable.")
     guard.check_path("path", value)
-    path = Path(value).expanduser()
-    try:
-        canonical = path.resolve(strict=True)
-    except (OSError, ValueError):
-        raise RequestError(
-            404, "not_found", "Viewer directory does not exist."
-        ) from None
-    root = next((r for r in guard.roots if canonical.is_relative_to(r)), None)
-    if root is None:
+    expanded = os.path.expanduser(value)
+    lex = guard._lexical(expanded)
+    matched = guard._match_lexical_root(lex, guard._lexical_roots)
+    if matched is None:
         raise RequestError(
             403, "path_not_allowed", "Viewer path is outside allowed roots."
         )
-    descriptor = -1
-    try:
+    matched_lex, rel_parts = matched
+    root = Path(guard._lexical_to_real[matched_lex])
+    with ExitStack() as stack:
         try:
-            descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-            for part in canonical.relative_to(root).parts:
-                child = os.open(
-                    part,
-                    os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
-                    dir_fd=descriptor,
-                )
-                previous = descriptor
-                descriptor = child
-                os.close(previous)
+            descriptor, _resolved_parts, _visited = stack.enter_context(
+                open_resolved_dir_in_root(root, rel_parts)
+            )
             finfo = os.fstat(descriptor)
             if not stat.S_ISDIR(finfo.st_mode):
                 raise RequestError(
                     409, "file_changed", "Viewer directory changed; open it again."
                 )
-            guard.check_path("path", path)
-            if not os.path.samestat(finfo, canonical.lstat()):
-                raise RequestError(
-                    409, "file_changed", "Viewer directory changed; open it again."
-                )
         except RequestError:
             raise
+        except FileNotFoundError:
+            raise RequestError(
+                404, "not_found", "Viewer directory does not exist."
+            ) from None
         except NotADirectoryError:
             raise RequestError(
                 409, "file_changed", "Viewer directory changed; open it again."
             ) from None
-        except (OSError, ValueError):
+        except (OSError, ValueError) as error:
+            if isinstance(error, OSError) and error.errno == errno.ENOENT:
+                raise RequestError(
+                    404, "not_found", "Viewer directory does not exist."
+                ) from None
+            if isinstance(error, OSError) and error.errno == errno.ENOTDIR:
+                raise RequestError(
+                    409, "file_changed", "Viewer directory changed; open it again."
+                ) from None
             raise RequestError(
                 403, "path_not_allowed", "Viewer directory cannot be opened safely."
             ) from None
         yield descriptor
-    finally:
-        if descriptor >= 0:
-            os.close(descriptor)
 
 
 @contextmanager
@@ -285,71 +318,103 @@ def _open_posix_viewer(
     if sys.platform == "win32":
         raise NotImplementedError("POSIX directory-relative opens are unavailable.")
     guard.check_path("path", value)
-    path = Path(value).expanduser()
-    try:
-        canonical = path.resolve(strict=True)
-    except (OSError, ValueError):
-        raise RequestError(404, "not_found", "Viewer file does not exist.") from None
-    root = next((r for r in guard.roots if canonical.is_relative_to(r)), None)
-    if root is None:
+    expanded = os.path.expanduser(value)
+    lex = guard._lexical(expanded)
+    matched = guard._match_lexical_root(lex, guard._lexical_roots)
+    if matched is None:
         raise RequestError(
             403, "path_not_allowed", "Viewer path is outside allowed roots."
         )
-    if is_cloud_offline_path(canonical, follow_symlinks=False):
-        raise RequestError(409, "file_online_only", online_only_message(path))
-    descriptor = -1
+    matched_lex, rel_parts = matched
+    root = Path(guard._lexical_to_real[matched_lex])
+    if not rel_parts:
+        raise RequestError(403, "not_regular", "Viewer paths must be regular files.")
     file_descriptor = -1
     file: BinaryIO | None = None
     with without_dataless_materialization():
         try:
             try:
-                # Pin each directory: a concurrent rename or symlink retarget cannot
-                # redirect the final open outside the configured root.
-                descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-                parts = canonical.relative_to(root).parts
-                for part in parts[:-1]:
-                    child = os.open(
-                        part,
-                        os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
-                        dir_fd=descriptor,
-                    )
-                    previous = descriptor
-                    descriptor = child
-                    os.close(previous)
-                try:
-                    file_descriptor = os.open(
-                        parts[-1] if parts else ".",
-                        os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
-                        dir_fd=descriptor,
-                    )
-                except PermissionError as error:
-                    status, code = permission_error
-                    raise RequestError(
-                        status, code, f"Can't read {path}: {error}"
-                    ) from None
-                finfo = os.fstat(file_descriptor)
-                if is_cloud_offline(finfo):
-                    raise RequestError(
-                        409, "file_online_only", online_only_message(path)
-                    )
-                if not stat.S_ISREG(finfo.st_mode):
-                    raise RequestError(
-                        403, "not_regular", "Viewer paths must be regular files."
-                    )
-                file = os.fdopen(file_descriptor, "rb")
-                file_descriptor = -1
-                guard.check_path("path", path)
-                if not os.path.samestat(finfo, canonical.lstat()):
-                    raise RequestError(
-                        409, "file_changed", "Viewer file changed; open it again."
-                    )
+                with (
+                    open_resolved_dir_in_root(root, rel_parts[:-1]) as (
+                        parent_fd,
+                        parent_parts,
+                        _visited,
+                    ),
+                    open_resolved_leaf_in_root(
+                        root, parent_fd, parent_parts, rel_parts[-1]
+                    ) as (target_dir_fd, target_parts, leaf_info),
+                ):
+                    if not target_parts:
+                        raise RequestError(
+                            403, "not_regular", "Viewer paths must be regular files."
+                        )
+                    leaf = target_parts[-1]
+                    if stat.S_ISLNK(leaf_info.st_mode):
+                        raise RequestError(
+                            403,
+                            "path_not_allowed",
+                            "Viewer file cannot be opened safely.",
+                        )
+                    if not stat.S_ISREG(leaf_info.st_mode):
+                        raise RequestError(
+                            403, "not_regular", "Viewer paths must be regular files."
+                        )
+                    resolved_path = root.joinpath(*target_parts)
+                    if is_cloud_offline(leaf_info) or is_cloud_offline_path(
+                        resolved_path, follow_symlinks=False
+                    ):
+                        raise RequestError(
+                            409,
+                            "file_online_only",
+                            online_only_message(resolved_path),
+                        )
+                    try:
+                        file_descriptor = os.open(
+                            leaf,
+                            os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                            dir_fd=target_dir_fd,
+                        )
+                    except PermissionError as error:
+                        status, code = permission_error
+                        raise RequestError(
+                            status, code, f"Can't read {resolved_path}: {error}"
+                        ) from None
+                    finfo = os.fstat(file_descriptor)
+                    if not stat.S_ISREG(finfo.st_mode):
+                        raise RequestError(
+                            403, "not_regular", "Viewer paths must be regular files."
+                        )
+                    if is_cloud_offline(finfo):
+                        raise RequestError(
+                            409,
+                            "file_online_only",
+                            online_only_message(resolved_path),
+                        )
+                    if not os.path.samestat(leaf_info, finfo):
+                        raise RequestError(
+                            409, "file_changed", "Viewer file changed; open it again."
+                        )
+                    file = os.fdopen(file_descriptor, "rb")
+                    file_descriptor = -1
             except RequestError:
                 raise
-            except (OSError, ValueError) as error:
-                if isinstance(error, OSError) and dataless_read_refused(error):
+            except FileNotFoundError:
+                raise RequestError(
+                    404, "not_found", "Viewer file does not exist."
+                ) from None
+            except OSError as error:
+                if dataless_read_refused(error):
                     raise RequestError(
-                        409, "file_online_only", online_only_message(path)
+                        409, "file_online_only", online_only_message(rel_parts[-1])
                     ) from None
+                if error.errno == errno.ENOENT:
+                    raise RequestError(
+                        404, "not_found", "Viewer file does not exist."
+                    ) from None
+                raise RequestError(
+                    403, "path_not_allowed", "Viewer file cannot be opened safely."
+                ) from None
+            except ValueError:
                 raise RequestError(
                     403, "path_not_allowed", "Viewer file cannot be opened safely."
                 ) from None
@@ -358,7 +423,7 @@ def _open_posix_viewer(
             except OSError as error:
                 if dataless_read_refused(error):
                     raise RequestError(
-                        409, "file_online_only", online_only_message(path)
+                        409, "file_online_only", online_only_message(rel_parts[-1])
                     ) from None
                 raise
         finally:
@@ -366,12 +431,8 @@ def _open_posix_viewer(
                 if file is not None:
                     file.close()
             finally:
-                try:
-                    if file_descriptor >= 0:
-                        os.close(file_descriptor)
-                finally:
-                    if descriptor >= 0:
-                        os.close(descriptor)
+                if file_descriptor >= 0:
+                    os.close(file_descriptor)
 
 
 def byte_range(

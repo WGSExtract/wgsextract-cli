@@ -20,16 +20,13 @@
   let loadFailed = $state(false);
   let preview = $state<RemovableOutputsPreview>();
   let deleteOutputs = $state(false);
-  let confirmedDelete = $state(false);
 
   const outputFiles = $derived(preview?.files ?? []);
   const canDelete = $derived(Boolean(preview?.destructive_allowed) && outputFiles.length > 0);
 
   $effect(() => {
-    if (!deleteOutputs) confirmedDelete = false;
     onState({
       deleteOutputs: canDelete && deleteOutputs,
-      confirmedDelete: canDelete && deleteOutputs && confirmedDelete,
       fileIds: outputFiles.map((file) => file.id),
       version: preview?.version,
       loading,
@@ -86,10 +83,6 @@
             </li>
           {/each}
         </ul>
-        <label class="checkbox-row confirm-delete-row">
-          <input type="checkbox" bind:checked={confirmedDelete} {disabled} />
-          <span>{metaText.deleteOutputsConfirmCheck(outputFiles.length)}</span>
-        </label>
       </div>
     {/if}
   </div>
@@ -148,9 +141,5 @@
   .output-size {
     color: var(--c-text-2);
     font-size: var(--fs-xs);
-  }
-  .confirm-delete-row {
-    color: var(--c-danger);
-    font-size: var(--fs-sm);
   }
 </style>

@@ -113,6 +113,8 @@ export function followUpError(op: FollowUpOp, code?: string) {
       return message("next.verify.errors.this-verification-receipt-is-no-longer-current-verify");
     case "destructive":
       return verificationText.optIn;
+    case "lab_file_protected":
+      return message("next.libraryMeta.deleteOutputsLabBlocked");
     case "busy":
       return message("next.verify.errors.the-server-could-not-check-job-activity-and");
     case "in_use":

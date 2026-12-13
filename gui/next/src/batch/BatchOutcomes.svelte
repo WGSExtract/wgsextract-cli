@@ -86,9 +86,7 @@
         <div>
           <strong class="filename">{outcome.item.label}</strong>
           <div>{outcome.item.person ? `${outcome.item.person.name} · ` : ""}{wording[outcome.state]}</div>
-          {#if historic}
-            <div>{historic}</div>
-          {:else if outcome.state === "succeeded" && report}
+          {#if outcome.state === "succeeded" && report}
             {#if report.yCall}<YHaplogroup
                 value={report.yCall}
                 note={yResultForceNote(job)}
@@ -97,6 +95,7 @@
               />
             {:else if report.headline}<div><bdi>{report.headline}</bdi></div>{/if}
           {/if}
+          {#if historic}<div>{historic}</div>{/if}
           {#if outcome.state === "failed" && outcome.job}
             <JobFailure job={outcome.job} inline />
           {:else if outcome.state === "failed" && outcome.reason}
@@ -106,7 +105,7 @@
         {#if outcome.jobId}
           {@const result = outcome.state === "succeeded" && outcome.item.resultHref}
           <a class="ui-button" data-size="small" href={result ? result(outcome.jobId) : jobHref(outcome.jobId)}>
-            {historic ? "View anyway" : result ? t.viewResult : "View job"}
+            {result ? t.viewResult : "View job"}
           </a>
         {/if}
         {@render action?.(outcome)}

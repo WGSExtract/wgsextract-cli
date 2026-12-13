@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync, readlinkSync } from "node:fs";
-import { chmod, cp, lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
+import { chmod, cp, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -749,6 +749,380 @@ test("controls with persist: false ignore stale values in state.json", async (t)
   assert.equal(bundle.fieldValues.mygenomes_proposals_selected, "");
   assert.equal(bundle.fieldValues.mygenomes_proposals_removed, "");
   assert.deepEqual(bundle.bundleState.autoFilledFieldIDs, ["bam_path"]);
+});
+
+test("#2646 writeFileAtomically opens exclusively and calls handle.sync() before rename()", async (t) => {
+  const directory = await tempDirectory(t);
+  const target = path.join(directory, "config.toml");
+  const atomicModuleURL = new URL("../dist/web/src/server/atomic-file.js", import.meta.url).href;
+  const child = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    import assert from "node:assert/strict";
+    import fs from "node:fs";
+    import fsPromises from "node:fs/promises";
+    import { syncBuiltinESMExports } from "node:module";
+    const events = [];
+    const realOpen = fsPromises.open;
+    const realRename = fsPromises.rename;
+    fsPromises.open = async (targetPath, flags, mode) => {
+      const isTemp = String(targetPath).endsWith(".tmp");
+      if (isTemp) {
+        assert.equal(typeof flags, "number", "temp file must be opened with numeric flags");
+        assert.ok((flags & fs.constants.O_EXCL) !== 0, "temp file must use O_EXCL");
+        events.push("open-excl");
+      }
+      const handle = await realOpen(targetPath, flags, mode);
+      if (isTemp) {
+        const realSync = handle.sync.bind(handle);
+        handle.sync = async () => {
+          events.push("sync");
+          return realSync();
+        };
+      }
+      return handle;
+    };
+    fsPromises.rename = async (from, to) => {
+      events.push("rename");
+      return realRename(from, to);
+    };
+    syncBuiltinESMExports();
+    const { writeFileAtomically } = await import(${JSON.stringify(atomicModuleURL)});
+    await writeFileAtomically(${JSON.stringify(target)}, "keep_awake = true\\n", { mode: 0o600 });
+    assert.deepEqual(events, ["open-excl", "sync", "rename"]);
+  `], { encoding: "utf8" });
+
+  assert.equal(child.status, 0, child.stderr);
+  assert.equal(await readFile(target, "utf8"), "keep_awake = true\n");
+  if (process.platform !== "win32") {
+    assert.equal((await stat(target)).mode & 0o777, 0o600);
+  }
+});
+
+test("#2646 withSettingsFileLock reclaims a previous-boot lock even when its PID is now held by a live process", { skip: noIdentity }, async (t) => {
+  const bundleRoot = await tempDirectory(t);
+  const file = path.join(bundleRoot, "config.toml");
+  const lock = path.join(bundleRoot, ".config.toml.lock");
+  const liveProcess = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30_000)"], { stdio: "ignore" });
+  t.after(() => liveProcess.kill());
+  await writeFile(lock, identifiedLockRecord(liveProcess.pid, { ...thisIdentity(), pid_namespace: `${otherBoot}/pid:[1]` }));
+
+  await withSettingsFileLock(file, (target) => writeFile(target, "recovered\n"), 2_000);
+
+  assert.equal(await readFile(file, "utf8"), "recovered\n");
+  await assert.rejects(stat(lock), { code: "ENOENT" });
+});
+
+test("#2646 withSettingsFileLock detects same-boot PID reuse via proc_start_ticks and keeps matching live owners", { skip: noPidNamespace }, async (t) => {
+  const bundleRoot = await tempDirectory(t);
+  const file = path.join(bundleRoot, "config.toml");
+  const lock = path.join(bundleRoot, ".config.toml.lock");
+  const liveProcess = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30_000)"], { stdio: "ignore" });
+  t.after(() => liveProcess.kill());
+
+  const statText = readFileSync(`/proc/${liveProcess.pid}/stat`, "utf8");
+  const liveTicks = Number(statText.slice(statText.lastIndexOf(")") + 1).trim().split(/\s+/)[19]);
+  assert.ok(Number.isSafeInteger(liveTicks));
+
+  // Stale proc_start_ticks on a live PID proves PID reuse -> recover lock cleanly.
+  await writeFile(lock, identifiedLockRecord(liveProcess.pid, {
+    ...thisIdentity(),
+    proc_start_ticks: Math.max(0, liveTicks - 100),
+  }));
+  await withSettingsFileLock(file, async (target) => {
+    const activeRecord = JSON.parse(await readFile(lock, "utf8"));
+    assert.equal(typeof activeRecord.proc_start_ticks, "number");
+    await writeFile(target, "reclaimed-reused-pid\n");
+  }, 2_000);
+  assert.equal(await readFile(file, "utf8"), "reclaimed-reused-pid\n");
+  await assert.rejects(stat(lock), { code: "ENOENT" });
+
+  // Matching proc_start_ticks on a live PID proves original owner is still alive -> keep lock.
+  const liveRecord = identifiedLockRecord(liveProcess.pid, {
+    ...thisIdentity(),
+    proc_start_ticks: liveTicks,
+  });
+  await writeFile(lock, liveRecord);
+  await assert.rejects(withSettingsFileLock(file, () => writeFile(file, "overtaken\n"), 150), /Timed out waiting/);
+  assert.equal(await readFile(lock, "utf8"), liveRecord);
+});
+
+test("#2646 withSettingsFileLock write failure does not unlink a replacement holder's lock", async (t) => {
+  const bundleRoot = await realpath(await tempDirectory(t));
+  const file = path.join(bundleRoot, "config.toml");
+  const lock = path.join(bundleRoot, ".config.toml.lock");
+  const lockModuleURL = new URL("../dist/web/src/server/settings-lock.js", import.meta.url).href;
+  const replacement = JSON.stringify({ pid: process.pid, host: hostname(), token: "replacement-holder" });
+
+  const child = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    import assert from "node:assert/strict";
+    import fsPromises from "node:fs/promises";
+    import { syncBuiltinESMExports } from "node:module";
+    const realOpen = fsPromises.open;
+    fsPromises.open = async (targetPath, flags, mode) => {
+      const handle = await realOpen(targetPath, flags, mode);
+      if (String(targetPath) === ${JSON.stringify(lock)} && flags === "wx") {
+        handle.writeFile = async () => {
+          // Close the handle first so Windows permits the simulated unlink+swap.
+          await handle.close();
+          await fsPromises.unlink(${JSON.stringify(lock)});
+          await fsPromises.writeFile(${JSON.stringify(lock)}, ${JSON.stringify(replacement)}, "utf8");
+          throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
+        };
+      }
+      return handle;
+    };
+    syncBuiltinESMExports();
+    const { withSettingsFileLock } = await import(${JSON.stringify(lockModuleURL)});
+    await assert.rejects(
+      withSettingsFileLock(${JSON.stringify(file)}, async () => {}, 200),
+      /disk full/,
+    );
+  `], { encoding: "utf8" });
+
+  assert.equal(child.status, 0, child.stderr);
+  assert.equal(await readFile(lock, "utf8"), replacement);
+});
+
+test("#2646 writeFileAtomically does not remove pre-existing temp path when open(O_EXCL) fails with EEXIST", async (t) => {
+  const directory = await tempDirectory(t);
+  const target = path.join(directory, "config.toml");
+  const atomicModuleURL = new URL("../dist/web/src/server/atomic-file.js", import.meta.url).href;
+  const child = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    import assert from "node:assert/strict";
+    import fsPromises from "node:fs/promises";
+    import { syncBuiltinESMExports } from "node:module";
+    const realOpen = fsPromises.open;
+    let collidedPath;
+    fsPromises.open = async (targetPath, flags, mode) => {
+      if (String(targetPath).endsWith(".tmp")) {
+        collidedPath = String(targetPath);
+        await fsPromises.writeFile(collidedPath, "existing-owner-data", "utf8");
+        throw Object.assign(new Error("file already exists"), { code: "EEXIST" });
+      }
+      return realOpen(targetPath, flags, mode);
+    };
+    syncBuiltinESMExports();
+    const { writeFileAtomically } = await import(${JSON.stringify(atomicModuleURL)});
+    await assert.rejects(
+      writeFileAtomically(${JSON.stringify(target)}, "new-data\\n"),
+      { code: "EEXIST" },
+    );
+    assert.ok(collidedPath, "expected temp path collision");
+    assert.equal(await fsPromises.readFile(collidedPath, "utf8"), "existing-owner-data");
+  `], { encoding: "utf8" });
+
+  assert.equal(child.status, 0, child.stderr);
+});
+
+test("#2646 withSettingsFileLock two concurrent waiters with stale lock and stale guard fail closed without overlap", async (t) => {
+  const bundleRoot = await realpath(await tempDirectory(t));
+  const file = path.join(bundleRoot, "config.toml");
+  const lock = path.join(bundleRoot, ".config.toml.lock");
+  const guard = `${lock}.reclaim`;
+  const lockModuleURL = new URL("../dist/web/src/server/settings-lock.js", import.meta.url).href;
+  const deadPid = exitedPid();
+  const staleLockRecord = identifiedLockRecord(deadPid, { ...(thisIdentity() ?? {}), token: "stale-lock" });
+  const staleGuardRecord = identifiedLockRecord(deadPid, { ...(thisIdentity() ?? {}), token: "stale-guard" });
+  await writeFile(lock, staleLockRecord);
+  await writeFile(guard, staleGuardRecord);
+
+  const child = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    import assert from "node:assert/strict";
+    import fsPromises from "node:fs/promises";
+    import { syncBuiltinESMExports } from "node:module";
+    const realOpen = fsPromises.open;
+    let atBarrier = 0;
+    let releaseBarrier;
+    const barrier = new Promise((resolve) => { releaseBarrier = resolve; });
+    fsPromises.open = async (targetPath, flags, mode) => {
+      if (String(targetPath) === ${JSON.stringify(guard)} && flags === "wx") {
+        atBarrier += 1;
+        if (atBarrier === 2) releaseBarrier();
+        await barrier;
+      }
+      return realOpen(targetPath, flags, mode);
+    };
+    syncBuiltinESMExports();
+    const { withSettingsFileLock } = await import(${JSON.stringify(lockModuleURL)});
+    let entered = 0;
+    const results = await Promise.allSettled([
+      withSettingsFileLock(${JSON.stringify(file)}, async () => { entered += 1; }, 1_000),
+      withSettingsFileLock(${JSON.stringify(file)}, async () => { entered += 1; }, 1_000),
+    ]);
+    assert.equal(atBarrier, 2, "both waiters must synchronize at the reclaim guard barrier");
+    assert.equal(entered, 0, "neither waiter may enter when the reclaim guard is abandoned");
+    for (const outcome of results) {
+      assert.equal(outcome.status, "rejected");
+      assert.match(String(outcome.reason?.message ?? outcome.reason), /Abandoned lock reclaim guard/);
+    }
+  `], { encoding: "utf8" });
+
+  assert.equal(child.status, 0, child.stderr);
+  assert.equal(await readFile(lock, "utf8"), staleLockRecord);
+  assert.equal(await readFile(guard, "utf8"), staleGuardRecord);
+});
+
+test("#2646 withSettingsFileLock preserves lock when Linux /proc/<pid>/stat is ENOENT (hidepid=2) and kill(0) yields EPERM", { skip: noPidNamespace }, async (t) => {
+  const bundleRoot = await tempDirectory(t);
+  const file = path.join(bundleRoot, "config.toml");
+  const lock = path.join(bundleRoot, ".config.toml.lock");
+  const lockModuleURL = new URL("../dist/web/src/server/settings-lock.js", import.meta.url).href;
+  const hiddenPid = 424242;
+  const hiddenRecord = identifiedLockRecord(hiddenPid, {
+    ...(thisIdentity() ?? {}),
+    proc_start_ticks: 123456,
+    token: "other-user-live",
+  });
+  await writeFile(lock, hiddenRecord);
+
+  const child = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    import assert from "node:assert/strict";
+    import fs from "node:fs";
+    import { syncBuiltinESMExports } from "node:module";
+    const realReadFileSync = fs.readFileSync;
+    const realKill = process.kill.bind(process);
+    let killCode = "EPERM";
+    fs.readFileSync = (targetPath, ...rest) => {
+      if (String(targetPath) === "/proc/${hiddenPid}/stat") {
+        throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+      }
+      return realReadFileSync(targetPath, ...rest);
+    };
+    process.kill = (pid, sig) => {
+      if (pid === ${hiddenPid} && sig === 0) {
+        throw Object.assign(new Error(killCode), { code: killCode });
+      }
+      return realKill(pid, sig);
+    };
+    syncBuiltinESMExports();
+    const { withSettingsFileLock } = await import(${JSON.stringify(lockModuleURL)});
+
+    // Missing /proc/<pid>/stat + EPERM from kill(pid, 0) proves another user's live PID -> keep lock!
+    await assert.rejects(
+      withSettingsFileLock(${JSON.stringify(file)}, async () => { assert.fail("overtook live hidden PID"); }, 150),
+      /Timed out waiting/,
+    );
+    assert.equal(fs.readFileSync(${JSON.stringify(lock)}, "utf8"), ${JSON.stringify(hiddenRecord)});
+
+    // Only ESRCH proves the PID is absent -> reclaim cleanly.
+    killCode = "ESRCH";
+    let reclaimed = false;
+    await withSettingsFileLock(${JSON.stringify(file)}, async () => { reclaimed = true; }, 1_000);
+    assert.equal(reclaimed, true);
+  `], { encoding: "utf8" });
+
+  assert.equal(child.status, 0, child.stderr);
+});
+
+test("#2646 withSettingsFileLock Windows process creation identity detects reused live PIDs and preserves matching live owners", async (t) => {
+  const bundleRoot = await tempDirectory(t);
+  const file = path.join(bundleRoot, "config.toml");
+  const lock = path.join(bundleRoot, ".config.toml.lock");
+  const lockModuleURL = new URL("../dist/web/src/server/settings-lock.js", import.meta.url).href;
+  const livePeerPid = process.ppid > 0 && process.ppid !== process.pid ? process.ppid : 1;
+  // Exceeds Number.MAX_SAFE_INTEGER (9007199254740991) to verify exact 64-bit FILETIME string handling.
+  const ownFiletime = "134150123456789012";
+  const peerFiletime = "134150123456789099";
+  const stalePeerFiletime = "134150123456789001";
+
+  const child = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    import assert from "node:assert/strict";
+    import childProcess from "node:child_process";
+    import fsPromises from "node:fs/promises";
+    import { hostname } from "node:os";
+    import { syncBuiltinESMExports } from "node:module";
+
+    Object.defineProperty(process, "platform", { value: "win32" });
+    const realKill = process.kill.bind(process);
+    process.kill = (pid, sig) => {
+      if (pid === ${livePeerPid} && sig === 0) return true;
+      return realKill(pid, sig);
+    };
+    let peerCreationOutput = ${JSON.stringify(peerFiletime)};
+    childProcess.execFileSync = (_cmd, args) => {
+      const script = String(args.at(-1) ?? "");
+      if (script.includes("GetProcessById(" + process.pid + ")")) {
+        return ${JSON.stringify(ownFiletime)} + "\\r\\n";
+      }
+      if (script.includes("GetProcessById(${livePeerPid})")) {
+        if (peerCreationOutput === null) throw new Error("AccessDenied");
+        return peerCreationOutput + "\\r\\n";
+      }
+      throw new Error("unexpected pid query: " + script);
+    };
+    syncBuiltinESMExports();
+    const { withSettingsFileLock } = await import(${JSON.stringify(lockModuleURL)});
+
+    // 1. Node writer publishes exact 64-bit win_proc_creation_time shared with Python.
+    let recorded;
+    await withSettingsFileLock(${JSON.stringify(file)}, async () => {
+      recorded = JSON.parse(await fsPromises.readFile(${JSON.stringify(lock)}, "utf8"));
+    }, 1_000);
+    assert.equal(recorded.win_proc_creation_time, ${JSON.stringify(ownFiletime)});
+
+    // 2. Python-written record for a live PID with matching win_proc_creation_time is preserved.
+    const matchingRecord = JSON.stringify({
+      pid: ${livePeerPid},
+      host: hostname(),
+      token: "py-live",
+      win_proc_creation_time: ${JSON.stringify(peerFiletime)},
+    });
+    await fsPromises.writeFile(${JSON.stringify(lock)}, matchingRecord, "utf8");
+    await assert.rejects(
+      withSettingsFileLock(${JSON.stringify(file)}, async () => { assert.fail("overtook matching Windows owner"); }, 150),
+      /Timed out waiting/,
+    );
+    assert.equal(await fsPromises.readFile(${JSON.stringify(lock)}, "utf8"), matchingRecord);
+
+    // 3. Python-written record for a reused live PID (mismatched win_proc_creation_time) is reclaimed.
+    const reusedRecord = JSON.stringify({
+      pid: ${livePeerPid},
+      host: hostname(),
+      token: "py-reused",
+      win_proc_creation_time: ${JSON.stringify(stalePeerFiletime)},
+    });
+    await fsPromises.writeFile(${JSON.stringify(lock)}, reusedRecord, "utf8");
+    let reclaimed = false;
+    await withSettingsFileLock(${JSON.stringify(file)}, async () => { reclaimed = true; }, 1_000);
+    assert.equal(reclaimed, true);
+
+    // 4. Legacy Python record with Unix float 'created' also detects Windows PID reuse.
+    const peerUnixSeconds = Number(BigInt(${JSON.stringify(peerFiletime)}) - 116_444_736_000_000_000n) / 1e7;
+    await fsPromises.writeFile(${JSON.stringify(lock)}, JSON.stringify({
+      pid: ${livePeerPid},
+      host: hostname(),
+      token: "py-legacy-reused",
+      created: peerUnixSeconds - 100,
+    }), "utf8");
+    let legacyReclaimed = false;
+    await withSettingsFileLock(${JSON.stringify(file)}, async () => { legacyReclaimed = true; }, 1_000);
+    assert.equal(legacyReclaimed, true);
+  `], { encoding: "utf8" });
+
+  assert.equal(child.status, 0, child.stderr);
+});
+
+test("#2646 Windows real unmocked lock round-trip detects reused live PID and keeps matching live owner", { skip: process.platform !== "win32" }, async (t) => {
+  const bundleRoot = await tempDirectory(t);
+  const file = path.join(bundleRoot, "config.toml");
+  const lock = path.join(bundleRoot, ".config.toml.lock");
+  const liveProcess = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30_000)"], { stdio: "ignore" });
+  t.after(() => liveProcess.kill());
+
+  let nodeRecord;
+  await withSettingsFileLock(file, async () => {
+    nodeRecord = JSON.parse(await readFile(lock, "utf8"));
+  }, 5_000);
+  assert.match(String(nodeRecord.win_proc_creation_time), /^\d+$/);
+
+  // Stale win_proc_creation_time on a live Windows PID proves reuse -> reclaimed.
+  await writeFile(lock, JSON.stringify({
+    pid: liveProcess.pid,
+    host: hostname(),
+    token: "win-reused",
+    win_proc_creation_time: "130000000000000000",
+  }));
+  await withSettingsFileLock(file, (target) => writeFile(target, "win-recovered\n"), 5_000);
+  assert.equal(await readFile(file, "utf8"), "win-recovered\n");
 });
 
 test("#2650 Desktop config TOML reads legacy CLI aliases and clears them when saving canonical keys", async (t) => {

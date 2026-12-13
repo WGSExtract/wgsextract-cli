@@ -991,6 +991,7 @@
 "next.data.choice.archive" = "Archive"  # i18n-ignore
 "next.data.choice.aspera" = "Aspera"  # i18n-ignore
 "next.data.choice.autoimmune" = "Auto-immun"  # i18n-source-hash:6b2ba8e0
+"next.data.choice.bcftools" = "BCFtools"  # i18n-ignore
 "next.data.choice.bcftools-stats" = "BCFtools Stats"  # i18n-ignore
 "next.data.choice.bonefish" = "Bonefish"  # i18n-ignore
 "next.data.choice.bwa" = "BWA-MEM"  # i18n-ignore
@@ -1988,7 +1989,7 @@
 "next.data.recipe.the-table-has-one-row-per" = "La table a une ligne par allèle alterné. Le lecteur in-app a besoin de l'index SQLite sauvegardé. La table reflète les appels d'entrée, pas un diagnostic."  # i18n-source-hash:fb5cf228
 "next.data.recipe.the-vendor-layout-is-preserved-markers" = "La disposition du fournisseur est préservée. Les marqueurs sans une position correspondante sur le même chromosome sont laissés tomber."  # i18n-source-hash:d8f4f739
 "next.data.recipe.these-files-are-written-locally-wgs" = "Ces fichiers sont écrits localement. WGS Extract ne les télécharge pas sur ces services."  # i18n-source-hash:bdd94837
-"next.data.recipe.this-deletes-the-index-file-the" = "Cela supprime le fichier d’index. Activez d’abord « Autoriser les suppressions confirmées » dans les Paramètres."  # i18n-source-hash:77b50c85
+"next.data.recipe.this-deletes-the-index-file-the" = "Cela supprime le fichier d’index. Une confirmation vous sera demandée avant toute suppression."  # i18n-source-hash:0b4d45d6
 "next.data.recipe.trusted-public-key" = "Clé publique fiable"  # i18n-source-hash:df81fff3
 "next.data.recipe.trusted-signers" = "Signes de confiance"  # i18n-source-hash:d79850d6
 "next.data.recipe.tsv" = "TSV"  # i18n-ignore
@@ -3697,14 +3698,12 @@
 "next.libraryMeta.batchUnlisted.other" = "%{count} fichiers masqués."  # i18n-source-hash:edb40b12
 "next.libraryMeta.catalogUnreadable" = "Le fichier genome-config.toml de cette personne est illisible. Les fichiers sont listés depuis le dossier, et les sorties ne peuvent pas être supprimées tant qu’il n’est pas corrigé."  # i18n-source-hash:c5a399f1
 "next.libraryMeta.clearSelection" = "Effacer"  # i18n-source-hash:719ea396
-"next.libraryMeta.deleteOutputsConfirmCheck.one" = "Je confirme la suppression définitive de ce %{count} fichier généré"  # i18n-source-hash:572ae05d
-"next.libraryMeta.deleteOutputsConfirmCheck.other" = "Je confirme la suppression définitive de ces %{count} fichiers générés"  # i18n-source-hash:3300d1a2
-"next.libraryMeta.deleteOutputsDisabled" = "La suppression des sorties générées est désactivée. Activez « Autoriser les suppressions confirmées » dans les Paramètres pour l’activer ; supprimer uniquement la personne laisse tous les fichiers sur le disque."  # i18n-source-hash:6d660bce
+"next.libraryMeta.deleteOutputsDisabled" = "La suppression des sorties générées n’est pas disponible dans cette session ; supprimer uniquement la personne laisse tous les fichiers sur le disque."  # i18n-source-hash:0c59dbf2
 "next.libraryMeta.deleteOutputsIndexes" = "Avec l’index : %{indexes}"  # i18n-source-hash:9196cb4a
 "next.libraryMeta.deleteOutputsLabBlocked" = "Impossible de supprimer les fichiers de laboratoire ou d’origine."  # i18n-source-hash:b88c50f6
 "next.libraryMeta.deleteOutputsLabNote" = "Les fichiers de laboratoire et d’origine ne sont jamais supprimés."  # i18n-source-hash:1d8d686d
 "next.libraryMeta.deleteOutputsListHeading" = "Fichiers qui seront supprimés définitivement :"  # i18n-source-hash:ca9cf408
-"next.libraryMeta.deleteOutputsNotAllowed" = "La suppression des sorties générées est désactivée. Activez d’abord « Autoriser les suppressions confirmées » dans les Paramètres."  # i18n-source-hash:85e70137
+"next.libraryMeta.deleteOutputsNotAllowed" = "La suppression des sorties générées n’est pas disponible dans cette session."  # i18n-source-hash:2187d331
 "next.libraryMeta.deleteOutputsPathBlocked" = "Suppression refusée pour un fichier hors des dossiers autorisés ou via un lien symbolique."  # i18n-source-hash:1ae5ba0c
 "next.libraryMeta.deleteOutputsToggle.one" = "Supprimer aussi %{count} fichier de sortie généré"  # i18n-source-hash:4e15f137
 "next.libraryMeta.deleteOutputsToggle.other" = "Supprimer aussi %{count} fichiers de sortie générés"  # i18n-source-hash:2a1d4b10
@@ -4082,7 +4081,7 @@
 "next.references.refresh" = "Rafraîchir"  # i18n-source-hash:56e3badc
 "next.references.release" = "Version Ensembl"  # i18n-source-hash:80f0eac9
 "next.references.releaseFor" = "Version pour %{name}"  # i18n-source-hash:71e629c1
-"next.references.removalDisabled" = "La suppression de fichiers est désactivée. Activez « Autoriser les suppressions confirmées » dans les Paramètres, puis redémarrez WGS Extract."  # i18n-source-hash:512a9566
+"next.references.removalDisabled" = "La suppression des fichiers de référence n’est pas disponible dans cette session."  # i18n-source-hash:a9d370cf
 "next.references.removalEnabled" = "La suppression est activée pour les références de catalogue. Il vous sera demandé de confirmer. Les références par défaut configurées en utilisation active sont protégées."  # i18n-source-hash:d2c143cd
 "next.references.remove" = "Supprimer %{name}"  # i18n-source-hash:9009b203
 "next.references.removeAction" = "Supprimer"  # i18n-source-hash:e963907d
@@ -4255,9 +4254,6 @@
 "next.settings.additionalFolders" = "Dossiers des bibliothèques et des journaux"  # i18n-source-hash:6350555f
 "next.settings.allowAnotherFolder" = "Autoriser un autre dossier…"  # i18n-source-hash:d4e8f072
 "next.settings.allowFolderDeferred" = "Dossier enregistré. Une fois les tâches en cours terminées, choisissez « Appliquer maintenant » ici ou dans les Paramètres, ou redémarrez WGS Extract."  # i18n-source-hash:5f6755b6
-"next.settings.allowRemovals" = "Autoriser les suppressions confirmées"  # i18n-source-hash:215fff2e
-"next.settings.allowRemovalsHelp" = "Désactivé par défaut. Autorise la suppression de fichiers et de réglages — y compris les index d’alignement et VCF, les remplacements de sexe et de plateforme d’échantillon, les génomes de référence installés, les données de référence, les caches VEP, les sorties générées et le génome de test. Chaque suppression demande toujours une confirmation. S’applique après le redémarrage de WGS Extract."  # i18n-source-hash:6cd18bba
-"next.settings.allowRemovalsRemote" = "Modifiable uniquement sur cet ordinateur. Les sessions distantes et sur téléphone ne peuvent pas modifier les autorisations de suppression."  # i18n-source-hash:68dafda2
 "next.settings.allowRoot" = "Permettre l'accès à ce dossier ?"  # i18n-source-hash:eadabda9
 "next.settings.allowRootAction" = "Autoriser le dossier"  # i18n-source-hash:65788ca6
 "next.settings.allowRootHelp" = "WGS Extract peut parcourir ce dossier et ses sous-dossiers et y créer des sorties d'analyse."  # i18n-source-hash:816a4972
@@ -4400,7 +4396,6 @@
 "next.settings.removeRootLabel" = "Supprimer l'accès à %{folder}"  # i18n-source-hash:7295e801
 "next.settings.report" = "Rapport de problème"  # i18n-source-hash:e91718c2
 "next.settings.reportPreview" = "Aperçu du rapport revu"  # i18n-source-hash:a329aa05
-"next.settings.restartRemovals" = "Redémarrez WGS Extract pour appliquer le réglage de suppression. Le réglage précédent reste actif jusqu’au redémarrage."  # i18n-source-hash:cccd7663
 "next.settings.restartRoots" = "Les modifications de dossier sont enregistrées. Une fois les tâches en cours terminées, choisissez « Appliquer maintenant » ou redémarrez WGS Extract."  # i18n-source-hash:058f8fca
 "next.settings.restartSettings" = "Redémarrer WGS Extract avant d'utiliser ces paramètres pour de nouveaux jobs."  # i18n-source-hash:cdf1b38c
 "next.settings.reviewReferences" = "Examiner les données de référence"  # i18n-source-hash:9ab2db1e
@@ -4858,10 +4853,10 @@
 "next.tasks.group.specialist" = "Specialist"  # i18n-ignore English until #2301 phase 3
 "next.tasks.haplogroups.about" = "Paternal and maternal lines, and how you compare with reference populations."  # i18n-ignore English until #2301 phase 3
 "next.tasks.haplogroups.name" = "Haplogroups and Ancestral Roots"  # i18n-ignore English until #2301 phase 3
-"next.tasks.health.acknowledge" = "I understand, show health tasks"  # i18n-ignore English until #2301 phase 3
-"next.tasks.health.body" = "These tasks look for health-related findings and how genes may affect medicines. Results can be wrong or incomplete, and some can be upsetting. Talk to a doctor or genetic counsellor before acting on anything you find."  # i18n-ignore English until #2301 phase 3
-"next.tasks.health.once" = "You only need to confirm this once."  # i18n-ignore English until #2301 phase 3
-"next.tasks.health.title" = "Health tasks are for research, not diagnosis"  # i18n-ignore English until #2301 phase 3
+"next.tasks.health.acknowledge" = "Afficher les rapports de santé"  # i18n-source-hash:dc20a060
+"next.tasks.health.body" = "Les rapports personnels, la pharmacogénomique et les scores polygéniques sont destinés uniquement à la recherche et à l’information. Faites confirmer tout résultat cliniquement pertinent par un laboratoire clinique agréé avant toute décision médicale."  # i18n-source-hash:c96b8203
+"next.tasks.health.once" = "Affiché une seule fois."  # i18n-source-hash:39f95bc1
+"next.tasks.health.title" = "Rapports de recherche, pas un diagnostic clinique"  # i18n-source-hash:cf02b68a
 "next.tasks.hirisplex.about" = "Créez un CSV pour le calculateur de couleur d’Erasmus MC."  # i18n-source-hash:f4372106
 "next.tasks.hirisplex.name" = "Couleur des yeux, des cheveux et de la peau (HIrisPlex-S)"  # i18n-source-hash:d04c6604
 "next.tasks.impute.about" = "Phase a VCF, or impute genotypes the sequencing didn’t read."  # i18n-ignore English until #2301 phase 3
@@ -5057,7 +5052,6 @@
 "next.ui.guided.ancestryLineage.tree" = "Arbre :"  # i18n-source-hash:03e870dd
 "next.ui.guided.ancestryLineage.use-a-bam-cram-or-vcf" = "Utilisez un BAM, CRAM ou VCF pour trouver ce haplogroup."  # i18n-source-hash:08dab798
 "next.ui.guided.ancestryLineage.use-mtdna-instead" = "Utiliser ADNmt à la place"  # i18n-source-hash:da6aff43
-"next.ui.guided.ancestryLineage.view-anyway" = "Voir quand même"  # i18n-source-hash:bde1767c
 "next.ui.guided.ancestryLineage.view-saved-lineage-result" = "Affichage du résultat de lignage enregistré"  # i18n-source-hash:38db02cc
 "next.ui.guided.ancestryLineage.what-s-a-haplogroup" = "Qu'est-ce qu'un haplogroup ?"  # i18n-source-hash:3dc6f4b6
 "next.ui.guided.ancestryLineage.y-dna-analysis-is-unavailable" = "L'analyse de l'ADN-Y n'est pas disponible."  # i18n-source-hash:a8dcf841
@@ -5754,7 +5748,6 @@
 "next.ui.routes.personAncestry.not-an-ethnicity" = "Pas une ethnie."  # i18n-source-hash:8ec16b7a
 "next.ui.routes.personAncestry.these-are-shares-of-reference-populations" = "Ce sont des parts de populations de référence."  # i18n-source-hash:bbfb1e9e
 "next.ui.routes.personAncestry.use-mtdna-instead" = "Utiliser ADNmt à la place"  # i18n-source-hash:da6aff43
-"next.ui.routes.personAncestry.view-anyway" = "Voir quand même"  # i18n-source-hash:bde1767c
 "next.ui.routes.personAncestry.y-dna-analysis-is-unavailable" = "L'analyse de l'ADN-Y n'est pas disponible."  # i18n-source-hash:a8dcf841
 "next.ui.routes.personPage.different-builds-use-different-genome-coordinates" = "Différentes constructions utilisent différentes coordonnées du génome. Remaniement cartographie les lectures originales à une autre référence."  # i18n-source-hash:e14a47d9
 "next.ui.routes.personPage.learn-about-reference-builds" = "Réalignement ou conversion de coordonnées (liftover)"  # i18n-source-hash:d8383096
@@ -6128,7 +6121,6 @@
 "next.ui.routes.variants.vcf-quality" = "Qualité VCF"  # i18n-source-hash:e2501361
 "next.ui.routes.variants.why-an-unlisted-site-in-a" = "Pourquoi un site non inscrit dans une plaine VCF reste inconnu"  # i18n-source-hash:9b5662f1
 "next.ui.routes.variants.zygosity" = "Zygotie"  # i18n-source-hash:d01fe4c1
-"next.ui.shell.genomeTable.view-anyway" = "Voir quand même"  # i18n-source-hash:bde1767c
 "next.ui.tools.artifactReader.clinvar-significance" = "Importance de la ClinVar"  # i18n-source-hash:5a53c280
 "next.ui.tools.artifactReader.filter-by" = "Filtrer par"  # i18n-source-hash:5b8d97f6
 "next.ui.tools.artifactReader.gene" = "Gène"  # i18n-source-hash:dc916791
@@ -6282,7 +6274,7 @@
 "next.ui.tools.toolForm.recipe-options" = "Options"  # i18n-ignore
 "next.ui.tools.toolForm.resend-with-the-same-job-id" = "Réessayer"  # i18n-source-hash:042c862e
 "next.ui.tools.toolForm.selected-library-files" = "Fichiers de bibliothèque sélectionnés"  # i18n-source-hash:f821a07b
-"next.ui.tools.toolForm.some-options-can-remove-existing-files" = "Certaines options peuvent supprimer des fichiers existants. Activez « Autoriser les suppressions confirmées » dans les Paramètres pour les autoriser."  # i18n-source-hash:b89f3ab3
+"next.ui.tools.toolForm.some-options-can-remove-existing-files" = "Certaines options peuvent supprimer des fichiers existants. Une confirmation vous sera demandée avant toute suppression."  # i18n-source-hash:b3fc3a54
 "next.ui.tools.toolForm.source" = "Source"  # i18n-ignore
 "next.ui.tools.toolForm.starting" = "Commencer..."  # i18n-source-hash:e5f58095
 "next.ui.tools.toolForm.the-linked-file-is-not-available" = "Le fichier lié n'est pas disponible pour cette opération."  # i18n-source-hash:7aa66ab1
@@ -6315,7 +6307,6 @@
 "next.ui.tools.toolRunStrip.stopping-may-leave-partial-output-this" = "Stopping peut laisser une sortie partielle. Cela ne supprime pas vos fichiers d'entrée."  # i18n-source-hash:112f93c4
 "next.ui.tools.toolRunStrip.the-job-was-stopped" = "Le travail a été arrêté."  # i18n-source-hash:78f0b75e
 "next.ui.tools.toolRunStrip.timerunning-elapsed" = " · %{timeRunning} s'est écoulé"  # i18n-source-hash:4cefc61d
-"next.ui.tools.toolRunStrip.view-anyway" = "Voir quand même"  # i18n-source-hash:bde1767c
 "next.ui.tools.toolRunStrip.view-job" = "Afficher le travail"  # i18n-source-hash:1c1b839b
 "next.ui.tools.toolRunStrip.view-result" = "Affichage du résultat"  # i18n-source-hash:a4a3e204
 "next.ui.tools.toolsPage.back-to-tool-options" = "Retour aux options de la tâche"  # i18n-source-hash:652bce2e
@@ -6368,7 +6359,7 @@
 "next.verify.noMoveReceipt" = "Impossible de confirmer l’emplacement de récupération. Vérifiez le dossier d’origine et le journal de la tâche avant toute autre action."  # i18n-source-hash:6d231b75
 "next.verify.noReceipt" = "La vérification n’a pas produit de confirmation autorisant le déplacement de l’original."  # i18n-source-hash:18c467e6
 "next.verify.notMoved" = "Le fichier d’origine n’a pas été déplacé. Vérifiez le dossier d’origine et le journal de la tâche."  # i18n-source-hash:10d51749
-"next.verify.optIn" = "Le déplacement de l’original est désactivé. Activez « Autoriser les suppressions confirmées » dans les Paramètres, puis redémarrez WGS Extract. Après le redémarrage, lancez une nouvelle conversion et une nouvelle vérification."  # i18n-source-hash:7ada2572
+"next.verify.optIn" = "Le déplacement de l’original n’est pas disponible dans cette session."  # i18n-source-hash:3161455d
 "next.verify.permissionError" = "Impossible de vérifier si le déplacement de fichiers est autorisé. Réessayez."  # i18n-source-hash:0fc13312
 "next.verify.restore" = "Pour restaurer l'original, déplacez le fichier du dossier de récupération vers le chemin d'origine. Ne pas écraser un fichier existant."  # i18n-source-hash:196a0a04
 "next.verify.retry" = "Vérifiez à nouveau"  # i18n-source-hash:716c93ba

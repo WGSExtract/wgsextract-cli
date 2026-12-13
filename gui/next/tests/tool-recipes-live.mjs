@@ -404,8 +404,11 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
       checkLabel(field.label, `field ${op}.${field.name}`, true);
       for (const value of [...(field.schema.enum ?? []), ...(field.schema.items?.enum ?? [])]) {
         if (typeof value !== "string") continue;
-        assert.ok(hasChoiceLabel(value), `Live API enum ${op}.${field.name}=${value} is missing a humanised label`);
-        checkLabel(choiceLabel(value), `enum ${op}.${field.name}=${value}`);
+        assert.ok(
+          hasChoiceLabel(value, { op, field: field.name }),
+          `Live API enum ${op}.${field.name}=${value} is missing a humanised label`
+        );
+        checkLabel(choiceLabel(value, { op, field: field.name }), `enum ${op}.${field.name}=${value}`);
       }
     }
     const compat = recipeCompatibility(op, description.params);

@@ -11,6 +11,7 @@ ordinary short-read 2 GiB allowance. These are estimates, not an allocation
 or a hard limit.
 """
 
+import ctypes
 import logging
 import math
 import re
@@ -131,30 +132,30 @@ def available_memory() -> int:
     return min(available, capped) if capped is not None else available
 
 
+class _WindowsMemoryStatus(ctypes.Structure):
+    _fields_ = [
+        ("length", ctypes.c_uint32),
+        ("memory_load", ctypes.c_uint32),
+        ("total_physical", ctypes.c_uint64),
+        ("available_physical", ctypes.c_uint64),
+        ("commit_limit", ctypes.c_uint64),
+        ("available_commit", ctypes.c_uint64),
+        ("total_virtual", ctypes.c_uint64),
+        ("available_virtual", ctypes.c_uint64),
+        ("reserved", ctypes.c_uint64),
+    ]
+
+
 def windows_available_commit() -> int | None:
     """Bytes Windows can still commit (RAM + page file), not free page-file bytes."""
     if sys.platform != "win32":
         return None
-    import ctypes
     from ctypes import wintypes
 
-    class MemoryStatus(ctypes.Structure):
-        _fields_ = [
-            ("length", wintypes.DWORD),
-            ("memory_load", wintypes.DWORD),
-            ("total_physical", ctypes.c_uint64),
-            ("available_physical", ctypes.c_uint64),
-            ("commit_limit", ctypes.c_uint64),
-            ("available_commit", ctypes.c_uint64),
-            ("total_virtual", ctypes.c_uint64),
-            ("available_virtual", ctypes.c_uint64),
-            ("reserved", ctypes.c_uint64),
-        ]
-
-    status = MemoryStatus()
+    status = _WindowsMemoryStatus()
     status.length = ctypes.sizeof(status)
-    query = ctypes.WinDLL("kernel32").GlobalMemoryStatusEx
-    query.argtypes = [ctypes.POINTER(MemoryStatus)]
+    query = ctypes.WinDLL("kernel32", use_last_error=True).GlobalMemoryStatusEx
+    query.argtypes = (ctypes.POINTER(_WindowsMemoryStatus),)
     query.restype = wintypes.BOOL
     return int(status.available_commit) if query(ctypes.byref(status)) else None
 

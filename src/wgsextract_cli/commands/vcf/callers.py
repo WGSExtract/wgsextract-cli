@@ -127,8 +127,15 @@ def _gatk_tmp_dir() -> str:
     if configured is None:
         warn_storage(StorageInspector(), Path(path).parent, "scratch", system_temp=True)
     if " " in path and sys.platform == "win32":
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        get_short_path = kernel32.GetShortPathNameW
+        get_short_path.argtypes = (wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD)
+        get_short_path.restype = wintypes.DWORD
         buffer = ctypes.create_unicode_buffer(32768)
-        if ctypes.windll.kernel32.GetShortPathNameW(path, buffer, len(buffer)):
+        written = int(get_short_path(path, buffer, len(buffer)))
+        if 0 < written < len(buffer):
             path = buffer.value
     if " " in path:
         logging.warning(

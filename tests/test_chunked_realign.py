@@ -524,19 +524,14 @@ def _realign_in_process(argv, *, cwd=None):
         ),
     ):
         install_tool_version_cache(mp)
-        completed = run_cli_in_process(
-            ["reads", "realign", *argv],
-            cwd=cwd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
+        cli_argv = ["reads", "realign", *argv]
+        returncode, stdout, stderr = run_cli_in_process(cli_argv, cwd=cwd)
     return (
         subprocess.CompletedProcess(
-            completed.args,
-            completed.returncode or 0,
-            str(completed._stdout_data or ""),
-            str(completed._stderr_data or ""),
+            [sys.executable, "-m", "wgsextract_cli.main", *cli_argv],
+            returncode,
+            stdout,
+            stderr,
         ),
         calls,
     )
@@ -919,7 +914,7 @@ def test_a_signed_url_leaks_its_token_nowhere(tmp_path, ont):
     with _serving(ont, "cram") as (_, _local, url):
         for address in _secret_urls(url):
             result_file = tmp_path / "result.json"
-            completed = run_cli_in_process(
+            returncode, out_text, err_text = run_cli_in_process(
                 [
                     "--json",
                     "--result-file",
@@ -934,13 +929,8 @@ def test_a_signed_url_leaks_its_token_nowhere(tmp_path, ont):
                     str(tmp_path / "out"),
                 ],
                 cwd=tmp_path,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
             )
-            out_text = str(completed._stdout_data or "")
-            err_text = str(completed._stderr_data or "")
-            assert completed.returncode != 0
+            assert returncode != 0
             assert "public http" in out_text + err_text
             assert SECRET not in out_text + err_text
             assert result_file.is_file()

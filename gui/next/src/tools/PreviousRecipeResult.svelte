@@ -14,7 +14,8 @@
     () => supported
   );
   const previous = $derived(source && supported ? resultFor(saved.forSource(source), op) : undefined);
-  const headline = $derived(previous && (historicYResultNotice(previous, undefined, file) ?? resultHeadline(previous)));
+  const headline = $derived(previous && resultHeadline(previous));
+  const notice = $derived(previous && historicYResultNotice(previous, undefined, file));
   const href = $derived(previous && readerHref(op, previous.id));
 </script>
 
@@ -23,6 +24,7 @@
     <div>
       <strong>{message("next.recipe.previousResult")}</strong>
       {#if headline}<span>{headline}</span>{/if}
+      {#if notice}<small>{notice}</small>{/if}
     </div>
     <a class="ui-button" data-size="small" {href}>{message("next.coverage.openResult")}</a>
   </div>

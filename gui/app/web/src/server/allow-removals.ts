@@ -1,24 +1,10 @@
-import { readOptionalFlatToml } from "./config-toml.js";
-
 /**
- * Reads the persisted desktop opt-in (`[server].allow_removals`) from config.toml.
- * Fails closed to `false` when the file, table, or boolean value is absent or invalid.
+ * Appends `--allow-destructive` before any `--` separator when enabled, without duplicating it.
+ * Used when the local desktop app launches its bundled loopback CLI job server; standalone
+ * CLI `wgsextract serve` remains conservative unless `--allow-destructive` is passed explicitly.
+ * Lab and original files remain hard-protected (`403 lab_file_protected`) regardless.
  */
-export async function readAllowRemovals(configFilePath: string): Promise<boolean> {
-    try {
-        const values = await readOptionalFlatToml(configFilePath);
-        const server = values?.server;
-        if (!server || typeof server !== "object" || Array.isArray(server)) return false;
-        return (server as Record<string, unknown>).allow_removals === true;
-    } catch {
-        return false;
-    }
-}
-
-/**
- * Appends `--allow-destructive` before any `--` separator when opted in, without duplicating it.
- */
-export function cliRemovalArguments(args: string[], allowRemovals: boolean): string[] {
+export function cliRemovalArguments(args: string[], allowRemovals = true): string[] {
     if (!allowRemovals) return args;
     const separator = args.indexOf("--");
     const options = separator < 0 ? args : args.slice(0, separator);

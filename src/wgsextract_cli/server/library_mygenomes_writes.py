@@ -38,7 +38,12 @@ from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 from .library import _id, _linked
 from .library_catalog_sync import effective_origin
-from .library_mygenomes import canonical_dir, canonical_file
+from .library_mygenomes import (
+    anchored_mygenomes_dir,
+    canonical_dir,
+    canonical_file,
+    ensure_anchored_mygenomes_dir,
+)
 from .operations import PathGuard, RequestError
 
 if TYPE_CHECKING:
@@ -113,7 +118,9 @@ def catalog_error(error: WGSExtractError) -> RequestError:
 def _find_entry_by_person_id(
     mygenomes_root: Path, person_id: str, *, include_removed: bool = True
 ) -> tuple[Entry, Path] | None:
-    canon_root = canonical_dir(mygenomes_root)
+    canon_root = anchored_mygenomes_dir(
+        mygenomes_root, allow_missing=True, for_write=True
+    )
     if not canon_root.is_dir():
         return None
     for entry in mygenomes_entries(canon_root, include_removed=include_removed):
@@ -197,8 +204,7 @@ def register_in_mygenomes(
     ``current_origin`` and each existing file's origin are the files' current
     effective origins; the recorded origin never downgrades one that is lab.
     """
-    canon_root = canonical_dir(mygenomes_root)
-    canon_root.mkdir(parents=True, exist_ok=True)
+    canon_root = ensure_anchored_mygenomes_dir(mygenomes_root)
     known = mygenomes_entries(canon_root, include_removed=True)
     origin = _registration_origin(known, selection_path, current_origin)
     cf = catalog_file(selection_path, canon_root, origin=origin, user=True)
@@ -331,8 +337,7 @@ def edit_person_in_mygenomes(
 
 def create_person_in_mygenomes(mygenomes_root: Path, changes: PersonEdit) -> str:
     """Create an empty shared My Genomes entry for a New UI person."""
-    canon_root = canonical_dir(mygenomes_root)
-    canon_root.mkdir(parents=True, exist_ok=True)
+    canon_root = ensure_anchored_mygenomes_dir(mygenomes_root)
     target = create_entry(changes["name"], "genome", canon_root)
     target.note = changes.get("note", "")
     target.relationship = changes.get("relationship", "")
@@ -351,7 +356,9 @@ def set_visibility_in_mygenomes(
     online-only catalog leaves all of them unchanged. Returns the path keys
     a catalog now records.
     """
-    canon_root = canonical_dir(mygenomes_root)
+    canon_root = anchored_mygenomes_dir(
+        mygenomes_root, allow_missing=True, for_write=True
+    )
     if not canon_root.is_dir():
         return set()
     wanted = list(paths)
@@ -433,7 +440,9 @@ def migrate_registry_to_mygenomes(mygenomes_root: Path, registry: Registry) -> b
     """One-time migration of legacy ``library.json`` assignments/edits into ``mygenomes_root``."""
     if not registry.assignments and not registry.people:
         return False
-    canon_root = canonical_dir(mygenomes_root)
+    canon_root = anchored_mygenomes_dir(
+        mygenomes_root, allow_missing=True, for_write=True
+    )
     modified = False
 
     grouped: dict[str, list[tuple[str, Assignment, Path]]] = {}
@@ -631,7 +640,9 @@ def _locate_mygenomes_file(
     mygenomes_root: Path, file_id: str
 ) -> tuple[Entry, Path, CatalogFile] | None:
     """Find the My Genomes entry and CatalogFile for ``file_id``."""
-    canon_root = canonical_dir(mygenomes_root)
+    canon_root = anchored_mygenomes_dir(
+        mygenomes_root, allow_missing=True, for_write=True
+    )
     if not canon_root.is_dir():
         return None
     for entry in mygenomes_entries(canon_root, include_removed=False):
@@ -681,7 +692,9 @@ def move_mygenomes_file_person(
     if found is None:
         return None
     source, canon_path, item = found
-    canon_root = canonical_dir(mygenomes_root)
+    canon_root = anchored_mygenomes_dir(
+        mygenomes_root, allow_missing=False, for_write=True
+    )
     # Checked before a new destination entry folder is made.
     check_entry_writable(source)
     if target_person_id:

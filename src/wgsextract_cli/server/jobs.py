@@ -33,7 +33,11 @@ from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.workspace_activity import WorkspaceLease, hold_workspace
 
 from . import job_paths
-from .conversion_jobs import ConversionJobs
+from .conversion_jobs import (
+    ConversionJobs,
+    library_provenance_lock,
+    require_conversion_source_unprotected,
+)
 from .disk_reservations import ReservationLedger, estimate_job_disk
 from .job_admission import job_admission
 from .job_history import (
@@ -66,6 +70,7 @@ from .job_record import (
     read_record,
     save_record,
 )
+from .job_record import ensure_private_directory as ensure_private_directory
 from .job_record import job_timestamp as _now
 from .job_record import write_private_json as write_private_json
 from .job_waits import job_events, wait_for_job
@@ -206,11 +211,9 @@ class JobManager:
         self._writer_closing = False
         self._ephemeral = ephemeral
         self._remove_discovery = remove_discovery
-        directory.mkdir(parents=True, exist_ok=True)
-        self.log_root = directory.resolve(strict=True)
         # Job records and logs hold results and paths: this user's only.
-        if sys.platform != "win32":
-            directory.chmod(0o700)
+        ensure_private_directory(directory)
+        self.log_root = directory.resolve(strict=True)
         self._owner = contextlib.ExitStack()
         try:
             lock = exclusive_lock(directory / "owner", timeout=owner_lock_timeout)
@@ -486,6 +489,15 @@ class JobManager:
             self._submitting.add(job.id)
         try:
             self._conversions.prepare(job, self._get)
+            if job.op == REMOVE and job.conversion_evidence is not None:
+                registry_path = self.directory.parent / "library.json"
+                with library_provenance_lock(registry_path):
+                    require_conversion_source_unprotected(
+                        job.conversion_evidence,
+                        registry_path=registry_path,
+                        allowed=self.allowed,
+                        catalog_root=self.catalog_root,
+                    )
             workspace.cleanup.enter_context(
                 job_admission(exclusive=job.op in (REMOVE, REFERENCE_REMOVAL))
             )
@@ -708,6 +720,8 @@ class JobManager:
             self.card,
             allowed_files=self._catalogued_files(),
             working_copy_overrides=self.working_copy_overrides,
+            library_registry_path=self.directory.parent / "library.json",
+            catalog_root=self.catalog_root,
         )
         log: TextIO | None = None
         worker: _Worker | None = None

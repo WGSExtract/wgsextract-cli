@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { canRerun } from "../src/jobs/recovery.ts";
-import { message, setLocale } from "../src/locale.ts";
+import { setLocale } from "../src/locale.ts";
 import type { Description } from "../src/tools/api.ts";
 import { buildDestructivePlan, needsDestructiveConfirmation } from "../src/tools/destructive-confirm.ts";
 
@@ -131,24 +131,21 @@ test("#2195: buildDestructivePlan uses server-derived removal_targets instead of
   assert.deepEqual(genericPlan.items, ["Assembly: GRCh38", "Delete files"]);
 });
 
-test("#2195: destructive confirmation and allow-removals help copy are localized in all four locales", () => {
+test("#2195: destructive confirmation copy is localized in all four locales", () => {
   const bamOp = op("reads/unindex", { input: { type: "string", format: "path" } });
   const expected = [
-    ["en", "Selected file", "Cancel", /confirmation/i],
-    ["de", "Ausgewählte Datei", "Abbrechen", /Bestätigung/i],
-    ["fr", "Fichier sélectionné", "Annuler", /confirmation/i],
-    ["pt-BR", "Arquivo selecionado", "Cancelar", /confirmação/i],
+    ["en", "Selected file", "Cancel"],
+    ["de", "Ausgewählte Datei", "Abbrechen"],
+    ["fr", "Fichier sélectionné", "Annuler"],
+    ["pt-BR", "Arquivo selecionado", "Cancelar"],
   ] as const;
   try {
-    for (const [locale, fileLabel, cancelLabel, confirmPattern] of expected) {
+    for (const [locale, fileLabel, cancelLabel] of expected) {
       setLocale(locale);
       const plan = buildDestructivePlan(bamOp, { input: "/fixture/sample.bam" }, "Remove");
       assert.equal(plan.targets[0]?.label, fileLabel);
       assert.equal(plan.cancelLabel, cancelLabel);
       assert.doesNotMatch(plan.title, /%\{/);
-      const help = message("next.settings.allowRemovalsHelp");
-      assert.match(help, confirmPattern);
-      assert.doesNotMatch(help, /\b(API|CLI|server)\b/i);
     }
   } finally {
     setLocale("en");

@@ -1106,3 +1106,252 @@ def test_2005_removal_refuses_an_overlapping_job(
         assert status == 409
         assert error["error"]["code"] == "in_use"
         assert bam.is_file()
+
+
+def test_2652_remove_source_refuses_catalogued_lab_original_and_allows_generated_source(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli.core.mygenomes.catalog import create_entry
+    from wgsextract_cli.core.mygenomes.plan import add_files, catalog_file
+
+    mg_root = tmp_path / "mygenomes"
+    mg_root.mkdir()
+    alice = create_entry("Alice", "genome", mg_root)
+    lab_bam, ref = _alignment(alice.folder.resolve())
+    original_bytes = lab_bam.read_bytes()
+    add_files(alice, [catalog_file(lab_bam, mg_root)])
+    rec = alice.find(lab_bam)
+    assert rec is not None
+    rec.origin = "lab"
+    alice.save()
+
+    with _serve(
+        tmp_path,
+        [mg_root],
+        browse_roots=[mg_root],
+        mygenomes_root=mg_root,
+        allow_destructive=True,
+    ) as client:
+        # Verified conversion of a catalogued lab original must never move the lab file.
+        conversion = _job(
+            client,
+            "bam/to-cram",
+            input=str(lab_bam),
+            ref=str(ref),
+            outdir=str(alice.folder / "WGSEv6" / "convert-run"),
+            threads=1,
+        )
+        assert conversion["status"] == "succeeded", conversion
+        verification = _verify(client, conversion)
+        assert verification["status"] == "succeeded", verification
+        status, refused = client.request(
+            "POST",
+            "/ops/bam/remove-source",
+            {"verification_job_id": verification["id"], "confirmed": True},
+        )
+        assert (status, refused["error"]["code"]) == (403, "lab_file_protected")
+        assert lab_bam.is_file()
+        assert lab_bam.read_bytes() == original_bytes
+        assert not list(lab_bam.parent.glob(".wgse-removed-*"))
+
+        # Verified conversion of a generated CRAM (inside WGSEv6/) is still removable.
+        cram = Path(
+            verification["result"]["details"]["verification"]["outputs"][0]["path"]
+        )
+        back_to_bam = _job(
+            client,
+            "bam/to-bam",
+            input=str(cram),
+            ref=str(ref),
+            outdir=str(alice.folder / "WGSEv6" / "roundtrip-run"),
+            threads=1,
+        )
+        assert back_to_bam["status"] == "succeeded", back_to_bam
+        back_verification = _verify(client, back_to_bam)
+        assert back_verification["status"] == "succeeded", back_verification
+        removed = _job(
+            client,
+            "bam/remove-source",
+            verification_job_id=back_verification["id"],
+            confirmed=True,
+        )
+        assert removed["status"] == "succeeded", removed
+        assert not cram.exists()
+        assert Path(removed["result"]["details"]["removal"]["recovery_path"]).is_file()
+        assert lab_bam.is_file()
+        assert lab_bam.read_bytes() == original_bytes
+
+
+def test_2652_remove_source_refuses_registry_lab_mark(tmp_path: Path) -> None:
+    root = tmp_path / "genomes"
+    root.mkdir()
+    bam, ref = _alignment(root.resolve())
+    original_bytes = bam.read_bytes()
+
+    with _serve(
+        tmp_path, [root], browse_roots=[root], allow_destructive=True
+    ) as client:
+        status, library = client.request("GET", "/library?include_unlisted=1")
+        assert status == 200
+        files = {f["name"]: f for p in library["people"] for f in p["files"]} | {
+            f["name"]: f for f in library["unassigned"]
+        }
+        status, _ = client.request(
+            "POST",
+            "/library/files/origin",
+            {
+                "version": library["version"],
+                "file_ids": [files[bam.name]["id"]],
+                "origin": "lab",
+            },
+        )
+        assert status == 200
+
+        verification = _verify(client, _convert(client, bam, ref))
+        assert verification["status"] == "succeeded", verification
+        status, refused = client.request(
+            "POST",
+            "/ops/bam/remove-source",
+            {"verification_job_id": verification["id"], "confirmed": True},
+        )
+        assert (status, refused["error"]["code"]) == (403, "lab_file_protected")
+        assert bam.is_file()
+        assert bam.read_bytes() == original_bytes
+        assert not list(bam.parent.glob(".wgse-removed-*"))
+
+
+def test_2652_remove_source_serializes_with_set_file_origins_and_rechecks_before_move(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+    import time
+
+    from wgsextract_cli.core.errors import WGSExtractError
+    from wgsextract_cli.server import library_registry
+    from wgsextract_cli.server.conversion_jobs import library_provenance_lock
+
+    root = tmp_path / "genomes"
+    root.mkdir()
+    bam, ref = _alignment(root.resolve())
+    original_bytes = bam.read_bytes()
+
+    arm = tmp_path / "arm-gate"
+    worker_paused = tmp_path / "worker-paused"
+    release_worker = tmp_path / "release-worker"
+    gated_worker = """
+import pathlib, runpy, sys, time
+arm, paused, release = map(pathlib.Path, sys.argv[1:4])
+if arm.exists():
+    paused.write_text("paused", encoding="ascii")
+    while not release.exists():
+        time.sleep(0.01)
+runpy.run_module("wgsextract_cli.server.worker", run_name="__main__")
+"""
+    in_origin_edit = threading.Event()
+    finish_origin_edit = threading.Event()
+    real_apply_origin_batch = library_registry.apply_origin_batch
+
+    def gated_apply_origin_batch(*args: object, **kwargs: object) -> None:
+        in_origin_edit.set()
+        assert finish_origin_edit.wait(timeout=15), (
+            "set_file_origins gate was not released"
+        )
+        real_apply_origin_batch(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(
+        library_registry, "apply_origin_batch", gated_apply_origin_batch
+    )
+
+    with _serve(
+        tmp_path,
+        [root],
+        browse_roots=[root],
+        allow_destructive=True,
+        worker_command=[
+            sys.executable,
+            "-c",
+            gated_worker,
+            str(arm),
+            str(worker_paused),
+            str(release_worker),
+        ],
+    ) as client:
+        verification = _verify(client, _convert(client, bam, ref))
+        assert verification["status"] == "succeeded", verification
+
+        status, library = client.request("GET", "/library?include_unlisted=1")
+        assert status == 200
+        files = {f["name"]: f for p in library["people"] for f in p["files"]} | {
+            f["name"]: f for f in library["unassigned"]
+        }
+        bam_id = files[bam.name]["id"]
+
+        # Admit bam/remove-source while unmarked, then race set_file_origins("lab")
+        # against the worker before it can move the source.
+        arm.touch()
+        status, queued = client.request(
+            "POST",
+            "/ops/bam/remove-source",
+            {"verification_job_id": verification["id"], "confirmed": True},
+        )
+        assert status == 202, queued
+
+        origin_result: list[tuple[int, object]] = []
+        editor = threading.Thread(
+            target=lambda: origin_result.append(
+                client.request(
+                    "POST",
+                    "/library/files/origin",
+                    {
+                        "version": library["version"],
+                        "file_ids": [bam_id],
+                        "origin": "lab",
+                    },
+                )
+            ),
+            daemon=True,
+        )
+        try:
+            deadline = time.monotonic() + 15
+            while not worker_paused.exists():
+                assert time.monotonic() < deadline, "remove-source worker did not start"
+                time.sleep(0.01)
+
+            editor.start()
+            assert in_origin_edit.wait(timeout=15), (
+                "set_file_origins did not acquire the provenance lock"
+            )
+            with pytest.raises(WGSExtractError, match="Timed out waiting for lock"):
+                with library_provenance_lock(
+                    tmp_path / "state" / "library.json", timeout=0
+                ):
+                    pass
+            release_worker.touch()
+
+            deadline = time.monotonic() + 15
+            current: dict[str, object] = {}
+            stage = None
+            while time.monotonic() < deadline:
+                _, current = client.request("GET", f"/jobs/{queued['id']}")
+                progress = current.get("progress")
+                stage = progress.get("stage") if isinstance(progress, dict) else None
+                if stage == "check_receipt" or current["status"] != "running":
+                    break
+                time.sleep(0.01)
+            assert stage == "check_receipt", f"unexpected worker state: {current}"
+            assert current["status"] == "running"
+            assert bam.is_file()
+        finally:
+            release_worker.touch()
+            finish_origin_edit.set()
+            if editor.is_alive():
+                editor.join(timeout=15)
+
+        assert origin_result and origin_result[0][0] == 200, origin_result
+        status, finished = client.request("GET", f"/jobs/{queued['id']}?wait=30")
+        assert status == 200
+        assert finished["status"] == "failed", finished
+        assert finished["error"]["code"] == "lab_file_protected"
+        assert bam.is_file()
+        assert bam.read_bytes() == original_bytes
+        assert not list(bam.parent.glob(".wgse-removed-*"))

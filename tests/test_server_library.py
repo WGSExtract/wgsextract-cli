@@ -22,7 +22,7 @@ from tests.server_helpers import Client, _serve
 from tests.server_helpers import work as work
 from tests.sex_fixtures import distributed_alignment
 from tests.yleaf_helpers import make_data
-from wgsextract_cli.core import somalier_resources
+from wgsextract_cli.core import quick_sex, somalier_resources
 from wgsextract_cli.core.alignment.metrics import DEPTH_SAMPLED
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.quick_sex import file_sex
@@ -94,7 +94,9 @@ def sex_client(
 def test_2102_library_preserves_conflicting_evidence_and_honors_declaration(
     sex_client: tuple[Client, _TrackingSexPool],
     work: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(quick_sex, "TIME_LIMIT", 60.0)
     client, pool = sex_client
     female = Path(distributed_alignment(work / "a.bam", x_depth=4, y_depth=0))
     distributed_alignment(work / "b.bam")
@@ -147,6 +149,7 @@ def test_2102_rechecking_unknown_file_does_not_remove_supported_person_sex(
     work: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(quick_sex, "TIME_LIMIT", 60.0)
     client, pool = sex_client
     now = 100.0
     monkeypatch.setattr(library_sex, "monotonic", lambda: now)
@@ -173,7 +176,9 @@ def test_2102_rechecking_unknown_file_does_not_remove_supported_person_sex(
 def test_2102_nested_file_keeps_inherited_y_eligibility_without_index(
     client: Client,
     work: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(quick_sex, "TIME_LIMIT", 60.0)
     nested = work / "reads"
     nested.mkdir()
     reads = Path(distributed_alignment(nested / "female.bam", x_depth=4, y_depth=0))
@@ -199,6 +204,7 @@ def test_2102_first_screen_runs_before_expired_unknown_refreshes(
     work: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(quick_sex, "TIME_LIMIT", 60.0)
     client, pool = sex_client
     now = 100.0
     monkeypatch.setattr(library_sex, "monotonic", lambda: now)
@@ -1197,6 +1203,249 @@ def test_2603_browse_all_files_is_metadata_only_and_explicitly_scoped(
         assert http.request("GET", f"/browse?root={outside_id}&files=all")[0] == 403
         assert http.request("GET", f"{url}&path=..&files=all")[0] == 403
         assert http.request("GET", f"{url}&files=all&files=all")[0] == 400
+
+
+def test_2654_library_scan_allows_intra_root_symlinks_with_cycle_protection_and_keeps_delete_safe(
+    client: Client, tmp_path: Path, work: Path
+) -> None:
+    from wgsextract_cli.core.folder_scope import supports_safe_dir_fd_links
+    from wgsextract_cli.server.library_outputs import (
+        delete_verified_outputs,
+        verify_regular_file_in_root,
+    )
+    from wgsextract_cli.server.operations import PathGuard, RequestError
+
+    if not supports_safe_dir_fd_links():
+        pytest.skip(
+            "intra-root symlink traversal requires dir_fd no-follow link resolution"
+        )
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.bam").write_bytes(b"secret")
+
+    # Hidden storage inside the same allowed root exposed through intra-root symlinks.
+    storage = work / ".storage"
+    alice_real = storage / "alice"
+    alice_real.mkdir(parents=True)
+    real_bam = alice_real / "v2.bam"
+    real_bam.write_bytes(b"synthetic-bam")
+
+    bob_dir = work / "Bob"
+    bob_dir.mkdir()
+    bob_vcf = bob_dir / "bob.vcf"
+    bob_vcf.write_text("##fileformat=VCFv4.2\n", encoding="utf-8")
+
+    try:
+        # Intra-root directory symlink to hidden storage + intra-root file symlink.
+        (work / "Alice").symlink_to(alice_real, target_is_directory=True)
+        latest_link = bob_dir / "latest.vcf"
+        latest_link.symlink_to(bob_vcf)
+        # Ancestor cycle and mutual directory cycle inside work.
+        (bob_dir / "back_to_root").symlink_to(work, target_is_directory=True)
+        (work / "loop_self").symlink_to(work / "loop_self")
+        # Broken symlink and escaping symlinks.
+        (work / "broken.bam").symlink_to(work / "missing.bam")
+        (work / "escape.bam").symlink_to(outside / "secret.bam")
+        (work / "escape_dir").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("Symlinks are unavailable")
+
+    status, inventory = client.request("GET", "/library")
+    assert status == 200, inventory
+    assert inventory["truncated"] is False
+    files_by_person = {
+        person["name"]: [file["name"] for file in person["files"]]
+        for person in inventory["people"]
+    }
+    assert files_by_person == {
+        "Alice": ["v2.bam"],
+        "Bob": ["bob.vcf", "latest.vcf"],
+    }
+    assert "secret.bam" not in str(inventory)
+    assert "broken.bam" not in str(inventory)
+
+    # Destructive output verification and deletion still strictly refuse even an intra-root symlink.
+    from wgsextract_cli.server.library import file_stamp
+    from wgsextract_cli.server.transport import LibraryFile
+
+    guard = PathGuard([work], allow_destructive=True)
+    with pytest.raises(RequestError) as refused:
+        verify_regular_file_in_root(latest_link, guard)
+    assert (refused.value.status, refused.value.code) == (403, "path_not_allowed")
+
+    bob_entry = next(p for p in inventory["people"] if p["name"] == "Bob")
+    latest_entry = next(f for f in bob_entry["files"] if f["name"] == "latest.vcf")
+    latest_id = str(latest_entry["id"])
+    latest_generated = LibraryFile(
+        id=latest_id,
+        name=str(latest_entry["name"]),
+        kind="VCF",
+        size_bytes=int(latest_entry["size_bytes"]),
+        status="ready",
+        origin="generated",
+    )
+    with pytest.raises(RequestError) as refused_del:
+        delete_verified_outputs(
+            [latest_id],
+            {latest_id: latest_generated},
+            {latest_id: latest_link},
+            {latest_id: file_stamp(latest_link.lstat())},
+            guard,
+        )
+    assert (refused_del.value.status, refused_del.value.code) == (
+        403,
+        "path_not_allowed",
+    )
+    assert latest_link.is_symlink()
+    assert bob_vcf.exists()
+
+
+def test_2654_scan_library_never_probes_unconfigured_unc_symlink_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.server.library import scan_library
+    from wgsextract_cli.server.operations import PathGuard
+
+    root = tmp_path / "root"
+    bob = root / "Bob"
+    bob.mkdir(parents=True)
+    (bob / "good.vcf").write_text("##fileformat=VCFv4.2\n", encoding="utf-8")
+
+    evil_unc = bob / "evil_unc.vcf"
+    evil_dir = bob / "evil_dir"
+    evil_hop = bob / "hop.vcf"
+    try:
+        evil_unc.symlink_to(r"\\host\share\secret.vcf")
+        evil_dir.symlink_to(r"\\host\share\dir", target_is_directory=True)
+        evil_hop.symlink_to(evil_unc)
+    except OSError:
+        pytest.skip("Symlinks are unavailable")
+
+    guard = PathGuard([root])
+    probed: list[str] = []
+    real_realpath = os.path.realpath
+    real_resolve = Path.resolve
+    real_stat = os.stat
+    real_lstat = os.lstat
+    real_open = os.open
+
+    def spy_realpath(
+        path: os.PathLike[str] | str, *args: object, **kwargs: object
+    ) -> str:
+        probed.append(f"realpath:{os.fspath(path)}")
+        return real_realpath(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    def spy_resolve(self: Path, *args: object, **kwargs: object) -> Path:
+        if r"\\host\share" in str(self) or self.name in {
+            "evil_unc.vcf",
+            "evil_dir",
+            "hop.vcf",
+        }:
+            probed.append(f"resolve:{self}")
+        return real_resolve(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    def spy_stat(
+        path: os.PathLike[str] | str, *args: object, **kwargs: object
+    ) -> os.stat_result:
+        text = os.fspath(path) if isinstance(path, (str, os.PathLike)) else str(path)
+        if r"\\host\share" in text:
+            probed.append(f"stat:{text}")
+        return real_stat(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    def spy_lstat(
+        path: os.PathLike[str] | str, *args: object, **kwargs: object
+    ) -> os.stat_result:
+        text = os.fspath(path)
+        if r"\\host\share" in text:
+            probed.append(f"lstat:{text}")
+        return real_lstat(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    def spy_open(path: os.PathLike[str] | str, *args: object, **kwargs: object) -> int:
+        text = os.fspath(path)
+        if r"\\host\share" in text:
+            probed.append(f"open:{text}")
+        return real_open(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os.path, "realpath", spy_realpath)
+    monkeypatch.setattr(Path, "resolve", spy_resolve)
+    monkeypatch.setattr(os, "stat", spy_stat)
+    monkeypatch.setattr(os, "lstat", spy_lstat)
+    monkeypatch.setattr(os, "open", spy_open)
+    monkeypatch.setattr(
+        os, "supports_dir_fd", {*os.supports_dir_fd, spy_stat, spy_open}
+    )
+
+    scanned = scan_library(guard)
+    assert [(p["name"], [f["name"] for f in p["files"]]) for p in scanned.people] == [
+        ("Bob", ["good.vcf"])
+    ]
+    assert scanned.unassigned == []
+    assert probed == []
+
+
+def test_2654_scan_library_fails_closed_when_approved_root_is_replaced(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli.server.library import scan_library
+    from wgsextract_cli.server.operations import PathGuard
+
+    root = tmp_path / "root"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    (outside / "Alice").mkdir(parents=True)
+    (outside / "Alice" / "secret.bam").write_bytes(b"secret")
+
+    guard = PathGuard([root])
+    root.rmdir()
+    try:
+        root.symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("Symlinks are unavailable")
+
+    scanned = scan_library(guard)
+    assert scanned.people == []
+    assert scanned.unassigned == []
+
+
+def test_2654_scan_library_sniffs_linked_file_via_pinned_handle_not_pathname(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.core.folder_scope import supports_safe_dir_fd_links
+    from wgsextract_cli.server import library as server_library
+    from wgsextract_cli.server.operations import PathGuard
+
+    if not supports_safe_dir_fd_links():
+        pytest.skip("requires POSIX dir_fd handle-pinned sniffing")
+
+    root = tmp_path / "root"
+    blobs = root / ".blobs"
+    bob = root / "Bob"
+    blobs.mkdir(parents=True)
+    bob.mkdir(parents=True)
+    blob = blobs / "raw_payload"
+    blob.write_text(
+        "# 23andMe raw data\nrsid\tchromosome\tposition\tgenotype\nrs1\t1\t100\tAA\n",
+        encoding="utf-8",
+    )
+    try:
+        (bob / "linked_raw.txt").symlink_to(blob)
+    except OSError:
+        pytest.skip("Symlinks are unavailable")
+
+    real_path_open = Path.open
+
+    def forbid_pathname_read(self: Path, *args: object, **kwargs: object) -> Any:
+        if self in {blob, bob / "linked_raw.txt"}:
+            raise AssertionError(f"scanner reopened {self} by pathname")
+        return real_path_open(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Path, "open", forbid_pathname_read)
+    scanned = server_library.scan_library(PathGuard([root]))
+    assert [
+        (p["name"], [(f["name"], f["kind"]) for f in p["files"]])
+        for p in scanned.people
+    ] == [("Bob", [("linked_raw.txt", "RAW")])]
 
 
 def test_2644_library_snapshot_cache_invalidation_and_fingerprint_reuse(

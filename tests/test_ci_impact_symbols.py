@@ -2,7 +2,7 @@
 
 import pytest
 
-from scripts.ci_impact_scopes import changed_scopes, module_scopes, shadow_candidates
+from scripts.ci_impact_scopes import changed_scopes, module_scopes, symbol_candidates
 from scripts.ci_impact_symbols import symbol_delta
 
 CI_POLICY = True
@@ -64,7 +64,7 @@ def test_package_initializer_import_still_reaches_all_package_users() -> None:
     assert symbol_delta(b"import os", b"import sys", package_init=True).broad
 
 
-def test_third_shadow_variant_keeps_other_rules_and_missing_classification() -> None:
+def test_symbol_candidates_keeps_other_rules_and_missing_classification() -> None:
     ordinary = "src/wgsextract_cli/ordinary.py"
     dynamic = "src/wgsextract_cli/dynamic.py"
     tests = {
@@ -73,7 +73,7 @@ def test_third_shadow_variant_keeps_other_rules_and_missing_classification() -> 
         "tests/test_consumers.py",
         "tests/test_uncertain.py",
     }
-    result = shadow_candidates(
+    result = symbol_candidates(
         ["tests/test_direct.py"],
         {
             ordinary: ["tests/test_unrelated.py", "tests/test_consumers.py"],
@@ -86,7 +86,6 @@ def test_third_shadow_variant_keeps_other_rules_and_missing_classification() -> 
         },
         tests,
         {},
-        symbol_module_users={ordinary: ["tests/test_consumers.py"]},
+        {ordinary: ["tests/test_consumers.py"]},
     )
-    assert set(result["decisive"]) == set(result["tight"]) == tests
-    assert set(result["symbol"]) == tests - {"tests/test_unrelated.py"}
+    assert set(result) == tests - {"tests/test_unrelated.py"}

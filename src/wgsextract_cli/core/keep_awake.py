@@ -13,6 +13,10 @@ from typing import cast
 
 from .process_registry import close_pipes, proc_registry, terminate_trees
 
+_ES_SYSTEM_REQUIRED = 0x00000001
+_ES_CONTINUOUS = 0x80000000
+_ES_KEEP_AWAKE = _ES_CONTINUOUS | _ES_SYSTEM_REQUIRED
+
 
 def _windows_execution_state() -> Callable[[int], int]:
     loader = getattr(ctypes, "WinDLL", None)
@@ -20,8 +24,8 @@ def _windows_execution_state() -> Callable[[int], int]:
         raise OSError("WinDLL is unavailable.")
     kernel32 = loader("kernel32", use_last_error=True)
     set_state = kernel32.SetThreadExecutionState
-    set_state.argtypes = [ctypes.c_uint]
-    set_state.restype = ctypes.c_uint
+    set_state.argtypes = (ctypes.c_uint32,)
+    set_state.restype = ctypes.c_uint32
     return cast(Callable[[int], int], set_state)
 
 
@@ -35,7 +39,7 @@ def keep_awake(enabled: bool = False) -> Iterator[None]:
         try:
             if sys.platform == "win32":
                 set_state = _windows_execution_state()
-                previous = set_state(0x80000001)  # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+                previous = set_state(_ES_KEEP_AWAKE)
                 if previous:
                     restore = partial(set_state, previous)
                 else:

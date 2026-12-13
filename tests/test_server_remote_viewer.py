@@ -287,6 +287,23 @@ def test_issue_1318_windows_viewer_reads_the_root_named_in_case_sensitive_folder
             target = "/v1/viewer-file?" + urlencode({"path": str(root / "sample.bam")})
             assert request(server, target)[::2] == (200, content)
 
+    # With only one case-distinct sibling authorized, the other must be refused.
+    with remote_server(tmp_path, roots=[upper]) as server:
+        allowed_target = "/v1/viewer-file?" + urlencode(
+            {"path": str(upper / "sample.bam")}
+        )
+        assert request(server, allowed_target)[::2] == (200, b"upper")
+        sibling_target = "/v1/viewer-file?" + urlencode(
+            {"path": str(lower / "sample.bam")}
+        )
+        status, _, body = request(server, sibling_target)
+        assert (status, json.loads(body)["error"]["code"]) == (
+            403,
+            "path_not_allowed",
+        )
+        assert b"lower" not in body
+        assert b"upper" not in body
+
 
 @requires_safe_reads
 def test_issue_1160_explicit_large_range_streams_and_fallback_is_bounded(
@@ -573,6 +590,98 @@ def test_issue_1160_cli_listen_override_binds_chosen_interface_and_warns(
 
 
 @requires_safe_reads
+def test_2654_viewer_refuses_online_only_file_before_open_on_head_and_get(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from wgsextract_cli.core.paths import (
+        FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+        FILE_ATTRIBUTE_RECALL_ON_OPEN,
+        is_cloud_offline,
+    )
+    from wgsextract_cli.server import viewer_files
+
+    root = tmp_path / "root"
+    root.mkdir()
+    placeholder = root / "placeholder.bam"
+    placeholder.write_bytes(b"should-never-hydrate")
+    placeholder_ino = placeholder.stat().st_ino
+
+    # Verify the shared offline-attribute policy detects recall attributes on regular files.
+    base_mode = placeholder.stat().st_mode
+    for flag in (FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS):
+        fake = SimpleNamespace(st_mode=base_mode, st_file_attributes=flag, st_flags=0)
+        assert is_cloud_offline(fake)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(
+        viewer_files,
+        "is_cloud_offline",
+        lambda info: info.st_ino == placeholder_ino,
+    )
+    opened_leaf: list[str] = []
+    real_open = os.open
+
+    def spy_open(path: os.PathLike[str] | str, *args: object, **kwargs: object) -> int:
+        text = os.fspath(path)
+        if text == placeholder.name or text == str(placeholder):
+            opened_leaf.append(text)
+        return real_open(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "open", spy_open)
+    monkeypatch.setattr(os, "supports_dir_fd", {*os.supports_dir_fd, spy_open})
+
+    with remote_server(tmp_path, roots=[root]) as server:
+        target = "/v1/viewer-file?" + urlencode({"path": str(placeholder)})
+        head_status, _, head_body = request(server, target, method="HEAD")
+        assert (head_status, head_body) == (409, b"")
+        get_status, _, get_body = request(server, target, method="GET")
+        assert (get_status, json.loads(get_body)["error"]["code"]) == (
+            409,
+            "file_online_only",
+        )
+        assert b"should-never-hydrate" not in get_body
+    assert opened_leaf == []
+
+
+@requires_safe_reads
+def test_2654_viewer_fails_closed_when_approved_root_is_replaced_or_unc(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    secret = outside / "secret.bam"
+    secret.write_bytes(b"top-secret")
+
+    with remote_server(tmp_path, roots=[root]) as server:
+        # UNC paths are always refused by the viewer (no handle-pinned no-reparse on SMB).
+        unc_target = "/v1/viewer-file?" + urlencode(
+            {"path": r"\\server\share\genomes\a.bam"}
+        )
+        unc_status, _, unc_body = request(server, unc_target)
+        assert (unc_status, json.loads(unc_body)["error"]["code"]) == (
+            403,
+            "path_not_allowed",
+        )
+
+        # Replacing the startup-approved root with a symlink fails closed.
+        root.rmdir()
+        try:
+            root.symlink_to(outside, target_is_directory=True)
+        except OSError:
+            pytest.skip("Symlinks are unavailable")
+        target = "/v1/viewer-file?" + urlencode({"path": str(root / "secret.bam")})
+        status, _, body = request(server, target)
+        assert (status, json.loads(body)["error"]["code"]) == (
+            403,
+            "path_not_allowed",
+        )
+        assert b"top-secret" not in body
+
+
+@requires_safe_reads
 def test_2645_viewer_file_refuses_online_only_before_opening(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -612,6 +721,7 @@ def test_2645_viewer_file_refuses_online_only_before_opening(
             return real_open(path_arg, flags, *args, **kwargs)
 
         monkeypatch.setattr(os, "open", deadlk_open)
+        monkeypatch.setattr(os, "supports_dir_fd", {*os.supports_dir_fd, deadlk_open})
         with remote_server(tmp_path) as server:
             target = "/v1/viewer-file?" + urlencode({"path": str(file)})
             status, _, body = request(server, target)

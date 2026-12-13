@@ -105,7 +105,7 @@
       row.historic ??= historicYResultNotice(job, person, file);
       row.paternal = job.op === "lineage/y";
       row.note ??= yResultForceNote(job);
-      if (!row.historic) row.summary ??= summary(job);
+      row.summary ??= summary(job);
       row.sources.add(file.name);
       for (const { path } of job.result?.outputs ?? []) {
         row.files.add(outputName(path));
@@ -243,9 +243,7 @@
             <tr>
               <th scope="row">{row.title}</th>
               <td>
-                {#if row.historic}
-                  {row.historic}
-                {:else if row.summary}
+                {#if row.summary}
                   {#if row.paternal}<YHaplogroup
                       value={row.summary.value}
                       note={row.note}
@@ -258,12 +256,13 @@
                   <span class="filename">{[...row.files].join(", ")}</span>
                   {#if row.note}<small>{row.note}</small>{/if}
                 {/if}
+                {#if row.historic}<small>{row.historic}</small>{/if}
                 {#if row.sources.size}<small>{text.derivedFrom([...row.sources].join(", "))}</small>{/if}
                 <div class="result-actions">
                   {#if row.id}<a href={jobHref(row.id)}>
-                      {row.historic ? "View anyway" : text.viewResult}<ChevronRight size={16} aria-hidden="true" />
+                      {text.viewResult}<ChevronRight size={16} aria-hidden="true" />
                     </a>{/if}
-                  {#if openViewer && row.id && !row.historic}
+                  {#if openViewer && row.id}
                     {#each outputs.filter((file) => file.job === row.id && viewerFormat(file.name) && file.path && row.paths.has(file.path)) as output (output.id)}
                       {@const outputIndex =
                         jobs.get(row.id)?.result?.outputs?.findIndex(({ path }) => path === output.path) ?? -1}

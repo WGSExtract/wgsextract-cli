@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { chmod, mkdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { mkdir, open, realpath, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { errnoCode } from "./errors.js";
 
@@ -24,13 +25,31 @@ async function renameReplacing(from: string, to: string, platform: NodeJS.Platfo
     }
 }
 
+async function syncDirectoryBestEffort(directory: string) {
+    if (process.platform === "win32") {
+        return;
+    }
+    let handle;
+    try {
+        handle = await open(directory, "r");
+        await handle.sync();
+    }
+    catch {
+        // Virtual or non-POSIX mounts may not support fsync on directory descriptors.
+    }
+    finally {
+        await handle?.close().catch(() => undefined);
+    }
+}
+
 export interface AtomicWriteOptions {
     mode?: number;
 }
 
 /**
- * Writes via a sibling temp file and rename, so readers never observe a truncated file. Symlinks are
- * resolved first and an existing file's permissions are kept unless an explicit POSIX `mode` is given.
+ * Writes via an exclusively created sibling temp file, fsyncs its data, and atomically renames it into
+ * place so readers never observe a truncated or empty file after a crash. Symlinks are resolved first
+ * and an existing file's permissions are kept unless an explicit POSIX `mode` is given.
  */
 export async function writeFileAtomically(filePath: string, contents: string, options?: AtomicWriteOptions) {
     const target = await realpath(filePath).catch((error) => {
@@ -46,15 +65,32 @@ export async function writeFileAtomically(filePath: string, contents: string, op
     const fileMode = explicitMode ?? existingMode;
     await mkdir(path.dirname(target), { recursive: true });
     const temporaryPath = `${target}.${process.pid}.${randomUUID()}.tmp`;
+    const openFlags = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0);
+    let created = false;
     try {
-        await writeFile(temporaryPath, contents, { encoding: "utf8", ...(fileMode == null ? {} : { mode: fileMode }) });
-        if (explicitMode != null) {
-            await chmod(temporaryPath, explicitMode);
+        const handle = await open(temporaryPath, openFlags, fileMode ?? 0o666);
+        created = true;
+        try {
+            await handle.writeFile(contents, "utf8");
+            if (process.platform !== "win32" && fileMode != null) {
+                await handle.chmod(fileMode);
+            }
+            // Flush data blocks before rename so a power loss cannot leave a 0-byte config file.
+            await handle.sync();
         }
+        catch (error) {
+            await handle.close().catch(() => undefined);
+            throw error;
+        }
+        await handle.close();
         await renameReplacing(temporaryPath, target);
+        created = false;
+        await syncDirectoryBestEffort(path.dirname(target));
     }
     catch (error) {
-        await rm(temporaryPath, { force: true });
+        if (created) {
+            await rm(temporaryPath, { force: true });
+        }
         throw error;
     }
 }

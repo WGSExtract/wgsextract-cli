@@ -45,7 +45,6 @@
   let removing = $state(false);
   let removeOutputs = $state<RemoveOutputsState>({
     deleteOutputs: false,
-    confirmedDelete: false,
     fileIds: [],
     loading: false,
   });
@@ -53,9 +52,7 @@
   let stale = $state(false);
   let error = $state("");
   const isPersonForm = $derived(action.kind === "person" || action.kind === "new_person");
-  const removeBlocked = $derived(
-    removing && removeOutputs.deleteOutputs && (!removeOutputs.confirmedDelete || !removeOutputs.fileIds.length)
-  );
+  const removeBlocked = $derived(removing && removeOutputs.deleteOutputs && !removeOutputs.fileIds.length);
   const moveBlocked = $derived(action.kind === "move" && !targetPersonId && !newPersonName.trim());
   const moveTargets = $derived(action.kind === "move" ? people.filter(({ id }) => id !== action.currentPersonId) : []);
   const title = $derived(

@@ -4,15 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import inspect
-import io
-import logging
 import os
 import random
 import shutil
 import subprocess
 from argparse import Namespace
 from collections.abc import Callable, Collection, Iterator, Sequence
-from contextlib import redirect_stderr, redirect_stdout, suppress
 from functools import cache
 from pathlib import Path
 
@@ -20,6 +17,7 @@ import psutil
 import pytest
 
 from tests.fakes.fast_collate import install_fast_samtools_collate
+from tests.fakes.in_process_cli import run_cli_in_process
 from tests.htslib_helpers import sam_to_bam, write_fasta, write_read_pairs
 from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import (
@@ -42,7 +40,6 @@ from wgsextract_cli.core.dependencies import (
 )
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import run_command
-from wgsextract_cli.main import main
 
 _BWA_INDEX_SUFFIXES = (".amb", ".ann", ".bwt", ".pac", ".sa")
 _BWA_MEM2_INDEX_SUFFIXES = (".0123", ".amb", ".ann", ".bwt.2bit.64", ".pac")
@@ -499,15 +496,6 @@ def run_realign_in_process(
     effective_uid: int | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run ``wgsextract reads realign`` in-process for non-killed CLI checks."""
-    stdout_buf = io.StringIO()
-    stderr_buf = io.StringIO()
-    root_logger = logging.getLogger()
-    saved_handlers = list(root_logger.handlers)
-    saved_level = root_logger.level
-    returncode = 0
-    # Detach existing handlers before main() calls configure_logging() whose
-    # logging.basicConfig(force=True) closes every handler on the root logger.
-    root_logger.handlers.clear()
     try:
         with monkeypatch.context() as env:
             if shims is not None:
@@ -523,24 +511,15 @@ def run_realign_in_process(
                 env.setattr(os, "geteuid", lambda: effective_uid, raising=False)
             clear_tool_caches()
             install_realign_tool_version_cache(env)
-            with redirect_stdout(stdout_buf), redirect_stderr(stderr_buf):
-                try:
-                    main(["reads", "realign", *argv])
-                except SystemExit as exc:
-                    code = exc.code
-                    returncode = code if isinstance(code, int) else (1 if code else 0)
+            returncode, stdout_text, stderr_text = run_cli_in_process(
+                ["reads", "realign", *argv]
+            )
     finally:
-        for handler in list(root_logger.handlers):
-            root_logger.removeHandler(handler)
-            with suppress(Exception):
-                handler.close()
-        root_logger.handlers.extend(saved_handlers)
-        root_logger.setLevel(saved_level)
         clear_tool_caches()
         install_realign_tool_version_cache(monkeypatch)
     return subprocess.CompletedProcess(
         ["wgsextract", "reads", "realign", *argv],
         returncode,
-        stdout_buf.getvalue(),
-        stderr_buf.getvalue(),
+        stdout_text,
+        stderr_text,
     )

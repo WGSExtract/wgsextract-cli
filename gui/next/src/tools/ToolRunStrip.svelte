@@ -133,13 +133,9 @@
       <span>{output}</span>
     {:else if current.status === "succeeded"}
       <strong><Status tone="ready">{message("next.ui.tools.toolRunStrip.done")}</Status></strong>
-      {#if historic}<span>{historic}</span>
-      {:else if typeof yCall === "string"}<YHaplogroup
-          value={yCall}
-          note={forceNote}
-          metrics={current.result?.metrics}
-        />
+      {#if typeof yCall === "string"}<YHaplogroup value={yCall} note={forceNote} metrics={current.result?.metrics} />
       {:else}<span>{summaryOutput}</span>{#if forceNote}<small>{forceNote}</small>{/if}{/if}
+      {#if historic}<span>{historic}</span>{/if}
     {:else}
       <strong>
         <Status tone={stopped ? "neutral" : "failed"}>
@@ -192,7 +188,7 @@
     <button class="ui-button" type="button" onclick={edit}>{message("next.ui.tools.toolRunStrip.edit-inputs")}</button>
     <button class="ui-button" type="button" onclick={again}>{message("next.ui.tools.toolRunStrip.run-again")}</button>
     <a class="ui-button" data-kind="primary" href={readerHref(op, id, receiptSlug, receiptSelector) ?? jobHref(id)}>
-      {historic ? message("next.ui.tools.toolRunStrip.view-anyway") : message("next.ui.tools.toolRunStrip.view-result")}
+      {message("next.ui.tools.toolRunStrip.view-result")}
     </a>
   {:else}
     <button class="ui-button" type="button" onclick={edit}>{message("next.ui.tools.toolRunStrip.edit-inputs")}</button>

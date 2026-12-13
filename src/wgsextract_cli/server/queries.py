@@ -24,6 +24,10 @@ from time import monotonic
 from typing import Any, Generic, TypeGuard, TypeVar
 
 from wgsextract_cli.core import acmg, personal_report
+from wgsextract_cli.core.folder_scope import (
+    is_network_path,
+    normalize_windows_readlink_target,
+)
 from wgsextract_cli.core.paths import (
     dataless_read_refused,
     is_reparse_link,
@@ -586,8 +590,33 @@ def _report_file(guard: PathGuard, path: Path) -> Path:
                         continue
                     if is_reparse_link(info):
                         # Refuse out-of-scope symlinks without calling stat() on their target;
-                        # skip in-scope or dangling symlinks rather than following them.
-                        guard.check_path("path", candidate)
+                        # skip in-scope or in-scope dangling symlinks rather than following them.
+                        if not guard.allows(candidate):
+                            in_scope_dangling = False
+                            if stat.S_ISLNK(info.st_mode):
+                                try:
+                                    raw_target = normalize_windows_readlink_target(
+                                        os.readlink(entry.name, dir_fd=directory)
+                                        if isinstance(directory, int)
+                                        else os.readlink(candidate)
+                                    )
+                                except OSError:
+                                    raw_target = ""
+                                if (
+                                    raw_target
+                                    and "\0" not in raw_target
+                                    and not is_network_path(raw_target)
+                                ):
+                                    lexical_target = (
+                                        raw_target
+                                        if os.path.isabs(raw_target)
+                                        else os.path.normpath(
+                                            os.path.join(str(path), raw_target)
+                                        )
+                                    )
+                                    in_scope_dangling = guard.allows(lexical_target)
+                            if not in_scope_dangling:
+                                guard.check_path("path", candidate)
                         continue
                     if not stat.S_ISREG(info.st_mode):
                         continue

@@ -2,18 +2,18 @@
 
 import csv
 import gzip
-import io
 import json
 import os
 import sqlite3
 import subprocess
 import sys
-from contextlib import closing, redirect_stderr, redirect_stdout
+from contextlib import closing
 from pathlib import Path
 from urllib.parse import unquote
 
 import pytest
 
+from tests.fakes.in_process_cli import run_cli_in_process
 from tests.htslib_helpers import bgzip_index, needs_htslib, write_fasta
 from tests.smoke_utils import state_directory_setting
 from wgsextract_cli import api
@@ -27,7 +27,6 @@ from wgsextract_cli.commands.vcf.matching import normalized_clinvar_resource
 from wgsextract_cli.core import personal_report, variant_table
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError, run_command
-from wgsextract_cli.main import main
 
 pytestmark = needs_htslib
 SEQ = "ACAAAAAAGTCCGTACGTACGTACGTACGTACGT"
@@ -103,17 +102,6 @@ def report(folder: Path) -> dict:
     genes = folder / "genes.tsv"
     genes.write_text("gene\tinheritance\tdisease\nMUTYH\tAR\tMAP\n", encoding="utf-8")
     return personal_report.build_report(folder, gene_list=str(genes))
-
-
-def _run_cli_in_process(args: list[str]) -> tuple[int, str, str]:
-    stdout, stderr = io.StringIO(), io.StringIO()
-    code = 0
-    with redirect_stdout(stdout), redirect_stderr(stderr):
-        try:
-            main(args)
-        except SystemExit as exc:
-            code = int(exc.code or 0)
-    return code, stdout.getvalue(), stderr.getvalue()
 
 
 @pytest.fixture(scope="module")
@@ -547,11 +535,11 @@ def test_1900_clinvar_and_report_keep_the_selected_participants_mnv(
         str(sample), "--sample", "CHILD", "--ref", str(ref),
         "--outdir", str(complete), "--threads", "1",
     ]  # fmt: skip
-    code, stdout, stderr = _run_cli_in_process(args)
+    code, stdout, stderr = run_cli_in_process(args)
     assert code == 0, stdout + stderr
     (discovery,) = complete.glob("significant_*.vcf.gz")
     assert [row[3:5] for row in records(discovery)] == [["CC", "AA"]]
-    code, stdout, stderr = _run_cli_in_process(args)
+    code, stdout, stderr = run_cli_in_process(args)
     assert code == 0, stdout + stderr
     manifest = json.loads(
         (complete / "manifests" / "analyze.manifest.json").read_text(encoding="utf-8")

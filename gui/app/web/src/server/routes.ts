@@ -52,8 +52,8 @@ const networkChoiceRoutes = new Set([
     "/api/gene/prerequisites/install/stream", "/api/prerequisites/install/stream",
     "/api/run/stream", "/api/datasource", "/api/precheck",
 ]);
-const externalNetworkRoutes = new Set(["/api/viewer/remote/open", "/api/gene/iobio/open", "/api/certification/open", "/api/docs/open",
-    "/api/next/docs/link", "/api/next/problem-report/open"]);
+const externalNetworkRoutes = new Set(["/api/viewer/remote/open", "/api/gene/iobio/open", "/api/certification/open",
+    "/api/next/problem-report/open"]);
 const nativeRoutes = new Set([
     "/api/open-bundle-workspace", "/api/path/pick", "/api/result/open",
     "/api/config/save", "/api/next/settings/allowed-roots", "/api/workspace-location/move",

@@ -293,9 +293,9 @@ async function setupServer(t, {
         handler,
         remoteAccessStore,
         sseClients,
-        pushJobEvent(seq, message) {
+        pushJobEvent(seq, stage) {
             for (const client of sseClients) {
-                client.write(`event: progress\nid: ${seq}\ndata: ${JSON.stringify({ message })}\n\n`);
+                client.write(`event: progress\nid: ${seq}\ndata: ${JSON.stringify({ stage })}\n\n`);
             }
         },
         advanceMs(ms) { nowMs += ms; },
@@ -3982,6 +3982,425 @@ test("#2647: POST /api/remote-access/logout on the desktop port revokes the remo
     );
     const desktopStatusB = await env.desktop("/api/remote-access/status", { method: "GET" });
     assert.deepEqual(desktopStatusB.json().sessions, []);
+});
+
+test("#2646: remote GET /api/next/jobs, /api/next/jobs/:id, and /events project allowlisted fields with generic messages and reject unexpected content types", async (t) => {
+    const tempRoot = await mkdtemp(path.join(tmpdir(), "wgse-remote-job-redact-"));
+    for (const [key, value] of Object.entries(dataEnvironment(tempRoot))) {
+        const original = process.env[key];
+        process.env[key] = value;
+        t.after(() => {
+            if (original === undefined) delete process.env[key];
+            else process.env[key] = original;
+        });
+    }
+    t.after(() => rm(tempRoot, { force: true, recursive: true }));
+
+    const singleSlashPath = "/sample.bam";
+    const spacedPath = "/Genome Data/cohort/sample.bam";
+    const posixPath = "/srv/private-genomes/cohort/sample.bam";
+    const linuxPath = "/opt/secret-workspace/ref/hs38.fa";
+    const winPath = "D:\\Genomics Data\\cohort\\sample.vcf.gz";
+    const uncPath = "\\\\server\\genomics\\restricted\\cohort.cram";
+    const manifestPath = "/srv/private-genomes/cohort/sample.manifest.json";
+    const indexPath = "/srv/private-genomes/cohort/sample.vcf.gz.tbi";
+    const refLibraryPath = "/srv/wgsextract/reference/genomes";
+    const forbiddenSubstrings = [
+        singleSlashPath,
+        "/Genome Data",
+        "Genome Data",
+        "/srv/private-genomes",
+        "private-genomes",
+        "/opt/secret-workspace",
+        "secret-workspace",
+        "D:\\Genomics Data",
+        "\\\\server\\genomics",
+        refLibraryPath,
+        manifestPath,
+        indexPath,
+    ];
+
+    const cliToken = "fake-cli-token-2646";
+    const leakyJobList = {
+        jobs: [
+            {
+                id: "leak1",
+                op: "call/small",
+                kind: "job",
+                status: "failed",
+                created: "2026-12-06T00:00:00Z",
+                supports_step_resume: true,
+                output_count: 1,
+                warning_count: 1,
+                reference_download: { code: "hs38", library: refLibraryPath },
+                inputs: { paths: [posixPath, singleSlashPath, spacedPath], sample_selected: false },
+                analysis_key: `key:${posixPath}`,
+                origin: { surface: "tools", people: ["Alice"] },
+                progress: {
+                    stage: "calling",
+                    fraction: 0.5,
+                    message: `Cannot open ${singleSlashPath} or ${spacedPath} and '${winPath}'`,
+                },
+                error: {
+                    kind: "failure",
+                    code: "input_unreadable",
+                    message: `Cannot open ${singleSlashPath} or ${spacedPath} (${uncPath})`,
+                    repair_op: "reads/index",
+                    repair: { op: "reads/index", path: posixPath, params: { input: posixPath } },
+                },
+                failure: { reason: "input_unreadable", tools: ["samtools", `/usr/bin/samtools`] },
+            },
+        ],
+    };
+    const leakyJobDetail = {
+        id: "leak1",
+        op: "call/small",
+        kind: "job",
+        status: "failed",
+        created: "2026-12-06T00:00:00Z",
+        finished: "2026-12-06T00:05:00Z",
+        exit_code: 1,
+        params: { input: spacedPath, ref: linuxPath },
+        inputs: { paths: [posixPath, singleSlashPath], sample_selected: false },
+        invocation: { argv: ["wgsextract", "call", "small", spacedPath], shell: "posix", command: `wgsextract ${spacedPath}` },
+        origin: { surface: "tools", people: ["Alice"], position: 1, total: 1 },
+        progress: {
+            stage: "calling",
+            fraction: 0.75,
+            message: `Cannot open ${singleSlashPath} while aligning ${spacedPath}`,
+        },
+        error: {
+            kind: "failure",
+            code: "input_unreadable",
+            message: `Cannot open ${singleSlashPath} or ${spacedPath} with '${winPath}'`,
+            repair_op: "reads/index",
+            repair: { op: "reads/index", path: posixPath, params: { input: posixPath } },
+        },
+        failure: { reason: "input_unreadable", tools: ["bcftools"] },
+        result: {
+            schema: "wgsextract.result/1",
+            command: "call small",
+            status: "failed",
+            exit_code: 1,
+            manifest: manifestPath,
+            provenance: { reference: { path: linuxPath } },
+            run: { id: "r1", working_dir: "/srv/private-genomes" },
+            inputs: [
+                { path: posixPath, canonical_path: posixPath, index: `${posixPath}.bai`, role: "input", kind: "bam" },
+            ],
+            outputs: [
+                {
+                    path: winPath,
+                    canonical_path: posixPath,
+                    index: indexPath,
+                    role: "variants",
+                    kind: "vcf",
+                    exists: true,
+                    size_bytes: 1234,
+                    label: `Cannot open ${singleSlashPath} exported from ${spacedPath}`,
+                    metrics: { format: "vcf.gz", source_path: posixPath, variants: 42 },
+                    artifact: {
+                        origin: "this_run",
+                        retained: true,
+                        index: { path: indexPath, state: "ready" },
+                        sources: [{ path: posixPath, role: "input" }],
+                        called_from: [{ path: uncPath, role: "reads" }],
+                    },
+                },
+            ],
+            resources: [
+                { role: "reference", path: linuxPath, canonical_path: linuxPath },
+            ],
+            metrics: {
+                haplogroup: "R-M269",
+                autosomal_called: 650000,
+                reference_path: linuxPath,
+                note: `Cannot open ${singleSlashPath} against ${spacedPath}`,
+                [spacedPath]: 1,
+            },
+            warnings: [
+                {
+                    code: "missing_index",
+                    kind: "warning",
+                    message: `Cannot open ${singleSlashPath}; skipped ${spacedPath} and ${uncPath}`,
+                    path: posixPath,
+                    repair: { op: "reads/index", path: posixPath, params: {} },
+                },
+            ],
+            error: {
+                kind: "failure",
+                code: "input_unreadable",
+                message: `Cannot open ${singleSlashPath} (${spacedPath})`,
+                repair: { op: "reads/index", path: posixPath, params: {} },
+            },
+            details: {
+                tree: { name: "YFull", version: "12.01" },
+                predictions: [{ Hg: "R-M269", Valid_markers: 42, raw_path: spacedPath }],
+                [spacedPath]: "ok",
+                [singleSlashPath]: { count: 1 },
+                output_dir: "/srv/private-genomes",
+                source: posixPath,
+                note: `Cannot open ${singleSlashPath} derived from ${spacedPath}`,
+                verification: { source_path: posixPath },
+            },
+        },
+    };
+
+    const upstream = createServer((req, res) => {
+        if (req.headers.authorization !== `Bearer ${cliToken}`) {
+            res.writeHead(401).end();
+            return;
+        }
+        if (req.url?.startsWith("/v1/jobs/leak1/events")) {
+            res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
+            res.end(
+                `: upstream comment leaking ${spacedPath}\n`
+                + `event: progress\nid: 1\ndata: ${JSON.stringify({
+                    seq: 1,
+                    type: "progress",
+                    time: "2026-12-06T00:01:00Z",
+                    stage: "calling",
+                    fraction: 0.4,
+                    message: `Cannot open ${singleSlashPath} and ${spacedPath} and ${uncPath}`,
+                })}\n\n`,
+            );
+            return;
+        }
+        if (req.url?.startsWith("/v1/jobs/unexpected-ct")) {
+            res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+            res.end(`Cannot open ${singleSlashPath} at ${spacedPath}`);
+            return;
+        }
+        res.setHeader("content-type", "application/json");
+        if (req.url?.startsWith("/v1/jobs?detail=1")) {
+            res.end(JSON.stringify(leakyJobList));
+            return;
+        }
+        if (req.url?.startsWith("/v1/jobs/leak1")) {
+            res.end(JSON.stringify(leakyJobDetail));
+            return;
+        }
+        res.writeHead(404).end(JSON.stringify({
+            error: {
+                code: "unknown_job",
+                message: `Cannot open ${singleSlashPath} or ${spacedPath}`,
+            },
+        }));
+    }).listen(0, "127.0.0.1");
+    await once(upstream, "listening");
+    t.after(() => {
+        upstream.closeAllConnections();
+        return new Promise((resolve) => upstream.close(resolve));
+    });
+
+    const upstreamAddress = {
+        url: `http://127.0.0.1:${upstream.address().port}/v1`,
+        token: cliToken,
+        concurrentJobEvents: true,
+    };
+    const remoteAccessStore = new RemoteAccessStore({
+        storePath: () => path.join(tempRoot, "remote-sessions.json"),
+    });
+    const manifest = wgsManifest();
+    const context = {
+        addDevReloadClient() {},
+        apiToken,
+        appVersion: "1.2.3",
+        bundleRoot: tempRoot,
+        defaultLocale: "en",
+        distRoot: tempRoot,
+        dynamicActions: new Map(),
+        enableDevReload: false,
+        hostnames: ["phone.test"],
+        jobServer: { activeAddress: () => upstreamAddress, address: async () => upstreamAddress },
+        localizedBundleLoader: { async load() { return { manifest, labels: {} }; } },
+        async loadBundle() { return {}; },
+        async moveWorkspace() {},
+        manifest,
+        maxBodyBytes: 1_048_576,
+        remoteAccessStore,
+        repoRoot: path.resolve(".."),
+        userConfigPath: path.join(tempRoot, "config.toml"),
+    };
+    const server = createServer(createRequestHandler(context)).listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(() => {
+        server.closeAllConnections();
+        return new Promise((resolve) => server.close(resolve));
+    });
+    const baseURL = `http://127.0.0.1:${server.address().port}`;
+    const remoteHost = `phone.test:${server.address().port}`;
+
+    await rawRequest(baseURL, "/api/remote-access/config", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-gfc-token": apiToken },
+        body: { action: "enable", password: "redaction-password-1" },
+    });
+    const login = await rawRequest(baseURL, "/api/remote-access/login", {
+        method: "POST",
+        headers: { host: remoteHost, origin: `http://${remoteHost}`, "content-type": "application/json" },
+        body: { password: "redaction-password-1" },
+    });
+    assert.equal(login.status, 200);
+    const cookie = cookiePair(login.headers["set-cookie"]);
+
+    // 1. Remote GET /api/next/jobs (list): zero host path strings anywhere in serialized JSON.
+    const remoteList = await rawRequest(baseURL, "/api/next/jobs", {
+        headers: { host: remoteHost, cookie },
+    });
+    assert.equal(remoteList.status, 200);
+    for (const secret of forbiddenSubstrings) {
+        assert.ok(!remoteList.text.includes(secret), `Remote /api/next/jobs leaked ${secret}: ${remoteList.text}`);
+    }
+    const listItem = remoteList.json().jobs[0];
+    assert.equal(listItem.id, "leak1");
+    assert.deepEqual(listItem.reference_download, { code: "hs38" });
+    assert.equal(listItem.inputs, undefined);
+    assert.equal(listItem.analysis_key, undefined);
+    assert.equal(listItem.progress.message, undefined);
+    assert.equal(listItem.progress.stage, "calling");
+    assert.equal(listItem.error.code, "input_unreadable");
+    assert.equal(listItem.error.message, "Job details are only available on this computer.");
+    assert.equal(listItem.error.repair, undefined);
+    assert.deepEqual(listItem.failure.tools, ["samtools"]);
+    assert.equal(listItem.origin.people, undefined);
+
+    // 2. Remote GET /api/next/jobs/:id (detail): zero host path strings anywhere, including detail keys.
+    const remoteDetail = await rawRequest(baseURL, "/api/next/jobs/leak1", {
+        headers: { host: remoteHost, cookie },
+    });
+    assert.equal(remoteDetail.status, 200);
+    for (const secret of forbiddenSubstrings) {
+        assert.ok(!remoteDetail.text.includes(secret), `Remote /api/next/jobs/:id leaked ${secret}: ${remoteDetail.text}`);
+    }
+    const detail = remoteDetail.json();
+    assert.equal(detail.id, "leak1");
+    assert.equal(detail.params, undefined);
+    assert.equal(detail.inputs, undefined);
+    assert.equal(detail.invocation, undefined);
+    assert.equal(detail.progress.message, undefined);
+    assert.equal(detail.error.message, "Job details are only available on this computer.");
+    assert.equal(detail.result.inputs, undefined);
+    assert.equal(detail.result.resources, undefined);
+    assert.equal(detail.result.manifest, undefined);
+    assert.equal(detail.result.provenance, undefined);
+    assert.equal(detail.result.outputs.length, 1);
+    assert.equal(detail.result.outputs[0].path, "sample.vcf.gz");
+    assert.equal(detail.result.outputs[0].label, undefined);
+    assert.equal(detail.result.outputs[0].canonical_path, undefined);
+    assert.equal(detail.result.outputs[0].index, undefined);
+    assert.equal(detail.result.outputs[0].artifact, undefined);
+    assert.equal(detail.result.outputs[0].metrics.format, "vcf.gz");
+    assert.equal(detail.result.outputs[0].metrics.source_path, undefined);
+    assert.equal(detail.result.metrics.haplogroup, "R-M269");
+    assert.equal(detail.result.metrics.autosomal_called, 650000);
+    assert.equal(detail.result.metrics.reference_path, undefined);
+    assert.equal(detail.result.metrics.note, undefined);
+    assert.deepEqual(detail.result.details.tree, { name: "YFull", version: "12.01" });
+    assert.deepEqual(detail.result.details.predictions, [{ Hg: "R-M269", Valid_markers: 42 }]);
+    assert.equal(detail.result.details[spacedPath], undefined);
+    assert.equal(detail.result.details[singleSlashPath], undefined);
+    assert.equal(detail.result.details.output_dir, undefined);
+    assert.equal(detail.result.details.verification, undefined);
+    assert.equal(detail.result.warnings[0].code, "missing_index");
+    assert.equal(detail.result.warnings[0].message, "Warning details are only available on this computer.");
+    assert.equal(detail.result.warnings[0].path, undefined);
+
+    // 3. Remote GET /api/next/jobs/:id/events (SSE): omits freeform message and SSE comments.
+    const remoteEvents = await rawRequest(baseURL, "/api/next/jobs/leak1/events", {
+        headers: { host: remoteHost, cookie },
+    });
+    assert.equal(remoteEvents.status, 200);
+    for (const secret of forbiddenSubstrings) {
+        assert.ok(!remoteEvents.text.includes(secret), `Remote /events leaked ${secret}: ${remoteEvents.text}`);
+    }
+    assert.match(remoteEvents.text, /"stage":"calling"/);
+    assert.ok(!remoteEvents.text.includes('"message"'), `Remote /events must omit freeform progress.message: ${remoteEvents.text}`);
+
+    // 4. Remote non-2xx JSON error response uses generic message and discloses zero paths.
+    const remoteMissing = await rawRequest(baseURL, "/api/next/jobs/missing1", {
+        headers: { host: remoteHost, cookie },
+    });
+    assert.equal(remoteMissing.status, 404);
+    for (const secret of forbiddenSubstrings) {
+        assert.ok(!remoteMissing.text.includes(secret), `Remote 404 leaked ${secret}: ${remoteMissing.text}`);
+    }
+    assert.deepEqual(remoteMissing.json(), {
+        error: { code: "unknown_job", message: "Request failed." },
+    });
+
+    // 5. Remote unexpected upstream content type (text/plain) is rejected with 502 JSON error.
+    const unexpectedCt = await rawRequest(baseURL, "/api/next/jobs/unexpected-ct", {
+        headers: { host: remoteHost, cookie },
+    });
+    assert.equal(unexpectedCt.status, 502);
+    for (const secret of forbiddenSubstrings) {
+        assert.ok(!unexpectedCt.text.includes(secret), `Remote unexpected content-type leaked ${secret}: ${unexpectedCt.text}`);
+    }
+    assert.equal(unexpectedCt.json().error.code, "unexpected_upstream_content_type");
+
+    // 6. Local desktop request still receives the unmodified local job payload.
+    const desktopDetail = await rawRequest(baseURL, "/api/next/jobs/leak1", {
+        headers: { "x-gfc-token": apiToken },
+    });
+    assert.equal(desktopDetail.status, 200);
+    assert.equal(desktopDetail.json().result.outputs[0].canonical_path, posixPath);
+});
+
+test("#2646: remote SSE forwarding applies backpressure via pipeline Transform on slow readers", async (t) => {
+    const env = await setupServer(t);
+    await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "sse-backpressure-pw" } });
+    const login = await env.remote("/api/remote-access/login", {
+        method: "POST",
+        body: { password: "sse-backpressure-pw" },
+    });
+    assert.equal(login.status, 200);
+    const cookie = cookiePair(login.headers["set-cookie"]);
+
+    const response = await new Promise((resolve, reject) => {
+        const req = httpRequest(env.baseURL, {
+            path: "/api/next/jobs/qc1/events",
+            method: "GET",
+            headers: { host: env.remoteHost, cookie },
+        }, resolve);
+        req.on("error", reject);
+        req.end();
+    });
+    assert.equal(response.statusCode, 200);
+    // Pause client consumption to exercise real backpressure across pipeline(source, sanitize, response).
+    response.pause();
+    assert.equal(env.sseClients.size, 1);
+    const [upstreamClient] = [...env.sseClients];
+    let backpressureObserved = false;
+    let sent = 1;
+    const filler = "x".repeat(4096);
+    const producer = (async () => {
+        for (let i = 2; i <= 500; i++) {
+            sent = i;
+            const ok = upstreamClient.write(
+                `event: progress\nid: ${i}\ndata: ${JSON.stringify({
+                    seq: i,
+                    stage: `step-${i}`,
+                    message: `Cannot open /sample.bam at /Genome Data/cohort/${i}.bam ${filler}`,
+                })}\n\n`,
+            );
+            if (!ok) {
+                backpressureObserved = true;
+                break;
+            }
+        }
+        upstreamClient.end();
+    })();
+    await producer;
+    const received = [];
+    response.on("data", (chunk) => received.push(chunk.toString("utf8")));
+    response.resume();
+    await once(response, "end");
+    const combined = received.join("");
+    assert.equal(backpressureObserved, true, "expected paused remote reader to propagate backpressure upstream");
+    assert.ok(combined.includes(`"stage":"step-${sent}"`));
+    assert.ok(!combined.includes("/sample.bam"));
+    assert.ok(!combined.includes("/Genome Data"));
 });
 
 test("#2663: remote listener skips ports already bound on 127.0.0.1 even when wildcard :: bind succeeds", async (t) => {

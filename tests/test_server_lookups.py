@@ -79,15 +79,16 @@ def test_1711_unexpected_lookup_errors_do_not_expose_exception_text(
     monkeypatch,
 ):
     path = work / "sample.manifest.json"
+    path.write_text("{}", encoding="utf-8")
     secret = "private operating system detail"
-    realpath = os.path.realpath
+    real_open = queries.open_viewer_file
 
-    def failing_realpath(value, *args, **kwargs):
+    def failing_open(value, *args, **kwargs):
         if os.fspath(value) == str(path):
             raise RuntimeError(secret)
-        return realpath(value, *args, **kwargs)
+        return real_open(value, *args, **kwargs)
 
-    monkeypatch.setattr(os.path, "realpath", failing_realpath)
+    monkeypatch.setattr(queries, "open_viewer_file", failing_open)
     status, body = client.request(
         "GET", "/manifest?" + urllib.parse.urlencode({"path": str(path)})
     )
@@ -713,6 +714,7 @@ def test_2645_queries_refuse_online_only_files_without_reading(
             return real_open(path_arg, flags, *args, **kwargs)
 
         monkeypatch.setattr(os, "open", deadlk_open)
+        monkeypatch.setattr(os, "supports_dir_fd", {*os.supports_dir_fd, deadlk_open})
         with _serve(tmp_path, [work]) as http:
             query = urllib.parse.urlencode({"path": str(manifest)})
             status, body = http.request("GET", f"/manifest?{query}")
