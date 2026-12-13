@@ -156,6 +156,7 @@ class JobManager:
         network: str | None = None,
         allow_large_download: bool = False,
         ephemeral: bool = False,
+        read_only: bool = False,
         remove_discovery: Callable[[], None] | None = None,
         owner_lock_timeout: float = 0.0,
     ) -> None:
@@ -171,6 +172,7 @@ class JobManager:
         self.max_downloads = max(1, max_downloads)
         self.debug = debug
         self.card = card  # each job's result card; None: as config.toml says
+        self.read_only = read_only
         self.network = network
         self.allow_large_download = allow_large_download
         self.worker_command = worker_command or [
@@ -326,6 +328,7 @@ class JobManager:
         origin: JobOrigin | None = None,
         allow_online_only: bool = False,
         online_only_digest: str | None = None,
+        read_only: bool = False,
     ) -> JobSnapshot:
         submission = self.prepare_submission(
             op,
@@ -349,6 +352,7 @@ class JobManager:
                 allow_online_only=allow_online_only,
                 online_only_digest=online_only_digest,
             ),
+            read_only=read_only,
         )
 
     def submit_prepared(
@@ -364,6 +368,7 @@ class JobManager:
         origin: JobOrigin | None = None,
         approved_online_only: frozenset[str] = frozenset(),
         reserved: bool = False,
+        read_only: bool = False,
     ) -> JobSnapshot:
         """Queue ``submission`` if ``approved_online_only``, the keys
         ``require_online_only_approval`` returned for this request, covers it."""
@@ -386,6 +391,7 @@ class JobManager:
                 approved_online_only=submission.online_only,
                 pinned_outputs=submission.pinned_outputs,
                 reserved=reserved,
+                read_only=read_only,
             )
 
     def _effective_allowed(self) -> list[str] | None:
@@ -448,6 +454,7 @@ class JobManager:
         approved_online_only: tuple[Path, ...] = (),
         pinned_outputs: tuple[tuple[str, str], ...] = (),
         reserved: bool = False,
+        read_only: bool = False,
     ) -> JobSnapshot:
         if job_id is not None and not reserved:
             self.check_job_id(job_id)
@@ -466,6 +473,7 @@ class JobManager:
             batch_member=batch is not None,
             origin=origin,
             pinned_outputs=pinned_outputs,
+            read_only=self.read_only or read_only,
         )
         folders = job_paths.write_folders(op, job.params, self.default_outdir)
         with self._lock:

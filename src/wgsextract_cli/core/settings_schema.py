@@ -9,6 +9,7 @@ config.toml values are checked.
 
 from __future__ import annotations
 
+import json
 import math
 import os
 from collections.abc import Callable, Iterator, Mapping
@@ -851,3 +852,180 @@ def check_values(
                 continue
             raise InvalidSetting(key, setting_field, str(error)) from None
         yield key, name, checked
+
+
+def _format_toml_value(value: object) -> str:
+    """Format a scalar setting value as a TOML literal."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int | float):
+        return repr(value)
+    if isinstance(value, str):
+        if "\\" in value and "'" not in value:
+            return f"'{value}'"
+        return json.dumps(value)
+    raise TypeError(f"Unsupported TOML template value: {value!r}")
+
+
+_DEFAULT_CONFIG_SECTIONS: Final[
+    tuple[tuple[str, str | None, tuple[tuple[str, object], ...]], ...]
+] = (
+    (
+        "Path Configuration",
+        None,
+        (
+            ("input_path", "~/my_genome.bam"),
+            ("output_directory", "~/wgs-extract/output"),
+            ("reference_fasta", "~/my_genome.fa"),
+            ("reference_library", "~/wgse_reference"),
+            ("reference_genome_library", "~/wgs-extract/genomes"),
+            ("mygenomes_library", "~/wgs-extract/mygenomes"),
+        ),
+    ),
+    (
+        "Analysis Settings",
+        None,
+        (
+            ("cpu_threads", None),
+            ("memory_limit", "2G"),
+            ("keep_awake", None),
+        ),
+    ),
+    (
+        "External Tools",
+        None,
+        (
+            ("haplogrep_executable", "/path/to/haplogrep3"),
+            ("haplocheck_executable", "/path/to/haplocheck"),
+            ("haplogrep_tree", "phylotree-fu-rcrs"),
+            ("jar_directory", "/path/to/jars"),
+            ("native_aligners", "auto"),
+            ("wgse_bwa_path", r"C:\tools\wgse-bwa.exe"),
+            ("prefer_native_gpu", False),
+            ("dense_suffix_array", None),
+            ("mimalloc", "auto"),
+        ),
+    ),
+    (
+        "Y haplogroup trees (lineage y)",
+        None,
+        (("y_tree", "yfull"),),
+    ),
+    (
+        "Variant Processing",
+        None,
+        (
+            ("vep_cache_directory", "~/vep_cache"),
+            ("default_input_vcf", "/path/to/sample.vcf.gz"),
+            ("mother_vcf_path", "/path/to/mother.vcf.gz"),
+            ("father_vcf_path", "/path/to/father.vcf.gz"),
+        ),
+    ),
+    (
+        "Genotype QC warnings (see docs/genotype-qc.md)",
+        None,
+        (
+            ("qc_min_diploid_depth", None),
+            ("qc_min_haploid_depth", None),
+            ("qc_min_autosomal_homozygosity", None),
+            ("qc_max_autosomal_homozygosity", None),
+            ("qc_max_no_call_rate", None),
+            ("qc_max_contamination", None),
+        ),
+    ),
+    (
+        "Confidence labels on rare/clinical variants (docs/variant-confidence.md)",
+        None,
+        (
+            ("confidence_min_depth", None),
+            ("confidence_high_depth", None),
+            ("confidence_min_gq", None),
+            ("confidence_high_gq", None),
+        ),
+    ),
+    (
+        "Personal report (docs/personal-report.md)",
+        None,
+        (("report_gene_list", "acmg-sf-3.3"),),
+    ),
+    (
+        "Research-only polygenic scoring (docs/pgs.md)",
+        None,
+        (
+            ("pgs_min_match", None),
+            ("pgs_keep_ambiguous", None),
+            ("pgs_scoring_file", "/path/to/my_score.txt.gz"),
+        ),
+    ),
+    (
+        "Persistent Run Logs",
+        None,
+        (("log_dir", "~/wgse_logs"),),
+    ),
+    (
+        "Verified SSD working copies (keep tables last in this file)",
+        "storage",
+        (
+            ("working_copies", None),
+            ("working_copy_dir", "~/wgse-temp"),
+            ("working_copy_max_size", None),
+            ("working_copy_idle_hours", None),
+        ),
+    ),
+    (
+        "Developer and test settings (keep tables last in this file)",
+        DEV_TABLE,
+        (
+            ("real_genome_test_path", "~/genomes/sample"),
+            ("real_genome_tests_enabled", None),
+            ("download_cache", None),
+        ),
+    ),
+)
+
+_TABLE_SCHEMAS: Final[Mapping[str | None, Mapping[str, SettingField]]] = (
+    MappingProxyType(
+        {
+            None: SETTINGS,
+            "storage": STORAGE_SETTINGS,
+            DEV_TABLE: DEV_SETTINGS,
+        }
+    )
+)
+
+
+def default_config_template() -> str:
+    """Generate the commented starter config.toml from the canonical schema."""
+    lines = ["# WGS Extract Configuration"]
+    for heading, table, entries in _DEFAULT_CONFIG_SECTIONS:
+        schema = _TABLE_SCHEMAS[table]
+        lines.append("")
+        lines.append(f"# --- {heading} ---")
+        if table is not None:
+            lines.append(f"# [{table}]")
+        for key, example in entries:
+            item = schema[key]
+            value = item.default if example is None else example
+            if value is None:
+                raise ValueError(f"Setting {key!r} needs an example value")
+            item.check(value)
+            lines.append(f"# {item.info.help}")
+            lines.append(f"# {item.name} = {_format_toml_value(value)}")
+    # Keep [y_trees.<id>] last so uncommenting top-level settings never falls
+    # inside a TOML table.
+    y_trees = SETTINGS["y_trees"]
+    lines.extend(
+        [
+            "",
+            "# --- Your own Y haplogroup trees (keep tables last in this file) ---",
+            f"# {y_trees.info.help}",
+            "# [y_trees.mytree]",
+            '# version = "2026-01"',
+            '# license = "CC-BY-4.0"',
+            '# tree = "trees/mytree.json"',
+            '# positions.hg38 = "trees/mytree_hg38.txt"',
+            '# qc = "none"  # or yfull, ftdna, isogg backbone checks',
+            "",
+        ]
+    )
+    return "\n".join(lines)

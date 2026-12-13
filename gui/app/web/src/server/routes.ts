@@ -207,6 +207,9 @@ export function createRequestHandler(context: RequestHandlerContext) {
                 return;
             }
             const status = error instanceof HttpError ? error.status : 500;
+            if (!request.complete) {
+                response.setHeader("connection", "close");
+            }
             if (jobServerRequest) {
                 const code = error instanceof HttpError ? error.code : undefined;
                 json(response, { error: { code: code ?? "bridge_request_failed",

@@ -7,6 +7,7 @@ import os
 import shutil
 import stat
 import sys
+import time
 import zlib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -67,6 +68,9 @@ MAX_DEPTH = 8
 MAX_ENTRIES = 20_000
 MAX_FILES = 2_000
 MAX_WORKSPACE_BYTES = 1 << 20
+_RACY_MTIME_NS = 50_000_000 if os.name == "nt" else 10_000_000
+_MAX_WATCHED_NON_GENOME = 256
+_SNIFFED_SUFFIXES = (".txt", ".csv", ".tsv", ".txt.gz", ".csv.gz", ".tsv.gz")
 _SUFFIXES: tuple[tuple[FileKind, tuple[str, ...]], ...] = (
     ("BAM", (".bam",)),
     ("CRAM", (".cram",)),
@@ -182,9 +186,9 @@ def _file_info(path: Path, entry_info: os.stat_result) -> os.stat_result | None:
     return info
 
 
-def _workspace(
+def _workspace_with_stat(
     folder: Path, guard: PathGuard, *, read_facts: bool
-) -> tuple[SampleWorkspace, WorkspaceState] | None:
+) -> tuple[SampleWorkspace, WorkspaceState, os.stat_result] | None:
     workspace = SampleWorkspace(folder)
     if not guard.allows(workspace.path):
         return None
@@ -195,13 +199,20 @@ def _workspace(
     if _linked(info) or not stat.S_ISREG(info.st_mode):
         return None
     if is_cloud_offline(info):
-        return workspace, WorkspaceState({})
+        return workspace, WorkspaceState({}), info
     doc = (
         read_workspace(workspace.path, max_bytes=MAX_WORKSPACE_BYTES)
         if read_facts and info.st_size <= MAX_WORKSPACE_BYTES
         else WorkspaceState({})
     )
-    return workspace, doc
+    return workspace, doc, info
+
+
+def _workspace(
+    folder: Path, guard: PathGuard, *, read_facts: bool
+) -> tuple[SampleWorkspace, WorkspaceState] | None:
+    found = _workspace_with_stat(folder, guard, read_facts=read_facts)
+    return (found[0], found[1]) if found is not None else None
 
 
 def _add_facts(
@@ -252,6 +263,12 @@ class LibraryScan:
     workspaces: dict[str, tuple[SampleWorkspace, WorkspaceState]] = field(
         default_factory=dict
     )
+    watched_dirs: dict[Path, tuple[int, ...] | None] = field(default_factory=dict)
+    watched_files: dict[Path, tuple[int, ...]] = field(default_factory=dict)
+    racy_dir_names: dict[Path, frozenset[str]] = field(default_factory=dict)
+    racy_content_files: frozenset[Path] = field(default_factory=frozenset)
+    reference_roots_used: tuple[Path, ...] = ()
+    cacheable: bool = False
 
 
 _KIND_ORDER: dict[str, int] = {
@@ -274,6 +291,11 @@ def file_order(file: LibraryFile) -> tuple[int, str, str, str]:
         file["name"].casefold(),
         file["id"],
     )
+
+
+def stat_ctime_reliable() -> bool:
+    """Whether pathname ``lstat()`` exposes kernel change time (not creation time)."""
+    return os.name != "nt" and sys.platform != "win32"
 
 
 def file_stamp(info: os.stat_result) -> tuple[int, ...]:
@@ -365,8 +387,11 @@ def _classify_scanned_file(
     info: os.stat_result,
     *,
     online_only: bool,
-) -> tuple[FileKind | None, bool]:
-    """Classify a scanned regular file using a single pinned handle read when needed."""
+) -> tuple[FileKind | None, bool, bool, bool]:
+    """Classify a scanned regular file using a single pinned handle read when needed.
+
+    Returns ``(kind, online_only, header_checked, refused_online)``.
+    """
     cached_head: list[bytes] = []
 
     def read_pinned(_path: Path) -> bytes:
@@ -374,6 +399,7 @@ def _classify_scanned_file(
             cached_head.append(_read_head_pinned(parent_dir, root, target_parts, info))
         return cached_head[0]
 
+    header_checked = False
     try:
         kind = _kind(display_path, read_pinned, allow_read=not online_only)
         if (
@@ -381,16 +407,67 @@ def _classify_scanned_file(
             and kind == "RAW"
             and may_be_header_template(display_path)
             and 0 < info.st_size < HEADER_TEMPLATE_BYTES
-            and header_only(read_pinned(display_path))
         ):
-            return None, False
+            header_checked = True
+            if header_only(read_pinned(display_path)):
+                return None, False, True, False
     except OnlineOnlyError:
-        return _kind(display_path, allow_read=False), True
+        return _kind(display_path, allow_read=False), True, header_checked, True
     except OSError as error:
         if not dataless_read_refused(error):
             raise
-        return _kind(display_path, allow_read=False), True
-    return kind, online_only
+        return _kind(display_path, allow_read=False), True, header_checked, True
+    return kind, online_only, header_checked, False
+
+
+def dir_cache_stamp(info: os.stat_result) -> tuple[int, ...]:
+    return (
+        info.st_dev,
+        info.st_ino,
+        stat.S_IFMT(info.st_mode),
+        info.st_mtime_ns,
+        stat_identity_time_ns(info),
+        info.st_nlink,
+        int(_linked(info)),
+    )
+
+
+def file_cache_stamp(info: os.stat_result) -> tuple[int, ...]:
+    return (
+        info.st_dev,
+        info.st_ino,
+        stat.S_IFMT(info.st_mode),
+        info.st_size,
+        info.st_mtime_ns,
+        stat_identity_time_ns(info),
+        int(is_cloud_offline(info)),
+        int(_linked(info)),
+        int(getattr(info, "st_flags", 0)),
+        int(getattr(info, "st_file_attributes", 0)),
+    )
+
+
+WatchedFiles = dict[Path, tuple[int, ...] | None]
+
+
+def lstat_file_stamp(path: Path) -> tuple[int, ...] | None:
+    try:
+        return file_cache_stamp(path.lstat())
+    except OSError:
+        return None
+
+
+def watch_file(watched_files: WatchedFiles | None, path: Path) -> None:
+    """Capture ``path``'s current lstat stamp when first inspected."""
+    if watched_files is not None and path not in watched_files:
+        watched_files[path] = lstat_file_stamp(path)
+
+
+def _lstat_dir_stamp(path: Path) -> tuple[int, ...] | None:
+    try:
+        return dir_cache_stamp(path.lstat())
+    except OSError:
+        return None
 
 
 @without_dataless_materialization()
@@ -402,12 +479,20 @@ def scan_library(
     preview_exclude: Path | None = None,
 ) -> LibraryScan:
     entry_limit = 1_000 if preview else MAX_ENTRIES
+    track_cache = not preview and stat_ctime_reliable()
+    scan_start_ns = time.time_ns() if track_cache else 0
     people: dict[str, LibraryPerson] = {}
     unassigned: list[LibraryFile] = []
     stamps: dict[str, tuple[int, ...]] = {}
     locations: dict[str, Path] = {}
     person_folders: dict[str, tuple[Path, Path]] = {}
     workspaces: dict[str, tuple[SampleWorkspace, WorkspaceState]] = {}
+    watched_dirs: dict[Path, tuple[int, ...] | None] = {}
+    watched_files: dict[Path, tuple[int, ...]] = {}
+    racy_dir_names: dict[Path, frozenset[str]] = {}
+    racy_content_files: set[Path] = set()
+    watched_non_genome = 0
+    cacheable = track_cache
     seen: set[str] = set()
     seen_real_dirs: set[tuple[int, int]] = set()
     pending_real: list[
@@ -420,6 +505,10 @@ def scan_library(
     pending_linked: list[
         tuple[Path, int, tuple[SampleWorkspace, WorkspaceState] | None, Path]
     ] = []
+    if track_cache:
+        for root in guard.roots:
+            if not is_disallowed_root_path(str(root)):
+                watched_dirs.setdefault(root, _lstat_dir_stamp(root))
     entries = files = 0
     truncated = False
     references = reference_roots()
@@ -433,6 +522,8 @@ def scan_library(
             rel_parts = folder.relative_to(root).parts
         except ValueError:
             continue
+        dir_names: list[str] | None = None
+        dir_truncated = False
         try:
             with _open_scan_dir(root, rel_parts) as (
                 dir_handle,
@@ -440,6 +531,8 @@ def scan_library(
                 dir_id,
             ):
                 real_folder = root.joinpath(*resolved_parts)
+                if folder != real_folder:
+                    cacheable = False
                 if preview_exclude is not None and (
                     folder.is_relative_to(preview_exclude)
                     or real_folder.is_relative_to(preview_exclude)
@@ -460,6 +553,15 @@ def scan_library(
                     continue
                 seen.add(folder_id)
                 seen_real_dirs.add(dir_id)
+                folder_info: os.stat_result | None = None
+                if track_cache:
+                    try:
+                        folder_info = folder.lstat()
+                    except OSError:
+                        watched_dirs[folder] = None
+                        cacheable = False
+                    else:
+                        watched_dirs[folder] = dir_cache_stamp(folder_info)
                 if (
                     any(
                         folder.is_relative_to(ref) or real_folder.is_relative_to(ref)
@@ -469,8 +571,24 @@ def scan_library(
                     or reference_folder(real_folder)
                 ):
                     continue
+                local_workspace = _workspace_with_stat(
+                    folder, guard, read_facts=not preview
+                )
+                if track_cache and local_workspace is not None:
+                    ws_obj, ws_doc, ws_info = local_workspace
+                    watched_files[ws_obj.path] = file_cache_stamp(ws_info)
+                    if (
+                        ws_doc.exists
+                        and not ws_doc.writable
+                        and (ws_doc.problem or "").startswith("unreadable:")
+                    ):
+                        cacheable = False
+                    if scan_start_ns - ws_info.st_mtime_ns < _RACY_MTIME_NS:
+                        racy_content_files.add(ws_obj.path)
                 workspace = (
-                    _workspace(folder, guard, read_facts=not preview) or inherited
+                    (local_workspace[0], local_workspace[1])
+                    if local_workspace is not None
+                    else inherited
                 )
                 # A workspace can sit in a category folder (``Ken/cram/``); it still
                 # supplies facts, but the person is found from it like any folder.
@@ -490,12 +608,21 @@ def scan_library(
                 subfolder = (
                     folder.relative_to(owner).as_posix() if folder != owner else ""
                 )
+                folder_racy = (
+                    track_cache
+                    and folder_info is not None
+                    and scan_start_ns - folder_info.st_mtime_ns < _RACY_MTIME_NS
+                )
+                dir_names = [] if folder_racy else None
                 with os.scandir(dir_handle) as listing:
                     for entry in listing:
                         entries += 1
                         if entries > entry_limit or files >= MAX_FILES:
                             truncated = True
+                            dir_truncated = True
                             break
+                        if dir_names is not None:
+                            dir_names.append(entry.name)
                         if not _visible(entry.name) or entry.name == WORKSPACE_FILE:
                             continue
                         path = folder / entry.name
@@ -504,7 +631,11 @@ def scan_library(
                             continue
                         try:
                             entry_info = entry.stat(follow_symlinks=False)
+                            content_sniffed = False
+                            header_checked = False
                             if entry.is_symlink() or _linked(entry_info):
+                                if track_cache:
+                                    cacheable = False
                                 if not (
                                     supports_safe_dir_fd_links()
                                     and isinstance(dir_handle, int)
@@ -563,7 +694,18 @@ def scan_library(
                                     online_only = is_cloud_offline(
                                         entry_info
                                     ) or is_cloud_offline(info)
-                                    kind, online_only = _classify_scanned_file(
+                                    content_sniffed = (
+                                        not online_only
+                                        and entry.name.lower().endswith(
+                                            _SNIFFED_SUFFIXES
+                                        )
+                                    )
+                                    (
+                                        kind,
+                                        online_only,
+                                        header_checked,
+                                        refused_online,
+                                    ) = _classify_scanned_file(
                                         path,
                                         target_dir_fd,
                                         root,
@@ -571,6 +713,8 @@ def scan_library(
                                         info,
                                         online_only=online_only,
                                     )
+                                    if refused_online:
+                                        cacheable = False
                             else:
                                 if entry.is_dir(follow_symlinks=False):
                                     if depth < MAX_DEPTH:
@@ -597,7 +741,16 @@ def scan_library(
                                 online_only = is_cloud_offline(
                                     entry_info
                                 ) or is_cloud_offline(info)
-                                kind, online_only = _classify_scanned_file(
+                                content_sniffed = (
+                                    not online_only
+                                    and entry.name.lower().endswith(_SNIFFED_SUFFIXES)
+                                )
+                                (
+                                    kind,
+                                    online_only,
+                                    header_checked,
+                                    refused_online,
+                                ) = _classify_scanned_file(
                                     path,
                                     dir_handle,
                                     root,
@@ -605,7 +758,20 @@ def scan_library(
                                     info,
                                     online_only=online_only,
                                 )
+                                if refused_online:
+                                    cacheable = False
                             if kind is None:
+                                if track_cache and (content_sniffed or header_checked):
+                                    if watched_non_genome < _MAX_WATCHED_NON_GENOME:
+                                        watched_files[path] = file_cache_stamp(info)
+                                        watched_non_genome += 1
+                                        if (
+                                            scan_start_ns - info.st_mtime_ns
+                                            < _RACY_MTIME_NS
+                                        ):
+                                            racy_content_files.add(path)
+                                    else:
+                                        cacheable = False
                                 continue
                             if preview and (kind != "VCF" or online_only):
                                 continue
@@ -623,6 +789,7 @@ def scan_library(
                                 workspaces[file["id"]] = workspace
                         except OSError:
                             truncated |= preview
+                            cacheable = False
                             continue
                         if assign_owner:
                             if person_id not in people:
@@ -635,20 +802,41 @@ def scan_library(
                             unassigned.append(file)
                         stamps[file["id"]] = file_stamp(info)
                         locations[file["id"]] = path
+                        if track_cache:
+                            watched_files[path] = file_cache_stamp(info)
+                            if (content_sniffed or header_checked) and (
+                                scan_start_ns - info.st_mtime_ns < _RACY_MTIME_NS
+                            ):
+                                racy_content_files.add(path)
                         files += 1
         except (OSError, ValueError):
             truncated |= preview
+            cacheable = False
             continue
+        if dir_names is not None:
+            if dir_truncated:
+                cacheable = False
+            else:
+                racy_dir_names[folder] = frozenset(dir_names)
     for person in people.values():
         person["files"].sort(key=file_order)
+    scan_truncated = truncated or bool(pending_real) or bool(pending_linked)
+    if scan_truncated:
+        cacheable = False
     return LibraryScan(
         people=list(people.values()),
         unassigned=unassigned,
         stamps=stamps,
         locations=locations,
-        truncated=truncated or bool(pending_real) or bool(pending_linked),
+        truncated=scan_truncated,
         person_folders=person_folders,
         workspaces=workspaces,
+        watched_dirs=watched_dirs,
+        watched_files=watched_files,
+        racy_dir_names=racy_dir_names,
+        racy_content_files=frozenset(racy_content_files),
+        reference_roots_used=tuple(references) if track_cache else (),
+        cacheable=cacheable,
     )
 
 

@@ -75,12 +75,13 @@ async function forwardRemoteEvents(
     upstream: Response,
     response: ServerResponse,
     isSuppressed: () => boolean,
+    signal?: AbortSignal,
 ) {
     if (isSuppressed()) {
         await upstream.body?.cancel().catch(() => undefined);
         throw remoteAccessSuppressedError();
     }
-    if (response.destroyed) {
+    if (response.destroyed || signal?.aborted) {
         await upstream.body?.cancel().catch(() => undefined);
         return;
     }
@@ -128,7 +129,7 @@ async function forwardRemoteEvents(
     });
     const source = Readable.from(upstream.body);
     try {
-        await pipeline(source, sanitize, response);
+        await pipeline(source, sanitize, response, ...(signal ? [{ signal }] : []));
     } catch (error) {
         await upstream.body.cancel().catch(() => undefined);
         if (isSuppressed()) {
@@ -147,12 +148,13 @@ async function forwardResponse(
     suppressed = false,
     remoteMode?: RemoteSanitizeMode,
     isSuppressed?: () => boolean,
+    signal?: AbortSignal,
 ) {
     if (suppressed || isSuppressed?.()) {
         await upstream.body?.cancel().catch(() => undefined);
         throw remoteAccessSuppressedError();
     }
-    if (response.destroyed) {
+    if (response.destroyed || signal?.aborted) {
         await upstream.body?.cancel().catch(() => undefined);
         return;
     }
@@ -160,7 +162,7 @@ async function forwardResponse(
     const mediaType = ((rawContentType ?? "").split(";", 1)[0] ?? "").trim().toLowerCase();
     if (remoteMode) {
         if (remoteMode === "job-events" && upstream.ok && mediaType === "text/event-stream") {
-            await forwardRemoteEvents(upstream, response, isSuppressed ?? (() => suppressed));
+            await forwardRemoteEvents(upstream, response, isSuppressed ?? (() => suppressed), signal);
             return;
         }
         if (mediaType === "application/json") {
@@ -168,7 +170,7 @@ async function forwardResponse(
             if (isSuppressed?.() || suppressed) {
                 throw remoteAccessSuppressedError();
             }
-            if (response.destroyed) return;
+            if (response.destroyed || signal?.aborted) return;
             let sanitized: unknown;
             try {
                 const parsed: unknown = JSON.parse(text);
@@ -216,7 +218,14 @@ async function forwardResponse(
         ...(truncated !== null ? { "x-wgse-log-truncated": truncated } : {}),
         ...(attachment && upstream.ok ? { "content-disposition": `attachment; filename="${attachment}"` } : {}),
     });
-    if (upstream.body) await pipeline(Readable.from(upstream.body), response);
+    if (upstream.body) {
+        try {
+            await pipeline(Readable.from(upstream.body), response, ...(signal ? [{ signal }] : []));
+        } catch (error) {
+            await upstream.body.cancel().catch(() => undefined);
+            throw error;
+        }
+    }
     else response.end();
 }
 
@@ -306,6 +315,7 @@ export async function serveNextJobs(
                         isSuppressed(),
                         local ? undefined : "artifact",
                         isSuppressed,
+                        signal,
                     );
                 };
                 if (address.concurrentJobEvents) await serve();
@@ -331,7 +341,7 @@ export async function serveNextJobs(
             if (!address.concurrentJobEvents) {
                 // A server with one socket must finish each snapshot before Stop can use it.
                 await oneAtATime(jobServer, async () => forwardResponse(
-                    await send(), response, attachment, isSuppressed(), remoteMode, isSuppressed,
+                    await send(), response, attachment, isSuppressed(), remoteMode, isSuppressed, controller.signal,
                 ));
                 return undefined;
             }
@@ -339,7 +349,7 @@ export async function serveNextJobs(
         }, request);
         if (upstream) {
             await forwardResponse(
-                upstream.response, response, attachment, isSuppressed(), upstream.remoteMode, isSuppressed,
+                upstream.response, response, attachment, isSuppressed(), upstream.remoteMode, isSuppressed, controller.signal,
             );
         }
     } finally {

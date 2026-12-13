@@ -105,7 +105,7 @@ def require_conversion_source_unprotected(
         if canon_scope.allows(canon_catalog_root):
             checked = set(discovered.keys())
             scan_incomplete, scan_online_only = _scan_mygenomes_overlays(
-                canon_catalog_root, canon_scope, checked, discovered
+                canon_catalog_root, canon_scope, checked, discovered, set(), set()
             )
             incomplete = incomplete or scan_incomplete
             online_only = online_only or scan_online_only

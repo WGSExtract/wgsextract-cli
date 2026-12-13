@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createConnection, createServer as createNetServer, Server as NetServer, type Socket } from "node:net";
 import { errnoCode, errorMessage, HttpError } from "./errors.js";
 import {
     discoverMachineRemoteAddresses,
@@ -10,6 +11,8 @@ import { markRemoteListenerRequest } from "./request-guard.js";
 
 const AUTO_PORT_SEARCH_LIMIT = 32;
 const ADDRESS_REFRESH_TTL_MS = 10_000;
+const LOOPBACK_CONNECT_TIMEOUT_MS = 1_500;
+const LOOPBACK_VERIFY_TIMEOUT_MS = 250;
 
 export interface RemoteListenerStatus {
     listening: boolean;
@@ -70,6 +73,136 @@ function closeServer(server: Server): Promise<void> {
     });
 }
 
+function isWildcardBindHost(host: string): boolean {
+    return host === "::" || host === "0.0.0.0";
+}
+
+function loopbackHostsForWildcard(host: string): readonly ("127.0.0.1" | "::1")[] {
+    return host === "::" ? ["127.0.0.1", "::1"] : ["127.0.0.1"];
+}
+
+function isLoopbackAddress(address: string | undefined): boolean {
+    if (!address) return false;
+    const normalized = address.replace(/^::ffff:/i, "");
+    return normalized === "127.0.0.1" || normalized === "::1";
+}
+
+function isUnavailableAddressError(code: string | undefined): boolean {
+    return code === "EAFNOSUPPORT" || code === "EADDRNOTAVAIL" || code === "ENETUNREACH" || code === "EHOSTUNREACH";
+}
+
+function makeErrnoError(code: string, message: string): NodeJS.ErrnoException {
+    const error = new Error(message) as NodeJS.ErrnoException;
+    error.code = code;
+    return error;
+}
+
+async function assertLoopbackPortAvailable(probeHost: "127.0.0.1" | "::1", port: number): Promise<void> {
+    const probe = createNetServer();
+    try {
+        await new Promise<void>((resolve, reject) => {
+            const onError = (error: Error) => {
+                probe.off("listening", onListening);
+                reject(error);
+            };
+            const onListening = () => {
+                probe.off("error", onError);
+                resolve();
+            };
+            probe.once("error", onError);
+            probe.once("listening", onListening);
+            probe.listen({ host: probeHost, port });
+        });
+    } catch (error) {
+        if (isUnavailableAddressError(errnoCode(error))) {
+            return;
+        }
+        throw error;
+    } finally {
+        await new Promise<void>((resolve) => {
+            if (!probe.listening) {
+                resolve();
+                return;
+            }
+            probe.close(() => resolve());
+        });
+    }
+}
+
+function verifyLoopbackOwnership(
+    server: Server,
+    probeHost: "127.0.0.1" | "::1",
+    port: number,
+): Promise<"owned" | "shadowed" | "refused" | "unavailable"> {
+    return new Promise((resolve) => {
+        let settled = false;
+        let clientConnected = false;
+        let clientLocalPort: number | undefined;
+        const acceptedPorts = new Set<number>();
+        let client: Socket | undefined;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+
+        const finish = (outcome: "owned" | "shadowed" | "refused" | "unavailable") => {
+            if (settled) return;
+            settled = true;
+            if (timer) clearTimeout(timer);
+            server.off("connection", onConnection);
+            if (client) {
+                client.removeAllListeners();
+                client.on("error", () => undefined);
+                client.destroy();
+            }
+            resolve(outcome);
+        };
+
+        const checkMatch = () => {
+            if (clientLocalPort !== undefined && acceptedPorts.has(clientLocalPort)) {
+                finish("owned");
+            }
+        };
+
+        const onConnection = (socket: Socket) => {
+            if (socket.remotePort !== undefined && isLoopbackAddress(socket.remoteAddress)) {
+                acceptedPorts.add(socket.remotePort);
+                if (client?.localPort !== undefined) {
+                    clientLocalPort = client.localPort;
+                }
+                checkMatch();
+            }
+        };
+
+        server.on("connection", onConnection);
+        timer = setTimeout(() => finish("unavailable"), LOOPBACK_CONNECT_TIMEOUT_MS);
+        timer.unref?.();
+
+        client = createConnection({ host: probeHost, port });
+        client.once("connect", () => {
+            clientConnected = true;
+            clientLocalPort = client?.localPort;
+            checkMatch();
+            if (!settled) {
+                if (timer) clearTimeout(timer);
+                timer = setTimeout(() => finish("shadowed"), LOOPBACK_VERIFY_TIMEOUT_MS);
+                timer.unref?.();
+            }
+        });
+        client.once("data", () => {
+            finish("shadowed");
+        });
+        client.once("error", (error) => {
+            if (clientConnected) {
+                checkMatch();
+                return;
+            }
+            if (errnoCode(error) === "ECONNREFUSED") {
+                finish("refused");
+                return;
+            }
+            finish("unavailable");
+        });
+    });
+}
+
 async function bindRemoteServer(
     handleRequest: (request: IncomingMessage, response: ServerResponse) => void | Promise<void>,
     port: number,
@@ -79,15 +212,43 @@ async function bindRemoteServer(
     let lastError: unknown;
     for (let index = 0; index < bindHosts.length; index += 1) {
         const host = bindHosts[index]!;
-        const server = createHttpServer((request, response) => {
-            markRemoteListenerRequest(request);
-            void handleRequest(request, response);
-        });
+        const isWildcard = isWildcardBindHost(host);
+        const loopbackHosts = isWildcard ? loopbackHostsForWildcard(host) : [];
+        let server: Server | undefined;
         try {
+            // On Windows (Winsock without SO_EXCLUSIVEADDRUSE) and BSD/macOS, binding a wildcard
+            // address (:: or 0.0.0.0) succeeds even when another process already holds 127.0.0.1:port
+            // or [::1]:port, leaving loopback traffic routed to that other process (#2663).
+            if (isWildcard && port > 0) {
+                for (const probeHost of loopbackHosts) {
+                    await assertLoopbackPortAvailable(probeHost, port);
+                }
+            }
+            server = createHttpServer((request, response) => {
+                markRemoteListenerRequest(request);
+                void handleRequest(request, response);
+            });
             const boundPort = await listenOnHost(server, host, port);
+            if (isWildcard && server instanceof NetServer && server.listening) {
+                for (const probeHost of loopbackHosts) {
+                    const outcome = await verifyLoopbackOwnership(server, probeHost, boundPort);
+                    if (outcome === "shadowed") {
+                        throw makeErrnoError(
+                            "EADDRINUSE",
+                            `listen EADDRINUSE: loopback address ${probeHost}:${boundPort} is owned by another listener`,
+                        );
+                    }
+                    if (outcome === "refused" && host === "::" && probeHost === "127.0.0.1" && index + 1 < bindHosts.length) {
+                        throw makeErrnoError(
+                            "EAFNOSUPPORT",
+                            `Dual-stack :: listener on port ${boundPort} did not accept IPv4 loopback connections`,
+                        );
+                    }
+                }
+            }
             return { server, port: boundPort };
         } catch (error) {
-            await closeServer(server).catch(() => undefined);
+            if (server) await closeServer(server).catch(() => undefined);
             lastError = error;
             const code = errnoCode(error);
             const canFallback = index + 1 < bindHosts.length && (code === "EAFNOSUPPORT" || code === "EADDRNOTAVAIL");

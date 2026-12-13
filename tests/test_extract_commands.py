@@ -491,3 +491,90 @@ def test_viewer_locus_matches_samtools_open_ended_region_1149(
     output = next(o for o in result.outputs if o.role == "region_bam")
     assert output.metrics["locus"] == locus
     assert _names(output.path) == names
+
+
+def test_bed_only_extract_uses_indexed_multiregion_and_matches_linear_2653(
+    genome, tmp_path, monkeypatch
+):
+    from wgsextract_cli.commands import extract as extract_mod
+
+    seen_views: list[list[str]] = []
+    real_run = extract_mod.run_command
+
+    def spy_run(cmd, *args, **kwargs):
+        args_list = [str(part) for part in cmd]
+        if (
+            len(args_list) >= 2
+            and args_list[0] == "samtools"
+            and args_list[1] == "view"
+        ):
+            seen_views.append(args_list)
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(extract_mod, "run_command", spy_run)
+
+    bed = tmp_path / "messy.bed"
+    bed.write_text(
+        "# unsorted and overlapping intervals\n"
+        "chrM\t379\t388\n"
+        "chr1\t204\t215\n"
+        "chr1\t200\t210\n",
+        encoding="utf-8",
+    )
+    linear = real_run(
+        ["samtools", "view", "-L", str(bed), genome["male"]],
+        capture_output=True,
+    ).stdout
+
+    indexed_out = tmp_path / "indexed"
+    _extract("reads extract", genome["male"], indexed_out, "-r", str(bed))
+    indexed_views = [cmd for cmd in seen_views if "-L" in cmd]
+    assert len(indexed_views) == 1
+    assert "-M" in indexed_views[0]
+    indexed_bam = indexed_out / "male_messy.bed.bam"
+    assert (indexed_out / "male_messy.bed.bam.bai").is_file()
+    indexed_sam = real_run(
+        ["samtools", "view", str(indexed_bam)], capture_output=True
+    ).stdout
+    assert indexed_sam == linear
+
+    # Unindexed BAM falls back to linear -L without failing on a missing index.
+    seen_views.clear()
+    unindexed = tmp_path / "unindexed.bam"
+    unindexed.write_bytes(Path(genome["male"]).read_bytes())
+    unindexed_out = tmp_path / "unindexed_out"
+    _extract("reads extract", str(unindexed), unindexed_out, "-r", str(bed))
+    unindexed_views = [cmd for cmd in seen_views if "-L" in cmd]
+    assert len(unindexed_views) == 1
+    assert "-M" not in unindexed_views[0]
+    assert (
+        real_run(
+            ["samtools", "view", str(unindexed_out / "unindexed_messy.bed.bam")],
+            capture_output=True,
+        ).stdout
+        == linear
+    )
+
+    # Comment-only / empty BED avoids samtools view -M -L aborting on an empty list.
+    seen_views.clear()
+    empty_bed = tmp_path / "empty.bed"
+    empty_bed.write_text("# no intervals\n", encoding="utf-8")
+    empty_out = tmp_path / "empty_out"
+    _extract("reads extract", genome["male"], empty_out, "-r", str(empty_bed))
+    empty_views = [cmd for cmd in seen_views if "-L" in cmd]
+    assert len(empty_views) == 1
+    assert "-M" not in empty_views[0]
+    assert _names(empty_out / "male_empty.bed.bam") == set()
+
+    # reads subset with -r BED on an unindexed BAM also omits -M safely.
+    seen_views.clear()
+    subset_out = tmp_path / "subset_unindexed"
+    _extract(
+        "reads subset", str(unindexed), subset_out, "--fraction", "0.5", "-r", str(bed)
+    )
+    subset_views = [cmd for cmd in seen_views if "-L" in cmd]
+    assert len(subset_views) == 1
+    assert "-M" not in subset_views[0]
+    assert _names(subset_out / "unindexed_subset.bam") <= {
+        line.split("\t")[0] for line in linear.splitlines()
+    }

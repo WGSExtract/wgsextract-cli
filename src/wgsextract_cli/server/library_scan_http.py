@@ -681,6 +681,7 @@ def import_folder_route(http: Handler, data: object) -> dict[str, Any]:
             raise RequestError(400, "usage", str(exc)) from None
         if scan_id is not None:
             http.server.library_scans.release(scan_id)
+        http.server.library_registry.invalidate_cache()
         return {"version": _current_version_locked(http), "imported": imported}
 
 
@@ -702,6 +703,7 @@ def set_file_origin_route(http: Handler, file_id: str, data: object) -> dict[str
             raise RequestError(
                 404, "not_found", "That file is no longer in the library."
             )
+        http.server.library_registry.invalidate_cache()
         return {"version": _current_version_locked(http)}
 
 
@@ -743,4 +745,5 @@ def move_file_person_route(http: Handler, file_id: str, data: object) -> dict[st
                 404, "not_found", "That file or destination person was not found."
             )
         new_person_id, _ = moved
+        http.server.library_registry.invalidate_cache()
         return {"version": _current_version_locked(http), "person_id": new_person_id}

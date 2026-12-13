@@ -395,6 +395,7 @@ def upload_person_photo(
     invalidate_person_thumbnails(
         thumbnail_cache_dir(http.server.library_registry.path.parent), match["id"]
     )
+    http.server.library_registry.invalidate_cache()
     http._send_json(200, {"avatar": saved.to_wire()})
 
 
@@ -416,6 +417,7 @@ def delete_person_photo(
     invalidate_person_thumbnails(
         thumbnail_cache_dir(http.server.library_registry.path.parent), match["id"]
     )
+    http.server.library_registry.invalidate_cache()
     next_photo = detect_person_photo(
         owner, person_name=person_name, allowed=guard.allows
     )

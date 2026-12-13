@@ -6,7 +6,13 @@ import { configEditorControls, serializeFlatToml } from "../../../shared/renderi
 import type { BundleManifest, ConfigBootstrapScriptSpec, ControlSpec, LooseRecord, StringMap } from "../../../shared/types.js";
 import { writeFileAtomically } from "./atomic-file.js";
 import { settingKey } from "./config-settings.js";
-import { parseConfigToml as parseToml, readOptionalFlatToml, serializeConfigToml as serializeToml } from "./config-toml.js";
+import {
+    expandConfigAliases,
+    parseConfigToml as parseToml,
+    readOptionalFlatToml,
+    readOptionalRawFlatToml,
+    serializeConfigToml as serializeToml,
+} from "./config-toml.js";
 import { errnoCode } from "./errors.js";
 import { bundleEnvironment, configPath, expandPathTokens, resolveUserPath } from "./paths.js";
 import { resolvePlatformScriptPath } from "./platform-scripts.js";
@@ -277,16 +283,18 @@ async function bootstrapToml(mode: string, filePath: string, defaults: Record<st
     await withSettingsFileLock(filePath, (target) => bootstrapTomlLocked(mode, target, defaults));
 }
 async function bootstrapTomlLocked(mode: string, filePath: string, defaults: Record<string, unknown>) {
-    const existing = await readOptionalFlatToml(filePath);
-    if (mode === "createIfMissing" && existing != null) {
+    const raw = await readOptionalRawFlatToml(filePath);
+    if (mode === "createIfMissing" && raw != null) {
         return;
     }
-    const next = mode === "mergeMissing" && existing
-        ? { ...existing }
+    const existing = raw ? expandConfigAliases(raw) : null;
+    const next = mode === "mergeMissing" && raw
+        ? { ...raw }
         : { ...defaults };
-    if (mode === "mergeMissing" && existing) {
+    if (mode === "mergeMissing" && raw && existing) {
         for (const [key, value] of Object.entries(defaults)) {
-            // A key that is there but blank is the user's choice: a blank log directory turns logging off.
+            // A key that is there (directly or via a legacy alias) is the user's choice:
+            // a blank log directory turns logging off, and a legacy alias must not be shadowed.
             if (!Object.hasOwn(existing, key)) {
                 next[key] = value;
             }

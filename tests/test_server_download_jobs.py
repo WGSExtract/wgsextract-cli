@@ -280,7 +280,9 @@ def test_2002_cancelling_one_transfer_keeps_concurrent_progress_separate(
         source.etags = True
         source.body_chunk_delay = 0.09
         source.body_pause_timeout = 60
-        keep_prefix = 640 * 1024
+        # Hold keep between its first and second 256 KiB read chunks so no
+        # unread pre-pause chunk can consume the 0.5 s throttle after release.
+        keep_prefix = 384 * 1024
         stopped, stop_release = _pause(source, catalog[0]["description"])
         kept, keep_release = _pause(source, catalog[1]["description"], keep_prefix)
         source.resume_body_paths.add(catalog[1]["description"])

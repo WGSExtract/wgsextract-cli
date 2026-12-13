@@ -121,8 +121,15 @@ def test_read_groups_differing_only_in_pl_case_are_one_platform(tmp_path):
     assert "mixed_platforms" not in warning_codes(result)
 
 
-def test_sv_calling_on_a_missing_input_gives_the_missing_path_error(tmp_path, caplog):
+def test_sv_calling_on_a_missing_input_gives_the_missing_path_error(
+    tmp_path, caplog, monkeypatch
+):
     """The mixed-platform check must not read a missing file's header first."""
+    from types import SimpleNamespace
+
+    from wgsextract_cli.api import _platform_support
+
+    monkeypatch.setattr(_platform_support, "sys", SimpleNamespace(platform="linux"))
     caplog.set_level(logging.DEBUG)
     missing = tmp_path / "missing.bam"
     result = api.call.sv(api.CallSvParams(input=missing, outdir=tmp_path), check=False)

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
 from wgsextract_cli.core.mygenomes.catalog import (
     SINGLETS_FOLDER,
@@ -41,9 +42,14 @@ _MAX_DEPTH = 3
 
 def _has_data(folder: Path) -> bool:
     """Whether an older --genome folder (no catalog yet) holds results itself."""
+    if not read_scope.may_follow(folder):
+        return False
     try:
         return any(
-            p.is_file() and not is_hidden(p) and classify(p)[0] in MAIN_ROLES
+            not is_hidden(p)
+            and read_scope.may_follow(p)
+            and p.is_file()
+            and classify(p)[0] in MAIN_ROLES
             for p in folder.iterdir()
         )
     except OSError:
@@ -65,17 +71,25 @@ def entries(
     found: list[Entry] = []
 
     def visit(folder: Path, depth: int) -> None:
+        if not read_scope.may_follow(folder):
+            return
         try:
             children = sorted(
-                p for p in folder.iterdir() if p.is_dir() and not is_hidden(p)
+                p
+                for p in folder.iterdir()
+                if not is_hidden(p) and read_scope.may_follow(p) and p.is_dir()
             )
         except OSError:
             return
         for child in children:
             entry_id = child.relative_to(root).as_posix()
-            marked = (child / GENOME_CONFIG_NAME).is_file() or (
-                child / WORKSPACE_FILE
-            ).is_file()
+            config_path = child / GENOME_CONFIG_NAME
+            workspace_path = child / WORKSPACE_FILE
+            if not read_scope.may_follow(config_path):
+                continue
+            marked = config_path.is_file() or (
+                read_scope.may_follow(workspace_path) and workspace_path.is_file()
+            )
             if marked or (child.name != SINGLETS_FOLDER and _has_data(child)):
                 try:
                     loaded = load_entry(child, entry_id)
@@ -89,7 +103,7 @@ def entries(
             elif depth < _MAX_DEPTH:
                 visit(child, depth + 1)
 
-    if root.is_dir():
+    if read_scope.may_follow(root) and root.is_dir():
         visit(root, 1)
     return found
 

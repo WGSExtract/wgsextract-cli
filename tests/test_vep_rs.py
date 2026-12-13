@@ -355,10 +355,11 @@ def test_vep_rs_refuses_options_it_would_ignore(tmp_path, arg):
 
 
 def test_ensembl_vep_is_refused_on_windows_with_the_alternative(tmp_path, monkeypatch):
+    from wgsextract_cli.api import _platform_support
     from wgsextract_cli.cli import platform_support
 
     monkeypatch.setattr(sys, "platform", "win32")
-    monkeypatch.setattr(platform_support, "assert_native_windows_python", lambda: None)
+    monkeypatch.setattr(_platform_support, "assert_native_windows_python", lambda: None)
 
     def args(engine: str) -> argparse.Namespace:
         return argparse.Namespace(command="annotate", annotate_cmd="vep", engine=engine)

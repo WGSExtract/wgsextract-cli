@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import re
 import zipfile
 import zlib
 from collections.abc import Sequence
@@ -43,6 +44,27 @@ SNV_BASES = frozenset("ACGT")
 INDEL_BASES = frozenset("ID")
 COMPLEMENT = str.maketrans("ACGT", "TGCA")
 PAR_RAW_CHROMS = frozenset({"25", "XY", "PAR", "PAR1", "PAR2"})
+FORWARD_STRAND_VENDORS = frozenset(
+    {
+        "23andMe",
+        "AncestryDNA",
+        "FamilyTreeDNA",
+        "Genera",
+        "Living DNA",
+        "MTHFR Genetics",
+        "MyHeritage",
+        "Nucleus",
+        "SelfDecode",
+        "meuDNA",
+        "tellmeGen",
+    }
+)
+_FORWARD_STRAND_CUE = re.compile(r"\b(?:plus|forward(?:\s*\(\+\))?)\s+strand\b", re.I)
+_NON_FORWARD_STRAND_CUE = re.compile(
+    r"\b(?:minus|reverse(?:\s*\(-\))?)\s+strand\b"
+    r"|\b(?:not|non)[-\s]+(?:on\s+(?:the\s+)?)?(?:plus|forward)\b",
+    re.I,
+)
 X_PAR_RANGES: dict[str, tuple[tuple[int, int], ...]] = {
     "hg18": ((1, 2709520), (154584238, 154913754)),
     "hg19": ((60001, 2699520), (154931044, 155260560)),
@@ -316,6 +338,37 @@ def normalize_strand_for_ref(
         complemented = allele.translate(COMPLEMENT)
         return sort_alleles(complemented) if len(complemented) == 2 else complemented
     return allele
+
+
+def is_forward_strand_raw(parsed: ParsedRawFile) -> bool:
+    """Return True when a parsed microarray file reports forward-strand calls.
+
+    An explicit ``# strand:`` header directive takes precedence. Otherwise,
+    comment text stating a reverse/minus strand disqualifies the file, while
+    recognized forward-strand commercial vendors (from header cues or a
+    confident chip-revision match) and explicit forward/plus strand headers
+    confirm forward-strand orientation.
+    """
+    explicit = {
+        line.lower().partition(":")[2].strip()
+        for line in parsed.header
+        if line.lower().startswith("# strand:")
+    }
+    if explicit:
+        return explicit == {"forward"}
+    comments = "\n".join(line for line in parsed.header if line.startswith("#"))
+    if _NON_FORWARD_STRAND_CUE.search(comments):
+        return False
+    if parsed.export.vendor in FORWARD_STRAND_VENDORS:
+        return True
+    best = parsed.detection.best
+    if (
+        best is not None
+        and (best.match in {"exact", "markers"} or best.score >= 0.5)
+        and best.revision.vendor in FORWARD_STRAND_VENDORS
+    ):
+        return True
+    return bool(_FORWARD_STRAND_CUE.search(comments))
 
 
 def parse_raw_file(

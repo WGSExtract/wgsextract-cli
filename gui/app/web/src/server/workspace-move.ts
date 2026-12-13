@@ -1,7 +1,12 @@
 import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rename, rm, rmdir, statfs, utimes } from "node:fs/promises";
 import path from "node:path";
 import { configEditorControls } from "../../../shared/rendering.js";
-import { parseConfigToml as parseToml, serializeConfigToml as serializeToml } from "./config-toml.js";
+import {
+    deleteConfigAliasesFor,
+    parseConfigToml as parseToml,
+    parseRawConfigToml as parseRawToml,
+    serializeConfigToml as serializeToml,
+} from "./config-toml.js";
 import type { BundleManifest, ControlSpec } from "../../../shared/types.js";
 import { isSameOrInsidePath, relocatePath } from "../../../shared/workspace-paths.js";
 import { writeFileAtomically } from "./atomic-file.js";
@@ -101,11 +106,8 @@ async function moveSettingFolder(request: WorkspaceMoveRequest, setting: NonNull
         }
         await withSettingsFileLock(latestFile, async (file) => {
             const previous = await readSettingsText(file);
-            const latest = parseToml(previous ?? "");
-            if (setting.key === "mygenomes_library") {
-                delete latest.dataset_library;
-                delete latest.genome_library;
-            }
+            const latest = parseRawToml(previous ?? "");
+            deleteConfigAliasesFor(latest, setting.key);
             await writeFileAtomically(file, serializeToml({ ...latest, [setting.key]: target }));
             try {
                 await recordWorkspaceMove(manifest);

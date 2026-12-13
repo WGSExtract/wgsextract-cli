@@ -12,7 +12,7 @@ if ($null -ne $profile) {
 
 export async function windowsNetworkCost(query: LocalQuery): Promise<NetworkCost> {
     const [cost, ...restrictions] = (await query("powershell.exe", [
-        "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", connectionCostScript,
+        "-NoLogo", "-NoProfile", "-NonInteractive", "-InputFormat", "None", "-Command", connectionCostScript,
     ])).trim().split(/\s+/);
     if (cost === "Fixed" || cost === "Variable" || restrictions.includes("True")) return "constrained";
     return cost === "Unrestricted" ? "unconstrained" : "unknown";

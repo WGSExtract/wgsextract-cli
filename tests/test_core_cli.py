@@ -401,6 +401,59 @@ def test_save_config_clears_aliases_of_cleared_key(temp_config):
     assert config.settings["cpu_threads"] == 4
 
 
+def test_2650_save_config_preserves_unknown_keys_and_canonicalizes_aliases(temp_config):
+    temp_config.write_text(
+        'existing_custom = "keep"\noutdir = "/old/out"\n', encoding="utf-8"
+    )
+    config.reload_settings()
+
+    config.save_config(
+        {
+            "outdir": "/new/out",
+            "threads": 6,
+            "custom_extension_flag": "enabled",
+        }
+    )
+
+    saved = tomllib.loads(temp_config.read_text(encoding="utf-8"))
+    assert saved == {
+        "existing_custom": "keep",
+        "output_directory": "/new/out",
+        "cpu_threads": 6,
+        "custom_extension_flag": "enabled",
+    }
+
+    config.save_config({"custom_extension_flag": None})
+    saved_after_clear = tomllib.loads(temp_config.read_text(encoding="utf-8"))
+    assert "custom_extension_flag" not in saved_after_clear
+    assert saved_after_clear["existing_custom"] == "keep"
+
+
+def test_2650_save_config_canonical_key_wins_over_stale_alias_regardless_of_order(
+    temp_config,
+):
+    temp_config.write_text("cpu_threads = 8\nthreads = 2\n", encoding="utf-8")
+    config.reload_settings()
+    assert config.settings["cpu_threads"] == 8
+
+    # Saving settings.copy() keeps the canonical value rather than overwriting it
+    # with the stale alias that came later in iteration order.
+    config.save_config(config.settings.copy())
+    saved = tomllib.loads(temp_config.read_text(encoding="utf-8"))
+    assert saved == {"cpu_threads": 8}
+
+    # Explicit canonical key beats alias in either dict iteration order.
+    config.save_config({"cpu_threads": 10, "threads": 2})
+    assert tomllib.loads(temp_config.read_text(encoding="utf-8")) == {"cpu_threads": 10}
+
+    config.save_config({"threads": 2, "cpu_threads": 12})
+    assert tomllib.loads(temp_config.read_text(encoding="utf-8")) == {"cpu_threads": 12}
+
+    # Clearing canonical key also beats a stale alias in the same update batch.
+    config.save_config({"cpu_threads": None, "threads": 2})
+    assert tomllib.loads(temp_config.read_text(encoding="utf-8")) == {}
+
+
 @pytest.mark.parametrize(
     ("content", "diagnostic"),
     [

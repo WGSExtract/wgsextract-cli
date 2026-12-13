@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import { relocatePath } from "../../../shared/workspace-paths.js";
-import { parseConfigToml as parseToml, serializeConfigToml as serializeToml } from "./config-toml.js";
+import { parseRawConfigToml as parseRawToml, serializeConfigToml as serializeToml } from "./config-toml.js";
 import { writeFileAtomically } from "./atomic-file.js";
 import { isErrnoCode } from "./errors.js";
 import { withSettingsFileLock } from "./settings-lock.js";
@@ -23,7 +23,7 @@ export async function relocateSettingsFile(filePath: string, from: string, to: s
     await withSettingsFileLock(filePath, async (target) => {
         const text = await readTextIfPresent(target);
         if (text != null) {
-            const written = serializeToml(relocateStrings(parseToml(text), from, to));
+            const written = serializeToml(relocateStrings(parseRawToml(text), from, to));
             rewritten.push({ filePath: target, text, written });
             await writeFileAtomically(target, written);
         }
@@ -41,7 +41,7 @@ export async function restoreRewrittenFile(file: RewrittenFile) {
         const current = await readTextIfPresent(target);
         const restored = current == null || current === written
             ? file.text
-            : serializeToml(undoRewrite(parseToml(file.text), parseToml(written), parseToml(current)) as Record<string, unknown>);
+            : serializeToml(undoRewrite(parseRawToml(file.text), parseRawToml(written), parseRawToml(current)) as Record<string, unknown>);
         await writeFileAtomically(target, restored);
     });
 }

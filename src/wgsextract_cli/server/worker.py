@@ -177,13 +177,15 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
             )
         origins = frozenset(plan["origins"])
     scope = nullcontext() if allowed is None else read_scope.limited_to_folders(allowed)
+    read_only = bool(request.get("read_only"))
     with (
         scope,
         working_copy_options(**request.get("working_copy_overrides", {})),
         keep_awake(bool(settings.get("keep_awake"))),
         execution_context.bound(
-            result_card=request.get("card"),
+            result_card=False if read_only else request.get("card"),
             server_job=True,
+            read_only=read_only,
             approved_online_only=frozenset(request.get("approved_online_only") or ()),
             conversion_evidence=request.get("conversion_evidence"),
             public_http_origins=origins,

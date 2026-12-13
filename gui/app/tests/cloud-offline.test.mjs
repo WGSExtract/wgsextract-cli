@@ -38,3 +38,37 @@ test("macOS online-only checks read only stat metadata and cache it for one requ
     metadata = new Error("stat timed out");
     assert.equal(await requestOnlineOnlyChecker()(sample), true);
 });
+
+test("Windows online-only checks pass -InputFormat None to PowerShell and parse file attributes", async (t) => {
+    const platform = Object.getOwnPropertyDescriptor(process, "platform");
+    Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+    t.after(() => Object.defineProperty(process, "platform", platform));
+
+    const sample = path.resolve("sample.vcf");
+    let response = "4194304";
+    const execFile = childProcess.execFile;
+    const ps = t.mock.fn((executable, args, options, callback) => {
+        assert.match(executable, /powershell\.exe$/i);
+        assert.deepEqual(args.slice(0, 6), ["-NoLogo", "-NoProfile", "-NonInteractive", "-InputFormat", "None", "-Command"]);
+        assert.equal(options.windowsHide, true);
+        assert.ok(options.timeout > 0);
+        if (response instanceof Error) callback(response);
+        else callback(null, { stdout: response });
+    });
+    childProcess.execFile = ps;
+    syncBuiltinESMExports();
+    t.after(() => {
+        childProcess.execFile = execFile;
+        syncBuiltinESMExports();
+    });
+    const { isOnlineOnlyPath } = await import("../dist/web/src/server/cloud-offline.js?win32");
+    assert.equal(await isOnlineOnlyPath(sample), true);
+    assert.equal(ps.mock.callCount(), 1);
+    response = "32";
+    assert.equal(await isOnlineOnlyPath(sample), false);
+    response = "-1";
+    assert.equal(await isOnlineOnlyPath(sample), false);
+    response = new Error("powershell failed");
+    assert.equal(await isOnlineOnlyPath(sample), true);
+    assert.equal(ps.mock.callCount(), 4);
+});

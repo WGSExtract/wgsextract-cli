@@ -208,6 +208,7 @@ def copy_response_to_file(
         PercentProgressLogger(progress_label) if progress_callback is None else None
     )
     last_report = start_time
+    last_reported_bytes = bytes_downloaded
 
     report_transfer(progress_label, bytes_downloaded, total_size, 0)
     while True:
@@ -223,9 +224,19 @@ def copy_response_to_file(
         now = time.monotonic()
         elapsed = now - start_time
         speed = (bytes_downloaded - initial_size) / elapsed if elapsed > 0 else 0.0
-        if now - last_report >= 0.5:
+        more_expected = (
+            bytes_downloaded < total_size
+            if total_size > 0
+            else content_length == 0 or bytes_downloaded - initial_size < content_length
+        )
+        # Emit the first in-progress chunk immediately so a transfer that stalls
+        # or cancels before 0.5 s does not remain reported at initial_size.
+        if now - last_report >= 0.5 or (
+            last_reported_bytes == initial_size and more_expected
+        ):
             report_transfer(progress_label, bytes_downloaded, total_size, speed)
             last_report = now
+            last_reported_bytes = bytes_downloaded
 
         if progress_callback is not None:
             progress_callback(bytes_downloaded, total_size, speed)
@@ -242,7 +253,8 @@ def copy_response_to_file(
         )
     elapsed = time.monotonic() - start_time
     speed = received / elapsed if elapsed > 0 else 0.0
-    report_transfer(progress_label, bytes_downloaded, total_size, speed)
+    if last_reported_bytes != bytes_downloaded:
+        report_transfer(progress_label, bytes_downloaded, total_size, speed)
     if default_progress is not None:
         default_progress.report_complete(bytes_downloaded, total_size, speed)
 
