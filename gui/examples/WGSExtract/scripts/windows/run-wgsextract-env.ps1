@@ -14,9 +14,9 @@ $runtimeRoot = if ($env:WGSEXTRACT_GUI_APP_DATA) { $env:WGSEXTRACT_GUI_APP_DATA 
 $appDir = if ($env:WGSEXTRACT_APP_DIR) { $env:WGSEXTRACT_APP_DIR } else { Join-Path $runtimeRoot "runtime\wgsextract-cli\app" }
 $installDir = Split-Path -Parent $appDir
 $journal = Join-Path $installDir ".setup-transaction.json"
+. (Join-Path $scriptDir "setup-transaction.ps1")
 if (Test-Path -LiteralPath $journal) {
     # Windows cancels Setup by killing PowerShell, so its finally block may not run.
-    . (Join-Path $scriptDir "setup-transaction.ps1")
     $lock = Open-AppSetupLock $installDir -TimeoutSeconds 60
     try { Complete-AppSetupTransaction $journal $appDir }
     finally { $lock.Dispose() }
@@ -158,7 +158,7 @@ function Get-PixiDefaultEnvironment {
         }
         try {
             $installedFor = (Get-Content -LiteralPath $record -Raw -Encoding UTF8 | ConvertFrom-Json).manifest_path
-            if ($installedFor -and [string]::Equals([System.IO.Path]::GetFullPath($installedFor), $manifest, [System.StringComparison]::OrdinalIgnoreCase)) {
+            if ($installedFor -and (Test-PixiManifestPath $installedFor $manifest)) {
                 return $prefix
             }
         } catch {
