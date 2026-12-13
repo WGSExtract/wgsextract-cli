@@ -51,8 +51,8 @@ const PROVENANCE = {
         license: "Built locally from the Library Bootstrap chip templates; subject to the underlying template terms.",
     },
     "aadr-2m": {
-        summary: "Allen Ancient DNA Resource (AADR) v66.p1 2M SNP marker metadata panel for ancient DNA export.",
-        source: "https://dataverse.harvard.edu/dataverse/reich_lab",
+        summary: "Allen Ancient DNA Resource (AADR) v66.p1 SNP marker metadata package (HO, 1240K, and 2M panels) for ancient DNA export.",
+        source: "https://github.com/WGSExtract/wgsextract-cli/releases/tag/aadr-v66.p1-1",
         organization: "David Reich Lab, Harvard Medical School",
         license: "CC0 1.0 (Public Domain Dedication); free for any use, citation of AADR recommended.",
     },
@@ -263,14 +263,18 @@ export async function items(document) {
         }),
         row({
             id: "aadr-2m",
-            name: "AADR 2M SNP Panel",
+            name: "AADR SNP Panels (HO, 1240K, 2M)",
             installed: Boolean(details.aadr?.installed),
-            version: "v66.p1 (2M SNPs)",
-            build: "37 / 38",
+            version: "v66.p1 (HO, 1240K, 2M)",
+            build: "37 / 38 / T2T",
             usedFor: "Ancient DNA / AADR microarray export",
-            downloadSize: "~105 MB",
-            installedBytes: sumPaths([details.aadr?.file]),
-            tooltip: "Hash-pinned CC0 AADR v66.p1 2M SNP metadata panel from Harvard Dataverse.",
+            downloadSize: "~38 MB",
+            installedBytes: sumPaths(
+                Array.isArray(details.aadr?.files) && details.aadr.files.length > 0
+                    ? details.aadr.files
+                    : [details.aadr?.file],
+            ),
+            tooltip: "Hash-pinned CC0 AADR v66.p1 SNP marker panels (HO, 1240K, and 2M).",
         }),
         row({
             id: "ancestry-reference",

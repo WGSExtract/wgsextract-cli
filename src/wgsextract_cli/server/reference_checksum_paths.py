@@ -910,7 +910,11 @@ def _status_checksum_paths(
     )
     from wgsextract_cli.commands.ref.status import resolve_status_library
     from wgsextract_cli.core import ancestry_reference, dbsnp
-    from wgsextract_cli.core.aadr_resources import aadr_2m_path
+    from wgsextract_cli.core.aadr_resources import (
+        aadr_2m_path,
+        aadr_ho_1240k_path,
+        aadr_legacy_2m_path,
+    )
     from wgsextract_cli.core.gene_map import gene_map_path
     from wgsextract_cli.core.microarray.targets import genome_wide_target_path
 
@@ -963,7 +967,12 @@ def _status_checksum_paths(
         paths = _ybrowse_verification_paths(Path(library, "ybrowse", build))
         yield from (("ref", path) for path in paths)
     elif kind == "aadr":
-        yield "ref", aadr_2m_path(library)
+        yield "ref", aadr_ho_1240k_path(library)
+        two_m = aadr_2m_path(library)
+        if two_m.is_file() or not aadr_legacy_2m_path(library).is_file():
+            yield "ref", two_m
+        else:
+            yield "ref", aadr_legacy_2m_path(library)
     elif kind == "ancestry":
         yield "ref", ancestry_reference.path(library)
         yield "ref", ancestry_reference.regions_path(library)

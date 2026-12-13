@@ -28,15 +28,13 @@ from scripts.chm13_mito_bridge import (  # noqa: E402
     file_sha256,
     mitochondrial_artifact,
 )
+from wgsextract_cli.core.aadr_resources import aadr_ho_1240k_path
 from wgsextract_cli.core.chromosomes import aadr_chrom
 from wgsextract_cli.core.liftover_chains import (
     GRCH37_TO_GRCH38_CHAIN,
     GRCH38_TO_GRCH37_CHAIN,
 )
-from wgsextract_cli.core.microarray.aadr import (
-    _MARKERS,
-    aadr_markers,
-)
+from wgsextract_cli.core.microarray.aadr import aadr_markers
 from wgsextract_cli.core.microarray.chm13_markers import non_snv_alleles
 from wgsextract_cli.core.microarray.site_map import (
     _CHROMS,
@@ -55,6 +53,7 @@ from wgsextract_cli.core.microarray.templates import (
     template_rows,
 )
 
+_MARKERS = aadr_ho_1240k_path()
 _COMPLEMENT = str.maketrans("ACGT", "TGCA")
 
 

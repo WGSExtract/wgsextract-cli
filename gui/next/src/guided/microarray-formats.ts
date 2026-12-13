@@ -354,6 +354,7 @@ export const microarrayFormatSpecs = [
     outputKind: "aadr_panel",
     outputFiles: AADR_FILES_PER_PANEL,
     research: true,
+    requiresAadr2m: true,
   },
   {
     id: "aadr_1240k",
@@ -364,6 +365,7 @@ export const microarrayFormatSpecs = [
     outputKind: "aadr_panel",
     outputFiles: AADR_FILES_PER_PANEL,
     research: true,
+    requiresAadr2m: true,
   },
   {
     id: "aadr_2m",

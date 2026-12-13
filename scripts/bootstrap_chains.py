@@ -52,7 +52,7 @@ def _ensembl(name: str, sha256: str) -> UpstreamChain:
 
 
 def _t2t(name: str, sha256: str) -> UpstreamChain:
-    return UpstreamChain(T2T_URL.format(name), sha256, name, ensembl=False)
+    return UpstreamChain(T2T_URL.format(name), sha256, f"{name}.gz", ensembl=False)
 
 
 CHAINS: tuple[UpstreamChain, ...] = (
@@ -162,7 +162,7 @@ def shipped_chain(chain: UpstreamChain, upstream: Path) -> bytes:
     """The bytes the bootstrap ships for ``chain`` from its verified upstream file."""
     raw = upstream.read_bytes()
     if not chain.ensembl:
-        return raw
+        return gzip_bytes(raw)
     text = gzip.decompress(raw).decode("ascii")
     return gzip_bytes(normalize_ensembl_chain(text).encode("ascii"))
 
@@ -177,7 +177,7 @@ def readme_section() -> str:
         "   NCBI36/GRCh37/GRCh38 in both directions; their contigs are",
         "   renamed chr1..chr22, chrX, chrY, chrM and patch/alternate contigs",
         "   dropped. T2T consortium CHM13 v2.0 chains are public domain (CC0)",
-        "   and shipped unchanged. Upstream files (SHA-256):",
+        "   and shipped gzip-compressed. Upstream files (SHA-256):",
     ]
     for chain in CHAINS:
         lines.append(f"* {chain.shipped_as}")

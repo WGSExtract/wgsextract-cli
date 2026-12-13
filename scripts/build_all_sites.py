@@ -57,9 +57,9 @@ ROUTES: dict[tuple[str, str], tuple[str, ...]] = {
     ("GRCh38", "GRCh37"): ("GRCh38_to_GRCh37.chain.gz",),
     ("NCBI36", "GRCh38"): ("NCBI36_to_GRCh38.chain.gz",),
     ("GRCh37", "GRCh38"): ("GRCh37_to_GRCh38.chain.gz",),
-    ("GRCh37", "CHM13v2"): ("hg19-chm13v2.chain",),
-    ("GRCh38", "CHM13v2"): ("grch38-chm13v2.chain",),
-    ("NCBI36", "CHM13v2"): ("NCBI36_to_GRCh37.chain.gz", "hg19-chm13v2.chain"),
+    ("GRCh37", "CHM13v2"): ("hg19-chm13v2.chain.gz",),
+    ("GRCh38", "CHM13v2"): ("grch38-chm13v2.chain.gz",),
+    ("NCBI36", "CHM13v2"): ("NCBI36_to_GRCh37.chain.gz", "hg19-chm13v2.chain.gz"),
 }
 
 Site = tuple[str, int]

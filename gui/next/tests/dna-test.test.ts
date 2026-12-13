@@ -131,13 +131,15 @@ test("#2201: presets select Recommended, All (excluding uninstalled AADR 2M), an
   assert.deepEqual(presetSelection("none", { aadr2mInstalled: true }), []);
 
   const without2m = presetSelection("all", { aadr2mInstalled: false });
-  assert.equal(without2m.length, 33);
-  assert.ok(without2m.includes("aadr_ho"));
-  assert.ok(without2m.includes("aadr_1240k"));
+  assert.equal(without2m.length, 31);
+  assert.ok(!without2m.includes("aadr_ho"));
+  assert.ok(!without2m.includes("aadr_1240k"));
   assert.ok(!without2m.includes("aadr_2m"));
 
   const with2m = presetSelection("all", { aadr2mInstalled: true });
   assert.equal(with2m.length, 34);
+  assert.ok(with2m.includes("aadr_ho"));
+  assert.ok(with2m.includes("aadr_1240k"));
   assert.ok(with2m.includes("aadr_2m"));
 });
 
@@ -177,8 +179,8 @@ test("DNA-test export uses canonical format order and never opts into downloads"
   }
 });
 
-test("#2201: AADR opt-in emits bundled panels offline, gates AADR 2M, and includes AADR metadata only when selected", () => {
-  assert.deepEqual(
+test("#2201: AADR opt-in gates all AADR panels (HO, 1240K, 2M) and includes AADR metadata only when selected", () => {
+  assert.equal(
     dnaRequest({
       ...options,
       selected: ["aadr_1240k", "aadr_ho", "aadr_2m"],
@@ -186,9 +188,19 @@ test("#2201: AADR opt-in emits bundled panels offline, gates AADR 2M, and includ
       aadrSex: "F",
       aadr2mInstalled: false,
     }),
+    undefined
+  );
+  assert.deepEqual(
+    dnaRequest({
+      ...options,
+      selected: ["aadr_1240k", "aadr_ho", "aadr_2m"],
+      aadrSampleId: "sample_01",
+      aadrSex: "F",
+      aadr2mInstalled: true,
+    }),
     {
       input: "/samples/input.vcf.gz",
-      formats: "aadr_ho,aadr_1240k",
+      formats: "aadr_ho,aadr_1240k,aadr_2m",
       call_reasons: false,
       sample: "S2",
       aadr_sample_id: "sample_01",
@@ -224,17 +236,32 @@ test("#2201: AADR sample label validation matches CLI rule and blocks invalid la
   for (const invalid of ["research 01", "-sample", "_sample", ".sample", "a" + "0".repeat(39), "sample/1", "café"]) {
     assert.match(aadrSampleIdError(invalid) ?? "", /1–39 ASCII letters, digits, dots, underscores, or hyphens/);
   }
-  assert.equal(dnaRequest({ ...options, selected: ["aadr_1240k"], aadrSampleId: "research 01" }), undefined);
-  assert.equal(dnaRequest({ ...options, selected: ["aadr_1240k"], aadrSampleId: "-bad" }), undefined);
-  assert.equal(dnaRequest({ ...options, selected: ["aadr_1240k"], aadrSampleId: "a".repeat(40) }), undefined);
-  assert.deepEqual(dnaRequest({ ...options, selected: ["aadr_1240k"], aadrSampleId: "  research_01  " }), {
-    input: "/samples/input.vcf.gz",
-    formats: "aadr_1240k",
-    call_reasons: false,
-    sample: "S2",
-    aadr_sample_id: "research_01",
-  });
-  assert.equal(dnaRequest({ ...options, selected: ["aadr_1240k"], aadrSampleId: "   " })?.aadr_sample_id, undefined);
+  assert.equal(
+    dnaRequest({ ...options, selected: ["aadr_1240k"], aadrSampleId: "research 01", aadr2mInstalled: true }),
+    undefined
+  );
+  assert.equal(
+    dnaRequest({ ...options, selected: ["aadr_1240k"], aadrSampleId: "-bad", aadr2mInstalled: true }),
+    undefined
+  );
+  assert.equal(
+    dnaRequest({ ...options, selected: ["aadr_1240k"], aadrSampleId: "a".repeat(40), aadr2mInstalled: true }),
+    undefined
+  );
+  assert.deepEqual(
+    dnaRequest({ ...options, selected: ["aadr_1240k"], aadrSampleId: "  research_01  ", aadr2mInstalled: true }),
+    {
+      input: "/samples/input.vcf.gz",
+      formats: "aadr_1240k",
+      call_reasons: false,
+      sample: "S2",
+      aadr_sample_id: "research_01",
+    }
+  );
+  assert.equal(
+    dnaRequest({ ...options, selected: ["aadr_1240k"], aadrSampleId: "   ", aadr2mInstalled: true })?.aadr_sample_id,
+    undefined
+  );
   // Invalid AADR sample label does not block consumer-only exports where AADR metadata is omitted.
   assert.deepEqual(dnaRequest({ ...options, selected: ["23andme_v5"], aadrSampleId: "research 01" }), {
     input: "/samples/input.vcf.gz",
@@ -376,6 +403,7 @@ test("#2238: microarrayResourceError validates saved format strings and arrays a
   );
   assert.equal(microarrayResourceError("23andme_v5", { aadr2mInstalled: true, checkFailed: true }), undefined);
   assert.equal(microarrayResourceError("23andme_v5,aadr_2m", { aadr2mInstalled: true }), undefined);
-  assert.equal(microarrayResourceError("23andme_v5,aadr_1240k", { aadr2mInstalled: false }), undefined);
+  assert.match(microarrayResourceError("23andme_v5,aadr_1240k", { aadr2mInstalled: false }) ?? "", /AADR/);
+  assert.equal(microarrayResourceError("23andme_v5,aadr_1240k", { aadr2mInstalled: true }), undefined);
   assert.equal(microarrayResourceError(undefined, { aadr2mInstalled: false }), undefined);
 });

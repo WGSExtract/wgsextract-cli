@@ -23,13 +23,20 @@ BOOTSTRAP_MARKER_PREFIX = ".bootstrap-"
 # archive, so an interrupted extraction is not taken for a finished one, and
 # that no command deletes (unlike genomes/*_ncnt.csv, removed with a genome).
 LEGACY_BOOTSTRAP_SENTINELS = (
-    "chm13v2-grch38.chain",
-    "hg19-chm13v2.chain",
+    "chm13v2-grch38.chain.gz",
+    "hg19-chm13v2.chain.gz",
     "microarray/raw_file_templates/head/MyHeritage_V2.csv",
     "xgen_plus_spikein.GRCh38num.bed",
 )
 PLOIDY_FILENAMES = ("ploidy_hg19.txt", "ploidy_hg38.txt")
 _ARCHIVE_LEFTOVERS = ("", ".partial", ".partial.segments", ".partial.source")
+
+_OBSOLETE_T2T_CHAINS = (
+    "hg19-chm13v2.chain",
+    "chm13v2-hg19.chain",
+    "grch38-chm13v2.chain",
+    "chm13v2-grch38.chain",
+)
 
 # Bootstrap files and subtrees whose content legitimately updates between
 # bootstrap releases (e.g. v0.4.0 -> v1.0.0) and should replace the older copy
@@ -68,6 +75,8 @@ def bootstrap_guarded_paths(library: Path) -> Iterator[Path]:
     yield library / "manifests"
     yield manifest_path_for(library / "bootstrap")
     for name in LEGACY_BOOTSTRAP_SENTINELS:
+        yield library / name
+    for name in _OBSOLETE_T2T_CHAINS:
         yield library / name
 
     if not library.is_dir():
@@ -124,6 +133,17 @@ def normalize_bootstrap_layout(reflib_dir: str) -> None:
         if nested.is_dir() and not os.listdir(nested):
             nested.rmdir()
     _remove_macos_metadata(reflib_dir)
+    for name in _OBSOLETE_T2T_CHAINS:
+        obsolete = Path(reflib_dir, name)
+        replacement = Path(reflib_dir, f"{name}.gz")
+        if (
+            replacement.is_file()
+            and read_scope.may_follow(obsolete)
+            and obsolete.is_file()
+            and not obsolete.is_symlink()
+        ):
+            with contextlib.suppress(OSError):
+                obsolete.unlink()
     # The archive still carries an empty ref/; downloads now go in downloads/.
     legacy = Path(reflib_dir, LEGACY_DOWNLOADS_DIR)
     if (

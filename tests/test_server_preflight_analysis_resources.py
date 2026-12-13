@@ -316,17 +316,19 @@ def test_2224_aadr_prerequisites_only_gate_2m(tmp_path: Path) -> None:
             assert len(blocked) == 1 and "download" not in blocked[0], fmt
         (library / HG19_TO_HG38_CHAIN.name).write_bytes(b"chain")
         for calls in (calls_37, calls_38):
-            for fmt in ("aadr_ho", "aadr_1240k", "aadr_1240k+ho"):
-                assert missing(calls, fmt) == [], (calls, fmt)
-            (needed,) = missing(calls, "aadr_2m")
-            assert needed["download"]["id"] == "aadr"
-            assert "chain" not in needed["message"]
+            for fmt in ("aadr_ho", "aadr_1240k", "aadr_1240k+ho", "aadr_2m"):
+                (needed,) = missing(calls, fmt)
+                assert needed["download"]["id"] == "aadr", (calls, fmt)
+                assert "chain" not in needed["message"], (calls, fmt)
 
+        ho_file = aadr_resources.aadr_ho_1240k_path(str(library))
+        ho_file.parent.mkdir(parents=True, exist_ok=True)
+        ho_file.write_bytes(b"ho")
         aadr_file = aadr_resources.aadr_2m_path(str(library))
-        aadr_file.parent.mkdir(parents=True, exist_ok=True)
-        aadr_file.write_text("rs1 1 0.0 100 A G\n", encoding="utf-8")
+        aadr_file.write_bytes(b"2m")
         for calls in (calls_37, calls_38):
-            assert missing(calls, "aadr_2m") == []
+            for fmt in ("aadr_ho", "aadr_1240k", "aadr_1240k+ho", "aadr_2m"):
+                assert missing(calls, fmt) == [], (calls, fmt)
 
 
 @needs_htslib

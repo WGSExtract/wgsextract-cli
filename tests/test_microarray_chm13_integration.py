@@ -13,7 +13,7 @@ from scripts.build_microarray_chm13_map import write_site_map
 from tests.microarray_helpers import microarray_params
 from tests.path_budget import utf16_len
 from wgsextract_cli.commands._microarray import chm13 as command
-from wgsextract_cli.core import library_cache
+from wgsextract_cli.core import aadr_resources, library_cache
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.microarray import aadr
 from wgsextract_cli.core.microarray.chm13 import CHM13Catalogue, ReferenceContig
@@ -78,6 +78,14 @@ def _native_library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
             ref, alt = ("C", "T") if position == 10 else ("A", "G")
             yield aadr.AADRMarker(f"rs{position}", "1", "0", position, ref, alt, True)
 
+    aadr_file = aadr_resources.aadr_ho_1240k_path(str(tmp_path))
+    aadr_file.parent.mkdir(parents=True, exist_ok=True)
+    aadr_file.write_bytes(gzip.compress(b"# toy aadr\n"))
+    monkeypatch.setattr(
+        aadr_resources,
+        "AADR_HO_1240K_SHA256",
+        hashlib.sha256(aadr_file.read_bytes()).hexdigest(),
+    )
     monkeypatch.setattr(aadr, "aadr_markers", markers)
     monkeypatch.setattr(command, "aadr_markers", markers)
     return fasta

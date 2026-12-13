@@ -57,7 +57,9 @@ def test_2609_shipped_chains_are_reproducible_and_t2t_unchanged(tmp_path: Path) 
     assert gzip.decompress(first).startswith(b"chain 100 chr1 ")
     raw = tmp_path / "t2t.chain"
     raw.write_bytes(b"chain 1 chr1 10 + 0 1 chr1 10 + 0 1 1\n1\n")
-    assert bootstrap_chains.shipped_chain(t2t, raw) == raw.read_bytes()
+    t2t_shipped = bootstrap_chains.shipped_chain(t2t, raw)
+    assert t2t_shipped == bootstrap_chains.shipped_chain(t2t, raw)
+    assert gzip.decompress(t2t_shipped) == raw.read_bytes()
 
 
 def test_2609_no_ucsc_chain_is_shipped() -> None:
@@ -192,7 +194,10 @@ def test_2609_v1_archive_drops_ucsc_chain_replaces_templates_and_has_manifest(
     new_body.write_bytes(b"grch38")
     sites = tmp_path / "All_SNPs_GRCh37_chr.tab.gz"
     sites.write_bytes(b"tab")
+    t2t_gz = tmp_path / "hg19-chm13v2.chain.gz"
+    t2t_gz.write_bytes(b"t2t-gz")
     additions = [
+        ("reference/hg19-chm13v2.chain.gz", t2t_gz),
         ("reference/microarray/raw_file_templates/body/SelfDecode_V1.txt.gz", new_body),
         ("reference/microarray/all_sites/All_SNPs_GRCh37_chr.tab.gz", sites),
     ]
@@ -208,6 +213,7 @@ def test_2609_v1_archive_drops_ucsc_chain_replaces_templates_and_has_manifest(
     assert removed == [
         "reference/hg38ToHg19.over.chain.gz",
         "reference/hg38ToHg19.over.chain.gz.gzi",
+        "reference/hg19-chm13v2.chain",
     ]
     assert "reference/bootstrap_manifest.json" in added
     with tarfile.open(out) as tar:
@@ -230,7 +236,8 @@ def test_2609_v1_archive_drops_ucsc_chain_replaces_templates_and_has_manifest(
     assert "\n" not in readme.replace("\r\n", "")
     assert manifest["bootstrap_version"] == "1.0.0"
     assert manifest["template_builds"] == {"SelfDecode_V1": "GRCh38"}
-    assert "reference/hg19-chm13v2.chain" in manifest["files"]
+    assert "reference/hg19-chm13v2.chain.gz" in manifest["files"]
+    assert "reference/hg19-chm13v2.chain" not in manifest["files"]
 
 
 def test_2609_v1_readme_without_a_chain_section_is_refused() -> None:

@@ -14,6 +14,11 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from wgsextract_cli.core.aadr_resources import (
+    AADR_HO_1240K_FILENAME,
+    aadr_ho_1240k_path,
+    require_aadr_ho_1240k,
+)
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.chromosomes import aadr_chrom, chromosome_name
 from wgsextract_cli.core.config import settings
@@ -121,6 +126,15 @@ def _selected(site: SiteProjection, regions: list[tuple[str, int, int]]) -> bool
     )
 
 
+def _aadr_root(lib: ReferenceLibrary) -> str | None:
+    resolver = getattr(lib, "resource_root", None)
+    if callable(resolver):
+        resolved = resolver("aadr/" + AADR_HO_1240K_FILENAME)
+        return str(resolved) if resolved is not None else None
+    root = getattr(lib, "root", None)
+    return str(root) if root is not None else None
+
+
 def _marker_ids(
     catalogue: CHM13Catalogue, lib: ReferenceLibrary
 ) -> dict[tuple[str, int], str]:
@@ -140,11 +154,16 @@ def _marker_ids(
                 continue
             chrom, pos, rsid = line.rstrip("\n").split("\t", 2)
             markers[(canonical_chromosome(chrom), int(pos))] = rsid
-    for aadr_marker in aadr_markers("1240k"):
-        markers.setdefault(
-            (canonical_chromosome(aadr_chrom(aadr_marker.chrom)), aadr_marker.position),
-            aadr_marker.snp_id,
-        )
+    aadr_root = _aadr_root(lib)
+    if aadr_ho_1240k_path(aadr_root).is_file():
+        for aadr_marker in aadr_markers("1240k", aadr_root):
+            markers.setdefault(
+                (
+                    canonical_chromosome(aadr_chrom(aadr_marker.chrom)),
+                    aadr_marker.position,
+                ),
+                aadr_marker.snp_id,
+            )
     sites = {
         (site.source_chrom, site.source_pos)
         for site in catalogue.mapping.source_sites()
@@ -313,6 +332,9 @@ def run_chm13(
         input_chroms = validate_chm13_alignment_header(
             get_bam_header(str(params.input), ref_fasta), catalogue, names
         )
+    aadr_root = _aadr_root(lib)
+    if any(aadr_panel(fmt_key) for fmt_key in params.formats.split(",")):
+        require_aadr_ho_1240k(aadr_root)
     roots = _template_search_roots(ref_fasta, lib)
     markers = _marker_ids(catalogue, lib)
     manifest_ids, marker_rejections = manifest_exclusions(indel_bindings or {})
@@ -326,15 +348,16 @@ def run_chm13(
         for key, marker in markers.items():
             if marker in rejected_ids:
                 marker_rejections.setdefault(key, "unsupported_indel_marker")
-        for aadr_marker in aadr_markers("1240k"):
-            if aadr_marker.snp_id in rejected_ids:
-                marker_rejections.setdefault(
-                    (
-                        canonical_chromosome(aadr_chrom(aadr_marker.chrom)),
-                        aadr_marker.position,
-                    ),
-                    "unsupported_indel_marker",
-                )
+        if aadr_ho_1240k_path(aadr_root).is_file():
+            for aadr_marker in aadr_markers("1240k", aadr_root):
+                if aadr_marker.snp_id in rejected_ids:
+                    marker_rejections.setdefault(
+                        (
+                            canonical_chromosome(aadr_chrom(aadr_marker.chrom)),
+                            aadr_marker.position,
+                        ),
+                        "unsupported_indel_marker",
+                    )
     asset_summary = {
         "sites": len(markers),
         "source_non_snv_sites": len(catalogue.non_snv_sites),
@@ -524,6 +547,7 @@ def run_chm13(
                 str(Path(outdir, f"{base}_AADR_{panel}")),
                 sample_id=params.aadr_sample_id,
                 sex=params.aadr_sex,
+                reflib_dir=aadr_root,
             )
             record_aadr(outdir, base, panel)
             continue

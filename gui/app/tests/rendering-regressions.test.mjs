@@ -151,7 +151,7 @@ test("WGSExtract opt-in policies render flags and preserve manifest paths with s
     assert.ok(optionDisabledReason(twoM, withPanel("false")), "2M is disabled without the panel");
     assert.ok(optionDisabledReason(twoM, withPanel("")), "2M is disabled until the status is known");
     assert.equal(optionDisabledReason(twoM, withPanel("true")), undefined, "2M is selectable once installed");
-    assert.equal(withoutDisabledOptions(withPanel("false"), [formats]).checkedOptions.microarray_formats, "aadr_1240k");
+    assert.equal(withoutDisabledOptions(withPanel("false"), [formats]).checkedOptions.microarray_formats, "");
     assert.equal(withoutDisabledOptions(withPanel("true"), [formats]).checkedOptions.microarray_formats, "aadr_1240k,aadr_2m");
     assert.deepEqual(wgsCommand("dna-test-files", "microarray-generate", {}, {
       microarray_formats: ["aadr_2m"],

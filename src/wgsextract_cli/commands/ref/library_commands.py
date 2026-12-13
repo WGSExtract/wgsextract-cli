@@ -43,7 +43,7 @@ from wgsextract_cli.core import (
     read_scope,
     somalier_resources,
 )
-from wgsextract_cli.core.aadr_resources import install_aadr_2m
+from wgsextract_cli.core.aadr_resources import install_aadr_panels
 from wgsextract_cli.core.annotation_resources import (
     GNOMAD_URLS,
     build_gnomad_af,
@@ -123,15 +123,18 @@ def run_aadr(params: RefAadrParams) -> None:
     reflib = _library(params.ref)
     if params.delete:
         _delete(
-            "AADR 2M SNP metadata",
+            "AADR SNP panels (HO, 1240K, 2M)",
             library_removal.aadr_paths(reflib),
             [Path(reflib, "aadr")],
         )
         return
     # The GRCh37_to_GRCh38 chain that places it on GRCh38 ships with the bootstrap.
-    installed = install_aadr_2m(reflib)
-    current_result().add_output(installed, "reference_resource")
-    logging.info("Installed CC0 AADR v66.p1 2M SNP metadata: %s", installed)
+    for installed in install_aadr_panels(reflib):
+        current_result().add_output(installed, "reference_resource")
+    logging.info(
+        "Installed CC0 AADR v66.p1 SNP panels (HO, 1240K, 2M) in %s",
+        Path(reflib, "aadr"),
+    )
 
 
 def run_somalier(params: RefSomalierParams) -> None:

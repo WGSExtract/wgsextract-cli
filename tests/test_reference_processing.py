@@ -504,8 +504,8 @@ def test_flattening_keeps_conflicting_duplicates_in_place(tmp_path, caplog):
 # Library paths of files spread across the bootstrap (in archive order, the
 # chains come first).
 _BOOTSTRAP = {
-    "chm13v2-grch38.chain": b"chain",
-    "hg19-chm13v2.chain": b"chain",
+    "chm13v2-grch38.chain.gz": b"chain",
+    "hg19-chm13v2.chain.gz": b"chain",
     "microarray/raw_file_templates/head/MyHeritage_V2.csv": b"template",
     "xgen_plus_spikein.GRCh38num.bed": b"bed",
 }
