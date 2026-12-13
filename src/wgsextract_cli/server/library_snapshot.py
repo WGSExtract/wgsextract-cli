@@ -78,7 +78,7 @@ def encoded_json(value: object) -> bytes:
 def selection_file(file_id: str, chosen: GenomeSelection) -> LibraryFile:
     return LibraryFile(
         id=file_id,
-        name=chosen.path.name,
+        name=chosen.display_name or chosen.path.name,
         kind=chosen.kind,
         status="online_only" if chosen.online_only else "ready",
         size_bytes=chosen.info.st_size,
@@ -121,7 +121,25 @@ def _attach_assignment_selection(
     stamp: tuple[int, ...],
     scope: PathGuard,
     roots: list[tuple[Path, Path]],
+    *,
+    alias: tuple[str, str] | None = None,
 ) -> None:
+    if alias is not None:
+        alias_root, alias_path = alias
+        try:
+            chosen = genome_selection(scope, alias_root, alias_path)
+        except RequestError as error:
+            if error.code == "file_online_only":
+                file["status"] = "online_only"
+                return
+        else:
+            if chosen.path == path and file_stamp(chosen.info) == stamp:
+                file["selection"] = LibrarySelection(
+                    root=alias_root,
+                    path=alias_path,
+                    file_version=chosen.file_version,
+                )
+                return
     for root, actual in roots:
         if not path.is_relative_to(actual):
             continue
@@ -199,16 +217,34 @@ def resolve_scan(
     durable_browse = canonical_library_scope(browse_guard)
     for stored_id, assignment in registry.assignments.items():
         try:
-            chosen = (
-                _resolve_path(Path(absolute), durable_browse, allow_online_only=True)
-                if (absolute := assignment.get("location")) is not None
-                else genome_selection(
+            absolute = assignment.get("location")
+            alias_root = assignment.get("root")
+            alias_path = assignment.get("path")
+            if (
+                absolute is not None
+                and alias_root is not None
+                and alias_path is not None
+            ):
+                chosen = genome_selection(
+                    browse_guard,
+                    alias_root,
+                    alias_path,
+                    durable=True,
+                    allow_online_only=True,
+                )
+                if str(chosen.path) != absolute:
+                    continue
+            elif absolute is not None:
+                chosen = _resolve_path(
+                    Path(absolute), durable_browse, allow_online_only=True
+                )
+            else:
+                chosen = genome_selection(
                     browse_guard,
                     assignment["root"],
                     assignment["path"],
                     allow_online_only=True,
                 )
-            )
             file_id = _id(chosen.path)
             if file_id != stored_id and (
                 absolute is not None
@@ -237,12 +273,16 @@ def resolve_scan(
             locations[file_id] = chosen.path
             assigned.add(file_id)
             if absolute is None and not chosen.online_only:
-                migrated[file_id] = {
+                migrated_entry: Assignment = {
                     "person": person_id,
                     "name": assignment["name"],
                     "fingerprint": chosen.fingerprint,
                     "location": str(chosen.path),
                 }
+                if chosen.root.joinpath(*assignment["path"].split("/")) != chosen.path:
+                    migrated_entry["root"] = assignment["root"]
+                    migrated_entry["path"] = assignment["path"]
+                migrated[file_id] = migrated_entry
             else:
                 migrated.pop(file_id, None)
         except (OSError, RequestError):
@@ -516,10 +556,7 @@ def enrich_snapshot(
     if include_unlisted:
         relate_variant_sources(library["people"], variant_headers)
         roots = sorted(
-            (
-                (root, canonical_library_scope(PathGuard([root])).roots[0])
-                for root in browse_guard.roots
-            ),
+            zip(browse_guard.roots, browse_scope.roots, strict=False),
             key=lambda pair: -len(pair[1].parts),
         )
         for file in (
@@ -529,8 +566,19 @@ def enrich_snapshot(
             if file["status"] == "online_only":
                 continue
             path = resolved.locations[file["id"]]
+            recorded = registry.assignments.get(file["id"])
+            file_alias = (
+                (recorded["root"], recorded["path"])
+                if recorded is not None and "root" in recorded and "path" in recorded
+                else None
+            )
             _attach_assignment_selection(
-                file, path, resolved.stamps[file["id"]], browse_guard, roots
+                file,
+                path,
+                resolved.stamps[file["id"]],
+                browse_guard,
+                roots,
+                alias=file_alias,
             )
     for person in library["people"]:
         summarize_person_sex(person)

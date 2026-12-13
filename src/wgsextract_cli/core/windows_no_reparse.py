@@ -33,7 +33,11 @@ if sys.platform == "win32":
     import msvcrt
     from ctypes import wintypes
 
-    from wgsextract_cli.core.paths import is_reparse_link_tag
+    from wgsextract_cli.core.dataless_io import OnlineOnlyError
+    from wgsextract_cli.core.paths import (
+        is_cloud_offline_attributes,
+        is_reparse_link_tag,
+    )
 
     class _UnicodeString(ctypes.Structure):
         _fields_ = [
@@ -420,6 +424,71 @@ if sys.platform == "win32":
                 stack.callback(_close_handle, parent)
             yield parent
 
+    def verify_windows_anchored_dir(root: Path, *, allow_missing: bool = False) -> None:
+        """Verify every existing component of ``root`` is a non-link directory."""
+        anchor = _drive_anchor(root)
+        if anchor is None or _drive_type(anchor) not in _LOCAL_DRIVE_TYPES:
+            raise ValueError("Files must be on a local drive.")
+        parts = root.parts[1:]
+        if any(_invalid_component(part) for part in parts):
+            raise ValueError("Invalid directory path component.")
+        sharing = _FILE_SHARE_READ | _FILE_SHARE_WRITE
+        with ExitStack() as stack:
+            parent = _create(
+                "\\??\\" + anchor,
+                None,
+                access=_FOLDER_ACCESS,
+                disposition=_FILE_OPEN,
+                options=_FILE_DIRECTORY_FILE,
+                sharing=sharing,
+                ignore_case=True,
+                retry_reparse=False,
+            )
+            stack.callback(_close_handle, parent)
+            for part in parts:
+                try:
+                    parent = _create(
+                        part,
+                        parent,
+                        access=_FOLDER_ACCESS,
+                        disposition=_FILE_OPEN,
+                        options=_FILE_DIRECTORY_FILE,
+                        sharing=sharing,
+                        ignore_case=False,
+                        retry_reparse=False,
+                    )
+                except FileNotFoundError:
+                    if allow_missing:
+                        return
+                    raise
+                stack.callback(_close_handle, parent)
+
+    def _check_not_offline(parent: int, name: str, full_path: Path) -> None:
+        """Inspect attributes relative to ``parent`` without triggering cloud recall."""
+        meta = _create(
+            name,
+            parent,
+            access=_SYNCHRONIZE | _FILE_READ_ATTRIBUTES,
+            disposition=_FILE_OPEN,
+            options=_FILE_NON_DIRECTORY_FILE,
+            sharing=_FILE_SHARE_READ | _FILE_SHARE_WRITE | _FILE_SHARE_DELETE,
+            ignore_case=True,
+            retry_reparse=True,
+        )
+        try:
+            info = _FileBasicInfo()
+            if not _file_information(
+                meta,
+                _FILE_BASIC_INFO,
+                ctypes.byref(info),
+                ctypes.sizeof(info),
+            ):
+                raise ctypes.WinError(ctypes.get_last_error())
+            if is_cloud_offline_attributes(int(info.attributes)):
+                raise OnlineOnlyError(full_path)
+        finally:
+            _close_handle(meta)
+
     @contextmanager
     def open_windows_viewer(
         root: Path,
@@ -427,6 +496,7 @@ if sys.platform == "win32":
         *,
         share_write: bool = False,
         share_delete: bool = False,
+        check_offline: bool = False,
     ) -> Iterator[BinaryIO]:
         """Open a regular read-only file under ``root`` without following links."""
         if not parts or any(_invalid_component(part) for part in parts):
@@ -439,6 +509,8 @@ if sys.platform == "win32":
         if share_delete:
             sharing |= _FILE_SHARE_DELETE
         with windows_directory(root, parts[:-1]) as parent:
+            if check_offline:
+                _check_not_offline(parent, parts[-1], root.joinpath(*parts))
             handle = _create(
                 parts[-1],
                 parent,

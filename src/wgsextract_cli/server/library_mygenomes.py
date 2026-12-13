@@ -22,7 +22,13 @@ from wgsextract_cli.core.dataless_io import (
     OnlineOnlyError,
     without_dataless_materialization,
 )
-from wgsextract_cli.core.folder_scope import is_network_path
+from wgsextract_cli.core.folder_scope import (
+    is_disallowed_root_path,
+    is_network_path,
+    is_unc_share_path,
+    open_anchored_root_fd,
+    supports_safe_dir_fd_links,
+)
 from wgsextract_cli.core.mygenomes.catalog import (
     CatalogFile,
     Entry,
@@ -43,8 +49,11 @@ from .library import (
     file_stamp,
 )
 from .library_browse import _apple_path, canonical_library_scope
-from .operations import PathGuard
+from .operations import PathGuard, RequestError
 from .transport import LibraryFile
+
+if sys.platform == "win32":
+    from wgsextract_cli.core.windows_no_reparse import verify_windows_anchored_dir
 
 if TYPE_CHECKING:
     from .library import FileKind, LibraryScan
@@ -54,6 +63,148 @@ if TYPE_CHECKING:
 def canonical_dir(path: Path) -> Path:
     """Canonical on-disk directory path matching ``canonical_library_scope``."""
     return canonical_library_scope(PathGuard([path])).roots[0]
+
+
+def anchored_mygenomes_dir(
+    approved_root: Path,
+    *,
+    allow_missing: bool = False,
+    for_write: bool = False,
+) -> Path:
+    """Verify ``approved_root`` is reachable without following any link.
+
+    Never re-resolves ``approved_root`` into a new authorization boundary.
+    Fails closed with 403 ``path_not_allowed`` if ``approved_root`` or any
+    existing ancestor has been replaced by a symbolic link or junction, or if
+    a write targets a network or device path.
+    """
+    raw = os.fspath(approved_root)
+    if (
+        "\0" in raw
+        or not approved_root.is_absolute()
+        or is_disallowed_root_path(raw)
+        or (for_write and is_network_path(raw))
+    ):
+        raise RequestError(
+            403,
+            "path_not_allowed",
+            "My Genomes catalog operations require an approved local folder.",
+        )
+    if supports_safe_dir_fd_links():
+        try:
+            fd = open_anchored_root_fd(approved_root, allow_missing=allow_missing)
+        except FileNotFoundError:
+            raise
+        except OSError:
+            raise RequestError(
+                403,
+                "path_not_allowed",
+                "Refusing to access My Genomes through a symbolic link or replaced root.",
+            ) from None
+        if fd is not None:
+            try:
+                if sys.platform == "darwin":
+                    actual = _apple_path(fd)
+                    if os.path.samestat(os.fstat(fd), actual.stat()):
+                        return actual
+            except OSError:
+                pass
+            finally:
+                os.close(fd)
+        return approved_root
+    if sys.platform == "win32":
+        if is_unc_share_path(raw):
+            drive, tail = os.path.splitdrive(raw)
+            current = Path(drive + os.path.sep)
+            for part in (p for p in tail.split(os.path.sep) if p and p != "."):
+                current = current / part
+                try:
+                    info = current.lstat()
+                except FileNotFoundError:
+                    if allow_missing:
+                        return approved_root
+                    raise
+                except OSError:
+                    raise RequestError(
+                        403,
+                        "path_not_allowed",
+                        "Refusing to access My Genomes through a replaced root.",
+                    ) from None
+                if _linked(info) or not stat.S_ISDIR(info.st_mode):
+                    raise RequestError(
+                        403,
+                        "path_not_allowed",
+                        "Refusing to access My Genomes through a symbolic link or replaced root.",
+                    )
+            return approved_root
+        try:
+            verify_windows_anchored_dir(approved_root, allow_missing=allow_missing)
+        except FileNotFoundError:
+            raise
+        except (OSError, ValueError):
+            raise RequestError(
+                403,
+                "path_not_allowed",
+                "Refusing to access My Genomes through a symbolic link or replaced root.",
+            ) from None
+        return approved_root
+    raise RequestError(
+        403,
+        "path_not_allowed",
+        "Safe My Genomes root verification is unavailable on this platform.",
+    )
+
+
+def ensure_anchored_mygenomes_dir(approved_root: Path) -> Path:
+    """Verify ``approved_root`` is anchored for writes, creating missing tail folders safely."""
+    canon_root = anchored_mygenomes_dir(
+        approved_root, allow_missing=True, for_write=True
+    )
+    if sys.platform != "win32" and supports_safe_dir_fd_links():
+        flags = os.O_DIRECTORY | os.O_NOFOLLOW
+        search = getattr(os, "O_SEARCH", getattr(os, "O_PATH", os.O_RDONLY))
+        names = canon_root.parts[1:]
+        try:
+            descriptor = os.open(
+                canon_root.anchor, flags | (search if names else os.O_RDONLY)
+            )
+        except OSError:
+            raise RequestError(
+                403,
+                "path_not_allowed",
+                "Refusing to write My Genomes through a replaced root.",
+            ) from None
+        try:
+            for index, name in enumerate(names, start=1):
+                access = os.O_RDONLY if index == len(names) else search
+                try:
+                    child = os.open(name, flags | access, dir_fd=descriptor)
+                except FileNotFoundError:
+                    try:
+                        os.mkdir(name, dir_fd=descriptor)
+                    except FileExistsError:
+                        pass
+                    child = os.open(name, flags | access, dir_fd=descriptor)
+                os.close(descriptor)
+                descriptor = child
+        except OSError:
+            raise RequestError(
+                403,
+                "path_not_allowed",
+                "Refusing to write My Genomes through a symbolic link or replaced root.",
+            ) from None
+        finally:
+            os.close(descriptor)
+        return anchored_mygenomes_dir(canon_root, allow_missing=False, for_write=True)
+    try:
+        canon_root.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        raise RequestError(
+            403,
+            "path_not_allowed",
+            "Refusing to write My Genomes through a replaced root.",
+        ) from None
+    return anchored_mygenomes_dir(canon_root, allow_missing=False, for_write=True)
 
 
 def _dataless_basename(parent: Path, name: str, info: os.stat_result) -> str | None:
@@ -200,7 +351,7 @@ class CatalogSnapshot:
 @without_dataless_materialization()
 def load_mygenomes_catalog(mygenomes_root: Path, guard: PathGuard) -> CatalogSnapshot:
     """Read My Genomes entries without mutating disk."""
-    canon_root = canonical_dir(mygenomes_root)
+    canon_root = anchored_mygenomes_dir(mygenomes_root, allow_missing=True)
     snapshot = CatalogSnapshot(root=canon_root)
     if not canon_root.is_dir():
         return snapshot
@@ -311,7 +462,10 @@ _INDEX_SUFFIXES: dict[str, tuple[str, ...]] = {
 @without_dataless_materialization()
 def catalogued_allowed_paths(mygenomes_root: Path) -> frozenset[str]:
     """Exact local file paths (and adjacent index paths) catalogued in ``mygenomes_root``."""
-    canon_root = canonical_dir(mygenomes_root)
+    try:
+        canon_root = anchored_mygenomes_dir(mygenomes_root, allow_missing=True)
+    except RequestError:
+        return frozenset()
     if not canon_root.is_dir():
         return frozenset()
     stamp = _catalog_stamp(canon_root)

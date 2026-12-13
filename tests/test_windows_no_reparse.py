@@ -327,6 +327,40 @@ def test_2654_open_windows_viewer_opens_readonly_and_rejects_bad_parts(
                 pass
 
 
+@pytest.mark.parametrize("offline_flag", [0x1000, 0x40000, 0x400000])
+def test_2654_open_windows_viewer_refuses_offline_placeholder_before_data_open(
+    windows, offline_flag
+):
+    from wgsextract_cli.core.dataless_io import OnlineOnlyError
+
+    # Only 3 handles are supplied: volume, Genomes, and the attributes-only check.
+    # A 4th NtCreateFile (data open) would exhaust the mock and fail immediately.
+    _native_creates(windows, [10, 20, 30])
+
+    def query_offline(handle, info_class, result, size):
+        assert info_class == 0  # FileBasicInfo
+        result._obj.attributes = offline_flag
+        return True
+
+    windows.kernel.GetFileInformationByHandleEx.side_effect = query_offline
+    with pytest.raises(OnlineOnlyError):
+        with windows.native.open_windows_viewer(
+            PureWindowsPath(r"C:\Genomes"),
+            ("placeholder.bam",),
+            check_offline=True,
+        ):
+            pass
+
+    assert len(windows.ntdll.NtCreateFile.call_args_list) == 3
+    meta_access = windows.ntdll.NtCreateFile.call_args_list[-1].args[1]
+    assert meta_access & 0x01 == 0  # FILE_READ_DATA was never requested
+    assert [c.args[0] for c in windows.kernel.CloseHandle.call_args_list] == [
+        30,
+        20,
+        10,
+    ]
+
+
 def test_2654_windows_change_time_reads_file_basic_info(windows, tmp_path):
     sample = tmp_path / "sample.bam"
     sample.write_bytes(b"x")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ntpath
 import os
 from pathlib import Path
 
@@ -12,11 +13,13 @@ from wgsextract_cli.commands import serve as serve_cmd
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.folder_scope import (
     FolderScope,
+    authorize_link_hop,
     is_device_path,
     is_disallowed_root_path,
     is_network_path,
     is_unc_share_path,
     path_in_root,
+    supports_safe_dir_fd_links,
 )
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.server.operations import PathGuard, RequestError
@@ -89,11 +92,12 @@ def test_2654_explicitly_configured_unc_root_is_admitted_and_confined() -> None:
     assert flavour.opened == [root]
     assert scope.roots == (Path(root),)
 
-    # Paths strictly inside the configured UNC root are admitted.
+    # Paths strictly inside the configured UNC root are admitted (UNC share
+    # authority is compared case-insensitively per Windows rules).
     for allowed in (
         r"\\server\share\genomes",
         r"\\server\share\genomes\sample.bam",
-        r"\\SERVER\SHARE\Genomes\nested\a.cram",
+        r"\\SERVER\SHARE\genomes\nested\a.cram",
         "//server/share/genomes/sub/b.vcf.gz",
     ):
         assert scope.refusal(allowed) is None, allowed
@@ -235,12 +239,17 @@ def test_2654_folder_scope_admits_intra_root_symlinks_and_refuses_escapes_loops_
     scope = FolderScope([root])
     guard = PathGuard([root])
 
-    # Intra-root symlinks and nonexistent regular output paths are admitted for read scope.
-    assert scope.allows(intra_file)
-    assert scope.allows(intra_dir)
-    assert scope.allows(intra_dir / "v2.bam")
+    # Nonexistent regular output paths are admitted; intra-root symlinks are
+    # admitted where safe dir_fd no-follow hop authorization is available.
     assert scope.allows(root / "future_output.bam")
-    assert scope.allows(intra_dir / "future_output.bam")
+    if supports_safe_dir_fd_links():
+        assert scope.allows(intra_file)
+        assert scope.allows(intra_dir)
+        assert scope.allows(intra_dir / "v2.bam")
+        assert scope.allows(intra_dir / "future_output.bam")
+    else:
+        assert not scope.allows(intra_file)
+        assert not scope.allows(intra_dir)
 
     # Escaping, broken, and looping symlinks are strictly refused.
     for bad in (
@@ -260,3 +269,142 @@ def test_2654_folder_scope_admits_intra_root_symlinks_and_refuses_escapes_loops_
         guard.check_output_path("output", intra_file)
     assert (refused.value.status, refused.value.code) == (403, "path_not_allowed")
     assert os.path.islink(intra_file)
+
+
+def test_2654_path_in_root_folds_authority_without_folding_case_distinct_siblings() -> (
+    None
+):
+    assert path_in_root(
+        r"\\SERVER\SHARE\Data\sample.bam", r"\\server\share\Data", pathmod=ntpath
+    )
+    assert not path_in_root(
+        r"\\SERVER\SHARE\data\sample.bam", r"\\server\share\Data", pathmod=ntpath
+    )
+    assert path_in_root(r"c:\case\Data\sample.bam", r"C:\case\Data", pathmod=ntpath)
+    assert not path_in_root(r"C:\case\data\sample.bam", r"C:\case\Data", pathmod=ntpath)
+
+
+def test_2654_authorize_link_hop_blocks_foreign_unc_and_case_distinct_siblings() -> (
+    None
+):
+    unc_root = r"\\server\share\Data"
+    assert authorize_link_hop(
+        r"\\SERVER\SHARE\Data\sub\v2.bam", unc_root, (), pathmod=ntpath
+    ) == ("sub", "v2.bam")
+    assert authorize_link_hop(r"sub\v2.bam", unc_root, ("a",), pathmod=ntpath) == (
+        "a",
+        "sub",
+        "v2.bam",
+    )
+    for bad in (
+        r"\\host\share\Data\v2.bam",
+        r"\\server\other\Data\v2.bam",
+        r"\\server\share\data\v2.bam",
+        r"..\data\v2.bam",
+        r"\\.\PhysicalDrive0",
+        r"\\?\UNC\server\share\Data\v2.bam",
+        r"C:\local\v2.bam",
+    ):
+        assert authorize_link_hop(bad, unc_root, (), pathmod=ntpath) is None, bad
+
+    # Local root refuses every UNC/network symlink target lexically.
+    assert authorize_link_hop(r"\\host\share\x.bam", "/tmp/root", ("sub",)) is None
+    assert authorize_link_hop("//host/share/x.bam", "/tmp/root", ("sub",)) is None
+
+
+def test_2654_folder_scope_never_probes_unconfigured_unc_link_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "root"
+    outside = tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    secret = outside / "secret.bam"
+    secret.write_bytes(b"secret")
+
+    evil_unc = root / "evil_unc.bam"
+    evil_chain = root / "chain.bam"
+    evil_outside = root / "escape.bam"
+    try:
+        evil_unc.symlink_to(r"\\host\share\secret.bam")
+        evil_chain.symlink_to(evil_unc)
+        evil_outside.symlink_to(secret)
+    except OSError:
+        pytest.skip("Symlinks are unavailable")
+
+    scope = FolderScope([root])
+    probed: list[str] = []
+    real_realpath = os.path.realpath
+    real_stat = os.stat
+    real_lstat = os.lstat
+    real_open = os.open
+
+    def spy_realpath(
+        path: os.PathLike[str] | str, *args: object, **kwargs: object
+    ) -> str:
+        probed.append(f"realpath:{os.fspath(path)}")
+        return real_realpath(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    def spy_stat(
+        path: os.PathLike[str] | str, *args: object, **kwargs: object
+    ) -> os.stat_result:
+        text = os.fspath(path) if isinstance(path, (str, os.PathLike)) else str(path)
+        if r"\\host\share" in text or str(outside) in text:
+            probed.append(f"stat:{text}")
+        return real_stat(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    def spy_lstat(
+        path: os.PathLike[str] | str, *args: object, **kwargs: object
+    ) -> os.stat_result:
+        text = os.fspath(path)
+        if r"\\host\share" in text or str(outside) in text:
+            probed.append(f"lstat:{text}")
+        return real_lstat(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    def spy_open(path: os.PathLike[str] | str, *args: object, **kwargs: object) -> int:
+        text = os.fspath(path)
+        if r"\\host\share" in text or str(outside) in text:
+            probed.append(f"open:{text}")
+        return real_open(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os.path, "realpath", spy_realpath)
+    monkeypatch.setattr(os, "stat", spy_stat)
+    monkeypatch.setattr(os, "lstat", spy_lstat)
+    monkeypatch.setattr(os, "open", spy_open)
+    monkeypatch.setattr(
+        os, "supports_dir_fd", {*os.supports_dir_fd, spy_stat, spy_open}
+    )
+
+    for link in (evil_unc, evil_chain, evil_outside):
+        assert scope.refusal(link) == "outside"
+        assert not scope.allows(link)
+    assert probed == []
+
+
+def test_2654_folder_scope_fails_closed_when_approved_root_is_replaced_with_symlink(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "root"
+    outside = tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    (outside / "secret.bam").write_bytes(b"secret")
+
+    scope = FolderScope([root])
+    root.rmdir()
+    try:
+        root.symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("Symlinks are unavailable")
+
+    assert scope.refusal(root / "secret.bam") == "outside"
+    assert not scope.allows(root / "secret.bam")
+
+
+def test_2654_configured_mygenomes_root_refuses_unc_write_root(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        serve_cmd, "mygenomes_library", lambda: r"\\server\share\mygenomes"
+    )
+    assert serve_cmd._configured_mygenomes_root() is None

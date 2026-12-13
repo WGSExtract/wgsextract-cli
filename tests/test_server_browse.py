@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -11,6 +12,7 @@ import pytest
 
 from tests.server_helpers import Client, _serve
 from tests.server_path_cases import _RecordingFlavour
+from wgsextract_cli.core.folder_scope import supports_safe_dir_fd_links
 from wgsextract_cli.server import library_browse
 from wgsextract_cli.server.operations import PathGuard, RequestError
 
@@ -41,6 +43,10 @@ def test_2654_browse_lists_explicitly_configured_unc_root() -> None:
     assert listing["truncated"] is False
 
 
+@pytest.mark.skipif(
+    not supports_safe_dir_fd_links(),
+    reason="intra-root symlink traversal requires dir_fd no-follow link resolution",
+)
 def test_2654_browse_and_register_allow_intra_root_symlinks_and_block_escapes(
     tmp_path: Path,
 ) -> None:
@@ -99,7 +105,8 @@ def test_2654_browse_and_register_allow_intra_root_symlinks_and_block_escapes(
             ("v2.vcf", "alias_dir/v2.vcf", "VCF")
         ]
 
-        # Registering a genome selected through an intra-root symlink succeeds.
+        # Registering a genome selected through an intra-root symlink succeeds
+        # and survives the next inventory refresh via its preserved alias.
         version = _inventory(client)["version"]
         status, reg = client.request(
             "POST",
@@ -113,6 +120,27 @@ def test_2654_browse_and_register_allow_intra_root_symlinks_and_block_escapes(
             },
         )
         assert status == 200, reg
+
+        refreshed = _inventory(client)
+        assert refreshed["version"] == reg["version"]
+        alice = next(
+            (p for p in refreshed["people"] if p["id"] == reg["person_id"]), None
+        )
+        assert alice is not None
+        assert alice["name"] == "Alice"
+        assert [(f["id"], f["name"], f["kind"]) for f in alice["files"]] == [
+            (reg["file_id"], "from_blob.vcf", "VCF")
+        ]
+
+        # Retargeting the alias to a different blob invalidates the durable assignment.
+        other_blob = blob_dir / "sha256_other"
+        other_blob.write_text("##fileformat=VCFv4.2\n", encoding="utf-8")
+        (root_a / "from_blob.vcf").unlink()
+        (root_a / "from_blob.vcf").symlink_to(other_blob)
+        retargeted = _inventory(client)
+        assert all(
+            f["id"] != reg["file_id"] for p in retargeted["people"] for f in p["files"]
+        )
 
         # Escaping, cross-root, broken, and looping links are strictly refused.
         for bad_dir in ("escape_dir", "broken.vcf", "loop.vcf"):
@@ -136,6 +164,10 @@ def test_2654_browse_and_register_allow_intra_root_symlinks_and_block_escapes(
             ), bad_file
 
 
+@pytest.mark.skipif(
+    not supports_safe_dir_fd_links(),
+    reason="intra-root symlink traversal requires dir_fd no-follow link resolution",
+)
 def test_2654_browse_blocks_symlink_directory_cycles(tmp_path: Path) -> None:
     root = tmp_path / "root"
     dir_a = root / "dir_a"
@@ -178,6 +210,10 @@ def test_2654_browse_blocks_symlink_directory_cycles(tmp_path: Path) -> None:
     assert (refused.value.status, refused.value.code) == (403, "path_not_allowed")
 
 
+@pytest.mark.skipif(
+    not supports_safe_dir_fd_links(),
+    reason="intra-root symlink traversal requires dir_fd no-follow link resolution",
+)
 def test_2654_browse_all_files_handles_intra_root_symlink_without_reading_content(
     tmp_path: Path,
 ) -> None:
@@ -202,3 +238,145 @@ def test_2654_browse_all_files_handles_intra_root_symlink_without_reading_conten
         ("alias.txt", "file", len("metadata only")),
         ("real.txt", "file", len("metadata only")),
     ]
+
+
+def test_2654_browse_never_probes_unconfigured_unc_symlink_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    good = root / "good.vcf"
+    good.write_text("##fileformat=VCFv4.2\n", encoding="utf-8")
+
+    evil_file = root / "evil_unc.vcf"
+    evil_dir = root / "evil_dir"
+    evil_hop = root / "hop.vcf"
+    try:
+        evil_file.symlink_to(r"\\host\share\secret.vcf")
+        evil_dir.symlink_to(r"\\host\share\dir", target_is_directory=True)
+        evil_hop.symlink_to(evil_file)
+    except OSError:
+        pytest.skip("Symlinks are unavailable")
+
+    guard = PathGuard([root])
+    [root_entry] = library_browse.browse(guard, "", "")["entries"]
+    root_id = root_entry["root"]
+
+    probed: list[str] = []
+    real_realpath = os.path.realpath
+    real_resolve = Path.resolve
+    real_stat = os.stat
+    real_lstat = os.lstat
+    real_open = os.open
+
+    def spy_realpath(
+        path: os.PathLike[str] | str, *args: object, **kwargs: object
+    ) -> str:
+        probed.append(f"realpath:{os.fspath(path)}")
+        return real_realpath(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    def spy_resolve(self: Path, *args: object, **kwargs: object) -> Path:
+        if r"\\host\share" in str(self) or self.name in {
+            "evil_unc.vcf",
+            "evil_dir",
+            "hop.vcf",
+        }:
+            probed.append(f"resolve:{self}")
+        return real_resolve(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    def spy_stat(
+        path: os.PathLike[str] | str, *args: object, **kwargs: object
+    ) -> os.stat_result:
+        text = os.fspath(path) if isinstance(path, (str, os.PathLike)) else str(path)
+        if r"\\host\share" in text:
+            probed.append(f"stat:{text}")
+        return real_stat(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    def spy_lstat(
+        path: os.PathLike[str] | str, *args: object, **kwargs: object
+    ) -> os.stat_result:
+        text = os.fspath(path)
+        if r"\\host\share" in text:
+            probed.append(f"lstat:{text}")
+        return real_lstat(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    def spy_open(path: os.PathLike[str] | str, *args: object, **kwargs: object) -> int:
+        text = os.fspath(path)
+        if r"\\host\share" in text:
+            probed.append(f"open:{text}")
+        return real_open(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os.path, "realpath", spy_realpath)
+    monkeypatch.setattr(Path, "resolve", spy_resolve)
+    monkeypatch.setattr(os, "stat", spy_stat)
+    monkeypatch.setattr(os, "lstat", spy_lstat)
+    monkeypatch.setattr(os, "open", spy_open)
+    monkeypatch.setattr(
+        os, "supports_dir_fd", {*os.supports_dir_fd, spy_stat, spy_open}
+    )
+
+    listing = library_browse.browse(guard, root_id, "")
+    assert [e["name"] for e in listing["entries"]] == ["good.vcf"]
+    for bad in ("evil_dir", "evil_unc.vcf", "hop.vcf"):
+        with pytest.raises(RequestError) as refused_dir:
+            library_browse.browse(guard, root_id, bad)
+        assert (refused_dir.value.status, refused_dir.value.code) == (
+            403,
+            "path_not_allowed",
+        )
+        with pytest.raises(RequestError) as refused_file:
+            with library_browse.opened_genome(guard, root_id, bad):
+                pass
+        assert (refused_file.value.status, refused_file.value.code) == (
+            403,
+            "path_not_allowed",
+        )
+    assert probed == []
+
+
+def test_2654_browse_fails_closed_when_approved_root_or_ancestor_is_replaced(
+    tmp_path: Path,
+) -> None:
+    parent = tmp_path / "parent"
+    root = parent / "allowed"
+    root.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.vcf").write_text("##fileformat=VCFv4.2\n", encoding="utf-8")
+
+    guard = PathGuard([root])
+    [root_entry] = library_browse.browse(guard, "", "")["entries"]
+    root_id = root_entry["root"]
+
+    # Case 1: approved root itself is replaced by a symlink.
+    root.rmdir()
+    try:
+        root.symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("Symlinks are unavailable")
+    with pytest.raises(RequestError) as refused:
+        library_browse.browse(guard, root_id, "")
+    assert (refused.value.status, refused.value.code) == (403, "path_not_allowed")
+    with pytest.raises(RequestError) as refused_open:
+        with library_browse.opened_genome(guard, root_id, "secret.vcf"):
+            pass
+    assert (refused_open.value.status, refused_open.value.code) == (
+        403,
+        "path_not_allowed",
+    )
+
+    # Case 2: an ancestor of the approved root is replaced by a symlink.
+    root.unlink()
+    parent.rmdir()
+    outside_parent = tmp_path / "outside_parent"
+    (outside_parent / "allowed").mkdir(parents=True)
+    (outside_parent / "allowed" / "secret.vcf").write_text(
+        "##fileformat=VCFv4.2\n", encoding="utf-8"
+    )
+    parent.symlink_to(outside_parent, target_is_directory=True)
+    with pytest.raises(RequestError) as refused_ancestor:
+        library_browse.browse(guard, root_id, "")
+    assert (refused_ancestor.value.status, refused_ancestor.value.code) == (
+        403,
+        "path_not_allowed",
+    )

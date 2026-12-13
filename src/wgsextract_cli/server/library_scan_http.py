@@ -50,7 +50,12 @@ from wgsextract_cli.core.pinned_folder import StagedPathError
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 from .library import _id
-from .library_mygenomes import _GENOME_ROLES, canonical_dir, canonical_file
+from .library_mygenomes import (
+    _GENOME_ROLES,
+    anchored_mygenomes_dir,
+    canonical_dir,
+    canonical_file,
+)
 from .library_mygenomes_writes import (
     catalog_error,
     check_entry_writable,
@@ -84,7 +89,7 @@ def _require_mygenomes(http: Handler) -> Path:
         raise RequestError(
             400, "usage", "My Genomes library is not configured on this server."
         )
-    return canonical_dir(root)
+    return anchored_mygenomes_dir(root, allow_missing=True, for_write=True)
 
 
 def _current_version_locked(http: Handler) -> str:

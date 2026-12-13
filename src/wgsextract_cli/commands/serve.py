@@ -21,7 +21,7 @@ from wgsextract_cli.core.config import (
     settings,
     typed_settings,
 )
-from wgsextract_cli.core.folder_scope import is_disallowed_root_path
+from wgsextract_cli.core.folder_scope import is_disallowed_root_path, is_network_path
 from wgsextract_cli.core.results import json_mode
 from wgsextract_cli.core.users_workspace import users_workspace
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
@@ -53,12 +53,12 @@ def _explicit_roots(extra: Iterable[str]) -> list[Path]:
 
 
 def _configured_mygenomes_root() -> Path | None:
-    """The configured My Genomes folder when it is a valid allowed workspace root."""
+    """The configured My Genomes folder when it is a valid local workspace root."""
     value = mygenomes_library()
     if not value:
         return None
     root = Path(os.path.expanduser(str(value)))
-    if is_disallowed_root_path(str(root)):
+    if is_network_path(str(root)):
         return None
     workspace = users_workspace()
     if root.is_dir() or (workspace and _uncreated_workspace_root(root, workspace)):
