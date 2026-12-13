@@ -16,15 +16,18 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
 
-const (
-	sessionLifetime          = 30 * 24 * time.Hour
-	defaultRateLimitWindow   = 15 * time.Minute
-	defaultMaxAttemptsPerIP  = 5
-	defaultMaxGlobalAttempts = 20
-	maxActiveSessions        = 64
-	lastSeenPersistInterval  = 30 * time.Second
+var (
+	defaultSessionLimits     = policy.Default().Limits.Auth
+	sessionLifetime          = time.Duration(defaultSessionLimits.SessionLifetimeSeconds) * time.Second
+	defaultRateLimitWindow   = time.Duration(defaultSessionLimits.RateLimitWindowSeconds) * time.Second
+	defaultMaxAttemptsPerIP  = defaultSessionLimits.MaxAttemptsPerIP
+	defaultMaxGlobalAttempts = defaultSessionLimits.MaxGlobalAttempts
+	maxActiveSessions        = defaultSessionLimits.MaxActiveSessions
+	lastSeenPersistInterval  = time.Duration(defaultSessionLimits.LastSeenPersistIntervalSeconds) * time.Second
 )
 
 var (

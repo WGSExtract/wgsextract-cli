@@ -12,9 +12,13 @@ import (
 	"strings"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
 
-const maxUpstreamJSONBytes = 16 << 20 // 16 MiB matching tool-bridge.ts
+var (
+	maxUpstreamJSONBytes      = policy.Default().Limits.Queries.MaxJSONBytes
+	maxBrowseQueryParamLength = policy.Default().Limits.Library.MaxBrowsePathLength
+)
 
 var allowedBrowsePickerParams = map[string]struct{}{
 	"root":   {},
@@ -29,7 +33,7 @@ func validateAllowedQueryParams(rawQuery string, allowed map[string]struct{}) (u
 		return nil, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Unexpected or repeated tool parameter.", Code: "usage"}
 	}
 	for key, vals := range parsed {
-		if _, ok := allowed[key]; !ok || len(vals) != 1 || len(vals[0]) > 4096 {
+		if _, ok := allowed[key]; !ok || len(vals) != 1 || len(vals[0]) > maxBrowseQueryParamLength {
 			return nil, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Unexpected or repeated tool parameter.", Code: "usage"}
 		}
 	}

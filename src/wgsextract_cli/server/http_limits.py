@@ -10,7 +10,11 @@ from socketserver import TCPServer
 from threading import BoundedSemaphore, Lock, Timer
 from typing import Any
 
-WRITE_TIMEOUT_SECONDS = 10.0
+from wgsextract_cli.policy import load_default_policy
+
+_HTTP_LIMITS = load_default_policy().limits.http
+WRITE_TIMEOUT_SECONDS = float(_HTTP_LIMITS.write_timeout_seconds)
+MAX_CONNECTIONS_LIMIT = _HTTP_LIMITS.max_connections_max
 _DRAIN_CHUNK_BYTES = 8192
 
 
@@ -25,8 +29,10 @@ class LimitedHTTPServer(ThreadingHTTPServer):
         max_connections: int,
         header_timeout_seconds: float,
     ) -> None:
-        if not 1 <= max_connections <= 256:
-            raise ValueError("server.max_connections must be between 1 and 256.")
+        if not 1 <= max_connections <= MAX_CONNECTIONS_LIMIT:
+            raise ValueError(
+                f"server.max_connections must be between 1 and {MAX_CONNECTIONS_LIMIT}."
+            )
         if not math.isfinite(header_timeout_seconds) or header_timeout_seconds <= 0:
             raise ValueError("server.header_timeout_seconds must be positive.")
         self.header_timeout_seconds = header_timeout_seconds

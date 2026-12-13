@@ -10,12 +10,16 @@ import (
 	"strings"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
 
 const (
-	viewerMaxFallbackBytes    int64 = 32 << 20 // 32 MiB whole-file / open-ended / suffix limit
-	viewerMaxClosedRangeBytes int64 = 64 << 20 // 64 MiB closed range limit
-	viewerChunkBytes          int64 = 64 << 10 // 64 KiB streaming chunk size
+	viewerChunkBytes int64 = 64 << 10 // 64 KiB streaming chunk size
+)
+
+var (
+	viewerMaxFallbackBytes    = policy.Default().Limits.Viewer.MaxFallbackBytes
+	viewerMaxClosedRangeBytes = policy.Default().Limits.Viewer.MaxClosedRangeBytes
 )
 
 var httpByteRangeRe = regexp.MustCompile(`^bytes=([0-9]{0,20})-([0-9]{0,20})$`)

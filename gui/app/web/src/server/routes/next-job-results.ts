@@ -13,6 +13,7 @@ import { currentJobResult } from "./batch-result-current.js";
 import type { RequestHandlerContext } from "./context.js";
 import { isRemoteAccessSuppressed } from "./remote-access.js";
 import { inlineType } from "../../../../shared/artifact-type.js";
+import { defaultPolicy } from "../../../../shared/policy.js";
 
 export type FileRecord = {
     path: string;
@@ -90,7 +91,7 @@ export async function checkFile(output: FileRecord, roots: string[], requireIden
     }
 }
 
-const maxRelatednessTableBytes = 4 * 1024 ** 2;
+const maxRelatednessTableBytes = defaultPolicy().limits.queries.max_relatedness_table_bytes;
 
 async function relatednessTable(outputs: FileRecord[], role: string, roots: string[], signal: AbortSignal) {
     const record = outputs.find((file) => file.role === role && /\.tsv$/i.test(file.path));

@@ -5,17 +5,18 @@ import { open, realpath } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
+import { defaultPolicy } from "../../../shared/policy.js";
 import { HttpError } from "./errors.js";
 import { remoteAccessSuppressedError } from "./request-guard.js";
 import { byteRange } from "./viewer-files.js";
 
-export const artifactPolicy = [
-    "sandbox", "default-src 'none'", "script-src 'none'", "style-src 'unsafe-inline'", "img-src data:", "font-src data:",
-    "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
-].join("; ");
+const policyLimits = defaultPolicy().limits;
+
+export const artifactPolicy = policyLimits.csp.artifact_sandbox;
+const maxArtifactFilenameChars = policyLimits.artifacts.max_filename_chars;
 
 export function artifactFilename(name: string) {
-    return Array.from(name.replace(/[\p{C}\\/:*?"<>|]/gu, "_")).slice(-150).join("");
+    return Array.from(name.replace(/[\p{C}\\/:*?"<>|]/gu, "_")).slice(-maxArtifactFilenameChars).join("");
 }
 
 export function artifactDisposition(action: "inline" | "attachment", name: string) {

@@ -21,11 +21,20 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/opener"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
 
 const (
-	maxRelatednessTableBytes = 4 << 20 // 4 MiB matching next-job-results.ts
-	wgseFP1BlockBytes        = 1 << 20 // 1 MiB matching batch-result-current.ts
+	wgseFP1BlockBytes = 1 << 20 // 1 MiB matching batch-result-current.ts
+)
+
+var (
+	maxRelatednessTableBytes = policy.Default().Limits.Queries.MaxRelatednessTableBytes
+	nextLogPreviewQuery      = fmt.Sprintf(
+		"tail=%d&max_bytes=%d",
+		policy.Default().Limits.Jobs.LogPreviewTailLines,
+		policy.Default().Limits.Jobs.LogPreviewMaxBytes,
+	)
 )
 
 var (
@@ -397,7 +406,7 @@ func (s *Server) handleNextJobs(w http.ResponseWriter, r *http.Request, info req
 		s.forwardToUpstream(w, r, upstreamForwardSpec{
 			method:              http.MethodGet,
 			upstreamPath:        "/v1/jobs/" + jobID + "/log",
-			upstreamQuery:       "tail=200&max_bytes=262144",
+			upstreamQuery:       nextLogPreviewQuery,
 			headers:             make(http.Header),
 			jobServerErrorShape: false,
 			allowLogTruncated:   true,

@@ -22,6 +22,9 @@ from wgsextract_cli.core.network_options import NETWORK_MODES
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.storage_options import WORKING_COPY_MODES
 from wgsextract_cli.core.thread_count import parse_thread_count
+from wgsextract_cli.policy import load_default_policy
+
+_POLICY_LIMITS = load_default_policy().limits
 
 Kind = Literal["bool", "int", "float", "str", "paths", "table", "threads"]
 
@@ -79,7 +82,7 @@ class DevSettings:
         False, "Cache downloads under $XDG_CACHE_HOME/wgsextract for reuse"
     )
     download_cache_ttl_seconds: int = setting(
-        7 * 24 * 60 * 60,
+        _POLICY_LIMITS.storage.download_cache_ttl_seconds,
         "Seconds before an unused download cache item is pruned",
         minimum=0,
     )
@@ -116,16 +119,16 @@ class ServerSettings:
         "Advertised HTTP/HTTPS client origin; required for non-loopback listening, with its authority in allowed_hosts",
     )
     max_connections: int = setting(
-        32,
+        _POLICY_LIMITS.http.max_connections_default,
         "Maximum accepted HTTP connections, including unauthenticated peers",
         minimum=1,
-        maximum=256,
+        maximum=_POLICY_LIMITS.http.max_connections_max,
     )
     header_timeout_seconds: float = setting(
-        10.0,
+        float(_POLICY_LIMITS.http.header_timeout_seconds),
         "Absolute request-header and keep-alive idle deadline; does not limit authenticated responses",
-        minimum=0.1,
-        maximum=60,
+        minimum=_POLICY_LIMITS.http.header_timeout_min_seconds,
+        maximum=_POLICY_LIMITS.http.header_timeout_max_seconds,
     )
     remote_port: int = setting(
         0,
@@ -136,8 +139,8 @@ class ServerSettings:
     )
 
 
-DEFAULT_JOB_HISTORY_MIN_JOBS = 100
-DEFAULT_JOB_HISTORY_MAX_BYTES = 64 * 1024**2
+DEFAULT_JOB_HISTORY_MIN_JOBS = _POLICY_LIMITS.jobs.history_min_jobs
+DEFAULT_JOB_HISTORY_MAX_BYTES = _POLICY_LIMITS.jobs.history_max_bytes
 MAX_JOB_HISTORY_VALUE = 2**53 - 1
 
 
@@ -167,10 +170,14 @@ class StorageSettings:
         None, "Local SSD directory for the private working-copy cache", path=True
     )
     working_copy_max_size: float = setting(
-        250.0, "Maximum cache size in GiB (0 disables new copies)", minimum=0
+        float(_POLICY_LIMITS.storage.working_copy_max_size_gib),
+        "Maximum cache size in GiB (0 disables new copies)",
+        minimum=0,
     )
     working_copy_idle_hours: float = setting(
-        24.0, "Hours to retain a working copy after its last use", minimum=0.0
+        float(_POLICY_LIMITS.storage.working_copy_idle_hours),
+        "Hours to retain a working copy after its last use",
+        minimum=0.0,
     )
 
 
@@ -301,12 +308,12 @@ class Settings:
         maximum=65535,
     )
     server_max_jobs: int = setting(
-        1,
+        _POLICY_LIMITS.jobs.server_max_jobs,
         "Long `wgsextract serve` analysis jobs that run at once",
         minimum=1,
     )
     server_max_downloads: int = setting(
-        3,
+        _POLICY_LIMITS.jobs.server_max_downloads,
         "Dedicated downloads that `wgsextract serve` runs at once",
         minimum=1,
     )
@@ -536,13 +543,13 @@ class Settings:
         choices=("corrected", "vendor"),
     )
     qc_min_diploid_depth: float = setting(
-        15.0,
+        float(_POLICY_LIMITS.quality_thresholds.qc_min_diploid_depth),
         "Warn before microarray/VCF genotypes, and paint ancestry directly from "
         "the reads, below this mean autosomal depth (0 disables both)",
         minimum=0,
     )
     qc_min_haploid_depth: float = setting(
-        3.0,
+        float(_POLICY_LIMITS.quality_thresholds.qc_min_haploid_depth),
         "Warn before chrY/mtDNA haplogroups below this mean depth (0 disables)",
         minimum=0,
     )
@@ -566,31 +573,31 @@ class Settings:
         maximum=1,
     )
     qc_max_contamination: float = setting(
-        0.03,
+        _POLICY_LIMITS.quality_thresholds.qc_max_contamination,
         "Warn, and cap confidence labels at moderate, when `qc contamination` "
         "estimates more of the reads (FREEMIX) come from another person",
         minimum=0,
         maximum=1,
     )
     confidence_min_depth: float = setting(
-        10.0,
+        float(_POLICY_LIMITS.quality_thresholds.confidence_min_depth),
         "Label rare/clinical variant calls below this read depth low confidence "
         "(halved for haploid calls)",
         minimum=0,
     )
     confidence_high_depth: float = setting(
-        20.0,
+        float(_POLICY_LIMITS.quality_thresholds.confidence_high_depth),
         "Label rare/clinical variant calls below this read depth (and at least "
         "confidence_min_depth) moderate confidence",
         minimum=0,
     )
     confidence_min_gq: float = setting(
-        20.0,
+        float(_POLICY_LIMITS.quality_thresholds.confidence_min_gq),
         "Label rare/clinical variant calls below this genotype quality low confidence",
         minimum=0,
     )
     confidence_high_gq: float = setting(
-        30.0,
+        float(_POLICY_LIMITS.quality_thresholds.confidence_high_gq),
         "Label rare/clinical variant calls below this genotype quality (and at "
         "least confidence_min_gq) moderate confidence",
         minimum=0,
@@ -650,13 +657,13 @@ class Settings:
         None, "Custom scoring TSV[.gz], overriding Catalog weights", path=True
     )
     pgs_min_match: float = setting(
-        0.75,
+        _POLICY_LIMITS.quality_thresholds.pgs_min_match,
         "Minimum PGS match fraction for percentile eligibility",
         minimum=0,
         maximum=1,
     )
     pgs_keep_ambiguous: bool = setting(
-        False,
+        _POLICY_LIMITS.quality_thresholds.pgs_keep_ambiguous,
         "Keep palindromic SNPs only with independently verified forward-strand alleles",
     )
     dev: DevSettings = field(default_factory=DevSettings)

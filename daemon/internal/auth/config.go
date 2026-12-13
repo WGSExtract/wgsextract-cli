@@ -8,12 +8,23 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 
 	toml "github.com/pelletier/go-toml/v2"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
 
-const credentialFileMode os.FileMode = 0o600
+func parsePolicyFileMode(octal string) os.FileMode {
+	parsed, err := strconv.ParseUint(octal, 8, 32)
+	if err != nil {
+		panic(fmt.Sprintf("invalid policy credential_file_mode_octal %q: %v", octal, err))
+	}
+	return os.FileMode(parsed)
+}
+
+var credentialFileMode = parsePolicyFileMode(policy.Default().Limits.Auth.CredentialFileModeOctal)
 
 // syncDirectoryFn is a package-internal hook so tests can deterministically
 // simulate directory fsync failures during durable revocation and marker writes.

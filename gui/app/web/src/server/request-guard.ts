@@ -1,25 +1,22 @@
 import { randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { defaultPolicy } from "../../../shared/policy.js";
 import { HttpError } from "./errors.js";
 import { isNumericLoopback } from "./local-job-server-url.js";
 import { hasSessionCookie, isRemoteSessionAllowedRoute, type RemoteSessionSummary } from "./remote-access.js";
 import { tokenMatches } from "./token-comparison.js";
 
-export const apiTokenHeader = "x-gfc-token";
+const policySnapshot = defaultPolicy();
+const authLimits = policySnapshot.limits.auth;
+const remoteSessionPolicy = policySnapshot.privacy_redaction.remote_session;
+
+export const apiTokenHeader = authLimits.api_token_header.toLowerCase();
 const apiTokenEnvironmentKey = "GFC_API_TOKEN";
-const minimumTokenLength = 32;
+const minimumTokenLength = authLimits.min_api_token_length;
 const loopbackHostnames = ["127.0.0.1", "localhost", "[::1]"];
 const personPhotoUploadPath = /^\/v1\/library\/people\/(?:[a-f0-9]{32}|[a-f0-9]{64})\/photo$/;
 
-export const allowedPhotoMediaTypes = new Set([
-    "image/jpeg",
-    "image/png",
-    "image/webp",
-    "image/gif",
-    "image/avif",
-    "image/heic",
-    "image/heif",
-]);
+export const allowedPhotoMediaTypes = new Set(policySnapshot.limits.person_photo.allowed_media_types);
 
 const remoteListenerRequests = new WeakSet<IncomingMessage>();
 
@@ -43,20 +40,7 @@ export function hasForwardedHeaders(request: Pick<IncomingMessage, "headers">): 
     });
 }
 
-export const contentSecurityPolicy = [
-    "default-src 'none'",
-    "script-src 'self'",
-    "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob:",
-    "font-src 'self'",
-    "frame-src 'self'",
-    // Tauri IPC uses the ipc: scheme (or http://ipc.localhost on Windows).
-    "connect-src 'self' ipc: http://ipc.localhost",
-    "base-uri 'none'",
-    "form-action 'none'",
-    "frame-ancestors 'none'",
-    "object-src 'none'",
-].join("; ");
+export const contentSecurityPolicy = policySnapshot.limits.csp.app;
 
 /** Takes the launcher-provided token from the environment (so child commands never inherit it) or makes one. */
 export function takeApiToken(environment: NodeJS.ProcessEnv = process.env): string {
@@ -93,8 +77,8 @@ export interface RequestGuardOptions {
 export function remoteAccessSuppressedError(): HttpError {
     return new HttpError(
         403,
-        "Remote access is paused until it is turned on again in Settings on the computer running WGS Extract.",
-        "remote_access_suppressed",
+        policySnapshot.resolved_texts[remoteSessionPolicy.suppressed_text_key] ?? "",
+        remoteSessionPolicy.suppressed_code,
     );
 }
 

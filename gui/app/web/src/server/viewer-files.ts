@@ -4,11 +4,12 @@ import { open, realpath, stat } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
+import { defaultPolicy } from "../../../shared/policy.js";
 import { HttpError, isErrnoCode } from "./errors.js";
 import { tokenMatches } from "./token-comparison.js";
 import type { ViewerRsidIndex } from "./viewer-rsids.js";
 
-const maximumReadBytes = 32 * 1024 * 1024;
+const maximumReadBytes = defaultPolicy().limits.viewer.max_fallback_bytes;
 const idleLifetimeMs = 60 * 60 * 1000;
 const maximumSessions = 8;
 const outsideLibraries = "Viewer path is outside the configured libraries.";

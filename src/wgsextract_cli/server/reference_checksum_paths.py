@@ -91,6 +91,7 @@ from wgsextract_cli.core.resource_mirrors import mirror_for, mirror_staging_path
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_files import is_vcf_path
 from wgsextract_cli.core.vcf_repair import probe_vcf_header
+from wgsextract_cli.policy import load_default_policy
 
 from .analysis_downloads import input_header_build
 from .reference_resources import resource_download_files
@@ -592,7 +593,7 @@ def _recorded_verification_paths(path: Path) -> Iterator[Path]:
 
 
 # Distinct aliases can multiply the scan even without a directory cycle.
-_BOOTSTRAP_FALLBACK_ENTRY_LIMIT = 20_000
+_BOOTSTRAP_FALLBACK_ENTRY_LIMIT = load_default_policy().limits.library.max_entries
 
 
 def _bootstrap_manifest_asset_candidates(root: Path) -> Iterator[Path]:

@@ -1191,11 +1191,23 @@ export function resolvePolicy(
     };
 }
 
+let cachedDefaultPolicy: ResolvedPolicyPayload | undefined;
+
 /** Resolve the bundled canonical policy offline without caller-supplied sources. */
 export function resolveDefaultPolicy(
     options: PolicyResolveOptions = {},
 ): ResolvedPolicyPayload {
     return resolvePolicy(BUNDLED_POLICY_SOURCES, options);
+}
+
+/** Return the cached canonical default policy snapshot (region="default", locale="en"). */
+export function defaultPolicy(): ResolvedPolicyPayload {
+    cachedDefaultPolicy ??= resolveDefaultPolicy({
+        osLocale: "en",
+        policyRegion: "default",
+        locale: "en",
+    });
+    return cachedDefaultPolicy;
 }
 
 function canonicalizeValue(value: unknown): unknown {

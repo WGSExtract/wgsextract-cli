@@ -2,9 +2,14 @@ import { createHash } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import path from "node:path";
 import type { BrowsePickerListing } from "../../../../shared/types.js";
+import { defaultPolicy } from "../../../../shared/policy.js";
 import { HttpError } from "../errors.js";
 import { openJobServerResponse, type JobServerAddress } from "../job-server-client.js";
 import { checkFile, localAbsolute, type FileRecord } from "./next-job-results.js";
+
+const policyLimits = defaultPolicy().limits;
+const maxUpstreamJsonBytes = policyLimits.queries.max_json_bytes;
+const maxBrowseParamLength = policyLimits.library.max_browse_path_length;
 
 export const artifactRoute = /^\/v1\/jobs\/([A-Za-z0-9-]+)\/(variants|report)$/;
 
@@ -20,7 +25,7 @@ export async function readJobServerJSON<T>(address: JobServerAddress, target: st
     let bytes = 0;
     for await (const chunk of response) {
         bytes += chunk.length;
-        if (bytes > 16 * 1024 ** 2) throw new HttpError(502, "The local job server response is too large.");
+        if (bytes > maxUpstreamJsonBytes) throw new HttpError(502, "The local job server response is too large.");
         chunks.push(chunk);
     }
     try { return JSON.parse(Buffer.concat(chunks).toString("utf8")) as T; }
@@ -41,7 +46,7 @@ function inside(root: string, file: string) {
 function checkQuery(query: URLSearchParams, allowed: ReadonlySet<string>) {
     const seen = new Set<string>();
     for (const [key, value] of query) {
-        if (!allowed.has(key) || seen.has(key) || value.length > 4096) {
+        if (!allowed.has(key) || seen.has(key) || value.length > maxBrowseParamLength) {
             throw new HttpError(400, "Unexpected or repeated tool parameter.", "usage");
         }
         seen.add(key);

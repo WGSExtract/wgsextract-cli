@@ -1,11 +1,12 @@
 import { open, type FileHandle } from "node:fs/promises";
 import { gunzipSync } from "node:zlib";
 import { ViewerFileError } from "../../../shared/genome-viewer.js";
+import { defaultPolicy } from "../../../shared/policy.js";
 import { validateTrackRecord } from "../../../shared/viewer-track-records.js";
 import { viewerContigAliases } from "./viewer-reference-metadata.js";
 import { tabixContigs, type TabixPreset } from "./viewer-tabix-metadata.js";
 
-const limit = 32 * 1024 * 1024;
+const limit = defaultPolicy().limits.viewer.max_fallback_bytes;
 
 /** Metadata reads are bounded too: never decompress an entire indexed track. */
 class MetadataReader {

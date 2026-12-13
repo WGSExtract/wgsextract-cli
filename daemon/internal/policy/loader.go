@@ -11,6 +11,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 )
 
 var (
@@ -305,6 +306,28 @@ func LoadFromDir(dir string, opts Options) (*ResolvedPolicy, error) {
 // It never searches or trusts the working directory.
 func LoadDefault(opts Options) (*ResolvedPolicy, error) {
 	return LoadFromFS(EmbeddedFS(), opts)
+}
+
+var (
+	defaultPolicyOnce     sync.Once
+	defaultPolicySnapshot *ResolvedPolicy
+)
+
+// Default returns the cached canonical default policy snapshot (region="default", locale="en")
+// resolved via LoadDefault from the embedded release policy bundle.
+func Default() *ResolvedPolicy {
+	defaultPolicyOnce.Do(func() {
+		resolved, err := LoadDefault(Options{
+			OSLocale:     "en",
+			PolicyRegion: string(RegionDefault),
+			Locale:       string(LocaleEN),
+		})
+		if err != nil {
+			panic(fmt.Sprintf("load canonical default policy: %v", err))
+		}
+		defaultPolicySnapshot = resolved
+	})
+	return defaultPolicySnapshot
 }
 
 type requiredTextRef struct {

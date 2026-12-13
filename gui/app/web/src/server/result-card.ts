@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import path from "node:path";
 import type { SavedResultCard } from "../../../shared/job-history.js";
+import { defaultPolicy } from "../../../shared/policy.js";
 import type { ResultFile } from "../../../shared/result-document.js";
 import { errnoCode, HttpError } from "./errors.js";
 import type { ResultPaths } from "./result-paths.js";
@@ -10,7 +11,7 @@ import type { ResultPaths } from "./result-paths.js";
 /** The name `wgsextract --card` gives a result card (docs/result-manifest.md). */
 export const resultCardSuffix = ".card.html";
 /** Cards are a few kilobytes; a command that printed a very long report still fits. */
-const maximumCardBytes = 8 * 1024 * 1024;
+const maximumCardBytes = defaultPolicy().limits.queries.max_result_card_bytes;
 
 export interface ResultCard {
     path: string;

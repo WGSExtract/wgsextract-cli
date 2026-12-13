@@ -21,6 +21,7 @@ from wgsextract_cli.core.ref_library.assets import reference_library_of
 from wgsextract_cli.core.region_selection import READS_EXTRACT_PRESETS
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.y_lineage_gate import Y_LINEAGE_COMMANDS
+from wgsextract_cli.policy import load_default_policy
 
 from .analysis_downloads import can_review
 from .download_jobs import is_download
@@ -52,7 +53,7 @@ if TYPE_CHECKING:
 
 FINISHED = frozenset({"succeeded", "failed", "cancelled", "interrupted"})
 RECORD_SCHEMA = "wgsextract.job/1"
-MAX_JOB_EVENTS = 1024
+MAX_JOB_EVENTS = load_default_policy().limits.jobs.max_job_events
 _VERBOSE_RESULT_FIELDS = ("provenance", "schema")
 
 

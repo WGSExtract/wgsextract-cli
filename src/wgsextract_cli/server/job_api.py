@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from wgsextract_cli.core.online_only import local_reads_only
 from wgsextract_cli.core.result_files import FileRecord
+from wgsextract_cli.policy import load_default_policy
 
 from . import online_only_approval
 from .guided_results import GUIDED_OPERATIONS, available
@@ -297,7 +298,7 @@ SOURCE = {
     "schema": {"type": "string"},
     "description": "Absolute allowed source path. Return the latest compatible saved result per guided operation, without status or detail filters.",
 }
-MAX_WAIT_SECONDS = 600.0
+MAX_WAIT_SECONDS = float(load_default_policy().limits.jobs.max_wait_seconds)
 WAIT = {
     "name": "wait",
     "in": "query",

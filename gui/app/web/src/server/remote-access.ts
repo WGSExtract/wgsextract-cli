@@ -2,17 +2,22 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmod, lstat, mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import path from "node:path";
+import { defaultPolicy } from "../../../shared/policy.js";
 import { errnoCode, HttpError } from "./errors.js";
 
-export const REMOTE_SESSION_COOKIE = "wgse_session";
-export const SESSION_LIFETIME_SECONDS = 30 * 24 * 60 * 60;
+const policySnapshot = defaultPolicy();
+const authLimits = policySnapshot.limits.auth;
+const remoteSessionPolicy = policySnapshot.privacy_redaction.remote_session;
+
+export const REMOTE_SESSION_COOKIE = authLimits.remote_session_cookie;
+export const SESSION_LIFETIME_SECONDS = authLimits.session_lifetime_seconds;
 const SESSION_LIFETIME_MS = SESSION_LIFETIME_SECONDS * 1000;
-const DEFAULT_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
-const DEFAULT_MAX_ATTEMPTS_PER_IP = 5;
-const DEFAULT_MAX_GLOBAL_ATTEMPTS = 20;
-const MAX_ACTIVE_SESSIONS = 64;
-const LAST_SEEN_PERSIST_INTERVAL_MS = 30_000;
-const DEFAULT_EXPIRY_CHECK_INTERVAL_MS = 30_000;
+const DEFAULT_RATE_LIMIT_WINDOW_MS = authLimits.rate_limit_window_seconds * 1000;
+const DEFAULT_MAX_ATTEMPTS_PER_IP = authLimits.max_attempts_per_ip;
+const DEFAULT_MAX_GLOBAL_ATTEMPTS = authLimits.max_global_attempts;
+const MAX_ACTIVE_SESSIONS = authLimits.max_active_sessions;
+const LAST_SEEN_PERSIST_INTERVAL_MS = authLimits.last_seen_persist_interval_seconds * 1000;
+const DEFAULT_EXPIRY_CHECK_INTERVAL_MS = LAST_SEEN_PERSIST_INTERVAL_MS;
 
 export interface TrackedRemoteResponse {
     readonly destroyed?: boolean;
@@ -107,9 +112,11 @@ export function summarizeDevice(userAgentHeader: string | string[] | undefined):
     return "Other device";
 }
 
-const remoteJobReadPattern = /^\/api\/next\/jobs\/[A-Za-z0-9-]+(?:\/(?:events|outputs|relatedness|report|variants))?$/;
-const remoteFileRoutePattern = /^\/api\/next\/files\/(?:jobs\/[A-Za-z0-9-]+\/[A-Za-z0-9_-]{43}|library\/[a-f0-9]{64})\/(?:view|download)$/;
-const remotePersonPhotoPattern = /^\/api\/next\/people\/(?:[a-f0-9]{32}|[a-f0-9]{64})\/photo$/;
+const remoteAllowedGetExact = new Set(remoteSessionPolicy.allowed_get_exact);
+const remoteAllowedGetPatterns = remoteSessionPolicy.allowed_get_patterns.map((pattern) => new RegExp(pattern));
+const remoteAllowedHeadPatterns = remoteSessionPolicy.allowed_head_patterns.map((pattern) => new RegExp(pattern));
+const remoteAllowedPostExact = new Set(remoteSessionPolicy.allowed_post_exact);
+const remoteAllowedPostPatterns = remoteSessionPolicy.allowed_post_patterns.map((pattern) => new RegExp(pattern));
 
 /**
  * Strict allow-list of API routes accessible to a signed-in remote session.
@@ -118,22 +125,15 @@ const remotePersonPhotoPattern = /^\/api\/next\/people\/(?:[a-f0-9]{32}|[a-f0-9]
  */
 export function isRemoteSessionAllowedRoute(method: string, pathname: string): boolean {
     if (method === "GET") {
-        return pathname === "/api/remote-access/status"
-            || pathname === "/api/locales"
-            || pathname === "/api/next/library"
-            || pathname === "/api/next/jobs"
-            || remoteJobReadPattern.test(pathname)
-            || remoteFileRoutePattern.test(pathname)
-            || remotePersonPhotoPattern.test(pathname);
+        return remoteAllowedGetExact.has(pathname)
+            || remoteAllowedGetPatterns.some((pattern) => pattern.test(pathname));
     }
     if (method === "HEAD") {
-        return remoteFileRoutePattern.test(pathname)
-            || remotePersonPhotoPattern.test(pathname);
+        return remoteAllowedHeadPatterns.some((pattern) => pattern.test(pathname));
     }
     if (method === "POST") {
-        return pathname === "/api/remote-access/logout"
-            || pathname === "/api/next/settings"
-            || remoteFileRoutePattern.test(pathname);
+        return remoteAllowedPostExact.has(pathname)
+            || remoteAllowedPostPatterns.some((pattern) => pattern.test(pathname));
     }
     return false;
 }

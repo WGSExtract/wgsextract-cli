@@ -13,19 +13,23 @@ import (
 	"strings"
 
 	"golang.org/x/crypto/scrypt"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
 
-const (
-	// MinRemotePasswordLength matches remote-access-config.ts.
-	MinRemotePasswordLength = 8
-	// MaxRemotePasswordLength matches remote-access-config.ts.
-	MaxRemotePasswordLength = 256
+var (
+	defaultAuthLimits = policy.Default().Limits.Auth
 
-	defaultScryptLN = 15 // N = 32768 (OWASP-recommended interactive cost, matches remote-access-config.ts)
-	defaultScryptR  = 8
-	defaultScryptP  = 1
-	scryptKeyLen    = 32
-	scryptSaltLen   = 16
+	// MinRemotePasswordLength matches policy/defaults/limits.json.
+	MinRemotePasswordLength = defaultAuthLimits.MinRemotePasswordLength
+	// MaxRemotePasswordLength matches policy/defaults/limits.json.
+	MaxRemotePasswordLength = defaultAuthLimits.MaxRemotePasswordLength
+
+	defaultScryptLN = defaultAuthLimits.ScryptLN // N = 32768 (OWASP-recommended interactive cost)
+	defaultScryptR  = defaultAuthLimits.ScryptR
+	defaultScryptP  = defaultAuthLimits.ScryptP
+	scryptKeyLen    = defaultAuthLimits.ScryptKeyLen
+	scryptSaltLen   = defaultAuthLimits.ScryptSaltLen
 )
 
 var (

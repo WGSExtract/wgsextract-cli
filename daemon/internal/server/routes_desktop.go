@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,9 +25,22 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/opener"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
 
-const maxResultDocumentBytes = 4 << 20 // 4 MiB
+func parseCredentialFileMode(octal string) os.FileMode {
+	parsed, err := strconv.ParseUint(octal, 8, 32)
+	if err != nil {
+		panic(fmt.Sprintf("invalid policy credential_file_mode_octal %q: %v", octal, err))
+	}
+	return os.FileMode(parsed)
+}
+
+var (
+	defaultDesktopPolicy   = policy.Default()
+	maxResultDocumentBytes = defaultDesktopPolicy.Limits.Queries.MaxResultDocumentBytes
+	configCredentialMode   = parseCredentialFileMode(defaultDesktopPolicy.Limits.Auth.CredentialFileModeOctal)
+)
 
 var (
 	nextSettingsTables = map[string]string{
@@ -57,13 +71,13 @@ var (
 	}
 
 	nextDefaultSettings = map[string]any{
-		"server_max_jobs":              int64(1),
-		"server_job_history_min_jobs":  int64(100),
-		"server_job_history_max_bytes": int64(64 << 20),
+		"server_max_jobs":              int64(defaultDesktopPolicy.Limits.Jobs.ServerMaxJobs),
+		"server_job_history_min_jobs":  int64(defaultDesktopPolicy.Limits.Jobs.HistoryMinJobs),
+		"server_job_history_max_bytes": defaultDesktopPolicy.Limits.Jobs.HistoryMaxBytes,
 		"working_copies":               "auto",
 		"working_copy_dir":             "",
-		"working_copy_max_size":        int64(250),
-		"working_copy_idle_hours":      int64(24),
+		"working_copy_max_size":        int64(defaultDesktopPolicy.Limits.Storage.WorkingCopyMaxSizeGiB),
+		"working_copy_idle_hours":      int64(defaultDesktopPolicy.Limits.Storage.WorkingCopyIdleHours),
 		"allow_removals":               false,
 	}
 
@@ -514,7 +528,7 @@ func (s *Server) handleNextSettings(w http.ResponseWriter, r *http.Request, info
 			"ui":              "next",
 			"network": map[string]any{
 				"consent":           "deferred",
-				"mode":              "off",
+				"mode":              string(defaultDesktopPolicy.PrivacyRedaction.RemoteSession.RedactedSettingsNetworkMode),
 				"detectedCost":      "unknown",
 				"allowUpdateChecks": false,
 			},
@@ -1284,13 +1298,13 @@ func writeConfigTOMLDocAtomically(target string, doc map[string]any) error {
 	if err != nil {
 		return fmt.Errorf("encode config.toml: %w", err)
 	}
-	var mode os.FileMode = 0o600
+	mode := configCredentialMode
 	if info, serr := os.Stat(target); serr == nil && info.Mode().Perm() != 0 {
 		mode = info.Mode().Perm()
 	}
 	if remoteTbl, ok := doc["remote_access"].(map[string]any); ok {
 		if enabled, _ := remoteTbl["enabled"].(bool); enabled && runtime.GOOS != "windows" {
-			mode = 0o600
+			mode = configCredentialMode
 		}
 	}
 	return writeFileAtomic(target, encoded, mode)

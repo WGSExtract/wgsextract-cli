@@ -1,18 +1,21 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { chmod, stat } from "node:fs/promises";
+import { defaultPolicy } from "../../../shared/policy.js";
 import { writeFileAtomically } from "./atomic-file.js";
 import { readOptionalFlatToml, readOptionalRawFlatToml, serializeConfigToml } from "./config-toml.js";
 import { HttpError } from "./errors.js";
 import { withSettingsFileLock } from "./settings-lock.js";
 
-export const MIN_REMOTE_PASSWORD_LENGTH = 8;
-export const MAX_REMOTE_PASSWORD_LENGTH = 256;
+const authLimits = defaultPolicy().limits.auth;
 
-const SCRYPT_LN = 15; // N = 32768 (OWASP-recommended interactive cost)
-const SCRYPT_R = 8;
-const SCRYPT_P = 1;
-const SCRYPT_KEY_LENGTH = 32;
-const SCRYPT_SALT_LENGTH = 16;
+export const MIN_REMOTE_PASSWORD_LENGTH = authLimits.min_remote_password_length;
+export const MAX_REMOTE_PASSWORD_LENGTH = authLimits.max_remote_password_length;
+
+const SCRYPT_LN = authLimits.scrypt_ln; // N = 32768 (OWASP-recommended interactive cost)
+const SCRYPT_R = authLimits.scrypt_r;
+const SCRYPT_P = authLimits.scrypt_p;
+const SCRYPT_KEY_LENGTH = authLimits.scrypt_key_len;
+const SCRYPT_SALT_LENGTH = authLimits.scrypt_salt_len;
 const SCRYPT_HASH_PATTERN = /^scrypt\$ln=(\d{2}),r=(\d{1,2}),p=(\d)\$([A-Za-z0-9_-]{22,44})\$([A-Za-z0-9_-]{43,86})$/;
 
 export interface RemoteAccessConfig {
@@ -131,7 +134,7 @@ export async function readRemoteAccessConfig(configFilePath: string): Promise<Re
     return { enabled: false, ...shared };
 }
 
-const CREDENTIAL_CONFIG_MODE = 0o600;
+const CREDENTIAL_CONFIG_MODE = Number.parseInt(authLimits.credential_file_mode_octal, 8);
 
 export async function writeRemoteAccessConfig(
     configFilePath: string,

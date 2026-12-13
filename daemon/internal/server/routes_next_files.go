@@ -21,11 +21,12 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/opener"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
 
-const (
-	fileNavigationCookieName = "wgse_file"
-	fileNavigationLifetime   = 3600 // seconds, matching next-files.ts
+var (
+	fileNavigationCookieName = policy.Default().Limits.Auth.FileNavigationCookie
+	fileNavigationLifetime   = policy.Default().Limits.Auth.FileNavigationLifetimeSeconds
 )
 
 var (

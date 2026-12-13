@@ -9,6 +9,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli.policy import load_default_policy
+
 from ._confidence_rules import LABELS, CallConfidence, Thresholds, _confidence_policy
 from .atomic_output import atomic_output
 from .paths import PathInput
@@ -19,7 +21,7 @@ GUIDE = "docs/variant-confidence.md"
 
 
 # Findings listed in the result manifest; the TSV always has all of them.
-MAX_MANIFEST_FINDINGS = 1000
+MAX_MANIFEST_FINDINGS = load_default_policy().limits.queries.max_manifest_findings
 DISCLAIMER = (
     "Confidence labels describe the technical support for each call in this "
     "sequencing run, not whether a variant causes disease. Treat any finding as "

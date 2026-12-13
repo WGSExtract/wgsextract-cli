@@ -5,6 +5,7 @@ import { pipeline } from "node:stream/promises";
 import { saveArtifact } from "../artifact-save.js";
 import { artifactDisposition, artifactFilename, openCheckedArtifact, streamArtifact } from "../artifact-stream.js";
 import { inlineType, systemOpenable } from "../../../../shared/artifact-type.js";
+import { defaultPolicy } from "../../../../shared/policy.js";
 import { isOnlineOnlyPath } from "../cloud-offline.js";
 import { HttpError } from "../errors.js";
 import { json } from "../http.js";
@@ -24,12 +25,14 @@ import { isRemoteAccessSuppressed } from "./remote-access.js";
 import { allowedPaths, readJobServerJSON, resolveBrowseSelection } from "./tool-bridge.js";
 import { withCurrentWorkspace } from "./workspace.js";
 
+const policyLimits = defaultPolicy().limits;
 const prefix = "/api/next/files/";
 const routePattern = /^\/api\/next\/files\/(?:jobs\/([A-Za-z0-9-]+)\/([A-Za-z0-9_-]{43})|library\/([a-f0-9]{64}))\/(view|download|open|reveal|save)$/;
 const logPattern = /^\/api\/next\/files\/logs\/([A-Za-z0-9-]+)\/(download|save)$/;
 const personPhotoPattern = /^\/api\/next\/people\/([a-f0-9]{32}|[a-f0-9]{64})\/photo$/;
-const grantLifetime = 3600;
-const cookieName = "wgse_file";
+const grantLifetime = policyLimits.auth.file_navigation_lifetime_seconds;
+const cookieName = policyLimits.auth.file_navigation_cookie;
+const upstreamHeaderTimeoutMs = policyLimits.http.upstream_response_header_timeout_seconds * 1000;
 type LibraryEntry = { id: string; name: string; location?: string; size_bytes?: number; status?: string };
 type LibrarySnapshot = {
     people: { removed?: boolean; files: LibraryEntry[] }[];
@@ -204,7 +207,7 @@ export async function serveNextFiles(
     response.once("close", disconnect);
     if (response.destroyed) disconnect();
     try {
-        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(upstreamHeaderTimeoutMs)]);
         const checked = await withCurrentWorkspace(context, async () => {
             const server = context.jobServer;
             const address = library || photoPersonId ? await server?.address().catch(() => undefined) : server?.activeAddress();
@@ -297,7 +300,7 @@ export async function serveNextFiles(
                 const rechecked = await checkFile(file, roots);
                 if (rechecked.state !== "available") throw new HttpError(409, "The saved file changed.");
                 // The native picker may have been open long enough for another eviction.
-                const recheckSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
+                const recheckSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(upstreamHeaderTimeoutMs)]);
                 if (await isOnlineOnlyArtifact(rechecked.resolved, address, recheckSignal, context, true)) {
                     throw new HttpError(409, `Make ${path.basename(rechecked.resolved)} available on this device first.`);
                 }

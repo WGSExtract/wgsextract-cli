@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { defaultPolicy } from "../../../../shared/policy.js";
 import { HttpError } from "../errors.js";
 import { localDiagnosticJSON } from "../next-local-diagnostics.js";
 import { optionalString, requestObject, requiredString } from "../request-bodies.js";
@@ -7,9 +8,15 @@ import { requireViewerLoopback } from "../viewer-files.js";
 import type { PostRoutes, RequestHandlerContext } from "./context.js";
 import { jsonRoute } from "./json.js";
 
-const issuePage = "https://github.com/WGSExtract/wgsextract-cli/issues/new";
-const draftLifetimeMs = 30 * 60_000;
-const maxDrafts = 8;
+const problemReportPolicy = defaultPolicy().privacy_redaction.problem_report;
+const issuePage = problemReportPolicy.issues_url;
+const draftLifetimeMs = problemReportPolicy.draft_ttl_seconds * 1000;
+const maxDrafts = problemReportPolicy.max_drafts;
+const minUrlLength = problemReportPolicy.min_url_length;
+const maxUrlLength = problemReportPolicy.max_url_length;
+const reportTemplate = problemReportPolicy.template;
+const diagnosticsField = problemReportPolicy.diagnostics_field;
+const descriptionField = problemReportPolicy.description_field;
 
 function numericOption(body: Record<string, unknown>, key: string, min: number, max: number) {
     if (body[key] === undefined) return [];
@@ -38,7 +45,7 @@ export function nextProblemReportRoutes(context: RequestHandlerContext): PostRou
             }
             const options = [
                 ...textOption(body, "title", 250), ...textOption(body, "description", 5000),
-                ...numericOption(body, "log-lines", 0, 500), ...numericOption(body, "max-url-length", 1000, 8000),
+                ...numericOption(body, "log-lines", 0, 500), ...numericOption(body, "max-url-length", minUrlLength, maxUrlLength),
             ];
             const bundle = context.bundleRoot;
             const source = body.lastFailed ? ["--last-failed"] : [];
@@ -49,12 +56,12 @@ export function nextProblemReportRoutes(context: RequestHandlerContext): PostRou
             const details = requestObject(result.details, "report details");
             const url = typeof details.url === "string" ? URL.parse(details.url) : null;
             if (!url || url.origin + url.pathname !== issuePage || url.username || url.password ||
-                url.hash || url.searchParams.get("template") !== "bug_report.yml") {
+                url.hash || url.searchParams.get("template") !== reportTemplate) {
                 throw new HttpError(503, "localDiagnosticUnavailable");
             }
             const title = url.searchParams.get("title");
-            const diagnostics = url.searchParams.get("diagnostics");
-            const description = url.searchParams.get("what-happened");
+            const diagnostics = url.searchParams.get(diagnosticsField);
+            const description = url.searchParams.get(descriptionField);
             if (!title || !diagnostics) throw new HttpError(503, "localDiagnosticUnavailable");
             const now = Date.now();
             for (const [id, draft] of drafts) if (draft.expires <= now) drafts.delete(id);

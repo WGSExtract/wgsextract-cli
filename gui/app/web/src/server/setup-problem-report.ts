@@ -1,8 +1,17 @@
 import os from "node:os";
+import { defaultPolicy } from "../../../shared/policy.js";
 import type { ProblemReportSpec } from "../../../shared/types.js";
 
+const problemReportPolicy = defaultPolicy().privacy_redaction.problem_report;
 /** Browsers and GitHub accept longer links, but about 8 KB is safe everywhere (the CLI's report uses the same). */
-const MAX_URL_LENGTH = 8000;
+const MAX_URL_LENGTH = problemReportPolicy.max_url_length;
+const MAX_TITLE_LENGTH = problemReportPolicy.max_title_length;
+const ALLOWED_URL_PROTOCOL = `${problemReportPolicy.allowed_url_scheme}:`;
+const ALLOWED_URL_HOST = problemReportPolicy.allowed_url_host;
+const ALLOWED_URL_PATH_RE = new RegExp(problemReportPolicy.allowed_url_path_regex);
+const MIN_USERNAME_LENGTH = problemReportPolicy.min_username_length;
+const REDACT_HOME_DIR = problemReportPolicy.redact_home_dir;
+const REDACT_USERNAME = problemReportPolicy.redact_username;
 const TRIMMED = "\n[... trimmed ...]\n";
 
 export interface SetupProblem {
@@ -26,7 +35,7 @@ export function setupProblemReportURL(spec: ProblemReportSpec | undefined, probl
     const base = issueFormURL(spec?.url);
     if (!base) return undefined;
     const redact = redactor(environment);
-    const title = redact(problem.title).slice(0, 200);
+    const title = redact(problem.title).slice(0, MAX_TITLE_LENGTH);
     const header = [
         `App version: ${environment.appVersion || "unknown"}`,
         `Bundle version: ${environment.bundleVersion || "unknown"}`,
@@ -55,7 +64,7 @@ function issueFormURL(value: unknown) {
     if (typeof value !== "string") return undefined;
     try {
         const url = new URL(value);
-        return url.protocol === "https:" && url.hostname === "github.com" && /^\/[^/]+\/[^/]+\/issues\/new\/?$/.test(url.pathname)
+        return url.protocol === ALLOWED_URL_PROTOCOL && url.hostname === ALLOWED_URL_HOST && ALLOWED_URL_PATH_RE.test(url.pathname)
             ? url
             : undefined;
     } catch {
@@ -70,9 +79,11 @@ export function reportEnvironment(): ReportEnvironment {
 }
 
 function redactor({ home, user }: ReportEnvironment) {
-    const homes = home ? [...new Set([home, home.replaceAll("\\", "/"), home.replaceAll("/", "\\")])] : [];
+    const homes = REDACT_HOME_DIR && home ? [...new Set([home, home.replaceAll("\\", "/"), home.replaceAll("/", "\\")])] : [];
     const patterns = homes.map((value) => new RegExp(escapeRegExp(value), "gi"));
-    const name = user && user.length >= 3 ? new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRegExp(user)}(?![\\p{L}\\p{N}_])`, "giu") : undefined;
+    const name = REDACT_USERNAME && user && user.length >= MIN_USERNAME_LENGTH
+        ? new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRegExp(user)}(?![\\p{L}\\p{N}_])`, "giu")
+        : undefined;
     return (text: string) => {
         let result = text;
         for (const pattern of patterns) result = result.replace(pattern, "~");

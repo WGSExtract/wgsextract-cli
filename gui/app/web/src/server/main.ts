@@ -3,6 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { defaultPolicy } from "../../../shared/policy.js";
 import type { RequestHandlerContext } from "./routes/context.js";
 import { createOneShotBundlePreload, loadLocalizedBundle, loadManifestFromRoot, resolveBundleSourceRoot } from "./bundle-loader.js";
 import { createDevReload } from "./dev-reload.js";
@@ -112,7 +113,7 @@ const requestContext: RequestHandlerContext = {
     // Keep the desktop listener's Host allow-list loopback-only unless bound to a single explicit host.
     // Remote machine hostnames/IPs (including Tailscale) are scoped to the dedicated remote listener.
     hostnames: ["0.0.0.0", "::", "127.0.0.1", "localhost", "::1"].includes(host) ? [] : [host],
-    maxBodyBytes: 1_048_576,
+    maxBodyBytes: defaultPolicy().limits.http.max_body_bytes,
     nativePicker,
     remoteListener,
     wildcardHost: isWildcardHost,

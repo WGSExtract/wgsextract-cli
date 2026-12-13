@@ -24,6 +24,7 @@ from wgsextract_cli import __version__
 from wgsextract_cli.core import stop
 from wgsextract_cli.core.execution_context import context_thread
 from wgsextract_cli.core.utils import MissingDependencyError
+from wgsextract_cli.policy import load_default_policy
 
 from .http_request import MAX_BODY_BYTES
 from .listener import check_headers, check_singletons, local_hosts
@@ -33,10 +34,11 @@ from .operations import RequestError
 if TYPE_CHECKING:
     from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+_POLICY_LIMITS = load_default_policy().limits
 PATH = "/mcp"
-MAX_CONCURRENCY = 32
+MAX_CONCURRENCY = _POLICY_LIMITS.http.max_concurrency
 KEEP_ALIVE_SECONDS = 5
-INPUT_TIMEOUT_SECONDS = 10
+INPUT_TIMEOUT_SECONDS = _POLICY_LIMITS.mcp.input_timeout_seconds
 
 SDK_RANGE = ">=2.3,<3"
 
