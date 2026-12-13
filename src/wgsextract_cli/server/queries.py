@@ -24,7 +24,10 @@ from time import monotonic
 from typing import Any, Generic, TypeGuard, TypeVar
 
 from wgsextract_cli.core import acmg, personal_report
-from wgsextract_cli.core.folder_scope import is_network_path
+from wgsextract_cli.core.folder_scope import (
+    is_network_path,
+    normalize_windows_readlink_target,
+)
 from wgsextract_cli.core.paths import (
     dataless_read_refused,
     is_reparse_link,
@@ -592,7 +595,7 @@ def _report_file(guard: PathGuard, path: Path) -> Path:
                             in_scope_dangling = False
                             if stat.S_ISLNK(info.st_mode):
                                 try:
-                                    raw_target = (
+                                    raw_target = normalize_windows_readlink_target(
                                         os.readlink(entry.name, dir_fd=directory)
                                         if isinstance(directory, int)
                                         else os.readlink(candidate)

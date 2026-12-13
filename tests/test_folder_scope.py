@@ -516,3 +516,35 @@ def test_2654_readlink_fallback_handles_intra_root_links_and_cloud_zero_reparse_
         patch.setattr(os, "scandir", _FakeScandir)
         assert scope.allows(cloud_bam)
         assert not scope.allows(unknown_bam)
+
+
+def test_2654_normalize_windows_readlink_target_strips_extended_prefixes() -> None:
+    """Windows ``os.readlink`` ``\\\\?\\`` drive and UNC prefixes normalize cleanly while keeping device paths blocked."""
+    from wgsextract_cli.core.folder_scope import (
+        authorize_link_hop,
+        is_device_path,
+        normalize_windows_readlink_target,
+    )
+
+    assert (
+        normalize_windows_readlink_target(r"\\?\D:\a\work\Grace\Grace.jpg")
+        == r"D:\a\work\Grace\Grace.jpg"
+    )
+    assert (
+        normalize_windows_readlink_target(r"\\?\UNC\server\share\sample.cram")
+        == r"\\server\share\sample.cram"
+    )
+    assert authorize_link_hop(
+        normalize_windows_readlink_target(r"\\?\D:\a\work\Grace\Grace.jpg"),
+        r"D:\a\work",
+        ("Ada",),
+        pathmod=ntpath,
+    ) == ("Grace", "Grace.jpg")
+    for device in (
+        r"\\.\PhysicalDrive0",
+        r"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\a",
+        r"\\?\GLOBALROOT\Device\HarddiskVolume1\a",
+        r"\\?\PIPE\wgse",
+    ):
+        assert normalize_windows_readlink_target(device) == device
+        assert is_device_path(normalize_windows_readlink_target(device))

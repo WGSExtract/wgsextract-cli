@@ -148,6 +148,32 @@ def _relative_parts_from_root(
     return parts
 
 
+def normalize_windows_readlink_target(raw_target: str) -> str:
+    """Strip Windows ``\\\\?\\`` extended-length prefixes returned by ``os.readlink``.
+
+    Only rewrites regular drive paths (``\\\\?\\C:\\...`` -> ``C:\\...``) and
+    extended UNC paths (``\\\\?\\UNC\\server\\share\\...`` -> ``\\\\server\\share\\...``);
+    NT device paths such as ``\\\\.\\...``, ``\\\\?\\Volume{...}``, and
+    ``\\\\?\\GLOBALROOT\\...`` are returned unchanged so ``is_device_path`` rejects them.
+    """
+    if not raw_target.startswith("\\\\?\\"):
+        return raw_target
+    rest = raw_target[4:]
+    if len(rest) >= 4 and rest[:4].upper() == "UNC\\":
+        unc_tail = rest[4:]
+        if "\\" in unc_tail and not unc_tail.startswith("\\"):
+            return "\\\\" + unc_tail
+    elif (
+        len(rest) >= 3
+        and rest[0].isascii()
+        and rest[0].isalpha()
+        and rest[1] == ":"
+        and rest[2] == "\\"
+    ):
+        return rest
+    return raw_target
+
+
 def authorize_link_hop(
     raw_target: str,
     root: str | os.PathLike[str],
@@ -816,7 +842,7 @@ def resolve_path_in_root(
             if hops_win > MAX_SYMLINK_HOPS:
                 return None
             try:
-                raw_target = os.readlink(candidate)
+                raw_target = normalize_windows_readlink_target(os.readlink(candidate))
             except OSError:
                 return None
             hop = _authorize_hop_across_roots(
@@ -978,20 +1004,41 @@ class FolderScope:
         """When Windows input casing differs from ``matched_lex``, verify same object."""
         if path_in_root(lex_path, matched_lex, pathmod=os.path, fold_tail=False):
             return True
-        # Reconstruct the caller's exact-case prefix matching matched_lex's depth.
+        # Walk from matched_lex's anchored drive using only os.scandir entry names so
+        # no caller-supplied path string flows into filesystem identity calls.
         cand_drive, cand_tail = os.path.splitdrive(lex_path)
-        _, base_tail = os.path.splitdrive(matched_lex)
+        base_drive, base_tail = os.path.splitdrive(matched_lex)
+        if cand_drive.casefold() != base_drive.casefold():
+            return False
         sep = os.path.sep
-        base_stripped = base_tail.rstrip(sep)
-        supplied_prefix = (
-            cand_drive + cand_tail[: len(base_stripped)]
-            if base_stripped
-            else cand_drive + sep
-        )
+        base_parts = [p for p in base_tail.strip(sep).split(sep) if p]
+        cand_parts = [p for p in cand_tail.strip(sep).split(sep) if p]
+        if len(cand_parts) < len(base_parts):
+            return False
+        cur = base_drive + sep
         try:
-            if not os.path.samefile(supplied_prefix, real_root):
+            for supplied_seg, matched_seg in zip(
+                cand_parts[: len(base_parts)], base_parts, strict=True
+            ):
+                if supplied_seg.casefold() != matched_seg.casefold():
+                    return False
+                picked: str | None = None
+                folded_matches: list[str] = []
+                with os.scandir(cur) as listing:
+                    for entry in listing:
+                        if entry.name == supplied_seg:
+                            picked = entry.name
+                            break
+                        if entry.name.casefold() == matched_seg.casefold():
+                            folded_matches.append(entry.name)
+                if picked is None:
+                    if len(folded_matches) != 1:
+                        return False
+                    picked = folded_matches[0]
+                cur = os.path.join(cur, picked)
+            if not os.path.samefile(cur, real_root):
                 return False
-            resolved_prefix = os.path.realpath(supplied_prefix, strict=True)
+            resolved_prefix = os.path.realpath(cur, strict=True)
         except OSError:
             return False
         return path_in_root(resolved_prefix, real_root, pathmod=os.path)
