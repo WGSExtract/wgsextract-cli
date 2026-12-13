@@ -259,8 +259,10 @@ def test_find_wgsextractd_prefers_python_env_and_avoids_windows_cwd_and_scripts(
     assert serve_cmd.find_wgsextractd(fake_python, checkout_dirs=()) == on_path
 
     # Installed Python environment binary takes precedence over PATH.
+    # On case-insensitive macOS APFS, venv/Scripts and venv/scripts resolve to the same file.
     sibling = _make_executable(tmp_path / "venv" / "scripts" / binary_name)
-    assert serve_cmd.find_wgsextractd(fake_python, checkout_dirs=()) == sibling
+    found_sibling = serve_cmd.find_wgsextractd(fake_python, checkout_dirs=())
+    assert found_sibling is not None and found_sibling.samefile(sibling)
 
     bin_sibling = _make_executable(tmp_path / "venv" / "bin" / binary_name)
     assert serve_cmd.find_wgsextractd(fake_python, checkout_dirs=()) == bin_sibling

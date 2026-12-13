@@ -228,7 +228,11 @@ def supports_safe_dir_fd_links() -> bool:
 
 
 def _dir_search_flag() -> int:
-    return getattr(os, "O_SEARCH", getattr(os, "O_PATH", os.O_RDONLY))
+    return getattr(
+        os,
+        "O_SEARCH",
+        0x40100000 if sys.platform == "darwin" else getattr(os, "O_PATH", os.O_RDONLY),
+    )
 
 
 def open_anchored_root_fd(root: Path, *, allow_missing: bool = False) -> int | None:

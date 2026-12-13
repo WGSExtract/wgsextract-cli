@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import os
@@ -479,7 +480,7 @@ def test_pinned_lookup_verifies_identity_and_refuses_symlinks(
     tsv_id = _stat_identity(tsv)
 
     db_path = sub / "alice_variants.sqlite"
-    with sqlite3.connect(db_path) as db:
+    with contextlib.closing(sqlite3.connect(db_path)) as db, db:
         db.execute("CREATE TABLE variants (chrom TEXT, pos INTEGER, gene TEXT)")
         db.execute("INSERT INTO variants VALUES ('chr1', 200, 'BRCA2')")
         db.commit()

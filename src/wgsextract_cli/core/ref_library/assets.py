@@ -187,7 +187,15 @@ def _open_pinned_regular_binary(
             o_directory = getattr(os, "O_DIRECTORY", 0)
             o_nofollow = getattr(os, "O_NOFOLLOW", 0)
             o_nonblock = getattr(os, "O_NONBLOCK", 0)
-            dir_search = getattr(os, "O_SEARCH", getattr(os, "O_PATH", os.O_RDONLY))
+            # Conda-forge Python on macOS may omit os.O_SEARCH even though XNU supports it
+            # (O_EXEC | O_DIRECTORY = 0x40100000); use it so 0o111 ancestor dirs open safely.
+            dir_search = getattr(
+                os,
+                "O_SEARCH",
+                0x40100000
+                if sys.platform == "darwin"
+                else getattr(os, "O_PATH", os.O_RDONLY),
+            )
             if not (os.open in os.supports_dir_fd and o_directory and o_nofollow):
                 raise OSError(
                     errno.ENOSYS, "pinned directory open unavailable", str(path)

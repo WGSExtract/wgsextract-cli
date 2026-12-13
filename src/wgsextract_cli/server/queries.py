@@ -26,6 +26,7 @@ from typing import IO, Any, BinaryIO, Generic, TypeGuard, TypeVar, cast
 
 from wgsextract_cli.core import acmg, personal_report
 from wgsextract_cli.core import paths as core_paths
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.folder_scope import (
     is_network_path,
     normalize_windows_readlink_target,
@@ -469,6 +470,65 @@ def open_lookup_file(
                 yield stream
             finally:
                 stream.close()
+        return
+
+    if sys.platform == "win32":
+        with open_lookup_dir(path.parent):
+            try:
+                pre = os.lstat(path)
+            except FileNotFoundError:
+                raise RequestError(404, "not_found", f"No such file: {path}.") from None
+            except OSError as exc:
+                if dataless_read_refused(exc):
+                    raise RequestError(
+                        409, "file_online_only", online_only_message(path)
+                    ) from None
+                if exc.errno in (errno.EACCES, errno.EPERM):
+                    raise RequestError(
+                        permission_error[0],
+                        permission_error[1],
+                        f"Can't read {path}: {exc}",
+                    ) from None
+                raise RequestError(
+                    404, "unreadable", f"Can't read {path}: {exc}"
+                ) from None
+            if core_paths.is_cloud_offline(pre):
+                raise RequestError(409, "file_online_only", online_only_message(path))
+            if not stat.S_ISREG(pre.st_mode):
+                raise RequestError(403, "not_regular", f"{path} is not a regular file.")
+            try:
+                with open_windows_viewer(
+                    path.parent,
+                    (path.name,),
+                    share_write=False,
+                    share_delete=False,
+                    check_offline=True,
+                ) as stream:
+                    yield stream
+            except OnlineOnlyError:
+                raise RequestError(
+                    409, "file_online_only", online_only_message(path)
+                ) from None
+            except FileNotFoundError:
+                raise RequestError(404, "not_found", f"No such file: {path}.") from None
+            except OSError as exc:
+                if dataless_read_refused(exc):
+                    raise RequestError(
+                        409, "file_online_only", online_only_message(path)
+                    ) from None
+                if getattr(exc, "winerror", None) == 32:
+                    raise RequestError(
+                        409, "file_changed", f"{path} is busy; close writers and retry."
+                    ) from None
+                if exc.errno in (errno.EACCES, errno.EPERM):
+                    raise RequestError(
+                        permission_error[0],
+                        permission_error[1],
+                        f"Can't read {path}: {exc}",
+                    ) from None
+                raise RequestError(
+                    404, "unreadable", f"Can't read {path}: {exc}"
+                ) from None
         return
 
     try:

@@ -192,17 +192,17 @@ func readVariantVerdictsFile(ctx context.Context, path string, isOnlineOnly func
 	return snap
 }
 
-// variantVerdictKey matches library_variant_facts.py:_key(path, stamp):
+// variantVerdictKeyWithTime matches library_variant_facts.py:_key(path, stamp):
 // sha256(b"vcf-end-v2\0" + os.fsencode(path.resolve()) + b":" + repr(stamp).encode()).hexdigest().
-func variantVerdictKey(path string, stamp FileStamp) string {
+// Uses uint64 Dev/Ino so high-bit Windows NTFS file IDs match Python's unsigned os.stat().st_ino.
+func variantVerdictKeyWithTime(path string, stamp FileStamp, timeNs int64) string {
 	resolved := path
 	if r, err := filepath.EvalSymlinks(path); err == nil && r != "" {
 		resolved = r
 	} else if abs, err := filepath.Abs(path); err == nil && abs != "" {
 		resolved = filepath.Clean(abs)
 	}
-	t := stamp.PythonTuple()
-	stampRepr := fmt.Sprintf("(%d, %d, %d, %d, %d)", t[0], t[1], t[2], t[3], t[4])
+	stampRepr := fmt.Sprintf("(%d, %d, %d, %d, %d)", stamp.Dev, stamp.Ino, stamp.Size, stamp.MtimeNs, timeNs)
 	var buf bytes.Buffer
 	buf.WriteString("vcf-end-v2\x00")
 	buf.WriteString(resolved)
@@ -212,12 +212,28 @@ func variantVerdictKey(path string, stamp FileStamp) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func variantVerdictKey(path string, stamp FileStamp) string {
+	// Python 3.12+ os.stat().st_ctime_ns is ChangeTime (CtimeNs) on Windows and POSIX.
+	timeNs := stamp.CtimeNs
+	if timeNs == 0 {
+		timeNs = stamp.BirthTimeNs
+	}
+	return variantVerdictKeyWithTime(path, stamp, timeNs)
+}
+
 func (s VariantVerdictsSnapshot) Lookup(path string, stamp FileStamp) (VariantVerdict, bool) {
 	if len(s.Verdicts) == 0 {
 		return VariantVerdict{}, false
 	}
-	v, ok := s.Verdicts[variantVerdictKey(path, stamp)]
-	return v, ok
+	if v, ok := s.Verdicts[variantVerdictKey(path, stamp)]; ok {
+		return v, true
+	}
+	if stamp.BirthTimeNs != 0 && stamp.BirthTimeNs != stamp.CtimeNs {
+		if v, ok := s.Verdicts[variantVerdictKeyWithTime(path, stamp, stamp.BirthTimeNs)]; ok {
+			return v, true
+		}
+	}
+	return VariantVerdict{}, false
 }
 
 type vcfProbeResult struct {
