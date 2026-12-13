@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from scripts.ci_efficiency_report import stamp
-from scripts.ci_github import GhApiError, GitHub, gh_api_bytes
+from scripts.ci_github import GitHub, gh_api_bytes
 from scripts.ci_test_usefulness import summarize
 from scripts.ci_test_usefulness_inputs import Case, Report, artifact_rows, junit
 from scripts.ci_test_usefulness_report import measure, publish
@@ -276,6 +276,8 @@ def test_gh_artifact_download_retries_only_transient_errors(
     if succeeds:
         assert gh_api_bytes(endpoint, retry=True) == archive
     else:
+        from scripts.ci_github import GhApiError
+
         with pytest.raises(GhApiError) as error:
             gh_api_bytes(endpoint, retry=True)
         assert errors[attempts - 1] in str(error.value)
@@ -287,6 +289,8 @@ def test_gh_artifact_download_retries_only_transient_errors(
 def test_gh_artifact_download_does_not_retry_past_the_shared_deadline(
     fake_gh: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from scripts.ci_github import GhApiError
+
     monkeypatch.setattr("scripts.ci_github.monotonic", lambda: 10.0)
     (fake_gh / "17.errors").write_text("gh: unavailable (HTTP 503)", encoding="utf-8")
     endpoint = f"repos/{REPOSITORY}/actions/artifacts/17/zip"
