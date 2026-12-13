@@ -250,6 +250,10 @@ type LibraryFile struct {
 	Readiness        *LibraryReadiness `json:"readiness,omitempty"`
 	Selection        *LibrarySelection `json:"selection,omitempty"`
 	CompressedCopyID string            `json:"compressed_copy_id,omitempty"`
+	Job              string            `json:"job,omitempty"`
+	SourceIDs        []string          `json:"source_ids,omitempty"`
+	ResultIDs        []string          `json:"result_ids,omitempty"`
+	SourcesComplete  bool              `json:"sources_complete,omitempty"`
 	CompanionIDs     []string          `json:"-"`
 	Origin           Origin            `json:"origin,omitempty"`
 	Primary          bool              `json:"primary,omitempty"`
@@ -273,6 +277,12 @@ func (f LibraryFile) Clone() LibraryFile {
 	if f.Selection != nil {
 		sel := *f.Selection
 		cp.Selection = &sel
+	}
+	if len(f.SourceIDs) > 0 {
+		cp.SourceIDs = append([]string(nil), f.SourceIDs...)
+	}
+	if len(f.ResultIDs) > 0 {
+		cp.ResultIDs = append([]string(nil), f.ResultIDs...)
 	}
 	if len(f.CompanionIDs) > 0 {
 		cp.CompanionIDs = append([]string(nil), f.CompanionIDs...)

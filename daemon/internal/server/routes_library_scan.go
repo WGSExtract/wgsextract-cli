@@ -36,11 +36,25 @@ const (
 )
 
 var (
-	libraryScanIDRe      = regexp.MustCompile(`^[a-f0-9]{32}$`)
-	suggestUUIDv4Re      = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
-	libraryVersionHexRe  = regexp.MustCompile(`^[a-f0-9]{64}$`)
-	allowedScanLayouts   = map[string]struct{}{"auto": {}, "person-folders": {}, "flat": {}, "single-person": {}}
-	allowedScanOrigins   = map[string]struct{}{"auto": {}, "all-lab": {}, "all-generated": {}}
+	libraryScanIDRe     = regexp.MustCompile(`^[a-f0-9]{32}$`)
+	suggestUUIDv4Re     = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+	libraryVersionHexRe = regexp.MustCompile(`^[a-f0-9]{64}$`)
+	allowedScanLayouts  = map[string]struct{}{
+		"auto":                  {},
+		"person-folders":        {},
+		"flat":                  {},
+		"single-person":         {},
+		"single-tester":         {},
+		"multi-tester":          {},
+		"subfolders-per-tester": {},
+	}
+	allowedScanOrigins = map[string]struct{}{
+		"auto":                         {},
+		"all-lab":                      {},
+		"all-generated":                {},
+		"top-lab-subfolders-generated": {},
+		"mixed":                        {},
+	}
 	allowedScanDepths    = map[string]struct{}{"quick": {}, "deep": {}}
 	allowedSuggestStatus = map[string]struct{}{"match": {}, "ambiguous": {}, "no_match": {}, "insufficient_data": {}}
 	allowedSuggestReason = map[string]struct{}{"unsupported_format": {}, "panel_unavailable": {}, "size_limit": {}, "time_limit": {}, "cancelled": {}}

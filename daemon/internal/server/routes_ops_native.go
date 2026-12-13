@@ -74,8 +74,13 @@ func (s *Server) buildPreflightContextForWorkspace(ws workspaceSnapshot, local b
 	if pctx.ConfigPath == "" {
 		pctx.ConfigPath = s.activeConfigFilePath()
 	}
-	if ws.nativeLibrary != nil && ws.nativeLibrary.RegistryPath() != "" {
-		pctx.VariantVerdictsPath = filepath.Join(filepath.Dir(ws.nativeLibrary.RegistryPath()), "library-variant-facts.json")
+	if ws.nativeLibrary != nil {
+		if ws.nativeLibrary.RegistryPath() != "" {
+			pctx.VariantVerdictsPath = filepath.Join(filepath.Dir(ws.nativeLibrary.RegistryPath()), "library-variant-facts.json")
+		}
+		if mgRoot := ws.nativeLibrary.MyGenomesRoot(); mgRoot != "" {
+			pctx.CatalogRoot = mgRoot
+		}
 	}
 	pctx.Local = local
 	if s.cfg.EffectiveNetworkMode != nil {
@@ -184,6 +189,28 @@ func (s *Server) handleNativeV1Ops(w http.ResponseWriter, r *http.Request, info 
 			summaries = append(summaries, op.ToSummary())
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ops": summaries})
+		return true
+
+	case pathname == "/v1/openapi.json" && method == http.MethodGet:
+		if hasRequestBody(r) {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Code: "bad_length", Message: "This route does not accept a request body."}, true)
+			return true
+		}
+		if r.URL.RawQuery != "" {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Code: "usage", Message: "This route does not accept query parameters."}, true)
+			return true
+		}
+		py := jobs.UnwrapPythonPreflight(preflight)
+		if py == nil {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Code: "not_found", Message: "Not found."}, true)
+			return true
+		}
+		doc, err := py.OpenAPI(r.Context())
+		if err != nil {
+			writeJobsError(w, err, true)
+			return true
+		}
+		writeJSON(w, http.StatusOK, doc)
 		return true
 
 	case pathname == "/v1/system" && method == http.MethodGet:
@@ -355,10 +382,34 @@ func (s *Server) handleNativeV1Estimate(
 	}
 	callerChecks := q.Get("caller_checks") == "1"
 
+	if len(r.Header.Values("X-WGSE-Job-ID")) > 1 || len(r.Header.Values("X-WGSE-Origin")) > 1 {
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusBadRequest,
+			Code:    "bad_headers",
+			Message: "Duplicate request headers are refused.",
+		}, true)
+		return
+	}
+	var estJobID string
+	if vals := r.Header.Values("X-WGSE-Job-ID"); len(vals) == 1 && vals[0] != "" {
+		if err := jobs.RequireUUIDv4(vals[0]); err != nil {
+			writeJobsError(w, err, true)
+			return
+		}
+		estJobID = vals[0]
+	}
+	estOrigin, err := parseSubmittedOrigin(r.Header.Get("X-WGSE-Origin"), true, opName)
+	if err != nil {
+		writeJobsError(w, err, true)
+		return
+	}
+
 	pctx := s.buildPreflightContextForWorkspace(ws, true)
 	est, err := preflight.Estimate(r.Context(), jobs.EstimateRequest{
 		Op:                opName,
 		Params:            offlineParams,
+		JobID:             estJobID,
+		Origin:            estOrigin,
 		CheckDependencies: checkDeps,
 		CallerChecks:      callerChecks,
 		Context:           pctx,

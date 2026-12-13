@@ -11,6 +11,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -21,6 +22,7 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/hts"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
 )
 
 const (
@@ -705,6 +707,21 @@ func (s *Server) handleNativeV1SourceJobs(w http.ResponseWriter, r *http.Request
 		return
 	}
 	sourceCheck := checkJobFileRecord(jobFileRecord{Path: sources[0]}, roots, false)
+	if sourceCheck.state == "denied" && ws.nativeLibrary != nil && ws.nativeLibrary.MyGenomesRoot() != "" {
+		if catAllowed := library.CatalogAllowedInputPaths(r.Context(), ws.nativeLibrary.MyGenomesRoot()); len(catAllowed) > 0 {
+			_, directOK := catAllowed[library.PathKey(sources[0])]
+			resolvedOK := false
+			if !directOK {
+				if res, rerr := filepath.EvalSymlinks(sources[0]); rerr == nil {
+					_, resolvedOK = catAllowed[library.PathKey(res)]
+				}
+			}
+			if directOK || resolvedOK {
+				checkRoots := append(append([]string(nil), roots...), filepath.Dir(sources[0]))
+				sourceCheck = checkJobFileRecord(jobFileRecord{Path: sources[0]}, checkRoots, false)
+			}
+		}
+	}
 	if sourceCheck.state == "denied" {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Code: "path_not_allowed", Message: "Source is outside allowed folders."}, true)
 		return

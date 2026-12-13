@@ -265,13 +265,10 @@ def normalize_policy_locale(locale_tag: str | None = None) -> PolicyLocaleCode:
     return _LOCALE_PRIMARY.get(primary, "en")
 
 
-def default_policy_root() -> Path:
-    """Locate the canonical policy/ tree from package assets or source checkout."""
+def _policy_resource_root() -> Path | resources.abc.Traversable:
+    """Locate the canonical policy/ tree from package assets (including zipimport) or source checkout."""
     packaged = resources.files("wgsextract_cli").joinpath("assets", "policy")
-    if (
-        isinstance(packaged, Path)
-        and (packaged / "defaults" / "clinical.json").is_file()
-    ):
+    if packaged.joinpath("defaults", "clinical.json").is_file():
         return packaged
     repo_root = Path(__file__).resolve().parents[3] / "policy"
     if (repo_root / "defaults" / "clinical.json").is_file():
@@ -281,18 +278,36 @@ def default_policy_root() -> Path:
     )
 
 
-def _bundled_schema_path() -> Path:
-    schema_path = default_policy_root() / "schemas" / "policy.1.schema.json"
+def default_policy_root() -> Path:
+    """Locate the canonical policy/ tree as a filesystem Path."""
+    root = _policy_resource_root()
+    if isinstance(root, Path):
+        return root
+    raise FileNotFoundError(
+        "Canonical policy directory is not on a local filesystem path."
+    )
+
+
+def _bundled_schema_path(
+    policy_root: Path | resources.abc.Traversable | None = None,
+) -> Path | resources.abc.Traversable:
+    root = policy_root if policy_root is not None else _policy_resource_root()
+    schema_path = root.joinpath("schemas", "policy.1.schema.json")
     if not schema_path.is_file():
         raise FileNotFoundError(f"Bundled policy schema not found at {schema_path}")
     return schema_path
 
 
-def _read_json_object(path: Path, expected_kind: str) -> Mapping[str, object]:
+def _read_json_object(
+    path: Path | resources.abc.Traversable,
+    expected_kind: str,
+    *,
+    schema_path: Path | resources.abc.Traversable | None = None,
+) -> Mapping[str, object]:
     raw = load_strict_json_object(path)
     return validate_policy_document(
         raw,
-        schema_path=_bundled_schema_path(),
+        schema_path=schema_path if schema_path is not None else _bundled_schema_path(),
         expected_kind=expected_kind,
         source_label=str(path),
     )
@@ -1072,7 +1087,10 @@ def load_policy(
     policy_root: Path | None = None,
 ) -> ResolvedPolicy:
     """Load and resolve the central policy using defaults -> regions -> locales."""
-    root = policy_root if policy_root is not None else default_policy_root()
+    root: Path | resources.abc.Traversable = (
+        policy_root if policy_root is not None else _policy_resource_root()
+    )
+    schema_path = _bundled_schema_path(root)
     effective_os_locale = (
         system_locale_tag() if os_locale is None else _validate_locale_tag(os_locale)
     )
@@ -1083,26 +1101,48 @@ def load_policy(
         effective_os_locale if locale is None else locale
     )
 
-    defaults_dir = root / "defaults"
+    defaults_dir = root.joinpath("defaults")
     clinical = _parse_clinical(
-        _read_json_object(defaults_dir / "clinical.json", "clinical")
+        _read_json_object(
+            defaults_dir.joinpath("clinical.json"), "clinical", schema_path=schema_path
+        )
     )
     licenses = _parse_licenses(
-        _read_json_object(defaults_dir / "licenses.json", "licenses")
+        _read_json_object(
+            defaults_dir.joinpath("licenses.json"), "licenses", schema_path=schema_path
+        )
     )
     network_links = _parse_network_links(
-        _read_json_object(defaults_dir / "network_links.json", "network_links")
+        _read_json_object(
+            defaults_dir.joinpath("network_links.json"),
+            "network_links",
+            schema_path=schema_path,
+        )
     )
     protection = _parse_protection(
-        _read_json_object(defaults_dir / "protection.json", "protection")
+        _read_json_object(
+            defaults_dir.joinpath("protection.json"),
+            "protection",
+            schema_path=schema_path,
+        )
     )
     privacy_redaction = _parse_privacy_redaction(
-        _read_json_object(defaults_dir / "privacy_redaction.json", "privacy_redaction")
+        _read_json_object(
+            defaults_dir.joinpath("privacy_redaction.json"),
+            "privacy_redaction",
+            schema_path=schema_path,
+        )
     )
-    limits = _parse_limits(_read_json_object(defaults_dir / "limits.json", "limits"))
+    limits = _parse_limits(
+        _read_json_object(
+            defaults_dir.joinpath("limits.json"), "limits", schema_path=schema_path
+        )
+    )
 
-    region_path = root / "regions" / f"{resolved_region_code}.json"
-    region_overlay = _parse_region(_read_json_object(region_path, "region"))
+    region_path = root.joinpath("regions", f"{resolved_region_code}.json")
+    region_overlay = _parse_region(
+        _read_json_object(region_path, "region", schema_path=schema_path)
+    )
     if region_overlay.region_code != resolved_region_code:
         raise ValueError(
             f"{region_path}: region_code {region_overlay.region_code!r} "
@@ -1110,16 +1150,20 @@ def load_policy(
         )
     protection = _apply_region_floor(protection, region_overlay)
 
-    base_locale_path = root / "locales" / "en.json"
-    base_locale = _parse_locale(_read_json_object(base_locale_path, "locale"))
+    base_locale_path = root.joinpath("locales", "en.json")
+    base_locale = _parse_locale(
+        _read_json_object(base_locale_path, "locale", schema_path=schema_path)
+    )
     if base_locale.locale != "en":
         raise ValueError(
             f"{base_locale_path}: locale {base_locale.locale!r} does not match 'en'"
         )
     merged_strings: dict[str, str] = dict(base_locale.strings)
     if resolved_locale_code != "en":
-        target_locale_path = root / "locales" / f"{resolved_locale_code}.json"
-        target_locale = _parse_locale(_read_json_object(target_locale_path, "locale"))
+        target_locale_path = root.joinpath("locales", f"{resolved_locale_code}.json")
+        target_locale = _parse_locale(
+            _read_json_object(target_locale_path, "locale", schema_path=schema_path)
+        )
         if target_locale.locale != resolved_locale_code:
             raise ValueError(
                 f"{target_locale_path}: locale {target_locale.locale!r} "

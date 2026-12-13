@@ -96,6 +96,23 @@ func StatChildNoFollow(parent *os.File, name string) (FileMeta, error) {
 	return statChildNoFollow(parent, name)
 }
 
+// SupportsDirFDLinks reports whether this OS supports no-follow dir_fd link resolution.
+func SupportsDirFDLinks() bool {
+	return supportsDirFDLinks()
+}
+
+// ReadlinkChild reads the symbolic link target of a single immediate child relative to
+// an already-open directory handle without following links or reopening by path.
+func ReadlinkChild(parent *os.File, name string) (string, error) {
+	if parent == nil {
+		return "", ErrOutsideRoot
+	}
+	if err := validateSingleName(name); err != nil {
+		return "", err
+	}
+	return readlinkChild(parent, name)
+}
+
 // FileHandleMeta returns kernel identity and metadata from an already-open *os.File handle.
 func FileHandleMeta(f *os.File) (FileMeta, error) {
 	if f == nil {

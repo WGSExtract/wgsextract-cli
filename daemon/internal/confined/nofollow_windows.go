@@ -611,3 +611,11 @@ func removeDirChildNoFollow(parent *os.File, name string) error {
 	}
 	return setDeleteDisposition(h)
 }
+
+func supportsDirFDLinks() bool {
+	return false
+}
+
+func readlinkChild(_ *os.File, _ string) (string, error) {
+	return "", ErrSymlink
+}

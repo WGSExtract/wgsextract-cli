@@ -64,6 +64,20 @@ type CoverageLookupFunc func(
 	fingerprint func(path string, stamp FileStamp) string,
 ) map[string]*CoverageSummary
 
+// LineageResult describes one succeeded job's artifact-to-source relationship for library files.
+type LineageResult struct {
+	JobID           string
+	Op              string
+	Finished        string
+	OutputPath      string
+	OutputSize      *int64
+	SourcePaths     []string
+	CompleteSources bool
+}
+
+// LineageLookupFunc returns succeeded job lineage results used to link outputs to sources.
+type LineageLookupFunc func(ctx context.Context) []LineageResult
+
 // SnapshotOptions selects projection, redaction, and invalidation inputs for a Snapshot call.
 type SnapshotOptions struct {
 	// IncludeUnlisted includes unlisted files and absolute desktop locations/generations/selections.
@@ -75,6 +89,8 @@ type SnapshotOptions struct {
 	JobEpoch uint64
 	// CoverageLookup optionally attaches verified saved coverage job summaries to visible BAM/CRAM files.
 	CoverageLookup CoverageLookupFunc
+	// LineageLookup optionally links succeeded job outputs to their source library files.
+	LineageLookup LineageLookupFunc
 }
 
 // Service provides confined, cloud-safe, stat-cached library scanning and My Genomes grouping.
@@ -118,10 +134,23 @@ func NewService(opts Options) *Service {
 		opts.BrowseRoots = cp
 	}
 	opts.ReferenceRoots = append([]string(nil), opts.ReferenceRoots...)
-	return &Service{
+	svc := &Service{
 		opts:  opts,
 		cache: newScanCache(),
 	}
+	if opts.MyGenomesRoot != "" && opts.RegistryPath != "" {
+		normRoots := normalizeConfiguredRoots(opts.AllowedRoots)
+		normMG := normalizeConfiguredPath(opts.MyGenomesRoot)
+		scanRoots := effectiveScanRoots(normRoots, normMG)
+		if !stateDirInRoots(opts.RegistryPath, scanRoots) {
+			isOnlineOnly := opts.IsOnlineOnlyPath
+			if isOnlineOnly == nil {
+				isOnlineOnly = dataless.IsOnlineOnlyPath
+			}
+			migrateLegacyRegistryToMyGenomes(context.Background(), opts.MyGenomesRoot, opts.RegistryPath, isOnlineOnly)
+		}
+	}
+	return svc
 }
 
 // SetAllowedRoots replaces the configured allowed roots and immediately invalidates the cache.
@@ -540,6 +569,9 @@ func (s *Service) loadFullSnapshotLocked(
 				return nil, nil, nil, nil, Options{}, 0, nil, err
 			}
 		}
+		if snapOpts.LineageLookup != nil {
+			s.applyLineageEnrichment(ctx, full, locs, stamps, opts, snapOpts.LineageLookup)
+		}
 		if err := ctx.Err(); err != nil {
 			return nil, nil, nil, nil, Options{}, 0, nil, err
 		}
@@ -698,6 +730,120 @@ func (s *Service) applyCoverageEnrichment(
 		f.DepthEstimated = cloned.DepthMethod == "sampled_windows"
 	}
 	return nil
+}
+
+func (s *Service) applyLineageEnrichment(
+	ctx context.Context,
+	full *Library,
+	locs map[string]string,
+	stamps map[string]FileStamp,
+	opts Options,
+	lookup LineageLookupFunc,
+) {
+	if full == nil || lookup == nil || ctx.Err() != nil {
+		return
+	}
+	results := lookup(ctx)
+	if len(results) == 0 || ctx.Err() != nil {
+		return
+	}
+	rootAliases := configuredRootAliases(opts)
+	byPathKey := make(map[string]*LibraryFile)
+	register := func(files []LibraryFile) {
+		for i := range files {
+			f := &files[i]
+			loc := locs[f.ID]
+			if loc == "" {
+				continue
+			}
+			byPathKey[PathKey(loc)] = f
+			for _, alias := range aliasesForTargetPath(loc, rootAliases) {
+				byPathKey[PathKey(alias)] = f
+			}
+		}
+	}
+	for i := range full.People {
+		register(full.People[i].Files)
+	}
+	register(full.Unassigned)
+	register(full.Unlisted)
+
+	resolveFile := func(rawPath string) *LibraryFile {
+		if rawPath == "" {
+			return nil
+		}
+		if f, ok := byPathKey[PathKey(rawPath)]; ok {
+			return f
+		}
+		if resolved, err := filepath.EvalSymlinks(rawPath); err == nil {
+			if f, ok := byPathKey[PathKey(resolved)]; ok {
+				return f
+			}
+		}
+		return nil
+	}
+
+	latest := make(map[string]LineageResult)
+	for _, res := range results {
+		out := resolveFile(res.OutputPath)
+		if out == nil {
+			continue
+		}
+		if res.OutputSize != nil {
+			if st, ok := stamps[out.ID]; ok && st.Size != *res.OutputSize {
+				continue
+			}
+		}
+		prev, hasPrev := latest[out.ID]
+		if !hasPrev || res.Finished > prev.Finished || (res.Finished == prev.Finished && res.JobID > prev.JobID) {
+			latest[out.ID] = res
+		}
+	}
+	for outID, res := range latest {
+		out := resolveFile(res.OutputPath)
+		if out == nil || out.ID != outID {
+			continue
+		}
+		out.Job = res.JobID
+		sourceSeen := make(map[string]struct{})
+		allMatched := len(res.SourcePaths) > 0
+		for _, sp := range res.SourcePaths {
+			src := resolveFile(sp)
+			if src == nil || src.ID == out.ID {
+				allMatched = false
+				continue
+			}
+			if _, dup := sourceSeen[src.ID]; dup {
+				continue
+			}
+			sourceSeen[src.ID] = struct{}{}
+			out.SourceIDs = append(out.SourceIDs, src.ID)
+			src.ResultIDs = append(src.ResultIDs, out.ID)
+			if res.Op == "vcf/sort" && out.Status == StatusReady && out.Readiness != nil && out.Readiness.Index == "present" {
+				if src.Readiness != nil {
+					src.Readiness.QuickSort = false
+				}
+			}
+		}
+		if res.CompleteSources && allMatched && len(out.SourceIDs) > 0 {
+			out.SourcesComplete = true
+		}
+	}
+	sortAll := func(files []LibraryFile) {
+		for i := range files {
+			if len(files[i].SourceIDs) > 1 {
+				sort.Strings(files[i].SourceIDs)
+			}
+			if len(files[i].ResultIDs) > 1 {
+				sort.Strings(files[i].ResultIDs)
+			}
+		}
+	}
+	for i := range full.People {
+		sortAll(full.People[i].Files)
+	}
+	sortAll(full.Unassigned)
+	sortAll(full.Unlisted)
 }
 
 func (s *Service) computeConfinedFingerprint(
@@ -1961,6 +2107,23 @@ func (s *Service) resolveRegistryExtras(
 			if assign.Person == "" || assign.Name == "" {
 				continue
 			}
+			if assign.Root != "" && assign.Path != "" {
+				resolved, rok := s.verifyAliasAssignment(ctx, normRoots, storedID, assign, scannedByID, customOnlineHook, isOnlineOnly)
+				if !rok {
+					continue
+				}
+				assignedIDs[storedID] = struct{}{}
+				ra := resolvedAssignment{
+					personID: assign.Person,
+					name:     assign.Name,
+				}
+				if _, inScan := scannedByID[storedID]; !inScan {
+					cp := resolved
+					ra.extra = &cp
+				}
+				assignments[storedID] = ra
+				continue
+			}
 			rootPath, relSlash, fullPath, ok := matchAssignmentTarget(normRoots, assign)
 			if !ok {
 				continue
@@ -2096,6 +2259,100 @@ func cleanBrowseRelPath(relSlash string, durable bool) (string, bool) {
 		}
 	}
 	return relSlash, true
+}
+
+func (s *Service) verifyAliasAssignment(
+	ctx context.Context,
+	normRoots []string,
+	storedID string,
+	assign RegistryAssignment,
+	scannedByID map[string]cachedFileEntry,
+	customOnlineHook bool,
+	isOnlineOnly func(context.Context, string) (bool, error),
+) (cachedFileEntry, bool) {
+	root, parts, err := selectBrowseRootAndParts(normRoots, assign.Root, assign.Path, true)
+	if err != nil || len(parts) == 0 {
+		return cachedFileEntry{}, false
+	}
+	rootFD, parentFD, resolvedParentParts, visited, err := openBrowseDirResolved(root, parts[:len(parts)-1])
+	if err != nil {
+		return cachedFileEntry{}, false
+	}
+	defer func() {
+		if parentFD != rootFD {
+			_ = parentFD.Close()
+		}
+		_ = rootFD.Close()
+	}()
+
+	aliasBase := parts[len(parts)-1]
+	targetParentFD, closeFDs, targetBase, targetFullPath, meta, serr := resolveBrowseChild(
+		root, rootFD, parentFD, resolvedParentParts, aliasBase, visited,
+	)
+	defer func() {
+		for i := len(closeFDs) - 1; i >= 0; i-- {
+			_ = closeFDs[i].Close()
+		}
+	}()
+	if serr != nil || meta.IsSymlink || !meta.IsRegular {
+		return cachedFileEntry{}, false
+	}
+	// If the symlink was retargeted to a different target path, invalidate the durable assignment.
+	if PathID(targetFullPath) != storedID {
+		return cachedFileEntry{}, false
+	}
+	if assign.Location != "" && PathKey(targetFullPath) != PathKey(assign.Location) {
+		return cachedFileEntry{}, false
+	}
+	onlineOnly := meta.IsOnlineOnly
+	if !onlineOnly && (customOnlineHook || runtime.GOOS == "windows") {
+		if o, oerr := isOnlineOnly(ctx, targetFullPath); oerr != nil || o {
+			onlineOnly = true
+		}
+	}
+	stamp := stampFromMeta(meta)
+	if !onlineOnly && assign.Fingerprint != "" {
+		fp, ferr := s.getOrComputeBrowseFP(targetParentFD, targetBase, targetFullPath, stamp)
+		if ferr != nil {
+			if errors.Is(ferr, confined.ErrOnlineOnly) {
+				onlineOnly = true
+			} else {
+				return cachedFileEntry{}, false
+			}
+		} else if fp != assign.Fingerprint {
+			return cachedFileEntry{}, false
+		}
+	}
+	if prev, exists := scannedByID[storedID]; exists && prev.Stamp == stamp && (!onlineOnly || prev.OnlineOnly) {
+		return prev, true
+	}
+	suffixKind, needsContent := ClassifyBySuffix(aliasBase)
+	if suffixKind == "" && !needsContent {
+		return cachedFileEntry{}, false
+	}
+	var info inspectedFile
+	if onlineOnly {
+		info = inspectedFile{Kind: onlineOnlyKind(suffixKind, needsContent), OnlineOnly: true}
+	} else if cached, ok := s.cache.getHeader(targetFullPath, stamp); ok {
+		info = cached
+	} else {
+		insp, ierr := inspectChildFile(targetParentFD, filepath.Base(filepath.Dir(targetFullPath)), targetBase, meta, suffixKind, needsContent)
+		if ierr != nil {
+			return cachedFileEntry{}, false
+		}
+		s.cache.putHeader(targetFullPath, stamp, insp)
+		info = insp
+	}
+	if info.Kind == "" || info.HeaderOnlySkipped {
+		return cachedFileEntry{}, false
+	}
+	return cachedFileEntry{
+		Name:       aliasBase,
+		Path:       targetFullPath,
+		Stamp:      stamp,
+		OnlineOnly: onlineOnly || info.OnlineOnly,
+		Inspected:  info,
+	}, true
 }
 
 func (s *Service) verifyRegistryFile(
@@ -2305,9 +2562,10 @@ func (s *Service) attachDesktopSelections(
 }
 
 type enrichFileMeta struct {
-	entry          cachedFileEntry
-	siblingIndexes map[string]FileStamp
-	hidden         bool
+	entry            cachedFileEntry
+	siblingIndexes   map[string]FileStamp
+	hidden           bool
+	catalogIndexable bool
 }
 
 func (s *Service) assembleLibrary(
@@ -2333,10 +2591,14 @@ func (s *Service) assembleLibrary(
 	catalogFileHidden := make(map[string]bool)  // pathKey(filePath) -> hidden
 	scannedByID := make(map[string]cachedFileEntry)
 	dirsByPath := make(map[string]*cachedDirEntry, len(scannedDirs))
+	wsByFolder := make(map[string]*SampleWorkspace, len(scannedDirs))
 
 	for _, sd := range scannedDirs {
 		if sd.entry != nil {
 			dirsByPath[PathKey(sd.entry.Path)] = sd.entry
+			if sd.workspace != nil {
+				wsByFolder[sd.entry.Path] = sd.workspace
+			}
 		}
 		if sd.entry.HasWorkspace {
 			st := sd.entry.WorkspaceStamp
@@ -2636,6 +2898,11 @@ func (s *Service) assembleLibrary(
 			}
 
 			if hidden {
+				if isAssigned && targetPersonID != "" && targetOwner != "" {
+					if normMG := normalizeConfiguredPath(s.opts.MyGenomesRoot); normMG != "" && isGenomeWorkspaceFolder(targetOwner, enclosingCat != nil, normMG) {
+						ensurePerson(targetPersonID, targetOwnerName, targetOwner, root)
+					}
+				}
 				unlisted = append(unlisted, lf)
 				continue
 			}
@@ -2649,6 +2916,186 @@ func (s *Service) assembleLibrary(
 			if enclosingUnreadable {
 				p.CatalogUnreadable = true
 			}
+			p.Files = append(p.Files, lf)
+		}
+	}
+
+	// Include external catalogued [[files]] from My Genomes entries whose paths lie outside scanRoots.
+	for _, ov := range allOverlays {
+		if ov == nil || ov.Removed || len(ov.Files) == 0 {
+			continue
+		}
+		pid := PathID(ov.Folder)
+		if reg != nil && reg.People[pid].Removed {
+			continue
+		}
+		// Determine external source root (shortest directory among external files in this entry)
+		// so nested generated subfolders like WGSEv6/unmapped.bam record Folder="WGSEv6".
+		extDirs := make([]string, 0, len(ov.Files))
+		for _, cf := range ov.Files {
+			if _, ok := genomeRoles[cf.Role]; !ok || cf.Path == "" || IsNetworkPath(cf.Path) {
+				continue
+			}
+			if _, already := scannedByID[PathID(cf.Path)]; already {
+				continue
+			}
+			extDirs = append(extDirs, filepath.Dir(cf.Path))
+		}
+		externalBaseDir := func(fileDir string) string {
+			best := ""
+			for _, cand := range extDirs {
+				if cand == fileDir || isPathWithinRoot(fileDir, cand) {
+					if best == "" || len(cand) < len(best) {
+						best = cand
+					}
+				}
+			}
+			return best
+		}
+
+		for _, cf := range ov.Files {
+			if _, ok := genomeRoles[cf.Role]; !ok || cf.Path == "" || IsNetworkPath(cf.Path) {
+				continue
+			}
+			pk := PathKey(cf.Path)
+			if _, excluded := ov.ExcludedPathKeys[pk]; excluded {
+				continue
+			}
+			fileID := PathID(cf.Path)
+			if _, already := scannedByID[fileID]; already {
+				continue
+			}
+			if _, already := locationsByID[fileID]; already {
+				continue
+			}
+			parentDir := filepath.Dir(cf.Path)
+			base := filepath.Base(cf.Path)
+			if !IsVisibleName(base) {
+				continue
+			}
+			parentFD, oerr := confined.OpenDirNoFollow(parentDir)
+			if oerr != nil {
+				continue
+			}
+			meta, serr := confined.StatChildNoFollow(parentFD, base)
+			if serr != nil || meta.IsSymlink || !meta.IsRegular {
+				_ = parentFD.Close()
+				continue
+			}
+			onlineOnly := meta.IsOnlineOnly
+			if !onlineOnly && (customOnlineHook || runtime.GOOS == "windows") {
+				if off, err := isOnlineOnly(ctx, cf.Path); err != nil || off {
+					onlineOnly = true
+				}
+			}
+			suffixKind, needsContent := ClassifyBySuffix(base)
+			if suffixKind == "" && !needsContent {
+				_ = parentFD.Close()
+				continue
+			}
+			var info inspectedFile
+			if onlineOnly {
+				k := onlineOnlyKind(suffixKind, needsContent)
+				if k == "" {
+					_ = parentFD.Close()
+					continue
+				}
+				info = inspectedFile{Kind: k, OnlineOnly: true}
+			} else {
+				var ierr error
+				info, ierr = inspectChildFile(parentFD, filepath.Base(parentDir), base, meta, suffixKind, needsContent)
+				if ierr != nil {
+					if errors.Is(ierr, confined.ErrOnlineOnly) || isDatalessReadRefused(ierr) {
+						onlineOnly = true
+						k := onlineOnlyKind(suffixKind, needsContent)
+						if k == "" {
+							_ = parentFD.Close()
+							continue
+						}
+						info = inspectedFile{Kind: k, OnlineOnly: true}
+					} else {
+						_ = parentFD.Close()
+						continue
+					}
+				}
+				if info.HeaderOnlySkipped || info.Kind == "" {
+					_ = parentFD.Close()
+					continue
+				}
+			}
+			siblingIndexes := make(map[string]FileStamp)
+			if dirNames, rerr := parentFD.Readdirnames(readDirBatchSize); rerr == nil || len(dirNames) > 0 {
+				for _, dn := range dirNames {
+					if !isIndexSidecarName(dn) {
+						continue
+					}
+					if im, iserr := confined.StatChildNoFollow(parentFD, dn); iserr == nil && !im.IsSymlink && im.IsRegular {
+						siblingIndexes[dn] = stampFromMeta(im)
+					}
+				}
+			}
+			_ = parentFD.Close()
+
+			stamp := stampFromMeta(meta)
+			fe := cachedFileEntry{
+				Name:       base,
+				Path:       cf.Path,
+				Stamp:      stamp,
+				OnlineOnly: onlineOnly,
+				Inspected:  info,
+			}
+			pythonStampsByID[fileID] = stamp.PythonTuple()
+			fullStampsByID[fileID] = stamp
+			locationsByID[fileID] = cf.Path
+
+			origin := cf.Origin
+			if origin == "" {
+				origin = EffectiveOriginWithIdentity(fileID, cf.Path, fileIdentityFromStamp(stamp), regOrigins, allOverlays, prot)
+			}
+			status := StatusReady
+			if onlineOnly {
+				status = StatusOnlineOnly
+			}
+			lf := LibraryFile{
+				ID:         fileID,
+				Name:       base,
+				Kind:       info.Kind,
+				SizeBytes:  stamp.Size,
+				Status:     status,
+				OnlineOnly: onlineOnly,
+				Origin:     origin,
+			}
+			if extRoot := externalBaseDir(parentDir); extRoot != "" && parentDir != extRoot {
+				if rel, err := filepath.Rel(extRoot, parentDir); err == nil && rel != "." && rel != "" {
+					lf.Folder = filepath.ToSlash(rel)
+				}
+			}
+			if !onlineOnly {
+				if ws := wsByFolder[ov.Folder]; ws != nil {
+					ws.ApplyFacts(&lf, cf.Path, func() string { return "" })
+				}
+			}
+			hidden := cf.Hidden
+			if reg != nil {
+				if vis, ok := reg.Visibility[fileID]; ok && vis.Hidden {
+					hidden = true
+				}
+			}
+			enrichMetaByID[fileID] = enrichFileMeta{
+				entry:            fe,
+				siblingIndexes:   siblingIndexes,
+				hidden:           hidden,
+				catalogIndexable: true,
+			}
+			if hidden {
+				unlisted = append(unlisted, lf)
+				continue
+			}
+			pName := ov.Name
+			if pName == "" {
+				pName = filepath.Base(ov.Folder)
+			}
+			p := ensurePerson(pid, pName, ov.Folder, ov.Folder)
 			p.Files = append(p.Files, lf)
 		}
 	}
@@ -2800,7 +3247,11 @@ func (s *Service) assembleLibrary(
 		if !listed && (lf.Kind == KindVCF || lf.Kind == KindGVCF) {
 			return
 		}
-		s.applyHeaderFactsAndReadiness(lf, em.entry, em.siblingIndexes, normRoots, verdicts)
+		rootsForReadiness := normRoots
+		if em.catalogIndexable {
+			rootsForReadiness = append(append([]string(nil), normRoots...), filepath.Dir(em.entry.Path))
+		}
+		s.applyHeaderFactsAndReadiness(lf, em.entry, em.siblingIndexes, rootsForReadiness, verdicts)
 		if listed && em.entry.Inspected.VariantHeader != nil {
 			variantHeaders[lf.ID] = em.entry.Inspected.VariantHeader
 		}

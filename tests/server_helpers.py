@@ -12,9 +12,11 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
+from collections import deque
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
@@ -192,7 +194,18 @@ class _WorkerHarnessClient:
         self._allow_destructive = allow_destructive
         self._mygenomes_root = str(mygenomes_root) if mygenomes_root else None
         self._jobs: dict[str, dict[str, Any]] = {}
+        self._events: dict[str, list[dict[str, Any]]] = {}
+        self._done: dict[str, threading.Event] = {}
+        self._procs: dict[str, subprocess.Popen[str]] = {}
+        self._cancelled: set[str] = set()
+        self._queue: deque[tuple[str, str]] = deque()
+        self._lock = threading.Lock()
+        self._cond = threading.Condition(self._lock)
+        self._closed = False
+        self._running_id: str | None = None
         self._seq = 0
+        self._dispatcher = threading.Thread(target=self._dispatch_loop, daemon=True)
+        self._dispatcher.start()
         if state_dir is not None:
             jobs_dir = state_dir / "jobs"
             if jobs_dir.is_dir():
@@ -201,6 +214,124 @@ class _WorkerHarnessClient:
                         data = json.loads(rec_file.read_text(encoding="utf-8"))
                         if isinstance(data, dict) and isinstance(data.get("id"), str):
                             self._jobs[data["id"]] = data
+                            done = threading.Event()
+                            done.set()
+                            self._done[data["id"]] = done
+
+    def close(self) -> None:
+        with self._cond:
+            self._closed = True
+            procs = list(self._procs.values())
+            self._cond.notify_all()
+        for proc in procs:
+            with contextlib.suppress(OSError):
+                if proc.stdin is not None:
+                    proc.stdin.close()
+            with contextlib.suppress(OSError):
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait(timeout=3)
+        self._dispatcher.join(timeout=5)
+
+    def events(self, job_id: str) -> list[dict[str, Any]]:
+        done = self._done.get(job_id)
+        if done is not None:
+            done.wait(timeout=120)
+        with self._lock:
+            return list(self._events.get(job_id, ()))
+
+    def _dispatch_loop(self) -> None:
+        while True:
+            with self._cond:
+                while not self._queue and not self._closed:
+                    self._cond.wait()
+                if self._closed and not self._queue:
+                    return
+                job_id, worker_req = self._queue.popleft()
+                if job_id in self._cancelled:
+                    self._jobs[job_id]["status"] = "cancelled"
+                    self._done[job_id].set()
+                    continue
+                self._running_id = job_id
+                self._jobs[job_id]["status"] = "running"
+            self._run_worker(job_id, worker_req)
+            with self._cond:
+                self._running_id = None
+                self._cond.notify_all()
+
+    def _run_worker(self, job_id: str, worker_req: str) -> None:
+        proc = subprocess.Popen(
+            self._worker_command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+        )
+        with self._lock:
+            self._procs[job_id] = proc
+            already_cancelled = job_id in self._cancelled
+        result_doc: dict[str, Any] | None = None
+        error_doc: dict[str, Any] | None = None
+        events: list[dict[str, Any]] = []
+        try:
+            assert proc.stdin is not None and proc.stdout is not None
+            if already_cancelled:
+                proc.stdin.close()
+                proc.terminate()
+            else:
+                proc.stdin.write(worker_req + "\n")
+                proc.stdin.flush()
+            for line in proc.stdout:
+                with contextlib.suppress(ValueError):
+                    msg = json.loads(line)
+                    if isinstance(msg, dict):
+                        events.append(msg)
+                        if msg.get("event") == "result":
+                            result_doc = msg.get("result")
+                        elif msg.get("event") == "error":
+                            error_doc = msg.get("error")
+            with contextlib.suppress(OSError):
+                proc.stdin.close()
+            proc.wait(timeout=120)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
+            for stream in (proc.stdin, proc.stdout, proc.stderr):
+                if stream is not None:
+                    with contextlib.suppress(OSError):
+                        stream.close()
+            with self._lock:
+                self._procs.pop(job_id, None)
+        with self._lock:
+            cancelled = job_id in self._cancelled
+            job = self._jobs[job_id]
+            result_ok = result_doc is None or result_doc.get("status") == "ok"
+            succeeded = (
+                not cancelled
+                and proc.returncode == 0
+                and error_doc is None
+                and result_ok
+            )
+            job["status"] = (
+                "cancelled" if cancelled else ("succeeded" if succeeded else "failed")
+            )
+            job["exit_code"] = proc.returncode
+            if result_doc is not None:
+                job["result"] = result_doc
+            if error_doc is not None:
+                job["error"] = error_doc
+                if result_doc is None:
+                    job["result"] = {"status": "error", "error": error_doc}
+            elif not succeeded and result_doc is not None and result_doc.get("error"):
+                job["error"] = result_doc["error"]
+            self._events[job_id] = events
+            self._done[job_id].set()
 
     def _ctx(self) -> dict[str, Any]:
         return {
@@ -269,11 +400,25 @@ class _WorkerHarnessClient:
         req_headers = {k.lower(): v for k, v in (headers or {}).items()}
         if method == "POST" and route == "/estimate":
             assert isinstance(body, dict)
+            est_origin = None
+            if req_headers.get("x-wgse-origin"):
+                try:
+                    est_origin = job_origin.submitted_origin(
+                        req_headers.get("x-wgse-origin"),
+                        local=True,
+                        op=str(body.get("op") or ""),
+                    )
+                except operations.RequestError as err:
+                    return err.status, {
+                        "error": {"code": err.code, "message": str(err)}
+                    }
             reply = plan_helper.handle_request(
                 {
                     "action": "estimate",
                     "op": body.get("op"),
                     "params": body.get("params") or {},
+                    "job_id": req_headers.get("x-wgse-job-id"),
+                    "origin": est_origin,
                     "check_dependencies": self._qflag(query, "check_dependencies"),
                     "caller_checks": self._qflag(query, "caller_checks"),
                     "context": self._ctx(),
@@ -287,11 +432,25 @@ class _WorkerHarnessClient:
             op_name = route.removeprefix("/ops/")
             allow_online = self._qflag(query, "allow_online_only")
             digest = query.get(online_only_approval.QUERY, [None])[-1]
+            op_origin = None
+            if req_headers.get("x-wgse-origin"):
+                try:
+                    op_origin = job_origin.submitted_origin(
+                        req_headers.get("x-wgse-origin"),
+                        local=True,
+                        op=op_name,
+                    )
+                except operations.RequestError as err:
+                    return err.status, {
+                        "error": {"code": err.code, "message": str(err)}
+                    }
             reply = plan_helper.handle_request(
                 {
                     "action": "prepare",
                     "op": op_name,
                     "params": body if isinstance(body, dict) else {},
+                    "job_id": req_headers.get("x-wgse-job-id"),
+                    "origin": op_origin,
                     "allow_online_only": allow_online,
                     "context": self._ctx(),
                 }
@@ -306,6 +465,7 @@ class _WorkerHarnessClient:
                 wait="wait" in query,
                 job_id=req_headers.get("x-wgse-job-id"),
                 approved_download_plan=req_headers.get("x-wgse-download-plan"),
+                origin=op_origin,
             )
 
         if method == "POST" and route == "/downloads":
@@ -508,13 +668,44 @@ class _WorkerHarnessClient:
             )
 
         if method == "GET" and route == "/jobs":
-            return 200, {"jobs": list(self._jobs.values())}
+            with self._lock:
+                return 200, {"jobs": [dict(j) for j in self._jobs.values()]}
 
         if method == "GET" and route.startswith("/jobs/"):
             job_id = route.removeprefix("/jobs/")
-            if job_id in self._jobs:
-                return 200, self._jobs[job_id]
+            done = self._done.get(job_id)
+            if done is not None and "wait" in query:
+                try:
+                    timeout_s = float(query["wait"][-1])
+                except ValueError:
+                    timeout_s = 10.0
+                done.wait(timeout=max(0.0, timeout_s))
+            with self._lock:
+                if job_id in self._jobs:
+                    return 200, dict(self._jobs[job_id])
             return 404, {"error": {"code": "not_found", "message": "Unknown job."}}
+
+        if method == "DELETE" and route.startswith("/jobs/"):
+            job_id = route.removeprefix("/jobs/")
+            proc: subprocess.Popen[str] | None = None
+            with self._cond:
+                if job_id not in self._jobs:
+                    return 404, {
+                        "error": {"code": "not_found", "message": "Unknown job."}
+                    }
+                self._cancelled.add(job_id)
+                proc = self._procs.get(job_id)
+                self._cond.notify_all()
+            if proc is not None:
+                with contextlib.suppress(OSError):
+                    if proc.stdin is not None:
+                        proc.stdin.close()
+                with contextlib.suppress(OSError):
+                    if proc.poll() is None:
+                        proc.terminate()
+            self._done[job_id].wait(timeout=10)
+            with self._lock:
+                return 200, dict(self._jobs[job_id])
 
         if method == "GET" and route == "/working-copies":
             reply = plan_helper.handle_request(
@@ -557,9 +748,11 @@ class _WorkerHarnessClient:
     ) -> tuple[int, Any]:
         diag = sub.get("diagnostic")
         if isinstance(diag, dict) and diag.get("severity") == "error":
-            return 400, {
+            code = diag.get("code") or "usage"
+            status = 403 if code in {"path_not_allowed", "output_not_writable"} else 400
+            return status, {
                 "error": {
-                    "code": diag.get("code") or "usage",
+                    "code": code,
                     "message": diag.get("message") or "Invalid request.",
                 }
             }
@@ -581,6 +774,7 @@ class _WorkerHarnessClient:
                 "network": self._network,
                 "allow_large_download": self._allow_large_download,
                 "approved_online_only": approved,
+                "pinned_outputs": sub.get("pinned_outputs") or [],
                 **(
                     {"approved_download_plan": approved_download_plan}
                     if approved_download_plan
@@ -588,61 +782,32 @@ class _WorkerHarnessClient:
                 ),
             }
         )
-        proc = subprocess.Popen(
-            self._worker_command,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-        )
-        result_doc: dict[str, Any] | None = None
-        error_doc: dict[str, Any] | None = None
-        try:
-            assert proc.stdin is not None and proc.stdout is not None
-            proc.stdin.write(worker_req + "\n")
-            proc.stdin.flush()
-            for line in proc.stdout:
-                with contextlib.suppress(ValueError):
-                    msg = json.loads(line)
-                    if isinstance(msg, dict):
-                        if msg.get("event") == "result":
-                            result_doc = msg.get("result")
-                        elif msg.get("event") == "error":
-                            error_doc = msg.get("error")
-            proc.stdin.close()
-            proc.wait(timeout=120)
-        finally:
-            if proc.poll() is None:
-                proc.kill()
-                proc.wait(timeout=5)
-            for stream in (proc.stdin, proc.stdout, proc.stderr):
-                if stream is not None:
-                    stream.close()
-        result_ok = result_doc is None or result_doc.get("status") == "ok"
-        succeeded = proc.returncode == 0 and error_doc is None and result_ok
-        job: dict[str, Any] = {
-            "id": job_id,
-            "op": op_name,
-            "kind": sub.get("kind") or "job",
-            "status": "succeeded" if succeeded else "failed",
-            "params": sub["params"],
-            "exit_code": proc.returncode,
-        }
-        if rerun_of is not None:
-            job["rerun_of"] = rerun_of
-        if origin is not None:
-            job["origin"] = origin
-        if result_doc is not None:
-            job["result"] = result_doc
-        if error_doc is not None:
-            job["error"] = error_doc
-            if result_doc is None:
-                job["result"] = {"status": "error", "error": error_doc}
-        elif not succeeded and result_doc is not None and result_doc.get("error"):
-            job["error"] = result_doc["error"]
-        self._jobs[job_id] = job
-        return (200 if wait else 202), job
+        done = threading.Event()
+        with self._cond:
+            initial_status = (
+                "queued" if (self._running_id is not None or self._queue) else "running"
+            )
+            job: dict[str, Any] = {
+                "id": job_id,
+                "op": op_name,
+                "kind": sub.get("kind") or "job",
+                "status": initial_status,
+                "params": sub["params"],
+            }
+            if rerun_of is not None:
+                job["rerun_of"] = rerun_of
+            if origin is not None:
+                job["origin"] = origin
+            self._jobs[job_id] = job
+            self._done[job_id] = done
+            self._queue.append((job_id, worker_req))
+            self._cond.notify_all()
+            snapshot = dict(job)
+        if wait:
+            done.wait(timeout=120)
+            with self._lock:
+                return 200, dict(self._jobs[job_id])
+        return 202, snapshot
 
 
 @contextlib.contextmanager
@@ -666,7 +831,7 @@ def _serve(
     card: bool | None = None,
 ) -> Iterator[Any]:
     if worker_command is not None or in_process:
-        yield _WorkerHarnessClient(
+        harness = _WorkerHarnessClient(
             roots,
             worker_command or [sys.executable, "-m", "wgsextract_cli.server.worker"],
             state_dir=tmp_path / "state",
@@ -675,6 +840,10 @@ def _serve(
             allow_destructive=allow_destructive,
             mygenomes_root=mygenomes_root,
         )
+        try:
+            yield harness
+        finally:
+            harness.close()
         return
     del allow_large_download
     binary = ensure_wgsextractd_binary()
@@ -705,11 +874,12 @@ def _serve(
         viewer_files=viewer_files,
         card=card,
     )
+    stderr_file = tempfile.TemporaryFile()
     proc = subprocess.Popen(
         cmd,
         stdin=subprocess.PIPE,
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
+        stderr=stderr_file,
         env={
             **os.environ,
             "GFC_API_TOKEN": TOKEN,
@@ -722,9 +892,8 @@ def _serve(
         while time.monotonic() < deadline:
             rc = proc.poll()
             if rc is not None:
-                stderr = (
-                    proc.stderr.read().decode("utf-8", "replace") if proc.stderr else ""
-                )
+                stderr_file.seek(0)
+                stderr = stderr_file.read().decode("utf-8", "replace")
                 raise RuntimeError(
                     f"wgsextractd exited during startup (status {rc}): {stderr}"
                 )
@@ -739,8 +908,7 @@ def _serve(
         yield Client(f"http://127.0.0.1:{bound_port}")
     finally:
         serve_cmd._terminate_process(proc)
-        if proc.stderr is not None:
-            proc.stderr.close()
+        stderr_file.close()
 
 
 @pytest.fixture

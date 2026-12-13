@@ -52,6 +52,26 @@ var (
 		"working_copy_idle_hours": "storage",
 	}
 
+	// configAliases mirrors CONFIG_ALIASES in src/wgsextract_cli/core/config.py.
+	configAliases = map[string]string{
+		"input":           "input_path",
+		"outdir":          "output_directory",
+		"ref":             "reference_fasta",
+		"reflib":          "reference_library",
+		"dataset_library": "mygenomes_library",
+		"genome_library":  "mygenomes_library",
+		"genomes":         "mygenomes_library",
+		"threads":         "cpu_threads",
+		"memory":          "memory_limit",
+		"haplogrep_path":  "haplogrep_executable",
+		"haplocheck_path": "haplocheck_executable",
+		"jar_dir":         "jar_directory",
+		"vep_cache":       "vep_cache_directory",
+		"input_vcf":       "default_input_vcf",
+		"mother_vcf":      "mother_vcf_path",
+		"father_vcf":      "father_vcf_path",
+	}
+
 	nextEditableSettings = map[string]struct{}{
 		"output_directory":             {},
 		"temp_directory":               {},
@@ -788,6 +808,11 @@ func (s *Server) handleNextSettingsSave(w http.ResponseWriter, r *http.Request, 
 				}
 				tbl[k] = normalized
 			} else {
+				for alias, canonical := range configAliases {
+					if canonical == k {
+						delete(doc, alias)
+					}
+				}
 				doc[k] = normalized
 			}
 		}
@@ -1446,6 +1471,15 @@ func extractEditableSettings(doc map[string]any) map[string]any {
 			}
 		} else if v, exists := doc[k]; exists {
 			values[k] = v
+		} else {
+			for alias, canonical := range configAliases {
+				if canonical == k {
+					if av, aok := doc[alias]; aok {
+						values[k] = av
+						break
+					}
+				}
+			}
 		}
 	}
 	return values

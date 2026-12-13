@@ -18,7 +18,13 @@ import (
 const (
 	// MaxBrowseEntries matches MAX_BROWSE_ENTRIES in library_browse.py.
 	MaxBrowseEntries = 2_000
+	maxSymlinkHops   = 40
 )
+
+type dirDevIno struct {
+	dev uint64
+	ino uint64
+}
 
 var (
 	invalidBrowsePartRe = regexp.MustCompile(`[:\\\x00-\x1f]`)
@@ -96,30 +102,376 @@ func selectBrowseRootAndParts(normRoots []string, rootID, relative string, durab
 	return matchedRoot, parts, nil
 }
 
-func openBrowseDirNoFollow(root string, parts []string) (*os.File, error) {
-	cur, err := confined.OpenDirNoFollow(root)
+func isDeviceLinkTarget(raw string) bool {
+	return strings.HasPrefix(raw, `\\.\`) || strings.HasPrefix(raw, `\\?\`)
+}
+
+// authorizeLinkHop lexically authorizes rawTarget against approved root before any I/O.
+// Matches folder_scope.py:authorize_link_hop.
+func authorizeLinkHop(rawTarget, root string, parentParts []string) ([]string, bool) {
+	if rawTarget == "" || strings.ContainsRune(rawTarget, 0) || isDeviceLinkTarget(rawTarget) {
+		return nil, false
+	}
+	if IsNetworkPath(rawTarget) {
+		return nil, false
+	}
+	// Reject Windows drive-prefixed targets on POSIX too.
+	if len(rawTarget) >= 2 && ((rawTarget[0] >= 'a' && rawTarget[0] <= 'z') || (rawTarget[0] >= 'A' && rawTarget[0] <= 'Z')) && rawTarget[1] == ':' {
+		return nil, false
+	}
+	if filepath.IsAbs(rawTarget) || strings.HasPrefix(rawTarget, "/") || strings.HasPrefix(rawTarget, `\`) {
+		cleanRoot := filepath.Clean(root)
+		cleanTarget := filepath.Clean(rawTarget)
+		if cleanTarget == cleanRoot {
+			return []string{}, true
+		}
+		prefix := strings.TrimRight(cleanRoot, string(filepath.Separator)) + string(filepath.Separator)
+		if !strings.HasPrefix(cleanTarget, prefix) {
+			return nil, false
+		}
+		rel := strings.TrimPrefix(cleanTarget, prefix)
+		if rel == "" {
+			return []string{}, true
+		}
+		segs := strings.Split(rel, string(filepath.Separator))
+		out := make([]string, 0, len(segs))
+		for _, seg := range segs {
+			if seg == "" || seg == "." {
+				continue
+			}
+			if seg == ".." {
+				return nil, false
+			}
+			out = append(out, seg)
+		}
+		return out, true
+	}
+	stack := append([]string(nil), parentParts...)
+	for _, seg := range strings.Split(rawTarget, "/") {
+		if seg == "" || seg == "." {
+			continue
+		}
+		if seg == ".." {
+			if len(stack) == 0 {
+				return nil, false
+			}
+			stack = stack[:len(stack)-1]
+			continue
+		}
+		stack = append(stack, seg)
+	}
+	return stack, true
+}
+
+type walkStep struct {
+	part    string
+	viaLink bool
+}
+
+// walkHopsInRootFD walks initialParts under pinned rootFD, authorizing every intra-root symlink hop
+// via ReadlinkChild + authorizeLinkHop before touching any target.
+// Caller owns all returned ownedFDs (which do NOT include rootFD); the deepest parent dir FD
+// is ownedFDs[len-1] if non-empty else rootFD.
+func walkHopsInRootFD(
+	root string,
+	rootFD *os.File,
+	initialParts []string,
+	fromLink bool,
+) (ownedFDs []*os.File, resolvedParts []string, finalMeta confined.FileMeta, err error) {
+	closeOwned := func() {
+		for i := len(ownedFDs) - 1; i >= 0; i-- {
+			_ = ownedFDs[i].Close()
+		}
+		ownedFDs = nil
+	}
+	remaining := make([]walkStep, len(initialParts))
+	for i, p := range initialParts {
+		remaining[i] = walkStep{part: p, viaLink: fromLink}
+	}
+	var curParts []string
+	hops := 0
+
+	for len(remaining) > 0 {
+		step := remaining[0]
+		remaining = remaining[1:]
+		part := step.part
+		if part == "" || part == "." {
+			continue
+		}
+		if part == ".." {
+			if len(curParts) == 0 {
+				closeOwned()
+				return nil, nil, confined.FileMeta{}, confined.ErrOutsideRoot
+			}
+			curParts = curParts[:len(curParts)-1]
+			_ = ownedFDs[len(ownedFDs)-1].Close()
+			ownedFDs = ownedFDs[:len(ownedFDs)-1]
+			continue
+		}
+		parentFD := rootFD
+		if len(ownedFDs) > 0 {
+			parentFD = ownedFDs[len(ownedFDs)-1]
+		}
+		meta, serr := confined.StatChildNoFollow(parentFD, part)
+		if serr != nil {
+			closeOwned()
+			if step.viaLink {
+				return nil, nil, confined.FileMeta{}, confined.ErrSymlink
+			}
+			return nil, nil, confined.FileMeta{}, serr
+		}
+		if meta.IsSymlink {
+			if !confined.SupportsDirFDLinks() {
+				closeOwned()
+				return nil, nil, confined.FileMeta{}, confined.ErrSymlink
+			}
+			hops++
+			if hops > maxSymlinkHops {
+				closeOwned()
+				return nil, nil, confined.FileMeta{}, confined.ErrSymlink
+			}
+			rawTarget, rerr := confined.ReadlinkChild(parentFD, part)
+			if rerr != nil {
+				closeOwned()
+				return nil, nil, confined.FileMeta{}, confined.ErrSymlink
+			}
+			nextParts, ok := authorizeLinkHop(rawTarget, root, curParts)
+			if !ok {
+				closeOwned()
+				return nil, nil, confined.FileMeta{}, confined.ErrSymlink
+			}
+			closeOwned()
+			curParts = nil
+			prefix := make([]walkStep, len(nextParts))
+			for i, np := range nextParts {
+				prefix[i] = walkStep{part: np, viaLink: true}
+			}
+			remaining = append(prefix, remaining...)
+			continue
+		}
+		if len(remaining) > 0 {
+			if !meta.IsDir {
+				closeOwned()
+				return nil, nil, confined.FileMeta{}, confined.ErrOutsideRoot
+			}
+			child, oerr := confined.OpenChildDirNoFollow(parentFD, part)
+			if oerr != nil {
+				closeOwned()
+				return nil, nil, confined.FileMeta{}, oerr
+			}
+			ownedFDs = append(ownedFDs, child)
+			curParts = append(curParts, part)
+		} else {
+			return ownedFDs, append(append([]string(nil), curParts...), part), meta, nil
+		}
+	}
+	rootMeta, rerr := confined.FileHandleMeta(rootFD)
+	if rerr != nil {
+		closeOwned()
+		return nil, nil, confined.FileMeta{}, rerr
+	}
+	return ownedFDs, curParts, rootMeta, nil
+}
+
+// openBrowseDirResolved opens parts under anchored root, following intra-root directory symlinks
+// on POSIX with hop-by-hop lexical authorization and (Dev, Ino) cycle detection.
+// Returns (rootFD, dirFD, resolvedParts, visited, err); caller must close both rootFD and dirFD
+// (when dirFD != rootFD).
+func openBrowseDirResolved(root string, parts []string) (*os.File, *os.File, []string, map[dirDevIno]struct{}, error) {
+	rootFD, err := confined.OpenDirNoFollow(root)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, errNotFound("This location is no longer available.")
+			return nil, nil, nil, nil, errNotFound("This location is no longer available.")
 		}
-		return nil, errPathNotAllowed("This location is not available.")
+		return nil, nil, nil, nil, errPathNotAllowed("This location is not available.")
 	}
+	rootMeta, err := confined.FileHandleMeta(rootFD)
+	if err != nil {
+		_ = rootFD.Close()
+		return nil, nil, nil, nil, errPathNotAllowed("This location is not available.")
+	}
+	visited := map[dirDevIno]struct{}{{dev: rootMeta.Dev, ino: rootMeta.Ino}: {}}
+	curFD := rootFD
+	var curParts []string
+
+	closeAll := func() {
+		if curFD != nil && curFD != rootFD {
+			_ = curFD.Close()
+		}
+		_ = rootFD.Close()
+	}
+
 	for _, seg := range parts {
-		next, oerr := confined.OpenChildDirNoFollow(cur, seg)
-		_ = cur.Close()
-		if oerr != nil {
-			if errors.Is(oerr, os.ErrNotExist) {
-				return nil, errNotFound("This location is no longer available.")
+		meta, serr := confined.StatChildNoFollow(curFD, seg)
+		if serr != nil {
+			closeAll()
+			if errors.Is(serr, os.ErrNotExist) {
+				return nil, nil, nil, nil, errNotFound("This location is no longer available.")
 			}
-			return nil, errPathNotAllowed("This location is not available.")
+			return nil, nil, nil, nil, errPathNotAllowed("This location is not available.")
 		}
-		cur = next
+		if meta.IsSymlink {
+			if !confined.SupportsDirFDLinks() {
+				closeAll()
+				return nil, nil, nil, nil, errPathNotAllowed("This location is not available.")
+			}
+			rawTarget, rerr := confined.ReadlinkChild(curFD, seg)
+			if rerr != nil {
+				closeAll()
+				return nil, nil, nil, nil, errPathNotAllowed("This location is not available.")
+			}
+			nextParts, ok := authorizeLinkHop(rawTarget, root, curParts)
+			if !ok {
+				closeAll()
+				return nil, nil, nil, nil, errPathNotAllowed("This location is not available.")
+			}
+			owned, resolved, targetMeta, werr := walkHopsInRootFD(root, rootFD, nextParts, true)
+			if werr != nil || !targetMeta.IsDir {
+				for i := len(owned) - 1; i >= 0; i-- {
+					_ = owned[i].Close()
+				}
+				closeAll()
+				return nil, nil, nil, nil, errPathNotAllowed("This location is not available.")
+			}
+			var nextFD *os.File
+			if len(resolved) == 0 {
+				for i := len(owned) - 1; i >= 0; i-- {
+					_ = owned[i].Close()
+				}
+				// Symlink back to root is a directory cycle (root is already in visited).
+				closeAll()
+				return nil, nil, nil, nil, errPathNotAllowed("This location is not available.")
+			}
+			parentFD := rootFD
+			if len(owned) > 0 {
+				parentFD = owned[len(owned)-1]
+			}
+			nextFD, oerr := confined.OpenChildDirNoFollow(parentFD, resolved[len(resolved)-1])
+			for i := len(owned) - 1; i >= 0; i-- {
+				_ = owned[i].Close()
+			}
+			if oerr != nil {
+				closeAll()
+				return nil, nil, nil, nil, errPathNotAllowed("This location is not available.")
+			}
+			nmeta, nerr := confined.FileHandleMeta(nextFD)
+			if nerr != nil {
+				_ = nextFD.Close()
+				closeAll()
+				return nil, nil, nil, nil, errPathNotAllowed("This location is not available.")
+			}
+			id := dirDevIno{dev: nmeta.Dev, ino: nmeta.Ino}
+			if _, cyc := visited[id]; cyc {
+				_ = nextFD.Close()
+				closeAll()
+				return nil, nil, nil, nil, errPathNotAllowed("This location is not available.")
+			}
+			visited[id] = struct{}{}
+			if curFD != rootFD {
+				_ = curFD.Close()
+			}
+			curFD = nextFD
+			curParts = resolved
+			continue
+		}
+		if !meta.IsDir {
+			closeAll()
+			return nil, nil, nil, nil, errPathNotAllowed("This location is not available.")
+		}
+		nextFD, oerr := confined.OpenChildDirNoFollow(curFD, seg)
+		if oerr != nil {
+			closeAll()
+			if errors.Is(oerr, os.ErrNotExist) {
+				return nil, nil, nil, nil, errNotFound("This location is no longer available.")
+			}
+			return nil, nil, nil, nil, errPathNotAllowed("This location is not available.")
+		}
+		nmeta, nerr := confined.FileHandleMeta(nextFD)
+		if nerr != nil {
+			_ = nextFD.Close()
+			closeAll()
+			return nil, nil, nil, nil, errPathNotAllowed("This location is not available.")
+		}
+		visited[dirDevIno{dev: nmeta.Dev, ino: nmeta.Ino}] = struct{}{}
+		if curFD != rootFD {
+			_ = curFD.Close()
+		}
+		curFD = nextFD
+		curParts = append(append([]string(nil), curParts...), seg)
 	}
-	return cur, nil
+	return rootFD, curFD, curParts, visited, nil
+}
+
+// resolveBrowseChild inspects one immediate entry name inside dirFD, following an intra-root
+// symlink on POSIX when authorized. Caller must close every handle in closeFDs.
+func resolveBrowseChild(
+	root string,
+	rootFD, dirFD *os.File,
+	dirParts []string,
+	name string,
+	visited map[dirDevIno]struct{},
+) (targetParentFD *os.File, closeFDs []*os.File, targetBase string, targetFullPath string, meta confined.FileMeta, err error) {
+	meta, err = confined.StatChildNoFollow(dirFD, name)
+	if err != nil {
+		return nil, nil, "", "", confined.FileMeta{}, err
+	}
+	if !meta.IsSymlink {
+		full := filepath.Join(append(append([]string{root}, dirParts...), name)...)
+		return dirFD, nil, name, full, meta, nil
+	}
+	if !confined.SupportsDirFDLinks() {
+		return nil, nil, "", "", confined.FileMeta{}, confined.ErrSymlink
+	}
+	rawTarget, rerr := confined.ReadlinkChild(dirFD, name)
+	if rerr != nil {
+		return nil, nil, "", "", confined.FileMeta{}, confined.ErrSymlink
+	}
+	nextParts, ok := authorizeLinkHop(rawTarget, root, dirParts)
+	if !ok {
+		return nil, nil, "", "", confined.FileMeta{}, confined.ErrSymlink
+	}
+	owned, resolved, tmeta, werr := walkHopsInRootFD(root, rootFD, nextParts, true)
+	if werr != nil {
+		for i := len(owned) - 1; i >= 0; i-- {
+			_ = owned[i].Close()
+		}
+		return nil, nil, "", "", confined.FileMeta{}, confined.ErrSymlink
+	}
+	if tmeta.IsDir {
+		if len(resolved) == 0 {
+			for i := len(owned) - 1; i >= 0; i-- {
+				_ = owned[i].Close()
+			}
+			return nil, nil, "", "", confined.FileMeta{}, confined.ErrSymlink
+		}
+		if _, cyc := visited[dirDevIno{dev: tmeta.Dev, ino: tmeta.Ino}]; cyc {
+			for i := len(owned) - 1; i >= 0; i-- {
+				_ = owned[i].Close()
+			}
+			return nil, nil, "", "", confined.FileMeta{}, confined.ErrSymlink
+		}
+		for i := len(owned) - 1; i >= 0; i-- {
+			_ = owned[i].Close()
+		}
+		full := filepath.Join(append([]string{root}, resolved...)...)
+		return nil, nil, resolved[len(resolved)-1], full, tmeta, nil
+	}
+	if !tmeta.IsRegular || len(resolved) == 0 {
+		for i := len(owned) - 1; i >= 0; i-- {
+			_ = owned[i].Close()
+		}
+		return nil, nil, "", "", confined.FileMeta{}, confined.ErrSymlink
+	}
+	parentFD := rootFD
+	if len(owned) > 0 {
+		parentFD = owned[len(owned)-1]
+	}
+	full := filepath.Join(append([]string{root}, resolved...)...)
+	return parentFD, owned, resolved[len(resolved)-1], full, tmeta, nil
 }
 
 // Browse lists one allowed directory at a time without publishing raw filesystem paths,
-// never following symlinks/reparse links and never materializing cloud placeholders.
+// authorizing only intra-root POSIX symlinks hop-by-hop and never materializing cloud placeholders.
 func (s *Service) Browse(ctx context.Context, rootID, relative string, allFiles bool) (*LibraryBrowse, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -173,16 +525,16 @@ func (s *Service) Browse(ctx context.Context, rootID, relative string, allFiles 
 		return nil, err
 	}
 
-	dirFD, err := openBrowseDirNoFollow(root, parts)
+	rootFD, dirFD, resolvedDirParts, visited, err := openBrowseDirResolved(root, parts)
 	if err != nil {
 		return nil, err
 	}
-	defer dirFD.Close()
-
-	dirPath := root
-	if len(parts) > 0 {
-		dirPath = filepath.Join(append([]string{root}, parts...)...)
-	}
+	defer func() {
+		if dirFD != rootFD {
+			_ = dirFD.Close()
+		}
+		_ = rootFD.Close()
+	}()
 
 	entries := make([]BrowseEntry, 0, 64)
 	truncated := false
@@ -212,11 +564,20 @@ func (s *Service) Browse(ctx context.Context, rootID, relative string, allFiles 
 					continue
 				}
 
-				meta, serr := confined.StatChildNoFollow(dirFD, name)
-				if serr != nil || meta.IsSymlink {
+				targetParentFD, closeFDs, targetBase, fullPath, meta, serr := resolveBrowseChild(
+					root, rootFD, dirFD, resolvedDirParts, name, visited,
+				)
+				closeChild := func() {
+					for i := len(closeFDs) - 1; i >= 0; i-- {
+						_ = closeFDs[i].Close()
+					}
+				}
+				if serr != nil {
+					closeChild()
 					continue
 				}
 				if meta.IsDir {
+					closeChild()
 					entries = append(entries, BrowseEntry{
 						Root: rootID,
 						Path: childPath,
@@ -226,9 +587,11 @@ func (s *Service) Browse(ctx context.Context, rootID, relative string, allFiles 
 					continue
 				}
 				if !meta.IsRegular {
+					closeChild()
 					continue
 				}
 				if allFiles {
+					closeChild()
 					sz := meta.Size
 					entries = append(entries, BrowseEntry{
 						Root:      rootID,
@@ -240,7 +603,6 @@ func (s *Service) Browse(ctx context.Context, rootID, relative string, allFiles 
 					continue
 				}
 
-				fullPath := filepath.Join(dirPath, name)
 				onlineOnly := meta.IsOnlineOnly
 				if !onlineOnly && (customOnlineHook || runtime.GOOS == "windows") {
 					if o, oerr := isOnlineOnly(ctx, fullPath); oerr != nil || o {
@@ -250,6 +612,7 @@ func (s *Service) Browse(ctx context.Context, rootID, relative string, allFiles 
 
 				suffixKind, needsContent := ClassifyBySuffix(name)
 				if suffixKind == "" && !needsContent {
+					closeChild()
 					continue
 				}
 
@@ -261,11 +624,12 @@ func (s *Service) Browse(ctx context.Context, rootID, relative string, allFiles 
 							kind = cached.Kind
 						}
 					} else {
-						insp, ierr := inspectChildFile(dirFD, filepath.Base(dirPath), name, meta, suffixKind, needsContent)
+						insp, ierr := inspectChildFile(targetParentFD, filepath.Base(filepath.Dir(fullPath)), targetBase, meta, suffixKind, needsContent)
 						if ierr != nil {
 							if errors.Is(ierr, confined.ErrOnlineOnly) || isDatalessReadRefused(ierr) {
 								onlineOnly = true
 							} else {
+								closeChild()
 								continue
 							}
 						} else {
@@ -277,9 +641,11 @@ func (s *Service) Browse(ctx context.Context, rootID, relative string, allFiles 
 					}
 					if !onlineOnly {
 						if kind == "" {
+							closeChild()
 							continue
 						}
-						fp, ferr := s.getOrComputeBrowseFP(dirFD, name, fullPath, stamp)
+						fp, ferr := s.getOrComputeBrowseFP(targetParentFD, targetBase, fullPath, stamp)
+						closeChild()
 						if ferr != nil {
 							if errors.Is(ferr, confined.ErrOnlineOnly) || isDatalessReadRefused(ferr) {
 								onlineOnly = true
@@ -296,7 +662,11 @@ func (s *Service) Browse(ctx context.Context, rootID, relative string, allFiles 
 							})
 							continue
 						}
+					} else {
+						closeChild()
 					}
+				} else {
+					closeChild()
 				}
 
 				if onlineOnly {
@@ -374,19 +744,30 @@ func (s *Service) resolveGenomeSelectionWith(
 	if len(parts) == 0 {
 		return nil, errUsage("Choose a supported genome file.")
 	}
-	parentFD, err := openBrowseDirNoFollow(root, parts[:len(parts)-1])
+	rootFD, parentFD, resolvedParentParts, visited, err := openBrowseDirResolved(root, parts[:len(parts)-1])
 	if err != nil {
 		return nil, err
 	}
-	defer parentFD.Close()
+	defer func() {
+		if parentFD != rootFD {
+			_ = parentFD.Close()
+		}
+		_ = rootFD.Close()
+	}()
 
 	base := parts[len(parts)-1]
-	fullPath := filepath.Join(append([]string{root}, parts...)...)
 
 	var sel *GenomeSelection
 	var selErr error
 	_ = dataless.WithoutMaterialization(func() error {
-		meta, serr := confined.StatChildNoFollow(parentFD, base)
+		targetParentFD, closeFDs, targetBase, fullPath, meta, serr := resolveBrowseChild(
+			root, rootFD, parentFD, resolvedParentParts, base, visited,
+		)
+		defer func() {
+			for i := len(closeFDs) - 1; i >= 0; i-- {
+				_ = closeFDs[i].Close()
+			}
+		}()
 		if serr != nil {
 			if errors.Is(serr, os.ErrNotExist) {
 				selErr = errNotFound("This location is no longer available.")
@@ -415,7 +796,7 @@ func (s *Service) resolveGenomeSelectionWith(
 			selErr = errUsage("Choose a supported genome file.")
 			return nil
 		}
-		insp, ierr := inspectChildFile(parentFD, filepath.Base(filepath.Dir(fullPath)), base, meta, suffixKind, needsContent)
+		insp, ierr := inspectChildFile(targetParentFD, filepath.Base(filepath.Dir(fullPath)), targetBase, meta, suffixKind, needsContent)
 		if ierr != nil {
 			if errors.Is(ierr, confined.ErrOnlineOnly) || isDatalessReadRefused(ierr) {
 				selErr = errFileOnlineOnly(base)
@@ -431,7 +812,7 @@ func (s *Service) resolveGenomeSelectionWith(
 			return nil
 		}
 
-		fp, actualStamp, ferr := ComputeBrowseFingerprint(parentFD, base)
+		fp, actualStamp, ferr := ComputeBrowseFingerprint(targetParentFD, targetBase)
 		if ferr != nil {
 			if errors.Is(ferr, confined.ErrOnlineOnly) || isDatalessReadRefused(ferr) {
 				selErr = errFileOnlineOnly(base)

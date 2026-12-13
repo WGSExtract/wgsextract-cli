@@ -805,10 +805,22 @@ func (s *Service) RemovePerson(ctx context.Context, personID string, req RemoveP
 	var personCatalog *MyGenomesEntry
 	if pair, ok := inv.personFolders[personID]; ok && pair[0] != "" {
 		ov := inv.catalogByFolder[pair[0]]
-		if err := requireWritableCatalog(inv, pair[0], ov, "removing this person"); err != nil {
-			return nil, err
+		if ov != nil {
+			if err := requireWritableCatalog(inv, pair[0], ov, "removing this person"); err != nil {
+				return nil, err
+			}
+			personCatalog = ov
+		} else if inv.normMG != "" && isGenomeWorkspaceFolder(pair[0], false, inv.normMG) {
+			personCatalog = &MyGenomesEntry{
+				Folder:           pair[0],
+				Name:             person.Name,
+				Kind:             "genome",
+				PrimaryBySlot:    map[string]string{},
+				PrimaryByPathKey: map[string]string{},
+				OriginByPathKey:  map[string]Origin{},
+				ExcludedPathKeys: map[string]struct{}{},
+			}
 		}
-		personCatalog = ov
 	}
 	if personCatalog == nil && strings.TrimSpace(inv.opts.RegistryPath) == "" {
 		return nil, errLibraryReadOnly("Library edits require a configured library state path.")
@@ -1948,6 +1960,8 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*LibraryRe
 			Name:        name,
 			Fingerprint: selection.Fingerprint,
 			Location:    selection.Path,
+			Root:        req.Root,
+			Path:        req.Path,
 		}
 	}
 

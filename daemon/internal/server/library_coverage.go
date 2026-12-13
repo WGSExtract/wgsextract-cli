@@ -136,3 +136,130 @@ func convertJobCoverageSummary(src jobs.CoverageSummary) *library.CoverageSummar
 	}
 	return out
 }
+
+func (s *Server) libraryLineageLookup(ws workspaceSnapshot) library.LineageLookupFunc {
+	if ws.nativeJobs == nil {
+		return nil
+	}
+	return func(ctx context.Context) []library.LineageResult {
+		if ctx.Err() != nil {
+			return nil
+		}
+		details := ws.nativeJobs.Details("succeeded", false)
+		if len(details) == 0 {
+			return nil
+		}
+		var out []library.LineageResult
+		for _, item := range details {
+			if ctx.Err() != nil {
+				return out
+			}
+			snap, err := ws.nativeJobs.Get(item.ID)
+			if err != nil || snap == nil {
+				continue
+			}
+			job := snap.Record()
+			if job == nil || job.Result == nil {
+				continue
+			}
+			rawOutputs, _ := job.Result["outputs"].([]any)
+			if len(rawOutputs) == 0 {
+				continue
+			}
+			var defaultSources []string
+			inputPathSet := make(map[string]struct{})
+			rawInputs, hasInputs := job.Result["inputs"].([]any)
+			if hasInputs && len(rawInputs) > 0 {
+				for _, inItem := range rawInputs {
+					m, ok := inItem.(map[string]any)
+					if !ok {
+						continue
+					}
+					p, _ := m["path"].(string)
+					if p == "" {
+						continue
+					}
+					defaultSources = append(defaultSources, p)
+					inputPathSet[library.PathKey(p)] = struct{}{}
+				}
+			} else if inp, ok := job.Params["input"].(string); ok && inp != "" {
+				defaultSources = append(defaultSources, inp)
+				inputPathSet[library.PathKey(inp)] = struct{}{}
+			}
+			finished := ""
+			if job.Finished != nil {
+				finished = *job.Finished
+			}
+			for _, outItem := range rawOutputs {
+				m, ok := outItem.(map[string]any)
+				if !ok {
+					continue
+				}
+				artPath, _ := m["path"].(string)
+				if artPath == "" {
+					continue
+				}
+				if _, inPlace := inputPathSet[library.PathKey(artPath)]; inPlace {
+					continue
+				}
+				var sourcePaths []string
+				completeSources := false
+				if art, ok := m["artifact"].(map[string]any); ok {
+					if retained, ok := art["retained"].(bool); ok && !retained {
+						continue
+					}
+					if rawEdges, ok := art["sources"].([]any); ok && len(rawEdges) > 0 {
+						retainedCount := 0
+						for _, e := range rawEdges {
+							em, ok := e.(map[string]any)
+							if !ok {
+								continue
+							}
+							if r, ok := em["retained"].(bool); ok && !r {
+								continue
+							}
+							retainedCount++
+							if ep, _ := em["path"].(string); ep != "" {
+								sourcePaths = append(sourcePaths, ep)
+							}
+						}
+						completeSources = retainedCount > 0 && len(sourcePaths) == retainedCount
+					} else {
+						sourcePaths = defaultSources
+						completeSources = len(defaultSources) > 0
+					}
+				} else {
+					sourcePaths = defaultSources
+					completeSources = hasInputs && len(defaultSources) == len(rawInputs)
+				}
+				var artSize *int64
+				for _, szKey := range []string{"size_bytes", "size"} {
+					if rawSz, hasSz := m[szKey]; hasSz && rawSz != nil {
+						switch v := rawSz.(type) {
+						case float64:
+							iv := int64(v)
+							artSize = &iv
+						case int64:
+							iv := v
+							artSize = &iv
+						case int:
+							iv := int64(v)
+							artSize = &iv
+						}
+						break
+					}
+				}
+				out = append(out, library.LineageResult{
+					JobID:           job.ID,
+					Op:              job.Op,
+					Finished:        finished,
+					OutputPath:      artPath,
+					OutputSize:      artSize,
+					SourcePaths:     sourcePaths,
+					CompleteSources: completeSources,
+				})
+			}
+		}
+		return out
+	}
+}

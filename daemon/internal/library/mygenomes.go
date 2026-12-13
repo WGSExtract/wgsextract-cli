@@ -407,6 +407,67 @@ func IsNetworkPath(p string) bool {
 
 // readConfinedChildBytes reads a bounded regular child file inside parentFD without
 // following symlinks, without blocking on FIFOs, and without hydrating cloud placeholders.
+// CatalogAllowedInputPaths returns canonicalized PathKey entries for files explicitly
+// catalogued in non-removed My Genomes entries under myGenomesRoot.
+// Mirrors Python PathGuard's catalogued-file input authorization (never for write targets).
+func CatalogAllowedInputPaths(ctx context.Context, myGenomesRoot string) map[string]struct{} {
+	if strings.TrimSpace(myGenomesRoot) == "" {
+		return nil
+	}
+	normRoot := normalizeConfiguredPath(myGenomesRoot)
+	if normRoot == "" || IsNetworkPath(normRoot) {
+		return nil
+	}
+	rootFD, err := confined.OpenDirNoFollow(normRoot)
+	if err != nil {
+		return nil
+	}
+	defer rootFD.Close()
+
+	names, err := rootFD.Readdirnames(-1)
+	if err != nil && len(names) == 0 {
+		return nil
+	}
+	allowed := make(map[string]struct{})
+	for _, name := range names {
+		if !IsVisibleName(name) {
+			continue
+		}
+		meta, serr := confined.StatChildNoFollow(rootFD, name)
+		if serr != nil || meta.IsSymlink || !meta.IsDir {
+			continue
+		}
+		entryFD, oerr := confined.OpenChildDirNoFollow(rootFD, name)
+		if oerr != nil {
+			continue
+		}
+		folderPath := filepath.Join(normRoot, name)
+		res, _ := ReadGenomeConfigConfined(ctx, entryFD, folderPath, nil)
+		_ = entryFD.Close()
+		entry := res.Entry
+		if entry == nil || entry.Malformed || entry.ConfigOnlineOnly || entry.Removed {
+			continue
+		}
+		for _, rec := range entry.Files {
+			if _, ok := genomeRoles[rec.Role]; !ok {
+				continue
+			}
+			if rec.Path == "" || IsNetworkPath(rec.Path) {
+				continue
+			}
+			key := PathKey(rec.Path)
+			if _, excl := entry.ExcludedPathKeys[key]; excl {
+				continue
+			}
+			allowed[key] = struct{}{}
+			if resolved, rerr := filepath.EvalSymlinks(rec.Path); rerr == nil {
+				allowed[PathKey(resolved)] = struct{}{}
+			}
+		}
+	}
+	return allowed
+}
+
 func readConfinedChildBytes(
 	ctx context.Context,
 	parentFD *os.File,
@@ -2112,6 +2173,276 @@ func WriteSampleWorkspaceOverrideConfined(
 
 // ensureLocalDirNoFollow ensures absDir exists, creating missing leaf directories only
 // under existing symlink-free ancestors. Refuses any symlink along absDir.
+// migrateLegacyRegistryToMyGenomes performs the idempotent startup migration of legacy
+// library.json assignments and person edits into My Genomes genome-config.toml entries.
+func migrateLegacyRegistryToMyGenomes(
+	ctx context.Context,
+	myGenomesRoot string,
+	registryPath string,
+	isOnlineOnly func(context.Context, string) (bool, error),
+) {
+	if strings.TrimSpace(myGenomesRoot) == "" || strings.TrimSpace(registryPath) == "" {
+		return
+	}
+	normMG := normalizeConfiguredPath(myGenomesRoot)
+	if normMG == "" || IsNetworkPath(normMG) {
+		return
+	}
+	regRes := ReadRegistryFile(ctx, registryPath, isOnlineOnly)
+	if regRes.Status != RegistryOK || regRes.File == nil {
+		return
+	}
+	reg := regRes.File
+	loadedRev := reg.Revision
+	if len(reg.Assignments) == 0 && len(reg.People) == 0 {
+		return
+	}
+
+	if err := ensureLocalDirNoFollow(normMG); err != nil {
+		return
+	}
+
+	// Discover existing direct child folders in normMG keyed by PathID(folder).
+	folderByPersonID := make(map[string]string)
+	if rootFD, err := confined.OpenDirNoFollow(normMG); err == nil {
+		names, _ := rootFD.Readdirnames(-1)
+		for _, name := range names {
+			if !IsVisibleName(name) {
+				continue
+			}
+			meta, serr := confined.StatChildNoFollow(rootFD, name)
+			if serr != nil || meta.IsSymlink || !meta.IsDir {
+				continue
+			}
+			folder := filepath.Join(normMG, name)
+			folderByPersonID[PathID(folder)] = folder
+		}
+		_ = rootFD.Close()
+	}
+
+	type migratedItem struct {
+		fileID   string
+		assign   RegistryAssignment
+		filePath string
+		meta     confined.FileMeta
+		role     string
+	}
+	grouped := make(map[string][]migratedItem)
+	deferred := make(map[string]bool)
+
+	for fileID, assign := range reg.Assignments {
+		loc := strings.TrimSpace(assign.Location)
+		if loc == "" || IsNetworkPath(loc) {
+			continue
+		}
+		cleaned := filepath.Clean(loc)
+		parentDir := filepath.Dir(cleaned)
+		base := filepath.Base(cleaned)
+		if !IsVisibleName(base) {
+			continue
+		}
+		parentFD, oerr := confined.OpenDirNoFollow(parentDir)
+		if oerr != nil {
+			continue
+		}
+		meta, serr := confined.StatChildNoFollow(parentFD, base)
+		_ = parentFD.Close()
+		if serr != nil || meta.IsSymlink || !meta.IsRegular {
+			continue
+		}
+		if meta.IsOnlineOnly {
+			deferred[assign.Person] = true
+			continue
+		}
+		if isOnlineOnly != nil {
+			if off, err := isOnlineOnly(ctx, cleaned); err != nil || off {
+				deferred[assign.Person] = true
+				continue
+			}
+		}
+		kind, _ := ClassifyBySuffix(base)
+		role := roleForFileKind(kind)
+		if role == "" {
+			role = "other"
+		}
+		grouped[assign.Person] = append(grouped[assign.Person], migratedItem{
+			fileID:   fileID,
+			assign:   assign,
+			filePath: cleaned,
+			meta:     meta,
+			role:     role,
+		})
+	}
+
+	modified := false
+	// 1. Migrate person metadata edits for existing MyGenomes folders without assignments.
+	for personID, edit := range reg.People {
+		if deferred[personID] || (len(grouped[personID]) > 0 && !edit.Removed) {
+			continue
+		}
+		folder, ok := folderByPersonID[personID]
+		if !ok {
+			continue
+		}
+		var entry *MyGenomesEntry
+		if dirFD, err := confined.OpenDirNoFollow(folder); err == nil {
+			res, _ := ReadGenomeConfigConfined(ctx, dirFD, folder, isOnlineOnly)
+			_ = dirFD.Close()
+			if res.Unreadable {
+				continue
+			}
+			entry = res.Entry
+		}
+		if entry == nil {
+			entry = &MyGenomesEntry{
+				Folder:           folder,
+				Name:             filepath.Base(folder),
+				Kind:             "genome",
+				PrimaryBySlot:    map[string]string{},
+				PrimaryByPathKey: map[string]string{},
+				OriginByPathKey:  map[string]Origin{},
+				ExcludedPathKeys: map[string]struct{}{},
+			}
+		}
+		if edit.Removed {
+			entry.Removed = true
+		} else {
+			if strings.TrimSpace(edit.Name) != "" {
+				entry.Name = strings.TrimSpace(edit.Name)
+			}
+			if edit.Note != "" {
+				entry.Note = edit.Note
+			}
+			if edit.Relationship != "" {
+				entry.Relationship = edit.Relationship
+			}
+			if edit.FirstTested != "" {
+				entry.FirstTested = edit.FirstTested
+			}
+		}
+		if err := WriteGenomeConfigConfined(ctx, entry, isOnlineOnly); err != nil {
+			continue
+		}
+		delete(reg.People, personID)
+		modified = true
+	}
+
+	// 2. Migrate grouped legacy assignments into MyGenomes entries.
+	for personID, items := range grouped {
+		if deferred[personID] {
+			continue
+		}
+		edit := reg.People[personID]
+		if !edit.Removed {
+			name := strings.TrimSpace(edit.Name)
+			if name == "" {
+				name = strings.TrimSpace(items[0].assign.Name)
+			}
+			if name == "" {
+				name = "Genome"
+			}
+			var entry *MyGenomesEntry
+			if folder, ok := folderByPersonID[personID]; ok {
+				if dirFD, err := confined.OpenDirNoFollow(folder); err == nil {
+					res, _ := ReadGenomeConfigConfined(ctx, dirFD, folder, isOnlineOnly)
+					_ = dirFD.Close()
+					if !res.Unreadable {
+						entry = res.Entry
+					}
+				}
+				if entry == nil {
+					entry = &MyGenomesEntry{
+						Folder:           folder,
+						Name:             name,
+						Kind:             "genome",
+						PrimaryBySlot:    map[string]string{},
+						PrimaryByPathKey: map[string]string{},
+						OriginByPathKey:  map[string]Origin{},
+						ExcludedPathKeys: map[string]struct{}{},
+					}
+				}
+			} else {
+				created, cerr := createMyGenomesEntryConfined(ctx, normMG, name, "genome", edit.Note, edit.Relationship, edit.FirstTested, isOnlineOnly)
+				if cerr != nil {
+					continue
+				}
+				entry = created
+			}
+			if strings.TrimSpace(edit.Name) != "" {
+				entry.Name = strings.TrimSpace(edit.Name)
+			}
+			if edit.Note != "" {
+				entry.Note = edit.Note
+			}
+			if edit.Relationship != "" {
+				entry.Relationship = edit.Relationship
+			}
+			if edit.FirstTested != "" {
+				entry.FirstTested = edit.FirstTested
+			}
+			existing := make(map[string]struct{}, len(entry.Files))
+			for _, f := range entry.Files {
+				existing[PathKey(f.Path)] = struct{}{}
+			}
+			for _, it := range items {
+				pk := PathKey(it.filePath)
+				if _, dup := existing[pk]; dup {
+					continue
+				}
+				existing[pk] = struct{}{}
+				orig := reg.Origins[it.fileID]
+				if orig == "" {
+					if IsGeneratedPath(it.filePath) {
+						orig = OriginGenerated
+					} else {
+						orig = OriginLab
+					}
+				}
+				sz := it.meta.Size
+				mt := it.meta.MtimeNs / 1_000_000_000
+				entry.Files = append(entry.Files, CatalogFileRecord{
+					Path:   it.filePath,
+					Role:   it.role,
+					Origin: orig,
+					Size:   &sz,
+					Mtime:  &mt,
+					User:   true,
+				})
+			}
+			if err := WriteGenomeConfigConfined(ctx, entry, isOnlineOnly); err != nil {
+				continue
+			}
+		}
+		for _, it := range items {
+			delete(reg.Assignments, it.fileID)
+		}
+		delete(reg.People, personID)
+		modified = true
+	}
+
+	if modified {
+		reg.Revision = newHexToken16()
+		_, _ = WriteRegistryFileConfined(ctx, registryPath, reg, regRes.Stamp, loadedRev, isOnlineOnly)
+	}
+}
+
+func roleForFileKind(kind FileKind) string {
+	switch kind {
+	case KindBAM, KindCRAM:
+		return "alignment"
+	case KindVCF, KindGVCF:
+		return "vcf"
+	case KindFASTQ:
+		return "fastq"
+	case KindRAW:
+		return "microarray"
+	case KindDFASTA:
+		return "fasta"
+	default:
+		return ""
+	}
+}
+
 func ensureLocalDirNoFollow(absDir string) error {
 	cleaned := filepath.Clean(absDir)
 	if !filepath.IsAbs(cleaned) || IsNetworkPath(cleaned) || strings.ContainsRune(cleaned, 0) {

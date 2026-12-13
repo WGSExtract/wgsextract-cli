@@ -250,3 +250,36 @@ func removeDirChildNoFollow(parent *os.File, name string) error {
 	}
 	return errno
 }
+
+func supportsDirFDLinks() bool {
+	return true
+}
+
+func readlinkChild(parent *os.File, name string) (string, error) {
+	p, err := syscall.BytePtrFromString(name)
+	if err != nil {
+		return "", err
+	}
+	for size := 256; size <= 65536; size *= 2 {
+		buf := make([]byte, size)
+		n, _, errno := syscall.Syscall6(
+			syscall.SYS_READLINKAT,
+			parent.Fd(),
+			uintptr(unsafe.Pointer(p)),
+			uintptr(unsafe.Pointer(&buf[0])),
+			uintptr(len(buf)),
+			0,
+			0,
+		)
+		if errno != 0 {
+			if errno == syscall.ENOENT {
+				return "", os.ErrNotExist
+			}
+			return "", errno
+		}
+		if int(n) < len(buf) {
+			return string(buf[:n]), nil
+		}
+	}
+	return "", ErrOutsideRoot
+}

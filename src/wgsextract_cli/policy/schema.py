@@ -7,6 +7,7 @@ import json
 import math
 import re
 from collections.abc import Mapping
+from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import cast
 
@@ -52,7 +53,7 @@ def _reject_non_finite_constant(token: str) -> object:
     raise ValueError(f"Non-finite JSON constant {token!r} is not permitted")
 
 
-def load_strict_json_object(path: Path) -> Mapping[str, object]:
+def load_strict_json_object(path: Path | Traversable) -> Mapping[str, object]:
     """Read a JSON object while rejecting duplicate keys and NaN/Infinity literals."""
     raw: object = json.loads(
         path.read_text(encoding="utf-8"),
@@ -94,10 +95,23 @@ def _check_schema_keywords(node: Mapping[str, object]) -> None:
 
 
 @functools.lru_cache(maxsize=4)
-def _load_bundled_schema(schema_path: Path) -> Mapping[str, object]:
-    schema = load_strict_json_object(schema_path)
+def _parse_bundled_schema(schema_text: str, source_label: str) -> Mapping[str, object]:
+    raw: object = json.loads(
+        schema_text,
+        object_pairs_hook=_reject_duplicate_keys,
+        parse_constant=_reject_non_finite_constant,
+    )
+    if not isinstance(raw, dict):
+        raise ValueError(f"{source_label}: policy document must be a JSON object")
+    schema = cast(Mapping[str, object], raw)
     _check_schema_keywords(schema)
     return schema
+
+
+def _load_bundled_schema(schema_path: Path | Traversable) -> Mapping[str, object]:
+    return _parse_bundled_schema(
+        schema_path.read_text(encoding="utf-8"), str(schema_path)
+    )
 
 
 @functools.lru_cache(maxsize=32)
@@ -307,7 +321,7 @@ def _validate_node(
 def validate_policy_document(
     document: Mapping[str, object],
     *,
-    schema_path: Path,
+    schema_path: Path | Traversable,
     expected_kind: str,
     source_label: str,
 ) -> Mapping[str, object]:

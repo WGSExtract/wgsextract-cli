@@ -440,6 +440,9 @@ def _handle_estimate(
         if ctx.variant_verdicts_path
         else None
     )
+    job_id = _optional_str(req, "job_id")
+    raw_origin = req.get("origin")
+    origin_arg = raw_origin if isinstance(raw_origin, Mapping) else None
     result = preflight.estimate(
         payload,
         est_guard,
@@ -448,8 +451,16 @@ def _handle_estimate(
         check_dependencies=bool(req.get("check_dependencies")),
         caller_checks=bool(req.get("caller_checks")),
         variant_verdicts=verdicts,
+        job_id=job_id,
+        origin=origin_arg,  # type: ignore[arg-type]
     )
     return dict(result)
+
+
+def _handle_openapi() -> dict[str, Any]:
+    from wgsextract_cli.server.openapi import openapi_document
+
+    return dict(openapi_document())
 
 
 def _serialize_submission(
@@ -467,6 +478,7 @@ def _serialize_submission(
         "params": sub.values,
         "outdir": sub.outdir,
         "write_folders": write_folders,
+        "pinned_outputs": [list(pair) for pair in sub.pinned_outputs],
         "diagnostic": sub.diagnostic,
         "online_only_files": [p.name for p in sub.online_only],
         "online_only_keys": [
@@ -1382,6 +1394,8 @@ def handle_request(req: Mapping[str, Any]) -> HelperResponse:
         action = req.get("action")
         if action == "list_ops":
             return {"ok": True, "data": _handle_list_ops()}
+        if action == "openapi":
+            return {"ok": True, "data": _handle_openapi()}
         if action == "describe_op":
             return {"ok": True, "data": _handle_describe_op(req, ctx)}
         if action == "estimate":

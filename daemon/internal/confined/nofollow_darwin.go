@@ -23,13 +23,14 @@ const (
 )
 
 var (
-	darwinLibOnce    sync.Once
-	darwinLibErr     error
-	darwinSymOpenat  uintptr
-	darwinSymFstatat uintptr
-	darwinSymRename  uintptr
-	darwinSymUnlink  uintptr
-	darwinSymMkdir   uintptr
+	darwinLibOnce       sync.Once
+	darwinLibErr        error
+	darwinSymOpenat     uintptr
+	darwinSymFstatat    uintptr
+	darwinSymReadlinkat uintptr
+	darwinSymRename     uintptr
+	darwinSymUnlink     uintptr
+	darwinSymMkdir      uintptr
 )
 
 func initDarwinOpenat() error {
@@ -49,6 +50,7 @@ func initDarwinOpenat() error {
 		}{
 			{"openat", &darwinSymOpenat},
 			{fstatatSym, &darwinSymFstatat},
+			{"readlinkat", &darwinSymReadlinkat},
 			{"renameat", &darwinSymRename},
 			{"unlinkat", &darwinSymUnlink},
 			{"mkdirat", &darwinSymMkdir},
@@ -462,4 +464,40 @@ func removeDirChildNoFollow(parent *os.File, name string) error {
 		return os.ErrNotExist
 	}
 	return err
+}
+
+func supportsDirFDLinks() bool {
+	return true
+}
+
+func readlinkChild(parent *os.File, name string) (string, error) {
+	if err := initDarwinOpenat(); err != nil {
+		return "", err
+	}
+	p, err := syscall.BytePtrFromString(name)
+	if err != nil {
+		return "", err
+	}
+	for size := 256; size <= 65536; size *= 2 {
+		buf := make([]byte, size)
+		r1, _, rawErrno := purego.SyscallN(
+			darwinSymReadlinkat,
+			parent.Fd(),
+			uintptr(unsafe.Pointer(p)),
+			uintptr(unsafe.Pointer(&buf[0])),
+			uintptr(len(buf)),
+		)
+		n := int(int64(r1))
+		if n < 0 {
+			e := darwinSyscallErrno(rawErrno)
+			if errors.Is(e, syscall.ENOENT) {
+				return "", os.ErrNotExist
+			}
+			return "", e
+		}
+		if n < len(buf) {
+			return string(buf[:n]), nil
+		}
+	}
+	return "", ErrOutsideRoot
 }

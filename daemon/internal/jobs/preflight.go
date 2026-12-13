@@ -22,6 +22,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobserver"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
 
@@ -129,6 +130,8 @@ type LookupSpec struct {
 type EstimateRequest struct {
 	Op                string           `json:"op"`
 	Params            map[string]any   `json:"params"`
+	JobID             string           `json:"job_id,omitempty"`
+	Origin            *JobOrigin       `json:"origin,omitempty"`
 	CheckDependencies bool             `json:"check_dependencies"`
 	CallerChecks      bool             `json:"caller_checks"`
 	Rerun             bool             `json:"rerun,omitempty"`
@@ -620,8 +623,12 @@ func ValidateSubmissionAdmission(
 		if code == "" {
 			code = "usage"
 		}
+		status := http.StatusBadRequest
+		if code == "path_not_allowed" || code == "output_not_writable" {
+			status = http.StatusForbidden
+		}
 		return nil, &RequestError{
-			Status:  http.StatusBadRequest,
+			Status:  status,
 			Code:    code,
 			Message: sub.Diagnostic.Message,
 		}
@@ -633,7 +640,7 @@ func ValidateSubmissionAdmission(
 		if err := ValidateAllowedRoots(pctx.Allowed); err != nil {
 			return nil, err
 		}
-		if err := validateSubmissionPathsAllowed(sub, pctx.Allowed); err != nil {
+		if err := validateSubmissionPathsAllowed(sub, pctx.Allowed, pctx.CatalogRoot); err != nil {
 			return nil, err
 		}
 	}
@@ -788,14 +795,18 @@ func ValidateBatchAdmission(
 			if code == "" {
 				code = "usage"
 			}
+			status := http.StatusBadRequest
+			if code == "path_not_allowed" || code == "output_not_writable" {
+				status = http.StatusForbidden
+			}
 			return nil, &RequestError{
-				Status:  http.StatusBadRequest,
+				Status:  status,
 				Code:    code,
 				Message: sub.Diagnostic.Message,
 			}
 		}
 		if pctx.Allowed != nil {
-			if err := validateSubmissionPathsAllowed(sub, pctx.Allowed); err != nil {
+			if err := validateSubmissionPathsAllowed(sub, pctx.Allowed, pctx.CatalogRoot); err != nil {
 				return nil, err
 			}
 		}
@@ -1057,7 +1068,7 @@ func resolvePathWithNearestAncestor(target string) (string, error) {
 	}
 }
 
-func validateSubmissionPathsAllowed(sub *PreparedSubmission, allowed []string) error {
+func validateSubmissionPathsAllowed(sub *PreparedSubmission, allowed []string, catalogRoot string) error {
 	if sub.Outdir != "" {
 		if err := checkPathAllowed("outdir", sub.Outdir, allowed); err != nil {
 			return err
@@ -1071,11 +1082,56 @@ func validateSubmissionPathsAllowed(sub *PreparedSubmission, allowed []string) e
 			return err
 		}
 	}
+	var catalogFiles map[string]struct{}
+	catalogLoaded := false
+	isCatalogAllowed := func(raw string) bool {
+		if strings.TrimSpace(catalogRoot) == "" {
+			return false
+		}
+		if !catalogLoaded {
+			catalogFiles = library.CatalogAllowedInputPaths(context.Background(), catalogRoot)
+			catalogLoaded = true
+		}
+		if len(catalogFiles) == 0 {
+			return false
+		}
+		if _, ok := catalogFiles[library.PathKey(raw)]; ok {
+			return true
+		}
+		if resolved, err := filepath.EvalSymlinks(raw); err == nil {
+			if _, ok := catalogFiles[library.PathKey(resolved)]; ok {
+				return true
+			}
+		}
+		return false
+	}
+	checkInputPath := func(field, raw string) error {
+		if err := checkPathAllowed(field, raw, allowed); err != nil {
+			if isCatalogAllowed(raw) {
+				return nil
+			}
+			return err
+		}
+		return nil
+	}
 	for key, val := range sub.Params {
 		_, isPathField := knownPathParamFields[key]
 		_, isRefField := refLikeParamFields[key]
 		if !isPathField && !isRefField {
 			continue
+		}
+		isOutputField := false
+		for _, outKey := range outputDirParamNames {
+			if key == outKey {
+				isOutputField = true
+				break
+			}
+		}
+		checkFn := checkInputPath
+		if isOutputField {
+			checkFn = func(field, raw string) error {
+				return checkPathAllowed(field, raw, allowed)
+			}
 		}
 		switch typed := val.(type) {
 		case string:
@@ -1085,7 +1141,7 @@ func validateSubmissionPathsAllowed(sub *PreparedSubmission, allowed []string) e
 			if isRefField && !filepath.IsAbs(typed) && !strings.ContainsAny(typed, `/\`) {
 				continue
 			}
-			if err := checkPathAllowed(key, typed, allowed); err != nil {
+			if err := checkFn(key, typed); err != nil {
 				return err
 			}
 		case []string:
@@ -1093,7 +1149,7 @@ func validateSubmissionPathsAllowed(sub *PreparedSubmission, allowed []string) e
 				if item == "" {
 					continue
 				}
-				if err := checkPathAllowed(key, item, allowed); err != nil {
+				if err := checkFn(key, item); err != nil {
 					return err
 				}
 			}
@@ -1103,7 +1159,7 @@ func validateSubmissionPathsAllowed(sub *PreparedSubmission, allowed []string) e
 				if !ok || item == "" {
 					continue
 				}
-				if err := checkPathAllowed(key, item, allowed); err != nil {
+				if err := checkFn(key, item); err != nil {
 					return err
 				}
 			}
@@ -1148,24 +1204,32 @@ func checkDirectoryWritable(target string, allowed []string) error {
 	if err != nil {
 		return err
 	}
+	existingWithinAllowed := true
 	if allowed != nil {
-		resolved, rerr := filepath.EvalSymlinks(existingDir)
-		if rerr != nil || !isPathWithinAllowed(filepath.Clean(resolved), allowed) {
+		resolvedTarget, rerr := resolvePathWithNearestAncestor(cleaned)
+		if rerr != nil || !isPathWithinAllowed(filepath.Clean(resolvedTarget), allowed) {
 			return &RequestError{
 				Status:  http.StatusForbidden,
 				Code:    "path_not_allowed",
 				Message: fmt.Sprintf("Output folder %s resolves outside allowed folders.", target),
 			}
 		}
+		resolvedExisting, eerr := filepath.EvalSymlinks(existingDir)
+		existingWithinAllowed = eerr == nil && isPathWithinAllowed(filepath.Clean(resolvedExisting), allowed)
 	}
-	if runtime.GOOS != "windows" && os.Geteuid() == 0 {
-		if info, serr := os.Stat(existingDir); serr == nil && info.Mode().Perm()&0o222 == 0 {
+	if runtime.GOOS != "windows" {
+		if info, serr := os.Stat(existingDir); serr != nil || info.Mode().Perm()&0o222 == 0 {
 			return &RequestError{
 				Status:  http.StatusForbidden,
 				Code:    "output_not_writable",
 				Message: fmt.Sprintf("Output folder is not writable: %s", target),
 			}
 		}
+	}
+	if !existingWithinAllowed {
+		// Target is a not-yet-created allowed root whose parent lies outside allowed;
+		// avoid writing probe files outside allowed folders.
+		return nil
 	}
 	probe, err := os.CreateTemp(existingDir, ".wgse-write-probe-*")
 	if err != nil {
@@ -1461,8 +1525,10 @@ type PythonPreflightEvaluator struct {
 	Timeout       time.Duration
 	MaxConcurrent int
 
-	semOnce sync.Once
-	sem     chan struct{}
+	semOnce   sync.Once
+	sem       chan struct{}
+	openapiMu sync.Mutex
+	openapi   map[string]any
 }
 
 func (e *PythonPreflightEvaluator) acquireSlot() (func(), error) {
@@ -1571,6 +1637,33 @@ func (e *PythonPreflightEvaluator) DescribeOperation(ctx context.Context, opName
 }
 
 // Estimate delegates POST /v1/estimate to Python preflight.estimate().
+// OpenAPI returns the server OpenAPI 3.1 document from plan_helper, cached per evaluator.
+func (e *PythonPreflightEvaluator) OpenAPI(ctx context.Context) (map[string]any, error) {
+	e.openapiMu.Lock()
+	if e.openapi != nil {
+		cached := e.openapi
+		e.openapiMu.Unlock()
+		return cached, nil
+	}
+	e.openapiMu.Unlock()
+
+	raw, err := e.invoke(ctx, preflightBridgeRequest{Action: "openapi"})
+	if err != nil {
+		return nil, err
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
+		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid openapi response from preflight."}
+	}
+	e.openapiMu.Lock()
+	if e.openapi == nil {
+		e.openapi = doc
+	}
+	cached := e.openapi
+	e.openapiMu.Unlock()
+	return cached, nil
+}
+
 func (e *PythonPreflightEvaluator) Estimate(ctx context.Context, req EstimateRequest) (map[string]any, error) {
 	params := req.Params
 	if params == nil {
@@ -1580,6 +1673,8 @@ func (e *PythonPreflightEvaluator) Estimate(ctx context.Context, req EstimateReq
 		Action:            "estimate",
 		Op:                req.Op,
 		Params:            params,
+		JobID:             req.JobID,
+		Origin:            req.Origin,
 		CheckDependencies: req.CheckDependencies,
 		CallerChecks:      req.CallerChecks,
 		Rerun:             req.Rerun,
