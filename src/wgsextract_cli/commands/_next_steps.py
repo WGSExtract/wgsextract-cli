@@ -12,6 +12,20 @@ Only suggest what suits any input: a Y haplogroup needs a male sample, so it
 isn't suggested before the run has shown there is a Y chromosome.
 """
 
+import os
+import re
+import shlex
+
+_SAFE = re.compile(r"[\w@%+=:,./~-]+")
+
+
+def quote(value: str) -> str:
+    """value as one shell word: POSIX quoting, or double quotes on Windows."""
+    if _SAFE.fullmatch(value):
+        return value
+    return f'"{value}"' if os.name == "nt" else shlex.quote(value)
+
+
 _TO_CHIP = "wgsextract microarray {source} --formats 23andme_v5"
 _MT = "wgsextract lineage mt {source}"
 _CHECK_BAM = "wgsextract info --input {bam}"

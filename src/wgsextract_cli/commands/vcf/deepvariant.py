@@ -4,13 +4,15 @@ The existing command module retains its helper import paths as explicit aliases.
 """
 
 import logging
-import platform
 import subprocess
 import sys
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
+from wgsextract_cli.api._platform_support import (
+    require_gpu_host as require_gpu_host,
+)
 from wgsextract_cli.api.vcf_specs.calling import VcfDeepvariantParams
 from wgsextract_cli.core import native_deepvariant
 from wgsextract_cli.core.alignment.cram_staging import cram_version
@@ -230,20 +232,6 @@ def _gpu_model(params: VcfDeepvariantParams) -> tuple[str, CallerSetup | None]:
         return model, None
     caller = setup_caller(params)
     return _model_type(params, caller.ref, caller.platform), caller
-
-
-def require_gpu_host() -> None:
-    """Refuse --gpu where neither Parabricks nor Google's ULTIMA GPU image
-    runs: both are x86-64 Linux only."""
-    if not sys.platform.startswith("linux"):
-        raise UsageError(
-            "--gpu is not supported on this platform; use Linux with an NVIDIA GPU."
-        )
-    if platform.machine().lower() not in {"x86_64", "amd64"}:
-        raise UsageError(
-            "--gpu is not supported on Linux ARM64: Parabricks and Google's "
-            "ULTIMA GPU image are x86-64 only. Use the native CPU pipeline instead."
-        )
 
 
 def _verify_ultima_gpu(params: VcfDeepvariantParams) -> None:

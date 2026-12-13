@@ -9,7 +9,8 @@ import pytest
 from pyliftover import LiftOver
 
 from scripts.microarray_aadr_markers import build_markers
-from tests.htslib_helpers import needs_tools, run_wgsextract
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import needs_tools
 from tests.microarray_helpers import install_all_sites, microarray_params
 from wgsextract_cli.commands import microarray
 from wgsextract_cli.core import aadr_resources

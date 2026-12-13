@@ -11,7 +11,6 @@ from wgsextract_cli.api._specs.bam import (
     BamUnalignParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
-from wgsextract_cli.commands._certification import tested
 from wgsextract_cli.commands._command_needs import (
     _SAM,
     HOURS,
@@ -20,35 +19,6 @@ from wgsextract_cli.commands._command_needs import (
     _n,
 )
 from wgsextract_cli.commands._messages.bam import CLI_HELP
-
-_REVIEWED = "2026-11-25"
-CERTIFICATION = {
-    "bam to-cram": tested(
-        _REVIEWED,
-        "test_cram_reference.py",
-        "CRAM conversion and reference handling checked on fixtures.",
-    ),
-    "bam to-bam": tested(
-        _REVIEWED,
-        "test_bam_commands.py",
-        "BAM conversion checked on fixture alignments.",
-    ),
-    "bam unalign": tested(
-        _REVIEWED,
-        "test_bam_unalign_paths.py",
-        "FASTQ output checked on fixture alignments.",
-    ),
-    "bam identify": tested(
-        _REVIEWED,
-        "test_bam_commands.py",
-        "Build identification checked on fixture alignments.",
-    ),
-    "bam to-ubam": tested(
-        _REVIEWED,
-        "test_bam_to_ubam.py",
-        "Unmapped BAM conversion checked on fixture alignments.",
-    ),
-}
 
 NEEDS = {
     "bam to-cram": _n(MINUTES, *_SAM, optional="bcftools"),

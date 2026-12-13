@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import run_wgsextract, vcf_calls
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import vcf_calls
 from tests.test_vcf_callers import genome as genome
 from wgsextract_cli.core.utils import run_command
 

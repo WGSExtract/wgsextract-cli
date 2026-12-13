@@ -427,15 +427,6 @@ def vcf_calls(vcf: str | Path, region: str | None = None) -> list[tuple[str, ...
     return [tuple(line.split()) for line in out.splitlines()]
 
 
-def run_wgsextract(*argv: str) -> None:
-    """Parse a command line as `wgsextract` does and run the command, letting
-    its WGSExtractError propagate instead of exiting."""
-    from wgsextract_cli.cli.parser import build_parser, parse_args
-
-    args, _ = parse_args(*build_parser(lazy=True), list(argv))
-    args.func(args)
-
-
 def write_read_pairs(
     genome: str, r1: Path, r2: Path, starts: Iterable[int], frag: int = 300
 ) -> None:

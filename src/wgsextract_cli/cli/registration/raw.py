@@ -9,27 +9,8 @@ from wgsextract_cli.api._specs.raw import (
     RawPhaseParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
-from wgsextract_cli.commands._certification import tested
 from wgsextract_cli.commands._command_needs import MINUTES, SECONDS, _n
 from wgsextract_cli.core.command_messages.raw import CLI_HELP
-
-CERTIFICATION = {
-    "raw info": tested(
-        "2026-12-07",
-        "test_raw_dfasta_info.py",
-        "Fast header/index summary and detailed per-contig composition, sex inference, integrity checks, and M5 verification checked on synthetic .dfna and .dfna.gz files.",
-    ),
-    "raw compare": tested(
-        "2026-12-07",
-        "test_raw_dfasta_compare.py",
-        "Pairwise dFASTA-vs-dFASTA (SNVs, deletions, insertion contigs, regions) and dFASTA-vs-microarray concordance and mismatch reporting checked on synthetic fixtures.",
-    ),
-    "raw phase": tested(
-        "2026-12-07",
-        "test_raw_dfasta_phase.py",
-        "Mendelian trio and duo phasing of child .dfna into maternal and paternal .hfna.gz across autosomes, deletions, insertion contigs, chrM, chrY, and male chrX.",
-    ),
-}
 
 NEEDS = {
     "raw info": _n(SECONDS, scale=" (minutes with --detailed on whole genomes)"),

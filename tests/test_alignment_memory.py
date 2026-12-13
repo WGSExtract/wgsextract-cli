@@ -8,13 +8,8 @@ from types import SimpleNamespace
 import pytest
 
 from tests import htslib_helpers
-from tests.htslib_helpers import (
-    needs_tools,
-    run_wgsextract,
-    sam_to_bam,
-    write_fasta,
-    write_read_pairs,
-)
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta, write_read_pairs
 from tests.prepared_data import cacheable_tool, copy_prepared, prepared_files
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.core import resource_estimates as resources

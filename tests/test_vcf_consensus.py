@@ -7,8 +7,9 @@ from pathlib import Path
 
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
-from tests.htslib_helpers import bgzip_index, needs_htslib, run_wgsextract
+from tests.htslib_helpers import bgzip_index, needs_htslib
 from wgsextract_cli import api
 from wgsextract_cli.commands.consensus import apply as consensus
 from wgsextract_cli.core import file_lock

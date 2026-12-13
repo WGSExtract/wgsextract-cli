@@ -14,7 +14,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import bgzip_index, needs_htslib, needs_tools, run_wgsextract
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import bgzip_index, needs_htslib, needs_tools
 from tests.http_server import serving
 from tests.tool_version_cache import install_tool_version_cache
 from tests.vep_pgs_helpers import (

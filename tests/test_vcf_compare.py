@@ -9,7 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import needs_htslib, run_wgsextract
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import needs_htslib
 from wgsextract_cli import api
 from wgsextract_cli.core.utils import run_command
 

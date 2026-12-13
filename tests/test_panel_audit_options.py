@@ -6,7 +6,8 @@ from typing import Any
 
 import pytest
 
-from tests.htslib_helpers import needs_htslib, run_wgsextract
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import needs_htslib
 from tests.test_panel_spec import _write
 from wgsextract_cli import api
 

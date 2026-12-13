@@ -9,7 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import bgzip_index, needs_htslib, run_wgsextract, sam_to_bam
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import bgzip_index, needs_htslib, sam_to_bam
 from tests.test_ybrowse import mini_snapshot
 from wgsextract_cli import api
 from wgsextract_cli.api import CommandFailed

@@ -15,13 +15,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import (
-    bgzip_index,
-    needs_htslib,
-    run_wgsextract,
-    sam_to_bam,
-    write_fasta,
-)
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import bgzip_index, needs_htslib, sam_to_bam, write_fasta
 from tests.microarray_helpers import install_all_sites
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api

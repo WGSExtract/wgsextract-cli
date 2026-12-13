@@ -15,8 +15,9 @@ from typing import Any
 
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.consent_worker import read_worker_access, recorded_worker
-from tests.htslib_helpers import needs_tools, run_wgsextract, sam_to_bam, write_fasta
+from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from tests.server_helpers import _serve
 from tests.test_online_only_files import (
     _CLOUD_REPARSE_TAG,
