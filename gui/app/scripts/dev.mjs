@@ -4,7 +4,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { watchStyles } from "./web-styles.mjs";
-import { defaultDesktopAssetArgs, ensureWgsextractd } from "./wgsextractd-bin.mjs";
+import { defaultDesktopDaemonArgs, ensureWgsextractd } from "./wgsextractd-bin.mjs";
 
 /** The folder `--bundle PATH` (or `--bundle=PATH`) names, resolved against `cwd`; null without one. */
 export function bundleArgument(argv, cwd = process.cwd()) {
@@ -166,14 +166,7 @@ async function runClassic(appRoot, argv) {
     process.exitCode = initialCompile.exitCode;
   } else {
     const daemonBin = ensureWgsextractd();
-    const daemonArgs = [
-      "--native-jobs",
-      "--native-library",
-      "--viewer-files",
-      "--allow-destructive",
-      ...defaultDesktopAssetArgs(),
-      ...serverArgs,
-    ];
+    const daemonArgs = defaultDesktopDaemonArgs(serverArgs);
     const server = spawn(daemonBin, daemonArgs, {
       cwd: appRoot,
       stdio: ["inherit", openBrowser ? "pipe" : "inherit", "inherit"],

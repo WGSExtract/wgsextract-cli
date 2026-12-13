@@ -10,11 +10,13 @@ import json
 import logging
 import os
 import secrets
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -653,6 +655,12 @@ def _terminate_process(proc: subprocess.Popen[bytes]) -> None:
             proc.stdin.close()
     if proc.poll() is not None:
         return
+    # Closing stdin triggers wgsextractd's --watch-parent-stdin graceful shutdown
+    # (and on Windows CTRL_BREAK_EVENT also reaches the child directly); allow it
+    # to finish cleanly before falling back to hard termination.
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        proc.wait(timeout=3.0)
+        return
     proc.terminate()
     try:
         proc.wait(timeout=5.0)
@@ -662,17 +670,40 @@ def _terminate_process(proc: subprocess.Popen[bytes]) -> None:
             proc.wait(timeout=2.0)
 
 
+@contextlib.contextmanager
+def _windows_sigbreak_handler() -> Iterator[Callable[[], bool]]:
+    """Catch Windows CTRL_BREAK_EVENT (SIGBREAK) so ``wgsextract serve`` shuts down
+    cleanly with exit code 0 instead of dying with STATUS_CONTROL_C_EXIT (0xC000013A)."""
+    stop_event = threading.Event()
+    sigbreak = getattr(signal, "SIGBREAK", None)
+    if sigbreak is None or threading.current_thread() is not threading.main_thread():
+        yield stop_event.is_set
+        return
+
+    def _on_sigbreak(_signum: int, _frame: Any) -> None:
+        stop_event.set()
+
+    previous = signal.signal(sigbreak, _on_sigbreak)
+    try:
+        yield stop_event.is_set
+    finally:
+        signal.signal(sigbreak, previous)
+
+
 def _wait_for_port_file(
     port_file: Path,
     proc: subprocess.Popen[bytes],
     *,
     timeout: float = _GO_STARTUP_TIMEOUT_SECONDS,
+    stop_requested: Callable[[], bool] | None = None,
 ) -> int:
     from wgsextract_cli.core import stop
 
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         stop.checkpoint()
+        if stop_requested is not None and stop_requested():
+            raise KeyboardInterrupt
         rc = proc.poll()
         if rc is not None:
             raise UsageError(f"wgsextractd exited during startup (status {rc}).")
@@ -788,75 +819,80 @@ def _serve_go(
 
         close_job_object = _attach_windows_kill_on_close_job(proc)
         owns_discovery = False
-        try:
-            bound_port = _wait_for_port_file(port_file, proc)
-            if is_mcp:
-                assert private_mcp_discovery is not None
-                mcp_url, mcp_token = _read_validated_mcp_discovery(
-                    private_mcp_discovery,
-                    expected_pid=proc.pid,
-                    expected_port=bound_port,
+        with _windows_sigbreak_handler() as break_requested:
+            try:
+                bound_port = _wait_for_port_file(
+                    port_file, proc, stop_requested=break_requested
                 )
-                published: dict[str, str | int] = {
-                    "url": mcp_url,
-                    "token": mcp_token,
-                    "pid": os.getpid(),
-                }
-                owns_discovery = True
-                write_private_json(discovery, published)
-                mode = " (jobs allowed)" if allow_jobs else " (read-only queries)"
-                print(
-                    f"WGS Extract MCP server (streamable HTTP) on {mcp_url}{mode}\n"
-                    f"Token: {mcp_token}\n"
-                    f"  (also in {discovery}, readable by you only)\n"
-                    f"Allowed folders: {', '.join(map(str, guard.roots)) or 'none'}\n"
-                    f"Clients send it as 'Authorization: Bearer {mcp_token}'.\n"
-                    "Stop with Ctrl-C.",
-                    file=sys.stderr,
-                    flush=True,
-                )
-                if ready_json:
-                    print(json.dumps(published), flush=True)
-            else:
-                host_url = f"[{host}]" if ":" in host else host
-                url = f"http://{host_url}:{bound_port}/v1"
-                owns_discovery = True
-                _announce(
-                    f"WGS Extract server on {url}",
-                    url,
-                    token,
-                    discovery,
-                    guard,
-                    f"Try: curl -H 'Authorization: Bearer {token}' {url}/ops",
-                    ready_json=ready_json,
-                    client_job_ids=True,
-                    offline_job_rerun=True,
-                    guarded_job_rerun=True,
-                    guarded_public_download=True,
-                    reference_removal=allow_destructive or allow_reference_removal,
-                    destructive_allowed=allow_destructive,
-                    concurrent_job_events=True,
-                )
+                if is_mcp:
+                    assert private_mcp_discovery is not None
+                    mcp_url, mcp_token = _read_validated_mcp_discovery(
+                        private_mcp_discovery,
+                        expected_pid=proc.pid,
+                        expected_port=bound_port,
+                    )
+                    published: dict[str, str | int] = {
+                        "url": mcp_url,
+                        "token": mcp_token,
+                        "pid": os.getpid(),
+                    }
+                    owns_discovery = True
+                    write_private_json(discovery, published)
+                    mode = " (jobs allowed)" if allow_jobs else " (read-only queries)"
+                    print(
+                        f"WGS Extract MCP server (streamable HTTP) on {mcp_url}{mode}\n"
+                        f"Token: {mcp_token}\n"
+                        f"  (also in {discovery}, readable by you only)\n"
+                        f"Allowed folders: {', '.join(map(str, guard.roots)) or 'none'}\n"
+                        f"Clients send it as 'Authorization: Bearer {mcp_token}'.\n"
+                        "Stop with Ctrl-C.",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    if ready_json:
+                        print(json.dumps(published), flush=True)
+                else:
+                    host_url = f"[{host}]" if ":" in host else host
+                    url = f"http://{host_url}:{bound_port}/v1"
+                    owns_discovery = True
+                    _announce(
+                        f"WGS Extract server on {url}",
+                        url,
+                        token,
+                        discovery,
+                        guard,
+                        f"Try: curl -H 'Authorization: Bearer {token}' {url}/ops",
+                        ready_json=ready_json,
+                        client_job_ids=True,
+                        offline_job_rerun=True,
+                        guarded_job_rerun=True,
+                        guarded_public_download=True,
+                        reference_removal=allow_destructive or allow_reference_removal,
+                        destructive_allowed=allow_destructive,
+                        concurrent_job_events=True,
+                    )
 
-            while True:
-                try:
-                    rc = proc.wait(timeout=0.05)
-                    break
-                except subprocess.TimeoutExpired:
-                    stop.checkpoint()
-        except (KeyboardInterrupt, SystemExit):
-            logging.info(
-                "Stopping the MCP server." if is_mcp else "Stopping the server."
-            )
-            _terminate_process(proc)
-            return
-        finally:
-            if janitor is not None:
-                janitor.close()
-            _terminate_process(proc)
-            close_job_object()
-            if owns_discovery:
-                _remove_discovery(discovery)
+                while True:
+                    if break_requested():
+                        raise KeyboardInterrupt
+                    try:
+                        rc = proc.wait(timeout=0.05)
+                        break
+                    except subprocess.TimeoutExpired:
+                        stop.checkpoint()
+            except (KeyboardInterrupt, SystemExit):
+                logging.info(
+                    "Stopping the MCP server." if is_mcp else "Stopping the server."
+                )
+                _terminate_process(proc)
+                return
+            finally:
+                if janitor is not None:
+                    janitor.close()
+                _terminate_process(proc)
+                close_job_object()
+                if owns_discovery:
+                    _remove_discovery(discovery)
 
         if rc != 0:
             raise SystemExit(rc)

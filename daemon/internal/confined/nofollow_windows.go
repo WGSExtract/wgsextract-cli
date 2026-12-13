@@ -255,21 +255,17 @@ func ntOpenRelativeNoFollow(parent syscall.Handle, name string, access, sharing,
 }
 
 func openDirNoFollow(absDir string) (*os.File, error) {
-	cleaned := filepath.Clean(absDir)
-	if len(cleaned) < 3 || cleaned[1] != ':' || (cleaned[2] != '\\' && cleaned[2] != '/') {
-		return nil, ErrOutsideRoot
+	anchor, segments, err := parseWindowsLocalDirPath(filepath.Clean(absDir))
+	if err != nil {
+		return nil, err
 	}
-	if strings.ContainsRune(cleaned, 0) {
-		return nil, ErrOutsideRoot
-	}
-	anchor := cleaned[:2] + `\`
 	if !isLocalDriveAnchor(anchor) {
 		return nil, ErrOutsideRoot
 	}
 	h, err := ntOpenHandle(
 		0,
 		`\??\`+anchor,
-		ntSynchronize|ntFileListDirectory|ntFileTraverse,
+		winNtDirReadAccess,
 		ntFileShareRead|ntFileShareWrite|ntFileShareDelete,
 		ntFileDirectoryFile|ntFileSynchronousIO,
 		true,
@@ -278,15 +274,7 @@ func openDirNoFollow(absDir string) (*os.File, error) {
 		return nil, err
 	}
 	cur := os.NewFile(uintptr(h), anchor)
-	rest := strings.TrimPrefix(cleaned[3:], `\`)
-	if rest == "" {
-		return cur, nil
-	}
-	for _, seg := range strings.Split(rest, `\`) {
-		if seg == "" || seg == "." || seg == ".." || strings.ContainsRune(seg, ':') {
-			_ = cur.Close()
-			return nil, ErrOutsideRoot
-		}
+	for _, seg := range segments {
 		next, oerr := openChildDirNoFollow(cur, seg)
 		_ = cur.Close()
 		if oerr != nil {
@@ -304,11 +292,12 @@ func openChildDirNoFollow(parent *os.File, name string) (*os.File, error) {
 	h, err := ntOpenRelativeNoFollow(
 		syscall.Handle(parent.Fd()),
 		name,
-		ntSynchronize|ntFileListDirectory|ntFileTraverse,
+		winNtDirReadAccess,
 		ntFileShareRead|ntFileShareWrite|ntFileShareDelete,
 		ntFileDirectoryFile|ntFileSynchronousIO,
 		true,
 	)
+	runtime.KeepAlive(parent)
 	if err != nil {
 		return nil, err
 	}
@@ -331,6 +320,7 @@ func openChildFileNoFollow(parent *os.File, name string, strictShare bool) (*os.
 		ntFileNonDirectoryFile|ntFileSynchronousIO,
 		false,
 	)
+	runtime.KeepAlive(parent)
 	if err != nil {
 		return nil, err
 	}
@@ -356,6 +346,7 @@ func statChildNoFollow(parent *os.File, name string) (FileMeta, error) {
 		ntFileOpenReparsePoint|ntFileSynchronousIO,
 		false,
 	)
+	runtime.KeepAlive(parent)
 	if err != nil {
 		return FileMeta{}, err
 	}
@@ -364,7 +355,9 @@ func statChildNoFollow(parent *os.File, name string) (FileMeta, error) {
 }
 
 func fileHandleMeta(f *os.File) (FileMeta, error) {
-	return metaFromHandle(syscall.Handle(f.Fd()))
+	meta, err := metaFromHandle(syscall.Handle(f.Fd()))
+	runtime.KeepAlive(f)
+	return meta, err
 }
 
 func filetimeToUnixNano(ft int64) int64 {
@@ -560,6 +553,7 @@ func unlinkChildNoFollow(parent *os.File, name string) error {
 		ntFileNonDirectoryFile|ntFileOpenReparsePoint|ntFileSynchronousIO,
 		false,
 	)
+	runtime.KeepAlive(parent)
 	if err != nil {
 		return err
 	}
@@ -600,6 +594,7 @@ func removeDirChildNoFollow(parent *os.File, name string) error {
 		ntFileDirectoryFile|ntFileOpenReparsePoint|ntFileSynchronousIO,
 		false,
 	)
+	runtime.KeepAlive(parent)
 	if err != nil {
 		return err
 	}

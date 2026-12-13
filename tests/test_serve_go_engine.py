@@ -1082,3 +1082,58 @@ def test_serve_engine_go_library_scan_import_and_suggest_e2e(
         if proc.poll() is None:
             proc.kill()
             proc.wait(timeout=5)
+
+
+def test_windows_sigbreak_handler_catches_and_restores(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_sigbreak = 21
+    installed: list[tuple[int, Any]] = []
+    previous_handler = object()
+
+    def fake_signal(sig: int, handler: Any) -> Any:
+        installed.append((sig, handler))
+        return previous_handler if len(installed) == 1 else installed[-2][1]
+
+    monkeypatch.setattr(signal, "SIGBREAK", fake_sigbreak, raising=False)
+    monkeypatch.setattr(signal, "signal", fake_signal)
+
+    with serve_cmd._windows_sigbreak_handler() as break_requested:
+        assert break_requested() is False
+        assert len(installed) == 1
+        assert installed[0][0] == fake_sigbreak
+        installed[0][1](fake_sigbreak, None)
+        assert break_requested() is True
+
+    assert installed[-1] == (fake_sigbreak, previous_handler)
+
+
+def test_terminate_process_waits_for_stdin_eof_before_terminate() -> None:
+    events: list[str] = []
+
+    class _FakeStdin:
+        def close(self) -> None:
+            events.append("stdin.close")
+
+    class _FakeProc:
+        def __init__(self) -> None:
+            self.stdin = _FakeStdin()
+            self._exited = False
+
+        def poll(self) -> int | None:
+            return 0 if self._exited else None
+
+        def wait(self, timeout: float | None = None) -> int:
+            events.append(f"wait:{timeout}")
+            self._exited = True
+            return 0
+
+        def terminate(self) -> None:
+            events.append("terminate")
+
+        def kill(self) -> None:
+            events.append("kill")
+
+    proc: Any = _FakeProc()
+    serve_cmd._terminate_process(proc)
+    assert events == ["stdin.close", "wait:3.0"]

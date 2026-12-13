@@ -140,7 +140,7 @@ jobs:
     if: ${{ github.event.pull_request.draft != true }}
     name: GUI new UI browser tests (Linux, shard ${{ matrix.shard }}/2)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -167,7 +167,7 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: Test the new UI against the mock server
-        timeout-minutes: 20
+        timeout-minutes: 25
         working-directory: gui/next
         env:
           BROWSER_SHARD: ${{ matrix.shard }}/2

@@ -86,6 +86,29 @@ export function ensureWgsextractd({ forceRebuild = false } = {}) {
   return buildWgsextractd(dest);
 }
 
+function hasAnyFlag(argv, names) {
+  return argv.some((arg) => names.some((name) => arg === name || arg.startsWith(`${name}=`)));
+}
+
+/**
+ * Resolve the default desktop app support directory matching
+ * `runner.AppSupportDirectory()` in `daemon/internal/runner/platform.go`.
+ */
+export function defaultAppSupportDir(env = process.env, platform = os.platform()) {
+  const rawName = (env.WGSEXTRACT_GUI_APP_DATA_NAME ?? "").trim() || "WGSExtract-gui-dev";
+  const safeName = rawName.replace(/[^A-Za-z0-9_.-]/g, "-").replace(/^[.-]+|[.-]+$/g, "") || "bundle";
+  if (platform === "darwin") {
+    const home = env.HOME || os.homedir();
+    return path.join(home, "Library", "Application Support", safeName);
+  }
+  if (platform === "win32") {
+    const localAppData = env.LOCALAPPDATA || path.join(env.USERPROFILE || os.homedir(), "AppData", "Local");
+    return path.join(localAppData, safeName);
+  }
+  const xdg = env.XDG_DATA_HOME || path.join(env.HOME || os.homedir(), ".local", "share");
+  return path.join(xdg, safeName);
+}
+
 /**
  * Default desktop asset flags pointing `wgsextractd` at this checkout's built UI
  * directories when they exist on disk.
@@ -103,6 +126,27 @@ export function defaultDesktopAssetArgs() {
     }
   }
   return args;
+}
+
+/**
+ * Build default desktop `wgsextractd` serve arguments, supplying
+ * `--app-support-dir` unless the caller already provided explicit storage flags
+ * for both `--native-jobs` and `--native-library`.
+ */
+export function defaultDesktopDaemonArgs(argv = [], { env = process.env, platform = os.platform() } = {}) {
+  const args = [
+    "--native-jobs",
+    "--native-library",
+    "--viewer-files",
+    "--allow-destructive",
+    ...defaultDesktopAssetArgs(),
+  ];
+  const hasJobsStorage = hasAnyFlag(argv, ["--app-support-dir", "--workspace-dir", "--jobs-dir"]);
+  const hasLibraryStorage = hasAnyFlag(argv, ["--app-support-dir", "--workspace-dir", "--library-registry"]);
+  if (!hasJobsStorage || !hasLibraryStorage) {
+    args.push("--app-support-dir", defaultAppSupportDir(env, platform));
+  }
+  return [...args, ...argv];
 }
 
 /**
