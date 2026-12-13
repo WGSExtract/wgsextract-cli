@@ -14,7 +14,7 @@ from uuid import uuid4
 import pytest
 
 from tests.htslib_helpers import needs_tools
-from tests.server_helpers import _serve
+from tests.server_helpers import _serve, estimate_adapter
 from tests.test_online_only_files import (
     _CLOUD_REPARSE_TAG,
     _cloud_stat_key,
@@ -30,7 +30,6 @@ from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.paths import FILE_ATTRIBUTE_OFFLINE
 from wgsextract_cli.core.ref_library.assets import MAX_INDEX_BYTES
 from wgsextract_cli.server.job_paths import prepare_submission
-from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.online_only_approval import (
     OnlineOnlyRefused,
     online_only_digest,
@@ -174,7 +173,7 @@ def test_estimate_lists_both_online_only_paths_with_the_same_basename(
     other = _write_minimal_bam(directory / bam.name)
     inputs = sorted((str(bam), str(other)))
     _Cloud(monkeypatch).evict(bam, other)
-    with _serve(tmp_path, [tmp_path]) as client:
+    with _serve(tmp_path, [tmp_path], in_process=True) as client:
         params = {"inputs": inputs, "outdir": str(tmp_path / "out")}
         status, report = client.request(
             "POST", "/estimate", {"op": "ancestry/relate", "params": params}
@@ -409,30 +408,26 @@ def test_2411_a_prepared_submission_runs_only_on_what_its_request_approved(
     first, _ = _sample(tmp_path, "first")
     second, _ = _sample(tmp_path, "second")
     cloud.evict(first, second)
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    monkeypatch.setattr(manager, "_pump", lambda: None)
-    try:
-        op = find("info")
-        one, two = (
-            manager.prepare_submission(
-                op,
-                {"input": str(path), "outdir": str(tmp_path / "out")},
-                PathGuard([tmp_path]),
-            )
-            for path in (first, second)
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    op = find("info")
+    one, two = (
+        manager.prepare_submission(
+            op,
+            {"input": str(path), "outdir": str(tmp_path / "out")},
+            PathGuard([tmp_path]),
         )
-        approved = require_online_only_approval(
-            one.online_only, allow_online_only=True, digest=one.online_only_digest
-        )
-        # Approving one job's files doesn't let another job read its own.
-        with pytest.raises(OnlineOnlyRefused) as refused:
-            manager.submit_prepared(op, two, approved_online_only=approved)
-        assert refused.value.files == ["second.bam"]
-        with pytest.raises(OnlineOnlyRefused):
-            manager.submit_prepared(op, one)
-        manager.submit_prepared(op, one, approved_online_only=approved)
-    finally:
-        manager.shutdown()
+        for path in (first, second)
+    )
+    approved = require_online_only_approval(
+        one.online_only, allow_online_only=True, digest=one.online_only_digest
+    )
+    # Approving one job's files doesn't let another job read its own.
+    with pytest.raises(OnlineOnlyRefused) as refused:
+        two.require_approved(approved)
+    assert refused.value.files == ["second.bam"]
+    with pytest.raises(OnlineOnlyRefused):
+        one.require_approved(frozenset())
+    one.require_approved(approved)
 
 
 @needs_tools("samtools")

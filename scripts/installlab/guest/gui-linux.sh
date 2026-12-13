@@ -117,17 +117,26 @@ app_actions() {
     fi
     reference_workspace=${USERS_ARGS:+$USERS_WORKSPACE}
     install_mini_genome_ploidy "${reference_workspace:-$WORKSPACE}" "$HERE" || return 1
-    runner="$APP_DIR/app/dist/web/src/server/bundle-test-cli.js"
-    # Released apps before the single-app layout use platform/typescript.
-    if [ ! -f "$runner" ]; then
-        runner="$APP_DIR/platform/typescript/dist/web/src/server/bundle-test-cli.js"
+    if [ -x "$APP_DIR/daemon/wgsextractd" ]; then
+        WGSEXTRACT_GUI_APP_DATA_NAME="${APP_DATA##*/}" \
+            GUI_FOR_CLI_APP_SUPPORT_NAME="$APP_ID" "$APP_DIR/daemon/wgsextractd" \
+            test-bundle \
+            --plan "$HERE/gui-plan.json" --workspace "$WORKSPACE" ${USERS_ARGS:+"$USERS_ARGS" "$USERS_WORKSPACE"} \
+            --report "$R/bundle-report.json" --log "$R/bundle-test.log" \
+            "$APP_DIR/examples/EmbeddedBundle"
+    else
+        runner="$APP_DIR/app/dist/web/src/server/bundle-test-cli.js"
+        # Released apps before the single-app layout use platform/typescript.
+        if [ ! -f "$runner" ]; then
+            runner="$APP_DIR/platform/typescript/dist/web/src/server/bundle-test-cli.js"
+        fi
+        WGSEXTRACT_GUI_APP_DATA_NAME="${APP_DATA##*/}" \
+            GUI_FOR_CLI_APP_SUPPORT_NAME="$APP_ID" "$APP_DIR/node/bin/node" \
+            "$runner" \
+            --plan "$HERE/gui-plan.json" --workspace "$WORKSPACE" ${USERS_ARGS:+"$USERS_ARGS" "$USERS_WORKSPACE"} \
+            --report "$R/bundle-report.json" --log "$R/bundle-test.log" \
+            "$APP_DIR/examples/EmbeddedBundle"
     fi
-    WGSEXTRACT_GUI_APP_DATA_NAME="${APP_DATA##*/}" \
-        GUI_FOR_CLI_APP_SUPPORT_NAME="$APP_ID" "$APP_DIR/node/bin/node" \
-        "$runner" \
-        --plan "$HERE/gui-plan.json" --workspace "$WORKSPACE" ${USERS_ARGS:+"$USERS_ARGS" "$USERS_WORKSPACE"} \
-        --report "$R/bundle-report.json" --log "$R/bundle-test.log" \
-        "$APP_DIR/examples/EmbeddedBundle"
     rc=$?
     if [ -d "$WORKSPACE/lab-output" ]; then
         cp -R "$WORKSPACE/lab-output/." "$R/workload/"

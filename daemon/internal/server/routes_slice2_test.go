@@ -129,8 +129,8 @@ func TestParseByteRangeLimitsAndEdgeCases(t *testing.T) {
 }
 
 func TestViewerFileRangeStreamingAndConfinement(t *testing.T) {
-	allowedRoot := t.TempDir()
-	outsideRoot := t.TempDir()
+	allowedRoot := realServerTempDir(t)
+	outsideRoot := realServerTempDir(t)
 
 	sampleContent := []byte("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ")
 	samplePath := filepath.Join(allowedRoot, "sample.bam")

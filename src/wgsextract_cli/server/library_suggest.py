@@ -8,9 +8,9 @@ import os
 import sys
 import zlib
 from collections.abc import Callable
-from dataclasses import astuple
+from dataclasses import astuple, dataclass, field
 from pathlib import Path
-from typing import BinaryIO, TypedDict
+from typing import Any, BinaryIO, TypedDict
 
 from wgsextract_cli.core.atomic_output import atomic_write
 from wgsextract_cli.core.folder_scope import is_network_path
@@ -28,7 +28,6 @@ from .library_fingerprint import (
     fingerprint,
     load_panels,
 )
-from .library_registry import Assignment, LibraryRegistry
 from .operations import PathGuard, RequestError
 from .transport import LibrarySuggestion, LibrarySuggestionEvidence
 
@@ -37,15 +36,65 @@ MAX_CANDIDATES = 2 * MAX_COMPARISONS
 MAX_LEGACY_ALIASES = 8
 MAX_CACHE_ENTRIES = 128
 MAX_CACHE_BYTES = 64 << 10
+_PREVIEW_REGISTRY_LIMIT = 4 << 20
 _CACHE_VERSION = "2"
 
 
-class ComparisonRequest(TypedDict):
+class Assignment(TypedDict, total=False):
+    root: str
+    path: str
+    location: str
+    fingerprint: str
+    person: str
+
+
+@dataclass
+class _PreviewRegistry:
+    assignments: dict[str, Assignment] = field(default_factory=dict)
+    people: dict[str, dict[str, Any]] = field(default_factory=dict)
+    visibility: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    def is_hidden(self, file_id: str) -> bool:
+        entry = self.visibility.get(file_id)
+        return isinstance(entry, dict) and entry.get("hidden") is True
+
+
+def _preview_registry(path: Path) -> _PreviewRegistry | None:
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read(_PREVIEW_REGISTRY_LIMIT + 1)
+        if len(raw) > _PREVIEW_REGISTRY_LIMIT:
+            return None
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            return None
+        assignments = data.get("assignments")
+        people = data.get("people")
+        visibility = data.get("visibility")
+        if (
+            (assignments is not None and not isinstance(assignments, dict))
+            or (people is not None and not isinstance(people, dict))
+            or (visibility is not None and not isinstance(visibility, dict))
+        ):
+            return None
+        return _PreviewRegistry(
+            assignments=assignments or {},
+            people=people or {},
+            visibility=visibility or {},
+        )
+    except FileNotFoundError:
+        return _PreviewRegistry()
+    except (OSError, ValueError, KeyError, RecursionError):
+        return None
+
+
+class ComparisonRequest(TypedDict, total=False):
     root: str
     path: str
     library_roots: list[str]
     browse_roots: list[str]
     registry_path: str
+    config_path: str | None
     reference: str | None
     panels: list[PanelResource]
 
@@ -193,11 +242,8 @@ def _compare(
     guard = canonical_library_scope(_guard(roots))
     browse = _guard([root for root in request["browse_roots"] if local(Path(root))])
     canonical_browse = canonical_library_scope(browse)
-    registry = LibraryRegistry(Path(request["registry_path"]))
-    try:
-        records = registry.preview_registry() if local(registry.path) else None
-    finally:
-        registry.close()
+    registry_path = Path(request["registry_path"])
+    records = _preview_registry(registry_path) if local(registry_path) else None
     if records is None:
         result["incomplete"] = True
         return None
@@ -214,7 +260,7 @@ def _compare(
             result["reason"] = "size_limit"
             return None
         reference = Path(
-            request["reference"] or default_reference_library()
+            request.get("reference") or default_reference_library()
         ).expanduser()
         if not local(reference):
             result["reason"] = "panel_unavailable"
@@ -270,7 +316,7 @@ def _compare(
             or len(eligible) > MAX_COMPARISONS
             or len(roots) != len(request["library_roots"])
         )
-        state_dir = canonical_library_scope(PathGuard([registry.path.parent])).roots[0]
+        state_dir = canonical_library_scope(PathGuard([registry_path.parent])).roots[0]
         state = state_dir / "library-suggestion-cache.json"
         cache = EvidenceCache(
             state
@@ -395,6 +441,20 @@ def main(source: BinaryIO = sys.stdin.buffer) -> None:
             limit = min(limit, hard)
         resource.setrlimit(resource.RLIMIT_AS, (limit, hard))
     request: ComparisonRequest = json.load(source)
+    if not request.get("panels"):
+        from wgsextract_cli.core.somalier_resources import SITES
+
+        request["panels"] = [
+            {"build": build, "name": item.name, "sha256": item.sha256}
+            for (build, prefixed), item in SITES.items()
+            if prefixed
+        ]
+    if request.get("reference") is None and request.get("config_path"):
+        from wgsextract_cli.core.config import scoped_config, settings
+
+        with scoped_config(Path(str(request["config_path"]))):
+            ref_val = settings.get("reference_library")
+            request["reference"] = str(ref_val) if ref_val else None
     result = empty_suggestion()
     try:
         cache = _compare(request, result, storage=storage)

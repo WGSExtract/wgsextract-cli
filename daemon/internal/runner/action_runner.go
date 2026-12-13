@@ -32,17 +32,21 @@ var (
 
 // ActionSpec defines an executable Classic UI action.
 type ActionSpec struct {
-	ID              string         `json:"id"`
-	Title           string         `json:"title,omitempty"`
-	Role            string         `json:"role,omitempty"`
-	Quiet           bool           `json:"quiet,omitempty"`
-	ResultCard      bool           `json:"resultCard,omitempty"`
-	OpenOutput      []string       `json:"openOutput,omitempty"`
-	ViewerInput     string         `json:"viewerInput,omitempty"`
-	Confirm         map[string]any `json:"confirm,omitempty"`
-	Command         *CommandSpec   `json:"command,omitempty"`
-	Precheck        *PrecheckSpec  `json:"precheck,omitempty"`
-	ServerOperation map[string]any `json:"serverOperation,omitempty"`
+	ID                    string          `json:"id"`
+	Title                 string          `json:"title,omitempty"`
+	Role                  string          `json:"role,omitempty"`
+	Quiet                 bool            `json:"quiet,omitempty"`
+	ResultCard            bool            `json:"resultCard,omitempty"`
+	OpenOutput            []string        `json:"openOutput,omitempty"`
+	ViewerInput           string          `json:"viewerInput,omitempty"`
+	Confirm               map[string]any  `json:"confirm,omitempty"`
+	Command               *CommandSpec    `json:"command,omitempty"`
+	VisibleWhen           []ConditionSpec `json:"visibleWhen,omitempty"`
+	DisabledWhen          []ConditionSpec `json:"disabledWhen,omitempty"`
+	DisabledTooltip       string          `json:"disabledTooltip,omitempty"`
+	PrerequisiteArguments []string        `json:"prerequisiteArguments,omitempty"`
+	Precheck              *PrecheckSpec   `json:"precheck,omitempty"`
+	ServerOperation       map[string]any  `json:"serverOperation,omitempty"`
 }
 
 // PrecheckSpec mirrors an action's precheck declaration.
@@ -140,6 +144,7 @@ type ActionRunResult struct {
 	Command                 string                   `json:"command"`
 	ResultDocument          *ResultDocument          `json:"resultDocument,omitempty"`
 	HasResultDocument       bool                     `json:"-"`
+	HistoryCardID           string                   `json:"historyCardID,omitempty"`
 	LastResultDocumentPaths *LastResultDocumentPaths `json:"lastResultDocumentPaths,omitempty"`
 }
 
@@ -159,6 +164,9 @@ func (r ActionRunResult) MarshalJSON() ([]byte, error) {
 	}
 	if r.HasResultDocument {
 		m["resultDocument"] = r.ResultDocument
+	}
+	if r.HistoryCardID != "" {
+		m["historyCardID"] = r.HistoryCardID
 	}
 	if r.LastResultDocumentPaths != nil {
 		m["lastResultDocumentPaths"] = r.LastResultDocumentPaths

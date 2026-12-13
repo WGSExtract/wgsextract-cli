@@ -321,3 +321,70 @@ test("#2247: buildDataRows reports gnomAD state for each release and build", () 
   ]);
   assert.deepEqual(states("4.1"), [["hg38", "missing"]]);
 });
+
+test("#2683: bootstrap installed without installedVersion is reported as installed and uninstalled genomes ignore sidecar bytes", () => {
+  const inventory: Inventory = {
+    status: {
+      referenceLibrary: { path: "/fixtures/ref", exists: true },
+      referenceGenomeLibrary: { path: "/fixtures/genomes", available: true },
+      genomes: [],
+      annotations: {},
+      bootstrap: {
+        installed: true,
+        availableVersion: "2",
+        updateAvailable: false,
+      },
+      vepCache: { versions: [] },
+    },
+    listing: {
+      genomes: [
+        {
+          code: "hg38",
+          file: "hg38.fa.gz",
+          build: "hg38",
+          status: "missing",
+          size_bytes: 42_180,
+          remote_bytes: 983_000_000,
+        },
+        {
+          code: "hg19",
+          file: "hg19.fa.gz",
+          build: "hg19",
+          status: "missing",
+          size_bytes: 42_180,
+          remote_bytes: null,
+        },
+        {
+          code: "GRCh37-",
+          file: "partial.fa.gz",
+          build: "hg19",
+          status: "incomplete",
+          size_bytes: 300_000_000,
+        },
+      ],
+    },
+    removalAllowed: false,
+    downloadsAvailable: true,
+  };
+
+  const dataRows = buildDataRows(inventory, []);
+  const bootstrap = dataRows.find((row) => row.id === "bootstrap");
+  assert.equal(bootstrap?.kind, "bootstrap");
+  assert.equal(bootstrap?.state, "installed");
+  assert.notEqual(bootstrap?.detail, "Not installed");
+
+  const genomeRows = buildGenomeRows(inventory, [], [], null);
+  const hg38 = genomeRows.find((row) => row.code === "hg38");
+  assert.equal(hg38?.state, "missing");
+  assert.equal(hg38?.diskBytes, undefined);
+  assert.equal(hg38?.downloadBytes, 983_000_000);
+
+  const hg19 = genomeRows.find((row) => row.code === "hg19");
+  assert.equal(hg19?.state, "missing");
+  assert.equal(hg19?.diskBytes, undefined);
+  assert.equal(hg19?.downloadBytes, null);
+
+  const partial = genomeRows.find((row) => row.code === "GRCh37-");
+  assert.equal(partial?.state, "incomplete");
+  assert.equal(partial?.diskBytes, 300_000_000);
+});

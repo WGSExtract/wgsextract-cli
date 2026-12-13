@@ -2,17 +2,18 @@ package server
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/opener"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
 
@@ -187,6 +188,10 @@ func (s *Server) handleStepStream(w http.ResponseWriter, r *http.Request, info r
 		summary runner.SetupSummary
 		err     error
 	)
+	defer func() {
+		s.invalidateToolsCache()
+		s.invalidateReferencesCache()
+	}()
 	if isSetup {
 		summary, err = runner.RunSetup(runCtx, snap.manifest, snap.bundleRoot, s.pm, func(ev runner.SetupEvent) {
 			if ev.Type == "complete" {
@@ -294,36 +299,29 @@ func (s *Server) handleSetupReportProblem(w http.ResponseWriter, r *http.Request
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "This app has no place to report setup problems.", Code: "not_found"}, false)
 		return
 	}
-	u, err := url.Parse(snap.manifest.Setup.ProblemReport.URL)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+	builtURL, err := policy.Default().AuthorizeAndBuildSetupProblemReportURL(
+		s.policyNetworkSettings(),
+		policy.SetupProblemReportSpec{
+			URL:   snap.manifest.Setup.ProblemReport.URL,
+			Field: snap.manifest.Setup.ProblemReport.Field,
+		},
+		policy.SetupProblem{
+			Title:   strings.TrimSpace(body.Title),
+			Details: strings.TrimSpace(body.Details),
+		},
+		policy.DefaultSetupProblemReportEnvironment(s.cfg.AppVersion, snap.manifest.Version),
+	)
+	if err != nil {
+		if errors.Is(err, policy.ErrNetworkActivityDenied) {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: "This operation is not allowed by the Network mode setting.", Code: "network_disallowed"}, false)
+			return
+		}
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "Invalid problem report URL.", Code: "not_found"}, false)
 		return
 	}
-	q := u.Query()
-	if strings.TrimSpace(body.Title) != "" {
-		q.Set("title", strings.TrimSpace(body.Title))
-	}
-	field := snap.manifest.Setup.ProblemReport.Field
-	if field == "" {
-		field = "body"
-	}
-	diagLines := []string{
-		fmt.Sprintf("OS: %s/%s", runtime.GOOS, runtime.GOARCH),
-	}
-	if s.cfg.AppVersion != "" {
-		diagLines = append(diagLines, "App version: "+s.cfg.AppVersion)
-	}
-	if snap.manifest.Version != "" {
-		diagLines = append(diagLines, "Bundle version: "+snap.manifest.Version)
-	}
-	if strings.TrimSpace(body.Details) != "" {
-		diagLines = append(diagLines, "", strings.TrimSpace(body.Details))
-	}
-	q.Set(field, strings.Join(diagLines, "\n"))
-	u.RawQuery = q.Encode()
 
 	// Open via detached opener strictly OUTSIDE ProcessManager kill list.
-	if err := opener.OpenURL(r.Context(), u.String(), s.openerOptions()); err != nil {
+	if err := opener.OpenURL(r.Context(), builtURL.String(), s.openerOptions()); err != nil {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not open problem report URL."}, false)
 		return
 	}
@@ -421,30 +419,21 @@ func (s *Server) handleNextSetupToolStream(w http.ResponseWriter, r *http.Reques
 	}
 
 	// Probe tool inventory to confirm eligibility and license requirement.
-	var inv map[string]any
-	if s.cfg.ToolsInventoryProvider != nil {
-		var err error
-		inv, err = s.cfg.ToolsInventoryProvider(r.Context(), true)
-		if err != nil {
-			writeHTTPError(w, err, false)
-			return
-		}
-	} else {
-		inv = s.checkNextTools(r.Context(), true)
+	rawInv, err := s.cachedNextTools(r.Context(), true, false)
+	if err != nil {
+		writeHTTPError(w, err, false)
+		return
 	}
 
-	var matchedTool map[string]any
-	if inv["status"] == "ok" {
-		if rawTools, ok := inv["tools"].([]any); ok {
-			for _, item := range rawTools {
-				m, ok := item.(map[string]any)
-				if !ok {
-					continue
-				}
-				if m["name"] == body.Tool && m["group"] == "optional" {
-					matchedTool = m
-					break
-				}
+	var parsedInv toolInventorySummary
+	_ = json.Unmarshal(rawInv, &parsedInv)
+	var matchedTool *toolEligibilityEntry
+	if parsedInv.Status == "ok" {
+		for i := range parsedInv.Tools {
+			item := &parsedInv.Tools[i]
+			if item.Name == body.Tool && item.Group == "optional" {
+				matchedTool = item
+				break
 			}
 		}
 	}
@@ -452,20 +441,20 @@ func (s *Server) handleNextSetupToolStream(w http.ResponseWriter, r *http.Reques
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "This tool action is no longer available. Check installed tools again.", Code: "conflict"}, false)
 		return
 	}
-	canAct := false
+	canAct := matchedTool.CanUninstall
 	if install {
-		canAct, _ = matchedTool["canInstall"].(bool)
-	} else {
-		canAct, _ = matchedTool["canUninstall"].(bool)
+		canAct = matchedTool.CanInstall
 	}
 	if !canAct {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "This tool action is no longer available. Check installed tools again.", Code: "conflict"}, false)
 		return
 	}
-	licenseReq, _ := matchedTool["licenseAcceptanceRequired"].(bool)
+	licenseReq := matchedTool.LicenseAcceptanceRequired
 	if install && licenseReq {
-		licMap, _ := matchedTool["license"].(map[string]any)
-		licURL, _ := licMap["url"].(string)
+		licURL := ""
+		if matchedTool.License != nil {
+			licURL = matchedTool.License.URL
+		}
 		if !body.AcceptLicense || licURL == "" || body.LicenseURL != licURL {
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: "Review and accept the current tool license before installing.", Code: "license_required"}, false)
 			return
@@ -516,6 +505,7 @@ func (s *Server) handleNextSetupToolStream(w http.ResponseWriter, r *http.Reques
 		sw.Close()
 	}()
 
+	defer s.invalidateToolsCache()
 	runErr := s.setupLocker.WithLock(snap.bundleRoot, func() error {
 		if install {
 			if herr := s.checkDownloadPolicy(false, body.AllowDownload, true); herr != nil {
@@ -669,7 +659,7 @@ func (s *Server) handleWorkspaceMove(w http.ResponseWriter, r *http.Request, inf
 			jm.UpdateUsersWorkspace(newWorkspaceDir)
 		}
 	}
-	_, _ = s.updateWorkspaceManaged(nil, "", false, true)
+	s.detachWorkspaceForMove()
 
 	// Atomically update workspace path, config path, workspaceMoveRevision, and bundleGeneration
 	// BEFORE emitting completion.

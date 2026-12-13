@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { SITE_BASE_URL } from "../../../app/shared/docs-links.ts";
   import SortableHeader from "../components/SortableHeader.svelte";
   import StateSpinner from "../components/StateSpinner.svelte";
@@ -10,7 +10,9 @@
   import ExternalLink from "../routes/learn/ExternalLink.svelte";
   import { text } from "../strings.ts";
   import {
+    cachedToolsInventory,
     checkToolInventory,
+    rememberToolsInventory,
     type DesktopSettings,
     type Inventory,
     type Tool,
@@ -46,8 +48,9 @@
     returnTo?: string;
     changed: () => void;
   } = $props();
-  let inventory = $state<Inventory>();
+  let inventory = $state<Inventory | undefined>(untrack(() => (demo ? undefined : cachedToolsInventory())));
   let checking = $state(false);
+  let checkingForced = $state(false);
   let checkProgress = $state<ToolCheckProgress>();
   let active = $state<AbortController>();
   let running = $state<{ tool: Tool; action: "install" | "remove" }>();
@@ -99,22 +102,34 @@
     query = "";
   }
 
-  async function check() {
+  async function check(force = false) {
     checking = true;
+    checkingForced = force;
     checkProgress = undefined;
+    error = "";
     try {
-      inventory = await checkToolInventory(true, controller.signal, settings?.workspaceRevision, (progress) => {
-        if (!controller.signal.aborted) checkProgress = progress;
-      });
+      const result = await checkToolInventory(
+        true,
+        controller.signal,
+        settings?.workspaceRevision,
+        (progress) => {
+          if (!controller.signal.aborted) checkProgress = progress;
+        },
+        force
+      );
+      rememberToolsInventory(result);
+      inventory = result;
     } catch {
-      if (!controller.signal.aborted) inventory = { status: "check_failed" };
+      if (!controller.signal.aborted && !inventory) inventory = { status: "check_failed" };
+      else if (!controller.signal.aborted) error = t.checkFailures.check_failed;
     } finally {
       checking = false;
+      checkingForced = false;
       checkProgress = undefined;
     }
   }
   onMount(() => {
-    if (!demo) void check();
+    if (!demo) void check(false);
     return () => {
       controller.abort();
       active?.abort();
@@ -156,7 +171,7 @@
       if (!request.signal.aborted) error = cause instanceof Error ? cause.message : t.toolFailed;
     } finally {
       running = undefined;
-      if (!controller.signal.aborted) await check();
+      if (!controller.signal.aborted) await check(true);
       active = undefined;
     }
   }
@@ -170,16 +185,24 @@
       <p>{t.toolsHelp}</p>
     </div>
     {#if !demo}
-      <div class="utility-actions">
-        <a class="ui-button" data-kind="quiet" href="/next/setup">{t.setupLink}</a>
-        <button type="button" class="ui-button" disabled={checking || !!active} onclick={check}>
-          {t.check}
-        </button>
+      <div class="refresh-slot">
+        <div class="utility-actions">
+          <a class="ui-button" data-kind="quiet" href="/next/setup">{t.setupLink}</a>
+          <button type="button" class="ui-button" disabled={checking || !!active} onclick={() => void check(true)}>
+            {t.check}
+          </button>
+        </div>
+        <div class="refresh-status" role="status" aria-live="polite">
+          {#if checking && inventory && !checkingForced}
+            <StateSpinner />
+            <span>{t.checking}</span>
+          {/if}
+        </div>
       </div>
     {/if}
   </div>
   {#if demo}<p>{t.demo}</p>{/if}
-  {#if checking}
+  {#if checking && (!inventory || checkingForced)}
     {@const checkingLabel = checkProgress ? t.checkingProgress(checkProgress.checked, checkProgress.total) : t.checking}
     <div class="sheet sheet-pad checking-panel" role="status">
       <div class="checking-header">
@@ -275,7 +298,7 @@
                 type="button"
                 disabled={checking || !!active}
                 aria-label={`${t.check}: ${tool.name}`}
-                onclick={check}
+                onclick={() => void check(true)}
               >
                 {t.check}
               </button>

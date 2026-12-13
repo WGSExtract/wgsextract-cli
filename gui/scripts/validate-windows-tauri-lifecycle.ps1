@@ -464,7 +464,7 @@ function Install-App {
         $Directory,
         (Join-Path $Directory "wgsextract-gui.exe"),
         (Join-Path $Directory "uninstall.exe"),
-        (Join-Path $Directory "node\node.exe"),
+        (Join-Path $Directory "daemon\wgsextractd.exe"),
         (Join-Path $Directory "examples\EmbeddedBundle")
     )
     Assert-UninstallEntry -Scope $Scope -Directory $Directory
@@ -833,7 +833,7 @@ function Invoke-SetupValidation {
 function Invoke-UninstallValidation {
     param([int]$Port, [string]$Token)
 
-    $nodePath = Join-Path $InstallDirectory "node\node.exe"
+    $nodePath = (Get-Command node -ErrorAction Stop).Source
     $helper = Join-Path $LogDirectory "stream-uninstall.mjs"
     $helperSource = @'
 import { writeFileSync } from 'node:fs';

@@ -1,15 +1,14 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-
-const { loadLocalizedBundle } = await import("../dist/web/src/server/bundle-loader.js");
-const { loadBundleTestPlan, runBundleTest } = await import("../dist/web/src/server/bundle-test-runner.js");
-const { exampleBundleCopy } = await import("./example-bundle.mjs");
+import { ensureWgsextractd } from "../scripts/wgsextractd-bin.mjs";
+import { loadLocalizedBundleFixture } from "./manifest-fixture.mjs";
+import { exampleBundleCopy } from "./example-bundle.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const examples = [
@@ -42,7 +41,7 @@ const examples = [
 test("generic example bundles expose multiple pages", async (t) => {
   for (const example of examples) {
     const bundleRoot = await exampleBundleCopy(t, example.directory);
-    const { manifest } = await loadLocalizedBundle("en", repoRoot, bundleRoot, bundleRoot);
+    const { manifest } = await loadLocalizedBundleFixture("en", repoRoot, bundleRoot);
 
     assert.equal(manifest.id, example.id);
     assert.ok(
@@ -56,7 +55,7 @@ test("#1975 shipped WGS Extract opens on BAM/CRAM without a bundle switcher", as
   const { shouldRenderInPageBundleLoader } = await import("../dist/web/src/client/platform.js");
   const { visiblePages } = await import("../dist/shared/ui-mode.js");
   const source = await exampleBundleCopy(t, "WGSExtract");
-  const { manifest } = await loadLocalizedBundle("en", repoRoot, source, source);
+  const { manifest } = await loadLocalizedBundleFixture("en", repoRoot, source);
   assert.equal(visiblePages(manifest, "basic")[0]?.id, "info-bam");
   assert.equal(shouldRenderInPageBundleLoader(manifest.hideBundleLoader, {}), false);
 });
@@ -64,21 +63,34 @@ test("#1975 shipped WGS Extract opens on BAM/CRAM without a bundle switcher", as
 for (const example of examples) {
   const missingTools = example.requiredTools.filter((tool) => !commandExists(tool));
   test(
-    `${example.directory} smoke plan runs real CLI actions`,
+    `${example.directory} smoke plan runs real CLI actions via wgsextractd test-bundle`,
     { skip: missingTools.length ? `Missing required tools: ${missingTools.join(", ")}` : false },
     async () => {
       const bundleRoot = exampleRoot(example);
-      const plan = await loadBundleTestPlan(path.join(bundleRoot, "test-plans", "smoke.json"));
-      const workspaceRoot = await mkdtemp(path.join(tmpdir(), `gfc-${example.id}-`));
+      const planPath = path.join(bundleRoot, "test-plans", "smoke.json");
+      const tempRoot = await mkdtemp(path.join(tmpdir(), `gfc-${example.id}-`));
+      const workspaceRoot = path.join(tempRoot, "workspace");
+      const reportPath = path.join(tempRoot, "report.json");
+      const logPath = path.join(tempRoot, "test.log");
 
       try {
-        const report = await runBundleTest(bundleRoot, plan, { workspaceURL: workspaceRoot });
-
+        const daemon = ensureWgsextractd();
+        const run = spawnSync(daemon, [
+          "test-bundle",
+          "--plan", planPath,
+          "--workspace", workspaceRoot,
+          "--report", reportPath,
+          "--log", logPath,
+          "--quiet",
+          bundleRoot,
+        ], { encoding: "utf8" });
+        const report = JSON.parse(await readFile(reportPath, "utf8"));
         assert.equal(
-          report.status,
-          "passed",
+          run.status,
+          0,
           report.steps.map((step) => `${step.id}: ${step.error ?? "ok"}`).join("\n"),
         );
+        assert.equal(report.status, "passed");
         for (const outputFile of example.outputFiles) {
           assert.ok(
             existsSync(path.join(workspaceRoot, outputFile)),
@@ -86,7 +98,7 @@ for (const example of examples) {
           );
         }
       } finally {
-        await rm(workspaceRoot, { recursive: true, force: true });
+        await rm(tempRoot, { recursive: true, force: true });
       }
     },
   );

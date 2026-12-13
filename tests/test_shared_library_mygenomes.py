@@ -11,8 +11,7 @@ from typing import Any
 from unittest.mock import patch
 from urllib.parse import urlencode
 
-from tests.server_helpers import _serve
-from tests.test_server_library import _choice, _inventory
+from tests.server_helpers import _choice, _inventory, _serve
 from wgsextract_cli.main import main
 from wgsextract_cli.server.library import _id
 from wgsextract_cli.server.library_mygenomes import canonical_dir, canonical_file

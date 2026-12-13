@@ -307,11 +307,10 @@ class Settings:
         path=True,
     )
     server_mcp_transport: str = setting(
-        "stdio",
-        "How `wgsextract serve --mcp` speaks MCP: stdio, or http (streamable "
-        "HTTP on 127.0.0.1 with a per-launch token; needs the optional 'mcp' "
-        "package)",
-        choices=("stdio", "http"),
+        "http",
+        "How `wgsextract serve --mcp` speaks MCP: http (native streamable HTTP "
+        "on 127.0.0.1 with a per-launch token via wgsextractd)",
+        choices=("http",),
     )
     server_mcp_port: int = setting(
         0,

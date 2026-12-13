@@ -6,8 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from tests.server_helpers import _serve
-from tests.test_server_library import _inventory
+from tests.server_helpers import _inventory, _serve
 from wgsextract_cli.core.mygenomes.catalog import create_entry, load_entry
 from wgsextract_cli.core.mygenomes.library import entries
 from wgsextract_cli.core.mygenomes.plan import add_files, apply_plan, catalog_file

@@ -283,7 +283,8 @@ export async function checkToolInventory(
   diagnostics: boolean,
   signal?: AbortSignal,
   revision?: string,
-  onProgress?: (progress: ToolCheckProgress) => void
+  onProgress?: (progress: ToolCheckProgress) => void,
+  force = false
 ): Promise<Inventory> {
   const response = await fetch("/api/next/tools", {
     method: "POST",
@@ -292,7 +293,7 @@ export async function checkToolInventory(
       ...headers(revision),
       accept: "application/x-ndjson, application/json",
     },
-    body: JSON.stringify({ diagnostics }),
+    body: JSON.stringify(force ? { diagnostics, force: true } : { diagnostics }),
     signal,
   });
   if (!response.ok) {
@@ -355,3 +356,16 @@ export type Tool = {
 export type Inventory =
   | { status: "ok"; cliVersion?: string; tools: Tool[] }
   | { status: "runtime_unavailable" | "check_rejected" | "check_failed" | "check_timed_out" };
+
+let lastToolsCache: { token: string; inventory: Extract<Inventory, { status: "ok" }> } | undefined;
+
+export function cachedToolsInventory(): Extract<Inventory, { status: "ok" }> | undefined {
+  const token = desktopToken();
+  return lastToolsCache?.token === token ? lastToolsCache.inventory : undefined;
+}
+
+export function rememberToolsInventory(inventory: Inventory) {
+  if (inventory.status === "ok") {
+    lastToolsCache = { token: desktopToken(), inventory };
+  }
+}

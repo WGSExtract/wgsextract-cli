@@ -44,6 +44,9 @@ func (s *Server) writeRemoteAccessState(enabled bool, passwordHash string) error
 
 // SyncRemoteListenerFromConfig starts or stops the remote listener to match config.toml.
 func (s *Server) SyncRemoteListenerFromConfig() (RemoteListenerStatus, error) {
+	if s.cfg.CLIOnly || s.remoteListener == nil {
+		return RemoteListenerStatus{Listening: false, URLs: []RemoteAccessURL{}}, nil
+	}
 	s.remoteTransitionMu.Lock()
 	defer s.remoteTransitionMu.Unlock()
 	cfg, err := s.loadRemoteAccessState()
@@ -60,6 +63,9 @@ func (s *Server) SyncRemoteListenerFromConfig() (RemoteListenerStatus, error) {
 
 // RemoteListenerStatus returns the active remote listener's status snapshot.
 func (s *Server) RemoteListenerStatus() RemoteListenerStatus {
+	if s.cfg.CLIOnly || s.remoteListener == nil {
+		return RemoteListenerStatus{Listening: false, URLs: []RemoteAccessURL{}}
+	}
 	cfg, _ := s.loadRemoteAccessState()
 	return s.remoteListener.Status(cfg.AllowedHosts)
 }

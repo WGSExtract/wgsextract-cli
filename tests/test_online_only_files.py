@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import builtins
-import gzip
 import importlib.util
 import io
 import json
@@ -44,7 +43,7 @@ from wgsextract_cli.core.step_identity import file_fingerprint
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.main import main
 from wgsextract_cli.server import library as server_library
-from wgsextract_cli.server import library_catalog, library_vcf_copies
+from wgsextract_cli.server import library_catalog
 from wgsextract_cli.server.library import file_stamp, scan_library
 from wgsextract_cli.server.library_browse import browse, opened_genome
 from wgsextract_cli.server.library_lineage import (
@@ -52,11 +51,7 @@ from wgsextract_cli.server.library_lineage import (
     AlignmentVerificationCache,
     LibraryIdentity,
 )
-from wgsextract_cli.server.library_readiness import add_readiness
-from wgsextract_cli.server.library_sex import LibrarySexScreen, LibrarySexSnapshot
-from wgsextract_cli.server.library_variant_facts import VariantVerdicts
 from wgsextract_cli.server.operations import PathGuard, RequestError
-from wgsextract_cli.server.transport import LibraryFile
 
 _OFFLINE_ATTRS = (
     FILE_ATTRIBUTE_OFFLINE,
@@ -758,94 +753,6 @@ def test_2223_browse_lists_hydrated_cloud_file_with_zero_lstat_reparse_tag(
         assert selected.file_version == by_name["hydrated.bam"]["file_version"]
 
 
-def test_2223_add_readiness_and_sex_screen_skip_online_only(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    bam = tmp_path / "sample.bam"
-    bam.write_bytes(b"bamdata")
-    bai = tmp_path / "sample.bam.bai"
-    bai.write_bytes(b"baidata")
-    _patch_cloud_stats(
-        monkeypatch,
-        {_cloud_stat_key(bam.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
-    )
-    attempts = _forbid_reads(monkeypatch, {bam, bai})
-
-    guard = PathGuard([tmp_path])
-    stamp = file_stamp(bam.lstat())
-    file: LibraryFile = {
-        "id": "a" * 64,
-        "name": bam.name,
-        "kind": "BAM",
-        "size_bytes": 7,
-        "status": "ready",
-    }
-    verdicts = VariantVerdicts(tmp_path / "verdicts.json")
-    assert (
-        add_readiness(file, bam, stamp, guard, guard, variant_verdicts=verdicts) is None
-    )
-    assert file["status"] == "online_only"
-    assert "readiness" not in file
-
-    screen = LibrarySexScreen(tmp_path / "sex-cache")
-    try:
-        file_ready: LibraryFile = {
-            "id": "b" * 64,
-            "name": bam.name,
-            "kind": "BAM",
-            "size_bytes": 7,
-            "status": "ready",
-        }
-        snapshot = LibrarySexSnapshot()
-        screen.add(
-            file_ready,
-            bam,
-            stamp,
-            guard,
-            snapshot=snapshot,
-            scanned_workspace=None,
-        )
-        assert file_ready["status"] == "online_only"
-        assert "sex_pending" not in file_ready
-        assert not screen._pending
-    finally:
-        screen.close()
-    assert attempts == []
-
-
-def test_2223_vcf_same_contents_skips_online_only_without_poisoning_cache(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    source = tmp_path / "calls.vcf"
-    body = b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-    source.write_bytes(body)
-    copy = tmp_path / "calls.vcf.gz"
-    with gzip.open(copy, "wb") as stream:
-        stream.write(body)
-
-    src_stamp = file_stamp(source.lstat())
-    copy_stamp = file_stamp(copy.lstat())
-
-    offline = {
-        _cloud_stat_key(source.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
-    }
-    _patch_cloud_stats(monkeypatch, offline)
-    attempts = _forbid_reads(monkeypatch, {source, copy})
-    library_vcf_copies._compare_local_contents.cache_clear()
-
-    assert (
-        library_vcf_copies._same_contents(source, copy, src_stamp, copy_stamp) is False
-    )
-    assert attempts == []
-
-    # After hydration (same stamp, offline flag cleared), the cache is not poisoned.
-    offline.clear()
-    monkeypatch.undo()
-    assert (
-        library_vcf_copies._same_contents(source, copy, src_stamp, copy_stamp) is True
-    )
-
-
 def test_2223_catalog_dictionary_checksums_skips_online_only_and_recovers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -902,7 +809,7 @@ def test_2223_alignment_verification_cache_skips_online_only(
 def test_2223_preflight_skips_online_only_input_bytes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from wgsextract_cli.server.jobs import JobManager
+    from tests.server_helpers import estimate_adapter
     from wgsextract_cli.server.operations import find
     from wgsextract_cli.server.preflight import inspect_submission
 
@@ -915,29 +822,25 @@ def test_2223_preflight_skips_online_only_input_bytes(
     attempts = _forbid_reads(monkeypatch, {bam})
 
     guard = PathGuard([tmp_path])
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        submission = manager.prepare_submission(
-            find("info"), {"input": str(bam), "outdir": str(tmp_path / "out")}, guard
-        )
-        inspection = inspect_submission("info", submission, guard)
-        assert inspection.checked == {}
-        assert any(
-            d["code"] == "input_online_only"
-            and d["severity"] == "warning"
-            and online_only_message(bam) in d["message"]
-            for d in inspection.diagnostics
-        )
-    finally:
-        manager.shutdown()
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    submission = manager.prepare_submission(
+        find("info"), {"input": str(bam), "outdir": str(tmp_path / "out")}, guard
+    )
+    inspection = inspect_submission("info", submission, guard)
+    assert inspection.checked == {}
+    assert any(
+        d["code"] == "input_online_only"
+        and d["severity"] == "warning"
+        and online_only_message(bam) in d["message"]
+        for d in inspection.diagnostics
+    )
     assert attempts == []
 
 
-def test_2223_coverage_results_and_registry_snapshot_skip_online_only(
+def test_2223_coverage_results_skip_online_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from wgsextract_cli.server.coverage_results import _bands_bytes, current_digest
-    from wgsextract_cli.server.library_registry import LibraryRegistry
 
     person = tmp_path / "Evelyn"
     person.mkdir()
@@ -969,150 +872,7 @@ def test_2223_coverage_results_and_registry_snapshot_skip_online_only(
 
     assert current_digest(bam_id, lambda p, _e: p) is None
     assert _bands_bytes(bands_record, lambda p, _e: p) is None
-
-    guard = PathGuard([tmp_path])
-    coverage_calls: list[set[LibraryIdentity]] = []
-    registry = LibraryRegistry(tmp_path / "state" / "library.json")
-    try:
-        snapshot = registry.snapshot(
-            guard,
-            guard,
-            include_unlisted=True,
-            results=lambda _ids: [],
-            coverage=lambda ids: (coverage_calls.append(set(ids)), {})[1],
-        )
-    finally:
-        registry.close()
-
-    assert len(snapshot["people"]) == 1
-    assert snapshot["people"][0]["files"][0]["name"] == "evelyn.bam"
-    assert snapshot["people"][0]["files"][0]["status"] == "online_only"
-    assert coverage_calls == [set()]
     assert attempts == []
-
-
-def test_2223_registry_preserves_assignments_and_visibility_when_online_only(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from wgsextract_cli.server.library_registry import LibraryRegistry
-
-    scan_root = tmp_path / "library"
-    scan_root.mkdir()
-    browse_root = tmp_path / "extra"
-    browse_root.mkdir()
-    in_scan = scan_root / "inside.bam"
-    in_scan.write_bytes(b"inside-bam-data")
-    out_of_scan = browse_root / "outside.bam"
-    out_of_scan.write_bytes(b"outside-bam-data")
-    hidden_outside = browse_root / "hidden.bam"
-    hidden_outside.write_bytes(b"hidden-bam-data")
-
-    state_dir = tmp_path / "state"
-    state_dir.mkdir()
-    scan_guard = PathGuard([scan_root])
-    browse_guard = PathGuard([scan_root, browse_root])
-    registry = LibraryRegistry(state_dir / "library.json")
-    try:
-        # Register both local files to a named person and unlist a third outside scan.
-        snap = registry.snapshot(
-            scan_guard, browse_guard, include_unlisted=True, results=lambda _ids: []
-        )
-        roots = {
-            entry["name"]: entry["root"]
-            for entry in browse(browse_guard, "", "")["entries"]
-        }
-        inside_entry = browse(browse_guard, roots["library"], "")["entries"][0]
-        inside_fv = inside_entry.get("file_version")
-        assert inside_fv is not None
-        reg1 = registry.register(
-            {
-                "version": snap["version"],
-                "root": inside_entry["root"],
-                "path": inside_entry["path"],
-                "file_version": inside_fv,
-                "name": "Clara",
-            },
-            scan_guard,
-            browse_guard,
-        )
-        v1 = reg1.get("version")
-        assert v1 is not None
-        extra_entries = {
-            e["name"]: e for e in browse(browse_guard, roots["extra"], "")["entries"]
-        }
-        outside_fv = extra_entries["outside.bam"].get("file_version")
-        hidden_fv = extra_entries["hidden.bam"].get("file_version")
-        assert outside_fv is not None and hidden_fv is not None
-        reg2 = registry.register(
-            {
-                "version": v1,
-                "root": extra_entries["outside.bam"]["root"],
-                "path": extra_entries["outside.bam"]["path"],
-                "file_version": outside_fv,
-                "person_id": reg1["person_id"],
-            },
-            scan_guard,
-            browse_guard,
-        )
-        v2 = reg2.get("version")
-        assert v2 is not None
-        reg3 = registry.register(
-            {
-                "version": v2,
-                "root": extra_entries["hidden.bam"]["root"],
-                "path": extra_entries["hidden.bam"]["path"],
-                "file_version": hidden_fv,
-                "person_id": reg1["person_id"],
-            },
-            scan_guard,
-            browse_guard,
-        )
-        v3 = reg3.get("version")
-        assert v3 is not None
-        registry.set_visibility(reg3["file_id"], v3, False, scan_guard, browse_guard)
-
-        # Now evict all three files to online-only placeholders.
-        online = {in_scan, out_of_scan, hidden_outside}
-        _patch_cloud_stats(
-            monkeypatch,
-            {
-                _cloud_stat_key(p.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
-                for p in online
-            },
-        )
-        attempts = _forbid_reads(monkeypatch, online)
-
-        after = registry.snapshot(
-            scan_guard, browse_guard, include_unlisted=True, results=lambda _ids: []
-        )
-        assert len(after["people"]) == 1
-        assert after["people"][0]["name"] == "Clara"
-        clara_files = {f["name"]: f for f in after["people"][0]["files"]}
-        assert set(clara_files) == {"inside.bam", "outside.bam"}
-        assert clara_files["inside.bam"]["status"] == "online_only"
-        assert clara_files["outside.bam"]["status"] == "online_only"
-        unlisted = {f["name"]: f for f in after["unlisted"]}
-        assert set(unlisted) == {"hidden.bam"}
-        assert unlisted["hidden.bam"]["status"] == "online_only"
-
-        # New registration of an online-only file still refuses with 409.
-        with pytest.raises(RequestError) as exc_info:
-            registry.register(
-                {
-                    "version": after["version"],
-                    "root": inside_entry["root"],
-                    "path": inside_entry["path"],
-                    "file_version": inside_fv,
-                    "name": "Other",
-                },
-                scan_guard,
-                browse_guard,
-            )
-        assert exc_info.value.status == 409
-        assert exc_info.value.code == "file_online_only"
-        assert attempts == []
-    finally:
-        registry.close()
 
 
 def _write_minimal_bam(path: Path) -> Path:
@@ -1135,7 +895,7 @@ def _write_minimal_bam(path: Path) -> Path:
 def test_2223_preflight_y_lineage_skips_online_only_vcf_with_local_workspace(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from wgsextract_cli.server.jobs import JobManager
+    from tests.server_helpers import estimate_adapter
     from wgsextract_cli.server.preflight import estimate
 
     sample_dir = tmp_path / "Sample"
@@ -1151,31 +911,28 @@ def test_2223_preflight_y_lineage_skips_online_only_vcf_with_local_workspace(
     attempts = _forbid_reads(monkeypatch, {vcf})
 
     guard = PathGuard([tmp_path])
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        result = estimate(
-            {
-                "op": "lineage/y",
-                "params": {"input": str(vcf), "outdir": str(tmp_path / "out")},
-            },
-            guard,
-            manager,
-        )
-        assert any(
-            d["code"] == "input_online_only"
-            and d["severity"] == "warning"
-            and d.get("path") == str(vcf)
-            for d in result["diagnostics"]
-        )
-    finally:
-        manager.shutdown()
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    result = estimate(
+        {
+            "op": "lineage/y",
+            "params": {"input": str(vcf), "outdir": str(tmp_path / "out")},
+        },
+        guard,
+        manager,
+    )
+    assert any(
+        d["code"] == "input_online_only"
+        and d["severity"] == "warning"
+        and d.get("path") == str(vcf)
+        for d in result["diagnostics"]
+    )
     assert attempts == []
 
 
 def test_2223_preflight_skips_online_only_index_sidecar_for_local_bam(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from wgsextract_cli.server.jobs import JobManager
+    from tests.server_helpers import estimate_adapter
     from wgsextract_cli.server.preflight import estimate
 
     bam = _write_minimal_bam(tmp_path / "local.bam")
@@ -1188,25 +945,22 @@ def test_2223_preflight_skips_online_only_index_sidecar_for_local_bam(
     attempts = _forbid_reads(monkeypatch, {bai})
 
     guard = PathGuard([tmp_path])
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        result = estimate(
-            {
-                "op": "info",
-                "params": {"input": str(bam), "outdir": str(tmp_path / "out")},
-            },
-            guard,
-            manager,
-        )
-        assert any(
-            d["code"] == "input_online_only"
-            and d["severity"] == "warning"
-            and d.get("path") == str(bai)
-            and online_only_message(bai) in d["message"]
-            for d in result["diagnostics"]
-        )
-    finally:
-        manager.shutdown()
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    result = estimate(
+        {
+            "op": "info",
+            "params": {"input": str(bam), "outdir": str(tmp_path / "out")},
+        },
+        guard,
+        manager,
+    )
+    assert any(
+        d["code"] == "input_online_only"
+        and d["severity"] == "warning"
+        and d.get("path") == str(bai)
+        and online_only_message(bai) in d["message"]
+        for d in result["diagnostics"]
+    )
     assert attempts == []
 
 

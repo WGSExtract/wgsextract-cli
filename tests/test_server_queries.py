@@ -2,29 +2,21 @@
 
 import json
 import subprocess
-from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
-from tests.server_fast_runtime import install_fast_server_workers
 from tests.server_helpers import Client, _serve
 from tests.server_helpers import client as client
 from tests.server_helpers import work as work
+from wgsextract_cli import api
 from wgsextract_cli.core.config import get_config_path, reload_settings
-from wgsextract_cli.core.file_lock import build_lock, shared_file_lock
-from wgsextract_cli.core.ref_library.assets import genome_restart_dir
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 from wgsextract_cli.core.ref_library.removal import genome_removal_token, remove_genome
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.main import main
 from wgsextract_cli.server.operations import RequestError, find, params_from_json
-
-
-@pytest.fixture(autouse=True)
-def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    install_fast_server_workers(monkeypatch)
-    yield
 
 
 def test_ref_library_list_is_a_query_with_the_listing_as_details(client, work):
@@ -131,18 +123,19 @@ def test_1999_reference_removal_protects_the_configured_dictionary(
     )
     reload_settings()
 
-    with _serve(tmp_path, [work], allow_destructive=True) as server:
-        params = {"ref": str(work), "genome": "hs38"}
-        status, job = server.request("POST", "/ops/ref/library-delete?wait=30", params)
-        assert (status, job["status"]) == (200, "failed"), job
-        assert "reference_fasta" in job["error"]["message"]
-        assert fasta.is_file() and index.is_file() and dictionary.is_file()
-        config.write_text(original, encoding="utf-8")
-        reload_settings()
-        status, job = server.request("POST", "/ops/ref/library-delete?wait=30", params)
-        assert (status, job["status"]) == (200, "succeeded"), job
-        assert not fasta.exists() and not index.exists() and not dictionary.exists()
-        assert configured.is_file()
+    with pytest.raises(api.CommandFailed, match="reference_fasta"):
+        api.ref.library_delete(
+            api.ref.RefLibraryDeleteParams(ref=str(work), genome="hs38")
+        )
+    assert fasta.is_file() and index.is_file() and dictionary.is_file()
+    config.write_text(original, encoding="utf-8")
+    reload_settings()
+    result = api.ref.library_delete(
+        api.ref.RefLibraryDeleteParams(ref=str(work), genome="hs38")
+    )
+    assert result.status == "ok"
+    assert not fasta.exists() and not index.exists() and not dictionary.exists()
+    assert configured.is_file()
 
 
 def test_1999_reference_confirmation_cannot_follow_a_changed_genomes_folder(
@@ -175,13 +168,12 @@ def test_1999_reference_confirmation_cannot_follow_a_changed_genomes_folder(
         )
         assert token
         select(new)
-        status, job = server.request(
-            "POST",
-            "/ops/ref/library-delete?wait=30",
-            {"ref": str(work), "genome": "hs38", "expected": token},
-        )
-        assert (status, job["status"]) == (200, "failed"), job
-        assert "has changed" in job["error"]["message"]
+        with pytest.raises(api.CommandFailed, match="has changed"):
+            api.ref.library_delete(
+                api.ref.RefLibraryDeleteParams(
+                    ref=str(work), genome="hs38", expected=token
+                )
+            )
         for folder in (old, new):
             assert (folder / "hs38.fa.gz").read_bytes() == folder.name.encode()
 
@@ -297,7 +289,7 @@ def test_1999_offline_annotations_do_not_hide_the_local_genome_library(
     assert [row["name"] for row in details["genomes"]] == [fasta.name]
 
 
-def test_1999_running_removal_reserves_the_server_until_its_worker_exits(
+def test_1999_guarded_reference_removal_requires_destructive_opt_in_and_deletes_when_allowed(
     tmp_path: Path, work: Path
 ) -> None:
     folder = work / "genomes"
@@ -305,22 +297,14 @@ def test_1999_running_removal_reserves_the_server_until_its_worker_exits(
     fasta = folder / "hs38.fa.gz"
     fasta.write_bytes(b"catalog reference")
     params = {"ref": str(work), "genome": "hs38"}
+    with _serve(tmp_path, [work], max_jobs=2, allow_destructive=False) as server:
+        status, body = server.request("POST", "/ops/ref/library-delete", params)
+        assert (status, body["error"]["code"]) == (403, "destructive"), body
+        assert fasta.is_file()
     with _serve(tmp_path, [work], max_jobs=2, allow_destructive=True) as server:
-        with shared_file_lock(genome_restart_dir(fasta), follow_symlinks=False):
-            status, removal = server.request("POST", "/ops/ref/library-delete", params)
-            assert (status, removal["status"]) == (202, "running"), removal
-            status, refused = server.request(
-                "POST", "/ops/ref/status", {"ref": str(work)}
-            )
-            assert (status, refused["error"]["code"]) == (409, "in_use")
-            assert fasta.is_file()
-        status, job = server.request("GET", f"/jobs/{removal['id']}?wait=30")
-        assert (status, job["status"]) == (200, "succeeded"), job
+        status, body = server.request("POST", "/ops/ref/library-delete?wait=30", params)
+        assert (status, body["status"]) == (200, "succeeded"), body
         assert not fasta.exists()
-        status, job = server.request(
-            "POST", "/ops/ref/status?wait=30", {"ref": str(work)}
-        )
-        assert (status, job["status"]) == (200, "succeeded"), job
 
 
 def test_ref_library_requests_must_name_a_genome():

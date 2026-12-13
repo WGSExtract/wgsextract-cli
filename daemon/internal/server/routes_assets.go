@@ -16,9 +16,26 @@ import (
 const (
 	apiTokenMetaPlaceholder = `<meta name="gfc-api-token" content="">`
 	maxIndexHTMLBytes       = 2 << 20 // 2 MiB
+
+	// viewerContentSecurityPolicy matches gui/app/web/src/server/routes/assets.ts:
+	// CRAM's bundled decoder uses WASM; network access stays same-origin only.
+	viewerContentSecurityPolicy = "default-src 'none'; " +
+		"script-src 'self' 'wasm-unsafe-eval'; " +
+		"style-src 'self' 'unsafe-inline'; " +
+		"img-src 'self' data: blob:; " +
+		"font-src 'self'; " +
+		"frame-src 'self'; " +
+		"connect-src 'self'; " +
+		"base-uri 'none'; " +
+		"form-action 'none'; " +
+		"frame-ancestors 'self'; " +
+		"object-src 'none'"
 )
 
-var nextAssetFileRe = regexp.MustCompile(`^/next/assets/([A-Za-z0-9._-]+\.(?:js|css|svg))$`)
+var (
+	nextAssetFileRe = regexp.MustCompile(`^/next/assets/([A-Za-z0-9._-]+\.(?:js|css|svg))$`)
+	distModuleRe    = regexp.MustCompile(`^/(client|shared)/([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*\.js)$`)
+)
 
 func (s *Server) indexToken() string {
 	if s.cfg.APITokenInjectedByLauncher {
@@ -266,9 +283,107 @@ func (s *Server) handleAssets(w http.ResponseWriter, r *http.Request, info reque
 			writeNotFound(w)
 		}
 		return true
+	case "/viewer":
+		return s.serveViewerIndex(w, s.indexToken(), headOnly)
+	case "/viewer/context":
+		return s.serveViewerIndex(w, "", headOnly)
+	case "/viewer.css":
+		return s.serveViewerCSS(w, r)
+	}
+
+	if strings.HasPrefix(pathname, "/vendor/igv/") || strings.HasPrefix(pathname, "/vendor/bootstrap-icons/") {
+		if s.classicWebRoot == nil {
+			return false
+		}
+		rel := strings.TrimPrefix(pathname, "/")
+		if err := s.classicWebRoot.ServeFileWithHeaders(w, r, rel, staticContentType(rel), "no-cache"); err != nil {
+			if errors.Is(err, os.ErrNotExist) || errors.Is(err, confined.ErrOutsideRoot) {
+				writeNotFound(w)
+				return true
+			}
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not read asset."}, false)
+		}
+		return true
+	}
+
+	if rel, ok := resolveDistModuleRelPath(pathname); ok {
+		if s.classicDist == nil {
+			return false
+		}
+		if err := s.classicDist.ServeFileWithHeaders(w, r, rel, "text/javascript; charset=utf-8", "no-cache"); err != nil {
+			if errors.Is(err, os.ErrNotExist) || errors.Is(err, confined.ErrOutsideRoot) {
+				writeNotFound(w)
+				return true
+			}
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not read asset."}, false)
+		}
+		return true
 	}
 
 	return false
+}
+
+func (s *Server) serveViewerIndex(w http.ResponseWriter, apiToken string, headOnly bool) bool {
+	var reader *confined.Reader
+	var relPath string
+	if s.classicDist != nil {
+		if f, err := s.classicDist.Open("web/viewer.html"); err == nil {
+			info, serr := f.Stat()
+			_ = f.Close()
+			if serr == nil && !info.IsDir() {
+				reader = s.classicDist
+				relPath = "web/viewer.html"
+			}
+		}
+	}
+	if reader == nil && s.classicWebRoot != nil {
+		if f, err := s.classicWebRoot.Open("viewer.html"); err == nil {
+			info, serr := f.Stat()
+			_ = f.Close()
+			if serr == nil && !info.IsDir() {
+				reader = s.classicWebRoot
+				relPath = "viewer.html"
+			}
+		}
+	}
+	if reader == nil {
+		return false
+	}
+	w.Header().Set("Content-Security-Policy", viewerContentSecurityPolicy)
+	s.serveConfinedIndex(w, reader, relPath, apiToken, headOnly, false)
+	return true
+}
+
+func (s *Server) serveViewerCSS(w http.ResponseWriter, r *http.Request) bool {
+	if s.classicDist != nil {
+		if err := s.classicDist.ServeFileWithHeaders(w, r, "web/viewer.css", "text/css; charset=utf-8", "no-cache"); err == nil {
+			return true
+		}
+	}
+	if s.classicWebRoot != nil {
+		if err := s.classicWebRoot.ServeFileWithHeaders(w, r, "viewer.css", "text/css; charset=utf-8", "no-cache"); err == nil {
+			return true
+		}
+		writeNotFound(w)
+		return true
+	}
+	return false
+}
+
+func resolveDistModuleRelPath(pathname string) (string, bool) {
+	m := distModuleRe.FindStringSubmatch(pathname)
+	if m == nil {
+		return "", false
+	}
+	for _, seg := range strings.Split(m[2], "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return "", false
+		}
+	}
+	if m[1] == "client" {
+		return "web/src/client/" + m[2], true
+	}
+	return "shared/" + m[2], true
 }
 
 func isClassicDesktopRoute(pathname string) bool {
@@ -276,6 +391,10 @@ func isClassicDesktopRoute(pathname string) bool {
 	case "/classic/", "/index.html", "/styles.css", "/client/app.js", "/viewer", "/viewer/context", "/viewer.css":
 		return true
 	default:
-		return strings.HasPrefix(pathname, "/vendor/igv/") || strings.HasPrefix(pathname, "/vendor/bootstrap-icons/")
+		if strings.HasPrefix(pathname, "/vendor/igv/") || strings.HasPrefix(pathname, "/vendor/bootstrap-icons/") {
+			return true
+		}
+		_, ok := resolveDistModuleRelPath(pathname)
+		return ok
 	}
 }

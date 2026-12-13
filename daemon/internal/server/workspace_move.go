@@ -333,7 +333,7 @@ func (s *Server) defaultMoveWorkspace(
 	// Persist the relocated workspace path in app settings.
 	bundleKey := bundleRoot
 	if manifest != nil && manifest.ID != "" {
-		bundleKey = manifest.ID
+		bundleKey = runner.SafePathComponent(manifest.ID)
 	}
 	_ = s.updateAppSettingsMap(func(m map[string]any) {
 		wsMap, _ := m["usersWorkspaces"].(map[string]any)

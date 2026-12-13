@@ -82,7 +82,7 @@ jobs:
             "$SHELL" -ic 'uv run --locked python scripts/smoke-dev.py --node "$1"' _ "$hosted_node"
           fi
           # Compile the real desktop shell on CI, not on the busy developer host.
-          "$SHELL" -ic 'npm --prefix app run tauri:prepare-node && node app/scripts/run-tauri.mjs build --debug --no-bundle'
+          "$SHELL" -ic 'npm --prefix app run tauri:prepare-daemon && node app/scripts/run-tauri.mjs build --debug --no-bundle'
       - name: Bootstrap with system-only PATH (Windows PowerShell 5.1)
         if: runner.os == 'Windows'
         shell: powershell

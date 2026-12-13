@@ -60,9 +60,21 @@ func normCaseID(id string) string {
 type HistoryPolicy struct {
 	MinJobs  int
 	MaxBytes int64
+	// Explicit preserves caller-supplied zero values (e.g. MinJobs=0 or MaxBytes=0)
+	// instead of substituting package defaults.
+	Explicit bool
 }
 
 func normalizeHistoryPolicy(p HistoryPolicy) HistoryPolicy {
+	if p.Explicit {
+		if p.MinJobs < 0 {
+			p.MinJobs = 0
+		}
+		if p.MaxBytes < 0 {
+			p.MaxBytes = 0
+		}
+		return p
+	}
 	if p.MinJobs < 0 {
 		p.MinJobs = 0
 	}
@@ -125,7 +137,7 @@ func newHistoryStore(directory string, policy HistoryPolicy, allowed []string, m
 	if maxLogBytes <= 0 {
 		maxLogBytes = DefaultMaxLogBytes
 	}
-	if policy.MinJobs == 0 && policy.MaxBytes == 0 {
+	if !policy.Explicit && policy.MinJobs == 0 && policy.MaxBytes == 0 {
 		policy = HistoryPolicy{
 			MinJobs:  DefaultHistoryMinJobs,
 			MaxBytes: DefaultHistoryMaxBytes,

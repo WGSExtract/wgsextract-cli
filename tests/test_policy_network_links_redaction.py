@@ -7,7 +7,7 @@ from wgsextract_cli.core import docs_links, lineage_links, network_policy
 from wgsextract_cli.core.issue_report import redaction
 from wgsextract_cli.core.settings_schema import Settings
 from wgsextract_cli.policy import load_default_policy
-from wgsextract_cli.server.http_api import openapi_document
+from wgsextract_cli.server.openapi import openapi_document
 
 
 def test_network_policy_uses_central_policy_modes_and_rank() -> None:

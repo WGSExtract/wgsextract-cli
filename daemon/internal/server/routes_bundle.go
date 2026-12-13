@@ -18,6 +18,7 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
 
@@ -512,6 +513,16 @@ func (s *Server) readNetworkSettingsState() networkSettingsState {
 	return networkSettingsFromMap(m, s.detectNetworkCost())
 }
 
+func (s *Server) policyNetworkSettings() policy.NetworkSettings {
+	st := s.readNetworkSettingsState()
+	return policy.NetworkSettings{
+		Consent:           policy.DesktopConsentState(st.Consent),
+		AllowUpdateChecks: st.AllowUpdateChecks,
+		Mode:              policy.NetworkPreference(st.Mode),
+		DetectedCost:      policy.NetworkCost(st.DetectedCost),
+	}
+}
+
 func (s *Server) readNetworkSettingsPayload() map[string]any {
 	st := s.readNetworkSettingsState()
 	return map[string]any{
@@ -869,12 +880,31 @@ func defaultBundleState() map[string]any {
 		"jobHistory":              []any{},
 		"dismissedJobIDs":         []any{},
 		"iconSet":                 "platform",
-		"colorTheme":              "system",
-		"useNamesInLinks":         true,
-		"healthTasksAcknowledged": false,
-		"webUIFont":               "system",
-		"uiMode":                  "basic",
+		"colorTheme":                "system",
+		"useNamesInLinks":           true,
+		"healthTasksAcknowledged":   false,
+		"healthTasksConsentVersion": 0,
+		"webUIFont":                 "system",
+		"uiMode":                    "basic",
 	}
+}
+
+func parseHealthGateConsentVersion(raw any) int {
+	if v, ok := jsonInt64Value(raw); ok && v > 0 {
+		return int(v)
+	}
+	return 0
+}
+
+func normalizeBundleStateHealthGate(state map[string]any) {
+	ver := parseHealthGateConsentVersion(state["healthTasksConsentVersion"])
+	if ver == 0 {
+		if ack, ok := state["healthTasksAcknowledged"].(bool); ok && ack {
+			ver = 1
+		}
+	}
+	state["healthTasksConsentVersion"] = ver
+	state["healthTasksAcknowledged"] = policy.Default().HealthGateAcknowledged(ver)
 }
 
 func (s *Server) recordBundleStateWarning(bundleRoot, warning string) {
@@ -933,6 +963,7 @@ func (s *Server) readBundleStateConfined(ctx context.Context, bundleRoot string)
 	for k, v := range obj {
 		base[k] = v
 	}
+	normalizeBundleStateHealthGate(base)
 	return base, bundleStateOK, nil
 }
 
@@ -1100,9 +1131,34 @@ func applyBundleStatePatch(current, patch map[string]any) {
 				}
 				current["dismissedJobIDs"] = dismissed
 			}
+		case "healthTasksAcknowledged", "healthTasksConsentVersion":
+			// Handled monotonically below after the loop so a lower version or false
+			// can never withdraw or downgrade a recorded consent_version.
 		default:
 			current[k] = v
 		}
+	}
+	if _, hasVer := patch["healthTasksConsentVersion"]; hasVer || patch["healthTasksAcknowledged"] != nil {
+		curVer := parseHealthGateConsentVersion(current["healthTasksConsentVersion"])
+		if curVer == 0 {
+			if ack, ok := current["healthTasksAcknowledged"].(bool); ok && ack {
+				curVer = 1
+			}
+		}
+		explicitVer := parseHealthGateConsentVersion(patch["healthTasksConsentVersion"])
+		legacyVer := 0
+		if ack, ok := patch["healthTasksAcknowledged"].(bool); ok && ack {
+			legacyVer = policy.Default().HealthGateConsentVersion()
+		}
+		nextVer := curVer
+		if explicitVer > nextVer {
+			nextVer = explicitVer
+		}
+		if legacyVer > nextVer {
+			nextVer = legacyVer
+		}
+		current["healthTasksConsentVersion"] = nextVer
+		current["healthTasksAcknowledged"] = policy.Default().HealthGateAcknowledged(nextVer)
 	}
 }
 

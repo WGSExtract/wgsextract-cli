@@ -267,6 +267,9 @@ main:focus {
 .page[data-width="narrow"] {
   --page-width: var(--page-narrow);
 }
+.page[data-width="inventory"] {
+  --page-width: var(--page-inventory);
+}
 .page[data-width="wide"] {
   --page-width: 100%;
   padding-block-start: 14px;

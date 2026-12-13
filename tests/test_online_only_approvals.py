@@ -21,7 +21,7 @@ from tests.consent_disclosure import record_consent_access
 from tests.consent_worker import read_worker_access, recorded_worker
 from tests.fake_tool_launchers import python_tool
 from tests.htslib_helpers import bgzip_index, needs_tools, sam_to_bam, write_fasta
-from tests.server_helpers import _serve
+from tests.server_helpers import _serve, estimate_adapter
 from tests.test_online_only_files import (
     _CLOUD_REPARSE_TAG,
     _cloud_stat_key,
@@ -94,7 +94,6 @@ from wgsextract_cli.core.utils import UsageError, run_command
 from wgsextract_cli.server import worker as server_worker
 from wgsextract_cli.server.job_record import Job, save_record
 from wgsextract_cli.server.job_rerun_plan import describe_rerun
-from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.operations import PathGuard, RequestError, find
 from wgsextract_cli.server.preflight import estimate
 from wgsextract_cli.server.reference_probe import y_mt_reference
@@ -179,29 +178,28 @@ def run_approved_job(
     result."""
     with record_consent_access() as admission_access:
         guard = PathGuard([tmp_path])
-        manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-        try:
-            op = find(op_name)
-            submission = manager.prepare_submission(op, params, guard)
-            monkeypatch.setattr(manager, "_pump", lambda: None)
-            snapshot = manager.submit_prepared(
-                op,
-                submission,
-                approved_online_only=submission.require_admissible(
-                    allow_online_only=True,
-                    online_only_digest=submission.online_only_digest,
-                ),
-            )
-            request = manager._jobs[snapshot.id].worker_request(
-                "lease",
-                tmp_path / "config.toml",
-                False,
-                [str(tmp_path)],
-                None,
-                working_copy_overrides={},
-            )
-        finally:
-            manager.shutdown()
+        manager = estimate_adapter(config_path=tmp_path / "config.toml")
+        op = find(op_name)
+        submission = manager.prepare_submission(op, params, guard)
+        approved = submission.require_admissible(
+            allow_online_only=True,
+            online_only_digest=submission.online_only_digest,
+        )
+        job = Job(
+            id="approved-job",
+            op=op.name,
+            kind=op.kind,
+            params=submission.values,
+            approved_online_only=tuple(sorted(approved)),
+        )
+        request = job.worker_request(
+            "lease",
+            tmp_path / "config.toml",
+            False,
+            [str(tmp_path)],
+            None,
+            working_copy_overrides={},
+        )
     admission_access.assert_disclosed(paths=submission.online_only)
     observed: list[object] = []
 
@@ -444,7 +442,7 @@ def test_2516_offline_pgs_rerun_discloses_only_possible_calibration_inputs(
         },
     )
     save_record(records, job.record())
-    with _serve(tmp_path, [tmp_path]) as client:
+    with _serve(tmp_path, [tmp_path], in_process=True) as client:
         route = f"/jobs/{job.id}/rerun"
         with monkeypatch.context() as patch:
             _offline(patch, reference)
@@ -739,14 +737,11 @@ def test_2351_y_mt_extract_t2t_discloses_the_online_only_t2t_reference(
         "outdir": str(tmp_path / "out"),
     }
     guard = PathGuard([tmp_path])
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        submission = manager.prepare_submission(find("reads/extract"), params, guard)
-        rows = estimate({"op": "reads/extract", "params": params}, guard, manager)[
-            "diagnostics"
-        ]
-    finally:
-        manager.shutdown()
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    submission = manager.prepare_submission(find("reads/extract"), params, guard)
+    rows = estimate({"op": "reads/extract", "params": params}, guard, manager)[
+        "diagnostics"
+    ]
 
     assert set(submission.online_only_fields) == {("ref", t2t), ("ref", bwt)}
     warned = {row["path"] for row in rows if row["code"] == "input_online_only"}
@@ -967,13 +962,10 @@ def test_2351_online_only_bam_discloses_every_online_only_library_fasta(
     _offline(monkeypatch, bam, fasta)
     attempts = _forbid_reads(monkeypatch, {bam, fasta})
     params = {"input": str(bam), "outdir": str(tmp_path / "out")}
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        submission = manager.prepare_submission(
-            find("bam/to-cram"), params, PathGuard([tmp_path])
-        )
-    finally:
-        manager.shutdown()
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    submission = manager.prepare_submission(
+        find("bam/to-cram"), params, PathGuard([tmp_path])
+    )
 
     assert submission.online_only == (bam, fasta)
     with pytest.raises(RequestError) as refused:
@@ -997,13 +989,10 @@ def test_2351_alignment_discloses_and_refuses_an_online_only_dense_suffix_array(
     reads.write_text("@r1\nACGT\n+\nIIII\n", encoding="utf-8")
     _offline(monkeypatch, dense)
     params = {"r1": str(reads), "ref": str(fasta), "outdir": str(tmp_path / "out")}
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        submission = manager.prepare_submission(
-            find("reads/align"), params, PathGuard([tmp_path])
-        )
-    finally:
-        manager.shutdown()
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    submission = manager.prepare_submission(
+        find("reads/align"), params, PathGuard([tmp_path])
+    )
 
     assert submission.online_only == (dense,)
     with (
@@ -1026,13 +1015,10 @@ def test_2351_alignment_ignores_an_online_only_partial_download(
     reads.write_text("@r1\nACGT\n+\nIIII\n", encoding="utf-8")
     _offline(monkeypatch, *partials)
     params = {"r1": str(reads), "ref": str(fasta), "outdir": str(tmp_path / "out")}
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        submission = manager.prepare_submission(
-            find("reads/align"), params, PathGuard([tmp_path])
-        )
-    finally:
-        manager.shutdown()
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    submission = manager.prepare_submission(
+        find("reads/align"), params, PathGuard([tmp_path])
+    )
 
     assert submission.online_only == ()
     with execution_context.bound(server_job=True):
@@ -1104,13 +1090,10 @@ def test_2351_vep_run_discloses_the_library_fasta_it_passes_for_a_vcf(
     _use_library(tmp_path, monkeypatch, tmp_path / "reflib")
     _offline(monkeypatch, fasta)
     params = {"input": str(vcf), "outdir": str(tmp_path / "out")}
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        submission = manager.prepare_submission(
-            find("annotate/vep"), params, PathGuard([tmp_path])
-        )
-    finally:
-        manager.shutdown()
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    submission = manager.prepare_submission(
+        find("annotate/vep"), params, PathGuard([tmp_path])
+    )
 
     assert submission.online_only == (fasta,)
 
@@ -1279,16 +1262,13 @@ def test_2630_lineage_y_private_discloses_and_guards_online_only_ybrowse(
         "outdir": str(outdir),
         "force": True,
     }
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        with record_consent_access() as estimate_access:
-            est = estimate(
-                {"op": "lineage/y-private", "params": params},
-                PathGuard([tmp_path]),
-                manager,
-            )
-    finally:
-        manager.shutdown()
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    with record_consent_access() as estimate_access:
+        est = estimate(
+            {"op": "lineage/y-private", "params": params},
+            PathGuard([tmp_path]),
+            manager,
+        )
     estimate_access.assert_disclosed()
     disclosed_est = {
         Path(item["path"]).resolve()
@@ -1533,21 +1513,18 @@ def test_2630_call_y_ybrowse_grch37_discloses_hg19_and_hg38_pointer(
     _use_library(tmp_path, monkeypatch, reflib)
     _offline(monkeypatch, *expected, hg38_manifest)
 
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        with record_consent_access() as admission_access:
-            submission = manager.prepare_submission(
-                find("call/y"),
-                {
-                    "input": str(bam),
-                    "ref": str(fasta),
-                    "outdir": str(tmp_path / "out"),
-                    "ybrowse": True,
-                },
-                PathGuard([tmp_path]),
-            )
-    finally:
-        manager.shutdown()
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    with record_consent_access() as admission_access:
+        submission = manager.prepare_submission(
+            find("call/y"),
+            {
+                "input": str(bam),
+                "ref": str(fasta),
+                "outdir": str(tmp_path / "out"),
+                "ybrowse": True,
+            },
+            PathGuard([tmp_path]),
+        )
     admission_access.assert_disclosed()
     assert {path.resolve() for path in submission.online_only} == {
         path.resolve() for path in expected
@@ -1649,14 +1626,9 @@ def test_2631_health_acmg_discloses_and_guards_online_only_manifest_and_data(
     guard = PathGuard([tmp_path])
 
     # 1. /v1/estimate discloses all online-only ACMG files without opening any.
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        with record_consent_access() as est_access:
-            report = estimate(
-                {"op": "health/acmg", "params": raw_params}, guard, manager
-            )
-    finally:
-        manager.shutdown()
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    with record_consent_access() as est_access:
+        report = estimate({"op": "health/acmg", "params": raw_params}, guard, manager)
     est_access.assert_disclosed()
     disclosed_est = {
         Path(item["path"]).resolve()
@@ -1716,7 +1688,7 @@ def test_2631_health_acmg_discloses_and_guards_online_only_manifest_and_data(
     # 4. HTTP /ops/health/acmg refuses with 409 without approval and reads nothing.
     with (
         scoped_config(tmp_path / "config.toml"),
-        _serve(tmp_path, [tmp_path], network="off") as client,
+        _serve(tmp_path, [tmp_path], network="off", in_process=True) as client,
         monkeypatch.context() as patch,
     ):
         attempts = _forbid_reads(patch, set(clouds))
@@ -1862,22 +1834,19 @@ def test_2631_ancestry_relate_discloses_and_guards_online_only_somalier_manifest
     guard = PathGuard([tmp_path])
 
     # 1. /v1/estimate discloses .installed.json and companion online-only resources.
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        with record_consent_access() as est_access:
-            report = estimate(
-                {"op": "ancestry/relate", "params": raw_params}, guard, manager
-            )
-            no_ancestry_report = estimate(
-                {
-                    "op": "ancestry/relate",
-                    "params": {**raw_params, "ancestry": False},
-                },
-                guard,
-                manager,
-            )
-    finally:
-        manager.shutdown()
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    with record_consent_access() as est_access:
+        report = estimate(
+            {"op": "ancestry/relate", "params": raw_params}, guard, manager
+        )
+        no_ancestry_report = estimate(
+            {
+                "op": "ancestry/relate",
+                "params": {**raw_params, "ancestry": False},
+            },
+            guard,
+            manager,
+        )
     est_access.assert_disclosed()
     disclosed_est = {
         Path(item["path"]).resolve()
@@ -1938,7 +1907,7 @@ def test_2631_ancestry_relate_discloses_and_guards_online_only_somalier_manifest
     # 4. HTTP /ops/ancestry/relate refuses with 409 without approval and reads nothing.
     with (
         scoped_config(tmp_path / "config.toml"),
-        _serve(tmp_path, [tmp_path], network="off") as client,
+        _serve(tmp_path, [tmp_path], network="off", in_process=True) as client,
         monkeypatch.context() as patch,
     ):
         attempts = _forbid_reads(patch, set(clouds))
@@ -2143,7 +2112,7 @@ def test_2629_gene_operation_discloses_gene_maps_when_input_is_online_only(
 
     with (
         scoped_config(tmp_path / "config.toml"),
-        _serve(tmp_path, [tmp_path], network="off") as client,
+        _serve(tmp_path, [tmp_path], network="off", in_process=True) as client,
         record_consent_access() as admission_access,
     ):
         status, refusal = client.request(
@@ -2307,7 +2276,7 @@ def test_2629_info_gene_discloses_transcripts_when_input_is_online_only(
 
     with (
         scoped_config(tmp_path / "config.toml"),
-        _serve(tmp_path, [tmp_path], network="off") as client,
+        _serve(tmp_path, [tmp_path], network="off", in_process=True) as client,
         record_consent_access() as admission_access,
     ):
         status, refusal = client.request(

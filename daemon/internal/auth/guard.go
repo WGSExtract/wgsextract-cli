@@ -60,7 +60,7 @@ var (
 	loopbackHostnames = []string{"127.0.0.1", "localhost", "[::1]"}
 
 	apiTokenFormatPattern    = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
-	personPhotoUploadPattern = regexp.MustCompile(`^/v1/library/people/(?:[a-f0-9]{32}|[a-f0-9]{64})/photo$`)
+	personPhotoUploadPattern = regexp.MustCompile(`^/(?:v1/library|api/next)/people/(?:[a-f0-9]{32}|[a-f0-9]{64})/photo$`)
 	forwardedProtoHTTPSRe    = regexp.MustCompile(`(?i)(?:^|[;,\s])proto="?https"?(?:$|[;,\s])`)
 	explicitPortV6Re         = regexp.MustCompile(`\]:\d+$`)
 	explicitPortV4Re         = regexp.MustCompile(`:\d+$`)
@@ -411,7 +411,7 @@ func GuardRequest(r *http.Request, pathname string, opts GuardOptions) *HTTPErro
 		return &HTTPError{Status: http.StatusUnauthorized, Message: "Missing or invalid API token.", Code: "unauthorized"}
 	}
 
-	if r.Method == http.MethodPost {
+	if r.Method == http.MethodPost || (r.Method == http.MethodPut && personPhotoUploadPattern.MatchString(pathname)) {
 		mt := mediaType(r.Header.Get("Content-Type"))
 		if personPhotoUploadPattern.MatchString(pathname) {
 			if _, ok := allowedPhotoMediaTypes[mt]; mt == "" || (mt != "application/octet-stream" && !ok) {

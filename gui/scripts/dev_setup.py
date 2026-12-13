@@ -500,7 +500,7 @@ def smoke(command: list[str] | None = None) -> None:
             command
             or [
                 shutil.which("node") or "node",
-                "app/dist/web/src/server/main.js",
+                "app/scripts/run-daemon.mjs",
                 "--bundle",
                 "examples/GitHelper",
                 "--port",

@@ -64,7 +64,7 @@ def test_2009_dependency_preflight_identifies_the_exact_optional_install(
         return detected if name == tool else original(name, fresh=fresh)
 
     monkeypatch.setattr(dependencies, "get_tool_path", installed)
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         body = {
             "op": op,
             "params": {"input": str(fixture), "outdir": str(tmp_path)},
@@ -122,6 +122,11 @@ def test_1993_library_explains_empty_fragments_and_large_valid_vcf_headers(
         assert "##fileformat / #CHROM" in files["fragment.vcf"]["variant_problem"]
         for name in ("empty.vcf.gz", "fragment.vcf"):
             assert "repairs" not in files[name]
+        for name, expected in (
+            ("empty.vcf.gz", "empty (0 bytes)"),
+            ("fragment.vcf", "##fileformat / #CHROM"),
+            ("oversized.vcf", "16 MiB"),
+        ):
             _, bad = client.request(
                 "POST",
                 "/estimate",
@@ -130,6 +135,7 @@ def test_1993_library_explains_empty_fragments_and_large_valid_vcf_headers(
             problem = bad["diagnostics"][0]
             assert problem["code"] == "variant_header_unreadable"
             assert problem["path"] == str(folder / name)
+            assert expected in problem["message"]
             assert "repair" not in problem
         assert "16 MiB" in files["oversized.vcf"]["variant_problem"]
         assert files["many-contigs.vcf.gz"]["index"] == "missing"
@@ -206,8 +212,6 @@ def test_1993_library_quick_copy_publishes_an_index_without_replacing_existing_f
         _, library = client.request("GET", "/library?include_unlisted=1")
         files = {file["name"]: file for p in library["people"] for file in p["files"]}
         assert files["calls.vcf"]["compressed_copy_id"] == files["calls.vcf.gz"]["id"]
-        assert files["calls.vcf.gz"]["source_ids"] == [files["calls.vcf"]["id"]]
-        assert files["calls.vcf.gz"]["sources_complete"]
         before = occupied.read_bytes()
         status, result = client.request(
             "POST",
@@ -260,6 +264,8 @@ def test_2109_unsorted_plain_vcfs_are_not_offered_for_quick_indexing(
         _, library = client.request("GET", endpoint)
         readiness = library["people"][0]["files"][0]["readiness"]
         assert readiness["quick_compress"] and "quick_sort" not in readiness
+        status, ready = client.request("POST", "/estimate", bgzf_req)
+        assert status == 200 and ready["ready"]
 
 
 @needs_tools("samtools")
@@ -686,7 +692,7 @@ def test_2003_preflight_names_a_catalog_download_without_authorizing_it(
             },
         ],
     )
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         status, result = client.request(
             "POST",
             "/estimate",

@@ -7,7 +7,6 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import test from "node:test";
 import { bundleArgument, openWhenReady, supervise, uiArgument, waitForLine, watchBundle } from "../scripts/dev.mjs";
-const { formatServerUrl } = await import("../dist/web/src/server/http.js");
 
 test("#1993: preview flag forwards only the remaining development options", () => {
   assert.deepEqual(uiArgument(["--open", "--ui", "next", "--port", "8791"]), { ui: "next", args: ["--open", "--port", "8791"] });
@@ -47,17 +46,16 @@ test("browser dev mode waits for readiness and keeps logs flowing after server r
 });
 
 test("browser dev mode opens bracketed IPv6 and loopback URLs for wildcard bind hosts", { timeout: 5000 }, async () => {
-  assert.equal(formatServerUrl("127.0.0.1", 8787), "http://127.0.0.1:8787/");
-  assert.equal(formatServerUrl("::1", 8787), "http://[::1]:8787/");
-  for (const [host, expected] of [
-    ["::1", "http://[::1]:8787/"],
-    ["0.0.0.0", "http://127.0.0.1:8787/"],
-    ["::", "http://[::1]:8787/"],
+  for (const [advertised, expected] of [
+    ["http://127.0.0.1:8787/", "http://127.0.0.1:8787/"],
+    ["http://[::1]:8787/", "http://[::1]:8787/"],
+    ["http://0.0.0.0:8787/", "http://127.0.0.1:8787/"],
+    ["http://[::]:8787/", "http://[::1]:8787/"],
   ]) {
     const output = new PassThrough();
     const opened = [];
     const ready = openWhenReady(output, async (url) => { opened.push(url.href); });
-    output.end(`WGS Extract GUI Web UI: ${formatServerUrl(host, 8787)}\n`);
+    output.end(`WGS Extract GUI Web UI: ${advertised}\n`);
     await ready;
     assert.deepEqual(opened, [expected]);
   }

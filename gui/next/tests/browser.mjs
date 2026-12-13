@@ -3,6 +3,9 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { chromium, webkit } from "playwright";
 import { describePreviewForUrl } from "./preview.mjs";
+import { installSharedTsResolver } from "./resolve-shared-ts.mjs";
+
+installSharedTsResolver();
 
 /** Derives the default 6-char base36 URL suffix for a test fixture person or file ID. */
 export function slugFor(id) {

@@ -8,7 +8,8 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { assertMainFits, launchBrowser as openBrowser, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
-import { toolTaskHref } from "../src/tasks/routes.ts";
+
+const { toolTaskHref } = await import("../src/tasks/routes.ts");
 
 const output = fileURLToPath(new URL("../../../out/next-home/", import.meta.url));
 const editOutput = fileURLToPath(new URL("../../../out/w1/", import.meta.url));

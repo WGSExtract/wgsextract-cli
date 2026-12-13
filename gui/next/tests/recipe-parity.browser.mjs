@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { assertMainFits, launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
-import { toolTaskHref } from "../src/tasks/routes.ts";
+
+const { toolTaskHref } = await import("../src/tasks/routes.ts");
 
 const path = { type: "string", format: "path" };
 const text = { type: "string" };

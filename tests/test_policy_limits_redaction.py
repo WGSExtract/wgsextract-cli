@@ -18,25 +18,12 @@ from wgsextract_cli.core.personal_report import ancestry_rendering
 from wgsextract_cli.core.ref_library import downloads
 from wgsextract_cli.policy import load_default_policy, load_policy
 from wgsextract_cli.server import (
-    http_api,
-    http_limits,
-    http_request,
-    job_api,
-    job_history,
-    job_logs,
     job_record,
-    jobs,
     library,
     library_browse,
-    library_catalog_io,
-    library_photo,
-    library_registry,
     lookup_inputs,
-    mcp_http,
-    mcp_server,
     queries,
     reference_checksum_paths,
-    viewer_files,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -52,24 +39,11 @@ MIGRATED_MODULES = (
     "core/personal_report/ancestry_rendering.py",
     "commands/ancestry/roh.py",
     "core/issue_report/__init__.py",
-    "server/http_limits.py",
-    "server/http_request.py",
-    "server/http_api.py",
-    "server/mcp_http.py",
-    "server/mcp_server.py",
-    "server/viewer_files.py",
     "server/queries.py",
     "server/lookup_inputs.py",
     "server/library.py",
     "server/library_browse.py",
-    "server/library_registry.py",
-    "server/library_catalog_io.py",
-    "server/library_photo.py",
-    "server/job_history.py",
-    "server/jobs.py",
-    "server/job_api.py",
     "server/job_record.py",
-    "server/job_logs.py",
     "server/reference_checksum_paths.py",
 )
 
@@ -195,21 +169,6 @@ def test_python_core_and_command_constants_match_central_policy() -> None:
 def test_python_server_constants_match_central_policy() -> None:
     limits = load_default_policy().limits
 
-    assert http_limits.WRITE_TIMEOUT_SECONDS == float(limits.http.write_timeout_seconds)
-    assert http_limits.MAX_CONNECTIONS_LIMIT == limits.http.max_connections_max
-    assert http_request.MAX_BODY_BYTES == limits.http.max_body_bytes
-    assert http_request.BODY_TIMEOUT_SECONDS == float(limits.http.body_timeout_seconds)
-    assert http_request.ERROR_DRAIN_MAX_BYTES == limits.http.error_drain_max_bytes
-    assert http_request.ERROR_DRAIN_TIMEOUT_SECONDS == float(
-        limits.http.error_drain_timeout_seconds
-    )
-    assert http_api.SSE_KEEPALIVE_SECONDS == float(limits.jobs.sse_keepalive_seconds)
-    assert mcp_http.MAX_CONCURRENCY == limits.http.max_concurrency
-    assert mcp_http.INPUT_TIMEOUT_SECONDS == limits.mcp.input_timeout_seconds
-    assert mcp_server.MAX_TOOL_THREADS == limits.mcp.max_concurrent_calls
-
-    assert viewer_files.MAX_FALLBACK_BYTES == limits.viewer.max_fallback_bytes
-    assert viewer_files.MAX_CLOSED_RANGE_BYTES == limits.viewer.max_closed_range_bytes
     assert queries.DEFAULT_ROWS == limits.queries.default_rows
     assert queries.MAX_JSON_BYTES == limits.queries.max_json_bytes
     assert queries.MAX_SCAN_ROWS == limits.queries.max_scan_rows
@@ -225,20 +184,9 @@ def test_python_server_constants_match_central_policy() -> None:
     assert library_browse.MAX_BROWSE_ENTRIES == limits.library.max_browse_entries
     assert library_browse.MAX_PATH_DEPTH == limits.library.max_browse_path_depth
     assert library_browse.MAX_PATH_LENGTH == limits.library.max_browse_path_length
-    assert library_registry.MAX_RECORDS == limits.library.max_registry_records
-    assert library_registry._PREVIEW_REGISTRY_LIMIT == limits.library.max_registry_bytes
-    assert library_catalog_io._MAX_CONFIG_BYTES == limits.library.max_catalog_bytes
-    assert library_photo.ALLOWED_UPLOAD_CONTENT_TYPES == frozenset(
-        {"application/octet-stream", *limits.person_photo.allowed_media_types}
-    )
     assert (
         reference_checksum_paths._BOOTSTRAP_FALLBACK_ENTRY_LIMIT
         == limits.library.max_entries
     )
 
-    assert job_history.MAX_JOB_ID_LENGTH == limits.jobs.max_job_id_length
-    assert job_history.MAX_HISTORY_REMOVE_IDS == limits.jobs.max_history_remove_ids
-    assert jobs.MAX_FINISHED_JOBS == limits.jobs.max_finished_jobs
-    assert job_api.MAX_WAIT_SECONDS == float(limits.jobs.max_wait_seconds)
     assert job_record.MAX_JOB_EVENTS == limits.jobs.max_job_events
-    assert job_logs.DEFAULT_LOG_PREVIEW_TAIL_LINES == limits.jobs.log_preview_tail_lines

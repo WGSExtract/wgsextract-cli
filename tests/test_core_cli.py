@@ -124,7 +124,7 @@ def test_boolean_config_settings_require_toml_booleans(temp_config, key, value):
         ("server_port", "70000", "TOML integer from 0 to 65535"),
         ("server_max_jobs", "0", "TOML integer of at least 1"),
         ("server_max_downloads", "0", "TOML integer of at least 1"),
-        ("server_mcp_transport", '"tcp"', "one of stdio, http"),
+        ("server_mcp_transport", '"tcp"', "one of http"),
         ("microarray_quirks", '"Vendor"', "one of corrected, vendor"),
         ("dev", "true", r"\[dev\] table"),
         ("dev", "{ download_cache_ttl_seconds = 1.5 }", "non-negative TOML integer"),

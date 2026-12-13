@@ -1,9 +1,10 @@
 import { spawn, spawnSync } from "node:child_process";
-import { utimesSync, watch } from "node:fs";
+import { watch } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { watchStyles } from "./web-styles.mjs";
+import { defaultDesktopAssetArgs, ensureWgsextractd } from "./wgsextractd-bin.mjs";
 
 /** The folder `--bundle PATH` (or `--bundle=PATH`) names, resolved against `cwd`; null without one. */
 export function bundleArgument(argv, cwd = process.cwd()) {
@@ -27,10 +28,8 @@ export function uiArgument(argv) {
 }
 
 /**
- * Call `onChange` once a burst of edits under the bundle folder settles. The
- * server copies the bundle into its workspace only when it starts, so a page,
- * string or script edit is invisible until it restarts. Dotfiles and Python
- * caches are not the bundle's content. Returns the watcher, to close.
+ * Call `onChange` once a burst of edits under the bundle folder settles. Dotfiles
+ * and Python caches are not the bundle's content. Returns the watcher, to close.
  */
 export function watchBundle(bundleDir, onChange, { debounceMs = 300 } = {}) {
   let timer;
@@ -71,10 +70,20 @@ export async function openWhenReady(output, openBrowser) {
   if (match) await openBrowser(browserUrlFor(match[1]));
 }
 
+function openSystemBrowser(url) {
+  const target = String(url);
+  if (process.platform === "darwin") {
+    spawn("open", [target], { stdio: "ignore", detached: true }).unref();
+  } else if (process.platform === "win32") {
+    spawn("cmd.exe", ["/c", "start", "", target], { stdio: "ignore", detached: true, windowsHide: true }).unref();
+  } else {
+    spawn("xdg-open", [target], { stdio: "ignore", detached: true }).unref();
+  }
+}
+
 function terminateChild(child) {
   if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
   if (process.platform === "win32") {
-    // Node's watch server has its own child; terminate the entire owned tree.
     spawnSync("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
   } else {
     child.kill("SIGTERM");
@@ -151,50 +160,37 @@ async function runClassic(appRoot, argv) {
     "--watch", "--preserveWatchOutput",
   ], { cwd: appRoot, stdio: ["inherit", "pipe", "inherit"] });
   compiler.stdout.pipe(process.stdout);
-  // Wait for tsc --watch's initial emit before starting node --watch so it
-  // does not immediately restart the server with a new API token after launch.
   const initialCompile = await waitForCompilerReady(compiler);
   if (!initialCompile.ready) {
     styles.close();
     process.exitCode = initialCompile.exitCode;
   } else {
-    const server = spawn(process.execPath, [
-      "--watch", ...(process.platform === "linux" ? [] : ["--watch-path=dist/web/src/server"]),
-      "dist/web/src/server/main.js", ...serverArgs,
-    ], { cwd: appRoot, stdio: ["inherit", openBrowser ? "pipe" : "inherit", "inherit"], env: { ...process.env, WEBUI_DEV_RELOAD: "1" } });
+    const daemonBin = ensureWgsextractd();
+    const daemonArgs = [
+      "--native-jobs",
+      "--native-library",
+      "--viewer-files",
+      ...defaultDesktopAssetArgs(),
+      ...serverArgs,
+    ];
+    const server = spawn(daemonBin, daemonArgs, {
+      cwd: appRoot,
+      stdio: ["inherit", openBrowser ? "pipe" : "inherit", "inherit"],
+    });
     const runner = supervise([compiler, server]);
     if (openBrowser) {
       server.stdout.pipe(process.stdout);
       void openWhenReady(server.stdout, async (url) => {
-        const { openSystemBrowser } = await import("../dist/web/src/server/system-browser.js");
-        await openSystemBrowser(url);
+        openSystemBrowser(url);
       }).catch((error) => {
         console.error(`Could not open development browser: ${error.message}`);
         runner.stop(1);
       });
     }
 
-    // A bundle edit restarts the server, as a server edit does: touching its
-    // entry point trips node --watch, and the restart re-copies the bundle and
-    // reloads the browser.
-    // The server runs in appRoot and resolves a relative --bundle there too.
-    const bundleDir = bundleArgument(serverArgs, appRoot);
-    const entry = path.join(appRoot, "dist", "web", "src", "server", "main.js");
-    const bundleWatcher = bundleDir
-      ? watchBundle(bundleDir, () => {
-        console.log(`Bundle changed in ${bundleDir}; restarting the server.`);
-        const now = new Date();
-        try {
-          utimesSync(entry, now, now);
-        } catch (error) {
-          console.error(`Could not restart the server for the bundle change: ${error.message}`);
-        }
-      })
-      : null;
     try {
       process.exitCode = await runner.done;
     } finally {
-      bundleWatcher?.close();
       styles.close();
     }
   }
@@ -208,6 +204,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const child = spawn(process.execPath, ["scripts/dev.mjs", ...args], { cwd: nextRoot, stdio: "inherit" });
     process.exitCode = await supervise([child]).done;
   } else {
-    await runClassic(appRoot, ui === "classic" ? ["--ui", "classic", ...args] : args);
+    await runClassic(appRoot, args);
   }
 }

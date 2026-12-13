@@ -175,7 +175,7 @@ def test_2188_yfull_t2t_preflight_requires_t2t_reference_and_offers_download(
         tmp_path / "sample_t2t.bam",
     )
 
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         # GRCh38 BAM with t2t=True and no T2T installed -> blocked with T2Tv20 download repair.
         status, report = client.request(
             "POST",
@@ -400,7 +400,7 @@ def test_2188_yfull_t2t_preflight_blocks_plain_gzip_and_unreadable_fasta(
     t2t_gz = genomes / "chm13v2.0.fa.gz"
     t2t_gz.write_bytes(gzip.compress(b">chrY\n" + b"A" * 100 + b"\n"))
 
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         status, plain_gz_report = client.request(
             "POST",
             "/estimate",
@@ -494,7 +494,7 @@ def test_2188_yfull_t2t_tilde_ref_library_expanded_in_preflight_and_execution(
         is None
     )
 
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         status, report = client.request(
             "POST",
             "/estimate",
@@ -620,7 +620,7 @@ def test_2228_yfull_subset_cram_with_library_reference_passes_preflight_and_exec
     assert yfull_realign.yfull_realign_mappers(subset_cram, ref=ref_lib) == ("bwa",)
     assert yfull_realign.yfull_realign_mappers(subset_cram) == ("bwa",)
 
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         for extra in ({"ref": str(ref_lib)}, {}):
             for route in ("/estimate", "/estimate?check_dependencies=1"):
                 status, report = client.request(
@@ -756,7 +756,7 @@ def test_2228_yfull_subset_cram_unsuitable_library_references_still_block(
 
     _bind_default_library(only_t2t_lib, monkeypatch)
 
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         for label, cram, lib in (
             ("only_t2t", subset_cram, only_t2t_lib),
             ("wrong_m5", subset_cram, wrong_m5_lib),
@@ -810,7 +810,7 @@ def test_2228_yfull_preflight_enforces_8mib_metadata_guard_on_fai(
     run_command(["samtools", "faidx", str(wrong_fasta)])
     wrong_fai = Path(f"{wrong_fasta}.fai")
 
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         # Within 8 MiB: clashing .fai is inspected and blocks with reference_mismatch.
         status, small_report = client.request(
             "POST",
@@ -978,7 +978,7 @@ def test_2270_yfull_subset_cram_uses_header_override(
         cram, ref=library, outdir=tmp_path, threads=1, memory=None, y_mt_reference=True
     )
     assert base.ref == str(full)
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         status, estimate = client.request(
             "POST",
             "/estimate",
@@ -1036,7 +1036,7 @@ def test_2270_yfull_blocks_truncated_reference_directory(
     assert base_args(
         cram, ref=library, outdir=tmp_path, threads=1, memory=None
     ).ref == str(wrong)
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         status, estimate = client.request(
             "POST",
             "/estimate",
@@ -1129,7 +1129,7 @@ def test_2270_y_mt_uses_binary_bam_sequences_when_text_lacks_sq(tmp_path: Path) 
         base_args(
             bam, ref=wrong, outdir=tmp_path, threads=1, memory=None, y_mt_reference=True
         )
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         status, report = client.request(
             "POST",
             "/estimate",
@@ -1168,7 +1168,7 @@ def test_2270_y_mt_preflight_keeps_an_oversized_bam_header_unread(
     monkeypatch.setattr(
         preflight_readiness, "read_header", partial(read_header, limit=8)
     )
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         status, report = client.request(
             "POST",
             "/estimate",
@@ -1193,7 +1193,7 @@ def test_2533_y_mt_preflight_rejects_bam_truncated_inside_text_header(
     with bam.open("wb") as out:
         run_command(["bgzip", "-c", str(raw)], stdout=out)
 
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         status, report = client.request(
             "POST",
             "/estimate",
@@ -1253,7 +1253,7 @@ def test_2533_y_mt_preflight_reports_oversized_binary_bam_dictionary_unavailable
         return real_run(command, *args, **options)
 
     monkeypatch.setattr(preflight_readiness.subprocess, "run", no_quickcheck)
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         status, report = client.request(
             "POST",
             "/estimate",

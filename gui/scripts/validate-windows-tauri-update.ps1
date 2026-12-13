@@ -446,16 +446,16 @@ function Wait-InstalledVersion {
 function Wait-InstalledRuntimeReady {
     param([Parameter(Mandatory = $true)][string]$InstallDirectory)
 
-    $node = Join-Path $InstallDirectory "node\node.exe"
+    $daemon = Join-Path $InstallDirectory "daemon\wgsextractd.exe"
     $deadline = (Get-Date).AddSeconds($UpdateTimeoutSeconds)
     do {
-        if (Test-Path -LiteralPath $node -PathType Leaf) {
-            $nodeItem = Get-Item -LiteralPath $node
-            if ($nodeItem.Length -gt 1MB) {
+        if (Test-Path -LiteralPath $daemon -PathType Leaf) {
+            $daemonItem = Get-Item -LiteralPath $daemon
+            if ($daemonItem.Length -gt 1MB) {
                 try {
-                    $versionOutput = & $node --version
-                    if ($LASTEXITCODE -eq 0 -and $versionOutput -match '^v\d+\.\d+\.\d+') {
-                        return "node=$($versionOutput.Trim()) bytes=$($nodeItem.Length)"
+                    & $daemon probe-dataless | Out-Null
+                    if ($LASTEXITCODE -eq 0) {
+                        return "wgsextractd bytes=$($daemonItem.Length)"
                     }
                 }
                 catch {
@@ -466,7 +466,7 @@ function Wait-InstalledRuntimeReady {
         }
         Start-Sleep -Seconds 1
     } while ((Get-Date) -lt $deadline)
-    $lastSize = if (Test-Path -LiteralPath $node -PathType Leaf) { (Get-Item -LiteralPath $node).Length } else { "missing" }
+    $lastSize = if (Test-Path -LiteralPath $daemon -PathType Leaf) { (Get-Item -LiteralPath $daemon).Length } else { "missing" }
     throw "Installed Node runtime was not usable within $UpdateTimeoutSeconds seconds: $node size=$lastSize"
 }
 

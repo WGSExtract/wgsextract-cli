@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { assertMainFits, launchBrowser, settledBoundingBoxes, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
-import { toolTaskHref } from "../src/tasks/routes.ts";
+
+const { toolTaskHref } = await import("../src/tasks/routes.ts");
 
 test("the mobile tool action strip leaves output details in the page and fits one row of buttons", async (t) => {
   const url = await startPreview(t);
