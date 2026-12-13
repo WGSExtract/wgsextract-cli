@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,6 +24,7 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/mcp"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/opener"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/viewer"
 )
 
 const (
@@ -178,6 +180,12 @@ type Config struct {
 	// CommandCertifications optionally overrides the command -> certification level map
 	// used by POST /api/certification/open (defaults to reading shared/generated/command-certifications.js from ClassicDistDir).
 	CommandCertifications map[string]string
+	// RemoteViewerConfigFile optionally overrides the private RemoteViewer/config.toml path.
+	RemoteViewerConfigFile string
+	// ViewerReferenceResolver optionally overrides executing scripts/viewer-reference.{sh,ps1} (useful in tests).
+	ViewerReferenceResolver viewer.ReferenceResolverFunc
+	// ViewerReadHook optionally observes completed local /viewer-data/* byte reads (useful in tests).
+	ViewerReadHook func(viewer.ByteRead)
 }
 
 // NewJobServerLifecycle adapts a managed jobserver.Manager directly into Slice 2's
@@ -315,6 +323,8 @@ type Server struct {
 	certificationsMap    map[string]string
 	pinnedViewerRoots    []pinnedRoot
 	viewerRootsPinned    bool
+	viewerFiles          *viewer.FileStore
+	remoteViewer         *viewer.RemoteViewer
 
 	pm          *runner.ProcessManager
 	jobMgrMu    sync.RWMutex
@@ -488,6 +498,15 @@ func New(cfg Config) (*Server, error) {
 	pickerTransport := transport.Clone()
 	pickerTransport.ResponseHeaderTimeout = 5 * time.Minute
 
+	remoteViewerConfigPath := strings.TrimSpace(cfg.RemoteViewerConfigFile)
+	if remoteViewerConfigPath == "" {
+		appSup := cfg.AppSupportDir
+		if appSup == "" {
+			appSup = runner.AppSupportDirectory()
+		}
+		remoteViewerConfigPath = filepath.Join(appSup, "RemoteViewer", "config.toml")
+	}
+
 	serverCtx, serverCancel := context.WithCancel(context.Background())
 	wsCtx, wsCancel := context.WithCancel(serverCtx)
 	s := &Server{
@@ -527,6 +546,8 @@ func New(cfg Config) (*Server, error) {
 		liveJobCards:         newLiveJobCardStore(),
 		pinnedViewerRoots:    pinAllowedRoots(cfg.ViewerAllowedRoots),
 		viewerRootsPinned:    cfg.ViewerAllowedRoots != nil || cfg.CLIOnly,
+		viewerFiles:          viewer.NewFileStore(cfg.ViewerReadHook),
+		remoteViewer:         viewer.NewRemoteViewer(viewer.NewRemoteConnection(remoteViewerConfigPath)),
 		pm:                   pm,
 		jobMgr:               cfg.JobServerManager,
 		setupLocker:          runner.NewSetupLocker(),
@@ -690,6 +711,9 @@ func (s *Server) Close() error {
 	}
 	if s.comparisonSlot != nil {
 		s.comparisonSlot.Close()
+	}
+	if s.remoteViewer != nil {
+		s.remoteViewer.Close()
 	}
 	s.sessions.DestroyActiveStreams()
 	s.serverCancel()
@@ -1389,6 +1413,28 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		s.handleNextStorage(w, req, authInfo)
 	case method == http.MethodPost && pathname == "/api/next/library/outputs/delete":
 		s.handleNativeNextLibraryOutputsDelete(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/viewer/open":
+		s.handleViewerOpen(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/viewer/open-context":
+		s.handleViewerOpenContext(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/viewer/check":
+		s.handleViewerCheck(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/viewer/close":
+		s.handleViewerClose(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/viewer/rsid":
+		s.handleViewerRsid(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/viewer/remote/status":
+		s.handleViewerRemoteStatus(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/viewer/remote/import":
+		s.handleViewerRemoteImport(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/viewer/remote/forget":
+		s.handleViewerRemoteForget(w, req, authInfo)
+	case method == http.MethodPost && pathname == "/api/viewer/remote/open":
+		s.handleViewerRemoteOpen(w, req, authInfo)
+	case strings.HasPrefix(pathname, "/viewer-remote-data/"):
+		s.handleViewerRemoteData(w, req, authInfo)
+	case strings.HasPrefix(pathname, "/viewer-data/"):
+		s.handleViewerLocalData(w, req, authInfo)
 	case isNextFilesRoute(pathname):
 		s.handleNextFiles(w, req, authInfo)
 	case isNextJobRoute(pathname):
@@ -1471,7 +1517,16 @@ func isKnownPostRoute(pathname string) bool {
 		"/api/ui-preference",
 		"/api/storage/summary",
 		"/api/next/settings/storage",
-		"/api/next/library/outputs/delete":
+		"/api/next/library/outputs/delete",
+		"/api/viewer/open",
+		"/api/viewer/open-context",
+		"/api/viewer/check",
+		"/api/viewer/close",
+		"/api/viewer/rsid",
+		"/api/viewer/remote/status",
+		"/api/viewer/remote/import",
+		"/api/viewer/remote/forget",
+		"/api/viewer/remote/open":
 		return true
 	default:
 		return false
