@@ -70,7 +70,9 @@ from tests.test_deepvariant import (
     ultima_gpu as ultima_gpu,
 )
 from wgsextract_cli import api
+from wgsextract_cli.api import _platform_support
 from wgsextract_cli.commands.vcf import deepvariant
+from wgsextract_cli.commands.vcf.deepvariant_pipeline import models as dv_models
 from wgsextract_cli.core.alignment import memory as alignment_memory
 from wgsextract_cli.core.utils import (
     MissingDependencyError,
@@ -269,9 +271,13 @@ def gpu_preflight(tmp_path, monkeypatch):
     configure_ultima_gpu(docker, gpus)
     expose_tool_fakes(monkeypatch, bindir, "docker", "nvidia-smi")
     enable_in_process_dv(monkeypatch, docker, gpus=gpus)
+    monkeypatch.setattr(_platform_support, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(
+        _platform_support, "platform", SimpleNamespace(machine=lambda: "x86_64")
+    )
     monkeypatch.setattr(deepvariant, "sys", SimpleNamespace(platform="linux"))
     monkeypatch.setattr(
-        deepvariant, "platform", SimpleNamespace(machine=lambda: "x86_64")
+        dv_models, "platform", SimpleNamespace(machine=lambda: "x86_64")
     )
     monkeypatch.setitem(deepvariant.settings, "deepvariant_native", "off")
     sample = snp_sample(tmp_path, ULTIMA[0], tags=ULTIMA[1])
@@ -315,8 +321,10 @@ def test_ultima_gpu_setup_problems_are_named_before_any_work(
     [("darwin", "arm64"), ("linux", "aarch64"), ("win32", "AMD64")],
 )
 def test_ultima_gpu_needs_x86_64_linux(gpu_preflight, monkeypatch, system, machine):
-    monkeypatch.setattr(deepvariant.platform, "machine", lambda: machine)
+    monkeypatch.setattr(_platform_support.platform, "machine", lambda: machine)
+    monkeypatch.setattr(_platform_support.sys, "platform", system)
     monkeypatch.setattr(deepvariant.sys, "platform", system)
+    monkeypatch.setattr(dv_models.platform, "machine", lambda: machine)
     with pytest.raises(UsageError, match="--gpu is not supported"):
         gpu_call(gpu_preflight, "--model-type", "ULTIMA")
     assert gpu_preflight.docker.runs() == []

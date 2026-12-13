@@ -2,9 +2,10 @@
 
 import json
 import sys
+import threading
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO, cast
 from urllib.parse import urlsplit
 
 import pytest
@@ -22,6 +23,36 @@ def audited_worker() -> list[str]:
     ]
 
 
+def _disclosed_url_origins(request: dict[str, Any]) -> set[str]:
+    op_name = request.get("op")
+    raw_params = request.get("params")
+    if not isinstance(op_name, str) or not isinstance(raw_params, dict):
+        return set()
+    from wgsextract_cli.server.download_jobs import is_download
+
+    if not request.get("approved_download_plan") and not is_download(
+        op_name, raw_params
+    ):
+        return set()
+    from wgsextract_cli.server.job_rerun_plan import public_download_plan
+    from wgsextract_cli.server.operations import (
+        PathGuard,
+        RequestError,
+        find,
+        params_from_json,
+    )
+
+    op = find(op_name)
+    params = params_from_json(op, raw_params)
+    allowed = request.get("allowed") or ()
+    allowed_files = tuple(request.get("allowed_files") or ())
+    try:
+        plan = public_download_plan(params, PathGuard(allowed, files=allowed_files))
+    except RequestError:
+        return set()
+    return {origin.lower() for origin in plan["origins"]}
+
+
 def _assert_worker_request_disclosed(
     request: dict[str, Any], access: ConsentAccess
 ) -> None:
@@ -34,28 +65,64 @@ def _assert_worker_request_disclosed(
         if approval_path_key(path) not in approved_keys
     )
     extra_urls: list[str] = []
-    if request.get("approved_download_plan") and access.fetched_urls:
-        from wgsextract_cli.server.job_rerun_plan import public_download_plan
-        from wgsextract_cli.server.operations import (
-            PathGuard,
-            find,
-            params_from_json,
-        )
-
-        op = find(request["op"])
-        params = params_from_json(op, request["params"])
-        allowed = request.get("allowed") or ()
-        allowed_files = tuple(request.get("allowed_files") or ())
-        plan = public_download_plan(params, PathGuard(allowed, files=allowed_files))
-        allowed_origins = set(plan["origins"])
+    if access.fetched_urls:
+        allowed_origins = _disclosed_url_origins(request)
         for url in sorted(access.fetched_urls):
             parts = urlsplit(url)
-            if f"{parts.scheme}://{parts.netloc}" not in allowed_origins:
+            origin = f"{parts.scheme.lower()}://{parts.netloc.lower()}"
+            if origin not in allowed_origins:
                 extra_urls.append(url)
     assert not (extra_paths or extra_urls), (
         f"Undisclosed worker access in {request.get('op')!r}: "
         f"paths={extra_paths}, urls={extra_urls}"
     )
+
+
+def _is_result_event(line: str) -> bool:
+    try:
+        message = json.loads(line)
+    except ValueError:
+        return False
+    return isinstance(message, dict) and message.get("event") == "result"
+
+
+class _WithholdingResultStream:
+    """Forward non-terminal worker events live and hold terminal ``result`` lines."""
+
+    def __init__(self, out: Any) -> None:
+        self._out = out
+        self._lock = threading.Lock()
+        self._partial = ""
+        self._held: list[str] = []
+
+    def write(self, text: str) -> int:
+        with self._lock:
+            self._partial += text
+            lines = self._partial.splitlines(keepends=True)
+            if lines and not lines[-1].endswith("\n"):
+                self._partial = lines.pop()
+            else:
+                self._partial = ""
+            for line in lines:
+                if _is_result_event(line):
+                    self._held.append(line)
+                else:
+                    self._out.write(line)
+        return len(text)
+
+    def flush(self) -> None:
+        with self._lock:
+            self._out.flush()
+
+    def release(self) -> None:
+        with self._lock:
+            if self._partial:
+                self._out.write(self._partial)
+                self._partial = ""
+            for line in self._held:
+                self._out.write(line)
+            self._held.clear()
+            self._out.flush()
 
 
 def run_audited_worker() -> int:
@@ -65,11 +132,16 @@ def run_audited_worker() -> int:
     orig_run = server_worker._run
 
     def _audited_run(request: dict[str, Any], control_in: Any, out: Any) -> int:
+        buffered = _WithholdingResultStream(out)
         with record_consent_access() as access:
             try:
-                return orig_run(request, control_in, out)
-            finally:
+                code = orig_run(request, control_in, cast(TextIO, buffered))
+            except BaseException:
                 _assert_worker_request_disclosed(request, access)
+                raise
+            _assert_worker_request_disclosed(request, access)
+        buffered.release()
+        return code
 
     server_worker._run = _audited_run
     try:

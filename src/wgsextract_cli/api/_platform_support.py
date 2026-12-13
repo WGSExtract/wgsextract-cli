@@ -181,8 +181,15 @@ def verify_platform_support(args: Params | argparse.Namespace) -> None:
                 _require_for_option("parabricks")
         elif small_caller == "clair3":
             require_clair3_platform()
-    if command == "call" and subcommand in {"impute", "phase"}:
-        require_phasing_platform()
+    if command == "call":
+        if subcommand == "impute":
+            from wgsextract_cli.core.imputation_panel import (
+                require_supported_platform as require_imputation_platform,
+            )
+
+            require_imputation_platform()
+        elif subcommand == "phase":
+            require_phasing_platform()
     if command == "health" and subcommand == "acmg":
         from wgsextract_cli.core.acmg import require_opt_in
 

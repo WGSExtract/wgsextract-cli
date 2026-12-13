@@ -162,10 +162,16 @@ def _runtime_nodes(tree: ast.Module) -> list[ast.AST]:
                     shadowed.add(local)
         elif isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
             shadowed.add(node.id)
+        elif isinstance(node, ast.arg):
+            shadowed.add(node.arg)
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             shadowed.add(node.name)
         elif isinstance(node, ast.ExceptHandler) and node.name:
             shadowed.add(node.name)
+        elif isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
+            shadowed.add(node.name)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            shadowed.add(node.rest)
     tc_names -= shadowed
     typing_names -= shadowed
 

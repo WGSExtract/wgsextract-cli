@@ -100,11 +100,11 @@ def test_1230_concurrent_saves_keep_both_changes(
         config.save_config({"reference_library": "/ref"})
         assert child.wait(10) == 0
     finally:
-        if child.stdin is not None:
-            child.stdin.close()
         if child.poll() is None:
             child.kill()
             child.wait()
+        if child.stdin is not None:
+            child.stdin.close()
     assert contended.is_set()
     assert tomllib.loads(temp_config.read_text(encoding="utf-8")) == {
         "output_directory": "/out",
@@ -198,10 +198,10 @@ def test_1230_a_save_that_cannot_get_the_lock_fails_loudly(temp_config):
             with shared_file_lock(temp_config, timeout=0.2):
                 pytest.fail("took a lock another save holds")
     finally:
-        if child.stdin is not None:
-            child.stdin.close()
         child.kill()
         child.wait()
+        if child.stdin is not None:
+            child.stdin.close()
     assert temp_config.read_text(encoding="utf-8") == 'output_directory = "/out"\n'
 
 

@@ -558,6 +558,39 @@ def test_2606_shadowed_type_checking_keeps_body_edges(tmp_path: Path) -> None:
     assert select_tests([f"{app}/b.py"], repository=root) == ["tests/test_a.py"]
 
 
+@pytest.mark.parametrize(
+    "signature",
+    [
+        "def load(TYPE_CHECKING):",
+        "def load(TYPE_CHECKING, /):",
+        "def load(*TYPE_CHECKING):",
+        "def load(*, TYPE_CHECKING):",
+        "def load(**TYPE_CHECKING):",
+        "async def load(TYPE_CHECKING):",
+    ],
+)
+def test_2606_parameter_shadowed_type_checking_keeps_body_edges(
+    tmp_path: Path, signature: str
+) -> None:
+    app = "src/wgsextract_cli"
+    root = repository(
+        tmp_path,
+        {
+            f"{app}/a.py": (
+                "from typing import TYPE_CHECKING\n"
+                f"{signature}\n"
+                "    if TYPE_CHECKING:\n"
+                "        from . import blue\n"
+                "        return blue\n"
+            ),
+            f"{app}/blue.py": "VALUE = 1\n",
+            "tests/test_a.py": "from wgsextract_cli import a\n",
+            "tests/test_other.py": "import json\n",
+        },
+    )
+    assert select_tests([f"{app}/blue.py"], repository=root) == ["tests/test_a.py"]
+
+
 def test_2606_selector_keeps_subprocess_dependencies_for_mutated_argv(
     tmp_path: Path,
 ) -> None:
