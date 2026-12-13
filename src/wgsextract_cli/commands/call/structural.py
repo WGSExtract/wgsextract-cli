@@ -154,8 +154,12 @@ def mixed_call_region(input_file: str, ref: str | None, region: str) -> str:
         raise UsageError(
             "SNP/indel calling does not accept a BED --region; use text regions."
         )
+    header = get_bam_header(input_file)
     resolved = ReferenceLibrary(
-        ref, calculate_bam_md5(input_file, None), input_path=input_file
+        ref,
+        calculate_bam_md5(input_file, header=header),
+        input_path=input_file,
+        header=header,
     ).fasta
     if not resolved or not Path(resolved).is_file():
         raise WGSExtractError(
@@ -473,10 +477,12 @@ def _detected_platform(params: CallSvParams, choice: str | None = None) -> str |
     input_file = str(params.input)
     if not Path(input_file).is_file():
         return None
+    header = get_bam_header(input_file)
     lib = ReferenceLibrary(
         str(params.ref) if params.ref else None,
-        calculate_bam_md5(input_file, None),
+        calculate_bam_md5(input_file, header=header),
         input_path=input_file,
+        header=header,
     )
     platform = input_platform(input_file, lib.fasta)
     if platform is None and choice:

@@ -99,6 +99,7 @@ type historyEntry struct {
 	recordBytes  int64
 	logBytes     int64
 	keepRecord   bool
+	coverage     *CoverageReceipt
 }
 
 // HistoryStore manages durable 0600 job records in <stateDir>/jobs/ through a pinned
@@ -473,6 +474,27 @@ func (h *HistoryStore) FinishedIDs() []string {
 	return out
 }
 
+// WholeFileCoverageReceipts returns copies of all indexed whole-file coverage
+// receipts that carry a valid mean_depth.
+func (h *HistoryStore) WholeFileCoverageReceipts() []CoverageReceipt {
+	if h == nil {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out []CoverageReceipt
+	for _, entry := range h.entries {
+		if entry.coverage == nil {
+			continue
+		}
+		if entry.coverage.Summary.Scope != "whole_file" || entry.coverage.Summary.MeanDepth == nil {
+			continue
+		}
+		out = append(out, entry.coverage.Clone())
+	}
+	return out
+}
+
 // Remove deletes finished durable job records and logs without touching user output files.
 func (h *HistoryStore) Remove(jobIDs []string) ([]string, error) {
 	seen := make(map[string]struct{}, len(jobIDs))
@@ -660,6 +682,7 @@ func (h *HistoryStore) indexLocked(rec *JobRecord) {
 	if prev, ok := h.entries[rec.ID]; ok {
 		h.totalBytes -= prev.recordBytes + prev.logBytes
 	}
+	recMtime := recInfo.ModTime().UnixNano()
 	entry := &historyEntry{
 		id:           rec.ID,
 		status:       rec.Status,
@@ -668,10 +691,11 @@ func (h *HistoryStore) indexLocked(rec *JobRecord) {
 		detailPlain:  rec.Detail(nil, false),
 		detailRemote: rec.RemoteDetail(nil),
 		finished:     finished,
-		recordMtime:  recInfo.ModTime().UnixNano(),
+		recordMtime:  recMtime,
 		recordBytes:  recBytes,
 		logBytes:     logBytes,
 		keepRecord:   keep,
+		coverage:     ExtractCoverageReceipt(rec, recMtime, false),
 	}
 	h.entries[rec.ID] = entry
 	h.totalBytes += entry.recordBytes + entry.logBytes

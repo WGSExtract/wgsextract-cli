@@ -55,6 +55,15 @@ type Options struct {
 	IsOnlineOnlyPath func(context.Context, string) (bool, error)
 }
 
+// CoverageLookupFunc resolves saved whole-file coverage summaries for visible
+// local BAM/CRAM targets. The fingerprint callback lazily computes and caches a
+// confined wgse-fp1 content fingerprint without materializing cloud files.
+type CoverageLookupFunc func(
+	ctx context.Context,
+	targets []CoverageFileTarget,
+	fingerprint func(path string, stamp FileStamp) string,
+) map[string]*CoverageSummary
+
 // SnapshotOptions selects projection, redaction, and invalidation inputs for a Snapshot call.
 type SnapshotOptions struct {
 	// IncludeUnlisted includes unlisted files and absolute desktop locations/generations/selections.
@@ -64,6 +73,8 @@ type SnapshotOptions struct {
 	RedactRemote bool
 	// JobEpoch tracks the native JobManager completion generation so job finishes invalidate immediately.
 	JobEpoch uint64
+	// CoverageLookup optionally attaches verified saved coverage job summaries to visible BAM/CRAM files.
+	CoverageLookup CoverageLookupFunc
 }
 
 // Service provides confined, cloud-safe, stat-cached library scanning and My Genomes grouping.
@@ -477,6 +488,7 @@ func (s *Service) loadFullSnapshotLocked(
 			s.cache.invalidationGen == startGen &&
 			s.cache.lastBuiltGen == startGen &&
 			s.cache.lastJobEpoch == snapOpts.JobEpoch &&
+			(snapOpts.CoverageLookup == nil || s.cache.lastHasCoverage) &&
 			sameStringSlice(s.cache.lastRoots, normRoots) &&
 			s.cache.lastMyGenomesRoot == normMG &&
 			s.cache.lastRegistryPath == opts.RegistryPath &&
@@ -513,6 +525,18 @@ func (s *Service) loadFullSnapshotLocked(
 		if err != nil {
 			return nil, nil, nil, nil, Options{}, 0, nil, err
 		}
+		if snapOpts.CoverageLookup != nil {
+			s.applyCoverageEnrichment(
+				ctx,
+				full,
+				locs,
+				stamps,
+				scanRoots,
+				opts.IsOnlineOnlyPath != nil,
+				isOnlineOnly,
+				snapOpts.CoverageLookup,
+			)
+		}
 
 		s.cache.mu.Lock()
 		if s.cache.invalidationGen != startGen {
@@ -530,11 +554,154 @@ func (s *Service) loadFullSnapshotLocked(
 		s.cache.lastRegistryStamp = regRes.Stamp
 		s.cache.lastVerdictsStamp = verdictsStamp
 		s.cache.lastJobEpoch = snapOpts.JobEpoch
+		s.cache.lastHasCoverage = snapOpts.CoverageLookup != nil
 		s.cache.lastBuiltGen = startGen
 		s.cache.mu.Unlock()
 
 		return full, locs, stamps, normRoots, opts, startGen, isOnlineOnly, nil
 	}
+}
+
+func (s *Service) applyCoverageEnrichment(
+	ctx context.Context,
+	full *Library,
+	locs map[string]string,
+	stamps map[string]FileStamp,
+	scanRoots []string,
+	overrideOnlineOnly bool,
+	isOnlineOnly func(context.Context, string) (bool, error),
+	lookup CoverageLookupFunc,
+) {
+	if full == nil || lookup == nil {
+		return
+	}
+	byID := make(map[string]*LibraryFile)
+	targets := make([]CoverageFileTarget, 0)
+	collect := func(files []LibraryFile) {
+		for i := range files {
+			f := &files[i]
+			if (f.Kind != KindBAM && f.Kind != KindCRAM) || f.Status == StatusOnlineOnly || f.OnlineOnly {
+				continue
+			}
+			path, ok := locs[f.ID]
+			if !ok || path == "" {
+				continue
+			}
+			stamp, hasStamp := stamps[f.ID]
+			if !hasStamp {
+				continue
+			}
+			byID[f.ID] = f
+			targets = append(targets, CoverageFileTarget{
+				FileID: f.ID,
+				Path:   path,
+				Stamp:  stamp,
+			})
+		}
+	}
+	collect(full.Unassigned)
+	for i := range full.People {
+		collect(full.People[i].Files)
+	}
+	if len(targets) == 0 {
+		return
+	}
+
+	fingerprintFn := func(path string, stamp FileStamp) string {
+		return s.computeConfinedFingerprint(ctx, scanRoots, path, stamp, overrideOnlineOnly, isOnlineOnly)
+	}
+	summaries := lookup(ctx, targets, fingerprintFn)
+	for fileID, summary := range summaries {
+		if summary == nil {
+			continue
+		}
+		f, ok := byID[fileID]
+		if !ok {
+			continue
+		}
+		cloned := summary.Clone()
+		f.Coverage = cloned
+		if cloned.MeanDepth != nil {
+			v := *cloned.MeanDepth
+			f.Depth = &v
+		}
+		f.DepthEstimated = cloned.DepthMethod == "sampled_windows"
+	}
+}
+
+func (s *Service) computeConfinedFingerprint(
+	ctx context.Context,
+	scanRoots []string,
+	filePath string,
+	expectedStamp FileStamp,
+	overrideOnlineOnly bool,
+	isOnlineOnly func(context.Context, string) (bool, error),
+) string {
+	if ctx.Err() != nil {
+		return ""
+	}
+	if fp, ok := s.cache.getFingerprint(filePath, expectedStamp); ok {
+		return fp
+	}
+	if overrideOnlineOnly && isOnlineOnly != nil {
+		if offline, err := isOnlineOnly(ctx, filePath); err != nil || offline {
+			return ""
+		}
+	}
+	var matchedRoot, rel string
+	for _, root := range scanRoots {
+		if !isPathWithinRoot(filePath, root) {
+			continue
+		}
+		r, rerr := filepath.Rel(root, filePath)
+		if rerr != nil || r == "." || r == "" || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+			continue
+		}
+		if len(root) > len(matchedRoot) {
+			matchedRoot = root
+			rel = r
+		}
+	}
+	if matchedRoot == "" || rel == "" {
+		return ""
+	}
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	if len(parts) == 0 {
+		return ""
+	}
+
+	rootFD, err := confined.OpenDirNoFollow(matchedRoot)
+	if err != nil {
+		return ""
+	}
+	cur := rootFD
+	defer func() {
+		if cur != nil {
+			_ = cur.Close()
+		}
+	}()
+	for _, seg := range parts[:len(parts)-1] {
+		if seg == "" || seg == "." || seg == ".." {
+			return ""
+		}
+		next, oerr := confined.OpenChildDirNoFollow(cur, seg)
+		_ = cur.Close()
+		cur = next
+		if oerr != nil {
+			return ""
+		}
+	}
+	base := parts[len(parts)-1]
+	fp, err := ComputeFingerprint(cur, base)
+	if err != nil || fp == "" {
+		return ""
+	}
+	meta, serr := confined.StatChildNoFollow(cur, base)
+	if serr != nil || !meta.IsRegular || meta.IsOnlineOnly || stampFromMeta(meta) != expectedStamp {
+		return ""
+	}
+	s.cache.putFingerprint(filePath, expectedStamp, fp)
+	return fp
 }
 
 func projectSnapshot(full *Library, opts SnapshotOptions) *Library {
