@@ -10,13 +10,11 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -26,7 +24,6 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/hts"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
-	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobserver"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/server"
@@ -92,6 +89,8 @@ func main() {
 			os.Exit(runValidateBundle(os.Args[2:]))
 		case "uninstall-bundle":
 			os.Exit(runUninstallBundle(os.Args[2:]))
+		case "test-bundle":
+			os.Exit(runner.RunBundleTestCLI(context.Background(), os.Args[2:], os.Stdout, os.Stderr))
 		}
 	}
 	if err := runServe(os.Args[1:]); err != nil {
@@ -205,12 +204,6 @@ func takeAPITokenFromEnv() (token string, injectedByLauncher bool, err error) {
 	return provided, true, nil
 }
 
-func takeUpstreamTokenFromEnv() string {
-	tok := strings.TrimSpace(os.Getenv("GFC_UPSTREAM_TOKEN"))
-	_ = os.Unsetenv("GFC_UPSTREAM_TOKEN")
-	return tok
-}
-
 func runServe(args []string) error {
 	fs := flag.NewFlagSet("wgsextractd", flag.ContinueOnError)
 	host := fs.String("host", "127.0.0.1", "desktop loopback listen host")
@@ -219,7 +212,6 @@ func runServe(args []string) error {
 	classicWebDir := fs.String("classic-web-dir", "", "directory containing Classic UI index.html and styles.css")
 	classicDistDir := fs.String("classic-dist-dir", "", "directory containing Classic UI built client assets")
 	uiOverride := fs.String("ui", "", "UI preference override (next or classic)")
-	upstreamRaw := fs.String("upstream", "", "numeric-loopback upstream Python job-server base URL for /v1/* proxy")
 	configFile := fs.String("config-file", "", "path to config.toml for persistent remote access settings")
 	sessionsFile := fs.String("sessions-file", "", "path to remote-sessions.json for persistent sessions")
 	remoteBind := fs.String("remote-bind", "", "optional comma-separated bind addresses for the remote listener")
@@ -229,7 +221,6 @@ func runServe(args []string) error {
 	appSupportDir := fs.String("app-support-dir", "", "application support directory for storage summaries")
 	appSettingsFile := fs.String("app-settings-file", "", "JSON file storing UI preference and network settings")
 	viewerFiles := fs.Bool("viewer-files", false, "enable confined /v1/viewer-file byte-range serving")
-	manageJobServer := fs.Bool("manage-job-server", false, "spawn and manage the bundle manifest's Python job server lifecycle")
 	resourcesDir := fs.String("resources-dir", "", "optional directory containing BuiltinStrings/ and BuiltinIconMap/")
 	nativeJobs := fs.Bool("native-jobs", false, "enable Phase 2 native Go job manager, SSE hub, and operation preflight routes")
 	jobsDirFlag := fs.String("jobs-dir", "", "directory storing persistent wgsextract.job/1 records and logs for --native-jobs")
@@ -276,9 +267,6 @@ func runServe(args []string) error {
 		return fmt.Errorf("invalid --network value %q (expected off, low, or full)", *networkFlag)
 	}
 	if *cliOnly {
-		if *manageJobServer {
-			return errors.New("--cli-only cannot be combined with --manage-job-server")
-		}
 		addr, perr := netip.ParseAddr(*host)
 		if perr != nil || !addr.IsLoopback() || addr.Is4In6() {
 			return fmt.Errorf("--cli-only requires a numeric loopback --host (127.0.0.0/8 or ::1), got %q", *host)
@@ -288,20 +276,6 @@ func runServe(args []string) error {
 	apiToken, injectedByLauncher, err := takeAPITokenFromEnv()
 	if err != nil {
 		return err
-	}
-	upstreamToken := takeUpstreamTokenFromEnv()
-
-	var upstreamURL *url.URL
-	if *upstreamRaw != "" {
-		u, err := url.Parse(*upstreamRaw)
-		if err != nil {
-			return fmt.Errorf("invalid --upstream URL: %w", err)
-		}
-		validated, err := server.ValidateLocalJobServerURL(u)
-		if err != nil {
-			return fmt.Errorf("invalid --upstream URL: %w", err)
-		}
-		upstreamURL = validated
 	}
 
 	pickerPort := *pickerPortFlag
@@ -331,49 +305,6 @@ func runServe(args []string) error {
 	}
 
 	pm := runner.NewProcessManager(runner.ProcessManagerOptions{})
-	var (
-		jobMgr        *jobserver.Manager
-		srvOwnsJobMgr bool
-		srvPtr        atomic.Pointer[server.Server]
-	)
-	defer func() {
-		if jobMgr != nil && !srvOwnsJobMgr {
-			_ = jobMgr.Close(context.Background())
-		}
-	}()
-
-	if *manageJobServer && !*cliOnly && upstreamURL == nil && *bundleRoot != "" {
-		manifest, merr := runner.LoadManifestFromRoot(*bundleRoot)
-		if merr != nil {
-			return fmt.Errorf("load bundle manifest for managed job server: %w", merr)
-		}
-		if manifest.JobServer != nil && manifest.JobServer.Command.Executable != "" {
-			initialCfgPath := *configFile
-			if initialCfgPath == "" && *workspaceDir != "" {
-				initialCfgPath = filepath.Join(*workspaceDir, "config.toml")
-			}
-			startupTimeout := time.Duration(manifest.JobServer.StartupTimeoutSeconds * float64(time.Second))
-			jobMgr = jobserver.NewManager(jobserver.Options{
-				Spec: jobserver.Spec{
-					Command:        manifest.JobServer.Command,
-					StartupTimeout: startupTimeout,
-				},
-				BundleRoot:     *bundleRoot,
-				UsersWorkspace: *workspaceDir,
-				AppDataDir:     *appSupportDir,
-				ProcessManager: pm,
-				ReadAllowRemovals: func(_ context.Context) (bool, error) {
-					cfgPath := initialCfgPath
-					if activeSrv := srvPtr.Load(); activeSrv != nil {
-						if p := activeSrv.ActiveConfigFilePath(); p != "" {
-							cfgPath = p
-						}
-					}
-					return jobserver.ReadAllowRemovalsFromConfig(cfgPath)
-				},
-			})
-		}
-	}
 
 	var (
 		nativeJobMgr       *jobs.Manager
@@ -490,6 +421,7 @@ func runServe(args []string) error {
 		})
 	}
 
+	var resolvedPyExec string
 	if *nativeJobs || *mcpEnabled {
 		pyExec := *pythonBin
 		if pyExec != "" && !filepath.IsAbs(pyExec) && strings.ContainsAny(pyExec, `/\`) {
@@ -499,15 +431,25 @@ func runServe(args []string) error {
 			}
 			pyExec = absPy
 		}
-		preflightEvaluator = &jobs.PythonPreflightEvaluator{
-			Executable: pyExec,
-		}
-		var spawner jobs.WorkerSpawner
-		if pyExec != "" {
-			spawner = &jobs.ExecWorkerSpawner{
-				Executable: pyExec,
-				Args:       []string{"-m", "wgsextract_cli.server.worker"},
+		resolvedPyExec = pyExec
+		var resolvePy func() (string, []string)
+		if pyExec == "" {
+			supportDir := *appSupportDir
+			if supportDir == "" {
+				supportDir = runner.AppSupportDirectory()
 			}
+			resolvePy = func() (string, []string) {
+				return jobs.ResolveInstalledRuntimePython(supportDir)
+			}
+		}
+		preflightEvaluator = &jobs.PythonPreflightEvaluator{
+			Executable:    pyExec,
+			ResolvePython: resolvePy,
+		}
+		spawner := &jobs.ExecWorkerSpawner{
+			Executable:    pyExec,
+			ResolvePython: resolvePy,
+			Args:          []string{"-m", "wgsextract_cli.server.worker"},
 		}
 
 		defaultOutdir := resolveConfiguredDefaultOutdir(effectiveCfgPath)
@@ -608,8 +550,6 @@ func runServe(args []string) error {
 		APIToken:                   apiToken,
 		CLIOnly:                    *cliOnly,
 		APITokenInjectedByLauncher: injectedByLauncher,
-		UpstreamURL:                upstreamURL,
-		UpstreamToken:              upstreamToken,
 		ConfigFilePath:             *configFile,
 		OnShutdown:                 triggerShutdown,
 		ViewerFilesEnabled:         *viewerFiles,
@@ -626,6 +566,7 @@ func runServe(args []string) error {
 		MCPEnabled:                 *mcpEnabled,
 		MCPAllowJobs:               *mcpAllowJobs,
 		MCPToken:                   mcpToken,
+		PythonExecutable:           resolvedPyExec,
 	}
 	if normalizedNetwork != "" {
 		mode := normalizedNetwork
@@ -644,16 +585,12 @@ func runServe(args []string) error {
 		serverCfg.AppSupportDir = *appSupportDir
 		serverCfg.AppSettingsFilePath = *appSettingsFile
 		serverCfg.RepoResourcesDir = *resourcesDir
-		serverCfg.JobServerManager = jobMgr
-		serverCfg.ManageJobServer = *manageJobServer
 	}
 
 	srv, err := server.New(serverCfg)
 	if err != nil {
 		return err
 	}
-	srvOwnsJobMgr = true
-	srvPtr.Store(srv)
 	defer srv.Close()
 
 	addr := net.JoinHostPort(*host, strconv.Itoa(*port))
@@ -700,18 +637,8 @@ func runServe(args []string) error {
 			_ = httpSrv.Close()
 			return fmt.Errorf("write GFC_PORT_FILE: %w", err)
 		}
-	}
-
-	if jobMgr != nil && !*cliOnly {
-		go func() {
-			startCtx, startCancel := context.WithTimeout(srv.ServerContext(), 60*time.Second)
-			defer startCancel()
-			if _, serr := srv.EnsureManagedJobServer(startCtx); serr != nil && !errors.Is(serr, context.Canceled) {
-				// Keep desktop and setup routes available on a fresh install so Setup
-				// can install the runtime and start/retry the managed job server afterward.
-				fmt.Fprintf(os.Stderr, "wgsextractd: managed job server not yet ready (setup may be required): %v\n", serr)
-			}
-		}()
+	} else if !*cliOnly {
+		fmt.Printf("WGS Extract GUI Web UI: http://%s/\n", net.JoinHostPort(*host, strconv.Itoa(boundPort)))
 	}
 
 	if *watchParentStdin {

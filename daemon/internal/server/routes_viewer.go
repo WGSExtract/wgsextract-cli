@@ -22,6 +22,7 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/viewer"
 )
@@ -627,18 +628,41 @@ func (s *Server) viewerReferenceResolver(bundleRoot string) viewer.ReferenceReso
 		return s.cfg.ViewerReferenceResolver
 	}
 	return func(ctx context.Context, args []string) (*viewer.ReferenceResult, error) {
-		script, err := runner.ResolvePlatformScriptPath(filepath.Join(bundleRoot, "scripts", "viewer-reference.sh"), bundleRoot)
-		if err != nil {
-			return nil, err
-		}
 		appSupport := s.cfg.AppSupportDir
 		if appSupport == "" {
 			appSupport = runner.AppSupportDirectory()
 		}
-		env := runner.MergeEnvironment(os.Environ(), runner.BundleEnvironment(bundleRoot, s.activeWorkspaceDir(), appSupport))
+		pyExec := s.cfg.PythonExecutable
+		var activatedEnv []string
+		if pyExec == "" {
+			pyExec, activatedEnv = jobs.ResolveInstalledRuntimePython(appSupport)
+		}
+		baseEnv := activatedEnv
+		if baseEnv == nil {
+			baseEnv = os.Environ()
+		}
+		baseEnv = jobs.PythonBridgeEnv(baseEnv, pyExec)
+		env := runner.MergeEnvironment(baseEnv, runner.BundleEnvironment(bundleRoot, s.activeWorkspaceDir(), appSupport))
+
+		executable := ""
+		runArgs := args
+		pyScript := filepath.Join(bundleRoot, "scripts", "viewer_reference.py")
+		if s.cfg.PythonExecutable != "" {
+			if info, serr := os.Stat(pyScript); serr == nil && !info.IsDir() {
+				executable = pyExec
+				runArgs = append([]string{pyScript}, args...)
+			}
+		}
+		if executable == "" {
+			script, err := runner.ResolvePlatformScriptPath(filepath.Join(bundleRoot, "scripts", "viewer-reference.sh"), bundleRoot)
+			if err != nil {
+				return nil, err
+			}
+			executable = script
+		}
 		runCtx, cancel := context.WithTimeout(ctx, viewerReferenceTimeout)
 		defer cancel()
-		res, err := s.pm.Run(runCtx, script, args, runner.RunOptions{
+		res, err := s.pm.Run(runCtx, executable, runArgs, runner.RunOptions{
 			Cwd:            bundleRoot,
 			Env:            env,
 			MaxOutputBytes: viewerReferenceMaxStdout,

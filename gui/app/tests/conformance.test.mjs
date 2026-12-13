@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { parseJsonWithComments } from "../dist/shared/json-comments.js";
 import { conditionMatches, disabledReason, displayCommand, hydrateRows, isActionVisible, isSectionVisible, missingPlaceholders } from "../dist/shared/rendering.js";
 import { readsLastResultDocument } from "../dist/shared/last-result-documents.js";
 import { commandContextFromState } from "../dist/shared/rendering-context.js";
 import { currentSetupPlatform } from "../dist/shared/setup-platforms.js";
-import { loadLocalizedBundle } from "../dist/web/src/server/bundle-loader.js";
-import { loadBundleTestPlan, runBundleTest } from "../dist/web/src/server/bundle-test-runner.js";
+import { ensureWgsextractd } from "../scripts/wgsextractd-bin.mjs";
+import { loadLocalizedBundleFixture as loadLocalizedBundle } from "./manifest-fixture.mjs";
 import { exampleBundleCopy } from "./example-bundle.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -22,15 +23,22 @@ for (const planPath of [
 ]) {
   test(`#1680: ${path.basename(planPath)} data sources resolve against the current app`, async (t) => {
     const bundleRoot = await exampleBundleCopy(t);
-    const workspaceURL = path.join(path.dirname(bundleRoot), "workspace");
-    const plan = await loadBundleTestPlan(planPath);
-    const steps = plan.steps.filter((step) => step.kind === "dataSource");
-    const report = await runBundleTest(bundleRoot, { ...plan, steps }, {
-      workspaceURL,
-      dryRun: true,
-      bootstrapConfig: false,
-    });
+    const dir = path.dirname(bundleRoot);
+    const workspaceURL = path.join(dir, "workspace");
+    const plan = parseJsonWithComments(await readFile(planPath, "utf8"));
+    const dsPlanPath = path.join(dir, "ds-plan.json");
+    const reportPath = path.join(dir, "ds-report.json");
+    const logPath = path.join(dir, "ds.log");
+    await writeFile(dsPlanPath, JSON.stringify({ ...plan, steps: plan.steps.filter((step) => step.kind === "dataSource") }));
+    const run = spawnSync(ensureWgsextractd(), [
+      "test-bundle", "--dry-run", "--quiet",
+      "--plan", dsPlanPath, "--workspace", workspaceURL,
+      "--report", reportPath, "--log", logPath,
+      bundleRoot,
+    ], { encoding: "utf8" });
+    const report = JSON.parse(await readFile(reportPath, "utf8"));
     const failed = report.steps.find((step) => step.status === "failed");
+    assert.equal(run.status, 0, failed && `${failed.id}: ${failed.error}`);
     assert.equal(report.status, "passed", failed && `${failed.id}: ${failed.error}`);
   });
 }

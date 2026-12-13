@@ -331,16 +331,25 @@ $Reference = Join-Path $ReferenceWorkspace "reference"
 New-Item -ItemType Directory -Force -Path $Reference | Out-Null
 Copy-Item -LiteralPath (Join-Path (Split-Path $PSScriptRoot) "hg19-mini.ploidy.txt") `
     -Destination (Join-Path $Reference "ploidy.txt")
-$BundleRunner = Join-Path $InstallDir "app\dist\web\src\server\bundle-test-cli.js"
-# Released apps before the single-app layout use platform/typescript.
-if (-not (Test-Path -LiteralPath $BundleRunner)) {
-    $BundleRunner = Join-Path $InstallDir "platform\typescript\dist\web\src\server\bundle-test-cli.js"
+$DaemonRunner = Join-Path $InstallDir "daemon\wgsextractd.exe"
+if (Test-Path -LiteralPath $DaemonRunner) {
+    $ActionArgs = @($DaemonRunner,
+        "test-bundle",
+        "--plan", (Join-Path (Split-Path $PSScriptRoot) "gui-plan.json"), "--workspace", $Workspace) + $UsersArgs + @(
+        "--report", (Join-Path $R "bundle-report.json"), "--log", (Join-Path $R "bundle-test.log"),
+        (Join-Path $InstallDir "examples\EmbeddedBundle"))
+} else {
+    $BundleRunner = Join-Path $InstallDir "app\dist\web\src\server\bundle-test-cli.js"
+    # Released apps before the single-app layout use platform/typescript.
+    if (-not (Test-Path -LiteralPath $BundleRunner)) {
+        $BundleRunner = Join-Path $InstallDir "platform\typescript\dist\web\src\server\bundle-test-cli.js"
+    }
+    $ActionArgs = @((Join-Path $InstallDir "node\node.exe"),
+        $BundleRunner,
+        "--plan", (Join-Path (Split-Path $PSScriptRoot) "gui-plan.json"), "--workspace", $Workspace) + $UsersArgs + @(
+        "--report", (Join-Path $R "bundle-report.json"), "--log", (Join-Path $R "bundle-test.log"),
+        (Join-Path $InstallDir "examples\EmbeddedBundle"))
 }
-$ActionArgs = @((Join-Path $InstallDir "node\node.exe"),
-    $BundleRunner,
-    "--plan", (Join-Path (Split-Path $PSScriptRoot) "gui-plan.json"), "--workspace", $Workspace) + $UsersArgs + @(
-    "--report", (Join-Path $R "bundle-report.json"), "--log", (Join-Path $R "bundle-test.log"),
-    (Join-Path $InstallDir "examples\EmbeddedBundle"))
 $env:WGSEXTRACT_GUI_APP_DATA_NAME = Split-Path -Leaf $AppData
 $env:GUI_FOR_CLI_APP_SUPPORT_NAME = $AppIdentifier
 try {

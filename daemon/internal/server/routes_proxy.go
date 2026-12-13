@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -706,20 +707,138 @@ func (s *Server) writePhotoProxyResponse(w http.ResponseWriter, method string, r
 }
 
 type pathPickRequest struct {
-	Kind        string `json:"kind"`
-	Title       string `json:"title,omitempty"`
-	DefaultPath string `json:"defaultPath,omitempty"`
-	Filename    string `json:"filename,omitempty"`
-	Multiple    bool   `json:"multiple,omitempty"`
+	Kind        string          `json:"kind"`
+	Title       string          `json:"title,omitempty"`
+	DefaultPath string          `json:"defaultPath,omitempty"`
+	Filename    string          `json:"filename,omitempty"`
+	Multiple    bool            `json:"multiple,omitempty"`
+	ManualOnly  bool            `json:"manualOnly,omitempty"`
+	NewRoot     bool            `json:"newRoot,omitempty"`
+	Selection   json.RawMessage `json:"selection,omitempty"`
+}
+
+func isPickedBundleFile(p string) bool {
+	base := filepath.Base(p)
+	if base == "manifest.json" {
+		return true
+	}
+	lower := strings.ToLower(base)
+	for _, ext := range []string{".zip", ".tar", ".tgz", ".gz", ".gzip"} {
+		if strings.HasSuffix(lower, ext) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) handleBrowserPathPickSelection(
+	w http.ResponseWriter,
+	r *http.Request,
+	kind string,
+	reqBody pathPickRequest,
+) {
+	trimmed := bytes.TrimSpace(reqBody.Selection)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid picker selection.", Code: "usage"}, false)
+		return
+	}
+
+	var rawItems []json.RawMessage
+	if trimmed[0] == '[' {
+		if err := json.Unmarshal(trimmed, &rawItems); err != nil {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid picker selection.", Code: "usage"}, false)
+			return
+		}
+	} else {
+		rawItems = []json.RawMessage{trimmed}
+	}
+	if len(rawItems) == 0 || len(rawItems) > 100 || (len(rawItems) > 1 && (kind != "file" || !reqBody.Multiple)) {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid number of picker selections.", Code: "usage"}, false)
+		return
+	}
+
+	ws := s.snapshotWorkspace()
+	var allowedRoots []string
+	if ws.nativeLibrary != nil {
+		for _, raw := range ws.nativeLibrary.BrowseRoots() {
+			if raw == "" {
+				continue
+			}
+			if abs, err := filepath.Abs(raw); err == nil && isLocalAbsolutePath(abs) {
+				allowedRoots = append(allowedRoots, filepath.Clean(abs))
+			}
+		}
+	}
+	if len(allowedRoots) == 0 {
+		roots, herr := s.allowedPathsWithSnapshot(r.Context(), ws)
+		if herr != nil {
+			writeHTTPError(w, herr, false)
+			return
+		}
+		allowedRoots = roots
+	}
+
+	resolvedPaths := make([]string, 0, len(rawItems))
+	for _, item := range rawItems {
+		item = bytes.TrimSpace(item)
+		if len(item) == 0 {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid picker selection.", Code: "usage"}, false)
+			return
+		}
+		if reqBody.ManualOnly || (reqBody.NewRoot && kind == "directory") {
+			var typed string
+			if err := json.Unmarshal(item, &typed); err != nil || strings.TrimSpace(typed) == "" || !isLocalAbsolutePath(typed) {
+				writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Enter an absolute local path.", Code: "usage"}, false)
+				return
+			}
+			resolvedPaths = append(resolvedPaths, filepath.Clean(typed))
+			continue
+		}
+		var loc struct {
+			Root string `json:"root"`
+			Path string `json:"path"`
+		}
+		if err := json.Unmarshal(item, &loc); err != nil || loc.Root == "" {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid picker selection.", Code: "usage"}, false)
+			return
+		}
+		abs, ok := resolveBrowsePathFromRoots(allowedRoots, loc.Root, loc.Path)
+		if !ok {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: "Selected path is outside allowed folders.", Code: "forbidden"}, false)
+			return
+		}
+		resolvedPaths = append(resolvedPaths, abs)
+	}
+
+	selected := strings.Join(resolvedPaths, "\n")
+	if kind == "bundle" && !isPickedBundleFile(selected) {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Choose a bundle manifest or archive.", Code: "usage"}, false)
+		return
+	}
+	if kind == "bundle" {
+		s.RememberPickedBundle(selected)
+	}
+	resp := map[string]any{
+		"kind":      kind,
+		"path":      selected,
+		"cancelled": false,
+	}
+	if reqBody.Multiple {
+		resp["paths"] = resolvedPaths
+	}
+	if reqBody.NewRoot && kind == "directory" {
+		if canon, err := filepath.EvalSymlinks(selected); err == nil && canon != "" {
+			resp["canonicalPath"] = canon
+		} else {
+			resp["canonicalPath"] = selected
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handlePathPick(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
 	if !auth.IsLocalDesktopRequest(r, info.listenPort) || !info.desktopAuthenticated {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: "This action is only available on this computer.", Code: "desktop_only"}, false)
-		return
-	}
-	if s.cfg.NativePickerPort <= 0 {
-		writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Native picker not configured.", Code: "picker_unavailable"}, false)
 		return
 	}
 
@@ -736,6 +855,26 @@ func (s *Server) handlePathPick(w http.ResponseWriter, r *http.Request, info req
 	case "file", "directory", "folder", "save", "bundle":
 	default:
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid path picker kind.", Code: "invalid_picker_kind"}, false)
+		return
+	}
+
+	if s.cfg.NativePickerPort <= 0 {
+		normalizedKind := kind
+		if normalizedKind == "folder" {
+			normalizedKind = "directory"
+		}
+		if len(bytes.TrimSpace(reqBody.Selection)) > 0 {
+			s.handleBrowserPathPickSelection(w, r, normalizedKind, reqBody)
+			return
+		}
+		pickerMode := "browse"
+		if reqBody.ManualOnly || (reqBody.NewRoot && normalizedKind == "directory") {
+			pickerMode = "manual"
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"kind":   normalizedKind,
+			"picker": pickerMode,
+		})
 		return
 	}
 

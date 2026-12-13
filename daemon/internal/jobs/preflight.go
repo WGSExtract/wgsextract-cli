@@ -1452,6 +1452,7 @@ func (l *limitedPreflightEvaluator) PrepareSubmission(ctx context.Context, req P
 // modules over bounded stdin/stdout JSON without touching the jobs owner.guard lock.
 type PythonPreflightEvaluator struct {
 	Executable    string
+	ResolvePython func() (executable string, extraEnv []string)
 	Args          []string
 	Cwd           string
 	Env           []string
@@ -1991,6 +1992,15 @@ func (e *PythonPreflightEvaluator) invokeAnyWithOptions(ctx context.Context, req
 	defer cancel()
 
 	executable := e.Executable
+	effectiveEnv := e.Env
+	if executable == "" && e.ResolvePython != nil {
+		if resolvedExe, resolvedEnv := e.ResolvePython(); resolvedExe != "" {
+			executable = resolvedExe
+			if effectiveEnv == nil && resolvedEnv != nil {
+				effectiveEnv = resolvedEnv
+			}
+		}
+	}
 	args := append([]string(nil), e.Args...)
 	if executable == "" {
 		executable = "python3"
@@ -2023,7 +2033,7 @@ func (e *PythonPreflightEvaluator) invokeAnyWithOptions(ctx context.Context, req
 	if e.Cwd != "" {
 		cmd.Dir = e.Cwd
 	}
-	cmd.Env = pythonBridgeEnvWithDir(e.Env, resolved.Executable, cmd.Dir)
+	cmd.Env = pythonBridgeEnvWithDir(effectiveEnv, resolved.Executable, cmd.Dir)
 	runner.ConfigureProcessGroup(cmd, false)
 
 	cmd.Stdin = bytes.NewReader(payload)
@@ -2149,12 +2159,16 @@ func scrubBridgeEnv(custom []string) []string {
 	return out
 }
 
-// pythonBridgeEnv scrubs daemon-internal GFC_* credentials and, when executable
+// PythonBridgeEnv scrubs daemon-internal GFC_* credentials and, when executable
 // is an explicit path (such as a Pixi/conda/venv Python binary), prepends its
 // absolute environment bin directories to PATH so bundled CLI tools like samtools and
 // bcftools are discovered even when wgsextractd was started outside that env.
-func pythonBridgeEnv(custom []string, executable string) []string {
+func PythonBridgeEnv(custom []string, executable string) []string {
 	return pythonBridgeEnvWithDir(custom, executable, "")
+}
+
+func pythonBridgeEnv(custom []string, executable string) []string {
+	return PythonBridgeEnv(custom, executable)
 }
 
 func pythonBridgeEnvWithDir(custom []string, executable, launchDir string) []string {

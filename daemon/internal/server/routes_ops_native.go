@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -87,6 +88,52 @@ func (s *Server) buildPreflightContextForWorkspace(ws workspaceSnapshot, local b
 		pctx.Network = s.effectiveNetworkMode()
 	}
 	return pctx
+}
+
+var nextWorkingCopyRe = regexp.MustCompile(`^/api/next/working-copies/[a-f0-9]{64}$`)
+
+// handleNativeNextWorkingCopies serves GET /api/next/working-copies and
+// DELETE /api/next/working-copies/{id} directly from the native preflight evaluator
+// for authenticated local desktop requests.
+func (s *Server) handleNativeNextWorkingCopies(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
+	if !auth.IsLocalDesktopRequest(r, info.listenPort) || !info.desktopAuthenticated {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: "This action is only available on this computer.", Code: "desktop_only"}, false)
+		return
+	}
+	if hasRequestBody(r) {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Code: "bad_length", Message: "This route does not accept a request body."}, false)
+		return
+	}
+	if r.URL.RawQuery != "" {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Code: "usage", Message: "Working copies do not accept query parameters."}, false)
+		return
+	}
+	ws := s.snapshotWorkspace()
+	qe, ok := s.preflight.(jobs.ServerQueryEvaluator)
+	if !ok || ws.nativeJobs == nil {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Code: "upstream_unavailable", Message: "Working copy service is unavailable."}, false)
+		return
+	}
+	pctx := s.buildPreflightContextForWorkspace(ws, true)
+	switch {
+	case r.URL.Path == "/api/next/working-copies" && r.Method == http.MethodGet:
+		res, err := qe.ListWorkingCopies(r.Context(), pctx)
+		if err != nil {
+			writeJobsError(w, err, false)
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
+	case nextWorkingCopyRe.MatchString(r.URL.Path) && r.Method == http.MethodDelete:
+		key := strings.TrimPrefix(r.URL.Path, "/api/next/working-copies/")
+		res, err := qe.RemoveWorkingCopy(r.Context(), key, pctx)
+		if err != nil {
+			writeJobsError(w, err, false)
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
+	default:
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusMethodNotAllowed, Code: "method_not_allowed", Message: "Method not allowed."}, false)
+	}
 }
 
 // handleNativeV1Ops serves native Phase 2 operation catalog, resource estimation, and

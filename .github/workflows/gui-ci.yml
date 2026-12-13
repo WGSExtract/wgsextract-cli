@@ -8,6 +8,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [ main ]
     paths:
+      - "daemon/**"
       - "gui/**"
       - "scripts/gen_server_openapi.py"
       - "scripts/installlab/gui/wgsextract-plan.json"
@@ -110,6 +111,14 @@ jobs:
 
       - name: Install GUI Python lint tools
         run: python3 -m pip install --group './pyproject.toml:lint'
+
+      - name: Test and build wgsextractd
+        working-directory: daemon
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go test -count=1 ./...
+          go build -o ../gui/app/dist/wgsextractd ./cmd/wgsextractd
 
       - name: Lint and test
         run: |

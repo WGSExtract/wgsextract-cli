@@ -182,6 +182,10 @@ type Config struct {
 	CommandCertifications map[string]string
 	// RemoteViewerConfigFile optionally overrides the private RemoteViewer/config.toml path.
 	RemoteViewerConfigFile string
+	// PythonExecutable is the optional explicit --python interpreter path whose environment bin
+	// directories are prepended to PATH for viewer/subprocess helpers when started outside an
+	// activated Pixi/conda/venv shell.
+	PythonExecutable string
 	// ViewerReferenceResolver optionally overrides executing scripts/viewer-reference.{sh,ps1} (useful in tests).
 	ViewerReferenceResolver viewer.ReferenceResolverFunc
 	// ViewerReadHook optionally observes completed local /viewer-data/* byte reads (useful in tests).
@@ -1413,6 +1417,8 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		s.handleNextStorage(w, req, authInfo)
 	case method == http.MethodPost && pathname == "/api/next/library/outputs/delete":
 		s.handleNativeNextLibraryOutputsDelete(w, req, authInfo)
+	case pathname == "/api/next/working-copies" || nextWorkingCopyRe.MatchString(pathname):
+		s.handleNativeNextWorkingCopies(w, req, authInfo)
 	case method == http.MethodPost && pathname == "/api/viewer/open":
 		s.handleViewerOpen(w, req, authInfo)
 	case method == http.MethodPost && pathname == "/api/viewer/open-context":

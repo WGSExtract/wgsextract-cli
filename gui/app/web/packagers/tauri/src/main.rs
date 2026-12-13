@@ -65,13 +65,7 @@ fn gfc_report_rendered(clock: tauri::State<'_, StartupClock>, page_ms: f64) {
 #[derive(Debug, Default, PartialEq, Eq)]
 struct LaunchOptions {
     ui_override: Option<&'static str>,
-    daemon: Option<DaemonSelection>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum DaemonSelection {
-    Bundled,
-    Explicit(PathBuf),
+    daemon_path: Option<PathBuf>,
 }
 
 fn parse_launch_options(
@@ -93,14 +87,9 @@ fn parse_launch_options(
                     _ => return Err("--ui must be followed by 'classic' or 'next'."),
                 },
             );
-        } else if argument == "--daemon" {
-            if options.daemon.is_some() {
-                return Err("Specify --daemon or --daemon-path at most once.");
-            }
-            options.daemon = Some(DaemonSelection::Bundled);
         } else if argument == "--daemon-path" {
-            if options.daemon.is_some() {
-                return Err("Specify --daemon or --daemon-path at most once.");
+            if options.daemon_path.is_some() {
+                return Err("Specify --daemon-path at most once.");
             }
             let Some(path) = args.next() else {
                 return Err("--daemon-path must be followed by a path to wgsextractd.");
@@ -108,15 +97,15 @@ fn parse_launch_options(
             if path.is_empty() {
                 return Err("--daemon-path must not be empty.");
             }
-            options.daemon = Some(DaemonSelection::Explicit(PathBuf::from(path)));
+            options.daemon_path = Some(PathBuf::from(path));
         } else if let Some(raw) = argument.to_str().and_then(|s| s.strip_prefix("--daemon=")) {
-            if options.daemon.is_some() {
-                return Err("Specify --daemon or --daemon-path at most once.");
+            if options.daemon_path.is_some() {
+                return Err("Specify --daemon-path at most once.");
             }
             if raw.is_empty() {
                 return Err("--daemon= must specify a path to wgsextractd.");
             }
-            options.daemon = Some(DaemonSelection::Explicit(PathBuf::from(raw)));
+            options.daemon_path = Some(PathBuf::from(raw));
         }
     }
     Ok(options)
@@ -136,7 +125,7 @@ fn main() {
         }
     };
     let ui_override = launch_options.ui_override;
-    let daemon_selection = launch_options.daemon;
+    let explicit_daemon_path = launch_options.daemon_path;
 
     // signal-hook only wakes a listener in the signal handler; Tauri and the
     // backend are touched from normal threads, never from signal context.
@@ -177,7 +166,7 @@ fn main() {
         })
         .setup(move |app| {
             print_metric(started_at, "appSetupStarted");
-            let paths = AppPaths::resolve(app, daemon_selection.as_ref())?;
+            let paths = AppPaths::resolve(app, explicit_daemon_path.as_deref())?;
             let settings_file =
                 app_update::UpdateNetworkSettingsFile::resolve(app.handle(), &paths)?;
             let home_dir = app.path().home_dir().ok();
@@ -196,19 +185,18 @@ fn main() {
             let picker_listener = TcpListener::bind(("127.0.0.1", 0))?;
             let picker_port = picker_listener.local_addr()?.port();
             start_native_picker_listener(picker_listener, app.handle().clone(), api_token.clone());
-            let (node_pid, port) = app.state::<BackendProcess>().launch(BackendLaunch {
+            let (backend_pid, port) = app.state::<BackendProcess>().launch(BackendLaunch {
                 paths: &paths,
                 picker_port,
                 application_name: &application_name,
                 application_version: &application_version,
                 api_token: &api_token,
                 ui_override,
-                daemon_path: paths.daemon_path.as_deref(),
                 app_settings_file: Some(&app_settings_path),
                 workspace_dir: Some(&workspace_dir),
             })?;
-            println!("node_pid={node_pid}");
-            print_metric(started_at, "nodeProcessStarted");
+            println!("backend_pid={backend_pid}");
+            print_metric(started_at, "backendProcessStarted");
             print_metric(started_at, "serverRootReady");
             write_test_harness_files(port, &api_token)?;
 
@@ -393,19 +381,17 @@ fn write_private_file(path: &Path, contents: &str) -> std::io::Result<()> {
 #[derive(Clone)]
 pub(crate) struct AppPaths {
     pub(crate) repo_root: PathBuf,
-    pub(crate) node_path: String,
-    pub(crate) server_script: PathBuf,
     pub(crate) bundle_root: PathBuf,
     /// The backend's data folder (settings.json and the CLI runtime setup installs), apart from the
     /// webview's and the logs' folders, which are named for the identifier.
     pub(crate) app_data_name: String,
     /// The backend's output, so a failure that ends it can be diagnosed (in the app's log folder).
     pub(crate) backend_log: Option<PathBuf>,
-    /// Optional `wgsextractd` binary when opted in via `--daemon` / `--daemon-path`.
-    pub(crate) daemon_path: Option<PathBuf>,
+    /// Absolute path to the standalone `wgsextractd` backend binary.
+    pub(crate) daemon_path: PathBuf,
 }
 
-/// The backend's data folder name: the installed app's (paths.ts's defaultAppDataName), or for a
+/// The backend's data folder name: the installed app's (defaultAppDataName), or for a
 /// debug build (`make tauri`, `tauri dev`) a development run's (devAppDataName), so running a
 /// checkout never touches the installed app's runtime or its copy of the bundle.
 const APP_DATA_NAME: &str = if cfg!(debug_assertions) {
@@ -417,34 +403,25 @@ const APP_DATA_NAME: &str = if cfg!(debug_assertions) {
 impl AppPaths {
     fn resolve(
         app: &tauri::App,
-        daemon_selection: Option<&DaemonSelection>,
+        explicit_daemon_path: Option<&Path>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let resource_root = app.path().resource_dir()?;
         let repo_root = repo_root(resource_root)?;
-        let daemon_path = match daemon_selection {
-            None => None,
-            Some(DaemonSelection::Bundled) => {
-                let exe = env::current_exe().ok();
-                Some(
-                    resolve_bundled_daemon_path(&repo_root, exe.as_deref()).ok_or_else(|| {
-                        format!(
-                            "Bundled wgsextractd binary not found under {} (pass --daemon-path PATH or omit --daemon to use Node)",
-                            repo_root.display()
-                        )
-                    })?,
-                )
-            }
-            Some(DaemonSelection::Explicit(path)) => {
+        let daemon_path = match explicit_daemon_path {
+            Some(path) => {
                 let launch_cwd = env::current_dir()?;
-                Some(resolve_explicit_daemon_path(path, &launch_cwd)?)
+                resolve_explicit_daemon_path(path, &launch_cwd)?
+            }
+            None => {
+                let exe = env::current_exe().ok();
+                resolve_bundled_daemon_path(&repo_root, exe.as_deref()).ok_or_else(|| {
+                    format!(
+                        "Bundled wgsextractd binary not found under {} (run `npm --prefix app run tauri:prepare-daemon` or pass --daemon-path PATH)",
+                        repo_root.display()
+                    )
+                })?
             }
         };
-        let node_path = if daemon_path.is_some() {
-            node_path(&repo_root).unwrap_or_default()
-        } else {
-            node_path(&repo_root)?
-        };
-        let server_script = repo_root.join("app/dist/web/src/server/main.js");
         let bundle_root = bundle_root(&repo_root);
         let app_data_name = std::env::var("WGSEXTRACT_GUI_APP_DATA_NAME")
             .ok()
@@ -456,19 +433,12 @@ impl AppPaths {
             .ok()
             .map(|dir| dir.join("backend.log"));
 
-        if daemon_path.is_none() && !server_script.exists() {
-            return Err(
-                format!("WebUI server script not found: {}", server_script.display()).into(),
-            );
-        }
         if !bundle_root.exists() {
             return Err(format!("Bundle root not found: {}", bundle_root.display()).into());
         }
 
         Ok(Self {
             repo_root,
-            node_path,
-            server_script,
             bundle_root,
             app_data_name,
             backend_log,
@@ -491,35 +461,6 @@ fn repo_root(resource_root: PathBuf) -> Result<PathBuf, Box<dyn std::error::Erro
             .to_path_buf());
     }
     Ok(resource_root)
-}
-
-fn node_path(repo_root: &Path) -> Result<String, Box<dyn std::error::Error>> {
-    let bundled = repo_root.join(if cfg!(windows) {
-        "node/node.exe"
-    } else {
-        "node/bin/node"
-    });
-    if bundled.exists() {
-        return Ok(child_process_path(&bundled));
-    }
-    if !cfg!(debug_assertions) {
-        return Err(format!("Bundled Node runtime not found: {}", bundled.display()).into());
-    }
-    if let Ok(path) = env::var("WGSEXTRACT_GUI_NODE_PATH") {
-        return Ok(path);
-    }
-    if cfg!(unix) {
-        for path in [
-            "/opt/homebrew/bin/node",
-            "/usr/local/bin/node",
-            "/usr/bin/node",
-        ] {
-            if Path::new(path).exists() {
-                return Ok(path.to_string());
-            }
-        }
-    }
-    Ok("node".to_string())
 }
 
 fn bundle_root(repo_root: &Path) -> PathBuf {
@@ -576,17 +517,17 @@ mod launch_options_tests {
     }
 
     #[test]
-    fn defaults_to_node_and_no_ui_override() {
+    fn defaults_to_bundled_daemon_and_no_ui_override() {
         assert_eq!(parse(&[]), Ok(LaunchOptions::default()));
     }
 
     #[test]
-    fn parses_ui_and_bundled_daemon_flags() {
+    fn parses_ui_flag() {
         assert_eq!(
-            parse(&["--ui", "next", "--daemon"]),
+            parse(&["--ui", "next"]),
             Ok(LaunchOptions {
                 ui_override: Some("next"),
-                daemon: Some(DaemonSelection::Bundled),
+                daemon_path: None,
             })
         );
     }
@@ -597,30 +538,26 @@ mod launch_options_tests {
             parse(&["--daemon-path", "/opt/bin/wgsextractd"]),
             Ok(LaunchOptions {
                 ui_override: None,
-                daemon: Some(DaemonSelection::Explicit(PathBuf::from(
-                    "/opt/bin/wgsextractd"
-                ))),
+                daemon_path: Some(PathBuf::from("/opt/bin/wgsextractd")),
             })
         );
         assert_eq!(
             parse(&["--daemon=/opt/bin/wgsextractd", "--ui", "classic"]),
             Ok(LaunchOptions {
                 ui_override: Some("classic"),
-                daemon: Some(DaemonSelection::Explicit(PathBuf::from(
-                    "/opt/bin/wgsextractd"
-                ))),
+                daemon_path: Some(PathBuf::from("/opt/bin/wgsextractd")),
             })
         );
     }
 
     #[test]
     fn rejects_duplicate_or_empty_daemon_flags_and_stops_at_double_dash() {
-        assert!(parse(&["--daemon", "--daemon"]).is_err());
-        assert!(parse(&["--daemon", "--daemon-path", "/x"]).is_err());
+        assert!(parse(&["--daemon-path", "/a", "--daemon-path", "/b"]).is_err());
+        assert!(parse(&["--daemon-path", "/a", "--daemon=/b"]).is_err());
         assert!(parse(&["--daemon-path"]).is_err());
         assert!(parse(&["--daemon="]).is_err());
         assert_eq!(
-            parse(&["--", "--daemon", "--ui", "next"]),
+            parse(&["--", "--daemon-path", "/x", "--ui", "next"]),
             Ok(LaunchOptions::default())
         );
     }

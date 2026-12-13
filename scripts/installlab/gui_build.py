@@ -68,8 +68,12 @@ def build_gui_artifacts(
     )
     try:
         resources = mount / "WGSExtract.app" / "Contents" / "Resources"
-        tauri = (resources / "node" / "bin" / "node").is_file()
-        if tauri:
+        has_daemon = (resources / "daemon" / "wgsextractd").is_file()
+        has_legacy_node = (resources / "node" / "bin" / "node").is_file()
+        tauri = has_daemon or has_legacy_node
+        if has_daemon:
+            pass  # wgsextractd ships its own `test-bundle` subcommand.
+        elif has_legacy_node:
             runner = resources / "app/dist/web/src/server/bundle-test-cli.js"
             if not runner.is_file():
                 raise FileNotFoundError(

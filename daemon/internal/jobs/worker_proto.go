@@ -244,10 +244,11 @@ type WorkerSpawner interface {
 // ExecWorkerSpawner spawns the real worker.py (or any configured executable/args)
 // isolated in its own OS process group via daemon/internal/runner.
 type ExecWorkerSpawner struct {
-	Executable string
-	Args       []string
-	Cwd        string
-	Env        []string
+	Executable    string
+	ResolvePython func() (executable string, extraEnv []string)
+	Args          []string
+	Cwd           string
+	Env           []string
 	// TerminateTree optionally overrides runner.TerminateProcessTree (for tests).
 	TerminateTree func(ctx context.Context, pid int, grace time.Duration) error
 }
@@ -259,10 +260,24 @@ func (s *ExecWorkerSpawner) Spawn(ctx context.Context, spec WorkerLaunchSpec) (W
 		return nil, ctx.Err()
 	}
 	executable := s.Executable
+	resolvedEnv := s.Env
 	args := s.Args
+	if executable == "" && s.ResolvePython != nil {
+		if dynExe, dynEnv := s.ResolvePython(); dynExe != "" {
+			executable = dynExe
+			if resolvedEnv == nil && dynEnv != nil {
+				resolvedEnv = dynEnv
+			}
+			if len(args) == 0 {
+				args = []string{"-m", "wgsextract_cli.server.worker"}
+			}
+		}
+	}
 	if executable == "" {
 		executable = "python3"
-		args = []string{"-m", "wgsextract_cli.server.worker"}
+		if len(args) == 0 {
+			args = []string{"-m", "wgsextract_cli.server.worker"}
+		}
 	}
 	resolved, err := runner.PlatformCommand(executable, args)
 	if err != nil {
@@ -277,8 +292,8 @@ func (s *ExecWorkerSpawner) Spawn(ctx context.Context, spec WorkerLaunchSpec) (W
 	}
 	if spec.Env != nil {
 		cmd.Env = pythonBridgeEnvWithDir(spec.Env, resolved.Executable, cmd.Dir)
-	} else if s.Env != nil {
-		cmd.Env = pythonBridgeEnvWithDir(s.Env, resolved.Executable, cmd.Dir)
+	} else if resolvedEnv != nil {
+		cmd.Env = pythonBridgeEnvWithDir(resolvedEnv, resolved.Executable, cmd.Dir)
 	} else {
 		cmd.Env = pythonBridgeEnvWithDir(nil, resolved.Executable, cmd.Dir)
 	}

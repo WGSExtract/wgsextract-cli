@@ -6,12 +6,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -239,90 +237,32 @@ func TestRunServeLauncherTokenNotEmbeddedInHTML(t *testing.T) {
 	}
 }
 
-func TestRunServeRejectsNonLoopbackUpstreamAndPasswordHashFlag(t *testing.T) {
-	t.Setenv("GFC_UPSTREAM_TOKEN", "backend-secret-token")
-	for _, bad := range []string{"http://localhost:8000", "http://192.0.2.10:8000", "http://127.0.0.1:8000/sub"} {
-		if err := runServe([]string{"--upstream", bad}); err == nil {
-			t.Fatalf("expected runServe to reject --upstream %q", bad)
+func TestRunServeRejectsRemovedLegacyFlags(t *testing.T) {
+	// Removed legacy flags --upstream, --manage-job-server, and --remote-password-hash must be rejected.
+	for _, args := range [][]string{
+		{"--upstream", "http://127.0.0.1:8000"},
+		{"--manage-job-server"},
+		{"--remote-password-hash", "scrypt$ln=15,r=8,p=1$abc$def"},
+	} {
+		if err := runServe(args); err == nil {
+			t.Fatalf("expected legacy flag %v to be rejected", args)
 		}
-	}
-	// Missing GFC_UPSTREAM_TOKEN with valid numeric loopback upstream must also fail.
-	t.Setenv("GFC_UPSTREAM_TOKEN", "")
-	if err := runServe([]string{"--upstream", "http://127.0.0.1:8000"}); err == nil {
-		t.Fatal("expected runServe to reject --upstream without GFC_UPSTREAM_TOKEN")
-	}
-	// Removed CLI flag --remote-password-hash must be rejected by flag parsing (P2-3).
-	if err := runServe([]string{"--remote-password-hash", "scrypt$ln=15,r=8,p=1$abc$def"}); err == nil {
-		t.Fatal("expected --remote-password-hash CLI flag to be rejected")
 	}
 }
 
-// P1 #13: Verify runServe production wiring (NO injected ToolsInventoryProvider or StorageClassifier)
-// runs real deps/list tool inventory (never falling back to /v1/system) and classifies storage paths.
-func TestRunServeProductionToolsAndStorageWithoutInjectedProviders(t *testing.T) {
-	var hitSystem atomic.Bool
-	var hitDepsList atomic.Bool
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer upstream-secret-tok" {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		switch {
-		case r.URL.Path == "/v1/system":
-			hitSystem.Store(true)
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{"cpu": 8, "memory_gb": 32})
-		case r.Method == http.MethodPost && r.URL.Path == "/v1/ops/deps/list":
-			hitDepsList.Store(true)
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusAccepted)
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": "job-deps-1"})
-		case r.Method == http.MethodGet && r.URL.Path == "/v1/jobs/job-deps-1/events":
-			w.Header().Set("Content-Type", "text/event-stream")
-			_, _ = w.Write([]byte("event: done\ndata: {\"status\":\"succeeded\"}\n\n"))
-		case r.Method == http.MethodGet && r.URL.Path == "/v1/jobs/job-deps-1":
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"id":     "job-deps-1",
-				"status": "succeeded",
-				"result": map[string]any{
-					"details": map[string]any{
-						"tools": []map[string]any{
-							{
-								"name":    "WGSExtract-cli",
-								"group":   "mandatory",
-								"path":    "/usr/local/bin/wgsextract",
-								"version": "wgsextract 0.12.3",
-							},
-							{
-								"name":    "samtools",
-								"group":   "mandatory",
-								"path":    "/usr/local/bin/samtools",
-								"version": "samtools 1.21",
-							},
-						},
-					},
-				},
-			})
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	defer upstream.Close()
-
+// Verify runServe production wiring classifies storage paths without injected providers.
+func TestRunServeProductionStorageWithoutInjectedProviders(t *testing.T) {
 	wsDir := t.TempDir()
 	portFile := filepath.Join(t.TempDir(), "prod.port")
 	token := strings.Repeat("P", 32)
 	t.Setenv("GFC_PORT_FILE", portFile)
 	t.Setenv("GFC_API_TOKEN", token)
-	t.Setenv("GFC_UPSTREAM_TOKEN", "upstream-secret-tok")
 
 	errCh := make(chan error, 1)
 	go func() {
 		errCh <- runServe([]string{
 			"--host", "127.0.0.1",
 			"--port", "0",
-			"--upstream", upstream.URL,
 			"--workspace-dir", wsDir,
 		})
 	}()
@@ -356,33 +296,10 @@ func TestRunServeProductionToolsAndStorageWithoutInjectedProviders(t *testing.T)
 		return resp, b
 	}
 
-	// 1. POST /api/next/tools must invoke deps/list, NOT /v1/system, and return normalized tools + provenance!
-	resp, body := postJSON("/api/next/tools", `{"diagnostics":true}`)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("POST /api/next/tools failed: %d %s", resp.StatusCode, string(body))
-	}
-	if hitSystem.Load() {
-		t.Fatal("POST /api/next/tools must NOT query /v1/system")
-	}
-	if !hitDepsList.Load() {
-		t.Fatal("POST /api/next/tools did not invoke /v1/ops/deps/list")
-	}
-	var toolsDoc struct {
-		Status     string           `json:"status"`
-		CLIVersion string           `json:"cliVersion"`
-		Tools      []map[string]any `json:"tools"`
-	}
-	if err := json.Unmarshal(body, &toolsDoc); err != nil {
-		t.Fatalf("decode tools response: %v body=%s", err, string(body))
-	}
-	if toolsDoc.Status != "ok" || toolsDoc.CLIVersion != "0.12.3" || len(toolsDoc.Tools) != 2 {
-		t.Fatalf("unexpected tools inventory response: %s", string(body))
-	}
-
-	// 2. POST /api/next/settings/storage must classify cloud & local paths with HTTP 200 (no 503!).
+	// POST /api/next/settings/storage must classify cloud & local paths with HTTP 200 (no 503!).
 	cloudCandidate := filepath.Join(wsDir, "OneDrive - Personal", "genomes")
 	cloudPayload, _ := json.Marshal(map[string]any{"candidate": cloudCandidate})
-	resp, body = postJSON("/api/next/settings/storage", string(cloudPayload))
+	resp, body := postJSON("/api/next/settings/storage", string(cloudPayload))
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("POST /api/next/settings/storage (cloud) failed: %d %s", resp.StatusCode, string(body))
 	}

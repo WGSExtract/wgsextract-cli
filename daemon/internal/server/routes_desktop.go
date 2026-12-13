@@ -24,6 +24,7 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/opener"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
 
 const maxResultDocumentBytes = 4 << 20 // 4 MiB
@@ -57,6 +58,8 @@ var (
 	}
 
 	nextDefaultSettings = map[string]any{
+		"atomic_outputs":               false,
+		"keep_awake":                   false,
 		"server_max_jobs":              int64(1),
 		"server_job_history_min_jobs":  int64(100),
 		"server_job_history_max_bytes": int64(64 << 20),
@@ -539,6 +542,20 @@ func (s *Server) applyAllowedRoots(ctx context.Context, capturedGen uint64, targ
 	return markApplied(capturedGen, &destructive)
 }
 
+func (s *Server) nextSettingsLabels(ctx context.Context, acceptLanguage string) map[string]any {
+	s.bundleMu.RLock()
+	manifest := s.manifest
+	bundleRoot := s.bundleRoot
+	s.bundleMu.RUnlock()
+	defaultCode, options := s.collectLocaleOptions(ctx, manifest, bundleRoot)
+	locale := matchLocalizationCode(preferredLocalesFromHeader(acceptLanguage), options)
+	if locale == "" {
+		locale = defaultCode
+	}
+	table := s.loadStringTable(ctx, manifest, locale, bundleRoot)
+	return localizationLabels(table)
+}
+
 func (s *Server) handleNextSettings(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
 	var ignored map[string]any
 	if herr := decodeJSONBody(r, s.cfg.MaxBodyBytes, &ignored); herr != nil {
@@ -546,21 +563,46 @@ func (s *Server) handleNextSettings(w http.ResponseWriter, r *http.Request, info
 		return
 	}
 	hostName, _ := os.Hostname()
+	var (
+		manifest   *runner.BundleManifest
+		bundleRoot string
+		bundleGen  int64
+		setupRev   int64
+		wsMoveRev  string
+	)
+	if snap, berr := s.snapshotBundleForRequest(r.Context(), nil); berr == nil {
+		manifest = snap.manifest
+		bundleRoot = snap.bundleRoot
+		bundleGen = snap.generation
+		setupRev = snap.setupRevision
+		wsMoveRev = snap.moveRevision
+	} else {
+		s.bundleMu.RLock()
+		manifest = s.manifest
+		bundleRoot = s.bundleRoot
+		bundleGen = s.bundleGeneration
+		setupRev = s.setupRevision
+		wsMoveRev = s.workspaceMoveRevision
+		s.bundleMu.RUnlock()
+	}
+	labels := s.nextSettingsLabels(r.Context(), r.Header.Get("Accept-Language"))
+
 	if info.remoteSession != nil {
 		if s.isRemoteAccessSuppressed() {
 			writeHTTPError(w, auth.RemoteAccessSuppressedError(), false)
 			return
 		}
 		payload := map[string]any{
-			"path":            "",
-			"target":          "",
-			"values":          map[string]any{"keep_awake": false},
-			"workspace":       "",
-			"bundleWorkspace": "",
-			"hostName":        hostName,
-			"remote":          true,
-			"remoteSession":   *info.remoteSession,
-			"ui":              "next",
+			"path":              "",
+			"target":            "",
+			"values":            map[string]any{"keep_awake": false},
+			"workspace":         "",
+			"bundleWorkspace":   "",
+			"workingCopyLabels": labels["workingCopyStrings"],
+			"hostName":          hostName,
+			"remote":            true,
+			"remoteSession":     *info.remoteSession,
+			"ui":                "next",
 			"network": map[string]any{
 				"consent":           "deferred",
 				"mode":              "off",
@@ -570,6 +612,9 @@ func (s *Server) handleNextSettings(w http.ResponseWriter, r *http.Request, info
 		}
 		if s.cfg.AppVersion != "" {
 			payload["appVersion"] = s.cfg.AppVersion
+		}
+		if manifest != nil && manifest.Version != "" {
+			payload["bundleVersion"] = manifest.Version
 		}
 		if s.cfg.CLIVersion != "" {
 			payload["cliVersion"] = s.cfg.CLIVersion
@@ -598,6 +643,22 @@ func (s *Server) handleNextSettings(w http.ResponseWriter, r *http.Request, info
 		return
 	}
 	values := extractEditableSettings(doc)
+	if manifest != nil {
+		if ctrl, ferr := runner.FindConfigEditorControl(manifest, "wgs_settings"); ferr == nil {
+			for _, setting := range ctrl.Settings {
+				k := setting.Key
+				if k == "" {
+					k = setting.ID
+				}
+				if _, ok := nextEditableSettings[k]; !ok {
+					continue
+				}
+				if _, exists := values[k]; !exists && setting.Value != nil {
+					values[k] = setting.Value
+				}
+			}
+		}
+	}
 	allowedRoots := extractAllowedRoots(doc)
 	workspace := s.activeWorkspaceDir()
 
@@ -632,11 +693,18 @@ func (s *Server) handleNextSettings(w http.ResponseWriter, r *http.Request, info
 		"values":                  values,
 		"workspace":               workspace,
 		"workspaceLabel":          workspace,
-		"bundleWorkspace":         s.cfg.BundleRoot,
+		"bundleWorkspace":         bundleRoot,
+		"workingCopyLabels":       labels["workingCopyStrings"],
+		"jobHistoryLabels":        labels["jobHistoryStrings"],
+		"setupLabels":             labels["nextSetupStrings"],
+		"parityLabels":            labels["nextSettingsStrings"],
 		"allowedRoots":            perms["allowedRoots"],
 		"allowedRootLabels":       perms["allowedRootLabels"],
 		"rootsRestartRequired":    perms["rootsRestartRequired"],
 		"removalsRestartRequired": perms["removalsRestartRequired"],
+		"workspaceRevision":       wsMoveRev,
+		"setupRevision":           setupRev,
+		"bundleGeneration":        bundleGen,
 		"hostName":                hostName,
 		"remote":                  false,
 		"ui":                      uiVal,
@@ -653,8 +721,20 @@ func (s *Server) handleNextSettings(w http.ResponseWriter, r *http.Request, info
 	if s.cfg.AppVersion != "" {
 		payload["appVersion"] = s.cfg.AppVersion
 	}
+	if manifest != nil && manifest.Version != "" {
+		payload["bundleVersion"] = manifest.Version
+	}
 	if s.cfg.CLIVersion != "" {
 		payload["cliVersion"] = s.cfg.CLIVersion
+	}
+	if bundleRoot != "" {
+		if st := s.readBundleState(bundleRoot); st != nil {
+			for _, key := range []string{"colorTheme", "useNamesInLinks", "healthTasksAcknowledged", "dismissedJobIDs"} {
+				if v, ok := st[key]; ok {
+					payload[key] = v
+				}
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, payload)
 }

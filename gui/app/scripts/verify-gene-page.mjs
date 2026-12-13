@@ -3,16 +3,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { cp, mkdir, readdir, stat, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { chromium } from "playwright";
-import { loadLocalizedBundle } from "../dist/web/src/server/bundle-loader.js";
-import { createProcessManager } from "../dist/web/src/server/process-runner.js";
-import { createRequestHandler } from "../dist/web/src/server/routes.js";
-import { registerUsersWorkspace } from "../dist/web/src/server/users-workspace.js";
 import { offlineCliAppDir } from "./offline-cli-runtime.mjs";
 import { configureOfflineVerification } from "./offline-verification-settings.mjs";
+import { defaultDesktopAssetArgs, ensureWgsextractd, startWgsextractd } from "./wgsextractd-bin.mjs";
 
 const root = path.resolve(import.meta.dirname, "../../..");
 const { values } = parseArgs({ options: {
@@ -22,7 +18,8 @@ if (!values.out) throw new Error("Usage: node scripts/verify-gene-page.mjs --out
 const output = path.resolve(values.out);
 assert.ok(output.startsWith(`${path.join(root, "out")}${path.sep}`), "Evidence and fixtures must stay under this checkout's out/.");
 await mkdir(output, { recursive: true });
-await configureOfflineVerification(output);
+const daemonBin = ensureWgsextractd();
+const { appSupportDir, settingsFile } = await configureOfflineVerification(output);
 const cli = path.resolve(values["cli-root"]);
 const bin = path.join(cli, ".pixi/envs/default", process.platform === "win32" ? "" : "bin");
 const python = path.join(bin, process.platform === "win32" ? "python.exe" : "python");
@@ -86,37 +83,44 @@ const bam = path.join(library, "sample.bam");
 const vcf = path.join(library, "sample.vcf.gz");
 const bundleRoot = path.join(output, "bundle");
 await cp(path.join(root, "gui/examples/WGSExtract"), bundleRoot, { recursive: true });
-registerUsersWorkspace(bundleRoot, output);
 const config = path.join(output, "config.toml");
 await writeFile(config, [
     `mygenomes_library = ${JSON.stringify(library)}`,
     `reference_library = ${JSON.stringify(path.join(output, "reference"))}`,
     `reference_genome_library = ${JSON.stringify(path.join(output, "reference", "genomes"))}`,
-    `state_directory = ${JSON.stringify(path.join(output, "state"))}`, "",
+    `state_directory = ${JSON.stringify(path.join(output, "state"))}`,
+    `server_allowed_paths = [${JSON.stringify(output)}]`, "",
 ].join("\n"));
 await writeFile(path.join(bundleRoot, "state.json"), JSON.stringify({
     configFilePaths: { wgs_settings: config }, fieldValues: { bam_path: bam, vcf_path: vcf },
     uiMode: "advanced", setupExpanded: false, setupRun: { status: "succeeded", results: [] },
 }));
-const manager = createProcessManager({ maxOutputBytes: 1048576, maxErrorBytes: 65536 });
-const load = () => loadLocalizedBundle("en", path.join(root, "gui"), bundleRoot, bundleRoot);
-const loaded = await load();
-const handler = createRequestHandler({
-    ...loaded, apiToken: "offline-verification-only", bundleRoot, repoRoot: path.join(root, "gui"),
-    distRoot: path.join(root, "gui/app/dist"), webRoot: path.join(root, "gui/app/web"),
-    maxBodyBytes: 1048576, dynamicActions: new Map(),
-    runProcess: (script, args, options) => manager.runProcess(script, args, { ...options, env: { ...options.env, WGSEXTRACT_APP_DIR: cliRuntime.appDir } }),
-    localizedBundleLoader: { load }, enableDevReload: false, addDevReloadClient() {},
-});
-const server = createServer(handler);
-await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-const url = `http://127.0.0.1:${server.address().port}`;
 const browser = await chromium.launch({ executablePath: values.chromium, headless: true });
 const external = [];
 const errors = [];
 // Created right before the try so its finally removes it (requests that use it start inside).
 const cliRuntime = await offlineCliAppDir(cli);
+let daemon;
 try {
+    daemon = await startWgsextractd({
+        binary: daemonBin,
+        args: [
+            "--host", "127.0.0.1",
+            "--port", "0",
+            "--bundle", bundleRoot,
+            "--workspace-dir", output,
+            "--config-file", config,
+            "--app-support-dir", appSupportDir,
+            "--app-settings-file", settingsFile,
+            "--native-jobs",
+            "--native-library",
+            "--viewer-files",
+            "--python", python,
+            ...defaultDesktopAssetArgs(),
+        ],
+        env: { ...process.env, WGSEXTRACT_APP_DIR: cliRuntime.appDir },
+    });
+    const url = daemon.url;
     const context = await browser.newContext({ viewport: { width: 1440, height: 1100 }, serviceWorkers: "block" });
     await context.route("**/*", (route) => {
         if (new URL(route.request().url()).origin !== url) {
@@ -218,9 +222,7 @@ try {
 } finally {
     try {
         await browser.close();
-        await manager.terminateAllProcesses();
-        server.closeAllConnections();
-        await new Promise((resolve) => server.close(resolve));
+        await daemon?.close();
     } finally {
         await cliRuntime.dispose();
     }
