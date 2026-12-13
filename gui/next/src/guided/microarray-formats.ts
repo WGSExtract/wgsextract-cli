@@ -78,12 +78,13 @@ export const microarrayFormatSpecs = [
   },
   {
     id: "23andme_v2",
-    version: "v1/v2",
+    version: "v2",
     groupId: "23andme",
     categoryId: "consumer",
     vendorLabel: "23andMe",
     outputKind: "kit",
     outputFiles: 1,
+    footnote: "build36",
   },
   {
     id: "23andme_v3",

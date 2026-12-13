@@ -821,7 +821,6 @@
 "options.microarray.formats.group.aadr.tooltip" = "Chaque fichier suivant est un sur-ensemble du précédent."  # i18n-source-hash:06c8fd9e
 "options.microarray.formats.group.nucleus.tooltip" = "Le fichier RAW de puce à ADN de Nucleus Genomics : celui que Nucleus extrait de son test de laboratoire WGS 30x et vous fournit."  # i18n-source-hash:d6861c71
 "options.microarray.formats.v1.title" = "v1"  # i18n-ignore i18n-source-hash:5a6df720
-"options.microarray.formats.v1-v2.title" = "v1/v2"  # i18n-ignore
 "options.microarray.formats.v2.title" = "v2"  # i18n-ignore i18n-source-hash:a1047eab
 "options.microarray.formats.v2ab.title" = "v2ab"  # i18n-ignore
 "options.microarray.formats.v2cd.title" = "v2cd"  # i18n-ignore
