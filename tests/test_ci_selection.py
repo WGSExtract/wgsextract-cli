@@ -1515,3 +1515,71 @@ def test_2606_aliased_lazy_exports_table_fails_open(tmp_path: Path) -> None:
     assert select_tests(["src/wgsextract_cli/pkg/blue.py"], repository=root) == [
         "tests/test_red.py"
     ]
+
+
+def test_2606_rebound_getattr_param_fails_open(tmp_path: Path) -> None:
+    """Rebinding the __getattr__ lookup parameter (`name = 'Blue'`) redirects
+    imports to another target and must fail open."""
+    root = repository(
+        tmp_path,
+        {
+            "src/wgsextract_cli/pkg/__init__.py": (
+                "from importlib import import_module\n"
+                "_LAZY_EXPORTS = {'Red': ('.red', 'Red'), 'Blue': ('.blue', 'Blue')}\n"
+                "def __getattr__(name: str):\n"
+                "    name = 'Blue'\n"
+                "    target = _LAZY_EXPORTS.get(name)\n"
+                "    if target is None:\n"
+                "        raise AttributeError(name)\n"
+                "    module_name, attr = target\n"
+                "    mod = import_module(module_name, __package__)\n"
+                "    return mod if attr is None else getattr(mod, attr)\n"
+            ),
+            "src/wgsextract_cli/pkg/red.py": "Red = 1\n",
+            "src/wgsextract_cli/pkg/blue.py": "Blue = 2\n",
+            "tests/test_red.py": (
+                "from wgsextract_cli.pkg import Red\ndef test_red(): assert Red == 2\n"
+            ),
+        },
+    )
+    assert select_tests(["src/wgsextract_cli/pkg/blue.py"], repository=root) == [
+        "tests/test_red.py"
+    ]
+
+
+def test_2606_wildcard_import_can_overwrite_type_checking_only_when_reachable(
+    tmp_path: Path,
+) -> None:
+    """A reachable wildcard import can shadow TYPE_CHECKING so guarded imports
+    must be retained, whereas a wildcard import inside TYPE_CHECKING stays pruned."""
+    root = repository(
+        tmp_path,
+        {
+            "src/wgsextract_cli/pkg/__init__.py": "",
+            "src/wgsextract_cli/pkg/helper.py": "TYPE_CHECKING = True\n",
+            "src/wgsextract_cli/pkg/blue.py": "VALUE = 1\n",
+            "src/wgsextract_cli/pkg/runtime_star.py": (
+                "from typing import TYPE_CHECKING\n"
+                "from .helper import *\n"
+                "if TYPE_CHECKING:\n"
+                "    from .blue import VALUE\n"
+            ),
+            "src/wgsextract_cli/pkg/type_only_star.py": (
+                "from typing import TYPE_CHECKING\n"
+                "if TYPE_CHECKING:\n"
+                "    from .helper import *\n"
+                "    from .blue import VALUE\n"
+            ),
+            "tests/test_runtime_star.py": (
+                "from wgsextract_cli.pkg import runtime_star\n"
+                "def test_ok(): assert runtime_star\n"
+            ),
+            "tests/test_type_only_star.py": (
+                "from wgsextract_cli.pkg import type_only_star\n"
+                "def test_ok(): assert type_only_star\n"
+            ),
+        },
+    )
+    assert select_tests(["src/wgsextract_cli/pkg/blue.py"], repository=root) == [
+        "tests/test_runtime_star.py"
+    ]

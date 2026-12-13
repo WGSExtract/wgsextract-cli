@@ -190,6 +190,10 @@ def _runtime_nodes(tree: ast.Module) -> list[ast.AST]:
     while pending:
         current = pending.pop()
         nodes.append(current)
+        if isinstance(current, ast.ImportFrom) and any(
+            alias.name == "*" for alias in current.names
+        ):
+            return list(ast.walk(tree))
         if isinstance(current, ast.If) and is_type_checking_guard(current.test):
             pending.append(current.test)
             pending.extend(reversed(current.orelse))
@@ -272,6 +276,25 @@ def _lazy_export_table(
     for sub in ast.walk(fn):
         if isinstance(sub, ast.Name) and isinstance(sub.ctx, (ast.Store, ast.Del)):
             assigned_counts[sub.id] = assigned_counts.get(sub.id, 0) + 1
+        elif isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if sub is not fn:
+                assigned_counts[sub.name] = assigned_counts.get(sub.name, 0) + 1
+        elif isinstance(sub, ast.Import):
+            for alias in sub.names:
+                local = alias.asname or alias.name.partition(".")[0]
+                assigned_counts[local] = assigned_counts.get(local, 0) + 1
+        elif isinstance(sub, ast.ImportFrom):
+            for alias in sub.names:
+                if alias.name == "*":
+                    return None
+                local = alias.asname or alias.name
+                assigned_counts[local] = assigned_counts.get(local, 0) + 1
+        elif isinstance(sub, ast.ExceptHandler) and sub.name:
+            assigned_counts[sub.name] = assigned_counts.get(sub.name, 0) + 1
+        elif isinstance(sub, (ast.MatchAs, ast.MatchStar)) and sub.name:
+            assigned_counts[sub.name] = assigned_counts.get(sub.name, 0) + 1
+        elif isinstance(sub, ast.MatchMapping) and sub.rest:
+            assigned_counts[sub.rest] = assigned_counts.get(sub.rest, 0) + 1
         if isinstance(sub, ast.Assign) and len(sub.targets) == 1:
             tgt, val = sub.targets[0], sub.value
             if isinstance(tgt, ast.Name):
@@ -308,7 +331,7 @@ def _lazy_export_table(
                 isinstance(f, ast.Attribute) and f.attr == "import_module"
             ):
                 import_calls.append(sub)
-    if len(import_calls) != 1:
+    if len(import_calls) != 1 or assigned_counts.get(param_name, 0) > 0:
         return None
     call = import_calls[0]
     arg0 = _call_argument(call, 0, "name")
