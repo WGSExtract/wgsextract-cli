@@ -118,6 +118,7 @@ async function bootstrap(locale?: string): Promise<boolean> {
         // At launch, or when a loaded bundle changes the mode; a reload in the same mode (a language change, say) keeps the pane as it was.
         applyUIModeTerminalVisibilityIfChanged();
         state.setupRun = bundle.bundleState?.setupRun ?? null;
+        state.cliRuntimeReady = bundle.cliRuntimeReady === true;
         state.appVersion = bundle.appVersion ?? "";
         state.appVersionDev = bundle.appVersionDev === true;
         state.workspaceLocation = bundle.workspaceLocation ?? null;

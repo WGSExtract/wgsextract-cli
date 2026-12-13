@@ -404,6 +404,10 @@ func verifiedIndexes(
 	return out
 }
 
+func isDeletableFileOrigin(origin Origin) bool {
+	return defaultLibraryPolicy.IsDeletableOrigin(string(origin))
+}
+
 func removableOutputsPlan(
 	files []LibraryFile,
 	locations map[string]string,
@@ -414,7 +418,7 @@ func removableOutputsPlan(
 ) ([]LibraryRemovableFile, map[string][]sidecarStamp) {
 	genIDs := make(map[string]struct{})
 	for _, f := range files {
-		if f.Origin == OriginGenerated {
+		if isDeletableFileOrigin(f.Origin) {
 			genIDs[f.ID] = struct{}{}
 		}
 	}
@@ -443,7 +447,7 @@ func removableOutputsPlan(
 	items := make([]LibraryRemovableFile, 0, len(genIDs))
 	stampsByID := make(map[string][]sidecarStamp, len(genIDs))
 	for _, f := range files {
-		if f.Origin != OriginGenerated {
+		if !isDeletableFileOrigin(f.Origin) {
 			continue
 		}
 		loc, ok := locations[f.ID]
@@ -738,7 +742,7 @@ func deleteVerifiedOutputsLocked(
 		if !exists {
 			return nil, errNotFound("This generated output is no longer available.")
 		}
-		if f.Origin != OriginGenerated {
+		if err := defaultLibraryPolicy.RequireDeletableOrigin(string(f.Origin)); err != nil {
 			return nil, errLabFileProtected(f.Name)
 		}
 		loc, hasLoc := locations[fid]

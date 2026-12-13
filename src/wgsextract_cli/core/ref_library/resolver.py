@@ -254,7 +254,10 @@ def _candidate_compatibility(
         overlap = input_lengths.keys() & cand_lengths.keys()
         if not overlap:
             return 0
-        if all(cand_lengths[name] == input_lengths[name] for name in overlap):
+        if all(
+            name in cand_lengths and cand_lengths[name] == length
+            for name, length in input_lengths.items()
+        ):
             return 2
         return 1
     return 2 if want_chr is not None and cand_chr == want_chr else -1
@@ -298,7 +301,7 @@ def reresolve_reference_for_build(
         if chr_prefix is not None
         else (_contig_chr_prefix(input_lengths) if input_lengths else None)
     )
-    check_contigs = want_chr is not None or bool(input_sequences)
+    check_contigs = want_chr is not None or bool(input_sequences) or bool(input_lengths)
 
     guessed_rank = -1
     if not build_mismatch:
@@ -307,10 +310,11 @@ def reresolve_reference_for_build(
         guessed_rank = _candidate_compatibility(
             guessed, input_sequences, input_lengths, want_chr, probe
         )
-        if guessed_rank in (2, -1):
+        if guessed_rank == 2:
             return guessed
         logging.debug(
-            f"Contig mismatch detected (Build={build}, Path={guessed}). "
+            f"Contig mismatch or missing index metadata detected "
+            f"(Build={build}, Path={guessed}, rank={guessed_rank}). "
             "Re-resolving FASTA..."
         )
     else:

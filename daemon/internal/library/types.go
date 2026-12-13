@@ -208,11 +208,12 @@ func (s *CoverageSummary) Clone() *CoverageSummary {
 }
 
 // CoverageFileTarget identifies a visible local BAM/CRAM file eligible for saved
-// coverage job enrichment.
+// coverage job enrichment, together with any scanner-authorized root aliases.
 type CoverageFileTarget struct {
-	FileID string
-	Path   string
-	Stamp  FileStamp
+	FileID  string
+	Path    string
+	Aliases []string
+	Stamp   FileStamp
 }
 
 // LibrarySelection matches LibrarySelection in src/wgsextract_cli/server/transport.py.

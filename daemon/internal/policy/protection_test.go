@@ -55,6 +55,26 @@ func TestDestructiveAndLabOriginalProtection(t *testing.T) {
 		t.Fatalf("RequireDeletableOrigin(generated) = %v", err)
 	}
 
+	// Zero-valued and nil policies must fail closed even for empty origin.
+	var nilPolicy *policy.ResolvedPolicy
+	emptyPolicy := &policy.ResolvedPolicy{}
+	for _, tc := range []struct {
+		name string
+		pol  *policy.ResolvedPolicy
+	}{
+		{name: "nil", pol: nilPolicy},
+		{name: "zero-valued", pol: emptyPolicy},
+	} {
+		for _, origin := range []string{"", "generated", "lab"} {
+			if tc.pol.IsDeletableOrigin(origin) {
+				t.Fatalf("%s policy IsDeletableOrigin(%q) = true, want false", tc.name, origin)
+			}
+			if err := tc.pol.RequireDeletableOrigin(origin); !errors.Is(err, policy.ErrLabFileProtected) {
+				t.Fatalf("%s policy RequireDeletableOrigin(%q) = %v, want ErrLabFileProtected", tc.name, origin, err)
+			}
+		}
+	}
+
 	if err := resolved.RequireDestructiveAllowed(false); !errors.Is(err, policy.ErrDestructiveDisabled) {
 		t.Fatalf("RequireDestructiveAllowed(false) = %v, want ErrDestructiveDisabled", err)
 	}

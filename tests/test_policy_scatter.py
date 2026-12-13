@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
+import os
+import re
+import sys
 from pathlib import Path
+from types import MappingProxyType
+
+import pytest
 
 from scripts.check_policy_scatter import (
+    ScatterRule,
     find_stale_allowlist_entries,
     is_central_policy_path,
     scan_repository,
@@ -78,3 +85,79 @@ def test_scatter_rules_catch_newly_added_scattered_patterns(tmp_path: Path) -> N
         'DISCLAIMER = default_clinical_disclaimer("acmg")\n'
     )
     assert scan_text("src/wgsextract_cli/core/clean.py", clean_text) == []
+
+
+def test_allowlist_ratchet_fails_when_second_occurrence_added(tmp_path: Path) -> None:
+    rel = "src/wgsextract_cli/api/health.py"
+    target = tmp_path / rel
+    target.parent.mkdir(parents=True)
+
+    # One occurrence matches the audited allowlisted count (1): clean and not stale.
+    target.write_text('NOTE = "This report is not a diagnosis."\n', encoding="utf-8")
+    assert scan_repository(tmp_path) == []
+
+    rule = ScatterRule(
+        rule_id="hardcoded_not_a_diagnosis",
+        pattern=re.compile(r"\bnot a diagnosis\b", re.IGNORECASE | re.ASCII),
+        guidance="Use central policy.",
+        allowlisted_counts=MappingProxyType({rel: 1}),
+        hints=("not a diagnosis",),
+    )
+    assert find_stale_allowlist_entries(tmp_path, rules=(rule,)) == []
+
+    # Adding a second prohibited occurrence to the same allowlisted file MUST FAIL!
+    target.write_text(
+        'NOTE_1 = "This report is not a diagnosis."\n'
+        'NOTE_2 = "Second copy: not a diagnosis."\n',
+        encoding="utf-8",
+    )
+    violations = scan_repository(tmp_path, rules=(rule,))
+    assert len(violations) == 1
+    assert violations[0].path == rel
+    assert violations[0].line_number == 2
+    assert violations[0].rule_id == "hardcoded_not_a_diagnosis"
+    assert "allowlisted max 1" in violations[0].guidance
+
+    # Tightening check: if actual count drops below allowlisted max (2 -> 1), flagged as stale.
+    looser_rule = ScatterRule(
+        rule_id="hardcoded_not_a_diagnosis",
+        pattern=re.compile(r"\bnot a diagnosis\b", re.IGNORECASE | re.ASCII),
+        guidance="Use central policy.",
+        allowlisted_counts=MappingProxyType({rel: 3}),
+        hints=("not a diagnosis",),
+    )
+    stale = find_stale_allowlist_entries(tmp_path, rules=(looser_rule,))
+    assert len(stale) == 1
+    assert "exceeds actual 2" in stale[0]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX symlinks and FIFOs")
+def test_scatter_scanner_refuses_symlinks_and_nonregular_files(tmp_path: Path) -> None:
+    checkout = tmp_path / "checkout"
+    src_dir = checkout / "src" / "pkg"
+    src_dir.mkdir(parents=True)
+
+    # Outside checkout directory with a violating file.
+    outside_dir = tmp_path / "outside"
+    outside_dir.mkdir()
+    outside_file = outside_dir / "leak.py"
+    outside_file.write_text('ERR = "lab_file_protected"\n', encoding="utf-8")
+
+    # Directory symlink and file symlink pointing outside checkout must NOT be followed.
+    (src_dir / "linked_dir").symlink_to(outside_dir)
+    (src_dir / "linked_file.py").symlink_to(outside_file)
+    # Non-regular FIFO with a .py suffix must NOT be opened (would block if opened).
+    os.mkfifo(src_dir / "pipe.py")
+
+    assert scan_repository(checkout) == []
+
+    # Stale-allowlist validation must ALSO refuse symlinked allowlist targets.
+    rule = ScatterRule(
+        rule_id="hardcoded_lab_file_protected",
+        pattern=re.compile(r"""["'`]lab_file_protected["'`]""", re.ASCII),
+        guidance="Use central policy.",
+        allowlisted_counts=MappingProxyType({"src/pkg/linked_file.py": 1}),
+    )
+    stale = find_stale_allowlist_entries(checkout, rules=(rule,))
+    assert len(stale) == 1
+    assert "not a regular file" in stale[0]

@@ -102,6 +102,31 @@ type historyEntry struct {
 	coverage     *CoverageReceipt
 }
 
+type coverageIndexKey struct {
+	path      string
+	sizeBytes int64
+}
+
+func coverageReceiptIndexKey(r *CoverageReceipt) (coverageIndexKey, bool) {
+	if r == nil || r.Summary.Scope != "whole_file" || r.Summary.MeanDepth == nil {
+		return coverageIndexKey{}, false
+	}
+	if !isLocalAbsCoveragePath(r.InputPath) || !isLocalAbsCoveragePath(r.RequestedInput) {
+		return coverageIndexKey{}, false
+	}
+	if r.CanonicalPath != "" && !isLocalAbsCoveragePath(r.CanonicalPath) {
+		return coverageIndexKey{}, false
+	}
+	expected := r.InputPath
+	if r.CanonicalPath != "" {
+		expected = r.CanonicalPath
+	}
+	return coverageIndexKey{
+		path:      normCoveragePath(expected),
+		sizeBytes: r.SizeBytes,
+	}, true
+}
+
 // HistoryStore manages durable 0600 job records in <stateDir>/jobs/ through a pinned
 // confined *os.Root directory handle and a derived in-memory summary/detail/usage index
 // rebuilt on startup (zero CGO).
@@ -115,6 +140,7 @@ type HistoryStore struct {
 
 	mu             sync.Mutex
 	entries        map[string]*historyEntry
+	coverageIndex  map[coverageIndexKey]map[string]*historyEntry
 	totalBytes     int64
 	rerunOrigins   map[string]struct{}
 	pendingCleanup map[string]struct{}
@@ -166,6 +192,7 @@ func newHistoryStore(directory string, policy HistoryPolicy, allowed []string, m
 		maxLogBytes:    maxLogBytes,
 		now:            nowFn,
 		entries:        make(map[string]*historyEntry),
+		coverageIndex:  make(map[coverageIndexKey]map[string]*historyEntry),
 		rerunOrigins:   make(map[string]struct{}),
 		pendingCleanup: make(map[string]struct{}),
 	}
@@ -474,23 +501,67 @@ func (h *HistoryStore) FinishedIDs() []string {
 	return out
 }
 
-// WholeFileCoverageReceipts returns copies of all indexed whole-file coverage
-// receipts that carry a valid mean_depth.
-func (h *HistoryStore) WholeFileCoverageReceipts() []CoverageReceipt {
-	if h == nil {
+// MatchWholeFileCoverageCandidates queries the path+size coverage index for only the
+// requested visible targets, retaining at most maxDigests newest distinct digest
+// candidates per target without cloning CoverageSummary or Chromosomes.
+func (h *HistoryStore) MatchWholeFileCoverageCandidates(
+	targets []CoverageQueryTarget,
+	mtimeMatches func(fileMtimeNs, receiptMtimeNs int64) bool,
+	maxDigests int,
+) map[string][]CoverageCandidate {
+	if h == nil || len(targets) == 0 || maxDigests <= 0 {
 		return nil
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	var out []CoverageReceipt
-	for _, entry := range h.entries {
-		if entry.coverage == nil {
+	if len(h.coverageIndex) == 0 {
+		return nil
+	}
+	var out map[string][]CoverageCandidate
+	for _, t := range targets {
+		authPaths := targetAuthorizedPaths(t)
+		if len(authPaths) == 0 {
+			continue
+		}
+		sel := coverageTopDigests{limit: maxDigests}
+		for p := range authPaths {
+			bucket := h.coverageIndex[coverageIndexKey{path: p, sizeBytes: t.SizeBytes}]
+			for _, entry := range bucket {
+				if coverageReceiptMatchesTarget(entry.coverage, t, authPaths, mtimeMatches) {
+					sel.consider(entry.coverage.candidate())
+				}
+			}
+		}
+		if len(sel.items) > 0 {
+			if out == nil {
+				out = make(map[string][]CoverageCandidate)
+			}
+			out[t.Key] = sel.items
+		}
+	}
+	return out
+}
+
+// WholeFileCoverageSummaries clones CoverageSummary only for the requested winning job IDs.
+func (h *HistoryStore) WholeFileCoverageSummaries(jobIDs []string) map[string]CoverageSummary {
+	if h == nil || len(jobIDs) == 0 {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make(map[string]CoverageSummary, len(jobIDs))
+	for _, id := range jobIDs {
+		if _, dup := out[id]; dup {
+			continue
+		}
+		entry := h.entries[id]
+		if entry == nil || entry.coverage == nil {
 			continue
 		}
 		if entry.coverage.Summary.Scope != "whole_file" || entry.coverage.Summary.MeanDepth == nil {
 			continue
 		}
-		out = append(out, entry.coverage.Clone())
+		out[id] = entry.coverage.Summary.Clone()
 	}
 	return out
 }
@@ -681,6 +752,7 @@ func (h *HistoryStore) indexLocked(rec *JobRecord) {
 
 	if prev, ok := h.entries[rec.ID]; ok {
 		h.totalBytes -= prev.recordBytes + prev.logBytes
+		h.unindexCoverageLocked(prev)
 	}
 	recMtime := recInfo.ModTime().UnixNano()
 	entry := &historyEntry{
@@ -698,7 +770,40 @@ func (h *HistoryStore) indexLocked(rec *JobRecord) {
 		coverage:     ExtractCoverageReceipt(rec, recMtime, false),
 	}
 	h.entries[rec.ID] = entry
+	h.indexCoverageLocked(entry)
 	h.totalBytes += entry.recordBytes + entry.logBytes
+}
+
+func (h *HistoryStore) indexCoverageLocked(entry *historyEntry) {
+	if entry == nil || entry.coverage == nil {
+		return
+	}
+	key, ok := coverageReceiptIndexKey(entry.coverage)
+	if !ok {
+		return
+	}
+	bucket := h.coverageIndex[key]
+	if bucket == nil {
+		bucket = make(map[string]*historyEntry)
+		h.coverageIndex[key] = bucket
+	}
+	bucket[entry.id] = entry
+}
+
+func (h *HistoryStore) unindexCoverageLocked(entry *historyEntry) {
+	if entry == nil || entry.coverage == nil {
+		return
+	}
+	key, ok := coverageReceiptIndexKey(entry.coverage)
+	if !ok {
+		return
+	}
+	if bucket := h.coverageIndex[key]; bucket != nil {
+		delete(bucket, entry.id)
+		if len(bucket) == 0 {
+			delete(h.coverageIndex, key)
+		}
+	}
 }
 
 func (h *HistoryStore) deleteIndexLocked(jobID string) {
@@ -707,6 +812,7 @@ func (h *HistoryStore) deleteIndexLocked(jobID string) {
 		if h.totalBytes < 0 {
 			h.totalBytes = 0
 		}
+		h.unindexCoverageLocked(prev)
 		delete(h.entries, jobID)
 	}
 }

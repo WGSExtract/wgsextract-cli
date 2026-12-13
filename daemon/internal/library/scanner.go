@@ -526,16 +526,22 @@ func (s *Service) loadFullSnapshotLocked(
 			return nil, nil, nil, nil, Options{}, 0, nil, err
 		}
 		if snapOpts.CoverageLookup != nil {
-			s.applyCoverageEnrichment(
+			if err := s.applyCoverageEnrichment(
 				ctx,
 				full,
 				locs,
 				stamps,
+				opts,
 				scanRoots,
 				opts.IsOnlineOnlyPath != nil,
 				isOnlineOnly,
 				snapOpts.CoverageLookup,
-			)
+			); err != nil {
+				return nil, nil, nil, nil, Options{}, 0, nil, err
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, nil, nil, nil, Options{}, 0, nil, err
 		}
 
 		s.cache.mu.Lock()
@@ -562,19 +568,79 @@ func (s *Service) loadFullSnapshotLocked(
 	}
 }
 
+type scannerRootAlias struct {
+	canonical string
+	raw       string
+}
+
+func configuredRootAliases(opts Options) []scannerRootAlias {
+	var rawRoots []string
+	rawRoots = append(rawRoots, opts.AllowedRoots...)
+	if opts.MyGenomesRoot != "" {
+		rawRoots = append(rawRoots, opts.MyGenomesRoot)
+	}
+	var aliases []scannerRootAlias
+	seen := make(map[string]struct{})
+	for _, raw := range rawRoots {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		absRaw, err := filepath.Abs(trimmed)
+		if err != nil {
+			continue
+		}
+		cleanRaw := filepath.Clean(absRaw)
+		canon := normalizeConfiguredPath(trimmed)
+		if canon == "" || PathKey(cleanRaw) == PathKey(canon) {
+			continue
+		}
+		key := PathKey(canon) + "\x00" + PathKey(cleanRaw)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		aliases = append(aliases, scannerRootAlias{canonical: canon, raw: cleanRaw})
+	}
+	return aliases
+}
+
+func aliasesForTargetPath(targetPath string, rootAliases []scannerRootAlias) []string {
+	if len(rootAliases) == 0 {
+		return nil
+	}
+	var out []string
+	for _, ra := range rootAliases {
+		if !isPathWithinRoot(targetPath, ra.canonical) {
+			continue
+		}
+		rel, err := filepath.Rel(ra.canonical, targetPath)
+		if err != nil || rel == "" || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		out = append(out, filepath.Join(ra.raw, rel))
+	}
+	return out
+}
+
 func (s *Service) applyCoverageEnrichment(
 	ctx context.Context,
 	full *Library,
 	locs map[string]string,
 	stamps map[string]FileStamp,
+	opts Options,
 	scanRoots []string,
 	overrideOnlineOnly bool,
 	isOnlineOnly func(context.Context, string) (bool, error),
 	lookup CoverageLookupFunc,
-) {
+) error {
 	if full == nil || lookup == nil {
-		return
+		return ctx.Err()
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	rootAliases := configuredRootAliases(opts)
 	byID := make(map[string]*LibraryFile)
 	targets := make([]CoverageFileTarget, 0)
 	collect := func(files []LibraryFile) {
@@ -593,9 +659,10 @@ func (s *Service) applyCoverageEnrichment(
 			}
 			byID[f.ID] = f
 			targets = append(targets, CoverageFileTarget{
-				FileID: f.ID,
-				Path:   path,
-				Stamp:  stamp,
+				FileID:  f.ID,
+				Path:    path,
+				Aliases: aliasesForTargetPath(path, rootAliases),
+				Stamp:   stamp,
 			})
 		}
 	}
@@ -604,13 +671,16 @@ func (s *Service) applyCoverageEnrichment(
 		collect(full.People[i].Files)
 	}
 	if len(targets) == 0 {
-		return
+		return ctx.Err()
 	}
 
 	fingerprintFn := func(path string, stamp FileStamp) string {
 		return s.computeConfinedFingerprint(ctx, scanRoots, path, stamp, overrideOnlineOnly, isOnlineOnly)
 	}
 	summaries := lookup(ctx, targets, fingerprintFn)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	for fileID, summary := range summaries {
 		if summary == nil {
 			continue
@@ -627,6 +697,7 @@ func (s *Service) applyCoverageEnrichment(
 		}
 		f.DepthEstimated = cloned.DepthMethod == "sampled_windows"
 	}
+	return nil
 }
 
 func (s *Service) computeConfinedFingerprint(

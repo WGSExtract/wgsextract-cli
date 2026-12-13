@@ -554,4 +554,33 @@ test("#2684: isBackgroundProbe separates internal query probes from user jobs an
   assert.equal(isBackgroundProbe(inputQuery), false);
   assert.equal(isBackgroundProbe(surfaceQuery), false);
   assert.equal(isBackgroundProbe(probeRef), true);
+
+  // Explicit user origin (e.g. Tools-initiated deps/check) wins over the operation-name fallback,
+  // while automatic origin or missing origin stays classified as background.
+  const userDepsCheck: Job = {
+    id: "user-deps-check",
+    op: "deps/check",
+    kind: "query",
+    status: "running",
+    created,
+    origin: { surface: "tools" },
+  };
+  const autoDepsCheck: Job = {
+    id: "auto-deps-check",
+    op: "deps/check",
+    kind: "query",
+    status: "running",
+    created,
+    origin: { surface: "automatic" },
+  };
+  assert.equal(isBackgroundProbe(userDepsCheck), false);
+  assert.equal(isBackgroundProbe(autoDepsCheck), true);
+  assert.deepEqual(
+    userJobs([userDepsCheck, autoDepsCheck]).map((j) => j.id),
+    ["user-deps-check"]
+  );
+  assert.deepEqual(
+    backgroundJobs([userDepsCheck, autoDepsCheck]).map((j) => j.id),
+    ["auto-deps-check"]
+  );
 });

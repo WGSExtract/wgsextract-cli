@@ -411,14 +411,32 @@ func writeConfinedAssetBytes(w http.ResponseWriter, rel string, data []byte, hea
 	}
 }
 
+func isAllowedBundleImageExt(rel string) bool {
+	switch strings.ToLower(path.Ext(rel)) {
+	case ".png", ".ico", ".jpg", ".jpeg", ".gif", ".webp":
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *Server) serveBundleFile(w http.ResponseWriter, r *http.Request, headOnly bool) {
 	rel := r.URL.Query().Get("path")
-	bundleRoot := s.activeBundleRoot()
-	if bundleRoot == "" || rel == "" {
+	if rel == "" {
 		writeNotFound(w)
 		return
 	}
-	data, err := confined.ReadRegularInRootNoFollow(r.Context(), bundleRoot, rel, maxBundleAssetBytes, s.cfg.IsOnlineOnlyPath)
+	snap, herr := s.snapshotBundleForRequest(r.Context(), nil)
+	if herr != nil || snap.bundleRoot == "" || snap.manifest == nil {
+		writeNotFound(w)
+		return
+	}
+	declaredIcon := strings.TrimSpace(snap.manifest.IconPath)
+	if declaredIcon == "" || rel != declaredIcon || !isAllowedBundleImageExt(declaredIcon) {
+		writeNotFound(w)
+		return
+	}
+	data, err := confined.ReadRegularInRootNoFollow(r.Context(), snap.bundleRoot, declaredIcon, maxBundleAssetBytes, s.cfg.IsOnlineOnlyPath)
 	if err != nil {
 		switch {
 		case errors.Is(err, os.ErrNotExist),
@@ -435,7 +453,7 @@ func (s *Server) serveBundleFile(w http.ResponseWriter, r *http.Request, headOnl
 		}
 		return
 	}
-	writeConfinedAssetBytes(w, rel, data, headOnly)
+	writeConfinedAssetBytes(w, declaredIcon, data, headOnly)
 }
 
 func (s *Server) serveBundleFavicon(w http.ResponseWriter, r *http.Request, headOnly bool) {

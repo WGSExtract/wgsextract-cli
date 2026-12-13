@@ -15,29 +15,22 @@ import (
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/classic"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/opener"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
 
-const cliRuntimeProbeTimeout = 5 * time.Second
+const (
+	cliRuntimeProbeTimeout     = 5 * time.Second
+	cliRuntimeProbeNegativeTTL = 30 * time.Second
+)
 
 type cliRuntimeStatus struct {
 	Ready      bool
 	PythonPath string
 	PixiAppDir string
-}
-
-type inferredSetupStepResult struct {
-	ID     string `json:"id"`
-	Label  string `json:"label,omitempty"`
-	Status string `json:"status"`
-}
-
-type inferredSetupRun struct {
-	Status  string                    `json:"status"`
-	Results []inferredSetupStepResult `json:"results"`
 }
 
 func resolveExecutableFile(raw string) string {
@@ -113,31 +106,80 @@ func isWgsextractWrapperPath(scriptPath string) bool {
 	return base == "run-wgsextract.sh" || base == "run-wgsextract.ps1"
 }
 
-func (s *Server) probePythonImportsWgsextract(ctx context.Context, pyPath string) bool {
-	s.cliRuntimeProbeMu.Lock()
-	if s.cliRuntimeProbeDone && s.cliRuntimeProbePath == pyPath {
-		ok := s.cliRuntimeProbeOK
-		s.cliRuntimeProbeMu.Unlock()
-		return ok
+func (s *Server) isOnlineOnlyPath(ctx context.Context, target string) bool {
+	if strings.TrimSpace(target) == "" {
+		return false
 	}
-	s.cliRuntimeProbeMu.Unlock()
-
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	check := s.cfg.IsOnlineOnlyPath
+	if check == nil {
+		check = dataless.IsOnlineOnlyPath
+	}
+	offline, err := check(ctx, target)
+	return err != nil || offline
+}
+
+func (s *Server) invalidateCLIRuntimeProbeCache() {
+	s.cliRuntimeProbeMu.Lock()
+	s.cliRuntimeProbePath = ""
+	s.cliRuntimeProbeOK = false
+	s.cliRuntimeProbeDone = false
+	s.cliRuntimeProbeAt = time.Time{}
+	s.cliRuntimeProbeMu.Unlock()
+}
+
+func (s *Server) probePythonImportsWgsextract(ctx context.Context, pyPath string) bool {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil || s.isOnlineOnlyPath(ctx, pyPath) {
+		return false
+	}
+
+	s.cliRuntimeProbeMu.Lock()
+	if s.cliRuntimeProbeDone && s.cliRuntimeProbePath == pyPath {
+		if s.cliRuntimeProbeOK {
+			s.cliRuntimeProbeMu.Unlock()
+			return true
+		}
+		if time.Since(s.cliRuntimeProbeAt) < cliRuntimeProbeNegativeTTL {
+			s.cliRuntimeProbeMu.Unlock()
+			return false
+		}
+	}
+	s.cliRuntimeProbeMu.Unlock()
+
 	probeCtx, cancel := context.WithTimeout(ctx, cliRuntimeProbeTimeout)
 	defer cancel()
 
 	cmd := exec.CommandContext(probeCtx, pyPath, "-c", "import wgsextract_cli")
 	cmd.Env = jobs.PythonBridgeEnv(os.Environ(), pyPath)
-	ok := cmd.Run() == nil
+	runErr := cmd.Run()
+	if runErr == nil {
+		s.cliRuntimeProbeMu.Lock()
+		s.cliRuntimeProbePath = pyPath
+		s.cliRuntimeProbeOK = true
+		s.cliRuntimeProbeDone = true
+		s.cliRuntimeProbeAt = time.Now()
+		s.cliRuntimeProbeMu.Unlock()
+		return true
+	}
+
+	// Never cache client cancellation or probe timeout as a permanent failure.
+	if ctx.Err() != nil || probeCtx.Err() != nil ||
+		errors.Is(runErr, context.Canceled) || errors.Is(runErr, context.DeadlineExceeded) {
+		return false
+	}
 
 	s.cliRuntimeProbeMu.Lock()
 	s.cliRuntimeProbePath = pyPath
-	s.cliRuntimeProbeOK = ok
+	s.cliRuntimeProbeOK = false
 	s.cliRuntimeProbeDone = true
+	s.cliRuntimeProbeAt = time.Now()
 	s.cliRuntimeProbeMu.Unlock()
-	return ok
+	return false
 }
 
 // detectWorkingCLIRuntime reports whether wgsextractd has a working configured --python
@@ -145,7 +187,7 @@ func (s *Server) probePythonImportsWgsextract(ctx context.Context, pyPath string
 func (s *Server) detectWorkingCLIRuntime(ctx context.Context) cliRuntimeStatus {
 	if configured := strings.TrimSpace(s.cfg.PythonExecutable); configured != "" {
 		pyPath := resolveExecutableFile(configured)
-		if pyPath == "" {
+		if pyPath == "" || s.isOnlineOnlyPath(ctx, pyPath) {
 			return cliRuntimeStatus{}
 		}
 		if appDir := pixiAppDirForPython(pyPath); appDir != "" {
@@ -158,6 +200,9 @@ func (s *Server) detectWorkingCLIRuntime(ctx context.Context) cliRuntimeStatus {
 	}
 	if strings.TrimSpace(s.cfg.AppSupportDir) != "" || strings.TrimSpace(os.Getenv("WGSEXTRACT_APP_DIR")) != "" {
 		if pyPath, _ := jobs.ResolveInstalledRuntimePython(s.cfg.AppSupportDir); pyPath != "" {
+			if s.isOnlineOnlyPath(ctx, pyPath) {
+				return cliRuntimeStatus{}
+			}
 			return cliRuntimeStatus{
 				Ready:      true,
 				PythonPath: pyPath,
@@ -168,29 +213,14 @@ func (s *Server) detectWorkingCLIRuntime(ctx context.Context) cliRuntimeStatus {
 	return cliRuntimeStatus{}
 }
 
-func (s *Server) inferredSetupRunForManifest(ctx context.Context, manifest *runner.BundleManifest) *inferredSetupRun {
-	if manifest == nil || manifest.Setup == nil || len(manifest.Setup.Steps) == 0 {
-		return nil
+func (s *Server) cliRuntimeReadyForManifest(ctx context.Context, manifest *runner.BundleManifest) bool {
+	if manifest == nil {
+		return false
 	}
 	if manifest.ID != "" && manifest.ID != "wgs-extract" {
-		return nil
+		return false
 	}
-	if !s.detectWorkingCLIRuntime(ctx).Ready {
-		return nil
-	}
-	steps := runner.SetupStepsForPlatform(manifest.Setup.Steps, "")
-	results := make([]inferredSetupStepResult, 0, len(steps))
-	for _, st := range steps {
-		results = append(results, inferredSetupStepResult{
-			ID:     st.ID,
-			Label:  st.Label,
-			Status: "ok",
-		})
-	}
-	return &inferredSetupRun{
-		Status:  "ok",
-		Results: results,
-	}
+	return s.detectWorkingCLIRuntime(ctx).Ready
 }
 
 func (s *Server) classicCLIExtraEnv(ctx context.Context, base map[string]string) map[string]string {
@@ -224,6 +254,11 @@ func (s *Server) runDataSourceWithConfiguredPython(
 	if spec == nil || !isWgsextractWrapperPath(spec.Path) || strings.TrimSpace(s.cfg.PythonExecutable) == "" {
 		return nil, false, nil
 	}
+	if pyPath := resolveExecutableFile(s.cfg.PythonExecutable); pyPath != "" {
+		if err := runner.CheckOnlineOnlyPath(ctx, pyPath, bundleRoot, s.cfg.IsOnlineOnlyPath); err != nil {
+			return nil, true, err
+		}
+	}
 	rt := s.detectWorkingCLIRuntime(ctx)
 	if !rt.Ready || rt.PythonPath == "" {
 		return nil, false, nil
@@ -255,9 +290,6 @@ func (s *Server) runDataSourceWithConfiguredPython(
 		return nil, true, err
 	}
 	rendered := runner.RenderedCommand(dsCmd, resolvedCtx)
-	if err := runner.CheckCommandInputsOnlineOnly(ctx, &dsCmd, resolvedCtx, rt.PythonPath, rendered.Arguments, bundleRoot, s.cfg.IsOnlineOnlyPath); err != nil {
-		return nil, true, err
-	}
 
 	wsDir := s.activeWorkspaceDir()
 	configPath := strings.TrimSpace(os.Getenv("WGSEXTRACT_GUI_CONFIG_PATH"))
@@ -270,6 +302,16 @@ func (s *Server) runDataSourceWithConfiguredPython(
 		} else {
 			configPath = filepath.Join(bundleRoot, "config.toml")
 		}
+	}
+
+	pyArgs := make([]string, 0, len(rendered.Arguments)+4)
+	pyArgs = append(pyArgs, "-m", "wgsextract_cli", "--config", configPath)
+	pyArgs = append(pyArgs, rendered.Arguments...)
+
+	// Admit the FINAL invocation, including both the resolved Python interpreter
+	// and the resolved --config path.
+	if err := runner.CheckCommandInputsOnlineOnly(ctx, &dsCmd, resolvedCtx, rt.PythonPath, pyArgs, bundleRoot, s.cfg.IsOnlineOnlyPath); err != nil {
+		return nil, true, err
 	}
 
 	envOverrides := runner.BundleEnvironment(bundleRoot, wsDir, s.cfg.AppSupportDir)
@@ -292,10 +334,6 @@ func (s *Server) runDataSourceWithConfiguredPython(
 	if spec.TimeoutSeconds > 0 {
 		timeout = time.Duration(spec.TimeoutSeconds * float64(time.Second))
 	}
-
-	pyArgs := make([]string, 0, len(rendered.Arguments)+4)
-	pyArgs = append(pyArgs, "-m", "wgsextract_cli", "--config", configPath)
-	pyArgs = append(pyArgs, rendered.Arguments...)
 
 	baseEnv := jobs.PythonBridgeEnv(os.Environ(), rt.PythonPath)
 	res, err := s.pm.Run(ctx, rt.PythonPath, pyArgs, runner.RunOptions{
@@ -486,6 +524,7 @@ func (s *Server) handleStepStream(w http.ResponseWriter, r *http.Request, info r
 		err     error
 	)
 	defer func() {
+		s.invalidateCLIRuntimeProbeCache()
 		s.invalidateToolsCache()
 		s.invalidateReferencesCache()
 	}()
@@ -660,12 +699,10 @@ func (s *Server) handleNextSetup(w http.ResponseWriter, r *http.Request, info re
 	if sr, ok := state["setupRun"].(map[string]any); ok && sr != nil {
 		lastRun = sr["status"]
 	}
-	if lastRun == nil && s.detectWorkingCLIRuntime(r.Context()).Ready {
-		lastRun = "ok"
-	}
 	resp := map[string]any{
-		"revision": snap.setupRevision,
-		"steps":    steps,
+		"revision":        snap.setupRevision,
+		"steps":           steps,
+		"cliRuntimeReady": s.detectWorkingCLIRuntime(r.Context()).Ready,
 	}
 	if lastRun != nil {
 		resp["lastRun"] = lastRun

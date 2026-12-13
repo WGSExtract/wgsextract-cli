@@ -9,8 +9,11 @@ import {
   canCalculateCoverage,
   classifyCalcPreflight,
   classifyCalcStartError,
+  derivePersonCalcState,
   findActiveCalcJob,
   personCalcParams,
+  reconcileCalcEntry,
+  type PersonCalcLaunchEntry,
 } from "../src/routes/library/person-calc.ts";
 
 function makeFile(overrides: Partial<GenomeFile> = {}): GenomeFile {
@@ -173,4 +176,66 @@ test("classifyCalcPreflight and classifyCalcStartError flag missing reference da
 
   const duplicateId = classifyCalcStartError(new ApiError(409, "job_id_in_use", "Duplicate"), "failed", "uncertain");
   assert.equal(duplicateId.uncertain, true);
+});
+
+test("uncertain start retains submitted jobId in locked state and reconciles that exact attempt", () => {
+  const file = makeFile({ id: "f1", path: "/data/ada/sample.cram" });
+  const person: Person = { id: "ada", name: "Ada", files: [file] };
+  const uncertainError = classifyCalcStartError(new Error("timeout"), "failed", "check jobs");
+  const uncertainEntry: PersonCalcLaunchEntry = {
+    state: "uncertain",
+    op: "info/calculate-coverage",
+    jobId: "attempt-uuid-1",
+    error: uncertainError,
+  };
+
+  // 1. Before refresh finds the job, the runner stays locked (busy=true) and displays the uncertain notice.
+  const lockedState = derivePersonCalcState(uncertainEntry, "info/calculate-coverage", [], {
+    filePath: file.path,
+    person,
+  });
+  assert.equal(lockedState.busy, true);
+  assert.equal(lockedState.jobId, undefined);
+  assert.equal(lockedState.error?.uncertain, true);
+
+  // 2. While disconnected (refresh failed), the uncertain lock MUST stay intact.
+  const stillLocked = reconcileCalcEntry(uncertainEntry, new Map(), {
+    refreshed: true,
+    disconnected: true,
+    startFailedFallback: "failed",
+  });
+  assert.deepEqual(stillLocked.next, uncertainEntry);
+
+  // 3. When refresh discovers the exact submitted jobId running, promote to submitted without unlocking/duplicating.
+  const acceptedJob = makeJob({ id: "attempt-uuid-1", status: "running", inputs: undefined });
+  const promoted = reconcileCalcEntry(uncertainEntry, new Map([[acceptedJob.id, acceptedJob]]), {
+    refreshed: true,
+    disconnected: false,
+    startFailedFallback: "failed",
+  });
+  assert.deepEqual(promoted.next, {
+    state: "submitted",
+    op: "info/calculate-coverage",
+    jobId: "attempt-uuid-1",
+    seenInStore: true,
+  });
+  assert.equal(promoted.submittedId, "attempt-uuid-1");
+
+  // 4. When a connected refresh confirms that exact jobId was never admitted, unlock to error so retry is allowed.
+  const unlocked = reconcileCalcEntry(uncertainEntry, new Map(), {
+    refreshed: true,
+    disconnected: false,
+    startFailedFallback: "failed",
+  });
+  assert.deepEqual(unlocked.next, {
+    state: "error",
+    op: "info/calculate-coverage",
+    error: uncertainError,
+  });
+  const retryState = derivePersonCalcState(unlocked.next, "info/calculate-coverage", [], {
+    filePath: file.path,
+    person,
+  });
+  assert.equal(retryState.busy, false);
+  assert.equal(retryState.error?.uncertain, true);
 });

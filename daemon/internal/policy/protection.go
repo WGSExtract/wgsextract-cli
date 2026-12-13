@@ -102,7 +102,7 @@ func (p *ResolvedPolicy) CohortDisclosureFloor() *CohortDisclosureFloor {
 
 // IsDeletableOrigin reports whether a library file's origin is eligible for confirmed deletion.
 func (p *ResolvedPolicy) IsDeletableOrigin(origin string) bool {
-	if p == nil {
+	if p == nil || origin == "" || p.Protection.Destructive.DeletableOrigin == "" {
 		return false
 	}
 	return origin == p.Protection.Destructive.DeletableOrigin
@@ -114,7 +114,10 @@ func (p *ResolvedPolicy) RequireDeletableOrigin(origin string) error {
 		return fmt.Errorf("%w: protection policy unavailable", ErrLabFileProtected)
 	}
 	if !p.IsDeletableOrigin(origin) {
-		return fmt.Errorf("%w: %s", ErrLabFileProtected, p.LabFileProtectedText())
+		if txt := p.LabFileProtectedText(); txt != "" {
+			return fmt.Errorf("%w: %s", ErrLabFileProtected, txt)
+		}
+		return ErrLabFileProtected
 	}
 	return nil
 }

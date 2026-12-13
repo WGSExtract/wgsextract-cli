@@ -2,7 +2,9 @@ package jobs
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
+	"path/filepath"
 	"testing"
 )
 
@@ -130,5 +132,112 @@ func TestExtractCoverageReceiptParity(t *testing.T) {
 	}`)
 	if ExtractCoverageReceipt(mismatchRec, 0, false) != nil {
 		t.Fatalf("expected nil receipt on region mismatch")
+	}
+}
+
+func TestCoverageIndexBoundsCandidatesAndIgnoresUnrelatedReceipts(t *testing.T) {
+	jobsDir := filepath.Join(t.TempDir(), "jobs")
+	store, err := NewHistoryStore(jobsDir, HistoryPolicy{MinJobs: 500, MaxBytes: 64 << 20, Explicit: true}, nil)
+	if err != nil {
+		t.Fatalf("NewHistoryStore: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	targetPath := filepath.Join(t.TempDir(), "visible.cram")
+	const targetSize int64 = 8192
+	const targetMtime = "2026-04-11T12:00:00+00:00"
+
+	saveCov := func(id, path, finished, fpHex string, depth float64) {
+		t.Helper()
+		raw := fmt.Sprintf(`{
+			"schema": "wgsextract.job/1",
+			"id": %q,
+			"op": "info/calculate-coverage",
+			"kind": "job",
+			"status": "succeeded",
+			"created": %q,
+			"finished": %q,
+			"params": {"input": %q},
+			"result": {
+				"status": "ok",
+				"inputs": [{
+					"role": "input",
+					"kind": "cram",
+					"path": %q,
+					"exists": true,
+					"size_bytes": %d,
+					"mtime": %q,
+					"fingerprint": "wgse-fp1:%064s"
+				}],
+				"metrics": {"ard_mapped": %.1f, "reads_mapped_pct": 98.0},
+				"details": {
+					"refined_ns": true,
+					"depth_method": "mapped reads x mean read length / effective genome length",
+					"chromosomes": [{"Seq Name": "chr1", "Map ARD": "%.1f", "# Segs Map": 1000}]
+				}
+			}
+		}`, id, finished, finished, path, path, targetSize, targetMtime, fpHex, depth, depth)
+		if err := store.Save(decodeJobRecordFromJSON(t, raw)); err != nil {
+			t.Fatalf("Save %s: %v", id, err)
+		}
+	}
+
+	// 120 unrelated receipts for other files.
+	unrelatedRoot := t.TempDir()
+	for i := 0; i < 120; i++ {
+		id := fmt.Sprintf("10000000-0000-4000-8000-%012d", i)
+		p := filepath.Join(unrelatedRoot, fmt.Sprintf("other-%03d.cram", i))
+		finished := fmt.Sprintf("2026-04-01T00:%02d:%02d+00:00", i/60, i%60)
+		saveCov(id, p, finished, fmt.Sprintf("%x", i+1), 25.0)
+	}
+
+	// 25 jobs across 20 distinct digests for targetPath (plus 5 repeated runs for digest 19).
+	for i := 0; i < 20; i++ {
+		id := fmt.Sprintf("20000000-0000-4000-8000-%012d", i)
+		finished := fmt.Sprintf("2026-04-10T00:%02d:00+00:00", i)
+		saveCov(id, targetPath, finished, fmt.Sprintf("a%x", i), float64(10+i))
+	}
+	newestWinnerID := "20000000-0000-4000-8000-000000000099"
+	saveCov(newestWinnerID, targetPath, "2026-04-10T01:00:00+00:00", "a13", 42.5) // supersedes i=19 (0x13)
+
+	// Query ONLY targetPath with maxDigests=16.
+	candsByKey := store.MatchWholeFileCoverageCandidates(
+		[]CoverageQueryTarget{{
+			Key:       "file-visible",
+			Path:      targetPath,
+			SizeBytes: targetSize,
+		}},
+		nil,
+		16,
+	)
+	cands := candsByKey["file-visible"]
+	if len(cands) != 16 {
+		t.Fatalf("expected 16 bounded distinct digest candidates, got %d", len(cands))
+	}
+
+	// Verify the 4 oldest digests (i=0..3) were evicted and the newest digest (0x13) points to newestWinnerID.
+	byFP := make(map[string]CoverageCandidate, len(cands))
+	for _, c := range cands {
+		byFP[c.Fingerprint] = c
+	}
+	for i := 0; i < 4; i++ {
+		oldFP := fmt.Sprintf("wgse-fp1:%064s", fmt.Sprintf("a%x", i))
+		if _, found := byFP[oldFP]; found {
+			t.Fatalf("expected old digest i=%d to be evicted from top 16", i)
+		}
+	}
+	winnerFP := fmt.Sprintf("wgse-fp1:%064s", "a13")
+	if got := byFP[winnerFP]; got.JobID != newestWinnerID {
+		t.Fatalf("expected winner digest %s to map to %s, got %+v", winnerFP, newestWinnerID, got)
+	}
+
+	// Clone ONLY the winning summary.
+	summaries := store.WholeFileCoverageSummaries([]string{newestWinnerID})
+	if len(summaries) != 1 {
+		t.Fatalf("expected 1 cloned winning summary, got %d", len(summaries))
+	}
+	win := summaries[newestWinnerID]
+	if win.MeanDepth == nil || math.Abs(*win.MeanDepth-42.5) > 1e-6 || len(win.Chromosomes) != 1 {
+		t.Fatalf("unexpected winning summary: %+v", win)
 	}
 }

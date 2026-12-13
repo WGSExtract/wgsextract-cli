@@ -51,8 +51,17 @@ func TestBundleFileAndFaviconServingAndConfinement(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(assetsDir, "icon.png"), iconBytes, 0o644); err != nil {
 		t.Fatalf("write icon.png: %v", err)
 	}
+	if err := os.WriteFile(filepath.Join(assetsDir, "other.png"), iconBytes, 0o644); err != nil {
+		t.Fatalf("write other.png: %v", err)
+	}
 	if err := os.WriteFile(filepath.Join(assetsDir, "favicon.ico"), faviconBytes, 0o644); err != nil {
 		t.Fatalf("write favicon.ico: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(bundleDir, "state.json"), []byte(`{"secret":"private-bundle-state"}`), 0o600); err != nil {
+		t.Fatalf("write state.json: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(bundleDir, "manifest.json"), []byte(`{"id":"wgs-extract","displayName":"WGS Extract","iconPath":"Assets/icon.png","pages":[{"id":"main","title":"Main","sections":[]}]}`), 0o644); err != nil {
+		t.Fatalf("write manifest.json: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(outsideDir, "secret.txt"), []byte("top-secret"), 0o600); err != nil {
 		t.Fatalf("write outside secret: %v", err)
@@ -99,10 +108,13 @@ func TestBundleFileAndFaviconServingAndConfinement(t *testing.T) {
 		t.Fatalf("HEAD /favicon.ico status=%d bodyLen=%d", rec.Code, rec.Body.Len())
 	}
 
-	// 4. Traversal, absolute paths, backslashes, directories, empty paths -> 404.
+	// 4. Private files inside the bundle, undeclared assets, traversal, absolute paths -> 404 (even unauthenticated).
 	badPaths := []string{
 		"/bundle-file",
 		"/bundle-file?path=",
+		"/bundle-file?path=state.json",
+		"/bundle-file?path=manifest.json",
+		"/bundle-file?path=Assets/other.png",
 		"/bundle-file?path=../secret.txt",
 		"/bundle-file?path=Assets/../secret.txt",
 		"/bundle-file?path=/etc/passwd",
@@ -119,7 +131,22 @@ func TestBundleFileAndFaviconServingAndConfinement(t *testing.T) {
 		}
 	}
 
-	// 5. Symlinks (both escaping outside root and pointing inside root) must be refused (no-follow).
+	// 4b. A manifest declaring a non-image file (e.g. state.json) as iconPath must still be refused.
+	nonImageBundle := t.TempDir()
+	if err := os.WriteFile(filepath.Join(nonImageBundle, "state.json"), []byte(`{"secret":"private"}`), 0o600); err != nil {
+		t.Fatalf("write nonImage state.json: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(nonImageBundle, "manifest.json"), []byte(`{"id":"wgs-extract","displayName":"WGS Extract","iconPath":"state.json","pages":[{"id":"main","title":"Main","sections":[]}]}`), 0o644); err != nil {
+		t.Fatalf("write nonImage manifest.json: %v", err)
+	}
+	nonImageSrv := newBundleAssetTestServer(t, Config{BundleRoot: nonImageBundle, ListenPort: 48201})
+	rec = httptest.NewRecorder()
+	nonImageSrv.Handler().ServeHTTP(rec, desktopAssetRequest(http.MethodGet, "/bundle-file?path=state.json", 48201, ""))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("GET non-image declared iconPath state.json status = %d, want 404", rec.Code)
+	}
+
+	// 5. Symlinks (both escaping outside root and pointing inside root) must be refused even when declared as iconPath.
 	if runtime.GOOS != "windows" {
 		escapeLink := filepath.Join(assetsDir, "escape.png")
 		if err := os.Symlink(filepath.Join(outsideDir, "secret.txt"), escapeLink); err != nil {
@@ -129,11 +156,29 @@ func TestBundleFileAndFaviconServingAndConfinement(t *testing.T) {
 		if err := os.Symlink(filepath.Join(assetsDir, "icon.png"), insideLink); err != nil {
 			t.Fatalf("symlink inside: %v", err)
 		}
-		for _, target := range []string{"/bundle-file?path=Assets/escape.png", "/bundle-file?path=Assets/alias.png"} {
+		for _, linkRel := range []string{"Assets/escape.png", "Assets/alias.png"} {
+			linkBundle := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(linkBundle, "Assets"), 0o755); err != nil {
+				t.Fatalf("mkdir linkBundle Assets: %v", err)
+			}
+			if err := os.WriteFile(filepath.Join(linkBundle, "Assets", "real.png"), iconBytes, 0o644); err != nil {
+				t.Fatalf("write real.png: %v", err)
+			}
+			linkTarget := filepath.Join(outsideDir, "secret.txt")
+			if linkRel == "Assets/alias.png" {
+				linkTarget = filepath.Join(linkBundle, "Assets", "real.png")
+			}
+			if err := os.Symlink(linkTarget, filepath.Join(linkBundle, filepath.FromSlash(linkRel))); err != nil {
+				t.Fatalf("symlink %s: %v", linkRel, err)
+			}
+			if err := os.WriteFile(filepath.Join(linkBundle, "manifest.json"), []byte(`{"id":"wgs-extract","displayName":"WGS Extract","iconPath":"`+linkRel+`","pages":[{"id":"main","title":"Main","sections":[]}]}`), 0o644); err != nil {
+				t.Fatalf("write linkBundle manifest: %v", err)
+			}
+			linkSrv := newBundleAssetTestServer(t, Config{BundleRoot: linkBundle, ListenPort: 48201})
 			rec = httptest.NewRecorder()
-			handler.ServeHTTP(rec, desktopAssetRequest(http.MethodGet, target, 48201, ""))
+			linkSrv.Handler().ServeHTTP(rec, desktopAssetRequest(http.MethodGet, "/bundle-file?path="+linkRel, 48201, ""))
 			if rec.Code != http.StatusNotFound {
-				t.Fatalf("GET symlink %s status = %d, want 404", target, rec.Code)
+				t.Fatalf("GET symlink declared iconPath %s status = %d, want 404", linkRel, rec.Code)
 			}
 		}
 	}
@@ -186,6 +231,9 @@ func TestBundleFileRefusesOnlineOnlyAsset(t *testing.T) {
 	}
 	if err := os.WriteFile(filepath.Join(assetsDir, "icon.png"), []byte("placeholder"), 0o644); err != nil {
 		t.Fatalf("write icon.png: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(bundleDir, "manifest.json"), []byte(`{"id":"wgs-extract","displayName":"WGS Extract","iconPath":"Assets/icon.png","pages":[{"id":"main","title":"Main","sections":[]}]}`), 0o644); err != nil {
+		t.Fatalf("write manifest.json: %v", err)
 	}
 	srv := newBundleAssetTestServer(t, Config{
 		BundleRoot: bundleDir,
@@ -261,7 +309,8 @@ func writeTestWGSExtractBundle(t *testing.T, bundleDir string, runScriptBody str
 }
 
 type manifestSetupProbeResponse struct {
-	BundleState struct {
+	CLIRuntimeReady bool `json:"cliRuntimeReady"`
+	BundleState     struct {
 		SetupRun *struct {
 			Status string `json:"status"`
 		} `json:"setupRun"`
@@ -269,7 +318,8 @@ type manifestSetupProbeResponse struct {
 }
 
 type nextSetupProbeResponse struct {
-	LastRun string `json:"lastRun"`
+	LastRun         string `json:"lastRun"`
+	CLIRuntimeReady bool   `json:"cliRuntimeReady"`
 }
 
 type dataSourceProbeRequest struct {
@@ -330,7 +380,7 @@ func TestManifestAndDataSourceRecognizeConfiguredPythonPixiRuntime(t *testing.T)
 	})
 	handler := srv.Handler()
 
-	// 1. GET /api/manifest infers setupRun.status == "ok" when --python points to a working Pixi runtime.
+	// 1. GET /api/manifest reports cliRuntimeReady=true WITHOUT fabricating setupRun.
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, desktopAssetRequest(http.MethodGet, "/api/manifest", 48201, "tok-setup-1"))
 	if rec.Code != http.StatusOK {
@@ -340,11 +390,14 @@ func TestManifestAndDataSourceRecognizeConfiguredPythonPixiRuntime(t *testing.T)
 	if err := json.Unmarshal(rec.Body.Bytes(), &manifestResp); err != nil {
 		t.Fatalf("decode manifest: %v", err)
 	}
-	if manifestResp.BundleState.SetupRun == nil || manifestResp.BundleState.SetupRun.Status != "ok" {
-		t.Fatalf("expected inferred setupRun.status=ok, got %+v", manifestResp.BundleState.SetupRun)
+	if !manifestResp.CLIRuntimeReady {
+		t.Fatalf("expected cliRuntimeReady=true when --python points to working Pixi runtime")
+	}
+	if manifestResp.BundleState.SetupRun != nil {
+		t.Fatalf("expected nil setupRun (unverified steps must not be fabricated), got %+v", manifestResp.BundleState.SetupRun)
 	}
 
-	// 2. POST /api/next/setup also reports lastRun == "ok".
+	// 2. POST /api/next/setup reports cliRuntimeReady=true WITHOUT fabricating lastRun.
 	nsReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:48201/api/next/setup", strings.NewReader("{}"))
 	nsReq.Host = "127.0.0.1:48201"
 	nsReq.RemoteAddr = "127.0.0.1:54321"
@@ -359,8 +412,11 @@ func TestManifestAndDataSourceRecognizeConfiguredPythonPixiRuntime(t *testing.T)
 	if err := json.Unmarshal(rec.Body.Bytes(), &nextSetup); err != nil {
 		t.Fatalf("decode /api/next/setup: %v", err)
 	}
-	if nextSetup.LastRun != "ok" {
-		t.Fatalf("POST /api/next/setup lastRun = %q, want ok", nextSetup.LastRun)
+	if !nextSetup.CLIRuntimeReady {
+		t.Fatalf("POST /api/next/setup expected cliRuntimeReady=true")
+	}
+	if nextSetup.LastRun != "" {
+		t.Fatalf("POST /api/next/setup lastRun = %q, want empty (unconfirmed)", nextSetup.LastRun)
 	}
 
 	// 3. POST /api/datasource injects WGSEXTRACT_APP_DIR from the Pixi --python runtime.
@@ -419,6 +475,9 @@ func TestManifestLeavesSetupNilWithoutWorkingRuntime(t *testing.T) {
 			var resp manifestSetupProbeResponse
 			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 				t.Fatalf("decode manifest: %v", err)
+			}
+			if resp.CLIRuntimeReady {
+				t.Fatalf("expected cliRuntimeReady=false when no runtime is installed")
 			}
 			if resp.BundleState.SetupRun != nil {
 				t.Fatalf("expected nil setupRun when no runtime is installed, got %+v", resp.BundleState.SetupRun)
@@ -480,5 +539,174 @@ func TestDataSourceFallsBackToConfiguredNonPixiPythonOnSetupRequired(t *testing.
 	}
 	if out.Source != "python-fallback" {
 		t.Fatalf("datasource source = %q, want python-fallback", out.Source)
+	}
+}
+
+func TestOnlineOnlyInterpreterRefusedBeforeProbeAndFallback(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell stub test")
+	}
+	t.Setenv("WGSEXTRACT_APP_DIR", "")
+
+	bundleDir := t.TempDir()
+	wsDir := t.TempDir()
+	markerFile := filepath.Join(t.TempDir(), "executed.marker")
+	fakePy := filepath.Join(t.TempDir(), "python")
+	fakePyBody := "#!/bin/sh\necho ran > " + markerFile + "\nprintf '{\"source\":\"should-not-run\"}\\n'\n"
+	if err := os.WriteFile(fakePy, []byte(fakePyBody), 0o755); err != nil {
+		t.Fatalf("write fake python: %v", err)
+	}
+
+	wrapperBody := "#!/bin/sh\nprintf 'Error: WGS Extract bundle runtime is not installed at /missing/app.\\nRun the WGS Extract setup action before running commands.\\n' >&2\nexit 127\n"
+	writeTestWGSExtractBundle(t, bundleDir, wrapperBody)
+
+	srv := newBundleAssetTestServer(t, Config{
+		BundleRoot:       bundleDir,
+		WorkspaceDir:     wsDir,
+		PythonExecutable: fakePy,
+		ListenPort:       48201,
+		APIToken:         "tok-online-py",
+		IsOnlineOnlyPath: func(_ context.Context, p string) (bool, error) {
+			return filepath.Clean(p) == filepath.Clean(fakePy), nil
+		},
+	})
+
+	// 1. GET /api/manifest must NOT execute the online-only Python during import probing.
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, desktopAssetRequest(http.MethodGet, "/api/manifest", 48201, "tok-online-py"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/manifest status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	var manifestResp manifestSetupProbeResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &manifestResp); err != nil {
+		t.Fatalf("decode manifest: %v", err)
+	}
+	if manifestResp.CLIRuntimeReady {
+		t.Fatalf("expected cliRuntimeReady=false for online-only interpreter")
+	}
+	if _, err := os.Stat(markerFile); !os.IsNotExist(err) {
+		t.Fatalf("online-only Python interpreter was executed during import probe!")
+	}
+
+	// 2. POST /api/datasource fallback must return 409 online_only without executing Python.
+	var dsPayload dataSourceProbeRequest
+	dsPayload.Source.PageID = "tools"
+	dsPayload.Source.SectionID = "tool-management"
+	dsPayload.Source.ControlID = "tools"
+	rawDS, _ := json.Marshal(dsPayload)
+	dsReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:48201/api/datasource", bytes.NewReader(rawDS))
+	dsReq.Host = "127.0.0.1:48201"
+	dsReq.RemoteAddr = "127.0.0.1:54321"
+	dsReq.Header.Set("X-GFC-Token", "tok-online-py")
+	dsReq.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, dsReq)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("POST /api/datasource with online-only interpreter status = %d, want 409 (body=%s)", rec.Code, rec.Body.String())
+	}
+	if _, err := os.Stat(markerFile); !os.IsNotExist(err) {
+		t.Fatalf("online-only Python interpreter was executed during datasource fallback!")
+	}
+}
+
+func TestOnlineOnlyConfigPathRefusedInConfiguredPythonFallback(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell stub test")
+	}
+	t.Setenv("WGSEXTRACT_APP_DIR", "")
+
+	bundleDir := t.TempDir()
+	wsDir := t.TempDir()
+	configPath := filepath.Join(wsDir, "config.toml")
+	if err := os.WriteFile(configPath, []byte("# placeholder\n"), 0o600); err != nil {
+		t.Fatalf("write config.toml: %v", err)
+	}
+	t.Setenv("WGSEXTRACT_GUI_CONFIG_PATH", configPath)
+
+	markerFile := filepath.Join(t.TempDir(), "executed.marker")
+	venvBin := filepath.Join(t.TempDir(), "bin")
+	if err := os.MkdirAll(venvBin, 0o755); err != nil {
+		t.Fatalf("mkdir venv bin: %v", err)
+	}
+	fakePy := filepath.Join(venvBin, "python")
+	fakePyBody := "#!/bin/sh\necho ran > " + markerFile + "\nprintf '{\"source\":\"should-not-run\"}\\n'\n"
+	if err := os.WriteFile(fakePy, []byte(fakePyBody), 0o755); err != nil {
+		t.Fatalf("write fake python: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(venvBin, "wgsextract"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatalf("write sibling wgsextract: %v", err)
+	}
+
+	wrapperBody := "#!/bin/sh\nprintf 'Error: WGS Extract bundle runtime is not installed at /missing/app.\\nRun the WGS Extract setup action before running commands.\\n' >&2\nexit 127\n"
+	writeTestWGSExtractBundle(t, bundleDir, wrapperBody)
+
+	srv := newBundleAssetTestServer(t, Config{
+		BundleRoot:       bundleDir,
+		WorkspaceDir:     wsDir,
+		PythonExecutable: fakePy,
+		ListenPort:       48201,
+		APIToken:         "tok-online-cfg",
+		IsOnlineOnlyPath: func(_ context.Context, p string) (bool, error) {
+			return filepath.Clean(p) == filepath.Clean(configPath), nil
+		},
+	})
+
+	var dsPayload dataSourceProbeRequest
+	dsPayload.Source.PageID = "tools"
+	dsPayload.Source.SectionID = "tool-management"
+	dsPayload.Source.ControlID = "tools"
+	rawDS, _ := json.Marshal(dsPayload)
+	dsReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:48201/api/datasource", bytes.NewReader(rawDS))
+	dsReq.Host = "127.0.0.1:48201"
+	dsReq.RemoteAddr = "127.0.0.1:54321"
+	dsReq.Header.Set("X-GFC-Token", "tok-online-cfg")
+	dsReq.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, dsReq)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("POST /api/datasource with online-only config status = %d, want 409 (body=%s)", rec.Code, rec.Body.String())
+	}
+	if _, err := os.Stat(markerFile); !os.IsNotExist(err) {
+		t.Fatalf("Python fallback executed despite online-only --config path!")
+	}
+}
+
+func TestImportProbeDoesNotPermanentlyCacheCancellation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell stub test")
+	}
+	fakePy := filepath.Join(t.TempDir(), "python")
+	if err := os.WriteFile(fakePy, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatalf("write fake python: %v", err)
+	}
+	srv := newBundleAssetTestServer(t, Config{
+		BundleRoot:       t.TempDir(),
+		PythonExecutable: fakePy,
+		ListenPort:       48201,
+	})
+
+	cancelledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if srv.probePythonImportsWgsextract(cancelledCtx, fakePy) {
+		t.Fatalf("cancelled import probe unexpectedly succeeded")
+	}
+	if !srv.probePythonImportsWgsextract(context.Background(), fakePy) {
+		t.Fatalf("healthy import probe after cancelled probe failed (negative-cached cancellation)")
+	}
+
+	// Real non-zero failure is cached transiently, and cleared by invalidateCLIRuntimeProbeCache.
+	failingPy := filepath.Join(t.TempDir(), "failing-python")
+	if err := os.WriteFile(failingPy, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatalf("write failing python: %v", err)
+	}
+	if srv.probePythonImportsWgsextract(context.Background(), failingPy) {
+		t.Fatalf("failing python probe unexpectedly succeeded")
+	}
+	if err := os.WriteFile(failingPy, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatalf("rewrite failing python: %v", err)
+	}
+	srv.invalidateCLIRuntimeProbeCache()
+	if !srv.probePythonImportsWgsextract(context.Background(), failingPy) {
+		t.Fatalf("probe after invalidateCLIRuntimeProbeCache failed")
 	}
 }

@@ -17,13 +17,18 @@ otherwise.
 from __future__ import annotations
 
 import argparse
+import os
 import re
+import stat
 import sys
-from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 
 ROOT = Path(__file__).resolve().parents[1]
+
+_REPARSE_TAG_NAME_SURROGATE_BIT = 0x20000000
 
 SCAN_ROOTS: tuple[str, ...] = ("src", "gui", "daemon")
 
@@ -79,7 +84,10 @@ class ScatterRule:
     rule_id: str
     pattern: re.Pattern[str]
     guidance: str
-    allowlisted_files: frozenset[str] = frozenset()
+    # Audited per-file maximum match counts (ratcheted: adding a new occurrence fails).
+    allowlisted_counts: Mapping[str, int] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
     # Optional fast lowercase substring hints; if non-empty, a file must contain
     # at least one hint (case-insensitively) before running ``pattern``.
     hints: tuple[str, ...] = ()
@@ -149,10 +157,10 @@ RULES: tuple[ScatterRule, ...] = (
             "Read Y-DNA sex-gate codes from policy/defaults/protection.json "
             "via the central policy module."
         ),
-        allowlisted_files=frozenset(
+        allowlisted_counts=MappingProxyType(
             {
                 # Public mypy ErrorCode Literal union enumerating docs/error-codes.md headings.
-                "src/wgsextract_cli/core/errors.py",
+                "src/wgsextract_cli/core/errors.py": 1,
             }
         ),
         hints=("no_y_chromosome", "y_sex_forced", "y_sex_unknown"),
@@ -164,17 +172,17 @@ RULES: tuple[ScatterRule, ...] = (
             "Content-Security-Policy values belong in policy/defaults/limits.json "
             "and should only be emitted by the central HTTP/auth header guards."
         ),
-        allowlisted_files=frozenset(
+        allowlisted_counts=MappingProxyType(
             {
                 # Central HTTP/auth header emitters consuming policy.limits.csp.*
-                "daemon/internal/auth/guard.go",
-                "daemon/internal/server/routes_assets.go",
-                "daemon/internal/server/routes_next_files.go",
+                "daemon/internal/auth/guard.go": 1,
+                "daemon/internal/server/routes_assets.go": 1,
+                "daemon/internal/server/routes_next_files.go": 1,
                 # Standalone offline HTML export <meta> templates (no server context).
-                "src/wgsextract_cli/core/microarray/raw_compare_render.py",
-                "src/wgsextract_cli/core/microarray/raw_info_render.py",
-                "src/wgsextract_cli/core/microarray/raw_merge_render.py",
-                "src/wgsextract_cli/core/result_card.py",
+                "src/wgsextract_cli/core/microarray/raw_compare_render.py": 1,
+                "src/wgsextract_cli/core/microarray/raw_info_render.py": 1,
+                "src/wgsextract_cli/core/microarray/raw_merge_render.py": 1,
+                "src/wgsextract_cli/core/result_card.py": 1,
             }
         ),
         hints=("content-security-policy",),
@@ -186,24 +194,24 @@ RULES: tuple[ScatterRule, ...] = (
             "Clinical non-diagnostic disclaimers belong in policy/defaults/clinical.json "
             "and policy/locales/*.json; do not add new hardcoded 'not a diagnosis' strings."
         ),
-        allowlisted_files=frozenset(
+        allowlisted_counts=MappingProxyType(
             {
                 # Existing CLI help/API schema metadata & report schema literals (ratcheted: no new sites).
-                "gui/next/src/tools/pgs-recipe.ts",
-                "src/wgsextract_cli/api/_specs/health/_typing_specs.py",
-                "src/wgsextract_cli/api/_specs/health/clinical.py",
-                "src/wgsextract_cli/api/_specs/health/panel.py",
-                "src/wgsextract_cli/api/health.py",
-                "src/wgsextract_cli/commands/_help_catalog/health.py",
-                "src/wgsextract_cli/commands/_messages/ancestry.py",
-                "src/wgsextract_cli/commands/_messages/health.py",
-                "src/wgsextract_cli/commands/health/acmg.py",
-                "src/wgsextract_cli/core/personal_report/__init__.py",
-                "src/wgsextract_cli/core/personal_report/genotyping.py",
-                "src/wgsextract_cli/core/personal_report/variant_sections.py",
-                "src/wgsextract_cli/core/report_documents.py",
-                "src/wgsextract_cli/core/smn_evidence.py",
-                "src/wgsextract_cli/core/variant_table.py",
+                "gui/next/src/tools/pgs-recipe.ts": 1,
+                "src/wgsextract_cli/api/_specs/health/_typing_specs.py": 3,
+                "src/wgsextract_cli/api/_specs/health/clinical.py": 2,
+                "src/wgsextract_cli/api/_specs/health/panel.py": 1,
+                "src/wgsextract_cli/api/health.py": 1,
+                "src/wgsextract_cli/commands/_help_catalog/health.py": 1,
+                "src/wgsextract_cli/commands/_messages/ancestry.py": 1,
+                "src/wgsextract_cli/commands/_messages/health.py": 2,
+                "src/wgsextract_cli/commands/health/acmg.py": 2,
+                "src/wgsextract_cli/core/personal_report/__init__.py": 1,
+                "src/wgsextract_cli/core/personal_report/genotyping.py": 1,
+                "src/wgsextract_cli/core/personal_report/variant_sections.py": 1,
+                "src/wgsextract_cli/core/report_documents.py": 3,
+                "src/wgsextract_cli/core/smn_evidence.py": 1,
+                "src/wgsextract_cli/core/variant_table.py": 1,
             }
         ),
         hints=("not a diagnosis",),
@@ -243,38 +251,148 @@ def _is_test_file(rel_posix: str, name: str) -> bool:
     )
 
 
+def _is_reparse_link(info: os.stat_result) -> bool:
+    """Return True for symlinks, Windows junctions, or unknown reparse links."""
+    if stat.S_ISLNK(info.st_mode):
+        return True
+    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    if not (getattr(info, "st_file_attributes", 0) & reparse_flag):
+        return False
+    tag = getattr(info, "st_reparse_tag", 0)
+    return tag == 0 or bool(tag & _REPARSE_TAG_NAME_SURROGATE_BIT)
+
+
+def _lstat_no_link(path: Path) -> os.stat_result | None:
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return None
+    if _is_reparse_link(info):
+        return None
+    return info
+
+
+def _read_regular_file_in_root(root: Path, rel_posix: str) -> str | None:
+    """Read a regular file inside ``root`` without following symlinks or junctions."""
+    if not rel_posix or rel_posix.startswith("/") or "\\" in rel_posix:
+        return None
+    parts = rel_posix.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        return None
+
+    cloexec = getattr(os, "O_CLOEXEC", 0)
+    o_directory = getattr(os, "O_DIRECTORY", 0)
+    o_nofollow = getattr(os, "O_NOFOLLOW", 0)
+    o_nonblock = getattr(os, "O_NONBLOCK", 0)
+    if os.open in os.supports_dir_fd and o_directory and o_nofollow:
+        dir_fd = -1
+        file_fd = -1
+        try:
+            dir_fd = os.open(root, os.O_RDONLY | o_directory | cloexec)
+            for seg in parts[:-1]:
+                next_fd = os.open(
+                    seg, os.O_RDONLY | o_directory | o_nofollow | cloexec, dir_fd=dir_fd
+                )
+                os.close(dir_fd)
+                dir_fd = next_fd
+            leaf = parts[-1]
+            pre = os.stat(leaf, dir_fd=dir_fd, follow_symlinks=False)
+            if _is_reparse_link(pre) or not stat.S_ISREG(pre.st_mode):
+                return None
+            file_fd = os.open(
+                leaf, os.O_RDONLY | o_nofollow | o_nonblock | cloexec, dir_fd=dir_fd
+            )
+            st = os.fstat(file_fd)
+            if not stat.S_ISREG(st.st_mode):
+                return None
+            with os.fdopen(file_fd, "rb") as stream:
+                file_fd = -1
+                return stream.read().decode("utf-8", errors="replace")
+        except OSError:
+            return None
+        finally:
+            if file_fd >= 0:
+                os.close(file_fd)
+            if dir_fd >= 0:
+                os.close(dir_fd)
+
+    # Windows / non-dir_fd fallback: validate every path component via lstat + reparse check.
+    cur = root
+    for seg in parts[:-1]:
+        cur = cur / seg
+        info = _lstat_no_link(cur)
+        if info is None or not stat.S_ISDIR(info.st_mode):
+            return None
+    cur = cur / parts[-1]
+    leaf_info = _lstat_no_link(cur)
+    if leaf_info is None or not stat.S_ISREG(leaf_info.st_mode):
+        return None
+    file_fd = -1
+    try:
+        file_fd = os.open(cur, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+        st = os.fstat(file_fd)
+        if _is_reparse_link(st) or not stat.S_ISREG(st.st_mode):
+            return None
+        with os.fdopen(file_fd, "rb") as stream:
+            file_fd = -1
+            return stream.read().decode("utf-8", errors="replace")
+    except OSError:
+        return None
+    finally:
+        if file_fd >= 0:
+            os.close(file_fd)
+
+
 def iter_runtime_source_files(
     root: Path = ROOT, scan_roots: Sequence[str] = SCAN_ROOTS
 ) -> Iterable[tuple[str, Path]]:
-    """Yield ``(rel_posix, path)`` for runtime source files outside central policy."""
+    """Yield ``(rel_posix, path)`` for regular runtime source files inside ``root``.
+
+    Never follows directory or file symlinks or Windows junctions/reparse links.
+    """
     for base_name in scan_roots:
         base_dir = root / base_name
-        if not base_dir.is_dir():
+        base_info = _lstat_no_link(base_dir)
+        if base_info is None or not stat.S_ISDIR(base_info.st_mode):
             continue
         stack = [base_dir]
         while stack:
             current = stack.pop()
-            for entry in sorted(current.iterdir(), key=lambda p: p.name):
-                if entry.is_dir():
+            try:
+                with os.scandir(current) as listing:
+                    entries = sorted(listing, key=lambda item: item.name)
+            except OSError:
+                continue
+            for entry in entries:
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                if _is_reparse_link(info):
+                    continue
+                entry_path = Path(entry.path)
+                if stat.S_ISDIR(info.st_mode):
                     if entry.name in SKIP_DIR_NAMES:
                         continue
-                    rel_dir = entry.relative_to(root).as_posix() + "/"
+                    rel_dir = entry_path.relative_to(root).as_posix() + "/"
                     if rel_dir.startswith(SKIP_PATH_PREFIXES) or rel_dir.startswith(
                         CENTRAL_POLICY_PREFIXES
                     ):
                         continue
-                    stack.append(entry)
+                    stack.append(entry_path)
                     continue
-                if entry.suffix not in CODE_SUFFIXES:
+                if not stat.S_ISREG(info.st_mode):
                     continue
-                rel_posix = entry.relative_to(root).as_posix()
+                if entry_path.suffix not in CODE_SUFFIXES:
+                    continue
+                rel_posix = entry_path.relative_to(root).as_posix()
                 if (
                     is_central_policy_path(rel_posix)
                     or rel_posix.startswith(SKIP_PATH_PREFIXES)
                     or _is_test_file(rel_posix, entry.name)
                 ):
                     continue
-                yield rel_posix, entry
+                yield rel_posix, entry_path
 
 
 def scan_text(
@@ -290,30 +408,51 @@ def scan_text(
     violations: list[ScatterViolation] = []
     lines: list[str] | None = None
     for rule in rules:
-        if rel_posix in rule.allowlisted_files:
-            continue
         if rule.hints:
             if lower_text is None:
                 lower_text = text.lower()
             if not any(hint in lower_text for hint in rule.hints):
                 continue
-        seen_lines: set[int] = set()
-        for match in rule.pattern.finditer(text):
-            line_no = text.count("\n", 0, match.start()) + 1
-            if line_no in seen_lines:
-                continue
-            seen_lines.add(line_no)
-            if lines is None:
-                lines = text.splitlines()
-            violations.append(
-                ScatterViolation(
-                    path=rel_posix,
-                    line_number=line_no,
-                    rule_id=rule.rule_id,
-                    line=lines[line_no - 1],
-                    guidance=rule.guidance,
+        matches = list(rule.pattern.finditer(text))
+        if not matches:
+            continue
+        allowed = rule.allowlisted_counts.get(rel_posix, 0)
+        if len(matches) <= allowed:
+            continue
+        if lines is None:
+            lines = text.splitlines()
+        if allowed == 0:
+            seen_lines: set[int] = set()
+            for match in matches:
+                line_no = text.count("\n", 0, match.start()) + 1
+                if line_no in seen_lines:
+                    continue
+                seen_lines.add(line_no)
+                violations.append(
+                    ScatterViolation(
+                        path=rel_posix,
+                        line_number=line_no,
+                        rule_id=rule.rule_id,
+                        line=lines[line_no - 1],
+                        guidance=rule.guidance,
+                    )
                 )
+        else:
+            guidance = (
+                f"{rule.guidance} "
+                f"(found {len(matches)} occurrences; allowlisted max {allowed})"
             )
+            for match in matches[allowed:]:
+                line_no = text.count("\n", 0, match.start()) + 1
+                violations.append(
+                    ScatterViolation(
+                        path=rel_posix,
+                        line_number=line_no,
+                        rule_id=rule.rule_id,
+                        line=lines[line_no - 1],
+                        guidance=guidance,
+                    )
+                )
     return violations
 
 
@@ -325,8 +464,10 @@ def scan_repository(
 ) -> list[ScatterViolation]:
     """Scan ``root`` under ``scan_roots`` and return all policy-scatter violations."""
     violations: list[ScatterViolation] = []
-    for rel_posix, path in iter_runtime_source_files(root, scan_roots):
-        text = path.read_text(encoding="utf-8", errors="replace")
+    for rel_posix, _path in iter_runtime_source_files(root, scan_roots):
+        text = _read_regular_file_in_root(root, rel_posix)
+        if text is None:
+            continue
         violations.extend(scan_text(rel_posix, text, rules=rules))
     violations.sort(key=lambda item: (item.path, item.line_number, item.rule_id))
     return violations
@@ -337,17 +478,24 @@ def find_stale_allowlist_entries(
     *,
     rules: Sequence[ScatterRule] = RULES,
 ) -> list[str]:
-    """Return any allowlisted entries that no longer exist or no longer match."""
+    """Return any allowlisted entries that no longer exist, are links/non-regular, or have stale counts."""
     stale: list[str] = []
     for rule in rules:
-        for rel_posix in sorted(rule.allowlisted_files):
-            target = root / rel_posix
-            if not target.is_file():
-                stale.append(f"{rule.rule_id}: {rel_posix} (file missing)")
+        for rel_posix, allowed_count in sorted(rule.allowlisted_counts.items()):
+            text = _read_regular_file_in_root(root, rel_posix)
+            if text is None:
+                stale.append(
+                    f"{rule.rule_id}: {rel_posix} (file missing or not a regular file inside checkout)"
+                )
                 continue
-            text = target.read_text(encoding="utf-8", errors="replace")
-            if rule.pattern.search(text) is None:
+            actual = len(list(rule.pattern.finditer(text)))
+            if actual == 0:
                 stale.append(f"{rule.rule_id}: {rel_posix} (pattern no longer present)")
+            elif actual < allowed_count:
+                stale.append(
+                    f"{rule.rule_id}: {rel_posix} "
+                    f"(allowlisted count {allowed_count} exceeds actual {actual})"
+                )
     return stale
 
 

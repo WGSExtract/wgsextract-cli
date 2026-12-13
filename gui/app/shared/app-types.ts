@@ -175,6 +175,7 @@ export interface ManifestResponse {
     workspaceMoveRevision?: string;
     setupRevision?: number;
     bundleGeneration?: number;
+    cliRuntimeReady?: boolean;
     bundleRootPath: string;
     usersWorkspacePath?: string;
     cloudStorageAliases?: import("./storage-paths.js").CloudStorageAliases | null;
@@ -396,6 +397,7 @@ export interface WebUIState {
     loadingActionPrechecks: Set<string>;
     exitCodeReference: Map<number, ExitCodeReference>;
     setupRun: SetupRun | null;
+    cliRuntimeReady: boolean;
     setupPreflight: PrecheckResult | null;
     setupPreflightError: string;
     setupPreflightKey: string;

@@ -1,6 +1,6 @@
 import { ancestrySource, supportsLineage } from "../../guided/ancestry.ts";
 import { localPath } from "../../guided/operations.ts";
-import { active, type Job } from "../../jobs/api.ts";
+import { active, type Job, type Progress } from "../../jobs/api.ts";
 import { pathKey } from "../../jobs/subjects.ts";
 import type { GenomeFile, Person } from "../../library.ts";
 import { ApiError, type Diagnostic, type Estimate } from "../../tools/api.ts";
@@ -142,4 +142,112 @@ export function classifyCalcStartError(
     needsReferenceData: false,
     uncertain: true,
   };
+}
+
+export type PersonCalcLaunchEntry =
+  | { state: "starting"; op: PersonCalcOp }
+  | { state: "submitted"; op: PersonCalcOp; jobId: string; seenInStore: boolean }
+  | { state: "uncertain"; op: PersonCalcOp; jobId: string; error: PersonCalcLaunchError; awaitingRefresh?: boolean }
+  | { state: "error"; op: PersonCalcOp; error: PersonCalcLaunchError };
+
+export interface PersonCalcState {
+  starting: boolean;
+  busy: boolean;
+  job?: Job;
+  jobId?: string;
+  progress?: Progress;
+  error?: PersonCalcLaunchError;
+}
+
+export function derivePersonCalcState(
+  entry: PersonCalcLaunchEntry | undefined,
+  op: PersonCalcOp,
+  jobs: Iterable<Job>,
+  options: {
+    filePath?: string;
+    person?: Person;
+    progress?: (job: Job) => Progress | undefined;
+  }
+): PersonCalcState {
+  const trackedJobId = entry?.state === "submitted" || entry?.state === "uncertain" ? entry.jobId : undefined;
+  const job = findActiveCalcJob(jobs, op, {
+    filePath: options.filePath,
+    person: options.person,
+    trackedJobId,
+  });
+  const starting = entry?.state === "starting";
+  const uncertain = entry?.state === "uncertain" && !job;
+  const jobId = job?.id ?? (entry?.state === "submitted" ? entry.jobId : undefined);
+  const busy = Boolean(starting || job || jobId || uncertain);
+  const error = uncertain ? entry.error : !busy && entry?.state === "error" ? entry.error : undefined;
+  return {
+    starting,
+    busy,
+    job,
+    jobId,
+    progress: job ? options.progress?.(job) : undefined,
+    error,
+  };
+}
+
+export interface ReconcileCalcResult {
+  next: PersonCalcLaunchEntry | undefined;
+  submittedId?: string;
+  succeededId?: string;
+}
+
+/** Reconcile a submitted or uncertain launch entry against the live jobs map.
+ *  An uncertain entry stays locked (preserving its exact jobId) until either
+ *  that exact jobId appears in jobs, or a connected refresh confirms its absence. */
+export function reconcileCalcEntry(
+  entry: PersonCalcLaunchEntry,
+  jobs: ReadonlyMap<string, Job>,
+  options: {
+    refreshed: boolean;
+    disconnected: boolean;
+    startFailedFallback: string;
+  }
+): ReconcileCalcResult {
+  if (entry.state === "starting" || entry.state === "error") {
+    return { next: entry };
+  }
+  const job = jobs.get(entry.jobId);
+  if (!job) {
+    if (entry.state === "submitted") {
+      return { next: entry.seenInStore ? undefined : entry };
+    }
+    // entry.state === "uncertain": stay locked while disconnected or before refresh completes.
+    if (options.refreshed && !options.disconnected) {
+      return { next: { state: "error", op: entry.op, error: entry.error } };
+    }
+    return { next: entry };
+  }
+  if (active(job)) {
+    if (entry.state === "uncertain") {
+      return {
+        next: { state: "submitted", op: entry.op, jobId: entry.jobId, seenInStore: true },
+        submittedId: entry.jobId,
+      };
+    }
+    return { next: entry.seenInStore ? entry : { ...entry, seenInStore: true } };
+  }
+  if (job.status === "succeeded") {
+    return { next: undefined, succeededId: job.id };
+  }
+  if (job.status === "failed" || job.status === "interrupted") {
+    return {
+      next: {
+        state: "error",
+        op: entry.op,
+        error: {
+          diagnostic: job.error,
+          fallback: options.startFailedFallback,
+          needsReferenceData: Boolean(
+            job.error?.code === "analysis_data_missing" || job.error?.code === "public_data_missing"
+          ),
+        },
+      },
+    };
+  }
+  return { next: undefined };
 }

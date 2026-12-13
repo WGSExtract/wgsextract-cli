@@ -3,11 +3,22 @@ multiple same-build references (Ensembl 1..22 and UCSC chr1..chr22) exist."""
 
 from __future__ import annotations
 
+import os
+import sys
 from pathlib import Path
 
+import pytest
+
 from tests.htslib_helpers import needs_tools, sam_to_bam
+from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.alignment import metadata as alignment_metadata
 from wgsextract_cli.core.ref_library import resolver as ref_resolver
+from wgsextract_cli.core.ref_library.assets import (
+    ReferenceProbe,
+    ReferenceProbeLimit,
+    read_dict_sequences,
+    reference_dict_path,
+)
 from wgsextract_cli.core.ref_library.resolver import (
     ReferenceLibrary,
     reresolve_reference_for_build,
@@ -207,3 +218,102 @@ def test_2686_real_bam_with_md5_none_and_no_header_selects_ucsc_hs38dh(
         input_path=ensembl_bam,
         verify_download=False,
     ).fasta == str(ensembl)
+
+
+def test_2686_vcf_partial_contig_overlap_loses_to_full_match(tmp_path: Path) -> None:
+    """A VCF candidate missing declared input contigs gets partial rank (1), not full
+    rank (2), so a same-build FASTA containing every declared contig wins."""
+    root = tmp_path / "reflib"
+    genomes = root / "genomes"
+    partial = _write_indexed_fasta(
+        genomes / "hg38.fa.gz",
+        {"chr1": _HG38_CHR1_LEN},
+        m5_fill="a",
+    )
+    complete = _write_indexed_fasta(
+        genomes / "hs38DH.fa.gz",
+        {"chr1": _HG38_CHR1_LEN, "chr2": _HG38_CHR2_LEN, "chrUn_alt": 50000},
+        m5_fill="b",
+    )
+    vcf_header = (
+        "##fileformat=VCFv4.2\n"
+        f"##contig=<ID=chr1,length={_HG38_CHR1_LEN}>\n"
+        f"##contig=<ID=chr2,length={_HG38_CHR2_LEN}>\n"
+        "##contig=<ID=chrUn_alt,length=50000>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+    )
+
+    assert reresolve_reference_for_build(
+        root, str(partial), "hg38", header=vcf_header
+    ) == str(complete)
+
+
+def test_2686_metadata_less_first_guess_does_not_block_indexed_compatible_alternative(
+    tmp_path: Path,
+) -> None:
+    """When the guessed same-build FASTA has no readable .fai/.dict (rank -1),
+    an indexed compatible same-build alternative must win; if none exists, keep
+    the unknown guess as fallback."""
+    root = tmp_path / "reflib"
+    genomes = root / "genomes"
+    genomes.mkdir(parents=True)
+    # Metadata-less guess: FASTA file exists, no .fai or .dict.
+    unindexed_guess = genomes / "hs38d1s.fa.gz"
+    unindexed_guess.write_text(">dummy\nACGT\n", encoding="utf-8")
+
+    ucsc_header = _sam_header(
+        {"chr1": _HG38_CHR1_LEN, "chr2": _HG38_CHR2_LEN}, m5_fill="2"
+    )
+
+    # With no indexed replacement, the metadata-less guess is preserved as fallback.
+    assert reresolve_reference_for_build(
+        root, str(unindexed_guess), "hg38", header=ucsc_header
+    ) == str(unindexed_guess)
+
+    # Once an indexed compatible alternative exists, it beats the metadata-less guess.
+    indexed_ucsc = _write_indexed_fasta(
+        genomes / "hs38DH.fa.gz",
+        {"chr1": _HG38_CHR1_LEN, "chr2": _HG38_CHR2_LEN},
+        m5_fill="2",
+    )
+    assert reresolve_reference_for_build(
+        root, str(unindexed_guess), "hg38", header=ucsc_header
+    ) == str(indexed_ucsc)
+
+
+def test_2686_read_dict_sequences_streams_and_enforces_probe_and_scope(
+    tmp_path: Path,
+) -> None:
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    fasta = allowed / "hs38DH.fa.gz"
+    fasta.write_text(">chr1\nACGT\n", encoding="utf-8")
+    dict_path = Path(reference_dict_path(fasta))
+    dict_path.write_text(
+        "@HD\tVN:1.0\n"
+        f"@SQ\tSN:chr1\tLN:{_HG38_CHR1_LEN}\tM5:{'2' * 32}\n"
+        f"@SQ\tSN:chr2\tLN:{_HG38_CHR2_LEN}\tM5:{'3' * 32}\n",
+        encoding="utf-8",
+    )
+
+    with read_scope.limited_to_folders([allowed]):
+        # Worker mode streams @SQ lines.
+        rows = read_dict_sequences(fasta)
+        assert [row["SN"] for row in rows] == ["chr1", "chr2"]
+
+        # Probe mode enforces max_index_bytes.
+        with pytest.raises(ReferenceProbeLimit):
+            read_dict_sequences(fasta, probe=ReferenceProbe(max_index_bytes=16))
+
+        if sys.platform != "win32":
+            # Outside-scope symlink .dict is refused.
+            outside = tmp_path / "outside.dict"
+            outside.write_text("@SQ\tSN:chr1\tLN:100\n", encoding="utf-8")
+            dict_path.unlink()
+            dict_path.symlink_to(outside)
+            assert read_dict_sequences(fasta) == []
+
+            # Non-regular FIFO .dict never blocks and returns [].
+            dict_path.unlink()
+            os.mkfifo(dict_path)
+            assert read_dict_sequences(fasta) == []

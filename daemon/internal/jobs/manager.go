@@ -303,14 +303,21 @@ func (m *Manager) HistoryUsage() JobHistoryUsage { return m.history.Usage() }
 // (used for immediate library cache invalidation).
 func (m *Manager) FinishedGeneration() uint64 { return m.finishedGen.Load() }
 
-// WholeFileCoverageReceipts returns whole-file coverage receipts from both
-// durable history and newly finished in-memory records not yet flushed to disk.
-func (m *Manager) WholeFileCoverageReceipts() []CoverageReceipt {
-	if m == nil {
+// MatchWholeFileCoverageCandidates queries indexed durable history and pending
+// in-memory records for only the requested visible targets, retaining at most
+// maxDigests newest distinct digest candidates per target without cloning summaries.
+func (m *Manager) MatchWholeFileCoverageCandidates(
+	targets []CoverageQueryTarget,
+	mtimeMatches func(fileMtimeNs, receiptMtimeNs int64) bool,
+	maxDigests int,
+) map[string][]CoverageCandidate {
+	if m == nil || len(targets) == 0 || maxDigests <= 0 {
 		return nil
 	}
+	out := m.history.MatchWholeFileCoverageCandidates(targets, mtimeMatches, maxDigests)
+
 	m.mu.Lock()
-	pending := make([]*JobRecord, 0, len(m.unsaved))
+	var pending []*JobRecord
 	for _, rec := range m.unsaved {
 		if rec != nil && rec.Status == StatusSucceeded &&
 			(rec.Op == CoverageExactOp || rec.Op == CoverageSampleOp) {
@@ -319,16 +326,73 @@ func (m *Manager) WholeFileCoverageReceipts() []CoverageReceipt {
 	}
 	m.mu.Unlock()
 
-	saved := m.history.WholeFileCoverageReceipts()
 	if len(pending) == 0 {
-		return saved
+		return out
 	}
-	out := make([]CoverageReceipt, 0, len(saved)+len(pending))
-	out = append(out, saved...)
+	var receipts []*CoverageReceipt
 	for _, rec := range pending {
-		receipt := ExtractCoverageReceipt(rec, 0, true)
-		if receipt != nil && receipt.Summary.Scope == "whole_file" && receipt.Summary.MeanDepth != nil {
-			out = append(out, *receipt)
+		if receipt := ExtractCoverageReceipt(rec, 0, true); receipt != nil &&
+			receipt.Summary.Scope == "whole_file" && receipt.Summary.MeanDepth != nil {
+			receipts = append(receipts, receipt)
+		}
+	}
+	if len(receipts) == 0 {
+		return out
+	}
+	for _, t := range targets {
+		authPaths := targetAuthorizedPaths(t)
+		if len(authPaths) == 0 {
+			continue
+		}
+		sel := coverageTopDigests{limit: maxDigests}
+		if out != nil {
+			for _, existing := range out[t.Key] {
+				sel.consider(existing)
+			}
+		}
+		for _, receipt := range receipts {
+			if coverageReceiptMatchesTarget(receipt, t, authPaths, mtimeMatches) {
+				sel.consider(receipt.candidate())
+			}
+		}
+		if len(sel.items) > 0 {
+			if out == nil {
+				out = make(map[string][]CoverageCandidate)
+			}
+			out[t.Key] = sel.items
+		}
+	}
+	return out
+}
+
+// WholeFileCoverageSummaries clones CoverageSummary only for the requested winning job IDs.
+func (m *Manager) WholeFileCoverageSummaries(jobIDs []string) map[string]CoverageSummary {
+	if m == nil || len(jobIDs) == 0 {
+		return nil
+	}
+	out := make(map[string]CoverageSummary, len(jobIDs))
+	var missing []string
+
+	m.mu.Lock()
+	for _, id := range jobIDs {
+		if _, dup := out[id]; dup {
+			continue
+		}
+		if rec := m.unsaved[id]; rec != nil && rec.Status == StatusSucceeded &&
+			(rec.Op == CoverageExactOp || rec.Op == CoverageSampleOp) {
+			if receipt := ExtractCoverageReceipt(rec.Clone(), 0, true); receipt != nil &&
+				receipt.Summary.Scope == "whole_file" && receipt.Summary.MeanDepth != nil {
+				out[id] = receipt.Summary
+				continue
+			}
+		}
+		missing = append(missing, id)
+	}
+	m.mu.Unlock()
+
+	if len(missing) > 0 {
+		for id, summary := range m.history.WholeFileCoverageSummaries(missing) {
+			out[id] = summary
 		}
 	}
 	return out

@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"math"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -114,6 +116,164 @@ func (r CoverageReceipt) Clone() CoverageReceipt {
 	cp := r
 	cp.Summary = r.Summary.Clone()
 	return cp
+}
+
+// CoverageQueryTarget identifies a visible library file and its scanner-authorized
+// path aliases for bounded, indexed coverage receipt lookup.
+type CoverageQueryTarget struct {
+	Key       string
+	Path      string
+	Aliases   []string
+	SizeBytes int64
+	MtimeNs   int64
+}
+
+// CoverageCandidate holds lightweight receipt identity fields without cloning
+// CoverageSummary or Chromosomes until a single winner is selected.
+type CoverageCandidate struct {
+	JobID       string
+	Fingerprint string
+	Finished    string
+	RecordMtime int64
+	Pending     bool
+	Sampled     bool
+}
+
+func (r *CoverageReceipt) candidate() CoverageCandidate {
+	return CoverageCandidate{
+		JobID:       r.JobID,
+		Fingerprint: r.Fingerprint,
+		Finished:    r.Finished,
+		RecordMtime: r.RecordMtime,
+		Pending:     r.Pending,
+		Sampled:     r.Summary.Sampled,
+	}
+}
+
+var winDriveCoverageRe = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
+
+func isLocalAbsCoveragePath(p string) bool {
+	if p == "" {
+		return false
+	}
+	if strings.HasPrefix(p, `\\`) || strings.HasPrefix(p, `//`) {
+		return false
+	}
+	for _, seg := range strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if seg == ".." {
+			return false
+		}
+	}
+	if runtime.GOOS == "windows" {
+		return winDriveCoverageRe.MatchString(p)
+	}
+	return filepath.IsAbs(p)
+}
+
+func normCoveragePath(p string) string {
+	cleaned := filepath.Clean(p)
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(cleaned)
+	}
+	return cleaned
+}
+
+func coverageCandidateNewer(a, b CoverageCandidate) bool {
+	if a.Finished != b.Finished {
+		return a.Finished > b.Finished
+	}
+	if a.Sampled != b.Sampled {
+		return !a.Sampled
+	}
+	if a.Pending != b.Pending {
+		return a.Pending
+	}
+	if a.RecordMtime != b.RecordMtime {
+		return a.RecordMtime > b.RecordMtime
+	}
+	return a.JobID > b.JobID
+}
+
+type coverageTopDigests struct {
+	limit int
+	items []CoverageCandidate
+}
+
+func (s *coverageTopDigests) consider(cand CoverageCandidate) {
+	if s.limit <= 0 || cand.Fingerprint == "" {
+		return
+	}
+	for i := range s.items {
+		if s.items[i].Fingerprint == cand.Fingerprint {
+			if coverageCandidateNewer(cand, s.items[i]) {
+				s.items[i] = cand
+			}
+			return
+		}
+	}
+	if len(s.items) < s.limit {
+		s.items = append(s.items, cand)
+		return
+	}
+	oldestIdx := 0
+	for i := 1; i < len(s.items); i++ {
+		if coverageCandidateNewer(s.items[oldestIdx], s.items[i]) {
+			oldestIdx = i
+		}
+	}
+	if coverageCandidateNewer(cand, s.items[oldestIdx]) {
+		s.items[oldestIdx] = cand
+	}
+}
+
+func targetAuthorizedPaths(t CoverageQueryTarget) map[string]struct{} {
+	out := make(map[string]struct{}, 1+len(t.Aliases))
+	if isLocalAbsCoveragePath(t.Path) {
+		out[normCoveragePath(t.Path)] = struct{}{}
+	}
+	for _, alias := range t.Aliases {
+		if isLocalAbsCoveragePath(alias) {
+			out[normCoveragePath(alias)] = struct{}{}
+		}
+	}
+	return out
+}
+
+func coverageReceiptMatchesTarget(
+	r *CoverageReceipt,
+	t CoverageQueryTarget,
+	authPaths map[string]struct{},
+	mtimeMatches func(fileMtimeNs, receiptMtimeNs int64) bool,
+) bool {
+	if r == nil || r.Summary.Scope != "whole_file" || r.Summary.MeanDepth == nil {
+		return false
+	}
+	if r.SizeBytes != t.SizeBytes {
+		return false
+	}
+	if !isLocalAbsCoveragePath(r.InputPath) || !isLocalAbsCoveragePath(r.RequestedInput) {
+		return false
+	}
+	if r.CanonicalPath != "" && !isLocalAbsCoveragePath(r.CanonicalPath) {
+		return false
+	}
+	expected := r.InputPath
+	if r.CanonicalPath != "" {
+		expected = r.CanonicalPath
+	}
+	if _, ok := authPaths[normCoveragePath(expected)]; !ok {
+		return false
+	}
+	if _, ok := authPaths[normCoveragePath(r.InputPath)]; !ok {
+		return false
+	}
+	if _, ok := authPaths[normCoveragePath(r.RequestedInput)]; !ok {
+		return false
+	}
+	if mtimeMatches != nil && !mtimeMatches(t.MtimeNs, r.MtimeNs) {
+		return false
+	}
+	return true
 }
 
 type coverageJobParams struct {

@@ -4,11 +4,13 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"math"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -596,5 +598,179 @@ func TestNextLibraryCoverageInvalidatesOnJobCompletionAndPreservesVersion(t *tes
 		if ladan2.Depth == nil || math.Abs(*ladan2.Depth-30.2) > 1e-6 {
 			t.Fatalf("GET %s expected depth 30.2, got %v", endpoint, ladan2.Depth)
 		}
+	}
+}
+
+func TestLibraryCoverageNeverResolvesUnmatchedOutsideReceipts(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX symlink test")
+	}
+	tmp := t.TempDir()
+	allowedDir := filepath.Join(tmp, "genomes")
+	outsideDir := filepath.Join(tmp, "outside")
+	jobsDir := filepath.Join(tmp, "jobs")
+	for _, d := range []string{allowedDir, outsideDir, jobsDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if realAllowed, err := filepath.EvalSymlinks(allowedDir); err == nil {
+		allowedDir = realAllowed
+	}
+
+	cramPath := filepath.Join(allowedDir, "sample.cram")
+	cramBytes := []byte("CRAM\x03\x00no-evalsymlinks-test-payload")
+	if err := os.WriteFile(cramPath, cramBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cramInfo, err := os.Stat(cramPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cramFP := wgseFP1ForBytes(cramBytes)
+	cramMtime := cramInfo.ModTime().UTC().Format(time.RFC3339Nano)
+
+	// Create an outside-root symlink pointing to the visible file: previously
+	// EvalSymlinks on historical receipt paths would follow this outside link!
+	outsideLink := filepath.Join(outsideDir, "escaped-alias.cram")
+	if err := os.Symlink(cramPath, outsideLink); err != nil {
+		t.Fatal(err)
+	}
+
+	writeTypedCoverageJobJSON(t, jobsDir, testJobRecordDoc{
+		Schema:   jobs.RecordSchema,
+		ID:       "99999999-1111-4222-8333-444444444444",
+		Op:       "info/calculate-coverage",
+		Kind:     "job",
+		Params:   testJobParamsDoc{Input: outsideLink},
+		Status:   "succeeded",
+		Created:  "2026-04-11T10:00:00+00:00",
+		Started:  "2026-04-11T10:00:01+00:00",
+		Finished: "2026-04-11T10:05:00+00:00",
+		ExitCode: 0,
+		Result: testJobResultDoc{
+			Schema:   "wgsextract.result/1",
+			Command:  "info calculate-coverage",
+			Status:   "ok",
+			ExitCode: 0,
+			Inputs: []testJobInputDoc{{
+				Role:        "input",
+				Kind:        "cram",
+				Path:        outsideLink,
+				Exists:      true,
+				SizeBytes:   cramInfo.Size(),
+				Mtime:       cramMtime,
+				Fingerprint: cramFP,
+			}},
+			Metrics: testJobMetricsDoc{ArdMapped: 33.3, ReadsMappedPct: 98.0},
+			Details: testJobDetailsDoc{
+				RefinedNs:   true,
+				DepthMethod: "mapped reads x mean read length / effective genome length",
+			},
+		},
+	})
+
+	mgr, err := jobs.NewManager(jobs.ManagerOptions{JobsDir: jobsDir, Allowed: []string{allowedDir}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close(context.Background())
+
+	libSvc := library.NewService(library.Options{AllowedRoots: []string{allowedDir}})
+	_, client, desktopBase, _, _ := setupP4S4ServerWithRemote(t, Config{
+		NativeLibrary:    libSvc,
+		NativeJobManager: mgr,
+		PreflightAllowed: []string{allowedDir},
+	})
+	desktopHdr := map[string]string{auth.APITokenHeader: testDesktopToken}
+
+	res, body := doJSONString(t, client, http.MethodGet, desktopBase+"/api/next/library", nil, desktopHdr)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/next/library = %d %s", res.StatusCode, body)
+	}
+	got := findTestLibraryFile(decodeTestLibrary(t, body), "sample.cram")
+	if got == nil {
+		t.Fatalf("sample.cram missing from library")
+	}
+	if got.Coverage != nil || got.Depth != nil {
+		t.Fatalf("outside historical receipt symlink must not be resolved or attached, got %+v", got.Coverage)
+	}
+}
+
+func TestLibraryCoverageCancellationDoesNotPoisonSnapshotCache(t *testing.T) {
+	allowedDir := t.TempDir()
+	if realAllowed, err := filepath.EvalSymlinks(allowedDir); err == nil {
+		allowedDir = realAllowed
+	}
+	bamPath := filepath.Join(allowedDir, "cancel-test.bam")
+	if err := os.WriteFile(bamPath, []byte("BAM\x01cancel-test-payload"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := library.NewService(library.Options{AllowedRoots: []string{allowedDir}})
+	const epoch uint64 = 7
+	depth := 31.5
+
+	// 1. First request cancels during coverage lookup -> must return context.Canceled and NOT poison cache.
+	cancelCtx, cancel := context.WithCancel(context.Background())
+	_, err := svc.Snapshot(cancelCtx, library.SnapshotOptions{
+		JobEpoch: epoch,
+		CoverageLookup: func(
+			_ context.Context,
+			_ []library.CoverageFileTarget,
+			_ func(string, library.FileStamp) string,
+		) map[string]*library.CoverageSummary {
+			cancel()
+			return nil
+		},
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled from cancelled coverage enrichment, got %v", err)
+	}
+
+	// 2. Subsequent healthy request at the SAME epoch must run coverage lookup and attach coverage!
+	lookupCalls := 0
+	snap, err := svc.Snapshot(context.Background(), library.SnapshotOptions{
+		JobEpoch: epoch,
+		CoverageLookup: func(
+			_ context.Context,
+			targets []library.CoverageFileTarget,
+			_ func(string, library.FileStamp) string,
+		) map[string]*library.CoverageSummary {
+			lookupCalls++
+			out := make(map[string]*library.CoverageSummary, len(targets))
+			for _, tgt := range targets {
+				v := depth
+				out[tgt.FileID] = &library.CoverageSummary{
+					JobID:       "job-after-cancel",
+					Scope:       "whole_file",
+					MeanDepth:   &v,
+					DepthMethod: "read_counts",
+				}
+			}
+			return out
+		},
+	})
+	if err != nil {
+		t.Fatalf("healthy Snapshot after cancel failed: %v", err)
+	}
+	if lookupCalls != 1 {
+		t.Fatalf("expected healthy request to execute CoverageLookup once, got %d", lookupCalls)
+	}
+	var found *library.LibraryFile
+	for i := range snap.Unassigned {
+		if snap.Unassigned[i].Name == "cancel-test.bam" {
+			found = &snap.Unassigned[i]
+		}
+	}
+	for i := range snap.People {
+		for j := range snap.People[i].Files {
+			if snap.People[i].Files[j].Name == "cancel-test.bam" {
+				found = &snap.People[i].Files[j]
+			}
+		}
+	}
+	if found == nil || found.Coverage == nil || found.Coverage.JobID != "job-after-cancel" {
+		t.Fatalf("expected coverage attached after earlier cancellation, got found=%+v snap=%+v", found, snap)
 	}
 }

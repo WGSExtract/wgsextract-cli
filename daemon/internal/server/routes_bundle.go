@@ -295,11 +295,7 @@ func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request, info req
 		writeHTTPError(w, stateErr, false)
 		return
 	}
-	if bundleState["setupRun"] == nil {
-		if inferred := s.inferredSetupRunForManifest(r.Context(), snap.manifest); inferred != nil {
-			bundleState["setupRun"] = inferred
-		}
-	}
+	cliRuntimeReady := s.cliRuntimeReadyForManifest(r.Context(), snap.manifest)
 	stateWarning := s.takeBundleStateWarning(snap.bundleRoot)
 
 	defaultCode, rawOptions := s.collectLocaleOptions(r.Context(), snap.manifest, snap.bundleRoot)
@@ -423,6 +419,7 @@ func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request, info req
 		"workspaceMoveRevision": snap.moveRevision,
 		"setupRevision":         snap.setupRevision,
 		"bundleGeneration":      snap.generation,
+		"cliRuntimeReady":       cliRuntimeReady,
 	}
 	if stateWarning != "" {
 		payload["stateWarning"] = stateWarning

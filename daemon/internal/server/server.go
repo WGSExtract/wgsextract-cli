@@ -379,6 +379,7 @@ type Server struct {
 	cliRuntimeProbePath string
 	cliRuntimeProbeOK   bool
 	cliRuntimeProbeDone bool
+	cliRuntimeProbeAt   time.Time
 	libraryScans        *libraryScanStore
 	refProbeCache       *referenceProbeCache
 	toolsProbeCache     *toolsProbeCache

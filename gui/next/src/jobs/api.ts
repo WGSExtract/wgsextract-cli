@@ -145,9 +145,10 @@ const backgroundProbeOps = new Set([
 const userSurfaces = new Set(["tools", "person", "library", "guided", "references", "batch"]);
 
 export function isBackgroundProbe(job: Job) {
-  if (backgroundProbeOps.has(job.op)) return true;
   if (job.origin?.surface === "automatic") return true;
-  return job.kind === "query" && !job.inputs?.paths?.length && (!job.origin || !userSurfaces.has(job.origin.surface));
+  if (job.origin && userSurfaces.has(job.origin.surface)) return false;
+  if (backgroundProbeOps.has(job.op)) return true;
+  return job.kind === "query" && !job.inputs?.paths?.length;
 }
 
 export function userJobs(jobs: Iterable<Job>) {

@@ -516,3 +516,57 @@ func TestBrowseAndListDisks(t *testing.T) {
 }
 
 func ptrString(s string) *string { return &s }
+
+func TestDeletionPlanningAndAdmissionUsePolicyDeletableOrigin(t *testing.T) {
+	if !isDeletableFileOrigin(OriginGenerated) {
+		t.Fatalf("expected OriginGenerated to be deletable")
+	}
+	for _, blocked := range []Origin{"", OriginLab, Origin("unknown")} {
+		if isDeletableFileOrigin(blocked) {
+			t.Fatalf("origin %q must not be deletable", blocked)
+		}
+	}
+
+	root := realTempDir(t)
+	emptyOriginPath := filepath.Join(root, "empty-origin.vcf.gz")
+	genPath := filepath.Join(root, "generated.vcf.gz")
+	for _, p := range []string{emptyOriginPath, genPath} {
+		if err := os.WriteFile(p, []byte("vcf-data"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	vfEmpty, err := VerifyRegularFileInRoots(emptyOriginPath, []string{root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vfGen, err := VerifyRegularFileInRoots(genPath, []string{root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := []LibraryFile{
+		{ID: "empty-id", Name: "empty-origin.vcf.gz", Origin: ""},
+		{ID: "gen-id", Name: "generated.vcf.gz", Origin: OriginGenerated},
+	}
+	locs := map[string]string{
+		"empty-id": vfEmpty.Path,
+		"gen-id":   vfGen.Path,
+	}
+	stamps := map[string]FileStamp{
+		"empty-id": vfEmpty.Stamp,
+		"gen-id":   vfGen.Stamp,
+	}
+
+	items, _ := removableOutputsPlan(files, locs, stamps, []string{root}, nil, nil)
+	if len(items) != 1 || items[0].ID != "gen-id" {
+		t.Fatalf("expected only generated file in removableOutputsPlan, got %+v", items)
+	}
+
+	candidateMap := map[string]LibraryFile{
+		"empty-id": files[0],
+		"gen-id":   files[1],
+	}
+	_, err = deleteVerifiedOutputsLocked([]string{"empty-id"}, candidateMap, locs, stamps, []string{root}, nil, nil, true, false, nil, nil)
+	if ae, ok := AsAPIError(err); !ok || ae.Status != 403 || ae.Code != defaultLibraryPolicy.LabFileProtectedCode() {
+		t.Fatalf("expected 403 %s for empty origin in deleteVerifiedOutputsLocked, got %v", defaultLibraryPolicy.LabFileProtectedCode(), err)
+	}
+}

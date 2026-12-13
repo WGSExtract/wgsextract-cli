@@ -23,7 +23,13 @@ export function bindSetupPromptFocus(app: HTMLElement, opener: FocusSnapshot | n
 
 export function setupNeedsAttention() {
     const status = state.setupRun?.status;
-    return setupAvailable() && status !== "ok" && status !== "warning";
+    if (status === "ok" || status === "warning") {
+        return false;
+    }
+    if (!state.setupRun && state.cliRuntimeReady) {
+        return false;
+    }
+    return setupAvailable();
 }
 
 export function setupAvailable() {
@@ -31,7 +37,7 @@ export function setupAvailable() {
 }
 
 export function setupHasNeverRun() {
-    return setupSteps().length > 0 && !state.setupRun;
+    return setupSteps().length > 0 && !state.setupRun && !state.cliRuntimeReady;
 }
 
 export function setupPageID() {

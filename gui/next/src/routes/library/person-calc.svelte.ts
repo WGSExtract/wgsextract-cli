@@ -1,6 +1,5 @@
 import { untrack } from "svelte";
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
-import { active, type Job, type Progress } from "../../jobs/api.ts";
 import type { JobsStore } from "../../jobs/store.svelte.ts";
 import type { Person } from "../../library.ts";
 import { message } from "../../locale.ts";
@@ -9,25 +8,15 @@ import {
   calcLaunchKey,
   classifyCalcPreflight,
   classifyCalcStartError,
-  findActiveCalcJob,
+  derivePersonCalcState,
   personCalcParams,
-  type PersonCalcLaunchError,
+  reconcileCalcEntry,
+  type PersonCalcLaunchEntry,
   type PersonCalcOp,
+  type PersonCalcState,
 } from "./person-calc.ts";
 
-type LaunchEntry =
-  | { state: "starting"; op: PersonCalcOp }
-  | { state: "submitted"; op: PersonCalcOp; jobId: string; seenInStore: boolean }
-  | { state: "error"; op: PersonCalcOp; error: PersonCalcLaunchError };
-
-export interface PersonCalcState {
-  starting: boolean;
-  busy: boolean;
-  job?: Job;
-  jobId?: string;
-  progress?: Progress;
-  error?: PersonCalcLaunchError;
-}
+export type { PersonCalcState };
 
 export function createPersonCalcRunner(options: {
   person: () => Person;
@@ -35,43 +24,36 @@ export function createPersonCalcRunner(options: {
   onSubmitted?: (id: string) => void;
   onSucceeded?: (op: PersonCalcOp, id: string) => void;
 }) {
-  const entries = new SvelteMap<string, LaunchEntry>();
+  const entries = new SvelteMap<string, PersonCalcLaunchEntry>();
   const succeededNotified = new SvelteSet<string>();
+
+  function applyReconcile(key: string, entry: PersonCalcLaunchEntry, store: JobsStore, refreshed: boolean) {
+    const result = reconcileCalcEntry(entry, store.jobs, {
+      refreshed,
+      disconnected: store.disconnected,
+      startFailedFallback: message("next.personCalc.startFailed"),
+    });
+    if (result.next === undefined) entries.delete(key);
+    else if (result.next !== entry) entries.set(key, result.next);
+    if (result.submittedId) options.onSubmitted?.(result.submittedId);
+    if (result.succeededId && !succeededNotified.has(result.succeededId)) {
+      succeededNotified.add(result.succeededId);
+      options.onSucceeded?.(entry.op, result.succeededId);
+    }
+  }
 
   $effect(() => {
     const store = options.jobs();
     void store.updated;
-    const currentJobs = store.jobs;
+    const disconnected = store.disconnected;
     untrack(() => {
       for (const [key, entry] of [...entries]) {
-        if (entry.state !== "submitted") continue;
-        const job = currentJobs.get(entry.jobId);
-        if (!job) {
-          if (entry.seenInStore) entries.delete(key);
-          continue;
-        }
-        if (active(job)) {
-          if (!entry.seenInStore) entries.set(key, { ...entry, seenInStore: true });
-          continue;
-        }
-        entries.delete(key);
-        if (job.status === "succeeded") {
-          if (!succeededNotified.has(job.id)) {
-            succeededNotified.add(job.id);
-            options.onSucceeded?.(entry.op, job.id);
-          }
-        } else if (job.status === "failed" || job.status === "interrupted") {
-          entries.set(key, {
-            state: "error",
-            op: entry.op,
-            error: {
-              diagnostic: job.error,
-              fallback: message("next.personCalc.startFailed"),
-              needsReferenceData: Boolean(
-                job.error?.code === "analysis_data_missing" || job.error?.code === "public_data_missing"
-              ),
-            },
-          });
+        if (entry.state === "submitted") {
+          applyReconcile(key, entry, store, false);
+        } else if (entry.state === "uncertain") {
+          // Never unlock on absence while the post-start refresh is still in flight;
+          // only promote if the exact jobId appears, or reconcile once reconnected.
+          applyReconcile(key, entry, store, !entry.awaitingRefresh && !disconnected);
         }
       }
     });
@@ -80,24 +62,11 @@ export function createPersonCalcRunner(options: {
   function stateFor(op: PersonCalcOp, scopeKey: string, filePath?: string): PersonCalcState {
     const store = options.jobs();
     const key = calcLaunchKey(op, scopeKey);
-    const entry = entries.get(key);
-    const trackedJobId = entry?.state === "submitted" ? entry.jobId : undefined;
-    const job = findActiveCalcJob(store.jobs.values(), op, {
+    return derivePersonCalcState(entries.get(key), op, store.jobs.values(), {
       filePath,
       person: options.person(),
-      trackedJobId,
+      progress: (job) => store.progress(job),
     });
-    const starting = entry?.state === "starting";
-    const jobId = job?.id ?? trackedJobId;
-    const busy = Boolean(starting || job || trackedJobId);
-    return {
-      starting,
-      busy,
-      job,
-      jobId,
-      progress: job ? store.progress(job) : undefined,
-      error: !busy && entry?.state === "error" ? entry.error : undefined,
-    };
   }
 
   async function launch(op: PersonCalcOp, scopeKey: string, inputPath: string): Promise<void> {
@@ -161,8 +130,19 @@ export function createPersonCalcRunner(options: {
         message("next.personCalc.startFailed"),
         message("next.ui.guided.guidedRun.couldn-t-confirm-the-submission-check")
       );
-      entries.set(key, { state: "error", op, error: launchError });
-      if (launchError.uncertain) void store.refresh();
+      if (launchError.uncertain) {
+        entries.set(key, { state: "uncertain", op, jobId, error: launchError, awaitingRefresh: true });
+        void store.refresh().then(() => {
+          const currentEntry = entries.get(key);
+          if (currentEntry?.state === "uncertain" && currentEntry.jobId === jobId) {
+            const settled: PersonCalcLaunchEntry = { ...currentEntry, awaitingRefresh: false };
+            entries.set(key, settled);
+            applyReconcile(key, settled, store, true);
+          }
+        });
+      } else {
+        entries.set(key, { state: "error", op, error: launchError });
+      }
     }
   }
 

@@ -82,7 +82,7 @@
     !!error ||
     setup?.lastRun === "warning" ||
     setup?.lastRun === "failed" ||
-    (setup?.lastRun !== "ok" && installAllowed(settings.network)) ||
+    (setup?.lastRun !== "ok" && !setup?.cliRuntimeReady && installAllowed(settings.network)) ||
     undefined}
 >
   <summary>{t.coreRuntime}</summary>
