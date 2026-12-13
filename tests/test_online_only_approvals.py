@@ -11,16 +11,20 @@ import struct
 import subprocess
 import sys
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from tests.consent_disclosure import record_consent_access
-from tests.consent_worker import read_worker_access, recorded_worker
+from tests.consent_worker import read_worker_access
 from tests.fake_tool_launchers import python_tool
 from tests.htslib_helpers import bgzip_index, needs_tools, sam_to_bam, write_fasta
+from tests.server_fast_runtime import (
+    install_fast_server_workers,
+    recorded_worker_command,
+)
 from tests.server_helpers import _serve
 from tests.test_online_only_files import (
     _CLOUD_REPARSE_TAG,
@@ -44,6 +48,7 @@ from tests.test_ybrowse import mini_snapshot, y_reference
 from tests.test_ybrowse_grch37 import CHAIN as _GRCH37_CHAIN
 from tests.test_ybrowse_grch37 import ROWS as _GRCH37_ROWS
 from tests.test_ybrowse_grch37 import grch37_y
+from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli import api
 from wgsextract_cli.api import (
     AncestryRelateParams,
@@ -104,6 +109,13 @@ from wgsextract_cli.server.reference_probe import y_mt_reference
 
 _HG38_CHR1 = 248_956_422
 _HG19_CHR1 = 249_250_621
+
+
+@pytest.fixture(autouse=True)
+def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    install_fast_server_workers(monkeypatch)
+    install_tool_version_cache(monkeypatch)
+    yield
 
 
 def _offline(monkeypatch: pytest.MonkeyPatch, *paths: Path) -> None:
@@ -246,22 +258,10 @@ def run_approved_job(
 
 
 def _dense_sa_listing_worker(placeholder: Path) -> list[str]:
-    return [
-        sys.executable,
-        "-c",
-        """
-import sys
-from pathlib import Path
-from pytest import MonkeyPatch
-from tests.test_online_only_approvals import _offline
-from wgsextract_cli.server.worker import main
-
-with MonkeyPatch.context() as patch:
-    _offline(patch, Path(sys.argv[1]))
-    raise SystemExit(main())
-""",
-        str(placeholder),
-    ]
+    return recorded_worker_command(
+        placeholder.parent / f".dense-sa-trace-{placeholder.name}.json",
+        online_only=[placeholder],
+    )
 
 
 def test_2536_dense_sa_listing_discloses_and_guards_online_only_sampling_index(
@@ -353,33 +353,23 @@ def test_2516_offline_ancestry_rerun_discloses_and_guards_the_reference(
     )
     save_record(records, job.record())
     opened = tmp_path / "reference-opened.txt"
-    worker = [
-        sys.executable,
-        "-c",
-        """
-import os, sys
-from pathlib import Path
-from pytest import MonkeyPatch
-from tests.test_online_only_approvals import _offline
-from wgsextract_cli.server.worker import main
-
-reference = Path(sys.argv[1])
-opened = Path(sys.argv[2])
-
-def audit(event, args):
-    if event == 'open' and isinstance(args[0], (str, bytes)):
-        if Path(os.fsdecode(args[0])) == reference:
-            with opened.open('a', encoding='utf-8') as log:
-                log.write('open\\n')
-
-with MonkeyPatch.context() as patch:
-    _offline(patch, reference)
-    sys.addaudithook(audit)
-    raise SystemExit(main())
-""",
-        str(reference),
-        str(opened),
-    ]
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker_command(
+        trace,
+        setup=(
+            "import os, sys\n"
+            "from pathlib import Path\n"
+            f"_ref_path = Path({str(reference)!r}).resolve()\n"
+            f"_opened_log = Path({str(opened)!r})\n"
+            "def _audit_open(event, args):\n"
+            "    if event == 'open' and isinstance(args[0], (str, bytes)):\n"
+            "        if Path(os.fsdecode(args[0])).resolve() == _ref_path:\n"
+            "            with _opened_log.open('a', encoding='utf-8') as log:\n"
+            "                log.write('open\\n')\n"
+            "sys.addaudithook(_audit_open)\n"
+        ),
+        online_only=[reference],
+    )
     with _serve(tmp_path, [tmp_path], worker_command=worker) as client:
         route = f"/jobs/{job.id}/rerun"
         # Only the worker sees the placeholder: it can go online-only after
@@ -1068,7 +1058,7 @@ def test_2351_vcf_annotate_job_does_not_hash_an_online_only_library_fasta(
     _use_library(tmp_path, monkeypatch, tmp_path / "reflib")
     _offline(monkeypatch, fasta)
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=[fasta])
+    worker = recorded_worker_command(trace, online_only=[fasta])
     request_path = "/ops/annotate/custom?wait=30"
     with (
         scoped_config(tmp_path / "config.toml"),
@@ -1134,7 +1124,7 @@ def test_2351_server_job_does_not_open_an_online_only_download_manifest(
     _use_library(tmp_path, monkeypatch, tmp_path / "reflib")
     _offline(monkeypatch, manifest)
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=[manifest])
+    worker = recorded_worker_command(trace, online_only=[manifest])
     request_path = "/ops/reads/align?wait=30&full=1"
     with (
         scoped_config(tmp_path / "config.toml"),
@@ -1318,7 +1308,7 @@ def test_2630_lineage_y_private_discloses_and_guards_online_only_ybrowse(
         assert attempts == []
 
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=list(ybrowse_files))
+    worker = recorded_worker_command(trace, online_only=list(ybrowse_files))
     with (
         scoped_config(tmp_path / "config.toml"),
         _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
@@ -1411,7 +1401,7 @@ def test_2630_call_y_and_extract_region_ybrowse_disclose_and_guard_online_only(
         assert attempts == []
 
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=list(ybrowse_files))
+    worker = recorded_worker_command(trace, online_only=list(ybrowse_files))
     with (
         scoped_config(tmp_path / "config.toml"),
         _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
@@ -1481,7 +1471,7 @@ def test_2630_ref_ybrowse_grch37_discloses_and_guards_online_only_ybrowse(
         assert attempts == []
 
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=list(ybrowse_files))
+    worker = recorded_worker_command(trace, online_only=list(ybrowse_files))
     with (
         scoped_config(tmp_path / "config.toml"),
         _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
@@ -2069,7 +2059,7 @@ def test_2629_gene_operations_disclose_and_guard_online_only_gene_map(
         assert attempts == []
 
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=[genes_tsv])
+    worker = recorded_worker_command(trace, online_only=[genes_tsv])
     with (
         scoped_config(tmp_path / "config.toml"),
         _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
@@ -2204,7 +2194,7 @@ def test_2629_info_gene_discloses_and_guards_online_only_transcripts(
 
     params = {"gene": "BRCA1", "outdir": str(tmp_path / "out")}
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=[bed, tbi])
+    worker = recorded_worker_command(trace, online_only=[bed, tbi])
     with (
         scoped_config(tmp_path / "config.toml"),
         _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
@@ -2272,7 +2262,7 @@ def test_2629_info_gene_discloses_and_guards_online_only_transcript_tbi_only(
 
     params = {"gene": "BRCA1", "outdir": str(tmp_path / "out")}
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=[tbi])
+    worker = recorded_worker_command(trace, online_only=[tbi])
     with (
         scoped_config(tmp_path / "config.toml"),
         _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,

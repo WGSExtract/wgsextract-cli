@@ -22,11 +22,14 @@ import pytest
 from tests.consent_worker import read_worker_access
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
+from tests.realign_fixtures import prepare_realign_sample
 from tests.server_data import fake_data as fake_data
 from tests.server_data import slow_coverage as slow_coverage
 from tests.server_fast_runtime import (
     install_fast_server_workers,
     recorded_worker_command,
+    run_cli_process,
+    spawn_cli_process,
 )
 from tests.server_helpers import (
     FAKE_DIR,
@@ -40,7 +43,7 @@ from tests.server_helpers import work as work
 
 # The loadgroup scheduler recognizes this import for shared fake_30x fixtures.
 from tests.smoke_utils import get_cli_command
-from tests.test_realign import _old_alignment, _write_realign_reference
+from tests.test_realign import _old_alignment
 from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli.core.last_run import state_directory
 from wgsextract_cli.core.workspace_activity import desktop_data_dir
@@ -69,7 +72,7 @@ def _wait_for(predicate: Any, tmp_path: Path, timeout: float = 120) -> None:
     deadline = time.monotonic() + timeout
     while not predicate():
         assert time.monotonic() < deadline, f"timed out\n{_job_logs(tmp_path)}"
-        time.sleep(0.2)
+        time.sleep(0.02)
 
 
 def test_cancel_stops_running_jobs_and_drops_queued_ones(
@@ -155,7 +158,13 @@ def test_jobs_outlive_the_server_and_can_be_rerun(
         status, rerun = client.request("POST", f"/jobs/{running['id']}/rerun")
         assert status == 202 and rerun["id"] != running["id"]
         assert rerun["rerun_of"] == running["id"]
-        _, rerun = client.request("GET", f"/jobs/{rerun['id']}?wait=1")
+        _wait_for(
+            lambda: (
+                client.request("GET", f"/jobs/{rerun['id']}")[1]["status"] == "running"
+            ),
+            tmp_path,
+        )
+        _, rerun = client.request("GET", f"/jobs/{rerun['id']}")
         assert rerun["status"] == "running"
         status, refusal = client.request("POST", f"/jobs/{rerun['id']}/rerun")
         assert (status, refusal["error"]["code"]) == (409, "active_job")
@@ -194,9 +203,20 @@ def test_2000_offline_rerun_checks_current_guards_and_preserves_original(
 
 @needs_tools("samtools")
 def test_2053_alternate_output_rechecks_folder_aliases_before_start(
-    tmp_path: Path, work: Path, fake_data: tuple[Path, Path]
+    tmp_path: Path, work: Path
 ) -> None:
-    bam, _ = fake_data
+    inputs = tmp_path / "inputs"
+    inputs.mkdir()
+    bam = Path(
+        sam_to_bam(
+            [
+                "@HD\tVN:1.6\tSO:coordinate",
+                "@SQ\tSN:chr1\tLN:100",
+                "read1\t0\tchr1\t1\t60\t4M\t*\t0\t0\tACGT\tIIII",
+            ],
+            inputs / "tiny.bam",
+        )
+    )
     original = work / "original"
     original.mkdir()
     existing = original / "keep.txt"
@@ -296,7 +316,7 @@ def test_2053_alternate_output_rechecks_folder_aliases_before_start(
 def test_2000_resume_reuses_outputs_of_an_interrupted_realign(tmp_path, work):
     data = tmp_path / "synthetic"
     data.mkdir()
-    genome, ref = _write_realign_reference(data)
+    genome, ref, _, _ = prepare_realign_sample(data)
     bam, _ = _old_alignment(data, genome, pairs=12)
     params = {
         "input": str(bam),
@@ -517,7 +537,7 @@ def delete(path, *args, **kwargs):
 
 Path.unlink = delete
 jobs.CANCEL_GRACE_SECONDS = 0.1
-jobs.SHUTDOWN_FLUSH_SECONDS = 0.9
+jobs.SHUTDOWN_FLUSH_SECONDS = 0.15
 main()
 """
     config = tmp_path / "config.toml"
@@ -549,7 +569,8 @@ main()
             if proc.poll() is None:
                 proc.kill()
 
-    subprocess.run([*get_cli_command(), "--version"], check=True, capture_output=True)
+    completed = run_cli_process(["--version"])
+    assert completed.returncode == 0
     assert not marker.exists()
 
 
@@ -775,25 +796,52 @@ def test_799_interrupted_private_json_never_publishes_partial_data(
 def test_serve_exits_with_its_parent_and_frees_the_state_folder(work):
     # #523 review: a server orphaned by a hard-killed GUI kept the jobs folder's
     # lock, so every later server refused to start.
-    def serve() -> subprocess.Popen[str]:
+    def serve_args() -> list[str]:
+        return [
+            "--parent-pid",
+            str(parent.pid),
+            "serve",
+            "--allow",
+            str(work),
+            "--ready-json",
+        ]
+
+    def spawn_real_first() -> subprocess.Popen[str]:
+        # Scale only the parent-monitor poll interval; keep a real CLI subprocess
+        # so parent disappearance still exercises os._exit(1) end-to-end.
+        code = (
+            "from wgsextract_cli.cli import bootstrap; "
+            "bootstrap.PARENT_MONITOR_INTERVAL_SECONDS = 0.05; "
+            "from wgsextract_cli.main import main; main()"
+        )
         return subprocess.Popen(
-            [*get_cli_command(), "--parent-pid", str(parent.pid), "serve"]
-            + ["--allow", str(work), "--ready-json"],
+            [sys.executable, "-c", code, *serve_args()],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
             encoding="utf-8",
         )
 
-    def ready_line(proc: subprocess.Popen[str]) -> dict[str, Any]:
+    def spawn_probe() -> Any:
+        return spawn_cli_process(
+            serve_args(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+        )
+
+    def ready_line(proc: Any) -> dict[str, Any]:
         assert proc.stdout is not None
         return json.loads(proc.stdout.readline())
 
-    parent = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
-    first = serve()
+    parent = subprocess.Popen(
+        [sys.executable, "-S", "-c", "import time; time.sleep(600)"]
+    )
+    first = spawn_real_first()
     try:
         assert "url" in ready_line(first)
-        second = serve()
+        second = spawn_probe()
         refused = ready_line(second)
         assert "Another wgsextract server" in refused["error"]["message"]
         assert second.wait(60) != 0
@@ -802,9 +850,9 @@ def test_serve_exits_with_its_parent_and_frees_the_state_folder(work):
         parent.wait(10)
         first.wait(30)
         parent = subprocess.Popen(
-            [sys.executable, "-c", "import time; time.sleep(600)"]
+            [sys.executable, "-S", "-c", "import time; time.sleep(600)"]
         )
-        third = serve()
+        third = spawn_probe()
         try:
             assert "url" in ready_line(third)
         finally:
