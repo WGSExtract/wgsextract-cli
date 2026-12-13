@@ -627,20 +627,8 @@ func RunDataSourceScript(
 	return spec.Path, res.Stdout, spec.Transform, nil
 }
 
-// RunDataSource executes a manifest dataSource and pipes stdout through daemon/internal/classic
-// when a built-in transform is configured, or decodes JSON directly otherwise.
-func RunDataSource(
-	ctx context.Context,
-	spec *DataSourceSpec,
-	cmdCtx CommandContext,
-	bundleRoot string,
-	pm *ProcessManager,
-	opts DataSourceOptions,
-) (map[string]any, error) {
-	sourcePath, stdout, transform, err := RunDataSourceScript(ctx, spec, cmdCtx, bundleRoot, pm, opts)
-	if err != nil {
-		return nil, err
-	}
+// DecodeDataSourceStdout transforms or parses raw stdout from a dataSource command.
+func DecodeDataSourceStdout(sourcePath, stdout string, transform *DataSourceTransformSpec) (map[string]any, error) {
 	if transform != nil {
 		return classic.ApplyTransform(sourcePath, transform.Module, transform.Export, []byte(stdout))
 	}
@@ -656,6 +644,23 @@ func RunDataSource(
 		payload = map[string]any{}
 	}
 	return payload, nil
+}
+
+// RunDataSource executes a manifest dataSource and pipes stdout through daemon/internal/classic
+// when a built-in transform is configured, or decodes JSON directly otherwise.
+func RunDataSource(
+	ctx context.Context,
+	spec *DataSourceSpec,
+	cmdCtx CommandContext,
+	bundleRoot string,
+	pm *ProcessManager,
+	opts DataSourceOptions,
+) (map[string]any, error) {
+	sourcePath, stdout, transform, err := RunDataSourceScript(ctx, spec, cmdCtx, bundleRoot, pm, opts)
+	if err != nil {
+		return nil, err
+	}
+	return DecodeDataSourceStdout(sourcePath, stdout, transform)
 }
 
 // EvaluatePrecheck evaluates an action's disk space precheck against the target filesystem.

@@ -748,7 +748,7 @@ func (s *Server) handleGeneOpen(w http.ResponseWriter, r *http.Request, info req
 	}
 	procRes, err := s.pm.Run(r.Context(), script, prepared.args, runner.RunOptions{
 		Cwd:            snap.bundleRoot,
-		Env:            runner.MergeEnvironment(nil, runner.BundleEnvironment(snap.bundleRoot, s.activeWorkspaceDir(), s.cfg.AppSupportDir), prepared.env),
+		Env:            runner.MergeEnvironment(nil, runner.BundleEnvironment(snap.bundleRoot, s.activeWorkspaceDir(), s.cfg.AppSupportDir), s.classicCLIExtraEnv(r.Context(), prepared.env)),
 		Timeout:        300 * time.Second,
 		MaxOutputBytes: 64 << 20,
 		MaxErrorBytes:  64 << 10,
@@ -1254,7 +1254,7 @@ func (s *Server) handleGenePrerequisites(w http.ResponseWriter, r *http.Request,
 	missing := runner.MissingPrerequisites(r.Context(), snap.manifest, prepared.checkAction, runner.CommandContext{}, snap.bundleRoot, s.pm, runner.PrerequisiteOptions{
 		UsersWorkspace:   s.activeWorkspaceDir(),
 		AppDataDir:       s.cfg.AppSupportDir,
-		ExtraEnv:         prepared.env,
+		ExtraEnv:         s.classicCLIExtraEnv(r.Context(), prepared.env),
 		IsOnlineOnlyPath: s.cfg.IsOnlineOnlyPath,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"missing": missing})
@@ -1335,6 +1335,7 @@ func (s *Server) handlePrerequisites(w http.ResponseWriter, r *http.Request, inf
 	missing := runner.MissingPrerequisites(r.Context(), snap.manifest, action, cmdCtx, snap.bundleRoot, s.pm, runner.PrerequisiteOptions{
 		UsersWorkspace:   s.activeWorkspaceDir(),
 		AppDataDir:       s.cfg.AppSupportDir,
+		ExtraEnv:         s.classicCLIExtraEnv(r.Context(), nil),
 		IsOnlineOnlyPath: s.cfg.IsOnlineOnlyPath,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"missing": missing})
@@ -1414,7 +1415,7 @@ func (s *Server) streamPrerequisiteInstall(
 	}, runner.PrerequisiteOptions{
 		UsersWorkspace:   s.activeWorkspaceDir(),
 		AppDataDir:       s.cfg.AppSupportDir,
-		ExtraEnv:         extraEnv,
+		ExtraEnv:         s.classicCLIExtraEnv(r.Context(), extraEnv),
 		IsOnlineOnlyPath: s.cfg.IsOnlineOnlyPath,
 	})
 	if err != nil {
@@ -1521,7 +1522,7 @@ func (s *Server) handleNextProblemReportPreview(w http.ResponseWriter, r *http.R
 	}
 	procRes, err := s.pm.Run(r.Context(), script, args, runner.RunOptions{
 		Cwd:            snap.bundleRoot,
-		Env:            runner.MergeEnvironment(nil, runner.BundleEnvironment(snap.bundleRoot, s.activeWorkspaceDir(), s.cfg.AppSupportDir)),
+		Env:            runner.MergeEnvironment(nil, runner.BundleEnvironment(snap.bundleRoot, s.activeWorkspaceDir(), s.cfg.AppSupportDir), s.classicCLIExtraEnv(r.Context(), nil)),
 		Timeout:        30 * time.Second,
 		MaxOutputBytes: 512 * 1024,
 	})

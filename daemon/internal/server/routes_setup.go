@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -13,9 +15,304 @@ import (
 	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/classic"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/opener"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
+
+const cliRuntimeProbeTimeout = 5 * time.Second
+
+type cliRuntimeStatus struct {
+	Ready      bool
+	PythonPath string
+	PixiAppDir string
+}
+
+type inferredSetupStepResult struct {
+	ID     string `json:"id"`
+	Label  string `json:"label,omitempty"`
+	Status string `json:"status"`
+}
+
+type inferredSetupRun struct {
+	Status  string                    `json:"status"`
+	Results []inferredSetupStepResult `json:"results"`
+}
+
+func resolveExecutableFile(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if strings.ContainsAny(trimmed, `/\`) {
+		info, err := os.Stat(trimmed)
+		if err != nil || info.IsDir() {
+			return ""
+		}
+		abs, err := filepath.Abs(trimmed)
+		if err != nil {
+			return filepath.Clean(trimmed)
+		}
+		return filepath.Clean(abs)
+	}
+	found, err := exec.LookPath(trimmed)
+	if err != nil {
+		return ""
+	}
+	return filepath.Clean(found)
+}
+
+// pixiAppDirForPython returns the Pixi project root directory when pyPath is inside a
+// Pixi environment (<appDir>/.pixi/envs/<env>/[bin/]python[.exe]) and the default
+// environment's conda-meta/pixi marker file is present.
+func pixiAppDirForPython(pyPath string) string {
+	if pyPath == "" {
+		return ""
+	}
+	prefix := filepath.Dir(pyPath)
+	if strings.EqualFold(filepath.Base(prefix), "bin") {
+		prefix = filepath.Dir(prefix)
+	}
+	envsDir := filepath.Dir(prefix)
+	if !strings.EqualFold(filepath.Base(envsDir), "envs") {
+		return ""
+	}
+	dotPixi := filepath.Dir(envsDir)
+	if !strings.EqualFold(filepath.Base(dotPixi), ".pixi") {
+		return ""
+	}
+	marker := filepath.Join(envsDir, "default", "conda-meta", "pixi")
+	info, err := os.Stat(marker)
+	if err != nil || info.IsDir() {
+		return ""
+	}
+	return filepath.Dir(dotPixi)
+}
+
+func hasSiblingWgsextractCLI(pyPath string) bool {
+	if pyPath == "" {
+		return false
+	}
+	dir := filepath.Dir(pyPath)
+	candidates := []string{
+		filepath.Join(dir, "wgsextract"),
+		filepath.Join(dir, "wgsextract.exe"),
+		filepath.Join(dir, "Scripts", "wgsextract.exe"),
+	}
+	for _, candidate := range candidates {
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
+func isWgsextractWrapperPath(scriptPath string) bool {
+	base := strings.ToLower(filepath.Base(strings.ReplaceAll(strings.TrimSpace(scriptPath), "\\", "/")))
+	return base == "run-wgsextract.sh" || base == "run-wgsextract.ps1"
+}
+
+func (s *Server) probePythonImportsWgsextract(ctx context.Context, pyPath string) bool {
+	s.cliRuntimeProbeMu.Lock()
+	if s.cliRuntimeProbeDone && s.cliRuntimeProbePath == pyPath {
+		ok := s.cliRuntimeProbeOK
+		s.cliRuntimeProbeMu.Unlock()
+		return ok
+	}
+	s.cliRuntimeProbeMu.Unlock()
+
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, cliRuntimeProbeTimeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(probeCtx, pyPath, "-c", "import wgsextract_cli")
+	cmd.Env = jobs.PythonBridgeEnv(os.Environ(), pyPath)
+	ok := cmd.Run() == nil
+
+	s.cliRuntimeProbeMu.Lock()
+	s.cliRuntimeProbePath = pyPath
+	s.cliRuntimeProbeOK = ok
+	s.cliRuntimeProbeDone = true
+	s.cliRuntimeProbeMu.Unlock()
+	return ok
+}
+
+// detectWorkingCLIRuntime reports whether wgsextractd has a working configured --python
+// or installed desktop CLI runtime available for Classic setup status and data sources.
+func (s *Server) detectWorkingCLIRuntime(ctx context.Context) cliRuntimeStatus {
+	if configured := strings.TrimSpace(s.cfg.PythonExecutable); configured != "" {
+		pyPath := resolveExecutableFile(configured)
+		if pyPath == "" {
+			return cliRuntimeStatus{}
+		}
+		if appDir := pixiAppDirForPython(pyPath); appDir != "" {
+			return cliRuntimeStatus{Ready: true, PythonPath: pyPath, PixiAppDir: appDir}
+		}
+		if hasSiblingWgsextractCLI(pyPath) || s.probePythonImportsWgsextract(ctx, pyPath) {
+			return cliRuntimeStatus{Ready: true, PythonPath: pyPath}
+		}
+		return cliRuntimeStatus{}
+	}
+	if strings.TrimSpace(s.cfg.AppSupportDir) != "" || strings.TrimSpace(os.Getenv("WGSEXTRACT_APP_DIR")) != "" {
+		if pyPath, _ := jobs.ResolveInstalledRuntimePython(s.cfg.AppSupportDir); pyPath != "" {
+			return cliRuntimeStatus{
+				Ready:      true,
+				PythonPath: pyPath,
+				PixiAppDir: pixiAppDirForPython(pyPath),
+			}
+		}
+	}
+	return cliRuntimeStatus{}
+}
+
+func (s *Server) inferredSetupRunForManifest(ctx context.Context, manifest *runner.BundleManifest) *inferredSetupRun {
+	if manifest == nil || manifest.Setup == nil || len(manifest.Setup.Steps) == 0 {
+		return nil
+	}
+	if manifest.ID != "" && manifest.ID != "wgs-extract" {
+		return nil
+	}
+	if !s.detectWorkingCLIRuntime(ctx).Ready {
+		return nil
+	}
+	steps := runner.SetupStepsForPlatform(manifest.Setup.Steps, "")
+	results := make([]inferredSetupStepResult, 0, len(steps))
+	for _, st := range steps {
+		results = append(results, inferredSetupStepResult{
+			ID:     st.ID,
+			Label:  st.Label,
+			Status: "ok",
+		})
+	}
+	return &inferredSetupRun{
+		Status:  "ok",
+		Results: results,
+	}
+}
+
+func (s *Server) classicCLIExtraEnv(ctx context.Context, base map[string]string) map[string]string {
+	var out map[string]string
+	if len(base) > 0 {
+		out = make(map[string]string, len(base)+1)
+		for k, v := range base {
+			out[k] = v
+		}
+	}
+	if strings.TrimSpace(os.Getenv("WGSEXTRACT_APP_DIR")) != "" {
+		return out
+	}
+	rt := s.detectWorkingCLIRuntime(ctx)
+	if rt.Ready && rt.PixiAppDir != "" {
+		if out == nil {
+			out = make(map[string]string, 1)
+		}
+		out["WGSEXTRACT_APP_DIR"] = rt.PixiAppDir
+	}
+	return out
+}
+
+func (s *Server) runDataSourceWithConfiguredPython(
+	ctx context.Context,
+	spec *runner.DataSourceSpec,
+	cmdCtx runner.CommandContext,
+	bundleRoot string,
+	manifest *runner.BundleManifest,
+) (map[string]any, bool, error) {
+	if spec == nil || !isWgsextractWrapperPath(spec.Path) || strings.TrimSpace(s.cfg.PythonExecutable) == "" {
+		return nil, false, nil
+	}
+	rt := s.detectWorkingCLIRuntime(ctx)
+	if !rt.Ready || rt.PythonPath == "" {
+		return nil, false, nil
+	}
+	if err := runner.ValidateDataSourceSpec(spec); err != nil {
+		return nil, true, err
+	}
+	workingDir := bundleRoot
+	if spec.WorkingDirectory != "" {
+		var err error
+		workingDir, err = runner.ResolveBundlePath(spec.WorkingDirectory, bundleRoot)
+		if err != nil {
+			return nil, true, err
+		}
+	}
+	if cmdCtx.BundleRootPath == "" {
+		cmdCtx.BundleRootPath = bundleRoot
+	}
+	resolvedCtx, err := runner.ContextWithFileState(ctx, cmdCtx, bundleRoot, s.cfg.IsOnlineOnlyPath)
+	if err != nil {
+		return nil, true, err
+	}
+	dsCmd := runner.CommandSpec{
+		Executable:        spec.Path,
+		Arguments:         spec.Arguments,
+		OptionalArguments: spec.OptionalArguments,
+	}
+	if err := runner.ValidateRenderedArguments(manifest, dsCmd, resolvedCtx); err != nil {
+		return nil, true, err
+	}
+	rendered := runner.RenderedCommand(dsCmd, resolvedCtx)
+	if err := runner.CheckCommandInputsOnlineOnly(ctx, &dsCmd, resolvedCtx, rt.PythonPath, rendered.Arguments, bundleRoot, s.cfg.IsOnlineOnlyPath); err != nil {
+		return nil, true, err
+	}
+
+	wsDir := s.activeWorkspaceDir()
+	configPath := strings.TrimSpace(os.Getenv("WGSEXTRACT_GUI_CONFIG_PATH"))
+	if configPath == "" {
+		configPath = s.activeConfigFilePath()
+	}
+	if configPath == "" {
+		if wsDir != "" {
+			configPath = filepath.Join(wsDir, "config.toml")
+		} else {
+			configPath = filepath.Join(bundleRoot, "config.toml")
+		}
+	}
+
+	envOverrides := runner.BundleEnvironment(bundleRoot, wsDir, s.cfg.AppSupportDir)
+	envOverrides["WGSEXTRACT_GUI_DATA_SOURCE"] = "1"
+	for k, v := range cmdCtx.FieldValues {
+		if v != nil {
+			envOverrides["WGSEXTRACT_GUI_FIELD_"+runner.EnvironmentKey(k)] = fmt.Sprint(v)
+		}
+	}
+	for k, v := range cmdCtx.ConfigValues {
+		if v != nil {
+			envOverrides["WGSEXTRACT_GUI_CONFIG_"+runner.EnvironmentKey(k)] = fmt.Sprint(v)
+		}
+	}
+	for k, v := range spec.Environment {
+		envOverrides[k] = runner.Interpolate(v, resolvedCtx)
+	}
+
+	timeout := 15 * time.Second
+	if spec.TimeoutSeconds > 0 {
+		timeout = time.Duration(spec.TimeoutSeconds * float64(time.Second))
+	}
+
+	pyArgs := make([]string, 0, len(rendered.Arguments)+4)
+	pyArgs = append(pyArgs, "-m", "wgsextract_cli", "--config", configPath)
+	pyArgs = append(pyArgs, rendered.Arguments...)
+
+	baseEnv := jobs.PythonBridgeEnv(os.Environ(), rt.PythonPath)
+	res, err := s.pm.Run(ctx, rt.PythonPath, pyArgs, runner.RunOptions{
+		Cwd:            workingDir,
+		Env:            runner.MergeEnvironment(baseEnv, envOverrides),
+		Timeout:        timeout,
+		MaxOutputBytes: classic.MaxTransformInputBytes,
+	})
+	if err != nil {
+		return nil, true, err
+	}
+	if res.ExitCode == nil || *res.ExitCode != 0 {
+		return nil, true, runner.NewDataSourceProcessError(spec.Path, res.ExitCode, res.Stderr)
+	}
+	payload, derr := runner.DecodeDataSourceStdout(spec.Path, res.Stdout, spec.Transform)
+	return payload, true, derr
+}
 
 var nextSetupToolNameRe = regexp.MustCompile(`^[A-Za-z0-9][\w.-]{0,47}$`)
 
@@ -370,6 +667,9 @@ func (s *Server) handleNextSetup(w http.ResponseWriter, r *http.Request, info re
 	if sr, ok := state["setupRun"].(map[string]any); ok && sr != nil {
 		lastRun = sr["status"]
 	}
+	if lastRun == nil && s.detectWorkingCLIRuntime(r.Context()).Ready {
+		lastRun = "ok"
+	}
 	resp := map[string]any{
 		"revision": snap.setupRevision,
 		"steps":    steps,
@@ -533,6 +833,7 @@ func (s *Server) handleNextSetupToolStream(w http.ResponseWriter, r *http.Reques
 			Manifest:         snap.manifest,
 			UsersWorkspace:   s.activeWorkspaceDir(),
 			AppDataDir:       s.cfg.AppSupportDir,
+			ExtraEnv:         s.classicCLIExtraEnv(runCtx, nil),
 			IsOnlineOnlyPath: s.cfg.IsOnlineOnlyPath,
 		})
 		return err

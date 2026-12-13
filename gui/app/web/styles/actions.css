@@ -64,6 +64,16 @@
   overflow-wrap: anywhere;
 }
 
+.action-row-status {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 400;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .checkbox-matrix-table .action-status {
   grid-column: 1;
   grid-row: 2;
