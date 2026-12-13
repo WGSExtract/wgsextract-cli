@@ -68,8 +68,11 @@ from wgsextract_cli.core import (
     execution_context,
     gene_map,
     gene_models,
+    gnomad_af,
     haplogrep_trees,
+    mini_genome,
     online_only,
+    pgs,
     pgs_reference,
     somalier_resources,
     vcf_reference,
@@ -2324,3 +2327,179 @@ def test_2629_info_gene_discloses_transcripts_when_input_is_online_only(
         "transcripts_hg19.bed.gz",
         "transcripts_hg19.bed.gz.tbi",
     }
+
+
+@needs_tools("bgzip", "tabix")
+def test_2293_health_pgs_discloses_and_guards_cached_catalog_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2293: health/pgs discloses cached PGS Catalog metadata and scoring files
+    at admission, refuses unapproved worker reads, and succeeds once approved."""
+    vcf_plain = tmp_path / "sample.vcf"
+    vcf_plain.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr1,length=248956422>\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n"
+        "chr1\t1000\t.\tA\tG\t60\tPASS\t.\tGT\t0/1\n",
+        encoding="utf-8",
+    )
+    vcf_gz = bgzip_index(vcf_plain)
+
+    outdir = tmp_path / "out"
+    catalog_dir = outdir / "pgs_catalog"
+    catalog_dir.mkdir(parents=True)
+    pgs_id = "PGS000018"
+    meta = catalog_dir / f"{pgs_id}.json"
+    meta.write_text(
+        json.dumps(
+            {
+                "id": pgs_id,
+                "license": "CC BY 4.0",
+                "ftp_harmonized_scoring_files": {
+                    "GRCh38": {
+                        "positions": (
+                            "https://ftp.ebi.ac.uk/pub/databases/spot/pgs/scores/"
+                            f"{pgs_id}/ScoringFiles/Harmonized/{pgs_id}_hmPOS_GRCh38.txt.gz"
+                        )
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    scoring = catalog_dir / f"{pgs_id}_GRCh38.txt.gz"
+    with gzip.open(scoring, "wt", encoding="utf-8") as fh:
+        fh.write(
+            f"#pgs_id={pgs_id}\n"
+            "#trait_reported=CAD\n"
+            "#genome_build=GRCh38\n"
+            "chr_name\tchr_position\teffect_allele\tother_allele\teffect_weight\n"
+            "1\t1000\tG\tA\t0.5\n"
+        )
+
+    _offline(monkeypatch, meta, scoring)
+    with execution_context.bound(server_job=True):
+        with pytest.raises(OnlineOnlyError, match=r"PGS000018\.json"):
+            pgs.catalog_file(pgs_id, "GRCh38", catalog_dir)
+        with pytest.raises(OnlineOnlyError, match=r"PGS000018_GRCh38\.txt\.gz"):
+            pgs.ScoringFile(scoring, "GRCh38", catalog_metadata=meta)
+
+    params = {
+        "input": str(vcf_gz),
+        "pgs_id": pgs_id,
+        "build": "GRCh38",
+        "outdir": str(outdir),
+        "network": "off",
+    }
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, online_only=[meta, scoring])
+    with (
+        scoped_config(tmp_path / "config.toml"),
+        _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
+    ):
+        with record_consent_access() as admission_access:
+            op_status, refusal = client.request("POST", "/ops/health/pgs", params)
+        admission_access.assert_disclosed(urls=[client.url + "/ops/health/pgs"])
+        assert op_status == 409 and refusal["error"]["code"] == "file_online_only"
+        assert set(refusal["online_only"]["files"]) >= {
+            f"{pgs_id}.json",
+            f"{pgs_id}_GRCh38.txt.gz",
+        }
+        digest = refusal["online_only"]["digest"]
+
+        ok_status, job = client.request(
+            "POST",
+            f"/ops/health/pgs?wait=30&allow_online_only=1&online_only_digest={digest}",
+            params,
+        )
+
+    read_worker_access(trace).assert_disclosed(paths=[meta, scoring])
+    assert ok_status == 200 and job["status"] == "succeeded", job
+
+
+def test_2293_ref_test_genome_discloses_and_guards_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2293: ref/test-genome discloses an online-only manifest.json at
+    admission, refuses unapproved worker reads, and succeeds once approved."""
+    datasets = tmp_path / "mygenomes"
+    folder = datasets / mini_genome.DATASET_ID
+    folder.mkdir(parents=True)
+    (folder / "genome-config.toml").write_text('name = "mini"\n', encoding="utf-8")
+    manifest = folder / "manifest.json"
+    manifest.write_text(json.dumps({"files": {}}), encoding="utf-8")
+
+    _offline(monkeypatch, manifest)
+    with execution_context.bound(server_job=True):
+        with pytest.raises(OnlineOnlyError, match=r"manifest\.json"):
+            mini_genome.missing_files(folder)
+
+    params = {"mygenomes_library": str(datasets)}
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, online_only=[manifest])
+    with (
+        scoped_config(tmp_path / "config.toml"),
+        _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
+    ):
+        with record_consent_access() as admission_access:
+            op_status, refusal = client.request("POST", "/ops/ref/test-genome", params)
+        admission_access.assert_disclosed(urls=[client.url + "/ops/ref/test-genome"])
+        assert op_status == 409 and refusal["error"]["code"] == "file_online_only"
+        assert refusal["online_only"]["files"] == ["manifest.json"]
+        digest = refusal["online_only"]["digest"]
+
+        ok_status, job = client.request(
+            "POST",
+            f"/ops/ref/test-genome?wait=30&allow_online_only=1&online_only_digest={digest}",
+            params,
+        )
+
+    read_worker_access(trace).assert_disclosed(paths=[manifest])
+    assert ok_status == 200 and job["status"] == "succeeded", job
+
+
+def test_2293_ref_gnomad_v4_discloses_and_guards_installed_table(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2293: ref/gnomad --release 4.1 without --download discloses an
+    online-only gnomad_hg38.tsv.gz and refuses unapproved header reads."""
+    reflib = tmp_path / "reflib"
+    downloads = reflib / "downloads"
+    downloads.mkdir(parents=True)
+    table = downloads / gnomad_af.GNOMAD_AF_TABLE
+    with gzip.open(table, "wt", encoding="utf-8") as fh:
+        fh.write(gnomad_af._GNOMAD_V4_HEADER)
+    tbi = Path(f"{table}.tbi")
+    tbi.write_bytes(b"idx")
+
+    _offline(monkeypatch, table, tbi)
+    with execution_context.bound(server_job=True):
+        with pytest.raises(OnlineOnlyError, match=r"gnomad_hg38\.tsv\.gz"):
+            gnomad_af._installed_table_header(str(table))
+
+    params = {"ref": str(reflib), "release": "4.1", "network": "off"}
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, online_only=[table, tbi])
+    with (
+        scoped_config(tmp_path / "config.toml"),
+        _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
+    ):
+        with record_consent_access() as admission_access:
+            op_status, refusal = client.request("POST", "/ops/ref/gnomad", params)
+        admission_access.assert_disclosed(urls=[client.url + "/ops/ref/gnomad"])
+        assert op_status == 409 and refusal["error"]["code"] == "file_online_only"
+        assert refusal["online_only"]["files"] == [
+            "gnomad_hg38.tsv.gz",
+            "gnomad_hg38.tsv.gz.tbi",
+        ]
+        digest = refusal["online_only"]["digest"]
+
+        ok_status, job = client.request(
+            "POST",
+            f"/ops/ref/gnomad?wait=30&allow_online_only=1&online_only_digest={digest}",
+            params,
+        )
+
+    read_worker_access(trace).assert_disclosed(paths=[table])
+    assert ok_status == 200 and job["status"] == "succeeded", job

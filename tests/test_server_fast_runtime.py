@@ -15,7 +15,8 @@ from typing import Any
 
 import pytest
 
-from tests.consent_worker import read_worker_access
+from tests.consent_disclosure import ConsentAccess
+from tests.consent_worker import _assert_worker_request_disclosed, read_worker_access
 from tests.server_fast_runtime import (
     InProcessMcp,
     _cleanup_mcp_state_dir,
@@ -240,3 +241,17 @@ def test_recorded_worker_command_runs_setup_without_online_only(
     access = read_worker_access(trace)
     assert access.opened_paths == set()
     assert access.deleted_paths == set()
+
+
+def test_audited_worker_assertion_catches_undisclosed_path(tmp_path: Path) -> None:
+    """The permanent worker consent hook fails when an unapproved path is opened."""
+    secret = (tmp_path / "undisclosed.fa").resolve()
+    secret.write_bytes(b"x")
+    access = ConsentAccess(opened_paths={secret})
+    with pytest.raises(AssertionError, match="Undisclosed worker access"):
+        _assert_worker_request_disclosed(
+            {"op": "info", "approved_online_only": []}, access
+        )
+    _assert_worker_request_disclosed(
+        {"op": "info", "approved_online_only": [str(secret)]}, access
+    )

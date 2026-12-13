@@ -9,7 +9,12 @@ from pathlib import Path
 
 from wgsextract_cli.api._params import Params, with_config_defaults
 from wgsextract_cli.api._ref_acmg import RefAcmgDataParams
-from wgsextract_cli.api._ref_genomes import RefLibraryParams, RefStatusParams
+from wgsextract_cli.api._ref_genomes import (
+    RefLibraryParams,
+    RefStatusParams,
+    RefTestGenomeParams,
+    mygenomes_library_for,
+)
 from wgsextract_cli.api._ref_resources import (
     RefAlphamissenseParams,
     RefCaddParams,
@@ -38,6 +43,7 @@ from wgsextract_cli.api._specs.extract import (
 )
 from wgsextract_cli.api._specs.health import (
     HealthAcmgParams,
+    HealthPgsParams,
     HealthPgxParams,
     HealthTargetCnvParams,
 )
@@ -162,11 +168,11 @@ CHECKSUM_OPERATIONS = frozenset(
         *_MANAGED_TRACKS, *_CATALOG_INSTALLERS, *_GENE_LOOKUP_PARAMS,
         RefAcmgDataParams, RefGnomadParams,
         RefGeneMapParams, RefGnomadSvParams, RefLibraryParams, RefSomalierParams,
-        RefStatusParams, RefYbrowseParams, AnalyzeComprehensiveParams,
-        AncestryRelateParams, CallYParams, ExtractRegionParams,
-        HealthAcmgParams, HealthPgxParams, HealthTargetCnvParams,
-        InfoGeneParams, MethylationRegionsParams, YPrivateParams,
-        AnnotateChainParams, AnnotateCustomParams,
+        RefStatusParams, RefTestGenomeParams, RefYbrowseParams,
+        AnalyzeComprehensiveParams, AncestryRelateParams, CallYParams,
+        ExtractRegionParams, HealthAcmgParams, HealthPgsParams, HealthPgxParams,
+        HealthTargetCnvParams, InfoGeneParams, MethylationRegionsParams,
+        YPrivateParams, AnnotateChainParams, AnnotateCustomParams,
         AnnotateGnomadSvParams, CallSmallParams,
         VepDownloadParams, VepVerifyParams,
     )
@@ -1286,6 +1292,35 @@ def reference_checksum_paths(
                     yield from _indexed_verification_paths("ref", target)
         elif params.download:
             yield from params.implied_paths()
+        else:
+            from wgsextract_cli.core.gnomad_af import GNOMAD_AF_TABLE
+            from wgsextract_cli.core.ref_library.layout import download_path
+
+            target = download_path(params.library(), GNOMAD_AF_TABLE)
+            if _candidate(target):
+                yield "ref", target
+                yield "ref", Path(f"{target}.tbi")
+    elif isinstance(params, RefTestGenomeParams) and not params.delete:
+        from wgsextract_cli.core import mini_genome
+
+        datasets = mygenomes_library_for(params.mygenomes_library)
+        yield "mygenomes_library", mini_genome.folder(datasets) / "manifest.json"
+        if params.install:
+            yield from (
+                ("mygenomes_library", path)
+                for path in _download_paths(
+                    mini_genome.archive(datasets), mini_genome.URL
+                )
+            )
+    elif isinstance(params, HealthPgsParams):
+        from wgsextract_cli.commands.health.pgs import selected_pgs_ids
+
+        filled = with_config_defaults(params)
+        if not filled.scoring_file and not filled.download:
+            pgs_dir = (filled.outdir or filled.input.parent) / "pgs_catalog"
+            for pgs_id in selected_pgs_ids(filled, strict=False):
+                yield "outdir", pgs_dir / f"{pgs_id}.json"
+                yield "outdir", pgs_dir / f"{pgs_id}_{filled.build}.txt.gz"
     elif isinstance(params, RefAcmgDataParams):
         yield from _acmg_paths(params)
     elif isinstance(params, HealthAcmgParams):
