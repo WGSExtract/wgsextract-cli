@@ -31,7 +31,6 @@ from wgsextract_cli.commands.registry import (
     Deprecation,
 )
 from wgsextract_cli.core.config import settings, settings_suspended
-from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.results import CommandResult, FileRecord
 from wgsextract_cli.core.settings_schema import Settings
 from wgsextract_cli.main import main
@@ -79,7 +78,21 @@ def _help_cache_env(cache_dir: Path) -> dict[str, str]:
     env["XDG_CACHE_HOME"] = str(cache_dir)
     if sys.platform == "win32":
         env["LOCALAPPDATA"] = str(cache_dir)
+    elif sys.platform == "darwin":
+        env["HOME"] = str(cache_dir)
     return env
+
+
+def _effective_help_index_path(cache_dir: Path, key: str) -> Path:
+    if (ROOT / "tmp" / ".managed-help-cache").is_file():
+        return cache_dir / "cli" / key / "help-index.json"
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("XDG_CACHE_HOME", str(cache_dir))
+        if sys.platform == "win32":
+            mp.setenv("LOCALAPPDATA", str(cache_dir))
+        elif sys.platform == "darwin":
+            mp.setenv("HOME", str(cache_dir))
+        return help_index.cache_path(key)
 
 
 def _shared_basetemp_cache(tmp_path_factory: pytest.TempPathFactory, name: str) -> Path:
@@ -264,25 +277,38 @@ def _startup_probe_key(argv: list[str] | None) -> tuple[str, ...] | None:
     return None if argv is None else tuple(argv)
 
 
-def _warm_help_index(cache_dir: Path) -> None:
-    """Materialize the help-index cache via the real CLI module once per session."""
+def _materialize_fresh_help_index(probe_cache: Path, destination: Path) -> bool:
+    """Materialize ``help-index.json`` in a fresh empty directory via a real subprocess."""
+    probe_cache.mkdir(parents=True, exist_ok=True)
     key = help_index.registry_key()
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setenv("XDG_CACHE_HOME", str(cache_dir))
-        if sys.platform == "win32":
-            mp.setenv("LOCALAPPDATA", str(cache_dir))
-        destination = help_index.cache_path(key)
-        if help_index.read_index(destination, key) is not None:
-            return
-        with build_lock(str(cache_dir / "help-index.lock")):
-            if help_index.read_index(destination, key) is None:
-                subprocess.run(
-                    [sys.executable, "-m", "wgsextract_cli.cli.help_index"],
-                    cwd=ROOT,
-                    env=_help_cache_env(cache_dir),
-                    check=True,
-                )
-            assert help_index.read_index(destination, key) is not None
+    managed = (ROOT / "tmp" / ".managed-help-cache").is_file()
+    assert not destination.exists(), f"Expected cold cache at {destination}"
+    env = _help_cache_env(probe_cache)
+    if managed:
+        materialize_code = (
+            "import runpy, sys\n"
+            "from pathlib import Path\n"
+            "import wgsextract_cli.cli.help_index as hi\n"
+            "cache_dir = Path(sys.argv[1])\n"
+            "hi.cache_path = lambda k: cache_dir / 'cli' / k / 'help-index.json'\n"
+            "runpy.run_module('wgsextract_cli.cli.help_index', run_name='__main__')\n"
+        )
+        subprocess.run(
+            [sys.executable, "-c", materialize_code, str(probe_cache)],
+            cwd=ROOT,
+            env=env,
+            check=True,
+        )
+    else:
+        subprocess.run(
+            [sys.executable, "-m", "wgsextract_cli.cli.help_index"],
+            cwd=ROOT,
+            env=env,
+            check=True,
+        )
+    assert destination.is_file(), f"help_index subprocess did not create {destination}"
+    assert help_index.read_index(destination, key) is not None
+    return managed
 
 
 def _run_startup_probe(
@@ -290,8 +316,27 @@ def _run_startup_probe(
     config_path: Path,
     cache_dir: Path,
     *,
-    warm_index: bool = True,
+    help_index_dest: Path | None = None,
 ) -> list[str]:
+    probe_cache = cache_dir
+    redirect_snippet = ""
+    if argv == ["help", "--all", "--json"]:
+        # Source installs materialize discovery on first use. Always verify real
+        # subprocess materialization into a fresh empty directory, then check
+        # warm startup against that exact materialized cache.
+        probe_cache = config_path.parent / "help-index-probe"
+        destination = (
+            help_index_dest
+            if help_index_dest is not None
+            else _effective_help_index_path(probe_cache, help_index.registry_key())
+        )
+        managed = _materialize_fresh_help_index(probe_cache, destination)
+        if managed:
+            redirect_snippet = (
+                "from pathlib import Path as _Path\n"
+                "import wgsextract_cli.cli.help_index as _hi\n"
+                f"_hi.cache_path = lambda k: _Path({str(probe_cache)!r}) / 'cli' / k / 'help-index.json'\n"
+            )
     code = f"""
 import contextlib
 import io
@@ -299,7 +344,7 @@ import json
 import runpy
 import sys
 
-preloaded = set(sys.modules)
+{redirect_snippet}preloaded = set(sys.modules)
 import wgsextract_cli.main
 argv = {argv!r}
 with contextlib.redirect_stdout(io.StringIO()):
@@ -360,13 +405,10 @@ print(json.dumps(sorted(
         and name.split(".")[2] not in command_metadata)
 )))
 """
-    if warm_index and argv == ["help", "--all", "--json"]:
-        # Source installs materialize discovery on first use. Check warm startup.
-        _warm_help_index(cache_dir)
     completed = subprocess.run(
         [sys.executable, "-c", code],
         cwd=ROOT,
-        env=_help_cache_env(cache_dir),
+        env=_help_cache_env(probe_cache),
         capture_output=True,
         encoding="utf-8",
         check=True,
@@ -394,19 +436,32 @@ def _startup_probe_results(
             collected.append(item.callspec.params["argv"])
     if len(collected) <= 1:
         return None
-    if ["help", "--all", "--json"] in collected:
-        _warm_help_index(_help_cache_dir)
     cfg_root = tmp_path_factory.mktemp("startup-probes")
+    key_str = help_index.registry_key()
+    probe_specs: list[tuple[list[str] | None, Path, Path | None]] = []
+    for idx, argv in enumerate(collected):
+        case_dir = cfg_root / f"case-{idx}"
+        case_dir.mkdir()
+        cfg = case_dir / "config.toml"
+        cfg.touch()
+        dest = (
+            _effective_help_index_path(case_dir / "help-index-probe", key_str)
+            if argv == ["help", "--all", "--json"]
+            else None
+        )
+        probe_specs.append((argv, cfg, dest))
     workers = min(4, os.cpu_count() or 1, len(collected))
     results: dict[tuple[str, ...] | None, list[str] | BaseException] = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
         futures: dict[concurrent.futures.Future[list[str]], tuple[str, ...] | None] = {}
-        for idx, argv in enumerate(collected):
-            cfg = cfg_root / f"config-{idx}.toml"
-            cfg.touch()
+        for argv, cfg, dest in probe_specs:
             futures[
                 pool.submit(
-                    _run_startup_probe, argv, cfg, _help_cache_dir, warm_index=False
+                    _run_startup_probe,
+                    argv,
+                    cfg,
+                    _help_cache_dir,
+                    help_index_dest=dest,
                 )
             ] = _startup_probe_key(argv)
         for fut in concurrent.futures.as_completed(futures):
@@ -635,11 +690,13 @@ def test_help_index_has_no_settings_from_the_users_config(tmp_path):
         + "cpu_threads = 7\n",
         encoding="utf-8",
     )
-    # Run in a real subprocess against a verified cold cache so the index is
-    # built from scratch while the user's private config is active.
+    # Run in a real subprocess with help_index.cache_path redirected to a fresh
+    # directory (overriding managed checkouts' tmp/cache as well as platform
+    # cache dirs) so the index is built from scratch with the private config.
     fresh_cache = tmp_path / "help-cache"
     fresh_cache.mkdir()
-    assert not list(fresh_cache.rglob("help-index.json"))
+    expected_index = fresh_cache / "cli" / help_index.registry_key() / "help-index.json"
+    assert not expected_index.exists()
     commands = [
         ["help", "--all"],
         ["help", "--all", "--json"],
@@ -649,9 +706,12 @@ def test_help_index_has_no_settings_from_the_users_config(tmp_path):
     probe = (
         "import json, os, sys, tempfile\n"
         "from pathlib import Path\n"
+        "import wgsextract_cli.cli.help_index as help_index\n"
         "from wgsextract_cli.main import main\n"
         "config = sys.argv[1]\n"
         "commands = json.loads(sys.argv[2])\n"
+        "cache_dir = Path(sys.argv[3])\n"
+        "help_index.cache_path = lambda key: cache_dir / 'cli' / key / 'help-index.json'\n"
         "outputs = {}\n"
         "with tempfile.TemporaryDirectory() as tmp:\n"
         "    out_path = Path(tmp) / 'stdout.txt'\n"
@@ -675,13 +735,22 @@ def test_help_index_has_no_settings_from_the_users_config(tmp_path):
         "sys.stdout.flush()\n"
     )
     result = subprocess.run(
-        [sys.executable, "-c", probe, str(config), json.dumps(commands)],
+        [
+            sys.executable,
+            "-c",
+            probe,
+            str(config),
+            json.dumps(commands),
+            str(fresh_cache),
+        ],
         env=_help_cache_env(fresh_cache),
         capture_output=True,
         encoding="utf-8",
         errors="replace",
         check=True,
     )
+    assert expected_index.is_file()
+    assert private not in expected_index.read_text(encoding="utf-8")
     assert result.stdout.startswith("{") and result.stdout.endswith("}"), (
         f"Unexpected output on batch subprocess stdout: {result.stdout!r}"
     )

@@ -24,6 +24,7 @@ from typing import Any
 
 import psutil
 import pytest
+import tomllib
 
 from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
 from tests.fakes.in_process_cli import (
@@ -234,8 +235,6 @@ def _parse_benchmark_fake_data_args(
     """Strictly match benchmark's deterministic ``qc fake-data --type bam`` argv."""
     tokens = list(argv)
     i = 0
-    if i < len(tokens) and tokens[i].startswith("--workspace-lease="):
-        i += 1
     prefix_flags: list[str] = []
     seen_prefix: set[str] = set()
     while i < len(tokens) and tokens[i] != "qc":
@@ -259,15 +258,12 @@ def _parse_benchmark_fake_data_args(
             if not cfg_path.is_file():
                 return None
             try:
-                cfg_lines = cfg_path.read_text(encoding="utf-8").splitlines()
-            except OSError:
+                parsed_cfg = tomllib.loads(cfg_path.read_text(encoding="utf-8"))
+            except (OSError, tomllib.TOMLDecodeError):
                 return None
-            non_state = [
-                line
-                for line in cfg_lines
-                if line.strip() and not line.lstrip().startswith("state_directory")
-            ]
-            if non_state:
+            if not isinstance(parsed_cfg, dict) or set(parsed_cfg) - {
+                "state_directory"
+            }:
                 return None
             seen_prefix.add("--config")
             i += 2
