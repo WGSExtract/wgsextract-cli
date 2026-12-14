@@ -874,3 +874,36 @@ def test_issue_853_changing_aadr_panels_regenerates_vendor_kits(
     assert not vendor_kit_reused("23andme_v3")
     assert vendor_kit_reused("23andme_v3")
     assert not vendor_kit_reused("23andme_v3,aadr_1240k")
+
+
+def test_2696_microarray_aadr_reference_files_discovered_for_offline_approval(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli.api import MicroarrayParams
+    from wgsextract_cli.server.analysis_downloads import analysis_reference_files
+
+    beside = tmp_path / "beside"
+    (beside / "aadr").mkdir(parents=True)
+    ho_file = beside / "aadr" / aadr_resources.AADR_HO_1240K_FILENAME
+    ho_file.write_bytes(b"")
+    fasta = beside / "hs37d5.fa"
+    fasta.write_text(">1\nACGT\n", encoding="utf-8")
+
+    files = analysis_reference_files(
+        MicroarrayParams(
+            input=tmp_path / "sample.vcf.gz",
+            ref=fasta,
+            formats="aadr_1240k",
+        )
+    )
+    assert [path for _, path in files] == [ho_file]
+    assert (
+        analysis_reference_files(
+            MicroarrayParams(
+                input=tmp_path / "sample.vcf.gz",
+                ref=fasta,
+                formats="23andme_v5",
+            )
+        )
+        == []
+    )

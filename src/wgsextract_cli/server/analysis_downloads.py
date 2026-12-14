@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from wgsextract_cli.api._specs.ancestry import AncestryAdmixtureParams
     from wgsextract_cli.api._specs.health import HealthPgsParams
     from wgsextract_cli.api._specs.lineage import LineageMtParams, LineageYParams
+    from wgsextract_cli.api._specs.microarray import MicroarrayParams
     from wgsextract_cli.ydna.yleaf_native.trees import TreeDownloadAsset
 
 _PGS_SCORE_TERMS = "Individual scores may set their own terms; shown in the result"
@@ -222,8 +223,43 @@ def _pgs_needs_calibration(
     )
 
 
+def _microarray_reference_files(
+    params: MicroarrayParams,
+) -> list[tuple[str, Path]]:
+    from wgsextract_cli.core import aadr_resources
+    from wgsextract_cli.core.microarray.aadr import aadr_panel
+    from wgsextract_cli.core.ref_library.resolver import library_roots
+
+    raw_formats = params.formats
+    if not raw_formats:
+        return []
+    keys = [key.strip() for key in raw_formats.split(",") if key.strip()]
+    aadr_panels = [panel for key in keys if (panel := aadr_panel(key))]
+    if not aadr_panels:
+        return []
+    roots = library_roots(params.ref)
+    files: list[tuple[str, Path]] = []
+    if any(panel != "2m" for panel in aadr_panels):
+        ho_root = aadr_resources.resolve_aadr_resource_root(roots, "1240k")
+        if ho_root:
+            files.append(
+                (
+                    aadr_resources.AADR_ARCHIVE_URL,
+                    aadr_resources.aadr_ho_1240k_path(ho_root),
+                )
+            )
+    if "2m" in aadr_panels:
+        two_m_root = aadr_resources.resolve_aadr_resource_root(roots, "2m")
+        if two_m_root:
+            gz = aadr_resources.aadr_2m_path(two_m_root)
+            legacy = aadr_resources.aadr_legacy_2m_path(two_m_root)
+            target = gz if gz.is_file() or not legacy.is_file() else legacy
+            files.append((aadr_resources.AADR_ARCHIVE_URL, target))
+    return files
+
+
 def analysis_reference_files(params: Params) -> list[tuple[str, Path]]:
-    """Resolve the ancestry and PGS reference files an analysis may read."""
+    """Resolve the ancestry, PGS, and microarray AADR reference files an analysis may read."""
     if params.COMMAND == "ancestry admixture":
         return _ancestry_reference_files(cast("AncestryAdmixtureParams", params))
     if params.COMMAND == "health pgs":
@@ -233,6 +269,8 @@ def analysis_reference_files(params: Params) -> list[tuple[str, Path]]:
             is not False
         ):
             return _pgs_reference_files(pgs_params)
+    if params.COMMAND == "microarray":
+        return _microarray_reference_files(cast("MicroarrayParams", params))
     return []
 
 
