@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -18,6 +19,21 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 )
+
+type deadlineRecorder struct {
+	*httptest.ResponseRecorder
+	readDeadlineErr error
+	readDeadlines   []time.Time
+}
+
+func newDeadlineRecorder() *deadlineRecorder {
+	return &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+}
+
+func (d *deadlineRecorder) SetReadDeadline(t time.Time) error {
+	d.readDeadlines = append(d.readDeadlines, t)
+	return d.readDeadlineErr
+}
 
 type countingReadCloser struct {
 	r         io.Reader
@@ -155,7 +171,7 @@ func TestEarlyErrorBodyDrainSmallUnauthenticatedPOSTDrainsBefore401(t *testing.T
 			req.Header.Set("Connection", "close")
 			req = auth.WithLocalPort(req, testPort)
 
-			rec := httptest.NewRecorder()
+			rec := newDeadlineRecorder()
 			tc.srv.Handler().ServeHTTP(rec, req)
 
 			if rec.Code != http.StatusUnauthorized {
@@ -164,6 +180,9 @@ func TestEarlyErrorBodyDrainSmallUnauthenticatedPOSTDrainsBefore401(t *testing.T
 			if body.bytesRead != int64(len(payload)) || !body.sawEOF {
 				t.Fatalf("small unread POST body was not drained: bytesRead=%d sawEOF=%v want bytesRead=%d sawEOF=true",
 					body.bytesRead, body.sawEOF, len(payload))
+			}
+			if len(rec.readDeadlines) != 2 || rec.readDeadlines[0].IsZero() || !rec.readDeadlines[1].IsZero() {
+				t.Fatalf("expected bounded read deadline to be set then cleared on EOF, got %v", rec.readDeadlines)
 			}
 		})
 	}
@@ -345,14 +364,14 @@ func TestEarlyErrorBodyDrainOversizedUnauthenticatedPOSTRejectedWithoutDraining(
 		req.Header.Set("Content-Type", "application/json")
 		req = auth.WithLocalPort(req, testPort)
 
-		rec := httptest.NewRecorder()
+		rec := newDeadlineRecorder()
 		cliSrv.Handler().ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusUnauthorized {
 			t.Fatalf("status = %d, want 401", rec.Code)
 		}
-		if body.bytesRead > (64<<10)+1 {
-			t.Fatalf("chunked drain exceeded 64 KiB bound: bytesRead=%d", body.bytesRead)
+		if body.bytesRead != (64<<10)+1 {
+			t.Fatalf("chunked drain bytesRead=%d, want %d", body.bytesRead, (64<<10)+1)
 		}
 		if body.sawEOF {
 			t.Fatalf("256 KiB chunked unauthenticated body should not be drained to EOF")
@@ -478,4 +497,195 @@ func TestEarlyErrorBodyDrainExpectContinueDoesNotSend100Continue(t *testing.T) {
 	if elapsed > 150*time.Millisecond {
 		t.Fatalf("Expect: 100-continue 401 took %v, expected immediate rejection", elapsed)
 	}
+}
+
+func TestEarlyErrorBodyDrainFailsClosedWhenReadDeadlineUnsupported(t *testing.T) {
+	const testPort = 43212
+	payload := []byte(`{"op":"reads/sort","params":{"threads":1}}`)
+
+	cliSrv, _ := newTestCLIOnlyEstimateServer(t)
+	cliSrv.SetListenPort(testPort)
+
+	t.Run("SetReadDeadline returns custom error", func(t *testing.T) {
+		body := newCountingReadCloser(payload)
+		req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/v1/estimate", testPort), nil)
+		req.Body = body
+		req.ContentLength = int64(len(payload))
+		req.RemoteAddr = "127.0.0.1:54321"
+		req.Header.Set("Content-Type", "application/json")
+		req = auth.WithLocalPort(req, testPort)
+
+		rec := newDeadlineRecorder()
+		rec.readDeadlineErr = errors.New("deadlines unsupported")
+		cliSrv.Handler().ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("status = %d, want 401", rec.Code)
+		}
+		if body.bytesRead != 0 {
+			t.Fatalf("must fail closed with zero body reads when SetReadDeadline fails: bytesRead=%d", body.bytesRead)
+		}
+		if got := rec.Header().Get("Connection"); !strings.EqualFold(got, "close") {
+			t.Fatalf("Connection header = %q, want close", got)
+		}
+	})
+
+	t.Run("plain httptest.ResponseRecorder without SetReadDeadline", func(t *testing.T) {
+		body := newCountingReadCloser(payload)
+		req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/v1/estimate", testPort), nil)
+		req.Body = body
+		req.ContentLength = int64(len(payload))
+		req.RemoteAddr = "127.0.0.1:54321"
+		req.Header.Set("Content-Type", "application/json")
+		req = auth.WithLocalPort(req, testPort)
+
+		rec := httptest.NewRecorder()
+		cliSrv.Handler().ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("status = %d, want 401", rec.Code)
+		}
+		if body.bytesRead != 0 {
+			t.Fatalf("must fail closed with zero body reads when ResponseWriter lacks SetReadDeadline: bytesRead=%d", body.bytesRead)
+		}
+		if got := rec.Header().Get("Connection"); !strings.EqualFold(got, "close") {
+			t.Fatalf("Connection header = %q, want close", got)
+		}
+	})
+}
+
+func TestEarlyErrorBodyDrainExpectContinueRegardlessOfProtoVersion(t *testing.T) {
+	const testPort = 43213
+	payload := []byte(`{"op":"reads/sort","params":{"threads":1}}`)
+
+	cliSrv, _ := newTestCLIOnlyEstimateServer(t)
+	cliSrv.SetListenPort(testPort)
+
+	for _, tc := range []struct {
+		name       string
+		protoMajor int
+		protoMinor int
+		expectHdr  string
+	}{
+		{"HTTP/1.2 exact token", 1, 2, "100-continue"},
+		{"HTTP/1.2 comma-separated mixed case", 1, 2, "x-custom, 100-Continue"},
+		{"HTTP/2.0 token", 2, 0, "100-continue"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := newCountingReadCloser(payload)
+			req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/v1/estimate", testPort), nil)
+			req.ProtoMajor = tc.protoMajor
+			req.ProtoMinor = tc.protoMinor
+			req.Proto = fmt.Sprintf("HTTP/%d.%d", tc.protoMajor, tc.protoMinor)
+			req.Body = body
+			req.ContentLength = int64(len(payload))
+			req.RemoteAddr = "127.0.0.1:54321"
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Expect", tc.expectHdr)
+			req = auth.WithLocalPort(req, testPort)
+
+			rec := newDeadlineRecorder()
+			cliSrv.Handler().ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusUnauthorized {
+				t.Fatalf("status = %d, want 401", rec.Code)
+			}
+			if body.bytesRead != 0 {
+				t.Fatalf("Expect: %q on %s must not drain body: bytesRead=%d", tc.expectHdr, req.Proto, body.bytesRead)
+			}
+			if got := rec.Header().Get("Connection"); !strings.EqualFold(got, "close") {
+				t.Fatalf("Connection header = %q, want close", got)
+			}
+		})
+	}
+}
+
+type nonFlusherWriter struct {
+	hdr  http.Header
+	code int
+}
+
+func (n *nonFlusherWriter) Header() http.Header         { return n.hdr }
+func (n *nonFlusherWriter) WriteHeader(statusCode int)  { n.code = statusCode }
+func (n *nonFlusherWriter) Write(p []byte) (int, error) { return len(p), nil }
+
+type flushErrorWriter struct {
+	*deadlineRecorder
+	flushErr error
+	flushed  bool
+}
+
+func (f *flushErrorWriter) FlushError() error {
+	f.flushed = true
+	return f.flushErr
+}
+
+func TestEarlyErrorBodyDrainFlushTransparency(t *testing.T) {
+	payload := []byte(`{"op":"reads/sort"}`)
+
+	t.Run("non-flusher underlying writer is not advertised as http.Flusher", func(t *testing.T) {
+		body := newCountingReadCloser(payload)
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/v1/estimate", nil)
+		req.Body = body
+		req.ContentLength = int64(len(payload))
+
+		base := &nonFlusherWriter{hdr: make(http.Header)}
+		wrapped, _ := wrapEarlyErrorBodyDrain(base, req)
+
+		if _, ok := wrapped.(http.Flusher); ok {
+			t.Fatalf("wrapper must not advertise http.Flusher when underlying writer does not implement it")
+		}
+		if err := http.NewResponseController(wrapped).Flush(); !errors.Is(err, http.ErrNotSupported) {
+			t.Fatalf("ResponseController.Flush() = %v, want http.ErrNotSupported", err)
+		}
+	})
+
+	t.Run("FlushError propagates real error and marks implicit wroteHeader", func(t *testing.T) {
+		body := newCountingReadCloser(payload)
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/v1/estimate", nil)
+		req.Body = body
+		req.ContentLength = int64(len(payload))
+
+		wantErr := errors.New("broken pipe on flush")
+		base := &flushErrorWriter{deadlineRecorder: newDeadlineRecorder(), flushErr: wantErr}
+		wrapped, _ := wrapEarlyErrorBodyDrain(base, req)
+
+		if _, ok := wrapped.(http.Flusher); !ok {
+			t.Fatalf("expected wrapped writer to preserve http.Flusher when underlying writer implements it")
+		}
+		if err := http.NewResponseController(wrapped).Flush(); !errors.Is(err, wantErr) {
+			t.Fatalf("ResponseController.Flush() = %v, want %v", err, wantErr)
+		}
+		if !base.flushed {
+			t.Fatalf("expected underlying FlushError to be invoked")
+		}
+		// Because Flush already implicitly wrote headers, a later WriteHeader(401) must NOT drain body.
+		wrapped.WriteHeader(http.StatusUnauthorized)
+		if body.bytesRead != 0 {
+			t.Fatalf("superfluous WriteHeader after Flush must not drain body: bytesRead=%d", body.bytesRead)
+		}
+	})
+
+	t.Run("direct Flusher.Flush marks implicit wroteHeader", func(t *testing.T) {
+		body := newCountingReadCloser(payload)
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/v1/estimate", nil)
+		req.Body = body
+		req.ContentLength = int64(len(payload))
+
+		base := newDeadlineRecorder()
+		wrapped, _ := wrapEarlyErrorBodyDrain(base, req)
+
+		f, ok := wrapped.(http.Flusher)
+		if !ok {
+			t.Fatalf("expected wrapped ResponseRecorder to implement http.Flusher")
+		}
+		f.Flush()
+		if !base.Flushed {
+			t.Fatalf("expected underlying Flush to be called")
+		}
+		wrapped.WriteHeader(http.StatusUnauthorized)
+		if body.bytesRead != 0 {
+			t.Fatalf("superfluous WriteHeader after direct Flush must not drain body: bytesRead=%d", body.bytesRead)
+		}
+	})
 }

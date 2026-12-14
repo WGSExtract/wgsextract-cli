@@ -1,8 +1,10 @@
 package server
 
 import (
+	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -41,6 +43,16 @@ type earlyErrorDrainResponseWriter struct {
 	wroteHeader bool
 }
 
+type earlyErrorDrainFlusher struct {
+	*earlyErrorDrainResponseWriter
+	flusher http.Flusher
+}
+
+func (ef *earlyErrorDrainFlusher) Flush() {
+	ef.wroteHeader = true
+	ef.flusher.Flush()
+}
+
 func wrapEarlyErrorBodyDrain(w http.ResponseWriter, r *http.Request) (http.ResponseWriter, *http.Request) {
 	if r == nil || r.Body == nil || r.Body == http.NoBody || r.ContentLength == 0 {
 		return w, r
@@ -49,7 +61,11 @@ func wrapEarlyErrorBodyDrain(w http.ResponseWriter, r *http.Request) (http.Respo
 	reqCopy := *r
 	reqCopy.Body = tb
 	reqPtr := &reqCopy
-	return &earlyErrorDrainResponseWriter{w: w, req: reqPtr, body: tb}, reqPtr
+	ew := &earlyErrorDrainResponseWriter{w: w, req: reqPtr, body: tb}
+	if f, ok := w.(http.Flusher); ok {
+		return &earlyErrorDrainFlusher{earlyErrorDrainResponseWriter: ew, flusher: f}, reqPtr
+	}
+	return ew, reqPtr
 }
 
 func (ew *earlyErrorDrainResponseWriter) Header() http.Header {
@@ -80,14 +96,30 @@ func (ew *earlyErrorDrainResponseWriter) Write(p []byte) (int, error) {
 	return ew.w.Write(p)
 }
 
-func (ew *earlyErrorDrainResponseWriter) Flush() {
-	if f, ok := ew.w.(http.Flusher); ok {
-		f.Flush()
+func (ew *earlyErrorDrainResponseWriter) FlushError() error {
+	err := http.NewResponseController(ew.w).Flush()
+	if !errors.Is(err, http.ErrNotSupported) {
+		ew.wroteHeader = true
 	}
+	return err
 }
 
 func (ew *earlyErrorDrainResponseWriter) Unwrap() http.ResponseWriter {
 	return ew.w
+}
+
+func hasExpectContinueHeader(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	for _, raw := range r.Header.Values("Expect") {
+		for _, part := range strings.Split(raw, ",") {
+			if strings.EqualFold(strings.TrimSpace(part), "100-continue") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func rejectUnreadBodyWithoutDrain(w http.ResponseWriter) {
@@ -101,7 +133,7 @@ func drainSmallUnreadBody(w http.ResponseWriter, r *http.Request, body io.ReadCl
 	if r == nil || body == nil || body == http.NoBody || r.ContentLength == 0 {
 		return
 	}
-	if expectsContinue(r) {
+	if hasExpectContinueHeader(r) {
 		// Never read r.Body when Expect: 100-continue is set: the first Read
 		// triggers net/http to emit "HTTP/1.1 100 Continue" to a rejected caller.
 		rejectUnreadBodyWithoutDrain(w)
@@ -112,16 +144,17 @@ func drainSmallUnreadBody(w http.ResponseWriter, r *http.Request, body io.ReadCl
 		return
 	}
 	rc := http.NewResponseController(w)
-	deadlineSet := rc.SetReadDeadline(time.Now().Add(earlyErrorBodyDrainTimeout)) == nil
+	if rc.SetReadDeadline(time.Now().Add(earlyErrorBodyDrainTimeout)) != nil {
+		// Fail closed: without an enforced read deadline, draining could block
+		// indefinitely on a stalled unauthenticated body.
+		w.Header().Set("Connection", "close")
+		return
+	}
 	n, err := io.CopyN(io.Discard, body, maxEarlyErrorBodyDrainBytes+1)
 	if err == io.EOF && n <= maxEarlyErrorBodyDrainBytes {
-		if deadlineSet {
-			_ = rc.SetReadDeadline(time.Time{})
-		}
+		_ = rc.SetReadDeadline(time.Time{})
 		return
 	}
 	w.Header().Set("Connection", "close")
-	if deadlineSet {
-		_ = rc.SetReadDeadline(time.Now())
-	}
+	_ = rc.SetReadDeadline(time.Now())
 }
