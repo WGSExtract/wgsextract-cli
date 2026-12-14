@@ -9,6 +9,8 @@ from unittest.mock import Mock
 import pytest
 import tomllib
 
+from tests._vcf_cli_helpers import cached_eager_parser, cached_lazy_parser
+from tests.fakes.in_process_cli import run_cli_in_process
 from tests.home_isolation import state_directory_setting
 from wgsextract_cli import api
 from wgsextract_cli.cli import bootstrap, parser
@@ -24,6 +26,7 @@ from wgsextract_cli.core import (
     mimalloc,
     native_aligners,
     native_deepvariant,
+    optional_tools,
     process_registry,
     vep_engines,
 )
@@ -58,7 +61,7 @@ def test_parse_thread_count_rejects_invalid(value):
 def test_config_threads_auto_becomes_none_default(temp_config):
     temp_config.write_text('threads = "auto"\n', encoding="utf-8")
     config.reload_settings()
-    cli_parser, base_parser = parser.build_parser()
+    cli_parser, base_parser = cached_lazy_parser()
 
     args, _ = parser.parse_args(cli_parser, base_parser, ["info"])
     assert args.threads is None
@@ -75,7 +78,7 @@ def test_config_threads_auto_becomes_none_default(temp_config):
 
 def test_invalid_threads_flag_is_a_usage_error(temp_config):
     config.reload_settings()
-    cli_parser, base_parser = parser.build_parser()
+    cli_parser, base_parser = cached_lazy_parser()
     with pytest.raises(SystemExit) as exc:
         parser.parse_args(cli_parser, base_parser, ["info", "--threads", "0"])
     assert exc.value.code == 2
@@ -88,7 +91,7 @@ def test_invalid_config_threads_warns_and_allows_cli_override(
     temp_config.write_text(f"threads = {value}\n", encoding="utf-8")
     config.set_config_path(temp_config)
     config.reload_settings()
-    cli_parser, base_parser = parser.build_parser()
+    cli_parser, base_parser = parser.build_parser(lazy=True)
     assert "Ignoring invalid cpu_threads" in caplog.text
     assert str(temp_config) in caplog.text
     args, _ = parser.parse_args(cli_parser, base_parser, ["info"])
@@ -278,7 +281,7 @@ def test_config_threads_retains_supported_numeric_string(temp_config):
     temp_config.write_text('cpu_threads = "4"\n', encoding="utf-8")
     config.reload_settings()
     assert config.settings["cpu_threads"] == "4"
-    cli_parser, base_parser = parser.build_parser()
+    cli_parser, base_parser = cached_lazy_parser()
     args, _ = parser.parse_args(cli_parser, base_parser, ["info"])
     assert args.threads == 4
 
@@ -376,19 +379,13 @@ def test_1214_cli_rejects_malformed_toml(
     path.write_bytes(content)
     options = ["--config", str(path)] if explicit else []
 
-    result = subprocess.run(
-        [sys.executable, "-m", "wgsextract_cli.main", *options, "help"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-    )
+    returncode, _stdout, stderr = run_cli_in_process([*options, "help"])
 
-    assert result.returncode == 1
-    assert "Configuration error:" in result.stderr
-    assert str(path) in result.stderr
-    assert location in result.stderr
-    assert "Traceback" not in result.stderr
+    assert returncode == 1
+    assert "Configuration error:" in stderr
+    assert str(path) in stderr
+    assert location in stderr
+    assert "Traceback" not in stderr
 
 
 def test_save_config_clears_aliases_of_cleared_key(temp_config):
@@ -489,7 +486,7 @@ def test_config_with_utf8_bom_is_read_and_updated(temp_config):
 
 
 def test_full_help_unescapes_percent_signs(capsys):
-    cli_parser, _ = parser.build_parser()
+    cli_parser, _ = cached_eager_parser()
     parser.print_full_help(cli_parser)
     out = capsys.readouterr().out
     assert "%%" not in out
@@ -583,6 +580,11 @@ def test_windows_cleanup_falls_back_when_taskkill_times_out(monkeypatch, caplog)
 
 
 def test_deps_check_exits_nonzero_when_mandatory_missing(monkeypatch, capsys):
+    monkeypatch.setattr(
+        optional_tools,
+        "locked_environment_download_bytes",
+        lambda *_args, **_kwargs: None,
+    )
     monkeypatch.setattr(
         _deps_status,
         "check_all_dependencies",
@@ -700,7 +702,7 @@ def test_example_download_says_how_to_select_it_with_genome(
     ],
 )
 def test_shared_options_apply_at_every_subcommand_level(argv, expected):
-    cli_parser, base_parser = parser.build_parser()
+    cli_parser, base_parser = cached_lazy_parser()
     args, explicit = parser.parse_args(cli_parser, base_parser, argv)
     assert args.input == expected
     assert "input" in explicit
@@ -745,15 +747,10 @@ def test_config_flag_reaches_the_cli(tmp_path):
         state_directory_setting(tmp_path) + f"output_directory = '{outdir}'\n",
         encoding="utf-8",
     )
-    result = subprocess.run(
-        [sys.executable, "-m", "wgsextract_cli.main", "--config", str(own), "config"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=True,
-    )
-    assert f"Config File:      {own.resolve()}" in result.stdout
-    assert "from-own-config" in result.stdout
+    returncode, stdout, stderr = run_cli_in_process(["--config", str(own), "config"])
+    assert returncode == 0, stderr
+    assert f"Config File:      {own.resolve()}" in stdout
+    assert "from-own-config" in stdout
 
 
 def test_version_flag(capsys):
