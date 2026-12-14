@@ -6,11 +6,14 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Iterator, Sequence
 from pathlib import Path
+from typing import Any
 
 import psutil
 import pytest
 
+from tests.fakes.fast_collate import install_fast_samtools_collate
 from tests.htslib_helpers import needs_tools, write_fasta
 from tests.prepared_data import sparse_truncate
 from tests.realign_fixtures import prepare_short_reads
@@ -22,7 +25,9 @@ from wgsextract_cli import api
 from wgsextract_cli.commands._extract_helpers import paired_fastq_stream
 from wgsextract_cli.commands.align import read_group, run_streamed_alignment
 from wgsextract_cli.commands.alignment.short_reads import bwa_index_suffixes
-from wgsextract_cli.core import native_aligners, results
+from wgsextract_cli.core import native_aligners, process_registry, results
+from wgsextract_cli.core import staged_alignment as staged_alignment_mod
+from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.alignment.memory import bwa_gpu_memory, estimate_mapping_memory
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
@@ -34,6 +39,189 @@ from wgsextract_cli.core.utils import WGSExtractError, run_pipeline
 pytestmark = pytest.mark.usefixtures("reuse_realign_tool_versions")
 
 GIB = 1024**3
+
+
+_REAL_PYTHON = Path(sys.executable).resolve()
+
+
+class _InProcessWorkerProcess:
+    """Popen-compatible handle running staged_alignment mark/merge in a thread.
+
+    Never registered with OS process-group cleanup; cancellation is cooperative
+    via ``_cancel_event`` and every thread is joined before fixture teardown.
+    """
+
+    def __init__(
+        self,
+        args: list[str],
+        argv: list[str],
+        *,
+        stdin_fd: int | None,
+        stderr_target: object,
+    ) -> None:
+        self.args = args
+        # Positive PID so progress.process_cpu_seconds() works without
+        # ValueError; safe_terminate_trees intercepts _InProcessWorkerProcess
+        # before any OS process-group cleanup can inspect self.pid.
+        self.pid = os.getpid()
+        self.returncode: int | None = None
+        self.stdin = None
+        self.stdout = None
+        self.stderr = None
+        self._stderr_target = stderr_target
+        self._cancel_event = threading.Event()
+        self._registry = process_registry.ProcessRegistry()
+        self._thread = threading.Thread(
+            target=self._run, args=(argv, stdin_fd), daemon=True
+        )
+        self._thread.start()
+
+    def _run(self, argv: list[str], stdin_fd: int | None) -> None:
+        handed_off = False
+        try:
+            options = staged_alignment_mod._parse_worker_args(argv)
+            handed_off = True
+            staged_alignment_mod._run_worker_action(
+                options,
+                input_fd=stdin_fd,
+                cancel_event=self._cancel_event,
+                registry=self._registry,
+            )
+            self.returncode = 0
+        except BaseException as exc:
+            self.returncode = 1
+            msg = f"{exc}\n".encode("utf-8", errors="replace")
+            target: Any = self._stderr_target
+            if hasattr(target, "write"):
+                try:
+                    target.write(msg)
+                    if hasattr(target, "flush"):
+                        target.flush()
+                except OSError:
+                    pass
+        finally:
+            if stdin_fd is not None and not handed_off:
+                try:
+                    os.close(stdin_fd)
+                except OSError:
+                    pass
+
+    def poll(self) -> int | None:
+        return self.returncode
+
+    def _internal_poll(self, *_args: object, **_kwargs: object) -> int | None:
+        return self.returncode
+
+    def wait(self, timeout: float | None = None) -> int:
+        self._thread.join(timeout=timeout)
+        if self._thread.is_alive():
+            raise subprocess.TimeoutExpired(self.args, timeout or 0)
+        assert self.returncode is not None
+        return self.returncode
+
+    def terminate(self) -> None:
+        self._cancel_event.set()
+        self._registry.cancel()
+
+    def kill(self) -> None:
+        self._cancel_event.set()
+        self._registry.cancel()
+
+
+@pytest.fixture(autouse=True)
+def _fast_collate(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_fast_samtools_collate(monkeypatch)
+
+
+@pytest.fixture(autouse=True)
+def _in_process_staged_worker(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    real_spawn = process_registry.ProcessRegistry.spawn
+    real_terminate_trees = process_registry.terminate_trees
+    active_workers: list[_InProcessWorkerProcess] = []
+
+    def safe_terminate_trees(processes: Sequence[Any]) -> None:
+        fakes = [p for p in processes if isinstance(p, _InProcessWorkerProcess)]
+        real = [p for p in processes if not isinstance(p, _InProcessWorkerProcess)]
+        for worker in fakes:
+            worker.terminate()
+        if real:
+            real_terminate_trees(real)
+        for worker in fakes:
+            worker._thread.join(timeout=10)
+
+    def spawn(
+        self: process_registry.ProcessRegistry,
+        key: str,
+        command: Sequence[object],
+        **kwargs: Any,
+    ) -> Any:
+        parts = [str(part) for part in command]
+        if (
+            len(parts) >= 4
+            and parts[1:3] == ["-m", "wgsextract_cli.core.staged_alignment"]
+            and "--worker-ticket" in parts
+        ):
+            try:
+                is_python = Path(parts[0]).resolve() == _REAL_PYTHON
+            except OSError:
+                is_python = False
+            if is_python:
+                stdin_obj: Any = kwargs.get("stdin")
+                stdin_fd: int | None = None
+                if stdin_obj is not None and hasattr(stdin_obj, "fileno"):
+                    stdin_fd = os.dup(stdin_obj.fileno())
+                elif isinstance(stdin_obj, int) and stdin_obj >= 0:
+                    stdin_fd = os.dup(stdin_obj)
+                worker = _InProcessWorkerProcess(
+                    parts,
+                    parts[3:],
+                    stdin_fd=stdin_fd,
+                    stderr_target=kwargs.get("stderr"),
+                )
+                active_workers.append(worker)
+                return worker
+        return real_spawn(self, key, command, **kwargs)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", safe_terminate_trees)
+    monkeypatch.setattr(core_utils, "terminate_trees", safe_terminate_trees)
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", spawn)
+    try:
+        yield
+    finally:
+        for worker in active_workers:
+            if worker._thread.is_alive():
+                worker.terminate()
+            worker._thread.join(timeout=10)
+            assert not worker._thread.is_alive()
+
+
+@pytest.fixture(scope="module")
+def _short_reads_baseline(tmp_path_factory: pytest.TempPathFactory):
+    root = tmp_path_factory.mktemp("staged-short-reads-baseline")
+    reads = prepare_short_reads(root, baseline=True)
+    expected = _samtools("view", reads.baseline)
+    return reads, expected
+
+
+def _copy_short_reads(base_reads, dest: Path):
+    r1 = dest / "reads_R1.fq"
+    r2 = dest / "reads_R2.fq"
+    shutil.copy2(base_reads.r1, r1)
+    shutil.copy2(base_reads.r2, r2)
+    baseline = None
+    if base_reads.baseline is not None:
+        baseline = dest / Path(base_reads.baseline).name
+        shutil.copy2(base_reads.baseline, baseline)
+        bai = Path(f"{base_reads.baseline}.bai")
+        if bai.is_file():
+            shutil.copy2(bai, Path(f"{baseline}.bai"))
+    return type(base_reads)(
+        genome=base_reads.genome,
+        ref=base_reads.ref,
+        r1=str(r1),
+        r2=str(r2),
+        baseline=baseline,
+    )
 
 
 @pytest.fixture(scope="module")
@@ -101,7 +289,7 @@ def _duplicated_reads_baseline(tmp_path_factory: pytest.TempPathFactory):
                     index_suffixes=bwa_index_suffixes("bwa"),
                     threads=threads,
                     compression_threads=compression_threads,
-                    chunk_records=3,
+                    chunk_records=40,
                     expected_reads=280,
                 )
             workspaces[key] = workspace_path(staged)
@@ -125,7 +313,7 @@ def _align(reads, ref, out, *, native="off", prefer=None):
     return out / "reads_aligned.bam", result
 
 
-def _stage_reads(tmp_path, reads, *, aligner="bwa", staged_output=None, chunks=7):
+def _stage_reads(tmp_path, reads, *, aligner="bwa", staged_output=None, chunks=40):
     output = str(tmp_path / "staged.bam")
     # The executable may be a Pixi wrapper; it still maps with BWA's index.
     model = "bwa-mem2" if aligner == "bwa-mem2" else "bwa"
@@ -144,13 +332,14 @@ def _stage_reads(tmp_path, reads, *, aligner="bwa", staged_output=None, chunks=7
 
 
 @needs_tools("bwa", "samtools", "samblaster")
-def test_issue1206_pixi_wrapped_samtools_writes_indexed_bam(tmp_path, monkeypatch):
+def test_issue1206_pixi_wrapped_samtools_writes_indexed_bam(
+    tmp_path, _short_reads_baseline, monkeypatch
+):
     pixi = shutil.which("pixi")
     if not pixi:
         pytest.skip("Pixi required to test the tool fallback")
     bwa = get_tool_path("bwa")
-    reads = prepare_short_reads(tmp_path, baseline=True)
-    expected = _samtools("view", reads.baseline)
+    reads, expected = _short_reads_baseline
     # Simulate launching the installed Python CLI outside Pixi.
     path = [
         entry
@@ -175,9 +364,11 @@ def test_issue1206_pixi_wrapped_samtools_writes_indexed_bam(tmp_path, monkeypatc
 
 
 @needs_tools("bwa", "samtools", "samblaster")
-def test_issue1206_resume_ignores_file_named_like_thread_count(tmp_path, monkeypatch):
-    reads = prepare_short_reads(tmp_path, baseline=True)
-    baseline = reads.baseline
+def test_issue1206_resume_ignores_file_named_like_thread_count(
+    tmp_path, _short_reads_baseline, monkeypatch
+):
+    base_reads, expected = _short_reads_baseline
+    reads = _copy_short_reads(base_reads, tmp_path)
     with pytest.raises(WGSExtractError):
         _stage_reads(tmp_path, reads, staged_output=str(tmp_path))
     workspace = workspace_path(str(tmp_path / "staged.bam"))
@@ -188,7 +379,7 @@ def test_issue1206_resume_ignores_file_named_like_thread_count(tmp_path, monkeyp
     _stage_reads(tmp_path, reads)
 
     assert (workspace / "parts.json").read_bytes() == checkpoint
-    assert _samtools("view", tmp_path / "staged.bam") == _samtools("view", baseline)
+    assert _samtools("view", tmp_path / "staged.bam") == expected
 
     # The same resume must reject changes to a real FASTQ argument.
     with Path(reads.r1).open("a", encoding="utf-8") as fastq:
@@ -289,7 +480,7 @@ def test_issue872_compressed_parts_preserve_duplicate_flags_and_rg_order(
             index_suffixes=bwa_index_suffixes("bwa"),
             threads=threads,
             compression_threads=compression_threads,
-            chunk_records=3,
+            chunk_records=40,
             expected_reads=280,
         )
     actual = (
@@ -307,8 +498,232 @@ def test_issue872_compressed_parts_preserve_duplicate_flags_and_rg_order(
     assert Path(output + (".bai" if fmt == "BAM" else ".crai")).is_file()
     checkpoint = json.loads((workspace / "parts.json").read_text(encoding="utf-8"))
     assert checkpoint["complete"]
+    assert len(checkpoint["parts"]) >= 4
     assert checkpoint["records"] == len(expected.splitlines())
     assert result.metrics["alignment_mode"] == "staged_metal"
+
+
+@needs_tools("bwa", "samtools", "samblaster")
+def test_issue872_intermediate_merge_consolidates_parts_above_fan_in(
+    tmp_path, _duplicated_reads_baseline, monkeypatch
+):
+    reads, ref, expected, marked_workspace = _duplicated_reads_baseline
+    output = str(tmp_path / "parts.bam")
+    workspace = workspace_path(output)
+    shutil.copytree(marked_workspace("1", "1"), workspace)
+    if os.name == "posix":
+        workspace.chmod(0o700)
+    original_parts = [
+        p["name"]
+        for p in json.loads((workspace / "parts.json").read_text(encoding="utf-8"))[
+            "parts"
+        ]
+    ]
+    assert len(original_parts) >= 4
+    monkeypatch.setattr(staged_alignment_mod, "samtools_merge_budget", lambda: 3)
+
+    workspace = run_staged_alignment(
+        [
+            [
+                "bwa",
+                "mem",
+                "-K",
+                "100000000",
+                "-t",
+                "2",
+                "-R",
+                read_group("reads"),
+                ref,
+                reads.r1,
+                reads.r2,
+            ]
+        ],
+        output,
+        output,
+        memory="16M",
+        fmt="BAM",
+        ref=ref,
+        index_suffixes=bwa_index_suffixes("bwa"),
+        threads="1",
+        compression_threads="1",
+        chunk_records=40,
+        expected_reads=280,
+    )
+
+    checkpoint = json.loads((workspace / "parts.json").read_text(encoding="utf-8"))
+    consolidated = [p["name"] for p in checkpoint["parts"]]
+    assert consolidated and all(name.startswith("merge-") for name in consolidated)
+    assert all(not (workspace / old).exists() for old in original_parts)
+    actual = _samtools("view", output)
+    assert actual == expected
+    assert "\tzI:" not in actual
+
+
+def test_mark_worker_closes_input_fd_on_stale_ticket(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir(mode=0o700)
+    staged_alignment_mod._worker_ticket_path(workspace).write_text(
+        "current-ticket", encoding="ascii", newline="\n"
+    )
+    options = staged_alignment_mod._parse_worker_args(
+        [
+            "mark",
+            "--workspace",
+            str(workspace),
+            "--samtools",
+            "samtools",
+            "--worker-ticket",
+            "stale-ticket",
+        ]
+    )
+    read_fd, write_fd = os.pipe()
+    try:
+        with pytest.raises(WGSExtractError, match="ownership changed"):
+            staged_alignment_mod._run_worker_action(options, input_fd=read_fd)
+        with pytest.raises(OSError):
+            os.fstat(read_fd)
+        with pytest.raises(BrokenPipeError):
+            os.write(write_fd, b"x")
+    finally:
+        os.close(write_fd)
+
+
+@needs_tools("samtools")
+def test_real_mark_subprocess_streams_multiple_chunks(tmp_path: Path) -> None:
+    """Real `staged_alignment mark` subprocess must keep stdin open across chunk seals."""
+    samtools = get_tool_path("samtools")
+    assert samtools is not None
+    workspace = tmp_path / "workspace"
+    workspace.mkdir(mode=0o700)
+    sam_input = (
+        b"@HD\tVN:1.6\n"
+        b"@SQ\tSN:chr1\tLN:1000\n"
+        b"@RG\tID:r\tSM:r\n"
+        b"read1\t0\tchr1\t10\t60\t4M\t*\t0\t0\tACGT\tIIII\tRG:Z:r\n"
+        b"read2\t0\tchr1\t20\t60\t4M\t*\t0\t0\tACGT\tIIII\tRG:Z:r\n"
+        b"read3\t0\tchr1\t30\t60\t4M\t*\t0\t0\tACGT\tIIII\tRG:Z:r\n"
+    )
+    # Omit --worker-ticket so this runs the real CLI subprocess, never the in-process fake.
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "wgsextract_cli.core.staged_alignment",
+            "mark",
+            "--workspace",
+            str(workspace),
+            "--samtools",
+            samtools,
+            "--memory",
+            "16M",
+            "--chunk-records",
+            "1",
+        ],
+        input=sam_input,
+        capture_output=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", errors="replace")
+    manifest = json.loads((workspace / "parts.json").read_text(encoding="utf-8"))
+    assert manifest["records"] == 3
+    assert len(manifest["parts"]) == 3
+    for part in manifest["parts"]:
+        part_file = workspace / part["name"]
+        assert part_file.is_file()
+        assert part["records"] == 1
+        assert len(_samtools("view", part_file).splitlines()) == 1
+
+
+def test_in_process_merge_worker_cancellation_kills_blocked_child(
+    tmp_path: Path,
+) -> None:
+    """Cancelling an in-process merge worker whose child holds stdout open
+    without writing must kill the child process and join cleanly."""
+    from wgsextract_cli.core.pixi_tools import _join_command
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir(mode=0o700)
+    (workspace / "parts").mkdir()
+    part_path = workspace / "parts" / "000000.bam"
+    part_path.write_bytes(b"placeholder")
+    (workspace / "parts.json").write_text(
+        json.dumps(
+            {
+                "schema": 1,
+                "complete": True,
+                "records": 1,
+                "parts": [
+                    {
+                        "name": "parts/000000.bam",
+                        "bytes": 11,
+                        "records": 1,
+                        "sha256": "0" * 64,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    ticket = "merge-cancel-ticket"
+    staged_alignment_mod._worker_ticket_path(workspace).write_text(
+        ticket, encoding="ascii", newline="\n"
+    )
+    pid_file = tmp_path / "merge_child.pid"
+    fake_samtools = tmp_path / "blocking_samtools.py"
+    fake_samtools.write_text(
+        "import os, pathlib, sys, time\n"
+        f"if len(sys.argv) > 1 and sys.argv[1] == 'merge':\n"
+        f"    p = pathlib.Path({str(pid_file)!r})\n"
+        "    tmp = p.with_suffix('.tmp')\n"
+        "    tmp.write_text(str(os.getpid()), encoding='ascii')\n"
+        "    tmp.replace(p)\n"
+        "    time.sleep(60)\n"
+        "else:\n"
+        "    sys.stdin.buffer.read()\n",
+        encoding="utf-8",
+    )
+    samtools_cmd = _join_command([sys.executable, str(fake_samtools)])
+    worker = process_registry.proc_registry.spawn(
+        "staged-merge-test",
+        [
+            sys.executable,
+            "-m",
+            "wgsextract_cli.core.staged_alignment",
+            "--threads",
+            "1",
+            "--compression-threads",
+            "1",
+            "--worker-ticket",
+            ticket,
+            "merge",
+            "--workspace",
+            str(workspace),
+            "--samtools",
+            samtools_cmd,
+            "--output",
+            str(tmp_path / "out.bam"),
+            "--format",
+            "BAM",
+            "--reference",
+            "",
+        ],
+    )
+    assert isinstance(worker, _InProcessWorkerProcess)
+    deadline = time.monotonic() + 10
+    while not pid_file.is_file():
+        assert time.monotonic() < deadline and worker.poll() is None
+        time.sleep(0.01)
+    child_pid = int(pid_file.read_text(encoding="ascii"))
+
+    core_utils.terminate_trees([worker])
+
+    assert worker.wait(timeout=5) != 0
+    assert not worker._thread.is_alive()
+    try:
+        child_gone = psutil.Process(child_pid).status() == psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        child_gone = True
+    assert child_gone
 
 
 @pytest.mark.parametrize(
@@ -317,10 +732,9 @@ def test_issue872_compressed_parts_preserve_duplicate_flags_and_rg_order(
 )
 @needs_tools("bwa", "samtools", "samblaster")
 def test_issue872_staged_merge_honours_lossless_output_profile(
-    tmp_path, profile, version
+    tmp_path, _short_reads_baseline, profile, version
 ):
-    reads = prepare_short_reads(tmp_path, baseline=True)
-    ordinary = reads.baseline
+    reads, expected = _short_reads_baseline
     output = str(tmp_path / "staged.cram")
     sibling = tmp_path / "staged.bam"
     sibling_index = sibling.with_suffix(".bai")
@@ -358,7 +772,6 @@ def test_issue872_staged_merge_honours_lossless_output_profile(
     )
     with Path(output).open("rb") as stream:
         assert stream.read(6) == b"CRAM" + version
-    expected = _samtools("view", ordinary)
     actual = _samtools("view", "--reference", reads.ref, output)
     assert [line.split("\t")[:11] for line in actual.splitlines()] == [
         line.split("\t")[:11] for line in expected.splitlines()
@@ -372,8 +785,10 @@ def test_issue872_staged_merge_honours_lossless_output_profile(
 
 
 @needs_tools("bwa", "samtools", "samblaster")
-def test_issue872_failed_encoding_resumes_validated_parts_without_remapping(tmp_path):
-    reads = prepare_short_reads(tmp_path, baseline=True)
+def test_issue872_failed_encoding_resumes_validated_parts_without_remapping(
+    tmp_path, _short_reads_baseline
+):
+    reads, expected = _short_reads_baseline
     command = [
         [
             "bwa",
@@ -399,7 +814,7 @@ def test_issue872_failed_encoding_resumes_validated_parts_without_remapping(tmp_
             fmt="BAM",
             ref=reads.ref,
             index_suffixes=bwa_index_suffixes("bwa"),
-            chunk_records=7,
+            chunk_records=40,
             expected_reads=280,
         )
     workspace = workspace_path(output)
@@ -417,7 +832,7 @@ def test_issue872_failed_encoding_resumes_validated_parts_without_remapping(tmp_
             fmt="BAM",
             ref=reads.ref,
             index_suffixes=bwa_index_suffixes("bwa"),
-            chunk_records=7,
+            chunk_records=40,
             expected_reads=280,
         )
     (workspace / "parts.json").write_bytes(checkpoint)
@@ -429,11 +844,11 @@ def test_issue872_failed_encoding_resumes_validated_parts_without_remapping(tmp_
         fmt="BAM",
         ref=reads.ref,
         index_suffixes=bwa_index_suffixes("bwa"),
-        chunk_records=7,
+        chunk_records=40,
         expected_reads=280,
     )
     assert (workspace / "parts.json").read_bytes() == checkpoint
-    assert _samtools("view", output) == _samtools("view", reads.baseline)
+    assert _samtools("view", output) == expected
 
 
 @needs_tools("bwa", "samtools", "samblaster")
@@ -511,8 +926,10 @@ def test_issue968_multithreaded_real_metal_gate_and_speed_preference(
 
 
 @needs_tools("bwa", "samtools", "samblaster")
-def test_issue872_staged_disk_estimate_does_not_double_count_phase_storage(tmp_path):
-    reads = prepare_short_reads(tmp_path)
+def test_issue872_staged_disk_estimate_does_not_double_count_phase_storage(
+    tmp_path, _short_reads_baseline
+):
+    reads, _ = _short_reads_baseline
     estimate = estimate_resources(
         "realign",
         input_paths=[reads.r1, reads.r2],
@@ -536,9 +953,9 @@ def test_issue872_staged_disk_estimate_does_not_double_count_phase_storage(tmp_p
 
 @needs_tools("bwa", "samtools", "samblaster")
 def test_issue872_staged_estimate_includes_extraction_reserve_and_raw_resume_credit(
-    tmp_path,
+    tmp_path, _short_reads_baseline
 ):
-    reads = prepare_short_reads(tmp_path)
+    reads, _ = _short_reads_baseline
     options = {
         "input_paths": [reads.r1, reads.r2],
         "output_dir": str(tmp_path),
@@ -631,8 +1048,10 @@ def test_issue872_rejects_shared_checkpoint_permissions(tmp_path):
 
 
 @needs_tools("bwa", "samtools", "samblaster")
-def test_issue872_post_merge_validation_reports_retained_workspace(tmp_path):
-    reads = prepare_short_reads(tmp_path)
+def test_issue872_post_merge_validation_reports_retained_workspace(
+    tmp_path, _short_reads_baseline
+):
+    reads, _ = _short_reads_baseline
     output = str(tmp_path / "invalid-count.bam")
     result = results.CommandResult(command="align")
     with results.collecting(result), pytest.raises(WGSExtractError):
@@ -665,8 +1084,11 @@ def test_issue872_post_merge_validation_reports_retained_workspace(tmp_path):
 
 
 @needs_tools("bwa", "samtools", "samblaster")
-def test_issue1206_stream_resume_ignores_extraction_scratch_paths(tmp_path):
-    reads = prepare_short_reads(tmp_path, baseline=True)
+def test_issue1206_stream_resume_ignores_extraction_scratch_paths(
+    tmp_path, _short_reads_baseline
+):
+    base_reads, _ = _short_reads_baseline
+    reads = _copy_short_reads(base_reads, tmp_path)
     baseline = reads.baseline
     output = str(tmp_path / "streamed.bam")
 
@@ -688,7 +1110,7 @@ def test_issue1206_stream_resume_ignores_extraction_scratch_paths(tmp_path):
                 index_suffixes=bwa_index_suffixes("bwa"),
                 discarded_fastq=extracted.discarded_fastq,
                 expected_reads=280,
-                chunk_records=7,
+                chunk_records=40,
             )
 
     with pytest.raises(WGSExtractError):
@@ -704,9 +1126,11 @@ def test_issue1206_stream_resume_ignores_extraction_scratch_paths(tmp_path):
 
 
 @needs_tools("bwa", "samtools", "samblaster")
-def test_issue872_owned_fastqs_retire_only_after_validated_alignment(tmp_path):
-    reads = prepare_short_reads(tmp_path, baseline=True)
-    expected = _samtools("view", reads.baseline)
+def test_issue872_owned_fastqs_retire_only_after_validated_alignment(
+    tmp_path, _short_reads_baseline
+):
+    base_reads, expected = _short_reads_baseline
+    reads = _copy_short_reads(base_reads, tmp_path)
     owned = (reads.r1, reads.r2)
     with pytest.raises(WGSExtractError):
         run_staged_alignment(
@@ -744,7 +1168,7 @@ def test_issue872_owned_fastqs_retire_only_after_validated_alignment(tmp_path):
         ref=reads.ref,
         index_suffixes=bwa_index_suffixes("bwa"),
         retire_fastqs=owned,
-        chunk_records=7,
+        chunk_records=40,
         expected_reads=280,
     )
     assert not any(Path(path).exists() for path in owned)
