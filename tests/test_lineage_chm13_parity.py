@@ -1,23 +1,108 @@
 """Regression for #1167: CHM13 calls must reach Haplogrep in rCRS coordinates."""
 
+import json
+import os
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
 import pytest
 
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.haplogrep_helpers import mini_tree as mini_tree
 from tests.htslib_helpers import needs_htslib
-from tests.test_lineage_haplogroups import _calls, _classify, _haplogrep, _vcf
+from tests.session_probe_cache import install_session_probe_cache
+from tests.test_lineage_haplogroups import (
+    _calls,
+    _classify,
+    _haplogrep,
+    _intercept_fake_haplogrep,
+    _vcf,
+)
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vep_pgs_helpers import shared_basetemp_cache
+from wgsextract_cli.core import process_registry, utils
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.ref_library.mitochondrial import (
     CHM13_CHRM_MD5,
     RCRS_MD5,
     pinned_sequences,
 )
 
-pytestmark = [needs_htslib, pytest.mark.usefixtures("mini_tree")]
+pytestmark = [needs_htslib, pytest.mark.usefixtures("mini_tree", "reuse_tool_versions")]
+
+
+@pytest.fixture(autouse=True)
+def _fast_lineage_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    real_terminate = process_registry.terminate_trees
+
+    def _safe_terminate_trees(processes: Sequence[Any]) -> None:
+        real = [proc for proc in processes if getattr(proc, "pid", 0) > 0]
+        if real:
+            real_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate_trees)
+    monkeypatch.setattr(utils, "terminate_trees", _safe_terminate_trees)
+    install_fast_htslib_queries(monkeypatch)
+    _intercept_fake_haplogrep.__wrapped__(monkeypatch)
+    install_session_probe_cache(
+        monkeypatch,
+        tmp_path_factory,
+        trusted_spawns=(process_registry.ProcessRegistry.spawn,),
+    )
+
+
+def _grch38_baseline(
+    tmp_path_factory: pytest.TempPathFactory, rcrs: str
+) -> tuple[int, list[list[str]]]:
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "lineage-chm13-r41")
+    result_path = cache_dir / "grch38_baseline.json"
+    if result_path.is_file():
+        payload = json.loads(result_path.read_text(encoding="utf-8"))
+        return int(payload["exit_code"]), payload["records"]
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    with build_lock(str(result_path) + ".lock"):
+        if result_path.is_file():
+            payload = json.loads(result_path.read_text(encoding="utf-8"))
+            return int(payload["exit_code"]), payload["records"]
+        work = cache_dir / f"baseline.{os.getpid()}"
+        work.mkdir(parents=True, exist_ok=True)
+        grch38_vcf = _vcf(
+            work / "grch38.vcf.gz",
+            {},
+            f"chrM\t750\t.\t{rcrs[749]}\tG\t50\tPASS\t.\tGT\t1\n"
+            "chrM\t10208\t.\tT\tC\t50\tPASS\t.\tGT\t1\n",
+            f"##contig=<ID=chrM,length=16569,md5={RCRS_MD5}>\n",
+        )
+        tool = _haplogrep(work)
+        baseline = _classify(grch38_vcf, work / "grch38", haplogrep_path=tool)
+        (grch38_call,) = _calls(work)
+        tmp_out = result_path.with_name(f".{result_path.name}.{os.getpid()}.tmp")
+        try:
+            tmp_out.write_text(
+                json.dumps(
+                    {
+                        "exit_code": baseline.exit_code,
+                        "records": grch38_call["records"],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            os.replace(tmp_out, result_path)
+        finally:
+            tmp_out.unlink(missing_ok=True)
+        return baseline.exit_code, grch38_call["records"]
 
 
 @pytest.mark.parametrize("md5", ["", CHM13_CHRM_MD5])
-def test_1167_chm13_vcf_reaches_haplogrep_only_after_rcrs_lifting(tmp_path, md5):
+def test_1167_chm13_vcf_reaches_haplogrep_only_after_rcrs_lifting(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, md5: str
+) -> None:
     """Equal-length CHM13 and GRCh38 inputs must classify the same coordinates."""
     rcrs, chm13 = pinned_sequences()
+    baseline_exit_code, grch38_records = _grch38_baseline(tmp_path_factory, rcrs)
     chm13_vcf = _vcf(
         tmp_path / "chm13.vcf.gz",
         {},
@@ -25,18 +110,10 @@ def test_1167_chm13_vcf_reaches_haplogrep_only_after_rcrs_lifting(tmp_path, md5)
         "chrM\t9631\t.\tC\t.\t50\tPASS\t.\tGT\t0\n",
         "##contig=<ID=chrM,length=16569" + (f",md5={md5}" if md5 else "") + ">\n",
     )
-    grch38_vcf = _vcf(
-        tmp_path / "grch38.vcf.gz",
-        {},
-        f"chrM\t750\t.\t{rcrs[749]}\tG\t50\tPASS\t.\tGT\t1\n"
-        "chrM\t10208\t.\tT\tC\t50\tPASS\t.\tGT\t1\n",
-        f"##contig=<ID=chrM,length=16569,md5={RCRS_MD5}>\n",
-    )
     tool = _haplogrep(tmp_path)
     lifted = _classify(chm13_vcf, tmp_path / "chm13", haplogrep_path=tool)
-    baseline = _classify(grch38_vcf, tmp_path / "grch38", haplogrep_path=tool)
-    chm13_call, grch38_call = _calls(tmp_path)
-    assert chm13_call["records"] == grch38_call["records"]
+    (chm13_call,) = _calls(tmp_path)
+    assert chm13_call["records"] == grch38_records
     assert [row[1] for row in chm13_call["records"]] == ["750", "10208"]
-    assert lifted.exit_code == baseline.exit_code == 0
+    assert lifted.exit_code == baseline_exit_code == 0
     assert "mapped onto the rCRS" in lifted.details["mt_reference"]
