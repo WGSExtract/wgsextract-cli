@@ -252,7 +252,7 @@ def _sleep_until(stop_file: Path) -> str:
         f"import pathlib,time\np=pathlib.Path({str(stop_file)!r})\n"
         "d=time.monotonic()+5.0\n"
         "while not p.exists() and time.monotonic()<d:\n"
-        "    time.sleep(0.02)\n"
+        "    time.sleep(0.08)\n"
     )
 
 
