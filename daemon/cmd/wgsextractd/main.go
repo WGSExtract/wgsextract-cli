@@ -422,6 +422,11 @@ func runServe(args []string) error {
 		})
 	}
 
+	jobAllowed := nativeAllowed
+	if !*cliOnly && (*nativeJobs || *mcpEnabled || *nativeLibraryFlag) {
+		jobAllowed = server.MergeAllowedRoots(nativeAllowed, server.ConfiguredDataRootsFromConfig(effectiveCfgPath, *workspaceDir))
+	}
+
 	var resolvedPyExec string
 	if *nativeJobs || *mcpEnabled {
 		pyExec := *pythonBin
@@ -480,7 +485,7 @@ func runServe(args []string) error {
 				JobsDir:              resolvedJobsDir,
 				ConfigPath:           effectiveCfgPath,
 				DefaultOutdir:        defaultOutdir,
-				Allowed:              nativeAllowed,
+				Allowed:              jobAllowed,
 				MaxJobs:              *maxJobsFlag,
 				MaxDownloads:         *maxDownloadsFlag,
 				Card:                 cardDefault,
@@ -521,7 +526,7 @@ func runServe(args []string) error {
 				JobsDir:              mcpTempDir,
 				ConfigPath:           effectiveCfgPath,
 				DefaultOutdir:        defaultOutdir,
-				Allowed:              nativeAllowed,
+				Allowed:              jobAllowed,
 				MaxJobs:              *maxJobsFlag,
 				MaxDownloads:         *maxDownloadsFlag,
 				Card:                 mcpCard,
@@ -561,7 +566,7 @@ func runServe(args []string) error {
 		NativeLibrary:              nativeLibrarySvc,
 		MCPJobManager:              mcpJobMgr,
 		PreflightEvaluator:         preflightEvaluator,
-		PreflightAllowed:           nativeAllowed,
+		PreflightAllowed:           jobAllowed,
 		AllowDestructive:           *allowDestructive,
 		AllowReferenceRemoval:      effectiveRefRemoval,
 		MCPEnabled:                 *mcpEnabled,

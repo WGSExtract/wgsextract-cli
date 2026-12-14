@@ -1062,7 +1062,7 @@ func (s *Server) publishNativeAllowedRootsIfGen(expectedGen uint64, roots []stri
 		lib.SetAllowedRoots(roots)
 	}
 	if mgr != nil {
-		mgr.SetAllowed(roots)
+		mgr.SetAllowed(s.mergeConfiguredDataRoots(roots))
 	}
 	return lib != nil || mgr != nil
 }

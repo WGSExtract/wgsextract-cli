@@ -7,12 +7,14 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	toml "github.com/pelletier/go-toml/v2"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
@@ -34,29 +36,170 @@ var allowedOriginSurfaces = map[string]struct{}{
 	"batch":      {},
 }
 
+var configuredDataRootKeys = []struct {
+	key             string
+	underWorkspace  bool
+	underConfigDir  bool
+}{
+	{key: "mygenomes_library", underWorkspace: true},
+	{key: "reference_library", underConfigDir: true},
+	{key: "reference_genome_library", underConfigDir: true},
+	{key: "output_directory"},
+}
+
+func expandLeadingTilde(raw string) string {
+	if raw == "~" || strings.HasPrefix(raw, "~/") || strings.HasPrefix(raw, `~\`) {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			if raw == "~" {
+				return home
+			}
+			return filepath.Join(home, raw[2:])
+		}
+	}
+	return raw
+}
+
+func isUncreatedChildOf(root, parent string) bool {
+	if parent == "" || !filepath.IsAbs(root) {
+		return false
+	}
+	realParent, err := filepath.EvalSymlinks(parent)
+	if err != nil {
+		return false
+	}
+	cleanRoot := filepath.Clean(root)
+	cleanParent := filepath.Clean(realParent)
+	if cleanRoot == cleanParent {
+		return false
+	}
+	rel, err := filepath.Rel(cleanParent, cleanRoot)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return false
+	}
+	_, statErr := os.Stat(cleanRoot)
+	return os.IsNotExist(statErr)
+}
+
+// ConfiguredDataRootsFromConfig returns validated non-browsable data roots from
+// config.toml (mygenomes_library, reference_library, reference_genome_library,
+// output_directory), matching commands/serve.py:_configured_roots().
+func ConfiguredDataRootsFromConfig(configPath, workspaceDir string) []string {
+	configPath = strings.TrimSpace(configPath)
+	if configPath == "" {
+		return nil
+	}
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		return nil
+	}
+	var doc map[string]any
+	if err := toml.Unmarshal(raw, &doc); err != nil || doc == nil {
+		return nil
+	}
+	cfgDir := filepath.Dir(configPath)
+	var out []string
+	seen := make(map[string]struct{})
+	for _, spec := range configuredDataRootKeys {
+		v, ok := doc[spec.key].(string)
+		if !ok {
+			continue
+		}
+		v = strings.TrimSpace(v)
+		if v == "" {
+			continue
+		}
+		expanded := filepath.Clean(expandLeadingTilde(v))
+		if err := jobs.ValidateAllowedRoots([]string{expanded}); err != nil {
+			continue
+		}
+		info, statErr := os.Stat(expanded)
+		okDir := statErr == nil && info.IsDir()
+		if !okDir && spec.underWorkspace && workspaceDir != "" {
+			okDir = isUncreatedChildOf(expanded, workspaceDir)
+		}
+		if !okDir && spec.underConfigDir && cfgDir != "" {
+			okDir = isUncreatedChildOf(expanded, cfgDir)
+		}
+		if !okDir {
+			continue
+		}
+		if _, dup := seen[expanded]; dup {
+			continue
+		}
+		seen[expanded] = struct{}{}
+		out = append(out, expanded)
+	}
+	return out
+}
+
+// MergeAllowedRoots returns base plus any deduplicated extra roots while
+// preserving nil vs non-nil empty base semantics.
+func MergeAllowedRoots(base, extra []string) []string {
+	if base == nil && len(extra) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(base)+len(extra))
+	seen := make(map[string]struct{}, len(base)+len(extra))
+	for _, r := range base {
+		clean := filepath.Clean(r)
+		if _, dup := seen[clean]; dup {
+			continue
+		}
+		seen[clean] = struct{}{}
+		out = append(out, r)
+	}
+	for _, r := range extra {
+		clean := filepath.Clean(r)
+		if _, dup := seen[clean]; dup {
+			continue
+		}
+		seen[clean] = struct{}{}
+		out = append(out, r)
+	}
+	return out
+}
+
+func (s *Server) mergeConfiguredDataRoots(roots []string) []string {
+	if s.cfg.CLIOnly {
+		return roots
+	}
+	cfgPath := s.activeConfigFilePath()
+	if cfgPath == "" {
+		return roots
+	}
+	extra := ConfiguredDataRootsFromConfig(cfgPath, s.activeWorkspaceDir())
+	if len(extra) == 0 {
+		return roots
+	}
+	return MergeAllowedRoots(roots, extra)
+}
+
 func (s *Server) effectiveNativeAllowedRoots(ws workspaceSnapshot) []string {
+	var base []string
 	switch {
 	case ws.nativeLibrary != nil:
 		roots := ws.nativeLibrary.AllowedRoots()
 		if roots == nil {
-			return []string{}
+			base = []string{}
+		} else {
+			base = roots
 		}
-		return roots
 	case ws.nativeJobs != nil && ws.nativeJobs.HasDynamicAllowed():
 		roots := ws.nativeJobs.Allowed()
 		if roots == nil {
-			return []string{}
+			base = []string{}
+		} else {
+			base = roots
 		}
-		return roots
 	case s.cfg.PreflightAllowed != nil:
-		cp := make([]string, len(s.cfg.PreflightAllowed))
-		copy(cp, s.cfg.PreflightAllowed)
-		return cp
+		base = make([]string, len(s.cfg.PreflightAllowed))
+		copy(base, s.cfg.PreflightAllowed)
 	case ws.nativeJobs != nil:
-		return ws.nativeJobs.Allowed()
+		base = ws.nativeJobs.Allowed()
 	default:
-		return nil
+		base = nil
 	}
+	return s.mergeConfiguredDataRoots(base)
 }
 
 func (s *Server) buildPreflightContext(mgr *jobs.Manager, local bool) jobs.PreflightContext {
