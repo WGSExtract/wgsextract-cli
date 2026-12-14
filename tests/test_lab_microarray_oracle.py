@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import gzip
-import sys
+import hashlib
+import shutil
 import zipfile
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from tests.htslib_helpers import needs_tools
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
 
 if TYPE_CHECKING:
     from scripts.installlab.oracle import Oracle
@@ -19,23 +22,23 @@ if TYPE_CHECKING:
 pytestmark = needs_tools("bcftools")
 LAB_SCRIPTS = Path(__file__).resolve().parents[1] / "scripts" / "installlab"
 STEM = "HG00096.hg19-mini"
+_TEMPLATE_FILES: tuple[tuple[str, str], ...] = (
+    ("dataset", f"{STEM}.vcf.gz"),
+    ("workload/microarray", f"{STEM}_combined.vcf.gz"),
+    ("workload/microarray", f"{STEM}_CombinedKit.txt"),
+    ("workload/microarray", f"{STEM}_CombinedKit_reasons.tsv"),
+    ("workload/microarray", f"{STEM}_23andMe_V5.zip"),
+)
+_REAL_KIT_LINES: Any = None
+_KIT_LINES_CACHE: dict[bytes, tuple[str, ...]] = {}
+_BCFTOOLS_QUERY_CACHE: dict[tuple[str, str, tuple[str, ...], bytes], str] = {}
 
 
-@pytest.fixture
-def export(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> tuple[Oracle, Path, Path]:
-    monkeypatch.syspath_prepend(str(LAB_SCRIPTS))
-    monkeypatch.delitem(sys.modules, "scripts.installlab.oracle", raising=False)
-    from scripts.installlab.oracle import Oracle
-
-    tool = get_tool_path("bcftools")
-    assert tool is not None
-    current = Oracle(tmp_path, "nonce", {"bcftools": tool})
-    dataset = tmp_path / "dataset"
-    dataset.mkdir()
-    output = tmp_path / "workload" / "microarray"
-    output.mkdir(parents=True)
+def _build_template(root: Path) -> None:
+    dataset = root / "dataset"
+    dataset.mkdir(parents=True, exist_ok=True)
+    output = root / "workload" / "microarray"
+    output.mkdir(parents=True, exist_ok=True)
     header = (
         "##fileformat=VCFv4.2\n##contig=<ID=20,length=1600>\n"
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
@@ -82,11 +85,80 @@ def export(
     # `microarray` zips each vendor file: <stem>_23andMe_V5.zip holds the .txt.
     with zipfile.ZipFile(
         output / f"{STEM}_23andMe_V5.zip", "w", zipfile.ZIP_DEFLATED
-    ) as kit:
-        kit.writestr(
+    ) as archive:
+        archive.writestr(
             f"{STEM}_23andMe_V5.txt",
             "# rsid\tchromosome\tposition\tgenotype\n" + "rs0\t20\t0\t--\n" * 600_001,
         )
+
+
+def _ensure_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "lab-microarray-oracle")
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    ready = cache_dir / ".complete"
+    if not ready.is_file():
+        with build_lock(str(cache_dir / ".lock")):
+            if not ready.is_file():
+                _build_template(cache_dir)
+                ready.write_text("ok", encoding="utf-8")
+    return cache_dir
+
+
+@pytest.fixture
+def export(
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[Oracle, Path, Path]:
+    global _REAL_KIT_LINES
+    monkeypatch.syspath_prepend(str(LAB_SCRIPTS))
+    import scripts.installlab.oracle as oracle_mod
+    from scripts.installlab.oracle import Oracle
+
+    if _REAL_KIT_LINES is None:
+        _REAL_KIT_LINES = oracle_mod.kit_lines
+
+    tool = get_tool_path("bcftools")
+    assert tool is not None
+    template = _ensure_template(tmp_path_factory)
+
+    dataset = tmp_path / "dataset"
+    dataset.mkdir()
+    output = tmp_path / "workload" / "microarray"
+    output.mkdir(parents=True)
+    for rel_dir, filename in _TEMPLATE_FILES:
+        shutil.copy2(template / rel_dir / filename, tmp_path / rel_dir / filename)
+
+    current = Oracle(tmp_path, "nonce", {"bcftools": tool})
+    real_run_tool = Oracle.run_tool
+
+    def _cached_run_tool(tool_name: str, *args: str) -> str:
+        if tool_name == "bcftools" and len(args) >= 2 and args[0] == "query":
+            target = Path(args[-1])
+            if target.is_file():
+                key = (
+                    tool,
+                    tool_name,
+                    tuple(args[:-1]),
+                    hashlib.sha256(target.read_bytes()).digest(),
+                )
+                cached = _BCFTOOLS_QUERY_CACHE.get(key)
+                if cached is None:
+                    cached = real_run_tool(current, tool_name, *args)
+                    _BCFTOOLS_QUERY_CACHE[key] = cached
+                return cached
+        return real_run_tool(current, tool_name, *args)
+
+    def _cached_kit_lines(path: Path) -> tuple[str, ...]:
+        digest = hashlib.sha256(path.read_bytes()).digest()
+        cached = _KIT_LINES_CACHE.get(digest)
+        if cached is None:
+            cached = tuple(_REAL_KIT_LINES(path))
+            _KIT_LINES_CACHE[digest] = cached
+        return cached
+
+    monkeypatch.setattr(current, "run_tool", _cached_run_tool)
+    monkeypatch.setattr(oracle_mod, "kit_lines", _cached_kit_lines)
     return current, dataset, output
 
 

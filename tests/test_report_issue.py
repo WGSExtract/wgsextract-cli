@@ -13,7 +13,9 @@ from uuid import uuid4
 import pytest
 
 from tests.fakes.pixi import FakePixi
-from tests.fakes.pixi import fake_pixi as fake_pixi
+from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
+from tests.session_probe_cache import install_session_probe_cache
+from tests.vcf_pipeline_helpers import install_cached_build_parser
 from wgsextract_cli import api
 from wgsextract_cli.core import issue_report
 from wgsextract_cli.core.issue_report.redaction import Redactor
@@ -28,7 +30,9 @@ FAKE_TOKEN = "ghp_0123456789abcdefghijABCDEFGHIJ"  # gitleaks:allow
 
 
 @pytest.fixture(autouse=True)
-def _this_computer(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+def _this_computer(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> list[str]:
     """A recognisable user and computer name, steady environment lines, no
     tool probing and a browser that records instead of opening."""
     monkeypatch.setattr("getpass.getuser", lambda: USER)
@@ -43,6 +47,8 @@ def _this_computer(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     monkeypatch.setattr(
         "webbrowser.open", lambda url, new=0: opened.append(url) or True
     )
+    install_cached_build_parser(monkeypatch)
+    install_session_probe_cache(monkeypatch, tmp_path_factory)
     return opened
 
 
