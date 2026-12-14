@@ -172,6 +172,9 @@ EXPLICIT_TEST_INPUTS = {
         "tests/test_ci_changes.py",
         "tests/test_test_smells.py",
     ),
+    # Loaded indirectly via Node from tests/mockup_store_checks.cjs.
+    "tests/mockup_xss_fixture.html": ("tests/test_mockup_hosted_storage.py",),
+    "tests/mockup_xss_fixture.js": ("tests/test_mockup_hosted_storage.py",),
 }
 
 # Packaged JSON Schemas are generated data. Their committed copies are read by
@@ -192,9 +195,16 @@ SCHEMA_LOADER = "load_schema"
 # dev_setup.yml exercises the justfile and pre-commit setup. The CLI suite
 # needs only the root tests that read these files.
 TOOL_CONFIG_READERS: dict[str, tuple[str, ...]] = {
+    ".claude/launch.json": (),
+    ".coderabbit.yaml": (),
+    ".devcontainer/devcontainer.json": (),
     ".git-blame-ignore-revs": (),
+    ".greptile/config.json": (),
     # The agent-text hook test reads the pre-commit config via an imported ROOT.
     ".pre-commit-config.yaml": ("tests/test_check_agent_text.py",),
+    ".shellcheckrc": (),
+    ".vscode/extensions.json": (),
+    ".vscode/settings.json": (),
     # The retired-command scan parses the justfile as a CLI caller.
     "justfile": ("tests/test_command_renames.py",),
 }
