@@ -2,6 +2,7 @@
 
 import gzip
 import os
+import random
 import shutil
 import subprocess
 import threading
@@ -17,7 +18,6 @@ from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import (
     needs_tools,
     sam_to_bam,
-    snp_sample,
     vcf_calls,
     write_fasta,
 )
@@ -234,17 +234,36 @@ def _snp_sample_template(
     assert samtools is not None
 
     def _build(staging: Path) -> None:
-        built = snp_sample(staging)
-        for stale in (staging / "s.cram", staging / "s.cram.crai"):
-            stale.unlink(missing_ok=True)
+        rng = random.Random(7)
+        ref = "".join(rng.choice("ACGT") for _ in range(3000))
+        sample_bases = list(ref)
+        calls: list[tuple[str, str, str, str, str]] = []
+        for pos in (1000, 1550):
+            sample_bases[pos - 1] = {"A": "C", "C": "G", "G": "T", "T": "A"}[
+                ref[pos - 1]
+            ]
+            calls.append(("chr1", str(pos), ref[pos - 1], sample_bases[pos - 1], "1/1"))
+        write_fasta(staging / "ref.fa", {"chr1": ref})
+        lines = [
+            "@HD\tVN:1.6\tSO:unsorted",
+            "@SQ\tSN:chr1\tLN:3000",
+            "@RG\tID:rg\tSM:S",
+        ]
+        for i, start in enumerate(range(500, 2400, 5)):
+            lines.append(
+                f"r{i}\t{16 if i % 2 else 0}\tchr1\t{start}\t60\t100M\t*\t0\t0\t"
+                f"{''.join(sample_bases[start - 1 : start + 99])}\t{'I' * 100}\tRG:Z:rg"
+            )
+        sam_to_bam(lines, staging / "s.bam")
+        (staging / "s.sam").unlink(missing_ok=True)
         (staging / "calls.tsv").write_text(
-            "\n".join("\t".join(row) for row in built.calls) + "\n",
+            "\n".join("\t".join(row) for row in calls) + "\n",
             encoding="utf-8",
         )
 
     root = atomic_fixture_cache(
         shared_basetemp_cache(tmp_path_factory, "calling-reference-snp-sample"),
-        b"default-snp-sample-v2",
+        b"default-snp-sample-bam-v3",
         source_files=(_THIS_FILE,),
         tools=(samtools,),
         names=(*_SNP_SAMPLE_FILES, "calls.tsv"),
