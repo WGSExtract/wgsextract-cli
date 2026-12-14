@@ -165,7 +165,19 @@
                   </details>
                 {/if}
               </th>
-              <td data-label={t.build}>{row.build}</td>
+              <td class="build-cell" data-label={t.build}>
+                {#if row.build.includes(" / ")}
+                  <div class="build-pills">
+                    {#each row.build.split(" / ") as part (part)}
+                      <span class="tag">{part}</span>
+                    {/each}
+                  </div>
+                {:else if row.build === t.buildLabel.hg38 || row.build === t.buildLabel.hg19}
+                  <span class="tag">{row.build}</span>
+                {:else}
+                  <span class="build-label">{row.build}</span>
+                {/if}
+              </td>
               <td class="num" data-label={t.size}>
                 {#if row.diskBytes}
                   {referenceSize(row.diskBytes)}
@@ -175,7 +187,7 @@
                   —
                 {/if}
               </td>
-              <td data-label={t.state}>
+              <td class="state-col" class:has-transfer={Boolean(row.activeJob)} data-label={t.state}>
                 {#if row.activeJob}
                   <RowTransferProgress job={row.activeJob} name={row.name} {store} />
                 {:else if row.kind === "bootstrap"}
@@ -294,9 +306,47 @@
     color: var(--c-text-2);
     overflow-wrap: anywhere;
   }
-  .build-states {
-    display: grid;
+  .build-pills {
+    display: inline-flex;
+    flex-wrap: nowrap;
+    align-items: center;
     gap: 4px;
+    white-space: nowrap;
+  }
+  .build-label {
+    white-space: nowrap;
+  }
+  .build-states {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+  }
+  @media (min-width: 721px) {
+    .build-cell,
+    .num,
+    .state-col:not(.has-transfer),
+    td[data-actions] {
+      width: 1%;
+    }
+    td[data-actions] {
+      min-inline-size: 14rem;
+    }
+    .build-cell,
+    .state-col:not(.has-transfer) :global(.status) {
+      white-space: nowrap;
+    }
+    .state-col.has-transfer {
+      min-inline-size: 16ch;
+    }
+  }
+  @media (max-width: 720px) {
+    .build-pills {
+      flex-wrap: wrap;
+    }
+    .build-label {
+      white-space: normal;
+    }
   }
   .table-footnotes {
     margin-block-start: var(--sp-3);

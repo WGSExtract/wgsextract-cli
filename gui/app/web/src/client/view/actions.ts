@@ -9,7 +9,13 @@ import type { ActionInvocations } from "../action-invocations.js";
 import type { ActionReference, ActionSpec, CommandContext, ManifestLocation, PrecheckResult } from "../../../../shared/types.js";
 
 /** Groups a section's actions by their optional 1-based `row`, omitting rows whose actions are all hidden. */
-export function renderActionRows(actions: ActionSpec[], context: CommandContext, owner: ManifestLocation, invocations: ActionInvocations): string {
+export function renderActionRows(
+  actions: ActionSpec[],
+  context: CommandContext,
+  owner: ManifestLocation,
+  invocations: ActionInvocations,
+  shownMissingStatuses?: Set<string>,
+): string {
   const rows = new Map<number, ActionSpec[]>();
   for (const action of actions) {
     const row = action.row ?? 1;
@@ -18,7 +24,7 @@ export function renderActionRows(actions: ActionSpec[], context: CommandContext,
     rows.set(row, group);
   }
   return [...rows.values()]
-    .map((group) => renderActions(group, context, owner, false, invocations, undefined, group.length > 1))
+    .map((group) => renderActions(group, context, owner, false, invocations, undefined, group.length > 1, false, shownMissingStatuses))
     .filter(Boolean)
     .map((html) => `<div class="action-row">${html}</div>`)
     .join("");
@@ -51,6 +57,7 @@ export function renderActions(
   unavailable?: string,
   hoistPrechecks = false,
   hideInlineStatus = false,
+  shownMissingStatuses?: Set<string>,
 ) {
   const resolvedContext = contextWithFileState(context);
   // A checkbox-selecting action (Select all, Deselect all, Recommended) sits on the button line of the action before it.
@@ -66,47 +73,102 @@ export function renderActions(
     return true;
   });
   const hoistedPrechecks: string[] = [];
-  const items = shown
-    .map((action) => {
-      const select = checkSelection(action);
-      if (select) {
-        return `<span class="action-button-line">${renderCheckSelectButton(action, select)}</span>`;
+  type PreparedAction =
+    | { kind: "select"; html: string }
+    | {
+        kind: "command";
+        action: ActionSpec;
+        reference: ActionReference;
+        disabledText: string | undefined;
+        isMissingStatus: boolean;
+        precheck: PrecheckResult | null;
+        isLoadingPrecheck: boolean;
+        precheckHTML: string;
+        showsPrecheck: boolean;
+        tooltipText: string;
+        roleClass: string;
+      };
+  const prepared: PreparedAction[] = shown.map((action) => {
+    const select = checkSelection(action);
+    if (select) {
+      return { kind: "select", html: `<span class="action-button-line">${renderCheckSelectButton(action, select)}</span>` };
+    }
+    const reference: ActionReference = { ...owner, actionID: String(action.id ?? "") };
+    const missing = action.viewerInput
+      ? (String(contextValue(resolvedContext, action.viewerInput) ?? "").trim() ? [] : [action.viewerInput])
+      : action.command
+        ? missingPlaceholders(action.command, resolvedContext)
+        : [];
+    const disabled = unavailable ?? disabledReason(action, resolvedContext, state.labels.actionUnavailableTitle);
+    const shouldRunPrecheck = isPrecheckReady(action.precheck, resolvedContext);
+    const precheckKey = shouldRunPrecheck ? actionPrecheckKey(action, resolvedContext, reference) : "";
+    const precheck = shouldRunPrecheck ? ensureActionPrecheck(precheckKey, reference, resolvedContext) : null;
+    const isLoadingPrecheck = precheckKey ? state.loadingActionPrechecks.has(precheckKey) : false;
+    const precheckWarning = precheck?.severity === "warning" ? precheck.message : undefined;
+    // An action's own disabledWhen says best why it is off ("Check files in the list first"), over the inputs it lacks.
+    const isMissingStatus = missing.length > 0 && !disabled;
+    const disabledText = isMissingStatus
+      ? formatLabel(state.labels.actionMissingInputsFormat, { inputs: missing.map(actionPlaceholderLabel).join(", ") })
+      : disabled ?? precheckWarning;
+    const command = action.command ? displayCommand(action.command, resolvedContext) : "";
+    const tooltipText = actionTooltipText(action.tooltip ?? command, disabledText ?? (isLoadingPrecheck ? state.labels.refreshingTitle : ""));
+    const roleClass = action.role === "destructive" ? "danger" : action.role === "primary" ? "primary" : "secondary";
+    const showsPrecheck = Boolean(precheck?.message);
+    const precheckHTML = [
+      showsPrecheck && precheck ? renderPrecheckBanner(precheck) : isLoadingPrecheck ? renderLoadingInline(state.labels.refreshingTitle) : "",
+      state.actionPrecheckErrors.has(precheckKey)
+        ? renderInlineError(state.actionPrecheckErrors.get(precheckKey), `<button type="button" data-retry-precheck="${escapeAttribute(precheckKey)}">${escapeHTML(state.labels.retryButtonTitle)}</button>`)
+        : "",
+    ].filter(Boolean).join("");
+    if (hoistPrechecks && precheckHTML) {
+      hoistedPrechecks.push(precheckHTML);
+    }
+    return {
+      kind: "command",
+      action,
+      reference,
+      disabledText,
+      isMissingStatus,
+      precheck,
+      isLoadingPrecheck,
+      precheckHTML,
+      showsPrecheck,
+      tooltipText,
+      roleClass,
+    };
+  });
+
+  // When multiple buttons in one row share the exact same disabled caption, hoist it once for the row
+  // instead of repeating it underneath every button (buttons keep hidden aria-describedby + tooltips).
+  const commandEntries = prepared.filter((entry): entry is Extract<PreparedAction, { kind: "command" }> => entry.kind === "command");
+  const firstDisabled = commandEntries[0]?.disabledText;
+  const allShareRowStatus = !hideInlineStatus
+    && commandEntries.length > 1
+    && Boolean(firstDisabled)
+    && commandEntries.every((entry) => entry.disabledText === firstDisabled && entry.disabledText !== entry.precheck?.message);
+  const sharedRowStatus = allShareRowStatus ? firstDisabled : undefined;
+  const sharedRowIsMissing = allShareRowStatus && commandEntries.every((entry) => entry.isMissingStatus);
+
+  const items = prepared
+    .map((entry) => {
+      if (entry.kind === "select") {
+        return entry.html;
       }
-      const reference: ActionReference = { ...owner, actionID: String(action.id ?? "") };
-      const missing = action.viewerInput
-        ? (String(contextValue(resolvedContext, action.viewerInput) ?? "").trim() ? [] : [action.viewerInput])
-        : action.command
-          ? missingPlaceholders(action.command, resolvedContext)
-          : [];
-      const disabled = unavailable ?? disabledReason(action, resolvedContext, state.labels.actionUnavailableTitle);
-      const shouldRunPrecheck = isPrecheckReady(action.precheck, resolvedContext);
-      const precheckKey = shouldRunPrecheck ? actionPrecheckKey(action, resolvedContext, reference) : "";
-      const precheck = shouldRunPrecheck ? ensureActionPrecheck(precheckKey, reference, resolvedContext) : null;
-      const isLoadingPrecheck = precheckKey ? state.loadingActionPrechecks.has(precheckKey) : false;
-      const precheckWarning = precheck?.severity === "warning" ? precheck.message : undefined;
-      // An action's own disabledWhen says best why it is off ("Check files in the list first"), over the inputs it lacks.
-      const disabledText = missing.length && !disabled
-        ? formatLabel(state.labels.actionMissingInputsFormat, { inputs: missing.map(actionPlaceholderLabel).join(", ") })
-        : disabled ?? precheckWarning;
-      const command = action.command ? displayCommand(action.command, resolvedContext) : "";
-      const tooltipText = actionTooltipText(action.tooltip ?? command, disabledText ?? (isLoadingPrecheck ? state.labels.refreshingTitle : ""));
-      const roleClass = action.role === "destructive" ? "danger" : action.role === "primary" ? "primary" : "secondary";
-      const showsPrecheck = Boolean(precheck?.message);
-      const precheckHTML = [
-        showsPrecheck && precheck ? renderPrecheckBanner(precheck) : isLoadingPrecheck ? renderLoadingInline(state.labels.refreshingTitle) : "",
-        state.actionPrecheckErrors.has(precheckKey)
-          ? renderInlineError(state.actionPrecheckErrors.get(precheckKey), `<button type="button" data-retry-precheck="${escapeAttribute(precheckKey)}">${escapeHTML(state.labels.retryButtonTitle)}</button>`)
-          : "",
-      ].filter(Boolean).join("");
-      if (hoistPrechecks && precheckHTML) {
-        hoistedPrechecks.push(precheckHTML);
-      }
+      const { action, reference, disabledText, isMissingStatus, precheck, isLoadingPrecheck, precheckHTML, showsPrecheck, tooltipText, roleClass } = entry;
       const noticeKey = actionNoticeKey(reference, resolvedContext);
       const key = invocations.size.toString(36);
       invocations.set(key, { action, reference, context: resolvedContext });
       const badge = state.manifest?.id === "wgs-extract" ? renderCertificationBadge(action, JSON.stringify(noticeKey), state.uiMode, state.labels.certificationStrings) : undefined;
       const status = disabledText ?? (isLoadingPrecheck ? state.labels.refreshingTitle : "");
-      const showStatus = !hideInlineStatus && Boolean(disabledText) && disabledText !== precheck?.message;
+      const alreadyShownOnPage = Boolean(isMissingStatus && disabledText && shownMissingStatuses?.has(disabledText));
+      const showStatus = !hideInlineStatus
+        && !sharedRowStatus
+        && !alreadyShownOnPage
+        && Boolean(disabledText)
+        && disabledText !== precheck?.message;
+      if (showStatus && isMissingStatus && disabledText) {
+        shownMissingStatuses?.add(disabledText);
+      }
       const statusID = status ? `action-status-${key}` : "";
       const badgeID = badge ? `action-certification-${key}` : "";
       const describedBy = [statusID, badgeID].filter(Boolean).join(" ");
@@ -135,7 +197,17 @@ export function renderActions(
     })
     .join("");
   const bannerRow = hoistedPrechecks.length ? `<div class="action-row-prechecks">${hoistedPrechecks.join("")}</div>` : "";
-  return `${bannerRow}${items}`;
+  let sharedRowStatusHTML = "";
+  if (sharedRowStatus) {
+    const alreadyShownOnPage = sharedRowIsMissing && Boolean(shownMissingStatuses?.has(sharedRowStatus));
+    if (!alreadyShownOnPage) {
+      sharedRowStatusHTML = `<p class="action-row-status">${escapeHTML(sharedRowStatus)}</p>`;
+      if (sharedRowIsMissing) {
+        shownMissingStatuses?.add(sharedRowStatus);
+      }
+    }
+  }
+  return `${bannerRow}${items}${sharedRowStatusHTML}`;
 }
 
 /** A checkbox-selecting action's group and kind: `"checkSelection": { "control": "formats", "kind": "all" }`. */

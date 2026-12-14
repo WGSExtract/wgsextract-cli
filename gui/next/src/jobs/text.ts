@@ -69,6 +69,13 @@ export const jobsText = {
   get history() {
     return message("next.jobs.history");
   },
+  get backgroundChecks() {
+    return message("next.jobs.backgroundChecks");
+  },
+  showBackgroundChecks: (count: number) => message("next.jobs.showBackgroundChecks", { count }),
+  get hideBackgroundChecks() {
+    return message("next.jobs.hideBackgroundChecks");
+  },
   get nothingRunning() {
     return message("next.jobs.nothingRunning");
   },

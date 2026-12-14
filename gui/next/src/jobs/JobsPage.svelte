@@ -10,6 +10,7 @@
   import { desktopLocation } from "../desktop-location.ts";
   import type { GenomeFile, Person } from "../library.ts";
   import {
+    backgroundJobs,
     groupJobs,
     jobMayHaveStarted,
     JobRequestError,
@@ -50,6 +51,7 @@
     demo: boolean;
   } = $props();
   const listed = $derived(userJobs(store.jobs.values()));
+  const probes = $derived(backgroundJobs(store.jobs.values()));
   const groups = $derived(groupJobs(listed, store.dismissed));
   const subjectFor = $derived(jobSubjects(people, inventory));
   const nameFor = $derived(inputNames(listed.flatMap((job) => subjectFor(job).paths)));
@@ -63,6 +65,7 @@
   const { installed, remote } = desktopLocation();
   const canRemoveHistory = $derived(!demo && installed && !remote());
   let showHistory = $state(false);
+  let showBackground = $state(false);
   const openedRecovery = new SvelteSet<string>();
   const selectedHistory = new SvelteSet<string>();
   const history = $derived(showHistory ? groups.history : groups.history.slice(0, historyPreviewSize));
@@ -575,6 +578,52 @@
           {:else}<p class="job-muted">{text.noHistory}</p>{/if}
         </section>
       {/if}
+      {#if probes.length}
+        <div class="job-section background-checks-bar">
+          <button
+            type="button"
+            class="job-button background-checks-toggle"
+            aria-controls="job-background-list"
+            aria-expanded={showBackground}
+            onclick={() => {
+              showBackground = !showBackground;
+            }}
+          >
+            {showBackground ? text.hideBackgroundChecks : text.showBackgroundChecks(probes.length)}
+          </button>
+          {#if showBackground}
+            <section class="background-checks-panel" aria-label={text.backgroundChecks}>
+              <h2 id="job-background-heading" tabindex="-1">{text.backgroundChecks}</h2>
+              <ul id="job-background-list" class="sheet sheet-rows job-list">
+                {#each probes as job (job.id)}
+                  {@const subject = subjectFor(job)}
+                  {@const action = job.status === "succeeded" ? text.viewResult : uiText("next.context.viewJob")}
+                  <li class="sheet-row">
+                    <JobIdentity people={subject.people} download={job.lane === "download"} op={job.op} />
+                    <div class="sheet-row-main">
+                      <strong>{titleFor(job)}</strong>
+                      <div class="job-muted">{statusLabel[job.status]}</div>
+                    </div>
+                    {#if job.finished || job.created}
+                      <time class="job-muted" datetime={job.finished ?? job.created}>
+                        {time(job.finished ?? job.created, true)}
+                      </time>
+                    {/if}
+                    <a
+                      class="history-link"
+                      href={jobHref(job.id)}
+                      aria-label={`${action}: ${titleFor(job)}`}
+                      title={action}
+                    >
+                      <ChevronRight size={16} aria-hidden="true" />
+                    </a>
+                  </li>
+                {/each}
+              </ul>
+            </section>
+          {/if}
+        </div>
+      {/if}
     {/if}
   {/if}
   <footer class="job-section job-muted"><a href="/next/states">{statesText.link}</a></footer>
@@ -678,5 +727,11 @@
   }
   .history-diagnostic {
     margin: 3px 0 0;
+  }
+  .background-checks-toggle {
+    color: var(--c-text-2);
+  }
+  .background-checks-panel {
+    margin-block-start: var(--sp-3);
   }
 </style>

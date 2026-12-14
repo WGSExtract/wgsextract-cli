@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from tests.htslib_helpers import bgzip_index, needs_htslib
-from tests.library_scan_helpers import _files, _scan, _scan_server
+from tests.server_helpers import _inventory, _serve
 from tests.vep_pgs_helpers import bgzf_block
 from wgsextract_cli import api
 from wgsextract_cli.api._specs.info import InfoParams
@@ -26,8 +26,6 @@ from wgsextract_cli.core.raw.reader import (
 )
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.server.library import scan_library
-from wgsextract_cli.server.library_readiness import add_readiness
-from wgsextract_cli.server.library_variant_facts import VariantVerdicts
 from wgsextract_cli.server.operations import PathGuard
 
 
@@ -156,8 +154,9 @@ def test_mygenomes_classify_and_facts_for_dfasta(tmp_path: Path) -> None:
 
 
 def test_server_library_scan_and_readiness_for_dfasta(tmp_path: Path) -> None:
-    person_dir = tmp_path / "Alice"
-    person_dir.mkdir()
+    root = tmp_path / "lib"
+    person_dir = root / "Alice"
+    person_dir.mkdir(parents=True)
     plain = person_dir / "alice.dfna"
     plain.write_text(
         ">chr1 [LN=248956422] [name=Alice] [reference=hs38] "
@@ -166,7 +165,7 @@ def test_server_library_scan_and_readiness_for_dfasta(tmp_path: Path) -> None:
         encoding="utf-8",
         newline="\n",
     )
-    guard = PathGuard([tmp_path])
+    guard = PathGuard([root])
     scan = scan_library(guard)
     assert len(scan.people) == 1
     files = scan.people[0]["files"]
@@ -175,36 +174,22 @@ def test_server_library_scan_and_readiness_for_dfasta(tmp_path: Path) -> None:
     assert entry["kind"] == "dFASTA"
     assert entry["name"] == "alice.dfna"
 
-    verdicts = VariantVerdicts(tmp_path / "verdicts.json")
-    add_readiness(
-        entry,
-        plain,
-        scan.stamps[entry["id"]],
-        guard,
-        guard,
-        variant_verdicts=verdicts,
-    )
-    assert entry["build"] == "hg38"
-    assert entry["ref"] == "hs38"
-    assert entry["caller"] == "DeepVariant"
-    assert entry["readiness"]["index"] == "missing"
+    with _serve(tmp_path, [root]) as client:
+        inv = _inventory(client)
+        assert len(inv["people"]) == 1
+        live = inv["people"][0]["files"][0]
+        assert live["kind"] == "dFASTA"
+        assert live["name"] == "alice.dfna"
+        assert live.get("build") == "hg38"
+        assert live["readiness"]["index"] == "missing"
 
-    # Add an up-to-date .fai index and re-check readiness.
-    fai = Path(f"{plain}.fai")
-    fai.write_text("chr1\t8\t120\t8\t9\n", encoding="utf-8")
-    stat = plain.stat()
-    os.utime(fai, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
-    entry2 = entry.copy()
-    entry2.pop("readiness", None)
-    add_readiness(
-        entry2,
-        plain,
-        scan.stamps[entry["id"]],
-        guard,
-        guard,
-        variant_verdicts=verdicts,
-    )
-    assert entry2["readiness"]["index"] == "present"
+        # Add an up-to-date .fai index and re-check readiness.
+        fai = Path(f"{plain}.fai")
+        fai.write_text("chr1\t8\t120\t8\t9\n", encoding="utf-8")
+        stat = plain.stat()
+        os.utime(fai, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
+        inv2 = _inventory(client)
+        assert inv2["people"][0]["files"][0]["readiness"]["index"] == "present"
 
 
 @needs_htslib
@@ -369,12 +354,17 @@ def test_folder_scan_and_stream_facts_handle_dfasta_and_corrupt_gz(
     assert facts["samples"] == ["Alice"]
     assert facts["reference"] == "hs38"
 
-    with _scan_server(tmp_path, intake) as client:
-        status, result = _scan(client, intake)
-        assert status == 200, result
-        files = _files(result)
-        assert set(files) == {good.name, corrupt.name}
-        assert all(file["role"] == "fasta" for file in files.values())
+    from wgsextract_cli.core.mygenomes.scan import scan as scan_folder
+
+    result = scan_folder([intake], [])
+    files = {
+        item["name"]: item
+        for section in ("entries", "singlets")
+        for proposal in result.get(section, ())
+        for item in proposal.get("files", ())
+    }
+    assert set(files) == {good.name, corrupt.name}
+    assert all(file["role"] == "fasta" for file in files.values())
 
     # Unrelated sibling alice.dfna.fai (with_suffix) must not block indexing alice.dfna.gz.
     guard = PathGuard([intake])

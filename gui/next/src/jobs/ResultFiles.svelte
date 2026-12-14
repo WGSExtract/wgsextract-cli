@@ -255,6 +255,9 @@
     flex-wrap: wrap;
     padding: 14px 16px;
   }
+  .result-file .sheet-row-main {
+    flex: 1 1 14rem;
+  }
   .result-file samp,
   .guides samp {
     font-size: 0.92em;

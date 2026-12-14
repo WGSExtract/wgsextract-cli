@@ -1,3 +1,4 @@
+import { isHealthGatedTask } from "../../../app/shared/policy.ts";
 import { hirisplexOp, hirisplexTask } from "../guided/hirisplex-s.ts";
 import { message } from "../locale.ts";
 
@@ -169,9 +170,15 @@ export const taskOnlyTools: readonly TaskOnlyTool[] = [
   },
 ];
 
-function task(definition: Omit<TaskDefinition, "name" | "about">, nameKey: string, aboutKey: string): TaskDefinition {
+function task(
+  definition: Omit<TaskDefinition, "name" | "about" | "health">,
+  nameKey: string,
+  aboutKey: string
+): TaskDefinition {
+  const health = isHealthGatedTask(definition.id);
   return {
     ...definition,
+    ...(health ? { health: true } : {}),
     get name() {
       return message(nameKey);
     },
@@ -278,7 +285,6 @@ export const tasks: readonly TaskDefinition[] = [
       kinds: [...genomes, "DFASTA"],
       page: "tools",
       parts: [{ tool: "report" }],
-      health: true,
       aliases: "Workflows Personal Report findings",
     },
     "next.tasks.personalReport.name",
@@ -291,7 +297,6 @@ export const tasks: readonly TaskDefinition[] = [
       kinds: [...alignments, ...vcfKinds],
       page: "tools",
       parts: [{ tool: "report-delta" }],
-      health: true,
       aliases: "report delta compare reports",
     },
     "next.tasks.reportChanges.name",
@@ -304,7 +309,6 @@ export const tasks: readonly TaskDefinition[] = [
       kinds: [...genomes, "DFASTA"],
       page: "tools",
       parts: [{ tool: "pharmacogenomics" }, { tool: "pharmgkb" }],
-      health: true,
       top: 10,
       aliases: "Pharmacogenomics pharmcat pharmgkb drugs",
     },
@@ -318,7 +322,6 @@ export const tasks: readonly TaskDefinition[] = [
       kinds: [...variants, "DFASTA"],
       page: "tools",
       parts: [{ tool: "pgs" }],
-      health: true,
       aliases: "polygenic risk score prs",
     },
     "next.tasks.pgs.name",

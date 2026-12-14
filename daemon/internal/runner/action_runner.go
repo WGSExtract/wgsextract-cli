@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,7 +19,24 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 )
 
-const defaultDataSourceTimeout = 15 * time.Second
+const (
+	defaultDataSourceTimeoutUnix    = 15 * time.Second
+	defaultDataSourceTimeoutWindows = 60 * time.Second
+)
+
+// DefaultDataSourceTimeoutForOS returns the platform default timeout for bundle
+// data sources (60s on Windows where bundle scripts start through PowerShell, 15s elsewhere).
+func DefaultDataSourceTimeoutForOS(goos string) time.Duration {
+	if goos == "windows" {
+		return defaultDataSourceTimeoutWindows
+	}
+	return defaultDataSourceTimeoutUnix
+}
+
+// DefaultDataSourceTimeout returns the default data-source timeout for the current OS.
+func DefaultDataSourceTimeout() time.Duration {
+	return DefaultDataSourceTimeoutForOS(runtime.GOOS)
+}
 
 var (
 	missingRuntimePattern = regexp.MustCompile(`(?m)^(?:Error: )?(?:WGS Extract (?:bundle )?runtime is not installed at |WGS Extract CLI setup has not finished[: (]|WGS Extract's tools are missing from |Cannot activate WGS Extract's runtime: .*\. Run Setup again\.)`)
@@ -32,17 +50,21 @@ var (
 
 // ActionSpec defines an executable Classic UI action.
 type ActionSpec struct {
-	ID              string         `json:"id"`
-	Title           string         `json:"title,omitempty"`
-	Role            string         `json:"role,omitempty"`
-	Quiet           bool           `json:"quiet,omitempty"`
-	ResultCard      bool           `json:"resultCard,omitempty"`
-	OpenOutput      []string       `json:"openOutput,omitempty"`
-	ViewerInput     string         `json:"viewerInput,omitempty"`
-	Confirm         map[string]any `json:"confirm,omitempty"`
-	Command         *CommandSpec   `json:"command,omitempty"`
-	Precheck        *PrecheckSpec  `json:"precheck,omitempty"`
-	ServerOperation map[string]any `json:"serverOperation,omitempty"`
+	ID                    string          `json:"id"`
+	Title                 string          `json:"title,omitempty"`
+	Role                  string          `json:"role,omitempty"`
+	Quiet                 bool            `json:"quiet,omitempty"`
+	ResultCard            bool            `json:"resultCard,omitempty"`
+	OpenOutput            []string        `json:"openOutput,omitempty"`
+	ViewerInput           string          `json:"viewerInput,omitempty"`
+	Confirm               map[string]any  `json:"confirm,omitempty"`
+	Command               *CommandSpec    `json:"command,omitempty"`
+	VisibleWhen           []ConditionSpec `json:"visibleWhen,omitempty"`
+	DisabledWhen          []ConditionSpec `json:"disabledWhen,omitempty"`
+	DisabledTooltip       string          `json:"disabledTooltip,omitempty"`
+	PrerequisiteArguments []string        `json:"prerequisiteArguments,omitempty"`
+	Precheck              *PrecheckSpec   `json:"precheck,omitempty"`
+	ServerOperation       map[string]any  `json:"serverOperation,omitempty"`
 }
 
 // PrecheckSpec mirrors an action's precheck declaration.
@@ -140,6 +162,7 @@ type ActionRunResult struct {
 	Command                 string                   `json:"command"`
 	ResultDocument          *ResultDocument          `json:"resultDocument,omitempty"`
 	HasResultDocument       bool                     `json:"-"`
+	HistoryCardID           string                   `json:"historyCardID,omitempty"`
 	LastResultDocumentPaths *LastResultDocumentPaths `json:"lastResultDocumentPaths,omitempty"`
 }
 
@@ -159,6 +182,9 @@ func (r ActionRunResult) MarshalJSON() ([]byte, error) {
 	}
 	if r.HasResultDocument {
 		m["resultDocument"] = r.ResultDocument
+	}
+	if r.HistoryCardID != "" {
+		m["historyCardID"] = r.HistoryCardID
 	}
 	if r.LastResultDocumentPaths != nil {
 		m["lastResultDocumentPaths"] = r.LastResultDocumentPaths
@@ -600,7 +626,7 @@ func RunDataSourceScript(
 		if spec.TimeoutSeconds > 0 {
 			timeout = time.Duration(spec.TimeoutSeconds * float64(time.Second))
 		} else {
-			timeout = defaultDataSourceTimeout
+			timeout = DefaultDataSourceTimeout()
 		}
 	}
 
@@ -619,20 +645,8 @@ func RunDataSourceScript(
 	return spec.Path, res.Stdout, spec.Transform, nil
 }
 
-// RunDataSource executes a manifest dataSource and pipes stdout through daemon/internal/classic
-// when a built-in transform is configured, or decodes JSON directly otherwise.
-func RunDataSource(
-	ctx context.Context,
-	spec *DataSourceSpec,
-	cmdCtx CommandContext,
-	bundleRoot string,
-	pm *ProcessManager,
-	opts DataSourceOptions,
-) (map[string]any, error) {
-	sourcePath, stdout, transform, err := RunDataSourceScript(ctx, spec, cmdCtx, bundleRoot, pm, opts)
-	if err != nil {
-		return nil, err
-	}
+// DecodeDataSourceStdout transforms or parses raw stdout from a dataSource command.
+func DecodeDataSourceStdout(sourcePath, stdout string, transform *DataSourceTransformSpec) (map[string]any, error) {
 	if transform != nil {
 		return classic.ApplyTransform(sourcePath, transform.Module, transform.Export, []byte(stdout))
 	}
@@ -648,6 +662,23 @@ func RunDataSource(
 		payload = map[string]any{}
 	}
 	return payload, nil
+}
+
+// RunDataSource executes a manifest dataSource and pipes stdout through daemon/internal/classic
+// when a built-in transform is configured, or decodes JSON directly otherwise.
+func RunDataSource(
+	ctx context.Context,
+	spec *DataSourceSpec,
+	cmdCtx CommandContext,
+	bundleRoot string,
+	pm *ProcessManager,
+	opts DataSourceOptions,
+) (map[string]any, error) {
+	sourcePath, stdout, transform, err := RunDataSourceScript(ctx, spec, cmdCtx, bundleRoot, pm, opts)
+	if err != nil {
+		return nil, err
+	}
+	return DecodeDataSourceStdout(sourcePath, stdout, transform)
 }
 
 // EvaluatePrecheck evaluates an action's disk space precheck against the target filesystem.

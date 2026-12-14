@@ -14,7 +14,7 @@
   }
 </script>
 
-<section class="notice health-gate" aria-labelledby={id}>
+<section class="notice health-gate" aria-labelledby={id} data-consent-version={healthTasks.consentVersion}>
   <HeartPulse size={18} aria-hidden="true" />
   <div>
     <svelte:element this={heading} {id} class="health-title">{t.healthTitle}</svelte:element>

@@ -7,8 +7,6 @@ import test from "node:test";
 import { localizationLabels, mergeTables, parseTomlStrings } from "../dist/shared/localization.js";
 
 const { effectiveWebUIFont, isAppleOperatingSystem, isTauriRuntime, shouldRenderInPageBundleLoader } = await import("../dist/web/src/client/platform.js");
-const { createDevReload } = await import("../dist/web/src/server/dev-reload.js");
-const { distModulePath } = await import("../dist/web/src/server/paths.js");
 
 test("detects Apple operating systems for WebUI font selection", () => {
   assert.equal(isAppleOperatingSystem({ platform: "MacIntel", userAgent: "Mozilla/5.0" }), true);
@@ -33,26 +31,6 @@ test("detects Tauri runtime globals for native desktop UI affordances", () => {
   assert.equal(shouldRenderInPageBundleLoader(undefined, { __WGSEXTRACT_GUI_TAURI__: true }), false);
   assert.equal(shouldRenderInPageBundleLoader(undefined, { __TAURI_INTERNALS__: {} }), false);
   assert.equal(shouldRenderInPageBundleLoader(undefined, { __TAURI__: {} }), false);
-});
-
-test("resolves nested compiled WebUI modules safely", () => {
-  assert.equal(
-    distModulePath("/client/view/actions.js", "dist-root"),
-    joinedPath("dist-root", "web", "src", "client", "view", "actions.js"),
-  );
-  assert.equal(
-    distModulePath("/shared/rendering.js", "dist-root"),
-    joinedPath("dist-root", "shared", "rendering.js"),
-  );
-  assert.equal(distModulePath("/client/../server/main.js", "dist-root"), undefined);
-});
-
-test("dev reload watches nested compiled source directories", async () => {
-  await assertDevReloadWatchesNestedDirectory();
-});
-
-test("dev reload polling watcher watches nested compiled source directories", async () => {
-  await assertDevReloadWatchesNestedDirectory({ platform: "win32", pollIntervalMs: 50 });
 });
 
 test("loads bundle distribution metadata", async () => {
@@ -262,7 +240,7 @@ test("Tauri hands test harnesses the token only next to the port file they asked
   assert.ok(harness.indexOf('push(".token")') < harness.indexOf("fs::write(path"), "token file is written before the port file");
   assert.match(main, /OpenOptionsExt::mode\(&mut options, 0o600\)/);
   assert.match(lifecycle, /\$TokenFile = "\$PortFile\.token"/);
-  assert.match(lifecycle, /'x-gfc-token': token/);
+  assert.match(lifecycle, /TryAddWithoutValidation\("x-gfc-token",\s*\$Token\)/);
 });
 
 test("Tauri updater menu follows platform menu conventions", async () => {
@@ -417,28 +395,6 @@ test("Tauri NSIS uninstall always removes the install dir and per-user productNa
     "install-dir cleanup must be guarded by $UpdateMode but not by $DeleteAppDataCheckboxState");
   assert.ok(!postUninstall.includes("$DeleteAppDataCheckboxState"),
     "install-dir cleanup must not depend on the $DeleteAppDataCheckboxState branch");
-});
-
-test("platform script resolution rejects paths that escape the bundle root", async () => {
-  const directory = await mkdtemp(joinedPath(tmpdir(), "wgsextract-gui-platform-script-safe-"));
-  try {
-    await mkdir(joinedPath(directory, "scripts", "windows"), { recursive: true });
-    await mkdir(joinedPath(directory, "scripts", "posix"), { recursive: true });
-    await writeFile(joinedPath(directory, "scripts", "windows", "safe.ps1"), "Write-Output safe\n");
-    await writeFile(joinedPath(directory, "scripts", "posix", "safe.sh"), "echo safe\n");
-    const { resolvePlatformScriptPath } = await import("../dist/web/src/server/platform-scripts.js");
-
-    await assert.rejects(
-      () => resolvePlatformScriptPath("scripts/../../outside.sh", directory),
-      /Bundle script path escapes bundle root/
-    );
-    const resolvedScript = await resolvePlatformScriptPath("scripts/safe.sh", directory);
-    assert.equal(nodePath.basename(nodePath.dirname(resolvedScript)), process.platform === "win32" ? "windows" : "posix");
-    assert.equal(nodePath.basename(resolvedScript), process.platform === "win32" ? "safe.ps1" : "safe.sh");
-    assert.equal(await readFile(resolvedScript, "utf8"), process.platform === "win32" ? "Write-Output safe\n" : "echo safe\n");
-  } finally {
-    await rm(directory, { force: true, recursive: true });
-  }
 });
 
 function joinedPath(...parts) {

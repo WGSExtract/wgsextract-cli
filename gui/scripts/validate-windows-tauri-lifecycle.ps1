@@ -464,7 +464,7 @@ function Install-App {
         $Directory,
         (Join-Path $Directory "wgsextract-gui.exe"),
         (Join-Path $Directory "uninstall.exe"),
-        (Join-Path $Directory "node\node.exe"),
+        (Join-Path $Directory "daemon\wgsextractd.exe"),
         (Join-Path $Directory "examples\EmbeddedBundle")
     )
     Assert-UninstallEntry -Scope $Scope -Directory $Directory
@@ -833,79 +833,88 @@ function Invoke-SetupValidation {
 function Invoke-UninstallValidation {
     param([int]$Port, [string]$Token)
 
-    $nodePath = Join-Path $InstallDirectory "node\node.exe"
-    $helper = Join-Path $LogDirectory "stream-uninstall.mjs"
-    $helperSource = @'
-import { writeFileSync } from 'node:fs';
+    Add-Type -AssemblyName System.Net.Http
 
-const port = process.env.TEST_PORT;
-const token = process.env.TEST_TOKEN;
-const logPath = process.env.UNINSTALL_LOG;
-const summaryPath = process.env.UNINSTALL_SUMMARY;
-const timeoutMs = Number(process.env.UNINSTALL_TIMEOUT_SECONDS ?? '1800') * 1000;
-const controller = new AbortController();
-const timeout = setTimeout(() => controller.abort(new Error('uninstall timeout')), timeoutMs);
+    $client = $null
+    $request = $null
+    $response = $null
+    $stream = $null
+    $reader = $null
+    $cts = $null
+    $logBuilder = New-Object System.Text.StringBuilder
+    $complete = $null
 
-try {
-  const response = await fetch(`http://127.0.0.1:${port}/api/uninstall/stream`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-gfc-token': token },
-    body: JSON.stringify({ locale: '' }),
-    signal: controller.signal,
-  });
-  if (!response.ok) {
-    throw new Error(`uninstall HTTP ${response.status}: ${await response.text()}`);
-  }
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let log = '';
-  let complete;
-  for await (const chunk of response.body) {
-    buffer += decoder.decode(chunk, { stream: true });
-    const lines = buffer.split(/\r?\n/);
-    buffer = lines.pop() ?? '';
-    for (const line of lines) {
-      if (!line.trim()) continue;
-      log += `${line}\n`;
-      const event = JSON.parse(line);
-      if (event.type === 'complete') complete = event.result;
+    try {
+        $cts = [System.Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds($SetupTimeoutSeconds))
+        $client = [System.Net.Http.HttpClient]::new()
+        $client.Timeout = [System.Threading.Timeout]::InfiniteTimeSpan
+
+        $request = [System.Net.Http.HttpRequestMessage]::new(
+            [System.Net.Http.HttpMethod]::Post,
+            "http://127.0.0.1:$Port/api/uninstall/stream"
+        )
+        [void]$request.Headers.TryAddWithoutValidation("x-gfc-token", $Token)
+        $request.Content = [System.Net.Http.StringContent]::new(
+            '{"locale":""}',
+            [System.Text.Encoding]::UTF8,
+            "application/json"
+        )
+
+        $response = $client.SendAsync(
+            $request,
+            [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead,
+            $cts.Token
+        ).GetAwaiter().GetResult()
+
+        if (-not $response.IsSuccessStatusCode) {
+            $errText = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+            throw "uninstall HTTP $([int]$response.StatusCode): $errText"
+        }
+
+        $stream = $response.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
+        $reader = [System.IO.StreamReader]::new($stream, [System.Text.UTF8Encoding]::new($false))
+
+        while ($true) {
+            $lineTask = $reader.ReadLineAsync()
+            while (-not $lineTask.Wait(250)) {
+                if ($cts.IsCancellationRequested) {
+                    throw "uninstall timeout after $SetupTimeoutSeconds seconds"
+                }
+            }
+            $line = $lineTask.GetAwaiter().GetResult()
+            if ($null -eq $line) {
+                break
+            }
+            if ([string]::IsNullOrWhiteSpace($line)) {
+                continue
+            }
+            [void]$logBuilder.AppendLine($line)
+            $event = $line | ConvertFrom-Json
+            if ($event.type -eq "complete") {
+                $complete = $event.result
+            }
+        }
     }
-  }
-  if (buffer.trim()) {
-    log += `${buffer}\n`;
-    const event = JSON.parse(buffer);
-    if (event.type === 'complete') complete = event.result;
-  }
-  writeFileSync(logPath, log, 'utf8');
-  if (!complete) {
-    throw new Error('uninstall stream ended without a complete event');
-  }
-  writeFileSync(summaryPath, `${JSON.stringify(complete, null, 2)}\n`, 'utf8');
-  const failed = (complete.results ?? []).filter((result) => result.status !== 'ok');
-  if (complete.status !== 'ok' || failed.length > 0) {
-    console.error(`uninstall status=${complete.status}; failed=${failed.map((result) => `${result.id}:${result.status}:${result.exitCode}`).join(', ')}`);
-    process.exit(1);
-  }
-} catch (error) {
-  console.error(error?.message ?? String(error));
-  process.exit(1);
-} finally {
-  clearTimeout(timeout);
-}
-'@
-    Write-Utf8File -LiteralPath $helper -Value $helperSource
-    Invoke-External `
-        -FilePath $nodePath `
-        -Arguments @($helper) `
-        -TimeoutSeconds ($SetupTimeoutSeconds + 30) `
-        -Environment @{
-            TEST_PORT = $Port
-            TEST_TOKEN = $Token
-            UNINSTALL_LOG = $UninstallLog
-            UNINSTALL_SUMMARY = $UninstallSummary
-            UNINSTALL_TIMEOUT_SECONDS = $SetupTimeoutSeconds
-        } `
-        -Name "uninstall-stream" | Out-Null
+    finally {
+        if ($null -ne $reader) { $reader.Dispose() }
+        if ($null -ne $stream) { $stream.Dispose() }
+        if ($null -ne $response) { $response.Dispose() }
+        if ($null -ne $request) { $request.Dispose() }
+        if ($null -ne $client) { $client.Dispose() }
+        if ($null -ne $cts) { $cts.Dispose() }
+        Write-Utf8File -LiteralPath $UninstallLog -Value $logBuilder.ToString()
+    }
+
+    if ($null -eq $complete) {
+        throw "uninstall stream ended without a complete event (log: $UninstallLog)"
+    }
+
+    Write-Utf8File -LiteralPath $UninstallSummary -Value (($complete | ConvertTo-Json -Depth 10) + "`n")
+    $failed = @($complete.results | Where-Object { $_.status -ne "ok" })
+    if ($complete.status -ne "ok" -or $failed.Count -gt 0) {
+        $details = ($failed | ForEach-Object { "$($_.id):$($_.status):$($_.exitCode)" }) -join ", "
+        throw "uninstall status=$($complete.status); failed=$details (log: $UninstallLog)"
+    }
 
     Assert-NotExists -Paths @(
         $Runtime,

@@ -22,6 +22,7 @@ from wgsextract_cli.core.ref_library.assets import reference_library_of
 from wgsextract_cli.core.region_selection import READS_EXTRACT_PRESETS
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.y_lineage_gate import Y_LINEAGE_COMMANDS
+from wgsextract_cli.policy import load_default_policy
 
 from .analysis_downloads import can_review
 from .download_jobs import is_download
@@ -48,12 +49,11 @@ from .transport import (
 if TYPE_CHECKING:
     from wgsextract_cli.core.working_copies import WorkingCopyOverrides
 
-    from .job_queue import AnalysisBatch
     from .library_lineage import PathResolver
 
 FINISHED = frozenset({"succeeded", "failed", "cancelled", "interrupted"})
 RECORD_SCHEMA = "wgsextract.job/1"
-MAX_JOB_EVENTS = 1024
+MAX_JOB_EVENTS = load_default_policy().limits.jobs.max_job_events
 _VERBOSE_RESULT_FIELDS = ("provenance", "schema")
 
 
@@ -108,7 +108,6 @@ class Job:
     # The disclosed online-only files the user approved: the worker's
     # execution_context.approved_online_only.
     approved_online_only: tuple[str, ...] = field(default=(), repr=False)
-    batch: AnalysisBatch | None = field(default=None, repr=False)
     batch_member: bool = False
     invocation: JobInvocation | None = field(default=None, repr=False)
     origin: JobOrigin | None = None
@@ -195,7 +194,6 @@ class Job:
                 "approved_download_plan",
                 "approved_online_only",
                 "read_only",
-                "batch",
                 "_reference_identity",
             }
         }

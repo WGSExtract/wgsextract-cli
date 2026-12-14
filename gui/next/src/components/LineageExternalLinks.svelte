@@ -16,11 +16,18 @@
   const links = $derived(resultLineageLinks(op, metrics));
 
   function linkLabel(id: LineageExternalLinkId) {
-    return id === "yfull" ? message("next.lineage.links.yfull") : message("next.lineage.links.hras");
+    if (id === "yfull") return message("next.lineage.links.yfull");
+    if (id === "ftdna") return message("next.lineage.links.ftdna");
+    return message("next.lineage.links.hras");
   }
 
   function linkDescription(id: LineageExternalLinkId, value: string) {
     if (id === "hras") return message("next.lineage.links.hrasTitle", { haplogroup: value });
+    if (id === "ftdna") {
+      return kind === "mt"
+        ? message("next.lineage.links.ftdnaMtTitle", { haplogroup: value })
+        : message("next.lineage.links.ftdnaYTitle", { haplogroup: value });
+    }
     return kind === "mt"
       ? message("next.lineage.links.yfullMtTitle", { haplogroup: value })
       : message("next.lineage.links.yfullYTitle", { haplogroup: value });

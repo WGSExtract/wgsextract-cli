@@ -4,24 +4,17 @@ from __future__ import annotations
 
 import re
 
-SITE_BASE_URL = "https://wgse.bio/wgsextract-cli"
-CLI_DOCS_BASE_URL = f"{SITE_BASE_URL}/docs"
-APP_DOCS_BASE_URL = f"{SITE_BASE_URL}/app/docs"
-APP_DEVDOCS_BASE_URL = f"{SITE_BASE_URL}/app/devdocs"
+from wgsextract_cli.policy import load_default_policy
 
-DIAGNOSTIC_DOC = "error-codes.md"
-DOCUMENTED_WARNINGS = frozenset(
-    {
-        "annotation_ref_mismatch_excluded",
-        "imputed_vcf",
-        "low_coverage",
-        "no_call",
-        "no_variants",
-        "no_variants_phased",
-        "panel_research_only",
-        "roh_variants_only",
-    }
-)
+_DOCS_POLICY = load_default_policy().network_links.docs
+
+SITE_BASE_URL = _DOCS_POLICY.site_base_url
+CLI_DOCS_BASE_URL = _DOCS_POLICY.cli_docs_base_url
+APP_DOCS_BASE_URL = _DOCS_POLICY.app_docs_base_url
+APP_DEVDOCS_BASE_URL = _DOCS_POLICY.app_devdocs_base_url
+
+DIAGNOSTIC_DOC = _DOCS_POLICY.diagnostic_doc
+DOCUMENTED_WARNINGS = frozenset(_DOCS_POLICY.documented_warnings)
 
 _DOC_REF_RE = re.compile(
     r"(?<![A-Za-z0-9_./:-])(?P<prefix>(?:gui/(?:docs|devdocs)|docs)/)"

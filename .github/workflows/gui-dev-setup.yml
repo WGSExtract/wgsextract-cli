@@ -45,6 +45,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Set up Go toolchain for wgsextractd
+        uses: ./.github/actions/setup-gui
+        with:
+          npm-install: none
+          go: "true"
       - name: Supply Linux system prerequisites (administrator step, not setup)
         if: runner.os == 'Linux'
         timeout-minutes: 30
@@ -56,16 +61,17 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           hosted_node=$(command -v node || true)
+          hosted_go_dir=$(dirname "$(command -v go)")
           mkdir -p tmp/bootstrap-bin tmp/fresh-home tmp/dev-setup
           # A fresh user and system-only PATH: do not accidentally test hosted Node/Rust/uv.
           for file in /usr/bin/* /bin/*; do
             [ -f "$file" ] || continue
             name=${file##*/}
-            case "$name" in node|nodejs|npm|npx|uv|uvx|cargo|rustc|rustup|python*) continue ;; esac
+            case "$name" in node|nodejs|npm|npx|uv|uvx|cargo|rustc|rustup|python*|go|gofmt) continue ;; esac
             ln -sfn "$file" "tmp/bootstrap-bin/$name"
           done
           export HOME="$PWD/tmp/fresh-home"
-          export PATH="$PWD/tmp/bootstrap-bin"
+          export PATH="$hosted_go_dir:$PWD/tmp/bootstrap-bin"
           sh scripts/dev_setup.sh > tmp/dev-setup/first.log 2>&1
           cat tmp/dev-setup/first.log
           grep -q "Open a new terminal" tmp/dev-setup/first.log
@@ -82,7 +88,7 @@ jobs:
             "$SHELL" -ic 'uv run --locked python scripts/smoke-dev.py --node "$1"' _ "$hosted_node"
           fi
           # Compile the real desktop shell on CI, not on the busy developer host.
-          "$SHELL" -ic 'npm --prefix app run tauri:prepare-node && node app/scripts/run-tauri.mjs build --debug --no-bundle'
+          "$SHELL" -ic 'npm --prefix app run tauri:prepare-daemon && node app/scripts/run-tauri.mjs build --debug --no-bundle'
       - name: Bootstrap with system-only PATH (Windows PowerShell 5.1)
         if: runner.os == 'Windows'
         shell: powershell
@@ -97,7 +103,8 @@ jobs:
               Move-Item $source $destination
             }
           }
-          $env:Path = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0;C:\Program Files\Git\cmd"
+          $goDir = Split-Path (Get-Command go.exe).Source -Parent
+          $env:Path = "$goDir;$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0;C:\Program Files\Git\cmd"
           powershell -NoProfile -ExecutionPolicy Bypass -File .\make.ps1 setup -RetryNpmCrash > tmp\dev-setup\first.log
           $status = $LASTEXITCODE
           Get-Content tmp\dev-setup\first.log
@@ -136,7 +143,8 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: |
-          $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
+          $goDir = Split-Path (Get-Command go.exe).Source -Parent
+          $env:Path = "$goDir;" + [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
           $nodeRoot = Join-Path ([Environment]::GetFolderPath("UserProfile")) ".local\share\wgsextract-gui-dev\node"
           $winner = Get-Command node.exe
           $needsWarning = ([version]((& $winner.Source --version).TrimStart("v"))) -lt ([version]((& "$nodeRoot\node.exe" --version).TrimStart("v")))
@@ -150,7 +158,7 @@ jobs:
           if ($needsWarning -and -not (Select-String -Quiet "New-terminal PATH conflict" tmp\dev-setup\new-shell-rerun.log)) { throw "Older machine Node was silently preferred." }
           # Full machine PATH above is only the conflict probe, not bootstrap validation.
           # Validate the persisted user paths without manually injecting the Node directory.
-          $env:Path = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0;C:\Program Files\Git\cmd;" + [Environment]::GetEnvironmentVariable("Path", "User")
+          $env:Path = "$goDir;$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0;C:\Program Files\Git\cmd;" + [Environment]::GetEnvironmentVariable("Path", "User")
           powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check-new-shell.ps1
           exit $LASTEXITCODE
       - name: Upload setup smoke evidence

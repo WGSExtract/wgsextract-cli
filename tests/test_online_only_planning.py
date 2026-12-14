@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from tests.server_helpers import _serve
+from tests.server_helpers import _serve, review_download_plan
 from tests.test_library_online_only_macos import _SF_DATALESS, _patch_macos_stat_flags
 from tests.test_online_only_files import (
     _CLOUD_REPARSE_TAG,
@@ -26,6 +26,7 @@ from wgsextract_cli.core.online_only import local_reads_only
 from wgsextract_cli.core.paths import FILE_ATTRIBUTE_RECALL_ON_OPEN
 from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE
 from wgsextract_cli.server.job_record import Job, save_record
+from wgsextract_cli.server.operations import PathGuard
 
 
 def _online_only(monkeypatch: pytest.MonkeyPatch, *paths: Path) -> list[str]:
@@ -73,14 +74,14 @@ def test_online_only_catalog_size_is_unknown_in_estimate_and_download_review(
     cache.write_text(
         json.dumps({source: {"bytes": 12345, "fetched_at": 1}}), encoding="utf-8"
     )
-    selection = {"kind": "reference", "id": "test-ref"}
+    guard = PathGuard([tmp_path])
     estimate = {
         "op": "ref/library",
         "params": {"install": "test-ref", "ref": str(tmp_path)},
     }
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         assert (
-            client.request("POST", "/downloads", selection)[1]["download_bytes"]
+            review_download_plan("reference", "test-ref", {}, guard)["download_bytes"]
             == 12345
         )
         assert (
@@ -88,8 +89,8 @@ def test_online_only_catalog_size_is_unknown_in_estimate_and_download_review(
         )
 
         attempts = _online_only(monkeypatch, cache)
-        status, review = client.request("POST", "/downloads", selection)
-        assert status == 200 and review["download_bytes"] is None
+        review = review_download_plan("reference", "test-ref", {}, guard)
+        assert review["download_bytes"] is None
         assert review["files"] == ["genome.fa.gz"]
         status, result = client.request("POST", "/estimate", estimate)
         assert status == 200 and result["download_bytes"] is None
@@ -140,7 +141,7 @@ def test_online_only_pgs_scoring_file_warns_in_estimate_and_review_overdiscloses
     )
     save_record(records, job.record())
     attempts = _online_only(monkeypatch, score)
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         status, result = client.request(
             "POST", "/estimate", {"op": "health/pgs", "params": params}
         )

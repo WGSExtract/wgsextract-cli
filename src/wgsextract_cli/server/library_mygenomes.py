@@ -16,7 +16,7 @@ import threading
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from wgsextract_cli.core.dataless_io import (
     OnlineOnlyError,
@@ -58,7 +58,6 @@ if sys.platform == "win32":
 
 if TYPE_CHECKING:
     from .library import FileKind, LibraryScan
-    from .library_registry import Registry
 
 
 def canonical_dir(path: Path) -> Path:
@@ -573,7 +572,7 @@ def add_catalog_person_folders(
 def overlay_mygenomes(
     mygenomes_root: Path,
     scanned: LibraryScan,
-    registry: Registry,
+    registry: Any,
     guard: PathGuard,
     names: dict[str, str],
     files: dict[str, tuple[LibraryFile, str | None]],

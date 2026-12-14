@@ -14,7 +14,7 @@ NEEDS = {
 
 
 run = command_handler("wgsextract_cli.commands.serve", "run")
-MCP_TRANSPORTS = ("stdio", "http")
+MCP_TRANSPORTS = ("http",)
 
 
 def register(
@@ -24,18 +24,13 @@ def register(
     parser = subparsers.add_parser(
         "serve",
         parents=[base_parser],
-        help="Serve CLI operations over HTTP/JSON or MCP.",
-        description="Serve CLI operations as cancellable jobs. HTTP/JSON saves a fresh bearer token in the discovery file on each launch. Requests are limited to allowed folders. See docs/server.md for remote access and MCP.",
+        help="Serve CLI operations over HTTP/JSON or MCP via wgsextractd.",
+        description="Launch the native wgsextractd server to expose CLI operations over loopback HTTP/JSON or streamable HTTP MCP. Saves a fresh bearer token in the discovery file on each launch. Requests are limited to allowed folders. See docs/server.md.",
     )
     parser.add_argument(
         "--listen",
         metavar="ADDRESS[:PORT]",
-        help="HTTP/JSON numeric address[:port] (server.listen; loopback by default). For remote access, set server.allowed_hosts and provide TLS; see docs/server.md.",
-    )
-    parser.add_argument(
-        "--public-url",
-        metavar="ORIGIN",
-        help="Required for remote HTTP: client origin (server.public_url) with authority in server.allowed_hosts.",
+        help="HTTP/JSON loopback numeric address[:port] (server.listen; 127.0.0.1 or [::1]).",
     )
     parser.add_argument(
         "--port",
@@ -74,12 +69,12 @@ def register(
     parser.add_argument(
         "--mcp",
         action="store_true",
-        help="Serve MCP instead of HTTP/JSON.",
+        help="Serve MCP over streamable HTTP instead of the HTTP/JSON API.",
     )
     parser.add_argument(
         "--mcp-transport",
         choices=MCP_TRANSPORTS,
-        help="Implies --mcp (server_mcp_transport; defaults to stdio). HTTP needs mcp and binds to loopback.",
+        help="Implies --mcp (streamable HTTP on loopback).",
     )
     parser.add_argument(
         "--allow-jobs",
@@ -94,7 +89,7 @@ def register(
     parser.add_argument(
         "--ready-json",
         action="store_true",
-        help="Print one JSON line (url, token, pid) on startup; unavailable for MCP stdio.",
+        help="Print one JSON line (url, token, pid) on startup.",
     )
     parser.add_argument(
         "--openapi",

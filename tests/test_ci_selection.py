@@ -100,7 +100,6 @@ def test_989_transport_changes_select_committed_contract_freshness(path: str) ->
         (
             "tests/server_helpers.py",
             {
-                "tests/test_server_http_limits.py",
                 "tests/test_server_queries.py",
                 "tests/test_lookup_inputs.py",
                 "tests/test_result_card.py",
@@ -110,9 +109,7 @@ def test_989_transport_changes_select_committed_contract_freshness(path: str) ->
         (
             "tests/server_data.py",
             {
-                "tests/test_server_jobs.py",
-                "tests/test_server_jobs_output_locks.py",
-                "tests/test_server_mcp_http.py",
+                "tests/test_server_fastq.py",
             },
             "tests/test_server_queries.py",
         ),
@@ -149,17 +146,12 @@ def test_1709_split_fakes_select_their_consumers(
     assert f"tests/{unrelated}" not in selected
 
 
-def test_1537_server_http_changes_select_transport_and_queries() -> None:
-    selected = select_tests(["src/wgsextract_cli/server/http_api.py"])
-    assert selected == "all" or {
-        "tests/test_server_http_limits.py",
-        "tests/test_server_queries.py",
-    } <= set(selected)
+def test_1537_server_openapi_changes_select_contracts() -> None:
+    selected = select_tests(["src/wgsextract_cli/server/openapi.py"])
+    assert selected == "all" or {"tests/test_server_contracts.py"} <= set(selected)
 
 
-@pytest.mark.parametrize(
-    "path", ["tests/test_server_fastq.py", "tests/test_server_mcp_http.py"]
-)
+@pytest.mark.parametrize("path", ["tests/test_server_fastq.py"])
 def test_1537_shared_server_data_still_uses_the_serial_worker(path: str) -> None:
     assert shared_fake_data(ROOT / path)
 
@@ -1031,8 +1023,6 @@ def test_923_local_selector_cli_prints_only_diff_selection(tmp_path: Path) -> No
             "src/wgsextract_cli/assets/schemas/wgsextract.server.responses.1.schema.json",
             {
                 "tests/test_server_contracts.py",
-                "tests/test_server_jobs.py",
-                "tests/test_server_library_suggest.py",
                 "tests/test_regen.py",
             },
         ),

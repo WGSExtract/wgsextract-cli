@@ -24,11 +24,6 @@ def test_worker(request):
         output.write(f"{__name__} {request.config.workerinput['workerid']}\\n")
 """
     module_paths = (
-        "tests/test_server_jobs.py",
-        "tests/test_server_jobs_output_locks.py",
-        "tests/test_server_lifecycle.py",
-        "tests/test_server_mcp.py",
-        "tests/test_server_mcp_http.py",
         "tests/test_server_fastq.py",
         "tests/test_e2e_fast_chrM.py",
         "tests/test_e2e_full_genome.py",

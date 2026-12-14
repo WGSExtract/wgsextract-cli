@@ -39,6 +39,11 @@ def local_reads_only() -> Iterator[None]:
         _LOCAL_READS_ONLY.reset(token)
 
 
+def is_local_reads_only() -> bool:
+    """Whether the current planning/preflight scope forbids online-only reads."""
+    return _LOCAL_READS_ONLY.get()
+
+
 def may_read(path: PathInput) -> bool:
     """Check before opening a planning input; false means its contents are unknown.
 

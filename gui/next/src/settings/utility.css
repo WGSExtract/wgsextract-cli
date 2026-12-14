@@ -343,6 +343,98 @@
   align-items: center;
   gap: 6px;
 }
+.ref-action-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.action-primary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.action-primary :is(.utility-button, button) {
+  white-space: nowrap;
+}
+.action-secondary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+}
+.action-quiet {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 24px;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--c-text-2);
+  font: inherit;
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.action-quiet:not(:disabled):hover {
+  background: var(--c-surface-2);
+  color: var(--c-text);
+}
+.action-quiet:disabled {
+  color: var(--c-text-3);
+  cursor: not-allowed;
+}
+.action-quiet.action-danger {
+  color: var(--c-danger);
+}
+.action-quiet.action-danger:not(:disabled):hover {
+  background: var(--c-danger-soft);
+  color: var(--c-danger);
+}
+.refresh-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex: none;
+}
+.refresh-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-block-size: 18px;
+  font-size: var(--fs-xs);
+  line-height: 18px;
+  color: var(--c-text-3);
+  white-space: nowrap;
+}
+@media (min-width: 721px) {
+  .action-primary {
+    flex-wrap: nowrap;
+  }
+}
+@media (max-width: 800px), (pointer: coarse) {
+  .action-quiet {
+    min-block-size: var(--touch-target);
+    padding: 4px 10px;
+    font-size: var(--fs-sm);
+  }
+}
+@media (max-width: 720px) {
+  .refresh-slot {
+    align-items: flex-start;
+  }
+  .refresh-status {
+    justify-content: flex-start;
+    white-space: normal;
+  }
+}
 
 @media (max-width: 720px) {
   .table-scroll:has(> .inventory-table) {

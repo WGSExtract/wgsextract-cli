@@ -1,5 +1,7 @@
 """Shared messages for the info commands."""
 
+from wgsextract_cli.policy import gene_iobio_license_policy
+
 CLI_HELP = {
     "cmd_info": "Describe a BAM/CRAM (reference build, file integrity, sequencing metrics); a FASTQ, VCF or raw-data --input runs fastq info, vcf info or info chip.",
     "arg_detailed": "Perform full index and body sample analysis (detailed mode)",
@@ -10,7 +12,7 @@ CLI_HELP = {
         "Show local gene models, variants and exon coverage. Reports the gene span and RefSeq transcripts, VCF variants with consequence, ClinVar, gnomAD and research-only ACMG annotations, and BAM/CRAM read depth over each exon against a callable threshold. "
         "Nothing is downloaded; missing data names the command that makes it. "
         "Only the desktop Gene page offers an optional hand-off to gene.iobio, with consent each time. "
-        "gene.iobio is free for academic and personal use; any other use (including commercial) requires a licence from Frameshift Genomics (info@frameshift.io). Not for clinical use."
+        f"{gene_iobio_license_policy().license_summary}"
     ),
     "cmd_info-chip": "Identify a microarray file's vendor, chip and revision. Uses the header and markers from vendors such as 23andMe, AncestryDNA, MyHeritage and FTDNA; reports confidence and the matching --formats template.",
 }

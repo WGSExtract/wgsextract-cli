@@ -411,7 +411,7 @@ def test_2224_gnomad_v41_and_pharmgkb_download_sizes_and_files(
     )
     reload_settings()
 
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         # gnomAD 4.1 sums all 24 per-contig part transfers.
         status, plan = client.request(
             "POST",

@@ -294,16 +294,19 @@ def _warn_if_female(input_path: str, outdir: str, reference: str | None = None) 
     """A female sample's chrY reads are mismapped (PAR, X-transposed regions):
     the extraction succeeds but holds no Y DNA, so say so. Say too when the
     depth check couldn't run (#1249), rather than passing over it silently."""
+    from wgsextract_cli.policy import y_dna_sex_gate_policy
+
     from .info.metrics import (
         SEX_MEASUREMENT_UNAVAILABLE,
         SEX_SAMPLING_INCOMPLETE,
         sample_sex_evidence,
     )
 
+    sex_gate = y_dna_sex_gate_policy()
     sex, call, declared = sample_sex_evidence(input_path, outdir, reference=reference)
     if sex == "Female":
         warn(
-            "sample_female",
+            sex_gate.extract_female_warning_code,
             f"{input_path} appears female from sampled non-PAR depth, so "
             "its chrY reads are mismapped ones: this output holds no Y-DNA.",
         )
@@ -317,7 +320,7 @@ def _warn_if_female(input_path: str, outdir: str, reference: str | None = None) 
             else "Sampling needs supported GRCh37/38 X and Y contigs and an autosomal baseline."
         )
         warn(
-            "sex_check_skipped",
+            sex_gate.extract_skipped_warning_code,
             f"Could not complete the female-sample check for {input_path}. "
             f"{hint} You can declare the sex with 'wgsextract sample set --sex'.",
         )

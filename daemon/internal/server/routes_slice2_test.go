@@ -129,8 +129,8 @@ func TestParseByteRangeLimitsAndEdgeCases(t *testing.T) {
 }
 
 func TestViewerFileRangeStreamingAndConfinement(t *testing.T) {
-	allowedRoot := t.TempDir()
-	outsideRoot := t.TempDir()
+	allowedRoot := realServerTempDir(t)
+	outsideRoot := realServerTempDir(t)
 
 	sampleContent := []byte("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ")
 	samplePath := filepath.Join(allowedRoot, "sample.bam")
@@ -1000,25 +1000,46 @@ func TestDesktopSettingsStorageResultOpenAndUIPreference(t *testing.T) {
 		"values": map[string]any{
 			"keep_awake":     true,
 			"working_copies": "always",
-			"allow_removals": true,
 		},
 	}, map[string]string{auth.APITokenHeader: testDesktopToken})
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"keep_awake":true`) || !strings.Contains(string(body), `"working_copies":"always"`) {
 		t.Fatalf("settings save failed: %d %s", resp.StatusCode, string(body))
+	}
+	if strings.Contains(string(body), `"allow_removals"`) || strings.Contains(string(body), `"removalsRestartRequired"`) {
+		t.Fatalf("#2652: settings save must not expose removed allow_removals toggle or restart notice: %s", string(body))
 	}
 	// Verify [remote_access] survived intact!
 	rc, err := auth.ReadRemoteAccessConfig(cfgPath)
 	if err != nil || !rc.Enabled || rc.PasswordHash != hash {
 		t.Fatalf("[remote_access] corrupted after settings save: %+v err=%v", rc, err)
 	}
-	// Invalid setting key -> 400
-	resp, _ = doRawJSON(t, client, http.MethodPost, ts.URL+"/api/next/settings/save", map[string]any{
-		"path":   settingsResp.Path,
-		"target": settingsResp.Target,
-		"values": map[string]any{"evil_key": "nope"},
+	// Invalid setting key (including removed allow_removals toggle, #2652) -> 400
+	type saveSettingsReq struct {
+		Path   string `json:"path"`
+		Target string `json:"target"`
+		Values any    `json:"values"`
+	}
+	type evilSetting struct {
+		EvilKey string `json:"evil_key"`
+	}
+	type removedRemovalsSetting struct {
+		AllowRemovals bool `json:"allow_removals"`
+	}
+	resp, _ = doRawJSON(t, client, http.MethodPost, ts.URL+"/api/next/settings/save", saveSettingsReq{
+		Path:   settingsResp.Path,
+		Target: settingsResp.Target,
+		Values: evilSetting{EvilKey: "nope"},
 	}, map[string]string{auth.APITokenHeader: testDesktopToken})
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("invalid setting key must return 400, got %d", resp.StatusCode)
+	}
+	resp, _ = doRawJSON(t, client, http.MethodPost, ts.URL+"/api/next/settings/save", saveSettingsReq{
+		Path:   settingsResp.Path,
+		Target: settingsResp.Target,
+		Values: removedRemovalsSetting{AllowRemovals: true},
+	}, map[string]string{auth.APITokenHeader: testDesktopToken})
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("#2652: removed allow_removals setting must return 400, got %d", resp.StatusCode)
 	}
 
 	// 4. POST /api/next/settings/allowed-roots: add, reject stale expected, reject root /, remove

@@ -1,20 +1,20 @@
 from pathlib import Path
 
+import platformdirs
 import pytest
 
 from tests.home_isolation import isolate_home
-from wgsextract_cli.server.job_admission import job_admission
 
 
-def test_2252_a_removal_in_one_test_home_never_refuses_jobs_in_another(
+def test_2252_each_test_home_gets_its_own_platform_data_dir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Each test home holds its own server-activity folder, so a removal job
-    in one pytest worker can't refuse another worker's jobs as in_use. On
-    Windows platformdirs ignored the isolated LOCALAPPDATA (#2252)."""
-    with job_admission(exclusive=True):
-        activity = sorted(Path.home().rglob("server-activity/remove-*"))
-        assert len(activity) == 1, activity
-        isolate_home(monkeypatch, tmp_path / "another-worker")
-        with job_admission(exclusive=False):
-            assert sorted(Path.home().rglob("server-activity/job-*"))
+    """Each test home holds its own platform data directory, so parallel pytest
+    workers never collide on server activity or state. On Windows platformdirs
+    ignored the isolated LOCALAPPDATA (#2252)."""
+    first = Path(platformdirs.user_data_dir("wgsextract"))
+    assert first.is_relative_to(Path.home())
+    isolate_home(monkeypatch, tmp_path / "another-worker")
+    second = Path(platformdirs.user_data_dir("wgsextract"))
+    assert second.is_relative_to(Path.home())
+    assert second != first

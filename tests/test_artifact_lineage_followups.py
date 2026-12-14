@@ -113,24 +113,23 @@ def test_1379_a_server_jobs_steps_never_read_a_manifest_outside_its_folders(
 ) -> None:
     # #1379: analyze's steps run as subprocesses, which kept no read scope
     # and followed the input's manifest link out of the server's folders.
-    from wgsextract_cli.server.jobs import JobManager
-    from wgsextract_cli.server.operations import find
+    from tests.server_helpers import _serve
+    from wgsextract_cli.core.config import get_config_path, reload_settings
 
     sample, calls = prepared_called_snps(tmp_path)
     allowed = tmp_path / "allowed"
     vcf = _calls_with_manifest_outside(tmp_path, sample, allowed, calls=calls)
     config = _clinvar_config(allowed, sample)
+    get_config_path().write_text(config.read_text(encoding="utf-8"), encoding="utf-8")
+    reload_settings()
     analysis = allowed / "analysis"
-    manager = JobManager(tmp_path / "jobs", config_path=config, allowed=[allowed])
-    try:
-        job = manager.submit(
-            find("analyze/comprehensive"),
+    with _serve(tmp_path, [allowed]) as client:
+        status, job = client.request(
+            "POST",
+            "/ops/analyze/comprehensive?wait=600",
             {"vcf_inputs": [str(vcf)], "outdir": str(analysis), "threads": 1},
         )
-        done = manager.wait(job.id, 600)
-    finally:
-        manager.shutdown()
-    assert done is not None and done.status == "succeeded", done
+    assert status == 200 and job["status"] == "succeeded", job
     documents = [_manifest(p) for p in analysis.rglob("*.manifest.json")]
     steps = [d for d in documents if d["run"]["parent"]]
     assert {d["command"] for d in steps} >= {"annotate chain"}

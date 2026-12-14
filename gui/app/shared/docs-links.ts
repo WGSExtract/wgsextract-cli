@@ -1,15 +1,25 @@
 import { lineageLinkUrl } from "./lineage-links.js";
+import { defaultPolicy } from "./policy.js";
 
 /**
- * Canonical rendered-HTML documentation URLs (https://wgse.bio/wgsextract-cli/...)
+ * Canonical rendered-HTML documentation URLs (from central policy network_links.docs)
  * and safe inline linkification for error banners, result notices, and terminal logs.
  */
 
-export const SITE_BASE_URL = "https://wgse.bio/wgsextract-cli";
-export const CLI_DOCS_BASE_URL = `${SITE_BASE_URL}/docs`;
-export const APP_DOCS_BASE_URL = `${SITE_BASE_URL}/app/docs`;
-export const APP_DEVDOCS_BASE_URL = `${SITE_BASE_URL}/app/devdocs`;
-const diagnosticDocPrefix = `${CLI_DOCS_BASE_URL}/error-codes.html#`;
+const docsPolicy = defaultPolicy().network_links.docs;
+
+export const SITE_BASE_URL = docsPolicy.site_base_url;
+export const CLI_DOCS_BASE_URL = docsPolicy.cli_docs_base_url;
+export const APP_DOCS_BASE_URL = docsPolicy.app_docs_base_url;
+export const APP_DEVDOCS_BASE_URL = docsPolicy.app_devdocs_base_url;
+export const DIAGNOSTIC_DOC = docsPolicy.diagnostic_doc;
+export const DOCUMENTED_WARNINGS: ReadonlySet<string> = new Set(docsPolicy.documented_warnings);
+const diagnosticDocHtml = DIAGNOSTIC_DOC.endsWith(".md")
+    ? `${DIAGNOSTIC_DOC.slice(0, -3)}.html`
+    : DIAGNOSTIC_DOC.endsWith(".html")
+        ? DIAGNOSTIC_DOC
+        : `${DIAGNOSTIC_DOC}.html`;
+const diagnosticDocPrefix = `${CLI_DOCS_BASE_URL}/${diagnosticDocHtml}#`;
 
 /** Accept only the fixed public diagnostic page, with a code as its fragment. */
 export function diagnosticDocUrl(value: unknown): URL | undefined {
@@ -94,8 +104,12 @@ export function docUrl(docPath: string, fragment?: string): string {
     return frag ? `${base}/${htmlRel}#${frag}` : `${base}/${htmlRel}`;
 }
 
-// Matches either an explicit wgse.bio URL or a bare repo doc reference (docs/*.md, gui/docs/*.md, gui/devdocs/*.md).
-const docLinkPattern = /(?:https:\/\/wgse\.bio\/[^\s<>()'"`{}\]]+|(?<![A-Za-z0-9_./:-])(?:gui\/(?:docs|devdocs)|docs)\/[A-Za-z0-9_./-]+\.md(?:#[A-Za-z0-9_-]+)?)/g;
+const siteOriginEscaped = new URL(SITE_BASE_URL).origin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// Matches either an explicit canonical docs-site URL or a bare repo doc reference (docs/*.md, gui/docs/*.md, gui/devdocs/*.md).
+const docLinkPattern = new RegExp(
+    `(?:${siteOriginEscaped}\\/[^\\s<>()'"\`{}\\]\\[]+|(?<![A-Za-z0-9_./:-])(?:gui\\/(?:docs|devdocs)|docs)\\/[A-Za-z0-9_./-]+\\.md(?:#[A-Za-z0-9_-]+)?)`,
+    "g",
+);
 
 function trimTrailingPunctuation(raw: string): { core: string; trailing: string } {
     let end = raw.length;

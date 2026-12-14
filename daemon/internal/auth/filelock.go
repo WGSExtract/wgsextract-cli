@@ -1,17 +1,22 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 )
 
 const (
@@ -19,6 +24,7 @@ const (
 	settingsLockDefaultTimeout   = 60 * time.Second
 	settingsLockUnwrittenTimeout = 10 * time.Second
 	settingsLockMaxSymlinkHops   = 40
+	maxConfinedLockRecordBytes   = 8192
 )
 
 var (
@@ -391,6 +397,314 @@ func releaseSettingsLock(lockPath, record string) {
 	}()
 	for attempt := 0; attempt < 100; attempt++ {
 		if removed, err := removeMatchingSettingsLock(lockPath, record); err == nil && removed {
+			return
+		}
+		time.Sleep(settingsLockPollInterval)
+	}
+}
+
+// WithConfinedFileLock runs action while holding `.<baseName>.lock` directly inside the
+// already-verified no-follow directory handle dirFD. Unlike WithSettingsFileLock, it never
+// resolves symlinks, never calls MkdirAll, never blocks on FIFOs, never hydrates cloud
+// placeholders, and strictly bounds all lock/reclaim file reads.
+func WithConfinedFileLock(
+	ctx context.Context,
+	dirFD *os.File,
+	baseName string,
+	isOnlineOnly func(context.Context, string) (bool, error),
+	action func() error,
+) error {
+	return WithConfinedFileLockTimeout(ctx, dirFD, baseName, settingsLockDefaultTimeout, isOnlineOnly, action)
+}
+
+// WithConfinedFileLockTimeout is like WithConfinedFileLock with an explicit acquisition timeout.
+func WithConfinedFileLockTimeout(
+	ctx context.Context,
+	dirFD *os.File,
+	baseName string,
+	timeout time.Duration,
+	isOnlineOnly func(context.Context, string) (bool, error),
+	action func() error,
+) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if dirFD == nil || baseName == "" || baseName == "." || baseName == ".." || strings.ContainsAny(baseName, "/\\\x00") {
+		return confined.ErrOutsideRoot
+	}
+	if timeout <= 0 {
+		timeout = settingsLockDefaultTimeout
+	}
+	if isOnlineOnly == nil {
+		isOnlineOnly = dataless.IsOnlineOnlyPath
+	}
+
+	lockName := "." + baseName + ".lock"
+	deadline := time.Now().Add(timeout)
+	var busySince time.Time
+	var record string
+	var err error
+
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		record, err = newLockRecord()
+		if err != nil {
+			return err
+		}
+		created, cerr := createConfinedLock(ctx, dirFD, lockName, record, isOnlineOnly)
+		if cerr == nil {
+			if created {
+				break
+			}
+			busySince = time.Time{}
+			if rerr := reclaimConfinedLockIfAbandoned(ctx, dirFD, lockName, isOnlineOnly); rerr != nil {
+				return rerr
+			}
+		} else {
+			if busySince.IsZero() {
+				busySince = time.Now()
+			}
+			if !isWindowsBusyErr(cerr) || time.Since(busySince) > 2*time.Second {
+				return cerr
+			}
+		}
+		if !time.Now().Before(deadline) {
+			return fmt.Errorf("timed out waiting for %s: another WGS Extract window or command is saving this file", filepath.Join(dirFD.Name(), lockName))
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(settingsLockPollInterval):
+		}
+	}
+
+	defer releaseConfinedLock(dirFD, lockName, record, isOnlineOnly)
+	return action()
+}
+
+func readBoundedLockChildNoFollow(
+	ctx context.Context,
+	dirFD *os.File,
+	name string,
+	isOnlineOnly func(context.Context, string) (bool, error),
+) ([]byte, confined.FileMeta, bool, error) {
+	meta, serr := confined.StatChildNoFollow(dirFD, name)
+	if serr != nil {
+		if errors.Is(serr, os.ErrNotExist) {
+			return nil, confined.FileMeta{}, false, nil
+		}
+		return nil, confined.FileMeta{}, false, serr
+	}
+	if meta.IsSymlink {
+		return nil, meta, true, confined.ErrSymlink
+	}
+	if !meta.IsRegular {
+		return nil, meta, true, confined.ErrNotRegular
+	}
+	if meta.IsOnlineOnly {
+		return nil, meta, true, confined.ErrOnlineOnly
+	}
+	if isOnlineOnly != nil {
+		if online, oerr := isOnlineOnly(ctx, filepath.Join(dirFD.Name(), name)); oerr != nil || online {
+			return nil, meta, true, confined.ErrOnlineOnly
+		}
+	}
+	if meta.Size > maxConfinedLockRecordBytes {
+		return nil, meta, true, confined.ErrTooLarge
+	}
+
+	var raw []byte
+	var handleMeta confined.FileMeta
+	rerr := dataless.WithoutMaterialization(func() error {
+		f, oerr := confined.OpenChildFileNoFollow(dirFD, name, false)
+		if oerr != nil {
+			return oerr
+		}
+		defer f.Close()
+		fmeta, merr := confined.FileHandleMeta(f)
+		if merr != nil {
+			return merr
+		}
+		if !fmeta.IsRegular {
+			return confined.ErrNotRegular
+		}
+		if fmeta.IsOnlineOnly {
+			return confined.ErrOnlineOnly
+		}
+		if fmeta.Size > maxConfinedLockRecordBytes {
+			return confined.ErrTooLarge
+		}
+		b, readErr := io.ReadAll(io.LimitReader(f, maxConfinedLockRecordBytes+1))
+		if readErr != nil {
+			return readErr
+		}
+		if int64(len(b)) > maxConfinedLockRecordBytes {
+			return confined.ErrTooLarge
+		}
+		raw = b
+		handleMeta = fmeta
+		return nil
+	})
+	if rerr != nil {
+		if errors.Is(rerr, os.ErrNotExist) {
+			return nil, confined.FileMeta{}, false, nil
+		}
+		return nil, meta, true, rerr
+	}
+	return raw, handleMeta, true, nil
+}
+
+func createConfinedLock(
+	ctx context.Context,
+	dirFD *os.File,
+	lockName, record string,
+	isOnlineOnly func(context.Context, string) (bool, error),
+) (bool, error) {
+	heldLocksMu.Lock()
+	heldLocks[record] = struct{}{}
+	heldLocksMu.Unlock()
+
+	created, err := publishConfinedLock(ctx, dirFD, lockName, record, isOnlineOnly)
+	if !created {
+		heldLocksMu.Lock()
+		delete(heldLocks, record)
+		heldLocksMu.Unlock()
+	}
+	return created, err
+}
+
+func publishConfinedLock(
+	ctx context.Context,
+	dirFD *os.File,
+	lockName, record string,
+	isOnlineOnly func(context.Context, string) (bool, error),
+) (bool, error) {
+	f, err := confined.CreateChildFileExclusiveNoFollow(dirFD, lockName, 0o600)
+	if err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	if _, werr := f.WriteString(record); werr != nil {
+		_ = f.Close()
+		_ = confined.UnlinkChildNoFollow(dirFD, lockName)
+		return false, werr
+	}
+	if cerr := f.Close(); cerr != nil {
+		_ = confined.UnlinkChildNoFollow(dirFD, lockName)
+		return false, cerr
+	}
+	got, _, exists, rerr := readBoundedLockChildNoFollow(ctx, dirFD, lockName, isOnlineOnly)
+	if rerr != nil {
+		if isWindowsBusyErr(rerr) {
+			return false, nil
+		}
+		return false, rerr
+	}
+	if !exists {
+		return false, nil
+	}
+	return string(got) == record, nil
+}
+
+func reclaimConfinedLockIfAbandoned(
+	ctx context.Context,
+	dirFD *os.File,
+	lockName string,
+	isOnlineOnly func(context.Context, string) (bool, error),
+) error {
+	guardName := lockName + ".reclaim"
+	record, err := newLockRecord()
+	if err != nil {
+		return err
+	}
+	created, err := createConfinedLock(ctx, dirFD, guardName, record, isOnlineOnly)
+	if err != nil {
+		if isWindowsBusyErr(err) {
+			return nil
+		}
+		return err
+	}
+	if !created {
+		return removeConfinedLockIfAbandoned(ctx, dirFD, guardName, isOnlineOnly)
+	}
+	defer releaseConfinedLock(dirFD, guardName, record, isOnlineOnly)
+	return removeConfinedLockIfAbandoned(ctx, dirFD, lockName, isOnlineOnly)
+}
+
+func removeConfinedLockIfAbandoned(
+	ctx context.Context,
+	dirFD *os.File,
+	lockName string,
+	isOnlineOnly func(context.Context, string) (bool, error),
+) error {
+	raw, meta, exists, err := readBoundedLockChildNoFollow(ctx, dirFD, lockName, isOnlineOnly)
+	if err != nil {
+		if isWindowsBusyErr(err) {
+			return nil
+		}
+		return err
+	}
+	if !exists {
+		return nil
+	}
+	record := string(raw)
+	exited, known := lockOwnerExited(record)
+	if !known {
+		exited = time.Since(time.Unix(0, meta.MtimeNs)) > settingsLockUnwrittenTimeout
+	}
+	if exited {
+		_, _ = removeMatchingConfinedLock(ctx, dirFD, lockName, record, isOnlineOnly)
+	}
+	return nil
+}
+
+func removeMatchingConfinedLock(
+	ctx context.Context,
+	dirFD *os.File,
+	lockName, record string,
+	isOnlineOnly func(context.Context, string) (bool, error),
+) (bool, error) {
+	raw, _, exists, err := readBoundedLockChildNoFollow(ctx, dirFD, lockName, isOnlineOnly)
+	if err != nil {
+		if isWindowsBusyErr(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	if !exists {
+		return true, nil
+	}
+	if string(raw) == record {
+		if rerr := confined.UnlinkChildNoFollow(dirFD, lockName); rerr != nil {
+			if errors.Is(rerr, os.ErrNotExist) {
+				return true, nil
+			}
+			if isWindowsBusyErr(rerr) {
+				return false, nil
+			}
+			return false, rerr
+		}
+	}
+	return true, nil
+}
+
+func releaseConfinedLock(
+	dirFD *os.File,
+	lockName, record string,
+	isOnlineOnly func(context.Context, string) (bool, error),
+) {
+	defer func() {
+		heldLocksMu.Lock()
+		delete(heldLocks, record)
+		heldLocksMu.Unlock()
+	}()
+	releaseCtx := context.Background()
+	for attempt := 0; attempt < 100; attempt++ {
+		if removed, err := removeMatchingConfinedLock(releaseCtx, dirFD, lockName, record, isOnlineOnly); err == nil && removed {
 			return
 		}
 		time.Sleep(settingsLockPollInterval)

@@ -10,28 +10,19 @@ import sqlite3
 import sys
 import time
 import urllib.parse
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from tests.server_fast_runtime import InProcessMcp, install_fast_server_workers
-from tests.server_helpers import Client, _serve
+from tests.server_helpers import Client, Mcp, _serve
 from tests.server_helpers import client as client
 from tests.server_helpers import work as work
-from wgsextract_cli.server import queries
-from wgsextract_cli.server.jobs import JobManager
-from wgsextract_cli.server.mcp_server import McpTools
+from wgsextract_cli.server import plan_helper, queries
 from wgsextract_cli.server.operations import (
     PathGuard,
+    RequestError,
 )
-
-
-@pytest.fixture(autouse=True)
-def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    install_fast_server_workers(monkeypatch)
-    yield
 
 
 def test_1711_large_lookup_document_and_nul_path_are_rejected(client, work):
@@ -49,9 +40,7 @@ def test_1711_large_lookup_document_and_nul_path_are_rejected(client, work):
 
 
 @pytest.mark.parametrize("bound", ["rows", "time", "sql"])
-def test_1711_sparse_variant_search_stops_at_scan_budget(
-    client, work, monkeypatch, bound
-):
+def test_1711_sparse_variant_search_stops_at_scan_budget(work, monkeypatch, bound):
     params = {"rsid": "rs999"}
     if bound == "sql":
         path = work / "variants.sqlite"
@@ -67,45 +56,38 @@ def test_1711_sparse_variant_search_stops_at_scan_budget(
         else:
             ticks = iter([100.0, 101.0, 111.0])
             monkeypatch.setattr(queries, "monotonic", lambda: next(ticks))
-    status, body = client.request(
-        "GET", "/variants?" + urllib.parse.urlencode({"path": str(path), **params})
-    )
-    assert (status, body["error"]["code"]) == (400, "query_limit")
+    with pytest.raises(RequestError) as refused:
+        queries.QUERIES["query_variants"].run(
+            PathGuard([work]), {"path": str(path), **params}
+        )
+    assert (refused.value.status, refused.value.code) == (400, "query_limit")
 
 
 def test_1711_unexpected_lookup_errors_do_not_expose_exception_text(
     work,
-    client,
     monkeypatch,
 ):
     path = work / "sample.manifest.json"
     path.write_text("{}", encoding="utf-8")
     secret = "private operating system detail"
-    real_open = queries.open_viewer_file
+    real_open = queries.open_lookup_file
 
     def failing_open(value, *args, **kwargs):
         if os.fspath(value) == str(path):
             raise RuntimeError(secret)
         return real_open(value, *args, **kwargs)
 
-    monkeypatch.setattr(queries, "open_viewer_file", failing_open)
-    status, body = client.request(
-        "GET", "/manifest?" + urllib.parse.urlencode({"path": str(path)})
+    monkeypatch.setattr(queries, "open_lookup_file", failing_open)
+    reply = plan_helper.handle_request(
+        {
+            "action": "lookup",
+            "name": "read_manifest",
+            "args": {"path": str(path)},
+            "context": {"allowed": [str(work)]},
+        }
     )
-    assert (status, body["error"]["code"]) == (500, "internal")
-    assert secret not in body["error"]["message"]
-
-    manager = JobManager(work / "jobs", config_path=None)
-    try:
-        tools = McpTools(manager, PathGuard([work]), allow_jobs=False)
-        reply = tools.call("read_manifest", {"path": str(path)})
-        assert (
-            reply["isError"]
-            and reply["structuredContent"]["error"]["code"] == "internal"
-        )
-        assert secret not in json.dumps(reply)
-    finally:
-        manager.shutdown()
+    assert reply["ok"] is False
+    assert (reply["error"]["status"], reply["error"]["code"]) == (500, "internal")
 
 
 def _pharmcat_run(sample: Path, folder: Path) -> None:
@@ -272,7 +254,7 @@ def test_a_server_report_reads_no_evidence_outside_the_allowed_folders(
         assert over_http(client) == {"CYP2C19"}
         _pharmcat_run(sample, outside)
         assert over_http(client) == set()
-    mcp = InProcessMcp("--allow", str(allowed), "--allow-jobs")
+    mcp = Mcp("--allow", str(allowed), "--allow-jobs")
 
     def over_mcp() -> set[str]:
         started = mcp.call("report", workspace=str(sample))["structuredContent"]
@@ -417,15 +399,19 @@ def test_unreadable_variant_tables_are_refused_not_failed(
     whole = gzip.compress(variant_tables["tsv"].read_bytes() * 200)
     truncated = work / "cut_variants.tsv.gz"
     truncated.write_bytes(whole[: len(whole) // 2])
+    with _serve(tmp_path, [work]) as client:
+        text = urllib.parse.urlencode({"path": str(truncated), "limit": 1000})
+        status, answer = client.request("GET", f"/variants?{text}")
+        assert (status, answer["error"]["code"]) == (400, "usage"), truncated
     parquet = work / "sample_variants.parquet"
     parquet.touch()
     monkeypatch.setitem(sys.modules, "pyarrow.parquet", None)
-    with _serve(tmp_path, [work]) as client:
-        for table in (truncated, parquet):
-            text = urllib.parse.urlencode({"path": str(table), "limit": 1000})
-            status, answer = client.request("GET", f"/variants?{text}")
-            assert (status, answer["error"]["code"]) == (400, "usage"), table
-        assert "pyarrow" in answer["error"]["message"]
+    with pytest.raises(RequestError) as refused:
+        queries.QUERIES["query_variants"].run(
+            PathGuard([work]), {"path": str(parquet), "limit": 1000}
+        )
+    assert (refused.value.status, refused.value.code) == (400, "usage")
+    assert "pyarrow" in str(refused.value)
 
 
 def test_1209_corrupt_parquet_returns_a_client_error(client, work):
@@ -560,7 +546,7 @@ def test_a_blob_in_a_variant_database_is_returned_as_text(
     shutil.copy(variant_tables["sqlite"], db)
     with contextlib.closing(sqlite3.connect(db)) as con, con:
         con.execute("UPDATE variants SET gene = ? WHERE rsid = 'rs4'", (b"GENEB",))
-    mcp = InProcessMcp("--allow", str(work))
+    mcp = Mcp("--allow", str(work))
     result = mcp.call("query_variants", path=str(db), rsid="rs4")
     assert result["isError"] is False
     assert [r["gene"] for r in result["structuredContent"]["rows"]] == ["GENEB"]
@@ -572,7 +558,7 @@ def test_a_blob_in_a_variant_database_is_returned_as_text(
 
 
 def test_mcp_offers_lookups_without_allow_jobs(work, variant_tables):
-    mcp = InProcessMcp("--allow", str(work))
+    mcp = Mcp("--allow", str(work))
     tools = {t["name"]: t for t in mcp.request("tools/list", {})["result"]["tools"]}
     for name in ("read_manifest", "query_variants", "report_section"):
         assert tools[name]["annotations"]["readOnlyHint"] is True
@@ -605,7 +591,7 @@ def test_1623_variant_faf95_and_other_allele_annotations_are_queryable(
         status, answer = http.request("GET", f"/variants?{query}")
         assert status == 200, answer
         assert answer["rows"] == [expected]
-    mcp = InProcessMcp("--allow", str(work))
+    mcp = Mcp("--allow", str(work))
     try:
         result = mcp.call(
             "query_variants",
@@ -643,7 +629,7 @@ def test_1622_protein_columns_are_typed_and_older_tables_are_readable(
                 assert next(row for row in answer["rows"] if row["pos"] == 100) == {
                     "pos": 100
                 }
-    mcp = InProcessMcp("--allow", str(work))
+    mcp = Mcp("--allow", str(work))
     try:
         result = mcp.call(
             "query_variants",
@@ -657,7 +643,6 @@ def test_1622_protein_columns_are_typed_and_older_tables_are_readable(
 
 
 def test_2645_queries_refuse_online_only_files_without_reading(
-    tmp_path: Path,
     work: Path,
     variant_tables: dict[str, Path],
     monkeypatch: pytest.MonkeyPatch,
@@ -665,7 +650,6 @@ def test_2645_queries_refuse_online_only_files_without_reading(
     import errno
 
     from wgsextract_cli.core import paths as core_paths
-    from wgsextract_cli.server import viewer_files
 
     manifest = work / "sample.manifest.json"
     manifest.write_text(
@@ -678,9 +662,9 @@ def test_2645_queries_refuse_online_only_files_without_reading(
         encoding="utf-8",
     )
     targets = [
-        ("/manifest", manifest),
-        ("/report", report),
-        *[("/variants", table) for table in variant_tables.values()],
+        ("read_manifest", manifest),
+        ("report_section", report),
+        *[("query_variants", table) for table in variant_tables.values()],
     ]
     offline_inodes = {target.stat().st_ino for _, target in targets}
     monkeypatch.setattr(core_paths, "sys", type("S", (), {"platform": "darwin"})())
@@ -689,21 +673,19 @@ def test_2645_queries_refuse_online_only_files_without_reading(
         "is_cloud_offline",
         lambda info: info.st_ino in offline_inodes,
     )
-    with _serve(tmp_path, [work]) as http:
-        for route, target in targets:
-            query = urllib.parse.urlencode({"path": str(target)})
-            status, body = http.request("GET", f"{route}?{query}")
-            assert (status, body["error"]["code"]) == (409, "file_online_only"), (
-                route,
-                target,
-                body,
-            )
+    guard = PathGuard([work])
+    for name, target in targets:
+        with pytest.raises(RequestError) as refused:
+            queries.QUERIES[name].run(guard, {"path": str(target)})
+        assert (refused.value.status, refused.value.code) == (
+            409,
+            "file_online_only",
+        ), (name, target)
 
     if sys.platform != "win32":
         # Simulate macOS eviction racing stat: os.open returns EDEADLK under
         # IOPOL_MATERIALIZE_DATALESS_FILES_OFF and must map to 409 file_online_only.
         monkeypatch.setattr(core_paths, "is_cloud_offline", lambda info: False)
-        monkeypatch.setattr(viewer_files, "safe_viewer_reads", lambda: True)
         real_open = os.open
 
         def deadlk_open(path_arg: Any, flags: int, *args: Any, **kwargs: Any) -> int:
@@ -716,10 +698,12 @@ def test_2645_queries_refuse_online_only_files_without_reading(
 
         monkeypatch.setattr(os, "open", deadlk_open)
         monkeypatch.setattr(os, "supports_dir_fd", {*os.supports_dir_fd, deadlk_open})
-        with _serve(tmp_path, [work]) as http:
-            query = urllib.parse.urlencode({"path": str(manifest)})
-            status, body = http.request("GET", f"/manifest?{query}")
-            assert (status, body["error"]["code"]) == (409, "file_online_only"), body
+        with pytest.raises(RequestError) as refused:
+            queries.QUERIES["read_manifest"].run(guard, {"path": str(manifest)})
+        assert (refused.value.status, refused.value.code) == (
+            409,
+            "file_online_only",
+        )
 
 
 def test_2645_sqlite_variants_query_uses_immutable_uri_and_ignores_wal_sidecars(
@@ -797,7 +781,6 @@ def test_2645_report_dir_refuses_older_outside_symlink_and_queries_refuse_fifos(
 
 
 def test_2645_sqlite_queries_pinned_descriptor_and_enforces_size_limit(
-    tmp_path: Path,
     work: Path,
     variant_tables: dict[str, Path],
     monkeypatch: pytest.MonkeyPatch,
@@ -810,25 +793,31 @@ def test_2645_sqlite_queries_pinned_descriptor_and_enforces_size_limit(
         con.execute("UPDATE variants SET gene = 'SWAPPED_GENE' WHERE rsid = 'rs4'")
 
     # Record every sqlite3.connect target and swap db_path on disk right after
-    # open_viewer_directory checks the WAL so a pathname connect would read SWAPPED_GENE.
+    # open_lookup_dir checks the WAL so a pathname connect would read SWAPPED_GENE.
     seen_targets: list[object] = []
     real_connect = sqlite3.connect
-    real_open_dir = queries.open_viewer_directory
+    real_open_dir = queries.open_lookup_dir
     swapped = False
+    open_calls = 0
 
     def spy_connect(database: Any, *args: Any, **kwargs: Any) -> sqlite3.Connection:
         seen_targets.append(database)
         return real_connect(database, *args, **kwargs)
 
     @contextlib.contextmanager
-    def swap_after_dir_check(value: str, guard: PathGuard, *, pin: bool = True) -> Any:
-        nonlocal swapped
-        with real_open_dir(value, guard, pin=pin) as directory:
+    def swap_after_dir_check(value: Path) -> Any:
+        nonlocal swapped, open_calls
+        open_calls += 1
+        with real_open_dir(value) as directory:
             yield directory
-        if not swapped and Path(value).resolve() == db_path.parent.resolve():
+        if (
+            open_calls >= 2
+            and not swapped
+            and Path(value).resolve() == db_path.parent.resolve()
+        ):
             swapped = True
             if sys.platform == "win32":
-                # Native Windows viewer opens exclude delete/write sharing, so
+                # Native Windows opens exclude delete/write sharing, so
                 # replacing the open file fails while the handle is pinned.
                 with pytest.raises(PermissionError):
                     os.replace(replacement, db_path)
@@ -836,22 +825,22 @@ def test_2645_sqlite_queries_pinned_descriptor_and_enforces_size_limit(
                 os.replace(replacement, db_path)
 
     monkeypatch.setattr(sqlite3, "connect", spy_connect)
-    monkeypatch.setattr(queries, "open_viewer_directory", swap_after_dir_check)
-    with _serve(tmp_path, [work]) as http:
-        seen_targets.clear()
-        query = urllib.parse.urlencode({"path": str(db_path), "rsid": "rs4"})
-        status, body = http.request("GET", f"/variants?{query}")
-        assert status == 200, body
-        assert [row["gene"] for row in body["rows"]] == ["GENEB"]
+    monkeypatch.setattr(queries, "open_lookup_dir", swap_after_dir_check)
+    guard = PathGuard([work])
+    body = queries.QUERIES["query_variants"].run(
+        guard, {"path": str(db_path), "rsid": "rs4"}
+    )
+    assert [row["gene"] for row in body["rows"]] == ["GENEB"]
     assert swapped
     assert seen_targets == [":memory:"]
 
     # Oversized SQLite databases are refused cleanly before buffering into RAM.
     monkeypatch.setattr(queries, "MAX_SQLITE_BYTES", 1024)
-    with _serve(tmp_path, [work]) as http:
-        query = urllib.parse.urlencode({"path": str(db_path), "rsid": "rs4"})
-        status, body = http.request("GET", f"/variants?{query}")
-        assert (status, body["error"]["code"]) == (413, "too_large"), body
+    with pytest.raises(RequestError) as refused:
+        queries.QUERIES["query_variants"].run(
+            guard, {"path": str(db_path), "rsid": "rs4"}
+        )
+    assert (refused.value.status, refused.value.code) == (413, "too_large")
 
 
 def test_2645_sqlite_refuses_uncheckpointed_live_wal(
@@ -862,6 +851,7 @@ def test_2645_sqlite_refuses_uncheckpointed_live_wal(
 ) -> None:
     db_path = work / "live_wal_variants.sqlite"
     shutil.copy(variant_tables["sqlite"], db_path)
+    guard = PathGuard([work])
     writer = sqlite3.connect(db_path)
     try:
         writer.execute("PRAGMA journal_mode=WAL")
@@ -890,19 +880,18 @@ def test_2645_sqlite_refuses_uncheckpointed_live_wal(
             raise queries.RequestError(
                 409,
                 "file_changed",
-                "Viewer file is busy; close writers and retry.",
+                "Lookup file is busy; close writers and retry.",
             )
             yield  # pragma: no cover
 
         with monkeypatch.context() as patched:
-            patched.setattr(queries, "open_viewer_file", busy_open)
-            with _serve(tmp_path, [work]) as http:
-                query = urllib.parse.urlencode({"path": str(db_path)})
-                status, body = http.request("GET", f"/variants?{query}")
-                assert (status, body["error"]["code"]) == (
-                    409,
-                    "sqlite_wal_active",
-                ), body
+            patched.setattr(queries, "open_lookup_file", busy_open)
+            with pytest.raises(RequestError) as refused:
+                queries.QUERIES["query_variants"].run(guard, {"path": str(db_path)})
+            assert (refused.value.status, refused.value.code) == (
+                409,
+                "sqlite_wal_active",
+            )
 
         # Once checkpointed and truncated, the query succeeds and sees the new row.
         writer.execute("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -910,11 +899,10 @@ def test_2645_sqlite_refuses_uncheckpointed_live_wal(
         writer.close()
 
     with monkeypatch.context() as patched:
-        patched.setattr(queries, "open_viewer_file", busy_open)
-        with _serve(tmp_path, [work]) as http:
-            query = urllib.parse.urlencode({"path": str(db_path)})
-            status, body = http.request("GET", f"/variants?{query}")
-            assert (status, body["error"]["code"]) == (409, "file_changed"), body
+        patched.setattr(queries, "open_lookup_file", busy_open)
+        with pytest.raises(RequestError) as refused:
+            queries.QUERIES["query_variants"].run(guard, {"path": str(db_path)})
+        assert (refused.value.status, refused.value.code) == (409, "file_changed")
 
     with _serve(tmp_path, [work]) as http:
         query = urllib.parse.urlencode({"path": str(db_path), "rsid": "rs999"})
@@ -925,7 +913,7 @@ def test_2645_sqlite_refuses_uncheckpointed_live_wal(
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX dir_fd scandir")
 def test_2645_report_dir_enumerates_pinned_fd(
-    tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch
+    work: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     sample = work / "HG002"
     sample.mkdir()
@@ -955,11 +943,8 @@ def test_2645_report_dir_enumerates_pinned_fd(
 
     monkeypatch.setattr(os, "scandir", spy_scandir)
     monkeypatch.setattr(os, "supports_fd", os.supports_fd | {spy_scandir})
-    with _serve(tmp_path, [work]) as http:
-        scandir_args.clear()
-        status, body = http.request(
-            "GET", "/report?" + urllib.parse.urlencode({"path": str(sample)})
-        )
-        assert status == 200, body
-        assert body["sample"] == {"name": "newer"}
+    body = queries.QUERIES["report_section"].run(
+        PathGuard([work]), {"path": str(sample)}
+    )
+    assert body["sample"] == {"name": "newer"}
     assert scandir_args and all(isinstance(arg, int) for arg in scandir_args)

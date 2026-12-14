@@ -1,5 +1,7 @@
 package confined
 
+import "strings"
+
 const (
 	winAttrDirectory    uint32 = 0x10
 	winAttrReparsePoint uint32 = 0x400
@@ -7,6 +9,16 @@ const (
 	winAttrRecallOnOpen uint32 = 0x40000
 	winAttrRecallOnData uint32 = 0x400000
 	winCloudOfflineMask uint32 = winAttrOffline | winAttrRecallOnOpen | winAttrRecallOnData
+
+	// NT access rights for confined Windows directory handles.
+	// FILE_READ_ATTRIBUTES is required by GetFileInformationByHandle /
+	// GetFileInformationByHandleEx(FileBasicInfo); without it, FileHandleMeta
+	// fails with ERROR_ACCESS_DENIED on every opened directory.
+	winNtSynchronize        uint32 = 0x00100000
+	winNtFileListDirectory  uint32 = 0x00000001
+	winNtFileTraverse       uint32 = 0x00000020
+	winNtFileReadAttributes uint32 = 0x00000080
+	winNtDirReadAccess      uint32 = winNtSynchronize | winNtFileListDirectory | winNtFileTraverse | winNtFileReadAttributes
 
 	// Win32 reparse tag constants (<winnt.h>).
 	winReparseTagNameSurrogateBit uint32 = 0x20000000
@@ -54,4 +66,40 @@ func classifyWindowsFileMeta(isDisk bool, attrs, reparseTag uint32) (isRegular, 
 	isRegular = isDisk && !rawDir && !disallowedReparse
 	isOnlineOnly = isRegular && (attrs&winCloudOfflineMask) != 0
 	return isRegular, isDir, isSymlink, isOnlineOnly
+}
+
+func isASCIIAlpha(b byte) bool {
+	return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
+}
+
+// parseWindowsLocalDirPath validates and splits an absolute local Windows drive
+// directory path (e.g. `D:\a\lib`, `d:/a/lib`, `\\?\D:\a\lib`, or `D:\`) into
+// its drive anchor (`D:\`) and relative path segments without accepting UNC,
+// device, relative, dot/dotdot, NUL, or alternate-data-stream paths.
+func parseWindowsLocalDirPath(raw string) (anchor string, segments []string, err error) {
+	if raw == "" || strings.ContainsRune(raw, 0) {
+		return "", nil, ErrOutsideRoot
+	}
+	trimmed := raw
+	if strings.HasPrefix(trimmed, `\\?\`) {
+		trimmed = trimmed[4:]
+	}
+	if len(trimmed) < 3 || !isASCIIAlpha(trimmed[0]) || trimmed[1] != ':' || (trimmed[2] != '\\' && trimmed[2] != '/') {
+		return "", nil, ErrOutsideRoot
+	}
+	anchor = trimmed[:2] + `\`
+	rest := strings.ReplaceAll(trimmed[3:], "/", `\`)
+	rest = strings.Trim(rest, `\`)
+	if rest == "" {
+		return anchor, nil, nil
+	}
+	parts := strings.Split(rest, `\`)
+	segments = make([]string, 0, len(parts))
+	for _, seg := range parts {
+		if seg == "" || seg == "." || seg == ".." || strings.ContainsRune(seg, ':') {
+			return "", nil, ErrOutsideRoot
+		}
+		segments = append(segments, seg)
+	}
+	return anchor, segments, nil
 }

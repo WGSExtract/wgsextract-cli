@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { Database, Folder } from "@lucide/svelte";
+  import StateSpinner from "../components/StateSpinner.svelte";
   import WgseIcon from "../icons/WgseIcon.svelte";
   import type { Inventory } from "./api.ts";
   import type { ReferenceSection } from "./routes.ts";
@@ -56,7 +57,17 @@
     <p>{intro}</p>
   </div>
   {#if actions && !demo}
-    <div class="ref-actions">{@render actions()}</div>
+    <div class="refresh-slot">
+      <div class="ref-actions">{@render actions()}</div>
+      {#if section !== "examples"}
+        <div class="refresh-status" role="status" aria-live="polite">
+          {#if loading && inventory}
+            <StateSpinner />
+            <span>{t.loading}</span>
+          {/if}
+        </div>
+      {/if}
+    </div>
   {/if}
 </div>
 

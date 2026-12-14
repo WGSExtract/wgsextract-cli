@@ -129,7 +129,9 @@ func TestReplacedAllowedRootSymlinkRefused(t *testing.T) {
 	receipt := outDoc.Files[0].Receipt
 
 	// Replace allowedRoot itself with a symlink to outsideDir!
-	if err := os.RemoveAll(allowedRoot); err != nil {
+	// Move the original directory aside (instead of unlinking it) so its inode stays
+	// allocated and step 4's freshly created replacement directory cannot reuse it on ext4/tmpfs.
+	if err := os.Rename(allowedRoot, filepath.Join(base, "allowed-old")); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(outsideDir, allowedRoot); err != nil {
@@ -467,13 +469,12 @@ func TestAllowedRootsRemovalRestartContract(t *testing.T) {
 					return nil, "", false, rerr
 				}
 				nextRoots := extractAllowedRoots(doc)
-				allowRem := extractEditableSettings(doc)["allow_removals"] == true
 				n := restartSeq.Add(1)
 				tok := "tok-restarted-" + string(rune('0'+n))
 				up := makeUpstream(tok, nextRoots)
 				spawned = append(spawned, up)
 				u, _ := url.Parse(up.URL)
-				return u, tok, allowRem, nil
+				return u, tok, true, nil
 			},
 		},
 	})

@@ -1001,9 +1001,9 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
     },
     "serve": {
         "serve": tested(
-            "2026-11-25",
-            "test_server_jobs.py",
-            "Local HTTP server and worker jobs checked on fixture inputs.",
+            "2026-12-12",
+            "test_serve_go_engine.py",
+            "Native Go wgsextractd HTTP/MCP server and Python worker jobs checked on fixture inputs.",
         ),
     },
 }

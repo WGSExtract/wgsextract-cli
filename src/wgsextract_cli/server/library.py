@@ -52,6 +52,7 @@ from wgsextract_cli.core.quick_sex import SexEvidence
 from wgsextract_cli.core.sample_state import WorkspaceState
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
 from wgsextract_cli.core.sample_workspace_format import WORKSPACE_FILE, read_workspace
+from wgsextract_cli.policy import load_default_policy
 
 from .disk_reservations import DiskAmount, VolumeKey, VolumeLookup
 from .library_people import (
@@ -63,11 +64,12 @@ from .library_people import (
 from .operations import PathGuard
 from .transport import LibraryDisk, LibraryDisks, LibraryFile, LibraryPerson
 
+_LIBRARY_LIMITS = load_default_policy().limits.library
 FileKind = Literal["BAM", "CRAM", "VCF", "gVCF", "FASTQ", "RAW", "dFASTA", "unknown"]
-MAX_DEPTH = 8
-MAX_ENTRIES = 20_000
-MAX_FILES = 2_000
-MAX_WORKSPACE_BYTES = 1 << 20
+MAX_DEPTH = _LIBRARY_LIMITS.max_depth
+MAX_ENTRIES = _LIBRARY_LIMITS.max_entries
+MAX_FILES = _LIBRARY_LIMITS.max_files
+MAX_WORKSPACE_BYTES = _LIBRARY_LIMITS.max_workspace_bytes
 _RACY_MTIME_NS = 50_000_000 if os.name == "nt" else 10_000_000
 _MAX_WATCHED_NON_GENOME = 256
 _SNIFFED_SUFFIXES = (".txt", ".csv", ".tsv", ".txt.gz", ".csv.gz", ".tsv.gz", ".zip")

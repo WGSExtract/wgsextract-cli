@@ -314,7 +314,7 @@ def test_2128_gtex_estimate_only_sizes_a_missing_track(tmp_path, gtex_bundle):
         "op": "ref/gtex",
         "params": {"ref": str(tmp_path), "download": True},
     }
-    with _serve(tmp_path, [tmp_path]) as client:
+    with _serve(tmp_path, [tmp_path], in_process=True) as client:
         status, missing = client.request("POST", "/estimate", request)
         assert status == 200 and missing["download_bytes"] == size
         assert not source.requests

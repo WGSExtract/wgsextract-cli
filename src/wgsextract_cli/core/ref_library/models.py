@@ -47,6 +47,30 @@ class ReferenceModel:
         return f"{self.name}{tag}{naming}, {self.mito}, {self.contigs} SNs"
 
 
+def declared_contig_names(header: str) -> tuple[str, ...]:
+    """All contig names declared in BAM/CRAM @SQ lines, else in VCF ##contig
+    lines (preserving contigs that omit ``length=``)."""
+    names: dict[str, None] = {}
+    for line in header.splitlines():
+        if not line.startswith("@SQ"):
+            continue
+        for part in line.split("\t")[1:]:
+            if part.startswith("SN:"):
+                name = part[3:]
+                if name:
+                    names[name] = None
+                break
+    if names:
+        return tuple(names)
+    for line in header.splitlines():
+        if line.startswith(_VCF_CONTIG_PREFIX) and line.endswith(">"):
+            metadata = attributes(line[len(_VCF_CONTIG_PREFIX) : -1])
+            contig_name = metadata.get("ID")
+            if contig_name:
+                names[contig_name] = None
+    return tuple(names)
+
+
 def sequence_lengths(header: str) -> dict[str, int]:
     """Contig lengths from BAM/CRAM @SQ lines, else from VCF ##contig lines."""
     lengths: dict[str, int] = {}

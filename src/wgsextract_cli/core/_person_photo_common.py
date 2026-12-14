@@ -12,13 +12,14 @@ from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, TypedDict
+from typing import Literal, TypedDict, cast
 
 from wgsextract_cli.core.paths import (
     is_cloud_offline,
     is_reparse_link,
     stat_identity_time_ns,
 )
+from wgsextract_cli.policy import load_default_policy
 
 AvatarMediaType = Literal[
     "image/jpeg",
@@ -39,8 +40,9 @@ class PersonPhotoWire(TypedDict):
     removable: bool
 
 
-MAX_PHOTO_BYTES = 20 << 20
-SNIFF_BYTES = 512
+_PHOTO_LIMITS = load_default_policy().limits.person_photo
+MAX_PHOTO_BYTES = _PHOTO_LIMITS.max_bytes
+SNIFF_BYTES = _PHOTO_LIMITS.sniff_bytes
 UPLOAD_STEM = "person_photo"
 GENERIC_STEMS: tuple[str, ...] = (
     "avatar",
@@ -50,25 +52,24 @@ GENERIC_STEMS: tuple[str, ...] = (
     "picture",
 )
 
+_ALLOWED_MEDIA_TYPES = frozenset(_PHOTO_LIMITS.allowed_media_types)
+
+
+def _media_type_for_extension(extension: str) -> str:
+    return "image/jpeg" if extension in (".jpg", ".jpeg") else f"image/{extension[1:]}"
+
+
 ALLOWED_EXTENSIONS: dict[str, AvatarMediaType] = {
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".png": "image/png",
-    ".webp": "image/webp",
-    ".gif": "image/gif",
-    ".avif": "image/avif",
-    ".heic": "image/heic",
-    ".heif": "image/heif",
+    ext: cast(AvatarMediaType, _media_type_for_extension(ext))
+    for ext in _PHOTO_LIMITS.allowed_extensions
+    if _media_type_for_extension(ext) in _ALLOWED_MEDIA_TYPES
 }
 
 MEDIA_TYPE_EXTENSION: dict[AvatarMediaType, str] = {
-    "image/jpeg": ".jpg",
-    "image/png": ".png",
-    "image/webp": ".webp",
-    "image/gif": ".gif",
-    "image/avif": ".avif",
-    "image/heic": ".heic",
-    "image/heif": ".heif",
+    cast(AvatarMediaType, media): ".jpg"
+    if media == "image/jpeg"
+    else f".{media.split('/', 1)[1]}"
+    for media in _PHOTO_LIMITS.allowed_media_types
 }
 
 _NAME_SEPARATORS = re.compile(r"[\s_-]+")

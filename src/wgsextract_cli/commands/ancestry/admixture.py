@@ -94,6 +94,7 @@ from wgsextract_cli.core.vcf_samples import (
     sample_file_args,
     vcf_sample_index,
 )
+from wgsextract_cli.policy import default_clinical_disclaimer
 
 from ..health.common import open_alignment
 from . import _dfasta, _painting
@@ -897,8 +898,8 @@ def _report(views: list[View], genotypes: Genotypes, n: int) -> None:
     )
     human_output(
         f"Ancestry proportions from {n:,} of {genotypes.sites_available:,} sites "
-        f"({genotypes.build}{depth}). These are shares of reference populations "
-        "(HGDP and 1000 Genomes), not an ethnicity."
+        f"({genotypes.build}{depth}). "
+        f"{default_clinical_disclaimer('admixture_populations')}"
     )
     for view, projection, components in views:
         human_output("\nRegions:" if view == REGIONS_VIEW else f"\nK={view}:")

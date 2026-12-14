@@ -667,7 +667,12 @@ test(
       const target = request.url();
       try {
         const { hostname } = new URL(target);
-        if (hostname === "www.yfull.com" || hostname === "yfull.com" || hostname === "hras.yseq.net") {
+        if (
+          hostname === "www.yfull.com" ||
+          hostname === "yfull.com" ||
+          hostname === "hras.yseq.net" ||
+          hostname === "discover.familytreedna.com"
+        ) {
           unexpectedExternal.push(target);
         }
       } catch {
@@ -782,26 +787,34 @@ test(
     const mtGroup = page.getByRole("group", { name: "External links for H1a+152" });
     const yYfull = yGroup.getByRole("button", { name: "Open on YFull" });
     const yHras = yGroup.getByRole("button", { name: "Where it’s found (HRAS)" });
+    const yFtdna = yGroup.getByRole("button", { name: "Open on FTDNA" });
     const mtYfull = mtGroup.getByRole("button", { name: "Open on YFull" });
     const mtHras = mtGroup.getByRole("button", { name: "Where it’s found (HRAS)" });
+    const mtFtdna = mtGroup.getByRole("button", { name: "Open on FTDNA" });
     await yYfull.waitFor();
     await mtHras.waitFor();
     await assertDisclosure(yYfull, "Opens www.yfull.com (YTree) with haplogroup M-leaf");
     await assertDisclosure(yHras, "Opens hras.yseq.net with haplogroup M-leaf");
+    await assertDisclosure(yFtdna, "Opens discover.familytreedna.com (Y-DNA) with haplogroup M-leaf");
     await assertDisclosure(mtYfull, "Opens www.yfull.com (MTree) with haplogroup H1a+152");
     await assertDisclosure(mtHras, "Opens hras.yseq.net with haplogroup H1a+152");
+    await assertDisclosure(mtFtdna, "Opens discover.familytreedna.com (mtDNA) with haplogroup H1a+152");
     assert.deepEqual(opened, []);
     assert.deepEqual(unexpectedExternal, []);
 
     await yYfull.click();
     await yHras.click();
+    await yFtdna.click();
     await mtYfull.click();
     await mtHras.click();
+    await mtFtdna.click();
     assert.deepEqual(opened, [
       "https://www.yfull.com/tree/M-leaf/",
       "https://hras.yseq.net/?dna_type=y&hg=M-leaf",
+      "https://discover.familytreedna.com/y-dna/M-leaf/tree",
       "https://www.yfull.com/mtree/H1a%2B152/",
       "https://hras.yseq.net/?dna_type=mt&hg=H1a%2B152",
+      "https://discover.familytreedna.com/mtdna/H1a%2B152/tree",
     ]);
 
     // Unknown/missing haplogroups render no external links.
@@ -809,6 +822,7 @@ test(
     await page.getByRole("heading", { name: /Paternal line/ }).waitFor();
     assert.equal(await page.getByRole("button", { name: "Open on YFull" }).count(), 0);
     assert.equal(await page.getByRole("button", { name: "Where it’s found (HRAS)" }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Open on FTDNA" }).count(), 0);
 
     // Job result page for Y without a valid marker falls back to metrics.haplogroup.
     opened.length = 0;

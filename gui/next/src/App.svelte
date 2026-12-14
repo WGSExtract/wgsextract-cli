@@ -365,7 +365,10 @@
       () => {},
       (status) => {
         remove();
-        if (status === "succeeded") refreshAfterConversion(id);
+        if (status === "succeeded") {
+          refreshAfterConversion(id);
+          void jobs.refresh();
+        }
       },
       remove
     );
@@ -412,9 +415,12 @@
     try {
       desktopSettings = await desktop<DesktopSettings>("next/settings", {}, scope.signal);
       setSetupLabels(desktopSettings.setupLabels);
-      healthTasks.connect(desktopSettings.healthTasksAcknowledged, () => {
-        if (!remote) persistState({ healthTasksAcknowledged: true });
-      });
+      healthTasks.connect(
+        desktopSettings.healthTasksConsentVersion ?? desktopSettings.healthTasksAcknowledged,
+        (version) => {
+          if (!remote) persistState({ healthTasksAcknowledged: true, healthTasksConsentVersion: version });
+        }
+      );
       jobs.restoreDismissals(desktopSettings.dismissedJobIDs, desktopSettings.bundleGeneration);
       if (initial && !themeChosen && desktopSettings.colorTheme) theme = desktopSettings.colorTheme;
       if (initial && !linkNamesChosen && typeof desktopSettings.useNamesInLinks === "boolean") {
@@ -544,8 +550,14 @@
       fragment = next;
       if (!learnLocation(next))
         void tick().then(() => {
-          main.focus({ preventScroll: true });
-          main.scrollTop = parseRoute(next).isLibrary ? libraryScroll : 0;
+          const requestedTarget =
+            document.activeElement instanceof HTMLElement &&
+            main.contains(document.activeElement) &&
+            document.activeElement.hasAttribute("data-requested");
+          if (!requestedTarget) {
+            main.focus({ preventScroll: true });
+            main.scrollTop = parseRoute(next).isLibrary ? libraryScroll : 0;
+          }
           if (returning) window.dispatchEvent(new Event(toolSettingsRoutes.dependencyRecheck));
         });
     });
@@ -657,7 +669,7 @@
       </div>
     {/if}
     {#if dependency?.from}
-      <div class="page" data-width="standard">{@render programToolsPage()}</div>
+      <div class="page" data-width="inventory">{@render programToolsPage()}</div>
     {/if}
     <div class="page" data-width={resolved.pageWidth} hidden={!!viewerEntry || !!dependency?.from}>
       {#if updates.failed}<p role="alert">{text.updateFailed}</p>{/if}
@@ -825,6 +837,7 @@
               {review}
               libraryEdit={canEdit ? { version, open: openEditor, changed: edited } : undefined}
               refreshLibrary={canEdit ? () => void load(false) : undefined}
+              onSubmitted={watchLibraryJob}
               {installed}
               {historyRevision}
               {quickFix}

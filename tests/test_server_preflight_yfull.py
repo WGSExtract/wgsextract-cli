@@ -125,7 +125,7 @@ def test_2188_yfull_t2t_ont_blocks_when_minimap2_missing(
 
     hidden = _tool_hider(monkeypatch)
     hidden.add("minimap2")
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         params: dict[str, object] = {
             "region": "ymt",
             "input": alignment,
@@ -200,7 +200,7 @@ def test_2188_yfull_t2t_mapper_selection_across_read_types(
     )
 
     hidden = _tool_hider(monkeypatch)
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         for bam, required_mapper, other_mapper in (
             (short_bam, "bwa", "minimap2"),
             (ont_qname_bam, "minimap2", "bwa"),
@@ -264,7 +264,7 @@ def test_2188_yfull_non_realign_paths_do_not_require_t2t_or_mappers(
         )
     ) == ["samtools"]
 
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         for bam, use_t2t in ((t2t_bam, True), (hg38_bam, False)):
             status, report = client.request(
                 "POST",
@@ -344,7 +344,7 @@ def test_2188_yfull_preflight_blocks_index_sort_contigs_and_read_mismatches(
         tmp_path / "no_y_t2t.bam",
     )
 
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         for params, expected_code in (
             ({"input": str(unindexed), "t2t": True}, "index_missing"),
             ({"input": str(unindexed), "t2t": False}, "index_missing"),
@@ -462,7 +462,7 @@ def test_2188_yfull_preflight_ref_mismatches_for_bam_and_cram(
     ki_cram = _cram_from_bam(ki_bam, src_fa, tmp_path / "ki.cram")
     Path(f"{src_fa}.fai").unlink()
 
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         status, bam_clash = client.request(
             "POST",
             "/estimate",
@@ -547,7 +547,7 @@ def test_2188_yfull_t2t_female_sample_ready_in_preflight_and_extracts_mtdna(
     female_bam = sam_to_bam(lines, tmp_path / "female.bam")
     run_wgsextract("sample", "set", "--input", female_bam, "--sex", "Female")
 
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         status, report = client.request(
             "POST",
             "/estimate?check_dependencies=1",

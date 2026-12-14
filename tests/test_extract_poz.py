@@ -141,11 +141,20 @@ def test_t2t_poz_keeps_independently_lifted_sites_not_t2t_only_sequence(tmp_path
 
 
 def test_poz_resources_work_when_package_is_zip_imported(tmp_path):
-    source = Path(__file__).resolve().parents[1] / "src" / "wgsextract_cli"
+    repo_root = Path(__file__).resolve().parents[1]
+    source = repo_root / "src" / "wgsextract_cli"
+    policy_dir = repo_root / "policy"
     archive = tmp_path / "package.zip"
     with zipfile.ZipFile(archive, "w") as bundle:
         for path in [*source.rglob("*.py"), *source.glob("assets/reference/poz/*")]:
             bundle.write(path, path.relative_to(source.parent).as_posix())
+        for path in policy_dir.rglob("*.json"):
+            bundle.write(
+                path,
+                (
+                    Path("wgsextract_cli/assets/policy") / path.relative_to(policy_dir)
+                ).as_posix(),
+            )
     code = (
         "import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]);"
         "from wgsextract_cli.commands import _extract_poz as p;"

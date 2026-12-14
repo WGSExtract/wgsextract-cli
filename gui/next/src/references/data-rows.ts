@@ -158,34 +158,39 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
   const sizes = status.resourceSizes ?? {};
   const rows: DataRow[] = [];
 
-  if (status.bootstrap?.availableVersion) {
-    const { installedVersion, availableVersion, updateAvailable, downloadBytes } = status.bootstrap;
+  if (status.bootstrap?.availableVersion || status.bootstrap?.installed) {
+    const { installed, installedVersion, availableVersion, updateAvailable, downloadBytes } = status.bootstrap;
+    const isInstalled = Boolean(installed || installedVersion);
     const meta = datasetMetadata("bootstrap");
     const bootstrapJob = activeDataJob(jobs, "ref/bootstrap");
     const version =
-      installedVersion && installedVersion !== availableVersion
+      installedVersion && availableVersion && installedVersion !== availableVersion
         ? r.versionPair(`v${installedVersion}`, `v${availableVersion}`)
         : installedVersion
           ? `v${installedVersion}`
-          : `v${availableVersion}`;
+          : availableVersion
+            ? `v${availableVersion}`
+            : meta.version;
     rows.push({
       kind: "bootstrap",
       id: "bootstrap",
       name: r.bootstrap,
       build: t.allBuilds,
       detail:
-        updateAvailable && installedVersion
+        updateAvailable && installedVersion && availableVersion
           ? r.bootstrapUpdate(installedVersion, availableVersion)
           : installedVersion
             ? r.bootstrapVersion(installedVersion)
-            : r.missing,
+            : isInstalled
+              ? r.installed
+              : r.missing,
       required: true,
       viewer: false,
       state: bootstrapJob
         ? "downloading"
         : updateAvailable && installedVersion
           ? "update"
-          : installedVersion
+          : isInstalled
             ? "installed"
             : "missing",
       activeJob: bootstrapJob,

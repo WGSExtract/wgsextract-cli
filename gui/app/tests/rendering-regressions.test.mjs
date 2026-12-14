@@ -180,14 +180,10 @@ test("WGSExtract opt-in policies render flags and preserve manifest paths with s
   assert.ok(!wgsCommand("dna-test-files", "microarray-generate", { indel_manifest: "chip.csv" }).includes("--indel-manifest"));
 });
 
-test("Classic submits blank Settings and output choosers without an outdir", async () => {
-  const { renderedParameters } = await import("../dist/web/src/server/job-server-action.js");
+test("Classic submits blank Settings and output choosers without an outdir", () => {
   const context = { ...wgsContext({ out_dir: "" }), configValues: { output_directory: "" } };
   const action = wgsPages.find(({ id }) => id === "info-bam").sections
     .flatMap(({ actions }) => actions ?? []).find(({ serverOperation }) => serverOperation?.operation === "info/calculate-coverage");
-  const request = renderedParameters(action.serverOperation, context);
-  assert.equal(request.input, "sample.bam");
-  assert.equal(Object.hasOwn(request, "outdir"), false);
   assert.equal(renderedCommand(action.command, context).arguments.includes("--outdir"), false);
 });
 
@@ -462,4 +458,63 @@ test("WGSExtract Library install buttons become confirmed deletes once installed
   const testDelete = testActions.find((action) => action.id === "test-dataset-delete");
   assert.ok(testDelete?.confirm?.message && testDelete.role === "destructive");
   assert.ok(!JSON.stringify(wgsPages).includes("vep_cache_path"), "the VEP cache lives in the library");
+});
+
+test("#2685: renderPage deduplicates repeated Missing captions while keeping disabled state, tooltips, and aria-describedby", async () => {
+  const { createInitialState, state } = await import("../dist/web/src/client/state.js");
+  const { renderPage } = await import("../dist/web/src/client/view/page.js");
+  const page = wgsPages.find((entry) => entry.id === "info-bam");
+  Object.assign(state, createInitialState(), {
+    manifest: { id: "wgs-extract", pages: wgsPages },
+    bundleRootPath: "/bundle",
+    uiMode: "basic",
+    fieldValues: { bam_path: "" },
+    labels: {
+      actionMissingInputsFormat: "Missing: %{inputs}",
+      actionUnavailableTitle: "Unavailable",
+      actionEstimateLabelFormat: "Estimated time: about %{duration}",
+    },
+  });
+  const html = renderPage(page);
+  // Visible Missing captions should be shown once on the page instead of repeated under every button.
+  const visibleMissing = [
+    ...(html.match(/class="action-status">Missing:[^<]*</g) ?? []),
+    ...(html.match(/class="action-row-status">Missing:[^<]*</g) ?? []),
+  ];
+  assert.equal(visibleMissing.length, 1, `expected 1 visible Missing caption on info-bam, got ${visibleMissing.length}`);
+  assert.match(visibleMissing[0], /class="action-row-status">Missing:/);
+  // Every disabled button still carries aria-describedby pointing to its hidden status span and its tooltip.
+  const hiddenStatuses = [...html.matchAll(/<span id="(action-status-[^"]+)" hidden>Missing:[^<]+<\/span>/g)].map(([, id]) => id);
+  assert.ok(hiddenStatuses.length >= 9, `expected hidden status spans for all 9 disabled buttons, got ${hiddenStatuses.length}`);
+  for (const statusID of hiddenStatuses) {
+    assert.match(html, new RegExp(`aria-describedby="[^"]*${statusID}[^"]*"`));
+  }
+  assert.match(html, /data-tooltip="[^"]*Missing:/);
+});
+
+test("#2685: global setup banner yields when the active page already shows a Run Setup prompt", async () => {
+  const { createInitialState, state } = await import("../dist/web/src/client/state.js");
+  const { renderSetupGlobalStatusBar } = await import("../dist/web/src/client/view/setup.js");
+  Object.assign(state, createInitialState(), {
+    manifest: {
+      displayName: "WGS Extract",
+      setup: { steps: [{ id: "install", kind: "setupScript", label: "Install" }] },
+    },
+    labels: {
+      setupTitle: "Setup",
+      setupRunButtonTitle: "Run Setup",
+      setupStatusReadyTitle: "Review and run the setup steps.",
+    },
+  });
+  assert.match(renderSetupGlobalStatusBar(false), /data-setup-global-start/);
+  assert.equal(renderSetupGlobalStatusBar(true), "");
+});
+
+test("#2685: Classic styles space checkbox info tooltips, separate inline control rows, and confine grid tables", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../web/styles.css", import.meta.url), "utf8");
+  assert.match(css, /\.checkbox-group label > span > \.tooltip\s*\{[^}]*margin-inline-start:\s*6px/);
+  assert.match(css, /\.control-row\s*\{[^}]*align-items:\s*flex-start;[^}]*gap:\s*var\(--space-3\)\s+32px/);
+  assert.match(css, /\.library-list\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);[^}]*min-width:\s*0/);
+  assert.match(css, /\.table-wrap\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%/);
 });

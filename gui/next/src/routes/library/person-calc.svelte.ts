@@ -1,0 +1,164 @@
+import { untrack } from "svelte";
+import { SvelteMap, SvelteSet } from "svelte/reactivity";
+import type { JobsStore } from "../../jobs/store.svelte.ts";
+import type { Person } from "../../library.ts";
+import { message } from "../../locale.ts";
+import { ApiError, estimate, newJobId, start } from "../../tools/api.ts";
+import {
+  calcLaunchKey,
+  classifyCalcPreflight,
+  classifyCalcStartError,
+  derivePersonCalcState,
+  nextCalcJobId,
+  personCalcParams,
+  reconcileCalcEntry,
+  type PersonCalcLaunchEntry,
+  type PersonCalcOp,
+  type PersonCalcState,
+} from "./person-calc.ts";
+
+export type { PersonCalcState };
+
+export function createPersonCalcRunner(options: {
+  person: () => Person;
+  jobs: () => JobsStore;
+  onSubmitted?: (id: string) => void;
+  onSucceeded?: (op: PersonCalcOp, id: string) => void;
+}) {
+  const entries = new SvelteMap<string, PersonCalcLaunchEntry>();
+  const succeededNotified = new SvelteSet<string>();
+
+  function applyReconcile(key: string, entry: PersonCalcLaunchEntry, store: JobsStore, refreshed: boolean) {
+    const result = reconcileCalcEntry(entry, store.jobs, {
+      refreshed,
+      disconnected: store.disconnected,
+      startFailedFallback: message("next.personCalc.startFailed"),
+    });
+    if (result.next === undefined) entries.delete(key);
+    else if (result.next !== entry) entries.set(key, result.next);
+    if (result.submittedId) options.onSubmitted?.(result.submittedId);
+    if (result.succeededId && !succeededNotified.has(result.succeededId)) {
+      succeededNotified.add(result.succeededId);
+      options.onSucceeded?.(entry.op, result.succeededId);
+    }
+  }
+
+  $effect(() => {
+    const store = options.jobs();
+    void store.updated;
+    const disconnected = store.disconnected;
+    untrack(() => {
+      for (const [key, entry] of [...entries]) {
+        if (entry.state === "submitted") {
+          applyReconcile(key, entry, store, false);
+        } else if (entry.state === "uncertain") {
+          // Never unlock on absence while the post-start refresh is still in flight;
+          // only promote if the exact jobId appears, or reconcile once reconnected.
+          applyReconcile(key, entry, store, !entry.awaitingRefresh && !disconnected);
+        } else if (entry.state === "error" && entry.retryJobId) {
+          // Reconcile late visibility of an uncertain attempt even after an empty refresh.
+          applyReconcile(key, entry, store, false);
+        }
+      }
+    });
+  });
+
+  function stateFor(op: PersonCalcOp, scopeKey: string, filePath?: string): PersonCalcState {
+    const store = options.jobs();
+    const key = calcLaunchKey(op, scopeKey);
+    return derivePersonCalcState(entries.get(key), op, store.jobs.values(), {
+      filePath,
+      person: options.person(),
+      progress: (job) => store.progress(job),
+    });
+  }
+
+  async function launch(op: PersonCalcOp, scopeKey: string, inputPath: string): Promise<void> {
+    const key = calcLaunchKey(op, scopeKey);
+    const current = stateFor(op, scopeKey, inputPath);
+    if (current.busy) return;
+
+    const existing = entries.get(key);
+    const preservedRetryId = existing?.state === "error" ? existing.retryJobId : undefined;
+    const personName = options.person().name;
+    const origin = { surface: "person" as const, people: [personName] };
+    const jobId = nextCalcJobId(existing, newJobId);
+    const params = personCalcParams(op, inputPath);
+    const store = options.jobs();
+
+    entries.set(key, { state: "starting", op, jobId });
+
+    try {
+      const plan = await estimate(op, params, AbortSignal.timeout(15_000), { id: jobId, origin });
+      if (typeof plan?.ready === "boolean" && !plan.ready) {
+        entries.set(key, {
+          state: "error",
+          op,
+          error: classifyCalcPreflight(plan, message("next.personCalc.preflightBlocked")),
+          ...(preservedRetryId ? { retryJobId: preservedRetryId } : {}),
+        });
+        return;
+      }
+    } catch (reason) {
+      if (!(reason instanceof ApiError && reason.status === 404)) {
+        if (reason instanceof ApiError && reason.status >= 400 && reason.status < 500) {
+          entries.set(key, {
+            state: "error",
+            op,
+            error: classifyCalcStartError(
+              reason,
+              message("next.personCalc.startFailed"),
+              message("next.ui.guided.guidedRun.couldn-t-confirm-the-submission-check")
+            ),
+            ...(preservedRetryId ? { retryJobId: preservedRetryId } : {}),
+          });
+        } else {
+          entries.set(key, {
+            state: "error",
+            op,
+            error: {
+              fallback: message("next.personCalc.preflightUnavailable"),
+              needsReferenceData: false,
+            },
+            ...(preservedRetryId ? { retryJobId: preservedRetryId } : {}),
+          });
+        }
+        return;
+      }
+    }
+
+    try {
+      const receipt = await start(op, params, jobId, AbortSignal.timeout(30_000), origin);
+      const id = receipt?.id || jobId;
+      entries.set(key, { state: "submitted", op, jobId: id, seenInStore: false });
+      options.onSubmitted?.(id);
+      void store.refresh();
+    } catch (reason) {
+      const launchError = classifyCalcStartError(
+        reason,
+        message("next.personCalc.startFailed"),
+        message("next.ui.guided.guidedRun.couldn-t-confirm-the-submission-check")
+      );
+      if (launchError.uncertain) {
+        entries.set(key, { state: "uncertain", op, jobId, error: launchError, awaitingRefresh: true });
+        void store.refresh().then(() => {
+          const currentEntry = entries.get(key);
+          if (currentEntry?.state === "uncertain" && currentEntry.jobId === jobId) {
+            const settled: PersonCalcLaunchEntry = { ...currentEntry, awaitingRefresh: false };
+            entries.set(key, settled);
+            applyReconcile(key, settled, store, true);
+          }
+        });
+      } else {
+        entries.set(key, { state: "error", op, error: launchError });
+      }
+    }
+  }
+
+  return {
+    stateFor,
+    launch,
+  };
+}
+
+export type PersonCalcRunner = ReturnType<typeof createPersonCalcRunner>;

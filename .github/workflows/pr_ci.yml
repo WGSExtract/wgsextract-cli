@@ -553,6 +553,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/setup-gui
+        with:
+          npm-install: none
+          go: "true"
+      - name: Build wgsextractd
+        shell: bash
+        run: |
+          mkdir -p out
+          if [ "$RUNNER_OS" = Windows ]; then
+            bin="$(pwd -W)/out/wgsextractd.exe"
+          else
+            bin="$PWD/out/wgsextractd"
+          fi
+          (cd daemon && CGO_ENABLED=0 go build -o "$bin" ./cmd/wgsextractd)
+          echo "WGSE_DAEMON_BIN=$bin" >> "$GITHUB_ENV"
+          echo "WGSEXTRACTD_BIN=$bin" >> "$GITHUB_ENV"
       - uses: ./.github/actions/setup-pixi
         with:
           environments: dev fastvep

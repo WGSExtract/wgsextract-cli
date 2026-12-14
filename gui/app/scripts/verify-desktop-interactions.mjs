@@ -1,42 +1,36 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { chromium } from "playwright";
 import { parseTomlStrings } from "../dist/shared/localization.js";
 import { configureOfflineVerification } from "./offline-verification-settings.mjs";
+import { defaultDesktopAssetArgs, ensureWgsextractd, guiRoot, startWgsextractd } from "./wgsextractd-bin.mjs";
 
 const { values } = parseArgs({ options: { out: { type: "string" }, chromium: { type: "string" } } });
 if (!values.out) throw new Error("Usage: node gui/app/scripts/verify-desktop-interactions.mjs --out out/desktop [--chromium PATH]");
 const output = path.resolve(values.out);
 await mkdir(output, { recursive: true });
-await configureOfflineVerification(output);
-const portFile = path.join(output, "server-port");
-await rm(portFile, { force: true });
+const daemonBin = ensureWgsextractd();
+const { appSupportDir, settingsFile } = await configureOfflineVerification(output);
 const browser = await chromium.launch({ executablePath: values.chromium });
-const server = spawn(process.execPath, [fileURLToPath(new URL("../dist/web/src/server/main.js", import.meta.url)), "--port", "0"], {
-  env: { ...process.env, GFC_PORT_FILE: portFile },
-  stdio: "inherit",
+const daemon = await startWgsextractd({
+  binary: daemonBin,
+  args: [
+    "--host", "127.0.0.1",
+    "--port", "0",
+    "--bundle", path.join(guiRoot, "examples", "WGSExtract"),
+    "--workspace-dir", path.join(output, "workspace"),
+    "--app-support-dir", appSupportDir,
+    "--app-settings-file", settingsFile,
+    "--native-jobs",
+    "--native-library",
+    "--viewer-files",
+    ...defaultDesktopAssetArgs(),
+  ],
 });
-const serverStopped = once(server, "exit");
 try {
-  let base;
-  for (let attempt = 0; attempt < 100; attempt++) {
-    try {
-      const port = Number(await readFile(portFile, "utf8"));
-      if (port > 0) {
-        base = `http://127.0.0.1:${port}`;
-        break;
-      }
-    } catch (error) {
-      if (error.code !== "ENOENT" || server.exitCode !== null) throw error;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  assert.ok(base, "The local verification server must report its port");
+  const base = daemon.url;
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, locale: "en-US" });
   const externalRequests = [];
   await page.route("**/*", (route) => {
@@ -484,6 +478,5 @@ try {
   assert.deepEqual(externalRequests, []);
 } finally {
   await browser.close();
-  if (server.exitCode === null) server.kill();
-  await serverStopped;
+  await daemon.close();
 }

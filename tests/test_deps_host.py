@@ -290,3 +290,47 @@ def test_deps_list_reports_offline_download_sizes_from_pixi_lock_and_catalog(
     unavail = optional_tools.unavailable_row("sambamba")
     assert unavail["download_size"] is None
     pixi_tools.clear_pixi_caches()
+
+
+def test_2682_lockfile_summary_parses_once_for_packages_and_sizes(
+    tmp_path, monkeypatch
+):
+    """Reading both locked packages and environment download sizes parses a
+    Pixi v7 lockfile only once per file stamp."""
+    import yaml
+
+    from wgsextract_cli.core import pixi_lock
+
+    lock = tmp_path / "pixi.lock"
+    lock.write_text(
+        "version: 7\n"
+        "environments:\n"
+        "  gatk:\n"
+        "    packages:\n"
+        "      linux-64:\n"
+        "      - conda: https://example.invalid/noarch/gatk4-4.6.2.0-0.conda\n"
+        "packages:\n"
+        "- conda: https://example.invalid/noarch/gatk4-4.6.2.0-0.conda\n"
+        "  size: 123456789\n",
+        encoding="utf-8",
+    )
+    load_calls = 0
+    real_yaml_load = yaml.load
+
+    def counting_yaml_load(stream, *args, **kwargs):
+        nonlocal load_calls
+        if getattr(stream, "name", None) == str(lock):
+            load_calls += 1
+        return real_yaml_load(stream, *args, **kwargs)
+
+    monkeypatch.setattr(yaml, "load", counting_yaml_load)
+    pixi_lock.clear_lock_caches()
+    stamp = pixi_lock.file_stamp(lock)
+    assert stamp is not None
+
+    packages = pixi_lock.cached_locked_packages(lock, stamp)
+    sizes = pixi_lock.cached_locked_environment_sizes(lock, stamp)
+
+    assert packages[("gatk", "linux-64")] == frozenset({"gatk4"})
+    assert sizes[("gatk", "linux-64")] == 123456789
+    assert load_calls == 1

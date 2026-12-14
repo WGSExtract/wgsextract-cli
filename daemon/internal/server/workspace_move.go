@@ -264,11 +264,11 @@ func (s *Server) defaultMoveWorkspace(
 	if !empty {
 		return "", "", &auth.HTTPError{Status: http.StatusConflict, Message: "Target folder must be empty.", Code: "target_not_empty"}
 	}
-	if s.snapshotWorkspace().nativeJobs != nil || s.mcpHandler != nil {
+	if s.mcpHandler != nil {
 		return "", "", &auth.HTTPError{
 			Status:  http.StatusConflict,
 			Code:    "workspace_move_unsupported",
-			Message: "Workspace moves are not available while native job-manager or MCP mode is active.",
+			Message: "Workspace moves are not available while MCP mode is active.",
 		}
 	}
 
@@ -333,7 +333,7 @@ func (s *Server) defaultMoveWorkspace(
 	// Persist the relocated workspace path in app settings.
 	bundleKey := bundleRoot
 	if manifest != nil && manifest.ID != "" {
-		bundleKey = manifest.ID
+		bundleKey = runner.SafePathComponent(manifest.ID)
 	}
 	_ = s.updateAppSettingsMap(func(m map[string]any) {
 		wsMap, _ := m["usersWorkspaces"].(map[string]any)

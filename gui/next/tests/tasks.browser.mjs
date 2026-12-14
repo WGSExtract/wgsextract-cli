@@ -125,7 +125,13 @@ const helenSlug = `helen-mcdonald-${slugFor(helen.id)}`;
 /** A desktop session with Gordon (a CRAM) and Helen (a VCF) by default. */
 async function openDesktop(
   browser,
-  { people = [gordon, helen], savedAcknowledgement, useNamesInLinks, viewport = { width: 1440, height: 900 } } = {}
+  {
+    people = [gordon, helen],
+    savedAcknowledgement,
+    savedConsentVersion,
+    useNamesInLinks,
+    viewport = { width: 1440, height: 900 },
+  } = {}
 ) {
   const page = await browser.newPage({ viewport });
   page.setDefaultTimeout(12_000);
@@ -147,6 +153,7 @@ async function openDesktop(
         network: { consent: "deferred" },
         values: {},
         ...(savedAcknowledgement === undefined ? {} : { healthTasksAcknowledged: savedAcknowledgement }),
+        ...(savedConsentVersion === undefined ? {} : { healthTasksConsentVersion: savedConsentVersion }),
       },
     })
   );
@@ -787,13 +794,17 @@ test(
     await page.goto(`${url}/next/task/personal-report`);
     const heading = main.getByRole("heading", { level: 1, name: "Personal report", exact: true });
     await main.getByRole("heading", { level: 2, name: "Research reports, not clinical diagnosis" }).waitFor();
+    assert.equal(await main.locator("section.health-gate").getAttribute("data-consent-version"), "1");
     assert.equal(await main.getByRole("region", { name: "Tool actions" }).count(), 0);
     const saved = page.waitForRequest("**/api/state/save");
     await main.getByRole("button", { name: "Show health reports", exact: true }).click();
     await heading.and(page.locator(":focus")).waitFor();
     settings.resolve();
     await main.getByRole("region", { name: "Tool actions" }).waitFor();
-    assert.equal((await saved).postDataJSON()?.state?.healthTasksAcknowledged, true);
+    const savedState = (await saved).postDataJSON()?.state;
+    assert.equal(savedState?.healthTasksAcknowledged, true);
+    assert.equal(savedState?.healthTasksConsentVersion, 1);
+    assert.equal(await page.evaluate(() => globalThis.localStorage.getItem("wgse-next-health-acknowledged")), "1");
 
     await page.goto(`${url}/next/tasks`);
     await health.getByRole("link", { name: /^Personal report/ }).waitFor();
@@ -802,13 +813,22 @@ test(
     await page.goto(`${url}/next/people/${helenSlug}`);
     await main.getByRole("link", { name: "Medicines and genes", exact: true }).waitFor();
 
-    // A new launch has a new origin and empty localStorage; the desktop's saved choice still applies.
-    const relaunch = await openDesktop(browser, { savedAcknowledgement: true });
+    // A new launch has a new origin and empty localStorage; the desktop's saved consent_version still applies.
+    const relaunch = await openDesktop(browser, { savedAcknowledgement: true, savedConsentVersion: 1 });
     await relaunch.goto(`${url}/next/tasks`);
     await relaunch
       .getByRole("main")
       .getByRole("region", { name: "Health and medicines (research use)" })
       .getByRole("link", { name: /^Personal report/ })
+      .waitFor();
+
+    // A launch with consent_version 0 (unacknowledged) still shows the gate.
+    const unacknowledged = await openDesktop(browser, { savedAcknowledgement: false, savedConsentVersion: 0 });
+    await unacknowledged.goto(`${url}/next/tasks`);
+    await unacknowledged
+      .getByRole("main")
+      .getByRole("region", { name: "Health and medicines (research use)" })
+      .getByRole("heading", { name: "Research reports, not clinical diagnosis" })
       .waitFor();
   }
 );
@@ -1351,5 +1371,67 @@ test(
     assert.equal(await selectPerson("Ben").isChecked(), false);
     assert.equal(await selectPerson("Ada").isChecked(), true);
     await bar.getByText("1 person selected", { exact: true }).waitFor(); // locator-guard: dynamic — interpolated selection count
+  }
+);
+
+test(
+  "#2684: wide desktop layouts widen Library, Person, and Tasks with multi-column cards and integrated person photo action",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await openDesktop(browser, { viewport: { width: 1920, height: 1080 } });
+    const main = page.getByRole("main");
+
+    // 1. Library widens beyond the old 1080px cap on 1920px displays.
+    await page.goto(`${url}/next/`);
+    await main.getByRole("heading", { level: 1, name: "Library", exact: true }).waitFor();
+    const libraryWidth = await page.locator(".page").evaluate((el) => el.getBoundingClientRect().width);
+    assert.ok(libraryWidth > 1200, `Expected Library .page width > 1200px at 1920px viewport, got ${libraryWidth}`);
+
+    // 2. Person page widens and integrates Choose photo… with the avatar instead of below Sample sex.
+    await page.goto(`${url}/next/people/${gordonSlug}`);
+    await main.getByRole("heading", { level: 1, name: "Gordon McDonald", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
+    const personWidth = await page.locator(".page").evaluate((el) => el.getBoundingClientRect().width);
+    assert.ok(personWidth > 1200, `Expected Person .page width > 1200px at 1920px viewport, got ${personWidth}`);
+    const choosePhoto = main.getByRole("button", { name: "Choose photo…" });
+    await choosePhoto.waitFor();
+    const photoInAvatarBlock = await main
+      .locator(".person-avatar-block")
+      .getByRole("button", { name: "Choose photo…" })
+      .count();
+    assert.equal(photoInAvatarBlock, 1, "Choose photo… must be grouped inside .person-avatar-block with the avatar");
+    const avatarBox = await main.locator(".person-avatar-block .avatar").boundingBox();
+    const photoBox = await choosePhoto.boundingBox();
+    const headingBox = await main
+      .getByRole("heading", { level: 1, name: "Gordon McDonald", exact: true }) // locator-guard: dynamic — fixture person name
+      .boundingBox();
+    assert.ok(avatarBox && photoBox && headingBox);
+    assert.ok(
+      photoBox.x < headingBox.x,
+      `Choose photo… (x=${photoBox.x}) should align with the avatar column, left of the summary heading (x=${headingBox.x})`
+    );
+
+    // 3. Tasks widens and renders a 2-column card grid on wide screens.
+    await page.goto(`${url}/next/tasks`);
+    await main.getByRole("heading", { level: 1, name: "Tasks", exact: true }).waitFor();
+    const tasksWidth = await page.locator(".page").evaluate((el) => el.getBoundingClientRect().width);
+    assert.ok(tasksWidth > 1200, `Expected Tasks .page width > 1200px at 1920px viewport, got ${tasksWidth}`);
+    const firstListCards = main.locator(".task-list").first().locator("a.task-row");
+    const card0 = await firstListCards.nth(0).boundingBox();
+    const card1 = await firstListCards.nth(1).boundingBox();
+    assert.ok(card0 && card1);
+    assert.ok(
+      Math.abs(card0.y - card1.y) < 4 && card1.x > card0.x + card0.width * 0.5,
+      `Expected multi-column Tasks card grid at 1920px, got card0=${JSON.stringify(card0)} card1=${JSON.stringify(card1)}`
+    );
+
+    // 4. All three pages keep zero horizontal overflow at 390px mobile width.
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const path of ["/next/", `/next/people/${gordonSlug}`, "/next/tasks"]) {
+      await page.goto(`${url}${path}`);
+      await settledBoundingBoxes(page, [main]);
+      await assertMainFits(page);
+    }
   }
 );

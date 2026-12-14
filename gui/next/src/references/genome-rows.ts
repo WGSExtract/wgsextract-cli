@@ -80,7 +80,9 @@ export function buildGenomeRows(
     const name = namedReference(catalog) || file;
     const build = referenceBuild(catalog) || (local && !catalog ? t.custom : "");
     const description = catalog ? (t.referenceUses[catalog.code] ?? catalog.description ?? "") : "";
-    const diskBytes = local?.sizeBytes ?? (catalog && catalog.size_bytes > 0 ? catalog.size_bytes : undefined);
+    const hasLocalGenome = Boolean(local) || state === "installed" || state === "unindexed" || state === "incomplete";
+    const diskBytes =
+      local?.sizeBytes ?? (hasLocalGenome && catalog && catalog.size_bytes > 0 ? catalog.size_bytes : undefined);
     const downloadBytes = catalog ? (estimates.get(codeUpper) ?? null) : null;
     const isRequested =
       requestedUpper !== undefined && (codeUpper === requestedUpper || file.toUpperCase() === requestedUpper);

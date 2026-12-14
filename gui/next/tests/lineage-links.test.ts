@@ -10,7 +10,7 @@ import {
   resultLinkHaplogroup,
 } from "../../app/shared/lineage-links.ts";
 
-test("#2171: builds YFull YTree/MTree and HRAS URLs from lineage ops and metrics", () => {
+test("#2171/#2679: builds YFull, HRAS, and FTDNA URLs from lineage ops and metrics", () => {
   assert.equal(lineageKindForOp("lineage/y"), "y");
   assert.equal(lineageKindForOp("lineage/mt"), "mt");
   assert.equal(lineageKindForOp("ancestry/admixture"), undefined);
@@ -20,6 +20,7 @@ test("#2171: builds YFull YTree/MTree and HRAS URLs from lineage ops and metrics
   assert.deepEqual(resultLineageLinks("lineage/y", { haplogroup: "J-ZS241" }), [
     { id: "yfull", href: "https://www.yfull.com/tree/J-ZS241/" },
     { id: "hras", href: "https://hras.yseq.net/?dna_type=y&hg=J-ZS241" },
+    { id: "ftdna", href: "https://discover.familytreedna.com/y-dna/J-ZS241/tree" },
   ]);
 
   // Y results prefer the normalized terminal branch marker (haplogroup_marker),
@@ -28,24 +29,28 @@ test("#2171: builds YFull YTree/MTree and HRAS URLs from lineage ops and metrics
   assert.deepEqual(resultLineageLinks("lineage/y", { haplogroup: "R1b1", haplogroup_marker: " M-leaf " }), [
     { id: "yfull", href: "https://www.yfull.com/tree/M-leaf/" },
     { id: "hras", href: "https://hras.yseq.net/?dna_type=y&hg=M-leaf" },
+    { id: "ftdna", href: "https://discover.familytreedna.com/y-dna/M-leaf/tree" },
   ]);
   for (const invalidMarker of [undefined, null, "", "   ", "NA", "Unknown", "-", "M-leaf\n", 123]) {
     assert.equal(resultLinkHaplogroup("lineage/y", { haplogroup: "R1b1", haplogroup_marker: invalidMarker }), "R1b1");
     assert.deepEqual(resultLineageLinks("lineage/y", { haplogroup: "R1b1", haplogroup_marker: invalidMarker }), [
       { id: "yfull", href: "https://www.yfull.com/tree/R1b1/" },
       { id: "hras", href: "https://hras.yseq.net/?dna_type=y&hg=R1b1" },
+      { id: "ftdna", href: "https://discover.familytreedna.com/y-dna/R1b1/tree" },
     ]);
   }
   assert.equal(resultLinkHaplogroup("lineage/mt", { haplogroup: " K1a1b1a ", haplogroup_marker: "M-leaf" }), "K1a1b1a");
   assert.deepEqual(resultLineageLinks("lineage/mt", { haplogroup: " K1a1b1a ", haplogroup_marker: "M-leaf" }), [
     { id: "yfull", href: "https://www.yfull.com/mtree/K1a1b1a/" },
     { id: "hras", href: "https://hras.yseq.net/?dna_type=mt&hg=K1a1b1a" },
+    { id: "ftdna", href: "https://discover.familytreedna.com/mtdna/K1a1b1a/tree" },
   ]);
 
   // Real single-letter macro-haplogroups remain valid.
   assert.deepEqual(lineageExternalLinks("y", "N"), [
     { id: "yfull", href: "https://www.yfull.com/tree/N/" },
     { id: "hras", href: "https://hras.yseq.net/?dna_type=y&hg=N" },
+    { id: "ftdna", href: "https://discover.familytreedna.com/y-dna/N/tree" },
   ]);
 });
 
@@ -58,11 +63,13 @@ test("#2171: URL-encodes haplogroup names with RFC 3986 percent-encoding", () =>
   assert.deepEqual(resultLineageLinks("lineage/mt", { haplogroup: "H1a+152" }), [
     { id: "yfull", href: "https://www.yfull.com/mtree/H1a%2B152/" },
     { id: "hras", href: "https://hras.yseq.net/?dna_type=mt&hg=H1a%2B152" },
+    { id: "ftdna", href: "https://discover.familytreedna.com/mtdna/H1a%2B152/tree" },
   ]);
 
   assert.deepEqual(resultLineageLinks("lineage/mt", { haplogroup: "L3b'f" }), [
     { id: "yfull", href: "https://www.yfull.com/mtree/L3b%27f/" },
     { id: "hras", href: "https://hras.yseq.net/?dna_type=mt&hg=L3b%27f" },
+    { id: "ftdna", href: "https://discover.familytreedna.com/mtdna/L3b%27f/tree" },
   ]);
 });
 
@@ -104,12 +111,13 @@ test("#2171: returns no links for empty, unknown, unsafe, or non-lineage results
   assert.deepEqual(lineageExternalLinks("y", "R-\ud83d\ude00"), [
     { id: "yfull", href: "https://www.yfull.com/tree/R-%F0%9F%98%80/" },
     { id: "hras", href: "https://hras.yseq.net/?dna_type=y&hg=R-%F0%9F%98%80" },
+    { id: "ftdna", href: "https://discover.familytreedna.com/y-dna/R-%F0%9F%98%80/tree" },
   ]);
   assert.deepEqual(resultLineageLinks("lineage/y", undefined), []);
   assert.deepEqual(resultLineageLinks("ancestry/admixture", { haplogroup: "J-ZS241" }), []);
 });
 
-test("#2171: server allowlist accepts only canonical YFull and HRAS haplogroup URLs", () => {
+test("#2171/#2679: server allowlist accepts only canonical YFull, HRAS, and FTDNA haplogroup URLs", () => {
   const valid = [
     "https://www.yfull.com/tree/J-ZS241/",
     "https://www.yfull.com/mtree/K1a1b1a/",
@@ -119,6 +127,10 @@ test("#2171: server allowlist accepts only canonical YFull and HRAS haplogroup U
     "https://hras.yseq.net/?dna_type=mt&hg=K1a1b1a",
     "https://hras.yseq.net/?dna_type=mt&hg=H1a%2B152",
     "https://hras.yseq.net/?dna_type=mt&hg=L3b%27f",
+    "https://discover.familytreedna.com/y-dna/J-ZS241/tree",
+    "https://discover.familytreedna.com/mtdna/K1a1b1a/tree",
+    "https://discover.familytreedna.com/mtdna/H1a%2B152/tree",
+    "https://discover.familytreedna.com/mtdna/L3b%27f/tree",
   ];
   for (const href of valid) {
     assert.equal(lineageLinkUrl(href)?.href, href);

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Download, Ellipsis, ExternalLink, Eye, FolderOpen } from "@lucide/svelte";
-  import { tick } from "svelte";
+  import { tick, type Snippet } from "svelte";
   import PathPicker from "../tools/PathPicker.svelte";
   import type { Location } from "../library-edit.ts";
   import { isRecord } from "../json.ts";
@@ -21,6 +21,9 @@
     viewer,
     extra = [],
     downloadLabel,
+    buttonKind = "primary",
+    menuLabel,
+    extraMenu,
   }: {
     name: string;
     target: string;
@@ -32,6 +35,9 @@
     viewer?: (opener: HTMLButtonElement) => void;
     extra?: { name: string; target: string }[];
     downloadLabel?: string;
+    buttonKind?: "primary" | "default";
+    menuLabel?: string;
+    extraMenu?: Snippet<[close: () => void]>;
   } = $props();
   const { remote, installed } = desktopLocation();
   const local = $derived(!remote());
@@ -90,12 +96,17 @@
     throw new Error("File save failed");
   }
 
+  function closeMenu() {
+    if (!details?.open) return;
+    details.open = false;
+    details.querySelector("summary")?.focus();
+  }
+
   function dismiss(event: KeyboardEvent | PointerEvent) {
     if (!details?.open) return;
     if (event instanceof KeyboardEvent) {
       if (event.key !== "Escape") return;
-      details.open = false;
-      details.querySelector("summary")?.focus();
+      closeMenu();
     } else if (event.target instanceof Node && !details.contains(event.target)) details.open = false;
   }
 
@@ -163,7 +174,7 @@
       bind:this={primary}
       type="button"
       class="ui-button"
-      data-kind="primary"
+      data-kind={buttonKind === "primary" ? "primary" : undefined}
       data-size="small"
       disabled={working}
       aria-label={downloadLabel && action === "download"
@@ -174,32 +185,26 @@
       <Icon size={16} aria-hidden="true" />{label(action)}
     </button>
   {/if}
-  {#if actions.length > 1 || extra.length}
+  {#if actions.length > 1 || extra.length || extraMenu}
     <details class="file-overflow" bind:this={details}>
-      <summary aria-label={text.fileActions(name)}><Ellipsis size={16} aria-hidden="true" /></summary>
+      <summary aria-label={menuLabel ?? text.fileActions(name)}><Ellipsis size={16} aria-hidden="true" /></summary>
       <div class="file-overflow-menu">
         {#each actions.slice(1) as action (action)}
-          <button
-            type="button"
-            class="ui-button"
-            data-size="small"
-            disabled={working}
-            onclick={(event) => void act(action, event.currentTarget)}
-          >
+          <button type="button" disabled={working} onclick={(event) => void act(action, event.currentTarget)}>
             {label(action)}
           </button>
         {/each}
         {#each extra as file (file.target)}
-          <button
-            type="button"
-            class="ui-button"
-            data-size="small"
-            disabled={working}
-            onclick={(event) => void act("download", event.currentTarget, file)}
-          >
+          <button type="button" disabled={working} onclick={(event) => void act("download", event.currentTarget, file)}>
             {message("next.files.namedAction", { action: message(labels.download), name: file.name })}
           </button>
         {/each}
+        {#if (actions.length > 1 || extra.length) && extraMenu}
+          <hr class="file-overflow-sep" />
+        {/if}
+        {#if extraMenu}
+          {@render extraMenu(closeMenu)}
+        {/if}
       </div>
     </details>
   {/if}

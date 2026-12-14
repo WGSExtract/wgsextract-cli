@@ -1,0 +1,9 @@
+{
+  "$schema": "../schemas/policy.1.schema.json",
+  "schema_version": 1,
+  "kind": "region",
+  "region_code": "US",
+  "clinical_lab_accreditation": "CLIA/CAP-certified",
+  "clinical_lab_example": "CLIA/CAP-certified",
+  "cohort_disclosure_floor": null
+}

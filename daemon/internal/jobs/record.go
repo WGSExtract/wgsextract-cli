@@ -17,7 +17,11 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
+
+var defaultJobsPolicy = policy.Default()
 
 const (
 	// RecordSchema matches RECORD_SCHEMA in src/wgsextract_cli/server/job_record.py.
@@ -1596,7 +1600,7 @@ func AdviceFor(status Status, jobErr *JobError, exitCode *int, op string) *Failu
 		return &FailureAdvice{Reason: "missing_tool"}
 	}
 	switch code {
-	case "reference_missing", "reference_unconfirmed", "reference_metadata_unavailable", "vep_cache_missing":
+	case "reference_missing", defaultJobsPolicy.ReferenceUnconfirmedCode(), "reference_metadata_unavailable", "vep_cache_missing":
 		return &FailureAdvice{Reason: "reference_missing"}
 	case "reference_mismatch", "assembly_mismatch":
 		return &FailureAdvice{Reason: "reference_mismatch"}
@@ -1608,7 +1612,7 @@ func AdviceFor(status Status, jobErr *JobError, exitCode *int, op string) *Failu
 			return &FailureAdvice{Reason: "input_unreadable"}
 		}
 	}
-	if code == "no_y_chromosome" || (op == "lineage/y" && strings.Contains(lower, "no y-chromosome markers")) {
+	if code == defaultJobsPolicy.YDnaSexGatePolicy().BlockCode || (op == "lineage/y" && strings.Contains(lower, "no y-chromosome markers")) {
 		return &FailureAdvice{Reason: "no_y_markers"}
 	}
 	if code == "disk_full" || code == "output_disk_full" ||

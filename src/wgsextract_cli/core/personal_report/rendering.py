@@ -32,6 +32,7 @@ from wgsextract_cli.core.report_documents import (
     ReportWarningDocument,
     section_items,
 )
+from wgsextract_cli.policy import default_clinical_disclaimer
 
 from .ancestry_rendering import ancestry_html, ancestry_markdown
 from .callability_rendering import callability_html, callability_markdown
@@ -48,9 +49,9 @@ RenderedSection = (
     | ReportMitochondrialDocument
 )
 
-NOT_DIAGNOSIS = "Technical result, not diagnosis."
+NOT_DIAGNOSIS = default_clinical_disclaimer("report_not_diagnosis")
 # The disclaimer of findings from automated ACMG classes (`health acmg`).
-RESEARCH_ONLY = "Research use only; not a diagnosis."
+RESEARCH_ONLY = default_clinical_disclaimer("report_research_only")
 # Section warning: a newer attempt failed; the section shows an older result.
 NEWER_ATTEMPT_FAILED = "newer_attempt_failed"
 

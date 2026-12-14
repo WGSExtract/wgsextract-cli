@@ -312,6 +312,22 @@ test("renders setup status for settings bundles with and without setup steps", a
   assert.equal(setupNeedsAttention(), false);
   assert.equal(renderSetupGlobalStatusBar(), "");
 
+  // When CLI runtime is ready without a recorded setupRun, suppress the Run Setup global banner
+  // without fabricating setup step completion.
+  state.setupRun = null;
+  state.cliRuntimeReady = true;
+  assert.equal(setupNeedsAttention(), false);
+  assert.equal(renderSetupGlobalStatusBar(), "");
+  html = renderSetupStatusSection();
+  assert.match(html, /Run Setup/);
+  assert.doesNotMatch(html, /Rerun Setup/);
+
+  // A real failed setupRun still demands attention even when cliRuntimeReady is true.
+  state.setupRun = { status: "failed", currentStepID: null, results: [] };
+  assert.equal(setupNeedsAttention(), true);
+  assert.match(renderSetupGlobalStatusBar(), /setup-global-banner/);
+  state.cliRuntimeReady = false;
+
   state.manifest.setup.steps = [];
   state.setupRun = null;
   html = renderSetupStatusSection();

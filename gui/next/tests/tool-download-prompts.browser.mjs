@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { jobHref } from "../src/jobs/format.ts";
-import { taskHref, tasksHref, toolTaskHref } from "../src/tasks/routes.ts";
 import { launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
+
+const { taskHref, tasksHref, toolTaskHref } = await import("../src/tasks/routes.ts");
 
 const vcfLibrary = {
   people: [

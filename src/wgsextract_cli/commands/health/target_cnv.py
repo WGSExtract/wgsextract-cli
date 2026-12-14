@@ -32,6 +32,7 @@ from wgsextract_cli.core.table_writer import Column, write_table
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import UsageError, run_command
 from wgsextract_cli.core.variant_files import get_bam_header
+from wgsextract_cli.policy import default_clinical_disclaimer
 
 from .common import Alignment, open_alignment
 from .target_cnv_data import PRIMARY, IntervalMask, baseline_and_mask
@@ -374,7 +375,7 @@ def run_target_cnv(params: HealthTargetCnvParams) -> None:
     )
     warn(
         "target_cnv_screening_only",
-        "Target copy number is a depth-based screen, not a diagnosis.",
+        default_clinical_disclaimer("target_cnv_screening"),
     )
     output = Path(aln.outdir, f"{aln.stem}.target-cnv.tsv")
     write_table(

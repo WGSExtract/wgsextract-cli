@@ -17,13 +17,19 @@ export function dismissSetupPrompt() {
 }
 
 export function bindSetupPromptFocus(app: HTMLElement, opener: FocusSnapshot | null) {
-    // At startup there is no initiating control; the banner offers Setup again.
-    bindFocus(app, dismissSetupPrompt, opener ?? { selector: "[data-setup-global-start]" });
+    // At startup there is no initiating control; the banner or page setup card offers Setup again.
+    bindFocus(app, dismissSetupPrompt, opener ?? { selector: "[data-setup-global-start], [data-open-setup-review], [data-run-setup]" });
 }
 
 export function setupNeedsAttention() {
     const status = state.setupRun?.status;
-    return setupAvailable() && status !== "ok" && status !== "warning";
+    if (status === "ok" || status === "warning") {
+        return false;
+    }
+    if (!state.setupRun && state.cliRuntimeReady) {
+        return false;
+    }
+    return setupAvailable();
 }
 
 export function setupAvailable() {
@@ -31,7 +37,7 @@ export function setupAvailable() {
 }
 
 export function setupHasNeverRun() {
-    return setupSteps().length > 0 && !state.setupRun;
+    return setupSteps().length > 0 && !state.setupRun && !state.cliRuntimeReady;
 }
 
 export function setupPageID() {
@@ -95,8 +101,8 @@ function setupSteps() {
     return setupStepsForPlatform(state.manifest?.setup?.steps ?? []);
 }
 
-export function renderSetupGlobalStatusBar() {
-    if (!setupNeedsAttention()) {
+export function renderSetupGlobalStatusBar(pageAlreadyPromptsSetup = false) {
+    if (pageAlreadyPromptsSetup || !setupNeedsAttention()) {
         return "";
     }
     const isRunning = state.setupRun?.status === "running";

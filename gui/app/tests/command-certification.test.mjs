@@ -6,7 +6,7 @@ import { actionCertification } from "../dist/shared/command-certification.js";
 import { localizationLabels, parseTomlStrings } from "../dist/shared/localization.js";
 import { visibleActions, visibleControls, visiblePages, visibleSections } from "../dist/shared/ui-mode.js";
 import { renderCertificationBadge } from "../dist/web/src/client/view/certification-badge.js";
-import { loadManifestFromRoot } from "../dist/web/src/server/bundle-loader.js";
+import { loadManifestFromRoot } from "./manifest-fixture.mjs";
 
 const bundle = fileURLToPath(new URL("../../examples/WGSExtract", import.meta.url));
 

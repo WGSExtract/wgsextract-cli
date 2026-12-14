@@ -50,7 +50,7 @@
   }
 </script>
 
-<div class="person-files-toolbar">
+<div class="person-files-toolbar" data-selected={selectedFiles.length > 0 || undefined}>
   <label class="select-all-label">
     <input
       type="checkbox"
@@ -115,26 +115,44 @@
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: var(--sp-2);
+    gap: var(--sp-2) var(--sp-3);
+    min-block-size: 40px;
     padding: var(--sp-2) var(--sp-4);
     border: 1px solid var(--c-border);
     border-bottom: 0;
     border-radius: var(--v2-r-lg) var(--v2-r-lg) 0 0;
     background: var(--c-surface-2);
+    transition: background var(--dur-fast) var(--ease);
+  }
+  .person-files-toolbar[data-selected] {
+    background: color-mix(in srgb, var(--c-primary-soft) 55%, var(--c-surface));
+    border-color: color-mix(in srgb, var(--c-primary) 28%, var(--c-border));
   }
   .select-all-label {
     display: inline-flex;
     align-items: center;
-    gap: var(--sp-2);
-    font-size: var(--fs-sm);
-    font-weight: 500;
+    gap: var(--sp-3);
+    color: var(--c-text-2);
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .person-files-toolbar[data-selected] .select-all-label {
+    color: var(--c-text);
+  }
+  .select-all-label input {
+    inline-size: 16px;
+    block-size: 16px;
+    margin: 0;
+    flex: none;
+    accent-color: var(--c-primary);
     cursor: pointer;
   }
   .batch-file-actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--sp-2);
+    gap: 6px;
   }
   .danger-btn {
     color: var(--c-danger);
@@ -143,5 +161,10 @@
   .toolbar-error {
     margin: var(--sp-1) 0;
     font-size: var(--fs-sm);
+  }
+  @media (max-width: 600px) {
+    .person-files-toolbar {
+      padding-inline: var(--sp-3);
+    }
   }
 </style>

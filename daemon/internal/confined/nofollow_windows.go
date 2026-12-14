@@ -3,6 +3,7 @@
 package confined
 
 import (
+	"encoding/binary"
 	"errors"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ const (
 	ntObjCaseInsensitive            = 0x00000040
 	ntObjDontReparse                = 0x00001000
 	ntSynchronize                   = 0x00100000
+	ntDelete                        = 0x00010000
 	ntFileListDirectory             = 0x00000001
 	ntFileReadData                  = 0x00000001
 	ntFileTraverse                  = 0x00000020
@@ -29,17 +31,22 @@ const (
 	ntFileOpenReparsePoint          = 0x00200000
 	winFileTypeDisk                 = 0x0001
 	winFileBasicInfoClass           = 0
+	winFileDispositionClass         = 4
 	winFileAttributeTagInfoClass    = 9
+	winFileIdInfoClass              = 18
 	winDriveRemovable               = 2
 	winDriveFixed                   = 3
 	winDriveCDROM                   = 5
 	winDriveRAMDisk                 = 6
 	winErrSharingViolation          = syscall.Errno(32)
 	winErrReparsePoint              = syscall.Errno(4390)
+	winErrCantAccessFile            = syscall.Errno(1920)
 	ntStatusReparsePointEncountered = uint32(0xC000050B)
 	ntStatusStoppedOnSymlink        = uint32(0x8000002D)
 	ntStatusStoppedOnSymlinkAlt     = uint32(0x80000603)
 	ntStatusNotAReparsePoint        = uint32(0xC0000275)
+	ntStatusFileIsADirectory        = uint32(0xC00000BA)
+	ntStatusNotADirectory           = uint32(0xC0000103)
 	filetimeEpochDiff100ns          = 116444736000000000
 )
 
@@ -51,6 +58,7 @@ var (
 	procGetDriveTypeW               = kernel32.NewProc("GetDriveTypeW")
 	procGetFileType                 = kernel32.NewProc("GetFileType")
 	procGetFileInformationByHandleE = kernel32.NewProc("GetFileInformationByHandleEx")
+	procSetFileInformationByHandle  = kernel32.NewProc("SetFileInformationByHandle")
 )
 
 type unicodeString struct {
@@ -80,6 +88,11 @@ type fileBasicInfo struct {
 	ChangeTime     int64
 	FileAttributes uint32
 	_              uint32
+}
+
+type fileIdInfo struct {
+	VolumeSerialNumber uint64
+	FileId             [16]byte
 }
 
 type fileAttributeTagInfo struct {
@@ -126,6 +139,12 @@ func ntStatusToError(status int32) error {
 		code == ntStatusNotAReparsePoint {
 		return ErrSymlink
 	}
+	if code == ntStatusFileIsADirectory {
+		return ErrNotRegular
+	}
+	if code == ntStatusNotADirectory {
+		return syscall.ENOTDIR
+	}
 	dosR1, _, _ := procRtlNtStatusToDosError.Call(uintptr(code))
 	errno := syscall.Errno(dosR1)
 	switch {
@@ -135,6 +154,8 @@ func ntStatusToError(status int32) error {
 		return os.ErrNotExist
 	case errors.Is(errno, winErrReparsePoint):
 		return ErrSymlink
+	case errors.Is(errno, winErrCantAccessFile):
+		return errno
 	default:
 		return errno
 	}
@@ -241,21 +262,17 @@ func ntOpenRelativeNoFollow(parent syscall.Handle, name string, access, sharing,
 }
 
 func openDirNoFollow(absDir string) (*os.File, error) {
-	cleaned := filepath.Clean(absDir)
-	if len(cleaned) < 3 || cleaned[1] != ':' || (cleaned[2] != '\\' && cleaned[2] != '/') {
-		return nil, ErrOutsideRoot
+	anchor, segments, err := parseWindowsLocalDirPath(filepath.Clean(absDir))
+	if err != nil {
+		return nil, err
 	}
-	if strings.ContainsRune(cleaned, 0) {
-		return nil, ErrOutsideRoot
-	}
-	anchor := cleaned[:2] + `\`
 	if !isLocalDriveAnchor(anchor) {
 		return nil, ErrOutsideRoot
 	}
 	h, err := ntOpenHandle(
 		0,
 		`\??\`+anchor,
-		ntSynchronize|ntFileListDirectory|ntFileTraverse,
+		winNtDirReadAccess,
 		ntFileShareRead|ntFileShareWrite|ntFileShareDelete,
 		ntFileDirectoryFile|ntFileSynchronousIO,
 		true,
@@ -264,15 +281,7 @@ func openDirNoFollow(absDir string) (*os.File, error) {
 		return nil, err
 	}
 	cur := os.NewFile(uintptr(h), anchor)
-	rest := strings.TrimPrefix(cleaned[3:], `\`)
-	if rest == "" {
-		return cur, nil
-	}
-	for _, seg := range strings.Split(rest, `\`) {
-		if seg == "" || seg == "." || seg == ".." || strings.ContainsRune(seg, ':') {
-			_ = cur.Close()
-			return nil, ErrOutsideRoot
-		}
+	for _, seg := range segments {
 		next, oerr := openChildDirNoFollow(cur, seg)
 		_ = cur.Close()
 		if oerr != nil {
@@ -290,11 +299,12 @@ func openChildDirNoFollow(parent *os.File, name string) (*os.File, error) {
 	h, err := ntOpenRelativeNoFollow(
 		syscall.Handle(parent.Fd()),
 		name,
-		ntSynchronize|ntFileListDirectory|ntFileTraverse,
+		winNtDirReadAccess,
 		ntFileShareRead|ntFileShareWrite|ntFileShareDelete,
 		ntFileDirectoryFile|ntFileSynchronousIO,
 		true,
 	)
+	runtime.KeepAlive(parent)
 	if err != nil {
 		return nil, err
 	}
@@ -317,6 +327,7 @@ func openChildFileNoFollow(parent *os.File, name string, strictShare bool) (*os.
 		ntFileNonDirectoryFile|ntFileSynchronousIO,
 		false,
 	)
+	runtime.KeepAlive(parent)
 	if err != nil {
 		return nil, err
 	}
@@ -342,6 +353,7 @@ func statChildNoFollow(parent *os.File, name string) (FileMeta, error) {
 		ntFileOpenReparsePoint|ntFileSynchronousIO,
 		false,
 	)
+	runtime.KeepAlive(parent)
 	if err != nil {
 		return FileMeta{}, err
 	}
@@ -350,7 +362,9 @@ func statChildNoFollow(parent *os.File, name string) (FileMeta, error) {
 }
 
 func fileHandleMeta(f *os.File) (FileMeta, error) {
-	return metaFromHandle(syscall.Handle(f.Fd()))
+	meta, err := metaFromHandle(syscall.Handle(f.Fd()))
+	runtime.KeepAlive(f)
+	return meta, err
 }
 
 func filetimeToUnixNano(ft int64) int64 {
@@ -366,6 +380,7 @@ func metaFromHandle(h syscall.Handle) (FileMeta, error) {
 	isDisk := uint32(ft) == winFileTypeDisk
 
 	mtimeNs := byHandle.LastWriteTime.Nanoseconds()
+	birthNs := byHandle.CreationTime.Nanoseconds()
 	ctimeNs := mtimeNs
 	attrs := byHandle.FileAttributes
 
@@ -379,6 +394,7 @@ func metaFromHandle(h syscall.Handle) (FileMeta, error) {
 	if r1 != 0 {
 		mtimeNs = filetimeToUnixNano(basic.LastWriteTime)
 		ctimeNs = filetimeToUnixNano(basic.ChangeTime)
+		birthNs = filetimeToUnixNano(basic.CreationTime)
 		attrs = basic.FileAttributes
 	}
 
@@ -392,17 +408,240 @@ func metaFromHandle(h syscall.Handle) (FileMeta, error) {
 		// classifyWindowsFileMeta fails closed as a disallowed reparse point.
 	}
 
+	dev := uint64(byHandle.VolumeSerialNumber)
+	ino := (uint64(byHandle.FileIndexHigh) << 32) | uint64(byHandle.FileIndexLow)
+	var idInfo fileIdInfo
+	r2, _, _ := procGetFileInformationByHandleE.Call(
+		uintptr(h),
+		uintptr(winFileIdInfoClass),
+		uintptr(unsafe.Pointer(&idInfo)),
+		uintptr(unsafe.Sizeof(idInfo)),
+	)
+	if r2 != 0 && idInfo.VolumeSerialNumber != 0 {
+		// Match CPython 3.12+ os.stat(path).st_dev (64-bit NTFS VolumeSerialNumber from FileIdInfo).
+		dev = idInfo.VolumeSerialNumber
+		if idInfo.FileId[8]|idInfo.FileId[9]|idInfo.FileId[10]|idInfo.FileId[11]|idInfo.FileId[12]|idInfo.FileId[13]|idInfo.FileId[14]|idInfo.FileId[15] == 0 {
+			if idLo := binary.LittleEndian.Uint64(idInfo.FileId[:8]); idLo != 0 {
+				ino = idLo
+			}
+		}
+	}
+
 	isReg, isDir, isSymlink, isOnlineOnly := classifyWindowsFileMeta(isDisk, attrs, reparseTag)
 	return FileMeta{
-		Dev:          uint64(byHandle.VolumeSerialNumber),
-		Ino:          (uint64(byHandle.FileIndexHigh) << 32) | uint64(byHandle.FileIndexLow),
+		Dev:          dev,
+		Ino:          ino,
 		Nlink:        uint64(byHandle.NumberOfLinks),
 		Size:         (int64(byHandle.FileSizeHigh) << 32) | int64(byHandle.FileSizeLow),
 		MtimeNs:      mtimeNs,
 		CtimeNs:      ctimeNs,
+		BirthTimeNs:  birthNs,
 		IsRegular:    isReg,
 		IsDir:        isDir,
 		IsSymlink:    isSymlink,
 		IsOnlineOnly: isOnlineOnly,
 	}, nil
+}
+
+func openVerifiedWindowsRoot(parent *os.File) (*os.Root, error) {
+	parentMeta, err := fileHandleMeta(parent)
+	if err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(parent.Name())
+	if err != nil {
+		return nil, err
+	}
+	// Verify the opened os.Root matches the pinned no-reparse directory handle.
+	dot, err := root.Open(".")
+	if err != nil {
+		_ = root.Close()
+		return nil, err
+	}
+	dotMeta, merr := fileHandleMeta(dot)
+	_ = dot.Close()
+	if merr != nil || dotMeta.Dev != parentMeta.Dev || dotMeta.Ino != parentMeta.Ino {
+		_ = root.Close()
+		return nil, ErrSymlink
+	}
+	return root, nil
+}
+
+func writeFileAtomicInDir(parent *os.File, name string, data []byte, createPerm os.FileMode, _ *os.FileMode) error {
+	if strings.ContainsRune(name, ':') {
+		return ErrOutsideRoot
+	}
+	root, err := openVerifiedWindowsRoot(parent)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+
+	var tmpName string
+	var tmpFile *os.File
+	for attempt := 0; attempt < 8; attempt++ {
+		tmpName, err = randomTempChildName()
+		if err != nil {
+			return err
+		}
+		tmpFile, err = root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, createPerm&0o777)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return err
+		}
+	}
+	if err != nil {
+		return err
+	}
+	cleanup := func() {
+		_ = root.Remove(tmpName)
+	}
+	if _, err := tmpFile.Write(data); err != nil {
+		_ = tmpFile.Close()
+		cleanup()
+		return err
+	}
+	if err := tmpFile.Sync(); err != nil {
+		_ = tmpFile.Close()
+		cleanup()
+		return err
+	}
+	if err := tmpFile.Close(); err != nil {
+		cleanup()
+		return err
+	}
+	if meta, serr := statChildNoFollow(parent, name); serr == nil {
+		if meta.IsSymlink {
+			cleanup()
+			return ErrSymlink
+		}
+		if !meta.IsRegular {
+			cleanup()
+			return ErrNotRegular
+		}
+		if meta.IsOnlineOnly {
+			cleanup()
+			return ErrOnlineOnly
+		}
+	} else if !errors.Is(serr, os.ErrNotExist) {
+		cleanup()
+		return serr
+	}
+	if err := root.Rename(tmpName, name); err != nil {
+		cleanup()
+		return err
+	}
+	return nil
+}
+
+func createChildFileExclusiveNoFollow(parent *os.File, name string, perm os.FileMode) (*os.File, error) {
+	if strings.ContainsRune(name, ':') {
+		return nil, ErrOutsideRoot
+	}
+	root, err := openVerifiedWindowsRoot(parent)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm&0o777)
+}
+
+func setDeleteDisposition(h syscall.Handle) error {
+	disp := uint8(1)
+	r1, _, callErr := procSetFileInformationByHandle.Call(
+		uintptr(h),
+		uintptr(winFileDispositionClass),
+		uintptr(unsafe.Pointer(&disp)),
+		uintptr(unsafe.Sizeof(disp)),
+	)
+	if r1 == 0 {
+		if callErr != nil && callErr != syscall.Errno(0) {
+			return callErr
+		}
+		return syscall.EIO
+	}
+	return nil
+}
+
+func unlinkChildNoFollow(parent *os.File, name string) error {
+	if strings.ContainsRune(name, ':') {
+		return ErrOutsideRoot
+	}
+	// FILE_NON_DIRECTORY_FILE enforces the file-only contract in the kernel,
+	// while FILE_OPEN_REPARSE_POINT ensures symlinks are never followed.
+	h, err := ntOpenHandle(
+		syscall.Handle(parent.Fd()),
+		name,
+		ntDelete|ntFileReadAttributes|ntSynchronize,
+		ntFileShareRead|ntFileShareWrite|ntFileShareDelete,
+		ntFileNonDirectoryFile|ntFileOpenReparsePoint|ntFileSynchronousIO,
+		false,
+	)
+	runtime.KeepAlive(parent)
+	if err != nil {
+		return err
+	}
+	defer syscall.CloseHandle(h)
+	meta, merr := metaFromHandle(h)
+	if merr != nil {
+		return merr
+	}
+	if meta.IsDir {
+		return ErrNotRegular
+	}
+	return setDeleteDisposition(h)
+}
+
+func mkdirChildNoFollow(parent *os.File, name string, perm os.FileMode) error {
+	if strings.ContainsRune(name, ':') {
+		return ErrOutsideRoot
+	}
+	root, err := openVerifiedWindowsRoot(parent)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return root.Mkdir(name, perm&0o777)
+}
+
+func removeDirChildNoFollow(parent *os.File, name string) error {
+	if strings.ContainsRune(name, ':') {
+		return ErrOutsideRoot
+	}
+	// FILE_DIRECTORY_FILE enforces the empty-directory-only contract in the kernel,
+	// while FILE_OPEN_REPARSE_POINT ensures junctions/directory symlinks are never followed.
+	h, err := ntOpenHandle(
+		syscall.Handle(parent.Fd()),
+		name,
+		ntDelete|ntFileReadAttributes|ntSynchronize,
+		ntFileShareRead|ntFileShareWrite|ntFileShareDelete,
+		ntFileDirectoryFile|ntFileOpenReparsePoint|ntFileSynchronousIO,
+		false,
+	)
+	runtime.KeepAlive(parent)
+	if err != nil {
+		return err
+	}
+	defer syscall.CloseHandle(h)
+	meta, merr := metaFromHandle(h)
+	if merr != nil {
+		return merr
+	}
+	if meta.IsSymlink {
+		return ErrSymlink
+	}
+	if !meta.IsDir {
+		return ErrNotRegular
+	}
+	return setDeleteDisposition(h)
+}
+
+func supportsDirFDLinks() bool {
+	return false
+}
+
+func readlinkChild(_ *os.File, _ string) (string, error) {
+	return "", ErrSymlink
 }
