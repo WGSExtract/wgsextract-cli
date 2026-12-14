@@ -22,6 +22,7 @@ from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.dependency_checks import get_tool_version, verify_dependencies
 from wgsextract_cli.core.gatk_engines import (
+    gatk_invocation,
     parse_gatk_version,
     resolve_gatk_tool,
     rgatk_thread_args,
@@ -321,11 +322,34 @@ def run_gatk(params: VcfGatkParams) -> None:
 
     from .caller_ploidy import GvcfEngine, call_partitioned
 
+    if params.gpu and params.scatter:
+        raise UsageError("GATK --scatter cannot be combined with --gpu.")
+    if params.gpu:
+        if params.pair_hmm_neon is not None:
+            raise UsageError(
+                "--pair-hmm-neon cannot be combined with --gpu or --scatter."
+            )
+        if params.reference_evidence == "gvcf":
+            raise UsageError(
+                "--reference-evidence gvcf needs CPU HaplotypeCaller in one "
+                "process; it can't be combined with --gpu or --scatter. Use "
+                "--reference-evidence none."
+            )
+        setup = setup_caller(params)
+        call_partitioned(
+            params,
+            setup,
+            "gatk",
+            partial(_run_gatk, stage_region=params.region is not None),
+            None,
+        )
+        return
+
     require_java = params.pair_hmm_neon is not None or params.pair_hmm_cuda is not None
     tool, is_rgatk = resolve_gatk_tool(require_java_gatk=require_java)
-    gatk_command = [tool]
+    gatk_command = gatk_invocation(tool)
     if params.pair_hmm_neon is not None:
-        if params.gpu or params.scatter:
+        if params.scatter:
             raise UsageError(
                 "--pair-hmm-neon cannot be combined with --gpu or --scatter."
             )
@@ -339,11 +363,9 @@ def run_gatk(params: VcfGatkParams) -> None:
         gatk_command += cuda_pairhmm_java_options(
             params.pair_hmm_cuda, _gatk_version("gatk")
         )
-    if params.gpu and params.scatter:
-        raise UsageError("GATK --scatter cannot be combined with --gpu.")
     gvcf = None
     if params.reference_evidence == "gvcf":
-        if params.gpu or params.scatter:
+        if params.scatter:
             raise UsageError(
                 "--reference-evidence gvcf needs CPU HaplotypeCaller in one "
                 "process; it can't be combined with --gpu or --scatter. Use "
@@ -361,7 +383,7 @@ def run_gatk(params: VcfGatkParams) -> None:
         read_index = None
         # A --region is cut to a BAM by samtools first; GATK reads the CRAM
         # itself, through its .crai, only without one.
-        if not params.gpu and params.region is None and Path(params.input).is_file():
+        if params.region is None and Path(params.input).is_file():
             work = stack.enter_context(
                 tempfile.TemporaryDirectory(
                     dir=configured_temp_directory() or setup.outdir,
@@ -409,22 +431,22 @@ def _run_gatk(
     With ``gvcf``, HaplotypeCaller writes its gVCF there (-ERC GVCF, GQ
     bands GATK_BANDS) and GenotypeGVCFs genotypes it into the VCF.
     ``read_index`` replaces the CRAM's own index when GATK reads it as is."""
-    if gatk_tool is None or is_rgatk is None:
-        require_java = (
-            params.pair_hmm_neon is not None or params.pair_hmm_cuda is not None
-        )
-        gatk_tool, is_rgatk = resolve_gatk_tool(require_java_gatk=require_java)
-    require_native_tool(gatk_tool)
     scatter = params.scatter
     if params.gpu:
         if scatter:
             raise UsageError("GATK --scatter cannot be combined with --gpu.")
         _gatk_gpu(params, setup)
         return
+    if gatk_tool is None or is_rgatk is None:
+        require_java = (
+            params.pair_hmm_neon is not None or params.pair_hmm_cuda is not None
+        )
+        gatk_tool, is_rgatk = resolve_gatk_tool(require_java_gatk=require_java)
+    require_native_tool(gatk_tool)
     verify_dependencies(
         [gatk_tool, "samtools", "bgzip", "tabix", *(["bcftools"] if scatter else [])]
     )
-    gatk_command = gatk_command or [gatk_tool]
+    gatk_command = gatk_command or gatk_invocation(gatk_tool)
     if (
         not is_rgatk
         and Path(params.input).is_file()
@@ -531,7 +553,6 @@ def _run_gatk(
         if read_index and gatk_input == input_file:
             reads += ["--read-index", java_local_path(read_index)]
         if shards:
-            shard_threads = max(1, int(_threads) // len(shards))
             with tempfile.TemporaryDirectory(
                 dir=configured_temp_directory() or outdir, prefix=".wgse_gatk_scatter_"
             ) as work:
@@ -543,7 +564,6 @@ def _run_gatk(
                         java_local_path(ref),
                         *reads,
                         *flow_args,
-                        *rgatk_thread_args(shard_threads, is_rgatk=is_rgatk),
                         "--sample-ploidy",
                         str(sample_ploidy),
                     ],
@@ -551,6 +571,7 @@ def _run_gatk(
                     out_vcf,
                     Path(work),
                     gatk_tmp,
+                    is_rgatk=is_rgatk,
                 )
             if record:
                 record_variants(

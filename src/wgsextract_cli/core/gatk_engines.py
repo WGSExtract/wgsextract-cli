@@ -103,6 +103,25 @@ def resolve_gatk_tool(
     return "gatk", is_rgatk_tool("gatk")
 
 
+def gatk_invocation(tool: str) -> list[str]:
+    """Argv prefix for launching ``tool`` without PATH shadowing a configured binary."""
+    if tool == "rgatk":
+        from wgsextract_cli.core.dependencies import get_tool_path
+
+        resolved = get_tool_path("rgatk")
+        if resolved:
+            return [resolved]
+    return [tool]
+
+
+def has_gatk_tool(explicit: str | None = None) -> bool:
+    """Whether the selected GATK engine executable is available on this host."""
+    from wgsextract_cli.core.dependencies import get_tool_path
+
+    tool, _ = resolve_gatk_tool(explicit)
+    return get_tool_path(tool) is not None
+
+
 def rgatk_thread_args(threads: int | str | None, *, is_rgatk: bool) -> list[str]:
     """Return ``['--RGATK_THREADS', '<N>']`` when running ``rgatk`` with a thread cap."""
     if not is_rgatk or threads is None:

@@ -1,5 +1,6 @@
 """Local compatibility and dependency checks for the caller matrix."""
 
+import os
 import sys
 from argparse import Namespace
 from pathlib import Path
@@ -58,9 +59,10 @@ def _tool_diagnostics(tools: list[str], options: Namespace) -> list[Diagnostic]:
         reason = tool_unsupported_reason(tool)
         if reason:
             issues.append(_issue("caller_unsupported_platform", "platform", reason))
-        elif executable_override(tool, options) or dependencies.get_tool_path(
-            tool, fresh=True
-        ):
+        elif (
+            (override := executable_override(tool, options))
+            and Path(os.path.expanduser(override)).is_file()
+        ) or dependencies.get_tool_path(tool, fresh=True):
             continue
         elif tool in unsupported:
             issues.append(

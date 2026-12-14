@@ -211,6 +211,7 @@ def _sort_and_mark_ultima(
     or samtools markdup when neither is installed, then index."""
     from wgsextract_cli.core.gatk_engines import (
         configured_engine,
+        gatk_invocation,
         resolve_gatk_tool,
         rgatk_thread_args,
     )
@@ -276,7 +277,7 @@ def _sort_and_mark_ultima(
             )
             run_command(
                 [
-                    gatk_tool,
+                    *gatk_invocation(gatk_tool),
                     "MarkDuplicates",
                     "-I",
                     java_local_path(sorted_bam),

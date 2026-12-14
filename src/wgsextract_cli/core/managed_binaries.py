@@ -249,13 +249,51 @@ def managed_binary_dir(tool: str) -> Path:
     return managed_jar_dir() / tool
 
 
+def _is_link(path: Path) -> bool:
+    from wgsextract_cli.core.paths import is_reparse_link
+
+    try:
+        return is_reparse_link(path.lstat())
+    except FileNotFoundError:
+        return False
+
+
+def _ensure_confined_tool_dir(folder: Path, *, create: bool = False) -> None:
+    """Refuse a symlinked/redirected managed tool directory before sweeping or writing."""
+    parent = folder.parent
+    if _is_link(parent):
+        raise WGSExtractError(
+            f"Refusing to manage tool directory inside a symbolic link: {parent}"
+        )
+    if create:
+        parent.mkdir(parents=True, exist_ok=True)
+    if _is_link(folder):
+        raise WGSExtractError(
+            f"Refusing to manage a symlinked tool directory: {folder}"
+        )
+    if create and not folder.exists():
+        folder.mkdir(exist_ok=True)
+    if folder.exists():
+        if not folder.is_dir() or not _inside(folder, parent):
+            raise WGSExtractError(
+                f"Managed tool directory resolves outside its parent: {folder}"
+            )
+
+
 def managed_executable(tool: str) -> str | None:
     """``tool``'s executable as ``deps install`` unpacked it, if it is there."""
     spec = managed_binary(tool)
     if spec is None:
         return None
-    path = managed_binary_dir(tool) / spec.executable
-    return str(path) if path.is_file() else None
+    folder = managed_binary_dir(tool)
+    if _is_link(folder.parent) or _is_link(folder) or not folder.is_dir():
+        return None
+    path = folder / spec.executable
+    if _is_link(path) or not path.is_file():
+        return None
+    if not _inside(path, folder):
+        return None
+    return str(path)
 
 
 def is_managed(tool: str) -> bool:
@@ -423,7 +461,7 @@ def _install(tool: str, spec: ManagedBinary) -> dict[str, Any]:
     from wgsextract_cli.core.ref_library.downloads import download_file
 
     dest = managed_binary_dir(tool)
-    dest.mkdir(parents=True, exist_ok=True)
+    _ensure_confined_tool_dir(dest, create=True)
     _sweep(tool, dest)
     # This call's own folder holds the archive and what it unpacks.
     staging = Path(tempfile.mkdtemp(prefix=".unpacking-", dir=dest))
@@ -498,6 +536,7 @@ def uninstall(tool: str, spec: ManagedBinary) -> dict[str, Any]:
 
     folder = managed_binary_dir(tool)
     with _tool_lock(tool):
+        _ensure_confined_tool_dir(folder, create=False)
         if not is_managed(tool):
             raise WGSExtractError(
                 f"No WGS Extract-managed {tool} is installed to remove."

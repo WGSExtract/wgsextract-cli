@@ -259,7 +259,10 @@ def test_2689_rgatk_allows_direct_regional_cram31_and_windows_arm64(
         is None
     )
 
-    # Native Windows ARM64 allows GATK when rgatk is resolved.
+    # Native Windows ARM64 rejects literal Java GATK unconditionally, while
+    # verify_platform_support resolves rgatk and allows it when installed.
+    from wgsextract_cli.api import _platform_support
+
     monkeypatch.setattr(
         windows_arm64,
         "windows_native_machine",
@@ -271,7 +274,13 @@ def test_2689_rgatk_allows_direct_regional_cram31_and_windows_arm64(
         lambda name, **_: "C:\\rgatk.exe" if name == "rgatk" else None,
     )
     monkeypatch.setitem(settings, "gatk_engine", "auto")
-    assert windows_arm64.unsupported_windows_arm64_tool("gatk") is None
+    assert windows_arm64.unsupported_windows_arm64_tool("gatk") is not None
+    assert windows_arm64.unsupported_windows_arm64_tool("rgatk") is None
+    monkeypatch.setattr(_platform_support.sys, "platform", "win32")
+    monkeypatch.setattr(_platform_support, "assert_native_windows_python", lambda: None)
+    _platform_support.verify_platform_support(
+        SimpleNamespace(_command="call small", caller="gatk", gpu=False)
+    )
     assert managed_binaries.host_platform() in {
         "linux-64",
         "linux-aarch64",
@@ -280,3 +289,92 @@ def test_2689_rgatk_allows_direct_regional_cram31_and_windows_arm64(
         "win-64",
         "win-arm64",
     }
+
+
+def test_2689_scatter_omits_java_options_for_rgatk_and_keeps_them_for_java(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli.commands.vcf import gatk_scatter
+
+    shards = [
+        [("chr20", 1, 1000)],
+        [("chr20", 1001, 2000)],
+    ]
+    rgatk_tmp = tmp_path / "tmp_rgatk"
+    rgatk_tmp.mkdir()
+    rgatk_cmds, _ = gatk_scatter.scatter_worker_commands(
+        ["/opt/rgatk", "HaplotypeCaller", "-R", "ref.fa"],
+        shards,
+        tmp_path,
+        str(rgatk_tmp),
+        is_rgatk=True,
+    )
+    assert len(rgatk_cmds) == 2
+    for argv in rgatk_cmds:
+        assert argv[0] == "/opt/rgatk"
+        assert argv[1] == "HaplotypeCaller"
+        assert "--java-options" not in argv
+        assert "--RGATK_THREADS" in argv
+        assert argv[argv.index("--RGATK_THREADS") + 1] == "1"
+
+    java_tmp = tmp_path / "tmp_java"
+    java_tmp.mkdir()
+    java_cmds, _ = gatk_scatter.scatter_worker_commands(
+        ["gatk", "HaplotypeCaller", "-R", "ref.fa"],
+        shards,
+        tmp_path,
+        str(java_tmp),
+        is_rgatk=False,
+    )
+    assert len(java_cmds) == 2
+    for argv in java_cmds:
+        assert argv[0] == "gatk"
+        assert argv[1] == "--java-options"
+        assert "--native-pair-hmm-threads" in argv
+        assert "--RGATK_THREADS" not in argv
+
+
+def test_2689_configured_rgatk_executable_is_launched_instead_of_path_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path_dir = tmp_path / "path_bin"
+    path_dir.mkdir()
+    path_rgatk = path_dir / "rgatk"
+    path_rgatk.write_text("#!/bin/sh\necho path-copy\n", encoding="utf-8")
+    path_rgatk.chmod(0o755)
+
+    cfg_dir = tmp_path / "custom_bin"
+    cfg_dir.mkdir()
+    cfg_rgatk = cfg_dir / "rgatk"
+    cfg_rgatk.write_text("#!/bin/sh\necho configured-copy\n", encoding="utf-8")
+    cfg_rgatk.chmod(0o755)
+
+    monkeypatch.setenv("PATH", str(path_dir))
+    dependencies.clear_tool_caches()
+    monkeypatch.setitem(settings, "rgatk_executable", str(cfg_rgatk))
+    assert gatk_engines.gatk_invocation("rgatk") == [str(cfg_rgatk)]
+
+
+def test_2689_managed_binary_refuses_symlinked_tool_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    keep = outside / ".old-victim"
+    keep.write_text("must not be deleted", encoding="utf-8")
+    fake_exe = outside / "release" / "rgatk"
+    fake_exe.parent.mkdir()
+    fake_exe.write_bytes(b"bin")
+
+    jartools = tmp_path / "jartools"
+    jartools.mkdir()
+    (jartools / "rgatk").symlink_to(outside)
+    monkeypatch.setitem(settings, "jar_directory", str(jartools))
+
+    assert managed_binaries.managed_executable("rgatk") is None
+    spec = managed_binaries.MANAGED_BINARIES["rgatk"]["linux-64"]
+    with pytest.raises(Exception, match="symlinked tool directory"):
+        managed_binaries.install("rgatk", spec, accept_license=False)
+    with pytest.raises(Exception, match="symlinked tool directory"):
+        managed_binaries.uninstall("rgatk", spec)
+    assert keep.exists(), "symlinked tool dir must never be swept"
