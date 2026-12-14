@@ -22,6 +22,7 @@ from tests.htslib_helpers import needs_tools, reference_for_vcf
 from tests.http_server import serving
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import (
+    _command_names_snapshot,
     fast_bgzip,
     fast_bgzip_index_text,
     fast_tabix_tsv,
@@ -44,11 +45,12 @@ needs_bcftools = needs_tools("bcftools", "bgzip", "tabix")
 _REAL_BUILD_PARSER = cli_parser.build_parser
 
 
-@functools.lru_cache(maxsize=8)
+@functools.lru_cache(maxsize=32)
 def _cached_lazy_parser(
     settings_key: tuple[tuple[str, str], ...],
+    command_names: tuple[tuple[str, str], ...],
 ) -> tuple[Any, Any]:
-    del settings_key
+    del settings_key, command_names
     return _REAL_BUILD_PARSER(lazy=True)
 
 
@@ -61,7 +63,8 @@ def _parser_settings_key() -> tuple[tuple[str, str], ...]:
 def run_wgsextract(*argv: str) -> None:
     """Parse and run a CLI command using the module-cached lazy parser."""
     args, _ = cli_parser.parse_args(
-        *_cached_lazy_parser(_parser_settings_key()), list(argv)
+        *_cached_lazy_parser(_parser_settings_key(), _command_names_snapshot()),
+        list(argv),
     )
     args.func(args)
 
@@ -79,7 +82,7 @@ def _share_ann_xdg_cache(monkeypatch: pytest.MonkeyPatch, _ann_xdg_cache: Path) 
     def _build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
         if not lazy:
             return _REAL_BUILD_PARSER(lazy=False)
-        return _cached_lazy_parser(_parser_settings_key())
+        return _cached_lazy_parser(_parser_settings_key(), _command_names_snapshot())
 
     monkeypatch.setattr(cli_parser, "build_parser", _build_parser)
 

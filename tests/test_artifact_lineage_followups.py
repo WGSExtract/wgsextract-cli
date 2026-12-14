@@ -10,21 +10,14 @@ import functools
 import gzip
 import json
 import os
-import shutil
 import struct
-import subprocess
 import threading
-from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from tests.fakes.in_process_cli import (
-    _CompletedProcess,
-    _deliver_stream,
-    install_in_process_cli_children,
-)
+from tests.fakes.in_process_cli import install_in_process_cli_children
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib, sam_to_bam
 from tests.lineage_test_helpers import (
@@ -32,7 +25,7 @@ from tests.lineage_test_helpers import (
     run_cli_in_process,
     snp_bam_sample,
 )
-from tests.prepared_data import cacheable_tool, copy_prepared
+from tests.prepared_data import copy_prepared
 from tests.test_artifact_lineage import (
     _VALIDATOR,
     _bam,
@@ -45,192 +38,29 @@ from tests.test_artifact_lineage import (
     _output,
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import _command_names_snapshot
 from wgsextract_cli.cli import parser as cli_parser
-from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.config import settings
-from wgsextract_cli.core.pixi_lock import file_stamp
 from wgsextract_cli.core.utils import run_command
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 _REAL_BUILD_PARSER = cli_parser.build_parser
-_PIXI_INFO_CACHE: dict[object, tuple[int, str, str]] = {}
 
 
-@functools.lru_cache(maxsize=16)
+@functools.lru_cache(maxsize=32)
 def _cached_lazy_parser(
     settings_key: tuple[tuple[str, str], ...],
+    command_names: tuple[tuple[str, str], ...],
 ) -> tuple[Any, Any]:
-    del settings_key
+    del settings_key, command_names
     return _REAL_BUILD_PARSER(lazy=True)
-
-
-def _pixi_info_cache_key(
-    cmd: list[str],
-    cwd: str | os.PathLike[str] | None,
-    env: Mapping[str, str] | None,
-) -> tuple[object, ...] | None:
-    if len(cmd) < 3 or cmd[1] != "info" or cmd[2] != "--json":
-        return None
-    rest = cmd[3:]
-    manifest: Path | None = None
-    if rest:
-        if len(rest) == 2 and rest[0] == "--manifest-path":
-            manifest = Path(rest[1]).absolute()
-        else:
-            return None
-    effective_env = env if env is not None else os.environ
-    exe = cmd[0]
-    candidate = (
-        shutil.which(exe, path=effective_env.get("PATH"))
-        if os.sep not in exe and "/" not in exe
-        else exe
-    )
-    if not candidate or not cacheable_tool(candidate):
-        return None
-    resolved = Path(candidate).resolve()
-    if resolved.name.lower() not in {"pixi", "pixi.exe"}:
-        return None
-    files: list[Path] = [resolved]
-    roots: list[Path]
-    if manifest is not None:
-        files.append(manifest)
-        roots = [manifest.parent]
-        cwd_key: str | None = None
-    else:
-        cwd_path = Path(cwd).resolve() if cwd is not None else Path.cwd().resolve()
-        cwd_key = str(cwd_path)
-        roots = [cwd_path, *cwd_path.parents]
-        if inherited := effective_env.get("PIXI_PROJECT_MANIFEST"):
-            inherited_path = Path(inherited).absolute()
-            files.append(inherited_path)
-            roots.append(inherited_path.parent)
-    for root in roots:
-        files.extend(
-            root / name
-            for name in (
-                "pixi.toml",
-                "pyproject.toml",
-                "pixi.lock",
-                ".pixi/config.toml",
-            )
-        )
-    home = Path(
-        effective_env.get("HOME")
-        or effective_env.get("USERPROFILE")
-        or str(Path.home())
-    )
-    config_candidates = [
-        home / ".pixi" / "config.toml",
-        home / ".config" / "pixi" / "config.toml",
-        Path("/etc/pixi/config.toml"),
-    ]
-    if appdata := effective_env.get("APPDATA"):
-        config_candidates.append(Path(appdata).absolute() / "pixi" / "config.toml")
-    if programdata := effective_env.get("PROGRAMDATA"):
-        config_candidates.append(Path(programdata).absolute() / "pixi" / "config.toml")
-    if cfg := effective_env.get("PIXI_CONFIG_FILE"):
-        config_candidates.append(Path(cfg).absolute())
-    if pixi_home := effective_env.get("PIXI_HOME"):
-        config_candidates.append(Path(pixi_home).absolute() / "config.toml")
-    if xdg_cfg := effective_env.get("XDG_CONFIG_HOME"):
-        config_candidates.append(Path(xdg_cfg).absolute() / "pixi" / "config.toml")
-    files.extend(config_candidates)
-    existing_stamps = tuple(
-        (path, stamp)
-        for path in dict.fromkeys(files)
-        if (stamp := file_stamp(path)) is not None
-    )
-    overrides = tuple(
-        sorted(
-            (k, v)
-            for k, v in effective_env.items()
-            if k
-            in {
-                "PIXI_NO_CONFIG",
-                "PIXI_CONFIG_FILE",
-                "PIXI_HOME",
-                "PIXI_PROJECT_MANIFEST",
-            }
-            or k.startswith("CONDA_OVERRIDE_")
-        )
-    )
-    return (resolved, manifest, cwd_key, existing_stamps, overrides)
-
-
-def _install_pixi_info_cache(monkeypatch: pytest.MonkeyPatch) -> None:
-    prev_spawn = process_registry.ProcessRegistry.spawn
-
-    def _spawn(
-        self: process_registry.ProcessRegistry,
-        name: str,
-        command: Sequence[str],
-        *,
-        factory: Any = None,
-        **kwargs: Any,
-    ) -> Any:
-        cmd = [os.fspath(part) for part in command]
-        stdin = kwargs.get("stdin")
-        env = kwargs.get("env")
-        cwd = kwargs.get("cwd")
-        if stdin in (None, subprocess.DEVNULL):
-            key = _pixi_info_cache_key(
-                cmd, cwd, env if isinstance(env, Mapping) else None
-            )
-            if key is not None:
-                cached = _PIXI_INFO_CACHE.get(key)
-                if cached is None:
-                    try:
-                        proc = subprocess.run(
-                            cmd,
-                            cwd=cwd,
-                            env=dict(env) if isinstance(env, Mapping) else None,
-                            stdin=subprocess.DEVNULL,
-                            capture_output=True,
-                            text=True,
-                            encoding="utf-8",
-                            errors="replace",
-                            check=False,
-                        )
-                    except OSError:
-                        return prev_spawn(
-                            self, name, command, factory=factory, **kwargs
-                        )
-                    cached = (proc.returncode, proc.stdout, proc.stderr)
-                    if proc.returncode == 0:
-                        _PIXI_INFO_CACHE[key] = cached
-                code, stdout_text, stderr_text = cached
-                text = bool(kwargs.get("text") or kwargs.get("encoding"))
-                stdout_target = kwargs.get("stdout")
-                stderr_target = kwargs.get("stderr")
-                if stderr_target == subprocess.STDOUT:
-                    stdout_text += stderr_text
-                    stderr_text = ""
-                    stderr_target = None
-                out_stream, out_data = _deliver_stream(
-                    stdout_target, stdout_text, text=text, fallback_stream=None
-                )
-                err_stream, err_data = _deliver_stream(
-                    stderr_target, stderr_text, text=text, fallback_stream=None
-                )
-                return _CompletedProcess(
-                    cmd,
-                    code,
-                    out_stream,
-                    err_stream,
-                    stdout_data=out_data,
-                    stderr_data=err_data,
-                )
-        return prev_spawn(self, name, command, factory=factory, **kwargs)
-
-    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
 
 
 @pytest.fixture(autouse=True)
 def _fast_lineage_followups(monkeypatch: pytest.MonkeyPatch) -> None:
     install_in_process_cli_children(monkeypatch)
     install_fast_htslib_queries(monkeypatch)
-    _install_pixi_info_cache(monkeypatch)
 
     def _build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
         if not lazy:
@@ -238,7 +68,7 @@ def _fast_lineage_followups(monkeypatch: pytest.MonkeyPatch) -> None:
         key = tuple(
             sorted((k, repr(v)) for k, v in settings.items() if k != "state_directory")
         )
-        return _cached_lazy_parser(key)
+        return _cached_lazy_parser(key, _command_names_snapshot())
 
     monkeypatch.setattr(cli_parser, "build_parser", _build_parser)
 

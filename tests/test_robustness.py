@@ -11,6 +11,7 @@ import pytest
 from tests.lineage_test_helpers import run_cli_in_process
 from tests.smoke_utils import run_cli
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import _command_names_snapshot
 from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.core.config import settings
 
@@ -19,11 +20,12 @@ pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 _REAL_BUILD_PARSER = cli_parser.build_parser
 
 
-@functools.lru_cache(maxsize=8)
+@functools.lru_cache(maxsize=32)
 def _cached_lazy_parser(
     settings_key: tuple[tuple[str, str], ...],
+    command_names: tuple[tuple[str, str], ...],
 ) -> tuple[Any, Any]:
-    del settings_key
+    del settings_key, command_names
     return _REAL_BUILD_PARSER(lazy=True)
 
 
@@ -35,7 +37,7 @@ def _reuse_lazy_cli_parser(monkeypatch: pytest.MonkeyPatch) -> None:
         key = tuple(
             sorted((k, repr(v)) for k, v in settings.items() if k != "state_directory")
         )
-        return _cached_lazy_parser(key)
+        return _cached_lazy_parser(key, _command_names_snapshot())
 
     monkeypatch.setattr(cli_parser, "build_parser", _build_parser)
 
