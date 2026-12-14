@@ -2,6 +2,8 @@ import { mount } from "svelte";
 import Root from "./Root.svelte";
 import enCatalogue from "virtual:next-catalogue/en";
 import { ensureLocaleLoaded, installCatalogues, registerCatalogueLoaders, systemLocale } from "./locale.ts";
+import { preloadRoute } from "./route-loaders.ts";
+import { routeFromLocation } from "./router.ts";
 import "./styles/v2-tokens.css";
 import "./styles/shell.css";
 import "./styles/components.css";
@@ -18,8 +20,12 @@ registerCatalogueLoaders({
   "pt-BR": () => import("virtual:next-catalogue/pt-BR"),
 });
 const initialLocale = systemLocale(navigator.languages);
+const initialTasks: Promise<unknown>[] = [
+  preloadRoute(routeFromLocation(location.pathname, location.search)).catch(() => undefined),
+];
 if (initialLocale !== "en") {
-  void ensureLocaleLoaded(initialLocale);
+  initialTasks.push(ensureLocaleLoaded(initialLocale).catch(() => undefined));
 }
+await Promise.all(initialTasks);
 mount(Root, { target });
 target.setAttribute("data-state", "ready");

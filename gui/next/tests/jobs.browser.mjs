@@ -2286,6 +2286,7 @@ test(
     await page.getByText("Removed 2 entries from history. Saved output files were kept.").waitFor();
     assert.equal(await history.getByRole("listitem").count(), 3);
     await page.reload({ waitUntil: "domcontentloaded" });
+    await history.getByRole("button", { name: "Clear finished history" }).waitFor();
     assert.equal(await history.getByRole("listitem").count(), 3);
 
     // Narrow viewport check before clearing remaining history.

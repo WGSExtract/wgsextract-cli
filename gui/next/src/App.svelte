@@ -71,33 +71,21 @@
   import type { RemoteSessionInfo, RemoteSignOutControl } from "./settings/remote-access-api.ts";
   import { setDesktopLocation, startDesktopReads } from "./desktop-location.ts";
   import { setSetupLabels } from "./settings/setup-labels.ts";
+  import LazyView from "./LazyView.svelte";
+  import {
+    AddGenomeRoute,
+    DesktopAccessRoute,
+    JobResultRoute,
+    JobsPageRoute,
+    LearnPageRoute,
+    ReferencesRoute,
+    SettingsPageRoute,
+    StatesPageRoute,
+    TaskRouteView,
+    ToolsRoute,
+    ViewerViewRoute,
+  } from "./route-loaders.ts";
   import "./settings/utility.css";
-
-  // Cached route-chunk loaders so secondary views stay out of the initial Library bundle
-  // without remounting on reactive prop updates (#2381).
-  let addGenomeChunk: Promise<typeof import("./AddGenome.svelte")> | undefined;
-  let referencesChunk: Promise<typeof import("./references/References.svelte")> | undefined;
-  let jobsPageChunk: Promise<typeof import("./jobs/JobsPage.svelte")> | undefined;
-  let jobResultChunk: Promise<typeof import("./jobs/JobResult.svelte")> | undefined;
-  let statesPageChunk: Promise<typeof import("./jobs/StatesPage.svelte")> | undefined;
-  let taskRouteChunk: Promise<typeof import("./tasks/TaskRoute.svelte")> | undefined;
-  let desktopAccessChunk: Promise<typeof import("./routes/access/DesktopAccess.svelte")> | undefined;
-  let viewerViewChunk: Promise<typeof import("./routes/access/ViewerView.svelte")> | undefined;
-  let settingsPageChunk: Promise<typeof import("./settings/SettingsPage.svelte")> | undefined;
-  let toolsChunk: Promise<typeof import("./settings/Tools.svelte")> | undefined;
-  let learnPageChunk: Promise<typeof import("./routes/learn/LearnPage.svelte")> | undefined;
-
-  const loadAddGenome = () => (addGenomeChunk ??= import("./AddGenome.svelte"));
-  const loadReferences = () => (referencesChunk ??= import("./references/References.svelte"));
-  const loadJobsPage = () => (jobsPageChunk ??= import("./jobs/JobsPage.svelte"));
-  const loadJobResult = () => (jobResultChunk ??= import("./jobs/JobResult.svelte"));
-  const loadStatesPage = () => (statesPageChunk ??= import("./jobs/StatesPage.svelte"));
-  const loadTaskRoute = () => (taskRouteChunk ??= import("./tasks/TaskRoute.svelte"));
-  const loadDesktopAccess = () => (desktopAccessChunk ??= import("./routes/access/DesktopAccess.svelte"));
-  const loadViewerView = () => (viewerViewChunk ??= import("./routes/access/ViewerView.svelte"));
-  const loadSettingsPage = () => (settingsPageChunk ??= import("./settings/SettingsPage.svelte"));
-  const loadTools = () => (toolsChunk ??= import("./settings/Tools.svelte"));
-  const loadLearnPage = () => (learnPageChunk ??= import("./routes/learn/LearnPage.svelte"));
   let { remoteSession, remoteSignOut }: { remoteSession?: RemoteSessionInfo; remoteSignOut?: RemoteSignOutControl } =
     $props();
   const hasDesktopToken = Boolean(desktopToken());
@@ -602,43 +590,43 @@
 
 {#snippet programToolsPage()}
   {#key dependency?.tool}
-    {#await loadTools()}
-      <StateLoading label={text.loading} />
-    {:then { default: Tools }}
-      <Tools
-        {demo}
-        settings={desktopSettings}
-        docsAllowed={installAllowed(desktopSettings?.network)}
-        requested={dependency?.tool}
-        returnTo={resolved.canonicalDependencyFrom && routeHref(resolved.canonicalDependencyFrom)}
-        changed={() => afterSetup(false)}
-      />
-    {/await}
+    <LazyView loader={ToolsRoute} loadingLabel={text.loading}>
+      {#snippet children(Tools)}
+        <Tools
+          {demo}
+          settings={desktopSettings}
+          docsAllowed={installAllowed(desktopSettings?.network)}
+          requested={dependency?.tool}
+          returnTo={resolved.canonicalDependencyFrom && routeHref(resolved.canonicalDependencyFrom)}
+          changed={() => afterSetup(false)}
+        />
+      {/snippet}
+    </LazyView>
   {/key}
 {/snippet}
 
 {#snippet settingsPage(path: string)}
-  {#await loadSettingsPage()}
-    <StateLoading label={text.loading} />
-  {:then { default: SettingsPage }}
-    <SettingsPage
-      route={path}
-      {demo}
-      state={desktopSettings}
-      failed={desktopError}
-      retry={() => void loadDesktop()}
-      patch={patchDesktop}
-      {theme}
-      {saveTheme}
-      {linkNames}
-      {saveLinkNames}
-      {showAbout}
-      recovered={afterSetup}
-      canAdd={canEdit}
-      hasAlignment={files.some((file) => ["BAM", "CRAM"].includes(file.tag.toUpperCase()))}
-      {remoteSignOut}
-    />
-  {/await}
+  <LazyView loader={SettingsPageRoute} loadingLabel={text.loading}>
+    {#snippet children(SettingsPage)}
+      <SettingsPage
+        route={path}
+        {demo}
+        state={desktopSettings}
+        failed={desktopError}
+        retry={() => void loadDesktop()}
+        patch={patchDesktop}
+        {theme}
+        {saveTheme}
+        {linkNames}
+        {saveLinkNames}
+        {showAbout}
+        recovered={afterSetup}
+        canAdd={canEdit}
+        hasAlignment={files.some((file) => ["BAM", "CRAM"].includes(file.tag.toUpperCase()))}
+        {remoteSignOut}
+      />
+    {/snippet}
+  </LazyView>
 {/snippet}
 
 <Shell
@@ -683,17 +671,18 @@
   {/snippet}
   <main id="main" tabindex="-1" bind:this={main}>
     {#if viewerEntry}
-      {@const file = viewerEntry.file}
+      {@const activeEntry = viewerEntry}
+      {@const file = activeEntry.file}
       <div class="page" data-width="wide">
-        {#await loadViewerView()}
-          <StateLoading label={text.loading} />
-        {:then { default: ViewerView }}
-          <ViewerView
-            entry={viewerEntry}
-            theme={theme === "system" ? (systemDark ? "dark" : "light") : theme}
-            repair={file?.location && canEdit ? () => repairViewerIndex(file) : undefined}
-          />
-        {/await}
+        <LazyView loader={ViewerViewRoute} loadingLabel={text.loading}>
+          {#snippet children(ViewerView)}
+            <ViewerView
+              entry={activeEntry}
+              theme={theme === "system" ? (systemDark ? "dark" : "light") : theme}
+              repair={file?.location && canEdit ? () => repairViewerIndex(file) : undefined}
+            />
+          {/snippet}
+        </LazyView>
       </div>
     {/if}
     {#if dependency?.from}
@@ -705,22 +694,23 @@
         <ServerRecovery retry={() => void load()} />
       {/if}
       {#if resolved.refSection}
-        {#key resolved.refSection}
-          {#await loadReferences()}
-            <StateLoading label={text.loading} />
-          {:then { default: References }}
-            <References
-              {demo}
-              section={resolved.refSection}
-              {people}
-              {unassigned}
-              downloadsActive={referenceDownloadsActive}
-              requested={parsed.query.get("genome")}
-              revision={referenceRevision}
-              store={jobs}
-              {jobsApi}
-            />
-          {/await}
+        {@const refSection = resolved.refSection}
+        {#key refSection}
+          <LazyView loader={ReferencesRoute} loadingLabel={text.loading}>
+            {#snippet children(References)}
+              <References
+                {demo}
+                section={refSection}
+                {people}
+                {unassigned}
+                downloadsActive={referenceDownloadsActive}
+                requested={parsed.query.get("genome")}
+                revision={referenceRevision}
+                store={jobs}
+                {jobsApi}
+              />
+            {/snippet}
+          </LazyView>
         {/key}
       {:else if toolSettings && !dependency?.from}
         {@render programToolsPage()}
@@ -732,98 +722,105 @@
         <StateLoading label={text.loading} />
       {:else if activeJobId}
         {#key activeJobId}
-          {#await loadJobResult()}
-            <StateLoading label={text.loading} />
-          {:then { default: JobResult }}
-            <JobResult
-              id={activeJobId}
-              api={jobsApi}
-              store={jobs}
-              {people}
-              inventory={files}
-              {demo}
-              workingCopyLabels={desktopSettings?.workingCopyLabels}
-              onConversionChanged={refreshAfterConversion}
-              onNewExport={prepareNewExport}
-              openViewer={installed && !remote ? openViewer : undefined}
-            />
-          {/await}
+          <LazyView loader={JobResultRoute} loadingLabel={text.loading}>
+            {#snippet children(JobResult)}
+              <JobResult
+                id={activeJobId}
+                api={jobsApi}
+                store={jobs}
+                {people}
+                inventory={files}
+                {demo}
+                workingCopyLabels={desktopSettings?.workingCopyLabels}
+                onConversionChanged={refreshAfterConversion}
+                onNewExport={prepareNewExport}
+                openViewer={installed && !remote ? openViewer : undefined}
+              />
+            {/snippet}
+          </LazyView>
         {/key}
       {:else if parsed.statesRoute}
-        {#await loadStatesPage()}
-          <StateLoading label={text.loading} />
-        {:then { default: StatesPage }}
-          <StatesPage canAdd={canEdit} />
-        {/await}
+        <LazyView loader={StatesPageRoute} loadingLabel={text.loading}>
+          {#snippet children(StatesPage)}
+            <StatesPage canAdd={canEdit} />
+          {/snippet}
+        </LazyView>
       {:else if parsed.jobsRoute}
-        {#await loadJobsPage()}
-          <StateLoading label={text.loading} />
-        {:then { default: JobsPage }}
-          <JobsPage store={jobs} api={jobsApi} {people} inventory={files} {demo} />
-        {/await}
+        <LazyView loader={JobsPageRoute} loadingLabel={text.loading}>
+          {#snippet children(JobsPage)}
+            <JobsPage store={jobs} api={jobsApi} {people} inventory={files} {demo} />
+          {/snippet}
+        </LazyView>
       {:else if parsed.tasks || parsed.task || parsed.gene}
-        {#await loadTaskRoute()}
-          <StateLoading label={text.loading} />
-        {:then { default: TaskRoute }}
-          <TaskRoute
-            {route}
-            {parsed}
-            {resolved}
-            loading={loadState === "loading"}
-            tools={{
-              jobsApi,
-              jobs: jobs.jobs,
-              jobsReady: jobs.updated !== undefined,
-              library: loadState === "ready" ? { people, unassigned, unlisted, version } : undefined,
-              onSubmitted: watchLibraryJob,
-              openViewer: installed && !remote ? openViewer : undefined,
-              batch: callerBatch,
-              confirmBatch: batchReview.open,
-            }}
-            guided={{ ...guided, trackConversion, api: jobsApi, demo, installed, historyRevision }}
-          />
-        {/await}
+        <LazyView loader={TaskRouteView} loadingLabel={text.loading}>
+          {#snippet children(TaskRoute)}
+            <TaskRoute
+              {route}
+              {parsed}
+              {resolved}
+              loading={loadState === "loading"}
+              tools={{
+                jobsApi,
+                jobs: jobs.jobs,
+                jobsReady: jobs.updated !== undefined,
+                library: loadState === "ready" ? { people, unassigned, unlisted, version } : undefined,
+                onSubmitted: watchLibraryJob,
+                openViewer: installed && !remote ? openViewer : undefined,
+                batch: callerBatch,
+                confirmBatch: batchReview.open,
+              }}
+              guided={{ ...guided, trackConversion, api: jobsApi, demo, installed, historyRevision }}
+            />
+          {/snippet}
+        </LazyView>
       {:else if parsed.access}
-        {#await loadDesktopAccess()}
-          <StateLoading label={text.loading} />
-        {:then { default: DesktopAccess }}
-          <DesktopAccess
-            page={parsed.access}
-            {people}
-            {unassigned}
-            open={installed && !remote ? openViewer : undefined}
-          />
-        {/await}
+        {@const accessPage = parsed.access}
+        <LazyView loader={DesktopAccessRoute} loadingLabel={text.loading}>
+          {#snippet children(DesktopAccess)}
+            <DesktopAccess
+              page={accessPage}
+              {people}
+              {unassigned}
+              open={installed && !remote ? openViewer : undefined}
+            />
+          {/snippet}
+        </LazyView>
       {:else if learnRoute}
         <!-- An import with no reactive input: an {#await} that reruns remounts the lesson and moves focus (#2381). -->
-        {#await loadLearnPage()}
-          <p role="status">{learnText.loading}</p>
-        {:then { default: LearnPage }}
-          <LearnPage {...learnRoute} restoreScroll={learnTraversal} scroller={() => main} backLink={() => parentLink} />
-        {:catch}
-          <p role="alert">{learnText.loadFailed}</p>
-        {/await}
+        <LazyView loader={LearnPageRoute}>
+          {#snippet fallback()}<p role="status">{learnText.loading}</p>{/snippet}
+          {#snippet failed()}<p role="alert">{learnText.loadFailed}</p>{/snippet}
+          {#snippet children(LearnPage)}
+            <LearnPage
+              {...learnRoute}
+              restoreScroll={learnTraversal}
+              scroller={() => main}
+              backLink={() => parentLink}
+            />
+          {/snippet}
+        </LazyView>
       {:else if parsed.settings}
         {@render settingsPage(route)}
       {:else if adding && resolved.addAmbiguous}
         <p role="alert">{text.linkAmbiguous}</p>
         <a class="back" href="/next/add">{text.add}</a>
       {:else if adding && version}
+        {@const addVersion = version}
         {#key parsed.path}
-          {#await loadAddGenome()}
-            <StateLoading label={text.loading} />
-          {:then { default: AddGenome }}
-            <AddGenome
-              people={orderedPeople}
-              initialPerson={resolved.initialPerson}
-              initialFiles={resolved.initialFiles}
-              inventory={files}
-              assignment={Boolean(parsed.assignFileSlug)}
-              {version}
-              {installed}
-              refresh={() => load(false)}
-            />
-          {/await}
+          <LazyView loader={AddGenomeRoute} loadingLabel={text.loading}>
+            {#snippet children(AddGenome)}
+              <AddGenome
+                people={orderedPeople}
+                initialPerson={resolved.initialPerson}
+                initialFiles={resolved.initialFiles}
+                inventory={files}
+                assignment={Boolean(parsed.assignFileSlug)}
+                version={addVersion}
+                {installed}
+                refresh={() => load(false)}
+              />
+            {/snippet}
+          </LazyView>
         {/key}
       {:else}
         {#if !resolved.selection || loadState !== "ready"}

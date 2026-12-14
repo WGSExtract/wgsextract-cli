@@ -1270,6 +1270,7 @@ test(
     const main = page.getByRole("main");
     await page.getByRole("link", { name: "Tasks", exact: true }).click();
     await main.and(page.locator(":focus")).waitFor();
+    await main.getByRole("heading", { name: "Tasks" }).waitFor();
     assert.equal(await main.evaluate((element) => globalThis.getComputedStyle(element).outlineStyle), "none");
 
     const skip = page.getByRole("link", { name: "Skip to content" });
