@@ -436,6 +436,27 @@ def test_2711_canonical_safe_kill_helpers_enforce_bounds() -> None:
         f"Unexpected kill calls in remote SUPERVISOR script: {ssh_violations}"
     )
 
+    # Embedded standalone test-fake scripts must only call os.kill inside their inline safe_kill_pid.
+    from tests.fakes.deepvariant import _DV_COMMON
+    from tests.fakes.docker import _FAKE_DOCKER
+
+    for label, body in (
+        ("tests/fakes/docker.py::_FAKE_DOCKER", _FAKE_DOCKER),
+        ("tests/fakes/deepvariant.py::_DV_COMMON", _DV_COMMON),
+    ):
+        assert "pid <= 1 or pid > 0x7FFFFFFF" in body, (
+            f"{label} missing safe_kill_pid bounds"
+        )
+        fake_violations = _scan_python_ast(
+            label,
+            body,
+            strict_kill=True,
+            allowed_functions=frozenset({"safe_kill_pid"}),
+        )
+        assert fake_violations == [], (
+            f"Unexpected kill calls in embedded fake script {label}: {fake_violations}"
+        )
+
     # JS canonical helpers must each have exactly one non-probe process.kill call.
     for js_rel in (
         "gui/next/tests/vite-cache.mjs",
