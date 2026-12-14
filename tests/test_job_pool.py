@@ -546,13 +546,19 @@ def test_2294_process_registry_refused_survivor_kept_for_cleanup_and_never_resum
     assert registry.processes == {}
 
 
-def test_2294_process_registry_overlapping_refusal_and_cleanup_keeps_survivor_until_shutdown() -> (
-    None
-):
-    """Exhaustively interleave a refused spawn and a concurrent cleanup(scope)
-    when both termination attempts leave the process alive (poll() is None):
-    across every ordering, the registry retains cleanup ownership until a later
-    shutdown() confirms termination and clears the entry."""
+@pytest.mark.parametrize(
+    "cleaner_kills",
+    [False, True],
+    ids=["both-survive", "cleaner-kills-after-refusal-reinsert"],
+)
+def test_2294_process_registry_overlapping_refusal_and_cleanup_keeps_survivor_until_shutdown(
+    cleaner_kills: bool,
+) -> None:
+    """Exhaustively interleave a refused spawn and a concurrent cleanup(scope):
+    when both leave the process alive, ownership is retained until shutdown();
+    when refusal fails to kill and reinserts while overlapping cleanup kills,
+    cleanup removes the reinserted entry so the registry is empty before
+    shutdown()."""
     from typing import Any
 
     from tests.interleaving_harness import (
@@ -562,6 +568,8 @@ def test_2294_process_registry_overlapping_refusal_and_cleanup_keeps_survivor_un
         explore_schedules,
     )
     from wgsextract_cli.core import process_registry
+
+    saw_cleaner_killed_after_reinsert = False
 
     def scenario(scheduler: Scheduler) -> ScenarioSpec:
         registry = process_registry.ProcessRegistry()
@@ -580,7 +588,7 @@ def test_2294_process_registry_overlapping_refusal_and_cleanup_keeps_survivor_un
             if op is not None and op not in held_ops:
                 held_ops.add(op)
                 scheduler.hold(f"{op}:in_terminate")
-            if allow_kill:
+            if allow_kill or (cleaner_kills and op == "cleaner"):
                 for proc in processes:
                     if isinstance(proc, _FakeProcess):
                         proc.terminate()
@@ -605,15 +613,26 @@ def test_2294_process_registry_overlapping_refusal_and_cleanup_keeps_survivor_un
         def run_cleaner() -> None:
             registry.cleanup(scope)
 
-        def check(outcomes: dict[str, Outcome], _trace: list[str]) -> None:
-            nonlocal allow_kill
+        def check(outcomes: dict[str, Outcome], trace: list[str]) -> None:
+            nonlocal allow_kill, saw_cleaner_killed_after_reinsert
             for name, out in outcomes.items():
                 assert out.status == "returned", f"{name} raised {out.error!r}"
             (proc,) = spawned
             assert terminate_hits >= 1
-            assert proc.poll() is None
-            assert proc in registry.processes.get("surviving-tool", set())
+            if proc.poll() is not None:
+                # Confirmed dead before shutdown: registry must already be empty.
+                assert proc.poll() == -15
+                assert registry.processes == {}
+                if (
+                    "spawner:in_terminate" in trace
+                    and "cleaner:in_terminate" in trace
+                    and trace.index("spawner:in_terminate")
+                    < trace.index("cleaner:in_terminate")
+                ):
+                    saw_cleaner_killed_after_reinsert = True
+                return
 
+            assert proc in registry.processes.get("surviving-tool", set())
             # Shutdown must still own the survivor, stop it, and clear it.
             allow_kill = True
             registry.shutdown()
@@ -628,6 +647,8 @@ def test_2294_process_registry_overlapping_refusal_and_cleanup_keeps_survivor_un
 
     explored = explore_schedules(scenario, max_schedules=50)
     assert explored >= 4
+    if cleaner_kills:
+        assert saw_cleaner_killed_after_reinsert
 
 
 def test_2294_run_jobs_cancel_racing_submission_worker_execution_and_group_followup() -> (

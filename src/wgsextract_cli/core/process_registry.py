@@ -119,15 +119,13 @@ class ProcessRegistry:
             terminate_trees([process])
             if (run := self._spawn_owner.get()) is not None:
                 run.cleanup(scope, rescan=True)
-            # Drop confirmed-stopped processes so refused launches do not leak,
-            # while retaining any survivor for subsequent cleanup/shutdown even
+            # Reconcile under _lock: drop confirmed-stopped processes so
+            # refused launches do not leak, while retaining any survivor even
             # if a concurrent cleanup() popped it without confirming exit.
-            if process.poll() is not None:
-                self._unregister_process(key, process)
-            else:
-                with self._lock:
-                    self.processes.setdefault(key, set()).add(process)
-                    self._scopes[process] = scope
+            if self._reconcile_terminated([(key, process, scope)]):
+                if uses_windows_processes() and (job := _owned_jobs.get(process)):
+                    job.close()
+                _owned_groups.pop(process, None)
             return False
         return True
 
@@ -297,6 +295,26 @@ class ProcessRegistry:
             else:
                 self._refusing.discard(scope)
 
+    def _reconcile_terminated(
+        self, items: Sequence[tuple[str, subprocess.Popen[Any], object]]
+    ) -> list[subprocess.Popen[Any]]:
+        """Reconcile ownership after termination: keep survivors, drop exited."""
+        exited: list[subprocess.Popen[Any]] = []
+        with self._lock:
+            for key, process, proc_scope in items:
+                if process.poll() is None:
+                    self.processes.setdefault(key, set()).add(process)
+                    self._scopes[process] = proc_scope
+                else:
+                    processes = self.processes.get(key)
+                    if processes:
+                        processes.discard(process)
+                        if not processes:
+                            del self.processes[key]
+                    self._scopes.pop(process, None)
+                    exited.append(process)
+        return exited
+
     def cleanup(self, scope: object | None = None) -> None:
         """Terminate registered process trees (only ``scope``'s when given),
         escalating Unix groups to SIGKILL."""
@@ -315,17 +333,10 @@ class ProcessRegistry:
                 if not processes:
                     del self.processes[key]
         terminate_trees([process for _, process, _ in stopped])
-        # Retain cleanup ownership for any process whose exit was not confirmed.
-        survivors = [
-            (key, process, proc_scope)
-            for key, process, proc_scope in stopped
-            if process.poll() is None
-        ]
-        if survivors:
-            with self._lock:
-                for key, process, proc_scope in survivors:
-                    self.processes.setdefault(key, set()).add(process)
-                    self._scopes[process] = proc_scope
+        # Keep unconfirmed survivors and drop any confirmed-exited process
+        # (including one reinserted by a racing refusal before this kill).
+        if stopped:
+            self._reconcile_terminated(stopped)
         if (run := self._posix_run) is not None:
             run.cleanup(scope)
 
