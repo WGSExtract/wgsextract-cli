@@ -30,6 +30,7 @@ from scripts.ci_bugfix_red_green import (
 )
 from scripts.ci_bugfix_verdict import ReplayRunResult
 from scripts.ci_test_dependencies import ROOT
+from scripts.safe_kill import safe_kill_pid
 from tests.test_ci_required import LINUX_BASH, workflow_shell
 
 CI_POLICY = True
@@ -1431,7 +1432,7 @@ def test_2607_node_replay_timeout_terminates_spawned_child_processes(
                     )
                 else:
                     try:
-                        os.kill(pid, signal.SIGKILL)
+                        safe_kill_pid(pid, signal.SIGKILL)
                     except ProcessLookupError:
                         pass
 

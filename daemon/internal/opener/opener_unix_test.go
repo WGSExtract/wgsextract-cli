@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
 
 func TestDetachedLaunchRealProcessLifecycle(t *testing.T) {
@@ -69,12 +71,12 @@ func TestDetachedLaunchRealProcessLifecycle(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if pid == 0 {
-		t.Fatal("detached child did not write PID file")
+	if pid <= 1 {
+		t.Fatalf("detached child did not write valid PID > 1 (got %d)", pid)
 	}
 	t.Cleanup(func() {
-		_ = syscall.Kill(-pid, syscall.SIGKILL)
-		_ = syscall.Kill(pid, syscall.SIGKILL)
+		_ = runner.SafeKillProcessGroup(pid, syscall.SIGKILL)
+		_ = runner.SafeKillPID(pid, syscall.SIGKILL)
 	})
 
 	// Confirm the detached process is still alive after Launch returned.

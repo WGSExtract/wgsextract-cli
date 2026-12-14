@@ -18,6 +18,7 @@ import pytest
 
 from wgsextract_cli.cli import dispatch
 from wgsextract_cli.core import live_status, utils
+from wgsextract_cli.core.process_registry import safe_killpg
 from wgsextract_cli.core.progress import ContigProgress, Heartbeat
 from wgsextract_cli.core.utils import popen, run_command, wait_with_cancel
 
@@ -194,7 +195,7 @@ def test_1213_cancellation_stops_relay_after_launcher_exits():
                 assert process.wait(timeout=1) == 0
             finally:
                 with contextlib.suppress(ProcessLookupError):
-                    os.killpg(process.pid, signal.SIGKILL)
+                    safe_killpg(process.pid, signal.SIGKILL)
 
 
 def _read(fd: int) -> bytes:

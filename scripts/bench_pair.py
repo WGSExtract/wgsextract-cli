@@ -39,6 +39,11 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal
 
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts.safe_kill import safe_killpg  # noqa: E402
+
 Side = Literal["A", "B"]
 
 _TERM_GRACE_SECONDS = 2.0
@@ -179,7 +184,7 @@ def _terminate_process_tree(
         else:
             pgid = proc.pid
             try:
-                os.killpg(pgid, signal.SIGTERM)
+                safe_killpg(pgid, signal.SIGTERM)
             except (ProcessLookupError, PermissionError):
                 pass
             deadline = time.monotonic() + grace
@@ -187,7 +192,7 @@ def _terminate_process_tree(
                 while time.monotonic() < deadline:
                     if proc.poll() is not None:
                         try:
-                            os.killpg(pgid, 0)
+                            safe_killpg(pgid, 0)
                         except (ProcessLookupError, PermissionError):
                             break
                     time.sleep(0.025)
@@ -195,19 +200,19 @@ def _terminate_process_tree(
                 needs_kill = proc.poll() is None
                 if not needs_kill:
                     try:
-                        os.killpg(pgid, 0)
+                        safe_killpg(pgid, 0)
                         needs_kill = True
                     except (ProcessLookupError, PermissionError):
                         needs_kill = False
                 if needs_kill:
                     try:
-                        os.killpg(pgid, signal.SIGKILL)
+                        safe_killpg(pgid, signal.SIGKILL)
                     except (ProcessLookupError, PermissionError):
                         pass
                     kill_deadline = time.monotonic() + 2.0
                     while time.monotonic() < kill_deadline:
                         try:
-                            os.killpg(pgid, 0)
+                            safe_killpg(pgid, 0)
                         except (ProcessLookupError, PermissionError):
                             break
                         time.sleep(0.01)

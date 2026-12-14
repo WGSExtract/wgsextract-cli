@@ -21,6 +21,11 @@ from pathlib import Path
 from types import FrameType, TracebackType
 from typing import NoReturn
 
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts.safe_kill import safe_killpg  # noqa: E402
+
 
 def _utc() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -368,7 +373,7 @@ class LongRun:
                     if child is not None and (status != 0 or self._pending_signal):
                         # A failed or interrupted leader may already be reaped while its workers are still alive.
                         try:
-                            os.killpg(child.pid, signal.SIGKILL)
+                            safe_killpg(child.pid, signal.SIGKILL)
                         except ProcessLookupError:
                             pass
                         child.wait()

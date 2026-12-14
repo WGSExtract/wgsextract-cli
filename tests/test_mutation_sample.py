@@ -17,6 +17,7 @@ import pytest
 
 from scripts import mutation_sample
 from scripts.mutation_sample import ModuleScore, Mutant, compare
+from scripts.safe_kill import safe_kill_pid
 
 
 @pytest.fixture(autouse=True)
@@ -306,7 +307,7 @@ def test_2454_timeout_and_interrupt_kill_sleeping_child_before_restore(
                 )
             else:
                 try:
-                    os.kill(child_pid, signal.SIGKILL)
+                    safe_kill_pid(child_pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
 
@@ -431,6 +432,6 @@ def test_2454_interrupt_after_leader_reaped_still_kills_posix_descendant(
             and _process_is_alive(child_pid)
         ):
             try:
-                os.kill(child_pid, signal.SIGKILL)
+                safe_kill_pid(child_pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
