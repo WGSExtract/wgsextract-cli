@@ -294,6 +294,11 @@ func (s *Server) defaultMoveWorkspace(
 		}
 	}
 
+	// Check whether from itself is a real directory (not a symlink) BEFORE moving so
+	// rollback knows whether directory contents moved with the rename or stayed in place.
+	linfo, lerr := os.Lstat(from)
+	movedDirItself := lerr == nil && linfo.Mode()&os.ModeSymlink == 0 && linfo.IsDir()
+
 	// Move workspace directory if it exists on disk, else create the target directory.
 	movedFromDisk := false
 	createdDestOnly := false
@@ -379,7 +384,7 @@ func (s *Server) defaultMoveWorkspace(
 			if rerr := os.Rename(dest, from); rerr == nil {
 				if rewroteCfg {
 					restoreTarget := origCfgTarget
-					if isSameOrInsidePath(canonDest, origCfgTarget) {
+					if movedDirItself && isSameOrInsidePath(canonDest, origCfgTarget) {
 						restoreTarget = relocatePathPrefix(origCfgTarget, canonDest, canonFrom)
 					}
 					if cerr := restoreConfig(restoreTarget); cerr != nil {
@@ -393,7 +398,7 @@ func (s *Server) defaultMoveWorkspace(
 		if rerr := os.Rename(remainingSource, from); rerr == nil {
 			_ = os.RemoveAll(dest)
 			remainingSource = ""
-			if rewroteCfg && !isSameOrInsidePath(canonDest, origCfgTarget) {
+			if rewroteCfg && !(movedDirItself && isSameOrInsidePath(canonDest, origCfgTarget)) {
 				if cerr := restoreConfig(origCfgTarget); cerr != nil {
 					return true, cerr
 				}

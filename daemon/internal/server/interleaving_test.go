@@ -538,6 +538,101 @@ func TestInterleavingWorkspaceMoveRollsBackOnStateRewriteFailure(t *testing.T) {
 	}
 }
 
+// TestInterleavingWorkspaceMoveSymlinkRootRollbackRestoresActualConfigTarget verifies that
+// when the workspace root itself is a relative symlink (A/ws -> data) moved to B/ws,
+// rollback restores B/data/config.toml directly in place instead of remapping it onto
+// A/data/config.toml, leaving A/data/config.toml completely untouched.
+func TestInterleavingWorkspaceMoveSymlinkRootRollbackRestoresActualConfigTarget(t *testing.T) {
+	tmp := t.TempDir()
+	bundle1 := filepath.Join(tmp, "bundle1")
+	dirA := filepath.Join(tmp, "A")
+	dirB := filepath.Join(tmp, "B")
+	dataA := filepath.Join(dirA, "data")
+	dataB := filepath.Join(dirB, "data")
+	oldWS := filepath.Join(dirA, "ws")
+	newWS := filepath.Join(dirB, "ws")
+
+	writeMinimalBundleManifest(t, bundle1, "bundle-one")
+	for _, d := range []string{dataA, dataB} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("data", oldWS); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink unavailable on Windows: %v", err)
+		}
+		t.Fatalf("symlink A/ws -> data: %v", err)
+	}
+
+	cfgAPath := filepath.Join(dataA, "config.toml")
+	cfgBPath := filepath.Join(dataB, "config.toml")
+	origACfg := fmt.Sprintf("label = \"A-original\"\noutdir = %q\n", filepath.ToSlash(filepath.Join(oldWS, "a-out")))
+	origBCfg := fmt.Sprintf("label = \"B-original\"\noutdir = %q\n", filepath.ToSlash(filepath.Join(oldWS, "b-out")))
+	if err := os.WriteFile(cfgAPath, []byte(origACfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfgBPath, []byte(origBCfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	initStateRaw, _ := json.Marshal(map[string]any{
+		"configFilePaths": map[string]any{"main": filepath.Join(oldWS, "config.toml")},
+	})
+	statePath := filepath.Join(bundle1, "state.json")
+	if err := os.WriteFile(statePath, initStateRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	srv, err := New(Config{
+		APIToken:            testDesktopToken,
+		BundleRoot:          bundle1,
+		WorkspaceDir:        oldWS,
+		ConfigFilePath:      filepath.Join(oldWS, "config.toml"),
+		AppSettingsFilePath: filepath.Join(tmp, "settings.json"),
+	})
+	if err != nil {
+		t.Fatalf("New server: %v", err)
+	}
+	defer srv.Close()
+
+	// Fail state.json rewrite right after A/ws was renamed to B/ws and B/data/config.toml was rewritten.
+	var breakOnce sync.Once
+	srv.onBeforeStateWriteAdmit = func() {
+		breakOnce.Do(func() {
+			_ = os.Remove(statePath)
+			_ = os.Mkdir(statePath, 0o700)
+		})
+	}
+
+	moveBody, _ := json.Marshal(map[string]any{"folder": newWS})
+	moveRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(moveRec, desktopJSONRequest(context.Background(), http.MethodPost, "/api/workspace-location/move", moveBody, map[string]string{
+		"X-WGSE-Bundle-Generation": "0",
+	}))
+
+	if !bytes.Contains(moveRec.Body.Bytes(), []byte(`"type":"error"`)) {
+		t.Fatalf("expected stream error event on state.json rewrite failure, got code=%d body=%s", moveRec.Code, moveRec.Body.String())
+	}
+	if got := srv.activeWorkspaceDir(); got != oldWS {
+		t.Fatalf("expected active workspace to remain %q, got %q", oldWS, got)
+	}
+	if linkTarget, err := os.Readlink(oldWS); err != nil || linkTarget != "data" {
+		t.Fatalf("expected A/ws symlink restored to 'data', got %q (err=%v)", linkTarget, err)
+	}
+	if _, err := os.Lstat(newWS); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected B/ws to be gone after rollback, lstat err=%v", err)
+	}
+	gotB, err := os.ReadFile(cfgBPath)
+	if err != nil || string(gotB) != origBCfg {
+		t.Fatalf("expected B/data/config.toml restored verbatim, got %q want %q (err=%v)", gotB, origBCfg, err)
+	}
+	gotA, err := os.ReadFile(cfgAPath)
+	if err != nil || string(gotA) != origACfg {
+		t.Fatalf("expected A/data/config.toml untouched, got %q want %q (err=%v)", gotA, origACfg, err)
+	}
+}
+
 // TestInterleavingConcurrentClassicStateSavesPreserveAllPatchesAndMonotonicConsent verifies
 // that concurrent Classic state.json saves serialize cleanly under the file lock without
 // losing disjoint fields, finishedJob history entries, or monotonic health consent version.
