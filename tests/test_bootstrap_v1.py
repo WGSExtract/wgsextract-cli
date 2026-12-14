@@ -431,6 +431,8 @@ def test_2609_bootstrap_repair_refuses_an_online_only_manifest(
 def test_2609_chm13_all_sites_place_chrM_on_chm13s_own_chrM() -> None:
     """Review: the CHM13 targets kept rCRS chrM positions, though CHM13's chrM
     has another origin; they take the CHM13 site map's bridge instead."""
+    from tests.microarray_template_cache import chm13_site_map_cache_dir
+
     # 3 and 26 are site-map sites; 5000 isn't, so it takes the pinned
     # alignment; 3100 is beside rCRS's 3107 placeholder indel, so it's left out.
     rcrs = [
@@ -443,7 +445,7 @@ def test_2609_chm13_all_sites_place_chrM_on_chm13s_own_chrM() -> None:
         iter([("t", "GRCh37", iter(rcrs))]),
         "CHM13v2",
         {"GRCh37": lambda _chrom, _pos: None},
-        build_all_sites.chm13_mito(),
+        build_all_sites.chm13_mito(cache_dir=chm13_site_map_cache_dir()),
     )
     assert markers == {
         ("chrM", 15995): "rsM3",

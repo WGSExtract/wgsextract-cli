@@ -4,11 +4,11 @@ import csv
 
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.htslib_helpers import (
     bgzip_index,
     needs_htslib,
     require_runnable,
-    run_wgsextract,
     sam_to_bam,
     snp_sample,
     vcf_calls,

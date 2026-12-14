@@ -1,3 +1,4 @@
+import { conversionRequiredCode, destructiveDisabledCode, labFileProtectedCode } from "../../../app/shared/policy.ts";
 import { message } from "../locale.ts";
 import type { Conversion } from "./convert.ts";
 import { moveOp, type FollowUpOp } from "./verification.ts";
@@ -107,13 +108,13 @@ export const verificationText = {
 
 export function followUpError(op: FollowUpOp, code?: string) {
   switch (code) {
-    case "conversion_required":
+    case conversionRequiredCode():
       return message("next.verify.errors.this-conversion-receipt-is-no-longer-available-run");
     case "verification_required":
       return message("next.verify.errors.this-verification-receipt-is-no-longer-current-verify");
-    case "destructive":
+    case destructiveDisabledCode():
       return verificationText.optIn;
-    case "lab_file_protected":
+    case labFileProtectedCode():
       return message("next.libraryMeta.deleteOutputsLabBlocked");
     case "busy":
       return message("next.verify.errors.the-server-could-not-check-job-activity-and");

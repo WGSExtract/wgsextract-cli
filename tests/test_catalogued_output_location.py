@@ -6,12 +6,8 @@ from uuid import uuid4
 
 import pytest
 
-from tests.htslib_helpers import (
-    needs_htslib,
-    run_wgsextract,
-    sam_to_bam,
-    write_build_vcf,
-)
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import needs_htslib, sam_to_bam, write_build_vcf
 from tests.server_helpers import _serve
 from wgsextract_cli.api.vcf import VcfExportParams, export
 from wgsextract_cli.core import users_workspace

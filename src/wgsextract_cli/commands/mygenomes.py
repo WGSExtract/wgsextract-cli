@@ -16,7 +16,6 @@ from wgsextract_cli.api._specs.mygenomes import (
     MyGenomesSetParams,
     MyGenomesShowParams,
 )
-from wgsextract_cli.cli.registration.mygenomes import register as register
 from wgsextract_cli.core.dataless_io import (
     OnlineOnlyError,
     without_dataless_materialization,
@@ -405,7 +404,6 @@ def run_migrate(params: MyGenomesMigrateParams) -> None:
 
 
 __all__ = [
-    "register",
     "run_add",
     "run_import",
     "run_list",

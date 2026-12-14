@@ -18,6 +18,7 @@
   import { libraryViewerEntry, viewerFormat, type OpenViewer } from "../access/viewer.ts";
   import TermLink from "../learn/TermLink.svelte";
   import FileActions from "./FileActions.svelte";
+  import FileMenuItems from "./FileMenuItems.svelte";
   import FileOriginBadges from "./FileOriginBadges.svelte";
   import type { LibraryManage } from "./metadata-text.ts";
   import type { ReadGroup } from "./read-pairs.ts";
@@ -162,63 +163,81 @@
   );
 </script>
 
+{#snippet libraryMenu(close: () => void)}
+  {#if unlist}
+    <FileMenuItems
+      files={related}
+      {person}
+      {manage}
+      {onManageError}
+      {review}
+      {unlist}
+      {toggleOrigin}
+      {moveFile}
+      onAct={(callback: () => void) => {
+        close();
+        callback();
+      }}
+      onDone={close}
+    />
+  {/if}
+{/snippet}
+
 <div class="file-row">
-  <div class="file-identity">
-    <div class="file-title">
+  <div class="file-head">
+    <div class="file-name-group">
       {#if kindIcon}<WgseIcon name={kindIcon} size={16} class="file-kind-icon" aria-hidden="true" />{/if}
-      <span class="tag">
-        {#if file.tag === "CRAM"}<TermLink term="cram" />{:else}{file.tag === "RAW"
-            ? "MICROARRAY"
-            : file.tag === "unknown"
-              ? text.unknown
-              : file.tag}{/if}
-      </span>
-      <FileOriginBadges {file} primary={group.files.every((item) => item.primary)} />
       <bdi class="filename">{group.name}</bdi>
     </div>
-    {#if folder}<small class="file-folder"><bdi>{folder}</bdi></small>{/if}
-  </div>
-  <div class="file-details">
-    <div class="file-metadata">
-      <span>{metadata}</span>
-      {#if coverage}
-        <span class="file-metric">
-          <span aria-hidden="true"> · </span>
-          {#if showCoverage}
-            <button
-              type="button"
-              class="coverage-link"
-              aria-controls="person-coverage"
-              onclick={() => showCoverage?.(file.id)}
-            >
-              {coverage}
-            </button>
-          {:else}{coverage}{/if}
-        </span>
-      {/if}
-    </div>
-    {#if preferred || helper}
-      <p class="file-helper">{preferred ? message("next.intake.preferredSource") : helper}</p>
-    {/if}
-  </div>
-  <div class="file-controls">
     <div class="file-status">
       <Status tone={status}>{statusLabel}</Status>
       {#if reason}<small>{reason}</small>{/if}
       {#if building && showProgress}<progress aria-label={text.progress(file.name)} max="1" value={fraction}
         ></progress>{/if}
     </div>
-    <div class="file-actions">
-      {#if installed && transfers[0]}
-        {@const item = transfers[0]}
-        <ArtifactActions
-          name={item.name}
-          target={item.target}
-          viewable={!!inlineType(item.name, item.size)}
-          nativeOpen={systemOpenable(item.name)}
-          extra={transfers.slice(1)}
-        />
+  </div>
+  <div class="file-sub">
+    <div class="file-meta-stack">
+      <div class="file-facts-row">
+        <div class="file-badges">
+          <span class="tag">
+            {#if file.tag === "CRAM"}<TermLink term="cram" />{:else}{file.tag === "RAW"
+                ? "MICROARRAY"
+                : file.tag === "unknown"
+                  ? text.unknown
+                  : file.tag}{/if}
+          </span>
+          <FileOriginBadges {file} primary={group.files.every((item) => item.primary)} />
+        </div>
+        {#if metadata || coverage}
+          <div class="file-metadata">
+            <span>{metadata}</span>
+            {#if coverage}
+              <span class="file-metric">
+                <span aria-hidden="true"> · </span>
+                {#if showCoverage}
+                  <button
+                    type="button"
+                    class="coverage-link"
+                    aria-controls="person-coverage"
+                    onclick={() => showCoverage?.(file.id)}
+                  >
+                    {coverage}
+                  </button>
+                {:else}{coverage}{/if}
+              </span>
+            {/if}
+          </div>
+        {/if}
+        {#if folder}
+          <small class="file-folder"><bdi>{folder}</bdi></small>
+        {/if}
+      </div>
+      {#if preferred || helper}
+        <p class="file-helper">{preferred ? message("next.intake.preferredSource") : helper}</p>
       {/if}
+    </div>
+    <div class="file-actions">
       {#if !remote() && person && ancestry && !issue && !pending && !onlineOnly}
         <a class="ui-button" data-size="small" href={taskHref("haplogroups", { person, file })}>
           {message(file.tag === "RAW" ? "next.files.estimateProportions" : "next.files.useForAncestry")}
@@ -251,7 +270,19 @@
           <WgseIcon name="person-genome" size={16} aria-hidden="true" />{text.choosePerson}
         </a>
       {/if}
-      {#if unlist}
+      {#if installed && transfers[0]}
+        {@const item = transfers[0]}
+        <ArtifactActions
+          name={item.name}
+          target={item.target}
+          viewable={!!inlineType(item.name, item.size)}
+          nativeOpen={systemOpenable(item.name)}
+          extra={transfers.slice(1)}
+          buttonKind="default"
+          menuLabel={text.fileActions(group.name)}
+          extraMenu={unlist ? libraryMenu : undefined}
+        />
+      {:else if unlist}
         <FileActions
           files={related}
           label={group.name}
@@ -271,60 +302,115 @@
 <style>
   .file-row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) fit-content(65%);
-    align-items: start;
-    column-gap: var(--sp-3);
+    gap: var(--sp-2);
     padding: var(--sp-3) var(--sp-4);
-  }
-  .file-identity,
-  .file-details {
     min-inline-size: 0;
+  }
+  .file-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--sp-1) var(--sp-3);
+    min-inline-size: 0;
+  }
+  .file-name-group {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    flex: 1 1 16rem;
+    min-inline-size: 0;
+  }
+  .file-name-group :global(.file-kind-icon) {
+    flex: none;
+    color: var(--c-text-2);
+  }
+  .file-name-group .filename {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    color: var(--c-text);
+    font-family: var(--font-mono);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    line-height: 1.4;
+    letter-spacing: -0.01em;
     overflow-wrap: anywhere;
   }
-  .file-details {
-    grid-column: 1 / -1;
+  .file-status {
+    display: grid;
+    justify-items: end;
+    flex: 0 1 auto;
+    margin-inline-start: auto;
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    text-align: end;
+    overflow-wrap: anywhere;
   }
-  .file-title,
-  .file-actions {
-    display: flex;
-    gap: var(--sp-2);
-    min-inline-size: 0;
+  .file-status :global(.status) {
+    white-space: nowrap;
   }
-  .file-title {
-    align-items: center;
-  }
-  .file-title :global(.file-kind-icon) {
-    flex: none;
+  .file-status small {
     color: var(--c-text-2);
+    font-size: var(--fs-xs);
+    font-weight: 400;
   }
-  .file-title .tag {
+  .file-sub {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2) var(--sp-4);
+    min-inline-size: 0;
+  }
+  .file-meta-stack {
+    display: grid;
+    gap: var(--sp-1);
+    flex: 1 1 16rem;
+    min-inline-size: 0;
+  }
+  .file-facts-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sp-1) var(--sp-2);
+    min-inline-size: 0;
+  }
+  .file-badges {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .file-badges .tag {
     flex: none;
   }
-  .file-title .filename {
-    min-inline-size: 0;
-    font-size: var(--fs-sm);
-    font-weight: 550;
-  }
-  .file-folder,
   .file-metadata,
+  .file-folder,
   .file-helper {
     color: var(--c-text-2);
-    font-size: var(--fs-sm);
-    margin: 0;
-  }
-  .file-folder {
-    display: block;
-    margin-block-start: var(--sp-1);
     font-size: var(--fs-xs);
+    line-height: 1.4;
+    margin: 0;
+    overflow-wrap: anywhere;
   }
   .file-metadata {
-    margin-block-start: var(--sp-1);
+    font-variant-numeric: tabular-nums;
+  }
+  .file-folder {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: var(--r-xs);
+    background: var(--c-surface-2);
+    color: var(--c-text-3);
+    font-family: var(--font-mono);
+    font-size: var(--fs-2xs);
   }
   .file-metric {
     display: inline-block;
   }
   .coverage-link {
-    min-block-size: 24px;
+    min-block-size: 22px;
     border: 0;
     padding: 0;
     background: transparent;
@@ -339,32 +425,16 @@
     color: var(--c-primary-hover);
   }
   .file-helper {
-    margin-block-start: var(--sp-1);
-  }
-  .file-controls {
-    grid-area: 1 / 2;
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    align-items: center;
-    gap: var(--sp-1) var(--sp-3);
-    min-inline-size: 0;
-  }
-  .file-status {
-    display: grid;
-    justify-items: end;
-    font-size: var(--fs-sm);
-    text-align: end;
-    overflow-wrap: anywhere;
-  }
-  .file-status small {
-    color: var(--c-text-2);
-    font-size: var(--fs-xs);
+    color: var(--c-text-3);
   }
   .file-actions {
-    align-items: center;
+    display: flex;
     flex-wrap: wrap;
+    align-items: center;
     justify-content: flex-end;
+    gap: 6px;
+    margin-inline-start: auto;
+    min-inline-size: 0;
   }
   .file-actions:empty {
     display: none;
@@ -377,27 +447,28 @@
   @media (max-width: 600px) {
     .file-row {
       position: relative;
-      grid-template-columns: minmax(0, 1fr);
-      row-gap: var(--sp-1);
+      padding: var(--sp-3);
     }
-    .file-controls {
-      grid-area: auto;
-      justify-content: space-between;
+    .file-name-group {
+      flex-basis: 12rem;
     }
     .file-status {
       justify-items: start;
+      margin-inline-start: 0;
       text-align: start;
     }
     .file-actions {
-      margin-inline-start: auto;
+      justify-content: flex-start;
+      margin-inline-start: 0;
+      inline-size: 100%;
     }
     .file-row :global(.file-overflow) {
       position: static;
     }
     .file-row :global(.file-overflow-menu) {
       inset-block-start: calc(100% - var(--sp-2));
-      inset-inline-end: var(--sp-4);
-      max-inline-size: min(16rem, calc(100% - 2 * var(--sp-4)));
+      inset-inline-end: var(--sp-3);
+      max-inline-size: min(16rem, calc(100% - 2 * var(--sp-3)));
     }
   }
   @media (max-width: 800px), (pointer: coarse) {

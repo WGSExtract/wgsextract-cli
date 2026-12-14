@@ -8,7 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import bgzip_index, needs_htslib, run_wgsextract
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import bgzip_index, needs_htslib
 from wgsextract_cli import api
 from wgsextract_cli.core.raw.diploid_codes import (
     decode_diploid_base,

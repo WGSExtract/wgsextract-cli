@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.ci_changes import routes
+from scripts.ci_changes import gui_ci_routes, routes
 from scripts.ci_test_dependencies import docs_test_targets, repository_guard_targets
 from tests.test_github_actions_policy import (
     event_path_filters as event_path_filters,
@@ -219,35 +219,21 @@ def test_docs_fast_path_909_pr_generated_docs_keep_freshness_checks(
     assert routes([reference])["docs"]
 
 
-@pytest.mark.parametrize(
-    "path",
-    [
+def test_1531_generated_inputs_and_helpers_trigger_pages_deployment() -> None:
+    paths = (
+        # Generated reference inputs (#1531)
         "src/wgsextract_cli/api/_params.py",
         "src/wgsextract_cli/commands/registry.py",
         "src/wgsextract_cli/core/settings_schema.py",
         "docs/data/configuration-guide.md",
-    ],
-)
-def test_1531_generated_reference_inputs_trigger_pages_deployment(path: str) -> None:
-    assert "pages.yml" in triggered_workflows([path])
-
-
-def test_1778_mockup_git_helper_edits_trigger_pages_deployment() -> None:
-    assert "pages.yml" in triggered_workflows(["scripts/maintainer_git.py"])
-
-
-def test_1781_shared_site_validator_changes_trigger_pages() -> None:
-    assert "pages.yml" in triggered_workflows(["scripts/site_source_validation.py"])
-
-
-def test_docs_screenshot_capture_changes_trigger_pages() -> None:
-    assert "pages.yml" in triggered_workflows(
-        ["gui/app/scripts/capture-docs-screenshot.mjs"]
+        # Mockup git helper (#1778), shared site validator (#1781), screenshot & release helpers
+        "scripts/maintainer_git.py",
+        "scripts/site_source_validation.py",
+        "gui/app/scripts/capture-docs-screenshot.mjs",
+        "scripts/update_site_release.py",
     )
-
-
-def test_site_release_updater_changes_trigger_pages() -> None:
-    assert "pages.yml" in triggered_workflows(["scripts/update_site_release.py"])
+    for path in paths:
+        assert "pages.yml" in triggered_workflows([path]), path
 
 
 def test_docs_fast_path_909_pr_code_still_runs_external_workflows() -> None:
@@ -264,7 +250,7 @@ def test_docs_fast_path_909_pr_code_still_runs_external_workflows() -> None:
     "path",
     [
         "scripts/gen_server_openapi.py",
-        "src/wgsextract_cli/server/http_api.py",
+        "src/wgsextract_cli/server/openapi.py",
         "src/wgsextract_cli/server/transport.py",
     ],
 )
@@ -292,3 +278,70 @@ def test_1706_gui_checks_route_rust_and_python_changes(path: str, native: bool) 
     workflows = triggered_workflows([path], "pull_request", action="ready_for_review")
     assert "gui-ci.yml" in workflows
     assert ("gui-rust.yml" in workflows) is native
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("gui/scripts/dev_setup.sh", True),
+        ("gui/scripts/dev_setup.ps1", True),
+        ("gui/scripts/dev_setup.py", True),
+        ("gui/scripts/smoke-dev.py", True),
+        ("gui/Makefile", True),
+        ("gui/make.ps1", True),
+        ("gui/pyproject.toml", True),
+        ("gui/uv.lock", True),
+        ("gui/app/package-lock.json", True),
+        ("gui/app/tsconfig.json", True),
+        ("gui/next/package-lock.json", True),
+        ("gui/next/vite.config.js", True),
+        ("gui/next/scripts/dev.mjs", True),
+        ("gui/next/scripts/locale-catalogues.mjs", True),
+        ("gui/app/scripts/build-policy-bundle.mjs", True),
+        ("gui/app/scripts/build-server-contracts.mjs", True),
+        ("gui/app/scripts/build-web-assets.mjs", True),
+        ("gui/app/scripts/build-wgse-icons.mjs", True),
+        ("gui/app/scripts/run-daemon.mjs", True),
+        ("gui/app/scripts/run-tauri.mjs", True),
+        ("gui/app/web/packagers/tauri/src/main.rs", True),
+        ("gui/examples/WGSExtract/manifest.json", True),
+        ("gui/resources/BuiltinStrings/strings.en.toml", True),
+        ("scripts/gen_server_openapi.py", True),
+        ("daemon/go.mod", True),
+        (".github/workflows/gui-dev-setup.yml", True),
+        (".github/actions/setup-gui/action.yml", True),
+        ("gui/next/src/routes/library/model.ts", False),
+        ("gui/app/web/src/server/action-runner.ts", False),
+        ("gui/app/tests/conformance.test.mjs", False),
+        ("gui/examples/WGSExtract/pages/library.json", False),
+        ("gui/resources/BuiltinStrings/strings.de.toml", False),
+    ],
+)
+def test_2292_gui_dev_setup_triggers_only_on_bootstrap_and_tauri_inputs(
+    path: str, expected: bool
+) -> None:
+    selected = triggered_workflows([path], "pull_request", action="ready_for_review")
+    assert ("gui-dev-setup.yml" in selected) is expected
+
+
+def test_2292_policy_change_triggers_gui_ci_and_next_browser() -> None:
+    paths = ["policy/defaults/clinical.json"]
+    selected = triggered_workflows(paths, "pull_request", action="ready_for_review")
+    assert "gui-ci.yml" in selected
+    assert gui_ci_routes(paths) == {"workflows": False, "next_browser": True}
+
+
+def test_2292_ancestry_regions_change_triggers_gui_ci_and_next_browser() -> None:
+    paths = ["scripts/ancestry_reference/regions.py"]
+    selected = triggered_workflows(paths, "pull_request", action="ready_for_review")
+    assert "gui-ci.yml" in selected
+    assert gui_ci_routes(paths) == {"workflows": False, "next_browser": True}
+
+
+def test_2292_gui_ci_gates_workflows_and_next_browser_via_changes_job() -> None:
+    workflow = (
+        Path(__file__).resolve().parents[1] / ".github/workflows/gui-ci.yml"
+    ).read_text(encoding="utf-8")
+    assert "scripts/ci_changes.py --gui --base HEAD^1 --head HEAD" in workflow
+    assert "needs.changes.outputs.workflows == 'true'" in workflow
+    assert "needs.changes.outputs.next_browser == 'true'" in workflow

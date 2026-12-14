@@ -78,6 +78,73 @@ const ops = [
     kind: "job",
     params: { required: ["input"], properties: { input: path, mother: path, father: path } },
   },
+  {
+    op: "lookup",
+    kind: "job",
+    params: {
+      required: ["input"],
+      properties: {
+        input: path,
+        rsid: { type: "string" },
+        gene: { type: "string" },
+        locus: { type: "string" },
+        sample: { type: "string" },
+        gvcf: path,
+        report: path,
+        limit: { type: "integer", default: 50, minimum: 1 },
+      },
+    },
+  },
+  {
+    op: "vcf/compare",
+    kind: "job",
+    params: {
+      required: ["callset"],
+      properties: {
+        callset: { type: "array", items: { type: "string" } },
+        mode: { type: "string", enum: ["concordance", "shared", "unique"], default: "concordance" },
+        include: { type: "array", items: { type: "string" } },
+        exclude: { type: "array", items: { type: "string" } },
+        region: { type: "string" },
+        bed: path,
+        table_format: { type: "string", enum: ["tsv", "parquet"], default: "tsv" },
+        ref: path,
+        reference_evidence: { type: "string", enum: ["none", "gvcf"], default: "none" },
+        gvcf: { type: "array", items: { type: "string" } },
+        atomize: { type: "boolean", default: false },
+        emit_partition_vcfs: { type: "boolean", default: false },
+        outdir: path,
+      },
+    },
+  },
+  {
+    op: "methylation/regions",
+    kind: "job",
+    params: {
+      required: ["input", "ref", "build", "preset"],
+      properties: {
+        input: path,
+        ref: path,
+        build: { type: "string", enum: ["hg38", "t2t"] },
+        preset: { type: "string", enum: ["promoters", "cpg-islands", "imprinted-dmrs"] },
+        partition_hp: { type: "boolean", default: false },
+        hydroxymethyl: { type: "boolean", default: false },
+        table_format: { type: "string", enum: ["tsv", "parquet"], default: "tsv" },
+        min_cpgs: { type: "integer", default: 3 },
+        min_valid_calls: { type: "integer", default: 5 },
+        outdir: path,
+        upstream: { type: "integer", default: 2000 },
+        downstream: { type: "integer", default: 500 },
+        phase_blocks: path,
+      },
+    },
+  },
+  variantJob("annotate/gtex", { input: path, pairs: { type: "string" }, ref: path, outdir: path }),
+  {
+    op: "reads/archive",
+    kind: "job",
+    params: { required: ["r1", "output"], properties: { r1: path, r2: path, output: path } },
+  },
 ];
 
 const gordon = {
@@ -125,7 +192,13 @@ const helenSlug = `helen-mcdonald-${slugFor(helen.id)}`;
 /** A desktop session with Gordon (a CRAM) and Helen (a VCF) by default. */
 async function openDesktop(
   browser,
-  { people = [gordon, helen], savedAcknowledgement, useNamesInLinks, viewport = { width: 1440, height: 900 } } = {}
+  {
+    people = [gordon, helen],
+    savedAcknowledgement,
+    savedConsentVersion,
+    useNamesInLinks,
+    viewport = { width: 1440, height: 900 },
+  } = {}
 ) {
   const page = await browser.newPage({ viewport });
   page.setDefaultTimeout(12_000);
@@ -147,6 +220,7 @@ async function openDesktop(
         network: { consent: "deferred" },
         values: {},
         ...(savedAcknowledgement === undefined ? {} : { healthTasksAcknowledged: savedAcknowledgement }),
+        ...(savedConsentVersion === undefined ? {} : { healthTasksConsentVersion: savedConsentVersion }),
       },
     })
   );
@@ -787,13 +861,17 @@ test(
     await page.goto(`${url}/next/task/personal-report`);
     const heading = main.getByRole("heading", { level: 1, name: "Personal report", exact: true });
     await main.getByRole("heading", { level: 2, name: "Research reports, not clinical diagnosis" }).waitFor();
+    assert.equal(await main.locator("section.health-gate").getAttribute("data-consent-version"), "1");
     assert.equal(await main.getByRole("region", { name: "Tool actions" }).count(), 0);
     const saved = page.waitForRequest("**/api/state/save");
     await main.getByRole("button", { name: "Show health reports", exact: true }).click();
     await heading.and(page.locator(":focus")).waitFor();
     settings.resolve();
     await main.getByRole("region", { name: "Tool actions" }).waitFor();
-    assert.equal((await saved).postDataJSON()?.state?.healthTasksAcknowledged, true);
+    const savedState = (await saved).postDataJSON()?.state;
+    assert.equal(savedState?.healthTasksAcknowledged, true);
+    assert.equal(savedState?.healthTasksConsentVersion, 1);
+    assert.equal(await page.evaluate(() => globalThis.localStorage.getItem("wgse-next-health-acknowledged")), "1");
 
     await page.goto(`${url}/next/tasks`);
     await health.getByRole("link", { name: /^Personal report/ }).waitFor();
@@ -802,13 +880,22 @@ test(
     await page.goto(`${url}/next/people/${helenSlug}`);
     await main.getByRole("link", { name: "Medicines and genes", exact: true }).waitFor();
 
-    // A new launch has a new origin and empty localStorage; the desktop's saved choice still applies.
-    const relaunch = await openDesktop(browser, { savedAcknowledgement: true });
+    // A new launch has a new origin and empty localStorage; the desktop's saved consent_version still applies.
+    const relaunch = await openDesktop(browser, { savedAcknowledgement: true, savedConsentVersion: 1 });
     await relaunch.goto(`${url}/next/tasks`);
     await relaunch
       .getByRole("main")
       .getByRole("region", { name: "Health and medicines (research use)" })
       .getByRole("link", { name: /^Personal report/ })
+      .waitFor();
+
+    // A launch with consent_version 0 (unacknowledged) still shows the gate.
+    const unacknowledged = await openDesktop(browser, { savedAcknowledgement: false, savedConsentVersion: 0 });
+    await unacknowledged.goto(`${url}/next/tasks`);
+    await unacknowledged
+      .getByRole("main")
+      .getByRole("region", { name: "Health and medicines (research use)" })
+      .getByRole("heading", { name: "Research reports, not clinical diagnosis" })
       .waitFor();
   }
 );
@@ -1351,5 +1438,178 @@ test(
     assert.equal(await selectPerson("Ben").isChecked(), false);
     assert.equal(await selectPerson("Ada").isChecked(), true);
     await bar.getByText("1 person selected", { exact: true }).waitFor(); // locator-guard: dynamic — interpolated selection count
+  }
+);
+
+test(
+  "#2684: wide desktop layouts widen Library, Person, and Tasks with multi-column cards and integrated person photo action",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await openDesktop(browser, { viewport: { width: 1920, height: 1080 } });
+    const main = page.getByRole("main");
+
+    // 1. Library widens beyond the old 1080px cap on 1920px displays.
+    await page.goto(`${url}/next/`);
+    await main.getByRole("heading", { level: 1, name: "Library", exact: true }).waitFor();
+    const libraryWidth = await page.locator(".page").evaluate((el) => el.getBoundingClientRect().width);
+    assert.ok(libraryWidth > 1200, `Expected Library .page width > 1200px at 1920px viewport, got ${libraryWidth}`);
+
+    // 2. Person page widens and integrates Choose photo… with the avatar instead of below Sample sex.
+    await page.goto(`${url}/next/people/${gordonSlug}`);
+    await main.getByRole("heading", { level: 1, name: "Gordon McDonald", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
+    const personWidth = await page.locator(".page").evaluate((el) => el.getBoundingClientRect().width);
+    assert.ok(personWidth > 1200, `Expected Person .page width > 1200px at 1920px viewport, got ${personWidth}`);
+    const choosePhoto = main.getByRole("button", { name: "Choose photo…" });
+    await choosePhoto.waitFor();
+    const photoInAvatarBlock = await main
+      .locator(".person-avatar-block")
+      .getByRole("button", { name: "Choose photo…" })
+      .count();
+    assert.equal(photoInAvatarBlock, 1, "Choose photo… must be grouped inside .person-avatar-block with the avatar");
+    const avatarBox = await main.locator(".person-avatar-block .avatar").boundingBox();
+    const photoBox = await choosePhoto.boundingBox();
+    const headingBox = await main
+      .getByRole("heading", { level: 1, name: "Gordon McDonald", exact: true }) // locator-guard: dynamic — fixture person name
+      .boundingBox();
+    assert.ok(avatarBox && photoBox && headingBox);
+    assert.ok(
+      photoBox.x < headingBox.x,
+      `Choose photo… (x=${photoBox.x}) should align with the avatar column, left of the summary heading (x=${headingBox.x})`
+    );
+
+    // 3. Tasks widens and renders a 2-column card grid on wide screens.
+    await page.goto(`${url}/next/tasks`);
+    await main.getByRole("heading", { level: 1, name: "Tasks", exact: true }).waitFor();
+    const tasksWidth = await page.locator(".page").evaluate((el) => el.getBoundingClientRect().width);
+    assert.ok(tasksWidth > 1200, `Expected Tasks .page width > 1200px at 1920px viewport, got ${tasksWidth}`);
+    const firstListCards = main.locator(".task-list").first().locator("a.task-row");
+    const card0 = await firstListCards.nth(0).boundingBox();
+    const card1 = await firstListCards.nth(1).boundingBox();
+    assert.ok(card0 && card1);
+    assert.ok(
+      Math.abs(card0.y - card1.y) < 4 && card1.x > card0.x + card0.width * 0.5,
+      `Expected multi-column Tasks card grid at 1920px, got card0=${JSON.stringify(card0)} card1=${JSON.stringify(card1)}`
+    );
+
+    // 4. All three pages keep zero horizontal overflow at 390px mobile width.
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const path of ["/next/", `/next/people/${gordonSlug}`, "/next/tasks"]) {
+      await page.goto(`${url}${path}`);
+      await settledBoundingBoxes(page, [main]);
+      await assertMainFits(page);
+    }
+  }
+);
+
+test(
+  "#2301 slice 5: formerly uncurated tasks show curated options, collapsed All options, mode rules, and humanised notices",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await openDesktop(browser);
+    const main = page.getByRole("main");
+
+    // 1. Variant lookup has curated copy, Library VCF source, collapsed All options, and query validation.
+    await page.goto(`${url}/next/task/gene/${helenSlug}?tool=lookup`);
+    await main.getByRole("button", { name: "Look up variant", exact: true }).waitFor();
+    await main.getByText("helen.vcf.gz", { exact: true }).waitFor(); // locator-guard: dynamic — fixture genome filename
+    const lookupOptions = main.locator("details.tool-disclosure", { hasText: "All options" });
+    assert.equal(await lookupOptions.getAttribute("open"), null, "All options should start collapsed on lookup");
+    await main.getByRole("textbox", { name: "dbSNP rsID" }).waitFor();
+    await lookupOptions.locator("summary").click();
+    await main.getByRole("spinbutton", { name: "Results per page" }).waitFor();
+    await main.getByRole("button", { name: "Check inputs", exact: true }).click();
+    await main.getByText("Enter an rsID, gene symbol or genomic locus.").first().waitFor();
+
+    // 2. VCF compare uses singular Chromosome scope, keeps Reference evidence in Concordance mode,
+    //    toggles mode-specific fields, and keeps specialist fields in collapsed All options.
+    await page.goto(`${url}/next/task/check?tool=vcf-compare`);
+    await main.getByRole("button", { name: "Compare variant files", exact: true }).waitFor();
+    await main.getByRole("radio", { name: "Chromosome", exact: true }).waitFor();
+    assert.equal(await main.getByRole("radio", { name: "Chromosomes", exact: true }).count(), 0);
+    assert.equal(await main.getByRole("textbox", { name: "Required carriers" }).count(), 0);
+    const compareOptions = main.locator("details.tool-disclosure", { hasText: "All options" });
+    assert.equal(await compareOptions.getAttribute("open"), null);
+    await compareOptions.locator("summary").click();
+    await main.getByRole("combobox", { name: "Reference evidence" }).waitFor();
+    await main.getByRole("combobox", { name: "Split complex alleles" }).waitFor();
+    await main.getByRole("radio", { name: "Shared variants", exact: true }).press("Space");
+    await main.getByRole("textbox", { name: "Required carriers" }).waitFor();
+
+    // 3. Methylation by region starts with collapsed All options (always-available fields),
+    //    toggles promoter/haplotype-dependent fields, and lets Browse enter a bedMethyl filename.
+    await page.route("**/v1/browse**", (route) => {
+      const requestUrl = new URL(route.request().url());
+      if (!requestUrl.searchParams.get("root")) {
+        return route.fulfill({
+          json: {
+            entries: [{ root: "fixture", path: "", name: "fixture", kind: "directory", absolute: "/fixture" }],
+          },
+        });
+      }
+      return route.fulfill({
+        json: {
+          folder: "/fixture",
+          entries: [
+            {
+              root: "fixture",
+              path: "gordon.cram",
+              name: "gordon.cram",
+              kind: "CRAM",
+              absolute: "/fixture/gordon.cram",
+            },
+          ],
+        },
+      });
+    });
+    await page.goto(`${url}/next/task/long-reads/${gordonSlug}?tool=methylation-regions`);
+    await main.getByRole("button", { name: "Summarise regional methylation", exact: true }).waitFor();
+    const methOptions = main.locator("details.tool-disclosure", { hasText: "All options" });
+    await methOptions.waitFor();
+    assert.equal(
+      await methOptions.getAttribute("open"),
+      null,
+      "All options should start collapsed on methylation/regions"
+    );
+    await methOptions.locator("summary").click();
+    await main.getByRole("spinbutton", { name: "Minimum CpGs per region" }).waitFor();
+    assert.equal(await main.getByRole("spinbutton", { name: "Promoter upstream length" }).count(), 0);
+    assert.equal(await main.getByRole("spinbutton", { name: "Promoter downstream length" }).count(), 0);
+    assert.equal(await main.getByRole("textbox", { name: "Phase blocks table" }).count(), 0);
+    await main.getByRole("radio", { name: "Promoters", exact: true }).press("Space");
+    await main.getByRole("spinbutton", { name: "Promoter upstream length" }).waitFor();
+    await main.getByRole("spinbutton", { name: "Promoter downstream length" }).waitFor();
+    await main.getByRole("checkbox", { name: "Split by haplotype tag" }).check();
+    await main.getByRole("textbox", { name: "Phase blocks table" }).waitFor();
+
+    // Browse dialog for methylation/regions still allows entering a pooled bedMethyl filename.
+    await main.getByRole("button", { name: "Change", exact: true }).click();
+    await main.getByRole("button", { name: "Browse for Input file" }).click();
+    const picker = page.getByRole("dialog", { name: "Choose input file" });
+    await picker.getByRole("button", { name: "fixture", exact: true }).click(); // locator-guard: dynamic — temporary fixture folder name
+    await picker.getByRole("textbox", { name: "File name" }).fill("pooled.cpg.bedmethyl");
+    await picker.getByRole("button", { name: "Use this file name", exact: true }).click();
+    assert.equal(await main.getByRole("textbox", { name: "Input file" }).inputValue(), "/fixture/pooled.cpg.bedmethyl");
+
+    // 4. GTEx expression overlap preselects a person's VCF from the Library and shows curated action copy.
+    await page.goto(`${url}/next/task/annotate/${helenSlug}?tool=gtex`);
+    await main.getByRole("button", { name: "Annotate with GTEx", exact: true }).waitFor();
+    await main.getByText("helen.vcf.gz", { exact: true }).waitFor(); // locator-guard: dynamic — fixture genome filename
+
+    // 5. Unavailable requested operation uses humanised label instead of leaking raw CLI op name.
+    await page.goto(`${url}/next/task/save-space?tool=fastq-archive&op=reads%2Frestore`);
+    await main.getByText("This version of WGS Extract doesn’t include Restore FASTQ archive for this task.").waitFor();
+    assert.equal(await main.getByText("reads/restore").count(), 0); // locator-guard: dynamic — raw CLI op name asserted absent
+
+    // 6. Narrow mobile viewport keeps zero horizontal overflow on curated task pages.
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const path of ["/next/task/check?tool=vcf-compare", `/next/task/gene/${helenSlug}?tool=lookup`]) {
+      await page.goto(`${url}${path}`);
+      await settledBoundingBoxes(page, [main]);
+      await assertMainFits(page);
+    }
   }
 );

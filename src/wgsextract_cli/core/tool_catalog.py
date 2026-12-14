@@ -36,6 +36,7 @@ OPTIONAL_TOOLS = [
     "vep-cache-builder",
     "fastvep",
     "gatk",
+    "rgatk",
     "run_deepvariant",
     "wgse-deepvariant",
     "run_clair3.sh",
@@ -100,6 +101,11 @@ INSTALL_HINTS = {
     "'pip install granite-suite' and put granite on PATH, or set "
     "granite_executable in config.toml / pass qc vcf --engine granite --granite-path). "
     "Optional, used by qc vcf --engine granite.",
+    "rgatk": "rgatk is a fast, Java-free Rust replacement for the GATK/Picard "
+    "tools WGS Extract uses (MarkDuplicates, HaplotypeCaller, GenotypeGVCFs), "
+    "licensed under GPL-3.0-or-later. Install with 'wgsextract deps install "
+    "rgatk', or download a release from https://github.com/teepean/rgatk/releases "
+    "and put it on PATH or set rgatk_executable in config.toml.",
 }
 # What a tool still needs after its Pixi environment is installed.
 PIXI_SETUP_HINTS = {

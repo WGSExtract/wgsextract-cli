@@ -1,0 +1,231 @@
+{
+  "$schema": "../schemas/policy.1.schema.json",
+  "schema_version": 1,
+  "kind": "licenses",
+  "pgs_catalog": {
+    "attribution_license_regex": "(creative commons attribution 4\\.0( international)?( license)?( \\(cc[ -]by[ -]4\\.0\\))?|cc[ -]by[ -]4\\.0( international)?)",
+    "catalog_origin": "https://www.pgscatalog.org",
+    "curated_scores": {
+      "bmi": "PGS005198",
+      "breast-cancer": "PGS000004",
+      "cad": "PGS000018",
+      "height": "PGS000297",
+      "ldl-cholesterol": "PGS000065",
+      "lung-cancer": "PGS000070",
+      "prostate-cancer": "PGS000067",
+      "stroke": "PGS000038",
+      "t2d": "PGS000020",
+      "thyroid-cancer": "PGS000087",
+      "triglycerides": "PGS000063"
+    },
+    "default_license": "PGS obtained from the Catalog should be cited appropriately",
+    "weights_root": "https://ftp.ebi.ac.uk/pub/databases/spot/pgs/scores"
+  },
+  "readiness_terms_notice_key": "licenses.readiness_terms_notice",
+  "resource_licenses": {
+    "aadr": {
+      "attribution": "AADR v66.p1 Human Origins present-day samples (Mallick et al. 2024, Scientific Data) and gnomAD v3.1 HGDP+1KG; credit HGDP, 1000 Genomes/IGSR, SGDP, and contributing studies.",
+      "license": "CC0-1.0 (AADR release label) and CC0-1.0 (gnomAD primary data); terms for all contributing studies unspecified",
+      "license_url": "https://gnomad.broadinstitute.org/terms",
+      "redistributable": true,
+      "restrictions": "Observe cohort-specific use policies, the HGDP Fort Lauderdale data reuse statement, and the SGDP per-individual access gate.",
+      "summary": "CC0-1.0 (AADR release label and gnomAD primary data); terms for all contributing studies unspecified."
+    },
+    "alphamissense": {
+      "attribution": "Google DeepMind / Cheng et al. AlphaMissense",
+      "license": "CC-BY-4.0",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "redistributable": true,
+      "restrictions": "Attribution required; research-only, not validated for clinical use.",
+      "summary": "CC-BY-4.0 (Google DeepMind / Cheng et al.); free to use with attribution."
+    },
+    "ancestry": {
+      "attribution": "gnomAD v3.1 HGDP+1KG, Human Genome Diversity Project and 1000 Genomes/IGSR; WGSE derives reference statistics and model inputs.",
+      "license": "CC0-1.0 (gnomAD primary data); terms for all derived components unspecified",
+      "license_url": "https://gnomad.broadinstitute.org/terms",
+      "redistributable": true,
+      "restrictions": "Observe cohort-specific use policies; see the HGDP Fort Lauderdale data reuse statement. UCSC chains used in coordinate conversion carry separate terms.",
+      "summary": "CC0-1.0 (gnomAD primary data); terms for all derived components unspecified."
+    },
+    "bootstrap": {
+      "attribution": "Ensembl, Telomere-to-Telomere Consortium, and original microarray template providers.",
+      "license": "Ensembl open data; T2T CC0-1.0; vendor chip templates under original terms",
+      "license_url": "https://www.ensembl.org/info/about/legal/index.html",
+      "redistributable": true,
+      "restrictions": "Vendor microarray templates remain under their original terms.",
+      "summary": "Ensembl chains: no restrictions on use; T2T chains: CC0-1.0; vendor chip templates remain under their original terms."
+    },
+    "cadd": {
+      "attribution": "University of Washington / Kircher Lab (CADD v1.7)",
+      "license": "CADD Academic / Non-Commercial License",
+      "license_url": "https://cadd.gs.washington.edu/license",
+      "redistributable": false,
+      "restrictions": "Free for academic and non-commercial use; commercial use requires a licence from the University of Washington.",
+      "summary": "Free for academic and non-commercial use; commercial use requires a licence from the University of Washington."
+    },
+    "clinvar": {
+      "attribution": "NCBI ClinVar",
+      "license": "Public domain (US government work)",
+      "license_url": "https://www.ncbi.nlm.nih.gov/home/about/policies/",
+      "redistributable": true,
+      "restrictions": "Credit NCBI ClinVar; NCBI does not transfer rights in third-party material.",
+      "summary": "Public domain / no restrictions on use or distribution; credit NCBI ClinVar."
+    },
+    "cytobands": {
+      "attribution": "UCSC Genome Browser",
+      "license": "UCSC Genome Browser Data terms",
+      "license_url": "https://genome.ucsc.edu/license/",
+      "redistributable": true,
+      "restrictions": "Credit UCSC and preserve provider-specific conditions.",
+      "summary": "Free for any purpose under UCSC download terms; credit UCSC."
+    },
+    "dbsnp": {
+      "attribution": "NCBI dbSNP",
+      "license": "Public domain (US government work)",
+      "license_url": "https://www.ncbi.nlm.nih.gov/home/about/policies/",
+      "redistributable": true,
+      "restrictions": "Attribution to NCBI dbSNP.",
+      "summary": "Public domain (US government work); free for any use with attribution to NCBI dbSNP."
+    },
+    "gene_map": {
+      "attribution": "NCBI RefSeq and UCSC Genome Browser",
+      "license": "Public domain / UCSC Genome Browser Data terms",
+      "license_url": "https://www.ncbi.nlm.nih.gov/home/about/policies/",
+      "redistributable": true,
+      "restrictions": "Credit NCBI and UCSC.",
+      "summary": "Public domain / unrestricted data use (NCBI RefSeq and UCSC); credit NCBI and UCSC."
+    },
+    "gerp": {
+      "attribution": "Ensembl (GRCh38) and UCSC / Cooper et al. (GRCh37)",
+      "license": "Ensembl open data (GRCh38); UCSC academic/research track (GRCh37)",
+      "license_url": "https://www.ensembl.org/info/about/legal/index.html",
+      "redistributable": false,
+      "restrictions": "Attribution required; GRCh37 track carries academic/research terms via UCSC.",
+      "summary": "GRCh38: open Ensembl data with attribution; GRCh37: academic/research track via UCSC."
+    },
+    "gnomad": {
+      "attribution": "Genome Aggregation Database (gnomAD)",
+      "license": "CC0-1.0 (primary allele frequency data)",
+      "license_url": "https://gnomad.broadinstitute.org/terms",
+      "redistributable": true,
+      "restrictions": "Acknowledge gnomAD and do not attempt re-identification.",
+      "summary": "CC0-1.0 (primary allele frequency data); acknowledge gnomAD and do not attempt re-identification."
+    },
+    "microarray": {
+      "attribution": "Original microarray template providers and WGS Extract reference bootstrap",
+      "license": "Subject to underlying microarray template terms",
+      "license_url": "",
+      "redistributable": true,
+      "restrictions": "Subject to the underlying chip template terms.",
+      "summary": "Prebuilt before release from chip templates and shipped in the reference bootstrap; subject to underlying template terms."
+    },
+    "mitotree_rcrs": {
+      "attribution": "Gene by Gene, MitoTree; credit the exact tree release.",
+      "license": "CC-BY-NC-ND-4.0",
+      "license_url": "https://github.com/genebygene/mitotree/blob/main/LICENSE",
+      "redistributable": false,
+      "restrictions": "Noncommercial; attribution required; no sharing of adapted material.",
+      "summary": "CC-BY-NC-ND-4.0 (Gene by Gene MitoTree); noncommercial use only, attribution required, no derivatives."
+    },
+    "pharmgkb": {
+      "attribution": "ClinPGx (PharmGKB), https://www.clinpgx.org/page/citingClinpgx",
+      "license": "CC-BY-SA-4.0 with ClinPGx data usage policy (research use, no sale of the data)",
+      "license_url": "https://www.clinpgx.org/page/dataUsagePolicy",
+      "redistributable": false,
+      "restrictions": "CC-BY-SA-4.0 plus ClinPGx research-only, no-sale policy; attribution and share-alike required.",
+      "summary": "CC-BY-SA-4.0 with ClinPGx research/no-sale restrictions; attribution required."
+    },
+    "phylop": {
+      "attribution": "UCSC Genome Browser, Pollard, and Siepel",
+      "license": "UCSC Genome Browser Data terms",
+      "license_url": "https://genome.ucsc.edu/license/",
+      "redistributable": true,
+      "restrictions": "Credit UCSC, Pollard, and Siepel.",
+      "summary": "Free for public use under UCSC download terms; credit UCSC, Pollard, and Siepel."
+    },
+    "revel": {
+      "attribution": "Ioannidis et al. (REVEL v1.3)",
+      "license": "Academic and non-commercial use only",
+      "license_url": "https://sites.google.com/site/revelgenomics/",
+      "redistributable": false,
+      "restrictions": "Free for academic and non-commercial use; commercial use requires a licence from the authors.",
+      "summary": "Free for academic and non-commercial use; commercial use requires a licence from the authors."
+    },
+    "spliceai": {
+      "attribution": "Illumina / Jaganathan et al. (SpliceAI)",
+      "license": "CC-BY-NC",
+      "license_url": "https://basespace.illumina.com/s/otSPW8hnhaZR",
+      "redistributable": false,
+      "restrictions": "Academic, personal, and non-profit use only; commercial use requires an Illumina licence.",
+      "summary": "CC-BY-NC (academic, personal, and non-profit use only); commercial use requires an Illumina licence."
+    },
+    "ucsc_liftover_chains": {
+      "attribution": "UCSC Genome Browser liftOver chain files",
+      "license": "UCSC liftOver non-commercial licence terms",
+      "license_url": "https://genome.ucsc.edu/license/",
+      "redistributable": false,
+      "restrictions": "Free for academic, non-profit, and personal use; commercial use requires a UCSC licence.",
+      "summary": "UCSC liftOver chains: free for academic, non-profit, and personal use; commercial use requires a licence."
+    },
+    "vep": {
+      "attribution": "Ensembl VEP",
+      "license": "Ensembl open data disclaimer (VEP software: Apache-2.0)",
+      "license_url": "https://www.ensembl.org/info/about/legal/index.html",
+      "redistributable": true,
+      "restrictions": "Credit Ensembl.",
+      "summary": "Open data under Ensembl's data disclaimer (VEP software is Apache-2.0); credit Ensembl."
+    },
+    "ybrowse": {
+      "attribution": "Thomas Krahn / YSEQ (YBrowse)",
+      "license": "CC-BY-SA (version not stated)",
+      "license_url": "http://ybrowse.org/",
+      "redistributable": true,
+      "restrictions": "Attribution and share-alike required.",
+      "summary": "CC-BY-SA (Thomas Krahn / YSEQ); attribution and share-alike required."
+    },
+    "yleaf_ybrowse_positions": {
+      "attribution": "YBrowse snps_hg38.csv, CC-BY-SA Thomas Krahn YSEQ (2022)",
+      "license": "CC-BY-SA (version not stated)",
+      "license_url": "http://ybrowse.org/",
+      "redistributable": true,
+      "restrictions": "Separate data module, not part of WGS Extract; attribution and share-alike required.",
+      "summary": "CC-BY-SA (Thomas Krahn / YSEQ); separate YBrowse-derived Y marker positions module."
+    },
+    "yleaf_yfull_tree": {
+      "attribution": "YFull YTree",
+      "license": "CC-BY-4.0",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "redistributable": true,
+      "restrictions": "Separate data module, not part of WGS Extract; attribution required.",
+      "summary": "CC-BY-4.0 (YFull YTree); separate data module, attribution required."
+    }
+  },
+  "tool_licenses": {
+    "cyrius": {
+      "bundle_allowed": false,
+      "license_name": "PolyForm Strict License",
+      "noncommercial_only": true,
+      "note": "Cyrius's PolyForm Strict license allows noncommercial use only, and no distribution or modification.",
+      "pinned_version": "1.1.1"
+    },
+    "dorado": {
+      "consent_version": 1,
+      "name": "Oxford Nanopore Technologies PLC. Public License Version 2.0",
+      "requires_acceptance": true,
+      "terms": "use for research purposes only, with data from Oxford Nanopore devices",
+      "url": "https://github.com/nanoporetech/dorado/blob/v2.2.0/LICENCE.txt"
+    },
+    "gene_iobio": {
+      "consent_version": 2,
+      "license_summary": "gene.iobio is free for academic and personal use; any other use (including commercial) requires a licence from Frameshift Genomics (info@frameshift.io). Not for clinical use.",
+      "not_for_clinical_use": true,
+      "vendor_contact": "info@frameshift.io"
+    },
+    "paraphase": {
+      "bsd_license": "BSD-3-Clause-Clear",
+      "pacbio_license": "PacBio Software License Agreement",
+      "pacbio_required_platform_tag": "PACBIO",
+      "pinned_bsd_version": "3.3.1"
+    }
+  }
+}

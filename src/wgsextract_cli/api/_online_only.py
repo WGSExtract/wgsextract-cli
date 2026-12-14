@@ -15,7 +15,7 @@ def check_reference_inputs(params: Params) -> None:
         and not params.verify_resource
     ):
         return
-    from wgsextract_cli.server.job_paths import online_only_input_entries
+    from wgsextract_cli.server.online_only_inputs import online_only_input_entries
 
     with local_reads_only():
         files = online_only_input_entries(

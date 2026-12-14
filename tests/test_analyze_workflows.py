@@ -18,6 +18,7 @@ from pathlib import Path
 import psutil
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.fakes.analyze_steps import (
     _INFO_HEADERS,
     FakeSteps,
@@ -25,7 +26,7 @@ from tests.fakes.analyze_steps import (
     write_vcf,
 )
 from tests.home_isolation import state_directory_setting
-from tests.htslib_helpers import bgzip_index, needs_tools, run_wgsextract, sam_to_bam
+from tests.htslib_helpers import bgzip_index, needs_tools, sam_to_bam
 from wgsextract_cli.commands import _analyze_workflows as wf
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.ref_library.mitochondrial import (

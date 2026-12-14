@@ -4,12 +4,8 @@ import random
 
 import pytest
 
-from tests.htslib_helpers import (
-    needs_tools,
-    run_wgsextract,
-    write_fasta,
-    write_read_pairs,
-)
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import needs_tools, write_fasta, write_read_pairs
 from wgsextract_cli import api
 from wgsextract_cli.commands.align import read_group
 from wgsextract_cli.core.utils import UsageError, run_command

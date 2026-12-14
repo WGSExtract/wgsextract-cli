@@ -12,17 +12,12 @@ from typing import Any
 
 import pytest
 
-from tests.htslib_helpers import (
-    T2T_CONTIGS,
-    needs_tools,
-    run_wgsextract,
-    sam_to_bam,
-    write_fasta,
-)
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import T2T_CONTIGS, needs_tools, sam_to_bam, write_fasta
 from wgsextract_cli import api
 from wgsextract_cli.commands import _extract_yfull
 from wgsextract_cli.commands.info.sequencing import screen_sequencing
-from wgsextract_cli.core import wes_regions
+from wgsextract_cli.core import wes_regions, yfull_realign
 from wgsextract_cli.core.ref_library import assets
 from wgsextract_cli.core.utils import UsageError, run_command
 from wgsextract_cli.core.wes_regions import (
@@ -254,9 +249,7 @@ def _no_bed(*_args):
 
 def test_t2t_reference_is_the_librarys_chm13(tmp_path, monkeypatch):
     lib = tmp_path / "lib"
-    monkeypatch.setattr(
-        _extract_yfull, "resolve_reference_library", lambda *_: str(lib)
-    )
+    monkeypatch.setattr(yfull_realign, "resolve_reference_library", lambda *_: str(lib))
     with pytest.raises(UsageError, match="ref library --install T2Tv20"):
         _extract_yfull.t2t_reference(None)
     fasta = lib / "genomes" / "chm13v2.0.fa.gz"

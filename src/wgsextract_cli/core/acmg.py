@@ -9,14 +9,10 @@ are a research aid, never a diagnosis.
 from __future__ import annotations
 
 from wgsextract_cli.core.utils import UsageError
+from wgsextract_cli.policy import default_clinical_disclaimer, disclaimer_rule
 
-DISCLAIMER = (
-    "Research use only; not a diagnosis. These ACMG/AMP classes are computed "
-    "automatically by fastVEP from public databases, without the clinical, "
-    "family and functional evidence (PS3/BS3, PS4, PP1, PP4) a classification "
-    "needs, and a VUS can mean that nothing was checked. Don't act on them "
-    "without a clinical genetics professional."
-)
+_ACMG_RULE = disclaimer_rule("acmg")
+DISCLAIMER = default_clinical_disclaimer("acmg")
 CLASS, CRITERIA, TRANSCRIPT = "ACMG_CLASS", "ACMG_CRITERIA", "ACMG_TRANSCRIPT"
 TAGS = (CLASS, CRITERIA, TRANSCRIPT)
 # fastVEP's classes, most to least pathogenic.
@@ -31,8 +27,9 @@ PATHOGENIC = ("P", "LP")
 
 
 def require_opt_in(research_acmg: bool) -> None:
-    if not research_acmg:
+    if _ACMG_RULE.requires_opt_in and not research_acmg:
         raise UsageError(
-            "health acmg runs only with --research-acmg (research_acmg in the API), "
+            f"health acmg runs only with {_ACMG_RULE.opt_in_cli_flag} "
+            f"({_ACMG_RULE.opt_in_api_field} in the API), "
             f"which confirms that you read this: {DISCLAIMER}"
         )

@@ -6,18 +6,22 @@ import hashlib
 import json
 import logging
 import os
+import signal
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from tests.home_isolation import state_directory_setting
+from tests.server_helpers import ensure_wgsextractd_binary
 from wgsextract_cli import api
 from wgsextract_cli import main as cli_main
 from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.commands import serve as serve_cmd
-from wgsextract_cli.core import command_migration
+from wgsextract_cli.core import command_migration, stop
 from wgsextract_cli.core.command_migration import (
     MARKER_FILENAME,
     RENAMED_COMMANDS,
@@ -225,15 +229,35 @@ def test_serve_read_only_mcp_skips_migration_while_allow_jobs_migrates(
     )
     monkeypatch.setattr("wgsextract_cli.core.config.settings", {})
 
+    daemon_bin = ensure_wgsextractd_binary()
+    monkeypatch.setenv(
+        "PATH",
+        os.pathsep.join(filter(None, (str(daemon_bin.parent), os.environ.get("PATH")))),
+    )
+
     def _run_mcp(*, allow_jobs: bool) -> None:
         parser, base = cli_parser.build_parser()
-        argv = ["serve", "--mcp", "--allow", str(allowed)]
+        argv = ["serve", "--mcp", "--port", "0", "--allow", str(allowed)]
         if allow_jobs:
             argv.append("--allow-jobs")
         args, _ = cli_parser.parse_args(parser, base, argv)
-        with open(os.devnull, "rb") as devnull:
-            monkeypatch.setattr("sys.stdin", devnull)
-            serve_cmd.run(args)
+        discovery = state_dir / "server" / "mcp.json"
+
+        def _stop_when_ready() -> None:
+            deadline = time.monotonic() + 15.0
+            while not discovery.is_file() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            stop.signum = signal.SIGTERM
+
+        stop.reset()
+        stopper = threading.Thread(target=_stop_when_ready, daemon=True)
+        try:
+            with stop.signal_handlers():
+                stopper.start()
+                serve_cmd.run(args)
+                stopper.join(timeout=10)
+        finally:
+            stop.reset()
 
     # Read-only MCP must not write manifests or a migration marker.
     _run_mcp(allow_jobs=False)

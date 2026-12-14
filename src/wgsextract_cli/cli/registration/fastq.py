@@ -2,32 +2,12 @@ from __future__ import annotations
 
 import argparse
 
-from wgsextract_cli.api._cli import add_arguments
+from wgsextract_cli.api._cli_args import add_arguments
 from wgsextract_cli.api._specs.fastq import (
     FastqInfoParams,
     FastqMergeParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
-from wgsextract_cli.commands._certification import tested
-from wgsextract_cli.commands._command_needs import HOURS, SECONDS, _n
-
-CERTIFICATION = {
-    "fastq info": tested(
-        "2026-12-01",
-        "test_fastq_info.py",
-        "Fixture FASTQ sets described: layout, mates, lanes, runs and read counts.",
-    ),
-    "fastq merge": tested(
-        "2026-11-29",
-        "test_fastq_sets.py",
-        "Per-lane and per-run fixture FASTQs merged and interleaved; reads checked.",
-    ),
-}
-
-NEEDS = {
-    "fastq info": _n(SECONDS, scale=" for a sample's FASTQs"),
-    "fastq merge": _n(HOURS, "bgzip"),
-}
 
 
 def register(

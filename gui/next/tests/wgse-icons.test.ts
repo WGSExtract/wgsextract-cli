@@ -3,16 +3,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import {
-  WGSE_ICON_NAMES,
-  fileTagIcon,
-  parseWgseSvg,
-  toolGroupIcon,
-  toolIcon,
-  type WgseIconName,
-} from "../src/icons/wgse-icons.ts";
+import { WGSE_ICON_NAMES, fileTagIcon, parseWgseSvg, toolIcon, type WgseIconName } from "../src/icons/wgse-icons.ts";
 import { jobIcon } from "../src/jobs/details.ts";
-import { catalog, groupOrder } from "../src/tools/catalog.ts";
+import { catalog } from "../src/tools/catalog.ts";
 
 const srcDir = fileURLToPath(new URL("../src/", import.meta.url));
 const svgDir = fileURLToPath(new URL("../src/icons/wgse/", import.meta.url));
@@ -59,20 +52,9 @@ test("fileTagIcon maps genome, variant, and microarray tags and leaves FASTQ on 
   assert.equal(fileTagIcon("UNKNOWN"), undefined);
 });
 
-test("tool and category icon mappings cover real catalog entries and finalized icon names", () => {
+test("tool icon mappings cover real catalog entries and finalized icon names", () => {
   const validNames = new Set<string>(WGSE_ICON_NAMES);
   const catalogSlugs = new Set(catalog.map((entry) => entry.slug));
-
-  for (const group of groupOrder) {
-    const icon = toolGroupIcon(group);
-    if (icon !== undefined) assert.ok(validNames.has(icon), `Invalid group icon ${icon} for ${group}`);
-  }
-  assert.equal(toolGroupIcon("Align"), "reference-genome");
-  assert.equal(toolGroupIcon("Call variants"), "vcf");
-  assert.equal(toolGroupIcon("Quality"), "coverage");
-  assert.equal(toolGroupIcon("Extract"), "chromosome");
-  assert.equal(toolGroupIcon("Lineage"), "haplogroup");
-  assert.equal(toolGroupIcon("Files"), undefined);
 
   const expectedToolIcons: ReadonlyArray<readonly [string, WgseIconName | undefined]> = [
     ["realign", "reference-genome"],

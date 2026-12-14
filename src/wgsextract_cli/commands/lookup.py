@@ -7,7 +7,6 @@ from collections.abc import Mapping
 from typing import Any
 
 from wgsextract_cli.api._specs.lookup import LookupParams
-from wgsextract_cli.cli.registration.lookup import register as register
 from wgsextract_cli.core.lookup import Request
 from wgsextract_cli.core.lookup import lookup as run_query
 from wgsextract_cli.core.lookup.interpretation import report_age_days
@@ -175,4 +174,4 @@ def run_lookup(params: LookupParams) -> None:
     _print(document)
 
 
-__all__ = ["register", "run_lookup"]
+__all__ = ["run_lookup"]

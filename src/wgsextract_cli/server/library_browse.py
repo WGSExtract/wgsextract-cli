@@ -34,9 +34,10 @@ from wgsextract_cli.core.paths import (
     online_only_message,
     same_stat_file,
 )
+from wgsextract_cli.policy import load_default_policy
 
 from .library import _id, _kind, _linked, _visible, file_stamp, stat_ctime_reliable
-from .operations import PathGuard, RequestError
+from .path_guard import PathGuard, RequestError
 from .transport import BrowseEntry, GenomeKind, LibraryBrowse
 
 if TYPE_CHECKING:
@@ -65,9 +66,10 @@ def _apple_path(descriptor: int) -> Path:
     return path
 
 
-MAX_BROWSE_ENTRIES = 2_000
-MAX_PATH_DEPTH = 24
-MAX_PATH_LENGTH = 4096
+_LIBRARY_LIMITS = load_default_policy().limits.library
+MAX_BROWSE_ENTRIES = _LIBRARY_LIMITS.max_browse_entries
+MAX_PATH_DEPTH = _LIBRARY_LIMITS.max_browse_path_depth
+MAX_PATH_LENGTH = _LIBRARY_LIMITS.max_browse_path_length
 _INVALID_PART = re.compile(r"[:/\\\x00-\x1f\ud800-\udfff]")
 _WINDOWS_SPECIAL = re.compile(r'[<>"/|?*]')
 _SAMPLE = 4096

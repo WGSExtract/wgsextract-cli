@@ -540,6 +540,7 @@ EXECUTABLE_OVERRIDES = {
     "java17": (None, "java17_executable"),
     "discvrseq": ("discvrseq_jar", "discvrseq_jar"),
     "granite": ("granite_path", "granite_executable"),
+    "rgatk": (None, "rgatk_executable"),
 }
 
 
@@ -586,7 +587,14 @@ def _small_call_tools(args: argparse.Namespace) -> list[str]:
     ):
         tools.append("bcftools")
     if caller == "gatk" and not getattr(args, "gpu", False):
-        tools.append("gatk")
+        from wgsextract_cli.core.gatk_engines import resolve_gatk_tool
+
+        require_java = (
+            getattr(args, "pair_hmm_neon", None) is not None
+            or getattr(args, "pair_hmm_cuda", None) is not None
+        )
+        tool, _ = resolve_gatk_tool(require_java_gatk=require_java)
+        tools.append(tool)
     return tools
 
 
@@ -698,11 +706,7 @@ def command_tools(
     if getattr(args, "delete", False) is True:
         return []  # `ref imputation --delete` removes files; it runs no tools.
     wanted = [*tools, *_chosen(args, optional)]
-    if (
-        command == "call small"
-        and getattr(args, "gpu", False)
-        and getattr(args, "caller", None) == "gatk"
-    ):
+    if command == "call small" and getattr(args, "caller", None) == "gatk":
         wanted = [tool for tool in wanted if tool != "gatk"]
     if command in ("annotate vep", "vep download"):
         wanted = [tool for tool in wanted if tool not in _VEP_TOOLS]

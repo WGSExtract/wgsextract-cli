@@ -8,8 +8,9 @@ from pathlib import Path
 
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.fake_tool_launchers import python_tool
-from tests.htslib_helpers import run_wgsextract, vcf_calls
+from tests.htslib_helpers import vcf_calls
 from wgsextract_cli import api
 from wgsextract_cli.core.dependencies import clear_tool_caches
 

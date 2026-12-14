@@ -19,7 +19,7 @@ from wgsextract_cli.core.step_identity import file_fingerprint
 
 from .library import file_stamp
 from .library_lineage import LibraryIdentity, PathResolver, record_identity
-from .operations import RequestError
+from .request_errors import RequestError
 from .transport import (
     CoverageBandRow,
     CoverageBands,
@@ -249,13 +249,8 @@ def _bands_bytes(record: Mapping[str, object], resolve: PathResolver) -> bytes |
     return content if digest == f"wgse-fp1:{computed.hexdigest()}" else None
 
 
-def _read_bands(
-    record: Mapping[str, object], resolve: PathResolver, region: str | None
-) -> CoverageBands | None:
+def parse_bands_bytes(contents: bytes, region: str | None) -> CoverageBands | None:
     try:
-        contents = _bands_bytes(record, resolve)
-        if contents is None:
-            return None
         table = csv.DictReader(
             (
                 line
@@ -303,6 +298,18 @@ def _read_bands(
             else:
                 resolved_region(region, lengths)
         return {"n_gaps_excluded": excluded, "rows": rows} if names else None
+    except (OSError, ValueError, KeyError, TypeError, csv.Error):
+        return None
+
+
+def _read_bands(
+    record: Mapping[str, object], resolve: PathResolver, region: str | None
+) -> CoverageBands | None:
+    try:
+        contents = _bands_bytes(record, resolve)
+        if contents is None:
+            return None
+        return parse_bands_bytes(contents, region)
     except (OSError, ValueError, KeyError, TypeError, csv.Error):
         return None
 

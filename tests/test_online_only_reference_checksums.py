@@ -18,8 +18,7 @@ import pytest
 
 from tests.htslib_helpers import bgzip_index, needs_tools, write_build_vcf
 from tests.http_server import serving
-from tests.microarray_template_cache import chm13_site_map_cache_dir
-from tests.server_helpers import _serve
+from tests.server_helpers import _serve, estimate_adapter, review_download_plan
 from tests.test_online_only_approvals import _offline
 from tests.test_online_only_files import _forbid_reads
 from tests.test_pharmcat_resources import reference_archive
@@ -79,8 +78,10 @@ from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.liftover_chains import GRCH37_TO_GRCH38_CHAIN
 from wgsextract_cli.core.microarray import chm13, coordinates
+from wgsextract_cli.core.microarray.site_map import SiteMap
 from wgsextract_cli.core.microarray.targets import genome_wide_target_path
 from wgsextract_cli.core.paths import PathInput
+from wgsextract_cli.core.ref_library import catalog as ref_catalog
 from wgsextract_cli.core.ref_library.assets import read_fai_lengths
 from wgsextract_cli.core.ref_library.download_manifest import (
     manifest_path,
@@ -99,7 +100,6 @@ from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.main import main
 from wgsextract_cli.server.job_record import Job, job_timestamp, save_record
 from wgsextract_cli.server.job_rerun_plan import describe_rerun
-from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.online_only_approval import online_only_digest
 from wgsextract_cli.server.operations import (
     PathGuard,
@@ -388,7 +388,54 @@ def test_screen_track_requires_exact_approval(
 
 @pytest.fixture(scope="module")
 def _chm13_catalogue() -> chm13.CHM13Catalogue:
-    return chm13.load_chm13_catalogue(cache_dir=chm13_site_map_cache_dir())
+    """Reference contig profile from the packaged CHM13 manifest.
+
+    ``validate_chm13_reference`` checks only the reference contigs and file
+    digests, so tests do not need to decode the 3M-row site map.
+    """
+    from array import array
+    from types import MappingProxyType
+
+    manifest_path = (
+        Path(chm13.__file__).resolve().parents[2]
+        / "assets/microarray/chm13/v2/manifest.json"
+    )
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    profile = manifest["provenance"]["native_reference"]
+    contigs = {
+        row["name"]: chm13.ReferenceContig(row["length"], row["md5"])
+        for row in profile["contigs"]
+    }
+    chrY_variants = {
+        row["md5"]: row["masking"] for row in profile.get("chrY_variants", [])
+    }
+    par = tuple(
+        chm13.PARInterval(row["chrom"], row["start0"], row["end0"])
+        for row in profile["par_intervals"]
+    )
+    empty_map = SiteMap(
+        (),
+        (),
+        MappingProxyType({}),
+        array("B"),
+        array("I"),
+        array("B"),
+        array("I"),
+        array("B"),
+        array("I"),
+    )
+    return chm13.CHM13Catalogue(
+        empty_map,
+        MappingProxyType(contigs),
+        MappingProxyType(
+            {row["name"]: row["length"] for row in manifest["source_contigs"]}
+        ),
+        par,
+        profile["sha256"],
+        profile["fai_sha256"],
+        profile["gzi_sha256"],
+        chrY_variants=MappingProxyType(chrY_variants),
+    )
 
 
 @pytest.mark.parametrize("cloud_file", ["fasta", "fai", "gzi"])
@@ -954,29 +1001,26 @@ def _assert_estimate_approval(
 ) -> tuple[frozenset[str], str]:
     _offline(monkeypatch, *clouds)
     guard = PathGuard([tmp_path])
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
     with monkeypatch.context() as patch:
         attempts = _forbid_reads(patch, clouds)
-        try:
-            report = estimate({"op": op, "params": params}, guard, manager)
-            assert report["online_only_digest"]
-            assert {
-                Path(row["path"])
-                for row in report["diagnostics"]
-                if row["code"] == "input_online_only"
-            } == clouds
-            submission = manager.prepare_submission(find(op), params, guard)
-            with pytest.raises(RequestError) as error:
-                submission.require_admissible()
-            assert error.value.code == "file_online_only"
-            approved = submission.require_admissible(
-                allow_online_only=True, online_only_digest=report["online_only_digest"]
-            )
-            assert approved == frozenset(
-                execution_context.online_only_key(cloud) for cloud in clouds
-            )
-        finally:
-            manager.shutdown()
+        report = estimate({"op": op, "params": params}, guard, manager)
+        assert report["online_only_digest"]
+        assert {
+            Path(row["path"])
+            for row in report["diagnostics"]
+            if row["code"] == "input_online_only"
+        } == clouds
+        submission = manager.prepare_submission(find(op), params, guard)
+        with pytest.raises(RequestError) as error:
+            submission.require_admissible()
+        assert error.value.code == "file_online_only"
+        approved = submission.require_admissible(
+            allow_online_only=True, online_only_digest=report["online_only_digest"]
+        )
+        assert approved == frozenset(
+            execution_context.online_only_key(cloud) for cloud in clouds
+        )
         assert attempts == []
     return approved, report["online_only_digest"]
 
@@ -1186,7 +1230,8 @@ def test_ref_library_approves_installation_checksums(
         if state == "fallback":
             mirrors.insert(0, {**catalog, "url": server.url_for("missing")})
             target = live.parent / f".{name}.restart" / url_hash / name
-        monkeypatch.setattr(library_commands, "get_available_genomes", lambda: mirrors)
+        for module in (library_commands, ref_catalog):
+            monkeypatch.setattr(module, "get_available_genomes", lambda: mirrors)
         target.parent.mkdir(parents=True)
         partial = Path(f"{target}.partial")
         clouds = None
@@ -1719,173 +1764,162 @@ class Test2585BootstrapFallbackBudget:
         expected_digest = online_only_digest([manifest], [library])
         manifest_only_digest = online_only_digest([manifest])
 
-        manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-        try:
-            with monkeypatch.context() as cloud_patch:
-                _offline(cloud_patch, manifest, unrelated_cloud, asset)
-                self._pad_scandir(cloud_patch, library, overflow=5)
-                with monkeypatch.context() as patch:
-                    attempts = _forbid_reads(patch, {manifest, unrelated_cloud, asset})
-                    plan = estimate(
-                        {"op": "ref/status", "params": params}, guard, manager
-                    )
-                    assert plan["online_only_digest"] == expected_digest
-                    assert plan["online_only_references"] == [library.name]
-                    diagnostics = {
-                        (row["code"], row["field"], row["severity"], row.get("path"))
-                        for row in plan["diagnostics"]
-                    }
-                    assert (
-                        "reference_unconfirmed",
-                        "ref",
-                        "warning",
-                        str(library),
-                    ) in (diagnostics)
-                    assert (
-                        "input_online_only",
-                        "ref",
-                        "warning",
-                        str(manifest),
-                    ) in diagnostics
-                    assert not any(
-                        row.get("path") == str(unrelated_cloud)
-                        for row in plan["diagnostics"]
-                    )
-                    unconfirmed_row = next(
-                        row
-                        for row in plan["diagnostics"]
-                        if row["code"] == "reference_unconfirmed"
-                    )
-                    assert "ann_vcf" not in unconfirmed_row["message"]
+        manager = estimate_adapter(config_path=tmp_path / "config.toml")
+        with monkeypatch.context() as cloud_patch:
+            _offline(cloud_patch, manifest, unrelated_cloud, asset)
+            self._pad_scandir(cloud_patch, library, overflow=5)
+            with monkeypatch.context() as patch:
+                attempts = _forbid_reads(patch, {manifest, unrelated_cloud, asset})
+                plan = estimate({"op": "ref/status", "params": params}, guard, manager)
+                assert plan["online_only_digest"] == expected_digest
+                assert plan["online_only_references"] == [library.name]
+                diagnostics = {
+                    (row["code"], row["field"], row["severity"], row.get("path"))
+                    for row in plan["diagnostics"]
+                }
+                assert (
+                    "reference_unconfirmed",
+                    "ref",
+                    "warning",
+                    str(library),
+                ) in (diagnostics)
+                assert (
+                    "input_online_only",
+                    "ref",
+                    "warning",
+                    str(manifest),
+                ) in diagnostics
+                assert not any(
+                    row.get("path") == str(unrelated_cloud)
+                    for row in plan["diagnostics"]
+                )
+                unconfirmed_row = next(
+                    row
+                    for row in plan["diagnostics"]
+                    if row["code"] == "reference_unconfirmed"
+                )
+                assert "ann_vcf" not in unconfirmed_row["message"]
 
-                    submission = manager.prepare_submission(
-                        find("ref/status"), params, guard
+                submission = manager.prepare_submission(
+                    find("ref/status"), params, guard
+                )
+                assert submission.online_only == (manifest,)
+                assert submission.unconfirmed_references == (library,)
+                assert submission.unconfirmed_annotations == ()
+                with pytest.raises(RequestError) as refused:
+                    submission.require_admissible()
+                assert (refused.value.status, refused.value.code) == (
+                    409,
+                    "file_online_only",
+                )
+                body = refused.value.to_dict()
+                assert body["online_only"] == {
+                    "files": [manifest.name],
+                    "references": [library.name],
+                    "digest": expected_digest,
+                }
+                assert library.name in body["error"]["message"]
+                assert manifest.name in body["error"]["message"]
+                with pytest.raises(RequestError) as stale:
+                    submission.require_admissible(
+                        allow_online_only=True,
+                        online_only_digest=manifest_only_digest,
                     )
-                    assert submission.online_only == (manifest,)
-                    assert submission.unconfirmed_references == (library,)
-                    assert submission.unconfirmed_annotations == ()
-                    with pytest.raises(RequestError) as refused:
-                        submission.require_admissible()
-                    assert (refused.value.status, refused.value.code) == (
-                        409,
-                        "file_online_only",
-                    )
-                    body = refused.value.to_dict()
-                    assert body["online_only"] == {
-                        "files": [manifest.name],
-                        "references": [library.name],
-                        "digest": expected_digest,
-                    }
-                    assert library.name in body["error"]["message"]
-                    assert manifest.name in body["error"]["message"]
-                    with pytest.raises(RequestError) as stale:
-                        submission.require_admissible(
-                            allow_online_only=True,
-                            online_only_digest=manifest_only_digest,
-                        )
-                    assert stale.value.status == 409
-                    approved = submission.require_admissible(
-                        allow_online_only=True, online_only_digest=expected_digest
-                    )
+                assert stale.value.status == 409
+                approved = submission.require_admissible(
+                    allow_online_only=True, online_only_digest=expected_digest
+                )
 
-                    job = Job(
-                        id="interrupted-bootstrap",
-                        op="ref/status",
-                        kind="job",
-                        status="interrupted",
-                        started=job_timestamp(),
-                        params=params,
-                    )
-                    with pytest.raises(RequestError) as rerun_refused:
-                        describe_rerun(job.snapshot(), guard)
-                    assert rerun_refused.value.to_dict()["online_only"] == {
-                        "files": [manifest.name],
-                        "references": [library.name],
-                        "digest": expected_digest,
-                    }
-                    with pytest.raises(RequestError):
-                        describe_rerun(
-                            job.snapshot(),
-                            guard,
-                            allow_online_only=True,
-                            online_only_digest=manifest_only_digest,
-                        )
-                    assert describe_rerun(
+                job = Job(
+                    id="interrupted-bootstrap",
+                    op="ref/status",
+                    kind="job",
+                    status="interrupted",
+                    started=job_timestamp(),
+                    params=params,
+                )
+                with pytest.raises(RequestError) as rerun_refused:
+                    describe_rerun(job.snapshot(), guard)
+                assert rerun_refused.value.to_dict()["online_only"] == {
+                    "files": [manifest.name],
+                    "references": [library.name],
+                    "digest": expected_digest,
+                }
+                with pytest.raises(RequestError):
+                    describe_rerun(
                         job.snapshot(),
                         guard,
                         allow_online_only=True,
-                        online_only_digest=expected_digest,
-                    ) == {"kind": "offline"}
+                        online_only_digest=manifest_only_digest,
+                    )
+                assert describe_rerun(
+                    job.snapshot(),
+                    guard,
+                    allow_online_only=True,
+                    online_only_digest=expected_digest,
+                ) == {"kind": "offline"}
+                assert attempts == []
+
+            # Approving an unconfirmed library never authorizes unnamed online-only assets.
+            with (
+                read_scope.limited_to(guard.allows),
+                execution_context.bound(server_job=True, approved_online_only=approved),
+            ):
+                with monkeypatch.context() as patch:
+                    attempts = _forbid_reads(patch, {asset})
+                    with pytest.raises(
+                        api.CommandFailed, match=f"Make {asset.name} available"
+                    ) as failed:
+                        api.ref.status(
+                            RefStatusParams(ref=library, verify_resource="bootstrap")
+                        )
+                    assert isinstance(failed.value.__cause__, OnlineOnlyError)
                     assert attempts == []
 
-                # Approving an unconfirmed library never authorizes unnamed online-only assets.
-                with (
-                    read_scope.limited_to(guard.allows),
-                    execution_context.bound(
-                        server_job=True, approved_online_only=approved
-                    ),
-                ):
-                    with monkeypatch.context() as patch:
-                        attempts = _forbid_reads(patch, {asset})
-                        with pytest.raises(
-                            api.CommandFailed, match=f"Make {asset.name} available"
-                        ) as failed:
-                            api.ref.status(
-                                RefStatusParams(
-                                    ref=library, verify_resource="bootstrap"
-                                )
-                            )
-                        assert isinstance(failed.value.__cause__, OnlineOnlyError)
-                        assert attempts == []
+        # When unvisited assets are already local, approving the unconfirmed 409 succeeds.
+        with monkeypatch.context() as cloud_patch:
+            _offline(cloud_patch, manifest, unrelated_cloud)
+            with (
+                read_scope.limited_to(guard.allows),
+                execution_context.bound(server_job=True, approved_online_only=approved),
+            ):
+                result = api.ref.status(
+                    RefStatusParams(ref=library, verify_resource="bootstrap")
+                )
+            assert result.status == "ok"
+            assert result.details["resource"] == "bootstrap"
 
-            # When unvisited assets are already local, approving the unconfirmed 409 succeeds.
-            with monkeypatch.context() as cloud_patch:
-                _offline(cloud_patch, manifest, unrelated_cloud)
-                with (
-                    read_scope.limited_to(guard.allows),
-                    execution_context.bound(
-                        server_job=True, approved_online_only=approved
-                    ),
-                ):
-                    result = api.ref.status(
-                        RefStatusParams(ref=library, verify_resource="bootstrap")
-                    )
-                assert result.status == "ok"
-                assert result.details["resource"] == "bootstrap"
-
-            # Making the manifest local resolves exact assets without the fallback scan.
-            with monkeypatch.context() as cloud_patch:
-                _offline(cloud_patch, asset)
-                self._pad_scandir(cloud_patch, library, overflow=5)
-                local_plan = estimate(
-                    {"op": "ref/status", "params": params}, guard, manager
+        # Making the manifest local resolves exact assets without the fallback scan.
+        with monkeypatch.context() as cloud_patch:
+            _offline(cloud_patch, asset)
+            self._pad_scandir(cloud_patch, library, overflow=5)
+            local_plan = estimate(
+                {"op": "ref/status", "params": params}, guard, manager
+            )
+            assert local_plan["online_only_references"] == []
+            assert local_plan["online_only_digest"] == online_only_digest([asset])
+            assert not any(
+                row["code"] == "reference_unconfirmed"
+                for row in local_plan["diagnostics"]
+            )
+            local_submission = manager.prepare_submission(
+                find("ref/status"), params, guard
+            )
+            local_approved = local_submission.require_admissible(
+                allow_online_only=True,
+                online_only_digest=online_only_digest([asset]),
+            )
+            with (
+                read_scope.limited_to(guard.allows),
+                execution_context.bound(
+                    server_job=True, approved_online_only=local_approved
+                ),
+            ):
+                result = api.ref.status(
+                    RefStatusParams(ref=library, verify_resource="bootstrap")
                 )
-                assert local_plan["online_only_references"] == []
-                assert local_plan["online_only_digest"] == online_only_digest([asset])
-                assert not any(
-                    row["code"] == "reference_unconfirmed"
-                    for row in local_plan["diagnostics"]
-                )
-                local_submission = manager.prepare_submission(
-                    find("ref/status"), params, guard
-                )
-                local_approved = local_submission.require_admissible(
-                    allow_online_only=True,
-                    online_only_digest=online_only_digest([asset]),
-                )
-                with (
-                    read_scope.limited_to(guard.allows),
-                    execution_context.bound(
-                        server_job=True, approved_online_only=local_approved
-                    ),
-                ):
-                    result = api.ref.status(
-                        RefStatusParams(ref=library, verify_resource="bootstrap")
-                    )
-                assert result.status == "ok"
-                assert result.details["resource"] == "bootstrap"
-        finally:
-            manager.shutdown()
+            assert result.status == "ok"
+            assert result.details["resource"] == "bootstrap"
 
     def test_2585_ref_status_bootstrap_reports_unconfirmed_when_pending_dir_remains_at_budget(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1900,20 +1934,17 @@ class Test2585BootstrapFallbackBudget:
 
         # Exhaust the entry budget on the root listing while subdirectories stay queued.
         guard = PathGuard([tmp_path])
-        manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-        try:
-            with monkeypatch.context() as scan_patch:
-                _offline(scan_patch, manifest, asset)
-                self._pad_scandir(scan_patch, library, overflow=0)
-                submission = manager.prepare_submission(
-                    find("ref/status"),
-                    {"ref": str(library), "verify_resource": "bootstrap"},
-                    guard,
-                )
-            assert submission.online_only == (manifest,)
-            assert submission.unconfirmed_references == (library,)
-        finally:
-            manager.shutdown()
+        manager = estimate_adapter(config_path=tmp_path / "config.toml")
+        with monkeypatch.context() as scan_patch:
+            _offline(scan_patch, manifest, asset)
+            self._pad_scandir(scan_patch, library, overflow=0)
+            submission = manager.prepare_submission(
+                find("ref/status"),
+                {"ref": str(library), "verify_resource": "bootstrap"},
+                guard,
+            )
+        assert submission.online_only == (manifest,)
+        assert submission.unconfirmed_references == (library,)
 
     @pytest.mark.parametrize(
         "error_code", [errno.EACCES, errno.EDEADLK], ids=["eacces", "edeadlk"]
@@ -1940,24 +1971,19 @@ class Test2585BootstrapFallbackBudget:
 
         guard = PathGuard([tmp_path])
         params = {"ref": str(library), "verify_resource": "bootstrap"}
-        manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-        try:
-            with monkeypatch.context() as scan_patch:
-                _offline(scan_patch, manifest, asset, unrelated)
-                scan_patch.setattr(os, "scandir", blocked_scandir)
-                submission = manager.prepare_submission(
-                    find("ref/status"), params, guard
-                )
-                assert submission.online_only == (manifest,)
-                assert submission.unconfirmed_references == (nested,)
-                plan = estimate({"op": "ref/status", "params": params}, guard, manager)
-            assert plan["online_only_references"] == [nested.name]
-            assert ("reference_unconfirmed", "ref", "warning", str(nested)) in {
-                (row["code"], row["field"], row["severity"], row.get("path"))
-                for row in plan["diagnostics"]
-            }
-        finally:
-            manager.shutdown()
+        manager = estimate_adapter(config_path=tmp_path / "config.toml")
+        with monkeypatch.context() as scan_patch:
+            _offline(scan_patch, manifest, asset, unrelated)
+            scan_patch.setattr(os, "scandir", blocked_scandir)
+            submission = manager.prepare_submission(find("ref/status"), params, guard)
+            assert submission.online_only == (manifest,)
+            assert submission.unconfirmed_references == (nested,)
+            plan = estimate({"op": "ref/status", "params": params}, guard, manager)
+        assert plan["online_only_references"] == [nested.name]
+        assert ("reference_unconfirmed", "ref", "warning", str(nested)) in {
+            (row["code"], row["field"], row["severity"], row.get("path"))
+            for row in plan["diagnostics"]
+        }
 
     def test_2585_ref_status_bootstrap_returns_409_reference_unconfirmed_without_flagged_files(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1972,39 +1998,36 @@ class Test2585BootstrapFallbackBudget:
             raise OnlineOnlyError(manifest)
 
         guard = PathGuard([tmp_path])
-        manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-        try:
-            with monkeypatch.context() as scan_patch:
-                scan_patch.setattr(
-                    managed_resources,
-                    "bootstrap_manifest_records",
-                    dataless_manifest_read,
-                )
-                self._pad_scandir(scan_patch, library, overflow=5)
-                submission = manager.prepare_submission(
-                    find("ref/status"),
-                    {"ref": str(library), "verify_resource": "bootstrap"},
-                    guard,
-                )
-            assert submission.online_only == ()
-            assert submission.unconfirmed_references == (library,)
-            with pytest.raises(RequestError) as refused:
-                submission.require_admissible()
-            assert (refused.value.status, refused.value.code) == (
-                409,
-                "reference_unconfirmed",
+        manager = estimate_adapter(config_path=tmp_path / "config.toml")
+        with monkeypatch.context() as scan_patch:
+            scan_patch.setattr(
+                managed_resources,
+                "bootstrap_manifest_records",
+                dataless_manifest_read,
             )
-            assert refused.value.to_dict()["online_only"] == {
-                "files": [],
-                "references": [library.name],
-                "digest": online_only_digest([], [library]),
-            }
-            submission.require_admissible(
-                allow_online_only=True,
-                online_only_digest=online_only_digest([], [library]),
+            self._pad_scandir(scan_patch, library, overflow=5)
+            submission = manager.prepare_submission(
+                find("ref/status"),
+                {"ref": str(library), "verify_resource": "bootstrap"},
+                guard,
             )
-        finally:
-            manager.shutdown()
+        assert submission.online_only == ()
+        assert submission.unconfirmed_references == (library,)
+        with pytest.raises(RequestError) as refused:
+            submission.require_admissible()
+        assert (refused.value.status, refused.value.code) == (
+            409,
+            "reference_unconfirmed",
+        )
+        assert refused.value.to_dict()["online_only"] == {
+            "files": [],
+            "references": [library.name],
+            "digest": online_only_digest([], [library]),
+        }
+        submission.require_admissible(
+            allow_online_only=True,
+            online_only_digest=online_only_digest([], [library]),
+        )
 
 
 def _status_inventory_files(library: Path) -> tuple[Path, set[Path]]:
@@ -2074,17 +2097,12 @@ def test_ref_status_inventory_accepts_online_only_sqlite_and_ybrowse_without_rea
     attempts = _forbid_reads(monkeypatch, clouds | expected_unread)
     _forbid_status_native_reads(monkeypatch, database)
     guard = PathGuard([tmp_path])
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
     raw = {"ref": str(library), "inventory_only": True}
-    try:
-        report = estimate({"op": "ref/status", "params": raw}, guard, manager)
-        assert not any(
-            row["code"] == "input_online_only" for row in report["diagnostics"]
-        )
-        submission = manager.prepare_submission(find("ref/status"), raw, guard)
-        assert submission.require_admissible() == frozenset()
-    finally:
-        manager.shutdown()
+    report = estimate({"op": "ref/status", "params": raw}, guard, manager)
+    assert not any(row["code"] == "input_online_only" for row in report["diagnostics"])
+    submission = manager.prepare_submission(find("ref/status"), raw, guard)
+    assert submission.require_admissible() == frozenset()
 
     guarded: set[Path] = set()
     _observe_status_guarded_reads(monkeypatch, guarded)
@@ -2206,7 +2224,7 @@ def test_vep_rerun_review_keeps_cloud_and_public_download_approval_separate(
     save_record(records, job.record())
     _offline(monkeypatch, cloud)
     attempts = _forbid_reads(monkeypatch, {cloud})
-    with _serve(tmp_path, [tmp_path], network="full") as client:
+    with _serve(tmp_path, [tmp_path], network="full", in_process=True) as client:
         route = f"/jobs/{job.id}/rerun"
         status, refusal = client.request("GET", route)
         assert status == 409
@@ -2236,19 +2254,13 @@ def test_reviewed_bigwig_public_download_cannot_authorize_a_cloud_track(
     cloud.write_bytes(b"synthetic cached track")
     _offline(monkeypatch, cloud)
     attempts = _forbid_reads(monkeypatch, {cloud})
-    with _serve(tmp_path, [tmp_path]) as client:
-        status, result = client.request(
-            "POST",
-            "/downloads",
-            {
-                "kind": "resource",
-                "id": "phylop",
-                "options": {"ref": str(tmp_path)},
-            },
+    with pytest.raises(RequestError) as refused:
+        review_download_plan(
+            "resource", "phylop", {"ref": str(tmp_path)}, PathGuard([tmp_path])
         )
-        assert status == 409
-        assert result["error"]["code"] == "file_online_only"
-        assert result["online_only"]["files"] == [cloud.name]
+    assert refused.value.status == 409
+    assert refused.value.code == "file_online_only"
+    assert refused.value.to_dict()["online_only"]["files"] == [cloud.name]
     assert attempts == []
 
 
@@ -2370,13 +2382,10 @@ def test_ref_gtex_late_online_only_refusal_never_downloads_or_replaces_track(
     params = RefGtexParams(ref=tmp_path, download=True)
     raw = {"ref": str(tmp_path), "download": True}
     guard = PathGuard([tmp_path])
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        admitted = manager.prepare_submission(find("ref/gtex"), raw, guard)
-        approved = admitted.require_admissible()
-        assert not approved
-    finally:
-        manager.shutdown()
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    admitted = manager.prepare_submission(find("ref/gtex"), raw, guard)
+    approved = admitted.require_admissible()
+    assert not approved
     cloud = receipt if cloud_file == "receipt" else table
     _offline(monkeypatch, cloud)
 

@@ -15,6 +15,8 @@ from typing import Any as Any
 import pytest as pytest
 
 from scripts import pr_checks_ready as pr_checks_ready
+from scripts.ci_certifications import required_layers
+from scripts.ci_changes import gui_ci_routes
 from scripts.ci_changes import queue_test_targets as queue_test_targets
 from scripts.ci_changes import queue_windows_required as queue_windows_required
 from scripts.ci_changes import routes as routes
@@ -232,6 +234,7 @@ def test_queue_routes_runtime_to_smoke_without_full_or_optional_suites(
         "from wgsextract_cli.core import contamination\n", encoding="utf-8"
     )
     (tmp_path / "tests" / "test_server_paths.py").write_text("", encoding="utf-8")
+    (tmp_path / "tests" / "test_cli_help.py").write_text("", encoding="utf-8")
     guards = ("tests/test_check_test_locators.py", "tests/test_command_renames.py")
     for guard in guards:
         (tmp_path / guard).write_text("REPOSITORY_GUARD = True\n", encoding="utf-8")
@@ -254,6 +257,11 @@ def test_queue_routes_runtime_to_smoke_without_full_or_optional_suites(
         assert json.loads(lanes[f"{lane}_tests"]) == []
     assert lanes["test_certified"] == "false"
     assert ("tests/test_server_paths.py" in json.loads(lanes["queue_tests"])) is runtime
+    # Merged-tree queue runs also guard the compact CLI help budget (#1906).
+    assert (
+        "tests/test_cli_help.py::test_help_stays_token_efficient"
+        in json.loads(lanes["queue_tests"])
+    ) is runtime
     # The merged tree's repository scan runs in the queue suite or the docs job.
     guard_suite = "queue_tests" if runtime else "docs_tests"
     assert set(guards) <= set(json.loads(lanes[guard_suite]))
@@ -909,3 +917,209 @@ def test_2425_repository_wide_scans_are_declared_repository_guards() -> None:
     assert scans <= marked_test_modules(ROOT, "REPOSITORY_GUARD"), (
         "Mark repository-wide scans with REPOSITORY_GUARD = True"
     )
+
+
+@pytest.mark.parametrize(
+    ("paths", "expected_workflows", "expected_next_browser"),
+    [
+        (
+            [
+                "gui/examples/WGSExtract/scripts/windows/run-wgsextract-env.ps1",
+                "gui/app/tests/wgsextract-missing-pixi-environment.test.mjs",
+            ],
+            False,
+            False,
+        ),
+        (["gui/app/web/packagers/tauri/src/main.rs"], False, False),
+        (["gui/tools/tasks.py", "gui/scripts/dev_setup.sh"], False, False),
+        ([".github/workflows/gui-dev-setup.yml"], True, False),
+        ([".github/workflows/gui-ci.yml"], True, True),
+        ([".github/actions/setup-gui/action.yml"], True, True),
+        (["gui/next/src/routes/library/model.ts"], False, True),
+        (["gui/app/shared/localization.ts"], False, True),
+        (["gui/app/web/src/server/action-runner.ts"], False, True),
+        (["gui/resources/BuiltinStrings/strings.en.toml"], False, True),
+        (["daemon/cmd/wgsextractd/main.go"], False, True),
+        (["policy/defaults/clinical.json"], False, True),
+        (["scripts/ancestry_reference/regions.py"], False, True),
+        (["src/wgsextract_cli/server/openapi.py"], False, True),
+        (["unknown/gui-input.txt"], False, True),
+    ],
+)
+def test_2292_gui_ci_routes_gates_workflows_and_next_browser_fail_open(
+    paths: list[str], expected_workflows: bool, expected_next_browser: bool
+) -> None:
+    assert gui_ci_routes(paths) == {
+        "workflows": expected_workflows,
+        "next_browser": expected_next_browser,
+    }
+
+
+def test_2292_gui_ci_cli_mode_writes_outputs_on_two_dot_diff(
+    empty_routing_checkout: Path, tmp_path: Path
+) -> None:
+    script = empty_routing_checkout / "gui/examples/WGSExtract/scripts/sample.ps1"
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.write_text("Write-Output 'ok'\n", encoding="utf-8")
+    subprocess.run(
+        ["git", "add", script.relative_to(empty_routing_checkout).as_posix()],
+        cwd=empty_routing_checkout,
+        check=True,
+    )
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-m",
+            "Edit GUI example script",
+        ],
+        cwd=empty_routing_checkout,
+        check=True,
+    )
+    output = tmp_path / "gui-output.txt"
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts/ci_changes.py"),
+            "--gui",
+            "--base",
+            "HEAD^1",
+            "--head",
+            "HEAD",
+            "--output",
+            str(output),
+        ],
+        cwd=empty_routing_checkout,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    expected = "workflows=false\nnext_browser=false\n"
+    assert result.stdout == expected
+    assert output.read_text(encoding="utf-8") == expected
+
+
+def test_2292_required_layers_follow_arm64_platform_relevance() -> None:
+    pure_python = ["src/wgsextract_cli/core/microarray/formats.py"]
+    pure_lanes = os_selection(pure_python, ["tests/test_table_writer.py"], cli=True)
+    assert "linux-arm64" not in required_layers(pure_lanes, optional_tools=False)
+
+    platform_edit = ["src/wgsextract_cli/core/dependencies.py"]
+    platform_lanes = os_selection(
+        platform_edit, ["tests/test_table_writer.py"], cli=True
+    )
+    assert "linux-arm64" in required_layers(platform_lanes, optional_tools=False)
+
+
+def _git_commit_in(root: Path, message: str) -> None:
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-qm",
+            message,
+        ],
+        cwd=root,
+        check=True,
+    )
+
+
+def _ready_router_outputs(root: Path, base: str) -> dict[str, str]:
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts/ci_changes.py"),
+            "--base",
+            base,
+            "--head",
+            "HEAD",
+            "--ready",
+        ],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    return dict(line.split("=", 1) for line in result.stdout.splitlines())
+
+
+def _minimal_ready_repo(tmp_path: Path, files: dict[str, str]) -> tuple[Path, str]:
+    root = tmp_path / "repo"
+    root.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    base_files = {
+        "src/wgsextract_cli/__init__.py": "",
+        "tests/test_imputation.py": "def test_imputation():\n    pass\n",
+        "tests/test_table_writer.py": "def test_writer():\n    pass\n",
+        **files,
+    }
+    for rel, content in base_files.items():
+        target = root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+    _git_commit_in(root, "base")
+    base = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=root, text=True
+    ).strip()
+    return root, base
+
+
+def test_2292_ready_router_keeps_arm64_for_imputation_only_change(
+    tmp_path: Path,
+) -> None:
+    root, base = _minimal_ready_repo(tmp_path, {})
+    (root / "tests/test_imputation.py").write_text(
+        "def test_imputation():\n    assert True\n", encoding="utf-8"
+    )
+    _git_commit_in(root, "Edit imputation test")
+
+    selected = _ready_router_outputs(root, base)
+    assert "tests/test_imputation.py" in json.loads(selected["arm64_tests"])
+    assert "linux-arm64" in json.loads(selected["required_layers"])
+
+
+def test_2292_ready_router_keeps_arm64_for_unknown_path_fallback(
+    tmp_path: Path,
+) -> None:
+    root, base = _minimal_ready_repo(tmp_path, {})
+    unknown = root / "unknown/new-config"
+    unknown.parent.mkdir(parents=True, exist_ok=True)
+    unknown.write_text("setting = 1\n", encoding="utf-8")
+    _git_commit_in(root, "Add unknown config")
+
+    selected = _ready_router_outputs(root, base)
+    arm64_tests = json.loads(selected["arm64_tests"])
+    assert arm64_tests == json.loads(selected["ubuntu_tests"])
+    assert "tests/test_table_writer.py" in arm64_tests
+    assert "linux-arm64" in json.loads(selected["required_layers"])
+
+
+def test_2292_ready_router_keeps_arm64_for_unproven_product_module_deletion(
+    tmp_path: Path,
+) -> None:
+    root, base = _minimal_ready_repo(
+        tmp_path,
+        {
+            "src/wgsextract_cli/core/__init__.py": "",
+            "src/wgsextract_cli/core/removed_module.py": "VALUE = 1\n",
+        },
+    )
+    (root / "src/wgsextract_cli/core/removed_module.py").unlink()
+    _git_commit_in(root, "Delete product module")
+
+    selected = _ready_router_outputs(root, base)
+    arm64_tests = json.loads(selected["arm64_tests"])
+    assert arm64_tests == json.loads(selected["ubuntu_tests"])
+    assert "tests/test_table_writer.py" in arm64_tests
+    assert "linux-arm64" in json.loads(selected["required_layers"])

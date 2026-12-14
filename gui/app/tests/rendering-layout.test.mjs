@@ -6,7 +6,7 @@ import { parseIconMapToml } from "../dist/shared/icon-map.js";
 import { parseJsonWithComments } from "../dist/shared/json-comments.js";
 import { localizationLabels, localizeManifest, parseTomlStrings } from "../dist/shared/localization.js";
 import { visibleActions } from "../dist/shared/ui-mode.js";
-import { loadManifestFromRoot } from "../dist/web/src/server/bundle-loader.js";
+import { loadManifestFromRoot } from "./manifest-fixture.mjs";
 
 async function clientView() {
   globalThis.localStorage = { getItem() { return null; }, setItem() {} };
@@ -905,108 +905,12 @@ test("library list row actions keep disabled notes in tooltips instead of duplic
   assert.match(html, /<span id="action-status-[^"]+" hidden>Linux only\.<\/span>/);
 });
 
-test("Settings renders storage summary and per-folder size badges next to movable workspace folders", async (t) => {
+test("Settings renders storage summary and per-folder size badges next to movable workspace folders", async () => {
   const { state } = await clientView();
   const { renderSettingsStorageSection } = await import("../dist/web/src/client/view/settings.js");
   const { renderWorkspaceLocationRows } = await import("../dist/web/src/client/view/workspace-location.js");
   const { renderConfigSetting } = await import("../dist/web/src/client/view/config-editor.js");
   const { clearStorageSummaryCache, ensureStorageSummary } = await import("../dist/web/src/client/operations-data.js");
-  const { linkSync, mkdtempSync, mkdirSync, symlinkSync, writeFileSync, rmSync } = await import("node:fs");
-  const { tmpdir } = await import("node:os");
-  const path = await import("node:path");
-  const { computeStorageSummary, directorySizeBytes } = await import("../dist/web/src/server/storage-usage.js");
-  const { registerUsersWorkspace } = await import("../dist/web/src/server/users-workspace.js");
-
-  const tempRoot = mkdtempSync(path.join(tmpdir(), "wgse-storage-"));
-  t.after(() => rmSync(tempRoot, { recursive: true, force: true }));
-
-  // Verify hardlink deduplication, exclusions, and following a symlinked root directory.
-  const scanDir = path.join(tempRoot, "scan");
-  const subDir = path.join(scanDir, "sub");
-  mkdirSync(subDir, { recursive: true });
-  writeFileSync(path.join(scanDir, "a.bin"), Buffer.alloc(2048));
-  linkSync(path.join(scanDir, "a.bin"), path.join(scanDir, "a-hardlink.bin"));
-  writeFileSync(path.join(subDir, "b.bin"), Buffer.alloc(1024));
-  assert.equal(await directorySizeBytes(scanDir), 3072);
-  assert.equal(await directorySizeBytes(scanDir, [subDir]), 2048);
-  const linkDir = path.join(tempRoot, "scan-link");
-  symlinkSync(scanDir, linkDir, "junction");
-  assert.equal(await directorySizeBytes(linkDir), 3072);
-
-  // Verify computeStorageSummary derives movable folders server-side, expands {{usersWorkspace}},
-  // respects WGSEXTRACT_APP_DIR, and avoids double-counting nested roots or external folders.
-  const appSupport = path.join(tempRoot, "app-support");
-  const bundleRoot = path.join(appSupport, "bundle");
-  const usersWs = path.join(tempRoot, "users-ws");
-  const appDir = path.join(tempRoot, "checkout");
-  const externalRef = path.join(tempRoot, "external-ref");
-  mkdirSync(path.join(appSupport, "runtime"), { recursive: true });
-  mkdirSync(bundleRoot, { recursive: true });
-  mkdirSync(path.join(usersWs, "output"), { recursive: true });
-  mkdirSync(path.join(appDir, ".pixi"), { recursive: true });
-  mkdirSync(externalRef, { recursive: true });
-  writeFileSync(path.join(appSupport, "settings.json"), Buffer.alloc(500));
-  writeFileSync(path.join(appDir, ".pixi", "env.bin"), Buffer.alloc(4000));
-  writeFileSync(path.join(usersWs, "output", "out.bin"), Buffer.alloc(3000));
-  writeFileSync(path.join(externalRef, "ref.bin"), Buffer.alloc(7000));
-  writeFileSync(
-    path.join(usersWs, "config.toml"),
-    `output_dir = "{{usersWorkspace}}/output"\nreference_library = ${JSON.stringify(externalRef)}\n`,
-    "utf8",
-  );
-  registerUsersWorkspace(bundleRoot, usersWs);
-  const manifest = {
-    id: "demo",
-    pages: [{
-      id: "settings",
-      sections: [{
-        id: "paths",
-        controls: [{
-          id: "wgs_settings",
-          kind: "configEditor",
-          configFile: { path: "{{usersWorkspace}}/config.toml", format: "toml" },
-          settings: [
-            { id: "out", key: "output_dir", kind: "path", moveContents: true },
-            { id: "ref", key: "reference_library", kind: "path", moveContents: true },
-          ],
-        }],
-      }],
-    }],
-  };
-  const prevAppDir = process.env.WGSEXTRACT_APP_DIR;
-  process.env.WGSEXTRACT_APP_DIR = appDir;
-  try {
-    const computed = await computeStorageSummary(manifest, bundleRoot, appSupport);
-    assert.equal(computed.appData.bytes, 500);
-    assert.equal(computed.runtime.bytes, 4000);
-    assert.equal(computed.workspace.path, usersWs);
-    assert.equal(computed.folders.output_dir.path, path.join(usersWs, "output"));
-    assert.equal(computed.folders.output_dir.bytes, 3000);
-    assert.equal(computed.folders.reference_library.path, externalRef);
-    assert.equal(computed.folders.reference_library.bytes, 7000);
-    // totalBytes = appData (500) + runtime (4000) + workspace (output + config.toml) + externalRef (7000).
-    assert.equal(computed.totalBytes, computed.appData.bytes + computed.runtime.bytes + computed.workspace.bytes + 7000);
-  } finally {
-    if (prevAppDir === undefined) delete process.env.WGSEXTRACT_APP_DIR;
-    else process.env.WGSEXTRACT_APP_DIR = prevAppDir;
-  }
-
-  // Genomes kept inside the reference data (the WGSE v4 layout) are sized as genomes, not again as reference data.
-  const nestedGenomes = path.join(externalRef, "genomes");
-  mkdirSync(nestedGenomes, { recursive: true });
-  writeFileSync(path.join(nestedGenomes, "hs38.fa.gz"), Buffer.alloc(9000));
-  writeFileSync(
-    path.join(usersWs, "config.toml"),
-    `reference_library = ${JSON.stringify(externalRef)}
-reference_genome_library = ${JSON.stringify(nestedGenomes)}
-`,
-    "utf8",
-  );
-  manifest.pages[0].sections[0].controls[0].settings.push({ id: "genomes", key: "reference_genome_library", kind: "path", moveContents: true });
-  const nested = await computeStorageSummary(manifest, bundleRoot, appSupport);
-  assert.equal(nested.folders.reference_library.bytes, 7000);
-  assert.equal(nested.folders.reference_genome_library.bytes, 9000);
-  assert.equal(nested.totalBytes, nested.appData.bytes + nested.runtime.bytes + nested.workspace.bytes + 7000 + 9000);
 
   // Verify ensureStorageSummary invokes its targeted in-place callback instead of full re-render,
   // does not infinite-loop on error, and clears cleanly for retry.

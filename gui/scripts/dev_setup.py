@@ -500,7 +500,7 @@ def smoke(command: list[str] | None = None) -> None:
             command
             or [
                 shutil.which("node") or "node",
-                "app/dist/web/src/server/main.js",
+                "app/scripts/run-daemon.mjs",
                 "--bundle",
                 "examples/GitHelper",
                 "--port",
@@ -589,6 +589,35 @@ def smoke(command: list[str] | None = None) -> None:
                     )
 
 
+def prebuilt_daemon_path() -> Path | None:
+    configured = os.environ.get("WGSEXTRACTD_BIN", "").strip()
+    if configured:
+        candidate = Path(configured)
+        return candidate if candidate.is_file() else None
+    exe = "wgsextractd.exe" if sys.platform == "win32" else "wgsextractd"
+    for candidate in (
+        ROOT.parent / "daemon" / exe,
+        ROOT.parent / "out" / exe,
+    ):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def ensure_daemon_runtime() -> None:
+    """Verify either Go (to build wgsextractd) or a prebuilt wgsextractd binary is available."""
+    if shutil.which("go"):
+        run("go", "version")
+        return
+    if prebuilt_daemon_path() is not None:
+        return
+    raise RuntimeError(
+        "Go is required to build wgsextractd for the dev server and smoke test. "
+        "Install Go from https://go.dev/dl/ or set WGSEXTRACTD_BIN to a prebuilt "
+        "wgsextractd binary, then rerun setup."
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--skip-smoke", action="store_true")
@@ -610,6 +639,8 @@ def main() -> int:
     for tool in ("uv", "node", "npm", "cargo", "rustc"):
         run(tool, "--version")
     run(sys.executable, "--version")
+    if not args.skip_smoke:
+        ensure_daemon_runtime()
     missing = desktop_prerequisites()
     for instruction in missing:
         print(f"Manual prerequisite (setup never elevates): {instruction}", flush=True)

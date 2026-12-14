@@ -1,5 +1,7 @@
 """Running tools from the app's Pixi environments."""
 
+import contextlib
+import contextvars
 import inspect
 import json
 import os
@@ -9,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from collections.abc import Iterator
 from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
@@ -246,6 +249,23 @@ class _Environment(NamedTuple):
 
 
 _metadata_lock = threading.Lock()
+_locked_query_batch: contextvars.ContextVar[
+    tuple[threading.Lock, dict[tuple[_Workspace, str], frozenset[str] | None]] | None
+] = contextvars.ContextVar("wgse_locked_query_batch", default=None)
+
+
+@contextlib.contextmanager
+def batch_locked_queries() -> Iterator[None]:
+    """Memoize fallback ``pixi list`` queries (including unavailable answers)
+    for the duration of one inventory report, without caching across calls."""
+    if _locked_query_batch.get() is not None:
+        yield
+        return
+    token = _locked_query_batch.set((threading.Lock(), {}))
+    try:
+        yield
+    finally:
+        _locked_query_batch.reset(token)
 
 
 class _PixiQueryUnavailable(Exception):
@@ -366,12 +386,27 @@ def _locked_packages(pixi_cmd: str, env: str) -> frozenset[str] | None:
                     )
                 if packages:  # Empty entries still need Pixi's stale-lockfile check.
                     return packages
+    batch = _locked_query_batch.get()
+    if batch is not None:
+        batch_lock, batch_cache = batch
+        with batch_lock:
+            if (workspace, env) in batch_cache:
+                return batch_cache[(workspace, env)]
     try:
-        return coalesced_package_query(
+        result = coalesced_package_query(
             (workspace, env), lambda: _pixi_list_packages(workspace, env)
         )
     except _PixiQueryUnavailable:
+        if batch is not None:
+            batch_lock, batch_cache = batch
+            with batch_lock:
+                batch_cache[(workspace, env)] = None
         return None
+    if batch is not None:
+        batch_lock, batch_cache = batch
+        with batch_lock:
+            batch_cache[(workspace, env)] = result
+    return result
 
 
 @lru_cache(maxsize=128)

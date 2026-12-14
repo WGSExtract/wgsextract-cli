@@ -13,9 +13,10 @@ from pathlib import Path
 
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
 from tests.fakes.pixi import fake_pixi as fake_pixi
-from tests.htslib_helpers import needs_tools, run_wgsextract, sam_to_bam, write_fasta
+from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from wgsextract_cli import api
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.utils import run_command

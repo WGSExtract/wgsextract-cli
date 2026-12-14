@@ -2,15 +2,17 @@ import glob
 import gzip
 import os
 import shutil
+import subprocess
 
 import pytest
 
 from tests.fakes.in_process_cli import install_spawn_hooks, run_cli_in_process
-from tests.server_fast_runtime import run_cli_process
+from tests.microarray_helpers import kit_text
 from tests.smoke_utils import (
     assert_file_contains,
     check_tool,
     ensure_fake_data,
+    get_cli_command,
     vep_cache_dir,
     verify_bam,
     verify_fastq,
@@ -41,31 +43,20 @@ def run_cli(
     stdin_str: str | None = None,
     timeout: float | None = None,
 ) -> tuple[int, str, str]:
-    """Run CLI in-process (or via the warm POSIX zygote when stdin is piped)."""
-    if stdin_str is not None:
-        if env is not None:
-            saved = {k: os.environ.get(k) for k in env}
-            os.environ.update(env)
-            try:
-                proc = run_cli_process(
-                    args,
-                    input_data=stdin_str,
-                    timeout=30.0 if timeout is None else timeout,
-                )
-            finally:
-                for k, v in saved.items():
-                    if v is None:
-                        os.environ.pop(k, None)
-                    else:
-                        os.environ[k] = v
-        else:
-            proc = run_cli_process(
-                args,
-                input_data=stdin_str,
-                timeout=30.0 if timeout is None else timeout,
-            )
-        return proc.returncode, str(proc.stdout or ""), str(proc.stderr or "")
+    """Run CLI in-process (or as a subprocess when stdin is piped)."""
     merged_env = {**os.environ, **env} if env else None
+    if stdin_str is not None:
+        proc = subprocess.run(
+            [*get_cli_command(), *args],
+            input=stdin_str,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env=merged_env,
+            timeout=30.0 if timeout is None else timeout,
+            check=False,
+        )
+        return proc.returncode, str(proc.stdout or ""), str(proc.stderr or "")
     return run_cli_in_process(args, env=merged_env)
 
 
@@ -583,18 +574,15 @@ class TestMicroarraySmoke:
         ]
         rc, stdout, stderr = run_cli(args)
         assert rc == 0, stderr
-        output_file = os.path.join(self.outdir, "input_23andMe_V5.txt")
-        assert os.path.exists(output_file)
-        assert assert_file_contains(output_file, "rs1")
-        assert assert_file_contains(output_file, "rs2")
+        output_file = os.path.join(self.outdir, "input_23andMe_V5.zip")
+        kit = kit_text(output_file)
+        assert "rs1" in kit
+        assert "rs2" in kit
 
         # The library has no 23andMe v2 template; the one the CLI ships is used.
         rc, stdout, stderr = run_cli([*args[:-1], "23andme_v1"])
         assert rc == 0, stderr
-        with open(
-            os.path.join(self.outdir, "input_23andMe_V2.txt"), encoding="utf-8"
-        ) as f:
-            lines = f.read().splitlines()
+        lines = kit_text(os.path.join(self.outdir, "input_23andMe_V2.zip")).splitlines()
         assert any("build 36" in line for line in lines[:20])
         body = [line for line in lines if not line.startswith("#")]
         assert len(body) == 579070

@@ -15,7 +15,7 @@ from wgsextract_cli.core import optional_tools
 from wgsextract_cli.core.dependency_checks import check_all_dependencies
 from wgsextract_cli.core.issue_report.environment import host_details
 from wgsextract_cli.core.native_support import require_native_tool
-from wgsextract_cli.core.pixi_tools import pixi_install_command
+from wgsextract_cli.core.pixi_tools import batch_locked_queries, pixi_install_command
 from wgsextract_cli.core.results import current_result, human_output
 from wgsextract_cli.core.tool_catalog import platform_unavailable_tools
 from wgsextract_cli.core.utils import MissingDependencyError
@@ -194,13 +194,14 @@ def _report() -> dict[str, list[dict[str, Any]]]:
     ``mandatory`` and ``optional`` rows, ``unavailable_on_platform`` and
     ``tools``, every tool with its status and what can be done about it."""
     logging.info("Verifying bioinformatics tool installations...")
-    results = check_all_dependencies()
-    unavailable = platform_unavailable_tools()
-    tools = [
-        optional_tools.tool_row(_row(tool), group)
-        for group in ("mandatory", "optional")
-        for tool in results[group]
-    ] + [optional_tools.unavailable_row(tool) for tool in unavailable]
+    with batch_locked_queries():
+        results = check_all_dependencies()
+        unavailable = platform_unavailable_tools()
+        tools = [
+            optional_tools.tool_row(_row(tool), group)
+            for group in ("mandatory", "optional")
+            for tool in results[group]
+        ] + [optional_tools.unavailable_row(tool) for tool in unavailable]
     users = tool_users()
     for row in tools:
         row["used_by"] = users.get(str(row["name"]), [])

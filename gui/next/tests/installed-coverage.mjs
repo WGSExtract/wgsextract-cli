@@ -103,7 +103,8 @@ try {
   await go(`people/${slugFor(person.id)}`);
   await page.getByRole("heading", { name: "Reginald", exact: true }).waitFor();
   const coverage = page.getByRole("region", { name: "Coverage", exact: true });
-  await coverage.getByRole("link", { name: "Detailed coverage", exact: true }).waitFor();
+  await coverage.getByRole("button", { name: "Recalculate", exact: true }).waitFor();
+  await coverage.getByRole("link", { name: "Options…", exact: true }).waitFor();
   await coverage.getByText("Measured", { exact: true }).waitFor();
   await coverage.getByText("Mean depth by chromosome.", { exact: false }).waitFor();
   assert.equal(await coverage.getByText("With male sex evidence", { exact: false }).count(), 0);

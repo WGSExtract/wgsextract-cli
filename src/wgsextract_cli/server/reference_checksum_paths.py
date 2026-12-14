@@ -9,7 +9,12 @@ from pathlib import Path
 
 from wgsextract_cli.api._params import Params, with_config_defaults
 from wgsextract_cli.api._ref_acmg import RefAcmgDataParams
-from wgsextract_cli.api._ref_genomes import RefLibraryParams, RefStatusParams
+from wgsextract_cli.api._ref_genomes import (
+    RefLibraryParams,
+    RefStatusParams,
+    RefTestGenomeParams,
+    mygenomes_library_for,
+)
 from wgsextract_cli.api._ref_resources import (
     RefAlphamissenseParams,
     RefCaddParams,
@@ -38,6 +43,7 @@ from wgsextract_cli.api._specs.extract import (
 )
 from wgsextract_cli.api._specs.health import (
     HealthAcmgParams,
+    HealthPgsParams,
     HealthPgxParams,
     HealthTargetCnvParams,
 )
@@ -104,6 +110,7 @@ from wgsextract_cli.core.resource_mirrors import mirror_for, mirror_staging_path
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_files import is_vcf_path
 from wgsextract_cli.core.vcf_repair import probe_vcf_header
+from wgsextract_cli.policy import load_default_policy
 
 from .analysis_downloads import input_header_build
 from .reference_resources import resource_download_files
@@ -162,11 +169,11 @@ CHECKSUM_OPERATIONS = frozenset(
         *_MANAGED_TRACKS, *_CATALOG_INSTALLERS, *_GENE_LOOKUP_PARAMS,
         RefAcmgDataParams, RefGnomadParams,
         RefGeneMapParams, RefGnomadSvParams, RefLibraryParams, RefSomalierParams,
-        RefStatusParams, RefYbrowseParams, AnalyzeComprehensiveParams,
-        AncestryRelateParams, CallYParams, ExtractRegionParams,
-        HealthAcmgParams, HealthPgxParams, HealthTargetCnvParams,
-        InfoGeneParams, MethylationRegionsParams, YPrivateParams,
-        AnnotateChainParams, AnnotateCustomParams,
+        RefStatusParams, RefTestGenomeParams, RefYbrowseParams,
+        AnalyzeComprehensiveParams, AncestryRelateParams, CallYParams,
+        ExtractRegionParams, HealthAcmgParams, HealthPgsParams, HealthPgxParams,
+        HealthTargetCnvParams, InfoGeneParams, MethylationRegionsParams,
+        YPrivateParams, AnnotateChainParams, AnnotateCustomParams,
         AnnotateGnomadSvParams, CallSmallParams,
         VepDownloadParams, VepVerifyParams,
     )
@@ -284,7 +291,7 @@ def _inferred_annotation_tracks(
 def _analyze_annotation_paths(
     params: AnalyzeComprehensiveParams,
 ) -> Iterator[tuple[str, Path]]:
-    from wgsextract_cli.commands._analyze_workflows import (
+    from wgsextract_cli.core.vcf_input import (
         detect_vcf_type,
         vcf_workflow_annotations,
     )
@@ -453,11 +460,11 @@ def _download_staging_paths(path: Path, url: str | None) -> Iterator[Path]:
 
 
 def _genome_checksum_paths(params: RefLibraryParams) -> Iterator[Path]:
-    from wgsextract_cli.commands.ref.library_commands import library_mirrors
     from wgsextract_cli.core.ref_library.assets import (
         genome_restart_target,
         reference_genomes_dir,
     )
+    from wgsextract_cli.core.ref_library.catalog import library_mirrors
 
     if not params.install:
         return
@@ -608,7 +615,7 @@ def _recorded_verification_paths(path: Path) -> Iterator[Path]:
 
 
 # Distinct aliases can multiply the scan even without a directory cycle.
-BOOTSTRAP_FALLBACK_ENTRY_LIMIT = 20_000
+BOOTSTRAP_FALLBACK_ENTRY_LIMIT = load_default_policy().limits.library.max_entries
 _BOOTSTRAP_FALLBACK_ENTRY_LIMIT = BOOTSTRAP_FALLBACK_ENTRY_LIMIT
 
 
@@ -908,7 +915,6 @@ def _status_checksum_paths(
         BUILDS,
         annotation_verification_files,
     )
-    from wgsextract_cli.commands.ref.status import resolve_status_library
     from wgsextract_cli.core import ancestry_reference, dbsnp
     from wgsextract_cli.core.aadr_resources import (
         aadr_2m_path,
@@ -917,6 +923,7 @@ def _status_checksum_paths(
     )
     from wgsextract_cli.core.gene_map import gene_map_path
     from wgsextract_cli.core.microarray.targets import genome_wide_target_path
+    from wgsextract_cli.core.ref_library.assets import resolve_status_library
 
     kind, build, release = (
         params.verify_resource,
@@ -1035,8 +1042,8 @@ def _acmg_paths(params: RefAcmgDataParams) -> Iterator[tuple[str, Path]]:
 
 
 def _health_acmg_paths(params: HealthAcmgParams) -> Iterator[tuple[str, Path]]:
-    from wgsextract_cli.commands.health.acmg import _DB_SUFFIXES
     from wgsextract_cli.core import acmg_data
+    from wgsextract_cli.core.acmg_data import DB_SUFFIXES as _DB_SUFFIXES
     from wgsextract_cli.core.acmg_manifest import MANIFEST as ACMG_MANIFEST
     from wgsextract_cli.core.acmg_regions import REGION_FLAGS, region_name
     from wgsextract_cli.core.paths import expand_path
@@ -1197,7 +1204,7 @@ def _ref_somalier_paths(params: RefSomalierParams) -> Iterator[tuple[str, Path]]
 
 
 def _vep_checksum_paths(version: Path) -> Iterator[Path]:
-    from wgsextract_cli.commands._vep_rs_cache import checksum_entries
+    from wgsextract_cli.core.vep_rs_sources import checksum_entries
 
     manifest = version / "CHECKSUMS.sha256"
     yield version / "info.json"
@@ -1295,6 +1302,39 @@ def reference_checksum_paths(
                     yield from _indexed_verification_paths("ref", target)
         elif params.download:
             yield from params.implied_paths()
+        else:
+            from wgsextract_cli.core.gnomad_af import GNOMAD_AF_TABLE
+            from wgsextract_cli.core.ref_library.layout import download_path
+
+            target = download_path(params.library(), GNOMAD_AF_TABLE)
+            if _candidate(target):
+                yield "ref", target
+    elif isinstance(params, RefTestGenomeParams) and not params.delete:
+        from wgsextract_cli.core import mini_genome
+
+        datasets = mygenomes_library_for(params.mygenomes_library)
+        yield "mygenomes_library", mini_genome.folder(datasets) / "manifest.json"
+        if params.install:
+            yield from (
+                ("mygenomes_library", path)
+                for path in _download_paths(
+                    mini_genome.archive(datasets), mini_genome.URL
+                )
+            )
+    elif isinstance(params, HealthPgsParams):
+        from wgsextract_cli.core.pgs_reference import select_pgs_ids
+
+        filled = with_config_defaults(params)
+        if not filled.scoring_file and not filled.download:
+            pgs_dir = (filled.outdir or filled.input.parent) / "pgs_catalog"
+            for pgs_id in select_pgs_ids(
+                pgs_id=filled.pgs_id,
+                pgs_ids=filled.pgs_ids,
+                trait=filled.trait,
+                strict=False,
+            ):
+                yield "outdir", pgs_dir / f"{pgs_id}.json"
+                yield "outdir", pgs_dir / f"{pgs_id}_{filled.build}.txt.gz"
     elif isinstance(params, RefAcmgDataParams):
         yield from _acmg_paths(params)
     elif isinstance(params, HealthAcmgParams):
@@ -1399,8 +1439,8 @@ def reference_checksum_paths(
                         ("ref", item) for item in _download_paths(download, pinned.url)
                     )
     elif isinstance(params, VepDownloadParams):
-        from wgsextract_cli.commands._vep_resources import VEP_MIRRORS
-        from wgsextract_cli.commands._vep_rs_cache import staged_verification_paths
+        from wgsextract_cli.core.vep_engines import VEP_MIRRORS
+        from wgsextract_cli.core.vep_rs_sources import staged_verification_paths_for
 
         engine = params.resolved_engine()
         if params.assembly not in engine.assemblies:
@@ -1408,8 +1448,13 @@ def reference_checksum_paths(
         if engine.name == "vep-rs":
             yield from (
                 ("vep_cache", path)
-                for path in staged_verification_paths(
-                    params, VEP_MIRRORS[params.mirror]
+                for path in staged_verification_paths_for(
+                    species=params.species,
+                    vep_version=params.vep_version,
+                    assembly=params.assembly,
+                    variations=params.variations,
+                    version_dir=params.version_dir(),
+                    mirror=VEP_MIRRORS[params.mirror],
                 )
             )
         else:

@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from tests.server_helpers import ensure_wgsextractd_binary
 from wgsextract_cli.core.command_migration import (
     DIGEST_JOURNAL_FILENAME,
     IN_PROGRESS_FILENAME,
@@ -786,6 +787,13 @@ def test_serve_starts_during_long_cli_migration_of_library_roots(
         monkeypatch.setattr(
             "wgsextract_cli.core.config.settings", {"mygenomes_library": str(lib)}
         )
+        daemon_bin = ensure_wgsextractd_binary()
+        monkeypatch.setenv(
+            "PATH",
+            os.pathsep.join(
+                filter(None, (str(daemon_bin.parent), os.environ.get("PATH")))
+            ),
+        )
 
         parser, base = cli_parser.build_parser()
         args, _ = cli_parser.parse_args(
@@ -842,47 +850,6 @@ def test_serve_starts_during_long_cli_migration_of_library_roots(
     assert (
         json.loads(lib_manifest.read_text(encoding="utf-8"))["command"] == "health acmg"
     )
-
-
-def test_job_manager_owner_lock_retry_tolerates_brief_migration_overlap(
-    tmp_path: Path,
-) -> None:
-    """``JobManager(..., owner_lock_timeout>0)`` waits briefly for a finishing
-    jobs-folder migration pass before acquiring ``owner.guard``."""
-    import threading
-
-    from wgsextract_cli.server.jobs import JobManager
-
-    jobs_dir = tmp_path / "jobs"
-    jobs_dir.mkdir()
-
-    ctx = multiprocessing.get_context("spawn")
-    acquired = ctx.Event()
-    release = ctx.Event()
-    holder = ctx.Process(
-        target=_worker_hold_owner_lock, args=(str(jobs_dir), acquired, release)
-    )
-    holder.start()
-    try:
-        assert acquired.wait(timeout=10)
-        # Default timeout=0 still fails immediately when another owner holds the lock.
-        with pytest.raises(WGSExtractError, match="Another wgsextract server"):
-            JobManager(jobs_dir, config_path=None)
-
-        timer = threading.Timer(0.2, release.set)
-        timer.start()
-        try:
-            manager = JobManager(jobs_dir, config_path=None, owner_lock_timeout=2.0)
-            manager.shutdown()
-        finally:
-            timer.cancel()
-            release.set()
-    finally:
-        holder.join(timeout=10)
-        if holder.is_alive():
-            holder.terminate()
-            holder.join(timeout=5)
-    assert holder.exitcode == 0
 
 
 def test_reverse_order_cohort_repair_rescans_already_migrated_roots(

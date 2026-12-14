@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 
-from wgsextract_cli.api._cli import add_arguments
+from wgsextract_cli.api._cli_args import add_arguments
 from wgsextract_cli.api._specs.mygenomes import (
     MyGenomesAddParams,
     MyGenomesImportParams,
@@ -14,11 +14,8 @@ from wgsextract_cli.api._specs.mygenomes import (
     MyGenomesShowParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
-from wgsextract_cli.commands._certification import tested
-from wgsextract_cli.commands._command_needs import INSTANT, _n
 from wgsextract_cli.commands._messages.mygenomes import CLI_HELP
 
-_REVIEWED = "2026-12-03"
 _SUBCOMMANDS = (
     ("list", MyGenomesListParams, "run_list", "Library listing checked."),
     ("show", MyGenomesShowParams, "run_show", "Entry file listing checked."),
@@ -39,11 +36,6 @@ _SUBCOMMANDS = (
         "One-time manifest and job-record migration checked.",
     ),
 )
-CERTIFICATION = {
-    f"mygenomes {name}": tested(_REVIEWED, "test_mygenomes.py", note)
-    for name, _cls, _impl, note in _SUBCOMMANDS
-}
-NEEDS = {f"mygenomes {name}": _n(INSTANT) for name, *_ in _SUBCOMMANDS}
 
 
 def register(

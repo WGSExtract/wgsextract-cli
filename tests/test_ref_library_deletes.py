@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import run_wgsextract
+from tests.cli_helpers import run_wgsextract
 from tests.http_server import serving
 from wgsextract_cli import api
 from wgsextract_cli.commands.ref.status import ref_status_values

@@ -158,6 +158,10 @@
               : row.downloadBytes
                 ? t.downloadSize(referenceSize(row.downloadBytes))
                 : t.download}
+            {@const canRemoveRow = Boolean(
+              inventory.removalAllowed && row.catalog?.removal_token && !row.local?.configured && !row.local?.indexing
+            )}
+            {@const hasSecondary = Boolean((row.local && !row.local.indexing) || canRemoveRow)}
             <tr data-requested={row.requested || undefined} tabindex={row.requested ? -1 : undefined}>
               <th scope="row" aria-label={row.name}>
                 <div class="inventory-row-title">
@@ -214,7 +218,7 @@
                   —
                 {/if}
               </td>
-              <td data-label={t.state}>
+              <td class="state-col" class:has-transfer={Boolean(row.activeJob)} data-label={t.state}>
                 {#if row.activeJob}
                   <RowTransferProgress job={row.activeJob} name={row.name} {store} />
                 {:else}
@@ -234,84 +238,96 @@
                 {/if}
               </td>
               <td data-actions>
-                <div class="inventory-row-actions">
+                <div class="ref-action-stack">
                   {#if row.activeJob}
                     {@const activeJob = row.activeJob}
-                    <button
-                      class="utility-button"
-                      type="button"
-                      disabled={store.disconnected || !!activeJob.cancel_requested || !!stopping}
-                      onclick={() => stopTransfer(activeJob)}
-                    >
-                      {j.stop}
-                    </button>
+                    <div class="action-primary">
+                      <button
+                        class="utility-button"
+                        type="button"
+                        disabled={store.disconnected || !!activeJob.cancel_requested || !!stopping}
+                        onclick={() => stopTransfer(activeJob)}
+                      >
+                        {j.stop}
+                      </button>
+                    </div>
                   {:else}
                     {#if row.catalog && !row.local && missing}
                       {@const catalogRow = row.catalog}
-                      {#if canDownload && row.supportedDownload}
-                        {#if partial && downloadsActive}
-                          <a class="utility-button" href="/next/jobs" title={t.partialActive}>{t.jobs}</a>
-                        {:else}
+                      <div class="action-primary">
+                        {#if canDownload && row.supportedDownload}
+                          {#if partial && downloadsActive}
+                            <a class="utility-button" href="/next/jobs" title={t.partialActive}>{t.jobs}</a>
+                          {:else}
+                            <button
+                              class="utility-button"
+                              type="button"
+                              disabled={reviewing || loadError}
+                              aria-label={t.downloadFor(downloadLabel, row.name)}
+                              onclick={() => reviewGenome(catalogRow, partial)}
+                            >
+                              {partial ? t.resume : t.download}
+                            </button>
+                          {/if}
+                        {:else if inventory.downloadsAvailable && !row.supportedDownload}
+                          <small class="action-note">{t.nonHttp}</small>
+                        {/if}
+                      </div>
+                    {/if}
+                    {#if row.local && !row.local.indexing}
+                      <div class="action-primary">
+                        <span class="index-control">
+                          <select aria-label={t.aligner(row.name)} bind:value={aligners[row.file]}>
+                            <option value="bwa">{message("next.ui.references.references.bwa")}</option>
+                            <option value="bwa-mem2">{message("next.ui.references.references.bwa-mem2")}</option>
+                          </select>
                           <button
                             class="utility-button"
                             type="button"
-                            disabled={reviewing || loadError}
-                            aria-label={t.downloadFor(downloadLabel, row.name)}
-                            onclick={() => reviewGenome(catalogRow, partial)}
+                            disabled={checkDisabled}
+                            aria-label={t.index(row.name)}
+                            onclick={() => check(row.file, "index", aligners[row.file] ?? "bwa")}
                           >
-                            {partial ? t.resume : t.download}
+                            {message("next.references.indexAction")}
+                          </button>
+                        </span>
+                      </div>
+                    {/if}
+                    {#if hasSecondary}
+                      <div class="action-secondary">
+                        {#if row.local && !row.local.indexing}
+                          <button
+                            class="action-quiet"
+                            type="button"
+                            disabled={checkDisabled}
+                            aria-label={t.verify(row.name)}
+                            onclick={() => check(row.file, "verify")}
+                          >
+                            {message("next.references.verifyAction")}
+                          </button>
+                          <button
+                            class="action-quiet"
+                            type="button"
+                            disabled={checkDisabled}
+                            aria-label={t.countNs(row.name)}
+                            onclick={() => check(row.file, "count-ns")}
+                          >
+                            {message("next.references.countNsAction")}
                           </button>
                         {/if}
-                      {:else if inventory.downloadsAvailable && !row.supportedDownload}
-                        <small class="action-note">{t.nonHttp}</small>
-                      {/if}
-                    {/if}
-                    {#if row.local && !row.local.indexing}
-                      <button
-                        class="utility-button"
-                        type="button"
-                        disabled={checkDisabled}
-                        aria-label={t.verify(row.name)}
-                        onclick={() => check(row.file, "verify")}
-                      >
-                        {message("next.references.verifyAction")}
-                      </button>
-                      <button
-                        class="utility-button"
-                        type="button"
-                        disabled={checkDisabled}
-                        aria-label={t.countNs(row.name)}
-                        onclick={() => check(row.file, "count-ns")}
-                      >
-                        {message("next.references.countNsAction")}
-                      </button>
-                      <span class="index-control">
-                        <select aria-label={t.aligner(row.name)} bind:value={aligners[row.file]}>
-                          <option value="bwa">{message("next.ui.references.references.bwa")}</option>
-                          <option value="bwa-mem2">{message("next.ui.references.references.bwa-mem2")}</option>
-                        </select>
-                        <button
-                          class="utility-button"
-                          type="button"
-                          disabled={checkDisabled}
-                          aria-label={t.index(row.name)}
-                          onclick={() => check(row.file, "index", aligners[row.file] ?? "bwa")}
-                        >
-                          {message("next.references.indexAction")}
-                        </button>
-                      </span>
-                    {/if}
-                    {#if inventory.removalAllowed && row.catalog?.removal_token && !row.local?.configured && !row.local?.indexing}
-                      {@const removable = row.catalog}
-                      <button
-                        type="button"
-                        class="utility-button"
-                        disabled={removeDisabled}
-                        aria-label={t.remove(row.name)}
-                        onclick={() => confirm(removable)}
-                      >
-                        {message("next.references.removeAction")}
-                      </button>
+                        {#if canRemoveRow && row.catalog}
+                          {@const removable = row.catalog}
+                          <button
+                            type="button"
+                            class="action-quiet action-danger"
+                            disabled={removeDisabled}
+                            aria-label={t.remove(row.name)}
+                            onclick={() => confirm(removable)}
+                          >
+                            {message("next.references.removeAction")}
+                          </button>
+                        {/if}
+                      </div>
                     {/if}
                   {/if}
                 </div>
@@ -417,9 +433,30 @@
   }
   .index-control {
     display: inline-flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
     gap: 4px;
+  }
+  @media (min-width: 721px) {
+    .num,
+    .state-col:not(.has-transfer),
+    td[data-actions] {
+      width: 1%;
+    }
+    td[data-actions] {
+      min-inline-size: 12rem;
+    }
+    .state-col:not(.has-transfer) :global(.status) {
+      white-space: nowrap;
+    }
+    .state-col.has-transfer {
+      min-inline-size: 16ch;
+    }
+  }
+  @media (max-width: 720px) {
+    .index-control {
+      flex-wrap: wrap;
+    }
   }
   .unmatched-panel {
     margin-block-start: var(--section-gap);
@@ -431,6 +468,13 @@
     list-style: none;
     padding: 0;
     margin: 0;
+  }
+  .unmatched-list .sheet-row {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+  .unmatched-list .sheet-row-main {
+    flex: 1 1 14rem;
   }
   .unmatched-files {
     margin: 3px 0 0;

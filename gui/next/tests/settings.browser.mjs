@@ -905,7 +905,7 @@ test("installation help asks the desktop again before opening a public URL", { t
   await helpButton.evaluate((element) => element.click());
   assert.deepEqual(opened, []);
   await helpButton.click();
-  assert.deepEqual(opened, [{ url: "https://wgsextract.github.io/wgsextract-cli/installation.html" }]);
+  assert.deepEqual(opened, [{ url: "https://wgse.bio/wgsextract-cli/installation.html" }]);
 });
 
 test("first-run Next setup stays offline and job settings require Save", { timeout: 45_000 }, async (t) => {
@@ -1173,3 +1173,77 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
   await about.waitFor({ state: "detached" });
   assert.deepEqual(outbound, []);
 });
+
+test(
+  "#2684: browser-mode Settings folder inputs show placeholder text and Installed programs keeps Version not reported on one line",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: "en-US" });
+    page.setDefaultTimeout(15_000);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell";
+    });
+    await page.route("**/v1/library?include_unlisted=1", (route) =>
+      route.fulfill({ json: { people: [], unassigned: [] } })
+    );
+    await page.route("**/api/next/jobs*", (route) => route.fulfill({ json: { jobs: [] } }));
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({
+        json: {
+          remote: true,
+          bundleGeneration: 1,
+          network: { consent: "deferred", mode: "off", detectedCost: "unknown", allowUpdateChecks: false },
+          workspace: "/fixtures/wgs-extract",
+          workspaceLabel: "~/wgs-extract",
+          bundleWorkspace: "/fixtures/app",
+          displayPath: "{{usersWorkspace}}/config.toml",
+          path: "/fixtures/wgs-extract/config.toml",
+          target: "/fixtures/wgs-extract/config.toml",
+          values: { output_directory: "", temp_directory: "/fixtures/temp", log_dir: "", keep_awake: false },
+        },
+      })
+    );
+    await page.route("**/api/next/settings/storage", (route) => route.fulfill({ json: { placement: {} } }));
+    await page.route("**/api/next/tools", (route) =>
+      route.fulfill({
+        json: {
+          status: "ok",
+          cliVersion: "0.16.1",
+          tools: [
+            { name: "samtools", group: "mandatory", status: "installed", version: "1.24" },
+            { name: "custom-tool", group: "optional", status: "installed" },
+          ],
+        },
+      })
+    );
+
+    // 1. Browser/remote-mode Settings folder inputs have clear localized placeholder text.
+    await page.goto(`${url}/next/settings`);
+    const tempRow = page.getByRole("group", { name: "Temporary work" });
+    const folderInput = tempRow.getByRole("textbox", { name: "Folder path on the app's computer" });
+    await folderInput.waitFor();
+    assert.equal(await folderInput.getAttribute("placeholder"), "Enter a folder path…");
+    const chooseBtn = tempRow.getByRole("button", { name: "Choose folder…" });
+    assert.equal(await chooseBtn.isDisabled(), true);
+    await folderInput.fill("/fixtures/fast-ssd/temp");
+    assert.equal(await chooseBtn.isDisabled(), false);
+
+    // 2. Installed programs keeps "Version not reported" on a single line at desktop widths.
+    await page.goto(`${url}/next/programs`);
+    const inventory = page.getByRole("table", { name: "Required and optional programs" });
+    const versionCell = inventory.getByRole("row", { name: /^custom-tool/ }).locator("td.tool-version");
+    await versionCell.getByText("Version not reported", { exact: true }).waitFor();
+    const metrics = await versionCell.evaluate((cell) => {
+      const style = globalThis.getComputedStyle(cell);
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      const rects = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
+      return { whiteSpace: style.whiteSpace, lineCount: rects.length };
+    });
+    assert.equal(metrics.whiteSpace, "nowrap", `Expected nowrap on .tool-version, got ${metrics.whiteSpace}`);
+    assert.equal(metrics.lineCount, 1, `Expected "Version not reported" on 1 line, got ${metrics.lineCount} lines`);
+    await assertMainFits(page);
+  }
+);

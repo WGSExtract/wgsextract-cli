@@ -12,14 +12,15 @@ import tomllib
 from tests.home_isolation import state_directory_setting
 from wgsextract_cli import api
 from wgsextract_cli.cli import bootstrap, parser
+from wgsextract_cli.cli.registration import serve as serve_registration
 from wgsextract_cli.commands import (
     _deps_status,
     examples,
     methylation,
-    serve,
 )
 from wgsextract_cli.core import (
     config,
+    gatk_engines,
     mimalloc,
     native_aligners,
     native_deepvariant,
@@ -124,7 +125,7 @@ def test_boolean_config_settings_require_toml_booleans(temp_config, key, value):
         ("server_port", "70000", "TOML integer from 0 to 65535"),
         ("server_max_jobs", "0", "TOML integer of at least 1"),
         ("server_max_downloads", "0", "TOML integer of at least 1"),
-        ("server_mcp_transport", '"tcp"', "one of stdio, http"),
+        ("server_mcp_transport", '"tcp"', "one of http"),
         ("microarray_quirks", '"Vendor"', "one of corrected, vendor"),
         ("dev", "true", r"\[dev\] table"),
         ("dev", "{ download_cache_ttl_seconds = 1.5 }", "non-negative TOML integer"),
@@ -163,9 +164,10 @@ def test_valid_config_types_preserve_values_and_defaults(temp_config):
 @pytest.mark.parametrize(
     ("key", "values"),
     [
-        ("server_mcp_transport", serve.MCP_TRANSPORTS),
+        ("server_mcp_transport", serve_registration.MCP_TRANSPORTS),
         ("methylation_context", methylation.CONTEXTS),
         ("vep_engine", vep_engines.ENGINE_NAMES),
+        ("gatk_engine", gatk_engines.ENGINE_NAMES),
         ("native_aligners", native_aligners.SETTINGS),
         ("mimalloc", mimalloc.SETTINGS),
         ("deepvariant_native", native_deepvariant.ENGINE_CHOICES),

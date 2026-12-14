@@ -10,7 +10,8 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft202012Validator
 
-from tests.htslib_helpers import needs_tools, run_wgsextract, sam_to_bam
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import needs_tools, sam_to_bam
 from tests.yleaf_helpers import native_tables as native_tables
 from wgsextract_cli.core.results import CommandResult, collecting, load_schema
 from wgsextract_cli.core.utils import WGSExtractError

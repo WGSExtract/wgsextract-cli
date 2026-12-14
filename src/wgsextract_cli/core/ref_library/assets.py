@@ -1,3 +1,4 @@
+import errno
 import hashlib
 import io
 import json
@@ -6,13 +7,13 @@ import re
 import stat
 import sys
 from collections.abc import Iterable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from fnmatch import fnmatch
 from glob import escape
 from itertools import islice
 from os import fspath
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, BinaryIO, NamedTuple
 
 from wgsextract_cli.core import execution_context, online_only, read_scope
 from wgsextract_cli.core.builds import (
@@ -22,6 +23,10 @@ from wgsextract_cli.core.builds import (
     canonical_build,
 )
 from wgsextract_cli.core.constants import REFERENCE_MODELS
+from wgsextract_cli.core.dataless_io import (
+    with_dataless_materialization,
+    without_dataless_materialization,
+)
 from wgsextract_cli.core.file_lock import shared_file_lock
 from wgsextract_cli.core.paths import (
     PathInput,
@@ -29,8 +34,14 @@ from wgsextract_cli.core.paths import (
     append_suffix,
     dataless_read_refused,
     expand_path,
+    is_cloud_offline,
 )
 from wgsextract_cli.core.ref_library.layout import download_dirs
+
+if sys.platform == "win32":
+    from wgsextract_cli.core import windows_no_reparse as _windows_no_reparse
+else:
+    _windows_no_reparse = None
 
 FASTA_EXTENSIONS = (
     ".fa", ".fasta", ".fna", ".fa.gz", ".fasta.gz", ".fna.gz",
@@ -112,21 +123,171 @@ def _raise_if_metadata_refused(
 
 
 @contextmanager
+def _open_pinned_regular_binary(
+    path: Path,
+    probe: ReferenceProbe | None,
+    *,
+    allow_online_only: bool = False,
+) -> Iterator[BinaryIO]:
+    """Open an authorized reference metadata file through a pinned parent without
+    following symlinks, verifying the opened FD is a local regular file and holding
+    the no-materialization guard active through resolution and unapproved reads."""
+    max_bytes = probe.max_index_bytes if probe is not None else None
+    with without_dataless_materialization():
+        resolved = read_scope.resolve_allowed(path)
+        if (
+            resolved is None
+            or not online_only.may_read(path)
+            or not online_only.may_read(resolved)
+        ):
+            raise OSError(
+                errno.EACCES, "reference metadata path not allowed", str(path)
+            )
+        approved = (not online_only.is_local_reads_only()) and (
+            allow_online_only
+            or execution_context.has_online_only_approval(path)
+            or execution_context.has_online_only_approval(resolved)
+        )
+        if not approved and execution_context.is_unapproved_online_only(resolved):
+            raise OSError(errno.EACCES, "reference metadata is online-only", str(path))
+
+        read_guard = with_dataless_materialization() if approved else nullcontext()
+        with read_guard:
+            if _windows_no_reparse is not None:
+                if not _windows_no_reparse.on_local_drive(resolved):
+                    raise OSError(
+                        errno.EACCES,
+                        "non-local reference metadata path refused",
+                        str(path),
+                    )
+                anchor = Path(f"{resolved.drive}\\")
+                parts = tuple(resolved.parts[1:])
+                with _windows_no_reparse.open_windows_viewer(
+                    anchor,
+                    parts,
+                    share_write=True,
+                    share_delete=True,
+                    check_offline=not approved,
+                ) as stream:
+                    fd_info = os.fstat(stream.fileno())
+                    if stat.S_ISDIR(fd_info.st_mode):
+                        raise IsADirectoryError(path)
+                    if not stat.S_ISREG(fd_info.st_mode):
+                        if max_bytes is not None:
+                            raise ReferenceProbeLimit(path)
+                        raise OSError(errno.EINVAL, "not a regular file", str(path))
+                    if not approved and is_cloud_offline(fd_info):
+                        raise OSError(errno.EACCES, "online-only file", str(path))
+                    if max_bytes is not None and fd_info.st_size > max_bytes:
+                        raise ReferenceProbeLimit(path)
+                    yield stream
+                return
+
+            cloexec = getattr(os, "O_CLOEXEC", 0)
+            o_directory = getattr(os, "O_DIRECTORY", 0)
+            o_nofollow = getattr(os, "O_NOFOLLOW", 0)
+            o_nonblock = getattr(os, "O_NONBLOCK", 0)
+            # Conda-forge Python on macOS may omit os.O_SEARCH even though XNU supports it
+            # (O_EXEC | O_DIRECTORY = 0x40100000); use it so 0o111 ancestor dirs open safely.
+            dir_search = getattr(
+                os,
+                "O_SEARCH",
+                0x40100000
+                if sys.platform == "darwin"
+                else getattr(os, "O_PATH", os.O_RDONLY),
+            )
+            if not (os.open in os.supports_dir_fd and o_directory and o_nofollow):
+                raise OSError(
+                    errno.ENOSYS, "pinned directory open unavailable", str(path)
+                )
+
+            segments = [seg for seg in resolved.parts if seg not in ("", "/")]
+            if not segments:
+                raise OSError(
+                    errno.ENOENT, "invalid reference metadata path", str(path)
+                )
+
+            dir_fd = -1
+            file_fd = -1
+            stream_out: BinaryIO | None = None
+            try:
+                dir_fd = os.open("/", dir_search | o_directory | cloexec)
+                for seg in segments[:-1]:
+                    if seg in (".", ".."):
+                        raise OSError(errno.ELOOP, "invalid path segment", str(path))
+                    next_fd = os.open(
+                        seg,
+                        dir_search | o_directory | o_nofollow | cloexec,
+                        dir_fd=dir_fd,
+                    )
+                    os.close(dir_fd)
+                    dir_fd = next_fd
+                leaf = segments[-1]
+                pre_info = os.stat(leaf, dir_fd=dir_fd, follow_symlinks=False)
+                if stat.S_ISLNK(pre_info.st_mode):
+                    raise OSError(errno.ELOOP, "symlink refused", str(path))
+                if stat.S_ISDIR(pre_info.st_mode):
+                    raise IsADirectoryError(path)
+                if not stat.S_ISREG(pre_info.st_mode):
+                    if max_bytes is not None:
+                        raise ReferenceProbeLimit(path)
+                    raise OSError(errno.EINVAL, "not a regular file", str(path))
+                if not approved and is_cloud_offline(pre_info):
+                    raise OSError(errno.EACCES, "online-only file", str(path))
+                if max_bytes is not None and pre_info.st_size > max_bytes:
+                    raise ReferenceProbeLimit(path)
+
+                file_fd = os.open(
+                    leaf,
+                    os.O_RDONLY | o_nofollow | o_nonblock | cloexec,
+                    dir_fd=dir_fd,
+                )
+                os.close(dir_fd)
+                dir_fd = -1
+
+                fd_info = os.fstat(file_fd)
+                if not stat.S_ISREG(fd_info.st_mode):
+                    if max_bytes is not None:
+                        raise ReferenceProbeLimit(path)
+                    raise OSError(errno.EINVAL, "not a regular file", str(path))
+                if (
+                    fd_info.st_dev != pre_info.st_dev
+                    or fd_info.st_ino != pre_info.st_ino
+                ):
+                    raise OSError(errno.ELOOP, "file replaced during open", str(path))
+                if not approved and is_cloud_offline(fd_info):
+                    raise OSError(errno.EACCES, "online-only file", str(path))
+                if max_bytes is not None and fd_info.st_size > max_bytes:
+                    raise ReferenceProbeLimit(path)
+
+                stream_out = os.fdopen(file_fd, "rb")
+                file_fd = -1
+                yield stream_out
+            finally:
+                if stream_out is not None:
+                    stream_out.close()
+                if file_fd >= 0:
+                    os.close(file_fd)
+                if dir_fd >= 0:
+                    os.close(dir_fd)
+
+
+@contextmanager
 def _open_reference_metadata(
-    path: Path, probe: ReferenceProbe | None
+    path: Path,
+    probe: ReferenceProbe | None,
+    *,
+    allow_online_only: bool = False,
 ) -> Iterator[io.TextIOBase]:
     max_bytes = probe.max_index_bytes if probe is not None else None
-    if max_bytes is None:
-        with path.open(encoding="utf-8") as stream:
-            yield stream
-        return
-    info = path.stat()
-    if stat.S_ISDIR(info.st_mode):
-        raise IsADirectoryError(path)
-    if not stat.S_ISREG(info.st_mode) or info.st_size > max_bytes:
-        raise ReferenceProbeLimit(path)
-    # The file may grow after stat(); bound the actual read too.
-    with path.open("rb") as stream:
+    with _open_pinned_regular_binary(
+        path, probe, allow_online_only=allow_online_only
+    ) as stream:
+        if max_bytes is None:
+            with io.TextIOWrapper(stream, encoding="utf-8") as text_stream:
+                yield text_stream
+            return
+        # The file may grow after stat(); bound the actual read too.
         raw = stream.read(max_bytes + 1)
     if len(raw) > max_bytes:
         raise ReferenceProbeLimit(path)
@@ -188,13 +349,23 @@ def genome_asset_bytes(fasta: Path) -> int:
     return sizes
 
 
+def _parse_sq_line(line: str) -> dict[str, str] | None:
+    if not line.startswith("@SQ"):
+        return None
+    return dict(
+        field.split(":", 1)
+        for field in line.rstrip("\r\n").split("\t")[1:]
+        if ":" in field
+    )
+
+
 def header_sequences(header: str) -> list[dict[str, str]]:
     """The tags (SN, LN, M5, ...) of each @SQ line in a SAM header or .dict."""
-    return [
-        dict(f.split(":", 1) for f in line.split("\t")[1:] if ":" in f)
-        for line in header.splitlines()
-        if line.startswith("@SQ")
-    ]
+    rows: list[dict[str, str]] = []
+    for line in header.splitlines():
+        if (row := _parse_sq_line(line)) is not None:
+            rows.append(row)
+    return rows
 
 
 def sequence_dictionary(fasta: PathInput) -> list[dict[str, str]] | None:
@@ -375,6 +546,16 @@ def resolve_reference_library(explicit: PathInput | None = None) -> str:
     return str(absolute_path(expand_path(reflib or default_reference_library())))
 
 
+def resolve_status_library(ref: Path | None) -> str:
+    """``ref``, else config reference_library, else reference_fasta's library,
+    else the default library."""
+    from wgsextract_cli.core.config import settings
+
+    if ref:
+        return reference_library_of(ref)
+    return configured_reference_library(settings)
+
+
 def read_fai_lengths(
     fasta: PathInput,
     *,
@@ -395,7 +576,9 @@ def read_fai_lengths(
     ):
         return lengths
     try:
-        with _open_reference_metadata(index, probe) as fai:
+        with _open_reference_metadata(
+            Path(index), probe, allow_online_only=allow_online_only
+        ) as fai:
             for line in fai:
                 cols = line.split("\t")
                 if len(cols) >= 2:
@@ -477,6 +660,33 @@ def fasta_build(fasta: PathInput, *, probe: ReferenceProbe | None = None) -> str
     )
 
 
+def read_dict_sequences(
+    fasta: PathInput, *, probe: ReferenceProbe | None = None
+) -> list[dict[str, str]]:
+    """@SQ tag rows from a FASTA's local .dict, respecting probe/online-only bounds."""
+    dict_path = Path(reference_dict_path(fasta))
+    try:
+        readable = (
+            read_scope.may_follow(dict_path)
+            and online_only.may_read(dict_path)
+            and not execution_context.is_unapproved_online_only(dict_path)
+            and dict_path.is_file()
+        )
+        if not readable:
+            return []
+        with _open_reference_metadata(dict_path, probe) as stream:
+            rows: list[dict[str, str]] = []
+            for line in stream:
+                if (row := _parse_sq_line(line)) is not None:
+                    rows.append(row)
+            return rows
+    except OSError as error:
+        _raise_if_metadata_refused(error, dict_path, probe)
+        return []
+    except UnicodeDecodeError:
+        return []
+
+
 def fasta_index_build(
     fasta: PathInput,
     *,
@@ -488,23 +698,7 @@ def fasta_index_build(
     lengths = lengths or read_fai_lengths(fasta, probe=probe)
     if build := build_from_chr1_length(lengths):
         return build
-    dict_path = Path(reference_dict_path(fasta))
-    try:
-        readable = (
-            read_scope.may_follow(dict_path)
-            and online_only.may_read(dict_path)
-            and not execution_context.is_unapproved_online_only(dict_path)
-            and dict_path.is_file()
-        )
-        dictionary = []
-        if readable:
-            with _open_reference_metadata(dict_path, probe) as stream:
-                dictionary = header_sequences(stream.read())
-    except OSError as error:
-        _raise_if_metadata_refused(error, dict_path, probe)
-        dictionary = []
-    except UnicodeDecodeError:
-        dictionary = []
+    dictionary = read_dict_sequences(fasta, probe=probe)
     lengths = lengths or {
         row["SN"]: int(row["LN"])
         for row in dictionary

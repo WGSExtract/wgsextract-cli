@@ -16,7 +16,8 @@ from unittest.mock import patch
 
 import pytest
 
-from tests.htslib_helpers import needs_htslib, run_wgsextract, sam_to_bam, write_fasta
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
 from wgsextract_cli import api
 from wgsextract_cli.commands.info import metrics, render, runner
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command

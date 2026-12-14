@@ -7,11 +7,9 @@ from pathlib import Path
 
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.disk_volumes import GIB
-from tests.htslib_helpers import (
-    run_wgsextract,
-    vcf_calls,
-)
+from tests.htslib_helpers import vcf_calls
 from tests.test_deepvariant import (
     STAGES,
     call,

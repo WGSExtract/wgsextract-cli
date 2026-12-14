@@ -5,3 +5,7 @@ declare module "virtual:next-catalogues" {
   const catalogues: import("./locale.ts").Catalogues;
   export default catalogues;
 }
+declare module "virtual:next-catalogue/*" {
+  const catalogue: Readonly<Record<string, string>>;
+  export default catalogue;
+}

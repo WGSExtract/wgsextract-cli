@@ -228,7 +228,11 @@ def supports_safe_dir_fd_links() -> bool:
 
 
 def _dir_search_flag() -> int:
-    return getattr(os, "O_SEARCH", getattr(os, "O_PATH", os.O_RDONLY))
+    return getattr(
+        os,
+        "O_SEARCH",
+        0x40100000 if sys.platform == "darwin" else getattr(os, "O_PATH", os.O_RDONLY),
+    )
 
 
 def open_anchored_root_fd(root: Path, *, allow_missing: bool = False) -> int | None:
@@ -1046,16 +1050,19 @@ class FolderScope:
     def allows(self, path: str | os.PathLike[str]) -> bool:
         return self.refusal(path) is None
 
-    def refusal_in_roots(self, path: str | os.PathLike[str]) -> PathRefusal | None:
-        """Check lexical and realpath containment in directory ``self.roots`` only."""
+    def _resolve_in_roots(
+        self, path: str | os.PathLike[str]
+    ) -> tuple[PathRefusal | None, Path | None]:
+        """Check lexical and realpath containment in directory ``self.roots`` only,
+        returning ``(None, resolved_path)`` when allowed."""
         raw = os.fspath(path)
         if "\0" in raw:
-            return "nul"
+            return "nul", None
         if is_device_path(raw):
-            return "outside"
+            return "outside", None
         text = self.pathmod.expanduser(raw)
         if "\0" in text or is_device_path(text):
-            return "outside"
+            return "outside", None
         is_net = is_network_path(raw) or is_network_path(text)
         if is_net:
             if (
@@ -1064,49 +1071,49 @@ class FolderScope:
                 or not is_unc_share_path(text)
                 or not self.pathmod.isabs(text)
             ):
-                return "outside"
+                return "outside", None
             lex = self._lexical(text)
             matched = self._match_lexical_root(lex, self._unc_roots)
         elif not self.pathmod.isabs(text):
-            return "relative"
+            return "relative", None
         else:
             lex = self._lexical(text)
             matched = self._match_lexical_root(lex, self._lexical_roots)
         if matched is None:
-            return "outside"
+            return "outside", None
         matched_lex, rel_parts = matched
         real_root = self._lexical_to_real[matched_lex]
 
         if self.pathmod is not os.path:
             real = str(self.pathmod.realpath(text))
             if is_device_path(real):
-                return "outside"
+                return "outside", None
             fold_mock = self._is_nt_flavour()
             if is_network_path(real) and (
                 not self._unc_roots
                 or not is_unc_share_path(real)
                 or not self._inside(real, self._unc_roots, fold_tail=fold_mock)
             ):
-                return "outside"
+                return "outside", None
             if not self._inside(real, self._real_roots, fold_tail=fold_mock):
-                return "outside"
-            return None
+                return "outside", None
+            return None, Path(real)
 
         if sys.platform == "win32" and not self._verify_windows_prefix_identity(
             lex, matched_lex, real_root
         ):
-            return "outside"
+            return "outside", None
         if matched_lex != real_root:
             try:
                 current_lex_target = os.path.realpath(
                     matched_lex, strict=os.path.ALLOW_MISSING
                 )
             except OSError:
-                return "outside"
+                return "outside", None
             if not path_in_root(
                 current_lex_target, real_root, pathmod=os.path
             ) or not path_in_root(real_root, current_lex_target, pathmod=os.path):
-                return "outside"
+                return "outside", None
 
         resolved = resolve_path_in_root(
             Path(real_root),
@@ -1115,18 +1122,41 @@ class FolderScope:
             allowed_roots=self.roots,
         )
         if resolved is None:
-            return "outside"
+            return "outside", None
         real = str(resolved)
         if is_device_path(real):
-            return "outside"
+            return "outside", None
         if is_network_path(real) and (
             not self._unc_roots
             or not is_unc_share_path(real)
             or not self._inside(real, self._unc_roots, fold_tail=False)
         ):
-            return "outside"
+            return "outside", None
         if not self._inside(real, self._real_roots, fold_tail=False):
-            return "outside"
+            return "outside", None
+        return None, resolved
+
+    def refusal_in_roots(self, path: str | os.PathLike[str]) -> PathRefusal | None:
+        """Check lexical and realpath containment in directory ``self.roots`` only."""
+        refusal, _ = self._resolve_in_roots(path)
+        return refusal
+
+    def resolve_allowed(self, path: str | os.PathLike[str]) -> Path | None:
+        """Resolve ``path`` strictly inside authorized roots (or exact allowed
+        files), returning ``None`` without touching out-of-scope paths."""
+        refusal, resolved = self._resolve_in_roots(path)
+        if refusal is None and resolved is not None:
+            return resolved
+        if refusal != "outside" or not self._exact_files:
+            return None
+        raw = os.fspath(path)
+        if "\0" in raw or is_network_path(raw):
+            return None
+        text = self.pathmod.expanduser(raw)
+        if is_network_path(text) or not self.pathmod.isabs(text):
+            return None
+        if self._allows_exact_file(text, self._exact_files):
+            return Path(os.path.normpath(os.path.abspath(text)))
         return None
 
     def _allows_exact_file(self, text: str, exact_files: frozenset[str]) -> bool:

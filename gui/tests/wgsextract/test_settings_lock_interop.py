@@ -1,41 +1,45 @@
-"""Issue #1230: the app and the CLI saving config.toml at once keep every change.
+"""Issue #1230: the app (wgsextractd) and the CLI saving config.toml at once keep every change.
 
 Both read the file, merge their change and write it back. Without a lock they
 share, a save that read the file before the other's write silently undid it.
-This runs the app's real saveConfig (from app/dist, which `npm test` builds
-first) against the CLI's real save_config, started together, many times over.
+This runs wgsextractd's real POST /api/config/save against the CLI's real
+save_config, started together, many times over.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
-import sys
 import tempfile
+import time
 import tomllib
 import unittest
 from pathlib import Path
 
 from test_bundle_cli_args import CLI_ENV, CLI_ROOT, REPO_ROOT, find_cli_python
 
-CONFIG_STORE = REPO_ROOT / "app/dist/web/src/server/config-store.js"
 SAVES = 100
 CLI_KEYS = ("reference_library", "output_directory", "temp_directory", "log_dir")
+API_TOKEN = "interop-settings-lock-token-0123456789abcdef"
 
-# Each saver prints "ready" once loaded and starts saving when told to, so the
-# two overlap rather than one finishing while the other starts up.
 APP_SAVER = """
-import { createInterface } from "node:readline";
-const [moduleURL, file, count] = process.argv.slice(1);
-const { saveConfig } = await import(moduleURL);
-console.log("ready");
-await createInterface({ input: process.stdin })[Symbol.asyncIterator]().next();
-for (let index = 0; index < Number(count); index++) {
-  const key = `app_${index}`;
-  const control = { id: "settings", kind: "configEditor", configFile: { path: file }, settings: [{ id: key, key, kind: "text" }] };
-  await saveConfig(control, file, { [key]: "saved" }, ".");
-}
+import json, sys, urllib.request
+url, token, file_path, count = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+print("ready", flush=True)
+sys.stdin.readline()
+for index in range(count):
+    key = f"app_{index}"
+    body = json.dumps({"controlID": "settings", "path": file_path, "values": {key: "saved"}}).encode("utf-8")
+    req = urllib.request.Request(
+        f"{url}/api/config/save",
+        data=body,
+        method="POST",
+        headers={"Content-Type": "application/json", "X-GFC-Token": token},
+    )
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        assert resp.status == 200, resp.status
 """
 CLI_SAVER = """
 import json, logging, sys
@@ -50,6 +54,27 @@ for index in range(count):
 """
 
 
+def _find_or_build_daemon() -> Path | None:
+    env_bin = os.environ.get("WGSEXTRACTD_BIN")
+    if env_bin and Path(env_bin).is_file():
+        return Path(env_bin)
+    name = "wgsextractd.exe" if os.name == "nt" else "wgsextractd"
+    dist_bin = REPO_ROOT / "app" / "dist" / name
+    if dist_bin.is_file():
+        return dist_bin
+    go = shutil.which("go")
+    if not go:
+        return None
+    dist_bin.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [go, "build", "-o", str(dist_bin), "./cmd/wgsextractd"],
+        cwd=CLI_ROOT / "daemon",
+        env={**os.environ, "CGO_ENABLED": "0"},
+        check=True,
+    )
+    return dist_bin
+
+
 class SettingsLockInteropTests(unittest.TestCase):
     def test_1230_app_and_cli_saves_at_once_keep_every_change(self) -> None:
         python = find_cli_python()
@@ -58,19 +83,99 @@ class SettingsLockInteropTests(unittest.TestCase):
             if os.environ.get("CI"):
                 self.fail(message)
             self.skipTest(message)
-        # GUI CI builds the app first; the CLI's own CI runs these tests unbuilt.
-        if not CONFIG_STORE.is_file():
-            self.skipTest(f"the app is not built ({CONFIG_STORE}; run `npm test`)")
+        daemon_bin = _find_or_build_daemon()
+        if daemon_bin is None:
+            self.skipTest("wgsextractd binary not built and go toolchain not found")
         with tempfile.TemporaryDirectory(prefix="wgsextract-1230-") as folder:
-            file = Path(folder) / "config.toml"
+            root = Path(folder)
+            file = root / "config.toml"
+            bundle = root / "bundle"
+            bundle.mkdir()
+            manifest = {
+                "id": "lock-interop",
+                "displayName": "Lock Interop",
+                "summary": "Interop fixture",
+                "pages": [
+                    {
+                        "id": "main",
+                        "title": "Main",
+                        "sections": [
+                            {
+                                "id": "cfg",
+                                "controls": [
+                                    {
+                                        "id": "settings",
+                                        "kind": "configEditor",
+                                        "label": "Settings",
+                                        "configFile": {"path": str(file)},
+                                        "settings": [
+                                            {
+                                                "id": f"app_{i}",
+                                                "key": f"app_{i}",
+                                                "kind": "text",
+                                                "label": f"app_{i}",
+                                            }
+                                            for i in range(SAVES)
+                                        ],
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ],
+            }
+            (bundle / "manifest.json").write_text(
+                json.dumps(manifest), encoding="utf-8"
+            )
+            port_file = root / "daemon.port"
+            daemon = subprocess.Popen(
+                [
+                    str(daemon_bin),
+                    "--host",
+                    "127.0.0.1",
+                    "--port",
+                    "0",
+                    "--bundle",
+                    str(bundle),
+                    "--workspace-dir",
+                    str(root),
+                    "--config-file",
+                    str(file),
+                ],
+                env={
+                    **os.environ,
+                    "GFC_API_TOKEN": API_TOKEN,
+                    "GFC_PORT_FILE": str(port_file),
+                },
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            self.addCleanup(lambda: (daemon.terminate(), daemon.wait(timeout=10)))
+            port = 0
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline:
+                if daemon.poll() is not None:
+                    self.fail(
+                        f"wgsextractd exited early: {daemon.stderr.read() if daemon.stderr else ''}"
+                    )
+                if port_file.is_file():
+                    raw = port_file.read_text(encoding="utf-8").strip()
+                    if raw.isdigit():
+                        port = int(raw)
+                        break
+                time.sleep(0.05)
+            self.assertGreater(port, 0, "wgsextractd did not report its listen port")
+            base_url = f"http://127.0.0.1:{port}"
+
             savers = [
                 subprocess.Popen(
                     [
-                        "node",
-                        "--input-type=module",
-                        "-e",
+                        str(python),
+                        "-c",
                         APP_SAVER,
-                        CONFIG_STORE.as_uri(),
+                        base_url,
+                        API_TOKEN,
                         str(file),
                         str(SAVES),
                     ],
@@ -108,15 +213,24 @@ class SettingsLockInteropTests(unittest.TestCase):
                 saver.stdout.close()
 
             saved = tomllib.loads(file.read_text(encoding="utf-8"))
-            lost = [f"app_{index}" for index in range(SAVES) if f"app_{index}" not in saved]
+            lost = [
+                f"app_{index}" for index in range(SAVES) if f"app_{index}" not in saved
+            ]
             self.assertEqual(lost, [], "the app's saves the CLI overwrote")
             last = {
                 CLI_KEYS[index % len(CLI_KEYS)]: f"/cli/{index}"
                 for index in range(SAVES - len(CLI_KEYS), SAVES)
             }
             self.assertEqual({key: saved.get(key) for key in CLI_KEYS}, last)
-            self.assertEqual(sorted(path.name for path in Path(folder).iterdir()), ["config.toml"])
+            self.assertEqual(
+                sorted(
+                    path.name
+                    for path in root.iterdir()
+                    if path.name.startswith("config.toml")
+                ),
+                ["config.toml"],
+            )
 
 
 if __name__ == "__main__":
-    sys.exit(unittest.main())
+    unittest.main()

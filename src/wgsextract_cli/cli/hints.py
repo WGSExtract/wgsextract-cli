@@ -7,18 +7,17 @@ when stderr is piped, so scripts and agents see the same output as before.
 import argparse
 import os
 import re
-import shlex
 import sys
 from collections.abc import Iterable
 from typing import IO
 
 from wgsextract_cli.commands._next_steps import NEXT_STEPS
+from wgsextract_cli.commands._next_steps import quote as quote
 from wgsextract_cli.core.results import CommandResult, FileRecord
 
-from .help import _heading, use_color
+from ._style import _heading, use_color
 
 _PLACEHOLDER = re.compile(r"\{(\w+)\}")
-_SAFE = re.compile(r"[\w@%+=:,./~-]+")
 
 
 def next_steps(
@@ -75,13 +74,6 @@ def print_next_steps(
     lines = [_heading("Next:", use_color(stream))]
     lines += [f"  {hint}" for hint in hints]
     stream.write("\n".join(lines) + "\n")
-
-
-def quote(value: str) -> str:
-    """value as one shell word: POSIX quoting, or double quotes on Windows."""
-    if _SAFE.fullmatch(value):
-        return value
-    return f'"{value}"' if os.name == "nt" else shlex.quote(value)
 
 
 def _display_path(path: str) -> str:

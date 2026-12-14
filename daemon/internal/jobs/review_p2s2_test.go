@@ -239,23 +239,42 @@ func TestSharedJobAdmissionInterlockAndGuardedOpsBlocked(t *testing.T) {
 		t.Fatalf("Wait: %v", err)
 	}
 
-	// Guarded removal & conversion-receipt ops MUST be unavailable in both ValidateSubmissionAdmission and Manager.Submit.
-	for _, op := range []string{VerifyConversionOp, RemoveSourceOp, ReferenceRemovalOp} {
-		_, verr := ValidateSubmissionAdmission(
-			&PreparedSubmission{Op: op, Kind: KindJob, Params: map[string]any{}},
-			PreflightContext{Allowed: nil, AllowDestructive: true, AllowReferenceRemoval: true},
-			false,
-			"",
-		)
+	// Guarded removal & conversion-receipt ops enforce session receipts, confirmation, and exclusive removal.
+	if _, err := ValidateSubmissionAdmission(
+		&PreparedSubmission{Op: ReferenceRemovalOp, Kind: KindJob, Params: map[string]any{}, Deletes: true},
+		PreflightContext{Allowed: nil, AllowDestructive: false, AllowReferenceRemoval: true},
+		false,
+		"",
+	); err == nil {
+		t.Fatalf("expected ref/library-delete without expected token to fail when AllowDestructive=false")
+	} else {
 		var vreq *RequestError
-		if !errors.As(verr, &vreq) || vreq.Status != http.StatusNotImplemented || vreq.Code != "not_supported" {
-			t.Fatalf("ValidateSubmissionAdmission(%s): expected 501 not_supported, got %v", op, verr)
+		if !errors.As(err, &vreq) || vreq.Status != http.StatusBadRequest || vreq.Code != "usage" {
+			t.Fatalf("expected 400 usage for ref/library-delete without expected token, got %v", err)
 		}
-
-		_, serr := mgr.Submit(SubmitRequest{Op: op, Kind: KindJob})
+	}
+	if _, err := ValidateSubmissionAdmission(
+		&PreparedSubmission{Op: ReferenceRemovalOp, Kind: KindJob, Params: map[string]any{"expected": "tok123"}, Deletes: true},
+		PreflightContext{Allowed: nil, AllowDestructive: false, AllowReferenceRemoval: true},
+		false,
+		"",
+	); err != nil {
+		t.Fatalf("expected ref/library-delete with AllowReferenceRemoval+expected to pass, got %v", err)
+	}
+	if _, err := mgr.Submit(SubmitRequest{Op: VerifyConversionOp, Kind: KindJob, Params: map[string]any{"conversion_job_id": "missing"}}); err == nil {
+		t.Fatalf("expected bam/verify-conversion without session receipt to fail")
+	} else {
 		var sreq *RequestError
-		if !errors.As(serr, &sreq) || sreq.Status != http.StatusNotImplemented || sreq.Code != "not_supported" {
-			t.Fatalf("Manager.Submit(%s): expected 501 not_supported, got %v", op, serr)
+		if !errors.As(err, &sreq) || sreq.Status != http.StatusConflict || sreq.Code != "conversion_required" {
+			t.Fatalf("expected 409 conversion_required, got %v", err)
+		}
+	}
+	if _, err := mgr.Submit(SubmitRequest{Op: RemoveSourceOp, Kind: KindJob, Params: map[string]any{"verification_job_id": "missing", "confirmed": false}}); err == nil {
+		t.Fatalf("expected bam/remove-source with confirmed=false to fail")
+	} else {
+		var sreq *RequestError
+		if !errors.As(err, &sreq) || sreq.Status != http.StatusBadRequest || sreq.Code != "confirmation_required" {
+			t.Fatalf("expected 400 confirmation_required, got %v", err)
 		}
 	}
 }

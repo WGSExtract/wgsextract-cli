@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import re
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -27,10 +28,13 @@ from wgsextract_cli.core.genome_library import (
     genome_config_stamp,
     genome_folder,
     read_genome_config,
+    read_genome_config_confined,
     write_genome_config,
+    write_genome_config_confined,
 )
 from wgsextract_cli.core.mygenomes.files import ROLES, Origin, Role
 from wgsextract_cli.core.paths import is_cloud_offline_path, online_only_message
+from wgsextract_cli.core.pinned_folder import PinnedFolder, StagedPathError, pin_folder
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 Kind = Literal["genome", "microarray"]
@@ -377,3 +381,155 @@ def create_entry(
     )
     new.save()
     return new
+
+
+def _pin_library_root(root: Path, *, create: bool = False) -> PinnedFolder:
+    """Open ``root`` without following any symbolic link along its path.
+
+    When ``create`` is true and ``root`` does not yet exist, creates missing
+    trailing directories step-by-step from the deepest existing link-free
+    ancestor.
+    """
+    if not create:
+        return pin_folder(root, resolve=False)
+    try:
+        return pin_folder(root, resolve=False)
+    except FileNotFoundError:
+        pass
+    missing: list[str] = []
+    cur = root
+    while True:
+        try:
+            os.lstat(cur)
+            break
+        except FileNotFoundError:
+            if cur.parent == cur:
+                raise
+            missing.append(cur.name)
+            cur = cur.parent
+    missing.reverse()
+    with ExitStack() as stack:
+        pinned = stack.enter_context(pin_folder(cur, resolve=False))
+        for part in missing:
+            pinned = stack.enter_context(pinned.child(part, create=True))
+        # Detach the final pinned folder from ExitStack so the caller owns it.
+        stack.pop_all()
+        return pinned
+
+
+def _pin_entry_folder(root: Path, entry_id: str) -> PinnedFolder:
+    """Open the existing entry folder ``entry_id`` under ``root`` without
+    following any symbolic link along ``root`` or its relative segments."""
+    cleaned = entry_id.rstrip("/")
+    parts = [p for p in cleaned.split("/") if p]
+    if not parts or any(p in (".", "..") or "\\" in p or "\0" in p for p in parts):
+        raise StagedPathError(f"Invalid My Genomes entry ID: {entry_id!r}")
+    # Verify genome_folder agrees on confinement before opening.
+    genome_folder(root, cleaned)
+    pinned = pin_folder(root, resolve=False)
+    try:
+        for part in parts:
+            child = pinned.child(part, create=False)
+            pinned.close()
+            pinned = child
+        return pinned
+    except BaseException:
+        pinned.close()
+        raise
+
+
+def load_entry_confined(folder: PinnedFolder, entry_id: str) -> Entry:
+    """Load an entry from an already-pinned directory without following links
+    or recalling online-only catalogs."""
+    raw, stamp, config_online_only = read_genome_config_confined(
+        folder, GENOME_CONFIG_NAME
+    )
+    return entry_from_raw(
+        folder.path,
+        entry_id,
+        raw,
+        config_online_only=config_online_only,
+        config_stamp=stamp,
+    )
+
+
+def entry_confined(entry_id: str, root: Path) -> Entry:
+    """Load the existing entry ``entry_id`` under ``root`` with no-follow traversal."""
+    cleaned = entry_id.rstrip("/")
+    try:
+        pinned = _pin_entry_folder(root, cleaned)
+    except FileNotFoundError as exc:
+        raise WGSExtractError(f"No My Genomes entry '{cleaned}' in {root}.") from exc
+    with pinned:
+        return load_entry_confined(pinned, cleaned)
+
+
+def save_entry_confined(target: Entry, root: Path) -> None:
+    """Save ``target``'s catalog strictly inside ``root`` without following any
+    symbolic links along ``root``, the entry folder, or ``genome-config.toml``."""
+    if target.config_online_only:
+        raise UsageError(online_only_message(target.config_path))
+    if is_malformed_catalog(target.raw, target.folder):
+        raise WGSExtractError(
+            f"This person's {GENOME_CONFIG_NAME} is unreadable; "
+            "fix it before updating it."
+        )
+    document = target.to_document()
+    with _pin_entry_folder(root, target.id) as pinned:
+        target.config_stamp = write_genome_config_confined(
+            pinned,
+            GENOME_CONFIG_NAME,
+            document,
+            expected_stamp=target.config_stamp,
+            check_stamp=True,
+        )
+        target.raw = document
+
+
+def create_entry_confined(
+    name: str, kind: Kind, root: Path, *, sample_id: str = ""
+) -> Entry:
+    """Create and save a new entry strictly inside ``root`` without following
+    any symbolic link at ``root``, ``Microarray Singlets``, the new entry
+    folder, or ``genome-config.toml``."""
+    base = folder_name(name)
+    if kind == "genome" and base == SINGLETS_FOLDER:
+        base += " (genome)"
+    with ExitStack() as stack:
+        root_pinned = stack.enter_context(_pin_library_root(root, create=True))
+        parent_pinned = (
+            stack.enter_context(root_pinned.child(SINGLETS_FOLDER, create=True))
+            if kind == "microarray"
+            else root_pinned
+        )
+        candidate = base
+        number = 2
+        while True:
+            try:
+                parent_pinned.lstat(candidate)
+            except FileNotFoundError:
+                break
+            candidate = f"{base} {number}"
+            number += 1
+        entry_pinned = stack.enter_context(parent_pinned.child(candidate, create=True))
+        entry_id = (
+            f"{SINGLETS_FOLDER}/{candidate}" if kind == "microarray" else candidate
+        )
+        new = Entry(
+            id=entry_id,
+            folder=entry_pinned.path,
+            name=name.strip() or base,
+            kind=kind,
+            sample_id=sample_id,
+            created=now(),
+        )
+        document = new.to_document()
+        new.config_stamp = write_genome_config_confined(
+            entry_pinned,
+            GENOME_CONFIG_NAME,
+            document,
+            expected_stamp=None,
+            check_stamp=True,
+        )
+        new.raw = document
+        return new

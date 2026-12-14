@@ -145,3 +145,228 @@ def test_1786_core_does_not_import_execution_layers() -> None:
 def test_2650_api_does_not_import_cli() -> None:
     violations = _forbidden(API.rglob("*.py"), {"wgsextract_cli.cli"})
     assert not violations, "\n".join(violations)
+
+
+def test_2606_certification_catalog_does_not_import_registry_or_cli() -> None:
+    violations = _forbidden(
+        [PACKAGE / "commands" / "_certification.py"],
+        {"wgsextract_cli.commands.registry", "wgsextract_cli.cli"},
+    )
+    assert not violations, "\n".join(violations)
+
+
+def test_2606_platform_support_and_online_only_do_not_couple_into_hubs() -> None:
+    violations = _forbidden([API / "_platform_support.py"], {COMMANDS})
+    violations += _forbidden(
+        [
+            API / "_online_only.py",
+            PACKAGE / "server" / "online_only_inputs.py",
+            PACKAGE / "server" / "online_only_approval.py",
+            PACKAGE / "server" / "catalog_sizes.py",
+        ],
+        {"wgsextract_cli.server.operations", "wgsextract_cli.server.job_paths"},
+    )
+    assert not violations, "\n".join(violations)
+
+
+def test_2606_commands_do_not_reexport_cli_registration() -> None:
+    command_files = [
+        path
+        for path in (PACKAGE / "commands").rglob("*.py")
+        if path != PACKAGE / "commands" / "registry.py"
+    ]
+    violations = _forbidden(command_files, {"wgsextract_cli.cli.registration"})
+    assert not violations, "\n".join(violations)
+
+
+def test_2606_htslib_helpers_stays_decoupled_from_cli_and_dispatch() -> None:
+    htslib_helpers = Path(__file__).resolve().parent / "htslib_helpers.py"
+    tree = ast.parse(
+        htslib_helpers.read_text(encoding="utf-8"), filename=str(htslib_helpers)
+    )
+    forbidden = (
+        "wgsextract_cli.cli",
+        "wgsextract_cli.main",
+        "wgsextract_cli.commands",
+        "wgsextract_cli.api",
+        "wgsextract_cli.server",
+    )
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name in forbidden or alias.name.startswith(
+                    tuple(f"{p}." for p in forbidden)
+                ):
+                    found.append(f"htslib_helpers.py:{node.lineno}: {alias.name}")
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            if node.module in forbidden or node.module.startswith(
+                tuple(f"{p}." for p in forbidden)
+            ):
+                found.append(f"htslib_helpers.py:{node.lineno}: {node.module}")
+    assert not found, "\n".join(found)
+
+
+def test_2606_command_needs_registry_metadata_and_cli_style_stay_decoupled() -> None:
+    violations = _forbidden(
+        [
+            PACKAGE / "commands" / "_command_needs.py",
+            PACKAGE / "commands" / "_registry_metadata.py",
+        ],
+        {"wgsextract_cli.commands.registry", "wgsextract_cli.cli"},
+    )
+    violations += _forbidden(
+        [API / "_cli_args.py", API / "_command_kinds.py"],
+        {"wgsextract_cli.api._runtime", COMMANDS},
+    )
+    violations += _forbidden(
+        [
+            PACKAGE / "cli" / "_style.py",
+            PACKAGE / "cli" / "hints.py",
+            PACKAGE / "cli" / "help_topics.py",
+            PACKAGE / "cli" / "dispatch.py",
+        ],
+        {
+            "wgsextract_cli.cli.help",
+            "wgsextract_cli.cli.parser",
+            "wgsextract_cli.commands.registry",
+        },
+    )
+    violations += _forbidden(
+        [API / "support.py"],
+        {"wgsextract_cli.commands.registry"},
+    )
+    assert not violations, "\n".join(violations)
+
+
+def test_2606_server_specs_and_helpers_stay_decoupled_from_operations_hub() -> None:
+    server = PACKAGE / "server"
+    non_worker_server = [
+        path
+        for path in server.glob("*.py")
+        if path.name not in {"operations.py", "worker.py"}
+    ]
+    violations = _forbidden(
+        [*non_worker_server, PACKAGE / "commands" / "serve.py"],
+        {"wgsextract_cli.server.operations"},
+    )
+    violations += _forbidden(
+        [
+            server / "path_guard.py",
+            server / "operation_specs.py",
+            server / "disk_volumes.py",
+        ],
+        FACADES | EXPORTS | {"wgsextract_cli.api._runtime"},
+        forbid_flat_api=True,
+    )
+    violations += _forbidden(
+        [
+            server / "online_only_inputs.py",
+            server / "analysis_downloads.py",
+            server / "reference_resources.py",
+            server / "library_fingerprint.py",
+            server / "reference_probe.py",
+        ],
+        {COMMANDS},
+    )
+    violations += _forbidden(
+        [server / "reference_checksum_paths.py"],
+        {
+            "wgsextract_cli.commands._analyze_workflows",
+            "wgsextract_cli.commands._vep_resources",
+            "wgsextract_cli.commands._vep_rs_cache",
+            "wgsextract_cli.commands.health",
+            "wgsextract_cli.commands.ref.library_commands",
+            "wgsextract_cli.commands.ref.status",
+        },
+    )
+    assert not violations, "\n".join(violations)
+
+
+def test_2606_operation_specs_match_operations_catalog() -> None:
+    import typing
+    from types import ModuleType
+
+    from wgsextract_cli.api import _server_bam
+    from wgsextract_cli.api._params import Params
+    from wgsextract_cli.core.results import CommandResult
+    from wgsextract_cli.server.operation_specs import (
+        find_spec,
+        get_operation_spec,
+        spec_operations,
+    )
+    from wgsextract_cli.server.operations import QUERIES, operations
+
+    public_groups = [
+        value
+        for name in api.__all__
+        if isinstance(value := getattr(api, name), ModuleType)
+    ]
+    expected: dict[str, tuple[type[Params], object, str]] = {}
+    for module in (*public_groups, _server_bam):
+        for fn_name, function in vars(module).items():
+            if (
+                fn_name.startswith("_")
+                or not inspect.isfunction(function)
+                or function.__module__ != module.__name__
+            ):
+                continue
+            hints = typing.get_type_hints(function)
+            cls = hints.get("params")
+            if not (
+                isinstance(cls, type)
+                and issubclass(cls, Params)
+                and hints.get("return") is CommandResult
+                and not cls.LOCAL_ONLY
+            ):
+                continue
+            op_name = cls.COMMAND.replace(" ", "/")
+            kind = "query" if cls.COMMAND in QUERIES else "job"
+            expected[op_name] = (cls, function, kind)
+
+    specs = spec_operations()
+    ops = operations()
+    assert list(ops.keys()) == list(expected.keys())
+    assert list(specs.keys()) == list(expected.keys())
+    for name, (cls, function, kind) in expected.items():
+        op = ops[name]
+        assert op.name == name
+        assert op.params is cls
+        assert op.run is function
+        assert op.kind == kind
+        spec = specs[name]
+        assert spec.name == name
+        assert spec.params is cls
+        assert spec.kind == kind
+        assert find_spec(name).params is cls
+        found = get_operation_spec(name)
+        assert found is not None and found.params is cls
+
+
+def test_2606_importing_main_does_not_load_commands_or_registration() -> None:
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import sys
+import wgsextract_cli.main
+
+forbidden = ("wgsextract_cli.cli.registration", "wgsextract_cli.commands")
+loaded = [
+    name
+    for name in sys.modules
+    if any(name == prefix or name.startswith(prefix + ".") for prefix in forbidden)
+]
+assert not loaded, loaded
+""",
+        ],
+        cwd=SOURCE.parent,
+        check=True,
+    )
+
+
+def test_2606_vcf_specs_shared_preserves_public_module_name() -> None:
+    from wgsextract_cli.api.vcf_specs.shared import reference_evidence_param
+
+    assert reference_evidence_param.__module__ == "wgsextract_cli.api.vcf"

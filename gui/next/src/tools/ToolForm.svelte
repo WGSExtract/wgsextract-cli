@@ -195,7 +195,7 @@
   const multipleSources = $derived(sources.filter((entry) => entry.array));
   const selectedPerson = $derived(library?.people.find(({ id }) => id === person));
   const launch = $derived(toolStarter(op, person, file, library?.people, multiSelected));
-  const action = $derived(recipe?.action ?? "Start");
+  const action = $derived(recipe?.action ?? formText.start);
   const region = $derived(toolRegionState(rows, recipe, drafts, selectedRegion, chromosomeDraft));
   const { regionChooser, regionGene, panelScope, allowWhole, regionMode, regionValue } = $derived(region);
   const sharedTrio = $derived(
@@ -866,6 +866,7 @@
               allowBed={Boolean(panelScope)}
               mode={regionMode}
               {allowWhole}
+              singleRegion={Boolean(recipe?.singleRegion)}
               error={errors[regionMode === "gene" ? "gene" : "region"]}
               choose={chooseRegion}
               disabled={inputsLocked}

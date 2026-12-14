@@ -13,12 +13,12 @@ from pathlib import Path
 
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import (
     bgzip_index,
     needs_htslib,
     reference_for_vcf,
-    run_wgsextract,
     write_fasta,
 )
 from wgsextract_cli import api

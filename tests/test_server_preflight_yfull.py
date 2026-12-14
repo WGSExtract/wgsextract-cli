@@ -8,18 +8,13 @@ from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import (
-    T2T_CONTIGS,
-    needs_tools,
-    run_wgsextract,
-    sam_to_bam,
-    write_fasta,
-)
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import T2T_CONTIGS, needs_tools, sam_to_bam, write_fasta
 from tests.server_helpers import _serve
 from tests.test_server_contracts import validate
 from wgsextract_cli.commands import _extract_yfull
 from wgsextract_cli.commands._readiness_tools import command_tools
-from wgsextract_cli.core import dependencies, read_scope
+from wgsextract_cli.core import dependencies, read_scope, yfull_realign
 from wgsextract_cli.core.ref_library.assets import reference_dict_path
 from wgsextract_cli.core.utils import UsageError, run_command
 
@@ -56,7 +51,7 @@ def _install_t2t_library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pat
     run_command(["samtools", "faidx", str(t2t_gz)])
     run_command(["samtools", "dict", str(t2t_gz), "-o", reference_dict_path(t2t_gz)])
     monkeypatch.setattr(
-        _extract_yfull,
+        yfull_realign,
         "resolve_reference_library",
         lambda _ref=None: str(ref_lib),
     )
@@ -130,7 +125,7 @@ def test_2188_yfull_t2t_ont_blocks_when_minimap2_missing(
 
     hidden = _tool_hider(monkeypatch)
     hidden.add("minimap2")
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         params: dict[str, object] = {
             "region": "ymt",
             "input": alignment,
@@ -205,7 +200,7 @@ def test_2188_yfull_t2t_mapper_selection_across_read_types(
     )
 
     hidden = _tool_hider(monkeypatch)
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         for bam, required_mapper, other_mapper in (
             (short_bam, "bwa", "minimap2"),
             (ont_qname_bam, "minimap2", "bwa"),
@@ -250,7 +245,7 @@ def test_2188_yfull_non_realign_paths_do_not_require_t2t_or_mappers(
     empty_lib = tmp_path / "empty_refs"
     (empty_lib / "genomes").mkdir(parents=True)
     monkeypatch.setattr(
-        _extract_yfull,
+        yfull_realign,
         "resolve_reference_library",
         lambda _ref=None: str(empty_lib),
     )
@@ -269,7 +264,7 @@ def test_2188_yfull_non_realign_paths_do_not_require_t2t_or_mappers(
         )
     ) == ["samtools"]
 
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         for bam, use_t2t in ((t2t_bam, True), (hg38_bam, False)):
             status, report = client.request(
                 "POST",
@@ -349,7 +344,7 @@ def test_2188_yfull_preflight_blocks_index_sort_contigs_and_read_mismatches(
         tmp_path / "no_y_t2t.bam",
     )
 
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         for params, expected_code in (
             ({"input": str(unindexed), "t2t": True}, "index_missing"),
             ({"input": str(unindexed), "t2t": False}, "index_missing"),
@@ -467,7 +462,7 @@ def test_2188_yfull_preflight_ref_mismatches_for_bam_and_cram(
     ki_cram = _cram_from_bam(ki_bam, src_fa, tmp_path / "ki.cram")
     Path(f"{src_fa}.fai").unlink()
 
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         status, bam_clash = client.request(
             "POST",
             "/estimate",
@@ -529,7 +524,7 @@ def test_2188_yfull_t2t_female_sample_ready_in_preflight_and_extracts_mtdna(
     run_command(["samtools", "faidx", str(t2t_gz)])
     run_command(["samtools", "dict", str(t2t_gz), "-o", reference_dict_path(t2t_gz)])
     monkeypatch.setattr(
-        _extract_yfull,
+        yfull_realign,
         "resolve_reference_library",
         lambda _ref=None: str(ref_lib),
     )
@@ -552,7 +547,7 @@ def test_2188_yfull_t2t_female_sample_ready_in_preflight_and_extracts_mtdna(
     female_bam = sam_to_bam(lines, tmp_path / "female.bam")
     run_wgsextract("sample", "set", "--input", female_bam, "--sex", "Female")
 
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         status, report = client.request(
             "POST",
             "/estimate?check_dependencies=1",
@@ -626,7 +621,7 @@ def test_2188_yfull_t2t_execution_respects_read_scope_for_symlinked_fasta(
         pytest.skip("symlinks are unavailable")
 
     monkeypatch.setattr(
-        _extract_yfull,
+        yfull_realign,
         "resolve_reference_library",
         lambda _ref=None: str(ref_lib),
     )

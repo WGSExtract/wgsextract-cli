@@ -1,37 +1,56 @@
-// The one-time acknowledgement that shows health and medicine tasks. The
-// desktop keeps it in the bundle state, since each launch uses a new origin
-// and so a new localStorage; localStorage covers the browser preview.
+// The versioned one-time acknowledgement that shows health and medicine tasks.
+// Driven by policy/defaults/clinical.json (consent_version + storage_key):
+// desktop keeps it in bundle state (state.json) across origin changes, while
+// localStorage covers the browser preview.
 
-const storageKey = "wgse-next-health-acknowledged";
+import {
+  healthGateConsentVersion,
+  healthGateStorageKey,
+  isHealthGateAcknowledged,
+  normalizeHealthGateConsentVersion,
+  parseStoredHealthGateVersion,
+} from "../../../app/shared/policy.ts";
 
-function readStored() {
+const storageKey = healthGateStorageKey();
+const requiredConsentVersion = healthGateConsentVersion();
+
+function readStoredVersion() {
   try {
-    return localStorage.getItem(storageKey) === "true";
+    return parseStoredHealthGateVersion(localStorage.getItem(storageKey));
   } catch {
-    return false;
+    return 0;
   }
 }
 
-let acknowledged = $state(readStored());
-let persist: (() => void) | undefined;
+let acknowledgedVersion = $state(readStoredVersion());
+let persist: ((version: number) => void) | undefined;
 
 export const healthTasks = {
+  get consentVersion() {
+    return requiredConsentVersion;
+  },
+  get acknowledgedVersion() {
+    return acknowledgedVersion;
+  },
   get acknowledged() {
-    return acknowledged;
+    return isHealthGateAcknowledged(acknowledgedVersion, requiredConsentVersion);
   },
   acknowledge() {
-    acknowledged = true;
+    acknowledgedVersion = Math.max(acknowledgedVersion, requiredConsentVersion);
     try {
-      localStorage.setItem(storageKey, "true");
+      localStorage.setItem(storageKey, String(acknowledgedVersion));
     } catch {
       /* In-memory only. */
     }
-    persist?.();
+    persist?.(acknowledgedVersion);
   },
   /** Applies the saved desktop choice and saves later acknowledgements there too. */
-  connect(saved: boolean | undefined, save?: () => void) {
-    if (saved) acknowledged = true;
+  connect(saved: boolean | number | undefined, save?: (version: number) => void) {
+    const savedVersion = normalizeHealthGateConsentVersion(saved);
+    if (savedVersion > acknowledgedVersion) acknowledgedVersion = savedVersion;
     persist = save;
-    if (acknowledged && !saved) save?.();
+    if (isHealthGateAcknowledged(acknowledgedVersion, requiredConsentVersion) && savedVersion < acknowledgedVersion) {
+      save?.(acknowledgedVersion);
+    }
   },
 };

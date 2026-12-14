@@ -22,10 +22,11 @@ from typing import (
 
 from wgsextract_cli.core.personal_report import SECTIONS
 from wgsextract_cli.core.variant_table import COLUMN_NAMES
+from wgsextract_cli.policy import load_default_policy
 
-from .operations import RequestError
+from .request_errors import RequestError
 
-MAX_ROWS = 1000
+MAX_ROWS = load_default_policy().limits.queries.max_rows
 CONFIDENCE_RANK = {"low": 0, "moderate": 1, "high": 2}
 InputT = TypeVar("InputT", bound="LookupInputs")
 Kind = Literal["string", "boolean", "integer", "array"]

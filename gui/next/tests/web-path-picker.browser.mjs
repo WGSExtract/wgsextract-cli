@@ -1,8 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test, { before } from "node:test";
@@ -15,47 +12,41 @@ before(async (t) => {
   production = await buildProductionPicker(t);
 });
 
-async function listen(t, handler) {
-  const server = createServer(handler);
-  t.after(
-    () =>
-      new Promise((resolve) => {
-        server.close(resolve);
-        server.closeAllConnections();
-      })
-  );
-  await once(server.listen(0, "127.0.0.1"), "listening");
-  return `http://127.0.0.1:${server.address().port}`;
-}
-
-const apiToken = "browser-picker-fixture-token-not-secret";
 const outputName = "fixture.html";
 const pickedManifest = "manifest.json";
 const alternateManifest = "Manifest.json";
 const connectionConfig = "config.toml";
 const rootName = "picker-fixtures";
-const jobId = "saved-qc";
+const jobId = "20261204-000000-000001";
 const fullLog = "Complete job log\nSecond line\n";
 
 async function pickerPage(t) {
-  const { appRoot, repoRoot, webRoot, distRoot } = production;
-  const serverModule = (file) => import(pathToFileURL(path.join(distRoot, "web/src/server", file)).href);
-  const { createRequestHandler } = await serverModule("routes.js");
-  const { loadLocalizedBundle } = await serverModule("bundle-loader.js");
-  const { takeNativePickerEndpoint } = await serverModule("path-picker.js");
-  const { appSettingsPath } = await serverModule("workspace-location.js");
-  const { isolateWorkspaceEnvironment } = await import(
-    pathToFileURL(path.join(appRoot, "tests/workspace-fixture.mjs")).href
+  const { sourceAppRoot, repoRoot, webRoot, distRoot } = production;
+  const { startWgsextractd } = await import(
+    pathToFileURL(path.join(sourceAppRoot, "scripts/wgsextractd-bin.mjs")).href
+  );
+  const { appSupportDirectoryFor } = await import(
+    pathToFileURL(path.join(sourceAppRoot, "scripts/offline-verification-settings.mjs")).href
   );
   const temp = await mkdtemp(path.join(tmpdir(), "wgse-browser-picker-"));
   t.after(() => rm(temp, { recursive: true, force: true }));
-  isolateWorkspaceEnvironment(t, temp);
-  await mkdir(path.dirname(appSettingsPath()), { recursive: true });
-  await writeFile(appSettingsPath(), JSON.stringify({ networkConsent: "deferred" }));
+  const realTemp = await realpath(temp);
 
-  const bundleRoot = path.join(temp, "bundle");
-  const fixture = path.join(await realpath(temp), rootName);
-  await Promise.all([mkdir(bundleRoot), mkdir(fixture)]);
+  const home = path.join(realTemp, "home");
+  const appSupportDir = appSupportDirectoryFor(home, "picker-test");
+  const settingsFile = path.join(appSupportDir, "settings.json");
+  const bundleRoot = path.join(realTemp, "bundle");
+  const workspaceDir = path.join(realTemp, "workspace");
+  const jobsDir = path.join(workspaceDir, "server", "jobs");
+  const fixture = path.join(realTemp, rootName);
+  await Promise.all([
+    mkdir(appSupportDir, { recursive: true }),
+    mkdir(bundleRoot, { recursive: true }),
+    mkdir(jobsDir, { recursive: true }),
+    mkdir(fixture, { recursive: true }),
+  ]);
+  await writeFile(settingsFile, JSON.stringify({ networkConsent: "deferred" }));
+
   const manifest = {
     id: "wgs-extract",
     displayName: "Picker fixture",
@@ -72,84 +63,108 @@ async function pickerPage(t) {
     ],
   };
   await writeFile(path.join(bundleRoot, "manifest.json"), JSON.stringify(manifest));
-  await writeFile(path.join(fixture, pickedManifest), "{}");
+
+  const pickedBundleManifest = {
+    id: "picked-fixture",
+    displayName: "Picked Fixture",
+    summary: "Picked bundle fixture",
+    pages: [
+      {
+        id: "main",
+        title: "Main",
+        summary: "Picked main page",
+        sections: [{ id: "main", controls: [] }],
+      },
+    ],
+  };
+  await writeFile(path.join(fixture, pickedManifest), JSON.stringify(pickedBundleManifest));
+  await writeFile(path.join(fixture, alternateManifest), "{}");
   await writeFile(
     path.join(fixture, connectionConfig),
     'url = "http://127.0.0.1:8080/v1"\ntoken = "fixture-remote-connection-token-not-secret"\n'
   );
-  await writeFile(path.join(fixture, outputName), "<h1>Saved artifact</h1>");
-  const root = createHash("sha256").update(fixture).digest("hex");
-  const job = {
+  const outputPath = path.join(fixture, outputName);
+  await writeFile(outputPath, "<h1>Saved artifact</h1>");
+
+  const configPath = path.join(workspaceDir, "config.toml");
+  await writeFile(configPath, `server_allowed_paths = [${JSON.stringify(fixture)}]\n`);
+
+  const jobRecord = {
+    schema: "wgsextract.job/1",
     id: jobId,
     op: "fastq/fastqc",
+    kind: "job",
+    params: {},
     status: "succeeded",
-    created: "2026-12-04",
-    result: { outputs: [{ path: path.join(fixture, outputName), exists: true }] },
+    created: "2026-12-04T00:00:00+00:00",
+    started: "2026-12-04T00:00:01+00:00",
+    finished: "2026-12-04T00:00:02+00:00",
+    exit_code: 0,
+    result: {
+      status: "ok",
+      schema: "wgsextract.result/1",
+      outputs: [{ path: outputPath, canonical_path: outputPath, exists: true }],
+    },
   };
-  const cli = await listen(t, (request, response) => {
-    const url = new URL(request.url, "http://localhost");
-    const entry = (name, kind = "file") => ({ name, root, kind, path: kind === "directory" ? "" : name });
-    const send = (payload, status = 200) =>
-      response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(payload));
-    if (url.pathname === "/v1") return send({ allowed_paths: [fixture] });
-    if (url.pathname === "/v1/browse") {
-      const folder = url.searchParams.get("root");
-      if (!folder) return send({ entries: [entry(rootName, "directory")], truncated: false });
-      if (folder !== root || url.searchParams.get("path")) return send({}, 403);
-      return send({
-        entries:
-          url.searchParams.get("files") === "all"
-            ? [pickedManifest, alternateManifest, connectionConfig, outputName].map((name) => entry(name))
-            : [],
-        truncated: false,
-      });
-    }
-    if (url.pathname === "/v1/library") return send({ people: [], unassigned: [] });
-    if (url.pathname === "/v1/jobs") return send({ jobs: [job] });
-    if (url.pathname === `/v1/jobs/${jobId}`) return send(job);
-    if (url.pathname === `/v1/jobs/${jobId}/log`) {
-      const raw = url.searchParams.get("raw") === "1";
-      return response
-        .writeHead(200, { "content-type": raw ? "application/octet-stream" : "text/plain" })
-        .end(raw ? fullLog : "Second line\n");
-    }
-    return send({}, 404);
-  });
-  const load = (locale) => loadLocalizedBundle(locale, repoRoot, bundleRoot, bundleRoot);
-  const loaded = await load("en");
-  const address = { url: `${cli}/v1`, token: "mock-cli-token" };
-  const bundleLoads = [];
-  const handle = createRequestHandler({
-    ...loaded,
-    apiToken,
-    repoRoot,
-    bundleRoot,
-    maxBodyBytes: 1_048_576,
-    distRoot,
-    webRoot,
-    jobServer: { address: async () => address, activeAddress: () => address },
-    nativePicker: takeNativePickerEndpoint(apiToken, {}),
-    macPickerAvailable: false,
-    dynamicActions: new Map(),
-    localizedBundleLoader: { load },
-    remoteViewerConfigFile: path.join(temp, "viewer", "config.toml"),
-    loadBundle: async (chosen) => {
-      bundleLoads.push(chosen);
-      return { sourceRootPath: chosen, bundleRootPath: bundleRoot };
+  await writeFile(path.join(jobsDir, `${jobId}.json`), JSON.stringify(jobRecord), { mode: 0o600 });
+  await writeFile(path.join(jobsDir, `${jobId}.log`), fullLog, { mode: 0o600 });
+
+  const daemon = await startWgsextractd({
+    args: [
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "0",
+      "--bundle",
+      bundleRoot,
+      "--workspace-dir",
+      workspaceDir,
+      "--config-file",
+      configPath,
+      "--app-support-dir",
+      appSupportDir,
+      "--app-settings-file",
+      settingsFile,
+      "--jobs-dir",
+      jobsDir,
+      "--native-jobs",
+      "--native-library",
+      "--viewer-files",
+      "--allow",
+      fixture,
+      "--browse-allow",
+      fixture,
+      "--next-dir",
+      path.join(distRoot, "next"),
+      "--classic-web-dir",
+      webRoot,
+      "--classic-dist-dir",
+      distRoot,
+      "--resources-dir",
+      path.join(repoRoot, "resources"),
+    ],
+    env: {
+      ...process.env,
+      HOME: home,
+      USERPROFILE: home,
+      LOCALAPPDATA: home,
+      XDG_DATA_HOME: home,
+      WGSEXTRACT_GUI_APP_DATA_NAME: "picker-test",
     },
   });
-  const origin = await listen(t, handle);
+  t.after(() => daemon.close());
+
   const browser = await launchBrowser(t);
   const page = await browser.newPage();
   page.setDefaultTimeout(10_000);
   await page.route("**/api/next/settings", (route) =>
     route.fulfill({ json: { remote: false, network: { mode: "off", consent: "deferred" } } })
   );
-  return { page, origin, fixture, bundleLoads };
+  return { page, origin: daemon.url, fixture };
 }
 
 test("#2603: Classic loads a bundle chosen from the browser picker", { timeout: 45_000 }, async (t) => {
-  const { page, origin, fixture, bundleLoads } = await pickerPage(t);
+  const { page, origin } = await pickerPage(t);
   await page.goto(`${origin}/classic/`);
   await page.getByRole("button", { name: "Load Bundle...", exact: true }).click();
   const picker = page.getByRole("dialog", { name: "Choose Bundle" });
@@ -159,8 +174,8 @@ test("#2603: Classic loads a bundle chosen from the browser picker", { timeout: 
   assert.equal(await picker.getByRole("button", { name: alternateManifest, exact: true }).count(), 0);
   const loaded = page.waitForResponse((response) => response.url().endsWith("/api/bundle/load") && response.ok());
   await manifest.click();
-  await loaded;
-  assert.deepEqual(bundleLoads, [path.join(fixture, pickedManifest)]);
+  const payload = await (await loaded).json();
+  assert.equal(payload.manifest?.id, "picked-fixture");
 });
 
 test("#2603: Classic Choose fills the originating file input", { timeout: 45_000 }, async (t) => {

@@ -5,7 +5,6 @@ from wgsextract_cli.api._specs.sample import (
     SampleShowParams,
     SampleUnsetParams,
 )
-from wgsextract_cli.cli.registration.sample import register as register
 from wgsextract_cli.core.builds import display_build
 from wgsextract_cli.core.results import current_result, human_output
 from wgsextract_cli.core.sample_types import OverrideChanges
@@ -118,4 +117,4 @@ def run_unset(params: SampleUnsetParams) -> None:
     _report(params)
 
 
-__all__ = ["register", "run_set", "run_show", "run_unset"]
+__all__ = ["run_set", "run_show", "run_unset"]

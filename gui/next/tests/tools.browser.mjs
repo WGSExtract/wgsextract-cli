@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { assertMainFits, launchBrowser, settledBoundingBoxes, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
-import { toolTaskHref } from "../src/tasks/routes.ts";
+
+const { toolTaskHref } = await import("../src/tasks/routes.ts");
 
 test("the mobile tool action strip leaves output details in the page and fits one row of buttons", async (t) => {
   const url = await startPreview(t);
@@ -36,7 +37,7 @@ test("German tools translate recipe controls without overflowing at 1024px", asy
   await page.route("**/v1/ops/fastq/merge", (route) => route.fulfill({ json: operation }));
   await page.goto(`${url}/next/task/combine-split?tool=merge-fastq`);
   await page
-    .getByRole("navigation", { name: "Choose what to do" })
+    .getByRole("navigation", { name: "Aktion auswählen" }) // locator-guard: dynamic — translation under test
     .getByRole("link", { name: "FASTQ-Dateien zusammenführen", exact: true }) // locator-guard: dynamic — translation under test
     .waitFor();
   await page.getByText("Sequenzier-Lanes zusammenführen", { exact: true }).waitFor(); // locator-guard: dynamic — translation under test
@@ -2154,5 +2155,126 @@ test(
     assert.equal(attempts.length, 2);
     assert.equal(attempts[1].id, attempts[0].id);
     assert.equal(attempts[1].digest, current);
+  }
+);
+
+test(
+  "#2682: Installed programs shows live progress while checking and settles cleanly with results",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+    page.setDefaultTimeout(12_000);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({
+        json: {
+          path: "/fixture/config.toml",
+          target: "/fixture/config.toml",
+          values: { keep_awake: false },
+          workspace: "/fixture",
+          bundleWorkspace: "/fixture/app",
+          ui: "next",
+          setupRevision: 1,
+          network: { mode: "off", consent: "deferred", detectedCost: "unknown", allowUpdateChecks: false },
+        },
+      })
+    );
+    await page.route("**/v1/library*", (route) => route.fulfill({ json: { people: [], unassigned: [] } }));
+    await page.route("**/api/next/jobs*", (route) => route.fulfill({ json: { jobs: [] } }));
+
+    // 1. One-shot JSON response: shows indeterminate progress indicator while checking, then settles cleanly.
+    const releaseOneShot = Promise.withResolvers();
+    t.after(() => releaseOneShot.resolve());
+    await page.route("**/api/next/tools", async (route) => {
+      await releaseOneShot.promise;
+      return route.fulfill({
+        json: {
+          status: "ok",
+          cliVersion: "0.16.1",
+          tools: [
+            { name: "samtools", group: "mandatory", status: "installed", version: "1.24" },
+            { name: "bcftools", group: "mandatory", status: "installed", version: "1.25" },
+            { name: "sniffles", group: "optional", status: "missing", environment: "pacbio", canInstall: true },
+          ],
+        },
+      });
+    });
+
+    await page.goto(`${url}/next/programs`);
+    const checkingStatus = page.getByRole("status").filter({ hasText: "Checking installed programs" });
+    await checkingStatus.waitFor();
+    const progressBar = checkingStatus.getByRole("progressbar", { name: "Checking installed programs…" });
+    await progressBar.waitFor();
+    assert.equal(await progressBar.getAttribute("value"), null, "Initial check renders an indeterminate progress bar");
+    assert.equal(await page.getByRole("button", { name: "Check again", exact: true }).isDisabled(), true);
+
+    releaseOneShot.resolve();
+    const table = page.getByRole("table", { name: "Required and optional programs" });
+    await table.waitFor();
+    await checkingStatus.waitFor({ state: "hidden" });
+    await table.getByRole("rowheader", { name: "samtools", exact: true }).waitFor();
+    await table.getByRole("rowheader", { name: "bcftools", exact: true }).waitFor();
+
+    // 2. Streaming NDJSON progress response on re-check: updates checked/total live and settles cleanly.
+    await page.evaluate(() => {
+      const originalFetch = globalThis.fetch.bind(globalThis);
+      let controller;
+      globalThis.__emitToolCheckChunk = (chunk) => controller.enqueue(new globalThis.TextEncoder().encode(chunk));
+      globalThis.__closeToolCheckStream = () => controller.close();
+      globalThis.fetch = (input, init) => {
+        const href = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (href.endsWith("/api/next/tools")) {
+          const stream = new globalThis.ReadableStream({
+            start(c) {
+              controller = c;
+            },
+          });
+          return Promise.resolve(
+            new globalThis.Response(stream, {
+              status: 200,
+              headers: { "content-type": "application/x-ndjson; charset=utf-8" },
+            })
+          );
+        }
+        return originalFetch(input, init);
+      };
+    });
+
+    await page.getByRole("button", { name: "Check again", exact: true }).click();
+    await checkingStatus.waitFor();
+    await page.evaluate(() => {
+      globalThis.__emitToolCheckChunk(
+        `${JSON.stringify({ type: "progress", checked: 11, total: 55, group: "optional", fraction: 0.2 })}\n`
+      );
+    });
+    await checkingStatus.getByText("Checking installed programs (11 of 55)…", { exact: true }).waitFor(); // locator-guard: dynamic — fixture progress count
+    await checkingStatus.getByText("20%", { exact: true }).waitFor(); // locator-guard: dynamic — fixture progress percent
+    assert.equal(await progressBar.getAttribute("value"), "11");
+    assert.equal(await progressBar.getAttribute("max"), "55");
+
+    await page.evaluate(() => {
+      globalThis.__emitToolCheckChunk(
+        `${JSON.stringify({
+          type: "complete",
+          inventory: {
+            status: "ok",
+            cliVersion: "0.16.1",
+            tools: [
+              { name: "samtools", group: "mandatory", status: "installed", version: "1.24" },
+              { name: "bcftools", group: "mandatory", status: "installed", version: "1.25" },
+              { name: "minimap2", group: "optional", status: "installed", version: "2.31" },
+            ],
+          },
+        })}\n`
+      );
+      globalThis.__closeToolCheckStream();
+    });
+
+    await checkingStatus.waitFor({ state: "hidden" });
+    await table.getByRole("rowheader", { name: "minimap2", exact: true }).waitFor();
+    await assertMainFits(page);
   }
 );

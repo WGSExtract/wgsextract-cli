@@ -77,6 +77,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/setup-gui
+        with:
+          npm-install: none
+          go: "true"
+      - name: Build wgsextractd
+        shell: bash
+        run: |
+          mkdir -p out
+          bin="$(pwd -W)/out/wgsextractd.exe"
+          (cd daemon && CGO_ENABLED=0 go build -o "$bin" ./cmd/wgsextractd)
+          echo "WGSE_DAEMON_BIN=$bin" >> "$GITHUB_ENV"
+          echo "WGSEXTRACTD_BIN=$bin" >> "$GITHUB_ENV"
       - uses: ./.github/actions/setup-pixi
         with:
           environments: dev
@@ -86,7 +98,7 @@ jobs:
           New-Item -ItemType Directory -Force out | Out-Null
           for ($attempt = 1; $attempt -le 20; $attempt++) {
             Write-Host "Server startup regression pass $attempt/20"
-            pixi run --locked -e dev pytest -q tests/test_server_job_startup.py -k "failing_to_record_a_started_job or worker_that_closes_its_control_pipe or windows_worker_descendants" --basetemp=out/pytest-server-startup
+            pixi run --locked -e dev pytest -q tests/test_serve_go_engine.py --basetemp=out/pytest-server-startup
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
   nightly:

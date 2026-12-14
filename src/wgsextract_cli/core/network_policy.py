@@ -1,12 +1,22 @@
 """Outbound transfer policy and first-use consent, scoped to an operation."""
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+from types import MappingProxyType
 
 from wgsextract_cli.core.docs_links import doc_url
 from wgsextract_cli.core.errors import PUBLIC_DATA_MISSING, CodedError
 from wgsextract_cli.core.execution_context import bound, current
 from wgsextract_cli.core.utils import UsageError
+from wgsextract_cli.policy import load_default_policy
+
+_NETWORK_MODES_POLICY = load_default_policy().network_links.network_modes
+
+ORDERED_NETWORK_MODES: tuple[str, ...] = _NETWORK_MODES_POLICY.ordered_modes
+DEFAULT_NETWORK_MODE: str = _NETWORK_MODES_POLICY.default_cli_mode
+NETWORK_MODE_RANK: Mapping[str, int] = MappingProxyType(
+    {mode: rank for rank, mode in enumerate(ORDERED_NETWORK_MODES)}
+)
 
 
 class DownloadRequired(UsageError, CodedError):
@@ -20,10 +30,20 @@ class NetworkRestricted(UsageError):
     """An outbound operation was refused by the selected network mode."""
 
 
+def network_mode_rank(mode: str) -> int:
+    """Return the restrictiveness rank of ``mode`` (0 = off, fail-closed on unknown)."""
+    return NETWORK_MODE_RANK.get(mode, 0)
+
+
+def more_restrictive_network_mode(first: str, second: str) -> str:
+    """Return the stricter of two network modes according to central policy order."""
+    return first if network_mode_rank(first) <= network_mode_rank(second) else second
+
+
 def network_mode() -> str:
     from wgsextract_cli.core.config import settings
 
-    return current().network_mode or settings.get("network_mode", "full")
+    return current().network_mode or settings.get("network_mode", DEFAULT_NETWORK_MODE)
 
 
 @contextmanager

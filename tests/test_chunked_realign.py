@@ -19,14 +19,14 @@ from typing import NamedTuple
 
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.fakes.in_process_cli import (
     install_spawn_hooks,
     run_cli_in_process,
     spawn_hooks_context,
 )
-from tests.htslib_helpers import needs_tools, run_wgsextract, sam_to_bam, write_fasta
+from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from tests.http_server import serving
-from tests.server_fast_runtime import _ZYGOTE, _communicate_zygote_process
 from tests.tool_version_cache import install_tool_version_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.core.alignment import splice as alignment_splice
@@ -457,36 +457,6 @@ def _realign_cli(tmp_path, shims, argv, die, cwd=None):
     if die:
         (tmp_path / "die").write_text("", encoding="utf-8")
     cli_argv = ["reads", "realign", *argv]
-    if _ZYGOTE is not None and sys.platform != "win32":
-        old_path = os.environ.get("PATH")
-        old_cwd = os.getcwd() if cwd is not None else None
-        os.environ["PATH"] = f"{shims}{os.pathsep}{old_path or ''}"
-        if cwd is not None:
-            os.chdir(cwd)
-        try:
-            proc = _ZYGOTE.spawn(
-                ["wgsextract", *cli_argv],
-                "cli",
-                {"argv": cli_argv},
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=False,
-                encoding=None,
-                start_new_session=True,
-            )
-            (tmp_path / "run.pid").write_text(str(proc.pid), encoding="utf-8")
-        finally:
-            if old_cwd is not None:
-                os.chdir(old_cwd)
-            if old_path is None:
-                os.environ.pop("PATH", None)
-            else:
-                os.environ["PATH"] = old_path
-        return _communicate_zygote_process(
-            proc, cli_argv, input_data=None, text=True, timeout=300.0
-        )
-
     env = {**os.environ, "PATH": f"{shims}{os.pathsep}{os.environ['PATH']}"}
     with subprocess.Popen(
         [sys.executable, "-m", "wgsextract_cli.main", *cli_argv],

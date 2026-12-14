@@ -183,6 +183,41 @@ def documentation_targets(
     return targets
 
 
+_GLOB_META = ("*", "?", "[")
+_TEST_INPUT_INDEX: dict[
+    int,
+    tuple[
+        dict[str, frozenset[str]],
+        dict[str, frozenset[str]],
+        tuple[tuple[str, frozenset[str]], ...],
+    ],
+] = {}
+
+
+def _test_input_readers(path: str, repository: Path) -> set[str]:
+    inputs = test_inputs(repository)
+    key = id(inputs)
+    cached = _TEST_INPUT_INDEX.get(key)
+    if cached is None or cached[0] is not inputs:
+        exact: dict[str, frozenset[str]] = {}
+        globs: list[tuple[str, frozenset[str]]] = []
+        for pattern, modules in inputs.items():
+            if any(char in pattern for char in _GLOB_META):
+                globs.append((pattern, modules))
+            else:
+                exact[pattern] = modules
+        cached = (inputs, exact, tuple(globs))
+        _TEST_INPUT_INDEX[key] = cached
+    _, exact, glob_patterns = cached
+    readers: set[str] = set()
+    if direct := exact.get(path):
+        readers.update(direct)
+    for pattern, modules in glob_patterns:
+        if path == pattern or fnmatch.fnmatchcase(path, pattern):
+            readers.update(modules)
+    return readers
+
+
 def routes(
     paths: list[str],
     *,
@@ -207,13 +242,7 @@ def routes(
             or (path.startswith("scripts/ci_") and path.endswith(".py"))
             or path in DOCS_TEST_MODULES
         )
-        readers = set().union(
-            *(
-                modules
-                for pattern, modules in test_inputs(repository).items()
-                if path == pattern or fnmatch.fnmatchcase(path, pattern)
-            )
-        )
+        readers = _test_input_readers(path, repository)
         # Non-Markdown test inputs still take precedence over area exclusions.
         uncovered = readers - DOCS_TEST_MODULES - policy_tests - guards
         if uncovered or (path.endswith(".py") and not docs_python):
@@ -263,9 +292,98 @@ def routes(
     return result
 
 
-def changed_entries(base: str, head: str) -> list[tuple[str, str]]:
+GUI_NEXT_BROWSER_INDEPENDENT_PREFIXES = (
+    "docs/",
+    "gui/app/web/packagers/tauri/",
+    "gui/devdocs/",
+    "gui/docs/",
+    "gui/examples/",
+    "gui/mockups/",
+    "gui/scripts/",
+    "gui/site/",
+    "gui/site_src/",
+    "gui/tools/",
+    "native/",
+    "packaging/",
+    "scripts/installlab/",
+    "site/",
+    "site_src/",
+    "tests/",
+)
+GUI_NEXT_BROWSER_INDEPENDENT_FILES = frozenset(
+    {
+        "gui/.python-version",
+        "gui/Makefile",
+        "gui/make.ps1",
+        "gui/pyproject.toml",
+        "gui/uv.lock",
+        "justfile",
+        "pixi.lock",
+        "pixi.toml",
+        "pyproject.toml",
+        "scripts/merge_builtin_strings.py",
+        ".pre-commit-config.yaml",
+        ".github/workflows/gui-dev-setup.yml",
+        ".github/workflows/gui-distribution.yml",
+        ".github/workflows/gui-rust.yml",
+        ".github/workflows/gui-tauri-installer.yml",
+    }
+)
+GUI_NEXT_BROWSER_SERVER_FILES = frozenset(
+    {
+        "src/wgsextract_cli/core/output_schema.py",
+        "src/wgsextract_cli/server/openapi.py",
+    }
+)
+GUI_NEXT_BROWSER_SCRIPT_FILES = frozenset(
+    {
+        "scripts/ancestry_reference/regions.py",
+        "scripts/gen_server_openapi.py",
+    }
+)
+
+
+def gui_ci_routes(paths: list[str]) -> dict[str, bool]:
+    """Select GUI CI jobs for a PR diff; fail open to next_browser on unknown paths."""
+    workflows = any(
+        path.startswith(".github/") or path == "scripts/validate_github_actions.py"
+        for path in paths
+    )
+    next_browser = False
+    for path in paths:
+        if path.endswith(".md"):
+            continue
+        if path in GUI_NEXT_BROWSER_INDEPENDENT_FILES or path.startswith(
+            GUI_NEXT_BROWSER_INDEPENDENT_PREFIXES
+        ):
+            continue
+        if path.startswith("gui/app/tests/") and not path.startswith(
+            "gui/app/tests/support/"
+        ):
+            continue
+        if path.startswith("src/wgsextract_cli/") and not (
+            path in GUI_NEXT_BROWSER_SERVER_FILES
+            or (
+                path.startswith("src/wgsextract_cli/server/transport")
+                and path.endswith(".py")
+            )
+        ):
+            continue
+        if path.startswith("scripts/") and path not in GUI_NEXT_BROWSER_SCRIPT_FILES:
+            continue
+        # Fail open for gui/next, gui/app sources/scripts/locks, gui/resources,
+        # daemon, policy, contracts, gui-ci.yml, setup-gui actions, or unknowns.
+        next_browser = True
+        break
+    return {"workflows": workflows, "next_browser": next_browser}
+
+
+def changed_entries(
+    base: str, head: str, *, two_dot: bool = False
+) -> list[tuple[str, str]]:
+    rev_range = [base, head] if two_dot else [f"{base}...{head}"]
     changed = subprocess.check_output(
-        ["git", "diff", "--name-status", "--no-renames", "-z", f"{base}...{head}", "--"]
+        ["git", "diff", "--name-status", "--no-renames", "-z", *rev_range, "--"]
     )
     fields = changed.decode().rstrip("\0").split("\0") if changed else []
     return list(zip(fields[::2], fields[1::2], strict=True))
@@ -292,6 +410,7 @@ def main() -> None:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--ready", action="store_true")
     mode.add_argument("--queue", action="store_true")
+    mode.add_argument("--gui", action="store_true")
     parser.add_argument(
         "--certified", nargs="*", choices=(*PLATFORMS, "generic"), default=[]
     )
@@ -302,6 +421,18 @@ def main() -> None:
     )
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    if args.gui:
+        entries = changed_entries(args.base, args.head, two_dot=True)
+        paths = [path for _, path in entries]
+        output = "".join(
+            f"{key}={str(value).lower()}\n"
+            for key, value in gui_ci_routes(paths).items()
+        )
+        print(output, end="")
+        if args.output:
+            with args.output.open("a", encoding="utf-8") as stream:
+                stream.write(output)
+        return
     entries = changed_entries(args.base, args.head)
     paths = [path for _, path in entries]
     live_paths = [path for status, path in entries if status != "D"]
@@ -357,7 +488,12 @@ def main() -> None:
         + f"site_validation={str(site_validation(paths) and not selected['site']).lower()}\n"
     )
     output += "tests=" + (tests if isinstance(tests, str) else json.dumps(tests)) + "\n"
-    lanes = os_selection(paths, tests, cli=selected["cli"])
+    lanes = os_selection(
+        paths,
+        tests,
+        cli=selected["cli"],
+        arm64_required=(affected_tests == "all" or moves is not None),
+    )
     runners = (
         queue_runners(
             paths, lanes, cli=selected["cli"], removed_ci_tests=removed_ci_tests

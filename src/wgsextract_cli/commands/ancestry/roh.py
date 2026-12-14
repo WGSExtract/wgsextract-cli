@@ -56,6 +56,9 @@ from wgsextract_cli.core.vcf_samples import (
     sample_file_args,
     vcf_sample_index,
 )
+from wgsextract_cli.policy import load_default_policy
+
+_QUALITY_THRESHOLDS = load_default_policy().limits.quality_thresholds
 
 GUIDE = roh_af.GUIDE
 # bcftools roh's model: genotype error rate as a phred score for --GTs-only,
@@ -65,16 +68,16 @@ GT_ERROR_PHRED = 30
 HW_TO_AZ = 6.7e-8
 AZ_TO_HW = 5e-9
 # Evidence a run needs before it can be flagged.
-FLAG_MIN_MARKERS = 100
-FLAG_MIN_QUALITY = 30.0
+FLAG_MIN_MARKERS = _QUALITY_THRESHOLDS.roh_flag_min_markers
+FLAG_MIN_QUALITY = float(_QUALITY_THRESHOLDS.roh_flag_min_quality)
 # Runs counted in F_ROH (McQuillan et al. 2008), and "long" runs.
-FROH_MIN_BP = 1_500_000
+FROH_MIN_BP = _QUALITY_THRESHOLDS.roh_froh_min_bp
 # A run ends where consecutive markers are further apart than this (as PLINK's
 # --homozyg-gap): a centromere or an uncalled stretch carries no evidence.
 MAX_GAP_BP = 1_000_000
 # A run is terminal only if it reaches a marker this close to the end.
 TERMINAL_MARGIN_BP = 1_000_000
-LONG_BP = 5_000_000
+LONG_BP = _QUALITY_THRESHOLDS.roh_long_bp
 VARIANTS_ONLY = (
     "The VCF has no hom-ref calls, so runs are found from heterozygous and "
     "hom-alt calls only; their ends are less precise."

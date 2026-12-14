@@ -8,13 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import (
-    needs_htslib,
-    run_wgsextract,
-    sam_to_bam,
-    vcf_calls,
-    write_fasta,
-)
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import needs_htslib, sam_to_bam, vcf_calls, write_fasta
 from wgsextract_cli import api
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 

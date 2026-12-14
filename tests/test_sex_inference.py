@@ -10,16 +10,18 @@ from typing import Any
 import jsonschema
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.htslib_helpers import (
     bgzip_index,
     needs_htslib,
     reference_for_vcf,
-    run_wgsextract,
     vcf_calls,
     write_fasta,
 )
+from tests.prepared_data import cacheable_tool, copy_prepared, prepared_files
 from tests.sex_fixtures import distributed_alignment, low_pass_alignment
 from tests.test_sample_ploidy import _snp_bam
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.yleaf_helpers import native_tables as native_tables
 from wgsextract_cli import api
 from wgsextract_cli.api.lineage import (
@@ -42,13 +44,14 @@ from wgsextract_cli.commands.info.metrics import (
 from wgsextract_cli.core import quick_sex, read_scope
 from wgsextract_cli.core.alignment.info_cache import info_cache_path
 from wgsextract_cli.core.artifact_facts import header_lengths
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.quick_sex import detect_sex, file_sex
 from wgsextract_cli.core.results import CommandResult, collecting
 from wgsextract_cli.core.sample_workspace import SampleWorkspace, load_schema, tomllib
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.core.y_lineage_gate import y_lineage_diagnostic
 
-pytestmark = needs_htslib
+pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 
 
 @pytest.mark.parametrize(("extension", "sex"), [("bam", "Female"), ("cram", "Male")])
@@ -271,43 +274,93 @@ def test_2105_reference_dependent_cram_is_screened_with_the_library_fasta(
     inputs.mkdir()
     bam = Path(distributed_alignment(inputs / "female.bam", x_depth=4, y_depth=0))
     header = run_command(["samtools", "view", "-H", bam], capture_output=True).stdout
-    header_vcf = tmp_path / "reference.vcf"
-    header_vcf.write_text(
+    header_vcf_text = (
         "##fileformat=VCFv4.2\n"
         + "".join(
             f"##contig=<ID={name},length={length}>\n"
             for name, length in header_lengths(header).items()
         )
-        + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
-        encoding="utf-8",
+        + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
     )
-    original = reference_for_vcf(tmp_path / "original.fa.gz", header_vcf)
+    # One window per CRAM slice keeps random-access coverage checks fast without
+    # changing the reference-dependent (embed_ref=0) encoding or out-of-scope UR.
+    cram_fmt = "cram,embed_ref=0,seqs_per_slice=400,slices_per_container=1"
     cram = inputs / "female.cram"
-    run_command(
-        [
-            "samtools",
-            "view",
-            "-C",
-            "-O",
-            "cram,embed_ref=0",
-            "-T",
-            original,
-            "-o",
-            cram,
-            bam,
-        ]
-    )
-    run_command(["samtools", "index", cram])
     library = tmp_path / "library"
     library.mkdir()
-    for suffix in ("", ".fai", ".gzi"):
-        (library / f"GRCh38.fa.gz{suffix}").write_bytes(
-            Path(f"{original}{suffix}").read_bytes()
+    samtools = get_tool_path("samtools")
+    if samtools and cacheable_tool(samtools):
+        key = b"test_2105_ref_dependent_cram_ref_v1\0" + header_vcf_text.encode("utf-8")
+
+        def build(root: Path) -> None:
+            vcf = root / "reference.vcf"
+            vcf.write_text(header_vcf_text, encoding="utf-8")
+            reference_for_vcf(root / "original.fa.gz", vcf)
+
+        cached = prepared_files(
+            key,
+            samtools,
+            (
+                "original.fa.gz",
+                "original.fa.gz.fai",
+                "original.fa.gz.gzi",
+            ),
+            build,
         )
+        original = cached / "original.fa.gz"
+        # Encode against the live cached reference path (outside [inputs, library])
+        # so the CRAM header's UR points to an existing out-of-scope file.
+        run_command(
+            [
+                samtools,
+                "view",
+                "-C",
+                "-O",
+                cram_fmt,
+                "-T",
+                original,
+                "-o",
+                cram,
+                bam,
+            ]
+        )
+        run_command([samtools, "index", cram])
+        for suffix in ("", ".fai", ".gzi"):
+            copy_prepared(
+                cached / f"original.fa.gz{suffix}",
+                library / f"GRCh38.fa.gz{suffix}",
+            )
+    else:
+        header_vcf = tmp_path / "reference.vcf"
+        header_vcf.write_text(header_vcf_text, encoding="utf-8")
+        original = reference_for_vcf(tmp_path / "original.fa.gz", header_vcf)
+        run_command(
+            [
+                "samtools",
+                "view",
+                "-C",
+                "-O",
+                cram_fmt,
+                "-T",
+                original,
+                "-o",
+                cram,
+                bam,
+            ]
+        )
+        run_command(["samtools", "index", cram])
+        for suffix in ("", ".fai", ".gzi"):
+            (library / f"GRCh38.fa.gz{suffix}").write_bytes(
+                Path(f"{original}{suffix}").read_bytes()
+            )
+    # Without read_scope, the CRAM's embedded UR resolves to the live external reference.
+    assert detect_sex(cram).value == "Female"
     incomplete = write_fasta(library / "incomplete.fa", {"chr1": "A"})
     # The CRAM's historical UR points outside these folders after import.
     with read_scope.limited_to_folders([inputs, library]):
-        assert detect_sex(cram).value == "Unknown"
+        outside_uri = detect_sex(cram)
+        assert outside_uri.value == "Unknown"
+        assert outside_uri.method == "the CRAM reference is outside the allowed folders"
         assert detect_sex(cram, ref=incomplete).value == "Unknown"
         diagnostic = y_lineage_diagnostic(cram, ref=library, force=False)
         assert diagnostic and diagnostic.blocked

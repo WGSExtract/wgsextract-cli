@@ -192,7 +192,7 @@ def write_tab(text: str, out: Path) -> None:
         plain.unlink(missing_ok=True)
 
 
-def chm13_mito() -> Callable[[int], int | None]:
+def chm13_mito(*, cache_dir: Path | None = None) -> Callable[[int], int | None]:
     """rCRS -> CHM13 chrM, as CHM13 microarray runs place them (#2609).
 
     A site in the packaged CHM13 site map takes the map's verdict. Any other
@@ -207,7 +207,7 @@ def chm13_mito() -> Callable[[int], int | None]:
         Path(chm13.__file__).resolve().parents[2]
         / "assets/microarray/chm13/v2/manifest.json"
     )
-    mapping = chm13.load_chm13_catalogue(manifest).mapping
+    mapping = chm13.load_chm13_catalogue(manifest, cache_dir=cache_dir).mapping
     bridge = json.loads(manifest.read_text(encoding="utf-8"))["provenance"][
         "mitochondria"
     ]

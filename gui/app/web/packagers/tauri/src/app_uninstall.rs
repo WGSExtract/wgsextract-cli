@@ -1,13 +1,13 @@
 //! The app's own Uninstall, on macOS and Linux. Dragging the app to the Trash or removing its
 //! package never removes what the app's setup put in the user's home (the bundle's runtime, its
 //! Pixi environments, a reference library), so the app removes those itself: the bundle's
-//! uninstall steps (bundle-uninstall-cli.js, the Windows uninstaller's too), then the app's data.
+//! uninstall steps (`wgsextractd uninstall-bundle`, the Windows uninstaller's too), then the app's data.
 //! On macOS the app first moves itself to the Trash; on Linux the package manager removes the
 //! package. Windows does all of this in its NSIS uninstaller.
 
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::Path,
     process::Command,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -105,9 +105,13 @@ fn ask_to_remove_workspace<R: Runtime>(
     strings: &NativeStrings,
 ) -> bool {
     let paths = app.state::<AppPaths>();
-    let workspace = Command::new(&paths.node_path)
-        .arg(child_process_path(&uninstall_script(&paths)))
-        .args(["--app-data-name", &paths.app_data_name, "--print-workspace"])
+    let workspace = Command::new(child_process_path(&paths.daemon_path))
+        .args([
+            "uninstall-bundle",
+            "--app-data-name",
+            &paths.app_data_name,
+            "--print-workspace",
+        ])
         .arg(child_process_path(&paths.bundle_root))
         .output()
         .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
@@ -130,12 +134,6 @@ fn ask_to_remove_workspace<R: Runtime>(
         .kind(MessageDialogKind::Warning)
         .buttons(buttons)
         .blocking_show()
-}
-
-fn uninstall_script(paths: &AppPaths) -> PathBuf {
-    paths
-        .repo_root
-        .join("app/dist/web/src/server/bundle-uninstall-cli.js")
 }
 
 fn run_uninstall<R: Runtime>(
@@ -190,20 +188,16 @@ fn remove_setup_and_data<R: Runtime>(
     remove_workspace: bool,
 ) -> Result<(), String> {
     let paths = app.state::<AppPaths>();
-    let node = PathBuf::from(&paths.node_path);
-    let script = uninstall_script(&paths);
+    let daemon = paths.daemon_path.clone();
     let bundle = paths.bundle_root.clone();
     #[cfg(target_os = "macos")]
-    let (node, script, bundle) = {
+    let (daemon, bundle) = {
         let trashed = crate::app_trash::move_running_app_to_trash()?;
-        (
-            trashed.relocate(&node),
-            trashed.relocate(&script),
-            trashed.relocate(&bundle),
-        )
+        (trashed.relocate(&daemon), trashed.relocate(&bundle))
     };
-    let mut command = Command::new(node);
-    command.arg(child_process_path(&script)).args([
+    let mut command = Command::new(child_process_path(&daemon));
+    command.args([
+        "uninstall-bundle",
         "--app-data-name",
         &paths.app_data_name,
         "--remove-app-data",

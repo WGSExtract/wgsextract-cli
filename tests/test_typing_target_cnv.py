@@ -13,12 +13,8 @@ from typing import Any
 
 import pytest
 
-from tests.htslib_helpers import (
-    needs_htslib,
-    needs_tools,
-    run_wgsextract,
-    sam_to_bam,
-)
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import needs_htslib, needs_tools, sam_to_bam
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vep_pgs_helpers import BGZF_EOF, bgzf_block, bgzip_index_fast
 from wgsextract_cli import api

@@ -14,6 +14,7 @@ from scripts.ci_dependency_fanout import report
 from scripts.ci_optional_tools import routed_suites
 from scripts.ci_select_replay import failed_test_files
 from scripts.ci_select_tests import (
+    arm64_platform_relevant,
     ci_path,
     ci_policy_tests,
     ci_test_targets,
@@ -100,7 +101,6 @@ def test_989_transport_changes_select_committed_contract_freshness(path: str) ->
         (
             "tests/server_helpers.py",
             {
-                "tests/test_server_http_limits.py",
                 "tests/test_server_queries.py",
                 "tests/test_lookup_inputs.py",
                 "tests/test_result_card.py",
@@ -110,9 +110,7 @@ def test_989_transport_changes_select_committed_contract_freshness(path: str) ->
         (
             "tests/server_data.py",
             {
-                "tests/test_server_jobs.py",
-                "tests/test_server_jobs_output_locks.py",
-                "tests/test_server_mcp_http.py",
+                "tests/test_server_fastq.py",
             },
             "tests/test_server_queries.py",
         ),
@@ -149,17 +147,12 @@ def test_1709_split_fakes_select_their_consumers(
     assert f"tests/{unrelated}" not in selected
 
 
-def test_1537_server_http_changes_select_transport_and_queries() -> None:
-    selected = select_tests(["src/wgsextract_cli/server/http_api.py"])
-    assert selected == "all" or {
-        "tests/test_server_http_limits.py",
-        "tests/test_server_queries.py",
-    } <= set(selected)
+def test_1537_server_openapi_changes_select_contracts() -> None:
+    selected = select_tests(["src/wgsextract_cli/server/openapi.py"])
+    assert selected == "all" or {"tests/test_server_contracts.py"} <= set(selected)
 
 
-@pytest.mark.parametrize(
-    "path", ["tests/test_server_fastq.py", "tests/test_server_mcp_http.py"]
-)
+@pytest.mark.parametrize("path", ["tests/test_server_fastq.py"])
 def test_1537_shared_server_data_still_uses_the_serial_worker(path: str) -> None:
     assert shared_fake_data(ROOT / path)
 
@@ -363,9 +356,11 @@ def test_1778_shared_helper_edits_run_subprocess_test_consumers(
 ) -> None:
     paths = [helper]
     lanes = os_selection(paths, select_tests(paths), cli=routes(paths)["cli"])
-    assert all(
-        selected != "all" and tests <= set(selected) for selected in lanes.values()
-    )
+    for platform in ("ubuntu", "macos", "windows"):
+        selected = lanes[platform]
+        assert selected != "all" and tests <= set(selected)
+    # Pure-Python maintainer scripts are not Linux ARM64 platform-relevant (#2292).
+    assert lanes["arm64"] == []
 
 
 def test_1339_shadow_regressions_only_run_in_the_ci_policy_lane() -> None:
@@ -458,6 +453,204 @@ def test_2606_api_facade_selects_consumers_of_eager_star_imports(
         },
     )
     assert select_tests([f"{app}/blue.py"], repository=root) == ["tests/test_red.py"]
+
+
+def test_2606_lazy_exports_narrow_imports_and_fail_open_on_escape(
+    tmp_path: Path,
+) -> None:
+    app = "src/wgsextract_cli/api"
+    lazy_init = (
+        "from importlib import import_module\n"
+        "from typing import TYPE_CHECKING, Any\n"
+        "if TYPE_CHECKING:\n"
+        "    from .blue import Blue\n"
+        "_LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {\n"
+        '    "Red": (".red", "Red"),\n'
+        '    "Blue": (".blue", "Blue"),\n'
+        "}\n"
+        "def __getattr__(name: str) -> Any:\n"
+        "    target = _LAZY_EXPORTS.get(name)\n"
+        "    if target is not None:\n"
+        "        module_name, attr_name = target\n"
+        "        module = import_module(module_name, __package__)\n"
+        "        return module if attr_name is None else getattr(module, attr_name)\n"
+        "    raise AttributeError(name)\n"
+    )
+    root = repository(
+        tmp_path,
+        {
+            f"{app}/__init__.py": lazy_init,
+            f"{app}/red.py": "class Red: pass\n",
+            f"{app}/blue.py": "class Blue: pass\n",
+            "tests/test_from_red.py": "from wgsextract_cli.api import Red\n",
+            "tests/test_bound_red.py": (
+                "from wgsextract_cli import api\ndef test_r(): return api.Red\n"
+            ),
+            "tests/test_escape.py": (
+                "from wgsextract_cli import api\n"
+                "def test_e(k): return getattr(api, k)\n"
+            ),
+            "tests/test_star.py": "from wgsextract_cli.api import *\n",
+            "tests/test_patch_blue.py": ('TARGET = "wgsextract_cli.api.Blue"\n'),
+            "tests/test_unrelated.py": "import json\n",
+        },
+    )
+    assert select_tests([f"{app}/blue.py"], repository=root) == [
+        "tests/test_escape.py",
+        "tests/test_patch_blue.py",
+        "tests/test_star.py",
+    ]
+    assert select_tests([f"{app}/red.py"], repository=root) == [
+        "tests/test_bound_red.py",
+        "tests/test_escape.py",
+        "tests/test_from_red.py",
+        "tests/test_star.py",
+    ]
+
+
+def test_2606_reexported_lazy_package_tracks_consumer_reads(
+    tmp_path: Path,
+) -> None:
+    app = "src/wgsextract_cli/api"
+    lazy_init = (
+        "from importlib import import_module\n"
+        "from typing import Any\n"
+        "_LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {\n"
+        '    "Red": (".red", "Red"),\n'
+        '    "Blue": (".blue", "Blue"),\n'
+        "}\n"
+        "def __getattr__(name: str) -> Any:\n"
+        "    target = _LAZY_EXPORTS.get(name)\n"
+        "    if target is not None:\n"
+        "        module_name, attr_name = target\n"
+        "        module = import_module(module_name, __package__)\n"
+        "        return module if attr_name is None else getattr(module, attr_name)\n"
+        "    raise AttributeError(name)\n"
+    )
+    root = repository(
+        tmp_path,
+        {
+            f"{app}/__init__.py": lazy_init,
+            f"{app}/red.py": "class Red: pass\n",
+            f"{app}/blue.py": "class Blue: pass\n",
+            "tests/helper.py": "from wgsextract_cli import api\n",
+            "tests/helper_chain.py": "from tests.helper import api as reapi\n",
+            "tests/helper_red.py": (
+                "from wgsextract_cli import api\ndef make_red(): return api.Red\n"
+            ),
+            "tests/test_reexported_blue.py": (
+                "from tests.helper import api\ndef test_b(): assert api.Blue\n"
+            ),
+            "tests/test_reexported_red.py": (
+                "from tests.helper import api\ndef test_r(): assert api.Red\n"
+            ),
+            "tests/test_chained_blue.py": (
+                "from tests.helper_chain import reapi\n"
+                "def test_c(): assert reapi.Blue\n"
+            ),
+            "tests/test_attr_blue.py": (
+                "from tests import helper\ndef test_a(): assert helper.api.Blue\n"
+            ),
+            "tests/test_star_helper.py": (
+                "from tests.helper import *\ndef test_s(): assert api.Blue\n"
+            ),
+            "tests/test_helper_red_only.py": (
+                "from tests.helper_red import make_red\n"
+                "def test_hr(): return make_red()\n"
+            ),
+            "tests/test_unrelated.py": "import json\n",
+        },
+    )
+    assert select_tests([f"{app}/blue.py"], repository=root) == [
+        "tests/test_attr_blue.py",
+        "tests/test_chained_blue.py",
+        "tests/test_reexported_blue.py",
+        "tests/test_star_helper.py",
+    ]
+    assert select_tests([f"{app}/red.py"], repository=root) == [
+        "tests/test_attr_blue.py",
+        "tests/test_helper_red_only.py",
+        "tests/test_reexported_red.py",
+        "tests/test_star_helper.py",
+    ]
+
+
+def test_2606_mutated_lazy_exports_fails_open(tmp_path: Path) -> None:
+    app = "src/wgsextract_cli/api"
+    root = repository(
+        tmp_path,
+        {
+            f"{app}/__init__.py": (
+                "from importlib import import_module\n"
+                '_LAZY_EXPORTS = {"Red": (".red", "Red")}\n'
+                '_LAZY_EXPORTS["Blue"] = (".blue", "Blue")\n'
+                "def __getattr__(name):\n"
+                "    target = _LAZY_EXPORTS.get(name)\n"
+                "    mod_name, attr = target\n"
+                "    return getattr(import_module(mod_name, __package__), attr)\n"
+            ),
+            f"{app}/red.py": "class Red: pass\n",
+            f"{app}/blue.py": "class Blue: pass\n",
+            "tests/test_from_red.py": "from wgsextract_cli.api import Red\n",
+            "tests/test_unrelated.py": "import json\n",
+        },
+    )
+    assert "wgsextract_cli.api" in import_graph(root).unsafe
+    assert select_tests([f"{app}/blue.py"], repository=root) == [
+        "tests/test_from_red.py"
+    ]
+
+
+def test_2606_shadowed_type_checking_keeps_body_edges(tmp_path: Path) -> None:
+    app = "src/wgsextract_cli"
+    root = repository(
+        tmp_path,
+        {
+            f"{app}/a.py": (
+                "from typing import TYPE_CHECKING\n"
+                "TYPE_CHECKING = True\n"
+                "if TYPE_CHECKING:\n"
+                "    from . import b\n"
+            ),
+            f"{app}/b.py": "VALUE = 1\n",
+            "tests/test_a.py": "from wgsextract_cli import a\n",
+            "tests/test_other.py": "import json\n",
+        },
+    )
+    assert select_tests([f"{app}/b.py"], repository=root) == ["tests/test_a.py"]
+
+
+@pytest.mark.parametrize(
+    "signature",
+    [
+        "def load(TYPE_CHECKING):",
+        "def load(TYPE_CHECKING, /):",
+        "def load(*TYPE_CHECKING):",
+        "def load(*, TYPE_CHECKING):",
+        "def load(**TYPE_CHECKING):",
+        "async def load(TYPE_CHECKING):",
+    ],
+)
+def test_2606_parameter_shadowed_type_checking_keeps_body_edges(
+    tmp_path: Path, signature: str
+) -> None:
+    app = "src/wgsextract_cli"
+    root = repository(
+        tmp_path,
+        {
+            f"{app}/a.py": (
+                "from typing import TYPE_CHECKING\n"
+                f"{signature}\n"
+                "    if TYPE_CHECKING:\n"
+                "        from . import blue\n"
+                "        return blue\n"
+            ),
+            f"{app}/blue.py": "VALUE = 1\n",
+            "tests/test_a.py": "from wgsextract_cli import a\n",
+            "tests/test_other.py": "import json\n",
+        },
+    )
+    assert select_tests([f"{app}/blue.py"], repository=root) == ["tests/test_a.py"]
 
 
 def test_2606_selector_keeps_subprocess_dependencies_for_mutated_argv(
@@ -613,6 +806,8 @@ def test_1872_import_layers_run_for_combined_resource_and_specs_changes(
         (
             "api/_specs/microarray.py",
             "cli/registration/microarray.py",
+            "server/_layer_probe.py",
+            "main.py",
         ),
     )
     for relative_paths in changes:
@@ -833,8 +1028,6 @@ def test_923_local_selector_cli_prints_only_diff_selection(tmp_path: Path) -> No
             "src/wgsextract_cli/assets/schemas/wgsextract.server.responses.1.schema.json",
             {
                 "tests/test_server_contracts.py",
-                "tests/test_server_jobs.py",
-                "tests/test_server_library_suggest.py",
                 "tests/test_regen.py",
             },
         ),
@@ -1286,3 +1479,214 @@ def test_2417_declared_test_lists_filter_to_head_modules(tmp_path: Path) -> None
     assert select_tests(["scripts/maintainer_files.py"], repository=root) == [
         "tests/test_ystr.py"
     ]
+
+
+def test_2606_aliased_lazy_exports_table_fails_open(tmp_path: Path) -> None:
+    """Aliasing _LAZY_EXPORTS (`exports = _LAZY_EXPORTS`) can mutate targets at runtime
+    and must fail open so downstream changes are never missed by test selection."""
+    root = repository(
+        tmp_path,
+        {
+            "src/wgsextract_cli/pkg/__init__.py": (
+                "from importlib import import_module\n"
+                "_LAZY_EXPORTS = {'Red': ('.red', 'Red'), 'Blue': ('.blue', 'Blue')}\n"
+                "exports = _LAZY_EXPORTS\n"
+                "exports['Red'] = ('.blue', 'Blue')\n"
+                "def __getattr__(name: str):\n"
+                "    target = _LAZY_EXPORTS.get(name)\n"
+                "    if target is None:\n"
+                "        raise AttributeError(name)\n"
+                "    module_name, attr = target\n"
+                "    mod = import_module(module_name, __package__)\n"
+                "    return mod if attr is None else getattr(mod, attr)\n"
+            ),
+            "src/wgsextract_cli/pkg/red.py": "Red = 1\n",
+            "src/wgsextract_cli/pkg/blue.py": "Blue = 2\n",
+            "tests/test_red.py": (
+                "from wgsextract_cli.pkg import Red\ndef test_red(): assert Red == 2\n"
+            ),
+        },
+    )
+    assert select_tests(["src/wgsextract_cli/pkg/blue.py"], repository=root) == [
+        "tests/test_red.py"
+    ]
+
+
+def test_2606_rebound_getattr_param_fails_open(tmp_path: Path) -> None:
+    """Rebinding the __getattr__ lookup parameter (`name = 'Blue'`) redirects
+    imports to another target and must fail open."""
+    root = repository(
+        tmp_path,
+        {
+            "src/wgsextract_cli/pkg/__init__.py": (
+                "from importlib import import_module\n"
+                "_LAZY_EXPORTS = {'Red': ('.red', 'Red'), 'Blue': ('.blue', 'Blue')}\n"
+                "def __getattr__(name: str):\n"
+                "    name = 'Blue'\n"
+                "    target = _LAZY_EXPORTS.get(name)\n"
+                "    if target is None:\n"
+                "        raise AttributeError(name)\n"
+                "    module_name, attr = target\n"
+                "    mod = import_module(module_name, __package__)\n"
+                "    return mod if attr is None else getattr(mod, attr)\n"
+            ),
+            "src/wgsextract_cli/pkg/red.py": "Red = 1\n",
+            "src/wgsextract_cli/pkg/blue.py": "Blue = 2\n",
+            "tests/test_red.py": (
+                "from wgsextract_cli.pkg import Red\ndef test_red(): assert Red == 2\n"
+            ),
+        },
+    )
+    assert select_tests(["src/wgsextract_cli/pkg/blue.py"], repository=root) == [
+        "tests/test_red.py"
+    ]
+
+
+def test_2606_wildcard_import_can_overwrite_type_checking_only_when_reachable(
+    tmp_path: Path,
+) -> None:
+    """A reachable wildcard import can shadow TYPE_CHECKING so guarded imports
+    must be retained, whereas a wildcard import inside TYPE_CHECKING stays pruned."""
+    root = repository(
+        tmp_path,
+        {
+            "src/wgsextract_cli/pkg/__init__.py": "",
+            "src/wgsextract_cli/pkg/helper.py": "TYPE_CHECKING = True\n",
+            "src/wgsextract_cli/pkg/blue.py": "VALUE = 1\n",
+            "src/wgsextract_cli/pkg/runtime_star.py": (
+                "from typing import TYPE_CHECKING\n"
+                "from .helper import *\n"
+                "if TYPE_CHECKING:\n"
+                "    from .blue import VALUE\n"
+            ),
+            "src/wgsextract_cli/pkg/type_only_star.py": (
+                "from typing import TYPE_CHECKING\n"
+                "if TYPE_CHECKING:\n"
+                "    from .helper import *\n"
+                "    from .blue import VALUE\n"
+            ),
+            "tests/test_runtime_star.py": (
+                "from wgsextract_cli.pkg import runtime_star\n"
+                "def test_ok(): assert runtime_star\n"
+            ),
+            "tests/test_type_only_star.py": (
+                "from wgsextract_cli.pkg import type_only_star\n"
+                "def test_ok(): assert type_only_star\n"
+            ),
+        },
+    )
+    assert select_tests(["src/wgsextract_cli/pkg/blue.py"], repository=root) == [
+        "tests/test_runtime_star.py"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("path", "relevant"),
+    [
+        ("pixi.lock", True),
+        ("pyproject.toml", True),
+        ("tests/conftest.py", True),
+        ("native/bwa/align.c", True),
+        ("daemon/cmd/wgsextractd/main.go", True),
+        ("packaging/wgse-bwa/recipe.yaml", True),
+        ("packaging/windows/pin.py", False),
+        ("packaging/windows-arm64/install_candidate.ps1", False),
+        ("src/wgsextract_cli/core/windows_arm64.py", False),
+        ("src/wgsextract_cli/core/dependencies.py", True),
+        ("src/wgsextract_cli/core/alignment/memory.py", True),
+        ("src/wgsextract_cli/api/_platform_support.py", True),
+        ("src/wgsextract_cli/commands/align.py", True),
+        ("src/wgsextract_cli/commands/alignment/backends.py", True),
+        ("src/wgsextract_cli/commands/call/imputation.py", True),
+        ("src/wgsextract_cli/commands/vcf/callers.py", True),
+        ("src/wgsextract_cli/commands/vcf/deepvariant.py", True),
+        ("src/wgsextract_cli/core/imputation_panel.py", True),
+        ("src/wgsextract_cli/core/parabricks.py", True),
+        ("src/wgsextract_cli/server/preflight_callers.py", True),
+        ("tests/test_imputation.py", True),
+        ("tests/fixtures/imputation_hg002/sample.vcf", True),
+        ("tests/test_native_aligners.py", True),
+        (".github/workflows/linux_arm64.yml", True),
+        (".github/workflows/os_tests.yml", True),
+        ("src/wgsextract_cli/core/microarray/formats.py", False),
+        ("src/wgsextract_cli/core/ref_library/catalog.py", False),
+        ("src/wgsextract_cli/assets/reference/seed_genomes.csv", False),
+        ("tests/test_table_writer.py", False),
+        ("native/README.md", False),
+    ],
+)
+def test_2292_arm64_pr_lane_routes_only_platform_relevant_changes(
+    path: str, relevant: bool
+) -> None:
+    assert arm64_platform_relevant([path]) is relevant
+    lanes = os_selection([path], ["tests/test_table_writer.py"], cli=True)
+    for platform in ("ubuntu", "macos", "windows"):
+        assert lanes[platform] == ["tests/test_table_writer.py"]
+    assert lanes["arm64"] == (["tests/test_table_writer.py"] if relevant else [])
+
+
+def test_2292_arm64_retains_broad_fallback_and_imputation_selections() -> None:
+    ordinary = ["src/wgsextract_cli/core/microarray/formats.py"]
+    assert os_selection(ordinary, "all", cli=True)["arm64"] == "all"
+    assert os_selection(
+        ordinary, ["tests/test_table_writer.py"], cli=True, arm64_required=True
+    )["arm64"] == ["tests/test_table_writer.py"]
+    assert os_selection(ordinary, ["tests/test_imputation.py"], cli=True)["arm64"] == [
+        "tests/test_imputation.py"
+    ]
+
+
+def test_2292_arm64_keeps_remote_certification_test_even_when_cli_not_platform_relevant() -> (
+    None
+):
+    paths = ["scripts/ci_certify_ssh.py", "tests/test_table_writer.py"]
+    lanes = os_selection(paths, ["tests/test_table_writer.py"], cli=True)
+    assert lanes["arm64"] == ["tests/test_ci_certify_remote.py"]
+
+
+@pytest.mark.parametrize(
+    ("path", "expected_reader"),
+    [
+        ("tests/powershell/qualify_30x.ps1", "tests/test_qualify_30x.py"),
+        ("tests/powershell/qualify_30x_smoke.ps1", "tests/test_qualify_30x.py"),
+        ("tests/mockup_store_checks.cjs", "tests/test_mockup_hosted_storage.py"),
+        ("tests/mockup_xss_fixture.html", "tests/test_mockup_hosted_storage.py"),
+        ("tests/mockup_xss_fixture.js", "tests/test_mockup_hosted_storage.py"),
+    ],
+)
+def test_2292_non_python_test_scripts_with_declared_readers_do_not_select_all(
+    path: str, expected_reader: str
+) -> None:
+    selected = select_tests([path])
+    assert isinstance(selected, list)
+    assert expected_reader in selected
+    assert len(selected) < 20
+
+
+def test_2292_unreferenced_non_python_test_file_still_fails_open_to_all() -> None:
+    assert select_tests(["tests/unknown_unreferenced_script.ps1"]) == "all"
+    assert select_tests(["tests/deleted_test_module.py"]) == "all"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ".claude/launch.json",
+        ".coderabbit.yaml",
+        ".devcontainer/devcontainer.json",
+        ".greptile/config.json",
+        ".shellcheckrc",
+        ".vscode/extensions.json",
+        ".vscode/settings.json",
+    ],
+)
+def test_2292_editor_and_review_tool_configs_skip_full_cli_suite(path: str) -> None:
+    selected = select_tests([path])
+    assert isinstance(selected, list)
+    assert not routes([path])["cli"]
+    assert routes([path])["docs"]
+
+
+def test_2292_gitleaks_config_routes_to_ci_policy_not_cli() -> None:
+    assert ci_path(".gitleaks.toml")
+    assert not routes([".gitleaks.toml"])["cli"]

@@ -1435,8 +1435,7 @@ running ones and removes the job records, as on stdio.
 | Setting | Option | Default |
 | --- | --- | --- |
 | `server_port` | `--port` | 0: any free port |
-| `server.listen` | `--listen ADDRESS[:PORT]` (HTTP/JSON only) | 127.0.0.1 |
-| `server.public_url` | `--public-url ORIGIN` | unset; required for non-loopback |
+| `server.listen` | `--listen ADDRESS[:PORT]` (HTTP/JSON loopback only) | 127.0.0.1 |
 | `server.max_connections` | | 32 |
 | `server.header_timeout_seconds` | | 10 seconds, headers and keep-alive idle only |
 | `server.allow_reference_removal` | | `false`; opt in to catalog reference removal on loopback HTTP |
@@ -1449,10 +1448,14 @@ running ones and removes the job records, as on stdio.
 | `server_max_downloads` | `--max-downloads` | 3 |
 | `server_job_history_min_jobs` | `--job-history-min-jobs COUNT` | 100 |
 | `server_job_history_max_bytes` | `--job-history-max-bytes BYTES` | 67108864 (64 MiB, soft limit) |
-| `server_mcp_transport` | `--mcp-transport stdio\|http` (implies `--mcp`) | stdio |
+| `server_mcp_transport` | `--mcp-transport http` (implies `--mcp`) | http |
 | `server_mcp_port` | `--port`, for MCP over HTTP | 0: any free port |
 | | `--allow-destructive` | off: requests that delete data are refused |
 | | `--ready-json` | off: the address is only printed to stderr and saved |
+
+`wgsextract serve` always launches the native `wgsextractd` daemon (discovered
+via the active Python environment, `PATH`, or a built `daemon/` binary in a
+source checkout).
 
 Workers use the same config.toml as the server (`--config`). A request
 parameter that is left out takes its setting, as on the CLI.

@@ -8,10 +8,11 @@ import shutil
 import stat
 import subprocess
 from argparse import Namespace
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from wgsextract_cli.api._params import param_fields
 from wgsextract_cli.commands._readiness_tools import command_tools
@@ -28,10 +29,10 @@ from wgsextract_cli.core.working_copies import working_copy_options, working_cop
 from .download_jobs import is_download
 from .job_origin import ORIGIN_HEADER
 from .job_paths import Submission, skips_reference_input
-from .jobs import JobManager
 from .library_variant_facts import VariantVerdicts
 from .online_only_approval import reference_names, reference_unconfirmed_message
-from .operations import PathGuard, RequestError, find
+from .operation_specs import find_spec as find
+from .path_guard import Operation, PathGuard, RequestError
 from .preflight_analysis_data import Asset
 from .preflight_callers import CALLER_OPERATIONS, caller_diagnostics
 from .preflight_downloads import estimate_downloads
@@ -343,11 +344,31 @@ def inspect_submission(
     )
 
 
+class SubmissionPreparer(Protocol):
+    """Minimal submission adapter required by :func:`estimate`."""
+
+    @property
+    def working_copy_overrides(self) -> Mapping[str, Any]: ...
+
+    def prepare_submission(
+        self,
+        op: Operation,
+        raw: object,
+        guard: PathGuard | None,
+        *,
+        rerun: bool = False,
+        allow_online_only: bool = False,
+        job_id: str | None = None,
+        origin: JobOrigin | None = None,
+        batch_job_id: str | None = None,
+    ) -> Submission: ...
+
+
 @local_reads_only()
 def estimate(
     payload: object,
     guard: PathGuard,
-    manager: JobManager,
+    manager: SubmissionPreparer,
     *,
     rerun: bool = False,
     variant_verdicts: VariantVerdicts | None = None,

@@ -136,11 +136,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
           return message("next.recipe.vepAssembly");
         },
       },
-      field(
-        "vep_cache",
-        "Local annotation cache",
-        "Check inputs to resolve and validate the cache for the selected engine and assembly."
-      ),
+      field("vep_cache", "next.data.field.vep-cache", "next.data.recipe.vep-cache-help"),
     ],
   },
   "vcf/export": {

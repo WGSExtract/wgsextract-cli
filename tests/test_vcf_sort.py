@@ -521,7 +521,7 @@ def test_vcf_sort_estimate_reports_mocked_memory_caps_and_scratch_volume(
     out_free = int(50.0 * GIB)
     scratch_free = int(12.0 * GIB)
 
-    with _serve(tmp_path, [folder, scratch]) as client:
+    with _serve(tmp_path, [folder, scratch], in_process=True) as client:
         for compressed in (gz_source, bgzf_source):
             status, est = client.request(
                 "POST",

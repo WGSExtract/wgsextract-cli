@@ -9,11 +9,11 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.fake_tool_launchers import require_bare_name_fakes
 from tests.fakes.in_process_callers import install_in_process_caller_fakes
 from tests.htslib_helpers import (
     needs_htslib,
-    run_wgsextract,
     sam_to_bam,
     t2t_stand_in,
     vcf_calls,

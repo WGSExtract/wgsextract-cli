@@ -1,5 +1,6 @@
 """Local compatibility and dependency checks for the caller matrix."""
 
+import os
 import sys
 from argparse import Namespace
 from pathlib import Path
@@ -31,7 +32,7 @@ from .reference_probe import local_reference
 from .transport import Diagnostic
 
 if TYPE_CHECKING:
-    from .operations import PathGuard
+    from .path_guard import PathGuard
 
 CALLER_OPERATIONS = frozenset(
     {
@@ -58,9 +59,10 @@ def _tool_diagnostics(tools: list[str], options: Namespace) -> list[Diagnostic]:
         reason = tool_unsupported_reason(tool)
         if reason:
             issues.append(_issue("caller_unsupported_platform", "platform", reason))
-        elif executable_override(tool, options) or dependencies.get_tool_path(
-            tool, fresh=True
-        ):
+        elif (
+            (override := executable_override(tool, options))
+            and Path(os.path.expanduser(override)).is_file()
+        ) or dependencies.get_tool_path(tool, fresh=True):
             continue
         elif tool in unsupported:
             issues.append(
@@ -123,7 +125,7 @@ def caller_diagnostics(
         if isinstance(params, VcfGatkParams) and params.gpu:
             from wgsextract_cli.core.parabricks import verify_parabricks
 
-            tools = [tool for tool in tools if tool != "gatk"]
+            tools = [tool for tool in tools if tool not in {"gatk", "rgatk"}]
             try:
                 verify_parabricks()
             except MissingDependencyError as error:

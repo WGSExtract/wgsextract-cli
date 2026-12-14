@@ -81,6 +81,7 @@ from .combined import (
     record_aadr,
     record_kit,
     record_microarray_run,
+    zip_kit,
 )
 from .vcf import _expand_gvcf_targets, _prepare_microarray_vcf
 
@@ -571,7 +572,7 @@ def run_chm13(
                 identity=identity,
                 rejected_ids=rejected_ids,
             )
-            record_kit(kit, real_format, tallies[real_format])
+            record_kit(zip_kit(kit), real_format, tallies[real_format])
             continue
         build = info.get("build") if info else None
         # Found in the library or fetched (with consent); else matched by ID.
@@ -589,7 +590,7 @@ def run_chm13(
                 **indel_calls.get(real_format, {}),
             },
         )
-        record_kit(kit, real_format, tallies[real_format])
+        record_kit(zip_kit(kit), real_format, tallies[real_format])
     report = Path(outdir, f"{base}_CHM13_report.json")
     report.write_text(
         json.dumps(

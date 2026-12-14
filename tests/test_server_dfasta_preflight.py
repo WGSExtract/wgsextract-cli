@@ -6,18 +6,14 @@ import contextlib
 import gzip
 import json
 import os
-from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
 from tests.consent_disclosure import record_consent_access
 from tests.consent_worker import read_worker_access
+from tests.consent_worker import recorded_worker as recorded_worker_command
 from tests.htslib_helpers import needs_tools, write_fasta
-from tests.server_fast_runtime import (
-    install_fast_server_workers,
-    recorded_worker_command,
-)
 from tests.server_helpers import _serve
 from tests.test_lineage_haplogroups import _haplogrep as fake_haplogrep
 from tests.test_online_only_files import (
@@ -39,12 +35,6 @@ from wgsextract_cli.core.ref_library.mitochondrial import RCRS_MD5, pinned_seque
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.server.job_paths import online_only_input_paths
 from wgsextract_cli.server.operations import PathGuard, find, params_from_json
-
-
-@pytest.fixture(autouse=True)
-def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    install_fast_server_workers(monkeypatch)
-    yield
 
 
 def _write_plain_dfna(
@@ -408,7 +398,7 @@ def test_relate_discloses_reference_for_each_dfasta_input(
     )
     route = "/ops/ancestry/relate"
     params = {"inputs": list(map(str, inputs)), "ref": str(library)}
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         with record_consent_access() as access:
             status, refused = client.request("POST", route, params)
         access.assert_disclosed(urls=[f"{client.url}{route}"])
@@ -503,7 +493,7 @@ def test_microarray_discloses_reference_candidates_without_reading_cloud_header(
     )
     route = "/ops/microarray"
     params = {"input": str(source), "ref": str(library), "formats": "combined_v5"}
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         with record_consent_access() as access:
             status, refused = client.request("POST", route, params)
         access.assert_disclosed(urls=[f"{client.url}{route}"])
@@ -590,7 +580,7 @@ def test_dfasta_online_only_header_is_not_opened_on_approval_retry(
     )
     route = "/ops/raw/info?allow_online_only=1&online_only_digest=stale"
     params = {"input": str(source), "ref": str(tmp_path), "verify_md5": True}
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         with record_consent_access() as access:
             status, refused = client.request("POST", route, params)
         access.assert_disclosed(urls=[f"{client.url}{route}"])

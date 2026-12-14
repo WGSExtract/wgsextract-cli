@@ -10,7 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import needs_htslib, run_wgsextract, sam_to_bam
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import needs_htslib, sam_to_bam
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.ydna.ystr.analysis import (
     HOMOZYGOUS_READS,

@@ -50,6 +50,7 @@ from wgsextract_cli.core.pinned_folder import (
     require_held,
 )
 from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.policy import load_default_policy
 
 from . import segmented
 from .bgzf_repair import repair_bgzf
@@ -74,10 +75,11 @@ ProgressCallback = Callable[[int, int, float], None]
 ChecksumVerifier = Callable[[Path], None]
 _CommitStaged = Callable[[str, segmented.Revision], bool]
 
+_STORAGE_LIMITS = load_default_policy().limits.storage
 # Socket timeout (seconds) for stalled connections; not a cap on total download time.
-DOWNLOAD_TIMEOUT_SECONDS = 60
+DOWNLOAD_TIMEOUT_SECONDS = _STORAGE_LIMITS.download_timeout_seconds
 # Attempts at one URL: an interrupted transfer resumes where it stopped.
-DOWNLOAD_ATTEMPTS = 5
+DOWNLOAD_ATTEMPTS = _STORAGE_LIMITS.download_attempts
 # Failures that leave a usable .partial behind.
 _RESUMABLE = (DownloadIncomplete, IncompleteRead, TimeoutError, ConnectionError)
 _MAX_RELEASE_METADATA = 4 * 1024 * 1024

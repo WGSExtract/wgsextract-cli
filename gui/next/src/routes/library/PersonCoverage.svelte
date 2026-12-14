@@ -2,26 +2,39 @@
   import ChromosomeDepth from "../../coverage/ChromosomeDepth.svelte";
   import CoverageFacts from "../../coverage/CoverageFacts.svelte";
   import { coverageState, measuredChromosomes } from "../../coverage/model.ts";
+  import { desktopLocation } from "../../desktop-location.ts";
   import { jobHref, bytes } from "../../jobs/format.ts";
   import type { GenomeFile, Person } from "../../library.ts";
   import { message } from "../../locale.ts";
   import { text } from "../../strings.ts";
   import { buildReference, toolFileHref } from "./model.ts";
+  import { canCalculateCoverage } from "./person-calc.ts";
+  import type { PersonCalcRunner } from "./person-calc.svelte.ts";
+  import PersonCalcStatus from "./PersonCalcStatus.svelte";
 
   let {
     files,
     file,
     person,
     select,
+    installed = false,
+    calc,
     heading = $bindable(),
   }: {
     files: GenomeFile[];
     file: GenomeFile;
     person: Person;
     select: (id: string) => void;
+    installed?: boolean;
+    calc?: PersonCalcRunner;
     heading?: HTMLHeadingElement;
   } = $props();
+  const { remote } = desktopLocation();
   const coverage = $derived(file.coverage);
+  const optionsHref = $derived(toolFileHref("coverage", person, [file]));
+  const canLaunch = $derived(Boolean(calc && canCalculateCoverage(file, installed, remote())));
+  const scopeKey = $derived(`${person.id}:${file.id}`);
+  const calcState = $derived(calc ? calc.stateFor("info/calculate-coverage", scopeKey, file.path) : undefined);
   const status = $derived(
     coverage
       ? message(coverage.sampled ? "next.coverage.sampled" : "next.coverage.measured")
@@ -54,20 +67,46 @@
     {/if}
     <div class="coverage-actions">
       <span>{status}</span>
-      <a
-        class="ui-button"
-        data-size="small"
-        data-kind={coverage ? undefined : "primary"}
-        href={toolFileHref("coverage", person, [file])}
-      >
-        {message("next.coverage.detailAction")}
-      </a>
+      {#if canLaunch && file.path}
+        <button
+          type="button"
+          class="ui-button"
+          data-size="small"
+          data-kind={coverage ? undefined : "primary"}
+          disabled={calcState?.busy}
+          onclick={() => file.path && void calc?.launch("info/calculate-coverage", scopeKey, file.path)}
+        >
+          {calcState?.starting
+            ? message("next.ui.guided.guidedRun.starting")
+            : coverage
+              ? message("next.personCalc.recalculate")
+              : message("next.data.run.info-calculate-coverage.action")}
+        </button>
+        <a class="ui-button" data-size="small" href={optionsHref}>
+          {message("next.personCalc.options")}
+        </a>
+      {:else}
+        <a class="ui-button" data-size="small" data-kind={coverage ? undefined : "primary"} href={optionsHref}>
+          {message("next.coverage.detailAction")}
+        </a>
+      {/if}
       {#if coverage}
         <a class="ui-button" data-kind="primary" data-size="small" href={jobHref(coverage.job_id)}>
           {message("next.coverage.openResult")}
         </a>
       {/if}
     </div>
+    {#if calcState && (calcState.starting || calcState.jobId || calcState.error)}
+      <PersonCalcStatus
+        op="info/calculate-coverage"
+        starting={calcState.starting}
+        job={calcState.job}
+        jobId={calcState.jobId}
+        progress={calcState.progress}
+        error={calcState.error}
+        {optionsHref}
+      />
+    {/if}
     <CoverageFacts
       summary={coverage}
       depth={file.depth}

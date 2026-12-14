@@ -21,7 +21,6 @@ import psutil as psutil
 from wgsextract_cli.api._specs.reads import ALIGNERS as ALIGNERS
 from wgsextract_cli.api._specs.reads import PLATFORMS as PLATFORMS
 from wgsextract_cli.api._specs.reads import ReadsAlignParams as ReadsAlignParams
-from wgsextract_cli.cli.registration.reads import register as register
 from wgsextract_cli.core import bwa_mem2 as bwa_mem2
 from wgsextract_cli.core import dense_suffix_array as dense_suffix_array
 from wgsextract_cli.core import ultima as ultima

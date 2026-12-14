@@ -49,6 +49,12 @@ from wgsextract_cli.core.variant_files import (
     calculate_bam_md5,
     ensure_vcf_indexed,
 )
+from wgsextract_cli.core.vcf_input import (
+    detect_vcf_type as detect_vcf_type,
+)
+from wgsextract_cli.core.vcf_input import (
+    vcf_workflow_annotations as vcf_workflow_annotations,
+)
 from wgsextract_cli.core.workspace_activity import forward_workspace_admission
 
 from ._analyze_sample import filter_structural_discoveries, selected_annotation_input
@@ -221,28 +227,6 @@ def subcommand_action(command: list[str], job: AnalyzeJob) -> Callable[[StepRun]
 def _step_params(job: AnalyzeJob, command: Sequence[str]) -> dict[str, Any]:
     """What shapes a subcommand step's output: its command line and --ref."""
     return {"command": list(command), "ref": job.ref}
-
-
-_SV_NAME_TOKENS = {"sv", "svs", "pbsv", "sniffles"}
-
-
-def detect_vcf_type(vcf_path: str) -> str:
-    """Guess SNV/InDel, CNV, or SV from file-name tokens (e.g. sample_sv.vcf.gz)."""
-    tokens = set(re.split(r"[^a-z0-9]+", Path(vcf_path).name.lower()))
-    if "cnv" in tokens:
-        return "cnv"
-    if tokens & _SV_NAME_TOKENS:
-        return "sv"
-    return "snp-indel"
-
-
-def vcf_workflow_annotations(vcf_type: str) -> tuple[str, ...]:
-    if vcf_type == "snp-indel":
-        return (
-            "clinvar", "revel", "phylop", "cadd", "gerp", "gnomad",
-            "spliceai", "alphamissense", "pharmgkb", "vep",
-        )  # fmt: skip
-    return "clinvar", "gnomad"  # CNVs and SVs
 
 
 def _vcf_output_tag(vcf_path: str, v_type: str) -> str:

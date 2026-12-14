@@ -235,7 +235,7 @@ def test_haplotype_in_a_pharmcat_gene_is_allowed_with_a_pointer_to_pharmcat():
 
 
 def test_the_cli_fails_an_invalid_panel_with_its_problems(tmp_path):
-    from tests.htslib_helpers import run_wgsextract
+    from tests.cli_helpers import run_wgsextract
 
     document = copy.deepcopy(_panel())
     document["defaults"]["max_af"] = 2

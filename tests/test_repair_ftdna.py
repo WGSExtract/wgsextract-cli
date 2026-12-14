@@ -11,12 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import (
-    bgzip_index,
-    needs_htslib,
-    run_wgsextract,
-    write_fasta,
-)
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import bgzip_index, needs_htslib, write_fasta
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError

@@ -2,6 +2,8 @@ package confined
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -33,6 +35,8 @@ type FileMeta struct {
 	Size         int64
 	MtimeNs      int64
 	CtimeNs      int64
+	BirthTimeNs  int64
+	Mode         os.FileMode
 	IsRegular    bool
 	IsDir        bool
 	IsSymlink    bool
@@ -90,6 +94,23 @@ func StatChildNoFollow(parent *os.File, name string) (FileMeta, error) {
 		return FileMeta{}, err
 	}
 	return statChildNoFollow(parent, name)
+}
+
+// SupportsDirFDLinks reports whether this OS supports no-follow dir_fd link resolution.
+func SupportsDirFDLinks() bool {
+	return supportsDirFDLinks()
+}
+
+// ReadlinkChild reads the symbolic link target of a single immediate child relative to
+// an already-open directory handle without following links or reopening by path.
+func ReadlinkChild(parent *os.File, name string) (string, error) {
+	if parent == nil {
+		return "", ErrOutsideRoot
+	}
+	if err := validateSingleName(name); err != nil {
+		return "", err
+	}
+	return readlinkChild(parent, name)
 }
 
 // FileHandleMeta returns kernel identity and metadata from an already-open *os.File handle.
@@ -313,4 +334,127 @@ func ReadRegularInRootNoFollow(
 		return nil, err
 	}
 	return data, nil
+}
+
+func randomTempChildName() (string, error) {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return ".wgse-tmp-" + hex.EncodeToString(b[:]), nil
+}
+
+// CreateChildFileExclusiveNoFollow atomically creates a new private regular file inside parent
+// with O_CREAT|O_EXCL|O_NOFOLLOW semantics, failing with os.ErrExist if any entry (including a
+// symlink) already exists at name. The initial creation permissions are set directly at open time.
+func CreateChildFileExclusiveNoFollow(parent *os.File, name string, perm os.FileMode) (*os.File, error) {
+	if parent == nil {
+		return nil, ErrOutsideRoot
+	}
+	if err := validateSingleName(name); err != nil {
+		return nil, err
+	}
+	if perm == 0 {
+		perm = 0o600
+	}
+	return createChildFileExclusiveNoFollow(parent, name, perm)
+}
+
+// WriteFileAtomicInDir writes data to a unique temporary file inside parent with mode perm
+// (defaulting to 0600), fsyncs the temp file, verifies target name is absent or a local
+// regular non-symlink file, and atomically renames it into place inside parent.
+func WriteFileAtomicInDir(parent *os.File, name string, data []byte, perm os.FileMode) error {
+	if parent == nil {
+		return ErrOutsideRoot
+	}
+	if err := validateSingleName(name); err != nil {
+		return err
+	}
+	if perm == 0 {
+		perm = 0o600
+	}
+	if meta, err := StatChildNoFollow(parent, name); err == nil {
+		if meta.IsSymlink {
+			return ErrSymlink
+		}
+		if !meta.IsRegular {
+			return ErrNotRegular
+		}
+		if meta.IsOnlineOnly {
+			return ErrOnlineOnly
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	mode := perm & 0o777
+	return writeFileAtomicInDir(parent, name, data, mode, &mode)
+}
+
+// WriteFileAtomicInDirPreserveMode atomically writes data to name inside parent while
+// preserving the existing regular file's POSIX permission bits (including on the temporary
+// file) or, when creating a new file, opening with 0666 without chmod so the process umask
+// governs both the temporary and final file permissions.
+func WriteFileAtomicInDirPreserveMode(parent *os.File, name string, data []byte) error {
+	if parent == nil {
+		return ErrOutsideRoot
+	}
+	if err := validateSingleName(name); err != nil {
+		return err
+	}
+	createPerm := os.FileMode(0o666)
+	var chmodPerm *os.FileMode
+	if meta, err := StatChildNoFollow(parent, name); err == nil {
+		if meta.IsSymlink {
+			return ErrSymlink
+		}
+		if !meta.IsRegular {
+			return ErrNotRegular
+		}
+		if meta.IsOnlineOnly {
+			return ErrOnlineOnly
+		}
+		existing := meta.Mode & 0o777
+		createPerm = existing
+		chmodPerm = &existing
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return writeFileAtomicInDir(parent, name, data, createPerm, chmodPerm)
+}
+
+// UnlinkChildNoFollow directly unlinks a single immediate non-directory child inside parent
+// without following symlinks.
+func UnlinkChildNoFollow(parent *os.File, name string) error {
+	if parent == nil {
+		return ErrOutsideRoot
+	}
+	if err := validateSingleName(name); err != nil {
+		return err
+	}
+	return unlinkChildNoFollow(parent, name)
+}
+
+// MkdirChildNoFollow creates a single immediate subdirectory inside parent without following symlinks.
+func MkdirChildNoFollow(parent *os.File, name string, perm os.FileMode) error {
+	if parent == nil {
+		return ErrOutsideRoot
+	}
+	if err := validateSingleName(name); err != nil {
+		return err
+	}
+	if perm == 0 {
+		perm = 0o700
+	}
+	return mkdirChildNoFollow(parent, name, perm)
+}
+
+// RemoveDirChildNoFollow removes an empty immediate subdirectory inside parent without following symlinks.
+func RemoveDirChildNoFollow(parent *os.File, name string) error {
+	if parent == nil {
+		return ErrOutsideRoot
+	}
+	if err := validateSingleName(name); err != nil {
+		return err
+	}
+	return removeDirChildNoFollow(parent, name)
 }

@@ -1,3 +1,4 @@
+import { destructivePolicy } from "../../../app/shared/policy.ts";
 import type { Job } from "./api.ts";
 
 export function needsPublicData(job: Job) {
@@ -55,5 +56,6 @@ const nonRerunnableOps = new Set([
 ]);
 
 export function canRerun(job: Pick<Job, "op" | "destructive">) {
+  if (!destructivePolicy().forbid_destructive_one_click_rerun) return true;
   return job.destructive !== true && !nonRerunnableOps.has(job.op);
 }

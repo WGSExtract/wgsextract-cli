@@ -1066,3 +1066,157 @@ test(
     await assertMainFits(page);
   }
 );
+
+test(
+  "#2683: Reference pages keep zero vertical shift during Refresh, avoid mid-token column wraps, and show accurate bootstrap & missing genome sizes",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1600, height: 920 } });
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+    });
+
+    const refRequests = [];
+    let holdRefresh = null;
+    const payload = {
+      status: {
+        referenceLibrary: { path: "/fixtures/ref", exists: true },
+        referenceGenomeLibrary: { path: "/fixtures/genomes", available: true },
+        genomes: [{ name: "hs38DH.fa.gz", sizeBytes: 3_200_000_000, faiIndex: true, gziIndex: true }],
+        annotations: {
+          gnomad: {
+            hg38: { installed: true, file: "/fixtures/ref/downloads/gnomad_hg38.vcf.bgz" },
+            hg19: { installed: false },
+          },
+          clinvar: {
+            hg38: { installed: true, file: "/fixtures/ref/downloads/clinvar_hg38.vcf.gz" },
+            hg19: { installed: true, file: "/fixtures/ref/downloads/clinvar_hg19.vcf.gz" },
+          },
+        },
+        gnomadReleases: {
+          "2.1.1": {
+            hg38: { installed: true, file: "/fixtures/ref/downloads/gnomad_hg38.vcf.bgz" },
+            hg19: { installed: false },
+          },
+          4.1: { hg38: { installed: false } },
+        },
+        bootstrap: {
+          installed: true,
+          availableVersion: "2",
+          updateAvailable: false,
+        },
+        vepCache: { versions: [] },
+      },
+      listing: {
+        genomes: [
+          { code: "hs38DH", file: "hs38DH.fa.gz", build: "hg38", status: "installed", size_bytes: 3_200_000_000 },
+          {
+            code: "hg38",
+            file: "hg38.fa.gz",
+            build: "hg38",
+            status: "missing",
+            size_bytes: 42_180,
+            remote_bytes: 983_000_000,
+          },
+          {
+            code: "hg19",
+            file: "hg19.fa.gz",
+            build: "hg19",
+            status: "missing",
+            size_bytes: 42_180,
+            remote_bytes: null,
+          },
+        ],
+      },
+      removalAllowed: true,
+      resourceRemovalAllowed: true,
+      downloadsAvailable: true,
+    };
+
+    await page.route("**/api/next/jobs?*", (route) =>
+      route.fulfill({
+        json: {
+          jobs: [{ id: "old-ref-job", op: "ref/clinvar", status: "succeeded", created: "2026-01-01T00:00:00Z" }],
+        },
+      })
+    );
+    await page.route("**/api/next/references", async (route) => {
+      refRequests.push(route.request().postDataJSON());
+      if (holdRefresh) await holdRefresh.promise;
+      return route.fulfill({ json: payload });
+    });
+
+    await page.goto(`${url}/next/references/data`);
+    const dataTable = page.getByRole("table", { name: "Reference data" });
+    await dataTable.waitFor();
+
+    // 1. Wide desktop container expands beyond the 1080px standard cap at 1600px viewport.
+    const pageWidth = await page.locator(".page").evaluate((el) => el.getBoundingClientRect().width);
+    assert.ok(pageWidth > 1150, `Expected widened inventory container > 1150px at 1600px viewport, got ${pageWidth}`);
+
+    // 2. Starter reference files reports Installed when status.bootstrap.installed === true (even without installedVersion).
+    const bootstrapRow = dataTable.getByRole("row", { name: /Starter reference files/ });
+    await bootstrapRow.getByText("Installed", { exact: true }).first().waitFor();
+    assert.equal(await bootstrapRow.getByText("Not installed", { exact: true }).count(), 0);
+    assert.equal(await bootstrapRow.getByRole("button", { name: /Install Starter reference files/ }).count(), 0);
+    await bootstrapRow.getByRole("button", { name: "Verify Starter reference files" }).waitFor(); // locator-guard: dynamic — interpolated aria-label for Starter reference files
+
+    // 3. Build pills and gnomAD multi-build statuses stay crisp without mid-token wrapping.
+    const gnomadRow = dataTable.getByRole("row", { name: /gnomAD allele frequencies/ });
+    const buildMetrics = await gnomadRow.locator("td.build-cell .tag").evaluateAll((tags) =>
+      tags.map((el) => {
+        const rect = el.getBoundingClientRect();
+        return { text: el.textContent?.trim(), height: rect.height, y: Math.round(rect.y) };
+      })
+    );
+    assert.equal(buildMetrics.length, 2);
+    assert.equal(buildMetrics[0].y, buildMetrics[1].y, "GRCh38 and GRCh37 build pills must sit on one horizontal line");
+    assert.ok(buildMetrics[0].height < 30 && buildMetrics[1].height < 30, "Build pills must not wrap vertically");
+
+    const statusHeights = await gnomadRow
+      .locator("td.state-col .status")
+      .evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().height)));
+    assert.equal(statusHeights.length, 2);
+    for (const h of statusHeights) {
+      assert.ok(h <= 28, `Expected single-line gnomAD status row (<=28px), got ${h}px`);
+    }
+
+    // 4. Zero redundant unprompted re-poll on initial historical job-store hydration.
+    assert.equal(refRequests.length, 1, `Expected 1 initial reference read, got ${refRequests.length}`);
+    assert.deepEqual(refRequests[0], {});
+
+    // 5. Clicking Refresh sends { force: true }, keeps the table rendered, and produces 0px vertical layout shift!
+    const beforeY = await dataTable.evaluate((el) => Math.round(el.getBoundingClientRect().y));
+    holdRefresh = Promise.withResolvers();
+    await page.getByRole("button", { name: "Refresh" }).click();
+    await page.locator(".refresh-status").getByText("Checking the local reference library…").waitFor();
+    const duringY = await dataTable.evaluate((el) => Math.round(el.getBoundingClientRect().y));
+    assert.equal(duringY, beforeY, `Table shifted vertically during Refresh: before=${beforeY}, during=${duringY}`);
+    holdRefresh.resolve();
+    holdRefresh = null;
+    await page.getByRole("button", { name: "Refresh" }).evaluate((el) => !el.hasAttribute("disabled"));
+    const afterY = await dataTable.evaluate((el) => Math.round(el.getBoundingClientRect().y));
+    assert.equal(afterY, beforeY, `Table shifted vertically after Refresh: before=${beforeY}, after=${afterY}`);
+    assert.deepEqual(refRequests.at(-1), { force: true });
+
+    // 6. Switching to Reference genomes renders cached data immediately (stale-while-revalidate) and fixes missing hg38 size.
+    await page
+      .getByRole("navigation", { name: "WGS Extract" })
+      .getByRole("link", { name: "Reference genomes" })
+      .click();
+    const genomesTable = page.getByRole("table", { name: "Reference genomes" });
+    await genomesTable.waitFor();
+    const hg38Row = genomesTable.getByRole("row", { name: /hg38/ });
+    const hg38Text = await hg38Row.innerText();
+    assert.doesNotMatch(hg38Text, /42,180 bytes/);
+    assert.match(hg38Text, /983 MB/);
+    const hg19Row = genomesTable.getByRole("row", { name: /hg19/ });
+    const hg19Text = await hg19Row.innerText();
+    assert.doesNotMatch(hg19Text, /42,180 bytes/);
+    assert.match(hg19Text, /Unknown/);
+
+    await assertMainFits(page);
+  }
+);

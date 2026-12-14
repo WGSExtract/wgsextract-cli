@@ -61,6 +61,9 @@ from ._confidence_reporting import (
     Finding as Finding,
 )
 from ._confidence_reporting import (
+    confidence_disclaimer as confidence_disclaimer,
+)
+from ._confidence_reporting import (
     write_table as write_table,
 )
 from ._confidence_rules import (
@@ -665,7 +668,7 @@ def record(
         warn(
             "unconfirmed_clinical_findings",
             f"ClinVar lists {clinical} of the sample's calls as pathogenic or "
-            f"likely pathogenic{where}. {DISCLAIMER}",
+            f"likely pathogenic{where}. {confidence_disclaimer()}",
             count=clinical,
             output=None if output is None else str(output),
         )

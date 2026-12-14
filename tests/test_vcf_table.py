@@ -6,12 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import (
-    bgzip_index,
-    needs_htslib,
-    reference_for_vcf,
-    run_wgsextract,
-)
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import bgzip_index, needs_htslib, reference_for_vcf
 from wgsextract_cli.core.csq_alleles import vep_allele
 from wgsextract_cli.core.results import CommandResult, collecting
 from wgsextract_cli.core.utils import run_command

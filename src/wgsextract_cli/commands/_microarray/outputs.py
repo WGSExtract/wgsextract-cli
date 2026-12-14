@@ -43,7 +43,13 @@ from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.table_writer import Column, write_table
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
-from .combined import record_aadr, record_kept, record_kit, record_liftover
+from .combined import (
+    record_aadr,
+    record_kept,
+    record_kit,
+    record_liftover,
+    zip_kit,
+)
 
 PACKAGED_ASSETS = absolute_path(__file__).parents[2] / "assets"
 
@@ -257,6 +263,10 @@ def _convert_microarray_outputs(
                 )
         except (OSError, ValueError, WGSExtractError) as e:
             raise WGSExtractError(f"Failed to generate {real_fmt}: {e}") from e
+        try:
+            output_file = zip_kit(output_file)
+        except OSError as e:
+            raise WGSExtractError(f"Failed to zip {real_fmt}: {e}") from e
         record_kit(output_file, real_fmt, tallies[real_fmt], liftover)
         logging.info(f"Generated {output_file}")
     fmt_duration = time.time() - start_fmt

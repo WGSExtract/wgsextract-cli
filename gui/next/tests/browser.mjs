@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { chromium, webkit } from "playwright";
 import { describePreviewForUrl } from "./preview.mjs";
+import { installSharedTsResolver } from "./resolve-shared-ts.mjs";
+
+installSharedTsResolver();
 
 /** Derives the default 6-char base36 URL suffix for a test fixture person or file ID. */
 export function slugFor(id) {
@@ -121,8 +124,14 @@ export function instrumentPage(page, describePreview = describePreviewForUrl) {
   return page;
 }
 
+const clinicalPolicy = JSON.parse(
+  readFileSync(new URL("../../../policy/defaults/clinical.json", import.meta.url), "utf8")
+);
+
 /** The localStorage key the New UI keeps the one-time health task acknowledgement in (#2301). */
-export const HEALTH_ACKNOWLEDGED_KEY = "wgse-next-health-acknowledged";
+export const HEALTH_ACKNOWLEDGED_KEY = clinicalPolicy.health_gate.storage_key;
+/** The current HealthGate consent_version from policy/defaults/clinical.json. */
+export const HEALTH_CONSENT_VERSION = String(clinicalPolicy.health_gate.consent_version);
 
 /**
  * Pages start with the health task acknowledgement given, so suites that open
@@ -137,7 +146,10 @@ export async function launchBrowser(t, { acknowledgeHealthTasks = true } = {}) {
   const browser = await engine.launch({ executablePath });
   const prepare = async (page) => {
     if (acknowledgeHealthTasks)
-      await page.addInitScript((key) => globalThis.localStorage.setItem(key, "true"), HEALTH_ACKNOWLEDGED_KEY);
+      await page.addInitScript(
+        ([key, version]) => globalThis.localStorage.setItem(key, version),
+        [HEALTH_ACKNOWLEDGED_KEY, HEALTH_CONSENT_VERSION]
+      );
     return instrumentPage(page);
   };
   const originalNewPage = browser.newPage.bind(browser);

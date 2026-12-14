@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from tests.htslib_helpers import bgzip_index, needs_htslib, write_fasta
+from tests.microarray_helpers import kit_text
 from wgsextract_cli import api
 from wgsextract_cli.api._specs.microarray import MicroarrayParams
 from wgsextract_cli.api._specs.raw import ConsensusDfastaParams
@@ -36,7 +37,7 @@ def _write_gvcf(path: Path, body: str, contigs: dict[str, int]) -> Path:
 def _data_rows(kit_path: Path) -> list[str]:
     return [
         line
-        for line in kit_path.read_text(encoding="utf-8").splitlines()
+        for line in kit_text(kit_path).splitlines()
         if line and not line.startswith("#")
     ]
 
@@ -130,7 +131,7 @@ def test_dfasta_combined_kit_and_vendor_match_gvcf_exactly(tmp_path: Path) -> No
         )
     )
     gvcf_combined = _data_rows(gvcf_out / "sample_CombinedKit.txt")
-    gvcf_23 = _data_rows(gvcf_out / "sample_23andMe_V4.txt")
+    gvcf_23 = _data_rows(gvcf_out / "sample_23andMe_V4.zip")
 
     # 2. Convert gVCF -> indexed .dfna.gz -> microarray
     dfna_dir = tmp_path / "dfna"
@@ -149,7 +150,7 @@ def test_dfasta_combined_kit_and_vendor_match_gvcf_exactly(tmp_path: Path) -> No
     )
     assert res.exit_code == 0
     dfna_combined = _data_rows(dfna_out / "sample_CombinedKit.txt")
-    dfna_23 = _data_rows(dfna_out / "sample_23andMe_V4.txt")
+    dfna_23 = _data_rows(dfna_out / "sample_23andMe_V4.zip")
     assert dfna_combined == gvcf_combined
     assert dfna_23 == gvcf_23
 
@@ -191,7 +192,7 @@ def test_dfasta_combined_kit_and_vendor_match_gvcf_exactly(tmp_path: Path) -> No
         )
     )
     assert _data_rows(plain_out / "sample_CombinedKit.txt") == gvcf_combined
-    assert _data_rows(plain_out / "sample_23andMe_V4.txt") == gvcf_23
+    assert _data_rows(plain_out / "sample_23andMe_V4.zip") == gvcf_23
 
 
 @needs_htslib

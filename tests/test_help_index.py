@@ -32,6 +32,7 @@ def test_1531_help_recovers_without_writing_package(
             "help-index.key",
         ),
     )
+    shutil.copytree(ROOT / "policy", package / "assets" / "policy")
     env = {
         **os.environ,
         **isolated_home_env(tmp_path / "home"),

@@ -1,5 +1,6 @@
 import gzip
 import json
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -35,10 +36,18 @@ from wgsextract_cli.core.microarray.formats import FORMAT_ALIASES
         ("Nucleus_V1", "rs1\t20\t10\tG/A\nrs2\t20\t11\t./.\n"),
     ],
 )
-def test_real_layouts_keep_nocalls(tmp_path: Path, name: str, text: str) -> None:
-    path = tmp_path / "export.txt.gz"
-    with gzip.open(path, "wt", encoding="utf-8", newline="\n") as stream:
-        stream.write(text)
+@pytest.mark.parametrize("container", ["gz", "zip"])
+def test_real_layouts_keep_nocalls(
+    tmp_path: Path, name: str, text: str, container: str
+) -> None:
+    if container == "zip":  # as `microarray` writes a kit: sample_<format>.zip
+        path = tmp_path / f"sample_{name}.zip"
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr(f"sample_{name}.txt", text)
+    else:
+        path = tmp_path / "export.txt.gz"
+        with gzip.open(path, "wt", encoding="utf-8", newline="\n") as stream:
+            stream.write(text)
     calls = read_chip_export(path, name)
     assert calls == {"rs1": ChipCall("20", "AG"), "rs2": ChipCall("20", None)}
 

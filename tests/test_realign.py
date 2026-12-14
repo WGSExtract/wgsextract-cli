@@ -176,7 +176,7 @@ def test_realign_bam_to_new_reference(tmp_path, genome_and_ref):
 def test_realign_aligns_an_unaligned_bam(tmp_path, genome_and_ref):
     """A uBAM has no alignment to undo: realign extracts its reads and maps
     them, given the reference it can't read from the uBAM's header."""
-    from tests.htslib_helpers import run_wgsextract
+    from tests.cli_helpers import run_wgsextract
 
     genome, ref = genome_and_ref
     source, pairs = _old_alignment(tmp_path, genome)
@@ -486,10 +486,26 @@ def _dying_tools(tmp_path: Path, log: Path) -> Path:
         if real is None:
             continue
         script = shims / tool
+        # Match tests/fakes/fast_collate.py: rewrite `samtools collate -@ N`
+        # to `-@ 0` when invoking the real binary (byte-identical uncompressed
+        # BAM without htslib's 64-bucket thread-pool churn on tiny test BAMs).
+        collate_rewrite = (
+            'if [ "$1" = "collate" ]; then\n'
+            '  args=(); prev=""\n'
+            '  for a in "$@"; do\n'
+            '    if [ "$prev" = "-@" ]; then args+=("0"); else args+=("$a"); fi\n'
+            '    prev="$a"\n'
+            "  done\n"
+            '  set -- "${args[@]}"\n'
+            "fi\n"
+            if tool == "samtools"
+            else ""
+        )
         script.write_text(
             "#!/usr/bin/env bash\n"
             f'echo "{tool} $1" >> "{log}"\n'
-            f'die="$(cat "{tmp_path}/die" 2>/dev/null)"\n'
+            + collate_rewrite
+            + f'die="$(cat "{tmp_path}/die" 2>/dev/null)"\n'
             f'if [ -n "$die" ] && [[ "{tool} $1" =~ ^($die)$ ]]; then\n'
             f'  rm -f "{tmp_path}/die"\n'
             # Half an output stream, then the crash. A tool writing -o FILE
@@ -517,6 +533,21 @@ def _dying_tools(tmp_path: Path, log: Path) -> Path:
     return shims
 
 
+def _unshimmed_version_seeds(shims: Path) -> dict[str, str]:
+    """Return ``{tool: full_banner}`` for real binaries not overridden by ``shims``."""
+    from tests.tool_version_cache import cached_tool_version
+
+    shimmed_names = {p.name for p in shims.iterdir()} if shims.is_dir() else set()
+    seeds: dict[str, str] = {}
+    for tool in ("bwa-mem2", "samblaster"):
+        if tool in shimmed_names:
+            continue
+        banner = cached_tool_version(tool, full_banner=True)
+        if banner and not banner.startswith("Error:"):
+            seeds[tool] = banner
+    return seeds
+
+
 def _realign_cli(
     argv: list[str],
     shims: Path,
@@ -532,23 +563,36 @@ def _realign_cli(
         (shims.parent / "die").write_text(die + "\n", encoding="utf-8")
         (shims.parent / "signal").write_text(signal + "\n", encoding="utf-8")
     env = {**os.environ, "PATH": f"{shims}{os.pathsep}{os.environ['PATH']}"}
-    command = [sys.executable, "-m", "wgsextract_cli.main"]
-    if available_memory is not None or effective_uid is not None:
-        # OS boundary: force file extraction, as on a 16 GB Mac with apps open.
-        setup = "import runpy; "
-        if available_memory is not None:
-            setup += (
-                "import psutil; memory = psutil.virtual_memory(); "
-                f"psutil.virtual_memory = lambda: memory._replace(available={available_memory}); "
-            )
-        if effective_uid is not None:
-            # OS boundary: simulate a foreign owner without privileged chown.
-            setup += f"import os; os.geteuid = lambda: {effective_uid}; "
-        command = [
-            sys.executable,
-            "-c",
-            setup + "runpy.run_module('wgsextract_cli.main', run_name='__main__')",
-        ]
+    seeds = _unshimmed_version_seeds(shims)
+    setup = "import runpy\n"
+    if seeds:
+        # Config loading calls clear_tool_caches(), so wrap get_tool_version for
+        # unshimmed binaries already probed in this worker.
+        setup += (
+            "from wgsextract_cli.core import dependency_checks as _dc\n"
+            f"_seeds = {seeds!r}\n"
+            "_real_gtv = _dc.get_tool_version\n"
+            "def _seeded_gtv(tool, *, full_banner=False):\n"
+            "    if tool in _seeds:\n"
+            "        v = _seeds[tool]\n"
+            "        return v if full_banner else v.partition('\\n')[0]\n"
+            "    return _real_gtv(tool, full_banner=full_banner)\n"
+            "_dc.get_tool_version = _seeded_gtv\n"
+        )
+    if available_memory is not None:
+        setup += (
+            "import psutil\n"
+            "memory = psutil.virtual_memory()\n"
+            f"psutil.virtual_memory = lambda: memory._replace(available={available_memory})\n"
+        )
+    if effective_uid is not None:
+        # OS boundary: simulate a foreign owner without privileged chown.
+        setup += f"import os\nos.geteuid = lambda: {effective_uid}\n"
+    command = [
+        sys.executable,
+        "-c",
+        setup + "runpy.run_module('wgsextract_cli.main', run_name='__main__')\n",
+    ]
     with subprocess.Popen(
         [*command, "reads", "realign", *argv],
         env=env,

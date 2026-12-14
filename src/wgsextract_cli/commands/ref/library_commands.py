@@ -79,6 +79,9 @@ from wgsextract_cli.core.ref_library.catalog import (
     get_available_genomes,
     get_genome_status,
 )
+from wgsextract_cli.core.ref_library.catalog import (
+    library_mirrors as library_mirrors,
+)
 from wgsextract_cli.core.ref_library.layout import download_path
 from wgsextract_cli.core.reference_processing import (
     download_and_process_genome,
@@ -331,18 +334,6 @@ def run_library(params: RefLibraryParams) -> None:
     if not params.install:
         raise UsageError("--install is required.")
     _install_from_mirrors(library_mirrors(params.install), _library(params.ref))
-
-
-def library_mirrors(install: str) -> Sequence[Mapping[str, str]]:
-    genomes = get_available_genomes()
-    choice = install.upper()
-    # A code names the genome on every mirror that hosts it, in catalog order.
-    targets = [g for g in genomes if g["code"].upper() == choice]
-    if not targets and choice.isdigit() and 0 < int(choice) <= len(genomes):
-        targets = [genomes[int(choice) - 1]]
-    if not targets:
-        raise WGSExtractError(f"Genome '{install}' not found in library.")
-    return targets
 
 
 def run_library_delete(params: RefLibraryDeleteParams) -> None:

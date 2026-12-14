@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from tests.htslib_helpers import run_wgsextract
+from tests.cli_helpers import run_wgsextract
 from wgsextract_cli import api
 from wgsextract_cli.core import panel
 from wgsextract_cli.core.panel_presets import PRESETS

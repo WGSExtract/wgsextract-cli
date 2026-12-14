@@ -1,10 +1,14 @@
 .library-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 10px;
 }
 
 /* A long table scrolls on its own, at most the visible page tall, under a header row that stays in view. */
 .table-wrap {
+  min-width: 0;
+  max-width: 100%;
   max-height: max(240px, calc(100cqh - 2 * var(--space-5)));
   overflow: auto;
   border-radius: 8px;

@@ -298,10 +298,10 @@ def test_2177_first_run_pgs_preflight_review_and_consented_launch(
         assert full["status"] == "succeeded"
         assert full["params"]["download"] is True
         assert full["params"]["network"] == "full"
-        assert full["origin"] == {"surface": "tools"}
+        assert full["origin"] == {"surface": "tools", "people": ["Fixture"]}
 
-    # Offline listener policy refuses consented download launch.
-    with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
+    # Offline listener policy refuses consented download launch (both real wgsextractd and harness).
+    with _serve(tmp_path, [tmp_path], network="off") as client:
         status, plan = client.request(
             "POST",
             "/downloads",
@@ -477,7 +477,7 @@ def test_2224_pgs_calibration_prerequisites_follow_checksum_eligibility(
         encoding="utf-8",
     )
 
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         # Custom GRCh38 scoring file (not in pgs_reference.SCORES) stays runnable offline.
         status, body = client.request(
             "POST",
@@ -587,7 +587,7 @@ def test_2224_mtdna_licence_disclosure_and_config_default_tree(
     reload_settings()
     calls = write_build_vcf(tmp_path / "calls.vcf", "GRCh38")
 
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         # Preflight honors haplogrep_tree from config.toml.
         status, body = client.request(
             "POST",

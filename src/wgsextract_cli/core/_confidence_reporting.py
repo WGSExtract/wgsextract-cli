@@ -9,6 +9,12 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli.policy import (
+    clinical_disclaimer,
+    default_clinical_disclaimer,
+    load_default_policy,
+)
+
 from ._confidence_rules import LABELS, CallConfidence, Thresholds, _confidence_policy
 from .atomic_output import atomic_output
 from .paths import PathInput
@@ -19,13 +25,20 @@ GUIDE = "docs/variant-confidence.md"
 
 
 # Findings listed in the result manifest; the TSV always has all of them.
-MAX_MANIFEST_FINDINGS = 1000
-DISCLAIMER = (
-    "Confidence labels describe the technical support for each call in this "
-    "sequencing run, not whether a variant causes disease. Treat any finding as "
-    "a research result: confirm it with an accredited clinical laboratory "
-    "(e.g. a CLIA/CAP-certified test on a new sample) before acting on it."
-)
+MAX_MANIFEST_FINDINGS = load_default_policy().limits.queries.max_manifest_findings
+DISCLAIMER = default_clinical_disclaimer("confidence")
+
+
+def confidence_disclaimer(
+    *,
+    region: str | None = None,
+    locale: str | None = "en",
+    os_locale: str | None = None,
+) -> str:
+    """Resolve the variant-confidence disclaimer through the offline (region, locale) cascade."""
+    return clinical_disclaimer(
+        "confidence", region=region, locale=locale, os_locale=os_locale
+    )
 
 
 @dataclass
@@ -132,7 +145,7 @@ class ConfidenceSummary:
                 if self.reference_evidence
                 else {}
             ),
-            "disclaimer": DISCLAIMER,
+            "disclaimer": confidence_disclaimer(),
             "guide": GUIDE,
         }
 
@@ -159,7 +172,7 @@ def write_table(
                 f"# Caller: {summary.caller}; sample: {summary.sample or '.'}; "
                 f"depth low<{t.min_depth:g} high>={t.high_depth:g}; GQ "
                 f"low<{t.min_gq:g} high>={t.high_gq:g}\n"
-                f"# {DISCLAIMER}\n"
+                f"# {confidence_disclaimer()}\n"
             )
             writer = csv.DictWriter(
                 handle,

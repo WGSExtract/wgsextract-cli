@@ -16,15 +16,18 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
 
-const (
-	sessionLifetime          = 30 * 24 * time.Hour
-	defaultRateLimitWindow   = 15 * time.Minute
-	defaultMaxAttemptsPerIP  = 5
-	defaultMaxGlobalAttempts = 20
-	maxActiveSessions        = 64
-	lastSeenPersistInterval  = 30 * time.Second
+var (
+	defaultSessionLimits     = policy.Default().Limits.Auth
+	sessionLifetime          = time.Duration(defaultSessionLimits.SessionLifetimeSeconds) * time.Second
+	defaultRateLimitWindow   = time.Duration(defaultSessionLimits.RateLimitWindowSeconds) * time.Second
+	defaultMaxAttemptsPerIP  = defaultSessionLimits.MaxAttemptsPerIP
+	defaultMaxGlobalAttempts = defaultSessionLimits.MaxGlobalAttempts
+	maxActiveSessions        = defaultSessionLimits.MaxActiveSessions
+	lastSeenPersistInterval  = time.Duration(defaultSessionLimits.LastSeenPersistIntervalSeconds) * time.Second
 )
 
 var (
@@ -137,6 +140,8 @@ type SessionStore struct {
 
 	nextStreamID  uint64
 	activeStreams map[string]map[uint64]trackedStream
+	closed        bool
+	timerWG       sync.WaitGroup
 
 	nextAttemptID  uint64
 	failedByClient map[string][]time.Time
@@ -580,6 +585,12 @@ func (s *SessionStore) removeSessionLocked(id string) bool {
 	return true
 }
 
+func (s *SessionStore) stopStreamTimerLocked(ts trackedStream) {
+	if ts.timer != nil && ts.timer.Stop() {
+		s.timerWG.Done()
+	}
+}
+
 func (s *SessionStore) collectSessionStreamsLocked(id string) []func() {
 	streams, ok := s.activeStreams[id]
 	if !ok {
@@ -588,9 +599,7 @@ func (s *SessionStore) collectSessionStreamsLocked(id string) []func() {
 	delete(s.activeStreams, id)
 	cancels := make([]func(), 0, len(streams))
 	for _, ts := range streams {
-		if ts.timer != nil {
-			ts.timer.Stop()
-		}
+		s.stopStreamTimerLocked(ts)
 		cancels = append(cancels, ts.cancel)
 	}
 	return cancels
@@ -604,9 +613,7 @@ func (s *SessionStore) collectAllStreamsLocked() []func() {
 	for id, streams := range s.activeStreams {
 		delete(s.activeStreams, id)
 		for _, ts := range streams {
-			if ts.timer != nil {
-				ts.timer.Stop()
-			}
+			s.stopStreamTimerLocked(ts)
 			cancels = append(cancels, ts.cancel)
 		}
 	}
@@ -915,9 +922,10 @@ func (s *SessionStore) AuthenticateCookieHeader(cookieHeader, currentPasswordFin
 func (s *SessionStore) TrackStream(sessionID, currentPasswordFingerprint string, cancel func()) (release func(), suppressed bool, ok bool) {
 	target := s.currentStorePath()
 	s.mu.Lock()
-	if s.suppressed {
+	if s.closed || s.suppressed {
+		suppressed := s.suppressed
 		s.mu.Unlock()
-		return nil, true, false
+		return nil, suppressed, false
 	}
 	cancels := s.reloadFromDiskLocked(target)
 	sess, exists := s.sessions[sessionID]
@@ -964,9 +972,7 @@ func (s *SessionStore) TrackStream(sessionID, currentPasswordFingerprint string,
 			s.mu.Lock()
 			if current, exists := s.activeStreams[sessionID]; exists {
 				if ts, has := current[streamID]; has {
-					if ts.timer != nil {
-						ts.timer.Stop()
-					}
+					s.stopStreamTimerLocked(ts)
 					delete(current, streamID)
 				}
 				if len(current) == 0 {
@@ -986,7 +992,21 @@ func (s *SessionStore) DestroyActiveStreams() {
 	invokeCancels(cancels)
 }
 
+// Close cancels all active streams, prevents new expiry timers from being armed,
+// and waits for any in-flight expiry sweep callbacks to finish before returning.
+func (s *SessionStore) Close() {
+	s.mu.Lock()
+	s.closed = true
+	cancels := s.collectAllStreamsLocked()
+	s.mu.Unlock()
+	invokeCancels(cancels)
+	s.timerWG.Wait()
+}
+
 func (s *SessionStore) armStreamExpiryTimerLocked(sessionID string, streamID uint64, exp time.Time, delay time.Duration) {
+	if s.closed {
+		return
+	}
 	if delay < time.Millisecond {
 		delay = time.Millisecond
 	}
@@ -995,8 +1015,14 @@ func (s *SessionStore) armStreamExpiryTimerLocked(sessionID string, streamID uin
 	if !exists {
 		return
 	}
+	s.timerWG.Add(1)
 	ts.timer = time.AfterFunc(delay, func() {
+		defer s.timerWG.Done()
 		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			return
+		}
 		curStreams, ok := s.activeStreams[sessionID]
 		if !ok {
 			s.mu.Unlock()

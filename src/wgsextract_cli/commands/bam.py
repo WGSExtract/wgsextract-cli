@@ -21,7 +21,6 @@ from wgsextract_cli.api._specs.reads import (
     ReadsUnindexParams,
     ReadsUnsortParams,
 )
-from wgsextract_cli.cli.registration.bam import register as register
 from wgsextract_cli.commands._messages.bam import LOG_MESSAGES
 from wgsextract_cli.core.alignment.metadata import read_group_records
 from wgsextract_cli.core.alignment.publication import (

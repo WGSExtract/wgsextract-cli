@@ -131,10 +131,34 @@ export function active(job: Job) {
   return job.status === "running" || job.status === "queued";
 }
 
-const backgroundProbes = new Set(["ref/status", "ref/library-list", "example-genome/list", "deps/list"]);
+const backgroundProbeOps = new Set([
+  "ref/status",
+  "ref/library-list",
+  "ref/recheck",
+  "example-genome/list",
+  "deps/list",
+  "deps/check",
+  "mygenomes/list",
+  "mygenomes/show",
+  "mygenomes/scan",
+]);
+const userSurfaces = new Set(["tools", "person", "library", "guided", "references", "batch"]);
+
+export function isBackgroundProbe(job: Job) {
+  if (job.origin?.surface === "automatic") return true;
+  if (job.origin && userSurfaces.has(job.origin.surface)) return false;
+  if (backgroundProbeOps.has(job.op)) return true;
+  return job.kind === "query" && !job.inputs?.paths?.length;
+}
 
 export function userJobs(jobs: Iterable<Job>) {
-  return [...jobs].filter(({ op }) => !backgroundProbes.has(op));
+  return [...jobs].filter((job) => !isBackgroundProbe(job));
+}
+
+export function backgroundJobs(jobs: Iterable<Job>) {
+  return [...jobs]
+    .filter(isBackgroundProbe)
+    .sort((a, b) => (b.finished ?? b.created).localeCompare(a.finished ?? a.created));
 }
 
 export function fraction(progress: Progress | undefined) {
@@ -287,11 +311,17 @@ export function createJobsApi(
     return checked(response, onUnauthorized);
   }
 
+  let lastComplete = false;
+
   return {
     async list(signal: AbortSignal, connect: boolean): Promise<Job[]> {
       const response = await send(connect && !demo ? "?detail=1&connect=1" : "?detail=1", "GET", signal);
-      const data = await desktopJson<{ jobs: Job[] }>(response);
+      const data = await desktopJson<{ jobs: Job[]; complete?: boolean }>(response);
+      lastComplete = data.complete === true;
       return data.jobs;
+    },
+    lastListComplete(): boolean {
+      return lastComplete;
     },
     async get(id: string, signal: AbortSignal): Promise<Job> {
       return desktopJson<Job>(await send(path(id) + (demo ? "" : "?connect=1"), "GET", signal));
