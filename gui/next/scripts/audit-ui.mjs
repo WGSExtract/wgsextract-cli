@@ -121,7 +121,7 @@ async function auditPerfAndApis(browser, baseUrl, routes, width, slowApiMs, apiB
     });
 
     const t0 = performance.now();
-    const response = await page.goto(`${baseUrl}${route}`, { waitUntil: "networkidle", timeout: 20_000 });
+    const response = await page.goto(`${baseUrl}${route}`, { waitUntil: "domcontentloaded", timeout: 20_000 });
     if (!response || response.status() >= 400) {
       throw new Error(`Navigation to ${route} failed (${response ? response.status() : "no response"})`);
     }
@@ -183,7 +183,7 @@ async function auditLayoutWidths(browser, baseUrl, routes, widths) {
   for (const width of widths) {
     const page = await browser.newPage({ viewport: { width, height: 874 } });
     for (const route of routes) {
-      const response = await page.goto(`${baseUrl}${route}`, { waitUntil: "networkidle", timeout: 15_000 });
+      const response = await page.goto(`${baseUrl}${route}`, { waitUntil: "domcontentloaded", timeout: 15_000 });
       if (!response || response.status() >= 400) {
         throw new Error(
           `Layout audit navigation to ${route} at ${width}px failed (${response ? response.status() : "no response"})`

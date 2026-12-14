@@ -581,11 +581,9 @@ def pca_projection(
     return pcs, float(have.mean())
 
 
-def _too_shallow_to_call(path: str, outdir: Path, ref: Path | None) -> bool:
-    """Whether the alignment's autosomes are known to be below the depth that
-    diploid calls need (qc_min_diploid_depth)."""
-    # --ref may be omitted or a library folder; decoding a CRAM needs the FASTA.
-    # Its download is checked by the route that reads it: reusing a dFASTA doesn't.
+def _resolved_reference_fasta(path: str, ref: Path | None) -> Path | None:
+    """Resolve the alignment's reference FASTA from ``--ref`` (file or library folder)
+    or the configured reference library without downloading."""
     given = expand_path(ref) if ref else None
     library = ReferenceLibrary(
         given,
@@ -594,7 +592,34 @@ def _too_shallow_to_call(path: str, outdir: Path, ref: Path | None) -> bool:
         input_path=path,
         verify_download=False,
     )
-    found = genotype_qc.target_depths(path, str(outdir), library.fasta or given)
+    resolved = library.fasta or given
+    if not resolved:
+        return None
+    fasta = Path(resolved)
+    return fasta if fasta.is_file() else None
+
+
+def _too_shallow_to_call(
+    path: str,
+    outdir: Path,
+    ref: Path | None,
+    *,
+    resolved_fasta: Path | None = None,
+) -> bool:
+    """Whether the alignment's autosomes are known to be below the depth that
+    diploid calls need (qc_min_diploid_depth)."""
+    # --ref may be omitted or a library folder; decoding a CRAM needs the FASTA.
+    # Its download is checked by the route that reads it: reusing a dFASTA doesn't.
+    fasta = (
+        str(resolved_fasta)
+        if resolved_fasta is not None
+        else (
+            str(found_fasta)
+            if (found_fasta := _resolved_reference_fasta(path, ref)) is not None
+            else (expand_path(ref) if ref else None)
+        )
+    )
+    found = genotype_qc.target_depths(path, str(outdir), fasta)
     return bool(
         found and genotype_qc.low_depth_targets(found[0], [genotype_qc.AUTOSOMES])
     )
@@ -654,19 +679,26 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
         # (creating <stem>_snp.indel.cnv.g.vcf.gz -> <stem>.dfna.gz when missing).
         dfasta = _dfasta.routed_dfasta(params, path, outdir)
         kind = "dfasta"
-    elif kind == "alignment" and not _too_shallow_to_call(path, outdir, params.ref):
+    elif kind == "alignment":
         # Non-paint Ancestral Roots reuses a manifest-verified dFASTA for this
-        # exact alignment and reference when one already exists, and otherwise
-        # runs fast targeted panel-site read likelihoods directly instead of
-        # calling a full-genome gVCF. Shallow (<15x) alignments stay on reads.
-        existing = _dfasta.find_existing_dfasta(
-            path, outdir, ref=params.ref, require_provenance=True
-        )
-        if existing is not None:
-            logging.info(f"Reading from the existing diploid FASTA {existing.name}.")
-            result.add_input(existing, _dfasta.ROLE)
-            dfasta = str(existing)
-            kind = "dfasta"
+        # exact alignment and resolved reference FASTA when one already exists,
+        # and otherwise runs fast targeted panel-site read likelihoods directly
+        # instead of calling a full-genome gVCF. Shallow (<15x) alignments and
+        # runs without a resolved reference FASTA stay on reads.
+        resolved_fasta = _resolved_reference_fasta(path, params.ref)
+        if resolved_fasta is not None and not _too_shallow_to_call(
+            path, outdir, params.ref, resolved_fasta=resolved_fasta
+        ):
+            existing = _dfasta.find_existing_dfasta(
+                path, outdir, ref=resolved_fasta, require_provenance=True
+            )
+            if existing is not None:
+                logging.info(
+                    f"Reading from the existing diploid FASTA {existing.name}."
+                )
+                result.add_input(existing, _dfasta.ROLE)
+                dfasta = str(existing)
+                kind = "dfasta"
     chip = None
     with tempfile.TemporaryDirectory(
         dir=scratch_parent(outdir), prefix=".wgse_ancestry_"

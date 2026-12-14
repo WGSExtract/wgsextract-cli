@@ -52,7 +52,7 @@ func TestWarmPreflightPoolReusesWorkerAndRecoversAfterDeath(t *testing.T) {
 
 	// 3. Kill the idle worker externally; next call must recover transparently with a fresh PID.
 	_ = workerToKill.cmd.Process.Signal(os.Kill)
-	<-workerToKill.done
+	<-workerToKill.exited
 	ops3, err := eval.ListOperations(context.Background(), pctx)
 	if err != nil || len(ops3) != len(ops1) {
 		t.Fatalf("recovery ListOperations after idle worker death failed: ops=%d err=%v", len(ops3), err)
@@ -79,10 +79,14 @@ func TestWarmPreflightPoolReusesWorkerAndRecoversAfterDeath(t *testing.T) {
 }
 
 func TestWarmWorkerKeyCanonicalizesEnvOrder(t *testing.T) {
-	k1 := warmWorkerKey("/bin/python", []string{"-m", "mod", "--serve"}, "/work", []string{"B=2", "A=1", "A=3"})
-	k2 := warmWorkerKey("/bin/python", []string{"-m", "mod", "--serve"}, "/work", []string{"A=1", "A=3", "B=2"})
+	k1 := warmWorkerKey("/bin/python", []string{"-m", "mod", "--serve"}, "/work", []string{"B=2", "A=1", "A=3", "=D:=D:\\b", "=C:=C:\\a"})
+	k2 := warmWorkerKey("/bin/python", []string{"-m", "mod", "--serve"}, "/work", []string{"=C:=C:\\a", "A=1", "A=3", "=D:=D:\\b", "B=2"})
 	if k1 != k2 {
 		t.Fatalf("expected canonical env key to ignore slice order: %s != %s", k1, k2)
+	}
+	kDriveChanged := warmWorkerKey("/bin/python", []string{"-m", "mod", "--serve"}, "/work", []string{"=C:=C:\\other", "A=3", "=D:=D:\\b", "B=2"})
+	if k1 == kDriveChanged {
+		t.Fatalf("expected distinct Windows per-drive env entries (=C: vs =D:) not to collide")
 	}
 	k3 := warmWorkerKey("/bin/python", []string{"-m", "other", "--serve"}, "/work", []string{"A=3", "B=2"})
 	if k1 == k3 {

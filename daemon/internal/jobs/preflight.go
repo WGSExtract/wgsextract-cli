@@ -2171,6 +2171,9 @@ func (e *PythonPreflightEvaluator) invokeAnyWithOptions(ctx context.Context, req
 		if !errors.Is(werr, errServeUnsupported) {
 			return data, werr
 		}
+		if e.pool.isClosed() {
+			return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
+		}
 	}
 
 	cmd := exec.Command(resolved.Executable, resolved.Args...)

@@ -167,6 +167,8 @@ def find_existing_dfasta(
     stem = _strip_raw_suffixes(path)
     source = Path(path)
     ref_path = Path(ref) if ref else None
+    if require_provenance and (ref_path is None or not ref_path.is_file()):
+        return None
     for folder in dict.fromkeys((outdir, source.parent)):
         found = folder / f"{stem}.dfna.gz"
         if not (

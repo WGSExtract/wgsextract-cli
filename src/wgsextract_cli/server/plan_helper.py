@@ -1617,6 +1617,10 @@ def run_serve_loop(
         raw = in_stream.readline(max_request_bytes + 1)
         if not raw:
             return 0
+        # Ignore a truncated partial write at EOF (no trailing newline) so an
+        # interrupted client write can never execute a half-delivered request.
+        if not raw.endswith("\n"):
+            return 0
         if len(raw) > max_request_bytes or len(raw.encode("utf-8")) > max_request_bytes:
             _write_response(
                 out_stream,

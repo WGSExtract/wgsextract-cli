@@ -27,6 +27,27 @@ export function resultRevision(jobs: readonly SavedResultSummary[]) {
 export type ResultLookup = { state: "checking" | "unavailable" } | { state: "ready"; jobs: SavedResult[] };
 type Query = { revision: string; lookup: ResultLookup };
 
+/** Normalize a source path to match daemon `normalizedComparePath` equivalence.
+ * Returns `null` when dot-segments make client-side equivalence uncertain so
+ * the caller falls back to the authoritative server lookup. */
+function normalizedSourceKey(raw: string): string | null {
+  const isWindows = /^[a-z]:[\\/]/i.test(raw) || raw.startsWith("\\\\");
+  const normalized = isWindows ? raw.replace(/\//g, "\\") : raw;
+  const sep = isWindows ? "\\" : "/";
+  const parts = normalized.split(sep);
+  for (const part of parts) {
+    if (part === "." || part === "..") return null;
+  }
+  if (isWindows) {
+    const unc = normalized.startsWith("\\\\");
+    const collapsed = (unc ? "\\\\" : "") + normalized.replace(/^\\\\/, "").replace(/\\+/g, "\\");
+    const trimmed = /^[a-z]:\\$/i.test(collapsed) ? collapsed : collapsed.replace(/\\+$/, "");
+    return trimmed.toLowerCase();
+  }
+  const collapsed = normalized.replace(/\/+/g, "/");
+  return collapsed.length > 1 ? collapsed.replace(/\/+$/, "") : collapsed;
+}
+
 export function useSavedResults(
   getSources: () => string[],
   getRevision: () => string,
@@ -56,23 +77,34 @@ export function useSavedResults(
 
     // When /api/next/jobs returned the complete local job list (with inputs.paths),
     // sources with ZERO matching succeeded jobs cannot have a saved result and need
-    // no HTTP call. Any source with 1+ candidate jobs still uses the server-validated
-    // /v1/jobs?source=... lookup so allowed-folder, fingerprint, and sample-selection
-    // checks remain authoritative.
+    // no HTTP call. Any source with 1+ candidate jobs (or uncertain path equivalence)
+    // still uses the server-validated /v1/jobs?source=... lookup so allowed-folder,
+    // fingerprint, and sample-selection checks remain authoritative.
     let candidateSources: Record<string, true> | undefined;
+    let uncertainJobPath = false;
     if (knownJobs) {
       candidateSources = Object.create(null) as Record<string, true>;
       for (const job of knownJobs) {
         if (job.status !== "succeeded" || !operations.has(job.op)) continue;
         const pathsForJob = job.inputs?.paths;
         if (!pathsForJob?.length) continue;
-        for (const p of pathsForJob) candidateSources[p] = true;
+        for (const p of pathsForJob) {
+          const key = normalizedSourceKey(p);
+          if (key === null) {
+            uncertainJobPath = true;
+            break;
+          }
+          candidateSources[key] = true;
+        }
+        if (uncertainJobPath) break;
       }
+      if (uncertainJobPath) candidateSources = undefined;
     }
 
     const toFetch: string[] = [];
     for (const source of sources) {
-      if (candidateSources && !candidateSources[source]) {
+      const key = normalizedSourceKey(source);
+      if (candidateSources && key !== null && !candidateSources[key]) {
         update(source, { state: "ready", jobs: [] });
         continue;
       }
