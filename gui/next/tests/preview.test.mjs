@@ -880,7 +880,11 @@ test("scoped Browser handle closes racing contexts, detaches listeners, and isol
         liveContexts.delete(context);
         context.emit("close");
       };
-      context.newPage = async () => ({ context: () => context, addInitScript: async () => undefined });
+      context.newPage = async () => {
+        const page = { context: () => context, addInitScript: async () => undefined, close: async () => undefined };
+        context.emit("page", page);
+        return page;
+      };
       liveContexts.add(context);
       return context;
     };
@@ -926,6 +930,18 @@ test("scoped Browser handle closes racing contexts, detaches listeners, and isol
   assert.deepEqual(seenByA, [ctxA.id], "Handle A must only receive its own context events");
   assert.deepEqual(seenByB, [ctxB.id], "Handle B must only receive its own context events");
   assert.equal(shared.listenerCount("context"), 0, "Scoped context listeners must not attach to the shared browser");
+
+  // newPage() emits "context" before creating the first page so context.on("page") sees it.
+  const order = [];
+  handleB.once("context", (ctx) => {
+    order.push(`context:${ctx.id}`);
+    ctx.on("page", (page) => order.push(`page:${page.context().id}`));
+  });
+  const pageB = await handleB.newPage();
+  const pageBCtxId = pageB.context().id;
+  assert.deepEqual(order, [`context:${pageBCtxId}`, `page:${pageBCtxId}`]);
+  await pageB.close();
+  assert.equal(pageB.context().closed, true, "Closing a newPage() page should close its owned context");
 
   // Closing handleA while a newContext() is in flight must close the late-arriving context and never leak it.
   let disconnectedFired = 0;

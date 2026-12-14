@@ -251,18 +251,37 @@ export function createScopedBrowserHandle(t, shared, prepare = async (page) => p
         return () => !closed && target.isConnected();
       }
       if (property === "newPage") {
-        return (...args) =>
-          createTracked(async () => {
-            const page = await target.newPage(...args);
-            const context = page.context();
-            if (closed) return { context, result: page };
+        return (...args) => {
+          if (closed) return Promise.reject(new Error("Browser has been closed"));
+          const pending = (async () => {
+            const context = await proxy.newContext(...args);
             try {
-              return { context, result: await prepare(page) };
+              const page = await context.newPage();
+              if (closed) {
+                await context.close().catch(() => undefined);
+                throw new Error("Browser has been closed");
+              }
+              const originalClose = page.close?.bind(page);
+              if (originalClose) {
+                page.close = async (...closeArgs) => {
+                  try {
+                    await originalClose(...closeArgs);
+                  } finally {
+                    await context.close().catch(() => undefined);
+                  }
+                };
+              }
+              return page;
             } catch (error) {
               await context.close().catch(() => undefined);
               throw error;
             }
-          });
+          })();
+          const settled = pending.catch(() => undefined);
+          pendingCreations.add(settled);
+          void settled.finally(() => pendingCreations.delete(settled));
+          return pending;
+        };
       }
       if (property === "newContext") {
         return (...args) =>
