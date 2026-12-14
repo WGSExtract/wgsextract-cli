@@ -412,70 +412,53 @@ def gui_ci_routes(paths: list[str]) -> dict[str, bool]:
     }
 
 
-WINDOWS_ARM64_PACKAGE_FILES = frozenset(
-    {
-        "packaging/windows/upstream.yaml",
-        "scripts/audit_windows_arm64.ps1",
-        "scripts/qualify_windows_arm64_process.ps1",
-        ".github/workflows/windows_arm64.yml",
-    }
-)
-WINDOWS_ARM64_PACKAGE_PREFIXES = (
-    "packaging/windows-arm64/",
-    "packaging/windows/compat/",
-    ".github/actions/setup-pixi/",
-    ".github/actions/setup-vcpkg-arm64/",
-)
+# Proven non-qualification paths that never affect Windows ARM64 package builds
+# or candidate staging (#2292). Every other path (including windows_arm64.py,
+# restore_pixi_hashes.py, packaging/**, native/**, scripts/**, src/**, actions,
+# and any unknown path) fails open to full 15-recipe qualification.
 WINDOWS_ARM64_NON_PACKAGE_PREFIXES = (
     "contracts/",
     "daemon/",
     "docs/",
     "gui/",
-    "native/",
     "policy/",
     "site/",
     "site_src/",
-    "src/wgsextract_cli/",
     "tests/",
 )
 WINDOWS_ARM64_NON_PACKAGE_FILES = frozenset(
     {
+        ".git-blame-ignore-revs",
         ".pre-commit-config.yaml",
         "NOTICE",
         "justfile",
-        "pixi.lock",
-        "pixi.toml",
-        "pyproject.toml",
     }
 )
 
 
 def windows_arm64_routes(paths: list[str]) -> dict[str, bool]:
-    """Gate full 15-recipe Windows ARM64 rebuilds to packaging/toolchain diffs (#2292).
+    """Gate full 15-recipe Windows ARM64 rebuilds to qualification inputs (#2292).
 
-    Python-only changes still run native tests on windows-11-arm; unknown paths
-    fail open to build_packages=True.
+    Only proven test-only, docs, and non-ARM64 areas skip package rebuilds (and
+    still run native Windows ARM64 Python tests on windows-11-arm). Every real
+    qualification input (including src/wgsextract_cli/core/windows_arm64.py,
+    scripts/restore_pixi_hashes.py, packaging/**, native/**, scripts/**, src/**,
+    .github/actions/**, windows_arm64.yml, and unknown paths) fails open.
     """
     build_packages = False
     for path in paths:
         if path.endswith(".md"):
             continue
-        if path in WINDOWS_ARM64_PACKAGE_FILES or path.startswith(
-            WINDOWS_ARM64_PACKAGE_PREFIXES
-        ):
-            build_packages = True
-            break
         if path in WINDOWS_ARM64_NON_PACKAGE_FILES or path.startswith(
             WINDOWS_ARM64_NON_PACKAGE_PREFIXES
         ):
             continue
-        if path.startswith("scripts/"):
+        if (
+            path.startswith(".github/workflows/")
+            and path != ".github/workflows/windows_arm64.yml"
+        ):
             continue
-        if path.startswith(".github/workflows/"):
-            continue
-        if path.startswith("packaging/") and not path.startswith("packaging/windows"):
-            continue
-        # Fail open for any unknown path or unexpected packaging/action input.
+        # Fail open for any qualification input or unknown path.
         build_packages = True
         break
     return {"build_packages": build_packages}

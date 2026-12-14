@@ -976,30 +976,23 @@ def test_2292_gui_ci_routes_gates_workflows_and_next_browser_fail_open(
 @pytest.mark.parametrize(
     ("paths", "expected_build_packages"),
     [
+        (["tests/test_windows_arm64.py"], False),
+        (["tests/test_pixi_hash_restore.py", "docs/developer_setup.md"], False),
         (
             [
-                "src/wgsextract_cli/core/windows_arm64.py",
                 "tests/test_windows_arm64.py",
-            ],
-            False,
-        ),
-        (
-            [
-                "scripts/restore_pixi_hashes.py",
-                "tests/test_pixi_hash_restore.py",
-                "pixi.lock",
-                "pyproject.toml",
-            ],
-            False,
-        ),
-        (
-            [
-                "src/wgsextract_cli/core/windows_arm64.py",
                 "packaging/windows-arm64/README.md",
-                "packaging/mimalloc/recipe.yaml",
+                "gui/next/src/App.svelte",
+                "daemon/cmd/wgsextractd/main.go",
+                ".github/workflows/pr_ci.yml",
             ],
             False,
         ),
+        # Real Windows ARM64 qualification inputs must run full package builds:
+        # windows_arm64.py is bundled into FastQC; restore_pixi_hashes.py is
+        # invoked by install_candidate.ps1.
+        (["src/wgsextract_cli/core/windows_arm64.py"], True),
+        (["scripts/restore_pixi_hashes.py"], True),
         (["packaging/windows-arm64/install_candidate.ps1"], True),
         (["packaging/windows-arm64/recipes/samtools/recipe.yaml"], True),
         (["packaging/windows/compat/getopt.h"], True),
@@ -1009,6 +1002,13 @@ def test_2292_gui_ci_routes_gates_workflows_and_next_browser_fail_open(
         ([".github/workflows/windows_arm64.yml"], True),
         ([".github/actions/setup-pixi/action.yml"], True),
         ([".github/actions/setup-vcpkg-arm64/action.yml"], True),
+        # Unknown scripts, native, packaging, src, lockfiles, and root paths fail open.
+        (["packaging/mimalloc/recipe.yaml"], True),
+        (["native/pairhmm/kernel.c"], True),
+        (["scripts/some_new_helper.py"], True),
+        (["src/wgsextract_cli/core/dependencies.py"], True),
+        (["pyproject.toml"], True),
+        (["pixi.lock"], True),
         (["unknown/new-arm64-input.bin"], True),
     ],
 )
@@ -1021,11 +1021,11 @@ def test_2292_windows_arm64_routes_splits_python_tests_from_package_rebuilds(
 def test_2292_windows_arm64_cli_mode_writes_outputs_on_two_dot_diff(
     empty_routing_checkout: Path, tmp_path: Path
 ) -> None:
-    source = empty_routing_checkout / "src/wgsextract_cli/core/windows_arm64.py"
-    source.parent.mkdir(parents=True, exist_ok=True)
-    source.write_text("VALUE = 1\n", encoding="utf-8")
+    test_file = empty_routing_checkout / "tests/test_windows_arm64.py"
+    test_file.parent.mkdir(parents=True, exist_ok=True)
+    test_file.write_text("def test_ok():\n    assert True\n", encoding="utf-8")
     subprocess.run(
-        ["git", "add", source.relative_to(empty_routing_checkout).as_posix()],
+        ["git", "add", test_file.relative_to(empty_routing_checkout).as_posix()],
         cwd=empty_routing_checkout,
         check=True,
     )
@@ -1038,7 +1038,7 @@ def test_2292_windows_arm64_cli_mode_writes_outputs_on_two_dot_diff(
             "user.email=test@example.com",
             "commit",
             "-m",
-            "Edit Windows ARM64 Python module",
+            "Edit Windows ARM64 Python test",
         ],
         cwd=empty_routing_checkout,
         check=True,

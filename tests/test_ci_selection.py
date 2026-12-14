@@ -2796,6 +2796,63 @@ def test_2292_vcf_cli_helpers_real_build_parser_verified(tmp_path: Path) -> None
                 "del snapshot, command_names\n    lazy = False\n",
             ),
         ),
+        (
+            "kwonly_lazy_default_false",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "def _cached_parser_for(snapshot, command_names, lazy):\n",
+                "def _cached_parser_for(snapshot, command_names, mode, *, lazy=False):\n",
+            ),
+        ),
+        (
+            "swapped_lazy_position",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "def _cached_parser_for(snapshot, command_names, lazy):\n",
+                "def _cached_parser_for(snapshot, lazy, command_names):\n",
+            ),
+        ),
+        (
+            "dead_branch_fake_call_returns_eager",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "    return _real_build_parser()(lazy=lazy)\n",
+                "    if False:\n"
+                "        _real_build_parser()(lazy=lazy)\n"
+                "    return _real_build_parser()(lazy=False)\n",
+            ),
+        ),
+        (
+            "rebound_cached_lazy_parser",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS
+            + "def cached_eager_parser():\n"
+            + "    return _cached_parser_for((), (), False)\n"
+            + "cached_lazy_parser = cached_eager_parser\n",
+        ),
+        (
+            "rebound_cached_parser_for",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS
+            + "_cached_parser_for = lambda *a, **k: None\n",
+        ),
+        (
+            "unverified_decorator",
+            "def force_eager(fn):\n    return fn\n"
+            + _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "@functools.lru_cache(maxsize=32)\n",
+                "@force_eager\n",
+            ),
+        ),
+        (
+            "shadowed_functools_decorator",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "import functools\n",
+                "import functools\nfunctools = object()\n",
+            ),
+        ),
+        (
+            "decorated_cached_lazy_parser",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "def cached_lazy_parser():\n",
+                "@functools.cache\ndef cached_lazy_parser():\n",
+            ),
+        ),
     ],
 )
 def test_2292_vcf_cli_helpers_real_build_parser_fails_closed(
@@ -2850,6 +2907,24 @@ def test_2292_packaged_asset_missing_declared_reader_fails_open(
         "src/wgsextract_cli/__init__.py": "",
         "src/wgsextract_cli/core/__init__.py": "",
         "src/wgsextract_cli/core/haplogrep_trees.json": "{}",
+        "tests/test_smoke.py": "def test_ok(): pass\n",
+    }.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    assert (
+        select_tests(["src/wgsextract_cli/core/haplogrep_trees.json"], repository=root)
+        == "all"
+    )
+
+
+def test_2292_packaged_asset_deleted_file_fails_open(tmp_path: Path) -> None:
+    """Deleting a mapped packaged asset fails open to 'all' even when its reader exists."""
+    root = tmp_path / "repo"
+    for rel, content in {
+        "src/wgsextract_cli/__init__.py": "",
+        "src/wgsextract_cli/core/__init__.py": "",
+        "src/wgsextract_cli/core/haplogrep_trees.py": "MANIFEST = {}\n",
         "tests/test_smoke.py": "def test_ok(): pass\n",
     }.items():
         path = root / rel

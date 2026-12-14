@@ -383,12 +383,11 @@ def test_2292_windows_arm64_gates_package_builds_via_changes_job() -> None:
     assert "scripts/ci_changes.py --windows-arm64 --base HEAD^1 --head HEAD" in workflow
     assert "needs.changes.outputs.build_packages == 'true'" in workflow
     assert "needs.changes.outputs.build_packages != 'true'" in workflow
-    # Every PR path pattern in windows_arm64.yml other than the four Python
-    # source/test files must route to full package rebuilds.
-    python_only = {
-        "src/wgsextract_cli/core/windows_arm64.py",
+    # Every PR path pattern in windows_arm64.yml other than the two test-only
+    # files must route to full package rebuilds (including windows_arm64.py,
+    # copied into FastQC, and restore_pixi_hashes.py, run by install_candidate).
+    test_only = {
         "tests/test_windows_arm64.py",
-        "scripts/restore_pixi_hashes.py",
         "tests/test_pixi_hash_restore.py",
     }
     pr_filters = event_path_filters(workflow_path, "pull_request")
@@ -397,7 +396,7 @@ def test_2292_windows_arm64_gates_package_builds_via_changes_job() -> None:
         if pattern.startswith("!"):
             continue
         sample = pattern.replace("/**", "/sample.txt")
-        expected = sample not in python_only
+        expected = sample not in test_only
         assert windows_arm64_routes([sample])["build_packages"] is expected, pattern
 
 
