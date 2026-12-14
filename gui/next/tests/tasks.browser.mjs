@@ -1515,7 +1515,7 @@ test(
     // 1. Variant lookup has curated copy, Library VCF source, collapsed All options, and query validation.
     await page.goto(`${url}/next/task/gene/${helenSlug}?tool=lookup`);
     await main.getByRole("button", { name: "Look up variant", exact: true }).waitFor();
-    assert.equal(await main.getByText("helen.vcf.gz", { exact: true }).count(), 1); // locator-guard: dynamic — fixture genome filename
+    await main.getByText("helen.vcf.gz", { exact: true }).waitFor(); // locator-guard: dynamic — fixture genome filename
     const lookupOptions = main.locator("details.tool-disclosure", { hasText: "All options" });
     assert.equal(await lookupOptions.getAttribute("open"), null, "All options should start collapsed on lookup");
     await main.getByRole("textbox", { name: "dbSNP rsID" }).waitFor();
@@ -1597,7 +1597,7 @@ test(
     // 4. GTEx expression overlap preselects a person's VCF from the Library and shows curated action copy.
     await page.goto(`${url}/next/task/annotate/${helenSlug}?tool=gtex`);
     await main.getByRole("button", { name: "Annotate with GTEx", exact: true }).waitFor();
-    assert.equal(await main.getByText("helen.vcf.gz", { exact: true }).count(), 1); // locator-guard: dynamic — fixture genome filename
+    await main.getByText("helen.vcf.gz", { exact: true }).waitFor(); // locator-guard: dynamic — fixture genome filename
 
     // 5. Unavailable requested operation uses humanised label instead of leaking raw CLI op name.
     await page.goto(`${url}/next/task/save-space?tool=fastq-archive&op=reads%2Frestore`);
