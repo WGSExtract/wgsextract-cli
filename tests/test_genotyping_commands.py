@@ -1227,7 +1227,7 @@ def eh(tmp_path, monkeypatch):
     return Namespace(calls=calls, catalog=catalog, ref=ref, result=result)
 
 
-def _sex_reads(x, y):
+def _xy_contig_reads(x, y):
     reads = []
     for i in range(x):
         reads += pair(f"x{i}", "chrX", 5_000_000 + 1000 * i)
@@ -1240,7 +1240,7 @@ def test_str_sizes_repeats_and_flags_those_outside_the_normal_range(
     tmp_path, eh, caplog
 ):
     caplog.set_level(logging.INFO)
-    path = bam(tmp_path / "in" / "NA12878.bam", _sex_reads(10, 2))
+    path = bam(tmp_path / "in" / "NA12878.bam", _xy_contig_reads(10, 2))
     out = tmp_path / "out"
     result = api.health.repeats(
         api.HealthRepeatsParams(
@@ -1304,7 +1304,7 @@ def test_str_all_normal_has_no_warnings(tmp_path, eh, caplog):
                 "HTT", "CAG", "chr4:3074876-3074933", "17/19", "17-17/19-19"))}
         ), encoding="utf-8"
     )  # fmt: skip
-    path = bam(tmp_path / "s.bam", _sex_reads(4, 0))
+    path = bam(tmp_path / "s.bam", _xy_contig_reads(4, 0))
     run_wgsextract("health", "repeats", "-i", path, "--ref", str(eh.ref),
                    "--catalog", str(eh.catalog), "--sex", "female")  # fmt: skip
     assert "1 of 1 disease repeats are in the normal range." in caplog.text
@@ -1502,7 +1502,7 @@ def test_str_on_hg19_says_notch2nlc_is_unavailable(tmp_path, eh):
     """#643 review: ExpansionHunter's hg19 catalog (and the bundled long-read
     one) lack NOTCH2NLC, which GRCh37 doesn't hold."""
     hg19 = {**HG38, "chr1": 249_250_621}
-    path = bam(tmp_path / "in" / "s.bam", _sex_reads(4, 0), contigs=hg19)
+    path = bam(tmp_path / "in" / "s.bam", _xy_contig_reads(4, 0), contigs=hg19)
     result = api.health.repeats(
         api.HealthRepeatsParams(input=Path(path), ref=eh.ref, sex="female",
                             outdir=tmp_path / "out", threads=1)
@@ -1527,7 +1527,7 @@ def test_str_on_hg19_says_notch2nlc_is_unavailable(tmp_path, eh):
     ],
 )
 def test_issue_856_str_refuses_unknown_sex_from_sparse_capture(tmp_path, eh, x, y):
-    path = bam(tmp_path / "s.bam", _sex_reads(x, y) or pair("p", "chr1", 1000))
+    path = bam(tmp_path / "s.bam", _xy_contig_reads(x, y) or pair("p", "chr1", 1000))
     with pytest.raises(WGSExtractError, match="Unknown sample sex"):
         run_wgsextract("health", "repeats", "-i", path, "--ref", str(eh.ref),
                        "--catalog", str(eh.catalog))  # fmt: skip
@@ -1535,7 +1535,7 @@ def test_issue_856_str_refuses_unknown_sex_from_sparse_capture(tmp_path, eh, x, 
 
 
 def test_str_prefers_info_cached_sex_and_an_explicit_sex(tmp_path, eh):
-    path = bam(tmp_path / "s.bam", _sex_reads(10, 0))
+    path = bam(tmp_path / "s.bam", _xy_contig_reads(10, 0))
     (tmp_path / "s.bam.wgse_info.json").write_text(
         json.dumps({
             "md5_signature": calculate_bam_md5(path, None), "gender": "Male",
@@ -1557,7 +1557,7 @@ def test_str_reports_expansionhunter_failure(tmp_path, eh, monkeypatch):
         tmp_path,
         {"ExpansionHunter": FAKE_EH.format(fail=True, result=str(eh.result))},
     )
-    path = bam(tmp_path / "s.bam", _sex_reads(2, 0))
+    path = bam(tmp_path / "s.bam", _xy_contig_reads(2, 0))
     with pytest.raises(
         WGSExtractError,
         match=r"ExpansionHunter failed \(exit 1\): .*Reference contig chr4 is missing$",
@@ -1567,7 +1567,7 @@ def test_str_reports_expansionhunter_failure(tmp_path, eh, monkeypatch):
 
 
 def test_str_needs_the_reference_and_a_catalog(tmp_path, eh):
-    path = bam(tmp_path / "s.bam", _sex_reads(2, 0))
+    path = bam(tmp_path / "s.bam", _xy_contig_reads(2, 0))
     with pytest.raises(WGSExtractError, match="--ref is required"):
         run_wgsextract("health", "repeats", "-i", path, "--catalog", str(eh.catalog))
     with pytest.raises(WGSExtractError, match="Variant catalog not found"):
