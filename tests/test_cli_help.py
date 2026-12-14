@@ -286,12 +286,12 @@ def _materialize_fresh_help_index(probe_cache: Path, destination: Path) -> bool:
     env = _help_cache_env(probe_cache)
     if managed:
         materialize_code = (
-            "import runpy, sys\n"
+            "import sys\n"
             "from pathlib import Path\n"
             "import wgsextract_cli.cli.help_index as hi\n"
-            "cache_dir = Path(sys.argv[1])\n"
+            "cache_dir = Path(sys.argv.pop(1))\n"
             "hi.cache_path = lambda k: cache_dir / 'cli' / k / 'help-index.json'\n"
-            "runpy.run_module('wgsextract_cli.cli.help_index', run_name='__main__')\n"
+            "raise SystemExit(hi.main([]))\n"
         )
         subprocess.run(
             [sys.executable, "-c", materialize_code, str(probe_cache)],

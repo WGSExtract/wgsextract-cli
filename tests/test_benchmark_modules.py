@@ -259,11 +259,15 @@ def _parse_benchmark_fake_data_args(
                 return None
             try:
                 parsed_cfg = tomllib.loads(cfg_path.read_text(encoding="utf-8"))
-            except (OSError, tomllib.TOMLDecodeError):
+            except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
                 return None
             if not isinstance(parsed_cfg, dict) or set(parsed_cfg) - {
                 "state_directory"
             }:
+                return None
+            if "state_directory" in parsed_cfg and not isinstance(
+                parsed_cfg["state_directory"], str
+            ):
                 return None
             seen_prefix.add("--config")
             i += 2
