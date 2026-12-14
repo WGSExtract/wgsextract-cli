@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.cli_helpers import run_cli
 from tests.real_smoke_data import (
     RealDataset,
     dataset_from_benchmark_cache,
@@ -17,7 +18,6 @@ from tests.real_smoke_data import (
 )
 from tests.smoke_utils import (
     check_tool,
-    run_cli,
     vep_cache_dir,
     verify_bam,
     verify_fastq,

@@ -12,9 +12,10 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft202012Validator
 
+from tests.cli_helpers import get_cli_command
 from tests.home_isolation import state_directory_setting
 from tests.server_helpers import Mcp, _serve
-from tests.smoke_utils import ensure_fake_data, get_cli_command
+from tests.smoke_utils import ensure_fake_data
 from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli import __version__
 from wgsextract_cli.cli.dispatch import dispatch_command

@@ -1,13 +1,21 @@
 import csv
 import os
-import shutil
+import tempfile
 import unittest
 from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import bgzip_index, sam_to_bam, write_fasta
-from tests.smoke_utils import REPO_ROOT, run_cli
+from tests.cli_helpers import run_cli
+from tests.fakes.in_process_cli import run_cli_in_process
+from tests.htslib_helpers import sam_to_bam, write_fasta
+from tests.tool_version_cache import install_tool_version_cache
+from tests.vcf_pipeline_helpers import fast_bgzip_index_text
+
+
+@pytest.fixture(autouse=True)
+def _fast_batch_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_tool_version_cache(monkeypatch)
 
 
 @pytest.mark.parametrize(
@@ -22,7 +30,7 @@ def test_1247_batch_recovers_when_dialect_sniffing_fails(tmp_path, contents):
     batch = tmp_path / "batch.tsv"
     batch.write_text(contents, encoding="utf-8-sig")
 
-    rc, _, stderr = run_cli(
+    rc, _, stderr = run_cli_in_process(
         ["analyze", "comprehensive", "--batch", str(batch), "--outdir", str(tmp_path)]
     )
 
@@ -36,7 +44,7 @@ def test_1247_batch_recovers_when_dialect_sniffing_fails(tmp_path, contents):
 def test_1247_batch_does_not_report_success_without_any_samples(tmp_path, contents):
     batch = tmp_path / "empty.csv"
     batch.write_text(contents, encoding="utf-8")
-    rc, _, stderr = run_cli(
+    rc, _, stderr = run_cli_in_process(
         ["analyze", "comprehensive", "--batch", str(batch), "--outdir", str(tmp_path)]
     )
     assert rc == 2
@@ -45,10 +53,9 @@ def test_1247_batch_does_not_report_success_without_any_samples(tmp_path, conten
 
 class TestAnalyzeBatch(unittest.TestCase):
     def setUp(self):
-        self.outdir = str(REPO_ROOT / "out" / "tests" / "analyze_batch")
-        if os.path.exists(self.outdir):
-            shutil.rmtree(self.outdir)
-        os.makedirs(self.outdir, exist_ok=True)
+        self._tmp = tempfile.TemporaryDirectory(prefix="analyze_batch_")
+        self.addCleanup(self._tmp.cleanup)
+        self.outdir = self._tmp.name
 
         self.scan_dir = os.path.join(self.outdir, "scan_dir")
         os.makedirs(self.scan_dir, exist_ok=True)
@@ -73,7 +80,7 @@ class TestAnalyzeBatch(unittest.TestCase):
         empty = os.path.join(self.outdir, "empty")
         os.makedirs(empty, exist_ok=True)
         batch_file = os.path.join(self.outdir, "empty-batch.csv")
-        rc, stdout, stderr = run_cli(
+        rc, stdout, stderr = run_cli_in_process(
             ["analyze", "batch-gen", "--directory", empty, "--output", batch_file]
         )
         self.assertNotEqual(rc, 0)
@@ -92,7 +99,7 @@ class TestAnalyzeBatch(unittest.TestCase):
             batch_file,
         ]
 
-        rc, stdout, stderr = run_cli(args)
+        rc, stdout, stderr = run_cli_in_process(args)
         self.assertEqual(rc, 0)
         self.assertTrue(os.path.exists(batch_file))
 
@@ -127,15 +134,13 @@ class TestAnalyzeBatch(unittest.TestCase):
             ],
             sample / "sample.bam",
         )
-        plain = sample / "sample.vcf"
-        plain.write_text(
+        vcf = fast_bgzip_index_text(
+            sample / "sample.vcf.gz",
             "##fileformat=VCFv4.2\n"
             "##contig=<ID=chr1,length=10000>\n"
             "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
             "chr1\t101\t.\tA\tG\t50\tPASS\t.\n",
-            encoding="utf-8",
         )
-        vcf = bgzip_index(plain)
         batch_file = os.path.join(self.outdir, "run_batch.csv")
         with open(batch_file, "w", encoding="utf-8", newline="") as f:
             writer = csv.writer(f)

@@ -20,11 +20,11 @@ from wgsextract_cli.api._params import json_schema as json_schema
 from wgsextract_cli.core.config import get_config_path
 from wgsextract_cli.core.config import settings as settings
 from wgsextract_cli.core.utils import UsageError as UsageError
-from wgsextract_cli.server.operations import PathGuard as PathGuard
-from wgsextract_cli.server.operations import RequestError as RequestError
 from wgsextract_cli.server.operations import find as find
 from wgsextract_cli.server.operations import operations as operations
-from wgsextract_cli.server.operations import params_from_json as params_from_json
+from wgsextract_cli.server.path_guard import PathGuard as PathGuard
+from wgsextract_cli.server.path_guard import RequestError as RequestError
+from wgsextract_cli.server.path_guard import params_from_json as params_from_json
 
 
 def test_1711_sign_create_rejects_walk_and_implied_output_symlink_escapes(

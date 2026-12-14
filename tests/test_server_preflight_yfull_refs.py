@@ -18,12 +18,12 @@ import pytest
 from tests.cli_helpers import run_wgsextract
 from tests.consent_worker import read_worker_access, recorded_worker
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
-from tests.server_helpers import _serve
-from tests.test_online_only_files import (
+from tests.online_only_helpers import (
     _CLOUD_REPARSE_TAG,
     _cloud_stat_key,
     _patch_cloud_stats,
 )
+from tests.server_helpers import _serve
 from tests.test_server_contracts import validate
 from wgsextract_cli.commands import _extract_yfull
 from wgsextract_cli.commands._extract_helpers import base_args
@@ -38,7 +38,7 @@ from wgsextract_cli.core.ref_library.assets import (
     sequence_signature,
 )
 from wgsextract_cli.core.utils import run_command
-from wgsextract_cli.server.operations import PathGuard
+from wgsextract_cli.server.path_guard import PathGuard
 from wgsextract_cli.server.reference_probe import (
     t2t_diagnostics,
     y_mt_reference,

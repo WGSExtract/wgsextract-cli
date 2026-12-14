@@ -19,6 +19,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from tests.aadr_fixtures import fake_aadr_download as fake_aadr_download
 from tests.htslib_helpers import needs_htslib, needs_tools
 from tests.http_server import serving
 from wgsextract_cli.commands.ref import library_commands

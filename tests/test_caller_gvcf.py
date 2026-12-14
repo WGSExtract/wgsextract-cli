@@ -2,29 +2,29 @@
 fixture alignments, samtools and bcftools; only the callers are faked."""
 
 import gzip
+import hashlib
 import os
 import random
 import shlex
 import shutil
 import stat
-import subprocess
 import sys
-import tempfile
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from contextlib import suppress
-from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any
 
 import pytest
 
+from tests import fast_htslib_queries
 from tests.fake_tool_launchers import expose_tool_fakes, python_tool
 from tests.fakes.in_process_callers import (
-    _build_process,
-    install_in_process_caller_fakes,
+    _CompletedProcess as _CallerCompletedProcess,
 )
+from tests.fakes.in_process_callers import install_in_process_caller_fakes
+from tests.fakes.in_process_cli import _CompletedProcess
 from tests.htslib_helpers import (
     needs_htslib,
     sam_to_bam,
@@ -32,6 +32,7 @@ from tests.htslib_helpers import (
     vcf_body,
     write_fasta,
 )
+from tests.prepared_data import cacheable_tool, copy_prepared
 from tests.test_clair3 import clair3_gpu as clair3_gpu
 from tests.test_clair3 import fake_clair3 as fake_clair3
 from tests.test_clair3 import gpu_call, make_model
@@ -40,16 +41,21 @@ from tests.test_parabricks import gpu as gpu
 from tests.test_parabricks import parabricks_x86 as parabricks_x86
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import (
+    cached_lazy_parser,
+)
+from tests.vcf_pipeline_helpers import (
     fast_bgzip_index as bgzip_index,
 )
-from tests.vcf_pipeline_helpers import read_vcf_gt, read_vcf_rows
+from tests.vcf_pipeline_helpers import (
+    read_vcf_calls as vcf_calls,
+)
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.commands.vcf.caller_ploidy import PloidyInterval
 from wgsextract_cli.commands.vcf.reference_evidence import clip_gvcf, publish_gvcf
-from wgsextract_cli.core import process_registry
-from wgsextract_cli.core.dependencies import clear_tool_caches
-from wgsextract_cli.core.file_lock import exclusive_lock
-from wgsextract_cli.core.pixi_lock import file_stamp
+from wgsextract_cli.core import _managed_popen, process_registry, utils
+from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.reference_evidence import (
     INDEX_ROLE,
     ROLE,
@@ -65,96 +71,91 @@ from wgsextract_cli.core.vcf_output import publish_called_vcf
 pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 
 
-def vcf_calls(vcf: str | Path, region: str | None = None) -> list[tuple[str, ...]]:
-    return [
-        (row[0], row[1], row[3], row[4], read_vcf_gt(row, 0))
-        for row in read_vcf_rows(vcf, region=region)
-    ]
+def _install_safe_terminate(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_terminate = process_registry.terminate_trees
+
+    def safe_terminate(processes: Sequence[Any]) -> None:
+        real = []
+        for proc in processes:
+            pid = getattr(proc, "pid", None)
+            if isinstance(proc, (_CompletedProcess, _CallerCompletedProcess)) or not (
+                isinstance(pid, int) and pid > 0
+            ):
+                if hasattr(proc, "terminate"):
+                    proc.terminate()
+            else:
+                real.append(proc)
+        if real:
+            real_terminate(real)
+
+    for module in (process_registry, utils, _managed_popen):
+        monkeypatch.setattr(module, "terminate_trees", safe_terminate)
+    for mod_name in (
+        "wgsextract_cli.core.containers",
+        "wgsextract_cli.core._tabix_sweep",
+        "wgsextract_cli.commands.vcf.export",
+    ):
+        loaded = sys.modules.get(mod_name)
+        if loaded is not None and hasattr(loaded, "terminate_trees"):
+            monkeypatch.setattr(loaded, "terminate_trees", safe_terminate)
 
 
-_REAL_SUBPROCESS_RUN = subprocess.run
-_PLOIDY_QUERY_CACHE: dict[tuple[str, tuple[int, ...], str], tuple[int, str, str]] = {}
+def _install_guarded_fast_htslib_queries(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Pre-resolve tool paths before hooking ProcessRegistry.spawn so spawn
+    # never calls get_tool_path() (or triggers pixi info) under locks.
+    pre_resolved: dict[str, str] = {}
+    allowed_paths: set[Path] = set()
+    for tool_name in ("bcftools", "samtools", "tabix"):
+        configured = get_tool_path(tool_name)
+        if configured and cacheable_tool(configured):
+            pre_resolved[tool_name] = configured
+            if tool_name in ("bcftools", "tabix"):
+                with suppress(OSError):
+                    allowed_paths.add(Path(configured).resolve())
+    if not allowed_paths:
+        return
+    monkeypatch.setattr(fast_htslib_queries, "get_tool_path", pre_resolved.get)
+    prev_spawn = process_registry.ProcessRegistry.spawn
+    fast_htslib_queries.install_fast_htslib_queries(monkeypatch)
+    fast_spawn = process_registry.ProcessRegistry.spawn
 
-
-def _atomic_write_text(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(text)
-        os.replace(tmp_name, path)
-    except BaseException:
-        with suppress(OSError):
-            os.unlink(tmp_name)
-        raise
-
-
-def _install_ploidy_query_cache(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Cache read-only ``bcftools call --ploidy <alias>?`` probes at spawn."""
-    current_spawn = process_registry.ProcessRegistry.spawn
-
-    def spawn(
+    def guarded_spawn(
         self: process_registry.ProcessRegistry,
-        key: str,
-        command: Sequence[str],
+        name: str,
+        cmd: Sequence[str],
+        *,
+        factory: Any = None,
         **kwargs: Any,
-    ) -> subprocess.Popen[Any]:
-        cmd = [str(part) for part in command]
-        if (
-            len(cmd) == 4
-            and Path(cmd[0]).name == "bcftools"
-            and cmd[1:3] == ["call", "--ploidy"]
-            and cmd[3].endswith("?")
-            and kwargs.get("stdout") == subprocess.PIPE
-        ):
-            env = cast(Mapping[str, str] | None, kwargs.get("env"))
-            path_env = env.get("PATH") if env is not None else None
-            found = (
-                shutil.which(cmd[0], path=path_env)
-                if Path(cmd[0]).name == cmd[0]
-                else cmd[0]
+    ) -> Any:
+        cmd_list = [os.fspath(part) for part in cmd]
+        if len(cmd_list) >= 2 and cmd_list[1:] != ["--version"]:
+            exe = cmd_list[0]
+            env = kwargs.get("env")
+            if env is not None and not Path(exe).is_absolute():
+                return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+            candidate = (
+                shutil.which(exe) if os.sep not in exe and "/" not in exe else exe
             )
-            if found and (exe := Path(found)).is_file():
-                stamp = file_stamp(exe)
-                if stamp is not None:
-                    cache_key = (str(exe.resolve()), stamp, cmd[3])
-                    cached = _PLOIDY_QUERY_CACHE.get(cache_key)
-                    if cached is None:
-                        res = _REAL_SUBPROCESS_RUN(
-                            [str(exe), *cmd[1:]],
-                            capture_output=True,
-                            text=True,
-                            stdin=subprocess.DEVNULL,
-                            check=False,
-                        )
-                        cached = (res.returncode, res.stdout or "", res.stderr or "")
-                        _PLOIDY_QUERY_CACHE[cache_key] = cached
-                    return cast(
-                        subprocess.Popen[Any],
-                        _build_process(cmd, cached[0], cached[1], cached[2], kwargs),
-                    )
-        return current_spawn(self, key, command, **kwargs)
+            if candidate:
+                with suppress(OSError):
+                    if Path(candidate).resolve() in allowed_paths:
+                        return fast_spawn(self, name, cmd, factory=factory, **kwargs)
+        return prev_spawn(self, name, cmd, factory=factory, **kwargs)
 
-    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", spawn)
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", guarded_spawn)
 
 
 @pytest.fixture(autouse=True)
 def _fast_caller_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install_safe_terminate(monkeypatch)
+    _install_guarded_fast_htslib_queries(monkeypatch)
     install_in_process_caller_fakes(monkeypatch)
-    _install_ploidy_query_cache(monkeypatch)
-
-
-@cache
-def _cli_parser() -> tuple[Any, Any]:
-    from wgsextract_cli.cli.parser import build_parser
-
-    return build_parser(lazy=True)
 
 
 def run_wgsextract(*argv: str) -> None:
     from wgsextract_cli.cli.parser import parse_args
 
-    args, _ = parse_args(*_cli_parser(), list(argv))
+    args, _ = parse_args(*cached_lazy_parser(), list(argv))
     args.func(args)
 
 
@@ -165,56 +166,37 @@ LENGTH = 12000
 
 @pytest.fixture(scope="module")
 def _sample_template(tmp_path_factory: pytest.TempPathFactory) -> SimpleNamespace:
+    root = tmp_path_factory.mktemp("gvcf-sample")
     rng = random.Random(863)
     sequences = {
         chrom: "".join(rng.choice("ACGT") for _ in range(LENGTH))
         for chrom in ("chr20", "chrX", "chrY")
     }
     sequences["chrM"] = "".join(rng.choice("ACGT") for _ in range(500))
-    base = tmp_path_factory.getbasetemp()
-    shared = base.parent if os.environ.get("PYTEST_XDIST_WORKER") else base
-    root = shared / "_caller_gvcf_shared" / "gvcf-sample"
-    ready = root / ".ready"
-    if not ready.is_file():
-        root.parent.mkdir(parents=True, exist_ok=True)
-        with exclusive_lock(root.parent / ".gvcf-sample.lock", timeout=180):
-            if not ready.is_file():
-                if root.exists():
-                    shutil.rmtree(root)
-                root.mkdir(parents=True, exist_ok=True)
-                write_fasta(root / "hg38.fa", sequences, assembly="GRCh38")
-                rows = [
-                    "@HD\tVN:1.6\tSO:coordinate",
-                    "@RG\tID:r\tSM:sample\tPL:ONT",
-                ]
-                rows += [
-                    f"@SQ\tSN:{chrom}\tLN:{len(seq)}"
-                    for chrom, seq in sequences.items()
-                ]
-                alt = {
-                    ("chr20", 1000): "het",
-                    ("chrX", PAR_START - 1): "hom",
-                    ("chrX", PAR_START): "het",
-                }
-                for chrom in ("chr20", "chrX"):
-                    seq = sequences[chrom]
-                    for i, start in enumerate(range(700, LENGTH - 300, 10)):
-                        bases = list(seq[start - 1 : start + 149])
-                        for (contig, pos), kind in alt.items():
-                            if contig == chrom and start <= pos < start + 150:
-                                if kind == "hom" or i % 2:
-                                    bases[pos - start] = (
-                                        "A" if bases[pos - start] != "A" else "C"
-                                    )
-                        rows.append(
-                            f"{chrom}_{i}\t0\t{chrom}\t{start}\t60\t150M\t*\t0\t0"
-                            f"\t{''.join(bases)}\t{'I' * 150}\tRG:Z:r"
-                        )
-                sam_to_bam(rows, root / "sample.bam")
-                _atomic_write_text(ready, "ok\n")
-    return SimpleNamespace(
-        ref=root / "hg38.fa", bam=root / "sample.bam", sequences=sequences
-    )
+    ref = write_fasta(root / "hg38.fa", sequences, assembly="GRCh38")
+    rows = ["@HD\tVN:1.6\tSO:coordinate", "@RG\tID:r\tSM:sample\tPL:ONT"]
+    rows += [f"@SQ\tSN:{chrom}\tLN:{len(seq)}" for chrom, seq in sequences.items()]
+    alt = {
+        ("chr20", 1000): "het",
+        ("chrX", PAR_START - 1): "hom",
+        ("chrX", PAR_START): "het",
+    }
+    # Cover every tested locus and PAR/block-padding window at 15x depth.
+    read_windows = {"chr20": range(700, 1700, 10), "chrX": range(8500, 11200, 10)}
+    for chrom, starts in read_windows.items():
+        seq = sequences[chrom]
+        for i, start in enumerate(starts):
+            bases = list(seq[start - 1 : start + 149])
+            for (contig, pos), kind in alt.items():
+                if contig == chrom and start <= pos < start + 150:
+                    if kind == "hom" or i % 2:
+                        bases[pos - start] = "A" if bases[pos - start] != "A" else "C"
+            rows.append(
+                f"{chrom}_{i}\t0\t{chrom}\t{start}\t60\t150M\t*\t0\t0"
+                f"\t{''.join(bases)}\t{'I' * 150}\tRG:Z:r"
+            )
+    bam = Path(sam_to_bam(rows, root / "sample.bam"))
+    return SimpleNamespace(ref=ref, bam=bam, sequences=sequences)
 
 
 @pytest.fixture
@@ -485,20 +467,103 @@ def test_partitioned_gvcf_is_cut_at_the_par_edge_and_records_excluded_bases_863(
 
 
 @pytest.fixture(scope="module")
-def _initial_1125_cache(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> dict[bool, Path]:
-    return {
-        True: tmp_path_factory.mktemp("initial-1125-gvcf"),
-        False: tmp_path_factory.mktemp("initial-1125-none"),
-    }
+def _caller_1125_cache_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return shared_basetemp_cache(tmp_path_factory, "caller-gvcf-1125")
+
+
+def _shared_1125_dir(
+    cache_dir: Path, sample: SimpleNamespace, evidence: bool
+) -> Path | None:
+    bcftools = shutil.which("bcftools")
+    samtools = shutil.which("samtools")
+    if not (
+        bcftools and samtools and cacheable_tool(bcftools) and cacheable_tool(samtools)
+    ):
+        return None
+    repo_root = Path(__file__).resolve().parents[1]
+    digest = hashlib.sha256(
+        b"\0".join(
+            [
+                b"caller-gvcf-1125-v1",
+                str(evidence).encode(),
+                sample.bam.read_bytes(),
+                sample.ref.read_bytes(),
+                Path(bcftools).read_bytes(),
+                Path(samtools).read_bytes(),
+                (repo_root / "pixi.lock").read_bytes(),
+            ]
+        )
+    ).hexdigest()
+    return cache_dir / f"caller-gvcf-1125-{digest}"
+
+
+def _install_failing_bcftools(
+    bindir: Path, bcftools: str, stage: str, evidence: bool
+) -> None:
+    if os.name == "nt":
+        python_tool(
+            bindir,
+            "bcftools",
+            "import os, subprocess, sys\n"
+            "args = sys.argv[1:]\n"
+            f"if args[0] == {stage!r} and (\n"
+            "    any(a.endswith('bounded.g.vcf.gz') for a in args) if args[0] == 'concat'\n"
+            f"    else '-T' in args and '.ploidy_' in args[args.index('-T') + 1] and ('-Ou' in args) == {evidence!r}\n"
+            "):\n"
+            f"    subprocess.run([{bcftools!r}, *args], check=True)\n"
+            "    sys.exit('controlled gather failure after writing')\n"
+            f"os.execv({bcftools!r}, [{bcftools!r}, *args])\n",
+        )
+        return
+    bindir.mkdir(parents=True, exist_ok=True)
+    wrapper = bindir / "bcftools"
+    quoted = shlex.quote(bcftools)
+    if stage == "concat":
+        match_block = (
+            'if [ "$1" = "concat" ]; then\n'
+            '  for a in "$@"; do\n'
+            '    case "$a" in\n'
+            "      *bounded.g.vcf.gz) fail=1; break ;;\n"
+            "    esac\n"
+            "  done\n"
+            "fi\n"
+        )
+    else:
+        want_ou = "1" if evidence else "0"
+        match_block = (
+            'if [ "$1" = "sort" ]; then\n'
+            "  has_t=0; has_ou=0; prev=''\n"
+            '  for a in "$@"; do\n'
+            '    if [ "$prev" = "-T" ]; then\n'
+            '      case "$a" in *.ploidy_*) has_t=1 ;; esac\n'
+            "    fi\n"
+            '    if [ "$a" = "-Ou" ]; then has_ou=1; fi\n'
+            '    prev="$a"\n'
+            "  done\n"
+            f'  if [ "$has_t" = "1" ] && [ "$has_ou" = "{want_ou}" ]; then fail=1; fi\n'
+            "fi\n"
+        )
+    wrapper.write_text(
+        "#!/bin/sh\n"
+        "fail=0\n"
+        + match_block
+        + 'if [ "$fail" = "1" ]; then\n'
+        + f'  {quoted} "$@" || exit $?\n'
+        + "  printf '%s\\n' 'controlled gather failure after writing' >&2\n"
+        + "  exit 1\n"
+        + "fi\n"
+        + f'exec {quoted} "$@"\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    wrapper.chmod(0o755)
 
 
 @pytest.mark.parametrize(
     ("stage", "evidence"), [("concat", True), ("sort", True), ("sort", False)]
 )
 def test_1125_failed_partition_pipeline_preserves_previous_indexed_calls(
-    sample, gatk, monkeypatch, _initial_1125_cache, stage, evidence
+    sample, gatk, monkeypatch, _caller_1125_cache_dir, stage, evidence
 ):
     run_wgsextract("sample", "set", "--input", str(sample.bam), "--sex", "Male")
     out = sample.root / "calls"
@@ -510,83 +575,44 @@ def test_1125_failed_partition_pipeline_preserves_previous_indexed_calls(
     names = ["sample_snp.indel.gatk.vcf.gz"]
     if evidence:
         names.append("sample_snp.indel.gatk.g.vcf.gz")
-    cached_dir = _initial_1125_cache[evidence]
-    if all(
-        (cached_dir / (name + suffix)).is_file()
-        for name in names
-        for suffix in ("", ".tbi")
-    ):
+    artifacts = [name + suffix for name in names for suffix in ("", ".tbi")]
+    shared = _shared_1125_dir(_caller_1125_cache_dir, sample, evidence)
+    if shared is not None:
+        if not (
+            (shared / "complete").is_file()
+            and all((shared / rel).is_file() for rel in artifacts)
+        ):
+            shared.parent.mkdir(parents=True, exist_ok=True)
+            staging = shared.with_name(f"{shared.name}.staging")
+            with build_lock(str(shared) + ".lock"):
+                if not (
+                    (shared / "complete").is_file()
+                    and all((shared / rel).is_file() for rel in artifacts)
+                ):
+                    shutil.rmtree(shared, ignore_errors=True)
+                    shutil.rmtree(staging, ignore_errors=True)
+                    staging.mkdir(parents=True)
+                    try:
+                        api.call.small(params)
+                        for rel in artifacts:
+                            shutil.copyfile(out / rel, staging / rel)
+                        (staging / "complete").touch()
+                        staging.rename(shared)
+                    except BaseException:
+                        shutil.rmtree(staging, ignore_errors=True)
+                        raise
         out.mkdir(parents=True, exist_ok=True)
-        for name in names:
-            for suffix in ("", ".tbi"):
-                shutil.copyfile(cached_dir / (name + suffix), out / (name + suffix))
+        for rel in artifacts:
+            if not (out / rel).is_file():
+                copy_prepared(shared / rel, out / rel)
     else:
         api.call.small(params)
-        for name in names:
-            for suffix in ("", ".tbi"):
-                shutil.copyfile(out / (name + suffix), cached_dir / (name + suffix))
-    old = {out / (name + suffix): (out / (name + suffix)).read_bytes()
-           for name in names for suffix in ("", ".tbi")}  # fmt: skip
+    old = {out / rel: (out / rel).read_bytes() for rel in artifacts}
 
     bcftools = shutil.which("bcftools")
     assert bcftools is not None
     bindir = sample.root / "failed-gather-bin"
-    if sys.platform != "win32":
-        bindir.mkdir(parents=True, exist_ok=True)
-        wrapper = bindir / "bcftools"
-        q_real = shlex.quote(bcftools)
-        if stage == "concat":
-            check_block = (
-                'if [ "$1" = "concat" ]; then\n'
-                '  for a in "$@"; do\n'
-                '    case "$a" in *bounded.g.vcf.gz)\n'
-                f'      {q_real} "$@" || exit $?\n'
-                "      printf 'controlled gather failure after writing\\n' >&2\n"
-                "      exit 1\n"
-                "    ;; esac\n"
-                "  done\n"
-                "fi\n"
-            )
-        else:
-            want_ou = "1" if evidence else "0"
-            check_block = (
-                'if [ "$1" = "sort" ]; then\n'
-                '  has_t=0; has_ou=0; prev=""\n'
-                '  for a in "$@"; do\n'
-                '    if [ "$prev" = "-T" ]; then\n'
-                '      case "$a" in *.ploidy_*) has_t=1 ;; esac\n'
-                "    fi\n"
-                '    if [ "$a" = "-Ou" ]; then has_ou=1; fi\n'
-                '    prev="$a"\n'
-                "  done\n"
-                f'  if [ "$has_t" = "1" ] && [ "$has_ou" = "{want_ou}" ]; then\n'
-                f'    {q_real} "$@" || exit $?\n'
-                "    printf 'controlled gather failure after writing\\n' >&2\n"
-                "    exit 1\n"
-                "  fi\n"
-                "fi\n"
-            )
-        wrapper.write_text(
-            f'#!/bin/sh\n{check_block}exec {q_real} "$@"\n',
-            encoding="utf-8",
-            newline="\n",
-        )
-        wrapper.chmod(
-            wrapper.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
-        )
-    else:
-        python_tool(
-            bindir, "bcftools",
-            "import os, subprocess, sys\n"
-            "args = sys.argv[1:]\n"
-            f"if args[0] == {stage!r} and (\n"
-            "    any(a.endswith('bounded.g.vcf.gz') for a in args) if args[0] == 'concat'\n"
-            f"    else '-T' in args and '.ploidy_' in args[args.index('-T') + 1] and ('-Ou' in args) == {evidence!r}\n"
-            "):\n"
-            f"    subprocess.run([{bcftools!r}, *args], check=True)\n"
-            "    sys.exit('controlled gather failure after writing')\n"
-            f"os.execv({bcftools!r}, [{bcftools!r}, *args])\n",
-        )  # fmt: skip
+    _install_failing_bcftools(bindir, bcftools, stage, evidence)
     expose_tool_fakes(monkeypatch, bindir, "bcftools")
     clear_tool_caches()
     result = api.call.small(params, check=False)

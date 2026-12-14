@@ -9,14 +9,14 @@ from typing import Any
 
 import pytest
 
-from tests.server_helpers import _serve, review_download_plan
-from tests.test_library_online_only_macos import _SF_DATALESS, _patch_macos_stat_flags
-from tests.test_online_only_files import (
+from tests.online_only_helpers import (
     _CLOUD_REPARSE_TAG,
     _cloud_stat_key,
     _forbid_reads,
     _patch_cloud_stats,
 )
+from tests.server_helpers import _serve, review_download_plan
+from tests.test_library_online_only_macos import _SF_DATALESS, _patch_macos_stat_flags
 from wgsextract_cli.commands.ref import library_commands
 from wgsextract_cli.core import ancestry_reference, gtex_data, pgs_reference
 from wgsextract_cli.core.config import get_config_path, reload_settings
@@ -27,7 +27,7 @@ from wgsextract_cli.core.paths import FILE_ATTRIBUTE_RECALL_ON_OPEN
 from wgsextract_cli.core.ref_library import catalog as ref_catalog
 from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE
 from wgsextract_cli.server.job_record import Job, save_record
-from wgsextract_cli.server.operations import PathGuard
+from wgsextract_cli.server.path_guard import PathGuard
 
 
 def _online_only(monkeypatch: pytest.MonkeyPatch, *paths: Path) -> list[str]:

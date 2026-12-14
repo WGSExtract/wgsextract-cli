@@ -150,7 +150,7 @@ def managed_jar_dir() -> Path:
 
 def managed_executable(tool: str) -> str | None:
     """``tool`` as ``deps install`` unpacked it from its official release."""
-    from wgsextract_cli.core.managed_binaries import (
+    from wgsextract_cli.core.managed_binary_catalog import (
         MANAGED_BINARIES,
         managed_executable,
     )

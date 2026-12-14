@@ -13,10 +13,11 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft202012Validator
 
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_tools, sam_to_bam
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import (
-    cached_eager_parser,
+    cached_lazy_parser,
     fast_bgzip_bytes,
     fast_bgzip_index_text,
     read_vcf_info,
@@ -28,6 +29,11 @@ from wgsextract_cli.commands._analyze_workflows import run_discovery_filter
 from wgsextract_cli.core import results
 from wgsextract_cli.core.utils import UsageError, run_command
 from wgsextract_cli.core.variant_confidence import Thresholds, label_records, label_vcf
+
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 needs_bcftools = needs_tools("bcftools", "bgzip", "tabix")
@@ -44,6 +50,7 @@ def _share_confidence_xdg_cache(
     monkeypatch: pytest.MonkeyPatch, _confidence_xdg_cache: Path
 ) -> None:
     monkeypatch.setenv("XDG_CACHE_HOME", str(_confidence_xdg_cache))
+    install_fast_htslib_queries(monkeypatch)
 
 
 @cache
@@ -257,7 +264,7 @@ def _run(tmp_path: Path, *argv: str) -> dict:
             sample = argv[argv.index("--vcf-input") + 1]
             reference = reference_for_vcf(tmp_path / "ref.fa.gz", sample, clinvar_arg)
         argv = (*argv, "--ref", str(reference))
-    args, _ = parse_args(*cached_eager_parser(), list(argv))
+    args, _ = parse_args(*cached_lazy_parser(), list(argv))
     try:
         dispatch_command(args, set())
     except SystemExit as error:
@@ -756,11 +763,33 @@ def test_1900_joint_confidence_does_not_inherit_the_wrong_participants_freemix(
     from wgsextract_cli.core.sample_workspace import SampleWorkspace
 
     (tmp_path / "genome-config.toml").write_text("", encoding="utf-8")
-    bam = sam_to_bam([
-        "@HD\tVN:1.6\tSO:coordinate", "@SQ\tSN:chr1\tLN:50",
-        "@RG\tID:run\tSM:MOTHER",
-        "read\t0\tchr1\t1\t60\t5M\t*\t0\t0\tAAAAA\tIIIII\tRG:Z:run",
-    ], tmp_path / "reads.bam")  # fmt: skip
+    bam_path = tmp_path / "reads.bam"
+    if _pysam is not None:
+        hdr = {
+            "HD": {"VN": "1.6", "SO": "coordinate"},
+            "SQ": [{"SN": "chr1", "LN": 50}],
+            "RG": [{"ID": "run", "SM": "MOTHER"}],
+        }
+        with _pysam.AlignmentFile(str(bam_path), "wb", header=hdr) as out:
+            rec = _pysam.AlignedSegment(out.header)
+            rec.query_name = "read"
+            rec.flag = 0
+            rec.reference_id = 0
+            rec.reference_start = 0
+            rec.mapping_quality = 60
+            rec.cigar = ((0, 5),)
+            rec.query_sequence = "AAAAA"
+            rec.query_qualities = _pysam.qualitystring_to_array("IIIII")
+            rec.set_tag("RG", "run")
+            out.write(rec)
+        _pysam.index(str(bam_path))
+        bam = str(bam_path)
+    else:
+        bam = sam_to_bam([
+            "@HD\tVN:1.6\tSO:coordinate", "@SQ\tSN:chr1\tLN:50",
+            "@RG\tID:run\tSM:MOTHER",
+            "read\t0\tchr1\t1\t60\t5M\t*\t0\t0\tAAAAA\tIIIII\tRG:Z:run",
+        ], bam_path)  # fmt: skip
     workspace = SampleWorkspace(tmp_path)
     workspace.record(
         "contamination", bam, 0.1, method="VerifyBamID2", confidence="high"

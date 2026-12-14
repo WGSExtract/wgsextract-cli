@@ -18,9 +18,9 @@ import pytest
 
 from tests.htslib_helpers import bgzip_index, needs_tools, write_build_vcf
 from tests.http_server import serving
+from tests.online_only_helpers import _forbid_reads
 from tests.server_helpers import _serve, estimate_adapter, review_download_plan
 from tests.test_online_only_approvals import _offline
-from tests.test_online_only_files import _forbid_reads
 from tests.test_pharmcat_resources import reference_archive
 from wgsextract_cli import api
 from wgsextract_cli.api import (
@@ -101,12 +101,8 @@ from wgsextract_cli.main import main
 from wgsextract_cli.server.job_record import Job, job_timestamp, save_record
 from wgsextract_cli.server.job_rerun_plan import describe_rerun
 from wgsextract_cli.server.online_only_approval import online_only_digest
-from wgsextract_cli.server.operations import (
-    PathGuard,
-    RequestError,
-    find,
-    params_from_json,
-)
+from wgsextract_cli.server.operation_specs import find_spec as find
+from wgsextract_cli.server.path_guard import PathGuard, RequestError, params_from_json
 from wgsextract_cli.server.preflight import estimate
 
 

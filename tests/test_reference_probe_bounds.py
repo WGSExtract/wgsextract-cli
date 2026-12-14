@@ -45,7 +45,8 @@ from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.core.variant_files import calculate_bam_md5
 from wgsextract_cli.core.vcf_repair import probe_vcf_header
 from wgsextract_cli.server.job_paths import Submission, prepare_submission
-from wgsextract_cli.server.operations import PathGuard, RequestError, operations
+from wgsextract_cli.server.operations import operations
+from wgsextract_cli.server.path_guard import PathGuard, RequestError
 from wgsextract_cli.server.preflight import inspect_submission
 from wgsextract_cli.server.reference_probe import (
     local_reference,

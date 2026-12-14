@@ -10,14 +10,14 @@ from pathlib import Path
 
 import pytest
 
-from tests.server_helpers import estimate_adapter
-from tests.test_online_only_files import (
+from tests.online_only_helpers import (
     _CLOUD_REPARSE_TAG,
     _cloud_stat_key,
     _forbid_reads,
     _patch_cloud_stats,
     _write_minimal_bam,
 )
+from tests.server_preflight_helpers import estimate_adapter
 from wgsextract_cli.core import windows_no_reparse
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.mygenomes import plan as mygenomes_plan
@@ -31,12 +31,8 @@ from wgsextract_cli.core.paths import (
 from wgsextract_cli.core.pinned_folder import PinnedFolder
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.server import online_only_inputs
-from wgsextract_cli.server.operations import (
-    PathGuard,
-    RequestError,
-    find,
-    params_from_json,
-)
+from wgsextract_cli.server.operation_specs import find_spec as find
+from wgsextract_cli.server.path_guard import PathGuard, RequestError, params_from_json
 from wgsextract_cli.server.preflight import estimate
 
 

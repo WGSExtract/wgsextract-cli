@@ -457,8 +457,8 @@ def _annotation_missing(params: Params, build: str | None) -> list[Asset]:
     single = next(
         (
             (track, option)
-            for kind, track, option in INDEXED_ANNOTATIONS
-            if isinstance(params, kind)
+            for cmd, track, option in INDEXED_ANNOTATIONS
+            if params.COMMAND == cmd
         ),
         None,
     )
@@ -665,7 +665,7 @@ def analysis_data_diagnostics(
                 f"Install {target['label']} first with 'wgsextract ref {target['id']}'."
             )
             if name == "annotate/chain":
-                from wgsextract_cli.commands.annotate.chain import (
+                from wgsextract_cli.api.vcf_specs.annotations import (
                     MANDATORY_CHAIN_TRACKS,
                 )
 

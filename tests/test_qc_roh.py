@@ -6,30 +6,39 @@ included) with runs of homozygosity placed inside and outside GNAS
 (20q13.32, 58.84-58.91 Mb), and a sites VCF of population frequencies."""
 
 import gzip
+import hashlib
 import json
+import os
 import random
+import shutil
 from collections.abc import Collection
+from functools import cache
 from pathlib import Path
+from typing import Any
 
 import pytest
 from jsonschema import Draft202012Validator
 
-from tests.htslib_helpers import bgzip_index, needs_htslib
+from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.htslib_helpers import needs_htslib
+from tests.prepared_data import cacheable_tool
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import cached_lazy_parser, fast_bgzip_index
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.api.ancestry import AncestryRohParams
 from wgsextract_cli.cli.dispatch import dispatch_command
-from wgsextract_cli.cli.parser import build_parser, parse_args
-from wgsextract_cli.core import results, roh_regions
+from wgsextract_cli.cli.parser import parse_args
+from wgsextract_cli.core import process_registry, results, roh_regions
+from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.panel import load_annotations
-from wgsextract_cli.server.operations import (
-    PathGuard,
-    RequestError,
-    find,
-    params_from_json,
-)
+from wgsextract_cli.server.operation_specs import find_spec as find
+from wgsextract_cli.server.path_guard import PathGuard, RequestError, params_from_json
 
-pytestmark = needs_htslib
+pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 
 SCHEMA = Path(__file__).parents[1] / (
     "src/wgsextract_cli/assets/schemas/wgsextract.roh.1.schema.json"
@@ -39,6 +48,144 @@ FIRST, LAST = 100_000, 64_400_000
 INSIDE_GNAS = (50_000_000, 62_000_000)
 OUTSIDE = (20_000_000, 32_000_000)
 TO_THE_END = (58_000_000, LAST)
+
+_ROH_INPUT_CACHE: Path | None = None
+
+
+@cache
+def _roh_validator() -> Draft202012Validator:
+    return Draft202012Validator(json.loads(SCHEMA.read_text(encoding="utf-8")))
+
+
+@cache
+def _manifest_validator() -> Draft202012Validator:
+    return Draft202012Validator(results.load_schema())
+
+
+def _resolve_tool_exe(tool_name: str) -> Path | None:
+    configured = get_tool_path(tool_name)
+    if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        return Path(configured).resolve()
+    except OSError:
+        return None
+
+
+def _resolve_cmd_exe(exe: str) -> Path | None:
+    located = (
+        exe if os.sep in exe or (os.altsep and os.altsep in exe) else shutil.which(exe)
+    )
+    if not located:
+        return None
+    try:
+        return Path(located).resolve()
+    except OSError:
+        return None
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _roh_cache_dirs(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    global _ROH_INPUT_CACHE
+    _ROH_INPUT_CACHE = shared_basetemp_cache(tmp_path_factory, "qc-roh-inputs")
+    _ROH_INPUT_CACHE.mkdir(parents=True, exist_ok=True)
+    # Per-worker reflib avoids cross-worker contention on roh_af.prepared()'s
+    # exclusive prepare.lock (held across the entire bcftools roh run) while
+    # still reusing prepared AF tables across all tests on the same worker.
+    return tmp_path_factory.mktemp("qc-roh-reflib")
+
+
+@pytest.fixture(autouse=True)
+def _share_roh_af_cache(
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+    _roh_cache_dirs: Path,
+) -> None:
+    if request.node.name in (
+        "test_issue_1174_prepared_frequencies_reused_until_the_release_changes",
+        "test_pr_1349_review_af_cache_is_a_path_the_server_checks",
+    ):
+        return
+    monkeypatch.setitem(settings, "reference_library", str(_roh_cache_dirs))
+
+
+@pytest.fixture(autouse=True)
+def _fast_htslib_queries(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if request.node.name.startswith("test_issue_1519_roh_distinguishes_tabix_failures"):
+        return
+    htslib_exes = {
+        exe
+        for exe in (_resolve_tool_exe("bcftools"), _resolve_tool_exe("tabix"))
+        if exe is not None
+    }
+    if not htslib_exes:
+        return
+
+    orig_spawn = process_registry.ProcessRegistry.spawn
+    real_terminate_trees = process_registry.terminate_trees
+    install_fast_htslib_queries(monkeypatch)
+    fast_spawn = process_registry.ProcessRegistry.spawn
+
+    def _safe_terminate_trees(processes: Any) -> None:
+        real = [p for p in processes if getattr(p, "pid", 0) > 0]
+        if real:
+            real_terminate_trees(real)
+
+    def _guarded_spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Any,
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        if not kwargs.get("shell") and isinstance(cmd, (list, tuple)) and len(cmd) >= 2:
+            cmd_list = [str(part) for part in cmd]
+            exe = cmd_list[0]
+            if kwargs.get("env") is not None and not os.path.isabs(exe):
+                return orig_spawn(self, name, cmd, factory=factory, **kwargs)
+            if cmd_list[1:] != ["--version"]:
+                resolved = _resolve_cmd_exe(exe)
+                if resolved in htslib_exes:
+                    return fast_spawn(self, name, cmd, factory=factory, **kwargs)
+        return orig_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate_trees)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate_trees)
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _guarded_spawn)
+
+
+def _cached_vcf(key_obj: object, filename: str, build_plain: Any) -> Path | None:
+    if _ROH_INPUT_CACHE is None:
+        return None
+    digest = hashlib.sha256(
+        json.dumps(key_obj, sort_keys=True).encode("utf-8")
+    ).hexdigest()[:24]
+    root = _ROH_INPUT_CACHE / digest
+    target = root / f"{filename}.gz"
+    ready = root / "complete"
+    if ready.is_file() and target.is_file() and Path(f"{target}.tbi").is_file():
+        return target
+    staging = _ROH_INPUT_CACHE / f"{digest}.{os.getpid()}.staging"
+    with build_lock(str(root) + ".lock"):
+        if not (
+            ready.is_file() and target.is_file() and Path(f"{target}.tbi").is_file()
+        ):
+            shutil.rmtree(root, ignore_errors=True)
+            shutil.rmtree(staging, ignore_errors=True)
+            staging.mkdir(parents=True)
+            try:
+                plain = staging / filename
+                build_plain(plain)
+                fast_bgzip_index(plain)
+                (staging / "complete").touch()
+                staging.rename(root)
+            except BaseException:
+                shutil.rmtree(staging, ignore_errors=True)
+                raise
+    return target
 
 
 def _header(
@@ -97,31 +244,51 @@ def _sample(
     calls on every other autosome; ``last`` is the last marker; without
     ``with_gq``, calls are GT only. Autosomes are named 20 without
     ``chr_prefix``; ``extra`` contigs are declared first."""
-    rng = random.Random(1174)
-    other = "chr{}\t{}\t.\tA\tG\t50\tPASS\t.\tGT:GQ\t0/1:60"
-    rows = _elsewhere(range(1, 20), other) if others else []
-    for pos in range(FIRST, last + 1, STEP):
-        p = _af(pos)
-        if interruption == "gap" and 55_000_000 <= pos < 58_000_000:
-            continue
-        if 56_000_000 <= pos < 56_300_000 and interruption:
-            gt, gq = {"het": ("0/1", 60), "weak": ("0/1", 5), "missing": ("./.", 0),
-                      "no_gq": ("0/1", ".")}[interruption]  # fmt: skip
-        elif any(start <= pos <= end for start, end in runs):
-            gt, gq = ("1/1" if rng.random() < p else "0/0"), 60
-        else:
-            alleles = sorted(int(rng.random() < p) for _ in range(2))
-            gt, gq = f"{alleles[0]}/{alleles[1]}", 60
-        rows.append(f"chr20\t{pos}\t.\tA\tG\t50\tPASS\t.\tGT:GQ\t{gt}:{gq}")
-    rows += _elsewhere(range(21, 23), other) if others else []
+
+    def _write(plain: Path) -> None:
+        rng = random.Random(1174)
+        other = "chr{}\t{}\t.\tA\tG\t50\tPASS\t.\tGT:GQ\t0/1:60"
+        rows = _elsewhere(range(1, 20), other) if others else []
+        for pos in range(FIRST, last + 1, STEP):
+            p = _af(pos)
+            if interruption == "gap" and 55_000_000 <= pos < 58_000_000:
+                continue
+            if 56_000_000 <= pos < 56_300_000 and interruption:
+                gt, gq = {"het": ("0/1", 60), "weak": ("0/1", 5), "missing": ("./.", 0),
+                          "no_gq": ("0/1", ".")}[interruption]  # fmt: skip
+            elif any(start <= pos <= end for start, end in runs):
+                gt, gq = ("1/1" if rng.random() < p else "0/0"), 60
+            else:
+                alleles = sorted(int(rng.random() < p) for _ in range(2))
+                gt, gq = f"{alleles[0]}/{alleles[1]}", 60
+            rows.append(f"chr20\t{pos}\t.\tA\tG\t50\tPASS\t.\tGT:GQ\t{gt}:{gq}")
+        rows += _elsewhere(range(21, 23), other) if others else []
+        if not with_gq:
+            rows = [
+                row.replace("\tGT:GQ\t", "\tGT\t").rsplit(":", 1)[0] for row in rows
+            ]
+        if not chr_prefix:
+            rows = [row.removeprefix("chr") for row in rows]
+        header = _header("hg38", chr_prefix, True, lengthless, with_gq, extra)
+        plain.write_text(header + "\n".join(rows) + "\n", encoding="utf-8")
+
+    key = [
+        "sample",
+        [list(r) for r in runs],
+        interruption,
+        others,
+        last,
+        sorted(lengthless),
+        with_gq,
+        chr_prefix,
+        list(extra),
+    ]
+    cached = _cached_vcf(key, "sample.vcf", _write)
+    if cached is not None:
+        return str(cached)
     plain = tmp / "sample.vcf"
-    if not with_gq:
-        rows = [row.replace("\tGT:GQ\t", "\tGT\t").rsplit(":", 1)[0] for row in rows]
-    if not chr_prefix:
-        rows = [row.removeprefix("chr") for row in rows]
-    header = _header("hg38", chr_prefix, True, lengthless, with_gq, extra)
-    plain.write_text(header + "\n".join(rows) + "\n", encoding="utf-8")
-    return bgzip_index(plain)
+    _write(plain)
+    return fast_bgzip_index(plain)
 
 
 def _frequencies(
@@ -130,23 +297,38 @@ def _frequencies(
     shift: float = 0.0,
     chr_prefix: bool = False,
     lengthless: Collection[str] = (),
+    *,
+    writable: bool = False,
 ) -> str:
     """Population AFs at every marker, contigs named 20 (the sample says chr20)
     unless ``chr_prefix``."""
-    chr_ = "chr" if chr_prefix else ""
-    other = chr_ + "{}\t{}\t.\tA\tG\t.\tPASS\tAF=0.5"
-    rows = (
-        _elsewhere(range(1, 20), other)
-        + [
-            f"{chr_}20\t{pos}\t.\tA\tG\t.\tPASS\tAF={_af(pos) + shift:.3f}"
-            for pos in range(FIRST, LAST + 1, STEP)
-        ]
-        + _elsewhere(range(21, 23), other)
-    )
+
+    def _write(plain: Path) -> None:
+        chr_ = "chr" if chr_prefix else ""
+        other = chr_ + "{}\t{}\t.\tA\tG\t.\tPASS\tAF=0.5"
+        rows = (
+            _elsewhere(range(1, 20), other)
+            + [
+                f"{chr_}20\t{pos}\t.\tA\tG\t.\tPASS\tAF={_af(pos) + shift:.3f}"
+                for pos in range(FIRST, LAST + 1, STEP)
+            ]
+            + _elsewhere(range(21, 23), other)
+        )
+        header = _header(build, chr_prefix, False, lengthless)
+        plain.write_text(header + "\n".join(rows) + "\n", encoding="utf-8")
+
+    key = ["freq", build, shift, chr_prefix, sorted(lengthless)]
+    cached = _cached_vcf(key, f"pop_{build}.vcf", _write)
+    if cached is not None:
+        if not writable:
+            return str(cached)
+        dest = tmp / f"pop_{build}.vcf.gz"
+        shutil.copyfile(cached, dest)
+        shutil.copyfile(Path(f"{cached}.tbi"), Path(f"{dest}.tbi"))
+        return str(dest)
     plain = tmp / f"pop_{build}.vcf"
-    header = _header(build, chr_prefix, False, lengthless)
-    plain.write_text(header + "\n".join(rows) + "\n", encoding="utf-8")
-    return bgzip_index(plain)
+    _write(plain)
+    return fast_bgzip_index(plain)
 
 
 def _roh(tmp: Path, vcf: str, af: str, **options: object) -> results.CommandResult:
@@ -160,8 +342,7 @@ def _document(result: results.CommandResult) -> dict:
     assert result.status == "ok", result.error
     report = next(o.path for o in result.outputs if o.role == "roh_report")
     document = json.loads(Path(report).read_text(encoding="utf-8"))
-    schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
-    assert not list(Draft202012Validator(schema).iter_errors(document))
+    assert not list(_roh_validator().iter_errors(document))
     return document
 
 
@@ -429,14 +610,14 @@ def test_issue_1174_prepared_frequencies_reused_until_the_release_changes(
 ):
     monkeypatch.setitem(settings, "reference_library", str(tmp_path / "library"))
     vcf = _sample(tmp_path, [INSIDE_GNAS])
-    frequencies = _frequencies(tmp_path)
+    frequencies = _frequencies(tmp_path, writable=True)
 
     first = _document(_roh(tmp_path, vcf, frequencies))["population_frequencies"]
     again = _document(_roh(tmp_path, vcf, frequencies))["population_frequencies"]
     assert (first["prepared"], again["prepared"]) == ("built", "reused")
     assert again["digest"] == first["digest"]
 
-    _frequencies(tmp_path, shift=0.05)  # a new release at the same path
+    _frequencies(tmp_path, shift=0.05, writable=True)  # a new release at the same path
     changed = _document(_roh(tmp_path, vcf, frequencies))["population_frequencies"]
     assert changed["prepared"] == "built"
     assert "changed" in changed["prepared_reason"]
@@ -448,13 +629,13 @@ def test_issue_1174_cli_writes_segments_markers_and_manifest(tmp_path):
     out = tmp_path / "cli"
     argv = ["ancestry", "roh", "--input", vcf, "--af-file", _frequencies(tmp_path),
             "--af-release", "test panel", "--outdir", str(out)]  # fmt: skip
-    args, _ = parse_args(*build_parser(), argv)
+    args, _ = parse_args(*cached_lazy_parser(), argv)
     dispatch_command(args, set())
 
     manifest = json.loads(
         (out / "manifests" / "sample.roh.manifest.json").read_text(encoding="utf-8")
     )
-    assert not list(Draft202012Validator(results.load_schema()).iter_errors(manifest))
+    assert not list(_manifest_validator().iter_errors(manifest))
     assert {o["role"] for o in manifest["outputs"]} == {
         "roh_segments", "roh_report", "roh_markers"
     }  # fmt: skip

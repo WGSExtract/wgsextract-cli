@@ -21,6 +21,9 @@ from tests.ancestry_helpers import (
     regions_file,
 )
 from tests.htslib_helpers import needs_htslib
+from tests.microarray_template_cache import (
+    packaged_templates as packaged_templates,
+)
 from wgsextract_cli import api
 from wgsextract_cli.core import ancestry_reference, personal_report
 from wgsextract_cli.core.result_card import render_card

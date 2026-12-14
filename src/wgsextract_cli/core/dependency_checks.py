@@ -246,7 +246,7 @@ def _tool_version_at(tool: str, cmd_base: str, *, full_banner: bool = False) -> 
 def _probe_version(tool: str, full_cmd: list[str]) -> str:
     if tool != "haplogrep3":
         return _probe_version_in(tool, full_cmd, None)
-    from wgsextract_cli.core.haplogrep_trees import write_config
+    from wgsextract_cli.core.haplogrep_config import write_config
 
     # Without a configuration in its working directory, Haplogrep 3 loads the
     # one beside its jar and downloads that file's trees into the install.

@@ -18,7 +18,7 @@ def test_929_lookup_documents_require_narrowing_and_preserve_typed_pages(
 from typing_extensions import assert_type
 from {queries.__name__} import QUERIES, query_variants
 from wgsextract_cli.server.lookup_inputs import VariantInputs
-from wgsextract_cli.server.operations import PathGuard
+from wgsextract_cli.server.path_guard import PathGuard
 from wgsextract_cli.server.transport import VariantPage
 
 guard = PathGuard([])

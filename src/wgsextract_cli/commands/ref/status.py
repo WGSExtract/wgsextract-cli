@@ -658,7 +658,7 @@ def _vep_cache_status(cache: str | None, reflib: str) -> dict[str, Any]:
 
 
 def _pharmcat_status(reflib: str) -> dict[str, Any]:
-    from wgsextract_cli.commands.health.pharmcat import PIPELINE_FILES
+    from wgsextract_cli.core.pharmcat_resources import PIPELINE_FILES
 
     path = str(settings.get("pharmcat_directory") or str(Path(reflib, "pharmcat")))
     installed = all(Path(path, n).is_file() for n in PIPELINE_FILES)

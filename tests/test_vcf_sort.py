@@ -18,7 +18,7 @@ from wgsextract_cli.core.utils import UsageError, run_command
 from wgsextract_cli.core.vcf_repair import vcf_sort_memory, vcf_sort_memory_bytes
 from wgsextract_cli.main import main
 from wgsextract_cli.server.disk_reservations import estimate_job_disk
-from wgsextract_cli.server.operations import find as find_operation
+from wgsextract_cli.server.operation_specs import find_spec as find_operation
 
 _HEADER = (
     "##fileformat=VCFv4.2\n"

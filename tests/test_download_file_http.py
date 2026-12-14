@@ -16,9 +16,10 @@ from urllib.request import Request, urlopen
 
 import pytest
 
+from tests.http_fixtures import cancellable_socket_mode as cancellable_socket_mode
 from tests.http_server import RangeServer
 from wgsextract_cli.api import CancelToken
-from wgsextract_cli.core import dev_download_cache
+from wgsextract_cli.core import dev_download_cache, download_progress
 from wgsextract_cli.core.atomic_output import (
     output_publication_scope,
     publication_lock,
@@ -168,6 +169,7 @@ def test_benchmark_md5_failure_drops_unchecked_shared_cache(
 @pytest.fixture(params=("urllib", "segmented"))
 def transport(request, server, monkeypatch):
     if request.param == "segmented":
+        monkeypatch.setattr(download_progress, "SEGMENTED_SIZE_PROBES_ENABLED", True)
         monkeypatch.setattr(segmented, "ranged_revision", ranged_revision)
         monkeypatch.setattr(segmented, "SEGMENTED_MIN_SIZE", 1)
         monkeypatch.setattr(segmented, "SEGMENT_SIZE", 100_000)
@@ -717,6 +719,7 @@ def test_a_poisoned_dev_cache_item_is_dropped_and_fetched_again(
 def segmented_server(server, monkeypatch):
     """Ranged downloads in 1000-byte pieces, one attempt each."""
     server.data = DATA[:10_000]
+    monkeypatch.setattr(download_progress, "SEGMENTED_SIZE_PROBES_ENABLED", True)
     monkeypatch.setattr(segmented, "ranged_revision", ranged_revision)
     monkeypatch.setattr(segmented, "SEGMENTED_MIN_SIZE", 1)
     monkeypatch.setattr(segmented, "SEGMENT_SIZE", 1000)

@@ -20,8 +20,8 @@ from urllib.parse import quote, urlsplit
 import psutil
 import pytest
 
+from tests.cli_helpers import get_cli_command
 from tests.home_isolation import isolated_home_env, state_directory_setting
-from tests.smoke_utils import get_cli_command
 from wgsextract_cli.cli import parser
 from wgsextract_cli.commands import serve as serve_cmd
 from wgsextract_cli.core.utils import UsageError

@@ -2,28 +2,255 @@
 
 import gzip
 import logging
+import os
+import shutil
+import subprocess
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from tests.fakes.in_process_cli import _CompletedProcess, _deliver_stream
+from tests.fast_htslib_queries import (
+    _PYSAM_LOCK,
+    _pysam,
+    install_fast_htslib_queries,
+)
 from tests.htslib_helpers import needs_htslib
+from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import (
     fast_bgzip_index as bgzip_index,
 )
 from tests.vcf_pipeline_helpers import (
     fast_bgzip_index_text,
+    fast_parse_and_dispatch,
     read_vcf_gt,
     read_vcf_ids,
+    read_vcf_info,
     read_vcf_rows,
 )
 from tests.vcf_pipeline_helpers import (
     fast_run_wgsextract as run_wgsextract,
 )
+from wgsextract_cli.core import process_registry
+from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError
 
 pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
+
+
+def _resolve_cacheable_tool(tool: str) -> Path | None:
+    configured = get_tool_path(tool)
+    if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        return Path(configured).resolve()
+    except OSError:
+        return None
+
+
+def _matches_resolved_tool(
+    exe: str, expected: Path | None, env: Mapping[str, str] | None = None
+) -> bool:
+    if expected is None:
+        return False
+    path_env = env.get("PATH") if isinstance(env, Mapping) else None
+    candidate = (
+        shutil.which(exe, path=path_env)
+        if os.sep not in exe and "/" not in exe
+        else exe
+    )
+    if not candidate:
+        return False
+    try:
+        return Path(candidate).resolve() == expected
+    except OSError:
+        return False
+
+
+def _install_safe_terminate(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes: Sequence[Any]) -> None:
+        real = [
+            proc
+            for proc in processes
+            if not isinstance(proc, _CompletedProcess)
+            and isinstance(getattr(proc, "pid", None), int)
+            and proc.pid > 0
+        ]
+        if real:
+            real_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate)
+
+
+def _run_trio_pysam_query(
+    cmd: list[str],
+    bcftools_path: Path | None,
+    env: Mapping[str, str] | None = None,
+) -> tuple[int, str, str] | None:
+    """In-process libhts (pysam) handler for read-only bcftools view -H and
+    the gVCF-detection query used repeatedly across trio runs."""
+    if _pysam is None or len(cmd) < 3:
+        return None
+    if not _matches_resolved_tool(cmd[0], bcftools_path, env):
+        return None
+    args = cmd[1:]
+
+    # bcftools view -H <path>
+    if len(args) == 3 and args[0] == "view" and args[1] == "-H":
+        target = args[2]
+        if target == "-" or not Path(target).is_file():
+            return None
+        with _PYSAM_LOCK:
+            prev = _pysam.set_verbosity(0)
+            try:
+                with _pysam.VariantFile(target) as vf:
+                    return (0, "".join(str(rec) for rec in vf), "")
+            except (OSError, ValueError):
+                return None
+            finally:
+                _pysam.set_verbosity(prev)
+
+    # bcftools query --allow-undef-tags -f "%POS\t%ALT\t%INFO/END\n" [-r REGION] <path>
+    if (
+        len(args) in (5, 7)
+        and args[0] == "query"
+        and args[1] == "--allow-undef-tags"
+        and args[2] == "-f"
+        and args[3] == "%POS\t%ALT\t%INFO/END\n"
+    ):
+        region: str | None = None
+        if len(args) == 7:
+            if args[4] != "-r":
+                return None
+            region = args[5]
+            target = args[6]
+        else:
+            target = args[4]
+        if target == "-" or not Path(target).is_file():
+            return None
+        if region is not None and not Path(f"{target}.tbi").is_file():
+            return None
+        with _PYSAM_LOCK:
+            prev = _pysam.set_verbosity(0)
+            try:
+                with _pysam.VariantFile(target) as vf:
+                    if region is not None:
+                        chrom = region.split(":", 1)[0]
+                        if chrom not in vf.header.contigs:
+                            return (0, "", "")
+                        records = vf.fetch(region=region)
+                    else:
+                        records = vf
+                    lines: list[str] = []
+                    for rec in records:
+                        cols = str(rec).rstrip("\r\n").split("\t")
+                        end_val = read_vcf_info(cols).get("END", ".") or "."
+                        lines.append(f"{cols[1]}\t{cols[4]}\t{end_val}\n")
+                    return (0, "".join(lines), "")
+            except (OSError, ValueError):
+                return None
+            finally:
+                _pysam.set_verbosity(prev)
+
+    return None
+
+
+class _ContextCompletedProcess(_CompletedProcess):
+    """Context-manager-capable completed process handle for ``with popen(...)``."""
+
+    def __enter__(self) -> "_ContextCompletedProcess":
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        for stream in (self.stdout, self.stderr):
+            if stream is not None:
+                stream.close()
+
+
+@pytest.fixture(autouse=True)
+def _fast_trio_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
+    if _pysam is None:
+        return
+    # Pre-resolve before installing any ProcessRegistry.spawn hook so tool
+    # discovery never re-enters _pixi_environments' lock during spawn.
+    bcftools_path = _resolve_cacheable_tool("bcftools")
+    tabix_path = _resolve_cacheable_tool("tabix")
+    if bcftools_path is None and tabix_path is None:
+        return
+    _install_safe_terminate(monkeypatch)
+    real_spawn = process_registry.ProcessRegistry.spawn
+    install_fast_htslib_queries(monkeypatch)
+    fast_spawn = process_registry.ProcessRegistry.spawn
+
+    def _spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Sequence[str],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        cmd_list = [str(part) for part in cmd]
+        cwd = kwargs.get("cwd")
+        stdin = kwargs.get("stdin")
+        env = kwargs.get("env")
+        same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
+        compatible_stdin = stdin in (None, subprocess.DEVNULL)
+        if (
+            len(cmd_list) >= 2
+            and cmd_list[1:] != ["--version"]
+            and same_cwd
+            and compatible_stdin
+        ):
+            is_bcftools = _matches_resolved_tool(cmd_list[0], bcftools_path, env)
+            is_tabix = not is_bcftools and _matches_resolved_tool(
+                cmd_list[0], tabix_path, env
+            )
+            if is_bcftools:
+                result = _run_trio_pysam_query(cmd_list, bcftools_path, env)
+                if result is not None:
+                    code, stdout_text, stderr_text = result
+                    text = bool(kwargs.get("text") or kwargs.get("encoding"))
+                    stdout_target = kwargs.get("stdout")
+                    stderr_target = kwargs.get("stderr")
+                    if stderr_target == subprocess.STDOUT:
+                        stdout_text += stderr_text
+                        stderr_text = ""
+                        stderr_target = None
+                    out_stream, out_data = _deliver_stream(
+                        stdout_target,
+                        stdout_text,
+                        text=text,
+                        fallback_stream=None,
+                    )
+                    err_stream, err_data = _deliver_stream(
+                        stderr_target,
+                        stderr_text,
+                        text=text,
+                        fallback_stream=None,
+                    )
+                    return _ContextCompletedProcess(
+                        cmd_list,
+                        code,
+                        out_stream,
+                        err_stream,
+                        stdout_data=out_data,
+                        stderr_data=err_data,
+                    )
+            if is_bcftools or is_tabix:
+                return fast_spawn(self, name, cmd, factory=factory, **kwargs)
+        return real_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+
 
 HEADER = (
     "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=100000>\n"
@@ -157,28 +384,19 @@ def test_trio_defaults_to_denovo_in_wgse_beside_the_proband_input(
     assert not (tmp_path / "WGSEv6" / "trio_recessive.vcf.gz").exists()
 
 
-@pytest.fixture(scope="module")
-def _precedence_inputs(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> tuple[str, str, str, str]:
-    root = tmp_path_factory.mktemp("trio-precedence")
-    child, mother, father = _trio(
-        root,
-        child=["100 chosen A G 0/1:99"],
-        mother=["100 . A . 0/0:99"],
-        father=["100 . A . 0/0:99"],
-    )
-    default = _vcf(root / "default.vcf.gz", ["100 wrong A G 0/1:99"])
-    return child, mother, father, default
-
-
 @pytest.mark.parametrize(
     "selected", ["input", "vcf-input", "vcf-input-default", "proband"]
 )
 def test_trio_proband_precedence_includes_explicit_input_and_configured_default(
-    tmp_path, monkeypatch, _precedence_inputs, selected
+    tmp_path, monkeypatch, selected
 ):
-    child, mother, father, default = _precedence_inputs
+    child, mother, father = _trio(
+        tmp_path,
+        child=["100 chosen A G 0/1:99"],
+        mother=["100 . A . 0/0:99"],
+        father=["100 . A . 0/0:99"],
+    )
+    default = _vcf(tmp_path / "default.vcf.gz", ["100 wrong A G 0/1:99"])
     monkeypatch.setitem(
         settings,
         "default_input_vcf",
@@ -365,27 +583,20 @@ def test_838_sparse_parent_vcf_is_inconclusive_in_denovo_and_comphet(tmp_path):
     ]
 
 
-@pytest.fixture(scope="module")
-def _missing_parent_fixed(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> tuple[str, str]:
-    root = tmp_path_factory.mktemp("trio-missing-parent")
-    return (
-        _vcf(root / "child.vcf.gz", ["100 candidate A G 0/1:99"]),
-        _vcf(root / "father.vcf.gz", ["100 . A . 0/0:99"]),
-    )
-
-
 @pytest.mark.parametrize("gt", ["./.", "0/.", "./1", "0/0"])
 @pytest.mark.parametrize("gq", [".", "5", "99"])
 def test_838_missing_partial_or_unassessed_parent_is_reported_inconclusive(
-    tmp_path, _missing_parent_fixed, gt, gq
+    tmp_path, gt, gq
 ):
     from wgsextract_cli import api
     from wgsextract_cli.core import personal_report
 
-    child, father = _missing_parent_fixed
-    mother = _vcf(tmp_path / "mother.vcf.gz", [f"100 . A G {gt}:{gq}"])
+    child, mother, father = _trio(
+        tmp_path,
+        child=["100 candidate A G 0/1:99"],
+        mother=[f"100 . A G {gt}:{gq}"],
+        father=["100 . A . 0/0:99"],
+    )
     out = tmp_path / "out"
     result = api.vcf.trio(
         api.VcfTrioParams(
@@ -422,24 +633,18 @@ def test_a_parents_other_allele_does_not_hide_a_denovo(tmp_path):
     assert _ids(tmp_path / "out" / "trio_denovo.vcf.gz") == ["denovo"]
 
 
-@pytest.fixture(scope="module")
-def _joint_family_vcf(tmp_path_factory: pytest.TempPathFactory) -> str:
-    root = tmp_path_factory.mktemp("trio-joint-family")
-    return fast_bgzip_index_text(
-        root / "family.vcf.gz",
+@pytest.mark.parametrize("selection", ["correct", "implicit", "absent", "duplicate"])
+def test_1897_joint_vcf_roles_follow_selected_sample_names(
+    tmp_path: Path, selection: str
+) -> None:
+    plain = tmp_path / "family.vcf"
+    plain.write_text(
         HEADER
         + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tDAD\tKID\tMOM\n"
         + "chr1\t100\tcandidate\tA\tG\t50\tPASS\t.\tGT:GQ\t0/0:99\t0/1:99\t0/0:99\n",
+        encoding="utf-8",
     )
-
-
-@pytest.mark.parametrize("selection", ["correct", "implicit", "absent", "duplicate"])
-def test_1897_joint_vcf_roles_follow_selected_sample_names(
-    tmp_path: Path, _joint_family_vcf: str, selection: str
-) -> None:
-    from wgsextract_cli.main import main
-
-    family = _joint_family_vcf
+    family = bgzip_index(plain)
     files = (family, family, family)
     out = tmp_path / "out"
     args = [
@@ -448,7 +653,7 @@ def test_1897_joint_vcf_roles_follow_selected_sample_names(
     if selection == "correct":
         import json
 
-        main([
+        fast_parse_and_dispatch([
             "vcf", "trio", "--proband", family, "--mother", family, "--father", family,
             "--outdir", str(out), *args,
         ])  # fmt: skip
@@ -580,39 +785,26 @@ def test_rerunning_filter_replaces_the_index(tmp_path):
     assert _ids(out / "filtered.vcf.gz", "chr1:89000-91000") == ["right"]
 
 
-@pytest.fixture(scope="module")
-def _covering_gvcf_fixed(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> tuple[Path, str, str]:
-    from tests.htslib_helpers import write_fasta
-
-    root = tmp_path_factory.mktemp("trio-covering-gvcf")
-    ref = write_fasta(root / "ref.fa", {"chr1": "T" * 1200})
-    block = '##ALT=<ID=NON_REF,Description="Any other allele">\n'
-    child = _vcf(root / "child.vcf.gz", ["500 candidate T A 0/1:50"], length=1200)
-    father = _vcf(
-        root / "father.vcf.gz",
-        ["100 . T <NON_REF> 0/0:99|END=1000"],
-        header=block,
-        length=1200,
-    )
-    return ref, child, father
-
-
 @pytest.mark.parametrize("genotype", ["./.:99", "0/.:99", "0/0:5", "0/0:."])
 def test_838_covering_gvcf_parent_block_preserves_inconclusive_state(
-    tmp_path, _covering_gvcf_fixed, genotype
+    tmp_path, genotype
 ):
-    ref, child, father = _covering_gvcf_fixed
+    from tests.htslib_helpers import write_fasta
+
+    ref = write_fasta(tmp_path / "ref.fa", {"chr1": "T" * 1200})
     block = '##ALT=<ID=NON_REF,Description="Any other allele">\n'
-    mother = _vcf(
-        tmp_path / "mother.vcf.gz",
-        [f"100 . T <NON_REF> {genotype}|END=1000"],
-        header=block,
-        length=1200,
-    )
+    child = _vcf(tmp_path / "child.vcf.gz", ["500 candidate T A 0/1:50"], length=1200)
+    parents = [
+        _vcf(
+            tmp_path / f"{role}.vcf.gz",
+            [f"100 . T <NON_REF> {gt}|END=1000"],
+            header=block,
+            length=1200,
+        )
+        for role, gt in (("mother", genotype), ("father", "0/0:99"))
+    ]
     out = tmp_path / "out"
-    _run_trio((child, mother, father), out, "--ref", str(ref))
+    _run_trio((child, *parents), out, "--ref", str(ref))
     assert _ids(out / "trio_denovo.vcf.gz") == []
     assert _ids(out / "trio_denovo_inconclusive.vcf.gz") == ["candidate"]
 
@@ -635,41 +827,28 @@ def test_838_parent_without_gq_field_is_unassessed(tmp_path):
     assert _ids(out / "trio_denovo_inconclusive.vcf.gz") == ["candidate"]
 
 
-def _ft_vcf(path: Path, role: str, genotypes: tuple[str, str], ft: str) -> str:
-    return fast_bgzip_index_text(
-        path,
-        HEADER
-        + '##FORMAT=<ID=FT,Number=1,Type=String,Description="Genotype filter">\n'
-        + f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{role}\n"
-        + "".join(
-            f"chr1\t{pos}\t{vid}\tA\tG\t50\tPASS\t.\tGT:GQ:FT\t{gt}:99:{ft}\n"
-            for pos, vid, gt in zip(
-                (100, 200), ("denovo", "comphet"), genotypes, strict=True
-            )
-        ),
-    )
-
-
-@pytest.fixture(scope="module")
-def _filtered_parent_fixed(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> tuple[str, str]:
-    root = tmp_path_factory.mktemp("trio-filtered-parent")
-    return (
-        _ft_vcf(root / "child.vcf.gz", "child", ("0/1", "0/1"), "PASS"),
-        _ft_vcf(root / "father.vcf.gz", "father", ("0/0", "0/0"), "PASS"),
-    )
-
-
 @pytest.mark.parametrize("parent_filter", ["PASS", ".", "LowDP", "LowDP;LowGQ"])
-def test_838_filtered_parent_is_inconclusive_despite_high_gq(
-    tmp_path, _filtered_parent_fixed, parent_filter
-):
-    child, father = _filtered_parent_fixed
-    mother = _ft_vcf(
-        tmp_path / "mother.vcf.gz", "mother", ("0/0", "0/1"), parent_filter
-    )
-    files = [child, mother, father]
+def test_838_filtered_parent_is_inconclusive_despite_high_gq(tmp_path, parent_filter):
+    files = []
+    for role, genotypes, ft in (
+        ("child", ("0/1", "0/1"), "PASS"),
+        ("mother", ("0/0", "0/1"), parent_filter),
+        ("father", ("0/0", "0/0"), "PASS"),
+    ):
+        plain = tmp_path / f"{role}.vcf"
+        plain.write_text(
+            HEADER
+            + '##FORMAT=<ID=FT,Number=1,Type=String,Description="Genotype filter">\n'
+            + f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{role}\n"
+            + "".join(
+                f"chr1\t{pos}\t{vid}\tA\tG\t50\tPASS\t.\tGT:GQ:FT\t{gt}:99:{ft}\n"
+                for pos, vid, gt in zip(
+                    (100, 200), ("denovo", "comphet"), genotypes, strict=True
+                )
+            ),
+            encoding="utf-8",
+        )
+        files.append(bgzip_index(plain))
     out = tmp_path / "out"
     _run_trio(files, out, "--mode", "all")
     passed = parent_filter in ("PASS", ".")
@@ -724,25 +903,6 @@ def test_838_inconclusive_output_cannot_overwrite_a_trio_input(tmp_path, alias):
     assert not (tmp_path / "trio_denovo.vcf.gz").exists()
 
 
-@pytest.fixture(scope="module")
-def _normalize_contig_refs(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> dict[str, Path]:
-    from tests.htslib_helpers import write_fasta
-
-    root = tmp_path_factory.mktemp("trio-norm-refs")
-    refs: dict[str, Path] = {}
-    for idx, contig in enumerate(
-        ("11_KI270721v1_random", "Un_KI270302v1", "6_GL000250v2_alt")
-    ):
-        slot = root / f"r{idx}"
-        slot.mkdir()
-        refs[contig] = write_fasta(
-            slot / "ref.fa", {"chr1": "T" * 1200, f"chr{contig}": "T" * 1200}
-        )
-    return refs
-
-
 @pytest.mark.parametrize(
     ("contig", "proband_prefix", "gvcf"),
     [
@@ -753,9 +913,13 @@ def _normalize_contig_refs(
     ],
 )
 def test_trio_normalizes_parent_contigs_without_proband_records(
-    tmp_path, _normalize_contig_refs, contig, proband_prefix, gvcf
+    tmp_path, contig, proband_prefix, gvcf
 ):
-    ref = _normalize_contig_refs[contig]
+    from tests.htslib_helpers import write_fasta
+
+    ref = write_fasta(
+        tmp_path / "ref.fa", {"chr1": "T" * 1200, f"chr{contig}": "T" * 1200}
+    )
     child = _vcf(
         tmp_path / "child.vcf.gz",
         ["500 dn T A 0/1:50"],
@@ -765,18 +929,18 @@ def test_trio_normalizes_parent_contigs_without_proband_records(
     )
     parents = []
     for role in ("mother", "father"):
+        plain = tmp_path / f"{role}.vcf"
         alt, info = ("<*>", "END=1000") if gvcf else (".", ".")
-        parents.append(
-            fast_bgzip_index_text(
-                tmp_path / f"{role}.vcf.gz",
-                HEADER.replace("ID=chr1,length=100000", "ID=1,length=1200")
-                + f"##contig=<ID={contig},length=1200>\n"
-                + ('##ALT=<ID=*,Description="Any other allele">\n' if gvcf else "")
-                + f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{role}\n"
-                + f"1\t500\t.\tT\t{alt}\t50\tPASS\t{info}\tGT:GQ\t0/0:40\n"
-                + f"{contig}\t100\t.\tT\t{alt}\t50\tPASS\t{info}\tGT:GQ\t0/0:40\n",
-            )
+        plain.write_text(
+            HEADER.replace("ID=chr1,length=100000", "ID=1,length=1200")
+            + f"##contig=<ID={contig},length=1200>\n"
+            + ('##ALT=<ID=*,Description="Any other allele">\n' if gvcf else "")
+            + f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{role}\n"
+            + f"1\t500\t.\tT\t{alt}\t50\tPASS\t{info}\tGT:GQ\t0/0:40\n"
+            + f"{contig}\t100\t.\tT\t{alt}\t50\tPASS\t{info}\tGT:GQ\t0/0:40\n",
+            encoding="utf-8",
         )
+        parents.append(bgzip_index(plain, Path(str(plain) + ".gz")))
     out = tmp_path / "out"
     # #1895: a bare proband contig is renamed before the gVCF merge.
     region = ["--region", "chr1:500"] if not proband_prefix and gvcf else []

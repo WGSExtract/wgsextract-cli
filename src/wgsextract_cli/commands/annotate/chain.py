@@ -10,6 +10,9 @@ from pathlib import Path
 from typing import Literal
 
 from wgsextract_cli import __version__
+from wgsextract_cli.api.vcf_specs.annotations import (
+    MANDATORY_CHAIN_TRACKS as MANDATORY_CHAIN_TRACKS,
+)
 from wgsextract_cli.api.vcf_specs.annotations import AnnotateChainParams
 from wgsextract_cli.api.vcf_specs.files import VcfExportParams
 from wgsextract_cli.commands.annotate.chain_progress import AnnotationProgress
@@ -104,9 +107,6 @@ from wgsextract_cli.policy import (
 
 _JOURNAL = "chain_annotate.steps.json"
 _GTEX_SIDECARS = ("chain_" + GTEX_TSV, "chain_" + GTEX_PAIRS_TSV)
-# Tracks that fail `annotate chain` when missing unless --continue-on-error
-# is set; ordinary annotation tracks are skipped without --continue-on-error.
-MANDATORY_CHAIN_TRACKS: frozenset[str] = frozenset({"regulatory", "gtex"})
 
 
 class _AnnotationStepError(WGSExtractError):

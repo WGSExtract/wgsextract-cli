@@ -14,10 +14,10 @@ from pathlib import Path
 
 import pytest
 
+from tests.cli_helpers import parse_wgsextract
 from tests.fake_tool_launchers import python_tool
 from wgsextract_cli import api
 from wgsextract_cli.api.methylation import MethylationPileupParams
-from wgsextract_cli.cli.parser import build_parser
 from wgsextract_cli.cli.platform_support import verify_platform_support
 from wgsextract_cli.commands import methylation
 from wgsextract_cli.core import dependency_checks, pixi_tools
@@ -28,7 +28,7 @@ LENGTHS = {"chr20": 64_444_167, "chr21": 46_709_983}
 
 
 def parse(*argv: str) -> argparse.Namespace:
-    return build_parser()[0].parse_args(["methylation", "pileup", *argv])
+    return parse_wgsextract("methylation", "pileup", *argv)[0]
 
 
 def options(**fields: object) -> methylation.PileupOptions:

@@ -15,8 +15,7 @@ from typing import Any
 
 import pytest
 
-from tests.server_helpers import _serve, estimate_adapter
-from tests.test_online_only_files import (
+from tests.online_only_helpers import (
     _CLOUD_REPARSE_TAG,
     _cloud_stat_key,
     _CloudStatKey,
@@ -24,6 +23,7 @@ from tests.test_online_only_files import (
     _patch_cloud_stats,
     _write_minimal_bam,
 )
+from tests.server_helpers import _serve, estimate_adapter
 from wgsextract_cli.api._specs.extract import ReadsExtractParams
 from wgsextract_cli.core import quick_sex
 from wgsextract_cli.core.config import settings
@@ -32,7 +32,7 @@ from wgsextract_cli.core.paths import (
     FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
 )
 from wgsextract_cli.server.job_paths import online_only_input_entries
-from wgsextract_cli.server.operations import PathGuard
+from wgsextract_cli.server.path_guard import PathGuard
 from wgsextract_cli.server.preflight import estimate
 
 

@@ -107,10 +107,17 @@ def memory_param() -> Any:
 
 def depth_param() -> Any:
     """``--qc-min-depth``, as ``genotype_qc.add_depth_argument`` declares it."""
-    from wgsextract_cli.core.genotype_qc import DEPTH_HELP, _non_negative
+    from wgsextract_cli.core._confidence_rules import (
+        GENOTYPE_DEPTH_HELP,
+        _non_negative,
+    )
 
     return param(
-        None, help=DEPTH_HELP, cli_type=_non_negative, metavar="DEPTH", minimum=0
+        None,
+        help=GENOTYPE_DEPTH_HELP,
+        cli_type=_non_negative,
+        metavar="DEPTH",
+        minimum=0,
     )
 
 
@@ -170,19 +177,19 @@ _CONFIDENCE_DOC = (
 
 
 def confidence_depth_param() -> Any:
-    from wgsextract_cli.core.variant_confidence import DEPTH_HELP
+    from wgsextract_cli.core._confidence_rules import DEPTH_HELP
 
     return _confidence_param(DEPTH_HELP, "read depth")
 
 
 def confidence_gq_param() -> Any:
-    from wgsextract_cli.core.variant_confidence import GQ_HELP
+    from wgsextract_cli.core._confidence_rules import GQ_HELP
 
     return _confidence_param(GQ_HELP, "genotype quality")
 
 
 def _confidence_param(help: str, what: str) -> Any:
-    from wgsextract_cli.core.variant_confidence import _non_negative
+    from wgsextract_cli.core._confidence_rules import _non_negative
 
     return param(
         None,
@@ -196,7 +203,7 @@ def _confidence_param(help: str, what: str) -> Any:
 
 def check_confidence(params: Any) -> None:
     """Refuse crossed confidence thresholds (LOW above HIGH) before any work."""
-    from wgsextract_cli.core.variant_confidence import thresholds_from
+    from wgsextract_cli.core._confidence_rules import thresholds_from
 
     thresholds_from(params)
 

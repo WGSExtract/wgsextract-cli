@@ -1,19 +1,25 @@
 """Focused realign resume regressions."""
 
+import contextlib
 import json
 import os
 import platform
 import re
 import shutil
 import subprocess
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
 
 from tests.fakes.fast_collate import install_fast_samtools_collate
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_read_pairs
+from tests.prepared_data import cacheable_tool
 from tests.realign_fixtures import (
+    install_realign_tool_version_cache,
     prepare_realign_clean_bam,
     prepare_realign_sample,
     realign_session_cache_root,
@@ -49,10 +55,29 @@ from tests.test_realign import (
 from tests.test_realign import (
     source as source,
 )
+from tests.tool_version_cache import (
+    _CACHE as _TOOL_VERSION_CACHE,
+)
+from tests.tool_version_cache import (
+    _platform_key,
+    _worker_cache_key,
+)
+from tests.vcf_pipeline_helpers import cached_lazy_parser
+from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.commands import realign
 from wgsextract_cli.commands.realignment import mapping as realign_mapping
 from wgsextract_cli.commands.realignment import steps as realign_steps
+from wgsextract_cli.core import dependency_checks, file_lock
+from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
+from wgsextract_cli.core.pixi_lock import file_stamp
 from wgsextract_cli.core.utils import WGSExtractError
+
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
 
 pytestmark = pytest.mark.usefixtures("reuse_realign_tool_versions")
 
@@ -62,12 +87,138 @@ def _fast_collate(monkeypatch: pytest.MonkeyPatch) -> None:
     install_fast_samtools_collate(monkeypatch)
 
 
+@contextlib.contextmanager
+def _fast_build_lock(lock_path: str) -> Iterator[None]:
+    """Acquire ``build_lock`` with a tight poll cap so xdist workers wake promptly."""
+    with pytest.MonkeyPatch.context() as patch_ctx:
+        patch_ctx.setattr(file_lock, "BUILD_LOCK_POLL_SECONDS", 0.05)
+        with build_lock(lock_path):
+            yield
+
+
+def _tool_version_entry(
+    tool: str,
+) -> tuple[str, tuple[str, str], tuple[object, ...]] | None:
+    resolved = get_tool_path(tool)
+    if not resolved or not cacheable_tool(resolved):
+        return None
+    exe = Path(resolved).resolve()
+    stamp = file_stamp(exe)
+    plat = _platform_key()
+    cmd_key = (tool, str(exe))
+    fingerprint: tuple[object, ...] = (exe, stamp, None)
+    disk_key = json.dumps(
+        [tool, str(exe), list(stamp) if isinstance(stamp, tuple) else stamp, list(plat)]
+    )
+    return disk_key, cmd_key, fingerprint
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _share_realign_tool_versions(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    """Share fingerprinted real tool-version probes across xdist workers."""
+    tools = ("bwa-mem2", "bwa", "samtools", "minimap2", "samblaster")
+    cache_file = realign_session_cache_root(tmp_path_factory) / "tool-versions.json"
+    cache_file.parent.mkdir(parents=True, exist_ok=True)
+    plat = _platform_key()
+
+    def load_disk() -> dict[str, str]:
+        try:
+            data = json.loads(cache_file.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    entries = {t: e for t in tools if (e := _tool_version_entry(t)) is not None}
+    stored = load_disk()
+    missing: list[str] = []
+    for tool, (disk_key, cmd_key, fingerprint) in entries.items():
+        worker_key = _worker_cache_key(cmd_key, fingerprint, plat)
+        if worker_key in _TOOL_VERSION_CACHE:
+            continue
+        if disk_key in stored:
+            _TOOL_VERSION_CACHE[worker_key] = stored[disk_key]
+        else:
+            missing.append(tool)
+    if not missing:
+        return
+    with _fast_build_lock(str(cache_file) + ".lock"):
+        stored = load_disk()
+        to_probe: list[str] = []
+        for tool in missing:
+            disk_key, cmd_key, fingerprint = entries[tool]
+            worker_key = _worker_cache_key(cmd_key, fingerprint, plat)
+            if disk_key in stored:
+                _TOOL_VERSION_CACHE[worker_key] = stored[disk_key]
+            else:
+                to_probe.append(tool)
+        if not to_probe:
+            return
+        with ThreadPoolExecutor(max_workers=len(to_probe)) as pool:
+            probed = dict(
+                zip(
+                    to_probe,
+                    pool.map(
+                        lambda t: dependency_checks.get_tool_version(
+                            t, full_banner=True
+                        ),
+                        to_probe,
+                    ),
+                    strict=True,
+                )
+            )
+        changed = False
+        for tool, version in probed.items():
+            if version and not version.startswith("Error:"):
+                disk_key, cmd_key, fingerprint = entries[tool]
+                worker_key = _worker_cache_key(cmd_key, fingerprint, plat)
+                _TOOL_VERSION_CACHE[worker_key] = version
+                stored[disk_key] = version
+                changed = True
+        if changed:
+            tmp = cache_file.with_name(f".{cache_file.name}.{os.getpid()}.tmp")
+            tmp.write_text(json.dumps(stored), encoding="utf-8")
+            os.replace(tmp, cache_file)
+
+
+@pytest.fixture(autouse=True)
+def _cached_cli_parser(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Reuse the settings-keyed lazy parser across in-process CLI resume calls."""
+    real_build_parser = cli_parser.build_parser
+    building = False
+
+    def fast_build_parser(*, lazy: bool = False) -> Any:
+        nonlocal building
+        if not lazy or building:
+            return real_build_parser(lazy=lazy)
+        building = True
+        try:
+            return cached_lazy_parser()
+        finally:
+            building = False
+
+    monkeypatch.setattr(cli_parser, "build_parser", fast_build_parser)
+
+
+def _fast_records(bam: Path | str) -> tuple[list[str], str]:
+    """Read BAM header (excluding ``@PG``) and SAM body via pysam when available."""
+    if _pysam is not None:
+        with _pysam.AlignmentFile(str(bam), "rb") as af:
+            header = [line for line in str(af.header).splitlines() if line[:3] != "@PG"]
+            body = "".join(record.to_string() + "\n" for record in af)
+        return header, body
+    return _records(bam)
+
+
 @pytest.fixture(scope="module")
 def resume_sample(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> tuple[Path, str, str, str]:
     root = tmp_path_factory.mktemp("realign-resume")
-    genome, ref, source, _ = prepare_realign_sample(root)
+    with pytest.MonkeyPatch.context() as patch_ctx:
+        patch_ctx.setattr(file_lock, "BUILD_LOCK_POLL_SECONDS", 0.05)
+        genome, ref, source, _ = prepare_realign_sample(root)
     return root, genome, source, ref
 
 
@@ -92,12 +243,15 @@ def clean_resume_records(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> tuple[list[str], str]:
     root, _, _ = resume_input
-    return _records(
-        prepare_realign_clean_bam(
+    with pytest.MonkeyPatch.context() as patch_ctx:
+        patch_ctx.setattr(file_lock, "BUILD_LOCK_POLL_SECONDS", 0.05)
+        install_realign_tool_version_cache(patch_ctx)
+        install_fast_samtools_collate(patch_ctx)
+        bam = prepare_realign_clean_bam(
             root / "keep-fastq",
             cache_root=realign_session_cache_root(tmp_path_factory),
         )
-    )
+    return _fast_records(bam)
 
 
 def _retained_fastq_argv(source: str, ref: str, out: Path, scratch: Path) -> list[str]:
@@ -118,22 +272,82 @@ def clean_retained_fastq_records(
 @pytest.fixture(scope="module")
 def killed_retained_fastq_snapshot(
     resume_input: tuple[Path, str, str],
+    tmp_path_factory: pytest.TempPathFactory,
 ) -> tuple[subprocess.CompletedProcess[str], Path, Path]:
-    root, source, ref = resume_input
-    snap = root / "killed-retained-fastq"
-    snap.mkdir()
-    scratch = snap / "scratch"
-    scratch.mkdir()
-    out = snap / "out"
-    shims = _dying_tools(snap, snap / "calls.log")
-    stopped = _realign_cli(
-        _retained_fastq_argv(source, ref, out, scratch),
-        shims,
-        "bwa mem",
-        "INT",
-        available_memory=1024**3,
-    )
-    return stopped, out, scratch
+    _, source, ref = resume_input
+    session_root = realign_session_cache_root(tmp_path_factory)
+    snap = session_root / "killed-retained-fastq-v1"
+    meta_path = snap / "meta.json"
+
+    def _load() -> tuple[subprocess.CompletedProcess[str], Path, Path] | None:
+        if (
+            (snap / "complete").is_file()
+            and meta_path.is_file()
+            and (snap / "out").is_dir()
+            and (snap / "scratch").is_dir()
+        ):
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            stopped = subprocess.CompletedProcess(
+                meta["args"],
+                meta["returncode"],
+                meta["stdout"],
+                meta["stderr"],
+            )
+            return stopped, snap / "out", snap / "scratch"
+        return None
+
+    loaded = _load()
+    if loaded is not None:
+        return loaded
+
+    snap.parent.mkdir(parents=True, exist_ok=True)
+    with _fast_build_lock(str(snap) + ".lock"):
+        loaded = _load()
+        if loaded is not None:
+            return loaded
+        staging = snap.with_name(f".{snap.name}.{os.getpid()}.staging")
+        shutil.rmtree(staging, ignore_errors=True)
+        staging.mkdir(parents=True)
+        scratch = staging / "scratch"
+        scratch.mkdir()
+        out = staging / "out"
+        shims = _dying_tools(staging, staging / "calls.log")
+        stopped = _realign_cli(
+            _retained_fastq_argv(source, ref, out, scratch),
+            shims,
+            "bwa mem",
+            "INT",
+            available_memory=1024**3,
+        )
+        # Normalize the journal's retained temp paths to the published snapshot path.
+        journal_path = out / "x_aligned.bam.steps.json"
+        if journal_path.is_file():
+            journal_data = json.loads(journal_path.read_text(encoding="utf-8"))
+            old_root = scratch.resolve()
+            new_root = (snap / "scratch").resolve()
+            for item in journal_data["steps"]["extract"]["outputs"]:
+                relative = Path(item["path"]).resolve().relative_to(old_root)
+                item["path"] = str(new_root / relative)
+            journal_path.write_text(
+                json.dumps(journal_data, indent=2), encoding="utf-8"
+            )
+        (staging / "meta.json").write_text(
+            json.dumps(
+                {
+                    "args": list(stopped.args),
+                    "returncode": stopped.returncode,
+                    "stdout": stopped.stdout,
+                    "stderr": stopped.stderr,
+                }
+            ),
+            encoding="utf-8",
+        )
+        (staging / "complete").write_text("ok\n", encoding="utf-8")
+        shutil.rmtree(snap, ignore_errors=True)
+        os.replace(staging, snap)
+        loaded = _load()
+        assert loaded is not None
+        return loaded
 
 
 @pytest.mark.parametrize("failed", [False, True])
@@ -300,7 +514,7 @@ def test_a_run_killed_mid_step_resumes_there_with_identical_output(
     assert "Skipping step extract: complete" in resumed.stderr
     assert "Running step align: an earlier run was interrupted" in resumed.stderr
     assert any(re.fullmatch(die, call) for call in calls)
-    assert _records(bam) == clean_resume_records
+    assert _fast_records(bam) == clean_resume_records
     reindexed = tmp_path / "reindexed.bai"
     _view("index", "-b", "-o", str(reindexed), str(bam))
     assert Path(str(bam) + ".bai").read_bytes() == reindexed.read_bytes()
@@ -387,7 +601,7 @@ def test_722_sigint_resume_reuses_valid_retained_temp_fastqs(
     result = json.loads(resumed.stdout)
     trusted = cache_state in {"valid", "sticky-temp-root"}
     assert result["metrics"]["steps_skipped"] == (1 if trusted else 0)
-    assert _records(out / "x_aligned.bam") == clean_retained_fastq_records
+    assert _fast_records(out / "x_aligned.bam") == clean_retained_fastq_records
     if trusted:
         assert not any(path.exists() for path in retained)
     else:
@@ -414,13 +628,13 @@ def test_truncated_outputs_and_changed_settings_redo_their_steps(
         return done.stderr, log.read_text(encoding="utf-8").splitlines()
 
     realign_again()
-    first = _records(bam)
+    first = _fast_records(bam)
 
     bam.write_bytes(bam.read_bytes()[:-100])
     stderr, calls = realign_again()
     assert "truncated or rewritten" in stderr
     assert "bwa mem" in calls and "samtools collate" not in calls
-    assert _records(bam) == first
+    assert _fast_records(bam) == first
 
     stderr, calls = realign_again("--sample", "Bea")
     assert "settings changed: sample None -> 'Bea'" in stderr

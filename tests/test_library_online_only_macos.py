@@ -19,8 +19,8 @@ from unittest.mock import Mock
 
 import pytest
 
+from tests.online_only_helpers import _DecoratedScandir, _forbid_reads
 from tests.test_mygenomes import _mg
-from tests.test_online_only_files import _DecoratedScandir, _forbid_reads
 from tests.test_shared_library_mygenomes import _raw, _vcf
 from tests.vep_pgs_helpers import BGZF_EOF, bgzf_block
 from wgsextract_cli.api import ExtractRegionParams
@@ -37,7 +37,7 @@ from wgsextract_cli.core.raw.reader import DiploidFastaReader
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.server import library_mygenomes
 from wgsextract_cli.server.job_paths import online_only_input_entries
-from wgsextract_cli.server.operations import PathGuard
+from wgsextract_cli.server.path_guard import PathGuard
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="Simulates macOS on POSIX")
 

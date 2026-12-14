@@ -7,8 +7,8 @@ from pathlib import Path, PureWindowsPath
 
 import pytest
 
+from tests.cli_helpers import run_cli
 from tests.fake_tool_launchers import expose_tool_fakes, python_tool
-from tests.smoke_utils import run_cli
 from wgsextract_cli import api
 from wgsextract_cli.commands.sign import _manifest_name, _read_manifest
 from wgsextract_cli.core.utils import UsageError, WGSExtractError

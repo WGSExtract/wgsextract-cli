@@ -24,6 +24,8 @@ from pathlib import Path
 import psutil
 import pytest
 
+from tests.alignment_test_helpers import _args as _realign_args
+from tests.alignment_test_helpers import _old_alignment
 from tests.fake_tool_launchers import HOST_IS_WINDOWS, only_tools, python_tool
 from tests.fakes.fast_collate import install_fast_samtools_collate
 from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
@@ -35,8 +37,6 @@ from tests.prepared_data import (
     sparse_truncate,
 )
 from tests.test_alignment_commands import _programs, _samtools, _short_reads
-from tests.test_realign import _args as _realign_args
-from tests.test_realign import _old_alignment
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_run_wgsextract
 from wgsextract_cli.commands import realign

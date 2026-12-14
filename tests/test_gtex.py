@@ -15,8 +15,8 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
-from smoke_utils import run_cli
 
+from tests.cli_helpers import run_cli
 from tests.http_server import RangeServer, serving
 from tests.server_helpers import _serve
 from tests.test_vcf_annotations import REVEL_HEADER, _query, _tsv

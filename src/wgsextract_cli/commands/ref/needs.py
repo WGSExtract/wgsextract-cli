@@ -100,7 +100,7 @@ def parse_command_line(
     from wgsextract_cli.cli.parser import build_parser, parse_args
     from wgsextract_cli.core.genome_library import apply_genome_selection
 
-    parser, base_parser = build_parser()
+    parser, base_parser = build_parser(lazy=True)
     errors = io.StringIO()
     try:
         with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(errors):

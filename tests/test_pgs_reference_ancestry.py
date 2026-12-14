@@ -10,8 +10,8 @@ from typing import Literal
 import pytest
 
 from tests.htslib_helpers import needs_htslib
+from tests.online_only_helpers import _forbid_reads
 from tests.test_online_only_approvals import _offline
-from tests.test_online_only_files import _forbid_reads
 from tests.test_pgs import (
     FIXTURES,
     GOOD_REFERENCE,

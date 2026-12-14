@@ -16,11 +16,10 @@ from pathlib import Path
 
 import pytest
 
-from tests.cli_helpers import run_wgsextract
+from tests.cli_helpers import parse_wgsextract, run_wgsextract
 from tests.fakes.pixi import fake_pixi as fake_pixi
 from tests.htslib_helpers import needs_htslib, needs_tools
 from wgsextract_cli import api
-from wgsextract_cli.cli.parser import build_parser
 from wgsextract_cli.cli.platform_support import verify_platform_support
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
@@ -386,8 +385,8 @@ def test_missing_phaser_names_its_pixi_environment(fake_pixi, monkeypatch):
 
 
 def test_windows_is_refused_before_inputs_are_resolved(monkeypatch):
-    args = build_parser()[0].parse_args(
-        ["call", "phase", "--input", "reads.bam", "--vcf-input", "calls.vcf.gz"]
+    args, _ = parse_wgsextract(
+        "call", "phase", "--input", "reads.bam", "--vcf-input", "calls.vcf.gz"
     )
     monkeypatch.setattr(sys, "platform", "win32")
     with pytest.raises(WGSExtractError, match="not available on Windows.*WSL2"):

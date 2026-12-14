@@ -30,13 +30,8 @@ from tests.server_path_cases import (
     _RecordingFlavour,
 )
 from wgsextract_cli.core.config import settings
-from wgsextract_cli.server.operations import (
-    PathGuard,
-    RequestError,
-    find,
-    find_tool,
-    params_from_json,
-)
+from wgsextract_cli.server.operations import find, find_tool
+from wgsextract_cli.server.path_guard import PathGuard, RequestError, params_from_json
 
 _WINDOWS_GUARD = PathGuard([_DATA], pathmod=_RecordingFlavour())
 _WINDOWS_DESTRUCTIVE_GUARD = PathGuard(

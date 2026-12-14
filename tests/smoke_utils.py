@@ -5,6 +5,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from tests.cli_helpers import run_cli
 from tests.home_isolation import isolated_home_env, state_directory_setting
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import run_command
@@ -147,35 +148,6 @@ def assert_file_contains(file_path: str, pattern: str) -> bool:
             return pattern in content
     except Exception:
         return False
-
-
-def get_cli_command() -> list[str]:
-    """Returns the base command for running the CLI as a subprocess."""
-    return [sys.executable, "-m", "wgsextract_cli.main"]
-
-
-def run_cli(
-    args: list[str],
-    env: dict | None = None,
-    stdin_str: str | None = None,
-    timeout: float | None = None,
-) -> tuple[int, str, str]:
-    """Runs the CLI as a subprocess and returns (returncode, stdout, stderr).
-
-    The subprocess inherits the test's environment, whose home/config dirs the
-    autouse fixture in conftest.py points at an empty per-test home.
-    """
-    result = subprocess.run(
-        get_cli_command() + args,
-        input=stdin_str,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        env={**os.environ, **env} if env else None,
-        timeout=timeout,
-    )
-    return result.returncode, result.stdout, result.stderr
 
 
 def assert_log_contains(stderr: str, pattern: str) -> None:

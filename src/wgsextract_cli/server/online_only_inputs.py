@@ -8,12 +8,6 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from wgsextract_cli.api._params import Params, param_fields
-from wgsextract_cli.api._ref_genomes import (
-    RefDenseSaParams,
-    RefIndexParams,
-    RefVerifyParams,
-)
-from wgsextract_cli.api._specs.ref import RefGeneMapParams
 from wgsextract_cli.core import execution_context, online_only, read_scope
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
 from wgsextract_cli.core.artifact_facts import index_paths, read_header
@@ -332,7 +326,7 @@ def online_only_input_entries(
     skipped: set[str] = set(_OUTPUT_PATH_FIELDS)
     if skips_reference_input(op_name, params, values):
         skipped.add("ref")
-    if references_only and isinstance(params, RefGeneMapParams):
+    if references_only and params.COMMAND == "ref gene-map":
         # --ref locates the library. Checksum discovery below handles installs.
         skipped.add("ref")
     if params.VCF_INPUT_OVERRIDES_INPUT:
@@ -427,16 +421,16 @@ def online_only_input_entries(
                     continue
                 if references_only:
                     path = Path(expand_path(path))
-                if field.name == "ref" and isinstance(params, RefDenseSaParams):
+                if field.name == "ref" and params.COMMAND == "ref dense-sa":
                     from wgsextract_cli.core.dense_suffix_array import (
                         dense_sa_read_paths,
                     )
 
                     for candidate in dense_sa_read_paths(
                         path,
-                        delete=params.delete,
-                        list_files=params.list_files,
-                        interval=params.interval,
+                        delete=bool(getattr(params, "delete", False)),
+                        list_files=bool(getattr(params, "list_files", False)),
+                        interval=int(getattr(params, "interval", 16)),
                     ):
                         record(field.name, candidate)
                     continue
@@ -446,17 +440,17 @@ def online_only_input_entries(
                 if (
                     references_only
                     and reference_argument
-                    and isinstance(params, RefIndexParams)
+                    and params.COMMAND == "ref index"
                 ):
                     # Indexing reads the FASTA and its receipt, not the old indexes.
                     record(field.name, manifest_path(path))
                     continue
                 if op_name == "lineage/mt" and field.name == "ref":
-                    from wgsextract_cli.api._specs.lineage import LineageMtParams
-
+                    mt_input = getattr(params, "input", None)
                     if (
-                        isinstance(params, LineageMtParams)
-                        and is_dfasta_path(params.input)
+                        params.COMMAND == "lineage mt"
+                        and mt_input is not None
+                        and is_dfasta_path(mt_input)
                         and not is_fasta_path(path)
                         and read_scope.may_follow(path)
                         and path.is_file()
@@ -570,8 +564,9 @@ def online_only_input_entries(
         ):
             record(*region_bed)
 
-        if references_only and isinstance(params, RefVerifyParams) and params.ref:
-            folder = Path(expand_path(params.ref))
+        ref_verify_path = getattr(params, "ref", None)
+        if references_only and params.COMMAND == "ref verify" and ref_verify_path:
+            folder = Path(expand_path(ref_verify_path))
             if read_scope.may_follow(folder) and folder.is_dir():
                 selection = _disclosed_reference(folder, "", "", None)
                 if selection.fasta is not None:

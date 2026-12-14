@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Literal, TypedDict
 
 from wgsextract_cli.core import read_scope
-from wgsextract_cli.core.artifact_facts import index_paths
+from wgsextract_cli.core.artifact_records import index_paths
 from wgsextract_cli.core.atomic_output import atomic_write
 from wgsextract_cli.core.drive_speed import drive_speed
 from wgsextract_cli.core.file_lock import exclusive_lock, try_local_lock

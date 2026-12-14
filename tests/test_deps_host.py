@@ -264,7 +264,10 @@ def test_deps_list_reports_offline_download_sizes_from_pixi_lock_and_catalog(
     )
     assert discvr["download_size"] == "~419 MB"
 
+    from wgsextract_cli.core import managed_binary_catalog
+
     monkeypatch.setattr(managed_binaries, "host_platform", lambda: "osx-arm64")
+    monkeypatch.setattr(managed_binary_catalog, "host_platform", lambda: "osx-arm64")
     dorado = optional_tools.tool_row(
         {
             "name": "dorado",

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Annotated
 from urllib.parse import urlsplit
 
-from wgsextract_cli.core.artifacts import ArtifactRecord
+from wgsextract_cli.core.artifact_records import ArtifactRecord
 from wgsextract_cli.core.output_schema import Constraints
 from wgsextract_cli.core.paths import is_cloud_offline
 from wgsextract_cli.core.provenance_records import Fingerprint

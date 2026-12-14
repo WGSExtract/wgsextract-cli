@@ -6,12 +6,8 @@ from tests.server_helpers import client as client
 from tests.server_helpers import work as work
 from tests.server_path_cases import _REGION_LISTS, _RecordingFlavour
 from wgsextract_cli.core.utils import UsageError
-from wgsextract_cli.server.operations import (
-    PathGuard,
-    RequestError,
-    find,
-    params_from_json,
-)
+from wgsextract_cli.server.operation_specs import find_spec as find
+from wgsextract_cli.server.path_guard import PathGuard, RequestError, params_from_json
 
 
 @pytest.mark.parametrize(

@@ -6,6 +6,7 @@ non-regular manifest candidates."""
 from __future__ import annotations
 
 import contextlib
+import functools
 import gzip
 import json
 import os
@@ -16,12 +17,15 @@ from typing import Any
 
 import pytest
 
+from tests.fakes.in_process_cli import install_in_process_cli_children
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib, sam_to_bam
 from tests.lineage_test_helpers import (
     prepared_called_snps,
     run_cli_in_process,
     snp_bam_sample,
 )
+from tests.prepared_data import copy_prepared
 from tests.test_artifact_lineage import (
     _VALIDATOR,
     _bam,
@@ -34,9 +38,53 @@ from tests.test_artifact_lineage import (
     _output,
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import _command_names_snapshot
+from wgsextract_cli.cli import parser as cli_parser
+from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.utils import run_command
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+_REAL_BUILD_PARSER = cli_parser.build_parser
+
+
+@functools.lru_cache(maxsize=32)
+def _cached_lazy_parser(
+    settings_key: tuple[tuple[str, str], ...],
+    command_names: tuple[tuple[str, str], ...],
+) -> tuple[Any, Any]:
+    del settings_key, command_names
+    return _REAL_BUILD_PARSER(lazy=True)
+
+
+@pytest.fixture(autouse=True)
+def _fast_lineage_followups(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_in_process_cli_children(monkeypatch)
+    install_fast_htslib_queries(monkeypatch)
+
+    def _build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
+        if not lazy:
+            return _REAL_BUILD_PARSER(lazy=False)
+        key = tuple(
+            sorted((k, repr(v)) for k, v in settings.items() if k != "state_directory")
+        )
+        return _cached_lazy_parser(key, _command_names_snapshot())
+
+    monkeypatch.setattr(cli_parser, "build_parser", _build_parser)
+
+
+@pytest.fixture(scope="module")
+def _other_bam_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    root = tmp_path_factory.mktemp("lineage-other-bam")
+    return Path(_bam(root / "other.bam", 3000, sample="NA12878"))
+
+
+def _copy_other_bam(template: Path, dest: Path) -> str:
+    copy_prepared(template, dest)
+    bai = Path(f"{template}.bai")
+    if bai.is_file():
+        copy_prepared(bai, Path(f"{dest}.bai"))
+    return str(dest)
 
 
 def _filter(vcf: Path, outdir: Path) -> Path:
@@ -51,7 +99,7 @@ def _filter(vcf: Path, outdir: Path) -> Path:
 @needs_htslib
 @pytest.mark.parametrize("called_here", [True, False])
 def test_1379_filtered_calls_of_another_person_are_refused_like_the_calls(
-    tmp_path: Path, called_here: bool
+    tmp_path: Path, called_here: bool, _other_bam_template: Path
 ) -> None:
     # #1379: a VCF filtered from wgsextract's calls keeps the reads' sample,
     # so another person's reads are refused, not only warned about. Filtered
@@ -66,7 +114,7 @@ def test_1379_filtered_calls_of_another_person_are_refused_like_the_calls(
     assert [Path(r["path"]).name for r in artifact["called_from"]] == (
         ["s.bam"] if called_here else []
     )
-    other = _bam(tmp_path / "other.bam", 3000, sample="NA12878")
+    other = _copy_other_bam(_other_bam_template, tmp_path / "other.bam")
     code, stdout, _ = run_cli_in_process([
         "--json", "analyze", "comprehensive", "--dry-run", "--input", other,
         "--vcf-inputs", str(filtered), "--outdir", str(tmp_path / "a"),
@@ -342,7 +390,7 @@ def test_1379_reads_vouch_only_for_vcfs_named_by_their_sample(tmp_path: Path) ->
 
 @needs_htslib
 def test_1379_a_malformed_manifest_beside_calls_only_loses_their_producer(
-    tmp_path: Path,
+    tmp_path: Path, _other_bam_template: Path
 ) -> None:
     # Review of #1427: a manifest whose outputs isn't a list crashed the
     # producer lookup, and with it analyze's sample check.
@@ -350,7 +398,7 @@ def test_1379_a_malformed_manifest_beside_calls_only_loses_their_producer(
     (calls / "manifests" / "s_snp.vcf.manifest.json").write_text(
         json.dumps({"schema": "wgsextract.result/1", "outputs": 1}), encoding="utf-8"
     )
-    other = _bam(tmp_path / "other.bam", 3000, sample="NA12878")
+    other = _copy_other_bam(_other_bam_template, tmp_path / "other.bam")
     code, stdout, _ = run_cli_in_process([
         "--json", "analyze", "comprehensive", "--dry-run", "--input", other,
         "--vcf-inputs", str(calls / "s_snp.vcf.gz"), "--outdir", str(tmp_path / "a"),
@@ -397,7 +445,11 @@ def test_1379_an_external_vcf_annotated_from_recorded_calls_stays_external(
     ],
 )
 def test_1379_a_neighbouring_manifest_is_trusted_only_when_well_formed(
-    tmp_path: Path, field: str, value: Any, origin: str
+    tmp_path: Path,
+    field: str,
+    value: Any,
+    origin: str,
+    _other_bam_template: Path,
 ) -> None:
     # Review of #1427: malformed producers and ancestry were copied into the
     # next result (breaking its schema) or turned a warning into a refusal,
@@ -407,7 +459,7 @@ def test_1379_a_neighbouring_manifest_is_trusted_only_when_well_formed(
     document = json.loads(path.read_text(encoding="utf-8"))
     _output(document, "snps")["artifact"][field] = value
     path.write_text(json.dumps(document), encoding="utf-8")
-    other = _bam(tmp_path / "other.bam", 3000, sample="NA12878")
+    other = _copy_other_bam(_other_bam_template, tmp_path / "other.bam")
     code, stdout, _ = run_cli_in_process([
         "--json", "analyze", "comprehensive", "--dry-run", "--input", other,
         "--vcf-inputs", str(calls / "s_snp.vcf.gz"), "--outdir", str(tmp_path / "a"),

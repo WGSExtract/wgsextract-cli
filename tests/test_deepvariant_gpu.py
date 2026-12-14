@@ -1,22 +1,28 @@
 """Focused deepvariant gpu regressions."""
 
+import json
+import os
 import re
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from tests.disk_volumes import GIB
-from tests.fake_tool_launchers import expose_tool_fakes
+from tests.fake_tool_launchers import expose_tool_fakes, require_bare_name_fakes
+from tests.fakes.deepvariant import FakeDeepVariant
 from tests.fakes.docker import FakeDocker
 from tests.fakes.gpu import set_gpus
-from tests.fakes.in_process_dv import enable_in_process_dv
+from tests.fakes.in_process_dv import enable_in_process_dv, uses_in_process_dv
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import (
     require_runnable,
     snp_sample,
     vcf_calls,
 )
 from tests.test_deepvariant import (
+    CORE_TOOLS,
     CPU_DIGEST,
     CPU_ID,
     OTHER_DIGEST,
@@ -25,16 +31,12 @@ from tests.test_deepvariant import (
     as_pre601_journal,
     as_v085_journal,
     batch_warned,
-    call,
     configure_ultima_gpu,
     dv_flags,
-    gpu_call,
     gpu_stages,
     pinned_ultima_gpu,
     recorded_images,
     recorded_params,
-    rerun,
-    resume_v085,
     stage_runs,
     ultima_gpu_run,
     without_gpu_driver,
@@ -47,9 +49,6 @@ from tests.test_deepvariant import (
 )
 from tests.test_deepvariant import (
     big_cram as big_cram,
-)
-from tests.test_deepvariant import (
-    dv as dv,
 )
 from tests.test_deepvariant import (
     genome_fai as genome_fai,
@@ -66,19 +65,208 @@ from tests.test_deepvariant import (
 from tests.test_deepvariant import (
     rosetta as rosetta,
 )
-from tests.test_deepvariant import (
-    ultima_gpu as ultima_gpu,
-)
+from tests.tool_version_cache import install_tool_version_cache
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import fast_run_wgsextract
 from wgsextract_cli import api
 from wgsextract_cli.api import _platform_support
 from wgsextract_cli.commands.vcf import deepvariant
 from wgsextract_cli.commands.vcf.deepvariant_pipeline import models as dv_models
+from wgsextract_cli.core import containers
 from wgsextract_cli.core.alignment import memory as alignment_memory
+from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.utils import (
     MissingDependencyError,
     UsageError,
     WGSExtractError,
 )
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@pytest.fixture(scope="module")
+def _default_sample(tmp_path_factory: pytest.TempPathFactory):
+    require_runnable("samtools", "bcftools", "tabix")
+    return snp_sample(tmp_path_factory.mktemp("dv-default-reads"))
+
+
+@pytest.fixture(scope="module")
+def _ultima_sample(tmp_path_factory: pytest.TempPathFactory):
+    require_runnable("samtools", "bcftools", "tabix")
+    return snp_sample(
+        tmp_path_factory.mktemp("dv-ultima-reads"), ULTIMA[0], tags=ULTIMA[1]
+    )
+
+
+def _clone_run_out(src_out: Path, dest_out: Path) -> None:
+    """Copy a module-scoped DeepVariant output directory into a test's outdir."""
+    shutil.copytree(src_out, dest_out, copy_function=shutil.copy2)
+    src_json = json.dumps(str(src_out))[1:-1]
+    dest_json = json.dumps(str(dest_out))[1:-1]
+    for path in (
+        dest_out / "deepvariant.vcf.gz.steps.json",
+        *dest_out.glob("manifests/*.manifest.json"),
+    ):
+        if path.is_file():
+            text = path.read_text(encoding="utf-8")
+            if src_json in text:
+                path.write_text(text.replace(src_json, dest_json), encoding="utf-8")
+
+
+def _mock_64gib_ram(mp: pytest.MonkeyPatch) -> None:
+    mp.setattr(alignment_memory, "total_memory", lambda: 64 * GIB)
+    mp.setattr(alignment_memory, "available_memory", lambda: 64 * GIB)
+
+
+@pytest.fixture(scope="module")
+def _pinned_ultima_out(
+    tmp_path_factory: pytest.TempPathFactory, _default_sample, _ultima_sample
+) -> Path:
+    """One completed pinned ULTIMA GPU run reused read-only by #597 tests."""
+    root = tmp_path_factory.mktemp("dv-pinned-ultima")
+    out = root / "out"
+    with pytest.MonkeyPatch.context() as mp:
+        require_bare_name_fakes()
+        mp.setattr("sys.platform", "linux")
+        mp.setattr("platform.machine", lambda: "x86_64")
+        _mock_64gib_ram(mp)
+        mp.setattr(containers, "OOM_EVENT_GRACE", 0)
+        fake = FakeDeepVariant(
+            root / "deepvariant", CORE_TOOLS["samtools"], CORE_TOOLS["bcftools"]
+        )
+        docker = FakeDocker(root / "docker" / "bin", fake.bin)
+        docker.add_image(deepvariant.DEFAULT_IMAGE)
+        gpus = root / "gpus.json"
+        configure_ultima_gpu(docker, gpus)
+        mp.setenv(
+            "PATH", f"{docker.root.parent / 'bin'}{os.pathsep}{os.environ['PATH']}"
+        )
+        enable_in_process_dv(mp, docker, fake, gpus=gpus)
+        install_fast_htslib_queries(mp)
+        clear_tool_caches()
+        install_tool_version_cache(mp)
+        env = SimpleNamespace(
+            sample=_default_sample,
+            ultima=_ultima_sample,
+            deepvariant=fake,
+            docker=docker,
+            gpus=gpus,
+            out=out,
+            tmp=root,
+        )
+        pinned_ultima_gpu(env)
+        gpu_call(env)
+    return out
+
+
+@pytest.fixture(scope="module")
+def _cpu_pinned_out(tmp_path_factory: pytest.TempPathFactory, _default_sample) -> Path:
+    """One completed CPU digest-pinned run reused read-only by #601 tests."""
+    root = tmp_path_factory.mktemp("dv-cpu-pinned")
+    out = root / "out"
+    with pytest.MonkeyPatch.context() as mp:
+        require_bare_name_fakes()
+        mp.setattr("sys.platform", "linux")
+        mp.setattr("platform.machine", lambda: "x86_64")
+        _mock_64gib_ram(mp)
+        mp.setattr(containers, "OOM_EVENT_GRACE", 0)
+        fake = FakeDeepVariant(
+            root / "deepvariant", CORE_TOOLS["samtools"], CORE_TOOLS["bcftools"]
+        )
+        docker = FakeDocker(root / "docker" / "bin", fake.bin)
+        docker.add_image(
+            deepvariant.DEFAULT_IMAGE, image_id=CPU_ID, repo_digests=(CPU_DIGEST,)
+        )
+        mp.setenv(
+            "PATH", f"{docker.root.parent / 'bin'}{os.pathsep}{os.environ['PATH']}"
+        )
+        enable_in_process_dv(mp, docker, fake)
+        install_fast_htslib_queries(mp)
+        clear_tool_caches()
+        install_tool_version_cache(mp)
+        env = SimpleNamespace(
+            sample=_default_sample,
+            deepvariant=fake,
+            docker=docker,
+            out=out,
+            tmp=root,
+        )
+        call(env)
+    return out
+
+
+def call(dv, *options, reads=None, out=None, threads="4"):
+    fast_run_wgsextract(
+        "call", "small", "--caller", "deepvariant", "--input", str(reads or dv.sample.bam),
+        "--ref", dv.sample.ref, "--outdir", str(out or dv.out), "--threads", threads,
+        *options,
+    )  # fmt: skip
+
+
+def gpu_call(dv, *options):
+    call(dv, "--gpu", *options, reads=dv.ultima.bam)
+
+
+def rerun(dv, *options, **kwargs):
+    """Forget earlier runs, stop failing and call again."""
+    dv.deepvariant.fail(None)
+    dv.deepvariant.clear()
+    dv.docker.clear()
+    call(dv, *options, **kwargs)
+
+
+def resume_v085(dv, image_id, *options, seed_out: Path | None = None):
+    """Run (or clone a seeded run), turn the journal into v0.8.5's, and run again."""
+    digest = pinned_ultima_gpu(dv)
+    if seed_out is not None:
+        _clone_run_out(seed_out, dv.out)
+    else:
+        gpu_call(dv)
+    as_v085_journal(dv, image_id or digest)
+    dv.deepvariant.clear()
+    dv.docker.clear()
+    gpu_call(dv, *options)
+
+
+@pytest.fixture
+def dv(request, tmp_path, monkeypatch, linux_x86, ram, _default_sample):
+    """Reads, Google's image in a fake Docker, 64 GiB of free RAM, and no
+    run_deepvariant on PATH."""
+    ram(64 * GIB)
+    require_bare_name_fakes()
+    fake = FakeDeepVariant(
+        tmp_path / "deepvariant", CORE_TOOLS["samtools"], CORE_TOOLS["bcftools"]
+    )
+    docker = FakeDocker(tmp_path / "docker" / "bin", fake.bin)
+    docker.add_image(deepvariant.DEFAULT_IMAGE)
+    monkeypatch.setenv(
+        "PATH", f"{docker.root.parent / 'bin'}{os.pathsep}{os.environ['PATH']}"
+    )
+    monkeypatch.setattr(alignment_memory, "available_memory", lambda: 64 * GIB)
+    monkeypatch.setattr(containers, "OOM_EVENT_GRACE", 0)
+    if uses_in_process_dv(request.node):
+        enable_in_process_dv(monkeypatch, docker, fake)
+    install_fast_htslib_queries(monkeypatch)
+    clear_tool_caches()
+    install_tool_version_cache(monkeypatch)
+    return SimpleNamespace(
+        sample=_default_sample,
+        deepvariant=fake,
+        docker=docker,
+        out=tmp_path / "out",
+        tmp=tmp_path,
+    )
+
+
+@pytest.fixture
+def ultima_gpu(dv, monkeypatch, _ultima_sample):
+    """Ultima reads on a GPU host: an RTX 3090 with nothing else on it, Docker's
+    NVIDIA runtime and Google's ULTIMA GPU image, but no Parabricks."""
+    dv.gpus = dv.tmp / "gpus.json"
+    configure_ultima_gpu(dv.docker, dv.gpus)
+    install_tool_version_cache(monkeypatch)
+    dv.ultima = _ultima_sample
+    return dv
 
 
 @pytest.mark.parametrize("selection", [[], ["--model-type", "ULTIMA"]])
@@ -102,9 +290,10 @@ def test_ultima_reads_call_on_the_gpu_in_googles_ultima_gpu_image(
     ]  # fmt: skip
 
 
-def test_step_record_keeps_a_digest_pinned_image_reference_valid_597(ultima_gpu):
-    pinned_ultima_gpu(ultima_gpu)
-    gpu_call(ultima_gpu)
+def test_step_record_keeps_a_digest_pinned_image_reference_valid_597(
+    ultima_gpu, _pinned_ultima_out
+):
+    _clone_run_out(_pinned_ultima_out, ultima_gpu.out)
 
     # #597: v0.8.5 recorded ref@sha256:X@sha256:X, which Docker can't parse.
     images = recorded_images(ultima_gpu)
@@ -114,9 +303,9 @@ def test_step_record_keeps_a_digest_pinned_image_reference_valid_597(ultima_gpu)
 
 @pytest.mark.parametrize("image_id", [None, OTHER_DIGEST], ids=["A==B", "A!=B"])
 def test_v085_journal_with_doubled_image_digest_resumes_without_rerun_597(
-    ultima_gpu, image_id
+    ultima_gpu, _pinned_ultima_out, image_id
 ):
-    resume_v085(ultima_gpu, image_id)
+    resume_v085(ultima_gpu, image_id, seed_out=_pinned_ultima_out)
 
     assert ultima_gpu.deepvariant.stages() == []
     assert stage_runs(ultima_gpu) == []
@@ -126,8 +315,10 @@ def test_v085_journal_with_doubled_image_digest_resumes_without_rerun_597(
     )
 
 
-def test_forced_rerun_of_v085_journal_records_the_valid_image_597(ultima_gpu):
-    resume_v085(ultima_gpu, OTHER_DIGEST, "--force")
+def test_forced_rerun_of_v085_journal_records_the_valid_image_597(
+    ultima_gpu, _pinned_ultima_out
+):
+    resume_v085(ultima_gpu, OTHER_DIGEST, "--force", seed_out=_pinned_ultima_out)
 
     assert ultima_gpu.deepvariant.stages() == STAGES
     images = recorded_images(ultima_gpu)
@@ -155,9 +346,11 @@ def test_v085_interrupted_make_examples_keeps_its_shards_597(ultima_gpu):
     )
 
 
-def test_v085_journal_of_another_pinned_image_reruns_597(ultima_gpu, monkeypatch):
+def test_v085_journal_of_another_pinned_image_reruns_597(
+    ultima_gpu, _pinned_ultima_out, monkeypatch
+):
     pinned_ultima_gpu(ultima_gpu)
-    gpu_call(ultima_gpu)
+    _clone_run_out(_pinned_ultima_out, ultima_gpu.out)
     as_v085_journal(ultima_gpu, OTHER_DIGEST)
     other = "google/deepvariant:gh1100-ultima-gpu@" + OTHER_DIGEST
     ultima_gpu.docker.add_image(other, image_id=OTHER_DIGEST)
@@ -171,11 +364,8 @@ def test_v085_journal_of_another_pinned_image_reruns_597(ultima_gpu, monkeypatch
     assert set(recorded_images(ultima_gpu).values()) == {other}
 
 
-def test_step_record_names_a_pullable_image_and_its_build_601(dv):
-    dv.docker.add_image(
-        deepvariant.DEFAULT_IMAGE, image_id=CPU_ID, repo_digests=(CPU_DIGEST,)
-    )
-    call(dv)
+def test_step_record_names_a_pullable_image_and_its_build_601(dv, _cpu_pinned_out):
+    _clone_run_out(_cpu_pinned_out, dv.out)
 
     # #601: the record said google/deepvariant:1.10.0@<image ID>, which
     # Docker can't always pull; the image ID is now kept apart.
@@ -195,11 +385,13 @@ def test_locally_built_image_is_recorded_by_its_tag_and_build_601(dv):
     )
 
 
-def test_pre601_journal_of_the_same_build_resumes_without_rerun_601(dv):
+def test_pre601_journal_of_the_same_build_resumes_without_rerun_601(
+    dv, _cpu_pinned_out
+):
     dv.docker.add_image(
         deepvariant.DEFAULT_IMAGE, image_id=CPU_ID, repo_digests=(CPU_DIGEST,)
     )
-    call(dv)
+    _clone_run_out(_cpu_pinned_out, dv.out)
     as_pre601_journal(dv, CPU_ID)
     dv.deepvariant.clear()
 
@@ -228,11 +420,11 @@ def test_pre601_interrupted_make_examples_keeps_its_shards_601(dv, old_id, resum
     assert vcf_calls(dv.out / "s_snp.indel.deepvariant.vcf.gz") == dv.sample.calls
 
 
-def test_pre601_journal_of_a_replaced_tag_reruns_601(dv):
+def test_pre601_journal_of_a_replaced_tag_reruns_601(dv, _cpu_pinned_out):
     dv.docker.add_image(
         deepvariant.DEFAULT_IMAGE, image_id=CPU_ID, repo_digests=(CPU_DIGEST,)
     )
-    call(dv)
+    _clone_run_out(_cpu_pinned_out, dv.out)
     as_pre601_journal(dv, "sha256:" + "e" * 64)
     dv.deepvariant.clear()
 
@@ -262,9 +454,8 @@ def test_replaced_tag_reruns_601(dv):
 
 
 @pytest.fixture
-def gpu_preflight(tmp_path, monkeypatch):
+def gpu_preflight(tmp_path, monkeypatch, _ultima_sample):
     """GPU and Docker queries work via PATH; no fake container is run."""
-    require_runnable("samtools", "bcftools", "tabix")
     bindir = tmp_path / "bin"
     docker = FakeDocker(bindir, tmp_path / "image")
     gpus = tmp_path / "gpus.json"
@@ -280,9 +471,13 @@ def gpu_preflight(tmp_path, monkeypatch):
         dv_models, "platform", SimpleNamespace(machine=lambda: "x86_64")
     )
     monkeypatch.setitem(deepvariant.settings, "deepvariant_native", "off")
-    sample = snp_sample(tmp_path, ULTIMA[0], tags=ULTIMA[1])
+    install_tool_version_cache(monkeypatch)
     return SimpleNamespace(
-        sample=sample, ultima=sample, docker=docker, gpus=gpus, out=tmp_path / "out"
+        sample=_ultima_sample,
+        ultima=_ultima_sample,
+        docker=docker,
+        gpus=gpus,
+        out=tmp_path / "out",
     )
 
 

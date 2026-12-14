@@ -11,6 +11,7 @@ from wgsextract_cli.api._specs.info import (
     InfoParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
+from wgsextract_cli.cli.info_routing import route_info
 from wgsextract_cli.core.command_messages.info import CLI_HELP
 
 run = command_handler("wgsextract_cli.commands.info.runner", "run")
@@ -63,4 +64,4 @@ def register(
     )
     add_arguments(chip_parser, ChipParams)
     chip_parser.set_defaults(func=chip_handler)
-    parser.set_defaults(func=run)
+    parser.set_defaults(func=run, _post_parse=route_info)

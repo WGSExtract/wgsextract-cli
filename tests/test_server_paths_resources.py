@@ -9,12 +9,8 @@ from tests.server_helpers import client as client
 from tests.server_helpers import work as work
 from wgsextract_cli.api._params import with_config_defaults
 from wgsextract_cli.core.config import settings
-from wgsextract_cli.server.operations import (
-    PathGuard,
-    RequestError,
-    find,
-    params_from_json,
-)
+from wgsextract_cli.server.operation_specs import find_spec as find
+from wgsextract_cli.server.path_guard import PathGuard, RequestError, params_from_json
 
 
 def test_1087_inferred_output_symlink_cannot_escape_allowed_input_folder(tmp_path):

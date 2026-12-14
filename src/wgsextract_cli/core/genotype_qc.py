@@ -16,6 +16,12 @@ from collections.abc import Collection, Iterable, Mapping
 from pathlib import Path
 
 from wgsextract_cli.core import sample_workspace
+from wgsextract_cli.core._confidence_rules import (
+    GENOTYPE_DEPTH_HELP as DEPTH_HELP,
+)
+from wgsextract_cli.core._confidence_rules import (
+    _non_negative as _non_negative,
+)
 from wgsextract_cli.core.alignment.cram_counts import (
     cram_container_totals,
     multi_ref_contigs,
@@ -52,22 +58,6 @@ def _depth_thresholds(min_depth: float | None) -> tuple[float, float]:
         return min_depth, min_depth
     configured = typed_settings()
     return configured.qc_min_diploid_depth, configured.qc_min_haploid_depth
-
-
-DEPTH_HELP = (
-    "Warn below this mean depth for this run; 0 disables (default: config "
-    "qc_min_diploid_depth 15, or qc_min_haploid_depth 3 for chrY/mtDNA)"
-)
-
-
-def _non_negative(text: str) -> float:
-    try:
-        value = float(text)
-    except ValueError:
-        value = -1.0
-    if not value >= 0:
-        raise argparse.ArgumentTypeError(f"must be a non-negative number: {text!r}")
-    return value
 
 
 def add_depth_argument(parser: argparse.ArgumentParser) -> None:

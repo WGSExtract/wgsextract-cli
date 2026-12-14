@@ -50,7 +50,7 @@ def child_placeholder(
             "    from pathlib import Path\n"
             "    from pytest import MonkeyPatch\n"
             "    from tests.test_online_only_approvals import _offline\n"
-            "    from tests.test_online_only_files import _forbid_reads\n"
+            "    from tests.online_only_helpers import _forbid_reads\n"
             f"    file = Path({str(path)!r})\n"
             "    patch = MonkeyPatch()\n"
             "    _offline(patch, file)\n"

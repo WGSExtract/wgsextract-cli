@@ -548,7 +548,7 @@ def test_online_only_catalog_refuses_remove_and_preserves_lab_file(
     """When genome-config.toml is online-only, listing still works without opening
     it, but generated-output eligibility and entry removal fail closed so a local
     lab-marked file whose name looks generated is never deleted."""
-    from tests.test_online_only_files import (
+    from tests.online_only_helpers import (
         _CLOUD_REPARSE_TAG,
         _cloud_stat_key,
         _forbid_reads,

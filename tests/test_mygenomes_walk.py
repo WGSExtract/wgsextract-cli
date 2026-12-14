@@ -19,13 +19,13 @@ from unittest.mock import patch
 
 import pytest
 
-from tests.test_mygenomes import _cli, _mg, _raw, _vcf
-from tests.test_online_only_files import (
+from tests.online_only_helpers import (
     _CLOUD_REPARSE_TAG,
     _cloud_stat_key,
     _forbid_reads,
     _patch_cloud_stats,
 )
+from tests.test_mygenomes import _cli, _mg, _raw, _vcf
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.mygenomes import scan as scan_module

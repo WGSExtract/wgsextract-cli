@@ -25,7 +25,7 @@ from wgsextract_cli.core.microarray.revisions import (
 )
 from wgsextract_cli.core.raw.diploid_codes import encode_diploid_pair
 from wgsextract_cli.core.utils import run_command
-from wgsextract_cli.server.operations import find
+from wgsextract_cli.server.operation_specs import find_spec as find
 
 TEMPLATE = Path(__file__).parent / "fixtures/hirisplex/erasmus-template.csv"
 DOSAGES = [str(i % 3) for i in range(1, 42)]

@@ -8,6 +8,9 @@ from pathlib import Path
 import pytest
 
 from tests.htslib_helpers import needs_htslib
+from tests.microarray_template_cache import (
+    packaged_templates as packaged_templates,
+)
 from wgsextract_cli import api
 from wgsextract_cli.api._specs.raw import RawCompareParams
 from wgsextract_cli.core.utils import run_command

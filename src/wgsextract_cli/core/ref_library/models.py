@@ -3,6 +3,9 @@
 from dataclasses import dataclass
 from pathlib import Path
 
+from wgsextract_cli.core._header_parsing import (
+    sequence_lengths as sequence_lengths,
+)
 from wgsextract_cli.core.builds import (
     CHR1_LENGTH_BUILDS,
     build_from_path,
@@ -69,28 +72,6 @@ def declared_contig_names(header: str) -> tuple[str, ...]:
             if contig_name:
                 names[contig_name] = None
     return tuple(names)
-
-
-def sequence_lengths(header: str) -> dict[str, int]:
-    """Contig lengths from BAM/CRAM @SQ lines, else from VCF ##contig lines."""
-    lengths: dict[str, int] = {}
-    for line in header.splitlines():
-        if not line.startswith("@SQ"):
-            continue
-        fields = dict(
-            part.split(":", 1) for part in line.split("\t")[1:] if ":" in part
-        )
-        if "SN" in fields and fields.get("LN", "").isdigit():
-            lengths[fields["SN"]] = int(fields["LN"])
-    if lengths:
-        return lengths
-    for line in header.splitlines():
-        if line.startswith(_VCF_CONTIG_PREFIX) and line.endswith(">"):
-            metadata = attributes(line[len(_VCF_CONTIG_PREFIX) : -1])
-            name, length = metadata.get("ID"), metadata.get("length", "")
-            if name and length.isdecimal():
-                lengths[name] = int(length)
-    return lengths
 
 
 def _naming(lengths: dict[str, int]) -> str:

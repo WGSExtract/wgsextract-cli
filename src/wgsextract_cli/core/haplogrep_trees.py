@@ -19,6 +19,12 @@ from typing import Any
 
 from wgsextract_cli.core.dev_download_cache import process_umask
 from wgsextract_cli.core.file_lock import build_lock
+from wgsextract_cli.core.haplogrep_config import (
+    CONFIG_FILENAME as CONFIG_FILENAME,
+)
+from wgsextract_cli.core.haplogrep_config import (
+    write_config as write_config,
+)
 from wgsextract_cli.core.online_only import reference_sha256
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.utils import WGSExtractError
@@ -29,7 +35,6 @@ MANIFEST: dict[str, Any] = json.loads(
 )
 TREE_IDS: tuple[str, ...] = tuple(MANIFEST["trees"])
 DEFAULT_TREE: str = MANIFEST["default"]
-CONFIG_FILENAME = "haplogrep3.yaml"
 
 
 @dataclass(frozen=True)
@@ -187,19 +192,3 @@ def ensure_tree(tree_id: str, library: str | Path | None = None) -> HaplogrepTre
         finally:
             archive.unlink(missing_ok=True)
     return tree
-
-
-def write_config(tree: HaplogrepTree | None, home: Path) -> None:
-    """Write a Haplogrep 3 configuration that loads only ``tree`` (or, for a
-    version probe, no tree and no tree repository) into ``home``.
-
-    Haplogrep reads ``haplogrep3.yaml`` from its working directory, else the
-    one beside its jar, whose trees it downloads at startup; it loads a tree
-    listed by the path of its tree.yaml.
-    """
-    trees = f"\n  - {json.dumps(tree.path.absolute().as_posix())}" if tree else " []"
-    (home / CONFIG_FILENAME).write_text(
-        f"repositories: []\nphylotrees:{trees}\n",
-        encoding="utf-8",
-        newline="\n",
-    )

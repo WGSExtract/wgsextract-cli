@@ -16,7 +16,7 @@ import pytest
 from tests.htslib_helpers import needs_tools
 from tests.http_server import RangeServer, serving
 from tests.test_online_only_reference_checksums import _verify_with_consent
-from wgsextract_cli.core import execution_context
+from wgsextract_cli.core import download_progress, execution_context
 from wgsextract_cli.core.bgzf import ensure_bgzf, is_bgzf
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.ref_library import downloads, segmented
@@ -102,6 +102,7 @@ def test_1619_repairs_only_damaged_bgzf_blocks(
 ) -> None:
     segment = 100_000
     if kind == "segmented":
+        monkeypatch.setattr(download_progress, "SEGMENTED_SIZE_PROBES_ENABLED", True)
         monkeypatch.setattr(segmented, "ranged_revision", ranged_revision)
         monkeypatch.setattr(segmented, "SEGMENTED_MIN_SIZE", 1)
         monkeypatch.setattr(segmented, "SEGMENT_SIZE", segment)
@@ -396,6 +397,7 @@ def test_2364_a_complete_linked_partial_is_neither_repaired_nor_published(
     dest = tmp_path / "panel.vcf.gz"
     partial = Path(f"{dest}.partial")
     if finish == "segmented all received":
+        monkeypatch.setattr(download_progress, "SEGMENTED_SIZE_PROBES_ENABLED", True)
         monkeypatch.setattr(segmented, "ranged_revision", ranged_revision)
         monkeypatch.setattr(segmented, "SEGMENTED_MIN_SIZE", 1)
         remote = ranged_revision(server.url)

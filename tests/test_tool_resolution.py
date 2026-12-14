@@ -106,9 +106,10 @@ def test_1713_scoped_config_resolves_its_own_discvrseq(
 
 
 def test_1713_scoped_config_resolves_its_own_managed_tool(tmp_path, monkeypatch):
-    from wgsextract_cli.core import managed_binaries
+    from wgsextract_cli.core import managed_binaries, managed_binary_catalog
 
     monkeypatch.setattr(managed_binaries, "host_platform", lambda: "linux-64")
+    monkeypatch.setattr(managed_binary_catalog, "host_platform", lambda: "linux-64")
     monkeypatch.setenv("PATH", str(tmp_path))
     for name in ("first", "second"):
         jars = tmp_path / name

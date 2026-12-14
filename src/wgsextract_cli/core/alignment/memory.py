@@ -27,8 +27,8 @@ from wgsextract_cli.core.alignment.samtools_commands import (
     parse_memory,
 )
 from wgsextract_cli.core.paths import append_suffix
-from wgsextract_cli.core.ref_library.assets import read_fai_lengths
-from wgsextract_cli.core.results import warn
+from wgsextract_cli.core.ref_library.metadata_io import read_fai_lengths
+from wgsextract_cli.core.result_context import warn
 from wgsextract_cli.core.utils import WGSExtractError
 
 _GIB = 1024**3

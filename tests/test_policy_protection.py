@@ -30,7 +30,7 @@ from wgsextract_cli.policy import (
     y_dna_gate_mode_for_command,
     y_dna_sex_gate_policy,
 )
-from wgsextract_cli.server.operations import PathGuard
+from wgsextract_cli.server.path_guard import PathGuard
 
 
 def test_destructive_and_lab_original_protection_rules() -> None:

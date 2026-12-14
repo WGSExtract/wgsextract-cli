@@ -51,7 +51,7 @@ def test_2181_alignment_fallback_reserves_reference_folder(
     op_name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from wgsextract_cli.server import disk_reservations
-    from wgsextract_cli.server.operations import find
+    from wgsextract_cli.server.operation_specs import find_spec as find
 
     # No input file: the per-job estimator cannot inspect it, so the fallback runs.
     monkeypatch.setattr(disk_reservations, "configured_temp_directory", lambda: None)

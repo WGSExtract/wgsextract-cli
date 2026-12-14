@@ -24,7 +24,7 @@ from wgsextract_cli.core.folder_scope import (
     path_in_root,
 )
 from wgsextract_cli.core.utils import UsageError
-from wgsextract_cli.server.operations import PathGuard, RequestError
+from wgsextract_cli.server.path_guard import PathGuard, RequestError
 
 
 @pytest.mark.parametrize(

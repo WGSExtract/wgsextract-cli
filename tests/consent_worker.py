@@ -37,10 +37,10 @@ def _disclosed_url_origins(request: dict[str, Any]) -> set[str]:
     from wgsextract_cli.api._runtime import scoped_config
     from wgsextract_cli.core.errors import WGSExtractError
     from wgsextract_cli.server.job_rerun_plan import public_download_plan
-    from wgsextract_cli.server.operations import (
+    from wgsextract_cli.server.operation_specs import find_spec as find
+    from wgsextract_cli.server.path_guard import (
         PathGuard,
         RequestError,
-        find,
         params_from_json,
     )
 
@@ -219,7 +219,7 @@ def _run_recorded_worker(
         record_consent_access(deletion_roots=map(Path, deletion_roots)) as access,
     ):
         if online_only:
-            from tests.test_online_only_files import (
+            from tests.online_only_helpers import (
                 _CLOUD_REPARSE_TAG,
                 _cloud_stat_key,
                 _patch_cloud_stats,

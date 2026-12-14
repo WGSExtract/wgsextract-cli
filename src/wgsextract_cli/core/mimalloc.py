@@ -29,7 +29,7 @@ from wgsextract_cli.core.dependencies import get_tool_path, pixi_env_prefix
 from wgsextract_cli.core.native_aligners import apple_silicon
 from wgsextract_cli.core.pixi_tools import is_pixi_tool_command
 from wgsextract_cli.core.process_registry import run_captured
-from wgsextract_cli.core.results import current_result
+from wgsextract_cli.core.result_context import active_result
 from wgsextract_cli.core.tool_catalog import PIXI_TOOL_ENVS
 from wgsextract_cli.core.utils import UsageError
 
@@ -109,7 +109,8 @@ def bcftools_environment(value: str | None) -> dict[str, str]:
         logging.info("bcftools uses the system allocator (mimalloc off).")
     elif apple_silicon():
         extra = _apple_silicon_environment()
-    current_result().add_metrics(bcftools_allocator="mimalloc" if extra else "system")
+    if (result := active_result()) is not None:
+        result.add_metrics(bcftools_allocator="mimalloc" if extra else "system")
     return extra
 
 
@@ -211,5 +212,6 @@ def samtools_cram_executable(
                 "mimalloc variant is unavailable or failed its activation probe."
             )
     logging.info(f"samtools CRAM {version} uses the {allocator} allocator.")
-    current_result().add_metrics(samtools_allocator=allocator)
+    if (result := active_result()) is not None:
+        result.add_metrics(samtools_allocator=allocator)
     return executable

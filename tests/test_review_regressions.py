@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.cli_helpers import parse_wgsextract
 from tests.htslib_helpers import needs_tools
-from wgsextract_cli.cli.parser import build_parser
 from wgsextract_cli.commands.vcf.annotation_helpers import prepare_tabix_annotation
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
@@ -59,7 +59,7 @@ def test_tabix_annotation_rebuilds_an_index_older_than_its_resource(tmp_path):
 
 @pytest.mark.parametrize("build", ["hg19", "grch37", "hs38dh", "grch38", "chm13v2.0"])
 def test_lowercase_build_names_are_accepted(build):
-    args = build_parser()[0].parse_args(["qc", "fake-data", "--build", build])
+    args, _ = parse_wgsextract("qc", "fake-data", "--build", build)
     assert args.build == build
 
 

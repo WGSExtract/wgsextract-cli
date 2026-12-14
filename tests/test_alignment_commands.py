@@ -11,9 +11,11 @@ from pathlib import Path
 
 import pytest
 
-from tests.cli_helpers import run_wgsextract
 from tests.fake_tool_launchers import only_tools, python_tool, require_bare_name_fakes
+from tests.fakes.fast_collate import install_fast_samtools_collate
+from tests.fakes.in_process_cli import install_spawn_hooks
 from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import (
     needs_htslib,
     needs_tools,
@@ -26,6 +28,7 @@ from tests.htslib_helpers import (
 from tests.prepared_data import copy_prepared, sparse_truncate
 from tests.tool_version_cache import install_tool_version_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import fast_run_wgsextract
 from wgsextract_cli import api
 from wgsextract_cli.commands import align
 from wgsextract_cli.commands._extract_helpers import alignments_to_fastq
@@ -37,7 +40,24 @@ from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
-pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions", "_fast_alignment_hooks")
+
+
+@pytest.fixture
+def _fast_alignment_hooks(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_fast_samtools_collate(monkeypatch)
+    install_fast_htslib_queries(monkeypatch)
+    install_spawn_hooks(monkeypatch, cache_bwa_index=True, cache_minimap2_index=True)
+
+
+@pytest.fixture(scope="module")
+def _default_snp_sample(tmp_path_factory: pytest.TempPathFactory):
+    return snp_sample(tmp_path_factory.mktemp("align-snp-sample"))
+
+
+@pytest.fixture(scope="module")
+def _mito_snp_sample(tmp_path_factory: pytest.TempPathFactory):
+    return snp_sample(tmp_path_factory.mktemp("align-mito-sample"), contig="chrM")
 
 
 def _cached_short_reads(work, *, index_bwa=False):
@@ -79,7 +99,7 @@ def _short_reads(work, pairs=120, duplicates=20, comment=0):
 
 def _align(reads, out, *options, paired=True):
     mates = ["--r2", reads.r2] if paired else []
-    run_wgsextract(
+    fast_run_wgsextract(
         "reads", "align", "--r1", reads.r1, *mates, "--ref", reads.ref, "--outdir", str(out),
         *options,
     )  # fmt: skip
@@ -284,7 +304,7 @@ def test_691_desktop_style_explicit_bam_overrides_config_profile(tmp_path, monke
     reads = _cached_short_reads(tmp_path, index_bwa=True)
     monkeypatch.setitem(settings, "output_profile", "archive")
     out = tmp_path / "out"
-    run_wgsextract(
+    fast_run_wgsextract(
         "reads", "align", "--r1", reads.r1, "--r2", reads.r2, "--ref", reads.ref,
         "--format", "BAM", "--outdir", str(out), "--aligner", "bwa",
         "--native-aligners", "off", "--threads", "1", "--memory", "64M",
@@ -336,9 +356,11 @@ def test_691_unsupported_encoder_fails_before_writing_an_alignment(
 
 
 @needs_tools("samtools")
-def test_691_realign_checks_encoder_before_extracting_fastqs(tmp_path, monkeypatch):
+def test_691_realign_checks_encoder_before_extracting_fastqs(
+    tmp_path, monkeypatch, _default_snp_sample
+):
     require_bare_name_fakes()
-    sample = snp_sample(tmp_path / "input")
+    sample = _default_snp_sample
     samtools = get_tool_path("samtools")
     bindir = tmp_path / "bin"
     python_tool(
@@ -394,15 +416,16 @@ def test_691_explicit_pbmm2_has_a_profile_specific_error(
 
 @pytest.mark.parametrize("command", ["align", "realign"])
 @needs_tools("samtools")
-def test_691_explicit_bam_conflicts_with_cram_profile_before_running(tmp_path, command):
-    sample = snp_sample(tmp_path / "input")
+def test_691_explicit_bam_conflicts_with_cram_profile_before_running(
+    tmp_path, _default_snp_sample, command
+):
     params = (
         api.ReadsAlignParams(
             r1=tmp_path / "reads.fq", format="BAM", output_profile="archive"
         )
         if command == "align"
         else api.ReadsRealignParams(
-            input=sample.bam, format="BAM", output_profile="archive"
+            input=_default_snp_sample.bam, format="BAM", output_profile="archive"
         )
     )
     run = api.reads.align if command == "align" else api.reads.realign
@@ -626,7 +649,7 @@ def test_pbmm2_aligns_hifi_reads_with_the_ccs_preset_and_sample(tmp_path, monkey
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
     out = tmp_path / "out"
 
-    run_wgsextract(
+    fast_run_wgsextract(
         "reads", "align", "--r1", ccs, "--ref", reads.ref, "--outdir", str(out),
         "--platform", "hifi",
     )  # fmt: skip
@@ -696,9 +719,11 @@ def _extracted_coordinate_pairs(tmp_path_factory):
     temp_parent = root / "work"
     temp_parent.mkdir()
     r1, r2 = root / "r1.fq", root / "r2.fq"
-    alignments_to_fastq(
-        bam, r1, r2, threads="2", memory="100M", temp_parent=temp_parent
-    )
+    with pytest.MonkeyPatch.context() as mp:
+        install_fast_samtools_collate(mp)
+        alignments_to_fastq(
+            bam, r1, r2, threads="2", memory="100M", temp_parent=temp_parent
+        )
     return bam, r1, r2, temp_parent
 
 
@@ -832,34 +857,38 @@ def test_collate_working_memory_holds_the_largest_bucket_of_records(tmp_path):
 
 
 @needs_htslib
-def test_mito_vcf_calls_haploid_genotypes(tmp_path):
-    sample = snp_sample(tmp_path, contig="chrM")
+def test_mito_vcf_calls_haploid_genotypes(tmp_path, _mito_snp_sample):
+    sample = _mito_snp_sample
     out = tmp_path / "out"
-    run_wgsextract("call", "mt", "-i", sample.bam, "--ref", sample.ref, "-o", str(out))
+    fast_run_wgsextract(
+        "call", "mt", "-i", sample.bam, "--ref", sample.ref, "-o", str(out)
+    )
     assert vcf_calls(out / "s_MT.vcf.gz") == [(*call[:4], "1") for call in sample.calls]
     assert sorted(os.listdir(out)) == ["s_MT.vcf.gz", "s_MT.vcf.gz.tbi"]
 
 
 @needs_htslib
-def test_mito_vcf_failure_removes_its_temporary_bam(tmp_path):
-    sample = snp_sample(tmp_path, contig="chrM")
+def test_mito_vcf_failure_removes_its_temporary_bam(tmp_path, _mito_snp_sample):
+    sample = _mito_snp_sample
+    bad_ref = tmp_path / "ref.fa"
+    copy_prepared(Path(sample.ref), bad_ref)
     # A corrupt reference index: mpileup fails, after the chrM reads are
     # extracted.
-    Path(sample.ref + ".fai").write_text("chrM\tnot-a-length\n", encoding="utf-8")
+    Path(f"{bad_ref}.fai").write_text("chrM\tnot-a-length\n", encoding="utf-8")
     out = tmp_path / "out"
     with pytest.raises(WGSExtractError, match="bcftools mpileup"):
-        run_wgsextract(
-            "call", "mt", "-i", sample.bam, "--ref", sample.ref, "-o", str(out)
+        fast_run_wgsextract(
+            "call", "mt", "-i", sample.bam, "--ref", str(bad_ref), "-o", str(out)
         )
     assert os.listdir(out) == []
 
 
 @needs_tools("samtools")
-def test_realign_rejects_bad_aligner_before_extracting(tmp_path):
-    sample = snp_sample(tmp_path)
+def test_realign_rejects_bad_aligner_before_extracting(tmp_path, _default_snp_sample):
+    sample = _default_snp_sample
     out = tmp_path / "out"
     with pytest.raises(WGSExtractError, match="short-read"):
-        run_wgsextract(
+        fast_run_wgsextract(
             "reads", "realign", "-i", sample.bam, "--ref", sample.ref, "-o", str(out),
             "--aligner", "bwa", "--platform", "ont",
         )  # fmt: skip
@@ -988,6 +1017,7 @@ def _paired_cram_fixture(tmp_path_factory):
     unrelated = "".join(rng.choice("ACGT") for _ in range(20_000))
     with pytest.MonkeyPatch.context() as mp:
         install_tool_version_cache(mp)
+        install_spawn_hooks(mp, cache_bwa_index=True)
         cram, encoded = _paired_cram(root, genome)
     # Move the encoding FASTA away from the path recorded in the CRAM header
     # so decoding can only succeed via each test's library or target copy.
@@ -1012,10 +1042,18 @@ def _paired_cram_fixture(tmp_path_factory):
 @needs_tools("bwa", "samtools")
 @pytest.mark.parametrize("decoder", ["library", "target"])
 def test_realign_decodes_a_cram_input_with_the_fasta_it_was_encoded_with(
-    tmp_path, monkeypatch, _paired_cram_fixture, decoder
+    tmp_path, request, monkeypatch, _paired_cram_fixture, decoder
 ):
     from tests.test_native_aligners import _copy_reference_index
 
+    if sys.platform != "win32":
+        only_tools(
+            request,
+            "bwa",
+            "samtools",
+            *(["samblaster"] if shutil.which("samblaster") else []),
+        )
+        install_tool_version_cache(monkeypatch)
     fx = _paired_cram_fixture
     cram = str(tmp_path / "in.cram")
     copy_prepared(Path(fx.cram), Path(cram))
@@ -1039,7 +1077,9 @@ def test_realign_decodes_a_cram_input_with_the_fasta_it_was_encoded_with(
     monkeypatch.setitem(settings, "reference_library", str(library))
     out = tmp_path / "out"
 
-    run_wgsextract("reads", "realign", "-i", cram, "--ref", str(target), "-o", str(out))
+    fast_run_wgsextract(
+        "reads", "realign", "-i", cram, "--ref", str(target), "-o", str(out)
+    )
 
     (bam,) = out.glob("*.bam")
     mapped = _samtools("view", "-F", "0x904", str(bam)).splitlines()
@@ -1051,16 +1091,18 @@ def test_realign_decodes_a_cram_input_with_the_fasta_it_was_encoded_with(
 
 
 @needs_tools("samtools")
-def test_realign_cram_input_without_matching_reference_errors(tmp_path, monkeypatch):
+def test_realign_cram_input_without_matching_reference_errors(
+    tmp_path, monkeypatch, _default_snp_sample
+):
     rng = random.Random(5)
     genome = "".join(rng.choice("ACGT") for _ in range(3000))
-    sample = snp_sample(tmp_path)
+    sample = _default_snp_sample
     library = tmp_path / "library"
     write_fasta(library / "genomes" / "other.fa", {"chr1": genome[:1000]})
     target = write_fasta(tmp_path / "target" / "ref.fa", {"chr1": genome})
     monkeypatch.setitem(settings, "reference_library", str(library))
     with pytest.raises(WGSExtractError, match="--input-ref"):
-        run_wgsextract(
+        fast_run_wgsextract(
             "reads", "realign", "-i", sample.cram, "--ref", str(target),
             "-o", str(tmp_path / "out"),
         )  # fmt: skip

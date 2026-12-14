@@ -26,7 +26,7 @@ from wgsextract_cli.core.raw.reader import (
 )
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.server.library import scan_library
-from wgsextract_cli.server.operations import PathGuard
+from wgsextract_cli.server.path_guard import PathGuard
 
 
 def _write_ref(path: Path, contigs: dict[str, str]) -> Path:

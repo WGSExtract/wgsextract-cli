@@ -34,7 +34,7 @@ from wgsextract_cli.core.native_aligners import (
 )
 from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.process_registry import run_captured
-from wgsextract_cli.core.results import current_result, warn
+from wgsextract_cli.core.result_context import active_result, warn
 from wgsextract_cli.core.utils import UsageError
 
 DEFAULT_INTERVAL = 16
@@ -159,7 +159,8 @@ def index_argument(ref: str) -> str:
 def _warn_once(
     reason: str, message: str, *, quiet: bool = False, **details: str | int
 ) -> None:
-    if quiet or any(w.code == UNUSED for w in current_result().warnings):
+    active = active_result()
+    if quiet or (active is not None and any(w.code == UNUSED for w in active.warnings)):
         return
     warn(UNUSED, message, reason=reason, **details)
 

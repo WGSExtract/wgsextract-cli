@@ -13,6 +13,7 @@ from tests.htslib_helpers import needs_tools, sam_to_bam
 from wgsextract_cli.core import execution_context, online_only, read_scope
 from wgsextract_cli.core.alignment import metadata as alignment_metadata
 from wgsextract_cli.core.ref_library import assets as ref_assets
+from wgsextract_cli.core.ref_library import metadata_io as ref_metadata_io
 from wgsextract_cli.core.ref_library import resolver as ref_resolver
 from wgsextract_cli.core.ref_library.assets import (
     ReferenceProbe,
@@ -374,7 +375,7 @@ def test_read_fai_lengths_honors_allow_online_only_without_relaxing_preflight(
     def _is_fai_offline_path(candidate: object) -> bool:
         return Path(str(candidate)).resolve() == fai.resolve()
 
-    monkeypatch.setattr(ref_assets, "is_cloud_offline", _is_fai_offline)
+    monkeypatch.setattr(ref_metadata_io, "is_cloud_offline", _is_fai_offline)
     monkeypatch.setattr(online_only, "is_cloud_offline_path", _is_fai_offline_path)
     monkeypatch.setattr(
         execution_context, "is_unapproved_online_only", _is_fai_offline_path

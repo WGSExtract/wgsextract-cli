@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from tests import vcf_pipeline_helpers
-from tests.smoke_utils import run_cli
+from tests.cli_helpers import run_cli
 from tests.vcf_pipeline_helpers import (
     _deliver_stream,
     _is_wgsextract_cli_command,

@@ -5,7 +5,9 @@ import hashlib
 import io
 import json
 import logging
+import os
 import random
+import shutil
 import socket
 import socketserver
 import subprocess
@@ -17,17 +19,21 @@ from argparse import Namespace
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
 
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import (
-    bgzip_index,
     needs_tools,
     vcf_calls,
     write_fasta,
 )
 from tests.http_server import serving
+from tests.prepared_data import cacheable_tool
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import fast_bgzip, fast_bgzip_index
 from wgsextract_cli import api
 from wgsextract_cli.api import (
     RefCountNsParams,
@@ -45,7 +51,9 @@ from wgsextract_cli.core import (
     constants,
     gnomad_af,
     pharmgkb,
+    process_registry,
 )
+from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.annotation_resources import (
     ALPHAMISSENSE_URLS,
     CLINVAR_URLS,
@@ -67,14 +75,94 @@ from wgsextract_cli.core.ref_library.assets import (
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.main import main
 
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+class _FastPollTime:
+    """Module-local ``time`` proxy that caps poll sleeps without touching stdlib."""
+
+    @staticmethod
+    def sleep(seconds: float) -> None:
+        time.sleep(min(seconds, 0.002))
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(time, name)
+
+
+@pytest.fixture(autouse=True)
+def _fast_ref_polling(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(process_registry, "time", _FastPollTime())
+
+
+def _resolve_tool_exe(tool_name: str) -> Path | None:
+    configured = get_tool_path(tool_name)
+    if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        return Path(configured).resolve()
+    except OSError:
+        return None
+
+
+def _resolve_cmd_exe(exe: str) -> Path | None:
+    located = (
+        exe if os.sep in exe or (os.altsep and os.altsep in exe) else shutil.which(exe)
+    )
+    if not located:
+        return None
+    try:
+        return Path(located).resolve()
+    except OSError:
+        return None
+
+
+@pytest.fixture(autouse=True)
+def _fast_htslib_queries(monkeypatch: pytest.MonkeyPatch) -> None:
+    htslib_exes = {
+        exe
+        for exe in (_resolve_tool_exe("bcftools"), _resolve_tool_exe("tabix"))
+        if exe is not None
+    }
+    if not htslib_exes:
+        return
+
+    orig_spawn = process_registry.ProcessRegistry.spawn
+    real_terminate_trees = process_registry.terminate_trees
+    install_fast_htslib_queries(monkeypatch)
+    fast_spawn = process_registry.ProcessRegistry.spawn
+
+    def _safe_terminate_trees(processes: Any) -> None:
+        real = [p for p in processes if getattr(p, "pid", 0) > 0]
+        if real:
+            real_terminate_trees(real)
+
+    def _guarded_spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Any,
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        if not kwargs.get("shell") and isinstance(cmd, (list, tuple)) and len(cmd) >= 2:
+            cmd_list = [str(part) for part in cmd]
+            exe = cmd_list[0]
+            if kwargs.get("env") is not None and not os.path.isabs(exe):
+                return orig_spawn(self, name, cmd, factory=factory, **kwargs)
+            if cmd_list[1:] != ["--version"]:
+                resolved = _resolve_cmd_exe(exe)
+                if resolved in htslib_exes:
+                    return fast_spawn(self, name, cmd, factory=factory, **kwargs)
+        return orig_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate_trees)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate_trees)
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _guarded_spawn)
+
 
 def _bgzipped_fasta(tmp_path: Path, seqs: dict[str, str], name="ref.fa") -> Path:
-    plain = tmp_path / name
-    plain.write_text("".join(f">{n}\n{s}\n" for n, s in seqs.items()), encoding="utf-8")
     out = tmp_path / f"{name}.gz"
-    with open(out, "wb") as f:
-        run_command([get_tool_path("bgzip"), "-c", str(plain)], stdout=f)
-    plain.unlink()
+    fast_bgzip(out, "".join(f">{n}\n{s}\n" for n, s in seqs.items()))
     return out
 
 
@@ -533,8 +621,8 @@ def test_library_list_looks_up_download_sizes_once_and_reports_them_offline(
 
 def test_download_sizes_give_up_on_a_server_that_never_answers(tmp_path, monkeypatch):
     # #825: a stalled network must not stall the listing or cache a guess.
-    monkeypatch.setattr(remote_sizes, "PROBE_TIMEOUT", 0.2)
-    monkeypatch.setattr(remote_sizes, "BUDGET_SECONDS", 0.5)
+    monkeypatch.setattr(remote_sizes, "PROBE_TIMEOUT", 0.05)
+    monkeypatch.setattr(remote_sizes, "BUDGET_SECONDS", 0.15)
     with socket.create_server(("127.0.0.1", 0)) as silent:
         port = silent.getsockname()[1]
         _catalog(monkeypatch, {"a": f"http://127.0.0.1:{port}/a.fa.gz"})
@@ -554,7 +642,7 @@ def test_download_size_lookup_does_not_hold_up_the_process_exit(tmp_path):
         "import sys\n"
         "from pathlib import Path\n"
         "from wgsextract_cli.core.ref_library import remote_sizes as r\n"
-        "r.PROBE_TIMEOUT, r.BUDGET_SECONDS = 30, 0.3\n"
+        "r.PROBE_TIMEOUT, r.BUDGET_SECONDS = 30, 0.1\n"
         "print(r.refresh_sizes(Path(sys.argv[1]), [sys.argv[2]]))\n"
     )
     with socket.create_server(("127.0.0.1", 0)) as silent:
@@ -1058,7 +1146,7 @@ def _bgzf(tmp_path: Path, text: str, index: bool) -> dict[str, bytes]:
     """A BGZF VCF as served, and with index its published .tbi."""
     vcf = tmp_path / "served.vcf"
     vcf.write_text(text, encoding="utf-8")
-    served = Path(bgzip_index(vcf))
+    served = Path(fast_bgzip_index(vcf))
     files = {"": served.read_bytes()}
     if index:
         files[".tbi"] = Path(f"{served}.tbi").read_bytes()

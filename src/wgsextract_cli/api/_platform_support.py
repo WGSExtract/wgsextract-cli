@@ -275,7 +275,7 @@ def verify_platform_support(args: Params | argparse.Namespace) -> None:
         if subcommand == "cnv":
             tool = "delly"
         if subcommand == "all":
-            from wgsextract_cli.api.vcf_specs.calling import call_types
+            from wgsextract_cli.api._command_kinds import call_types
 
             types = call_types(getattr(args, "types", None) or "snp,indel")
             # SV and CNV are unsupported only because --types chose them.

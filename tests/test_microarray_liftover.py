@@ -8,6 +8,9 @@ from pathlib import Path
 
 import pytest
 
+from tests.microarray_template_cache import (
+    packaged_templates as packaged_templates,
+)
 from wgsextract_cli.api import microarray
 from wgsextract_cli.api.microarray import MicroarrayLiftoverParams
 from wgsextract_cli.commands import microarray_liftover

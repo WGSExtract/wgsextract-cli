@@ -6,37 +6,51 @@ tests/test_vcf_acmg.py on chromosome 1; gnomAD's is in the joint release's
 shape. Skipped without fastVEP (`pixi install -e fastvep`)."""
 
 import _thread
+import atexit
 import base64
 import gzip
 import hashlib
 import io
 import json
+import os
 import re
+import secrets
 import shutil
 import tempfile
 import threading
 import time
 import zipfile
+from collections.abc import Sequence
+from contextlib import nullcontext
 from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from tests.acmg_test_helpers import copy_built_acmg_library, put_fastvep_on_path
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib, needs_tools
 from tests.http_server import RangeServer, serving
+from tests.tool_version_cache import (
+    install_tool_version_cache,
+)
+from tests.tool_version_cache import (
+    reuse_tool_versions as reuse_tool_versions,
+)
+from tests.vcf_pipeline_helpers import fast_bgzip_bytes, fast_bgzip_index_text
 from wgsextract_cli import api
 from wgsextract_cli.api.health import HealthAcmgParams
 from wgsextract_cli.api.ref import RefAcmgDataParams, RefStatusParams
-from wgsextract_cli.core import _acmg_data_plan, acmg_data
-from wgsextract_cli.core.dependencies import get_tool_path
-from wgsextract_cli.core.utils import UsageError, run_command
+from wgsextract_cli.core import _acmg_data_plan, _acmg_data_tools, acmg_data
+from wgsextract_cli.core.file_lock import build_lock
+from wgsextract_cli.core.utils import UsageError
 
 FIXTURES = Path(__file__).parent / "fixtures" / "acmg"
 GENE = Path(__file__).parent / "fixtures" / "vep_rs"
 needs_fastvep = needs_tools("fastvep")
-pytestmark = needs_htslib
+pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 
 GNOMAD = (FIXTURES / "gnomad_joint.vcf").read_text(encoding="utf-8")
 # A one-base deletion in the AAAAAA at 1669-1674, written right-shifted:
@@ -60,9 +74,12 @@ def _write(path: Path, text: str) -> Path:
 
 def _bgzf(plain: Path) -> Path:
     out = plain.with_name(plain.name + ".gz")
-    with out.open("wb") as f:
-        run_command([get_tool_path("bgzip"), "-c", str(plain)], stdout=f)
+    fast_bgzip_bytes(out, plain.read_bytes())
     return out
+
+
+def _bgzf_indexed(path: Path, text: str) -> Path:
+    return Path(fast_bgzip_index_text(path, text))
 
 
 def _md5(data: bytes) -> str:
@@ -85,8 +102,11 @@ def _goog_hash(data: bytes) -> dict[str, str]:
 def _revel_zip() -> bytes:
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as archive:
+        info = zipfile.ZipInfo(
+            "revel_with_transcript_ids", date_time=(2026, 1, 1, 0, 0, 0)
+        )
         archive.writestr(
-            "revel_with_transcript_ids",
+            info,
             (FIXTURES / "revel.csv").read_text(encoding="utf-8"),
         )
     return out.getvalue()
@@ -95,6 +115,12 @@ def _revel_zip() -> bytes:
 @pytest.fixture(autouse=True)
 def _fastvep_on_path(monkeypatch: pytest.MonkeyPatch) -> None:
     put_fastvep_on_path(monkeypatch)
+    install_fast_htslib_queries(monkeypatch)
+    # Replace only `_acmg_data_tools`'s local `time` binding so stdlib
+    # `time.sleep` (used by `process_registry` polling) stays untouched.
+    monkeypatch.setattr(
+        _acmg_data_tools, "time", SimpleNamespace(sleep=lambda _seconds: None)
+    )
 
 
 @cache
@@ -109,8 +135,7 @@ def _base_publisher_data() -> tuple[dict[str, bytes], dict[str, dict[str, str]]]
         )
         constraint = (FIXTURES / "constraint.tsv").read_bytes()
         phylop = gzip.compress((FIXTURES / "phylop.wigFix").read_bytes(), mtime=0)
-        gnomad_vcf = _bgzf(_write(root / "gnomad.vcf", GNOMAD))
-        run_command([get_tool_path("tabix"), "-p", "vcf", str(gnomad_vcf)])
+        gnomad_vcf = _bgzf_indexed(root / "gnomad.vcf.gz", GNOMAD)
         gnomad = gnomad_vcf.read_bytes()
         spliceai = _spliceai(root / "served")
         files = {
@@ -145,13 +170,10 @@ def _base_input_vcf() -> tuple[bytes, bytes]:
     """Bgzipped + tabix-indexed default in_vep.vcf bytes, built once per worker."""
     with tempfile.TemporaryDirectory() as scratch:
         root = Path(scratch)
-        vcf = _bgzf(
-            _write(
-                root / "in_vep.vcf",
-                (FIXTURES / "in_vep.vcf").read_text(encoding="utf-8"),
-            )
+        vcf = _bgzf_indexed(
+            root / "in_vep.vcf.gz",
+            (FIXTURES / "in_vep.vcf").read_text(encoding="utf-8"),
         )
-        run_command([get_tool_path("tabix"), "-p", "vcf", str(vcf)])
         return vcf.read_bytes(), Path(f"{vcf}.tbi").read_bytes()
 
 
@@ -171,17 +193,74 @@ _PUBLISHER_ATTRS = {
 }
 
 
+def _reset_publishers_server(server: RangeServer) -> None:
+    """Drain and reset every mutable field on the module-scoped RangeServer."""
+    server.drain()
+    base_files, base_headers = _base_publisher_data()
+    server.data = None
+    server.files = dict(base_files)
+    server.drops = 0
+    server.drop_paths.clear()
+    server.drop_starts.clear()
+    server.ignore_ranges = False
+    server.get_status = None
+    server.head_status = None
+    server.bare_416 = False
+    server.statuses.clear()
+    server.redirects.clear()
+    server.get_errors.clear()
+    server.etags = True
+    server.dates = False
+    server.ignore_if_range = False
+    server.keep_alive = False
+    server.close_delimited_ranges = False
+    server.weak_etags = False
+    server.fixed_date = None
+    server.delays.clear()
+    server.body_pauses.clear()
+    server.body_pause_timeout = 10
+    server.body_disconnects.clear()
+    server.resume_body_paths.clear()
+    server.body_chunk_delay = 0.0
+    server.headers = dict(base_headers)
+    server.transform_get = None
+    server.requests.clear()
+    server.raw_requests.clear()
+    server.client_ports.clear()
+    server.get_paths.clear()
+    server.paths.clear()
+    server.prefix = f"/{secrets.token_hex(8)}/"
+    server.base = f"http://127.0.0.1:{server.httpd.server_port}{server.prefix[:-1]}"
+    server.url = server.url_for("hs38.fa.gz")
+
+
+_SHARED_PUBLISHERS_SERVER: RangeServer | None = None
+
+
+def _shared_publishers_server() -> RangeServer:
+    """Return one reusable local HTTP RangeServer per worker so tests avoid
+    per-test socketserver shutdown waits and external modules importing
+    ``publishers`` alone need no extra fixture."""
+    global _SHARED_PUBLISHERS_SERVER
+    if _SHARED_PUBLISHERS_SERVER is None:
+        server = RangeServer(None, {})
+        atexit.register(server.close)
+        _SHARED_PUBLISHERS_SERVER = server
+    return _SHARED_PUBLISHERS_SERVER
+
+
 @pytest.fixture
-def publishers(tmp_path, monkeypatch):
+def publishers(monkeypatch):
     """Every source as its publisher serves it, with the checksum each
     publishes; the module's URLs point there."""
-    base_files, base_headers = _base_publisher_data()
-    with serving(None, dict(base_files)) as server:
-        server.etags = True
-        server.headers = dict(base_headers)
-        for name, path in _PUBLISHER_ATTRS.items():
-            monkeypatch.setattr(_acmg_data_plan, name, server.url_for(path))
+    server = _shared_publishers_server()
+    _reset_publishers_server(server)
+    for name, path in _PUBLISHER_ATTRS.items():
+        monkeypatch.setattr(_acmg_data_plan, name, server.url_for(path))
+    try:
         yield server
+    finally:
+        server.drain()
 
 
 def _spliceai(folder: Path) -> Path:
@@ -189,9 +268,7 @@ def _spliceai(folder: Path) -> Path:
     folder.mkdir(exist_ok=True)
     text = (FIXTURES / "spliceai.vcf").read_text(encoding="utf-8")
     text = text.replace("##INFO", "##contig=<ID=1,length=248956422>\n##INFO", 1)
-    spliceai = _bgzf(_write(folder / "spliceai.vcf", text))
-    run_command([get_tool_path("tabix"), "-p", "vcf", str(spliceai)])
-    return spliceai
+    return _bgzf_indexed(folder / "spliceai.vcf.gz", text)
 
 
 def _write_cached_spliceai(folder: Path) -> Path:
@@ -212,24 +289,39 @@ def library(tmp_path):
     return lib, _write_cached_spliceai(tmp_path)
 
 
+def _rewrite_json_strings(value: Any, replacements: Sequence[tuple[str, str]]) -> Any:
+    if isinstance(value, str):
+        for old, new in replacements:
+            if old:
+                value = value.replace(old, new)
+        return value
+    if isinstance(value, list):
+        return [_rewrite_json_strings(item, replacements) for item in value]
+    if isinstance(value, dict):
+        return {k: _rewrite_json_strings(v, replacements) for k, v in value.items()}
+    return value
+
+
 def _build_library_template(
-    root: Path, *, site_data: str = "library", use_spliceai_file: bool = True
+    root: Path,
+    server: RangeServer | None = None,
+    *,
+    site_data: str = "library",
+    use_spliceai_file: bool = True,
 ) -> tuple[Path, Path | None, str]:
-    """Build a reusable read-only ACMG library template once per module."""
-    base_files, base_headers = _base_publisher_data()
+    """Build a reusable read-only ACMG library template once per pytest run."""
     lib = root / "lib"
     (lib / "genomes").mkdir(parents=True)
     shutil.copy(GENE / "genome.fa", lib / "genomes" / "genome.fa")
     spliceai = _write_cached_spliceai(root) if use_spliceai_file else None
-    with (
-        serving(None, dict(base_files)) as server,
-        pytest.MonkeyPatch.context() as mp,
-    ):
+    server_ctx = nullcontext(server) if server is not None else serving(None, {})
+    with server_ctx as active_server, pytest.MonkeyPatch.context() as mp:
+        _reset_publishers_server(active_server)
         put_fastvep_on_path(mp)
-        server.etags = True
-        server.headers = dict(base_headers)
+        install_tool_version_cache(mp)
+        install_fast_htslib_queries(mp)
         for name, path in _PUBLISHER_ATTRS.items():
-            mp.setattr(_acmg_data_plan, name, server.url_for(path))
+            mp.setattr(_acmg_data_plan, name, active_server.url_for(path))
         api.ref.acmg_data(
             RefAcmgDataParams(
                 ref=lib,
@@ -240,13 +332,77 @@ def _build_library_template(
                 site_data=site_data,
             )
         )
-        return lib, spliceai, server.url_for("")
+        active_server.drain()
+        return lib, spliceai, active_server.url_for("")
 
 
 @pytest.fixture(scope="module")
 def _full_library_template(tmp_path_factory: pytest.TempPathFactory):
+    server = _shared_publishers_server()
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        shared = tmp_path_factory.getbasetemp().parent / "_acmg_full_lib_tpl"
+        meta = shared / "meta.json"
+        if not meta.is_file():
+            with build_lock(str(shared) + ".lock"):
+                if not meta.is_file():
+                    staging = shared.with_name(shared.name + ".staging")
+                    rebased = shared.with_name(shared.name + ".rebased")
+                    shutil.rmtree(staging, ignore_errors=True)
+                    shutil.rmtree(rebased, ignore_errors=True)
+                    shutil.rmtree(shared, ignore_errors=True)
+                    staging.mkdir(parents=True)
+                    try:
+                        _, _, url = _build_library_template(
+                            staging, server, site_data="library"
+                        )
+                        # Rebase recorded paths from staging -> shared before atomic rename.
+                        rebased.mkdir(parents=True)
+                        rebased_spliceai = _write_cached_spliceai(rebased)
+                        copy_built_acmg_library(
+                            staging / "lib",
+                            staging / "spliceai.vcf.gz",
+                            rebased / "lib",
+                            rebased_spliceai,
+                            template_url=url,
+                            dest_url=url,
+                        )
+                        # Rewrite decoded JSON values (not raw text) so Windows
+                        # escaped backslashes are always rebased cleanly.
+                        manifest_path = (
+                            rebased
+                            / "lib"
+                            / "downloads"
+                            / "acmg"
+                            / "sa"
+                            / "acmg_data.json"
+                        )
+                        loaded_manifest = json.loads(
+                            manifest_path.read_text(encoding="utf-8")
+                        )
+                        rewritten_manifest = _rewrite_json_strings(
+                            loaded_manifest,
+                            (
+                                (str(rebased.resolve()), str(shared.resolve())),
+                                (str(rebased), str(shared)),
+                            ),
+                        )
+                        manifest_path.write_text(
+                            json.dumps(rewritten_manifest, indent=1),
+                            encoding="utf-8",
+                        )
+                        (rebased / "meta.json").write_text(
+                            json.dumps({"url": url}), encoding="utf-8"
+                        )
+                        rebased.rename(shared)
+                    finally:
+                        shutil.rmtree(staging, ignore_errors=True)
+                        shutil.rmtree(rebased, ignore_errors=True)
+        loaded = json.loads(meta.read_text(encoding="utf-8"))
+        return shared / "lib", shared / "spliceai.vcf.gz", loaded["url"]
     return _build_library_template(
-        tmp_path_factory.mktemp("acmg-full-lib"), site_data="library"
+        tmp_path_factory.mktemp("acmg-full-lib"),
+        server,
+        site_data="library",
     )
 
 
@@ -349,12 +505,44 @@ def _classes(vcf: Path) -> dict[int, str]:
 
 
 @pytest.fixture(scope="module")
-def _per_run_no_spliceai_template(tmp_path_factory: pytest.TempPathFactory):
-    return _build_library_template(
-        tmp_path_factory.mktemp("acmg-per-run-no-sa"),
-        site_data="per-run",
-        use_spliceai_file=False,
-    )
+def _per_run_no_spliceai_template(
+    tmp_path_factory: pytest.TempPathFactory,
+    _full_library_template: tuple[Path, Path | None, str],
+):
+    server = _shared_publishers_server()
+    root = tmp_path_factory.mktemp("acmg-per-run-no-sa")
+    lib = root / "lib"
+    _reset_publishers_server(server)
+    with pytest.MonkeyPatch.context() as mp:
+        put_fastvep_on_path(mp)
+        install_tool_version_cache(mp)
+        install_fast_htslib_queries(mp)
+        for name, path in _PUBLISHER_ATTRS.items():
+            mp.setattr(_acmg_data_plan, name, server.url_for(path))
+        _seed_library(
+            _full_library_template,
+            (lib, root / "unused_spliceai.vcf.gz"),
+            server,
+            drop_sources=("gnomad", "spliceai"),
+            drop_databases=("gnomad_chr1", "spliceai_chr1"),
+        )
+        manifest = _manifest((lib, root / "unused_spliceai.vcf.gz"))
+        manifest.pop("spliceai_file", None)
+        (_sa((lib, root / "unused_spliceai.vcf.gz")) / "acmg_data.json").write_text(
+            json.dumps(manifest), encoding="utf-8"
+        )
+        api.ref.acmg_data(
+            RefAcmgDataParams(
+                ref=lib,
+                chromosomes="chr1",
+                spliceai_file=None,
+                threads=2,
+                download=True,
+                site_data="per-run",
+            )
+        )
+        server.drain()
+        return lib, None, server.url_for("")
 
 
 @needs_fastvep
@@ -386,8 +574,7 @@ def test_builds_every_database_vcf_acmg_then_finds_in_the_library(
     assert status["gnomadRegionFlagChromosomes"] == ["chr1"]
 
     # health acmg reads the library's databases and GFF3 without being told.
-    vcf = _bgzf(_write(tmp_path / "in_vep.vcf", (FIXTURES / "in_vep.vcf").read_text(encoding='utf-8')))  # fmt: skip
-    run_command([get_tool_path("tabix"), "-p", "vcf", str(vcf)])
+    vcf = _input(tmp_path)
     api.health.acmg(
         HealthAcmgParams(
             research_acmg=True,
@@ -465,8 +652,7 @@ def test_a_spliceai_vcf_of_another_assembly_is_refused(
     )
     text = (FIXTURES / "spliceai.vcf").read_text(encoding="utf-8")
     text = text.replace("##INFO", "##contig=<ID=1,length=249250621>\n##INFO", 1)
-    grch37 = _bgzf(_write(tmp_path / "grch37.vcf", text))
-    run_command([get_tool_path("tabix"), "-p", "vcf", str(grch37)])
+    grch37 = _bgzf_indexed(tmp_path / "grch37.vcf.gz", text)
 
     with pytest.raises(api.CommandFailed, match="spliceai:.*hg19"):
         api.ref.acmg_data(_params((library[0], grch37)))
@@ -768,9 +954,18 @@ def test_the_library_drive_is_checked_when_the_databases_go_elsewhere(
 
 @needs_fastvep
 def test_ctrl_c_stops_the_queued_builds_and_the_preparation(
-    publishers: RangeServer, library: tuple[Path, Path]
+    publishers: RangeServer,
+    library: tuple[Path, Path],
+    _full_library_template: tuple[Path, Path | None, str],
 ) -> None:
     """#1760: interrupt only once the build and preparation are both in flight."""
+    _seed_library(
+        _full_library_template,
+        library,
+        publishers,
+        drop_sources=("gnomad", "revel", "phylop", "spliceai"),
+        drop_databases=("gnomad_chr1", "revel_chr1", "phylop_chr1", "spliceai_chr1"),
+    )
     started = {path: threading.Event() for path in ("gnomad/chr1.vcf.bgz", "revel.zip")}
     disconnected = {path: threading.Event() for path in started}
     release = threading.Event()
@@ -826,10 +1021,10 @@ def test_a_server_checks_the_library_and_folders_ref_acmg_data_writes(
     against serve --allow, and a ref/acmg or sa folder linked out of an
     allowed library led the downloads and databases outside it."""
     from wgsextract_cli.core.config import settings
-    from wgsextract_cli.server.operations import (
+    from wgsextract_cli.server.operation_specs import find_spec as find
+    from wgsextract_cli.server.path_guard import (
         PathGuard,
         RequestError,
-        find,
         params_from_json,
     )
 
@@ -856,10 +1051,10 @@ def test_a_server_checks_the_gff3_vcf_acmg_finds_through_its_databases(tmp_path)
     """#1010 review: an allowed databases folder whose acmg_data.json names a
     GFF3 elsewhere made health acmg read it, and write fastVEP's transcript cache
     beside it, outside serve --allow and without the job lock on that folder."""
-    from wgsextract_cli.server.operations import (
+    from wgsextract_cli.server.operation_specs import find_spec as find
+    from wgsextract_cli.server.path_guard import (
         PathGuard,
         RequestError,
-        find,
         params_from_json,
     )
 
@@ -898,10 +1093,10 @@ def test_a_server_checks_the_per_run_cache_and_spliceai_vcf_vcf_acmg_uses(
     """Issue 629: per-run site data writes the databases folder's sites/ cache
     and reads the library's SpliceAI VCF; either linked out of an allowed
     library would lead the run outside serve --allow."""
-    from wgsextract_cli.server.operations import (
+    from wgsextract_cli.server.operation_specs import find_spec as find
+    from wgsextract_cli.server.path_guard import (
         PathGuard,
         RequestError,
-        find,
         params_from_json,
     )
 
@@ -934,11 +1129,9 @@ def _input(tmp_path: Path, extra: str = "") -> Path:
         return vcf
     lines = (FIXTURES / "in_vep.vcf").read_text(encoding='utf-8').splitlines(keepends=True)  # fmt: skip
     at = next(i for i, line in enumerate(lines) if line.startswith("1\t2500\t"))
-    vcf = _bgzf(
-        _write(tmp_path / "in_vep.vcf", "".join([*lines[:at], extra, *lines[at:]]))
+    return _bgzf_indexed(
+        tmp_path / "in_vep.vcf.gz", "".join([*lines[:at], extra, *lines[at:]])
     )
-    run_command([get_tool_path("tabix"), "-p", "vcf", str(vcf)])
-    return vcf
 
 
 def _acmg_run(lib: Path, vcf: Path, out: Path, site_data: str = "library"):
@@ -956,11 +1149,18 @@ def _acmg_run(lib: Path, vcf: Path, out: Path, site_data: str = "library"):
 
 @needs_fastvep
 def test_per_run_gnomad_and_spliceai_classify_as_the_full_databases_do(
-    publishers, library, tmp_path
+    publishers, library, tmp_path, _full_library_template
 ):
     # Issue 629: a whole genome's gnomAD and SpliceAI databases are tens of GB;
     # read per run, only the input's sites are fetched and built.
     lib, _ = library
+    _seed_library(
+        _full_library_template,
+        library,
+        publishers,
+        drop_sources=("gnomad", "spliceai"),
+        drop_databases=("gnomad_chr1", "spliceai_chr1"),
+    )
     api.ref.acmg_data(_params(library, site_data="per-run"))
     manifest = _manifest(library)
     assert manifest["site_data"] == "per-run"

@@ -15,6 +15,7 @@ from urllib.request import Request
 
 import pytest
 
+from tests.http_fixtures import cancellable_socket_mode as cancellable_socket_mode
 from tests.http_server import serving
 from wgsextract_cli.core.cancellable_http import (
     cancellable_http,

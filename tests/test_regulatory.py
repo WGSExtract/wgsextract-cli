@@ -16,8 +16,8 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
-from smoke_utils import run_cli
 
+from tests.cli_helpers import run_cli
 from tests.home_isolation import state_directory_setting
 from tests.http_server import serving
 from wgsextract_cli import api

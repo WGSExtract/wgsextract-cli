@@ -3,6 +3,7 @@
 import errno
 import gzip
 import json
+import shutil
 import subprocess
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -14,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from tests.cli_helpers import run_wgsextract
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_tools, reference_for_vcf
 from tests.test_vcf_annotations import (
@@ -25,6 +26,12 @@ from tests.test_vcf_annotations import (
     _sample,
     _tsv,
     _vcf,
+)
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import fast_run_wgsextract as run_wgsextract
+from tests.vcf_pipeline_helpers import fast_tabix_tsv
+from tests.vcf_pipeline_helpers import (
+    in_process_cli_children as in_process_cli_children,
 )
 from wgsextract_cli.api.annotate import (
     AnnotateCaddParams,
@@ -38,13 +45,74 @@ from wgsextract_cli.api.annotate import (
 )
 from wgsextract_cli.commands.vcf.matching import normalized_inputs
 from wgsextract_cli.core import utils
-from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.results import CommandResult
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.main import main
 
-pytestmark = needs_tools("samtools", "bcftools", "bgzip", "tabix")
+pytestmark = [
+    needs_tools("samtools", "bcftools", "bgzip", "tabix"),
+    pytest.mark.usefixtures("reuse_tool_versions", "in_process_cli_children"),
+]
 EXCLUDED = "annotation_ref_mismatch_excluded"
+
+
+@pytest.fixture(autouse=True)
+def _fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_fast_htslib_queries(monkeypatch)
+
+
+@pytest.fixture(scope="module")
+def _sample_ref_1000(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[str, Path, str, str, str]:
+    root = tmp_path_factory.mktemp("ref-mismatch-1000")
+    sample = _sample(root, SAMPLE_ROWS, length=1000)
+    ref = reference_for_vcf(root / "ref" / "ref.fa.gz", sample)
+    tail_table = _tsv(root / "scores.tsv.gz", "#CHROM\tPOS\tREF\tALT", ["1 100 C T"])
+    tail_vcf = _vcf(
+        root / "scores.vcf.gz",
+        ["100 . C T . . . GT 0/1"],
+        contig="1",
+        length=1000,
+    )
+    revel_table = _tsv(
+        root / "revel_hg38.tsv.gz",
+        REVEL_HEADER,
+        [
+            "1 100 100 C T 0.812",
+            "1 200 200 T G 0.5",
+            *(f"1 {p} {p} A C 0.1" for p in range(500, 530)),
+        ],
+    )
+    return sample, ref, tail_table, tail_vcf, revel_table
+
+
+@pytest.fixture(scope="module")
+def _clinvar_companion_inputs(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[Path, str, str]:
+    root = tmp_path_factory.mktemp("ref-mismatch-companion")
+    library = root / "lib"
+    downloads = library / "downloads"
+    downloads.mkdir(parents=True)
+    resource = _vcf(
+        downloads / "clinvar_hg38.vcf.gz",
+        [
+            "100 good C T . . CLNSIG=Pathogenic GT 0/1",
+            "200 stale T G . . CLNSIG=Pathogenic GT 0/1",
+        ],
+        contig="1",
+        info=("CLNSIG",),
+    )
+    sample = _sample(root, SAMPLE_ROWS)
+    gvcf = _vcf(Path(sample).with_name("sample.g.vcf.gz"), SAMPLE_ROWS)
+    caller_result = CommandResult(command="call small")
+    caller_result.add_output(sample, "variants")
+    caller_result.add_output(gvcf, "reference_evidence")
+    caller_result.finalize(probe_tools=False)
+    caller_result.write_manifest()
+    reference_for_vcf(library / "genomes" / "hg38.fa.gz", sample)
+    return library, resource, sample
 
 
 @pytest.mark.parametrize(
@@ -55,23 +123,19 @@ EXCLUDED = "annotation_ref_mismatch_excluded"
 def test_1585_excluded_contig_tail_does_not_delay_shutdown(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    _sample_ref_1000: tuple[str, Path, str, str, str],
     is_table: bool,
     interrupt: bool,
     source_error: bool,
 ) -> None:
-    sample = _sample(tmp_path, SAMPLE_ROWS, length=1000)
-    ref = reference_for_vcf(tmp_path / "ref" / "ref.fa.gz", sample)
+    sample, ref, tail_table, tail_vcf, _ = _sample_ref_1000
     if is_table:
-        resource = _tsv(
-            tmp_path / "scores.tsv.gz", "#CHROM\tPOS\tREF\tALT", ["1 100 C T"]
-        )
+        resource = str(tmp_path / "scores.tsv.gz")
+        shutil.copyfile(tail_table, resource)
         columns = "CHROM,POS,REF,ALT"
         excluded = "other\t100\tC\tT\n"
     else:
-        resource = _vcf(
-            tmp_path / "scores.vcf.gz", ["100 . C T . . . GT 0/1"],
-            contig="1", length=1000,
-        )  # fmt: skip
+        resource = tail_vcf
         columns = ""
         excluded = "other\t100\t.\tC\tT\t.\t.\t.\tGT\t0/1\n"
 
@@ -166,7 +230,7 @@ def test_1585_excluded_contig_tail_does_not_delay_shutdown(
 
 @pytest.mark.parametrize("bcftools_summary", [True, False])
 def test_1325_stale_revel_ref_row_is_dropped_not_fatal(
-    tmp_path, monkeypatch, bcftools_summary
+    tmp_path, monkeypatch, _sample_ref_1000, bcftools_summary
 ):
     if not bcftools_summary:
         # PR #1343 review: bcftools < 1.22 doesn't report the records `norm -c x`
@@ -182,16 +246,15 @@ def test_1325_stale_revel_ref_row_is_dropped_not_fatal(
             return result
 
         monkeypatch.setattr(matching, "run_command", without_summary)
-    sample = _sample(tmp_path, SAMPLE_ROWS, length=1000)
-    ref = reference_for_vcf(tmp_path / "ref" / "ref.fa.gz", sample)
     # ANNOVAR's REVEL keeps hg19 REF bases: at 200 the FASTA (and sample) has A.
-    # The other rows show the table is for this build.
-    table = _tsv(tmp_path / "revel_hg38.tsv.gz", REVEL_HEADER,
-                 ["1 100 100 C T 0.812", "1 200 200 T G 0.5",
-                  *(f"1 {p} {p} A C 0.1" for p in range(500, 530))])  # fmt: skip
+    # The other rows show the table is for this build. Copy the unindexed TSV
+    # into this test's tmp_path so any tool-generated .tbi stays test-local.
+    sample, ref, _, _, shared_table = _sample_ref_1000
+    table = tmp_path / "revel_hg38.tsv.gz"
+    shutil.copyfile(shared_table, table)
     outdir = tmp_path / "out"
     result = revel(
-        AnnotateRevelParams(input=Path(sample), revel_file=Path(table), ref=ref,
+        AnnotateRevelParams(input=Path(sample), revel_file=table, ref=ref,
                        outdir=outdir, threads=1),
         check=False,
     )  # fmt: skip
@@ -210,9 +273,10 @@ def test_1325_chain_annotate_survives_a_stale_revel_ref_row(tmp_path):
     _vcf(library / "clinvar_hg38.vcf.gz",
          ["100 c1 C T . . CLNSIG=Pathogenic;CLNDN=X GT 0/1"],
          contig="1", info=("CLNSIG", "CLNDN"))  # fmt: skip
-    table = _tsv(library / "revel_hg38.tsv.gz", REVEL_HEADER,
-                 ["1 100 100 C T 0.9", "1 200 200 T G 0.5"])  # fmt: skip
-    subprocess.run([get_tool_path("tabix"), "-s1", "-b2", "-e2", table], check=True)
+    fast_tabix_tsv(
+        library / "revel_hg38.tsv.gz",
+        f"{REVEL_HEADER}\n1\t100\t100\tC\tT\t0.9\n1\t200\t200\tT\tG\t0.5\n",
+    )
     sample = _sample(tmp_path, SAMPLE_ROWS)
     reference_for_vcf(tmp_path / "lib" / "genomes" / "hg38.fa.gz", sample)
     outdir = tmp_path / "out"
@@ -335,25 +399,9 @@ def test_1325_cadd_refresh_drops_old_scores_but_keeps_both_passes(tmp_path):
 
 @pytest.mark.parametrize("annotator", ["clinvar", "chain"])
 def test_1325_clinvar_companion_reports_stale_resource_rows_once_per_run(
-    tmp_path, annotator
+    tmp_path, _clinvar_companion_inputs, annotator
 ):
-    library = tmp_path / "lib"
-    downloads = library / "downloads"
-    downloads.mkdir(parents=True)
-    resource = _vcf(
-        downloads / "clinvar_hg38.vcf.gz",
-        ["100 good C T . . CLNSIG=Pathogenic GT 0/1",
-         "200 stale T G . . CLNSIG=Pathogenic GT 0/1"],
-        contig="1", info=("CLNSIG",),
-    )  # fmt: skip
-    sample = _sample(tmp_path, SAMPLE_ROWS)
-    gvcf = _vcf(Path(sample).with_name("sample.g.vcf.gz"), SAMPLE_ROWS)
-    caller_result = CommandResult(command="call small")
-    caller_result.add_output(sample, "variants")
-    caller_result.add_output(gvcf, "reference_evidence")
-    caller_result.finalize(probe_tools=False)
-    caller_result.write_manifest()
-    reference_for_vcf(library / "genomes" / "hg38.fa.gz", sample)
+    library, resource, sample = _clinvar_companion_inputs
     for outdir in (tmp_path / "first", tmp_path / "cached"):
         if annotator == "clinvar":
             result = clinvar(AnnotateClinvarParams(

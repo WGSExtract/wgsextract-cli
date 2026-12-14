@@ -3,13 +3,11 @@ import os
 import platform
 import shutil
 import signal
-import socket
 import stat
 import subprocess
 import sys
 import tempfile
 from collections.abc import Callable, Iterator
-from contextvars import Context
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +17,7 @@ from tests.home_isolation import isolate_home, state_directory_setting
 from tests.macos_openmp import sweep_unwritten_openmp_registrations
 from tests.path_budget import utf16_len
 from wgsextract_cli.core import config as config_module
+from wgsextract_cli.core import download_progress
 from wgsextract_cli.core.config import get_config_path, reload_settings, settings
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.runtime import repo_root
@@ -45,22 +44,6 @@ else:
     set_hypothesis_home_dir(
         str(Path(__file__).resolve().parents[1] / "out" / ".hypothesis")
     )
-
-
-@pytest.fixture(params=["native", "windows-polling"])
-def cancellable_socket_mode(monkeypatch, request) -> None:
-    if request.param == "windows-polling":
-        from wgsextract_cli.core import cancellable_http
-
-        shutdown = socket.socket.shutdown
-
-        def delayed_shutdown(sock, how):
-            if how != socket.SHUT_RDWR:
-                shutdown(sock, how)
-
-        monkeypatch.setattr(cancellable_http, "is_windows_host", lambda: True)
-        # Winsock need not wake a thread blocked in a socket read on shutdown.
-        monkeypatch.setattr(socket.socket, "shutdown", delayed_shutdown)
 
 
 def _parse_ci_shard(value: str) -> tuple[int, int] | None:
@@ -410,12 +393,8 @@ def _isolate_user_config(
 def _no_segmented_size_probe(monkeypatch: pytest.MonkeyPatch) -> None:
     """download_file asks a server for the file's size (HEAD) before a large
     download; keep tests that mock urlopen off the network. Tests of the
-    segmented path call it directly."""
-    from wgsextract_cli.core.ref_library import segmented
-
-    monkeypatch.setattr(
-        segmented, "ranged_revision", lambda url, cancel_event=None: None
-    )
+    segmented path enable download_progress.SEGMENTED_SIZE_PROBES_ENABLED."""
+    monkeypatch.setattr(download_progress, "SEGMENTED_SIZE_PROBES_ENABLED", False)
 
 
 @pytest.fixture(autouse=True)
@@ -440,15 +419,6 @@ def _restore_signal_handlers() -> Iterator[None]:
     yield
     for sig, handler in saved.items():
         signal.signal(sig, handler)
-
-
-@pytest.fixture(scope="session")
-def packaged_templates() -> Iterator[Context]:
-    """Reuse packaged microarray template IDs across modules and workers."""
-    from tests.microarray_template_cache import packaged_template_context
-
-    with packaged_template_context() as context:
-        yield context
 
 
 @pytest.fixture(params=[False, True], ids=["library-json", "shared-catalog"])
@@ -512,51 +482,3 @@ def open_stdin() -> Iterator[None]:
     os.dup2(saved, 0)
     for fd in (read, write, saved):
         os.close(fd)
-
-
-@pytest.fixture
-def fake_aadr_download(monkeypatch: pytest.MonkeyPatch) -> bytes:
-    """Serve a stand-in AADR v66.p1 bundle (HO, 1240K, 2M) instead of fetching it;
-    returns the compressed 2M panel bytes."""
-    import gzip
-    import hashlib
-    import io
-    import tarfile
-
-    from wgsextract_cli.core import aadr_resources
-
-    ho_bytes = gzip.compress(b"# AADR\nrs1\t1\t0.01\t100\tA\tG\t1\n")
-    two_m_bytes = gzip.compress(b"rs1 1 0.001 100 A G\n")
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        for name, payload in (
-            (f"aadr/{aadr_resources.AADR_HO_1240K_FILENAME}", ho_bytes),
-            (f"aadr/{aadr_resources.AADR_2M_GZ_FILENAME}", two_m_bytes),
-            (f"aadr/{aadr_resources.AADR_README_FILENAME}", b"CC0\n"),
-        ):
-            info = tarfile.TarInfo(name=name)
-            info.size = len(payload)
-            tar.addfile(info, io.BytesIO(payload))
-    archive_bytes = buf.getvalue()
-    monkeypatch.setattr(
-        aadr_resources,
-        "AADR_ARCHIVE_SHA256",
-        hashlib.sha256(archive_bytes).hexdigest(),
-    )
-    monkeypatch.setattr(
-        aadr_resources,
-        "AADR_HO_1240K_SHA256",
-        hashlib.sha256(ho_bytes).hexdigest(),
-    )
-    monkeypatch.setattr(
-        aadr_resources,
-        "AADR_2M_GZ_SHA256",
-        hashlib.sha256(two_m_bytes).hexdigest(),
-    )
-
-    def fetch(url: str, dest: str, **kwargs: Any) -> bool:
-        Path(dest).write_bytes(archive_bytes)
-        return True
-
-    monkeypatch.setattr(aadr_resources, "download_file", fetch)
-    return two_m_bytes

@@ -12,6 +12,8 @@ from functools import cache
 from pathlib import Path
 from typing import Any, cast
 
+import pytest
+
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.microarray import chm13, revisions, site_map, site_map_cache
 from wgsextract_cli.core.microarray.templates import (
@@ -451,3 +453,19 @@ def cached_packaged_raw_export(
 
     root = _atomic_cache_dir("microarray-raw-exports", digest, (filename,), build)
     return root / filename
+
+
+_PACKAGED_TEMPLATES_KEY = pytest.StashKey[Context]()
+
+
+@pytest.fixture(scope="session")
+def packaged_templates(request: pytest.FixtureRequest) -> Context:
+    """Reuse one packaged microarray template ID context across modules per worker."""
+    session = request.session
+    context = session.stash.get(_PACKAGED_TEMPLATES_KEY, None)
+    if context is None:
+        stack = contextlib.ExitStack()
+        context = stack.enter_context(packaged_template_context())
+        session.stash[_PACKAGED_TEMPLATES_KEY] = context
+        session.addfinalizer(stack.close)
+    return context

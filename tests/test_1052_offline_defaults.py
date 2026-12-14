@@ -3,7 +3,6 @@
 import json
 import os
 import shutil
-import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -13,6 +12,7 @@ import pytest
 from tests.cli_helpers import run_wgsextract
 from tests.home_isolation import isolated_home_env, state_directory_setting
 from tests.htslib_helpers import needs_htslib, needs_tools, sam_to_bam, write_fasta
+from tests.network_helpers import blocked_network as blocked_network
 from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli import __file__ as cli_package_file
 from wgsextract_cli import api
@@ -21,29 +21,13 @@ from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE
 from wgsextract_cli.core.results import CommandResult, collecting
 from wgsextract_cli.core.utils import run_command
-from wgsextract_cli.server.operations import RequestError, find, params_from_json
+from wgsextract_cli.server.operations import find
+from wgsextract_cli.server.path_guard import RequestError, params_from_json
 
 
 @pytest.fixture(autouse=True)
 def _reuse_tool_versions(monkeypatch: pytest.MonkeyPatch) -> None:
     install_tool_version_cache(monkeypatch)
-
-
-@pytest.fixture
-def blocked_network(monkeypatch):
-    attempts = []
-
-    def refuse(*args, **kwargs):
-        attempts.append(args)
-        raise AssertionError("#1052: a default command attempted a network connection")
-
-    monkeypatch.setattr(socket.socket, "connect", refuse)
-    monkeypatch.setattr(socket.socket, "connect_ex", refuse)
-    monkeypatch.setattr(socket, "getaddrinfo", refuse)
-    yield attempts
-    assert not attempts, (
-        "#1052: catching a connection error does not make a command offline"
-    )
 
 
 @needs_htslib

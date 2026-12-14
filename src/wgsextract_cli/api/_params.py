@@ -300,6 +300,12 @@ class Params:
             for item in param_fields(type(self))
         )
 
+    @classmethod
+    def output_directory_inputs(cls, values: Mapping[str, Any]) -> list[Any] | None:
+        """Override when default output-folder inference uses custom input syntax."""
+        del values
+        return None
+
     def implied_paths(self) -> Iterator[tuple[str, Path]]:
         """(field, path) for each path the operation derives from its fields,
         such as the library a FASTA's folder implies; the server checks them
@@ -420,15 +426,8 @@ def output_directory_inputs(cls: type[Params], values: Mapping[str, Any]) -> lis
     """Input path values that determine a command's default output folder."""
     from wgsextract_cli.core.output_location import BESIDE_INPUT_COMMANDS
 
-    if cls.COMMAND == "vcf compare":
-        from .vcf_specs.compare import local_path
-
-        entries = values.get("callset") or ()
-        return (
-            [local_path(entries[0].partition("=")[2])]
-            if entries and "=" in entries[0]
-            else []
-        )
+    if (custom := cls.output_directory_inputs(values)) is not None:
+        return custom
     if (
         cls.COMMAND in BESIDE_INPUT_COMMANDS
         or cls.SAVES_IN_WORKING_FOLDER

@@ -10,6 +10,7 @@ from wgsextract_cli.commands import qc as _qc_entry
 from wgsextract_cli.commands.qc import bam_writer as _qc_bam_writer
 from wgsextract_cli.commands.qc import commands as _qc_commands
 from wgsextract_cli.commands.qc import fake_data as _qc_fake_data
+from wgsextract_cli.commands.qc import fake_data_cmd as _qc_fake_data_cmd
 from wgsextract_cli.commands.qc.fake_data import generate_fake_genomics_data
 from wgsextract_cli.core.utils import run_command
 
@@ -271,8 +272,8 @@ def test_qc_fake_data_accepts_build_aliases() -> None:
 
 
 def test_cmd_fake_data_rejects_legacy_bam_with_full_size(monkeypatch, tmp_path):
-    monkeypatch.setattr(_qc_entry, "verify_dependencies", lambda _tools: None)
-    monkeypatch.setattr(_qc_entry, "log_dependency_info", lambda _tools: None)
+    monkeypatch.setattr(_qc_fake_data_cmd, "verify_dependencies", lambda _tools: None)
+    monkeypatch.setattr(_qc_fake_data_cmd, "log_dependency_info", lambda _tools: None)
 
     args = Namespace(
         outdir=str(tmp_path),

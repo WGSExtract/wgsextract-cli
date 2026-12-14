@@ -18,11 +18,10 @@ from typing import Any
 
 import pytest
 
-from tests.fakes.in_process_cli import _CompletedProcess, _deliver_stream
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.prepared_data import cacheable_tool
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.dependencies import get_tool_path
-from wgsextract_cli.core.pixi_lock import file_stamp
 
 _pysam: Any
 try:
@@ -31,7 +30,6 @@ except ImportError:  # pragma: no cover - Windows/minimal fallback
     _pysam = None
 
 _PYSAM_LOCK = threading.Lock()
-_VERSION_CACHE: dict[tuple[Path, object], tuple[int, str, str]] = {}
 _INTERCEPTED_TOOLS = frozenset({"bcftools", "tabix"})
 
 
@@ -96,24 +94,6 @@ def _run_pysam_query(
     )
     if bcftools_path is not None:
         args = cmd[1:]
-        if args == ["--version"]:
-            key = (bcftools_path, file_stamp(bcftools_path))
-            cached = _VERSION_CACHE.get(key)
-            if cached is not None:
-                return cached
-            proc = subprocess.run(
-                [str(bcftools_path), "--version"],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                check=False,
-            )
-            if proc.returncode == 0:
-                result = (0, proc.stdout, proc.stderr)
-                _VERSION_CACHE[key] = result
-                return result
-            return None
-
         # bcftools view [-h | --no-version -h] <path>
         if (len(args) == 3 and args[0] == "view" and args[1] == "-h") or (
             len(args) == 4

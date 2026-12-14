@@ -9,6 +9,10 @@ from email.message import Message
 from typing import BinaryIO, Protocol
 
 ProgressCallback = Callable[[int, int, float], None]
+# Process-wide gate for HEAD size probes before segmented downloads (disabled in
+# tests/conftest.py so tests that mock urlopen stay off the network without
+# conftest importing core.ref_library.segmented).
+SEGMENTED_SIZE_PROBES_ENABLED: bool = True
 
 
 def retryable_http_status(code: int) -> bool:

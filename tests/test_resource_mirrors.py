@@ -22,7 +22,12 @@ from scripts import mirror_resource_transfer as transfer
 from tests.htslib_helpers import needs_tools
 from tests.http_server import RangeServer
 from wgsextract_cli import api
-from wgsextract_cli.core import dev_download_cache, gnomad_af, resource_mirrors
+from wgsextract_cli.core import (
+    dev_download_cache,
+    download_progress,
+    gnomad_af,
+    resource_mirrors,
+)
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.network_policy import NetworkRestricted, network_options
 from wgsextract_cli.core.ref_library import downloads, segmented
@@ -481,6 +486,7 @@ def test_1213_cancelled_gnomad_disconnects_stalled_download(
     path = "mirror-0" if stall.endswith("mirror") else "upstream"
     if stall == "segmented-mirror":
         source.etags = True
+        monkeypatch.setattr(download_progress, "SEGMENTED_SIZE_PROBES_ENABLED", True)
         monkeypatch.setattr(segmented, "ranged_revision", ranged_revision)
         monkeypatch.setattr(segmented, "SEGMENTED_MIN_SIZE", len(data))
     started, release, disconnected = (

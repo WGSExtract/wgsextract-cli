@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from tests.home_isolation import state_directory_setting
-from tests.server_helpers import ensure_wgsextractd_binary
+from tests.server_preflight_helpers import ensure_wgsextractd_binary
 from wgsextract_cli import api
 from wgsextract_cli import main as cli_main
 from wgsextract_cli.cli import parser as cli_parser
