@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -18,6 +20,7 @@ import (
 	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
 
@@ -1732,4 +1735,413 @@ func TestInterleavingLibraryScanStoreSupersedeAndCloseStrictSerialization(t *tes
 	if status, err := st.Status(1, scan2ID); err != nil || status["state"] != "cancelled" {
 		t.Fatalf("expected scan2 cancelled after Close, got status=%v err=%v", status, err)
 	}
+}
+
+// TestInterleavingNativeJobSubmitRejectsWorkspaceSwapDuringPreflight deterministically
+// swaps the server workspace generation while handleNativeJobSubmit is inside
+// preflight.PrepareSubmission, proving the handler cancels preflight via ws.ctx and
+// refuses to submit a stale-generation job with 409 workspace_changed (#2294, #2232).
+func TestInterleavingNativeJobSubmitRejectsWorkspaceSwapDuringPreflight(t *testing.T) {
+	allowedDir := t.TempDir()
+	inFile := filepath.Join(allowedDir, "sample.bam")
+	if err := os.WriteFile(inFile, []byte("bam"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	spawner := &serverFakeSpawner{
+		handler: func(spec jobs.WorkerLaunchSpec) jobs.WorkerProcess {
+			return newServerFakeWorker(func(_ jobs.WorkerRequest, _ io.Reader, stdout io.Writer, _ <-chan struct{}) int {
+				fmt.Fprintln(stdout, `{"event":"result","result":{"status":"ok","exit_code":0}}`)
+				return 0
+			})
+		},
+	}
+	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+		StateDir: t.TempDir(),
+		Allowed:  []string{allowedDir},
+		Spawner:  spawner,
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer mgr.Close(context.Background())
+
+	inPrepare := make(chan struct{})
+	releasePrepare := make(chan struct{})
+	var sawCtxCanceled atomic.Bool
+
+	pf := &stubPreflightEvaluator{
+		ops: []jobs.OperationSpec{{Op: "info/quick", ToolName: "info_quick", Kind: jobs.KindQuery}},
+		prepare: func(ctx context.Context, req jobs.PrepareRequest) (*jobs.PreparedSubmission, error) {
+			close(inPrepare)
+			<-releasePrepare
+			select {
+			case <-ctx.Done():
+				sawCtxCanceled.Store(true)
+			case <-time.After(2 * time.Second):
+			}
+			// Return a prepared submission even after cancellation to prove handleNativeV1RunOp
+			// re-validates isCurrentWorkspace(ws.generation) before calling mgr.Submit.
+			return &jobs.PreparedSubmission{
+				Op:     req.Op,
+				Kind:   jobs.KindQuery,
+				Params: req.Params,
+			}, nil
+		},
+	}
+
+	srv, err := New(Config{
+		APIToken:           testDesktopToken,
+		NativeJobManager:   mgr,
+		PreflightEvaluator: pf,
+	})
+	if err != nil {
+		t.Fatalf("New server: %v", err)
+	}
+	defer srv.Close()
+
+	rec := httptest.NewRecorder()
+	submitDone := make(chan struct{})
+	go func() {
+		defer close(submitDone)
+		req := desktopJSONRequest(
+			context.Background(),
+			http.MethodPost,
+			"/v1/ops/info/quick",
+			[]byte(`{"input":"`+filepath.ToSlash(inFile)+`"}`),
+			nil,
+		)
+		srv.Handler().ServeHTTP(rec, req)
+	}()
+
+	<-inPrepare
+	// Advance workspace generation while PrepareSubmission is in flight.
+	_, _ = srv.UpdateWorkspace(nil, "", true)
+	close(releasePrepare)
+	<-submitDone
+
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "workspace_changed") {
+		t.Fatalf("expected 409 workspace_changed after mid-preflight workspace swap, got %d %s", rec.Code, rec.Body.String())
+	}
+	if !sawCtxCanceled.Load() {
+		t.Fatal("expected PrepareSubmission context to be canceled when workspace swapped")
+	}
+	if got := len(mgr.Summaries("")); got != 0 {
+		t.Fatalf("stale-generation job must not be admitted after workspace swap, got %d jobs", got)
+	}
+}
+
+// TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmission exercises
+// the #2232 restart/admission contract with zero sleeps:
+//  1. applyAllowedRoots waits for an in-flight result reader on ws.generation before Stop.
+//  2. Canceling ctx while a result reader is held defers restart without calling Stop.
+//  3. A native job submission queued behind ws.admissionGate during restart wakes up to
+//     409 workspace_changed and never admits against the old generation.
+func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmission(t *testing.T) {
+	newRestartTestServer := func(t *testing.T, onStop func(context.Context) error) (*Server, *jobs.Manager, string, *httptest.Server) {
+		t.Helper()
+		tmp := t.TempDir()
+		cfgPath := filepath.Join(tmp, "config.toml")
+		if err := os.WriteFile(cfgPath, []byte("[server]\nallowed_paths = []\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		fakeUp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"jobs":[]}`))
+		}))
+		t.Cleanup(fakeUp.Close)
+		upURL, _ := url.Parse(fakeUp.URL)
+
+		mgr, err := jobs.NewManager(jobs.ManagerOptions{
+			StateDir: filepath.Join(tmp, "jobs"),
+			Allowed:  []string{},
+			Spawner: &serverFakeSpawner{handler: func(jobs.WorkerLaunchSpec) jobs.WorkerProcess {
+				return newServerFakeWorker(func(_ jobs.WorkerRequest, _ io.Reader, stdout io.Writer, _ <-chan struct{}) int {
+					fmt.Fprintln(stdout, `{"event":"result","result":{"status":"ok","exit_code":0}}`)
+					return 0
+				})
+			}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = mgr.Close(context.Background()) })
+
+		pf := &stubPreflightEvaluator{
+			ops: []jobs.OperationSpec{{Op: "info/ping", ToolName: "info_ping", Kind: jobs.KindQuery}},
+			prepare: func(_ context.Context, req jobs.PrepareRequest) (*jobs.PreparedSubmission, error) {
+				return &jobs.PreparedSubmission{Op: req.Op, Kind: jobs.KindQuery, Params: req.Params}, nil
+			},
+		}
+
+		srv, err := New(Config{
+			APIToken:           testDesktopToken,
+			UpstreamURL:        upURL,
+			UpstreamToken:      "up-token-gen1-abcdefghijklmnopqrstuvwxyz",
+			NativeJobManager:   mgr,
+			PreflightEvaluator: pf,
+			JobServerLifecycle: &JobServerLifecycle{
+				Stop: onStop,
+				Start: func(context.Context) (*url.URL, string, bool, error) {
+					return upURL, "up-token-gen2-abcdefghijklmnopqrstuvwxyz", false, nil
+				},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = srv.Close() })
+		return srv, mgr, cfgPath, fakeUp
+	}
+
+	t.Run("drains-result-reader-before-restart", func(t *testing.T) {
+		var stopCalled atomic.Bool
+		srv, _, cfgPath, _ := newRestartTestServer(t, func(context.Context) error {
+			stopCalled.Store(true)
+			return nil
+		})
+
+		ws := srv.snapshotWorkspace()
+		releaseReader := srv.acquireResultReader(ws.generation)
+		defer releaseReader()
+
+		outcomeCh := make(chan string, 1)
+		go func() {
+			outcomeCh <- srv.applyAllowedRoots(context.Background(), ws.generation, cfgPath)
+		}()
+
+		// Wait deterministically until applyAllowedRoots acquires ws.admissionGate and enters waitForResultReaders.
+		for {
+			select {
+			case ws.admissionGate <- struct{}{}:
+				<-ws.admissionGate
+				runtime.Gosched()
+			default:
+				goto gateHeld
+			}
+		}
+	gateHeld:
+		if stopCalled.Load() {
+			t.Fatal("applyAllowedRoots stopped upstream while result reader was still active")
+		}
+
+		releaseReader()
+		if got := <-outcomeCh; got != "applied" {
+			t.Fatalf("expected applyAllowedRoots=applied after reader released, got %q", got)
+		}
+		if !stopCalled.Load() {
+			t.Fatal("expected lifecycle.Stop to run after result reader drained")
+		}
+		if srv.snapshotWorkspace().generation <= ws.generation {
+			t.Fatalf("expected workspace generation to advance after restart")
+		}
+	})
+
+	t.Run("defers-when-result-reader-blocks-until-cancel", func(t *testing.T) {
+		var stopCalled atomic.Bool
+		srv, _, cfgPath, _ := newRestartTestServer(t, func(context.Context) error {
+			stopCalled.Store(true)
+			return nil
+		})
+
+		ws := srv.snapshotWorkspace()
+		releaseReader := srv.acquireResultReader(ws.generation)
+		defer releaseReader()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		outcomeCh := make(chan string, 1)
+		go func() {
+			outcomeCh <- srv.applyAllowedRoots(ctx, ws.generation, cfgPath)
+		}()
+
+		for {
+			select {
+			case ws.admissionGate <- struct{}{}:
+				<-ws.admissionGate
+				runtime.Gosched()
+			default:
+				goto blockedOnReader
+			}
+		}
+	blockedOnReader:
+		cancel()
+		if got := <-outcomeCh; got != "deferred" {
+			t.Fatalf("expected deferred when canceled during result reader wait, got %q", got)
+		}
+		if stopCalled.Load() {
+			t.Fatal("lifecycle.Stop must not run when result reader drain was deferred")
+		}
+		if !srv.folderPermissionsPayload(nil, false).RootsRestartRequired {
+			t.Fatal("expected rootsRestartRequired=true after deferred restart")
+		}
+	})
+
+	t.Run("queued-native-submit-gets-409-after-restart", func(t *testing.T) {
+		inStop := make(chan struct{})
+		releaseStop := make(chan struct{})
+		srv, mgr, cfgPath, _ := newRestartTestServer(t, func(context.Context) error {
+			close(inStop)
+			<-releaseStop
+			return nil
+		})
+
+		ws := srv.snapshotWorkspace()
+		restartDone := make(chan string, 1)
+		go func() {
+			restartDone <- srv.applyAllowedRoots(context.Background(), ws.generation, cfgPath)
+		}()
+		<-inStop
+
+		// Submit a native op while applyAllowedRoots holds ws.admissionGate and has swapped gen1 -> gen2.
+		subRec := httptest.NewRecorder()
+		subDone := make(chan struct{})
+		go func() {
+			defer close(subDone)
+			req := desktopJSONRequest(context.Background(), http.MethodPost, "/v1/ops/info/ping", []byte(`{}`), nil)
+			// Snapshot gen1 directly via handleNativeV1RunOp to force queuing on gen1's admissionGate.
+			srv.handleNativeV1RunOp(subRec, req, ws, mgr, srv.cfg.PreflightEvaluator)
+		}()
+
+		// Release restart -> releases gen1's admissionGate; queued submit must see stale generation -> 409.
+		close(releaseStop)
+		if got := <-restartDone; got != "applied" {
+			t.Fatalf("expected applyAllowedRoots=applied, got %q", got)
+		}
+		<-subDone
+		if subRec.Code != http.StatusConflict || !strings.Contains(subRec.Body.String(), "workspace_changed") {
+			t.Fatalf("expected queued stale-generation submit to fail with 409 workspace_changed, got %d %s", subRec.Code, subRec.Body.String())
+		}
+		if got := len(mgr.Summaries("")); got != 0 {
+			t.Fatalf("queued stale-generation submit must admit 0 jobs, got %d", got)
+		}
+	})
+}
+
+// TestInterleavingBundleLoadCancelsAndDrainsAdmittedRunsAndPreservesGenOnFailure exercises
+// #2215 bundle-generation edge cases with zero sleeps: handleBundleLoad sets
+// setupContextChanging, refuses new runs on the old generation with 412, cancels and
+// drains already-admitted runs before bumping bundleGeneration, and preserves the old
+// generation cleanly when loading a replacement bundle fails.
+func TestInterleavingBundleLoadCancelsAndDrainsAdmittedRunsAndPreservesGenOnFailure(t *testing.T) {
+	t.Run("cancels-and-drains-admitted-run-before-commit", func(t *testing.T) {
+		tmp := t.TempDir()
+		bundle1 := filepath.Join(tmp, "bundle1")
+		bundle2 := filepath.Join(tmp, "bundle2")
+		writeMinimalBundleManifest(t, bundle1, "bundle-one")
+		writeMinimalBundleManifest(t, bundle2, "bundle-two")
+
+		srv, err := New(Config{
+			APIToken:            testDesktopToken,
+			BundleRoot:          bundle1,
+			AppSettingsFilePath: filepath.Join(tmp, "settings.json"),
+		})
+		if err != nil {
+			t.Fatalf("New server: %v", err)
+		}
+		defer srv.Close()
+
+		snap1, herr := srv.snapshotBundleForRequest(context.Background(), nil)
+		if herr != nil {
+			t.Fatalf("initial snapshotBundleForRequest: %v", herr)
+		}
+
+		runCanceled := make(chan struct{})
+		releaseRun := make(chan struct{})
+		var cancelOnce sync.Once
+		relRun, herr := srv.admitBundleRun(snap1.generation, "run-drain-1", &activeActionRun{}, func() {
+			cancelOnce.Do(func() { close(runCanceled) })
+		})
+		if herr != nil {
+			t.Fatalf("admitBundleRun: %v", herr)
+		}
+		defer relRun()
+
+		srv.RememberPickedBundle(bundle2)
+		loadBody, _ := json.Marshal(map[string]string{"path": bundle2})
+		loadRec := httptest.NewRecorder()
+		loadDone := make(chan struct{})
+		go func() {
+			defer close(loadDone)
+			req := desktopJSONRequest(context.Background(), http.MethodPost, "/api/bundle/load", loadBody, nil)
+			srv.Handler().ServeHTTP(loadRec, req)
+		}()
+
+		// handleBundleLoad must cancel run-drain-1 while blocking on <-run.done.
+		<-runCanceled
+
+		// While draining, new runs on gen1 must be refused with 412 and bundleGeneration must not yet advance.
+		if _, aherr := srv.admitBundleRun(snap1.generation, "run-during-switch", &activeActionRun{}, func() {}); aherr == nil || aherr.Status != http.StatusPreconditionFailed {
+			t.Fatalf("expected 412 bundleStateStale during drain, got %v", aherr)
+		}
+		srv.bundleMu.RLock()
+		midGen := srv.bundleGeneration
+		srv.bundleMu.RUnlock()
+		if midGen != snap1.generation {
+			t.Fatalf("bundleGeneration bumped prematurely before run drained: got %d want %d", midGen, snap1.generation)
+		}
+
+		// Finish draining run-drain-1 -> handleBundleLoad commits gen2.
+		close(releaseRun)
+		relRun()
+		<-loadDone
+
+		if loadRec.Code != http.StatusOK {
+			t.Fatalf("expected 200 from /api/bundle/load, got %d: %s", loadRec.Code, loadRec.Body.String())
+		}
+		snap2, herr := srv.snapshotBundleForRequest(context.Background(), nil)
+		if herr != nil || snap2.generation != snap1.generation+1 || snap2.bundleRoot != bundle2 {
+			t.Fatalf("expected committed gen2 on bundle2, got snap=%+v err=%v", snap2, herr)
+		}
+		// Stale gen1 is still rejected after commit; gen2 succeeds.
+		if _, aherr := srv.admitBundleRun(snap1.generation, "run-stale-after", &activeActionRun{}, func() {}); aherr == nil || aherr.Status != http.StatusPreconditionFailed {
+			t.Fatalf("expected 412 for stale gen1 after commit, got %v", aherr)
+		}
+		rel2, aherr := srv.admitBundleRun(snap2.generation, "run-gen2", &activeActionRun{}, func() {})
+		if aherr != nil {
+			t.Fatalf("expected gen2 admitBundleRun to succeed, got %v", aherr)
+		}
+		rel2()
+	})
+
+	t.Run("failed-bundle-load-preserves-generation", func(t *testing.T) {
+		tmp := t.TempDir()
+		bundle1 := filepath.Join(tmp, "bundle1")
+		badBundle := filepath.Join(tmp, "bad-bundle")
+		writeMinimalBundleManifest(t, bundle1, "bundle-one")
+
+		srv, err := New(Config{
+			APIToken:            testDesktopToken,
+			BundleRoot:          bundle1,
+			AppSettingsFilePath: filepath.Join(tmp, "settings.json"),
+			BundleLoaderFunc: func(context.Context, string) (string, *runner.BundleManifest, error) {
+				return "", nil, errors.New("corrupt manifest")
+			},
+		})
+		if err != nil {
+			t.Fatalf("New server: %v", err)
+		}
+		defer srv.Close()
+
+		snapBefore, herr := srv.snapshotBundleForRequest(context.Background(), nil)
+		if herr != nil {
+			t.Fatalf("initial snapshot: %v", herr)
+		}
+		srv.RememberPickedBundle(badBundle)
+		loadBody, _ := json.Marshal(map[string]string{"path": badBundle})
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, desktopJSONRequest(context.Background(), http.MethodPost, "/api/bundle/load", loadBody, nil))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 bundle_load_failed, got %d %s", rec.Code, rec.Body.String())
+		}
+
+		snapAfter, herr := srv.snapshotBundleForRequest(context.Background(), nil)
+		if herr != nil || snapAfter.generation != snapBefore.generation || snapAfter.bundleRoot != bundle1 {
+			t.Fatalf("failed bundle load corrupted generation/root: before=%+v after=%+v err=%v", snapBefore, snapAfter, herr)
+		}
+		rel, aherr := srv.admitBundleRun(snapBefore.generation, "run-after-fail", &activeActionRun{}, func() {})
+		if aherr != nil {
+			t.Fatalf("expected gen1 admitBundleRun to still succeed after failed load, got %v", aherr)
+		}
+		rel()
+	})
 }

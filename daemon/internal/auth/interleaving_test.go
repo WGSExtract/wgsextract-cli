@@ -387,3 +387,285 @@ func TestInterleavingSessionPersistLastSeenNeverResurrectsRevokedSession(t *test
 		t.Fatal("unrelated sess2 disappeared from disk")
 	}
 }
+
+// TestInterleavingSessionStoreRevokeAllCancelsMidFlightTrackStream deterministically forces
+// an external instance's CreateSession + local TrackStream to land between RevokeAll's
+// initial stream sweep and its file-locked wipe of sessions.json, proving RevokeAll must
+// cancel streams registered in that window before returning (#2294).
+func TestInterleavingSessionStoreRevokeAllCancelsMidFlightTrackStream(t *testing.T) {
+	storePath := filepath.Join(realTempDir(t), "sessions.json")
+	fp := PasswordFingerprint("test-secret-hash")
+
+	storeA := NewSessionStore(SessionStoreOptions{
+		StorePath: func() string { return storePath },
+	})
+	defer storeA.Close()
+	storeB := NewSessionStore(SessionStoreOptions{
+		StorePath: func() string { return storePath },
+	})
+	defer storeB.Close()
+
+	var (
+		lateCanceled atomic.Bool
+		lateRelease  func()
+		lateSessID   string
+		lateErr      error
+	)
+	storeA.onBeforeRevokeAllLock = func() {
+		sessB, _, err := storeB.CreateSession(fp, "External-Device")
+		if err != nil {
+			lateErr = err
+			return
+		}
+		lateSessID = sessB.ID
+		rel, sup, ok := storeA.TrackStream(sessB.ID, fp, func() {
+			lateCanceled.Store(true)
+		})
+		if !ok || sup || rel == nil {
+			lateErr = os.ErrInvalid
+			return
+		}
+		lateRelease = rel
+	}
+
+	if err := storeA.RevokeAll(); err != nil {
+		t.Fatalf("RevokeAll: %v", err)
+	}
+	storeA.onBeforeRevokeAllLock = nil
+	if lateRelease != nil {
+		defer lateRelease()
+	}
+	if lateErr != nil {
+		t.Fatalf("mid-flight setup failed: %v", lateErr)
+	}
+	if !lateCanceled.Load() {
+		t.Fatalf("RevokeAll wiped session %s from disk without canceling its mid-flight TrackStream", lateSessID)
+	}
+
+	stored, _, err := readStoredSessions(storePath)
+	if err != nil {
+		t.Fatalf("readStoredSessions: %v", err)
+	}
+	if len(stored) != 0 {
+		t.Fatalf("expected 0 sessions on disk after RevokeAll, got %d", len(stored))
+	}
+}
+
+// TestInterleavingSessionStorePasswordRotationCapEvictionAndRateLimit verifies three
+// zero-sleep SessionStore concurrency invariants: password-fingerprint rotation cancels
+// all streams bound to the old secret, concurrent CreateSession bursts enforce
+// maxActiveSessions by evicting the oldest session and canceling its streams, and
+// concurrent ReserveLoginAttempt bursts enforce per-IP/global caps with zero map leaks.
+func TestInterleavingSessionStorePasswordRotationCapEvictionAndRateLimit(t *testing.T) {
+	t.Run("password-rotation-cancels-old-streams", func(t *testing.T) {
+		storePath := filepath.Join(realTempDir(t), "sessions-rot.json")
+		fpOld := PasswordFingerprint("old-password-hash")
+		fpNew := PasswordFingerprint("new-password-hash")
+		store := NewSessionStore(SessionStoreOptions{
+			StorePath: func() string { return storePath },
+		})
+		defer store.Close()
+
+		old1, cookie1, err := store.CreateSession(fpOld, "Old-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		old2, _, err := store.CreateSession(fpOld, "Old-2")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var c1, c2 atomic.Bool
+		rel1, _, ok1 := store.TrackStream(old1.ID, fpOld, func() { c1.Store(true) })
+		rel2, _, ok2 := store.TrackStream(old2.ID, fpOld, func() { c2.Store(true) })
+		if !ok1 || !ok2 {
+			t.Fatalf("expected initial TrackStream registrations to succeed: ok1=%v ok2=%v", ok1, ok2)
+		}
+		defer rel1()
+		defer rel2()
+
+		// Race concurrent login under new password, auth check with old cookie under new password,
+		// and TrackStream of old session under new password.
+		start := make(chan struct{})
+		var (
+			newSess   SessionSummary
+			newCookie string
+			createErr error
+			authOK    atomic.Bool
+			trackOK   atomic.Bool
+			wg        sync.WaitGroup
+		)
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			<-start
+			newSess, newCookie, createErr = store.CreateSession(fpNew, "Rotated-Device")
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			if _, ok := store.AuthenticateCookieHeader(RemoteSessionCookie+"="+cookie1, fpNew); ok {
+				authOK.Store(true)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			if rel, _, ok := store.TrackStream(old2.ID, fpNew, func() {}); ok {
+				trackOK.Store(true)
+				rel()
+			}
+		}()
+		close(start)
+		wg.Wait()
+
+		if createErr != nil {
+			t.Fatalf("CreateSession(fpNew): %v", createErr)
+		}
+		if authOK.Load() || trackOK.Load() {
+			t.Fatalf("old-password session must be rejected after rotation: authOK=%v trackOK=%v", authOK.Load(), trackOK.Load())
+		}
+		if !c1.Load() || !c2.Load() {
+			t.Fatalf("expected both old-password streams canceled on rotation: c1=%v c2=%v", c1.Load(), c2.Load())
+		}
+		if got, ok := store.AuthenticateCookieHeader(RemoteSessionCookie+"="+newCookie, fpNew); !ok || got.ID != newSess.ID {
+			t.Fatalf("new-password session must remain valid after rotation: ok=%v got=%+v", ok, got)
+		}
+	})
+
+	t.Run("max-sessions-cap-eviction", func(t *testing.T) {
+		storePath := filepath.Join(realTempDir(t), "sessions-cap.json")
+		fp := PasswordFingerprint("cap-secret-hash")
+		var clockMu sync.Mutex
+		cur := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+		nextNow := func() time.Time {
+			clockMu.Lock()
+			defer clockMu.Unlock()
+			cur = cur.Add(time.Second)
+			return cur
+		}
+		store := NewSessionStore(SessionStoreOptions{
+			StorePath: func() string { return storePath },
+			Now:       nextNow,
+		})
+		defer store.Close()
+
+		var oldestID string
+		for i := range maxActiveSessions {
+			s, _, err := store.CreateSession(fp, "Seed")
+			if err != nil {
+				t.Fatalf("seed CreateSession %d: %v", i, err)
+			}
+			if i == 0 {
+				oldestID = s.ID
+			}
+		}
+		var oldestCanceled atomic.Bool
+		rel, _, ok := store.TrackStream(oldestID, fp, func() { oldestCanceled.Store(true) })
+		if !ok {
+			t.Fatal("TrackStream(oldest) failed")
+		}
+		defer rel()
+
+		const burst = 4
+		start := make(chan struct{})
+		errs := make([]error, burst)
+		var wg sync.WaitGroup
+		for i := range burst {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				<-start
+				_, _, errs[idx] = store.CreateSession(fp, "Burst")
+			}(i)
+		}
+		close(start)
+		wg.Wait()
+
+		for i, err := range errs {
+			if err != nil {
+				t.Fatalf("burst CreateSession %d failed: %v", i, err)
+			}
+		}
+		if !oldestCanceled.Load() {
+			t.Fatal("expected oldest session's stream to be canceled upon cap eviction")
+		}
+		stored, _, err := readStoredSessions(storePath)
+		if err != nil {
+			t.Fatalf("readStoredSessions: %v", err)
+		}
+		if len(stored) != maxActiveSessions {
+			t.Fatalf("expected exactly %d persisted sessions at cap, got %d", maxActiveSessions, len(stored))
+		}
+		if _, stillThere := stored[oldestID]; stillThere {
+			t.Fatal("oldest session survived maxActiveSessions eviction")
+		}
+	})
+
+	t.Run("concurrent-login-rate-limit-cap", func(t *testing.T) {
+		nowVal := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+		store := NewSessionStore(SessionStoreOptions{
+			Now:               func() time.Time { return nowVal },
+			MaxAttempts:       3,
+			MaxGlobalAttempts: 5,
+			Window:            time.Minute,
+		})
+		defer store.Close()
+
+		const contenders = 8
+		start := make(chan struct{})
+		releaseInFlight := make(chan struct{})
+		admittedReady := make(chan struct{}, contenders)
+		var admitted atomic.Int32
+		var denied atomic.Int32
+		var wg sync.WaitGroup
+
+		for range contenders {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				fin, retry, ok := store.ReserveLoginAttempt("10.0.0.5")
+				if !ok {
+					if retry < 1 {
+						t.Errorf("expected retryAfter >= 1, got %d", retry)
+					}
+					denied.Add(1)
+					return
+				}
+				admitted.Add(1)
+				admittedReady <- struct{}{}
+				<-releaseInFlight
+				fin(LoginFailed)
+			}()
+		}
+		close(start)
+
+		for range 3 {
+			<-admittedReady
+		}
+		close(releaseInFlight)
+		wg.Wait()
+
+		if admitted.Load() != 3 || denied.Load() != contenders-3 {
+			t.Fatalf("rate-limit cap violated: admitted=%d denied=%d", admitted.Load(), denied.Load())
+		}
+		if _, _, ok := store.ReserveLoginAttempt("10.0.0.5"); ok {
+			t.Fatal("expected 10.0.0.5 to remain locked out after 3 recorded failures")
+		}
+		// Distinct client still has global budget (5 - 3 = 2) and LoginSucceeded clears its bucket cleanly.
+		fin, _, ok := store.ReserveLoginAttempt("10.0.0.6")
+		if !ok {
+			t.Fatal("expected distinct client within global budget to be admitted")
+		}
+		fin(LoginSucceeded)
+
+		store.mu.Lock()
+		inFlightG := len(store.inFlightGlobal)
+		inFlightC := len(store.inFlightClient)
+		store.mu.Unlock()
+		if inFlightG != 0 || inFlightC != 0 {
+			t.Fatalf("leaked in-flight rate-limit reservations: global=%d client=%d", inFlightG, inFlightC)
+		}
+	})
+}

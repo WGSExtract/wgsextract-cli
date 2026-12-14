@@ -581,3 +581,407 @@ func TestMCPJSONRPCErrorCodesLimitsAndCancellation(t *testing.T) {
 		t.Fatal("timed out waiting for cancelled tools/call handler to return")
 	}
 }
+
+type syncSSEWriter struct {
+	mu          sync.Mutex
+	header      http.Header
+	code        int
+	buf         bytes.Buffer
+	onFirstData func()
+	fired       bool
+}
+
+func newSyncSSEWriter(onFirstData func()) *syncSSEWriter {
+	return &syncSSEWriter{
+		header:      make(http.Header),
+		onFirstData: onFirstData,
+	}
+}
+
+func (w *syncSSEWriter) Header() http.Header {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.header
+}
+
+func (w *syncSSEWriter) WriteHeader(code int) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.code == 0 {
+		w.code = code
+	}
+}
+
+func (w *syncSSEWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	if w.code == 0 {
+		w.code = http.StatusOK
+	}
+	n, err := w.buf.Write(p)
+	shouldFire := !w.fired && bytes.Contains(w.buf.Bytes(), []byte("halfway"))
+	if shouldFire {
+		w.fired = true
+	}
+	cb := w.onFirstData
+	w.mu.Unlock()
+	if shouldFire && cb != nil {
+		cb()
+	}
+	return n, err
+}
+
+func (w *syncSSEWriter) Flush() {}
+
+func (w *syncSSEWriter) snapshot() (int, string, string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.code, w.header.Get("Content-Type"), w.buf.String()
+}
+
+// TestInterleavingMCPSessionRegistryEvictionDeleteAndClose verifies that active tool
+// calls pin their MCP session against MaxSessions LRU eviction, concurrent duplicate IDs
+// are rejected, DELETE /mcp cancels active session jobs without racing concurrent calls,
+// and Handler.Close() cancels remaining active calls and restores activeCount to 0 (#2294).
+func TestInterleavingMCPSessionRegistryEvictionDeleteAndClose(t *testing.T) {
+	workerStarted := make(chan string, 4)
+	workerCancelled := make(chan string, 4)
+
+	spawner := &mcpFakeSpawner{
+		handler: func(spec jobs.WorkerLaunchSpec) jobs.WorkerProcess {
+			return newMCPFakeWorker(func(_ jobs.WorkerRequest, stdin io.Reader, stdout io.Writer, termCh <-chan struct{}) int {
+				workerStarted <- spec.JobID
+				cancelCh := make(chan struct{})
+				go func() {
+					_, _ = io.Copy(io.Discard, stdin)
+					close(cancelCh)
+				}()
+				select {
+				case <-cancelCh:
+					workerCancelled <- spec.JobID
+					fmt.Fprintln(stdout, `{"event":"result","result":{"status":"cancelled","exit_code":130}}`)
+					return 130
+				case <-termCh:
+					workerCancelled <- spec.JobID
+					return 137
+				}
+			})
+		},
+	}
+
+	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+		StateDir: t.TempDir(),
+		Allowed:  []string{},
+		Spawner:  spawner,
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer mgr.Close(context.Background())
+
+	var clockMu sync.Mutex
+	curTime := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+	nextNow := func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		curTime = curTime.Add(time.Second)
+		return curTime
+	}
+
+	pf := &fakePreflight{
+		ops: []jobs.OperationSpec{{Op: "info/hold", ToolName: "info_hold", Kind: jobs.KindQuery}},
+		prepare: func(_ context.Context, req jobs.PrepareRequest) (*jobs.PreparedSubmission, error) {
+			return &jobs.PreparedSubmission{Op: req.Op, Kind: jobs.KindQuery, Params: req.Params}, nil
+		},
+	}
+	h := NewHandler(Config{
+		Manager:            mgr,
+		Preflight:          pf,
+		AllowJobs:          false,
+		MaxSessions:        2,
+		MaxConcurrentCalls: 2,
+		Now:                nextNow,
+	})
+	defer h.Close()
+
+	initSession := func() (*httptest.ResponseRecorder, string) {
+		rec := postMCP(t, h, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
+		return rec, rec.Header().Get(HeaderSessionID)
+	}
+
+	_, sidA := initSession()
+	_, sidB := initSession()
+
+	// Start an active tool call on sidA (oldest session); sidB stays idle.
+	callADone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		callADone <- postMCP(t, h, sidA, `{"jsonrpc":"2.0","id":"req-a","method":"tools/call","params":{"name":"info_hold","arguments":{}}}`)
+	}()
+	jobA := <-workerStarted
+
+	// Duplicate in-flight request ID on sidA must be rejected with -32600.
+	dupRec := postMCP(t, h, sidA, `{"jsonrpc":"2.0","id":"req-a","method":"tools/call","params":{"name":"list_jobs","arguments":{}}}`)
+	var dupResp RPCResponse
+	_ = json.Unmarshal(dupRec.Body.Bytes(), &dupResp)
+	if dupResp.Error == nil || dupResp.Error.Code != CodeInvalidRequest {
+		t.Fatalf("expected -32600 duplicate request id, got %s", dupRec.Body.String())
+	}
+
+	// Creating sidC at MaxSessions=2 must evict idle sidB, NOT active sidA.
+	_, sidC := initSession()
+	if sidC == "" {
+		t.Fatal("expected sidC to be created by evicting idle sidB")
+	}
+	if pingB := postMCP(t, h, sidB, `{"jsonrpc":"2.0","id":2,"method":"ping"}`); pingB.Code != http.StatusNotFound {
+		t.Fatalf("expected evicted sidB to return 404, got %d", pingB.Code)
+	}
+	if pingA := postMCP(t, h, sidA, `{"jsonrpc":"2.0","id":2,"method":"ping"}`); pingA.Code != http.StatusOK {
+		t.Fatalf("expected active sidA to survive eviction, got %d", pingA.Code)
+	}
+
+	// Start an active tool call on sidC as well; now all MaxSessions=2 sessions are busy.
+	callCDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		callCDone <- postMCP(t, h, sidC, `{"jsonrpc":"2.0","id":"req-c","method":"tools/call","params":{"name":"info_hold","arguments":{}}}`)
+	}()
+	jobC := <-workerStarted
+
+	// Initializing sidD while both sessions have active calls must fail with -32000.
+	recD, sidD := initSession()
+	var respD RPCResponse
+	_ = json.Unmarshal(recD.Body.Bytes(), &respD)
+	if sidD != "" || respD.Error == nil || respD.Error.Code != CodeServerBusy {
+		t.Fatalf("expected -32000 when all sessions busy, got sid=%q body=%s", sidD, recD.Body.String())
+	}
+
+	// Race DELETE /mcp on sidA with a concurrent ping on sidA; DELETE must cancel jobA.
+	startDel := make(chan struct{})
+	var delCode int
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		<-startDel
+		delReq := httptest.NewRequest(http.MethodDelete, "/mcp", nil)
+		delReq.Header.Set(HeaderSessionID, sidA)
+		delRec := httptest.NewRecorder()
+		h.HandleHTTP(delRec, delReq)
+		delCode = delRec.Code
+	}()
+	go func() {
+		defer wg.Done()
+		<-startDel
+		_ = postMCP(t, h, sidA, `{"jsonrpc":"2.0","id":3,"method":"ping"}`)
+	}()
+	close(startDel)
+	wg.Wait()
+
+	if delCode != http.StatusNoContent {
+		t.Fatalf("DELETE sidA status=%d, want 204", delCode)
+	}
+	if gotJob := <-workerCancelled; gotJob != jobA {
+		t.Fatalf("expected jobA (%s) cancelled by DELETE, got %s", jobA, gotJob)
+	}
+	<-callADone
+
+	// Handler.Close() must cancel remaining active call on sidC and leave activeCount == 0.
+	h.Close()
+	if gotJob := <-workerCancelled; gotJob != jobC {
+		t.Fatalf("expected jobC (%s) cancelled by Close, got %s", jobC, gotJob)
+	}
+	<-callCDone
+
+	h.mu.Lock()
+	leftActive := h.activeCount
+	leftSessions := len(h.sessions)
+	h.mu.Unlock()
+	if leftActive != 0 || leftSessions != 0 {
+		t.Fatalf("expected clean state after Close, got activeCount=%d sessions=%d", leftActive, leftSessions)
+	}
+}
+
+// TestInterleavingMCPSSEProgressCancelBeforeAndAfterSetJobID deterministically tests
+// three MCP cancellation schedules with zero sleeps: notifications/cancelled arriving
+// before setJobID (late-cancel handoff), notifications/cancelled mid-SSE progress stream,
+// and HTTP client disconnect mid-SSE stream (#2294).
+func TestInterleavingMCPSSEProgressCancelBeforeAndAfterSetJobID(t *testing.T) {
+	t.Run("cancel-before-setJobID", func(t *testing.T) {
+		inPrepare := make(chan struct{})
+		releasePrepare := make(chan struct{})
+		workerStarted := make(chan struct{}, 1)
+		workerCancelled := make(chan struct{}, 1)
+
+		spawner := &mcpFakeSpawner{
+			handler: func(spec jobs.WorkerLaunchSpec) jobs.WorkerProcess {
+				return newMCPFakeWorker(func(req jobs.WorkerRequest, stdin io.Reader, stdout io.Writer, termCh <-chan struct{}) int {
+					workerStarted <- struct{}{}
+					cancelCh := make(chan struct{})
+					go func() {
+						_, _ = io.Copy(io.Discard, stdin)
+						close(cancelCh)
+					}()
+					select {
+					case <-cancelCh:
+						workerCancelled <- struct{}{}
+						fmt.Fprintln(stdout, `{"event":"result","result":{"status":"cancelled","exit_code":130}}`)
+						return 130
+					case <-termCh:
+						workerCancelled <- struct{}{}
+						return 137
+					}
+				})
+			},
+		}
+		mgr, err := jobs.NewManager(jobs.ManagerOptions{StateDir: t.TempDir(), Allowed: []string{}, Spawner: spawner})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer mgr.Close(context.Background())
+
+		pf := &fakePreflight{
+			ops: []jobs.OperationSpec{{Op: "info/late", ToolName: "info_late", Kind: jobs.KindQuery}},
+			prepare: func(_ context.Context, req jobs.PrepareRequest) (*jobs.PreparedSubmission, error) {
+				close(inPrepare)
+				<-releasePrepare
+				// Intentionally return a prepared submission even though ctx was cancelled
+				// to force mgr.Submit -> call.setJobID to exercise the late-cancel path.
+				return &jobs.PreparedSubmission{Op: req.Op, Kind: jobs.KindQuery, Params: req.Params}, nil
+			},
+		}
+		h := NewHandler(Config{Manager: mgr, Preflight: pf})
+		defer h.Close()
+
+		sid := postMCP(t, h, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`).Header().Get(HeaderSessionID)
+
+		callDone := make(chan *httptest.ResponseRecorder, 1)
+		go func() {
+			callDone <- postMCP(t, h, sid, `{"jsonrpc":"2.0","id":42,"method":"tools/call","params":{"name":"info_late","arguments":{}}}`)
+		}()
+		<-inPrepare
+
+		// Send notifications/cancelled BEFORE mgr.Submit / setJobID runs.
+		cRec := postMCP(t, h, sid, `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":42}}`)
+		if cRec.Code != http.StatusAccepted {
+			t.Fatalf("notifications/cancelled status=%d", cRec.Code)
+		}
+		close(releasePrepare)
+
+		<-callDone
+		summaries := mgr.Summaries("")
+		if len(summaries) != 1 {
+			t.Fatalf("expected 1 submitted job, got %d", len(summaries))
+		}
+		finalSnap, werr := mgr.Wait(context.Background(), summaries[0].ID, 3*time.Second)
+		if werr != nil || finalSnap.Status() != jobs.StatusCancelled {
+			t.Fatalf("expected late-submitted job to reach cancelled status, got snap=%v err=%v", finalSnap, werr)
+		}
+		select {
+		case <-workerStarted:
+			// If the worker spawned before Cancel took effect, it must have received cancellation.
+			select {
+			case <-workerCancelled:
+			case <-time.After(3 * time.Second):
+				t.Fatal("spawned worker was not cancelled")
+			}
+		default:
+		}
+	})
+
+	for _, mode := range []string{"cancel-mid-sse", "disconnect-mid-sse"} {
+		t.Run(mode, func(t *testing.T) {
+			workerCancelled := make(chan struct{}, 1)
+			spawner := &mcpFakeSpawner{
+				handler: func(spec jobs.WorkerLaunchSpec) jobs.WorkerProcess {
+					return newMCPFakeWorker(func(req jobs.WorkerRequest, stdin io.Reader, stdout io.Writer, termCh <-chan struct{}) int {
+						fmt.Fprintln(stdout, `{"event":"progress","stage":"scan","message":"halfway"}`)
+						cancelCh := make(chan struct{})
+						go func() {
+							_, _ = io.Copy(io.Discard, stdin)
+							close(cancelCh)
+						}()
+						select {
+						case <-cancelCh:
+							workerCancelled <- struct{}{}
+							fmt.Fprintln(stdout, `{"event":"result","result":{"status":"cancelled","exit_code":130}}`)
+							return 130
+						case <-termCh:
+							workerCancelled <- struct{}{}
+							return 137
+						}
+					})
+				},
+			}
+			mgr, err := jobs.NewManager(jobs.ManagerOptions{StateDir: t.TempDir(), Allowed: []string{}, Spawner: spawner})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer mgr.Close(context.Background())
+
+			pf := &fakePreflight{
+				ops: []jobs.OperationSpec{{Op: "info/sse", ToolName: "info_sse", Kind: jobs.KindQuery}},
+				prepare: func(_ context.Context, req jobs.PrepareRequest) (*jobs.PreparedSubmission, error) {
+					return &jobs.PreparedSubmission{Op: req.Op, Kind: jobs.KindQuery, Params: req.Params}, nil
+				},
+			}
+			h := NewHandler(Config{Manager: mgr, Preflight: pf})
+			defer h.Close()
+
+			sid := postMCP(t, h, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`).Header().Get(HeaderSessionID)
+
+			progressSeen := make(chan struct{})
+			var seenOnce sync.Once
+			sw := newSyncSSEWriter(func() {
+				seenOnce.Do(func() { close(progressSeen) })
+			})
+
+			reqCtx, reqCancel := context.WithCancel(context.Background())
+			defer reqCancel()
+			body := `{"jsonrpc":"2.0","id":77,"method":"tools/call","params":{"name":"info_sse","arguments":{},"_meta":{"progressToken":"tok-77"}}}`
+			req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body)).WithContext(reqCtx)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", "text/event-stream")
+			req.Header.Set(HeaderSessionID, sid)
+
+			callDone := make(chan struct{})
+			go func() {
+				defer close(callDone)
+				h.HandleHTTP(sw, req)
+			}()
+
+			select {
+			case <-progressSeen:
+			case <-time.After(3 * time.Second):
+				t.Fatal("timed out waiting for SSE progress frame")
+			}
+
+			if mode == "cancel-mid-sse" {
+				cRec := postMCP(t, h, sid, `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":77}}`)
+				if cRec.Code != http.StatusAccepted {
+					t.Fatalf("notifications/cancelled status=%d", cRec.Code)
+				}
+			} else {
+				reqCancel()
+			}
+
+			<-callDone
+			select {
+			case <-workerCancelled:
+			case <-time.After(3 * time.Second):
+				t.Fatalf("%s: underlying job worker was not cancelled", mode)
+			}
+
+			code, ct, out := sw.snapshot()
+			if code != http.StatusOK || !strings.HasPrefix(ct, "text/event-stream") {
+				t.Fatalf("%s: unexpected SSE response code=%d ct=%q", mode, code, ct)
+			}
+			if !strings.Contains(out, `"progressToken":"tok-77"`) || !strings.Contains(out, `"id":77`) {
+				t.Fatalf("%s: expected progress + final JSON-RPC SSE frames, got:\n%s", mode, out)
+			}
+			h.mu.Lock()
+			active := h.activeCount
+			h.mu.Unlock()
+			if active != 0 {
+				t.Fatalf("%s: leaked activeCount=%d", mode, active)
+			}
+		})
+	}
+}

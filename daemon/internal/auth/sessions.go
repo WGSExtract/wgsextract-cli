@@ -143,11 +143,12 @@ type SessionStore struct {
 	closed        bool
 	timerWG       sync.WaitGroup
 
-	nextAttemptID  uint64
-	failedByClient map[string][]time.Time
-	failedGlobal   []time.Time
-	inFlightClient map[string]map[uint64]struct{}
-	inFlightGlobal map[uint64]struct{}
+	nextAttemptID         uint64
+	failedByClient        map[string][]time.Time
+	failedGlobal          []time.Time
+	inFlightClient        map[string]map[uint64]struct{}
+	inFlightGlobal        map[uint64]struct{}
+	onBeforeRevokeAllLock func()
 }
 
 // NewSessionStore constructs a SessionStore with optional persistence and rate limiting.
@@ -443,7 +444,13 @@ func (s *SessionStore) flushTargetWithLock(target string) ([]func(), error) {
 			_, intent = s.signOutAllIntents[canonical]
 		}
 		if intent {
-			return s.replaceUnreadableStoreFileLocked(target, canonical)
+			if rerr := s.replaceUnreadableStoreFileLocked(target, canonical); rerr != nil {
+				return rerr
+			}
+			if s.loadedPath == target || s.loadedPath == canonical {
+				cancels = append(cancels, s.collectAllStreamsLocked()...)
+			}
+			return nil
 		}
 
 		stored, exists, rerr := readStoredSessions(canonical)
@@ -1216,12 +1223,20 @@ func (s *SessionStore) RevokeAll() error {
 		_, hasIntent := s.signOutAllIntents[target]
 		s.mu.Unlock()
 		if !hasIntent {
+			if s.onBeforeRevokeAllLock != nil {
+				s.onBeforeRevokeAllLock()
+			}
+			var postLockCancels []func()
 			err := WithSettingsFileLock(target, func(canonical string) error {
 				s.mu.Lock()
 				defer s.mu.Unlock()
 				if _, _, rerr := readStoredSessions(canonical); rerr != nil {
 					s.signOutAllIntents[target] = struct{}{}
-					return s.replaceUnreadableStoreFileLocked(target, canonical)
+					if repErr := s.replaceUnreadableStoreFileLocked(target, canonical); repErr != nil {
+						return repErr
+					}
+					postLockCancels = append(postLockCancels, s.collectAllStreamsLocked()...)
+					return nil
 				}
 				if werr := writeFileAtomically(canonical, []byte("[]"), credentialFileMode); werr != nil {
 					return werr
@@ -1234,8 +1249,10 @@ func (s *SessionStore) RevokeAll() error {
 				}
 				s.sessions = make(map[string]*storedSession)
 				s.loadedStoreReadErr = nil
+				postLockCancels = append(postLockCancels, s.collectAllStreamsLocked()...)
 				return nil
 			})
+			invokeCancels(postLockCancels)
 			if err != nil {
 				firstErr = err
 			}
