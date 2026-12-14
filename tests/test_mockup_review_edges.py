@@ -29,14 +29,20 @@ from wgsextract_cli.core.file_lock import build_lock
 
 @cache
 def _load_serve_module() -> Any:
+    prev_sys_path = list(sys.path)
     mockups_dir = str(ROOT / "gui/mockups")
     if mockups_dir not in sys.path:
         sys.path.insert(0, mockups_dir)
-    spec = importlib.util.spec_from_file_location("_wgse_mockups_serve_edges", SCRIPT)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    try:
+        spec = importlib.util.spec_from_file_location(
+            "_wgse_mockups_serve_edges", SCRIPT
+        )
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    finally:
+        sys.path[:] = prev_sys_path
 
 
 def _build_bare_repo_template(root: Path) -> None:
@@ -111,59 +117,79 @@ def bare_repo(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @contextmanager
 def _running(tmp_path: Path, *args: str, wait_for_pages: bool = True) -> Iterator[str]:
+    """Run the real ``gui/mockups/serve.py:main()`` CLI entrypoint in-process."""
     del tmp_path
     serve = _load_serve_module()
-    parsed = serve.make_parser("", serve.FEEDBACK).parse_args(["--port", "0", *args])
     prev_db = serve.DB
     prev_repo = serve.REPO
     prev_feedback = serve.FEEDBACK
     prev_handler_repo = getattr(serve.Handler, "repository", None)
     prev_allow_hosts = getattr(serve.Handler, "allow_hosts", set())
+    prev_listen = serve.listen
+    prev_argv = sys.argv
 
-    server = None
-    thread = None
-    repo = None
+    started = threading.Event()
+    captured: dict[str, Any] = {}
+    errors: list[BaseException] = []
+
+    def hooked_listen(host: str, port: int | None) -> Any:
+        server = prev_listen(host, port)
+        orig_serve_forever = server.serve_forever
+
+        def fast_serve_forever(poll_interval: float = 0.01) -> None:
+            del poll_interval
+            orig_serve_forever(poll_interval=0.01)
+
+        server.serve_forever = fast_serve_forever
+        captured["server"] = server
+        started.set()
+        return server
+
+    def run_main() -> None:
+        try:
+            serve.main()
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+            started.set()
+
+    thread: threading.Thread | None = None
     try:
-        serve.FEEDBACK = parsed.feedback_dir
-        serve.FEEDBACK.mkdir(parents=True, exist_ok=True)
-        serve.DB = serve.ReviewDB(parsed.db) if parsed.db else None
-        if parsed.repo:
-            repo = serve.ReviewRepo(
-                parsed.repo,
-                parsed.cache or parsed.db.parent / "cache",
-                parsed.refresh_minutes * 60,
-                local_repo=parsed.local_repo,
-            )
-        serve.REPO = repo
-        serve.Handler.repository = repo
-        serve.Handler.allow_hosts = {host.lower() for host in parsed.allow_host}
+        serve.DB = None
+        serve.REPO = None
+        serve.Handler.repository = None
+        serve.Handler.allow_hosts = set()
         serve.page_paths.cache_clear()
-        server = serve.listen(parsed.host, parsed.port)
-        thread = threading.Thread(
-            target=server.serve_forever,
-            kwargs={"poll_interval": 0.01},
-            daemon=True,
-        )
+        serve.listen = hooked_listen
+        sys.argv = [str(SCRIPT), "--port", "0", *args]
+        thread = threading.Thread(target=run_main, daemon=True)
         thread.start()
+        assert started.wait(timeout=10.0), "mockup review server failed to start"
+        sys.argv = prev_argv
+        if errors:
+            raise errors[0]
+        server = captured["server"]
         base = f"http://127.0.0.1:{int(server.server_address[1])}"
         assert request(base, "/api/health")["ok"]
-        if wait_for_pages and repo is not None:
+        if wait_for_pages and serve.REPO is not None:
             deadline = time.monotonic() + 10.0
-            while "main" not in repo.roots:
+            while "main" not in serve.REPO.roots:
                 if time.monotonic() >= deadline:
                     pytest.fail("mockup review repo snapshot never became ready")
                 time.sleep(0.002)
         yield base
     finally:
+        sys.argv = prev_argv
+        server = captured.get("server")
         if server is not None:
             server.shutdown()
-            server.server_close()
         if thread is not None:
             thread.join(timeout=5)
+        repo = serve.REPO
         if repo is not None:
             repo.stop.set()
             repo.wake.set()
             repo.thread.join(timeout=5)
+        serve.listen = prev_listen
         serve.DB = prev_db
         serve.REPO = prev_repo
         serve.FEEDBACK = prev_feedback

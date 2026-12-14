@@ -41,6 +41,8 @@ from wgsextract_cli.main import main
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 _HOST_PLATFORM = (sys.platform, _platform.machine())
+_REAL_READ_LOCKED_PACKAGES = pixi_lock.read_locked_packages
+_REAL_READ_LOCKED_SIZES = pixi_lock.read_locked_environment_sizes
 _LOCK_SUMMARY_MEM: dict[
     tuple[Path, pixi_lock.FileStamp],
     tuple[dict[tuple[str, str], frozenset[str]], dict[tuple[str, str], int]],
@@ -212,11 +214,9 @@ def _install_checkout_lock_cache(
 ) -> None:
     checkout = source_checkout_root()
     cache_dir = shared_basetemp_cache(tmp_path_factory, "deps-ready-pixi-lock")
-    read_packages = pixi_lock.read_locked_packages
-    read_sizes = pixi_lock.read_locked_environment_sizes
     lock_path = checkout / "pixi.lock" if checkout is not None else None
     load_packages, load_sizes = _make_checkout_lock_loaders(
-        cache_dir, lock_path, read_packages, read_sizes
+        cache_dir, lock_path, _REAL_READ_LOCKED_PACKAGES, _REAL_READ_LOCKED_SIZES
     )
     monkeypatch.setattr(pixi_lock, "read_locked_packages", load_packages)
     monkeypatch.setattr(pixi_lock, "read_locked_environment_sizes", load_sizes)
@@ -270,6 +270,9 @@ def _cache_checkout_pixi_lock(
         return result
 
     monkeypatch.setattr(dependency_checks, "check_all_dependencies", cached_check_all)
+    monkeypatch.setattr(
+        readiness_components, "check_all_dependencies", cached_check_all
+    )
 
     # Share read-only conda-meta package ownership lookups across xdist workers.
     pkg_dir = shared_basetemp_cache(tmp_path_factory, "deps-ready-pkg-evidence")

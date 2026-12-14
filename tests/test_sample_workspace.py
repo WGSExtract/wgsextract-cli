@@ -87,8 +87,14 @@ def _fast_workspace_hooks(
             return real_sampled_depth(
                 alignment, contigs, reference=reference, output=output
             )
+        bam_bytes = bam_path.read_bytes()
+        bai_bytes = bai_path.read_bytes()
         hasher = hashlib.sha256()
-        hasher.update(bam_path.read_bytes())
+        hasher.update(f"{len(bam_bytes)}:".encode("ascii"))
+        hasher.update(bam_bytes)
+        hasher.update(f":{len(bai_bytes)}:".encode("ascii"))
+        hasher.update(bai_bytes)
+        hasher.update(b":")
         hasher.update(
             json.dumps(sorted(contigs.items()), separators=(",", ":")).encode("utf-8")
         )
@@ -335,7 +341,11 @@ def test_typed_sample_schema_preserves_version_one_extensions(folder):
 
 
 def test_typed_sample_schema_does_not_ship_stale_contracts():
-    from scripts import gen_output_schemas
+    prev_sys_path = list(sys.path)
+    try:
+        from scripts import gen_output_schemas
+    finally:
+        sys.path[:] = prev_sys_path
 
     with patch.object(sys, "argv", ["gen_output_schemas.py", "--check"]):
         gen_output_schemas.main()
