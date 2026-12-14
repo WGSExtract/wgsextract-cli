@@ -5,7 +5,7 @@ import hashlib
 import os
 import shutil
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from contextlib import suppress
 from pathlib import Path
 from threading import Barrier
@@ -34,7 +34,9 @@ from wgsextract_cli.core.variant_files import ensure_vcf_prepared
 pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 
 
-def _install_guarded_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
+def _install_guarded_fast_htslib(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[Any, Any]:
     """Install fast_htslib_queries for read-only bcftools/tabix queries and
     tabix indexing, filtering pid <= 0 at terminate_trees first."""
     from wgsextract_cli.core import utils as core_utils
@@ -63,7 +65,7 @@ def _install_guarded_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
             with suppress(OSError):
                 allowed_exes[tool_name] = Path(configured).resolve()
     if not allowed_exes:
-        return
+        return real_terminate, _safe_terminate
 
     real_spawn = process_registry.ProcessRegistry.spawn
     install_fast_htslib_queries(monkeypatch)
@@ -85,6 +87,8 @@ def _install_guarded_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
         ):
             return real_spawn(self, name, cmd, factory=factory, **kwargs)
         exe = str(cmd[0])
+        if not Path(exe).is_absolute() and kwargs.get("env") is not None:
+            return real_spawn(self, name, cmd, factory=factory, **kwargs)
         resolved = shutil.which(exe) if "/" not in exe and "\\" not in exe else exe
         if not resolved:
             return real_spawn(self, name, cmd, factory=factory, **kwargs)
@@ -93,6 +97,15 @@ def _install_guarded_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
         except OSError:
             return real_spawn(self, name, cmd, factory=factory, **kwargs)
         if exe_path not in allowed_exes.values():
+            return real_spawn(self, name, cmd, factory=factory, **kwargs)
+        # Keep `bcftools index --nrecords` on real bcftools so index record-count
+        # metadata is genuinely verified.
+        if (
+            exe_path == allowed_exes.get("bcftools")
+            and len(cmd) >= 3
+            and str(cmd[1]) == "index"
+            and "--nrecords" in (str(arg) for arg in cmd[2:])
+        ):
             return real_spawn(self, name, cmd, factory=factory, **kwargs)
         # Normalize `bcftools view -h --no-version <path>` to the equivalent
         # flag order matched by fast_htslib_queries.
@@ -111,11 +124,25 @@ def _install_guarded_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
             return real_spawn(self, name, cmd, factory=factory, **kwargs)
 
     monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _guarded_spawn)
+    return real_terminate, _safe_terminate
 
 
 @pytest.fixture(autouse=True)
-def _fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
-    _install_guarded_fast_htslib(monkeypatch)
+def _fast_htslib(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    real_terminate, safe_terminate = _install_guarded_fast_htslib(monkeypatch)
+    try:
+        yield
+    finally:
+        for mod_name, mod in list(sys.modules.items()):
+            if (
+                mod is not None
+                and (
+                    mod_name == "wgsextract_cli"
+                    or mod_name.startswith("wgsextract_cli.")
+                )
+                and getattr(mod, "terminate_trees", None) is safe_terminate
+            ):
+                mod.terminate_trees = real_terminate  # type: ignore[attr-defined]
 
 
 # chr1 has an A homopolymer at 501-510, so a 1 bp deletion written at its

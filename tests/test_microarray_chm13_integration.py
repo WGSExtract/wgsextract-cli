@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import sys
 import threading
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
@@ -48,7 +48,9 @@ pytestmark = [
 ]
 
 
-def _install_guarded_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
+def _install_guarded_fast_htslib(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[Any, Any]:
     """Route deterministic bcftools/tabix/bgzip metadata and target-indexing
     calls through libhts (pysam), filtering pid <= 0 at terminate_trees first."""
     from wgsextract_cli.core import utils as core_utils
@@ -77,7 +79,7 @@ def _install_guarded_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
             with suppress(OSError):
                 resolved_tools[tool_name] = Path(configured).resolve()
     if not resolved_tools:
-        return
+        return real_terminate, _safe_terminate
 
     real_spawn = process_registry.ProcessRegistry.spawn
     install_fast_htslib_queries(monkeypatch)
@@ -119,6 +121,8 @@ def _install_guarded_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
         ):
             return real_spawn(self, name, cmd, factory=factory, **kwargs)
         exe = str(cmd[0])
+        if not Path(exe).is_absolute() and kwargs.get("env") is not None:
+            return real_spawn(self, name, cmd, factory=factory, **kwargs)
         resolved = shutil.which(exe) if "/" not in exe and "\\" not in exe else exe
         if not resolved:
             return real_spawn(self, name, cmd, factory=factory, **kwargs)
@@ -182,11 +186,25 @@ def _install_guarded_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
         return fast_spawn(self, name, cmd, factory=factory, **kwargs)
 
     monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _guarded_spawn)
+    return real_terminate, _safe_terminate
 
 
 @pytest.fixture(autouse=True)
-def _fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
-    _install_guarded_fast_htslib(monkeypatch)
+def _fast_htslib(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    real_terminate, safe_terminate = _install_guarded_fast_htslib(monkeypatch)
+    try:
+        yield
+    finally:
+        for mod_name, mod in list(sys.modules.items()):
+            if (
+                mod is not None
+                and (
+                    mod_name == "wgsextract_cli"
+                    or mod_name.startswith("wgsextract_cli.")
+                )
+                and getattr(mod, "terminate_trees", None) is safe_terminate
+            ):
+                mod.terminate_trees = real_terminate  # type: ignore[attr-defined]
 
 
 _NATIVE_TEMPLATE_NAMES = (
@@ -502,18 +520,11 @@ def _run_gvcf(
     return calls, result
 
 
-_EXPECTED_GVCF_CALLS: tuple[str, ...] | None = None
-
-
 def _expected_gvcf_calls(
-    tmp_path: Path,
     fasta: Path,
     tmp_path_factory: pytest.TempPathFactory,
 ) -> tuple[str, ...]:
     """Compute the uncached baseline gVCF calls once per pytest run."""
-    global _EXPECTED_GVCF_CALLS
-    if _EXPECTED_GVCF_CALLS is not None:
-        return _EXPECTED_GVCF_CALLS
 
     def _build(staging: Path) -> None:
         prev_lib = settings.get("reference_library")
@@ -537,10 +548,7 @@ def _expected_gvcf_calls(
         names=("calls.json",),
         build=_build,
     )
-    _EXPECTED_GVCF_CALLS = tuple(
-        json.loads((entry / "calls.json").read_text(encoding="utf-8"))
-    )
-    return _EXPECTED_GVCF_CALLS
+    return tuple(json.loads((entry / "calls.json").read_text(encoding="utf-8")))
 
 
 def test_native_gvcf_reference_blocks_are_calls_and_gaps_are_no_calls(
@@ -584,7 +592,7 @@ def test_chm13_cache_is_reused_and_ignores_full_digest_caches(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fasta = _native_library(tmp_path, monkeypatch, tmp_path_factory)
-    expected = list(_expected_gvcf_calls(tmp_path, fasta, tmp_path_factory))
+    expected = list(_expected_gvcf_calls(fasta, tmp_path_factory))
     library = tmp_path / "library"
     monkeypatch.setitem(settings, "reference_library", str(library))
     # Issue #419: caches named by whole SHA-256 digests (before the fix) are
@@ -618,7 +626,7 @@ def test_windows_library_too_deep_for_caches_runs_uncached_with_a_warning(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fasta = _native_library(tmp_path, monkeypatch, tmp_path_factory)
-    calls = list(_expected_gvcf_calls(tmp_path, fasta, tmp_path_factory))
+    calls = list(_expected_gvcf_calls(fasta, tmp_path_factory))
     library = _deep_library(short_tmp_path, 176)
     monkeypatch.setitem(settings, "reference_library", str(library))
     # Only the cache layout believes it runs on Windows; the tools stay native.

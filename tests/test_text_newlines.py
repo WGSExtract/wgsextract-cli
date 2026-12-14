@@ -129,6 +129,8 @@ def _has_required_newline(call: ast.Call, *, require_lf: bool) -> bool:
 def _may_have_offending_write(text: str, *, require_lf: bool = False) -> bool:
     """Sound prefilter: returns ``False`` only when every candidate call in
     ``text`` is provably exempt from ``_text_writes_without_newline``."""
+    if not text.isascii():
+        return True
     if "open" not in text and "write_text" not in text:
         return False
     for match in _CALL_RE.finditer(text):
@@ -231,8 +233,10 @@ def test_checker_finds_each_form() -> None:
         "open\\\n(p, 'w')\n",
         "open  # comment\n(p, 'w')\n",
         "open(open(p, 'w'), 'r')\n",
+        "ｏｐｅｎ(p, 'w')\n",
     ):
         assert _may_have_offending_write(offending)
+    assert _text_writes_without_newline(ast.parse("ｏｐｅｎ(p, 'w')\n")) == [1]
     assert not _may_have_offending_write(
         "open(p, 'w', newline='\\n')\n"
         "open(p, 'wb')\n"

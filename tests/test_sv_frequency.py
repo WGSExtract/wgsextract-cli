@@ -14,7 +14,7 @@ import shutil
 import subprocess
 import sys
 import threading
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
@@ -42,7 +42,9 @@ _PYSAM_LOCK = threading.Lock()
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 
-def _install_guarded_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
+def _install_guarded_fast_htslib(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[Any, Any]:
     """Install fast_htslib_queries for real bcftools/tabix metadata queries,
     filtering pid <= 0 at terminate_trees first."""
     from wgsextract_cli.core import utils as core_utils
@@ -71,7 +73,7 @@ def _install_guarded_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
             with suppress(OSError):
                 allowed_exes.add(Path(configured).resolve())
     if not allowed_exes:
-        return
+        return real_terminate, _safe_terminate
 
     real_spawn = process_registry.ProcessRegistry.spawn
     install_fast_htslib_queries(monkeypatch)
@@ -93,6 +95,8 @@ def _install_guarded_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
         ):
             return real_spawn(self, name, cmd, factory=factory, **kwargs)
         exe = str(cmd[0])
+        if not Path(exe).is_absolute() and kwargs.get("env") is not None:
+            return real_spawn(self, name, cmd, factory=factory, **kwargs)
         resolved = shutil.which(exe) if "/" not in exe and "\\" not in exe else exe
         if not resolved:
             return real_spawn(self, name, cmd, factory=factory, **kwargs)
@@ -150,11 +154,25 @@ def _install_guarded_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
         return fast_spawn(self, name, cmd, factory=factory, **kwargs)
 
     monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _guarded_spawn)
+    return real_terminate, _safe_terminate
 
 
 @pytest.fixture(autouse=True)
-def _fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
-    _install_guarded_fast_htslib(monkeypatch)
+def _fast_htslib(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    real_terminate, safe_terminate = _install_guarded_fast_htslib(monkeypatch)
+    try:
+        yield
+    finally:
+        for mod_name, mod in list(sys.modules.items()):
+            if (
+                mod is not None
+                and (
+                    mod_name == "wgsextract_cli"
+                    or mod_name.startswith("wgsextract_cli.")
+                )
+                and getattr(mod, "terminate_trees", None) is safe_terminate
+            ):
+                mod.terminate_trees = real_terminate  # type: ignore[attr-defined]
 
 
 CHR1 = 248956422  # GRCh38, so the VCFs are recognised as hg38
@@ -229,24 +247,18 @@ def _bgzip_tabix_tsv(path: Path, text: str) -> Path:
     return path
 
 
-_SITES_VCF_BYTES: bytes | None = None
-
-
 def _sites_vcf_bytes(tmp_path_factory: pytest.TempPathFactory) -> bytes:
-    global _SITES_VCF_BYTES
-    if _SITES_VCF_BYTES is None:
-        text = _SR_HEADER + "\n".join(_SR_RECORDS) + "\n"
-        cache_dir = shared_basetemp_cache(tmp_path_factory, "sv-frequency")
-        template = atomic_fixture_cache(
-            cache_dir,
-            b"sites-vcf:" + text.encode("utf-8"),
-            source_files=(Path(__file__),),
-            tools=("bgzip", "tabix"),
-            names=("sv.sites.vcf.gz",),
-            build=lambda d: _bgzip_vcf(d / "sv.sites.vcf.gz", text),
-        )
-        _SITES_VCF_BYTES = (template / "sv.sites.vcf.gz").read_bytes()
-    return _SITES_VCF_BYTES
+    text = _SR_HEADER + "\n".join(_SR_RECORDS) + "\n"
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "sv-frequency")
+    template = atomic_fixture_cache(
+        cache_dir,
+        b"sites-vcf:" + text.encode("utf-8"),
+        source_files=(Path(__file__),),
+        tools=("bgzip", "tabix"),
+        names=("sv.sites.vcf.gz",),
+        build=lambda d: _bgzip_vcf(d / "sv.sites.vcf.gz", text),
+    )
+    return (template / "sv.sites.vcf.gz").read_bytes()
 
 
 @pytest.fixture
@@ -330,16 +342,53 @@ def calls(tmp_path, tmp_path_factory):
 
 def _records(vcf):
     records = {}
-    with gzip.open(vcf, "rt", encoding="utf-8") as stream:
-        for line in stream:
-            if line.startswith("#"):
-                continue
-            fields = line.rstrip("\n").split("\t")
-            ident, info = fields[2], fields[7]
-            records[ident] = dict(
-                item.partition("=")[::2] for item in info.split(";") if info != "."
-            )
+    if _pysam is not None:
+        with _PYSAM_LOCK:
+            prev = _pysam.set_verbosity(0)
+            try:
+                with _pysam.VariantFile(str(vcf)) as vf:
+                    for rec in vf:
+                        fields = str(rec).rstrip("\n").split("\t")
+                        ident, info = fields[2], fields[7]
+                        records[ident] = dict(
+                            item.partition("=")[::2]
+                            for item in info.split(";")
+                            if info != "."
+                        )
+                return records
+            finally:
+                _pysam.set_verbosity(prev)
+    out = subprocess.run(
+        ["bcftools", "query", "-f", "%ID\t%INFO\n", str(vcf)],
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    ).stdout
+    for line in out.splitlines():
+        ident, info = line.split("\t")
+        records[ident] = dict(
+            item.partition("=")[::2] for item in info.split(";") if info != "."
+        )
     return records
+
+
+def _vcf_header(vcf) -> str:
+    if _pysam is not None:
+        with _PYSAM_LOCK:
+            prev = _pysam.set_verbosity(0)
+            try:
+                with _pysam.VariantFile(str(vcf)) as vf:
+                    return str(vf.header)
+            finally:
+                _pysam.set_verbosity(prev)
+    return subprocess.run(
+        ["bcftools", "view", "-h", str(vcf)],
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    ).stdout
 
 
 def _output(result, role):
@@ -545,10 +594,10 @@ def test_issue_847_opposite_cnv_frequency_and_unproven_ins_dup_equivalence(
     assert "no eligible same-type match" in summary
     assert "CNVs are unassessed" in summary
     assert "not in gnomAD" not in summary
-    with gzip.open(_output(result, "annotated_vcf"), "rt", encoding="utf-8") as stream:
-        freq_header = next(
-            line for line in stream if line.startswith("##INFO=<ID=SV_FREQ,")
-        )
+    headers = _vcf_header(_output(result, "annotated_vcf"))
+    freq_header = next(
+        line for line in headers.splitlines() if line.startswith("##INFO=<ID=SV_FREQ,")
+    )
     assert (
         "no eligible same-type match" in freq_header
         and "CNVs are unassessed" in freq_header
