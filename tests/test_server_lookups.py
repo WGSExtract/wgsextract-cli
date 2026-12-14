@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from tests import server_helpers
+from tests import server_preflight_helpers
 from tests.server_helpers import Client, Mcp, _serve, ensure_wgsextractd_binary
 from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.core.file_lock import build_lock
@@ -44,9 +44,9 @@ def _shared_daemon_bin(
                 shutil.copy2(built, staging)
                 os.replace(staging, cached_bin)
     prev_env = os.environ.get("WGSE_DAEMON_BIN")
-    prev_cached = server_helpers._CACHED_DAEMON
+    prev_cached = server_preflight_helpers._CACHED_DAEMON
     os.environ["WGSE_DAEMON_BIN"] = str(cached_bin)
-    server_helpers._CACHED_DAEMON = cached_bin
+    server_preflight_helpers._CACHED_DAEMON = cached_bin
     try:
         yield cached_bin
     finally:
@@ -54,7 +54,7 @@ def _shared_daemon_bin(
             os.environ.pop("WGSE_DAEMON_BIN", None)
         else:
             os.environ["WGSE_DAEMON_BIN"] = prev_env
-        server_helpers._CACHED_DAEMON = prev_cached
+        server_preflight_helpers._CACHED_DAEMON = prev_cached
 
 
 @pytest.fixture(scope="module")
