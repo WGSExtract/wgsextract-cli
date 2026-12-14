@@ -10,7 +10,6 @@ from wgsextract_cli.core.microarray.formats import resolve_format_key
 from wgsextract_cli.core.microarray.templates import (
     convert_to_vendor_format,
     get_template_format,
-    stream_template_bodies,
 )
 
 TEMPLATES = PACKAGED_ASSETS / "microarray" / "raw_file_templates"
@@ -61,22 +60,25 @@ def test_conversion_reads_the_gzipped_body(tmp_path):
     )
     out = tmp_path / "out.txt"
     roots = [str(tmp_path), str(PACKAGED_ASSETS)]
-    with stream_template_bodies(False):
-        tally = convert_to_vendor_format("23andMe_V2", str(kit), str(out), roots)
+    tally = convert_to_vendor_format("23andMe_V2", str(kit), str(out), roots)
     # No chain is given, so the GRCh37 kit's calls are matched by marker ID
     # and written at the template's Build 36 positions.
     # Every template site is tallied: two called (one het), the rest "--".
     assert tally.called == 2 and tally.het == 1
-    raw = out.read_bytes()
-    assert tally.sites == len(
-        re.findall(rb"^(?!#)[^\t\n]+\t[0-9]+\t", raw, re.MULTILINE)
+    text = out.read_text(encoding="utf-8")
+    head = (TEMPLATES / "head" / "23andMe_V2.txt").read_text(encoding="utf-8")
+    assert text.startswith(head)
+    body_text = text[len(head) :]
+    assert body_text.endswith("\n") and body_text.count("\n") == 579070
+    chroms = re.findall(
+        r"^[^#\t\r\n][^\t\r\n]*\t([^\t\r\n]+)\t[^\t\r\n]+\t[^\t\r\n]+\r?$",
+        body_text,
+        re.MULTILINE,
     )
+    assert len(chroms) == 579070
+    assert tally.sites == sum(1 for chrom in chroms if chrom.isdigit())
 
-    head = (TEMPLATES / "head" / "23andMe_V2.txt").read_bytes()
-    assert raw.startswith(head)
-    body = raw[len(head) :]
-    assert body.endswith(b"\n") and body.count(b"\n") == 579070
-    first5 = [line.decode("utf-8").rstrip("\r") for line in body.split(b"\n", 5)[:5]]
+    first5 = [line.rstrip("\r") for line in body_text.split("\n", 5)[:5]]
     assert first5[0] == "rs3094315\t1\t742429\tAG"
     assert "rs3934834\t1\t995669\tCC" in first5
     assert first5[1] == "rs12562034\t1\t758311\t--"

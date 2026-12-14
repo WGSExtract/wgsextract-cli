@@ -189,12 +189,13 @@ def test_1415_cancelling_while_waiting_stops_only_its_running_tool(monkeypatch):
     waiting = threading.Event()
     real_wait = concurrent.futures.wait
 
-    def _short_wait(fs, timeout=None, return_when=concurrent.futures.FIRST_COMPLETED):
+    def _observed_wait(
+        fs, timeout=None, return_when=concurrent.futures.FIRST_COMPLETED
+    ):
         waiting.set()
-        capped = min(timeout, 0.02) if timeout is not None else None
-        return real_wait(fs, timeout=capped, return_when=return_when)
+        return real_wait(fs, timeout=timeout, return_when=return_when)
 
-    monkeypatch.setattr(job_pool, "wait", _short_wait)
+    monkeypatch.setattr(job_pool, "wait", _observed_wait)
     command = [sys.executable, "-c", "import sys; sys.stdin.buffer.read()"]
 
     def run_tool() -> None:

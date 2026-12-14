@@ -83,7 +83,12 @@ def indexed(tmp_path_factory):
     vcf = workdir / "sites.vcf.gz"
     shutil.copy2(cache_root / "sites.vcf.gz", vcf)
     shutil.copy2(cache_root / "sites.vcf.gz.tbi", Path(f"{vcf}.tbi"))
-    return vcf, records
+    try:
+        yield vcf, records
+    finally:
+        global _CONTIG_INDEX_CACHE
+        if _CONTIG_INDEX_CACHE is not None and _CONTIG_INDEX_CACHE[0] is records:
+            _CONTIG_INDEX_CACHE = None
 
 
 @pytest.fixture(scope="module")
