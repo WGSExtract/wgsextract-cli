@@ -18,6 +18,7 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/classic"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/opener"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
@@ -1008,24 +1009,23 @@ func (s *Server) handleWorkspaceMove(w http.ResponseWriter, r *http.Request, inf
 	if prevWS.nativeJobs != nil {
 		hadNativeJobs = true
 		origJobsOpts = prevWS.nativeJobs.RelocateOptions("", "")
-	}
-	if prevWS.nativeLibrary != nil {
-		hadNativeLib = true
-		origLibOpts = prevWS.nativeLibrary.RelocateOptions("", "")
+		if prevWS.nativeLibrary != nil && s.cfg.WorkspaceMoveFunc == nil {
+			hadNativeLib = true
+			origLibOpts = prevWS.nativeLibrary.RelocateOptions("", "")
+		}
 	}
 	rebindNative := func(fromRoot, toRoot string) error {
-		var newMgr *jobs.Manager
-		if hadNativeJobs {
-			opts := origJobsOpts
-			if fromRoot != "" && toRoot != "" {
-				opts = prevWS.nativeJobs.RelocateOptions(fromRoot, toRoot)
-				opts.Allowed = s.mergeConfiguredDataRoots(opts.Allowed)
-			}
-			var merr error
-			newMgr, merr = jobs.NewManager(opts)
-			if merr != nil {
-				return merr
-			}
+		if !hadNativeJobs {
+			return nil
+		}
+		opts := origJobsOpts
+		if fromRoot != "" && toRoot != "" {
+			opts = prevWS.nativeJobs.RelocateOptions(fromRoot, toRoot)
+			opts.Allowed = s.mergeConfiguredDataRoots(opts.Allowed)
+		}
+		newMgr, merr := jobs.NewManager(opts)
+		if merr != nil {
+			return merr
 		}
 		var newLib *library.Service
 		if hadNativeLib {
@@ -1035,18 +1035,15 @@ func (s *Server) handleWorkspaceMove(w http.ResponseWriter, r *http.Request, inf
 			}
 			newLib = library.NewService(lopts)
 		}
-		if hadNativeJobs || hadNativeLib {
-			s.rebindNativeServices(newMgr, newLib)
-		}
+		s.rebindNativeServices(newMgr, newLib)
 		return nil
 	}
-	if hadNativeJobs || hadNativeLib {
+	if hadNativeJobs {
 		s.detachWorkspaceForMove()
-		if prevWS.nativeJobs != nil {
-			stopCtx, stopCancel := context.WithTimeout(r.Context(), 5*time.Second)
-			_ = prevWS.nativeJobs.Close(stopCtx)
-			stopCancel()
-		}
+		s.detachNativeJobsForMove()
+		stopCtx, stopCancel := context.WithTimeout(r.Context(), 5*time.Second)
+		_ = prevWS.nativeJobs.Close(stopCtx)
+		stopCancel()
 	}
 
 	var (

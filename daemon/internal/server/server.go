@@ -1026,7 +1026,7 @@ func (s *Server) detachWorkspaceForMove() uint64 {
 		upstream:      nil,
 		upstreamToken: "",
 		managed:       false,
-		nativeJobs:    nil,
+		nativeJobs:    s.workspace.nativeJobs,
 		nativeLibrary: nil,
 		generation:    s.workspace.generation + 1,
 		ctx:           wsCtx,
@@ -1045,6 +1045,14 @@ func (s *Server) detachWorkspaceForMove() uint64 {
 	s.invalidateReferencesCache()
 	s.invalidateToolsCache()
 	return gen
+}
+
+func (s *Server) detachNativeJobsForMove() {
+	s.workspaceMu.Lock()
+	s.workspace.nativeJobs = nil
+	s.workspace.nativeLibrary = nil
+	s.workspace.generation++
+	s.workspaceMu.Unlock()
 }
 
 func (s *Server) rebindNativeServices(mgr *jobs.Manager, lib *library.Service) {
