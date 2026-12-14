@@ -203,15 +203,22 @@ export function safeKillProcessGroup(pid, signal = "SIGTERM") {
   process.kill(-pid, signal);
 }
 
-export function stopChildProcess(child, signal = "SIGTERM") {
+const TASKKILL_TIMEOUT_MS = 5_000;
+
+export function stopChildProcess(
+  child,
+  signal = "SIGTERM",
+  { platform = process.platform, runSpawnSync = spawnSync } = {}
+) {
   if (child.exitCode !== null || child.signalCode !== null) return;
   if (!Number.isInteger(child.pid) || child.pid <= 1 || child.pid > MAX_POSIX_PID) {
     throw new RangeError(`Refusing to stop child process with invalid pid: ${String(child.pid)} (${typeof child.pid})`);
   }
-  if (process.platform === "win32") {
-    const result = spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
+  if (platform === "win32") {
+    const result = runSpawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
       windowsHide: true,
       encoding: "utf8",
+      timeout: TASKKILL_TIMEOUT_MS,
     });
     if (result.error) throw result.error;
     if (result.status !== 0 && result.status !== 128) {

@@ -959,6 +959,17 @@ def test_2711_mixed_batch_terminates_valid_children_before_raising_value_error(
     from unittest.mock import MagicMock, Mock
 
     registry = process_registry.ProcessRegistry()
+    scope = object()
+    cleaned_scopes: list[object | None] = []
+
+    class _StubPosixRun:
+        def cleanup(
+            self, target_scope: object | None = None, *, rescan: bool = False
+        ) -> None:
+            del rescan
+            cleaned_scopes.append(target_scope)
+
+    registry._posix_run = _StubPosixRun()  # type: ignore[assignment]
     child = subprocess.Popen(
         [sys.executable, "-c", "import time; time.sleep(60)"],
         **process_registry.process_group_kwargs(),
@@ -966,10 +977,14 @@ def test_2711_mixed_batch_terminates_valid_children_before_raising_value_error(
     try:
         process_registry.remember_process_group(child)
         bad_mock = MagicMock()
-        registry.register_process("bad", bad_mock)
-        registry.register_process("good", child)
+        with execution_context.bound(process_scope=scope):
+            registry.register_process("bad", bad_mock)
+            registry.register_process("good", child)
         with pytest.raises(ValueError, match="Refusing to signal invalid"):
-            registry.cleanup()
+            registry.cleanup(scope)
+        assert cleaned_scopes == [scope], (
+            "detached POSIX run.cleanup(scope) must run before ValueError propagates"
+        )
         assert child.poll() is not None, (
             "valid POSIX child must be terminated and reaped before raising"
         )

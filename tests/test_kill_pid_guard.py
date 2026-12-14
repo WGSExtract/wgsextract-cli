@@ -261,48 +261,61 @@ def _scan_python_ast(
                 elif alias.name == "kill":
                     kill_aliases.add(local)
 
-    # Track aliases bound via getattr(os, "killpg"|"kill") and unary-negated vars.
+    # Track aliases bound via assign (send = os.kill / send = os.killpg / getattr)
+    # and unary-negated vars to a fixed point so chained aliases are also caught.
     negated_names: set[str] = set()
+
+    def _alias_kind(value: ast.AST) -> str | None:
+        if (
+            isinstance(value, ast.Attribute)
+            and isinstance(value.value, ast.Name)
+            and value.value.id in os_aliases
+            and value.attr in {"killpg", "kill"}
+        ):
+            return value.attr
+        if isinstance(value, ast.Name):
+            if value.id in killpg_aliases:
+                return "killpg"
+            if value.id in kill_aliases:
+                return "kill"
+        if (
+            isinstance(value, ast.Call)
+            and isinstance(value.func, ast.Name)
+            and value.func.id == "getattr"
+            and len(value.args) >= 2
+            and isinstance(value.args[0], ast.Name)
+            and value.args[0].id in os_aliases
+            and isinstance(value.args[1], ast.Constant)
+            and value.args[1].value in {"killpg", "kill"}
+        ):
+            return str(value.args[1].value)
+        return None
+
+    assignments: list[tuple[list[ast.AST], ast.AST]] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign):
-            if _is_negative_expr(node.value, negated_names):
-                for target in node.targets:
-                    if isinstance(target, ast.Name):
-                        negated_names.add(target.id)
-            if (
-                isinstance(node.value, ast.Call)
-                and isinstance(node.value.func, ast.Name)
-                and node.value.func.id == "getattr"
-                and len(node.value.args) >= 2
-                and isinstance(node.value.args[0], ast.Name)
-                and node.value.args[0].id in os_aliases
-                and isinstance(node.value.args[1], ast.Constant)
-            ):
-                attr_name = node.value.args[1].value
-                for target in node.targets:
-                    if isinstance(target, ast.Name):
-                        if attr_name == "killpg":
-                            killpg_aliases.add(target.id)
-                        elif attr_name == "kill":
-                            kill_aliases.add(target.id)
+            assignments.append((node.targets, node.value))
         elif isinstance(node, ast.AnnAssign) and node.value is not None:
-            if isinstance(node.target, ast.Name):
-                if _is_negative_expr(node.value, negated_names):
-                    negated_names.add(node.target.id)
-                if (
-                    isinstance(node.value, ast.Call)
-                    and isinstance(node.value.func, ast.Name)
-                    and node.value.func.id == "getattr"
-                    and len(node.value.args) >= 2
-                    and isinstance(node.value.args[0], ast.Name)
-                    and node.value.args[0].id in os_aliases
-                    and isinstance(node.value.args[1], ast.Constant)
-                ):
-                    attr_name = node.value.args[1].value
-                    if attr_name == "killpg":
-                        killpg_aliases.add(node.target.id)
-                    elif attr_name == "kill":
-                        kill_aliases.add(node.target.id)
+            assignments.append(([node.target], node.value))
+
+    changed = True
+    while changed:
+        changed = False
+        for targets, value in assignments:
+            is_neg = _is_negative_expr(value, negated_names)
+            kind = _alias_kind(value)
+            for target in targets:
+                if not isinstance(target, ast.Name):
+                    continue
+                if is_neg and target.id not in negated_names:
+                    negated_names.add(target.id)
+                    changed = True
+                if kind == "killpg" and target.id not in killpg_aliases:
+                    killpg_aliases.add(target.id)
+                    changed = True
+                elif kind == "kill" and target.id not in kill_aliases:
+                    kill_aliases.add(target.id)
+                    changed = True
 
     findings: list[str] = []
 
@@ -352,10 +365,9 @@ def _scan_python_ast(
 
 def _scan_text(rel_path: str, text: str, ext: str) -> list[str]:
     if ext in PYTHON_EXTS:
-        strict_kill = not rel_path.startswith("tests/")
         allowed = _ALLOWED_PY_FUNCTIONS.get(rel_path, frozenset())
         return _scan_python_ast(
-            rel_path, text, strict_kill=strict_kill, allowed_functions=allowed
+            rel_path, text, strict_kill=True, allowed_functions=allowed
         )
     if ext in GO_EXTS or ext in JS_TS_EXTS:
         return _scan_c_like(rel_path, text, ext)
@@ -457,7 +469,16 @@ def test_2711_static_guard_detects_multiline_aliases_and_variable_pids() -> None
         "tests/a.py", "from os import kill as k\ntarget = -pid\nk(target, 15)\n", ".py"
     )
     assert _scan_text("tests/a.py", "import os\nos.kill(int(raw), 9)\n", ".py")
+    assert _scan_text("tests/a.py", "import os\nos.kill(target_pid, 15)\n", ".py")
     assert _scan_text("src/a.py", "import os\nos.kill(target_pid, 15)\n", ".py")
+    assert _scan_text(
+        "tests/a.py", "import os\nsend = os.kill\nsend(target_pid, 15)\n", ".py"
+    )
+    assert _scan_text(
+        "src/a.py",
+        "import os\nsend = os.killpg\nforward = send\nforward(pgid, 9)\n",
+        ".py",
+    )
     assert not _scan_text(
         "src/a.py",
         '"""Never call os.killpg(pid, 15) or os.kill(-pid, 9)."""\n'

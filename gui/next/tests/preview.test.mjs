@@ -1051,4 +1051,41 @@ test("safeKillProcessGroup and stopChildProcess reject invalid PIDs with RangeEr
       (err) => err?.code === "EPERM"
     );
   }
+
+  // Windows taskkill path passes a 5s timeout, ignores exit 128, and surfaces timeout/errors.
+  const winCalls = [];
+  stopChildProcess({ exitCode: null, signalCode: null, pid: 424242 }, "SIGTERM", {
+    platform: "win32",
+    runSpawnSync: (cmd, args, opts) => {
+      winCalls.push({ cmd, args, opts });
+      return { status: 128, stdout: "", stderr: "ERROR: The process was not found." };
+    },
+  });
+  assert.deepEqual(winCalls, [
+    {
+      cmd: "taskkill",
+      args: ["/PID", "424242", "/T", "/F"],
+      opts: { windowsHide: true, encoding: "utf8", timeout: 5_000 },
+    },
+  ]);
+
+  const timeoutErr = new Error("spawnSync taskkill ETIMEDOUT");
+  timeoutErr.code = "ETIMEDOUT";
+  assert.throws(
+    () =>
+      stopChildProcess({ exitCode: null, signalCode: null, pid: 424242 }, "SIGTERM", {
+        platform: "win32",
+        runSpawnSync: () => ({ status: null, error: timeoutErr, stdout: "", stderr: "" }),
+      }),
+    (err) => err === timeoutErr
+  );
+
+  assert.throws(
+    () =>
+      stopChildProcess({ exitCode: null, signalCode: null, pid: 424242 }, "SIGTERM", {
+        platform: "win32",
+        runSpawnSync: () => ({ status: 1, stdout: "", stderr: "ERROR: Access is denied." }),
+      }),
+    /taskkill \/PID 424242 \/T \/F failed \(status=1\)/
+  );
 });
