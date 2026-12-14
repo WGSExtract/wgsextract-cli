@@ -4,26 +4,32 @@ fixture alignments, samtools and bcftools; only the callers are faked."""
 import gzip
 import os
 import random
+import shlex
 import shutil
 import stat
+import subprocess
 import sys
+import tempfile
 from collections import Counter
+from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from tests.fake_tool_launchers import expose_tool_fakes, python_tool
-from tests.fakes.in_process_callers import install_in_process_caller_fakes
+from tests.fakes.in_process_callers import (
+    _build_process,
+    install_in_process_caller_fakes,
+)
 from tests.htslib_helpers import (
-    bgzip_index,
     needs_htslib,
     sam_to_bam,
     soft_mask_reference,
     vcf_body,
-    vcf_calls,
     write_fasta,
 )
 from tests.test_clair3 import clair3_gpu as clair3_gpu
@@ -33,10 +39,17 @@ from tests.test_gatk_scatter import gatk as gatk
 from tests.test_parabricks import gpu as gpu
 from tests.test_parabricks import parabricks_x86 as parabricks_x86
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import (
+    fast_bgzip_index as bgzip_index,
+)
+from tests.vcf_pipeline_helpers import read_vcf_gt, read_vcf_rows
 from wgsextract_cli import api
 from wgsextract_cli.commands.vcf.caller_ploidy import PloidyInterval
 from wgsextract_cli.commands.vcf.reference_evidence import clip_gvcf, publish_gvcf
+from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.dependencies import clear_tool_caches
+from wgsextract_cli.core.file_lock import exclusive_lock
+from wgsextract_cli.core.pixi_lock import file_stamp
 from wgsextract_cli.core.reference_evidence import (
     INDEX_ROLE,
     ROLE,
@@ -52,9 +65,83 @@ from wgsextract_cli.core.vcf_output import publish_called_vcf
 pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 
 
+def vcf_calls(vcf: str | Path, region: str | None = None) -> list[tuple[str, ...]]:
+    return [
+        (row[0], row[1], row[3], row[4], read_vcf_gt(row, 0))
+        for row in read_vcf_rows(vcf, region=region)
+    ]
+
+
+_REAL_SUBPROCESS_RUN = subprocess.run
+_PLOIDY_QUERY_CACHE: dict[tuple[str, tuple[int, ...], str], tuple[int, str, str]] = {}
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+        os.replace(tmp_name, path)
+    except BaseException:
+        with suppress(OSError):
+            os.unlink(tmp_name)
+        raise
+
+
+def _install_ploidy_query_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cache read-only ``bcftools call --ploidy <alias>?`` probes at spawn."""
+    current_spawn = process_registry.ProcessRegistry.spawn
+
+    def spawn(
+        self: process_registry.ProcessRegistry,
+        key: str,
+        command: Sequence[str],
+        **kwargs: Any,
+    ) -> subprocess.Popen[Any]:
+        cmd = [str(part) for part in command]
+        if (
+            len(cmd) == 4
+            and Path(cmd[0]).name == "bcftools"
+            and cmd[1:3] == ["call", "--ploidy"]
+            and cmd[3].endswith("?")
+            and kwargs.get("stdout") == subprocess.PIPE
+        ):
+            env = cast(Mapping[str, str] | None, kwargs.get("env"))
+            path_env = env.get("PATH") if env is not None else None
+            found = (
+                shutil.which(cmd[0], path=path_env)
+                if Path(cmd[0]).name == cmd[0]
+                else cmd[0]
+            )
+            if found and (exe := Path(found)).is_file():
+                stamp = file_stamp(exe)
+                if stamp is not None:
+                    cache_key = (str(exe.resolve()), stamp, cmd[3])
+                    cached = _PLOIDY_QUERY_CACHE.get(cache_key)
+                    if cached is None:
+                        res = _REAL_SUBPROCESS_RUN(
+                            [str(exe), *cmd[1:]],
+                            capture_output=True,
+                            text=True,
+                            stdin=subprocess.DEVNULL,
+                            check=False,
+                        )
+                        cached = (res.returncode, res.stdout or "", res.stderr or "")
+                        _PLOIDY_QUERY_CACHE[cache_key] = cached
+                    return cast(
+                        subprocess.Popen[Any],
+                        _build_process(cmd, cached[0], cached[1], cached[2], kwargs),
+                    )
+        return current_spawn(self, key, command, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", spawn)
+
+
 @pytest.fixture(autouse=True)
 def _fast_caller_env(monkeypatch: pytest.MonkeyPatch) -> None:
     install_in_process_caller_fakes(monkeypatch)
+    _install_ploidy_query_cache(monkeypatch)
 
 
 @cache
@@ -78,35 +165,56 @@ LENGTH = 12000
 
 @pytest.fixture(scope="module")
 def _sample_template(tmp_path_factory: pytest.TempPathFactory) -> SimpleNamespace:
-    root = tmp_path_factory.mktemp("gvcf-sample")
     rng = random.Random(863)
     sequences = {
         chrom: "".join(rng.choice("ACGT") for _ in range(LENGTH))
         for chrom in ("chr20", "chrX", "chrY")
     }
     sequences["chrM"] = "".join(rng.choice("ACGT") for _ in range(500))
-    ref = write_fasta(root / "hg38.fa", sequences, assembly="GRCh38")
-    rows = ["@HD\tVN:1.6\tSO:coordinate", "@RG\tID:r\tSM:sample\tPL:ONT"]
-    rows += [f"@SQ\tSN:{chrom}\tLN:{len(seq)}" for chrom, seq in sequences.items()]
-    alt = {
-        ("chr20", 1000): "het",
-        ("chrX", PAR_START - 1): "hom",
-        ("chrX", PAR_START): "het",
-    }
-    for chrom in ("chr20", "chrX"):
-        seq = sequences[chrom]
-        for i, start in enumerate(range(700, LENGTH - 300, 10)):
-            bases = list(seq[start - 1 : start + 149])
-            for (contig, pos), kind in alt.items():
-                if contig == chrom and start <= pos < start + 150:
-                    if kind == "hom" or i % 2:
-                        bases[pos - start] = "A" if bases[pos - start] != "A" else "C"
-            rows.append(
-                f"{chrom}_{i}\t0\t{chrom}\t{start}\t60\t150M\t*\t0\t0"
-                f"\t{''.join(bases)}\t{'I' * 150}\tRG:Z:r"
-            )
-    bam = Path(sam_to_bam(rows, root / "sample.bam"))
-    return SimpleNamespace(ref=ref, bam=bam, sequences=sequences)
+    base = tmp_path_factory.getbasetemp()
+    shared = base.parent if os.environ.get("PYTEST_XDIST_WORKER") else base
+    root = shared / "_caller_gvcf_shared" / "gvcf-sample"
+    ready = root / ".ready"
+    if not ready.is_file():
+        root.parent.mkdir(parents=True, exist_ok=True)
+        with exclusive_lock(root.parent / ".gvcf-sample.lock", timeout=180):
+            if not ready.is_file():
+                if root.exists():
+                    shutil.rmtree(root)
+                root.mkdir(parents=True, exist_ok=True)
+                write_fasta(root / "hg38.fa", sequences, assembly="GRCh38")
+                rows = [
+                    "@HD\tVN:1.6\tSO:coordinate",
+                    "@RG\tID:r\tSM:sample\tPL:ONT",
+                ]
+                rows += [
+                    f"@SQ\tSN:{chrom}\tLN:{len(seq)}"
+                    for chrom, seq in sequences.items()
+                ]
+                alt = {
+                    ("chr20", 1000): "het",
+                    ("chrX", PAR_START - 1): "hom",
+                    ("chrX", PAR_START): "het",
+                }
+                for chrom in ("chr20", "chrX"):
+                    seq = sequences[chrom]
+                    for i, start in enumerate(range(700, LENGTH - 300, 10)):
+                        bases = list(seq[start - 1 : start + 149])
+                        for (contig, pos), kind in alt.items():
+                            if contig == chrom and start <= pos < start + 150:
+                                if kind == "hom" or i % 2:
+                                    bases[pos - start] = (
+                                        "A" if bases[pos - start] != "A" else "C"
+                                    )
+                        rows.append(
+                            f"{chrom}_{i}\t0\t{chrom}\t{start}\t60\t150M\t*\t0\t0"
+                            f"\t{''.join(bases)}\t{'I' * 150}\tRG:Z:r"
+                        )
+                sam_to_bam(rows, root / "sample.bam")
+                _atomic_write_text(ready, "ok\n")
+    return SimpleNamespace(
+        ref=root / "hg38.fa", bam=root / "sample.bam", sequences=sequences
+    )
 
 
 @pytest.fixture
@@ -421,19 +529,64 @@ def test_1125_failed_partition_pipeline_preserves_previous_indexed_calls(
            for name in names for suffix in ("", ".tbi")}  # fmt: skip
 
     bcftools = shutil.which("bcftools")
+    assert bcftools is not None
     bindir = sample.root / "failed-gather-bin"
-    python_tool(
-        bindir, "bcftools",
-        "import os, subprocess, sys\n"
-        "args = sys.argv[1:]\n"
-        f"if args[0] == {stage!r} and (\n"
-        "    any(a.endswith('bounded.g.vcf.gz') for a in args) if args[0] == 'concat'\n"
-        f"    else '-T' in args and '.ploidy_' in args[args.index('-T') + 1] and ('-Ou' in args) == {evidence!r}\n"
-        "):\n"
-        f"    subprocess.run([{bcftools!r}, *args], check=True)\n"
-        "    sys.exit('controlled gather failure after writing')\n"
-        f"os.execv({bcftools!r}, [{bcftools!r}, *args])\n",
-    )  # fmt: skip
+    if sys.platform != "win32":
+        bindir.mkdir(parents=True, exist_ok=True)
+        wrapper = bindir / "bcftools"
+        q_real = shlex.quote(bcftools)
+        if stage == "concat":
+            check_block = (
+                'if [ "$1" = "concat" ]; then\n'
+                '  for a in "$@"; do\n'
+                '    case "$a" in *bounded.g.vcf.gz)\n'
+                f'      {q_real} "$@" || exit $?\n'
+                "      printf 'controlled gather failure after writing\\n' >&2\n"
+                "      exit 1\n"
+                "    ;; esac\n"
+                "  done\n"
+                "fi\n"
+            )
+        else:
+            want_ou = "1" if evidence else "0"
+            check_block = (
+                'if [ "$1" = "sort" ]; then\n'
+                '  has_t=0; has_ou=0; prev=""\n'
+                '  for a in "$@"; do\n'
+                '    if [ "$prev" = "-T" ]; then\n'
+                '      case "$a" in *.ploidy_*) has_t=1 ;; esac\n'
+                "    fi\n"
+                '    if [ "$a" = "-Ou" ]; then has_ou=1; fi\n'
+                '    prev="$a"\n'
+                "  done\n"
+                f'  if [ "$has_t" = "1" ] && [ "$has_ou" = "{want_ou}" ]; then\n'
+                f'    {q_real} "$@" || exit $?\n'
+                "    printf 'controlled gather failure after writing\\n' >&2\n"
+                "    exit 1\n"
+                "  fi\n"
+                "fi\n"
+            )
+        wrapper.write_text(
+            f'#!/bin/sh\n{check_block}exec {q_real} "$@"\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+        wrapper.chmod(
+            wrapper.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
+        )
+    else:
+        python_tool(
+            bindir, "bcftools",
+            "import os, subprocess, sys\n"
+            "args = sys.argv[1:]\n"
+            f"if args[0] == {stage!r} and (\n"
+            "    any(a.endswith('bounded.g.vcf.gz') for a in args) if args[0] == 'concat'\n"
+            f"    else '-T' in args and '.ploidy_' in args[args.index('-T') + 1] and ('-Ou' in args) == {evidence!r}\n"
+            "):\n"
+            f"    subprocess.run([{bcftools!r}, *args], check=True)\n"
+            "    sys.exit('controlled gather failure after writing')\n"
+            f"os.execv({bcftools!r}, [{bcftools!r}, *args])\n",
+        )  # fmt: skip
     expose_tool_fakes(monkeypatch, bindir, "bcftools")
     clear_tool_caches()
     result = api.call.small(params, check=False)
@@ -744,3 +897,53 @@ def test_parabricks_deepvariant_calls_sex_chromosomes_in_ploidy_partitions_1058(
         )
     else:
         assert state(gvcf.path, "chrY", 300) is State.EXCLUDED_BY_POLICY
+
+
+@pytest.mark.parametrize("ref_kind", ["plain", "bgz", "symlink"])
+def test_clip_gvcf_handles_plain_and_compressed_bgzf_references(
+    tmp_path: Path, ref_kind: str
+) -> None:
+    """clip_gvcf fast-seeks plain FASTAs and delegates BGZF references regardless
+    of filename extension (including .fa.bgz and .fa symlinks to BGZF)."""
+    seq = "ACGT" * 25
+    plain = write_fasta(tmp_path / "ref.fa", {"chr1": seq})
+    if ref_kind == "plain":
+        ref = plain
+    else:
+        bgz = tmp_path / "ref.fa.bgz"
+        with bgz.open("wb") as sink:
+            run_command(["bgzip", "-c", str(plain)], stdout=sink)
+        run_command(["samtools", "faidx", str(bgz)])
+        if ref_kind == "bgz":
+            ref = bgz
+        else:
+            ref = tmp_path / "alias.fa"
+            try:
+                ref.symlink_to(bgz.name)
+                Path(f"{ref}.fai").symlink_to(f"{bgz.name}.fai")
+                Path(f"{ref}.gzi").symlink_to(f"{bgz.name}.gzi")
+            except OSError as exc:
+                if sys.platform != "win32":
+                    raise
+                pytest.skip(f"symlink creation unavailable: {exc}")
+    source = tmp_path / "raw.g.vcf"
+    source.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr1,length=100>\n"
+        '##INFO=<ID=END,Number=1,Type=Integer,Description="End">\n'
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSample\n"
+        "chr1\t1\t.\tA\t<NON_REF>\t.\tPASS\tEND=50\tGT\t0/0\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    output = tmp_path / "cut.g.vcf.gz"
+    clip_gvcf(
+        bgzip_index(source),
+        [PloidyInterval("chr1", 14, 40, 2)],
+        str(ref),
+        str(output),
+    )
+    (row,) = records(output)
+    assert row[:5] == ["chr1", "15", ".", seq[14], "<NON_REF>"]
+    assert row[7] == "END=40"

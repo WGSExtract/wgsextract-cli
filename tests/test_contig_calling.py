@@ -1,13 +1,18 @@
 import gzip
+import json
 import logging
 import os
 import random
 import re
+import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
+import tempfile
 import time
+from collections.abc import Callable
 from contextlib import suppress
 from functools import cache
 from pathlib import Path
@@ -17,14 +22,57 @@ import psutil
 import pytest
 
 from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
+from tests.fakes.in_process_callers import install_in_process_caller_fakes
 from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.commands.vcf import contig_calling
 from wgsextract_cli.core.dependencies import clear_tool_caches
+from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+        os.replace(tmp_name, path)
+    except BaseException:
+        with suppress(OSError):
+            os.unlink(tmp_name)
+        raise
+
+
+def _session_slot(
+    tmp_path_factory: pytest.TempPathFactory,
+    name: str,
+    build: Callable[[Path], None],
+) -> Path:
+    """Build an immutable fixture once per pytest session across xdist workers."""
+    base = tmp_path_factory.getbasetemp()
+    shared = base.parent if os.environ.get("PYTEST_XDIST_WORKER") else base
+    slot = shared / "_contig_calling_shared" / name
+    ready = slot / ".ready"
+    if ready.is_file():
+        return slot
+    slot.parent.mkdir(parents=True, exist_ok=True)
+    with exclusive_lock(slot.parent / f".{name}.lock", timeout=180):
+        if not ready.is_file():
+            if slot.exists():
+                shutil.rmtree(slot)
+            slot.mkdir(parents=True, exist_ok=True)
+            build(slot)
+            _atomic_write_text(ready, "ok\n")
+    return slot
+
+
+@pytest.fixture(autouse=True)
+def _fast_samtools_headers(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_in_process_caller_fakes(monkeypatch)
 
 
 @cache
@@ -59,46 +107,56 @@ def _read_vcf_body(path: str | Path) -> str:
 
 @pytest.fixture(scope="module")
 def multicontig_sample(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
-    root = tmp_path_factory.mktemp("contig calls")
-    rng = random.Random(11)
-    contigs = ["chr20", "chr21", "empty", "chrX", "chrY", "chrM", "HLA-A*01:01:01:01"]
-    sequences = {contig: "".join(rng.choices("ACGT", k=1000)) for contig in contigs}
-    sequences = {name: seq[:499] + "A" + seq[500:] for name, seq in sequences.items()}
-    sequences = {
-        name: seq[:698] + "ACGTCA" + seq[704:] for name, seq in sequences.items()
-    }
-    # Give chr20 100 kb so 3-worker calling groups the 6 populated contigs into
-    # 3 jobs (1 large + 2 small batches) instead of 6 single-contig pipelines,
-    # keeping all 3 workers active and every contig/batch path exercised.
-    sequences["chr20"] += "A" * 99_000
-    ref = write_fasta(
-        root / "reference.fa", {**sequences, "reference_only": "A" * 1000}
-    )
-    lines = ["@HD\tVN:1.6\tSO:coordinate"]
-    lines += [f"@SQ\tSN:{name}\tLN:{len(sequences[name])}" for name in contigs]
-    lines += ["@RG\tID:reads\tSM:sample"]
-    for chrom, seq in sequences.items():
-        if chrom == "empty":
-            continue
-        for variant, first in (("snp", 440), ("del", 650)):
-            for i in range(24):
-                start = first + 2 * i
-                bases, cigar = seq[start - 1 : start + 99], "100M"
-                alt = i % 2 == 0 or chrom in {"chrX", "chrY", "chrM"}
-                if alt and variant == "snp":
-                    k = 500 - start
-                    bases = bases[:k] + "G" + bases[k + 1 :]
-                elif alt:
-                    left = 700 - start + 1
-                    cigar = f"{left}M2D{100 - left}M"
-                    bases = seq[start - 1 : 700] + seq[702 : start + 101]
-                lines.append(
-                    f"{chrom}_{variant}_{i}\t0\t{chrom}\t{start}\t60\t{cigar}"
-                    f"\t*\t0\t0\t{bases}\t{'I' * len(bases)}\tRG:Z:reads"
-                )
-    bam = sam_to_bam(lines, root / "sample.bam")
-    run_wgsextract("sample", "set", "--input", bam, "--sex", "Male")
-    return bam, str(ref)
+    def _build(root: Path) -> None:
+        rng = random.Random(11)
+        contigs = [
+            "chr20",
+            "chr21",
+            "empty",
+            "chrX",
+            "chrY",
+            "chrM",
+            "HLA-A*01:01:01:01",
+        ]
+        sequences = {contig: "".join(rng.choices("ACGT", k=1000)) for contig in contigs}
+        sequences = {
+            name: seq[:499] + "A" + seq[500:] for name, seq in sequences.items()
+        }
+        sequences = {
+            name: seq[:698] + "ACGTCA" + seq[704:] for name, seq in sequences.items()
+        }
+        # Give chr20 100 kb so 3-worker calling groups the 6 populated contigs into
+        # 3 jobs (1 large + 2 small batches) instead of 6 single-contig pipelines,
+        # keeping all 3 workers active and every contig/batch path exercised.
+        sequences["chr20"] += "A" * 99_000
+        write_fasta(root / "reference.fa", {**sequences, "reference_only": "A" * 1000})
+        lines = ["@HD\tVN:1.6\tSO:coordinate"]
+        lines += [f"@SQ\tSN:{name}\tLN:{len(sequences[name])}" for name in contigs]
+        lines += ["@RG\tID:reads\tSM:sample"]
+        for chrom, seq in sequences.items():
+            if chrom == "empty":
+                continue
+            for variant, first in (("snp", 440), ("del", 650)):
+                for i in range(24):
+                    start = first + 2 * i
+                    bases, cigar = seq[start - 1 : start + 99], "100M"
+                    alt = i % 2 == 0 or chrom in {"chrX", "chrY", "chrM"}
+                    if alt and variant == "snp":
+                        k = 500 - start
+                        bases = bases[:k] + "G" + bases[k + 1 :]
+                    elif alt:
+                        left = 700 - start + 1
+                        cigar = f"{left}M2D{100 - left}M"
+                        bases = seq[start - 1 : 700] + seq[702 : start + 101]
+                    lines.append(
+                        f"{chrom}_{variant}_{i}\t0\t{chrom}\t{start}\t60\t{cigar}"
+                        f"\t*\t0\t0\t{bases}\t{'I' * len(bases)}\tRG:Z:reads"
+                    )
+        bam = sam_to_bam(lines, root / "sample.bam")
+        run_wgsextract("sample", "set", "--input", bam, "--sex", "Male")
+
+    root = _session_slot(tmp_path_factory, "contig calls", _build)
+    return str(root / "sample.bam"), str(root / "reference.fa")
 
 
 def _call(
@@ -144,9 +202,7 @@ def test_968_auto_calling_budget_keeps_calls_identical_to_explicit_override(
             result = api.call.small(api.CallSmallParams(variants="indel", **params))
         assert result.provenance.params["thread_plan"]["calling"] == expected
         output = tmp_path / str(threads) / f"{Path(bam).stem}_{kind}.vcf.gz"
-        calls.append(
-            run_command(["bcftools", "view", "-H", output], capture_output=True).stdout
-        )
+        calls.append(_read_vcf_body(output))
     assert calls[0] and calls[0] == calls[1]
 
 
@@ -291,26 +347,28 @@ def _female(sample: tuple[str, str], root: Path) -> tuple[str, str]:
 def _parallel_match_inputs(
     multicontig_sample: tuple[str, str], tmp_path_factory: pytest.TempPathFactory
 ) -> dict[tuple[str, str], tuple[str, str]]:
-    root = tmp_path_factory.mktemp("parallel-match-inputs")
     male_bam, ref = multicontig_sample
-    female_dir = root / "female"
-    female_dir.mkdir()
-    female_bam, _ = _female(multicontig_sample, female_dir)
-    run_wgsextract("sample", "set", "--input", female_bam, "--sex", "Female")
 
-    inputs: dict[tuple[str, str], tuple[str, str]] = {
+    def _build(root: Path) -> None:
+        female_dir = root / "female"
+        female_dir.mkdir()
+        female_bam, _ = _female(multicontig_sample, female_dir)
+        run_wgsextract("sample", "set", "--input", female_bam, "--sex", "Female")
+        for sex, bam in (("Male", male_bam), ("Female", female_bam)):
+            cram_dir = root / f"{sex.lower()}-cram"
+            cram_dir.mkdir()
+            cram = str(cram_dir / "sample.cram")
+            run_command(["samtools", "view", "-C", "-T", ref, "-o", cram, bam])
+            run_command(["samtools", "index", cram])
+            run_wgsextract("sample", "set", "--input", cram, "--sex", sex)
+
+    root = _session_slot(tmp_path_factory, "parallel-match-inputs", _build)
+    return {
         ("Male", "bam"): (male_bam, ref),
-        ("Female", "bam"): (female_bam, ref),
+        ("Female", "bam"): (str(root / "female" / "female.bam"), ref),
+        ("Male", "cram"): (str(root / "male-cram" / "sample.cram"), ref),
+        ("Female", "cram"): (str(root / "female-cram" / "sample.cram"), ref),
     }
-    for sex, bam in (("Male", male_bam), ("Female", female_bam)):
-        cram_dir = root / f"{sex.lower()}-cram"
-        cram_dir.mkdir()
-        cram = str(cram_dir / "sample.cram")
-        run_command(["samtools", "view", "-C", "-T", ref, "-o", cram, bam])
-        run_command(["samtools", "index", cram])
-        run_wgsextract("sample", "set", "--input", cram, "--sex", sex)
-        inputs[(sex, "cram")] = (cram, ref)
-    return inputs
 
 
 @pytest.fixture(scope="module")
@@ -318,22 +376,32 @@ def _serial_match_baselines(
     _parallel_match_inputs: dict[tuple[str, str], tuple[str, str]],
     tmp_path_factory: pytest.TempPathFactory,
 ) -> dict[tuple[str, str, str], tuple[str, list[str]]]:
-    root = tmp_path_factory.mktemp("serial-match-baselines")
     relevant = ("#CHROM", "##contig=", "##INFO=", "##FORMAT=")
     cache_map: dict[tuple[str, str, str], tuple[str, list[str]]] = {}
 
     class _BaselineLookup(dict[tuple[str, str, str], tuple[str, list[str]]]):
         def __missing__(self, key: tuple[str, str, str]) -> tuple[str, list[str]]:
             sex, kind, baq_flag = key
-            serial = _call(
-                _parallel_match_inputs[(sex, "bam")],
-                root / f"{sex}_{kind}_{baq_flag.lstrip('-')}",
-                kind,
-                1,
-                baq_flag,
-            )
-            headers, body = _read_vcf_parts(serial)
-            value = (body, [line for line in headers if line.startswith(relevant)])
+            slug = f"serial-baseline-{sex}_{kind}_{baq_flag.lstrip('-')}"
+
+            def _build(slot: Path) -> None:
+                serial = _call(
+                    _parallel_match_inputs[(sex, "bam")],
+                    slot / "out",
+                    kind,
+                    1,
+                    baq_flag,
+                )
+                headers, body = _read_vcf_parts(serial)
+                filtered = [line for line in headers if line.startswith(relevant)]
+                _atomic_write_text(
+                    slot / "baseline.json",
+                    json.dumps({"body": body, "headers": filtered}),
+                )
+
+            slot = _session_slot(tmp_path_factory, slug, _build)
+            data = json.loads((slot / "baseline.json").read_text(encoding="utf-8"))
+            value = (data["body"], data["headers"])
             self[key] = value
             return value
 
@@ -374,26 +442,30 @@ def test_parallel_calls_match_serial_body_and_headers(
 @pytest.fixture(scope="module")
 def deep_sample(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
     """Two contigs covered by 300 reads, so bcftools subsamples their sites."""
-    root = tmp_path_factory.mktemp("deep calls")
-    rng = random.Random(7)
-    sequences = {
-        name: "".join(rng.choice("ACGT") for _ in range(1000))
-        for name in ("chrA", "chrB")
-    }
-    ref = write_fasta(root / "reference.fa", sequences)
-    lines = ["@HD\tVN:1.6\tSO:coordinate"]
-    lines += [f"@SQ\tSN:{name}\tLN:1000" for name in sequences]
-    for chrom, seq in sequences.items():
-        for start in range(1, 701):
-            bases = list(seq[start - 1 : start + 299])
-            if 201 <= start <= 500 and rng.random() < 0.5:
-                bases[500 - start] = "ACGT"[("ACGT".index(seq[499]) + 1) % 4]
-            quals = "".join(chr(33 + rng.randint(15, 40)) for _ in bases)
-            lines.append(
-                f"r{chrom}{start}\t0\t{chrom}\t{start}\t60\t300M\t*\t0\t0"
-                f"\t{''.join(bases)}\t{quals}"
-            )
-    return sam_to_bam(lines, root / "sample.bam"), str(ref)
+
+    def _build(root: Path) -> None:
+        rng = random.Random(7)
+        sequences = {
+            name: "".join(rng.choice("ACGT") for _ in range(1000))
+            for name in ("chrA", "chrB")
+        }
+        write_fasta(root / "reference.fa", sequences)
+        lines = ["@HD\tVN:1.6\tSO:coordinate"]
+        lines += [f"@SQ\tSN:{name}\tLN:1000" for name in sequences]
+        for chrom, seq in sequences.items():
+            for start in range(1, 701):
+                bases = list(seq[start - 1 : start + 299])
+                if 201 <= start <= 500 and rng.random() < 0.5:
+                    bases[500 - start] = "ACGT"[("ACGT".index(seq[499]) + 1) % 4]
+                quals = "".join(chr(33 + rng.randint(15, 40)) for _ in bases)
+                lines.append(
+                    f"r{chrom}{start}\t0\t{chrom}\t{start}\t60\t300M\t*\t0\t0"
+                    f"\t{''.join(bases)}\t{quals}"
+                )
+        sam_to_bam(lines, root / "sample.bam")
+
+    root = _session_slot(tmp_path_factory, "deep calls", _build)
+    return str(root / "sample.bam"), str(root / "reference.fa")
 
 
 def _bodies(
@@ -487,14 +559,18 @@ def _deep_patches(
 
 @pytest.fixture(scope="module")
 def deep_patches_sample(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
-    return _deep_patches(tmp_path_factory.mktemp("deep patches"))
+    root = _session_slot(tmp_path_factory, "deep patches", lambda r: _deep_patches(r))
+    return str(root / "sample.bam"), str(root / "reference.fa")
 
 
 @pytest.fixture(scope="module")
 def two_sample_deep_patches(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> tuple[str, str]:
-    return _deep_patches(tmp_path_factory.mktemp("two-sample deep"), samples=2)
+    root = _session_slot(
+        tmp_path_factory, "two-sample deep", lambda r: _deep_patches(r, samples=2)
+    )
+    return str(root / "sample.bam"), str(root / "reference.fa")
 
 
 @needs_htslib
@@ -553,50 +629,56 @@ def test_several_samples_are_called_in_one_stream(
 def decoy_heavy(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
     """A large contig, 40 small read-bearing contigs (two with 300-read deep
     patches) and 3,000 empty 1 kb decoys, like hs38DH's header."""
-    root = tmp_path_factory.mktemp("decoy-calls")
-    rng = random.Random(3)
-    lengths = {"chrBig": 1_500_000}
-    lengths |= {f"chrUn_{i}": 1_500 for i in range(40)}
-    lengths |= {f"chrUn_{i}_decoy": 1_000 for i in range(3_000)}
-    sequences = {
-        name: (
-            "A" * length
-            if name.endswith("_decoy")
-            else "".join(rng.choices("ACGT", k=min(length, 2_000)))
-            + "A" * max(0, length - 2_000)
-        )
-        for name, length in lengths.items()
-    }
-    ref = write_fasta(root / "reference.fa", sequences)
-    lines = ["@HD\tVN:1.6\tSO:coordinate"]
-    lines += [f"@SQ\tSN:{name}\tLN:{length}" for name, length in lengths.items()]
-    lines += ["@RG\tID:reads\tSM:sample"]
-    for chrom in lengths:
-        if chrom.endswith("_decoy"):
-            continue
-        seq = sequences[chrom]
-        reads = [(start, 100) for start in range(215, 290, 5)]
-        reads += [(start, 100) for start in range(370, 460, 5)]
-        if chrom in {"chrUn_3", "chrUn_17"}:
-            reads += [(start, 300) for start in range(400, 1_000)]
-        snps = {450, 950}
-        for name, (start, size) in enumerate(sorted(reads)):
-            bases = list(seq[start - 1 : start - 1 + size])
-            cigar = f"{size}M"
-            for snp in snps:
-                if start <= snp < start + size and rng.random() < 0.5:
-                    bases[snp - start] = "ACGT"[("ACGT".index(seq[snp - 1]) + 1) % 4]
-            if size == 100 and 210 < start < 290 and rng.random() < 0.5:
-                # Deletes the two bases after 300, before any SNP.
-                left = 300 - start + 1
-                bases = list(seq[start - 1 : 300] + seq[302 : start + 101])
-                cigar = f"{left}M2D{100 - left}M"
-            quals = "".join(chr(33 + rng.randint(15, 40)) for _ in bases)
-            lines.append(
-                f"r{chrom}_{name}\t0\t{chrom}\t{start}\t60\t{cigar}\t*\t0\t0"
-                f"\t{''.join(bases)}\t{quals}\tRG:Z:reads"
+
+    def _build(root: Path) -> None:
+        rng = random.Random(3)
+        lengths = {"chrBig": 1_500_000}
+        lengths |= {f"chrUn_{i}": 1_500 for i in range(40)}
+        lengths |= {f"chrUn_{i}_decoy": 1_000 for i in range(3_000)}
+        sequences = {
+            name: (
+                "A" * length
+                if name.endswith("_decoy")
+                else "".join(rng.choices("ACGT", k=min(length, 2_000)))
+                + "A" * max(0, length - 2_000)
             )
-    return sam_to_bam(lines, root / "sample.bam"), str(ref)
+            for name, length in lengths.items()
+        }
+        write_fasta(root / "reference.fa", sequences)
+        lines = ["@HD\tVN:1.6\tSO:coordinate"]
+        lines += [f"@SQ\tSN:{name}\tLN:{length}" for name, length in lengths.items()]
+        lines += ["@RG\tID:reads\tSM:sample"]
+        for chrom in lengths:
+            if chrom.endswith("_decoy"):
+                continue
+            seq = sequences[chrom]
+            reads = [(start, 100) for start in range(215, 290, 5)]
+            reads += [(start, 100) for start in range(370, 460, 5)]
+            if chrom in {"chrUn_3", "chrUn_17"}:
+                reads += [(start, 300) for start in range(400, 1_000)]
+            snps = {450, 950}
+            for name, (start, size) in enumerate(sorted(reads)):
+                bases = list(seq[start - 1 : start - 1 + size])
+                cigar = f"{size}M"
+                for snp in snps:
+                    if start <= snp < start + size and rng.random() < 0.5:
+                        bases[snp - start] = "ACGT"[
+                            ("ACGT".index(seq[snp - 1]) + 1) % 4
+                        ]
+                if size == 100 and 210 < start < 290 and rng.random() < 0.5:
+                    # Deletes the two bases after 300, before any SNP.
+                    left = 300 - start + 1
+                    bases = list(seq[start - 1 : 300] + seq[302 : start + 101])
+                    cigar = f"{left}M2D{100 - left}M"
+                quals = "".join(chr(33 + rng.randint(15, 40)) for _ in bases)
+                lines.append(
+                    f"r{chrom}_{name}\t0\t{chrom}\t{start}\t60\t{cigar}\t*\t0\t0"
+                    f"\t{''.join(bases)}\t{quals}\tRG:Z:reads"
+                )
+        sam_to_bam(lines, root / "sample.bam")
+
+    root = _session_slot(tmp_path_factory, "decoy-calls", _build)
+    return str(root / "sample.bam"), str(root / "reference.fa")
 
 
 @needs_htslib
@@ -657,9 +739,7 @@ def test_iupac_indels_are_valid_without_changing_other_contigs(
             profile=[], call_args=call_args, indels=True,
             contigs=contig_calling.calling_contigs(bam, ref, threads, None, True),
         )  # fmt: skip
-        bodies.append(
-            run_command(["bcftools", "view", "-H", output], capture_output=True).stdout
-        )
+        bodies.append(_read_vcf_body(output))
     assert bodies[0] == bodies[1]
     body = bodies[0]
     records = [line.split("\t") for line in body.splitlines()]
@@ -684,10 +764,7 @@ def test_iupac_indels_are_valid_without_changing_other_contigs(
         consensus = "".join(source.read().splitlines()[1:])
     expected = sequences["chr20"][694:699] + "C" + sequences["chr20"][702:710]
     assert consensus == expected
-    assert (
-        run_command(["bcftools", "view", "-H", output], capture_output=True).stdout
-        == body
-    )
+    assert _read_vcf_body(output) == body
 
     baseline = str(tmp_path / "baseline.vcf.gz")
     stages = contig_calling._pipeline(
@@ -696,9 +773,7 @@ def test_iupac_indels_are_valid_without_changing_other_contigs(
     )  # fmt: skip
     stages[-1] = ["bcftools", "norm", "-f", original_ref, "-Oz", "-o", baseline]
     run_pipeline(stages)
-    original_body = run_command(
-        ["bcftools", "view", "-H", baseline], capture_output=True
-    ).stdout
+    original_body = _read_vcf_body(baseline)
     assert [line for line in body.splitlines() if not line.startswith("chr20\t")] == [
         line for line in original_body.splitlines() if not line.startswith("chr20\t")
     ]
@@ -729,6 +804,62 @@ os.execv({real!r}, [{real!r}, *args])
 """
 
 
+def _faulty_bcftools_sh(
+    bindir: Path, rules: dict[str, str], pids: Path, real: str
+) -> None:
+    """Fast POSIX /bin/sh shim avoiding per-invocation Python startup overhead."""
+    has_hang = "hang" in rules.values()
+    cases: list[str] = []
+    for target, action in rules.items():
+        q_target = shlex.quote(target)
+        if action == "hang":
+            cases.append(
+                f'  if [ "$tok" = {q_target} ]; then\n'
+                f"    printf '%s' \"$$\" > {shlex.quote(str(pids))}\n"
+                "    exec sleep 60\n"
+                "  fi"
+            )
+        else:
+            wait_hang = (
+                f"    while [ ! -e {shlex.quote(str(pids))} ]; do sleep 0.05; done\n"
+                if has_hang
+                else ""
+            )
+            cases.append(
+                f'  if [ "$tok" = {q_target} ]; then\n'
+                f"{wait_hang}"
+                '    if [ -n "$out_path" ]; then printf "partial output" > "$out_path"; fi\n'
+                f"    printf 'bcftools %s failed\\n' {q_target} >&2\n"
+                "    exit 1\n"
+                "  fi"
+            )
+    script = (
+        "#!/bin/sh\n"
+        'sub="$1"\n'
+        'r_file=""\n'
+        'out_path=""\n'
+        'prev=""\n'
+        'for arg in "$@"; do\n'
+        '  if [ "$prev" = "-R" ]; then r_file="$arg"; fi\n'
+        '  if [ "$prev" = "-o" ]; then out_path="$arg"; fi\n'
+        '  prev="$arg"\n'
+        "done\n"
+        'tokens="$sub"\n'
+        'if [ -n "$r_file" ] && [ -f "$r_file" ]; then\n'
+        "  while IFS=\"$(printf '\\t')\" read -r c _rest; do\n"
+        '    tokens="$tokens $c"\n'
+        '  done < "$r_file"\n'
+        "fi\n"
+        "for tok in $tokens; do\n" + "\n".join(cases) + "\n"
+        "done\n"
+        f'exec {shlex.quote(real)} "$@"\n'
+    )
+    bindir.mkdir(parents=True, exist_ok=True)
+    wrapper = bindir / "bcftools"
+    wrapper.write_text(script, encoding="utf-8", newline="\n")
+    wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+
 def _faulty_bcftools(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **rules: str
 ) -> Path:
@@ -739,9 +870,12 @@ def _faulty_bcftools(
     real = shutil.which("bcftools")
     assert real
     pids = tmp_path / "bin" / "hanging.pid"
-    python_tool(pids.parent, "bcftools", _FAULTY_BCFTOOLS.format(
-        rules=rules, pids=str(pids), real=real
-    ))  # fmt: skip
+    if sys.platform != "win32":
+        _faulty_bcftools_sh(pids.parent, rules, pids, real)
+    else:
+        python_tool(pids.parent, "bcftools", _FAULTY_BCFTOOLS.format(
+            rules=rules, pids=str(pids), real=real
+        ))  # fmt: skip
     monkeypatch.setenv("PATH", f"{pids.parent}{os.pathsep}{os.environ['PATH']}")
     clear_tool_caches()
     return pids
