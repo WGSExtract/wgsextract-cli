@@ -1515,7 +1515,7 @@ test(
     // 1. Variant lookup has curated copy, Library VCF source, collapsed All options, and query validation.
     await page.goto(`${url}/next/task/gene/${helenSlug}?tool=lookup`);
     await main.getByRole("button", { name: "Look up variant", exact: true }).waitFor();
-    assert.equal(await main.getByText("helen.vcf.gz", { exact: true }).count(), 1);
+    assert.equal(await main.getByText("helen.vcf.gz", { exact: true }).count(), 1); // locator-guard: dynamic — fixture genome filename
     const lookupOptions = main.locator("details.tool-disclosure", { hasText: "All options" });
     assert.equal(await lookupOptions.getAttribute("open"), null, "All options should start collapsed on lookup");
     await main.getByRole("textbox", { name: "dbSNP rsID" }).waitFor();
@@ -1589,7 +1589,7 @@ test(
     await main.getByRole("button", { name: "Change", exact: true }).click();
     await main.getByRole("button", { name: "Browse for Input file" }).click();
     const picker = page.getByRole("dialog", { name: "Choose input file" });
-    await picker.getByRole("button", { name: "fixture", exact: true }).click();
+    await picker.getByRole("button", { name: "fixture", exact: true }).click(); // locator-guard: dynamic — temporary fixture folder name
     await picker.getByRole("textbox", { name: "File name" }).fill("pooled.cpg.bedmethyl");
     await picker.getByRole("button", { name: "Use this file name", exact: true }).click();
     assert.equal(await main.getByRole("textbox", { name: "Input file" }).inputValue(), "/fixture/pooled.cpg.bedmethyl");
@@ -1597,12 +1597,12 @@ test(
     // 4. GTEx expression overlap preselects a person's VCF from the Library and shows curated action copy.
     await page.goto(`${url}/next/task/annotate/${helenSlug}?tool=gtex`);
     await main.getByRole("button", { name: "Annotate with GTEx", exact: true }).waitFor();
-    assert.equal(await main.getByText("helen.vcf.gz", { exact: true }).count(), 1);
+    assert.equal(await main.getByText("helen.vcf.gz", { exact: true }).count(), 1); // locator-guard: dynamic — fixture genome filename
 
     // 5. Unavailable requested operation uses humanised label instead of leaking raw CLI op name.
     await page.goto(`${url}/next/task/save-space?tool=fastq-archive&op=reads%2Frestore`);
     await main.getByText("This version of WGS Extract doesn’t include Restore FASTQ archive for this task.").waitFor();
-    assert.equal(await main.getByText("reads/restore").count(), 0);
+    assert.equal(await main.getByText("reads/restore").count(), 0); // locator-guard: dynamic — raw CLI op name asserted absent
 
     // 6. Narrow mobile viewport keeps zero horizontal overflow on curated task pages.
     await page.setViewportSize({ width: 390, height: 844 });
