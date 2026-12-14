@@ -43,16 +43,18 @@ def _env_path(env: Mapping[str, str]) -> str | None:
 
 
 def _is_real_samtools(exe: str, expected: Path, env: Any) -> bool:
-    if os.sep in exe or "/" in exe:
-        resolved: str | None = exe
-    elif env is not None:
+    env_path: str | None = None
+    if env is not None:
         # `utils.popen` always supplies `restricted_hts_env` (which copies PATH);
-        # never fall back to parent PATH when a custom env omits/empties PATH.
+        # defer to original spawn whenever a custom env omits/empties PATH.
         if not isinstance(env, Mapping):
             return False
         env_path = _env_path(env)
         if env_path is None:
             return False
+    if os.sep in exe or "/" in exe:
+        resolved: str | None = exe
+    elif env_path is not None:
         resolved = shutil.which(exe, path=env_path)
     else:
         resolved = shutil.which(exe)

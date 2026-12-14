@@ -104,16 +104,18 @@ def _install_guarded_fast_htslib(
             return real_spawn(self, name, cmd, factory=factory, **kwargs)
         exe = str(cmd[0])
         env = kwargs.get("env")
-        if os.sep in exe or "/" in exe:
-            candidate: str | None = exe
-        elif env is not None:
+        env_path: str | None = None
+        if env is not None:
             # `utils.run_command` supplies `restricted_hts_env` (which copies PATH);
-            # never fall back to parent PATH when a custom env omits/empties PATH.
+            # defer to original spawn whenever a custom env omits/empties PATH.
             if not isinstance(env, Mapping):
                 return real_spawn(self, name, cmd, factory=factory, **kwargs)
             env_path = _env_path(env)
             if env_path is None:
                 return real_spawn(self, name, cmd, factory=factory, **kwargs)
+        if os.sep in exe or "/" in exe:
+            candidate: str | None = exe
+        elif env_path is not None:
             candidate = shutil.which(exe, path=env_path)
         else:
             candidate = shutil.which(exe)
