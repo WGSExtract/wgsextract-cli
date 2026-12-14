@@ -780,6 +780,10 @@ func (s *Server) handleBundleLoad(w http.ResponseWriter, r *http.Request, info r
 			return
 		}
 	}
+	if err := stopCtx.Err(); err != nil {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Timed out waiting for saved state writes before switching bundles.", Code: "bundle_switch_failed"}, false)
+		return
+	}
 	if afterWaitHook != nil {
 		afterWaitHook()
 	}

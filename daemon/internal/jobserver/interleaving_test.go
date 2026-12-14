@@ -166,8 +166,14 @@ func TestInterleavingErrorLineAfterReadyLeavesHealthyServerRunning(t *testing.T)
 		t.Fatalf("expected 200 from /v1/emit-error, got %d", resp.StatusCode)
 	}
 
-	// Wait deterministically until onStdout has processed the post-ready error line.
-	<-refusalSeen
+	// Wait deterministically (with bounded fallback) until onStdout processes the post-ready error line.
+	waitTimer := time.NewTimer(5 * time.Second)
+	defer waitTimer.Stop()
+	select {
+	case <-refusalSeen:
+	case <-waitTimer.C:
+		t.Fatal("timed out waiting for onStdout to observe post-ready error line")
+	}
 
 	// ActiveAddress, StartupLog, LastError, and live HTTP readiness must all remain healthy.
 	active := mgr.ActiveAddress()

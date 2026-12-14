@@ -272,6 +272,14 @@ func (s *Server) defaultMoveWorkspace(
 		}
 	}
 
+	// Preflight bundle state.json confinement/readability BEFORE moving any workspace files
+	// so symlinked, non-regular, or online-only state files fail cleanly with zero disk churn.
+	if bundleRoot != "" {
+		if _, _, serr := s.readBundleStateConfined(ctx, bundleRoot); serr != nil {
+			return "", "", mapBundleStateError(serr)
+		}
+	}
+
 	// Stop active tracked commands and managed job server before moving files.
 	stopCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -287,15 +295,19 @@ func (s *Server) defaultMoveWorkspace(
 	}
 
 	// Move workspace directory if it exists on disk, else create the target directory.
+	movedFromDisk := false
+	createdDestOnly := false
 	if _, serr := os.Stat(from); serr == nil {
 		remainingSource, err = moveDirectoryTree(ctx, from, dest, emit)
 		if err != nil {
 			return "", "", err
 		}
+		movedFromDisk = true
 	} else if errors.Is(serr, os.ErrNotExist) {
 		if err := os.MkdirAll(dest, 0o755); err != nil {
 			return "", "", err
 		}
+		createdDestOnly = true
 		if emit != nil {
 			emit(map[string]any{"type": "progress", "percent": 100})
 		}
@@ -303,27 +315,55 @@ func (s *Server) defaultMoveWorkspace(
 		return "", "", serr
 	}
 
-	// Rewrite path references inside the moved config.toml (if it exists).
-	movedCfg := filepath.Join(dest, "config.toml")
-	if _, serr := os.Stat(movedCfg); serr == nil {
-		_ = auth.WithSettingsFileLock(movedCfg, func(lockedTarget string) error {
-			doc, rerr := readConfigTOMLDoc(lockedTarget)
-			if rerr != nil {
-				return rerr
-			}
-			relocated, _ := relocateAnyStrings(doc, from, dest).(map[string]any)
-			if relocated == nil {
-				relocated = doc
-			}
-			return writeConfigTOMLDocAtomically(lockedTarget, relocated)
-		})
+	rewriteConfigPaths := func(cfgFile, srcPrefix, dstPrefix string) {
+		if _, serr := os.Stat(cfgFile); serr == nil {
+			_ = auth.WithSettingsFileLock(cfgFile, func(lockedTarget string) error {
+				doc, rerr := readConfigTOMLDoc(lockedTarget)
+				if rerr != nil {
+					return rerr
+				}
+				relocated, _ := relocateAnyStrings(doc, srcPrefix, dstPrefix).(map[string]any)
+				if relocated == nil {
+					relocated = doc
+				}
+				return writeConfigTOMLDocAtomically(lockedTarget, relocated)
+			})
+		}
 	}
+
+	rollbackMove := func() bool {
+		if createdDestOnly {
+			return os.Remove(dest) == nil
+		}
+		if !movedFromDisk {
+			return true
+		}
+		if remainingSource == "" {
+			if rerr := os.Rename(dest, from); rerr == nil {
+				rewriteConfigPaths(filepath.Join(from, "config.toml"), dest, from)
+				return true
+			}
+			return false
+		}
+		if rerr := os.Rename(remainingSource, from); rerr == nil {
+			_ = os.RemoveAll(dest)
+			remainingSource = ""
+			return true
+		}
+		return false
+	}
+
+	// Rewrite path references inside the moved config.toml (if it exists).
+	rewriteConfigPaths(filepath.Join(dest, "config.toml"), from, dest)
 
 	// Rewrite path references in bundle state.json (confined inside bundleRoot).
 	if bundleRoot != "" {
 		state, status, serr := s.readBundleStateConfined(ctx, bundleRoot)
 		if serr != nil {
-			return "", remainingSource, mapBundleStateError(serr)
+			if rollbackMove() {
+				return "", "", mapBundleStateError(serr)
+			}
+			return dest, remainingSource, mapBundleStateError(serr)
 		}
 		if status == bundleStateOK {
 			relocated, _ := relocateAnyStrings(state, from, dest).(map[string]any)
@@ -336,7 +376,10 @@ func (s *Server) defaultMoveWorkspace(
 					}
 					return nil
 				}); perr != nil {
-					return "", remainingSource, perr
+					if rollbackMove() {
+						return "", "", perr
+					}
+					return dest, remainingSource, perr
 				}
 			}
 		}

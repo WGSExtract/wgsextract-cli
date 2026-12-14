@@ -1076,7 +1076,19 @@ func (s *Server) handleWorkspaceMove(w http.ResponseWriter, r *http.Request, inf
 		})
 	}
 	if err != nil {
-		_ = rebindNative("", "")
+		if newWorkspaceDir != "" && newWorkspaceDir != oldWS {
+			// Rollback could not restore oldWS; keep daemon bound to the actual directory
+			// where the moved workspace files now live before reporting the error.
+			s.bundleMu.Lock()
+			s.workspaceDir = newWorkspaceDir
+			if s.configFilePath != "" && oldWS != "" && isSameOrInsidePath(oldWS, s.configFilePath) {
+				s.configFilePath = relocatePathPrefix(s.configFilePath, oldWS, newWorkspaceDir)
+			}
+			s.bundleMu.Unlock()
+			_ = rebindNative(oldWS, newWorkspaceDir)
+		} else {
+			_ = rebindNative("", "")
+		}
 		_ = sw.EmitTerminal(map[string]any{"type": "error", "error": err.Error()})
 		return
 	}
