@@ -1099,28 +1099,31 @@ func (s *Server) handleWorkspaceMove(w http.ResponseWriter, r *http.Request, inf
 				s.configFilePath = relocatePathPrefix(s.configFilePath, oldWS, targetWS)
 			}
 		}
-		s.bundleMu.Unlock()
-		if rerr := rebindNative(oldWS, targetWS); rerr != nil {
-			return "", 0, rerr
-		}
-		s.bundleMu.Lock()
 		s.workspaceMoveRevision = fmt.Sprintf("rev-%d", time.Now().UnixNano())
 		s.bundleGeneration++
 		rev := s.workspaceMoveRevision
 		gen := s.bundleGeneration
 		s.bundleMu.Unlock()
+		if rerr := rebindNative(oldWS, targetWS); rerr != nil {
+			return rev, gen, rerr
+		}
 		return rev, gen, nil
 	}
 
 	if err != nil {
+		var rebindErr error
 		if newWorkspaceDir != "" && newWorkspaceDir != oldWS {
 			// Rollback could not restore oldWS; finalize the daemon onto the actual directory
 			// where the moved workspace files now live before reporting the state-write error.
-			_, _, _ = finalizeRelocatedWorkspace(newWorkspaceDir)
+			_, _, rebindErr = finalizeRelocatedWorkspace(newWorkspaceDir)
 		} else {
-			_ = rebindNative("", "")
+			rebindErr = rebindNative("", "")
 		}
-		_ = sw.EmitTerminal(map[string]any{"type": "error", "error": err.Error()})
+		errMsg := err.Error()
+		if rebindErr != nil {
+			errMsg = fmt.Sprintf("%s (could not restart job manager: %v)", errMsg, rebindErr)
+		}
+		_ = sw.EmitTerminal(map[string]any{"type": "error", "error": errMsg})
 		return
 	}
 

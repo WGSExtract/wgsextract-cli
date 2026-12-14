@@ -316,14 +316,24 @@ func (s *Server) defaultMoveWorkspace(
 	}
 
 	var (
-		origCfgBytes []byte
-		origCfgMode  os.FileMode = 0o600
-		hadOrigCfg   bool
+		origCfgBytes  []byte
+		origCfgMode   os.FileMode = 0o600
+		origCfgTarget string
+		rewroteCfg    bool
 	)
 
+	canonFrom, ferr := auth.RealPathAllowingMissing(from)
+	if ferr != nil || canonFrom == "" {
+		canonFrom = filepath.Clean(from)
+	}
+	canonDest, derr := auth.RealPathAllowingMissing(dest)
+	if derr != nil || canonDest == "" {
+		canonDest = filepath.Clean(dest)
+	}
+
 	// Rewrite path references inside the moved config.toml (if it exists), snapshotting
-	// the exact original bytes first so rollback restores them verbatim without reverse-
-	// substituting unrelated paths that already pointed under dest.
+	// the exact canonical target and original bytes first so rollback restores the exact
+	// file that was rewritten verbatim without corrupting unrelated paths or symlinks.
 	movedCfg := filepath.Join(dest, "config.toml")
 	if info, serr := os.Stat(movedCfg); serr == nil {
 		if perm := info.Mode().Perm(); perm != 0 {
@@ -334,8 +344,6 @@ func (s *Server) defaultMoveWorkspace(
 			if rerr != nil {
 				return rerr
 			}
-			origCfgBytes = raw
-			hadOrigCfg = true
 			doc, derr := readConfigTOMLDoc(lockedTarget)
 			if derr != nil {
 				return derr
@@ -344,45 +352,69 @@ func (s *Server) defaultMoveWorkspace(
 			if relocated == nil {
 				relocated = doc
 			}
-			return writeConfigTOMLDocAtomically(lockedTarget, relocated)
+			if werr := writeConfigTOMLDocAtomically(lockedTarget, relocated); werr != nil {
+				return werr
+			}
+			origCfgBytes = raw
+			origCfgTarget = filepath.Clean(lockedTarget)
+			rewroteCfg = true
+			return nil
 		})
 	}
 
-	rollbackMove := func() bool {
+	restoreConfig := func(target string) error {
+		return auth.WithSettingsFileLock(target, func(lockedTarget string) error {
+			return writeFileAtomic(lockedTarget, origCfgBytes, origCfgMode)
+		})
+	}
+
+	rollbackMove := func() (bool, error) {
 		if createdDestOnly {
-			return os.Remove(dest) == nil
+			return os.Remove(dest) == nil, nil
 		}
 		if !movedFromDisk {
-			return true
+			return true, nil
 		}
 		if remainingSource == "" {
 			if rerr := os.Rename(dest, from); rerr == nil {
-				if hadOrigCfg {
-					restoredCfg := filepath.Join(from, "config.toml")
-					_ = auth.WithSettingsFileLock(restoredCfg, func(lockedTarget string) error {
-						return writeFileAtomic(lockedTarget, origCfgBytes, origCfgMode)
-					})
+				if rewroteCfg {
+					restoreTarget := origCfgTarget
+					if isSameOrInsidePath(canonDest, origCfgTarget) {
+						restoreTarget = relocatePathPrefix(origCfgTarget, canonDest, canonFrom)
+					}
+					if cerr := restoreConfig(restoreTarget); cerr != nil {
+						return true, cerr
+					}
 				}
-				return true
+				return true, nil
 			}
-			return false
+			return false, nil
 		}
 		if rerr := os.Rename(remainingSource, from); rerr == nil {
 			_ = os.RemoveAll(dest)
 			remainingSource = ""
-			return true
+			if rewroteCfg && !isSameOrInsidePath(canonDest, origCfgTarget) {
+				if cerr := restoreConfig(origCfgTarget); cerr != nil {
+					return true, cerr
+				}
+			}
+			return true, nil
 		}
-		return false
+		return false, nil
 	}
 
 	// Rewrite path references in bundle state.json (confined inside bundleRoot).
 	if bundleRoot != "" {
 		state, status, serr := s.readBundleStateConfined(ctx, bundleRoot)
 		if serr != nil {
-			if rollbackMove() {
-				return "", "", mapBundleStateError(serr)
+			mapped := mapBundleStateError(serr)
+			if rolledBack, restoreErr := rollbackMove(); rolledBack {
+				if restoreErr != nil {
+					return "", "", fmt.Errorf("%w (also failed to restore config.toml: %v)", mapped, restoreErr)
+				}
+				return "", "", mapped
 			}
-			return dest, remainingSource, mapBundleStateError(serr)
+			return dest, remainingSource, mapped
 		}
 		if status == bundleStateOK {
 			relocated, _ := relocateAnyStrings(state, from, dest).(map[string]any)
@@ -395,7 +427,10 @@ func (s *Server) defaultMoveWorkspace(
 					}
 					return nil
 				}); perr != nil {
-					if rollbackMove() {
+					if rolledBack, restoreErr := rollbackMove(); rolledBack {
+						if restoreErr != nil {
+							return "", "", fmt.Errorf("%w (also failed to restore config.toml: %v)", perr, restoreErr)
+						}
 						return "", "", perr
 					}
 					return dest, remainingSource, perr
