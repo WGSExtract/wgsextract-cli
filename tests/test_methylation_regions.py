@@ -220,10 +220,10 @@ def test_1293_untagged_alignment_names_the_missing_hp_tags(tmp_path, island_para
 def test_1293_windows_only_guards_alignment_partitioning(
     tmp_path, island_params, monkeypatch
 ):
-    from wgsextract_cli.commands import methylation as pileup
+    from wgsextract_cli.api import _platform_support
 
     params = _hp_regions_input(tmp_path, island_params)
-    monkeypatch.setattr(pileup, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(_platform_support, "sys", SimpleNamespace(platform="win32"))
     result = methylation.regions(params, check=False)
     assert result.error and "modkit" in result.error.message
     assert "WSL2" in result.error.message

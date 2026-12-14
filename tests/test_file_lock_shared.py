@@ -609,13 +609,16 @@ def test_2646_two_waiters_with_stale_lock_never_overlap(
     barrier = threading.Barrier(2, timeout=5)
     synced = False
     sync_lock = threading.Lock()
+    first_in_cs = threading.Event()
+    second_contended = threading.Event()
     real_open = os.open
 
     def sync_first_guard_open(
         path: os.PathLike[str] | str, flags: int, mode: int = 0o777, **kwargs: object
     ) -> int:
         nonlocal synced
-        if Path(path) == guard_path and (flags & os.O_EXCL):
+        target_path = Path(path)
+        if target_path == guard_path and (flags & os.O_EXCL):
             wait_now = False
             with sync_lock:
                 if not synced:
@@ -624,7 +627,16 @@ def test_2646_two_waiters_with_stale_lock_never_overlap(
                 if barrier.wait() == 0:
                     with sync_lock:
                         synced = True
-        return real_open(path, flags, mode, **kwargs)  # type: ignore[arg-type]
+        try:
+            return real_open(path, flags, mode, **kwargs)  # type: ignore[arg-type]
+        except FileExistsError:
+            if (
+                target_path == lock_path
+                and first_in_cs.is_set()
+                and not second_contended.is_set()
+            ):
+                second_contended.set()
+            raise
 
     monkeypatch.setattr(os, "open", sync_first_guard_open)
 
@@ -639,17 +651,26 @@ def test_2646_two_waiters_with_stale_lock_never_overlap(
             with state_lock:
                 active += 1
                 max_active = max(max_active, active)
-            time.sleep(0.05)
+                first = not first_in_cs.is_set()
+                if first:
+                    first_in_cs.set()
+            if first:
+                assert second_contended.wait(5)
             with state_lock:
                 active -= 1
                 completed += 1
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        for fut in (pool.submit(waiter), pool.submit(waiter)):
-            fut.result(timeout=5)
+        futures = (pool.submit(waiter), pool.submit(waiter))
+        try:
+            for fut in futures:
+                fut.result(timeout=5)
+        finally:
+            second_contended.set()
 
     assert completed == 2
     assert max_active == 1
+    assert second_contended.is_set()
     assert not lock_path.exists()
     assert not guard_path.exists()
 
@@ -895,3 +916,333 @@ def test_2646_malformed_non_object_build_lock_uses_age_recovery(
     with build_lock(str(lock), timeout=0):
         assert json.loads(lock.read_text(encoding="utf-8"))["pid"] == os.getpid()
     assert not lock.exists()
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="POSIX unlinked-fd write after stall"
+)
+def test_2294_stalled_lock_maker_writing_after_reclaim_never_overlaps_or_evicts_replacement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If maker A stalls between O_EXCL creation and os.write until waiter B
+    reclaims the aged empty lock, A's subsequent write to the unlinked fd fails
+    the read-back check, never overlaps B, and never unlinks B's live lock."""
+    import threading
+
+    target = tmp_path / "config.toml"
+    lock_path = target.with_name(f".{target.name}.lock")
+    guard_path = lock_path.with_name(f"{lock_path.name}.reclaim")
+
+    a_tid: list[int] = []
+    a_stalled = threading.Event()
+    release_a = threading.Event()
+    b_in_cs = threading.Event()
+    a_retried = threading.Event()
+    release_b = threading.Event()
+    stalled_once = False
+    real_write = os.write
+    real_open = os.open
+
+    def stall_a_before_write(fd: int, data: bytes) -> int:
+        nonlocal stalled_once
+        if a_tid and threading.get_ident() == a_tid[0] and not stalled_once:
+            stalled_once = True
+            a_stalled.set()
+            assert release_a.wait(5)
+        return real_write(fd, data)
+
+    def watch_a_retry(
+        path: os.PathLike[str] | str, flags: int, mode: int = 0o777, **kwargs: object
+    ) -> int:
+        try:
+            return real_open(path, flags, mode, **kwargs)  # type: ignore[arg-type]
+        except FileExistsError:
+            if (
+                a_tid
+                and threading.get_ident() == a_tid[0]
+                and Path(path) == lock_path
+                and b_in_cs.is_set()
+                and not a_retried.is_set()
+            ):
+                a_retried.set()
+            raise
+
+    monkeypatch.setattr(os, "write", stall_a_before_write)
+    monkeypatch.setattr(os, "open", watch_a_retry)
+
+    active = 0
+    max_active = 0
+    completed = 0
+    state_lock = threading.Lock()
+    errors: list[BaseException] = []
+
+    def run_a() -> None:
+        nonlocal active, max_active, completed
+        a_tid.append(threading.get_ident())
+        try:
+            with shared_file_lock_at(target, timeout=5.0) as confirm_held:
+                with state_lock:
+                    active += 1
+                    max_active = max(max_active, active)
+                confirm_held()
+                with state_lock:
+                    active -= 1
+                    completed += 1
+        except BaseException as error:  # noqa: BLE001 - reported below
+            errors.append(error)
+
+    def run_b() -> None:
+        nonlocal active, max_active, completed
+        try:
+            with shared_file_lock_at(target, timeout=5.0) as confirm_held:
+                with state_lock:
+                    active += 1
+                    max_active = max(max_active, active)
+                b_in_cs.set()
+                assert release_b.wait(5)
+                confirm_held()
+                with state_lock:
+                    active -= 1
+                    completed += 1
+        except BaseException as error:  # noqa: BLE001 - reported below
+            errors.append(error)
+
+    thread_a = threading.Thread(target=run_a)
+    thread_b = threading.Thread(target=run_b)
+    try:
+        thread_a.start()
+        assert a_stalled.wait(5)
+        # Age the empty lock past the unwritten-lock threshold so B reclaims it.
+        minute_ago = time.time() - 60
+        os.utime(lock_path, (minute_ago, minute_ago))
+
+        thread_b.start()
+        assert b_in_cs.wait(5)
+
+        # Resume A while B holds the replacement lock: A's write into the old
+        # unlinked inode must fail read-back and loop to retry without overlapping B.
+        release_a.set()
+        assert a_retried.wait(5)
+        assert max_active == 1
+
+        release_b.set()
+        thread_b.join(5)
+        thread_a.join(5)
+    finally:
+        release_a.set()
+        release_b.set()
+        if thread_a.is_alive():
+            thread_a.join(5)
+        if thread_b.is_alive():
+            thread_b.join(5)
+
+    assert not errors
+    assert completed == 2
+    assert max_active == 1
+    assert not lock_path.exists()
+    assert not guard_path.exists()
+
+
+def test_2294_late_reclaimer_past_precheck_never_evicts_new_live_owner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When two waiters both pass the unguarded abandoned-lock precheck and
+    waiter A reclaims and becomes the new live owner before waiter B acquires
+    the reclaim guard, B's re-check under the guard preserves A's live lock."""
+    import threading
+
+    target = tmp_path / "config.toml"
+    lock_path = target.with_name(f".{target.name}.lock")
+    guard_path = lock_path.with_name(f"{lock_path.name}.reclaim")
+    lock_path.write_text(
+        json.dumps(
+            file_lock._with_process_identity(
+                {"pid": _NO_SUCH_PID, "host": socket.gethostname(), "token": "stale"}
+            )
+        ),
+        encoding="utf-8",
+    )
+
+    b_tid: list[int] = []
+    precheck_barrier = threading.Barrier(2, timeout=5)
+    prechecked: set[int] = set()
+    precheck_lock = threading.Lock()
+    a_holding = threading.Event()
+    b_guard_released = threading.Event()
+    release_a = threading.Event()
+
+    real_lstat = os.lstat
+    real_open = os.open
+    real_unlink = Path.unlink
+
+    def sync_precheck(
+        path: os.PathLike[str] | str, *, dir_fd: int | None = None
+    ) -> os.stat_result:
+        info = real_lstat(path, dir_fd=dir_fd)
+        if dir_fd is None and Path(path) == lock_path:
+            tid = threading.get_ident()
+            wait_now = False
+            with precheck_lock:
+                if tid not in prechecked:
+                    prechecked.add(tid)
+                    wait_now = True
+            if wait_now:
+                precheck_barrier.wait()
+        return info
+
+    def delay_b_guard_open(
+        path: os.PathLike[str] | str, flags: int, mode: int = 0o777, **kwargs: object
+    ) -> int:
+        if (
+            b_tid
+            and threading.get_ident() == b_tid[0]
+            and Path(path) == guard_path
+            and (flags & os.O_EXCL)
+        ):
+            assert a_holding.wait(5)
+        return real_open(path, flags, mode, **kwargs)  # type: ignore[arg-type]
+
+    def notice_b_guard_release(self: Path, missing_ok: bool = False) -> None:
+        real_unlink(self, missing_ok=missing_ok)
+        if (
+            b_tid
+            and threading.get_ident() == b_tid[0]
+            and self == guard_path
+            and a_holding.is_set()
+        ):
+            b_guard_released.set()
+
+    monkeypatch.setattr(os, "lstat", sync_precheck)
+    monkeypatch.setattr(os, "open", delay_b_guard_open)
+    monkeypatch.setattr(Path, "unlink", notice_b_guard_release)
+
+    active = 0
+    max_active = 0
+    completed = 0
+    state_lock = threading.Lock()
+    errors: list[BaseException] = []
+
+    def run_a() -> None:
+        nonlocal active, max_active, completed
+        try:
+            with shared_file_lock_at(target, timeout=5.0) as confirm_held:
+                with state_lock:
+                    active += 1
+                    max_active = max(max_active, active)
+                a_holding.set()
+                assert release_a.wait(5)
+                confirm_held()
+                with state_lock:
+                    active -= 1
+                    completed += 1
+        except BaseException as error:  # noqa: BLE001 - reported below
+            errors.append(error)
+
+    def run_b() -> None:
+        nonlocal active, max_active, completed
+        b_tid.append(threading.get_ident())
+        try:
+            with shared_file_lock_at(target, timeout=5.0) as confirm_held:
+                with state_lock:
+                    active += 1
+                    max_active = max(max_active, active)
+                confirm_held()
+                with state_lock:
+                    active -= 1
+                    completed += 1
+        except BaseException as error:  # noqa: BLE001 - reported below
+            errors.append(error)
+
+    thread_a = threading.Thread(target=run_a)
+    thread_b = threading.Thread(target=run_b)
+    try:
+        thread_a.start()
+        thread_b.start()
+        assert a_holding.wait(5)
+        # Wait until B has actually acquired and released the reclaim guard while
+        # A still holds the live lock.
+        assert b_guard_released.wait(5)
+        assert max_active == 1
+        assert lock_path.exists()
+
+        release_a.set()
+        thread_a.join(5)
+        thread_b.join(5)
+    finally:
+        a_holding.set()
+        release_a.set()
+        if thread_a.is_alive():
+            thread_a.join(5)
+        if thread_b.is_alive():
+            thread_b.join(5)
+
+    assert not errors
+    assert completed == 2
+    assert max_active == 1
+    assert not lock_path.exists()
+    assert not guard_path.exists()
+
+
+def test_2294_stale_builder_heartbeat_never_refreshes_replacement_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A builder's heartbeat thread that wakes up just as the lock is replaced
+    by a new owner checks ownership under the guard and never refreshes the
+    replacement lock's mtime."""
+    import threading
+
+    lock = tmp_path / "shared.index.lock"
+    hb_woke = threading.Event()
+    replacement_ready = threading.Event()
+    hb_threads: list[threading.Thread] = []
+    real_wait = threading.Event.wait
+    woke_once = False
+
+    def pause_first_heartbeat(
+        self: threading.Event, timeout: float | None = None
+    ) -> bool:
+        nonlocal woke_once
+        current = threading.current_thread()
+        if current.name == "builder-lock-heartbeat" and not woke_once:
+            woke_once = True
+            hb_threads.append(current)
+            hb_woke.set()
+            assert real_wait(replacement_ready, 5)
+            # Return False so _heartbeat enters _reclaim_guard even if stop is unset
+            # and must rely on its record-ownership check inside the guard.
+            return False
+        return real_wait(self, timeout)
+
+    monkeypatch.setattr(threading.Event, "wait", pause_first_heartbeat)
+
+    old_mtime = time.time() - 3600
+    replacement = json.dumps(
+        file_lock._with_process_identity(
+            {
+                "pid": os.getpid(),
+                "created": 12345.0,
+                "host": "replacement-peer",
+            }
+        )
+    )
+    try:
+        with build_lock(str(lock), timeout=5):
+            assert hb_woke.wait(5)
+            # Replace the lock record with another owner's backdated lock while
+            # Builder 1's heartbeat is paused right before acquiring the guard.
+            lock.write_text(replacement, encoding="utf-8")
+            os.utime(lock, (old_mtime, old_mtime))
+            replacement_ready.set()
+            assert len(hb_threads) == 1
+            hb_threads[0].join(5)
+            assert not hb_threads[0].is_alive()
+            assert abs(lock.stat().st_mtime - old_mtime) < 1.0
+            assert lock.read_text(encoding="utf-8") == replacement
+        # Builder 1's finally must also leave the replacement lock intact.
+        assert lock.read_text(encoding="utf-8") == replacement
+        assert abs(lock.stat().st_mtime - old_mtime) < 1.0
+    finally:
+        replacement_ready.set()
+        for thread in hb_threads:
+            if thread.is_alive():
+                thread.join(5)

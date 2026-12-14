@@ -336,3 +336,299 @@ def test_xunit_collection_failure_is_attributed_to_its_module(tmp_path: Path) ->
     )
     assert unmatched == [path]
     assert all(path in files for files in candidates.values())
+
+
+def test_2292_non_cli_gui_and_site_paths_are_modeled_without_misses(
+    tmp_path: Path,
+) -> None:
+    from scripts.ci_impact_diff import impact_diff
+    from scripts.ci_impact_shadow import compute
+
+    _git(tmp_path, "init", "-b", "main")
+    _git(tmp_path, "config", "user.email", "test@example.test")
+    _git(tmp_path, "config", "user.name", "Test")
+    _git(tmp_path, "config", "commit.gpgsign", "false")
+
+    def write(relative: str, text: str) -> None:
+        file = tmp_path / relative
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text, encoding="utf-8")
+
+    def commit(message: str) -> str:
+        _git(tmp_path, "add", "-A")
+        _git(tmp_path, "commit", "-qm", message)
+        return _git(tmp_path, "rev-parse", "HEAD")
+
+    def repo_path(*parts: str) -> str:
+        return "/".join(parts)
+
+    feature = repo_path("src", "wgsextract_cli", "feature.py")
+    moved_src = repo_path("src", "wgsextract_cli", "moved.py")
+    gui_app = repo_path("gui", "next", "src", "App.svelte")
+    gui_contract = repo_path("gui", "app", "shared", "generated", "result-records.ts")
+    gui_tasks = repo_path("gui", "tools", "tasks.py")
+    gui_precheck = repo_path("gui", "tools", "precheck.py")
+    gui_data = repo_path("gui", "examples", "data.json")
+    gui_sub_config = repo_path("gui", "sub", "config.json")
+    gui_moved = repo_path("gui", "moved.py")
+    gui_script = repo_path("gui", "script.sh")
+    native_c = repo_path("native", "bwa", "bwa.c")
+    site_css = repo_path("site_src", "styles.css")
+    site_html = repo_path("site", "index.html")
+    blame_ignore = ".git-blame-ignore-revs"
+    native_py = repo_path("native", "clair3", "finalize.py")
+    site_py = repo_path("site_src", "helper.py")
+    packaging_sh = repo_path("packaging", "unknown", "script.sh")
+    seed_csv = repo_path(
+        "src", "wgsextract_cli", "assets", "reference", "seed_genomes.csv"
+    )
+
+    write(feature, "def run():\n    return 1\n")
+    write(moved_src, "def old_helper():\n    return 1\n")
+    write(gui_app, "<p>before</p>\n")
+    write(gui_contract, "export type R = 1;\n")
+    write(gui_tasks, "from precheck import check\n")
+    write(gui_precheck, "def check():\n    return 1\n")
+    write(gui_data, '{"v": 1}\n')
+    write(gui_sub_config, '{"v": 1}\n')
+    write(native_c, "int main() { return 0; }\n")
+    write(site_css, "body {}\n")
+    write(site_html, "<h1>ok</h1>\n")
+    write(blame_ignore, "# revs\n")
+    write(native_py, "def run():\n    return 1\n")
+    write(site_py, "def run():\n    return 1\n")
+    write(packaging_sh, "echo before\n")
+    write(seed_csv, "a,b\n")
+
+    write("tests/test_feature.py", "def test_feature():\n    pass\n")
+    write(
+        "tests/test_moved_user.py",
+        "from wgsextract_cli.moved import old_helper\ndef test_m(): pass\n",
+    )
+    write(
+        "tests/test_desktop_guard.py",
+        "REPOSITORY_GUARD = True\ndef test_guard():\n    pass\n",
+    )
+    write(
+        "tests/test_contracts.py",
+        f'GENERATED = "{gui_contract}"\ndef test_contracts():\n    pass\n',
+    )
+    write(
+        "tests/test_contracts_consumer.py",
+        "from test_contracts import GENERATED\ndef test_consumer():\n    pass\n",
+    )
+    write(
+        "tests/gui_helper.py",
+        f'DATA = "{gui_data}"\n',
+    )
+    write(
+        "tests/test_helper_consumer.py",
+        "from gui_helper import DATA\ndef test_helper():\n    pass\n",
+    )
+    write(
+        "tests/sub/conftest.py",
+        f'SUB = "{gui_sub_config}"\n',
+    )
+    write("tests/sub/test_scoped.py", "def test_scoped():\n    pass\n")
+    write(
+        "tests/test_tasks.py",
+        f'TASKS = "{gui_tasks}"\ndef test_tasks():\n    pass\n',
+    )
+    write(
+        "tests/test_tasks_consumer.py",
+        "from test_tasks import TASKS\ndef test_tc():\n    pass\n",
+    )
+    write("tests/test_unrelated.py", "def test_unrelated():\n    pass\n")
+
+    base = commit("Base")
+    all_tests = {
+        "tests/test_feature.py",
+        "tests/test_moved_user.py",
+        "tests/test_desktop_guard.py",
+        "tests/test_contracts.py",
+        "tests/test_contracts_consumer.py",
+        "tests/test_helper_consumer.py",
+        "tests/sub/test_scoped.py",
+        "tests/test_tasks.py",
+        "tests/test_tasks_consumer.py",
+        "tests/test_unrelated.py",
+    }
+    evidence = {
+        "functions": {feature: {"run": ["tests/test_feature.py"]}},
+        "modules": {feature: ["tests/test_feature.py", "tests/test_unrelated.py"]},
+    }
+
+    # 1. Unreferenced non-CLI files + observed src/ edit stay modeled with no extra tests.
+    write(feature, "def run():\n    return 2\n")
+    write(gui_app, "<p>after</p>\n")
+    write(native_c, "int main() { return 1; }\n")
+    write(site_css, "body { color: black; }\n")
+    write(site_html, "<h1>after</h1>\n")
+    write(blame_ignore, "# revs 2\n")
+    non_cli_head = commit("Edit feature plus unreferenced non-CLI files")
+    cands, reasons, unmodeled = compute(
+        tmp_path, impact_diff(tmp_path, base, non_cli_head), all_tests, evidence
+    )
+    assert unmodeled == []
+    assert set(cands["symbol"]) == {
+        "tests/test_feature.py",
+        "tests/test_desktop_guard.py",
+    }
+    for non_cli in (
+        gui_app,
+        native_c,
+        site_css,
+        site_html,
+        blame_ignore,
+    ):
+        assert "non-cli-area" in reasons[non_cli]
+
+    # 2. gui/ contract readers propagate through direct tests, transitive test importers,
+    # non-test helpers, nested conftest fixtures, and gui/ Python neighbor modules.
+    _git(tmp_path, "checkout", "-q", base)
+    write(gui_contract, "export type R = 2;\n")
+    write(gui_data, '{"v": 2}\n')
+    write(gui_sub_config, '{"v": 2}\n')
+    write(gui_precheck, "def check():\n    return 2\n")
+    contracts_head = commit("Edit gui files with Python contract readers")
+    cands, _, unmodeled = compute(
+        tmp_path, impact_diff(tmp_path, base, contracts_head), all_tests, evidence
+    )
+    assert unmodeled == []
+    assert set(cands["symbol"]) == {
+        "tests/test_desktop_guard.py",
+        "tests/test_contracts.py",
+        "tests/test_contracts_consumer.py",
+        "tests/test_helper_consumer.py",
+        "tests/sub/test_scoped.py",
+        "tests/test_tasks.py",
+        "tests/test_tasks_consumer.py",
+    }
+    assert "tests/test_unrelated.py" not in cands["symbol"]
+
+    # 3. Unmodeled Python/packaging/asset areas remain fail-closed.
+    for fail_closed_path in (
+        native_py,
+        site_py,
+        packaging_sh,
+        seed_csv,
+    ):
+        _git(tmp_path, "checkout", "-q", base)
+        write(fail_closed_path, "changed = True\n")
+        head = commit(f"Edit {fail_closed_path}")
+        _, _, unmodeled = compute(
+            tmp_path, impact_diff(tmp_path, base, head), all_tests, evidence
+        )
+        assert unmodeled == [fail_closed_path]
+
+    # 4. Cross-boundary rename from src/ into gui/ keeps old src/ importers.
+    _git(tmp_path, "checkout", "-q", base)
+    _git(tmp_path, "mv", moved_src, gui_moved)
+    moved_head = commit("Move src module into gui/")
+    cands, _, unmodeled = compute(
+        tmp_path, impact_diff(tmp_path, base, moved_head), all_tests, evidence
+    )
+    assert unmodeled == []
+    assert "tests/test_moved_user.py" in cands["symbol"]
+
+    # 5. Cross-boundary rename from unmodeled packaging/ into gui/ stays fail-closed.
+    _git(tmp_path, "checkout", "-q", base)
+    _git(tmp_path, "mv", packaging_sh, gui_script)
+    renamed_head = commit("Move unmodeled packaging script into gui/")
+    _, _, unmodeled = compute(
+        tmp_path, impact_diff(tmp_path, base, renamed_head), all_tests, evidence
+    )
+    assert unmodeled == [packaging_sh]
+
+
+def test_2292_real_gui_paths_match_static_selector_with_zero_misses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from collections import defaultdict
+
+    import scripts.ci_impact_shadow as shadow
+    from scripts.ci_impact_diff import ChangedPath, ImpactDiff
+    from scripts.ci_impact_shadow import compute, lane_tests
+    from scripts.ci_impact_static import StaticUsers
+    from scripts.ci_select_tests import import_graph, select_tests
+
+    head = _git(ROOT, "rev-parse", "HEAD")
+    tests = lane_tests(ROOT, head)
+
+    # Reuse the cached repository import graph instead of spawning ~1,100
+    # git cat-file calls while exercising the real StaticUsers.reader_importers.
+    graph = import_graph(ROOT)
+    by_mod = {
+        mod: file.relative_to(ROOT).as_posix() for mod, file in graph.files.items()
+    }
+    index = StaticUsers.__new__(StaticUsers)
+    index.importers = defaultdict(set)
+    for mod, deps in graph.import_edges.items():
+        importer_path = by_mod[mod]
+        for dep in deps:
+            index.importers[dep].add(importer_path)
+    monkeypatch.setattr(shadow, "StaticUsers", lambda _root, _sha: index)
+
+    # Spot-check every known gui/ Python contract category on the real checkout.
+    expected_contracts: dict[str, set[str]] = {
+        "/".join(("gui", "app", "shared", "generated", "result-records.ts")): {
+            "tests/test_server_contracts.py",
+            "tests/test_regen.py",
+        },
+        "/".join(("gui", "app", "web", "src", "server", "config-toml.ts")): {
+            "tests/test_cli_parser.py",
+        },
+        "/".join(("gui", "pyproject.toml")): {"tests/test_version_sync.py"},
+        "/".join(("gui", ".python-version")): {"tests/test_version_sync.py"},
+        "/".join(("gui", "mockups", "hosting", "install.py")): {
+            "tests/test_mockup_review_server.py",
+            "tests/test_mockup_hosting.py",
+            "tests/test_build_mockup_previews.py",
+        },
+        "/".join(("gui", "examples", "WGSExtract", "scripts", "viewer_region.py")): {
+            "tests/test_gui_viewer_reference.py",
+            "tests/test_ref_bootstrap_config.py",
+            "tests/test_online_only_files.py",
+            "tests/test_viewer_online_only_approvals.py",
+        },
+        "/".join(("gui", "examples", "WGSExtract", "pages", "extract.json")): {
+            "tests/test_1052_offline_defaults.py",
+        },
+        "/".join(("gui", "scripts", "validate-windows-tauri-lifecycle.ps1")): {
+            "tests/test_lab_gui_oracle.py",
+        },
+        "/".join(("gui", "tools", "tasks.py")): {"tests/test_bump_version.py"},
+        "/".join(("gui", "next", "src", "guided", "Convert.svelte")): {
+            "tests/test_desktop_output_defaults.py",
+        },
+    }
+    for path, required in expected_contracts.items():
+        diff = ImpactDiff(head, head, (ChangedPath("M", path, path),))
+        cands, _, unmodeled = compute(ROOT, diff, tests, {})
+        assert unmodeled == [], path
+        assert required <= set(cands["symbol"]), path
+
+    # Unreferenced native/*.py still fails closed.
+    native_py = "/".join(("native", "clair3", "finalize.py"))
+    _, _, unmodeled = compute(
+        ROOT,
+        ImpactDiff(head, head, (ChangedPath("M", native_py, native_py),)),
+        tests,
+        {},
+    )
+    assert unmodeled == [native_py]
+
+    # Exhaustive zero-miss check across every tracked gui/ file in the repository.
+    tracked_gui = _git(ROOT, "ls-files", "gui").splitlines()
+    assert tracked_gui
+    misses: list[tuple[str, list[str]]] = []
+    for path in tracked_gui:
+        static_selected = select_tests([path], repository=ROOT)
+        assert isinstance(static_selected, list), path
+        diff = ImpactDiff(head, head, (ChangedPath("M", path, path),))
+        cands, _, unmodeled = compute(ROOT, diff, tests, {})
+        assert unmodeled == [], path
+        missing = sorted(set(static_selected) - set(cands["symbol"]))
+        if missing:
+            misses.append((path, missing))
+    assert misses == []

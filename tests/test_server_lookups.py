@@ -153,7 +153,8 @@ _TABLE_RECORDS = [
 def _variant_tables_template(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> dict[str, Path]:
-    from tests.htslib_helpers import bgzip_index, run_wgsextract
+    from tests.cli_helpers import run_wgsextract
+    from tests.htslib_helpers import bgzip_index
 
     base = tmp_path_factory.mktemp("lookup_variant_tables")
     lines = [
@@ -272,7 +273,7 @@ def test_a_server_report_never_touches_a_refused_recorded_path(
     # Review of #486: report checked that a recorded output existed before
     # asking the read scope, so a manifest naming a UNC path made a server
     # job connect to that host (sending this user's credentials on Windows).
-    from tests.htslib_helpers import run_wgsextract
+    from tests.cli_helpers import run_wgsextract
     from wgsextract_cli.core import read_scope
 
     sample = work / "HG002"
@@ -446,7 +447,7 @@ def test_1209_parquet_reads_requested_and_filter_columns_only(client, work):
 
 
 def test_report_lookup_reads_a_samples_newest_report(tmp_path, work):
-    from tests.htslib_helpers import run_wgsextract
+    from tests.cli_helpers import run_wgsextract
 
     sample = work / "HG002"
     sample.mkdir()

@@ -12,6 +12,13 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 POWERSHELL = shutil.which("pwsh") or shutil.which("powershell.exe")
 pytestmark = pytest.mark.skipif(not POWERSHELL, reason="PowerShell is unavailable")
+_SHARED_XDG_CACHE: Path | None = None
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _pwsh_xdg_cache(tmp_path_factory: pytest.TempPathFactory) -> None:
+    global _SHARED_XDG_CACHE
+    _SHARED_XDG_CACHE = tmp_path_factory.mktemp("pwsh-xdg-cache")
 
 
 def powershell(
@@ -22,6 +29,7 @@ def powershell(
     shell: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     home.mkdir(parents=True, exist_ok=True)
+    xdg_cache = _SHARED_XDG_CACHE or (home / "cache")
     return subprocess.run(
         [
             shell or str(POWERSHELL),
@@ -39,7 +47,7 @@ def powershell(
             "USERPROFILE": str(home),
             "LOCALAPPDATA": str(home / "Local"),
             "APPDATA": str(home / "Roaming"),
-            "XDG_CACHE_HOME": str(home / "cache"),
+            "XDG_CACHE_HOME": str(xdg_cache),
             "POWERSHELL_TELEMETRY_OPTOUT": "1",
             **(env or {}),
         },
@@ -232,53 +240,78 @@ def test_1717_windows_pixi_ownership_round_trips_across_install_and_update(
     if preexisting_home:
         pixi_bin.parent.mkdir(parents=True)
 
-    def run(action: str, *args: str) -> subprocess.CompletedProcess[str]:
-        return powershell(
-            helper,
-            "-Action",
-            action,
-            "-Root",
-            str(project),
-            *args,
-            home=home,
-            env=env,
-            shell=shell,
-        )
-
     layout_file = project / "tmp/.wgse-windows-install.json"
-    record = run("Record")
-    assert record.returncode == 0, record.stderr
-    recorded = json.loads(layout_file.read_text(encoding="utf-8-sig"))
-    assert recorded["newPixiHome"] is not preexisting_home
-    pixi_bin.mkdir(parents=True)
-    pixi.write_bytes(b"pixi")
-    (pixi_bin.parent / "envs").mkdir()
-    if shared_bin:
-        other_tool.write_bytes(b"keep")
-    else:
-        (home / "Local/rattler/cache/uv-cache").mkdir(parents=True)
-    # Exercise recording a PATH entry only when removal cannot touch the host registry.
-    confirmed = run(
-        "RecordPixi",
-        "-Path",
-        str(pixi),
-        *(["-PathEntryAdded"] if preexisting_home else []),
+    step1 = tmp_path / "step1.json"
+    step2 = tmp_path / "step2.json"
+    step3 = tmp_path / "step3.json"
+    # Run the four layout-helper actions in one shell invocation to avoid 4 cold
+    # PowerShell startups per scenario while verifying every intermediate layout.
+    runner = tmp_path / "ownership_roundtrip.ps1"
+    runner.write_text(
+        "param(\n"
+        "  [string]$Helper, [string]$Project, [string]$LayoutFile,\n"
+        "  [string]$Step1, [string]$Step2, [string]$Step3,\n"
+        "  [string]$PixiBin, [string]$Pixi, [string]$EnvsDir,\n"
+        "  [string]$OtherTool, [string]$RattlerUvCache,\n"
+        "  [int]$SharedBin, [int]$PreexistingHome, [int]$Retry\n"
+        ")\n"
+        "$ErrorActionPreference = 'Stop'\n"
+        "& $Helper -Action Record -Root $Project\n"
+        "Copy-Item -LiteralPath $LayoutFile -Destination $Step1\n"
+        "New-Item -ItemType Directory -Path $PixiBin -Force | Out-Null\n"
+        "[IO.File]::WriteAllBytes($Pixi, [Text.Encoding]::ASCII.GetBytes('pixi'))\n"
+        "New-Item -ItemType Directory -Path $EnvsDir -Force | Out-Null\n"
+        "if ($SharedBin -ne 0) {\n"
+        "  [IO.File]::WriteAllBytes($OtherTool, [Text.Encoding]::ASCII.GetBytes('keep'))\n"
+        "} else {\n"
+        "  New-Item -ItemType Directory -Path $RattlerUvCache -Force | Out-Null\n"
+        "}\n"
+        "# Exercise recording a PATH entry only when removal cannot touch the host registry.\n"
+        "if ($PreexistingHome -ne 0) {\n"
+        "  & $Helper -Action RecordPixi -Root $Project -Path $Pixi -PathEntryAdded\n"
+        "} else {\n"
+        "  & $Helper -Action RecordPixi -Root $Project -Path $Pixi\n"
+        "}\n"
+        "Copy-Item -LiteralPath $LayoutFile -Destination $Step2\n"
+        "& $Helper -Action Record -Root $Project\n"
+        "Copy-Item -LiteralPath $LayoutFile -Destination $Step3\n"
+        "if ($Retry -ne 0) {\n"
+        "  Remove-Item -LiteralPath $Pixi\n"
+        "}\n"
+        "& $Helper -Action RemovePixi -Root $Project\n",
+        encoding="utf-8",
     )
-    assert confirmed.returncode == 0, confirmed.stderr
-    installed = json.loads(layout_file.read_text(encoding="utf-8-sig"))
+    result = powershell(
+        runner,
+        str(helper),
+        str(project),
+        str(layout_file),
+        str(step1),
+        str(step2),
+        str(step3),
+        str(pixi_bin),
+        str(pixi),
+        str(pixi_bin.parent / "envs"),
+        str(other_tool),
+        str(home / "Local/rattler/cache/uv-cache"),
+        "1" if shared_bin else "0",
+        "1" if preexisting_home else "0",
+        "1" if scenario == "retry" else "0",
+        home=home,
+        env=env,
+        shell=shell,
+    )
+    assert result.returncode == 0, result.stderr
+    recorded = json.loads(step1.read_text(encoding="utf-8-sig"))
+    assert recorded["newPixiHome"] is not preexisting_home
+    installed = json.loads(step2.read_text(encoding="utf-8-sig"))
     assert installed["ownedPixi"] == str(pixi)
     assert installed["ownsPixiHome"] is not preexisting_home
-    updated = run("Record")
-    assert updated.returncode == 0, updated.stderr
-    reloaded = json.loads(layout_file.read_text(encoding="utf-8-sig"))
+    reloaded = json.loads(step3.read_text(encoding="utf-8-sig"))
     assert reloaded["ownedPixi"] == str(pixi)
     assert reloaded["ownsPixiHome"] is not preexisting_home
     assert reloaded["ownedPixiPathEntry"] is preexisting_home
-    if scenario == "retry":
-        pixi.unlink()
-    result = run("RemovePixi")
 
-    assert result.returncode == 0, result.stderr
     assert not pixi.exists()
     if shared_bin:
         assert other_tool.read_bytes() == b"keep"
@@ -304,19 +337,9 @@ def test_1717_windows_uninstall_uses_recorded_custom_pixi_paths(
     own = envs / "wgsextract-123"
     if cache_data == "nested-kept-cache":
         cache = own / "envs/default/cache"
-    env = {"PIXI_CACHE_DIR": str(cache), "PIXI_PROJECT_ENVIRONMENT_DIR": str(envs)}
     manifest = root / "pixi.toml"
     manifest.touch()
 
-    record = powershell(
-        helper, "-Action", "Record", "-Root", str(root), home=home, env=env
-    )
-    assert record.returncode == 0, record.stderr
-    cache.mkdir(parents=True)
-    (cache / "pkgs").mkdir()
-    other_cache_env = cache / "pkgs/other-project/envs/default/conda-meta"
-    if cache_data == "another-environment":
-        other_cache_env.mkdir(parents=True)
     for name, owner in [
         ("wgsextract-123", manifest),
         ("other-456", tmp_path / "other/pixi.toml"),
@@ -326,13 +349,39 @@ def test_1717_windows_uninstall_uses_recorded_custom_pixi_paths(
         (metadata / "pixi").write_text(
             json.dumps({"manifest_path": str(owner)}), encoding="utf-8"
         )
+    other_cache_env = cache / "pkgs/other-project/envs/default/conda-meta"
+    runner = tmp_path / "custom_pixi_paths.ps1"
+    runner.write_text(
+        "param(\n"
+        "  [string]$Helper, [string]$Root, [string]$Cache, [string]$Envs,\n"
+        "  [string]$OtherCacheEnv, [int]$AnotherEnv, [int]$KeepCache\n"
+        ")\n"
+        "$ErrorActionPreference = 'Stop'\n"
+        "$env:PIXI_CACHE_DIR = $Cache\n"
+        "$env:PIXI_PROJECT_ENVIRONMENT_DIR = $Envs\n"
+        "& $Helper -Action Record -Root $Root\n"
+        "Remove-Item Env:PIXI_CACHE_DIR -ErrorAction SilentlyContinue\n"
+        "Remove-Item Env:PIXI_PROJECT_ENVIRONMENT_DIR -ErrorAction SilentlyContinue\n"
+        "New-Item -ItemType Directory -Path (Join-Path $Cache 'pkgs') -Force | Out-Null\n"
+        "if ($AnotherEnv -ne 0) {\n"
+        "  New-Item -ItemType Directory -Path $OtherCacheEnv -Force | Out-Null\n"
+        "}\n"
+        "if ($KeepCache -ne 0) {\n"
+        "  & $Helper -Action RemoveProject -Root $Root -KeepCache\n"
+        "} else {\n"
+        "  & $Helper -Action RemoveProject -Root $Root\n"
+        "}\n",
+        encoding="utf-8",
+    )
     result = powershell(
-        helper,
-        "-Action",
-        "RemoveProject",
-        "-Root",
+        runner,
+        str(helper),
         str(root),
-        *(["-KeepCache"] if cache_data == "nested-kept-cache" else []),
+        str(cache),
+        str(envs),
+        str(other_cache_env),
+        "1" if cache_data == "another-environment" else "0",
+        "1" if cache_data == "nested-kept-cache" else "0",
         home=home,
     )
 
@@ -357,35 +406,45 @@ def test_1717_windows_uninstall_refuses_a_replaced_cache_link(
     sample = shared / "keep.bam"
     sample.write_bytes(b"keep")
     cache = tmp_path / "cache"
-    record = powershell(
-        helper,
-        "-Action",
-        "Record",
-        "-Root",
-        str(root),
-        home=home,
-        env={
-            "PIXI_CACHE_DIR": str(cache),
-            "PIXI_PROJECT_ENVIRONMENT_DIR": str(tmp_path / "envs"),
-        },
-    )
-    assert record.returncode == 0, record.stderr
+    staged_link = tmp_path / "staged-cache-link"
     try:
-        cache.symlink_to(shared, target_is_directory=True)
+        staged_link.symlink_to(shared, target_is_directory=True)
     except OSError:
         pytest.skip("directory links unavailable")
 
+    runner = tmp_path / "replaced_cache_link.ps1"
+    runner.write_text(
+        "param(\n"
+        "  [string]$Helper, [string]$Root, [string]$Cache, [string]$Envs,\n"
+        "  [string]$StagedLink, [int]$Protected\n"
+        ")\n"
+        "$ErrorActionPreference = 'Stop'\n"
+        "$env:PIXI_CACHE_DIR = $Cache\n"
+        "$env:PIXI_PROJECT_ENVIRONMENT_DIR = $Envs\n"
+        "& $Helper -Action Record -Root $Root\n"
+        "Remove-Item Env:PIXI_CACHE_DIR -ErrorAction SilentlyContinue\n"
+        "Remove-Item Env:PIXI_PROJECT_ENVIRONMENT_DIR -ErrorAction SilentlyContinue\n"
+        "[IO.Directory]::Move($StagedLink, $Cache)\n"
+        "if ($Protected -ne 0) {\n"
+        "  $env:LOCALAPPDATA = $Cache\n"
+        "}\n"
+        "& $Helper -Action RemoveProject -Root $Root\n",
+        encoding="utf-8",
+    )
     result = powershell(
-        helper,
-        "-Action",
-        "RemoveProject",
-        "-Root",
+        runner,
+        str(helper),
         str(root),
+        str(cache),
+        str(tmp_path / "envs"),
+        str(staged_link),
+        "1" if protected else "0",
         home=home,
-        env={"LOCALAPPDATA": str(cache)} if protected else None,
     )
 
     assert result.returncode != 0
+    assert (root / "tmp/.wgse-windows-install.json").is_file()
+    assert cache.is_symlink()
     assert ("protected path" if protected else "reparse point") in result.stderr
     assert sample.read_bytes() == b"keep"
 

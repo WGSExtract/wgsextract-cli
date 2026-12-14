@@ -9,13 +9,8 @@ from unittest.mock import patch
 
 import pytest
 
-from tests.htslib_helpers import (
-    needs_htslib,
-    needs_tools,
-    run_wgsextract,
-    sam_to_bam,
-    write_fasta,
-)
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import needs_htslib, needs_tools, sam_to_bam, write_fasta
 from wgsextract_cli.commands.alignment.output import run_streamed_alignment
 from wgsextract_cli.core.alignment.samtools_commands import (
     check_samtools_merge_fds,

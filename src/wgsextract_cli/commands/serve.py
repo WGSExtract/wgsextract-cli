@@ -21,8 +21,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from wgsextract_cli.cli.registration.serve import MCP_TRANSPORTS as MCP_TRANSPORTS
-from wgsextract_cli.cli.registration.serve import register as register
 from wgsextract_cli.core.config import (
     get_config_path,
     mygenomes_library,

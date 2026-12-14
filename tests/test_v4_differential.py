@@ -23,13 +23,8 @@ from typing import Any
 import pytest
 from pyliftover import LiftOver
 
-from tests.htslib_helpers import (
-    needs_htslib,
-    run_wgsextract,
-    sam_to_bam,
-    vcf_calls,
-    write_fasta,
-)
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import needs_htslib, sam_to_bam, vcf_calls, write_fasta
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import run_command, run_pipeline

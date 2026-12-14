@@ -1058,6 +1058,26 @@ def test_align_without_reads_is_refused_before_it_runs():
         api.ReadsAlignParams(ref=Path("ref.fa"))
 
 
+def test_2606_api_lazy_exports_match_public_stub_and_stay_lazy() -> None:
+    from wgsextract_cli.api import _public
+
+    expected = sorted(_public._exported_names())
+    assert api.__all__ == expected
+    assert sorted(api._LAZY_EXPORTS) == expected
+    for name in expected:
+        assert getattr(api, name) is getattr(_public, name)
+    probe = (
+        "import sys; "
+        "from wgsextract_cli.api import Result; "
+        "assert 'wgsextract_cli.api._public' not in sys.modules; "
+        "assert 'wgsextract_cli.api.bam' not in sys.modules; "
+        "assert Result is not None"
+    )
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(Path(api.__file__).resolve().parents[2])
+    subprocess.run([sys.executable, "-c", probe], check=True, env=env)
+
+
 def assert_valid(result: api.Result) -> None:
     document = json.loads(json.dumps(result.to_dict()))
     errors = sorted(VALIDATOR.iter_errors(document), key=lambda e: list(e.path))

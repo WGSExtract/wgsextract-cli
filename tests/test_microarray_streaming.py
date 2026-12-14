@@ -9,12 +9,13 @@ from pathlib import Path
 import psutil
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.fake_tool_launchers import (
     expose_tool_fakes,
     python_tool,
     require_bare_name_fakes,
 )
-from tests.htslib_helpers import needs_htslib, run_wgsextract
+from tests.htslib_helpers import needs_htslib
 from tests.microarray_helpers import kit_text
 from tests.test_microarray_simulation import _deep_bam, _records
 from tests.test_microarray_simulation import (

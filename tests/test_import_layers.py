@@ -145,3 +145,63 @@ def test_1786_core_does_not_import_execution_layers() -> None:
 def test_2650_api_does_not_import_cli() -> None:
     violations = _forbidden(API.rglob("*.py"), {"wgsextract_cli.cli"})
     assert not violations, "\n".join(violations)
+
+
+def test_2606_certification_catalog_does_not_import_registry_or_cli() -> None:
+    violations = _forbidden(
+        [PACKAGE / "commands" / "_certification.py"],
+        {"wgsextract_cli.commands.registry", "wgsextract_cli.cli"},
+    )
+    assert not violations, "\n".join(violations)
+
+
+def test_2606_platform_support_and_online_only_do_not_couple_into_hubs() -> None:
+    violations = _forbidden([API / "_platform_support.py"], {COMMANDS})
+    violations += _forbidden(
+        [
+            API / "_online_only.py",
+            PACKAGE / "server" / "online_only_inputs.py",
+            PACKAGE / "server" / "online_only_approval.py",
+            PACKAGE / "server" / "catalog_sizes.py",
+        ],
+        {"wgsextract_cli.server.operations", "wgsextract_cli.server.job_paths"},
+    )
+    assert not violations, "\n".join(violations)
+
+
+def test_2606_commands_do_not_reexport_cli_registration() -> None:
+    command_files = [
+        path
+        for path in (PACKAGE / "commands").rglob("*.py")
+        if path != PACKAGE / "commands" / "registry.py"
+    ]
+    violations = _forbidden(command_files, {"wgsextract_cli.cli.registration"})
+    assert not violations, "\n".join(violations)
+
+
+def test_2606_htslib_helpers_stays_decoupled_from_cli_and_dispatch() -> None:
+    htslib_helpers = Path(__file__).resolve().parent / "htslib_helpers.py"
+    tree = ast.parse(
+        htslib_helpers.read_text(encoding="utf-8"), filename=str(htslib_helpers)
+    )
+    forbidden = (
+        "wgsextract_cli.cli",
+        "wgsextract_cli.main",
+        "wgsextract_cli.commands",
+        "wgsextract_cli.api",
+        "wgsextract_cli.server",
+    )
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name in forbidden or alias.name.startswith(
+                    tuple(f"{p}." for p in forbidden)
+                ):
+                    found.append(f"htslib_helpers.py:{node.lineno}: {alias.name}")
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            if node.module in forbidden or node.module.startswith(
+                tuple(f"{p}." for p in forbidden)
+            ):
+                found.append(f"htslib_helpers.py:{node.lineno}: {node.module}")
+    assert not found, "\n".join(found)

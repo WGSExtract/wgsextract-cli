@@ -9,9 +9,10 @@ from pathlib import Path
 
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.disk_volumes import GIB, Volumes
 from tests.fake_tool_launchers import python_tool
-from tests.htslib_helpers import needs_tools, run_wgsextract, sam_to_bam, write_fasta
+from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from wgsextract_cli.commands import align
 from wgsextract_cli.commands.align import AlignJob
 from wgsextract_cli.commands.info.metrics import determine_sequencer

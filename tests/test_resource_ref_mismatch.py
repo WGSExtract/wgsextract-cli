@@ -14,8 +14,9 @@ from typing import Any
 
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.home_isolation import state_directory_setting
-from tests.htslib_helpers import needs_tools, reference_for_vcf, run_wgsextract
+from tests.htslib_helpers import needs_tools, reference_for_vcf
 from tests.test_vcf_annotations import (
     REVEL_HEADER,
     SAMPLE_ROWS,

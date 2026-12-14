@@ -39,7 +39,13 @@ from wgsextract_cli.core.results import CommandResult
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.policy import destructive_policy
 
-from .transport import Error, Kind, OperationDescription, OperationSummary
+from .request_errors import (
+    RequestError as RequestError,
+)
+from .request_errors import (
+    reject_parent_components as reject_parent_components,
+)
+from .transport import Kind, OperationDescription, OperationSummary
 
 _DESTRUCTIVE_POLICY = destructive_policy()
 
@@ -117,19 +123,6 @@ def resolved_fastq_outputs(
 # What follows the contig of an interval (chr1:1-100, X:1,000-): a drive
 # letter followed by it on Windows is still a region, not a file path.
 _INTERVAL_END = re.compile(r"(?:\d[\d,]*(-[\d,]*)?|-\d[\d,]*)")
-
-
-class RequestError(Exception):
-    """A request the server refuses: ``status`` is its HTTP status and
-    ``code`` a stable machine-readable reason."""
-
-    def __init__(self, status: int, code: str, message: str) -> None:
-        super().__init__(message)
-        self.status = status
-        self.code = code
-
-    def to_dict(self) -> Error:
-        return {"error": {"code": self.code, "message": str(self)}}
 
 
 @dataclass(frozen=True)
@@ -507,16 +500,6 @@ def expand_paths(op: Operation, data: Mapping[str, Any]) -> dict[str, Any]:
                 _expand(item, v) if isinstance(v, str) else v for v in value
             ]
     return expanded
-
-
-def reject_parent_components(path: str | Path, *, field: str | None = None) -> None:
-    if ".." in Path(path).parts:
-        message = (
-            f"{field!r} must not contain a '..' component."
-            if field is not None
-            else "Paths must not contain a '..' parent component."
-        )
-        raise RequestError(400, "usage", message)
 
 
 def _expand(item: ParamField, value: str) -> str:

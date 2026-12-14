@@ -358,6 +358,75 @@ def test_template_id_cache_streams_under_tight_cgroup_budget(
     assert "config memory_limit=" in caplog.text
 
 
+def test_template_id_cache_low_memory_streams_base_and_delta_bodies(
+    tmp_path, monkeypatch, ram
+):
+    body_dir = tmp_path / "raw_file_templates" / "body"
+    body_dir.mkdir(parents=True)
+    roots = [str(body_dir.parent)]
+
+    base_path = body_dir / "LDNA_V1.txt.gz"
+    with gzip.open(base_path, "wt", encoding="utf-8") as fh:
+        fh.writelines(f"{m}\t{c}\t{p}\n" for m, c, p in REVISED)
+
+    # Delta against LDNA_V1: keep first row, skip second, insert one, keep rest.
+    delta_path = body_dir / "LDNA_V2.txt.delta.gz"
+    inserted = ("rs_delta_added", "1", "999999")
+    tail = len(REVISED) - 2
+    with gzip.open(delta_path, "wt", encoding="utf-8") as fh:
+        fh.write("#base\tLDNA_V1\n")
+        fh.write("=1\n-1\n")
+        fh.write(f"+{inserted[0]}\t{inserted[1]}\t{inserted[2]}\n")
+        fh.write(f"={tail}\n")
+
+    expected_base = {m for m, _, _ in REVISED}
+    expected_delta = {m for m, _, _ in (REVISED[0], inserted, *REVISED[2:])}
+
+    monkeypatch.delitem(config.settings, "memory_limit", raising=False)
+    revisions.load_catalogue.cache_clear()
+    rows = revisions.selected_template_rows(roots)
+    required = revisions.template_cache_required_bytes(rows)
+
+    bulk_decompress_calls = 0
+    real_decompress = gzip.decompress
+
+    def tracking_decompress(data: bytes) -> bytes:
+        nonlocal bulk_decompress_calls
+        bulk_decompress_calls += 1
+        return real_decompress(data)
+
+    monkeypatch.setattr(gzip, "decompress", tracking_decompress)
+
+    # Low memory: template_id_cache selects streaming; neither base nor delta
+    # may bulk-decompress the whole template body into memory.
+    ram(required - 1)
+    with revisions.template_id_cache(roots) as enabled:
+        assert enabled is False
+        assert revisions.template_ids("LDNA_V1", roots) == expected_base
+        assert revisions.template_ids("LDNA_V2", roots) == expected_delta
+    assert bulk_decompress_calls == 0
+
+    # Sufficient memory: fast bulk path is used and returns identical rows.
+    ram(required)
+    with revisions.template_id_cache(roots) as enabled:
+        assert enabled is True
+        assert revisions.template_ids("LDNA_V1", roots) == expected_base
+        assert revisions.template_ids("LDNA_V2", roots) == expected_delta
+    assert bulk_decompress_calls >= 2
+
+    # Direct stream=True / stream=False parity and overrun guard.
+    assert list(template_rows("LDNA_V2", str(delta_path), stream=True)) == list(
+        template_rows("LDNA_V2", str(delta_path), stream=False)
+    )
+    overrun_path = body_dir / "Ancestry_V1.txt.delta.gz"
+    with gzip.open(overrun_path, "wt", encoding="utf-8") as fh:
+        fh.write("#base\tLDNA_V1\n")
+        fh.write(f"={len(REVISED) + 5}\n")
+    for mode in (True, False):
+        with pytest.raises(WGSExtractError, match="overruns its base"):
+            list(template_rows("Ancestry_V1", str(overrun_path), stream=mode))
+
+
 def test_estimated_runner_up_keeps_an_exact_best_ambiguous(tmp_path):
     root = tmp_path / "raw_file_templates"
     (root / "body").mkdir(parents=True)

@@ -20,7 +20,6 @@ from wgsextract_cli.api._specs.reads import (
     ReadsBasecallParams,
     models_directory,
 )
-from wgsextract_cli.cli.registration.reads import register as register
 from wgsextract_cli.commands._extract_helpers import cleanup_files
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.atomic_output import atomic_outputs_enabled, safe_output
@@ -344,4 +343,4 @@ def run_basecall(params: ReadsBasecallParams) -> None:
     human_output(f"Unaligned BAM: {out_bam} ({reads:,} reads)")
 
 
-__all__ = ["models_directory", "register", "run_basecall"]
+__all__ = ["models_directory", "run_basecall"]

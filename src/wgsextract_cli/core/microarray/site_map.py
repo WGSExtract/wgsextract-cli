@@ -246,70 +246,156 @@ class _Reader:
 
 
 def _decode(data: bytes, metadata: _Metadata) -> SiteMap:
+    total_rows = sum(contig.rows for contig in metadata.source)
     source_codes = array("B")
-    source_positions = array("I")
-    target_codes = array("B")
-    target_positions = array("I")
-    flags = array("B")
-    native_order = array("I")
-    spans = {}
+    source_positions = array("I", (0,)) * total_rows
+    target_codes = array("B", (0,)) * total_rows
+    target_positions = array("I", (0,)) * total_rows
+    flags = array("B", (0,)) * total_rows
+    spans: dict[str, tuple[int, int]] = {}
+    n_statuses = len(_STATUSES)
+    n_ref_statuses = len(_REF_STATUSES)
+    n_target = len(metadata.target)
+    target_lengths = (0, *(contig.length for contig in metadata.target))
     with gzip.GzipFile(fileobj=io.BytesIO(data), mode="rb") as stream:
         reader = _Reader(stream, metadata)
         if reader.exact(len(_MAGIC)) != _MAGIC:
             raise ValueError("Wrong site-map magic/version")
         if reader.varint() != len(metadata.source):
             raise ValueError("Chromosome block count mismatch")
+        buf = reader.data
+        buf_len = len(buf)
+        pos = reader.offset
         mapped = 0
+        row = 0
         for source_code, contig in enumerate(metadata.source):
+            reader.offset = pos
             if reader.varint() != contig.rows:
                 raise ValueError("Chromosome row count mismatch")
-            begin = len(source_positions)
+            pos = reader.offset
+            begin = row
+            contig_rows = contig.rows
+            contig_length = contig.length
+            source_codes.frombytes(bytes((source_code,)) * contig_rows)
             source_pos = offset = 0
-            for _ in range(contig.rows):
-                delta = reader.varint()
+            end_row = begin + contig_rows
+            while row < end_row:
+                if pos >= buf_len:
+                    raise ValueError("Truncated site map")
+                b = buf[pos]
+                if b < 0x80:
+                    delta = b
+                    pos += 1
+                else:
+                    pos2 = pos + 1
+                    if pos2 >= buf_len:
+                        raise ValueError("Truncated site map")
+                    b2 = buf[pos2]
+                    if b2 < 0x80:
+                        if b2 == 0:
+                            raise ValueError("Overflow or nonminimal varint")
+                        delta = (b & 0x7F) | (b2 << 7)
+                        pos = pos2 + 1
+                    else:
+                        reader.offset = pos
+                        delta = reader.varint()
+                        pos = reader.offset
                 source_pos += delta
-                if not delta or source_pos > contig.length:
+                if not delta or source_pos > contig_length:
                     raise ValueError("Duplicate, unsorted or out-of-range source site")
-                flag = reader.exact(1)[0]
+                if pos >= buf_len:
+                    raise ValueError("Truncated site map")
+                flag = buf[pos]
+                pos += 1
                 status = flag & 0x0F
-                if status >= len(_STATUSES) or flag >> 5 >= len(_REF_STATUSES):
+                if status >= n_statuses or (flag >> 5) >= n_ref_statuses:
                     raise ValueError("Invalid site status or reserved flags")
-                target_code = target_pos = 0
                 if status == 0:
                     mapped += 1
-                    target_code = reader.varint()
-                    if not 1 <= target_code <= len(metadata.target):
+                    if pos >= buf_len:
+                        raise ValueError("Truncated site map")
+                    b = buf[pos]
+                    if b < 0x80:
+                        target_code = b
+                        pos += 1
+                    else:
+                        reader.offset = pos
+                        target_code = reader.varint()
+                        pos = reader.offset
+                    if not 1 <= target_code <= n_target:
                         raise ValueError("Invalid destination chromosome")
-                    encoded = reader.varint()
-                    offset += -(encoded // 2) - 1 if encoded & 1 else encoded // 2
+                    if pos >= buf_len:
+                        raise ValueError("Truncated site map")
+                    b = buf[pos]
+                    if b < 0x80:
+                        encoded = b
+                        pos += 1
+                    else:
+                        pos2 = pos + 1
+                        if pos2 >= buf_len:
+                            raise ValueError("Truncated site map")
+                        b2 = buf[pos2]
+                        if b2 < 0x80:
+                            if b2 == 0:
+                                raise ValueError("Overflow or nonminimal varint")
+                            encoded = (b & 0x7F) | (b2 << 7)
+                            pos = pos2 + 1
+                        else:
+                            reader.offset = pos
+                            encoded = reader.varint()
+                            pos = reader.offset
+                    offset += -(encoded >> 1) - 1 if encoded & 1 else encoded >> 1
                     target_pos = source_pos + offset
-                    if not 1 <= target_pos <= metadata.target[target_code - 1].length:
+                    if not 1 <= target_pos <= target_lengths[target_code]:
                         raise ValueError("Out-of-range destination site")
+                    target_codes[row] = target_code
+                    target_positions[row] = target_pos
                 elif flag & 0x70:
                     raise ValueError("Unmapped site has orientation or REF flags")
-                source_codes.append(source_code)
-                source_positions.append(source_pos)
-                target_codes.append(target_code)
-                target_positions.append(target_pos)
-                flags.append(flag)
-            spans[contig.name] = (begin, len(source_positions))
+                source_positions[row] = source_pos
+                flags[row] = flag
+                row += 1
+            spans[contig.name] = (begin, row)
 
+        reader.offset = pos
         if reader.varint() != mapped:
             raise ValueError("Native index count mismatch")
+        pos = reader.offset
+        native_order = array("I", (0,)) * mapped
         previous_index = 0
         previous_key = -1
-        for _ in range(mapped):
-            encoded = reader.varint()
+        for i in range(mapped):
+            if pos >= buf_len:
+                raise ValueError("Truncated site map")
+            b = buf[pos]
+            if b < 0x80:
+                encoded = b
+                pos += 1
+            else:
+                pos2 = pos + 1
+                if pos2 >= buf_len:
+                    raise ValueError("Truncated site map")
+                b2 = buf[pos2]
+                if b2 < 0x80:
+                    if b2 == 0:
+                        raise ValueError("Overflow or nonminimal varint")
+                    encoded = (b & 0x7F) | (b2 << 7)
+                    pos = pos2 + 1
+                else:
+                    reader.offset = pos
+                    encoded = reader.varint()
+                    pos = reader.offset
             index = previous_index + (
-                -(encoded // 2) - 1 if encoded & 1 else encoded // 2
+                -(encoded >> 1) - 1 if encoded & 1 else encoded >> 1
             )
-            if not 0 <= index < len(source_positions) or flags[index] & 0x0F:
+            if not 0 <= index < total_rows or flags[index] & 0x0F:
                 raise ValueError("Native index references an invalid source site")
             key = (target_codes[index] << 32) | target_positions[index]
             if key <= previous_key:
                 raise ValueError("Duplicate or unsorted native destination")
-            native_order.append(index)
+            native_order[i] = index
             previous_index, previous_key = index, key
+        reader.offset = pos
         reader.finish()
 
     return SiteMap(

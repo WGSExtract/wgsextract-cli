@@ -8,13 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import (
-    T2T_CONTIGS,
-    needs_tools,
-    run_wgsextract,
-    sam_to_bam,
-    write_fasta,
-)
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import T2T_CONTIGS, needs_tools, sam_to_bam, write_fasta
 from tests.server_helpers import _serve
 from tests.test_server_contracts import validate
 from wgsextract_cli.commands import _extract_yfull

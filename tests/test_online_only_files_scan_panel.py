@@ -30,7 +30,7 @@ from wgsextract_cli.core.paths import (
 )
 from wgsextract_cli.core.pinned_folder import PinnedFolder
 from wgsextract_cli.core.utils import UsageError
-from wgsextract_cli.server import job_paths
+from wgsextract_cli.server import online_only_inputs
 from wgsextract_cli.server.operations import (
     PathGuard,
     RequestError,
@@ -92,7 +92,7 @@ def test_2253_panel_audit_submission_and_estimate_check_online_only_before_impli
 
     panel_resolved = panel.resolve()
     monkeypatch.setattr(
-        job_paths,
+        online_only_inputs,
         "is_cloud_offline_path",
         lambda candidate: Path(candidate).resolve() == panel_resolved,
     )

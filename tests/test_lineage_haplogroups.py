@@ -12,12 +12,12 @@ from pathlib import Path
 
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.haplogrep_helpers import mini_tree as mini_tree
 from tests.htslib_helpers import (
     bgzip_index,
     needs_htslib,
     needs_tools,
-    run_wgsextract,
     sam_to_bam,
     write_fasta,
 )

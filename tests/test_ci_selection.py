@@ -452,6 +452,204 @@ def test_2606_api_facade_selects_consumers_of_eager_star_imports(
     assert select_tests([f"{app}/blue.py"], repository=root) == ["tests/test_red.py"]
 
 
+def test_2606_lazy_exports_narrow_imports_and_fail_open_on_escape(
+    tmp_path: Path,
+) -> None:
+    app = "src/wgsextract_cli/api"
+    lazy_init = (
+        "from importlib import import_module\n"
+        "from typing import TYPE_CHECKING, Any\n"
+        "if TYPE_CHECKING:\n"
+        "    from .blue import Blue\n"
+        "_LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {\n"
+        '    "Red": (".red", "Red"),\n'
+        '    "Blue": (".blue", "Blue"),\n'
+        "}\n"
+        "def __getattr__(name: str) -> Any:\n"
+        "    target = _LAZY_EXPORTS.get(name)\n"
+        "    if target is not None:\n"
+        "        module_name, attr_name = target\n"
+        "        module = import_module(module_name, __package__)\n"
+        "        return module if attr_name is None else getattr(module, attr_name)\n"
+        "    raise AttributeError(name)\n"
+    )
+    root = repository(
+        tmp_path,
+        {
+            f"{app}/__init__.py": lazy_init,
+            f"{app}/red.py": "class Red: pass\n",
+            f"{app}/blue.py": "class Blue: pass\n",
+            "tests/test_from_red.py": "from wgsextract_cli.api import Red\n",
+            "tests/test_bound_red.py": (
+                "from wgsextract_cli import api\ndef test_r(): return api.Red\n"
+            ),
+            "tests/test_escape.py": (
+                "from wgsextract_cli import api\n"
+                "def test_e(k): return getattr(api, k)\n"
+            ),
+            "tests/test_star.py": "from wgsextract_cli.api import *\n",
+            "tests/test_patch_blue.py": ('TARGET = "wgsextract_cli.api.Blue"\n'),
+            "tests/test_unrelated.py": "import json\n",
+        },
+    )
+    assert select_tests([f"{app}/blue.py"], repository=root) == [
+        "tests/test_escape.py",
+        "tests/test_patch_blue.py",
+        "tests/test_star.py",
+    ]
+    assert select_tests([f"{app}/red.py"], repository=root) == [
+        "tests/test_bound_red.py",
+        "tests/test_escape.py",
+        "tests/test_from_red.py",
+        "tests/test_star.py",
+    ]
+
+
+def test_2606_reexported_lazy_package_tracks_consumer_reads(
+    tmp_path: Path,
+) -> None:
+    app = "src/wgsextract_cli/api"
+    lazy_init = (
+        "from importlib import import_module\n"
+        "from typing import Any\n"
+        "_LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {\n"
+        '    "Red": (".red", "Red"),\n'
+        '    "Blue": (".blue", "Blue"),\n'
+        "}\n"
+        "def __getattr__(name: str) -> Any:\n"
+        "    target = _LAZY_EXPORTS.get(name)\n"
+        "    if target is not None:\n"
+        "        module_name, attr_name = target\n"
+        "        module = import_module(module_name, __package__)\n"
+        "        return module if attr_name is None else getattr(module, attr_name)\n"
+        "    raise AttributeError(name)\n"
+    )
+    root = repository(
+        tmp_path,
+        {
+            f"{app}/__init__.py": lazy_init,
+            f"{app}/red.py": "class Red: pass\n",
+            f"{app}/blue.py": "class Blue: pass\n",
+            "tests/helper.py": "from wgsextract_cli import api\n",
+            "tests/helper_chain.py": "from tests.helper import api as reapi\n",
+            "tests/helper_red.py": (
+                "from wgsextract_cli import api\ndef make_red(): return api.Red\n"
+            ),
+            "tests/test_reexported_blue.py": (
+                "from tests.helper import api\ndef test_b(): assert api.Blue\n"
+            ),
+            "tests/test_reexported_red.py": (
+                "from tests.helper import api\ndef test_r(): assert api.Red\n"
+            ),
+            "tests/test_chained_blue.py": (
+                "from tests.helper_chain import reapi\n"
+                "def test_c(): assert reapi.Blue\n"
+            ),
+            "tests/test_attr_blue.py": (
+                "from tests import helper\ndef test_a(): assert helper.api.Blue\n"
+            ),
+            "tests/test_star_helper.py": (
+                "from tests.helper import *\ndef test_s(): assert api.Blue\n"
+            ),
+            "tests/test_helper_red_only.py": (
+                "from tests.helper_red import make_red\n"
+                "def test_hr(): return make_red()\n"
+            ),
+            "tests/test_unrelated.py": "import json\n",
+        },
+    )
+    assert select_tests([f"{app}/blue.py"], repository=root) == [
+        "tests/test_attr_blue.py",
+        "tests/test_chained_blue.py",
+        "tests/test_reexported_blue.py",
+        "tests/test_star_helper.py",
+    ]
+    assert select_tests([f"{app}/red.py"], repository=root) == [
+        "tests/test_attr_blue.py",
+        "tests/test_helper_red_only.py",
+        "tests/test_reexported_red.py",
+        "tests/test_star_helper.py",
+    ]
+
+
+def test_2606_mutated_lazy_exports_fails_open(tmp_path: Path) -> None:
+    app = "src/wgsextract_cli/api"
+    root = repository(
+        tmp_path,
+        {
+            f"{app}/__init__.py": (
+                "from importlib import import_module\n"
+                '_LAZY_EXPORTS = {"Red": (".red", "Red")}\n'
+                '_LAZY_EXPORTS["Blue"] = (".blue", "Blue")\n'
+                "def __getattr__(name):\n"
+                "    target = _LAZY_EXPORTS.get(name)\n"
+                "    mod_name, attr = target\n"
+                "    return getattr(import_module(mod_name, __package__), attr)\n"
+            ),
+            f"{app}/red.py": "class Red: pass\n",
+            f"{app}/blue.py": "class Blue: pass\n",
+            "tests/test_from_red.py": "from wgsextract_cli.api import Red\n",
+            "tests/test_unrelated.py": "import json\n",
+        },
+    )
+    assert "wgsextract_cli.api" in import_graph(root).unsafe
+    assert select_tests([f"{app}/blue.py"], repository=root) == [
+        "tests/test_from_red.py"
+    ]
+
+
+def test_2606_shadowed_type_checking_keeps_body_edges(tmp_path: Path) -> None:
+    app = "src/wgsextract_cli"
+    root = repository(
+        tmp_path,
+        {
+            f"{app}/a.py": (
+                "from typing import TYPE_CHECKING\n"
+                "TYPE_CHECKING = True\n"
+                "if TYPE_CHECKING:\n"
+                "    from . import b\n"
+            ),
+            f"{app}/b.py": "VALUE = 1\n",
+            "tests/test_a.py": "from wgsextract_cli import a\n",
+            "tests/test_other.py": "import json\n",
+        },
+    )
+    assert select_tests([f"{app}/b.py"], repository=root) == ["tests/test_a.py"]
+
+
+@pytest.mark.parametrize(
+    "signature",
+    [
+        "def load(TYPE_CHECKING):",
+        "def load(TYPE_CHECKING, /):",
+        "def load(*TYPE_CHECKING):",
+        "def load(*, TYPE_CHECKING):",
+        "def load(**TYPE_CHECKING):",
+        "async def load(TYPE_CHECKING):",
+    ],
+)
+def test_2606_parameter_shadowed_type_checking_keeps_body_edges(
+    tmp_path: Path, signature: str
+) -> None:
+    app = "src/wgsextract_cli"
+    root = repository(
+        tmp_path,
+        {
+            f"{app}/a.py": (
+                "from typing import TYPE_CHECKING\n"
+                f"{signature}\n"
+                "    if TYPE_CHECKING:\n"
+                "        from . import blue\n"
+                "        return blue\n"
+            ),
+            f"{app}/blue.py": "VALUE = 1\n",
+            "tests/test_a.py": "from wgsextract_cli import a\n",
+            "tests/test_other.py": "import json\n",
+        },
+    )
+    assert select_tests([f"{app}/blue.py"], repository=root) == ["tests/test_a.py"]
+
+
 def test_2606_selector_keeps_subprocess_dependencies_for_mutated_argv(
     tmp_path: Path,
 ) -> None:
@@ -1275,4 +1473,103 @@ def test_2417_declared_test_lists_filter_to_head_modules(tmp_path: Path) -> None
     ]
     assert select_tests(["scripts/maintainer_files.py"], repository=root) == [
         "tests/test_ystr.py"
+    ]
+
+
+def test_2606_aliased_lazy_exports_table_fails_open(tmp_path: Path) -> None:
+    """Aliasing _LAZY_EXPORTS (`exports = _LAZY_EXPORTS`) can mutate targets at runtime
+    and must fail open so downstream changes are never missed by test selection."""
+    root = repository(
+        tmp_path,
+        {
+            "src/wgsextract_cli/pkg/__init__.py": (
+                "from importlib import import_module\n"
+                "_LAZY_EXPORTS = {'Red': ('.red', 'Red'), 'Blue': ('.blue', 'Blue')}\n"
+                "exports = _LAZY_EXPORTS\n"
+                "exports['Red'] = ('.blue', 'Blue')\n"
+                "def __getattr__(name: str):\n"
+                "    target = _LAZY_EXPORTS.get(name)\n"
+                "    if target is None:\n"
+                "        raise AttributeError(name)\n"
+                "    module_name, attr = target\n"
+                "    mod = import_module(module_name, __package__)\n"
+                "    return mod if attr is None else getattr(mod, attr)\n"
+            ),
+            "src/wgsextract_cli/pkg/red.py": "Red = 1\n",
+            "src/wgsextract_cli/pkg/blue.py": "Blue = 2\n",
+            "tests/test_red.py": (
+                "from wgsextract_cli.pkg import Red\ndef test_red(): assert Red == 2\n"
+            ),
+        },
+    )
+    assert select_tests(["src/wgsextract_cli/pkg/blue.py"], repository=root) == [
+        "tests/test_red.py"
+    ]
+
+
+def test_2606_rebound_getattr_param_fails_open(tmp_path: Path) -> None:
+    """Rebinding the __getattr__ lookup parameter (`name = 'Blue'`) redirects
+    imports to another target and must fail open."""
+    root = repository(
+        tmp_path,
+        {
+            "src/wgsextract_cli/pkg/__init__.py": (
+                "from importlib import import_module\n"
+                "_LAZY_EXPORTS = {'Red': ('.red', 'Red'), 'Blue': ('.blue', 'Blue')}\n"
+                "def __getattr__(name: str):\n"
+                "    name = 'Blue'\n"
+                "    target = _LAZY_EXPORTS.get(name)\n"
+                "    if target is None:\n"
+                "        raise AttributeError(name)\n"
+                "    module_name, attr = target\n"
+                "    mod = import_module(module_name, __package__)\n"
+                "    return mod if attr is None else getattr(mod, attr)\n"
+            ),
+            "src/wgsextract_cli/pkg/red.py": "Red = 1\n",
+            "src/wgsextract_cli/pkg/blue.py": "Blue = 2\n",
+            "tests/test_red.py": (
+                "from wgsextract_cli.pkg import Red\ndef test_red(): assert Red == 2\n"
+            ),
+        },
+    )
+    assert select_tests(["src/wgsextract_cli/pkg/blue.py"], repository=root) == [
+        "tests/test_red.py"
+    ]
+
+
+def test_2606_wildcard_import_can_overwrite_type_checking_only_when_reachable(
+    tmp_path: Path,
+) -> None:
+    """A reachable wildcard import can shadow TYPE_CHECKING so guarded imports
+    must be retained, whereas a wildcard import inside TYPE_CHECKING stays pruned."""
+    root = repository(
+        tmp_path,
+        {
+            "src/wgsextract_cli/pkg/__init__.py": "",
+            "src/wgsextract_cli/pkg/helper.py": "TYPE_CHECKING = True\n",
+            "src/wgsextract_cli/pkg/blue.py": "VALUE = 1\n",
+            "src/wgsextract_cli/pkg/runtime_star.py": (
+                "from typing import TYPE_CHECKING\n"
+                "from .helper import *\n"
+                "if TYPE_CHECKING:\n"
+                "    from .blue import VALUE\n"
+            ),
+            "src/wgsextract_cli/pkg/type_only_star.py": (
+                "from typing import TYPE_CHECKING\n"
+                "if TYPE_CHECKING:\n"
+                "    from .helper import *\n"
+                "    from .blue import VALUE\n"
+            ),
+            "tests/test_runtime_star.py": (
+                "from wgsextract_cli.pkg import runtime_star\n"
+                "def test_ok(): assert runtime_star\n"
+            ),
+            "tests/test_type_only_star.py": (
+                "from wgsextract_cli.pkg import type_only_star\n"
+                "def test_ok(): assert type_only_star\n"
+            ),
+        },
+    )
+    assert select_tests(["src/wgsextract_cli/pkg/blue.py"], repository=root) == [
+        "tests/test_runtime_star.py"
     ]

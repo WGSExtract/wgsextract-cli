@@ -38,7 +38,7 @@ def check_tool(tool_name: str) -> bool:
 
 def vep_cache_dir(ref: str | Path | None) -> Path:
     """Where the CLI looks for the VEP cache when --vep-cache isn't given."""
-    from wgsextract_cli.api.vep import VepVerifyParams
+    from wgsextract_cli.api._specs.vep import VepVerifyParams
 
     return VepVerifyParams(ref=ref and Path(ref)).cache_root()
 

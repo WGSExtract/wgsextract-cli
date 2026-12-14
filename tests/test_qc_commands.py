@@ -11,7 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import bgzip_index, needs_tools, run_wgsextract
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import bgzip_index, needs_tools
 from tests.tool_version_cache import (
     reuse_tool_versions as reuse_tool_versions,
 )

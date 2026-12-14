@@ -23,7 +23,7 @@ from wgsextract_cli.core import execution_context
 from wgsextract_cli.core.ref_library.bounded import unconfirmed_message
 from wgsextract_cli.policy import online_only_policy
 
-from .operations import RequestError, reject_parent_components
+from .request_errors import RequestError, reject_parent_components
 from .transport import Error
 
 _ONLINE_ONLY_POLICY = online_only_policy()

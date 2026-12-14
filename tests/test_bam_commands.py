@@ -16,8 +16,9 @@ from pathlib import Path
 
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.fake_sambamba import fake_sambamba
-from tests.htslib_helpers import needs_htslib, run_wgsextract, sam_to_bam, write_fasta
+from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
 from wgsextract_cli import api
 from wgsextract_cli.commands import bam as bam_module
 from wgsextract_cli.core import results

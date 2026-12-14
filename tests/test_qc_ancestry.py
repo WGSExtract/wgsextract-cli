@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 from collections.abc import Iterator
+from contextvars import Context
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
@@ -25,7 +26,6 @@ from tests.htslib_helpers import needs_htslib
 from tests.server_helpers import _serve
 from wgsextract_cli import api
 from wgsextract_cli.commands.ancestry.admixture import _confidence
-from wgsextract_cli.commands.microarray_compare import _template_roots
 from wgsextract_cli.core import (
     ancestry,
     ancestry_reference,
@@ -56,10 +56,15 @@ def pinned(sample, monkeypatch):
 
 
 @pytest.fixture(scope="module", autouse=True)
-def _reuse_template_ids() -> Iterator[None]:
-    """Parse packaged microarray templates at most once across RAW tests."""
-    with revisions.template_id_cache(_template_roots(None)):
+def _reuse_template_ids(packaged_templates: Context) -> Iterator[None]:
+    """Reuse packaged microarray template IDs from the cross-worker disk cache."""
+    cache_map = packaged_templates.get(revisions._TEMPLATE_ID_CACHE)
+    assert cache_map is not None
+    token = revisions._TEMPLATE_ID_CACHE.set(cache_map)
+    try:
         yield
+    finally:
+        revisions._TEMPLATE_ID_CACHE.reset(token)
 
 
 @pytest.fixture(scope="module")
@@ -506,19 +511,26 @@ def test_1903_raw_ancestry_matches_chip_coordinates_not_just_marker_ids(
     # on the reverse strand (strand.tsv).
     template = _PACKAGED_TEMPLATES / "body" / "FTDNA_V2.csv.gz"
     raw = tmp_path / "v2.csv"
-    with (
-        gzip.open(template, "rt", encoding="utf-8") as body,
-        raw.open("w", encoding="utf-8") as out,
-    ):
-        if not shifted:
-            # A stale header must not override an exact coordinate fingerprint.
-            out.write("# genome build 38\n")
-        out.write("RSID,CHROMOSOME,POSITION,RESULT\n")
-        for line in body:
-            rsid, chrom, pos = line.rstrip().split("\t")
-            call = "TT" if shifted else "AA"
-            gt = call if rsid == "rs2754471" else "--"
-            out.write(f'"{rsid}","{chrom}","{int(pos) + shifted}","{gt}"\n')
+    lines = gzip.decompress(template.read_bytes()).decode("utf-8").splitlines()
+    header_prefix = (
+        "" if shifted else "# genome build 38\n"
+    ) + "RSID,CHROMOSOME,POSITION,RESULT\n"
+    if not shifted:
+        body_text = (
+            '"'
+            + '","--"\n"'.join(line.replace("\t", '","') for line in lines)
+            + '","--"\n'
+        ).replace(
+            '"rs2754471","1","242453226","--"', '"rs2754471","1","242453226","AA"'
+        )
+    else:
+        rows_out = []
+        for line in lines:
+            rsid, chrom, pos = line.split("\t")
+            gt = "TT" if rsid == "rs2754471" else "--"
+            rows_out.append(f'"{rsid}","{chrom}","{int(pos) + 1}","{gt}"\n')
+        body_text = "".join(rows_out)
+    raw.write_text(header_prefix + body_text, encoding="utf-8")
 
     library = tmp_path / "reference"
     panel = ancestry_reference.path(str(library))
