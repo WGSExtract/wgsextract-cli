@@ -1075,9 +1075,11 @@ def test_2294_late_reclaimer_past_precheck_never_evicts_new_live_owner(
     real_open = os.open
     real_unlink = Path.unlink
 
-    def sync_precheck(path: os.PathLike[str] | str) -> os.stat_result:
-        info = real_lstat(path)
-        if Path(path) == lock_path:
+    def sync_precheck(
+        path: os.PathLike[str] | str, *, dir_fd: int | None = None
+    ) -> os.stat_result:
+        info = real_lstat(path, dir_fd=dir_fd)
+        if dir_fd is None and Path(path) == lock_path:
             tid = threading.get_ident()
             wait_now = False
             with precheck_lock:
