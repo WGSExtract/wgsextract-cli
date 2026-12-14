@@ -31,23 +31,39 @@ from tests.htslib_helpers import (
     write_fasta,
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vcf_pipeline_helpers import cached_lazy_parser, fast_bgzip_bytes
+from tests.vcf_pipeline_helpers import cached_lazy_parser
 from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.cli.parser import parse_args
 from wgsextract_cli.commands.vcf import callers, gatk_scatter
-from wgsextract_cli.core import paths, process_registry, resource_estimates
+from wgsextract_cli.core import paths, process_registry, resource_estimates, utils
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 from wgsextract_cli.main import main
 
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 _PARSER_LOCK = threading.Lock()
+_PYSAM_LOCK = threading.Lock()
 _REAL_BUILD_PARSER = cli_parser.build_parser
 
 
 @pytest.fixture(autouse=True)
 def _fast_caller_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    prev_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes: Sequence[Any]) -> None:
+        real = [proc for proc in processes if getattr(proc, "pid", 0) > 0]
+        if real:
+            prev_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(utils, "terminate_trees", _safe_terminate)
     install_in_process_caller_fakes(monkeypatch)
     cached_lazy_parser()
 
@@ -521,44 +537,42 @@ subprocess.run([{bcftools!r}, "view", "-Oz", "-o", out], input=vcf, text=True, c
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
     )
-    prev_spawn = process_registry.ProcessRegistry.spawn
-    prev_terminate = process_registry.terminate_trees
+    if _pysam is not None:
+        prev_spawn = process_registry.ProcessRegistry.spawn
 
-    def _safe_terminate(processes: Sequence[Any]) -> None:
-        real = [proc for proc in processes if getattr(proc, "pid", 0) > 0]
-        if real:
-            prev_terminate(real)
+        def _spawn(
+            self: process_registry.ProcessRegistry,
+            name: str,
+            cmd: Sequence[str],
+            *,
+            factory: Any = None,
+            **kwargs: Any,
+        ) -> Any:
+            if _pysam is None:
+                return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+            cmd_list = [str(part) for part in cmd]
+            if cmd_list and os.path.isabs(cmd_list[0]):
+                try:
+                    matched = Path(cmd_list[0]).resolve() == launcher_resolved
+                except OSError:
+                    matched = False
+                if matched and "-O" in cmd_list:
+                    out = cmd_list[cmd_list.index("-O") + 1]
+                    prefix = Path(out).name.split(".", 1)[0]
+                    rows = shard_rows[prefix]
+                    vcf = header + "".join(r + "\n" for r in rows)
+                    with _PYSAM_LOCK:
+                        with _pysam.BGZFile(out, "wb") as sink:
+                            sink.write(vcf.encode("utf-8"))
+                    out_stream, out_data = _deliver_stream(
+                        kwargs.get("stdout"), "", text=False, fallback_stream=None
+                    )
+                    return _CompletedProcess(
+                        cmd_list, 0, out_stream, None, stdout_data=out_data
+                    )
+            return prev_spawn(self, name, cmd, factory=factory, **kwargs)
 
-    def _spawn(
-        self: process_registry.ProcessRegistry,
-        name: str,
-        cmd: Sequence[str],
-        *,
-        factory: Any = None,
-        **kwargs: Any,
-    ) -> Any:
-        cmd_list = [str(part) for part in cmd]
-        if cmd_list and Path(cmd_list[0]).is_absolute():
-            try:
-                matched = Path(cmd_list[0]).resolve() == launcher_resolved
-            except OSError:
-                matched = False
-            if matched and "-O" in cmd_list:
-                out = cmd_list[cmd_list.index("-O") + 1]
-                prefix = Path(out).name.split(".", 1)[0]
-                rows = shard_rows[prefix]
-                vcf = header + "".join(r + "\n" for r in rows)
-                fast_bgzip_bytes(out, vcf.encode("utf-8"))
-                out_stream, out_data = _deliver_stream(
-                    kwargs.get("stdout"), "", text=False, fallback_stream=None
-                )
-                return _CompletedProcess(
-                    cmd_list, 0, out_stream, None, stdout_data=out_data
-                )
-        return prev_spawn(self, name, cmd, factory=factory, **kwargs)
-
-    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
-    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+        monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
     work = tmp_path / "work"
     gatk_tmp = tmp_path / "gatk-tmp"
     out_dir = tmp_path / "out"

@@ -6,10 +6,10 @@ from functools import cache
 import pytest
 
 from tests.fakes.in_process_cli import run_cli_in_process
-from tests.htslib_helpers import needs_tools
 from tests.http_server import serving
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.core import gene_map as gm
+from wgsextract_cli.core.dependencies import get_tool_path
 
 pytestmark = [
     pytest.mark.usefixtures("reuse_tool_versions"),
@@ -44,12 +44,13 @@ class TestRefBasicsSmoke:
 
     @pytest.fixture(autouse=True)
     def setup_ref(self, tmp_path):
+        if not get_tool_path("samtools"):
+            pytest.skip("samtools missing")
         self.outdir = str(tmp_path)
         self.local_ref = os.path.join(self.outdir, "test_ref.fa")
         with open(self.local_ref, "wb") as stream:
             stream.write(_smoke_reference_fasta())
 
-    @needs_tools("samtools")
     def test_ref_index_verify(self):
         # 1. Index
         rc, stdout, stderr = run_cli(["ref", "index", "--ref", self.local_ref])

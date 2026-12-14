@@ -28,7 +28,7 @@ from tests.vcf_pipeline_helpers import cached_lazy_parser, fast_bgzip_index_text
 from wgsextract_cli import api
 from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.commands.ancestry.admixture import vcf_genotypes
-from wgsextract_cli.core import process_registry
+from wgsextract_cli.core import process_registry, utils
 from wgsextract_cli.core.ancestry_reference import AncestryReference
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.results import fingerprint
@@ -65,15 +65,15 @@ def _pre_resolved_tool(tool_name: str) -> Path | None:
         return None
 
 
-def _matches_pre_resolved(exe: str, expected: Path | None, custom_path: bool) -> bool:
+def _matches_pre_resolved(exe: str, expected: Path | None, *, has_env: bool) -> bool:
     if expected is None:
         return False
-    is_path = (
-        os.path.isabs(exe) or os.sep in exe or (bool(os.altsep) and os.altsep in exe)
-    )
-    if custom_path and not is_path:
+    is_abs = os.path.isabs(exe)
+    if has_env and not is_abs:
         return False
-    candidate = exe if is_path else shutil.which(exe)
+    if not is_abs and (os.sep in exe or (bool(os.altsep) and os.altsep in exe)):
+        return False
+    candidate = exe if is_abs else shutil.which(exe)
     if not candidate:
         return False
     try:
@@ -87,7 +87,7 @@ def _run_pysam_htslib(
     *,
     bcftools_path: Path | None,
     tabix_path: Path | None,
-    custom_path: bool,
+    has_env: bool,
 ) -> tuple[int, str, str] | None:
     if _pysam is None or len(cmd) < 2:
         return None
@@ -95,7 +95,7 @@ def _run_pysam_htslib(
     if args == ["--version"]:
         return None
 
-    if _matches_pre_resolved(cmd[0], bcftools_path, custom_path):
+    if _matches_pre_resolved(cmd[0], bcftools_path, has_env=has_env):
         if (len(args) == 3 and args[0] == "view" and args[1] == "-h") or (
             len(args) == 4
             and args[0] == "view"
@@ -171,7 +171,7 @@ def _run_pysam_htslib(
                     _pysam.set_verbosity(prev)
         return None
 
-    if _matches_pre_resolved(cmd[0], tabix_path, custom_path):
+    if _matches_pre_resolved(cmd[0], tabix_path, has_env=has_env):
         if args in (["-f", "-p", "vcf", args[-1]], ["-p", "vcf", args[-1]]):
             target = args[-1]
             if not Path(target).is_file():
@@ -190,6 +190,16 @@ def _run_pysam_htslib(
 
 @pytest.fixture(autouse=True)
 def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
+    prev_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes: Sequence[Any]) -> None:
+        real = [proc for proc in processes if getattr(proc, "pid", 0) > 0]
+        if real:
+            prev_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(utils, "terminate_trees", _safe_terminate)
+
     bcftools_path = _pre_resolved_tool("bcftools")
     tabix_path = _pre_resolved_tool("tabix")
     install_spawn_hooks(monkeypatch, in_process_cli=True)
@@ -212,12 +222,6 @@ def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
     if _pysam is None or (bcftools_path is None and tabix_path is None):
         return
     prev_spawn = process_registry.ProcessRegistry.spawn
-    prev_terminate = process_registry.terminate_trees
-
-    def _safe_terminate(processes: Sequence[Any]) -> None:
-        real = [proc for proc in processes if getattr(proc, "pid", 0) > 0]
-        if real:
-            prev_terminate(real)
 
     def _spawn(
         self: process_registry.ProcessRegistry,
@@ -231,14 +235,18 @@ def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
         cwd = kwargs.get("cwd")
         stdin = kwargs.get("stdin")
         same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
-        if same_cwd and stdin in (None, subprocess.DEVNULL):
-            env = kwargs.get("env")
-            custom_path = env is not None and env.get("PATH") != os.environ.get("PATH")
+        has_env = kwargs.get("env") is not None
+        if (
+            same_cwd
+            and stdin in (None, subprocess.DEVNULL)
+            and cmd_list
+            and not (has_env and not os.path.isabs(cmd_list[0]))
+        ):
             result = _run_pysam_htslib(
                 cmd_list,
                 bcftools_path=bcftools_path,
                 tabix_path=tabix_path,
-                custom_path=custom_path,
+                has_env=has_env,
             )
             if result is not None:
                 code, stdout_text, stderr_text = result
@@ -265,7 +273,6 @@ def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
                 )
         return prev_spawn(self, name, cmd, factory=factory, **kwargs)
 
-    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
     monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
 
 

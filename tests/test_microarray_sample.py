@@ -27,7 +27,7 @@ from tests.vcf_pipeline_helpers import (
     fast_run_wgsextract,
 )
 from tests.vep_pgs_helpers import shared_basetemp_cache
-from wgsextract_cli.core import process_registry
+from wgsextract_cli.core import process_registry, utils
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.results import CommandResult, collecting
@@ -53,15 +53,15 @@ def _pre_resolved_tool(tool_name: str) -> Path | None:
         return None
 
 
-def _matches_pre_resolved(exe: str, expected: Path | None, custom_path: bool) -> bool:
+def _matches_pre_resolved(exe: str, expected: Path | None, *, has_env: bool) -> bool:
     if expected is None:
         return False
-    is_path = (
-        os.path.isabs(exe) or os.sep in exe or (bool(os.altsep) and os.altsep in exe)
-    )
-    if custom_path and not is_path:
+    is_abs = os.path.isabs(exe)
+    if has_env and not is_abs:
         return False
-    candidate = exe if is_path else shutil.which(exe)
+    if not is_abs and (os.sep in exe or (bool(os.altsep) and os.altsep in exe)):
+        return False
+    candidate = exe if is_abs else shutil.which(exe)
     if not candidate:
         return False
     try:
@@ -76,7 +76,7 @@ def _run_pysam_htslib(
     bcftools_path: Path | None,
     tabix_path: Path | None,
     bgzip_path: Path | None,
-    custom_path: bool,
+    has_env: bool,
 ) -> tuple[int, str, str] | None:
     if _pysam is None or len(cmd) < 2:
         return None
@@ -84,7 +84,7 @@ def _run_pysam_htslib(
     if args == ["--version"]:
         return None
 
-    if _matches_pre_resolved(cmd[0], bcftools_path, custom_path):
+    if _matches_pre_resolved(cmd[0], bcftools_path, has_env=has_env):
         if (len(args) == 3 and args[0] == "view" and args[1] == "-h") or (
             len(args) == 4
             and args[0] == "view"
@@ -160,7 +160,7 @@ def _run_pysam_htslib(
                     _pysam.set_verbosity(prev)
         return None
 
-    if _matches_pre_resolved(cmd[0], tabix_path, custom_path):
+    if _matches_pre_resolved(cmd[0], tabix_path, has_env=has_env):
         if len(args) == 2 and args[0] == "-l":
             target = args[1]
             if not Path(target).is_file() or not Path(f"{target}.tbi").is_file():
@@ -209,7 +209,7 @@ def _run_pysam_htslib(
                     _pysam.set_verbosity(prev)
         return None
 
-    if _matches_pre_resolved(cmd[0], bgzip_path, custom_path):
+    if _matches_pre_resolved(cmd[0], bgzip_path, has_env=has_env):
         if (
             len(args) == 4 and args[0] == "-@" and args[1].isdigit() and args[2] == "-f"
         ) or (len(args) == 2 and args[0] == "-f"):
@@ -234,6 +234,16 @@ def _run_pysam_htslib(
 
 @pytest.fixture(autouse=True)
 def _fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
+    prev_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes: Sequence[Any]) -> None:
+        real = [proc for proc in processes if getattr(proc, "pid", 0) > 0]
+        if real:
+            prev_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(utils, "terminate_trees", _safe_terminate)
+
     if _pysam is None:
         return
     bcftools_path = _pre_resolved_tool("bcftools")
@@ -242,12 +252,6 @@ def _fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
     if bcftools_path is None and tabix_path is None and bgzip_path is None:
         return
     prev_spawn = process_registry.ProcessRegistry.spawn
-    prev_terminate = process_registry.terminate_trees
-
-    def _safe_terminate(processes: Sequence[Any]) -> None:
-        real = [proc for proc in processes if getattr(proc, "pid", 0) > 0]
-        if real:
-            prev_terminate(real)
 
     def _spawn(
         self: process_registry.ProcessRegistry,
@@ -261,15 +265,19 @@ def _fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
         cwd = kwargs.get("cwd")
         stdin = kwargs.get("stdin")
         same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
-        if same_cwd and stdin in (None, subprocess.DEVNULL):
-            env = kwargs.get("env")
-            custom_path = env is not None and env.get("PATH") != os.environ.get("PATH")
+        has_env = kwargs.get("env") is not None
+        if (
+            same_cwd
+            and stdin in (None, subprocess.DEVNULL)
+            and cmd_list
+            and not (has_env and not os.path.isabs(cmd_list[0]))
+        ):
             result = _run_pysam_htslib(
                 cmd_list,
                 bcftools_path=bcftools_path,
                 tabix_path=tabix_path,
                 bgzip_path=bgzip_path,
-                custom_path=custom_path,
+                has_env=has_env,
             )
             if result is not None:
                 code, stdout_text, stderr_text = result
@@ -296,22 +304,21 @@ def _fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
                 )
         return prev_spawn(self, name, cmd, factory=factory, **kwargs)
 
-    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
     monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
 
 
 @pytest.fixture(scope="module")
-def _shared_reference_fasta(tmp_path_factory: pytest.TempPathFactory) -> str:
+def _shared_reference_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     cache_dir = shared_basetemp_cache(tmp_path_factory, "microarray-sample-ref")
     root = cache_dir / "hg19-v1"
     complete = root / "complete"
     fasta = root / "reference" / "genomes" / "hg19.fa"
     if complete.is_file() and fasta.is_file():
-        return str(fasta)
+        return root / "reference"
     cache_dir.mkdir(parents=True, exist_ok=True)
     with build_lock(str(root) + ".lock"):
         if complete.is_file() and fasta.is_file():
-            return str(fasta)
+            return root / "reference"
         staging = cache_dir / f"hg19-v1.{os.getpid()}.staging"
         if staging.exists():
             shutil.rmtree(staging)
@@ -325,7 +332,14 @@ def _shared_reference_fasta(tmp_path_factory: pytest.TempPathFactory) -> str:
         except BaseException:
             shutil.rmtree(staging, ignore_errors=True)
             raise
-    return str(fasta)
+    return root / "reference"
+
+
+@pytest.fixture
+def _reference_fasta(tmp_path: Path, _shared_reference_template: Path) -> str:
+    dest = tmp_path / "reference"
+    shutil.copytree(_shared_reference_template, dest)
+    return str(dest / "genomes" / "hg19.fa")
 
 
 def _run_microarray(vcf: str, fasta: str, outdir: Path, *extra: str) -> None:
@@ -354,9 +368,9 @@ def _run_microarray(vcf: str, fasta: str, outdir: Path, *extra: str) -> None:
     ],
 )
 def test_issue_1341_selects_sample_with_undeclared_contigs(
-    tmp_path, caplog, _shared_reference_fasta, layout
+    tmp_path, caplog, _reference_fasta, layout
 ):
-    fasta = _shared_reference_fasta
+    fasta = _reference_fasta
     records = [
         "1 1000 . A C 50 PASS . GT:DP:GQ 0/0:30:60 0/1:30:60",
         "1 2000 . A C 50 PASS . GT:DP:GQ 0/1:30:60 1/1:30:60",
@@ -430,10 +444,8 @@ def test_issue_1341_selects_sample_with_undeclared_contigs(
         assert kits[1]["rsRef"][-1] == "AA"
 
 
-def test_issue_1341_stale_no_call_sample_kit_is_regenerated(
-    tmp_path, _shared_reference_fasta
-):
-    fasta = _shared_reference_fasta
+def test_issue_1341_stale_no_call_sample_kit_is_regenerated(tmp_path, _reference_fasta):
+    fasta = _reference_fasta
     vcf = tmp_path / "cohort.vcf"
     vcf.write_text(
         "##fileformat=VCFv4.2\n"
