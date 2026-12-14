@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import signal
 import subprocess
@@ -15,6 +14,11 @@ from pathlib import Path, PurePosixPath
 from typing import Any, TypedDict
 
 from scripts.ci_bugfix_verdict import CaseKey, ReplayRunResult
+from scripts.safe_kill import (
+    require_valid_posix_pgid,
+    safe_kill_pid,
+    safe_killpg,
+)
 
 GUI_ROOT = PurePosixPath("gui/next")
 GUI_TEST_ROOT = GUI_ROOT / "tests"
@@ -264,7 +268,7 @@ def _posix_group_alive(pgid: int) -> bool:
     if sys.platform == "win32":
         return False
     try:
-        os.killpg(pgid, 0)
+        safe_killpg(pgid, 0)
     except ProcessLookupError:
         return False
     except PermissionError:
@@ -276,7 +280,7 @@ def _posix_pid_alive(pid: int) -> bool:
     if sys.platform == "win32":
         return False
     try:
-        os.kill(pid, 0)
+        safe_kill_pid(pid, 0)
     except ProcessLookupError:
         return False
     except PermissionError:
@@ -309,15 +313,17 @@ def _terminate_process_group(
             process.wait(timeout=wait_seconds)
         return
 
-    pgids, stragglers = _posix_tree_targets(process.pid)
+    pgids, stragglers = _posix_tree_targets(
+        require_valid_posix_pgid(process.pid, label="POSIX process id")
+    )
 
     def _signal_all(sig: int) -> None:
         for pgid in pgids:
             with suppress(ProcessLookupError, PermissionError):
-                os.killpg(pgid, sig)
+                safe_killpg(pgid, sig)
         for pid in stragglers:
             with suppress(ProcessLookupError, PermissionError):
-                os.kill(pid, sig)
+                safe_kill_pid(pid, sig)
 
     def _any_alive() -> bool:
         return (

@@ -7,11 +7,18 @@ import os from "node:os";
 import path from "node:path";
 import test, { before } from "node:test";
 import { fileURLToPath } from "node:url";
+import { safeKillProcessGroup as safeKillViewerGroup } from "../../app/scripts/viewer-process-groups.mjs";
 import { createHostAllowlist } from "../scripts/allowed-hosts.mjs";
 import { createScopedBrowserHandle, instrumentPage } from "./browser.mjs";
 import { preparePreviewBundle, previewBundlePath, pruneStaleBundleDirs } from "./preview-bundle.mjs";
 import { describePreviewForUrl, startPreview } from "./preview.mjs";
-import { preparePreviewCache, rootCacheTag, writeOwnerJsonAtomic } from "./vite-cache.mjs";
+import {
+  preparePreviewCache,
+  rootCacheTag,
+  safeKillProcessGroup,
+  stopChildProcess,
+  writeOwnerJsonAtomic,
+} from "./vite-cache.mjs";
 
 const nextRoot = fileURLToPath(new URL("..", import.meta.url));
 
@@ -973,4 +980,51 @@ test("scoped Browser handle closes racing contexts, detaches listeners, and isol
   assert.equal(ctxB.closed, true);
   assert.equal(shared.liveContexts.size, 0);
   assert.equal(t.signal.aborted, false);
+});
+
+test("safeKillProcessGroup and stopChildProcess reject invalid PIDs with RangeError without calling process.kill (#2711)", (t) => {
+  const originalKill = process.kill;
+  const calls = [];
+  process.kill = (pid, sig) => {
+    calls.push([pid, sig]);
+    return true;
+  };
+  t.after(() => {
+    process.kill = originalKill;
+  });
+
+  const invalidPids = [
+    undefined,
+    null,
+    Number.NaN,
+    0,
+    1,
+    -1,
+    -5,
+    "1",
+    "42",
+    1.5,
+    true,
+    false,
+    Number.POSITIVE_INFINITY,
+  ];
+  for (const badPid of invalidPids) {
+    assert.throws(() => safeKillProcessGroup(badPid, "SIGTERM"), RangeError);
+    assert.throws(() => safeKillViewerGroup(badPid, "SIGKILL"), RangeError);
+    assert.throws(() => stopChildProcess({ exitCode: null, signalCode: null, pid: badPid }, "SIGTERM"), RangeError);
+  }
+  assert.deepEqual(calls, [], "Invalid PIDs must never reach process.kill");
+
+  // Already-exited children skip signalling without throwing even if pid is missing.
+  stopChildProcess({ exitCode: 0, signalCode: null, pid: undefined }, "SIGKILL");
+  stopChildProcess({ exitCode: null, signalCode: "SIGTERM", pid: undefined }, "SIGKILL");
+  assert.deepEqual(calls, []);
+
+  // Valid integer PID > 1 forwards -pid to process.kill.
+  safeKillProcessGroup(424242, "SIGTERM");
+  safeKillViewerGroup(424243, "SIGKILL");
+  assert.deepEqual(calls, [
+    [-424242, "SIGTERM"],
+    [-424243, "SIGKILL"],
+  ]);
 });

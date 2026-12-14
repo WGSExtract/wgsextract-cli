@@ -5,11 +5,33 @@ package runner
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"syscall"
 	"time"
 )
+
+var unixKill = syscall.Kill
+
+// SafeKillProcessGroup sends sig to the POSIX process group headed by pgid
+// if and only if pgid > 1. Rejecting pgid <= 1 prevents kill(0, sig)
+// (our own process group) and kill(-1, sig) (every process owned by the user) (#2711).
+func SafeKillProcessGroup(pgid int, sig syscall.Signal) error {
+	if pgid <= 1 {
+		return fmt.Errorf("refusing to signal invalid process group id %d: %w", pgid, syscall.EINVAL)
+	}
+	return unixKill(-pgid, sig)
+}
+
+// SafeKillPID sends sig to pid if and only if pid > 1. Rejecting pid <= 1
+// prevents kill(0, sig), kill(-1, sig), or signalling PID 1 (#2711).
+func SafeKillPID(pid int, sig syscall.Signal) error {
+	if pid <= 1 {
+		return fmt.Errorf("refusing to signal invalid pid %d: %w", pid, syscall.EINVAL)
+	}
+	return unixKill(pid, sig)
+}
 
 type procEntry struct {
 	pid    int
@@ -43,34 +65,34 @@ func configureProcessGroup(cmd *exec.Cmd, _ bool) {
 // at least one live member. Spawned children are process-group leaders (Setpgid: true),
 // so the kernel keeps PGID == pid allocated until every member in the group exits.
 func IsProcessGroupAlive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	err := syscall.Kill(-pid, 0)
+	err := SafeKillProcessGroup(pid, 0)
 	if err == nil {
 		return true
 	}
 	return errors.Is(err, syscall.EPERM)
 }
 
-func signalProcessGroup(pid int, sig syscall.Signal) {
-	if pid <= 0 {
-		return
-	}
-	err := syscall.Kill(-pid, sig)
+func signalProcessGroup(pid int, sig syscall.Signal) error {
+	err := SafeKillProcessGroup(pid, sig)
 	if err == nil || errors.Is(err, syscall.ESRCH) {
-		return
+		return nil
+	}
+	if errors.Is(err, syscall.EINVAL) {
+		return err
 	}
 	// If part of the group cannot be signaled (for example a setuid helper), still signal the direct child.
-	_ = syscall.Kill(pid, sig)
+	if kerr := SafeKillPID(pid, sig); kerr != nil && !errors.Is(kerr, syscall.ESRCH) {
+		return kerr
+	}
+	return nil
 }
 
 // TerminateProcessTree terminates the spawned process, all of its recursive descendants
 // (including tools started in separate sessions/process groups), and its process group with
 // SIGTERM, waits up to grace for all non-zombie members to exit, and escalates to SIGKILL.
 func TerminateProcessTree(ctx context.Context, pid int, grace time.Duration) error {
-	if pid <= 0 {
-		return nil
+	if pid <= 1 {
+		return fmt.Errorf("refusing to terminate invalid pid %d: %w", pid, syscall.EINVAL)
 	}
 	if grace < 0 {
 		grace = 0
@@ -174,12 +196,12 @@ func TerminateProcessTree(ctx context.Context, pid int, grace time.Duration) err
 	signalTracked := func(sig syscall.Signal) {
 		for pg := range trackedPGIDs {
 			if pg > 1 && pg != ownPGID {
-				signalProcessGroup(pg, sig)
+				_ = signalProcessGroup(pg, sig)
 			}
 		}
 		for p := range trackedPIDs {
-			if p > 0 && p != ownPID {
-				_ = syscall.Kill(p, sig)
+			if p > 1 && p != ownPID {
+				_ = SafeKillPID(p, sig)
 			}
 		}
 	}

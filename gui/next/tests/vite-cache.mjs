@@ -189,13 +189,29 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function stopChild(child, signal = "SIGTERM") {
+/**
+ * Signal a POSIX process group only when pid is a strict integer > 1.
+ * Throws RangeError on invalid values (undefined, null, NaN, <= 1, non-integers)
+ * so broken spawns or mocks fail loudly instead of signalling 0 or -1 (#2711).
+ */
+export function safeKillProcessGroup(pid, signal = "SIGTERM") {
+  if (!Number.isInteger(pid) || pid <= 1) {
+    throw new RangeError(`Refusing to signal invalid POSIX process group id: ${String(pid)} (${typeof pid})`);
+  }
+  process.kill(-pid, signal);
+}
+
+export function stopChildProcess(child, signal = "SIGTERM") {
   if (child.exitCode !== null || child.signalCode !== null) return;
+  if (!Number.isInteger(child.pid) || child.pid <= 1) {
+    throw new RangeError(`Refusing to stop child process with invalid pid: ${String(child.pid)} (${typeof child.pid})`);
+  }
   try {
     if (process.platform === "win32")
       spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true });
-    else process.kill(-child.pid, signal);
-  } catch {
+    else safeKillProcessGroup(child.pid, signal);
+  } catch (error) {
+    if (error instanceof RangeError) throw error;
     // Already gone.
   }
 }
@@ -213,7 +229,7 @@ async function runWarmCache(root, stagingDir, signal) {
   child.stderr.on("data", (chunk) => {
     logs += chunk;
   });
-  const onAbort = () => stopChild(child);
+  const onAbort = () => stopChildProcess(child);
   signal?.addEventListener("abort", onAbort, { once: true });
   try {
     const [code, exitSignal] = await once(child, "exit");
@@ -223,7 +239,7 @@ async function runWarmCache(root, stagingDir, signal) {
     }
   } finally {
     signal?.removeEventListener("abort", onAbort);
-    stopChild(child, "SIGKILL");
+    stopChildProcess(child, "SIGKILL");
   }
 }
 

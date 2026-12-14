@@ -1,8 +1,8 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import { preparePreviewBundle } from "./preview-bundle.mjs";
-import { preparePreviewCache } from "./vite-cache.mjs";
+import { preparePreviewCache, stopChildProcess } from "./vite-cache.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const live = new Set();
@@ -13,14 +13,7 @@ let resetSeq = 0;
 
 // Stop the preview and everything it started, even if its test hangs or times out (#2011).
 function stop(child, signal = "SIGTERM") {
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  try {
-    if (process.platform === "win32")
-      spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true });
-    else process.kill(-child.pid, signal);
-  } catch {
-    // Already gone.
-  }
+  stopChildProcess(child, signal);
 }
 
 function stopLivePreviewsOnExit() {

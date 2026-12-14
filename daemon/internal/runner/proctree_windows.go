@@ -60,8 +60,8 @@ func isWindowsProcessAlive(pid int) bool {
 // TerminateProcessTree walks and forcibly terminates the Windows process tree using taskkill.exe,
 // propagating failures when taskkill fails to kill the process tree.
 func TerminateProcessTree(ctx context.Context, pid int, _ time.Duration) error {
-	if pid <= 0 {
-		return nil
+	if pid <= 1 {
+		return fmt.Errorf("refusing to terminate invalid pid %d: %w", pid, syscall.EINVAL)
 	}
 	killer := exec.CommandContext(ctx, "taskkill.exe", "/PID", strconv.Itoa(pid), "/T", "/F")
 	killer.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}

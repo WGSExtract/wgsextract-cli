@@ -5,7 +5,7 @@ import json
 from dataclasses import replace
 from pathlib import Path
 from types import MappingProxyType
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -21,6 +21,7 @@ from wgsextract_cli.core.microarray.chm13 import (
     write_chm13_ploidy,
 )
 from wgsextract_cli.core.microarray.site_map import _CHROMS, SiteProjection
+from wgsextract_cli.core.process_registry import proc_registry
 from wgsextract_cli.core.sample_ploidy import _sex_aware
 from wgsextract_cli.core.utils import WGSExtractError
 
@@ -208,6 +209,30 @@ def test_alignment_cannot_substitute_a_same_length_reference_variant(
         )
 
 
+class _FakeFaidxProcess:
+    """Minimal completed process stand-in for mocked samtools faidx streams."""
+
+    def __init__(self, payload: bytes) -> None:
+        self.pid = 0
+        self.returncode = 0
+        self.stdin = None
+        self.stdout = io.BytesIO(payload)
+        self.stderr = None
+
+    def __enter__(self) -> "_FakeFaidxProcess":
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.stdout.close()
+
+    def poll(self) -> int:
+        return self.returncode
+
+    def wait(self, timeout: float | None = None) -> int:
+        del timeout
+        return self.returncode
+
+
 def test_reference_rejects_same_length_wrong_mitochondrial_sequence(
     tmp_path: Path,
 ) -> None:
@@ -222,23 +247,19 @@ def test_reference_rejects_same_length_wrong_mitochondrial_sequence(
         encoding="utf-8",
     )
 
-    def command(args: list[str], **_kwargs: object) -> object:
+    def command(_key: str, args: list[str], **_kwargs: object) -> _FakeFaidxProcess:
         assert args[0] == "resolved-samtools"
         chrom = args[-1]
-        process = MagicMock()
-        process.__enter__.return_value = process
-        process.stdout = io.BytesIO(
+        return _FakeFaidxProcess(
             f">{chrom}\n{'A' * catalogue.contigs[chrom].length}\n".encode()
         )
-        process.wait.return_value = 0
-        return process
 
     with (
         patch(
             "wgsextract_cli.core.utils._normalize_subprocess_cmd",
             side_effect=lambda command: ["resolved-samtools", *command[1:]],
         ),
-        patch("wgsextract_cli.core.microarray.chm13.subprocess.Popen", command),
+        patch.object(proc_registry, "spawn", command),
         pytest.raises(WGSExtractError, match="chrM"),
     ):
         validate_chm13_reference(fasta, catalogue)
@@ -257,20 +278,16 @@ def _validate_with_chrY(
         encoding="utf-8",
     )
 
-    def command(args: list[str], **_kwargs: object) -> object:
+    def command(_key: str, args: list[str], **_kwargs: object) -> _FakeFaidxProcess:
         chrom = args[-1]
         bases = (
             chrY
             if chrom == "chrY"
             else (b"A" * catalogue.contigs[chrom].length if chrom != "chrM" else b"")
         )
-        process = MagicMock()
-        process.__enter__.return_value = process
-        process.stdout = io.BytesIO(f">{chrom}\n".encode() + bases + b"\n")
-        process.wait.return_value = 0
-        return process
+        return _FakeFaidxProcess(f">{chrom}\n".encode() + bases + b"\n")
 
-    with patch("wgsextract_cli.core.microarray.chm13.subprocess.Popen", command):
+    with patch.object(proc_registry, "spawn", command):
         return validate_chm13_reference(fasta, catalogue)
 
 

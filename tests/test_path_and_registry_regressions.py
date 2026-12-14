@@ -770,5 +770,169 @@ def test_2656_windows_job_struct_layouts_match_win64_abi() -> None:
     assert job._BasicAccounting.ActiveProcesses.offset == 40
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process-group signalling")
+def test_2711_process_registry_never_calls_killpg_for_mock_or_invalid_pgid() -> None:
+    """Invalid/mock PIDs must raise ValueError and never reach os.killpg for issue #2711.
+
+    Patching os.killpg, os.kill, and psutil.Process before importing
+    process_registry guarantees that even replaying this test against an
+    unfixed checkout cannot emit a real kill(-1, SIGTERM).
+    """
+    script = textwrap.dedent(
+        """
+        import json, os, signal
+        from unittest.mock import MagicMock
+        import psutil
+
+        killpg_calls = []
+        kill_calls = []
+        bad_psutil_pids = []
+
+        def fake_killpg(pgid, sig):
+            killpg_calls.append([repr(pgid), int(pgid), int(sig)])
+
+        def fake_kill(pid, sig):
+            kill_calls.append([repr(pid), int(pid), int(sig)])
+
+        real_psutil_process = psutil.Process
+
+        def guarded_psutil_process(pid=None):
+            if type(pid) is not int or pid <= 1:
+                bad_psutil_pids.append(repr(pid))
+                raise psutil.NoSuchProcess(1)
+            return real_psutil_process(pid)
+
+        os.killpg = fake_killpg
+        os.kill = fake_kill
+        psutil.Process = guarded_psutil_process
+        psutil.pids = lambda: []
+
+        from wgsextract_cli.core import process_registry
+
+        class FakeLiveProc:
+            def __init__(self, pid):
+                self.pid = pid
+                self.returncode = None
+
+            def poll(self):
+                return self.returncode
+
+            def _internal_poll(self, *_args, **_kwargs):
+                return self.returncode
+
+            def wait(self, timeout=None):
+                del timeout
+                return 0
+
+            def terminate(self):
+                self.returncode = -15
+
+            def kill(self):
+                self.returncode = -9
+
+        class FakeCompletedProc:
+            def __init__(self, pid=0, returncode=0):
+                self.pid = pid
+                self.returncode = returncode
+
+            def poll(self):
+                return self.returncode
+
+            def _internal_poll(self, *_args, **_kwargs):
+                return self.returncode
+
+            def wait(self, timeout=None):
+                del timeout
+                return self.returncode
+
+        registry = process_registry.ProcessRegistry()
+        bad_handles = [
+            MagicMock(),
+            FakeLiveProc(1),
+            FakeLiveProc(0),
+            FakeLiveProc(-1),
+            FakeLiveProc(-42),
+            FakeLiveProc(True),
+            FakeLiveProc(None),
+        ]
+
+        remember_errors = []
+        for proc in bad_handles:
+            try:
+                process_registry.remember_process_group(proc)
+            except ValueError as exc:
+                remember_errors.append(str(exc))
+
+        cleanup_errors = []
+        unexpected_errors = []
+        for proc in bad_handles:
+            registry.register_process("bad", proc)
+            try:
+                registry.cleanup()
+            except ValueError as exc:
+                cleanup_errors.append(str(exc))
+            except Exception as exc:
+                unexpected_errors.append(repr(exc))
+
+        # A completed in-process stand-in (pid=0, returncode=0) with no owned
+        # process group must be skipped cleanly without raising or signalling.
+        completed = FakeCompletedProc(pid=0, returncode=0)
+        process_registry.terminate_trees([completed])
+
+        safe_killpg_errors = []
+        valid_forwarded = False
+        if hasattr(process_registry, "safe_killpg"):
+            for bad_pgid in (MagicMock(), 1, 0, -1, -42, True, False, None, "123"):
+                try:
+                    process_registry.safe_killpg(bad_pgid, signal.SIGTERM)
+                except ValueError as exc:
+                    safe_killpg_errors.append(str(exc))
+            before = len(killpg_calls)
+            assert process_registry.safe_killpg(424242, signal.SIGTERM) is True
+            valid_forwarded = killpg_calls[before:] == [
+                ["424242", 424242, int(signal.SIGTERM)]
+            ]
+            del killpg_calls[before:]
+
+        print(
+            json.dumps(
+                {
+                    "killpg_calls": killpg_calls,
+                    "kill_calls": kill_calls,
+                    "bad_psutil_pids": bad_psutil_pids,
+                    "remember_error_count": len(remember_errors),
+                    "cleanup_error_count": len(cleanup_errors),
+                    "unexpected_errors": unexpected_errors,
+                    "safe_killpg_error_count": len(safe_killpg_errors),
+                    "expected_handles": len(bad_handles),
+                    "valid_forwarded": valid_forwarded,
+                }
+            )
+        )
+        """
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    assert data["killpg_calls"] == [], (
+        f"Unexpected os.killpg calls: {data['killpg_calls']}"
+    )
+    assert data["kill_calls"] == [], f"Unexpected os.kill calls: {data['kill_calls']}"
+    assert data["bad_psutil_pids"] == [], (
+        f"Unexpected psutil.Process calls on invalid PIDs: {data['bad_psutil_pids']}"
+    )
+    assert data["unexpected_errors"] == []
+    assert data["remember_error_count"] == data["expected_handles"]
+    assert data["cleanup_error_count"] == data["expected_handles"]
+    assert data["safe_killpg_error_count"] == 9
+    assert data["valid_forwarded"] is True
+
+
 if __name__ == "__main__":
     unittest.main()
