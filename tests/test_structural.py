@@ -8,7 +8,6 @@ import os
 import random
 import shutil
 import subprocess
-import sys
 import threading
 from collections.abc import Iterator
 from pathlib import Path
@@ -34,7 +33,6 @@ from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import (
     _CompletedProcess,
     _deliver_stream,
-    fast_bgzip_bytes,
     read_vcf_info,
     read_vcf_rows,
 )
@@ -45,7 +43,7 @@ from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.api import CallAllParams, CallSvParams
 from wgsextract_cli.commands.call import structural
-from wgsextract_cli.core import process_registry, vcf_alleles
+from wgsextract_cli.core import process_registry
 from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.artifact_checks import ArtifactIncompatible
 from wgsextract_cli.core.dependencies import get_tool_path
@@ -69,8 +67,6 @@ _LONG_READ_REF_TEMPLATE: Path | None = None
 _LONG_READ_BAM_TEMPLATES: dict[str, Path] = {}
 _ACTIVE_LONG_READ_LAUNCHERS: dict[Path, tuple[str, Path, Path]] = {}
 _PYSAM_LOCK = threading.Lock()
-_REAL_PYTHON = Path(sys.executable).resolve()
-_VCF_ALLELES_SCRIPT = Path(vcf_alleles.__file__).resolve()
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -519,7 +515,11 @@ def _run_fake_caller_in_process(
         return 3, "", ""
     vcf = header_path.read_text(encoding="utf-8") + state["records"]
     if args[:1] == ["discover"]:
-        fast_bgzip_bytes(args[-1], b"# svsig\nX\t0\tchr1\t100\n")
+        assert _pysam is not None
+        target = Path(args[-1])
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with _PYSAM_LOCK, _pysam.BGZFile(str(target), "wb") as sink:
+            sink.write(b"# svsig\nX\t0\tchr1\t100\n")
     elif args[:1] == ["call"]:
         with gzip.open(args[-2], "rb") as svsig_stream:
             assert svsig_stream.read().startswith(b"# svsig")
@@ -529,122 +529,6 @@ def _run_fake_caller_in_process(
     else:
         Path(args[args.index("--vcf") + 1]).write_text(vcf, encoding="utf-8")
     return 0, "", ""
-
-
-class _InProcessAllelesProcess:
-    """Popen-compatible handle running ``vcf_alleles._uppercase_stream`` in a thread."""
-
-    def __init__(
-        self,
-        args: list[str],
-        source_path: str | None,
-        *,
-        stdin_fd: int | None,
-        stdout_target: Any,
-    ) -> None:
-        self.args = args
-        # Positive PID so progress.process_cpu_seconds() works without
-        # ValueError; _safe_terminate_trees intercepts _InProcessAllelesProcess
-        # before any OS process-group cleanup can inspect self.pid.
-        self.pid = os.getpid()
-        self.returncode: int | None = None
-        self.stdin = None
-        self.stderr = None
-        self._cancel = threading.Event()
-        try:
-            if stdout_target == subprocess.PIPE:
-                r_fd, w_fd = os.pipe()
-                self.stdout: Any = os.fdopen(r_fd, "rb")
-                out_stream: Any = os.fdopen(w_fd, "wb")
-                close_out = True
-            else:
-                self.stdout = None
-                out_stream = stdout_target
-                close_out = False
-        except BaseException:
-            if stdin_fd is not None:
-                os.close(stdin_fd)
-            raise
-        self._thread = threading.Thread(
-            target=self._run,
-            args=(source_path, stdin_fd, out_stream, close_out),
-            daemon=True,
-        )
-        self._thread.start()
-
-    def _run(
-        self,
-        source_path: str | None,
-        stdin_fd: int | None,
-        out_stream: Any,
-        close_out: bool,
-    ) -> None:
-        try:
-            if source_path is not None:
-                opener = (
-                    gzip.open if source_path.lower().endswith((".gz", ".bgz")) else open
-                )
-                with opener(source_path, "rb") as src:
-                    vcf_alleles._uppercase_stream(src, out_stream)
-            elif stdin_fd is not None:
-                with os.fdopen(stdin_fd, "rb") as src:
-                    stdin_fd = None
-                    vcf_alleles._uppercase_stream(src, out_stream)
-            if out_stream is not None and hasattr(out_stream, "flush"):
-                out_stream.flush()
-            self.returncode = 0
-        except BrokenPipeError:
-            self.returncode = 0
-        except BaseException:
-            self.returncode = 1
-        finally:
-            if stdin_fd is not None:
-                try:
-                    os.close(stdin_fd)
-                except OSError:
-                    pass
-            if close_out and out_stream is not None:
-                try:
-                    out_stream.close()
-                except OSError:
-                    pass
-
-    def poll(self) -> int | None:
-        return self.returncode
-
-    def _internal_poll(self, *_args: object, **_kwargs: object) -> int | None:
-        return self.returncode
-
-    def wait(self, timeout: float | None = None) -> int:
-        self._thread.join(timeout=timeout)
-        if self._thread.is_alive():
-            raise subprocess.TimeoutExpired(self.args, timeout or 0)
-        assert self.returncode is not None
-        return self.returncode
-
-    def communicate(
-        self, _input: Any = None, timeout: float | None = None
-    ) -> tuple[Any, Any]:
-        data = self.stdout.read() if self.stdout is not None else None
-        self.wait(timeout=timeout)
-        return data, None
-
-    def terminate(self) -> None:
-        self._cancel.set()
-
-    def kill(self) -> None:
-        self._cancel.set()
-
-    def __enter__(self) -> "_InProcessAllelesProcess":
-        return self
-
-    def __exit__(self, *_exc: object) -> None:
-        if self.stdout is not None:
-            try:
-                self.stdout.close()
-            except OSError:
-                pass
-        self.wait(timeout=10)
 
 
 def _resolve_tool_exe(tool_name: str) -> Path | None:
@@ -738,31 +622,40 @@ def _run_pysam_structural_query(
                         _pysam.set_verbosity(prev)
         return None
 
-    if (
-        tabix_exe is not None
-        and resolved == tabix_exe
-        and len(args) == 9
-        and args[:8] == ["-c", "#", "-s", "3", "-b", "4", "-e", "4"]
-    ):
-        target = args[8]
-        if not Path(target).is_file():
-            return None
-        with _PYSAM_LOCK:
-            prev = _pysam.set_verbosity(0)
-            try:
-                _pysam.tabix_index(
-                    target,
-                    seq_col=2,
-                    start_col=3,
-                    end_col=3,
-                    meta_char="#",
-                    force=True,
-                )
-                return (0, "", "")
-            except (OSError, ValueError):
+    if tabix_exe is not None and resolved == tabix_exe:
+        force = len(args) == 10 and args[0] == "-f"
+        tabix_args = args[1:] if force else args
+        if len(tabix_args) == 9 and tabix_args[:8] == [
+            "-c",
+            "#",
+            "-s",
+            "3",
+            "-b",
+            "4",
+            "-e",
+            "4",
+        ]:
+            target = tabix_args[8]
+            if not Path(target).is_file() or (
+                not force and Path(f"{target}.tbi").exists()
+            ):
                 return None
-            finally:
-                _pysam.set_verbosity(prev)
+            with _PYSAM_LOCK:
+                prev = _pysam.set_verbosity(0)
+                try:
+                    _pysam.tabix_index(
+                        target,
+                        seq_col=2,
+                        start_col=3,
+                        end_col=3,
+                        meta_char="#",
+                        force=force,
+                    )
+                    return (0, "", "")
+                except (OSError, ValueError):
+                    return None
+                finally:
+                    _pysam.set_verbosity(prev)
     return None
 
 
@@ -780,21 +673,11 @@ def _in_process_long_read_callers(monkeypatch: pytest.MonkeyPatch) -> Iterator[N
         fast_spawn = process_registry.ProcessRegistry.spawn
     else:
         fast_spawn = orig_spawn
-    active_filters: list[_InProcessAllelesProcess] = []
 
     def _safe_terminate_trees(processes: Any) -> None:
-        filters = [p for p in processes if isinstance(p, _InProcessAllelesProcess)]
-        real = [
-            p
-            for p in processes
-            if not isinstance(p, _InProcessAllelesProcess) and getattr(p, "pid", 0) > 0
-        ]
-        for proc in filters:
-            proc.terminate()
+        real = [p for p in processes if getattr(p, "pid", 0) > 0]
         if real:
             real_terminate_trees(real)
-        for proc in filters:
-            proc._thread.join(timeout=10)
 
     def _spawn(
         self: process_registry.ProcessRegistry,
@@ -807,12 +690,12 @@ def _in_process_long_read_callers(monkeypatch: pytest.MonkeyPatch) -> Iterator[N
         if not kwargs.get("shell") and isinstance(cmd, (list, tuple)) and cmd:
             cmd_list = [str(part) for part in cmd]
             exe = cmd_list[0]
-            env = kwargs.get("env")
-            path_env = env.get("PATH") if isinstance(env, dict) else None
+            if kwargs.get("env") is not None and not os.path.isabs(exe):
+                return orig_spawn(self, name, cmd, factory=factory, **kwargs)
             resolved_str = (
                 exe
                 if os.path.sep in exe or (os.path.altsep and os.path.altsep in exe)
-                else shutil.which(exe, path=path_env)
+                else shutil.which(exe)
             )
             resolved: Path | None = None
             if resolved_str:
@@ -823,6 +706,8 @@ def _in_process_long_read_callers(monkeypatch: pytest.MonkeyPatch) -> Iterator[N
             if resolved is not None:
                 entry = _ACTIVE_LONG_READ_LAUNCHERS.get(resolved)
                 if entry is not None:
+                    if _pysam is None and cmd_list[1:2] == ["discover"]:
+                        return orig_spawn(self, name, cmd, factory=factory, **kwargs)
                     tool_name, state_path, header_path = entry
                     code, stdout_text, stderr_text = _run_fake_caller_in_process(
                         tool_name, state_path, header_path, cmd_list[1:]
@@ -848,34 +733,6 @@ def _in_process_long_read_callers(monkeypatch: pytest.MonkeyPatch) -> Iterator[N
                         stdout_data=out_data,
                         stderr_data=err_data,
                     )
-                if (
-                    resolved == _REAL_PYTHON
-                    and len(cmd_list) in (2, 3)
-                    and not kwargs.get("text")
-                    and not kwargs.get("encoding")
-                ):
-                    try:
-                        script_resolved = Path(cmd_list[1]).resolve()
-                    except OSError:
-                        script_resolved = None
-                    if script_resolved == _VCF_ALLELES_SCRIPT:
-                        source_path = cmd_list[2] if len(cmd_list) == 3 else None
-                        stdin_obj: Any = kwargs.get("stdin")
-                        stdin_fd: int | None = None
-                        if source_path is None:
-                            if stdin_obj is not None and hasattr(stdin_obj, "fileno"):
-                                stdin_fd = os.dup(stdin_obj.fileno())
-                            elif isinstance(stdin_obj, int) and stdin_obj >= 0:
-                                stdin_fd = os.dup(stdin_obj)
-                        if source_path is not None or stdin_fd is not None:
-                            proc = _InProcessAllelesProcess(
-                                cmd_list,
-                                source_path,
-                                stdin_fd=stdin_fd,
-                                stdout_target=kwargs.get("stdout"),
-                            )
-                            active_filters.append(proc)
-                            return proc
                 cwd = kwargs.get("cwd")
                 stdin = kwargs.get("stdin")
                 same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
@@ -926,11 +783,6 @@ def _in_process_long_read_callers(monkeypatch: pytest.MonkeyPatch) -> Iterator[N
         yield
     finally:
         _ACTIVE_LONG_READ_LAUNCHERS.clear()
-        for proc in active_filters:
-            if proc._thread.is_alive():
-                proc.terminate()
-            proc._thread.join(timeout=10)
-            assert not proc._thread.is_alive()
 
 
 class _LongReadCallers:

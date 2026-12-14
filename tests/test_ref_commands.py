@@ -104,12 +104,9 @@ def _resolve_tool_exe(tool_name: str) -> Path | None:
         return None
 
 
-def _resolve_cmd_exe(exe: str, env: Any) -> Path | None:
-    path_env = env.get("PATH") if isinstance(env, dict) else None
+def _resolve_cmd_exe(exe: str) -> Path | None:
     located = (
-        exe
-        if os.sep in exe or (os.altsep and os.altsep in exe)
-        else shutil.which(exe, path=path_env)
+        exe if os.sep in exe or (os.altsep and os.altsep in exe) else shutil.which(exe)
     )
     if not located:
         return None
@@ -149,8 +146,11 @@ def _fast_htslib_queries(monkeypatch: pytest.MonkeyPatch) -> None:
     ) -> Any:
         if not kwargs.get("shell") and isinstance(cmd, (list, tuple)) and len(cmd) >= 2:
             cmd_list = [str(part) for part in cmd]
+            exe = cmd_list[0]
+            if kwargs.get("env") is not None and not os.path.isabs(exe):
+                return orig_spawn(self, name, cmd, factory=factory, **kwargs)
             if cmd_list[1:] != ["--version"]:
-                resolved = _resolve_cmd_exe(cmd_list[0], kwargs.get("env"))
+                resolved = _resolve_cmd_exe(exe)
                 if resolved in htslib_exes:
                     return fast_spawn(self, name, cmd, factory=factory, **kwargs)
         return orig_spawn(self, name, cmd, factory=factory, **kwargs)
