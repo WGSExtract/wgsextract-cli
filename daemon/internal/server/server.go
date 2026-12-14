@@ -729,6 +729,9 @@ func (s *Server) Close() error {
 	if s.remoteViewer != nil {
 		s.remoteViewer.Close()
 	}
+	if closer, ok := s.cfg.PreflightEvaluator.(interface{ Close() }); ok {
+		closer.Close()
+	}
 	s.sessions.DestroyActiveStreams()
 	s.serverCancel()
 

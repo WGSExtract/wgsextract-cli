@@ -77,7 +77,6 @@ from wgsextract_cli.core.result_card import set_card_html, set_card_title
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import (
-    UsageError,
     WGSExtractError,
     popen,
     run_command,
@@ -582,12 +581,9 @@ def pca_projection(
     return pcs, float(have.mean())
 
 
-def _ploidy_ready_for_dfasta(path: str, ref: Path | None) -> str | None:
-    """None when alignment calling can resolve its ploidy policy, else the
-    reason it cannot (for example an unconfirmed build or T2T without a ploidy
-    table), so non-paint ``--build`` runs can fall back to read likelihoods."""
-    from wgsextract_cli.core.sample_ploidy import ploidy_args
-
+def _resolved_reference_fasta(path: str, ref: Path | None) -> Path | None:
+    """Resolve the alignment's reference FASTA from ``--ref`` (file or library folder)
+    or the configured reference library without downloading."""
     given = expand_path(ref) if ref else None
     library = ReferenceLibrary(
         given,
@@ -596,27 +592,32 @@ def _ploidy_ready_for_dfasta(path: str, ref: Path | None) -> str | None:
         input_path=path,
         verify_download=False,
     )
-    try:
-        ploidy_args(None, None, library)
-    except (UsageError, WGSExtractError) as err:
-        return str(err)
-    return None
+    if not library.fasta:
+        return None
+    return Path(library.fasta)
 
 
-def _too_shallow_to_call(path: str, outdir: Path, ref: Path | None) -> bool:
+def _too_shallow_to_call(
+    path: str,
+    outdir: Path,
+    ref: Path | None,
+    *,
+    resolved_fasta: Path | None = None,
+) -> bool:
     """Whether the alignment's autosomes are known to be below the depth that
     diploid calls need (qc_min_diploid_depth)."""
     # --ref may be omitted or a library folder; decoding a CRAM needs the FASTA.
     # Its download is checked by the route that reads it: reusing a dFASTA doesn't.
-    given = expand_path(ref) if ref else None
-    library = ReferenceLibrary(
-        given,
-        calculate_bam_md5(path),
-        skip_full_search=True,
-        input_path=path,
-        verify_download=False,
+    fasta = (
+        str(resolved_fasta)
+        if resolved_fasta is not None
+        else (
+            str(found_fasta)
+            if (found_fasta := _resolved_reference_fasta(path, ref)) is not None
+            else (expand_path(ref) if ref else None)
+        )
     )
-    found = genotype_qc.target_depths(path, str(outdir), library.fasta or given)
+    found = genotype_qc.target_depths(path, str(outdir), fasta)
     return bool(
         found and genotype_qc.low_depth_targets(found[0], [genotype_qc.AUTOSOMES])
     )
@@ -662,27 +663,40 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
     dfasta = path
     if kind == "alignment":
         _require_one_sample(path)
-    if kind == "alignment" and _too_shallow_to_call(path, outdir, params.ref):
+    if (
+        params.paint
+        and kind == "alignment"
+        and _too_shallow_to_call(path, outdir, params.ref)
+    ):
         logging.info(
-            "Running Ancestral Roots from the reads' genotype likelihoods: "
-            "the depth is too low for the diploid calls of a dFASTA."
+            "Painting from the reads' genotype likelihoods: the depth is too low "
+            "for the diploid calls of a dFASTA."
         )
-    elif kind == "alignment" or (params.paint and kind == "vcf" and is_gvcf(path)):
-        # BAM/CRAM (and gVCF when painting) route through the sample's dFASTA
+    elif params.paint and (kind == "alignment" or (kind == "vcf" and is_gvcf(path))):
+        # Painting reads a BAM/CRAM or gVCF through the sample's dFASTA
         # (creating <stem>_snp.indel.cnv.g.vcf.gz -> <stem>.dfna.gz when missing).
-        ploidy_reason = (
-            _ploidy_ready_for_dfasta(path, params.ref)
-            if kind == "alignment" and not params.paint and _given_build(params)
-            else None
-        )
-        if ploidy_reason is not None:
-            logging.warning(
-                f"Cannot call dFASTA for {Path(path).name} ({ploidy_reason}); "
-                "falling back to read genotype likelihoods."
+        dfasta = _dfasta.routed_dfasta(params, path, outdir)
+        kind = "dfasta"
+    elif kind == "alignment":
+        # Non-paint Ancestral Roots reuses a manifest-verified dFASTA for this
+        # exact alignment and resolved reference FASTA when one already exists,
+        # and otherwise runs fast targeted panel-site read likelihoods directly
+        # instead of calling a full-genome gVCF. Shallow (<15x) alignments and
+        # runs without a resolved reference FASTA stay on reads.
+        resolved_fasta = _resolved_reference_fasta(path, params.ref)
+        if resolved_fasta is not None and not _too_shallow_to_call(
+            path, outdir, params.ref, resolved_fasta=resolved_fasta
+        ):
+            existing = _dfasta.find_existing_dfasta(
+                path, outdir, ref=resolved_fasta, require_provenance=True
             )
-        else:
-            dfasta = _dfasta.routed_dfasta(params, path, outdir)
-            kind = "dfasta"
+            if existing is not None:
+                logging.info(
+                    f"Reading from the existing diploid FASTA {existing.name}."
+                )
+                result.add_input(existing, _dfasta.ROLE)
+                dfasta = str(existing)
+                kind = "dfasta"
     chip = None
     with tempfile.TemporaryDirectory(
         dir=scratch_parent(outdir), prefix=".wgse_ancestry_"

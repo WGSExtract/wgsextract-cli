@@ -644,3 +644,42 @@ test("#2648: readSavedResults preserves body-read timeout errors while toleratin
 
   assert.deepEqual(await readSavedResults("/data/sample.bam", controller.signal, ops, 5_000), []);
 });
+
+test("readSavedResults always queries server-validated /v1/jobs?source= before fetching job records", async (t) => {
+  const { readSavedResults } = await import("../src/guided/saved-results-fetch.ts");
+  const requested: string[] = [];
+  installMockEnvironment(t, (url) => {
+    requested.push(url);
+    if (url.startsWith("/v1/jobs?source=")) {
+      return new Response(
+        JSON.stringify({
+          jobs: [
+            { id: "job-y-ok", op: "lineage/y", status: "succeeded" },
+            { id: "job-failed", op: "lineage/y", status: "failed" },
+            { id: "job-other-op", op: "ancestry/admixture", status: "succeeded" },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    if (url === "/v1/jobs/job-y-ok") {
+      return new Response(
+        JSON.stringify({
+          id: "job-y-ok",
+          op: "lineage/y",
+          status: "succeeded",
+          result: { metrics: { haplogroup: "R-M269" } },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    return new Response("not found", { status: 404 });
+  });
+
+  const controller = new AbortController();
+  const ops = new Set(["lineage/y", "lineage/mt"]);
+  const found = await readSavedResults("/data/sample.bam", controller.signal, ops, 5_000);
+  assert.deepEqual(requested, ["/v1/jobs?source=%2Fdata%2Fsample.bam", "/v1/jobs/job-y-ok"]);
+  assert.equal(found.length, 1);
+  assert.equal(found[0]?.id, "job-y-ok");
+});

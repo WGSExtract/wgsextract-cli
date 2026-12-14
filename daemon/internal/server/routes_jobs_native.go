@@ -428,7 +428,8 @@ func (s *Server) handleNativeNextJobs(w http.ResponseWriter, r *http.Request, in
 		status := r.URL.Query().Get("status")
 		if local {
 			writeJSON(w, http.StatusOK, map[string]any{
-				"jobs": mgr.Details(status, true),
+				"jobs":     mgr.Details(status, true),
+				"complete": status == "",
 			})
 		} else {
 			writeJSON(w, http.StatusOK, map[string]any{
