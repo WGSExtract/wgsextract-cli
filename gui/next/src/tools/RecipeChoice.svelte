@@ -1,8 +1,11 @@
 <script lang="ts">
-  import { message } from "../locale.ts";
+  import { activeLocale, message } from "../locale.ts";
   import { ArrowDown, ArrowUp, Plus, X } from "@lucide/svelte";
   import Segmented from "../components/Segmented.svelte";
+  import UseTypeNotice from "../components/UseTypeNotice.svelte";
+  import { desktopLocation } from "../desktop-location.ts";
   import MicroarrayFormatMatrix from "../guided/MicroarrayFormatMatrix.svelte";
+  import { disallowedForChoice, uniqueRestrictions } from "../use-type.ts";
   import OrderValues from "./OrderValues.svelte";
   import type { RecipeField } from "./recipe-types.ts";
   import { listValue, offeredChoices } from "./recipes.ts";
@@ -32,13 +35,23 @@
     invalid: boolean;
     id: string;
   } = $props();
+  const { useType } = desktopLocation();
   const choices = $derived(offeredChoices(field, presentation, op));
+  const choiceRestriction = (itemValue: string) =>
+    disallowedForChoice(op, field.name, itemValue, useType(), activeLocale());
+  const restrictedChoices = $derived(uniqueRestrictions(choices.map((item) => choiceRestriction(item.value))));
   const defaultValue = $derived(typeof field.schema.default === "string" ? field.schema.default : "");
   const selected = $derived(typeof value === "string" ? value || defaultValue : defaultValue);
+  const segmentChoices = $derived(
+    choices.map((item) => ({
+      ...item,
+      disabled: Boolean(item.disabled || choiceRestriction(item.value)),
+    }))
+  );
   const segments = $derived(
     !field.required && !defaultValue
-      ? [{ value: "", label: message("next.data.recipe.automatic") }, ...choices]
-      : choices
+      ? [{ value: "", label: message("next.data.recipe.automatic") }, ...segmentChoices]
+      : segmentChoices
   );
   const list = $derived(listValue(field, value));
   const steps = $derived(list.values.filter((value) => value !== presentation.finalExport?.value));
@@ -71,6 +84,7 @@
 {#if presentation.control === "segments" && choices.length}
   <div {id} tabindex="-1" role="group" aria-labelledby={`${id}-label`} aria-describedby={description}>
     <Segmented label={field.label} options={segments} value={selected} change={update} {disabled} />
+    {#if restrictedChoices.length}<UseTypeNotice restrictions={restrictedChoices} compact />{/if}
   </div>
 {:else if presentation.control === "switch"}
   <input
@@ -101,9 +115,14 @@
           : message("next.ui.tools.recipeChoice.automatic"))}
     </option>
     {#each choices as item (item.value)}
-      <option value={item.value}>{item.label}</option>
+      <option value={item.value} disabled={Boolean(item.disabled || choiceRestriction(item.value))}>
+        {item.label}
+      </option>
     {/each}
   </select>
+  {#if restrictedChoices.length}
+    <div class="choice-restriction"><UseTypeNotice restrictions={restrictedChoices} compact /></div>
+  {/if}
 {:else if presentation.control === "suggest"}
   <input
     {id}
@@ -136,13 +155,15 @@
 {:else if presentation.control === "checklist"}
   <div class="recipe-checklist" role="group" aria-labelledby={`${id}-label`} aria-describedby={description}>
     {#each choices as item, index (item.value)}
-      <label class:checked={list.values.includes(item.value)}>
+      {@const itemRestriction = choiceRestriction(item.value)}
+      {@const isChecked = list.values.includes(item.value)}
+      <label class:checked={isChecked} class:choice-unavailable={Boolean(itemRestriction)}>
         <input
           id={index === 0 ? id : undefined}
           type="checkbox"
-          {disabled}
+          disabled={disabled || (Boolean(itemRestriction) && !isChecked)}
           aria-invalid={invalid}
-          checked={list.values.includes(item.value)}
+          checked={isChecked}
           onchange={(event) =>
             setList(
               event.currentTarget.checked
@@ -152,6 +173,7 @@
         />
         <span>
           <strong>{item.label}</strong>{#if item.help}<small>{item.help}</small>{/if}
+          {#if itemRestriction}<UseTypeNotice restrictions={[itemRestriction]} compact />{/if}
         </span>
       </label>
     {/each}
@@ -186,10 +208,12 @@
       {#each steps as step, index (step)}
         {@const display = choices.find(({ value }) => value === step)}
         {@const stepLabel = display?.label ?? choiceLabel(step, { op, field: field.name })}
+        {@const stepRestriction = choiceRestriction(step)}
         <li>
           <div class="step">
             <div class="step-copy">
               <strong>{stepLabel}</strong>{#if display?.help}<small>{display.help}</small>{/if}
+              {#if stepRestriction}<UseTypeNotice restrictions={[stepRestriction]} compact />{/if}
             </div>
             <div class="step-actions">
               <button
@@ -239,12 +263,16 @@
         disabled={disabled || !unused.length}
       >
         <option value="">{message("next.ui.tools.recipeChoice.choose-a-step")}</option>
-        {#each unused as item (item.value)}<option value={item.value}>{item.label}</option>{/each}
+        {#each unused as item (item.value)}
+          <option value={item.value} disabled={Boolean(item.disabled || choiceRestriction(item.value))}>
+            {item.label}
+          </option>
+        {/each}
       </select>
       <button
         type="button"
         class="ui-button"
-        disabled={disabled || !addition}
+        disabled={disabled || !addition || Boolean(choiceRestriction(addition))}
         onclick={() => {
           setSteps([...steps, addition]);
           addition = "";
@@ -254,6 +282,9 @@
         {message("next.ui.tools.recipeChoice.add-step")}
       </button>
     </div>
+    {#if restrictedChoices.length}
+      <div class="choice-restriction"><UseTypeNotice restrictions={restrictedChoices} compact /></div>
+    {/if}
     {#if presentation.finalExport}
       <label class="final-export">
         <input
@@ -291,6 +322,12 @@
   }
   .recipe-checklist .checked {
     background: var(--c-info-soft);
+  }
+  .recipe-checklist .choice-unavailable {
+    opacity: 0.85;
+  }
+  .choice-restriction {
+    width: 100%;
   }
   .recipe-checklist label + label,
   li + li {

@@ -14,6 +14,7 @@
   import StorageFolders from "./StorageFolders.svelte";
   import { settingsText as t } from "./strings.ts";
   import ToolCheck from "./ToolCheck.svelte";
+  import UseTypeControl from "./UseTypeControl.svelte";
   import WorkingCopies from "./WorkingCopies.svelte";
   let {
     settings,
@@ -329,6 +330,7 @@
       {#if uiError}<p role="alert">{t.saveError}</p>{/if}
     </div>
   </section>
+  <UseTypeControl {settings} {changed} />
   <Network network={settings.network} changed={(network: DesktopSettings["network"]) => changed({ network })} />
   {#if !settings.remote}
     <RemoteAccess />

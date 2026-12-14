@@ -6,14 +6,17 @@
 
 <script lang="ts">
   import { onDestroy, onMount, untrack } from "svelte";
+  import UseTypeNotice from "../components/UseTypeNotice.svelte";
+  import { desktopLocation } from "../desktop-location.ts";
   import type { JobsApi } from "../jobs/api.ts";
   import type { DownloadConsent as Consent } from "../jobs/consent.ts";
   import DownloadConsent from "../jobs/DownloadConsent.svelte";
   import { jobHref } from "../jobs/format.ts";
   import type { SubmissionOrigin } from "../jobs/origin.ts";
-  import { message } from "../locale.ts";
+  import { activeLocale, message } from "../locale.ts";
   import { downloadReference, ReferenceRequestError } from "../references/api.ts";
   import { referenceText } from "../references/strings.ts";
+  import { disallowedUse } from "../use-type.ts";
   import type { Diagnostic, PublicDownloadTarget } from "./api.ts";
   import { formText } from "./form-text.ts";
   import {
@@ -113,8 +116,14 @@
     setPending(id, idKey);
   }
 
+  const { useType } = desktopLocation();
+  const restriction = $derived(
+    target.kind === "resource" ? disallowedUse(target.id, useType(), activeLocale()) : undefined
+  );
   const isAnalysis = $derived(target.kind === "analysis");
-  const unavailable = $derived(disabled || (isAnalysis && !params) || blocksDownloadAndRun(target, diagnostics));
+  const unavailable = $derived(
+    disabled || Boolean(restriction) || (isAnalysis && !params) || blocksDownloadAndRun(target, diagnostics)
+  );
   const buttonLabel = $derived(
     isAnalysis ? message("next.tools.reviewDownloadAndRun") : message("next.references.reviewDownload")
   );
@@ -303,6 +312,10 @@
   >
     {buttonLabel}
   </button>
+{/if}
+
+{#if restriction}
+  <UseTypeNotice restrictions={[restriction]} compact />
 {/if}
 
 {#if notice}

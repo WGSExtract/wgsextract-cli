@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ChevronLeft } from "@lucide/svelte";
+  import { desktopLocation } from "../desktop-location.ts";
   import AllOptions from "../guided/AllOptions.svelte";
   import WgseIcon from "../icons/WgseIcon.svelte";
   import { toolIcon } from "../icons/wgse-icons.ts";
@@ -7,6 +8,7 @@
   import type { Person } from "../library.ts";
   import { message } from "../locale.ts";
   import { text } from "../strings.ts";
+  import { allOperationsDisallowed } from "../use-type.ts";
   import ToolPanel from "../tools/ToolPanel.svelte";
   import { fileInferenceKey } from "../tools/context.ts";
   import type { TaskHeading } from "./guided-state.ts";
@@ -48,6 +50,7 @@
     guided: Snippet<[Exclude<TaskPageKind, "tools">, TaskHeading]>;
   } = $props();
   const headingId = $props.id();
+  const { useType } = desktopLocation();
   const task = $derived(taskById(id));
   const parts = $derived(task ? taskParts(task) : []);
   const requested = $derived(forcedTool ?? query.get("tool"));
@@ -140,14 +143,17 @@
   {#if parts.length > 1}
     <nav class="task-parts" aria-label={t.chooseTool}>
       <ul>
-        {#each parts as { tool } (tool.slug)}
+        {#each parts as { tool, ops } (tool.slug)}
           {@const icon = toolIcon(tool.slug)}
+          {@const restricted = allOperationsDisallowed(ops, useType())}
           <li>
             <a
               href={partHref(tool.slug)}
               aria-current={!waitingForPart && active?.tool.slug === tool.slug ? "page" : undefined}
             >
-              {#if icon}<WgseIcon name={icon} size={16} aria-hidden="true" />{/if}{tool.label}
+              {#if icon}<WgseIcon name={icon} size={16} aria-hidden="true" />{/if}{tool.label}{#if restricted}
+                <span class="tag" data-kind="plain">{message("next.policy.unavailableTag")}</span>
+              {/if}
             </a>
           </li>
         {/each}

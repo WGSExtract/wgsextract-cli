@@ -600,4 +600,45 @@ export const settingsText = {
   get computerName() {
     return message("next.settings.computerName");
   },
+  get useType() {
+    return message("next.settings.useType");
+  },
+  get useTypeHelp() {
+    return message("next.settings.useTypeHelp");
+  },
+  get useTypeSettingsHelp() {
+    return message("next.settings.useTypeSettingsHelp");
+  },
+  get useTypeSaved() {
+    return message("next.settings.useTypeSaved");
+  },
+  get useTypeError() {
+    return message("next.settings.useTypeError");
+  },
+  useTypeOptions: {
+    personal: {
+      get label() {
+        return message("next.settings.useTypeOption.personal");
+      },
+      get help() {
+        return message("next.settings.useTypeOption.personalHelp");
+      },
+    },
+    academic: {
+      get label() {
+        return message("next.settings.useTypeOption.academic");
+      },
+      get help() {
+        return message("next.settings.useTypeOption.academicHelp");
+      },
+    },
+    commercial: {
+      get label() {
+        return message("next.settings.useTypeOption.commercial");
+      },
+      get help() {
+        return message("next.settings.useTypeOption.commercialHelp");
+      },
+    },
+  },
 };

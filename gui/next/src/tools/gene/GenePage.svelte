@@ -3,10 +3,13 @@
   import { geneIobioBuild } from "../../../../app/shared/gene-iobio.js";
   import { geneExportName, type GeneDocument } from "../../../../app/shared/gene-page.js";
   import { isViewerBuild } from "../../../../app/shared/viewer-rows.js";
+  import UseTypeNotice from "../../components/UseTypeNotice.svelte";
+  import { desktopLocation } from "../../desktop-location.ts";
   import type { GenomeFile, Library } from "../../library.ts";
-  import { message } from "../../locale.ts";
+  import { activeLocale, message } from "../../locale.ts";
   import { libraryViewerEntry, viewerFormat, type OpenViewer } from "../../routes/access/viewer.ts";
   import ManualViewer from "../../routes/access/ManualViewer.svelte";
+  import { disallowedUse } from "../../use-type.ts";
   import { compatibleFile, sourcePath } from "../context.ts";
   import GeneCoverage from "./GeneCoverage.svelte";
   import GeneIobio from "./GeneIobio.svelte";
@@ -45,11 +48,13 @@
   let iobioOpener = $state<HTMLButtonElement>();
   let manual = $state(false);
   const scope = new AbortController();
+  const { useType } = desktopLocation();
   const t = $derived(geneText(labels ?? {}));
   const personFiles = $derived(library?.people.find(({ id }) => id === draft.person)?.files ?? []);
   const alignment = $derived(personFiles.filter((item) => compatibleFile(item, "info/gene", "input")));
   const variants = $derived(personFiles.filter((item) => compatibleFile(item, "info/gene", "vcf_input")));
   const iobioBuild = $derived(result && geneIobioBuild(result.document.build));
+  const iobioRestriction = $derived(disallowedUse("gene_iobio", useType(), activeLocale()));
 
   onMount(() => {
     void geneRequest<{ labels: { geneStrings?: Record<string, string> } }>("manifest", undefined, scope.signal)
@@ -272,11 +277,21 @@
             </button>
           {/if}
           {#if iobioBuild}
-            <button class="ui-button" type="button" onclick={(event) => (iobioOpener = event.currentTarget)}>
+            <button
+              class="ui-button"
+              type="button"
+              disabled={Boolean(iobioRestriction)}
+              onclick={(event) => {
+                if (!iobioRestriction) iobioOpener = event.currentTarget;
+              }}
+            >
               {t("iobio.review")}
             </button>
           {/if}
         </div>
+        {#if iobioBuild && iobioRestriction}
+          <UseTypeNotice restrictions={[iobioRestriction]} compact />
+        {/if}
         {#if manual}
           <ManualViewer open={openViewer} initialLocus={doc.gene.locus} backLabel={t("backToGene")} />
         {/if}
@@ -307,7 +322,7 @@
         onView={result.track ? view : undefined}
       />
     </div>
-    {#if iobioOpener && iobioBuild}
+    {#if iobioOpener && iobioBuild && !iobioRestriction}
       <GeneIobio
         gene={doc.gene.symbol}
         build={doc.build}

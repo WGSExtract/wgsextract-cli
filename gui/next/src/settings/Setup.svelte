@@ -5,6 +5,7 @@
   import Logo from "../logo.svg";
   import type { DesktopSettings, Network as NetworkChoice } from "./api.ts";
   import Network from "./Network.svelte";
+  import UseTypeControl from "./UseTypeControl.svelte";
   import WorkspaceMove from "./WorkspaceMove.svelte";
   import CoreSetup from "./CoreSetup.svelte";
   import ToolCheck from "./ToolCheck.svelte";
@@ -48,6 +49,7 @@
   </div>
   {#if settings.network.consent === "pending"}
     <Network network={settings.network} changed={applyNetwork} firstRun />
+    <UseTypeControl {settings} {changed} firstRun />
   {/if}
   <ol class="sheet sheet-rows setup-steps" role="list">
     <li>

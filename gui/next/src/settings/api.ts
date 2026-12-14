@@ -1,3 +1,4 @@
+import type { PolicyUseType } from "../../../app/shared/policy.ts";
 import type { PathPickResponse } from "../../../app/shared/types.js";
 import { openBrowserPathPicker } from "../../../app/web/src/client/browser-path-picker.ts";
 import { message } from "../locale.ts";
@@ -21,6 +22,7 @@ export type DesktopSettings = {
   target: string;
   displayPath?: string;
   values: Partial<Record<FolderSetting, string>> & {
+    use_type?: PolicyUseType;
     atomic_outputs?: boolean;
     keep_awake: boolean;
     server_max_jobs?: number;
