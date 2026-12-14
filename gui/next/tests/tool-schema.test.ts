@@ -754,6 +754,51 @@ test("#2301: newly curated task recipes validate inputs, hide inactive mode fiel
   assert.equal(compareCheck.params.reference_evidence, "gvcf");
   assert.deepEqual(compareCheck.params.gvcf, ["b=/b.g.vcf.gz"]);
 
+  // vcf/compare validates the exact untrimmed nonblank lines that schema.ts submits (e.g. " b" is rejected)
+  const paddedIncludeCheck = prepareToolCheck({
+    op: "vcf/compare",
+    slug: "vcf-compare",
+    details: {
+      op: "vcf/compare",
+      kind: "job",
+      summary: "Compare VCFs",
+      params: {
+        required: ["callset"],
+        properties: {
+          callset: { type: "array", items: { type: "string" } },
+          mode: { type: "string", enum: ["concordance", "shared", "unique"], default: "concordance" },
+          include: { type: "array", items: { type: "string" } },
+          exclude: { type: "array", items: { type: "string" } },
+        },
+      },
+    },
+    drafts: {
+      callset: "a=/a.vcf.gz\nb=/b.vcf.gz",
+      mode: "shared",
+      include: "a\n b",
+    },
+    inactive: inactiveFields("vcf/compare", { mode: "shared" }),
+    hasMate: false,
+    paired: false,
+    multiSelected: [],
+    familyOption: false,
+    useLibraryPed: false,
+    familyRecords: [],
+    regionChooser: false,
+    regionGene: false,
+    hasPanelScope: false,
+    regionMode: "whole",
+    requirePair: false,
+    aadr2mInstalled: true,
+    trioCount: 0,
+    repair: null,
+  });
+  assert.deepEqual(paddedIncludeCheck.params.include, ["a", " b"]);
+  assert.ok(paddedIncludeCheck.problems.include);
+  assert.ok(
+    recipeErrors("vcf/compare", "vcf-compare", { properties: {} }, { callset: " a=/a.vcf.gz\nb=/b.vcf.gz" }).callset
+  );
+
   // lookup requires one of rsid/gene/locus and rejects rsid + gene together
   assert.ok(recipeErrors("lookup", "lookup", { properties: {} }, { input: "/a.vcf.gz" }).rsid);
   assert.ok(recipeErrors("lookup", "lookup", { properties: {} }, { rsid: "rs429358", gene: "APOE" }).gene);

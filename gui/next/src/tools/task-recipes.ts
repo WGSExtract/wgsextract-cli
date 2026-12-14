@@ -23,12 +23,7 @@ const filled = (value: Draft | undefined) => typeof value === "string" && Boolea
 const COMPARE_LABEL = /^[A-Za-z][A-Za-z0-9_-]*$/;
 
 function draftLines(value: Draft | undefined): string[] {
-  return typeof value === "string"
-    ? value
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter(Boolean)
-    : [];
+  return typeof value === "string" ? value.split(/\r?\n/).filter((line) => line.trim()) : [];
 }
 
 function parseLabelledLines(lines: readonly string[]): {
@@ -40,7 +35,7 @@ function parseLabelledLines(lines: readonly string[]): {
   for (const line of lines) {
     const separator = line.indexOf("=");
     const label = separator > 0 ? line.slice(0, separator) : "";
-    const value = separator > 0 ? line.slice(separator + 1).trim() : "";
+    const value = separator > 0 ? line.slice(separator + 1) : "";
     if (!label || !value || !COMPARE_LABEL.test(label)) return { labels, invalid: true };
     if (labels.has(label)) return { labels, invalid: false, duplicate: label };
     labels.add(label);
