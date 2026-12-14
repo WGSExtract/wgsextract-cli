@@ -120,9 +120,14 @@ class ProcessRegistry:
             if (run := self._spawn_owner.get()) is not None:
                 run.cleanup(scope, rescan=True)
             # Drop confirmed-stopped processes so refused launches do not leak,
-            # while retaining any survivor for subsequent cleanup/shutdown.
+            # while retaining any survivor for subsequent cleanup/shutdown even
+            # if a concurrent cleanup() popped it without confirming exit.
             if process.poll() is not None:
                 self._unregister_process(key, process)
+            else:
+                with self._lock:
+                    self.processes.setdefault(key, set()).add(process)
+                    self._scopes[process] = scope
             return False
         return True
 
@@ -296,7 +301,7 @@ class ProcessRegistry:
         """Terminate registered process trees (only ``scope``'s when given),
         escalating Unix groups to SIGKILL."""
         with self._lock:
-            stopped: list[subprocess.Popen[Any]] = []
+            stopped: list[tuple[str, subprocess.Popen[Any], object]] = []
             for key in list(self.processes):
                 processes = self.processes[key]
                 chosen = {
@@ -304,13 +309,23 @@ class ProcessRegistry:
                     for p in processes
                     if scope is None or self._scopes.get(p) is scope
                 }
-                stopped.extend(chosen)
+                for process in chosen:
+                    stopped.append((key, process, self._scopes.pop(process, None)))
                 processes -= chosen
                 if not processes:
                     del self.processes[key]
-            for process in stopped:
-                self._scopes.pop(process, None)
-        terminate_trees(stopped)
+        terminate_trees([process for _, process, _ in stopped])
+        # Retain cleanup ownership for any process whose exit was not confirmed.
+        survivors = [
+            (key, process, proc_scope)
+            for key, process, proc_scope in stopped
+            if process.poll() is None
+        ]
+        if survivors:
+            with self._lock:
+                for key, process, proc_scope in survivors:
+                    self.processes.setdefault(key, set()).add(process)
+                    self._scopes[process] = proc_scope
         if (run := self._posix_run) is not None:
             run.cleanup(scope)
 

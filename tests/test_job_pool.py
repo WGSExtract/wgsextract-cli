@@ -546,6 +546,90 @@ def test_2294_process_registry_refused_survivor_kept_for_cleanup_and_never_resum
     assert registry.processes == {}
 
 
+def test_2294_process_registry_overlapping_refusal_and_cleanup_keeps_survivor_until_shutdown() -> (
+    None
+):
+    """Exhaustively interleave a refused spawn and a concurrent cleanup(scope)
+    when both termination attempts leave the process alive (poll() is None):
+    across every ordering, the registry retains cleanup ownership until a later
+    shutdown() confirms termination and clears the entry."""
+    from typing import Any
+
+    from tests.interleaving_harness import (
+        Outcome,
+        ScenarioSpec,
+        Scheduler,
+        explore_schedules,
+    )
+    from wgsextract_cli.core import process_registry
+
+    def scenario(scheduler: Scheduler) -> ScenarioSpec:
+        registry = process_registry.ProcessRegistry()
+        scope = object()
+        allow_kill = False
+        terminate_hits = 0
+        held_ops: set[str] = set()
+        spawned: list[_FakeProcess] = []
+
+        def stub_terminate(processes: list[Any]) -> None:
+            nonlocal terminate_hits
+            if not processes:
+                return
+            terminate_hits += 1
+            op = scheduler.current_op()
+            if op is not None and op not in held_ops:
+                held_ops.add(op)
+                scheduler.hold(f"{op}:in_terminate")
+            if allow_kill:
+                for proc in processes:
+                    if isinstance(proc, _FakeProcess):
+                        proc.terminate()
+
+        patch = pytest.MonkeyPatch()
+        patch.setattr(process_registry, "terminate_trees", stub_terminate)
+        patch.setattr(process_registry, "remember_process_group", lambda _proc: None)
+        patch.setattr(process_registry, "uses_windows_processes", lambda: False)
+
+        registry.cancel(scope)
+
+        def run_spawner() -> None:
+            with execution_context.bound(process_scope=scope):
+                proc = registry.spawn(
+                    "surviving-tool",
+                    ["surviving-tool"],
+                    new_group=False,
+                    factory=lambda command, **_kw: _FakeProcess(930_002, command),
+                )
+                spawned.append(proc)  # type: ignore[arg-type]
+
+        def run_cleaner() -> None:
+            registry.cleanup(scope)
+
+        def check(outcomes: dict[str, Outcome], _trace: list[str]) -> None:
+            nonlocal allow_kill
+            for name, out in outcomes.items():
+                assert out.status == "returned", f"{name} raised {out.error!r}"
+            (proc,) = spawned
+            assert terminate_hits >= 1
+            assert proc.poll() is None
+            assert proc in registry.processes.get("surviving-tool", set())
+
+            # Shutdown must still own the survivor, stop it, and clear it.
+            allow_kill = True
+            registry.shutdown()
+            assert proc.poll() == -15
+            assert registry.processes == {}
+
+        return ScenarioSpec(
+            operations={"spawner": run_spawner, "cleaner": run_cleaner},
+            check=check,
+            cleanup=patch.undo,
+        )
+
+    explored = explore_schedules(scenario, max_schedules=50)
+    assert explored >= 4
+
+
 def test_2294_run_jobs_cancel_racing_submission_worker_execution_and_group_followup() -> (
     None
 ):

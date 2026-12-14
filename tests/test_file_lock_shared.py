@@ -1305,13 +1305,117 @@ def test_2294_timed_out_maker_during_reclaim_never_strands_live_lock_for_peer_pr
     assert injected_guard
     # Reclaimer finishes and releases .reclaim without having unlinked lock_b.
     guard_b.unlink()
-    # A different OS process must acquire both targets immediately while this
-    # process's PID is still alive (no live-looking record was stranded).
-    acquire_in_peer_process(target_a, target_b)
-    assert not lock_a.exists()
-    assert not guard_a.exists()
-    assert not lock_b.exists()
-    assert not guard_b.exists()
+
+    # Case C: .reclaim appears strictly between lock.create() and os.write() ->
+    # maker invalidates the fresh empty inode before closing fd so a peer
+    # process acquires immediately instead of waiting 10s for unwritten expiry.
+    dir_c = tmp_path / "case-c"
+    dir_c.mkdir()
+    target_c = dir_c / "config.toml"
+    lock_c = target_c.with_name(f".{target_c.name}.lock")
+    guard_c = lock_c.with_name(f"{lock_c.name}.reclaim")
+
+    real_open = os.open
+    injected_after_create = False
+
+    def inject_guard_after_create(
+        path: os.PathLike[str] | str, flags: int, mode: int = 0o777, **kwargs: object
+    ) -> int:
+        nonlocal injected_after_create
+        fd = real_open(path, flags, mode, **kwargs)  # type: ignore[arg-type]
+        if not injected_after_create and Path(path) == lock_c and (flags & os.O_EXCL):
+            injected_after_create = True
+            guard_c.write_text(
+                json.dumps(
+                    file_lock._with_process_identity(
+                        {
+                            "pid": os.getppid(),
+                            "host": socket.gethostname(),
+                            "token": "active-reclaimer-c",
+                        }
+                    )
+                ),
+                encoding="utf-8",
+            )
+        return fd
+
+    monkeypatch.setattr(os, "open", inject_guard_after_create)
+    try:
+        with pytest.raises(WGSExtractError, match="Timed out waiting"):
+            with shared_file_lock_at(target_c, timeout=0):
+                pytest.fail("acquired lock when .reclaim appeared after create")
+    finally:
+        monkeypatch.undo()
+
+    assert injected_after_create
+    guard_c.unlink()
+
+    # Case D: platforms where os.utime is not in os.supports_fd (e.g. Windows,
+    # where os.utime(fd, ...) raises TypeError) take the fallback dead-timestamp
+    # record branch without calling os.utime(fd, ...).
+    dir_d = tmp_path / "case-d"
+    dir_d.mkdir()
+    target_d = dir_d / "config.toml"
+    lock_d = target_d.with_name(f".{target_d.name}.lock")
+    guard_d = lock_d.with_name(f"{lock_d.name}.reclaim")
+
+    real_utime = os.utime
+    injected_d = False
+
+    def inject_guard_d(fd: int, data: bytes) -> int:
+        nonlocal injected_d
+        written = real_write(fd, data)
+        if not injected_d and lock_d.exists():
+            injected_d = True
+            guard_d.write_text(
+                json.dumps(
+                    file_lock._with_process_identity(
+                        {
+                            "pid": os.getppid(),
+                            "host": socket.gethostname(),
+                            "token": "active-reclaimer-d",
+                        }
+                    )
+                ),
+                encoding="utf-8",
+            )
+        return written
+
+    def forbid_fd_utime(path: object, *args: object, **kwargs: object) -> None:
+        if isinstance(path, int):
+            raise AssertionError("must not call os.utime(fd) when unsupported")
+        real_utime(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "supports_fd", frozenset())
+    monkeypatch.setattr(os, "utime", forbid_fd_utime)
+    monkeypatch.setattr(os, "write", inject_guard_d)
+    try:
+        with pytest.raises(WGSExtractError, match="Timed out waiting"):
+            with shared_file_lock_at(target_d, timeout=0):
+                pytest.fail("acquired lock during fallback discard")
+    finally:
+        monkeypatch.undo()
+
+    assert injected_d
+    fallback_record = json.loads(lock_d.read_text(encoding="utf-8"))
+    assert fallback_record["pid"] == os.getpid()
+    assert fallback_record["created"] == 0
+    assert fallback_record["proc_start_ticks"] == 0
+    assert fallback_record["win_proc_creation_time"] == "0"
+    guard_d.unlink()
+
+    # A different OS process must acquire all four targets immediately while
+    # this process's PID is still alive (no live-looking or unaged empty lock
+    # was stranded in any branch).
+    acquire_in_peer_process(target_a, target_b, target_c, target_d)
+    for lock_file, guard_file in (
+        (lock_a, guard_a),
+        (lock_b, guard_b),
+        (lock_c, guard_c),
+        (lock_d, guard_d),
+    ):
+        assert not lock_file.exists()
+        assert not guard_file.exists()
 
 
 def test_2294_stale_builder_heartbeat_never_refreshes_replacement_lock(

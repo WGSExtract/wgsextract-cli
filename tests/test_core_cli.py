@@ -541,7 +541,7 @@ def test_command_echo_and_streamed_stderr_redact_urls_but_execute_original(
 def test_windows_cleanup_terminates_tree_before_launcher_exits(monkeypatch):
     registry = process_registry.ProcessRegistry()
     proc = Mock(pid=1234)
-    proc.poll.side_effect = [None, 0]
+    proc.poll.side_effect = [None, 0, 0]
     registry.register_process("gatk", proc)
     run = Mock(return_value=subprocess.CompletedProcess([], 0))
     monkeypatch.setattr(process_registry, "uses_windows_processes", lambda: True)
@@ -566,6 +566,7 @@ def test_windows_cleanup_falls_back_when_taskkill_times_out(monkeypatch, caplog)
     registry = process_registry.ProcessRegistry()
     proc = Mock(pid=1234)
     proc.poll.return_value = None
+    proc.kill.side_effect = lambda: setattr(proc.poll, "return_value", -9)
     registry.register_process("gatk", proc)
     monkeypatch.setattr(process_registry, "uses_windows_processes", lambda: True)
     monkeypatch.setattr(

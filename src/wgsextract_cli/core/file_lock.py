@@ -649,30 +649,35 @@ def _abandoned_reclaim_guard_error(
 def _discard_unclaimed_fd(fd: int) -> None:
     """Make an open lock inode immediately reclaimable without touching any path."""
     os.ftruncate(fd, 0)
-    try:
-        os.utime(fd, (0, 0))
-    except (NotImplementedError, OSError):
-        # Windows does not support utime on an open fd: overwrite with a
-        # same-PID record whose creation timestamps cannot match this live
-        # process, so both this process and any peer reclaim it immediately.
-        cancelled = json.dumps(
-            _with_process_identity(
-                {
-                    "pid": os.getpid(),
-                    "host": socket.gethostname(),
-                    "token": uuid.uuid4().hex,
-                    "created": 0,
-                    "win_proc_creation_time": "0",
-                }
-            )
-        ).encode()
-        os.lseek(fd, 0, os.SEEK_SET)
-        offset = 0
-        while offset < len(cancelled):
-            written = os.write(fd, cancelled if offset == 0 else cancelled[offset:])
-            if written <= 0:
-                break
-            offset += written
+    if os.utime in os.supports_fd:
+        try:
+            os.utime(fd, (0, 0))
+            return
+        except OSError:
+            pass
+    # Platforms without fd-based utime (e.g. Windows, where os.utime(fd, ...)
+    # raises TypeError): overwrite with a same-PID record whose creation
+    # timestamps cannot match this live process, so both this process and any
+    # peer reclaim it immediately.
+    cancelled = json.dumps(
+        _with_process_identity(
+            {
+                "pid": os.getpid(),
+                "host": socket.gethostname(),
+                "token": uuid.uuid4().hex,
+                "created": 0,
+                "proc_start_ticks": 0,
+                "win_proc_creation_time": "0",
+            }
+        )
+    ).encode()
+    os.lseek(fd, 0, os.SEEK_SET)
+    offset = 0
+    while offset < len(cancelled):
+        written = os.write(fd, cancelled if offset == 0 else cancelled[offset:])
+        if written <= 0:
+            break
+        offset += written
 
 
 def _create_shared_lock(
@@ -709,6 +714,7 @@ def _publish_shared_lock(
         return False
     try:
         if reclaim_guard is not None and reclaim_guard.exists():
+            _discard_unclaimed_fd(fd)
             os.close(fd)
             return False
         offset = 0
