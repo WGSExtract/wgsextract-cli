@@ -48,6 +48,7 @@ except ImportError:  # pragma: no cover - Windows/minimal fallback
     _pysam_bcftools = None
 
 _PYSAM_LOCK = threading.Lock()
+_REAL_CHM13_RUN_PIPELINE = chm13_indels.run_pipeline
 
 
 def _resolved_cacheable_tool(tool_name: str) -> Path | None:
@@ -162,13 +163,13 @@ def _run_pysam_indel_tool(
     if stem == "tabix":
         if len(args) == 7 and args[:6] == ["-s", "1", "-b", "2", "-e", "2"]:
             target = Path(args[6])
-            if not target.is_file():
+            if not target.is_file() or Path(f"{target}.tbi").exists():
                 return None
             with _PYSAM_LOCK:
                 prev = _pysam.set_verbosity(0)
                 try:
                     _pysam.tabix_index(
-                        str(target), seq_col=0, start_col=1, end_col=1, force=True
+                        str(target), seq_col=0, start_col=1, end_col=1, force=False
                     )
                     return (0, "", "")
                 except (OSError, ValueError):
@@ -258,6 +259,18 @@ def _run_pysam_chm13_pipeline(
         or "-o" not in norm
     ):
         return False
+    # Reject unexpected output-path or output-type overrides on upstream stages
+    # so only the expected uncompressed-BCF pipe shape is accelerated.
+    for upstream in (mpileup[2:], call[2:]):
+        if "-Ou" not in upstream:
+            return False
+        for tok in upstream:
+            if (
+                tok in ("-o", "--output", "-O", "--output-type")
+                or tok.startswith(("-o", "--output=", "--output-type="))
+                or (tok.startswith("-O") and tok != "-Ou")
+            ):
+                return False
     out_idx = norm.index("-o")
     if out_idx + 1 >= len(norm):
         return False
@@ -735,11 +748,16 @@ def test_par_boundaries_masked_y_and_mt_are_not_diploid_or_reference_filled(tmp_
 )
 def test_real_alignment_native_mapping_normalization_and_vendor_only_overlay(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
     _chm13_chrom_fixtures: dict[str, dict[str, Any]],
     kind: str,
     policy: dict,
     expected: str,
 ):
+    if kind == "het" and not policy:
+        # Exercise the unmodified production 3-stage bcftools subprocess pipeline
+        # (including --threads and real pipe wiring) on the representative het case.
+        monkeypatch.setattr(chm13_indels, "run_pipeline", _REAL_CHM13_RUN_PIPELINE)
     suffix = kind.split("_")[-1] if "_" in kind else "1"
     fixture = _chm13_chrom_fixtures[suffix]
     chrom = fixture["chrom"]

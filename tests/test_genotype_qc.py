@@ -53,6 +53,7 @@ except ImportError:  # pragma: no cover - Windows/minimal fallback
     _pysam_bcftools = None
 
 _PYSAM_LOCK = threading.Lock()
+_REAL_CONTIG_RUN_PIPELINE = contig_calling.run_pipeline
 
 
 def _resolved_cacheable_tool(tool_name: str) -> Path | None:
@@ -203,8 +204,18 @@ def _run_pysam_small_call_pipeline(
         or mpileup[1] != "mpileup"
         or call[1] != "call"
         or "-o" not in call
+        or "-Ou" not in mpileup[2:]
     ):
         return False
+    # Reject unexpected output-path or output-type overrides on the upstream stage
+    # so only the expected uncompressed-BCF pipe shape is accelerated.
+    for tok in mpileup[2:]:
+        if (
+            tok in ("-o", "--output", "-O", "--output-type")
+            or tok.startswith(("-o", "--output=", "--output-type="))
+            or (tok.startswith("-O") and tok != "-Ou")
+        ):
+            return False
     mp_args = list(mpileup[2:])
     bam_arg = mp_args.pop()
     if not Path(bam_arg).is_file():
@@ -602,9 +613,13 @@ def test_issue_430_slice_isnt_called_low_coverage_over_the_whole_contig(
     ],
 )
 def test_issue_430_vcf_region_is_judged_by_its_own_depth(
-    slice_bam, tmp_path, region, warned
+    slice_bam, tmp_path, monkeypatch, region, warned
 ):
     # #430: `vcf ... --region` warned about the whole genome's depth.
+    if region == "chr20:1200001-1220000":
+        # Exercise the unmodified production bcftools mpileup | call subprocess
+        # pipeline on the representative populated regional case.
+        monkeypatch.setattr(contig_calling, "run_pipeline", _REAL_CONTIG_RUN_PIPELINE)
     outdir = tmp_path / "out"
     argv = ["call", "small", "--input", slice_bam["bam"], "--ref", slice_bam["ref"]]
     argv += ["--region", region, "--ploidy", "2", "--outdir", str(outdir)]

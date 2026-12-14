@@ -8,7 +8,6 @@ import shlex
 import subprocess
 import sys
 import threading
-import time
 import zipfile
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -28,6 +27,7 @@ from wgsextract_cli.core import (
     dependency_checks,
     execution_context,
     native_support,
+    pixi_lock,
     pixi_tools,
     runtime,
     windows_arm64,
@@ -608,11 +608,19 @@ def test_1723_platform_change_and_recovered_pixi_query_are_visible(
 def test_1723_parallel_lock_fallback_runs_once_per_environment(tmp_path, monkeypatch):
     starts: list[str] = []
     starts_lock = threading.Lock()
+    first_in_list = threading.Event()
+    second_waiting = threading.Event()
     pixi = tmp_path / "bin" / "pixi"
     pixi.parent.mkdir(parents=True)
     pixi.write_text("", encoding="utf-8")
     pixi_key = os.path.normcase(os.path.abspath(pixi))
     real_run_captured = pixi_tools.run_captured
+    real_wait = pixi_lock.wait
+
+    def observed_wait(fs: Any, *args: Any, **kwargs: Any) -> Any:
+        # Second caller has entered coalesced_package_query's in-flight wait.
+        second_waiting.set()
+        return real_wait(fs, *args, **kwargs)
 
     def stub_query(
         command: Sequence[str], **kwargs: Any
@@ -628,25 +636,31 @@ def test_1723_parallel_lock_fallback_runs_once_per_environment(tmp_path, monkeyp
             if command[1] == "list":
                 with starts_lock:
                     starts.append("started")
-                time.sleep(0.03)
+                first_in_list.set()
+                assert second_waiting.wait(timeout=15), (
+                    "second caller did not enter coalescing wait"
+                )
                 return subprocess.CompletedProcess(
                     command, 0, '[{"name": "t1k"}]\n', ""
                 )
         return real_run_captured(command, **kwargs)
 
+    monkeypatch.setattr(pixi_lock, "wait", observed_wait)
     monkeypatch.setattr(pixi_tools, "run_captured", stub_query)
     monkeypatch.setenv("PIXI_EXE", str(pixi))
-    ready = threading.Barrier(2)
-
-    def available(tool):
-        ready.wait(timeout=15)
-        return pixi_tools.locked_for_platform(tool)
 
     with ThreadPoolExecutor(max_workers=2) as executor:
-        assert list(executor.map(available, ("run-t1k", "t1k-build.pl"))) == [
-            True,
-            True,
-        ]
+        first = executor.submit(pixi_tools.locked_for_platform, "run-t1k")
+        try:
+            assert first_in_list.wait(timeout=15), "first query did not start"
+            second = executor.submit(pixi_tools.locked_for_platform, "t1k-build.pl")
+            assert [first.result(timeout=15), second.result(timeout=15)] == [
+                True,
+                True,
+            ]
+        finally:
+            second_waiting.set()
+    assert second_waiting.is_set()
     assert starts == ["started"]
 
 

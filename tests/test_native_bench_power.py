@@ -145,7 +145,10 @@ def test_sampler_that_stops_while_waiting_for_quiet_does_not_hold_up_the_run(
     tmp_path: Path,
 ) -> None:
     # PR #565 review: an exited sampler made the quiet wait spin for 30 minutes.
-    cmd, _ = fake_powermetrics(tmp_path, "stop=5", "pace=15")
+    # Six 15 ms samples span >= 75 ms after sample 0 (3x the 25 ms idle window),
+    # guaranteeing wait_idle finishes the idle window and enters the quiet wait
+    # before the sampler stops.
+    cmd, _ = fake_powermetrics(tmp_path, "stop=6", "pace=15")
     out = tmp_path / "run"
     started = time.monotonic()
     result = subprocess.run(
@@ -162,9 +165,10 @@ def test_sampler_that_stops_while_waiting_for_quiet_does_not_hold_up_the_run(
     assert result.returncode == 0
     assert result.stdout == "alignments\n"
     assert "running without power data" in result.stderr
+    assert "stopped while waiting for a quiet window" in result.stderr
     report = read_report(out / "power.txt")
     assert report["status"] == "failed"
-    assert "stopped" in report["error"]
+    assert "stopped while waiting for a quiet window" in report["error"]
     assert "package_wh" not in report
 
 
