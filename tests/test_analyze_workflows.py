@@ -68,16 +68,17 @@ def _copy_bam(source: str, target: Path) -> str:
     return str(target)
 
 
-@pytest.fixture(scope="module")
-def _shared_bam(tmp_path_factory: pytest.TempPathFactory) -> str:
-    """A read-only header-only BAM shared across tests in this worker."""
-    return _bam(tmp_path_factory.mktemp("analyze-bam") / "sample.bam")
+_SHARED_BAM_CACHE: list[str] = []
 
 
 @pytest.fixture
-def bam(_shared_bam: str, tmp_path: Path) -> str:
+def bam(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> str:
     """A header-only BAM; the fake steps never read its reads."""
-    return _copy_bam(_shared_bam, tmp_path / "in" / "sample.bam")
+    if not _SHARED_BAM_CACHE or not Path(_SHARED_BAM_CACHE[0]).is_file():
+        _SHARED_BAM_CACHE[:] = [
+            _bam(tmp_path_factory.mktemp("analyze-bam") / "sample.bam")
+        ]
+    return _copy_bam(_SHARED_BAM_CACHE[0], tmp_path / "in" / "sample.bam")
 
 
 _ALL_STEPS = [

@@ -171,14 +171,21 @@ def _call_snps(sample: Any, outdir: Path, *extra: str) -> tuple[int, str]:
     return code, stderr
 
 
-def _clinvar_config(tmp_path: Path, base_clinvar_ref: tuple[Path, Path]) -> Path:
+def _clinvar_config(
+    tmp_path: Path, sample_or_base: Namespace | tuple[Path, Path]
+) -> Path:
     """A reference library and a ClinVar VCF naming the sample's SNPs."""
-    src_clinvar, src_lib = base_clinvar_ref
-    clinvar = tmp_path / "clinvar.vcf.gz"
-    shutil.copy2(src_clinvar, clinvar)
-    shutil.copy2(f"{src_clinvar}.tbi", f"{clinvar}.tbi")
+    tmp_path.mkdir(parents=True, exist_ok=True)
     lib = tmp_path / "lib"
-    shutil.copytree(src_lib, lib)
+    if isinstance(sample_or_base, tuple):
+        src_clinvar, src_lib = sample_or_base
+        clinvar = tmp_path / "clinvar.vcf.gz"
+        shutil.copy2(src_clinvar, clinvar)
+        shutil.copy2(f"{src_clinvar}.tbi", f"{clinvar}.tbi")
+        shutil.copytree(src_lib, lib)
+    else:
+        clinvar = Path(prepared_clinvar_vcf(tmp_path, sample_or_base.calls))
+        reference_for_vcf(lib / "genomes" / "hg38.fa.gz", str(clinvar))
     config = tmp_path / "config.toml"
     config.write_text(
         f"reference_library = '{lib}'\nclinvar_vcf_path = '{clinvar}'\n"
