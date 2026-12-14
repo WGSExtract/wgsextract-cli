@@ -4995,7 +4995,7 @@
 "next.tasks.referenceFiles.about" = "Indexer un FASTA de référence ou compter ses bases inconnues."  # i18n-source-hash:9dd5b3e8
 "next.tasks.referenceFiles.name" = "Fichiers de génome de référence"  # i18n-source-hash:ad8bba34
 "next.tasks.relatives.about" = "Degré de parenté entre deux personnes ou plus."  # i18n-source-hash:12421fb3
-"next.tasks.relatives.name" = "Comparer avec un proche"  # i18n-source-hash:d9d47072
+"next.tasks.relatives.name" = "Estimer le degré de parenté"  # i18n-source-hash:d9d47072
 "next.tasks.reportChanges.about" = "Comparer deux rapports personnels pour voir les résultats nouveaux et modifiés."  # i18n-source-hash:8ba106d8
 "next.tasks.reportChanges.name" = "Ce qui a changé depuis mon dernier rapport"  # i18n-source-hash:92b444e4
 "next.tasks.roh.about" = "Trouver les longs segments où les deux copies d’un chromosome concordent."  # i18n-source-hash:723ae29a
@@ -5013,7 +5013,7 @@
 "next.tasks.signatures.about" = "Signer des fichiers et vérifier ensuite qu’ils n’ont pas été modifiés."  # i18n-source-hash:c3fe97c9
 "next.tasks.signatures.name" = "Sommes de contrôle et signatures"  # i18n-source-hash:ab04b402
 "next.tasks.sortIndex.about" = "Créer une copie non triée, supprimer un index ou compresser un VCF avec BGZF."  # i18n-source-hash:5293a612
-"next.tasks.sortIndex.name" = "Détrier, désindexer ou compresser"  # i18n-source-hash:c95f4cab
+"next.tasks.sortIndex.name" = "Créer une copie non triée, désindexer ou compresser"  # i18n-source-hash:c95f4cab
 "next.tasks.trio.about" = "Trouver les variants nouveaux et hérités à partir d’un enfant et de ses deux parents."  # i18n-source-hash:73d7676e
 "next.tasks.trio.name" = "Trio familial"  # i18n-source-hash:d1abead9
 "next.tasks.uses" = "Utilise %{kinds}"  # i18n-source-hash:d4f62878

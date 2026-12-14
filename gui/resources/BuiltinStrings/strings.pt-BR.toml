@@ -4994,7 +4994,7 @@
 "next.tasks.rawData.name" = "Trabalhar com arquivos de dados brutos"  # i18n-source-hash:6ec4482f
 "next.tasks.referenceFiles.about" = "Indexe um FASTA de referência ou conte suas bases desconhecidas."  # i18n-source-hash:9dd5b3e8
 "next.tasks.referenceFiles.name" = "Arquivos de genoma de referência"  # i18n-source-hash:ad8bba34
-"next.tasks.relatives.about" = "Quão próximos em parentesco estão duas ou mais pessoas."  # i18n-source-hash:12421fb3
+"next.tasks.relatives.about" = "Grau de parentesco entre duas ou mais pessoas."  # i18n-source-hash:12421fb3
 "next.tasks.relatives.name" = "Comparar com um parente"  # i18n-source-hash:d9d47072
 "next.tasks.reportChanges.about" = "Compare dois relatórios pessoais para ver achados novos e alterados."  # i18n-source-hash:8ba106d8
 "next.tasks.reportChanges.name" = "O que mudou desde meu último relatório"  # i18n-source-hash:92b444e4

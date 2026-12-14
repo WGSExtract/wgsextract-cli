@@ -5013,7 +5013,7 @@
 "next.tasks.signatures.about" = "Dateien signieren und später prüfen, ob sie unverändert geblieben sind."  # i18n-source-hash:c3fe97c9
 "next.tasks.signatures.name" = "Prüfsummen und Signaturen"  # i18n-source-hash:ab04b402
 "next.tasks.sortIndex.about" = "Eine unsortierte Kopie erstellen, einen Index entfernen oder eine VCF-Datei mit BGZF komprimieren."  # i18n-source-hash:5293a612
-"next.tasks.sortIndex.name" = "Unsortieren, Index entfernen oder komprimieren"  # i18n-source-hash:c95f4cab
+"next.tasks.sortIndex.name" = "Eine unsortierte Kopie erstellen, Index entfernen oder komprimieren"  # i18n-source-hash:c95f4cab
 "next.tasks.trio.about" = "Neue und ererbte Varianten aus einem Kind und beiden Elternteilen finden."  # i18n-source-hash:73d7676e
 "next.tasks.trio.name" = "Familientrio"  # i18n-source-hash:d1abead9
 "next.tasks.uses" = "Verwendet %{kinds}"  # i18n-source-hash:d4f62878
