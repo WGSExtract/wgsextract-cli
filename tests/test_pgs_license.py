@@ -1,5 +1,4 @@
 import gzip
-import importlib.util
 import io
 import json
 import os
@@ -13,6 +12,7 @@ from urllib.response import addinfourl
 
 import pytest
 
+from tests import vep_pgs_helpers
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
@@ -124,8 +124,8 @@ def _fast_htslib_queries(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 
 def _can_bgzip_index() -> bool:
-    return importlib.util.find_spec("pysam") is not None or (
-        shutil.which("bgzip") is not None and shutil.which("tabix") is not None
+    return vep_pgs_helpers._pysam is not None or (
+        bool(get_tool_path("bgzip")) and bool(get_tool_path("tabix"))
     )
 
 
