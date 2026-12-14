@@ -21,7 +21,7 @@ from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.core.config import settings
-from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
 
 _pysam: Any
@@ -31,7 +31,6 @@ except ImportError:  # pragma: no cover - Windows/minimal fallback
     _pysam = None
 
 _PYSAM_LOCK = threading.Lock()
-_LOCAL_TOOL_CACHE: dict[str, bool] = {}
 _REAL_BUILD_PARSER = cli_parser.build_parser
 _LAZY_PARSER_CACHE: dict[tuple[tuple[str, str], ...], tuple[Any, Any]] = {}
 
@@ -47,18 +46,11 @@ def _cached_lazy_parser() -> tuple[Any, Any]:
     return cached
 
 
-def _has_tool(tool_name: str) -> bool:
-    """In-process equivalent of smoke_utils.check_tool without spawning Python."""
-    if tool_name not in _LOCAL_TOOL_CACHE:
-        saved = os.environ.pop("PIXI_EXE", None)
-        clear_tool_caches()
-        try:
-            _LOCAL_TOOL_CACHE[tool_name] = get_tool_path(tool_name) is not None
-        finally:
-            if saved is not None:
-                os.environ["PIXI_EXE"] = saved
-            clear_tool_caches()
-    return _LOCAL_TOOL_CACHE[tool_name]
+def _require_tools(*tool_names: str) -> None:
+    """Skip inside a test's isolated home when required CLI tools are absent."""
+    missing = [name for name in tool_names if get_tool_path(name) is None]
+    if missing:
+        pytest.skip(f"{' or '.join(missing)} missing")
 
 
 pytestmark = [
@@ -179,11 +171,8 @@ class TestPerformanceBoostSmoke:
                 sink.write(src.read_bytes())
             src.unlink()
 
-    @pytest.mark.skipif(
-        not _has_tool("bwa") or not _has_tool("samtools"),
-        reason="bwa or samtools missing",
-    )
     def test_performance_boost_usage(self):
+        _require_tools("bwa", "samtools")
         # Run alignment and check if optimized tools are used
         rc, stdout, stderr = run_cli(
             [
@@ -207,7 +196,7 @@ class TestPerformanceBoostSmoke:
         assert os.path.exists(bam + ".bai")
 
         # Check for optimized tools in logs if they are installed
-        if _has_tool("samblaster"):
+        if get_tool_path("samblaster") is not None:
             assert "Using samblaster" in stdout or "Using samblaster" in stderr
 
 
@@ -227,8 +216,8 @@ class TestExpertScenariosSmoke:
         # Check that common info icons/tags are NOT present
         assert "ℹ️" not in stdout and "ℹ️" not in stderr
 
-    @pytest.mark.skipif(not _has_tool("samtools"), reason="samtools missing")
     def test_multi_region_extract(self, tmp_path):
+        _require_tools("samtools")
         outdir = str(tmp_path)
         region = "chr1:1-1000,chr1:5000-6000"
         args = [
@@ -247,8 +236,8 @@ class TestExpertScenariosSmoke:
         assert os.path.exists(expected_bam)
         assert verify_bam(expected_bam)
 
-    @pytest.mark.skipif(not _has_tool("bcftools"), reason="bcftools missing")
     def test_complex_vcf_filter(self, tmp_path):
+        _require_tools("bcftools")
         outdir = str(tmp_path)
         expr = "QUAL>10 && (POS<5000 || POS>10000)"
         args = [
@@ -265,8 +254,8 @@ class TestExpertScenariosSmoke:
         assert rc == 0
         assert verify_vcf(os.path.join(outdir, "filtered.vcf.gz"), allow_empty=True)
 
-    @pytest.mark.skipif(not _has_tool("samtools"), reason="samtools missing")
     def test_bam_cram_consistency(self, tmp_path, _sliced_fake_bam):
+        _require_tools("samtools")
         in_dir = tmp_path / "in"
         in_dir.mkdir()
         bam = in_dir / "fake.bam"
@@ -335,8 +324,8 @@ class TestSpecialPathsSmoke:
 class TestMixedNamingSmoke:
     """Ported from test_mixed_chrom_naming.sh"""
 
-    @pytest.mark.skipif(not _has_tool("samtools"), reason="samtools missing")
     def test_mixed_chrom_naming_handling(self, tmp_path):
+        _require_tools("samtools")
         outdir = str(tmp_path)
         # Create a BAM with '1' instead of 'chr1' covering the extracted region.
         alt_bam = os.path.join(outdir, "alt_naming.bam")

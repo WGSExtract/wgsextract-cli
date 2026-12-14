@@ -4,7 +4,7 @@ import shutil
 import subprocess
 import sys
 import threading
-from collections.abc import Iterator, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +14,7 @@ from tests.fakes.in_process_cli import _CompletedProcess, _deliver_stream
 from tests.lineage_test_helpers import run_cli_in_process
 from tests.microarray_helpers import kit_text
 from tests.prepared_data import cacheable_tool
-from tests.server_helpers import DAEMON_DIR, Client, _serve
+from tests.server_helpers import DAEMON_DIR, _serve
 from tests.smoke_utils import verify_vcf
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_tabix_tsv
@@ -22,6 +22,7 @@ from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.commands import serve as serve_cmd
 from wgsextract_cli.core import process_registry
+from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
@@ -88,14 +89,15 @@ def _resolve_regular_tool(tool_name: str) -> Path | None:
 
 
 def _matches_resolved(
-    exe: str, expected: Path | None, env: dict[str, str] | None = None
+    exe: str, expected: Path | None, env: Mapping[str, str] | None = None
 ) -> bool:
     if expected is None:
         return False
+    if env is not None and not os.path.isabs(exe):
+        return False
     try:
         has_sep = os.sep in exe or (os.altsep is not None and os.altsep in exe)
-        path_env = env.get("PATH") if env is not None else None
-        candidate = exe if has_sep else shutil.which(exe, path=path_env)
+        candidate = exe if has_sep else shutil.which(exe)
         return bool(candidate) and Path(candidate).resolve() == expected
     except OSError:
         return False
@@ -108,7 +110,7 @@ def _run_pysam_tool(
     bcftools_path: Path | None,
     tabix_path: Path | None,
     allow_samtools_header: bool,
-    env: dict[str, str] | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> tuple[int, str, str] | None:
     if _pysam is None or len(cmd) < 2:
         return None
@@ -406,6 +408,7 @@ def _install_pysam_spawn_hook(
         return prev_spawn(self, name, cmd, factory=factory, **kwargs)
 
     monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate)
     monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
 
 
@@ -425,13 +428,6 @@ def _fast_systematic_runtime(
     _install_pysam_spawn_hook(
         monkeypatch, allow_samtools_header="test_bam_identify" not in request.node.name
     )
-
-
-def _link_or_copy(src: Path, dst: Path) -> None:
-    try:
-        os.link(src, dst)
-    except OSError:
-        shutil.copy2(src, dst)
 
 
 def _ensure_shared_wgsextractd(tmp_path_factory: pytest.TempPathFactory) -> Path | None:
@@ -578,7 +574,7 @@ def fake_data_dir(tmp_path_factory):
     seed = _ensure_fake_data_seed(tmp_path_factory)
     tmp_dir = tmp_path_factory.mktemp("systematic_data")
     for name in _SEED_FILES:
-        _link_or_copy(seed / name, tmp_dir / name)
+        shutil.copy2(seed / name, tmp_dir / name)
     outdir = str(tmp_dir)
     rc, stdout, stderr = run_cli_in_process(
         ["sample", "set", "--input", os.path.join(outdir, "fake.bam"), "--sex", "Male"]
@@ -588,23 +584,9 @@ def fake_data_dir(tmp_path_factory):
 
 
 @pytest.fixture(scope="module")
-def _guided_export_server(
-    tmp_path_factory: pytest.TempPathFactory, fake_data_dir: str
-) -> Iterator[tuple[Client, Path]]:
-    """Share one real wgsextractd daemon across the guided DNA export test cases."""
-    source = Path(fake_data_dir)
-    work_root = tmp_path_factory.mktemp("guided_export_work")
-    daemon_state = tmp_path_factory.mktemp("guided_export_daemon")
-    shared_bin = _ensure_shared_wgsextractd(tmp_path_factory)
-    prev_env = os.environ.get("WGSE_DAEMON_BIN")
-    if shared_bin is not None and not prev_env:
-        os.environ["WGSE_DAEMON_BIN"] = str(shared_bin)
-    try:
-        with _serve(daemon_state, [source, work_root]) as client:
-            yield client, work_root
-    finally:
-        if shared_bin is not None and not prev_env:
-            os.environ.pop("WGSE_DAEMON_BIN", None)
+def _shared_wgsextractd_bin(tmp_path_factory: pytest.TempPathFactory) -> Path | None:
+    """Compile wgsextractd once per session across xdist workers under basetemp."""
+    return _ensure_shared_wgsextractd(tmp_path_factory)
 
 
 def test_info_detailed(fake_data_dir):
@@ -802,24 +784,28 @@ def test_microarray_generation(fake_data_dir):
 @pytest.mark.parametrize("extension", ["bam", "cram", "vcf.gz"])
 def test_1992_guided_dna_export_receives_a_real_job_and_kit(
     fake_data_dir: str,
-    _guided_export_server: tuple[Client, Path],
+    tmp_path: Path,
+    _shared_wgsextractd_bin: Path | None,
+    monkeypatch: pytest.MonkeyPatch,
     extension: str,
 ) -> None:
-    client, work_root = _guided_export_server
+    if _shared_wgsextractd_bin is not None and not os.environ.get("WGSE_DAEMON_BIN"):
+        monkeypatch.setenv("WGSE_DAEMON_BIN", str(_shared_wgsextractd_bin))
     source = Path(fake_data_dir)
-    outdir = work_root / extension.replace(".", "_")
+    case_source = tmp_path / "source"
+    case_source.mkdir(parents=True, exist_ok=True)
+    for name in (*_SEED_FILES, "wgsextract.sample.toml"):
+        src_file = source / name
+        if src_file.is_file():
+            shutil.copy2(src_file, case_source / name)
+    outdir = tmp_path / "out"
     outdir.mkdir(parents=True, exist_ok=True)
-    active_source = source
+    daemon_state = tmp_path / "daemon"
+    daemon_state.mkdir(parents=True, exist_ok=True)
     formats = "all"
     if extension == "bam":
         formats = "23andme_v5"
-        active_source = outdir / "source"
-        active_source.mkdir(parents=True, exist_ok=True)
-        for name in (*_SEED_FILES, "wgsextract.sample.toml"):
-            src_file = source / name
-            if src_file.is_file():
-                _link_or_copy(src_file, active_source / name)
-        templates = active_source / "raw_file_templates"
+        templates = case_source / "raw_file_templates"
         (templates / "head").mkdir(parents=True)
         (templates / "body").mkdir()
         (templates / "head" / "23andMe_V5.txt").write_text(
@@ -831,30 +817,31 @@ def test_1992_guided_dna_export_receives_a_real_job_and_kit(
         (templates / "body" / "23andMe_V5_2.txt").write_text(
             "rs456\tMT\t100\n", encoding="utf-8"
         )
-    input_path = active_source / f"fake.{extension}"
-    if extension == "cram":
-        status, declared = client.request(
+    with _serve(daemon_state, [case_source, outdir]) as client:
+        input_path = case_source / f"fake.{extension}"
+        if extension == "cram":
+            status, declared = client.request(
+                "POST",
+                "/ops/sample/set?wait=30",
+                {"input": str(input_path), "sex": "Male"},
+            )
+            assert status == 200 and declared["status"] == "succeeded", declared
+        status, op = client.request("GET", "/ops/microarray")
+        assert status == 200 and "formats" in op["params"]["properties"]
+        status, queued = client.request(
             "POST",
-            "/ops/sample/set?wait=30",
-            {"input": str(input_path), "sex": "Male"},
+            "/ops/microarray",
+            {
+                "input": str(input_path),
+                "formats": formats,
+                "ref": str(case_source / "systematic_fake_ref.fa"),
+                "ref_vcf_tab": str(case_source / "dummy_snps.tab.gz"),
+                "outdir": str(outdir),
+                "threads": 1,
+            },
         )
-        assert status == 200 and declared["status"] == "succeeded", declared
-    status, op = client.request("GET", "/ops/microarray")
-    assert status == 200 and "formats" in op["params"]["properties"]
-    status, queued = client.request(
-        "POST",
-        "/ops/microarray",
-        {
-            "input": str(input_path),
-            "formats": formats,
-            "ref": str(active_source / "systematic_fake_ref.fa"),
-            "ref_vcf_tab": str(active_source / "dummy_snps.tab.gz"),
-            "outdir": str(outdir),
-            "threads": 1,
-        },
-    )
-    assert status == 202
-    status, job = client.request("GET", f"/jobs/{queued['id']}?wait=60")
+        assert status == 202
+        status, job = client.request("GET", f"/jobs/{queued['id']}?wait=60")
 
     assert status == 200 and job["status"] == "succeeded", job
     kit = next(

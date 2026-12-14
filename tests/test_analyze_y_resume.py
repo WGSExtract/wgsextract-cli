@@ -5,7 +5,7 @@ import os
 import shutil
 import subprocess
 import threading
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +19,7 @@ from tests.test_analyze_workflows import fake as fake
 from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.core import process_registry
+from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
@@ -65,14 +66,15 @@ def _resolve_regular_tool(tool_name: str) -> Path | None:
 
 
 def _matches_resolved(
-    exe: str, expected: Path | None, env: dict[str, str] | None = None
+    exe: str, expected: Path | None, env: Mapping[str, str] | None = None
 ) -> bool:
     if expected is None:
         return False
+    if env is not None and not os.path.isabs(exe):
+        return False
     try:
         has_sep = os.sep in exe or (os.altsep is not None and os.altsep in exe)
-        path_env = env.get("PATH") if env is not None else None
-        candidate = exe if has_sep else shutil.which(exe, path=path_env)
+        candidate = exe if has_sep else shutil.which(exe)
         return bool(candidate) and Path(candidate).resolve() == expected
     except OSError:
         return False
@@ -81,7 +83,7 @@ def _matches_resolved(
 def _run_pysam_samtools(
     cmd: list[str],
     samtools_path: Path | None,
-    env: dict[str, str] | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> tuple[int, str, str] | None:
     if (
         _pysam is None
@@ -224,6 +226,7 @@ def _fast_y_resume_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
         return prev_spawn(self, name, cmd, factory=factory, **kwargs)
 
     monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate)
     monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
 
 

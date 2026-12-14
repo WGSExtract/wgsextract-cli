@@ -12,7 +12,7 @@ import shutil
 import stat
 import subprocess
 import threading
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -31,11 +31,7 @@ from tests.htslib_helpers import (
 )
 from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vcf_pipeline_helpers import (
-    fast_bgzip_bytes,
-    read_vcf_info,
-    read_vcf_rows,
-)
+from tests.vcf_pipeline_helpers import fast_bgzip_bytes
 from tests.vcf_pipeline_helpers import (
     fast_bgzip_index as bgzip_index,
 )
@@ -47,6 +43,7 @@ from wgsextract_cli import api
 from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.commands.vcf import basic
 from wgsextract_cli.core import process_registry
+from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
@@ -95,14 +92,15 @@ def _resolve_regular_tool(tool_name: str) -> Path | None:
 
 
 def _matches_resolved(
-    exe: str, expected: Path | None, env: dict[str, str] | None = None
+    exe: str, expected: Path | None, env: Mapping[str, str] | None = None
 ) -> bool:
     if expected is None:
         return False
+    if env is not None and not os.path.isabs(exe):
+        return False
     try:
         has_sep = os.sep in exe or (os.altsep is not None and os.altsep in exe)
-        path_env = env.get("PATH") if env is not None else None
-        candidate = exe if has_sep else shutil.which(exe, path=path_env)
+        candidate = exe if has_sep else shutil.which(exe)
         return bool(candidate) and Path(candidate).resolve() == expected
     except OSError:
         return False
@@ -114,7 +112,7 @@ def _run_pysam_tool(
     samtools_path: Path | None,
     bcftools_path: Path | None,
     tabix_path: Path | None,
-    env: dict[str, str] | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> tuple[int, str, str] | None:
     if _pysam is None or len(cmd) < 2:
         return None
@@ -353,6 +351,7 @@ def _fast_vcf_basic_runtime(
         return prev_spawn(self, name, cmd, factory=factory, **kwargs)
 
     monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate)
     monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
 
 
@@ -848,11 +847,8 @@ def test_annotate_copies_ids_and_hg_from_the_annotation_vcf(tmp_path):
         str(outdir),
     )
     out = outdir / "annotated.vcf.gz"
-    rows = [
-        f"{row[1]} {row[2]} {read_vcf_info(row).get('HG', '.')}"
-        for row in read_vcf_rows(out)
-    ]
-    assert rows == [
+    query = ["bcftools", "query", "-f", "%POS %ID %INFO/HG\n", str(out)]
+    assert run_command(query, capture_output=True).stdout.splitlines() == [
         "100 rs1 R1b",
         "200 . .",
     ]
@@ -921,26 +917,9 @@ def rewritten_vcf(tmp_path, _rewritten_vcf_template):
     return vcf
 
 
-def _resolve_htslib_index(vcf_path: str) -> str | None:
-    p = Path(vcf_path)
-    for candidate in (
-        Path(f"{vcf_path}.tbi"),
-        Path(f"{vcf_path}.csi"),
-        p.with_suffix(".tbi"),
-        p.with_suffix(".csi"),
-    ):
-        if candidate.is_file():
-            return str(candidate)
-    return None
-
-
 def _index_test_query(vcf: str, position: int = 50000) -> str:
-    if _pysam is not None:
-        if "##idx##" in vcf:
-            vcf_path, idx_path = vcf.split("##idx##", 1)
-        else:
-            vcf_path = vcf
-            idx_path = _resolve_htslib_index(vcf_path) or ""
+    if _pysam is not None and "##idx##" in vcf:
+        vcf_path, idx_path = vcf.split("##idx##", 1)
         if idx_path and Path(vcf_path).is_file() and Path(idx_path).is_file():
             with _PYSAM_LOCK:
                 prev = _pysam.set_verbosity(0)

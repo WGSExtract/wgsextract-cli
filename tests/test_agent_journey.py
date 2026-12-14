@@ -138,7 +138,15 @@ def test_an_agent_gets_from_top_level_help_to_a_23andme_file(tmp_path: Path):
     assert not mistake.stdout
 
     # 5. The run's JSON result (stdout carries nothing else) lists the kit.
-    run = _cli(*words, check=False)
+    # Run the final discovered command as a real module subprocess so the real
+    # `python -m wgsextract_cli.main` entry point stays covered end to end.
+    run = subprocess.run(
+        [sys.executable, "-m", "wgsextract_cli.main", *words],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
     assert run.returncode == 0, run.stderr[-3000:]
     result = json.loads(run.stdout)
     assert result["status"] == "ok"
