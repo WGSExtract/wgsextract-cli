@@ -20,6 +20,9 @@ export type PolicyLocaleCode = (typeof SUPPORTED_POLICY_LOCALES)[number];
 export type PolicyNetworkMode = "off" | "low" | "full";
 export type PolicyDesktopConsentState = "pending" | "accepted" | "deferred";
 export type PolicyUseType = "personal" | "academic" | "commercial";
+export type PolicyLicenseStatus = "verified" | "unverified";
+export type PolicyCommercialStatus = "allowed" | "restricted" | "unverified";
+export type PolicyUseDecision = "allowed" | "disallowed" | "unverified";
 
 export const EU_COUNTRY_CODES: ReadonlySet<string> = new Set([
     "AT", "BE", "BG", "CY", "CZ", "DE", "DK", "EE", "ES",
@@ -118,10 +121,12 @@ export interface PgsRestrictedScoreEntry {
 }
 
 export interface PgsCatalogPolicy {
+    readonly academic_only_license_regex: string;
     readonly attribution_license_regex: string;
     readonly catalog_origin: string;
     readonly curated_scores: Readonly<Record<string, string>>;
     readonly default_license: string;
+    readonly noncommercial_license_regex: string;
     readonly restricted_scores: Readonly<Record<string, PgsRestrictedScoreEntry>>;
     readonly weights_root: string;
 }
@@ -129,11 +134,13 @@ export interface PgsCatalogPolicy {
 export interface ResourceLicenseEntry {
     readonly allowed_use: readonly PolicyUseType[];
     readonly attribution: string;
+    readonly commercial_status: PolicyCommercialStatus;
     readonly license: string;
     readonly license_url: string;
     readonly redistributable: boolean;
     readonly restrictions: string;
     readonly summary: string;
+    readonly use_status: PolicyLicenseStatus;
 }
 
 export interface CyriusLicensePolicy {
@@ -1104,6 +1111,28 @@ export function resolvePolicy(
         "licenses",
         "defaults/licenses.json",
     );
+    for (const [resId, entry] of Object.entries(licenses.resource_licenses)) {
+        if (entry.use_status === "unverified") {
+            if (entry.allowed_use.length > 0) {
+                throw new Error(`Unverified resource license ${resId} must not declare allowed_use`);
+            }
+            if (entry.commercial_status === "allowed") {
+                throw new Error(`Unverified resource license ${resId} cannot have commercial_status="allowed"`);
+            }
+        } else {
+            if (entry.allowed_use.length === 0) {
+                throw new Error(`Verified resource license ${resId} must declare non-empty allowed_use`);
+            }
+            const expectedCommercial: PolicyCommercialStatus = entry.allowed_use.includes("commercial")
+                ? "allowed"
+                : "restricted";
+            if (entry.commercial_status !== expectedCommercial) {
+                throw new Error(
+                    `Resource license ${resId} commercial_status=${entry.commercial_status} contradicts allowed_use`,
+                );
+            }
+        }
+    }
     const networkLinks = validatePolicyDocument<NetworkLinksPolicy>(
         getOwn(sources.defaults as unknown as Record<string, unknown>, "network_links"),
         "network_links",
@@ -1421,13 +1450,22 @@ export function healthGateTexts(options: PolicyResolveOptions = {}): HealthGateR
 }
 
 const RESOURCE_LICENSE_ALIASES: ReadonlyMap<string, string> = new Map([
+    ["ancestry-ref", "ancestry"],
+    ["benchmark-ont-hg002", "benchmark_ont_hg002"],
+    ["clair3-models-rerio", "clair3_models_rerio"],
     ["gene-map", "gene_map"],
+    ["gerp-hg19", "gerp_hg19"],
+    ["gerp-hg38", "gerp_hg38"],
+    ["gnomad-v2.1.1", "gnomad_v2"],
+    ["gnomad-v4.1", "gnomad_v4"],
     ["haplogrep:mitotree-rcrs", "mitotree_rcrs"],
     ["microarray-targets", "microarray"],
     ["mitotree-rcrs", "mitotree_rcrs"],
     ["ucsc-liftover-chains", "ucsc_liftover_chains"],
     ["yleaf-ybrowse-positions", "yleaf_ybrowse_positions"],
     ["yleaf-yfull-tree", "yleaf_yfull_tree"],
+    ["yleaf:yfull-positions", "yleaf_ybrowse_positions"],
+    ["yleaf:yfull-tree", "yleaf_yfull_tree"],
 ]);
 
 const TOOL_LICENSE_ALIASES: ReadonlyMap<string, "cyrius" | "dorado" | "gene_iobio" | "paraphase"> = new Map([
@@ -1449,6 +1487,8 @@ export interface UseRestriction {
     readonly allowed_use: readonly PolicyUseType[];
     readonly summary: string;
     readonly license_url: string;
+    readonly use_status: PolicyLicenseStatus;
+    readonly commercial_status: PolicyCommercialStatus;
 }
 
 const compiledPgsAttributionPatterns = new Map<string, RegExp>();
@@ -1590,6 +1630,8 @@ export function useRestriction(
             allowed_use: resEntry.allowed_use,
             summary: resEntry.summary,
             license_url: resEntry.license_url,
+            use_status: resEntry.use_status,
+            commercial_status: resEntry.commercial_status,
         };
     }
     const toolKey = TOOL_LICENSE_ALIASES.get(raw) ?? TOOL_LICENSE_ALIASES.get(raw.toLowerCase());
@@ -1601,6 +1643,8 @@ export function useRestriction(
                 allowed_use: tools.cyrius.allowed_use,
                 summary: tools.cyrius.note,
                 license_url: tools.cyrius.license_url,
+                use_status: "verified",
+                commercial_status: tools.cyrius.allowed_use.includes("commercial") ? "allowed" : "restricted",
             };
         }
         if (toolKey === "dorado") {
@@ -1609,6 +1653,8 @@ export function useRestriction(
                 allowed_use: tools.dorado.allowed_use,
                 summary: `${tools.dorado.name}: ${tools.dorado.terms}.`,
                 license_url: tools.dorado.url,
+                use_status: "verified",
+                commercial_status: tools.dorado.allowed_use.includes("commercial") ? "allowed" : "restricted",
             };
         }
         if (toolKey === "gene_iobio") {
@@ -1617,6 +1663,8 @@ export function useRestriction(
                 allowed_use: tools.gene_iobio.allowed_use,
                 summary: tools.gene_iobio.license_summary,
                 license_url: tools.gene_iobio.license_url,
+                use_status: "verified",
+                commercial_status: tools.gene_iobio.allowed_use.includes("commercial") ? "allowed" : "restricted",
             };
         }
         return {
@@ -1624,6 +1672,8 @@ export function useRestriction(
             allowed_use: tools.paraphase.allowed_use,
             summary: `Paraphase v${tools.paraphase.pinned_bsd_version} (${tools.paraphase.bsd_license}).`,
             license_url: tools.paraphase.license_url,
+            use_status: "verified",
+            commercial_status: tools.paraphase.allowed_use.includes("commercial") ? "allowed" : "restricted",
         };
     }
     const pgsKey = raw.startsWith("pgs-score:") ? raw.slice("pgs-score:".length) : raw;
@@ -1634,17 +1684,19 @@ export function useRestriction(
             allowed_use: pgsEntry.allowed_use,
             summary: pgsEntry.summary,
             license_url: pgsEntry.license_url,
+            use_status: "verified",
+            commercial_status: pgsEntry.allowed_use.includes("commercial") ? "allowed" : "restricted",
         };
     }
     return undefined;
 }
 
-/** Return true when useType is permitted for resourceOrFeatureId by central licence policy. */
-export function isUseAllowed(
+/** Return the tri-state policy decision ("allowed", "disallowed", or "unverified"). */
+export function usePolicyDecision(
     resourceOrFeatureId: string,
     useType: string | null | undefined = undefined,
     policy: ResolvedPolicyPayload = defaultPolicy(),
-): boolean {
+): PolicyUseDecision {
     const restriction = useRestriction(resourceOrFeatureId, policy);
     if (restriction === undefined) {
         throw new Error(`Unknown resource or feature license: ${resourceOrFeatureId}`);
@@ -1653,7 +1705,22 @@ export function isUseAllowed(
     if (active === undefined) {
         throw new Error(`Invalid use_type: ${String(useType)}`);
     }
-    return restriction.allowed_use.includes(active);
+    if (restriction.use_status === "verified") {
+        return restriction.allowed_use.includes(active) ? "allowed" : "disallowed";
+    }
+    if (active === "commercial" && restriction.commercial_status === "restricted") {
+        return "disallowed";
+    }
+    return "unverified";
+}
+
+/** Return true ONLY when useType has a verified grant for resourceOrFeatureId. */
+export function isUseAllowed(
+    resourceOrFeatureId: string,
+    useType: string | null | undefined = undefined,
+    policy: ResolvedPolicyPayload = defaultPolicy(),
+): boolean {
+    return usePolicyDecision(resourceOrFeatureId, useType, policy) === "allowed";
 }
 
 export type YDnaSexGateMode = "block_unless_forced" | "warn_only" | "none";

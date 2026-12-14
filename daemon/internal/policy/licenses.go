@@ -32,13 +32,54 @@ var (
 )
 
 var resourceLicenseAliases = map[string]string{
+	"ancestry-ref":            "ancestry",
+	"benchmark-ont-hg002":     "benchmark_ont_hg002",
+	"clair3-models-rerio":     "clair3_models_rerio",
 	"gene-map":                "gene_map",
+	"gerp-hg19":               "gerp_hg19",
+	"gerp-hg38":               "gerp_hg38",
+	"gnomad-v2.1.1":           "gnomad_v2",
+	"gnomad-v4.1":             "gnomad_v4",
 	"haplogrep:mitotree-rcrs": "mitotree_rcrs",
 	"microarray-targets":      "microarray",
 	"mitotree-rcrs":           "mitotree_rcrs",
 	"ucsc-liftover-chains":    "ucsc_liftover_chains",
 	"yleaf-ybrowse-positions": "yleaf_ybrowse_positions",
 	"yleaf-yfull-tree":        "yleaf_yfull_tree",
+	"yleaf:yfull-positions":   "yleaf_ybrowse_positions",
+	"yleaf:yfull-tree":        "yleaf_yfull_tree",
+}
+
+func validateResourceLicenseEntries(entries map[string]ResourceLicenseEntry) error {
+	for id, entry := range entries {
+		if entry.UseStatus == LicenseStatusUnverified {
+			if len(entry.AllowedUse) > 0 {
+				return fmt.Errorf("unverified resource license %q must not declare allowed_use", id)
+			}
+			if entry.CommercialStatus == CommercialStatusAllowed {
+				return fmt.Errorf("unverified resource license %q cannot have commercial_status=allowed", id)
+			}
+			continue
+		}
+		if len(entry.AllowedUse) == 0 {
+			return fmt.Errorf("verified resource license %q must declare non-empty allowed_use", id)
+		}
+		hasCommercial := false
+		for _, item := range entry.AllowedUse {
+			if item == UseTypeCommercial {
+				hasCommercial = true
+				break
+			}
+		}
+		expected := CommercialStatusRestricted
+		if hasCommercial {
+			expected = CommercialStatusAllowed
+		}
+		if entry.CommercialStatus != expected {
+			return fmt.Errorf("resource license %q commercial_status=%q contradicts allowed_use", id, entry.CommercialStatus)
+		}
+	}
+	return nil
 }
 
 var toolLicenseAliases = map[string]ToolLicenseID{
@@ -57,10 +98,37 @@ var toolLicenseAliases = map[string]ToolLicenseID{
 
 // UseRestriction describes the allowed use_type values and terms for a resource, tool, or score.
 type UseRestriction struct {
-	ID         string
-	AllowedUse []UseType
-	Summary    string
-	LicenseURL string
+	ID               string
+	AllowedUse       []UseType
+	Summary          string
+	LicenseURL       string
+	UseStatus        LicenseStatus
+	CommercialStatus CommercialStatus
+}
+
+// DecisionFor computes the tri-state policy decision for active use_type.
+func (r UseRestriction) DecisionFor(active UseType) UseDecision {
+	if r.UseStatus == LicenseStatusVerified {
+		for _, allowed := range r.AllowedUse {
+			if allowed == active {
+				return UseDecisionAllowed
+			}
+		}
+		return UseDecisionDisallowed
+	}
+	if active == UseTypeCommercial && r.CommercialStatus == CommercialStatusRestricted {
+		return UseDecisionDisallowed
+	}
+	return UseDecisionUnverified
+}
+
+func commercialStatusFromAllowed(allowed []UseType) CommercialStatus {
+	for _, item := range allowed {
+		if item == UseTypeCommercial {
+			return CommercialStatusAllowed
+		}
+	}
+	return CommercialStatusRestricted
 }
 
 var (
@@ -357,10 +425,12 @@ func (p *ResolvedPolicy) UseRestriction(resourceOrFeatureID string) (UseRestrict
 	if entry, ok := p.Licenses.ResourceLicenses[canonical]; ok {
 		allowed := append([]UseType(nil), entry.AllowedUse...)
 		return UseRestriction{
-			ID:         canonical,
-			AllowedUse: allowed,
-			Summary:    entry.Summary,
-			LicenseURL: entry.LicenseURL,
+			ID:               canonical,
+			AllowedUse:       allowed,
+			Summary:          entry.Summary,
+			LicenseURL:       entry.LicenseURL,
+			UseStatus:        entry.UseStatus,
+			CommercialStatus: entry.CommercialStatus,
 		}, true
 	}
 	toolKey, ok := toolLicenseAliases[raw]
@@ -372,78 +442,94 @@ func (p *ResolvedPolicy) UseRestriction(resourceOrFeatureID string) (UseRestrict
 		switch toolKey {
 		case ToolLicenseCyrius:
 			return UseRestriction{
-				ID:         string(ToolLicenseCyrius),
-				AllowedUse: append([]UseType(nil), tools.Cyrius.AllowedUse...),
-				Summary:    tools.Cyrius.Note,
-				LicenseURL: tools.Cyrius.LicenseURL,
+				ID:               string(ToolLicenseCyrius),
+				AllowedUse:       append([]UseType(nil), tools.Cyrius.AllowedUse...),
+				Summary:          tools.Cyrius.Note,
+				LicenseURL:       tools.Cyrius.LicenseURL,
+				UseStatus:        LicenseStatusVerified,
+				CommercialStatus: commercialStatusFromAllowed(tools.Cyrius.AllowedUse),
 			}, true
 		case ToolLicenseDorado:
 			return UseRestriction{
-				ID:         string(ToolLicenseDorado),
-				AllowedUse: append([]UseType(nil), tools.Dorado.AllowedUse...),
-				Summary:    fmt.Sprintf("%s: %s.", tools.Dorado.Name, tools.Dorado.Terms),
-				LicenseURL: tools.Dorado.URL,
+				ID:               string(ToolLicenseDorado),
+				AllowedUse:       append([]UseType(nil), tools.Dorado.AllowedUse...),
+				Summary:          fmt.Sprintf("%s: %s.", tools.Dorado.Name, tools.Dorado.Terms),
+				LicenseURL:       tools.Dorado.URL,
+				UseStatus:        LicenseStatusVerified,
+				CommercialStatus: commercialStatusFromAllowed(tools.Dorado.AllowedUse),
 			}, true
 		case ToolLicenseGeneIobio:
 			return UseRestriction{
-				ID:         string(ToolLicenseGeneIobio),
-				AllowedUse: append([]UseType(nil), tools.GeneIobio.AllowedUse...),
-				Summary:    tools.GeneIobio.LicenseSummary,
-				LicenseURL: tools.GeneIobio.LicenseURL,
+				ID:               string(ToolLicenseGeneIobio),
+				AllowedUse:       append([]UseType(nil), tools.GeneIobio.AllowedUse...),
+				Summary:          tools.GeneIobio.LicenseSummary,
+				LicenseURL:       tools.GeneIobio.LicenseURL,
+				UseStatus:        LicenseStatusVerified,
+				CommercialStatus: commercialStatusFromAllowed(tools.GeneIobio.AllowedUse),
 			}, true
 		case ToolLicenseParaphase:
 			return UseRestriction{
-				ID:         string(ToolLicenseParaphase),
-				AllowedUse: append([]UseType(nil), tools.Paraphase.AllowedUse...),
-				Summary:    fmt.Sprintf("Paraphase v%s (%s).", tools.Paraphase.PinnedBSDVersion, tools.Paraphase.BSDLicense),
-				LicenseURL: tools.Paraphase.LicenseURL,
+				ID:               string(ToolLicenseParaphase),
+				AllowedUse:       append([]UseType(nil), tools.Paraphase.AllowedUse...),
+				Summary:          fmt.Sprintf("Paraphase v%s (%s).", tools.Paraphase.PinnedBSDVersion, tools.Paraphase.BSDLicense),
+				LicenseURL:       tools.Paraphase.LicenseURL,
+				UseStatus:        LicenseStatusVerified,
+				CommercialStatus: commercialStatusFromAllowed(tools.Paraphase.AllowedUse),
 			}, true
 		}
 	}
 	pgsKey := strings.TrimPrefix(raw, "pgs-score:")
 	if score, ok := p.Licenses.PgsCatalog.RestrictedScores[pgsKey]; ok {
 		return UseRestriction{
-			ID:         pgsKey,
-			AllowedUse: append([]UseType(nil), score.AllowedUse...),
-			Summary:    score.Summary,
-			LicenseURL: score.LicenseURL,
+			ID:               pgsKey,
+			AllowedUse:       append([]UseType(nil), score.AllowedUse...),
+			Summary:          score.Summary,
+			LicenseURL:       score.LicenseURL,
+			UseStatus:        LicenseStatusVerified,
+			CommercialStatus: commercialStatusFromAllowed(score.AllowedUse),
 		}, true
 	}
 	return UseRestriction{}, false
 }
 
-// IsUseAllowed reports whether useType is permitted for resourceOrFeatureID.
-func (p *ResolvedPolicy) IsUseAllowed(resourceOrFeatureID string, useType UseType) (bool, error) {
+// UsePolicyDecision returns the tri-state policy decision ("allowed", "disallowed", or "unverified").
+func (p *ResolvedPolicy) UsePolicyDecision(resourceOrFeatureID string, useType UseType) (UseDecision, error) {
 	if p == nil {
-		return false, fmt.Errorf("%w: policy unavailable", ErrUnknownResourceLicense)
+		return "", fmt.Errorf("%w: policy unavailable", ErrUnknownResourceLicense)
 	}
 	restriction, ok := p.UseRestriction(resourceOrFeatureID)
 	if !ok {
-		return false, fmt.Errorf("%w: %q", ErrUnknownResourceLicense, resourceOrFeatureID)
+		return "", fmt.Errorf("%w: %q", ErrUnknownResourceLicense, resourceOrFeatureID)
 	}
 	active := p.DefaultUseType()
 	if strings.TrimSpace(string(useType)) != "" {
 		parsed, valid := p.ParseUseType(string(useType))
 		if !valid {
-			return false, fmt.Errorf("%w: %q", ErrInvalidUseType, useType)
+			return "", fmt.Errorf("%w: %q", ErrInvalidUseType, useType)
 		}
 		active = parsed
 	}
-	for _, allowed := range restriction.AllowedUse {
-		if allowed == active {
-			return true, nil
-		}
-	}
-	return false, nil
+	return restriction.DecisionFor(active), nil
 }
 
-// RequireAllowedUse refuses resourceOrFeatureID when useType is excluded by its licence.
+// IsUseAllowed reports whether useType has a verified grant for resourceOrFeatureID.
+// Unverified entries return false so callers never receive a false-affirmative grant.
+func (p *ResolvedPolicy) IsUseAllowed(resourceOrFeatureID string, useType UseType) (bool, error) {
+	decision, err := p.UsePolicyDecision(resourceOrFeatureID, useType)
+	if err != nil {
+		return false, err
+	}
+	return decision == UseDecisionAllowed, nil
+}
+
+// RequireAllowedUse refuses resourceOrFeatureID when useType is disallowed by its licence.
+// Unverified entries without a verified commercial restriction are not blocked.
 func (p *ResolvedPolicy) RequireAllowedUse(resourceOrFeatureID string, useType UseType) error {
-	allowed, err := p.IsUseAllowed(resourceOrFeatureID, useType)
+	decision, err := p.UsePolicyDecision(resourceOrFeatureID, useType)
 	if err != nil {
 		return err
 	}
-	if allowed {
+	if decision != UseDecisionDisallowed {
 		return nil
 	}
 	restriction, _ := p.UseRestriction(resourceOrFeatureID)
@@ -451,20 +537,24 @@ func (p *ResolvedPolicy) RequireAllowedUse(resourceOrFeatureID string, useType U
 	if parsed, valid := p.ParseUseType(string(useType)); valid {
 		active = parsed
 	}
-	allowedParts := make([]string, len(restriction.AllowedUse))
-	for i, item := range restriction.AllowedUse {
-		allowedParts[i] = string(item)
+	allowedPart := " (commercial use restricted; conversion terms unverified)"
+	if len(restriction.AllowedUse) > 0 {
+		allowedParts := make([]string, len(restriction.AllowedUse))
+		for i, item := range restriction.AllowedUse {
+			allowedParts[i] = string(item)
+		}
+		allowedPart = fmt.Sprintf(" (allowed: %s)", strings.Join(allowedParts, ", "))
 	}
 	termsPart := ""
 	if restriction.LicenseURL != "" {
 		termsPart = " Terms: " + restriction.LicenseURL
 	}
 	return fmt.Errorf(
-		"%w: %s is not available for use_type=%q (allowed: %s). Licence: %s%s",
+		"%w: %s is not available for use_type=%q%s. Licence: %s%s",
 		ErrUseTypeDisallowed,
 		restriction.ID,
 		active,
-		strings.Join(allowedParts, ", "),
+		allowedPart,
 		restriction.Summary,
 		termsPart,
 	)

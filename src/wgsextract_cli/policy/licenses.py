@@ -10,10 +10,12 @@ from types import MappingProxyType
 
 from .loader import load_default_policy, load_policy, normalize_policy_locale
 from .models import (
+    CommercialStatus,
     CyriusLicensePolicy,
     DoradoLicensePolicy,
     GeneIobioLicensePolicy,
     LicensesPolicy,
+    LicenseStatus,
     ParaphaseLicensePolicy,
     PgsCatalogPolicy,
     PgsRestrictedScoreEntry,
@@ -21,6 +23,7 @@ from .models import (
     ResolvedPolicy,
     ResourceLicenseEntry,
     ToolLicensesPolicy,
+    UseDecision,
     UseType,
     UseTypesPolicy,
 )
@@ -28,15 +31,27 @@ from .models import (
 # Maps GUI/CLI dataset aliases to their canonical resource_licenses key in licenses.json.
 _RESOURCE_LICENSE_ALIASES: Mapping[str, str] = MappingProxyType(
     {
+        "ancestry-ref": "ancestry",
+        "benchmark-ont-hg002": "benchmark_ont_hg002",
+        "clair3-models-rerio": "clair3_models_rerio",
         "gene-map": "gene_map",
+        "gerp-hg19": "gerp_hg19",
+        "gerp-hg38": "gerp_hg38",
+        "gnomad-v2.1.1": "gnomad_v2",
+        "gnomad-v4.1": "gnomad_v4",
         "haplogrep:mitotree-rcrs": "mitotree_rcrs",
         "microarray-targets": "microarray",
         "mitotree-rcrs": "mitotree_rcrs",
         "ucsc-liftover-chains": "ucsc_liftover_chains",
         "yleaf-ybrowse-positions": "yleaf_ybrowse_positions",
         "yleaf-yfull-tree": "yleaf_yfull_tree",
+        "yleaf:yfull-positions": "yleaf_ybrowse_positions",
+        "yleaf:yfull-tree": "yleaf_yfull_tree",
     }
 )
+
+# URL fragment identifying ONT Rerio-derived Clair3 PyTorch checkpoints.
+_CLAIR3_RERIO_URL_MARKER = "/clair3_models_rerio_pytorch/"
 
 # Maps tool/feature aliases to their canonical tool_licenses key in licenses.json.
 _TOOL_LICENSE_ALIASES: Mapping[str, str] = MappingProxyType(
@@ -64,6 +79,15 @@ class UseRestriction:
     allowed_use: tuple[UseType, ...]
     summary: str
     license_url: str
+    use_status: LicenseStatus = "verified"
+    commercial_status: CommercialStatus = "allowed"
+
+    def decision_for(self, active: UseType) -> UseDecision:
+        if self.use_status == "verified":
+            return "allowed" if active in self.allowed_use else "disallowed"
+        if active == "commercial" and self.commercial_status == "restricted":
+            return "disallowed"
+        return "unverified"
 
 
 @lru_cache(maxsize=8)
@@ -110,6 +134,43 @@ def pgs_catalog_policy() -> PgsCatalogPolicy:
 def pgs_attribution_license_pattern() -> re.Pattern[str]:
     """Compiled regex matching CC-BY-4.0-only author licence strings."""
     return re.compile(pgs_catalog_policy().attribution_license_regex)
+
+
+@lru_cache(maxsize=1)
+def pgs_noncommercial_license_pattern() -> re.Pattern[str]:
+    """Compiled regex matching unambiguous non-commercial PGS author licence clauses."""
+    return re.compile(pgs_catalog_policy().noncommercial_license_regex)
+
+
+@lru_cache(maxsize=1)
+def pgs_academic_only_license_pattern() -> re.Pattern[str]:
+    """Compiled regex matching unambiguous academic-only PGS author licence clauses."""
+    return re.compile(pgs_catalog_policy().academic_only_license_regex)
+
+
+def pgs_license_text_allowed_use(
+    license_text: str | None,
+) -> tuple[UseType, ...] | None:
+    """Infer an explicit ``allowed_use`` restriction from unambiguous PGS licence text.
+
+    Returns ``None`` when the licence text imposes no unambiguous non-commercial
+    or academic-only restriction (keeping permissive or unknown custom licences
+    unblocked).
+    """
+    text = " ".join(str(license_text or "").split())
+    if not text:
+        return None
+    catalog = pgs_catalog_policy()
+    if text.startswith(catalog.default_license):
+        return None
+    normalized = text.casefold().rstrip(".")
+    if pgs_attribution_license_pattern().fullmatch(normalized) is not None:
+        return None
+    if pgs_academic_only_license_pattern().search(normalized) is not None:
+        return ("academic",)
+    if pgs_noncommercial_license_pattern().search(normalized) is not None:
+        return ("personal", "academic")
+    return None
 
 
 def is_pgs_author_license(license_text: str | None) -> bool:
@@ -191,8 +252,9 @@ def normalize_use_type(value: str | None = None) -> UseType:
 
 def configured_use_type() -> UseType:
     """Read ``use_type`` from config.toml (unset counts as ``personal``)."""
-    from wgsextract_cli.core.config import settings
+    from wgsextract_cli.core.config import ensure_settings_loaded, settings
 
+    ensure_settings_loaded()
     raw = settings.get("use_type")
     if raw is None:
         return use_types_policy().default_use_type
@@ -209,14 +271,39 @@ def _tool_restriction(tool_key: str) -> UseRestriction:
     tools = tool_licenses_policy()
     if tool_key == "cyrius":
         c = tools.cyrius
-        return UseRestriction("cyrius", c.allowed_use, c.note, c.license_url)
+        return UseRestriction(
+            "cyrius",
+            c.allowed_use,
+            c.note,
+            c.license_url,
+            use_status="verified",
+            commercial_status="allowed"
+            if "commercial" in c.allowed_use
+            else "restricted",
+        )
     if tool_key == "dorado":
         d = tools.dorado
-        return UseRestriction("dorado", d.allowed_use, f"{d.name}: {d.terms}.", d.url)
+        return UseRestriction(
+            "dorado",
+            d.allowed_use,
+            f"{d.name}: {d.terms}.",
+            d.url,
+            use_status="verified",
+            commercial_status="allowed"
+            if "commercial" in d.allowed_use
+            else "restricted",
+        )
     if tool_key == "gene_iobio":
         g = tools.gene_iobio
         return UseRestriction(
-            "gene_iobio", g.allowed_use, g.license_summary, g.license_url
+            "gene_iobio",
+            g.allowed_use,
+            g.license_summary,
+            g.license_url,
+            use_status="verified",
+            commercial_status="allowed"
+            if "commercial" in g.allowed_use
+            else "restricted",
         )
     if tool_key == "paraphase":
         p = tools.paraphase
@@ -225,6 +312,10 @@ def _tool_restriction(tool_key: str) -> UseRestriction:
             p.allowed_use,
             f"Paraphase v{p.pinned_bsd_version} ({p.bsd_license}).",
             p.license_url,
+            use_status="verified",
+            commercial_status="allowed"
+            if "commercial" in p.allowed_use
+            else "restricted",
         )
     raise KeyError(f"Unknown tool license {tool_key!r}")
 
@@ -243,6 +334,8 @@ def use_restriction(resource_or_feature_id: str) -> UseRestriction | None:
             allowed_use=entry.allowed_use,
             summary=entry.summary,
             license_url=entry.license_url,
+            use_status=entry.use_status,
+            commercial_status=entry.commercial_status,
         )
     tool_key = _TOOL_LICENSE_ALIASES.get(raw) or _TOOL_LICENSE_ALIASES.get(raw.lower())
     if tool_key is not None:
@@ -254,18 +347,39 @@ def use_restriction(resource_or_feature_id: str) -> UseRestriction | None:
             allowed_use=score.allowed_use,
             summary=score.summary,
             license_url=score.license_url,
+            use_status="verified",
+            commercial_status="allowed"
+            if "commercial" in score.allowed_use
+            else "restricted",
         )
     return None
 
 
-def allowed_use_for(resource_or_feature_id: str) -> tuple[UseType, ...]:
-    """Return the allowed use_type set for a registered resource, tool, or score."""
+def allowed_use_for(resource_or_feature_id: str) -> tuple[UseType, ...] | None:
+    """Return the verified allowed use_type set, or None when use_status is unverified."""
     restriction = use_restriction(resource_or_feature_id)
     if restriction is None:
         raise KeyError(
             f"Unknown resource or feature license {resource_or_feature_id!r}"
         )
+    if restriction.use_status != "verified":
+        return None
     return restriction.allowed_use
+
+
+def use_policy_decision(
+    resource_or_feature_id: str,
+    *,
+    use_type: str | None = None,
+) -> UseDecision:
+    """Return the tri-state policy decision ('allowed', 'disallowed', or 'unverified')."""
+    restriction = use_restriction(resource_or_feature_id)
+    if restriction is None:
+        raise KeyError(
+            f"Unknown resource or feature license {resource_or_feature_id!r}"
+        )
+    active = normalize_use_type(use_type)
+    return restriction.decision_for(active)
 
 
 def is_use_allowed(
@@ -273,14 +387,13 @@ def is_use_allowed(
     *,
     use_type: str | None = None,
 ) -> bool:
-    """Return True when ``use_type`` (or config.toml's active use_type) is allowed."""
-    restriction = use_restriction(resource_or_feature_id)
-    if restriction is None:
-        raise KeyError(
-            f"Unknown resource or feature license {resource_or_feature_id!r}"
-        )
-    active = normalize_use_type(use_type)
-    return active in restriction.allowed_use
+    """Return True ONLY when ``use_type`` has a verified grant in central policy.
+
+    Unverified entries return False so callers never receive a false-affirmative
+    grant; use ``use_policy_decision`` to distinguish ``unverified`` from
+    ``disallowed``.
+    """
+    return use_policy_decision(resource_or_feature_id, use_type=use_type) == "allowed"
 
 
 def format_use_type_refusal(
@@ -291,11 +404,14 @@ def format_use_type_refusal(
 ) -> str:
     """Format a clear refusal message naming the licence summary and terms URL."""
     name = label or restriction.id
-    allowed = ", ".join(restriction.allowed_use)
     terms_part = f" Terms: {restriction.license_url}" if restriction.license_url else ""
+    if restriction.allowed_use:
+        allowed_part = f" (allowed: {', '.join(restriction.allowed_use)})"
+    else:
+        allowed_part = " (commercial use restricted; conversion terms unverified)"
     return (
-        f"{name} is not available for use_type={active_use_type!r} "
-        f"(allowed: {allowed}). Licence: {restriction.summary}{terms_part}"
+        f"{name} is not available for use_type={active_use_type!r}"
+        f"{allowed_part}. Licence: {restriction.summary}{terms_part}"
     )
 
 
@@ -305,11 +421,12 @@ def require_allowed_use(
     use_type: str | None = None,
     label: str | None = None,
 ) -> None:
-    """Refuse ``resource_or_feature_id`` when ``use_type`` is not in its ``allowed_use``.
+    """Refuse ``resource_or_feature_id`` when ``use_type`` is disallowed by central policy.
 
     Raises ``KeyError`` if ``resource_or_feature_id`` is not registered in the
     central licence policy, and ``UsageError`` (naming the licence summary and
-    terms URL) when the active use type is disallowed.
+    terms URL) when the active use type is disallowed. Unverified entries without
+    a verified commercial restriction are not blocked.
     """
     restriction = use_restriction(resource_or_feature_id)
     if restriction is None:
@@ -317,7 +434,7 @@ def require_allowed_use(
             f"Unknown resource or feature license {resource_or_feature_id!r}"
         )
     active = normalize_use_type(use_type)
-    if active not in restriction.allowed_use:
+    if restriction.decision_for(active) == "disallowed":
         from wgsextract_cli.core.utils import UsageError
 
         raise UsageError(format_use_type_refusal(restriction, active, label=label))
@@ -329,12 +446,12 @@ def require_allowed_use_if_listed(
     use_type: str | None = None,
     label: str | None = None,
 ) -> None:
-    """Enforce ``allowed_use`` when ``resource_or_feature_id`` is in the central catalog."""
+    """Enforce central policy when ``resource_or_feature_id`` is in the catalog."""
     restriction = use_restriction(resource_or_feature_id)
     if restriction is None:
         return
     active = normalize_use_type(use_type)
-    if active not in restriction.allowed_use:
+    if restriction.decision_for(active) == "disallowed":
         from wgsextract_cli.core.utils import UsageError
 
         raise UsageError(format_use_type_refusal(restriction, active, label=label))
@@ -368,3 +485,58 @@ def require_allowed_pgs_score(
     """Enforce central licence ``allowed_use`` rules for a PGS Catalog score ID."""
     if pgs_restricted_score(pgs_id) is not None:
         require_allowed_use(pgs_id, use_type=use_type, label=pgs_id)
+
+
+def require_allowed_pgs_license_text(
+    license_text: str | None,
+    *,
+    score_id: str | None = None,
+    license_url: str | None = None,
+    use_type: str | None = None,
+) -> None:
+    """Enforce unambiguous non-commercial or academic-only clauses in PGS licence text."""
+    allowed = pgs_license_text_allowed_use(license_text)
+    if allowed is None:
+        return
+    active = normalize_use_type(use_type)
+    if active in allowed:
+        return
+    from wgsextract_cli.core.utils import UsageError
+
+    catalog = pgs_catalog_policy()
+    cleaned_text = " ".join(str(license_text or "").split())
+    target_id = score_id or "PGS scoring file"
+    url = license_url or (
+        f"{catalog.catalog_origin}/score/{score_id}/"
+        if score_id and re.fullmatch(r"PGS[0-9]{6}", score_id)
+        else catalog.catalog_origin
+    )
+    restriction = UseRestriction(
+        id=target_id,
+        allowed_use=allowed,
+        summary=cleaned_text,
+        license_url=url,
+        use_status="verified",
+        commercial_status="restricted",
+    )
+    raise UsageError(format_use_type_refusal(restriction, active, label=target_id))
+
+
+def is_rerio_clair3_source_url(source_url: str | None) -> bool:
+    """Return True when a pinned Clair3 checkpoint URL comes from ONT Rerio."""
+    return bool(source_url and _CLAIR3_RERIO_URL_MARKER in source_url)
+
+
+def require_allowed_clair3_model(
+    model_name: str,
+    *,
+    source_url: str | None = None,
+    use_type: str | None = None,
+) -> None:
+    """Enforce central commercial restrictions on Rerio-derived Clair3 checkpoints."""
+    if is_rerio_clair3_source_url(source_url):
+        require_allowed_use(
+            "clair3_models_rerio",
+            use_type=use_type,
+            label=f"Clair3 Rerio model {model_name}",
+        )

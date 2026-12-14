@@ -200,7 +200,7 @@ def skip_reason(ann: str, lib: ReferenceLibrary) -> str | None:
     restriction = use_restriction(ann)
     if restriction is not None:
         active = configured_use_type()
-        if active not in restriction.allowed_use:
+        if restriction.decision_for(active) == "disallowed":
             return format_use_type_refusal(restriction, active, label=ann)
     tool = "bcftools"
     if ann == "vep":

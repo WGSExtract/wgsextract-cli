@@ -12,6 +12,7 @@ import os
 import shutil
 import tempfile
 import zipfile
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -124,6 +125,17 @@ def reference_library_for(ref: Path | None) -> str:
 def tree_archive_path(tree: HaplogrepTree) -> Path:
     """Staging archive path ``ensure_tree`` writes while downloading."""
     return tree.path.parent.parent / f"{tree.id}-{tree.version}.zip"
+
+
+def ensure_trees(
+    tree_ids: Sequence[str], library: str | Path | None = None
+) -> list[HaplogrepTree]:
+    """Validate and preflight all requested trees atomically before downloading any."""
+    unique_ids = list(dict.fromkeys(tree_ids))
+    for tree_id in unique_ids:
+        tree_location(tree_id, library)
+        require_allowed_haplogrep_tree(tree_id)
+    return [ensure_tree(tree_id, library) for tree_id in unique_ids]
 
 
 def ensure_tree(tree_id: str, library: str | Path | None = None) -> HaplogrepTree:

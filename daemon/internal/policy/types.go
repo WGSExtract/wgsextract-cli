@@ -48,6 +48,32 @@ const (
 	UseTypeCommercial UseType = "commercial"
 )
 
+// LicenseStatus indicates whether a resource's allowed_use grant is verified or unverified.
+type LicenseStatus string
+
+const (
+	LicenseStatusVerified   LicenseStatus = "verified"
+	LicenseStatusUnverified LicenseStatus = "unverified"
+)
+
+// CommercialStatus indicates verified commercial availability or restriction.
+type CommercialStatus string
+
+const (
+	CommercialStatusAllowed    CommercialStatus = "allowed"
+	CommercialStatusRestricted CommercialStatus = "restricted"
+	CommercialStatusUnverified CommercialStatus = "unverified"
+)
+
+// UseDecision is the tri-state result of checking a resource/feature against a use_type.
+type UseDecision string
+
+const (
+	UseDecisionAllowed    UseDecision = "allowed"
+	UseDecisionDisallowed UseDecision = "disallowed"
+	UseDecisionUnverified UseDecision = "unverified"
+)
+
 // NOTE: Every struct below declares its fields in strict alphabetical order of
 // its json tags so encoding/json emits canonical key-sorted JSON with zero
 // untyped map conversions.
@@ -105,23 +131,27 @@ type PgsRestrictedScoreEntry struct {
 
 // PgsCatalogPolicy governs PGS Catalog licence checks and curated non-NC scores.
 type PgsCatalogPolicy struct {
-	AttributionLicenseRegex string                             `json:"attribution_license_regex"`
-	CatalogOrigin           string                             `json:"catalog_origin"`
-	CuratedScores           map[string]string                  `json:"curated_scores"`
-	DefaultLicense          string                             `json:"default_license"`
-	RestrictedScores        map[string]PgsRestrictedScoreEntry `json:"restricted_scores"`
-	WeightsRoot             string                             `json:"weights_root"`
+	AcademicOnlyLicenseRegex  string                             `json:"academic_only_license_regex"`
+	AttributionLicenseRegex   string                             `json:"attribution_license_regex"`
+	CatalogOrigin             string                             `json:"catalog_origin"`
+	CuratedScores             map[string]string                  `json:"curated_scores"`
+	DefaultLicense            string                             `json:"default_license"`
+	NoncommercialLicenseRegex string                             `json:"noncommercial_license_regex"`
+	RestrictedScores          map[string]PgsRestrictedScoreEntry `json:"restricted_scores"`
+	WeightsRoot               string                             `json:"weights_root"`
 }
 
 // ResourceLicenseEntry describes audited rights metadata for one reference resource.
 type ResourceLicenseEntry struct {
-	AllowedUse      []UseType `json:"allowed_use"`
-	Attribution     string    `json:"attribution"`
-	License         string    `json:"license"`
-	LicenseURL      string    `json:"license_url"`
-	Redistributable bool      `json:"redistributable"`
-	Restrictions    string    `json:"restrictions"`
-	Summary         string    `json:"summary"`
+	AllowedUse       []UseType        `json:"allowed_use"`
+	Attribution      string           `json:"attribution"`
+	CommercialStatus CommercialStatus `json:"commercial_status"`
+	License          string           `json:"license"`
+	LicenseURL       string           `json:"license_url"`
+	Redistributable  bool             `json:"redistributable"`
+	Restrictions     string           `json:"restrictions"`
+	Summary          string           `json:"summary"`
+	UseStatus        LicenseStatus    `json:"use_status"`
 }
 
 // CyriusLicensePolicy records Cyrius's PolyForm Strict non-bundling constraint.

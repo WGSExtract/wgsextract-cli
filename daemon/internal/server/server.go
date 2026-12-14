@@ -63,6 +63,8 @@ type Config struct {
 	NativePickerPort int
 	// ConfigFilePath is the optional path to config.toml storing [remote_access] and [server] settings.
 	ConfigFilePath string
+	// MachineConfigFilePath is the optional path to a machine-wide install's default config.toml.
+	MachineConfigFilePath string
 	// SessionsFilePath is the optional path to remote-sessions.json for persistent sessions.
 	SessionsFilePath string
 	// RemotePasswordHash is an optional in-memory scrypt hash used in tests when ConfigFilePath is empty.

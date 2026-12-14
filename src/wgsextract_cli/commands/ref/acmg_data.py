@@ -35,15 +35,33 @@ def run_acmg_data(params: RefAcmgDataParams) -> None:
             raise UsageError(f"--spliceai-file {spliceai} doesn't exist.")
     # Chromosomes built at a time: gnomAD's streams are network-bound.
     workers = int(params.threads) if params.threads else 4
+    chromosomes = acmg_data.parse_chromosomes(params.chromosomes)
+    # Build the offline work set first so use_type policy is enforced on only
+    # the sources actually needed, BEFORE probing restricted remote hosts.
     plan = acmg_data.make_plan(
         reflib,
         sa_dir,
-        acmg_data.parse_chromosomes(params.chromosomes),
+        chromosomes,
         params.ensembl_release,
         spliceai,
         site_data=params.site_data,
-        probe=params.download,
+        probe=False,
     )
+    if not params.dry_run:
+        needed_sources = {step.source for step in plan.steps}
+        for source in acmg_data.SOURCES:
+            if source.key in needed_sources:
+                require_allowed_use_if_listed(source.key, label=source.label)
+    if params.download and plan.steps:
+        plan = acmg_data.make_plan(
+            reflib,
+            sa_dir,
+            chromosomes,
+            params.ensembl_release,
+            spliceai,
+            site_data=params.site_data,
+            probe=True,
+        )
     for line in acmg_data.describe(plan, workers):
         human_output(line)
     restricted = [
@@ -83,9 +101,6 @@ def run_acmg_data(params: RefAcmgDataParams) -> None:
             "terms": {s.key: s.terms for s in acmg_data.SOURCES},
         }
     )
-    if not params.dry_run:
-        for source in restricted:
-            require_allowed_use_if_listed(source.key, label=source.label)
     if params.dry_run:
         return
     if not plan.steps:

@@ -11,6 +11,9 @@ PolicyLocaleCode = Literal["en", "de", "fr", "pt-BR"]
 NetworkMode = Literal["off", "low", "full"]
 DesktopConsentState = Literal["pending", "accepted", "deferred"]
 UseType = Literal["personal", "academic", "commercial"]
+LicenseStatus = Literal["verified", "unverified"]
+CommercialStatus = Literal["allowed", "restricted", "unverified"]
+UseDecision = Literal["allowed", "disallowed", "unverified"]
 
 
 @dataclass(frozen=True)
@@ -66,10 +69,12 @@ class PgsRestrictedScoreEntry:
 
 @dataclass(frozen=True)
 class PgsCatalogPolicy:
+    academic_only_license_regex: str
     attribution_license_regex: str
     catalog_origin: str
     curated_scores: Mapping[str, str]
     default_license: str
+    noncommercial_license_regex: str
     restricted_scores: Mapping[str, PgsRestrictedScoreEntry]
     weights_root: str
 
@@ -78,11 +83,13 @@ class PgsCatalogPolicy:
 class ResourceLicenseEntry:
     allowed_use: tuple[UseType, ...]
     attribution: str
+    commercial_status: CommercialStatus
     license: str
     license_url: str
     redistributable: bool
     restrictions: str
     summary: str
+    use_status: LicenseStatus
 
 
 @dataclass(frozen=True)

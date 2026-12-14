@@ -211,7 +211,7 @@ func TestUseTypePolicyEnforcement(t *testing.T) {
 	}
 
 	// Restricted resources and tools reject commercial with summary & URL, allow personal/academic.
-	for _, id := range []string{"cadd", "revel", "spliceai", "pharmgkb", "mitotree-rcrs", "ucsc-liftover-chains", "gene_iobio", "dorado", "cyrius"} {
+	for _, id := range []string{"cadd", "revel", "spliceai", "pharmgkb", "mitotree-rcrs", "ucsc-liftover-chains", "benchmark-ont-hg002", "gene_iobio", "dorado", "cyrius"} {
 		if err := resolved.RequireAllowedUse(id, policy.UseTypePersonal); err != nil {
 			t.Fatalf("RequireAllowedUse(%q, personal): %v", id, err)
 		}
@@ -227,6 +227,35 @@ func TestUseTypePolicyEnforcement(t *testing.T) {
 		}
 	}
 
+	// Unverified entries without verified commercial restriction:
+	// IsUseAllowed returns false (never false-affirmative), UsePolicyDecision returns "unverified",
+	// and RequireAllowedUse does NOT blanket-block them.
+	for _, id := range []string{"gerp-hg19", "gnomad-v2.1.1", "ancestry-ref", "bootstrap", "microarray-targets"} {
+		allowed, err := resolved.IsUseAllowed(id, policy.UseTypeCommercial)
+		if err != nil || allowed {
+			t.Fatalf("IsUseAllowed(%q, commercial) = (%v, %v), want (false, nil)", id, allowed, err)
+		}
+		decision, err := resolved.UsePolicyDecision(id, policy.UseTypeCommercial)
+		if err != nil || decision != policy.UseDecisionUnverified {
+			t.Fatalf("UsePolicyDecision(%q, commercial) = (%q, %v), want unverified", id, decision, err)
+		}
+		if err := resolved.RequireAllowedUse(id, policy.UseTypeCommercial); err != nil {
+			t.Fatalf("RequireAllowedUse(%q, commercial) unexpectedly blocked unverified entry: %v", id, err)
+		}
+	}
+
+	// Unverified with verified upstream commercial restriction (clair3-models-rerio):
+	// blocks commercial, keeps personal/academic unverified (not false-affirmative and not blocked).
+	if err := resolved.RequireAllowedUse("clair3-models-rerio", policy.UseTypeCommercial); !errors.Is(err, policy.ErrUseTypeDisallowed) {
+		t.Fatalf("RequireAllowedUse(clair3-models-rerio, commercial) = %v, want ErrUseTypeDisallowed", err)
+	}
+	if allowed, err := resolved.IsUseAllowed("clair3-models-rerio", policy.UseTypePersonal); err != nil || allowed {
+		t.Fatalf("IsUseAllowed(clair3-models-rerio, personal) = (%v, %v), want (false, nil)", allowed, err)
+	}
+	if err := resolved.RequireAllowedUse("clair3-models-rerio", policy.UseTypePersonal); err != nil {
+		t.Fatalf("RequireAllowedUse(clair3-models-rerio, personal) unexpectedly blocked: %v", err)
+	}
+
 	// Exact encoding: PGS000027 is academic-only.
 	if err := resolved.RequireAllowedUse("PGS000027", policy.UseTypeAcademic); err != nil {
 		t.Fatalf("RequireAllowedUse(PGS000027, academic): %v", err)
@@ -237,8 +266,11 @@ func TestUseTypePolicyEnforcement(t *testing.T) {
 		}
 	}
 
-	// Unrestricted resources are never blocked for commercial use.
-	for _, id := range []string{"clinvar", "alphamissense", "gnomad", "dbsnp", "gene-map", "phylop", "vep", "paraphase"} {
+	// Verified unrestricted resources (including build/release-specific gerp-hg38 and gnomad-v4.1) are never blocked.
+	for _, id := range []string{"clinvar", "alphamissense", "gnomad", "gnomad-v4.1", "gerp-hg38", "dbsnp", "gene-map", "phylop", "vep", "paraphase"} {
+		if allowed, err := resolved.IsUseAllowed(id, policy.UseTypeCommercial); err != nil || !allowed {
+			t.Fatalf("IsUseAllowed(%q, commercial) = (%v, %v), want (true, nil)", id, allowed, err)
+		}
 		if err := resolved.RequireAllowedUse(id, policy.UseTypeCommercial); err != nil {
 			t.Fatalf("RequireAllowedUse(%q, commercial) unexpectedly blocked: %v", id, err)
 		}

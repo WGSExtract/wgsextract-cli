@@ -1147,6 +1147,66 @@ def _set_public_download_library_ref(
     selection["ref"] = configured_reference_library(settings)
 
 
+def _enforce_analysis_download_use_type(params: Params) -> None:
+    """Enforce central use_type policy on selected analysis resources/scores/trees."""
+    from wgsextract_cli.api._params import with_config_defaults
+    from wgsextract_cli.api._specs.health import HealthPgsParams
+    from wgsextract_cli.api._specs.lineage import LineageMtParams
+    from wgsextract_cli.core import haplogrep_trees, online_only, pgs, read_scope
+    from wgsextract_cli.policy import (
+        require_allowed_haplogrep_tree,
+        require_allowed_pgs_license_text,
+        require_allowed_pgs_score,
+    )
+
+    filled = with_config_defaults(params)
+    if isinstance(filled, LineageMtParams):
+        for tid in analysis_downloads._split_trees(
+            filled.tree, haplogrep_trees.DEFAULT_TREE
+        ):
+            require_allowed_haplogrep_tree(tid)
+        return
+    if isinstance(filled, HealthPgsParams):
+        from wgsextract_cli.commands.health.pgs import selected_pgs_ids
+
+        if filled.scoring_file:
+            if (
+                read_scope.may_follow(filled.scoring_file)
+                and filled.scoring_file.is_file()
+                and online_only.may_read(filled.scoring_file)
+            ):
+                scoring = pgs.ScoringFile(filled.scoring_file, filled.build)
+                if score_id := scoring.metadata.get("pgs_id"):
+                    require_allowed_pgs_score(score_id)
+                if license_header := scoring.metadata.get("license"):
+                    require_allowed_pgs_license_text(
+                        license_header,
+                        score_id=scoring.metadata.get("pgs_id")
+                        or filled.scoring_file.name,
+                    )
+            return
+        ids = selected_pgs_ids(filled, strict=False)
+        catalog_dir = (filled.outdir or filled.input.parent) / "pgs_catalog"
+        for pgs_id in ids:
+            require_allowed_pgs_score(pgs_id)
+            metadata = catalog_dir / f"{pgs_id}.json"
+            if (
+                read_scope.may_follow(metadata)
+                and metadata.is_file()
+                and online_only.may_read(metadata)
+            ):
+                try:
+                    info = json.loads(metadata.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                if isinstance(info, Mapping) and isinstance(info.get("license"), str):
+                    require_allowed_pgs_license_text(
+                        info["license"],
+                        score_id=pgs_id,
+                        license_url=f"{pgs.CATALOG_ORIGIN}/score/{pgs_id}/",
+                    )
+
+
 def _handle_prepare_public_download(
     req: Mapping[str, Any], ctx: PreflightContext, guard: PathGuard | None
 ) -> dict[str, Any]:
@@ -1172,14 +1232,6 @@ def _handle_prepare_public_download(
     op_name, selection = _public_download_selection(
         kind, identifier, body.get("options", {})
     )
-    if kind == "resource":
-        from wgsextract_cli.core.utils import UsageError
-        from wgsextract_cli.policy import require_allowed_use_if_listed
-
-        try:
-            require_allowed_use_if_listed(identifier)
-        except UsageError as error:
-            raise RequestError(403, "use_type_disallowed", str(error)) from None
     op = find(op_name)
     review = "plan" not in body
     mode = "off" if review else body["network"]
@@ -1206,6 +1258,14 @@ def _handle_prepare_public_download(
     dl_guard = guard if guard is not None else _fail_closed_guard(ctx)
     config_path = Path(ctx.config_path) if ctx.config_path else None
     with scoped_config(config_path):
+        if kind == "resource":
+            from wgsextract_cli.core.utils import UsageError
+            from wgsextract_cli.policy import require_allowed_use_if_listed
+
+            try:
+                require_allowed_use_if_listed(identifier)
+            except UsageError as error:
+                raise RequestError(403, "use_type_disallowed", str(error)) from None
         if kind == "reference" or (
             kind == "resource"
             and op_name.startswith("ref/")
@@ -1239,6 +1299,13 @@ def _handle_prepare_public_download(
                 _check_destructive_independent(sub.params, ctx)
             # Consent for public downloads never approves online-only inputs.
             sub.require_approved(frozenset())
+            if kind == "analysis":
+                from wgsextract_cli.core.utils import UsageError
+
+                try:
+                    _enforce_analysis_download_use_type(sub.params)
+                except UsageError as error:
+                    raise RequestError(403, "use_type_disallowed", str(error)) from None
         if kind == "analysis" and not analysis_downloads.can_review(
             identifier, selection
         ):

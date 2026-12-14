@@ -22,6 +22,7 @@ from .models import (
     ClinicalPolicy,
     CohortDisclosureFloor,
     CohortDisclosurePolicy,
+    CommercialStatus,
     ConsentVersions,
     CspLimitsPolicy,
     CyriusLicensePolicy,
@@ -38,6 +39,7 @@ from .models import (
     JobsLimitsPolicy,
     LibraryLimitsPolicy,
     LicensesPolicy,
+    LicenseStatus,
     LimitsPolicy,
     LineageLinksPolicy,
     LineageLinkTemplate,
@@ -128,6 +130,10 @@ _LOCALE_PRIMARY: Mapping[str, PolicyLocaleCode] = MappingProxyType(
 _NETWORK_MODES: frozenset[str] = frozenset({"off", "low", "full"})
 _DESKTOP_CONSENTS: frozenset[str] = frozenset({"pending", "accepted", "deferred"})
 _USE_TYPES: frozenset[str] = frozenset({"personal", "academic", "commercial"})
+_LICENSE_STATUSES: frozenset[str] = frozenset({"verified", "unverified"})
+_COMMERCIAL_STATUSES: frozenset[str] = frozenset(
+    {"allowed", "restricted", "unverified"}
+)
 
 # Validates well-formed BCP-47 / POSIX locale tags before stripping encoding (.)
 # or modifier (@) suffixes so path syntax like "../../etc/passwd" is rejected fail-closed.
@@ -403,14 +409,30 @@ def _req_use_type(obj: Mapping[str, object], key: str) -> UseType:
     return cast(UseType, value)
 
 
-def _req_allowed_use(obj: Mapping[str, object], key: str) -> tuple[UseType, ...]:
+def _req_allowed_use(
+    obj: Mapping[str, object], key: str, *, allow_empty: bool = False
+) -> tuple[UseType, ...]:
     values = _req_str_tuple(obj, key)
-    if not values or len(values) != len(set(values)):
+    if (not allow_empty and not values) or len(values) != len(set(values)):
         raise ValueError(f"Invalid allowed_use list for key {key!r}")
     for item in values:
         if item not in _USE_TYPES:
             raise ValueError(f"Invalid use type {item!r} in {key!r}")
     return cast(tuple[UseType, ...], values)
+
+
+def _req_license_status(obj: Mapping[str, object], key: str) -> LicenseStatus:
+    value = _req_str(obj, key)
+    if value not in _LICENSE_STATUSES:
+        raise ValueError(f"Invalid license status {value!r} for key {key!r}")
+    return cast(LicenseStatus, value)
+
+
+def _req_commercial_status(obj: Mapping[str, object], key: str) -> CommercialStatus:
+    value = _req_str(obj, key)
+    if value not in _COMMERCIAL_STATUSES:
+        raise ValueError(f"Invalid commercial status {value!r} for key {key!r}")
+    return cast(CommercialStatus, value)
 
 
 def _parse_clinical(raw: Mapping[str, object]) -> ClinicalPolicy:
@@ -468,10 +490,12 @@ def _parse_licenses(raw: Mapping[str, object]) -> LicensesPolicy:
             summary=_req_str(s, "summary"),
         )
     pgs_catalog = PgsCatalogPolicy(
+        academic_only_license_regex=_req_str(pgs, "academic_only_license_regex"),
         attribution_license_regex=_req_str(pgs, "attribution_license_regex"),
         catalog_origin=_req_str(pgs, "catalog_origin"),
         curated_scores=_req_str_map(pgs, "curated_scores"),
         default_license=_req_str(pgs, "default_license"),
+        noncommercial_license_regex=_req_str(pgs, "noncommercial_license_regex"),
         restricted_scores=MappingProxyType(restricted_scores),
         weights_root=_req_str(pgs, "weights_root"),
     )
@@ -481,14 +505,37 @@ def _parse_licenses(raw: Mapping[str, object]) -> LicensesPolicy:
         if not isinstance(res_obj, Mapping):
             raise ValueError(f"Resource license {res_id!r} must be an object")
         r = cast(Mapping[str, object], res_obj)
+        use_status = _req_license_status(r, "use_status")
+        commercial_status = _req_commercial_status(r, "commercial_status")
+        allowed_use = _req_allowed_use(
+            r, "allowed_use", allow_empty=(use_status == "unverified")
+        )
+        if use_status == "unverified":
+            if allowed_use:
+                raise ValueError(
+                    f"Unverified resource license {res_id!r} must not declare allowed_use"
+                )
+            if commercial_status == "allowed":
+                raise ValueError(
+                    f"Unverified resource license {res_id!r} cannot have commercial_status='allowed'"
+                )
+        else:
+            expected_comm = "allowed" if "commercial" in allowed_use else "restricted"
+            if commercial_status != expected_comm:
+                raise ValueError(
+                    f"Resource license {res_id!r} commercial_status={commercial_status!r} "
+                    f"contradicts allowed_use={allowed_use!r}"
+                )
         resource_licenses[res_id] = ResourceLicenseEntry(
-            allowed_use=_req_allowed_use(r, "allowed_use"),
+            allowed_use=allowed_use,
             attribution=_req_str(r, "attribution"),
+            commercial_status=commercial_status,
             license=_req_str(r, "license"),
             license_url=_req_str(r, "license_url"),
             redistributable=_req_bool(r, "redistributable"),
             restrictions=_req_str(r, "restrictions"),
             summary=_req_str(r, "summary"),
+            use_status=use_status,
         )
     tools = _req_obj(raw, "tool_licenses")
     cy = _req_obj(tools, "cyrius")

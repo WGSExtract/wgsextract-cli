@@ -364,7 +364,12 @@ func (s *Server) handleGeneIobioOpen(w http.ResponseWriter, r *http.Request, inf
 	if !s.requireDesktopRoute(w, r, info) {
 		return
 	}
-	if err := defaultDesktopExtraPolicy.RequireAllowedUse("gene_iobio", s.activeUseType()); err != nil {
+	useType, herr := s.activeUseType()
+	if herr != nil {
+		writeHTTPError(w, herr, false)
+		return
+	}
+	if err := defaultDesktopExtraPolicy.RequireAllowedUse("gene_iobio", useType); err != nil {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: err.Error(), Code: "use_type_disallowed"}, false)
 		return
 	}

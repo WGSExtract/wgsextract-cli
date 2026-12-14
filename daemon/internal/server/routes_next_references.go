@@ -825,7 +825,12 @@ func (s *Server) handleNextReferencesDownload(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if kind == "resource" {
-		if err := defaultDesktopPolicy.RequireAllowedUse(id, s.activeUseType()); err != nil && errors.Is(err, policy.ErrUseTypeDisallowed) {
+		useType, herr := s.activeUseType()
+		if herr != nil {
+			writeHTTPError(w, herr, false)
+			return
+		}
+		if err := defaultDesktopPolicy.RequireAllowedUse(id, useType); err != nil && errors.Is(err, policy.ErrUseTypeDisallowed) {
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: err.Error(), Code: "use_type_disallowed"}, false)
 			return
 		}

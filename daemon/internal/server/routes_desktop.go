@@ -637,7 +637,7 @@ func (s *Server) handleNextSettings(w http.ResponseWriter, r *http.Request, info
 			target = cfgPath
 		}
 	}
-	doc, err := readConfigTOMLDoc(target)
+	doc, err := s.readEffectiveConfigTOMLDoc(target)
 	if err != nil {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not read settings file.", Code: "config_read_failed"}, false)
 		return
@@ -1519,28 +1519,152 @@ func extractAllowedRoots(doc map[string]any) []string {
 	}
 }
 
-// activeUseType reads use_type from config.toml; unset or missing counts as personal.
-func (s *Server) activeUseType() policy.UseType {
-	cfgPath := s.activeConfigFilePath()
-	if cfgPath == "" {
-		return defaultDesktopPolicy.DefaultUseType()
+func (s *Server) machineConfigFilePath() string {
+	if s.cfg.MachineConfigFilePath != "" {
+		return s.cfg.MachineConfigFilePath
 	}
-	target := cfgPath
-	if resolved, err := auth.RealPathAllowingMissing(cfgPath); err == nil {
-		target = resolved
+	candidates := make([]string, 0, 3)
+	if root := strings.TrimSpace(os.Getenv("WGSEXTRACT_CLI_ROOT")); root != "" {
+		candidates = append(candidates, root)
 	}
-	doc, err := readConfigTOMLDoc(target)
+	if s.cfg.RepoResourcesDir != "" {
+		// RepoResourcesDir is typically <repo>/gui/resources.
+		candidates = append(candidates, filepath.Dir(filepath.Dir(s.cfg.RepoResourcesDir)))
+	}
+	if exe, err := os.Executable(); err == nil && exe != "" {
+		dir := filepath.Dir(exe)
+		candidates = append(candidates, dir, filepath.Dir(dir))
+	}
+	for _, root := range candidates {
+		recordPath := filepath.Join(root, "install.toml")
+		raw, err := os.ReadFile(recordPath)
+		if err != nil {
+			continue
+		}
+		var rec map[string]any
+		if err := toml.Unmarshal(raw, &rec); err != nil {
+			continue
+		}
+		if scope, _ := rec["scope"].(string); scope != "machine" {
+			continue
+		}
+		if dataRoot, ok := rec["data_root"].(string); ok && filepath.IsAbs(dataRoot) {
+			return filepath.Join(dataRoot, "config.toml")
+		}
+		if runtime.GOOS == "windows" {
+			progData := strings.TrimSpace(os.Getenv("ProgramData"))
+			if progData == "" || !filepath.IsAbs(progData) {
+				progData = strings.TrimSpace(os.Getenv("ALLUSERSPROFILE"))
+			}
+			if progData == "" || !filepath.IsAbs(progData) {
+				sysDrive := strings.TrimSpace(os.Getenv("SystemDrive"))
+				if sysDrive == "" {
+					sysDrive = "C:"
+				}
+				progData = filepath.Join(sysDrive+string(os.PathSeparator), "ProgramData")
+			}
+			return filepath.Join(progData, "WGSExtract", "config.toml")
+		}
+	}
+	return ""
+}
+
+func mergeConfigTOMLDocs(defaults, overlay map[string]any) map[string]any {
+	if len(defaults) == 0 {
+		out := make(map[string]any, len(overlay))
+		for k, v := range overlay {
+			out[k] = v
+		}
+		return out
+	}
+	merged := make(map[string]any, len(defaults)+len(overlay))
+	for k, v := range defaults {
+		merged[k] = v
+	}
+	for k, v := range overlay {
+		if defTbl, okDef := defaults[k].(map[string]any); okDef {
+			if ovTbl, okOv := v.(map[string]any); okOv {
+				sub := make(map[string]any, len(defTbl)+len(ovTbl))
+				for sk, sv := range defTbl {
+					sub[sk] = sv
+				}
+				for sk, sv := range ovTbl {
+					sub[sk] = sv
+				}
+				merged[k] = sub
+				continue
+			}
+		}
+		merged[k] = v
+	}
+	return merged
+}
+
+func (s *Server) readEffectiveConfigTOMLDoc(userTarget string) (map[string]any, error) {
+	var defaults map[string]any
+	if machinePath := s.machineConfigFilePath(); machinePath != "" {
+		resolved := machinePath
+		if r, err := auth.RealPathAllowingMissing(machinePath); err == nil {
+			resolved = r
+		}
+		var err error
+		defaults, err = readConfigTOMLDoc(resolved)
+		if err != nil {
+			return nil, fmt.Errorf("machine config %s: %w", machinePath, err)
+		}
+	}
+	userDoc, err := readConfigTOMLDoc(userTarget)
 	if err != nil {
-		return defaultDesktopPolicy.DefaultUseType()
+		return nil, fmt.Errorf("user config %s: %w", userTarget, err)
 	}
-	raw, ok := doc["use_type"].(string)
-	if !ok || strings.TrimSpace(raw) == "" {
-		return defaultDesktopPolicy.DefaultUseType()
+	return mergeConfigTOMLDocs(defaults, userDoc), nil
+}
+
+// activeUseType resolves effective use_type (user config.toml over machine defaults),
+// defaulting to personal ONLY when genuinely absent, and failing closed on read,
+// TOML parse, type, or value errors.
+func (s *Server) activeUseType() (policy.UseType, *auth.HTTPError) {
+	userTarget := ""
+	if cfgPath := s.activeConfigFilePath(); cfgPath != "" {
+		resolved, err := auth.RealPathAllowingMissing(cfgPath)
+		if err != nil {
+			return "", &auth.HTTPError{
+				Status:  http.StatusInternalServerError,
+				Message: "Could not resolve settings file for use_type.",
+				Code:    "config_read_failed",
+			}
+		}
+		userTarget = resolved
 	}
-	if parsed, valid := defaultDesktopPolicy.ParseUseType(raw); valid {
-		return parsed
+	doc, err := s.readEffectiveConfigTOMLDoc(userTarget)
+	if err != nil {
+		return "", &auth.HTTPError{
+			Status:  http.StatusInternalServerError,
+			Message: "Could not read settings file for use_type.",
+			Code:    "config_read_failed",
+		}
 	}
-	return defaultDesktopPolicy.DefaultUseType()
+	rawVal, exists := doc["use_type"]
+	if !exists || rawVal == nil {
+		return defaultDesktopPolicy.DefaultUseType(), nil
+	}
+	rawStr, ok := rawVal.(string)
+	if !ok {
+		return "", &auth.HTTPError{
+			Status:  http.StatusInternalServerError,
+			Message: "Invalid non-string use_type in config.toml.",
+			Code:    "config_read_failed",
+		}
+	}
+	parsed, valid := defaultDesktopPolicy.ParseUseType(rawStr)
+	if !valid {
+		return "", &auth.HTTPError{
+			Status:  http.StatusInternalServerError,
+			Message: fmt.Sprintf("Invalid use_type %q in config.toml.", rawStr),
+			Code:    "config_read_failed",
+		}
+	}
+	return parsed, nil
 }
 
 func validSettingValue(key string, value any) bool {

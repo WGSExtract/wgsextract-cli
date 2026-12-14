@@ -151,3 +151,139 @@ func TestUseTypeSettingsSaveAndEnforcementRoutes(t *testing.T) {
 		t.Fatalf("expected gene.iobio to open under academic use, got %v", opened)
 	}
 }
+
+func TestUseTypeFailClosedOnMalformedOrInvalidConfig(t *testing.T) {
+	tmp := t.TempDir()
+	cfgPath := filepath.Join(tmp, "config.toml")
+	appSettingsFile := filepath.Join(tmp, "settings.json")
+	if err := os.WriteFile(appSettingsFile, []byte(`{"networkConsent":"accepted","networkMode":"full"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var opened []string
+	launcher := func(_ context.Context, cmd opener.Command, _ opener.Options) error {
+		opened = append(opened, strings.Join(cmd.Args, " "))
+		return nil
+	}
+	srv, err := New(Config{
+		APIToken:            testDesktopToken,
+		ConfigFilePath:      cfgPath,
+		AppSettingsFilePath: appSettingsFile,
+		OpenerLauncher:      launcher,
+		DetectNetworkCost:   func() string { return "unconstrained" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	client := ts.Client()
+	desktopHdr := map[string]string{auth.APITokenHeader: testDesktopToken}
+
+	for _, tc := range []struct {
+		name    string
+		content string
+	}{
+		{"malformed TOML", "use_type = [unclosed\n"},
+		{"non-string use_type", "use_type = 42\n"},
+		{"unknown use_type", "use_type = \"enterprise\"\n"},
+		{"empty use_type", "use_type = \"\"\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(cfgPath, []byte(tc.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			resp, errBody := doJSON(t, client, http.MethodPost, ts.URL+"/api/gene/iobio/open", map[string]any{
+				"consentVersion": geneIobioConsentVer,
+				"gene":           "BRCA1",
+				"build":          "hg38",
+			}, desktopHdr)
+			if resp.StatusCode != http.StatusInternalServerError || errBody["code"] != "config_read_failed" {
+				t.Fatalf("%s gene.iobio = (%d, %v), want (500, config_read_failed)", tc.name, resp.StatusCode, errBody)
+			}
+			resp, dlErr := doJSON(t, client, http.MethodPost, ts.URL+"/api/next/references/download", map[string]any{
+				"kind": "resource",
+				"id":   "cadd",
+			}, desktopHdr)
+			if resp.StatusCode != http.StatusInternalServerError || dlErr["code"] != "config_read_failed" {
+				t.Fatalf("%s cadd download = (%d, %v), want (500, config_read_failed)", tc.name, resp.StatusCode, dlErr)
+			}
+		})
+	}
+	if len(opened) != 0 {
+		t.Fatalf("browser must never open when config is malformed/invalid: %v", opened)
+	}
+}
+
+func TestUseTypeOverlaysMachineWideCommercialDefault(t *testing.T) {
+	tmp := t.TempDir()
+	machineCfg := filepath.Join(tmp, "machine-config.toml")
+	userCfg := filepath.Join(tmp, "user-config.toml")
+	if err := os.WriteFile(machineCfg, []byte("use_type = \"commercial\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	appSettingsFile := filepath.Join(tmp, "settings.json")
+	if err := os.WriteFile(appSettingsFile, []byte(`{"networkConsent":"accepted","networkMode":"full"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var opened []string
+	launcher := func(_ context.Context, cmd opener.Command, _ opener.Options) error {
+		opened = append(opened, strings.Join(cmd.Args, " "))
+		return nil
+	}
+	srv, err := New(Config{
+		APIToken:              testDesktopToken,
+		ConfigFilePath:        userCfg,
+		MachineConfigFilePath: machineCfg,
+		AppSettingsFilePath:   appSettingsFile,
+		OpenerLauncher:        launcher,
+		DetectNetworkCost:     func() string { return "unconstrained" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	client := ts.Client()
+	desktopHdr := map[string]string{auth.APITokenHeader: testDesktopToken}
+
+	// 1. With no user config.toml, machine-wide commercial default applies everywhere.
+	resp, settingsBody := doJSON(t, client, http.MethodPost, ts.URL+"/api/next/settings", map[string]any{}, desktopHdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/next/settings = %d, want 200", resp.StatusCode)
+	}
+	values, _ := settingsBody["values"].(map[string]any)
+	if values["use_type"] != "commercial" {
+		t.Fatalf("effective use_type = %v, want commercial from machine default", values["use_type"])
+	}
+	resp, iobioErr := doJSON(t, client, http.MethodPost, ts.URL+"/api/gene/iobio/open", map[string]any{
+		"consentVersion": geneIobioConsentVer,
+		"gene":           "BRCA1",
+		"build":          "hg38",
+	}, desktopHdr)
+	if resp.StatusCode != http.StatusForbidden || iobioErr["code"] != "use_type_disallowed" {
+		t.Fatalf("gene.iobio under machine commercial default = (%d, %v), want (403, use_type_disallowed)", resp.StatusCode, iobioErr)
+	}
+	resp, dlErr := doJSON(t, client, http.MethodPost, ts.URL+"/api/next/references/download", map[string]any{
+		"kind": "resource",
+		"id":   "cadd",
+	}, desktopHdr)
+	if resp.StatusCode != http.StatusForbidden || dlErr["code"] != "use_type_disallowed" {
+		t.Fatalf("cadd download under machine commercial default = (%d, %v), want (403, use_type_disallowed)", resp.StatusCode, dlErr)
+	}
+
+	// 2. Explicit user override to academic overrides machine default and allows gene.iobio.
+	if err := os.WriteFile(userCfg, []byte("use_type = \"academic\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	resp, _ = doJSON(t, client, http.MethodPost, ts.URL+"/api/gene/iobio/open", map[string]any{
+		"consentVersion": geneIobioConsentVer,
+		"gene":           "BRCA1",
+		"build":          "hg38",
+	}, desktopHdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("gene.iobio with user academic override = %d, want 200", resp.StatusCode)
+	}
+	if len(opened) != 1 {
+		t.Fatalf("expected 1 browser open after academic override, got %v", opened)
+	}
+}

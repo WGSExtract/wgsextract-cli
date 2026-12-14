@@ -46,6 +46,7 @@ from wgsextract_cli.policy import (
     is_pgs_author_license,
     pgs_attribution_license_pattern,
     pgs_catalog_policy,
+    require_allowed_pgs_license_text,
     require_allowed_pgs_score,
 )
 
@@ -111,6 +112,12 @@ def catalog_file(pgs_id: str, build: str, folder: Path) -> Path:
         raise WGSExtractError(
             f"The Catalog has no harmonized {build} scoring file for {pgs_id}."
         ) from exc
+    meta_license = info.get("license")
+    require_allowed_pgs_license_text(
+        meta_license if isinstance(meta_license, str) else None,
+        score_id=pgs_id,
+        license_url=f"{CATALOG_ORIGIN}/score/{pgs_id}/",
+    )
     path = folder / f"{pgs_id}_{build}.txt.gz"
     if refresh or not path.is_file():
         require_download(f"PGS Catalog scoring file for {pgs_id} ({build})")
