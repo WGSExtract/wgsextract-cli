@@ -89,12 +89,11 @@ def resolve_aadr_resource_root(lib: object, panel: str) -> str | None:
     resolver = getattr(lib, "resource_root", None)
     if callable(resolver):
         if panel == "2m":
-            for filename in (AADR_2M_GZ_FILENAME, AADR_2M_LEGACY_FILENAME):
-                root = resolver("aadr/" + filename)
-                if root is not None and (Path(str(root)) / "aadr" / filename).is_file():
-                    return str(root)
-            fallback = resolver("aadr/" + AADR_2M_GZ_FILENAME)
-            return str(fallback) if fallback is not None else None
+            resolved = resolver(
+                "aadr/" + AADR_2M_GZ_FILENAME,
+                "aadr/" + AADR_2M_LEGACY_FILENAME,
+            )
+            return str(resolved) if resolved is not None else None
         resolved = resolver("aadr/" + AADR_HO_1240K_FILENAME)
         return str(resolved) if resolved is not None else None
     root = getattr(lib, "root", None)
