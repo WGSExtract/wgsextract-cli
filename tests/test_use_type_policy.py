@@ -736,6 +736,7 @@ def test_pgs_metadata_and_local_license_header_enforcement(
         "Creative Commons Attribution 4.0 International (CC BY 4.0).",
         "Creative Commons Attribution-ShareAlike 4.0 (CC BY-SA 4.0)",
         "Commercial use requires attribution.",
+        "Commercial use requires attribution under this licence.",
         "Commercial use requires citation.",
         "Commercial use requires no additional permission.",
         "Commercial use needs no separate licence.",

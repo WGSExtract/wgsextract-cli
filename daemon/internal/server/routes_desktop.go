@@ -1591,9 +1591,27 @@ func cliRootForPython(pyPath string) string {
 	return filepath.Dir(filepath.Clean(pyPath))
 }
 
+func sameInterpreterFile(a, b string) bool {
+	if filepath.Clean(a) == filepath.Clean(b) || sameCanonicalPath(a, b) {
+		return true
+	}
+	if ea, errA := filepath.EvalSymlinks(a); errA == nil {
+		if eb, errB := filepath.EvalSymlinks(b); errB == nil && filepath.Clean(ea) == filepath.Clean(eb) {
+			return true
+		}
+	}
+	if fiA, errA := os.Stat(a); errA == nil {
+		if fiB, errB := os.Stat(b); errB == nil && os.SameFile(fiA, fiB) {
+			return true
+		}
+	}
+	return false
+}
+
 // cliRootForActivePython resolves the owning CLI root for pyPath, matching it
-// against the installed runtime (including detached Pixi environments) before
-// falling back to cliRootForPython for unrelated interpreters.
+// against the installed runtime (including detached Pixi environments and
+// symlinked interpreter aliases like python3 -> python) before falling back
+// to cliRootForPython for unrelated interpreters.
 func (s *Server) cliRootForActivePython(pyPath string) string {
 	pyPath = strings.TrimSpace(pyPath)
 	if pyPath == "" {
@@ -1612,7 +1630,7 @@ func (s *Server) cliRootForActivePython(pyPath string) string {
 		if r := resolveExecutableFile(rtExec); r != "" {
 			resolvedRT = r
 		}
-		if filepath.Clean(resolvedRT) == filepath.Clean(resolvedPy) || sameCanonicalPath(resolvedRT, resolvedPy) {
+		if sameInterpreterFile(resolvedRT, resolvedPy) {
 			return rtAppDir
 		}
 	}

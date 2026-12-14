@@ -590,6 +590,34 @@ func TestUseTypeDefaultRuntimeDiscoveryAndPerUserCLIIsolation(t *testing.T) {
 		if resp2.StatusCode != http.StatusForbidden || iobioErr2["code"] != "use_type_disallowed" {
 			t.Fatalf("explicit --python detached Pixi discovery = (%d, %v), want (403, use_type_disallowed)", resp2.StatusCode, iobioErr2)
 		}
+
+		// 1d. Symlink alias (python3 -> python) in the same detached Pixi env ALSO resolves appDir/install.toml!
+		if filepath.Separator != '\\' {
+			detachedPy3 := filepath.Join(detachedPyDir, "python3")
+			if err := os.Symlink(detachedPy, detachedPy3); err != nil {
+				t.Fatal(err)
+			}
+			srvAlias, err := New(Config{
+				APIToken:            testDesktopToken,
+				ConfigFilePath:      userCfg,
+				PythonExecutable:    detachedPy3,
+				AppSettingsFilePath: appSettingsFile,
+				DetectNetworkCost:   func() string { return "unconstrained" },
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			tsAlias := httptest.NewServer(srvAlias.Handler())
+			defer tsAlias.Close()
+			resp3, iobioErr3 := doJSON(t, tsAlias.Client(), http.MethodPost, tsAlias.URL+"/api/gene/iobio/open", map[string]any{
+				"consentVersion": geneIobioConsentVer,
+				"gene":           "BRCA1",
+				"build":          "hg38",
+			}, desktopHdr)
+			if resp3.StatusCode != http.StatusForbidden || iobioErr3["code"] != "use_type_disallowed" {
+				t.Fatalf("symlink alias --python python3 detached Pixi discovery = (%d, %v), want (403, use_type_disallowed)", resp3.StatusCode, iobioErr3)
+			}
+		}
 	})
 
 	// 2. Per-user CLI MUST NOT fall through to an unrelated machine-wide install.
