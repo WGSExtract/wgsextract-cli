@@ -39,7 +39,8 @@ export async function connectRealApi(values, root) {
     typeof token !== "string" ||
     !/^[A-Za-z0-9_-]+$/.test(token) ||
     !Number.isInteger(pid) ||
-    pid <= 1
+    pid <= 1 ||
+    pid > 0x7fffffff
   ) {
     throw new Error("Expected discovery for a numeric IPv4 loopback server");
   }

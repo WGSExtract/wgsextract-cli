@@ -1007,6 +1007,10 @@ test("safeKillProcessGroup and stopChildProcess reject invalid PIDs with RangeEr
     true,
     false,
     Number.POSITIVE_INFINITY,
+    0x80000000,
+    0xffffffff,
+    0x100000001,
+    Number.MAX_SAFE_INTEGER,
   ];
   for (const badPid of invalidPids) {
     assert.throws(() => safeKillProcessGroup(badPid, "SIGTERM"), RangeError);
@@ -1020,11 +1024,31 @@ test("safeKillProcessGroup and stopChildProcess reject invalid PIDs with RangeEr
   stopChildProcess({ exitCode: null, signalCode: "SIGTERM", pid: undefined }, "SIGKILL");
   assert.deepEqual(calls, []);
 
-  // Valid integer PID > 1 forwards -pid to process.kill.
+  // Valid integer PID in 2..0x7fffffff forwards -pid to process.kill.
   safeKillProcessGroup(424242, "SIGTERM");
-  safeKillViewerGroup(424243, "SIGKILL");
+  safeKillViewerGroup(0x7fffffff, "SIGKILL");
   assert.deepEqual(calls, [
     [-424242, "SIGTERM"],
-    [-424243, "SIGKILL"],
+    [-0x7fffffff, "SIGKILL"],
   ]);
+
+  if (process.platform !== "win32") {
+    // stopChildProcess suppresses only ESRCH and rethrows EPERM.
+    process.kill = () => {
+      const err = new Error("No such process");
+      err.code = "ESRCH";
+      throw err;
+    };
+    stopChildProcess({ exitCode: null, signalCode: null, pid: 424242 }, "SIGTERM");
+
+    process.kill = () => {
+      const err = new Error("Operation not permitted");
+      err.code = "EPERM";
+      throw err;
+    };
+    assert.throws(
+      () => stopChildProcess({ exitCode: null, signalCode: null, pid: 424242 }, "SIGTERM"),
+      (err) => err?.code === "EPERM"
+    );
+  }
 });

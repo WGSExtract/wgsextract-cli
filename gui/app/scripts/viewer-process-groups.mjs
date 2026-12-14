@@ -11,8 +11,10 @@ async function processes() {
   });
 }
 
+const MAX_POSIX_PID = 0x7fffffff;
+
 export function safeKillProcessGroup(group, signal) {
-  if (!Number.isInteger(group) || group <= 1) {
+  if (!Number.isInteger(group) || group <= 1 || group > MAX_POSIX_PID) {
     throw new RangeError(
       `Refusing to signal invalid POSIX process group id: ${String(group)} (${typeof group})`
     );
@@ -24,8 +26,8 @@ export function safeKillProcessGroup(group, signal) {
 
 /** Freeze launches first; Chromium forks into a group separate from the verifier. */
 export async function captureViewerGroups(pid) {
-  if (!Number.isInteger(pid) || pid <= 1) {
-    throw new RangeError(`Expected viewer PID > 1, got ${String(pid)} (${typeof pid})`);
+  if (!Number.isInteger(pid) || pid <= 1 || pid > MAX_POSIX_PID) {
+    throw new RangeError(`Expected viewer PID in 2..0x7fffffff, got ${String(pid)} (${typeof pid})`);
   }
   const descendants = new Set([pid]);
   const groups = new Set([pid]);
@@ -40,7 +42,12 @@ export async function captureViewerGroups(pid) {
         for (const row of rows) if (descendants.has(row.parent) || groups.has(row.group)) descendants.add(row.pid);
       }
       const next = rows.filter(
-        row => descendants.has(row.pid) && Number.isInteger(row.group) && row.group > 1 && !groups.has(row.group)
+        row =>
+          descendants.has(row.pid) &&
+          Number.isInteger(row.group) &&
+          row.group > 1 &&
+          row.group <= MAX_POSIX_PID &&
+          !groups.has(row.group)
       );
       if (!next.length) break;
       for (const row of next) {

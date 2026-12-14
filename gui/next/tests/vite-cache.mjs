@@ -189,13 +189,15 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+const MAX_POSIX_PID = 0x7fffffff;
+
 /**
- * Signal a POSIX process group only when pid is a strict integer > 1.
- * Throws RangeError on invalid values (undefined, null, NaN, <= 1, non-integers)
- * so broken spawns or mocks fail loudly instead of signalling 0 or -1 (#2711).
+ * Signal a POSIX process group only when pid is a strict integer in 2..0x7fffffff.
+ * Throws RangeError on invalid values (undefined, null, NaN, <= 1, > 0x7fffffff,
+ * non-integers) so broken spawns or mocks fail loudly instead of signalling 0 or -1 (#2711).
  */
 export function safeKillProcessGroup(pid, signal = "SIGTERM") {
-  if (!Number.isInteger(pid) || pid <= 1) {
+  if (!Number.isInteger(pid) || pid <= 1 || pid > MAX_POSIX_PID) {
     throw new RangeError(`Refusing to signal invalid POSIX process group id: ${String(pid)} (${typeof pid})`);
   }
   process.kill(-pid, signal);
@@ -203,16 +205,28 @@ export function safeKillProcessGroup(pid, signal = "SIGTERM") {
 
 export function stopChildProcess(child, signal = "SIGTERM") {
   if (child.exitCode !== null || child.signalCode !== null) return;
-  if (!Number.isInteger(child.pid) || child.pid <= 1) {
+  if (!Number.isInteger(child.pid) || child.pid <= 1 || child.pid > MAX_POSIX_PID) {
     throw new RangeError(`Refusing to stop child process with invalid pid: ${String(child.pid)} (${typeof child.pid})`);
   }
+  if (process.platform === "win32") {
+    const result = spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
+      windowsHide: true,
+      encoding: "utf8",
+    });
+    if (result.error) throw result.error;
+    if (result.status !== 0 && result.status !== 128) {
+      const detail = `${result.stdout ?? ""}${result.stderr ?? ""}`.trim();
+      if (!/not found|no running instance/i.test(detail)) {
+        throw new Error(`taskkill /PID ${child.pid} /T /F failed (status=${result.status}): ${detail}`);
+      }
+    }
+    return;
+  }
   try {
-    if (process.platform === "win32")
-      spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true });
-    else safeKillProcessGroup(child.pid, signal);
+    safeKillProcessGroup(child.pid, signal);
   } catch (error) {
-    if (error instanceof RangeError) throw error;
-    // Already gone.
+    if (error?.code === "ESRCH") return;
+    throw error;
   }
 }
 

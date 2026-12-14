@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"syscall"
@@ -15,19 +16,22 @@ import (
 var unixKill = syscall.Kill
 
 // SafeKillProcessGroup sends sig to the POSIX process group headed by pgid
-// if and only if pgid > 1. Rejecting pgid <= 1 prevents kill(0, sig)
-// (our own process group) and kill(-1, sig) (every process owned by the user) (#2711).
+// if and only if 2 <= pgid <= math.MaxInt32. Rejecting pgid <= 1 prevents
+// kill(0, sig) (our own process group) and kill(-1, sig) (every process owned
+// by the user); rejecting pgid > math.MaxInt32 prevents 64-bit -> pid_t (int32)
+// narrowing to -1 or 0 (#2711).
 func SafeKillProcessGroup(pgid int, sig syscall.Signal) error {
-	if pgid <= 1 {
+	if pgid <= 1 || pgid > math.MaxInt32 {
 		return fmt.Errorf("refusing to signal invalid process group id %d: %w", pgid, syscall.EINVAL)
 	}
 	return unixKill(-pgid, sig)
 }
 
-// SafeKillPID sends sig to pid if and only if pid > 1. Rejecting pid <= 1
-// prevents kill(0, sig), kill(-1, sig), or signalling PID 1 (#2711).
+// SafeKillPID sends sig to pid if and only if 2 <= pid <= math.MaxInt32.
+// Rejecting <= 1 or > math.MaxInt32 prevents kill(0, sig), kill(-1, sig),
+// signalling PID 1, or int32 narrowing wraparound (#2711).
 func SafeKillPID(pid int, sig syscall.Signal) error {
-	if pid <= 1 {
+	if pid <= 1 || pid > math.MaxInt32 {
 		return fmt.Errorf("refusing to signal invalid pid %d: %w", pid, syscall.EINVAL)
 	}
 	return unixKill(pid, sig)
@@ -91,7 +95,7 @@ func signalProcessGroup(pid int, sig syscall.Signal) error {
 // (including tools started in separate sessions/process groups), and its process group with
 // SIGTERM, waits up to grace for all non-zombie members to exit, and escalates to SIGKILL.
 func TerminateProcessTree(ctx context.Context, pid int, grace time.Duration) error {
-	if pid <= 1 {
+	if pid <= 1 || pid > math.MaxInt32 {
 		return fmt.Errorf("refusing to terminate invalid pid %d: %w", pid, syscall.EINVAL)
 	}
 	if grace < 0 {
@@ -195,12 +199,12 @@ func TerminateProcessTree(ctx context.Context, pid int, grace time.Duration) err
 
 	signalTracked := func(sig syscall.Signal) {
 		for pg := range trackedPGIDs {
-			if pg > 1 && pg != ownPGID {
+			if pg > 1 && pg <= math.MaxInt32 && pg != ownPGID {
 				_ = signalProcessGroup(pg, sig)
 			}
 		}
 		for p := range trackedPIDs {
-			if p > 1 && p != ownPID {
+			if p > 1 && p <= math.MaxInt32 && p != ownPID {
 				_ = SafeKillPID(p, sig)
 			}
 		}

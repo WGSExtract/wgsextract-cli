@@ -35,15 +35,19 @@ _owned_jobs: weakref.WeakKeyDictionary[subprocess.Popen[Any], WindowsJob] = (
 )
 
 
+_MAX_POSIX_PID = 0x7FFFFFFF
+
+
 def _valid_posix_pgid(value: Any) -> int | None:
-    """Return ``value`` only when it is an exact ``int > 1`` safe for POSIX signalling.
+    """Return ``value`` only when it is an exact ``int`` in ``2..0x7fffffff``.
 
     Rejects non-ints (including ``bool`` and mocks whose ``__int__`` coerces to 1),
-    ``<= 0`` (``killpg(0, ...)`` signals our own process group), and ``1``
+    ``<= 0`` (``killpg(0, ...)`` signals our own process group), ``1``
     (``killpg(1, ...)`` calls ``kill(-1, ...)`` on Linux, signalling every process
-    owned by the current user).
+    owned by the current user), and values above 32-bit signed ``pid_t`` max
+    (which can narrow to ``-1`` or ``0`` across C/syscall boundaries).
     """
-    if type(value) is int and value > 1:
+    if type(value) is int and 1 < value <= _MAX_POSIX_PID:
         return value
     return None
 
@@ -60,11 +64,12 @@ def _require_valid_posix_pgid(
 
 
 def safe_killpg(pgid: object, sig: int) -> bool:
-    """Signal POSIX process group ``pgid`` after enforcing ``type(pgid) is int and pgid > 1``.
+    """Signal POSIX process group ``pgid`` after enforcing ``type(pgid) is int and 1 < pgid <= 0x7fffffff``.
 
     Raises ``ValueError`` for invalid ``pgid`` (including ``bool``, ``MagicMock``,
-    ``None``, ``0``, ``1``, or negative ints) so broken mocks or missing PIDs fail
-    loudly instead of calling ``kill(0, ...)`` or ``kill(-1, ...)`` (#2711).
+    ``None``, ``0``, ``1``, negative ints, or values > ``0x7fffffff``) so broken
+    mocks or missing PIDs fail loudly instead of calling ``kill(0, ...)`` or
+    ``kill(-1, ...)`` (#2711).
     Returns ``True`` when ``os.killpg`` succeeded, or ``False`` when POSIX
     ``killpg`` is unavailable on this platform.
     """
@@ -73,6 +78,13 @@ def safe_killpg(pgid: object, sig: int) -> bool:
     if killpg is None:
         return False
     killpg(valid_pgid, sig)
+    return True
+
+
+def safe_kill_pid(pid: object, sig: int) -> bool:
+    """Signal process ``pid`` after enforcing ``type(pid) is int and 1 < pid <= 0x7fffffff``."""
+    valid_pid = _require_valid_posix_pgid(pid, label="POSIX process id")
+    os.kill(valid_pid, sig)
     return True
 
 
@@ -162,9 +174,11 @@ class ProcessRegistry:
             )
         if refusing:
             # Started after cancel(): it raced the cleanup, so stop it now.
-            terminate_trees([process])
-            if (run := self._spawn_owner.get()) is not None:
-                run.cleanup(scope, rescan=True)
+            try:
+                terminate_trees([process])
+            finally:
+                if (run := self._spawn_owner.get()) is not None:
+                    run.cleanup(scope, rescan=True)
 
     def spawn(
         self,
@@ -350,9 +364,11 @@ class ProcessRegistry:
                     del self.processes[key]
             for process in stopped:
                 self._scopes.pop(process, None)
-        terminate_trees(stopped)
-        if (run := self._posix_run) is not None:
-            run.cleanup(scope)
+        try:
+            terminate_trees(stopped)
+        finally:
+            if (run := self._posix_run) is not None:
+                run.cleanup(scope)
 
     def shutdown(self) -> None:
         """Stop admitting POSIX launches before cleaning up the whole CLI."""
@@ -391,9 +407,9 @@ def _terminate_windows_trees(processes: list[subprocess.Popen[Any]]) -> None:
         else:
             unowned.append(proc)
 
-    _terminate_unowned_windows_trees(unowned)
+    valid_unowned, invalid_error = _terminate_unowned_windows_trees(unowned)
     deadline = time.monotonic() + 2
-    _reap(unowned, deadline)
+    _reap(valid_unowned, deadline)
     for proc, job in owned:
         try:
             # Wait for the launcher itself, not any pipe relays in _RelayedPopen.
@@ -409,21 +425,33 @@ def _terminate_windows_trees(processes: list[subprocess.Popen[Any]]) -> None:
         finally:
             if not job.has_processes():
                 job.close()
+    if invalid_error is not None:
+        raise invalid_error
 
 
 def _terminate_unowned_windows_trees(
     processes: list[subprocess.Popen[Any]],
-) -> None:
+) -> tuple[list[subprocess.Popen[Any]], ValueError | None]:
     command = ["taskkill", "/F", "/T"]
+    valid_procs: list[subprocess.Popen[Any]] = []
     pids: list[str] = []
+    invalid_error: ValueError | None = None
     for proc in processes:
-        if not _process_finished(proc):
+        if _process_finished(proc):
+            valid_procs.append(proc)
+            continue
+        try:
             pid = _require_valid_posix_pgid(
                 getattr(proc, "pid", None), label="process id"
             )
-            pids.append(str(pid))
+        except ValueError as error:
+            if invalid_error is None:
+                invalid_error = error
+            continue
+        valid_procs.append(proc)
+        pids.append(str(pid))
     if not pids:
-        return
+        return valid_procs, invalid_error
     for pid_text in pids:
         command.extend(("/PID", pid_text))
     label = ", ".join(pids)
@@ -444,14 +472,15 @@ def _terminate_unowned_windows_trees(
             )
     except (OSError, subprocess.TimeoutExpired):
         logging.warning("Process %s could not be terminated.", label, exc_info=True)
-    for proc in processes:
-        if proc.poll() is None:
+    for proc in valid_procs:
+        if not _process_finished(proc):
             try:
                 proc.kill()
             except OSError:
                 logging.debug(
                     "Process %s could not be killed.", proc.pid, exc_info=True
                 )
+    return valid_procs, invalid_error
 
 
 def _reap(processes: Sequence[subprocess.Popen[Any]], deadline: float) -> None:

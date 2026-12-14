@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +18,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
 
 // TestHelperSetsidWorkerProcess spawns a real child process in a NEW session (Setsid: true),
@@ -113,12 +116,12 @@ ready:
 		t.Fatalf("read child pid file: %v", err)
 	}
 	childPID, err := strconv.Atoi(strings.TrimSpace(string(rawPID)))
-	if err != nil || childPID <= 0 {
+	if err != nil || childPID <= 1 || childPID > math.MaxInt32 {
 		t.Fatalf("invalid child pid %q: %v", string(rawPID), err)
 	}
 	defer func() {
 		// Cleanup safety net if test fails.
-		_ = syscall.Kill(childPID, syscall.SIGKILL)
+		_ = runner.SafeKillPID(childPID, syscall.SIGKILL)
 	}()
 
 	// Verify the separate-session child is genuinely alive in its own process group.
@@ -296,4 +299,18 @@ func TestJobsDirSymlinkAndEntrySymlinksRefused(t *testing.T) {
 		t.Fatalf("outside secret was modified: %q err=%v", string(raw), err)
 	}
 	_ = io.Discard
+}
+
+func TestWorkspaceLeasePidExistsPreservesInvalidPIDs(t *testing.T) {
+	badPIDs := []int{-5, -1, 0, 1}
+	if strconv.IntSize > 32 {
+		for _, overflow := range []int64{math.MaxInt32 + 1, (1 << 32) - 1, (1 << 32) + 1} {
+			badPIDs = append(badPIDs, int(overflow))
+		}
+	}
+	for _, pid := range badPIDs {
+		if !pidExists(pid) {
+			t.Fatalf("pidExists(%d) = false, want true so invalid PIDs preserve workspace lease", pid)
+		}
+	}
 }

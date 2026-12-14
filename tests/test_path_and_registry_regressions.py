@@ -854,6 +854,9 @@ def test_2711_process_registry_never_calls_killpg_for_mock_or_invalid_pgid() -> 
             FakeLiveProc(-42),
             FakeLiveProc(True),
             FakeLiveProc(None),
+            FakeLiveProc(0x80000000),
+            FakeLiveProc(0xFFFFFFFF),
+            FakeLiveProc(0x100000001),
         ]
 
         remember_errors = []
@@ -882,7 +885,20 @@ def test_2711_process_registry_never_calls_killpg_for_mock_or_invalid_pgid() -> 
         safe_killpg_errors = []
         valid_forwarded = False
         if hasattr(process_registry, "safe_killpg"):
-            for bad_pgid in (MagicMock(), 1, 0, -1, -42, True, False, None, "123"):
+            for bad_pgid in (
+                MagicMock(),
+                1,
+                0,
+                -1,
+                -42,
+                True,
+                False,
+                None,
+                "123",
+                0x80000000,
+                0xFFFFFFFF,
+                0x100000001,
+            ):
                 try:
                     process_registry.safe_killpg(bad_pgid, signal.SIGTERM)
                 except ValueError as exc:
@@ -930,8 +946,65 @@ def test_2711_process_registry_never_calls_killpg_for_mock_or_invalid_pgid() -> 
     assert data["unexpected_errors"] == []
     assert data["remember_error_count"] == data["expected_handles"]
     assert data["cleanup_error_count"] == data["expected_handles"]
-    assert data["safe_killpg_error_count"] == 9
+    assert data["safe_killpg_error_count"] == 12
     assert data["valid_forwarded"] is True
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process-group signalling")
+def test_2711_mixed_batch_terminates_valid_children_before_raising_value_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Valid handles and detached tools must still be cleaned up if a batch also
+    contains an invalid PID/mock handle (#2711)."""
+    from unittest.mock import MagicMock, Mock
+
+    registry = process_registry.ProcessRegistry()
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)"],
+        **process_registry.process_group_kwargs(),
+    )
+    try:
+        process_registry.remember_process_group(child)
+        bad_mock = MagicMock()
+        registry.register_process("bad", bad_mock)
+        registry.register_process("good", child)
+        with pytest.raises(ValueError, match="Refusing to signal invalid"):
+            registry.cleanup()
+        assert child.poll() is not None, (
+            "valid POSIX child must be terminated and reaped before raising"
+        )
+        assert not _process_live(child.pid)
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait(timeout=5)
+
+    # Also verify Windows unowned mixed batch terminates & reaps valid handles first.
+    win_registry = process_registry.ProcessRegistry()
+    good_win = Mock(pid=1234)
+    good_win.poll.side_effect = [None, 0]
+    bad_win = Mock(pid=1)
+    bad_win.poll.return_value = None
+    win_registry.register_process("bad", bad_win)
+    win_registry.register_process("good", good_win)
+    run_mock = Mock(return_value=subprocess.CompletedProcess([], 0))
+    monkeypatch.setattr(process_registry, "uses_windows_processes", lambda: True)
+    monkeypatch.setattr(process_registry.subprocess, "run", run_mock)
+    monkeypatch.setattr(process_registry.time, "sleep", lambda _: None)
+
+    with pytest.raises(ValueError, match="Refusing to signal invalid"):
+        win_registry.cleanup()
+
+    run_mock.assert_called_once_with(
+        ["taskkill", "/F", "/T", "/PID", "1234"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        timeout=10,
+        check=False,
+    )
+    good_win.wait.assert_called_once()
+    bad_win.kill.assert_not_called()
+    bad_win.wait.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -5,6 +5,8 @@ package runner
 import (
 	"context"
 	"errors"
+	"math"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
@@ -25,7 +27,14 @@ func TestSafeKillRejectsInvalidPIDsAndPGIDs(t *testing.T) {
 		unixKill = origKill
 	})
 
-	for _, bad := range []int{-5, -1, 0, 1} {
+	badPIDs := []int{-5, -1, 0, 1}
+	if strconv.IntSize > 32 {
+		for _, overflow := range []int64{math.MaxInt32 + 1, (1 << 32) - 1, (1 << 32) + 1} {
+			badPIDs = append(badPIDs, int(overflow))
+		}
+	}
+
+	for _, bad := range badPIDs {
 		if err := SafeKillProcessGroup(bad, syscall.SIGTERM); !errors.Is(err, syscall.EINVAL) {
 			t.Fatalf("SafeKillProcessGroup(%d, SIGTERM) = %v, want EINVAL", bad, err)
 		}
@@ -49,10 +58,10 @@ func TestSafeKillRejectsInvalidPIDsAndPGIDs(t *testing.T) {
 	if err := SafeKillProcessGroup(424242, syscall.SIGTERM); err != nil {
 		t.Fatalf("SafeKillProcessGroup(424242, SIGTERM) unexpected err: %v", err)
 	}
-	if err := SafeKillPID(424242, syscall.SIGKILL); err != nil {
-		t.Fatalf("SafeKillPID(424242, SIGKILL) unexpected err: %v", err)
+	if err := SafeKillPID(math.MaxInt32, syscall.SIGKILL); err != nil {
+		t.Fatalf("SafeKillPID(MaxInt32, SIGKILL) unexpected err: %v", err)
 	}
-	if len(calls) != 2 || calls[0] != (killCall{pid: -424242, sig: syscall.SIGTERM}) || calls[1] != (killCall{pid: 424242, sig: syscall.SIGKILL}) {
+	if len(calls) != 2 || calls[0] != (killCall{pid: -424242, sig: syscall.SIGTERM}) || calls[1] != (killCall{pid: math.MaxInt32, sig: syscall.SIGKILL}) {
 		t.Fatalf("unexpected forwarded kill calls: %+v", calls)
 	}
 }

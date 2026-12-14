@@ -159,7 +159,7 @@ def posix_processes():
             (row.split(maxsplit=4) for row in rows.splitlines())}
 
 def safe_killpg(pgid, sig):
-    if type(pgid) is not int or pgid <= 1:
+    if type(pgid) is not int or pgid <= 1 or pgid > 0x7FFFFFFF:
         raise ValueError(f"Refusing to signal invalid POSIX process group id: {pgid!r}")
     os.killpg(pgid, sig)
 
@@ -182,7 +182,7 @@ def active_posix_groups():
         descendants.update(discovered)
     observed.clear()
     observed.update({pid: processes[pid][3] for pid in descendants})
-    return {processes[pid][1] for pid in descendants if processes[pid][1] > 1}
+    return {processes[pid][1] for pid in descendants if 1 < processes[pid][1] <= 0x7FFFFFFF}
 
 admission = None
 try:
