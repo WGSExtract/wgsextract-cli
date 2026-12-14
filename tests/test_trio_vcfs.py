@@ -2,10 +2,20 @@
 
 import gzip
 import logging
+import subprocess
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from tests.fakes.in_process_cli import _CompletedProcess, _deliver_stream
+from tests.fast_htslib_queries import (
+    _PYSAM_LOCK,
+    _pysam,
+    _resolved_tool,
+    install_fast_htslib_queries,
+)
 from tests.htslib_helpers import needs_htslib
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import (
@@ -13,17 +23,158 @@ from tests.vcf_pipeline_helpers import (
 )
 from tests.vcf_pipeline_helpers import (
     fast_bgzip_index_text,
+    fast_parse_and_dispatch,
     read_vcf_gt,
     read_vcf_ids,
+    read_vcf_info,
     read_vcf_rows,
 )
 from tests.vcf_pipeline_helpers import (
     fast_run_wgsextract as run_wgsextract,
 )
+from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.utils import WGSExtractError
 
 pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
+
+
+def _run_trio_pysam_query(cmd: list[str]) -> tuple[int, str, str] | None:
+    """In-process libhts (pysam) handler for read-only bcftools view -H and
+    the gVCF-detection query used repeatedly across trio runs."""
+    if _pysam is None or len(cmd) < 3:
+        return None
+    if _resolved_tool(cmd[0], "bcftools") is None:
+        return None
+    args = cmd[1:]
+
+    # bcftools view -H <path>
+    if len(args) == 3 and args[0] == "view" and args[1] == "-H":
+        target = args[2]
+        if target == "-" or not Path(target).is_file():
+            return None
+        with _PYSAM_LOCK:
+            prev = _pysam.set_verbosity(0)
+            try:
+                with _pysam.VariantFile(target) as vf:
+                    return (0, "".join(str(rec) for rec in vf), "")
+            except (OSError, ValueError):
+                return None
+            finally:
+                _pysam.set_verbosity(prev)
+
+    # bcftools query --allow-undef-tags -f "%POS\t%ALT\t%INFO/END\n" [-r REGION] <path>
+    if (
+        len(args) in (5, 7)
+        and args[0] == "query"
+        and args[1] == "--allow-undef-tags"
+        and args[2] == "-f"
+        and args[3] == "%POS\t%ALT\t%INFO/END\n"
+    ):
+        region: str | None = None
+        if len(args) == 7:
+            if args[4] != "-r":
+                return None
+            region = args[5]
+            target = args[6]
+        else:
+            target = args[4]
+        if target == "-" or not Path(target).is_file():
+            return None
+        if region is not None and not Path(f"{target}.tbi").is_file():
+            return None
+        with _PYSAM_LOCK:
+            prev = _pysam.set_verbosity(0)
+            try:
+                with _pysam.VariantFile(target) as vf:
+                    if region is not None:
+                        chrom = region.split(":", 1)[0]
+                        if chrom not in vf.header.contigs:
+                            return (0, "", "")
+                        records = vf.fetch(region=region)
+                    else:
+                        records = vf
+                    lines: list[str] = []
+                    for rec in records:
+                        cols = str(rec).rstrip("\r\n").split("\t")
+                        end_val = read_vcf_info(cols).get("END", ".") or "."
+                        lines.append(f"{cols[1]}\t{cols[4]}\t{end_val}\n")
+                    return (0, "".join(lines), "")
+            except (OSError, ValueError):
+                return None
+            finally:
+                _pysam.set_verbosity(prev)
+
+    return None
+
+
+class _ContextCompletedProcess(_CompletedProcess):
+    """Context-manager-capable completed process handle for ``with popen(...)``."""
+
+    def __enter__(self) -> "_ContextCompletedProcess":
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        for stream in (self.stdout, self.stderr):
+            if stream is not None:
+                stream.close()
+
+
+@pytest.fixture(autouse=True)
+def _fast_trio_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_fast_htslib_queries(monkeypatch)
+    if _pysam is None:
+        return
+    prev_spawn = process_registry.ProcessRegistry.spawn
+
+    def _spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Sequence[str],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        cmd_list = [str(part) for part in cmd]
+        cwd = kwargs.get("cwd")
+        stdin = kwargs.get("stdin")
+        same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
+        compatible_stdin = stdin in (None, subprocess.DEVNULL)
+        if same_cwd and compatible_stdin:
+            result = _run_trio_pysam_query(cmd_list)
+            if result is not None:
+                code, stdout_text, stderr_text = result
+                text = bool(kwargs.get("text") or kwargs.get("encoding"))
+                stdout_target = kwargs.get("stdout")
+                stderr_target = kwargs.get("stderr")
+                if stderr_target == subprocess.STDOUT:
+                    stdout_text += stderr_text
+                    stderr_text = ""
+                    stderr_target = None
+                out_stream, out_data = _deliver_stream(
+                    stdout_target,
+                    stdout_text,
+                    text=text,
+                    fallback_stream=None,
+                )
+                err_stream, err_data = _deliver_stream(
+                    stderr_target,
+                    stderr_text,
+                    text=text,
+                    fallback_stream=None,
+                )
+                return _ContextCompletedProcess(
+                    cmd_list,
+                    code,
+                    out_stream,
+                    err_stream,
+                    stdout_data=out_data,
+                    stderr_data=err_data,
+                )
+        return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+
 
 HEADER = (
     "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=100000>\n"
@@ -410,8 +561,6 @@ def test_a_parents_other_allele_does_not_hide_a_denovo(tmp_path):
 def test_1897_joint_vcf_roles_follow_selected_sample_names(
     tmp_path: Path, selection: str
 ) -> None:
-    from wgsextract_cli.main import main
-
     plain = tmp_path / "family.vcf"
     plain.write_text(
         HEADER
@@ -428,7 +577,7 @@ def test_1897_joint_vcf_roles_follow_selected_sample_names(
     if selection == "correct":
         import json
 
-        main([
+        fast_parse_and_dispatch([
             "vcf", "trio", "--proband", family, "--mother", family, "--father", family,
             "--outdir", str(out), *args,
         ])  # fmt: skip

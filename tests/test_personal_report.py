@@ -26,10 +26,19 @@ import jsonschema as jsonschema
 import pytest as pytest
 from markdown_it import MarkdownIt as MarkdownIt
 
-from tests.htslib_helpers import bgzip_index as bgzip_index
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib as needs_htslib
 from tests.htslib_helpers import needs_tools as needs_tools
 from tests.htslib_helpers import write_fasta as write_fasta
+from tests.tool_version_cache import install_tool_version_cache
+from tests.vcf_pipeline_helpers import (
+    cached_eager_parser,
+    cached_lazy_parser,
+    fast_bgzip_index_text,
+)
+from tests.vcf_pipeline_helpers import (
+    fast_bgzip_index as bgzip_index,
+)
 from wgsextract_cli import api as api
 from wgsextract_cli.core import gene_lists as gene_lists
 from wgsextract_cli.core import personal_report as pr
@@ -110,6 +119,8 @@ def served_lists(
 
     # The network is the boundary: serve the list locally.
     monkeypatch.setattr(gene_lists, "download_file", download)
+    install_tool_version_cache(monkeypatch)
+    install_fast_htslib_queries(monkeypatch)
     return served
 
 
@@ -263,9 +274,21 @@ def sample(tmp_path: Path) -> Path:
 
 
 def _cli(*argv: str) -> tuple[int, str]:
+    from wgsextract_cli.cli import parser as cli_parser
+
+    real_build_parser = cli_parser.build_parser
+
+    def _cached_build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
+        with patch.object(cli_parser, "build_parser", real_build_parser):
+            return cached_lazy_parser() if lazy else cached_eager_parser()
+
     out = io.StringIO()
     code = 0
-    with redirect_stdout(out), patch.object(sys, "argv", ["wgsextract", *argv]):
+    with (
+        redirect_stdout(out),
+        patch.object(sys, "argv", ["wgsextract", *argv]),
+        patch.object(cli_parser, "build_parser", _cached_build_parser),
+    ):
         try:
             main()
         except SystemExit as e:
@@ -408,17 +431,14 @@ def _clinvar_table(folder: Path, *calls: tuple[Any, ...]) -> None:
 
 def _bgzipped_vcf(path: Path, info: str, rows: list[str]) -> str:
     """A one-sample hg38 chr1 VCF; each row is space-separated from POS on."""
-    path.with_suffix("").write_text(
+    text = (
         "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=248956422>\n"
         + info
         + '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
-        + "".join("chr1\t" + "\t".join(r.split()) + "\n" for r in rows),
-        encoding="utf-8",
+        + "".join("chr1\t" + "\t".join(r.split()) + "\n" for r in rows)
     )
-    run_command(["bgzip", "-f", str(path.with_suffix(""))])
-    run_command(["tabix", "-f", "-p", "vcf", str(path)])
-    return str(path)
+    return fast_bgzip_index_text(path, text)
 
 
 # Public MUTYH P/LP variants on GRCh38 (issue #840's reproduction).
@@ -536,16 +556,13 @@ def _phased_mutyh_report(
 
 def _vcf_on_1(path: Path, header: str, rows: list[str]) -> str:
     """A bgzipped GRCh38 VCF on contig 1; each row is space-separated from POS on."""
-    path.with_suffix("").write_text(
+    text = (
         "##fileformat=VCFv4.2\n##contig=<ID=1,length=248956422>\n"
         + header
         + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
-        + "".join("1\t" + "\t".join(r.split()) + "\n" for r in rows),
-        encoding="utf-8",
+        + "".join("1\t" + "\t".join(r.split()) + "\n" for r in rows)
     )
-    run_command(["bgzip", "-f", str(path.with_suffix(""))])
-    run_command(["tabix", "-f", "-p", "vcf", str(path)])
-    return str(path)
+    return fast_bgzip_index_text(path, text)
 
 
 HOSTILE = '<img src=x onerror="alert(1)">&amp;[x](javascript:alert(1))|`*_'
@@ -692,5 +709,5 @@ def _acmg_run(
 
 def _acmg_section(folder: Path) -> dict[str, Any]:
     report = pr.build_report(folder)
-    jsonschema.validate(json.loads(json.dumps(report)), pr.load_schema())
+    _validate_report(json.loads(json.dumps(report)))
     return report["sections"]["acmg_research"]
