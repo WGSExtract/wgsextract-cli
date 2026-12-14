@@ -412,11 +412,13 @@ def test_microarray_alignment_targets_normalize_to_input_chromosomes(tmp_path):
         assert [line.split("\t")[0] for line in handle] == ["chr1", "chrM"]
     if _pysam is not None:
         with _PYSAM_LOCK, _pysam.VariantFile(out_vcf) as vf:
-            calls = [
-                f"{rec.id} {rec.chrom} {rec.pos} "
-                f"{'/'.join(str(a) for a in rec.samples[0]['GT'])}"
-                for rec in vf
-            ]
+            calls = []
+            for rec in vf:
+                assert len(rec.samples) == 1
+                sample = rec.samples[0]
+                sep = "|" if sample.phased else "/"
+                gt = sep.join("." if a is None else str(a) for a in sample["GT"])
+                calls.append(f"{rec.id} {rec.chrom} {rec.pos} {gt}")
     else:
         query = [get_tool_path("bcftools"), "query", "-f", "%ID %CHROM %POS [%GT]\n"]
         calls = run_command([*query, out_vcf], capture_output=True).stdout.splitlines()

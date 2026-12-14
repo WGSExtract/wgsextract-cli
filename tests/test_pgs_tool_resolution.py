@@ -199,15 +199,31 @@ def test_1233_unreadable_vcf_reports_what_bcftools_said(tmp_path: Path) -> None:
     assert "broken.vcf" in result.error.message
 
 
+@pytest.fixture
+def raw_managed_bcftools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Ordinary FakePixi with no spawn rewrite so discovery and error
+    propagation through the real Pixi wrapper stay exercised end-to-end."""
+    assert _REAL_BCFTOOLS
+    pixi = FakePixi(
+        tmp_path / "pixi", Path(__file__).resolve().parents[1] / "pixi.toml"
+    )
+    prefix = pixi.env("default", locked=("bcftools",))
+    (prefix / "bin" / "bcftools").symlink_to(_REAL_BCFTOOLS)
+    monkeypatch.setenv("PIXI_EXE", str(pixi.exe))
+    monkeypatch.setenv("PATH", str(pixi.host_bin))
+    monkeypatch.delenv("PIXI_ENVIRONMENT_NAME", raising=False)
+    return prefix / "bin"
+
+
 def test_1233_failed_header_read_names_bcftools_not_pixi(
-    managed_bcftools: Path, tmp_path: Path
+    raw_managed_bcftools: Path, tmp_path: Path
 ) -> None:
     """PR #1312 review: a header read failing through the Pixi wrapper was
     reported as "pixi failed"."""
-    real = (managed_bcftools / "bcftools").resolve()
-    (managed_bcftools / "bcftools").unlink()
+    real = (raw_managed_bcftools / "bcftools").resolve()
+    (raw_managed_bcftools / "bcftools").unlink()
     python_tool(
-        managed_bcftools,
+        raw_managed_bcftools,
         "bcftools",
         "import os, sys\n"
         "if sys.argv[1:3] == ['view', '-h']:\n"

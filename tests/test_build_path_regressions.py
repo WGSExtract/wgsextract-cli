@@ -105,24 +105,45 @@ def _fast_htslib() -> Iterator[None]:
                     resolved = _resolve_exe(exe)
                     if resolved is None:
                         return real_spawn(self, name, cmd, factory=factory, **kwargs)
-                    if (
-                        resolved in (bcftools_exe, tabix_exe)
-                        and fast_spawn is not real_spawn
-                    ):
+                    cmd_list = [str(part) for part in cmd]
+                    if resolved == bcftools_exe and fast_spawn is not real_spawn:
+                        if cmd_list[1] == "view":
+                            if len(cmd_list) == 5 and set(cmd_list[2:4]) == {
+                                "-h",
+                                "--no-version",
+                            }:
+                                return fast_spawn(
+                                    self,
+                                    name,
+                                    [
+                                        cmd_list[0],
+                                        "view",
+                                        "--no-version",
+                                        "-h",
+                                        cmd_list[4],
+                                    ],
+                                    factory=factory,
+                                    **kwargs,
+                                )
+                            return real_spawn(
+                                self, name, cmd, factory=factory, **kwargs
+                            )
+                        return fast_spawn(self, name, cmd, factory=factory, **kwargs)
+                    if resolved == tabix_exe and fast_spawn is not real_spawn:
                         return fast_spawn(self, name, cmd, factory=factory, **kwargs)
                     if (
                         resolved == samtools_exe
                         and _pysam is not None
-                        and len(cmd) == 4
-                        and str(cmd[1]) == "view"
-                        and str(cmd[2]) == "-H"
+                        and len(cmd_list) == 5
+                        and cmd_list[1] == "view"
+                        and set(cmd_list[2:4]) == {"-H", "--no-PG"}
                     ):
                         cwd = kwargs.get("cwd")
                         stdin = kwargs.get("stdin")
                         same_cwd = (
                             cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
                         )
-                        target = str(cmd[3])
+                        target = cmd_list[4]
                         if (
                             same_cwd
                             and stdin in (None, subprocess.DEVNULL)
@@ -139,7 +160,6 @@ def _fast_htslib() -> Iterator[None]:
                                 finally:
                                     _pysam.set_verbosity(prev)
                             if header_text is not None:
-                                cmd_list = [str(part) for part in cmd]
                                 text = bool(
                                     kwargs.get("text") or kwargs.get("encoding")
                                 )
