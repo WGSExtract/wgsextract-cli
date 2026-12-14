@@ -5,6 +5,7 @@ from __future__ import annotations
 import atexit
 import json
 import os
+import py_compile
 import shutil
 import signal
 import subprocess
@@ -1542,10 +1543,12 @@ def test_2290_fixture_repo_detects_red_to_green_and_runs_only_changed_test(
         python_executable=sys.executable,
         bug_issues=[123],
     )
-    assert verdict.passed is True
-    assert verdict.classification == "red-green"
+    assert verdict.passed is True, verdict.summary
+    assert verdict.classification == "red-green", verdict.summary
     assert verdict.targets == ("tests/test_calc.py::test_positive_sum",)
-    assert any("test_positive_sum" in item for item in verdict.red_tests)
+    assert any("test_positive_sum" in item for item in verdict.red_tests), (
+        verdict.summary
+    )
     assert _worktree_count(repo) == 1
 
 
@@ -1748,8 +1751,8 @@ def test_2290_fixture_repo_rejects_import_error_on_parent_and_accepts_helper_ove
         python_executable=sys.executable,
         bug_issues=[127],
     )
-    assert overlay_verdict.passed is True
-    assert overlay_verdict.classification == "red-green"
+    assert overlay_verdict.passed is True, overlay_verdict.summary
+    assert overlay_verdict.classification == "red-green", overlay_verdict.summary
 
 
 def test_2290_fixture_repo_unions_helper_consumers_with_changed_tests(
@@ -1796,9 +1799,9 @@ def test_2290_fixture_repo_unions_helper_consumers_with_changed_tests(
     assert verdict.targets == (
         "tests/test_calc.py::test_zero_identity",
         "tests/test_calc_cases.py",
-    )
-    assert verdict.classification == "red-green"
-    assert any("test_cases" in item for item in verdict.red_tests)
+    ), verdict.summary
+    assert verdict.classification == "red-green", verdict.summary
+    assert any("test_cases" in item for item in verdict.red_tests), verdict.summary
 
 
 def test_2290_fixture_repo_prefers_assertion_red_over_collection_error(
@@ -1840,8 +1843,10 @@ def test_2290_fixture_repo_prefers_assertion_red_over_collection_error(
         python_executable=sys.executable,
         bug_issues=[130],
     )
-    assert verdict.classification == "red-green"
-    assert any("test_positive_sum" in item for item in verdict.red_tests)
+    assert verdict.classification == "red-green", verdict.summary
+    assert any("test_positive_sum" in item for item in verdict.red_tests), (
+        verdict.summary
+    )
 
 
 def test_2290_fixture_repo_parent_conftest_crash_is_parent_error(
@@ -2504,3 +2509,201 @@ def test_2666_gui_browser_timeout_scales_independently_and_honors_small_override
             ("parent", expected_timeout, None),
         ]
     assert _worktree_count(repo) == 1
+
+
+def test_2709_run_pytest_isolates_ancestor_config_and_runner_env(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Mirror CI's --basetemp=out/pytest-tmp layout: an ancestor checkout with its
+    # own pyproject.toml and shadowing sources sits above the fixture repo.
+    outer = tmp_path / "outer-checkout"
+    _write_files(
+        outer,
+        {
+            "pyproject.toml": (
+                "[tool.pytest.ini_options]\n"
+                'pythonpath = [".", "src", "tests"]\n'
+                'addopts = "--nonexistent-outer-pytest-flag"\n'
+            ),
+            "src/demo/__init__.py": "",
+            "src/demo/calc.py": "def add(a: int, b: int) -> int:\n    return a - b\n",
+            "tests/calc_cases.py": "CASES = [(2, 3, 999)]\n",
+        },
+    )
+    repo, _ = _make_fixture_repo(outer / "out" / "pytest-tmp" / "popen-gw2")
+    _write_files(
+        repo,
+        {
+            "tests/calc_cases.py": "CASES = [(5, 0, 5)]\n",
+            "tests/test_calc_cases.py": (
+                "import os\n"
+                "from calc_cases import CASES\n"
+                "from demo.calc import add\n"
+                "\n"
+                "def test_cases():\n"
+                "    for key in (\n"
+                "        'PYTEST_ADDOPTS',\n"
+                "        'PYTEST_XDIST_WORKER',\n"
+                "        'COVERAGE_PROCESS_START',\n"
+                "        'PYTHONPYCACHEPREFIX',\n"
+                "    ):\n"
+                "        assert key not in os.environ, f'leaked {key}'\n"
+                "    for a, b, total in CASES:\n"
+                "        assert add(a, b) == total\n"
+            ),
+        },
+    )
+    base = _commit(repo, "shared cases miss the bug")
+    _write_files(
+        repo,
+        {
+            "src/demo/calc.py": "def add(a: int, b: int) -> int:\n    return a + b\n",
+            "tests/calc_cases.py": "CASES = [(5, 0, 5), (2, 3, 5)]\n",
+        },
+    )
+    head = _commit(repo, "fix add and strengthen shared cases")
+
+    monkeypatch.setenv("PYTEST_ADDOPTS", "--nonexistent-env-pytest-flag")
+    monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw2")
+    monkeypatch.setenv("COVERAGE_PROCESS_START", str(outer / "missing.ini"))
+    monkeypatch.setenv("PYTHONPYCACHEPREFIX", str(outer / "pycache"))
+
+    verdict = verify_red_green(
+        repo=repo,
+        base=base,
+        head=head,
+        python_executable=sys.executable,
+        bug_issues=[2709],
+    )
+    assert verdict.classification == "red-green", verdict.summary
+    assert not (repo / ".pytest_cache").exists()
+    assert not (repo / "src" / "demo" / "__pycache__").exists()
+    assert not (repo / "tests" / "__pycache__").exists()
+
+
+def test_2709_verify_red_green_ignores_stale_same_size_pyc_on_head(
+    tmp_path: Path,
+) -> None:
+    repo, _ = _make_fixture_repo(tmp_path)
+    _write_files(
+        repo,
+        {
+            ".gitignore": "__pycache__/\n*.pyc\n",
+            "src/demo/calc.py": "def add(a: int, b: int) -> int:\n    return a - b\n",
+            "tests/test_calc.py": (
+                "from demo.calc import add\n"
+                "\n"
+                "def test_zero_identity():\n"
+                "    assert add(5, 0) == 5\n"
+            ),
+        },
+    )
+    base = _commit(repo, "base with bug and pycache gitignore")
+    calc = repo / "src/demo/calc.py"
+    py_compile.compile(str(calc), doraise=True)
+    before_stat = calc.stat()
+    fixed_source = "def add(a: int, b: int) -> int:\n    return a + b\n"
+    assert len(fixed_source.encode()) == before_stat.st_size
+    _write_files(
+        repo,
+        {
+            "src/demo/calc.py": fixed_source,
+            "tests/test_calc.py": (
+                "from demo.calc import add\n"
+                "\n"
+                "def test_zero_identity():\n"
+                "    assert add(5, 0) == 5\n"
+                "\n"
+                "def test_positive_sum():\n"
+                "    assert add(2, 3) == 5\n"
+            ),
+        },
+    )
+    os.utime(calc, ns=(before_stat.st_atime_ns, before_stat.st_mtime_ns))
+    head = _commit(repo, "same-size same-second fix behind stale pyc")
+
+    verdict = verify_red_green(
+        repo=repo,
+        base=base,
+        head=head,
+        python_executable=sys.executable,
+        bug_issues=[2709],
+    )
+    assert verdict.classification == "red-green", verdict.summary
+    assert any("test_positive_sum" in item for item in verdict.red_tests), (
+        verdict.summary
+    )
+
+
+def test_2709_run_pytest_retries_windows_ntstatus_crash_without_junit_once(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tree = tmp_path / "tree"
+    _write_files(tree, {"tests/test_sample.py": "def test_sample():\n    pass\n"})
+    junit_xml = (
+        '<testsuite><testcase classname="tests.test_sample" name="test_sample"/>'
+        "</testsuite>"
+    )
+
+    monkeypatch.setattr("scripts.ci_bugfix_red_green.sys.platform", "win32")
+
+    calls: list[int] = []
+
+    def transient_crash(
+        command: list[str], **_kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        calls.append(len(calls) + 1)
+        if len(calls) == 1:
+            return subprocess.CompletedProcess(command, 3221226505, "", "")
+        (tmp_path / "transient.xml").write_text(junit_xml, encoding="utf-8")
+        return subprocess.CompletedProcess(command, 0, ".", "")
+
+    monkeypatch.setattr("scripts.ci_bugfix_red_green.subprocess.run", transient_crash)
+    recovered = run_pytest(
+        tree,
+        ["tests/test_sample.py"],
+        junit_path=tmp_path / "transient.xml",
+        basetemp=tmp_path / "bt-transient",
+    )
+    assert len(calls) == 2
+    assert recovered.exit_code == 0
+    assert recovered.passed == {("tests.test_sample", "test_sample")}
+
+    persistent_calls: list[int] = []
+
+    def persistent_crash(
+        command: list[str], **_kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        persistent_calls.append(len(persistent_calls) + 1)
+        return subprocess.CompletedProcess(command, 3221225794, "", "DLL init failed")
+
+    monkeypatch.setattr("scripts.ci_bugfix_red_green.subprocess.run", persistent_crash)
+    failed = run_pytest(
+        tree,
+        ["tests/test_sample.py"],
+        junit_path=tmp_path / "persistent.xml",
+        basetemp=tmp_path / "bt-persistent",
+    )
+    assert len(persistent_calls) == 2
+    assert failed.exit_code == 3221225794
+    assert "DLL init failed" in failed.stderr
+
+    normal_calls: list[int] = []
+
+    def normal_failure(
+        command: list[str], **_kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        normal_calls.append(len(normal_calls) + 1)
+        return subprocess.CompletedProcess(command, 1, "1 failed", "")
+
+    monkeypatch.setattr("scripts.ci_bugfix_red_green.subprocess.run", normal_failure)
+    ordinary = run_pytest(
+        tree,
+        ["tests/test_sample.py"],
+        junit_path=tmp_path / "ordinary.xml",
+        basetemp=tmp_path / "bt-ordinary",
+    )
+    assert len(normal_calls) == 1
+    assert ordinary.exit_code == 1

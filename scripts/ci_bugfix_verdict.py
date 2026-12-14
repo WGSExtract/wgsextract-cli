@@ -182,7 +182,10 @@ def parse_junit(
 ]:
     if not junit_path.is_file():
         return frozenset(), frozenset(), frozenset(), ()
-    root = ET.parse(junit_path).getroot()
+    try:
+        root = ET.parse(junit_path).getroot()
+    except (ET.ParseError, OSError):
+        return frozenset(), frozenset(), frozenset(), ()
     passed: set[tuple[str, str]] = set()
     failed: set[tuple[str, str]] = set()
     skipped: set[tuple[str, str]] = set()
@@ -269,10 +272,12 @@ def evaluate_red_green(
     target_tuple = tuple(targets)
     parent = parent_sha[:12]
     if head_run.timed_out:
+        tail = _stderr_tail(head_run)
+        detail = f" ({tail})" if tail != "no output" else ""
         return RedGreenVerdict(
             outcome="fail",
             classification="head-failed",
-            summary="Changed tests timed out on HEAD.",
+            summary=f"Changed tests timed out on HEAD.{detail}",
             targets=target_tuple,
         )
     if (
@@ -280,13 +285,29 @@ def evaluate_red_green(
         or head_run.failed
         or head_run.exit_code not in (0, 5)
     ):
+        details: list[str] = []
+        if head_run.failed:
+            names = ", ".join(
+                _format_case(case) for case in sorted(head_run.failed)[:5]
+            )
+            details.append(f"failed: {names}")
+        if head_run.collection_errors:
+            error_summary = "; ".join(
+                f"{name}: {msg.splitlines()[0]}" if msg else name
+                for _, name, msg in head_run.collection_errors[:3]
+            )
+            details.append(f"collection errors: {error_summary}")
+        tail = _stderr_tail(head_run)
+        if tail != "no output":
+            details.append(f"output: {tail}")
+        suffix = f" [{'; '.join(details)}]" if details else ""
         return RedGreenVerdict(
             outcome="fail",
             classification="head-failed",
             summary=(
                 "Changed tests did not pass cleanly on HEAD "
                 f"(exit {head_run.exit_code}, failed={len(head_run.failed)}, "
-                f"collection_errors={len(head_run.collection_errors)})."
+                f"collection_errors={len(head_run.collection_errors)}).{suffix}"
             ),
             targets=target_tuple,
         )

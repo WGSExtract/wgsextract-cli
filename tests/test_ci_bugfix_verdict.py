@@ -460,3 +460,44 @@ def test_2607_parse_node_report_preserves_per_frame_file_identity() -> None:
     )
     assert not verdict.passed
     assert verdict.classification == "green-green"
+
+
+def test_2709_head_failed_verdict_includes_failure_and_output_diagnostics() -> None:
+    failed_head = ReplayRunResult(
+        passed=frozenset(),
+        failed=frozenset({("tests.test_calc", "test_cases")}),
+        skipped=frozenset(),
+        collection_errors=(("", "tests.test_broken", "ImportError: no demo"),),
+        exit_code=2,
+        timed_out=False,
+        stdout="FAILED tests/test_calc.py::test_cases",
+        stderr="ERROR: unrecognized arguments: --bogus",
+    )
+    verdict = evaluate_red_green(
+        failed_head,
+        None,
+        targets=["tests/test_calc.py"],
+        parent_sha=PARENT_SHA,
+    )
+    assert verdict.classification == "head-failed"
+    assert "tests.test_calc::test_cases" in verdict.summary
+    assert "ImportError: no demo" in verdict.summary
+    assert "unrecognized arguments: --bogus" in verdict.summary
+
+    timed_out_head = ReplayRunResult(
+        passed=frozenset(),
+        failed=frozenset(),
+        skipped=frozenset(),
+        collection_errors=(),
+        exit_code=-1,
+        timed_out=True,
+        stderr="collecting tests...",
+    )
+    timeout_verdict = evaluate_red_green(
+        timed_out_head,
+        None,
+        targets=["tests/test_calc.py"],
+        parent_sha=PARENT_SHA,
+    )
+    assert timeout_verdict.classification == "head-failed"
+    assert "collecting tests..." in timeout_verdict.summary
