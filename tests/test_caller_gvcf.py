@@ -131,18 +131,11 @@ def _install_guarded_fast_htslib_queries(monkeypatch: pytest.MonkeyPatch) -> Non
         if len(cmd_list) >= 2 and cmd_list[1:] != ["--version"]:
             exe = cmd_list[0]
             env = kwargs.get("env")
-            path_env = env.get("PATH") if isinstance(env, dict) else None
-            if os.sep not in exe and "/" not in exe:
-                try:
-                    candidate = (
-                        shutil.which(exe)
-                        if path_env is None
-                        else shutil.which(exe, path=path_env)
-                    )
-                except TypeError:
-                    candidate = shutil.which(exe)
-            else:
-                candidate = exe
+            if env is not None and not Path(exe).is_absolute():
+                return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+            candidate = (
+                shutil.which(exe) if os.sep not in exe and "/" not in exe else exe
+            )
             if candidate:
                 with suppress(OSError):
                     if Path(candidate).resolve() in allowed_paths:

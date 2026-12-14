@@ -51,6 +51,7 @@ def git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProce
         text=True,
         encoding="utf-8",
         check=check,
+        timeout=60,
     )
 
 
@@ -108,6 +109,7 @@ def resolve(repo: Path) -> subprocess.CompletedProcess[str]:
         capture_output=True,
         text=True,
         encoding="utf-8",
+        timeout=60,
     )
 
 
