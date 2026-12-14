@@ -867,6 +867,114 @@ def _is_lazy_true_build_parser(call: ast.Call) -> bool:
     )
 
 
+def _unconditional_top_level_aliases(
+    tree: ast.Module,
+    nodes: list[ast.AST],
+    target_mod: str,
+    shadowed: set[str],
+) -> set[str]:
+    """Return top-level ``import <target_mod> [as alias]`` names never rebound, deleted, or shadowed."""
+    rebound: set[str] = set(shadowed)
+    import_counts: dict[str, int] = {}
+    for node in nodes:
+        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            rebound.add(node.id)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                local = alias.asname or alias.name.partition(".")[0]
+                import_counts[local] = import_counts.get(local, 0) + 1
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if alias.name != "*":
+                    local = alias.asname or alias.name
+                    import_counts[local] = import_counts.get(local, 0) + 1
+    aliases: set[str] = set()
+    for stmt in tree.body:
+        if isinstance(stmt, ast.Import):
+            for alias in stmt.names:
+                if alias.name == target_mod:
+                    local = alias.asname or target_mod
+                    if local not in rebound and import_counts.get(local, 0) == 1:
+                        aliases.add(local)
+    return aliases
+
+
+def _unconditional_patch_bindings(
+    tree: ast.Module,
+    nodes: list[ast.AST],
+    shadowed: set[str],
+) -> tuple[set[str], set[str], set[str]]:
+    """Return unshadowed, never-rebound top-level ``(patch_funcs, mock_mods, unittest_mods)``."""
+    rebound: set[str] = set(shadowed)
+    import_counts: dict[str, int] = {}
+    for node in nodes:
+        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            rebound.add(node.id)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                local = alias.asname or alias.name.partition(".")[0]
+                import_counts[local] = import_counts.get(local, 0) + 1
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if alias.name != "*":
+                    local = alias.asname or alias.name
+                    import_counts[local] = import_counts.get(local, 0) + 1
+    patch_funcs: set[str] = set()
+    mock_mods: set[str] = set()
+    unittest_mods: set[str] = set()
+    for stmt in tree.body:
+        if isinstance(stmt, ast.ImportFrom) and stmt.level == 0:
+            if stmt.module == "unittest.mock":
+                for alias in stmt.names:
+                    if alias.name == "patch":
+                        local = alias.asname or "patch"
+                        if local not in rebound and import_counts.get(local, 0) == 1:
+                            patch_funcs.add(local)
+            elif stmt.module == "unittest":
+                for alias in stmt.names:
+                    if alias.name == "mock":
+                        local = alias.asname or "mock"
+                        if local not in rebound and import_counts.get(local, 0) == 1:
+                            mock_mods.add(local)
+        elif isinstance(stmt, ast.Import):
+            for alias in stmt.names:
+                if alias.name == "unittest.mock" and alias.asname is not None:
+                    local = alias.asname
+                    if local not in rebound and import_counts.get(local, 0) == 1:
+                        mock_mods.add(local)
+                elif alias.name == "unittest":
+                    local = alias.asname or "unittest"
+                    if local not in rebound and import_counts.get(local, 0) == 1:
+                        unittest_mods.add(local)
+    return patch_funcs, mock_mods, unittest_mods
+
+
+def _is_verified_patch_receiver(
+    receiver: ast.AST,
+    patch_funcs: set[str],
+    mock_mods: set[str],
+    unittest_mods: set[str],
+) -> bool:
+    """True ONLY when ``receiver`` is an unconditionally imported ``unittest.mock.patch``."""
+    if isinstance(receiver, ast.Name) and receiver.id in patch_funcs:
+        return True
+    if (
+        isinstance(receiver, ast.Attribute)
+        and receiver.attr == "patch"
+        and isinstance(receiver.value, ast.Name)
+        and receiver.value.id in mock_mods
+    ):
+        return True
+    return (
+        isinstance(receiver, ast.Attribute)
+        and receiver.attr == "patch"
+        and isinstance(receiver.value, ast.Attribute)
+        and receiver.value.attr == "mock"
+        and isinstance(receiver.value.value, ast.Name)
+        and receiver.value.value.id in unittest_mods
+    )
+
+
 def _is_sys_argv_slice(expr: ast.AST, sys_aliases: set[str]) -> bool:
     """True ONLY for exact ``sys.argv[1:]`` using an unshadowed ``import sys`` binding."""
     return (
@@ -935,14 +1043,7 @@ def _is_verified_lazy_main(tree: ast.Module, nodes: list[ast.AST]) -> bool:
         return False
     parents = {child: node for node in nodes for child in ast.iter_child_nodes(node)}
     shadowed, _ = _index_name_uses(nodes, parents)
-    sys_aliases: set[str] = set()
-    for node in nodes:
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name == "sys":
-                    local_sys = alias.asname or "sys"
-                    if local_sys not in shadowed:
-                        sys_aliases.add(local_sys)
+    sys_aliases = _unconditional_top_level_aliases(tree, nodes, "sys", shadowed)
     seen_lazy = False
     parse_calls: list[ast.Call] = []
     for node in nodes:
@@ -1702,17 +1803,11 @@ def _is_inline_exec_arg(
     return False
 
 
-def _pytest_aliases(nodes: list[ast.AST], shadowed: set[str]) -> set[str]:
-    """Collect unshadowed top-level ``import pytest [as alias]`` bindings."""
-    aliases: set[str] = set()
-    for node in nodes:
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name == "pytest":
-                    local = alias.asname or "pytest"
-                    if local not in shadowed:
-                        aliases.add(local)
-    return aliases
+def _pytest_aliases(
+    tree: ast.Module, nodes: list[ast.AST], shadowed: set[str]
+) -> set[str]:
+    """Collect unconditional, never-rebound top-level ``import pytest [as alias]`` bindings."""
+    return _unconditional_top_level_aliases(tree, nodes, "pytest", shadowed)
 
 
 def _parametrized_param_variants(
@@ -1930,16 +2025,21 @@ def _scan_cli_groups_inner(
     # bound_funcs[local] = kind in {"run_wgsextract", "parse_wgsextract", "run_cli",
     #   "get_cli_command", "main", "build_parser", "lazy_parser_factory", "parse_args", "safe_parser"}
     # bound_mods[local] = "cli_helpers" | "main" | "parser" | "in_process_cli" | "vcf_cli_helpers"
-    # Any dynamic import reference (import_module / __import__ / importlib) fails closed immediately.
+    # Any dynamic import (importlib import/from-import or import_module/__import__ reference) fails closed.
     if dynamic_names:
         return None
     all_dyn_names = builtin_names | {"import_module", "__import__"}
-    importlib_aliases: set[str] = set()
     for node in nodes:
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name == "importlib" or alias.name.startswith("importlib."):
-                    importlib_aliases.add(alias.asname or alias.name.partition(".")[0])
+                    return None
+        elif isinstance(node, ast.ImportFrom):
+            if node.level == 0 and (
+                node.module == "importlib"
+                or (node.module is not None and node.module.startswith("importlib."))
+            ):
+                return None
         elif isinstance(node, ast.Name) and node.id in all_dyn_names:
             return None
         elif isinstance(node, ast.Attribute) and node.attr in {
@@ -1947,25 +2047,17 @@ def _scan_cli_groups_inner(
             "__import__",
         }:
             return None
-    if importlib_aliases:
-        for node in nodes:
-            if isinstance(node, ast.Name) and node.id in importlib_aliases:
-                return None
 
     bound_funcs: dict[str, str] = {}
     bound_mods: dict[str, str] = {}
     verified_boundaries: set[str] = set()
     touched_boundary = False
     exec_sinks = _recognized_exec_sinks(nodes, shadowed)
-    pytest_aliases = _pytest_aliases(nodes, shadowed)
-    sys_aliases: set[str] = set()
-    for node in nodes:
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name == "sys":
-                    local_sys = alias.asname or "sys"
-                    if local_sys not in shadowed:
-                        sys_aliases.add(local_sys)
+    pytest_aliases = _pytest_aliases(tree, nodes, shadowed)
+    sys_aliases = _unconditional_top_level_aliases(tree, nodes, "sys", shadowed)
+    patch_funcs, mock_mods, unittest_mods = _unconditional_patch_bindings(
+        tree, nodes, shadowed
+    )
 
     def bind_func(local: str, kind: str) -> bool:
         if local in shadowed or local in bound_mods:
@@ -2407,6 +2499,12 @@ def _scan_cli_groups_inner(
                         isinstance(ctx_expr, ast.Call)
                         and isinstance(ctx_expr.func, ast.Attribute)
                         and ctx_expr.func.attr == "object"
+                        and _is_verified_patch_receiver(
+                            ctx_expr.func.value,
+                            patch_funcs,
+                            mock_mods,
+                            unittest_mods,
+                        )
                         and not ctx_expr.keywords
                         and len(ctx_expr.args) == 3
                         and isinstance(ctx_expr.args[0], ast.Name)
@@ -2880,7 +2978,7 @@ def _verify_imported_wrapper_calls(
     nodes = _runtime_nodes(tree)
     parents = {child: node for node in nodes for child in ast.iter_child_nodes(node)}
     shadowed, by_name = _index_name_uses(nodes, parents)
-    pytest_aliases = _pytest_aliases(nodes, shadowed)
+    pytest_aliases = _pytest_aliases(tree, nodes, shadowed)
     importer_pkg = (
         importer_mod if importer_is_package else importer_mod.rpartition(".")[0]
     )
@@ -3398,6 +3496,11 @@ class ImportGraph:
                     self.module_cli_groups[other_mod] = None
                     self.extra_cli_callers.add(other_mod)
                     break
+                if any(a.startswith("__") for a in attrs):
+                    # Reflective/dunder access (e.g. b.__dict__["_run"]("vcf")) fails closed even with no direct wrapper call.
+                    self.module_cli_groups[other_mod] = None
+                    self.extra_cli_callers.add(other_mod)
+                    continue
                 used = {w: wrappers[w] for w in attrs if w in wrappers}
                 if not used:
                     continue

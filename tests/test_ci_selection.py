@@ -2498,3 +2498,111 @@ def test_2606_r4_dunder_getattr_key_in_lazy_exports_fails_open(
     assert select_tests(["src/wgsextract_cli/blue.py"], repository=root) == [
         "tests/test_lookup.py"
     ]
+
+
+@pytest.mark.parametrize(
+    ("case_name", "source"),
+    [
+        (
+            "from_importlib_dunder_import",
+            "from importlib import __import__ as load\n"
+            "from tests.cli_helpers import run_wgsextract\n"
+            "def test_imp():\n"
+            '    run_wgsextract("reads")\n'
+            '    load("tests.cli_helpers").run_wgsextract("vcf")\n',
+        ),
+        (
+            "rebound_pytest_alias",
+            "import pytest\n"
+            "import pytest as p\n"
+            "from wgsextract_cli.main import main\n"
+            "class factory:\n"
+            '    @staticmethod\n    def param(_x): return ("vcf",)\n'
+            "p = factory\n"
+            '@pytest.mark.parametrize("argv", [p.param(("reads",))])\n'
+            "def test_rp(argv): main(argv)\n",
+        ),
+        (
+            "fake_object_context_manager_main",
+            "import contextlib, sys\n"
+            "from wgsextract_cli.main import main\n"
+            "class fake:\n"
+            "    @staticmethod\n"
+            "    def object(_o, _a, _v): return contextlib.nullcontext()\n"
+            "def _run(*argv):\n"
+            '    with fake.object(sys, "argv", ["wgsextract", *argv]):\n'
+            "        main()\n"
+            'def test_fake(): _run("reads")\n',
+        ),
+    ],
+)
+def test_2606_r5_p1_fail_closed_regressions(
+    tmp_path: Path, case_name: str, source: str
+) -> None:
+    """R5 P1 #1, #3, #5 must fail closed to all command groups."""
+    root, app = _lazy_cli_repo(
+        tmp_path,
+        {
+            f"tests/test_{case_name}.py": source,
+            "tests/test_only_ancestry.py": (
+                "from tests.cli_helpers import run_wgsextract\n"
+                'def test_a(): run_wgsextract("ancestry")\n'
+            ),
+        },
+    )
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
+        f"tests/test_{case_name}.py"
+    ]
+
+
+def test_2606_r5_p1_dunder_only_wrapper_module_access_fails_closed(
+    tmp_path: Path,
+) -> None:
+    """R5 P1 #2: `from . import test_owner as b; b.__dict__['_run']('vcf')` with NO direct wrapper call fails closed."""
+    root, app = _lazy_cli_repo(
+        tmp_path,
+        {
+            "tests/__init__.py": "",
+            "tests/test_owner.py": (
+                "from tests.cli_helpers import run_wgsextract\n"
+                "def _run(*argv): run_wgsextract(*argv)\n"
+                'def test_o(): _run("ancestry")\n'
+            ),
+            "tests/test_dunder_only.py": (
+                "from . import test_owner as b\n"
+                'def test_d(): b.__dict__["_run"]("vcf")\n'
+            ),
+        },
+    )
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
+        "tests/test_dunder_only.py"
+    ]
+
+
+def test_2606_r5_p1_rebound_sys_in_main_disables_lazy_cli_narrowing(
+    tmp_path: Path,
+) -> None:
+    """R5 P1 #6: `import sys; sys = fake_sys` in main.py must disable lazy CLI narrowing."""
+    root, app = _lazy_cli_repo(
+        tmp_path,
+        {
+            "src/wgsextract_cli/main.py": (
+                "import sys\n"
+                "from .cli.parser import build_parser, parse_args\n"
+                "class _FakeSys:\n"
+                '    argv = ["wgsextract", "vcf"]\n'
+                "sys = _FakeSys()\n"
+                "def main(argv=None):\n"
+                "    parser, base = build_parser(lazy=True)\n"
+                "    parse_args(parser, base, list(sys.argv[1:] if argv is None else argv))\n"
+            ),
+            "tests/test_only_ancestry.py": (
+                "from tests.cli_helpers import run_wgsextract\n"
+                'def test_a(): run_wgsextract("ancestry")\n'
+            ),
+        },
+    )
+    assert not import_graph(root).lazy_cli_verified
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
+        "tests/test_only_ancestry.py"
+    ]
