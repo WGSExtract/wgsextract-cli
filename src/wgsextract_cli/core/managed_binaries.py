@@ -91,6 +91,22 @@ def _dorado(platform_name: str, archive: str, sha256: str, size: str) -> Managed
     )
 
 
+_RGATK_RELEASES = "https://github.com/teepean/rgatk/releases/download/v0.1.0/"
+
+
+def _rgatk(target: str, archive: str, sha256: str, size: str) -> ManagedBinary:
+    exe = "rgatk.exe" if archive == "zip" else "rgatk"
+    return ManagedBinary(
+        version="0.1.0",
+        url=f"{_RGATK_RELEASES}rgatk-v0.1.0-{target}.{archive}",
+        sha256=sha256,
+        size_label=size,
+        unpack=f"rgatk-v0.1.0-{target}/",
+        executable=f"release/{exe}",
+        large=False,
+    )
+
+
 # By tool, then by Pixi platform.
 # - PLINK 2 has no Bioconda win-64 build; its author publishes versioned
 #   Windows builds (GPL-3). The generic x86-64 build, not AVX2, runs on any
@@ -136,6 +152,44 @@ MANAGED_BINARIES: dict[str, dict[str, ManagedBinary]] = {
             "~2.8 GB",
         ),
     },
+    "rgatk": {
+        "linux-64": _rgatk(
+            "x86_64-unknown-linux-gnu",
+            "tar.gz",
+            "c293153d353ed4c5de7552d62ca7a5c4f1ac900645a3bd1adb1f59e4f6b27890",
+            "~3.2 MB",
+        ),
+        "linux-aarch64": _rgatk(
+            "aarch64-unknown-linux-gnu",
+            "tar.gz",
+            "0c8df9c0a9d07788da6b11b98ecb151977e508c962b175f691779453ffd18b34",
+            "~3.2 MB",
+        ),
+        "osx-arm64": _rgatk(
+            "aarch64-apple-darwin",
+            "tar.gz",
+            "656f2c626a45a7c56e0118293e05be9f185caa392cedeae9a77492114bd3a33f",
+            "~3.0 MB",
+        ),
+        "osx-64": _rgatk(
+            "x86_64-apple-darwin",
+            "tar.gz",
+            "4fdb1e671baa8bc38e6fbed0de2ddc2423e194db5c385b23a3bd532bf0bdb667",
+            "~3.1 MB",
+        ),
+        "win-64": _rgatk(
+            "x86_64-pc-windows-msvc",
+            "zip",
+            "2f3d7d98dbda79ef4f1a50d3b47065685201bf444b1c1f0e984e8ad0cdda1431",
+            "~8.8 MB",
+        ),
+        "win-arm64": _rgatk(
+            "aarch64-pc-windows-msvc",
+            "zip",
+            "8880bda46a7d0b7237cdafccdf7ee1c26ad8c0e12bdb9d0f511023e7b15a6c27",
+            "~8.4 MB",
+        ),
+    },
 }
 
 
@@ -143,7 +197,12 @@ def host_platform() -> str | None:
     """This computer's Pixi platform name, where a managed release may apply."""
     machine = platform.machine().lower()
     if sys.platform == "win32":
-        return "win-64" if windows_arm64.windows_native_machine() == 0x8664 else None
+        native = windows_arm64.windows_native_machine()
+        if native == 0x8664:
+            return "win-64"
+        if native == windows_arm64.IMAGE_FILE_MACHINE_ARM64:
+            return "win-arm64"
+        return None
     if sys.platform.startswith("linux"):
         return {"x86_64": "linux-64", "aarch64": "linux-aarch64"}.get(machine)
     if sys.platform == "darwin":
@@ -192,13 +251,51 @@ def managed_binary_dir(tool: str) -> Path:
     return managed_jar_dir() / tool
 
 
+def _is_link(path: Path) -> bool:
+    from wgsextract_cli.core.paths import is_reparse_link
+
+    try:
+        return is_reparse_link(path.lstat())
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+
+
+def _ensure_confined_tool_dir(folder: Path, *, create: bool = False) -> None:
+    """Refuse a symlinked/redirected managed tool directory before sweeping or writing."""
+    parent = folder.parent
+    if _is_link(parent):
+        raise WGSExtractError(
+            f"Refusing to manage tool directory inside a symbolic link: {parent}"
+        )
+    if create:
+        parent.mkdir(parents=True, exist_ok=True)
+    if _is_link(folder):
+        raise WGSExtractError(
+            f"Refusing to manage a symlinked tool directory: {folder}"
+        )
+    if create and not folder.exists():
+        folder.mkdir(exist_ok=True)
+    if folder.exists():
+        if not folder.is_dir() or not _inside(folder, parent):
+            raise WGSExtractError(
+                f"Managed tool directory resolves outside its parent: {folder}"
+            )
+
+
 def managed_executable(tool: str) -> str | None:
     """``tool``'s executable as ``deps install`` unpacked it, if it is there."""
     spec = managed_binary(tool)
     if spec is None:
         return None
-    path = managed_binary_dir(tool) / spec.executable
-    return str(path) if path.is_file() else None
+    folder = managed_binary_dir(tool)
+    if _is_link(folder.parent) or _is_link(folder) or not folder.is_dir():
+        return None
+    path = folder / spec.executable
+    if _is_link(path) or not path.is_file():
+        return None
+    if not _inside(path, folder):
+        return None
+    return str(path)
 
 
 def is_managed(tool: str) -> bool:
@@ -339,6 +436,10 @@ def _sweep(tool: str, folder: Path) -> None:
 def _tool_lock(tool: str) -> Iterator[None]:
     """One install or uninstall of ``tool`` at a time, across processes."""
     parent = managed_binary_dir(tool).parent
+    if _is_link(parent):
+        raise WGSExtractError(
+            f"Refusing to manage tool directory inside a symbolic link: {parent}"
+        )
     parent.mkdir(parents=True, exist_ok=True)
     with build_lock(str(parent / f".{tool}.lock")):
         yield
@@ -366,7 +467,7 @@ def _install(tool: str, spec: ManagedBinary) -> dict[str, Any]:
     from wgsextract_cli.core.ref_library.downloads import download_file
 
     dest = managed_binary_dir(tool)
-    dest.mkdir(parents=True, exist_ok=True)
+    _ensure_confined_tool_dir(dest, create=True)
     _sweep(tool, dest)
     # This call's own folder holds the archive and what it unpacks.
     staging = Path(tempfile.mkdtemp(prefix=".unpacking-", dir=dest))
@@ -441,6 +542,7 @@ def uninstall(tool: str, spec: ManagedBinary) -> dict[str, Any]:
 
     folder = managed_binary_dir(tool)
     with _tool_lock(tool):
+        _ensure_confined_tool_dir(folder, create=False)
         if not is_managed(tool):
             raise WGSExtractError(
                 f"No WGS Extract-managed {tool} is installed to remove."

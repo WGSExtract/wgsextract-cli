@@ -55,7 +55,10 @@ def select_aligner(job: AlignJob) -> str:
             "Parabricks' own BWA-MEM: drop one of them."
         )
     if job.platform == "ultima":
-        require_native_tool("gatk")
+        from wgsextract_cli.core.gatk_engines import resolve_gatk_tool
+
+        gatk_tool, _ = resolve_gatk_tool()
+        require_native_tool(gatk_tool)
         if aligner not in ("auto", "bwa", "bwa-mem2") or long_read or job.preset:
             raise UsageError(
                 "Ultima reads align with BWA-MEM (--aligner auto, bwa or bwa-mem2), "

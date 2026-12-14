@@ -159,6 +159,30 @@ def _require_for_option(tool: str) -> None:
         raise UsageError(str(error)) from error
 
 
+def _rgatk_bypasses_java_gatk_block(args: Params | argparse.Namespace) -> bool:
+    """Whether a CPU GATK-backed command resolves to native Rust ``rgatk``."""
+    if (
+        getattr(args, "gpu", False)
+        or getattr(args, "pair_hmm_neon", None) is not None
+        or getattr(args, "pair_hmm_cuda", None) is not None
+    ):
+        return False
+    from wgsextract_cli.core.gatk_engines import configured_engine
+
+    engine = configured_engine()
+    if engine == "rgatk":
+        return True
+    if engine != "auto":
+        return False
+    from wgsextract_cli.core.dependencies import get_tool_path
+
+    try:
+        return get_tool_path("rgatk") is not None
+    except AttributeError:
+        # Simulated win32 on POSIX lacks shutil._winapi.
+        return False
+
+
 def verify_platform_support(args: Params | argparse.Namespace) -> None:
     """Refuse what this platform can't run: a usage error (exit 2) when only
     the chosen options are unsupported, a failure (exit 1) when the command or
@@ -168,13 +192,20 @@ def verify_platform_support(args: Params | argparse.Namespace) -> None:
     if is_align_cmd and getattr(args, "gpu", False):
         _require_for_option("parabricks")
     if is_align_cmd and getattr(args, "platform", None) == "ultima":
-        require_native_tool("gatk")
+        require_native_tool(
+            "rgatk" if _rgatk_bypasses_java_gatk_block(args) else "gatk"
+        )
     if command == "deps" and (deps_tool := getattr(args, "tool", None)):
         require_native_tool(str(deps_tool))
     small_caller = _small_caller(args, command, subcommand)
     if small_caller:
         if small_caller in {"gatk", "deepvariant"}:
-            require_native_tool("gatk" if small_caller == "gatk" else "run_deepvariant")
+            if small_caller == "gatk":
+                require_native_tool(
+                    "rgatk" if _rgatk_bypasses_java_gatk_block(args) else "gatk"
+                )
+            else:
+                require_native_tool("run_deepvariant")
             if getattr(args, "gpu", False) and small_caller == "deepvariant":
                 require_gpu_host()
             elif getattr(args, "gpu", False):
@@ -210,6 +241,8 @@ def verify_platform_support(args: Params | argparse.Namespace) -> None:
         return
     if small_caller:
         reason = unsupported_windows_arm64_tool(small_caller)
+        if reason and small_caller == "gatk" and _rgatk_bypasses_java_gatk_block(args):
+            reason = None
         if reason:
             raise WGSExtractError(reason)
     try:

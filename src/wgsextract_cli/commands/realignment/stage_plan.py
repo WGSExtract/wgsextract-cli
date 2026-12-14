@@ -7,6 +7,7 @@ from typing import Literal
 from wgsextract_cli.core._resource_inputs import _disk_space, alignment_index_bytes
 from wgsextract_cli.core.alignment.read_counts import fastq_input_statistics
 from wgsextract_cli.core.atomic_output import atomic_outputs_enabled
+from wgsextract_cli.core.gatk_engines import resolve_gatk_tool
 from wgsextract_cli.core.remote_input import is_url, shown
 from wgsextract_cli.core.resource_estimates import GIB, estimate_resources
 from wgsextract_cli.core.results import current_result, human_output
@@ -18,6 +19,12 @@ from .. import align as align_cmd
 from .mapping import _index_path
 from .preparation import RealignJob
 from .resources import _long_read_disk, _short_read_disk, _short_read_plan
+
+
+def _ultima_gatk_available() -> bool:
+    tool, _ = resolve_gatk_tool()
+    return align_cmd.get_tool_path(tool) is not None
+
 
 _Kind = Literal["input", "retained", "temporary", "new_result"]
 _KINDS: tuple[_Kind, ...] = ("input", "retained", "temporary", "new_result")
@@ -381,7 +388,7 @@ def plan_short_reads(
         output_profile=job.output_profile or "default",
         duplicate_marking=(
             "gatk-flow"
-            if job.platform == "ultima" and align_cmd.get_tool_path("gatk")
+            if job.platform == "ultima" and _ultima_gatk_available()
             else None
         ),
         staged=staged,

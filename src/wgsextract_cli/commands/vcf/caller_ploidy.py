@@ -295,6 +295,7 @@ def call_partitioned(
     gvcf: GvcfEngine | None = None,
     *,
     gpu_ploidy: bool = False,
+    allows_cram31: bool = False,
 ) -> None:
     """Run haploid and diploid jobs separately, then gather in reference order.
 
@@ -394,7 +395,7 @@ def call_partitioned(
         raise WGSExtractError(
             "GATK --scatter does not support sex/PAR ploidy partitions."
         )
-    if name == "gatk" and params.region is None:
+    if name == "gatk" and not allows_cram31 and params.region is None:
         from wgsextract_cli.core.alignment.cram_staging import cram_version
 
         version = cram_version(str(params.input))

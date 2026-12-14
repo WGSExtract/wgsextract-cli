@@ -41,7 +41,7 @@ NEEDS = {
         HOURS,
         "samtools",
         "tabix",
-        optional="bcftools bgzip docker freebayes gatk run_clair3.sh run_deepvariant sambamba wgse-clair3 wgse-deepvariant",
+        optional="bcftools bgzip docker freebayes gatk rgatk run_clair3.sh run_deepvariant sambamba wgse-clair3 wgse-deepvariant",
     ),
     "call all": _n(HOURS, *_CALL, optional="bgzip delly pbsv sambamba sniffles"),
     "call y": _n(
