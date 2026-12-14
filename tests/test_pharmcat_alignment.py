@@ -6,7 +6,6 @@ import os
 import shutil
 import subprocess
 import sys
-import threading
 from collections.abc import Mapping, Sequence
 from functools import cache
 from pathlib import Path
@@ -202,140 +201,7 @@ def _run_local_pysam_query(
     return None
 
 
-def _mpileup_cache_key(args: list[str], bcftools_path: Path) -> str | None:
-    """Content-addressed key for read-only ``bcftools mpileup ... -Ov <bam>``."""
-    if (
-        _pysam is None
-        or len(args) < 6
-        or args[0] != "mpileup"
-        or "-Ov" not in args
-        or "-o" in args
-        or "--output" in args
-    ):
-        return None
-    ref_path: str | None = None
-    bed_path: str | None = None
-    bam_path = args[-1]
-    if bam_path.startswith("-") or not Path(bam_path).is_file():
-        return None
-    norm_flags: list[str] = []
-    i = 1
-    while i < len(args) - 1:
-        token = args[i]
-        if token == "-f" and i + 1 < len(args) - 1:
-            ref_path = args[i + 1]
-            norm_flags.extend(("-f", "<REF>"))
-            i += 2
-        elif token == "-T" and i + 1 < len(args) - 1:
-            bed_path = args[i + 1]
-            norm_flags.extend(("-T", "<BED>"))
-            i += 2
-        else:
-            norm_flags.append(token)
-            i += 1
-    if not ref_path or not bed_path:
-        return None
-    if not Path(ref_path).is_file() or not Path(bed_path).is_file():
-        return None
-    try:
-        bed_bytes = Path(bed_path).read_bytes()
-        stat = bcftools_path.stat()
-    except OSError:
-        return None
-    contigs = sorted(
-        {
-            line.split("\t", 1)[0]
-            for line in bed_bytes.decode("utf-8").splitlines()
-            if line and not line.startswith("#")
-        }
-    )
-    hasher = hashlib.sha256()
-    hasher.update(f"{bcftools_path}\0{stat.st_mtime_ns}\0{stat.st_size}\0".encode())
-    hasher.update("\0".join(norm_flags).encode("utf-8"))
-    hasher.update(b"\0BED\0")
-    hasher.update(bed_bytes)
-    with _PYSAM_LOCK:
-        prev = _pysam.set_verbosity(0)
-        try:
-            with _pysam.FastaFile(ref_path) as ff:
-                for chrom in contigs:
-                    hasher.update(b"\0SEQ\0")
-                    hasher.update(chrom.encode("utf-8"))
-                    hasher.update(b"\0")
-                    if chrom in ff.references:
-                        hasher.update(ff.fetch(chrom).encode("ascii"))
-            with _pysam.AlignmentFile(bam_path, "rb") as af:
-                contig_set = set(contigs)
-                sq_entries = [
-                    (sq["SN"], sq["LN"])
-                    for sq in af.header.to_dict().get("SQ", ())
-                    if sq.get("SN") in contig_set
-                ]
-                hasher.update(b"\0SQ\0")
-                hasher.update(json.dumps(sq_entries).encode("utf-8"))
-                ignore_rg = "--ignore-RG" in norm_flags
-                if not ignore_rg:
-                    hasher.update(b"\0RG\0")
-                    hasher.update(
-                        json.dumps(af.header.to_dict().get("RG", ())).encode("utf-8")
-                    )
-                hasher.update(b"\0REC\0")
-                for read in af.fetch(until_eof=True):
-                    fields = read.to_string().split("\t")
-                    tags = [
-                        tag
-                        for tag in fields[11:]
-                        if not tag.startswith(("MD:", "NM:"))
-                        and (not ignore_rg or not tag.startswith("RG:"))
-                    ]
-                    hasher.update("\t".join((*fields[:11], *tags)).encode("utf-8"))
-                    hasher.update(b"\n")
-        except (OSError, ValueError, KeyError):
-            return None
-        finally:
-            _pysam.set_verbosity(prev)
-    return hasher.hexdigest()
-
-
-def _read_mpileup_cache(cache_dir: Path, digest: str) -> tuple[str, str] | None:
-    path = cache_dir / f"{digest}.json"
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if (
-        isinstance(payload, dict)
-        and isinstance(payload.get("stdout"), str)
-        and isinstance(payload.get("stderr"), str)
-    ):
-        return payload["stdout"], payload["stderr"]
-    return None
-
-
-def _write_mpileup_cache(
-    cache_dir: Path, digest: str, stdout_text: str, stderr_text: str
-) -> None:
-    target = cache_dir / f"{digest}.json"
-    if target.is_file():
-        return
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    with build_lock(str(target) + ".lock"):
-        if target.is_file():
-            return
-        tmp = target.with_name(f".{digest}.{os.getpid()}.{threading.get_ident()}.tmp")
-        try:
-            tmp.write_text(
-                json.dumps({"stdout": stdout_text, "stderr": stderr_text}),
-                encoding="utf-8",
-            )
-            os.replace(tmp, target)
-        finally:
-            tmp.unlink(missing_ok=True)
-
-
-def _install_local_htslib_accel(
-    monkeypatch: pytest.MonkeyPatch, mpileup_cache_dir: Path
-) -> None:
+def _install_local_htslib_accel(monkeypatch: pytest.MonkeyPatch) -> None:
     if _pysam is None:
         return
     bcftools_path = _resolve_cacheable_tool("bcftools")
@@ -395,63 +261,6 @@ def _install_local_htslib_accel(
                     stdout_data=out_data,
                     stderr_data=err_data,
                 )
-            if (
-                bcftools_path is not None
-                and kwargs.get("stdout") == subprocess.PIPE
-                and kwargs.get("stderr") in (None, subprocess.PIPE, subprocess.DEVNULL)
-                and _matches_resolved_tool(cmd_list[0], bcftools_path, env_map)
-            ):
-                digest = _mpileup_cache_key(cmd_list[1:], bcftools_path)
-                if digest is not None:
-                    cached = _read_mpileup_cache(mpileup_cache_dir, digest)
-                    if cached is not None:
-                        stdout_text, stderr_text = cached
-                        text = bool(kwargs.get("text") or kwargs.get("encoding"))
-                        out_stream, out_data = _deliver_stream(
-                            kwargs.get("stdout"),
-                            stdout_text,
-                            text=text,
-                            fallback_stream=None,
-                        )
-                        err_stream, err_data = _deliver_stream(
-                            kwargs.get("stderr"),
-                            stderr_text,
-                            text=text,
-                            fallback_stream=None,
-                        )
-                        return _CompletedProcess(
-                            cmd_list,
-                            0,
-                            out_stream,
-                            err_stream,
-                            stdout_data=out_data,
-                            stderr_data=err_data,
-                        )
-                    proc = prev_spawn(self, name, cmd, factory=factory, **kwargs)
-                    orig_communicate = proc.communicate
-
-                    def _caching_communicate(*c_args: Any, **c_kwargs: Any) -> Any:
-                        out, err = orig_communicate(*c_args, **c_kwargs)
-                        if proc.returncode == 0 and out is not None:
-                            out_str = (
-                                out
-                                if isinstance(out, str)
-                                else out.decode("utf-8", errors="replace")
-                            )
-                            err_str = (
-                                ""
-                                if err is None
-                                else err
-                                if isinstance(err, str)
-                                else err.decode("utf-8", errors="replace")
-                            )
-                            _write_mpileup_cache(
-                                mpileup_cache_dir, digest, out_str, err_str
-                            )
-                        return out, err
-
-                    proc.communicate = _caching_communicate  # type: ignore[method-assign]
-                    return proc
         return prev_spawn(self, name, cmd, factory=factory, **kwargs)
 
     monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
@@ -469,10 +278,7 @@ def _fast_caller_env(
     _install_safe_terminate(monkeypatch)
     install_in_process_caller_fakes(monkeypatch)
     install_fast_htslib_queries(monkeypatch)
-    _install_local_htslib_accel(
-        monkeypatch,
-        shared_basetemp_cache(tmp_path_factory, "pharmcat-alignment-mpileup"),
-    )
+    _install_local_htslib_accel(monkeypatch)
 
 
 @cache

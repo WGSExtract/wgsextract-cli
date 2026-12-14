@@ -205,12 +205,23 @@ def test_1195_changed_executable_invalidates_activation(
     assert real
     directory = tmp_path / "tools"
     directory.mkdir()
-    for name, mode in (
-        ("samtools", "missing_stats"),
-        ("samtools-mimalloc.exe", "valid"),
-    ):
-        fixture = _fixture_executable(directory, name, real, mode)
-        fixture.write_bytes(fixture.read_bytes().ljust(4096, b" "))
+    fixtures = [
+        _fixture_executable(directory, name, real, mode)
+        for name, mode in (
+            ("samtools", "missing_stats"),
+            ("samtools-mimalloc.exe", "valid"),
+        )
+    ]
+    replacement = _fixture_executable(
+        tmp_path / "replacement", changed, real, "mismatch"
+    )
+    padded_size = max(
+        4096,
+        *(len(path.read_bytes()) for path in (*fixtures, replacement)),
+    )
+    for fixture in fixtures:
+        fixture.write_bytes(fixture.read_bytes().ljust(padded_size, b" "))
+    replacement.write_bytes(replacement.read_bytes().ljust(padded_size, b" "))
     monkeypatch.setenv("PATH", f"{directory}{os.pathsep}{os.environ.get('PATH', '')}")
     monkeypatch.setattr(platform, "system", lambda: "Windows")
     monkeypatch.setattr(platform, "machine", lambda: "AMD64")
@@ -218,10 +229,7 @@ def test_1195_changed_executable_invalidates_activation(
     allocator, body = _convert(genome, tmp_path / "first", "auto")
     assert allocator == "mimalloc"
     previous = (directory / changed).stat()
-    replacement = _fixture_executable(
-        tmp_path / "replacement", changed, real, "mismatch"
-    )
-    replacement.write_bytes(replacement.read_bytes().ljust(previous.st_size, b" "))
+    assert replacement.stat().st_size == previous.st_size
     os.utime(replacement, ns=(previous.st_atime_ns, previous.st_mtime_ns))
     os.replace(replacement, directory / changed)
     allocator, changed_body = _convert(genome, tmp_path / "changed", "auto")
