@@ -29,7 +29,6 @@ from wgsextract_cli.core import (
     execution_context,
     storage_placement,
     working_copies,
-    working_copy_space,
 )
 from wgsextract_cli.core.config import scoped_config
 from wgsextract_cli.core.operation_signals import Cancelled, CancelToken
@@ -434,6 +433,8 @@ def _mount_line(number: int, target: Path, fs: str, source: str) -> str:
     "layout", ["btrfs", "btrfs-source", "zfs", "distinct-zfs", "malformed"]
 )
 def test_2116_linux_shared_pools_count_other_subvolumes(disks, monkeypatch, layout):
+    from wgsextract_cli.core import working_copy_space
+
     archive, ssd, volumes, _ = disks
     data, other = _sample(archive), _sample(archive, "other")
     root_a, root_b = ssd / "root A", ssd / "rootB"
@@ -547,6 +548,8 @@ def test_2116_fallback_cache_does_not_bypass_a_pool_space_refusal(
     cap = ""
     disk = [(str(ssd / "job-output"), 3 * GIB // 4)]
     if layout == "same-btrfs":
+        from wgsextract_cli.core import working_copy_space
+
         if os.name == "nt":
             pytest.skip("Linux mount table uses POSIX paths")
         monkeypatch.setattr(
