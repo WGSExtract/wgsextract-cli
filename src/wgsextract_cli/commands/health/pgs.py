@@ -30,6 +30,7 @@ from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
+from wgsextract_cli.policy import require_allowed_pgs_score
 
 
 def run_pgs(params: HealthPgsParams) -> None:
@@ -228,9 +229,13 @@ def _scoring_files(params: HealthPgsParams, outdir: Path) -> list[pgs.ScoringFil
     warn("pgs_research_only", pgs.DISCLAIMER)
     report("pgs", "Reading scoring files")
     if params.scoring_file:
-        return [pgs.ScoringFile(params.scoring_file, params.build)]
+        scoring = pgs.ScoringFile(params.scoring_file, params.build)
+        if score_id := scoring.metadata.get("pgs_id"):
+            require_allowed_pgs_score(score_id)
+        return [scoring]
     scorings = []
     for pgs_id in ids:
+        require_allowed_pgs_score(pgs_id)
         if pgs_id not in pgs.CURATED.values():
             warn(
                 "pgs_uncurated_score",

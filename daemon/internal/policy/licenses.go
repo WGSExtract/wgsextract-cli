@@ -25,15 +25,42 @@ var (
 	ErrLicenseAcceptanceRequired = errors.New("license acceptance required")
 	// ErrParaphasePlatformTagRequired is returned when PacBio-licensed Paraphase sees non-PacBio read groups.
 	ErrParaphasePlatformTagRequired = errors.New("paraphase PacBio platform tag required")
+	// ErrUseTypeDisallowed is returned when a resource or feature licence restricts the active use_type.
+	ErrUseTypeDisallowed = errors.New("use type disallowed")
+	// ErrInvalidUseType is returned when a use_type value is not recognized by central policy.
+	ErrInvalidUseType = errors.New("invalid use type")
 )
 
 var resourceLicenseAliases = map[string]string{
 	"gene-map":                "gene_map",
+	"haplogrep:mitotree-rcrs": "mitotree_rcrs",
 	"microarray-targets":      "microarray",
 	"mitotree-rcrs":           "mitotree_rcrs",
 	"ucsc-liftover-chains":    "ucsc_liftover_chains",
 	"yleaf-ybrowse-positions": "yleaf_ybrowse_positions",
 	"yleaf-yfull-tree":        "yleaf_yfull_tree",
+}
+
+var toolLicenseAliases = map[string]ToolLicenseID{
+	"cyrius":         ToolLicenseCyrius,
+	"tool:cyrius":    ToolLicenseCyrius,
+	"health cyp2d6":  ToolLicenseCyrius,
+	"dorado":         ToolLicenseDorado,
+	"tool:dorado":    ToolLicenseDorado,
+	"reads basecall": ToolLicenseDorado,
+	"gene_iobio":     ToolLicenseGeneIobio,
+	"gene-iobio":     ToolLicenseGeneIobio,
+	"web:gene-iobio": ToolLicenseGeneIobio,
+	"paraphase":      ToolLicenseParaphase,
+	"tool:paraphase": ToolLicenseParaphase,
+}
+
+// UseRestriction describes the allowed use_type values and terms for a resource, tool, or score.
+type UseRestriction struct {
+	ID         string
+	AllowedUse []UseType
+	Summary    string
+	LicenseURL string
 }
 
 var (
@@ -293,4 +320,152 @@ func ResolveReadinessTermsNotice(localeTag string) (string, error) {
 		return "", err
 	}
 	return resolved.ReadinessTermsNotice(), nil
+}
+
+// DefaultUseType returns the canonical default use_type (personal) from central policy.
+func (p *ResolvedPolicy) DefaultUseType() UseType {
+	if p == nil || p.Licenses.UseTypes.DefaultUseType == "" {
+		return UseTypePersonal
+	}
+	return p.Licenses.UseTypes.DefaultUseType
+}
+
+// ParseUseType validates raw against the central ordered_use_types list (case-insensitively).
+func (p *ResolvedPolicy) ParseUseType(raw string) (UseType, bool) {
+	if p == nil {
+		return "", false
+	}
+	cleaned := strings.ToLower(strings.TrimSpace(raw))
+	for _, candidate := range p.Licenses.UseTypes.OrderedUseTypes {
+		if string(candidate) == cleaned {
+			return candidate, true
+		}
+	}
+	return "", false
+}
+
+// UseRestriction looks up the central use-type rule for a resource, tool, or restricted PGS score.
+func (p *ResolvedPolicy) UseRestriction(resourceOrFeatureID string) (UseRestriction, bool) {
+	if p == nil {
+		return UseRestriction{}, false
+	}
+	raw := strings.TrimSpace(resourceOrFeatureID)
+	if raw == "" {
+		return UseRestriction{}, false
+	}
+	canonical := CanonicalResourceLicenseID(raw)
+	if entry, ok := p.Licenses.ResourceLicenses[canonical]; ok {
+		allowed := append([]UseType(nil), entry.AllowedUse...)
+		return UseRestriction{
+			ID:         canonical,
+			AllowedUse: allowed,
+			Summary:    entry.Summary,
+			LicenseURL: entry.LicenseURL,
+		}, true
+	}
+	toolKey, ok := toolLicenseAliases[raw]
+	if !ok {
+		toolKey, ok = toolLicenseAliases[strings.ToLower(raw)]
+	}
+	if ok {
+		tools := p.Licenses.ToolLicenses
+		switch toolKey {
+		case ToolLicenseCyrius:
+			return UseRestriction{
+				ID:         string(ToolLicenseCyrius),
+				AllowedUse: append([]UseType(nil), tools.Cyrius.AllowedUse...),
+				Summary:    tools.Cyrius.Note,
+				LicenseURL: tools.Cyrius.LicenseURL,
+			}, true
+		case ToolLicenseDorado:
+			return UseRestriction{
+				ID:         string(ToolLicenseDorado),
+				AllowedUse: append([]UseType(nil), tools.Dorado.AllowedUse...),
+				Summary:    fmt.Sprintf("%s: %s.", tools.Dorado.Name, tools.Dorado.Terms),
+				LicenseURL: tools.Dorado.URL,
+			}, true
+		case ToolLicenseGeneIobio:
+			return UseRestriction{
+				ID:         string(ToolLicenseGeneIobio),
+				AllowedUse: append([]UseType(nil), tools.GeneIobio.AllowedUse...),
+				Summary:    tools.GeneIobio.LicenseSummary,
+				LicenseURL: tools.GeneIobio.LicenseURL,
+			}, true
+		case ToolLicenseParaphase:
+			return UseRestriction{
+				ID:         string(ToolLicenseParaphase),
+				AllowedUse: append([]UseType(nil), tools.Paraphase.AllowedUse...),
+				Summary:    fmt.Sprintf("Paraphase v%s (%s).", tools.Paraphase.PinnedBSDVersion, tools.Paraphase.BSDLicense),
+				LicenseURL: tools.Paraphase.LicenseURL,
+			}, true
+		}
+	}
+	pgsKey := strings.TrimPrefix(raw, "pgs-score:")
+	if score, ok := p.Licenses.PgsCatalog.RestrictedScores[pgsKey]; ok {
+		return UseRestriction{
+			ID:         pgsKey,
+			AllowedUse: append([]UseType(nil), score.AllowedUse...),
+			Summary:    score.Summary,
+			LicenseURL: score.LicenseURL,
+		}, true
+	}
+	return UseRestriction{}, false
+}
+
+// IsUseAllowed reports whether useType is permitted for resourceOrFeatureID.
+func (p *ResolvedPolicy) IsUseAllowed(resourceOrFeatureID string, useType UseType) (bool, error) {
+	if p == nil {
+		return false, fmt.Errorf("%w: policy unavailable", ErrUnknownResourceLicense)
+	}
+	restriction, ok := p.UseRestriction(resourceOrFeatureID)
+	if !ok {
+		return false, fmt.Errorf("%w: %q", ErrUnknownResourceLicense, resourceOrFeatureID)
+	}
+	active := p.DefaultUseType()
+	if strings.TrimSpace(string(useType)) != "" {
+		parsed, valid := p.ParseUseType(string(useType))
+		if !valid {
+			return false, fmt.Errorf("%w: %q", ErrInvalidUseType, useType)
+		}
+		active = parsed
+	}
+	for _, allowed := range restriction.AllowedUse {
+		if allowed == active {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// RequireAllowedUse refuses resourceOrFeatureID when useType is excluded by its licence.
+func (p *ResolvedPolicy) RequireAllowedUse(resourceOrFeatureID string, useType UseType) error {
+	allowed, err := p.IsUseAllowed(resourceOrFeatureID, useType)
+	if err != nil {
+		return err
+	}
+	if allowed {
+		return nil
+	}
+	restriction, _ := p.UseRestriction(resourceOrFeatureID)
+	active := p.DefaultUseType()
+	if parsed, valid := p.ParseUseType(string(useType)); valid {
+		active = parsed
+	}
+	allowedParts := make([]string, len(restriction.AllowedUse))
+	for i, item := range restriction.AllowedUse {
+		allowedParts[i] = string(item)
+	}
+	termsPart := ""
+	if restriction.LicenseURL != "" {
+		termsPart = " Terms: " + restriction.LicenseURL
+	}
+	return fmt.Errorf(
+		"%w: %s is not available for use_type=%q (allowed: %s). Licence: %s%s",
+		ErrUseTypeDisallowed,
+		restriction.ID,
+		active,
+		strings.Join(allowedParts, ", "),
+		restriction.Summary,
+		termsPart,
+	)
 }

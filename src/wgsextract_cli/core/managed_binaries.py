@@ -33,7 +33,7 @@ from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
 )
-from wgsextract_cli.policy import dorado_license_policy
+from wgsextract_cli.policy import dorado_license_policy, require_allowed_tool
 
 ENVIRONMENT = "jartools"  # deps list's label for CLI-managed downloads
 
@@ -448,6 +448,7 @@ def _tool_lock(tool: str) -> Iterator[None]:
 def install(tool: str, spec: ManagedBinary, *, accept_license: bool) -> dict[str, Any]:
     """Download ``spec``'s archive, check its SHA-256, and unpack only
     ``spec.unpack`` into ``managed_binary_dir(tool)``."""
+    require_allowed_tool(tool)
     if spec.license and not accept_license:
         raise UsageError(
             f"{tool} is licensed under the {spec.license.name}: "

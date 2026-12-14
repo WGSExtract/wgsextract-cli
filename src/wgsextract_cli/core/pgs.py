@@ -46,6 +46,7 @@ from wgsextract_cli.policy import (
     is_pgs_author_license,
     pgs_attribution_license_pattern,
     pgs_catalog_policy,
+    require_allowed_pgs_score,
 )
 
 if TYPE_CHECKING:
@@ -92,6 +93,7 @@ def catalog_file(pgs_id: str, build: str, folder: Path) -> Path:
 
     if not re.fullmatch(r"PGS[0-9]{6}", pgs_id):
         raise UsageError("A PGS ID has the form PGS000018.")
+    require_allowed_pgs_score(pgs_id)
     folder.mkdir(parents=True, exist_ok=True)
     metadata = folder / f"{pgs_id}.json"
     refresh = current().allow_downloads is True

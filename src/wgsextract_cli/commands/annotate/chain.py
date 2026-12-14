@@ -95,6 +95,12 @@ from wgsextract_cli.core.variant_files import calculate_bam_md5, ensure_vcf_inde
 from wgsextract_cli.core.vcf_build import require_grch38
 from wgsextract_cli.core.vep_engines import VepEngine, configured_engine
 from wgsextract_cli.core.workspace_activity import forward_workspace_admission
+from wgsextract_cli.policy import (
+    configured_use_type,
+    format_use_type_refusal,
+    require_allowed_use_if_listed,
+    use_restriction,
+)
 
 _JOURNAL = "chain_annotate.steps.json"
 _GTEX_SIDECARS = ("chain_" + GTEX_TSV, "chain_" + GTEX_PAIRS_TSV)
@@ -191,6 +197,11 @@ def vep_step_engine(lib: ReferenceLibrary) -> VepEngine:
 
 def skip_reason(ann: str, lib: ReferenceLibrary) -> str | None:
     """Why an annotation step can't run here, or None if it can."""
+    restriction = use_restriction(ann)
+    if restriction is not None:
+        active = configured_use_type()
+        if active not in restriction.allowed_use:
+            return format_use_type_refusal(restriction, active, label=ann)
     tool = "bcftools"
     if ann == "vep":
         tool = "vep-rs" if vep_step_engine(lib).name == "vep-rs" else "vep"
@@ -526,6 +537,8 @@ def _run_steps(
 ) -> str:
     ready: list[tuple[int, str]] = []
     for position, ann in enumerate(annotations, start=1):
+        if not progress.best_effort:
+            require_allowed_use_if_listed(ann, label=ann)
         if reason := skip_reason(ann, lib):
             if ann == "regulatory" and not progress.best_effort:
                 raise WGSExtractError(reason)

@@ -50,6 +50,7 @@ from .models import (
     ParaphaseLicensePolicy,
     PersonPhotoLimitsPolicy,
     PgsCatalogPolicy,
+    PgsRestrictedScoreEntry,
     PolicyLocaleCode,
     PolicyRegionCode,
     PrivacyRedactionPolicy,
@@ -64,6 +65,8 @@ from .models import (
     StorageLimitsPolicy,
     ToolLicensesPolicy,
     TransportPolicy,
+    UseType,
+    UseTypesPolicy,
     ViewerLimitsPolicy,
     YDnaSexGatePolicy,
 )
@@ -124,6 +127,7 @@ _LOCALE_PRIMARY: Mapping[str, PolicyLocaleCode] = MappingProxyType(
 
 _NETWORK_MODES: frozenset[str] = frozenset({"off", "low", "full"})
 _DESKTOP_CONSENTS: frozenset[str] = frozenset({"pending", "accepted", "deferred"})
+_USE_TYPES: frozenset[str] = frozenset({"personal", "academic", "commercial"})
 
 # Validates well-formed BCP-47 / POSIX locale tags before stripping encoding (.)
 # or modifier (@) suffixes so path syntax like "../../etc/passwd" is rejected fail-closed.
@@ -392,6 +396,23 @@ def _req_desktop_consent(obj: Mapping[str, object], key: str) -> DesktopConsentS
     return cast(DesktopConsentState, value)
 
 
+def _req_use_type(obj: Mapping[str, object], key: str) -> UseType:
+    value = _req_str(obj, key)
+    if value not in _USE_TYPES:
+        raise ValueError(f"Invalid use type {value!r} for key {key!r}")
+    return cast(UseType, value)
+
+
+def _req_allowed_use(obj: Mapping[str, object], key: str) -> tuple[UseType, ...]:
+    values = _req_str_tuple(obj, key)
+    if not values or len(values) != len(set(values)):
+        raise ValueError(f"Invalid allowed_use list for key {key!r}")
+    for item in values:
+        if item not in _USE_TYPES:
+            raise ValueError(f"Invalid use type {item!r} in {key!r}")
+    return cast(tuple[UseType, ...], values)
+
+
 def _parse_clinical(raw: Mapping[str, object]) -> ClinicalPolicy:
     cv = _req_obj(raw, "consent_versions")
     consent_versions = ConsentVersions(
@@ -435,11 +456,23 @@ def _parse_clinical(raw: Mapping[str, object]) -> ClinicalPolicy:
 
 def _parse_licenses(raw: Mapping[str, object]) -> LicensesPolicy:
     pgs = _req_obj(raw, "pgs_catalog")
+    raw_restricted = _req_obj(pgs, "restricted_scores")
+    restricted_scores: dict[str, PgsRestrictedScoreEntry] = {}
+    for score_id, score_obj in sorted(raw_restricted.items()):
+        if not isinstance(score_obj, Mapping):
+            raise ValueError(f"Restricted PGS score {score_id!r} must be an object")
+        s = cast(Mapping[str, object], score_obj)
+        restricted_scores[score_id] = PgsRestrictedScoreEntry(
+            allowed_use=_req_allowed_use(s, "allowed_use"),
+            license_url=_req_str(s, "license_url"),
+            summary=_req_str(s, "summary"),
+        )
     pgs_catalog = PgsCatalogPolicy(
         attribution_license_regex=_req_str(pgs, "attribution_license_regex"),
         catalog_origin=_req_str(pgs, "catalog_origin"),
         curated_scores=_req_str_map(pgs, "curated_scores"),
         default_license=_req_str(pgs, "default_license"),
+        restricted_scores=MappingProxyType(restricted_scores),
         weights_root=_req_str(pgs, "weights_root"),
     )
     raw_resources = _req_obj(raw, "resource_licenses")
@@ -449,6 +482,7 @@ def _parse_licenses(raw: Mapping[str, object]) -> LicensesPolicy:
             raise ValueError(f"Resource license {res_id!r} must be an object")
         r = cast(Mapping[str, object], res_obj)
         resource_licenses[res_id] = ResourceLicenseEntry(
+            allowed_use=_req_allowed_use(r, "allowed_use"),
             attribution=_req_str(r, "attribution"),
             license=_req_str(r, "license"),
             license_url=_req_str(r, "license_url"),
@@ -463,13 +497,16 @@ def _parse_licenses(raw: Mapping[str, object]) -> LicensesPolicy:
     pa = _req_obj(tools, "paraphase")
     tool_licenses = ToolLicensesPolicy(
         cyrius=CyriusLicensePolicy(
+            allowed_use=_req_allowed_use(cy, "allowed_use"),
             bundle_allowed=_req_bool(cy, "bundle_allowed"),
             license_name=_req_str(cy, "license_name"),
+            license_url=_req_str(cy, "license_url"),
             noncommercial_only=_req_bool(cy, "noncommercial_only"),
             note=_req_str(cy, "note"),
             pinned_version=_req_str(cy, "pinned_version"),
         ),
         dorado=DoradoLicensePolicy(
+            allowed_use=_req_allowed_use(do, "allowed_use"),
             consent_version=_req_int(do, "consent_version"),
             name=_req_str(do, "name"),
             requires_acceptance=_req_bool(do, "requires_acceptance"),
@@ -477,23 +514,33 @@ def _parse_licenses(raw: Mapping[str, object]) -> LicensesPolicy:
             url=_req_str(do, "url"),
         ),
         gene_iobio=GeneIobioLicensePolicy(
+            allowed_use=_req_allowed_use(gi, "allowed_use"),
             consent_version=_req_int(gi, "consent_version"),
             license_summary=_req_str(gi, "license_summary"),
+            license_url=_req_str(gi, "license_url"),
             not_for_clinical_use=_req_bool(gi, "not_for_clinical_use"),
             vendor_contact=_req_str(gi, "vendor_contact"),
         ),
         paraphase=ParaphaseLicensePolicy(
+            allowed_use=_req_allowed_use(pa, "allowed_use"),
             bsd_license=_req_str(pa, "bsd_license"),
+            license_url=_req_str(pa, "license_url"),
             pacbio_license=_req_str(pa, "pacbio_license"),
             pacbio_required_platform_tag=_req_str(pa, "pacbio_required_platform_tag"),
             pinned_bsd_version=_req_str(pa, "pinned_bsd_version"),
         ),
+    )
+    ut = _req_obj(raw, "use_types")
+    use_types = UseTypesPolicy(
+        default_use_type=_req_use_type(ut, "default_use_type"),
+        ordered_use_types=_req_allowed_use(ut, "ordered_use_types"),
     )
     return LicensesPolicy(
         pgs_catalog=pgs_catalog,
         readiness_terms_notice_key=_req_str(raw, "readiness_terms_notice_key"),
         resource_licenses=MappingProxyType(resource_licenses),
         tool_licenses=tool_licenses,
+        use_types=use_types,
     )
 
 

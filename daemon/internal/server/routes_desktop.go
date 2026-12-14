@@ -79,6 +79,7 @@ var (
 		"reference_library":            {},
 		"reference_genome_library":     {},
 		"log_dir":                      {},
+		"use_type":                     {},
 		"atomic_outputs":               {},
 		"keep_awake":                   {},
 		"server_max_jobs":              {},
@@ -91,6 +92,7 @@ var (
 	}
 
 	nextDefaultSettings = map[string]any{
+		"use_type":                     string(defaultDesktopPolicy.DefaultUseType()),
 		"atomic_outputs":               false,
 		"keep_awake":                   false,
 		"server_max_jobs":              int64(defaultDesktopPolicy.Limits.Jobs.ServerMaxJobs),
@@ -1517,11 +1519,42 @@ func extractAllowedRoots(doc map[string]any) []string {
 	}
 }
 
+// activeUseType reads use_type from config.toml; unset or missing counts as personal.
+func (s *Server) activeUseType() policy.UseType {
+	cfgPath := s.activeConfigFilePath()
+	if cfgPath == "" {
+		return defaultDesktopPolicy.DefaultUseType()
+	}
+	target := cfgPath
+	if resolved, err := auth.RealPathAllowingMissing(cfgPath); err == nil {
+		target = resolved
+	}
+	doc, err := readConfigTOMLDoc(target)
+	if err != nil {
+		return defaultDesktopPolicy.DefaultUseType()
+	}
+	raw, ok := doc["use_type"].(string)
+	if !ok || strings.TrimSpace(raw) == "" {
+		return defaultDesktopPolicy.DefaultUseType()
+	}
+	if parsed, valid := defaultDesktopPolicy.ParseUseType(raw); valid {
+		return parsed
+	}
+	return defaultDesktopPolicy.DefaultUseType()
+}
+
 func validSettingValue(key string, value any) bool {
 	switch key {
 	case "keep_awake", "atomic_outputs":
 		_, ok := value.(bool)
 		return ok
+	case "use_type":
+		s, ok := value.(string)
+		if !ok {
+			return false
+		}
+		_, valid := defaultDesktopPolicy.ParseUseType(s)
+		return valid
 	case "server_max_jobs":
 		f, ok := value.(float64)
 		return ok && !math.IsNaN(f) && !math.IsInf(f, 0) && math.Trunc(f) == f && f >= 1 && f <= 9007199254740991
@@ -1542,6 +1575,12 @@ func validSettingValue(key string, value any) bool {
 
 func normalizeSettingValueForTOML(key string, value any) any {
 	switch key {
+	case "use_type":
+		if s, ok := value.(string); ok {
+			if parsed, valid := defaultDesktopPolicy.ParseUseType(s); valid {
+				return string(parsed)
+			}
+		}
 	case "server_max_jobs", "server_job_history_min_jobs", "server_job_history_max_bytes":
 		if f, ok := value.(float64); ok {
 			return int64(f)

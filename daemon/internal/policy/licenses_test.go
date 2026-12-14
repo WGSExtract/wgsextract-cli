@@ -194,3 +194,61 @@ func TestResourceLicenseLookupAliasesAndLocalizedSummaries(t *testing.T) {
 		}
 	}
 }
+
+func TestUseTypePolicyEnforcement(t *testing.T) {
+	resolved, err := policy.ResolveFor("default", "en")
+	if err != nil {
+		t.Fatalf("ResolveFor: %v", err)
+	}
+	if resolved.DefaultUseType() != policy.UseTypePersonal {
+		t.Fatalf("DefaultUseType() = %q, want personal", resolved.DefaultUseType())
+	}
+	if got, ok := resolved.ParseUseType("  Commercial "); !ok || got != policy.UseTypeCommercial {
+		t.Fatalf("ParseUseType(Commercial) = (%q, %v)", got, ok)
+	}
+	if _, ok := resolved.ParseUseType("enterprise"); ok {
+		t.Fatalf("expected invalid use_type to fail parsing")
+	}
+
+	// Restricted resources and tools reject commercial with summary & URL, allow personal/academic.
+	for _, id := range []string{"cadd", "revel", "spliceai", "pharmgkb", "mitotree-rcrs", "ucsc-liftover-chains", "gene_iobio", "dorado", "cyrius"} {
+		if err := resolved.RequireAllowedUse(id, policy.UseTypePersonal); err != nil {
+			t.Fatalf("RequireAllowedUse(%q, personal): %v", id, err)
+		}
+		if err := resolved.RequireAllowedUse(id, policy.UseTypeAcademic); err != nil {
+			t.Fatalf("RequireAllowedUse(%q, academic): %v", id, err)
+		}
+		err := resolved.RequireAllowedUse(id, policy.UseTypeCommercial)
+		if !errors.Is(err, policy.ErrUseTypeDisallowed) {
+			t.Fatalf("RequireAllowedUse(%q, commercial) = %v, want ErrUseTypeDisallowed", id, err)
+		}
+		if !strings.Contains(err.Error(), "https://") {
+			t.Fatalf("RequireAllowedUse(%q, commercial) missing terms URL: %v", id, err)
+		}
+	}
+
+	// Exact encoding: PGS000027 is academic-only.
+	if err := resolved.RequireAllowedUse("PGS000027", policy.UseTypeAcademic); err != nil {
+		t.Fatalf("RequireAllowedUse(PGS000027, academic): %v", err)
+	}
+	for _, ut := range []policy.UseType{policy.UseTypePersonal, policy.UseTypeCommercial} {
+		if err := resolved.RequireAllowedUse("pgs-score:PGS000027", ut); !errors.Is(err, policy.ErrUseTypeDisallowed) {
+			t.Fatalf("RequireAllowedUse(PGS000027, %q) = %v, want ErrUseTypeDisallowed", ut, err)
+		}
+	}
+
+	// Unrestricted resources are never blocked for commercial use.
+	for _, id := range []string{"clinvar", "alphamissense", "gnomad", "dbsnp", "gene-map", "phylop", "vep", "paraphase"} {
+		if err := resolved.RequireAllowedUse(id, policy.UseTypeCommercial); err != nil {
+			t.Fatalf("RequireAllowedUse(%q, commercial) unexpectedly blocked: %v", id, err)
+		}
+	}
+
+	// Unknown ID and invalid use_type fail closed.
+	if err := resolved.RequireAllowedUse("no-such-resource", policy.UseTypeCommercial); !errors.Is(err, policy.ErrUnknownResourceLicense) {
+		t.Fatalf("expected ErrUnknownResourceLicense, got %v", err)
+	}
+	if err := resolved.RequireAllowedUse("cadd", policy.UseType("enterprise")); !errors.Is(err, policy.ErrInvalidUseType) {
+		t.Fatalf("expected ErrInvalidUseType, got %v", err)
+	}
+}

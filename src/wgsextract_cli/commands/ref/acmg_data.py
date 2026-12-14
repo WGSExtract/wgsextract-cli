@@ -14,6 +14,7 @@ from wgsextract_cli.core.dependency_checks import (
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.utils import UsageError
+from wgsextract_cli.policy import require_allowed_use_if_listed
 
 TOOLS = ["fastvep", "bcftools", "bgzip", "tabix"]
 
@@ -82,6 +83,9 @@ def run_acmg_data(params: RefAcmgDataParams) -> None:
             "terms": {s.key: s.terms for s in acmg_data.SOURCES},
         }
     )
+    if not params.dry_run:
+        for source in restricted:
+            require_allowed_use_if_listed(source.key, label=source.label)
     if params.dry_run:
         return
     if not plan.steps:

@@ -19,11 +19,19 @@
       "triglycerides": "PGS000063"
     },
     "default_license": "PGS obtained from the Catalog should be cited appropriately",
+    "restricted_scores": {
+      "PGS000027": {
+        "allowed_use": ["academic"],
+        "license_url": "https://www.pgscatalog.org/rest/score/PGS000027/",
+        "summary": "Academic research only (Khera et al. 2019; legacy BMI score); commercial use requires permission from the Broad Office of Strategic Alliances and Partnering."
+      }
+    },
     "weights_root": "https://ftp.ebi.ac.uk/pub/databases/spot/pgs/scores"
   },
   "readiness_terms_notice_key": "licenses.readiness_terms_notice",
   "resource_licenses": {
     "aadr": {
+      "allowed_use": ["personal", "academic", "commercial"],
       "attribution": "AADR v66.p1 Human Origins present-day samples (Mallick et al. 2024, Scientific Data) and gnomAD v3.1 HGDP+1KG; credit HGDP, 1000 Genomes/IGSR, SGDP, and contributing studies.",
       "license": "CC0-1.0 (AADR release label) and CC0-1.0 (gnomAD primary data); terms for all contributing studies unspecified",
       "license_url": "https://gnomad.broadinstitute.org/terms",
@@ -32,6 +40,7 @@
       "summary": "CC0-1.0 (AADR release label and gnomAD primary data); terms for all contributing studies unspecified."
     },
     "alphamissense": {
+      "allowed_use": ["personal", "academic", "commercial"],
       "attribution": "Google DeepMind / Cheng et al. AlphaMissense",
       "license": "CC-BY-4.0",
       "license_url": "https://creativecommons.org/licenses/by/4.0/",
@@ -40,6 +49,7 @@
       "summary": "CC-BY-4.0 (Google DeepMind / Cheng et al.); free to use with attribution."
     },
     "ancestry": {
+      "allowed_use": ["personal", "academic", "commercial"],
       "attribution": "gnomAD v3.1 HGDP+1KG, Human Genome Diversity Project and 1000 Genomes/IGSR; WGSE derives reference statistics and model inputs.",
       "license": "CC0-1.0 (gnomAD primary data); terms for all derived components unspecified",
       "license_url": "https://gnomad.broadinstitute.org/terms",
@@ -48,6 +58,7 @@
       "summary": "CC0-1.0 (gnomAD primary data); terms for all derived components unspecified."
     },
     "bootstrap": {
+      "allowed_use": ["personal", "academic", "commercial"],
       "attribution": "Ensembl, Telomere-to-Telomere Consortium, and original microarray template providers.",
       "license": "Ensembl open data; T2T CC0-1.0; vendor chip templates under original terms",
       "license_url": "https://www.ensembl.org/info/about/legal/index.html",
@@ -56,6 +67,7 @@
       "summary": "Ensembl chains: no restrictions on use; T2T chains: CC0-1.0; vendor chip templates remain under their original terms."
     },
     "cadd": {
+      "allowed_use": ["personal", "academic"],
       "attribution": "University of Washington / Kircher Lab (CADD v1.7)",
       "license": "CADD Academic / Non-Commercial License",
       "license_url": "https://cadd.gs.washington.edu/license",
@@ -64,6 +76,7 @@
       "summary": "Free for academic and non-commercial use; commercial use requires a licence from the University of Washington."
     },
     "clinvar": {
+      "allowed_use": ["personal", "academic", "commercial"],
       "attribution": "NCBI ClinVar",
       "license": "Public domain (US government work)",
       "license_url": "https://www.ncbi.nlm.nih.gov/home/about/policies/",
@@ -72,6 +85,7 @@
       "summary": "Public domain / no restrictions on use or distribution; credit NCBI ClinVar."
     },
     "cytobands": {
+      "allowed_use": ["personal", "academic", "commercial"],
       "attribution": "UCSC Genome Browser",
       "license": "UCSC Genome Browser Data terms",
       "license_url": "https://genome.ucsc.edu/license/",
@@ -80,6 +94,7 @@
       "summary": "Free for any purpose under UCSC download terms; credit UCSC."
     },
     "dbsnp": {
+      "allowed_use": ["personal", "academic", "commercial"],
       "attribution": "NCBI dbSNP",
       "license": "Public domain (US government work)",
       "license_url": "https://www.ncbi.nlm.nih.gov/home/about/policies/",
@@ -88,6 +103,7 @@
       "summary": "Public domain (US government work); free for any use with attribution to NCBI dbSNP."
     },
     "gene_map": {
+      "allowed_use": ["personal", "academic", "commercial"],
       "attribution": "NCBI RefSeq and UCSC Genome Browser",
       "license": "Public domain / UCSC Genome Browser Data terms",
       "license_url": "https://www.ncbi.nlm.nih.gov/home/about/policies/",
@@ -96,6 +112,7 @@
       "summary": "Public domain / unrestricted data use (NCBI RefSeq and UCSC); credit NCBI and UCSC."
     },
     "gerp": {
+      "allowed_use": ["personal", "academic", "commercial"],
       "attribution": "Ensembl (GRCh38) and UCSC / Cooper et al. (GRCh37)",
       "license": "Ensembl open data (GRCh38); UCSC academic/research track (GRCh37)",
       "license_url": "https://www.ensembl.org/info/about/legal/index.html",
@@ -104,6 +121,7 @@
       "summary": "GRCh38: open Ensembl data with attribution; GRCh37: academic/research track via UCSC."
     },
     "gnomad": {
+      "allowed_use": ["personal", "academic", "commercial"],
       "attribution": "Genome Aggregation Database (gnomAD)",
       "license": "CC0-1.0 (primary allele frequency data)",
       "license_url": "https://gnomad.broadinstitute.org/terms",
@@ -112,6 +130,7 @@
       "summary": "CC0-1.0 (primary allele frequency data); acknowledge gnomAD and do not attempt re-identification."
     },
     "microarray": {
+      "allowed_use": ["personal", "academic", "commercial"],
       "attribution": "Original microarray template providers and WGS Extract reference bootstrap",
       "license": "Subject to underlying microarray template terms",
       "license_url": "",
@@ -120,6 +139,7 @@
       "summary": "Prebuilt before release from chip templates and shipped in the reference bootstrap; subject to underlying template terms."
     },
     "mitotree_rcrs": {
+      "allowed_use": ["personal", "academic"],
       "attribution": "Gene by Gene, MitoTree; credit the exact tree release.",
       "license": "CC-BY-NC-ND-4.0",
       "license_url": "https://github.com/genebygene/mitotree/blob/main/LICENSE",
@@ -128,6 +148,7 @@
       "summary": "CC-BY-NC-ND-4.0 (Gene by Gene MitoTree); noncommercial use only, attribution required, no derivatives."
     },
     "pharmgkb": {
+      "allowed_use": ["personal", "academic"],
       "attribution": "ClinPGx (PharmGKB), https://www.clinpgx.org/page/citingClinpgx",
       "license": "CC-BY-SA-4.0 with ClinPGx data usage policy (research use, no sale of the data)",
       "license_url": "https://www.clinpgx.org/page/dataUsagePolicy",
@@ -136,6 +157,7 @@
       "summary": "CC-BY-SA-4.0 with ClinPGx research/no-sale restrictions; attribution required."
     },
     "phylop": {
+      "allowed_use": ["personal", "academic", "commercial"],
       "attribution": "UCSC Genome Browser, Pollard, and Siepel",
       "license": "UCSC Genome Browser Data terms",
       "license_url": "https://genome.ucsc.edu/license/",
@@ -144,6 +166,7 @@
       "summary": "Free for public use under UCSC download terms; credit UCSC, Pollard, and Siepel."
     },
     "revel": {
+      "allowed_use": ["personal", "academic"],
       "attribution": "Ioannidis et al. (REVEL v1.3)",
       "license": "Academic and non-commercial use only",
       "license_url": "https://sites.google.com/site/revelgenomics/",
@@ -152,6 +175,7 @@
       "summary": "Free for academic and non-commercial use; commercial use requires a licence from the authors."
     },
     "spliceai": {
+      "allowed_use": ["personal", "academic"],
       "attribution": "Illumina / Jaganathan et al. (SpliceAI)",
       "license": "CC-BY-NC",
       "license_url": "https://basespace.illumina.com/s/otSPW8hnhaZR",
@@ -160,6 +184,7 @@
       "summary": "CC-BY-NC (academic, personal, and non-profit use only); commercial use requires an Illumina licence."
     },
     "ucsc_liftover_chains": {
+      "allowed_use": ["personal", "academic"],
       "attribution": "UCSC Genome Browser liftOver chain files",
       "license": "UCSC liftOver non-commercial licence terms",
       "license_url": "https://genome.ucsc.edu/license/",
@@ -168,6 +193,7 @@
       "summary": "UCSC liftOver chains: free for academic, non-profit, and personal use; commercial use requires a licence."
     },
     "vep": {
+      "allowed_use": ["personal", "academic", "commercial"],
       "attribution": "Ensembl VEP",
       "license": "Ensembl open data disclaimer (VEP software: Apache-2.0)",
       "license_url": "https://www.ensembl.org/info/about/legal/index.html",
@@ -176,6 +202,7 @@
       "summary": "Open data under Ensembl's data disclaimer (VEP software is Apache-2.0); credit Ensembl."
     },
     "ybrowse": {
+      "allowed_use": ["personal", "academic", "commercial"],
       "attribution": "Thomas Krahn / YSEQ (YBrowse)",
       "license": "CC-BY-SA (version not stated)",
       "license_url": "http://ybrowse.org/",
@@ -184,6 +211,7 @@
       "summary": "CC-BY-SA (Thomas Krahn / YSEQ); attribution and share-alike required."
     },
     "yleaf_ybrowse_positions": {
+      "allowed_use": ["personal", "academic", "commercial"],
       "attribution": "YBrowse snps_hg38.csv, CC-BY-SA Thomas Krahn YSEQ (2022)",
       "license": "CC-BY-SA (version not stated)",
       "license_url": "http://ybrowse.org/",
@@ -192,6 +220,7 @@
       "summary": "CC-BY-SA (Thomas Krahn / YSEQ); separate YBrowse-derived Y marker positions module."
     },
     "yleaf_yfull_tree": {
+      "allowed_use": ["personal", "academic", "commercial"],
       "attribution": "YFull YTree",
       "license": "CC-BY-4.0",
       "license_url": "https://creativecommons.org/licenses/by/4.0/",
@@ -202,13 +231,16 @@
   },
   "tool_licenses": {
     "cyrius": {
+      "allowed_use": ["personal", "academic"],
       "bundle_allowed": false,
       "license_name": "PolyForm Strict License",
+      "license_url": "https://github.com/Illumina/Cyrius/blob/master/LICENSE.txt",
       "noncommercial_only": true,
       "note": "Cyrius's PolyForm Strict license allows noncommercial use only, and no distribution or modification.",
       "pinned_version": "1.1.1"
     },
     "dorado": {
+      "allowed_use": ["personal", "academic"],
       "consent_version": 1,
       "name": "Oxford Nanopore Technologies PLC. Public License Version 2.0",
       "requires_acceptance": true,
@@ -216,16 +248,24 @@
       "url": "https://github.com/nanoporetech/dorado/blob/v2.2.0/LICENCE.txt"
     },
     "gene_iobio": {
+      "allowed_use": ["personal", "academic"],
       "consent_version": 2,
       "license_summary": "gene.iobio is free for academic and personal use; any other use (including commercial) requires a licence from Frameshift Genomics (info@frameshift.io). Not for clinical use.",
+      "license_url": "https://gene.iobio.io/",
       "not_for_clinical_use": true,
       "vendor_contact": "info@frameshift.io"
     },
     "paraphase": {
+      "allowed_use": ["personal", "academic", "commercial"],
       "bsd_license": "BSD-3-Clause-Clear",
+      "license_url": "https://github.com/PacificBiosciences/paraphase/blob/v3.3.1/LICENSE",
       "pacbio_license": "PacBio Software License Agreement",
       "pacbio_required_platform_tag": "PACBIO",
       "pinned_bsd_version": "3.3.1"
     }
+  },
+  "use_types": {
+    "default_use_type": "personal",
+    "ordered_use_types": ["personal", "academic", "commercial"]
   }
 }

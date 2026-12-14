@@ -1172,6 +1172,14 @@ def _handle_prepare_public_download(
     op_name, selection = _public_download_selection(
         kind, identifier, body.get("options", {})
     )
+    if kind == "resource":
+        from wgsextract_cli.core.utils import UsageError
+        from wgsextract_cli.policy import require_allowed_use_if_listed
+
+        try:
+            require_allowed_use_if_listed(identifier)
+        except UsageError as error:
+            raise RequestError(403, "use_type_disallowed", str(error)) from None
     op = find(op_name)
     review = "plan" not in body
     mode = "off" if review else body["network"]

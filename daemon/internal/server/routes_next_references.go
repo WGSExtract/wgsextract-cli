@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
 
 const (
@@ -821,6 +823,12 @@ func (s *Server) handleNextReferencesDownload(w http.ResponseWriter, r *http.Req
 	if !validKind || !validID || !validOpts {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Select a catalog reference or public example.", Code: "usage"}, false)
 		return
+	}
+	if kind == "resource" {
+		if err := defaultDesktopPolicy.RequireAllowedUse(id, s.activeUseType()); err != nil && errors.Is(err, policy.ErrUseTypeDisallowed) {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: err.Error(), Code: "use_type_disallowed"}, false)
+			return
+		}
 	}
 
 	ws, caps, herr := s.requireReferenceBackend(r)

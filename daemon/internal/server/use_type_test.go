@@ -1,0 +1,153 @@
+package server
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/opener"
+)
+
+func TestUseTypeSettingsSaveAndEnforcementRoutes(t *testing.T) {
+	tmp := t.TempDir()
+	cfgPath := filepath.Join(tmp, "config.toml")
+	if err := os.WriteFile(cfgPath, []byte(""), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	appSettingsFile := filepath.Join(tmp, "settings.json")
+	if err := os.WriteFile(appSettingsFile, []byte(`{"networkConsent":"accepted","networkMode":"full"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var opened []string
+	launcher := func(_ context.Context, cmd opener.Command, _ opener.Options) error {
+		opened = append(opened, strings.Join(cmd.Args, " "))
+		return nil
+	}
+
+	srv, err := New(Config{
+		APIToken:            testDesktopToken,
+		ConfigFilePath:      cfgPath,
+		AppSettingsFilePath: appSettingsFile,
+		OpenerLauncher:      launcher,
+		DetectNetworkCost:   func() string { return "unconstrained" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	client := ts.Client()
+	desktopHdr := map[string]string{auth.APITokenHeader: testDesktopToken}
+
+	// 1. Default use_type is personal.
+	resp, settingsBody := doJSON(t, client, http.MethodPost, ts.URL+"/api/next/settings", map[string]any{}, desktopHdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/next/settings = %d, want 200", resp.StatusCode)
+	}
+	values, _ := settingsBody["values"].(map[string]any)
+	if values["use_type"] != "personal" {
+		t.Fatalf("default use_type = %v, want personal", values["use_type"])
+	}
+	pathStr, _ := settingsBody["path"].(string)
+	targetStr, _ := settingsBody["target"].(string)
+
+	// 2. Invalid use_type rejected by /api/next/settings/save.
+	resp, _ = doJSON(t, client, http.MethodPost, ts.URL+"/api/next/settings/save", map[string]any{
+		"path":   pathStr,
+		"target": targetStr,
+		"values": map[string]any{"use_type": "enterprise"},
+	}, desktopHdr)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid use_type save = %d, want 400", resp.StatusCode)
+	}
+
+	// 3. Valid use_type="commercial" persists to config.toml.
+	resp, saveBody := doJSON(t, client, http.MethodPost, ts.URL+"/api/next/settings/save", map[string]any{
+		"path":   pathStr,
+		"target": targetStr,
+		"values": map[string]any{"use_type": "commercial"},
+	}, desktopHdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("save commercial use_type = %d, want 200 (%v)", resp.StatusCode, saveBody)
+	}
+	savedValues, _ := saveBody["values"].(map[string]any)
+	if savedValues["use_type"] != "commercial" {
+		t.Fatalf("saved use_type = %v, want commercial", savedValues["use_type"])
+	}
+	rawCfg, err := os.ReadFile(cfgPath)
+	if err != nil || !strings.Contains(string(rawCfg), `use_type = 'commercial'`) && !strings.Contains(string(rawCfg), `use_type = "commercial"`) {
+		t.Fatalf("config.toml missing use_type=commercial: %q (%v)", string(rawCfg), err)
+	}
+
+	// 4. /api/gene/iobio/open refuses commercial use with HTTP 403 + Frameshift Genomics licence & URL.
+	resp, iobioErr := doJSON(t, client, http.MethodPost, ts.URL+"/api/gene/iobio/open", map[string]any{
+		"consentVersion": geneIobioConsentVer,
+		"gene":           "BRCA1",
+		"build":          "hg38",
+	}, desktopHdr)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("gene.iobio under commercial = %d, want 403 (%v)", resp.StatusCode, iobioErr)
+	}
+	if iobioErr["code"] != "use_type_disallowed" {
+		t.Fatalf("gene.iobio error code = %v, want use_type_disallowed", iobioErr["code"])
+	}
+	errMsg, _ := iobioErr["error"].(string)
+	if !strings.Contains(errMsg, "Frameshift Genomics") || !strings.Contains(errMsg, "https://gene.iobio.io/") {
+		t.Fatalf("gene.iobio refusal missing licence/URL: %q", errMsg)
+	}
+	if len(opened) != 0 {
+		t.Fatalf("gene.iobio should not have opened browser under commercial use: %v", opened)
+	}
+
+	// 5. /api/next/references/download refuses restricted resource (cadd) with HTTP 403 + licence & URL.
+	resp, dlErr := doJSON(t, client, http.MethodPost, ts.URL+"/api/next/references/download", map[string]any{
+		"kind": "resource",
+		"id":   "cadd",
+	}, desktopHdr)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("cadd download under commercial = %d, want 403 (%v)", resp.StatusCode, dlErr)
+	}
+	if dlErr["code"] != "use_type_disallowed" {
+		t.Fatalf("cadd download error code = %v, want use_type_disallowed", dlErr["code"])
+	}
+	dlMsg, _ := dlErr["error"].(string)
+	if !strings.Contains(dlMsg, "https://cadd.gs.washington.edu/license") {
+		t.Fatalf("cadd refusal missing terms URL: %q", dlMsg)
+	}
+
+	// 6. Unrestricted resource (clinvar) is NOT blocked by use_type (reaches backend check -> 503).
+	resp, clinvarErr := doJSON(t, client, http.MethodPost, ts.URL+"/api/next/references/download", map[string]any{
+		"kind": "resource",
+		"id":   "clinvar",
+	}, desktopHdr)
+	if resp.StatusCode == http.StatusForbidden || clinvarErr["code"] == "use_type_disallowed" {
+		t.Fatalf("unrestricted clinvar should not be refused for commercial use: %d %v", resp.StatusCode, clinvarErr)
+	}
+
+	// 7. Switching back to academic allows gene.iobio handoff.
+	resp, _ = doJSON(t, client, http.MethodPost, ts.URL+"/api/next/settings/save", map[string]any{
+		"path":   pathStr,
+		"target": targetStr,
+		"values": map[string]any{"use_type": "academic"},
+	}, desktopHdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("save academic use_type = %d, want 200", resp.StatusCode)
+	}
+	resp, _ = doJSON(t, client, http.MethodPost, ts.URL+"/api/gene/iobio/open", map[string]any{
+		"consentVersion": geneIobioConsentVer,
+		"gene":           "BRCA1",
+		"build":          "hg38",
+	}, desktopHdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("gene.iobio under academic = %d, want 200", resp.StatusCode)
+	}
+	if len(opened) != 1 || !strings.Contains(opened[0], "https://gene.iobio.io/?build=GRCh38&gene=BRCA1") {
+		t.Fatalf("expected gene.iobio to open under academic use, got %v", opened)
+	}
+}

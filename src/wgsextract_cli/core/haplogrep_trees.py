@@ -21,6 +21,7 @@ from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.online_only import reference_sha256
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.policy import require_allowed_haplogrep_tree
 
 MANIFEST: dict[str, Any] = json.loads(
     Path(__file__).with_name("haplogrep_trees.json").read_text(encoding="utf-8")
@@ -128,6 +129,7 @@ def tree_archive_path(tree: HaplogrepTree) -> Path:
 def ensure_tree(tree_id: str, library: str | Path | None = None) -> HaplogrepTree:
     """The pinned tree, downloaded into the reference library if missing."""
     tree = tree_location(tree_id, library)
+    require_allowed_haplogrep_tree(tree_id)
     root = tree.path.parent
     version = tree.version
     meta = MANIFEST["trees"][tree_id]

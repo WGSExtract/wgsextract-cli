@@ -462,6 +462,9 @@ def install(tool: str, *, accept_license: bool = False) -> dict[str, Any]:
     """Download and install the optional tool (managed JAR, managed release or
     Pixi environment). A release under a restrictive licence needs
     ``accept_license``."""
+    from wgsextract_cli.policy import require_allowed_tool
+
+    require_allowed_tool(tool)
     if spec := MANAGED_JAR_TOOLS.get(tool):
         if reason := _unavailable_reason(tool):
             raise WGSExtractError(reason)
