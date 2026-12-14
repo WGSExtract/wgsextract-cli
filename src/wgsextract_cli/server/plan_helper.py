@@ -1604,5 +1604,28 @@ def main() -> int:
     return run_stream()
 
 
+def _exit_process(code: int) -> None:
+    """Exit the helper process, avoiding Linux pyarrow C++ static destructor hangs.
+
+    On Linux, pyarrow 26.x's C++ ThreadPool static destructor can deadlock during
+    interpreter teardown after the JSON response has already been flushed, holding
+    stdout open until the Go daemon's preflight timeout. Flush stdio (and save
+    active coverage data, if any) before ``os._exit`` when ``pyarrow`` was loaded.
+    """
+    sys.stdout.flush()
+    sys.stderr.flush()
+    if sys.platform.startswith("linux") and "pyarrow" in sys.modules:
+        cov_mod = sys.modules.get("coverage")
+        if cov_mod is not None:
+            current = getattr(getattr(cov_mod, "Coverage", None), "current", None)
+            if callable(current):
+                active = current()
+                if active is not None:
+                    active.stop()
+                    active.save()
+        os._exit(code)
+    raise SystemExit(code)
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    _exit_process(main())
