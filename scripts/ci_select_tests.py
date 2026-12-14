@@ -314,6 +314,7 @@ def _lazy_export_table(
         if (
             not isinstance(key_node, ast.Constant)
             or not isinstance(key_node.value, str)
+            or key_node.value == "__getattr__"
             or not isinstance(val_node, ast.Tuple)
             or len(val_node.elts) != 2
         ):
@@ -866,7 +867,25 @@ def _is_lazy_true_build_parser(call: ast.Call) -> bool:
     )
 
 
-def _is_argv_passthrough_expr(expr: ast.AST, param_name: str) -> bool:
+def _is_sys_argv_slice(expr: ast.AST, sys_aliases: set[str]) -> bool:
+    """True ONLY for exact ``sys.argv[1:]`` using an unshadowed ``import sys`` binding."""
+    return (
+        isinstance(expr, ast.Subscript)
+        and isinstance(expr.value, ast.Attribute)
+        and expr.value.attr == "argv"
+        and isinstance(expr.value.value, ast.Name)
+        and expr.value.value.id in sys_aliases
+        and isinstance(expr.slice, ast.Slice)
+        and isinstance(expr.slice.lower, ast.Constant)
+        and expr.slice.lower.value == 1
+        and expr.slice.upper is None
+        and expr.slice.step is None
+    )
+
+
+def _is_argv_passthrough_expr(
+    expr: ast.AST, param_name: str, sys_aliases: set[str]
+) -> bool:
     """True when ``expr`` derives tokens strictly from ``param_name`` (or ``sys.argv[1:]`` when None)."""
     if isinstance(expr, ast.Name) and expr.id == param_name:
         return True
@@ -900,6 +919,7 @@ def _is_argv_passthrough_expr(expr: ast.AST, param_name: str) -> bool:
             and len(inner.test.comparators) == 1
             and isinstance(inner.test.comparators[0], ast.Constant)
             and inner.test.comparators[0].value is None
+            and _is_sys_argv_slice(inner.body, sys_aliases)
             and isinstance(inner.orelse, ast.Name)
             and inner.orelse.id == param_name
         ):
@@ -914,6 +934,15 @@ def _is_verified_lazy_main(tree: ast.Module, nodes: list[ast.AST]) -> bool:
     if main_fn is None or not main_fn.args.args:
         return False
     parents = {child: node for node in nodes for child in ast.iter_child_nodes(node)}
+    shadowed, _ = _index_name_uses(nodes, parents)
+    sys_aliases: set[str] = set()
+    for node in nodes:
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "sys":
+                    local_sys = alias.asname or "sys"
+                    if local_sys not in shadowed:
+                        sys_aliases.add(local_sys)
     seen_lazy = False
     parse_calls: list[ast.Call] = []
     for node in nodes:
@@ -979,7 +1008,7 @@ def _is_verified_lazy_main(tree: ast.Module, nodes: list[ast.AST]) -> bool:
             ):
                 return False
         arg2 = pcall.args[2]
-        if _is_argv_passthrough_expr(arg2, argv_param):
+        if _is_argv_passthrough_expr(arg2, argv_param, sys_aliases):
             continue
         if isinstance(arg2, ast.Name) and isinstance(arg2.ctx, ast.Load):
             tok_name = arg2.id
@@ -1005,7 +1034,7 @@ def _is_verified_lazy_main(tree: ast.Module, nodes: list[ast.AST]) -> bool:
             if not (
                 isinstance(sp, ast.Assign)
                 and len(sp.targets) == 1
-                and _is_argv_passthrough_expr(sp.value, argv_param)
+                and _is_argv_passthrough_expr(sp.value, argv_param, sys_aliases)
             ):
                 return False
             continue
@@ -1673,11 +1702,25 @@ def _is_inline_exec_arg(
     return False
 
 
+def _pytest_aliases(nodes: list[ast.AST], shadowed: set[str]) -> set[str]:
+    """Collect unshadowed top-level ``import pytest [as alias]`` bindings."""
+    aliases: set[str] = set()
+    for node in nodes:
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "pytest":
+                    local = alias.asname or "pytest"
+                    if local not in shadowed:
+                        aliases.add(local)
+    return aliases
+
+
 def _parametrized_param_variants(
     fn: ast.FunctionDef | ast.AsyncFunctionDef,
     var_id: str,
     parents: dict[ast.AST, ast.AST],
     safe_load_nodes: set[ast.Name],
+    pytest_aliases: set[str],
 ) -> list[list[ast.AST]] | None:
     """Return all literal sequence values for ``var_id`` from ``@pytest.mark.parametrize``, or None."""
     # Ensure var_id is never reassigned, deleted, subscripted, attribute-mutated, or escaped.
@@ -1706,6 +1749,8 @@ def _parametrized_param_variants(
             and func.attr == "parametrize"
             and isinstance(func.value, ast.Attribute)
             and func.value.attr == "mark"
+            and isinstance(func.value.value, ast.Name)
+            and func.value.value.id in pytest_aliases
         )
         if not is_param:
             continue
@@ -1747,12 +1792,14 @@ def _parametrized_param_variants(
         multi = len(param_list) > 1
         variants: list[list[ast.AST]] = []
         for entry in values_node.elts:
-            # Unwrap pytest.param(..., id=...)
+            # Unwrap pytest.param(..., id=...) ONLY when receiver is an unshadowed `pytest` import.
             val_node = entry
             if (
                 isinstance(entry, ast.Call)
                 and isinstance(entry.func, ast.Attribute)
                 and entry.func.attr == "param"
+                and isinstance(entry.func.value, ast.Name)
+                and entry.func.value.id in pytest_aliases
             ):
                 if multi:
                     if col >= len(entry.args):
@@ -1787,6 +1834,7 @@ def _extract_groups_from_elts(
     elts: Sequence[ast.AST],
     parents: dict[ast.AST, ast.AST],
     safe_load_nodes: set[ast.Name],
+    pytest_aliases: set[str],
 ) -> set[str] | None:
     """Like _extract_argv_group, but also expands @pytest.mark.parametrize literal variants."""
     direct = _extract_argv_group(elts)
@@ -1804,7 +1852,7 @@ def _extract_groups_from_elts(
         if fn is None:
             return None
         variants = _parametrized_param_variants(
-            fn, var_node.id, parents, safe_load_nodes
+            fn, var_node.id, parents, safe_load_nodes, pytest_aliases
         )
         if variants is None:
             return None
@@ -1882,11 +1930,34 @@ def _scan_cli_groups_inner(
     # bound_funcs[local] = kind in {"run_wgsextract", "parse_wgsextract", "run_cli",
     #   "get_cli_command", "main", "build_parser", "lazy_parser_factory", "parse_args", "safe_parser"}
     # bound_mods[local] = "cli_helpers" | "main" | "parser" | "in_process_cli" | "vcf_cli_helpers"
+    # Any dynamic import reference (import_module / __import__ / importlib) fails closed immediately.
+    if dynamic_names:
+        return None
+    all_dyn_names = builtin_names | {"import_module", "__import__"}
+    importlib_aliases: set[str] = set()
+    for node in nodes:
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "importlib" or alias.name.startswith("importlib."):
+                    importlib_aliases.add(alias.asname or alias.name.partition(".")[0])
+        elif isinstance(node, ast.Name) and node.id in all_dyn_names:
+            return None
+        elif isinstance(node, ast.Attribute) and node.attr in {
+            "import_module",
+            "__import__",
+        }:
+            return None
+    if importlib_aliases:
+        for node in nodes:
+            if isinstance(node, ast.Name) and node.id in importlib_aliases:
+                return None
+
     bound_funcs: dict[str, str] = {}
     bound_mods: dict[str, str] = {}
     verified_boundaries: set[str] = set()
     touched_boundary = False
     exec_sinks = _recognized_exec_sinks(nodes, shadowed)
+    pytest_aliases = _pytest_aliases(nodes, shadowed)
     sys_aliases: set[str] = set()
     for node in nodes:
         if isinstance(node, ast.Import):
@@ -2314,23 +2385,24 @@ def _scan_cli_groups_inner(
                 and not call.args
                 and not call.keywords
             ):
-                # Require `main()` to be directly inside a single-item
-                # `with patch.object(sys, "argv", ["wgsextract", *argv]):` block
-                # (no multi-item `with`, no nested `with` between them, no other `sys.argv` touches).
+                # Require `main()` to be the ONLY statement directly inside a
+                # single-item `with patch.object(sys, "argv", ["wgsextract", *argv]):`
+                # block with NO `as` target (no `optional_vars`, no `ast.Try`, no other statements).
                 call_stmt = parents.get(call)
-                direct_parent = (
-                    parents.get(call_stmt) if isinstance(call_stmt, ast.Expr) else None
+                enclosing_with = (
+                    parents.get(call_stmt)
+                    if isinstance(call_stmt, (ast.Expr, ast.Return, ast.Assign))
+                    and getattr(call_stmt, "value", None) is call
+                    else None
                 )
-                enclosing_with: ast.With | None = None
-                if isinstance(direct_parent, ast.With):
-                    enclosing_with = direct_parent
-                elif isinstance(direct_parent, ast.Try) and isinstance(
-                    parents.get(direct_parent), ast.With
+                if (
+                    isinstance(enclosing_with, ast.With)
+                    and len(enclosing_with.items) == 1
+                    and enclosing_with.items[0].optional_vars is None
+                    and len(enclosing_with.body) == 1
+                    and enclosing_with.body[0] is call_stmt
                 ):
-                    enclosing_with = parents.get(direct_parent)  # type: ignore[assignment]
-                if enclosing_with is not None and len(enclosing_with.items) == 1:
                     ctx_expr = enclosing_with.items[0].context_expr
-                    matched_seq: ast.AST | None = None
                     if (
                         isinstance(ctx_expr, ast.Call)
                         and isinstance(ctx_expr.func, ast.Attribute)
@@ -2350,19 +2422,9 @@ def _scan_cli_groups_inner(
                         and isinstance(ctx_expr.args[2].elts[1].value, ast.Name)
                         and ctx_expr.args[2].elts[1].value.id == vararg_name
                     ):
-                        matched_seq = ctx_expr.args[2]
-                    has_sys_argv_touch = any(
-                        isinstance(sub, ast.Attribute)
-                        and sub.attr == "argv"
-                        and isinstance(sub.value, ast.Name)
-                        and sub.value.id in sys_aliases
-                        for body_stmt in enclosing_with.body
-                        for sub in ast.walk(body_stmt)
-                    )
-                    if matched_seq is not None and not has_sys_argv_touch:
                         local_wrappers[stmt.name] = "run_wgsextract"
                         wrapper_internal_calls.add(call)
-                        wrapper_internal_seqs.add(matched_seq)
+                        wrapper_internal_seqs.add(ctx_expr.args[2])
                         continue
             if (
                 first_pos_name is not None
@@ -2484,7 +2546,9 @@ def _scan_cli_groups_inner(
             elts = _flatten_seq_expr(argv_node, parents, safe_argv_loads)
             if elts is None:
                 return None
-            grps = _extract_groups_from_elts(elts, parents, safe_argv_loads)
+            grps = _extract_groups_from_elts(
+                elts, parents, safe_argv_loads, pytest_aliases
+            )
             if grps is None:
                 return None
             verified_parse_args_calls.add(outer)
@@ -2510,7 +2574,9 @@ def _scan_cli_groups_inner(
                     elts = _flatten_seq_expr(argv_node, parents, safe_argv_loads)
                     if elts is None:
                         return None
-                    return _extract_groups_from_elts(elts, parents, safe_argv_loads)
+                    return _extract_groups_from_elts(
+                        elts, parents, safe_argv_loads, pytest_aliases
+                    )
         return None
 
     def verify_get_cli_command_use(call: ast.Call) -> set[str] | None:
@@ -2525,7 +2591,9 @@ def _scan_cli_groups_inner(
                 and seq.elts[0] is parent
                 and _is_inline_exec_arg(seq, parents, exec_sinks)
             ):
-                return _extract_groups_from_elts(seq.elts[1:], parents, safe_argv_loads)
+                return _extract_groups_from_elts(
+                    seq.elts[1:], parents, safe_argv_loads, pytest_aliases
+                )
             return None
         if (
             isinstance(parent, ast.BinOp)
@@ -2535,7 +2603,9 @@ def _scan_cli_groups_inner(
         ):
             elts = _flatten_inline_seq(parent.right)
             if elts is not None:
-                return _extract_groups_from_elts(elts, parents, safe_argv_loads)
+                return _extract_groups_from_elts(
+                    elts, parents, safe_argv_loads, pytest_aliases
+                )
         return None
 
     def verify_call(kind: str, call: ast.Call) -> set[str] | None:
@@ -2552,7 +2622,9 @@ def _scan_cli_groups_inner(
                         expanded.extend(sub)
                         continue
                 expanded.append(arg)
-            return _extract_groups_from_elts(expanded, parents, safe_argv_loads)
+            return _extract_groups_from_elts(
+                expanded, parents, safe_argv_loads, pytest_aliases
+            )
         if kind in {"run_cli", "main"}:
             arg_node = _call_argument(call, 0, "args" if kind == "run_cli" else "argv")
             if arg_node is None:
@@ -2564,10 +2636,12 @@ def _scan_cli_groups_inner(
                     arg_node.ctx, ast.Load
                 ):
                     return _extract_groups_from_elts(
-                        [arg_node], parents, safe_argv_loads
+                        [arg_node], parents, safe_argv_loads, pytest_aliases
                     )
                 return None
-            return _extract_groups_from_elts(elts, parents, safe_argv_loads)
+            return _extract_groups_from_elts(
+                elts, parents, safe_argv_loads, pytest_aliases
+            )
         if kind == "get_cli_command":
             return verify_get_cli_command_use(call)
         if kind == "build_parser":
@@ -2743,7 +2817,7 @@ def _scan_cli_groups_inner(
                 return None
             idx = parent.elts.index(node)
             grps = _extract_groups_from_elts(
-                parent.elts[idx + 1 :], parents, safe_argv_loads
+                parent.elts[idx + 1 :], parents, safe_argv_loads, pytest_aliases
             )
             if grps is None:
                 return None
@@ -2767,7 +2841,10 @@ def _scan_cli_groups_inner(
                 ):
                     idx = parent.elts.index(node)
                     grps = _extract_groups_from_elts(
-                        parent.elts[idx + 1 :], parents, safe_argv_loads
+                        parent.elts[idx + 1 :],
+                        parents,
+                        safe_argv_loads,
+                        pytest_aliases,
                     )
                     if grps is None:
                         return None
@@ -2803,6 +2880,7 @@ def _verify_imported_wrapper_calls(
     nodes = _runtime_nodes(tree)
     parents = {child: node for node in nodes for child in ast.iter_child_nodes(node)}
     shadowed, by_name = _index_name_uses(nodes, parents)
+    pytest_aliases = _pytest_aliases(nodes, shadowed)
     importer_pkg = (
         importer_mod if importer_is_package else importer_mod.rpartition(".")[0]
     )
@@ -2898,16 +2976,20 @@ def _verify_imported_wrapper_calls(
                         expanded.extend(sub)
                         continue
                 expanded.append(arg)
-            return _extract_groups_from_elts(expanded, parents, safe_loads)
+            return _extract_groups_from_elts(
+                expanded, parents, safe_loads, pytest_aliases
+            )
         if not call.args:
             return None
         a0 = call.args[0]
         elts = _flatten_seq_expr(a0, parents, safe_loads)
         if elts is None:
             if isinstance(a0, ast.Name) and isinstance(a0.ctx, ast.Load):
-                return _extract_groups_from_elts([a0], parents, safe_loads)
+                return _extract_groups_from_elts(
+                    [a0], parents, safe_loads, pytest_aliases
+                )
             return None
-        return _extract_groups_from_elts(elts, parents, safe_loads)
+        return _extract_groups_from_elts(elts, parents, safe_loads, pytest_aliases)
 
     groups: set[str] = set()
     verified_wrapper_names: set[str] = set()
@@ -2935,6 +3017,9 @@ def _verify_imported_wrapper_calls(
                 return None
             parent = parents.get(name_node)
             if not (isinstance(parent, ast.Attribute) and parent.value is name_node):
+                return None
+            if parent.attr.startswith("__"):
+                # Reject reflective/dunder access (e.g. b.__dict__["_run"]("vcf")).
                 return None
             if parent.attr not in wrapper_kinds:
                 continue
@@ -2995,21 +3080,20 @@ def registry_command_map(
     parents = {
         child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)
     }
-    for stmt in tree.body:
-        if stmt is cm_stmt or isinstance(
-            stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
-        ):
-            continue
-        if any(
-            isinstance(sub, ast.Name) and sub.id == "COMMAND_MODULES"
-            for sub in ast.walk(stmt)
-        ):
-            # Reject import-time top-level consumers of COMMAND_MODULES (e.g. `for m in COMMAND_MODULES: m.load()`).
-            return None
+    # Reject any import-time / definition-time consumer of COMMAND_MODULES
+    # (including ClassDef bodies, FunctionDef decorators/defaults/annotations —
+    # ONLY FunctionDef.body / AsyncFunctionDef.body statements are skipped).
+    def_body_nodes: set[ast.AST] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for bstmt in node.body:
+                def_body_nodes.update(ast.walk(bstmt))
     for node in ast.walk(tree):
         if isinstance(node, ast.Name) and node.id == "COMMAND_MODULES":
             if node is cm_target:
                 continue
+            if node not in def_body_nodes:
+                return None
             if isinstance(node.ctx, (ast.Store, ast.Del)):
                 return None
             p = parents.get(node)
@@ -3493,7 +3577,7 @@ class ImportGraph:
         table = self.lazy_exports.get(pkg)
         if not table:
             return set()
-        if fail_open_all or attr is None or attr == "*":
+        if fail_open_all or attr is None or attr in {"*", "__getattr__"}:
             targets: set[str] = set()
             for target_mod in table.values():
                 targets.update(self.module(target_mod))

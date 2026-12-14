@@ -2330,3 +2330,171 @@ def test_2606_r3_importing_dunder_getattr_from_pep562_module_fails_open(
     assert select_tests(["src/wgsextract_cli/blue.py"], repository=root) == [
         "tests/test_import_getattr.py"
     ]
+
+
+@pytest.mark.parametrize(
+    ("case_name", "source"),
+    [
+        (
+            "reassigned_import_module_binding",
+            "from importlib import import_module\n"
+            "from tests.cli_helpers import run_wgsextract\n"
+            "def test_r():\n"
+            '    run_wgsextract("reads")\n'
+            "    load = import_module\n"
+            '    load("tests.cli_helpers").run_wgsextract("vcf")\n',
+        ),
+        (
+            "non_pytest_param_factory",
+            "import pytest\n"
+            "from wgsextract_cli.main import main\n"
+            "class factory:\n"
+            '    @staticmethod\n    def param(_x): return ("vcf",)\n'
+            '@pytest.mark.parametrize("argv", [factory.param(("reads",))])\n'
+            "def test_fp(argv): main(argv)\n",
+        ),
+        (
+            "with_as_patched_sys_argv",
+            "import sys\n"
+            "from unittest.mock import patch\n"
+            "from wgsextract_cli.main import main\n"
+            "def _run(*argv):\n"
+            '    with patch.object(sys, "argv", ["wgsextract", *argv]) as patched:\n'
+            '        patched[1] = "vcf"\n'
+            "        main()\n"
+            'def test_p(): _run("reads")\n',
+        ),
+    ],
+)
+def test_2606_r4_fail_closed_counterexamples(
+    tmp_path: Path, case_name: str, source: str
+) -> None:
+    """R4 counterexamples #1, #3, #5 must all fail closed to all command groups."""
+    root, app = _lazy_cli_repo(
+        tmp_path,
+        {
+            f"tests/test_{case_name}.py": source,
+            "tests/test_only_ancestry.py": (
+                "from tests.cli_helpers import run_wgsextract\n"
+                'def test_a(): run_wgsextract("ancestry")\n'
+            ),
+        },
+    )
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
+        f"tests/test_{case_name}.py"
+    ]
+
+
+def test_2606_r4_dunder_dict_on_wrapper_module_alias_fails_closed(
+    tmp_path: Path,
+) -> None:
+    """R4 counterexample #2: reflective `b.__dict__['_run']('vcf')` on wrapper module alias fails closed."""
+    root, app = _lazy_cli_repo(
+        tmp_path,
+        {
+            "tests/test_owner.py": (
+                "from tests.cli_helpers import run_wgsextract\n"
+                "def _run(*argv): run_wgsextract(*argv)\n"
+                'def test_o(): _run("ancestry")\n'
+            ),
+            "tests/test_dunder_access.py": (
+                "import tests.test_owner as b\n"
+                "def test_d():\n"
+                '    b._run("reads")\n'
+                '    b.__dict__["_run"]("vcf")\n'
+            ),
+        },
+    )
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
+        "tests/test_dunder_access.py"
+    ]
+
+
+def test_2606_r4_main_ifexp_body_and_registry_classdef_preload_fail_closed(
+    tmp_path: Path,
+) -> None:
+    """R4 counterexample #6: `list(['vcf'] if argv is None else argv)` and ClassDef preload fail closed."""
+    root_main, app = _lazy_cli_repo(
+        tmp_path / "ifexp_main",
+        {
+            "src/wgsextract_cli/main.py": (
+                "import sys\n"
+                "from .cli.parser import build_parser, parse_args\n"
+                "def main(argv=None):\n"
+                "    parser, base = build_parser(lazy=True)\n"
+                '    parse_args(parser, base, list(["vcf"] if argv is None else argv))\n'
+            ),
+            "tests/test_only_ancestry.py": (
+                "from tests.cli_helpers import run_wgsextract\n"
+                'def test_a(): run_wgsextract("ancestry")\n'
+            ),
+        },
+    )
+    assert not import_graph(root_main).lazy_cli_verified
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root_main) == [
+        "tests/test_only_ancestry.py"
+    ]
+
+    root_reg, app2 = _lazy_cli_repo(
+        tmp_path / "classdef_reg",
+        {
+            "src/wgsextract_cli/commands/registry.py": (
+                "from importlib import import_module\n"
+                "class CommandRegistration:\n"
+                "    def __init__(self, module: str, name: str) -> None:\n"
+                "        self.module = module\n"
+                "        self.name = name\n"
+                "    def load(self):\n"
+                '        return import_module(f"wgsextract_cli.cli.registration.{self.module}")\n'
+                "COMMAND_MODULES = tuple(\n"
+                '    CommandRegistration(name, name) for name in ("ancestry", "vcf")\n'
+                ")\n"
+                "class Preload:\n"
+                "    loaded = [entry.load() for entry in COMMAND_MODULES]\n"
+            ),
+            "tests/test_only_ancestry.py": (
+                "from tests.cli_helpers import run_wgsextract\n"
+                'def test_a(): run_wgsextract("ancestry")\n'
+            ),
+        },
+    )
+    assert "wgsextract_cli.commands.registry" in import_graph(root_reg).unsafe
+    assert select_tests([f"{app2}/commands/vcf.py"], repository=root_reg) == "all"
+
+
+def test_2606_r4_dunder_getattr_key_in_lazy_exports_fails_open(
+    tmp_path: Path,
+) -> None:
+    """R4 counterexample #7: `__getattr__` as a `_LAZY_EXPORTS` key is rejected and fails open."""
+    root = repository(
+        tmp_path,
+        {
+            "src/wgsextract_cli/red.py": "VALUE = 1\n",
+            "src/wgsextract_cli/blue.py": "VALUE = 2\n",
+            "tests/helper_red.py": "from wgsextract_cli.red import VALUE\n",
+            "tests/helper_blue.py": "from wgsextract_cli.blue import VALUE\n",
+            "tests/helper_tricky.py": (
+                "from importlib import import_module\n"
+                "_LAZY_EXPORTS = {\n"
+                '    "__getattr__": ("tests.helper_red", "VALUE"),\n'
+                '    "blue": ("tests.helper_blue", "VALUE"),\n'
+                "}\n"
+                "def __getattr__(name):\n"
+                "    target = _LAZY_EXPORTS.get(name)\n"
+                "    if target is not None:\n"
+                "        mod_name, attr = target\n"
+                "        return getattr(import_module(mod_name, __package__), attr)\n"
+                "    raise AttributeError(name)\n"
+            ),
+            "tests/test_lookup.py": (
+                "from helper_tricky import __getattr__ as lookup\n"
+                'def test_l(): assert lookup("blue") == 2\n'
+            ),
+        },
+    )
+    graph = import_graph(root)
+    assert "tests.helper_tricky" not in graph.lazy_exports
+    assert "tests.helper_tricky" in graph.unsafe
+    assert select_tests(["src/wgsextract_cli/blue.py"], repository=root) == [
+        "tests/test_lookup.py"
+    ]
