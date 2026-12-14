@@ -46,9 +46,52 @@ function platformChoices(schema: InputSchema, op: string) {
   );
 }
 
-const compactGroups = new Set(["Quality", "Files", "Extract", "Lineage"]);
+const compactSlugs = new Set([
+  "ancestry-proportions",
+  "callability",
+  "chip-info",
+  "chromosome-set",
+  "compare-raw",
+  "consensus",
+  "contamination",
+  "convert-format",
+  "coverage",
+  "coverage-sample",
+  "dfasta-compare",
+  "dfasta-phase",
+  "diploid-consensus",
+  "file-info",
+  "gene",
+  "gvcf-to-vcf",
+  "liftover-raw",
+  "merge-fastq",
+  "merge-raw",
+  "merge-reads",
+  "merge-vcf",
+  "microarray",
+  "mt-haplogroup",
+  "mtdna",
+  "multiqc",
+  "read-quality",
+  "read-subset",
+  "reference-n-counts",
+  "region",
+  "relatedness",
+  "repair-ftdna",
+  "sample-facts",
+  "sign-verify",
+  "sort-index",
+  "split-fastq",
+  "unindex-vcf",
+  "unmapped",
+  "vcf-quality",
+  "y-chromosome",
+  "y-haplogroup",
+  "y-str",
+  "yfull",
+]);
 export const compactRecipes = new Set(
-  catalog.filter(({ group }) => compactGroups.has(group)).flatMap(({ ops }) => [...ops])
+  catalog.filter(({ slug }) => compactSlugs.has(slug)).flatMap(({ ops }) => [...ops])
 );
 
 export function recipeCompatibility(op: string, schema: InputSchema, roles: readonly string[] = []) {
