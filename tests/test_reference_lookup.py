@@ -157,7 +157,7 @@ def _samtools_fetches_http_references() -> bool:
 
 @needs_htslib
 def test_reference_server_records_htslib_lookups_but_not_host_probes_987(
-    orphan_cram: Path, reference_server: _ReferenceServer
+    request: pytest.FixtureRequest,
 ) -> None:
     """The server's path filter (#987) must keep htslib's lookups, or the
     "never asks a server" tests below would pass vacuously."""
@@ -166,6 +166,8 @@ def test_reference_server_records_htslib_lookups_but_not_host_probes_987(
 
     if not _samtools_fetches_http_references():
         pytest.skip("samtools here does not fetch http REF_PATH entries")
+    orphan_cram: Path = request.getfixturevalue("orphan_cram")
+    reference_server: _ReferenceServer = request.getfixturevalue("reference_server")
     port = reference_server.server_address[1]
     probe = urllib.request.Request(
         f"http://127.0.0.1:{port}/", headers={"Range": "bytes=0-16383"}
@@ -252,7 +254,7 @@ def test_1741_managed_samtools_remote_url_obeys_network_mode(
 @needs_htslib
 @pytest.mark.parametrize("launcher", ["SAMTOOLS-MIMALLOC.EXE", "PIXI.CMD", "Pixi.bat"])
 def test_1741_samtools_wrapper_blocks_implicit_but_allows_explicit_remote_reads(
-    tmp_path, orphan_cram, reference_server, monkeypatch, launcher
+    tmp_path, monkeypatch, launcher, request
 ):
     if not _samtools_fetches_http_references():
         pytest.skip("samtools here does not fetch http reference paths")
@@ -260,6 +262,8 @@ def test_1741_samtools_wrapper_blocks_implicit_but_allows_explicit_remote_reads(
     samtools = shutil.which("samtools")
     if not samtools:
         pytest.skip("requires a native samtools executable on PATH")
+    orphan_cram: Path = request.getfixturevalue("orphan_cram")
+    reference_server: _ReferenceServer = request.getfixturevalue("reference_server")
     if launcher.endswith(".EXE"):
         renamed = tmp_path / launcher
         renamed.symlink_to(Path(samtools).resolve())

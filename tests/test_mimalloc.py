@@ -1,6 +1,5 @@
 """#646: bcftools SNP and indel calling run bcftools with wgse-mimalloc on Apple Silicon."""
 
-import gzip
 import logging
 import os
 import platform
@@ -25,6 +24,7 @@ from wgsextract_cli.core import process_registry
 from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.mimalloc import LIBRARY
+from wgsextract_cli.core.utils import run_command
 
 _pysam: Any
 try:
@@ -229,9 +229,17 @@ def _call(
     )  # fmt: skip
     result = api.call.small(params)
     vcf = outdir / f"{Path(bam).stem}_{kind}.vcf.gz"
-    with gzip.open(vcf, "rt", encoding="utf-8") as stream:
-        body = "".join(line for line in stream if not line.startswith("#"))
-    return body, result.metrics
+    if _pysam is not None:
+        with _SAMTOOLS_LOCK:
+            prev = _pysam.set_verbosity(0)
+            try:
+                with _pysam.VariantFile(str(vcf)) as vf:
+                    body = "".join(str(record) for record in vf)
+            finally:
+                _pysam.set_verbosity(prev)
+        return body, result.metrics
+    body_result = run_command(["bcftools", "view", "-H", str(vcf)], capture_output=True)
+    return body_result.stdout, result.metrics
 
 
 def _apple_silicon(monkeypatch: pytest.MonkeyPatch) -> None:

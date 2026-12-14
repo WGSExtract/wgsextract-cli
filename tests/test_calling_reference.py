@@ -45,14 +45,7 @@ pytestmark = [
 _THIS_FILE = Path(__file__).resolve()
 _SAMTOOLS_LOCK = threading.Lock()
 _SnpSampleTemplate = tuple[Path, tuple[tuple[str, str, str, str, str], ...]]
-_SNP_SAMPLE_FILES = (
-    "ref.fa",
-    "ref.fa.fai",
-    "s.bam",
-    "s.bam.bai",
-    "s.cram",
-    "s.cram.crai",
-)
+_SNP_SAMPLE_FILES = ("ref.fa", "ref.fa.fai", "s.bam", "s.bam.bai")
 
 
 def _resolve_cacheable(tool_name: str) -> Path | None:
@@ -242,6 +235,8 @@ def _snp_sample_template(
 
     def _build(staging: Path) -> None:
         built = snp_sample(staging)
+        for stale in (staging / "s.cram", staging / "s.cram.crai"):
+            stale.unlink(missing_ok=True)
         (staging / "calls.tsv").write_text(
             "\n".join("\t".join(row) for row in built.calls) + "\n",
             encoding="utf-8",
@@ -249,7 +244,7 @@ def _snp_sample_template(
 
     root = atomic_fixture_cache(
         shared_basetemp_cache(tmp_path_factory, "calling-reference-snp-sample"),
-        b"default-snp-sample-v1",
+        b"default-snp-sample-v2",
         source_files=(_THIS_FILE,),
         tools=(samtools,),
         names=(*_SNP_SAMPLE_FILES, "calls.tsv"),
@@ -263,15 +258,29 @@ def _snp_sample_template(
     return (root, calls)
 
 
-def _materialize_snp_sample(template: _SnpSampleTemplate, work: Path) -> Namespace:
+def _materialize_snp_sample(
+    template: _SnpSampleTemplate, work: Path, *, with_cram: bool = False
+) -> Namespace:
     root, calls = template
     work.mkdir(parents=True, exist_ok=True)
     for name in _SNP_SAMPLE_FILES:
         shutil.copy2(root / name, work / name)
+    ref = work / "ref.fa"
+    bam = work / "s.bam"
+    cram: str | None = None
+    if with_cram:
+        cram_path = work / "s.cram"
+        samtools = get_tool_path("samtools")
+        assert samtools is not None
+        run_command(
+            [samtools, "view", "-C", "-T", str(ref), "-o", str(cram_path), str(bam)]
+        )
+        run_command([samtools, "index", str(cram_path)])
+        cram = str(cram_path)
     return Namespace(
-        ref=str(work / "ref.fa"),
-        bam=str(work / "s.bam"),
-        cram=str(work / "s.cram"),
+        ref=str(ref),
+        bam=str(bam),
+        cram=cram,
         calls=list(calls),
     )
 
@@ -281,7 +290,9 @@ def _materialize_snp_sample(template: _SnpSampleTemplate, work: Path) -> Namespa
 def test_wrong_reference_851_fails_before_calling(
     tmp_path, _snp_sample_template, kind, sequences
 ):
-    sample = _materialize_snp_sample(_snp_sample_template, tmp_path)
+    sample = _materialize_snp_sample(
+        _snp_sample_template, tmp_path, with_cram=(kind == "cram")
+    )
     wrong = write_fasta(tmp_path / "wrong.fa", sequences)
     output = tmp_path / "calls"
     result = api.call.small(
@@ -309,7 +320,7 @@ def test_wrong_reference_851_accepts_alignment_subset(tmp_path):
 def test_wrong_reference_851_rejects_same_length_md5_when_available(
     tmp_path, _snp_sample_template
 ):
-    sample = _materialize_snp_sample(_snp_sample_template, tmp_path)
+    sample = _materialize_snp_sample(_snp_sample_template, tmp_path, with_cram=True)
     wrong = write_fasta(tmp_path / "wrong.fa", {"chr1": "A" * 3000})
     run_command(["samtools", "dict", "-o", str(tmp_path / "wrong.dict"), str(wrong)])
     with pytest.raises(WGSExtractError, match="sequence MD5 differs"):
@@ -329,7 +340,7 @@ def test_wrong_reference_851_accepts_matching_ordinary_gzip(
 def test_wrong_reference_851_gzip_md5_is_checked_without_dictionary_file(
     tmp_path, _snp_sample_template
 ):
-    sample = _materialize_snp_sample(_snp_sample_template, tmp_path)
+    sample = _materialize_snp_sample(_snp_sample_template, tmp_path, with_cram=True)
     wrong = tmp_path / "ordinary.fa.gz"
     wrong.write_bytes(gzip.compress(b">chr1\n" + b"A" * 3000 + b"\n"))
     with pytest.raises(WGSExtractError, match="sequence MD5 differs"):
