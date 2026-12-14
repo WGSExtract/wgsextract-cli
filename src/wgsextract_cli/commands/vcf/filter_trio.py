@@ -24,6 +24,7 @@ from wgsextract_cli.core.utils import (
     WGSExtractError,
     popen,
     run_command,
+    run_pipeline,
 )
 from wgsextract_cli.core.variant_files import (
     calculate_bam_md5,
@@ -31,7 +32,12 @@ from wgsextract_cli.core.variant_files import (
     verify_paths_exist,
 )
 from wgsextract_cli.core.vcf_headers import vcf_header_ids
-from wgsextract_cli.core.vcf_input import has_spanning_symbolic_variant, is_gvcf
+from wgsextract_cli.core.vcf_input import (
+    _read_header,
+    has_spanning_symbolic_variant,
+    is_gvcf,
+)
+from wgsextract_cli.core.vcf_output import bcftools_write_index_tbi_args, uppercase_vcf
 
 from .._extract_helpers import cleanup_files
 from .basic import record_variants, require_vcf_input, vcf_input_handler
@@ -238,14 +244,17 @@ def _vcf_trio_expressions(
     return f"({pattern}) && {confident}", f"({possible}) && {uncertain}"
 
 
-def _summarize_trio_output(mode: str, out_vcf: str) -> None:
+def _summarize_trio_output(
+    mode: str, out_vcf: str, *, has_csq: bool | None = None
+) -> int | None:
     """Log the mode's variant (and HIGH impact) counts and record its output."""
     metrics: dict[str, int | None] = {"variants": None}
     try:
         metrics["variants"] = vcf_record_count(out_vcf)
         summary = f"{mode.upper()} results: {metrics['variants']} total variants"
-        header = run_command(["bcftools", "view", "-h", out_vcf], capture_output=True)
-        if "ID=CSQ," in header.stdout:
+        if has_csq is None:
+            has_csq = "ID=CSQ," in _read_header(out_vcf)
+        if has_csq:
             command = ["bcftools", "query", "-i", 'CSQ~"HIGH"', "-f", "%POS\n", out_vcf]
             with tempfile.TemporaryFile(dir=Path(out_vcf).parent) as err:
                 with popen(
@@ -261,6 +270,7 @@ def _summarize_trio_output(mode: str, out_vcf: str) -> None:
         logging.debug("Could not summarize trio filter output %s: %s", out_vcf, e)
     current_result().add_output(out_vcf, f"trio_{mode}", metrics=metrics)
     current_result().add_metrics(**{f"{mode}_variants": metrics["variants"]})
+    return metrics["variants"]
 
 
 def _gvcf_reference(
@@ -340,7 +350,7 @@ def run_trio(params: VcfTrioParams) -> None:
     with tempfile.TemporaryDirectory(
         dir=scratch_parent(outdir), prefix=".wgse_trio_"
     ) as work:
-        merged_vcf = str(Path(work, "merged_trio.vcf.gz"))
+        merged_vcf = str(Path(work, "merged_split.vcf.gz"))
         try:
             normalized = [
                 inputs[role].select(work, role, region, mappings[role])
@@ -354,25 +364,29 @@ def run_trio(params: VcfTrioParams) -> None:
                     "variants: bcftools would discard their INFO/END. Remove those "
                     "variants for the gVCF trio and analyze them separately."
                 )
-            run_command(
-                ["bcftools", "merge", "--force-samples", *gvcf_args, "-Oz", "-o"]
-                + [merged_vcf]
-                + region_args
-                + normalized,
-                capture_output=True,
-            )
-            ensure_vcf_indexed(merged_vcf)
             # One record per ALT: merging a child's A>T with a mother's A>G
             # makes ALT T,G, where "het" can't tell the mother's G from the T.
-            merged_vcf = split_multiallelic(
-                merged_vcf, str(Path(work, "merged_split.vcf.gz"))
+            run_pipeline(
+                [
+                    [
+                        "bcftools",
+                        "merge",
+                        "--force-samples",
+                        *gvcf_args,
+                        "-Ou",
+                        *region_args,
+                        *normalized,
+                    ],
+                    *uppercase_vcf(["bcftools", "norm", "-m", "-any"], merged_vcf),
+                ],
+                description="Merging and normalizing trio VCFs",
             )
         except (OSError, subprocess.SubprocessError) as e:
             raise WGSExtractError(f"VCF trio merge failed: {e}") from e
 
-        merged_header = run_command(
-            ["bcftools", "view", "-h", merged_vcf], capture_output=True
-        ).stdout
+        merged_header = _read_header(merged_vcf)
+        has_csq = "ID=CSQ," in merged_header
+        index_args = bcftools_write_index_tbi_args()
         for mode in modes:
             out_vcf = str(Path(outdir, f"trio_{mode}.vcf.gz"))
             logging.info(
@@ -384,8 +398,8 @@ def run_trio(params: VcfTrioParams) -> None:
             try:
                 remove_index(out_vcf)
                 run_command(
-                    ["bcftools", "view", "-i", filter_expr, "-Oz", "-o", out_vcf]
-                    + [merged_vcf],
+                    ["bcftools", "view", "-i", filter_expr, *index_args, "-Oz", "-o"]
+                    + [out_vcf, merged_vcf],
                     capture_output=True,
                 )
                 ensure_vcf_indexed(out_vcf)
@@ -394,18 +408,19 @@ def run_trio(params: VcfTrioParams) -> None:
                     f"VCF trio filtering failed for {mode}: {e}"
                 ) from e
             logging.info(LOG_MESSAGES["vcf_trio_complete"].format(output=out_vcf))
-            _summarize_trio_output(mode, out_vcf)
+            _summarize_trio_output(mode, out_vcf, has_csq=has_csq)
             if inconclusive_expr:
                 inconclusive = str(Path(outdir, f"trio_{mode}_inconclusive.vcf.gz"))
                 remove_index(inconclusive)
                 run_command(
-                    ["bcftools", "view", "-i", inconclusive_expr, "-Oz", "-o",
+                    ["bcftools", "view", "-i", inconclusive_expr, *index_args, "-Oz", "-o",
                      inconclusive, merged_vcf],
                     capture_output=True,
                 )  # fmt: skip
                 ensure_vcf_indexed(inconclusive)
-                _summarize_trio_output(f"{mode}_inconclusive", inconclusive)
-                count = vcf_record_count(inconclusive)
+                count = _summarize_trio_output(
+                    f"{mode}_inconclusive", inconclusive, has_csq=has_csq
+                )
                 if count:
                     warn(
                         "inconclusive_parent_genotypes",

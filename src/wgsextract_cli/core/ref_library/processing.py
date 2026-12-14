@@ -789,7 +789,23 @@ def install_ploidy_files(reflib_dir: str) -> bool:
     return ok
 
 
+_PLOIDY_CONTENT_CACHE: dict[tuple[str, tuple[int, ...], str], str] = {}
+
+
 def _ploidy_content(alias: str) -> str:
+    from wgsextract_cli.core.dependencies import get_tool_path
+    from wgsextract_cli.core.pixi_lock import file_stamp
+
+    bcftools = get_tool_path("bcftools")
+    cache_key: tuple[str, tuple[int, ...], str] | None = None
+    if bcftools:
+        resolved = shutil.which(bcftools) or bcftools
+        path = Path(resolved)
+        stamp = file_stamp(path) if path.is_file() else None
+        if stamp is not None:
+            cache_key = (str(path.resolve()), stamp, alias)
+            if (cached := _PLOIDY_CONTENT_CACHE.get(cache_key)) is not None:
+                return cached
     try:
         result = run_command(
             ["bcftools", "call", "--ploidy", f"{alias}?"],
@@ -800,6 +816,8 @@ def _ploidy_content(alias: str) -> str:
         # bcftools prints the definition on stderr (and exits 255).
         text = f"{getattr(result, 'stdout', '') or ''}{getattr(result, 'stderr', '') or ''}"
         if "chrX" in text and "*" in text:
+            if cache_key is not None:
+                _PLOIDY_CONTENT_CACHE[cache_key] = text
             return text
     except (OSError, subprocess.SubprocessError):
         logging.debug("Could not query bcftools built-in ploidy for %s.", alias)

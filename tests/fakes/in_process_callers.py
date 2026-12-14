@@ -253,6 +253,128 @@ def _read_fasta_sequences(ref: str) -> dict[str, str]:
     return {k: "".join(v) for k, v in sequences.items()}
 
 
+_WHOLE_BAM_SLICE_MAX_BYTES = 512 * 1024
+_WHOLE_BAM_PARSED_CACHE: dict[
+    tuple[bytes, bytes, str], tuple[str, list[tuple[str, int, str]], bool]
+] = {}
+
+
+def _parse_region_intervals(
+    region_args: list[str], ref: str
+) -> dict[str, list[tuple[int, int]]] | None:
+    """Parse ``-r`` / ``-R`` region args into 1-based inclusive spans per contig."""
+    if len(region_args) != 2 or region_args[0] not in ("-r", "-R"):
+        return None
+    fai = Path(f"{ref}.fai")
+    if not fai.is_file():
+        return None
+    lengths: dict[str, int] = {}
+    for line in fai.read_text(encoding="utf-8").splitlines():
+        parts = line.split("\t")
+        if len(parts) >= 2:
+            lengths[parts[0]] = int(parts[1])
+    spans: dict[str, list[tuple[int, int]]] = {}
+    if region_args[0] == "-R":
+        bed_path = Path(region_args[1])
+        if not bed_path.is_file():
+            return None
+        for raw in bed_path.read_text(encoding="utf-8").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            fields = line.split("\t")
+            if len(fields) < 3:
+                return None
+            chrom = fields[0]
+            if chrom not in lengths:
+                return None
+            start = int(fields[1]) + 1
+            end = int(fields[2])
+            if start < 1 or end < start or end > lengths[chrom]:
+                return None
+            spans.setdefault(chrom, []).append((start, end))
+    else:
+        for item in region_args[1].split(","):
+            if not item:
+                continue
+            chrom, sep, coord = item.rpartition(":") if ":" in item else (item, "", "")
+            if chrom not in lengths:
+                return None
+            if not sep:
+                start, end = 1, lengths[chrom]
+            else:
+                lo_s, dash, hi_s = coord.partition("-")
+                if not lo_s.isdigit():
+                    return None
+                start = int(lo_s)
+                end = int(hi_s) if hi_s else (lengths[chrom] if dash else start)
+            if start < 1 or end < start or end > lengths[chrom]:
+                return None
+            spans.setdefault(chrom, []).append((start, end))
+    return spans
+
+
+def _parse_whole_bam_vcf(
+    vcf_bytes: bytes,
+) -> tuple[str, list[tuple[str, int, str]], bool]:
+    """Parse a BGZF VCF into (header, records, slice_safe).
+
+    ``slice_safe`` is True only when every record is a pure SNP with DP < 200,
+    where ``bcftools mpileup`` is strictly column-independent (no indels
+    spanning boundaries and no >255x subsampling PRNG coupling).
+    """
+    header_lines: list[str] = []
+    records: list[tuple[str, int, str]] = []
+    slice_safe = True
+    text = gzip.decompress(vcf_bytes).decode("utf-8", errors="replace")
+    for line in text.splitlines(keepends=True):
+        if line.startswith("#"):
+            header_lines.append(line)
+            continue
+        fields = line.split("\t", 8)
+        if len(fields) < 8:
+            slice_safe = False
+            break
+        chrom, pos_s, ref_a, alt_a, info = (
+            fields[0],
+            fields[1],
+            fields[3],
+            fields[4],
+            fields[7],
+        )
+        if len(ref_a) != 1 or any(len(a) != 1 for a in alt_a.split(",")):
+            slice_safe = False
+        for tag in info.split(";"):
+            if tag.startswith("DP="):
+                try:
+                    if int(tag[3:]) >= 200:
+                        slice_safe = False
+                except ValueError:
+                    slice_safe = False
+        records.append((chrom, int(pos_s), line))
+    return "".join(header_lines), records, slice_safe
+
+
+def _bgzf_bytes(text: str) -> bytes:
+    raw = text.encode("utf-8")
+    out = bytearray()
+    for offset in range(0, len(raw), _BGZF_MAX_BLOCK):
+        chunk = raw[offset : offset + _BGZF_MAX_BLOCK]
+        comp = zlib.compressobj(
+            zlib.Z_DEFAULT_COMPRESSION, zlib.DEFLATED, -zlib.MAX_WBITS
+        )
+        deflated = comp.compress(chunk) + comp.flush()
+        bsize = 18 + len(deflated) + 8 - 1
+        out += (
+            b"\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00BC\x02\x00"
+            + struct.pack("<H", bsize)
+            + deflated
+            + struct.pack("<II", zlib.crc32(chunk) & 0xFFFFFFFF, len(chunk))
+        )
+    out += _BGZF_EOF
+    return bytes(out)
+
+
 def _cached_mpileup_call(
     bcftools: str,
     alignment: str,
@@ -261,10 +383,37 @@ def _cached_mpileup_call(
     regions_key: str,
     ploidy: str,
 ) -> bytes:
-    key = (_file_sha256(alignment), _file_sha256(ref), regions_key, ploidy)
+    align_sha = _file_sha256(alignment)
+    ref_sha = _file_sha256(ref)
+    key = (align_sha, ref_sha, regions_key, ploidy)
     cached = _MPILEUP_CALL_CACHE.get(key)
     if cached is not None:
         return cached
+    if (
+        region_args
+        and alignment.lower().endswith(".bam")
+        and os.path.getsize(alignment) <= _WHOLE_BAM_SLICE_MAX_BYTES
+    ):
+        spans = _parse_region_intervals(region_args, ref)
+        if spans is not None:
+            whole_key = (align_sha, ref_sha, ploidy)
+            parsed = _WHOLE_BAM_PARSED_CACHE.get(whole_key)
+            if parsed is None:
+                whole_bytes = _cached_mpileup_call(
+                    bcftools, alignment, ref, [], "", ploidy
+                )
+                parsed = _parse_whole_bam_vcf(whole_bytes)
+                _WHOLE_BAM_PARSED_CACHE[whole_key] = parsed
+            header, records, slice_safe = parsed
+            if slice_safe:
+                kept = [
+                    line
+                    for chrom, pos, line in records
+                    if any(start <= pos <= end for start, end in spans.get(chrom, ()))
+                ]
+                sliced = _bgzf_bytes(header + "".join(kept))
+                _MPILEUP_CALL_CACHE[key] = sliced
+                return sliced
     mpileup = _REAL_POPEN(
         [bcftools, "mpileup", "-f", ref, *region_args, "-Ou", alignment],
         stdout=subprocess.PIPE,

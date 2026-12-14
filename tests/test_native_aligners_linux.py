@@ -1,13 +1,32 @@
 """Focused native aligners linux regressions."""
 
+import ast
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import threading
 from argparse import Namespace
+from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from pathlib import Path
+from typing import Any, cast
 
 import psutil
 import pytest
 
+from tests import test_native_aligners as _native_aligners_mod
 from tests.fakes.fast_collate import install_fast_samtools_collate
+from tests.fakes.in_process_callers import (
+    _build_process,
+    _file_sha256,
+    _try_cached_samtools_header,
+)
 from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
+from tests.prepared_data import copy_prepared
 from tests.test_alignment_commands import _samtools
 from tests.test_native_aligners import (
     _CRASHING_BWA_MEM3,
@@ -48,40 +67,605 @@ from tests.test_native_aligners import (
     mem3_bin as mem3_bin,
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from wgsextract_cli.core import native_aligners
+from tests.vcf_pipeline_helpers import fast_run_wgsextract
+from wgsextract_cli.core import bwa_mem2, native_aligners, process_registry
+from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.utils import WGSExtractError
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
+_REAL_BWA_MEM2 = (
+    Path(p).resolve() if (p := shutil.which("bwa-mem2")) is not None else None
+)
+_REAL_SUBPROCESS_RUN = subprocess.run
+_REAL_SUBPROCESS_POPEN = subprocess.Popen
+_BWA_MEM2_MAX_INDEX_BYTES = 10 * 1024 * 1024
+_BWA_MEM2_MEM_CACHE: dict[tuple[Any, ...], tuple[bytes, bytes]] = {}
+_BWA_MEM2_SHARED_DIR: Path | None = None
+_PIXI_STATE_RE = re.compile(r"^sys\.argv\.insert\(1,\s*(.+)\)$", re.MULTILINE)
+_CAPS_RE = re.compile(r"sys\.stdout\.write\((.+)\)")
+_STATUS_RE = re.compile(r"sys\.exit\((\d+)\)")
+_EXECV_RE = re.compile(r'os\.execv\((.+),\s*\[" "\.join\(\[(.+),\s*\*backend\]\)')
+_MEM3_REAL_RE = re.compile(r"^real = (.+)\[\"bwa-mem2\"", re.MULTILINE)
+_MEM3_NAME_RE = re.compile(
+    r'^command_line = " "\.join\(\[(.+), \*backend, mem, mode\]\)', re.MULTILINE
+)
+
+
+class _BytesStreamProcess:
+    """Popen-compatible process that streams raw SAM bytes to a pipe/fd."""
+
+    def __init__(self, args: list[str], payload: bytes, stdout_target: Any) -> None:
+        self.args = args
+        self.pid = 0
+        self.returncode: int | None = None
+        self.stdin: Any = None
+        self.stdout: Any = None
+        self.stderr: Any = None
+        self._thread: threading.Thread | None = None
+        write_fd: int | None = None
+        if stdout_target == subprocess.PIPE:
+            read_fd, write_fd = os.pipe()
+            self.stdout = os.fdopen(read_fd, "rb")
+        elif isinstance(stdout_target, int) and stdout_target >= 0:
+            write_fd = os.dup(stdout_target)
+        if write_fd is not None:
+            fd = write_fd
+
+            def _pump() -> None:
+                try:
+                    view = memoryview(payload)
+                    offset = 0
+                    while offset < len(view):
+                        offset += os.write(fd, view[offset:])
+                except OSError:
+                    pass
+                finally:
+                    with suppress(OSError):
+                        os.close(fd)
+                    self.returncode = 0
+
+            self._thread = threading.Thread(target=_pump, daemon=True)
+            self._thread.start()
+        else:
+            if hasattr(stdout_target, "write"):
+                with suppress(OSError):
+                    stdout_target.write(payload)
+                    if hasattr(stdout_target, "flush"):
+                        stdout_target.flush()
+            self.returncode = 0
+
+    def poll(self) -> int | None:
+        return self.returncode
+
+    def _internal_poll(self, *_args: Any, **_kwargs: Any) -> int | None:
+        return self.returncode
+
+    def wait(self, timeout: float | None = None) -> int:
+        if self._thread is not None:
+            self._thread.join(timeout=timeout)
+        self.returncode = 0
+        return 0
+
+    def communicate(
+        self, input: Any = None, timeout: float | None = None
+    ) -> tuple[Any, Any]:
+        del input
+        self.wait(timeout=timeout)
+        return None, None
+
+    def terminate(self) -> None:
+        pass
+
+    def kill(self) -> None:
+        pass
+
+
+class _RewritePgProcess:
+    """Run real ``bwa`` and rewrite its ``@PG CL:`` line in a thread."""
+
+    def __init__(
+        self,
+        args: list[str],
+        real_cmd: list[str],
+        old_cl: bytes,
+        new_cl: bytes,
+        stdout_target: Any,
+        stderr_target: Any,
+    ) -> None:
+        self.args = args
+        self.stdin: Any = None
+        self.stdout: Any = None
+        self.stderr: Any = None
+        self.returncode: int | None = None
+        self._proc = _REAL_SUBPROCESS_POPEN(
+            real_cmd, stdout=subprocess.PIPE, stderr=stderr_target
+        )
+        self.pid = self._proc.pid
+        write_fd: int | None = None
+        if stdout_target == subprocess.PIPE:
+            read_fd, write_fd = os.pipe()
+            self.stdout = os.fdopen(read_fd, "rb")
+        elif isinstance(stdout_target, int) and stdout_target >= 0:
+            write_fd = os.dup(stdout_target)
+
+        def _pump() -> None:
+            assert self._proc.stdout is not None
+            try:
+                for line in self._proc.stdout:
+                    if line.startswith(b"@PG"):
+                        line = line.replace(old_cl, new_cl, 1)
+                    if write_fd is not None:
+                        view = memoryview(line)
+                        offset = 0
+                        while offset < len(view):
+                            offset += os.write(write_fd, view[offset:])
+                    elif hasattr(stdout_target, "write"):
+                        stdout_target.write(line)
+            except OSError:
+                pass
+            finally:
+                with suppress(OSError):
+                    self._proc.stdout.close()
+                if write_fd is not None:
+                    with suppress(OSError):
+                        os.close(write_fd)
+                self.returncode = self._proc.wait()
+
+        self._thread = threading.Thread(target=_pump, daemon=True)
+        self._thread.start()
+
+    def poll(self) -> int | None:
+        return self.returncode
+
+    def _internal_poll(self, *_args: Any, **_kwargs: Any) -> int | None:
+        return self.returncode
+
+    def wait(self, timeout: float | None = None) -> int:
+        self._thread.join(timeout=timeout)
+        if self.returncode is None:
+            self.returncode = self._proc.wait(timeout=timeout)
+        return self.returncode
+
+    def communicate(
+        self, input: Any = None, timeout: float | None = None
+    ) -> tuple[Any, Any]:
+        del input
+        self.wait(timeout=timeout)
+        return None, None
+
+    def terminate(self) -> None:
+        self._proc.terminate()
+
+    def kill(self) -> None:
+        self._proc.kill()
+
+
+def _resolve_cmd_path(exe: str, env: Mapping[str, str] | None) -> Path | None:
+    path_env = env.get("PATH") if env is not None else None
+    found = shutil.which(exe, path=path_env) if Path(exe).name == exe else exe
+    if not found:
+        return None
+    p = Path(found)
+    return p if p.is_file() else None
+
+
+def _read_small_python_script(path: Path) -> str | None:
+    try:
+        if path.stat().st_size > 16_384:
+            return None
+        raw = path.read_bytes()
+    except OSError:
+        return None
+    if not raw.startswith(b"#!"):
+        return None
+    first_line = raw.splitlines()[0]
+    if b"python" not in first_line.lower():
+        return None
+    return raw.decode("utf-8", errors="replace")
+
+
+def _unwrap_fake_pixi_run(script: str, args: list[str], cwd: Path) -> list[str] | None:
+    if len(args) < 2 or args[0] != "run":
+        return None
+    match = _PIXI_STATE_RE.search(script)
+    if not match:
+        return None
+    state_path = Path(ast.literal_eval(match.group(1)))
+    if not state_path.is_file():
+        return None
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    rest = args[1:]
+    manifest: str | Path | None = None
+    env_name = "default"
+    argv: list[str] = []
+    i = 0
+    while i < len(rest):
+        arg = rest[i]
+        if arg == "--manifest-path":
+            manifest, i = rest[i + 1], i + 2
+        elif arg.startswith("--manifest-path="):
+            manifest, i = arg.split("=", 1)[1], i + 1
+        elif arg in ("-e", "--environment"):
+            env_name, i = rest[i + 1], i + 2
+        elif arg.startswith("--"):
+            i += 1
+        else:
+            argv = rest[i:]
+            break
+    if not argv or env_name not in state["envs"]:
+        return None
+    if state.get("run_stdout") is not None:
+        return None
+    if state["manifest"] is not None:
+        resolved_manifest = manifest or next(
+            (
+                p / "pixi.toml"
+                for p in (cwd, *cwd.parents)
+                if (p / "pixi.toml").is_file()
+            ),
+            None,
+        )
+        if resolved_manifest is None or os.path.normcase(
+            os.path.abspath(cwd / resolved_manifest)
+        ) != os.path.normcase(os.path.abspath(cwd / state["manifest"])):
+            return None
+    prefix = Path(state["envs"][env_name]["prefix"])
+    if not (prefix / "conda-meta" / "pixi").is_file():
+        return None
+    tool = prefix / "bin" / argv[0]
+    if not tool.is_file():
+        return None
+    return [str(tool), *argv[1:]]
+
+
+def _bwa_mem2_cache_key(exe: str, args: list[str]) -> tuple[Any, ...] | None:
+    if len(args) < 4 or args[0] != "mem":
+        return None
+    ref, r1, r2 = Path(args[-3]), Path(args[-2]), Path(args[-1])
+    if not (ref.is_file() and r1.is_file() and r2.is_file()):
+        return None
+    index_sizes: list[int] = []
+    for suffix in bwa_mem2.INDEX_SUFFIXES:
+        idx = Path(f"{ref}{suffix}")
+        try:
+            size = idx.stat().st_size
+        except OSError:
+            return None
+        if size > _BWA_MEM2_MAX_INDEX_BYTES:
+            return None
+        index_sizes.append(size)
+    return (
+        str(Path(exe).resolve()),
+        tuple(args[:-3]),
+        _file_sha256(ref),
+        tuple(index_sizes),
+        _file_sha256(r1),
+        _file_sha256(r2),
+    )
+
+
+def _cached_bwa_mem2_mem(exe: str, args: list[str]) -> tuple[bytes, bytes] | None:
+    """Run real ``bwa-mem2 mem`` once per exact input/index/args and cache its SAM."""
+    key = _bwa_mem2_cache_key(exe, args)
+    if key is None:
+        return None
+    cached = _BWA_MEM2_MEM_CACHE.get(key)
+    if cached is not None:
+        return cached
+    shared_dir = _BWA_MEM2_SHARED_DIR
+    if shared_dir is not None:
+        digest = hashlib.sha256(repr(key).encode("utf-8")).hexdigest()
+        slot = shared_dir / digest
+        meta_path = slot / "meta.json"
+        sam_path = slot / "out.sam"
+        if meta_path.is_file() and sam_path.is_file():
+            exe_b = json.loads(meta_path.read_text(encoding="utf-8"))["exe"].encode()
+            value = (exe_b, sam_path.read_bytes())
+            _BWA_MEM2_MEM_CACHE[key] = value
+            return value
+        shared_dir.mkdir(parents=True, exist_ok=True)
+        with exclusive_lock(shared_dir / f".{digest}.lock", timeout=180):
+            if meta_path.is_file() and sam_path.is_file():
+                exe_b = json.loads(meta_path.read_text(encoding="utf-8"))[
+                    "exe"
+                ].encode()
+                value = (exe_b, sam_path.read_bytes())
+                _BWA_MEM2_MEM_CACHE[key] = value
+                return value
+            completed = _REAL_SUBPROCESS_RUN(
+                [exe, *args],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+            if completed.returncode != 0:
+                return None
+            slot.mkdir(parents=True, exist_ok=True)
+            sam_path.write_bytes(completed.stdout)
+            meta_path.write_text(json.dumps({"exe": exe}), encoding="utf-8")
+            value = (exe.encode(), completed.stdout)
+            _BWA_MEM2_MEM_CACHE[key] = value
+            return value
+    completed = _REAL_SUBPROCESS_RUN(
+        [exe, *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False
+    )
+    if completed.returncode != 0:
+        return None
+    value = (exe.encode(), completed.stdout)
+    _BWA_MEM2_MEM_CACHE[key] = value
+    return value
+
+
+def _rewrite_sam_pg_cl(sam: bytes, old_exe: bytes, new_cl: bytes) -> bytes:
+    if old_exe == new_cl:
+        return sam
+    old_token = b"CL:" + old_exe
+    new_token = b"CL:" + new_cl
+    out: list[bytes] = []
+    consumed = 0
+    for line in sam.splitlines(keepends=True):
+        consumed += len(line)
+        if line.startswith(b"@PG"):
+            out.append(line.replace(old_token, new_token, 1))
+        elif line.startswith(b"@"):
+            out.append(line)
+        else:
+            out.append(line)
+            out.append(sam[consumed:])
+            break
+    return b"".join(out)
+
+
+def _install_fast_native_aligner_fakes(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_native_aligners_mod, "run_wgsextract", fast_run_wgsextract)
+    current_spawn = process_registry.ProcessRegistry.spawn
+
+    def spawn(
+        self: process_registry.ProcessRegistry,
+        key: str,
+        command: Sequence[str],
+        **kwargs: Any,
+    ) -> subprocess.Popen[Any]:
+        cmd = [str(part) for part in command]
+        if not cmd:
+            return current_spawn(self, key, command, **kwargs)
+        cached_header = _try_cached_samtools_header(cmd, kwargs)
+        if cached_header is not None:
+            return cast(subprocess.Popen[Any], cached_header)
+        env = cast(Mapping[str, str] | None, kwargs.get("env"))
+        cwd = Path(kwargs["cwd"]) if kwargs.get("cwd") else Path.cwd()
+        resolved = _resolve_cmd_path(cmd[0], env)
+        if resolved is not None:
+            script = _read_small_python_script(resolved)
+            if script is not None and "pixi-state.json" in script:
+                unwrapped = _unwrap_fake_pixi_run(script, cmd[1:], cwd)
+                if unwrapped is not None:
+                    cmd = unwrapped
+                    resolved = Path(cmd[0])
+                    script = _read_small_python_script(resolved)
+            if script is not None:
+                if "signal.SIGSEGV" in script and "os.kill(os.getpid()" in script:
+                    return cast(
+                        subprocess.Popen[Any],
+                        _build_process(cmd, -signal.SIGSEGV, "", "", kwargs),
+                    )
+                if script.strip().endswith("print('0.15.0')"):
+                    return cast(
+                        subprocess.Popen[Any],
+                        _build_process(cmd, 0, "0.15.0\n", "", kwargs),
+                    )
+                if (
+                    'if args[:1] == ["capabilities"]:' in script
+                    and "os.execv(" in script
+                ):
+                    caps_m = _CAPS_RE.search(script)
+                    status_m = _STATUS_RE.search(script)
+                    execv_m = _EXECV_RE.search(script)
+                    if caps_m and status_m and execv_m:
+                        args = cmd[1:]
+                        if args[:1] == ["capabilities"]:
+                            return cast(
+                                subprocess.Popen[Any],
+                                _build_process(
+                                    cmd,
+                                    int(status_m.group(1)),
+                                    ast.literal_eval(caps_m.group(1)),
+                                    "",
+                                    kwargs,
+                                ),
+                            )
+                        real_exe = ast.literal_eval(execv_m.group(1))
+                        name = ast.literal_eval(execv_m.group(2))
+                        backend = args[:2] if args[:1] == ["--backend"] else []
+                        rest = args[len(backend) :]
+                        argv0 = " ".join([name, *backend])
+                        return current_spawn(
+                            self,
+                            key,
+                            [argv0, *rest],
+                            **{**kwargs, "executable": real_exe},
+                        )
+                if (
+                    'if args[:1] == ["version"]:' in script
+                    and "--compat=bwa-mem2" in script
+                ):
+                    caps_m = _CAPS_RE.search(script)
+                    real_m = _MEM3_REAL_RE.search(script)
+                    name_m = _MEM3_NAME_RE.search(script)
+                    if caps_m and real_m and name_m:
+                        args = cmd[1:]
+                        if args[:1] == ["capabilities"]:
+                            return cast(
+                                subprocess.Popen[Any],
+                                _build_process(
+                                    cmd,
+                                    0,
+                                    ast.literal_eval(caps_m.group(1)),
+                                    "",
+                                    kwargs,
+                                ),
+                            )
+                        if args[:1] == ["version"]:
+                            return cast(
+                                subprocess.Popen[Any],
+                                _build_process(cmd, 0, "0.16.0\n", "", kwargs),
+                            )
+                        real_map = ast.literal_eval(real_m.group(1))
+                        name = ast.literal_eval(name_m.group(1))
+                        backend = args[:2] if args[:1] == ["--backend"] else []
+                        mem, mode, *rest = args[len(backend) :]
+                        real_exe = real_map[
+                            "bwa-mem2" if mode == "--compat=bwa-mem2" else "bwa"
+                        ]
+                        command_line = " ".join([name, *backend, mem, mode])
+                        if (
+                            _REAL_BWA_MEM2 is not None
+                            and Path(real_exe).resolve() == _REAL_BWA_MEM2
+                            and kwargs.get("stdout") not in (None, subprocess.DEVNULL)
+                        ):
+                            cached = _cached_bwa_mem2_mem(real_exe, [mem, *rest])
+                            if cached is not None:
+                                cached_exe, sam = cached
+                                payload = _rewrite_sam_pg_cl(
+                                    sam,
+                                    cached_exe,
+                                    command_line.encode(),
+                                )
+                                return cast(
+                                    subprocess.Popen[Any],
+                                    _BytesStreamProcess(cmd, payload, kwargs["stdout"]),
+                                )
+                        if kwargs.get("stdout") not in (None, subprocess.DEVNULL):
+                            return cast(
+                                subprocess.Popen[Any],
+                                _RewritePgProcess(
+                                    cmd,
+                                    [real_exe, mem, *rest],
+                                    b"CL:" + real_exe.encode(),
+                                    b"CL:" + command_line.encode(),
+                                    kwargs["stdout"],
+                                    kwargs.get("stderr"),
+                                ),
+                            )
+            elif (
+                _REAL_BWA_MEM2 is not None
+                and resolved.resolve() == _REAL_BWA_MEM2
+                and cmd[1:2] == ["mem"]
+                and kwargs.get("stdout") not in (None, subprocess.DEVNULL)
+            ):
+                cached = _cached_bwa_mem2_mem(str(resolved.resolve()), cmd[1:])
+                if cached is not None:
+                    cached_exe, sam = cached
+                    payload = _rewrite_sam_pg_cl(sam, cached_exe, cmd[0].encode())
+                    return cast(
+                        subprocess.Popen[Any],
+                        _BytesStreamProcess(cmd, payload, kwargs["stdout"]),
+                    )
+        return current_spawn(self, key, cmd, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", spawn)
+
 
 @pytest.fixture(autouse=True)
-def _fast_collate(monkeypatch: pytest.MonkeyPatch) -> None:
+def _fast_collate(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    global _BWA_MEM2_SHARED_DIR
+    base = tmp_path_factory.getbasetemp()
+    shared = base.parent if os.environ.get("PYTEST_XDIST_WORKER") else base
+    _BWA_MEM2_SHARED_DIR = shared / "_native_aligners_linux_shared" / "bwa-mem2-mem"
     install_fast_samtools_collate(monkeypatch)
+    _install_fast_native_aligner_fakes(monkeypatch)
+
+
+@pytest.fixture(scope="module")
+def _realign_source_template(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[Path, Path]:
+    base = tmp_path_factory.getbasetemp()
+    shared = base.parent if os.environ.get("PYTEST_XDIST_WORKER") else base
+    root = shared / "_native_aligners_linux_shared" / "realign-source"
+    meta = root / "paths.json"
+    if not meta.is_file():
+        root.parent.mkdir(parents=True, exist_ok=True)
+        with exclusive_lock(root.parent / ".realign-source.lock", timeout=180):
+            if not meta.is_file():
+                root.mkdir(parents=True, exist_ok=True)
+                source, ref = _mem3_realign_source(root)
+                meta.write_text(
+                    json.dumps({"source": source, "ref": ref}), encoding="utf-8"
+                )
+    data = json.loads(meta.read_text(encoding="utf-8"))
+    return Path(data["source"]), Path(data["ref"])
+
+
+def _copy_realign_source(
+    template: tuple[Path, Path], tmp_path: Path
+) -> tuple[str, str]:
+    src_bam, src_ref = template
+    dst_ref = tmp_path / src_ref.name
+    for p in src_ref.parent.iterdir():
+        if p.name.startswith(src_ref.name):
+            copy_prepared(p, tmp_path / p.name)
+    dst_bam = tmp_path / src_bam.name
+    copy_prepared(src_bam, dst_bam)
+    bai = Path(f"{src_bam}.bai")
+    if bai.is_file():
+        copy_prepared(bai, Path(f"{dst_bam}.bai"))
+    return str(dst_bam), str(dst_ref)
 
 
 @pytest.fixture(scope="module")
 def _upstream_baselines(tmp_path_factory):
-    """Build each upstream ``--native-aligners off`` baseline once per module."""
-    root = tmp_path_factory.mktemp("linux-aligner-baselines")
+    """Build each upstream ``--native-aligners off`` baseline once per session."""
+    base = tmp_path_factory.getbasetemp()
+    shared = base.parent if os.environ.get("PYTEST_XDIST_WORKER") else base
+    root = shared / "_native_aligners_linux_shared" / "baselines"
     cache: dict[tuple[str, int], Namespace] = {}
 
     def get(aligner: str, comment: int = 0) -> Namespace:
         key = (aligner, comment)
         if key in cache:
             return cache[key]
-        slot = root / f"{aligner}-c{comment}"
-        reads = _mem3_reads(slot, comment=comment)
-        memory = psutil.virtual_memory()._replace(total=64 * GIB, available=64 * GIB)
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(psutil, "virtual_memory", lambda: memory)
-            bam, result = _align(
-                reads, slot / "off", "--aligner", aligner, "--native-aligners", "off"
-            )
+        slug = f"{aligner}-c{comment}"
+        slot = root / slug
+        meta = slot / "baseline.json"
+        if not meta.is_file():
+            root.mkdir(parents=True, exist_ok=True)
+            with exclusive_lock(root / f".{slug}.lock", timeout=180):
+                if not meta.is_file():
+                    reads = _mem3_reads(slot, comment=comment)
+                    memory = psutil.virtual_memory()._replace(
+                        total=64 * GIB, available=64 * GIB
+                    )
+                    with pytest.MonkeyPatch.context() as mp:
+                        mp.setattr(psutil, "virtual_memory", lambda: memory)
+                        bam, result = _align(
+                            reads,
+                            slot / "off",
+                            "--aligner",
+                            aligner,
+                            "--native-aligners",
+                            "off",
+                        )
+                    meta.write_text(
+                        json.dumps(
+                            {
+                                "bam": bam,
+                                "metrics": result.metrics,
+                                "records": _samtools("view", bam),
+                                "mapper": _mapper(bam, aligner),
+                            }
+                        ),
+                        encoding="utf-8",
+                    )
+        data = json.loads(meta.read_text(encoding="utf-8"))
         entry = Namespace(
-            bam=bam,
-            result=result,
-            records=_samtools("view", bam),
-            mapper=_mapper(bam, aligner),
+            bam=data["bam"],
+            result=Namespace(metrics=data["metrics"]),
+            records=data["records"],
+            mapper=data["mapper"],
         )
         cache[key] = entry
         return entry
@@ -334,7 +918,7 @@ def test_727_crashing_bwa_mem3_stand_in_falls_back_and_names_the_cause(
     ],
 )
 def test_727_explicit_bwa_mem3_that_crashes_stops_with_the_cause(
-    tmp_path, mem3_bin, fake_pixi, command, options
+    tmp_path, mem3_bin, fake_pixi, _realign_source_template, command, options
 ):
     # #727: --aligner bwa-mem3 ran the crashing build and failed with a bare
     # "exit -11" and errors from samblaster and samtools sort downstream.
@@ -344,7 +928,7 @@ def test_727_explicit_bwa_mem3_that_crashes_stops_with_the_cause(
         reads = _mem3_reads(tmp_path)
         run = lambda: _align(reads, out, *options)  # noqa: E731
     else:
-        source, ref = _mem3_realign_source(tmp_path)
+        source, ref = _copy_realign_source(_realign_source_template, tmp_path)
         run = lambda: _run_realign(source, ref, out, aligner="bwa-mem3")  # noqa: E731
 
     with pytest.raises(WGSExtractError) as raised:
@@ -359,7 +943,7 @@ def test_727_explicit_bwa_mem3_that_crashes_stops_with_the_cause(
 @pytest.mark.usefixtures("apple_silicon")
 @pytest.mark.parametrize("command", ["align", "realign"])
 def test_auto_aligns_with_wgse_bwa_mem2_0_5_0_without_upstream_or_0123(
-    tmp_path, mem3_bin, caplog, command
+    tmp_path, mem3_bin, _realign_source_template, caplog, command
 ):
     # #660: auto took bwa-mem2 only with upstream bwa-mem2 on PATH and the
     # .0123 file, neither of which wgse-bwa-mem2 0.5.0 needs. #664 review:
@@ -368,7 +952,7 @@ def test_auto_aligns_with_wgse_bwa_mem2_0_5_0_without_upstream_or_0123(
         reads = _mem3_reads(tmp_path)
         ref = reads.ref
     else:
-        source, ref = _mem3_realign_source(tmp_path)
+        source, ref = _copy_realign_source(_realign_source_template, tmp_path)
     Path(ref + ".0123").unlink()
     (mem3_bin / "bwa-mem2").unlink()
     _install_wgse_bwa_mem2(mem3_bin, "0.5.0")

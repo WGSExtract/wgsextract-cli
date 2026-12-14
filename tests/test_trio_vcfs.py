@@ -157,19 +157,28 @@ def test_trio_defaults_to_denovo_in_wgse_beside_the_proband_input(
     assert not (tmp_path / "WGSEv6" / "trio_recessive.vcf.gz").exists()
 
 
-@pytest.mark.parametrize(
-    "selected", ["input", "vcf-input", "vcf-input-default", "proband"]
-)
-def test_trio_proband_precedence_includes_explicit_input_and_configured_default(
-    tmp_path, monkeypatch, selected
-):
+@pytest.fixture(scope="module")
+def _precedence_inputs(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[str, str, str, str]:
+    root = tmp_path_factory.mktemp("trio-precedence")
     child, mother, father = _trio(
-        tmp_path,
+        root,
         child=["100 chosen A G 0/1:99"],
         mother=["100 . A . 0/0:99"],
         father=["100 . A . 0/0:99"],
     )
-    default = _vcf(tmp_path / "default.vcf.gz", ["100 wrong A G 0/1:99"])
+    default = _vcf(root / "default.vcf.gz", ["100 wrong A G 0/1:99"])
+    return child, mother, father, default
+
+
+@pytest.mark.parametrize(
+    "selected", ["input", "vcf-input", "vcf-input-default", "proband"]
+)
+def test_trio_proband_precedence_includes_explicit_input_and_configured_default(
+    tmp_path, monkeypatch, _precedence_inputs, selected
+):
+    child, mother, father, default = _precedence_inputs
     monkeypatch.setitem(
         settings,
         "default_input_vcf",
@@ -356,20 +365,27 @@ def test_838_sparse_parent_vcf_is_inconclusive_in_denovo_and_comphet(tmp_path):
     ]
 
 
+@pytest.fixture(scope="module")
+def _missing_parent_fixed(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[str, str]:
+    root = tmp_path_factory.mktemp("trio-missing-parent")
+    return (
+        _vcf(root / "child.vcf.gz", ["100 candidate A G 0/1:99"]),
+        _vcf(root / "father.vcf.gz", ["100 . A . 0/0:99"]),
+    )
+
+
 @pytest.mark.parametrize("gt", ["./.", "0/.", "./1", "0/0"])
 @pytest.mark.parametrize("gq", [".", "5", "99"])
 def test_838_missing_partial_or_unassessed_parent_is_reported_inconclusive(
-    tmp_path, gt, gq
+    tmp_path, _missing_parent_fixed, gt, gq
 ):
     from wgsextract_cli import api
     from wgsextract_cli.core import personal_report
 
-    child, mother, father = _trio(
-        tmp_path,
-        child=["100 candidate A G 0/1:99"],
-        mother=[f"100 . A G {gt}:{gq}"],
-        father=["100 . A . 0/0:99"],
-    )
+    child, father = _missing_parent_fixed
+    mother = _vcf(tmp_path / "mother.vcf.gz", [f"100 . A G {gt}:{gq}"])
     out = tmp_path / "out"
     result = api.vcf.trio(
         api.VcfTrioParams(
@@ -406,20 +422,24 @@ def test_a_parents_other_allele_does_not_hide_a_denovo(tmp_path):
     assert _ids(tmp_path / "out" / "trio_denovo.vcf.gz") == ["denovo"]
 
 
-@pytest.mark.parametrize("selection", ["correct", "implicit", "absent", "duplicate"])
-def test_1897_joint_vcf_roles_follow_selected_sample_names(
-    tmp_path: Path, selection: str
-) -> None:
-    from wgsextract_cli.main import main
-
-    plain = tmp_path / "family.vcf"
-    plain.write_text(
+@pytest.fixture(scope="module")
+def _joint_family_vcf(tmp_path_factory: pytest.TempPathFactory) -> str:
+    root = tmp_path_factory.mktemp("trio-joint-family")
+    return fast_bgzip_index_text(
+        root / "family.vcf.gz",
         HEADER
         + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tDAD\tKID\tMOM\n"
         + "chr1\t100\tcandidate\tA\tG\t50\tPASS\t.\tGT:GQ\t0/0:99\t0/1:99\t0/0:99\n",
-        encoding="utf-8",
     )
-    family = bgzip_index(plain)
+
+
+@pytest.mark.parametrize("selection", ["correct", "implicit", "absent", "duplicate"])
+def test_1897_joint_vcf_roles_follow_selected_sample_names(
+    tmp_path: Path, _joint_family_vcf: str, selection: str
+) -> None:
+    from wgsextract_cli.main import main
+
+    family = _joint_family_vcf
     files = (family, family, family)
     out = tmp_path / "out"
     args = [
@@ -560,26 +580,39 @@ def test_rerunning_filter_replaces_the_index(tmp_path):
     assert _ids(out / "filtered.vcf.gz", "chr1:89000-91000") == ["right"]
 
 
-@pytest.mark.parametrize("genotype", ["./.:99", "0/.:99", "0/0:5", "0/0:."])
-def test_838_covering_gvcf_parent_block_preserves_inconclusive_state(
-    tmp_path, genotype
-):
+@pytest.fixture(scope="module")
+def _covering_gvcf_fixed(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[Path, str, str]:
     from tests.htslib_helpers import write_fasta
 
-    ref = write_fasta(tmp_path / "ref.fa", {"chr1": "T" * 1200})
+    root = tmp_path_factory.mktemp("trio-covering-gvcf")
+    ref = write_fasta(root / "ref.fa", {"chr1": "T" * 1200})
     block = '##ALT=<ID=NON_REF,Description="Any other allele">\n'
-    child = _vcf(tmp_path / "child.vcf.gz", ["500 candidate T A 0/1:50"], length=1200)
-    parents = [
-        _vcf(
-            tmp_path / f"{role}.vcf.gz",
-            [f"100 . T <NON_REF> {gt}|END=1000"],
-            header=block,
-            length=1200,
-        )
-        for role, gt in (("mother", genotype), ("father", "0/0:99"))
-    ]
+    child = _vcf(root / "child.vcf.gz", ["500 candidate T A 0/1:50"], length=1200)
+    father = _vcf(
+        root / "father.vcf.gz",
+        ["100 . T <NON_REF> 0/0:99|END=1000"],
+        header=block,
+        length=1200,
+    )
+    return ref, child, father
+
+
+@pytest.mark.parametrize("genotype", ["./.:99", "0/.:99", "0/0:5", "0/0:."])
+def test_838_covering_gvcf_parent_block_preserves_inconclusive_state(
+    tmp_path, _covering_gvcf_fixed, genotype
+):
+    ref, child, father = _covering_gvcf_fixed
+    block = '##ALT=<ID=NON_REF,Description="Any other allele">\n'
+    mother = _vcf(
+        tmp_path / "mother.vcf.gz",
+        [f"100 . T <NON_REF> {genotype}|END=1000"],
+        header=block,
+        length=1200,
+    )
     out = tmp_path / "out"
-    _run_trio((child, *parents), out, "--ref", str(ref))
+    _run_trio((child, mother, father), out, "--ref", str(ref))
     assert _ids(out / "trio_denovo.vcf.gz") == []
     assert _ids(out / "trio_denovo_inconclusive.vcf.gz") == ["candidate"]
 
@@ -602,28 +635,41 @@ def test_838_parent_without_gq_field_is_unassessed(tmp_path):
     assert _ids(out / "trio_denovo_inconclusive.vcf.gz") == ["candidate"]
 
 
+def _ft_vcf(path: Path, role: str, genotypes: tuple[str, str], ft: str) -> str:
+    return fast_bgzip_index_text(
+        path,
+        HEADER
+        + '##FORMAT=<ID=FT,Number=1,Type=String,Description="Genotype filter">\n'
+        + f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{role}\n"
+        + "".join(
+            f"chr1\t{pos}\t{vid}\tA\tG\t50\tPASS\t.\tGT:GQ:FT\t{gt}:99:{ft}\n"
+            for pos, vid, gt in zip(
+                (100, 200), ("denovo", "comphet"), genotypes, strict=True
+            )
+        ),
+    )
+
+
+@pytest.fixture(scope="module")
+def _filtered_parent_fixed(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[str, str]:
+    root = tmp_path_factory.mktemp("trio-filtered-parent")
+    return (
+        _ft_vcf(root / "child.vcf.gz", "child", ("0/1", "0/1"), "PASS"),
+        _ft_vcf(root / "father.vcf.gz", "father", ("0/0", "0/0"), "PASS"),
+    )
+
+
 @pytest.mark.parametrize("parent_filter", ["PASS", ".", "LowDP", "LowDP;LowGQ"])
-def test_838_filtered_parent_is_inconclusive_despite_high_gq(tmp_path, parent_filter):
-    files = []
-    for role, genotypes, ft in (
-        ("child", ("0/1", "0/1"), "PASS"),
-        ("mother", ("0/0", "0/1"), parent_filter),
-        ("father", ("0/0", "0/0"), "PASS"),
-    ):
-        plain = tmp_path / f"{role}.vcf"
-        plain.write_text(
-            HEADER
-            + '##FORMAT=<ID=FT,Number=1,Type=String,Description="Genotype filter">\n'
-            + f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{role}\n"
-            + "".join(
-                f"chr1\t{pos}\t{vid}\tA\tG\t50\tPASS\t.\tGT:GQ:FT\t{gt}:99:{ft}\n"
-                for pos, vid, gt in zip(
-                    (100, 200), ("denovo", "comphet"), genotypes, strict=True
-                )
-            ),
-            encoding="utf-8",
-        )
-        files.append(bgzip_index(plain))
+def test_838_filtered_parent_is_inconclusive_despite_high_gq(
+    tmp_path, _filtered_parent_fixed, parent_filter
+):
+    child, father = _filtered_parent_fixed
+    mother = _ft_vcf(
+        tmp_path / "mother.vcf.gz", "mother", ("0/0", "0/1"), parent_filter
+    )
+    files = [child, mother, father]
     out = tmp_path / "out"
     _run_trio(files, out, "--mode", "all")
     passed = parent_filter in ("PASS", ".")
@@ -678,6 +724,25 @@ def test_838_inconclusive_output_cannot_overwrite_a_trio_input(tmp_path, alias):
     assert not (tmp_path / "trio_denovo.vcf.gz").exists()
 
 
+@pytest.fixture(scope="module")
+def _normalize_contig_refs(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> dict[str, Path]:
+    from tests.htslib_helpers import write_fasta
+
+    root = tmp_path_factory.mktemp("trio-norm-refs")
+    refs: dict[str, Path] = {}
+    for idx, contig in enumerate(
+        ("11_KI270721v1_random", "Un_KI270302v1", "6_GL000250v2_alt")
+    ):
+        slot = root / f"r{idx}"
+        slot.mkdir()
+        refs[contig] = write_fasta(
+            slot / "ref.fa", {"chr1": "T" * 1200, f"chr{contig}": "T" * 1200}
+        )
+    return refs
+
+
 @pytest.mark.parametrize(
     ("contig", "proband_prefix", "gvcf"),
     [
@@ -688,13 +753,9 @@ def test_838_inconclusive_output_cannot_overwrite_a_trio_input(tmp_path, alias):
     ],
 )
 def test_trio_normalizes_parent_contigs_without_proband_records(
-    tmp_path, contig, proband_prefix, gvcf
+    tmp_path, _normalize_contig_refs, contig, proband_prefix, gvcf
 ):
-    from tests.htslib_helpers import write_fasta
-
-    ref = write_fasta(
-        tmp_path / "ref.fa", {"chr1": "T" * 1200, f"chr{contig}": "T" * 1200}
-    )
+    ref = _normalize_contig_refs[contig]
     child = _vcf(
         tmp_path / "child.vcf.gz",
         ["500 dn T A 0/1:50"],
@@ -704,18 +765,18 @@ def test_trio_normalizes_parent_contigs_without_proband_records(
     )
     parents = []
     for role in ("mother", "father"):
-        plain = tmp_path / f"{role}.vcf"
         alt, info = ("<*>", "END=1000") if gvcf else (".", ".")
-        plain.write_text(
-            HEADER.replace("ID=chr1,length=100000", "ID=1,length=1200")
-            + f"##contig=<ID={contig},length=1200>\n"
-            + ('##ALT=<ID=*,Description="Any other allele">\n' if gvcf else "")
-            + f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{role}\n"
-            + f"1\t500\t.\tT\t{alt}\t50\tPASS\t{info}\tGT:GQ\t0/0:40\n"
-            + f"{contig}\t100\t.\tT\t{alt}\t50\tPASS\t{info}\tGT:GQ\t0/0:40\n",
-            encoding="utf-8",
+        parents.append(
+            fast_bgzip_index_text(
+                tmp_path / f"{role}.vcf.gz",
+                HEADER.replace("ID=chr1,length=100000", "ID=1,length=1200")
+                + f"##contig=<ID={contig},length=1200>\n"
+                + ('##ALT=<ID=*,Description="Any other allele">\n' if gvcf else "")
+                + f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{role}\n"
+                + f"1\t500\t.\tT\t{alt}\t50\tPASS\t{info}\tGT:GQ\t0/0:40\n"
+                + f"{contig}\t100\t.\tT\t{alt}\t50\tPASS\t{info}\tGT:GQ\t0/0:40\n",
+            )
         )
-        parents.append(bgzip_index(plain, Path(str(plain) + ".gz")))
     out = tmp_path / "out"
     # #1895: a bare proband contig is renamed before the gVCF merge.
     region = ["--region", "chr1:500"] if not proband_prefix and gvcf else []

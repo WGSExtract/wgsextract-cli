@@ -518,15 +518,18 @@ class _ContigCaller:
         if len(drawing) < 2:
             return parts
         contigs = {name: length for batch in batches for name, length in batch.items()}
-        parts = _split_batches(batches, parts, Path(work, "split"))
-        spliced = self._replay(list(contigs), parts, stretches, Path(work, "windows"))
+        drawing_set = set(drawing)
+        names, parts = _split_drawing_batches(
+            batches, parts, Path(work, "split"), drawing_set
+        )
+        spliced = self._replay(names, parts, stretches, Path(work, "windows"))
         if spliced is None:
             logging.warning(
                 "Deep-site replay windows disagreed with the per-contig calls; "
                 f"replaying the {len(drawing)} contigs with deep sites whole."
             )
             spliced = self._replay(
-                list(contigs), parts, stretches, Path(work, "contigs"),
+                names, parts, stretches, Path(work, "contigs"),
                 whole={name: contigs[name] for name in drawing},
             )  # fmt: skip
         assert spliced is not None
@@ -599,6 +602,47 @@ class _ContigCaller:
         if not all(item.agrees for item in splices.values()):
             return None
         return spliced
+
+
+def _split_drawing_batches(
+    batches: list[dict[str, int]],
+    parts: list[str],
+    work: Path,
+    drawing: set[str],
+) -> tuple[list[str], list[str]]:
+    """Split only batches containing at least one drawing contig so untouched
+    multi-contig batches stay combined for ``bcftools concat``."""
+    names: list[str] = []
+    out_parts: list[str] = []
+    to_split_batches: list[dict[str, int]] = []
+    to_split_parts: list[str] = []
+    slots: list[tuple[bool, int]] = []
+    for batch, part in zip(batches, parts, strict=True):
+        if len(batch) > 1 and any(name in drawing for name in batch):
+            slots.append((True, len(to_split_batches)))
+            to_split_batches.append(batch)
+            to_split_parts.append(part)
+        else:
+            slots.append((False, len(out_parts)))
+            names.append(next(iter(batch)) if len(batch) == 1 else "")
+            out_parts.append(part)
+    if not to_split_batches:
+        return names, out_parts
+    split_parts = _split_batches(to_split_batches, to_split_parts, work)
+    final_names: list[str] = []
+    final_parts: list[str] = []
+    split_cursor = 0
+    for is_split, idx in slots:
+        if is_split:
+            batch = to_split_batches[idx]
+            for contig_name in batch:
+                final_names.append(contig_name)
+                final_parts.append(split_parts[split_cursor])
+                split_cursor += 1
+        else:
+            final_names.append(names[idx])
+            final_parts.append(out_parts[idx])
+    return final_names, final_parts
 
 
 def _split_batches(
@@ -793,7 +837,7 @@ def call_small_variants(
             # mpileup -g adds these definitions, but call -v keeps no blocks.
             run_pipeline(
                 [
-                    [*concat, "-Ov"],
+                    [*concat, "-Ou"],
                     [
                         "bcftools",
                         "annotate",

@@ -1,6 +1,7 @@
 """Sex-PAR regression: real fixture alignments, only expensive callers faked."""
 
 import gzip
+import os
 import platform
 import random
 import sys
@@ -9,30 +10,78 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.cli_helpers import run_wgsextract
 from tests.fake_tool_launchers import require_bare_name_fakes
+from tests.fakes.deepvariant import FakeDeepVariant
+from tests.fakes.docker import FakeDocker
 from tests.fakes.in_process_callers import install_in_process_caller_fakes
+from tests.fakes.in_process_dv import enable_in_process_dv, uses_in_process_dv
 from tests.htslib_helpers import (
     needs_htslib,
     sam_to_bam,
     t2t_stand_in,
-    vcf_calls,
     write_fasta,
 )
 from tests.test_clair3 import fake_clair3 as fake_clair3
 from tests.test_clair3 import make_model
+from tests.test_deepvariant import (
+    CORE_TOOLS,
+    GIB,
+    _require_core_tools,
+)
 from tests.test_deepvariant import apple as apple
-from tests.test_deepvariant import dv as dv
 from tests.test_deepvariant import linux_x86 as linux_x86
 from tests.test_deepvariant import mac_native as mac_native
 from tests.test_gatk_scatter import gatk as gatk
 from tests.tool_version_cache import install_tool_version_cache
+from tests.vcf_pipeline_helpers import (
+    fast_run_wgsextract as run_wgsextract,
+)
+from tests.vcf_pipeline_helpers import read_vcf_gt, read_vcf_rows
 from wgsextract_cli import api
+from wgsextract_cli.commands.vcf import deepvariant
+from wgsextract_cli.core import containers
+from wgsextract_cli.core.alignment import memory as alignment_memory
 from wgsextract_cli.core.constants import REFERENCE_MODELS
+from wgsextract_cli.core.dependencies import clear_tool_caches
+from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.ref_library.assets import sequence_signature
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
 
 pytestmark = needs_htslib
+
+
+def vcf_calls(vcf: str | Path, region: str | None = None) -> list[tuple[str, ...]]:
+    return [
+        (row[0], row[1], row[3], row[4], read_vcf_gt(row, 0))
+        for row in read_vcf_rows(vcf, region=region)
+    ]
+
+
+@pytest.fixture
+def dv(request, tmp_path, monkeypatch, linux_x86, ram):
+    """Lightweight FakeDocker + FakeDeepVariant without building unused snp_sample."""
+    ram(64 * GIB)
+    require_bare_name_fakes()
+    _require_core_tools()
+    fake = FakeDeepVariant(
+        tmp_path / "deepvariant", CORE_TOOLS["samtools"], CORE_TOOLS["bcftools"]
+    )
+    docker = FakeDocker(tmp_path / "docker" / "bin", fake.bin)
+    docker.add_image(deepvariant.DEFAULT_IMAGE)
+    monkeypatch.setenv(
+        "PATH", f"{docker.root.parent / 'bin'}{os.pathsep}{os.environ['PATH']}"
+    )
+    monkeypatch.setattr(alignment_memory, "available_memory", lambda: 64 * GIB)
+    monkeypatch.setattr(containers, "OOM_EVENT_GRACE", 0)
+    if uses_in_process_dv(request.node):
+        enable_in_process_dv(monkeypatch, docker, fake)
+    clear_tool_caches()
+    return SimpleNamespace(
+        deepvariant=fake,
+        docker=docker,
+        out=tmp_path / "out",
+        tmp=tmp_path,
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -209,32 +258,60 @@ def test_sex_par_850_caller_genotypes_preserve_par_and_autosomes(
     assert all(".ploidy_" not in str(output.path) for output in result.outputs)
 
 
+@pytest.fixture(scope="module")
+def _unknown_sex_sample(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[Path, Path]:
+    base = tmp_path_factory.getbasetemp()
+    shared = base.parent if os.environ.get("PYTEST_XDIST_WORKER") else base
+    root = shared / "_caller_ploidy_shared" / "unknown-sex-2634"
+    ready = root / ".ready"
+    if not ready.is_file():
+        root.parent.mkdir(parents=True, exist_ok=True)
+        with exclusive_lock(root.parent / ".unknown-sex-2634.lock", timeout=180):
+            if not ready.is_file():
+                root.mkdir(parents=True, exist_ok=True)
+                rng = random.Random(2634)
+                sequences = {
+                    chrom: "".join(rng.choice("ACGT") for _ in range(12000))
+                    for chrom in ("chr20", "chrX", "chrY")
+                }
+                write_fasta(root / "hg38.fa", sequences, assembly="hg38")
+                rows = [
+                    "@HD\tVN:1.6\tSO:coordinate",
+                    "@RG\tID:r\tSM:sample\tPL:ONT",
+                ]
+                rows += [
+                    f"@SQ\tSN:{chrom}\tLN:{len(seq)}"
+                    for chrom, seq in sequences.items()
+                ]
+                for chrom, pos in (("chr20", 1000), ("chrX", 9999), ("chrY", 1000)):
+                    seq = sequences[chrom]
+                    mutated = (
+                        seq[: pos - 1]
+                        + ("A" if seq[pos - 1] != "A" else "C")
+                        + seq[pos:]
+                    )
+                    for i in range(30):
+                        start = pos - 70 + i
+                        rows.append(
+                            f"{chrom}_{pos}_{i}\t0\t{chrom}\t{start}\t60\t150M\t*\t0\t0"
+                            f"\t{mutated[start - 1 : start + 149]}\t{'I' * 150}\tRG:Z:r"
+                        )
+                sam_to_bam(rows, root / "sample.bam")
+                ready.write_text("ok\n", encoding="utf-8")
+    return root / "sample.bam", root / "hg38.fa"
+
+
 @pytest.mark.parametrize("scope", ["whole-genome", "chrX", "chrY"])
 @pytest.mark.parametrize("caller", ["gatk", "clair3", "deepvariant"])
 def test_2634_unknown_sex_refuses_sex_dependent_calling(
-    tmp_path, caller, scope, request
+    tmp_path, _unknown_sex_sample, caller, scope, request
 ):
     """#2634: DeepVariant, Clair3, and GATK refuse sex-dependent ploidy when
     sample sex is Unknown rather than silently applying female ploidy."""
     require_bare_name_fakes()
-    rng = random.Random(2634)
-    sequences = {
-        chrom: "".join(rng.choice("ACGT") for _ in range(12000))
-        for chrom in ("chr20", "chrX", "chrY")
-    }
-    ref = write_fasta(tmp_path / "hg38.fa", sequences, assembly="hg38")
-    rows = ["@HD\tVN:1.6\tSO:coordinate", "@RG\tID:r\tSM:sample\tPL:ONT"]
-    rows += [f"@SQ\tSN:{chrom}\tLN:{len(seq)}" for chrom, seq in sequences.items()]
-    for chrom, pos in (("chr20", 1000), ("chrX", 9999), ("chrY", 1000)):
-        seq = sequences[chrom]
-        mutated = seq[: pos - 1] + ("A" if seq[pos - 1] != "A" else "C") + seq[pos:]
-        for i in range(30):
-            start = pos - 70 + i
-            rows.append(
-                f"{chrom}_{pos}_{i}\t0\t{chrom}\t{start}\t60\t150M\t*\t0\t0"
-                f"\t{mutated[start - 1 : start + 149]}\t{'I' * 150}\tRG:Z:r"
-            )
-    bam = Path(sam_to_bam(rows, tmp_path / "sample.bam"))
+    bam, ref = _unknown_sex_sample
     region = None if scope == "whole-genome" else scope
     outdir = tmp_path / "refused"
     common = {
@@ -326,10 +403,12 @@ def test_2634_unknown_sex_allows_sex_independent_regions(
 
 @pytest.mark.parametrize("architecture", ["x86_64", "aarch64"])
 def test_sex_par_850_gpu_gatk_refuses_unsupported_haploid_policy(
-    sex_par, architecture, monkeypatch
+    sex_par, architecture, request, monkeypatch
 ):
     from wgsextract_cli.api import _platform_support
 
+    if architecture == "x86_64":
+        request.getfixturevalue("gatk")
     monkeypatch.setattr(_platform_support, "sys", SimpleNamespace(platform="linux"))
     if architecture == "aarch64":
         monkeypatch.setattr(sys, "platform", "linux")
@@ -436,6 +515,8 @@ def test_sex_par_850_single_sex_custom_table_is_not_silently_diploid(
         "threads": 1,
     }
     if caller == "gatk":
+        if architecture == "x86_64":
+            request.getfixturevalue("gatk")
         if architecture == "aarch64":
             monkeypatch.setattr(sys, "platform", "linux")
         monkeypatch.setattr(platform, "machine", lambda: architecture)
@@ -496,17 +577,34 @@ def test_sex_par_850_dry_run_cannot_rewrite_an_interrupted_runs_policy(
     assert original.read_text(encoding="utf-8") == content
 
 
+@pytest.fixture(scope="module")
+def _t2t_sample(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
+    base = tmp_path_factory.getbasetemp()
+    shared = base.parent if os.environ.get("PYTEST_XDIST_WORKER") else base
+    root = shared / "_caller_ploidy_shared" / "t2t-1334"
+    ready = root / ".ready"
+    if not ready.is_file():
+        root.parent.mkdir(parents=True, exist_ok=True)
+        with exclusive_lock(root.parent / ".t2t-1334.lock", timeout=180):
+            if not ready.is_file():
+                root.mkdir(parents=True, exist_ok=True)
+                ref, [bam] = t2t_stand_in(root, "sample")
+                ready.write_text(f"{ref}\n{bam}\n", encoding="utf-8")
+    ref_s, bam_s = ready.read_text(encoding="utf-8").splitlines()[:2]
+    return Path(ref_s), Path(bam_s)
+
+
 @pytest.mark.parametrize("caller", ["gatk", "clair3", "deepvariant"])
 def test_1334_t2t_chrx_is_refused_rather_than_given_grch38_pars(
-    tmp_path, caller, request
+    tmp_path, _t2t_sample, caller, request
 ):
     """#1334: T2T's PARs aren't GRCh38's, so sex-aware calling of its chrX
     has no preset to borrow; the refusal names the library file to add."""
     require_bare_name_fakes()
-    ref, [bam] = t2t_stand_in(tmp_path, "sample")
+    ref, bam = _t2t_sample
     common = {
-        "input": Path(bam),
-        "ref": Path(ref),
+        "input": bam,
+        "ref": ref,
         "outdir": tmp_path / "out",
         "region": "chrX",
         "threads": 1,

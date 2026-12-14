@@ -6,8 +6,12 @@ usually means the reference or build doesn't match the input. These checks say
 so, so the command doesn't look like it worked.
 """
 
+import gzip
 import os
+import struct
 import subprocess
+import zlib
+from pathlib import Path
 
 from wgsextract_cli.core.alignment.cram_counts import cram_container_totals
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
@@ -20,26 +24,102 @@ from wgsextract_cli.core.utils import popen, run_command
 MIN_VARIANTS_TO_EXPECT_ANNOTATION = 1000
 
 
+def _tbi_record_count(vcf: Path) -> int | None:
+    """Read total indexed records from a standard ``.tbi`` pseudo-bin (37450).
+
+    Returns ``None`` when no usable ``.tbi`` is present so callers fall back to
+    ``bcftools index --nrecords``.
+    """
+    tbi = Path(f"{vcf}.tbi")
+    if not tbi.is_file() or Path(f"{vcf}.csi").is_file():
+        return None
+    try:
+        with gzip.open(tbi, "rb") as stream:
+            data = stream.read()
+        if len(data) < 36 or data[:4] != b"TBI\x01":
+            return None
+        (n_ref,) = struct.unpack_from("<i", data, 4)
+        (l_nm,) = struct.unpack_from("<i", data, 32)
+        pos = 36 + l_nm
+        if n_ref < 0 or l_nm < 0 or pos > len(data):
+            return None
+        total = 0
+        for _ in range(n_ref):
+            (n_bin,) = struct.unpack_from("<i", data, pos)
+            pos += 4
+            for _ in range(n_bin):
+                bin_id, n_chunk = struct.unpack_from("<Ii", data, pos)
+                pos += 8
+                if bin_id == 37450 and n_chunk == 2:
+                    n_mapped, n_unmapped = struct.unpack_from("<QQ", data, pos + 16)
+                    total += n_mapped + n_unmapped
+                pos += 16 * n_chunk
+            (n_intv,) = struct.unpack_from("<i", data, pos)
+            pos += 4 + 8 * n_intv
+        if pos > len(data):
+            return None
+        return total
+    except (OSError, EOFError, gzip.BadGzipFile, zlib.error, struct.error):
+        return None
+
+
+def _gzip_vcf_has_record(vcf: Path) -> bool | None:
+    """Confirm whether a BGZF/gzip text VCF has any data line after ``#CHROM``.
+
+    Returns ``True`` if at least one record exists, ``False`` if confirmed empty,
+    or ``None`` when the file is unreadable or not a plain-text gzipped VCF.
+    """
+    if vcf.suffix.lower() not in {".gz", ".bgz"}:
+        return None
+    try:
+        with gzip.open(vcf, "rb") as stream:
+            saw_chrom = False
+            for line in stream:
+                if not saw_chrom:
+                    if line.startswith(b"BCF\x02"):
+                        return None
+                    if line.startswith(b"#CHROM\t") or line in (
+                        b"#CHROM\n",
+                        b"#CHROM\r\n",
+                    ):
+                        saw_chrom = True
+                        continue
+                    if line.startswith(b"#"):
+                        continue
+                    return None
+                if line.strip():
+                    return True
+            return False if saw_chrom else None
+    except (OSError, EOFError, gzip.BadGzipFile, zlib.error):
+        return None
+
+
 def vcf_record_count(vcf: PathInput) -> int | None:
     """Known indexed record count, or None when unknown/unreadable.
 
     htsjdk indexes omit counts. Confirm a reported zero with one record,
     retaining None rather than inventing a count for a nonempty VCF.
     """
-    try:
-        res = run_command(
-            ["bcftools", "index", "--nrecords", str(vcf)],
-            capture_output=True,
-            check=False,
-        )
-    except OSError:
-        return None
-    try:
-        count = int(res.stdout.strip()) if res.returncode == 0 else None
-    except ValueError:
-        return None
+    vcf_path = Path(vcf)
+    count = _tbi_record_count(vcf_path)
+    if count is None:
+        try:
+            res = run_command(
+                ["bcftools", "index", "--nrecords", str(vcf)],
+                capture_output=True,
+                check=False,
+            )
+        except OSError:
+            return None
+        try:
+            count = int(res.stdout.strip()) if res.returncode == 0 else None
+        except ValueError:
+            return None
     if count != 0:
         return count
+    has_record = _gzip_vcf_has_record(vcf_path)
+    if has_record is not None:
+        return 0 if has_record is False else None
     try:
         proc = popen(
             ["bcftools", "view", "-H", str(vcf)],
