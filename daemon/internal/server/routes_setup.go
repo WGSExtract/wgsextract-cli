@@ -937,10 +937,22 @@ func (s *Server) handleWorkspaceMove(w http.ResponseWriter, r *http.Request, inf
 		return
 	}
 
-	// Acquire move lock BEFORE starting stream so stale revision/generation checks are
-	// re-evaluated atomically under the lock and return HTTP 409/412 cleanly.
+	// Serialize workspace relocation with bundle transitions (lock order: bundleTransitionMu ->
+	// workspaceMoveMu -> bundleMu) BEFORE starting the stream so stale revision/generation checks
+	// are evaluated atomically and no bundle load can overlap a workspace move or reject its
+	// post-move state.json rewrite.
+	s.bundleTransitionMu.Lock()
+	defer s.bundleTransitionMu.Unlock()
 	s.workspaceMoveMu.Lock()
 	defer s.workspaceMoveMu.Unlock()
+
+	s.bundleMu.RLock()
+	transitioning := s.setupContextChanging
+	s.bundleMu.RUnlock()
+	if transitioning {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusPreconditionFailed, Message: "bundleStateStale", Code: "stale_bundle_generation"}, false)
+		return
+	}
 
 	if herr := s.assertCurrentBundleGenerationHeader(r); herr != nil {
 		writeHTTPError(w, herr, false)
@@ -1063,46 +1075,63 @@ func (s *Server) handleWorkspaceMove(w http.ResponseWriter, r *http.Request, inf
 			_ = sw.Emit(ev)
 		})
 	}
+	finalizeRelocatedWorkspace := func(targetWS string) (string, int64, error) {
+		// Stop any running managed job server and invalidate the old proxy snapshot BEFORE committing
+		// the new workspace location and emitting completion.
+		if jm := s.currentJobManager(); jm != nil {
+			if jm.ActiveAddress() != nil {
+				stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				_ = jm.Stop(stopCtx, nil)
+				cancel()
+			}
+			if targetWS != "" {
+				jm.UpdateUsersWorkspace(targetWS)
+			}
+		}
+		s.detachWorkspaceForMove()
+
+		// Atomically update workspace path, config path, workspaceMoveRevision, and bundleGeneration
+		// BEFORE rebinding native services and emitting completion.
+		s.bundleMu.Lock()
+		if targetWS != "" {
+			s.workspaceDir = targetWS
+			if s.configFilePath != "" && oldWS != "" && isSameOrInsidePath(oldWS, s.configFilePath) {
+				s.configFilePath = relocatePathPrefix(s.configFilePath, oldWS, targetWS)
+			}
+		}
+		s.workspaceMoveRevision = fmt.Sprintf("rev-%d", time.Now().UnixNano())
+		s.bundleGeneration++
+		rev := s.workspaceMoveRevision
+		gen := s.bundleGeneration
+		s.bundleMu.Unlock()
+		if rerr := rebindNative(oldWS, targetWS); rerr != nil {
+			return rev, gen, rerr
+		}
+		return rev, gen, nil
+	}
+
 	if err != nil {
-		_ = rebindNative("", "")
-		_ = sw.EmitTerminal(map[string]any{"type": "error", "error": err.Error()})
+		var rebindErr error
+		if newWorkspaceDir != "" && newWorkspaceDir != oldWS {
+			// Rollback could not restore oldWS; finalize the daemon onto the actual directory
+			// where the moved workspace files now live before reporting the state-write error.
+			_, _, rebindErr = finalizeRelocatedWorkspace(newWorkspaceDir)
+		} else {
+			rebindErr = rebindNative("", "")
+		}
+		errMsg := err.Error()
+		if rebindErr != nil {
+			errMsg = fmt.Sprintf("%s (could not restart job manager: %v)", errMsg, rebindErr)
+		}
+		_ = sw.EmitTerminal(map[string]any{"type": "error", "error": errMsg})
 		return
 	}
 
-	// Stop any running managed job server and invalidate the old proxy snapshot BEFORE committing
-	// the new workspace location and emitting completion.
-	if jm := s.currentJobManager(); jm != nil {
-		if jm.ActiveAddress() != nil {
-			stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			_ = jm.Stop(stopCtx, nil)
-			cancel()
-		}
-		if newWorkspaceDir != "" {
-			jm.UpdateUsersWorkspace(newWorkspaceDir)
-		}
-	}
-	s.detachWorkspaceForMove()
-
-	// Atomically update workspace path, config path, workspaceMoveRevision, and bundleGeneration
-	// BEFORE rebinding native services and emitting completion.
-	s.bundleMu.Lock()
-	if newWorkspaceDir != "" {
-		s.workspaceDir = newWorkspaceDir
-		if s.configFilePath != "" && oldWS != "" && isSameOrInsidePath(oldWS, s.configFilePath) {
-			s.configFilePath = relocatePathPrefix(s.configFilePath, oldWS, newWorkspaceDir)
-		}
-	}
-	s.bundleMu.Unlock()
-	if rerr := rebindNative(oldWS, newWorkspaceDir); rerr != nil {
+	rev, gen, rerr := finalizeRelocatedWorkspace(newWorkspaceDir)
+	if rerr != nil {
 		_ = sw.EmitTerminal(map[string]any{"type": "error", "error": "Moved workspace, but could not restart job manager: " + rerr.Error()})
 		return
 	}
-	s.bundleMu.Lock()
-	s.workspaceMoveRevision = fmt.Sprintf("rev-%d", time.Now().UnixNano())
-	s.bundleGeneration++
-	rev := s.workspaceMoveRevision
-	gen := s.bundleGeneration
-	s.bundleMu.Unlock()
 
 	complete := map[string]any{
 		"type":                  "complete",

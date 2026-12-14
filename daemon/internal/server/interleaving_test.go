@@ -1,0 +1,1060 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+)
+
+func writeMinimalBundleManifest(t *testing.T, dir, id string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", dir, err)
+	}
+	raw := map[string]any{
+		"id":          id,
+		"displayName": "Test Bundle " + id,
+		"pages":       []any{},
+	}
+	data, err := json.Marshal(raw)
+	if err != nil {
+		t.Fatalf("marshal manifest: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), data, 0o644); err != nil {
+		t.Fatalf("write manifest: %v", err)
+	}
+}
+
+func desktopJSONRequest(ctx context.Context, method, target string, body []byte, extraHeaders map[string]string) *http.Request {
+	req := httptest.NewRequest(method, target, bytes.NewReader(body)).WithContext(ctx)
+	req.Host = "127.0.0.1:48201"
+	req.RemoteAddr = "127.0.0.1:54321"
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(auth.APITokenHeader, testDesktopToken)
+	for k, v := range extraHeaders {
+		req.Header.Set(k, v)
+	}
+	return auth.WithLocalPort(req, 48201)
+}
+
+// TestInterleavingStateSaveVsBundleSelectNoWaitGroupRace deterministically forces a Classic
+// state.json save to reach saveBundleStatePatch after handleBundleLoad has set
+// setupContextChanging = true and completed draining admitted state writes.
+// Regression for #2294: saveBundleStatePatch must check setupContextChanging and increment
+// admittedStateWrites atomically under bundleMu so no late state write can race drain or
+// commit after bundle transition drain completed.
+func TestInterleavingStateSaveVsBundleSelectNoWaitGroupRace(t *testing.T) {
+	tmp := t.TempDir()
+	bundle1 := filepath.Join(tmp, "bundle1")
+	bundle2 := filepath.Join(tmp, "bundle2")
+	writeMinimalBundleManifest(t, bundle1, "bundle-one")
+	writeMinimalBundleManifest(t, bundle2, "bundle-two")
+
+	srv, err := New(Config{
+		APIToken:            testDesktopToken,
+		BundleRoot:          bundle1,
+		AppSettingsFilePath: filepath.Join(tmp, "settings.json"),
+	})
+	if err != nil {
+		t.Fatalf("New server: %v", err)
+	}
+	defer srv.Close()
+
+	admitEntered := make(chan struct{})
+	releaseLateWrite := make(chan struct{})
+	lateWriteDone := make(chan error, 1)
+	var admitOnce sync.Once
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseLateWrite) }) }
+	t.Cleanup(release)
+
+	srv.onBeforeStateWriteAdmit = func() {
+		admitOnce.Do(func() {
+			close(admitEntered)
+			<-releaseLateWrite
+		})
+	}
+	srv.onAfterStateWriteWait = func() {
+		// State write drain has completed while setupContextChanging == true.
+		// Release the late saveBundleStatePatch and wait for it to finish before handleBundleLoad
+		// clears setupContextChanging.
+		release()
+		err := <-lateWriteDone
+		lateWriteDone <- err
+	}
+
+	// Late state write pauses right before admitting itself under bundleMu.
+	go func() {
+		_, err := srv.saveBundleStatePatch(bundle1, map[string]any{"selectedPageID": "stale-page"}, nil)
+		lateWriteDone <- err
+	}()
+	select {
+	case <-admitEntered:
+	case lerr := <-lateWriteDone:
+		t.Fatalf("late state write exited before admit barrier: %v", lerr)
+	}
+
+	// /api/bundle/load sets setupContextChanging = true and drains admittedStateWrites.
+	srv.RememberPickedBundle(bundle2)
+	selectBody, _ := json.Marshal(map[string]any{"path": bundle2})
+	selectRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(selectRec, desktopJSONRequest(context.Background(), http.MethodPost, "/api/bundle/load", selectBody, nil))
+	release()
+
+	lateErr := <-lateWriteDone
+	if selectRec.Code != http.StatusOK {
+		t.Fatalf("expected bundle load 200, got %d: %s", selectRec.Code, selectRec.Body.String())
+	}
+	var httpErr *auth.HTTPError
+	if !errors.As(lateErr, &httpErr) || httpErr.Status != http.StatusPreconditionFailed {
+		t.Fatalf("expected late state save during bundle transition to fail with 412, got %v", lateErr)
+	}
+	if _, err := os.Stat(filepath.Join(bundle1, "state.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("late state save must not have written bundle1/state.json after drain, stat err=%v", err)
+	}
+}
+
+// TestInterleavingCancelledBundleLoadDrainAllowsSubsequentStateWrites deterministically
+// cancels handleBundleLoad while an admitted state.json write (W0) is still in flight,
+// then admits a new state write (W1) and completes W0, W1, and a retry bundle load.
+// Regression for #2294 (P0): replacing WaitGroup with an integer counter + idle channel
+// under bundleMu eliminates any WaitGroup reuse panic or abandoned Wait() goroutine.
+func TestInterleavingCancelledBundleLoadDrainAllowsSubsequentStateWrites(t *testing.T) {
+	tmp := t.TempDir()
+	bundle1 := filepath.Join(tmp, "bundle1")
+	bundle2 := filepath.Join(tmp, "bundle2")
+	writeMinimalBundleManifest(t, bundle1, "bundle-one")
+	writeMinimalBundleManifest(t, bundle2, "bundle-two")
+
+	srv, err := New(Config{
+		APIToken:            testDesktopToken,
+		BundleRoot:          bundle1,
+		AppSettingsFilePath: filepath.Join(tmp, "settings.json"),
+	})
+	if err != nil {
+		t.Fatalf("New server: %v", err)
+	}
+	defer srv.Close()
+
+	w0InLock := make(chan struct{})
+	releaseW0 := make(chan struct{})
+	var releaseW0Once sync.Once
+	unblockW0 := func() { releaseW0Once.Do(func() { close(releaseW0) }) }
+	t.Cleanup(unblockW0)
+
+	w0Done := make(chan error, 1)
+	go func() {
+		_, err := srv.saveBundleStatePatch(bundle1, map[string]any{"colorTheme": "dark"}, func() error {
+			close(w0InLock)
+			<-releaseW0
+			return nil
+		})
+		w0Done <- err
+	}()
+	select {
+	case <-w0InLock:
+	case werr := <-w0Done:
+		t.Fatalf("W0 exited before entering lock: %v", werr)
+	}
+
+	// Start handleBundleLoad with a cancellable context; cancel it right as it begins waiting
+	// on admittedStateWritesIdle while W0 still holds admittedStateWrites == 1.
+	loadCtx, cancelLoad := context.WithCancel(context.Background())
+	defer cancelLoad()
+
+	waitReached := make(chan struct{})
+	var waitOnce sync.Once
+	srv.onBeforeStateWriteWait = func() {
+		waitOnce.Do(func() {
+			close(waitReached)
+			cancelLoad()
+		})
+	}
+
+	srv.RememberPickedBundle(bundle2)
+	loadBody, _ := json.Marshal(map[string]any{"path": bundle2})
+	loadRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(loadRec, desktopJSONRequest(loadCtx, http.MethodPost, "/api/bundle/load", loadBody, nil))
+	select {
+	case <-waitReached:
+	default:
+		t.Fatalf("expected handleBundleLoad to reach onBeforeStateWriteWait before returning (code=%d body=%s)", loadRec.Code, loadRec.Body.String())
+	}
+
+	if loadRec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected cancelled bundle load to return 503, got %d: %s", loadRec.Code, loadRec.Body.String())
+	}
+
+	// Clear the hook and immediately issue a NEW state write (W1) while W0 is STILL in flight,
+	// waiting deterministically for admittedStateWrites to reach 2 before releasing W0.
+	srv.bundleMu.Lock()
+	srv.onBeforeStateWriteWait = nil
+	srv.bundleMu.Unlock()
+
+	w1Done := make(chan error, 1)
+	go func() {
+		_, err := srv.saveBundleStatePatch(bundle1, map[string]any{"selectedPageID": "after-cancel"}, nil)
+		w1Done <- err
+	}()
+
+	w1Deadline := time.Now().Add(5 * time.Second)
+	for {
+		srv.bundleMu.RLock()
+		count := srv.admittedStateWrites
+		srv.bundleMu.RUnlock()
+		if count == 2 {
+			break
+		}
+		if time.Now().After(w1Deadline) {
+			unblockW0()
+			t.Fatalf("timed out waiting for W1 to reach admittedStateWrites==2 (count=%d)", count)
+		}
+		select {
+		case err := <-w1Done:
+			unblockW0()
+			t.Fatalf("W1 exited before reaching admittedStateWrites==2: %v", err)
+		default:
+			runtime.Gosched()
+		}
+	}
+
+	unblockW0()
+	if err := <-w0Done; err != nil {
+		t.Fatalf("W0 failed: %v", err)
+	}
+	if err := <-w1Done; err != nil {
+		t.Fatalf("W1 failed after cancelled bundle load: %v", err)
+	}
+
+	st := srv.readBundleState(bundle1)
+	if st["colorTheme"] != "dark" || st["selectedPageID"] != "after-cancel" {
+		t.Fatalf("expected both W0 and W1 persisted cleanly, got %#v", st)
+	}
+
+	// A subsequent bundle load must succeed cleanly with zero leaked state.
+	srv.RememberPickedBundle(bundle2)
+	retryRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(retryRec, desktopJSONRequest(context.Background(), http.MethodPost, "/api/bundle/load", loadBody, nil))
+	if retryRec.Code != http.StatusOK {
+		t.Fatalf("expected retry bundle load 200, got %d: %s", retryRec.Code, retryRec.Body.String())
+	}
+}
+
+// TestInterleavingCancelledBundleLoadWithZeroWritersDoesNotCommit proves that when
+// handleBundleLoad's context is cancelled with 0 admitted state writes (idle drain),
+// stopCtx.Err() is still checked before committing so the bundle and generation stay unchanged.
+func TestInterleavingCancelledBundleLoadWithZeroWritersDoesNotCommit(t *testing.T) {
+	tmp := t.TempDir()
+	bundle1 := filepath.Join(tmp, "bundle1")
+	bundle2 := filepath.Join(tmp, "bundle2")
+	writeMinimalBundleManifest(t, bundle1, "bundle-one")
+	writeMinimalBundleManifest(t, bundle2, "bundle-two")
+
+	srv, err := New(Config{
+		APIToken:            testDesktopToken,
+		BundleRoot:          bundle1,
+		AppSettingsFilePath: filepath.Join(tmp, "settings.json"),
+	})
+	if err != nil {
+		t.Fatalf("New server: %v", err)
+	}
+	defer srv.Close()
+
+	loadCtx, cancelLoad := context.WithCancel(context.Background())
+	defer cancelLoad()
+
+	waitReached := make(chan struct{})
+	var waitOnce sync.Once
+	srv.onBeforeStateWriteWait = func() {
+		waitOnce.Do(func() {
+			close(waitReached)
+			cancelLoad()
+		})
+	}
+
+	srv.RememberPickedBundle(bundle2)
+	loadBody, _ := json.Marshal(map[string]any{"path": bundle2})
+	loadRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(loadRec, desktopJSONRequest(loadCtx, http.MethodPost, "/api/bundle/load", loadBody, nil))
+	select {
+	case <-waitReached:
+	default:
+		t.Fatalf("expected handleBundleLoad to reach onBeforeStateWriteWait (code=%d body=%s)", loadRec.Code, loadRec.Body.String())
+	}
+
+	if loadRec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected cancelled idle bundle load to return 503, got %d: %s", loadRec.Code, loadRec.Body.String())
+	}
+
+	srv.bundleMu.RLock()
+	gotRoot := srv.bundleRoot
+	gotGen := srv.bundleGeneration
+	gotChanging := srv.setupContextChanging
+	srv.bundleMu.RUnlock()
+	if gotRoot != bundle1 || gotGen != 0 || gotChanging {
+		t.Fatalf("cancelled idle bundle load mutated bundle state: root=%q gen=%d changing=%v", gotRoot, gotGen, gotChanging)
+	}
+}
+
+// TestInterleavingWorkspaceMoveSerializedWithBundleLoad proves that workspace relocation
+// and bundle loading serialize strictly on bundleTransitionMu: a bundle load cannot overlap
+// an active workspace move or cause its post-move state.json rewrite to fail with 412, and
+// a workspace move carrying a stale generation header after a bundle switch is rejected
+// with 412 before touching any files on disk.
+func TestInterleavingWorkspaceMoveSerializedWithBundleLoad(t *testing.T) {
+	tmp := t.TempDir()
+	bundle1 := filepath.Join(tmp, "bundle1")
+	bundle2 := filepath.Join(tmp, "bundle2")
+	oldWS := filepath.Join(tmp, "ws-old")
+	newWS := filepath.Join(tmp, "ws-new")
+	writeMinimalBundleManifest(t, bundle1, "bundle-one")
+	writeMinimalBundleManifest(t, bundle2, "bundle-two")
+	if err := os.MkdirAll(oldWS, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(oldWS, "marker.txt"), []byte("workspace-data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	initState := map[string]any{
+		"configFilePaths": map[string]any{"main": filepath.Join(oldWS, "config.toml")},
+	}
+	initStateRaw, _ := json.Marshal(initState)
+	if err := os.WriteFile(filepath.Join(bundle1, "state.json"), initStateRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	srv, err := New(Config{
+		APIToken:            testDesktopToken,
+		BundleRoot:          bundle1,
+		WorkspaceDir:        oldWS,
+		AppSettingsFilePath: filepath.Join(tmp, "settings.json"),
+	})
+	if err != nil {
+		t.Fatalf("New server: %v", err)
+	}
+	defer srv.Close()
+
+	// 1. Run real default workspace move concurrently with a bundle load; bundleTransitionMu
+	// must serialize them so the move rewrites bundle1/state.json cleanly BEFORE bundle2 loads.
+	moveEnteredStateRewrite := make(chan struct{})
+	releaseStateRewrite := make(chan struct{})
+	var admitOnce sync.Once
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseStateRewrite) }) }
+	t.Cleanup(release)
+
+	srv.onBeforeStateWriteAdmit = func() {
+		admitOnce.Do(func() {
+			close(moveEnteredStateRewrite)
+			<-releaseStateRewrite
+		})
+	}
+
+	moveBody, _ := json.Marshal(map[string]any{"folder": newWS})
+	moveRec := httptest.NewRecorder()
+	moveDone := make(chan struct{})
+	go func() {
+		defer close(moveDone)
+		req := desktopJSONRequest(context.Background(), http.MethodPost, "/api/workspace-location/move", moveBody, map[string]string{
+			"X-WGSE-Bundle-Generation": "0",
+		})
+		srv.Handler().ServeHTTP(moveRec, req)
+	}()
+
+	select {
+	case <-moveEnteredStateRewrite:
+	case <-moveDone:
+		t.Fatalf("workspace move finished before state.json rewrite: code=%d body=%s", moveRec.Code, moveRec.Body.String())
+	}
+
+	// Prove handleWorkspaceMove actually owns bundleTransitionMu before launching handleBundleLoad.
+	if srv.bundleTransitionMu.TryLock() {
+		srv.bundleTransitionMu.Unlock()
+		t.Fatal("expected handleWorkspaceMove to hold bundleTransitionMu while paused before state.json rewrite")
+	}
+
+	// Launch /api/bundle/load while workspace move is paused right before its state.json rewrite.
+	srv.RememberPickedBundle(bundle2)
+	loadBody, _ := json.Marshal(map[string]any{"path": bundle2})
+	loadRec := httptest.NewRecorder()
+	loadDone := make(chan struct{})
+	go func() {
+		defer close(loadDone)
+		srv.Handler().ServeHTTP(loadRec, desktopJSONRequest(context.Background(), http.MethodPost, "/api/bundle/load", loadBody, nil))
+	}()
+
+	// Wait deterministically until handleBundleLoad has consumed the picked bundle and
+	// reached bundleTransitionMu.Lock(), proving genuine contention with handleWorkspaceMove.
+	for {
+		srv.pickedBundlesMu.Lock()
+		_, stillPicked := srv.pickedBundles[bundle2]
+		srv.pickedBundlesMu.Unlock()
+		if !stillPicked {
+			break
+		}
+		select {
+		case <-loadDone:
+			t.Fatalf("bundle load exited early before blocking on bundleTransitionMu: code=%d body=%s", loadRec.Code, loadRec.Body.String())
+		default:
+			runtime.Gosched()
+		}
+	}
+
+	// Because handleWorkspaceMove holds bundleTransitionMu, bundle load must NOT have flipped
+	// setupContextChanging or switched the bundle yet.
+	srv.bundleMu.RLock()
+	changing := srv.setupContextChanging
+	curRoot := srv.bundleRoot
+	srv.bundleMu.RUnlock()
+	if changing || curRoot != bundle1 {
+		t.Fatalf("bundle load overlapped workspace move: setupContextChanging=%v bundleRoot=%q", changing, curRoot)
+	}
+
+	release()
+	<-moveDone
+	<-loadDone
+
+	if moveRec.Code != http.StatusOK || !bytes.Contains(moveRec.Body.Bytes(), []byte(`"type":"complete"`)) {
+		t.Fatalf("workspace move failed: code=%d body=%s", moveRec.Code, moveRec.Body.String())
+	}
+	if loadRec.Code != http.StatusOK {
+		t.Fatalf("queued bundle load failed: code=%d body=%s", loadRec.Code, loadRec.Body.String())
+	}
+
+	// Verify bundle1/state.json was rewritten to point to newWS (not discarded!).
+	st := srv.readBundleState(bundle1)
+	cfgPaths, _ := st["configFilePaths"].(map[string]any)
+	wantCfg := filepath.Join(newWS, "config.toml")
+	if cfgPaths["main"] != wantCfg {
+		t.Fatalf("workspace move failed to persist relocated state.json: got %#v, want %q", cfgPaths["main"], wantCfg)
+	}
+
+	// 2. A stale-generation workspace move arriving after bundle load must fail with 412
+	// BEFORE touching any files on disk.
+	staleDest := filepath.Join(tmp, "ws-stale-dest")
+	staleBody, _ := json.Marshal(map[string]any{"folder": staleDest})
+	staleRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(staleRec, desktopJSONRequest(context.Background(), http.MethodPost, "/api/workspace-location/move", staleBody, map[string]string{
+		"X-WGSE-Bundle-Generation": "0",
+	}))
+	if staleRec.Code != http.StatusPreconditionFailed {
+		t.Fatalf("expected 412 for stale-generation workspace move, got %d: %s", staleRec.Code, staleRec.Body.String())
+	}
+	if _, err := os.Stat(staleDest); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stale workspace move must not touch target dir, stat err=%v", err)
+	}
+}
+
+// TestInterleavingWorkspaceMoveRollsBackOnStateRewriteFailure injects a state.json rewrite
+// failure AFTER the workspace directory has moved to newWS, proving defaultMoveWorkspace
+// rolls the directory and config.toml cleanly back to oldWS so the active workspace still
+// contains the original files.
+func TestInterleavingWorkspaceMoveRollsBackOnStateRewriteFailure(t *testing.T) {
+	tmp := t.TempDir()
+	bundle1 := filepath.Join(tmp, "bundle1")
+	oldWS := filepath.Join(tmp, "ws-old")
+	newWS := filepath.Join(tmp, "ws-new")
+	writeMinimalBundleManifest(t, bundle1, "bundle-one")
+	if err := os.MkdirAll(oldWS, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(oldWS, "marker.txt"), []byte("original-workspace-data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	origCfg := fmt.Sprintf("outdir = %q\nexternal_dest = %q\n",
+		filepath.ToSlash(filepath.Join(oldWS, "out")),
+		filepath.ToSlash(filepath.Join(newWS, "preexisting")),
+	)
+	if err := os.WriteFile(filepath.Join(oldWS, "config.toml"), []byte(origCfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	initStateRaw, _ := json.Marshal(map[string]any{
+		"configFilePaths": map[string]any{"main": filepath.Join(oldWS, "config.toml")},
+	})
+	statePath := filepath.Join(bundle1, "state.json")
+	if err := os.WriteFile(statePath, initStateRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	srv, err := New(Config{
+		APIToken:            testDesktopToken,
+		BundleRoot:          bundle1,
+		WorkspaceDir:        oldWS,
+		ConfigFilePath:      filepath.Join(oldWS, "config.toml"),
+		AppSettingsFilePath: filepath.Join(tmp, "settings.json"),
+	})
+	if err != nil {
+		t.Fatalf("New server: %v", err)
+	}
+	defer srv.Close()
+
+	// Replace state.json with a directory right after the workspace moved to newWS and right
+	// before saveBundleStatePatch runs so saveBundleStatePatch fails with ErrNotRegular on all OSes.
+	var breakOnce sync.Once
+	srv.onBeforeStateWriteAdmit = func() {
+		breakOnce.Do(func() {
+			_ = os.Remove(statePath)
+			_ = os.Mkdir(statePath, 0o700)
+		})
+	}
+
+	moveBody, _ := json.Marshal(map[string]any{"folder": newWS})
+	moveRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(moveRec, desktopJSONRequest(context.Background(), http.MethodPost, "/api/workspace-location/move", moveBody, map[string]string{
+		"X-WGSE-Bundle-Generation": "0",
+	}))
+
+	if !bytes.Contains(moveRec.Body.Bytes(), []byte(`"type":"error"`)) {
+		t.Fatalf("expected stream error event on state.json rewrite failure, got code=%d body=%s", moveRec.Code, moveRec.Body.String())
+	}
+
+	activeWS := srv.activeWorkspaceDir()
+	if activeWS != oldWS {
+		t.Fatalf("expected active workspace to remain %q after rollback, got %q", oldWS, activeWS)
+	}
+	gotMarker, err := os.ReadFile(filepath.Join(activeWS, "marker.txt"))
+	if err != nil || string(gotMarker) != "original-workspace-data" {
+		t.Fatalf("active workspace missing original marker.txt after rollback: data=%q err=%v", gotMarker, err)
+	}
+	gotCfgRaw, err := os.ReadFile(filepath.Join(activeWS, "config.toml"))
+	if err != nil || string(gotCfgRaw) != origCfg {
+		t.Fatalf("expected rolled-back config.toml restored verbatim, got %q want %q (err=%v)", gotCfgRaw, origCfg, err)
+	}
+	if _, err := os.Stat(newWS); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected rolled-back destination %q to be gone, stat err=%v", newWS, err)
+	}
+}
+
+// TestInterleavingWorkspaceMoveSymlinkRootRollbackRestoresActualConfigTarget verifies that
+// when the workspace root itself is a relative symlink (A/ws -> data) moved to B/ws,
+// rollback restores B/data/config.toml directly in place instead of remapping it onto
+// A/data/config.toml, leaving A/data/config.toml completely untouched.
+func TestInterleavingWorkspaceMoveSymlinkRootRollbackRestoresActualConfigTarget(t *testing.T) {
+	tmp := t.TempDir()
+	bundle1 := filepath.Join(tmp, "bundle1")
+	dirA := filepath.Join(tmp, "A")
+	dirB := filepath.Join(tmp, "B")
+	dataA := filepath.Join(dirA, "data")
+	dataB := filepath.Join(dirB, "data")
+	oldWS := filepath.Join(dirA, "ws")
+	newWS := filepath.Join(dirB, "ws")
+
+	writeMinimalBundleManifest(t, bundle1, "bundle-one")
+	for _, d := range []string{dataA, dataB} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("data", oldWS); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink unavailable on Windows: %v", err)
+		}
+		t.Fatalf("symlink A/ws -> data: %v", err)
+	}
+
+	cfgAPath := filepath.Join(dataA, "config.toml")
+	cfgBPath := filepath.Join(dataB, "config.toml")
+	origACfg := fmt.Sprintf("label = \"A-original\"\noutdir = %q\n", filepath.ToSlash(filepath.Join(oldWS, "a-out")))
+	origBCfg := fmt.Sprintf("label = \"B-original\"\noutdir = %q\n", filepath.ToSlash(filepath.Join(oldWS, "b-out")))
+	if err := os.WriteFile(cfgAPath, []byte(origACfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfgBPath, []byte(origBCfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	initStateRaw, _ := json.Marshal(map[string]any{
+		"configFilePaths": map[string]any{"main": filepath.Join(oldWS, "config.toml")},
+	})
+	statePath := filepath.Join(bundle1, "state.json")
+	if err := os.WriteFile(statePath, initStateRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	srv, err := New(Config{
+		APIToken:            testDesktopToken,
+		BundleRoot:          bundle1,
+		WorkspaceDir:        oldWS,
+		ConfigFilePath:      filepath.Join(oldWS, "config.toml"),
+		AppSettingsFilePath: filepath.Join(tmp, "settings.json"),
+	})
+	if err != nil {
+		t.Fatalf("New server: %v", err)
+	}
+	defer srv.Close()
+
+	// Fail state.json rewrite right after A/ws was renamed to B/ws and B/data/config.toml was rewritten.
+	var breakOnce sync.Once
+	srv.onBeforeStateWriteAdmit = func() {
+		breakOnce.Do(func() {
+			_ = os.Remove(statePath)
+			_ = os.Mkdir(statePath, 0o700)
+		})
+	}
+
+	moveBody, _ := json.Marshal(map[string]any{"folder": newWS})
+	moveRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(moveRec, desktopJSONRequest(context.Background(), http.MethodPost, "/api/workspace-location/move", moveBody, map[string]string{
+		"X-WGSE-Bundle-Generation": "0",
+	}))
+
+	if !bytes.Contains(moveRec.Body.Bytes(), []byte(`"type":"error"`)) {
+		t.Fatalf("expected stream error event on state.json rewrite failure, got code=%d body=%s", moveRec.Code, moveRec.Body.String())
+	}
+	if got := srv.activeWorkspaceDir(); got != oldWS {
+		t.Fatalf("expected active workspace to remain %q, got %q", oldWS, got)
+	}
+	if linkTarget, err := os.Readlink(oldWS); err != nil || linkTarget != "data" {
+		t.Fatalf("expected A/ws symlink restored to 'data', got %q (err=%v)", linkTarget, err)
+	}
+	if _, err := os.Lstat(newWS); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected B/ws to be gone after rollback, lstat err=%v", err)
+	}
+	gotB, err := os.ReadFile(cfgBPath)
+	if err != nil || string(gotB) != origBCfg {
+		t.Fatalf("expected B/data/config.toml restored verbatim, got %q want %q (err=%v)", gotB, origBCfg, err)
+	}
+	gotA, err := os.ReadFile(cfgAPath)
+	if err != nil || string(gotA) != origACfg {
+		t.Fatalf("expected A/data/config.toml untouched, got %q want %q (err=%v)", gotA, origACfg, err)
+	}
+}
+
+// TestInterleavingConcurrentClassicStateSavesPreserveAllPatchesAndMonotonicConsent verifies
+// that concurrent Classic state.json saves serialize cleanly under the file lock without
+// losing disjoint fields, finishedJob history entries, or monotonic health consent version.
+func TestInterleavingConcurrentClassicStateSavesPreserveAllPatchesAndMonotonicConsent(t *testing.T) {
+	tmp := t.TempDir()
+	bundleDir := filepath.Join(tmp, "bundle")
+	writeMinimalBundleManifest(t, bundleDir, "classic-bundle")
+
+	srv, err := New(Config{
+		APIToken:            testDesktopToken,
+		BundleRoot:          bundleDir,
+		AppSettingsFilePath: filepath.Join(tmp, "settings.json"),
+	})
+	if err != nil {
+		t.Fatalf("New server: %v", err)
+	}
+	defer srv.Close()
+
+	start := make(chan struct{})
+	patches := []map[string]any{
+		{
+			"selectedPageID":            "tools",
+			"healthTasksConsentVersion": 2,
+			"finishedJob":               map[string]any{"id": "job-a", "status": "succeeded"},
+		},
+		{
+			"colorTheme":                "dark",
+			"healthTasksAcknowledged":   false,
+			"healthTasksConsentVersion": 0,
+			"finishedJob":               map[string]any{"id": "job-b", "status": "succeeded"},
+		},
+		{
+			"uiMode":      "advanced",
+			"finishedJob": map[string]any{"id": "job-c", "status": "failed"},
+		},
+	}
+
+	errs := make([]error, len(patches))
+	var wg sync.WaitGroup
+	for i, patch := range patches {
+		wg.Add(1)
+		go func(idx int, p map[string]any) {
+			defer wg.Done()
+			<-start
+			_, errs[idx] = srv.saveBundleStatePatch(bundleDir, p, nil)
+		}(i, patch)
+	}
+	close(start)
+	wg.Wait()
+
+	for i, perr := range errs {
+		if perr != nil {
+			t.Fatalf("patch %d failed: %v", i, perr)
+		}
+	}
+
+	finalState := srv.readBundleState(bundleDir)
+	if finalState["selectedPageID"] != "tools" {
+		t.Fatalf("lost selectedPageID: %#v", finalState["selectedPageID"])
+	}
+	if finalState["colorTheme"] != "dark" {
+		t.Fatalf("lost colorTheme: %#v", finalState["colorTheme"])
+	}
+	if finalState["uiMode"] != "advanced" {
+		t.Fatalf("lost uiMode: %#v", finalState["uiMode"])
+	}
+	if parseHealthGateConsentVersion(finalState["healthTasksConsentVersion"]) != 2 {
+		t.Fatalf("expected monotonic healthTasksConsentVersion=2, got %#v", finalState["healthTasksConsentVersion"])
+	}
+	if ack, _ := finalState["healthTasksAcknowledged"].(bool); !ack {
+		t.Fatalf("expected healthTasksAcknowledged=true, got %#v", finalState["healthTasksAcknowledged"])
+	}
+
+	hist, _ := finalState["jobHistory"].([]any)
+	seen := make(map[string]bool)
+	for _, item := range hist {
+		if m, ok := item.(map[string]any); ok {
+			if id, ok := m["id"].(string); ok {
+				seen[id] = true
+			}
+		}
+	}
+	for _, want := range []string{"job-a", "job-b", "job-c"} {
+		if !seen[want] {
+			t.Fatalf("lost finishedJob %q in concurrent state saves; got %#v", want, hist)
+		}
+	}
+}
+
+// TestInterleavingReferenceProbeCacheSupersededFlightNeverOverwritesFreshSnapshot forces
+// an older non-forced probe flight (fl1) to complete AFTER a newer force=true flight (fl2)
+// has already committed a fresh snapshot.
+// Regression for #2294: fl1 must NOT overwrite fl2's fresh snapshot in referenceProbeCache.
+func TestInterleavingReferenceProbeCacheSupersededFlightNeverOverwritesFreshSnapshot(t *testing.T) {
+	tmp := t.TempDir()
+	cfgPath := filepath.Join(tmp, "config.toml")
+	if err := os.WriteFile(cfgPath, []byte("keep_awake = false\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cache := newReferenceProbeCache()
+	ws := workspaceSnapshot{generation: 1, ctx: context.Background()}
+
+	fl1Entered := make(chan struct{})
+	releaseFl1 := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseFl1) }) }
+	t.Cleanup(release)
+
+	type fl1Result struct {
+		snap referenceProbeSnapshot
+		herr *auth.HTTPError
+	}
+	fl1Done := make(chan fl1Result, 1)
+
+	go func() {
+		snap, herr := cache.getOrProbe(context.Background(), ws, cfgPath, false, func(context.Context) (referenceProbeSnapshot, *auth.HTTPError) {
+			close(fl1Entered)
+			<-releaseFl1
+			return referenceProbeSnapshot{
+				StatusJSON: json.RawMessage(`{"version":"stale-v1"}`),
+				Paths:      referenceWatchedPaths{ConfigPath: cfgPath},
+			}, nil
+		})
+		fl1Done <- fl1Result{snap: snap, herr: herr}
+	}()
+
+	select {
+	case <-fl1Entered:
+	case res := <-fl1Done:
+		t.Fatalf("fl1 exited before probe barrier: %+v", res)
+	}
+
+	// While fl1 is still blocked, a force=true probe runs and completes FIRST with fresh-v2.
+	freshSnap, herr := cache.getOrProbe(context.Background(), ws, cfgPath, true, func(context.Context) (referenceProbeSnapshot, *auth.HTTPError) {
+		return referenceProbeSnapshot{
+			StatusJSON: json.RawMessage(`{"version":"fresh-v2"}`),
+			Paths:      referenceWatchedPaths{ConfigPath: cfgPath},
+		}, nil
+	})
+	if herr != nil {
+		t.Fatalf("fl2 failed: %v", herr)
+	}
+	if string(freshSnap.StatusJSON) != `{"version":"fresh-v2"}` {
+		t.Fatalf("unexpected fl2 snapshot: %s", freshSnap.StatusJSON)
+	}
+
+	// Now let the superseded fl1 finish AFTER fl2.
+	release()
+	if res := <-fl1Done; res.herr != nil {
+		t.Fatalf("fl1 failed: %v", res.herr)
+	}
+
+	// Subsequent warm read must serve fresh-v2 from cache without re-probing.
+	var reProbed atomic.Int32
+	warmSnap, herr := cache.getOrProbe(context.Background(), ws, cfgPath, false, func(context.Context) (referenceProbeSnapshot, *auth.HTTPError) {
+		reProbed.Add(1)
+		return referenceProbeSnapshot{}, nil
+	})
+	if herr != nil {
+		t.Fatalf("warm read failed: %v", herr)
+	}
+	if reProbed.Load() != 0 {
+		t.Fatalf("expected warm cache hit, got %d extra probes", reProbed.Load())
+	}
+	if string(warmSnap.StatusJSON) != `{"version":"fresh-v2"}` {
+		t.Fatalf("superseded flight overwrote fresh reference cache: got %s, want fresh-v2", warmSnap.StatusJSON)
+	}
+}
+
+// TestInterleavingToolsProbeCacheSupersededFlightNeverOverwritesFreshSnapshot forces
+// an older toolsProbeCache flight to complete AFTER a newer force=true flight committed
+// a fresh snapshot.
+// Regression for #2294: the stale flight must NOT overwrite the newer cached payload.
+func TestInterleavingToolsProbeCacheSupersededFlightNeverOverwritesFreshSnapshot(t *testing.T) {
+	cache := newToolsProbeCache()
+	ws := workspaceSnapshot{generation: 1, ctx: context.Background()}
+	keyFn := func(epoch uint64) toolsCacheKey {
+		return toolsCacheKey{WorkspaceGen: ws.generation, Epoch: epoch, Diagnostics: false}
+	}
+
+	fl1Entered := make(chan struct{})
+	releaseFl1 := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseFl1) }) }
+	t.Cleanup(release)
+
+	fl1Done := make(chan error, 1)
+
+	go func() {
+		_, err := cache.getOrProbe(context.Background(), ws, false, false, keyFn, func(context.Context) (json.RawMessage, bool, error) {
+			close(fl1Entered)
+			<-releaseFl1
+			return json.RawMessage(`{"tools":"stale-v1"}`), true, nil
+		})
+		fl1Done <- err
+	}()
+
+	select {
+	case <-fl1Entered:
+	case err := <-fl1Done:
+		t.Fatalf("fl1 exited before probe barrier: %v", err)
+	}
+
+	raw2, err := cache.getOrProbe(context.Background(), ws, false, true, keyFn, func(context.Context) (json.RawMessage, bool, error) {
+		return json.RawMessage(`{"tools":"fresh-v2"}`), true, nil
+	})
+	if err != nil {
+		t.Fatalf("fl2 failed: %v", err)
+	}
+	if string(raw2) != `{"tools":"fresh-v2"}` {
+		t.Fatalf("unexpected fl2 payload: %s", raw2)
+	}
+
+	release()
+	if err := <-fl1Done; err != nil {
+		t.Fatalf("fl1 failed: %v", err)
+	}
+
+	var reProbed atomic.Int32
+	warmRaw, err := cache.getOrProbe(context.Background(), ws, false, false, keyFn, func(context.Context) (json.RawMessage, bool, error) {
+		reProbed.Add(1)
+		return nil, false, nil
+	})
+	if err != nil {
+		t.Fatalf("warm read failed: %v", err)
+	}
+	if reProbed.Load() != 0 {
+		t.Fatalf("expected warm cache hit, got %d extra probes", reProbed.Load())
+	}
+	if string(warmRaw) != `{"tools":"fresh-v2"}` {
+		t.Fatalf("superseded flight overwrote fresh tools cache: got %s, want fresh-v2", warmRaw)
+	}
+}
+
+// deadlineBlockingResponseWriter blocks Write until SetWriteDeadline expires the write,
+// allowing deterministic zero-sleep verification of SSE stream_writer Interrupt/Close.
+type deadlineBlockingResponseWriter struct {
+	header        http.Header
+	writeEntered  chan struct{}
+	unblockCh     chan struct{}
+	enterOnce     sync.Once
+	unblockOnce   sync.Once
+	mu            sync.Mutex
+	deadlinePast  bool
+	statusWritten bool
+	body          bytes.Buffer
+}
+
+func newDeadlineBlockingResponseWriter() *deadlineBlockingResponseWriter {
+	return &deadlineBlockingResponseWriter{
+		header:       make(http.Header),
+		writeEntered: make(chan struct{}),
+		unblockCh:    make(chan struct{}),
+	}
+}
+
+func (w *deadlineBlockingResponseWriter) Header() http.Header { return w.header }
+func (w *deadlineBlockingResponseWriter) WriteHeader(int) {
+	w.mu.Lock()
+	w.statusWritten = true
+	w.mu.Unlock()
+}
+func (w *deadlineBlockingResponseWriter) Flush() {}
+func (w *deadlineBlockingResponseWriter) SetWriteDeadline(t time.Time) error {
+	if !t.IsZero() && !t.After(time.Now().Add(50*time.Millisecond)) {
+		w.mu.Lock()
+		w.deadlinePast = true
+		w.mu.Unlock()
+		w.unblockOnce.Do(func() { close(w.unblockCh) })
+	}
+	return nil
+}
+func (w *deadlineBlockingResponseWriter) Write(p []byte) (int, error) {
+	w.enterOnce.Do(func() { close(w.writeEntered) })
+	<-w.unblockCh
+	w.mu.Lock()
+	past := w.deadlinePast
+	w.mu.Unlock()
+	if past {
+		return 0, os.ErrDeadlineExceeded
+	}
+	return w.body.Write(p)
+}
+
+// TestInterleavingEventStreamWriterInterruptUnblocksStalledWriteWithoutDeadlock proves that
+// Interrupt() / context cancellation unblocks an in-flight SSE Write without acquiring sw.mu,
+// marks the stream broken, and lets Close() complete immediately.
+func TestInterleavingEventStreamWriterInterruptUnblocksStalledWriteWithoutDeadlock(t *testing.T) {
+	bw := newDeadlineBlockingResponseWriter()
+	req := httptest.NewRequest(http.MethodGet, "/api/run?stream=sse", nil)
+	sw := newEventStreamWriterWithTimeout(bw, req, 5*time.Second)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	unbind := sw.BindCancel(ctx)
+	defer unbind()
+
+	emitErrCh := make(chan error, 1)
+	go func() {
+		emitErrCh <- sw.Emit(map[string]any{"type": "progress", "percent": 10})
+	}()
+
+	// Wait until Emit is holding sw.mu and blocked inside bw.Write.
+	select {
+	case <-bw.writeEntered:
+	case err := <-emitErrCh:
+		t.Fatalf("Emit exited before entering blocked Write: %v", err)
+	}
+
+	// Cancel context -> BindCancel invokes sw.Interrupt() -> expires write deadline without deadlocking on sw.mu.
+	cancel()
+
+	err := <-emitErrCh
+	if !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("expected deadline error from interrupted write, got %v", err)
+	}
+	if err := sw.Emit(map[string]any{"type": "progress", "percent": 20}); !errors.Is(err, ErrStreamBroken) {
+		t.Fatalf("expected ErrStreamBroken after broken write, got %v", err)
+	}
+	sw.Close()
+}
+
+// TestInterleavingLibraryScanStoreSupersedeAndCloseStrictSerialization verifies that
+// starting a second deep scan cancels the first and waits strictly for runner #1 to exit
+// before invoking runner #2 (zero concurrent deep runners), and Close() drains cleanly
+// while rejecting subsequent StartDeep calls with 503 stopping.
+func TestInterleavingLibraryScanStoreSupersedeAndCloseStrictSerialization(t *testing.T) {
+	st := newLibraryScanStore()
+
+	var activeRunners atomic.Int32
+	var maxActive atomic.Int32
+	scan1Entered := make(chan struct{})
+	scan1SawCancel := make(chan struct{})
+	releaseScan1Exit := make(chan struct{})
+	scan2Entered := make(chan struct{})
+	releaseScan2 := make(chan struct{})
+
+	var release1Once, release2Once sync.Once
+	release1 := func() { release1Once.Do(func() { close(releaseScan1Exit) }) }
+	release2 := func() { release2Once.Do(func() { close(releaseScan2) }) }
+	t.Cleanup(func() {
+		release1()
+		release2()
+		st.Close()
+	})
+
+	enter := func() {
+		cur := activeRunners.Add(1)
+		for {
+			prev := maxActive.Load()
+			if cur <= prev || maxActive.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+	}
+
+	view1, herr := st.StartDeep(1, "v1", func(cancelCh <-chan struct{}, _ func(map[string]any)) (map[string]any, map[string]any, bool, map[string]string) {
+		enter()
+		defer activeRunners.Add(-1)
+		close(scan1Entered)
+		<-cancelCh
+		close(scan1SawCancel)
+		<-releaseScan1Exit
+		return nil, nil, true, nil
+	})
+	if herr != nil {
+		t.Fatalf("StartDeep #1 failed: %v", herr)
+	}
+	scan1ID, _ := view1["scan_id"].(string)
+	<-scan1Entered
+
+	// StartDeep #2 cancels #1 and must NOT invoke runner #2 until runner #1 exits.
+	view2, herr := st.StartDeep(1, "v2", func(cancelCh <-chan struct{}, _ func(map[string]any)) (map[string]any, map[string]any, bool, map[string]string) {
+		enter()
+		defer activeRunners.Add(-1)
+		close(scan2Entered)
+		select {
+		case <-releaseScan2:
+			return map[string]any{"entries": []any{}}, map[string]any{"files": 1}, false, nil
+		case <-cancelCh:
+			return nil, nil, true, nil
+		}
+	})
+	if herr != nil {
+		t.Fatalf("StartDeep #2 failed: %v", herr)
+	}
+	scan2ID, _ := view2["scan_id"].(string)
+
+	// Runner #1 must observe cancellation while runner #2 is still blocked on <-prevDone.
+	<-scan1SawCancel
+	select {
+	case <-scan2Entered:
+		t.Fatal("runner #2 started before superseded runner #1 exited")
+	default:
+	}
+
+	// Let runner #1 exit -> runner #2 starts now.
+	release1()
+	<-scan2Entered
+
+	if maxActive.Load() != 1 {
+		t.Fatalf("expected strict serialization (maxActive=1), got %d", maxActive.Load())
+	}
+	if _, err := st.Status(1, scan1ID); err == nil || err.Status != http.StatusNotFound {
+		t.Fatalf("expected superseded scan1 to be 404, got %v", err)
+	}
+
+	// Close cancels scan #2 and waits for activeWg.
+	closeDone := make(chan struct{})
+	go func() {
+		defer close(closeDone)
+		st.Close()
+	}()
+	<-closeDone
+
+	if _, err := st.StartDeep(1, "v3", func(<-chan struct{}, func(map[string]any)) (map[string]any, map[string]any, bool, map[string]string) {
+		return nil, nil, false, nil
+	}); err == nil || err.Status != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 stopping after Close, got %v", err)
+	}
+	if status, err := st.Status(1, scan2ID); err != nil || status["state"] != "cancelled" {
+		t.Fatalf("expected scan2 cancelled after Close, got status=%v err=%v", status, err)
+	}
+}

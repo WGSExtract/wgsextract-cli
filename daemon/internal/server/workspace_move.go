@@ -272,6 +272,14 @@ func (s *Server) defaultMoveWorkspace(
 		}
 	}
 
+	// Preflight bundle state.json confinement/readability BEFORE moving any workspace files
+	// so symlinked, non-regular, or online-only state files fail cleanly with zero disk churn.
+	if bundleRoot != "" {
+		if _, _, serr := s.readBundleStateConfined(ctx, bundleRoot); serr != nil {
+			return "", "", mapBundleStateError(serr)
+		}
+	}
+
 	// Stop active tracked commands and managed job server before moving files.
 	stopCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -286,16 +294,25 @@ func (s *Server) defaultMoveWorkspace(
 		}
 	}
 
+	// Check whether from itself is a real directory (not a symlink) BEFORE moving so
+	// rollback knows whether directory contents moved with the rename or stayed in place.
+	linfo, lerr := os.Lstat(from)
+	movedDirItself := lerr == nil && linfo.Mode()&os.ModeSymlink == 0 && linfo.IsDir()
+
 	// Move workspace directory if it exists on disk, else create the target directory.
+	movedFromDisk := false
+	createdDestOnly := false
 	if _, serr := os.Stat(from); serr == nil {
 		remainingSource, err = moveDirectoryTree(ctx, from, dest, emit)
 		if err != nil {
 			return "", "", err
 		}
+		movedFromDisk = true
 	} else if errors.Is(serr, os.ErrNotExist) {
 		if err := os.MkdirAll(dest, 0o755); err != nil {
 			return "", "", err
 		}
+		createdDestOnly = true
 		if emit != nil {
 			emit(map[string]any{"type": "progress", "percent": 100})
 		}
@@ -303,29 +320,126 @@ func (s *Server) defaultMoveWorkspace(
 		return "", "", serr
 	}
 
-	// Rewrite path references inside the moved config.toml (if it exists).
+	var (
+		origCfgBytes  []byte
+		origCfgMode   os.FileMode = 0o600
+		origCfgTarget string
+		rewroteCfg    bool
+	)
+
+	canonFrom, ferr := auth.RealPathAllowingMissing(from)
+	if ferr != nil || canonFrom == "" {
+		canonFrom = filepath.Clean(from)
+	}
+	canonDest, derr := auth.RealPathAllowingMissing(dest)
+	if derr != nil || canonDest == "" {
+		canonDest = filepath.Clean(dest)
+	}
+
+	// Rewrite path references inside the moved config.toml (if it exists), snapshotting
+	// the exact canonical target and original bytes first so rollback restores the exact
+	// file that was rewritten verbatim without corrupting unrelated paths or symlinks.
 	movedCfg := filepath.Join(dest, "config.toml")
-	if _, serr := os.Stat(movedCfg); serr == nil {
+	if info, serr := os.Stat(movedCfg); serr == nil {
+		if perm := info.Mode().Perm(); perm != 0 {
+			origCfgMode = perm
+		}
 		_ = auth.WithSettingsFileLock(movedCfg, func(lockedTarget string) error {
-			doc, rerr := readConfigTOMLDoc(lockedTarget)
+			raw, rerr := os.ReadFile(lockedTarget)
 			if rerr != nil {
 				return rerr
+			}
+			doc, derr := readConfigTOMLDoc(lockedTarget)
+			if derr != nil {
+				return derr
 			}
 			relocated, _ := relocateAnyStrings(doc, from, dest).(map[string]any)
 			if relocated == nil {
 				relocated = doc
 			}
-			return writeConfigTOMLDocAtomically(lockedTarget, relocated)
+			if werr := writeConfigTOMLDocAtomically(lockedTarget, relocated); werr != nil {
+				return werr
+			}
+			origCfgBytes = raw
+			origCfgTarget = filepath.Clean(lockedTarget)
+			rewroteCfg = true
+			return nil
 		})
+	}
+
+	restoreConfig := func(target string) error {
+		return auth.WithSettingsFileLock(target, func(lockedTarget string) error {
+			return writeFileAtomic(lockedTarget, origCfgBytes, origCfgMode)
+		})
+	}
+
+	rollbackMove := func() (bool, error) {
+		if createdDestOnly {
+			return os.Remove(dest) == nil, nil
+		}
+		if !movedFromDisk {
+			return true, nil
+		}
+		if remainingSource == "" {
+			if rerr := os.Rename(dest, from); rerr == nil {
+				if rewroteCfg {
+					restoreTarget := origCfgTarget
+					if movedDirItself && isSameOrInsidePath(canonDest, origCfgTarget) {
+						restoreTarget = relocatePathPrefix(origCfgTarget, canonDest, canonFrom)
+					}
+					if cerr := restoreConfig(restoreTarget); cerr != nil {
+						return true, cerr
+					}
+				}
+				return true, nil
+			}
+			return false, nil
+		}
+		if rerr := os.Rename(remainingSource, from); rerr == nil {
+			_ = os.RemoveAll(dest)
+			remainingSource = ""
+			if rewroteCfg && !(movedDirItself && isSameOrInsidePath(canonDest, origCfgTarget)) {
+				if cerr := restoreConfig(origCfgTarget); cerr != nil {
+					return true, cerr
+				}
+			}
+			return true, nil
+		}
+		return false, nil
 	}
 
 	// Rewrite path references in bundle state.json (confined inside bundleRoot).
 	if bundleRoot != "" {
 		state, status, serr := s.readBundleStateConfined(ctx, bundleRoot)
-		if serr == nil && status == bundleStateOK {
+		if serr != nil {
+			mapped := mapBundleStateError(serr)
+			if rolledBack, restoreErr := rollbackMove(); rolledBack {
+				if restoreErr != nil {
+					return "", "", fmt.Errorf("%w (also failed to restore config.toml: %v)", mapped, restoreErr)
+				}
+				return "", "", mapped
+			}
+			return dest, remainingSource, mapped
+		}
+		if status == bundleStateOK {
 			relocated, _ := relocateAnyStrings(state, from, dest).(map[string]any)
 			if relocated != nil {
-				_, _ = s.saveBundleStatePatch(bundleRoot, relocated, nil)
+				if _, perr := s.saveBundleStatePatch(bundleRoot, relocated, func() error {
+					s.bundleMu.RLock()
+					defer s.bundleMu.RUnlock()
+					if s.setupContextChanging || (s.bundleRoot != "" && s.bundleRoot != bundleRoot) {
+						return &auth.HTTPError{Status: http.StatusPreconditionFailed, Message: "bundleStateStale", Code: "stale_bundle_generation"}
+					}
+					return nil
+				}); perr != nil {
+					if rolledBack, restoreErr := rollbackMove(); rolledBack {
+						if restoreErr != nil {
+							return "", "", fmt.Errorf("%w (also failed to restore config.toml: %v)", perr, restoreErr)
+						}
+						return "", "", perr
+					}
+					return dest, remainingSource, perr
+				}
 			}
 		}
 	}
