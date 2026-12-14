@@ -40,7 +40,9 @@ def select_vcf_input(args: object) -> str | None:
 
 def _is_standard_chrom_header(raw_line: bytes) -> bool:
     cols = raw_line.decode("utf-8", errors="replace").rstrip("\r\n").split("\t")
-    return len(cols) >= 8 and tuple(cols[:8]) == _FIXED_VCF_COLUMNS
+    if len(cols) < 8 or tuple(cols[:8]) != _FIXED_VCF_COLUMNS:
+        return False
+    return len(cols) == 8 or (len(cols) >= 10 and cols[8] == "FORMAT")
 
 
 def _read_text_vcf_header(path: str) -> str | None:
@@ -89,12 +91,18 @@ def _read_header(path: str) -> str:
     ).stdout
 
 
-def _extract_info_end(info: str) -> str:
+def _extract_info_end(info: str) -> str | None:
+    """Return INFO/END value, '.' when absent, or None for non-canonical values."""
     if info == ".":
         return "."
     for item in info.split(";"):
         if item.startswith("END="):
-            return item[4:]
+            value = item[4:]
+            if value == ".":
+                return "."
+            if not (value.isascii() and value.isdigit()):
+                return None
+            return value
     return "."
 
 
@@ -143,10 +151,13 @@ def _any_text_vcf_record(
                 if len(fields) < 8:
                     return None
                 pos = fields[1]
-                if not pos.isdecimal() or int(pos) < 1:
+                if not (pos.isascii() and pos.isdigit()) or int(pos) < 1:
+                    return None
+                end = _extract_info_end(fields[7])
+                if end is None:
                     return None
                 try:
-                    if matches(pos, fields[4], _extract_info_end(fields[7])):
+                    if matches(pos, fields[4], end):
                         return True
                 except ValueError:
                     return None

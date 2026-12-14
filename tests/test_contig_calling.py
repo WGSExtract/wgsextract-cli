@@ -62,6 +62,8 @@ def _session_slot(
     slot.parent.mkdir(parents=True, exist_ok=True)
     with exclusive_lock(slot.parent / f".{name}.lock", timeout=180):
         if not ready.is_file():
+            if slot.exists():
+                shutil.rmtree(slot)
             slot.mkdir(parents=True, exist_ok=True)
             build(slot)
             _atomic_write_text(ready, "ok\n")

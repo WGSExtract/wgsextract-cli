@@ -179,6 +179,8 @@ def _sample_template(tmp_path_factory: pytest.TempPathFactory) -> SimpleNamespac
         root.parent.mkdir(parents=True, exist_ok=True)
         with exclusive_lock(root.parent / ".gvcf-sample.lock", timeout=180):
             if not ready.is_file():
+                if root.exists():
+                    shutil.rmtree(root)
                 root.mkdir(parents=True, exist_ok=True)
                 write_fasta(root / "hg38.fa", sequences, assembly="GRCh38")
                 rows = [

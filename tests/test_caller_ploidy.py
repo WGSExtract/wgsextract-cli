@@ -346,6 +346,8 @@ def _unknown_sex_sample(
         root.parent.mkdir(parents=True, exist_ok=True)
         with exclusive_lock(root.parent / ".unknown-sex-2634.lock", timeout=180):
             if not ready.is_file():
+                if root.exists():
+                    shutil.rmtree(root)
                 root.mkdir(parents=True, exist_ok=True)
                 rng = random.Random(2634)
                 sequences = {
@@ -663,6 +665,8 @@ def _t2t_sample(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
         root.parent.mkdir(parents=True, exist_ok=True)
         with exclusive_lock(root.parent / ".t2t-1334.lock", timeout=180):
             if not ready.is_file():
+                if root.exists():
+                    shutil.rmtree(root)
                 root.mkdir(parents=True, exist_ok=True)
                 ref, [bam] = t2t_stand_in(root, "sample")
                 _atomic_write_text(ready, f"{ref}\n{bam}\n")

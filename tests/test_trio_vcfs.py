@@ -956,3 +956,60 @@ def test_2639_trio_vcf_keeps_hemizygous_x_linked_calls(tmp_path: Path) -> None:
     assert _ids(daughter_out / "trio_comphet_inconclusive.vcf.gz") == [
         "daughter_comphet_uncertain"
     ]
+
+
+def test_vcf_input_non_canonical_end_matches_bcftools(tmp_path: Path) -> None:
+    """Non-canonical INFO/END values such as END=+20 must delegate to bcftools
+    so gVCF classification stays identical to HTSlib."""
+    from wgsextract_cli.core.utils import run_command
+    from wgsextract_cli.core.vcf_input import is_gvcf
+
+    vcf = tmp_path / "signed_end.vcf"
+    vcf.write_text(
+        HEADER
+        + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        + "chr1\t10\t.\tA\t.\t50\tPASS\tEND=+20\tGT:GQ\t0/0:99\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    queried = run_command(
+        [
+            "bcftools",
+            "query",
+            "--allow-undef-tags",
+            "-f",
+            "%POS\t%ALT\t%INFO/END\n",
+            str(vcf),
+        ],
+        capture_output=True,
+    ).stdout.strip()
+    pos, alt, end = queried.split("\t")
+    expected = alt == "." and end.isdecimal() and int(end) >= int(pos)
+    assert expected is True
+    assert is_gvcf(str(vcf)) is expected
+
+
+def test_vcf_input_non_format_ninth_column_falls_back_to_bcftools(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A #CHROM header whose 9th column is not FORMAT must fall back to
+    HTSlib/bcftools instead of being accepted by the fast text scanner."""
+    from wgsextract_cli.core.utils import ToolExecutionError
+    from wgsextract_cli.core.vcf_input import is_gvcf
+
+    bad = tmp_path / "bad_col9.vcf"
+    bad.write_text(
+        HEADER
+        + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tGT\tSample\n"
+        + "chr1\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    with pytest.raises(
+        ToolExecutionError, match="FORMAT is missing|could not parse header"
+    ):
+        is_gvcf(str(bad))
+    capfd.readouterr()
+    with pytest.raises(ToolExecutionError, match="bcftools failed"):
+        is_gvcf(str(bad), header=HEADER)
+    assert "FORMAT is missing" in capfd.readouterr().err

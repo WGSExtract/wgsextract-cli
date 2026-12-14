@@ -418,6 +418,8 @@ def _realign_source_template(
         root.parent.mkdir(parents=True, exist_ok=True)
         with exclusive_lock(root.parent / ".realign-source.lock", timeout=180):
             if not meta.is_file():
+                if root.exists():
+                    shutil.rmtree(root)
                 root.mkdir(parents=True, exist_ok=True)
                 source, ref = _mem3_realign_source(root)
                 _atomic_write_text(meta, json.dumps({"source": source, "ref": ref}))
@@ -460,6 +462,8 @@ def _upstream_baselines(tmp_path_factory):
             root.mkdir(parents=True, exist_ok=True)
             with exclusive_lock(root / f".{slug}.lock", timeout=180):
                 if not meta.is_file():
+                    if slot.exists():
+                        shutil.rmtree(slot)
                     reads = _mem3_reads(slot, comment=comment)
                     memory = psutil.virtual_memory()._replace(
                         total=64 * GIB, available=64 * GIB
