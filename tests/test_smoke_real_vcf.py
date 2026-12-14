@@ -3,7 +3,8 @@ import subprocess
 
 import pytest
 
-from tests.smoke_utils import check_tool, ensure_fake_data, run_cli, verify_vcf
+from tests.cli_helpers import run_cli
+from tests.smoke_utils import check_tool, ensure_fake_data, verify_vcf
 
 pytestmark = pytest.mark.shared_fake_data
 

@@ -6,18 +6,13 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal, overload
 
+from ._header_parsing import vcf_header_samples as _vcf_header_samples
 from .paths import PathInput
 from .utils import UsageError, run_command
 
+header_samples = _vcf_header_samples
+
 COHORT_INFO = frozenset({"AC", "AN", "AF", "NS", "DP", "DP4"})
-
-
-def header_samples(header: str) -> list[str]:
-    """Return sample columns, in file order, from the VCF column header."""
-    for line in header.splitlines():
-        if line.startswith("#CHROM\t"):
-            return line.split("\t")[9:]
-    return []
 
 
 def list_samples(path: PathInput) -> list[str]:

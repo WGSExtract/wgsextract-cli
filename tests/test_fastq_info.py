@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 
+from tests.cli_helpers import parse_wgsextract
 from wgsextract_cli import api
 from wgsextract_cli.api import FastqInfoParams, InfoParams
-from wgsextract_cli.cli.parser import build_parser, parse_args
 from wgsextract_cli.commands.fastq_info import compression, interleaved
 from wgsextract_cli.core.input_kinds import input_kind
 
@@ -128,8 +128,7 @@ def test_input_kind_reads_gzipped_content(tmp_path):
 
 
 def _parse(*argv: str):
-    parser, base_parser = build_parser()
-    return parse_args(parser, base_parser, list(argv))[0]
+    return parse_wgsextract(*argv)[0]
 
 
 @pytest.mark.parametrize(
@@ -227,13 +226,14 @@ def test_genome_with_a_configured_fastq_input_still_describes_its_bam(tmp_path):
     # choose the command when --genome names the sample.
     fastq = tmp_path / "s_R1.fastq.gz"
     fastq.write_bytes(b"")
-    parser, base_parser = build_parser()
-    args = parser.parse_args(["info", "--genome", "joe"])
+    args, _ = parse_wgsextract("info", "--genome", "joe")
     args.input = str(fastq)
     args._command, args._explicit_dests = "info", {"genome"}
+    import argparse
+
     from wgsextract_cli.cli.info_routing import route_info
 
-    route_info(args, parser)
+    route_info(args, argparse.ArgumentParser())
     assert args._command == "info"
 
 

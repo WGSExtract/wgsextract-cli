@@ -19,9 +19,10 @@ class StageThreadPlan:
     calling: int
 
     def record(self) -> None:
-        from wgsextract_cli.core.results import current_result
+        from wgsextract_cli.core.result_context import active_result
 
-        current_result().provenance.params["thread_plan"] = asdict(self)
+        if (result := active_result()) is not None:
+            result.provenance.params["thread_plan"] = asdict(self)
 
 
 def stage_thread_plan(

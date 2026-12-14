@@ -23,6 +23,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from wgsextract_cli.api._cli import cli_handler as _cli_handler
 from wgsextract_cli.api._platform_support import (
     SOMALIER_WINDOWS_UNSUPPORTED,
     require_somalier_platform,
@@ -868,3 +869,6 @@ def _print_summary(samples: list[Sample], pairs: list[Pair]) -> None:
             )
     elif len(samples) > 1:
         human_output("\nNo related pairs.")
+
+
+cmd_relate = _cli_handler(AncestryRelateParams, run_relate)

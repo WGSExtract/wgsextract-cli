@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.aadr_fixtures import fake_aadr_download as fake_aadr_download
 from tests.cli_helpers import run_wgsextract
 from tests.http_server import serving
 from wgsextract_cli import api

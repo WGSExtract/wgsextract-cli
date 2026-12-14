@@ -14,10 +14,10 @@ from typing import Any
 
 import pytest
 
+from tests.cli_helpers import run_cli
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_tools, reference_for_vcf
-from tests.smoke_utils import run_cli
 from tests.test_vcf_annotations import (
     REVEL_HEADER,
     SAMPLE_ROWS,

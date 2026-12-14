@@ -14,7 +14,7 @@ import pytest
 from tests.cli_helpers import run_wgsextract
 from tests.htslib_helpers import needs_htslib
 from wgsextract_cli.commands import qc as qc_entry
-from wgsextract_cli.commands.qc import bam_writer, fake_data
+from wgsextract_cli.commands.qc import bam_writer, fake_data, fake_data_cmd
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
@@ -403,11 +403,13 @@ def test_cmd_fake_data_parses_types_and_uses_installed_library_genome(
             {"code": "hg38", "final": "hg38.fa.gz", "md5": "bbb"},
         ],
     )
-    monkeypatch.setattr(qc_entry, "verify_dependencies", lambda _t: None)
-    monkeypatch.setattr(qc_entry, "log_dependency_info", lambda _t: None)
+    monkeypatch.setattr(fake_data_cmd, "verify_dependencies", lambda _t: None)
+    monkeypatch.setattr(fake_data_cmd, "log_dependency_info", lambda _t: None)
     calls = []
     monkeypatch.setattr(
-        qc_entry, "generate_fake_genomics_data", lambda *a, **k: calls.append((a, k))
+        fake_data_cmd,
+        "generate_fake_genomics_data",
+        lambda *a, **k: calls.append((a, k)),
     )
     outdir = tmp_path / "new" / "dir"
     qc_entry.cmd_fake_data(
@@ -431,11 +433,11 @@ def test_cmd_fake_data_parses_types_and_uses_installed_library_genome(
 
 
 def test_cmd_fake_data_ignores_ref_directory_without_fasta(tmp_path, monkeypatch):
-    monkeypatch.setattr(qc_entry, "verify_dependencies", lambda _t: None)
-    monkeypatch.setattr(qc_entry, "log_dependency_info", lambda _t: None)
+    monkeypatch.setattr(fake_data_cmd, "verify_dependencies", lambda _t: None)
+    monkeypatch.setattr(fake_data_cmd, "log_dependency_info", lambda _t: None)
     calls = []
     monkeypatch.setattr(
-        qc_entry, "generate_fake_genomics_data", lambda *a, **k: calls.append(a)
+        fake_data_cmd, "generate_fake_genomics_data", lambda *a, **k: calls.append(a)
     )
     empty = tmp_path / "empty"
     empty.mkdir()
