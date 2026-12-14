@@ -34,24 +34,9 @@ def _has_git_dir(path: Path) -> bool:
     return any((parent / ".git").exists() for parent in (path, *path.parents))
 
 
-def _read_cached_baselines(
-    path: Path,
-) -> tuple[dict[str, dict[str, Any]], list[Finding]] | None:
-    if not path.is_file():
-        return None
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-        return payload["baselines"], [Finding(*row) for row in payload["problems"]]
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
-
-
-def _write_cached_baselines(
-    path: Path,
+def _serialize_baselines(
     result: tuple[dict[str, dict[str, Any]], list[Finding]],
-) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+) -> str:
     payload = {
         "baselines": result[0],
         "problems": [
@@ -59,7 +44,31 @@ def _write_cached_baselines(
             for f in result[1]
         ],
     }
-    tmp.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+    return json.dumps(payload, separators=(",", ":"))
+
+
+def _deserialize_baselines(
+    text: str,
+) -> tuple[dict[str, dict[str, Any]], list[Finding]]:
+    payload = json.loads(text)
+    return payload["baselines"], [Finding(*row) for row in payload["problems"]]
+
+
+def _read_cached_baselines_text(path: Path) -> str | None:
+    if not path.is_file():
+        return None
+    try:
+        text = path.read_text(encoding="utf-8")
+        _deserialize_baselines(text)
+        return text
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _write_cached_baselines_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, path)
 
 
@@ -68,25 +77,23 @@ def _cache_pure_contract_work(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> Iterator[None]:
     """Memoize pure schema flattening, immutable checkout baselines, and
-    non-git temp-repo baseline loads within this test session only."""
+    non-git temp-repo baseline loads within this test session only, always
+    returning freshly deserialized independent copies to each caller."""
     cache_dir = shared_basetemp_cache(tmp_path_factory, "output-contracts")
     orig_flatten = baselines.flatten
     orig_effective = baselines.effective_baselines
     orig_git = baselines.git
-    flatten_cache: dict[str, dict[str, dict[str, Any]]] = {}
-    root_baselines_cache: list[tuple[dict[str, dict[str, Any]], list[Finding]]] = []
-    nongit_baselines_cache: dict[
-        tuple[tuple[str, bytes], ...],
-        tuple[dict[str, dict[str, Any]], list[Finding]],
-    ] = {}
+    flatten_cache: dict[str, str] = {}
+    root_baselines_cache: list[str] = []
+    nongit_baselines_cache: dict[tuple[tuple[str, bytes], ...], str] = {}
 
     def cached_flatten(schema: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
         key = json.dumps(schema, sort_keys=True, separators=(",", ":"))
         cached = flatten_cache.get(key)
         if cached is None:
-            cached = orig_flatten(schema)
+            cached = json.dumps(orig_flatten(schema), separators=(",", ":"))
             flatten_cache[key] = cached
-        return cached
+        return json.loads(cached)
 
     def cached_effective(
         root: Path, base: str | None
@@ -94,45 +101,31 @@ def _cache_pure_contract_work(
         if base is None and root == ROOT:
             if not root_baselines_cache:
                 disk = cache_dir / "root-effective.json"
-                loaded = _read_cached_baselines(disk)
-                if loaded is None:
-                    loaded = orig_effective(root, None)
-                    _write_cached_baselines(disk, loaded)
-                root_baselines_cache.append(loaded)
-            cached_map, cached_problems = root_baselines_cache[0]
-            return cached_map, list(cached_problems)
+                text = _read_cached_baselines_text(disk)
+                if text is None:
+                    text = _serialize_baselines(orig_effective(root, None))
+                    _write_cached_baselines_text(disk, text)
+                root_baselines_cache.append(text)
+            return _deserialize_baselines(root_baselines_cache[0])
         if base is None and not _has_git_dir(root):
             key = tuple(baselines.worktree_baselines(root).items())
-            cached = nongit_baselines_cache.get(key)
-            if cached is None:
+            text = nongit_baselines_cache.get(key)
+            if text is None:
                 digest = hashlib.sha256(
                     b"\0".join(name.encode() + b"\0" + data for name, data in key)
                 ).hexdigest()[:16]
                 disk = cache_dir / f"nongit-{digest}.json"
-                loaded = _read_cached_baselines(disk)
-                if loaded is None:
-                    loaded = orig_effective(root, None)
-                    _write_cached_baselines(disk, loaded)
-                cached = loaded
-                nongit_baselines_cache[key] = cached
-            return cached[0], list(cached[1])
+                text = _read_cached_baselines_text(disk)
+                if text is None:
+                    text = _serialize_baselines(orig_effective(root, None))
+                    _write_cached_baselines_text(disk, text)
+                nongit_baselines_cache[key] = text
+            return _deserialize_baselines(text)
         return orig_effective(root, base)
 
     def fast_git(root: Path, *args: str) -> bytes | None:
-        if root != ROOT:
-            if not _has_git_dir(root):
-                return None
-            if (
-                len(args) == 4
-                and args[:3] == ("rev-parse", "--verify", "--quiet")
-                and args[3].startswith("refs/tags/")
-                and args[3].endswith("^{commit}")
-                and (root / ".git").is_dir()
-                and not (root / ".git/packed-refs").exists()
-            ):
-                tag = args[3][len("refs/tags/") : -len("^{commit}")]
-                if not (root / ".git/refs/tags" / tag).exists():
-                    return None
+        if root != ROOT and not _has_git_dir(root):
+            return None
         return orig_git(root, *args)
 
     with pytest.MonkeyPatch.context() as mp:

@@ -270,12 +270,20 @@ def test_quiet_aligner_heartbeat_tells_slow_batch_from_stall(
     the heartbeat repeated the same read count, which looked like a hang."""
     stop = tmp_path / "stop"
     expected_log = f"{Path(sys.executable).stem} {state}: no progress for"
+    ticks_in_state = 0
 
     class _SignalingHeartbeat(Heartbeat):
         def report(self) -> None:
+            nonlocal ticks_in_state
             super().report()
-            if expected_log in caplog.text:
-                stop.touch()
+            if (
+                expected_log in caplog.text
+                and self.worker is not None
+                and self.worker.running()
+            ):
+                ticks_in_state += 1
+                if ticks_in_state >= 2:
+                    stop.touch()
 
     monkeypatch.setattr(
         utils,
@@ -295,6 +303,7 @@ def test_quiet_aligner_heartbeat_tells_slow_batch_from_stall(
         with (tmp_path / "out").open("wb") as output:
             utils.run_pipeline([stage], stdout=output, heartbeat=True)
     assert expected_log in caplog.text
+    assert ticks_in_state >= 2
     stalls = [w.code for w in result.warnings if w.code == "aligner_stalled"]
     assert stalls == (["aligner_stalled"] if state == "stalled" else [])
 

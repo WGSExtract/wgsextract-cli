@@ -1,21 +1,12 @@
 """The per-command tools and runtime classes that help publishes stay true to the code."""
 
-import ast
-import dis
-import functools
 import json
 import os
 import re
-import textwrap
-import types
-from collections.abc import Callable, Mapping
-from pathlib import Path
-from typing import Any
 
 import pytest
 
-from tests import dependency_scan as ds
-from tests.dependency_scan import Scan, tool_vocabulary
+from tests.dependency_scan import Scan, scan_handlers, tool_vocabulary
 from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.cli import help as cli_help
 from wgsextract_cli.cli import parser
@@ -29,176 +20,6 @@ from wgsextract_cli.commands._command_needs import (
 from wgsextract_cli.commands._help_catalog import COMMAND_HELP
 from wgsextract_cli.core.warnings import EXPECTED_TIME
 from wgsextract_cli.main import main
-
-_INTERESTING_NAMES = ds.CHECKS | ds.PROBES | ds.RUNNERS | {"print_warning"}
-
-
-def _contains_vocab_str(value: object, vocab: Mapping[str, str]) -> bool:
-    if isinstance(value, str):
-        return value in vocab
-    if isinstance(value, (tuple, frozenset)):
-        return any(_contains_vocab_str(item, vocab) for item in value)
-    return False
-
-
-def _add_vocab_strs(value: object, vocab: Mapping[str, str], out: set[str]) -> None:
-    if isinstance(value, str):
-        if value in vocab:
-            out.add(value)
-    elif isinstance(value, (tuple, frozenset)):
-        for item in value:
-            _add_vocab_strs(item, vocab, out)
-
-
-def _import_fromlist_const_indices(code: types.CodeType) -> set[int]:
-    """Return co_consts indices used only as ``from ... import ...`` fromlists."""
-    indices: set[int] = set()
-    prev_const: int | None = None
-    for instr in dis.get_instructions(code):
-        if instr.opname == "IMPORT_NAME" and prev_const is not None:
-            indices.add(prev_const)
-        prev_const = instr.arg if instr.opname == "LOAD_CONST" else None
-    return indices
-
-
-def _walk_code(
-    code: types.CodeType,
-    vocab: Mapping[str, str],
-    names: set[str],
-    strs: set[str],
-) -> None:
-    names.update(code.co_names)
-    consts = code.co_consts
-    has_vocab_tuple = any(
-        isinstance(c, tuple) and _contains_vocab_str(c, vocab) for c in consts
-    )
-    skip = _import_fromlist_const_indices(code) if has_vocab_tuple else ()
-    for idx, const in enumerate(consts):
-        if isinstance(const, types.CodeType):
-            _walk_code(const, vocab, names, strs)
-        elif idx not in skip:
-            _add_vocab_strs(const, vocab, strs)
-
-
-def _max_lineno(code: types.CodeType) -> int:
-    highest = code.co_firstlineno
-    for _, _, line in code.co_lines():
-        if line is not None and line > highest:
-            highest = line
-    for const in code.co_consts:
-        if isinstance(const, types.CodeType):
-            sub = _max_lineno(const)
-            if sub > highest:
-                highest = sub
-    return highest
-
-
-def _fast_scan_handlers(
-    handlers: Mapping[str, Callable[..., Any]],
-) -> dict[str, Scan]:
-    """Equivalent to ``dependency_scan.scan_handlers`` without parsing ASTs for
-    functions that neither invoke tool checks/runners nor forward parameters."""
-    vocab = tool_vocabulary()
-    orig_definition = ds._definition
-    file_lines: dict[str, list[str]] = {}
-
-    @functools.cache
-    def fast_definition(func: Callable[..., Any]) -> ast.AST | None:
-        code = getattr(func, "__code__", None)
-        if code is None or code.co_name == "<lambda>":
-            return orig_definition(func)
-        filename = code.co_filename
-        lines = file_lines.get(filename)
-        if lines is None:
-            try:
-                lines = (
-                    Path(filename).read_text(encoding="utf-8").splitlines(keepends=True)
-                )
-            except OSError:
-                return orig_definition(func)
-            file_lines[filename] = lines
-        start = code.co_firstlineno - 1
-        if start < 0 or start >= len(lines):
-            return orig_definition(func)
-        first_line = lines[start]
-        stripped = first_line.lstrip()
-        if not (stripped.startswith("def ") or stripped.startswith("async def ")):
-            return orig_definition(func)
-        base_indent = len(first_line) - len(stripped)
-        end = min(len(lines), _max_lineno(code))
-        while end < len(lines):
-            line = lines[end]
-            s = line.lstrip()
-            if s and not s.startswith("#") and (len(line) - len(s)) <= base_indent:
-                break
-            end += 1
-        try:
-            tree = ast.parse(
-                textwrap.dedent("".join(lines[start:end])), filename=filename
-            )
-        except SyntaxError:
-            return orig_definition(func)
-        if tree.body and isinstance(
-            tree.body[0], (ast.FunctionDef, ast.AsyncFunctionDef)
-        ):
-            return tree.body[0]
-        return orig_definition(func)
-
-    def fast_function_scan(
-        func: types.FunctionType,
-    ) -> tuple[Scan, list[types.FunctionType]]:
-        names: set[str] = set()
-        strs: set[str] = set()
-        _walk_code(func.__code__, vocab, names, strs)
-        if names & _INTERESTING_NAMES:
-            return ds._function_scan(func)
-
-        scope = func.__globals__
-
-        targets = [
-            cell.cell_contents
-            for cell in func.__closure__ or ()
-            if isinstance(cell.cell_contents, types.FunctionType)
-        ]
-        containers: list[Any] = []
-        for name in names:
-            value = scope.get(name)
-            if isinstance(value, types.FunctionType):
-                if value.__module__.startswith("wgsextract_cli"):
-                    targets.append(value)
-            elif isinstance(value, (types.ModuleType, type)):
-                containers.append(value)
-        seen_containers: set[int] = set()
-        while containers:
-            obj = containers.pop()
-            oid = id(obj)
-            if oid in seen_containers:
-                continue
-            seen_containers.add(oid)
-            obj_dict = getattr(obj, "__dict__", None)
-            if obj_dict is None:
-                continue
-            for name in names:
-                if name not in obj_dict:
-                    continue
-                value = obj_dict[name]
-                if isinstance(value, types.FunctionType):
-                    if value.__module__.startswith("wgsextract_cli"):
-                        targets.append(value)
-                elif isinstance(value, (types.ModuleType, type)):
-                    containers.append(value)
-
-        for target in targets:
-            if ds._forwarded_param(target) is not None:
-                return ds._function_scan(func)
-        return Scan(mentioned=strs), targets
-
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(ds, "_definition", fast_definition)
-        lookup = functools.cache(fast_function_scan)
-        return {
-            path: ds._scan(handler, lookup, vocab) for path, handler in handlers.items()
-        }
 
 
 @pytest.fixture(scope="module")
@@ -225,7 +46,7 @@ def scans(
             }
         except (OSError, ValueError, KeyError, TypeError):
             pass
-    computed = _fast_scan_handlers(
+    computed = scan_handlers(
         {entry.path: entry.parser._defaults["func"] for entry in entries}
     )
     cache_file.parent.mkdir(parents=True, exist_ok=True)

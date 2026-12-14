@@ -6,30 +6,21 @@ from __future__ import annotations
 import csv
 import gzip
 import json
-import os
 import shutil
-import sys
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator
 from importlib import resources
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from tests.fakes.in_process_cli import (
-    _CompletedProcess,
-    _deliver_stream,
-    _matches_executable,
-)
 from tests.htslib_helpers import needs_htslib, sam_to_bam
 from tests.http_server import serving
 from tests.smoke_utils import state_directory_setting
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vep_pgs_helpers import bgzip_index_fast, run_cli_in_process
 from wgsextract_cli.core import gene_map as gm
-from wgsextract_cli.core import panel, process_registry
-from wgsextract_cli.core import utils as core_utils
-from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core import panel
 from wgsextract_cli.core.gene_map import download_gene_maps
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
@@ -37,77 +28,56 @@ pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 _ANNOTATIONS_CACHE: dict[str, panel.Annotations] = {}
 
 
-class _InProcessResult(_CompletedProcess):
-    def __enter__(self) -> _InProcessResult:
-        return self
+class _FilteredBytesResource:
+    def __init__(self, payload: bytes) -> None:
+        self._payload = payload
 
-    def __exit__(self, *_exc: object) -> None:
-        for stream in (self.stdout, self.stderr):
-            if stream is not None and hasattr(stream, "close"):
-                stream.close()
+    def read_bytes(self) -> bytes:
+        return self._payload
+
+
+class _FilteredFilesRoot:
+    def __init__(self, real_root: Any, target: str, payload: bytes) -> None:
+        self._real_root = real_root
+        self._target = target
+        self._payload = payload
+
+    def joinpath(self, *descendants: str) -> Any:
+        if len(descendants) == 1 and descendants[0] == self._target:
+            return _FilteredBytesResource(self._payload)
+        return self._real_root.joinpath(*descendants)
+
+
+_ORIG_LOAD_ANNOTATIONS = panel.load_annotations.__wrapped__
 
 
 def _load_brca_annotations(build: str) -> panel.Annotations:
-    """Load the real shipped gene table filtered to contigs, header, and BRCA* rows."""
+    """Invoke the real production ``panel.load_annotations`` parser on the
+    shipped gene table filtered to contigs, headers, and BRCA* rows."""
     cached = _ANNOTATIONS_CACHE.get(build)
     if cached is not None:
         return cached
-    resource = resources.files("wgsextract_cli").joinpath(
-        f"assets/panel/genes_{build}.tsv.gz"
+    target = f"assets/panel/genes_{build}.tsv.gz"
+    real_files = resources.files
+    real_root = real_files("wgsextract_cli")
+    raw = gzip.decompress(real_root.joinpath(target).read_bytes())
+    filtered = b"".join(
+        line
+        for line in raw.splitlines(keepends=True)
+        if line.startswith((b"#", b"chrom\t")) or b"\tBRCA" in line
     )
-    raw = gzip.decompress(resource.read_bytes())
-    contigs: dict[str, int] = {}
-    loci: dict[str, list[panel.Locus]] = {}
-    aliases: dict[str, set[str]] = {}
-    genes: dict[str, panel.Gene] = {}
-    hgnc: dict[str, str] = {}
-    source = ""
-    columns: list[str] = []
-    for raw_line in raw.splitlines():
-        if not (raw_line.startswith((b"#", b"chrom\t")) or b"\tBRCA" in raw_line):
-            continue
-        line = raw_line.decode("utf-8")
-        if line.startswith("#contig\t"):
-            _, name, length = line.split("\t")
-            contigs[name] = int(length)
-        elif line.startswith("# Genes"):
-            source = f"NCBI RefSeq {line.split('annotation ', 1)[1].split()[0]}"
-        elif line.startswith("chrom\t"):
-            columns = line.split("\t")
-        elif not line.startswith("#"):
-            row = dict(zip(columns, line.split("\t"), strict=True))
-            symbol = row["symbol"]
-            key = symbol.upper()
-            loci.setdefault(key, []).append(
-                panel.Locus(row["chrom"], int(row["start"]), int(row["end"]), symbol)
-            )
-            for alias in filter(None, row["synonyms"].split(",")):
-                aliases.setdefault(alias.upper(), set()).add(symbol)
-            gene = panel.Gene(
-                symbol,
-                row["gene_id"],
-                row["hgnc_id"],
-                row["biotype"],
-                int(row["cds_bp"]) if row["cds_bp"] else None,
-                row["cds_transcript"],
-                row["cds_basis"],
-            )
-            known = genes.get(key)
-            if known is None or panel._BASIS_RANK.get(
-                gene.cds_basis, 3
-            ) < panel._BASIS_RANK.get(known.cds_basis, 3):
-                genes[key] = gene
-            if gene.hgnc_id:
-                hgnc.setdefault(gene.hgnc_id, key)
-    result = panel.Annotations(
-        build,
-        source,
-        contigs,
-        {k: tuple(v) for k, v in loci.items()},
-        {k: tuple(sorted(v)) for k, v in aliases.items() if k not in loci},
-        genes,
-        hgnc,
-    )
+    payload = gzip.compress(filtered, compresslevel=1)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(
+            panel.resources,
+            "files",
+            lambda pkg: (
+                _FilteredFilesRoot(real_root, target, payload)
+                if pkg == "wgsextract_cli"
+                else real_files(pkg)
+            ),
+        )
+        result = _ORIG_LOAD_ANNOTATIONS(build)
     _ANNOTATIONS_CACHE[build] = result
     return result
 
@@ -117,223 +87,6 @@ def _fast_brca_annotations() -> Iterator[None]:
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(panel, "load_annotations", _load_brca_annotations)
         yield
-
-
-def _read_text_lines(path: Path) -> list[str] | None:
-    if not path.is_file():
-        return None
-    raw = path.read_bytes()
-    text = (
-        gzip.decompress(raw).decode("utf-8")
-        if raw[:2] == b"\x1f\x8b"
-        else raw.decode("utf-8")
-    )
-    return text.splitlines(keepends=True)
-
-
-def _parse_region(spec: str) -> tuple[str, int, int] | None:
-    if ":" not in spec or "-" not in spec:
-        return None
-    chrom, span = spec.rsplit(":", 1)
-    start_s, end_s = span.split("-", 1)
-    try:
-        return chrom, int(start_s), int(end_s)
-    except ValueError:
-        return None
-
-
-def _run_read_only_query(
-    parts: list[str],
-    bcftools_exe: str | None,
-    tabix_exe: str | None,
-    env: Any,
-) -> tuple[int, str, str] | None:
-    if len(parts) < 3:
-        return None
-    exe = parts[0]
-    if _matches_executable(exe, tabix_exe, env):
-        # tabix <bed.gz> <chrom>:<start>-<end>
-        if len(parts) == 3 and not parts[1].startswith("-"):
-            bed = Path(parts[1])
-            region = _parse_region(parts[2])
-            if region is None or not Path(f"{bed}.tbi").is_file():
-                return None
-            lines = _read_text_lines(bed)
-            if lines is None:
-                return None
-            chrom, start, end = region
-            matched: list[str] = []
-            for line in lines:
-                if line.startswith("#") or not line.strip():
-                    continue
-                cols = line.split("\t")
-                if len(cols) >= 3 and cols[0] == chrom:
-                    s0, e0 = int(cols[1]), int(cols[2])
-                    if s0 < end and e0 >= start:
-                        matched.append(line)
-            return 0, "".join(matched), ""
-        return None
-    if _matches_executable(exe, bcftools_exe, env):
-        # bcftools query -l <vcf>
-        if len(parts) == 4 and parts[1:3] == ["query", "-l"]:
-            lines = _read_text_lines(Path(parts[3]))
-            if lines is None:
-                return None
-            for line in lines:
-                if line.startswith("#CHROM\t"):
-                    samples = line.rstrip("\n").split("\t")[9:]
-                    return 0, "".join(f"{s}\n" for s in samples), ""
-            return None
-        # bcftools view -h <vcf>
-        if len(parts) == 4 and parts[1:3] == ["view", "-h"]:
-            lines = _read_text_lines(Path(parts[3]))
-            if lines is None:
-                return None
-            return 0, "".join(line for line in lines if line.startswith("#")), ""
-        # bcftools view --no-version [-r REGION] [--samples-file FILE] [--no-update] <vcf>
-        if parts[1] == "view":
-            region_spec: str | None = None
-            samples_file: Path | None = None
-            i = 2
-            while i < len(parts) - 1:
-                arg = parts[i]
-                if arg in ("--no-version", "--no-update"):
-                    i += 1
-                elif arg == "-r" and i + 1 < len(parts) - 1:
-                    region_spec = parts[i + 1]
-                    i += 2
-                elif arg == "--samples-file" and i + 1 < len(parts) - 1:
-                    samples_file = Path(parts[i + 1])
-                    i += 2
-                else:
-                    return None
-            vcf = Path(parts[-1])
-            if region_spec is not None and not any(
-                Path(f"{vcf}{s}").is_file() for s in (".tbi", ".csi")
-            ):
-                return None
-            region = _parse_region(region_spec) if region_spec is not None else None
-            if region_spec is not None and region is None:
-                return None
-            lines = _read_text_lines(vcf)
-            if lines is None:
-                return None
-            selected_indices: list[int] | None = None
-            if samples_file is not None:
-                if not samples_file.is_file():
-                    return None
-                wanted = [
-                    s
-                    for s in samples_file.read_text(encoding="utf-8").splitlines()
-                    if s
-                ]
-                header_samples: list[str] | None = None
-                for line in lines:
-                    if line.startswith("#CHROM\t"):
-                        header_samples = line.rstrip("\n").split("\t")[9:]
-                        break
-                if header_samples is None or any(
-                    s not in header_samples for s in wanted
-                ):
-                    return None
-                selected_indices = [9 + header_samples.index(s) for s in wanted]
-            out: list[str] = []
-            for line in lines:
-                if line.startswith("##"):
-                    out.append(line)
-                elif line.startswith("#CHROM\t"):
-                    if selected_indices is not None:
-                        cols = line.rstrip("\n").split("\t")
-                        out.append(
-                            "\t".join(
-                                cols[:9] + [cols[idx] for idx in selected_indices]
-                            )
-                            + "\n"
-                        )
-                    else:
-                        out.append(line)
-                elif line.strip():
-                    cols = line.rstrip("\n").split("\t")
-                    if region is not None:
-                        chrom, start, end = region
-                        pos = int(cols[1])
-                        rec_end = pos + len(cols[3]) - 1
-                        if cols[0] != chrom or pos > end or rec_end < start:
-                            continue
-                    if selected_indices is not None:
-                        out.append(
-                            "\t".join(
-                                cols[:9] + [cols[idx] for idx in selected_indices]
-                            )
-                            + "\n"
-                        )
-                    else:
-                        out.append(line)
-            return 0, "".join(out), ""
-    return None
-
-
-@pytest.fixture(autouse=True)
-def _in_process_read_only_queries(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    bcftools_exe = get_tool_path("bcftools")
-    tabix_exe = get_tool_path("tabix")
-    real_spawn = process_registry.ProcessRegistry.spawn
-    real_terminate_trees = process_registry.terminate_trees
-
-    def safe_terminate_trees(processes: Sequence[Any]) -> None:
-        real = [p for p in processes if getattr(p, "pid", 0) > 0]
-        if real:
-            real_terminate_trees(real)
-
-    def spawn(
-        self: process_registry.ProcessRegistry,
-        key: str,
-        command: Sequence[object],
-        **kwargs: Any,
-    ) -> Any:
-        parts = [str(part) for part in command]
-        if not parts:
-            return real_spawn(self, key, command, **kwargs)
-        exe = parts[0]
-        env = kwargs.get("env")
-        if (
-            env is not None
-            and not os.path.isabs(exe)
-            and env.get("PATH") != os.environ.get("PATH")
-        ) or "--version" in parts:
-            return real_spawn(self, key, command, **kwargs)
-        if kwargs.get("stdin") is not None or kwargs.get("cwd") is not None:
-            return real_spawn(self, key, command, **kwargs)
-        handled = _run_read_only_query(parts, bcftools_exe, tabix_exe, env)
-        if handled is None:
-            return real_spawn(self, key, command, **kwargs)
-        rc, out_text, err_text = handled
-        text_mode = bool(kwargs.get("text") or kwargs.get("encoding"))
-        stdout_stream, stdout_data = _deliver_stream(
-            kwargs.get("stdout"),
-            out_text,
-            text=text_mode,
-            fallback_stream=sys.stdout,
-        )
-        stderr_stream, stderr_data = _deliver_stream(
-            kwargs.get("stderr"),
-            err_text,
-            text=text_mode,
-            fallback_stream=sys.stderr,
-        )
-        return _InProcessResult(
-            parts,
-            rc,
-            stdout=stdout_stream,
-            stderr=stderr_stream,
-            stdout_data=stdout_data,
-            stderr_data=stderr_data,
-        )
-
-    monkeypatch.setattr(process_registry, "terminate_trees", safe_terminate_trees)
-    monkeypatch.setattr(core_utils, "terminate_trees", safe_terminate_trees)
-    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", spawn)
-    yield
 
 
 # BRCA1 in hg38 (minus strand); the bundled annotation spans 43044295-43170327.
