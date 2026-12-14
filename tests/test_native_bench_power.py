@@ -143,29 +143,62 @@ def test_check_reports_a_sampler_that_cannot_run(tmp_path: Path) -> None:
 
 def test_sampler_that_stops_while_waiting_for_quiet_does_not_hold_up_the_run(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     # PR #565 review: an exited sampler made the quiet wait spin for 30 minutes.
-    # Six 15 ms samples span >= 75 ms after sample 0 (3x the 25 ms idle window),
-    # guaranteeing wait_idle finishes the idle window and enters the quiet wait
-    # before the sampler stops.
-    cmd, _ = fake_powermetrics(tmp_path, "stop=6", "pace=15")
+    module = _power_module()
+    Sample = module.Sample
+
+    class _StoppedInQuietWaitSampler:
+        """Scripted sampler whose timestamps span the idle window and stops on wait_for_next."""
+
+        def __init__(self, command: object, interval_ms: int, log: object) -> None:
+            self.samples = [
+                Sample(10.0, 0.1, 100.0, 50.0, 0.0),
+                Sample(10.5, 0.5, 500.0, 250.0, 0.0),
+            ]
+            self.error: str | None = None
+            self.stopped = False
+            self.wait_for_next_calls = 0
+
+        def wait_for(self, done: object, timeout: float) -> bool:
+            assert callable(done)
+            return bool(done(self.samples))
+
+        def wait_for_next(self, timeout: float) -> bool:
+            self.wait_for_next_calls += 1
+            self.stopped = True
+            return False
+
+        def stop(self) -> None:
+            self.stopped = True
+
+    created: list[_StoppedInQuietWaitSampler] = []
+
+    def _make_sampler(
+        command: object, interval_ms: int, log: object
+    ) -> _StoppedInQuietWaitSampler:
+        instance = _StoppedInQuietWaitSampler(command, interval_ms, log)
+        created.append(instance)
+        return instance
+
+    monkeypatch.setattr(module, "Sampler", _make_sampler)
+    cmd = shlex.join([sys.executable, "-c", "pass"])
     out = tmp_path / "run"
     started = time.monotonic()
-    result = subprocess.run(
-        [sys.executable, str(POWER), "run", "--cmd", cmd, "--interval", "100"]
-        + ["--idle", "0.025", "--quiet", "0", "--out", str(out), "--"]
-        + [sys.executable, "-c", "print('alignments')"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=120,
+    rc = module.main(
+        ["run", "--cmd", cmd, "--interval", "100", "--idle", "0.2", "--quiet", "0"]
+        + ["--out", str(out), "--", sys.executable, "-c", "print('alignments')"]
     )
+    captured = capfd.readouterr()
 
     assert time.monotonic() - started < 30
-    assert result.returncode == 0
-    assert result.stdout == "alignments\n"
-    assert "running without power data" in result.stderr
-    assert "stopped while waiting for a quiet window" in result.stderr
+    assert len(created) == 1 and created[0].wait_for_next_calls == 1
+    assert rc == 0
+    assert captured.out == "alignments\n"
+    assert "running without power data" in captured.err
+    assert "stopped while waiting for a quiet window" in captured.err
     report = read_report(out / "power.txt")
     assert report["status"] == "failed"
     assert "stopped while waiting for a quiet window" in report["error"]
