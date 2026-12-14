@@ -27,7 +27,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from wgsextract_cli.core.process_registry import run_captured
-from wgsextract_cli.core.results import current_result, warn
+from wgsextract_cli.core.result_context import active_result, warn
 from wgsextract_cli.core.utils import UsageError
 
 SETTINGS = ("auto", "off")
@@ -232,7 +232,9 @@ class AlignerCommand:
         """Name the build that ran on the result: its version under the
         manifest's tools, and the native_aligner metrics; and bwa-mem3's
         output mode (bwa_mem3_mode)."""
-        result = current_result()
+        result = active_result()
+        if result is None:
+            return
         if self.bwa_mem3_mode:
             result.add_metrics(bwa_mem3_mode=self.bwa_mem3_mode)
         if self.native is None:
@@ -501,9 +503,10 @@ def _bioconda_bwa_mem3(instead: str) -> NativeAligner | None:
     if path is None:
         return None
     # Failed probes aren't cached, and realign asks several times: once is enough.
-    if any(
+    active = active_result()
+    if active is not None and any(
         w.code == "native_aligner_unusable" and w.details.get("path") == path
-        for w in current_result().warnings
+        for w in active.warnings
     ):
         return None
     version = get_tool_version("bwa-mem3")
@@ -624,9 +627,10 @@ def find_native_aligner(
         if probe:
             return None
         # Checks before an alignment ask again; one warning per run is enough.
-        if any(
+        active = active_result()
+        if active is not None and any(
             w.code == "native_aligner_unusable" and w.details.get("path") == path
-            for w in current_result().warnings
+            for w in active.warnings
         ):
             return None
         warn(

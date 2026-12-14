@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.cli_helpers import run_cli
 from tests.htslib_helpers import needs_htslib, sam_to_bam, vcf_calls
-from tests.smoke_utils import run_cli
 from wgsextract_cli import api
 from wgsextract_cli.core.utils import run_command
 

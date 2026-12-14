@@ -21,12 +21,15 @@ import pytest
 from tests import htslib_helpers
 from tests.disk_volumes import GIB, Volumes
 from tests.fakes.fast_collate import install_fast_samtools_collate
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.fat_volume import exfat_volume as exfat_volume
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from tests.prepared_data import cacheable_tool, copy_prepared, prepared_files
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import fast_bgzip_bytes
 from wgsextract_cli import api
 from wgsextract_cli.commands.vcf import compare, compare_inputs
+from wgsextract_cli.core import dependency_checks
 from wgsextract_cli.core.alignment import samtools_commands
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.temp_directory import (
@@ -37,12 +40,18 @@ from wgsextract_cli.core.temp_directory import (
 from wgsextract_cli.core.utils import WGSExtractError, popen, run_command
 from wgsextract_cli.main import main
 
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 
 @pytest.fixture(autouse=True)
 def _fast_collate(monkeypatch: pytest.MonkeyPatch) -> None:
     install_fast_samtools_collate(monkeypatch)
+    install_fast_htslib_queries(monkeypatch)
 
 
 @cache
@@ -122,24 +131,99 @@ def _spills(names: set[str]) -> set[str]:
     return {name for name in names if _SPILL.search(Path(name).name)}
 
 
+def _fast_write_fasta(path: Path, contigs: dict[str, str]) -> Path:
+    if _pysam is None:
+        return write_fasta(path, contigs)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="\n") as stream:
+        for name, seq in contigs.items():
+            stream.write(f">{name}\n{seq}\n")
+    _pysam.faidx(str(path))
+    return path
+
+
+def _fast_sam_to_bam(lines: list[str], bam_path: Path) -> str:
+    if _pysam is None:
+        return sam_to_bam(lines, bam_path)
+    bam_path.parent.mkdir(parents=True, exist_ok=True)
+    sam_path = bam_path.with_suffix(".sam")
+    sam_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    unsorted = bam_path.with_suffix(".unsorted.bam")
+    prev = _pysam.set_verbosity(0)
+    try:
+        with (
+            _pysam.AlignmentFile(str(sam_path), "r") as src,
+            _pysam.AlignmentFile(str(unsorted), "wb", template=src) as dst,
+        ):
+            for rec in src:
+                dst.write(rec)
+        _pysam.sort("-o", str(bam_path), str(unsorted))
+        _pysam.index(str(bam_path))
+    finally:
+        _pysam.set_verbosity(prev)
+        unsorted.unlink(missing_ok=True)
+        sam_path.unlink(missing_ok=True)
+    return str(bam_path)
+
+
 def _write_paired_bam_files(
     root: Path, pairs: int, *, with_cram: bool = False
 ) -> tuple[str, str]:
     rng = random.Random(7)
     genome = "".join(rng.choices("ACGT", k=20_000))
-    ref = write_fasta(root / "ref.fa", {"chr1": genome})
-    lines = [f"@SQ\tSN:chr1\tLN:{len(genome)}", "@RG\tID:rg\tSM:sample"]
-    for i in range(pairs):
-        start = rng.randrange(len(genome) - 300)
-        mate = start + 200
-        lines += [
-            f"p{i}\t99\tchr1\t{start + 1}\t60\t100M\t=\t{mate + 1}\t300\t"
-            f"{genome[start : start + 100]}\t{'I' * 100}\tRG:Z:rg",
-            f"p{i}\t147\tchr1\t{mate + 1}\t60\t100M\t=\t{start + 1}\t-300\t"
-            f"{genome[mate : mate + 100]}\t{'I' * 100}\tRG:Z:rg",
-        ]
+    ref = _fast_write_fasta(root / "ref.fa", {"chr1": genome})
     (root / "in").mkdir(exist_ok=True)
-    bam = sam_to_bam(lines, root / "in" / "sample.bam")
+    bam_path = root / "in" / "sample.bam"
+    if _pysam is not None:
+        hdr = {
+            "HD": {"VN": "1.6", "SO": "unsorted"},
+            "SQ": [{"SN": "chr1", "LN": len(genome)}],
+            "RG": [{"ID": "rg", "SM": "sample"}],
+        }
+        unsorted = bam_path.with_suffix(".unsorted.bam")
+        quals = _pysam.qualitystring_to_array("I" * 100)
+        prev = _pysam.set_verbosity(0)
+        try:
+            with _pysam.AlignmentFile(str(unsorted), "wb", header=hdr) as out:
+                for i in range(pairs):
+                    start = rng.randrange(len(genome) - 300)
+                    mate = start + 200
+                    for flag, pos, mpos, tlen, seq in (
+                        (99, start, mate, 300, genome[start : start + 100]),
+                        (147, mate, start, -300, genome[mate : mate + 100]),
+                    ):
+                        rec = _pysam.AlignedSegment(out.header)
+                        rec.query_name = f"p{i}"
+                        rec.flag = flag
+                        rec.reference_id = 0
+                        rec.reference_start = pos
+                        rec.mapping_quality = 60
+                        rec.cigar = ((0, 100),)
+                        rec.next_reference_id = 0
+                        rec.next_reference_start = mpos
+                        rec.template_length = tlen
+                        rec.query_sequence = seq
+                        rec.query_qualities = quals
+                        rec.set_tag("RG", "rg")
+                        out.write(rec)
+            _pysam.sort("-o", str(bam_path), str(unsorted))
+            _pysam.index(str(bam_path))
+        finally:
+            _pysam.set_verbosity(prev)
+            unsorted.unlink(missing_ok=True)
+        bam = str(bam_path)
+    else:
+        lines = [f"@SQ\tSN:chr1\tLN:{len(genome)}", "@RG\tID:rg\tSM:sample"]
+        for i in range(pairs):
+            start = rng.randrange(len(genome) - 300)
+            mate = start + 200
+            lines += [
+                f"p{i}\t99\tchr1\t{start + 1}\t60\t100M\t=\t{mate + 1}\t300\t"
+                f"{genome[start : start + 100]}\t{'I' * 100}\tRG:Z:rg",
+                f"p{i}\t147\tchr1\t{mate + 1}\t60\t100M\t=\t{start + 1}\t-300\t"
+                f"{genome[mate : mate + 100]}\t{'I' * 100}\tRG:Z:rg",
+            ]
+        bam = sam_to_bam(lines, bam_path)
     if with_cram:
         cram = str(root / "in" / "sample.cram")
         run_command(["samtools", "view", "-C", "-T", str(ref), "-o", cram, bam])
@@ -148,25 +232,33 @@ def _write_paired_bam_files(
 
 
 def _prepare_paired_bam(
-    dest: Path, pairs: int = 20_000, *, with_cram: bool = False
+    dest: Path, pairs: int = 6_000, *, with_cram: bool = False
 ) -> tuple[str, str]:
     samtools = get_tool_path("samtools")
     assert samtools is not None
     if not cacheable_tool(samtools):
         return _write_paired_bam_files(dest, pairs, with_cram=with_cram)
 
+    # Share one prepared entry (BAM + CRAM) for the default sort-spill size so
+    # `.bam` and `.cram` tests don't build the same BAM twice on a cold runner.
+    include_cram = with_cram or pairs == 6_000
     names: tuple[str, ...] = (
         ("ref.fa", "ref.fa.fai", "in/sample.bam", "in/sample.bam.bai", "in/sample.cram")
+        if include_cram
+        else ("ref.fa", "ref.fa.fai", "in/sample.bam", "in/sample.bam.bai")
+    )
+    key = _module_source_digest() + f"paired-bam:{pairs}:{include_cram}".encode()
+
+    def build(staging: Path) -> None:
+        _write_paired_bam_files(staging, pairs, with_cram=include_cram)
+
+    cached = prepared_files(key, samtools, names, build)
+    copy_names = (
+        names
         if with_cram
         else ("ref.fa", "ref.fa.fai", "in/sample.bam", "in/sample.bam.bai")
     )
-    key = _module_source_digest() + f"paired-bam:{pairs}:{with_cram}".encode()
-
-    def build(staging: Path) -> None:
-        _write_paired_bam_files(staging, pairs, with_cram=with_cram)
-
-    cached = prepared_files(key, samtools, names, build)
-    for rel in names:
+    for rel in copy_names:
         copy_prepared(cached / rel, dest / rel)
     source = dest / "in" / ("sample.cram" if with_cram else "sample.bam")
     return str(dest / "ref.fa"), str(source)
@@ -175,9 +267,9 @@ def _prepare_paired_bam(
 @pytest.fixture
 def paired_bam(tmp_path) -> Callable[[int], tuple[str, str]]:
     """Make a reference and an indexed BAM of FR pairs mapped to it. The
-    default 20k pairs make a 1 MB sort spill ~10 files to disk."""
+    default 6k pairs make a 1 MB sort spill >=2 files to disk."""
 
-    def make(pairs: int = 20_000) -> tuple[str, str]:
+    def make(pairs: int = 6_000) -> tuple[str, str]:
         return _prepare_paired_bam(tmp_path, pairs)
 
     return make
@@ -217,7 +309,7 @@ def test_bam_sort_budgets_spills_on_the_tmp_dir_volume_separately(
     capsys, volumes, paired_bam, folders, command, spill_gb, final_gb, short
 ):
     # Collate (bam unalign) always spills, and budget refusals exit before tools run.
-    pairs = 2_000 if (short is not None or command[1] == "unalign") else 20_000
+    pairs = 500 if (short is not None or command[1] == "unalign") else 6_000
     _, bam = paired_bam(pairs)
     output, scratch = folders
     volumes.sizes[Path(bam)] = 4 * GIB
@@ -268,15 +360,32 @@ def test_bam_sort_budgets_spills_on_the_tmp_dir_volume_separately(
 )
 @pytest.mark.parametrize("short", [None, "scratch", "output"])
 def test_realign_budgets_output_and_staging_volumes_separately(
-    capsys, ram, volumes, paired_bam, folders, options, compressed_ref, budgets, short
+    capsys,
+    monkeypatch,
+    ram,
+    volumes,
+    paired_bam,
+    folders,
+    options,
+    compressed_ref,
+    budgets,
+    short,
 ):
     ram(16 * GIB)
+    if "--aligner" in options and options[options.index("--aligner") + 1] == "bwa":
+        # Avoid probing unused bwa-mem2 (whose Bioconda launcher sleeps 1 s);
+        # this test budgets --aligner bwa --keep-fastq against bwa directly.
+        real_get_tool = dependency_checks.get_tool_path
+        monkeypatch.setattr(
+            dependency_checks,
+            "get_tool_path",
+            lambda tool: None if tool == "bwa-mem2" else real_get_tool(tool),
+        )
     # Collate always spills, however few the reads.
     ref, bam = paired_bam(500)
     if compressed_ref:
         # #1125: a compressed reference is not eligible for paired streaming.
-        with Path(ref + ".gz").open("wb") as compressed:
-            run_command(["bgzip", "-c", ref], stdout=compressed)
+        fast_bgzip_bytes(Path(ref + ".gz"), Path(ref).read_bytes())
         ref += ".gz"
     output, scratch = folders
     volumes.sizes[Path(bam)] = 4 * GIB
@@ -312,11 +421,11 @@ def test_realign_budgets_output_and_staging_volumes_separately(
     assert list(scratch.iterdir()) == []
 
 
-def _write_ont_cram(root: Path) -> tuple[str, Path]:
+def _write_ont_cram(root: Path) -> tuple[str, Path, Path]:
     genome = "".join(random.Random(474).choices("ACGT", k=20_000))
-    ref = write_fasta(root / "ref.fa", {"chr1": genome})
+    ref = _fast_write_fasta(root / "ref.fa", {"chr1": genome})
     reads = [genome[i : i + 3_000] for i in range(0, 15_000, 1_500)]
-    bam = sam_to_bam(
+    bam = _fast_sam_to_bam(
         [f"@SQ\tSN:chr1\tLN:{len(genome)}", "@RG\tID:r\tPL:ONT\tSM:s"]
         + [
             f"a18d071b-8bb9-42fe-b929-1f24cfe1d05{i}\t4\t*\t0\t0\t*\t*\t0\t0\t"
@@ -327,18 +436,20 @@ def _write_ont_cram(root: Path) -> tuple[str, Path]:
     )
     cram = root / "ont.cram"
     run_command(["samtools", "view", "-C", "-T", ref, "-o", cram, bam])
-    return str(ref), cram
+    fastq = root / "ont.fastq"
+    run_command(["samtools", "fastq", "--reference", ref, "-0", fastq, cram])
+    return str(ref), cram, fastq
 
 
-def _ont_cram(tmp_path: Path) -> tuple[str, Path]:
-    """A reference and an unaligned ONT CRAM of ten 3 kb reads from it."""
+def _ont_cram(tmp_path: Path) -> tuple[str, Path, Path]:
+    """A reference and an unaligned ONT CRAM (plus FASTQ) of ten 3 kb reads."""
     samtools = get_tool_path("samtools")
     assert samtools is not None
     if not cacheable_tool(samtools):
         return _write_ont_cram(tmp_path)
 
-    names = ("ref.fa", "ref.fa.fai", "ont.bam", "ont.bam.bai", "ont.cram")
-    key = _module_source_digest() + b"ont-cram-v1"
+    names = ("ref.fa", "ref.fa.fai", "ont.bam", "ont.bam.bai", "ont.cram", "ont.fastq")
+    key = _module_source_digest() + b"ont-cram-v2"
 
     def build(staging: Path) -> None:
         _write_ont_cram(staging)
@@ -346,7 +457,7 @@ def _ont_cram(tmp_path: Path) -> tuple[str, Path]:
     cached = prepared_files(key, samtools, names, build)
     for name in names:
         copy_prepared(cached / name, tmp_path / name)
-    return str(tmp_path / "ref.fa"), tmp_path / "ont.cram"
+    return str(tmp_path / "ref.fa"), tmp_path / "ont.cram", tmp_path / "ont.fastq"
 
 
 @needs_tools("samtools", "minimap2")
@@ -360,9 +471,7 @@ def test_small_long_read_realign_fits_under_a_gib_of_free_space(
     monkeypatch.setattr(
         psutil, "virtual_memory", lambda: real_memory()._replace(available=64 * GIB)
     )
-    ref, cram = _ont_cram(tmp_path)
-    fastq = tmp_path / "ont.fastq"
-    run_command(["samtools", "fastq", "--reference", ref, "-0", fastq, cram])
+    ref, cram, fastq = _ont_cram(tmp_path)
     output, scratch = folders
     volumes.free[output] = volumes.free[scratch] = 0.5
     r1 = []
@@ -389,7 +498,7 @@ def test_long_read_cram_realign_budgets_its_spills_and_cram_output(
     monkeypatch.setattr(
         psutil, "virtual_memory", lambda: real_memory()._replace(available=64 * GIB)
     )
-    ref, cram = _ont_cram(tmp_path)
+    ref, cram, _ = _ont_cram(tmp_path)
     decoding = tmp_path / "OneDrive" / "decode.fa"
     decoding.parent.mkdir()
     shutil.copyfile(ref, decoding)
@@ -444,7 +553,7 @@ def test_tmp_dir_overrides_the_configured_one_for_one_run(
         "get_tool_path",
         lambda tool: None if tool == "sambamba" else get_tool_path(tool),
     )
-    ref, source = _prepare_paired_bam(tmp_path, 20_000, with_cram=(suffix == ".cram"))
+    ref, source = _prepare_paired_bam(tmp_path, 6_000, with_cram=(suffix == ".cram"))
     output, chosen = folders
     sorted_file = output / f"sample_sorted{suffix}"
     gone = json.dumps(str(tmp_path / "gone"))
@@ -613,11 +722,13 @@ def test_tmp_dir_keeps_command_scratch_out_of_the_output(capsys, tmp_path, folde
     consensus FASTA) goes to --tmp-dir: the output holds only kept files."""
     rng = random.Random(3)
     chrm = "".join(rng.choices("ACGT", k=2_000))
-    ref = write_fasta(tmp_path / "ref.fa", {"chrM": chrm})
+    ref = _fast_write_fasta(tmp_path / "ref.fa", {"chrM": chrm})
     reads = [f"r{i}\t0\tchrM\t{s + 1}\t60\t100M\t*\t0\t0\t{chrm[s : s + 100]}\t{'I' * 100}"
              for i, s in enumerate(range(0, 1_900, 20))]  # fmt: skip
     (tmp_path / "in").mkdir()
-    bam = sam_to_bam(["@SQ\tSN:chrM\tLN:2000", *reads], tmp_path / "in" / "sample.bam")
+    bam = _fast_sam_to_bam(
+        ["@SQ\tSN:chrM\tLN:2000", *reads], tmp_path / "in" / "sample.bam"
+    )
     output, scratch = folders
     with _files_seen_under(scratch, output) as seen:
         result = _wgsextract(capsys, "extract", "region", "--input", bam, "--ref", str(ref),

@@ -1,20 +1,24 @@
+import functools
 import json
 import os
 import shutil
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import (
     needs_htslib,
     reference_for_vcf,
     sam_to_bam,
-    snp_sample,
     write_fasta,
 )
+from tests.lineage_test_helpers import snp_bam_sample
 from tests.smoke_utils import (
     REPO_ROOT,
     ensure_fake_data,
@@ -22,6 +26,7 @@ from tests.smoke_utils import (
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import (
+    _command_names_snapshot,
     fast_bgzip_index_text,
     read_vcf_calls,
     read_vcf_ids,
@@ -32,7 +37,8 @@ from tests.vcf_pipeline_helpers import (
 )
 from wgsextract_cli.api._specs.analyze import AnalyzeComprehensiveParams
 from wgsextract_cli.api.analyze import comprehensive
-from wgsextract_cli.core.config import scoped_config
+from wgsextract_cli.cli import parser as cli_parser
+from wgsextract_cli.core.config import scoped_config, settings
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import run_command
 
@@ -40,6 +46,17 @@ pytestmark = [
     pytest.mark.shared_fake_data,
     pytest.mark.usefixtures("reuse_tool_versions", "in_process_cli_children"),
 ]
+
+_REAL_BUILD_PARSER = cli_parser.build_parser
+
+
+@functools.lru_cache(maxsize=32)
+def _cached_lazy_parser(
+    settings_key: tuple[tuple[str, str], ...],
+    command_names: tuple[tuple[str, str], ...],
+) -> tuple[Any, Any]:
+    del settings_key, command_names
+    return _REAL_BUILD_PARSER(lazy=True)
 
 
 @pytest.fixture(scope="module")
@@ -52,6 +69,17 @@ def _share_analyze_xdg_cache(
     monkeypatch: pytest.MonkeyPatch, _analyze_xdg_cache: Path
 ) -> None:
     monkeypatch.setenv("XDG_CACHE_HOME", str(_analyze_xdg_cache))
+    install_fast_htslib_queries(monkeypatch)
+
+    def _build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
+        if not lazy:
+            return _REAL_BUILD_PARSER(lazy=False)
+        key = tuple(
+            sorted((k, repr(v)) for k, v in settings.items() if k != "state_directory")
+        )
+        return _cached_lazy_parser(key, _command_names_snapshot())
+
+    monkeypatch.setattr(cli_parser, "build_parser", _build_parser)
 
 
 def _write_vcf(
@@ -212,7 +240,7 @@ def test_1223_existing_annotation_folder_cannot_contain_an_input(
 @pytest.fixture(scope="module")
 def _test_1220_template(tmp_path_factory: pytest.TempPathFactory) -> dict[str, object]:
     root = tmp_path_factory.mktemp("analyze-1220")
-    sample = snp_sample(root, "@RG\tID:rg\tSM:sample_b", snps=(1550,))
+    sample = snp_bam_sample(root, "@RG\tID:rg\tSM:sample_b", snps=(1550,))
     b_call = sample.calls[0]
     sequence = Path(sample.ref).read_text(encoding="utf-8").splitlines()[1]
     a_ref = sequence[999]
@@ -373,15 +401,13 @@ class TestAnalyzeComprehensive(unittest.TestCase):
         os.makedirs(self.outdir, exist_ok=True)
 
         self.fake_data_dir = str(REPO_ROOT / "out" / "fake_30x")
-        ensure_fake_data(self.fake_data_dir)
-
         self.bam = os.path.join(self.fake_data_dir, "fake.bam")
-        self.vcf = os.path.join(self.fake_data_dir, "fake.vcf.gz")
 
     def test_analyze_comprehensive_bam_only(self):
         """Test analyze comprehensive with only a BAM file."""
         if not yleaf_tables_cached("hg38"):
             self.skipTest("Native Yleaf reference tables are not cached")
+        ensure_fake_data(self.fake_data_dir)
         # This will trigger variant calling (snp/indel)
 
         args = [
@@ -416,17 +442,23 @@ class TestAnalyzeComprehensive(unittest.TestCase):
 
     def test_analyze_comprehensive_vcf_inputs(self):
         """Test analyze comprehensive with multiple VCF inputs."""
+        input_tmp = tempfile.TemporaryDirectory(prefix="wgse-analyze-vcf-")
+        self.addCleanup(input_tmp.cleanup)
+        vcf1 = _write_vcf(
+            Path(input_tmp.name) / "fake.vcf.gz",
+            [(100, "v1", "50", "."), (200, "v2", "50", ".")],
+        )
         # Create a second dummy VCF
         vcf2 = os.path.join(self.outdir, "fake2.vcf.gz")
-        shutil.copy(self.vcf, vcf2)
-        if os.path.exists(self.vcf + ".tbi"):
-            shutil.copy(self.vcf + ".tbi", vcf2 + ".tbi")
+        shutil.copy(vcf1, vcf2)
+        if os.path.exists(vcf1 + ".tbi"):
+            shutil.copy(vcf1 + ".tbi", vcf2 + ".tbi")
 
         args = [
             "analyze",
             "comprehensive",
             "--vcf-inputs",
-            self.vcf,
+            vcf1,
             vcf2,
             "--outdir",
             self.outdir,

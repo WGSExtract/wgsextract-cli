@@ -2,26 +2,46 @@
 
 import argparse
 import dataclasses
+import functools
+import hashlib
 import json
 import os
+import platform
 import random
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
 from jsonschema import Draft202012Validator
 
+from tests.fakes.fast_collate import install_fast_samtools_collate
+from tests.fakes.in_process_cli import install_spawn_hooks
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_tools, write_fasta, write_read_pairs
-from tests.smoke_utils import ensure_fake_data, run_cli
-from tests.tool_version_cache import install_tool_version_cache
+from tests.prepared_data import cacheable_tool
+from tests.smoke_utils import ensure_fake_data
+from tests.tool_version_cache import cached_tool_version, install_tool_version_cache
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.api._params import from_namespace
-from wgsextract_cli.core import execution_context, results
+from wgsextract_cli.core import (
+    dependency_checks,
+    execution_context,
+    operation_signals,
+    results,
+)
 from wgsextract_cli.core.config import get_config_path, settings
+from wgsextract_cli.core.pixi_lock import file_stamp
 from wgsextract_cli.core.process_registry import proc_registry
 from wgsextract_cli.core.utils import child_stdout_to_stderr, popen, run_command
+
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
 
 pytestmark = pytest.mark.shared_fake_data
 CLI_ROOT = Path(__file__).resolve().parents[1]
@@ -35,15 +55,100 @@ PARAMS_CLASSES = [
 ]
 
 
+_TOOL_VERSION_MEM: dict[str, str] = {}
+
+
+@functools.cache
+def _sha256_file(path_str: str, stamp: object) -> str:
+    del stamp
+    with open(path_str, "rb") as stream:
+        return hashlib.sha256(stream.read()).hexdigest()
+
+
+def _make_disk_cached_tool_version(cache_dir: Path):
+    def _disk_cached_tool_version(
+        tool: str, *, full_banner: bool = False
+    ) -> str | None:
+        if reason := (
+            dependency_checks.unsupported_windows_arm64_tool(tool)
+            or dependency_checks.tool_unsupported_reason(tool)
+        ):
+            return f"Error: {reason}"
+        cmd_base = dependency_checks.get_tool_path(tool)
+        if not cmd_base or not cacheable_tool(cmd_base):
+            return cached_tool_version(tool, full_banner=full_banner)
+        try:
+            dependency_checks.assert_native_windows_command([cmd_base])
+        except (OSError, ValueError) as error:
+            return f"Error: {error}"
+        resolved = Path(cmd_base).resolve()
+        exe_stamp = file_stamp(resolved)
+        lock_path = CLI_ROOT / "pixi.lock"
+        key = hashlib.sha256(
+            json.dumps(
+                [
+                    tool,
+                    str(resolved),
+                    exe_stamp,
+                    _sha256_file(str(resolved), exe_stamp),
+                    _sha256_file(str(lock_path), file_stamp(lock_path)),
+                    dependency_checks.sys.platform,
+                    platform.machine(),
+                ],
+                default=str,
+            ).encode("utf-8")
+        ).hexdigest()
+        version = _TOOL_VERSION_MEM.get(key)
+        if version is None:
+            cache_file = cache_dir / f"{key}.txt"
+            if cache_file.is_file():
+                with open(cache_file, encoding="utf-8") as stream:
+                    version = stream.read()
+                _TOOL_VERSION_MEM[key] = version
+        if version is not None:
+            operation_signals.checkpoint()
+            return version if full_banner else version.partition("\n")[0]
+        version = cached_tool_version(tool, full_banner=True)
+        if version is None or version.startswith("Error:"):
+            return version
+        _TOOL_VERSION_MEM[key] = version
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        tmp_file = cache_dir / f"{key}.{os.getpid()}.{threading.get_ident()}.tmp"
+        try:
+            with open(tmp_file, "w", encoding="utf-8") as stream:
+                stream.write(version)
+            os.replace(tmp_file, cache_dir / f"{key}.txt")
+        except OSError:
+            tmp_file.unlink(missing_ok=True)
+        return version if full_banner else version.partition("\n")[0]
+
+    return _disk_cached_tool_version
+
+
+@pytest.fixture(scope="module")
+def _api_session_tool_version_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return shared_basetemp_cache(tmp_path_factory, "api-tool-versions")
+
+
 @pytest.fixture(autouse=True)
 def _reuse_tool_versions(
-    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+    _api_session_tool_version_dir: Path,
 ) -> None:
     if (
         request.node.name
         != "test_entering_a_scoped_config_keeps_the_tool_versions_found"
     ):
         install_tool_version_cache(monkeypatch)
+        monkeypatch.setattr(
+            dependency_checks,
+            "get_tool_version",
+            _make_disk_cached_tool_version(_api_session_tool_version_dir),
+        )
+        install_fast_htslib_queries(monkeypatch)
+        install_fast_samtools_collate(monkeypatch)
+        install_spawn_hooks(monkeypatch, in_process_cli=True)
 
 
 @pytest.fixture
@@ -85,13 +190,15 @@ def test_from_namespace_reads_cli_values_and_defaults_the_rest():
 
 
 def test_config_fills_unset_fields_only(fake_data):
+    from wgsextract_cli.api import _runtime
+
     bam, ref = fake_data
     settings["reference_fasta"] = str(ref)
     seen: list[api.InfoParams] = []
-    api._runtime.run_inline(api.InfoParams(input=bam), seen.append)
+    _runtime.run_inline(api.InfoParams(input=bam), seen.append)
     assert seen[0].ref == ref
     seen.clear()
-    api._runtime.run_inline(api.InfoParams(input=bam, ref=Path("x.fa")), seen.append)
+    _runtime.run_inline(api.InfoParams(input=bam, ref=Path("x.fa")), seen.append)
     assert seen[0].ref == Path("x.fa")
 
 
@@ -189,10 +296,20 @@ def test_info_matches_the_cli(fake_data, tmp_path, capsys):
     assert any(e.stage == "tool" and "samtools" in e.message for e in events)
     assert result.metrics["reference_model"]
 
-    rc, stdout, stderr = run_cli(
-        ["info", "--input", str(bam), "--ref", str(ref)]
-        + ["--outdir", str(tmp_path / "cli"), "--json"]
-    )
+    (rc, stdout, stderr) = _run_cli_batch(
+        [
+            [
+                "info",
+                "--input",
+                str(bam),
+                "--ref",
+                str(ref),
+                "--outdir",
+                str(tmp_path / "cli"),
+                "--json",
+            ]
+        ]
+    )[0]
     assert rc == 0, stderr
     cli = json.loads(stdout)
     assert cli["command"] == result.command
@@ -834,6 +951,13 @@ def test_vcf_snp_on_chrm(fake_data, tmp_path):
 
 
 def _samtools_view(*args: str) -> list[str]:
+    if _pysam is not None:
+        if len(args) == 1 and not args[0].startswith("-"):
+            with _pysam.AlignmentFile(args[0], "rb", check_sq=False) as bam:
+                return [rec.to_string() for rec in bam.fetch(until_eof=True)]
+        if len(args) == 2 and args[0] == "-H":
+            with _pysam.AlignmentFile(args[1], "rb", check_sq=False) as bam:
+                return str(bam.header).splitlines()
     out = subprocess.run(["samtools", "view", *args], capture_output=True, encoding="utf-8")  # fmt: skip
     return out.stdout.splitlines()
 
@@ -843,9 +967,18 @@ def test_bam_merge_takes_its_inputs_as_a_tuple_of_paths(fake_data, tmp_path):
     pieces = []
     for contig in ("chrM", "chrY"):
         piece = tmp_path / f"{contig}.bam"
-        subprocess.run(
-            ["samtools", "view", "-b", "-o", str(piece), str(bam), contig], check=True
-        )
+        if _pysam is not None:
+            with (
+                _pysam.AlignmentFile(str(bam), "rb") as src,
+                _pysam.AlignmentFile(str(piece), "wb", template=src) as dst,
+            ):
+                for rec in src.fetch(contig):
+                    dst.write(rec)
+        else:
+            subprocess.run(
+                ["samtools", "view", "-b", "-o", str(piece), str(bam), contig],
+                check=True,
+            )
         pieces.append(str(piece))
     params = api.ReadsMergeParams(inputs=pieces, output="merged.bam", outdir=tmp_path)  # type: ignore[arg-type]
     assert params.inputs == tuple(Path(p) for p in pieces)
@@ -906,6 +1039,15 @@ def test_qc_vcf_reports_bcftools_stats(fake_data, tmp_path):
 
 
 def _vcf_records(vcf: Path, *args: str) -> list[str]:
+    if not args and str(vcf).endswith((".gz", ".bgz")):
+        import gzip
+
+        with gzip.open(vcf, "rt", encoding="utf-8") as stream:
+            return [
+                line.rstrip("\r\n")
+                for line in stream
+                if line and not line.startswith("#")
+            ]
     out = subprocess.run(
         ["bcftools", "view", "-H", *args, str(vcf)],
         capture_output=True,

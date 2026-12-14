@@ -3,24 +3,27 @@
 import argparse
 import json
 import os
+import random
 import shutil
 import subprocess
 import sys
 import textwrap
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from jsonschema import Draft202012Validator
 
+from tests.fakes.in_process_cli import install_spawn_hooks
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
 from tests.lineage_test_helpers import run_cli_in_process
-from tests.smoke_utils import ensure_fake_data
 from tests.test_trio_vcfs import _trio
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import cached_eager_parser, fast_bgzip_index_text
 from wgsextract_cli.api import AnnotateVepParams
 from wgsextract_cli.cli.dispatch import dispatch_command
-from wgsextract_cli.cli.parser import build_parser
 from wgsextract_cli.core import results
 from wgsextract_cli.core.utils import (
     MissingDependencyError,
@@ -29,12 +32,68 @@ from wgsextract_cli.core.utils import (
 )
 
 pytestmark = [
-    pytest.mark.shared_fake_data,
-    pytest.mark.usefixtures("reuse_tool_versions"),
+    pytest.mark.usefixtures("reuse_tool_versions", "_fast_htslib"),
 ]
-FAKE_DIR = Path(__file__).resolve().parents[1] / "out" / "fake_30x"
 SCHEMA = results.load_schema()
 VALIDATOR = Draft202012Validator(SCHEMA)
+
+
+@pytest.fixture
+def _fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_fast_htslib_queries(monkeypatch)
+
+
+@pytest.fixture(scope="module")
+def _tiny_dataset(tmp_path_factory: pytest.TempPathFactory) -> SimpleNamespace:
+    """Tiny indexed BAM (chr1, chrM, chrY), FASTA, and VCF for manifest tests."""
+    if not shutil.which("samtools"):
+        pytest.skip("samtools not found in PATH")
+    root = tmp_path_factory.mktemp("manifest-data")
+    rng = random.Random(345)
+    contigs = {
+        "chr1": "".join(rng.choice("ACGT") for _ in range(2000)),
+        "chrM": "".join(rng.choice("ACGT") for _ in range(1000)),
+        "chrY": "".join(rng.choice("ACGT") for _ in range(1000)),
+    }
+    ref = write_fasta(root / "fake_ref.fa", contigs)
+    alt_base = {"A": "G", "C": "T", "G": "A", "T": "C"}
+    lines = [
+        "@HD\tVN:1.6\tSO:coordinate",
+        *(f"@SQ\tSN:{name}\tLN:{len(seq)}" for name, seq in contigs.items()),
+        "@RG\tID:rg1\tSM:S1\tPL:ILLUMINA",
+    ]
+    for name, seq in contigs.items():
+        mutated = list(seq)
+        snp_pos = 500
+        mutated[snp_pos - 1] = alt_base[seq[snp_pos - 1]]
+        sample_seq = "".join(mutated)
+        for i, start in enumerate(range(450, 510, 5)):
+            lines.append(
+                f"{name}_r{i}\t0\t{name}\t{start}\t60\t100M\t*\t0\t0\t"
+                f"{sample_seq[start - 1 : start + 99]}\t{'I' * 100}\tRG:Z:rg1"
+            )
+    bam = Path(sam_to_bam(lines, root / "fake.bam"))
+    c1 = contigs["chr1"]
+    vcf_text = (
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr1,length=2000>\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n"
+        f"chr1\t100\t.\t{c1[99]}\t{alt_base[c1[99]]}\t60\tPASS\t.\tGT\t0/1\n"
+        f"chr1\t200\t.\t{c1[199]}\t{alt_base[c1[199]]}\t60\tPASS\t.\tGT\t1/1\n"
+        f"chr1\t300\t.\t{c1[299]}\t{alt_base[c1[299]]}\t60\tPASS\t.\tGT\t0/1\n"
+        f"chr1\t400\t.\t{c1[399:401]}\t{c1[399]}\t60\tPASS\t.\tGT\t0/1\n"
+    )
+    vcf = Path(fast_bgzip_index_text(root / "fake.vcf.gz", vcf_text))
+    return SimpleNamespace(dir=root, bam=bam, ref=ref, vcf=vcf)
+
+
+@pytest.fixture(scope="module")
+def _small_bams(tmp_path_factory: pytest.TempPathFactory) -> SimpleNamespace:
+    root = tmp_path_factory.mktemp("manifest-small-bams")
+    a = _write_small_bam(root, "a", reads_per_contig=3)
+    b = _write_small_bam(root, "b", reads_per_contig=2)
+    return SimpleNamespace(a=a, b=b, ref=root / "ref.fa")
 
 
 def assert_valid(document: dict) -> None:
@@ -311,7 +370,7 @@ def test_cli_result_file_records_a_missing_tool(tmp_path):
 
 
 def test_every_subcommand_gets_its_full_command_name():
-    parser, _ = build_parser()
+    parser, _ = cached_eager_parser()
     args = parser.parse_args(["call", "small", "--json"])
     assert args._command == "call small" and args.json is True
     assert parser.parse_args(["info", "chip", "--list"])._command == "info chip"
@@ -326,10 +385,9 @@ def test_cli_usage_error_exits_2_with_a_manifest_on_stdout():
     assert document["command"] == "info" and document["error"]["kind"] == "usage"
 
 
-def test_cli_extract_writes_a_valid_manifest(tmp_path):
+def test_cli_extract_writes_a_valid_manifest(tmp_path, _tiny_dataset):
     if not shutil.which("samtools"):
         pytest.skip("samtools not found in PATH")
-    ensure_fake_data(str(FAKE_DIR))
     rc, stdout, stderr = run_cli_in_process(
         [
             "reads",
@@ -337,9 +395,9 @@ def test_cli_extract_writes_a_valid_manifest(tmp_path):
             "--region",
             "mt",
             "--input",
-            str(FAKE_DIR / "fake.bam"),
+            str(_tiny_dataset.bam),
             "--ref",
-            str(FAKE_DIR / "fake_ref.fa"),
+            str(_tiny_dataset.ref),
             "--outdir",
             str(tmp_path),
             "--json",
@@ -360,12 +418,11 @@ def test_cli_extract_writes_a_valid_manifest(tmp_path):
 @pytest.mark.parametrize(
     "pair", [("consensus mt", "call mt"), ("reads extract --region y", "call y")]
 )
-def test_cli_region_output_pairs_keep_both_manifests(tmp_path, pair):
+def test_cli_region_output_pairs_keep_both_manifests(tmp_path, _tiny_dataset, pair):
     if not (shutil.which("samtools") and shutil.which("bcftools")):
         pytest.skip("samtools/bcftools not found in PATH")
-    ensure_fake_data(str(FAKE_DIR))
-    common = ["--input", str(FAKE_DIR / "fake.bam")]
-    common += ["--ref", str(FAKE_DIR / "fake_ref.fa"), "--outdir", str(tmp_path)]
+    common = ["--input", str(_tiny_dataset.bam)]
+    common += ["--ref", str(_tiny_dataset.ref), "--outdir", str(tmp_path)]
     for command in pair:
         rc, _, stderr = run_cli_in_process([*command.split(), *common])
         assert rc == 0, stderr
@@ -557,9 +614,12 @@ def _write_paired_reads(directory: Path, pairs: int) -> tuple[Path, Path, Path]:
     return ref, r1, r2
 
 
-def test_cli_align_manifest_lists_the_alignment_and_its_read_counts(tmp_path):
+def test_cli_align_manifest_lists_the_alignment_and_its_read_counts(
+    tmp_path, monkeypatch
+):
     if not all(shutil.which(tool) for tool in ("bwa", "samtools")):
         pytest.skip("bwa/samtools not found in PATH")
+    install_spawn_hooks(monkeypatch, cache_bwa_index=True)
     ref, r1, r2 = _write_paired_reads(tmp_path, pairs=150)
     rc, stdout, stderr = run_cli_in_process(
         ["reads", "align", "--r1", str(r1), "--r2", str(r2), "--ref", str(ref)]
@@ -648,12 +708,11 @@ def test_cli_failed_run_reports_failure_with_exit_1(tmp_path):
         ["reads", "realign", "--aligner", "bwa", "--preset", "map-ont"],
     ],
 )
-def test_cli_conflicting_options_exit_2_before_any_work(tmp_path, argv):
-    ensure_fake_data(str(FAKE_DIR))
+def test_cli_conflicting_options_exit_2_before_any_work(tmp_path, _tiny_dataset, argv):
     outdir = tmp_path / "out"
     rc, stdout, _ = run_cli_in_process(
-        [*argv, "--input", str(FAKE_DIR / "fake.bam")]
-        + ["--ref", str(FAKE_DIR / "fake_ref.fa"), "--outdir", str(outdir), "--json"]
+        [*argv, "--input", str(_tiny_dataset.bam)]
+        + ["--ref", str(_tiny_dataset.ref), "--outdir", str(outdir), "--json"]
     )
     document = json.loads(stdout)
     assert_valid(document)
@@ -675,13 +734,12 @@ def test_cli_conflicting_options_exit_2_before_any_work(tmp_path, argv):
         ["reads", "align", "--aligner", "pbmm2", "--platform", "clr", "--gpu"],
     ],
 )
-def test_cli_conflicting_align_options_exit_2(tmp_path, argv):
-    ensure_fake_data(str(FAKE_DIR))
+def test_cli_conflicting_align_options_exit_2(tmp_path, _tiny_dataset, argv):
     reads = tmp_path / "reads.fastq"
     reads.write_text("@r1\nACGT\n+\nIIII\n", encoding="utf-8")
     outdir = tmp_path / "out"
     rc, stdout, _ = run_cli_in_process(
-        [*argv, "--r1", str(reads), "--ref", str(FAKE_DIR / "fake_ref.fa")]
+        [*argv, "--r1", str(reads), "--ref", str(_tiny_dataset.ref)]
         + ["--outdir", str(outdir), "--json"]
     )
     document = json.loads(stdout)
@@ -797,10 +855,12 @@ def _record_count(path: str, ref: Path) -> int:
     ],
     ids=["sort", "to-cram", "unsort", "merge"],
 )
-def test_cli_bam_manifests_list_alignments_with_true_record_counts(tmp_path, argv):
-    a = _write_small_bam(tmp_path, "a", reads_per_contig=3)
-    b = _write_small_bam(tmp_path, "b", reads_per_contig=2) if argv[1] == "merge" else a
-    ref = tmp_path / "ref.fa"
+def test_cli_bam_manifests_list_alignments_with_true_record_counts(
+    tmp_path, _small_bams, argv
+):
+    a = _small_bams.a
+    b = _small_bams.b if argv[1] == "merge" else a
+    ref = _small_bams.ref
     argv = [arg.format(a=a, b=b) for arg in argv]
     rc, stdout, stderr = run_cli_in_process(
         [*argv, "--ref", str(ref), "--outdir", str(tmp_path / "out"), "--json"]
@@ -822,9 +882,8 @@ def test_cli_bam_manifests_list_alignments_with_true_record_counts(tmp_path, arg
 
 
 @needs_htslib
-def test_cli_qc_vcf_metrics_match_bcftools(tmp_path):
-    ensure_fake_data(str(FAKE_DIR))
-    vcf = FAKE_DIR / "fake.vcf.gz"
+def test_cli_qc_vcf_metrics_match_bcftools(tmp_path, _tiny_dataset):
+    vcf = _tiny_dataset.vcf
     rc, stdout, stderr = run_cli_in_process(
         ["qc", "vcf", "--vcf-input", str(vcf), "--outdir", str(tmp_path), "--json"]
     )
@@ -846,10 +905,9 @@ def test_cli_qc_vcf_metrics_match_bcftools(tmp_path):
 @pytest.mark.parametrize(
     ("flag", "role"), [("--input", "input"), ("--vcf-input", "vcf_input")]
 )
-def test_cli_qc_vcf_lists_its_input_once(tmp_path, flag, role):
+def test_cli_qc_vcf_lists_its_input_once(tmp_path, _tiny_dataset, flag, role):
     # PR #442 review: --input was listed twice, as input and as vcf_input.
-    ensure_fake_data(str(FAKE_DIR))
-    vcf = str(FAKE_DIR / "fake.vcf.gz")
+    vcf = str(_tiny_dataset.vcf)
     rc, stdout, stderr = run_cli_in_process(
         ["qc", "vcf", flag, vcf, "--outdir", str(tmp_path), "--json"]
     )
@@ -977,19 +1035,20 @@ def test_vep_records_an_existing_output_it_skips(tmp_path):
 
 
 @needs_htslib
-def test_analyze_carries_each_steps_manifest_outputs_and_warnings(tmp_path):
+def test_analyze_carries_each_steps_manifest_outputs_and_warnings(
+    tmp_path, _tiny_dataset
+):
     from wgsextract_cli.commands._analyze_workflows import (
         AnalyzeJob,
         run_cli_subcommand,
     )
 
-    ensure_fake_data(str(FAKE_DIR))
     step_dir = tmp_path / "qc"
-    args = AnalyzeJob(ref=str(FAKE_DIR / "fake_ref.fa"), threads=1)
+    args = AnalyzeJob(ref=str(_tiny_dataset.ref), threads=1)
     result = results.CommandResult("analyze comprehensive")
     with results.collecting(result):
         run_cli_subcommand(
-            ["qc", "vcf", "--vcf-input", str(FAKE_DIR / "fake.vcf.gz")]
+            ["qc", "vcf", "--vcf-input", str(_tiny_dataset.vcf)]
             + ["--outdir", str(step_dir)],
             args,
         )
@@ -1002,14 +1061,15 @@ def test_analyze_carries_each_steps_manifest_outputs_and_warnings(tmp_path):
 
 
 @needs_htslib
-def test_analyze_steps_show_their_output_and_keep_their_results(tmp_path, capfd):
+def test_analyze_steps_show_their_output_and_keep_their_results(
+    tmp_path, _tiny_dataset, _small_bams, capfd
+):
     from wgsextract_cli.commands._analyze_workflows import (
         AnalyzeJob,
         run_cli_subcommand,
     )
 
-    ensure_fake_data(str(FAKE_DIR))
-    bam = _write_small_bam(tmp_path, "a", reads_per_contig=3)
+    bam = _small_bams.a
     out = tmp_path / "out"
     args = AnalyzeJob(threads=1)
     result = results.CommandResult("analyze comprehensive")
@@ -1018,7 +1078,7 @@ def test_analyze_steps_show_their_output_and_keep_their_results(tmp_path, capfd)
             ["info", "--detailed", "--input", str(bam), "--outdir", str(out)], args
         )
         run_cli_subcommand(
-            ["qc", "vcf", "--vcf-input", str(FAKE_DIR / "fake.vcf.gz")]
+            ["qc", "vcf", "--vcf-input", str(_tiny_dataset.vcf)]
             + ["--outdir", str(out)],
             args,
         )

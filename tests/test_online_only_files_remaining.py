@@ -16,8 +16,7 @@ from typing import Any
 import pytest
 
 from tests.consent_disclosure import record_consent_access
-from tests.server_helpers import estimate_adapter
-from tests.test_online_only_files import (
+from tests.online_only_helpers import (
     _CLOUD_REPARSE_TAG,
     _cloud_stat_key,
     _CloudStatKey,
@@ -25,6 +24,7 @@ from tests.test_online_only_files import (
     _patch_cloud_stats,
     _write_minimal_bam,
 )
+from tests.server_preflight_helpers import estimate_adapter
 from tests.test_online_only_files_jobs import _write_bam_with_m5
 from wgsextract_cli.core import (
     calling_reference,

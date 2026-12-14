@@ -14,13 +14,13 @@ from tests.consent_disclosure import record_consent_access
 from tests.consent_worker import read_worker_access
 from tests.consent_worker import recorded_worker as recorded_worker_command
 from tests.htslib_helpers import needs_tools, write_fasta
-from tests.server_helpers import _serve
-from tests.test_lineage_haplogroups import _haplogrep as fake_haplogrep
-from tests.test_online_only_files import (
+from tests.online_only_helpers import (
     _CLOUD_REPARSE_TAG,
     _cloud_stat_key,
     _patch_cloud_stats,
 )
+from tests.server_helpers import _serve
+from tests.test_lineage_haplogroups import _haplogrep as fake_haplogrep
 from tests.test_server_contracts import validate
 from wgsextract_cli.commands.ancestry._dfasta_relate import resolve_relate_reference
 from wgsextract_cli.core import execution_context
@@ -34,7 +34,8 @@ from wgsextract_cli.core.ref_library.assets import MAX_INDEX_BYTES
 from wgsextract_cli.core.ref_library.mitochondrial import RCRS_MD5, pinned_sequences
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.server.job_paths import online_only_input_paths
-from wgsextract_cli.server.operations import PathGuard, find, params_from_json
+from wgsextract_cli.server.operation_specs import find_spec as find
+from wgsextract_cli.server.path_guard import PathGuard, params_from_json
 
 
 def _write_plain_dfna(

@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from tests.server_helpers import ensure_wgsextractd_binary
+from tests.server_preflight_helpers import ensure_wgsextractd_binary
 from wgsextract_cli.core.command_migration import (
     DIGEST_JOURNAL_FILENAME,
     IN_PROGRESS_FILENAME,

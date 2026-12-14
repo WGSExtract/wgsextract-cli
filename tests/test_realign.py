@@ -1,5 +1,4 @@
 import gzip as gzip
-import hashlib
 import json as json
 import logging as logging
 import os as os
@@ -14,6 +13,18 @@ from typing import NamedTuple as NamedTuple
 
 import pytest as pytest
 
+from tests.alignment_test_helpers import (
+    _OLD_ALIGNMENT_CACHE as _OLD_ALIGNMENT_CACHE,
+)
+from tests.alignment_test_helpers import (
+    FRAG as FRAG,
+)
+from tests.alignment_test_helpers import (
+    _args as _args,
+)
+from tests.alignment_test_helpers import (
+    _old_alignment as _old_alignment,
+)
 from tests.consent_worker import read_worker_access, recorded_worker
 from tests.disk_volumes import GIB as GIB
 from tests.disk_volumes import Volumes as Volumes
@@ -49,67 +60,14 @@ from wgsextract_cli.core.paths import FILE_ATTRIBUTE_OFFLINE
 from wgsextract_cli.core.utils import WGSExtractError as WGSExtractError
 from wgsextract_cli.core.utils import run_command as run_command
 
-FRAG = 300
-_OLD_ALIGNMENT_CACHE: dict[tuple[bytes, int], tuple[bytes, bytes]] = {}
-
 
 @pytest.fixture(autouse=True)
 def _fast_collate(monkeypatch: pytest.MonkeyPatch) -> None:
     install_fast_samtools_collate(monkeypatch)
 
 
-def _args(source, **overrides):
-    values = {
-        "input": source,
-        "threads": 2,
-        "memory": "100M",
-        "no_preflight": True,
-        "platform": "illumina",
-    }
-    values.update(overrides)
-    return ReadsRealignParams(**values)
-
-
 def _view(*args: str) -> str:
     return run_command(["samtools", *args], capture_output=True).stdout
-
-
-def _old_alignment(tmp_path: Path, genome: str, pairs: int = 150) -> tuple[str, int]:
-    """A coordinate-sorted, indexed BAM of FR pairs on the genome under its old
-    contig name ``old1``, with pair p0 duplicated as ``dup``."""
-    dest = tmp_path / "old" / "x.bam"
-    key = (hashlib.sha256(genome.encode("ascii")).digest(), pairs)
-    cached = _OLD_ALIGNMENT_CACHE.get(key)
-    if cached is not None:
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        bam_bytes, bai_bytes = cached
-        dest.write_bytes(bam_bytes)
-        Path(f"{dest}.bai").write_bytes(bai_bytes)
-        return str(dest), pairs + 1
-    rng = random.Random(11)
-    starts = rng.sample(range(len(genome) - FRAG), pairs)
-    names = [f"p{i}" for i in range(pairs)] + ["dup"]
-    starts.append(starts[0])
-    qual = "I" * 100
-    lines = [
-        "@HD\tVN:1.6\tSO:unsorted",
-        f"@SQ\tSN:old1\tLN:{len(genome)}",
-        "@RG\tID:old\tSM:OldName",
-    ]
-    for name, start in zip(names, starts, strict=True):
-        mate = start + FRAG - 100
-        lines += [
-            f"{name}\t99\told1\t{start + 1}\t60\t100M\t=\t{mate + 1}\t{FRAG}\t"
-            f"{genome[start : start + 100]}\t{qual}\tRG:Z:old",
-            f"{name}\t147\told1\t{mate + 1}\t60\t100M\t=\t{start + 1}\t{-FRAG}\t"
-            f"{genome[mate : mate + 100]}\t{qual}\tRG:Z:old",
-        ]
-    built = sam_to_bam(lines, dest)
-    _OLD_ALIGNMENT_CACHE[key] = (
-        Path(built).read_bytes(),
-        Path(f"{built}.bai").read_bytes(),
-    )
-    return built, pairs + 1
 
 
 @pytest.fixture

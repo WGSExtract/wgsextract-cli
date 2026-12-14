@@ -1,41 +1,52 @@
 """Focused deepvariant staging regressions."""
 
+import argparse
 import base64
 import gzip
 import os
+import shutil
+import subprocess
+import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from tests.cli_helpers import run_wgsextract
 from tests.disk_volumes import GIB, Volumes
+from tests.fake_tool_launchers import require_bare_name_fakes
+from tests.fakes.deepvariant import FakeDeepVariant
+from tests.fakes.docker import FakeDocker
+from tests.fakes.in_process_cli import (
+    _CompletedProcess as _CliCompletedProcess,
+)
+from tests.fakes.in_process_cli import (
+    _deliver_stream,
+)
+from tests.fakes.in_process_dv import enable_in_process_dv, uses_in_process_dv
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import (
     needs_tools,
     sam_to_bam,
+    snp_sample,
     vcf_body,
     vcf_calls,
     write_fasta,
+)
+from tests.prepared_data import cacheable_tool
+from tests.test_deepvariant import (
+    CORE_TOOLS,
+    _require_core_tools,
+    as_cram,
+    dv_flags,
+    read_names,
+    visible,
 )
 from tests.test_deepvariant import (
     apple as apple,
 )
 from tests.test_deepvariant import (
     arm64 as arm64,
-)
-from tests.test_deepvariant import (
-    as_cram,
-    call,
-    dv_flags,
-    read_names,
-    rerun,
-    visible,
-)
-from tests.test_deepvariant import (
-    big_cram as big_cram,
-)
-from tests.test_deepvariant import (
-    dv as dv,
 )
 from tests.test_deepvariant import (
     genome_fai as genome_fai,
@@ -55,14 +66,370 @@ from tests.test_deepvariant import (
 from tests.test_deepvariant import (
     ultima_gpu as ultima_gpu,
 )
+from tests.vcf_pipeline_helpers import fast_run_wgsextract
 from wgsextract_cli import api
 from wgsextract_cli.commands.vcf import deepvariant
+from wgsextract_cli.core import containers, process_registry, utils
+from wgsextract_cli.core.alignment import memory as alignment_memory
 from wgsextract_cli.core.alignment.cram_staging import stage_cram30
+from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
     run_command,
 )
+
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - minimal fallback
+    _pysam = None
+
+_PYSAM_LOCK = threading.Lock()
+_SAMTOOLS_QUERY_CACHE: dict[tuple[object, ...], str] = {}
+
+
+def _file_stamp(path: str) -> tuple[str, int, int] | None:
+    try:
+        resolved = str(Path(path).resolve())
+        st = os.stat(resolved)
+    except OSError:
+        return None
+    return (resolved, st.st_mtime_ns, st.st_size)
+
+
+def _index_stamp(path: str) -> tuple[str, int, int] | None:
+    for suffix in (".bai", ".crai", ".csi"):
+        stamp = _file_stamp(f"{path}{suffix}")
+        if stamp is not None:
+            return stamp
+    return None
+
+
+def _run_pysam_samtools_query(args: list[str]) -> str | None:
+    if _pysam is None or len(args) < 2:
+        return None
+    sub = args[0]
+    if sub == "idxstats" and len(args) == 2:
+        target = args[1]
+        stamp = _file_stamp(target)
+        idx = _index_stamp(target)
+        if stamp is None or idx is None:
+            return None
+        key: tuple[object, ...] = ("idxstats", stamp, idx)
+        if (cached := _SAMTOOLS_QUERY_CACHE.get(key)) is not None:
+            return cached
+        with _PYSAM_LOCK:
+            prev = _pysam.set_verbosity(0)
+            try:
+                out = str(_pysam.samtools.idxstats(target))
+            except Exception:
+                return None
+            finally:
+                _pysam.set_verbosity(prev)
+        _SAMTOOLS_QUERY_CACHE[key] = out
+        return out
+
+    if (
+        sub == "bedcov"
+        and len(args) == 8
+        and args[1:5] == ["-j", "-d", "1", "--reference"]
+    ):
+        ref, bed, target = args[5], args[6], args[7]
+        ref_stamp = _file_stamp(ref)
+        aln_stamp = _file_stamp(target)
+        idx_stamp = _index_stamp(target)
+        if ref_stamp is None or aln_stamp is None or idx_stamp is None:
+            return None
+        try:
+            bed_bytes = Path(bed).read_bytes()
+        except OSError:
+            return None
+        key = ("bedcov", ref_stamp, bed_bytes, aln_stamp, idx_stamp)
+        if (cached := _SAMTOOLS_QUERY_CACHE.get(key)) is not None:
+            return cached
+        with _PYSAM_LOCK:
+            prev = _pysam.set_verbosity(0)
+            try:
+                out = str(_pysam.samtools.bedcov(*args[1:]))
+            except Exception:
+                return None
+            finally:
+                _pysam.set_verbosity(prev)
+        _SAMTOOLS_QUERY_CACHE[key] = out
+        return out
+
+    if (
+        sub == "head"
+        and len(args) == 8
+        and args[1:6] == ["-h", "0", "-n", "1", "--reference"]
+    ):
+        ref, target = args[6], args[7]
+        ref_stamp = _file_stamp(ref)
+        aln_stamp = _file_stamp(target)
+        if ref_stamp is None or aln_stamp is None:
+            return None
+        key = ("head", ref_stamp, aln_stamp)
+        if (cached := _SAMTOOLS_QUERY_CACHE.get(key)) is not None:
+            return cached
+        with _PYSAM_LOCK:
+            prev = _pysam.set_verbosity(0)
+            try:
+                out = str(_pysam.samtools.head(*args[1:]))
+            except Exception:
+                return None
+            finally:
+                _pysam.set_verbosity(prev)
+        _SAMTOOLS_QUERY_CACHE[key] = out
+        return out
+
+    if sub == "view" and len(args) == 2 and args[1].endswith(".bam"):
+        target = args[1]
+        stamp = _file_stamp(target)
+        if stamp is None or stamp[2] > 2_000_000:
+            return None
+        key = ("view", stamp)
+        if (cached := _SAMTOOLS_QUERY_CACHE.get(key)) is not None:
+            return cached
+        with _PYSAM_LOCK:
+            prev = _pysam.set_verbosity(0)
+            try:
+                out = str(_pysam.samtools.view(target))
+            except Exception:
+                return None
+            finally:
+                _pysam.set_verbosity(prev)
+        _SAMTOOLS_QUERY_CACHE[key] = out
+        return out
+
+    return None
+
+
+def _install_fast_samtools_queries(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_samtools = CORE_TOOLS.get("samtools")
+    if _pysam is None or not real_samtools or not cacheable_tool(real_samtools):
+        return
+    resolved_samtools = Path(real_samtools).resolve()
+    prev_spawn = process_registry.ProcessRegistry.spawn
+
+    def _spawn(self, name, cmd, *, factory=None, **kwargs):
+        cmd_list = [str(part) for part in cmd]
+        cwd = kwargs.get("cwd")
+        stdin = kwargs.get("stdin")
+        same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
+        if (
+            factory is None
+            and same_cwd
+            and stdin in (None, subprocess.DEVNULL)
+            and len(cmd_list) >= 3
+            and not kwargs.get("shell")
+        ):
+            exe = cmd_list[0]
+            env = kwargs.get("env")
+            path_env = env.get("PATH") if env is not None else None
+            candidate = (
+                shutil.which(exe, path=path_env)
+                if os.sep not in exe and "/" not in exe
+                else exe
+            )
+            if candidate:
+                try:
+                    is_samtools = Path(candidate).resolve() == resolved_samtools
+                except OSError:
+                    is_samtools = False
+                if is_samtools:
+                    out = _run_pysam_samtools_query(cmd_list[1:])
+                    if out is not None:
+                        text = bool(
+                            kwargs.get("text")
+                            or kwargs.get("encoding")
+                            or kwargs.get("universal_newlines")
+                        )
+                        stdout_target = kwargs.get("stdout")
+                        stderr_target = kwargs.get("stderr")
+                        if stderr_target == subprocess.STDOUT:
+                            stderr_target = None
+                        out_stream, out_data = _deliver_stream(
+                            stdout_target,
+                            out,
+                            text=text,
+                            fallback_stream=sys.stdout,
+                        )
+                        err_stream, err_data = _deliver_stream(
+                            stderr_target,
+                            "",
+                            text=text,
+                            fallback_stream=sys.stderr,
+                        )
+                        return _CliCompletedProcess(
+                            cmd_list,
+                            0,
+                            out_stream,
+                            err_stream,
+                            stdout_data=out_data,
+                            stderr_data=err_data,
+                        )
+        return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+
+
+@pytest.fixture(scope="module")
+def _shared_sample(tmp_path_factory: pytest.TempPathFactory) -> argparse.Namespace:
+    """Module-scoped read-only sample with one stable reference path so CRAM
+    @SQ UR headers stay identical across tests and reuse in-process caches."""
+    _require_core_tools()
+    root = tmp_path_factory.mktemp("dv-staging-sample")
+    return snp_sample(root)
+
+
+@pytest.fixture(scope="module")
+def _shared_crams(_shared_sample: argparse.Namespace) -> dict[str, str]:
+    cram_30 = as_cram(_shared_sample, "3.0")
+    cram_31 = as_cram(_shared_sample, "3.1")
+    cram_31_named_bam = str(Path(_shared_sample.bam).with_name("reads.bam"))
+    shutil.copyfile(cram_31, cram_31_named_bam)
+    shutil.copyfile(f"{cram_31}.crai", f"{cram_31_named_bam}.crai")
+    return {
+        "3.0": cram_30,
+        "3.1": cram_31,
+        "3.1 named .bam": cram_31_named_bam,
+    }
+
+
+@pytest.fixture(scope="module")
+def _hla_cram(tmp_path_factory: pytest.TempPathFactory) -> SimpleNamespace:
+    _require_core_tools()
+    root = tmp_path_factory.mktemp("dv-staging-hla")
+    contig = "HLA-A*01:01:01:01"
+    ref = write_fasta(root / "hla.fa", {contig: "ACGT" * 1250})
+    lines = ["@HD\tVN:1.6\tSO:unsorted", f"@SQ\tSN:{contig}\tLN:5000"]
+    for i in range(49):  # r{i} covers 100i+1 to 100i+50.
+        lines.append(
+            f"r{i}\t0\t{contig}\t{100 * i + 1}\t60\t50M\t*\t0\t0\t"
+            f"{'ACGT' * 12}AC\t{'I' * 50}"
+        )
+    hla = SimpleNamespace(ref=str(ref), bam=sam_to_bam(lines, root / "hla.bam"))
+    cram = as_cram(hla, "3.1")
+    return SimpleNamespace(ref=str(ref), bam=hla.bam, cram=cram)
+
+
+def _install_safe_fast_htslib_queries(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Enable pysam read-only htslib queries without untimed --version probes."""
+    orig_spawn = process_registry.ProcessRegistry.spawn
+    install_fast_htslib_queries(monkeypatch)
+    fast_spawn = process_registry.ProcessRegistry.spawn
+    if fast_spawn is not orig_spawn:
+
+        def _guarded_spawn(self, name, cmd, *args, **kwargs):
+            cmd_list = [str(part) for part in cmd]
+            if len(cmd_list) == 2 and cmd_list[1] == "--version":
+                return orig_spawn(self, name, cmd, *args, **kwargs)
+            return fast_spawn(self, name, cmd, *args, **kwargs)
+
+        monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _guarded_spawn)
+
+
+def _install_safe_terminate(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Never pass in-process handles (pid <= 0) into OS process-tree cleanup."""
+    prev_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes):
+        real = []
+        for proc in processes:
+            pid = getattr(proc, "pid", None)
+            if isinstance(pid, int) and pid <= 0:
+                proc.terminate()
+            else:
+                real.append(proc)
+        if real:
+            prev_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(utils, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(containers, "terminate_trees", _safe_terminate)
+
+
+@pytest.fixture
+def dv(request, tmp_path, monkeypatch, linux_x86, ram, _shared_sample):
+    """Per-test FakeDocker/FakeDeepVariant backed by the read-only module sample."""
+    ram(64 * GIB)
+    require_bare_name_fakes()
+    _require_core_tools()
+    fake = FakeDeepVariant(
+        tmp_path / "deepvariant", CORE_TOOLS["samtools"], CORE_TOOLS["bcftools"]
+    )
+    docker = FakeDocker(tmp_path / "docker" / "bin", fake.bin)
+    docker.add_image(deepvariant.DEFAULT_IMAGE)
+    monkeypatch.setenv(
+        "PATH", f"{docker.root.parent / 'bin'}{os.pathsep}{os.environ['PATH']}"
+    )
+    monkeypatch.setattr(alignment_memory, "available_memory", lambda: 64 * GIB)
+    monkeypatch.setattr(containers, "OOM_EVENT_GRACE", 0)
+    _install_safe_fast_htslib_queries(monkeypatch)
+    _install_fast_samtools_queries(monkeypatch)
+    if uses_in_process_dv(request.node):
+        enable_in_process_dv(monkeypatch, docker, fake)
+    _install_safe_terminate(monkeypatch)
+    clear_tool_caches()
+    return SimpleNamespace(
+        sample=_shared_sample,
+        deepvariant=fake,
+        docker=docker,
+        out=tmp_path / "out",
+        tmp=tmp_path,
+    )
+
+
+@pytest.fixture
+def big_cram(dv, monkeypatch, _shared_crams):
+    """Writable per-test copy of CRAM 3.1 so CRAI mutations stay isolated."""
+    cram = str(dv.tmp / "v3.1.cram")
+    shutil.copyfile(_shared_crams["3.1"], cram)
+    shutil.copyfile(f"{_shared_crams['3.1']}.crai", f"{cram}.crai")
+    dv.out.mkdir()
+    volumes = Volumes(monkeypatch)
+    volumes.sizes[Path(cram)] = GIB
+    volumes.free[dv.out] = 20
+    return SimpleNamespace(path=cram, volumes=volumes)
+
+
+def call(dv, *options, reads=None, out=None, threads="4"):
+    fast_run_wgsextract(
+        "call", "small", "--caller", "deepvariant", "--input", str(reads or dv.sample.bam),
+        "--ref", dv.sample.ref, "--outdir", str(out or dv.out), "--threads", threads,
+        *options,
+    )  # fmt: skip
+
+
+def rerun(dv, *options, **kwargs):
+    dv.deepvariant.fail(None)
+    dv.deepvariant.clear()
+    dv.docker.clear()
+    call(dv, *options, **kwargs)
+
+
+def _read_names(alignment: str, ref: str, *regions: str) -> list[str]:
+    if _pysam is None:
+        return read_names(alignment, ref, *regions)
+    with open(alignment, "rb") as raw:
+        mode = "rc" if raw.read(4) == b"CRAM" else "rb"
+    with _pysam.AlignmentFile(alignment, mode, reference_filename=ref) as aln:
+        if not regions:
+            return sorted(
+                {
+                    read.query_name
+                    for read in aln.fetch(until_eof=True)
+                    if read.query_name
+                }
+            )
+        return sorted(
+            {
+                read.query_name
+                for region in regions
+                for read in aln.fetch(region=region)
+                if read.query_name
+            }
+        )
 
 
 @needs_tools("samtools")
@@ -131,15 +498,11 @@ def test_691_calling_profile_reaches_deepvariant_without_a_compatibility_copy(dv
 
 
 @pytest.mark.parametrize("reads", ["bam", "3.0", "3.1", "3.1 named .bam"])
-def test_only_cram_31_is_staged_as_indexed_cram_30(dv, caplog, reads):
+def test_only_cram_31_is_staged_as_indexed_cram_30(dv, _shared_crams, caplog, reads):
     """The images' htslib can't decode CRAM 3.1 (the fake fails on it), so
     those reads, whatever their name, are copied to CRAM 3.0 first."""
     sample = dv.sample
-    if reads == "bam":
-        alignment = sample.bam
-    else:
-        name = "reads.bam" if reads.endswith(".bam") else None
-        alignment = as_cram(sample, reads.split()[0], name)
+    alignment = sample.bam if reads == "bam" else _shared_crams[reads]
     before = Path(alignment).read_bytes()
     with caplog.at_level("INFO"):
         call(dv, reads=alignment)
@@ -148,7 +511,7 @@ def test_only_cram_31_is_staged_as_indexed_cram_30(dv, caplog, reads):
     staged = reads.startswith("3.1")
     assert examples["cram_version"] == (None if reads == "bam" else [3, 0])
     assert (Path(examples["reads"]).name == "reads.cram") == staged
-    assert examples["names"] == read_names(sample.bam, sample.ref)
+    assert examples["names"] == _read_names(sample.bam, sample.ref)
     assert caplog.text.count("Transcoding CRAM") == staged
     assert (
         vcf_calls(dv.out / f"{Path(alignment).stem}_snp.indel.deepvariant.vcf.gz")
@@ -158,9 +521,9 @@ def test_only_cram_31_is_staged_as_indexed_cram_30(dv, caplog, reads):
     assert Path(alignment).read_bytes() == before
 
 
-def test_1125_direct_cram31_publishes_the_same_indexed_calls(dv):
+def test_1125_direct_cram31_publishes_the_same_indexed_calls(dv, _shared_crams):
     dv.deepvariant.enable_cram31()
-    cram = as_cram(dv.sample, "3.1")
+    cram = _shared_crams["3.1"]
     call(dv, "--reference-evidence", "gvcf", reads=cram)
     paths = [
         dv.out / name
@@ -190,10 +553,10 @@ def test_1125_direct_cram31_publishes_the_same_indexed_calls(dv):
 
 @pytest.mark.parametrize("start_direct", [False, True])
 def test_1125_switching_cram31_mode_does_not_resume_incompatible_examples(
-    dv, caplog, start_direct
+    dv, _shared_crams, caplog, start_direct
 ):
     dv.deepvariant.enable_cram31()
-    cram = as_cram(dv.sample, "3.1")
+    cram = _shared_crams["3.1"]
     staged_copy = dv.out / deepvariant.WORK_DIRECTORY / "reads" / "reads.cram"
     first, second = (
         (["--direct-cram31"], []) if start_direct else ([], ["--direct-cram31"])
@@ -244,8 +607,10 @@ def test_1125_direct_cram31_rejects_nonapplicable_options(dv, options, error):
         ("bedpe", ["chr1:600-2100"]),  # One span from both ends.
     ],
 )
-def test_staging_keeps_the_reads_of_the_selected_regions(dv, region, expected):
-    cram = as_cram(dv.sample, "3.1")
+def test_staging_keeps_the_reads_of_the_selected_regions(
+    dv, _shared_crams, region, expected
+):
+    cram = _shared_crams["3.1"]
     if region and region.startswith("bed"):
         selection = dv.tmp / ("selection." + region.split("-")[0])
         rows = (
@@ -262,7 +627,7 @@ def test_staging_keeps_the_reads_of_the_selected_regions(dv, region, expected):
     call(dv, *(["-r", region] if region else []), reads=cram)
     (examples,) = dv.deepvariant.runs("make_examples")
     assert examples["cram_version"] == [3, 0]
-    assert examples["names"] == read_names(cram, dv.sample.ref, *expected)
+    assert examples["names"] == _read_names(cram, dv.sample.ref, *expected)
 
 
 @pytest.mark.parametrize(
@@ -273,39 +638,28 @@ def test_staging_keeps_the_reads_of_the_selected_regions(dv, region, expected):
         ("HLA-A*01:01:01:01:1,001", [10]),
     ],
 )
-def test_colon_contigs_select_like_deepvariant_does(dv, selection, reads):
+def test_colon_contigs_select_like_deepvariant_does(dv, _hla_cram, selection, reads):
     """A contig name with colons is a whole contig; a range after it is
     read like DeepVariant (Nucleus) reads it."""
-    contig = "HLA-A*01:01:01:01"
-    (dv.tmp / "hla").mkdir()
-    ref = write_fasta(dv.tmp / "hla" / "hla.fa", {contig: "ACGT" * 1250})
-    lines = ["@HD\tVN:1.6\tSO:unsorted", f"@SQ\tSN:{contig}\tLN:5000"]
-    for i in range(49):  # r{i} covers 100i+1 to 100i+50.
-        lines.append(
-            f"r{i}\t0\t{contig}\t{100 * i + 1}\t60\t50M\t*\t0\t0\t"
-            f"{'ACGT' * 12}AC\t{'I' * 50}"
-        )
-    hla = SimpleNamespace(
-        ref=str(ref), bam=sam_to_bam(lines, dv.tmp / "hla" / "hla.bam")
-    )
-    cram = as_cram(hla, "3.1")
-    run_wgsextract(
-        "call", "small", "--caller", "deepvariant", "--input", cram, "--ref", str(ref),
-        "--outdir", str(dv.out), "-r", selection,
+    fast_run_wgsextract(
+        "call", "small", "--caller", "deepvariant", "--input", _hla_cram.cram,
+        "--ref", _hla_cram.ref, "--outdir", str(dv.out), "-r", selection,
     )  # fmt: skip
     (examples,) = dv.deepvariant.runs("make_examples")
     assert examples["names"] == sorted(f"r{i}" for i in reads)
 
 
-def test_1895_unknown_literal_contigs_are_rejected_but_bed_rows_are_skipped(dv):
-    cram = as_cram(dv.sample, "3.1")
+def test_1895_unknown_literal_contigs_are_rejected_but_bed_rows_are_skipped(
+    dv, _shared_crams
+):
+    cram = _shared_crams["3.1"]
     bed = dv.tmp / "capture.bed"
     bed.write_text(
         "chrUn_stray\t0\t50\nchr1\t899\t1000\nchr1\t949\t1100\n", encoding="utf-8"
     )
     call(dv, "-r", str(bed), reads=cram)
     (examples,) = dv.deepvariant.runs("make_examples")
-    assert examples["names"] == read_names(cram, dv.sample.ref, "chr1:900-1100")
+    assert examples["names"] == _read_names(cram, dv.sample.ref, "chr1:900-1100")
 
     bed.write_text("chrUn_stray\t0\t50\n", encoding="utf-8")
     dv.docker.clear()
@@ -415,7 +769,7 @@ def test_crai_slices_follow_the_header_order_and_shared_slices_count_once(
         ("chr20:101-120", "600.00"),
     ]:
         with pytest.raises(WGSExtractError, match=rf"needs ~{needs} GiB"):
-            run_wgsextract(
+            fast_run_wgsextract(
                 "call", "small", "--caller", "deepvariant", "--input", cram, "--ref", str(ref),
                 "--outdir", str(dv.out), "-r", region, "--no-preflight",
             )  # fmt: skip
@@ -423,9 +777,9 @@ def test_crai_slices_follow_the_header_order_and_shared_slices_count_once(
 
 @pytest.mark.parametrize("failure", [None, "view", "index", "caller", "cancel"])
 def test_staged_reads_are_kept_for_a_rerun_and_removed_after_success(
-    dv, caplog, failure
+    dv, _shared_crams, caplog, failure
 ):
-    cram = as_cram(dv.sample, "3.1")
+    cram = _shared_crams["3.1"]
     before = Path(cram).read_bytes()
     staged = dv.out / deepvariant.WORK_DIRECTORY / "reads" / "reads.cram"
     if failure in ("view", "index"):

@@ -14,7 +14,7 @@ from tests.server_helpers import Client, _serve
 from tests.server_path_cases import _RecordingFlavour
 from wgsextract_cli.core.folder_scope import supports_safe_dir_fd_links
 from wgsextract_cli.server import library_browse
-from wgsextract_cli.server.operations import PathGuard, RequestError
+from wgsextract_cli.server.path_guard import PathGuard, RequestError
 
 
 def _browse_url(root: str = "", path: str = "") -> str:

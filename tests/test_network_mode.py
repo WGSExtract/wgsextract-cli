@@ -20,7 +20,8 @@ from wgsextract_cli.core.ref_library.processing import download_and_process_geno
 from wgsextract_cli.core.ref_library.removal import remove_genome
 from wgsextract_cli.main import main
 from wgsextract_cli.server import plan_helper
-from wgsextract_cli.server.operations import find, params_from_json
+from wgsextract_cli.server.operation_specs import find_spec as find
+from wgsextract_cli.server.path_guard import params_from_json
 
 
 def test_1591_help_exposes_network_options_to_cli_callers(capsys) -> None:
