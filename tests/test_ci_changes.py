@@ -1002,7 +1002,11 @@ def test_2292_gui_ci_routes_gates_workflows_and_next_browser_fail_open(
         ([".github/workflows/windows_arm64.yml"], True),
         ([".github/actions/setup-pixi/action.yml"], True),
         ([".github/actions/setup-vcpkg-arm64/action.yml"], True),
-        # Unknown scripts, native, packaging, src, lockfiles, and root paths fail open.
+        # Unknown scripts, native, packaging, src, lockfiles, workflows, and root paths fail open.
+        (
+            ["tests/test_windows_arm64.py", ".github/workflows/new-arm64-build.yml"],
+            True,
+        ),
         (["packaging/mimalloc/recipe.yaml"], True),
         (["native/pairhmm/kernel.c"], True),
         (["scripts/some_new_helper.py"], True),

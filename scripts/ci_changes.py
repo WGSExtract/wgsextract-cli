@@ -432,6 +432,19 @@ WINDOWS_ARM64_NON_PACKAGE_FILES = frozenset(
         ".pre-commit-config.yaml",
         "NOTICE",
         "justfile",
+        ".github/workflows/auto_merge_watch.yml",
+        ".github/workflows/ci_weekly_reports.yml",
+        ".github/workflows/codeql.yml",
+        ".github/workflows/copilot_review_collaborators.yml",
+        ".github/workflows/gitleaks.yml",
+        ".github/workflows/gui-ci.yml",
+        ".github/workflows/gui-dev-setup.yml",
+        ".github/workflows/gui-rust.yml",
+        ".github/workflows/pages.yml",
+        ".github/workflows/pr_ci.yml",
+        ".github/workflows/priority_collaborator_prs.yml",
+        ".github/workflows/rerun_lost_runners.yml",
+        ".github/workflows/selector_misses.yml",
     }
 )
 
@@ -443,7 +456,8 @@ def windows_arm64_routes(paths: list[str]) -> dict[str, bool]:
     still run native Windows ARM64 Python tests on windows-11-arm). Every real
     qualification input (including src/wgsextract_cli/core/windows_arm64.py,
     scripts/restore_pixi_hashes.py, packaging/**, native/**, scripts/**, src/**,
-    .github/actions/**, windows_arm64.yml, and unknown paths) fails open.
+    .github/actions/**, unknown workflows, windows_arm64.yml, and unknown paths)
+    fails open.
     """
     build_packages = False
     for path in paths:
@@ -453,12 +467,7 @@ def windows_arm64_routes(paths: list[str]) -> dict[str, bool]:
             WINDOWS_ARM64_NON_PACKAGE_PREFIXES
         ):
             continue
-        if (
-            path.startswith(".github/workflows/")
-            and path != ".github/workflows/windows_arm64.yml"
-        ):
-            continue
-        # Fail open for any qualification input or unknown path.
+        # Fail open for any qualification input or unknown path/workflow.
         build_packages = True
         break
     return {"build_packages": build_packages}

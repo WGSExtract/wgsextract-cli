@@ -2853,6 +2853,41 @@ def test_2292_vcf_cli_helpers_real_build_parser_verified(tmp_path: Path) -> None
                 "@functools.cache\ndef cached_lazy_parser():\n",
             ),
         ),
+        (
+            "unverified_other_build_parser",
+            "class _Other:\n"
+            "    @staticmethod\n"
+            "    def build_parser(*, lazy=False):\n"
+            "        return (lazy, None)\n"
+            "other = _Other()\n"
+            + _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "return _real_build_parser()(lazy=lazy)",
+                "return other.build_parser(lazy=lazy)",
+            ),
+        ),
+        (
+            "unexpected_keyword_arg_to_cached_parser_for",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "return _cached_parser_for((), (), True)",
+                "return _cached_parser_for((), (), True, unexpected=True)",
+            ),
+        ),
+        (
+            "extra_positional_arg_to_cached_parser_for",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "return _cached_parser_for((), (), True)",
+                "return _cached_parser_for((), (), True, 'extra')",
+            ),
+        ),
+        (
+            "param_shadows_cached_lazy_parser",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "def fast_run_wgsextract(*argv):\n",
+                "def cached_eager_parser():\n"
+                "    return _cached_parser_for((), (), False)\n"
+                "def fast_run_wgsextract(*argv, cached_lazy_parser=cached_eager_parser):\n",
+            ),
+        ),
     ],
 )
 def test_2292_vcf_cli_helpers_real_build_parser_fails_closed(
