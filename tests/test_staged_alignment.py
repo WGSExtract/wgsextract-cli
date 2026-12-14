@@ -70,6 +70,7 @@ class _InProcessWorkerProcess:
         self.stderr = None
         self._stderr_target = stderr_target
         self._cancel_event = threading.Event()
+        self._registry = process_registry.ProcessRegistry()
         self._thread = threading.Thread(
             target=self._run, args=(argv, stdin_fd), daemon=True
         )
@@ -81,7 +82,10 @@ class _InProcessWorkerProcess:
             options = staged_alignment_mod._parse_worker_args(argv)
             handed_off = True
             staged_alignment_mod._run_worker_action(
-                options, input_fd=stdin_fd, cancel_event=self._cancel_event
+                options,
+                input_fd=stdin_fd,
+                cancel_event=self._cancel_event,
+                registry=self._registry,
             )
             self.returncode = 0
         except BaseException as exc:
@@ -117,9 +121,11 @@ class _InProcessWorkerProcess:
 
     def terminate(self) -> None:
         self._cancel_event.set()
+        self._registry.cancel()
 
     def kill(self) -> None:
         self._cancel_event.set()
+        self._registry.cancel()
 
 
 @pytest.fixture(autouse=True)
@@ -580,6 +586,144 @@ def test_mark_worker_closes_input_fd_on_stale_ticket(tmp_path: Path) -> None:
             os.write(write_fd, b"x")
     finally:
         os.close(write_fd)
+
+
+@needs_tools("samtools")
+def test_real_mark_subprocess_streams_multiple_chunks(tmp_path: Path) -> None:
+    """Real `staged_alignment mark` subprocess must keep stdin open across chunk seals."""
+    samtools = get_tool_path("samtools")
+    assert samtools is not None
+    workspace = tmp_path / "workspace"
+    workspace.mkdir(mode=0o700)
+    sam_input = (
+        b"@HD\tVN:1.6\n"
+        b"@SQ\tSN:chr1\tLN:1000\n"
+        b"@RG\tID:r\tSM:r\n"
+        b"read1\t0\tchr1\t10\t60\t4M\t*\t0\t0\tACGT\tIIII\tRG:Z:r\n"
+        b"read2\t0\tchr1\t20\t60\t4M\t*\t0\t0\tACGT\tIIII\tRG:Z:r\n"
+        b"read3\t0\tchr1\t30\t60\t4M\t*\t0\t0\tACGT\tIIII\tRG:Z:r\n"
+    )
+    # Omit --worker-ticket so this runs the real CLI subprocess, never the in-process fake.
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "wgsextract_cli.core.staged_alignment",
+            "mark",
+            "--workspace",
+            str(workspace),
+            "--samtools",
+            samtools,
+            "--memory",
+            "16M",
+            "--chunk-records",
+            "1",
+        ],
+        input=sam_input,
+        capture_output=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", errors="replace")
+    manifest = json.loads((workspace / "parts.json").read_text(encoding="utf-8"))
+    assert manifest["records"] == 3
+    assert len(manifest["parts"]) == 3
+    for part in manifest["parts"]:
+        part_file = workspace / part["name"]
+        assert part_file.is_file()
+        assert part["records"] == 1
+        assert len(_samtools("view", part_file).splitlines()) == 1
+
+
+def test_in_process_merge_worker_cancellation_kills_blocked_child(
+    tmp_path: Path,
+) -> None:
+    """Cancelling an in-process merge worker whose child holds stdout open
+    without writing must kill the child process and join cleanly."""
+    from wgsextract_cli.core.pixi_tools import _join_command
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir(mode=0o700)
+    (workspace / "parts").mkdir()
+    part_path = workspace / "parts" / "000000.bam"
+    part_path.write_bytes(b"placeholder")
+    (workspace / "parts.json").write_text(
+        json.dumps(
+            {
+                "schema": 1,
+                "complete": True,
+                "records": 1,
+                "parts": [
+                    {
+                        "name": "parts/000000.bam",
+                        "bytes": 11,
+                        "records": 1,
+                        "sha256": "0" * 64,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    ticket = "merge-cancel-ticket"
+    staged_alignment_mod._worker_ticket_path(workspace).write_text(
+        ticket, encoding="ascii", newline="\n"
+    )
+    pid_file = tmp_path / "merge_child.pid"
+    fake_samtools = tmp_path / "blocking_samtools.py"
+    fake_samtools.write_text(
+        "import os, pathlib, sys, time\n"
+        f"if len(sys.argv) > 1 and sys.argv[1] == 'merge':\n"
+        f"    p = pathlib.Path({str(pid_file)!r})\n"
+        "    tmp = p.with_suffix('.tmp')\n"
+        "    tmp.write_text(str(os.getpid()), encoding='ascii')\n"
+        "    tmp.replace(p)\n"
+        "    time.sleep(60)\n"
+        "else:\n"
+        "    sys.stdin.buffer.read()\n",
+        encoding="utf-8",
+    )
+    samtools_cmd = _join_command([sys.executable, str(fake_samtools)])
+    worker = process_registry.proc_registry.spawn(
+        "staged-merge-test",
+        [
+            sys.executable,
+            "-m",
+            "wgsextract_cli.core.staged_alignment",
+            "--threads",
+            "1",
+            "--compression-threads",
+            "1",
+            "--worker-ticket",
+            ticket,
+            "merge",
+            "--workspace",
+            str(workspace),
+            "--samtools",
+            samtools_cmd,
+            "--output",
+            str(tmp_path / "out.bam"),
+            "--format",
+            "BAM",
+            "--reference",
+            "",
+        ],
+    )
+    assert isinstance(worker, _InProcessWorkerProcess)
+    deadline = time.monotonic() + 10
+    while not pid_file.is_file():
+        assert time.monotonic() < deadline and worker.poll() is None
+        time.sleep(0.01)
+    child_pid = int(pid_file.read_text(encoding="ascii"))
+
+    core_utils.terminate_trees([worker])
+
+    assert worker.wait(timeout=5) != 0
+    assert not worker._thread.is_alive()
+    try:
+        child_gone = psutil.Process(child_pid).status() == psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        child_gone = True
+    assert child_gone
 
 
 @pytest.mark.parametrize(

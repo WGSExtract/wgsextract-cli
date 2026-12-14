@@ -42,6 +42,7 @@ from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.pipeline_status import wait_for_pipeline
 from wgsextract_cli.core.process_registry import (
+    ProcessRegistry,
     managed_process,
     proc_registry,
     wait_for_process,
@@ -531,6 +532,7 @@ def _mark(
     *,
     input_stream: BinaryIO | None = None,
     cancel_event: threading.Event | None = None,
+    registry: ProcessRegistry | None = None,
 ) -> None:
     samtools = _tool_command_parts(options.samtools)
     threads, memory = samtools_sort_resources(
@@ -560,7 +562,11 @@ def _mark(
         writer.stdin.close()
         if wait_for_process(writer, checkpoint=_checkpoint(cancel_event)):
             raise WGSExtractError("Staged chunk sorter failed")
-        _run_staged_tool([*samtools, "quickcheck", "-v", str(path)], cancel_event)
+        _run_staged_tool(
+            [*samtools, "quickcheck", "-v", str(path)],
+            cancel_event,
+            registry=registry,
+        )
         _sync_file(path)
         _sync_directory(parts_dir)
         manifest["parts"].append(
@@ -579,11 +585,15 @@ def _mark(
             flush=True,
         )
 
-    with ExitStack() as chunk:
+    # Keep stdin on an outer worker-lifetime ExitStack so per-chunk `chunk.close()`
+    # only tears down the finished chunk's sorter without closing stdin.
+    with ExitStack() as worker_resources, ExitStack() as chunk:
         stream = (
             input_stream
             if input_stream is not None
-            else chunk.enter_context(os.fdopen(os.dup(sys.stdin.fileno()), "rb"))
+            else worker_resources.enter_context(
+                os.fdopen(os.dup(sys.stdin.fileno()), "rb")
+            )
         )
         for line in stream:
             if stop.requested() or (cancel_event is not None and cancel_event.is_set()):
@@ -614,6 +624,7 @@ def _mark(
                         ],
                         stdin=subprocess.PIPE,
                         new_group=False,
+                        registry=registry,
                     )
                 )
                 assert writer.stdin is not None
@@ -633,16 +644,24 @@ def _mark(
 
 
 def _run_staged_tool(
-    command: list[str], cancel_event: threading.Event | None = None
+    command: list[str],
+    cancel_event: threading.Event | None = None,
+    *,
+    registry: ProcessRegistry | None = None,
 ) -> None:
-    with managed_process(command, new_group=False, stdin=subprocess.DEVNULL) as proc:
+    with managed_process(
+        command, new_group=False, registry=registry, stdin=subprocess.DEVNULL
+    ) as proc:
         code = wait_for_process(proc, checkpoint=_checkpoint(cancel_event))
         if code:
             raise subprocess.CalledProcessError(code, command)
 
 
 def _merge(
-    options: argparse.Namespace, *, cancel_event: threading.Event | None = None
+    options: argparse.Namespace,
+    *,
+    cancel_event: threading.Event | None = None,
+    registry: ProcessRegistry | None = None,
 ) -> None:
     samtools = _tool_command_parts(options.samtools)
     workspace: Path = options.workspace
@@ -687,6 +706,7 @@ def _merge(
                     str(listing),
                 ],
                 cancel_event,
+                registry=registry,
             )
             _sync_file(target)
             part = {
@@ -738,6 +758,7 @@ def _merge(
                 str(listing),
             ],
             new_group=False,
+            registry=registry,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
         ) as merger,
@@ -755,6 +776,7 @@ def _merge(
                 "-",
             ],
             new_group=False,
+            registry=registry,
             stdin=subprocess.PIPE,
         ) as encoder,
     ):
@@ -801,6 +823,7 @@ def _run_worker_action(
     *,
     input_fd: int | None = None,
     cancel_event: threading.Event | None = None,
+    registry: ProcessRegistry | None = None,
 ) -> None:
     # Take deterministic ownership of any caller-supplied input FD before lock,
     # ticket, or symlink checks so early rejection never leaks an open pipe.
@@ -821,9 +844,14 @@ def _run_worker_action(
                     "Staged checkpoint ownership changed; the worker cannot resume."
                 )
             if options.action == "mark":
-                _mark(options, input_stream=input_stream, cancel_event=cancel_event)
+                _mark(
+                    options,
+                    input_stream=input_stream,
+                    cancel_event=cancel_event,
+                    registry=registry,
+                )
             else:
-                _merge(options, cancel_event=cancel_event)
+                _merge(options, cancel_event=cancel_event, registry=registry)
 
 
 def main() -> None:

@@ -54,12 +54,14 @@ _MULTIQC_FLAGS_CACHE: dict[
 ] = {}
 
 
-def _multiqc_fingerprint(parts: list[str]) -> tuple[object, ...]:
+def _multiqc_fingerprint(parts: list[str]) -> tuple[object, ...] | None:
     executable = Path(shutil.which(parts[0]) or parts[0])
     optional_env = _optional_pixi_env(parts)
-    install_stamp = (
-        pixi_run_install_stamp(parts, optional_env) if optional_env else None
-    )
+    install_stamp = None
+    if optional_env:
+        install_stamp = pixi_run_install_stamp(parts, optional_env)
+        if install_stamp is None:
+            return None
     return (
         executable,
         file_stamp(executable),
@@ -81,9 +83,10 @@ def _supported_multiqc_flags(tool_cmd: str | None) -> tuple[str, ...]:
     parts = _tool_command_parts(tool_cmd)
     key = tuple(parts)
     fingerprint = _multiqc_fingerprint(parts)
-    cached = _MULTIQC_FLAGS_CACHE.get(key)
-    if cached is not None and cached[0] == fingerprint:
-        return cached[1]
+    if fingerprint is not None:
+        cached = _MULTIQC_FLAGS_CACHE.get(key)
+        if cached is not None and cached[0] == fingerprint:
+            return cached[1]
     try:
         res = subprocess.run(
             [*parts, "--help"],
@@ -101,7 +104,8 @@ def _supported_multiqc_flags(tool_cmd: str | None) -> tuple[str, ...]:
     if res.returncode != 0 or "--no-megaqc-upload" not in combined:
         return _OPTIONAL_MULTIQC_FLAGS
     supported = tuple(flag for flag in _OPTIONAL_MULTIQC_FLAGS if flag in combined)
-    _MULTIQC_FLAGS_CACHE[key] = (fingerprint, supported)
+    if fingerprint is not None:
+        _MULTIQC_FLAGS_CACHE[key] = (fingerprint, supported)
     return supported
 
 
@@ -202,6 +206,20 @@ def _fastp_summary(report: str) -> dict[str, int | float]:
         return {}
 
 
+def _check_fastqc_report_collisions(input_paths: list[str], outdir: str) -> None:
+    seen_reports: dict[str, str] = {}
+    for path in input_paths:
+        stem = fastqc_stem(path)
+        for name in (stem + ".html", stem + ".zip"):
+            key = name.casefold()
+            if key in seen_reports:
+                raise WGSExtractError(
+                    f"FastQC inputs {seen_reports[key]} and {path} would both write "
+                    f"{name} in {outdir}; rename one input or run FastQC separately."
+                )
+            seen_reports[key] = path
+
+
 def run_fastqc(params: FastqcParams) -> None:
     input_path = fspath(params.input)
     r2 = fspath(params.r2) if params.r2 else None
@@ -209,23 +227,24 @@ def run_fastqc(params: FastqcParams) -> None:
     from wgsextract_cli.core.variant_files import verify_paths_exist
 
     verify_paths_exist({"--input": input_path, **({"--r2": r2} if r2 else {})})
+    outdir = (
+        fspath(params.outdir)
+        if params.outdir
+        else str(absolute_path(input_path).parent)
+    )
+    inputs = [input_path, r2] if r2 else [input_path]
+    _check_fastqc_report_collisions(inputs, outdir)
     multiqc = bool(r2 and params.multiqc)
     tools = ["fastqc", *(["multiqc"] if multiqc else [])]
     verify_dependencies(tools)
     log_dependency_info(tools)
 
     threads = get_resource_threads(params.threads)
-    outdir = (
-        fspath(params.outdir)
-        if params.outdir
-        else str(absolute_path(input_path).parent)
-    )
 
     logging.debug(f"Input file: {str(absolute_path(input_path))}")
     logging.debug(f"Output directory: {str(absolute_path(outdir))}")
     Path(outdir).mkdir(parents=True, exist_ok=True)
 
-    inputs = [input_path, r2] if r2 else [input_path]
     if r2:
         current_result().add_input(r2, "fastq_r2")
     summaries = _fastqc_reports(inputs, outdir, threads)
@@ -242,22 +261,13 @@ def _fastqc_reports(
     input_paths: list[str], outdir: str, threads: str
 ) -> list[dict[str, int]]:
     """Run FastQC on one or more files in a single JVM into outdir."""
+    _check_fastqc_report_collisions(input_paths, outdir)
     for path in input_paths:
         logging.info(LOG_MESSAGES["running_fastqc"].format(input=path))
     expected = [
         (path, (fastqc_stem(path) + ".html", fastqc_stem(path) + ".zip"))
         for path in input_paths
     ]
-    seen_reports: dict[str, str] = {}
-    for path, names in expected:
-        for name in names:
-            key = name.casefold()
-            if key in seen_reports:
-                raise WGSExtractError(
-                    f"FastQC inputs {seen_reports[key]} and {path} would both write "
-                    f"{name} in {outdir}; rename one input or run FastQC separately."
-                )
-            seen_reports[key] = path
     # Staged so a run that writes nothing can't pass with a previous run's reports.
     with tempfile.TemporaryDirectory(
         prefix=".fastqc_", dir=scratch_parent(outdir)

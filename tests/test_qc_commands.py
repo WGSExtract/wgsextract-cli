@@ -435,6 +435,44 @@ def test_multiqc_flags_reprobe_when_binary_at_same_path_changes(tmp_path, monkey
     assert "--no-ai" not in seen[1]
 
 
+def test_multiqc_flags_bypass_cache_when_pixi_install_stamp_is_missing(
+    tmp_path, monkeypatch
+):
+    """When a Pixi optional-env run command has no install stamp, capability
+    probes must neither read from nor write to the cache."""
+    from wgsextract_cli.commands.qc import commands
+    from wgsextract_cli.core.pixi_tools import _join_command
+
+    fake_pixi = tmp_path / "pixi"
+    fake_pixi.write_text("#!/bin/sh\n", encoding="utf-8")
+    tool_cmd = _join_command(
+        [str(fake_pixi), "run", "--no-install", "-e", "missing-env", "multiqc"]
+    )
+    responses = iter(
+        [
+            "--no-megaqc-upload\n--no-version-check\n--no-ai\n",
+            "--no-megaqc-upload\n",
+        ]
+    )
+    probes: list[list[str]] = []
+
+    def fake_probe(cmd, **_kwargs):
+        probes.append(list(cmd))
+        return subprocess.CompletedProcess(cmd, 0, stdout=next(responses), stderr="")
+
+    monkeypatch.setattr(commands.subprocess, "run", fake_probe)
+    assert commands._supported_multiqc_flags(tool_cmd) == (
+        "--no-version-check",
+        "--no-ai",
+    )
+    assert commands._supported_multiqc_flags(tool_cmd) == ()
+    assert len(probes) == 2
+    assert (
+        tuple(commands._tool_command_parts(tool_cmd))
+        not in commands._MULTIQC_FLAGS_CACHE
+    )
+
+
 def test_multiqc_failed_force_preserves_previous_report(tmp_path, multiqc_stub):
     report = tmp_path / "multiqc_report.html"
     report.write_text("previous", encoding="utf-8")
@@ -505,8 +543,10 @@ def test_fastqc_zero_exit_without_report_does_not_reuse_old_reports(
     ],
 )
 def test_fastqc_rejects_colliding_paired_report_names_without_touching_existing_report(
-    tmp_path, multiqc_stub, first_rel, second_rel
+    tmp_path, monkeypatch, first_rel, second_rel
 ):
+    from wgsextract_cli.commands.qc import commands
+
     first = tmp_path / first_rel
     second = tmp_path / second_rel
     first.parent.mkdir(parents=True, exist_ok=True)
@@ -517,8 +557,14 @@ def test_fastqc_rejects_colliding_paired_report_names_without_touching_existing_
     outdir.mkdir()
     existing = outdir / "sample_fastqc.html"
     existing.write_text("existing-report", encoding="utf-8")
+    dep_calls: list[list[str]] = []
     invoked: list[list[str]] = []
-    multiqc_stub(lambda cmd, **_kwargs: invoked.append(list(cmd)))
+    monkeypatch.setattr(
+        commands, "log_dependency_info", lambda tools: dep_calls.append(list(tools))
+    )
+    monkeypatch.setattr(
+        commands, "run_command", lambda cmd, **_kwargs: invoked.append(list(cmd))
+    )
 
     with pytest.raises(WGSExtractError, match="would both write"):
         run_wgsextract(
@@ -534,6 +580,7 @@ def test_fastqc_rejects_colliding_paired_report_names_without_touching_existing_
             str(outdir),
         )
 
+    assert dep_calls == []
     assert invoked == []
     assert existing.read_text(encoding="utf-8") == "existing-report"
 
