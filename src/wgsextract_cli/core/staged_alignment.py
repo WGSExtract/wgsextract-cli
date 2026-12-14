@@ -514,7 +514,7 @@ def run_staged_alignment(
         raise
 
 
-def _mark(options: argparse.Namespace) -> None:
+def _mark(options: argparse.Namespace, *, input_fd: int | None = None) -> None:
     samtools = _tool_command_parts(options.samtools)
     threads, memory = samtools_sort_resources(
         options.threads, options.memory, input_bytes=None
@@ -562,8 +562,9 @@ def _mark(options: argparse.Namespace) -> None:
             flush=True,
         )
 
+    source_fd = os.dup(sys.stdin.fileno()) if input_fd is None else input_fd
     with (
-        os.fdopen(os.dup(sys.stdin.fileno()), "rb") as input_stream,
+        os.fdopen(source_fd, "rb") as input_stream,
         ExitStack() as chunk,
     ):
         for line in input_stream:
@@ -751,7 +752,7 @@ def _merge(options: argparse.Namespace) -> None:
             raise WGSExtractError("Staged merge/encoding failed")
 
 
-def main() -> None:
+def _parse_worker_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=("mark", "merge"))
     parser.add_argument("--workspace", type=Path, required=True)
@@ -765,27 +766,38 @@ def main() -> None:
     parser.add_argument("--format", choices=("BAM", "CRAM"), default="BAM")
     parser.add_argument("--reference")
     parser.add_argument("--output-profile", choices=OUTPUT_PROFILES, default="default")
-    options = parser.parse_args()
+    options = parser.parse_args(argv)
     options.compression_threads = options.compression_threads or options.threads
+    return options
 
-    action = _mark if options.action == "mark" else _merge
 
-    def run_owned_action() -> None:
-        # A stopped worker may still be unwinding I/O after the main
-        # thread's bounded join. Keep ownership with the writer.
-        with exclusive_lock(_worker_lock(options.workspace), timeout=0):
-            if options.worker_ticket and (
-                not (ticket := _worker_ticket_path(options.workspace)).is_file()
-                or ticket.read_text(encoding="ascii") != options.worker_ticket
-            ):
-                raise WGSExtractError(
-                    "Staged checkpoint ownership changed; the worker cannot resume."
-                )
-            action(options)
+def _run_worker_action(
+    options: argparse.Namespace, *, input_fd: int | None = None
+) -> None:
+    # A stopped worker may still be unwinding I/O after the main
+    # thread's bounded join. Keep ownership with the writer.
+    with exclusive_lock(_worker_lock(options.workspace), timeout=0):
+        if options.worker_ticket and (
+            not (ticket := _worker_ticket_path(options.workspace)).is_file()
+            or ticket.read_text(encoding="ascii") != options.worker_ticket
+        ):
+            raise WGSExtractError(
+                "Staged checkpoint ownership changed; the worker cannot resume."
+            )
+        if options.action == "mark":
+            _mark(options, input_fd=input_fd)
+        else:
+            _merge(options)
+
+
+def main() -> None:
+    options = _parse_worker_args()
 
     with stop.signal_handlers():
         try:
-            stop.wait_for_io(run_owned_action, unblock=proc_registry.cancel)
+            stop.wait_for_io(
+                lambda: _run_worker_action(options), unblock=proc_registry.cancel
+            )
         except KeyboardInterrupt:
             if stop.signum is not None:
                 raise SystemExit(128 + stop.signum) from None

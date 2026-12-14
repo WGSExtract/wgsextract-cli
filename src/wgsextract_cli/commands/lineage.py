@@ -25,6 +25,7 @@ from wgsextract_cli.core.haplogrep_trees import (
     write_config,
 )
 from wgsextract_cli.core.paths import absolute_path, java_local_path
+from wgsextract_cli.core.pixi_lock import file_stamp
 from wgsextract_cli.core.raw.reader import is_dfasta_path
 from wgsextract_cli.core.ref_library.mitochondrial import (
     CHM13_CHRM,
@@ -134,12 +135,37 @@ def _mutserve_command(haplocheck_cmd: list[str]) -> list[str]:
     )
 
 
+_REAL_RUN_COMMAND = run_command
+_BANNER_VERSION_CACHE: dict[tuple[tuple[str, ...], str, tuple[object, ...]], str] = {}
+
+
+def _banner_cache_key(
+    cmd: list[str], pattern: re.Pattern[str]
+) -> tuple[tuple[str, ...], str, tuple[object, ...]]:
+    executable = Path(shutil.which(cmd[0]) or cmd[0])
+    stamps: list[object] = [executable, file_stamp(executable)]
+    for arg in cmd[1:]:
+        candidate = Path(arg)
+        if candidate.is_file():
+            stamps.append((arg, file_stamp(candidate)))
+    return (tuple(cmd), pattern.pattern, tuple(stamps))
+
+
 def _banner_version(cmd: list[str], pattern: re.Pattern[str], home: str) -> str | None:
     """The version a Java tool prints in its banner, before parsing arguments.
     A tool that can't start raises ToolLaunchError (a missing dependency)."""
+    cache_key: tuple[tuple[str, ...], str, tuple[object, ...]] | None = None
+    if run_command is _REAL_RUN_COMMAND and cmd:
+        cache_key = _banner_cache_key(cmd, pattern)
+        cached = _BANNER_VERSION_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
     probe = run_command(cmd, capture_output=True, check=False, cwd=home)
     match = pattern.search(f"{probe.stdout}\n{probe.stderr}")
-    return match.group(1) if match else None
+    version = match.group(1) if match else None
+    if version is not None and cache_key is not None:
+        _BANNER_VERSION_CACHE[cache_key] = version
+    return version
 
 
 def _record_banner_version(
