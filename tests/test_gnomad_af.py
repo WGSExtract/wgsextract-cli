@@ -1,19 +1,37 @@
 """Exercise gnomAD v4.1 setup and annotation against local VCFs (#1419)."""
 
 import gzip
+import math
 import os
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from tests.htslib_helpers import bgzip_index, needs_tools
+from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.htslib_helpers import needs_tools
 from tests.http_server import serving
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import (
+    fast_bgzip,
+    fast_bgzip_index_text,
+    fast_tabix_tsv,
+)
 from wgsextract_cli import api
 from wgsextract_cli.core import gnomad_af
 from wgsextract_cli.core.utils import run_command
 
-pytestmark = needs_tools("bcftools", "bgzip", "tabix")
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:
+    _pysam = None
+
+pytestmark = [
+    needs_tools("bcftools", "bgzip", "tabix"),
+    pytest.mark.usefixtures("reuse_tool_versions"),
+]
 
 AF_INFO = '##INFO=<ID=AF_joint,Number=A,Type=Float,Description="f">\n'
 JOINT_INFO = (
@@ -26,20 +44,68 @@ JOINT_INFO = (
 )
 
 
+@pytest.fixture(autouse=True)
+def _fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_fast_htslib_queries(monkeypatch)
+
+
 def _vcf(path: Path, contig: str, body: str, info: str = "") -> Path:
-    path.write_text(
+    text = (
         "##fileformat=VCFv4.2\n"
         f"##contig=<ID={contig},length=1000>\n{info}"
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n" + body.replace("{c}", contig),
-        encoding="utf-8",
-        newline="\n",
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n" + body.replace("{c}", contig)
     )
-    return Path(bgzip_index(path))
+    return Path(fast_bgzip_index_text(f"{path}.gz", text))
+
+
+def _format_info_value(value: Any) -> str:
+    if value is None:
+        return "."
+    if isinstance(value, tuple):
+        return ",".join(_format_info_value(item) for item in value)
+    if isinstance(value, float):
+        return "." if math.isnan(value) else f"{value:g}"
+    return str(value)
 
 
 def _query(path: Path, fmt: str) -> list[str]:
+    tokens = fmt.split(":")
+    if _pysam is not None and all(token.startswith("%") for token in tokens):
+        prev = _pysam.set_verbosity(0)
+        try:
+            with _pysam.VariantFile(str(path)) as vf:
+                rows: list[str] = []
+                for rec in vf:
+                    parts: list[str] = []
+                    for token in tokens:
+                        name = token[1:]
+                        if name == "CHROM":
+                            parts.append(rec.chrom)
+                        elif name == "ID":
+                            parts.append(rec.id or ".")
+                        elif name == "ALT":
+                            parts.append(",".join(rec.alts) if rec.alts else ".")
+                        else:
+                            parts.append(_format_info_value(rec.info.get(name)))
+                    rows.append(":".join(parts))
+                return rows
+        finally:
+            _pysam.set_verbosity(prev)
     return run_command(
         ["bcftools", "query", "-f", fmt + "\n", str(path)], capture_output=True
+    ).stdout.splitlines()
+
+
+def _tabix_region(path: Path, contig: str, start: int, end: int) -> list[str]:
+    if _pysam is not None:
+        prev = _pysam.set_verbosity(0)
+        try:
+            with _pysam.TabixFile(str(path)) as tbx:
+                return list(tbx.fetch(contig, start - 1, end))
+        finally:
+            _pysam.set_verbosity(prev)
+    return run_command(
+        ["tabix", str(path), f"{contig}:{start}-{end}"], capture_output=True
     ).stdout.splitlines()
 
 
@@ -52,18 +118,14 @@ def test_1419_same_columns_do_not_make_old_gnomad_tables_current(
 ):
     downloads = tmp_path / "downloads"
     downloads.mkdir()
-    table = downloads / "gnomad_hg38.tsv.gz"
-    old = downloads / "old.tsv"
-    old.write_bytes(
-        (
+    table = Path(
+        fast_tabix_tsv(
+            downloads / "gnomad_hg38.tsv.gz",
             f"## gnomAD v4.1 joint exomes+genomes, {legacy_metadata}\n"
             "#CHROM\tPOS\tREF\tALT\tAF\tAF_grpmax_joint\tnhomalt_joint\n"
-            "chr1\t100\tC\tT,G\t0.25,0\t0.5,0\t1,0\n"
-        ).encode()
+            "chr1\t100\tC\tT,G\t0.25,0\t0.5,0\t1,0\n",
+        )
     )
-    with table.open("wb") as out:
-        run_command(["bgzip", "-c", str(old)], stdout=out)
-    run_command(["tabix", "-s", "1", "-b", "2", "-e", "2", str(table)])
 
     sample = _vcf(tmp_path / "sample.vcf", "chr1", "chr1\t100\t.\tC\tT\t.\tPASS\t.\n")
     joint = _vcf(
@@ -97,9 +159,9 @@ def test_1419_same_columns_do_not_make_old_gnomad_tables_current(
         api.ref.gnomad(check)
         assert not server.requests
 
-    assert run_command(
-        ["tabix", str(table), "chr1:100-100"], capture_output=True
-    ).stdout.splitlines() == ["chr1\t100\tC\tT\t0.25\t0.5\t1\t."]
+    assert _tabix_region(table, "chr1", 100, 100) == [
+        "chr1\t100\tC\tT\t0.25\t0.5\t1\t."
+    ]
 
 
 def test_1623_gnomad_schema3_works_offline_and_upgrades_with_per_alt_faf95(
@@ -152,15 +214,12 @@ def test_1623_gnomad_schema3_works_offline_and_upgrades_with_per_alt_faf95(
         monkeypatch.setattr(gnomad_af, "GNOMAD_V4_CONTIGS", ["chr1", "chr2", "chr3"])
         with pytest.raises(api.CommandFailed, match="not installed.*--download"):
             api.ref.gnomad(check)
-        old = downloads / "old.tsv"
-        old.write_text(
+        fast_bgzip(
+            table,
             "## gnomAD v4.1 joint exomes+genomes, PASS alleles with AF_joint > 0; table schema 3\n"
             "#CHROM\tPOS\tREF\tALT\tAF\tAF_grpmax_joint\tnhomalt_joint\n"
             "chr1\t100\tC\tT\t0.25\t0.4\t0\n",
-            encoding="utf-8",
         )
-        with table.open("wb") as out:
-            run_command(["bgzip", "-c", str(old)], stdout=out)
         usable = api.ref.gnomad(check)
         warning = next(
             w for w in usable.warnings if w.code == "gnomad_faf95_unavailable"
@@ -255,8 +314,10 @@ def test_1623_cold_and_warm_gnomad_match_shifted_indels_with_faf95(
 ) -> None:
     ref = tmp_path / "ref.fa"
     ref.write_text(">chr1\n" + "C" + "A" * 999 + "\n", encoding="utf-8")
-    run_command(["samtools", "faidx", str(ref)])
-    table = tmp_path / "joint.tsv"
+    if _pysam is not None:
+        _pysam.faidx(str(ref))
+    else:
+        run_command(["samtools", "faidx", str(ref)])
     indels = (
         "1\t10\tAA\tA\t0.01\t0.1\t1\t0.09\n1\t10\tAA\tAAA\t0.02\t0.2\t2\t0.15\n"
         if split
@@ -264,17 +325,15 @@ def test_1623_cold_and_warm_gnomad_match_shifted_indels_with_faf95(
     )
     faf95_col = "\tfafmax_faf95_max_joint" if split else ""
     extra_faf = "\t0.25" if split else ""
-    table.write_text(
-        f"## gnomAD v4.1 joint exomes+genomes, PASS alleles; table schema {4 if split else 2}\n"
-        f"#CHROM\tPOS\tREF\tALT\tAF\tAF_grpmax_joint\tnhomalt_joint{faf95_col}\n"
-        f"{indels}1\t50\tG\tT\t0.3\t0.4\t3{extra_faf}\n"
-        f"missing\t40\tA\tG\t0.4\t0.5\t4{extra_faf}\n",
-        encoding="utf-8",
+    compressed = Path(
+        fast_tabix_tsv(
+            tmp_path / "joint.tsv.gz",
+            f"## gnomAD v4.1 joint exomes+genomes, PASS alleles; table schema {4 if split else 2}\n"
+            f"#CHROM\tPOS\tREF\tALT\tAF\tAF_grpmax_joint\tnhomalt_joint{faf95_col}\n"
+            f"{indels}1\t50\tG\tT\t0.3\t0.4\t3{extra_faf}\n"
+            f"missing\t40\tA\tG\t0.4\t0.5\t4{extra_faf}\n",
+        )
     )
-    compressed = tmp_path / "joint.tsv.gz"
-    with compressed.open("wb") as out:
-        run_command(["bgzip", "-c", str(table)], stdout=out)
-    run_command(["tabix", "-s", "1", "-b", "2", "-e", "2", str(compressed)])
     sample = _vcf(
         tmp_path / "sample.vcf",
         "chr1",

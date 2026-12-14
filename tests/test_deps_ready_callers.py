@@ -6,19 +6,28 @@ inspects local images and never pulls one."""
 import hashlib
 import json
 import os
+import platform
 import shutil
+import subprocess
 from argparse import Namespace
+from collections.abc import Sequence
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
-from tests.fakes.gpu import fake_image_torch, set_gpus
+from tests._vcf_cli_helpers import install_cached_build_parser
+from tests.fake_tool_launchers import require_bare_name_fakes
+from tests.fakes.clair3 import FakeClair3
+from tests.fakes.docker import FakeDocker
+from tests.fakes.gpu import fake_image_torch, fake_nvidia_smi, set_gpus
 from tests.fakes.in_process_callers import install_in_process_caller_fakes
 from tests.fakes.in_process_dv import enable_in_process_dv
 from tests.fakes.pixi import _read_checkout_sizes
-from tests.htslib_helpers import needs_tools, snp_sample
+from tests.htslib_helpers import needs_tools, require_runnable, snp_sample
 from tests.test_clair3 import (
+    CORE_TOOLS,
     DORADO_RG,
     make_model,
 )
@@ -43,13 +52,27 @@ from tests.test_deepvariant import (
 from tests.test_deps_ready import item, ready
 from tests.test_deps_ready import offline as offline
 from tests.tool_version_cache import install_tool_version_cache
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.commands.vcf import clair3, clair3_readiness, deepvariant
-from wgsextract_cli.core import pixi_lock
-from wgsextract_cli.core.dependencies import clear_tool_caches
+from wgsextract_cli.core import (
+    dependency_checks,
+    pixi_lock,
+    pixi_tools,
+)
+from wgsextract_cli.core.dependencies import clear_tool_caches, tool_versions
+from wgsextract_cli.core.file_lock import build_lock
+from wgsextract_cli.core.pixi_lock import file_stamp
+from wgsextract_cli.core.readiness import components
 from wgsextract_cli.core.runtime import source_checkout_root
 from wgsextract_cli.main import main
 
 PINNED_MODEL = "r1041_e82_400bps_sup_v500"
+
+_WORKER_TOOL_VERSIONS: dict[
+    tuple[str, str], dict[tuple[str, ...], tuple[tuple[object, ...], str]]
+] = {}
+_PIXI_INFO_CACHE: dict[tuple[object, ...], tuple[str, str]] = {}
+_LOCK_SIZES_CACHE: dict[tuple[Path, object], dict[tuple[str, str], int]] = {}
 
 
 def no_pulls(docker) -> None:
@@ -59,50 +82,248 @@ def no_pulls(docker) -> None:
     assert all(c["pull"] == "--pull=never" for c in commands if c["cmd"] == "run")
 
 
+def _copy_sample(template: Namespace, dest: Path) -> Namespace:
+    dest.mkdir(parents=True, exist_ok=True)
+    src_dir = Path(template.ref).parent
+    for file in src_dir.iterdir():
+        if file.is_file() and file.name != "complete":
+            shutil.copy2(file, dest / file.name)
+    return Namespace(
+        ref=str(dest / Path(template.ref).name),
+        bam=str(dest / Path(template.bam).name),
+        cram=str(dest / Path(template.cram).name),
+        calls=list(template.calls),
+    )
+
+
 @pytest.fixture(scope="module")
 def _ont_template(tmp_path_factory: pytest.TempPathFactory) -> Namespace:
-    return snp_sample(tmp_path_factory.mktemp("deps-ready-ont"), DORADO_RG)
+    cache_root = shared_basetemp_cache(tmp_path_factory, "deps-ready-ont")
+    entry = cache_root / "dorado"
+    marker = entry / "complete"
+    if not marker.is_file():
+        cache_root.mkdir(parents=True, exist_ok=True)
+        with build_lock(str(cache_root / "dorado.lock")):
+            if not marker.is_file():
+                staging = cache_root / f"dorado.staging.{os.getpid()}"
+                if staging.exists():
+                    shutil.rmtree(staging)
+                staging.mkdir(parents=True)
+                built = snp_sample(staging, DORADO_RG)
+                (staging / "complete").write_text(
+                    json.dumps(
+                        {
+                            "ref": Path(built.ref).name,
+                            "bam": Path(built.bam).name,
+                            "cram": Path(built.cram).name,
+                            "calls": list(built.calls),
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                if entry.exists():
+                    shutil.rmtree(entry)
+                staging.replace(entry)
+    meta = json.loads(marker.read_text(encoding="utf-8"))
+    return Namespace(
+        ref=str(entry / meta["ref"]),
+        bam=str(entry / meta["bam"]),
+        cram=str(entry / meta["cram"]),
+        calls=list(meta["calls"]),
+    )
 
 
 @pytest.fixture
 def ont(tmp_path: Path, fake_clair3, _ont_template: Namespace) -> Namespace:
     """Build reads only after the caller fixture checks launcher support."""
-    dest = tmp_path / "ont"
-    dest.mkdir()
-    src_dir = Path(_ont_template.ref).parent
-    for file in src_dir.iterdir():
-        if file.is_file():
-            shutil.copy2(file, dest / file.name)
-    return Namespace(
-        ref=str(dest / Path(_ont_template.ref).name),
-        bam=str(dest / Path(_ont_template.bam).name),
-        cram=str(dest / Path(_ont_template.cram).name),
-        calls=list(_ont_template.calls),
-    )
+    return _copy_sample(_ont_template, tmp_path / "ont")
+
+
+@pytest.fixture(scope="module")
+def _shared_lock_sizes_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return shared_basetemp_cache(tmp_path_factory, "deps-ready-pixi-lock-sizes")
 
 
 @pytest.fixture(autouse=True)
-def _cache_tool_versions(monkeypatch: pytest.MonkeyPatch) -> None:
+def _cache_tool_versions(
+    monkeypatch: pytest.MonkeyPatch, _shared_lock_sizes_dir: Path
+) -> None:
     install_tool_version_cache(monkeypatch)
+    install_cached_build_parser(monkeypatch)
     install_in_process_caller_fakes(monkeypatch)
     checkout = source_checkout_root()
     read_sizes = pixi_lock.read_locked_environment_sizes
 
     def load_sizes(path: Path) -> dict[tuple[str, str], int]:
         if checkout is not None and path == checkout / "pixi.lock":
-            return _read_checkout_sizes(path)
+            stamp = file_stamp(path)
+            mem_key = (path, stamp)
+            cached = _LOCK_SIZES_CACHE.get(mem_key)
+            if cached is not None:
+                return cached
+            digest = hashlib.sha256(repr(stamp).encode()).hexdigest()[:16]
+            cache_file = _shared_lock_sizes_dir / f"{digest}.json"
+            if cache_file.is_file():
+                raw = json.loads(cache_file.read_text(encoding="utf-8"))
+                parsed = {(k[0], k[1]): int(v) for k, v in raw}
+                _LOCK_SIZES_CACHE[mem_key] = parsed
+                return parsed
+            _shared_lock_sizes_dir.mkdir(parents=True, exist_ok=True)
+            with build_lock(str(_shared_lock_sizes_dir / f"{digest}.lock")):
+                if cache_file.is_file():
+                    raw = json.loads(cache_file.read_text(encoding="utf-8"))
+                    parsed = {(k[0], k[1]): int(v) for k, v in raw}
+                else:
+                    parsed = _read_checkout_sizes(path)
+                    tmp_file = _shared_lock_sizes_dir / f"{digest}.{os.getpid()}.tmp"
+                    tmp_file.write_text(
+                        json.dumps([[list(k), v] for k, v in parsed.items()]),
+                        encoding="utf-8",
+                    )
+                    tmp_file.replace(cache_file)
+            _LOCK_SIZES_CACHE[mem_key] = parsed
+            return parsed
         return read_sizes(path)
 
+    real_check_all = components.check_all_dependencies
+    real_run_captured = pixi_tools.run_captured
+
+    def cached_check_all_dependencies(
+        mandatory: list[str] | None = None,
+        optional: list[str] | None = None,
+    ) -> dict[str, list[dict[str, Any]]]:
+        plat_key = (dependency_checks.sys.platform, platform.machine())
+        saved = _WORKER_TOOL_VERSIONS.setdefault(plat_key, {})
+        for cmd_key, entry in saved.items():
+            tool_versions.setdefault(cmd_key, entry)
+        result = real_check_all(mandatory, optional)
+        if (dependency_checks.sys.platform, platform.machine()) == plat_key:
+            for cmd_key, (fp, ver) in tool_versions.items():
+                if not ver.startswith("Error:"):
+                    saved[cmd_key] = (fp, ver)
+        return result
+
+    def _is_checkout_pixi_info(command: Sequence[str], cwd: str | None) -> bool:
+        if (
+            checkout is None
+            or len(command) < 3
+            or list(command[1:3]) != ["info", "--json"]
+        ):
+            return False
+        rest = list(command[3:])
+        if rest == ["--manifest-path", str(checkout / "pixi.toml")]:
+            return True
+        if not rest:
+            base = Path(cwd) if cwd is not None else Path.cwd()
+            return base.resolve() == checkout.resolve()
+        return False
+
+    def cached_pixi_run_captured(
+        command: Sequence[str], **kwargs: Any
+    ) -> subprocess.CompletedProcess[str]:
+        cwd = kwargs.get("cwd")
+        if _is_checkout_pixi_info(command, cwd):
+            checkpoint = kwargs.get("checkpoint")
+            if checkpoint is not None:
+                checkpoint()
+            exe = Path(shutil.which(command[0]) or command[0])
+            overrides = tuple(
+                sorted(
+                    (k, v)
+                    for k, v in os.environ.items()
+                    if k == "PIXI_NO_CONFIG" or k.startswith("CONDA_OVERRIDE_")
+                )
+            )
+            assert checkout is not None
+            key = (
+                tuple(str(part) for part in command),
+                str(cwd) if cwd is not None else None,
+                file_stamp(exe),
+                file_stamp(checkout / "pixi.toml"),
+                file_stamp(checkout / "pixi.lock"),
+                overrides,
+            )
+            cached = _PIXI_INFO_CACHE.get(key)
+            if cached is not None:
+                if checkpoint is not None:
+                    checkpoint()
+                return subprocess.CompletedProcess(command, 0, cached[0], cached[1])
+            digest = hashlib.sha256(repr(key).encode()).hexdigest()[:16]
+            cache_file = _shared_lock_sizes_dir / f"pixi-info-{digest}.json"
+            if cache_file.is_file():
+                raw = json.loads(cache_file.read_text(encoding="utf-8"))
+                cached = (str(raw["stdout"]), str(raw["stderr"]))
+                _PIXI_INFO_CACHE[key] = cached
+                if checkpoint is not None:
+                    checkpoint()
+                return subprocess.CompletedProcess(command, 0, cached[0], cached[1])
+            _shared_lock_sizes_dir.mkdir(parents=True, exist_ok=True)
+            with build_lock(str(_shared_lock_sizes_dir / f"pixi-info-{digest}.lock")):
+                if cache_file.is_file():
+                    raw = json.loads(cache_file.read_text(encoding="utf-8"))
+                    cached = (str(raw["stdout"]), str(raw["stderr"]))
+                    _PIXI_INFO_CACHE[key] = cached
+                    if checkpoint is not None:
+                        checkpoint()
+                    return subprocess.CompletedProcess(command, 0, cached[0], cached[1])
+                result = real_run_captured(command, **kwargs)
+                if result.returncode == 0:
+                    cached = (result.stdout, result.stderr)
+                    tmp_file = (
+                        _shared_lock_sizes_dir / f"pixi-info-{digest}.{os.getpid()}.tmp"
+                    )
+                    tmp_file.write_text(
+                        json.dumps({"stdout": cached[0], "stderr": cached[1]}),
+                        encoding="utf-8",
+                    )
+                    tmp_file.replace(cache_file)
+                    _PIXI_INFO_CACHE[key] = cached
+                return result
+        return real_run_captured(command, **kwargs)
+
     monkeypatch.setattr(pixi_lock, "read_locked_environment_sizes", load_sizes)
+    monkeypatch.setattr(
+        components, "check_all_dependencies", cached_check_all_dependencies
+    )
+    monkeypatch.setattr(pixi_tools, "run_captured", cached_pixi_run_captured)
 
 
 @pytest.fixture
-def cuda_readiness(clair3_gpu, monkeypatch):
+def cuda_readiness(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, _ont_template: Namespace
+):
     """Use x86 Linux CUDA for readiness without changing the OS of local I/O."""
+    require_bare_name_fakes()
+    monkeypatch.setattr(clair3, "verify_gpu", clair3.verify_cuda)
+    require_runnable("samtools", "bcftools", "tabix")
+    image_bin = tmp_path / "image" / "bin"
+    fake = FakeClair3(image_bin, CORE_TOOLS["bcftools"] or "bcftools", "2.0.6")
+    fake_image_torch(image_bin)
+    docker = FakeDocker(tmp_path / "docker" / "bin", image_bin)
+    docker.set(gpus=True, runtimes='{"nvidia":{},"runc":{}}')
+    docker.add_image(clair3.DEFAULT_GPU_IMAGE)
+    gpus = tmp_path / "gpus.json"
+    set_gpus(gpus, (24_576, 0))
+    fake_nvidia_smi(docker.root.parent / "bin", gpus)
+    monkeypatch.setenv(
+        "PATH", f"{docker.root.parent / 'bin'}{os.pathsep}{os.environ['PATH']}"
+    )
+    monkeypatch.delitem(clair3.settings, "clair3_model", raising=False)
+    monkeypatch.delitem(clair3.settings, "clair3_gpu_image", raising=False)
+    clear_tool_caches()
+    reads = _copy_sample(_ont_template, tmp_path / "reads")
+    gpu = SimpleNamespace(
+        clair3=fake,
+        docker=docker,
+        gpus=gpus,
+        image_bin=image_bin,
+        reads=reads,
+        out=tmp_path / "out",
+    )
     monkeypatch.setattr(clair3_readiness, "verify_gpu", clair3.verify_cuda)
     monkeypatch.setattr(clair3_readiness, "sys", SimpleNamespace(platform="linux"))
-    enable_in_process_dv(monkeypatch, clair3_gpu.docker, gpus=clair3_gpu.gpus)
-    return clair3_gpu
+    enable_in_process_dv(monkeypatch, gpu.docker, gpus=gpu.gpus)
+    return gpu
 
 
 # Clair3 ----------------------------------------------------------------------
