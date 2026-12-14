@@ -1593,7 +1593,16 @@ def test_2606_wildcard_import_can_overwrite_type_checking_only_when_reachable(
         ("src/wgsextract_cli/core/dependencies.py", True),
         ("src/wgsextract_cli/core/alignment/memory.py", True),
         ("src/wgsextract_cli/api/_platform_support.py", True),
+        ("src/wgsextract_cli/commands/align.py", True),
+        ("src/wgsextract_cli/commands/alignment/backends.py", True),
+        ("src/wgsextract_cli/commands/call/imputation.py", True),
+        ("src/wgsextract_cli/commands/vcf/callers.py", True),
         ("src/wgsextract_cli/commands/vcf/deepvariant.py", True),
+        ("src/wgsextract_cli/core/imputation_panel.py", True),
+        ("src/wgsextract_cli/core/parabricks.py", True),
+        ("src/wgsextract_cli/server/preflight_callers.py", True),
+        ("tests/test_imputation.py", True),
+        ("tests/fixtures/imputation_hg002/sample.vcf", True),
         ("tests/test_native_aligners.py", True),
         (".github/workflows/linux_arm64.yml", True),
         (".github/workflows/os_tests.yml", True),
@@ -1612,6 +1621,17 @@ def test_2292_arm64_pr_lane_routes_only_platform_relevant_changes(
     for platform in ("ubuntu", "macos", "windows"):
         assert lanes[platform] == ["tests/test_table_writer.py"]
     assert lanes["arm64"] == (["tests/test_table_writer.py"] if relevant else [])
+
+
+def test_2292_arm64_retains_broad_fallback_and_imputation_selections() -> None:
+    ordinary = ["src/wgsextract_cli/core/microarray/formats.py"]
+    assert os_selection(ordinary, "all", cli=True)["arm64"] == "all"
+    assert os_selection(
+        ordinary, ["tests/test_table_writer.py"], cli=True, arm64_required=True
+    )["arm64"] == ["tests/test_table_writer.py"]
+    assert os_selection(ordinary, ["tests/test_imputation.py"], cli=True)["arm64"] == [
+        "tests/test_imputation.py"
+    ]
 
 
 def test_2292_arm64_keeps_remote_certification_test_even_when_cli_not_platform_relevant() -> (

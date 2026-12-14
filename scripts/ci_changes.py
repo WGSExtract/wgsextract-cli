@@ -482,7 +482,12 @@ def main() -> None:
         + f"site_validation={str(site_validation(paths) and not selected['site']).lower()}\n"
     )
     output += "tests=" + (tests if isinstance(tests, str) else json.dumps(tests)) + "\n"
-    lanes = os_selection(paths, tests, cli=selected["cli"])
+    lanes = os_selection(
+        paths,
+        tests,
+        cli=selected["cli"],
+        arm64_required=(affected_tests == "all" or moves is not None),
+    )
     runners = (
         queue_runners(
             paths, lanes, cli=selected["cli"], removed_ci_tests=removed_ci_tests

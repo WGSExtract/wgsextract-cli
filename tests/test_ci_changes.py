@@ -1013,3 +1013,112 @@ def test_2292_required_layers_follow_arm64_platform_relevance() -> None:
         platform_edit, ["tests/test_table_writer.py"], cli=True
     )
     assert "linux-arm64" in required_layers(platform_lanes, optional_tools=False)
+
+
+def _git_commit_in(root: Path, message: str) -> None:
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-qm",
+            message,
+        ],
+        cwd=root,
+        check=True,
+    )
+
+
+def _ready_router_outputs(root: Path, base: str) -> dict[str, str]:
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts/ci_changes.py"),
+            "--base",
+            base,
+            "--head",
+            "HEAD",
+            "--ready",
+        ],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    return dict(line.split("=", 1) for line in result.stdout.splitlines())
+
+
+def _minimal_ready_repo(tmp_path: Path, files: dict[str, str]) -> tuple[Path, str]:
+    root = tmp_path / "repo"
+    root.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    base_files = {
+        "src/wgsextract_cli/__init__.py": "",
+        "tests/test_imputation.py": "def test_imputation():\n    pass\n",
+        "tests/test_table_writer.py": "def test_writer():\n    pass\n",
+        **files,
+    }
+    for rel, content in base_files.items():
+        target = root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+    _git_commit_in(root, "base")
+    base = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=root, text=True
+    ).strip()
+    return root, base
+
+
+def test_2292_ready_router_keeps_arm64_for_imputation_only_change(
+    tmp_path: Path,
+) -> None:
+    root, base = _minimal_ready_repo(tmp_path, {})
+    (root / "tests/test_imputation.py").write_text(
+        "def test_imputation():\n    assert True\n", encoding="utf-8"
+    )
+    _git_commit_in(root, "Edit imputation test")
+
+    selected = _ready_router_outputs(root, base)
+    assert "tests/test_imputation.py" in json.loads(selected["arm64_tests"])
+    assert "linux-arm64" in json.loads(selected["required_layers"])
+
+
+def test_2292_ready_router_keeps_arm64_for_unknown_path_fallback(
+    tmp_path: Path,
+) -> None:
+    root, base = _minimal_ready_repo(tmp_path, {})
+    unknown = root / "unknown/new-config"
+    unknown.parent.mkdir(parents=True, exist_ok=True)
+    unknown.write_text("setting = 1\n", encoding="utf-8")
+    _git_commit_in(root, "Add unknown config")
+
+    selected = _ready_router_outputs(root, base)
+    arm64_tests = json.loads(selected["arm64_tests"])
+    assert arm64_tests == json.loads(selected["ubuntu_tests"])
+    assert "tests/test_table_writer.py" in arm64_tests
+    assert "linux-arm64" in json.loads(selected["required_layers"])
+
+
+def test_2292_ready_router_keeps_arm64_for_unproven_product_module_deletion(
+    tmp_path: Path,
+) -> None:
+    root, base = _minimal_ready_repo(
+        tmp_path,
+        {
+            "src/wgsextract_cli/core/__init__.py": "",
+            "src/wgsextract_cli/core/removed_module.py": "VALUE = 1\n",
+        },
+    )
+    (root / "src/wgsextract_cli/core/removed_module.py").unlink()
+    _git_commit_in(root, "Delete product module")
+
+    selected = _ready_router_outputs(root, base)
+    arm64_tests = json.loads(selected["arm64_tests"])
+    assert arm64_tests == json.loads(selected["ubuntu_tests"])
+    assert "tests/test_table_writer.py" in arm64_tests
+    assert "linux-arm64" in json.loads(selected["required_layers"])

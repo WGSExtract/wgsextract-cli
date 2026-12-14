@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.ci_changes import routes
+from scripts.ci_changes import gui_ci_routes, routes
 from scripts.ci_test_dependencies import docs_test_targets, repository_guard_targets
 from tests.test_github_actions_policy import (
     event_path_filters as event_path_filters,
@@ -292,9 +292,20 @@ def test_1706_gui_checks_route_rust_and_python_changes(path: str, native: bool) 
         ("gui/pyproject.toml", True),
         ("gui/uv.lock", True),
         ("gui/app/package-lock.json", True),
+        ("gui/app/tsconfig.json", True),
         ("gui/next/package-lock.json", True),
+        ("gui/next/vite.config.js", True),
+        ("gui/next/scripts/dev.mjs", True),
+        ("gui/next/scripts/locale-catalogues.mjs", True),
+        ("gui/app/scripts/build-policy-bundle.mjs", True),
+        ("gui/app/scripts/build-server-contracts.mjs", True),
+        ("gui/app/scripts/build-web-assets.mjs", True),
+        ("gui/app/scripts/build-wgse-icons.mjs", True),
+        ("gui/app/scripts/run-daemon.mjs", True),
         ("gui/app/scripts/run-tauri.mjs", True),
         ("gui/app/web/packagers/tauri/src/main.rs", True),
+        ("gui/examples/WGSExtract/manifest.json", True),
+        ("scripts/gen_server_openapi.py", True),
         ("daemon/go.mod", True),
         (".github/workflows/gui-dev-setup.yml", True),
         (".github/actions/setup-gui/action.yml", True),
@@ -310,6 +321,13 @@ def test_2292_gui_dev_setup_triggers_only_on_bootstrap_and_tauri_inputs(
 ) -> None:
     selected = triggered_workflows([path], "pull_request", action="ready_for_review")
     assert ("gui-dev-setup.yml" in selected) is expected
+
+
+def test_2292_policy_change_triggers_gui_ci_and_next_browser() -> None:
+    paths = ["policy/defaults/clinical.json"]
+    selected = triggered_workflows(paths, "pull_request", action="ready_for_review")
+    assert "gui-ci.yml" in selected
+    assert gui_ci_routes(paths) == {"workflows": False, "next_browser": True}
 
 
 def test_2292_gui_ci_gates_workflows_and_next_browser_via_changes_job() -> None:

@@ -10,6 +10,7 @@ on:
     paths:
       - "daemon/**"
       - "gui/**"
+      - "policy/**"
       - "scripts/gen_server_openapi.py"
       - "scripts/installlab/gui/wgsextract-plan.json"
       - "scripts/merge_builtin_strings.py"
