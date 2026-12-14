@@ -11,19 +11,38 @@ import gzip
 import json
 import os
 import shutil
+import subprocess
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
-from tests.fakes.in_process_cli import run_cli_in_process
+from tests.fakes.in_process_cli import (
+    _CompletedProcess,
+    _deliver_stream,
+    run_cli_in_process,
+)
+from tests.fast_htslib_queries import (
+    _PYSAM_LOCK,
+    _pysam,
+    install_fast_htslib_queries,
+)
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_htslib, write_fasta
 from tests.microarray_helpers import install_all_sites, kit_text
+from tests.prepared_data import cacheable_tool
 from tests.test_microarray_library import MARKERS, _library, _sample_bam
+from tests.tool_version_cache import install_tool_version_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import cached_eager_parser, cached_lazy_parser
 from wgsextract_cli.api.microarray import MicroarrayParams
 from wgsextract_cli.commands._microarray import reuse
+from wgsextract_cli.core import process_registry
+from wgsextract_cli.core import utils as core_utils
+from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.results import CommandResult, collecting
 
 pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
@@ -34,21 +53,227 @@ KIT = "sample_CombinedKit.txt"
 CALLS = "sample_combined.vcf.gz"
 
 
+def _resolve_cacheable_tool(tool: str) -> Path | None:
+    configured = get_tool_path(tool)
+    if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        return Path(configured).resolve()
+    except OSError:
+        return None
+
+
+def _matches_resolved_tool(
+    exe: str, expected: Path | None, env: Mapping[str, str] | None = None
+) -> bool:
+    if expected is None:
+        return False
+    path_env = env.get("PATH") if isinstance(env, Mapping) else None
+    candidate = (
+        shutil.which(exe, path=path_env)
+        if os.sep not in exe and "/" not in exe
+        else exe
+    )
+    if not candidate:
+        return False
+    try:
+        return Path(candidate).resolve() == expected
+    except OSError:
+        return False
+
+
+def _install_safe_terminate(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes: Sequence[Any]) -> None:
+        real = [
+            proc
+            for proc in processes
+            if not isinstance(proc, _CompletedProcess)
+            and isinstance(getattr(proc, "pid", None), int)
+            and proc.pid > 0
+        ]
+        if real:
+            real_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate)
+
+
+def _run_samtools_pysam_query(
+    cmd: list[str],
+    samtools_path: Path | None,
+    env: Mapping[str, str] | None = None,
+) -> tuple[int, str, str] | None:
+    """In-process libhts (pysam) handler for read-only samtools BAM header
+    and idxstats queries issued repeatedly during microarray runs."""
+    if _pysam is None or len(cmd) < 3:
+        return None
+    if not _matches_resolved_tool(cmd[0], samtools_path, env):
+        return None
+    args = cmd[1:]
+
+    # samtools view -H [--no-PG] [-T <ref>] <bam_path>
+    if len(args) >= 3 and args[0] == "view" and args[1] == "-H":
+        idx = 2
+        if idx < len(args) and args[idx] == "--no-PG":
+            idx += 1
+        if idx + 1 < len(args) and args[idx] == "-T":
+            idx += 2
+        if idx == len(args) - 1:
+            target = args[idx]
+            if not target.lower().endswith(".bam") or not Path(target).is_file():
+                return None
+            with _PYSAM_LOCK:
+                prev = _pysam.set_verbosity(0)
+                try:
+                    with _pysam.AlignmentFile(target, "rb") as af:
+                        return (0, str(af.header), "")
+                except (OSError, ValueError):
+                    return None
+                finally:
+                    _pysam.set_verbosity(prev)
+
+    # samtools idxstats <bam_path>
+    if len(args) == 2 and args[0] == "idxstats":
+        target = args[1]
+        if (
+            not target.lower().endswith(".bam")
+            or not Path(target).is_file()
+            or not Path(f"{target}.bai").is_file()
+        ):
+            return None
+        with _PYSAM_LOCK:
+            prev = _pysam.set_verbosity(0)
+            try:
+                with _pysam.AlignmentFile(target, "rb") as af:
+                    stats = af.get_index_statistics()
+                    lines = [
+                        f"{s.contig}\t{af.get_reference_length(s.contig)}\t{s.mapped}\t{s.unmapped}\n"
+                        for s in stats
+                    ]
+                    lines.append(f"*\t0\t0\t{af.nocoordinate}\n")
+                    return (0, "".join(lines), "")
+            except (OSError, ValueError):
+                return None
+            finally:
+                _pysam.set_verbosity(prev)
+
+    return None
+
+
+def _install_fast_microarray_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
+    from wgsextract_cli.cli import parser as cli_parser
+
+    real_build_parser = cli_parser.build_parser
+
+    def _cached_build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
+        with patch.object(cli_parser, "build_parser", real_build_parser):
+            return cached_lazy_parser() if lazy else cached_eager_parser()
+
+    monkeypatch.setattr(cli_parser, "build_parser", _cached_build_parser)
+
+    if _pysam is None:
+        return
+    # Pre-resolve before installing any ProcessRegistry.spawn hook so tool
+    # discovery never re-enters _pixi_environments' lock during spawn.
+    bcftools_path = _resolve_cacheable_tool("bcftools")
+    tabix_path = _resolve_cacheable_tool("tabix")
+    samtools_path = _resolve_cacheable_tool("samtools")
+    if bcftools_path is None and tabix_path is None and samtools_path is None:
+        return
+    _install_safe_terminate(monkeypatch)
+    real_spawn = process_registry.ProcessRegistry.spawn
+    install_fast_htslib_queries(monkeypatch)
+    fast_spawn = process_registry.ProcessRegistry.spawn
+
+    def _spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Sequence[str],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        cmd_list = [str(part) for part in cmd]
+        cwd = kwargs.get("cwd")
+        stdin = kwargs.get("stdin")
+        env = kwargs.get("env")
+        same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
+        compatible_stdin = stdin in (None, subprocess.DEVNULL)
+        if (
+            len(cmd_list) >= 2
+            and cmd_list[1:] != ["--version"]
+            and same_cwd
+            and compatible_stdin
+        ):
+            if _matches_resolved_tool(cmd_list[0], samtools_path, env):
+                result = _run_samtools_pysam_query(cmd_list, samtools_path, env)
+                if result is not None:
+                    code, stdout_text, stderr_text = result
+                    text = bool(kwargs.get("text") or kwargs.get("encoding"))
+                    stdout_target = kwargs.get("stdout")
+                    stderr_target = kwargs.get("stderr")
+                    if stderr_target == subprocess.STDOUT:
+                        stdout_text += stderr_text
+                        stderr_text = ""
+                        stderr_target = None
+                    out_stream, out_data = _deliver_stream(
+                        stdout_target,
+                        stdout_text,
+                        text=text,
+                        fallback_stream=None,
+                    )
+                    err_stream, err_data = _deliver_stream(
+                        stderr_target,
+                        stderr_text,
+                        text=text,
+                        fallback_stream=None,
+                    )
+                    return _CompletedProcess(
+                        cmd_list,
+                        code,
+                        out_stream,
+                        err_stream,
+                        stdout_data=out_data,
+                        stderr_data=err_data,
+                    )
+                return real_spawn(self, name, cmd, factory=factory, **kwargs)
+            if _matches_resolved_tool(
+                cmd_list[0], bcftools_path, env
+            ) or _matches_resolved_tool(cmd_list[0], tabix_path, env):
+                return fast_spawn(self, name, cmd, factory=factory, **kwargs)
+        return real_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+
+
+@pytest.fixture(autouse=True)
+def _fast_microarray_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install_fast_microarray_runtime(monkeypatch)
+
+
 def _run_in_process_cli(args: list[str]) -> None:
     """Invoke the CLI entrypoint in-process and require exit code 0."""
     code, stdout, stderr = run_cli_in_process(args)
     assert code == 0, f"CLI exited with {code} for {args}:\n{stdout}{stderr}"
 
 
-def _rebase_sidecar(data: Any, src_root: Path, dst_root: Path) -> Any:
+def _rebase_sidecar(
+    data: Any, src_root: Path, dst_root: Path, *, refresh_stat: bool = True
+) -> Any:
     """Rebase absolute paths and file stat stamps inside a copied .inputs.json."""
     src_str = str(src_root.resolve())
     dst_str = str(dst_root.resolve())
     if isinstance(data, list):
-        return [_rebase_sidecar(item, src_root, dst_root) for item in data]
+        return [
+            _rebase_sidecar(item, src_root, dst_root, refresh_stat=refresh_stat)
+            for item in data
+        ]
     if isinstance(data, dict):
         rebased = {
-            key: _rebase_sidecar(val, src_root, dst_root) for key, val in data.items()
+            key: _rebase_sidecar(val, src_root, dst_root, refresh_stat=refresh_stat)
+            for key, val in data.items()
         }
         raw_path = rebased.get("path")
         if isinstance(raw_path, str):
@@ -58,7 +283,7 @@ def _rebase_sidecar(data: Any, src_root: Path, dst_root: Path) -> Any:
                 rebased["path"] = str(new_path)
             elif raw_path.startswith(src_str):
                 rebased["path"] = dst_str + raw_path[len(src_str) :]
-            if "mtime_ns" in rebased and "size" in rebased:
+            if refresh_stat and "mtime_ns" in rebased and "size" in rebased:
                 stat = Path(rebased["path"]).stat()
                 rebased["mtime_ns"] = stat.st_mtime_ns
                 rebased["size"] = stat.st_size
@@ -68,45 +293,81 @@ def _rebase_sidecar(data: Any, src_root: Path, dst_root: Path) -> Any:
 
 @pytest.fixture(scope="module")
 def _base_reuse_workspace(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, str]:
-    """Build the small library, target, BAM and baseline output once per module."""
-    base = tmp_path_factory.mktemp("microarray_reuse_base")
-    library = base / "reference"
-    fasta, seq = _library(library)
-    templates = library / "microarray" / "raw_file_templates"
-    for part in ("head", "body"):
-        (templates / part / "23andMe_V4.txt").write_bytes(
-            (templates / part / "23andMe_V3.txt").read_bytes()
-        )
-    # Issue 926: the library's genome-wide target, built from its own template.
-    # Left to the first run, it took the CLI's packaged chip templates too: 1.6M
-    # markers, then a copy for the 5 kb genome's contigs, ~15 MB through bgzip
-    # per run; on CI macOS one of those writes failed.
-    target = install_all_sites(str(library), "hg19", [str(library)])
-    bam = _sample_bam(base, seq)
-    config = base / "config.toml"
-    config.write_text(
-        f'reference_library = "{library.as_posix()}"\n' + state_directory_setting(base),
-        encoding="utf-8",
-    )
-    outdir = base / "out"
-    _run_in_process_cli(
-        [
-            "--config",
-            str(config),
-            "microarray",
-            "--formats",
-            "23andme_v3",
-            "--input",
-            bam,
-            "--ref",
-            str(fasta),
-            "--ref-vcf-tab",
-            target,
-            "--outdir",
-            str(outdir),
-        ]
-    )
-    return base, seq
+    """Build the small library, target, BAM and baseline output once per pytest session."""
+    root = tmp_path_factory.getbasetemp()
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        root = root.parent
+    base = root / "microarray_reuse_base"
+    marker = base / ".complete"
+    seq_file = base / ".seq.txt"
+    if marker.is_file() and seq_file.is_file():
+        return base, seq_file.read_text(encoding="utf-8")
+
+    root.mkdir(parents=True, exist_ok=True)
+    with build_lock(str(base) + ".lock"):
+        if marker.is_file() and seq_file.is_file():
+            return base, seq_file.read_text(encoding="utf-8")
+        staging = root / ".microarray_reuse_base.staging"
+        shutil.rmtree(staging, ignore_errors=True)
+        shutil.rmtree(base, ignore_errors=True)
+        staging.mkdir(parents=True)
+        try:
+            with pytest.MonkeyPatch.context() as mp:
+                install_tool_version_cache(mp)
+                _install_fast_microarray_runtime(mp)
+                library = staging / "reference"
+                fasta, seq = _library(library)
+                templates = library / "microarray" / "raw_file_templates"
+                for part in ("head", "body"):
+                    (templates / part / "23andMe_V4.txt").write_bytes(
+                        (templates / part / "23andMe_V3.txt").read_bytes()
+                    )
+                # Issue 926: the library's genome-wide target, built from its own template.
+                # Left to the first run, it took the CLI's packaged chip templates too: 1.6M
+                # markers, then a copy for the 5 kb genome's contigs, ~15 MB through bgzip
+                # per run; on CI macOS one of those writes failed.
+                target = install_all_sites(str(library), "hg19", [str(library)])
+                bam = _sample_bam(staging, seq)
+                config = staging / "config.toml"
+                config.write_text(
+                    "threads = 1\n"
+                    f'reference_library = "{library.as_posix()}"\n'
+                    + state_directory_setting(staging),
+                    encoding="utf-8",
+                )
+                outdir = staging / "out"
+                _run_in_process_cli(
+                    [
+                        "--config",
+                        str(config),
+                        "microarray",
+                        "--formats",
+                        "23andme_v3",
+                        "--input",
+                        bam,
+                        "--ref",
+                        str(fasta),
+                        "--ref-vcf-tab",
+                        target,
+                        "--outdir",
+                        str(outdir),
+                    ]
+                )
+            for sidecar in outdir.glob("*.inputs.json"):
+                payload = json.loads(sidecar.read_text(encoding="utf-8"))
+                sidecar.write_text(
+                    json.dumps(
+                        _rebase_sidecar(payload, staging, base, refresh_stat=False)
+                    ),
+                    encoding="utf-8",
+                )
+            (staging / ".seq.txt").write_text(seq, encoding="utf-8")
+            (staging / ".complete").write_text("ok\n", encoding="utf-8")
+            os.replace(staging, base)
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
+    return base, seq_file.read_text(encoding="utf-8")
 
 
 @pytest.fixture
@@ -127,6 +388,7 @@ def run(
     bam = str(bam_path)
     config = tmp_path / "config.toml"
     config.write_text(
+        "threads = 1\n"
         f'reference_library = "{library.as_posix()}"\n'
         + state_directory_setting(tmp_path),
         encoding="utf-8",
@@ -325,6 +587,7 @@ def test_issue_1043_ploidy_content_change_with_preserved_stat_recomputes(
 def test_issue_1043_ncbi36_chain_edit_regenerates_explicit_target_vendor(
     run: Any,
 ) -> None:
+    run.seed()
     templates = run.library / "microarray" / "raw_file_templates"
     (templates / "head" / "FTDNA_V1_Affy.csv").write_text(
         "RSID,CHROMOSOME,POSITION,RESULT\n", encoding="utf-8"
@@ -451,6 +714,7 @@ def test_issue_853_reused_hg38_outputs_keep_the_liftover_counts(
     bam = str(bam_path)
     config = tmp_path / "config.toml"
     config.write_text(
+        "threads = 1\n"
         f'reference_library = "{library.as_posix()}"\n'
         + state_directory_setting(tmp_path),
         encoding="utf-8",
