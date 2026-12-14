@@ -1,15 +1,141 @@
 import gzip
 import io
 import json
+import os
+import shutil
+from functools import cache
 from pathlib import Path
+from typing import Any
 from urllib.response import addinfourl
 
 import pytest
 
+from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.prepared_data import cacheable_tool
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vep_pgs_helpers import bgzip_index_fast, shared_basetemp_cache
 from wgsextract_cli import api
+from wgsextract_cli.core import _managed_popen, process_registry
+from wgsextract_cli.core import utils as core_utils
+from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.pgs import CURATED
 
 FIXTURES = Path(__file__).parent / "fixtures" / "pgs"
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+def _resolve_tool_exe(tool_name: str) -> Path | None:
+    configured = get_tool_path(tool_name)
+    if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        return Path(configured).resolve()
+    except OSError:
+        return None
+
+
+def _resolve_cmd_exe(exe: str) -> Path | None:
+    located = (
+        exe if os.sep in exe or (os.altsep and os.altsep in exe) else shutil.which(exe)
+    )
+    if not located:
+        return None
+    try:
+        return Path(located).resolve()
+    except OSError:
+        return None
+
+
+@pytest.fixture(autouse=True)
+def _fast_htslib_queries(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Guard ``install_fast_htslib_queries`` with pre-resolved paths, ``--version``
+    and non-htslib bypass, and ``pid <= 0`` filtering on all ``terminate_trees`` bindings."""
+    htslib_exes = {
+        exe
+        for tool in ("bcftools", "tabix")
+        if (exe := _resolve_tool_exe(tool)) is not None
+    }
+    if not htslib_exes:
+        return
+
+    real_terminate_trees = process_registry.terminate_trees
+
+    def _safe_terminate_trees(processes: Any) -> None:
+        real = [p for p in processes if getattr(p, "pid", 0) > 0]
+        if real:
+            real_terminate_trees(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate_trees)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate_trees)
+    monkeypatch.setattr(_managed_popen, "terminate_trees", _safe_terminate_trees)
+
+    orig_spawn = process_registry.ProcessRegistry.spawn
+    install_fast_htslib_queries(monkeypatch)
+    fast_spawn = process_registry.ProcessRegistry.spawn
+
+    def _guarded_spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Any,
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        if not kwargs.get("shell") and isinstance(cmd, (list, tuple)) and len(cmd) >= 2:
+            cmd_list = [str(part) for part in cmd]
+            exe = cmd_list[0]
+            if kwargs.get("env") is not None and not os.path.isabs(exe):
+                return orig_spawn(self, name, cmd, factory=factory, **kwargs)
+            args = cmd_list[1:]
+            if args != ["--version"]:
+                resolved = _resolve_cmd_exe(exe)
+                if resolved is not None and resolved in htslib_exes:
+                    return fast_spawn(self, name, cmd, factory=factory, **kwargs)
+        return orig_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _guarded_spawn)
+
+
+@pytest.fixture(scope="module")
+def _indexed_sample_vcf(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "pgs-license-sample")
+    entry = cache_dir / "sample-v1"
+    target = entry / "sample.vcf.gz"
+    complete = entry / "complete"
+    if complete.is_file() and target.is_file():
+        return target
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    with build_lock(str(entry) + ".lock"):
+        if complete.is_file() and target.is_file():
+            return target
+        staging = cache_dir / f"sample-v1.{os.getpid()}.staging"
+        if staging.exists():
+            shutil.rmtree(staging)
+        staging.mkdir(parents=True)
+        try:
+            plain = staging / "sample.vcf"
+            shutil.copy2(FIXTURES / "sample.vcf", plain)
+            bgzip_index_fast(plain, staging / "sample.vcf.gz")
+            (staging / "complete").touch()
+            if entry.exists():
+                shutil.rmtree(entry)
+            staging.rename(entry)
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
+    return target
+
+
+@cache
+def _scoring_payload(pgs_id: str) -> bytes:
+    return gzip.compress(
+        (
+            f"#pgs_id={pgs_id}\n"
+            + (FIXTURES / "additive.txt").read_text(encoding="utf-8")
+        ).encode()
+    )
 
 
 @pytest.mark.parametrize(
@@ -30,7 +156,11 @@ FIXTURES = Path(__file__).parent / "fixtures" / "pgs"
     ],
 )
 def test_864_1165_trait_warns_only_of_restrictive_author_licences(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, license: str, restricted: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    _indexed_sample_vcf: Path,
+    license: str,
+    restricted: bool,
 ) -> None:
     """#864: --trait bmi's PGS000027 is academic-only, but only its licence
     field said so. #1165: its replacement's CC BY 4.0, however the Catalog
@@ -46,12 +176,7 @@ def test_864_1165_trait_warns_only_of_restrictive_author_licences(
                 "license": license,
             }
         ).encode(),
-        url: gzip.compress(
-            (
-                f"#pgs_id={pgs_id}\n"
-                + (FIXTURES / "additive.txt").read_text(encoding="utf-8")
-            ).encode()
-        ),
+        url: _scoring_payload(pgs_id),
     }
 
     def response(address: str, **kwargs: object) -> addinfourl:
@@ -63,7 +188,7 @@ def test_864_1165_trait_warns_only_of_restrictive_author_licences(
     monkeypatch.setattr("wgsextract_cli.core.pgs.http_response", response)
     result = api.health.pgs(
         api.HealthPgsParams(
-            input=FIXTURES / "sample.vcf",
+            input=_indexed_sample_vcf,
             build="GRCh38",
             trait="bmi",
             outdir=tmp_path,
