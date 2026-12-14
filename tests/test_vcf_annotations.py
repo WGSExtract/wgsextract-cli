@@ -25,12 +25,11 @@ from tests.http_server import serving
 from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import (
-    cached_eager_parser,
-    cached_lazy_parser,
     fast_bgzip,
     fast_bgzip_bytes,
     fast_bgzip_index_text,
     fast_tabix_tsv,
+    install_cached_build_parser,
     query_vcf_colon_format,
 )
 from tests.vcf_pipeline_helpers import (
@@ -153,17 +152,9 @@ def _ann_xdg_cache(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture(autouse=True)
 def _share_ann_xdg_cache(monkeypatch: pytest.MonkeyPatch, _ann_xdg_cache: Path) -> None:
-    from wgsextract_cli.cli import parser as cli_parser
-
     monkeypatch.setenv("XDG_CACHE_HOME", str(_ann_xdg_cache))
     _install_guarded_fast_htslib(monkeypatch)
-    real_build_parser = cli_parser.build_parser
-
-    def _cached_build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
-        with patch.object(cli_parser, "build_parser", real_build_parser):
-            return cached_lazy_parser() if lazy else cached_eager_parser()
-
-    monkeypatch.setattr(cli_parser, "build_parser", _cached_build_parser)
+    install_cached_build_parser(monkeypatch)
 
 
 def _copy_reference(source: Path, dest: Path) -> Path:
