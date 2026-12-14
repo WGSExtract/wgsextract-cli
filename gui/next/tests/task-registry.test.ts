@@ -13,6 +13,7 @@ import { geneHref, taskHref, tasksHref, toolTaskHref } from "../src/tasks/routes
 import { partOps, taskSearchText, wrappedTool } from "../src/tasks/task-tools.ts";
 import { entrySlugs } from "../src/caller-batch/matrix.ts";
 import { catalog, toolForOperation } from "../src/tools/catalog.ts";
+import { fileRecipeHidden } from "../src/tools/file-recipes.ts";
 import { recipeFor, resolveRows, scoresOp } from "../src/tools/recipes.ts";
 import type { FieldSchema } from "../src/tools/schema.ts";
 import { conversionJobParams } from "../src/guided/convert-jobs.ts";
@@ -419,5 +420,52 @@ test("#2324: dFASTA inputs unlock microarray, ancestry, check, health and dFASTA
   for (const id of ["microarray", "haplogroups", "personal-report", "medicines", "gene", "pgs", "private-y", "roh"]) {
     const entry = taskById(id);
     assert.ok(entry?.kinds.includes("DFASTA"), `${id} must support DFASTA`);
+  }
+});
+
+test("#2301: every reachable task operation has a curated recipe in all locales and keeps every schema field", (t) => {
+  const previous = activeLocale();
+  t.after(() => setLocale(previous));
+  const api = apiSchema();
+  const managed = new Set(["network", "allow_large_download", "download"]);
+  const seen = new Map<string, { op: string; slug: string }>();
+  for (const entry of tasks) {
+    for (const part of entry.parts) {
+      const tool = wrappedTool(part.tool);
+      assert.ok(tool, `${entry.id}: missing tool ${part.tool}`);
+      const ops = tool.slug === "scores" ? [scoresOp, ...partOps(part)] : partOps(part);
+      for (const op of ops) seen.set(`${tool.slug}:${op}`, { op, slug: tool.slug });
+    }
+  }
+  for (const locale of LOCALES) {
+    setLocale(locale);
+    for (const { op, slug } of seen.values()) {
+      const curated = recipeFor(op, slug);
+      assert.ok(curated, `${slug} / ${op} must have a curated recipe`);
+      for (const [key, value] of [
+        ["action", curated.action],
+        ["output", curated.output],
+        ["summary", curated.summary],
+        ["lesson", curated.lesson],
+      ] as const) {
+        assert.ok(value.trim() && !value.startsWith("next."), `${slug}/${op} ${key} [${locale}]: ${value}`);
+      }
+    }
+  }
+  setLocale("en");
+  for (const { op, slug } of seen.values()) {
+    const spec = api[op];
+    if (!spec) continue;
+    const curated = recipeFor(op, slug);
+    assert.ok(curated);
+    const resolved = resolveRows({ properties: spec.fields, required: spec.required }, curated, op);
+    const hidden = new Set(fileRecipeHidden(op));
+    assert.deepEqual(
+      resolved.map(({ name }) => name).sort(),
+      Object.keys(spec.fields)
+        .filter((name) => !managed.has(name) && !hidden.has(name))
+        .sort(),
+      `${slug}/${op}: curated form must keep every schema field accessible`
+    );
   }
 });

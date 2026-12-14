@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { collectParams, groupedFields, type InputSchema } from "../src/tools/schema.ts";
+import { collectParams, groupedFields, pathPicker, type InputSchema } from "../src/tools/schema.ts";
 import { compatibleFile, fileInferenceKey, primaryInputs, repairDraft, repairTarget } from "../src/tools/context.ts";
 import type { GenomeFile, Person } from "../src/library.ts";
 import { catalog, recipeReceiptHref } from "../src/tools/catalog.ts";
@@ -611,4 +611,110 @@ test("#2181: literal_region satisfies custom extraction without sending both reg
   assert.ok(regionErrors("coordinates", { region: "", literal_region: "" }).region);
   assert.deepEqual(regionErrors("coordinates", { region: "", literal_region: "unmapped" }), {});
   assert.ok(regionErrors("coordinates", { region: "chr1:1-100", literal_region: "unmapped" }).literal_region);
+});
+
+test("#2301: newly curated task recipes validate inputs, hide inactive mode fields, and keep Library sources", () => {
+  // vcf/compare mode-dependent fields and validation
+  assert.deepEqual(inactiveFields("vcf/compare", {}).sort(), ["exclude", "include", "reference_evidence"]);
+  assert.deepEqual(inactiveFields("vcf/compare", { mode: "shared" }).sort(), ["emit_partition_vcfs", "emit_variants"]);
+  assert.ok(recipeErrors("vcf/compare", "vcf-compare", { properties: {} }, { callset: "/a.vcf.gz" }).callset);
+  assert.ok(
+    recipeErrors("vcf/compare", "vcf-compare", { properties: {} }, { callset: "a=/a.vcf.gz\na=/b.vcf.gz" }).callset
+  );
+  assert.deepEqual(
+    recipeErrors("vcf/compare", "vcf-compare", { properties: {} }, { callset: "a=/a.vcf.gz\nb=/b.vcf.gz" }),
+    {}
+  );
+  assert.ok(
+    recipeErrors(
+      "vcf/compare",
+      "vcf-compare",
+      { properties: {} },
+      { callset: "a=/a.vcf.gz\nb=/b.vcf.gz", atomize: true }
+    ).ref
+  );
+  assert.ok(
+    recipeErrors(
+      "vcf/compare",
+      "vcf-compare",
+      { properties: {} },
+      { callset: "a=/a.vcf.gz\nb=/b.vcf.gz\nc=/c.vcf.gz", emit_partition_vcfs: true }
+    ).emit_partition_vcfs
+  );
+
+  // lookup requires one of rsid/gene/locus and rejects rsid + gene together
+  assert.ok(recipeErrors("lookup", "lookup", { properties: {} }, { input: "/a.vcf.gz" }).rsid);
+  assert.ok(recipeErrors("lookup", "lookup", { properties: {} }, { rsid: "rs429358", gene: "APOE" }).gene);
+  assert.deepEqual(recipeErrors("lookup", "lookup", { properties: {} }, { rsid: "rs429358" }), {});
+  assert.deepEqual(
+    recipeErrors("lookup", "lookup", { properties: {} }, { rsid: "rs429358", locus: "GRCh38:chr19:44908684:T>C" }),
+    {}
+  );
+  assert.deepEqual(recipeErrors("lookup", "lookup", { properties: {} }, { locus: "GRCh38:chr19:44908684:T>C" }), {});
+
+  // methylation/regions mode-dependent fields and validation
+  assert.deepEqual(inactiveFields("methylation/regions", { preset: "cpg-islands" }).sort(), [
+    "downstream",
+    "phase_blocks",
+    "upstream",
+  ]);
+  assert.deepEqual(inactiveFields("methylation/regions", { preset: "promoters", partition_hp: true }), []);
+  assert.ok(
+    recipeErrors(
+      "methylation/regions",
+      "methylation-regions",
+      { properties: {} },
+      { preset: "imprinted-dmrs", build: "t2t" }
+    ).preset
+  );
+  assert.ok(
+    recipeErrors("methylation/regions", "methylation-regions", { properties: {} }, { input: "/sample.bam" })
+      .partition_hp
+  );
+  assert.ok(
+    recipeErrors(
+      "methylation/regions",
+      "methylation-regions",
+      { properties: {} },
+      { input: "/sample.bedmethyl", partition_hp: true }
+    ).partition_hp
+  );
+  assert.deepEqual(
+    recipeErrors(
+      "methylation/regions",
+      "methylation-regions",
+      { properties: {} },
+      { input: "/sample.bam", partition_hp: true, preset: "imprinted-dmrs", build: "hg38" }
+    ),
+    {}
+  );
+
+  // annotate/gtex and annotate/regulatory accept Library VCF inputs on both vcf_input and input
+  const vcfParams: InputSchema = {
+    properties: {
+      input: { type: "string", format: "path" },
+      vcf_input: { type: "string", format: "path" },
+    },
+  };
+  const vcfFile = exampleFile("sample.vcf.gz", "VCF");
+  for (const op of ["annotate/gtex", "annotate/regulatory"]) {
+    assert.deepEqual(
+      primaryInputs(op, vcfParams).map(({ name }) => name),
+      ["vcf_input", "input"]
+    );
+    assert.equal(compatibleFile(vcfFile, op, "vcf_input"), true);
+    assert.equal(compatibleFile(vcfFile, op, "input"), true);
+  }
+
+  // reads/restore output_r2 opens an output path picker
+  assert.equal(
+    pathPicker("reads/restore", {
+      name: "output_r2",
+      label: "Read 2 output FASTQ",
+      required: false,
+      advanced: false,
+      schema: { type: "string", format: "path" },
+    }).mode,
+    "output"
+  );
 });

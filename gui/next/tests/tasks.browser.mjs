@@ -78,6 +78,68 @@ const ops = [
     kind: "job",
     params: { required: ["input"], properties: { input: path, mother: path, father: path } },
   },
+  {
+    op: "lookup",
+    kind: "job",
+    params: {
+      required: ["input"],
+      properties: {
+        input: path,
+        rsid: { type: "string" },
+        gene: { type: "string" },
+        locus: { type: "string" },
+        sample: { type: "string" },
+        gvcf: path,
+        report: path,
+        limit: { type: "integer", default: 50, minimum: 1 },
+      },
+    },
+  },
+  {
+    op: "vcf/compare",
+    kind: "job",
+    params: {
+      required: ["callset"],
+      properties: {
+        callset: { type: "array", items: { type: "string" } },
+        mode: { type: "string", enum: ["concordance", "shared", "unique"], default: "concordance" },
+        include: { type: "array", items: { type: "string" } },
+        exclude: { type: "array", items: { type: "string" } },
+        region: { type: "string" },
+        bed: path,
+        table_format: { type: "string", enum: ["tsv", "parquet"], default: "tsv" },
+        ref: path,
+        atomize: { type: "boolean", default: false },
+        emit_partition_vcfs: { type: "boolean", default: false },
+        outdir: path,
+      },
+    },
+  },
+  {
+    op: "methylation/regions",
+    kind: "job",
+    params: {
+      required: ["input", "ref", "build", "preset"],
+      properties: {
+        input: path,
+        ref: path,
+        build: { type: "string", enum: ["hg38", "t2t"] },
+        preset: { type: "string", enum: ["promoters", "cpg-islands", "imprinted-dmrs"] },
+        partition_hp: { type: "boolean", default: false },
+        hydroxymethyl: { type: "boolean", default: false },
+        table_format: { type: "string", enum: ["tsv", "parquet"], default: "tsv" },
+        upstream: { type: "integer", default: 2000 },
+        downstream: { type: "integer", default: 500 },
+        phase_blocks: path,
+      },
+    },
+  },
+  variantJob("annotate/gtex", { input: path, pairs: { type: "string" }, ref: path, outdir: path }),
+  {
+    op: "reads/archive",
+    kind: "job",
+    params: { required: ["r1", "output"], properties: { r1: path, r2: path, output: path } },
+  },
 ];
 
 const gordon = {
@@ -1429,6 +1491,71 @@ test(
     // 4. All three pages keep zero horizontal overflow at 390px mobile width.
     await page.setViewportSize({ width: 390, height: 844 });
     for (const path of ["/next/", `/next/people/${gordonSlug}`, "/next/tasks"]) {
+      await page.goto(`${url}${path}`);
+      await settledBoundingBoxes(page, [main]);
+      await assertMainFits(page);
+    }
+  }
+);
+
+test(
+  "#2301 slice 5: formerly uncurated tasks show curated options, collapsed All options, mode rules, and humanised notices",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await openDesktop(browser);
+    const main = page.getByRole("main");
+
+    // 1. Variant lookup has curated copy, Library VCF source, collapsed All options, and query validation.
+    await page.goto(`${url}/next/task/gene/${helenSlug}?tool=lookup`);
+    await main.getByRole("button", { name: "Look up variant", exact: true }).waitFor();
+    assert.equal(await main.getByText("helen.vcf.gz", { exact: true }).count(), 1);
+    const lookupOptions = main.locator("details.tool-disclosure", { hasText: "All options" });
+    assert.equal(await lookupOptions.getAttribute("open"), null, "All options should start collapsed on lookup");
+    await main.getByRole("textbox", { name: "dbSNP rsID" }).waitFor();
+    await lookupOptions.locator("summary").click();
+    await main.getByRole("spinbutton", { name: "Results per page" }).waitFor();
+    await main.getByRole("button", { name: "Check inputs", exact: true }).click();
+    await main.getByText("Enter an rsID, gene symbol or genomic locus.").first().waitFor();
+
+    // 2. VCF compare toggles mode-specific fields and keeps specialist fields in collapsed All options.
+    await page.goto(`${url}/next/task/check?tool=vcf-compare`);
+    await main.getByRole("button", { name: "Compare variant files", exact: true }).waitFor();
+    assert.equal(await main.getByRole("textbox", { name: "Required carriers" }).count(), 0);
+    await main.getByRole("radio", { name: "Shared variants", exact: true }).press("Space");
+    await main.getByRole("textbox", { name: "Required carriers" }).waitFor();
+    const compareOptions = main.locator("details.tool-disclosure", { hasText: "All options" });
+    assert.equal(await compareOptions.getAttribute("open"), null);
+    await compareOptions.locator("summary").click();
+    await main.getByRole("combobox", { name: "Split complex alleles" }).waitFor();
+
+    // 3. Methylation by region hides promoter offsets and phase blocks until their mode is enabled.
+    await page.goto(`${url}/next/task/long-reads/${gordonSlug}?tool=methylation-regions`);
+    await main.getByRole("button", { name: "Summarise regional methylation", exact: true }).waitFor();
+    assert.equal(await main.locator("details.tool-disclosure", { hasText: "All options" }).count(), 0);
+    await main.getByRole("radio", { name: "Promoters", exact: true }).press("Space");
+    const methOptions = main.locator("details.tool-disclosure", { hasText: "All options" });
+    await methOptions.waitFor();
+    await methOptions.locator("summary").click();
+    await main.getByRole("spinbutton", { name: "Promoter upstream length" }).waitFor();
+    assert.equal(await main.getByRole("textbox", { name: "Phase blocks table" }).count(), 0);
+    await main.getByRole("checkbox", { name: "Split by haplotype tag" }).check();
+    await main.getByRole("textbox", { name: "Phase blocks table" }).waitFor();
+
+    // 4. GTEx expression overlap preselects a person's VCF from the Library and shows curated action copy.
+    await page.goto(`${url}/next/task/annotate/${helenSlug}?tool=gtex`);
+    await main.getByRole("button", { name: "Annotate with GTEx", exact: true }).waitFor();
+    assert.equal(await main.getByText("helen.vcf.gz", { exact: true }).count(), 1);
+
+    // 5. Unavailable requested operation uses humanised label instead of leaking raw CLI op name.
+    await page.goto(`${url}/next/task/save-space?tool=fastq-archive&op=reads%2Frestore`);
+    await main.getByText("This version of WGS Extract doesn’t include Restore FASTQ archive for this task.").waitFor();
+    assert.equal(await main.getByText("reads/restore").count(), 0);
+
+    // 6. Narrow mobile viewport keeps zero horizontal overflow on curated task pages.
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const path of ["/next/task/check?tool=vcf-compare", `/next/task/gene/${helenSlug}?tool=lookup`]) {
       await page.goto(`${url}${path}`);
       await settledBoundingBoxes(page, [main]);
       await assertMainFits(page);

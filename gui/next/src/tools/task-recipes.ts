@@ -1,0 +1,221 @@
+import { message } from "../locale.ts";
+import { ref, region, tableFormat } from "./recipe-shared.ts";
+import { choice, field, segments, toggle, type Recipe } from "./recipe-types.ts";
+import type { Draft } from "./schema.ts";
+
+export type TaskRecipeOperation =
+  | "extract/hirisplex-s"
+  | "report-delta"
+  | "vcf/compare"
+  | "lookup"
+  | "reads/archive"
+  | "reads/restore"
+  | "annotate/gtex"
+  | "annotate/regulatory"
+  | "methylation/regions"
+  | "health/paralogs"
+  | "health/target-cnv"
+  | "health/panel/check"
+  | "lineage/y-private"
+  | "ancestry/roh";
+
+const filled = (value: Draft | undefined) => typeof value === "string" && Boolean(value.trim());
+
+export const taskRecipes: Readonly<Record<TaskRecipeOperation, Recipe>> = {
+  "extract/hirisplex-s": {
+    action: "next.guided.hirisplex.action",
+    output: "next.guided.hirisplex.localOutput",
+    topic: "files",
+    summary: "next.tasks.hirisplex.about",
+    lesson: "next.data.run.hirisplex.lesson",
+    caveat: "next.guided.hirisplex.disclosure",
+    rows: [
+      {
+        name: "build",
+        control: "select",
+        unset: "next.data.recipe.use-detected-build",
+        choices: [
+          choice("GRCh37", "next.data.recipe.grch37"),
+          choice("GRCh38", "next.data.recipe.grch38"),
+          choice("CHM13v2.0", "next.data.recipe.t2t-chm13-v2"),
+        ],
+      },
+      "min_dp",
+      "sample",
+      ref,
+    ],
+  },
+  "report-delta": {
+    action: "next.data.run.report-delta.action",
+    output: "next.data.run.report-delta.output",
+    topic: "health",
+    summary: "next.data.run.report-delta.summary",
+    lesson: "next.data.run.report-delta.lesson",
+    rows: ["before", "after"],
+  },
+  "vcf/compare": {
+    action: "next.data.run.vcf-compare.action",
+    output: "next.data.run.vcf-compare.output",
+    topic: "variants",
+    bedScope: true,
+    summary: "next.data.run.vcf-compare.summary",
+    lesson: "next.data.run.vcf-compare.lesson",
+    rows: [
+      "callset",
+      segments("mode", "next.data.field.comparison-mode"),
+      "include",
+      "exclude",
+      region,
+      field("bed", "next.data.field.bed", "next.data.field.compare-bed-help"),
+      tableFormat,
+    ],
+  },
+  lookup: {
+    action: "next.data.run.lookup.action",
+    output: "next.data.run.lookup.output",
+    topic: "variants",
+    summary: "next.data.run.lookup.summary",
+    lesson: "next.data.run.lookup.lesson",
+    rows: ["rsid", "gene", "locus", "sample", "gvcf"],
+  },
+  "reads/archive": {
+    action: "next.data.run.reads-archive.action",
+    output: "next.data.run.reads-archive.output",
+    topic: "files",
+    summary: "next.data.run.reads-archive.summary",
+    lesson: "next.data.run.reads-archive.lesson",
+    rows: ["r1", "r2", "output"],
+  },
+  "reads/restore": {
+    action: "next.data.run.reads-restore.action",
+    output: "next.data.run.reads-restore.output",
+    topic: "files",
+    summary: "next.data.run.reads-restore.summary",
+    lesson: "next.data.run.reads-restore.lesson",
+    rows: ["input", "output", "output_r2"],
+  },
+  "annotate/gtex": {
+    action: "next.data.run.annotate-gtex.action",
+    output: "next.data.run.annotate-gtex.output",
+    topic: "variants",
+    summary: "next.data.run.annotate-gtex.summary",
+    lesson: "next.data.run.annotate-gtex.lesson",
+    rows: ["pairs", ref],
+  },
+  "annotate/regulatory": {
+    action: "next.data.run.annotate-regulatory.action",
+    output: "next.data.run.annotate-regulatory.output",
+    topic: "variants",
+    summary: "next.data.run.annotate-regulatory.summary",
+    lesson: "next.data.run.annotate-regulatory.lesson",
+    rows: [ref],
+  },
+  "methylation/regions": {
+    action: "next.data.run.methylation-regions.action",
+    output: "next.data.run.methylation-regions.output",
+    topic: "sequencing",
+    summary: "next.data.run.methylation-regions.summary",
+    lesson: "next.data.run.methylation-regions.lesson",
+    rows: [
+      segments("build", "next.data.recipe.reference-build"),
+      segments("preset", "next.data.field.region-set"),
+      "ref",
+      toggle("partition_hp", "next.data.field.partition-hp"),
+      toggle("hydroxymethyl", "next.data.recipe.include-hydroxymethylation"),
+      tableFormat,
+    ],
+  },
+  "health/paralogs": {
+    action: "next.data.run.health-paralogs.action",
+    output: "next.data.run.health-paralogs.output",
+    topic: "variants",
+    summary: "next.data.run.health-paralogs.summary",
+    lesson: "next.data.run.health-paralogs.lesson",
+    caveat: "next.data.run.health-paralogs.caveat",
+    rows: ["genes", ref],
+  },
+  "health/target-cnv": {
+    action: "next.data.run.health-target-cnv.action",
+    output: "next.data.run.health-target-cnv.output",
+    topic: "variants",
+    summary: "next.data.run.health-target-cnv.summary",
+    lesson: "next.data.run.health-target-cnv.lesson",
+    caveat: "next.data.run.health-target-cnv.caveat",
+    rows: ["bed", ref],
+  },
+  "health/panel/check": {
+    action: "next.data.run.panel-check.action",
+    output: "next.data.run.panel-check.output",
+    topic: "health",
+    summary: "next.data.run.panel-check.summary",
+    lesson: "next.data.run.panel-check.lesson",
+    rows: ["panel", segments("build", "next.data.recipe.reference-build")],
+  },
+  "lineage/y-private": {
+    action: "next.data.run.lineage-y-private.action",
+    output: "next.data.run.lineage-y-private.output",
+    topic: "ancestry",
+    summary: "next.data.run.lineage-y-private.summary",
+    lesson: "next.data.run.lineage-y-private.lesson",
+    rows: [segments("build", "next.data.recipe.reference-build"), "sample", ref],
+  },
+  "ancestry/roh": {
+    action: "next.data.run.ancestry-roh.action",
+    output: "next.data.run.ancestry-roh.output",
+    topic: "ancestry",
+    summary: "next.data.run.ancestry-roh.summary",
+    lesson: "next.data.run.ancestry-roh.lesson",
+    rows: ["af_file", segments("build", "next.data.recipe.reference-build"), "sample", "regions"],
+  },
+};
+
+export function taskRecipeErrors(op: string, drafts: Record<string, Draft>): Record<string, string> {
+  const errors: Record<string, string> = {};
+  if (op === "lookup") {
+    const hasRsid = filled(drafts.rsid);
+    const hasGene = filled(drafts.gene);
+    const hasLocus = filled(drafts.locus);
+    if (!hasRsid && !hasGene && !hasLocus) errors.rsid = message("next.tools.errors.lookupQuery");
+    else if (hasRsid && hasGene) errors.gene = message("next.tools.errors.lookupExclusive");
+  }
+  if (op === "vcf/compare") {
+    const lines =
+      typeof drafts.callset === "string"
+        ? drafts.callset
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .filter(Boolean)
+        : [];
+    const labels = new Set<string>();
+    let invalid = false;
+    for (const line of lines) {
+      const separator = line.indexOf("=");
+      const label = separator > 0 ? line.slice(0, separator).trim() : "";
+      const path = separator > 0 ? line.slice(separator + 1).trim() : "";
+      if (!label || !path) invalid = true;
+      else labels.add(label);
+    }
+    if (lines.length) {
+      if (invalid) errors.callset = message("next.tools.errors.compareCallsetFormat");
+      else if (labels.size < 2) errors.callset = message("next.tools.errors.compareCallsetMin");
+    }
+    if (drafts.atomize === true && !filled(drafts.ref)) errors.ref = message("next.tools.errors.compareAtomizeRef");
+    const mode = typeof drafts.mode === "string" && drafts.mode ? drafts.mode : "concordance";
+    if (drafts.emit_partition_vcfs === true && (mode !== "concordance" || (lines.length > 0 && labels.size !== 2))) {
+      errors.emit_partition_vcfs = message("next.tools.errors.comparePartitionTwo");
+    }
+  }
+  if (op === "methylation/regions") {
+    if (drafts.preset === "imprinted-dmrs" && filled(drafts.build) && drafts.build !== "hg38") {
+      errors.preset = message("next.tools.errors.methylationImprintedBuild");
+    }
+    if (filled(drafts.input)) {
+      const alignment = /\.(?:bam|cram)$/i.test(String(drafts.input).trim());
+      if (alignment && drafts.partition_hp !== true)
+        errors.partition_hp = message("next.tools.errors.methylationAlignmentNeedsHp");
+      else if (!alignment && drafts.partition_hp === true)
+        errors.partition_hp = message("next.tools.errors.methylationHpNeedsAlignment");
+    }
+  }
+  return errors;
+}

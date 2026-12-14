@@ -86,6 +86,18 @@ export function inactiveFields(op: string, drafts: Record<string, Draft>) {
       ...(drafts.engine === "granite" || drafts.engine === "variantqc" ? [] : ["pedigree"]),
     ];
   }
+  if (op === "vcf/compare") {
+    const mode = typeof drafts.mode === "string" && drafts.mode ? drafts.mode : "concordance";
+    return mode === "concordance"
+      ? ["include", "exclude", "reference_evidence"]
+      : ["emit_partition_vcfs", "emit_variants"];
+  }
+  if (op === "methylation/regions") {
+    return [
+      ...(drafts.preset === "promoters" ? [] : ["upstream", "downstream"]),
+      ...(drafts.partition_hp === true ? [] : ["phase_blocks"]),
+    ];
+  }
   if (op !== "extract/region") return [];
   const target = drafts.target;
   const formats = typeof drafts.formats === "string" ? drafts.formats.split(",") : [];
