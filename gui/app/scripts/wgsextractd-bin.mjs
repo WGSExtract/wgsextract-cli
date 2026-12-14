@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -54,11 +54,33 @@ export function buildWgsextractd(outputPath, { platform = os.platform(), arch = 
   return outputPath;
 }
 
+function newestMtimeMs(dir) {
+  let newest = 0;
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  for (const entry of entries) {
+    if (entry.name === ".git" || entry.name === "out" || entry.name === "tmp") continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      const sub = newestMtimeMs(full);
+      if (sub > newest) newest = sub;
+    } else if (entry.isFile()) {
+      const mtime = statSync(full).mtimeMs;
+      if (mtime > newest) newest = mtime;
+    }
+  }
+  return newest;
+}
+
 /**
  * Locate or compile a usable host `wgsextractd` binary.
  * Honors `WGSEXTRACTD_BIN` when explicitly provided; otherwise builds into
- * `gui/app/dist/wgsextractd[.exe]` (rebuilding when daemon/ sources are newer
- * or missing, or when `forceRebuild` is true).
+ * `gui/app/dist/wgsextractd[.exe]` (rebuilding when any daemon/ source or
+ * embedded asset is newer or missing, or when `forceRebuild` is true).
  */
 export function ensureWgsextractd({ forceRebuild = false } = {}) {
   const override = process.env.WGSEXTRACTD_BIN?.trim();
@@ -73,13 +95,7 @@ export function ensureWgsextractd({ forceRebuild = false } = {}) {
   const dest = path.join(appRoot, "dist", daemonBinaryName());
   if (!forceRebuild && existsSync(dest)) {
     const binMtime = statSync(dest).mtimeMs;
-    const goModMtime = existsSync(path.join(daemonSourceDir, "go.mod"))
-      ? statSync(path.join(daemonSourceDir, "go.mod")).mtimeMs
-      : 0;
-    const mainMtime = existsSync(path.join(daemonSourceDir, "cmd", "wgsextractd", "main.go"))
-      ? statSync(path.join(daemonSourceDir, "cmd", "wgsextractd", "main.go")).mtimeMs
-      : 0;
-    if (binMtime >= goModMtime && binMtime >= mainMtime) {
+    if (binMtime >= newestMtimeMs(daemonSourceDir)) {
       return dest;
     }
   }

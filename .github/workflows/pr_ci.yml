@@ -557,6 +557,18 @@ jobs:
         with:
           npm-install: none
           go: "true"
+      - name: Build wgsextractd
+        shell: bash
+        run: |
+          mkdir -p out
+          if [ "$RUNNER_OS" = Windows ]; then
+            bin="$(pwd -W)/out/wgsextractd.exe"
+          else
+            bin="$PWD/out/wgsextractd"
+          fi
+          (cd daemon && CGO_ENABLED=0 go build -o "$bin" ./cmd/wgsextractd)
+          echo "WGSE_DAEMON_BIN=$bin" >> "$GITHUB_ENV"
+          echo "WGSEXTRACTD_BIN=$bin" >> "$GITHUB_ENV"
       - uses: ./.github/actions/setup-pixi
         with:
           environments: dev fastvep
