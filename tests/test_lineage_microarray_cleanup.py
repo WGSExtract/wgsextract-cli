@@ -13,7 +13,8 @@ from unittest.mock import patch
 
 import pytest
 
-from tests.htslib_helpers import needs_htslib, needs_tools, run_wgsextract, sam_to_bam
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import needs_htslib, needs_tools, sam_to_bam
 from tests.microarray_helpers import microarray_params
 from wgsextract_cli.commands import lineage, microarray
 from wgsextract_cli.commands._lineage import ydna as _lineage_ydna

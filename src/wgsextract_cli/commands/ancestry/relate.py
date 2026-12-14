@@ -17,13 +17,16 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from wgsextract_cli.api._platform_support import (
+    SOMALIER_WINDOWS_UNSUPPORTED,
+    require_somalier_platform,
+)
 from wgsextract_cli.api._runtime import checkpoint
 from wgsextract_cli.api._specs.ancestry import AncestryRelateParams
 from wgsextract_cli.commands.ancestry import _relate_vcf
@@ -75,10 +78,8 @@ from wgsextract_cli.core.utils import (
 from wgsextract_cli.core.variant_files import verify_paths_exist
 
 SOMALIER = "somalier"
-WINDOWS_UNSUPPORTED = (
-    "somalier is not available on Windows (Bioconda builds it for Linux and "
-    "macOS only). Run `ancestry relate` on Linux or macOS, for example under WSL2."
-)
+WINDOWS_UNSUPPORTED = SOMALIER_WINDOWS_UNSUPPORTED
+require_supported_platform = require_somalier_platform
 SKETCH_SUFFIX = ".somalier"
 _ALIGNMENT = (".bam", ".cram")
 _VCF = (".vcf", ".vcf.gz", ".vcf.bgz", ".bcf")
@@ -104,11 +105,6 @@ HIGH_X_CALLS = 100
 # A sketch with almost no hom-ref calls holds only a VCF's variant sites.
 CALLED_ONLY_MAX_HOM_REF = 0.05
 _SAFE_NAME = re.compile(r"[^/\\\x00-\x1f]+")
-
-
-def require_supported_platform() -> None:
-    if sys.platform == "win32":
-        raise WGSExtractError(WINDOWS_UNSUPPORTED)
 
 
 @dataclass

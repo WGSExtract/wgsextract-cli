@@ -703,7 +703,7 @@ def save_config(updates: dict[str, Any]) -> None:
     import tomli_w
 
     from wgsextract_cli.core.atomic_output import atomic_write
-    from wgsextract_cli.core.file_lock import shared_file_lock
+    from wgsextract_cli.core.file_lock import shared_file_lock_at
     from wgsextract_cli.core.users_workspace import (
         claim_users_workspace,
         users_workspace,
@@ -718,8 +718,12 @@ def save_config(updates: dict[str, Any]) -> None:
         claim_users_workspace(config_path.parent)
     # The app and other commands save this file too: merge into what is there
     # now. Take the workspace lease before the file lock so the target cannot
-    # move between resolution and publication.
-    with shared_file_lock(config_path) as target:
+    # move between resolution and publication, and confirm the lock is still
+    # held right before replacing config.toml so a lost lock never publishes
+    # stale settings over a concurrent save.
+    target = config_path.resolve()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with shared_file_lock_at(target) as confirm_held:
         current_config = {}
         if target.exists():
             # Refuse to overwrite a config we cannot parse; that would drop the
@@ -728,7 +732,11 @@ def save_config(updates: dict[str, Any]) -> None:
 
         _apply_config_updates(current_config, updates)
         _validate_config_types(current_config, config_path)
-        atomic_write(target, tomli_w.dumps(current_config).encode("utf-8"))
+        atomic_write(
+            target,
+            tomli_w.dumps(current_config).encode("utf-8"),
+            before_replace=confirm_held,
+        )
     with _load_lock:
         if selected is not None and state.path == selected:
             state.path = config_path

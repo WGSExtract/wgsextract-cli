@@ -15,7 +15,9 @@ from typing import Any
 
 import pytest
 
-from tests.consent_worker import read_worker_access
+from tests.consent_disclosure import ConsentAccess
+from tests.consent_worker import _assert_worker_request_disclosed, read_worker_access
+from tests.http_server import serving
 from tests.server_fast_runtime import (
     InProcessMcp,
     _cleanup_mcp_state_dir,
@@ -25,6 +27,7 @@ from tests.server_fast_runtime import (
     recorded_worker_command,
     run_cli_process,
 )
+from tests.server_helpers import _serve
 from wgsextract_cli.server import jobs as server_jobs
 
 
@@ -240,3 +243,146 @@ def test_recorded_worker_command_runs_setup_without_online_only(
     access = read_worker_access(trace)
     assert access.opened_paths == set()
     assert access.deleted_paths == set()
+
+
+def test_audited_worker_assertion_catches_undisclosed_path(tmp_path: Path) -> None:
+    """The permanent worker consent hook fails when an unapproved path is opened."""
+    secret = (tmp_path / "undisclosed.fa").resolve()
+    secret.write_bytes(b"x")
+    access = ConsentAccess(opened_paths={secret})
+    with pytest.raises(AssertionError, match="Undisclosed worker access"):
+        _assert_worker_request_disclosed(
+            {"op": "info", "approved_online_only": []}, access
+        )
+    _assert_worker_request_disclosed(
+        {"op": "info", "approved_online_only": [str(secret)]}, access
+    )
+
+
+def test_audited_worker_assertion_rejects_undisclosed_url_without_plan(
+    tmp_path: Path,
+) -> None:
+    """Fetched URLs are checked even when approved_download_plan is absent."""
+    leaked = "https://example.invalid/undisclosed"
+    access = ConsentAccess(fetched_urls={leaked})
+    with pytest.raises(AssertionError, match="Undisclosed worker access.*undisclosed"):
+        _assert_worker_request_disclosed(
+            {"op": "info", "params": {}, "allowed": [str(tmp_path)]}, access
+        )
+
+    # Explicit downloads derive disclosed origins from their catalog plan.
+    from wgsextract_cli.core.constants import BOOTSTRAP_URL
+    from wgsextract_cli.server.job_rerun_plan import public_download_plan
+    from wgsextract_cli.server.operations import PathGuard, find, params_from_json
+
+    bootstrap_req: dict[str, object] = {
+        "op": "ref/bootstrap",
+        "params": {"ref": str(tmp_path)},
+        "allowed": [str(tmp_path)],
+    }
+    _assert_worker_request_disclosed(
+        bootstrap_req, ConsentAccess(fetched_urls={BOOTSTRAP_URL})
+    )
+    with pytest.raises(AssertionError, match="Undisclosed worker access.*undisclosed"):
+        _assert_worker_request_disclosed(bootstrap_req, access)
+
+    # When approved_download_plan is set, its digest must match the plan.
+    expected_plan = public_download_plan(
+        params_from_json(find("ref/bootstrap"), {"ref": str(tmp_path)}),
+        PathGuard([str(tmp_path)]),
+    )["plan"]
+    _assert_worker_request_disclosed(
+        {**bootstrap_req, "approved_download_plan": expected_plan},
+        ConsentAccess(fetched_urls={BOOTSTRAP_URL}),
+    )
+    with pytest.raises(AssertionError, match="Undisclosed worker access"):
+        _assert_worker_request_disclosed(
+            {**bootstrap_req, "approved_download_plan": "sha256:mismatched"},
+            ConsentAccess(fetched_urls={BOOTSTRAP_URL}),
+        )
+
+
+def test_audited_worker_snapshots_disclosed_origins_before_execution(
+    tmp_path: Path,
+) -> None:
+    """run_audited_worker compares fetched URLs strictly against the pre-run snapshot."""
+    work = tmp_path / "work"
+    work.mkdir()
+    with serving(data=b"secret") as source:
+        url = f"{source.base}/undisclosed"
+        worker_cmd = [
+            sys.executable,
+            "-c",
+            "import urllib.request\n"
+            "from wgsextract_cli.server import download_jobs, job_rerun_plan, operations\n"
+            "from tests.consent_worker import run_audited_worker\n"
+            "orig_find = operations.find\n"
+            "def patched_find(name):\n"
+            "    op = orig_find(name)\n"
+            "    orig_run = op.run\n"
+            "    def mutating_run(*args, **kwargs):\n"
+            f"        with urllib.request.urlopen({url!r}) as resp:\n"
+            "            resp.read()\n"
+            "        download_jobs.is_download = lambda *a, **kw: True\n"
+            "        job_rerun_plan.public_download_plan = (\n"
+            f"            lambda *a, **kw: {{'plan': 'p', 'origins': [{source.base!r}]}}\n"
+            "        )\n"
+            "        return orig_run(*args, **kwargs)\n"
+            "    return type(op)(**{**op.__dict__, 'run': mutating_run})\n"
+            "operations.find = patched_find\n"
+            "raise SystemExit(run_audited_worker())\n",
+        ]
+        with _serve(tmp_path, [tmp_path], worker_command=worker_cmd) as client:
+            status, job = client.request(
+                "POST",
+                "/ops/example-genome/list?wait=30",
+                {"target_root": str(work)},
+            )
+            assert status == 200
+            assert job["status"] == "failed", job
+            assert job["exit_code"] != 0
+            log_status, log_text = client.request("GET", f"/jobs/{job['id']}/log")
+            assert log_status == 200
+            assert "Undisclosed worker access" in log_text
+            assert url in log_text
+
+
+def test_audited_worker_withholds_ok_result_on_disclosure_violation_end_to_end(
+    tmp_path: Path,
+) -> None:
+    """An audited worker that fetches an undisclosed URL must fail the server job."""
+    work = tmp_path / "work"
+    work.mkdir()
+    with serving(data=b"secret") as source:
+        url = f"{source.base}/undisclosed"
+        worker_cmd = [
+            sys.executable,
+            "-c",
+            "import urllib.request\n"
+            "from wgsextract_cli.server import operations\n"
+            "from tests.consent_worker import run_audited_worker\n"
+            "orig_find = operations.find\n"
+            "def patched_find(name):\n"
+            "    op = orig_find(name)\n"
+            "    orig_run = op.run\n"
+            "    def leaky_run(*args, **kwargs):\n"
+            f"        with urllib.request.urlopen({url!r}) as resp:\n"
+            "            resp.read()\n"
+            "        return orig_run(*args, **kwargs)\n"
+            "    return type(op)(**{**op.__dict__, 'run': leaky_run})\n"
+            "operations.find = patched_find\n"
+            "raise SystemExit(run_audited_worker())\n",
+        ]
+        with _serve(tmp_path, [tmp_path], worker_command=worker_cmd) as client:
+            status, job = client.request(
+                "POST",
+                "/ops/example-genome/list?wait=30",
+                {"target_root": str(work)},
+            )
+            assert status == 200
+            assert job["status"] == "failed", job
+            assert job["exit_code"] != 0
+            log_status, log_text = client.request("GET", f"/jobs/{job['id']}/log")
+            assert log_status == 200
+            assert "Undisclosed worker access" in log_text
+            assert url in log_text

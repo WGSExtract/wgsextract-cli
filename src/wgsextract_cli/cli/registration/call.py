@@ -14,7 +14,6 @@ from wgsextract_cli.api.vcf_specs.calling import (
 from wgsextract_cli.api.vcf_specs.files import CallImputeParams
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.cli.registration._vcf_input import add_vcf_command
-from wgsextract_cli.commands._certification import REPO, experimental, tested, validated
 from wgsextract_cli.commands._command_needs import (
     _CALL,
     HOURS,
@@ -23,59 +22,6 @@ from wgsextract_cli.commands._command_needs import (
 )
 from wgsextract_cli.core.command_messages.extract import CLI_HELP as EXTRACT_HELP
 from wgsextract_cli.core.command_messages.vcf import CLI_HELP
-
-_REVIEWED = "2026-11-25"
-_TESTS = f"{REPO}/blob/main/tests"
-_ONT = f"{REPO}/blob/main/docs/ont.md"
-
-CERTIFICATION = {
-    "call impute": validated(
-        _REVIEWED,
-        "HG002 ~1× GLIMPSE2 chr21/22 pilot cross-checked against GIAB; not all depths, ancestries or imputation engines.",
-        ("macOS",),
-        f"{REPO}/issues/1118#issuecomment-7172655613",
-        f"{_TESTS}/test_imputation.py",
-    ),
-    "call phase": validated(
-        _REVIEWED,
-        "LongPhase and WhatsHap scored against GIAB phasing on HG002 chr20 ONT and a HiFi slice; no whole-genome claim.",
-        ("Linux",),
-        f"{_ONT}#phasing",
-        f"{_TESTS}/test_phasing.py",
-    ),
-    "call sv": validated(
-        _REVIEWED,
-        "HG002 ONT Sniffles calls scored against GIAB SV truth; does not qualify Delly or other read types.",
-        ("Linux",),
-        f"{_ONT}#validation-on-giab-hg002",
-        f"{_TESTS}/test_ont_hg002.py",
-    ),
-    "call cnv": experimental(
-        _REVIEWED,
-        "Integration fixtures do not qualify CNV accuracy.",
-        f"{_TESTS}/test_structural.py",
-    ),
-    "call small": tested(
-        _REVIEWED,
-        "test_vcf_callers.py",
-        "Caller dispatch and VCF outputs tested on fixtures.",
-    ),
-    "call all": tested(
-        _REVIEWED,
-        "test_vcf_call.py",
-        "SNP/indel and gVCF orchestration checked on fixture alignments.",
-    ),
-    "call y": tested(
-        _REVIEWED,
-        "test_extract_commands.py",
-        "Haploid Y calling checked against a planted SNP.",
-    ),
-    "call mt": tested(
-        _REVIEWED,
-        "test_extract_commands.py",
-        "Haploid mitochondrial calling checked against a planted SNP.",
-    ),
-}
 
 NEEDS = {
     "call phase": _n(

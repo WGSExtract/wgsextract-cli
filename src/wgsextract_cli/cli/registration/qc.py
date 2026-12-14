@@ -15,7 +15,6 @@ from wgsextract_cli.api._specs.qc import (
     QcVcfParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
-from wgsextract_cli.commands._certification import tested
 from wgsextract_cli.commands._command_needs import (
     _SMALL,
     HOURS,
@@ -24,43 +23,6 @@ from wgsextract_cli.commands._command_needs import (
     _n,
 )
 from wgsextract_cli.commands._messages.qc import CLI_HELP
-
-_REVIEWED = "2026-11-25"
-CERTIFICATION = {
-    "qc fastp": tested(
-        _REVIEWED, "test_qc_commands.py", "FASTQ processing checked on fixtures."
-    ),
-    "qc fastqc": tested(
-        _REVIEWED,
-        "test_qc_commands.py",
-        "FastQC reports checked on fixtures when installed.",
-    ),
-    "qc multiqc": tested(
-        _REVIEWED,
-        "test_qc_commands.py",
-        "MultiQC reports checked on fixtures when installed.",
-    ),
-    "qc multiqc-metrics": tested(
-        _REVIEWED,
-        "test_multiqc_metrics.py",
-        "Custom content checked against fixture manifests.",
-    ),
-    "qc vcf": tested(
-        _REVIEWED,
-        "test_qc_commands.py",
-        "bcftools statistics and alternate engine dispatch checked on fixtures; not all report metrics are qualified.",
-    ),
-    "qc contamination": tested(
-        _REVIEWED,
-        "test_contamination.py",
-        "Fixture contamination workflow and report checks.",
-    ),
-    "qc fake-data": tested(
-        _REVIEWED,
-        "test_fake_data_generation.py",
-        "Generated fixture alignments and variants checked with real tools.",
-    ),
-}
 
 NEEDS = {
     "qc fastp": _n(MINUTES, "fastp"),

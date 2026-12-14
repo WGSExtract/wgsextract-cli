@@ -22,10 +22,11 @@ from pathlib import Path
 
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.fake_tool_launchers import only_tools, python_tool
 from tests.fakes.fast_collate import install_fast_samtools_collate
 from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
-from tests.htslib_helpers import run_wgsextract, write_fasta
+from tests.htslib_helpers import write_fasta
 from tests.prepared_data import (
     cacheable_tool,
     copy_prepared,

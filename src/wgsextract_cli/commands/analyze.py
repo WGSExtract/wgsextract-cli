@@ -13,7 +13,6 @@ from wgsextract_cli.api._specs.analyze import (
     AnalyzeBatchGenParams,
     AnalyzeComprehensiveParams,
 )
-from wgsextract_cli.cli.registration.analyze import register as register
 from wgsextract_cli.core.artifact_checks import require_consumable
 from wgsextract_cli.core.config import typed_settings
 from wgsextract_cli.core.dependency_checks import (

@@ -30,7 +30,6 @@ from wgsextract_cli.api._specs.examples import (
     _filename,
     _partial_path,
 )
-from wgsextract_cli.cli.registration.examples import register as register
 from wgsextract_cli.core.atomic_output import publication_lock
 from wgsextract_cli.core.config import configured_mygenomes_library
 from wgsextract_cli.core.download_progress import redact_urls, report_transfer

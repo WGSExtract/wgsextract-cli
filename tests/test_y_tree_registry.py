@@ -8,7 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import bgzip_index, needs_htslib, run_wgsextract
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import bgzip_index, needs_htslib
 from tests.http_server import serving
 from tests.yleaf_helpers import MARKERS
 from tests.yleaf_helpers import native_tables as native_tables

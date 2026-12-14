@@ -176,7 +176,7 @@ def test_realign_bam_to_new_reference(tmp_path, genome_and_ref):
 def test_realign_aligns_an_unaligned_bam(tmp_path, genome_and_ref):
     """A uBAM has no alignment to undo: realign extracts its reads and maps
     them, given the reference it can't read from the uBAM's header."""
-    from tests.htslib_helpers import run_wgsextract
+    from tests.cli_helpers import run_wgsextract
 
     genome, ref = genome_and_ref
     source, pairs = _old_alignment(tmp_path, genome)

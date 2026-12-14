@@ -18,7 +18,6 @@ import pytest
 
 from tests.htslib_helpers import bgzip_index, needs_tools, write_build_vcf
 from tests.http_server import serving
-from tests.microarray_template_cache import chm13_site_map_cache_dir
 from tests.server_helpers import _serve
 from tests.test_online_only_approvals import _offline
 from tests.test_online_only_files import _forbid_reads
@@ -79,6 +78,7 @@ from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.liftover_chains import GRCH37_TO_GRCH38_CHAIN
 from wgsextract_cli.core.microarray import chm13, coordinates
+from wgsextract_cli.core.microarray.site_map import SiteMap
 from wgsextract_cli.core.microarray.targets import genome_wide_target_path
 from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.ref_library.assets import read_fai_lengths
@@ -388,7 +388,54 @@ def test_screen_track_requires_exact_approval(
 
 @pytest.fixture(scope="module")
 def _chm13_catalogue() -> chm13.CHM13Catalogue:
-    return chm13.load_chm13_catalogue(cache_dir=chm13_site_map_cache_dir())
+    """Reference contig profile from the packaged CHM13 manifest.
+
+    ``validate_chm13_reference`` checks only the reference contigs and file
+    digests, so tests do not need to decode the 3M-row site map.
+    """
+    from array import array
+    from types import MappingProxyType
+
+    manifest_path = (
+        Path(chm13.__file__).resolve().parents[2]
+        / "assets/microarray/chm13/v2/manifest.json"
+    )
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    profile = manifest["provenance"]["native_reference"]
+    contigs = {
+        row["name"]: chm13.ReferenceContig(row["length"], row["md5"])
+        for row in profile["contigs"]
+    }
+    chrY_variants = {
+        row["md5"]: row["masking"] for row in profile.get("chrY_variants", [])
+    }
+    par = tuple(
+        chm13.PARInterval(row["chrom"], row["start0"], row["end0"])
+        for row in profile["par_intervals"]
+    )
+    empty_map = SiteMap(
+        (),
+        (),
+        MappingProxyType({}),
+        array("B"),
+        array("I"),
+        array("B"),
+        array("I"),
+        array("B"),
+        array("I"),
+    )
+    return chm13.CHM13Catalogue(
+        empty_map,
+        MappingProxyType(contigs),
+        MappingProxyType(
+            {row["name"]: row["length"] for row in manifest["source_contigs"]}
+        ),
+        par,
+        profile["sha256"],
+        profile["fai_sha256"],
+        profile["gzi_sha256"],
+        chrY_variants=MappingProxyType(chrY_variants),
+    )
 
 
 @pytest.mark.parametrize("cloud_file", ["fasta", "fai", "gzi"])

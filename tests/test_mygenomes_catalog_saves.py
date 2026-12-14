@@ -122,8 +122,11 @@ def test_2275_two_simultaneous_cli_saves_never_lose_an_edit(
     second.note = "second"
 
     renaming = threading.Event()
+    second_contended = threading.Event()
     release = threading.Event()
+    lock_name = f".{GENOME_CONFIG_NAME}.lock"
     real_replace = os.replace
+    real_open = os.open
     calls = 0
 
     def first_held_replace(source: Any, target: Any) -> None:
@@ -135,7 +138,18 @@ def test_2275_two_simultaneous_cli_saves_never_lose_an_edit(
             assert release.wait(30)
         real_replace(source, target)
 
+    def notice_second_contending(
+        path: Any, flags: int, mode: int = 0o777, **kwargs: Any
+    ) -> int:
+        try:
+            return real_open(path, flags, mode, **kwargs)
+        except FileExistsError:
+            if Path(path).name == lock_name and renaming.is_set():
+                second_contended.set()
+            raise
+
     monkeypatch.setattr(genome_library.os, "replace", first_held_replace)
+    monkeypatch.setattr(os, "open", notice_second_contending)
     errors: dict[str, BaseException] = {}
 
     def run(name: str, entry: Entry) -> None:
@@ -145,15 +159,22 @@ def test_2275_two_simultaneous_cli_saves_never_lose_an_edit(
             errors[name] = error
 
     one = threading.Thread(target=run, args=("first", first))
-    one.start()
-    assert renaming.wait(30)
     two = threading.Thread(target=run, args=("second", second))
-    two.start()
-    two.join(0.5)
-    still_waiting = two.is_alive()
-    release.set()
-    one.join(30)
-    two.join(30)
+    try:
+        one.start()
+        assert renaming.wait(30)
+        two.start()
+        assert second_contended.wait(30)
+        still_waiting = two.is_alive()
+        release.set()
+        one.join(30)
+        two.join(30)
+    finally:
+        release.set()
+        if one.is_alive():
+            one.join(30)
+        if two.is_alive():
+            two.join(30)
 
     assert still_waiting
     assert "first" not in errors

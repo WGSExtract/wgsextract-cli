@@ -7,8 +7,9 @@ from pathlib import Path
 
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.fake_sambamba import fake_sambamba
-from tests.htslib_helpers import needs_htslib, run_wgsextract, sam_to_bam, write_fasta
+from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
 from tests.test_ybrowse import mini_snapshot
 from wgsextract_cli.core import ybrowse, ybrowse_grch37
 from wgsextract_cli.core.config import settings

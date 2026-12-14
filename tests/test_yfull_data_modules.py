@@ -11,7 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import bgzip_index, needs_htslib, run_wgsextract
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import bgzip_index, needs_htslib
 from tests.http_server import RangeServer, serving
 from tests.yleaf_helpers import MARKERS, make_data
 from wgsextract_cli.core.config import get_config_path, reload_settings

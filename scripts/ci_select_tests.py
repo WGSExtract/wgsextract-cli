@@ -123,26 +123,385 @@ def _call_argument(call: ast.Call, index: int, keyword: str) -> ast.AST | None:
 
 
 # One module's import facts, independent of which other modules exist:
-# (kind, value) operations replayed against a checkout's module set, and the
-# string constants that ci_moves checks for renamed modules. Kinds: "statement"
-# (import statements), "import" (literal dynamic imports), "reference" (patch
-# targets and similar), "registry" (all-or-nothing registration targets) and
-# "unsafe" (an import the scan cannot resolve).
-FileScan = dict[str, list[Any]]
+# (kind, value) operations replayed against a checkout's module set, the
+# string constants that ci_moves checks for renamed modules, and (for verified
+# lazy package initializers) its static _LAZY_EXPORTS target map. Kinds:
+# "statement" (import statements), "import" (literal dynamic imports),
+# "reference" (patch targets and similar), "registry" (all-or-nothing
+# registration targets), "from_attr" (named attribute imported from a package),
+# "bound_module" (bound module variable and its verified literal attribute
+# reads, or None to fail open), and "unsafe" (an import the scan cannot resolve).
+FileScan = dict[str, Any]
 # Scans depend on this file and on the Python version's ast.
 _SCANNER = Path(__file__).read_bytes() + sys.version.encode()
 
 
+def _runtime_nodes(tree: ast.Module) -> list[ast.AST]:
+    """Walk AST nodes reachable at runtime, skipping ``if TYPE_CHECKING:`` bodies."""
+    tc_names: set[str] = set()
+    typing_names: set[str] = set()
+    shadowed: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                local = alias.asname or alias.name.partition(".")[0]
+                if alias.name == "typing":
+                    typing_names.add(local)
+                else:
+                    shadowed.add(local)
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                local = alias.asname or alias.name
+                if (
+                    node.module == "typing"
+                    and node.level == 0
+                    and alias.name == "TYPE_CHECKING"
+                ):
+                    tc_names.add(local)
+                else:
+                    shadowed.add(local)
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            shadowed.add(node.id)
+        elif isinstance(node, ast.arg):
+            shadowed.add(node.arg)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            shadowed.add(node.name)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            shadowed.add(node.name)
+        elif isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
+            shadowed.add(node.name)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            shadowed.add(node.rest)
+    tc_names -= shadowed
+    typing_names -= shadowed
+
+    def is_type_checking_guard(test: ast.AST) -> bool:
+        if isinstance(test, ast.Name) and test.id in tc_names:
+            return True
+        return (
+            isinstance(test, ast.Attribute)
+            and test.attr == "TYPE_CHECKING"
+            and isinstance(test.value, ast.Name)
+            and test.value.id in typing_names
+        )
+
+    nodes: list[ast.AST] = []
+    pending: list[ast.AST] = [tree]
+    while pending:
+        current = pending.pop()
+        nodes.append(current)
+        if isinstance(current, ast.ImportFrom) and any(
+            alias.name == "*" for alias in current.names
+        ):
+            return list(ast.walk(tree))
+        if isinstance(current, ast.If) and is_type_checking_guard(current.test):
+            pending.append(current.test)
+            pending.extend(reversed(current.orelse))
+        else:
+            children = list(ast.iter_child_nodes(current))
+            pending.extend(reversed(children))
+    return nodes
+
+
+def _lazy_export_table(
+    package: str,
+    nodes: list[ast.AST],
+    parents: dict[ast.AST, ast.AST],
+    tree: ast.Module,
+) -> tuple[dict[str, str], ast.Call] | None:
+    """Verify a package ``__init__.py`` with a static ``_LAZY_EXPORTS`` map.
+
+    Returns ``({export_name: resolved_module}, authorized_import_call)`` only
+    when ``_LAZY_EXPORTS`` is a literal ``dict[str, tuple[str, str | None]]``
+    and ``__getattr__`` imports solely through ``_LAZY_EXPORTS`` with
+    ``import_module(module_name, __package__)``.
+    """
+    raw_dict: ast.Dict | None = None
+    for stmt in tree.body:
+        if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+            if stmt.target.id == "_LAZY_EXPORTS":
+                if not isinstance(stmt.value, ast.Dict) or raw_dict is not None:
+                    return None
+                raw_dict = stmt.value
+        elif isinstance(stmt, ast.Assign):
+            for target in stmt.targets:
+                if isinstance(target, ast.Name) and target.id == "_LAZY_EXPORTS":
+                    if not isinstance(stmt.value, ast.Dict) or raw_dict is not None:
+                        return None
+                    raw_dict = stmt.value
+    if raw_dict is None or not raw_dict.keys:
+        return None
+
+    table: dict[str, str] = {}
+    for key_node, val_node in zip(raw_dict.keys, raw_dict.values, strict=True):
+        if (
+            not isinstance(key_node, ast.Constant)
+            or not isinstance(key_node.value, str)
+            or not isinstance(val_node, ast.Tuple)
+            or len(val_node.elts) != 2
+        ):
+            return None
+        mod_node, attr_node = val_node.elts
+        if not isinstance(mod_node, ast.Constant) or not isinstance(
+            mod_node.value, str
+        ):
+            return None
+        if not isinstance(attr_node, ast.Constant) or not (
+            attr_node.value is None or isinstance(attr_node.value, str)
+        ):
+            return None
+        target_mod = mod_node.value
+        if target_mod.startswith("."):
+            try:
+                target_mod = resolve_name(target_mod, package)
+            except ImportError:
+                return None
+        table[key_node.value] = target_mod
+
+    # Find the single __getattr__ definition among runtime nodes and verify its
+    # import_module(module_name, __package__) comes exclusively from _LAZY_EXPORTS.
+    getattr_defs = [
+        node
+        for node in nodes
+        if isinstance(node, ast.FunctionDef) and node.name == "__getattr__"
+    ]
+    if len(getattr_defs) != 1 or len(getattr_defs[0].args.args) != 1:
+        return None
+    fn = getattr_defs[0]
+    param_name = fn.args.args[0].arg
+    target_vars: set[str] = set()
+    mod_vars: set[str] = set()
+    assigned_counts: dict[str, int] = {}
+    import_calls: list[ast.Call] = []
+    for sub in ast.walk(fn):
+        if isinstance(sub, ast.Name) and isinstance(sub.ctx, (ast.Store, ast.Del)):
+            assigned_counts[sub.id] = assigned_counts.get(sub.id, 0) + 1
+        elif isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if sub is not fn:
+                assigned_counts[sub.name] = assigned_counts.get(sub.name, 0) + 1
+        elif isinstance(sub, ast.Import):
+            for alias in sub.names:
+                local = alias.asname or alias.name.partition(".")[0]
+                assigned_counts[local] = assigned_counts.get(local, 0) + 1
+        elif isinstance(sub, ast.ImportFrom):
+            for alias in sub.names:
+                if alias.name == "*":
+                    return None
+                local = alias.asname or alias.name
+                assigned_counts[local] = assigned_counts.get(local, 0) + 1
+        elif isinstance(sub, ast.ExceptHandler) and sub.name:
+            assigned_counts[sub.name] = assigned_counts.get(sub.name, 0) + 1
+        elif isinstance(sub, (ast.MatchAs, ast.MatchStar)) and sub.name:
+            assigned_counts[sub.name] = assigned_counts.get(sub.name, 0) + 1
+        elif isinstance(sub, ast.MatchMapping) and sub.rest:
+            assigned_counts[sub.rest] = assigned_counts.get(sub.rest, 0) + 1
+        if isinstance(sub, ast.Assign) and len(sub.targets) == 1:
+            tgt, val = sub.targets[0], sub.value
+            if isinstance(tgt, ast.Name):
+                # target = _LAZY_EXPORTS.get(name) or _LAZY_EXPORTS[name]
+                if (
+                    isinstance(val, ast.Call)
+                    and isinstance(val.func, ast.Attribute)
+                    and isinstance(val.func.value, ast.Name)
+                    and val.func.value.id == "_LAZY_EXPORTS"
+                    and val.func.attr == "get"
+                    and len(val.args) == 1
+                    and isinstance(val.args[0], ast.Name)
+                    and val.args[0].id == param_name
+                ) or (
+                    isinstance(val, ast.Subscript)
+                    and isinstance(val.value, ast.Name)
+                    and val.value.id == "_LAZY_EXPORTS"
+                    and isinstance(val.slice, ast.Name)
+                    and val.slice.id == param_name
+                ):
+                    target_vars.add(tgt.id)
+            elif (
+                isinstance(tgt, ast.Tuple)
+                and len(tgt.elts) == 2
+                and isinstance(tgt.elts[0], ast.Name)
+                and isinstance(val, ast.Name)
+                and val.id in target_vars
+                and assigned_counts.get(val.id, 0) == 1
+            ):
+                mod_vars.add(tgt.elts[0].id)
+        elif isinstance(sub, ast.Call):
+            f = sub.func
+            if (isinstance(f, ast.Name) and f.id == "import_module") or (
+                isinstance(f, ast.Attribute) and f.attr == "import_module"
+            ):
+                import_calls.append(sub)
+    if len(import_calls) != 1 or assigned_counts.get(param_name, 0) > 0:
+        return None
+    call = import_calls[0]
+    arg0 = _call_argument(call, 0, "name")
+    arg1 = _call_argument(call, 1, "package")
+    if not (
+        isinstance(arg0, ast.Name)
+        and arg0.id in mod_vars
+        and assigned_counts.get(arg0.id, 0) == 1
+        and isinstance(arg1, ast.Name)
+        and arg1.id == "__package__"
+    ):
+        return None
+    # Allow only the verified top-level definition and direct read-only accesses;
+    # reject any alias/escape (e.g. `exports = _LAZY_EXPORTS`) or mutation so
+    # runtime mutations can never cause a selector miss.
+    _SAFE_READ_CALLS = frozenset(
+        {"list", "sorted", "set", "tuple", "frozenset", "len", "iter"}
+    )
+    for node in nodes:
+        if isinstance(node, ast.Name) and node.id == "_LAZY_EXPORTS":
+            parent = parents.get(node)
+            if isinstance(node.ctx, ast.Store):
+                if not (
+                    isinstance(parent, (ast.Assign, ast.AnnAssign))
+                    and parent in tree.body
+                ):
+                    return None
+                continue
+            if not isinstance(node.ctx, ast.Load):
+                return None
+            if (
+                isinstance(parent, ast.Subscript)
+                and parent.value is node
+                and isinstance(parent.ctx, ast.Load)
+            ):
+                continue
+            if (
+                isinstance(parent, ast.Attribute)
+                and parent.value is node
+                and parent.attr in {"get", "keys", "items", "values"}
+            ):
+                continue
+            if (
+                isinstance(parent, ast.Compare)
+                and node in parent.comparators
+                and all(isinstance(op, (ast.In, ast.NotIn)) for op in parent.ops)
+            ):
+                continue
+            if (
+                isinstance(parent, ast.Call)
+                and isinstance(parent.func, ast.Name)
+                and parent.func.id in _SAFE_READ_CALLS
+                and parent.args == [node]
+                and not parent.keywords
+            ):
+                continue
+            if isinstance(parent, ast.Starred) and parent.value is node:
+                continue
+            return None
+    return table, call
+
+
+def _index_name_uses(
+    nodes: list[ast.AST], parents: dict[ast.AST, ast.AST]
+) -> tuple[set[str], dict[str, list[ast.Name]]]:
+    """Collect shadowed names and all ``ast.Name`` nodes in one O(N) pass."""
+    shadowed: set[str] = set()
+    by_name: dict[str, list[ast.Name]] = {}
+    for node in nodes:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            shadowed.add(node.name)
+            for arg in (
+                *node.args.posonlyargs,
+                *node.args.args,
+                *node.args.kwonlyargs,
+                *([node.args.vararg] if node.args.vararg else ()),
+                *([node.args.kwarg] if node.args.kwarg else ()),
+            ):
+                shadowed.add(arg.arg)
+        elif isinstance(node, ast.ClassDef):
+            shadowed.add(node.name)
+        elif isinstance(node, ast.Name):
+            by_name.setdefault(node.id, []).append(node)
+    return shadowed, by_name
+
+
+def _bound_literal_attrs(
+    local_name: str,
+    shadowed: set[str],
+    by_name: dict[str, list[ast.Name]],
+    parents: dict[ast.AST, ast.AST],
+) -> tuple[str, ...] | None:
+    """Return all literal ``<local_name>.<attr>`` reads, or None if the binding escapes."""
+    if local_name in shadowed:
+        return None
+    attrs: set[str] = set()
+    for node in by_name.get(local_name, ()):
+        if not isinstance(node.ctx, ast.Load):
+            return None
+        parent = parents.get(node)
+        if not (isinstance(parent, ast.Attribute) and parent.value is node):
+            return None
+        attrs.add(parent.attr)
+    return tuple(sorted(attrs))
+
+
+def _dotted_chain_attrs(
+    root_name: str,
+    chain: tuple[str, ...],
+    shadowed: set[str],
+    by_name: dict[str, list[ast.Name]],
+    parents: dict[ast.AST, ast.AST],
+) -> tuple[str, ...] | None:
+    """For unaliased ``import a.b.c``, collect literal attrs after ``a.b`` or fail open."""
+    if root_name in shadowed:
+        return None
+    attrs: set[str] = set()
+    for node in by_name.get(root_name, ()):
+        if not isinstance(node.ctx, ast.Load):
+            return None
+        current: ast.AST = node
+        matched = True
+        for part in chain:
+            parent = parents.get(current)
+            if not (isinstance(parent, ast.Attribute) and parent.value is current):
+                return None
+            if parent.attr != part:
+                matched = False
+                break
+            current = parent
+        if not matched:
+            continue
+        nxt = parents.get(current)
+        if not (isinstance(nxt, ast.Attribute) and nxt.value is current):
+            return None
+        attrs.add(nxt.attr)
+    return tuple(sorted(attrs))
+
+
+def _is_module_level(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> bool:
+    """Return True when ``node`` is not nested inside a function or class body."""
+    current = parents.get(node)
+    while current is not None:
+        if isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            return False
+        current = parents.get(current)
+    return True
+
+
 def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
     package = name if is_package else name.rpartition(".")[0]
-    ops: dict[tuple[str, str | tuple[str, ...]], None] = {}
+    ops: dict[tuple[str, Any], None] = {}
+    module_exports: dict[tuple[str, ...], None] = {}
 
-    def add(kind: str, value: str | tuple[str, ...] = "") -> None:
+    def add(kind: str, value: Any = "") -> None:
         ops[(kind, value)] = None
 
+    def add_export(*parts: str) -> None:
+        module_exports[parts] = None
+
     strings: set[str] = set()
-    nodes = list(ast.walk(tree))
+    nodes = _runtime_nodes(tree)
     parents = {child: node for node in nodes for child in ast.iter_child_nodes(node)}
+    shadowed_names, names_by_id = _index_name_uses(nodes, parents)
+    lazy_table: dict[str, str] = {}
+    authorized_lazy_call: ast.Call | None = None
+    if is_package:
+        verified = _lazy_export_table(package, nodes, parents, tree)
+        if verified is not None:
+            lazy_table, authorized_lazy_call = verified
     builtin_names = {"__import__"}
     dynamic_names: set[str] = set()
     lazy_names = {"command_handler"}
@@ -167,9 +526,42 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
             )
     for node in nodes:
         if isinstance(node, ast.Import):
+            top_level = _is_module_level(node, parents)
             for alias in node.names:
                 add("statement", alias.name)
+                if alias.asname is not None:
+                    attrs = _bound_literal_attrs(
+                        alias.asname, shadowed_names, names_by_id, parents
+                    )
+                    add("bound_module", (alias.name, attrs))
+                    if top_level:
+                        add_export("module", alias.asname, alias.name)
+                elif "." not in alias.name:
+                    attrs = _bound_literal_attrs(
+                        alias.name, shadowed_names, names_by_id, parents
+                    )
+                    add("bound_module", (alias.name, attrs))
+                    if top_level:
+                        add_export("module", alias.name, alias.name)
+                else:
+                    parts = alias.name.split(".")
+                    if top_level:
+                        add_export("module", parts[0], parts[0])
+                    # Track chained attribute accesses on every prefix package
+                    # reachable through the bound root (e.g. wgsextract_cli.api).
+                    for length in range(2, len(parts) + 1):
+                        prefix_mod = ".".join(parts[:length])
+                        attrs = _dotted_chain_attrs(
+                            parts[0],
+                            tuple(parts[1:length]),
+                            shadowed_names,
+                            names_by_id,
+                            parents,
+                        )
+                        if attrs is None or attrs:
+                            add("bound_module", (prefix_mod, attrs))
         elif isinstance(node, ast.ImportFrom):
+            top_level = _is_module_level(node, parents)
             prefix = node.module or ""
             if node.level:
                 parts = package.split(".")
@@ -178,7 +570,20 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
                     prefix += "." + node.module
             add("statement", prefix)
             for alias in node.names:
-                add("statement", f"{prefix}.{alias.name}")
+                full = f"{prefix}.{alias.name}" if prefix else alias.name
+                add("statement", full)
+                if prefix:
+                    add("from_attr", (prefix, alias.name))
+                if alias.name != "*":
+                    local = alias.asname or alias.name
+                    attrs = _bound_literal_attrs(
+                        local, shadowed_names, names_by_id, parents
+                    )
+                    add("bound_module", (full, attrs))
+                    if top_level:
+                        add_export("from", local, prefix, alias.name, full)
+                elif top_level and prefix:
+                    add_export("star", prefix)
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
             strings.add(node.value)
             # Patch targets and subprocess -m are useful, but not proof of an import.
@@ -196,6 +601,8 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
             ):
                 add("reference", CLI_MAIN)
         elif isinstance(node, ast.Call):
+            if node is authorized_lazy_call:
+                continue
             func = node.func
             builtin = (isinstance(func, ast.Name) and func.id in builtin_names) or (
                 isinstance(func, ast.Attribute) and func.attr == "__import__"
@@ -271,8 +678,21 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
             else:
                 add("unsafe")
     return {
-        "ops": [[kind, value] for kind, value in ops],
+        "ops": [
+            [
+                kind,
+                [
+                    value[0],
+                    list(value[1]) if isinstance(value[1], tuple) else value[1],
+                ]
+                if kind == "bound_module"
+                else (list(value) if isinstance(value, tuple) else value),
+            ]
+            for kind, value in ops
+        ],
         "strings": sorted(strings),
+        "lazy_exports": lazy_table,
+        "module_exports": [list(entry) for entry in module_exports],
     }
 
 
@@ -372,16 +792,23 @@ class ImportGraph:
         self.reach_cache: dict[tuple[str, bool], frozenset[str]] = {}
         self.unsafe: set[str] = set()
         self.scans: dict[str, FileScan | None] = {}
+        self.lazy_exports: dict[str, dict[str, str]] = {}
+        self.lazy_bindings: dict[str, dict[str, set[str]]] = {}
         if parse is None:
             self.scans = _scan_files(self.files)
-        for name, file in self.files.items():
-            try:
-                if parse is not None:
+        else:
+            for name, file in self.files.items():
+                try:
                     self.scans[name] = scan_module(
                         name, file.name == "__init__.py", parse(file)
                     )
-            except (SyntaxError, ValueError, OSError):
-                self.scans[name] = None
+                except (SyntaxError, ValueError, OSError):
+                    self.scans[name] = None
+        for name, scan in self.scans.items():
+            if scan is not None and (table := scan.get("lazy_exports")):
+                self.lazy_exports[name] = table
+        self._resolve_lazy_bindings()
+        for name, file in self.files.items():
             scan = self.scans[name]
             if scan is None:
                 self.edges[name] = set()
@@ -407,18 +834,152 @@ class ImportGraph:
                     files[name] = file
         return files
 
-    def module(self, name: str) -> set[str]:
+    def _canonical_name(self, name: str) -> str:
         # pytest's pythonpath includes tests/, so `import smoke_utils` loads
         # tests/smoke_utils.py just as `import test_reader` loads a test module.
         first = name.split(".", 1)[0]
         if first not in self.files and f"tests.{first}" in self.files:
-            name = f"tests.{name}"
+            return f"tests.{name}"
+        return name
+
+    def module(self, name: str) -> set[str]:
+        name = self._canonical_name(name)
         parts = name.split(".")
         return {
             ".".join(parts[:length])
             for length in range(1, len(parts) + 1)
             if ".".join(parts[:length]) in self.files
         }
+
+    def _resolve_lazy_bindings(self) -> None:
+        """Propagate module-level re-exports of lazy packages (and their parents)."""
+        if not self.lazy_exports:
+            return
+        relevant: set[str] = set(self.lazy_exports)
+        for pkg in self.lazy_exports:
+            parts = pkg.split(".")
+            for length in range(1, len(parts)):
+                relevant.add(".".join(parts[:length]))
+        bindings = self.lazy_bindings
+        for mod, scan in self.scans.items():
+            if scan is None:
+                continue
+            for entry in scan.get("module_exports", ()):
+                kind = entry[0]
+                if kind == "module":
+                    _, local, target = entry
+                    canonical = self._canonical_name(target)
+                    if canonical in relevant:
+                        bindings.setdefault(mod, {}).setdefault(local, set()).add(
+                            canonical
+                        )
+                elif kind == "from":
+                    _, local, _prefix, _attr, full = entry
+                    canonical = self._canonical_name(full)
+                    if canonical in relevant:
+                        bindings.setdefault(mod, {}).setdefault(local, set()).add(
+                            canonical
+                        )
+        changed = True
+        while changed:
+            changed = False
+            for mod, scan in self.scans.items():
+                if scan is None:
+                    continue
+                for entry in scan.get("module_exports", ()):
+                    kind = entry[0]
+                    if kind == "from":
+                        _, local, prefix, attr, _full = entry
+                        if not prefix:
+                            continue
+                        forwarded = bindings.get(self._canonical_name(prefix), {}).get(
+                            attr
+                        )
+                        if not forwarded:
+                            continue
+                        dest = bindings.setdefault(mod, {}).setdefault(local, set())
+                        before = len(dest)
+                        dest.update(forwarded)
+                        if len(dest) > before:
+                            changed = True
+                    elif kind == "star":
+                        _, prefix = entry
+                        source = bindings.get(self._canonical_name(prefix))
+                        if not source:
+                            continue
+                        for attr, forwarded in source.items():
+                            dest = bindings.setdefault(mod, {}).setdefault(attr, set())
+                            before = len(dest)
+                            dest.update(forwarded)
+                            if len(dest) > before:
+                                changed = True
+
+    def _lazy_targets_under(self, target: str) -> set[str]:
+        """Fail open to all lazy exports for ``target`` or any lazy package under it."""
+        result: set[str] = set()
+        if target in self.lazy_exports:
+            result.update(self._lazy_targets(target, None, fail_open_all=True))
+        prefix = target + "."
+        for pkg in self.lazy_exports:
+            if pkg.startswith(prefix):
+                result.update(self._lazy_targets(pkg, None, fail_open_all=True))
+        return result
+
+    def _bound_lazy_targets(self, target_mod: str, attrs: list[str] | None) -> set[str]:
+        """Resolve lazy targets for a bound module or a re-exported lazy binding."""
+        result: set[str] = set()
+        canonical = self._canonical_name(target_mod)
+        direct_targets: set[str] = set()
+        if canonical in self.lazy_exports or any(
+            pkg.startswith(canonical + ".") for pkg in self.lazy_exports
+        ):
+            direct_targets.add(canonical)
+        prefix, sep, attr_name = canonical.rpartition(".")
+        if sep and (forwarded := self.lazy_bindings.get(prefix, {}).get(attr_name)):
+            direct_targets.update(forwarded)
+        for target in direct_targets:
+            if target in self.lazy_exports:
+                if attrs is None:
+                    result.update(self._lazy_targets(target, None, fail_open_all=True))
+                else:
+                    for attr in attrs:
+                        result.update(self._lazy_targets(target, attr))
+            elif attrs is None:
+                result.update(self._lazy_targets_under(target))
+            else:
+                for attr in attrs:
+                    result.update(self._lazy_targets_under(f"{target}.{attr}"))
+        if mod_bindings := self.lazy_bindings.get(canonical):
+            if attrs is None:
+                for targets in mod_bindings.values():
+                    for target in targets:
+                        result.update(self._lazy_targets_under(target))
+            else:
+                for attr in attrs:
+                    if attr in mod_bindings:
+                        for target in mod_bindings[attr]:
+                            result.update(self._lazy_targets_under(target))
+        return result
+
+    def _lazy_targets(
+        self, pkg: str, attr: str | None, *, fail_open_all: bool = False
+    ) -> set[str]:
+        table = self.lazy_exports.get(pkg)
+        if not table:
+            return set()
+        if fail_open_all or attr is None or attr == "*":
+            targets: set[str] = set()
+            for target_mod in table.values():
+                targets.update(self.module(target_mod))
+            return targets
+        if attr in table:
+            return self.module(table[attr])
+        if f"{pkg}.{attr}" in self.files:
+            return self.module(f"{pkg}.{attr}")
+        targets = set()
+        for target_mod in table.values():
+            targets.update(self.module(target_mod))
+        return targets
 
     def resolve(
         self, name: str, file: Path, scan: FileScan
@@ -428,10 +989,48 @@ class ImportGraph:
         result = self.module(package) - {name}
         references: set[str] = set()
         for kind, value in scan["ops"]:
-            if kind in {"statement", "import"}:
+            if kind == "statement":
                 result.update(self.module(value))
+            elif kind == "import":
+                result.update(self.module(value))
+                result.update(self._bound_lazy_targets(value, None))
+            elif kind == "from_attr":
+                prefix, attr = value
+                if prefix in self.lazy_exports:
+                    result.update(self._lazy_targets(prefix, attr))
+                elif attr == "*" and (
+                    mod_bindings := self.lazy_bindings.get(self._canonical_name(prefix))
+                ):
+                    for targets in mod_bindings.values():
+                        for target in targets:
+                            result.update(self._lazy_targets_under(target))
+            elif kind == "bound_module":
+                target_mod, attrs = value
+                result.update(self._bound_lazy_targets(target_mod, attrs))
             elif kind == "reference":
                 references.update(self.module(value))
+                for pkg in self.lazy_exports:
+                    if value == pkg:
+                        references.update(
+                            self._lazy_targets(pkg, None, fail_open_all=True)
+                        )
+                    elif value.startswith(pkg + "."):
+                        attr = value[len(pkg) + 1 :].split(".", 1)[0]
+                        references.update(self._lazy_targets(pkg, attr))
+                for mod, mod_bindings in self.lazy_bindings.items():
+                    if not value.startswith(mod + "."):
+                        continue
+                    rest = value[len(mod) + 1 :]
+                    attr, _, tail = rest.partition(".")
+                    if attr not in mod_bindings:
+                        continue
+                    for target in mod_bindings[attr]:
+                        if target in self.lazy_exports and tail:
+                            references.update(
+                                self._lazy_targets(target, tail.split(".", 1)[0])
+                            )
+                        else:
+                            references.update(self._lazy_targets_under(target))
             elif kind == "registry" and all(target in self.files for target in value):
                 for target in value:
                     result.update(self.module(target))

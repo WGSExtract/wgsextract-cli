@@ -8,7 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import needs_tools, run_wgsextract, snp_sample
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import needs_tools, snp_sample
 from wgsextract_cli import api
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import UsageError, run_command

@@ -24,13 +24,16 @@ import psutil
 import pytest
 
 from tests.fake_tool_launchers import python_tool
+from tests.htslib_helpers import needs_tools, sam_to_bam
 from tests.server_data import fake_data as fake_data
-from tests.server_helpers import FAKE_DIR, interrupt_serve_announcement
+from tests.server_fast_runtime import spawn_cli_process
+from tests.server_helpers import interrupt_serve_announcement
 from tests.server_helpers import work as work
 
 # The loadgroup scheduler recognizes this import for shared fake_30x fixtures.
 from tests.smoke_utils import get_cli_command
 from wgsextract_cli.core.last_run import state_directory
+from wgsextract_cli.server.http_request import MAX_BODY_BYTES
 
 pytest.importorskip("mcp", reason="the optional MCP SDK is not installed")
 
@@ -55,7 +58,7 @@ INITIALIZE = {
 
 @dataclass
 class Served:
-    proc: subprocess.Popen[str]
+    proc: Any
     url: str
     token: str
     discovery: Path
@@ -68,8 +71,9 @@ def _serve(
     transport_limits: tuple[int, float] | None = None,
     stderr: IO[str] | int = subprocess.DEVNULL,
     command: list[str] | None = None,
+    use_zygote: bool = False,
 ) -> Iterator[Served]:
-    command = command or get_cli_command()
+    cli_args = ["serve", "--mcp-transport", "http", "--ready-json", *args]
     setup = ""
     if cancel_grace_seconds is not None:
         # Scale the clock boundary without replacing the worker or process kill.
@@ -85,19 +89,29 @@ def _serve(
             f"mcp_http.KEEP_ALIVE_SECONDS = {idle_timeout!r}; "
             f"mcp_http.INPUT_TIMEOUT_SECONDS = {idle_timeout!r}; "
         )
-    if setup:
-        command = [
-            sys.executable,
-            "-c",
-            setup + "from wgsextract_cli.main import main; main()",
-        ]
-    proc = subprocess.Popen(
-        [*command, "serve", "--mcp-transport", "http", "--ready-json", *args],
-        stdout=subprocess.PIPE,
-        stderr=stderr,
-        text=True,
-        encoding="utf-8",
-    )
+    if use_zygote and command is None and not setup:
+        proc: Any = spawn_cli_process(
+            cli_args,
+            stdout=subprocess.PIPE,
+            stderr=stderr,
+            text=True,
+            encoding="utf-8",
+        )
+    else:
+        launch = command or get_cli_command()
+        if setup:
+            launch = [
+                sys.executable,
+                "-c",
+                setup + "from wgsextract_cli.main import main; main()",
+            ]
+        proc = subprocess.Popen(
+            [*launch, *cli_args],
+            stdout=subprocess.PIPE,
+            stderr=stderr,
+            text=True,
+            encoding="utf-8",
+        )
     try:
         assert proc.stdout is not None
         line = proc.stdout.readline()
@@ -155,7 +169,9 @@ async def _session(served: Served):
 @pytest.fixture(scope="module")
 def served(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Served]:
     """Share one listener for request-only cases, not job or lifecycle tests."""
-    with _serve("--allow", str(tmp_path_factory.mktemp("mcp-http"))) as server:
+    with _serve(
+        "--allow", str(tmp_path_factory.mktemp("mcp-http")), use_zygote=True
+    ) as server:
         yield server
 
 
@@ -165,7 +181,7 @@ def limited_served(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Served]
     with _serve(
         "--allow",
         str(tmp_path_factory.mktemp("mcp-http-limited")),
-        transport_limits=(3, 0.5),
+        transport_limits=(3, 0.2),
     ) as server:
         yield server
 
@@ -202,7 +218,9 @@ def test_1961_mcp_http_refuses_post_without_resetting_connection(
     served: Served, headers: list[tuple[str, str]], status: int, code: str | None
 ) -> None:
     url = urlsplit(served.url)
-    body = b"x" * (2 * 1024 * 1024)
+    # 128 KiB still fills the 16 KiB socket send buffer so the upload stays in
+    # flight during header checks; only 413 needs a body larger than MAX_BODY_BYTES.
+    body = b"x" * (MAX_BODY_BYTES + 1 if status == 413 else 128 * 1024)
     with contextlib.closing(http.client.HTTPConnection(url.netloc, timeout=5)) as peer:
         peer.connect()
         assert peer.sock is not None
@@ -399,7 +417,7 @@ def test_1711_mcp_http_bounds_admission_and_expires_idle_keep_alive(
         rejected.connect()
         assert rejected.sock is not None
         rejected.sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16 * 1024)
-        rejected.request("POST", url.path, body=b"x" * (512 * 1024))
+        rejected.request("POST", url.path, body=b"x" * (128 * 1024))
         with rejected.getresponse() as reply:
             assert reply.status == 503
             assert reply.read()
@@ -548,8 +566,20 @@ main()
     assert not (state_directory() / "server" / "mcp.json").exists()
 
 
-def test_mcp_http_runs_tool_calls(work, fake_data):
-    bam, _ = fake_data
+@needs_tools("samtools")
+def test_mcp_http_runs_tool_calls(tmp_path: Path, work: Path) -> None:
+    inputs = tmp_path / "inputs"
+    inputs.mkdir()
+    bam = Path(
+        sam_to_bam(
+            [
+                "@HD\tVN:1.6\tSO:coordinate",
+                "@SQ\tSN:chr1\tLN:100",
+                "read1\t0\tchr1\t1\t60\t4M\t*\t0\t0\tACGT\tIIII",
+            ],
+            inputs / "tiny.bam",
+        )
+    )
 
     async def calls(served: Served) -> None:
         async with _session(served) as session:
@@ -577,7 +607,9 @@ def test_mcp_http_runs_tool_calls(work, fake_data):
             assert result.is_error is True
             assert result.structured_content["error"]["code"] == "path_not_allowed"
 
-    with _serve("--allow", str(work), "--allow", str(FAKE_DIR)) as served:
+    with _serve(
+        "--allow", str(work), "--allow", str(inputs), use_zygote=True
+    ) as served:
         anyio.run(calls, served)
 
 
@@ -610,7 +642,7 @@ async def _all_cancelled(session: Any, pids: Path) -> None:
             statuses = {j["status"] for j in jobs.structured_content["jobs"]}
             if statuses <= {"cancelled"}:
                 break
-            await anyio.sleep(0.05)
+            await anyio.sleep(0.02)
     with anyio.fail_after(30):
         for pid in pids.iterdir():
             while True:
@@ -620,13 +652,25 @@ async def _all_cancelled(session: Any, pids: Path) -> None:
                         break
                 except psutil.NoSuchProcess:
                     break
-                await anyio.sleep(0.05)
+                await anyio.sleep(0.02)
 
 
+@needs_tools("samtools")
 def test_cancelling_an_mcp_http_call_stops_its_job(
-    tmp_path, work, fake_data, monkeypatch
-):
-    bam, _ = fake_data
+    tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    inputs = tmp_path / "inputs"
+    inputs.mkdir()
+    bam = Path(
+        sam_to_bam(
+            [
+                "@HD\tVN:1.6\tSO:coordinate",
+                "@SQ\tSN:chr1\tLN:100",
+                "read1\t0\tchr1\t1\t60\t4M\t*\t0\t0\tACGT\tIIII",
+            ],
+            inputs / "tiny.bam",
+        )
+    )
     pids = _hanging_samtools(tmp_path, monkeypatch)
 
     async def cancel(served: Served) -> None:
@@ -635,7 +679,7 @@ def test_cancelling_an_mcp_http_call_stops_its_job(
                 tasks.start_soon(session.call_tool, "info", {"input": str(bam)})
                 with anyio.fail_after(120):
                     while not any(pids.iterdir()):
-                        await anyio.sleep(0.05)
+                        await anyio.sleep(0.02)
                 tasks.cancel_scope.cancel()
             await _all_cancelled(session, pids)
             jobs = await session.call_tool("list_jobs", {})
@@ -651,8 +695,8 @@ def test_cancelling_an_mcp_http_call_stops_its_job(
             "--allow",
             str(work),
             "--allow",
-            str(FAKE_DIR),
-            cancel_grace_seconds=0.3,
+            str(inputs),
+            cancel_grace_seconds=0.1,
             stderr=stderr,
         ) as served,
     ):

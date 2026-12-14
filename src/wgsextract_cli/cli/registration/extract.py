@@ -8,7 +8,6 @@ from wgsextract_cli.api._specs.extract import (
     HirisPlexParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
-from wgsextract_cli.commands._certification import tested
 from wgsextract_cli.commands._command_needs import (
     _SAM,
     HOURS,
@@ -16,20 +15,6 @@ from wgsextract_cli.commands._command_needs import (
     _n,
 )
 from wgsextract_cli.core.command_messages.extract import CLI_HELP
-
-_REVIEWED = "2026-11-25"
-CERTIFICATION = {
-    "extract hirisplex-s": tested(
-        "2026-12-09",
-        "test_extract_hirisplex.py",
-        "HIrisPlex-S allele counts and no-calls checked on synthetic inputs.",
-    ),
-    "extract region": tested(
-        _REVIEWED,
-        "test_extract_region.py",
-        "Regional BAM and CRAM outputs checked on fixture alignments.",
-    ),
-}
 
 NEEDS = {
     "extract hirisplex-s": _n(SECONDS, optional="bcftools bgzip samtools tabix"),

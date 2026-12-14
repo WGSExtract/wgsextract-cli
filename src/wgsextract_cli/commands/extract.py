@@ -16,7 +16,6 @@ from wgsextract_cli.api._specs.extract import (
     _ExtractParams,
 )
 from wgsextract_cli.api._specs.reads import ReadsSubsetParams
-from wgsextract_cli.cli.registration.extract import register as register
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.alignment.publication import (
     guard_alignment_output,
